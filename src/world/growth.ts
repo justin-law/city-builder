@@ -51,6 +51,14 @@ export class Growth {
 
   constructor(private readonly world: World) {}
 
+  save() {
+    return { deals: this.deals, nextDeal: this.nextDeal, rng: this.rng, namesUsed: this.namesUsed, lastSubdivision: this.lastSubdivision };
+  }
+
+  load(o: ReturnType<Growth['save']>): void {
+    Object.assign(this, o);
+  }
+
   private rnd(): number {
     this.rng = (this.rng * 1664525 + 1013904223) >>> 0;
     return this.rng / 4294967296;
@@ -234,7 +242,8 @@ export class Growth {
 
   // ------------------------------------------------------------ corporate deals
 
-  private offerDeal(h: number, kind: 'megamart' | 'office'): boolean {
+  /** A corporation proposes a deal (public for tests and scenarios). */
+  offerDeal(h: number, kind: 'megamart' | 'office'): boolean {
     if (this.deals.some((d) => d.kind === kind)) return false;
     // Find a site, but don't build yet: ask for something first.
     const w = this.world;

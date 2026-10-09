@@ -52,6 +52,14 @@ export class Career {
     this.end = now + CAREER.days * 86400;
   }
 
+  save() {
+    return { capital: this.capital, start: this.start, end: this.end, displaced: this.displaced, demolished: this.demolished, highwayKm: this.highwayKm, tolls: this.tolls, protestUntil: this.protestUntil, ended: this.ended, recent: this.recent };
+  }
+
+  load(o: ReturnType<Career['save']>): void {
+    Object.assign(this, o);
+  }
+
   day(now: number): number {
     return Math.min(CAREER.days, Math.floor((now - this.start) / 86400) + 1);
   }

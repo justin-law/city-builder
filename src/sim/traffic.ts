@@ -289,6 +289,7 @@ export class TrafficSim {
     // ---- edges
     const ne = g.edges.length;
     this.edgeSpeed = new Float32Array(ne);
+    this.invVmax = 1 / Math.max(5, ...g.edges.map((e) => e.speed));
     for (let e = 0; e < ne; e++) this.edgeSpeed[e] = g.edges[e].speed;
     this.edgeSum = new Float64Array(ne);
     this.edgeCnt = new Int32Array(ne);
@@ -336,6 +337,7 @@ export class TrafficSim {
     this.carry = this.transitSnapshot();
     this.lines = this.routesIn.map((r) => this.makeLine(r)).filter((l): l is Line => !!l);
     this.lineRides = new Int32Array(this.lines.length);
+    this.kindLists.clear();
     this.rebuildDrivers();
     this.visits = new Int32Array(B);
     this.dq = w.buildings.map(() => []);
@@ -606,17 +608,29 @@ export class TrafficSim {
 
   // ================================================================ schedules
 
+  /** Reachable buildings of a kind (shops count as strip-mall shopping). */
+  private kindLists = new Map<SimKind, number[]>();
+  private ofKind(kind: SimKind): number[] {
+    let l = this.kindLists.get(kind);
+    if (!l) {
+      l = [];
+      this.buildings.forEach((b, j) => { if ((b.kind === kind || (kind === 'strip' && b.kind === 'shops')) && this.bLane[j] >= 0) l!.push(j); });
+      this.kindLists.set(kind, l);
+    }
+    return l;
+  }
+
   private pickErrand(i: number): number {
     const B = this.buildings, h = B[this.home[i]];
     const r = this.rnd();
     const kind: SimKind = r < 0.45 ? 'megamart' : r < 0.65 ? 'strip' : r < 0.88 ? 'burger' : 'gas';
     const opts: number[] = [], wts: number[] = [];
     let total = 0;
-    B.forEach((b, j) => {
-      if ((b.kind !== kind && !(kind === 'strip' && b.kind === 'shops')) || this.bLane[j] < 0) return;
+    for (const j of this.ofKind(kind)) {
+      const b = B[j];
       const w = Math.exp(-Math.hypot(b.x - h.x, b.y - h.y) / (900 * this.induced));
       opts.push(j); wts.push(w); total += w;
-    });
+    }
     if (!opts.length) return -1;
     let x = this.rnd() * total;
     for (let k = 0; k < opts.length; k++) { x -= wts[k]; if (x <= 0) return opts[k]; }
@@ -668,22 +682,20 @@ export class TrafficSim {
   private nearestOfKind(from: number, kind: SimKind): number {
     const B = this.buildings, f = B[from];
     let best = -1, bd = Infinity;
-    B.forEach((b, j) => {
-      if (b.kind !== kind || this.bLane[j] < 0) return;
-      const d = Math.hypot(b.x - f.x, b.y - f.y);
+    for (const j of this.ofKind(kind)) {
+      const d = Math.hypot(B[j].x - f.x, B[j].y - f.y);
       if (d < bd) { bd = d; best = j; }
-    });
+    }
     return best;
   }
 
   private pickErrandOfKind(i: number, kind: SimKind): number {
     const B = this.buildings, w = this.work[i] >= 0 ? B[this.work[i]] : B[this.home[i]];
     let best = -1, bd = Infinity;
-    B.forEach((b, j) => {
-      if (b.kind !== kind || this.bLane[j] < 0) return;
-      const d = Math.hypot(b.x - w.x, b.y - w.y) * (0.7 + this.rnd() * 0.6);
+    for (const j of this.ofKind(kind)) {
+      const d = Math.hypot(B[j].x - w.x, B[j].y - w.y) * (0.7 + this.rnd() * 0.6);
       if (d < bd) { bd = d; best = j; }
-    });
+    }
     return best;
   }
 
@@ -703,10 +715,15 @@ export class TrafficSim {
     const g = this.g, edges = g.edges, ne = edges.length;
     if (!goals.length || !starts.length) return null;
     const gx = g.pieces[goals[0].lane].x[0], gy = g.pieces[goals[0].lane].y[0];
-    const best = new Float64Array(ne).fill(Infinity);
-    const parent = new Int32Array(ne).fill(-1);
-    const startOf = new Int32Array(ne).fill(-1);
-    const heap = new Heap();
+    // Search arrays are reused between calls; a stamp marks which entries belong to this search.
+    if (this.aBest.length !== ne) { this.aBest = new Float64Array(ne); this.aParent = new Int32Array(ne); this.aStart = new Int32Array(ne); this.aStamp = new Uint32Array(ne); this.aGen = 0; }
+    const stamp = ++this.aGen;
+    const best = this.aBest, parent = this.aParent, startOf = this.aStart, seen = this.aStamp;
+    const cost = (e: number) => (seen[e] === stamp ? best[e] : Infinity);
+    const set = (e: number, c: number, par: number, st: number) => { seen[e] = stamp; best[e] = c; parent[e] = par; startOf[e] = st; };
+    const heap = this.aHeap;
+    heap.clear();
+    this.searches++;
     let bestTotal = Infinity, bestGoal: Goal | null = null, bestEnd = -1, bestStart = -1;
     const goalByEdge = new Map<number, Goal[]>();
     for (const go of goals) (goalByEdge.get(go.edge) ?? goalByEdge.set(go.edge, []).get(go.edge)!).push(go);
@@ -724,7 +741,7 @@ export class TrafficSim {
       const toEnd = (edges[e].len - st.s) / sp + st.penalty;
       for (const e2 of edges[e].out) {
         const c = toEnd + 2;
-        if (c < best[e2]) { best[e2] = c; parent[e2] = -2 - k; startOf[e2] = k; heap.push(c + this.h(e2, gx, gy), e2); }
+        if (c < cost(e2)) { set(e2, c, -2 - k, k); heap.push(c + this.h(e2, gx, gy), e2); }
       }
     });
     while (heap.size) {
@@ -737,7 +754,7 @@ export class TrafficSim {
       }
       const through = ge + this.edgeCost(e);
       for (const e2 of edges[e].out) {
-        if (through < best[e2]) { best[e2] = through; parent[e2] = e; startOf[e2] = startOf[e]; heap.push(through + this.h(e2, gx, gy), e2); }
+        if (through < cost(e2)) { set(e2, through, e, startOf[e]); heap.push(through + this.h(e2, gx, gy), e2); }
       }
     }
     if (!bestGoal) return null;
@@ -751,10 +768,21 @@ export class TrafficSim {
     return { route: Int32Array.from(rev.reverse()), start: bestStart, goal };
   }
 
+  /** A* heuristic: straight-line time at the fastest speed anywhere on the network (admissible). */
   private h(e: number, gx: number, gy: number): number {
     const ed = this.g.edges[e], p = this.g.pieces[ed.lanes[0]];
-    return Math.hypot(p.x[0] - gx, p.y[0] - gy) / 32;
+    return Math.hypot(p.x[0] - gx, p.y[0] - gy) * this.invVmax;
   }
+  private invVmax = 1 / 32;
+  private aBest = new Float64Array(0);
+  private aParent = new Int32Array(0);
+  private aStart = new Int32Array(0);
+  private aStamp = new Uint32Array(0);
+  private aGen = 0;
+  private aHeap = new Heap();
+  private rerouteBudget = 0;
+  /** Route searches so far (profiling). */
+  searches = 0;
 
   private goalsFor(b: number): Goal[] {
     const goals: Goal[] = [];
@@ -902,6 +930,7 @@ export class TrafficSim {
     this.serveDriveThroughs(dt);
     const r = this.reqPrev; this.reqPrev = this.reqNow; this.reqNow = r; r.fill(Infinity);
     this.jQueueNow.fill(0);
+    this.rerouteBudget = 15; // stuck cars re-route a few per step, so a jam doesn't stall the frame
     this.moveCars(dt);
     this.updateSignals(dt);
     this.statAcc += dt;
@@ -1072,167 +1101,174 @@ export class TrafficSim {
     this.nextT[i] = next ? Math.max(next.at, this.gameTime + (cur ? cur.dwell : 0)) : Infinity;
   }
 
+  /**
+   * One step of every moving vehicle. The per-vehicle work lives in moveCar so that
+   * V8 can deoptimise and re-optimise it per call without dropping this whole loop
+   * (thousands of cars) into the interpreter mid-step.
+   */
   private moveCars(dt: number): void {
-    const g = this.g, P = g.pieces;
+    for (let i = 0; i < this.n; i++) if (this.state[i] === DRIVING) this.moveCar(i, dt);
+  }
+
+  private idm(v: number, v0: number, gap: number, dv: number): number {
     const { a: A, b: Bk, s0, T } = IDM;
-    const sqrtAB = 2 * Math.sqrt(A * Bk);
-    const idm = (v: number, v0: number, gap: number, dv: number) => {
-      const sStar = s0 + Math.max(0, v * T + (v * dv) / sqrtAB);
-      const r = v / Math.max(0.1, v0);
-      return A * (1 - r * r * r * r - (sStar / Math.max(0.2, gap)) ** 2);
-    };
-    for (let i = 0; i < this.n; i++) {
-      if (this.state[i] !== DRIVING) continue;
-      let pid = this.piece[i];
-      let p = P[pid];
-      let s = this.s[i];
-      const v = this.v[i];
-      const route = this.route[i]!;
-      const lastEdge = p.kind === 0 && this.ri[i] === route.length - 1;
+    const sStar = s0 + Math.max(0, v * T + (v * dv) / (2 * Math.sqrt(A * Bk)));
+    const r = v / Math.max(0.1, v0);
+    return A * (1 - r * r * r * r - (sStar / Math.max(0.2, gap)) ** 2);
+  }
 
-      // ---- lane changes toward the wanted lane
-      this.laneCool[i] -= dt;
-      if (p.kind === 0 && this.want[i] >= 0 && this.want[i] !== pid && this.laneCool[i] <= 0 && p.len - s > 3) {
-        const lanes = g.edges[p.edge].lanes;
-        const cur = lanes.indexOf(pid), tgt = lanes.indexOf(this.want[i]);
-        if (cur >= 0 && tgt >= 0) {
-          const nl = lanes[cur + Math.sign(tgt - cur)];
-          const ns = (s * P[nl].len) / p.len;
-          if (this.gapAt(nl, ns, 6 + v * 0.8, 7)) {
-            this.occ[pid]--; this.occ[nl]++;
-            pid = nl; p = P[nl]; s = ns;
-            this.piece[i] = nl;
-            this.plan[i] = -1;
-            this.rank[i] = -1;
-            this.laneCool[i] = 1.5;
-            this.fresh.push(i);
-          }
-        }
-      }
+  private moveCar(i: number, dt: number): void {
+    const g = this.g, P = g.pieces;
+    const Bk = IDM.b;
+    let pid = this.piece[i];
+    let p = P[pid];
+    let s = this.s[i];
+    const v = this.v[i];
+    const route = this.route[i]!;
+    const lastEdge = p.kind === 0 && this.ri[i] === route.length - 1;
 
-      // ---- discretionary lane changes (MOBIL): move over if it is faster and the new follower can cope
-      else if (p.kind === 0 && !lastEdge && this.laneCool[i] <= 0 && p.len - s > 50 && (i + this.tick) % 10 === 0) {
-        const nl = this.mobil(i, pid, s, v);
-        if (nl >= 0) {
-          const ns = (s * P[nl].len) / p.len;
+    // ---- lane changes toward the wanted lane
+    this.laneCool[i] -= dt;
+    if (p.kind === 0 && this.want[i] >= 0 && this.want[i] !== pid && this.laneCool[i] <= 0 && p.len - s > 3) {
+      const lanes = g.edges[p.edge].lanes;
+      const cur = lanes.indexOf(pid), tgt = lanes.indexOf(this.want[i]);
+      if (cur >= 0 && tgt >= 0) {
+        const nl = lanes[cur + Math.sign(tgt - cur)];
+        const ns = (s * P[nl].len) / p.len;
+        if (this.gapAt(nl, ns, 6 + v * 0.8, 7)) {
           this.occ[pid]--; this.occ[nl]++;
           pid = nl; p = P[nl]; s = ns;
           this.piece[i] = nl;
           this.plan[i] = -1;
           this.rank[i] = -1;
-          this.want[i] = nl;
-          this.laneCool[i] = 4;
+          this.laneCool[i] = 1.5;
           this.fresh.push(i);
-          this.laneChanges++;
         }
       }
-
-      // ---- desired speed and leaders
-      const toEnd = p.len - s;
-      let v0 = p.speed * this.vf[i];
-      let a = Infinity;
-      let gateClosed = false;
-      if (p.kind === 0 && !lastEdge) {
-        if (this.plan[i] < 0 || (this.plan[i] >= 0 && P[this.plan[i]].from !== pid)) this.plan[i] = this.chooseConn(i, pid);
-        const conn = this.plan[i];
-        const look = Math.max(25, (v * v) / (2 * Bk) + 10);
-        if (conn < 0) gateClosed = true;
-        else if (toEnd < look) {
-          const gate = this.gateOpen(conn, toEnd, v);
-          if (gate !== OPEN) gateClosed = true;
-          // Announce ourselves to lower-priority movements (unless we are held or blocked ourselves).
-          if (gate !== HELD) { const t = toEnd / Math.max(1, v); if (t < this.reqNow[conn]) this.reqNow[conn] = t; }
-          else if (gate === HELD && P[conn].junction >= 0) { this.reqNow[conn] = Math.min(this.reqNow[conn], 29); }
-          if (gateClosed && v < 0.5 && toEnd < 30) { const jn = P[conn].junction; this.jWait[jn] += dt; this.jQueueNow[jn]++; }
-        }
-        if (conn >= 0) v0 = Math.min(v0, Math.sqrt(P[conn].speed ** 2 + 2 * Bk * Math.max(0, toEnd)));
-        if (gateClosed) a = Math.min(a, idm(v, v0, toEnd - 0.5, v));
-        // Wrong lane at the end of the road with no way to change: take any exit and re-route.
-        if (conn < 0 && toEnd < 3 && v < 0.5) { this.unstick(i); continue; }
-      }
-      if (lastEdge) {
-        const d = this.destS[i] - s;
-        v0 = Math.min(v0, Math.sqrt(36 + 2 * Bk * Math.max(0, d)));
-      }
-      // Leader on the same piece.
-      const r = this.rank[i];
-      let leaderFound = false;
-      if (r > 0) {
-        const L = this.order[this.pStart[pid] + r - 1];
-        if (this.piece[L] === pid && this.s[L] > s) {
-          a = Math.min(a, idm(v, v0, this.s[L] - s - (this.vlen[L] + this.vlen[i]) / 2, v - this.v[L]));
-          leaderFound = true;
-        }
-      } else if (r < 0) {
-        // Just changed lane or departed: scan this piece for the nearest car ahead.
-        let best = Infinity, bv = 0, bl = CAR_LEN;
-        for (let k = this.pStart[pid]; k < this.pStart[pid + 1]; k++) {
-          const c = this.order[k];
-          if (c === i || this.piece[c] !== pid) continue;
-          const d = this.s[c] - s;
-          if (d > 0 && d < best) { best = d; bv = this.v[c]; bl = this.vlen[c]; }
-        }
-        if (best < Infinity) { a = Math.min(a, idm(v, v0, best - (bl + this.vlen[i]) / 2, v - bv)); leaderFound = true; }
-      }
-      if (!leaderFound && !gateClosed) {
-        // Look into the next piece(s).
-        const next = p.kind === 1 ? p.to : lastEdge ? -1 : this.plan[i];
-        if (next >= 0) {
-          const lastOn = (q: number) => { const e = this.pStart[q + 1]; return e > this.pStart[q] ? this.order[e - 1] : -1; };
-          let L = lastOn(next);
-          let base = toEnd;
-          if (L < 0 && P[next].kind === 1) { base += P[next].len; L = lastOn(P[next].to); }
-          if (L >= 0) a = Math.min(a, idm(v, v0, base + this.s[L] - (this.vlen[L] + this.vlen[i]) / 2, v - this.v[L]));
-        }
-      }
-      if (a === Infinity) a = idm(v, v0, 1e6, 0);
-      a = Math.max(-9, a);
-
-      // ---- integrate
-      const nv = Math.max(0, v + a * dt);
-      const ds = ((v + nv) / 2) * dt;
-      s += ds;
-      this.metres += ds;
-      this.fuel[i] -= ds / 1000;
-      if (this.tollPiece[pid]) this.hwMetres += ds;
-      this.v[i] = nv;
-      if (gateClosed && s > p.len - 0.3) { s = p.len - 0.3; this.v[i] = 0; }
-
-      // stuck detection: re-plan if waiting too long at a lane end
-      if (nv < 0.1) this.stuck[i] += dt; else this.stuck[i] = 0;
-      if (this.stuck[i] > 45 && p.kind === 0) { this.unstick(i); continue; }
-
-      // ---- arrival
-      if (lastEdge && s >= this.destS[i]) { this.s[i] = s; if (i >= this.nPeople) this.busAtStop(i, dt); else this.tryArrive(i, dt); continue; }
-
-      // ---- move across pieces
-      while (s >= p.len) {
-        if (p.kind === 0) {
-          const conn = this.plan[i];
-          if (conn < 0 || lastEdge) { s = p.len - 0.01; this.v[i] = 0; break; }
-          s -= p.len;
-          this.occ[pid]--; this.occ[conn]++;
-          this.jPass[P[conn].junction]++;
-          this.sigIdle[P[conn].junction] = 0;
-          pid = conn; p = P[conn];
-          this.plan[i] = -1;
-        } else {
-          s -= p.len;
-          const to = p.to;
-          this.occ[pid]--; this.occ[to]++;
-          pid = to; p = P[to];
-          this.ri[i]++;
-          this.piece[i] = pid;
-          this.chooseWant(i);
-          if (this.ri[i] === route.length - 1 && s >= this.destS[i]) break;
-        }
-        this.rank[i] = -1;
-      }
-      this.piece[i] = pid;
-      this.s[i] = s;
-      if (p.kind === 0) { this.edgeSum[p.edge] += this.v[i]; this.edgeCnt[p.edge]++; }
-      if (p.kind === 0 && this.ri[i] === route.length - 1 && s >= this.destS[i]) { if (i >= this.nPeople) this.busAtStop(i, dt); else this.tryArrive(i, dt); }
     }
+
+    // ---- discretionary lane changes (MOBIL): move over if it is faster and the new follower can cope
+    else if (p.kind === 0 && !lastEdge && this.laneCool[i] <= 0 && p.len - s > 50 && (i + this.tick) % 10 === 0) {
+      const nl = this.mobil(i, pid, s, v);
+      if (nl >= 0) {
+        const ns = (s * P[nl].len) / p.len;
+        this.occ[pid]--; this.occ[nl]++;
+        pid = nl; p = P[nl]; s = ns;
+        this.piece[i] = nl;
+        this.plan[i] = -1;
+        this.rank[i] = -1;
+        this.want[i] = nl;
+        this.laneCool[i] = 4;
+        this.fresh.push(i);
+        this.laneChanges++;
+      }
+    }
+
+    // ---- desired speed and leaders
+    const toEnd = p.len - s;
+    let v0 = p.speed * this.vf[i];
+    let a = Infinity;
+    let gateClosed = false;
+    if (p.kind === 0 && !lastEdge) {
+      if (this.plan[i] < 0 || (this.plan[i] >= 0 && P[this.plan[i]].from !== pid)) this.plan[i] = this.chooseConn(i, pid);
+      const conn = this.plan[i];
+      const look = Math.max(25, (v * v) / (2 * Bk) + 10);
+      if (conn < 0) gateClosed = true;
+      else if (toEnd < look) {
+        const gate = this.gateOpen(conn, toEnd, v);
+        if (gate !== OPEN) gateClosed = true;
+        // Announce ourselves to lower-priority movements (unless we are held or blocked ourselves).
+        if (gate !== HELD) { const t = toEnd / Math.max(1, v); if (t < this.reqNow[conn]) this.reqNow[conn] = t; }
+        else if (gate === HELD && P[conn].junction >= 0) { this.reqNow[conn] = Math.min(this.reqNow[conn], 29); }
+        if (gateClosed && v < 0.5 && toEnd < 30) { const jn = P[conn].junction; this.jWait[jn] += dt; this.jQueueNow[jn]++; }
+      }
+      if (conn >= 0) v0 = Math.min(v0, Math.sqrt(P[conn].speed ** 2 + 2 * Bk * Math.max(0, toEnd)));
+      if (gateClosed) a = Math.min(a, this.idm(v, v0, toEnd - 0.5, v));
+      // Wrong lane at the end of the road with no way to change: take any exit and re-route.
+      if (conn < 0 && toEnd < 3 && v < 0.5) { this.unstick(i); return; }
+    }
+    if (lastEdge) {
+      const d = this.destS[i] - s;
+      v0 = Math.min(v0, Math.sqrt(36 + 2 * Bk * Math.max(0, d)));
+    }
+    // Leader on the same piece.
+    const r = this.rank[i];
+    let leaderFound = false;
+    if (r > 0) {
+      const L = this.order[this.pStart[pid] + r - 1];
+      if (this.piece[L] === pid && this.s[L] > s) {
+        a = Math.min(a, this.idm(v, v0, this.s[L] - s - (this.vlen[L] + this.vlen[i]) / 2, v - this.v[L]));
+        leaderFound = true;
+      }
+    } else if (r < 0) {
+      // Just changed lane or departed: scan this piece for the nearest car ahead.
+      let best = Infinity, bv = 0, bl = CAR_LEN;
+      for (let k = this.pStart[pid]; k < this.pStart[pid + 1]; k++) {
+        const c = this.order[k];
+        if (c === i || this.piece[c] !== pid) continue;
+        const d = this.s[c] - s;
+        if (d > 0 && d < best) { best = d; bv = this.v[c]; bl = this.vlen[c]; }
+      }
+      if (best < Infinity) { a = Math.min(a, this.idm(v, v0, best - (bl + this.vlen[i]) / 2, v - bv)); leaderFound = true; }
+    }
+    if (!leaderFound && !gateClosed) {
+      // Look into the next piece(s).
+      const next = p.kind === 1 ? p.to : lastEdge ? -1 : this.plan[i];
+      if (next >= 0) {
+        const lastOn = (q: number) => { const e = this.pStart[q + 1]; return e > this.pStart[q] ? this.order[e - 1] : -1; };
+        let L = lastOn(next);
+        let base = toEnd;
+        if (L < 0 && P[next].kind === 1) { base += P[next].len; L = lastOn(P[next].to); }
+        if (L >= 0) a = Math.min(a, this.idm(v, v0, base + this.s[L] - (this.vlen[L] + this.vlen[i]) / 2, v - this.v[L]));
+      }
+    }
+    if (a === Infinity) a = this.idm(v, v0, 1e6, 0);
+    a = Math.max(-9, a);
+
+    // ---- integrate
+    const nv = Math.max(0, v + a * dt);
+    const ds = ((v + nv) / 2) * dt;
+    s += ds;
+    this.metres += ds;
+    this.fuel[i] -= ds / 1000;
+    if (this.tollPiece[pid]) this.hwMetres += ds;
+    this.v[i] = nv;
+    if (gateClosed && s > p.len - 0.3) { s = p.len - 0.3; this.v[i] = 0; }
+
+    // stuck detection: re-plan if waiting too long at a lane end
+    if (nv < 0.1) this.stuck[i] += dt; else this.stuck[i] = 0;
+    if (this.stuck[i] > 45 && p.kind === 0 && this.rerouteBudget > 0) { this.rerouteBudget--; this.unstick(i); return; }
+
+    // ---- arrival
+    if (lastEdge && s >= this.destS[i]) { this.s[i] = s; if (i >= this.nPeople) this.busAtStop(i, dt); else this.tryArrive(i, dt); return; }
+
+    // ---- move across pieces
+    while (s >= p.len) {
+      if (p.kind === 0) {
+        const conn = this.plan[i];
+        if (conn < 0 || lastEdge) { s = p.len - 0.01; this.v[i] = 0; break; }
+        s -= p.len;
+        this.occ[pid]--; this.occ[conn]++;
+        this.jPass[P[conn].junction]++;
+        this.sigIdle[P[conn].junction] = 0;
+        pid = conn; p = P[conn];
+        this.plan[i] = -1;
+      } else {
+        s -= p.len;
+        const to = p.to;
+        this.occ[pid]--; this.occ[to]++;
+        pid = to; p = P[to];
+        this.ri[i]++;
+        this.piece[i] = pid;
+        this.chooseWant(i);
+        if (this.ri[i] === route.length - 1 && s >= this.destS[i]) break;
+      }
+      this.rank[i] = -1;
+    }
+    this.piece[i] = pid;
+    this.s[i] = s;
+    if (p.kind === 0) { this.edgeSum[p.edge] += this.v[i]; this.edgeCnt[p.edge]++; }
+    if (p.kind === 0 && this.ri[i] === route.length - 1 && s >= this.destS[i]) { if (i >= this.nPeople) this.busAtStop(i, dt); else this.tryArrive(i, dt); }
   }
 
   /** A car waited too long: take any available exit and route again from there. */

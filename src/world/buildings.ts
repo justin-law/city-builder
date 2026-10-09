@@ -200,6 +200,11 @@ export const KINDS: Record<BuildingKind, KindInfo> = {
 
 let nextBuildingId = 1;
 
+/** After loading a save: keep new ids clear of the loaded ones. */
+export function setNextBuildingId(n: number): void {
+  nextBuildingId = Math.max(nextBuildingId, n);
+}
+
 /** Plan a building facing road segment `seg` at parameter t, on the given side. */
 export function planBuilding(net: RoadNetwork, kind: BuildingKind, seg: RSeg, t: number, side: 1 | -1, seed: number): Building {
   const info = KINDS[kind];

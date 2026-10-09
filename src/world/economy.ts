@@ -72,6 +72,14 @@ export class Economy {
   private upkeepCache = { version: -1, perDay: 0 };
   private nearHighwayCache = { version: -1, share: 0 };
 
+  save() {
+    return { cash: this.cash, approval: this.approval, parts: { ...this.parts }, today: this.today, yesterday: this.yesterday, speedEma: this.speedEma, grief: this.grief };
+  }
+
+  load(o: ReturnType<Economy['save']>): void {
+    Object.assign(this, { cash: o.cash, approval: o.approval, parts: o.parts, today: o.today, yesterday: o.yesterday, speedEma: o.speedEma, grief: o.grief });
+  }
+
   /** Current game time (seconds). */
   get clock(): number {
     return Math.max(0, this.lastClock);

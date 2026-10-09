@@ -79,6 +79,9 @@ kbd { font: 10px ui-monospace, monospace; opacity: 0.7; margin-left: 4px; }
 #modal .modes button { text-align: left; padding: 10px 12px; }
 #modal .modes b { display: block; font-size: 14px; }
 #modal .modes span { color: var(--muted); font-size: 12px; }
+#modal .file { display: block; border: 1px solid var(--line); border-radius: 7px; padding: 10px 12px; background: #f3f5f8; cursor: pointer; }
+#modal .file b { display: block; font-size: 14px; }
+#modal .file input { display: block; margin-top: 6px; font-size: 12px; }
 #modal .score { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 16px; margin: 8px 0 14px; }
 #modal .acts { display: flex; gap: 8px; justify-content: flex-end; }
 .deal.protest h4 { color: var(--brand); }

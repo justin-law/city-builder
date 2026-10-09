@@ -62,6 +62,15 @@ export class World {
     return [...this.net.addRoad(offsetCubic(c, gap), type, level), ...this.net.addRoad(reverse(offsetCubic(c, -gap)), type, level)];
   }
 
+  saveState() {
+    return { seed: this.seed, nextRoute: this.nextRoute };
+  }
+
+  loadState(o: ReturnType<World['saveState']>): void {
+    this.seed = o.seed;
+    this.nextRoute = o.nextRoute;
+  }
+
   // ------------------------------------------------------------ transit
 
   addRoute(stops: V2[], buses: number): BusRoute {

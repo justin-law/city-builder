@@ -63,11 +63,19 @@ export class Hud {
     $('helpBtn').addEventListener('click', () => $('help').classList.toggle('open'));
     $('cashBtn').addEventListener('click', () => { $('ledger').classList.toggle('hidden'); this.renderLedger(); });
     $('newGameBtn').addEventListener('click', () => this.newGameMenu());
+    $('modal').addEventListener('change', (e) => {
+      const input = e.target as HTMLInputElement;
+      if (input.id === 'importFile' && input.files?.[0]) this.importGame?.(input.files[0]);
+    });
     $('modal').addEventListener('click', (e) => {
       const t = e.target as HTMLElement;
       if (t.id === 'modal') { $('modal').classList.add('hidden'); return; }
       const b = t.closest<HTMLElement>('[data-mode]');
       if (b) location.search = b.dataset.mode === 'sandbox' ? '' : `?mode=${b.dataset.mode}`;
+      const ld = t.closest<HTMLElement>('[data-load]');
+      if (ld) location.search = `?load=${ld.dataset.load}`;
+      if (t.closest('[data-save]')) this.saveGame?.('manual').then(() => { this.onMessage('Game saved in this browser.'); this.newGameMenu(); }, (err) => this.onMessage(`Save failed: ${err}`, true));
+      if (t.closest('[data-export]')) this.exportGame?.();
       if (t.closest('[data-close]')) $('modal').classList.add('hidden');
     });
     $('deals').addEventListener('pointerdown', (e) => {
@@ -205,8 +213,22 @@ export class Hud {
   showAt: ((p: { x: number; y: number }) => void) | null = null;
   private lastDeals: string | null = null;
 
-  newGameMenu(): void {
-    $('modalCard').innerHTML = `<h2>New game</h2><p>Your current city will be lost.</p><div class="modes">
+  /** Set by main: persistence hooks. */
+  saveGame: ((slot: string) => Promise<void>) | null = null;
+  exportGame: (() => void) | null = null;
+  importGame: ((f: File) => void) | null = null;
+  listSaves: (() => Promise<{ slot: string; savedAt: number; mode: string; clock: number }[]>) | null = null;
+
+  async newGameMenu(): Promise<void> {
+    const saves = (await this.listSaves?.().catch(() => [])) ?? [];
+    const label: Record<string, string> = { sandbox: 'Sprawlville', moses: 'Master Builder', blank: 'Blank map' };
+    const loads = saves.map((s) => `<button data-load="${s.slot}"><b>Load ${s.slot === 'autosave' ? 'autosave' : 'saved game'}</b><span>${label[s.mode] ?? s.mode} · ${clockLabel(s.clock)} · saved ${new Date(s.savedAt).toLocaleString()}</span></button>`).join('');
+    $('modalCard').innerHTML = `<h2>Menu</h2><div class="modes">
+      <button data-save><b>Save game</b><span>Keep this city in this browser. The game also autosaves at the end of every day.</span></button>
+      ${loads}
+      <button data-export><b>Export save file</b><span>Download this city as a .json file.</span></button>
+      <label class="file"><b>Import save file</b><span>Load a city from a .json file.</span><input type="file" id="importFile" accept=".json,application/json"></label>
+    </div><h2 style="margin-top:16px">New game</h2><p>Your current city will be lost unless you save it.</p><div class="modes">
       <button data-mode="sandbox"><b>Sandbox: Sprawlville</b><span>A young car suburb with a stroad, big boxes and an elevated highway. Grow it however you like.</span></button>
       <button data-mode="moses"><b>Career: Master Builder</b><span>Old Harbor, a dense pre-war grid with no expressways. ${CAREER.days} days, a mandate to modernise, and political capital to spend on the homes in your way.</span></button>
       <button data-mode="blank"><b>Blank map</b><span>Nothing but grass and a budget.</span></button>

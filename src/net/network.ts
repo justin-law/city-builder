@@ -187,9 +187,12 @@ export class RoadNetwork {
   private firstCrossing(c: Cubic, from: RNode, to: RNode): { seg: number; tNew: number; tOld: number } | null {
     let best: { seg: number; tNew: number; tOld: number } | null = null;
     const levelNew = (t: number) => from.level + (to.level - from.level) * smoothstep(t);
+    const box = bbox(c);
     for (const s of this.segs.values()) {
       if (s.a === from.id || s.b === from.id || s.a === to.id || s.b === to.id) continue;
-      for (const [tNew, tOld] of curveIntersections(c, this.cubic(s))) {
+      const cs = this.cubic(s), b2 = bbox(cs);
+      if (b2[0] > box[2] || b2[2] < box[0] || b2[1] > box[3] || b2[3] < box[1]) continue; // can't cross
+      for (const [tNew, tOld] of curveIntersections(c, cs)) {
         if (tNew < 0.01 || tNew > 0.99) continue;
         if (Math.abs(levelNew(tNew) - this.levelAt(s, tOld)) > LEVEL_TOL) continue; // passes over/under
         if (!best || tNew < best.tNew) best = { seg: s.id, tNew, tOld };
@@ -220,6 +223,14 @@ export class RoadNetwork {
   pointAt(s: RSeg, t: number): V2 {
     return bez(this.cubic(s), t);
   }
+}
+
+/** Bounding box of a cubic's control points [minX, minY, maxX, maxY] (contains the curve). */
+function bbox(c: Cubic): [number, number, number, number] {
+  return [
+    Math.min(c.p0.x, c.p1.x, c.p2.x, c.p3.x), Math.min(c.p0.y, c.p1.y, c.p2.y, c.p3.y),
+    Math.max(c.p0.x, c.p1.x, c.p2.x, c.p3.x), Math.max(c.p0.y, c.p1.y, c.p2.y, c.p3.y),
+  ];
 }
 
 function closestT(c: Cubic, p: V2): number {

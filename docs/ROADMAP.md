@@ -14,9 +14,9 @@ Each milestone ends with something playable and measurable.
 | **V7** ✅ | Growth & economy | Sprawl growth AI; taxes, upkeep, corporate deals; approval |
 | **V8** ✅ | Moses mode | Pre-built city scenario; eminent domain; political capital |
 | **V9** ✅ | Transit & driver behaviour | Buses with mode choice, lane changing (MOBIL), drive-through queues, gas stops. (Street parking and parking minimums moved to the backlog.) |
-| V10 | Scale | Level of detail for distant cars; save/load; 20k+ drivers |
+| **V10** ✅ | Scale | Level of detail for distant cars; save/load; 20k+ drivers |
 
-**Status:** V0–V9 are done.
+**Status:** V0–V10 are done. Next: the backlog below.
 
 Findings from the slice that shape the next milestones:
 - Junctions, not lanes, are the bottleneck: widening the stroad and avenues
@@ -46,7 +46,12 @@ Findings from the slice that shape the next milestones:
   rides; in Old Harbor a three-bus downtown loop fills up by 08:00 and
   needs about twice as many buses. Drive-through queues spill onto the
   stroad at lunch.
-- Backlog: street parking, parking minimums (needs variable lot layouts),
+- V10 findings: the 20k-driver grid runs at about 5 ms per step. The hot
+  spots were V8 deopts in the big per-car loop, A* allocation with a loose
+  heuristic, O(buildings) errand scans, and O(n²) road crossing checks.
+  The remaining cost is rebuilding the whole lane graph on each edit
+  (about 350 ms at 20k), which an incremental rebuild could fix.
+- Backlog: incremental lane-graph rebuilds, street parking, parking minimums (needs variable lot layouts),
   route paths drawn along the roads, transit cuts in the career.
 - Not built yet: saving, lane changing beyond
   simple gap checks, drive-through queues, fuel stops.

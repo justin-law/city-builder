@@ -63,6 +63,11 @@ GPU, so the simulation can scale to tens of thousands of cars.
 4. **Render on demand.** If the camera is still and the simulation is
    paused, nothing is drawn.
 5. **No per-frame allocation** in the render loop.
+6. **Vehicle level of detail:** beyond zoom 1,200 m, cars and buses draw only
+   their body box (a draw range on the same instanced geometry), halving
+   vehicle triangles.
+7. **Buses** are a second instanced mesh reading the tail of the same
+   position buffer.
 
 ## 5. Simulation techniques
 
@@ -73,16 +78,40 @@ GPU, so the simulation can scale to tens of thousands of cars.
 - **Per-lane car lists** rebuilt each step with a counting sort, giving
   O(n) leader lookup.
 - **Routing:** A* over directed road segments with live travel-time costs;
-  routes are computed once per trip (re-routed only when the network
-  changes).
+  routes are computed once per trip (re-routed when stuck or when a lot is
+  full). Search arrays are reused between calls with a generation stamp, and
+  the heuristic uses the network's actual top speed, which keeps searches
+  tight in cities without highways.
+- **Per-step budgets:** at most 40 departure route searches and 15 stuck
+  re-routes per step, so a jam or rush hour never stalls a tick.
+- **JIT-friendly hot loop:** the per-vehicle update is its own method
+  (`moveCar`). When V8 deoptimises on a newly taken branch, it costs one call
+  instead of dropping the whole 20k-car loop into the interpreter (this
+  removed 100–250 ms warm-up spikes).
+- **Precomputed lookups:** per-kind building lists for errands and gas;
+  bounding-box rejection before curve intersection when adding roads (35×
+  faster editing in big cities).
 - **Fixed time step** (0.1 s of simulated time) for stability and
   determinism; game speed runs more steps per tick.
 - **Time compression:** cars drive at real speeds, but the day clock runs
   30× faster (`CLOCK_SCALE`), so a day lasts 48 real minutes at normal speed.
   As in most city builders, a 2-minute drive therefore spans about an hour of
   the clock.
-- **Level of detail (later):** cars far from the camera or on uncongested
-  links can be advanced with a cheaper mesoscopic model.
+- **Measured scale (V10),** for a 27×27-block grid city with 4,983 buildings
+  and 20,406 drivers:
+
+| What | Result |
+|---|---|
+| Peak | 13,000 cars driving at once |
+| Sim step (Node, steady) | 5.3 ms average, worst under 40 ms (one 140 ms step at the daily schedule rebuild) |
+| In the browser at 8× | about 54 ms of sim per 100 ms tick; main thread 7–10 ms per frame; 4 draw calls |
+| Lane graph and driver rebuild after an edit | about 350 ms in the worker (the sim pauses; the main thread doesn't) |
+| Main-thread commit after an edit | about 120 ms (cached meshes); the first build is 1.3 s |
+
+- **Save games** are the world as versioned JSON (roads, buildings, bus
+  routes, economy, career, deals and the clock) in IndexedDB, with an
+  autosave every game day and export/import as a file. Drivers aren't
+  saved: they wake up at home and pick up their schedules at the saved time.
 
 ## 6. Coordinates
 

@@ -28,14 +28,14 @@ npm run build
 | Line a road with houses | Subdivision, then click a road |
 | Place a MegaMart etc. | Pick it, click near a road |
 | Interchange | Pick Diamond, Parclo, Cloverleaf, Trumpet or Stack; click where a highway crosses a road (F flips) |
-| New game | Sandbox (Sprawlville), Career: Master Builder (Old Harbor), or a blank map |
+| Menu | Save (autosaves daily), load, export/import a save file, or start a new game: Sandbox (Sprawlville), Career: Master Builder (Old Harbor), or a blank map |
 | Budget | Click the treasury for the daily ledger; corporate offers appear bottom right |
 | Bus route | Bus route tool: click stops along roads, then the first stop again; inspect a stop to add buses |
 | Junction control | Junctions tools (lights, priority, all-way stop, roundabout), or Inspect a junction |
 | Traffic view | V |
 | Pause | Space |
 
-## What's in the game so far (roadmap V0–V9)
+## What's in the game so far (roadmap V0–V10)
 
 - Free-form Bézier roads: street, avenue, stroad, highway (drawn as two
   one-way carriageways) and ramps; automatic junctions where roads cross at
@@ -64,6 +64,8 @@ npm run build
   per-trip mode choice (parking scarcity is what makes people ride), MOBIL
   overtaking, Burger Barn drive-through queues that spill onto the road,
   fuel and gas stops.
+- Scale and persistence: 20k+ drivers within the simulation budget, vehicle
+  level of detail, save games in the browser and as files.
 - Simulation in a Web Worker; cars drawn in one instanced call with GPU
   interpolation; static meshes cached per road and building.
 
@@ -75,3 +77,4 @@ npm run build
 | 1,440 houses, 2,757 drivers, 1,355 driving at peak | **0.37 ms** per sim step |
 | Editing the 2,757-driver city | 20–33 ms per road edit |
 | Frame | ≈ 7–30 draw calls, 0.3 ms render submit |
+| Grid city, 4,983 buildings, **20,406 drivers**, 13,000 driving at peak | 5.3 ms per sim step; about 54 ms of sim per 100 ms tick at 8× in the browser |

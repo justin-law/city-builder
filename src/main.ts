@@ -13,6 +13,7 @@ import { buildDemoTown } from './world/demo';
 import { buildOldCity } from './world/oldCity';
 import { Career } from './world/career';
 import { DAY_START } from './config';
+import { fromSave, getSave, listSaves, putSave, toSave, type SaveData } from './world/save';
 import { World } from './world/world';
 
 const view = new View(document.getElementById('game')!);
@@ -100,6 +101,7 @@ world.economy.onHour = (h) => {
   }
 };
 world.economy.onDay = (l) => {
+  putSave('autosave', toSave(world, mode, clockNow())).catch(() => {});
   const n = l.property + l.sales + l.fuel + l.deals - l.upkeep - l.construction - l.buyouts;
   hud.news(`Day closed: ${n >= 0 ? 'surplus' : 'deficit'} of $${Math.abs(Math.round(n)).toLocaleString()}. Upkeep alone was $${Math.round(l.upkeep).toLocaleString()}.`);
 };
@@ -128,18 +130,52 @@ world.onChange = () => {
   syncTimer = window.setTimeout(() => send({ type: 'world', world: world.simData() }), 60);
 };
 
+// ---- start: a saved game, or a new one
 const params = new URLSearchParams(location.search);
-const mode = params.get('mode') ?? (params.has('blank') ? 'blank' : 'sandbox');
-if (mode === 'blank') world.commit();
-else if (mode === 'moses') {
-  buildOldCity(world);
-  world.career = new Career(DAY_START);
-  world.economy.cash = 2_500_000;
-  setTimeout(() => hud.news('Welcome to Old Harbor. The mayor wants expressways, the suburbs want expressways, and the neighbourhoods are in the way.'), 500);
-} else buildDemoTown(world);
+let mode = params.get('mode') ?? (params.has('blank') ? 'blank' : 'sandbox');
+const clockNow = () => hud.stats?.clock ?? DAY_START;
+
+function newGame(): void {
+  if (mode === 'blank') world.commit();
+  else if (mode === 'moses') {
+    buildOldCity(world);
+    world.career = new Career(DAY_START);
+    world.economy.cash = 2_500_000;
+    setTimeout(() => hud.news('Welcome to Old Harbor. The mayor wants expressways, the suburbs want expressways, and the neighbourhoods are in the way.'), 500);
+  } else buildDemoTown(world);
+}
+
+function loadGame(d: SaveData): void {
+  fromSave(d, world);
+  mode = d.mode;
+  send({ type: 'clock', t: d.clock });
+  world.commit();
+  hud.news(`Welcome back. It's ${new Date(d.savedAt).toLocaleDateString()} in the real world, and the traffic hasn't improved.`);
+}
+
+const slot = params.get('load');
+if (slot) {
+  const d = await getSave(slot).catch(() => null);
+  if (d) loadGame(d);
+  else { hud.onMessage('That save could not be found; starting a new game.', true); newGame(); }
+} else newGame();
 view.target = { x: 40, y: 0 };
-view.zoom = 330;
+view.zoom = slot ? 600 : 330;
 view.updateCamera();
+
+hud.saveGame = (s) => putSave(s, toSave(world, mode, clockNow()));
+hud.listSaves = listSaves;
+hud.exportGame = () => {
+  const blob = new Blob([JSON.stringify(toSave(world, mode, clockNow()))], { type: 'application/json' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `one-more-lane-${mode}-day${Math.floor(clockNow() / 86400) + 1}.json`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+};
+hud.importGame = (f) => {
+  f.text().then((txt) => putSave('import', JSON.parse(txt) as SaveData)).then(() => { location.search = '?load=import'; }, (err) => hud.onMessage(`Couldn't read that file: ${err}`, true));
+};
 
 // ---- frame loop: render only when the camera, scenery or cars changed
 let last = performance.now(), frames = 0, fpsT = last, fps = 0, mainMs = 0, hudT = 0;
@@ -149,6 +185,9 @@ function frame(now: number) {
   last = now;
   const moving = cars.tick(now);
   buses.tick(now);
+  const far = view.zoom > 1200; // cabins are sub-pixel from up here
+  cars.setLowDetail(far);
+  buses.setLowDetail(far);
   if (view.frame(moving)) frames++;
   mainMs = mainMs * 0.95 + (performance.now() - t0) * 0.05;
   if (now - fpsT > 1000) { fps = (frames * 1000) / (now - fpsT); frames = 0; fpsT = now; }

@@ -1,0 +1,93 @@
+import { RoadNetwork, type NetSnapshot } from '../net/network';
+import { setNextBuildingId, type Building } from './buildings';
+import { Career } from './career';
+import type { World, BusRoute } from './world';
+
+/**
+ * Save games: the whole world as versioned JSON. Drivers are not saved; they
+ * wake up at home and pick up their schedules at the saved time of day.
+ */
+export interface SaveData {
+  version: 1;
+  mode: string;
+  clock: number;
+  savedAt: number;
+  net: NetSnapshot;
+  buildings: Building[];
+  routes: BusRoute[];
+  world: ReturnType<World['saveState']>;
+  economy: ReturnType<World['economy']['save']>;
+  career: ReturnType<Career['save']> | null;
+  growth: ReturnType<World['growth']['save']>;
+}
+
+export function toSave(w: World, mode: string, clock: number): SaveData {
+  return {
+    version: 1, mode, clock, savedAt: Date.now(),
+    net: w.net.snapshot(),
+    buildings: [...w.buildings.values()],
+    routes: w.routes,
+    world: w.saveState(),
+    economy: w.economy.save(),
+    career: w.career?.save() ?? null,
+    growth: w.growth.save(),
+  };
+}
+
+/** Load a save into a fresh world. */
+export function fromSave(d: SaveData, w: World): void {
+  if (d.version !== 1) throw new Error(`Unknown save version ${d.version}`);
+  w.net = RoadNetwork.fromSnapshot(d.net);
+  w.buildings = new Map(d.buildings.map((b) => [b.id, b]));
+  setNextBuildingId(Math.max(0, ...d.buildings.map((b) => b.id)) + 1);
+  w.routes = d.routes;
+  w.loadState(d.world);
+  w.economy.load(d.economy);
+  w.growth.load(d.growth);
+  if (d.career) { w.career = new Career(d.career.start); w.career.load(d.career); }
+}
+
+// ------------------------------------------------------------------ browser storage (IndexedDB)
+
+const DB = 'one-more-lane', STORE = 'saves';
+
+function open(): Promise<IDBDatabase> {
+  return new Promise((resolve, reject) => {
+    const r = indexedDB.open(DB, 1);
+    r.onupgradeneeded = () => r.result.createObjectStore(STORE);
+    r.onsuccess = () => resolve(r.result);
+    r.onerror = () => reject(r.error);
+  });
+}
+
+export async function putSave(slot: string, d: SaveData): Promise<void> {
+  const db = await open();
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction(STORE, 'readwrite');
+    tx.objectStore(STORE).put(d, slot);
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
+  db.close();
+}
+
+export async function getSave(slot: string): Promise<SaveData | null> {
+  const db = await open();
+  const d = await new Promise<SaveData | null>((resolve, reject) => {
+    const r = db.transaction(STORE).objectStore(STORE).get(slot);
+    r.onsuccess = () => resolve((r.result as SaveData) ?? null);
+    r.onerror = () => reject(r.error);
+  });
+  db.close();
+  return d;
+}
+
+/** Saved slots with when they were saved. */
+export async function listSaves(): Promise<{ slot: string; savedAt: number; mode: string; clock: number }[]> {
+  const out: { slot: string; savedAt: number; mode: string; clock: number }[] = [];
+  for (const slot of ['autosave', 'manual']) {
+    const d = await getSave(slot).catch(() => null);
+    if (d) out.push({ slot, savedAt: d.savedAt, mode: d.mode, clock: d.clock });
+  }
+  return out;
+}

@@ -127,6 +127,14 @@ export class CarMesh {
     this.received = performance.now();
   }
 
+  /** Level of detail: far away, draw only each vehicle's first box (the body). */
+  private low = false;
+  setLowDetail(low: boolean): void {
+    if (low === this.low) return;
+    this.low = low;
+    this.geo.setDrawRange(0, low ? 36 : Infinity);
+  }
+
   /** Advance the interpolation factor; returns true while cars are still moving between ticks. */
   tick(now: number): boolean {
     const a = Math.min(1, (now - this.received) / TICK_MS);

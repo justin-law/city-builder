@@ -6,7 +6,8 @@ import { TrafficSim, type WorldData } from './traffic';
 export type ToWorker =
   | { type: 'world'; world: WorldData }
   | { type: 'speed'; speed: number }
-  | { type: 'return'; buf: ArrayBuffer };
+  | { type: 'return'; buf: ArrayBuffer }
+  | { type: 'clock'; t: number };
 
 export type FromWorker =
   | { type: 'cars'; buf: ArrayBuffer; n: number; nPeople: number; simMs: number; lights: Uint8Array }
@@ -36,6 +37,7 @@ self.onmessage = (e: MessageEvent<ToWorker>) => {
     dirty = true;
     sendJunctions();
   } else if (m.type === 'speed') speed = m.speed;
+  else if (m.type === 'clock') sim.gameTime = m.t; // loaded game: drivers pick up their schedules at this time
   else if (m.type === 'return') pool.push(m.buf);
 };
 
