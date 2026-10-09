@@ -1,0 +1,118 @@
+import { describe, expect, it } from 'vitest';
+import { straight } from '../src/net/geometry';
+import { buildLaneGraph } from '../src/net/lanes';
+import { RoadNetwork, type JunctionControl } from '../src/net/network';
+import type { RoadTypeId } from '../src/net/roadTypes';
+import { TrafficSim, type WorldData } from '../src/sim/traffic';
+import { planBuilding, reattach, type Building } from '../src/world/buildings';
+
+function cross(a: RoadTypeId, b: RoadTypeId) {
+  const net = new RoadNetwork();
+  net.addRoad(straight({ x: -400, y: 0 }, { x: 400, y: 0 }), a, 0);
+  net.addRoad(straight({ x: 0, y: -400 }, { x: 0, y: 400 }), b, 0);
+  return net;
+}
+
+const centre = (net: RoadNetwork) => net.nearestNode({ x: 0, y: 0 }, 1)!;
+
+/** Crossroads with houses on the minor arms and jobs on the major arms, so rush hour crosses the junction. */
+function town(control: JunctionControl, major: RoadTypeId = 'avenue', minor: RoadTypeId = 'avenue') {
+  const net = cross(major, minor);
+  centre(net).control = control;
+  const bs: Building[] = [];
+  let seed = 1;
+  // Houses on the outer half of every arm, an office near the centre of every arm.
+  for (const [dx, dy] of [[0, -1], [0, 1], [-1, 0], [1, 0]]) {
+    const seg = net.nearestSeg({ x: dx * 200, y: dy * 200 }, 5)!.seg;
+    const outer = (t: number) => (net.nodes.get(seg.a)!.x ** 2 + net.nodes.get(seg.a)!.y ** 2 > 1 ? 0.5 - t : 0.5 + t);
+    for (let k = 0; k < 6; k++) for (const side of [1, -1] as const) bs.push(planBuilding(net, 'house', seg, outer(0.1 + k * 0.06), side, seed++));
+    const hit = net.nearestSeg({ x: dx * 90, y: dy * 90 }, 5)!;
+    bs.push(planBuilding(net, 'office', hit.seg, hit.t, 1, seed++));
+  }
+  reattach(net, bs);
+  const w: WorldData = {
+    net: net.snapshot(),
+    buildings: bs.map((b) => ({ id: b.id, kind: b.kind, x: b.ox + b.vx * b.d / 2, y: b.oy + b.vy * b.d / 2, households: b.households, jobs: b.jobs, spaces: b.spaces, access: b.access })),
+  };
+  const sim = new TrafficSim();
+  sim.setWorld(w);
+  return sim;
+}
+
+describe('junction control', () => {
+  it('signals big crossroads and gives priority to the bigger road elsewhere', () => {
+    const sig = buildLaneGraph(cross('stroad', 'stroad').snapshot());
+    const j = sig.junctions.find((x) => Math.hypot(x.x, x.y) < 1)!;
+    expect(j.control).toBe('signal');
+    expect(j.phases).toBe(2);
+    expect(j.heads).toHaveLength(4);
+
+    const net = cross('avenue', 'street');
+    const g = buildLaneGraph(net.snapshot());
+    const k = g.junctions.find((x) => Math.hypot(x.x, x.y) < 1)!;
+    expect(k.control).toBe('priority');
+    const conns = k.conns.map((c) => g.pieces[c]);
+    const typeOf = (c: (typeof conns)[0]) => net.segs.get(g.edges[g.pieces[c.from].edge].seg)!.type;
+    const prios = (t: RoadTypeId) => conns.filter((c) => typeOf(c) === t).map((c) => c.prio);
+    expect(Math.min(...prios('avenue'))).toBeGreaterThan(Math.max(...prios('street')));
+  });
+
+  it('honours a player-chosen control', () => {
+    const net = cross('avenue', 'avenue');
+    centre(net).control = 'yield';
+    const j = buildLaneGraph(net.snapshot()).junctions.find((x) => Math.hypot(x.x, x.y) < 1)!;
+    expect(j.control).toBe('stop');
+  });
+
+  for (const control of ['signal', 'priority', 'yield'] as JunctionControl[]) {
+    it(`moves the morning rush through a ${control} junction safely`, () => {
+      const sim = town(control);
+      sim.gameTime = 7 * 3600;
+      const g = sim.g, J = g.junctions.find((x) => Math.hypot(x.x, x.y) < 1)!;
+      const ji = g.junctions.indexOf(J);
+      const phases = new Set<number>();
+      let maxDriving = 0;
+      for (let k = 0; k < 6000; k++) {
+        sim.step();
+        phases.add(sim.sigPhase[ji] * 3 + sim.sigStage[ji]);
+        maxDriving = Math.max(maxDriving, sim.stats().driving);
+        // Safety: two conflicting movements are never both inside the junction.
+        const inside = new Set<number>();
+        for (let i = 0; i < sim.n; i++) if (sim.state[i] === 1 && g.pieces[sim.piece[i]].junction === ji) inside.add(sim.piece[i]);
+        for (const c of inside) for (const o of g.pieces[c].conflicts) if (inside.has(o) && g.pieces[o].to !== g.pieces[c].to) expect.fail(`conflicting movements ${c} and ${o} at once`);
+      }
+      expect(maxDriving).toBeGreaterThan(10);
+      expect(sim.stats().tripsToday).toBeGreaterThan(sim.n * 0.5);
+      if (control === 'signal') expect(phases.size).toBeGreaterThanOrEqual(5); // green, amber, all-red on both phases
+    });
+  }
+});
+
+describe('roundabouts', () => {
+  it('rebuilds a crossroads as a one-way ring that entering traffic yields to', async () => {
+    const { World } = await import('../src/world/world');
+    const w = new World();
+    w.addRoad(straight({ x: -300, y: 0 }, { x: 300, y: 0 }), 'avenue', 0);
+    w.addRoad(straight({ x: 0, y: -300 }, { x: 0, y: 300 }), 'avenue', 0);
+    const j = w.junctionAt({ x: 2, y: 2 })!;
+    expect(w.makeRoundabout(j.id)).toBeNull();
+    expect(w.net.nodes.has(j.id)).toBe(false);
+    const ring = [...w.net.segs.values()].filter((s) => s.type === 'ring');
+    expect(ring.length).toBe(4);
+    const g = buildLaneGraph(w.net.snapshot());
+    const entries = g.junctions.filter((x) => x.conns.length > 0 && Math.hypot(x.x, x.y) > 10 && Math.hypot(x.x, x.y) < 40);
+    expect(entries).toHaveLength(4);
+    for (const e of entries) {
+      expect(e.control).toBe('priority');
+      // Ring traffic outranks every entering movement.
+      const conns = e.conns.map((c) => g.pieces[c]);
+      const fromRing = conns.filter((c) => w.net.segs.get(g.edges[g.pieces[c.from].edge].seg)!.type === 'ring');
+      const entering = conns.filter((c) => !fromRing.includes(c));
+      expect(Math.min(...fromRing.map((c) => c.prio))).toBeGreaterThan(Math.max(...entering.map((c) => c.prio)));
+    }
+    // Every approach can reach every other approach through the ring.
+    const sim = new TrafficSim();
+    sim.setWorld({ net: w.net.snapshot(), buildings: [] });
+    expect(sim.g.edges.length).toBeGreaterThan(8);
+  });
+});

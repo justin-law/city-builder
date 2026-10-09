@@ -29,6 +29,30 @@ export interface Piece {
   to: number;
   /** Connections: other connections that may not be used at the same time. */
   conflicts: number[];
+  /** Connections: junction index, right-of-way score (higher goes first) and signal phase. */
+  junction: number;
+  prio: number;
+  phase: number;
+  /** Connections: true when the movement merges into a lane other traffic also feeds (zip, smaller gap). */
+  merge: boolean;
+  /** Connections: entering a roundabout from outside it. */
+  ringEntry: boolean;
+}
+
+/** How a junction resolves who goes first. */
+export type ControlKind = 'none' | 'priority' | 'stop' | 'signal';
+export const CONTROL_CODE: Record<ControlKind, number> = { none: 0, priority: 1, stop: 2, signal: 3 };
+
+export interface Junction {
+  node: number;
+  x: number;
+  y: number;
+  control: ControlKind;
+  /** Connection piece ids through this junction. */
+  conns: number[];
+  /** Signals: number of phases, and one head per approach (stop line position and phase). */
+  phases: number;
+  heads: { x: number; y: number; h: number; a: number; phase: number }[];
 }
 
 /** One direction of travel along a segment. */
@@ -57,7 +81,10 @@ export interface LaneGraph {
   /** Edge ids per segment: [forward, backward] (-1 if one-way). */
   segEdges: Map<number, [number, number]>;
   shapes: Map<number, SegShape>;
+  junctions: Junction[];
 }
+
+const MOVE_BONUS: Record<string, number> = { right: 2, straight: 2, left: 1, u: 0 };
 
 interface Pt { x: number; y: number; h: number }
 
@@ -66,7 +93,7 @@ function resample(pts: Pt[]): { x: Float32Array; y: Float32Array; h: Float32Arra
   const cum = [0];
   for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y));
   const len = cum[cum.length - 1];
-  const n = Math.max(2, Math.ceil(len / STEP) + 1);
+  const n = Math.max(2, Math.ceil(len / STEP - 1e-4) + 1); // no duplicate end point when len is a multiple of STEP
   const x = new Float32Array(n), y = new Float32Array(n), h = new Float32Array(n);
   let j = 0;
   for (let i = 0; i < n; i++) {
@@ -128,7 +155,7 @@ export function buildLaneGraph(net: NetSnapshot): LaneGraph {
         });
         if (dir === 1) pts.reverse();
         const r = resample(pts);
-        const p = addPiece({ kind: 0, edge: edgeId, lane: k, len: r.len, x: r.x, y: r.y, h: r.h, speed: Math.min(type.speed, curveSpeed(r.x, r.y)), out: [], from: -1, to: -1, conflicts: [] });
+        const p = addPiece({ kind: 0, edge: edgeId, lane: k, len: r.len, x: r.x, y: r.y, h: r.h, speed: Math.min(type.speed, curveSpeed(r.x, r.y)), out: [], from: -1, to: -1, conflicts: [], junction: -1, prio: 0, phase: 0, merge: false, ringEntry: false });
         lanes.push(p.id);
       }
       const first = pieces[lanes[0]];
@@ -153,11 +180,23 @@ export function buildLaneGraph(net: NetSnapshot): LaneGraph {
   const laneEnd = (id: number) => { const p = pieces[id], n = p.x.length - 1; return { x: p.x[n], y: p.y[n], h: p.h[n], dx: p.x[n] - p.x[n - 1], dy: p.y[n] - p.y[n - 1] }; };
   const laneStart = (id: number) => { const p = pieces[id]; return { x: p.x[0], y: p.y[0], h: p.h[0], dx: p.x[1] - p.x[0], dy: p.y[1] - p.y[0] }; };
 
+  const junctions: Junction[] = [];
   for (const node of net.nodes) {
     const ins = inEdges.get(node.id) ?? [], outs = outEdges.get(node.id) ?? [];
     const degree = idx.segsAt.get(node.id)?.length ?? 0;
     const nodeConns: number[] = [];
+    const control = resolveControl(node.control ?? 'auto', ins, degree, net);
+    const jid = junctions.length;
+    const phaseOf = control === 'signal' ? signalPhases(ins, laneEnd) : new Map<number, number>();
+    const junction: Junction = { node: node.id, x: node.x, y: node.y, control, conns: nodeConns, phases: Math.max(1, new Set(phaseOf.values()).size), heads: [] };
+    junctions.push(junction);
     for (const ein of ins) {
+      const rank = control === 'priority' || control === 'none' ? ROAD_TYPES[segType(net, ein.seg)].rank : 0;
+      const phase = phaseOf.get(ein.id) ?? 0;
+      if (control === 'signal') {
+        const e = laneEnd(ein.lanes[ein.lanes.length - 1]), d = norm2(e.dx, e.dy);
+        junction.heads.push({ x: e.x + d.y * 2.6, y: e.y - d.x * 2.6, h: e.h, a: Math.atan2(d.y, d.x), phase });
+      }
       const endIn = laneEnd(ein.lanes[0]);
       const dIn = norm2(endIn.dx, endIn.dy);
       // Classify every possible exit.
@@ -174,7 +213,10 @@ export function buildLaneGraph(net: NetSnapshot): LaneGraph {
       for (const ex of exits) {
         const nIn = ein.lanes.length, nOut = ex.eo.lanes.length;
         const pairs: [number, number][] = [];
-        if (ex.kind === 'right') pairs.push([nIn - 1, nOut - 1]);
+        if (exits.length === 1 && ex.kind !== 'u') {
+          // The only way on (a roundabout entry, a lane drop): every lane feeds it, aligned from the outside.
+          for (let i = 0; i < nIn; i++) pairs.push([i, Math.max(0, Math.min(nOut - 1, i - (nIn - nOut)))]);
+        } else if (ex.kind === 'right') pairs.push([nIn - 1, nOut - 1]);
         else if (ex.kind === 'left' || ex.kind === 'u') pairs.push([0, 0]);
         else {
           // Straight, merge or diverge. Align lanes from the outside when this exit branches off to the
@@ -203,7 +245,11 @@ export function buildLaneGraph(net: NetSnapshot): LaneGraph {
           }
           const r = resample(pts);
           const speedLimit = Math.min(pieces[src].speed, pieces[dst].speed);
-          const conn = addPiece({ kind: 1, edge: -1, lane: -1, len: Math.max(0.5, r.len), x: r.x, y: r.y, h: r.h, speed: Math.min(speedLimit, curveSpeed(r.x, r.y)), out: [], from: src, to: dst, conflicts: [] });
+          const conn = addPiece({
+            kind: 1, edge: -1, lane: -1, len: Math.max(0.5, r.len), x: r.x, y: r.y, h: r.h, speed: Math.min(speedLimit, curveSpeed(r.x, r.y)), out: [], from: src, to: dst, conflicts: [],
+            junction: jid, prio: rank * 4 + MOVE_BONUS[ex.kind], phase, merge: false,
+            ringEntry: ROAD_TYPES[segType(net, ex.eo.seg)].id === 'ring' && segType(net, ein.seg) !== 'ring',
+          });
           pieces[src].out.push(conn.id);
           nodeConns.push(conn.id);
           if (!ein.out.includes(ex.eo.id)) ein.out.push(ex.eo.id);
@@ -215,14 +261,53 @@ export function buildLaneGraph(net: NetSnapshot): LaneGraph {
       for (let b = a + 1; b < nodeConns.length; b++) {
         const pa = pieces[nodeConns[a]], pb = pieces[nodeConns[b]];
         if (pa.from === pb.from) continue; // diverging from one lane never conflicts
-        if (pa.to === pb.to || pathsCross(pa, pb)) {
+        const same = pa.to === pb.to;
+        if (same || pathsCross(pa, pb)) {
           pa.conflicts.push(pb.id);
           pb.conflicts.push(pa.id);
+          // Zip merges accept short gaps; roundabout entries yield properly.
+          if (same && segType(net, edges[pieces[pa.to].edge].seg) !== 'ring') pa.merge = pb.merge = true;
         }
       }
     }
   }
-  return { pieces, edges, segEdges, shapes };
+  return { pieces, edges, segEdges, shapes, junctions };
+}
+
+function segType(net: NetSnapshot, id: number) {
+  return net.segs.find((s) => s.id === id)!.type;
+}
+
+/**
+ * Pick the control for a junction. Auto: signals where three or more approaches
+ * are stroads, priority to the bigger road elsewhere (signals cost more time than they save at lighter flows). Highways, ramps
+ * and roundabouts always use priority (merges yield, the ring has right of way).
+ */
+function resolveControl(want: string, ins: Edge[], degree: number, net: NetSnapshot): ControlKind {
+  if (degree <= 2 || ins.length < 2) return 'none';
+  const types = ins.map((e) => segType(net, e.seg));
+  const grade = types.some((t) => t === 'highway' || t === 'ramp' || t === 'ring');
+  if (want === 'signal' && !grade) return 'signal';
+  if (want === 'yield' && !grade) return 'stop';
+  if (want === 'priority' || grade) return 'priority';
+  return types.filter((t) => ROAD_TYPES[t].rank >= 3).length >= 3 ? 'signal' : 'priority';
+}
+
+/** Group approaches into signal phases: roughly opposite approaches share a phase. */
+function signalPhases(ins: Edge[], laneEnd: (id: number) => { dx: number; dy: number }): Map<number, number> {
+  const out = new Map<number, number>();
+  const dirs = ins.map((e) => { const l = laneEnd(e.lanes[0]); return norm2(l.dx, l.dy); });
+  let phase = 0;
+  for (let i = 0; i < ins.length; i++) {
+    if (out.has(ins[i].id)) continue;
+    out.set(ins[i].id, phase);
+    for (let j = i + 1; j < ins.length; j++) {
+      if (out.has(ins[j].id)) continue;
+      if (dirs[i].x * dirs[j].x + dirs[i].y * dirs[j].y < -0.7) { out.set(ins[j].id, phase); break; }
+    }
+    phase++;
+  }
+  return out;
 }
 
 function norm2(x: number, y: number): V2 {

@@ -25,6 +25,7 @@ what comes later.
 | Stroad | 3 | 70 km/h | yes | yes | Strip-mall land; dangerous and slow in practice |
 | Highway | 3 (one carriageway) | 110 km/h | **no** | no | Drawn as two parallel carriageways |
 | Ramp | 1 | 60 km/h | no | no | Connects highways to roads |
+| Ring | 1 | 40 km/h | no | no | Built by the Roundabout tool, never drawn directly |
 
 **Add lane / Remove lane** changes lanes per direction on any segment within
 the type's limits (1–6), widening the road geometry. Lanes cost money to
@@ -37,19 +38,54 @@ build and maintain.
 - At a node, **connections** join incoming lanes to outgoing lanes:
   right turns from the outermost lane, left turns from the innermost lane,
   straight-through from all lanes. One-lane roads allow every movement.
-  Dead ends allow U-turns.
+  Dead ends allow U-turns. When an approach has only one way on (a
+  roundabout entry), every lane feeds it.
+- A car stuck in a lane with no connection to its next road (too late to
+  change lanes) takes any open exit and re-routes.
 - Each connection is a short Bézier path through the junction. Two
   connections **conflict** if their paths cross or they merge into the same
   outgoing lane.
 
 ## 2. Junction control
 
-| Control | Status | Rule |
+Every junction has a control, chosen automatically or by the player
+(Junctions tools, or the junction inspector).
+
+| Control | Rule |
+|---|---|
+| Priority (default) | Each movement has a priority: road rank × 4 plus a turn bonus (right/straight 2, left 1, U-turn 0). A movement waits while a higher-priority conflicting car will arrive within 4 s (2 s for zip merges, 3 s for roundabout entries). Ranks: street 0, ramp 1, avenue 2, stroad 3, highway 5, ring 6 |
+| Traffic signals | Opposite approaches share a phase. Actuated: at least 7 s green, extended while cars keep arriving (2.5 s gap-out), at most 35 s when another phase is waiting; 3 s amber, 1.5 s all-red. Left turns on green yield to oncoming traffic |
+| All-way stop | Every car stops at the line, then first come, first served |
+| Roundabout | A one-lane, one-way ring (counter-clockwise). Ring traffic has the highest rank, so entries yield |
+
+Auto picks signals where three or more stroad approaches meet, and
+priority everywhere else; highway, ramp and ring junctions always use
+priority. Every control also keeps these rules:
+
+- **Conflicts:** a car never enters a connection that crosses one in use.
+  For two paths merging into the same lane, only the last car on the other
+  path matters, and only if it reaches the merge within the gap time.
+- **Don't block the box:** the exit lane must have room.
+- Cars announce when they will reach each connection (sent to the next
+  step), so lower-priority movements can judge gaps. Cars that are held
+  themselves don't announce, which avoids yield cycles.
+
+Each junction tracks average wait per car and the current queue; the
+inspector shows both.
+
+**Measured in the demo town (06:00–10:00, trips completed):**
+
+| Setup | Trips | Rush-hour speed |
 |---|---|---|
-| Yield (first come, first served) | **Implemented** | A car may enter a connection only if no conflicting connection is occupied, and its exit lane has room ("don't block the box") |
-| Priority roads | Planned | Higher road class has right of way |
-| Traffic signals | Planned | Phases per approach, green split by demand |
-| Roundabouts | Planned | Yield to circulating traffic |
+| Old first-come junctions (no gaps) | 310 | 23.5 km/h |
+| Auto (priority) | 295–307 | 22.5–24 km/h |
+| Signals at the two stroad × avenue crossings | 267 | 20 km/h |
+| Every junction an all-way stop | 199 | 14 km/h |
+| Roundabouts at three avenue junctions | 221 | 15 km/h |
+
+Signals cost time at these flows and only pay off where two busy roads
+cross. Single-lane roundabouts suit balanced, moderate flows, and they
+back up when one road is a stroad.
 
 ## 3. Vehicles
 

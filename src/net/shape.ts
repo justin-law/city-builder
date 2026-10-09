@@ -63,6 +63,8 @@ export function junctionRadius(idx: NetIndex, n: number): number {
   }
   let w = 0;
   for (const s of segs) w = Math.max(w, widthOf(s));
+  // Roundabout entries: keep the ring mostly lanes, so its capacity is visible to the sim.
+  if (segs.some((s) => s.type === 'ring')) return w / 4 + 4;
   return w / 2 + 3;
 }
 

@@ -37,6 +37,14 @@ const PARKED = 0, DRIVING = 1;
 const HOME = -1, WORK = -2;
 const REF_TRIP = 210; // seconds; trips faster than this induce extra demand
 
+// Junction control (simulated seconds)
+const GAP = 4; // a minor movement needs this much time before a major car arrives
+const MERGE_GAP = 2; // zip merges accept a shorter gap
+const RING_GAP = 3; // roundabout entries: circulating traffic is slow and close
+const SIG = { minGreen: 7, maxGreen: 35, amber: 3, allRed: 1.5, gapOut: 2.5 } as const;
+/** gateOpen results */
+const OPEN = 0, BUSY = 1, FULL = 2, HELD = 3;
+
 interface Leg {
   /** Earliest departure (absolute game seconds); 0 = as soon as the previous dwell ends. */
   at: number;
@@ -145,6 +153,23 @@ export class TrafficSim {
   private rank = new Int32Array(0);
   /** Cars that joined a lane during this step (not yet in the sorted lists). */
   private fresh: number[] = [];
+  /** Per connection: soonest arrival (s) of a car that intends to use it, this step and last step. */
+  private reqNow = new Float32Array(0);
+  private reqPrev = new Float32Array(0);
+
+  // junctions: signal state and delay statistics
+  sigPhase = new Int16Array(0);
+  /** 0 green, 1 amber, 2 all red */
+  sigStage = new Uint8Array(0);
+  private sigT = new Float32Array(0);
+  /** Seconds since a car last entered the junction on green. */
+  private sigIdle = new Float32Array(0);
+  private jWait = new Float32Array(0);
+  private jPass = new Float32Array(0);
+  /** Smoothed average delay per car (s) and current queue per junction. */
+  jDelay = new Float32Array(0);
+  jQueue = new Float32Array(0);
+  private jQueueNow = new Int32Array(0);
 
   // per-edge speeds
   edgeSpeed = new Float32Array(0);
@@ -221,6 +246,18 @@ export class TrafficSim {
     this.rebuildDrivers();
     this.occ = new Int32Array(g.pieces.length);
     this.pStart = new Int32Array(g.pieces.length + 1);
+    this.reqNow = new Float32Array(g.pieces.length).fill(Infinity);
+    this.reqPrev = new Float32Array(g.pieces.length).fill(Infinity);
+    const nj = g.junctions.length;
+    this.sigPhase = new Int16Array(nj);
+    this.sigStage = new Uint8Array(nj);
+    this.sigT = new Float32Array(nj);
+    this.sigIdle = new Float32Array(nj);
+    this.jWait = new Float32Array(nj);
+    this.jPass = new Float32Array(nj);
+    this.jDelay = new Float32Array(nj);
+    this.jQueue = new Float32Array(nj);
+    this.jQueueNow = new Int32Array(nj);
   }
 
   /** Recreate driver arrays, keeping schedules and locations of drivers whose homes still exist. */
@@ -550,16 +587,68 @@ export class TrafficSim {
     return best;
   }
 
-  /** May a car enter connection c now? (No conflicting movement in use, and room after it.) */
-  private gateOpen(c: number): boolean {
+  /**
+   * May a car `toEnd` metres before connection c, at speed v, enter it now?
+   * HELD: red light, stop sign, or yielding to a higher-priority car on its way.
+   * BUSY: a conflicting movement is in the junction. FULL: no room after it.
+   */
+  private gateOpen(c: number, toEnd: number, v: number): number {
     const g = this.g, p = g.pieces[c];
-    for (const k of p.conflicts) if (this.occ[k] > 0) return false;
+    const j = g.junctions[p.junction];
+    if (j.control === 'signal') {
+      const stage = this.sigStage[p.junction];
+      if (this.sigPhase[p.junction] !== p.phase || stage === 2) return HELD;
+      // Amber: stop if you comfortably can.
+      if (stage === 1 && toEnd > (v * v) / (2 * 4) + 1) return HELD;
+    } else if (j.control === 'stop' && (toEnd > 3 || v > 1.5)) return HELD;
+    const gap = p.merge ? MERGE_GAP : p.ringEntry ? RING_GAP : GAP;
+    for (const k of p.conflicts) {
+      if (this.occ[k] === 0) continue;
+      if (g.pieces[k].to !== p.to) return BUSY; // crossing paths: wait until the junction is clear
+      // Merging into the same lane: only the last car on the other path matters, and only if it is close.
+      const listed = this.pStart[k + 1] - this.pStart[k];
+      if (listed < this.occ[k]) return BUSY; // a car just entered it this step
+      const last = this.order[this.pStart[k + 1] - 1];
+      if (this.piece[last] !== k || (g.pieces[k].len - this.s[last]) / Math.max(1, this.v[last]) < gap) return BUSY;
+    }
+    for (const k of p.conflicts) if (g.pieces[k].prio > p.prio && this.reqPrev[k] < gap) return HELD;
     const tgt = p.to, cnt = this.pStart[tgt + 1] - this.pStart[tgt];
     if (cnt > 0) {
       const last = this.order[this.pStart[tgt + 1] - 1];
-      if (this.piece[last] === tgt && this.s[last] < CAR_LEN + 2) return false;
+      if (this.piece[last] === tgt && this.s[last] < CAR_LEN + 2) return FULL;
     }
-    return true;
+    return OPEN;
+  }
+
+  /** Actuated signals: hold green while cars keep coming, switch when another phase is waiting. */
+  private updateSignals(dt: number): void {
+    const g = this.g, P = g.pieces;
+    for (let j = 0; j < g.junctions.length; j++) {
+      const J = g.junctions[j];
+      if (J.control !== 'signal') continue;
+      this.sigT[j] += dt;
+      this.sigIdle[j] += dt;
+      const t = this.sigT[j], stage = this.sigStage[j], ph = this.sigPhase[j];
+      if (stage === 1) { if (t >= SIG.amber) { this.sigStage[j] = 2; this.sigT[j] = 0; } continue; }
+      if (stage === 2) {
+        if (t < SIG.allRed) continue;
+        // Next phase with demand (or simply the next one).
+        let next = (ph + 1) % J.phases;
+        for (let k = 1; k <= J.phases; k++) {
+          const q = (ph + k) % J.phases;
+          if (J.conns.some((c) => P[c].phase === q && this.reqNow[c] < 30)) { next = q; break; }
+        }
+        this.sigPhase[j] = next; this.sigStage[j] = 0; this.sigT[j] = 0;
+        continue;
+      }
+      if (t < SIG.minGreen) continue;
+      let here = this.sigIdle[j] < SIG.gapOut, other = false;
+      for (const c of J.conns) {
+        const r = this.reqNow[c];
+        if (P[c].phase === ph) { if (r < SIG.gapOut) here = true; } else if (r < 30) other = true;
+      }
+      if (other && (!here || t >= SIG.maxGreen)) { this.sigStage[j] = 1; this.sigT[j] = 0; }
+    }
   }
 
   // ================================================================ stepping
@@ -576,7 +665,10 @@ export class TrafficSim {
     }
     this.buildLists();
     this.departures();
+    const r = this.reqPrev; this.reqPrev = this.reqNow; this.reqNow = r; r.fill(Infinity);
+    this.jQueueNow.fill(0);
     this.moveCars(dt);
+    this.updateSignals(dt);
     this.statAcc += dt;
     if (this.statAcc >= 1) this.updateEdgeStats();
     this.lastStepMs = performance.now() - t0;
@@ -725,9 +817,18 @@ export class TrafficSim {
         const conn = this.plan[i];
         const look = Math.max(25, (v * v) / (2 * Bk) + 10);
         if (conn < 0) gateClosed = true;
-        else if (toEnd < look && !this.gateOpen(conn)) gateClosed = true;
+        else if (toEnd < look) {
+          const gate = this.gateOpen(conn, toEnd, v);
+          if (gate !== OPEN) gateClosed = true;
+          // Announce ourselves to lower-priority movements (unless we are held or blocked ourselves).
+          if (gate !== HELD) { const t = toEnd / Math.max(1, v); if (t < this.reqNow[conn]) this.reqNow[conn] = t; }
+          else if (gate === HELD && P[conn].junction >= 0) { this.reqNow[conn] = Math.min(this.reqNow[conn], 29); }
+          if (gateClosed && v < 0.5 && toEnd < 30) { const jn = P[conn].junction; this.jWait[jn] += dt; this.jQueueNow[jn]++; }
+        }
         if (conn >= 0) v0 = Math.min(v0, Math.sqrt(P[conn].speed ** 2 + 2 * Bk * Math.max(0, toEnd)));
         if (gateClosed) a = Math.min(a, idm(v, v0, toEnd - 0.5, v));
+        // Wrong lane at the end of the road with no way to change: take any exit and re-route.
+        if (conn < 0 && toEnd < 3 && v < 0.5) { this.unstick(i); continue; }
       }
       if (lastEdge) {
         const d = this.destS[i] - s;
@@ -787,6 +888,8 @@ export class TrafficSim {
           if (conn < 0 || lastEdge) { s = p.len - 0.01; this.v[i] = 0; break; }
           s -= p.len;
           this.occ[pid]--; this.occ[conn]++;
+          this.jPass[P[conn].junction]++;
+          this.sigIdle[P[conn].junction] = 0;
           pid = conn; p = P[conn];
           this.plan[i] = -1;
         } else {
@@ -812,7 +915,7 @@ export class TrafficSim {
   private unstick(i: number): void {
     const P = this.g.pieces, pid = this.piece[i];
     this.stuck[i] = 0;
-    const outs = P[pid].out.filter((c) => this.gateOpen(c));
+    const outs = P[pid].out.filter((c) => this.gateOpen(c, 0, 0) === OPEN);
     if (!outs.length) return;
     const c = outs[(this.rnd() * outs.length) | 0];
     const nextEdge = P[P[c].to].edge;
@@ -879,6 +982,13 @@ export class TrafficSim {
     this.edgeSum.fill(0);
     this.edgeCnt.fill(0);
     this.induced = clamp((REF_TRIP / Math.max(30, this.tripEma)) ** 0.6, 0.5, 2);
+    for (let j = 0; j < this.jDelay.length; j++) {
+      if (this.jPass[j] > 0 || this.jWait[j] > 0) this.jDelay[j] += (this.jWait[j] / Math.max(1, this.jPass[j]) - this.jDelay[j]) * Math.min(1, k * 2);
+      else this.jDelay[j] *= 1 - k;
+      this.jQueue[j] = this.jQueueNow[j];
+    }
+    this.jWait.fill(0);
+    this.jPass.fill(0);
     this.statAcc = 0;
   }
 

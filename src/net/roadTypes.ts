@@ -1,6 +1,6 @@
 import { LANE_W } from '../config';
 
-export type RoadTypeId = 'street' | 'avenue' | 'stroad' | 'highway' | 'ramp';
+export type RoadTypeId = 'street' | 'avenue' | 'stroad' | 'highway' | 'ramp' | 'ring';
 
 export interface RoadType {
   id: RoadTypeId;
@@ -20,17 +20,22 @@ export interface RoadType {
   cost: number;
   /** Default elevation level the tool uses. */
   level: number;
+  /** Right-of-way rank at priority junctions (higher goes first). */
+  rank: number;
+  /** Hidden from the road palette (built by other tools). */
+  hidden?: boolean;
   blurb: string;
 }
 
 const kmh = (v: number) => v / 3.6;
 
 export const ROAD_TYPES: Record<RoadTypeId, RoadType> = {
-  street: { id: 'street', name: 'Street', lanes: 1, minLanes: 1, maxLanes: 2, speed: kmh(40), oneWay: false, access: true, median: 0, shoulder: 1.5, cost: 40, level: 0, blurb: 'Quiet suburban street. Houses and driveways.' },
-  avenue: { id: 'avenue', name: 'Avenue', lanes: 2, minLanes: 1, maxLanes: 4, speed: kmh(60), oneWay: false, access: true, median: 1, shoulder: 1.5, cost: 70, level: 0, blurb: 'Collector road with a painted median.' },
-  stroad: { id: 'stroad', name: 'Stroad', lanes: 3, minLanes: 2, maxLanes: 6, speed: kmh(70), oneWay: false, access: true, median: 3.5, shoulder: 1.5, cost: 90, level: 0, blurb: 'Half street, half road, all parking lots. Strip malls love it.' },
-  highway: { id: 'highway', name: 'Highway', lanes: 3, minLanes: 2, maxLanes: 6, speed: kmh(110), oneWay: true, access: false, median: 0, shoulder: 3, cost: 160, level: 1, blurb: 'Divided highway, drawn as two carriageways. No driveways: use ramps.' },
-  ramp: { id: 'ramp', name: 'Ramp', lanes: 1, minLanes: 1, maxLanes: 2, speed: kmh(60), oneWay: true, access: false, median: 0, shoulder: 1.5, cost: 120, level: 0, blurb: 'One-way link between highways and roads.' },
+  street: { id: 'street', name: 'Street', lanes: 1, minLanes: 1, maxLanes: 2, speed: kmh(40), oneWay: false, access: true, median: 0, shoulder: 1.5, cost: 40, level: 0, rank: 0, blurb: 'Quiet suburban street. Houses and driveways.' },
+  avenue: { id: 'avenue', name: 'Avenue', lanes: 2, minLanes: 1, maxLanes: 4, speed: kmh(60), oneWay: false, access: true, median: 1, shoulder: 1.5, cost: 70, level: 0, rank: 2, blurb: 'Collector road with a painted median.' },
+  stroad: { id: 'stroad', name: 'Stroad', lanes: 3, minLanes: 2, maxLanes: 6, speed: kmh(70), oneWay: false, access: true, median: 3.5, shoulder: 1.5, cost: 90, level: 0, rank: 3, blurb: 'Half street, half road, all parking lots. Strip malls love it.' },
+  highway: { id: 'highway', name: 'Highway', lanes: 3, minLanes: 2, maxLanes: 6, speed: kmh(110), oneWay: true, access: false, median: 0, shoulder: 3, cost: 160, level: 1, rank: 5, blurb: 'Divided highway, drawn as two carriageways. No driveways: use ramps.' },
+  ramp: { id: 'ramp', name: 'Ramp', lanes: 1, minLanes: 1, maxLanes: 2, speed: kmh(60), oneWay: true, access: false, median: 0, shoulder: 1.5, cost: 120, level: 0, rank: 1, blurb: 'One-way link between highways and roads.' },
+  ring: { id: 'ring', name: 'Roundabout', lanes: 1, minLanes: 1, maxLanes: 1, speed: kmh(40), oneWay: true, access: false, median: 0, shoulder: 1.2, cost: 80, level: 0, rank: 6, hidden: true, blurb: 'One-way ring. Entering traffic yields to traffic already circulating.' },
 };
 
 /** Total paved width of a road. */

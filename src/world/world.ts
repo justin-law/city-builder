@@ -1,5 +1,5 @@
-import { offsetCubic, reverse, tangent, right, type Cubic, type V2 } from '../net/geometry';
-import { RoadNetwork, type RSeg } from '../net/network';
+import { bez, dist, offsetCubic, reverse, tangent, right, type Cubic, type V2 } from '../net/geometry';
+import { RoadNetwork, type JunctionControl, type RNode, type RSeg } from '../net/network';
 import { ROAD_TYPES, highwaySpacing, type RoadTypeId } from '../net/roadTypes';
 import { indexNet, sampleShape, segShape } from '../net/shape';
 import type { WorldData } from '../sim/traffic';
@@ -37,6 +37,80 @@ export class World {
     if (type !== 'highway') return this.net.addRoad(c, type, level);
     const gap = highwaySpacing(ROAD_TYPES.highway.lanes) / 2;
     return [...this.net.addRoad(offsetCubic(c, gap), type, level), ...this.net.addRoad(reverse(offsetCubic(c, -gap)), type, level)];
+  }
+
+  // ------------------------------------------------------------ junctions
+
+  /** The junction (a node joining three or more roads) under point p. */
+  junctionAt(p: V2): RNode | null {
+    let best: RNode | null = null, bd = Infinity;
+    for (const n of this.net.nodes.values()) {
+      const d = dist(n, p);
+      if (d >= bd || d > 16) continue;
+      if (this.net.segsAt(n.id).length < 3) continue;
+      best = n; bd = d;
+    }
+    return best;
+  }
+
+  setControl(node: number, control: JunctionControl): void {
+    const n = this.net.nodes.get(node);
+    if (!n) return;
+    n.control = control;
+    this.net.version++;
+  }
+
+  /**
+   * Replace a junction with a one-way ring: every road is cut back to the ring,
+   * and ring arcs join them counter-clockwise (traffic keeps right). Entering
+   * traffic yields to the ring. Returns an error message, or null on success.
+   */
+  makeRoundabout(nodeId: number): string | null {
+    const net = this.net, node = net.nodes.get(nodeId);
+    if (!node) return 'No junction there';
+    const segs = net.segsAt(nodeId);
+    if (segs.length < 3) return 'A roundabout needs three or more roads meeting';
+    if (segs.some((s) => s.type === 'highway' || s.type === 'ramp' || s.type === 'ring')) return 'Highways and ramps need interchanges, not roundabouts';
+    const hw = Math.max(...segs.map((s) => net.halfWidth(s)));
+    const R = hw + 14;
+    // Where each road crosses the ring.
+    const cuts: { seg: RSeg; t: number }[] = [];
+    for (const s of segs) {
+      const c = net.cubic(s);
+      const atA = s.a === nodeId;
+      const far = atA ? c.p3 : c.p0;
+      if (dist(far, node) < R + 10) return 'Roads are too short here for a roundabout';
+      let lo = atA ? 0 : 1, hi = atA ? 1 : 0;
+      for (let k = 0; k < 30; k++) {
+        const mid = (lo + hi) / 2;
+        if (dist(bez(c, mid), node) < R) lo = mid; else hi = mid;
+      }
+      cuts.push({ seg: s, t: (lo + hi) / 2 });
+    }
+    const ringNodes = cuts.map(({ seg, t }) => net.splitSeg(seg.id, t));
+    for (const s of net.segsAt(nodeId)) net.removeSeg(s.id);
+    const ang = (n: RNode) => Math.atan2(n.y - node.y, n.x - node.x);
+    const ring = ringNodes.map((n) => ({ n, a: ang(n) })).sort((p, q) => p.a - q.a);
+    const at = (a: number): V2 => ({ x: node.x + Math.cos(a) * R, y: node.y + Math.sin(a) * R });
+    for (let i = 0; i < ring.length; i++) {
+      const next = ring[(i + 1) % ring.length];
+      const a0 = ring[i].a;
+      let a1 = next.a;
+      if (a1 <= a0) a1 += Math.PI * 2;
+      const pieces = Math.ceil((a1 - a0) / (Math.PI / 2 + 0.1));
+      for (let k = 0; k < pieces; k++) {
+        const t0 = a0 + ((a1 - a0) * k) / pieces, t1 = a0 + ((a1 - a0) * (k + 1)) / pieces;
+        const h = (4 / 3) * Math.tan((t1 - t0) / 4) * R;
+        const p0 = k === 0 ? { x: ring[i].n.x, y: ring[i].n.y } : at(t0);
+        const p3 = k === pieces - 1 ? { x: next.n.x, y: next.n.y } : at(t1);
+        const c: Cubic = {
+          p0, p1: { x: p0.x - Math.sin(t0) * h, y: p0.y + Math.cos(t0) * h },
+          p2: { x: p3.x + Math.sin(t1) * h, y: p3.y - Math.cos(t1) * h }, p3,
+        };
+        net.addRoad(c, 'ring', node.level, 1); // single lane: arcs are too short to change lanes
+      }
+    }
+    return null;
   }
 
   // ------------------------------------------------------------ buildings

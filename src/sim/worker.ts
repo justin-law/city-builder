@@ -1,5 +1,6 @@
 /// <reference lib="webworker" />
 import { SIM_DT, TICK_MS } from '../config';
+import { CONTROL_CODE } from '../net/lanes';
 import { TrafficSim, type WorldData } from './traffic';
 
 export type ToWorker =
@@ -8,8 +9,17 @@ export type ToWorker =
   | { type: 'return'; buf: ArrayBuffer };
 
 export type FromWorker =
-  | { type: 'cars'; buf: ArrayBuffer; n: number; simMs: number }
-  | { type: 'stats'; stats: ReturnType<TrafficSim['stats']>; edgeRatio: Float32Array; edgeVol: Float32Array; occupancy: Int32Array };
+  | { type: 'cars'; buf: ArrayBuffer; n: number; simMs: number; lights: Uint8Array }
+  | { type: 'stats'; stats: ReturnType<TrafficSim['stats']>; edgeRatio: Float32Array; edgeVol: Float32Array; occupancy: Int32Array; jDelay: Float32Array; jQueue: Float32Array }
+  | { type: 'junctions'; info: JunctionInfo };
+
+/** Junction layout for the main thread: node ids, resolved control, and signal heads. */
+export interface JunctionInfo {
+  nodes: Int32Array;
+  control: Uint8Array;
+  /** x, y, height, angle per signal head */
+  heads: Float32Array;
+}
 
 const sim = new TrafficSim();
 let speed = 1;
@@ -24,6 +34,7 @@ self.onmessage = (e: MessageEvent<ToWorker>) => {
     sim.setWorld(m.world);
     ready = true;
     dirty = true;
+    sendJunctions();
   } else if (m.type === 'speed') speed = m.speed;
   else if (m.type === 'return') pool.push(m.buf);
 };
@@ -39,7 +50,7 @@ function tick() {
     let buf = pool.pop();
     if (!buf || buf.byteLength < need) buf = new ArrayBuffer(need * 1.25);
     sim.writePositions(new Float32Array(buf, 0, sim.n * 4));
-    const msg: FromWorker = { type: 'cars', buf, n: sim.n, simMs };
+    const msg: FromWorker = { type: 'cars', buf, n: sim.n, simMs, lights: lights() };
     (self as DedicatedWorkerGlobalScope).postMessage(msg, [buf]);
   }
   if (ticks++ % 10 === 0) sendStats();
@@ -58,8 +69,36 @@ function sendStats() {
     occ[b * 2] = o.used;
     occ[b * 2 + 1] = o.total;
   }
-  const msg: FromWorker = { type: 'stats', stats: sim.stats(), edgeRatio: ratio, edgeVol: vol, occupancy: occ };
-  (self as DedicatedWorkerGlobalScope).postMessage(msg, [ratio.buffer, vol.buffer, occ.buffer]);
+  const jDelay = sim.jDelay.slice(), jQueue = sim.jQueue.slice();
+  const msg: FromWorker = { type: 'stats', stats: sim.stats(), edgeRatio: ratio, edgeVol: vol, occupancy: occ, jDelay, jQueue };
+  (self as DedicatedWorkerGlobalScope).postMessage(msg, [ratio.buffer, vol.buffer, occ.buffer, jDelay.buffer, jQueue.buffer]);
+}
+
+/** Signal heads in junction order: (junction, phase) for each. */
+let headRefs: [number, number][] = [];
+
+function sendJunctions() {
+  const J = sim.g.junctions;
+  headRefs = [];
+  const heads: number[] = [];
+  J.forEach((j, ji) => { for (const h of j.heads) { headRefs.push([ji, h.phase]); heads.push(h.x, h.y, h.h, h.a); } });
+  const info: JunctionInfo = {
+    nodes: Int32Array.from(J.map((j) => j.node)),
+    control: Uint8Array.from(J.map((j) => CONTROL_CODE[j.control])),
+    heads: Float32Array.from(heads),
+  };
+  const msg: FromWorker = { type: 'junctions', info };
+  (self as DedicatedWorkerGlobalScope).postMessage(msg);
+}
+
+/** 0 red, 1 amber, 2 green per signal head. */
+function lights(): Uint8Array {
+  const out = new Uint8Array(headRefs.length);
+  for (let k = 0; k < headRefs.length; k++) {
+    const [j, ph] = headRefs[k];
+    out[k] = sim.sigPhase[j] !== ph || sim.sigStage[j] === 2 ? 0 : sim.sigStage[j] === 1 ? 1 : 2;
+  }
+  return out;
 }
 
 setInterval(tick, TICK_MS);

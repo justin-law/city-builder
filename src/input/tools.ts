@@ -1,13 +1,21 @@
 import * as THREE from 'three';
 import { LEVEL_H } from '../config';
 import { bez, cubicLength, quadToCubic, straight, tangent, type Cubic, type V2 } from '../net/geometry';
-import type { RSeg } from '../net/network';
+import type { RNode, RSeg } from '../net/network';
 import { ROAD_TYPES, roadWidth, highwaySpacing, type RoadTypeId } from '../net/roadTypes';
 import { lotCorners, type Building, type BuildingKind } from '../world/buildings';
 import type { World } from '../world/world';
 import type { View } from '../render/view';
 
-export type ToolId = 'inspect' | 'road' | 'addLane' | 'removeLane' | 'bulldoze' | 'subdivide' | BuildingKind;
+export type JunctionTool = 'signal' | 'priority' | 'stop' | 'roundabout';
+export type ToolId = 'inspect' | 'road' | 'addLane' | 'removeLane' | 'bulldoze' | 'subdivide' | JunctionTool | BuildingKind;
+export const JUNCTION_TOOLS: Record<JunctionTool, { label: string; title: string }> = {
+  signal: { label: 'Traffic lights', title: 'Click a junction: signals take turns by direction, timed to demand' },
+  priority: { label: 'Priority road', title: 'Click a junction: the bigger road goes first, side streets wait for a gap' },
+  stop: { label: 'All-way stop', title: 'Click a junction: everyone stops, then goes in turn' },
+  roundabout: { label: 'Roundabout', title: 'Click a junction: replace it with a one-way ring. Entering traffic yields.' },
+};
+const isJunctionTool = (t: ToolId): t is JunctionTool => t in JUNCTION_TOOLS;
 
 export interface ToolEvents {
   onInfo(html: string | null): void;
@@ -30,7 +38,7 @@ export class Tools {
   private readonly ghostMat = new THREE.MeshBasicMaterial({ color: GOOD, transparent: true, opacity: 0.45, depthTest: false });
   private keys = new Set<string>();
   /** Selected object for the inspector. */
-  selected: { seg?: number; building?: number } | null = null;
+  selected: { seg?: number; building?: number; node?: number } | null = null;
 
   constructor(private readonly world: World, private readonly view: View, private readonly ev: ToolEvents) {
     view.scene.add(this.preview);
@@ -153,8 +161,9 @@ export class Tools {
     switch (this.tool) {
       case 'inspect': {
         const b = w.buildingAt(p);
-        const s = b ? null : w.net.nearestSeg(p, 4);
-        this.selected = b ? { building: b.id } : s ? { seg: s.seg.id } : null;
+        const j = b ? null : w.junctionAt(p);
+        const s = b || j ? null : w.net.nearestSeg(p, 4);
+        this.selected = b ? { building: b.id } : j ? { node: j.id } : s ? { seg: s.seg.id } : null;
         if (!this.selected) this.ev.onInfo(null);
         break;
       }
@@ -195,6 +204,15 @@ export class Tools {
         else this.ev.onMessage('No room for houses here', true);
         break;
       }
+      case 'signal':
+      case 'priority':
+      case 'stop':
+      case 'roundabout': {
+        const j = w.junctionAt(p);
+        if (!j) { this.ev.onMessage('Click a junction where three or more roads meet', true); break; }
+        this.applyJunction(j, this.tool);
+        break;
+      }
       default: {
         const plan = w.planAt(this.tool, p);
         if (!plan) { this.ev.onMessage('Must face a street, avenue or stroad', true); break; }
@@ -205,6 +223,24 @@ export class Tools {
       }
     }
     this.refresh();
+  }
+
+  /** Set a junction's control, or rebuild it as a roundabout. */
+  applyJunction(j: RNode, kind: JunctionTool): void {
+    const w = this.world;
+    if (kind === 'roundabout') {
+      const err = w.makeRoundabout(j.id);
+      if (err) { this.ev.onMessage(err, true); return; }
+      if (this.selected?.node === j.id) this.selected = null;
+      this.ev.onInfo(null);
+      w.commit();
+      this.ev.onMessage('Roundabout built. Yield to traffic already on the ring.');
+      return;
+    }
+    if (w.net.segsAt(j.id).some((s) => s.type === 'ring')) { this.ev.onMessage('Roundabouts run themselves: entering traffic yields', true); return; }
+    w.setControl(j.id, kind === 'stop' ? 'yield' : kind);
+    w.commit();
+    this.ev.onMessage(kind === 'signal' ? 'Traffic lights installed. Red means wait, green means floor it.' : kind === 'priority' ? 'Priority set: the bigger road goes first.' : 'All-way stop: everyone stops, then takes turns.');
   }
 
   // ------------------------------------------------------------ previews
@@ -239,6 +275,11 @@ export class Tools {
       }
       return;
     }
+    if (isJunctionTool(this.tool)) {
+      const j = w.junctionAt(p);
+      if (j) this.marker(j, j.level * LEVEL_H, HILITE, 12);
+      return;
+    }
     if (this.tool !== 'inspect') {
       const plan = w.planAt(this.tool, p);
       if (plan) this.lot(plan.b, plan.ok ? GOOD : BAD);
@@ -267,8 +308,8 @@ export class Tools {
     this.preview.add(m);
   }
 
-  private marker(p: V2, h: number, color: number): void {
-    const m = new THREE.Mesh(new THREE.CylinderGeometry(2.5, 2.5, 0.6, 20), this.ghostMat.clone());
+  private marker(p: V2, h: number, color: number, r = 2.5): void {
+    const m = new THREE.Mesh(new THREE.CylinderGeometry(r, r, 0.6, 28), this.ghostMat.clone());
     (m.material as THREE.MeshBasicMaterial).color.set(color);
     m.position.set(p.x, h + 0.8, -p.y);
     this.preview.add(m);

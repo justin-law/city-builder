@@ -1,6 +1,7 @@
-import type { Tools, ToolId } from '../input/tools';
+import { JUNCTION_TOOLS, type JunctionTool, type Tools, type ToolId } from '../input/tools';
 import { ROAD_TYPES, type RoadTypeId } from '../net/roadTypes';
 import type { SimStats } from '../sim/traffic';
+import type { JunctionInfo } from '../sim/worker';
 import { KINDS, type BuildingKind } from '../world/buildings';
 import type { World } from '../world/world';
 
@@ -21,6 +22,15 @@ export class Hud {
   occupancy: Int32Array | null = null;
   edgeRatio: Float32Array | null = null;
   edgeVol: Float32Array | null = null;
+  jDelay: Float32Array | null = null;
+  jQueue: Float32Array | null = null;
+  private junctions: JunctionInfo | null = null;
+  private jIndex = new Map<number, number>();
+
+  setJunctions(info: JunctionInfo): void {
+    this.junctions = info;
+    this.jIndex = new Map(Array.from(info.nodes, (n, i) => [n, i]));
+  }
 
   constructor(private readonly world: World, private readonly tools: Tools, private readonly setSpeed: (s: number) => void, private readonly toggleOverlay: () => boolean) {
     this.buildPalette();
@@ -30,6 +40,14 @@ export class Hud {
     window.addEventListener('keydown', (e) => {
       if (e.key === ' ') { e.preventDefault(); this.speed(this.currentSpeed ? 0 : this.lastSpeed); }
       if (e.key.toLowerCase() === 'v') $('overlayBtn').classList.toggle('on', this.toggleOverlay());
+    });
+    // Junction control buttons in the inspector (pointerdown: the panel re-renders while the sim runs).
+    $('inspector').addEventListener('pointerdown', (e) => {
+      const b = (e.target as HTMLElement).closest<HTMLElement>('[data-control]');
+      const node = this.tools.selected?.node;
+      if (!b || node === undefined) return;
+      const j = this.world.net.nodes.get(node);
+      if (j) this.tools.applyJunction(j, b.dataset.control as JunctionTool);
     });
     this.speed(1);
     this.onToolChange();
@@ -48,6 +66,7 @@ export class Hud {
   private buildPalette(): void {
     const roads = $('roadTools');
     for (const t of Object.values(ROAD_TYPES)) {
+      if (t.hidden) continue;
       const b = document.createElement('button');
       b.dataset.road = t.id;
       b.title = t.blurb;
@@ -64,10 +83,19 @@ export class Hud {
       b.addEventListener('click', () => this.tools.setTool(id));
       places.appendChild(b);
     };
+    const jt = $('junctionTools');
+    for (const [id, t] of Object.entries(JUNCTION_TOOLS)) {
+      const b = document.createElement('button');
+      b.dataset.tool = id;
+      b.title = t.title;
+      b.textContent = t.label;
+      b.addEventListener('click', () => this.tools.setTool(id as ToolId));
+      jt.appendChild(b);
+    }
     add('subdivide', 'Subdivision', 'Click a road to line both sides with houses');
     for (const k of ['megamart', 'office', 'strip', 'burger', 'gas'] as BuildingKind[]) add(k, KINDS[k].name, `${KINDS[k].jobs} jobs`);
     document.querySelectorAll<HTMLButtonElement>('[data-tool]').forEach((b) => {
-      if (b.closest('#placeTools')) return;
+      if (b.closest('#placeTools') || b.closest('#junctionTools')) return;
       b.addEventListener('click', () => this.tools.setTool(b.dataset.tool as ToolId));
     });
   }
@@ -95,9 +123,11 @@ export class Hud {
     this.toastTimer = window.setTimeout(() => (t.className = ''), 2600);
   };
 
+  private lastInfo = '';
   onInfo = (html: string | null) => {
     $('inspector').classList.toggle('hidden', !html);
-    if (html) $('inspector').innerHTML = html;
+    if (html && html !== this.lastInfo) $('inspector').innerHTML = html;
+    this.lastInfo = html ?? '';
   };
 
   /** Called ~4×/s. */
@@ -131,6 +161,24 @@ export class Hud {
         <div class="row"><span>Parking</span><b>${used} / ${total} spaces</b></div>
         ${b.jobs ? `<div class="row"><span>Jobs</span><b>${b.jobs}</b></div>` : ''}
         <div class="row"><span>Road access</span><b>${b.access ? 'Yes' : 'None, so nobody can drive here'}</b></div>`);
+    } else if (sel.node !== undefined) {
+      const n = w.net.nodes.get(sel.node);
+      if (!n) { this.onInfo(null); return; }
+      const segs = w.net.segsAt(n.id);
+      const ring = segs.some((s) => s.type === 'ring');
+      const ji = this.jIndex.get(n.id);
+      const code = ji !== undefined && this.junctions ? this.junctions.control[ji] : -1;
+      const label = ring ? 'Roundabout entry: yield to the ring' : ['Uncontrolled', 'Priority to the bigger road', 'All-way stop', 'Traffic signals'][code] ?? '…';
+      const delay = ji !== undefined && this.jDelay ? this.jDelay[ji] : 0;
+      const queue = ji !== undefined && this.jQueue ? this.jQueue[ji] : 0;
+      const roads = segs.map((s) => ROAD_TYPES[s.type].name);
+      const want = n.control ?? 'auto';
+      const btn = (id: string, text: string, on: boolean) => `<button data-control="${id}" class="${on ? 'on' : ''}">${text}</button>`;
+      this.onInfo(`<h3>Junction</h3><p class="hint">${[...new Set(roads)].join(' × ')}</p>
+        <div class="row"><span>Control</span><b>${label}${want === 'auto' && !ring ? ' (auto)' : ''}</b></div>
+        <div class="row"><span>Avg wait per car</span><b>${delay.toFixed(1)} s</b></div>
+        <div class="row"><span>Cars waiting now</span><b>${Math.round(queue)}</b></div>
+        ${ring ? '' : `<div class="ctl">${btn('signal', 'Lights', want === 'signal')}${btn('priority', 'Priority', want === 'priority')}${btn('stop', 'Stop', want === 'yield')}${btn('roundabout', 'Roundabout', false)}</div>`}`);
     } else if (sel.seg !== undefined) {
       const s = w.net.segs.get(sel.seg);
       if (!s) { this.onInfo(null); return; }

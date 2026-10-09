@@ -3,12 +3,16 @@ import {
 } from './geometry';
 import { ROAD_TYPES, roadWidth, type RoadTypeId } from './roadTypes';
 
+export type JunctionControl = 'auto' | 'yield' | 'priority' | 'signal';
+
 export interface RNode {
   id: number;
   x: number;
   y: number;
   /** Elevation level (0 = ground). */
   level: number;
+  /** Junction control chosen by the player (default auto). */
+  control?: JunctionControl;
 }
 
 /** A road segment: a cubic Bézier from node a to node b. One-way roads run a→b. */

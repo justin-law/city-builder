@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { Tools } from './input/tools';
 import { buildBuildingGeometry, buildSigns } from './render/buildingMesh';
 import { CarMesh } from './render/carMesh';
+import { SignalMesh } from './render/signalMesh';
 import { buildRoadGeometry, TrafficOverlay } from './render/roadMesh';
 import { View } from './render/view';
 import type { FromWorker, ToWorker } from './sim/worker';
@@ -25,6 +26,8 @@ view.scene.add(roads, lots, signs);
 // ---- cars
 const cars = new CarMesh();
 view.scene.add(cars.mesh);
+const signals = new SignalMesh();
+view.scene.add(signals.group);
 
 // ---- simulation worker
 const worker = new Worker(new URL('./sim/worker.ts', import.meta.url), { type: 'module' });
@@ -49,13 +52,20 @@ worker.onmessage = (e: MessageEvent<FromWorker>) => {
   if (m.type === 'cars') {
     cars.update(new Float32Array(m.buf, 0, m.n * 4), m.n);
     simMs = simMs * 0.9 + m.simMs * 0.1;
+    if (signals.setLights(m.lights)) view.invalidate();
     send({ type: 'return', buf: m.buf }, [m.buf]);
   } else if (m.type === 'stats') {
     hud.stats = m.stats;
     hud.occupancy = m.occupancy;
     hud.edgeRatio = m.edgeRatio;
     hud.edgeVol = m.edgeVol;
+    hud.jDelay = m.jDelay;
+    hud.jQueue = m.jQueue;
     if (overlay && m.edgeRatio.length) { overlay.update(m.edgeRatio); if (overlayOn) view.invalidate(); }
+  } else if (m.type === 'junctions') {
+    hud.setJunctions(m.info);
+    signals.setHeads(m.info.heads);
+    view.invalidate();
   }
 };
 
@@ -103,4 +113,4 @@ function frame(now: number) {
 }
 requestAnimationFrame(frame);
 
-Object.assign(window, { game: { world, view, tools, cars, worker } });
+Object.assign(window, { game: { world, view, tools, cars, worker, hud, signals } });
