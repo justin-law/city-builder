@@ -12,7 +12,7 @@ import { smoothstep } from '../net/geometry';
 import type { View } from '../render/view';
 
 export type JunctionTool = 'signal' | 'priority' | 'stop' | 'roundabout';
-export type ToolId = 'inspect' | 'road' | 'interchange' | 'addLane' | 'removeLane' | 'bulldoze' | 'subdivide' | JunctionTool | BuildingKind;
+export type ToolId = 'inspect' | 'road' | 'interchange' | 'busRoute' | 'addLane' | 'removeLane' | 'bulldoze' | 'subdivide' | JunctionTool | BuildingKind;
 export const JUNCTION_TOOLS: Record<JunctionTool, { label: string; title: string }> = {
   signal: { label: 'Traffic lights', title: 'Click a junction: signals take turns by direction, timed to demand' },
   priority: { label: 'Priority road', title: 'Click a junction: the bigger road goes first, side streets wait for a gap' },
@@ -44,7 +44,7 @@ export class Tools {
   private readonly ghostMat = new THREE.MeshBasicMaterial({ color: GOOD, transparent: true, opacity: 0.45, depthTest: false });
   private keys = new Set<string>();
   /** Selected object for the inspector. */
-  selected: { seg?: number; building?: number; node?: number } | null = null;
+  selected: { seg?: number; building?: number; node?: number; route?: number } | null = null;
 
   constructor(private readonly world: World, private readonly view: View, private readonly ev: ToolEvents) {
     view.scene.add(this.preview);
@@ -173,9 +173,10 @@ export class Tools {
     switch (this.tool) {
       case 'inspect': {
         const b = w.buildingAt(p);
-        const j = b ? null : w.junctionAt(p);
-        const s = b || j ? null : w.net.nearestSeg(p, 4);
-        this.selected = b ? { building: b.id } : j ? { node: j.id } : s ? { seg: s.seg.id } : null;
+        const rt = b ? null : w.routeAt(p);
+        const j = b || rt ? null : w.junctionAt(p);
+        const s = b || rt || j ? null : w.net.nearestSeg(p, 4);
+        this.selected = b ? { building: b.id } : rt ? { route: rt.id } : j ? { node: j.id } : s ? { seg: s.seg.id } : null;
         if (!this.selected) this.ev.onInfo(null);
         break;
       }
@@ -236,6 +237,27 @@ export class Tools {
         const n = w.subdivide(hit.seg);
         if (n) { w.commit(); this.ev.onMessage(`${n} houses built. Every one comes with a two-car driveway.`); }
         else this.ev.onMessage('No room for houses here', true);
+        break;
+      }
+      case 'busRoute': {
+        const hit = w.net.nearestSeg(p, 12, (s) => s.type !== 'highway' && s.type !== 'ramp');
+        if (!hit) { this.ev.onMessage('Bus stops go on streets, avenues and stroads', true); break; }
+        const stop = hit.pt;
+        if (this.pts.length >= 2 && Math.hypot(stop.x - this.pts[0].x, stop.y - this.pts[0].y) < 20) {
+          // Closing the loop: buy enough buses for a bus every few minutes.
+          let len = 0;
+          for (let k = 0; k < this.pts.length; k++) len += Math.hypot(this.pts[(k + 1) % this.pts.length].x - this.pts[k].x, this.pts[(k + 1) % this.pts.length].y - this.pts[k].y);
+          const buses = Math.max(2, Math.round(len / 700));
+          const err = w.economy.trySpend(buses * RATES.bus, 'construction');
+          if (err) { this.ev.onMessage(err, true); break; }
+          const r = w.addRoute(this.pts, buses);
+          this.pts = [];
+          w.commit();
+          this.ev.onMessage(`${r.name} opened: ${r.stops.length} stops, ${buses} buses ($${fmt(buses * RATES.bus)}). The car dealers' association is concerned.`);
+          break;
+        }
+        this.pts.push(stop);
+        this.ev.onMessage(this.pts.length === 1 ? 'First stop placed. Add more stops, then click the first stop again to close the loop.' : `Stop ${this.pts.length} placed`);
         break;
       }
       case 'interchange': {
@@ -342,6 +364,15 @@ export class Tools {
         const c = w.net.cubic(hit.seg);
         this.ribbon(c, w.net.halfWidth(hit.seg) * 2 + 2, 0, this.tool === 'bulldoze' ? BAD : HILITE, hit.seg);
       }
+      return;
+    }
+    if (this.tool === 'busRoute') {
+      const hit = w.net.nearestSeg(p, 12, (s) => s.type !== 'highway' && s.type !== 'ramp');
+      const stop = hit ? hit.pt : p;
+      for (const q of this.pts) this.marker(q, 0, HILITE, 4);
+      const chain = [...this.pts, stop];
+      for (let k = 1; k < chain.length; k++) this.ribbonLevels(straight(chain[k - 1], chain[k]), 2, 0, 0, GOOD);
+      this.marker(stop, 0, hit ? GOOD : BAD, 4);
       return;
     }
     if (this.tool === 'interchange') {

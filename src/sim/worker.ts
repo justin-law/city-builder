@@ -9,8 +9,8 @@ export type ToWorker =
   | { type: 'return'; buf: ArrayBuffer };
 
 export type FromWorker =
-  | { type: 'cars'; buf: ArrayBuffer; n: number; simMs: number; lights: Uint8Array }
-  | { type: 'stats'; stats: ReturnType<TrafficSim['stats']>; edgeRatio: Float32Array; edgeVol: Float32Array; occupancy: Int32Array; jDelay: Float32Array; jQueue: Float32Array; visits: Int32Array; buildingIds: Int32Array }
+  | { type: 'cars'; buf: ArrayBuffer; n: number; nPeople: number; simMs: number; lights: Uint8Array }
+  | { type: 'stats'; stats: ReturnType<TrafficSim['stats']>; edgeRatio: Float32Array; edgeVol: Float32Array; occupancy: Int32Array; jDelay: Float32Array; jQueue: Float32Array; visits: Int32Array; buildingIds: Int32Array; lineRides: Int32Array; lineIds: Int32Array }
   | { type: 'junctions'; info: JunctionInfo };
 
 /** Junction layout for the main thread: node ids, resolved control, and signal heads. */
@@ -50,7 +50,7 @@ function tick() {
     let buf = pool.pop();
     if (!buf || buf.byteLength < need) buf = new ArrayBuffer(need * 1.25);
     sim.writePositions(new Float32Array(buf, 0, sim.n * 4));
-    const msg: FromWorker = { type: 'cars', buf, n: sim.n, simMs, lights: lights() };
+    const msg: FromWorker = { type: 'cars', buf, n: sim.n, nPeople: sim.nPeople, simMs, lights: lights() };
     (self as DedicatedWorkerGlobalScope).postMessage(msg, [buf]);
   }
   if (ticks++ % 10 === 0) sendStats();
@@ -71,8 +71,9 @@ function sendStats() {
   }
   const jDelay = sim.jDelay.slice(), jQueue = sim.jQueue.slice();
   const visits = sim.visits.slice(), buildingIds = Int32Array.from(sim.buildings, (b) => b.id);
-  const msg: FromWorker = { type: 'stats', stats: sim.stats(), edgeRatio: ratio, edgeVol: vol, occupancy: occ, jDelay, jQueue, visits, buildingIds };
-  (self as DedicatedWorkerGlobalScope).postMessage(msg, [ratio.buffer, vol.buffer, occ.buffer, jDelay.buffer, jQueue.buffer, visits.buffer, buildingIds.buffer]);
+  const lineRides = sim.lineRides.slice(), lineIds = Int32Array.from(sim.lineIds());
+  const msg: FromWorker = { type: 'stats', stats: sim.stats(), edgeRatio: ratio, edgeVol: vol, occupancy: occ, jDelay, jQueue, visits, buildingIds, lineRides, lineIds };
+  (self as DedicatedWorkerGlobalScope).postMessage(msg, [ratio.buffer, vol.buffer, occ.buffer, jDelay.buffer, jQueue.buffer, visits.buffer, buildingIds.buffer, lineRides.buffer, lineIds.buffer]);
 }
 
 /** Signal heads in junction order: (junction, phase) for each. */

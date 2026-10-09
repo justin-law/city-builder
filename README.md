@@ -30,11 +30,12 @@ npm run build
 | Interchange | Pick Diamond, Parclo, Cloverleaf, Trumpet or Stack; click where a highway crosses a road (F flips) |
 | New game | Sandbox (Sprawlville), Career: Master Builder (Old Harbor), or a blank map |
 | Budget | Click the treasury for the daily ledger; corporate offers appear bottom right |
+| Bus route | Bus route tool: click stops along roads, then the first stop again; inspect a stop to add buses |
 | Junction control | Junctions tools (lights, priority, all-way stop, roundabout), or Inspect a junction |
 | Traffic view | V |
 | Pause | Space |
 
-## What's in the game so far (roadmap V0–V8)
+## What's in the game so far (roadmap V0–V9)
 
 - Free-form Bézier roads: street, avenue, stroad, highway (drawn as two
   one-way carriageways) and ramps; automatic junctions where roads cross at
@@ -59,6 +60,10 @@ npm run build
 - Master Builder career: Old Harbor, a pre-war city with no expressways;
   eminent domain for every road; political capital, ribbon cuttings,
   protests, federal aid, tolls and an end-of-career verdict.
+- Transit and driver behaviour: bus lines with real buses in traffic and
+  per-trip mode choice (parking scarcity is what makes people ride), MOBIL
+  overtaking, Burger Barn drive-through queues that spill onto the road,
+  fuel and gas stops.
 - Simulation in a Web Worker; cars drawn in one instanced call with GPU
   interpolation; static meshes cached per road and building.
 

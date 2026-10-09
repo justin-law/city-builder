@@ -5,7 +5,7 @@ import type { JunctionInfo } from '../sim/worker';
 import { KINDS, type BuildingKind } from '../world/buildings';
 import { INTERCHANGES, type InterchangeKind } from '../world/interchange';
 import type { World } from '../world/world';
-import { fmt, net as ledgerNet, type Ledger } from '../world/economy';
+import { fmt, net as ledgerNet, RATES, type Ledger } from '../world/economy';
 import { CAREER } from '../world/career';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -29,6 +29,27 @@ export class Hud {
   jQueue: Float32Array | null = null;
   private junctions: JunctionInfo | null = null;
   private jIndex = new Map<number, number>();
+
+  lineRides = new Map<number, number>();
+
+  private routeAction(id: number, act: string): void {
+    const w = this.world, r = w.routes.find((x) => x.id === id);
+    if (!r) return;
+    if (act === 'add') {
+      const err = w.economy.trySpend(RATES.bus, 'construction');
+      if (err) { this.onMessage(err, true); return; }
+      r.buses++;
+    } else if (act === 'remove') {
+      if (r.buses <= 1) return;
+      r.buses--;
+    } else if (act === 'delete') {
+      w.removeRoute(id);
+      this.tools.selected = null;
+      this.onInfo(null);
+      this.onMessage(`${r.name} discontinued. The highway lobby sends its regards.`);
+    }
+    w.commit();
+  }
 
   setJunctions(info: JunctionInfo): void {
     this.junctions = info;
@@ -70,6 +91,9 @@ export class Hud {
     });
     // Junction control buttons in the inspector (pointerdown: the panel re-renders while the sim runs).
     $('inspector').addEventListener('pointerdown', (e) => {
+      const rb = (e.target as HTMLElement).closest<HTMLElement>('[data-bus]');
+      const rid = this.tools.selected?.route;
+      if (rb && rid !== undefined) { this.routeAction(rid, rb.dataset.bus!); return; }
       const b = (e.target as HTMLElement).closest<HTMLElement>('[data-control]');
       const node = this.tools.selected?.node;
       if (!b || node === undefined) return;
@@ -119,6 +143,12 @@ export class Hud {
       b.addEventListener('click', () => this.tools.setInterchange(id as InterchangeKind));
       it.appendChild(b);
     }
+    const bt = document.createElement('button');
+    bt.dataset.tool = 'busRoute';
+    bt.title = 'Click stops along roads, then the first stop again to close the loop';
+    bt.textContent = 'Bus route';
+    bt.addEventListener('click', () => this.tools.setTool('busRoute'));
+    $('transitTools').appendChild(bt);
     const jt = $('junctionTools');
     for (const [id, t] of Object.entries(JUNCTION_TOOLS)) {
       const b = document.createElement('button');
@@ -131,7 +161,7 @@ export class Hud {
     add('subdivide', 'Subdivision', 'Click a road to line both sides with houses');
     for (const k of ['megamart', 'office', 'strip', 'burger', 'gas'] as BuildingKind[]) add(k, KINDS[k].name, `${KINDS[k].jobs} jobs`);
     document.querySelectorAll<HTMLButtonElement>('[data-tool]').forEach((b) => {
-      if (b.closest('#placeTools') || b.closest('#junctionTools')) return;
+      if (b.closest('#placeTools') || b.closest('#junctionTools') || b.closest('#transitTools')) return;
       b.addEventListener('click', () => this.tools.setTool(b.dataset.tool as ToolId));
     });
   }
@@ -224,8 +254,8 @@ export class Hud {
     const upkeep = e.upkeepPerDay(this.world.net);
     $('ledger').innerHTML = `<h3>City budget</h3>
       <table><tr><td></td><td class="n"><b>Today</b></td><td class="n"><b>Yesterday</b></td></tr>
-      ${row('Property tax', 'property')}${this.world.career ? row('Highway tolls', 'tolls') : ''}${row('Sales tax', 'sales')}${row('Fuel tax', 'fuel')}${row('Corporate deals', 'deals')}
-      ${row('Road upkeep', 'upkeep', true)}${row('Construction', 'construction', true)}${row('Buyouts', 'buyouts', true)}
+      ${row('Property tax', 'property')}${this.world.career ? row('Highway tolls', 'tolls') : ''}${this.world.routes.length ? row('Bus fares', 'fares') : ''}${row('Sales tax', 'sales')}${row('Fuel tax', 'fuel')}${row('Corporate deals', 'deals')}
+      ${row('Road upkeep', 'upkeep', true)}${this.world.routes.length ? row('Bus service', 'transit', true) : ''}${row('Construction', 'construction', true)}${row('Buyouts', 'buyouts', true)}
       <tr class="sum"><td>Net</td><td class="n">$${fmt(ledgerNet(e.today))}</td><td class="n">${e.yesterday ? `$${fmt(ledgerNet(e.yesterday))}` : '–'}</td></tr></table>
       <p class="hint" style="margin-top:8px">Upkeep runs $${fmt(upkeep)} a day for every lane you've ever built. Approval: commuters ${Math.round(e.parts.commuters)}, neighbourhoods ${Math.round(e.parts.neighbourhoods)}, business ${Math.round(e.parts.business)}.</p>`;
   }
@@ -249,6 +279,8 @@ export class Hud {
       $('statInduced').textContent = `${s.induced >= 1 ? '+' : ''}${Math.round((s.induced - 1) * 100)}%`;
       $('statInduced').classList.toggle('up', s.induced > 1.05);
     }
+    $('ridersStat').classList.toggle('hidden', !this.world.routes.length);
+    if (s) $('statRiders').textContent = `${(s.riding + s.waiting).toLocaleString()}`;
     const e = this.world.economy;
     $('statCash').textContent = `$${fmt(e.cash)}`;
     $('statCash').classList.toggle('neg', e.cash < 0);
@@ -283,6 +315,15 @@ export class Hud {
         <div class="row"><span>Parking</span><b>${used} / ${total} spaces</b></div>
         ${b.jobs ? `<div class="row"><span>Jobs</span><b>${b.jobs}</b></div>` : ''}
         <div class="row"><span>Road access</span><b>${b.access ? 'Yes' : 'None, so nobody can drive here'}</b></div>`);
+    } else if (sel.route !== undefined) {
+      const r = w.routes.find((x) => x.id === sel.route);
+      if (!r) { this.onInfo(null); return; }
+      this.onInfo(`<h3 style="color:${r.color}">${r.name}</h3><p class="hint">Buses run the loop in order, stopping at every stop. People within ${450} m walk to the nearest stop.</p>
+        <div class="row"><span>Stops</span><b>${r.stops.length}</b></div>
+        <div class="row"><span>Buses</span><b>${r.buses}</b></div>
+        <div class="row"><span>Rides so far</span><b>${(this.lineRides.get(r.id) ?? 0).toLocaleString()}</b></div>
+        <div class="row"><span>Running cost</span><b>$${fmt(r.buses * RATES.busPerDay)}/day</b></div>
+        <div class="ctl"><button data-bus="add">+ Bus ($${fmt(RATES.bus)})</button><button data-bus="remove">− Bus</button><button data-bus="delete">Discontinue</button></div>`);
     } else if (sel.node !== undefined) {
       const n = w.net.nodes.get(sel.node);
       if (!n) { this.onInfo(null); return; }

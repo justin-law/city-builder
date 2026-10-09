@@ -87,6 +87,26 @@ Signals cost time at these flows and only pay off where two busy roads
 cross. Single-lane roundabouts suit balanced, moderate flows, and they
 back up when one road is a stroad.
 
+## 2b. Transit (V9)
+
+- **Lines** are loops of stops placed on at-grade roads. Each stop snaps to
+  the outside lane in both directions; buses route between consecutive stops
+  with the same A* as cars and dwell 6 s + 0.6 s per boarding or alighting
+  passenger, blocking the lane while they do.
+- **Buses** are 12 m vehicles in the same arrays as cars (after the people),
+  so they follow, queue, change lanes and obey junctions like everyone else.
+  Capacity is 60.
+- **Mode choice** at each departure: the bus is an option when stops lie
+  within 450 m of both ends. Bus time is walk (1.4 m/s) + half a headway +
+  ride (7 m/s) + 10 s per stop; car time is a straight-line estimate plus
+  parking hassle (+500 s where jobs exceed twice the spaces, +500 s when the
+  lot is over 90% full). Car culture: the bus must beat the car by 1.3×.
+- A rider's car stays where they left it, so the trip back is by bus too.
+  With no bus available, they get a lift (counted as a taxi). Riders who
+  wait 15 minutes give up the same way.
+- Transit state (bus positions, waiting and riding passengers) survives
+  world rebuilds, keyed by stable ids.
+
 ## 3. Vehicles
 
 Car following uses the **Intelligent Driver Model (IDM)**:

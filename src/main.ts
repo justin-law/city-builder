@@ -2,7 +2,8 @@ import './styles.css';
 import * as THREE from 'three';
 import { Tools } from './input/tools';
 import { buildBuildingGeometry, buildSigns } from './render/buildingMesh';
-import { CarMesh } from './render/carMesh';
+import { busGeometry, CarMesh } from './render/carMesh';
+import { buildTransit } from './render/transitMesh';
 import { SignalMesh } from './render/signalMesh';
 import { buildRoadGeometry, TrafficOverlay } from './render/roadMesh';
 import { View } from './render/view';
@@ -31,6 +32,10 @@ const cars = new CarMesh();
 view.scene.add(cars.mesh);
 const signals = new SignalMesh();
 view.scene.add(signals.group);
+const buses = new CarMesh(busGeometry(), ['#f08a24']);
+view.scene.add(buses.mesh);
+let transit = new THREE.Group();
+view.scene.add(transit);
 
 // ---- simulation worker
 const worker = new Worker(new URL('./sim/worker.ts', import.meta.url), { type: 'module' });
@@ -53,7 +58,9 @@ hud.bindRoadOpts();
 worker.onmessage = (e: MessageEvent<FromWorker>) => {
   const m = e.data;
   if (m.type === 'cars') {
-    cars.update(new Float32Array(m.buf, 0, m.n * 4), m.n);
+    const all = new Float32Array(m.buf, 0, m.n * 4);
+    cars.update(all.subarray(0, m.nPeople * 4), m.nPeople);
+    buses.update(all.subarray(m.nPeople * 4), m.n - m.nPeople);
     simMs = simMs * 0.9 + m.simMs * 0.1;
     if (signals.setLights(m.lights)) view.invalidate();
     send({ type: 'return', buf: m.buf }, [m.buf]);
@@ -62,6 +69,7 @@ worker.onmessage = (e: MessageEvent<FromWorker>) => {
     hud.occupancy = m.occupancy;
     hud.edgeRatio = m.edgeRatio;
     hud.edgeVol = m.edgeVol;
+    hud.lineRides = new Map(Array.from(m.lineIds, (id, k) => [id, m.lineRides[k]]));
     hud.jDelay = m.jDelay;
     hud.jQueue = m.jQueue;
     if (world.career) world.economy.earn(world.career.collectTolls(m.stats.hwMetres), 'tolls');
@@ -105,6 +113,9 @@ world.onChange = () => {
   roads.geometry = buildRoadGeometry(snap);
   lots.geometry.dispose();
   lots.geometry = buildBuildingGeometry(world.buildings.values());
+  view.scene.remove(transit);
+  transit = buildTransit(world.routes);
+  view.scene.add(transit);
   view.scene.remove(signs);
   signs = buildSigns(world.buildings.values());
   view.scene.add(signs);
@@ -137,6 +148,7 @@ function frame(now: number) {
   tools.update(now - last);
   last = now;
   const moving = cars.tick(now);
+  buses.tick(now);
   if (view.frame(moving)) frames++;
   mainMs = mainMs * 0.95 + (performance.now() - t0) * 0.05;
   if (now - fpsT > 1000) { fps = (frames * 1000) / (now - fpsT); frames = 0; fpsT = now; }

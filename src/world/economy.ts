@@ -15,6 +15,10 @@ export const RATES = {
   upkeep: 0.12,
   buyout: { house: 60_000, rowhouse: 90_000, office: 1_200_000, tower: 2_000_000, megamart: 900_000, strip: 400_000, shops: 150_000, burger: 250_000, gas: 300_000 } as Record<BuildingKind, number>,
   signals: 25_000,
+  fare: 2,
+  bus: 250_000,
+  /** Operating cost per bus per day (drivers, fuel, the works). */
+  busPerDay: 1_800,
   /** Below this the bond market stops lending: no more construction. */
   debtLimit: -1_000_000,
   /** Approval below this and the council blocks highways and interchanges. */
@@ -31,6 +35,8 @@ export function roadCost(c: Cubic, type: RoadTypeId, level: number, lanes = ROAD
 export interface Ledger {
   property: number;
   tolls: number;
+  fares: number;
+  transit: number;
   sales: number;
   fuel: number;
   deals: number;
@@ -39,8 +45,8 @@ export interface Ledger {
   buyouts: number;
 }
 
-const emptyLedger = (): Ledger => ({ property: 0, tolls: 0, sales: 0, fuel: 0, deals: 0, upkeep: 0, construction: 0, buyouts: 0 });
-export const net = (l: Ledger) => l.property + l.tolls + l.sales + l.fuel + l.deals - l.upkeep - l.construction - l.buyouts;
+const emptyLedger = (): Ledger => ({ property: 0, tolls: 0, fares: 0, transit: 0, sales: 0, fuel: 0, deals: 0, upkeep: 0, construction: 0, buyouts: 0 });
+export const net = (l: Ledger) => l.property + l.tolls + l.fares + l.sales + l.fuel + l.deals - l.upkeep - l.transit - l.construction - l.buyouts;
 
 /** Treasury, daily ledger and approval rating (main thread). */
 export class Economy {
@@ -57,6 +63,7 @@ export class Economy {
 
   private lastClock = -1;
   private lastMetres = 0;
+  private lastRides = -1;
   private lastVisits = new Map<number, number>();
   /** Smoothed speed of moving cars (m/s). */
   speedEma = 30 / 3.6;
@@ -142,6 +149,12 @@ export class Economy {
       if (b) sales += d * RATES.sales[b.kind];
     }
     const upkeep = this.upkeepPerDay(net) * frac;
+    const transit = stats.buses * RATES.busPerDay * frac;
+    const fares = this.lastRides < 0 || stats.rides < this.lastRides ? 0 : (stats.rides - this.lastRides) * RATES.fare;
+    this.lastRides = stats.rides;
+    this.today.transit += transit;
+    this.today.fares += fares;
+    this.cash += fares - transit;
     this.today.property += prop;
     this.today.fuel += fuel;
     this.today.sales += sales;

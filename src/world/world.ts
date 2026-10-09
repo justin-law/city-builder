@@ -11,6 +11,16 @@ import { curveSamples, roadOverLot } from './buildings';
 import { roadWidth } from '../net/roadTypes';
 import { KINDS, blocked, lotCorners, planBuilding, reattach, type Building, type BuildingKind } from './buildings';
 
+export interface BusRoute {
+  id: number;
+  name: string;
+  color: string;
+  stops: V2[];
+  buses: number;
+}
+
+const ROUTE_COLORS = ['#2f63b8', '#2f9e5a', '#e8742a', '#8a63c9', '#d63a2f', '#1fa3a3'];
+
 /** Everything the player builds: roads and buildings (main thread). */
 export class World {
   net = new RoadNetwork();
@@ -22,6 +32,8 @@ export class World {
   readonly growth = new Growth(this);
   /** Set in the Master Builder scenario. */
   career: Career | null = null;
+  routes: BusRoute[] = [];
+  private nextRoute = 1;
 
   /** Call after any edit: re-attach buildings to roads and notify listeners. */
   commit(): void {
@@ -37,6 +49,7 @@ export class World {
         id: b.id, kind: b.kind, x: b.ox + b.vx * b.d / 2, y: b.oy + b.vy * b.d / 2,
         households: b.households, jobs: b.jobs, spaces: b.spaces, access: b.access, queue: b.queue,
       })),
+      routes: this.routes.map((r) => ({ id: r.id, stops: r.stops, buses: r.buses })),
     };
   }
 
@@ -47,6 +60,25 @@ export class World {
     if (type !== 'highway') return this.net.addRoad(c, type, level);
     const gap = highwaySpacing(ROAD_TYPES.highway.lanes) / 2;
     return [...this.net.addRoad(offsetCubic(c, gap), type, level), ...this.net.addRoad(reverse(offsetCubic(c, -gap)), type, level)];
+  }
+
+  // ------------------------------------------------------------ transit
+
+  addRoute(stops: V2[], buses: number): BusRoute {
+    const k = this.nextRoute++;
+    const r: BusRoute = { id: k, name: `Route ${k}`, color: ROUTE_COLORS[(k - 1) % ROUTE_COLORS.length], stops, buses };
+    this.routes.push(r);
+    return r;
+  }
+
+  removeRoute(id: number): void {
+    this.routes = this.routes.filter((r) => r.id !== id);
+  }
+
+  /** The route with a stop near p. */
+  routeAt(p: V2): BusRoute | null {
+    for (const r of this.routes) for (const s of r.stops) if (dist(s, p) < 14) return r;
+    return null;
   }
 
   // ------------------------------------------------------------ junctions

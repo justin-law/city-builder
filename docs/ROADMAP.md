@@ -13,10 +13,10 @@ Each milestone ends with something playable and measurable.
 | **V6** ✅ | Highways | Highway tool that draws paired carriageways; interchange templates (diamond, parclo, cloverleaf, trumpet, stack) with flip (F); eminent domain clears buildings in the way |
 | **V7** ✅ | Growth & economy | Sprawl growth AI; taxes, upkeep, corporate deals; approval |
 | **V8** ✅ | Moses mode | Pre-built city scenario; eminent domain; political capital |
-| V9 | Transit & parking policy | Buses, lane changing (MOBIL), street parking, parking minimums, drive-through queues, gas stops |
+| **V9** ✅ | Transit & driver behaviour | Buses with mode choice, lane changing (MOBIL), drive-through queues, gas stops. (Street parking and parking minimums moved to the backlog.) |
 | V10 | Scale | Level of detail for distant cars; save/load; 20k+ drivers |
 
-**Status:** V0–V8 are done.
+**Status:** V0–V9 are done.
 
 Findings from the slice that shape the next milestones:
 - Junctions, not lanes, are the bottleneck: widening the stroad and avenues
@@ -41,5 +41,12 @@ Findings from the slice that shape the next milestones:
   about 100 households (44 rowhouse blocks), more than the starting capital
   allows, so players build out of town first and come back with ribbons.
   Routing through downtown towers is ruinous even with federal aid.
+- V9 findings: MOBIL lane changes added about 5% throughput in the demo
+  town. Buses only win where parking is scarce: in Sprawlville nobody
+  rides; in Old Harbor a three-bus downtown loop fills up by 08:00 and
+  needs about twice as many buses. Drive-through queues spill onto the
+  stroad at lunch.
+- Backlog: street parking, parking minimums (needs variable lot layouts),
+  route paths drawn along the roads, transit cuts in the career.
 - Not built yet: saving, lane changing beyond
   simple gap checks, drive-through queues, fuel stops.

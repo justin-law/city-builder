@@ -114,3 +114,34 @@ describe('driver behaviour', () => {
     expect(sim.fuel.reduce((m, f) => m + f, 0)).toBeGreaterThan(before);
   });
 });
+
+describe('buses', () => {
+  it('runs a bus line that people ride, without overlaps', () => {
+    const { net, buildings: all } = smallTown(24);
+    // Jobs downtown in a tower with a tiny garage: the bus beats circling for a space.
+    const buildings = all.filter((b) => b.kind !== 'office');
+    const hit = net.nearestSeg({ x: 520, y: 0 }, 5)!;
+    buildings.push(planBuilding(net, 'tower', hit.seg, hit.t, 1, 3));
+    const sim = new TrafficSim();
+    const w = toWorld(net, buildings);
+    // A loop: up the street past the houses, along the avenue to the office.
+    w.routes = [{ id: 1, buses: 2, stops: [{ x: 303, y: 360 }, { x: 303, y: 180 }, { x: 330, y: 3 }, { x: 520, y: 3 }] }];
+    sim.setWorld(w);
+    expect(sim.stats().buses).toBe(2);
+    sim.gameTime = 6.5 * 3600;
+    let maxRiding = 0, busMoved = false;
+    const x0 = [...Array(2)].map((_, k) => sim.nPeople + k);
+    for (let k = 0; k < 6000; k++) {
+      sim.step();
+      maxRiding = Math.max(maxRiding, sim.stats().riding);
+      if (x0.some((i) => sim.state[i] === 1 && sim.v[i] > 2)) busMoved = true;
+      if (k % 100) continue;
+      const byPiece = new Map<number, number[]>();
+      for (let i = 0; i < sim.n; i++) if (sim.state[i] === 1) (byPiece.get(sim.piece[i]) ?? byPiece.set(sim.piece[i], []).get(sim.piece[i])!).push(sim.s[i]);
+      for (const list of byPiece.values()) { list.sort((a, b) => a - b); for (let j = 1; j < list.length; j++) expect(list[j] - list[j - 1]).toBeGreaterThan(CAR_LEN * 0.5); }
+    }
+    expect(busMoved).toBe(true);
+    expect(sim.rides).toBeGreaterThan(0);
+    expect(maxRiding).toBeGreaterThan(0);
+  });
+});

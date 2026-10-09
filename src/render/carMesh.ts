@@ -3,12 +3,26 @@ import { TICK_MS } from '../config';
 
 const COLORS = ['#d63a2f', '#f2f2ee', '#26282c', '#b9bdc2', '#2f5fb3', '#f2c230', '#2f8f5b', '#7a2f8f', '#e8742a', '#5a6b7a'];
 
+type Part = [THREE.BoxGeometry, number, number, number];
+
 /** Car body + cabin as one non-indexed geometry, with a per-vertex "glass" flag. */
 function carGeometry(): THREE.BufferGeometry {
-  const parts: [THREE.BoxGeometry, number, number, number][] = [
+  return partsGeometry([
     [new THREE.BoxGeometry(4.4, 1.0, 1.8), 0, 0.65, 0],
     [new THREE.BoxGeometry(2.3, 0.75, 1.6), -0.3, 1.5, 1],
-  ];
+  ]);
+}
+
+/** A 12 m city bus: body with a window band. */
+export function busGeometry(): THREE.BufferGeometry {
+  return partsGeometry([
+    [new THREE.BoxGeometry(11.6, 1.6, 2.5), 0, 1.15, 0],
+    [new THREE.BoxGeometry(11.0, 0.9, 2.55), 0, 2.4, 1],
+    [new THREE.BoxGeometry(11.6, 0.35, 2.5), 0, 3.0, 0],
+  ]);
+}
+
+function partsGeometry(parts: Part[]): THREE.BufferGeometry {
   const pos: number[] = [], nor: number[] = [], glass: number[] = [];
   for (const [g, ox, oy, isGlass] of parts) {
     const ng = g.toNonIndexed();
@@ -67,9 +81,9 @@ export class CarMesh {
   private material: THREE.ShaderMaterial;
   count = 0;
 
-  constructor() {
+  constructor(geometry: THREE.BufferGeometry = carGeometry(), private readonly palette: string[] = COLORS) {
     this.geo = new THREE.InstancedBufferGeometry();
-    this.geo.copy(carGeometry() as unknown as THREE.InstancedBufferGeometry);
+    this.geo.copy(geometry as unknown as THREE.InstancedBufferGeometry);
     this.material = new THREE.ShaderMaterial({ vertexShader: vertex, fragmentShader: fragment, uniforms: { uAlpha: { value: 1 } } });
     this.mesh = new THREE.Mesh(this.geo, this.material);
     this.mesh.frustumCulled = false;
@@ -85,7 +99,7 @@ export class CarMesh {
     for (const a of [prev, curr]) a.setUsage(THREE.DynamicDrawUsage);
     const c = new THREE.Color();
     for (let i = 0; i < cap; i++) {
-      c.set(COLORS[(Math.imul(i + 1, 2654435761) >>> 0) % COLORS.length]);
+      c.set(this.palette[(Math.imul(i + 1, 2654435761) >>> 0) % this.palette.length]);
       color.setXYZ(i, c.r, c.g, c.b);
     }
     if (this.curr) { prev.array.set(this.curr.array as Float32Array); curr.array.set(this.curr.array as Float32Array); }
