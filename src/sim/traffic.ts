@@ -28,6 +28,8 @@ export interface WorldData {
   net: NetSnapshot;
   buildings: SimBuilding[];
   routes?: SimRoute[];
+  /** Road network edit counter: when it is unchanged, the lane graph and cars on the road are kept. */
+  netVersion?: number;
 }
 
 export interface SimStats {
@@ -282,18 +284,24 @@ export class TrafficSim {
   // ================================================================ world setup
 
   setWorld(w: WorldData): void {
-    this.g = buildLaneGraph(w.net);
+    // Only buildings or bus routes changed (e.g. the city grew): keep the lane graph and the traffic on it.
+    const sameNet = !!this.g && w.netVersion !== undefined && w.netVersion === this.netVersion;
+    this.netVersion = w.netVersion ?? -1;
+    this.keepTraffic = sameNet;
+    if (!sameNet) this.g = buildLaneGraph(w.net);
     this.buildings = w.buildings;
     const g = this.g, B = w.buildings.length;
 
     // ---- edges
     const ne = g.edges.length;
-    this.edgeSpeed = new Float32Array(ne);
-    this.invVmax = 1 / Math.max(5, ...g.edges.map((e) => e.speed));
-    for (let e = 0; e < ne; e++) this.edgeSpeed[e] = g.edges[e].speed;
-    this.edgeSum = new Float64Array(ne);
-    this.edgeCnt = new Int32Array(ne);
-    this.edgeVol = new Float32Array(ne);
+    if (!sameNet) {
+      this.edgeSpeed = new Float32Array(ne);
+      this.invVmax = 1 / Math.max(5, ...g.edges.map((e) => e.speed));
+      for (let e = 0; e < ne; e++) this.edgeSpeed[e] = g.edges[e].speed;
+      this.edgeSum = new Float64Array(ne);
+      this.edgeCnt = new Int32Array(ne);
+      this.edgeVol = new Float32Array(ne);
+    }
 
     // ---- building access lanes & spaces
     this.bLane = new Int32Array(B).fill(-1);
@@ -348,6 +356,8 @@ export class TrafficSim {
     this.pStart = new Int32Array(g.pieces.length + 1);
     this.reqNow = new Float32Array(g.pieces.length).fill(Infinity);
     this.reqPrev = new Float32Array(g.pieces.length).fill(Infinity);
+    this.keepTraffic = false;
+    if (sameNet) return; // signal timing and junction stats carry on
     const nj = g.junctions.length;
     this.sigPhase = new Int16Array(nj);
     this.sigStage = new Uint8Array(nj);
@@ -363,7 +373,8 @@ export class TrafficSim {
   /** Recreate driver arrays, keeping schedules and locations of drivers whose homes still exist. */
   private rebuildDrivers(): void {
     const B = this.buildings;
-    const old = { key: this.key, legs: this.legs, leg: this.leg, nextT: this.nextT, work: this.work, state: this.state, at: this.at, dest: this.dest, vf: this.vf, fuel: this.fuel, carAt: this.carAt };
+    const old = { key: this.key, legs: this.legs, leg: this.leg, nextT: this.nextT, work: this.work, state: this.state, at: this.at, dest: this.dest, vf: this.vf, fuel: this.fuel, carAt: this.carAt,
+      piece: this.piece, s: this.s, v: this.v, route: this.route, ri: this.ri, destLane: this.destLane, destS: this.destS, want: this.want, laneCool: this.laneCool, departT: this.departT, attempts: this.attempts, thru: this.thru, stuck: this.stuck };
     const oldIndex = new Map(old.key.map((k, i) => [k, i]));
     const idToIndex = new Map(B.map((b, i) => [b.id, i]));
     const oldBuildingIds = this.prevBuildingIds;
@@ -442,6 +453,21 @@ export class TrafficSim {
         this.legs[i] = [];
         this.nextT[i] = this.gameTime + this.rnd() * 600;
       }
+      // Same roads: cars on the road keep driving exactly where they were.
+      if (this.keepTraffic && o !== undefined && old.state[o] === DRIVING) {
+        const dest = mapB(old.dest[o]);
+        if (dest >= 0) {
+          this.state[i] = DRIVING;
+          this.dest[i] = dest;
+          this.piece[i] = old.piece[o]; this.s[i] = old.s[o]; this.v[i] = old.v[o];
+          this.route[i] = old.route[o]; this.ri[i] = old.ri[o];
+          this.destLane[i] = old.destLane[o]; this.destS[i] = old.destS[o];
+          this.want[i] = old.want[o]; this.laneCool[i] = old.laneCool[o]; this.departT[i] = old.departT[o];
+          this.attempts[i] = old.attempts[o]; this.thru[i] = old.thru[o]; this.stuck[i] = old.stuck[o];
+          this.carAt[i] = -1;
+          continue;
+        }
+      }
       this.state[i] = PARKED;
       // The car stays where it was parked (bus riders left theirs behind).
       const car = o !== undefined && old.carAt[o] !== undefined ? mapB(old.carAt[o]) : -1;
@@ -456,6 +482,8 @@ export class TrafficSim {
     if (this.lastDay >= 0) for (let i = 0; i < nPeople; i++) if (!this.legs[i].length) this.makeSchedule(i);
   }
   private prevBuildingIds: number[] = [];
+  private netVersion = -1;
+  private keepTraffic = false;
   private segTypes = new Map<number, string>();
 
   /** Snap a line's stops onto the street network (either direction, outside lane). */

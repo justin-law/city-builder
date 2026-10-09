@@ -50,6 +50,7 @@ export class World {
         households: b.households, jobs: b.jobs, spaces: b.spaces, access: b.access, queue: b.queue,
       })),
       routes: this.routes.map((r) => ({ id: r.id, stops: r.stops, buses: r.buses })),
+      netVersion: this.net.version,
     };
   }
 

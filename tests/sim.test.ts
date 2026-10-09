@@ -145,3 +145,25 @@ describe('buses', () => {
     expect(maxRiding).toBeGreaterThan(0);
   });
 });
+
+describe('world rebuilds', () => {
+  it('keeps cars on the road when only buildings change', () => {
+    const { net, buildings } = smallTown(24);
+    const sim = new TrafficSim();
+    const w1 = { ...toWorld(net, buildings), netVersion: 7 };
+    sim.setWorld(w1);
+    sim.gameTime = 7 * 3600;
+    for (let k = 0; k < 6000 && sim.stats().driving < 4; k++) sim.step();
+    const before = sim.stats().driving;
+    expect(before).toBeGreaterThan(3);
+    const hit = net.nearestSeg({ x: 200, y: 0 }, 5)!;
+    const more = [...buildings, planBuilding(net, 'burger', hit.seg, hit.t, -1, 9)];
+    sim.setWorld({ ...toWorld(net, more), netVersion: 7 });
+    expect(sim.stats().driving).toBe(before);
+    for (let k = 0; k < 300; k++) sim.step(); // and they carry on without errors
+    for (let i = 0; i < sim.n; i++) expect(Number.isFinite(sim.s[i])).toBe(true);
+    // A road edit (new version) rebuilds the lane graph and parks everyone.
+    sim.setWorld({ ...toWorld(net, more), netVersion: 8 });
+    expect(sim.stats().driving).toBe(0);
+  });
+});

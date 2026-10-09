@@ -200,4 +200,4 @@ function frame(now: number) {
 }
 requestAnimationFrame(frame);
 
-Object.assign(window, { game: { world, view, tools, cars, worker, hud, signals } });
+Object.assign(window, { game: { world, view, tools, cars, buses, worker, hud, signals } });
