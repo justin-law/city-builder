@@ -33,7 +33,7 @@ const SUBDIVISION_NAMES = [
   'Whispering Pines Estates', 'Eagle Crest', 'Meadowbrook Commons', 'Fox Run', 'Willow Creek Reserve', 'Stonegate',
   'Heritage Oaks', 'Sunset Ridge', 'The Preserve at Quail Hollow', 'Brookfield Glen', 'Autumn Chase', 'Copper Canyon Villas',
 ];
-const BRAND: Record<BuildingKind, string> = { house: 'A developer', megamart: 'MegaMart', office: 'SYNERGY PARK', strip: 'Strip-o-Rama', burger: 'Burger Barn', gas: 'Gulp Gas' };
+const BRAND: Record<BuildingKind, string> = { house: 'A developer', rowhouse: 'A developer', megamart: 'MegaMart', office: 'SYNERGY PARK', tower: 'A developer', strip: 'Strip-o-Rama', shops: 'Main Street', burger: 'Burger Barn', gas: 'Gulp Gas' };
 
 /** Households per store before another one opens. */
 const RETAIL_PER: Partial<Record<BuildingKind, number>> = { strip: 90, burger: 120, gas: 150, megamart: 220 };
@@ -67,7 +67,8 @@ export class Growth {
   hour(h: number, inp: GrowthInput): string[] {
     const w = this.world, news: string[] = [];
     this.segVolume = inp.segVolume;
-    const houses = [...w.buildings.values()].filter((b) => b.kind === 'house').length;
+    let houses = 0;
+    for (const b of w.buildings.values()) houses += b.households;
     let jobs = 0;
     for (const b of w.buildings.values()) jobs += b.jobs;
     const workers = inp.drivers * 0.85;
@@ -162,7 +163,7 @@ export class Growth {
       const near = this.nearby(c, 160);
       if (blocked(w.net, b, near)) continue;
       let score = seg.type === 'street' ? 1 : 0.4;
-      score += Math.min(1, near.filter((o) => o.kind === 'house').length * 0.1);
+      score += Math.min(1, near.filter((o) => o.households > 0).length * 0.1);
       if (ramps.some((r) => dist(r, c) < 1500)) score += 0.6; // sprawl follows the fast road
       score -= this.loudness(c) * 1.2;
       score += this.rnd() * 0.3;

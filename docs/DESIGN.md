@@ -119,13 +119,31 @@ player can build a city that actually flows.
   900 m". Accept, meet the condition within three days, and they build and
   pay a signing bonus.
 
-## 7. Robert Moses mode
+## 7. Robert Moses mode: "Master Builder" career (V8)
 
-A scenario mode: you inherit an existing pre-war city with dense streets,
-streetcars and neighbourhoods. You have political capital, a toll authority,
-and a mandate to "modernise". Highways can be routed through existing
-blocks; the displaced residents, protests and long-term effects are tracked
-and judged at the end of your career.
+A scenario mode (New game → Career): you inherit **Old Harbor**, a dense
+pre-war grid of rowhouses, Main Street shops and downtown towers with
+cramped garages, and no expressways. The career lasts 20 game days.
+
+- **Eminent domain everywhere:** any road, highway or interchange drawn over
+  buildings condemns them. The preview marks them in red and the draft line
+  shows buyouts, households and capital.
+- **Political capital** is the second currency. Condemning homes costs 1.2
+  per household; ribbon cuttings pay 18 per km of new highway; happy
+  commuters add a trickle every hour. A typical opening is to build
+  expressway through empty land first, then spend the capital on a route
+  through the city.
+- **Federal aid** pays 90% of highway and interchange construction and 70%
+  of buyouts, so money is rarely the limit. Capital and approval are.
+- **Toll authority:** $0.25 per km driven on highways and ramps.
+- **Protests:** about 90 recently displaced households bring protesters
+  who freeze condemnations for a day, unless you call the governor (35
+  capital).
+- **Verdict:** at the end the historians judge your km of highway, traffic
+  speed, households displaced and approval: The Power Broker, Master
+  Builder, One More Lane, Consensus Planner, or Forgotten Bureaucrat.
+
+Streetcars, and the transit you'd be pressured to cut, arrive with V9.
 
 ## 8. Out of scope (for now)
 

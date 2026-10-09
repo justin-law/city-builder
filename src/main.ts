@@ -9,6 +9,9 @@ import { View } from './render/view';
 import type { FromWorker, ToWorker } from './sim/worker';
 import { Hud } from './ui/hud';
 import { buildDemoTown } from './world/demo';
+import { buildOldCity } from './world/oldCity';
+import { Career } from './world/career';
+import { DAY_START } from './config';
 import { World } from './world/world';
 
 const view = new View(document.getElementById('game')!);
@@ -61,6 +64,7 @@ worker.onmessage = (e: MessageEvent<FromWorker>) => {
     hud.edgeVol = m.edgeVol;
     hud.jDelay = m.jDelay;
     hud.jQueue = m.jQueue;
+    if (world.career) world.economy.earn(world.career.collectTolls(m.stats.hwMetres), 'tolls');
     world.economy.update(m.stats, m.visits, m.buildingIds, m.occupancy, world.net, world.buildings, world.version);
     if (overlay && m.edgeRatio.length) { overlay.update(m.edgeRatio); if (overlayOn) view.invalidate(); }
   } else if (m.type === 'junctions') {
@@ -81,6 +85,11 @@ world.economy.onHour = (h) => {
   const news = world.growth.hour(h, { drivers: s.drivers, employed: s.employed, speed: world.economy.speedEma, approval: world.economy.approval, segVolume });
   if (world.buildings.size !== before || world.net.version !== nv) world.commit();
   for (const n of news) hud.news(n);
+  if (world.career) {
+    const ended = world.career.ended;
+    for (const n of world.career.hour(h * 3600, world.economy.parts.commuters)) hud.news(n);
+    if (!ended && world.career.ended) hud.showVerdict();
+  }
 };
 world.economy.onDay = (l) => {
   const n = l.property + l.sales + l.fuel + l.deals - l.upkeep - l.construction - l.buyouts;
@@ -108,8 +117,15 @@ world.onChange = () => {
   syncTimer = window.setTimeout(() => send({ type: 'world', world: world.simData() }), 60);
 };
 
-if (new URLSearchParams(location.search).has('blank')) world.commit(); // empty map for testing
-else buildDemoTown(world);
+const params = new URLSearchParams(location.search);
+const mode = params.get('mode') ?? (params.has('blank') ? 'blank' : 'sandbox');
+if (mode === 'blank') world.commit();
+else if (mode === 'moses') {
+  buildOldCity(world);
+  world.career = new Career(DAY_START);
+  world.economy.cash = 2_500_000;
+  setTimeout(() => hud.news('Welcome to Old Harbor. The mayor wants expressways, the suburbs want expressways, and the neighbourhoods are in the way.'), 500);
+} else buildDemoTown(world);
 view.target = { x: 40, y: 0 };
 view.zoom = 330;
 view.updateCamera();

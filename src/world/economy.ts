@@ -2,18 +2,18 @@ import { bez, cubicLength, dist, type Cubic, type V2 } from '../net/geometry';
 import type { RoadNetwork } from '../net/network';
 import { ROAD_TYPES, type RoadTypeId } from '../net/roadTypes';
 import type { SimStats } from '../sim/traffic';
-import type { Building, BuildingKind } from './buildings';
+import { isHome, type Building, type BuildingKind } from './buildings';
 
 /** Money is per game day unless noted. Tuned so a kilometre of avenue is about ten days of a small town's income. */
 export const RATES = {
   houseTax: 45,
   jobTax: 9,
   /** Sales tax per customer visit. */
-  sales: { house: 0, office: 0, megamart: 22, strip: 12, burger: 5, gas: 9 } as Record<BuildingKind, number>,
+  sales: { house: 0, rowhouse: 0, office: 0, tower: 0, megamart: 22, strip: 12, shops: 8, burger: 5, gas: 9 } as Record<BuildingKind, number>,
   fuelPerKm: 0.5,
   /** Upkeep per lane-metre at ground level; elevated roads cost more. */
   upkeep: 0.12,
-  buyout: { house: 60_000, office: 1_200_000, megamart: 900_000, strip: 400_000, burger: 250_000, gas: 300_000 } as Record<BuildingKind, number>,
+  buyout: { house: 60_000, rowhouse: 90_000, office: 1_200_000, tower: 2_000_000, megamart: 900_000, strip: 400_000, shops: 150_000, burger: 250_000, gas: 300_000 } as Record<BuildingKind, number>,
   signals: 25_000,
   /** Below this the bond market stops lending: no more construction. */
   debtLimit: -1_000_000,
@@ -30,6 +30,7 @@ export function roadCost(c: Cubic, type: RoadTypeId, level: number, lanes = ROAD
 
 export interface Ledger {
   property: number;
+  tolls: number;
   sales: number;
   fuel: number;
   deals: number;
@@ -38,8 +39,8 @@ export interface Ledger {
   buyouts: number;
 }
 
-const emptyLedger = (): Ledger => ({ property: 0, sales: 0, fuel: 0, deals: 0, upkeep: 0, construction: 0, buyouts: 0 });
-export const net = (l: Ledger) => l.property + l.sales + l.fuel + l.deals - l.upkeep - l.construction - l.buyouts;
+const emptyLedger = (): Ledger => ({ property: 0, tolls: 0, sales: 0, fuel: 0, deals: 0, upkeep: 0, construction: 0, buyouts: 0 });
+export const net = (l: Ledger) => l.property + l.tolls + l.sales + l.fuel + l.deals - l.upkeep - l.construction - l.buyouts;
 
 /** Treasury, daily ledger and approval rating (main thread). */
 export class Economy {
@@ -64,23 +65,35 @@ export class Economy {
   private upkeepCache = { version: -1, perDay: 0 };
   private nearHighwayCache = { version: -1, share: 0 };
 
-  /** Spend money, or explain why not. `highway` spending needs council approval too. */
-  trySpend(amount: number, kind: 'construction' | 'buyouts', highway = false): string | null {
+  /** Current game time (seconds). */
+  get clock(): number {
+    return Math.max(0, this.lastClock);
+  }
+
+  /** Why this spending isn't allowed, or null. `highway` spending needs council approval too. */
+  canSpend(amount: number, highway = false): string | null {
     if (highway && this.approval < RATES.vetoApproval) return `The council blocked it: approval is ${Math.round(this.approval)}%. Make commuters happier first.`;
     if (this.cash - amount < RATES.debtLimit) return `Can't afford $${fmt(amount)}: the bond market has stopped lending.`;
+    return null;
+  }
+
+  /** Spend money, or explain why not. */
+  trySpend(amount: number, kind: 'construction' | 'buyouts', highway = false): string | null {
+    const err = this.canSpend(amount, highway);
+    if (err) return err;
     this.cash -= amount;
     this.today[kind] += amount;
     return null;
   }
 
-  earn(amount: number, kind: 'deals'): void {
+  earn(amount: number, kind: 'deals' | 'tolls'): void {
     this.cash += amount;
     this.today[kind] += amount;
   }
 
-  /** Neighbourhoods remember every home you bulldoze. */
-  demolished(kind: BuildingKind): void {
-    this.grief += kind === 'house' ? 3 : 1;
+  /** Neighbourhoods remember every household you displace (and, a little, every shop). */
+  demolished(b: Building): void {
+    this.grief += b.households > 0 ? b.households * 0.9 : 0.5;
   }
 
   upkeepPerDay(net: RoadNetwork): number {
@@ -97,7 +110,7 @@ export class Economy {
 
   propertyPerDay(buildings: Iterable<Building>): number {
     let t = 0;
-    for (const b of buildings) t += b.kind === 'house' ? RATES.houseTax : b.jobs * RATES.jobTax;
+    for (const b of buildings) t += b.households * RATES.houseTax + b.jobs * RATES.jobTax;
     return t;
   }
 
@@ -147,7 +160,7 @@ export class Economy {
       let ok = 0, n = 0;
       for (let k = 0; k < buildingIds.length; k++) {
         const b = buildings.get(buildingIds[k]);
-        if (!b || b.kind === 'house' || b.kind === 'office') continue;
+        if (!b || isHome(b.kind) || b.kind === 'office' || b.kind === 'tower') continue;
         const used = occupancy[k * 2], total = occupancy[k * 2 + 1];
         if (!total) continue;
         n++;
@@ -184,7 +197,7 @@ export class Economy {
     }
     let houses = 0, near = 0;
     for (const b of buildings.values()) {
-      if (b.kind !== 'house') continue;
+      if (!isHome(b.kind)) continue;
       houses++;
       const p = { x: b.ox + b.vx * b.d / 2, y: b.oy + b.vy * b.d / 2 };
       if (samples.some((pts) => pts.some((q) => dist(q, p) < 80))) near++;

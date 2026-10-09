@@ -2,7 +2,7 @@ import { CAR_LEN, CLOCK_SCALE, DAY_START, IDM, SIM_DT } from '../config';
 import { buildLaneGraph, pieceAt, projectOnPiece, type LaneGraph } from '../net/lanes';
 import type { NetSnapshot } from '../net/network';
 
-export type SimKind = 'house' | 'megamart' | 'office' | 'strip' | 'burger' | 'gas';
+export type SimKind = 'house' | 'rowhouse' | 'megamart' | 'office' | 'tower' | 'strip' | 'shops' | 'burger' | 'gas';
 
 export interface SimBuilding {
   id: number;
@@ -28,6 +28,8 @@ export interface SimStats {
   tripsToday: number;
   /** Metres driven by every car since the game started (fuel tax). */
   metres: number;
+  /** Metres driven on highways and ramps (tolls). */
+  hwMetres: number;
   employed: number;
   jobs: number;
   avgTrip: number; // seconds of driving
@@ -190,6 +192,9 @@ export class TrafficSim {
   private statAcc = 0;
   lastStepMs = 0;
   metres = 0;
+  hwMetres = 0;
+  /** 1 for lane pieces on highways and ramps. */
+  private tollPiece = new Uint8Array(0);
   /** Customer visits per building since the world was last set (sales tax). */
   visits = new Int32Array(0);
 
@@ -252,6 +257,8 @@ export class TrafficSim {
 
     this.rebuildDrivers();
     this.visits = new Int32Array(B);
+    const segType = new Map(w.net.segs.map((s) => [s.id, s.type]));
+    this.tollPiece = Uint8Array.from(g.pieces, (p) => (p.kind === 0 && (segType.get(g.edges[p.edge].seg) === 'highway' || segType.get(g.edges[p.edge].seg) === 'ramp') ? 1 : 0));
     this.occ = new Int32Array(g.pieces.length);
     this.pStart = new Int32Array(g.pieces.length + 1);
     this.reqNow = new Float32Array(g.pieces.length).fill(Infinity);
@@ -278,7 +285,7 @@ export class TrafficSim {
 
     const keys: string[] = [], homes: number[] = [], homeSpaces: number[] = [];
     B.forEach((b, bi) => {
-      if (b.kind !== 'house') return;
+      if (b.households <= 0) return;
       for (let h = 0; h < b.households; h++) {
         const drivers = 1 + (hashInt(b.id * 7 + h) % 10 < 6 ? 1 : 0);
         for (let k = 0; k < drivers; k++) {
@@ -402,7 +409,7 @@ export class TrafficSim {
     const opts: number[] = [], wts: number[] = [];
     let total = 0;
     B.forEach((b, j) => {
-      if (b.kind !== kind || this.bLane[j] < 0) return;
+      if ((b.kind !== kind && !(kind === 'strip' && b.kind === 'shops')) || this.bLane[j] < 0) return;
       const w = Math.exp(-Math.hypot(b.x - h.x, b.y - h.y) / (900 * this.induced));
       opts.push(j); wts.push(w); total += w;
     });
@@ -881,6 +888,7 @@ export class TrafficSim {
       const ds = ((v + nv) / 2) * dt;
       s += ds;
       this.metres += ds;
+      if (this.tollPiece[pid]) this.hwMetres += ds;
       this.v[i] = nv;
       if (gateClosed && s > p.len - 0.3) { s = p.len - 0.3; this.v[i] = 0; }
 
@@ -1028,7 +1036,7 @@ export class TrafficSim {
     for (let i = 0; i < this.n; i++) if (this.state[i] === DRIVING) { driving++; vs += this.v[i]; }
     return {
       clock: this.gameTime, driving, parked: this.n - driving, drivers: this.n, tripsToday: this.tripsToday,
-      metres: this.metres, employed: this.work.reduce((m, w) => m + (w >= 0 ? 1 : 0), 0), jobs: this.buildings.reduce((m, b) => m + b.jobs, 0),
+      metres: this.metres, hwMetres: this.hwMetres, employed: this.work.reduce((m, w) => m + (w >= 0 ? 1 : 0), 0), jobs: this.buildings.reduce((m, b) => m + b.jobs, 0),
       avgTrip: this.tripEma, avgSpeed: driving ? vs / driving : 0, induced: this.induced, failedParking: this.failedParking, stepMs: this.lastStepMs,
     };
   }

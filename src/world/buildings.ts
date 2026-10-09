@@ -2,7 +2,10 @@ import { add, bez, dist, mul, right, tangent, type Cubic, type V2 } from '../net
 import type { RoadNetwork, RSeg } from '../net/network';
 import { ROAD_TYPES } from '../net/roadTypes';
 
-export type BuildingKind = 'house' | 'megamart' | 'office' | 'strip' | 'burger' | 'gas';
+export type BuildingKind = 'house' | 'rowhouse' | 'megamart' | 'office' | 'tower' | 'strip' | 'shops' | 'burger' | 'gas';
+
+/** Homes of any kind. */
+export const isHome = (k: BuildingKind) => k === 'house' || k === 'rowhouse';
 
 export interface Space {
   x: number;
@@ -102,6 +105,35 @@ export const KINDS: Record<BuildingKind, KindInfo> = {
       b.blocks.push({ u: -side * 2, v: 18, w: 12.6, d: 10.6, h: 0.01, color: r });
       b.paved.push({ u: side * 6.5, v: 6.5, w: 3.4, d: 13 });
       b.spaces.push(localSpace(b, side * 6.5, 4, 1), localSpace(b, side * 6.5, 9.5, 1));
+    },
+  },
+  rowhouse: {
+    name: 'Rowhouses', w: 30, d: 26, jobs: 0, households: 3, cost: 0,
+    layout(b, rnd) {
+      // Three narrow brick houses sharing walls, two cars squeezed in behind.
+      const bricks = ['#a4553f', '#b86a4b', '#8e4a3a', '#c07a5a', '#9c5d4a'];
+      for (let k = 0; k < 3; k++) b.blocks.push({ u: -10 + k * 10, v: 8, w: 9.6, d: 11, h: 8 + rnd() * 3, color: bricks[(rnd() * bricks.length) | 0], roof: 'flat' });
+      b.paved.push({ u: 0, v: 21, w: 26, d: 8 });
+      for (const u of [-9, -3, 3, 9]) b.spaces.push(localSpace(b, u, 21, 1));
+    },
+  },
+  tower: {
+    name: 'Downtown Tower', w: 54, d: 50, jobs: 220, households: 0, cost: 0,
+    layout(b, rnd) {
+      const glass = ['#7f9fb5', '#9aa9b2', '#b7a98a', '#8a8f99'];
+      b.blocks.push({ u: -9, v: 22, w: 30, d: 30, h: 36 + rnd() * 40, color: glass[(rnd() * glass.length) | 0], roof: 'flat' });
+      // A cramped garage: far fewer spaces than workers.
+      b.blocks.push({ u: 18, v: 30, w: 14, d: 34, h: 0.01, color: '#6b6e73' });
+      for (let k = 0; k < 12; k++) b.spaces.push(localSpace(b, 15 + (k % 2) * 6, 16 + Math.floor(k / 2) * 5.4, 0));
+    },
+  },
+  shops: {
+    name: 'Main Street Shops', w: 40, d: 28, jobs: 20, households: 0, cost: 0,
+    layout(b, rnd) {
+      const fronts = ['#d9c7a0', '#7a9c8e', '#c46d5e', '#e0b25a', '#6f7fa8'];
+      for (let k = 0; k < 4; k++) b.blocks.push({ u: -15 + k * 10, v: 9, w: 9.6, d: 12, h: 6 + rnd() * 4, color: fronts[(rnd() * fronts.length) | 0], roof: 'flat' });
+      b.paved.push({ u: 0, v: 22, w: 36, d: 9 });
+      for (const u of [-15, -9, -3, 3, 9, 15]) b.spaces.push(localSpace(b, u, 22, 1));
     },
   },
   megamart: {

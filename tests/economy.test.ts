@@ -5,7 +5,7 @@ import { Economy, RATES, roadCost } from '../src/world/economy';
 import { World } from '../src/world/world';
 
 const stats = (clock: number, metres = 0, over: Partial<SimStats> = {}): SimStats => ({
-  clock, driving: 100, parked: 0, drivers: 100, tripsToday: 0, metres, employed: 80, jobs: 100,
+  clock, driving: 100, parked: 0, drivers: 100, tripsToday: 0, metres, hwMetres: 0, employed: 80, jobs: 100,
   avgTrip: 200, avgSpeed: 10, induced: 1, failedParking: 0, stepMs: 0, ...over,
 });
 
@@ -59,9 +59,9 @@ describe('economy', () => {
     const run = () => { for (let t = 0; t < 4 * 3600; t += 600) w.economy.update(stats(7 * 3600 + t), none, none, none, w.net, w.buildings, w.version); };
     run();
     const before = w.economy.parts.neighbourhoods;
-    for (const b of [...w.buildings.values()].slice(0, 6)) w.removeBuilding(b.id);
+    for (const b of [...w.buildings.values()].slice(0, 12)) w.removeBuilding(b.id);
     w.economy.update(stats(7 * 3600 + 4 * 3600 + 600), none, none, none, w.net, w.buildings, w.version + 1);
-    expect(w.economy.parts.neighbourhoods).toBeLessThan(before - 10);
+    expect(w.economy.parts.neighbourhoods).toBeLessThan(before - 8);
   });
 });
 

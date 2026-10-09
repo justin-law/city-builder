@@ -5,6 +5,7 @@ import { indexNet, sampleShape, segShape } from '../net/shape';
 import type { WorldData } from '../sim/traffic';
 import { buildInterchange, planInterchange, type InterchangeKind, type Plan } from './interchange';
 import { Economy, RATES } from './economy';
+import { CAREER, type Career } from './career';
 import { Growth } from './growth';
 import { curveSamples, roadOverLot } from './buildings';
 import { roadWidth } from '../net/roadTypes';
@@ -19,6 +20,8 @@ export class World {
   private seed = 1;
   readonly economy = new Economy();
   readonly growth = new Growth(this);
+  /** Set in the Master Builder scenario. */
+  career: Career | null = null;
 
   /** Call after any edit: re-attach buildings to roads and notify listeners. */
   commit(): void {
@@ -126,6 +129,35 @@ export class World {
     return planInterchange(this.net, kind, p, flip);
   }
 
+  /** Buildings a new road along c would run over (both carriageways for a highway). */
+  roadVictims(c: Cubic, type: RoadTypeId): Building[] {
+    const ribbons: { pts: V2[]; hw: number }[] = [];
+    if (type === 'highway') {
+      const gap = highwaySpacing(ROAD_TYPES.highway.lanes) / 2, hw = roadWidth(ROAD_TYPES.highway, ROAD_TYPES.highway.lanes) / 2;
+      ribbons.push({ pts: curveSamples(offsetCubic(c, gap)), hw }, { pts: curveSamples(offsetCubic(c, -gap)), hw });
+    } else ribbons.push({ pts: curveSamples(c), hw: roadWidth(ROAD_TYPES[type], ROAD_TYPES[type].lanes) / 2 });
+    const minX = Math.min(c.p0.x, c.p1.x, c.p2.x, c.p3.x) - 200, maxX = Math.max(c.p0.x, c.p1.x, c.p2.x, c.p3.x) + 200;
+    const minY = Math.min(c.p0.y, c.p1.y, c.p2.y, c.p3.y) - 200, maxY = Math.max(c.p0.y, c.p1.y, c.p2.y, c.p3.y) + 200;
+    const out: Building[] = [];
+    for (const b of this.buildings.values()) {
+      if (b.ox < minX || b.ox > maxX || b.oy < minY || b.oy > maxY) continue;
+      const corners = lotCorners(b);
+      if (ribbons.some((r) => roadOverLot(corners, r.pts, r.hw))) out.push(b);
+    }
+    return out;
+  }
+
+  /** What condemning these buildings costs the city (federal money pays most of it in the Master Builder career). */
+  buyoutCost(victims: Building[]): number {
+    const share = this.career ? CAREER.buyoutShare : 1;
+    return victims.reduce((m, b) => m + RATES.buyout[b.kind], 0) * share;
+  }
+
+  /** The city's share of construction (federal aid covers most highway work in a career). */
+  constructionShare(type: RoadTypeId): number {
+    return this.career && (type === 'highway' || type === 'ramp') ? CAREER.highwayShare : 1;
+  }
+
   /** Buildings an interchange would run over. */
   interchangeVictims(plan: Plan): Building[] {
     const out: Building[] = [];
@@ -140,7 +172,7 @@ export class World {
   /** Total price of an interchange: construction plus buying out everything in the way. */
   interchangePrice(plan: Plan): { build: number; buyouts: number; victims: Building[] } {
     const victims = this.interchangeVictims(plan);
-    return { build: plan.cost, buyouts: victims.reduce((m, b) => m + RATES.buyout[b.kind], 0), victims };
+    return { build: plan.cost * this.constructionShare('ramp'), buyouts: this.buyoutCost(victims), victims };
   }
 
   /** Build an interchange; buildings in the way are taken by eminent domain. Returns how many were demolished. */
@@ -208,14 +240,14 @@ export class World {
 
   removeBuilding(id: number): void {
     const b = this.buildings.get(id);
-    if (b) this.economy.demolished(b.kind);
+    if (b) this.economy.demolished(b);
     this.buildings.delete(id);
   }
 
   /** Houses and drivers: rough population figures for the HUD. */
   census(): { houses: number; jobs: number } {
     let houses = 0, jobs = 0;
-    for (const b of this.buildings.values()) { if (b.kind === 'house') houses++; jobs += b.jobs; }
+    for (const b of this.buildings.values()) { houses += b.households; jobs += b.jobs; }
     return { houses, jobs };
   }
 }

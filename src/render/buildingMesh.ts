@@ -31,7 +31,7 @@ function buildOne(b: Building): Chunk {
     }
     // Stall lines: one line along each parked car's left side
     for (const sp of b.spaces) {
-      if (b.kind === 'house' || b.kind === 'gas') break;
+      if (b.kind === 'house' || b.kind === 'rowhouse' || b.kind === 'shops' || b.kind === 'tower' || b.kind === 'gas') break;
       const hx = Math.cos(sp.a), hy = Math.sin(sp.a);
       const lx = sp.x - hy * 1.35, ly = sp.y + hx * 1.35;
       m.box(lx, ly, 5.2, 0.12, 0.04, 0.02, hx, hy, LINE);

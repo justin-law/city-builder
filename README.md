@@ -28,12 +28,13 @@ npm run build
 | Line a road with houses | Subdivision, then click a road |
 | Place a MegaMart etc. | Pick it, click near a road |
 | Interchange | Pick Diamond, Parclo, Cloverleaf, Trumpet or Stack; click where a highway crosses a road (F flips) |
+| New game | Sandbox (Sprawlville), Career: Master Builder (Old Harbor), or a blank map |
 | Budget | Click the treasury for the daily ledger; corporate offers appear bottom right |
 | Junction control | Junctions tools (lights, priority, all-way stop, roundabout), or Inspect a junction |
 | Traffic view | V |
 | Pause | Space |
 
-## What's in the game so far (roadmap V0–V7)
+## What's in the game so far (roadmap V0–V8)
 
 - Free-form Bézier roads: street, avenue, stroad, highway (drawn as two
   one-way carriageways) and ramps; automatic junctions where roads cross at
@@ -55,6 +56,9 @@ npm run build
   for every lane, buyouts, debt limit, approval (commuters, neighbourhoods,
   business), a city that sprawls on its own, and corporate deals that
   demand one more lane.
+- Master Builder career: Old Harbor, a pre-war city with no expressways;
+  eminent domain for every road; political capital, ribbon cuttings,
+  protests, federal aid, tolls and an end-of-career verdict.
 - Simulation in a Web Worker; cars drawn in one instanced call with GPU
   interpolation; static meshes cached per road and building.
 

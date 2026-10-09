@@ -29,8 +29,8 @@ kbd { font: 10px ui-monospace, monospace; opacity: 0.7; margin-left: 4px; }
 .speed { display: flex; gap: 3px; }
 .speed button { padding: 4px 8px; font-size: 11px; }
 .stat { display: flex; flex-direction: column; line-height: 1.15; }
-.stat span { color: var(--muted); font-size: 10px; text-transform: uppercase; letter-spacing: 0.06em; }
-.stat b { font-size: 14px; }
+.stat span { white-space: nowrap; color: var(--muted); font-size: 10px; text-transform: uppercase; letter-spacing: 0.06em; }
+.stat b { font-size: 14px; white-space: nowrap; }
 .stat b.up { color: var(--brand); }
 .right { margin-left: auto; display: flex; gap: 6px; }
 
@@ -71,6 +71,17 @@ kbd { font: 10px ui-monospace, monospace; opacity: 0.7; margin-left: 4px; }
 .deal p { margin: 0 0 6px; font-size: 12px; }
 .deal .acts { display: flex; gap: 6px; }
 .deal .acts button { padding: 3px 8px; font-size: 12px; }
+#modal { position: fixed; inset: 0; background: rgba(20, 30, 50, 0.35); display: flex; align-items: center; justify-content: center; z-index: 10; }
+#modal .card { position: relative; width: min(560px, calc(100vw - 32px)); padding: 20px 22px; }
+#modal h2 { margin: 0 0 4px; font: 900 22px/1.15 'Arial Black', Impact, system-ui; color: var(--blue); }
+#modal p { margin: 0 0 12px; }
+#modal .modes { display: grid; gap: 8px; }
+#modal .modes button { text-align: left; padding: 10px 12px; }
+#modal .modes b { display: block; font-size: 14px; }
+#modal .modes span { color: var(--muted); font-size: 12px; }
+#modal .score { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 16px; margin: 8px 0 14px; }
+#modal .acts { display: flex; gap: 8px; justify-content: flex-end; }
+.deal.protest h4 { color: var(--brand); }
 #perf { right: 10px; bottom: 10px; padding: 5px 10px; font: 11px ui-monospace, monospace; color: var(--muted); }
 #draft { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); font: 600 13px system-ui; color: #fff; text-shadow: 0 1px 3px rgba(0,0,0,0.6); pointer-events: none; }
 #toast { position: fixed; left: 50%; top: 74px; transform: translateX(-50%); background: #fff; border: 1px solid var(--line); border-left: 4px solid var(--good); padding: 8px 14px; border-radius: 8px; opacity: 0; transition: opacity 0.2s; pointer-events: none; box-shadow: 0 6px 24px rgba(20, 30, 50, 0.18); max-width: 520px; }

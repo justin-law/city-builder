@@ -7,6 +7,7 @@ import { lotCorners, type Building, type BuildingKind } from '../world/buildings
 import type { World } from '../world/world';
 import { INTERCHANGES, type InterchangeKind } from '../world/interchange';
 import { fmt, RATES, roadCost } from '../world/economy';
+import { CAREER } from '../world/career';
 import { smoothstep } from '../net/geometry';
 import type { View } from '../render/view';
 
@@ -184,11 +185,17 @@ export class Tools {
         if (this.curve && this.pts.length === 1) { this.pts.push(p); break; }
         const c = this.draftCurve(sp)!;
         if (cubicLength(c) < 8) break;
-        const cost = roadCost(c, this.roadType, this.level);
-        const err = w.economy.trySpend(cost, 'construction', this.roadType === 'highway');
+        const cost = roadCost(c, this.roadType, this.level) * w.constructionShare(this.roadType);
+        const victims = w.roadVictims(c, this.roadType);
+        const err = this.condemnAndPay(victims, cost, this.roadType === 'highway');
         if (err) { this.ev.onMessage(err, true); break; }
         const ids = w.addRoad(c, this.roadType, this.level);
-        if (ids.length) { w.commit(); this.ev.onMessage(`${ROAD_TYPES[this.roadType].name} built (${Math.round(cubicLength(c))} m, $${fmt(cost)})`); }
+        if (ids.length) {
+          let note = '';
+          if (this.roadType === 'highway' && w.career) note = ` Ribbon cutting: +${Math.round(w.career.ribbon(cubicLength(c) / 1000))} capital.`;
+          w.commit();
+          this.ev.onMessage(`${ROAD_TYPES[this.roadType].name} built (${Math.round(cubicLength(c))} m, $${fmt(cost)})${victims.length ? `. ${victims.length} building${victims.length > 1 ? 's' : ''} condemned.` : '.'}${note}`);
+        }
         this.pts = [{ x: c.p3.x, y: c.p3.y }]; // keep drawing from the end
         break;
       }
@@ -212,10 +219,11 @@ export class Tools {
       case 'bulldoze': {
         const b = w.buildingAt(p);
         if (b) {
-          const err = w.economy.trySpend(RATES.buyout[b.kind], 'buyouts');
+          const price = w.buyoutCost([b]);
+          const err = this.condemnAndPay([b], 0, false);
           if (err) { this.ev.onMessage(err, true); break; }
-          w.removeBuilding(b.id); w.commit();
-          this.ev.onMessage(`${b.kind === 'house' ? 'Home' : KIND_NAMES[b.kind]} bought out for $${fmt(RATES.buyout[b.kind])} and bulldozed. The neighbours noticed.`);
+          w.commit();
+          this.ev.onMessage(`${KIND_NAMES[b.kind] ?? 'Home'} bought out for $${fmt(price)} and bulldozed. The neighbours noticed.`);
           break;
         }
         const hit = w.net.nearestSeg(p, 4);
@@ -234,10 +242,8 @@ export class Tools {
         const plan = w.planInterchange(this.ixKind, p, this.ixFlip);
         if (typeof plan === 'string') { this.ev.onMessage(plan, true); break; }
         const price = w.interchangePrice(plan);
-        const err = w.economy.trySpend(price.build, 'construction', true);
+        const err = this.condemnAndPay(price.victims, price.build, true, false);
         if (err) { this.ev.onMessage(err, true); break; }
-        w.economy.today.buyouts += price.buyouts;
-        w.economy.cash -= price.buyouts;
         const gone = w.buildInterchange(plan);
         w.commit();
         this.ev.onMessage(`${INTERCHANGES[this.ixKind].name} interchange built for $${fmt(price.build)}${gone ? `. ${gone} building${gone > 1 ? 's' : ''} taken by eminent domain ($${fmt(price.buyouts)}).` : '.'}`);
@@ -262,6 +268,22 @@ export class Tools {
       }
     }
     this.refresh();
+  }
+
+  /**
+   * The one way to build over people: check the money (and, in a career, the
+   * political capital), then pay construction and buyouts and clear the land.
+   */
+  private condemnAndPay(victims: Building[], build: number, highway: boolean, remove = true): string | null {
+    const w = this.world, e = w.economy;
+    const buyouts = w.buyoutCost(victims);
+    const money = e.canSpend(build + buyouts, highway);
+    if (money) return money;
+    if (w.career) { const pc = w.career.condemn(victims, e.clock); if (pc) return pc; }
+    if (build) e.trySpend(build, 'construction', highway);
+    if (buyouts) e.trySpend(buyouts, 'buyouts');
+    if (remove) for (const b of victims) w.removeBuilding(b.id);
+    return null;
   }
 
   /** Set a junction's control, or rebuild it as a roundabout. */
@@ -303,6 +325,7 @@ export class Tools {
       this.marker(sp, this.level * LEVEL_H, GOOD);
       const c = this.draftCurve(this.curve && this.pts.length === 1 ? sp : sp);
       if (c) {
+        for (const b of w.roadVictims(c, this.roadType)) this.lot(b, BAD);
         const width = this.roadType === 'highway' ? highwaySpacing(ROAD_TYPES.highway.lanes) + roadWidth(ROAD_TYPES.highway, 3) : roadWidth(ROAD_TYPES[this.roadType], ROAD_TYPES[this.roadType].lanes);
         this.ribbon(c, width, this.level * LEVEL_H, GOOD);
         if (this.curve && this.pts.length === 2) this.marker(this.pts[1], this.level * LEVEL_H, HILITE);
@@ -410,8 +433,12 @@ export class Tools {
     const t = ROAD_TYPES[this.roadType];
     const len = cubicLength(c);
     const lanes = t.lanes * (this.roadType === 'highway' ? 2 : t.oneWay ? 1 : 2);
-    return `${Math.round(len)} m · ${lanes} lanes · $${fmt(roadCost(c, this.roadType, this.level))}`;
+    const victims = this.world.roadVictims(c, this.roadType);
+    const homes = victims.reduce((m, b) => m + b.households, 0);
+    const condemn = victims.length ? ` + $${fmt(this.world.buyoutCost(victims))} buyouts (${victims.length} building${victims.length > 1 ? 's' : ''}${homes ? `, ${homes} household${homes > 1 ? 's' : ''}` : ''}${this.world.career && homes ? `, ${Math.ceil(homes * CAREER.perHousehold)} capital` : ''})` : '';
+    const share = this.world.constructionShare(this.roadType);
+    return `${Math.round(len)} m · ${lanes} lanes · $${fmt(roadCost(c, this.roadType, this.level) * share)}${share < 1 ? ' (after federal aid)' : ''}${condemn}`;
   }
 }
 
-const KIND_NAMES: Record<string, string> = { megamart: 'MegaMart', office: 'Office park', strip: 'Strip mall', burger: 'Burger Barn', gas: 'Gas station' };
+const KIND_NAMES: Record<string, string> = { house: 'Home', rowhouse: 'Rowhouse block', megamart: 'MegaMart', office: 'Office park', tower: 'Office tower', strip: 'Strip mall', shops: 'Shop row', burger: 'Burger Barn', gas: 'Gas station' };

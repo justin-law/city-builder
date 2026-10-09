@@ -6,6 +6,7 @@ import { KINDS, type BuildingKind } from '../world/buildings';
 import { INTERCHANGES, type InterchangeKind } from '../world/interchange';
 import type { World } from '../world/world';
 import { fmt, net as ledgerNet, type Ledger } from '../world/economy';
+import { CAREER } from '../world/career';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
@@ -40,9 +41,23 @@ export class Hud {
     $('overlayBtn').addEventListener('click', () => $('overlayBtn').classList.toggle('on', this.toggleOverlay()));
     $('helpBtn').addEventListener('click', () => $('help').classList.toggle('open'));
     $('cashBtn').addEventListener('click', () => { $('ledger').classList.toggle('hidden'); this.renderLedger(); });
+    $('newGameBtn').addEventListener('click', () => this.newGameMenu());
+    $('modal').addEventListener('click', (e) => {
+      const t = e.target as HTMLElement;
+      if (t.id === 'modal') { $('modal').classList.add('hidden'); return; }
+      const b = t.closest<HTMLElement>('[data-mode]');
+      if (b) location.search = b.dataset.mode === 'sandbox' ? '' : `?mode=${b.dataset.mode}`;
+      if (t.closest('[data-close]')) $('modal').classList.add('hidden');
+    });
     $('deals').addEventListener('pointerdown', (e) => {
       const b = (e.target as HTMLElement).closest<HTMLElement>('[data-deal]');
       if (!b) return;
+      if (b.dataset.act === 'governor') {
+        const err = this.world.career?.overrideProtest(this.world.economy.clock);
+        this.onMessage(err ?? 'The governor made a call. The protesters have been "relocated".', !!err);
+        this.lastDeals = null;
+        return;
+      }
       const id = +b.dataset.deal!, g = this.world.growth;
       if (b.dataset.act === 'accept') { g.accept(id); this.onMessage('Deal signed. Now hold up your end.'); }
       else if (b.dataset.act === 'decline') g.decline(id);
@@ -160,14 +175,46 @@ export class Hud {
   showAt: ((p: { x: number; y: number }) => void) | null = null;
   private lastDeals: string | null = null;
 
+  newGameMenu(): void {
+    $('modalCard').innerHTML = `<h2>New game</h2><p>Your current city will be lost.</p><div class="modes">
+      <button data-mode="sandbox"><b>Sandbox: Sprawlville</b><span>A young car suburb with a stroad, big boxes and an elevated highway. Grow it however you like.</span></button>
+      <button data-mode="moses"><b>Career: Master Builder</b><span>Old Harbor, a dense pre-war grid with no expressways. ${CAREER.days} days, a mandate to modernise, and political capital to spend on the homes in your way.</span></button>
+      <button data-mode="blank"><b>Blank map</b><span>Nothing but grass and a budget.</span></button>
+    </div><div class="acts" style="margin-top:12px"><button data-close>Cancel</button></div>`;
+    $('modal').classList.remove('hidden');
+  }
+
+  /** The end-of-career scorecard. */
+  showVerdict(): void {
+    const c = this.world.career, e = this.world.economy;
+    if (!c) return;
+    const speed = e.speedEma * 3.6;
+    const v = c.verdict(speed, e.approval);
+    $('modalCard').innerHTML = `<h2>${v.title}</h2><p>${v.text}</p><div class="score">
+      <div class="row"><span>Highway built</span><b>${c.highwayKm.toFixed(1)} km (goal ${CAREER.goalKm})</b></div>
+      <div class="row"><span>Traffic speed</span><b>${Math.round(speed)} km/h (goal ${CAREER.goalSpeed})</b></div>
+      <div class="row"><span>Households displaced</span><b>${c.displaced.toLocaleString()}</b></div>
+      <div class="row"><span>Buildings condemned</span><b>${c.demolished.toLocaleString()}</b></div>
+      <div class="row"><span>Approval</span><b>${Math.round(e.approval)}%</b></div>
+      <div class="row"><span>Tolls collected</span><b>$${fmt(c.tolls)}</b></div>
+      <div class="row"><span>Treasury</span><b>$${fmt(e.cash)}</b></div>
+      <div class="row"><span>Political capital</span><b>${Math.floor(c.capital)}</b></div>
+    </div><div class="acts"><button data-close>Keep building</button><button data-mode="moses" class="on">New career</button></div>`;
+    $('modal').classList.remove('hidden');
+  }
+
   private renderDeals(): void {
     const deals = this.world.growth.deals;
-    const html = deals.map((d) => `<div class="deal"><h4>${d.accepted ? 'Deal signed · waiting' : 'Corporate offer'} · $${fmt(d.bonus)} bonus</h4><p>${d.text}</p>
+    const c = this.world.career, now = this.world.economy.clock;
+    const protest = c && c.protesting(now)
+      ? `<div class="deal protest"><h4>Protest at City Hall</h4><p>Residents are blocking the bulldozers. No homes can be condemned for ${Math.ceil((c.protestUntil - now) / 3600)} more hours.</p><div class="acts"><button data-deal="0" data-act="governor" class="on">Call the governor (−${CAREER.overrideCost} capital)</button></div></div>`
+      : '';
+    const html = protest + deals.map((d) => `<div class="deal"><h4>${d.accepted ? 'Deal signed · waiting' : 'Corporate offer'} · $${fmt(d.bonus)} bonus</h4><p>${d.text}</p>
       <div class="acts">${d.accepted ? '' : `<button data-deal="${d.id}" data-act="accept" class="on">Accept</button><button data-deal="${d.id}" data-act="decline">Decline</button>`}<button data-deal="${d.id}" data-act="show">Show site</button></div></div>`).join('');
     if (html === this.lastDeals) return;
     this.lastDeals = html;
     $('deals').innerHTML = html;
-    $('deals').classList.toggle('hidden', !deals.length);
+    $('deals').classList.toggle('hidden', !html);
   }
 
   renderLedger(): void {
@@ -177,7 +224,7 @@ export class Hud {
     const upkeep = e.upkeepPerDay(this.world.net);
     $('ledger').innerHTML = `<h3>City budget</h3>
       <table><tr><td></td><td class="n"><b>Today</b></td><td class="n"><b>Yesterday</b></td></tr>
-      ${row('Property tax', 'property')}${row('Sales tax', 'sales')}${row('Fuel tax', 'fuel')}${row('Corporate deals', 'deals')}
+      ${row('Property tax', 'property')}${this.world.career ? row('Highway tolls', 'tolls') : ''}${row('Sales tax', 'sales')}${row('Fuel tax', 'fuel')}${row('Corporate deals', 'deals')}
       ${row('Road upkeep', 'upkeep', true)}${row('Construction', 'construction', true)}${row('Buyouts', 'buyouts', true)}
       <tr class="sum"><td>Net</td><td class="n">$${fmt(ledgerNet(e.today))}</td><td class="n">${e.yesterday ? `$${fmt(ledgerNet(e.yesterday))}` : '–'}</td></tr></table>
       <p class="hint" style="margin-top:8px">Upkeep runs $${fmt(upkeep)} a day for every lane you've ever built. Approval: commuters ${Math.round(e.parts.commuters)}, neighbourhoods ${Math.round(e.parts.neighbourhoods)}, business ${Math.round(e.parts.business)}.</p>`;
@@ -208,6 +255,13 @@ export class Hud {
     $('statApproval').textContent = `${Math.round(e.approval)}%`;
     $('statApproval').classList.toggle('low', e.approval < 35);
     $('approvalStat').title = `Commuters ${Math.round(e.parts.commuters)} · Neighbourhoods ${Math.round(e.parts.neighbourhoods)} · Business ${Math.round(e.parts.business)}. Below 25% the council blocks highways.`;
+    const c = this.world.career;
+    $('careerStat').classList.toggle('hidden', !c);
+    if (c) {
+      $('careerDay').textContent = `Day ${c.day(e.clock)} of ${CAREER.days}`;
+      $('statCapital').textContent = `${Math.floor(c.capital)} capital`;
+      $('statCapital').classList.toggle('low', c.capital < 20);
+    }
     this.renderLedger();
     this.renderDeals();
     $('perf').innerHTML = `${Math.round(perf.fps)} fps · main ${perf.mainMs.toFixed(1)} ms · sim ${perf.simMs.toFixed(1)} ms · ${perf.calls} draws · ${(perf.tris / 1000).toFixed(0)}k tris`;
@@ -224,7 +278,7 @@ export class Hud {
       if (!b) { this.onInfo(null); return; }
       const idx = [...w.buildings.keys()].indexOf(b.id);
       const used = this.occupancy ? this.occupancy[idx * 2] : 0, total = this.occupancy ? this.occupancy[idx * 2 + 1] : b.spaces.length;
-      const name = b.kind === 'house' ? 'House' : KINDS[b.kind].name;
+      const name = KINDS[b.kind].name;
       this.onInfo(`<h3>${name}</h3>
         <div class="row"><span>Parking</span><b>${used} / ${total} spaces</b></div>
         ${b.jobs ? `<div class="row"><span>Jobs</span><b>${b.jobs}</b></div>` : ''}
