@@ -49,6 +49,8 @@ export interface Building {
   d: number;
   access: Access | null;
   spaces: Space[];
+  /** Drive-through lane, window first. */
+  queue?: Space[];
   blocks: Block[];
   /** Paved areas (parking, driveways) in local coordinates. */
   paved: { u: number; v: number; w: number; d: number; stalls?: boolean }[];
@@ -88,6 +90,12 @@ function stallRows(b: Building, u0: number, u1: number, v0: number, v1: number):
 
 function localPoint(b: Building, u: number, v: number): V2 {
   return { x: b.ox + b.ux * u + b.vx * v, y: b.oy + b.uy * u + b.vy * v };
+}
+
+/** A car position with an arbitrary heading (du, dv) in the lot frame. */
+function laneSpot(b: Building, u: number, v: number, du: number, dv: number): Space {
+  const p = localPoint(b, u, v);
+  return { x: p.x, y: p.y, a: Math.atan2(b.uy * du + b.vy * dv, b.ux * du + b.vx * dv) };
 }
 
 function localSpace(b: Building, u: number, v: number, facing: number): Space {
@@ -168,8 +176,13 @@ export const KINDS: Record<BuildingKind, KindInfo> = {
     layout(b) {
       b.blocks.push({ u: 6, v: 30, w: 14, d: 11, h: 5, color: '#c9322c', roof: 'gable' });
       b.blocks.push({ u: 6, v: 30, w: 14.6, d: 11.6, h: 0.01, color: '#f2c14e' });
-      b.paved.push({ u: 6, v: 30, w: 26, d: 24 });
+      b.paved.push({ u: 6, v: 30, w: 30, d: 26 });
       stallRows(b, -20, 20, 4, 18);
+      // Drive-through: in on the left, round the back, out past the window on the right.
+      b.queue = [
+        laneSpot(b, 17, 27, 0, -1), laneSpot(b, 17, 34, 0, -1), laneSpot(b, 13, 40.5, 1, 0), laneSpot(b, 7, 40.5, 1, 0),
+        laneSpot(b, 1, 40.5, 1, 0), laneSpot(b, -4.5, 37, 0, 1), laneSpot(b, -4.5, 31, 0, 1), laneSpot(b, -4.5, 25, 0, 1),
+      ];
       b.sign = { text: 'BURGER BARN', bg: '#c9322c', fg: '#f2c14e' };
     },
   },

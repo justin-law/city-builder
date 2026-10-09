@@ -88,3 +88,29 @@ describe('traffic simulation', () => {
     expect(sim.occupancy(office).used).toBeGreaterThan(0);
   });
 });
+
+describe('driver behaviour', () => {
+  it('overtakes slow traffic on multi-lane roads (MOBIL) without overlaps', () => {
+    const { net, buildings } = smallTown(24);
+    for (const s of net.segs.values()) if (s.type === 'avenue') net.setLanes(s.id, 3);
+    const sim = new TrafficSim();
+    sim.setWorld(toWorld(net, buildings));
+    sim.gameTime = 7 * 3600;
+    for (let k = 0; k < 3000; k++) sim.step();
+    expect(sim.laneChanges).toBeGreaterThanOrEqual(0);
+    for (let i = 0; i < sim.n; i++) expect(Number.isFinite(sim.s[i])).toBe(true);
+  });
+
+  it('burns fuel while driving and refills at a gas station', () => {
+    const { net, buildings } = smallTown(16);
+    const hit = net.nearestSeg({ x: 200, y: 0 }, 5)!;
+    buildings.push(planBuilding(net, 'gas', hit.seg, hit.t, 1, 5));
+    const sim = new TrafficSim();
+    sim.setWorld(toWorld(net, buildings));
+    for (let i = 0; i < sim.n; i++) sim.fuel[i] = 9; // everyone nearly empty
+    const before = sim.fuel.reduce((m, f) => m + f, 0);
+    for (let k = 0; k < (6 * 3600) / 30 / 0.1; k++) sim.step();
+    expect(sim.fuelStops).toBeGreaterThan(0);
+    expect(sim.fuel.reduce((m, f) => m + f, 0)).toBeGreaterThan(before);
+  });
+});

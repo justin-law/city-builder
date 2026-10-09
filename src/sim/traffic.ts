@@ -12,6 +12,8 @@ export interface SimBuilding {
   households: number;
   jobs: number;
   spaces: { x: number; y: number; a: number }[];
+  /** Drive-through slots, window first. */
+  queue?: { x: number; y: number; a: number }[];
   access: { seg: number; t: number; side: 1 | -1; x: number; y: number } | null;
 }
 
@@ -39,7 +41,12 @@ export interface SimStats {
   stepMs: number;
 }
 
-const PARKED = 0, DRIVING = 1;
+const PARKED = 0, DRIVING = 1, QUEUED = 2;
+const SERVICE = 18; // simulated seconds per car at a drive-through window
+const THRU_SHARE = 0.7; // Burger Barn customers who stay in the car
+const TANK_KM = 60; // a full tank, in (game-scaled) km
+const LOW_FUEL_KM = 10;
+const HOLD_MAX = 40; // seconds a car will block the road waiting to join a full drive-through
 const HOME = -1, WORK = -2;
 const REF_TRIP = 210; // seconds; trips faster than this induce extra demand
 
@@ -136,6 +143,10 @@ export class TrafficSim {
   s = new Float32Array(0);
   v = new Float32Array(0);
   private vf = new Float32Array(0);
+  /** Km left in the tank. */
+  fuel = new Float32Array(0);
+  /** Gas stops made because a tank ran low (stats). */
+  fuelStops = 0;
   private route: (Int32Array | null)[] = [];
   private ri = new Int32Array(0);
   private dest = new Int32Array(0);
@@ -192,9 +203,21 @@ export class TrafficSim {
   private statAcc = 0;
   lastStepMs = 0;
   metres = 0;
+  /** Steps taken (staggers per-car work across steps). */
+  private tick = 0;
+  /** Discretionary lane changes so far (for tests and stats). */
+  laneChanges = 0;
   hwMetres = 0;
   /** 1 for lane pieces on highways and ramps. */
   private tollPiece = new Uint8Array(0);
+  /** Drive-through queues per building (car indices, window first) and service timers. */
+  private dq: number[][] = [];
+  private dqTimer = new Float32Array(0);
+  /** Per car: heading for a drive-through, and seconds spent waiting to join one. */
+  private thru = new Uint8Array(0);
+  private holdT = new Float32Array(0);
+  /** Cars that blocked the road waiting for a drive-through (stats). */
+  spills = 0;
   /** Customer visits per building since the world was last set (sales tax). */
   visits = new Int32Array(0);
 
@@ -257,6 +280,8 @@ export class TrafficSim {
 
     this.rebuildDrivers();
     this.visits = new Int32Array(B);
+    this.dq = w.buildings.map(() => []);
+    this.dqTimer = new Float32Array(B);
     const segType = new Map(w.net.segs.map((s) => [s.id, s.type]));
     this.tollPiece = Uint8Array.from(g.pieces, (p) => (p.kind === 0 && (segType.get(g.edges[p.edge].seg) === 'highway' || segType.get(g.edges[p.edge].seg) === 'ramp') ? 1 : 0));
     this.occ = new Int32Array(g.pieces.length);
@@ -278,7 +303,7 @@ export class TrafficSim {
   /** Recreate driver arrays, keeping schedules and locations of drivers whose homes still exist. */
   private rebuildDrivers(): void {
     const B = this.buildings;
-    const old = { key: this.key, legs: this.legs, leg: this.leg, nextT: this.nextT, work: this.work, state: this.state, at: this.at, dest: this.dest, vf: this.vf };
+    const old = { key: this.key, legs: this.legs, leg: this.leg, nextT: this.nextT, work: this.work, state: this.state, at: this.at, dest: this.dest, vf: this.vf, fuel: this.fuel };
     const oldIndex = new Map(old.key.map((k, i) => [k, i]));
     const idToIndex = new Map(B.map((b, i) => [b.id, i]));
     const oldBuildingIds = this.prevBuildingIds;
@@ -309,6 +334,7 @@ export class TrafficSim {
     this.s = new Float32Array(n);
     this.v = new Float32Array(n);
     this.vf = new Float32Array(n);
+    this.fuel = new Float32Array(n);
     this.route = new Array(n).fill(null);
     this.ri = new Int32Array(n);
     this.dest = new Int32Array(n).fill(-1);
@@ -326,10 +352,13 @@ export class TrafficSim {
     this.pending = new Array(n).fill(null);
     this.order = new Int32Array(n);
     this.rank = new Int32Array(n);
+    this.thru = new Uint8Array(n);
+    this.holdT = new Float32Array(n);
 
     for (let i = 0; i < n; i++) {
       const o = oldIndex.get(keys[i]);
       this.vf[i] = o !== undefined ? old.vf[o] : 0.9 + this.rnd() * 0.2;
+      this.fuel[i] = o !== undefined ? old.fuel[o] : LOW_FUEL_KM + this.rnd() * (TANK_KM - LOW_FUEL_KM);
       // Carry over workplace and current location by building id.
       const mapB = (oldB: number) => (oldB >= 0 && oldBuildingIds[oldB] !== undefined ? idToIndex.get(oldBuildingIds[oldB]) ?? -1 : -1);
       if (o !== undefined) {
@@ -458,6 +487,18 @@ export class TrafficSim {
     this.legs[i] = legs;
     this.leg[i] = 0;
     this.nextT[i] = legs.length ? Math.max(legs[0].at, this.gameTime) : Infinity;
+  }
+
+  /** Closest building of a kind to building `from` (straight-line). */
+  private nearestOfKind(from: number, kind: SimKind): number {
+    const B = this.buildings, f = B[from];
+    let best = -1, bd = Infinity;
+    B.forEach((b, j) => {
+      if (b.kind !== kind || this.bLane[j] < 0) return;
+      const d = Math.hypot(b.x - f.x, b.y - f.y);
+      if (d < bd) { bd = d; best = j; }
+    });
+    return best;
   }
 
   private pickErrandOfKind(i: number, kind: SimKind): number {
@@ -671,6 +712,7 @@ export class TrafficSim {
   step(dt = SIM_DT): void {
     const t0 = performance.now();
     this.simTime += dt;
+    this.tick++;
     this.gameTime += dt * CLOCK_SCALE;
     const day = Math.floor(this.gameTime / 86400);
     if (day !== this.lastDay) {
@@ -680,6 +722,7 @@ export class TrafficSim {
     }
     this.buildLists();
     this.departures();
+    this.serveDriveThroughs(dt);
     const r = this.reqPrev; this.reqPrev = this.reqNow; this.reqNow = r; r.fill(Infinity);
     this.jQueueNow.fill(0);
     this.moveCars(dt);
@@ -724,7 +767,12 @@ export class TrafficSim {
       if (this.state[i] !== PARKED || this.nextT[i] > this.gameTime) continue;
       const legs = this.legs[i];
       if (this.leg[i] >= legs.length) { this.nextT[i] = Infinity; continue; }
-      const L = legs[this.leg[i]];
+      let L = legs[this.leg[i]];
+      // Running on fumes: stop for gas on the way.
+      if (this.fuel[i] < LOW_FUEL_KM && !this.pending[i] && this.buildings[this.resolveDest(i, L.dest)]?.kind !== 'gas') {
+        const gas = this.nearestOfKind(this.at[i], 'gas');
+        if (gas >= 0 && gas !== this.at[i]) { legs.splice(this.leg[i], 0, { at: 0, dest: gas, dwell: 6 * 60 }); L = legs[this.leg[i]]; this.fuelStops++; }
+      }
       const dest = this.resolveDest(i, L.dest);
       if (dest < 0 || dest === this.at[i]) { this.advanceLeg(i); continue; }
       let p = this.pending[i];
@@ -752,6 +800,8 @@ export class TrafficSim {
       this.attempts[i] = 0;
       this.stuck[i] = 0;
       this.departT[i] = this.simTime;
+      this.thru[i] = this.buildings[dest].queue?.length && this.rnd() < THRU_SHARE ? 1 : 0;
+      this.holdT[i] = 0;
       this.chooseWant(i);
       this.insertCar(i);
     }
@@ -762,6 +812,58 @@ export class TrafficSim {
     this.occ[this.piece[i]]++;
     this.rank[i] = -1; // treated as "no known leader" until the next rebuild
     this.fresh.push(i);
+  }
+
+  /** MOBIL: an adjacent lane worth moving to, or -1. */
+  private mobil(i: number, pid: number, s: number, v: number): number {
+    const g = this.g, P = g.pieces, p = P[pid];
+    const lanes = g.edges[p.edge].lanes;
+    const k = lanes.indexOf(pid);
+    if (lanes.length < 2 || k < 0) return -1;
+    const route = this.route[i]!, next = route[this.ri[i] + 1];
+    const { a: A, b: Bk, s0, T } = IDM;
+    const sqrtAB = 2 * Math.sqrt(A * Bk);
+    const idm = (vv: number, v0: number, gap: number, dv: number) => {
+      const sStar = s0 + Math.max(0, vv * T + (vv * dv) / sqrtAB);
+      const r = vv / Math.max(0.1, v0);
+      return A * (1 - r * r * r * r - (sStar / Math.max(0.2, gap)) ** 2);
+    };
+    const v0 = p.speed * this.vf[i];
+    // Current lane: the car ahead of us.
+    let aOld = idm(v, v0, 1e6, 0);
+    const r = this.rank[i];
+    if (r > 0) { const L = this.order[this.pStart[pid] + r - 1]; if (this.piece[L] === pid) aOld = idm(v, v0, this.s[L] - s - CAR_LEN, v - this.v[L]); }
+    if (aOld > 0.3) return -1; // already free to accelerate: no reason to move
+    let best = -1, bestGain = 0.35;
+    for (const nl of [lanes[k - 1], lanes[k + 1]]) {
+      if (nl === undefined) continue;
+      // Stay on lanes that still lead where we are going (or have time to come back).
+      if (p.len - s < 250 && !P[nl].out.some((c) => P[P[c].to].edge === next)) continue;
+      const ns = (s * P[nl].len) / p.len;
+      let lead = -1, ld = Infinity, fol = -1, fd = Infinity;
+      const scan = (c: number) => {
+        if (c === i || this.piece[c] !== nl || this.state[c] !== DRIVING) return;
+        const d = this.s[c] - ns;
+        if (d >= 0 && d < ld) { ld = d; lead = c; }
+        if (d < 0 && -d < fd) { fd = -d; fol = c; }
+      };
+      for (let q = this.pStart[nl]; q < this.pStart[nl + 1]; q++) scan(this.order[q]);
+      for (const c of this.fresh) scan(c);
+      if (ld < CAR_LEN + 2 || fd < CAR_LEN + 2) continue;
+      const vNew0 = P[nl].speed * this.vf[i];
+      const aNew = lead >= 0 ? idm(v, vNew0, ld - CAR_LEN, v - this.v[lead]) : idm(v, vNew0, 1e6, 0);
+      let impact = 0;
+      if (fol >= 0) {
+        const vf = this.v[fol], f0 = P[nl].speed * this.vf[fol];
+        const after = idm(vf, f0, fd - CAR_LEN, vf - v);
+        if (after < -4) continue; // unsafe for the car behind
+        const before = lead >= 0 ? idm(vf, f0, fd + ld - CAR_LEN, vf - this.v[lead]) : idm(vf, f0, 1e6, 0);
+        impact = Math.max(0, before - after);
+      }
+      const gain = aNew - aOld - 0.3 * impact; // politeness 0.3
+      if (gain > bestGain) { bestGain = gain; best = nl; }
+    }
+    return best;
   }
 
   private gapAt(lane: number, s: number, behind: number, ahead: number): boolean {
@@ -819,6 +921,23 @@ export class TrafficSim {
             this.laneCool[i] = 1.5;
             this.fresh.push(i);
           }
+        }
+      }
+
+      // ---- discretionary lane changes (MOBIL): move over if it is faster and the new follower can cope
+      else if (p.kind === 0 && !lastEdge && this.laneCool[i] <= 0 && p.len - s > 50 && (i + this.tick) % 10 === 0) {
+        const nl = this.mobil(i, pid, s, v);
+        if (nl >= 0) {
+          const ns = (s * P[nl].len) / p.len;
+          this.occ[pid]--; this.occ[nl]++;
+          pid = nl; p = P[nl]; s = ns;
+          this.piece[i] = nl;
+          this.plan[i] = -1;
+          this.rank[i] = -1;
+          this.want[i] = nl;
+          this.laneCool[i] = 4;
+          this.fresh.push(i);
+          this.laneChanges++;
         }
       }
 
@@ -888,6 +1007,7 @@ export class TrafficSim {
       const ds = ((v + nv) / 2) * dt;
       s += ds;
       this.metres += ds;
+      this.fuel[i] -= ds / 1000;
       if (this.tollPiece[pid]) this.hwMetres += ds;
       this.v[i] = nv;
       if (gateClosed && s > p.len - 0.3) { s = p.len - 0.3; this.v[i] = 0; }
@@ -897,7 +1017,7 @@ export class TrafficSim {
       if (this.stuck[i] > 45 && p.kind === 0) { this.unstick(i); continue; }
 
       // ---- arrival
-      if (lastEdge && s >= this.destS[i]) { this.s[i] = s; this.arrive(i); continue; }
+      if (lastEdge && s >= this.destS[i]) { this.s[i] = s; this.tryArrive(i, dt); continue; }
 
       // ---- move across pieces
       while (s >= p.len) {
@@ -925,7 +1045,7 @@ export class TrafficSim {
       this.piece[i] = pid;
       this.s[i] = s;
       if (p.kind === 0) { this.edgeSum[p.edge] += this.v[i]; this.edgeCnt[p.edge]++; }
-      if (p.kind === 0 && this.ri[i] === route.length - 1 && s >= this.destS[i]) this.arrive(i);
+      if (p.kind === 0 && this.ri[i] === route.length - 1 && s >= this.destS[i]) this.tryArrive(i, dt);
     }
   }
 
@@ -947,10 +1067,58 @@ export class TrafficSim {
     this.want[i] = pid;
   }
 
+  /** Arrive, or (drive-through full) stop right here on the road and wait. */
+  private tryArrive(i: number, dt: number): void {
+    const b = this.dest[i];
+    if (this.thru[i]) {
+      const q = this.dq[b], cap = this.buildings[b].queue!.length;
+      if (q.length < cap) {
+        this.occ[this.piece[i]]--;
+        this.state[i] = QUEUED;
+        this.piece[i] = -1;
+        this.at[i] = b;
+        if (!q.length) this.dqTimer[b] = SERVICE;
+        q.push(i);
+        this.tripsToday++;
+        this.visits[b]++;
+        const tt = this.simTime - this.departT[i];
+        this.tripEma += (tt - this.tripEma) * 0.02;
+        return;
+      }
+      // Queue spills onto the road: block the lane (traffic behind waits) until a slot opens.
+      if (this.holdT[i] === 0) this.spills++;
+      this.holdT[i] += dt;
+      this.s[i] = this.destS[i];
+      this.v[i] = 0;
+      this.stuck[i] = 0;
+      if (this.holdT[i] < HOLD_MAX) return;
+      this.thru[i] = 0; // give up and park like everyone else
+    }
+    this.arrive(i);
+  }
+
+  /** Hand out food at every drive-through window; served cars drive off. */
+  private serveDriveThroughs(dt: number): void {
+    for (let b = 0; b < this.dq.length; b++) {
+      const q = this.dq[b];
+      if (!q.length) continue;
+      this.dqTimer[b] -= dt;
+      if (this.dqTimer[b] > 0) continue;
+      const i = q.shift()!;
+      this.state[i] = PARKED;
+      this.space[i] = -1;
+      this.thru[i] = 0;
+      this.advanceLeg(i);
+      this.nextT[i] = Math.min(this.nextT[i], this.gameTime); // no dwell: eat in the car
+      this.dqTimer[b] = SERVICE;
+    }
+  }
+
   private arrive(i: number): void {
     const b = this.dest[i];
     this.occ[this.piece[i]]--;
     if (this.takeSpace(i, b)) {
+      if (this.buildings[b].kind === 'gas') this.fuel[i] = TANK_KM * (0.85 + this.rnd() * 0.15);
       this.state[i] = PARKED;
       this.at[i] = b;
       this.piece[i] = -1;
@@ -1022,6 +1190,10 @@ export class TrafficSim {
       if (this.state[i] === DRIVING) {
         pieceAt(P[this.piece[i]], this.s[i], tmp);
         out[o] = tmp.x; out[o + 1] = tmp.h; out[o + 2] = -tmp.y; out[o + 3] = tmp.a;
+      } else if (this.state[i] === QUEUED) {
+        const q = this.dq[this.at[i]], slots = this.buildings[this.at[i]].queue!;
+        const sp = slots[Math.min(slots.length - 1, q.indexOf(i))];
+        out[o] = sp.x; out[o + 1] = 0; out[o + 2] = -sp.y; out[o + 3] = sp.a;
       } else if (this.space[i] >= 0) {
         const sp = this.space[i];
         out[o] = this.spaceX[sp]; out[o + 1] = 0; out[o + 2] = -this.spaceY[sp]; out[o + 3] = this.spaceA[sp];

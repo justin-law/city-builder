@@ -35,7 +35,7 @@ export class World {
       net: this.net.snapshot(),
       buildings: [...this.buildings.values()].map((b) => ({
         id: b.id, kind: b.kind, x: b.ox + b.vx * b.d / 2, y: b.oy + b.vy * b.d / 2,
-        households: b.households, jobs: b.jobs, spaces: b.spaces, access: b.access,
+        households: b.households, jobs: b.jobs, spaces: b.spaces, access: b.access, queue: b.queue,
       })),
     };
   }
