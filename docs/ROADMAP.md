@@ -11,12 +11,12 @@ Each milestone ends with something playable and measurable.
 | **V4** ✅ | Feedback | Traffic data view; stats panel; induced demand; parking search & circling |
 | **V5** ✅ | Junctions | Priority roads, traffic signals, roundabouts; junction inspector |
 | **V6** ✅ | Highways | Highway tool that draws paired carriageways; interchange templates (diamond, parclo, cloverleaf, trumpet, stack) with flip (F); eminent domain clears buildings in the way |
-| V7 | Growth & economy | Sprawl growth AI; taxes, upkeep, corporate deals; approval |
+| **V7** ✅ | Growth & economy | Sprawl growth AI; taxes, upkeep, corporate deals; approval |
 | V8 | Moses mode | Pre-built city scenario; eminent domain; political capital |
 | V9 | Transit & parking policy | Buses, lane changing (MOBIL), street parking, parking minimums, drive-through queues, gas stops |
 | V10 | Scale | Level of detail for distant cars; save/load; 20k+ drivers |
 
-**Status:** V0–V6 are done.
+**Status:** V0–V7 are done.
 
 Findings from the slice that shape the next milestones:
 - Junctions, not lanes, are the bottleneck: widening the stroad and avenues
@@ -33,5 +33,9 @@ Findings from the slice that shape the next milestones:
   ramp junctions are where the queues form.
 - Interchanges orient themselves to the highway, so there is no separate
   rotate; flip swaps entry loops for exit loops.
-- Not built yet: money, saving, lane changing beyond
+- V7 findings: in the demo town, property tax dominates (about $35k of
+  $45k a day), upkeep takes about a quarter, and the town grows by about
+  100 homes a day until jobs run out. Growth needs no player input, so
+  congestion arrives on its own.
+- Not built yet: saving, lane changing beyond
   simple gap checks, drive-through queues, fuel stops.

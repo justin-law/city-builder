@@ -91,14 +91,33 @@ player can build a city that actually flows.
   become more frequent and longer when average trip times fall; new sprawl
   appears where travel is fast.
 
-## 6. Economy (later milestones)
+## 6. Economy & growth (V7)
 
-- Income: property tax (houses, stores), sales tax (stores, gas), fuel tax,
-  corporate deals ("MegaMart will build here if you add an interchange").
-- Spending: road construction and upkeep (lanes cost money forever),
-  eminent-domain buyouts, transit subsidies.
-- **Approval:** commuters hate congestion; neighbourhoods hate highways
-  through them; businesses hate both empty parking lots and full ones.
+- **Income:** property tax ($45 a house, $9 a job per day), sales tax per
+  real customer visit (MegaMart $22, Strip-o-Rama $12, Gulp Gas $9, Burger
+  Barn $5), fuel tax ($0.50 per km actually driven), and corporate signing
+  bonuses.
+- **Spending:** construction (per metre per lane, more in the air),
+  upkeep ($0.12 per lane-metre per day, ×2.5 per level up: lanes cost money
+  forever), eminent-domain buyouts ($60k a home, up to $1.2M for an office
+  park), signals and roundabouts. Developers build subdivision streets for
+  free; the city maintains them.
+- **Debt:** the treasury may go $1M into the red; then the bond market stops
+  lending and nothing more can be built.
+- **Approval** (0–100) = 45% commuters (average speed of moving cars) +
+  30% neighbourhoods (homes within earshot of a highway, plus lasting grief
+  for every home bulldozed) + 25% business (store lots neither empty nor
+  full during opening hours). Below 25% the council blocks new highways and
+  interchanges.
+- **Growth:** every game hour developers add homes while there are jobs
+  (plus a trickle of cheap-land sprawl near ramps), new cul-de-sac
+  subdivisions when frontage runs out, offices when workers outnumber jobs,
+  and stores as rooftops accumulate. Growth speed scales with traffic speed
+  and approval; congestion slows it but never stops it.
+- **Corporate deals:** most mornings MegaMart or SYNERGY PARK makes an
+  offer: "build here if you add one more lane / an interchange within
+  900 m". Accept, meet the condition within three days, and they build and
+  pay a signing bonus.
 
 ## 7. Robert Moses mode
 

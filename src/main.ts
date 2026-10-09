@@ -61,6 +61,7 @@ worker.onmessage = (e: MessageEvent<FromWorker>) => {
     hud.edgeVol = m.edgeVol;
     hud.jDelay = m.jDelay;
     hud.jQueue = m.jQueue;
+    world.economy.update(m.stats, m.visits, m.buildingIds, m.occupancy, world.net, world.buildings, world.version);
     if (overlay && m.edgeRatio.length) { overlay.update(m.edgeRatio); if (overlayOn) view.invalidate(); }
   } else if (m.type === 'junctions') {
     hud.setJunctions(m.info);
@@ -68,6 +69,24 @@ worker.onmessage = (e: MessageEvent<FromWorker>) => {
     view.invalidate();
   }
 };
+
+// ---- economy & growth: the city builds itself between your projects
+world.growth.onBonus = (amount) => world.economy.earn(amount, 'deals');
+world.economy.onHour = (h) => {
+  const s = hud.stats;
+  if (!s) return;
+  const segVolume = new Map<number, number>();
+  if (hud.edgeVol) hud.edgeOrder().forEach((e, i) => segVolume.set(e.seg, (segVolume.get(e.seg) ?? 0) + (hud.edgeVol![i] ?? 0)));
+  const before = world.buildings.size, nv = world.net.version;
+  const news = world.growth.hour(h, { drivers: s.drivers, employed: s.employed, speed: world.economy.speedEma, approval: world.economy.approval, segVolume });
+  if (world.buildings.size !== before || world.net.version !== nv) world.commit();
+  for (const n of news) hud.news(n);
+};
+world.economy.onDay = (l) => {
+  const n = l.property + l.sales + l.fuel + l.deals - l.upkeep - l.construction - l.buyouts;
+  hud.news(`Day closed: ${n >= 0 ? 'surplus' : 'deficit'} of $${Math.abs(Math.round(n)).toLocaleString()}. Upkeep alone was $${Math.round(l.upkeep).toLocaleString()}.`);
+};
+hud.showAt = (p) => { view.target = { x: p.x, y: p.y }; view.zoom = Math.min(view.zoom, 350); view.updateCamera(); view.invalidate(); };
 
 let syncTimer = 0;
 world.onChange = () => {

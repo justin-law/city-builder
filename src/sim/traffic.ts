@@ -26,6 +26,10 @@ export interface SimStats {
   parked: number;
   drivers: number;
   tripsToday: number;
+  /** Metres driven by every car since the game started (fuel tax). */
+  metres: number;
+  employed: number;
+  jobs: number;
   avgTrip: number; // seconds of driving
   avgSpeed: number; // m/s of moving cars
   induced: number; // discretionary-trip multiplier
@@ -185,6 +189,9 @@ export class TrafficSim {
   private lastDay = -1;
   private statAcc = 0;
   lastStepMs = 0;
+  metres = 0;
+  /** Customer visits per building since the world was last set (sales tax). */
+  visits = new Int32Array(0);
 
   private rnd(): number {
     this.rngState = (this.rngState * 1664525 + 1013904223) >>> 0;
@@ -244,6 +251,7 @@ export class TrafficSim {
     }
 
     this.rebuildDrivers();
+    this.visits = new Int32Array(B);
     this.occ = new Int32Array(g.pieces.length);
     this.pStart = new Int32Array(g.pieces.length + 1);
     this.reqNow = new Float32Array(g.pieces.length).fill(Infinity);
@@ -870,7 +878,9 @@ export class TrafficSim {
 
       // ---- integrate
       const nv = Math.max(0, v + a * dt);
-      s += ((v + nv) / 2) * dt;
+      const ds = ((v + nv) / 2) * dt;
+      s += ds;
+      this.metres += ds;
       this.v[i] = nv;
       if (gateClosed && s > p.len - 0.3) { s = p.len - 0.3; this.v[i] = 0; }
 
@@ -937,6 +947,7 @@ export class TrafficSim {
       this.at[i] = b;
       this.piece[i] = -1;
       this.tripsToday++;
+      if (b !== this.home[i] && b !== this.work[i]) this.visits[b]++;
       const tt = this.simTime - this.departT[i];
       this.tripEma += (tt - this.tripEma) * 0.02;
       this.advanceLeg(i);
@@ -1017,6 +1028,7 @@ export class TrafficSim {
     for (let i = 0; i < this.n; i++) if (this.state[i] === DRIVING) { driving++; vs += this.v[i]; }
     return {
       clock: this.gameTime, driving, parked: this.n - driving, drivers: this.n, tripsToday: this.tripsToday,
+      metres: this.metres, employed: this.work.reduce((m, w) => m + (w >= 0 ? 1 : 0), 0), jobs: this.buildings.reduce((m, b) => m + b.jobs, 0),
       avgTrip: this.tripEma, avgSpeed: driving ? vs / driving : 0, induced: this.induced, failedParking: this.failedParking, stepMs: this.lastStepMs,
     };
   }

@@ -1,0 +1,309 @@
+import { add, dist, mul, quadToCubic, right, tangent, type V2 } from '../net/geometry';
+import type { RSeg } from '../net/network';
+import { ROAD_TYPES } from '../net/roadTypes';
+import { MAP_HALF } from '../config';
+import { blocked, curveSamples, KINDS, lotCorners, planBuilding, roadOverLot, type Building, type BuildingKind } from './buildings';
+import type { World } from './world';
+
+/** What the growth model needs from the simulation and the treasury each hour. */
+export interface GrowthInput {
+  drivers: number;
+  employed: number;
+  /** Average speed of moving cars, m/s. */
+  speed: number;
+  approval: number;
+  /** Cars per segment (both directions), for retail site choice. */
+  segVolume: Map<number, number>;
+}
+
+export interface Deal {
+  id: number;
+  kind: BuildingKind;
+  /** Where the corporation wants to build. */
+  at: V2;
+  need: { type: 'ramp'; within: number } | { type: 'lanes'; lanes: number };
+  bonus: number;
+  /** Game time the offer lapses. */
+  expires: number;
+  accepted: boolean;
+  text: string;
+}
+
+const SUBDIVISION_NAMES = [
+  'Whispering Pines Estates', 'Eagle Crest', 'Meadowbrook Commons', 'Fox Run', 'Willow Creek Reserve', 'Stonegate',
+  'Heritage Oaks', 'Sunset Ridge', 'The Preserve at Quail Hollow', 'Brookfield Glen', 'Autumn Chase', 'Copper Canyon Villas',
+];
+const BRAND: Record<BuildingKind, string> = { house: 'A developer', megamart: 'MegaMart', office: 'SYNERGY PARK', strip: 'Strip-o-Rama', burger: 'Burger Barn', gas: 'Gulp Gas' };
+
+/** Households per store before another one opens. */
+const RETAIL_PER: Partial<Record<BuildingKind, number>> = { strip: 90, burger: 120, gas: 150, megamart: 220 };
+
+/**
+ * Sprawl: developers and corporations build where there is demand. Congestion
+ * and low approval only slow growth; they never stop it or knock anything down.
+ */
+export class Growth {
+  deals: Deal[] = [];
+  private nextDeal = 1;
+  private rng = 777;
+  private namesUsed = 0;
+  private lastSubdivision = -99;
+
+  constructor(private readonly world: World) {}
+
+  private rnd(): number {
+    this.rng = (this.rng * 1664525 + 1013904223) >>> 0;
+    return this.rng / 4294967296;
+  }
+
+  /** Growth speed: 1 is a healthy town; congestion and unhappy voters slow it down. */
+  rate(inp: GrowthInput): number {
+    const traffic = clamp((inp.speed * 3.6 - 10) / 25, 0.2, 1.2);
+    const mood = clamp(inp.approval / 60, 0.3, 1.3);
+    return traffic * mood;
+  }
+
+  /** One game hour. Returns news for the player. */
+  hour(h: number, inp: GrowthInput): string[] {
+    const w = this.world, news: string[] = [];
+    this.segVolume = inp.segVolume;
+    const houses = [...w.buildings.values()].filter((b) => b.kind === 'house').length;
+    let jobs = 0;
+    for (const b of w.buildings.values()) jobs += b.jobs;
+    const workers = inp.drivers * 0.85;
+    const m = this.rate(inp);
+    const hod = h % 24;
+
+    // ---- homes: people move in while there are jobs (and a little cheap-land sprawl anyway)
+    const want = Math.max(0, (jobs - workers) / 1.6) + 1;
+    let n = Math.round(Math.min(want, 8) * 0.5 * m + this.rnd() * 0.5);
+    let placed = 0;
+    while (n-- > 0) if (this.placeHome()) placed++;
+    if (placed < Math.min(want, 6) * 0.3 * m && h - this.lastSubdivision >= 6) {
+      const name = this.newSubdivision();
+      if (name) { this.lastSubdivision = h; news.push(`New subdivision: ${name}. The developer built the street; you maintain it forever.`); }
+    }
+
+    // ---- jobs: offices follow workers
+    if (workers - jobs > 250 && this.rnd() < 0.25 * m) {
+      const b = this.placeCommercial('office');
+      if (b) news.push(`${KINDS.office.name} opened: ${b.jobs} jobs, ${b.spaces.length} parking spaces.`);
+    }
+
+    // ---- retail follows rooftops
+    if (hod >= 8 && hod <= 18) {
+      for (const [kind, per] of Object.entries(RETAIL_PER) as [BuildingKind, number][]) {
+        const have = [...w.buildings.values()].filter((b) => b.kind === kind).length;
+        if (have >= Math.floor(houses / per) || this.rnd() > 0.15 * m) continue;
+        if (kind === 'megamart') { this.offerDeal(h, 'megamart'); continue; } // big boxes negotiate
+        const b = this.placeCommercial(kind);
+        if (b) news.push(`${b.sign?.text ?? KINDS[kind].name} opened on ${ROAD_TYPES[w.net.segs.get(b.access?.seg ?? -1)?.type ?? 'avenue'].name.toLowerCase()} frontage.`);
+      }
+    }
+
+    // ---- a corporation comes calling most mornings
+    if (hod === 10 && !this.deals.some((d) => !d.accepted) && this.rnd() < 0.7) {
+      const kind: BuildingKind = this.rnd() < 0.6 ? 'megamart' : 'office';
+      if (this.offerDeal(h, kind)) news.push(`${BRAND[kind]} has an offer for you.`);
+    }
+
+    // ---- deals
+    news.push(...this.checkDeals(h, inp));
+    return news;
+  }
+
+  // ------------------------------------------------------------ placement
+
+  /** Random frontage candidates on roads of the given types. */
+  private *frontage(types: Set<string>, tries: number): Generator<{ seg: RSeg; t: number; side: 1 | -1 }> {
+    const segs = [...this.world.net.segs.values()].filter((s) => types.has(s.type));
+    if (!segs.length) return;
+    const lens = segs.map((s) => dist(this.world.net.cubic(s).p0, this.world.net.cubic(s).p3));
+    const total = lens.reduce((a, b) => a + b, 0);
+    for (let k = 0; k < tries; k++) {
+      let r = this.rnd() * total, i = 0;
+      while (r > lens[i] && i < segs.length - 1) r -= lens[i++];
+      yield { seg: segs[i], t: 0.08 + this.rnd() * 0.84, side: this.rnd() < 0.5 ? 1 : -1 };
+    }
+  }
+
+  private nearby(p: V2, r: number): Building[] {
+    const out: Building[] = [];
+    for (const b of this.world.buildings.values()) if (Math.hypot(b.ox - p.x, b.oy - p.y) < r) out.push(b);
+    return out;
+  }
+
+  private rampNodes(): V2[] {
+    const out: V2[] = [];
+    for (const s of this.world.net.segs.values()) if (s.type === 'ramp') out.push(this.world.net.nodes.get(s.a)!);
+    return out;
+  }
+
+  private loudness(p: V2): number {
+    const net = this.world.net;
+    let d = Infinity;
+    for (const s of net.segs.values()) {
+      if (s.type !== 'highway' && s.type !== 'ramp') continue;
+      for (const q of curveSamples(net.cubic(s))) d = Math.min(d, dist(q, p));
+      if (d < 80) return 1;
+    }
+    return 0;
+  }
+
+  /** A house on the best of a handful of random lots. */
+  placeHome(): Building | null {
+    const w = this.world;
+    const ramps = this.rampNodes();
+    let best: { b: Building; score: number } | null = null;
+    for (const { seg, t, side } of this.frontage(new Set(['street', 'avenue']), 24)) {
+      const b = planBuilding(w.net, 'house', seg, t, side, (this.rnd() * 1e9) | 0);
+      const c = { x: b.ox, y: b.oy };
+      if (!inMap(c)) continue;
+      const near = this.nearby(c, 160);
+      if (blocked(w.net, b, near)) continue;
+      let score = seg.type === 'street' ? 1 : 0.4;
+      score += Math.min(1, near.filter((o) => o.kind === 'house').length * 0.1);
+      if (ramps.some((r) => dist(r, c) < 1500)) score += 0.6; // sprawl follows the fast road
+      score -= this.loudness(c) * 1.2;
+      score += this.rnd() * 0.3;
+      if (!best || score > best.score) best = { b, score };
+    }
+    if (!best || best.score < 0.3) return null;
+    w.place(best.b);
+    return best.b;
+  }
+
+  /** A store or office where traffic is heavy and competitors are far. */
+  placeCommercial(kind: BuildingKind, near?: V2): Building | null {
+    const w = this.world;
+    const types = kind === 'office' ? new Set(['avenue', 'stroad']) : new Set(['stroad', 'avenue']);
+    const ramps = this.rampNodes();
+    let best: { b: Building; score: number } | null = null;
+    for (const { seg, t, side } of this.frontage(types, 40)) {
+      const b = planBuilding(w.net, kind, seg, t, side, (this.rnd() * 1e9) | 0);
+      const c = { x: b.ox, y: b.oy };
+      if (!inMap(c) || (near && dist(c, near) > 500)) continue;
+      const nb = this.nearby(c, 300);
+      if (blocked(w.net, b, nb)) continue;
+      let score = seg.type === 'stroad' ? 1 : 0.5;
+      score += Math.min(1, (this.segVolume.get(seg.id) ?? 0) / 6);
+      if (nb.some((o) => o.kind === kind)) score -= 1.2;
+      if (kind === 'office' && ramps.some((r) => dist(r, c) < 900)) score += 0.8;
+      score += this.rnd() * 0.3;
+      if (!best || score > best.score) best = { b, score };
+    }
+    if (!best) return null;
+    w.place(best.b);
+    return best.b;
+  }
+
+  private segVolume = new Map<number, number>();
+
+  /** A developer lays a new cul-de-sac off an existing road and fills it with houses. */
+  newSubdivision(): string | null {
+    const w = this.world, net = w.net;
+    for (const { seg, t, side } of this.frontage(new Set(['avenue', 'street']), 30)) {
+      const c = net.cubic(seg);
+      const p = net.pointAt(seg, t), tg = tangent(c, t), n = mul(right(tg), side);
+      const len = 220 + this.rnd() * 120, bend = (this.rnd() - 0.5) * 120;
+      const mid = add(add(p, mul(n, len * 0.5)), mul(tg, bend));
+      const end = add(add(p, mul(n, len)), mul(tg, bend * 0.4));
+      if (!inMap(end) || !inMap(mid)) continue;
+      const street = quadToCubic(p, mid, end);
+      const pts = curveSamples(street);
+      // Clear land only: no other road within 45 m (past the junction) and no lots in the way.
+      let clear = true;
+      for (const q of pts.slice(Math.ceil(pts.length * 0.12))) {
+        const hit = net.nearestSeg(q, 45);
+        if (hit) { clear = false; break; }
+      }
+      if (!clear) continue;
+      if (this.nearby(mid, len).some((b) => roadOverLot(lotCorners(b), pts, 6))) continue;
+      const ids = net.addRoad(street, 'street', 0);
+      if (!ids.length) continue;
+      for (const id of ids) { const s = net.segs.get(id); if (s) w.subdivide(s); }
+      return SUBDIVISION_NAMES[this.namesUsed++ % SUBDIVISION_NAMES.length];
+    }
+    return null;
+  }
+
+  setVolumes(v: Map<number, number>): void {
+    this.segVolume = v;
+  }
+
+  // ------------------------------------------------------------ corporate deals
+
+  private offerDeal(h: number, kind: 'megamart' | 'office'): boolean {
+    if (this.deals.some((d) => d.kind === kind)) return false;
+    // Find a site, but don't build yet: ask for something first.
+    const w = this.world;
+    const ramps = this.rampNodes();
+    for (const { seg, t, side } of this.frontage(new Set(['stroad', 'avenue']), 40)) {
+      const b = planBuilding(w.net, kind, seg, t, side, 1);
+      const c = { x: b.ox, y: b.oy };
+      if (!inMap(c)) continue;
+      const nb = this.nearby(c, 600);
+      if (nb.some((o) => o.kind === kind) || blocked(w.net, b, nb)) continue;
+      const hasRamp = ramps.some((r) => dist(r, c) < 900);
+      const name = ROAD_TYPES[seg.type].name.toLowerCase();
+      const need: Deal['need'] = hasRamp ? { type: 'lanes', lanes: seg.lanes + 1 } : { type: 'ramp', within: 900 };
+      if (need.type === 'lanes' && need.lanes > ROAD_TYPES[seg.type].maxLanes) continue;
+      const text = kind === 'megamart'
+        ? need.type === 'lanes'
+          ? `MegaMart wants to open a Supercenter here if you widen the ${name} to ${need.lanes} lanes each way. "Our customers deserve one more lane."`
+          : `MegaMart will build a Supercenter here if there's a highway interchange within 900 m. "We go where the off-ramps go."`
+        : need.type === 'lanes'
+          ? `SYNERGY PARK will bring ${KINDS.office.jobs} jobs here if the ${name} gets ${need.lanes} lanes each way. "Our associates refuse to sit in traffic."`
+          : `SYNERGY PARK will bring ${KINDS.office.jobs} jobs here if you build an interchange within 900 m. "Synergy requires on-ramps."`;
+      this.deals.push({ id: this.nextDeal++, kind, at: c, need, bonus: kind === 'megamart' ? 450_000 : 600_000, expires: h * 3600 + 3 * 86400, accepted: false, text });
+      return true;
+    }
+    return false;
+  }
+
+  private met(d: Deal): boolean {
+    const net = this.world.net;
+    if (d.need.type === 'ramp') return this.rampNodes().some((r) => dist(r, d.at) < (d.need as { within: number }).within);
+    const hit = net.nearestSeg(d.at, 30, (s) => ROAD_TYPES[s.type].access);
+    return !!hit && hit.seg.lanes >= d.need.lanes;
+  }
+
+  /** Accepted deals open once their condition is met; offers lapse after a few days. */
+  private checkDeals(h: number, inp: GrowthInput): string[] {
+    const news: string[] = [];
+    const now = h * 3600;
+    for (const d of [...this.deals]) {
+      if (d.accepted && this.met(d)) {
+        this.setVolumes(inp.segVolume);
+        const b = this.placeCommercial(d.kind, d.at);
+        this.deals.splice(this.deals.indexOf(d), 1);
+        if (b) { this.onBonus?.(d.bonus); news.push(`${BRAND[d.kind]} kept its promise: a ${KINDS[d.kind].name} with ${b.spaces.length} parking spaces. Signing bonus $${Math.round(d.bonus / 1000)}k.`); }
+        else news.push(`${BRAND[d.kind]} couldn't find room for its store after all.`);
+      } else if (now > d.expires) {
+        this.deals.splice(this.deals.indexOf(d), 1);
+        news.push(`${BRAND[d.kind]} took its business to the next town over.`);
+      }
+    }
+    return news;
+  }
+
+  /** Paid when a deal completes. */
+  onBonus: ((amount: number) => void) | null = null;
+
+  accept(id: number): void {
+    const d = this.deals.find((x) => x.id === id);
+    if (d) d.accepted = true;
+  }
+
+  decline(id: number): void {
+    this.deals = this.deals.filter((x) => x.id !== id);
+  }
+}
+
+function inMap(p: V2): boolean {
+  return Math.abs(p.x) < MAP_HALF - 60 && Math.abs(p.y) < MAP_HALF - 60;
+}
+
+function clamp(v: number, lo: number, hi: number) {
+  return v < lo ? lo : v > hi ? hi : v;
+}

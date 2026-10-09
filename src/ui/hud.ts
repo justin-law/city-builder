@@ -5,6 +5,7 @@ import type { JunctionInfo } from '../sim/worker';
 import { KINDS, type BuildingKind } from '../world/buildings';
 import { INTERCHANGES, type InterchangeKind } from '../world/interchange';
 import type { World } from '../world/world';
+import { fmt, net as ledgerNet, type Ledger } from '../world/economy';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
@@ -38,6 +39,16 @@ export class Hud {
     document.querySelectorAll<HTMLButtonElement>('[data-speed]').forEach((b) => b.addEventListener('click', () => this.speed(+b.dataset.speed!)));
     $('overlayBtn').addEventListener('click', () => $('overlayBtn').classList.toggle('on', this.toggleOverlay()));
     $('helpBtn').addEventListener('click', () => $('help').classList.toggle('open'));
+    $('cashBtn').addEventListener('click', () => { $('ledger').classList.toggle('hidden'); this.renderLedger(); });
+    $('deals').addEventListener('pointerdown', (e) => {
+      const b = (e.target as HTMLElement).closest<HTMLElement>('[data-deal]');
+      if (!b) return;
+      const id = +b.dataset.deal!, g = this.world.growth;
+      if (b.dataset.act === 'accept') { g.accept(id); this.onMessage('Deal signed. Now hold up your end.'); }
+      else if (b.dataset.act === 'decline') g.decline(id);
+      else { const d = g.deals.find((x) => x.id === id); if (d) this.showAt?.(d.at); }
+      this.lastDeals = null;
+    });
     window.addEventListener('keydown', (e) => {
       if (e.key === ' ') { e.preventDefault(); this.speed(this.currentSpeed ? 0 : this.lastSpeed); }
       if (e.key.toLowerCase() === 'v') $('overlayBtn').classList.toggle('on', this.toggleOverlay());
@@ -131,8 +142,46 @@ export class Hud {
     t.textContent = text;
     t.className = `show${error ? ' error' : ''}`;
     clearTimeout(this.toastTimer);
-    this.toastTimer = window.setTimeout(() => (t.className = ''), 2600);
+    this.toastTimer = window.setTimeout(() => { t.className = ''; this.nextNews(); }, error ? 2600 : 3200);
   };
+
+  /** City news (growth, deals) queue up instead of overwriting each other. */
+  private newsQueue: string[] = [];
+  news(text: string): void {
+    this.newsQueue.push(text);
+    if (!$('toast').classList.contains('show')) this.nextNews();
+  }
+  private nextNews(): void {
+    const n = this.newsQueue.shift();
+    if (n) this.onMessage(n);
+  }
+
+  /** Pan the camera to a point (set by main). */
+  showAt: ((p: { x: number; y: number }) => void) | null = null;
+  private lastDeals: string | null = null;
+
+  private renderDeals(): void {
+    const deals = this.world.growth.deals;
+    const html = deals.map((d) => `<div class="deal"><h4>${d.accepted ? 'Deal signed · waiting' : 'Corporate offer'} · $${fmt(d.bonus)} bonus</h4><p>${d.text}</p>
+      <div class="acts">${d.accepted ? '' : `<button data-deal="${d.id}" data-act="accept" class="on">Accept</button><button data-deal="${d.id}" data-act="decline">Decline</button>`}<button data-deal="${d.id}" data-act="show">Show site</button></div></div>`).join('');
+    if (html === this.lastDeals) return;
+    this.lastDeals = html;
+    $('deals').innerHTML = html;
+    $('deals').classList.toggle('hidden', !deals.length);
+  }
+
+  renderLedger(): void {
+    if ($('ledger').classList.contains('hidden')) return;
+    const e = this.world.economy;
+    const row = (label: string, k: keyof Ledger, minus = false) => `<tr><td>${label}</td><td class="n${minus ? ' minus' : ''}">${minus ? '−' : ''}$${fmt(e.today[k])}</td><td class="n${minus ? ' minus' : ''}">${e.yesterday ? `${minus ? '−' : ''}$${fmt(e.yesterday[k])}` : '–'}</td></tr>`;
+    const upkeep = e.upkeepPerDay(this.world.net);
+    $('ledger').innerHTML = `<h3>City budget</h3>
+      <table><tr><td></td><td class="n"><b>Today</b></td><td class="n"><b>Yesterday</b></td></tr>
+      ${row('Property tax', 'property')}${row('Sales tax', 'sales')}${row('Fuel tax', 'fuel')}${row('Corporate deals', 'deals')}
+      ${row('Road upkeep', 'upkeep', true)}${row('Construction', 'construction', true)}${row('Buyouts', 'buyouts', true)}
+      <tr class="sum"><td>Net</td><td class="n">$${fmt(ledgerNet(e.today))}</td><td class="n">${e.yesterday ? `$${fmt(ledgerNet(e.yesterday))}` : '–'}</td></tr></table>
+      <p class="hint" style="margin-top:8px">Upkeep runs $${fmt(upkeep)} a day for every lane you've ever built. Approval: commuters ${Math.round(e.parts.commuters)}, neighbourhoods ${Math.round(e.parts.neighbourhoods)}, business ${Math.round(e.parts.business)}.</p>`;
+  }
 
   private lastInfo = '';
   onInfo = (html: string | null) => {
@@ -153,6 +202,14 @@ export class Hud {
       $('statInduced').textContent = `${s.induced >= 1 ? '+' : ''}${Math.round((s.induced - 1) * 100)}%`;
       $('statInduced').classList.toggle('up', s.induced > 1.05);
     }
+    const e = this.world.economy;
+    $('statCash').textContent = `$${fmt(e.cash)}`;
+    $('statCash').classList.toggle('neg', e.cash < 0);
+    $('statApproval').textContent = `${Math.round(e.approval)}%`;
+    $('statApproval').classList.toggle('low', e.approval < 35);
+    $('approvalStat').title = `Commuters ${Math.round(e.parts.commuters)} · Neighbourhoods ${Math.round(e.parts.neighbourhoods)} · Business ${Math.round(e.parts.business)}. Below 25% the council blocks highways.`;
+    this.renderLedger();
+    this.renderDeals();
     $('perf').innerHTML = `${Math.round(perf.fps)} fps · main ${perf.mainMs.toFixed(1)} ms · sim ${perf.simMs.toFixed(1)} ms · ${perf.calls} draws · ${(perf.tris / 1000).toFixed(0)}k tris`;
     $('draft').textContent = this.tools.draftInfo() ?? '';
     this.inspect();

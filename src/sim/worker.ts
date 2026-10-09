@@ -10,7 +10,7 @@ export type ToWorker =
 
 export type FromWorker =
   | { type: 'cars'; buf: ArrayBuffer; n: number; simMs: number; lights: Uint8Array }
-  | { type: 'stats'; stats: ReturnType<TrafficSim['stats']>; edgeRatio: Float32Array; edgeVol: Float32Array; occupancy: Int32Array; jDelay: Float32Array; jQueue: Float32Array }
+  | { type: 'stats'; stats: ReturnType<TrafficSim['stats']>; edgeRatio: Float32Array; edgeVol: Float32Array; occupancy: Int32Array; jDelay: Float32Array; jQueue: Float32Array; visits: Int32Array; buildingIds: Int32Array }
   | { type: 'junctions'; info: JunctionInfo };
 
 /** Junction layout for the main thread: node ids, resolved control, and signal heads. */
@@ -70,8 +70,9 @@ function sendStats() {
     occ[b * 2 + 1] = o.total;
   }
   const jDelay = sim.jDelay.slice(), jQueue = sim.jQueue.slice();
-  const msg: FromWorker = { type: 'stats', stats: sim.stats(), edgeRatio: ratio, edgeVol: vol, occupancy: occ, jDelay, jQueue };
-  (self as DedicatedWorkerGlobalScope).postMessage(msg, [ratio.buffer, vol.buffer, occ.buffer, jDelay.buffer, jQueue.buffer]);
+  const visits = sim.visits.slice(), buildingIds = Int32Array.from(sim.buildings, (b) => b.id);
+  const msg: FromWorker = { type: 'stats', stats: sim.stats(), edgeRatio: ratio, edgeVol: vol, occupancy: occ, jDelay, jQueue, visits, buildingIds };
+  (self as DedicatedWorkerGlobalScope).postMessage(msg, [ratio.buffer, vol.buffer, occ.buffer, jDelay.buffer, jQueue.buffer, visits.buffer, buildingIds.buffer]);
 }
 
 /** Signal heads in junction order: (junction, phase) for each. */

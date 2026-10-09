@@ -3,9 +3,10 @@ import { LEVEL_H } from '../config';
 import { bez, cubicLength, quadToCubic, straight, tangent, type Cubic, type V2 } from '../net/geometry';
 import type { RNode, RSeg } from '../net/network';
 import { ROAD_TYPES, roadWidth, highwaySpacing, type RoadTypeId } from '../net/roadTypes';
-import { curveSamples, lotCorners, roadOverLot, type Building, type BuildingKind } from '../world/buildings';
+import { lotCorners, type Building, type BuildingKind } from '../world/buildings';
 import type { World } from '../world/world';
 import { INTERCHANGES, type InterchangeKind } from '../world/interchange';
+import { fmt, RATES, roadCost } from '../world/economy';
 import { smoothstep } from '../net/geometry';
 import type { View } from '../render/view';
 
@@ -183,8 +184,11 @@ export class Tools {
         if (this.curve && this.pts.length === 1) { this.pts.push(p); break; }
         const c = this.draftCurve(sp)!;
         if (cubicLength(c) < 8) break;
+        const cost = roadCost(c, this.roadType, this.level);
+        const err = w.economy.trySpend(cost, 'construction', this.roadType === 'highway');
+        if (err) { this.ev.onMessage(err, true); break; }
         const ids = w.addRoad(c, this.roadType, this.level);
-        if (ids.length) { w.commit(); this.ev.onMessage(`${ROAD_TYPES[this.roadType].name} built (${Math.round(cubicLength(c))} m)`); }
+        if (ids.length) { w.commit(); this.ev.onMessage(`${ROAD_TYPES[this.roadType].name} built (${Math.round(cubicLength(c))} m, $${fmt(cost)})`); }
         this.pts = [{ x: c.p3.x, y: c.p3.y }]; // keep drawing from the end
         break;
       }
@@ -193,7 +197,13 @@ export class Tools {
         const hit = w.net.nearestSeg(p, 6);
         if (!hit) break;
         const before = hit.seg.lanes;
-        if (w.net.setLanes(hit.seg.id, before + (this.tool === 'addLane' ? 1 : -1))) {
+        const t = ROAD_TYPES[hit.seg.type];
+        const adding = this.tool === 'addLane';
+        if (adding && before < t.maxLanes) {
+          const err = w.economy.trySpend(cubicLength(w.net.cubic(hit.seg)) * (t.oneWay ? 1 : 2) * t.cost, 'construction');
+          if (err) { this.ev.onMessage(err, true); break; }
+        }
+        if (w.net.setLanes(hit.seg.id, before + (adding ? 1 : -1))) {
           w.commit();
           this.ev.onMessage(this.tool === 'addLane' ? `One more lane! ${hit.seg.lanes} lanes each way now. Traffic is fixed (for now).` : `Lane removed: ${hit.seg.lanes} lanes each way.`);
         } else this.ev.onMessage(`${ROAD_TYPES[hit.seg.type].name} already has ${before} lanes (limit ${this.tool === 'addLane' ? ROAD_TYPES[hit.seg.type].maxLanes : ROAD_TYPES[hit.seg.type].minLanes})`, true);
@@ -201,7 +211,13 @@ export class Tools {
       }
       case 'bulldoze': {
         const b = w.buildingAt(p);
-        if (b) { w.removeBuilding(b.id); w.commit(); break; }
+        if (b) {
+          const err = w.economy.trySpend(RATES.buyout[b.kind], 'buyouts');
+          if (err) { this.ev.onMessage(err, true); break; }
+          w.removeBuilding(b.id); w.commit();
+          this.ev.onMessage(`${b.kind === 'house' ? 'Home' : KIND_NAMES[b.kind]} bought out for $${fmt(RATES.buyout[b.kind])} and bulldozed. The neighbours noticed.`);
+          break;
+        }
         const hit = w.net.nearestSeg(p, 4);
         if (hit) { w.net.removeSeg(hit.seg.id); w.commit(); }
         break;
@@ -217,9 +233,14 @@ export class Tools {
       case 'interchange': {
         const plan = w.planInterchange(this.ixKind, p, this.ixFlip);
         if (typeof plan === 'string') { this.ev.onMessage(plan, true); break; }
+        const price = w.interchangePrice(plan);
+        const err = w.economy.trySpend(price.build, 'construction', true);
+        if (err) { this.ev.onMessage(err, true); break; }
+        w.economy.today.buyouts += price.buyouts;
+        w.economy.cash -= price.buyouts;
         const gone = w.buildInterchange(plan);
         w.commit();
-        this.ev.onMessage(`${INTERCHANGES[this.ixKind].name} interchange built for $${Math.round(plan.cost).toLocaleString()}${gone ? `. ${gone} building${gone > 1 ? 's' : ''} taken by eminent domain.` : '.'}`);
+        this.ev.onMessage(`${INTERCHANGES[this.ixKind].name} interchange built for $${fmt(price.build)}${gone ? `. ${gone} building${gone > 1 ? 's' : ''} taken by eminent domain ($${fmt(price.buyouts)}).` : '.'}`);
         break;
       }
       case 'signal':
@@ -247,7 +268,10 @@ export class Tools {
   applyJunction(j: RNode, kind: JunctionTool): void {
     const w = this.world;
     if (kind === 'roundabout') {
+      const pay = w.economy.trySpend(150_000, 'construction');
+      if (pay) { this.ev.onMessage(pay, true); return; }
       const err = w.makeRoundabout(j.id);
+      if (err) { w.economy.cash += 150_000; w.economy.today.construction -= 150_000; } // refund
       if (err) { this.ev.onMessage(err, true); return; }
       if (this.selected?.node === j.id) this.selected = null;
       this.ev.onInfo(null);
@@ -256,6 +280,10 @@ export class Tools {
       return;
     }
     if (w.net.segsAt(j.id).some((s) => s.type === 'ring')) { this.ev.onMessage('Roundabouts run themselves: entering traffic yields', true); return; }
+    if (kind === 'signal' && j.control !== 'signal') {
+      const pay = w.economy.trySpend(RATES.signals, 'construction');
+      if (pay) { this.ev.onMessage(pay, true); return; }
+    }
     w.setControl(j.id, kind === 'stop' ? 'yield' : kind);
     w.commit();
     this.ev.onMessage(kind === 'signal' ? 'Traffic lights installed. Red means wait, green means floor it.' : kind === 'priority' ? 'Priority set: the bigger road goes first.' : 'All-way stop: everyone stops, then takes turns.');
@@ -297,10 +325,7 @@ export class Tools {
       const plan = w.planInterchange(this.ixKind, p, this.ixFlip);
       if (typeof plan === 'string') { this.marker(p, 0, BAD, 6); return; }
       for (const r of plan.ramps) for (const pc of r.pieces) this.ribbonLevels(pc.c, 7, pc.l0, pc.l1, GOOD);
-      for (const b of w.buildings.values()) {
-        if (Math.hypot(b.ox - plan.site.X.x, b.oy - plan.site.X.y) > 700) continue;
-        if (plan.ramps.some((r) => r.pieces.some((pc) => lotNear(b, pc.c)))) this.lot(b, BAD);
-      }
+      for (const b of w.interchangeVictims(plan)) this.lot(b, BAD);
       return;
     }
     if (isJunctionTool(this.tool)) {
@@ -375,7 +400,9 @@ export class Tools {
   draftInfo(): string | null {
     if (this.tool === 'interchange' && this.mouse) {
       const plan = this.world.planInterchange(this.ixKind, this.mouse, this.ixFlip);
-      return typeof plan === 'string' ? plan : `${INTERCHANGES[this.ixKind].name} · $${Math.round(plan.cost).toLocaleString()} · F flips`;
+      if (typeof plan === 'string') return plan;
+      const price = this.world.interchangePrice(plan);
+      return `${INTERCHANGES[this.ixKind].name} · $${fmt(price.build)}${price.victims.length ? ` + $${fmt(price.buyouts)} to buy out ${price.victims.length} building${price.victims.length > 1 ? 's' : ''}` : ''} · F flips`;
     }
     if (this.tool !== 'road' || !this.pts.length || !this.mouse) return null;
     const c = this.draftCurve(this.snap(this.mouse));
@@ -383,11 +410,8 @@ export class Tools {
     const t = ROAD_TYPES[this.roadType];
     const len = cubicLength(c);
     const lanes = t.lanes * (this.roadType === 'highway' ? 2 : t.oneWay ? 1 : 2);
-    return `${Math.round(len)} m · ${lanes} lanes · $${Math.round(len * lanes * t.cost).toLocaleString()}`;
+    return `${Math.round(len)} m · ${lanes} lanes · $${fmt(roadCost(c, this.roadType, this.level))}`;
   }
 }
 
-/** Does a planned ramp cover part of building b's lot? (Same rule as the demolition after building.) */
-function lotNear(b: Building, c: Cubic): boolean {
-  return roadOverLot(lotCorners(b), curveSamples(c), roadWidth(ROAD_TYPES.ramp, 1) / 2);
-}
+const KIND_NAMES: Record<string, string> = { megamart: 'MegaMart', office: 'Office park', strip: 'Strip mall', burger: 'Burger Barn', gas: 'Gas station' };

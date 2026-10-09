@@ -1,0 +1,85 @@
+import { describe, expect, it } from 'vitest';
+import { straight } from '../src/net/geometry';
+import type { SimStats } from '../src/sim/traffic';
+import { Economy, RATES, roadCost } from '../src/world/economy';
+import { World } from '../src/world/world';
+
+const stats = (clock: number, metres = 0, over: Partial<SimStats> = {}): SimStats => ({
+  clock, driving: 100, parked: 0, drivers: 100, tripsToday: 0, metres, employed: 80, jobs: 100,
+  avgTrip: 200, avgSpeed: 10, induced: 1, failedParking: 0, stepMs: 0, ...over,
+});
+
+describe('economy', () => {
+  it('prices roads by length, lanes, directions and height', () => {
+    const c = straight({ x: 0, y: 0 }, { x: 1000, y: 0 });
+    expect(roadCost(c, 'avenue', 0)).toBeCloseTo(1000 * 2 * 2 * 70, -2);
+    expect(roadCost(c, 'ramp', 0)).toBeCloseTo(1000 * 1 * 1 * 120, -2);
+    expect(roadCost(c, 'highway', 1)).toBeGreaterThan(roadCost(c, 'highway', 0));
+  });
+
+  it('refuses spending past the debt limit, and highways when approval is low', () => {
+    const e = new Economy();
+    e.cash = 100_000;
+    expect(e.trySpend(500_000, 'construction')).toBeNull();
+    expect(e.trySpend(1_000_000, 'construction')).toMatch(/bond/);
+    e.approval = RATES.vetoApproval - 1;
+    expect(e.trySpend(10, 'construction', true)).toMatch(/council/);
+    expect(e.trySpend(10, 'construction', false)).toBeNull();
+  });
+
+  it('collects taxes, charges upkeep and closes the day', () => {
+    const w = new World();
+    w.addRoad(straight({ x: 0, y: 0 }, { x: 1000, y: 0 }), 'avenue', 0);
+    const seg = [...w.net.segs.values()][0];
+    w.subdivide(seg);
+    const e = w.economy;
+    const days: number[] = [];
+    let hours = 0;
+    e.onDay = () => days.push(1);
+    e.onHour = () => hours++;
+    const none = new Int32Array(0);
+    const cash0 = e.cash;
+    for (let t = 0; t <= 86400; t += 600) e.update(stats(6 * 3600 + t, t * 2), none, none, none, w.net, w.buildings, w.version);
+    expect(days).toHaveLength(1);
+    expect(hours).toBe(24);
+    const y = e.yesterday!;
+    expect(y.property).toBeGreaterThan(0);
+    expect(y.fuel).toBeGreaterThan(0);
+    expect(y.upkeep).toBeGreaterThan(0);
+    // One full day of property tax and upkeep, give or take the partial days either side.
+    const perDay = e.propertyPerDay(w.buildings.values()) - e.upkeepPerDay(w.net);
+    expect(e.cash - cash0).toBeGreaterThan(perDay * 0.8);
+  });
+
+  it('remembers demolished homes in neighbourhood approval', () => {
+    const w = new World();
+    w.addRoad(straight({ x: 0, y: 0 }, { x: 1000, y: 0 }), 'avenue', 0);
+    w.subdivide([...w.net.segs.values()][0]);
+    const none = new Int32Array(0);
+    const run = () => { for (let t = 0; t < 4 * 3600; t += 600) w.economy.update(stats(7 * 3600 + t), none, none, none, w.net, w.buildings, w.version); };
+    run();
+    const before = w.economy.parts.neighbourhoods;
+    for (const b of [...w.buildings.values()].slice(0, 6)) w.removeBuilding(b.id);
+    w.economy.update(stats(7 * 3600 + 4 * 3600 + 600), none, none, none, w.net, w.buildings, w.version + 1);
+    expect(w.economy.parts.neighbourhoods).toBeLessThan(before - 10);
+  });
+});
+
+describe('growth', () => {
+  it('builds homes when there are jobs, and slows down in traffic', () => {
+    const grow = (speed: number) => {
+      const w = new World();
+      w.addRoad(straight({ x: -600, y: 0 }, { x: 600, y: 0 }), 'stroad', 0);
+      w.addRoad(straight({ x: 0, y: -600 }, { x: 0, y: 600 }), 'avenue', 0);
+      const plan = w.planAt('office', { x: 200, y: 60 });
+      if (plan?.ok) w.place(plan.b);
+      const n0 = w.buildings.size;
+      for (let h = 7; h < 31; h++) w.growth.hour(h, { drivers: 0, employed: 0, speed, approval: 60, segVolume: new Map() });
+      return w.buildings.size - n0;
+    };
+    const free = grow(14), jammed = grow(2);
+    expect(free).toBeGreaterThan(20);
+    expect(jammed).toBeLessThan(free);
+    expect(jammed).toBeGreaterThan(0); // congestion slows growth, never stops it
+  });
+});

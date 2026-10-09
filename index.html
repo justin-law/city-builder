@@ -17,11 +17,13 @@
         <button data-speed="3" title="Fast">▶▶</button>
         <button data-speed="8" title="Very fast">▶▶▶</button>
       </div>
-      <div class="stat"><span>Drivers</span><b id="statDrivers">0</b></div>
+      <div class="stat wide"><span>Drivers</span><b id="statDrivers">0</b></div>
       <div class="stat"><span>On the road</span><b id="statDriving">0</b></div>
-      <div class="stat"><span>Avg trip</span><b id="statTrip">–</b></div>
+      <div class="stat wide"><span>Avg trip</span><b id="statTrip">–</b></div>
       <div class="stat"><span>Avg speed</span><b id="statSpeed">–</b></div>
-      <div class="stat" title="Faster trips → more and longer discretionary trips"><span>Induced demand</span><b id="statInduced">0%</b></div>
+      <div class="stat wide2" title="Faster trips → more and longer discretionary trips"><span>Induced demand</span><b id="statInduced">0%</b></div>
+      <button class="stat money" id="cashBtn" title="Treasury: click for the daily ledger"><span>Treasury</span><b id="statCash">$0</b></button>
+      <div class="stat" id="approvalStat"><span>Approval</span><b id="statApproval">–</b></div>
       <div class="right">
         <button id="overlayBtn" title="Traffic data view (V)">Traffic view</button>
         <button id="helpBtn">?</button>
@@ -50,6 +52,8 @@
       <div class="level"><span class="lbl">Height</span><button id="levelDown" title="Lower ([)">▼</button><span id="levelLabel">Ground</span><button id="levelUp" title="Raise (])">▲</button></div>
     </div>
     <aside id="inspector" class="panel hidden"></aside>
+    <aside id="ledger" class="panel hidden"></aside>
+    <aside id="deals" class="panel hidden"></aside>
     <div id="draft"></div>
     <div id="perf" class="panel"></div>
     <div id="toast"></div>

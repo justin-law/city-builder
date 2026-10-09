@@ -4,6 +4,10 @@ import { ROAD_TYPES, highwaySpacing, type RoadTypeId } from '../net/roadTypes';
 import { indexNet, sampleShape, segShape } from '../net/shape';
 import type { WorldData } from '../sim/traffic';
 import { buildInterchange, planInterchange, type InterchangeKind, type Plan } from './interchange';
+import { Economy, RATES } from './economy';
+import { Growth } from './growth';
+import { curveSamples, roadOverLot } from './buildings';
+import { roadWidth } from '../net/roadTypes';
 import { KINDS, blocked, lotCorners, planBuilding, reattach, type Building, type BuildingKind } from './buildings';
 
 /** Everything the player builds: roads and buildings (main thread). */
@@ -13,6 +17,8 @@ export class World {
   version = 0;
   onChange: (() => void) | null = null;
   private seed = 1;
+  readonly economy = new Economy();
+  readonly growth = new Growth(this);
 
   /** Call after any edit: re-attach buildings to roads and notify listeners. */
   commit(): void {
@@ -120,8 +126,26 @@ export class World {
     return planInterchange(this.net, kind, p, flip);
   }
 
+  /** Buildings an interchange would run over. */
+  interchangeVictims(plan: Plan): Building[] {
+    const out: Building[] = [];
+    for (const b of this.buildings.values()) {
+      if (Math.hypot(b.ox - plan.site.X.x, b.oy - plan.site.X.y) > 800) continue;
+      const corners = lotCorners(b);
+      if (plan.ramps.some((r) => r.pieces.some((pc) => roadOverLot(corners, curveSamples(pc.c), roadWidth(ROAD_TYPES[r.type], r.lanes) / 2)))) out.push(b);
+    }
+    return out;
+  }
+
+  /** Total price of an interchange: construction plus buying out everything in the way. */
+  interchangePrice(plan: Plan): { build: number; buyouts: number; victims: Building[] } {
+    const victims = this.interchangeVictims(plan);
+    return { build: plan.cost, buyouts: victims.reduce((m, b) => m + RATES.buyout[b.kind], 0), victims };
+  }
+
   /** Build an interchange; buildings in the way are taken by eminent domain. Returns how many were demolished. */
   buildInterchange(plan: Plan): number {
+    const victims = this.interchangeVictims(plan);
     // Replace any ramps already at this crossing.
     const X = plan.site.X;
     for (const s of [...this.net.segs.values()]) {
@@ -130,12 +154,8 @@ export class World {
       if (Math.hypot(mid.x - X.x, mid.y - X.y) < 330) this.net.removeSeg(s.id);
     }
     buildInterchange(this.net, plan);
-    let gone = 0;
-    for (const b of [...this.buildings.values()]) {
-      if (Math.hypot(b.ox - plan.site.X.x, b.oy - plan.site.X.y) > 700) continue;
-      if (blocked(this.net, b, [])) { this.buildings.delete(b.id); gone++; }
-    }
-    return gone;
+    for (const b of victims) this.removeBuilding(b.id);
+    return victims.length;
   }
 
   // ------------------------------------------------------------ buildings
@@ -187,6 +207,8 @@ export class World {
   }
 
   removeBuilding(id: number): void {
+    const b = this.buildings.get(id);
+    if (b) this.economy.demolished(b.kind);
     this.buildings.delete(id);
   }
 

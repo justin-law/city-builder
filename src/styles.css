@@ -20,7 +20,9 @@ button.on { background: var(--blue); border-color: var(--blue); color: #fff; }
 kbd { font: 10px ui-monospace, monospace; opacity: 0.7; margin-left: 4px; }
 .hidden { display: none !important; }
 
-#topbar { top: 10px; left: 10px; right: 10px; display: flex; align-items: center; gap: 18px; padding: 7px 12px; flex-wrap: wrap; }
+#topbar { top: 10px; left: 10px; right: 10px; display: flex; align-items: center; gap: 16px; padding: 7px 12px; flex-wrap: nowrap; overflow: hidden; }
+@media (max-width: 1150px) { #topbar .wide { display: none; } #topbar { gap: 12px; } }
+@media (max-width: 900px) { #topbar .wide2 { display: none; } }
 .brand { font: 900 17px/1 'Arial Black', Impact, system-ui; letter-spacing: 0.02em; color: var(--blue); }
 .brand span { background: var(--brand2); color: var(--brand); padding: 1px 6px; border-radius: 4px; transform: rotate(-3deg); display: inline-block; }
 .clock { font: 700 18px ui-monospace, monospace; min-width: 96px; }
@@ -55,6 +57,20 @@ kbd { font: 10px ui-monospace, monospace; opacity: 0.7; margin-left: 4px; }
 .ctl { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; margin-top: 8px; }
 .ctl button { padding: 4px 6px; font-size: 12px; }
 
+.stat.money { background: none; border: none; padding: 0; text-align: left; cursor: pointer; }
+.stat.money b.neg, .stat b.low { color: var(--brand); }
+#ledger { right: 10px; top: 74px; width: 290px; padding: 12px; z-index: 3; }
+#ledger h3 { margin: 0 0 6px; }
+#ledger table { width: 100%; border-collapse: collapse; font-size: 12px; }
+#ledger td { padding: 2px 0; }
+#ledger td.n { text-align: right; font-variant-numeric: tabular-nums; }
+#ledger tr.sum td { border-top: 1px solid var(--line); font-weight: 700; }
+#ledger .minus { color: var(--brand); }
+#deals { right: 10px; bottom: 44px; width: 300px; padding: 10px 12px; display: flex; flex-direction: column; gap: 10px; }
+.deal h4 { margin: 0 0 3px; font-size: 12px; color: var(--blue); text-transform: uppercase; letter-spacing: 0.05em; }
+.deal p { margin: 0 0 6px; font-size: 12px; }
+.deal .acts { display: flex; gap: 6px; }
+.deal .acts button { padding: 3px 8px; font-size: 12px; }
 #perf { right: 10px; bottom: 10px; padding: 5px 10px; font: 11px ui-monospace, monospace; color: var(--muted); }
 #draft { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); font: 600 13px system-ui; color: #fff; text-shadow: 0 1px 3px rgba(0,0,0,0.6); pointer-events: none; }
 #toast { position: fixed; left: 50%; top: 74px; transform: translateX(-50%); background: #fff; border: 1px solid var(--line); border-left: 4px solid var(--good); padding: 8px 14px; border-radius: 8px; opacity: 0; transition: opacity 0.2s; pointer-events: none; box-shadow: 0 6px 24px rgba(20, 30, 50, 0.18); max-width: 520px; }

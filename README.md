@@ -28,11 +28,12 @@ npm run build
 | Line a road with houses | Subdivision, then click a road |
 | Place a MegaMart etc. | Pick it, click near a road |
 | Interchange | Pick Diamond, Parclo, Cloverleaf, Trumpet or Stack; click where a highway crosses a road (F flips) |
+| Budget | Click the treasury for the daily ledger; corporate offers appear bottom right |
 | Junction control | Junctions tools (lights, priority, all-way stop, roundabout), or Inspect a junction |
 | Traffic view | V |
 | Pause | Space |
 
-## What's in the game so far (roadmap V0–V6)
+## What's in the game so far (roadmap V0–V7)
 
 - Free-form Bézier roads: street, avenue, stroad, highway (drawn as two
   one-way carriageways) and ramps; automatic junctions where roads cross at
@@ -50,6 +51,10 @@ npm run build
   ending at a highway) and a four-level stack (highway × highway). They fit
   themselves to the crossing, preview their cost and the buildings in the way,
   and take those buildings by eminent domain. The demo town uses diamonds.
+- Economy and growth: taxes from real visits and distance driven, upkeep
+  for every lane, buyouts, debt limit, approval (commuters, neighbourhoods,
+  business), a city that sprawls on its own, and corporate deals that
+  demand one more lane.
 - Simulation in a Web Worker; cars drawn in one instanced call with GPU
   interpolation; static meshes cached per road and building.
 
