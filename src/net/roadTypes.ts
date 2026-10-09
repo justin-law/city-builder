@@ -1,0 +1,44 @@
+import { LANE_W } from '../config';
+
+export type RoadTypeId = 'street' | 'avenue' | 'stroad' | 'highway' | 'ramp';
+
+export interface RoadType {
+  id: RoadTypeId;
+  name: string;
+  /** Default lanes per direction. */
+  lanes: number;
+  minLanes: number;
+  maxLanes: number;
+  /** Speed limit, m/s. */
+  speed: number;
+  oneWay: boolean;
+  /** Buildings may connect directly. */
+  access: boolean;
+  median: number;
+  shoulder: number;
+  /** Construction cost per metre per lane. */
+  cost: number;
+  /** Default elevation level the tool uses. */
+  level: number;
+  blurb: string;
+}
+
+const kmh = (v: number) => v / 3.6;
+
+export const ROAD_TYPES: Record<RoadTypeId, RoadType> = {
+  street: { id: 'street', name: 'Street', lanes: 1, minLanes: 1, maxLanes: 2, speed: kmh(40), oneWay: false, access: true, median: 0, shoulder: 1.5, cost: 40, level: 0, blurb: 'Quiet suburban street. Houses and driveways.' },
+  avenue: { id: 'avenue', name: 'Avenue', lanes: 2, minLanes: 1, maxLanes: 4, speed: kmh(60), oneWay: false, access: true, median: 1, shoulder: 1.5, cost: 70, level: 0, blurb: 'Collector road with a painted median.' },
+  stroad: { id: 'stroad', name: 'Stroad', lanes: 3, minLanes: 2, maxLanes: 6, speed: kmh(70), oneWay: false, access: true, median: 3.5, shoulder: 1.5, cost: 90, level: 0, blurb: 'Half street, half road, all parking lots. Strip malls love it.' },
+  highway: { id: 'highway', name: 'Highway', lanes: 3, minLanes: 2, maxLanes: 6, speed: kmh(110), oneWay: true, access: false, median: 0, shoulder: 3, cost: 160, level: 1, blurb: 'Divided highway, drawn as two carriageways. No driveways: use ramps.' },
+  ramp: { id: 'ramp', name: 'Ramp', lanes: 1, minLanes: 1, maxLanes: 2, speed: kmh(60), oneWay: true, access: false, median: 0, shoulder: 1.5, cost: 120, level: 0, blurb: 'One-way link between highways and roads.' },
+};
+
+/** Total paved width of a road. */
+export function roadWidth(t: RoadType, lanes: number): number {
+  return t.oneWay ? lanes * LANE_W + t.shoulder * 2 : lanes * 2 * LANE_W + t.median + t.shoulder * 2;
+}
+
+/** Gap between the two carriageways of a highway (centreline to centreline). */
+export function highwaySpacing(lanes: number): number {
+  return roadWidth(ROAD_TYPES.highway, lanes) + 4;
+}

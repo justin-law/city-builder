@@ -1,0 +1,19 @@
+/** World is measured in metres; the map spans ±MAP_HALF on both axes. */
+export const MAP_HALF = 1500;
+/** Height of one elevation level (overpasses), in metres. */
+export const LEVEL_H = 8;
+export const LANE_W = 3.5;
+/** Spacing of resampled lane polylines, in metres. */
+export const STEP = 2;
+
+// Simulation timing
+export const SIM_DT = 0.1; // simulated seconds per step
+export const TICK_MS = 100; // real ms between worker ticks at 1× speed
+/** The day clock runs this many times faster than the cars drive. */
+export const CLOCK_SCALE = 30;
+export const DAY_START = 6 * 3600; // a new game starts at 06:00
+
+// Vehicles
+export const CAR_LEN = 4.5;
+export const IDM = { a: 1.5, b: 2.5, s0: 2, T: 1.2 } as const;
+export const LAT_ACC = 2.5; // comfortable lateral acceleration in curves, m/s²

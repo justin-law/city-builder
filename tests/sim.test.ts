@@ -1,0 +1,90 @@
+import { describe, expect, it } from 'vitest';
+import { CAR_LEN } from '../src/config';
+import { straight } from '../src/net/geometry';
+import { RoadNetwork } from '../src/net/network';
+import { TrafficSim, type WorldData } from '../src/sim/traffic';
+import { planBuilding, reattach, type Building, type BuildingKind } from '../src/world/buildings';
+
+function toWorld(net: RoadNetwork, buildings: Building[]): WorldData {
+  reattach(net, buildings);
+  return {
+    net: net.snapshot(),
+    buildings: buildings.map((b) => ({ id: b.id, kind: b.kind, x: b.ox + b.vx * b.d / 2, y: b.oy + b.vy * b.d / 2, households: b.households, jobs: b.jobs, spaces: b.spaces, access: b.access })),
+  };
+}
+
+/** A street with houses on both sides and an office park at the far end. */
+function smallTown(houses = 12) {
+  const net = new RoadNetwork();
+  net.addRoad(straight({ x: 0, y: 0 }, { x: 600, y: 0 }), 'avenue', 0);
+  net.addRoad(straight({ x: 300, y: 0 }, { x: 300, y: 400 }), 'street', 0);
+  const bs: Building[] = [];
+  const street = () => net.nearestSeg({ x: 300, y: 200 }, 5)!.seg;
+  for (let k = 0; k < houses; k++) {
+    const seg = street();
+    const t = 0.1 + (k % (houses / 2)) * (0.8 / (houses / 2));
+    bs.push(planBuilding(net, 'house', seg, t, k < houses / 2 ? 1 : -1, k));
+  }
+  const add = (kind: BuildingKind, p: { x: number; y: number }, side: 1 | -1) => {
+    const hit = net.nearestSeg(p, 5)!;
+    bs.push(planBuilding(net, kind, hit.seg, hit.t, side, 99));
+  };
+  add('office', { x: 520, y: 0 }, 1);
+  add('megamart', { x: 100, y: 0 }, -1);
+  add('burger', { x: 450, y: 0 }, -1);
+  return { net, buildings: bs };
+}
+
+describe('traffic simulation', () => {
+  it('creates drivers for households, parked at home', () => {
+    const { net, buildings } = smallTown();
+    const sim = new TrafficSim();
+    sim.setWorld(toWorld(net, buildings));
+    expect(sim.n).toBeGreaterThanOrEqual(12);
+    expect(sim.stats().driving).toBe(0);
+  });
+
+  it('runs a full day of parking-to-parking trips without errors', () => {
+    const { net, buildings } = smallTown(16);
+    const sim = new TrafficSim();
+    sim.setWorld(toWorld(net, buildings));
+    let maxDriving = 0, trips = 0;
+    const steps = (24 * 3600) / 60 / 0.1; // one game day
+    for (let k = 0; k < steps; k++) {
+      sim.step();
+      const st = sim.stats();
+      maxDriving = Math.max(maxDriving, st.driving);
+      trips = Math.max(trips, st.tripsToday);
+      if (k % 500 === 0) for (let i = 0; i < sim.n; i++) expect(Number.isFinite(sim.s[i])).toBe(true);
+    }
+    expect(maxDriving).toBeGreaterThan(0);
+    expect(trips).toBeGreaterThan(sim.n); // everyone commutes there and back, plus errands
+  });
+
+  it('never lets cars on the same lane overlap', () => {
+    const { net, buildings } = smallTown(24);
+    const sim = new TrafficSim();
+    sim.setWorld(toWorld(net, buildings));
+    // jump to the morning rush
+    sim.gameTime = 7 * 3600;
+    for (let k = 0; k < 3000; k++) {
+      sim.step();
+      if (k % 50) continue;
+      const byPiece = new Map<number, number[]>();
+      for (let i = 0; i < sim.n; i++) if (sim.state[i] === 1) (byPiece.get(sim.piece[i]) ?? byPiece.set(sim.piece[i], []).get(sim.piece[i])!).push(sim.s[i]);
+      for (const list of byPiece.values()) {
+        list.sort((a, b) => a - b);
+        for (let j = 1; j < list.length; j++) expect(list[j] - list[j - 1]).toBeGreaterThan(CAR_LEN * 0.5);
+      }
+    }
+  });
+
+  it('parks arriving cars in the destination lot', () => {
+    const { net, buildings } = smallTown(16);
+    const sim = new TrafficSim();
+    sim.setWorld(toWorld(net, buildings));
+    const office = buildings.findIndex((b) => b.kind === 'office');
+    for (let k = 0; k < (5 * 3600) / 60 / 0.1; k++) sim.step(); // 06:00 → 11:00
+    expect(sim.occupancy(office).used).toBeGreaterThan(0);
+  });
+});

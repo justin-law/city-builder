@@ -1,0 +1,228 @@
+import { add, dist, mul, right, tangent, type V2 } from '../net/geometry';
+import type { RoadNetwork, RSeg } from '../net/network';
+import { ROAD_TYPES } from '../net/roadTypes';
+
+export type BuildingKind = 'house' | 'megamart' | 'office' | 'strip' | 'burger' | 'gas';
+
+export interface Space {
+  x: number;
+  y: number;
+  /** Heading of a parked car, radians. */
+  a: number;
+}
+
+/** A box in the building's local frame: u along the road, v away from it. */
+export interface Block {
+  u: number;
+  v: number;
+  w: number;
+  d: number;
+  h: number;
+  color: string;
+  roof?: 'gable' | 'flat';
+}
+
+export interface Access {
+  seg: number;
+  t: number;
+  /** +1 if the building is to the right of a→b, −1 if left. */
+  side: 1 | -1;
+  x: number;
+  y: number;
+}
+
+export interface Building {
+  id: number;
+  kind: BuildingKind;
+  /** Front-centre of the lot, at the road edge. */
+  ox: number;
+  oy: number;
+  /** Unit vectors: u along the road, v into the lot. */
+  ux: number;
+  uy: number;
+  vx: number;
+  vy: number;
+  w: number;
+  d: number;
+  access: Access | null;
+  spaces: Space[];
+  blocks: Block[];
+  /** Paved areas (parking, driveways) in local coordinates. */
+  paved: { u: number; v: number; w: number; d: number; stalls?: boolean }[];
+  households: number;
+  jobs: number;
+  sign?: { text: string; bg: string; fg: string };
+}
+
+interface KindInfo {
+  name: string;
+  w: number;
+  d: number;
+  jobs: number;
+  households: number;
+  cost: number;
+  layout(b: Building, rnd: () => number): void;
+}
+
+const HOUSE_COLORS = ['#f2e3c9', '#e8d2c0', '#d9e4ec', '#f4f0e6', '#e6dcf0', '#dfe8d4', '#f6dcd2'];
+const ROOF_COLORS = ['#8a5a44', '#5d6470', '#6e4b3a', '#4f5a4a', '#7a3e36'];
+
+/** Rows of parking stalls filling a rectangle, cars nose-in, aisles between double rows. */
+function stallRows(b: Building, u0: number, u1: number, v0: number, v1: number): void {
+  const stallW = 2.7, stallD = 5.5, aisle = 7;
+  b.paved.push({ u: (u0 + u1) / 2, v: (v0 + v1) / 2, w: u1 - u0, d: v1 - v0, stalls: true });
+  let v = v0 + 1;
+  let facing = 1;
+  while (v + stallD <= v1 - 0.5) {
+    for (let u = u0 + 1 + stallW / 2; u <= u1 - 1 - stallW / 2; u += stallW) {
+      b.spaces.push(localSpace(b, u, v + stallD / 2, facing));
+    }
+    v += stallD;
+    if (facing === 1) { v += aisle; facing = -1; } else facing = 1;
+    if (facing === -1 && v + stallD > v1 - 0.5) break;
+  }
+}
+
+function localPoint(b: Building, u: number, v: number): V2 {
+  return { x: b.ox + b.ux * u + b.vx * v, y: b.oy + b.uy * u + b.vy * v };
+}
+
+function localSpace(b: Building, u: number, v: number, facing: number): Space {
+  const p = localPoint(b, u, v);
+  return { x: p.x, y: p.y, a: Math.atan2(b.vy * facing, b.vx * facing) };
+}
+
+export const KINDS: Record<BuildingKind, KindInfo> = {
+  house: {
+    name: 'House', w: 20, d: 32, jobs: 0, households: 1, cost: 0,
+    layout(b, rnd) {
+      const c = HOUSE_COLORS[(rnd() * HOUSE_COLORS.length) | 0], r = ROOF_COLORS[(rnd() * ROOF_COLORS.length) | 0];
+      const side = rnd() < 0.5 ? -1 : 1;
+      b.blocks.push({ u: -side * 2, v: 18, w: 12, d: 10, h: 4 + rnd() * 1.5, color: c, roof: 'gable' });
+      b.blocks.push({ u: -side * 2, v: 18, w: 12.6, d: 10.6, h: 0.01, color: r });
+      b.paved.push({ u: side * 6.5, v: 6.5, w: 3.4, d: 13 });
+      b.spaces.push(localSpace(b, side * 6.5, 4, 1), localSpace(b, side * 6.5, 9.5, 1));
+    },
+  },
+  megamart: {
+    name: 'MegaMart Supercenter', w: 170, d: 150, jobs: 160, households: 0, cost: 60000,
+    layout(b) {
+      b.blocks.push({ u: 0, v: 112, w: 120, d: 70, h: 11, color: '#2f63b8', roof: 'flat' });
+      b.blocks.push({ u: 0, v: 76, w: 34, d: 4, h: 13, color: '#f4c430', roof: 'flat' });
+      stallRows(b, -82, 82, 8, 74);
+      b.sign = { text: 'MEGAMART', bg: '#2f63b8', fg: '#f4c430' };
+    },
+  },
+  office: {
+    name: 'Office Park', w: 130, d: 120, jobs: 380, households: 0, cost: 45000,
+    layout(b) {
+      b.blocks.push({ u: -30, v: 92, w: 40, d: 34, h: 26, color: '#8fb4c9', roof: 'flat' });
+      b.blocks.push({ u: 30, v: 92, w: 40, d: 34, h: 18, color: '#9fc3d6', roof: 'flat' });
+      stallRows(b, -62, 62, 8, 70);
+      b.sign = { text: 'SYNERGY PARK', bg: '#20303c', fg: '#e8f2f8' };
+    },
+  },
+  strip: {
+    name: 'Strip-o-Rama', w: 120, d: 70, jobs: 60, households: 0, cost: 20000,
+    layout(b) {
+      const colors = ['#e05a47', '#f2b134', '#4a9b7f', '#8a63c9', '#e8e2d0'];
+      for (let k = 0; k < 5; k++) b.blocks.push({ u: -46 + k * 23, v: 58, w: 22, d: 18, h: 6, color: colors[k], roof: 'flat' });
+      stallRows(b, -58, 58, 6, 48);
+      b.sign = { text: 'STRIP-O-RAMA', bg: '#e05a47', fg: '#fff6e0' };
+    },
+  },
+  burger: {
+    name: 'Burger Barn', w: 44, d: 46, jobs: 14, households: 0, cost: 9000,
+    layout(b) {
+      b.blocks.push({ u: 6, v: 30, w: 14, d: 11, h: 5, color: '#c9322c', roof: 'gable' });
+      b.blocks.push({ u: 6, v: 30, w: 14.6, d: 11.6, h: 0.01, color: '#f2c14e' });
+      b.paved.push({ u: 6, v: 30, w: 26, d: 24 });
+      stallRows(b, -20, 20, 4, 18);
+      b.sign = { text: 'BURGER BARN', bg: '#c9322c', fg: '#f2c14e' };
+    },
+  },
+  gas: {
+    name: 'Gulp Gas', w: 44, d: 40, jobs: 6, households: 0, cost: 8000,
+    layout(b) {
+      b.paved.push({ u: 0, v: 20, w: 42, d: 38 });
+      b.blocks.push({ u: 0, v: 16, w: 24, d: 12, h: 0.6, color: '#1fa37a', roof: 'flat' }); // canopy (raised below)
+      b.blocks.push({ u: 0, v: 33, w: 16, d: 8, h: 4, color: '#f2f2ee', roof: 'flat' });
+      for (const u of [-8, 0, 8]) for (const v of [12, 20]) b.spaces.push(localSpace(b, u, v, 1));
+      b.sign = { text: 'GULP GAS', bg: '#1fa37a', fg: '#ffffff' };
+    },
+  },
+};
+
+let nextBuildingId = 1;
+
+/** Plan a building facing road segment `seg` at parameter t, on the given side. */
+export function planBuilding(net: RoadNetwork, kind: BuildingKind, seg: RSeg, t: number, side: 1 | -1, seed: number): Building {
+  const info = KINDS[kind];
+  const c = net.cubic(seg);
+  const tg = tangent(c, t);
+  const p = net.pointAt(seg, t);
+  const n = mul(right(tg), side);
+  const edge = net.halfWidth(seg) + 2;
+  const o = add(p, mul(n, edge));
+  const u = side === 1 ? { x: -tg.x, y: -tg.y } : tg; // u runs left-to-right when facing the lot
+  const b: Building = {
+    id: nextBuildingId++, kind, ox: o.x, oy: o.y, ux: u.x, uy: u.y, vx: n.x, vy: n.y, w: info.w, d: info.d,
+    access: { seg: seg.id, t, side, x: p.x, y: p.y }, spaces: [], blocks: [], paved: [], households: info.households, jobs: info.jobs,
+  };
+  let s = seed;
+  const rnd = () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296);
+  info.layout(b, rnd);
+  return b;
+}
+
+/** Lot corners in world space. */
+export function lotCorners(b: Building): V2[] {
+  return [localPoint(b, -b.w / 2, 0), localPoint(b, b.w / 2, 0), localPoint(b, b.w / 2, b.d), localPoint(b, -b.w / 2, b.d)];
+}
+
+export { localPoint };
+
+/** True if the building's lot overlaps a road or another lot. */
+export function blocked(net: RoadNetwork, b: Building, others: Iterable<Building>): boolean {
+  const samples: V2[] = [];
+  for (const fu of [-0.45, 0, 0.45]) for (const fv of [0.1, 0.5, 0.92]) samples.push(localPoint(b, fu * b.w, fv * b.d));
+  for (const p of samples) {
+    const hit = net.nearestSeg(p, 0.5);
+    if (hit) return true;
+  }
+  const corners = lotCorners(b);
+  for (const o of others) {
+    if (dist({ x: o.ox + o.vx * o.d / 2, y: o.oy + o.vy * o.d / 2 }, { x: b.ox + b.vx * b.d / 2, y: b.oy + b.vy * b.d / 2 }) > (Math.hypot(o.w, o.d) + Math.hypot(b.w, b.d)) / 2) continue;
+    if (rectsOverlap(corners, lotCorners(o))) return true;
+  }
+  return false;
+}
+
+/** Separating-axis test for two convex quads. */
+function rectsOverlap(a: V2[], b: V2[]): boolean {
+  for (const poly of [a, b]) {
+    for (let i = 0; i < 4; i++) {
+      const p = poly[i], q = poly[(i + 1) % 4];
+      const ax = { x: q.y - p.y, y: p.x - q.x };
+      const proj = (pts: V2[]) => pts.map((v) => v.x * ax.x + v.y * ax.y);
+      const pa = proj(a), pb = proj(b);
+      if (Math.max(...pa) <= Math.min(...pb) + 0.01 || Math.max(...pb) <= Math.min(...pa) + 0.01) return false;
+    }
+  }
+  return true;
+}
+
+/** Re-attach buildings to the road network after edits (segments may have been split or removed). */
+export function reattach(net: RoadNetwork, buildings: Iterable<Building>): void {
+  for (const b of buildings) {
+    const a = b.access;
+    if (a && net.segs.has(a.seg)) continue; // still attached to an unchanged road
+    const probe = a ? { x: a.x, y: a.y } : localPoint(b, 0, -2);
+    const hit = net.nearestSeg(probe, 3, (s) => ROAD_TYPES[s.type].access);
+    if (!hit) { b.access = null; continue; }
+    const c = net.cubic(hit.seg);
+    const front = localPoint(b, 0, 5);
+    const side: 1 | -1 = (right(tangent(c, hit.t)).x * (front.x - hit.pt.x) + right(tangent(c, hit.t)).y * (front.y - hit.pt.y)) >= 0 ? 1 : -1;
+    b.access = { seg: hit.seg.id, t: hit.t, side, x: hit.pt.x, y: hit.pt.y };
+  }
+}

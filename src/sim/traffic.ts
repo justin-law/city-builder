@@ -1,0 +1,930 @@
+import { CAR_LEN, CLOCK_SCALE, DAY_START, IDM, SIM_DT } from '../config';
+import { buildLaneGraph, pieceAt, projectOnPiece, type LaneGraph } from '../net/lanes';
+import type { NetSnapshot } from '../net/network';
+
+export type SimKind = 'house' | 'megamart' | 'office' | 'strip' | 'burger' | 'gas';
+
+export interface SimBuilding {
+  id: number;
+  kind: SimKind;
+  x: number;
+  y: number;
+  households: number;
+  jobs: number;
+  spaces: { x: number; y: number; a: number }[];
+  access: { seg: number; t: number; side: 1 | -1; x: number; y: number } | null;
+}
+
+export interface WorldData {
+  net: NetSnapshot;
+  buildings: SimBuilding[];
+}
+
+export interface SimStats {
+  clock: number;
+  driving: number;
+  parked: number;
+  drivers: number;
+  tripsToday: number;
+  avgTrip: number; // seconds of driving
+  avgSpeed: number; // m/s of moving cars
+  induced: number; // discretionary-trip multiplier
+  failedParking: number;
+  stepMs: number;
+}
+
+const PARKED = 0, DRIVING = 1;
+const HOME = -1, WORK = -2;
+const REF_TRIP = 210; // seconds; trips faster than this induce extra demand
+
+interface Leg {
+  /** Earliest departure (absolute game seconds); 0 = as soon as the previous dwell ends. */
+  at: number;
+  dest: number; // building index, HOME or WORK
+  dwell: number; // game seconds spent at the destination
+}
+
+interface Goal {
+  edge: number;
+  lane: number;
+  s: number;
+  penalty: number;
+}
+
+/** Binary min-heap of (key, value) for A*. */
+class Heap {
+  private k: number[] = [];
+  private v: number[] = [];
+  get size() { return this.k.length; }
+  clear() { this.k.length = 0; this.v.length = 0; }
+  push(key: number, val: number) {
+    const k = this.k, v = this.v;
+    let i = k.length;
+    k.push(key); v.push(val);
+    while (i > 0) {
+      const p = (i - 1) >> 1;
+      if (k[p] <= key) break;
+      k[i] = k[p]; v[i] = v[p]; i = p;
+    }
+    k[i] = key; v[i] = val;
+  }
+  peekKey() { return this.k[0]; }
+  pop(): number {
+    const k = this.k, v = this.v, top = v[0];
+    const lk = k.pop()!, lv = v.pop()!;
+    if (k.length) {
+      let i = 0;
+      const n = k.length;
+      for (;;) {
+        const l = 2 * i + 1, r = l + 1;
+        let m = i, mk = lk;
+        if (l < n && k[l] < mk) { m = l; mk = k[l]; }
+        if (r < n && k[r] < mk) { m = r; mk = k[r]; }
+        if (m === i) break;
+        k[i] = k[m]; v[i] = v[m]; i = m;
+      }
+      k[i] = lk; v[i] = lv;
+    }
+    return top;
+  }
+}
+
+export class TrafficSim {
+  g!: LaneGraph;
+  buildings: SimBuilding[] = [];
+  gameTime = DAY_START;
+  simTime = 0;
+  speedMul = 1;
+  private rngState = 12345;
+
+  // buildings
+  private bLane = new Int32Array(0);
+  private bS = new Float32Array(0);
+  private bAltLane = new Int32Array(0);
+  private bAltS = new Float32Array(0);
+  private bSpace0 = new Int32Array(0);
+  private bSpaceN = new Int32Array(0);
+  spaceX = new Float32Array(0);
+  spaceY = new Float32Array(0);
+  spaceA = new Float32Array(0);
+  spaceOcc = new Int32Array(0);
+
+  // drivers (one car each)
+  n = 0;
+  private key: string[] = [];
+  home = new Int32Array(0);
+  work = new Int32Array(0);
+  state = new Uint8Array(0);
+  at = new Int32Array(0);
+  space = new Int32Array(0);
+  private homeSpace = new Int32Array(0);
+  piece = new Int32Array(0);
+  s = new Float32Array(0);
+  v = new Float32Array(0);
+  private vf = new Float32Array(0);
+  private route: (Int32Array | null)[] = [];
+  private ri = new Int32Array(0);
+  private dest = new Int32Array(0);
+  private destLane = new Int32Array(0);
+  private destS = new Float32Array(0);
+  private plan = new Int32Array(0);
+  private want = new Int32Array(0);
+  private laneCool = new Float32Array(0);
+  private departT = new Float64Array(0);
+  private attempts = new Uint8Array(0);
+  private stuck = new Float32Array(0);
+  private legs: Leg[][] = [];
+  private leg = new Int32Array(0);
+  nextT = new Float64Array(0);
+  private pending: ({ route: Int32Array; lane: number; s: number; goal: Goal } | null)[] = [];
+
+  // per-piece car lists (rebuilt each step)
+  private occ = new Int32Array(0);
+  private pStart = new Int32Array(0);
+  private order = new Int32Array(0);
+  private rank = new Int32Array(0);
+  /** Cars that joined a lane during this step (not yet in the sorted lists). */
+  private fresh: number[] = [];
+
+  // per-edge speeds
+  edgeSpeed = new Float32Array(0);
+  edgeVol = new Float32Array(0);
+  private edgeSum = new Float64Array(0);
+  private edgeCnt = new Int32Array(0);
+
+  // stats
+  private tripsToday = 0;
+  private tripEma = REF_TRIP;
+  private induced = 1;
+  private failedParking = 0;
+  private lastDay = -1;
+  private statAcc = 0;
+  lastStepMs = 0;
+
+  private rnd(): number {
+    this.rngState = (this.rngState * 1664525 + 1013904223) >>> 0;
+    return this.rngState / 4294967296;
+  }
+
+  // ================================================================ world setup
+
+  setWorld(w: WorldData): void {
+    this.g = buildLaneGraph(w.net);
+    this.buildings = w.buildings;
+    const g = this.g, B = w.buildings.length;
+
+    // ---- edges
+    const ne = g.edges.length;
+    this.edgeSpeed = new Float32Array(ne);
+    for (let e = 0; e < ne; e++) this.edgeSpeed[e] = g.edges[e].speed;
+    this.edgeSum = new Float64Array(ne);
+    this.edgeCnt = new Int32Array(ne);
+    this.edgeVol = new Float32Array(ne);
+
+    // ---- building access lanes & spaces
+    this.bLane = new Int32Array(B).fill(-1);
+    this.bS = new Float32Array(B);
+    this.bAltLane = new Int32Array(B).fill(-1);
+    this.bAltS = new Float32Array(B);
+    this.bSpace0 = new Int32Array(B);
+    this.bSpaceN = new Int32Array(B);
+    let nSpaces = 0;
+    for (let b = 0; b < B; b++) { this.bSpace0[b] = nSpaces; this.bSpaceN[b] = w.buildings[b].spaces.length; nSpaces += w.buildings[b].spaces.length; }
+    this.spaceX = new Float32Array(nSpaces);
+    this.spaceY = new Float32Array(nSpaces);
+    this.spaceA = new Float32Array(nSpaces);
+    this.spaceOcc = new Int32Array(nSpaces).fill(-1);
+    for (let b = 0; b < B; b++) {
+      const bd = w.buildings[b];
+      bd.spaces.forEach((sp, k) => { const i = this.bSpace0[b] + k; this.spaceX[i] = sp.x; this.spaceY[i] = sp.y; this.spaceA[i] = sp.a; });
+      const a = bd.access;
+      if (!a) continue;
+      const ids = g.segEdges.get(a.seg);
+      if (!ids) continue;
+      const [fwd, back] = ids;
+      const mainEdge = a.side === 1 || back < 0 ? fwd : back;
+      const altEdge = mainEdge === fwd ? back : fwd;
+      const lanesOf = (e: number) => g.edges[e].lanes;
+      const main = lanesOf(mainEdge);
+      // building on the right of travel → outermost lane; on the left of a one-way → innermost
+      const lane = a.side === 1 || back >= 0 ? main[main.length - 1] : main[0];
+      this.bLane[b] = lane;
+      this.bS[b] = clamp(projectOnPiece(g.pieces[lane], a.x, a.y), 3, g.pieces[lane].len - 3);
+      if (altEdge >= 0) {
+        const alt = lanesOf(altEdge);
+        const al = alt[alt.length - 1];
+        this.bAltLane[b] = al;
+        this.bAltS[b] = clamp(projectOnPiece(g.pieces[al], a.x, a.y), 3, g.pieces[al].len - 3);
+      }
+    }
+
+    this.rebuildDrivers();
+    this.occ = new Int32Array(g.pieces.length);
+    this.pStart = new Int32Array(g.pieces.length + 1);
+  }
+
+  /** Recreate driver arrays, keeping schedules and locations of drivers whose homes still exist. */
+  private rebuildDrivers(): void {
+    const B = this.buildings;
+    const old = { key: this.key, legs: this.legs, leg: this.leg, nextT: this.nextT, work: this.work, state: this.state, at: this.at, dest: this.dest, vf: this.vf };
+    const oldIndex = new Map(old.key.map((k, i) => [k, i]));
+    const idToIndex = new Map(B.map((b, i) => [b.id, i]));
+    const oldBuildingIds = this.prevBuildingIds;
+
+    const keys: string[] = [], homes: number[] = [], homeSpaces: number[] = [];
+    B.forEach((b, bi) => {
+      if (b.kind !== 'house') return;
+      for (let h = 0; h < b.households; h++) {
+        const drivers = 1 + (hashInt(b.id * 7 + h) % 10 < 6 ? 1 : 0);
+        for (let k = 0; k < drivers; k++) {
+          keys.push(`${b.id}:${h}:${k}`);
+          homes.push(bi);
+          const slot = h * 2 + k;
+          homeSpaces.push(slot < b.spaces.length ? this.bSpace0[bi] + slot : -1);
+        }
+      }
+    });
+    const n = keys.length;
+    this.n = n;
+    this.key = keys;
+    this.home = Int32Array.from(homes);
+    this.homeSpace = Int32Array.from(homeSpaces);
+    this.work = new Int32Array(n).fill(-1);
+    this.state = new Uint8Array(n);
+    this.at = new Int32Array(n);
+    this.space = new Int32Array(n).fill(-1);
+    this.piece = new Int32Array(n).fill(-1);
+    this.s = new Float32Array(n);
+    this.v = new Float32Array(n);
+    this.vf = new Float32Array(n);
+    this.route = new Array(n).fill(null);
+    this.ri = new Int32Array(n);
+    this.dest = new Int32Array(n).fill(-1);
+    this.destLane = new Int32Array(n).fill(-1);
+    this.destS = new Float32Array(n);
+    this.plan = new Int32Array(n).fill(-1);
+    this.want = new Int32Array(n).fill(-1);
+    this.laneCool = new Float32Array(n);
+    this.departT = new Float64Array(n);
+    this.attempts = new Uint8Array(n);
+    this.stuck = new Float32Array(n);
+    this.legs = new Array(n);
+    this.leg = new Int32Array(n);
+    this.nextT = new Float64Array(n);
+    this.pending = new Array(n).fill(null);
+    this.order = new Int32Array(n);
+    this.rank = new Int32Array(n);
+
+    for (let i = 0; i < n; i++) {
+      const o = oldIndex.get(keys[i]);
+      this.vf[i] = o !== undefined ? old.vf[o] : 0.9 + this.rnd() * 0.2;
+      // Carry over workplace and current location by building id.
+      const mapB = (oldB: number) => (oldB >= 0 && oldBuildingIds[oldB] !== undefined ? idToIndex.get(oldBuildingIds[oldB]) ?? -1 : -1);
+      if (o !== undefined) {
+        this.work[i] = mapB(old.work[o]);
+        this.legs[i] = old.legs[o];
+        this.leg[i] = old.leg[o];
+        this.nextT[i] = old.nextT[o];
+        const where = old.state[o] === DRIVING ? mapB(old.dest[o]) : mapB(old.at[o]);
+        this.at[i] = where >= 0 ? where : this.home[i];
+      } else {
+        this.at[i] = this.home[i];
+        this.legs[i] = [];
+        this.nextT[i] = this.gameTime + this.rnd() * 600;
+      }
+      this.state[i] = PARKED;
+      this.takeSpace(i, this.at[i]);
+    }
+    this.prevBuildingIds = B.map((b) => b.id);
+    this.assignJobs();
+    if (this.lastDay >= 0) for (let i = 0; i < n; i++) if (!this.legs[i].length) this.makeSchedule(i);
+  }
+  private prevBuildingIds: number[] = [];
+
+  /** Give job-less drivers a workplace, weighted by jobs and distance. */
+  private assignJobs(): void {
+    const B = this.buildings;
+    const free = B.map((b) => b.jobs);
+    for (let i = 0; i < this.n; i++) if (this.work[i] >= 0) free[this.work[i]]--;
+    const workplaces = B.map((b, i) => i).filter((i) => B[i].jobs > 0 && this.bLane[i] >= 0);
+    for (let i = 0; i < this.n; i++) {
+      if (this.work[i] >= 0 && this.bLane[this.work[i]] >= 0) continue;
+      this.work[i] = -1;
+      if (this.rnd() < 0.15) continue; // not everyone commutes
+      const h = B[this.home[i]];
+      let total = 0;
+      const w = workplaces.map((j) => {
+        const x = Math.max(0, free[j]) * Math.exp(-Math.hypot(B[j].x - h.x, B[j].y - h.y) / 1800);
+        total += x;
+        return x;
+      });
+      if (total <= 0) continue;
+      let r = this.rnd() * total;
+      for (let k = 0; k < workplaces.length; k++) {
+        r -= w[k];
+        if (r <= 0) { this.work[i] = workplaces[k]; free[workplaces[k]]--; break; }
+      }
+    }
+  }
+
+  private takeSpace(i: number, b: number): boolean {
+    if (b === this.home[i]) {
+      this.space[i] = this.homeSpace[i];
+      if (this.space[i] >= 0) this.spaceOcc[this.space[i]] = i;
+      return true;
+    }
+    const s0 = this.bSpace0[b], n = this.bSpaceN[b];
+    if (!n) return false;
+    const start = (this.rnd() * n) | 0;
+    for (let k = 0; k < n; k++) {
+      const sp = s0 + ((start + k) % n);
+      if (this.spaceOcc[sp] < 0) { this.spaceOcc[sp] = i; this.space[i] = sp; return true; }
+    }
+    return false;
+  }
+
+  private freeSpace(i: number): void {
+    if (this.space[i] >= 0 && this.spaceOcc[this.space[i]] === i) this.spaceOcc[this.space[i]] = -1;
+    this.space[i] = -1;
+  }
+
+  // ================================================================ schedules
+
+  private pickErrand(i: number): number {
+    const B = this.buildings, h = B[this.home[i]];
+    const r = this.rnd();
+    const kind: SimKind = r < 0.45 ? 'megamart' : r < 0.65 ? 'strip' : r < 0.88 ? 'burger' : 'gas';
+    const opts: number[] = [], wts: number[] = [];
+    let total = 0;
+    B.forEach((b, j) => {
+      if (b.kind !== kind || this.bLane[j] < 0) return;
+      const w = Math.exp(-Math.hypot(b.x - h.x, b.y - h.y) / (900 * this.induced));
+      opts.push(j); wts.push(w); total += w;
+    });
+    if (!opts.length) return -1;
+    let x = this.rnd() * total;
+    for (let k = 0; k < opts.length; k++) { x -= wts[k]; if (x <= 0) return opts[k]; }
+    return opts[opts.length - 1];
+  }
+
+  private makeSchedule(i: number): void {
+    const day0 = Math.floor(this.gameTime / 86400) * 86400;
+    const H = 3600, f = this.induced;
+    const legs: Leg[] = [];
+    const gauss = () => (this.rnd() + this.rnd() + this.rnd() - 1.5) * 1.4;
+    if (this.at[i] !== this.home[i]) legs.push({ at: 0, dest: HOME, dwell: 0 });
+    if (this.work[i] >= 0) {
+      const ws = clamp(7.2 * H + gauss() * 0.8 * H, 5.5 * H, 10 * H);
+      legs.push({ at: day0 + ws, dest: WORK, dwell: 0 });
+      if (this.rnd() < 0.2 * f) {
+        const food = this.pickErrandOfKind(i, 'burger');
+        if (food >= 0) {
+          legs.push({ at: day0 + 12 * H + (this.rnd() - 0.3) * H, dest: food, dwell: 15 * 60 });
+          legs.push({ at: 0, dest: WORK, dwell: 0 });
+        }
+      }
+      const we = ws + 8.5 * H + gauss() * 0.4 * H;
+      const errand = this.rnd() < 0.4 * f ? this.pickErrand(i) : -1;
+      if (errand >= 0) {
+        legs.push({ at: day0 + we, dest: errand, dwell: 25 * 60 });
+        legs.push({ at: 0, dest: HOME, dwell: 0 });
+      } else legs.push({ at: day0 + we, dest: HOME, dwell: 0 });
+    } else if (this.rnd() < 0.6 * f) {
+      const errand = this.pickErrand(i);
+      if (errand >= 0) {
+        legs.push({ at: day0 + (10 + this.rnd() * 6) * H, dest: errand, dwell: 40 * 60 });
+        legs.push({ at: 0, dest: HOME, dwell: 0 });
+      }
+    }
+    if (this.rnd() < 0.2 * f) {
+      const errand = this.pickErrand(i);
+      if (errand >= 0) {
+        legs.push({ at: day0 + (18.5 + this.rnd() * 2) * H, dest: errand, dwell: 30 * 60 });
+        legs.push({ at: 0, dest: HOME, dwell: 0 });
+      }
+    }
+    this.legs[i] = legs;
+    this.leg[i] = 0;
+    this.nextT[i] = legs.length ? Math.max(legs[0].at, this.gameTime) : Infinity;
+  }
+
+  private pickErrandOfKind(i: number, kind: SimKind): number {
+    const B = this.buildings, w = this.work[i] >= 0 ? B[this.work[i]] : B[this.home[i]];
+    let best = -1, bd = Infinity;
+    B.forEach((b, j) => {
+      if (b.kind !== kind || this.bLane[j] < 0) return;
+      const d = Math.hypot(b.x - w.x, b.y - w.y) * (0.7 + this.rnd() * 0.6);
+      if (d < bd) { bd = d; best = j; }
+    });
+    return best;
+  }
+
+  private resolveDest(i: number, d: number): number {
+    return d === HOME ? this.home[i] : d === WORK ? this.work[i] : d;
+  }
+
+  // ================================================================ routing
+
+  private edgeCost(e: number): number {
+    const ed = this.g.edges[e];
+    return ed.len / Math.max(1.5, this.edgeSpeed[e]) + 2;
+  }
+
+  /** A* from (lane, s) starts to any goal; returns the edge sequence and the chosen start/goal. */
+  private findRoute(starts: { lane: number; s: number; penalty: number }[], goals: Goal[]): { route: Int32Array; start: number; goal: Goal } | null {
+    const g = this.g, edges = g.edges, ne = edges.length;
+    if (!goals.length || !starts.length) return null;
+    const gx = g.pieces[goals[0].lane].x[0], gy = g.pieces[goals[0].lane].y[0];
+    const best = new Float64Array(ne).fill(Infinity);
+    const parent = new Int32Array(ne).fill(-1);
+    const startOf = new Int32Array(ne).fill(-1);
+    const heap = new Heap();
+    let bestTotal = Infinity, bestGoal: Goal | null = null, bestEnd = -1, bestStart = -1;
+    const goalByEdge = new Map<number, Goal[]>();
+    for (const go of goals) (goalByEdge.get(go.edge) ?? goalByEdge.set(go.edge, []).get(go.edge)!).push(go);
+
+    starts.forEach((st, k) => {
+      const e = g.pieces[st.lane].edge;
+      const sp = Math.max(1.5, this.edgeSpeed[e]);
+      // Goal on the same edge, ahead of us.
+      for (const go of goalByEdge.get(e) ?? []) {
+        if (go.s > st.s + 1) {
+          const c = (go.s - st.s) / sp + go.penalty + st.penalty;
+          if (c < bestTotal) { bestTotal = c; bestGoal = go; bestEnd = -2 - k; bestStart = k; }
+        }
+      }
+      const toEnd = (edges[e].len - st.s) / sp + st.penalty;
+      for (const e2 of edges[e].out) {
+        const c = toEnd + 2;
+        if (c < best[e2]) { best[e2] = c; parent[e2] = -2 - k; startOf[e2] = k; heap.push(c + this.h(e2, gx, gy), e2); }
+      }
+    });
+    while (heap.size) {
+      if (heap.peekKey() >= bestTotal) break;
+      const e = heap.pop();
+      const ge = best[e];
+      for (const go of goalByEdge.get(e) ?? []) {
+        const c = ge + go.s / Math.max(1.5, this.edgeSpeed[e]) + go.penalty;
+        if (c < bestTotal) { bestTotal = c; bestGoal = go; bestEnd = e; bestStart = startOf[e]; }
+      }
+      const through = ge + this.edgeCost(e);
+      for (const e2 of edges[e].out) {
+        if (through < best[e2]) { best[e2] = through; parent[e2] = e; startOf[e2] = startOf[e]; heap.push(through + this.h(e2, gx, gy), e2); }
+      }
+    }
+    if (!bestGoal) return null;
+    const goal: Goal = bestGoal;
+    const startLane = starts[bestStart].lane;
+    const startEdge = g.pieces[startLane].edge;
+    if (bestEnd <= -2) return { route: Int32Array.of(startEdge), start: bestStart, goal };
+    const rev: number[] = [];
+    for (let e = bestEnd; e >= 0; e = parent[e]) rev.push(e);
+    rev.push(startEdge);
+    return { route: Int32Array.from(rev.reverse()), start: bestStart, goal };
+  }
+
+  private h(e: number, gx: number, gy: number): number {
+    const ed = this.g.edges[e], p = this.g.pieces[ed.lanes[0]];
+    return Math.hypot(p.x[0] - gx, p.y[0] - gy) / 32;
+  }
+
+  private goalsFor(b: number): Goal[] {
+    const goals: Goal[] = [];
+    if (this.bLane[b] >= 0) goals.push({ edge: this.g.pieces[this.bLane[b]].edge, lane: this.bLane[b], s: this.bS[b], penalty: 0 });
+    if (this.bAltLane[b] >= 0) goals.push({ edge: this.g.pieces[this.bAltLane[b]].edge, lane: this.bAltLane[b], s: this.bAltS[b], penalty: 12 });
+    return goals;
+  }
+
+  private startsFor(b: number) {
+    const st: { lane: number; s: number; penalty: number }[] = [];
+    if (this.bLane[b] >= 0) st.push({ lane: this.bLane[b], s: this.bS[b], penalty: 0 });
+    if (this.bAltLane[b] >= 0) st.push({ lane: this.bAltLane[b], s: this.bAltS[b], penalty: 12 });
+    return st;
+  }
+
+  // ================================================================ lanes
+
+  /** Lanes of the current edge that lead toward the next edges of the route. */
+  private chooseWant(i: number): void {
+    const route = this.route[i]!;
+    const ri = this.ri[i];
+    const g = this.g, e = route[ri];
+    if (ri === route.length - 1) { this.want[i] = this.destLane[i]; return; }
+    const next = route[ri + 1], next2 = ri + 2 < route.length ? route[ri + 2] : -1;
+    const lastNext = ri + 1 === route.length - 1;
+    let bestLane = -1, bestScore = -Infinity;
+    for (const l of g.edges[e].lanes) {
+      let score = -Infinity;
+      for (const c of g.pieces[l].out) {
+        const tgt = g.pieces[g.pieces[c].to];
+        if (tgt.edge !== next) continue;
+        let sc = 1;
+        if (lastNext) sc += tgt.id === this.destLane[i] ? 2 : 0;
+        else if (next2 >= 0 && g.pieces[tgt.id].out.some((c2) => g.pieces[g.pieces[c2].to].edge === next2)) sc += 2;
+        score = Math.max(score, sc);
+      }
+      if (score === -Infinity) continue;
+      score -= this.occ[l] * 0.15; // spread across equivalent lanes
+      if (l === this.piece[i]) score += 0.3;
+      if (score > bestScore) { bestScore = score; bestLane = l; }
+    }
+    this.want[i] = bestLane >= 0 ? bestLane : this.piece[i];
+  }
+
+  /** The connection from lane `l` toward the route's next edge, preferring good onward lanes. */
+  private chooseConn(i: number, l: number): number {
+    const route = this.route[i]!, ri = this.ri[i], g = this.g;
+    if (ri >= route.length - 1) return -1;
+    const next = route[ri + 1], next2 = ri + 2 < route.length ? route[ri + 2] : -1;
+    const lastNext = ri + 1 === route.length - 1;
+    let best = -1, bs = -Infinity;
+    for (const c of g.pieces[l].out) {
+      const tgt = g.pieces[g.pieces[c].to];
+      if (tgt.edge !== next) continue;
+      let sc = 0;
+      if (lastNext) sc += tgt.id === this.destLane[i] ? 2 : 0;
+      else if (next2 >= 0 && tgt.out.some((c2) => g.pieces[g.pieces[c2].to].edge === next2)) sc += 2;
+      sc -= this.occ[tgt.id] * 0.1;
+      if (sc > bs) { bs = sc; best = c; }
+    }
+    return best;
+  }
+
+  /** May a car enter connection c now? (No conflicting movement in use, and room after it.) */
+  private gateOpen(c: number): boolean {
+    const g = this.g, p = g.pieces[c];
+    for (const k of p.conflicts) if (this.occ[k] > 0) return false;
+    const tgt = p.to, cnt = this.pStart[tgt + 1] - this.pStart[tgt];
+    if (cnt > 0) {
+      const last = this.order[this.pStart[tgt + 1] - 1];
+      if (this.piece[last] === tgt && this.s[last] < CAR_LEN + 2) return false;
+    }
+    return true;
+  }
+
+  // ================================================================ stepping
+
+  step(dt = SIM_DT): void {
+    const t0 = performance.now();
+    this.simTime += dt;
+    this.gameTime += dt * CLOCK_SCALE;
+    const day = Math.floor(this.gameTime / 86400);
+    if (day !== this.lastDay) {
+      this.lastDay = day;
+      this.tripsToday = 0;
+      for (let i = 0; i < this.n; i++) if (this.state[i] === PARKED) this.makeSchedule(i);
+    }
+    this.buildLists();
+    this.departures();
+    this.moveCars(dt);
+    this.statAcc += dt;
+    if (this.statAcc >= 1) this.updateEdgeStats();
+    this.lastStepMs = performance.now() - t0;
+  }
+
+  /** Bucket driving cars by piece, sorted front-to-back. */
+  private buildLists(): void {
+    this.fresh.length = 0;
+    const np = this.g.pieces.length;
+    const cnt = this.occ;
+    cnt.fill(0);
+    for (let i = 0; i < this.n; i++) if (this.state[i] === DRIVING) cnt[this.piece[i]]++;
+    const start = this.pStart;
+    start[0] = 0;
+    for (let p = 0; p < np; p++) start[p + 1] = start[p] + cnt[p];
+    const fill = new Int32Array(np);
+    for (let i = 0; i < this.n; i++) {
+      if (this.state[i] !== DRIVING) continue;
+      const p = this.piece[i];
+      this.order[start[p] + fill[p]++] = i;
+    }
+    const s = this.s, order = this.order;
+    for (let p = 0; p < np; p++) {
+      const a = start[p], b = start[p + 1];
+      for (let k = a + 1; k < b; k++) {
+        const car = order[k], sv = s[car];
+        let j = k - 1;
+        while (j >= a && s[order[j]] < sv) { order[j + 1] = order[j]; j--; }
+        order[j + 1] = car;
+      }
+      for (let k = a; k < b; k++) this.rank[order[k]] = k - a;
+    }
+  }
+
+  private departures(): void {
+    let budget = 40; // route searches per step, to spread load
+    for (let i = 0; i < this.n; i++) {
+      if (this.state[i] !== PARKED || this.nextT[i] > this.gameTime) continue;
+      const legs = this.legs[i];
+      if (this.leg[i] >= legs.length) { this.nextT[i] = Infinity; continue; }
+      const L = legs[this.leg[i]];
+      const dest = this.resolveDest(i, L.dest);
+      if (dest < 0 || dest === this.at[i]) { this.advanceLeg(i); continue; }
+      let p = this.pending[i];
+      if (!p) {
+        if (budget-- <= 0) continue;
+        const r = this.findRoute(this.startsFor(this.at[i]), this.goalsFor(dest));
+        if (!r) { this.advanceLeg(i); this.nextT[i] = this.gameTime + 1800; continue; }
+        const st = this.startsFor(this.at[i])[r.start];
+        p = this.pending[i] = { route: r.route, lane: st.lane, s: st.s, goal: r.goal };
+      }
+      // Wait for a gap in traffic before pulling out.
+      if (!this.gapAt(p.lane, p.s, 10, 14)) continue;
+      this.pending[i] = null;
+      this.freeSpace(i);
+      this.state[i] = DRIVING;
+      this.piece[i] = p.lane;
+      this.s[i] = p.s;
+      this.v[i] = 0;
+      this.route[i] = p.route;
+      this.ri[i] = 0;
+      this.dest[i] = dest;
+      this.destLane[i] = p.goal.lane;
+      this.destS[i] = p.goal.s;
+      this.plan[i] = -1;
+      this.attempts[i] = 0;
+      this.stuck[i] = 0;
+      this.departT[i] = this.simTime;
+      this.chooseWant(i);
+      this.insertCar(i);
+    }
+  }
+
+  /** Keep the per-piece lists valid when a car appears mid-step. */
+  private insertCar(i: number): void {
+    this.occ[this.piece[i]]++;
+    this.rank[i] = -1; // treated as "no known leader" until the next rebuild
+    this.fresh.push(i);
+  }
+
+  private gapAt(lane: number, s: number, behind: number, ahead: number): boolean {
+    const a = this.pStart[lane], b = this.pStart[lane + 1];
+    const clear = (c: number) => {
+      if (this.piece[c] !== lane || this.state[c] !== DRIVING) return true;
+      const d = this.s[c] - s;
+      return !(d > -behind && d < ahead);
+    };
+    for (let k = a; k < b; k++) if (!clear(this.order[k])) return false;
+    for (const c of this.fresh) if (!clear(c)) return false;
+    return true;
+  }
+
+  private advanceLeg(i: number): void {
+    const legs = this.legs[i];
+    const cur = legs[this.leg[i]];
+    this.leg[i]++;
+    const next = legs[this.leg[i]];
+    this.nextT[i] = next ? Math.max(next.at, this.gameTime + (cur ? cur.dwell : 0)) : Infinity;
+  }
+
+  private moveCars(dt: number): void {
+    const g = this.g, P = g.pieces;
+    const { a: A, b: Bk, s0, T } = IDM;
+    const sqrtAB = 2 * Math.sqrt(A * Bk);
+    const idm = (v: number, v0: number, gap: number, dv: number) => {
+      const sStar = s0 + Math.max(0, v * T + (v * dv) / sqrtAB);
+      const r = v / Math.max(0.1, v0);
+      return A * (1 - r * r * r * r - (sStar / Math.max(0.2, gap)) ** 2);
+    };
+    for (let i = 0; i < this.n; i++) {
+      if (this.state[i] !== DRIVING) continue;
+      let pid = this.piece[i];
+      let p = P[pid];
+      let s = this.s[i];
+      const v = this.v[i];
+      const route = this.route[i]!;
+      const lastEdge = p.kind === 0 && this.ri[i] === route.length - 1;
+
+      // ---- lane changes toward the wanted lane
+      this.laneCool[i] -= dt;
+      if (p.kind === 0 && this.want[i] >= 0 && this.want[i] !== pid && this.laneCool[i] <= 0 && p.len - s > 3) {
+        const lanes = g.edges[p.edge].lanes;
+        const cur = lanes.indexOf(pid), tgt = lanes.indexOf(this.want[i]);
+        if (cur >= 0 && tgt >= 0) {
+          const nl = lanes[cur + Math.sign(tgt - cur)];
+          const ns = (s * P[nl].len) / p.len;
+          if (this.gapAt(nl, ns, 6 + v * 0.8, 7)) {
+            this.occ[pid]--; this.occ[nl]++;
+            pid = nl; p = P[nl]; s = ns;
+            this.piece[i] = nl;
+            this.plan[i] = -1;
+            this.rank[i] = -1;
+            this.laneCool[i] = 1.5;
+            this.fresh.push(i);
+          }
+        }
+      }
+
+      // ---- desired speed and leaders
+      const toEnd = p.len - s;
+      let v0 = p.speed * this.vf[i];
+      let a = Infinity;
+      let gateClosed = false;
+      if (p.kind === 0 && !lastEdge) {
+        if (this.plan[i] < 0 || (this.plan[i] >= 0 && P[this.plan[i]].from !== pid)) this.plan[i] = this.chooseConn(i, pid);
+        const conn = this.plan[i];
+        const look = Math.max(25, (v * v) / (2 * Bk) + 10);
+        if (conn < 0) gateClosed = true;
+        else if (toEnd < look && !this.gateOpen(conn)) gateClosed = true;
+        if (conn >= 0) v0 = Math.min(v0, Math.sqrt(P[conn].speed ** 2 + 2 * Bk * Math.max(0, toEnd)));
+        if (gateClosed) a = Math.min(a, idm(v, v0, toEnd - 0.5, v));
+      }
+      if (lastEdge) {
+        const d = this.destS[i] - s;
+        v0 = Math.min(v0, Math.sqrt(36 + 2 * Bk * Math.max(0, d)));
+      }
+      // Leader on the same piece.
+      const r = this.rank[i];
+      let leaderFound = false;
+      if (r > 0) {
+        const L = this.order[this.pStart[pid] + r - 1];
+        if (this.piece[L] === pid && this.s[L] > s) {
+          a = Math.min(a, idm(v, v0, this.s[L] - s - CAR_LEN, v - this.v[L]));
+          leaderFound = true;
+        }
+      } else if (r < 0) {
+        // Just changed lane or departed: scan this piece for the nearest car ahead.
+        let best = Infinity, bv = 0;
+        for (let k = this.pStart[pid]; k < this.pStart[pid + 1]; k++) {
+          const c = this.order[k];
+          if (c === i || this.piece[c] !== pid) continue;
+          const d = this.s[c] - s;
+          if (d > 0 && d < best) { best = d; bv = this.v[c]; }
+        }
+        if (best < Infinity) { a = Math.min(a, idm(v, v0, best - CAR_LEN, v - bv)); leaderFound = true; }
+      }
+      if (!leaderFound && !gateClosed) {
+        // Look into the next piece(s).
+        const next = p.kind === 1 ? p.to : lastEdge ? -1 : this.plan[i];
+        if (next >= 0) {
+          const lastOn = (q: number) => { const e = this.pStart[q + 1]; return e > this.pStart[q] ? this.order[e - 1] : -1; };
+          let L = lastOn(next);
+          let base = toEnd;
+          if (L < 0 && P[next].kind === 1) { base += P[next].len; L = lastOn(P[next].to); }
+          if (L >= 0) a = Math.min(a, idm(v, v0, base + this.s[L] - CAR_LEN, v - this.v[L]));
+        }
+      }
+      if (a === Infinity) a = idm(v, v0, 1e6, 0);
+      a = Math.max(-9, a);
+
+      // ---- integrate
+      const nv = Math.max(0, v + a * dt);
+      s += ((v + nv) / 2) * dt;
+      this.v[i] = nv;
+      if (gateClosed && s > p.len - 0.3) { s = p.len - 0.3; this.v[i] = 0; }
+
+      // stuck detection: re-plan if waiting too long at a lane end
+      if (nv < 0.1) this.stuck[i] += dt; else this.stuck[i] = 0;
+      if (this.stuck[i] > 45 && p.kind === 0) { this.unstick(i); continue; }
+
+      // ---- arrival
+      if (lastEdge && s >= this.destS[i]) { this.s[i] = s; this.arrive(i); continue; }
+
+      // ---- move across pieces
+      while (s >= p.len) {
+        if (p.kind === 0) {
+          const conn = this.plan[i];
+          if (conn < 0 || lastEdge) { s = p.len - 0.01; this.v[i] = 0; break; }
+          s -= p.len;
+          this.occ[pid]--; this.occ[conn]++;
+          pid = conn; p = P[conn];
+          this.plan[i] = -1;
+        } else {
+          s -= p.len;
+          const to = p.to;
+          this.occ[pid]--; this.occ[to]++;
+          pid = to; p = P[to];
+          this.ri[i]++;
+          this.piece[i] = pid;
+          this.chooseWant(i);
+          if (this.ri[i] === route.length - 1 && s >= this.destS[i]) break;
+        }
+        this.rank[i] = -1;
+      }
+      this.piece[i] = pid;
+      this.s[i] = s;
+      if (p.kind === 0) { this.edgeSum[p.edge] += this.v[i]; this.edgeCnt[p.edge]++; }
+      if (p.kind === 0 && this.ri[i] === route.length - 1 && s >= this.destS[i]) this.arrive(i);
+    }
+  }
+
+  /** A car waited too long: take any available exit and route again from there. */
+  private unstick(i: number): void {
+    const P = this.g.pieces, pid = this.piece[i];
+    this.stuck[i] = 0;
+    const outs = P[pid].out.filter((c) => this.gateOpen(c));
+    if (!outs.length) return;
+    const c = outs[(this.rnd() * outs.length) | 0];
+    const nextEdge = P[P[c].to].edge;
+    const r = this.findRoute([{ lane: P[c].to, s: 0, penalty: 0 }], this.goalsFor(this.dest[i]));
+    const route = this.route[i]!, ri = this.ri[i];
+    const rest = r ? Array.from(r.route) : [nextEdge];
+    this.route[i] = Int32Array.from([route[ri], ...rest]);
+    this.ri[i] = 0;
+    if (r) { this.destLane[i] = r.goal.lane; this.destS[i] = r.goal.s; }
+    this.plan[i] = c;
+    this.want[i] = pid;
+  }
+
+  private arrive(i: number): void {
+    const b = this.dest[i];
+    this.occ[this.piece[i]]--;
+    if (this.takeSpace(i, b)) {
+      this.state[i] = PARKED;
+      this.at[i] = b;
+      this.piece[i] = -1;
+      this.tripsToday++;
+      const tt = this.simTime - this.departT[i];
+      this.tripEma += (tt - this.tripEma) * 0.02;
+      this.advanceLeg(i);
+      return;
+    }
+    // Lot full: circle the block and try again, then give up and go home.
+    this.failedParking++;
+    this.attempts[i]++;
+    const P = this.g.pieces, pid = this.piece[i];
+    this.occ[pid]++;
+    const target = this.attempts[i] >= 3 ? this.home[i] : b;
+    if (target !== b) this.dest[i] = target;
+    const outs = P[pid].out;
+    const lane = outs.length ? P[outs[(this.rnd() * outs.length) | 0]].to : pid;
+    const r = this.findRoute([{ lane, s: 0, penalty: 0 }], this.goalsFor(target));
+    if (!r) { this.dest[i] = this.home[i]; this.teleportHome(i); return; }
+    const first = P[pid].edge;
+    this.route[i] = Int32Array.from(lane === pid ? r.route : [first, ...r.route]);
+    this.ri[i] = 0;
+    this.destLane[i] = r.goal.lane;
+    this.destS[i] = r.goal.s;
+    this.plan[i] = -1;
+    this.chooseWant(i);
+  }
+
+  private teleportHome(i: number): void {
+    this.occ[this.piece[i]]--;
+    this.state[i] = PARKED;
+    this.at[i] = this.home[i];
+    this.piece[i] = -1;
+    this.takeSpace(i, this.home[i]);
+    this.advanceLeg(i);
+  }
+
+  private updateEdgeStats(): void {
+    const k = Math.min(1, this.statAcc / 5);
+    for (let e = 0; e < this.edgeSpeed.length; e++) {
+      const free = this.g.edges[e].speed;
+      const target = this.edgeCnt[e] > 0 ? this.edgeSum[e] / this.edgeCnt[e] : free;
+      this.edgeSpeed[e] += (Math.min(free, target) - this.edgeSpeed[e]) * k;
+      this.edgeVol[e] = this.edgeCnt[e] / Math.max(1, this.statAcc / SIM_DT);
+    }
+    this.edgeSum.fill(0);
+    this.edgeCnt.fill(0);
+    this.induced = clamp((REF_TRIP / Math.max(30, this.tripEma)) ** 0.6, 0.5, 2);
+    this.statAcc = 0;
+  }
+
+  // ================================================================ output
+
+  /** Write every driver's car as (x, height, z, heading) in Three.js coordinates. */
+  writePositions(out: Float32Array): void {
+    const P = this.g.pieces;
+    const tmp = { x: 0, y: 0, h: 0, a: 0 };
+    for (let i = 0; i < this.n; i++) {
+      const o = i * 4;
+      if (this.state[i] === DRIVING) {
+        pieceAt(P[this.piece[i]], this.s[i], tmp);
+        out[o] = tmp.x; out[o + 1] = tmp.h; out[o + 2] = -tmp.y; out[o + 3] = tmp.a;
+      } else if (this.space[i] >= 0) {
+        const sp = this.space[i];
+        out[o] = this.spaceX[sp]; out[o + 1] = 0; out[o + 2] = -this.spaceY[sp]; out[o + 3] = this.spaceA[sp];
+      } else {
+        out[o] = 0; out[o + 1] = -500; out[o + 2] = 0; out[o + 3] = 0;
+      }
+    }
+  }
+
+  stats(): SimStats {
+    let driving = 0, vs = 0;
+    for (let i = 0; i < this.n; i++) if (this.state[i] === DRIVING) { driving++; vs += this.v[i]; }
+    return {
+      clock: this.gameTime, driving, parked: this.n - driving, drivers: this.n, tripsToday: this.tripsToday,
+      avgTrip: this.tripEma, avgSpeed: driving ? vs / driving : 0, induced: this.induced, failedParking: this.failedParking, stepMs: this.lastStepMs,
+    };
+  }
+
+  /** Parked cars per building (for inspection). */
+  occupancy(b: number): { used: number; total: number } {
+    let used = 0;
+    for (let k = 0; k < this.bSpaceN[b]; k++) if (this.spaceOcc[this.bSpace0[b] + k] >= 0) used++;
+    return { used, total: this.bSpaceN[b] };
+  }
+}
+
+function clamp(v: number, lo: number, hi: number) {
+  return v < lo ? lo : v > hi ? hi : v;
+}
+
+function hashInt(x: number): number {
+  x = Math.imul(x ^ (x >>> 16), 0x45d9f3b);
+  x = Math.imul(x ^ (x >>> 16), 0x45d9f3b);
+  return (x ^ (x >>> 16)) >>> 0;
+}

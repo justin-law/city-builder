@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>One More Lane</title>
+  </head>
+  <body>
+    <div id="game"></div>
+
+    <header id="topbar" class="panel">
+      <div class="brand">ONE MORE <span>LANE</span></div>
+      <div class="clock" id="clock">Mon 06:00</div>
+      <div class="speed">
+        <button data-speed="0" title="Pause (Space)">❚❚</button>
+        <button data-speed="1" title="Normal">▶</button>
+        <button data-speed="3" title="Fast">▶▶</button>
+        <button data-speed="8" title="Very fast">▶▶▶</button>
+      </div>
+      <div class="stat"><span>Drivers</span><b id="statDrivers">0</b></div>
+      <div class="stat"><span>On the road</span><b id="statDriving">0</b></div>
+      <div class="stat"><span>Avg trip</span><b id="statTrip">–</b></div>
+      <div class="stat"><span>Avg speed</span><b id="statSpeed">–</b></div>
+      <div class="stat" title="Faster trips → more and longer discretionary trips"><span>Induced demand</span><b id="statInduced">0%</b></div>
+      <div class="right">
+        <button id="overlayBtn" title="Traffic data view (V)">Traffic view</button>
+        <button id="helpBtn">?</button>
+      </div>
+    </header>
+
+    <nav id="tools" class="panel">
+      <button data-tool="inspect" title="Inspect (Esc). Drag to pan.">Inspect</button>
+      <h4>Roads</h4>
+      <div id="roadTools" class="list"></div>
+      <div class="pair">
+        <button data-tool="addLane" title="Click a road to add a lane (+)">+ Lane</button>
+        <button data-tool="removeLane" title="Click a road to remove a lane (−)">− Lane</button>
+      </div>
+      <button data-tool="bulldoze" title="Bulldoze a road or building (B)">Bulldoze</button>
+      <h4>Build</h4>
+      <div id="placeTools" class="list"></div>
+    </nav>
+
+    <div id="roadOpts" class="panel hidden">
+      <button id="curveBtn" title="Curve mode (C): click start, a control point, then the end">Curve <kbd>C</kbd></button>
+      <div class="level"><span class="lbl">Height</span><button id="levelDown" title="Lower ([)">▼</button><span id="levelLabel">Ground</span><button id="levelUp" title="Raise (])">▲</button></div>
+    </div>
+    <aside id="inspector" class="panel hidden"></aside>
+    <div id="draft"></div>
+    <div id="perf" class="panel"></div>
+    <div id="toast"></div>
+    <div id="help" class="panel">
+      <h3>How to play</h3>
+      <p>Every car is a resident driving from one parking space to another on a daily schedule. Watch the rush hours, find the jams, and fix them, usually with one more lane.</p>
+      <div class="row"><span>Pan</span><b>Drag (Inspect), right-drag, WASD</b></div>
+      <div class="row"><span>Zoom / rotate</span><b>Wheel · Q / E</b></div>
+      <div class="row"><span>Draw road</span><b>Click start, click end (keeps chaining)</b></div>
+      <div class="row"><span>Curved road</span><b>C, then start → bend → end</b></div>
+      <div class="row"><span>Overpass height</span><b>[ and ] while drawing</b></div>
+      <div class="row"><span>Stop drawing</span><b>Right-click or Esc</b></div>
+      <div class="row"><span>Add / remove lane</span><b>+ / −, then click a road</b></div>
+      <div class="row"><span>Traffic view</span><b>V</b></div>
+      <div class="row"><span>Pause</span><b>Space</b></div>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

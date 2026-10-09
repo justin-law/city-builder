@@ -1,0 +1,203 @@
+import * as THREE from 'three';
+import { LANE_W } from '../config';
+import type { NetSnapshot } from '../net/network';
+import { ROAD_TYPES } from '../net/roadTypes';
+import { indexNet, sampleShape, segShape } from '../net/shape';
+import { MeshBuilder, joinChunks, type Chunk } from './meshBuilder';
+
+const ASPHALT = '#3d3f44', HIGHWAY = '#36383d', WHITE = '#e9e6dc', YELLOW = '#e6b93a', SIDEWALK = '#bdb8ac', CONCRETE = '#a29e94';
+const LIFT = 0.06;
+
+type Sample = { x: number; y: number; h: number; tx: number; ty: number };
+
+/** Point offset `o` metres to the right of the centreline sample, at height dy above the road. */
+const at = (p: Sample, o: number, dy = 0) => [p.x + p.ty * o, p.h + LIFT + dy, -(p.y - p.tx * o)];
+
+function ribbon(m: MeshBuilder, pts: Sample[], o0: number, o1: number, color: string, dy = 0): void {
+  for (let i = 0; i < pts.length - 1; i++) {
+    const a = pts[i], b = pts[i + 1];
+    m.quad(at(a, o0, dy), at(a, o1, dy), at(b, o1, dy), at(b, o0, dy), color, [0, 1, 0]);
+  }
+}
+
+/** A painted line; dashed lines draw 3 m on, 6 m off. */
+function stripe(m: MeshBuilder, pts: Sample[], o: number, w: number, color: string, dashed: boolean): void {
+  let s = 0;
+  for (let i = 0; i < pts.length - 1; i++) {
+    const a = pts[i], b = pts[i + 1];
+    const seg = Math.hypot(b.x - a.x, b.y - a.y);
+    if (!dashed || s % 9 < 3) m.quad(at(a, o - w / 2, 0.03), at(a, o + w / 2, 0.03), at(b, o + w / 2, 0.03), at(b, o - w / 2, 0.03), color, [0, 1, 0]);
+    s += seg;
+  }
+}
+
+/** Per-segment mesh cache: only segments whose shape changed are rebuilt after an edit. */
+const segCache = new Map<string, { chunk: Chunk; a: number[][]; b: number[][] }>();
+
+function segKey(s: NetSnapshot['segs'][number], sh: ReturnType<typeof segShape>): string {
+  const f = sh.full;
+  return [s.id, s.type, s.lanes, f.p0.x, f.p0.y, f.p1.x, f.p1.y, f.p2.x, f.p2.y, f.p3.x, f.p3.y, sh.t0.toFixed(4), sh.t1.toFixed(4), sh.heightAt(0), sh.heightAt(1)].join('|');
+}
+
+function buildSegment(s: NetSnapshot['segs'][number], sh: ReturnType<typeof segShape>) {
+  const m = new MeshBuilder();
+  const t = ROAD_TYPES[s.type];
+  const pts = sampleShape(sh, 3);
+  const hw = sh.width / 2;
+  ribbon(m, pts, -hw, hw, s.type === 'highway' ? HIGHWAY : ASPHALT);
+
+  // Markings
+  if (t.oneWay) {
+    const half = (s.lanes * LANE_W) / 2;
+    stripe(m, pts, -half, 0.15, s.type === 'highway' ? YELLOW : WHITE, false);
+    stripe(m, pts, half, 0.15, WHITE, false);
+    for (let k = 1; k < s.lanes; k++) stripe(m, pts, -half + k * LANE_W, 0.12, WHITE, true);
+  } else {
+    const med = t.median / 2;
+    if (t.median > 2) { stripe(m, pts, -med, 0.15, YELLOW, false); stripe(m, pts, med, 0.15, YELLOW, false); }
+    else { stripe(m, pts, -0.2, 0.12, YELLOW, false); stripe(m, pts, 0.2, 0.12, YELLOW, false); }
+    for (const side of [-1, 1]) {
+      for (let k = 1; k < s.lanes; k++) stripe(m, pts, side * (med + k * LANE_W), 0.12, WHITE, true);
+      stripe(m, pts, side * (med + s.lanes * LANE_W), 0.15, WHITE, false);
+    }
+  }
+
+  const elevated = pts.some((p) => p.h > 1);
+  if (t.access && !elevated) {
+    ribbon(m, pts, hw, hw + 1.8, SIDEWALK, 0.12);
+    ribbon(m, pts, -hw - 1.8, -hw, SIDEWALK, 0.12);
+  }
+  // Viaduct: deck sides, underside and pillars where the road is in the air.
+  for (let i = 0; i < pts.length - 1; i++) {
+    const a = pts[i], b = pts[i + 1];
+    if (a.h < 0.5 && b.h < 0.5) continue;
+    for (const side of [-1, 1]) {
+      const o = side * hw;
+      const top0 = at(a, o), top1 = at(b, o), bot0 = at(a, o, -1.4), bot1 = at(b, o, -1.4);
+      if (side > 0) m.quad(top0, bot0, bot1, top1, CONCRETE); else m.quad(top1, bot1, bot0, top0, CONCRETE);
+    }
+    m.quad(at(a, hw, -1.4), at(a, -hw, -1.4), at(b, -hw, -1.4), at(b, hw, -1.4), '#7d7a72', [0, -1, 0]);
+  }
+  let since = 0;
+  for (let i = 1; i < pts.length; i++) {
+    since += Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y);
+    if (since < 32 || pts[i].h < 3) continue;
+    since = 0;
+    const p = pts[i];
+    m.box(p.x, p.y, 1.6, Math.min(hw * 1.4, 8), -0.1, p.h - 1.3, p.tx, p.ty, CONCRETE);
+  }
+  const first = pts[0], last = pts[pts.length - 1];
+  return { chunk: m.take(), a: [at(first, -hw), at(first, hw)], b: [at(last, -hw), at(last, hw)] };
+}
+
+/** One merged mesh for every road surface, marking, junction plate, viaduct and pillar. */
+export function buildRoadGeometry(net: NetSnapshot): THREE.BufferGeometry {
+  const idx = indexNet(net);
+  const ends = new Map<number, number[][]>(); // node → road edge points at its trimmed ends
+  const chunks: Chunk[] = [];
+  const used = new Set<string>();
+  for (const s of net.segs) {
+    const sh = segShape(idx, s);
+    const key = segKey(s, sh);
+    let built = segCache.get(key);
+    if (!built) { built = buildSegment(s, sh); segCache.set(key, built); }
+    used.add(key);
+    chunks.push(built.chunk);
+    if (!ends.has(s.a)) ends.set(s.a, []);
+    if (!ends.has(s.b)) ends.set(s.b, []);
+    ends.get(s.a)!.push(...built.a);
+    ends.get(s.b)!.push(...built.b);
+  }
+  for (const k of segCache.keys()) if (!used.has(k)) segCache.delete(k);
+  const m = new MeshBuilder();
+
+  // Junction plates: convex hull of the trimmed road ends around each node.
+  for (const n of net.nodes) {
+    const segs = idx.segsAt.get(n.id) ?? [];
+    const pts = ends.get(n.id);
+    if (!pts || segs.length < 1) continue;
+    const y = pts.reduce((m2, p) => m2 + p[1], 0) / pts.length;
+    const hull = convexHull([...pts.map((p) => [p[0], p[2]]), [n.x, -n.y]]);
+    if (segs.length === 1) {
+      // dead end: a turning circle
+      const r = Math.max(...segs.map((s) => segShape(idx, s).width)) / 2 + 2;
+      for (let k = 0; k < 16; k++) {
+        const a0 = (k / 16) * Math.PI * 2, a1 = ((k + 1) / 16) * Math.PI * 2;
+        m.tri([n.x, y, -n.y], [n.x + Math.cos(a1) * r, y, -n.y - Math.sin(a1) * r], [n.x + Math.cos(a0) * r, y, -n.y - Math.sin(a0) * r], ASPHALT, [0, 1, 0]);
+      }
+      continue;
+    }
+    for (let k = 1; k < hull.length - 1; k++) {
+      m.tri([hull[0][0], y + 0.01, hull[0][1]], [hull[k + 1][0], y + 0.01, hull[k + 1][1]], [hull[k][0], y + 0.01, hull[k][1]], ASPHALT, [0, 1, 0]);
+    }
+  }
+  chunks.push(m.take());
+  return joinChunks(chunks);
+}
+
+function convexHull(points: number[][]): number[][] {
+  const p = [...points].sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  const cr = (o: number[], a: number[], b: number[]) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+  const lo: number[][] = [], up: number[][] = [];
+  for (const q of p) { while (lo.length >= 2 && cr(lo[lo.length - 2], lo[lo.length - 1], q) <= 0) lo.pop(); lo.push(q); }
+  for (let i = p.length - 1; i >= 0; i--) { const q = p[i]; while (up.length >= 2 && cr(up[up.length - 2], up[up.length - 1], q) <= 0) up.pop(); up.push(q); }
+  return lo.slice(0, -1).concat(up.slice(0, -1));
+}
+
+const overlayCache = new Map<string, Chunk>();
+
+/** Traffic data view: a translucent ribbon per direction, recoloured from live speeds. */
+export class TrafficOverlay {
+  readonly mesh: THREE.Mesh;
+  private ranges: [number, number][] = [];
+  private colors: THREE.BufferAttribute;
+
+  constructor(net: NetSnapshot, edgeOrder: { seg: number; dir: number }[]) {
+    const idx = indexNet(net);
+    const segById = new Map(net.segs.map((s) => [s.id, s]));
+    const chunks: Chunk[] = [];
+    const used = new Set<string>();
+    let verts = 0;
+    for (const e of edgeOrder) {
+      const s = segById.get(e.seg);
+      let chunk: Chunk | null = null;
+      if (s) {
+        const sh = segShape(idx, s);
+        const key = `${segKey(s, sh)}|${e.dir}`;
+        chunk = overlayCache.get(key) ?? null;
+        if (!chunk) {
+          const m = new MeshBuilder();
+          const t = ROAD_TYPES[s.type];
+          const pts = sampleShape(sh, 4);
+          const half = sh.width / 2;
+          if (t.oneWay) ribbon(m, pts, -half + 0.5, half - 0.5, '#ffffff', 0.25);
+          else if (e.dir === 0) ribbon(m, pts, t.median / 2 + 0.3, half - 0.5, '#ffffff', 0.25);
+          else ribbon(m, pts, -half + 0.5, -t.median / 2 - 0.3, '#ffffff', 0.25);
+          chunk = m.take();
+          overlayCache.set(key, chunk);
+        }
+        used.add(key);
+        chunks.push(chunk);
+      }
+      const n = chunk ? chunk.P.length / 3 : 0;
+      this.ranges.push([verts, verts + n]);
+      verts += n;
+    }
+    for (const k of overlayCache.keys()) if (!used.has(k)) overlayCache.delete(k);
+    const geo = joinChunks(chunks);
+    this.colors = geo.getAttribute('color') as THREE.BufferAttribute;
+    this.mesh = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.85, depthWrite: false }));
+    this.mesh.renderOrder = 2;
+  }
+
+  /** Colour each direction by speed ÷ free-flow speed (green fast → red jammed). */
+  update(ratio: Float32Array): void {
+    const c = new THREE.Color(), arr = this.colors.array as Float32Array;
+    this.ranges.forEach(([a, b], e) => {
+      const r = Math.max(0, Math.min(1, ratio[e] ?? 1));
+      if (r > 0.85) c.set('#3fbf5a'); else if (r > 0.6) c.set('#e8d23a'); else if (r > 0.35) c.set('#e8842a'); else c.set('#d6312a');
+      for (let v = a; v < b; v++) { arr[v * 3] = c.r; arr[v * 3 + 1] = c.g; arr[v * 3 + 2] = c.b; }
+    });
+    this.colors.needsUpdate = true;
+  }
+}

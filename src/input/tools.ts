@@ -1,0 +1,298 @@
+import * as THREE from 'three';
+import { LEVEL_H } from '../config';
+import { bez, cubicLength, quadToCubic, straight, tangent, type Cubic, type V2 } from '../net/geometry';
+import type { RSeg } from '../net/network';
+import { ROAD_TYPES, roadWidth, highwaySpacing, type RoadTypeId } from '../net/roadTypes';
+import { lotCorners, type Building, type BuildingKind } from '../world/buildings';
+import type { World } from '../world/world';
+import type { View } from '../render/view';
+
+export type ToolId = 'inspect' | 'road' | 'addLane' | 'removeLane' | 'bulldoze' | 'subdivide' | BuildingKind;
+
+export interface ToolEvents {
+  onInfo(html: string | null): void;
+  onMessage(text: string, error?: boolean): void;
+  onToolChange(): void;
+}
+
+const GOOD = 0x58c4ff, BAD = 0xff5544, HILITE = 0xffe066;
+
+/** Mouse & keyboard: camera control and every building tool, with live previews. */
+export class Tools {
+  tool: ToolId = 'inspect';
+  roadType: RoadTypeId = 'avenue';
+  curve = false;
+  level = 0;
+  private pts: V2[] = []; // clicked points of the road being drawn
+  private mouse: V2 | null = null;
+  private drag: { x: number; y: number; moved: boolean; button: number } | null = null;
+  private readonly preview = new THREE.Group();
+  private readonly ghostMat = new THREE.MeshBasicMaterial({ color: GOOD, transparent: true, opacity: 0.45, depthTest: false });
+  private keys = new Set<string>();
+  /** Selected object for the inspector. */
+  selected: { seg?: number; building?: number } | null = null;
+
+  constructor(private readonly world: World, private readonly view: View, private readonly ev: ToolEvents) {
+    view.scene.add(this.preview);
+    this.preview.renderOrder = 10;
+    const el = view.renderer.domElement;
+    el.addEventListener('pointerdown', this.onDown);
+    window.addEventListener('pointermove', this.onMove);
+    window.addEventListener('pointerup', this.onUp);
+    el.addEventListener('wheel', (e) => { e.preventDefault(); view.zoomAt(e.deltaY > 0 ? 1.15 : 1 / 1.15, e.clientX, e.clientY); this.refresh(); }, { passive: false });
+    el.addEventListener('contextmenu', (e) => e.preventDefault());
+    window.addEventListener('keydown', this.onKey);
+    window.addEventListener('keyup', (e) => this.keys.delete(e.key.toLowerCase()));
+    window.addEventListener('blur', () => this.keys.clear());
+  }
+
+  setTool(t: ToolId): void {
+    this.tool = t;
+    this.pts = [];
+    if (t !== 'road') this.curve = false;
+    this.refresh();
+    this.ev.onToolChange();
+  }
+
+  setRoadType(t: RoadTypeId): void {
+    this.roadType = t;
+    this.level = ROAD_TYPES[t].level;
+    this.setTool('road');
+  }
+
+  /** Per-frame keyboard panning. */
+  update(dtMs: number): void {
+    const k = this.keys, d = dtMs * 0.9;
+    let dx = 0, dy = 0;
+    if (k.has('a') || k.has('arrowleft')) dx += d;
+    if (k.has('d') || k.has('arrowright')) dx -= d;
+    if (k.has('w') || k.has('arrowup')) dy += d;
+    if (k.has('s') || k.has('arrowdown')) dy -= d;
+    if (dx || dy) this.view.pan(dx, dy);
+  }
+
+  // ------------------------------------------------------------ pointer
+
+  private onDown = (e: PointerEvent) => {
+    this.drag = { x: e.clientX, y: e.clientY, moved: false, button: e.button };
+    (e.target as Element).setPointerCapture?.(e.pointerId);
+  };
+
+  private onMove = (e: PointerEvent) => {
+    if (this.drag) {
+      const dx = e.clientX - this.drag.x, dy = e.clientY - this.drag.y;
+      const panning = this.drag.button === 1 || this.drag.button === 2 || (this.drag.button === 0 && this.tool === 'inspect');
+      if (panning && (this.drag.moved || Math.hypot(dx, dy) > 4)) {
+        this.drag.moved = true;
+        this.view.pan(dx, dy);
+        this.drag.x = e.clientX;
+        this.drag.y = e.clientY;
+      }
+    }
+    if (e.target !== this.view.renderer.domElement && !this.drag) return;
+    this.mouse = this.view.pick(e.clientX, e.clientY, this.tool === 'road' ? this.level * LEVEL_H : 0);
+    this.refresh();
+  };
+
+  private onUp = (e: PointerEvent) => {
+    const d = this.drag;
+    this.drag = null;
+    if (!d || d.moved) return;
+    if (d.button === 2) { this.pts = []; this.refresh(); return; }
+    if (d.button !== 0) return;
+    const p = this.view.pick(e.clientX, e.clientY, this.tool === 'road' ? this.level * LEVEL_H : 0);
+    if (p) this.click(p);
+  };
+
+  private onKey = (e: KeyboardEvent) => {
+    if (e.target instanceof HTMLInputElement) return;
+    const k = e.key.toLowerCase();
+    this.keys.add(k);
+    if (k === 'escape') { this.pts.length ? (this.pts = []) : this.setTool('inspect'); this.refresh(); }
+    else if (k === 'c' && this.tool === 'road') { this.curve = !this.curve; this.pts = this.pts.slice(0, 1); this.ev.onToolChange(); this.refresh(); }
+    else if ((k === 'pageup' || k === ']') && this.tool === 'road') { this.level = Math.min(2, this.level + 1); this.ev.onToolChange(); this.refresh(); }
+    else if ((k === 'pagedown' || k === '[') && this.tool === 'road') { this.level = Math.max(0, this.level - 1); this.ev.onToolChange(); this.refresh(); }
+    else if (k === 'q') this.view.rotate(Math.PI / 4);
+    else if (k === 'e') this.view.rotate(-Math.PI / 4);
+    else if (k === 'r') this.setRoadType(this.roadType);
+    else if (k === 'b') this.setTool('bulldoze');
+    else if (k === '=' || k === '+') this.setTool('addLane');
+    else if (k === '-') this.setTool('removeLane');
+  };
+
+  // ------------------------------------------------------------ snapping
+
+  /** Snap a road point to an existing node or onto a road centreline. */
+  private snap(p: V2): V2 {
+    const n = this.world.net.nearestNode(p, 10);
+    if (n) return { x: n.x, y: n.y };
+    const hit = this.world.net.nearestSeg(p, 0);
+    if (hit) return hit.pt;
+    return p;
+  }
+
+  private draftCurve(end: V2): Cubic | null {
+    const pts = this.pts;
+    if (!pts.length) return null;
+    const a = pts[0];
+    if (this.curve) {
+      if (pts.length === 1) return straight(a, end);
+      return quadToCubic(a, pts[1], end);
+    }
+    return straight(a, end);
+  }
+
+  private hoverSeg(filter?: (s: RSeg) => boolean) {
+    return this.mouse ? this.world.net.nearestSeg(this.mouse, 6, filter) : null;
+  }
+
+  // ------------------------------------------------------------ actions
+
+  private click(p: V2): void {
+    const w = this.world;
+    switch (this.tool) {
+      case 'inspect': {
+        const b = w.buildingAt(p);
+        const s = b ? null : w.net.nearestSeg(p, 4);
+        this.selected = b ? { building: b.id } : s ? { seg: s.seg.id } : null;
+        if (!this.selected) this.ev.onInfo(null);
+        break;
+      }
+      case 'road': {
+        const sp = this.snap(p);
+        if (!this.pts.length) { this.pts = [sp]; break; }
+        if (this.curve && this.pts.length === 1) { this.pts.push(p); break; }
+        const c = this.draftCurve(sp)!;
+        if (cubicLength(c) < 8) break;
+        const ids = w.addRoad(c, this.roadType, this.level);
+        if (ids.length) { w.commit(); this.ev.onMessage(`${ROAD_TYPES[this.roadType].name} built (${Math.round(cubicLength(c))} m)`); }
+        this.pts = [{ x: c.p3.x, y: c.p3.y }]; // keep drawing from the end
+        break;
+      }
+      case 'addLane':
+      case 'removeLane': {
+        const hit = w.net.nearestSeg(p, 6);
+        if (!hit) break;
+        const before = hit.seg.lanes;
+        if (w.net.setLanes(hit.seg.id, before + (this.tool === 'addLane' ? 1 : -1))) {
+          w.commit();
+          this.ev.onMessage(this.tool === 'addLane' ? `One more lane! ${hit.seg.lanes} lanes each way now. Traffic is fixed (for now).` : `Lane removed: ${hit.seg.lanes} lanes each way.`);
+        } else this.ev.onMessage(`${ROAD_TYPES[hit.seg.type].name} already has ${before} lanes (limit ${this.tool === 'addLane' ? ROAD_TYPES[hit.seg.type].maxLanes : ROAD_TYPES[hit.seg.type].minLanes})`, true);
+        break;
+      }
+      case 'bulldoze': {
+        const b = w.buildingAt(p);
+        if (b) { w.removeBuilding(b.id); w.commit(); break; }
+        const hit = w.net.nearestSeg(p, 4);
+        if (hit) { w.net.removeSeg(hit.seg.id); w.commit(); }
+        break;
+      }
+      case 'subdivide': {
+        const hit = w.net.nearestSeg(p, 6, (s) => ROAD_TYPES[s.type].access);
+        if (!hit) { this.ev.onMessage('Click a street, avenue or stroad to line it with houses', true); break; }
+        const n = w.subdivide(hit.seg);
+        if (n) { w.commit(); this.ev.onMessage(`${n} houses built. Every one comes with a two-car driveway.`); }
+        else this.ev.onMessage('No room for houses here', true);
+        break;
+      }
+      default: {
+        const plan = w.planAt(this.tool, p);
+        if (!plan) { this.ev.onMessage('Must face a street, avenue or stroad', true); break; }
+        if (!plan.ok) { this.ev.onMessage('Blocked by a road or another lot', true); break; }
+        w.place(plan.b);
+        w.commit();
+        this.ev.onMessage(`${plan.b.sign?.text ?? plan.b.kind} opened with ${plan.b.spaces.length} parking spaces`);
+      }
+    }
+    this.refresh();
+  }
+
+  // ------------------------------------------------------------ previews
+
+  /** Rebuild the preview ghost for the current tool and mouse position. */
+  refresh(): void {
+    for (const c of [...this.preview.children]) { (c as THREE.Mesh).geometry?.dispose(); this.preview.remove(c); }
+    this.view.invalidate();
+    const p = this.mouse;
+    if (!p) return;
+    const w = this.world;
+    if (this.tool === 'road') {
+      const sp = this.snap(p);
+      this.marker(sp, this.level * LEVEL_H, GOOD);
+      const c = this.draftCurve(this.curve && this.pts.length === 1 ? sp : sp);
+      if (c) {
+        const width = this.roadType === 'highway' ? highwaySpacing(ROAD_TYPES.highway.lanes) + roadWidth(ROAD_TYPES.highway, 3) : roadWidth(ROAD_TYPES[this.roadType], ROAD_TYPES[this.roadType].lanes);
+        this.ribbon(c, width, this.level * LEVEL_H, GOOD);
+        if (this.curve && this.pts.length === 2) this.marker(this.pts[1], this.level * LEVEL_H, HILITE);
+      }
+      return;
+    }
+    if (this.tool === 'addLane' || this.tool === 'removeLane' || this.tool === 'bulldoze' || this.tool === 'subdivide') {
+      if (this.tool === 'bulldoze') {
+        const b = w.buildingAt(p);
+        if (b) { this.lot(b, BAD); return; }
+      }
+      const hit = this.hoverSeg(this.tool === 'subdivide' ? (s) => ROAD_TYPES[s.type].access : undefined);
+      if (hit) {
+        const c = w.net.cubic(hit.seg);
+        this.ribbon(c, w.net.halfWidth(hit.seg) * 2 + 2, 0, this.tool === 'bulldoze' ? BAD : HILITE, hit.seg);
+      }
+      return;
+    }
+    if (this.tool !== 'inspect') {
+      const plan = w.planAt(this.tool, p);
+      if (plan) this.lot(plan.b, plan.ok ? GOOD : BAD);
+    }
+  }
+
+  private ribbon(c: Cubic, width: number, height: number, color: number, seg?: RSeg): void {
+    const n = Math.max(8, Math.ceil(cubicLength(c) / 4));
+    const pos: number[] = [];
+    const net = this.world.net;
+    for (let i = 0; i < n; i++) {
+      const pts = [i / n, (i + 1) / n].map((t) => {
+        const q = bez(c, t), tg = tangent(c, t);
+        const h = seg ? net.levelAt(seg, t) * LEVEL_H : height;
+        return { q, tg, h };
+      });
+      const L = (o: { q: V2; tg: V2; h: number }, s: number) => [o.q.x + o.tg.y * s * width / 2, o.h + 0.6, -(o.q.y - o.tg.x * s * width / 2)];
+      const a = L(pts[0], -1), b = L(pts[0], 1), cc = L(pts[1], 1), d = L(pts[1], -1);
+      pos.push(...a, ...b, ...cc, ...a, ...cc, ...d);
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    const m = new THREE.Mesh(g, this.ghostMat.clone());
+    (m.material as THREE.MeshBasicMaterial).color.set(color);
+    (m.material as THREE.MeshBasicMaterial).side = THREE.DoubleSide;
+    this.preview.add(m);
+  }
+
+  private marker(p: V2, h: number, color: number): void {
+    const m = new THREE.Mesh(new THREE.CylinderGeometry(2.5, 2.5, 0.6, 20), this.ghostMat.clone());
+    (m.material as THREE.MeshBasicMaterial).color.set(color);
+    m.position.set(p.x, h + 0.8, -p.y);
+    this.preview.add(m);
+  }
+
+  private lot(b: Building, color: number): void {
+    const c = lotCorners(b);
+    const pos = [c[0], c[1], c[2], c[0], c[2], c[3]].flatMap((q) => [q.x, 1, -q.y]);
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    const m = new THREE.Mesh(g, this.ghostMat.clone());
+    (m.material as THREE.MeshBasicMaterial).color.set(color);
+    (m.material as THREE.MeshBasicMaterial).side = THREE.DoubleSide;
+    this.preview.add(m);
+  }
+
+  /** Cost estimate shown while drawing roads. */
+  draftInfo(): string | null {
+    if (this.tool !== 'road' || !this.pts.length || !this.mouse) return null;
+    const c = this.draftCurve(this.snap(this.mouse));
+    if (!c) return null;
+    const t = ROAD_TYPES[this.roadType];
+    const len = cubicLength(c);
+    const lanes = t.lanes * (this.roadType === 'highway' ? 2 : t.oneWay ? 1 : 2);
+    return `${Math.round(len)} m · ${lanes} lanes · $${Math.round(len * lanes * t.cost).toLocaleString()}`;
+  }
+}

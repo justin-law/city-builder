@@ -1,0 +1,112 @@
+import { describe, expect, it } from 'vitest';
+import { straight } from '../src/net/geometry';
+import { buildLaneGraph } from '../src/net/lanes';
+import { RoadNetwork } from '../src/net/network';
+
+describe('road network editing', () => {
+  it('adds a straight road with two nodes', () => {
+    const n = new RoadNetwork();
+    const ids = n.addRoad(straight({ x: 0, y: 0 }, { x: 200, y: 0 }), 'street', 0);
+    expect(ids).toHaveLength(1);
+    expect(n.nodes.size).toBe(2);
+  });
+
+  it('snaps to existing nodes and splits segments', () => {
+    const n = new RoadNetwork();
+    n.addRoad(straight({ x: 0, y: 0 }, { x: 200, y: 0 }), 'street', 0);
+    n.addRoad(straight({ x: 200.5, y: 1 }, { x: 200, y: 150 }), 'street', 0); // snaps to the end node
+    expect(n.nodes.size).toBe(3);
+    n.addRoad(straight({ x: 100, y: 0.5 }, { x: 100, y: -150 }), 'street', 0); // T-junction mid-segment
+    expect(n.nodes.size).toBe(5);
+    expect(n.segs.size).toBe(4);
+  });
+
+  it('creates a junction where roads cross at the same height', () => {
+    const n = new RoadNetwork();
+    n.addRoad(straight({ x: -100, y: 0 }, { x: 100, y: 0 }), 'avenue', 0);
+    n.addRoad(straight({ x: 0, y: -100 }, { x: 0, y: 100 }), 'avenue', 0);
+    expect(n.nodes.size).toBe(5);
+    expect(n.segs.size).toBe(4);
+    const centre = n.nearestNode({ x: 0, y: 0 }, 2)!;
+    expect(n.segsAt(centre.id)).toHaveLength(4);
+  });
+
+  it('passes over roads at a different elevation', () => {
+    const n = new RoadNetwork();
+    n.addRoad(straight({ x: -100, y: 0 }, { x: 100, y: 0 }), 'avenue', 0);
+    n.addRoad(straight({ x: 0, y: -100 }, { x: 0, y: 100 }), 'highway', 1);
+    expect(n.segs.size).toBe(2);
+  });
+
+  it('removes segments and orphaned nodes', () => {
+    const n = new RoadNetwork();
+    const [id] = n.addRoad(straight({ x: 0, y: 0 }, { x: 100, y: 0 }), 'street', 0);
+    n.removeSeg(id);
+    expect(n.nodes.size).toBe(0);
+  });
+});
+
+describe('lane graph', () => {
+  it('gives two-way roads two directed edges and one-way roads one', () => {
+    const n = new RoadNetwork();
+    n.addRoad(straight({ x: 0, y: 0 }, { x: 200, y: 0 }), 'avenue', 0);
+    n.addRoad(straight({ x: 0, y: 50 }, { x: 200, y: 50 }), 'highway', 1);
+    const g = buildLaneGraph(n.snapshot());
+    expect(g.edges).toHaveLength(3);
+    const hw = g.edges.find((e) => e.lanes.length === 3)!;
+    expect(hw.lanes).toHaveLength(3);
+  });
+
+  it('connects every movement at a crossroads, with conflicts between crossing paths', () => {
+    const n = new RoadNetwork();
+    n.addRoad(straight({ x: -100, y: 0 }, { x: 100, y: 0 }), 'street', 0);
+    n.addRoad(straight({ x: 0, y: -100 }, { x: 0, y: 100 }), 'street', 0);
+    const g = buildLaneGraph(n.snapshot());
+    const conns = g.pieces.filter((p) => p.kind === 1);
+    // 4 approaches × 3 movements, plus U-turns at the 4 dead ends
+    expect(conns.length).toBe(16);
+    const centreConns = conns.filter((c) => Math.hypot(c.x[0], c.y[0]) < 20);
+    expect(centreConns.length).toBe(12);
+    expect(centreConns.some((c) => c.conflicts.length > 0)).toBe(true);
+    // every edge into the centre can reach the three other directions
+    for (const e of g.edges) if (Math.hypot(e.ex, e.ey) < 20) expect(e.out).toHaveLength(3);
+  });
+
+  it('lets cars U-turn at dead ends', () => {
+    const n = new RoadNetwork();
+    n.addRoad(straight({ x: 0, y: 0 }, { x: 100, y: 0 }), 'street', 0);
+    const g = buildLaneGraph(n.snapshot());
+    expect(g.edges[0].out).toContain(1);
+    expect(g.edges[1].out).toContain(0);
+  });
+
+  it('feeds an on-ramp into the outside highway lane', () => {
+    const n = new RoadNetwork();
+    n.addRoad(straight({ x: 0, y: 0 }, { x: 400, y: 0 }), 'highway', 1);
+    const mid = n.splitSeg([...n.segs.keys()][0], 0.5);
+    // ramp joining from the right side (south) of an eastbound highway
+    n.addRoad(straight({ x: 50, y: -60 }, { x: mid.x, y: mid.y }), 'ramp', 0);
+    const g = buildLaneGraph(n.snapshot());
+    const ramp = g.edges.find((e) => e.lanes.length === 1)!;
+    const conn = g.pieces[g.pieces[ramp.lanes[0]].out[0]];
+    const target = g.pieces[conn.to];
+    expect(target.lane).toBe(2); // outermost of three
+  });
+});
+
+describe('ramps', () => {
+  it('join an elevated highway from the ground and climb to it', () => {
+    const n = new RoadNetwork();
+    n.addRoad(straight({ x: 0, y: -300 }, { x: 0, y: 300 }), 'highway', 1);
+    n.addRoad(straight({ x: -200, y: 0 }, { x: 200, y: 0 }), 'avenue', 0); // passes under
+    expect(n.segs.size).toBe(2);
+    n.addRoad(straight({ x: 1, y: -150 }, { x: 60, y: 0 }), 'ramp', 0);
+    const top = n.nearestNode({ x: 0, y: -150 }, 3)!;
+    expect(top.level).toBe(1);
+    const g = buildLaneGraph(n.snapshot());
+    const ramp = g.edges.find((e) => e.lanes.length === 1)!;
+    const lane = g.pieces[ramp.lanes[0]];
+    expect(lane.h[0]).toBeGreaterThan(7); // starts up on the viaduct
+    expect(lane.h[lane.h.length - 1]).toBeLessThan(1); // ends at street level
+  });
+});

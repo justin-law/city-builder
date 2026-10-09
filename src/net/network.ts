@@ -1,0 +1,213 @@
+import {
+  bez, closest, curveIntersections, dist, quadToCubic, smoothstep, split, straight, type Cubic, type V2,
+} from './geometry';
+import { ROAD_TYPES, roadWidth, type RoadTypeId } from './roadTypes';
+
+export interface RNode {
+  id: number;
+  x: number;
+  y: number;
+  /** Elevation level (0 = ground). */
+  level: number;
+}
+
+/** A road segment: a cubic Bézier from node a to node b. One-way roads run a→b. */
+export interface RSeg {
+  id: number;
+  a: number;
+  b: number;
+  c1: V2;
+  c2: V2;
+  type: RoadTypeId;
+  lanes: number;
+}
+
+export interface NetSnapshot {
+  nodes: RNode[];
+  segs: RSeg[];
+}
+
+const SNAP = 6; // metres
+const LEVEL_TOL = 0.4; // crossings closer than this in height become junctions
+
+/** The editable road network (main thread). */
+export class RoadNetwork {
+  nodes = new Map<number, RNode>();
+  segs = new Map<number, RSeg>();
+  version = 0;
+  private nextId = 1;
+
+  static fromSnapshot(s: NetSnapshot): RoadNetwork {
+    const n = new RoadNetwork();
+    for (const node of s.nodes) n.nodes.set(node.id, { ...node });
+    for (const seg of s.segs) n.segs.set(seg.id, { ...seg, c1: { ...seg.c1 }, c2: { ...seg.c2 } });
+    n.nextId = Math.max(0, ...s.nodes.map((x) => x.id), ...s.segs.map((x) => x.id)) + 1;
+    return n;
+  }
+
+  snapshot(): NetSnapshot {
+    return { nodes: [...this.nodes.values()].map((n) => ({ ...n })), segs: [...this.segs.values()].map((s) => ({ ...s, c1: { ...s.c1 }, c2: { ...s.c2 } })) };
+  }
+
+  cubic(s: RSeg): Cubic {
+    const a = this.nodes.get(s.a)!, b = this.nodes.get(s.b)!;
+    return { p0: { x: a.x, y: a.y }, p1: s.c1, p2: s.c2, p3: { x: b.x, y: b.y } };
+  }
+
+  /** Height in levels at parameter t (smoothed so ramps ease in and out). */
+  levelAt(s: RSeg, t: number): number {
+    const a = this.nodes.get(s.a)!.level, b = this.nodes.get(s.b)!.level;
+    return a + (b - a) * smoothstep(t);
+  }
+
+  segsAt(nodeId: number): RSeg[] {
+    const out: RSeg[] = [];
+    for (const s of this.segs.values()) if (s.a === nodeId || s.b === nodeId) out.push(s);
+    return out;
+  }
+
+  halfWidth(s: RSeg): number {
+    return roadWidth(ROAD_TYPES[s.type], s.lanes) / 2;
+  }
+
+  // ------------------------------------------------------------ queries
+
+  nearestNode(p: V2, r = SNAP, level?: number): RNode | null {
+    let best: RNode | null = null, bd = r;
+    for (const n of this.nodes.values()) {
+      if (level !== undefined && Math.abs(n.level - level) > LEVEL_TOL) continue;
+      const d = dist(n, p);
+      if (d < bd) { bd = d; best = n; }
+    }
+    return best;
+  }
+
+  /** Nearest segment within r (plus its half width), optionally filtered. */
+  nearestSeg(p: V2, r = SNAP, filter?: (s: RSeg) => boolean): { seg: RSeg; t: number; pt: V2; d: number } | null {
+    let best: { seg: RSeg; t: number; pt: V2; d: number } | null = null;
+    for (const s of this.segs.values()) {
+      if (filter && !filter(s)) continue;
+      const c = this.cubic(s);
+      const minX = Math.min(c.p0.x, c.p1.x, c.p2.x, c.p3.x), maxX = Math.max(c.p0.x, c.p1.x, c.p2.x, c.p3.x);
+      const minY = Math.min(c.p0.y, c.p1.y, c.p2.y, c.p3.y), maxY = Math.max(c.p0.y, c.p1.y, c.p2.y, c.p3.y);
+      const pad = r + this.halfWidth(s);
+      if (p.x < minX - pad || p.x > maxX + pad || p.y < minY - pad || p.y > maxY + pad) continue;
+      const hit = closest(c, p);
+      const d = Math.max(0, hit.d - this.halfWidth(s));
+      if (d <= r && (!best || d < best.d)) best = { seg: s, t: hit.t, pt: hit.pt, d };
+    }
+    return best;
+  }
+
+  // ------------------------------------------------------------ editing
+
+  private addNode(p: V2, level: number): RNode {
+    const n: RNode = { id: this.nextId++, x: p.x, y: p.y, level };
+    this.nodes.set(n.id, n);
+    return n;
+  }
+
+  private addSeg(a: number, b: number, c: Cubic, type: RoadTypeId, lanes: number): RSeg {
+    const s: RSeg = { id: this.nextId++, a, b, c1: c.p1, c2: c.p2, type, lanes };
+    this.segs.set(s.id, s);
+    return s;
+  }
+
+  /** Split a segment at t, returning the new middle node (or an endpoint if t is at an end). */
+  splitSeg(segId: number, t: number): RNode {
+    const s = this.segs.get(segId)!;
+    const c = this.cubic(s);
+    const len = dist(c.p0, c.p3);
+    if (t * len < 2) return this.nodes.get(s.a)!;
+    if ((1 - t) * len < 2) return this.nodes.get(s.b)!;
+    const [l, r] = split(c, t);
+    const mid = this.addNode(l.p3, this.levelAt(s, t));
+    this.segs.delete(segId);
+    this.addSeg(s.a, mid.id, l, s.type, s.lanes);
+    this.addSeg(mid.id, s.b, r, s.type, s.lanes);
+    return mid;
+  }
+
+  /** Snap a point to an existing node, else split a segment there, else make a new node. */
+  resolve(p: V2, level: number, snap = SNAP): RNode {
+    const n = this.nearestNode(p, snap, level) ?? this.nearestNode(p, snap * 0.6);
+    if (n) return n;
+    // Prefer a road at the same height; otherwise join one at any height (ramps climb to meet it).
+    const same = this.nearestSeg(p, 0, (s) => Math.abs(this.levelAt(s, closestT(this.cubic(s), p)) - level) < LEVEL_TOL);
+    const hit = same ?? this.nearestSeg(p, 0);
+    if (hit && dist(hit.pt, p) < this.halfWidth(hit.seg) + 1) return this.splitSeg(hit.seg.id, hit.t);
+    return this.addNode(p, level);
+  }
+
+  /** Add a road along curve c. Crossings at the same height become junctions. Returns new segment ids. */
+  addRoad(c: Cubic, type: RoadTypeId, level: number, lanes = ROAD_TYPES[type].lanes): number[] {
+    const a = this.resolve(c.p0, level);
+    const b = this.resolve(c.p3, level);
+    if (a.id === b.id) return [];
+    let rest: Cubic = { p0: { x: a.x, y: a.y }, p1: c.p1, p2: c.p2, p3: { x: b.x, y: b.y } };
+    let start = a;
+    const out: number[] = [];
+    for (let guard = 0; guard < 64; guard++) {
+      const hit = this.firstCrossing(rest, start, b);
+      if (!hit) break;
+      const junction = this.splitSeg(hit.seg, hit.tOld);
+      if (junction.id === start.id || junction.id === b.id) break;
+      const [l, r] = split(rest, hit.tNew);
+      l.p3 = { x: junction.x, y: junction.y };
+      r.p0 = { x: junction.x, y: junction.y };
+      out.push(this.addSeg(start.id, junction.id, l, type, lanes).id);
+      start = junction;
+      rest = r;
+    }
+    out.push(this.addSeg(start.id, b.id, rest, type, lanes).id);
+    this.version++;
+    return out;
+  }
+
+  /** Convenience: straight road, or a curve through a control point. */
+  addRoadPoints(p0: V2, p1: V2, ctrl: V2 | null, type: RoadTypeId, level: number): number[] {
+    return this.addRoad(ctrl ? quadToCubic(p0, ctrl, p1) : straight(p0, p1), type, level);
+  }
+
+  /** First same-height crossing of `c` with an existing segment, in order along `c`. */
+  private firstCrossing(c: Cubic, from: RNode, to: RNode): { seg: number; tNew: number; tOld: number } | null {
+    let best: { seg: number; tNew: number; tOld: number } | null = null;
+    const levelNew = (t: number) => from.level + (to.level - from.level) * smoothstep(t);
+    for (const s of this.segs.values()) {
+      if (s.a === from.id || s.b === from.id || s.a === to.id || s.b === to.id) continue;
+      for (const [tNew, tOld] of curveIntersections(c, this.cubic(s))) {
+        if (tNew < 0.01 || tNew > 0.99) continue;
+        if (Math.abs(levelNew(tNew) - this.levelAt(s, tOld)) > LEVEL_TOL) continue; // passes over/under
+        if (!best || tNew < best.tNew) best = { seg: s.id, tNew, tOld };
+      }
+    }
+    return best;
+  }
+
+  removeSeg(id: number): void {
+    const s = this.segs.get(id);
+    if (!s) return;
+    this.segs.delete(id);
+    for (const n of [s.a, s.b]) if (!this.segsAt(n).length) this.nodes.delete(n);
+    this.version++;
+  }
+
+  setLanes(id: number, lanes: number): boolean {
+    const s = this.segs.get(id);
+    if (!s) return false;
+    const t = ROAD_TYPES[s.type];
+    const n = Math.max(t.minLanes, Math.min(t.maxLanes, lanes));
+    if (n === s.lanes) return false;
+    s.lanes = n;
+    this.version++;
+    return true;
+  }
+
+  pointAt(s: RSeg, t: number): V2 {
+    return bez(this.cubic(s), t);
+  }
+}
+
+function closestT(c: Cubic, p: V2): number {
+  return closest(c, p).t;
+}

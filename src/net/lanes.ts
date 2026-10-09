@@ -1,0 +1,293 @@
+import { LANE_W, LAT_ACC, STEP } from '../config';
+import { bez, cross, dist, segIntersect, type Cubic, type V2 } from './geometry';
+import type { NetSnapshot } from './network';
+import { ROAD_TYPES } from './roadTypes';
+import { indexNet, sampleShape, segShape, type SegShape } from './shape';
+
+/**
+ * A drivable path: either a lane along a segment, or a connection through a
+ * junction. Points are resampled every STEP metres so position lookup is O(1).
+ */
+export interface Piece {
+  id: number;
+  /** 0 = lane, 1 = junction connection. */
+  kind: 0 | 1;
+  /** Directed edge this lane belongs to (lanes), or -1. */
+  edge: number;
+  /** Lane index from the centre outwards (lanes). */
+  lane: number;
+  len: number;
+  x: Float32Array;
+  y: Float32Array;
+  h: Float32Array;
+  /** Speed cap: road limit, lowered by curvature. */
+  speed: number;
+  /** Lanes: connections leaving the end of this lane. */
+  out: number[];
+  /** Connections: source and target lanes. */
+  from: number;
+  to: number;
+  /** Connections: other connections that may not be used at the same time. */
+  conflicts: number[];
+}
+
+/** One direction of travel along a segment. */
+export interface Edge {
+  id: number;
+  seg: number;
+  /** 0 = a→b, 1 = b→a. */
+  dir: 0 | 1;
+  from: number;
+  to: number;
+  /** Lane piece ids, innermost first. */
+  lanes: number[];
+  len: number;
+  speed: number;
+  access: boolean;
+  /** Edges reachable through a junction connection. */
+  out: number[];
+  /** End point (for routing heuristics). */
+  ex: number;
+  ey: number;
+}
+
+export interface LaneGraph {
+  pieces: Piece[];
+  edges: Edge[];
+  /** Edge ids per segment: [forward, backward] (-1 if one-way). */
+  segEdges: Map<number, [number, number]>;
+  shapes: Map<number, SegShape>;
+}
+
+interface Pt { x: number; y: number; h: number }
+
+/** Resample a polyline to points every STEP metres (last gap may be shorter). */
+function resample(pts: Pt[]): { x: Float32Array; y: Float32Array; h: Float32Array; len: number } {
+  const cum = [0];
+  for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y));
+  const len = cum[cum.length - 1];
+  const n = Math.max(2, Math.ceil(len / STEP) + 1);
+  const x = new Float32Array(n), y = new Float32Array(n), h = new Float32Array(n);
+  let j = 0;
+  for (let i = 0; i < n; i++) {
+    const s = Math.min(len, i * STEP);
+    while (j < cum.length - 2 && cum[j + 1] < s) j++;
+    const f = (s - cum[j]) / (cum[j + 1] - cum[j] || 1);
+    x[i] = pts[j].x + (pts[j + 1].x - pts[j].x) * f;
+    y[i] = pts[j].y + (pts[j + 1].y - pts[j].y) * f;
+    h[i] = pts[j].h + (pts[j + 1].h - pts[j].h) * f;
+  }
+  return { x, y, h, len };
+}
+
+/** Lowest curve speed along a polyline (v = √(a_lat · R)). */
+function curveSpeed(x: Float32Array, y: Float32Array): number {
+  let vmin = Infinity;
+  for (let i = 1; i < x.length - 1; i++) {
+    const ax = x[i] - x[i - 1], ay = y[i] - y[i - 1], bx = x[i + 1] - x[i], by = y[i + 1] - y[i];
+    const la = Math.hypot(ax, ay), lb = Math.hypot(bx, by);
+    if (la < 0.5 || lb < 0.5) continue;
+    const ang = Math.abs(Math.atan2(ax * by - ay * bx, ax * bx + ay * by));
+    if (ang < 1e-3) continue;
+    const r = ((la + lb) / 2) / ang;
+    vmin = Math.min(vmin, Math.sqrt(LAT_ACC * r));
+  }
+  return vmin;
+}
+
+export function buildLaneGraph(net: NetSnapshot): LaneGraph {
+  const idx = indexNet(net);
+  const pieces: Piece[] = [];
+  const edges: Edge[] = [];
+  const segEdges = new Map<number, [number, number]>();
+  const shapes = new Map<number, SegShape>();
+
+  const addPiece = (p: Omit<Piece, 'id'>) => {
+    const piece = { ...p, id: pieces.length } as Piece;
+    pieces.push(piece);
+    return piece;
+  };
+
+  // ---- lanes along segments
+  for (const s of net.segs) {
+    const type = ROAD_TYPES[s.type];
+    const sh = segShape(idx, s);
+    shapes.set(s.id, sh);
+    const centre = sampleShape(sh, 4);
+    const ids: [number, number] = [-1, -1];
+    for (const dir of type.oneWay ? [0] : [0, 1]) {
+      const edgeId = edges.length;
+      const lanes: number[] = [];
+      for (let k = 0; k < s.lanes; k++) {
+        // Offset to the right of the travel direction, measured from the centreline.
+        const off = type.oneWay ? (k + 0.5 - s.lanes / 2) * LANE_W : type.median / 2 + (k + 0.5) * LANE_W;
+        const pts: Pt[] = centre.map((c) => {
+          const sign = dir === 0 ? 1 : -1;
+          // right of a→b is (ty, -tx); right of b→a is the opposite
+          return { x: c.x + c.ty * off * sign, y: c.y - c.tx * off * sign, h: c.h };
+        });
+        if (dir === 1) pts.reverse();
+        const r = resample(pts);
+        const p = addPiece({ kind: 0, edge: edgeId, lane: k, len: r.len, x: r.x, y: r.y, h: r.h, speed: Math.min(type.speed, curveSpeed(r.x, r.y)), out: [], from: -1, to: -1, conflicts: [] });
+        lanes.push(p.id);
+      }
+      const first = pieces[lanes[0]];
+      const n = first.x.length - 1;
+      edges.push({
+        id: edgeId, seg: s.id, dir: dir as 0 | 1,
+        from: dir === 0 ? s.a : s.b, to: dir === 0 ? s.b : s.a,
+        lanes, len: lanes.reduce((m, l) => m + pieces[l].len, 0) / lanes.length,
+        speed: type.speed, access: type.access, out: [], ex: first.x[n], ey: first.y[n],
+      });
+      ids[dir] = edgeId;
+    }
+    segEdges.set(s.id, ids);
+  }
+
+  // ---- junction connections
+  const inEdges = new Map<number, Edge[]>(), outEdges = new Map<number, Edge[]>();
+  for (const e of edges) {
+    (inEdges.get(e.to) ?? inEdges.set(e.to, []).get(e.to)!).push(e);
+    (outEdges.get(e.from) ?? outEdges.set(e.from, []).get(e.from)!).push(e);
+  }
+  const laneEnd = (id: number) => { const p = pieces[id], n = p.x.length - 1; return { x: p.x[n], y: p.y[n], h: p.h[n], dx: p.x[n] - p.x[n - 1], dy: p.y[n] - p.y[n - 1] }; };
+  const laneStart = (id: number) => { const p = pieces[id]; return { x: p.x[0], y: p.y[0], h: p.h[0], dx: p.x[1] - p.x[0], dy: p.y[1] - p.y[0] }; };
+
+  for (const node of net.nodes) {
+    const ins = inEdges.get(node.id) ?? [], outs = outEdges.get(node.id) ?? [];
+    const degree = idx.segsAt.get(node.id)?.length ?? 0;
+    const nodeConns: number[] = [];
+    for (const ein of ins) {
+      const endIn = laneEnd(ein.lanes[0]);
+      const dIn = norm2(endIn.dx, endIn.dy);
+      // Classify every possible exit.
+      const exits = outs.filter((eo) => eo.seg !== ein.seg || degree === 1).map((eo) => {
+        const st = laneStart(eo.lanes[0]);
+        const dOut = norm2(st.dx, st.dy);
+        const ang = Math.atan2(cross(dIn, dOut), dIn.x * dOut.x + dIn.y * dOut.y);
+        const kind = eo.seg === ein.seg ? 'u' : ang > 0.6 ? 'left' : ang < -0.6 ? 'right' : 'straight';
+        // Which side of our path does the exit leave on (for merges and diverges)?
+        const side = cross(dIn, { x: st.x - endIn.x, y: st.y - endIn.y });
+        return { eo, kind, side };
+      });
+      const straights = exits.filter((e) => e.kind === 'straight');
+      for (const ex of exits) {
+        const nIn = ein.lanes.length, nOut = ex.eo.lanes.length;
+        const pairs: [number, number][] = [];
+        if (ex.kind === 'right') pairs.push([nIn - 1, nOut - 1]);
+        else if (ex.kind === 'left' || ex.kind === 'u') pairs.push([0, 0]);
+        else {
+          // Straight, merge or diverge. Align lanes from the outside when this exit branches off to the
+          // right (diverge), or when we are the road merging in from the right (on-ramp).
+          const diverging = straights.length > 1 && straights.every((o) => o.side >= ex.side);
+          const merging = mergesFromRight(ein, ex.eo, ins, laneEnd);
+          const alignOuter = diverging || merging;
+          const shift = alignOuter ? nOut - nIn : 0;
+          for (let i = 0; i < nIn; i++) {
+            const j = i + shift;
+            if (j >= 0 && j < nOut) pairs.push([i, j]);
+          }
+          if (!pairs.length) pairs.push(alignOuter ? [nIn - 1, nOut - 1] : [0, 0]);
+          // Extra outgoing lanes (a road widening) are fed from the outermost incoming lane.
+          if (nOut > nIn && !alignOuter) for (let j = nIn; j < nOut; j++) pairs.push([nIn - 1, j]);
+        }
+        for (const [i, j] of pairs) {
+          const src = ein.lanes[i], dst = ex.eo.lanes[j];
+          const c = connectionCurve(laneEnd(src), laneStart(dst), ex.kind === 'u');
+          const pts: Pt[] = [];
+          const steps = Math.max(4, Math.ceil(dist(c.p0, c.p3) / 2));
+          const he = laneEnd(src).h, hs = laneStart(dst).h;
+          for (let k = 0; k <= steps; k++) {
+            const q = bez(c, k / steps);
+            pts.push({ x: q.x, y: q.y, h: he + (hs - he) * (k / steps) });
+          }
+          const r = resample(pts);
+          const speedLimit = Math.min(pieces[src].speed, pieces[dst].speed);
+          const conn = addPiece({ kind: 1, edge: -1, lane: -1, len: Math.max(0.5, r.len), x: r.x, y: r.y, h: r.h, speed: Math.min(speedLimit, curveSpeed(r.x, r.y)), out: [], from: src, to: dst, conflicts: [] });
+          pieces[src].out.push(conn.id);
+          nodeConns.push(conn.id);
+          if (!ein.out.includes(ex.eo.id)) ein.out.push(ex.eo.id);
+        }
+      }
+    }
+    // Conflicts: merging into the same lane, or paths that cross.
+    for (let a = 0; a < nodeConns.length; a++) {
+      for (let b = a + 1; b < nodeConns.length; b++) {
+        const pa = pieces[nodeConns[a]], pb = pieces[nodeConns[b]];
+        if (pa.from === pb.from) continue; // diverging from one lane never conflicts
+        if (pa.to === pb.to || pathsCross(pa, pb)) {
+          pa.conflicts.push(pb.id);
+          pb.conflicts.push(pa.id);
+        }
+      }
+    }
+  }
+  return { pieces, edges, segEdges, shapes };
+}
+
+function norm2(x: number, y: number): V2 {
+  const l = Math.hypot(x, y) || 1;
+  return { x: x / l, y: y / l };
+}
+
+/** True if `ein` joins `eo` from the right of every other road feeding straight into it (an on-ramp). */
+function mergesFromRight(ein: Edge, eo: Edge, ins: Edge[], laneEnd: (id: number) => { x: number; y: number; dx: number; dy: number }): boolean {
+  const a = laneEnd(ein.lanes[0]);
+  let others = 0;
+  for (const o of ins) {
+    if (o.id === ein.id || o.seg === eo.seg) continue;
+    const b = laneEnd(o.lanes[0]);
+    const d = norm2(a.dx + b.dx, a.dy + b.dy);
+    // If the other road ends to our right, we are not the outside merge.
+    if (cross(d, { x: b.x - a.x, y: b.y - a.y }) < 0) return false;
+    others++;
+  }
+  return others > 0;
+}
+
+function connectionCurve(a: { x: number; y: number; dx: number; dy: number }, b: { x: number; y: number; dx: number; dy: number }, uTurn: boolean): Cubic {
+  const da = norm2(a.dx, a.dy), db = norm2(b.dx, b.dy);
+  const d = Math.hypot(b.x - a.x, b.y - a.y);
+  const k = uTurn ? Math.max(6, d) : d * 0.45;
+  return {
+    p0: { x: a.x, y: a.y },
+    p1: { x: a.x + da.x * k, y: a.y + da.y * k },
+    p2: { x: b.x - db.x * k, y: b.y - db.y * k },
+    p3: { x: b.x, y: b.y },
+  };
+}
+
+function pathsCross(a: Piece, b: Piece): boolean {
+  for (let i = 0; i < a.x.length - 1; i++) {
+    for (let j = 0; j < b.x.length - 1; j++) {
+      const hit = segIntersect({ x: a.x[i], y: a.y[i] }, { x: a.x[i + 1], y: a.y[i + 1] }, { x: b.x[j], y: b.y[j] }, { x: b.x[j + 1], y: b.y[j + 1] });
+      if (hit && Math.abs(a.h[i] - b.h[j]) < 3) return true;
+    }
+  }
+  return false;
+}
+
+/** Position and heading at distance s along a piece. */
+export function pieceAt(p: Piece, s: number, out: { x: number; y: number; h: number; a: number }): void {
+  const n = p.x.length - 1;
+  let i = Math.floor(s / STEP);
+  if (i >= n) i = n - 1;
+  if (i < 0) i = 0;
+  const segLen = Math.hypot(p.x[i + 1] - p.x[i], p.y[i + 1] - p.y[i]) || 1;
+  const f = Math.max(0, Math.min(1, (s - i * STEP) / segLen));
+  out.x = p.x[i] + (p.x[i + 1] - p.x[i]) * f;
+  out.y = p.y[i] + (p.y[i + 1] - p.y[i]) * f;
+  out.h = p.h[i] + (p.h[i + 1] - p.h[i]) * f;
+  out.a = Math.atan2(p.y[i + 1] - p.y[i], p.x[i + 1] - p.x[i]);
+}
+
+/** Distance along a lane piece closest to point (x, y). */
+export function projectOnPiece(p: Piece, x: number, y: number): number {
+  let best = 0, bd = Infinity;
+  for (let i = 0; i < p.x.length; i++) {
+    const d = (p.x[i] - x) ** 2 + (p.y[i] - y) ** 2;
+    if (d < bd) { bd = d; best = i; }
+  }
+  return Math.min(p.len, best * STEP);
+}
+
