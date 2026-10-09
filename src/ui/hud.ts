@@ -3,6 +3,7 @@ import { ROAD_TYPES, type RoadTypeId } from '../net/roadTypes';
 import type { SimStats } from '../sim/traffic';
 import type { JunctionInfo } from '../sim/worker';
 import { KINDS, type BuildingKind } from '../world/buildings';
+import { INTERCHANGES, type InterchangeKind } from '../world/interchange';
 import type { World } from '../world/world';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -83,6 +84,15 @@ export class Hud {
       b.addEventListener('click', () => this.tools.setTool(id));
       places.appendChild(b);
     };
+    const it = $('ixTools');
+    for (const [id, t] of Object.entries(INTERCHANGES)) {
+      const b = document.createElement('button');
+      b.dataset.ix = id;
+      b.title = t.blurb;
+      b.textContent = t.name;
+      b.addEventListener('click', () => this.tools.setInterchange(id as InterchangeKind));
+      it.appendChild(b);
+    }
     const jt = $('junctionTools');
     for (const [id, t] of Object.entries(JUNCTION_TOOLS)) {
       const b = document.createElement('button');
@@ -104,6 +114,7 @@ export class Hud {
     const t = this.tools;
     document.querySelectorAll<HTMLButtonElement>('[data-tool]').forEach((b) => b.classList.toggle('on', b.dataset.tool === t.tool));
     document.querySelectorAll<HTMLButtonElement>('[data-road]').forEach((b) => b.classList.toggle('on', t.tool === 'road' && b.dataset.road === t.roadType));
+    document.querySelectorAll<HTMLButtonElement>('[data-ix]').forEach((b) => b.classList.toggle('on', t.tool === 'interchange' && b.dataset.ix === t.ixKind));
     $('roadOpts').classList.toggle('hidden', t.tool !== 'road');
     $('curveBtn').classList.toggle('on', t.curve);
     $('levelLabel').textContent = ['Ground', 'Elevated', 'High'][t.level];

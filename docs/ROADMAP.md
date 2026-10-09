@@ -10,13 +10,13 @@ Each milestone ends with something playable and measurable.
 | **V3** ✅ | Traffic core | Lane graph & connections; IDM car following; first-come junctions with conflicts; A* routing; parking-to-parking trips; full-day schedules; instanced cars with GPU interpolation |
 | **V4** ✅ | Feedback | Traffic data view; stats panel; induced demand; parking search & circling |
 | **V5** ✅ | Junctions | Priority roads, traffic signals, roundabouts; junction inspector |
-| V6 | Highways | Highway tool that draws paired carriageways; interchange templates (diamond, parclo, cloverleaf, trumpet, stack) with rotate / mirror |
+| **V6** ✅ | Highways | Highway tool that draws paired carriageways; interchange templates (diamond, parclo, cloverleaf, trumpet, stack) with flip (F); eminent domain clears buildings in the way |
 | V7 | Growth & economy | Sprawl growth AI; taxes, upkeep, corporate deals; approval |
 | V8 | Moses mode | Pre-built city scenario; eminent domain; political capital |
 | V9 | Transit & parking policy | Buses, lane changing (MOBIL), street parking, parking minimums, drive-through queues, gas stops |
 | V10 | Scale | Level of detail for distant cars; save/load; 20k+ drivers |
 
-**Status:** V0–V5 are done.
+**Status:** V0–V6 are done.
 
 Findings from the slice that shape the next milestones:
 - Junctions, not lanes, are the bottleneck: widening the stroad and avenues
@@ -27,5 +27,11 @@ Findings from the slice that shape the next milestones:
   the old first-come rule. Signals only help where two busy roads cross, and
   single-lane roundabouts are undersized for stroads. Two-lane roundabouts
   need lane choice through the ring (V9, with MOBIL).
-- Not built yet: interchange templates, money, saving, lane changing beyond
+- V6 findings: in the demo town (with exurbs reached over the highway),
+  swapping the central diamond for a cloverleaf raised trips completed by
+  10:00 from 380 to 450 in one test (later runs vary by ±10%). The diamond's
+  ramp junctions are where the queues form.
+- Interchanges orient themselves to the highway, so there is no separate
+  rotate; flip swaps entry loops for exit loops.
+- Not built yet: money, saving, lane changing beyond
   simple gap checks, drive-through queues, fuel stops.

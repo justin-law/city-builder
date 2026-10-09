@@ -3,6 +3,7 @@ import { RoadNetwork, type JunctionControl, type RNode, type RSeg } from '../net
 import { ROAD_TYPES, highwaySpacing, type RoadTypeId } from '../net/roadTypes';
 import { indexNet, sampleShape, segShape } from '../net/shape';
 import type { WorldData } from '../sim/traffic';
+import { buildInterchange, planInterchange, type InterchangeKind, type Plan } from './interchange';
 import { KINDS, blocked, lotCorners, planBuilding, reattach, type Building, type BuildingKind } from './buildings';
 
 /** Everything the player builds: roads and buildings (main thread). */
@@ -111,6 +112,30 @@ export class World {
       }
     }
     return null;
+  }
+
+  // ------------------------------------------------------------ interchanges
+
+  planInterchange(kind: InterchangeKind, p: V2, flip: boolean): Plan | string {
+    return planInterchange(this.net, kind, p, flip);
+  }
+
+  /** Build an interchange; buildings in the way are taken by eminent domain. Returns how many were demolished. */
+  buildInterchange(plan: Plan): number {
+    // Replace any ramps already at this crossing.
+    const X = plan.site.X;
+    for (const s of [...this.net.segs.values()]) {
+      if (s.type !== 'ramp') continue;
+      const mid = this.net.pointAt(s, 0.5);
+      if (Math.hypot(mid.x - X.x, mid.y - X.y) < 330) this.net.removeSeg(s.id);
+    }
+    buildInterchange(this.net, plan);
+    let gone = 0;
+    for (const b of [...this.buildings.values()]) {
+      if (Math.hypot(b.ox - plan.site.X.x, b.oy - plan.site.X.y) > 700) continue;
+      if (blocked(this.net, b, [])) { this.buildings.delete(b.id); gone++; }
+    }
+    return gone;
   }
 
   // ------------------------------------------------------------ buildings

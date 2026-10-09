@@ -3,12 +3,14 @@ import { LEVEL_H } from '../config';
 import { bez, cubicLength, quadToCubic, straight, tangent, type Cubic, type V2 } from '../net/geometry';
 import type { RNode, RSeg } from '../net/network';
 import { ROAD_TYPES, roadWidth, highwaySpacing, type RoadTypeId } from '../net/roadTypes';
-import { lotCorners, type Building, type BuildingKind } from '../world/buildings';
+import { curveSamples, lotCorners, roadOverLot, type Building, type BuildingKind } from '../world/buildings';
 import type { World } from '../world/world';
+import { INTERCHANGES, type InterchangeKind } from '../world/interchange';
+import { smoothstep } from '../net/geometry';
 import type { View } from '../render/view';
 
 export type JunctionTool = 'signal' | 'priority' | 'stop' | 'roundabout';
-export type ToolId = 'inspect' | 'road' | 'addLane' | 'removeLane' | 'bulldoze' | 'subdivide' | JunctionTool | BuildingKind;
+export type ToolId = 'inspect' | 'road' | 'interchange' | 'addLane' | 'removeLane' | 'bulldoze' | 'subdivide' | JunctionTool | BuildingKind;
 export const JUNCTION_TOOLS: Record<JunctionTool, { label: string; title: string }> = {
   signal: { label: 'Traffic lights', title: 'Click a junction: signals take turns by direction, timed to demand' },
   priority: { label: 'Priority road', title: 'Click a junction: the bigger road goes first, side streets wait for a gap' },
@@ -31,6 +33,8 @@ export class Tools {
   roadType: RoadTypeId = 'avenue';
   curve = false;
   level = 0;
+  ixKind: InterchangeKind = 'diamond';
+  ixFlip = false;
   private pts: V2[] = []; // clicked points of the road being drawn
   private mouse: V2 | null = null;
   private drag: { x: number; y: number; moved: boolean; button: number } | null = null;
@@ -60,6 +64,11 @@ export class Tools {
     if (t !== 'road') this.curve = false;
     this.refresh();
     this.ev.onToolChange();
+  }
+
+  setInterchange(k: InterchangeKind): void {
+    this.ixKind = k;
+    this.setTool('interchange');
   }
 
   setRoadType(t: RoadTypeId): void {
@@ -120,6 +129,7 @@ export class Tools {
     else if (k === 'c' && this.tool === 'road') { this.curve = !this.curve; this.pts = this.pts.slice(0, 1); this.ev.onToolChange(); this.refresh(); }
     else if ((k === 'pageup' || k === ']') && this.tool === 'road') { this.level = Math.min(2, this.level + 1); this.ev.onToolChange(); this.refresh(); }
     else if ((k === 'pagedown' || k === '[') && this.tool === 'road') { this.level = Math.max(0, this.level - 1); this.ev.onToolChange(); this.refresh(); }
+    else if (k === 'f' && this.tool === 'interchange') { this.ixFlip = !this.ixFlip; this.ev.onMessage(this.ixFlip ? 'Flipped: loops on the exits' : 'Loops on the entries'); this.refresh(); }
     else if (k === 'q') this.view.rotate(Math.PI / 4);
     else if (k === 'e') this.view.rotate(-Math.PI / 4);
     else if (k === 'r') this.setRoadType(this.roadType);
@@ -204,6 +214,14 @@ export class Tools {
         else this.ev.onMessage('No room for houses here', true);
         break;
       }
+      case 'interchange': {
+        const plan = w.planInterchange(this.ixKind, p, this.ixFlip);
+        if (typeof plan === 'string') { this.ev.onMessage(plan, true); break; }
+        const gone = w.buildInterchange(plan);
+        w.commit();
+        this.ev.onMessage(`${INTERCHANGES[this.ixKind].name} interchange built for $${Math.round(plan.cost).toLocaleString()}${gone ? `. ${gone} building${gone > 1 ? 's' : ''} taken by eminent domain.` : '.'}`);
+        break;
+      }
       case 'signal':
       case 'priority':
       case 'stop':
@@ -275,6 +293,16 @@ export class Tools {
       }
       return;
     }
+    if (this.tool === 'interchange') {
+      const plan = w.planInterchange(this.ixKind, p, this.ixFlip);
+      if (typeof plan === 'string') { this.marker(p, 0, BAD, 6); return; }
+      for (const r of plan.ramps) for (const pc of r.pieces) this.ribbonLevels(pc.c, 7, pc.l0, pc.l1, GOOD);
+      for (const b of w.buildings.values()) {
+        if (Math.hypot(b.ox - plan.site.X.x, b.oy - plan.site.X.y) > 700) continue;
+        if (plan.ramps.some((r) => r.pieces.some((pc) => lotNear(b, pc.c)))) this.lot(b, BAD);
+      }
+      return;
+    }
     if (isJunctionTool(this.tool)) {
       const j = w.junctionAt(p);
       if (j) this.marker(j, j.level * LEVEL_H, HILITE, 12);
@@ -308,6 +336,23 @@ export class Tools {
     this.preview.add(m);
   }
 
+  private ribbonLevels(c: Cubic, width: number, l0: number, l1: number, color: number): void {
+    const n = Math.max(8, Math.ceil(cubicLength(c) / 4));
+    const pos: number[] = [];
+    for (let i = 0; i < n; i++) {
+      const pts = [i / n, (i + 1) / n].map((t) => ({ q: bez(c, t), tg: tangent(c, t), h: (l0 + (l1 - l0) * smoothstep(t)) * LEVEL_H }));
+      const L = (o: { q: V2; tg: V2; h: number }, s: number) => [o.q.x + o.tg.y * s * width / 2, o.h + 0.6, -(o.q.y - o.tg.x * s * width / 2)];
+      const a = L(pts[0], -1), b = L(pts[0], 1), cc = L(pts[1], 1), d = L(pts[1], -1);
+      pos.push(...a, ...b, ...cc, ...a, ...cc, ...d);
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    const m = new THREE.Mesh(g, this.ghostMat.clone());
+    (m.material as THREE.MeshBasicMaterial).color.set(color);
+    (m.material as THREE.MeshBasicMaterial).side = THREE.DoubleSide;
+    this.preview.add(m);
+  }
+
   private marker(p: V2, h: number, color: number, r = 2.5): void {
     const m = new THREE.Mesh(new THREE.CylinderGeometry(r, r, 0.6, 28), this.ghostMat.clone());
     (m.material as THREE.MeshBasicMaterial).color.set(color);
@@ -326,8 +371,12 @@ export class Tools {
     this.preview.add(m);
   }
 
-  /** Cost estimate shown while drawing roads. */
+  /** Cost estimate shown while drawing roads or placing an interchange. */
   draftInfo(): string | null {
+    if (this.tool === 'interchange' && this.mouse) {
+      const plan = this.world.planInterchange(this.ixKind, this.mouse, this.ixFlip);
+      return typeof plan === 'string' ? plan : `${INTERCHANGES[this.ixKind].name} · $${Math.round(plan.cost).toLocaleString()} · F flips`;
+    }
     if (this.tool !== 'road' || !this.pts.length || !this.mouse) return null;
     const c = this.draftCurve(this.snap(this.mouse));
     if (!c) return null;
@@ -336,4 +385,9 @@ export class Tools {
     const lanes = t.lanes * (this.roadType === 'highway' ? 2 : t.oneWay ? 1 : 2);
     return `${Math.round(len)} m · ${lanes} lanes · $${Math.round(len * lanes * t.cost).toLocaleString()}`;
   }
+}
+
+/** Does a planned ramp cover part of building b's lot? (Same rule as the demolition after building.) */
+function lotNear(b: Building, c: Cubic): boolean {
+  return roadOverLot(lotCorners(b), curveSamples(c), roadWidth(ROAD_TYPES.ramp, 1) / 2);
 }

@@ -15,15 +15,17 @@ export function buildDemoTown(w: World): void {
   w.addRoad(quadToCubic(P(-150, -760), P(-60, 0), P(-150, 760)), 'avenue', 0);
   w.addRoad(quadToCubic(P(-700, -500), P(-650, 0), P(-700, 500)), 'avenue', 0);
 
-  // Elevated highway running north–south east of town, with a diamond-style ramp pair at the stroad
+  // Elevated highway running north–south east of town, with a diamond interchange at the stroad
   w.addRoad(straight(P(560, -1100), P(560, 1100)), 'highway', 1);
-  // Southbound carriageway is on the west (x≈547), northbound on the east (x≈573).
-  // Off-ramp from northbound down to the stroad, on-ramp from the stroad up to northbound.
-  net.addRoad(quadToCubic(P(573, -260), P(620, -150), P(640, 0)), 'ramp', 0);
-  net.addRoad(quadToCubic(P(640, 0), P(620, 150), P(573, 260)), 'ramp', 0);
-  // Southbound: off-ramp at the north, on-ramp at the south
-  net.addRoad(quadToCubic(P(547, 260), P(500, 150), P(480, 0)), 'ramp', 0);
-  net.addRoad(quadToCubic(P(480, 0), P(500, -150), P(547, -260)), 'ramp', 0);
+  // Exurbs: avenues across the north and south ends of town, over the highway to new subdivisions.
+  for (const y of [-760, 760]) {
+    w.addRoad(straight(P(-150, y), P(1150, y)), 'avenue', 0);
+    for (const x of [720, 870, 1020]) w.addRoad(quadToCubic(P(x, y), P(x + 30, y - Math.sign(y) * 160), P(x - 10, y - Math.sign(y) * 330)), 'street', 0);
+  }
+  for (const y of [0, -760, 760]) {
+    const plan = w.planInterchange('diamond', P(560, y), false);
+    if (typeof plan !== 'string') w.buildInterchange(plan);
+  }
 
   // Cul-de-sac subdivisions branching off the avenues
   const cul = (x0: number, y0: number, dx: number, bend: number) => {

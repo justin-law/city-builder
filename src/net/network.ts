@@ -143,10 +143,20 @@ export class RoadNetwork {
     return this.addNode(p, level);
   }
 
-  /** Add a road along curve c. Crossings at the same height become junctions. Returns new segment ids. */
-  addRoad(c: Cubic, type: RoadTypeId, level: number, lanes = ROAD_TYPES[type].lanes): number[] {
-    const a = this.resolve(c.p0, level);
-    const b = this.resolve(c.p3, level);
+  /** A node exactly at p (and this height), or a new one. */
+  resolveFree(p: V2, level: number): RNode {
+    return this.nearestNode(p, 0.5, level) ?? this.addNode(p, level);
+  }
+
+  /**
+   * Add a road along curve c. Crossings at the same height become junctions. Returns new segment ids.
+   * Options: a different height at the end, and "free" ends that only join a node already at that exact
+   * spot (used for the inner points of ramps, which must not attach to roads they pass over).
+   */
+  addRoad(c: Cubic, type: RoadTypeId, level: number, lanes = ROAD_TYPES[type].lanes, opts: { levelEnd?: number; freeStart?: boolean; freeEnd?: boolean } = {}): number[] {
+    const levelEnd = opts.levelEnd ?? level;
+    const a = opts.freeStart ? this.resolveFree(c.p0, level) : this.resolve(c.p0, level);
+    const b = opts.freeEnd ? this.resolveFree(c.p3, levelEnd) : this.resolve(c.p3, levelEnd);
     if (a.id === b.id) return [];
     let rest: Cubic = { p0: { x: a.x, y: a.y }, p1: c.p1, p2: c.p2, p3: { x: b.x, y: b.y } };
     let start = a;

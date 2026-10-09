@@ -27,11 +27,12 @@ npm run build
 | Add / remove a lane | `+` / `−`, then click a road |
 | Line a road with houses | Subdivision, then click a road |
 | Place a MegaMart etc. | Pick it, click near a road |
+| Interchange | Pick Diamond, Parclo, Cloverleaf, Trumpet or Stack; click where a highway crosses a road (F flips) |
 | Junction control | Junctions tools (lights, priority, all-way stop, roundabout), or Inspect a junction |
 | Traffic view | V |
 | Pause | Space |
 
-## What's in the game so far (roadmap V0–V5)
+## What's in the game so far (roadmap V0–V6)
 
 - Free-form Bézier roads: street, avenue, stroad, highway (drawn as two
   one-way carriageways) and ramps; automatic junctions where roads cross at
@@ -45,6 +46,10 @@ npm run build
   traffic signals (drawn as signal heads that change colour), all-way stops,
   and one-lane roundabouts. The junction inspector shows control, average
   wait and queue.
+- Interchange templates: diamond, parclo, cloverleaf, trumpet (for a road
+  ending at a highway) and a four-level stack (highway × highway). They fit
+  themselves to the crossing, preview their cost and the buildings in the way,
+  and take those buildings by eminent domain. The demo town uses diamonds.
 - Simulation in a Web Worker; cars drawn in one instanced call with GPU
   interpolation; static meshes cached per road and building.
 

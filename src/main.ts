@@ -89,7 +89,8 @@ world.onChange = () => {
   syncTimer = window.setTimeout(() => send({ type: 'world', world: world.simData() }), 60);
 };
 
-buildDemoTown(world);
+if (new URLSearchParams(location.search).has('blank')) world.commit(); // empty map for testing
+else buildDemoTown(world);
 view.target = { x: 40, y: 0 };
 view.zoom = 330;
 view.updateCamera();

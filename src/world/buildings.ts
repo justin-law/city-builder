@@ -1,4 +1,4 @@
-import { add, dist, mul, right, tangent, type V2 } from '../net/geometry';
+import { add, bez, dist, mul, right, tangent, type Cubic, type V2 } from '../net/geometry';
 import type { RoadNetwork, RSeg } from '../net/network';
 import { ROAD_TYPES } from '../net/roadTypes';
 
@@ -184,18 +184,51 @@ export { localPoint };
 
 /** True if the building's lot overlaps a road or another lot. */
 export function blocked(net: RoadNetwork, b: Building, others: Iterable<Building>): boolean {
-  const samples: V2[] = [];
-  for (const fu of [-0.45, 0, 0.45]) for (const fv of [0.1, 0.5, 0.92]) samples.push(localPoint(b, fu * b.w, fv * b.d));
-  for (const p of samples) {
-    const hit = net.nearestSeg(p, 0.5);
-    if (hit) return true;
-  }
   const corners = lotCorners(b);
+  const minX = Math.min(...corners.map((c) => c.x)), maxX = Math.max(...corners.map((c) => c.x));
+  const minY = Math.min(...corners.map((c) => c.y)), maxY = Math.max(...corners.map((c) => c.y));
+  for (const s of net.segs.values()) {
+    const c = net.cubic(s), hw = net.halfWidth(s);
+    const xs = [c.p0.x, c.p1.x, c.p2.x, c.p3.x], ys = [c.p0.y, c.p1.y, c.p2.y, c.p3.y];
+    if (Math.max(...xs) + hw < minX || Math.min(...xs) - hw > maxX || Math.max(...ys) + hw < minY || Math.min(...ys) - hw > maxY) continue;
+    if (roadOverLot(corners, curveSamples(c), hw)) return true;
+  }
   for (const o of others) {
     if (dist({ x: o.ox + o.vx * o.d / 2, y: o.oy + o.vy * o.d / 2 }, { x: b.ox + b.vx * b.d / 2, y: b.oy + b.vy * b.d / 2 }) > (Math.hypot(o.w, o.d) + Math.hypot(b.w, b.d)) / 2) continue;
     if (rectsOverlap(corners, lotCorners(o))) return true;
   }
   return false;
+}
+
+/** Points every ~2 m along a curve. */
+export function curveSamples(c: Cubic): V2[] {
+  const n = Math.max(4, Math.ceil(dist(c.p0, c.p3) / 2) + Math.ceil((dist(c.p0, c.p1) + dist(c.p2, c.p3)) / 4));
+  const out: V2[] = [];
+  for (let i = 0; i <= n; i++) out.push(bez(c, i / n));
+  return out;
+}
+
+/** Does a road (centreline samples, half width hw) cover part of a lot? A road just touching the lot front doesn't count. */
+export function roadOverLot(corners: V2[], pts: V2[], hw: number): boolean {
+  const reach = Math.max(0, hw - 1);
+  for (const p of pts) {
+    if (insideQuad(p, corners)) return true;
+    for (let i = 0; i < 4; i++) {
+      const a = corners[i], e = corners[(i + 1) % 4];
+      const dx = e.x - a.x, dy = e.y - a.y, l2 = dx * dx + dy * dy || 1;
+      const t = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / l2));
+      if (Math.hypot(a.x + dx * t - p.x, a.y + dy * t - p.y) < reach) return true;
+    }
+  }
+  return false;
+}
+
+function insideQuad(p: V2, q: V2[]): boolean {
+  let inside = false;
+  for (let i = 0, j = q.length - 1; i < q.length; j = i++) {
+    if ((q[i].y > p.y) !== (q[j].y > p.y) && p.x < ((q[j].x - q[i].x) * (p.y - q[i].y)) / (q[j].y - q[i].y) + q[i].x) inside = !inside;
+  }
+  return inside;
 }
 
 /** Separating-axis test for two convex quads. */
