@@ -34,7 +34,7 @@ const SUBDIVISION_NAMES = [
   'Whispering Pines Estates', 'Eagle Crest', 'Meadowbrook Commons', 'Fox Run', 'Willow Creek Reserve', 'Stonegate',
   'Heritage Oaks', 'Sunset Ridge', 'The Preserve at Quail Hollow', 'Brookfield Glen', 'Autumn Chase', 'Copper Canyon Villas',
 ];
-const BRAND: Record<BuildingKind, string> = { house: 'A developer', rowhouse: 'A developer', apartments: 'A developer', megamart: 'MegaMart', office: 'SYNERGY PARK', tower: 'A developer', strip: 'Strip-o-Rama', shops: 'Main Street', burger: 'Burger Barn', gas: 'Gulp Gas' };
+const BRAND: Record<BuildingKind, string> = { house: 'A developer', rowhouse: 'A developer', apartments: 'A developer', megamart: 'MegaMart', office: 'SYNERGY PARK', tower: 'A developer', strip: 'Strip-o-Rama', shops: 'Main Street', burger: 'Burger Barn', gas: 'Gulp Gas', school: 'The school district' };
 
 /** Households per store before another one opens. */
 const RETAIL_PER: Partial<Record<BuildingKind, number>> = { strip: 220, burger: 260, gas: 320, megamart: 550 };
@@ -100,13 +100,16 @@ export class Growth {
     setTowerScale(0.8 + houses / 2500);
     if (workers - jobs > 250 && this.rnd() < 0.25 * m) {
       const b = downtown && this.rnd() < 0.7 ? this.placeCommercial('tower', downtown, 450) : this.placeCommercial('office');
-      if (b) news.push(b.kind === 'tower' ? `A ${Math.round(Math.max(...b.blocks.map((k) => (k.y0 ?? 0) + k.h)))} m tower rises downtown: ${b.jobs} jobs.` : `${KINDS.office.name} opened: ${b.jobs} jobs, ${b.spaces.length} parking spaces.`);
+      if (b) news.push(b.kind === 'tower' && b.jobs < 50 ? 'A downtown lot becomes parking.' : b.kind === 'tower' ? `A ${Math.round(Math.max(...b.blocks.map((k) => (k.y0 ?? 0) + k.h)))} m tower rises downtown: ${b.jobs} jobs.` : `${KINDS.office.name} opened: ${b.jobs} jobs, ${b.spaces.length} parking spaces.`);
     }
     // ---- apartments around downtown when housing is short
     if (downtown && want > 4 && this.rnd() < 0.2 * m) {
       const b = this.placeCommercial('apartments', downtown, 700);
       if (b) news.push(`New apartments downtown: ${b.households} households.`);
     }
+
+    // ---- a high school for every ~700 homes, somewhere among them
+    if (hod === 9 && this.rnd() < 0.3 * m && this.addSchool(houses)) news.push('The school district opened a new high school. Every student arrives by car.');
 
     // ---- retail follows rooftops
     if (hod >= 8 && hod <= 18) {
@@ -193,6 +196,19 @@ export class Growth {
   }
 
   /** A store or office where traffic is heavy and competitors are far. */
+  /** Build a school among the houses if the district is short of one. */
+  addSchool(houses: number): Building | null {
+    const all = [...this.world.buildings.values()];
+    if (all.filter((b) => b.kind === 'school').length >= Math.floor(houses / 700)) return null;
+    const homes = all.filter((b) => b.kind === 'house');
+    for (let k = 0; k < 4 && homes.length; k++) {
+      const h = homes[(this.rnd() * homes.length) | 0];
+      const b = this.placeCommercial('school', { x: h.ox, y: h.oy }, 700);
+      if (b) return b;
+    }
+    return null;
+  }
+
   placeCommercial(kind: BuildingKind, near?: V2, radius = 500): Building | null {
     const w = this.world;
     const dense = kind === 'tower' || kind === 'apartments';

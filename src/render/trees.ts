@@ -3,14 +3,17 @@ import { MAP_HALF } from '../config';
 import { bez } from '../net/geometry';
 import type { RoadNetwork } from '../net/network';
 import { lotCorners, type Building } from '../world/buildings';
+import { MeshBuilder } from './meshBuilder';
 import { toonMaterial } from './toon';
 import { isUrbanCell } from './urban';
 
 /**
- * RollerCoaster Tycoon-style scenery: trees fill every bit of land that isn't
- * road or lot. Positions come from a hashed, jittered grid (so trees stay put
- * when the city changes) with forest patches from value noise. Two instanced
- * draws, rebuilt only when the world changes.
+ * RollerCoaster Tycoon-style scenery on land that isn't road or lot. As in real
+ * Sun Belt suburbs, the woods survive along meandering creek greenbelts (the
+ * land too wet to build on) while the rest is open grass with scattered trees
+ * and the odd copse. Positions come from a hashed, jittered grid, so trees stay
+ * put when the city changes. Two instanced draws plus one water mesh, rebuilt
+ * only when the world changes.
  */
 const CELL = 7; // metres between tree candidates
 const N = Math.ceil((MAP_HALF * 2) / CELL);
@@ -27,6 +30,18 @@ function valueNoise(x: number, y: number): number {
   const a = hash(xi, yi, 9), b = hash(xi + 1, yi, 9), c = hash(xi, yi + 1, 9), d = hash(xi + 1, yi + 1, 9);
   return a + (b - a) * s(xf) + (c - a) * s(yf) + (a - b - c + d) * s(xf) * s(yf);
 }
+
+/** Distance in metres to the nearest creek: contour lines of a smooth noise field, wiggled. */
+function creekField(x: number, y: number): number {
+  const f = (px: number, py: number) => valueNoise(px / 900, py / 900) + 0.1 * valueNoise(px / 140 + 17, py / 140 - 9);
+  const v = f(x, y), gx = (f(x + 4, y) - v) / 4, gy = (f(x, y + 4) - v) / 4;
+  const g = Math.max(1e-5, Math.hypot(gx, gy));
+  return Math.min(Math.abs(v - 0.45), Math.abs(v - 0.62)) / g;
+}
+
+const WCELL = 3.5; // creek water grid
+const WN = Math.ceil((MAP_HALF * 2) / WCELL);
+const WATER = '#3d9fd6';
 
 // Low-poly on purpose (the outline pass does the rest): ~16 triangles a tree.
 function trunk(w: number, h: number): THREE.BufferGeometry {
@@ -67,7 +82,8 @@ export class Trees {
   private meshes: THREE.InstancedMesh[] = [];
   private key = '';
   /** Every potential tree (fixed for the whole game): cell index, kind, 16-float matrix, colour. */
-  private cand: { cell: Int32Array; kind: Uint8Array; mat: Float32Array; col: Float32Array } | null = null;
+  private cand: { cell: Int32Array; kind: Uint8Array; mat: Float32Array; col: Float32Array; water: Int32Array } | null = null;
+  private water = new THREE.Mesh(new THREE.BufferGeometry(), toonMaterial());
 
   private candidates() {
     if (this.cand) return this.cand;
@@ -75,8 +91,9 @@ export class Trees {
     const m = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), sc = new THREE.Vector3(), pos = new THREE.Vector3();
     for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
       const x = -MAP_HALF + (i + 0.15 + 0.7 * hash(i, j, 1)) * CELL, y = -MAP_HALF + (j + 0.15 + 0.7 * hash(i, j, 2)) * CELL;
-      const forest = valueNoise(x / 260, y / 260);
-      const p = forest > 0.64 ? 0.55 : forest > 0.52 ? 0.16 : 0.02;
+      const creek = creekField(x, y), belt = 26 + 22 * valueNoise(x / 120 - 40, y / 120);
+      const copse = valueNoise(x / 160, y / 160);
+      const p = creek < 5 ? 0 : creek < belt ? 0.6 : creek < belt + 14 ? 0.2 : copse > 0.78 ? 0.45 : 0.025;
       if (hash(i, j, 3) > p) continue;
       const k = valueNoise(x / 400 + 50, y / 400) > 0.55 ? 1 : 0; // conifer stands and broadleaf woods
       const s = 0.75 + hash(i, j, 4) * 0.6;
@@ -86,7 +103,12 @@ export class Trees {
       const c = k === 0 && h < 0.06 ? AUTUMN[h < 0.03 ? 0 : 1] : GREENS[Math.floor(h * GREENS.length)];
       cell.push(j * N + i); kind.push(k); mat.push(...m.elements); col.push(c.r, c.g, c.b);
     }
-    this.cand = { cell: Int32Array.from(cell), kind: Uint8Array.from(kind), mat: Float32Array.from(mat), col: Float32Array.from(col) };
+    const water: number[] = [];
+    for (let j = 0; j < WN; j++) for (let i = 0; i < WN; i++) {
+      const x = -MAP_HALF + (i + 0.5) * WCELL, y = -MAP_HALF + (j + 0.5) * WCELL;
+      if (creekField(x, y) < 2.6 + 1.2 * valueNoise(x / 90, y / 90)) water.push(j * WN + i);
+    }
+    this.cand = { cell: Int32Array.from(cell), kind: Uint8Array.from(kind), mat: Float32Array.from(mat), col: Float32Array.from(col), water: Int32Array.from(water) };
     return this.cand;
   }
 
@@ -137,6 +159,28 @@ export class Trees {
       (m.instanceColor!.array as Float32Array).set(cd.col.subarray(t * 3, t * 3 + 3), i * 3);
     }
     this.group.add(...this.meshes);
+    this.buildWater(cd.water, free);
+  }
+
+  /** Creek water wherever no road or lot covers it (roads cross creeks on culverts), merged into runs. */
+  private buildWater(cells: Int32Array, free: Uint8Array): void {
+    const m = new MeshBuilder(), y = 0.03;
+    const ok = (c: number) => {
+      const i = c % WN, j = Math.floor(c / WN);
+      return free[Math.floor((j * WCELL) / CELL) * N + Math.floor((i * WCELL) / CELL)] === 1;
+    };
+    for (let a = 0; a < cells.length;) {
+      if (!ok(cells[a])) { a++; continue; }
+      let b = a;
+      while (b + 1 < cells.length && cells[b + 1] === cells[b] + 1 && cells[b + 1] % WN !== 0 && ok(cells[b + 1])) b++;
+      const j = Math.floor(cells[a] / WN), x0 = -MAP_HALF + (cells[a] % WN) * WCELL, x1 = -MAP_HALF + ((cells[b] % WN) + 1) * WCELL;
+      const y0 = -MAP_HALF + j * WCELL, y1 = y0 + WCELL;
+      m.quad([x0, y, -y0], [x1, y, -y0], [x1, y, -y1], [x0, y, -y1], WATER, [0, 1, 0]);
+      a = b + 1;
+    }
+    this.water.geometry.dispose();
+    this.water.geometry = m.build();
+    if (!this.water.parent) this.group.add(this.water);
   }
 
   get count(): number {

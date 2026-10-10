@@ -261,14 +261,16 @@ export class World {
     const total = sampleShape(sh, 1).length;
     const len = total; // ~1 m samples
     let placed = 0;
-    for (let s = 13; s < len - 13; s += 20) {
-      const t = sh.t0 + (sh.t1 - sh.t0) * (s / len);
-      for (const side of [1, -1] as const) {
+    // Wall-to-wall lots: where one won't fit (the inside of a bend), slide along a little and try again.
+    for (const side of [1, -1] as const) {
+      for (let s = 13; s < len - 13;) {
+        const t = sh.t0 + (sh.t1 - sh.t0) * (s / len);
         const b = planBuilding(this.net, 'house', seg, t, side, this.seed++);
         if (!blocked(this.net, b, this.buildings.values())) {
           this.buildings.set(b.id, b);
           placed++;
-        }
+          s += 19.5;
+        } else s += 3;
       }
     }
     // Cul-de-sac bulbs: pie lots fanned around the turning circle.

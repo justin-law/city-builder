@@ -79,6 +79,7 @@ export function buildDemoTown(w: World): void {
   for (const x of [330, 700, 930, 1140]) for (const y of [-760, 760]) pod(P(x, y), y > 0 ? 1 : -1, seed++, 280);
   // Fill in: developers keep adding pods off avenues and existing streets while there is clear land.
   for (let k = 0; k < 40; k++) w.growth.newSubdivision();
+  for (let k = 0; k < 3; k++) w.growth.addSchool(1e9);
 
   w.commit();
 }

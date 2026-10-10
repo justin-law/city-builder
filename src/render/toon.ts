@@ -65,6 +65,10 @@ export function grassMaterial(): THREE.ShaderMaterial {
       uniform float uZoom, uCell;
       varying vec2 vW;
       float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+      float vnoise(vec2 p) {
+        vec2 i = floor(p), f = p - i, u = f * f * (3.0 - 2.0 * f);
+        return mix(mix(hash(i), hash(i + vec2(1, 0)), u.x), mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), u.x), u.y);
+      }
       void main() {
         vec2 cell = floor(vW / uCell); // about two screen pixels per speckle at any zoom
         float h = hash(cell);
@@ -72,6 +76,10 @@ export function grassMaterial(): THREE.ShaderMaterial {
         vec3 base = vec3(0.37, 0.62, 0.25);
         vec3 dark = vec3(0.31, 0.55, 0.22);
         vec3 light = vec3(0.45, 0.70, 0.30);
+        // Field patches a couple of hundred metres across: lush, dry (Texas summer) and mown.
+        float n = vnoise(vW / 230.0) * 0.7 + vnoise(vW / 70.0 + 13.0) * 0.3;
+        vec3 tone = n < 0.38 ? vec3(0.06, 0.02, -0.02) : n > 0.66 ? vec3(-0.04, -0.03, -0.01) : vec3(0.0);
+        base += tone; dark += tone; light += tone;
         vec3 c = h < 0.12 ? mix(base, dark, k) : h > 0.9 ? mix(base, light, k) : base;
         gl_FragColor = vec4(pow(c, vec3(2.2)), 1.0);
       }`,

@@ -2,7 +2,7 @@ import { CAR_LEN, CLOCK_SCALE, DAY_START, IDM, SIM_DT } from '../config';
 import { buildLaneGraph, pieceAt, projectOnPiece, type LaneGraph } from '../net/lanes';
 import type { NetSnapshot } from '../net/network';
 
-export type SimKind = 'house' | 'rowhouse' | 'apartments' | 'megamart' | 'office' | 'tower' | 'strip' | 'shops' | 'burger' | 'gas';
+export type SimKind = 'house' | 'rowhouse' | 'apartments' | 'megamart' | 'office' | 'tower' | 'strip' | 'shops' | 'burger' | 'gas' | 'school';
 
 export interface SimBuilding {
   id: number;

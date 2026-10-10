@@ -2,7 +2,7 @@ import { add, bez, dist, mul, right, tangent, type Cubic, type V2 } from '../net
 import type { RoadNetwork, RSeg } from '../net/network';
 import { ROAD_TYPES } from '../net/roadTypes';
 
-export type BuildingKind = 'house' | 'rowhouse' | 'apartments' | 'megamart' | 'office' | 'tower' | 'strip' | 'shops' | 'burger' | 'gas';
+export type BuildingKind = 'house' | 'rowhouse' | 'apartments' | 'megamart' | 'office' | 'tower' | 'strip' | 'shops' | 'burger' | 'gas' | 'school';
 
 /** Homes of any kind. */
 export const isHome = (k: BuildingKind) => k === 'house' || k === 'rowhouse' || k === 'apartments';
@@ -22,7 +22,7 @@ export interface Block {
   d: number;
   h: number;
   color: string;
-  roof?: 'gable' | 'flat';
+  roof?: 'gable' | 'hip' | 'flat';
   /** Gable rise in metres (default 2.6). */
   rise?: number;
   /** Roof colour for gables (default: the house's roof marker). */
@@ -106,6 +106,69 @@ function rooftop(b: Building, rnd: () => number, u: number, v: number, w: number
   if (rnd() < 0.35) b.blocks.push({ u: u + w * 0.2, v: v - d * 0.2, w: 0.6, d: 0.6, h: 10 + rnd() * 12, y0: y, color: '#c8c8c0', plain: true }); // antenna
 }
 
+const BRICK = ['#a8553f', '#b86b4a', '#8e4a3a', '#c9a77c', '#d9cdb5', '#9a6b52', '#c4b49a'];
+const CORNICE = ['#e8e2d4', '#d9cdb5', '#5a5248', '#efe9dc'];
+const PARKED = ['#d8d8d8', '#2a2a2e', '#f4f4f0', '#8a8f96', '#b83a32', '#2f4f8f', '#5a6470', '#e0d6c0'];
+
+/** Static parked cars on a lot's stalls (or a garage deck at height y): pure scenery. */
+function parkCars(b: Building, rnd: () => number, from: number, fill: number, y = 0): void {
+  for (let i = from; i < b.spaces.length; i++) {
+    if (rnd() > fill) continue;
+    const s = b.spaces[i];
+    // Back into lot coordinates: spaces store world positions, blocks want (u, v).
+    const dx = s.x - b.ox, dy = s.y - b.oy;
+    const u = dx * b.ux + dy * b.uy, v = dx * b.vx + dy * b.vy;
+    b.blocks.push({ u, v, w: 1.9, d: 4.4, h: 1.4, y0: y, color: PARKED[(rnd() * PARKED.length) | 0], plain: true });
+  }
+}
+
+/**
+ * Downtown filler between the towers, as in real American downtowns: old brick
+ * and stone mid-rises built out to the sidewalk, multi-storey parking garages,
+ * and surface lots where buildings used to be. Returns false to build a tower.
+ */
+function downtownFiller(b: Building, rnd: () => number): boolean {
+  const r = rnd();
+  if (r < 0.26) { // a row of mid-rises built to the lot line
+    let u = -b.w / 2 + 1, tallest = 0;
+    while (u < b.w / 2 - 8) {
+      const w = Math.min(b.w / 2 - 1 - u, 14 + rnd() * 12), h = 12 + rnd() * 26 * Math.min(1.4, towerScale);
+      const d = 30 + rnd() * 16, brick = BRICK[(rnd() * BRICK.length) | 0];
+      b.blocks.push({ u: u + w / 2, v: 2 + d / 2, w: w - 0.3, d, h, color: brick, roof: 'flat', glass: '#3d4d6b' });
+      b.blocks.push({ u: u + w / 2, v: 2 + d / 2, w: w + 0.3, d: d + 0.3, h: 1, y0: h, color: CORNICE[(rnd() * CORNICE.length) | 0], plain: true });
+      if (rnd() < 0.4) rooftop(b, rnd, u + w / 2, 2 + d / 2, w, d, h + 1);
+      tallest = Math.max(tallest, h);
+      u += w;
+    }
+    b.paved.push({ u: 0, v: 1, w: b.w, d: 2, noApron: true });
+    for (let k = 0; k < 4; k++) b.spaces.push(localSpace(b, -b.w / 2 + 4 + k * 3, b.d - 4, 1));
+    b.jobs = Math.round(60 + tallest * 3);
+    return true;
+  }
+  if (r < 0.4) { // parking garage: open decks with cars on the roof
+    const levels = 4 + ((rnd() * 4) | 0), lh = 3.1, gw = 44, gd = 40, cu = -2, cv = 23;
+    b.blocks.push({ u: cu, v: cv, w: gw - 1.2, d: gd - 1.2, h: levels * lh, color: '#4b4f57', roof: 'flat', plain: true });
+    for (let l = 0; l <= levels; l++) b.blocks.push({ u: cu, v: cv, w: gw, d: gd, h: 0.9, y0: l * lh - (l ? 0.9 : 0), color: '#d2cdc2', plain: true });
+    b.blocks.push({ u: cu + gw / 2 - 3, v: cv - gd / 2 + 3, w: 5, d: 5, h: levels * lh + 3, color: '#c7bfae', roof: 'flat', plain: true }); // stair tower
+    b.blocks.push({ u: cu - gw / 2 + 6, v: 2.5, w: 8, d: 1, h: 2.2, color: '#d9b23a', plain: true }); // PARK sign band
+    const n = b.spaces.length;
+    for (let row = 0; row < 4; row++) for (let k = 0; k < 13; k++) b.spaces.push(localSpace(b, cu - gw / 2 + 3 + k * 3, cv - gd / 2 + 4 + row * 10.5, row % 2 ? -1 : 1));
+    parkCars(b, rnd, n, 0.75, levels * lh);
+    b.paved.push({ u: 18, v: 2, w: 8, d: 4 });
+    b.jobs = 15;
+    return true;
+  }
+  if (r < 0.5) { // surface lot
+    const n = b.spaces.length;
+    stallRows(b, -b.w / 2 + 2, b.w / 2 - 2, 2, b.d - 2);
+    parkCars(b, rnd, n, 0.7);
+    b.blocks.push({ u: -b.w / 2 + 5, v: 3.5, w: 2.4, d: 2.4, h: 2.6, color: '#e8e2d4', roof: 'flat', plain: true }); // pay booth
+    b.jobs = 4;
+    return true;
+  }
+  return false;
+}
+
 /**
  * A downtown tower in one of six styles: stepped setbacks, a slim slab, twin
  * towers on a podium, a spire, Art Deco stone with a crown, or a wide glass
@@ -114,6 +177,7 @@ function rooftop(b: Building, rnd: () => number, u: number, v: number, w: number
 function towerLayout(b: Building, rnd: () => number): void {
   const H = (45 + rnd() * 70) * towerScale * (rnd() < 0.15 ? 1.5 : 1);
   const glass = GLASS_TONES[(rnd() * GLASS_TONES.length) | 0], stone = STONE[(rnd() * STONE.length) | 0], accent = ACCENTS[(rnd() * ACCENTS.length) | 0];
+  if (downtownFiller(b, rnd)) return;
   const style = (rnd() * 6) | 0;
   const cu = -6, cv = 24; // footprint centre, leaving a strip for the garage entrance
   switch (style) {
@@ -174,69 +238,95 @@ function apartmentLayout(b: Building, rnd: () => number): void {
   stallRows(b, -21, 4, 22, 44);
   b.households = Math.round(floors * 6);
 }
-const TRIM = '#f4f2ec', GARAGE_DOOR = '#ece8dd', FRONT_DOORS = ['#6b3f2a', '#2f4a6b', '#7a2a2a', '#2e5a3e'];
+const GARAGE_DOOR = '#ece8dd', FRONT_DOORS = ['#6b3f2a', '#2f4a6b', '#7a2a2a', '#2e5a3e'];
+
+// Real suburbs (satellite views of Plano, Frisco): grey and brown shingle hip roofs, a few colourful ones.
+const REAL_ROOFS = ['#5d5a57', '#6e655c', '#4f4c4a', '#7a6a5a', '#5b5f66', '#8a7560', '#45494f'];
+// Brick, stone and stucco: most Texas tract homes.
+const REAL_WALLS = ['#e6d2aa', '#c0674c', '#cf9468', '#f0e4c8', '#d4ccbd', '#f7f3ea', '#bccaa6', '#a8553f'];
+const FENCE = '#a9825a', POOL = '#3fb8ea', COPING = '#e8e2d4';
 
 /**
- * A suburban house: ranch, two-storey or split-level, usually with an attached
- * two-car garage and a double driveway. Narrow lots (around cul-de-sac bulbs)
- * get a smaller house with a single driveway.
+ * A suburban house, modelled on satellite views of Sun Belt suburbs: a big
+ * footprint filling most of an 18 m lot (2 m side yards), usually a hip roof in
+ * shingle tones, an attached front-loading garage with a double driveway, a
+ * fenced back yard (often with a pool) and a street tree out front. Narrow lots
+ * around cul-de-sac bulbs get a smaller house.
  */
 function houseLayout(b: Building, rnd: () => number): void {
-  const wall = HOUSE_COLORS[(rnd() * HOUSE_COLORS.length) | 0], roof = ROOF_COLORS[(rnd() * ROOF_COLORS.length) | 0];
+  const wall = rnd() < 0.6 ? REAL_WALLS[(rnd() * REAL_WALLS.length) | 0] : HOUSE_COLORS[(rnd() * HOUSE_COLORS.length) | 0];
+  const roof = rnd() < 0.65 ? REAL_ROOFS[(rnd() * REAL_ROOFS.length) | 0] : ROOF_COLORS[(rnd() * ROOF_COLORS.length) | 0];
   const door = FRONT_DOORS[(rnd() * FRONT_DOORS.length) | 0];
   const gs = rnd() < 0.5 ? -1 : 1; // garage side
   const style = rnd(), narrow = b.w < 16;
-  const setback = 7 + rnd() * 3;
-  const md = 9 + rnd() * 2.5;
+  const setback = 6.5 + rnd() * 2;
+  const roofType: 'hip' | 'gable' = rnd() < 0.7 ? 'hip' : 'gable';
   b.blocks.push({ u: 0, v: 0, w: 0, d: 0, h: 0.01, color: roof }); // roof colour marker (no geometry)
+  const side = 2; // side yards
+  const W = b.w - 2 * side;
+  let back: number; // where the house ends (back yard starts)
   if (narrow) {
-    const mw = b.w - 4;
-    const h = style < 0.5 ? 3.4 : 6.2;
-    b.blocks.push({ u: -gs * 1, v: setback + md / 2, w: mw, d: md, h, color: wall, roof: 'gable', rise: h > 5 ? 2.6 : 1.9 });
-    b.blocks.push({ u: -gs * 1 + gs * mw * 0.15, v: setback - 0.06, w: 1.1, d: 0.12, h: 2.1, color: door, plain: true });
-    const du = gs * (b.w / 2 - 1.8);
-    b.paved.push({ u: du, v: setback / 2 + 2, w: 3, d: setback + 4, color: DRIVEWAY });
-    b.spaces.push(localSpace(b, du, 3, 1), localSpace(b, du, 8.5, 1));
+    const md = 11 + rnd() * 2, h = style < 0.5 ? 3.5 : 6.2;
+    b.blocks.push({ u: 0, v: setback + md / 2, w: W, d: md, h, color: wall, roof: roofType, rise: h > 5 ? 2.6 : 2 });
+    b.blocks.push({ u: -gs * W * 0.2, v: setback - 0.06, w: 1.1, d: 0.12, h: 2.1, color: door, plain: true });
+    b.blocks.push({ u: gs * W * 0.22, v: setback - 0.06, w: 3, d: 0.12, h: 2.3, color: GARAGE_DOOR, plain: true });
+    b.paved.push({ u: gs * W * 0.22, v: setback / 2, w: 3.4, d: setback, color: DRIVEWAY });
+    b.spaces.push(localSpace(b, gs * W * 0.22, 2.8, 1), localSpace(b, gs * W * 0.22, setback - 1.2, 1));
+    back = setback + md;
   } else {
-    const ranch = style < 0.42, colonial = style >= 0.42 && style < 0.75;
-    const mw = ranch ? 11 + rnd() : colonial ? 9.5 + rnd() : 10.5;
-    const h = ranch ? 3.4 : colonial ? 6.4 : 4.8;
-    const garage = rnd() < 0.85;
-    const gw = 5.8, gd = 7;
-    const total = mw + (garage ? gw : 0);
-    const hu = -gs * (total / 2 - mw / 2), gu = gs * (total / 2 - gw / 2);
-    b.blocks.push({ u: hu, v: setback + md / 2, w: mw, d: md, h, color: wall, roof: 'gable', rise: ranch ? 1.9 : 2.8 });
-    if (style >= 0.75) b.blocks.push({ u: hu - gs * mw * 0.22, v: setback + md * 0.35, w: mw * 0.45, d: md * 0.7, h: 6.2, color: wall, roof: 'gable', rise: 2.2 }); // split-level wing
-    b.blocks.push({ u: hu + gs * mw * 0.12, v: setback - 0.06, w: 1.1, d: 0.12, h: 2.1, color: door, plain: true });
-    if (garage) {
-      const gv = setback - 1 + gd / 2;
-      b.blocks.push({ u: gu, v: gv, w: gw, d: gd, h: 3.1, color: wall, roof: 'gable', rise: 1.5, plain: true, roofColor: roof });
-      b.blocks.push({ u: gu, v: gv - gd / 2 - 0.06, w: gw - 1.2, d: 0.12, h: 2.3, color: GARAGE_DOOR, plain: true });
-      b.paved.push({ u: gu, v: (setback - 1) / 2, w: 5.2, d: setback - 1, color: DRIVEWAY });
-      b.spaces.push(localSpace(b, gu - 1.3, 3.2, 1), localSpace(b, gu + 1.3, 3.2, 1));
-    } else {
-      const du = gs * (b.w / 2 - 2);
-      b.paved.push({ u: du, v: setback / 2 + 3, w: 3, d: setback + 6, color: DRIVEWAY });
-      b.spaces.push(localSpace(b, du, 3, 1), localSpace(b, du, 8.5, 1));
-    }
-    if (rnd() < 0.3) b.blocks.push({ u: hu, v: setback - 1.2, w: mw * 0.5, d: 2.2, h: 0.25, color: TRIM, plain: true }); // front porch
-    // Flower beds along the front of the house.
+    const twoStorey = style > 0.55;
+    const md = 12 + rnd() * 2.5;
+    const gw = 6.4, gd = 7.2;
+    // Garage wing sticks forward of the house on the garage side; the house fills the rest of the width.
+    const mw = W - gw + 1.5;
+    const hu = -gs * (W / 2 - mw / 2), gu = gs * (W / 2 - gw / 2);
+    const h = twoStorey ? 6.4 : 3.6;
+    b.blocks.push({ u: hu, v: setback + 2 + md / 2, w: mw, d: md, h, color: wall, roof: roofType, rise: twoStorey ? 2.8 : 2.2 });
+    b.blocks.push({ u: gu, v: setback + gd / 2, w: gw, d: gd, h: 3.2, color: wall, roof: roofType, rise: 1.6, plain: true, roofColor: roof });
+    b.blocks.push({ u: gu, v: setback - 0.06, w: gw - 1.4, d: 0.12, h: 2.3, color: GARAGE_DOOR, plain: true });
+    b.blocks.push({ u: hu + gs * mw * 0.15, v: setback + 2 - 0.06, w: 1.1, d: 0.12, h: 2.1, color: door, plain: true });
+    b.paved.push({ u: gu, v: setback / 2, w: 5.4, d: setback, color: DRIVEWAY });
+    b.spaces.push(localSpace(b, gu - 1.3, setback / 2, 1), localSpace(b, gu + 1.3, setback / 2, 1));
+    // Front walk and flower beds.
+    b.paved.push({ u: hu + gs * mw * 0.15, v: (setback + 2) / 2, w: 1.2, d: setback + 2, color: COPING, noApron: true });
     const fl = FLOWERS[(rnd() * FLOWERS.length) | 0];
-    for (const k of [-0.3, 0.3]) if (rnd() < 0.75) b.blocks.push({ u: hu + k * mw, v: setback - 0.7, w: mw * 0.28, d: 1.1, h: 0.5, color: fl, plain: true });
+    if (rnd() < 0.7) b.blocks.push({ u: hu - gs * mw * 0.2, v: setback + 1.4, w: mw * 0.35, d: 1, h: 0.5, color: fl, plain: true });
+    back = setback + 2 + md;
+  }
+  // Fenced back yard (wood privacy fence on three sides), sometimes with a pool.
+  const yard = b.d - back - 0.3;
+  if (yard > 4) {
+    const fv = back + yard / 2;
+    for (const su of [-1, 1]) b.blocks.push({ u: su * (b.w / 2 - 0.15), v: fv, w: 0.15, d: yard, h: 1.8, color: FENCE, plain: true });
+    b.blocks.push({ u: 0, v: b.d - 0.3, w: b.w - 0.3, d: 0.15, h: 1.8, color: FENCE, plain: true });
+    if (!narrow && rnd() < 0.28 && yard > 9) {
+      const pu = (rnd() - 0.5) * (b.w - 12), pv = back + yard * 0.55;
+      b.blocks.push({ u: pu, v: pv, w: 5.6, d: 9, h: 0.06, color: COPING, plain: true });
+      b.blocks.push({ u: pu, v: pv, w: 4.4, d: 7.8, h: 0.08, color: POOL, plain: true });
+    }
   }
   b.trees = [];
-  if (rnd() < 0.7) b.trees.push({ u: (rnd() - 0.5) * (b.w - 6), v: b.d - 4 - rnd() * 3, s: 0.8 + rnd() * 0.4 });
-  if (rnd() < 0.3) b.trees.push({ u: -gs * (b.w / 2 - 2.5), v: 3.5, s: 0.6 + rnd() * 0.3 });
+  if (rnd() < 0.6) b.trees.push({ u: (rnd() - 0.5) * (b.w - 6), v: Math.min(b.d - 3, back + 3 + rnd() * Math.max(1, yard - 6)), s: 0.85 + rnd() * 0.45 });
+  if (rnd() < 0.55) b.trees.push({ u: -gs * (b.w / 2 - 3), v: 1.2, s: 0.7 + rnd() * 0.3 }); // street tree
 }
 
 /** Rows of parking stalls filling a rectangle, cars nose-in, aisles between double rows. */
+const ISLAND = '#5d9e3c';
+
 function stallRows(b: Building, u0: number, u1: number, v0: number, v1: number): void {
   const stallW = 2.7, stallD = 5.5, aisle = 7;
   b.paved.push({ u: (u0 + u1) / 2, v: (v0 + v1) / 2, w: u1 - u0, d: v1 - v0, stalls: true });
+  const big = u1 - u0 > 30; // big lots get planted islands every ten stalls, as city codes require
   let v = v0 + 1;
   let facing = 1;
   while (v + stallD <= v1 - 0.5) {
-    for (let u = u0 + 1 + stallW / 2; u <= u1 - 1 - stallW / 2; u += stallW) {
+    let k = 0;
+    for (let u = u0 + 1 + stallW / 2; u <= u1 - 1 - stallW / 2; u += stallW, k++) {
+      if (big && k % 11 === 5) {
+        b.blocks.push({ u, v: v + stallD / 2, w: stallW - 0.3, d: stallD - 0.3, h: 0.25, color: ISLAND, plain: true });
+        (b.trees ??= []).push({ u, v: v + stallD / 2, s: 0.8 });
+        continue;
+      }
       b.spaces.push(localSpace(b, u, v + stallD / 2, facing));
     }
     v += stallD;
@@ -260,7 +350,50 @@ function localSpace(b: Building, u: number, v: number, facing: number): Space {
   return { x: p.x, y: p.y, a: Math.atan2(b.vy * facing, b.vx * facing) };
 }
 
+/**
+ * A suburban high school, as seen from above anywhere in Texas: a sprawling
+ * one/two-storey brick building with a gym, a big parking lot, and a football
+ * stadium ringed by a running track, plus a practice diamond.
+ */
+function schoolLayout(b: Building, rnd: () => number): void {
+  const brick = ['#b86b4a', '#c9a77c', '#a8553f', '#d4b896'][(rnd() * 4) | 0];
+  const flip = rnd() < 0.5 ? -1 : 1; // stadium side
+  // Building: a long classroom wing, a cross wing and a tall gym.
+  b.blocks.push({ u: -flip * 12, v: 24, w: 66, d: 18, h: 8, color: brick, roof: 'flat' });
+  b.blocks.push({ u: -flip * 36, v: 44, w: 18, d: 30, h: 4.5, color: brick, roof: 'flat' });
+  b.blocks.push({ u: -flip * 8, v: 44, w: 28, d: 22, h: 11, color: '#e3dccb', roof: 'flat', plain: true });
+  b.blocks.push({ u: -flip * 12, v: 14.5, w: 14, d: 2.5, h: 4, color: '#2c5aa0', plain: true }); // entrance canopy
+  b.paved.push({ u: -flip * 12, v: 7, w: 16, d: 14, noApron: true });
+  // Parking for staff and seniors.
+  const n = b.spaces.length;
+  stallRows(b, flip > 0 ? 24 : -54, flip > 0 ? 54 : -24, 3, 40);
+  parkCars(b, rnd, n, 0.55);
+  b.paved.push({ u: flip * 39, v: 1.5, w: 9, d: 3 });
+  // Stadium: track around the football field, home and visitor stands.
+  const su = flip * 20, sv = 96;
+  b.blocks.push({ u: su, v: sv, w: 38, d: 74, h: 0.06, color: '#b5523b', plain: true });
+  b.blocks.push({ u: su, v: sv, w: 24, d: 56, h: 0.09, color: '#3f9c32', plain: true });
+  for (const e of [-1, 1]) b.blocks.push({ u: su, v: sv + e * 25, w: 24, d: 6, h: 0.1, color: '#c0392b', plain: true }); // end zones
+  for (let k = -3; k <= 3; k++) b.blocks.push({ u: su, v: sv + k * 6, w: 24, d: 0.35, h: 0.11, color: '#f4f4f0', plain: true });
+  for (const e of [-1, 1]) for (let r = 0; r < 3; r++) {
+    b.blocks.push({ u: su + e * (21.5 + r * 1.4), v: sv, w: 1.4, d: 40, h: 1.2 + r * 1.2, color: r % 2 ? '#a7abb2' : '#8d9198', plain: true });
+  }
+  b.blocks.push({ u: su + 25.5, v: sv, w: 1.6, d: 14, h: 6.5, color: '#2c5aa0', plain: true }); // press box
+  for (const e of [-1, 1]) b.blocks.push({ u: su, v: sv + e * 34, w: 0.6, d: 0.6, h: 8, color: '#f2d64a', plain: true }); // goal posts
+  // Practice diamond on the other side.
+  const du = -flip * 30, dv = 98;
+  b.blocks.push({ u: du, v: dv, w: 30, d: 30, h: 0.06, color: '#4fae3a', plain: true });
+  b.blocks.push({ u: du, v: dv + 4, w: 13, d: 13, h: 0.08, color: '#c49a6c', plain: true });
+  b.trees = [];
+  for (let v = 60; v < b.d - 4; v += 12) b.trees.push({ u: -flip * (b.w / 2 - 3), v, s: 0.9 + rnd() * 0.3 });
+  for (let u = -b.w / 2 + 6; u < b.w / 2 - 4; u += 13) b.trees.push({ u, v: b.d - 3, s: 0.9 + rnd() * 0.3 });
+}
+
 export const KINDS: Record<BuildingKind, KindInfo> = {
+  school: {
+    name: 'High School', w: 112, d: 138, jobs: 110, households: 0, cost: 0,
+    layout: schoolLayout,
+  },
   house: {
     name: 'House', w: 18, d: 32, jobs: 0, households: 1, cost: 0,
     layout: houseLayout,

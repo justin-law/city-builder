@@ -5,7 +5,7 @@ import { curveSamples, lotCorners, roadOverLot } from './buildings';
 import type { World } from './world';
 
 /** Street spacing that fits two rows of back-to-back lots (32 m deep each) plus the street. */
-const ROW = 80;
+const ROW = 82;
 
 /**
  * A suburban "pod": a curving spine street off an arterial, with cul-de-sacs
@@ -38,7 +38,7 @@ export function layPod(w: World, start: V2, dir: V2, opts: { length?: number; br
     const t = d / total, p = bez(spine, t);
     for (const side of [1, -1]) {
       const out = mul(perp, side), len = bl * (0.8 + rnd() * 0.35);
-      const c = quadToCubic(p, add(add(p, mul(out, len * 0.55)), mul(dir, (rnd() - 0.5) * 12)), add(add(p, mul(out, len)), mul(dir, (rnd() - 0.5) * 16)));
+      const c = quadToCubic(p, add(add(p, mul(out, len * 0.55)), mul(dir, (rnd() - 0.5) * 4)), add(add(p, mul(out, len)), mul(dir, (rnd() - 0.5) * 5)));
       if (clear(w, curveSamples(c).slice(5), (sg) => notFrom(sg) && !spineIds.has(sg.id), 26)) branches.push(c);
     }
   }

@@ -87,7 +87,7 @@ function buildOne(b: Building): Chunk {
     }
     // Stall lines: one line along each parked car's left side
     for (const sp of b.spaces) {
-      if (b.kind === 'house' || b.kind === 'rowhouse' || b.kind === 'shops' || b.kind === 'tower' || b.kind === 'gas') break;
+      if (b.kind === 'house' || b.kind === 'rowhouse' || b.kind === 'shops' || b.kind === 'gas' || (b.kind === 'tower' && !b.paved.some((p) => p.stalls))) break;
       const hx = Math.cos(sp.a), hy = Math.sin(sp.a);
       const lx = sp.x - hy * 1.35, ly = sp.y + hx * 1.35;
       m.box(lx, ly, 5.2, 0.12, 0.04, 0.02, hx, hy, LINE);
@@ -108,9 +108,10 @@ function buildOne(b: Building): Chunk {
       const y0 = k.y0 ?? 0;
       m.box(c.x, c.y, k.w, k.d, y0, k.h, b.ux, b.uy, k.color);
       if (!k.plain) windows(m, b, k);
-      if (k.roof === 'gable') {
+      if (k.roof === 'gable' || k.roof === 'hip') {
         const roofColor = k.roofColor ?? b.blocks.find((r) => r.h < 0.05)?.color ?? '#7a4a3a';
-        gable(m, b, k.u, k.v, k.w + 0.6, k.d + 0.6, y0 + k.h, k.rise ?? 2.6, roofColor);
+        if (k.roof === 'hip') hip(m, b, k.u, k.v, k.w + 0.7, k.d + 0.7, y0 + k.h, k.rise ?? 2.4, roofColor);
+        else gable(m, b, k.u, k.v, k.w + 0.6, k.d + 0.6, y0 + k.h, k.rise ?? 2.6, roofColor);
       }
     }
     // Yard trees: a few triangles each, baked into the lot's mesh.
@@ -185,6 +186,29 @@ function windows(m: MeshBuilder, b: Building, k: Building['blocks'][number]): vo
         quad(mid - 0.7, mid + 0.7, y0, y0 + 1.5, glass);
       }
     }
+  }
+}
+
+/** Hip roof: four slopes up to a ridge along the longer side (or a pyramid on a square). */
+function hip(m: MeshBuilder, b: Building, u: number, v: number, w: number, d: number, y0: number, rise: number, color: string): void {
+  const P = (du: number, dv: number, y: number) => { const p = localPoint(b, u + du, v + dv); return [p.x, y, -p.y]; };
+  const along = w >= d, half = Math.abs(w - d) / 2, top = y0 + rise;
+  const rA = along ? P(-half, 0, top) : P(0, -half, top), rB = along ? P(half, 0, top) : P(0, half, top);
+  const c = [P(-w / 2, -d / 2, y0), P(w / 2, -d / 2, y0), P(w / 2, d / 2, y0), P(-w / 2, d / 2, y0)];
+  const base = new THREE.Color(color), dark = base.clone().multiplyScalar(0.82);
+  // Each slope: its eave edge and the ridge point(s) above it; wind every face to point up.
+  const up = (a: number[], bb: number[], cc: number[], col: THREE.Color) => {
+    const ny = (bb[2] - a[2]) * (cc[0] - a[0]) - (bb[0] - a[0]) * (cc[2] - a[2]);
+    if (ny >= 0) m.tri(a, bb, cc, col); else m.tri(a, cc, bb, col);
+  };
+  if (along) {
+    up(c[0], c[1], rB, base); up(c[0], rB, rA, base); // front slope
+    up(c[2], c[3], rA, dark); up(c[2], rA, rB, dark); // back slope
+    up(c[3], c[0], rA, dark); up(c[1], c[2], rB, base); // ends
+  } else {
+    up(c[1], c[2], rB, base); up(c[1], rB, rA, base);
+    up(c[3], c[0], rA, dark); up(c[3], rA, rB, dark);
+    up(c[0], c[1], rA, base); up(c[2], c[3], rB, dark);
   }
 }
 

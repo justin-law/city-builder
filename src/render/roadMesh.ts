@@ -13,6 +13,19 @@ type Sample = { x: number; y: number; h: number; tx: number; ty: number };
 /** Point offset `o` metres to the right of the centreline sample, at height dy above the road. */
 const at = (p: Sample, o: number, dy = 0) => [p.x + p.ty * o, p.h + LIFT + dy, -(p.y - p.tx * o)];
 
+const CURB = '#cfc9bb', MEDIAN = '#5d9e3c';
+
+/** Octahedron tree crown centred at height y. */
+function crown(m: MeshBuilder, x: number, y2d: number, y: number, r: number, color: string): void {
+  const top = [x, y + r * 0.9, -y2d], bot = [x, y - r * 0.8, -y2d];
+  const ring = [[x + r, y, -y2d], [x, y, -y2d - r], [x - r, y, -y2d], [x, y, -y2d + r]];
+  for (let i = 0; i < 4; i++) {
+    const a = ring[i], c = ring[(i + 1) % 4];
+    m.tri(a, c, top, color);
+    m.tri(c, a, bot, color);
+  }
+}
+
 function ribbon(m: MeshBuilder, pts: Sample[], o0: number, o1: number, color: string, dy = 0): void {
   for (let i = 0; i < pts.length - 1; i++) {
     const a = pts[i], b = pts[i + 1];
@@ -60,6 +73,18 @@ function buildSegment(s: NetSnapshot['segs'][number], sh: ReturnType<typeof segS
     for (const side of [-1, 1]) {
       for (let k = 1; k < s.lanes; k++) stripe(m, pts, side * (med + k * LANE_W), 0.12, WHITE, true);
       stripe(m, pts, side * (med + s.lanes * LANE_W), 0.15, WHITE, false);
+    }
+  }
+
+  // Stroads get a raised, planted median with trees, opening up near junctions for turn lanes.
+  if (s.type === 'stroad' && pts.length > 20 && !pts.some((p) => p.h > 1)) {
+    const med = t.median / 2, mid = pts.slice(8, pts.length - 8);
+    ribbon(m, mid, -med + 0.2, med - 0.2, CURB, 0.18);
+    ribbon(m, mid, -med + 0.5, med - 0.5, MEDIAN, 0.22);
+    for (let i = 4; i < mid.length - 4; i += 5) {
+      const p = mid[i];
+      m.box(p.x, p.y, 0.4, 0.4, 0.2, 2.2, 1, 0, '#6b4a2e');
+      crown(m, p.x, p.y, 4.2, 2.1 + ((i * 7) % 5) * 0.12, i % 3 ? '#3f8a2e' : '#4f9a36');
     }
   }
 
