@@ -4,6 +4,7 @@ import type { NetSnapshot } from '../net/network';
 import { ROAD_TYPES } from '../net/roadTypes';
 import { indexNet, sampleShape, segShape } from '../net/shape';
 import { MeshBuilder, joinChunks, type Chunk } from './meshBuilder';
+import { buildBridge, girderDepth } from './bridgeMesh';
 
 const ASPHALT = '#4a4e5c', HIGHWAY = '#424655', WHITE = '#f4f2ea', YELLOW = '#ffc61a', SIDEWALK = '#d6d0c2', CONCRETE = '#b8b2a6';
 const LIFT = 0.06;
@@ -49,7 +50,7 @@ const segCache = new Map<string, { chunk: Chunk; a: number[][]; b: number[][] }>
 
 function segKey(s: NetSnapshot['segs'][number], sh: ReturnType<typeof segShape>): string {
   const f = sh.full;
-  return [s.id, s.type, s.lanes, f.p0.x, f.p0.y, f.p1.x, f.p1.y, f.p2.x, f.p2.y, f.p3.x, f.p3.y, sh.t0.toFixed(4), sh.t1.toFixed(4), sh.heightAt(0), sh.heightAt(1)].join('|');
+  return [s.id, s.type, s.lanes, f.p0.x, f.p0.y, f.p1.x, f.p1.y, f.p2.x, f.p2.y, f.p3.x, f.p3.y, sh.t0.toFixed(4), sh.t1.toFixed(4), sh.heightAt(0), sh.heightAt(1), s.bridge ?? ''].join('|');
 }
 
 function buildSegment(s: NetSnapshot['segs'][number], sh: ReturnType<typeof segShape>) {
@@ -93,19 +94,21 @@ function buildSegment(s: NetSnapshot['segs'][number], sh: ReturnType<typeof segS
     ribbon(m, pts, hw, hw + 1.8, SIDEWALK, 0.12);
     ribbon(m, pts, -hw - 1.8, -hw, SIDEWALK, 0.12);
   }
-  // Viaduct: deck sides, underside and pillars where the road is in the air.
-  for (let i = 0; i < pts.length - 1; i++) {
+  // Viaduct: deck sides, underside and pillars where the road is in the air (bridges draw their own supports).
+  const girder = s.bridge ? girderDepth(s.bridge) : 1.4;
+  for (let i = 0; i < pts.length - 1 && girder > 0; i++) {
     const a = pts[i], b = pts[i + 1];
     if (a.h < 0.5 && b.h < 0.5) continue;
     for (const side of [-1, 1]) {
       const o = side * hw;
-      const top0 = at(a, o), top1 = at(b, o), bot0 = at(a, o, -1.4), bot1 = at(b, o, -1.4);
+      const top0 = at(a, o), top1 = at(b, o), bot0 = at(a, o, -girder), bot1 = at(b, o, -girder);
       if (side > 0) m.quad(top0, bot0, bot1, top1, CONCRETE); else m.quad(top1, bot1, bot0, top0, CONCRETE);
     }
-    m.quad(at(a, hw, -1.4), at(a, -hw, -1.4), at(b, -hw, -1.4), at(b, hw, -1.4), '#7d7a72', [0, -1, 0]);
+    m.quad(at(a, hw, -girder), at(a, -hw, -girder), at(b, -hw, -girder), at(b, hw, -girder), '#7d7a72', [0, -1, 0]);
   }
+  if (s.bridge) buildBridge(m, s.bridge, pts, hw, at);
   let since = 0;
-  for (let i = 1; i < pts.length; i++) {
+  for (let i = 1; i < pts.length && !s.bridge; i++) {
     since += Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y);
     if (since < 32 || pts[i].h < 3) continue;
     since = 0;

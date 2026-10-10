@@ -1,3 +1,5 @@
+import { BRIDGES, type BridgeStyle } from '../net/bridges';
+import { bridgeCost } from '../world/economy';
 import { JUNCTION_TOOLS, type JunctionTool, type Tools, type ToolId } from '../input/tools';
 import { ROAD_TYPES, type RoadTypeId } from '../net/roadTypes';
 import type { SimStats } from '../sim/traffic';
@@ -111,6 +113,9 @@ export class Hud {
       const rb = (e.target as HTMLElement).closest<HTMLElement>('[data-bus]');
       const rid = this.tools.selected?.route;
       if (rb && rid !== undefined) { this.routeAction(rid, rb.dataset.bus!); return; }
+      const bs = (e.target as HTMLElement).closest<HTMLElement>('[data-bridge]');
+      const sid = this.tools.selected?.seg;
+      if (bs && sid !== undefined) { this.restyle(sid, bs.dataset.bridge as BridgeStyle); return; }
       const b = (e.target as HTMLElement).closest<HTMLElement>('[data-control]');
       const node = this.tools.selected?.node;
       if (!b || node === undefined) return;
@@ -191,12 +196,14 @@ export class Hud {
     $('roadOpts').classList.toggle('hidden', t.tool !== 'road');
     $('curveBtn').classList.toggle('on', t.curve);
     $('levelLabel').textContent = ['Ground', 'Elevated', 'High'][t.level];
+    $('bridgeLabel').textContent = t.bridge === 'auto' ? 'Auto' : BRIDGES[t.bridge].name;
   };
 
   bindRoadOpts(): void {
     $('curveBtn').addEventListener('click', () => { this.tools.curve = !this.tools.curve; this.onToolChange(); });
     $('levelUp').addEventListener('click', () => { this.tools.level = Math.min(2, this.tools.level + 1); this.onToolChange(); });
     $('levelDown').addEventListener('click', () => { this.tools.level = Math.max(0, this.tools.level - 1); this.onToolChange(); });
+    $('bridgeBtn').addEventListener('click', () => this.tools.cycleBridge());
   }
 
   onMessage = (text: string, error = false) => {
@@ -381,13 +388,30 @@ export class Hud {
       const dirs = order.map((e, i) => ({ e, i })).filter((x) => x.e.seg === s.id);
       const speeds = dirs.map(({ i }) => (this.edgeRatio ? Math.round(this.edgeRatio[i] * t.speed * 3.6) : Math.round(t.speed * 3.6)));
       const vol = dirs.reduce((m, { i }) => m + (this.edgeVol ? this.edgeVol[i] : 0), 0);
-      this.onInfo(`<h3>${t.name}</h3><p class="hint">${t.blurb}</p>
+      const br = s.bridge ? BRIDGES[s.bridge] : null;
+      const bridgeHtml = s.bridge && br ? `<div class="row"><span>Bridge</span><b>${br.name}</b></div><p class="hint">${br.blurb}</p>
+        <div class="ctl" style="grid-template-columns:1fr 1fr">${(Object.keys(BRIDGES) as BridgeStyle[]).map((k) => `<button data-bridge="${k}"${k === s.bridge ? ' class="on"' : ''}>${BRIDGES[k].name}</button>`).join('')}</div>` : '';
+      this.onInfo(`<h3>${t.name}${s.bridge ? ' bridge' : ''}</h3><p class="hint">${t.blurb}</p>${bridgeHtml}
         <div class="row"><span>Lanes</span><b>${s.lanes} ${t.oneWay ? 'one way' : 'each way'}</b></div>
         <div class="row"><span>Speed limit</span><b>${Math.round(t.speed * 3.6)} km/h</b></div>
         <div class="row"><span>Traffic speed</span><b>${speeds.join(' / ')} km/h</b></div>
         <div class="row"><span>Cars on it now</span><b>${vol.toFixed(1)}</b></div>
         ${t.oneWay ? this.movementHtml(s.id) : ''}`);
     }
+  }
+
+  /** Rebuild a bridge in another style: pay for the new deck over the water. */
+  private restyle(segId: number, style: BridgeStyle): void {
+    const w = this.world, s = w.net.segs.get(segId);
+    if (!s || s.bridge === style) return;
+    const c = w.net.cubic(s);
+    const cost = bridgeCost(c, s.type, s.lanes, style) * (s.type === 'highway' ? 0.5 : 1) * w.constructionShare(s.type);
+    const err = w.economy.trySpend(cost, 'construction');
+    if (err) { this.onMessage(err, true); return; }
+    w.restyleBridge(segId, style);
+    w.commit();
+    this.onMessage(`Rebuilt as a ${BRIDGES[style].name.toLowerCase()} bridge for $${fmt(cost)}.`);
+    this.inspect();
   }
 
   private movementHtml(seg: number): string {

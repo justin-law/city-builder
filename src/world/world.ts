@@ -10,6 +10,9 @@ import { Growth } from './growth';
 import { curveSamples, roadOverLot } from './buildings';
 import { roadWidth } from '../net/roadTypes';
 import { BULB_R } from '../config';
+import { approachLength, autoBridge, type BridgeChoice, type BridgeStyle } from '../net/bridges';
+import { cubicLength } from '../net/geometry';
+import { waterSpans } from './water';
 import { planBuildingFacing } from './buildings';
 import { KINDS, blocked, lotCorners, planBuilding, reattach, type Building, type BuildingKind } from './buildings';
 
@@ -59,10 +62,50 @@ export class World {
   // ------------------------------------------------------------ roads
 
   /** Add a road; highways become two one-way carriageways either side of the drawn line. */
-  addRoad(c: Cubic, type: RoadTypeId, level: number): number[] {
-    if (type !== 'highway') return this.net.addRoad(c, type, level);
-    const gap = highwaySpacing(ROAD_TYPES.highway.lanes) / 2;
-    return [...this.net.addRoad(offsetCubic(c, gap), type, level), ...this.net.addRoad(reverse(offsetCubic(c, -gap)), type, level)];
+  addRoad(c: Cubic, type: RoadTypeId, level: number, bridge: BridgeChoice = 'auto'): number[] {
+    const before = new Set(this.net.segs.keys());
+    if (type !== 'highway') this.net.addRoad(c, type, level);
+    else {
+      const gap = highwaySpacing(ROAD_TYPES.highway.lanes) / 2;
+      this.net.addRoad(offsetCubic(c, gap), type, level);
+      this.net.addRoad(reverse(offsetCubic(c, -gap)), type, level);
+    }
+    this.spanWater([...this.net.segs.keys()].filter((id) => !before.has(id)), bridge);
+    return [...this.net.segs.keys()].filter((id) => !before.has(id));
+  }
+
+  /**
+   * Where new road crosses water, split it at the banks (plus room for the
+   * approach ramps) and make that piece a bridge.
+   */
+  private spanWater(ids: number[], pref: BridgeChoice): void {
+    for (const id of ids) {
+      const s = this.net.segs.get(id);
+      if (!s || s.bridge || s.type === 'ring') continue;
+      const c = this.net.cubic(s), L = cubicLength(c);
+      const spans: { ta: number; tb: number; style: BridgeStyle }[] = [];
+      for (const w of waterSpans(c)) {
+        const style = pref === 'auto' ? autoBridge(s.type, w.len) : pref;
+        const ap = approachLength(style) / L;
+        const ta = Math.max(0, w.ta - ap), tb = Math.min(1, w.tb + ap);
+        const last = spans[spans.length - 1];
+        if (last && ta <= last.tb) last.tb = tb; else spans.push({ ta, tb, style });
+      }
+      // Split from the far end back: the piece left of a split keeps [0, t] of the old curve, rescaled.
+      let cur = id, scale = 1;
+      for (const sp of spans.reverse()) {
+        if (sp.tb < 0.995) { const r = this.net.splitAt(cur, sp.tb / scale); if (r) { cur = r[0]; scale = sp.tb; } }
+        let mid = cur;
+        if (sp.ta > 0.005) { const r = this.net.splitAt(cur, sp.ta / scale); if (r) { mid = r[1]; cur = r[0]; scale = sp.ta; } }
+        this.net.setBridge(mid, sp.style);
+        if (mid === cur) break;
+      }
+    }
+  }
+
+  /** Rebuild a bridge in another style. */
+  restyleBridge(segId: number, style: BridgeStyle): void {
+    this.net.setBridge(segId, style);
   }
 
   saveState() {

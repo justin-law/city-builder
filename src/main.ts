@@ -8,6 +8,7 @@ import { SignalMesh } from './render/signalMesh';
 import { toonMaterial } from './render/toon';
 import { Trees } from './render/trees';
 import { buildUrbanGround, urbanCells } from './render/urban';
+import { buildWaterGeometry } from './render/water';
 import { buildRoadGeometry, TrafficOverlay } from './render/roadMesh';
 import { View } from './render/view';
 import type { FromWorker, ToWorker } from './sim/worker';
@@ -44,6 +45,7 @@ const trees = new Trees();
 view.scene.add(trees.group);
 const urban = new THREE.Mesh(new THREE.BufferGeometry(), staticMat);
 view.scene.add(urban);
+view.scene.add(new THREE.Mesh(buildWaterGeometry(), staticMat)); // rivers, lakes and the sea never change
 
 // ---- simulation worker
 const worker = new Worker(new URL('./sim/worker.ts', import.meta.url), { type: 'module' });

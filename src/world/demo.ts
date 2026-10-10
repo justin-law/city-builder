@@ -19,7 +19,7 @@ export function buildDemoTown(w: World): void {
   w.addRoad(quadToCubic(P(-700, -500), P(-650, 0), P(-700, 500)), 'avenue', 0);
 
   // Elevated highway running north–south east of town, with a diamond interchange at the stroad
-  w.addRoad(straight(P(560, -1100), P(560, 1100)), 'highway', 1);
+  w.addRoad(straight(P(560, -1420), P(560, 1100)), 'highway', 1);
   // Exurbs: avenues across the north and south ends of town, over the highway to new subdivisions.
   for (const y of [-760, 760]) {
     w.addRoad(straight(P(-150, y), P(1150, y)), 'avenue', 0);
@@ -35,12 +35,12 @@ export function buildDemoTown(w: World): void {
     if (plan?.ok) w.place(plan.b);
   };
   place('megamart', 160, -80);
-  place('strip', 300, 50);
+  place('strip', 250, 50);
   place('burger', 40, 30);
   place('gas', -260, -30);
   place('strip', -420, 50);
   place('burger', -500, -30);
-  place('office', 300, -90);
+  place('office', -600, -90);
   place('megamart', -820, 90);
   place('gas', 700, -30);
   w.commit();
@@ -78,6 +78,8 @@ export function buildDemoTown(w: World): void {
   for (const y of [-420, -190, 190, 420]) pod(P(-690, y), -1, seed++, 250);
   for (const x of [330, 700, 930, 1140]) for (const y of [-760, 760]) pod(P(x, y), y > 0 ? 1 : -1, seed++, 280);
   // Fill in: developers keep adding pods off avenues and existing streets while there is clear land.
+  // A suspension bridge from uptown across the estuary to open land in the south.
+  w.addRoad(straight(P(1010, -340), P(1010, -1450)), 'avenue', 0, 'suspension');
   for (let k = 0; k < 40; k++) w.growth.newSubdivision();
   for (let k = 0; k < 3; k++) w.growth.addSchool(1e9);
 

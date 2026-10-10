@@ -23,6 +23,7 @@ npm run build
 | Pixel size | P cycles 2× / 3× chunky pixels and crisp full resolution |
 | Draw a road | Pick a road type, click start, click end (keeps chaining) |
 | Curved road | C, then click start → bend point → end |
+| Bridge style | G cycles Auto / Concrete beam / Stone arch / Cast-iron truss / Suspension / Cable-stayed; inspect a bridge to rebuild it in another style |
 | Overpass height | `[` / `]` while drawing (ground, elevated, high) |
 | Stop drawing | Right-click or Esc |
 | Add / remove a lane | `+` / `−`, then click a road |

@@ -1,3 +1,4 @@
+import { waterDepth } from './water';
 import { add, bez, dist, mul, right, tangent, type Cubic, type V2 } from '../net/geometry';
 import type { RoadNetwork, RSeg } from '../net/network';
 import { ROAD_TYPES } from '../net/roadTypes';
@@ -533,6 +534,13 @@ export { localPoint };
 /** True if the building's lot overlaps a road or another lot. */
 export function blocked(net: RoadNetwork, b: Building, others: Iterable<Building>): boolean {
   const corners = lotCorners(b);
+  // No building in the water (or right on the bank).
+  for (let i = 0; i < 4; i++) {
+    const p = corners[i], q = corners[(i + 1) % 4];
+    if (waterDepth(p.x, p.y) > -3 || waterDepth((p.x + q.x) / 2, (p.y + q.y) / 2) > -3) return true;
+  }
+  const mid = { x: (corners[0].x + corners[2].x) / 2, y: (corners[0].y + corners[2].y) / 2 };
+  if (waterDepth(mid.x, mid.y) > -3) return true;
   const minX = Math.min(...corners.map((c) => c.x)), maxX = Math.max(...corners.map((c) => c.x));
   const minY = Math.min(...corners.map((c) => c.y)), maxY = Math.max(...corners.map((c) => c.y));
   for (const s of net.segs.values()) {

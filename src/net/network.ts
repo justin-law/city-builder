@@ -2,6 +2,9 @@ import {
   bez, closest, curveIntersections, dist, quadToCubic, smoothstep, split, straight, type Cubic, type V2,
 } from './geometry';
 import { ROAD_TYPES, roadWidth, type RoadTypeId } from './roadTypes';
+import { bridgeLift, type BridgeStyle } from './bridges';
+import { cubicLength } from './geometry';
+import { LEVEL_H } from '../config';
 
 export type JunctionControl = 'auto' | 'yield' | 'priority' | 'signal';
 
@@ -24,6 +27,8 @@ export interface RSeg {
   c2: V2;
   type: RoadTypeId;
   lanes: number;
+  /** Set on the piece of road that spans water. */
+  bridge?: BridgeStyle;
 }
 
 export interface NetSnapshot {
@@ -59,9 +64,12 @@ export class RoadNetwork {
   }
 
   /** Height in levels at parameter t (smoothed so ramps ease in and out). */
-  levelAt(s: RSeg, t: number): number {
+  /** Height in levels at t, including a bridge's climb over the water (unless `deck` is false). */
+  levelAt(s: RSeg, t: number, deck = true): number {
     const a = this.nodes.get(s.a)!.level, b = this.nodes.get(s.b)!.level;
-    return a + (b - a) * smoothstep(t);
+    const base = a + (b - a) * smoothstep(t);
+    if (!s.bridge || !deck) return base;
+    return base + bridgeLift(s.bridge, base * LEVEL_H, t, cubicLength(this.cubic(s))) / LEVEL_H;
   }
 
   segsAt(nodeId: number): RSeg[] {
@@ -111,8 +119,9 @@ export class RoadNetwork {
     return n;
   }
 
-  private addSeg(a: number, b: number, c: Cubic, type: RoadTypeId, lanes: number): RSeg {
+  private addSeg(a: number, b: number, c: Cubic, type: RoadTypeId, lanes: number, bridge?: BridgeStyle): RSeg {
     const s: RSeg = { id: this.nextId++, a, b, c1: c.p1, c2: c.p2, type, lanes };
+    if (bridge) s.bridge = bridge;
     this.segs.set(s.id, s);
     return s;
   }
@@ -125,11 +134,31 @@ export class RoadNetwork {
     if (t * len < 2) return this.nodes.get(s.a)!;
     if ((1 - t) * len < 2) return this.nodes.get(s.b)!;
     const [l, r] = split(c, t);
-    const mid = this.addNode(l.p3, this.levelAt(s, t));
+    const mid = this.addNode(l.p3, this.levelAt(s, t, false));
     this.segs.delete(segId);
-    this.addSeg(s.a, mid.id, l, s.type, s.lanes);
-    this.addSeg(mid.id, s.b, r, s.type, s.lanes);
+    this.addSeg(s.a, mid.id, l, s.type, s.lanes, s.bridge);
+    this.addSeg(mid.id, s.b, r, s.type, s.lanes, s.bridge);
     return mid;
+  }
+
+  /** Split a segment at t and return the two new pieces' ids (null if t is too close to an end). */
+  splitAt(segId: number, t: number): [number, number] | null {
+    const s = this.segs.get(segId)!;
+    const mid = this.splitSeg(segId, t);
+    if (mid.id === s.a || mid.id === s.b) return null;
+    let l = -1, r = -1;
+    for (const o of this.segs.values()) {
+      if (o.a === s.a && o.b === mid.id) l = o.id;
+      if (o.a === mid.id && o.b === s.b) r = o.id;
+    }
+    return [l, r];
+  }
+
+  setBridge(id: number, style: BridgeStyle | undefined): void {
+    const s = this.segs.get(id);
+    if (!s) return;
+    if (style) s.bridge = style; else delete s.bridge;
+    this.version++;
   }
 
   /** Snap a point to an existing node, else split a segment there, else make a new node. */

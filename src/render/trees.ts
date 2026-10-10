@@ -6,6 +6,7 @@ import { lotCorners, type Building } from '../world/buildings';
 import { MeshBuilder } from './meshBuilder';
 import { toonMaterial } from './toon';
 import { isUrbanCell } from './urban';
+import { waterDepth } from '../world/water';
 
 /**
  * RollerCoaster Tycoon-style scenery on land that isn't road or lot. As in real
@@ -91,9 +92,13 @@ export class Trees {
     const m = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), sc = new THREE.Vector3(), pos = new THREE.Vector3();
     for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
       const x = -MAP_HALF + (i + 0.15 + 0.7 * hash(i, j, 1)) * CELL, y = -MAP_HALF + (j + 0.15 + 0.7 * hash(i, j, 2)) * CELL;
+      const wd = waterDepth(x, y);
+      if (wd > -5) continue; // shore and water
       const creek = creekField(x, y), belt = 26 + 22 * valueNoise(x / 120 - 40, y / 120);
       const copse = valueNoise(x / 160, y / 160);
-      const p = creek < 5 ? 0 : creek < belt ? 0.6 : creek < belt + 14 ? 0.2 : copse > 0.78 ? 0.45 : 0.025;
+      // Riverbanks and lakeshores are wooded too (except the sea, which gets a beach).
+      const bank = wd > -40 && x < 1150 ? 0.5 : 0;
+      const p = creek < 5 ? 0 : Math.max(bank, creek < belt ? 0.6 : creek < belt + 14 ? 0.2 : copse > 0.78 ? 0.45 : 0.025);
       if (hash(i, j, 3) > p) continue;
       const k = valueNoise(x / 400 + 50, y / 400) > 0.55 ? 1 : 0; // conifer stands and broadleaf woods
       const s = 0.75 + hash(i, j, 4) * 0.6;
@@ -106,7 +111,7 @@ export class Trees {
     const water: number[] = [];
     for (let j = 0; j < WN; j++) for (let i = 0; i < WN; i++) {
       const x = -MAP_HALF + (i + 0.5) * WCELL, y = -MAP_HALF + (j + 0.5) * WCELL;
-      if (creekField(x, y) < 2.6 + 1.2 * valueNoise(x / 90, y / 90)) water.push(j * WN + i);
+      if (creekField(x, y) < 2.6 + 1.2 * valueNoise(x / 90, y / 90) && waterDepth(x, y) < -2) water.push(j * WN + i);
     }
     this.cand = { cell: Int32Array.from(cell), kind: Uint8Array.from(kind), mat: Float32Array.from(mat), col: Float32Array.from(col), water: Int32Array.from(water) };
     return this.cand;

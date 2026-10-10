@@ -3,6 +3,7 @@ import { add, bez, cubicLength, mul, quadToCubic, type Cubic, type V2 } from '..
 import type { RSeg } from '../net/network';
 import { curveSamples, lotCorners, roadOverLot } from './buildings';
 import type { World } from './world';
+import { waterDepth } from './water';
 
 /** Street spacing that fits two rows of back-to-back lots (32 m deep each) plus the street. */
 const ROW = 82;
@@ -53,6 +54,7 @@ function clear(w: World, pts: V2[], counts: (s: RSeg) => boolean, gap: number): 
   for (const q of pts) {
     if (Math.abs(q.x) > MAP_HALF - 60 || Math.abs(q.y) > MAP_HALF - 60) return false;
     if (w.net.nearestSeg(q, gap, counts)) return false;
+    if (waterDepth(q.x, q.y) > -30) return false; // developers don't build bridges
   }
   if (!pts.length) return true;
   const mid = pts[pts.length >> 1];

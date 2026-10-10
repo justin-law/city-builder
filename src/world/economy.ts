@@ -1,5 +1,8 @@
+import { BRIDGES, approachLength, autoBridge, type BridgeChoice } from '../net/bridges';
+import { waterSpans } from './water';
 import { bez, cubicLength, dist, type Cubic, type V2 } from '../net/geometry';
 import type { RoadNetwork } from '../net/network';
+import { roadWidth } from '../net/roadTypes';
 import { ROAD_TYPES, type RoadTypeId } from '../net/roadTypes';
 import type { SimStats } from '../sim/traffic';
 import { isHome, type Building, type BuildingKind } from './buildings';
@@ -24,6 +27,17 @@ export const RATES = {
   /** Approval below this and the council blocks highways and interchanges. */
   vetoApproval: 25,
 };
+
+/** Extra cost of the bridges a road along c would need. */
+export function bridgeCost(c: Cubic, type: RoadTypeId, lanes = ROAD_TYPES[type].lanes, pref: BridgeChoice = 'auto'): number {
+  const width = roadWidth(ROAD_TYPES[type], lanes) * (type === 'highway' ? 2 : 1);
+  let cost = 0;
+  for (const w of waterSpans(c)) {
+    const style = pref === 'auto' ? autoBridge(type, w.len) : pref;
+    cost += (w.len + approachLength(style)) * width * BRIDGES[style].cost;
+  }
+  return cost;
+}
 
 /** Construction cost of a road along c (both directions for two-way roads; air costs extra). */
 export function roadCost(c: Cubic, type: RoadTypeId, level: number, lanes = ROAD_TYPES[type].lanes): number {

@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { Building } from '../world/buildings';
 import { MeshBuilder } from './meshBuilder';
+import { waterDepth } from '../world/water';
 
 /**
  * Downtown ground. Wherever three or more dense lots (towers, apartments, shop
@@ -34,7 +35,12 @@ export function urbanCells(buildings: Iterable<Building>): Set<number> {
     }
   }
   const out = new Set<number>();
-  for (const [k, n] of count) if (n >= MIN_LOTS) out.add(k);
+  for (const [k, n] of count) {
+    if (n < MIN_LOTS) continue;
+    const i = Math.floor(k / 8192) - 4096, j = (k % 8192) - 4096;
+    if (waterDepth((i + 0.5) * URBAN_CELL, (j + 0.5) * URBAN_CELL) > -4) continue; // the waterfront stops at the bank
+    out.add(k);
+  }
   // Homes keep their gardens: no paving over house and rowhouse lots.
   if (out.size) for (const b of list) {
     if (!isYard(b)) continue;

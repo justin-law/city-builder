@@ -2,6 +2,7 @@ import { LEVEL_H } from '../config';
 import { arcTable, bez, dot, smoothstep, subCurve, tAtLength, tangent, type Cubic } from './geometry';
 import type { NetSnapshot, RNode, RSeg } from './network';
 import { ROAD_TYPES, roadWidth } from './roadTypes';
+import { bridgeLift } from './bridges';
 
 /**
  * Shared road geometry, used by both the renderer and the simulation so cars
@@ -76,6 +77,7 @@ export function segShape(idx: NetIndex, s: RSeg): SegShape {
   const rb = Math.min(junctionRadius(idx, s.b), total * 0.4);
   const t0 = tAtLength(table, ra), t1 = tAtLength(table, total - rb);
   const la = idx.nodes.get(s.a)!.level, lb = idx.nodes.get(s.b)!.level;
+  const style = s.bridge;
   return {
     seg: s,
     full,
@@ -83,7 +85,9 @@ export function segShape(idx: NetIndex, s: RSeg): SegShape {
     t1,
     curve: subCurve(full, t0, t1),
     width: widthOf(s),
-    heightAt: (t) => (la + (lb - la) * smoothstep(t)) * LEVEL_H,
+    heightAt: style
+      ? (t) => { const base = (la + (lb - la) * smoothstep(t)) * LEVEL_H; return base + bridgeLift(style, base, t, total); }
+      : (t) => (la + (lb - la) * smoothstep(t)) * LEVEL_H,
   };
 }
 

@@ -6,7 +6,9 @@ import { ROAD_TYPES, roadWidth, highwaySpacing, type RoadTypeId } from '../net/r
 import { lotCorners, type Building, type BuildingKind } from '../world/buildings';
 import type { World } from '../world/world';
 import { INTERCHANGES, type InterchangeKind } from '../world/interchange';
-import { fmt, RATES, roadCost } from '../world/economy';
+import { bridgeCost, fmt, RATES, roadCost } from '../world/economy';
+import { BRIDGES, BRIDGE_ORDER, type BridgeChoice } from '../net/bridges';
+import { waterSpans } from '../world/water';
 import { CAREER } from '../world/career';
 import { checkMovements } from '../net/movements';
 import { smoothstep } from '../net/geometry';
@@ -40,6 +42,8 @@ export class Tools {
   ixFlip = false;
   /** Interchange template size ([ and ] while placing). */
   ixScale = 1;
+  /** Bridge style for new roads over water. */
+  bridge: BridgeChoice = 'auto';
   private pts: V2[] = []; // clicked points of the road being drawn
   private mouse: V2 | null = null;
   private drag: { x: number; y: number; moved: boolean; button: number } | null = null;
@@ -142,6 +146,7 @@ export class Tools {
     else if ((k === 'pageup' || k === ']') && this.tool === 'road') { this.level = Math.min(2, this.level + 1); this.ev.onToolChange(); this.refresh(); }
     else if ((k === 'pagedown' || k === '[') && this.tool === 'road') { this.level = Math.max(0, this.level - 1); this.ev.onToolChange(); this.refresh(); }
     else if (k === 'f' && this.tool === 'interchange') { this.ixFlip = !this.ixFlip; this.ev.onMessage(this.ixFlip ? 'Flipped: loops on the exits' : 'Loops on the entries'); this.refresh(); }
+    else if (k === 'g' && this.tool === 'road') { this.cycleBridge(); }
     else if (k === 'p') { const next = this.view.pixelScale === 2 ? 3 : this.view.pixelScale === 3 ? 1 : 2; this.view.setPixelScale(next); this.ev.onMessage(next === 1 ? 'Pixels: crisp (full resolution)' : `Pixels: ${next}× chunky`); }
     else if (k === 'q') this.view.rotate(Math.PI / 2); // quarter turns, like RCT
     else if (k === 'e') this.view.rotate(-Math.PI / 2);
@@ -237,11 +242,11 @@ export class Tools {
         const c = this.draftCurve(sp)!;
         if (cubicLength(c) < 8) break;
         if (this.draftErr) { this.ev.onMessage(this.draftErr, true); break; }
-        const cost = roadCost(c, this.roadType, this.level) * w.constructionShare(this.roadType);
+        const cost = (roadCost(c, this.roadType, this.level) + bridgeCost(c, this.roadType, undefined, this.bridge)) * w.constructionShare(this.roadType);
         const victims = w.roadVictims(c, this.roadType);
         const err = this.condemnAndPay(victims, cost, this.roadType === 'highway');
         if (err) { this.ev.onMessage(err, true); break; }
-        const ids = w.addRoad(c, this.roadType, this.level);
+        const ids = w.addRoad(c, this.roadType, this.level, this.bridge);
         if (ids.length) {
           let note = '';
           if (this.roadType === 'highway' && w.career) note = ` Ribbon cutting: +${Math.round(w.career.ribbon(cubicLength(c) / 1000))} capital.`;
@@ -540,7 +545,16 @@ export class Tools {
     const homes = victims.reduce((m, b) => m + b.households, 0);
     const condemn = victims.length ? ` + $${fmt(this.world.buyoutCost(victims))} buyouts (${victims.length} building${victims.length > 1 ? 's' : ''}${homes ? `, ${homes} household${homes > 1 ? 's' : ''}` : ''}${this.world.career && homes ? `, ${Math.ceil(homes * CAREER.perHousehold)} capital` : ''})` : '';
     const share = this.world.constructionShare(this.roadType);
-    return `${Math.round(len)} m · ${lanes} lanes · $${fmt(roadCost(c, this.roadType, this.level) * share)}${share < 1 ? ' (after federal aid)' : ''}${condemn}`;
+    const wet = waterSpans(c).reduce((m, s) => m + s.len, 0);
+    const bridge = wet ? ` · ${Math.round(wet)} m bridge (${this.bridge === 'auto' ? 'auto' : BRIDGES[this.bridge].name}, G)` : '';
+    return `${Math.round(len)} m · ${lanes} lanes${bridge} · $${fmt((roadCost(c, this.roadType, this.level) + bridgeCost(c, this.roadType, undefined, this.bridge)) * share)}${share < 1 ? ' (after federal aid)' : ''}${condemn}`;
+  }
+
+  cycleBridge(): void {
+    this.bridge = BRIDGE_ORDER[(BRIDGE_ORDER.indexOf(this.bridge) + 1) % BRIDGE_ORDER.length];
+    this.ev.onToolChange();
+    this.ev.onMessage(this.bridge === 'auto' ? 'Bridges: auto (picked for the road and span)' : `Bridges: ${BRIDGES[this.bridge].name}. ${BRIDGES[this.bridge].blurb}`);
+    this.refresh();
   }
 }
 
