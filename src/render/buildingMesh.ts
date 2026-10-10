@@ -22,8 +22,54 @@ export function buildBuildingGeometry(buildings: Iterable<Building>): THREE.Buff
   return joinChunks(chunks);
 }
 
+const PLAZA = '#d4ccbb', PLAZA_EDGE = '#a9a091', PLAZA_TILE = '#c4bba9', PLANTER = '#8f8577', BENCH = '#6b4a2e';
+const URBAN = new Set(['tower', 'apartments', 'shops']);
+
+/** Seeded per-building randomness (stable, so cached meshes don't change). */
+const rng = (seed: number) => { let s = seed >>> 0; return () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296); };
+
+/**
+ * Downtown ground: a paved plaza under the whole lot, spilling 7 m past its sides
+ * and back so neighbouring plazas merge into continuous city blocks, down to the
+ * kerb at the front. Granite edging, a few paving squares, planters with street
+ * trees and the odd bench.
+ */
+function plaza(m: MeshBuilder, b: Building): void {
+  const M = 7;
+  const c = localPoint(b, 0, (b.d + M - 2.2) / 2 - 1.1);
+  m.box(c.x, c.y, b.w + 2 * M, b.d + M + 2.2, 0, 0.03, b.ux, b.uy, PLAZA);
+  const r = rng(b.id * 2654435761);
+  for (let k = 0; k < 6; k++) { // paving squares
+    const p = localPoint(b, (r() - 0.5) * (b.w - 6), 3 + r() * (b.d - 6));
+    m.box(p.x, p.y, 3 + r() * 3, 3 + r() * 3, 0, 0.035, b.ux, b.uy, PLAZA_TILE);
+  }
+  // Granite base around each ground-level building block.
+  for (const k of b.blocks) {
+    if ((k.y0 ?? 0) > 0 || k.h < 3) continue;
+    const q = localPoint(b, k.u, k.v);
+    m.box(q.x, q.y, k.w + 2.4, k.d + 2.4, 0, 0.06, b.ux, b.uy, PLAZA_EDGE);
+  }
+  // Street trees in planters along the frontage, and a couple on the plaza.
+  for (let u = -b.w / 2 + 4; u <= b.w / 2 - 4; u += 11) {
+    const p = localPoint(b, u, -0.4);
+    m.box(p.x, p.y, 1.8, 1.8, 0, 0.6, b.ux, b.uy, PLANTER);
+    m.box(p.x, p.y, 0.35, 0.35, 0.6, 1.8, b.ux, b.uy, '#6b4a2e');
+    crown(m, p.x, p.y, 3.4, 1.7, YARD_GREENS[(u * 7 + b.id) & 3]);
+  }
+  if (b.kind === 'tower') {
+    for (const su of [-1, 1]) {
+      const p = localPoint(b, su * (b.w / 2 - 6), 4.5);
+      m.box(p.x, p.y, 3.2, 3.2, 0, 0.7, b.ux, b.uy, PLANTER);
+      crown(m, p.x, p.y, 3.6, 2, YARD_GREENS[(b.id + su + 4) & 3]);
+      const q = localPoint(b, su * (b.w / 2 - 11), 4.5);
+      m.box(q.x, q.y, 2.6, 0.7, 0, 0.5, b.ux, b.uy, BENCH);
+    }
+  }
+}
+
 function buildOne(b: Building): Chunk {
   const m = new MeshBuilder();
+  if (URBAN.has(b.kind)) plaza(m, b);
   {
     // Paved areas
     for (const p of b.paved) {

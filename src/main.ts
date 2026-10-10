@@ -7,6 +7,7 @@ import { buildTransit } from './render/transitMesh';
 import { SignalMesh } from './render/signalMesh';
 import { toonMaterial } from './render/toon';
 import { Trees } from './render/trees';
+import { buildUrbanGround, urbanCells } from './render/urban';
 import { buildRoadGeometry, TrafficOverlay } from './render/roadMesh';
 import { View } from './render/view';
 import type { FromWorker, ToWorker } from './sim/worker';
@@ -41,6 +42,8 @@ let transit = new THREE.Group();
 view.scene.add(transit);
 const trees = new Trees();
 view.scene.add(trees.group);
+const urban = new THREE.Mesh(new THREE.BufferGeometry(), staticMat);
+view.scene.add(urban);
 
 // ---- simulation worker
 const worker = new Worker(new URL('./sim/worker.ts', import.meta.url), { type: 'module' });
@@ -119,7 +122,10 @@ world.onChange = () => {
   roads.geometry = buildRoadGeometry(snap);
   lots.geometry.dispose();
   lots.geometry = buildBuildingGeometry(world.buildings.values());
-  trees.update(world.net, world.buildings, world.version);
+  const cells = urbanCells(world.buildings.values());
+  urban.geometry.dispose();
+  urban.geometry = buildUrbanGround(cells);
+  trees.update(world.net, world.buildings, world.version, cells);
   view.scene.remove(transit);
   transit = buildTransit(world.routes);
   view.scene.add(transit);

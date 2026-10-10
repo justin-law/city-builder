@@ -4,6 +4,7 @@ import { bez } from '../net/geometry';
 import type { RoadNetwork } from '../net/network';
 import { lotCorners, type Building } from '../world/buildings';
 import { toonMaterial } from './toon';
+import { isUrbanCell } from './urban';
 
 /**
  * RollerCoaster Tycoon-style scenery: trees fill every bit of land that isn't
@@ -90,7 +91,7 @@ export class Trees {
   }
 
   /** Rebuild tree cover for the current roads and lots (skipped when nothing changed). */
-  update(net: RoadNetwork, buildings: Map<number, Building>, buildingVersion: number): void {
+  update(net: RoadNetwork, buildings: Map<number, Building>, buildingVersion: number, urban?: Set<number>): void {
     const key = `${net.version}:${buildingVersion}:${buildings.size}`;
     if (key === this.key) return;
     this.key = key;
@@ -110,11 +111,15 @@ export class Trees {
       const xs = q.map((p) => p.x), ys = q.map((p) => p.y);
       // The lot's bounding box (slightly generous; a few yard trees go missing, nothing grows through a roof).
       const cx = (Math.min(...xs) + Math.max(...xs)) / 2, cy = (Math.min(...ys) + Math.max(...ys)) / 2;
-      const r = Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)) / 2 + 2;
+      // Downtown lots are paved well past their edges (see the plaza in buildingMesh): no woodland there.
+      const urban = b.kind === 'tower' || b.kind === 'apartments' || b.kind === 'shops';
+      const r = Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)) / 2 + (urban ? 12 : 2);
       mark(cx, cy, r);
     }
     const cd = this.candidates(), total = cd.cell.length;
     const counts = [0, 0];
+    // Paved downtown cells count as occupied too.
+    if (urban) for (let t = 0; t < total; t++) { const c = cd.cell[t], x = -MAP_HALF + ((c % N) + 0.5) * CELL, y = -MAP_HALF + (Math.floor(c / N) + 0.5) * CELL; if (isUrbanCell(urban, x, y)) free[c] = 0; }
     for (let t = 0; t < total; t++) if (free[cd.cell[t]]) counts[cd.kind[t]]++;
     for (const m of this.meshes) { this.group.remove(m); m.dispose(); }
     this.meshes = [0, 1].map((k) => {
