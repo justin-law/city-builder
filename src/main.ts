@@ -1,7 +1,11 @@
 import './styles.css';
 import * as THREE from 'three';
 import { Tools } from './input/tools';
-import { buildBuildingGeometry, buildSigns } from './render/buildingMesh';
+import { buildBuildingGeometry, buildingChunk, buildSigns } from './render/buildingMesh';
+import { Demolitions } from './render/demolition';
+import { bez } from './net/geometry';
+import type { Building } from './world/buildings';
+import type { NetSnapshot } from './net/network';
 import { busGeometry, CarMesh } from './render/carMesh';
 import { buildTransit } from './render/transitMesh';
 import { SignalMesh } from './render/signalMesh';
@@ -9,7 +13,7 @@ import { toonMaterial } from './render/toon';
 import { Trees } from './render/trees';
 import { buildUrbanGround, urbanCells } from './render/urban';
 import { buildWaterGeometry } from './render/water';
-import { buildRoadGeometry, TrafficOverlay } from './render/roadMesh';
+import { buildRoadGeometry, segmentChunk, TrafficOverlay } from './render/roadMesh';
 import { View } from './render/view';
 import type { FromWorker, ToWorker } from './sim/worker';
 import { Hud } from './ui/hud';
@@ -45,6 +49,8 @@ const trees = new Trees();
 view.scene.add(trees.group);
 const urban = new THREE.Mesh(new THREE.BufferGeometry(), staticMat);
 view.scene.add(urban);
+const demolitions = new Demolitions();
+view.scene.add(demolitions.group);
 view.scene.add(new THREE.Mesh(buildWaterGeometry(), staticMat)); // rivers, lakes and the sea never change
 
 // ---- simulation worker
@@ -117,9 +123,35 @@ world.economy.onDay = (l) => {
 hud.showAt = (p) => { view.target = { x: p.x, y: p.y }; view.zoom = Math.min(view.zoom, 350); view.updateCamera(); view.invalidate(); };
 
 let syncTimer = 0;
+let prevBuildings = new Map<number, Building>();
+let prevNet: NetSnapshot | null = null;
+
+/** Play demolition effects for whatever disappeared since the last change (not for loads or new games). */
+function demolish(snap: NetSnapshot): void {
+  const gone = [...prevBuildings.values()].filter((b) => !world.buildings.has(b.id));
+  if (gone.length && gone.length < 300) for (const b of gone) demolitions.add(buildingChunk(b), 'building');
+  if (prevNet) {
+    const ids = new Set(snap.segs.map((s) => s.id));
+    const nodes = new Map(prevNet.nodes.map((n) => [n.id, n]));
+    const removed = prevNet.segs.filter((s) => !ids.has(s.id));
+    if (removed.length < 200) for (const s of removed) {
+      // A segment that was only split or reshaped is still covered by road: not demolished.
+      const a = nodes.get(s.a)!, b = nodes.get(s.b)!;
+      const c = { p0: { x: a.x, y: a.y }, p1: s.c1, p2: s.c2, p3: { x: b.x, y: b.y } };
+      const covered = [0.25, 0.5, 0.75].every((t) => world.net.nearestSeg(bez(c, t), 2) !== null);
+      if (covered) continue;
+      const chunk = segmentChunk(prevNet, s.id);
+      if (chunk) demolitions.add(chunk, 'road');
+    }
+  }
+  prevBuildings = new Map(world.buildings);
+  prevNet = snap;
+}
+
 world.onChange = () => {
   // Rebuild static meshes right away; send the world to the worker (debounced while drawing).
   const snap = world.net.snapshot();
+  demolish(snap);
   roads.geometry.dispose();
   roads.geometry = buildRoadGeometry(snap);
   lots.geometry.dispose();
@@ -201,7 +233,8 @@ function frame(now: number) {
   const far = view.zoom > 1200; // cabins are sub-pixel from up here
   cars.setLowDetail(far);
   buses.setLowDetail(far);
-  if (view.frame(moving)) frames++;
+  const wrecking = demolitions.tick(now);
+  if (view.frame(moving || wrecking)) frames++;
   mainMs = mainMs * 0.95 + (performance.now() - t0) * 0.05;
   if (now - fpsT > 1000) { fps = (frames * 1000) / (now - fpsT); frames = 0; fpsT = now; }
   if (now - hudT > 250) {
@@ -213,4 +246,4 @@ function frame(now: number) {
 }
 requestAnimationFrame(frame);
 
-Object.assign(window, { game: { world, view, tools, cars, buses, worker, hud, signals, trees } });
+Object.assign(window, { game: { world, view, tools, cars, buses, worker, hud, signals, trees, demolitions } });

@@ -22,6 +22,11 @@ export function buildBuildingGeometry(buildings: Iterable<Building>): THREE.Buff
   return joinChunks(chunks);
 }
 
+/** One building's mesh (for the demolition effect, before the cache forgets it). */
+export function buildingChunk(b: Building): Chunk {
+  return cache.get(b.id) ?? buildOne(b);
+}
+
 const PLAZA = '#d4ccbb', PLAZA_EDGE = '#a9a091', PLAZA_TILE = '#c4bba9', PLANTER = '#8f8577', BENCH = '#6b4a2e';
 const URBAN = new Set(['tower', 'apartments', 'shops']);
 

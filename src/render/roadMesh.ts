@@ -119,6 +119,13 @@ function buildSegment(s: NetSnapshot['segs'][number], sh: ReturnType<typeof segS
   return { chunk: m.take(), a: [at(first, -hw), at(first, hw)], b: [at(last, -hw), at(last, hw)] };
 }
 
+/** One segment's mesh as it was in `net` (for the demolition effect). */
+export function segmentChunk(net: NetSnapshot, segId: number): Chunk | null {
+  const s = net.segs.find((x) => x.id === segId);
+  if (!s) return null;
+  return buildSegment(s, segShape(indexNet(net), s)).chunk;
+}
+
 /** One merged mesh for every road surface, marking, junction plate, viaduct and pillar. */
 export function buildRoadGeometry(net: NetSnapshot): THREE.BufferGeometry {
   const idx = indexNet(net);
