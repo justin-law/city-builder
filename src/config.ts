@@ -3,6 +3,8 @@ export const MAP_HALF = 1500;
 /** Height of one elevation level (overpasses), in metres. */
 export const LEVEL_H = 8;
 export const LANE_W = 3.5;
+/** Radius of a cul-de-sac bulb (houses fan out around it). */
+export const BULB_R = 11;
 /** Spacing of resampled lane polylines, in metres. */
 export const STEP = 2;
 

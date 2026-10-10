@@ -1,9 +1,10 @@
-import { add, dist, mul, quadToCubic, right, tangent, type V2 } from '../net/geometry';
+import { dist, mul, right, tangent, type V2 } from '../net/geometry';
 import type { RSeg } from '../net/network';
 import { ROAD_TYPES } from '../net/roadTypes';
 import { MAP_HALF } from '../config';
-import { blocked, curveSamples, KINDS, lotCorners, planBuilding, roadOverLot, type Building, type BuildingKind } from './buildings';
+import { blocked, curveSamples, KINDS, planBuilding, type Building, type BuildingKind } from './buildings';
 import type { World } from './world';
+import { layPod } from './suburb';
 
 /** What the growth model needs from the simulation and the treasury each hour. */
 export interface GrowthInput {
@@ -36,7 +37,7 @@ const SUBDIVISION_NAMES = [
 const BRAND: Record<BuildingKind, string> = { house: 'A developer', rowhouse: 'A developer', megamart: 'MegaMart', office: 'SYNERGY PARK', tower: 'A developer', strip: 'Strip-o-Rama', shops: 'Main Street', burger: 'Burger Barn', gas: 'Gulp Gas' };
 
 /** Households per store before another one opens. */
-const RETAIL_PER: Partial<Record<BuildingKind, number>> = { strip: 90, burger: 120, gas: 150, megamart: 220 };
+const RETAIL_PER: Partial<Record<BuildingKind, number>> = { strip: 220, burger: 260, gas: 320, megamart: 550 };
 
 /**
  * Sprawl: developers and corporations build where there is demand. Congestion
@@ -208,30 +209,13 @@ export class Growth {
 
   private segVolume = new Map<number, number>();
 
-  /** A developer lays a new cul-de-sac off an existing road and fills it with houses. */
+  /** A developer lays a new pod of streets and cul-de-sacs off an avenue (or street) and fills it with houses. */
   newSubdivision(): string | null {
-    const w = this.world, net = w.net;
+    const net = this.world.net;
     for (const { seg, t, side } of this.frontage(new Set(['avenue', 'street']), 30)) {
-      const c = net.cubic(seg);
-      const p = net.pointAt(seg, t), tg = tangent(c, t), n = mul(right(tg), side);
-      const len = 220 + this.rnd() * 120, bend = (this.rnd() - 0.5) * 120;
-      const mid = add(add(p, mul(n, len * 0.5)), mul(tg, bend));
-      const end = add(add(p, mul(n, len)), mul(tg, bend * 0.4));
-      if (!inMap(end) || !inMap(mid)) continue;
-      const street = quadToCubic(p, mid, end);
-      const pts = curveSamples(street);
-      // Clear land only: no other road within 45 m (past the junction) and no lots in the way.
-      let clear = true;
-      for (const q of pts.slice(Math.ceil(pts.length * 0.12))) {
-        const hit = net.nearestSeg(q, 45);
-        if (hit) { clear = false; break; }
-      }
-      if (!clear) continue;
-      if (this.nearby(mid, len).some((b) => roadOverLot(lotCorners(b), pts, 6))) continue;
-      const ids = net.addRoad(street, 'street', 0);
-      if (!ids.length) continue;
-      for (const id of ids) { const s = net.segs.get(id); if (s) w.subdivide(s); }
-      return SUBDIVISION_NAMES[this.namesUsed++ % SUBDIVISION_NAMES.length];
+      const tg = tangent(net.cubic(seg), t), dir = mul(right(tg), side);
+      const houses = layPod(this.world, net.pointAt(seg, t), dir, { seed: (this.rnd() * 1e9) | 0, length: 160 + this.rnd() * 120 });
+      if (houses > 0) return `${SUBDIVISION_NAMES[this.namesUsed++ % SUBDIVISION_NAMES.length]} (${houses} homes)`;
     }
     return null;
   }

@@ -333,7 +333,7 @@ function mergesFromRight(ein: Edge, eo: Edge, ins: Edge[], laneEnd: (id: number)
 function connectionCurve(a: { x: number; y: number; dx: number; dy: number }, b: { x: number; y: number; dx: number; dy: number }, uTurn: boolean): Cubic {
   const da = norm2(a.dx, a.dy), db = norm2(b.dx, b.dy);
   const d = Math.hypot(b.x - a.x, b.y - a.y);
-  const k = uTurn ? Math.max(6, d) : d * 0.45;
+  const k = uTurn ? Math.max(11, d) : d * 0.45; // dead-end U-turns swing around the cul-de-sac bulb
   return {
     p0: { x: a.x, y: a.y },
     p1: { x: a.x + da.x * k, y: a.y + da.y * k },

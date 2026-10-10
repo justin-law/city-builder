@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { LANE_W } from '../config';
+import { BULB_R, LANE_W } from '../config';
 import type { NetSnapshot } from '../net/network';
 import { ROAD_TYPES } from '../net/roadTypes';
 import { indexNet, sampleShape, segShape } from '../net/shape';
@@ -46,8 +46,9 @@ function buildSegment(s: NetSnapshot['segs'][number], sh: ReturnType<typeof segS
   const hw = sh.width / 2;
   ribbon(m, pts, -hw, hw, s.type === 'highway' ? HIGHWAY : ASPHALT);
 
-  // Markings
-  if (t.oneWay) {
+  // Markings (quiet residential streets have none)
+  if (s.type === 'street') { /* plain asphalt */ }
+  else if (t.oneWay) {
     const half = (s.lanes * LANE_W) / 2;
     stripe(m, pts, -half, 0.15, s.type === 'highway' ? YELLOW : WHITE, false);
     stripe(m, pts, half, 0.15, WHITE, false);
@@ -119,12 +120,11 @@ export function buildRoadGeometry(net: NetSnapshot): THREE.BufferGeometry {
     const y = pts.reduce((m2, p) => m2 + p[1], 0) / pts.length;
     const hull = convexHull([...pts.map((p) => [p[0], p[2]]), [n.x, -n.y]]);
     if (segs.length === 1) {
-      // dead end: a turning circle
-      const r = Math.max(...segs.map((s) => segShape(idx, s).width)) / 2 + 2;
-      for (let k = 0; k < 16; k++) {
-        const a0 = (k / 16) * Math.PI * 2, a1 = ((k + 1) / 16) * Math.PI * 2;
-        m.tri([n.x, y, -n.y], [n.x + Math.cos(a1) * r, y, -n.y - Math.sin(a1) * r], [n.x + Math.cos(a0) * r, y, -n.y - Math.sin(a0) * r], ASPHALT, [0, 1, 0]);
-      }
+      // Dead end: a cul-de-sac bulb on local streets, a small turnaround otherwise.
+      const s0 = segs[0], local = s0.type === 'street' || s0.type === 'avenue';
+      const r = local ? BULB_R : segShape(idx, s0).width / 2 + 2;
+      disk(m, n.x, n.y, y, r + (local ? 0.9 : 0), SIDEWALK, 20);
+      disk(m, n.x, n.y, y + 0.005, r, ASPHALT, 20);
       continue;
     }
     for (let k = 1; k < hull.length - 1; k++) {
@@ -133,6 +133,14 @@ export function buildRoadGeometry(net: NetSnapshot): THREE.BufferGeometry {
   }
   chunks.push(m.take());
   return joinChunks(chunks);
+}
+
+
+function disk(m: MeshBuilder, x: number, y2d: number, h: number, r: number, color: string, n: number): void {
+  for (let k = 0; k < n; k++) {
+    const a0 = (k / n) * Math.PI * 2, a1 = ((k + 1) / n) * Math.PI * 2;
+    m.tri([x, h, -y2d], [x + Math.cos(a0) * r, h, -y2d - Math.sin(a0) * r], [x + Math.cos(a1) * r, h, -y2d - Math.sin(a1) * r], color, [0, 1, 0]);
+  }
 }
 
 function convexHull(points: number[][]): number[][] {

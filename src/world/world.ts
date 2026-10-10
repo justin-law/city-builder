@@ -9,6 +9,8 @@ import { CAREER, type Career } from './career';
 import { Growth } from './growth';
 import { curveSamples, roadOverLot } from './buildings';
 import { roadWidth } from '../net/roadTypes';
+import { BULB_R } from '../config';
+import { planBuildingFacing } from './buildings';
 import { KINDS, blocked, lotCorners, planBuilding, reattach, type Building, type BuildingKind } from './buildings';
 
 export interface BusRoute {
@@ -259,13 +261,32 @@ export class World {
     const total = sampleShape(sh, 1).length;
     const len = total; // ~1 m samples
     let placed = 0;
-    for (let s = 14; s < len - 14; s += 22) {
+    for (let s = 13; s < len - 13; s += 20) {
       const t = sh.t0 + (sh.t1 - sh.t0) * (s / len);
       for (const side of [1, -1] as const) {
         const b = planBuilding(this.net, 'house', seg, t, side, this.seed++);
         if (!blocked(this.net, b, this.buildings.values())) {
           this.buildings.set(b.id, b);
           placed++;
+        }
+      }
+    }
+    // Cul-de-sac bulbs: pie lots fanned around the turning circle.
+    if (seg.type === 'street') {
+      for (const end of [0, 1] as const) {
+        const nodeId = end === 0 ? seg.a : seg.b;
+        if (this.net.segsAt(nodeId).length !== 1) continue;
+        const node = this.net.nodes.get(nodeId)!;
+        const c = this.net.cubic(seg);
+        const tg = tangent(c, end);
+        const d = end === 1 ? tg : { x: -tg.x, y: -tg.y }; // pointing into the dead end
+        for (const deg of [-110, -55, 0, 55, 110]) {
+          const a = (deg * Math.PI) / 180;
+          const out = { x: d.x * Math.cos(a) - d.y * Math.sin(a), y: d.x * Math.sin(a) + d.y * Math.cos(a) };
+          const front = { x: node.x + out.x * (BULB_R + 3), y: node.y + out.y * (BULB_R + 3) };
+          const access = { seg: seg.id, t: end, side: 1 as const, x: node.x, y: node.y };
+          const b = planBuildingFacing('house', front, out, access, this.seed++, 12);
+          if (!blocked(this.net, b, this.buildings.values())) { this.buildings.set(b.id, b); placed++; }
         }
       }
     }

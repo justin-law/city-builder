@@ -23,6 +23,12 @@ export interface Block {
   h: number;
   color: string;
   roof?: 'gable' | 'flat';
+  /** Gable rise in metres (default 2.6). */
+  rise?: number;
+  /** Roof colour for gables (default: the house's roof marker). */
+  roofColor?: string;
+  /** No windows (garages, doors). */
+  plain?: boolean;
 }
 
 export interface Access {
@@ -52,6 +58,8 @@ export interface Building {
   /** Drive-through lane, window first. */
   queue?: Space[];
   blocks: Block[];
+  /** Yard trees in local coordinates (s = scale). */
+  trees?: { u: number; v: number; s: number }[];
   /** Paved areas (parking, driveways) in local coordinates. */
   paved: { u: number; v: number; w: number; d: number; stalls?: boolean }[];
   households: number;
@@ -69,8 +77,60 @@ interface KindInfo {
   layout(b: Building, rnd: () => number): void;
 }
 
-const HOUSE_COLORS = ['#f2e3c9', '#e8d2c0', '#d9e4ec', '#f4f0e6', '#e6dcf0', '#dfe8d4', '#f6dcd2'];
-const ROOF_COLORS = ['#8a5a44', '#5d6470', '#6e4b3a', '#4f5a4a', '#7a3e36'];
+// Suburban siding and shingles.
+const HOUSE_COLORS = ['#efe6d2', '#e3d3b4', '#f4f1ea', '#cfd9df', '#d9cba8', '#c6d1bd', '#e9dcc0', '#b9c6d3', '#f0dcc8', '#dcdcd6'];
+const ROOF_COLORS = ['#5a4a42', '#6b6b6e', '#4b5560', '#73483a', '#3e3e43', '#7c6a58'];
+const TRIM = '#f4f2ec', GARAGE_DOOR = '#ece8dd', FRONT_DOORS = ['#6b3f2a', '#2f4a6b', '#7a2a2a', '#2e5a3e'];
+
+/**
+ * A suburban house: ranch, two-storey or split-level, usually with an attached
+ * two-car garage and a double driveway. Narrow lots (around cul-de-sac bulbs)
+ * get a smaller house with a single driveway.
+ */
+function houseLayout(b: Building, rnd: () => number): void {
+  const wall = HOUSE_COLORS[(rnd() * HOUSE_COLORS.length) | 0], roof = ROOF_COLORS[(rnd() * ROOF_COLORS.length) | 0];
+  const door = FRONT_DOORS[(rnd() * FRONT_DOORS.length) | 0];
+  const gs = rnd() < 0.5 ? -1 : 1; // garage side
+  const style = rnd(), narrow = b.w < 16;
+  const setback = 7 + rnd() * 3;
+  const md = 9 + rnd() * 2.5;
+  b.blocks.push({ u: 0, v: 0, w: 0, d: 0, h: 0.01, color: roof }); // roof colour marker (no geometry)
+  if (narrow) {
+    const mw = b.w - 4;
+    const h = style < 0.5 ? 3.4 : 6.2;
+    b.blocks.push({ u: -gs * 1, v: setback + md / 2, w: mw, d: md, h, color: wall, roof: 'gable', rise: h > 5 ? 2.6 : 1.9 });
+    b.blocks.push({ u: -gs * 1 + gs * mw * 0.15, v: setback - 0.06, w: 1.1, d: 0.12, h: 2.1, color: door, plain: true });
+    const du = gs * (b.w / 2 - 1.8);
+    b.paved.push({ u: du, v: setback / 2 + 2, w: 3, d: setback + 4 });
+    b.spaces.push(localSpace(b, du, 3, 1), localSpace(b, du, 8.5, 1));
+  } else {
+    const ranch = style < 0.42, colonial = style >= 0.42 && style < 0.75;
+    const mw = ranch ? 11 + rnd() : colonial ? 9.5 + rnd() : 10.5;
+    const h = ranch ? 3.4 : colonial ? 6.4 : 4.8;
+    const garage = rnd() < 0.85;
+    const gw = 5.8, gd = 7;
+    const total = mw + (garage ? gw : 0);
+    const hu = -gs * (total / 2 - mw / 2), gu = gs * (total / 2 - gw / 2);
+    b.blocks.push({ u: hu, v: setback + md / 2, w: mw, d: md, h, color: wall, roof: 'gable', rise: ranch ? 1.9 : 2.8 });
+    if (style >= 0.75) b.blocks.push({ u: hu - gs * mw * 0.22, v: setback + md * 0.35, w: mw * 0.45, d: md * 0.7, h: 6.2, color: wall, roof: 'gable', rise: 2.2 }); // split-level wing
+    b.blocks.push({ u: hu + gs * mw * 0.12, v: setback - 0.06, w: 1.1, d: 0.12, h: 2.1, color: door, plain: true });
+    if (garage) {
+      const gv = setback - 1 + gd / 2;
+      b.blocks.push({ u: gu, v: gv, w: gw, d: gd, h: 3.1, color: wall, roof: 'gable', rise: 1.5, plain: true, roofColor: roof });
+      b.blocks.push({ u: gu, v: gv - gd / 2 - 0.06, w: gw - 1.2, d: 0.12, h: 2.3, color: GARAGE_DOOR, plain: true });
+      b.paved.push({ u: gu, v: (setback - 1) / 2, w: 5.2, d: setback - 1 });
+      b.spaces.push(localSpace(b, gu - 1.3, 3.2, 1), localSpace(b, gu + 1.3, 3.2, 1));
+    } else {
+      const du = gs * (b.w / 2 - 2);
+      b.paved.push({ u: du, v: setback / 2 + 3, w: 3, d: setback + 6 });
+      b.spaces.push(localSpace(b, du, 3, 1), localSpace(b, du, 8.5, 1));
+    }
+    if (rnd() < 0.3) b.blocks.push({ u: hu, v: setback - 1.2, w: mw * 0.5, d: 2.2, h: 0.25, color: TRIM, plain: true }); // front porch
+  }
+  b.trees = [];
+  if (rnd() < 0.7) b.trees.push({ u: (rnd() - 0.5) * (b.w - 6), v: b.d - 4 - rnd() * 3, s: 0.8 + rnd() * 0.4 });
+  if (rnd() < 0.3) b.trees.push({ u: -gs * (b.w / 2 - 2.5), v: 3.5, s: 0.6 + rnd() * 0.3 });
+}
 
 /** Rows of parking stalls filling a rectangle, cars nose-in, aisles between double rows. */
 function stallRows(b: Building, u0: number, u1: number, v0: number, v1: number): void {
@@ -105,15 +165,8 @@ function localSpace(b: Building, u: number, v: number, facing: number): Space {
 
 export const KINDS: Record<BuildingKind, KindInfo> = {
   house: {
-    name: 'House', w: 20, d: 32, jobs: 0, households: 1, cost: 0,
-    layout(b, rnd) {
-      const c = HOUSE_COLORS[(rnd() * HOUSE_COLORS.length) | 0], r = ROOF_COLORS[(rnd() * ROOF_COLORS.length) | 0];
-      const side = rnd() < 0.5 ? -1 : 1;
-      b.blocks.push({ u: -side * 2, v: 18, w: 12, d: 10, h: 4 + rnd() * 1.5, color: c, roof: 'gable' });
-      b.blocks.push({ u: -side * 2, v: 18, w: 12.6, d: 10.6, h: 0.01, color: r });
-      b.paved.push({ u: side * 6.5, v: 6.5, w: 3.4, d: 13 });
-      b.spaces.push(localSpace(b, side * 6.5, 4, 1), localSpace(b, side * 6.5, 9.5, 1));
-    },
+    name: 'House', w: 18, d: 32, jobs: 0, households: 1, cost: 0,
+    layout: houseLayout,
   },
   rowhouse: {
     name: 'Rowhouses', w: 30, d: 26, jobs: 0, households: 3, cost: 0,
@@ -218,6 +271,23 @@ export function planBuilding(net: RoadNetwork, kind: BuildingKind, seg: RSeg, t:
   const b: Building = {
     id: nextBuildingId++, kind, ox: o.x, oy: o.y, ux: u.x, uy: u.y, vx: n.x, vy: n.y, w: info.w, d: info.d,
     access: { seg: seg.id, t, side, x: p.x, y: p.y }, spaces: [], blocks: [], paved: [], households: info.households, jobs: info.jobs,
+  };
+  let s = seed;
+  const rnd = () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296);
+  info.layout(b, rnd);
+  return b;
+}
+
+/**
+ * Plan a building whose front faces `out` from point `front` (used for pie
+ * lots around a cul-de-sac bulb). `w` overrides the lot width.
+ */
+export function planBuildingFacing(kind: BuildingKind, front: V2, out: V2, access: Access, seed: number, w?: number): Building {
+  const info = KINDS[kind];
+  const u = { x: out.y, y: -out.x }; // u runs left-to-right when facing the lot
+  const b: Building = {
+    id: nextBuildingId++, kind, ox: front.x, oy: front.y, ux: u.x, uy: u.y, vx: out.x, vy: out.y, w: w ?? info.w, d: info.d,
+    access, spaces: [], blocks: [], paved: [], households: info.households, jobs: info.jobs,
   };
   let s = seed;
   const rnd = () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296);

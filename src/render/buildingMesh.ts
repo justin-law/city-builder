@@ -51,17 +51,35 @@ function buildOne(b: Building): Chunk {
         continue;
       }
       m.box(c.x, c.y, k.w, k.d, 0, k.h, b.ux, b.uy, k.color);
-      windows(m, b, k);
+      if (!k.plain) windows(m, b, k);
       if (k.roof === 'gable') {
-        const roofColor = b.blocks.find((r) => r.h < 0.05)?.color ?? '#7a4a3a';
-        gable(m, b, k.u, k.v, k.w + 0.6, k.d + 0.6, k.h, 2.6, roofColor);
+        const roofColor = k.roofColor ?? b.blocks.find((r) => r.h < 0.05)?.color ?? '#7a4a3a';
+        gable(m, b, k.u, k.v, k.w + 0.6, k.d + 0.6, k.h, k.rise ?? 2.6, roofColor);
       }
+    }
+    // Yard trees: a few triangles each, baked into the lot's mesh.
+    for (const t of b.trees ?? []) {
+      const p = localPoint(b, t.u, t.v);
+      m.box(p.x, p.y, 0.45 * t.s, 0.45 * t.s, 0, 2.2 * t.s, b.ux, b.uy, '#6b4a2e');
+      crown(m, p.x, p.y, 2.2 * t.s + 1.6 * t.s, 2.3 * t.s, YARD_GREENS[Math.abs(Math.round(t.u * 7 + t.v * 13)) % YARD_GREENS.length]);
     }
   }
   return m.take();
 }
 
 const GLASS = '#3d4d6b', SHOPFRONT = '#5f7aa0';
+const YARD_GREENS = ['#3f7d2c', '#4a8a32', '#5b9a3a', '#356b27'];
+
+/** Octahedron tree crown centred at height y (8 triangles). */
+function crown(m: MeshBuilder, x: number, y2d: number, y: number, r: number, color: string): void {
+  const top = [x, y + r * 0.9, -y2d], bot = [x, y - r * 0.8, -y2d];
+  const ring = [[x + r, y, -y2d], [x, y, -y2d - r], [x - r, y, -y2d], [x, y, -y2d + r]];
+  for (let i = 0; i < 4; i++) {
+    const a = ring[i], c = ring[(i + 1) % 4];
+    m.tri(a, c, top, color);
+    m.tri(c, a, bot, color);
+  }
+}
 
 /** Window rows on every wall (or a shop-front band for retail): small static quads, merged and cached. */
 function windows(m: MeshBuilder, b: Building, k: Building['blocks'][number]): void {

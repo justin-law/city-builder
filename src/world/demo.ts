@@ -1,4 +1,5 @@
-import { quadToCubic, straight, type V2 } from '../net/geometry';
+import { quadToCubic, straight, tangent, type V2 } from '../net/geometry';
+import { layPod } from './suburb';
 import type { BuildingKind } from './buildings';
 import type { World } from './world';
 
@@ -20,30 +21,11 @@ export function buildDemoTown(w: World): void {
   // Exurbs: avenues across the north and south ends of town, over the highway to new subdivisions.
   for (const y of [-760, 760]) {
     w.addRoad(straight(P(-150, y), P(1150, y)), 'avenue', 0);
-    for (const x of [720, 870, 1020]) w.addRoad(quadToCubic(P(x, y), P(x + 30, y - Math.sign(y) * 160), P(x - 10, y - Math.sign(y) * 330)), 'street', 0);
   }
   for (const y of [0, -760, 760]) {
     const plan = w.planInterchange('diamond', P(560, y), false);
     if (typeof plan !== 'string') w.buildInterchange(plan);
   }
-
-  // Cul-de-sac subdivisions branching off the avenues
-  const cul = (x0: number, y0: number, dx: number, bend: number) => {
-    net.addRoad(quadToCubic(P(x0, y0), P(x0 + dx * 0.5, y0 + bend), P(x0 + dx, y0 + bend * 0.4)), 'street', 0);
-  };
-  for (const y of [-620, -470, -320, 180, 330, 480, 630]) {
-    const xAve = -150 + 90 * (1 - (y / 760) ** 2) * 1; // approx avenue x at y (quadratic bulge)
-    cul(xAve, y, -260, (y > 0 ? 1 : -1) * 60);
-    cul(xAve, y, 240, (y > 0 ? -1 : 1) * 50);
-  }
-  for (const y of [-380, -230, 220, 370]) {
-    const xAve = -700 + 50 * (1 - (y / 500) ** 2);
-    cul(xAve, y, -240, (y > 0 ? 1 : -1) * 40);
-  }
-  w.commit();
-
-  // Houses along every street
-  for (const s of [...net.segs.values()]) if (s.type === 'street') w.subdivide(s);
 
   // Big boxes along the stroad
   const place = (kind: BuildingKind, x: number, y: number) => {
@@ -60,5 +42,21 @@ export function buildDemoTown(w: World): void {
   place('office', 720, 80);
   place('megamart', -820, 90);
   place('gas', 700, -30);
+  w.commit();
+
+  // Subdivisions: pods of curving streets and cul-de-sacs off the avenues (and the exurb avenues).
+  const pod = (p: V2, side: 1 | -1, seed: number, length?: number) => {
+    const hit = net.nearestSeg(p, 40, (s) => s.type === 'avenue');
+    if (!hit) return;
+    const t = tangent(net.cubic(hit.seg), hit.t);
+    layPod(w, hit.pt, { x: t.y * side, y: -t.x * side }, { seed, length });
+  };
+  let seed = 11;
+  for (const y of [-650, -420, -190, 190, 420, 650]) for (const side of [1, -1] as const) pod(P(-105, y), side, seed++, 230);
+  for (const y of [-420, -190, 190, 420]) pod(P(-690, y), -1, seed++, 250);
+  for (const x of [330, 700, 930, 1140]) for (const y of [-760, 760]) pod(P(x, y), y > 0 ? 1 : -1, seed++, 280);
+  // Fill in: developers keep adding pods off avenues and existing streets while there is clear land.
+  for (let k = 0; k < 40; k++) w.growth.newSubdivision();
+
   w.commit();
 }
