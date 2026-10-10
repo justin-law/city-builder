@@ -89,3 +89,28 @@ describe('interchanges', () => {
     expect(typeof w.planInterchange('diamond', { x: 0, y: 0 }, false)).toBe('string');
   });
 });
+
+describe('movement check', () => {
+  it('scores full interchanges and spots missing movements', async () => {
+    const { checkMovements } = await import('../src/net/movements');
+    const w = crossing();
+    const plan = w.planInterchange('cloverleaf', { x: 5, y: 5 }, false);
+    if (typeof plan === 'string') throw new Error(plan);
+    w.buildInterchange(plan);
+    const full = checkMovements(w.net.snapshot(), { x: 0, y: 0 }, 500);
+    expect(full.total).toBe(12); // 4 legs, 3 ways out of each
+    expect(full.possible).toBe(12);
+    // Remove every ramp on one side of the highway: movements to and from it go missing and get named.
+    for (const s of [...w.net.segs.values()]) if (s.type === 'ramp' && w.net.pointAt(s, 0.5).y > 15) w.net.removeSeg(s.id);
+    const broken = checkMovements(w.net.snapshot(), { x: 0, y: 0 }, 500);
+    expect(broken.possible).toBeLessThan(12);
+    expect(broken.missing[0]).toMatch(/(Highway|Avenue) (north|south|east|west)bound → /);
+  });
+
+  it('builds bigger interchanges with the size factor', () => {
+    const a = crossing().planInterchange('diamond', { x: 5, y: 5 }, false, 1);
+    const b = crossing().planInterchange('diamond', { x: 5, y: 5 }, false, 1.5);
+    if (typeof a === 'string' || typeof b === 'string') throw new Error('plan failed');
+    expect(b.cost).toBeGreaterThan(a.cost * 1.2);
+  });
+});

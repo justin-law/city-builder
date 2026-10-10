@@ -169,8 +169,8 @@ export class World {
 
   // ------------------------------------------------------------ interchanges
 
-  planInterchange(kind: InterchangeKind, p: V2, flip: boolean): Plan | string {
-    return planInterchange(this.net, kind, p, flip);
+  planInterchange(kind: InterchangeKind, p: V2, flip: boolean, scale = 1): Plan | string {
+    return planInterchange(this.net, kind, p, flip, scale);
   }
 
   /** Buildings a new road along c would run over (both carriageways for a highway). */

@@ -54,11 +54,15 @@ const ROAD_TYPES_AT_GRADE = new Set<RoadTypeId>(['street', 'avenue', 'stroad']);
 
 // ------------------------------------------------------------------ templates
 
-const LOOP = 38; // loop radius
-const OUTER = 240; // reach of outer ramps along each road (≥ 5.83 × LOOP so they clear the loops)
-const DIAMOND = 260;
+/** Template size factor ([ and ] in the tool): bigger means gentler, faster ramps and more land. */
+let K = 1;
+const LOOP_BASE = 38; // loop radius
+const OUTER_BASE = 240; // reach of outer ramps along each road (≥ 5.83 × LOOP so they clear the loops)
+const DIAMOND_BASE = 260;
+const sz = () => ({ LOOP: LOOP_BASE * K, OUTER: OUTER_BASE * K, DIAMOND: DIAMOND_BASE * K });
 
 function diamond(g: number): RampSpec[] {
+  const { LOOP, OUTER, DIAMOND } = sz(); void LOOP; void OUTER; void DIAMOND;
   const S = g + 75;
   return sides([
     { pts: [P(-DIAMOND, -g, 1, 0, 'A'), P(0, -S, 1, 0, 'R')], type: 'ramp', lanes: 1 },
@@ -67,12 +71,14 @@ function diamond(g: number): RampSpec[] {
 }
 
 function loopIn(g: number): RampSpec {
+  const { LOOP, OUTER, DIAMOND } = sz(); void LOOP; void OUTER; void DIAMOND;
   // Road (heading -y) → A, looping 270° to the right in the quadrant before the bridge.
   const R = LOOP;
   return { pts: [P(0, -g - R, 0, -1, 'R'), P(-R, -g - 2 * R, -1, 0), P(-2 * R, -g - R, 0, 1), P(-R, -g, 1, 0, 'A')], type: 'ramp', lanes: 1 };
 }
 
 function parclo(g: number): RampSpec[] {
+  const { LOOP, OUTER, DIAMOND } = sz(); void LOOP; void OUTER; void DIAMOND;
   const S = g + 2 * LOOP + 30;
   return sides([
     { pts: [P(-OUTER, -g, 1, 0, 'A'), P(0, -S, 1, 0, 'R')], type: 'ramp', lanes: 1 },
@@ -82,6 +88,7 @@ function parclo(g: number): RampSpec[] {
 }
 
 function cloverleaf(g: number): RampSpec[] {
+  const { LOOP, OUTER, DIAMOND } = sz(); void LOOP; void OUTER; void DIAMOND;
   const L = OUTER;
   return sides([
     { pts: [P(-L, -g, 1, 0, 'A'), P(0, -g - L, 0, -1, 'R')], type: 'ramp', lanes: 1 }, // A → road, right turn
@@ -92,6 +99,7 @@ function cloverleaf(g: number): RampSpec[] {
 }
 
 function trumpet(g: number, ye: number, roadType: RoadTypeId, hwLevel: number, roadLevel: number): RampSpec[] {
+  const { LOOP, OUTER } = sz();
   const R = LOOP, L = OUTER;
   const bridge = hwLevel >= 1 ? 0 : 1; // pass under an elevated highway, over a ground-level one
   const N = P(0, g + R, 0, 1, undefined, bridge);
@@ -109,11 +117,11 @@ function trumpet(g: number, ye: number, roadType: RoadTypeId, hwLevel: number, r
 
 function stack(g: number, lo: number, hi: number): RampSpec[] {
   const out: RampSpec[] = [];
-  const Lr = 200, Ll = 300;
+  const Lr = 200 * K, Ll = 300 * K, M = 150 * K;
   // A's right turn onto D, and left turn onto C (flyover); then rotate for B, C and D.
   const right: RampSpec = { pts: [P(-Lr, -g, 1, 0, 'A'), P(-g, -Lr, 0, -1, 'D')], type: 'ramp', lanes: 1 };
   const left = (fly: number): RampSpec => ({
-    pts: [P(-Ll, -g, 1, 0, 'A'), P(-150, -g - 16, 1, 0, undefined, fly), P(g + 16, 150, 0, 1, undefined, fly), P(g, Ll, 0, 1, 'C')], type: 'ramp', lanes: 1,
+    pts: [P(-Ll, -g, 1, 0, 'A'), P(-M, -g - 16, 1, 0, undefined, fly), P(g + 16, M, 0, 1, undefined, fly), P(g, Ll, 0, 1, 'C')], type: 'ramp', lanes: 1,
   });
   for (let k = 0; k < 4; k++) {
     // A/B lefts fly on one level, C/D lefts on the level above, so the pairs never meet.
@@ -233,7 +241,8 @@ function trumpetSite(net: RoadNetwork, p: V2, parallel: RSeg[], d0: V2): Site | 
 // ------------------------------------------------------------------ planning
 
 /** Plan an interchange at p: ramp curves with heights, or an error message. */
-export function planInterchange(net: RoadNetwork, kind: InterchangeKind, p: V2, flip: boolean): Plan | string {
+export function planInterchange(net: RoadNetwork, kind: InterchangeKind, p: V2, flip: boolean, scale = 1): Plan | string {
+  K = Math.max(0.6, Math.min(1.8, scale));
   const site = findSite(net, p, kind);
   if (typeof site === 'string') return site;
   let specs: RampSpec[];

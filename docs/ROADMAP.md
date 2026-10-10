@@ -51,6 +51,10 @@ Findings from the slice that shape the next milestones:
   heuristic, O(buildings) errand scans, and O(n²) road crossing checks.
   The remaining cost is rebuilding the whole lane graph on each edit
   (about 350 ms at 20k), which an incremental rebuild could fix.
+- Post-V10: easier interchange design (smart ramps that follow traffic
+  direction and pick the right carriageway, direction arrows, template
+  sizing, a movement checker that names missing movements) and a richer
+  downtown (tower styles, apartments, clustering growth).
 - Backlog: incremental lane-graph rebuilds, street parking, parking minimums (needs variable lot layouts),
   route paths drawn along the roads, transit cuts in the career.
 - Not built yet: saving, lane changing beyond

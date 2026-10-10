@@ -28,7 +28,9 @@ npm run build
 | Add / remove a lane | `+` / `−`, then click a road |
 | Line a road with houses | Subdivision, then click a road |
 | Place a MegaMart etc. | Pick it, click near a road |
-| Interchange | Pick Diamond, Parclo, Cloverleaf, Trumpet or Stack; click where a highway crosses a road (F flips) |
+| Interchange | Pick Diamond, Parclo, Cloverleaf, Trumpet or Stack; click where a highway crosses a road (F flips, `[` `]` resize) |
+| Custom ramps | Ramp tool: click on (or near) a highway, then the road. Ramps leave and join in the direction of traffic, on the right carriageway, with arrows in the preview |
+| Check an interchange | Inspect a highway or ramp, then "Check interchange here": which movements work and which are missing |
 | Menu | Save (autosaves daily), load, export/import a save file, or start a new game: Sandbox (Sprawlville), Career: Master Builder (Old Harbor), or a blank map |
 | Budget | Click the treasury for the daily ledger; corporate offers appear bottom right |
 | Bus route | Bus route tool: click stops along roads, then the first stop again; inspect a stop to add buses |
@@ -67,6 +69,10 @@ npm run build
   fuel and gas stops.
 - Scale and persistence: 20k+ drivers within the simulation budget, vehicle
   level of detail, save games in the browser and as files.
+- Downtowns: six tower styles (stepped, slab, twin, spire, Art Deco, glass
+  box) with rooftop detail and heights that grow with the city, mid-rise
+  apartments, and growth that clusters towers around downtown. Sprawlville
+  has an uptown east of the interchange.
 - Simulation in a Web Worker; cars drawn in one instanced call with GPU
   interpolation; static meshes cached per road and building.
 

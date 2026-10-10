@@ -59,11 +59,12 @@ function buildOne(b: Building): Chunk {
         }
         continue;
       }
-      m.box(c.x, c.y, k.w, k.d, 0, k.h, b.ux, b.uy, k.color);
+      const y0 = k.y0 ?? 0;
+      m.box(c.x, c.y, k.w, k.d, y0, k.h, b.ux, b.uy, k.color);
       if (!k.plain) windows(m, b, k);
       if (k.roof === 'gable') {
         const roofColor = k.roofColor ?? b.blocks.find((r) => r.h < 0.05)?.color ?? '#7a4a3a';
-        gable(m, b, k.u, k.v, k.w + 0.6, k.d + 0.6, k.h, k.rise ?? 2.6, roofColor);
+        gable(m, b, k.u, k.v, k.w + 0.6, k.d + 0.6, y0 + k.h, k.rise ?? 2.6, roofColor);
       }
     }
     // Yard trees: a few triangles each, baked into the lot's mesh.
@@ -114,15 +115,28 @@ function windows(m: MeshBuilder, b: Building, k: Building['blocks'][number]): vo
       if (out) m.quad(p0, p1, p2, p3, color, normal); else m.quad(p1, p0, p3, p2, color, normal);
     };
     if (retail) { quad(-sd.len / 2 + 1, sd.len / 2 - 1, 0.7, Math.min(2.8, k.h - 0.6), SHOPFRONT); continue; }
+    const base = k.y0 ?? 0, glass = k.glass ?? GLASS, style = k.windows ?? 'grid';
+    if (style === 'curtain') { // all glass, with a spandrel line every few floors
+      for (let y = base + 0.6; y < base + k.h - 1; y += 3.6 * 4) quad(-sd.len / 2 + 0.6, sd.len / 2 - 0.6, y, Math.min(y + 3.6 * 4 - 0.5, base + k.h - 0.6), glass);
+      continue;
+    }
     const floors = Math.max(1, Math.floor((k.h - 0.8) / 3.2));
+    if (style === 'bands') { // one ribbon window per floor: fewer triangles, very modernist
+      for (let f = 0; f < floors; f++) {
+        const y = base + 1.1 + f * 3.2;
+        if (y + 1.4 > base + k.h - 0.3) break;
+        quad(-sd.len / 2 + 0.8, sd.len / 2 - 0.8, y, y + 1.4, glass);
+      }
+      continue;
+    }
     const across = Math.max(1, Math.floor(sd.len / 3));
     const step = sd.len / across;
     for (let f = 0; f < floors; f++) {
-      const y0 = 1.1 + f * 3.2;
-      if (y0 + 1.5 > k.h - 0.3) break;
+      const y0 = base + 1.1 + f * 3.2;
+      if (y0 + 1.5 > base + k.h - 0.3) break;
       for (let i = 0; i < across; i++) {
         const mid = -sd.len / 2 + step * (i + 0.5);
-        quad(mid - 0.7, mid + 0.7, y0, y0 + 1.5, GLASS);
+        quad(mid - 0.7, mid + 0.7, y0, y0 + 1.5, glass);
       }
     }
   }

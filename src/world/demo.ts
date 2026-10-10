@@ -1,5 +1,7 @@
 import { quadToCubic, straight, tangent, type V2 } from '../net/geometry';
 import { layPod } from './suburb';
+import { blocked, planBuilding } from './buildings';
+import { indexNet, sampleShape, segShape } from '../net/shape';
 import type { BuildingKind } from './buildings';
 import type { World } from './world';
 
@@ -39,9 +41,29 @@ export function buildDemoTown(w: World): void {
   place('strip', -420, 50);
   place('burger', -500, -30);
   place('office', 300, -90);
-  place('office', 720, 80);
   place('megamart', -820, 90);
   place('gas', 700, -30);
+  w.commit();
+
+  // Uptown: a small grid east of the interchange, towers in the middle, apartments at the edges.
+  const before = new Set(net.segs.keys());
+  for (const x of [790, 1010]) w.addRoad(straight(P(x, -340), P(x, 340)), 'avenue', 0);
+  for (const y of [-175, 175]) w.addRoad(straight(P(650, y), P(1130, y)), 'street', 0);
+  w.addRoad(straight(P(820, 0), P(1130, 0)), 'stroad', 0);
+  const idx = indexNet(net.snapshot());
+  let k = 0;
+  for (const seg of [...net.segs.values()]) {
+    if (before.has(seg.id) && !(seg.type === 'stroad' && net.pointAt(seg, 0.5).x > 600)) continue;
+    const sh = segShape(idx, seg), len = sampleShape(sh, 1).length;
+    for (let d = 36; d < len - 36; d += 62) {
+      const t = sh.t0 + (sh.t1 - sh.t0) * (d / len), p = net.pointAt(seg, t);
+      for (const side of [1, -1] as const) {
+        const kind = Math.hypot(p.x - 900, p.y) < 200 ? 'tower' : 'apartments';
+        const b = planBuilding(net, kind, seg, t, side, 9000 + k++ * 7919);
+        if (Math.hypot(b.ox - 900, b.oy) < 360 && !blocked(net, b, w.buildings.values())) w.place(b);
+      }
+    }
+  }
   w.commit();
 
   // Subdivisions: pods of curving streets and cul-de-sacs off the avenues (and the exurb avenues).

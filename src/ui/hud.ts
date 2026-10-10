@@ -7,6 +7,7 @@ import { INTERCHANGES, type InterchangeKind } from '../world/interchange';
 import type { World } from '../world/world';
 import { fmt, net as ledgerNet, RATES, type Ledger } from '../world/economy';
 import { CAREER } from '../world/career';
+import { checkMovements } from '../net/movements';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
@@ -31,6 +32,9 @@ export class Hud {
   private jIndex = new Map<number, number>();
 
   lineRides = new Map<number, number>();
+  /** Result of the last "check interchange" (shown while that road stays selected). */
+  private movementCheck: ReturnType<typeof checkMovements> | null = null;
+  private checkedSeg = -1;
 
   private routeAction(id: number, act: string): void {
     const w = this.world, r = w.routes.find((x) => x.id === id);
@@ -99,6 +103,11 @@ export class Hud {
     });
     // Junction control buttons in the inspector (pointerdown: the panel re-renders while the sim runs).
     $('inspector').addEventListener('pointerdown', (e) => {
+      if ((e.target as HTMLElement).closest('[data-check]') && this.tools.selectedAt) {
+        this.movementCheck = checkMovements(this.world.net.snapshot(), this.tools.selectedAt, 500);
+        this.lastInfo = '';
+        return;
+      }
       const rb = (e.target as HTMLElement).closest<HTMLElement>('[data-bus]');
       const rid = this.tools.selected?.route;
       if (rb && rid !== undefined) { this.routeAction(rid, rb.dataset.bus!); return; }
@@ -376,8 +385,19 @@ export class Hud {
         <div class="row"><span>Lanes</span><b>${s.lanes} ${t.oneWay ? 'one way' : 'each way'}</b></div>
         <div class="row"><span>Speed limit</span><b>${Math.round(t.speed * 3.6)} km/h</b></div>
         <div class="row"><span>Traffic speed</span><b>${speeds.join(' / ')} km/h</b></div>
-        <div class="row"><span>Cars on it now</span><b>${vol.toFixed(1)}</b></div>`);
+        <div class="row"><span>Cars on it now</span><b>${vol.toFixed(1)}</b></div>
+        ${t.oneWay ? this.movementHtml(s.id) : ''}`);
     }
+  }
+
+  private movementHtml(seg: number): string {
+    if (this.checkedSeg !== seg) { this.checkedSeg = seg; this.movementCheck = null; }
+    const m = this.movementCheck;
+    if (!m) return `<div class="ctl" style="grid-template-columns:1fr"><button data-check>Check interchange here</button></div>`;
+    const list = m.missing.slice(0, 6).map((x) => `<div class="row"><span>✗ ${x}</span></div>`).join('');
+    return `<h3 style="margin-top:10px">Interchange check</h3>
+      <div class="row"><span>Movements that work</span><b>${m.possible} of ${m.total}</b></div>
+      ${m.missing.length ? `<p class="hint">Missing:</p>${list}${m.missing.length > 6 ? `<p class="hint">…and ${m.missing.length - 6} more</p>` : ''}` : '<p class="hint">Every direction connects. Nice ramps.</p>'}`;
   }
 
   /** Edge order matching the worker's lane graph. */

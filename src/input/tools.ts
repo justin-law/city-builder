@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { LEVEL_H } from '../config';
-import { bez, cubicLength, quadToCubic, straight, tangent, type Cubic, type V2 } from '../net/geometry';
+import { bez, closest, cubicLength, quadToCubic, straight, tangent, type Cubic, type V2 } from '../net/geometry';
 import type { RNode, RSeg } from '../net/network';
 import { ROAD_TYPES, roadWidth, highwaySpacing, type RoadTypeId } from '../net/roadTypes';
 import { lotCorners, type Building, type BuildingKind } from '../world/buildings';
@@ -8,6 +8,7 @@ import type { World } from '../world/world';
 import { INTERCHANGES, type InterchangeKind } from '../world/interchange';
 import { fmt, RATES, roadCost } from '../world/economy';
 import { CAREER } from '../world/career';
+import { checkMovements } from '../net/movements';
 import { smoothstep } from '../net/geometry';
 import type { View } from '../render/view';
 
@@ -37,6 +38,8 @@ export class Tools {
   level = 0;
   ixKind: InterchangeKind = 'diamond';
   ixFlip = false;
+  /** Interchange template size ([ and ] while placing). */
+  ixScale = 1;
   private pts: V2[] = []; // clicked points of the road being drawn
   private mouse: V2 | null = null;
   private drag: { x: number; y: number; moved: boolean; button: number } | null = null;
@@ -45,6 +48,8 @@ export class Tools {
   private keys = new Set<string>();
   /** Selected object for the inspector. */
   selected: { seg?: number; building?: number; node?: number; route?: number } | null = null;
+  /** Where the inspector was last clicked (for checks around that spot). */
+  selectedAt: V2 | null = null;
 
   constructor(private readonly world: World, private readonly view: View, private readonly ev: ToolEvents) {
     view.scene.add(this.preview);
@@ -129,6 +134,11 @@ export class Tools {
     this.keys.add(k);
     if (k === 'escape') { this.pts.length ? (this.pts = []) : this.setTool('inspect'); this.refresh(); }
     else if (k === 'c' && this.tool === 'road') { this.curve = !this.curve; this.pts = this.pts.slice(0, 1); this.ev.onToolChange(); this.refresh(); }
+    else if ((k === ']' || k === '[') && this.tool === 'interchange') {
+      this.ixScale = Math.round(Math.max(0.7, Math.min(1.6, this.ixScale + (k === ']' ? 0.1 : -0.1))) * 10) / 10;
+      this.ev.onMessage(`Interchange size ${Math.round(this.ixScale * 100)}%`);
+      this.refresh();
+    }
     else if ((k === 'pageup' || k === ']') && this.tool === 'road') { this.level = Math.min(2, this.level + 1); this.ev.onToolChange(); this.refresh(); }
     else if ((k === 'pagedown' || k === '[') && this.tool === 'road') { this.level = Math.max(0, this.level - 1); this.ev.onToolChange(); this.refresh(); }
     else if (k === 'f' && this.tool === 'interchange') { this.ixFlip = !this.ixFlip; this.ev.onMessage(this.ixFlip ? 'Flipped: loops on the exits' : 'Loops on the entries'); this.refresh(); }
@@ -152,10 +162,48 @@ export class Tools {
     return p;
   }
 
+  /** Why the current draft can't be built (e.g. a wrong-way merge), shown in red. */
+  private draftErr: string | null = null;
+
+  /**
+   * Smart ramp: an end on a highway (or ramp) takes that carriageway's direction
+   * of travel, picking the nearby carriageway that runs the right way if needed,
+   * so exits peel off and on-ramps merge in smoothly. Other ends point along the chord.
+   */
+  private smartRamp(a: V2, b: V2): Cubic {
+    const net = this.world.net;
+    const chord = { x: b.x - a.x, y: b.y - a.y }, L = Math.hypot(chord.x, chord.y) || 1;
+    const cd = { x: chord.x / L, y: chord.y / L };
+    const oneWay = (s: RSeg) => ROAD_TYPES[s.type].oneWay;
+    // Ends on one-way roads: choose the carriageway (within 40 m) whose travel direction agrees with the ramp.
+    const end = (p: V2, isStart: boolean): { p: V2; t: V2 | null; err?: string } => {
+      const near = net.nearestSeg(p, 1.5, oneWay);
+      if (!near) return { p, t: null };
+      let best: { p: V2; t: V2; d: number } | null = null;
+      for (const s of net.segs.values()) {
+        if (!oneWay(s)) continue;
+        const c = net.cubic(s), h = closest(c, p);
+        if (h.d > 40) continue;
+        const tg = tangent(c, h.t);
+        if (tg.x * cd.x + tg.y * cd.y < 0.05) continue; // runs against the ramp
+        if (!best || h.d < best.d) best = { p: h.pt, t: tg, d: h.d };
+      }
+      if (!best) return { p, t: tangent(net.cubic(near.seg), near.t), err: isStart ? 'An exit has to leave in the direction of traffic' : 'This would merge against traffic: aim for the other carriageway' };
+      return { p: best.p, t: best.t };
+    };
+    const A = end(a, true), B = end(b, false);
+    this.draftErr = A.err ?? B.err ?? null;
+    const tA = A.t ?? cd, tB = B.t ?? cd;
+    const k = Math.hypot(B.p.x - A.p.x, B.p.y - A.p.y) * 0.42;
+    return { p0: A.p, p1: { x: A.p.x + tA.x * k, y: A.p.y + tA.y * k }, p2: { x: B.p.x - tB.x * k, y: B.p.y - tB.y * k }, p3: B.p };
+  }
+
   private draftCurve(end: V2): Cubic | null {
     const pts = this.pts;
+    this.draftErr = null;
     if (!pts.length) return null;
     const a = pts[0];
+    if (this.roadType === 'ramp' && !this.curve) return this.smartRamp(a, end);
     if (this.curve) {
       if (pts.length === 1) return straight(a, end);
       return quadToCubic(a, pts[1], end);
@@ -178,6 +226,7 @@ export class Tools {
         const j = b || rt ? null : w.junctionAt(p);
         const s = b || rt || j ? null : w.net.nearestSeg(p, 4);
         this.selected = b ? { building: b.id } : rt ? { route: rt.id } : j ? { node: j.id } : s ? { seg: s.seg.id } : null;
+        this.selectedAt = p;
         if (!this.selected) this.ev.onInfo(null);
         break;
       }
@@ -187,6 +236,7 @@ export class Tools {
         if (this.curve && this.pts.length === 1) { this.pts.push(p); break; }
         const c = this.draftCurve(sp)!;
         if (cubicLength(c) < 8) break;
+        if (this.draftErr) { this.ev.onMessage(this.draftErr, true); break; }
         const cost = roadCost(c, this.roadType, this.level) * w.constructionShare(this.roadType);
         const victims = w.roadVictims(c, this.roadType);
         const err = this.condemnAndPay(victims, cost, this.roadType === 'highway');
@@ -262,14 +312,15 @@ export class Tools {
         break;
       }
       case 'interchange': {
-        const plan = w.planInterchange(this.ixKind, p, this.ixFlip);
+        const plan = w.planInterchange(this.ixKind, p, this.ixFlip, this.ixScale);
         if (typeof plan === 'string') { this.ev.onMessage(plan, true); break; }
         const price = w.interchangePrice(plan);
         const err = this.condemnAndPay(price.victims, price.build, true, false);
         if (err) { this.ev.onMessage(err, true); break; }
         const gone = w.buildInterchange(plan);
         w.commit();
-        this.ev.onMessage(`${INTERCHANGES[this.ixKind].name} interchange built for $${fmt(price.build)}${gone ? `. ${gone} building${gone > 1 ? 's' : ''} taken by eminent domain ($${fmt(price.buyouts)}).` : '.'}`);
+        const mv = checkMovements(w.net.snapshot(), plan.site.X, 420 * this.ixScale + 80);
+        this.ev.onMessage(`${INTERCHANGES[this.ixKind].name} built for $${fmt(price.build)}${gone ? `, ${gone} building${gone > 1 ? 's' : ''} taken ($${fmt(price.buyouts)})` : ''}. Connects ${mv.possible} of ${mv.total} movements${mv.missing.length ? `; missing ${mv.missing[0]}${mv.missing.length > 1 ? ` and ${mv.missing.length - 1} more` : ''}` : ''}.`);
         break;
       }
       case 'signal':
@@ -350,7 +401,8 @@ export class Tools {
       if (c) {
         for (const b of w.roadVictims(c, this.roadType)) this.lot(b, BAD);
         const width = this.roadType === 'highway' ? highwaySpacing(ROAD_TYPES.highway.lanes) + roadWidth(ROAD_TYPES.highway, 3) : roadWidth(ROAD_TYPES[this.roadType], ROAD_TYPES[this.roadType].lanes);
-        this.ribbon(c, width, this.level * LEVEL_H, GOOD);
+        this.ribbon(c, width, this.level * LEVEL_H, this.draftErr ? BAD : GOOD);
+        if (ROAD_TYPES[this.roadType].oneWay) this.arrows(c, this.level * LEVEL_H + 0.8, this.draftErr ? BAD : 0xffffff);
         if (this.curve && this.pts.length === 2) this.marker(this.pts[1], this.level * LEVEL_H, HILITE);
       }
       return;
@@ -377,7 +429,7 @@ export class Tools {
       return;
     }
     if (this.tool === 'interchange') {
-      const plan = w.planInterchange(this.ixKind, p, this.ixFlip);
+      const plan = w.planInterchange(this.ixKind, p, this.ixFlip, this.ixScale);
       if (typeof plan === 'string') { this.marker(p, 0, BAD, 6); return; }
       for (const r of plan.ramps) for (const pc of r.pieces) this.ribbonLevels(pc.c, 7, pc.l0, pc.l1, GOOD);
       for (const b of w.interchangeVictims(plan)) this.lot(b, BAD);
@@ -433,6 +485,24 @@ export class Tools {
     this.preview.add(m);
   }
 
+  /** Chevrons along a one-way draft, pointing the way traffic will flow. */
+  private arrows(c: Cubic, h: number, color: number): void {
+    const n = Math.max(1, Math.floor(cubicLength(c) / 22));
+    const pos: number[] = [];
+    for (let i = 0; i < n; i++) {
+      const t = (i + 0.5) / n, q = bez(c, t), tg = tangent(c, t), r = { x: tg.y, y: -tg.x };
+      const tip = [q.x + tg.x * 3, h, -(q.y + tg.y * 3)], l = [q.x - tg.x * 2 + r.x * 2.2, h, -(q.y - tg.y * 2 + r.y * 2.2)], rr = [q.x - tg.x * 2 - r.x * 2.2, h, -(q.y - tg.y * 2 - r.y * 2.2)];
+      pos.push(...tip, ...l, ...rr);
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    const m = new THREE.Mesh(g, this.ghostMat.clone());
+    (m.material as THREE.MeshBasicMaterial).color.set(color);
+    (m.material as THREE.MeshBasicMaterial).opacity = 0.9;
+    (m.material as THREE.MeshBasicMaterial).side = THREE.DoubleSide;
+    this.preview.add(m);
+  }
+
   private marker(p: V2, h: number, color: number, r = 2.5): void {
     const m = new THREE.Mesh(new THREE.CylinderGeometry(r, r, 0.6, 28), this.ghostMat.clone());
     (m.material as THREE.MeshBasicMaterial).color.set(color);
@@ -454,14 +524,15 @@ export class Tools {
   /** Cost estimate shown while drawing roads or placing an interchange. */
   draftInfo(): string | null {
     if (this.tool === 'interchange' && this.mouse) {
-      const plan = this.world.planInterchange(this.ixKind, this.mouse, this.ixFlip);
+      const plan = this.world.planInterchange(this.ixKind, this.mouse, this.ixFlip, this.ixScale);
       if (typeof plan === 'string') return plan;
       const price = this.world.interchangePrice(plan);
-      return `${INTERCHANGES[this.ixKind].name} · $${fmt(price.build)}${price.victims.length ? ` + $${fmt(price.buyouts)} to buy out ${price.victims.length} building${price.victims.length > 1 ? 's' : ''}` : ''} · F flips`;
+      return `${INTERCHANGES[this.ixKind].name} · $${fmt(price.build)}${price.victims.length ? ` + $${fmt(price.buyouts)} to buy out ${price.victims.length} building${price.victims.length > 1 ? 's' : ''}` : ''} · size ${Math.round(this.ixScale * 100)}% ([ ]) · F flips`;
     }
     if (this.tool !== 'road' || !this.pts.length || !this.mouse) return null;
     const c = this.draftCurve(this.snap(this.mouse));
     if (!c) return null;
+    if (this.draftErr) return this.draftErr;
     const t = ROAD_TYPES[this.roadType];
     const len = cubicLength(c);
     const lanes = t.lanes * (this.roadType === 'highway' ? 2 : t.oneWay ? 1 : 2);
@@ -473,4 +544,4 @@ export class Tools {
   }
 }
 
-const KIND_NAMES: Record<string, string> = { house: 'Home', rowhouse: 'Rowhouse block', megamart: 'MegaMart', office: 'Office park', tower: 'Office tower', strip: 'Strip mall', shops: 'Shop row', burger: 'Burger Barn', gas: 'Gas station' };
+const KIND_NAMES: Record<string, string> = { house: 'Home', rowhouse: 'Rowhouse block', apartments: 'Apartment block', megamart: 'MegaMart', office: 'Office park', tower: 'Office tower', strip: 'Strip mall', shops: 'Shop row', burger: 'Burger Barn', gas: 'Gas station' };

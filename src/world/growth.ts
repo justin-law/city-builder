@@ -2,7 +2,7 @@ import { dist, mul, right, tangent, type V2 } from '../net/geometry';
 import type { RSeg } from '../net/network';
 import { ROAD_TYPES } from '../net/roadTypes';
 import { MAP_HALF } from '../config';
-import { blocked, curveSamples, KINDS, planBuilding, type Building, type BuildingKind } from './buildings';
+import { blocked, curveSamples, KINDS, planBuilding, setTowerScale, type Building, type BuildingKind } from './buildings';
 import type { World } from './world';
 import { layPod } from './suburb';
 
@@ -34,7 +34,7 @@ const SUBDIVISION_NAMES = [
   'Whispering Pines Estates', 'Eagle Crest', 'Meadowbrook Commons', 'Fox Run', 'Willow Creek Reserve', 'Stonegate',
   'Heritage Oaks', 'Sunset Ridge', 'The Preserve at Quail Hollow', 'Brookfield Glen', 'Autumn Chase', 'Copper Canyon Villas',
 ];
-const BRAND: Record<BuildingKind, string> = { house: 'A developer', rowhouse: 'A developer', megamart: 'MegaMart', office: 'SYNERGY PARK', tower: 'A developer', strip: 'Strip-o-Rama', shops: 'Main Street', burger: 'Burger Barn', gas: 'Gulp Gas' };
+const BRAND: Record<BuildingKind, string> = { house: 'A developer', rowhouse: 'A developer', apartments: 'A developer', megamart: 'MegaMart', office: 'SYNERGY PARK', tower: 'A developer', strip: 'Strip-o-Rama', shops: 'Main Street', burger: 'Burger Barn', gas: 'Gulp Gas' };
 
 /** Households per store before another one opens. */
 const RETAIL_PER: Partial<Record<BuildingKind, number>> = { strip: 220, burger: 260, gas: 320, megamart: 550 };
@@ -94,10 +94,18 @@ export class Growth {
       if (name) { this.lastSubdivision = h; news.push(`New subdivision: ${name}. The developer built the street; you maintain it forever.`); }
     }
 
-    // ---- jobs: offices follow workers
+    // ---- jobs: offices follow workers; once there is a downtown, it grows upward
+    const towers = [...w.buildings.values()].filter((b) => b.kind === 'tower');
+    const downtown = towers.length ? { x: towers.reduce((m2, b) => m2 + b.ox, 0) / towers.length, y: towers.reduce((m2, b) => m2 + b.oy, 0) / towers.length } : null;
+    setTowerScale(0.8 + houses / 2500);
     if (workers - jobs > 250 && this.rnd() < 0.25 * m) {
-      const b = this.placeCommercial('office');
-      if (b) news.push(`${KINDS.office.name} opened: ${b.jobs} jobs, ${b.spaces.length} parking spaces.`);
+      const b = downtown && this.rnd() < 0.7 ? this.placeCommercial('tower', downtown, 450) : this.placeCommercial('office');
+      if (b) news.push(b.kind === 'tower' ? `A ${Math.round(Math.max(...b.blocks.map((k) => (k.y0 ?? 0) + k.h)))} m tower rises downtown: ${b.jobs} jobs.` : `${KINDS.office.name} opened: ${b.jobs} jobs, ${b.spaces.length} parking spaces.`);
+    }
+    // ---- apartments around downtown when housing is short
+    if (downtown && want > 4 && this.rnd() < 0.2 * m) {
+      const b = this.placeCommercial('apartments', downtown, 700);
+      if (b) news.push(`New apartments downtown: ${b.households} households.`);
     }
 
     // ---- retail follows rooftops
@@ -125,8 +133,9 @@ export class Growth {
   // ------------------------------------------------------------ placement
 
   /** Random frontage candidates on roads of the given types. */
-  private *frontage(types: Set<string>, tries: number): Generator<{ seg: RSeg; t: number; side: 1 | -1 }> {
-    const segs = [...this.world.net.segs.values()].filter((s) => types.has(s.type));
+  private *frontage(types: Set<string>, tries: number, near?: V2, radius = Infinity): Generator<{ seg: RSeg; t: number; side: 1 | -1 }> {
+    const net = this.world.net;
+    const segs = [...net.segs.values()].filter((s) => types.has(s.type) && (!near || dist(net.pointAt(s, 0.5), near) < radius + 150));
     if (!segs.length) return;
     const lens = segs.map((s) => dist(this.world.net.cubic(s).p0, this.world.net.cubic(s).p3));
     const total = lens.reduce((a, b) => a + b, 0);
@@ -184,20 +193,22 @@ export class Growth {
   }
 
   /** A store or office where traffic is heavy and competitors are far. */
-  placeCommercial(kind: BuildingKind, near?: V2): Building | null {
+  placeCommercial(kind: BuildingKind, near?: V2, radius = 500): Building | null {
     const w = this.world;
-    const types = kind === 'office' ? new Set(['avenue', 'stroad']) : new Set(['stroad', 'avenue']);
+    const dense = kind === 'tower' || kind === 'apartments';
+    const types = dense ? new Set(['avenue', 'stroad', 'street']) : new Set(['stroad', 'avenue']);
     const ramps = this.rampNodes();
     let best: { b: Building; score: number } | null = null;
-    for (const { seg, t, side } of this.frontage(types, 40)) {
+    for (const { seg, t, side } of this.frontage(types, 40, near, radius)) {
       const b = planBuilding(w.net, kind, seg, t, side, (this.rnd() * 1e9) | 0);
       const c = { x: b.ox, y: b.oy };
-      if (!inMap(c) || (near && dist(c, near) > 500)) continue;
+      if (!inMap(c) || (near && dist(c, near) > radius)) continue;
       const nb = this.nearby(c, 300);
       if (blocked(w.net, b, nb)) continue;
       let score = seg.type === 'stroad' ? 1 : 0.5;
       score += Math.min(1, (this.segVolume.get(seg.id) ?? 0) / 6);
-      if (nb.some((o) => o.kind === kind)) score -= 1.2;
+      if (dense) score += Math.min(1.5, nb.filter((o) => o.kind === 'tower' || o.kind === 'apartments').length * 0.25); // downtowns cluster
+      else if (nb.some((o) => o.kind === kind)) score -= 1.2;
       if (kind === 'office' && ramps.some((r) => dist(r, c) < 900)) score += 0.8;
       score += this.rnd() * 0.3;
       if (!best || score > best.score) best = { b, score };
