@@ -55,7 +55,7 @@ const vertex = /* glsl */ `
     float c = cos(ang), s = sin(ang);
     vec3 lp = vec3(position.x * c + position.z * s, position.y, -position.x * s + position.z * c);
     vec3 n = vec3(normal.x * c + normal.z * s, normal.y, -normal.x * s + normal.z * c);
-    float light = n.y > 0.8 ? 1.0 : (dot(n.xz, vec2(0.55, 0.83)) > 0.0 ? 0.8 : 0.6); // RCT-style three tones
+    vec3 light = n.y > 0.8 ? vec3(1.0) : (dot(n.xz, vec2(0.55, 0.83)) > 0.0 ? vec3(0.9, 0.84, 0.74) : vec3(0.5, 0.56, 0.74)); // warm light, cool shade
     vColor = mix(aColor, vec3(0.16, 0.2, 0.26), aGlass) * light;
     gl_Position = projectionMatrix * viewMatrix * vec4(lp + p, 1.0);
   }

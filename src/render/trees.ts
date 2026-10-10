@@ -56,8 +56,8 @@ function merge(parts: [THREE.BufferGeometry, number[]][]): THREE.BufferGeometry 
   return g;
 }
 
-const GREENS = ['#3f7d2c', '#4a8a32', '#356b27', '#5b9a3a', '#2f5f24'].map((c) => new THREE.Color(c));
-const AUTUMN = ['#b8862c', '#a4582a'].map((c) => new THREE.Color(c));
+const GREENS = ['#2c8a2c', '#3f9c32', '#24793a', '#55aa3a', '#1e6a33', '#64b03d'].map((c) => new THREE.Color(c));
+const AUTUMN = ['#f0a020', '#e2582a'].map((c) => new THREE.Color(c));
 
 export class Trees {
   readonly group = new THREE.Group();

@@ -78,8 +78,9 @@ interface KindInfo {
 }
 
 // Suburban siding and shingles.
-const HOUSE_COLORS = ['#efe6d2', '#e3d3b4', '#f4f1ea', '#cfd9df', '#d9cba8', '#c6d1bd', '#e9dcc0', '#b9c6d3', '#f0dcc8', '#dcdcd6'];
-const ROOF_COLORS = ['#5a4a42', '#6b6b6e', '#4b5560', '#73483a', '#3e3e43', '#7c6a58'];
+const HOUSE_COLORS = ['#fff4dc', '#ffe39a', '#ffffff', '#bfe3ff', '#ffd2b8', '#cdf0b8', '#f7c8e0', '#9ed8e8', '#ffeec8', '#e8e0ff'];
+const ROOF_COLORS = ['#d8382c', '#2c6fd0', '#1f8a6a', '#7a3fb0', '#454b5a', '#c25a1c', '#2b4f8f'];
+const FLOWERS = ['#ff3b6b', '#ffd21a', '#ff8c1a', '#c84bff', '#ff5fd0', '#ffffff'];
 const TRIM = '#f4f2ec', GARAGE_DOOR = '#ece8dd', FRONT_DOORS = ['#6b3f2a', '#2f4a6b', '#7a2a2a', '#2e5a3e'];
 
 /**
@@ -126,6 +127,9 @@ function houseLayout(b: Building, rnd: () => number): void {
       b.spaces.push(localSpace(b, du, 3, 1), localSpace(b, du, 8.5, 1));
     }
     if (rnd() < 0.3) b.blocks.push({ u: hu, v: setback - 1.2, w: mw * 0.5, d: 2.2, h: 0.25, color: TRIM, plain: true }); // front porch
+    // Flower beds along the front of the house.
+    const fl = FLOWERS[(rnd() * FLOWERS.length) | 0];
+    for (const k of [-0.3, 0.3]) if (rnd() < 0.75) b.blocks.push({ u: hu + k * mw, v: setback - 0.7, w: mw * 0.28, d: 1.1, h: 0.5, color: fl, plain: true });
   }
   b.trees = [];
   if (rnd() < 0.7) b.trees.push({ u: (rnd() - 0.5) * (b.w - 6), v: b.d - 4 - rnd() * 3, s: 0.8 + rnd() * 0.4 });

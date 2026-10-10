@@ -26,8 +26,10 @@ const vertex = /* glsl */ `
       n = mat3(instanceMatrix) * n;
     #endif
     n = normalize(mat3(modelMatrix) * n);
-    float shade = n.y > 0.8 ? 1.0 : n.y > 0.3 ? 0.9 : (dot(n.xz, uSun) > 0.0 ? 0.8 : 0.6);
-    vC = c * shade;
+    // Pixel-art shading: tops full colour, sunlit walls slightly warm, shaded walls cooler and bluer.
+    vec3 tone = n.y > 0.8 ? vec3(1.0) : n.y > 0.3 ? vec3(0.95, 0.93, 0.88)
+      : dot(n.xz, uSun) > 0.0 ? vec3(0.9, 0.84, 0.74) : vec3(0.5, 0.56, 0.74);
+    vC = c * tone;
     gl_Position = projectionMatrix * viewMatrix * modelMatrix * p;
   }
 `;
@@ -67,9 +69,9 @@ export function grassMaterial(): THREE.ShaderMaterial {
         vec2 cell = floor(vW / uCell); // about two screen pixels per speckle at any zoom
         float h = hash(cell);
         float k = clamp(1.6 - uZoom / 400.0, 0.0, 1.0); // speckles fade out when zoomed far out
-        vec3 base = vec3(0.42, 0.66, 0.29);
-        vec3 dark = vec3(0.37, 0.60, 0.26);
-        vec3 light = vec3(0.47, 0.71, 0.33);
+        vec3 base = vec3(0.37, 0.62, 0.25);
+        vec3 dark = vec3(0.31, 0.55, 0.22);
+        vec3 light = vec3(0.45, 0.70, 0.30);
         vec3 c = h < 0.12 ? mix(base, dark, k) : h > 0.9 ? mix(base, light, k) : base;
         gl_FragColor = vec4(pow(c, vec3(2.2)), 1.0);
       }`,
@@ -114,8 +116,15 @@ export function postMaterial(): THREE.ShaderMaterial {
         // Only outline the nearer side of an edge, so lines stay one pixel wide.
         float nearer = step(z, max(max(d(vec2(-1.0, 0.0)), d(vec2(1.0, 0.0))), max(d(vec2(0.0, -1.0)), d(vec2(0.0, 1.0)))) - uEdge * 0.5);
         float edge = step(uEdge, max(lx, ly)) * nearer * uOutline;
-        c = mix(c, c * 0.35, edge);
+        // Outlines are a deep, saturated version of the colour underneath, not grey.
+        vec3 ink = c * c * 0.9;
+        c = mix(c, ink, edge);
         c = pow(max(c, vec3(0.0)), vec3(1.0 / 2.2)); // the scene renders in linear colour; the screen wants sRGB
+        // Vibrance: push saturation and a touch of contrast.
+        float l = dot(c, vec3(0.299, 0.587, 0.114));
+        c = mix(vec3(l), c, 1.25);
+        c = (c - 0.5) * 1.06 + 0.51;
+        c = clamp(c, 0.0, 1.0);
         // A touch of ordered dither, then quantise to 16 levels per channel (a limited, slightly crunchy palette).
         c = floor(c * 16.0 + 0.5 + bayer(gl_FragCoord.xy) * 0.6) / 16.0;
         gl_FragColor = vec4(c, 1.0);

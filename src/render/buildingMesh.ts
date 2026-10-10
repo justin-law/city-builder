@@ -3,7 +3,7 @@ import { toonMaterial } from './toon';
 import { localPoint, type Building } from '../world/buildings';
 import { MeshBuilder, joinChunks, type Chunk } from './meshBuilder';
 
-const LOT = '#4a4c51', LINE = '#e4e1d8';
+const LOT = '#555a66', LINE = '#f2efe6';
 
 /** Buildings never change after placement, so each one's triangles are cached by id. */
 const cache = new Map<number, Chunk>();
