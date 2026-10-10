@@ -28,7 +28,16 @@ function buildOne(b: Building): Chunk {
     // Paved areas
     for (const p of b.paved) {
       const c = localPoint(b, p.u, p.v);
-      m.box(c.x, c.y, p.w, p.d, 0, 0.04, b.ux, b.uy, LOT);
+      const color = p.color ?? LOT;
+      m.box(c.x, c.y, p.w, p.d, 0, 0.04, b.ux, b.uy, color);
+      if (p.noApron || !b.access) continue;
+      // Connect to the street: an apron across the sidewalk (which sits 2 m in front of the lot),
+      // and for lots set back from the road, an entrance drive up to them.
+      const front = p.v - p.d / 2;
+      const w = front <= 1.5 ? p.w : Math.min(9, Math.max(4, p.w * 0.25));
+      if (front > 1.5) { const e = localPoint(b, p.u, front / 2); m.box(e.x, e.y, w, front + 0.2, 0, 0.05, b.ux, b.uy, color); }
+      const a = localPoint(b, p.u, -1.05);
+      m.box(a.x, a.y, w, 2.3, 0, 0.21, b.ux, b.uy, color);
     }
     // Stall lines: one line along each parked car's left side
     for (const sp of b.spaces) {

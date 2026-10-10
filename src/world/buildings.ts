@@ -61,7 +61,7 @@ export interface Building {
   /** Yard trees in local coordinates (s = scale). */
   trees?: { u: number; v: number; s: number }[];
   /** Paved areas (parking, driveways) in local coordinates. */
-  paved: { u: number; v: number; w: number; d: number; stalls?: boolean }[];
+  paved: { u: number; v: number; w: number; d: number; stalls?: boolean; color?: string; noApron?: boolean }[];
   households: number;
   jobs: number;
   sign?: { text: string; bg: string; fg: string };
@@ -81,6 +81,7 @@ interface KindInfo {
 const HOUSE_COLORS = ['#fff4dc', '#ffe39a', '#ffffff', '#bfe3ff', '#ffd2b8', '#cdf0b8', '#f7c8e0', '#9ed8e8', '#ffeec8', '#e8e0ff'];
 const ROOF_COLORS = ['#d8382c', '#2c6fd0', '#1f8a6a', '#7a3fb0', '#454b5a', '#c25a1c', '#2b4f8f'];
 const FLOWERS = ['#ff3b6b', '#ffd21a', '#ff8c1a', '#c84bff', '#ff5fd0', '#ffffff'];
+const DRIVEWAY = '#c9c3b6';
 const TRIM = '#f4f2ec', GARAGE_DOOR = '#ece8dd', FRONT_DOORS = ['#6b3f2a', '#2f4a6b', '#7a2a2a', '#2e5a3e'];
 
 /**
@@ -102,7 +103,7 @@ function houseLayout(b: Building, rnd: () => number): void {
     b.blocks.push({ u: -gs * 1, v: setback + md / 2, w: mw, d: md, h, color: wall, roof: 'gable', rise: h > 5 ? 2.6 : 1.9 });
     b.blocks.push({ u: -gs * 1 + gs * mw * 0.15, v: setback - 0.06, w: 1.1, d: 0.12, h: 2.1, color: door, plain: true });
     const du = gs * (b.w / 2 - 1.8);
-    b.paved.push({ u: du, v: setback / 2 + 2, w: 3, d: setback + 4 });
+    b.paved.push({ u: du, v: setback / 2 + 2, w: 3, d: setback + 4, color: DRIVEWAY });
     b.spaces.push(localSpace(b, du, 3, 1), localSpace(b, du, 8.5, 1));
   } else {
     const ranch = style < 0.42, colonial = style >= 0.42 && style < 0.75;
@@ -119,11 +120,11 @@ function houseLayout(b: Building, rnd: () => number): void {
       const gv = setback - 1 + gd / 2;
       b.blocks.push({ u: gu, v: gv, w: gw, d: gd, h: 3.1, color: wall, roof: 'gable', rise: 1.5, plain: true, roofColor: roof });
       b.blocks.push({ u: gu, v: gv - gd / 2 - 0.06, w: gw - 1.2, d: 0.12, h: 2.3, color: GARAGE_DOOR, plain: true });
-      b.paved.push({ u: gu, v: (setback - 1) / 2, w: 5.2, d: setback - 1 });
+      b.paved.push({ u: gu, v: (setback - 1) / 2, w: 5.2, d: setback - 1, color: DRIVEWAY });
       b.spaces.push(localSpace(b, gu - 1.3, 3.2, 1), localSpace(b, gu + 1.3, 3.2, 1));
     } else {
       const du = gs * (b.w / 2 - 2);
-      b.paved.push({ u: du, v: setback / 2 + 3, w: 3, d: setback + 6 });
+      b.paved.push({ u: du, v: setback / 2 + 3, w: 3, d: setback + 6, color: DRIVEWAY });
       b.spaces.push(localSpace(b, du, 3, 1), localSpace(b, du, 8.5, 1));
     }
     if (rnd() < 0.3) b.blocks.push({ u: hu, v: setback - 1.2, w: mw * 0.5, d: 2.2, h: 0.25, color: TRIM, plain: true }); // front porch
@@ -178,7 +179,7 @@ export const KINDS: Record<BuildingKind, KindInfo> = {
       // Three narrow brick houses sharing walls, two cars squeezed in behind.
       const bricks = ['#a4553f', '#b86a4b', '#8e4a3a', '#c07a5a', '#9c5d4a'];
       for (let k = 0; k < 3; k++) b.blocks.push({ u: -10 + k * 10, v: 8, w: 9.6, d: 11, h: 8 + rnd() * 3, color: bricks[(rnd() * bricks.length) | 0], roof: 'flat' });
-      b.paved.push({ u: 0, v: 21, w: 26, d: 8 });
+      b.paved.push({ u: 0, v: 21, w: 26, d: 8, noApron: true });
       for (const u of [-9, -3, 3, 9]) b.spaces.push(localSpace(b, u, 21, 1));
     },
   },
@@ -197,7 +198,7 @@ export const KINDS: Record<BuildingKind, KindInfo> = {
     layout(b, rnd) {
       const fronts = ['#d9c7a0', '#7a9c8e', '#c46d5e', '#e0b25a', '#6f7fa8'];
       for (let k = 0; k < 4; k++) b.blocks.push({ u: -15 + k * 10, v: 9, w: 9.6, d: 12, h: 6 + rnd() * 4, color: fronts[(rnd() * fronts.length) | 0], roof: 'flat' });
-      b.paved.push({ u: 0, v: 22, w: 36, d: 9 });
+      b.paved.push({ u: 0, v: 22, w: 36, d: 9, noApron: true });
       for (const u of [-15, -9, -3, 3, 9, 15]) b.spaces.push(localSpace(b, u, 22, 1));
     },
   },
