@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { toonMaterial } from './toon';
 import type { BusRoute } from '../world/world';
 
 /** Bus stop posts and a line joining each route's stops in order (a few draws, rebuilt on edit). */
@@ -6,7 +7,7 @@ export function buildTransit(routes: BusRoute[]): THREE.Group {
   const g = new THREE.Group();
   const stops = routes.reduce((m, r) => m + r.stops.length, 0);
   if (!stops) return g;
-  const post = new THREE.InstancedMesh(new THREE.BoxGeometry(0.4, 3.2, 0.4).translate(0, 1.6, 0), new THREE.MeshLambertMaterial({ color: '#2f3640' }), stops);
+  const post = new THREE.InstancedMesh(new THREE.BoxGeometry(0.4, 3.2, 0.4).translate(0, 1.6, 0), toonMaterial({ color: '#2f3640' }), stops);
   const sign = new THREE.InstancedMesh(new THREE.BoxGeometry(1.6, 1.1, 0.2).translate(0, 3.4, 0), new THREE.MeshBasicMaterial(), stops);
   const m = new THREE.Matrix4(), c = new THREE.Color();
   let k = 0;

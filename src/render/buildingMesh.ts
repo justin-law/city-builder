@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { toonMaterial } from './toon';
 import { localPoint, type Building } from '../world/buildings';
 import { MeshBuilder, joinChunks, type Chunk } from './meshBuilder';
 
@@ -50,6 +51,7 @@ function buildOne(b: Building): Chunk {
         continue;
       }
       m.box(c.x, c.y, k.w, k.d, 0, k.h, b.ux, b.uy, k.color);
+      windows(m, b, k);
       if (k.roof === 'gable') {
         const roofColor = b.blocks.find((r) => r.h < 0.05)?.color ?? '#7a4a3a';
         gable(m, b, k.u, k.v, k.w + 0.6, k.d + 0.6, k.h, 2.6, roofColor);
@@ -57,6 +59,46 @@ function buildOne(b: Building): Chunk {
     }
   }
   return m.take();
+}
+
+const GLASS = '#3d4d6b', SHOPFRONT = '#5f7aa0';
+
+/** Window rows on every wall (or a shop-front band for retail): small static quads, merged and cached. */
+function windows(m: MeshBuilder, b: Building, k: Building['blocks'][number]): void {
+  if (k.h < 3 || b.kind === 'megamart' || b.kind === 'gas') return;
+  const retail = b.kind === 'strip' || b.kind === 'shops' || b.kind === 'burger';
+  // Local (u, v) -> three.js position at height y, pushed slightly off the wall.
+  const at = (u: number, v: number, y: number) => { const p = localPoint(b, u, v); return [p.x, y, -p.y]; };
+  const sides: { u: number; v: number; tu: number; tv: number; len: number; nu: number; nv: number }[] = [
+    { u: k.u, v: k.v - k.d / 2 - 0.06, tu: 1, tv: 0, len: k.w, nu: 0, nv: -1 },
+    { u: k.u, v: k.v + k.d / 2 + 0.06, tu: 1, tv: 0, len: k.w, nu: 0, nv: 1 },
+    { u: k.u - k.w / 2 - 0.06, v: k.v, tu: 0, tv: 1, len: k.d, nu: -1, nv: 0 },
+    { u: k.u + k.w / 2 + 0.06, v: k.v, tu: 0, tv: 1, len: k.d, nu: 1, nv: 0 },
+  ];
+  for (const sd of sides) {
+    const nx = b.ux * sd.nu + b.vx * sd.nv, ny = b.uy * sd.nu + b.vy * sd.nv;
+    const normal = [nx, 0, -ny];
+    const quad = (a0: number, a1: number, y0: number, y1: number, color: string) => {
+      const p0 = at(sd.u + sd.tu * a0, sd.v + sd.tv * a0, y0), p1 = at(sd.u + sd.tu * a1, sd.v + sd.tv * a1, y0);
+      const p2 = at(sd.u + sd.tu * a1, sd.v + sd.tv * a1, y1), p3 = at(sd.u + sd.tu * a0, sd.v + sd.tv * a0, y1);
+      // Wind the quad to face outwards (so it isn't culled).
+      const ex = p1[0] - p0[0], ez = p1[2] - p0[2];
+      const out = ex * normal[2] - ez * normal[0] > 0; // counter-clockwise seen from outside
+      if (out) m.quad(p0, p1, p2, p3, color, normal); else m.quad(p1, p0, p3, p2, color, normal);
+    };
+    if (retail) { quad(-sd.len / 2 + 1, sd.len / 2 - 1, 0.7, Math.min(2.8, k.h - 0.6), SHOPFRONT); continue; }
+    const floors = Math.max(1, Math.floor((k.h - 0.8) / 3.2));
+    const across = Math.max(1, Math.floor(sd.len / 3));
+    const step = sd.len / across;
+    for (let f = 0; f < floors; f++) {
+      const y0 = 1.1 + f * 3.2;
+      if (y0 + 1.5 > k.h - 0.3) break;
+      for (let i = 0; i < across; i++) {
+        const mid = -sd.len / 2 + step * (i + 0.5);
+        quad(mid - 0.7, mid + 0.7, y0, y0 + 1.5, GLASS);
+      }
+    }
+  }
 }
 
 function gable(m: MeshBuilder, b: Building, u: number, v: number, w: number, d: number, y0: number, rise: number, color: string): void {
@@ -109,7 +151,7 @@ export function buildSigns(buildings: Iterable<Building>): THREE.Group {
     // A tall pylon sign by the road for big boxes
     if (b.kind === 'megamart' || b.kind === 'burger' || b.kind === 'gas') {
       const q = localPoint(b, -b.w / 2 + 6, 3);
-      const pole = new THREE.Mesh(new THREE.BoxGeometry(0.6, 12, 0.6), new THREE.MeshLambertMaterial({ color: '#c8c8c0' }));
+      const pole = new THREE.Mesh(new THREE.BoxGeometry(0.6, 12, 0.6), toonMaterial({ color: '#c8c8c0' }));
       pole.position.set(q.x, 6, -q.y);
       const board = new THREE.Mesh(new THREE.PlaneGeometry(9, 2.4), mesh.material);
       board.position.set(q.x, 12.5, -q.y);

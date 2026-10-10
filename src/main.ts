@@ -5,6 +5,8 @@ import { buildBuildingGeometry, buildSigns } from './render/buildingMesh';
 import { busGeometry, CarMesh } from './render/carMesh';
 import { buildTransit } from './render/transitMesh';
 import { SignalMesh } from './render/signalMesh';
+import { toonMaterial } from './render/toon';
+import { Trees } from './render/trees';
 import { buildRoadGeometry, TrafficOverlay } from './render/roadMesh';
 import { View } from './render/view';
 import type { FromWorker, ToWorker } from './sim/worker';
@@ -20,7 +22,7 @@ const view = new View(document.getElementById('game')!);
 const world = new World();
 
 // ---- static scenery (rebuilt only when the world changes)
-const staticMat = new THREE.MeshLambertMaterial({ vertexColors: true });
+const staticMat = toonMaterial();
 const roads = new THREE.Mesh(new THREE.BufferGeometry(), staticMat);
 const lots = new THREE.Mesh(new THREE.BufferGeometry(), staticMat);
 let signs = new THREE.Group();
@@ -37,6 +39,8 @@ const buses = new CarMesh(busGeometry(), ['#f08a24']);
 view.scene.add(buses.mesh);
 let transit = new THREE.Group();
 view.scene.add(transit);
+const trees = new Trees();
+view.scene.add(trees.group);
 
 // ---- simulation worker
 const worker = new Worker(new URL('./sim/worker.ts', import.meta.url), { type: 'module' });
@@ -115,6 +119,7 @@ world.onChange = () => {
   roads.geometry = buildRoadGeometry(snap);
   lots.geometry.dispose();
   lots.geometry = buildBuildingGeometry(world.buildings.values());
+  trees.update(world.net, world.buildings, world.version);
   view.scene.remove(transit);
   transit = buildTransit(world.routes);
   view.scene.add(transit);
@@ -200,4 +205,4 @@ function frame(now: number) {
 }
 requestAnimationFrame(frame);
 
-Object.assign(window, { game: { world, view, tools, cars, buses, worker, hud, signals } });
+Object.assign(window, { game: { world, view, tools, cars, buses, worker, hud, signals, trees } });

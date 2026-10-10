@@ -49,6 +49,25 @@ GPU, so the simulation can scale to tens of thousands of cars.
 
 ## 4. Rendering techniques
 
+**Look: RollerCoaster Tycoon.** The scene renders to a low-resolution target
+(2× or 3× chunky pixels; P cycles 2×, 3× and crisp), which is scaled up with
+nearest-neighbour filtering, from a 2:1 dimetric camera (30° pitch) that
+rotates in quarter turns. One full-screen post pass at that low resolution
+draws dark outlines from the second difference of depth (silhouettes and
+creases, but not slopes), converts to sRGB, and adds a light 4×4 ordered
+dither with 16-level colour quantisation. All scenery uses a toon shader:
+three flat tones per face from the normal (tops, sun-side walls, shade-side
+walls), with no lights evaluated. Grass is a world-space speckle shader whose
+cell size tracks zoom in power-of-two steps. Trees are two instanced draws
+(about 16 triangles each), placed from a fixed hashed grid with value-noise
+forests and filtered by a road and lot occupancy grid. The candidates are
+precomputed, so a rebuild takes about 10 ms. Buildings carry window rows and
+shop-front glass in their cached static mesh.
+
+Measured on the demo town: 0.2 ms per frame at 2× with outlines, against
+0.26 ms at full resolution without the low-res target; 14 draws and 495k
+triangles including 25k trees.
+
 1. **Static geometry is merged and rebuilt only on edits.** All road
    surfaces, markings and junction plates are one or two `BufferGeometry`s
    with vertex colours. Buildings are another. They are not touched while

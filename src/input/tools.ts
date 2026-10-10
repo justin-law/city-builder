@@ -132,8 +132,9 @@ export class Tools {
     else if ((k === 'pageup' || k === ']') && this.tool === 'road') { this.level = Math.min(2, this.level + 1); this.ev.onToolChange(); this.refresh(); }
     else if ((k === 'pagedown' || k === '[') && this.tool === 'road') { this.level = Math.max(0, this.level - 1); this.ev.onToolChange(); this.refresh(); }
     else if (k === 'f' && this.tool === 'interchange') { this.ixFlip = !this.ixFlip; this.ev.onMessage(this.ixFlip ? 'Flipped: loops on the exits' : 'Loops on the entries'); this.refresh(); }
-    else if (k === 'q') this.view.rotate(Math.PI / 4);
-    else if (k === 'e') this.view.rotate(-Math.PI / 4);
+    else if (k === 'p') { const next = this.view.pixelScale === 2 ? 3 : this.view.pixelScale === 3 ? 1 : 2; this.view.setPixelScale(next); this.ev.onMessage(next === 1 ? 'Pixels: crisp (full resolution)' : `Pixels: ${next}× chunky`); }
+    else if (k === 'q') this.view.rotate(Math.PI / 2); // quarter turns, like RCT
+    else if (k === 'e') this.view.rotate(-Math.PI / 2);
     else if (k === 'r') this.setRoadType(this.roadType);
     else if (k === 'b') this.setTool('bulldoze');
     else if (k === '=' || k === '+') this.setTool('addLane');

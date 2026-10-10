@@ -1,8 +1,10 @@
 import * as THREE from 'three';
 import { MAP_HALF } from '../config';
 import type { V2 } from '../net/geometry';
+import { grassMaterial, postMaterial } from './toon';
 
-const PITCH = THREE.MathUtils.degToRad(35);
+/** 2:1 dimetric, like RollerCoaster Tycoon. */
+const PITCH = THREE.MathUtils.degToRad(30);
 
 /**
  * Renderer, scene and an orthographic "SimCity" camera. Renders on demand:
@@ -18,19 +20,39 @@ export class View {
   yaw = THREE.MathUtils.degToRad(45);
   private needsRender = true;
   private raycaster = new THREE.Raycaster();
+  /** Screen pixels per rendered pixel: the chunky pixel-art look, and 4-9x less GPU fill. */
+  pixelScale = 2;
+  /** Dark edge lines on silhouettes and creases. */
+  outlines = true;
+  private target_ = new THREE.WebGLRenderTarget(1, 1, { depthBuffer: true, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter });
+  private post = postMaterial();
+  private postScene = new THREE.Scene();
+  private postCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+  private grass = grassMaterial();
 
   constructor(readonly host: HTMLElement) {
-    this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
-    this.renderer.setClearColor('#9fc4dc');
-    host.appendChild(this.renderer.domElement);
+    this.renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' });
+    this.renderer.setPixelRatio(1);
+    this.renderer.info.autoReset = false; // count both passes in the perf readout
+    this.renderer.setClearColor('#3d6b8f');
+    const canvas = this.renderer.domElement;
+    canvas.style.width = '100%';
+    canvas.style.height = '100%';
+    canvas.style.imageRendering = 'pixelated';
+    host.appendChild(canvas);
 
+    // Lights stay for any standard materials; the toon shading ignores them.
     this.scene.add(new THREE.HemisphereLight('#f4f8ff', '#6d7a52', 1.6));
     const sun = new THREE.DirectionalLight('#fff3dc', 1.5);
     sun.position.set(400, 900, 250);
     this.scene.add(sun);
 
-    const ground = new THREE.Mesh(new THREE.PlaneGeometry(MAP_HALF * 2.4, MAP_HALF * 2.4), new THREE.MeshLambertMaterial({ color: '#8db35e' }));
+    this.target_.depthTexture = new THREE.DepthTexture(1, 1);
+    this.post.uniforms.tColor.value = this.target_.texture;
+    this.post.uniforms.tDepth.value = this.target_.depthTexture;
+    this.postScene.add(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), this.post));
+
+    const ground = new THREE.Mesh(new THREE.PlaneGeometry(MAP_HALF * 2.4, MAP_HALF * 2.4), this.grass);
     ground.rotation.x = -Math.PI / 2;
     ground.position.y = -0.05;
     this.scene.add(ground);
@@ -44,9 +66,17 @@ export class View {
   }
 
   resize(): void {
-    const w = this.host.clientWidth, h = this.host.clientHeight;
-    this.renderer.setSize(w, h);
+    const s = Math.max(1, this.pixelScale);
+    const w = Math.max(1, Math.round(this.host.clientWidth / s)), h = Math.max(1, Math.round(this.host.clientHeight / s));
+    this.renderer.setSize(w, h, false);
+    this.target_.setSize(w, h);
+    this.post.uniforms.uTexel.value.set(1 / w, 1 / h);
     this.updateCamera();
+  }
+
+  setPixelScale(s: number): void {
+    this.pixelScale = s;
+    this.resize();
   }
 
   updateCamera(): void {
@@ -61,6 +91,12 @@ export class View {
     const tx = this.target.x, tz = -this.target.y;
     this.camera.position.set(tx + Math.sin(this.yaw) * Math.cos(PITCH) * d, Math.sin(PITCH) * d, tz + Math.cos(this.yaw) * Math.cos(PITCH) * d);
     this.camera.lookAt(tx, 0, tz);
+    // Edge threshold tracks how many metres one rendered pixel covers.
+    const mPerPx = (this.zoom * 2) / Math.max(1, this.target_.height);
+    this.post.uniforms.uRange.value = this.camera.far - this.camera.near;
+    this.post.uniforms.uEdge.value = Math.max(0.6, mPerPx * 1.2);
+    this.grass.uniforms.uZoom.value = this.zoom;
+    this.grass.uniforms.uCell.value = Math.pow(2, Math.round(Math.log2(Math.max(0.25, mPerPx * 1.5)))); // power-of-two steps: no crawling while zooming
     this.needsRender = true;
   }
 
@@ -115,7 +151,12 @@ export class View {
   frame(force: boolean): boolean {
     if (!force && !this.needsRender) return false;
     this.needsRender = false;
+    this.post.uniforms.uOutline.value = this.outlines ? 1 : 0;
+    this.renderer.info.reset();
+    this.renderer.setRenderTarget(this.target_);
     this.renderer.render(this.scene, this.camera);
+    this.renderer.setRenderTarget(null);
+    this.renderer.render(this.postScene, this.postCam);
     return true;
   }
 }

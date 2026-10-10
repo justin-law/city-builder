@@ -19,7 +19,8 @@ npm run build
 | Action | Input |
 |---|---|
 | Pan | Drag with Inspect, right-drag, WASD |
-| Zoom / rotate | Mouse wheel · Q / E |
+| Zoom / rotate | Mouse wheel · Q / E (quarter turns) |
+| Pixel size | P cycles 2× / 3× chunky pixels and crisp full resolution |
 | Draw a road | Pick a road type, click start, click end (keeps chaining) |
 | Curved road | C, then click start → bend point → end |
 | Overpass height | `[` / `]` while drawing (ground, elevated, high) |

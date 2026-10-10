@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { toonMaterial } from './toon';
 
 const RED = new THREE.Color('#e5322d'), AMBER = new THREE.Color('#f4b000'), GREEN = new THREE.Color('#32c45a');
 
@@ -10,7 +11,7 @@ export class SignalMesh {
   private last = new Uint8Array(0);
   private readonly poleGeo = new THREE.BoxGeometry(0.35, 5, 0.35).translate(0, 2.5, 0);
   private readonly lampGeo = new THREE.BoxGeometry(0.9, 1.4, 0.9).translate(0, 5.4, 0);
-  private readonly poleMat = new THREE.MeshLambertMaterial({ color: '#3a3d42' });
+  private readonly poleMat = toonMaterial({ color: '#3a3d42' });
   private readonly lampMat = new THREE.MeshBasicMaterial();
 
   /** heads: x, y, height, angle per signal head (world coordinates). */

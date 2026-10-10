@@ -89,9 +89,10 @@ export class MeshBuilder {
     const base = rgb(color);
     this.quad(q[0], q[1], q[2], q[3], top ? rgb(top) : base, [0, 1, 0]);
     if (h < 0.1) return; // flat pads need no sides
+    // Walls take the base colour; the toon shader picks the light or shaded tone from the normal.
     for (let i = 0; i < 4; i++) {
-      const j = (i + 1) % 4, k = 0.82 + 0.06 * (i % 2);
-      this.quad(p[i], p[j], q[j], q[i], [base[0] * k, base[1] * k, base[2] * k]);
+      const j = (i + 1) % 4;
+      this.quad(p[i], p[j], q[j], q[i], base);
     }
   }
 
