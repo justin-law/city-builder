@@ -48,3 +48,19 @@ export function bridgeLift(style: BridgeStyle, base: number, t: number, len: num
   const a = Math.min(0.45, approachLength(style) / Math.max(1, len));
   return extra * smoothstep(Math.min(1, t / a)) * smoothstep(Math.min(1, (1 - t) / a));
 }
+
+// ---- tunnels
+
+/** Depth of a tunnel's road below ground, and the portal clearance (where the bore starts). */
+export const TUNNEL_DEPTH = 9;
+export const PORTAL_H = 6.5;
+/** Length of each portal ramp (cutting) down to full depth. */
+export const TUNNEL_RAMP = 90;
+/** Boring cost per square metre of road. */
+export const TUNNEL_COST = 210;
+
+/** How far below its own level a tunnel's road is at curve parameter t (negative metres). */
+export function tunnelDip(t: number, len: number): number {
+  const a = Math.min(0.45, TUNNEL_RAMP / Math.max(1, len));
+  return -TUNNEL_DEPTH * smoothstep(Math.min(1, t / a)) * smoothstep(Math.min(1, (1 - t) / a));
+}

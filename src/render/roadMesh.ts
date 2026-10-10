@@ -5,6 +5,7 @@ import { ROAD_TYPES } from '../net/roadTypes';
 import { indexNet, sampleShape, segShape } from '../net/shape';
 import { MeshBuilder, joinChunks, type Chunk } from './meshBuilder';
 import { buildBridge, girderDepth } from './bridgeMesh';
+import { PORTAL_H } from '../net/bridges';
 
 const ASPHALT = '#4a4e5c', HIGHWAY = '#424655', WHITE = '#f4f2ea', YELLOW = '#ffc61a', SIDEWALK = '#d6d0c2', CONCRETE = '#b8b2a6';
 const LIFT = 0.06;
@@ -46,11 +47,11 @@ function stripe(m: MeshBuilder, pts: Sample[], o: number, w: number, color: stri
 }
 
 /** Per-segment mesh cache: only segments whose shape changed are rebuilt after an edit. */
-const segCache = new Map<string, { chunk: Chunk; a: number[][]; b: number[][] }>();
+const segCache = new Map<string, { chunk: Chunk; a: number[][]; b: number[][]; mask?: Chunk }>();
 
 function segKey(s: NetSnapshot['segs'][number], sh: ReturnType<typeof segShape>): string {
   const f = sh.full;
-  return [s.id, s.type, s.lanes, f.p0.x, f.p0.y, f.p1.x, f.p1.y, f.p2.x, f.p2.y, f.p3.x, f.p3.y, sh.t0.toFixed(4), sh.t1.toFixed(4), sh.heightAt(0), sh.heightAt(1), s.bridge ?? ''].join('|');
+  return [s.id, s.type, s.lanes, f.p0.x, f.p0.y, f.p1.x, f.p1.y, f.p2.x, f.p2.y, f.p3.x, f.p3.y, sh.t0.toFixed(4), sh.t1.toFixed(4), sh.heightAt(0), sh.heightAt(1), s.bridge ?? '', s.tunnel ? 'T' : ''].join('|');
 }
 
 function buildSegment(s: NetSnapshot['segs'][number], sh: ReturnType<typeof segShape>) {
@@ -115,8 +116,51 @@ function buildSegment(s: NetSnapshot['segs'][number], sh: ReturnType<typeof segS
     const p = pts[i];
     m.box(p.x, p.y, 1.6, Math.min(hw * 1.4, 8), -0.1, p.h - 1.3, p.tx, p.ty, CONCRETE);
   }
+  const mask = s.tunnel ? tunnelPortals(m, pts, hw) : undefined;
   const first = pts[0], last = pts[pts.length - 1];
-  return { chunk: m.take(), a: [at(first, -hw), at(first, hw)], b: [at(last, -hw), at(last, hw)] };
+  return { chunk: m.take(), a: [at(first, -hw), at(first, hw)], b: [at(last, -hw), at(last, hw)], mask };
+}
+
+const WALL = '#b9b3a7', MOUTH = '#1d1f26';
+
+/**
+ * Tunnel cuttings: retaining walls down to the road where it dips below ground,
+ * a portal headwall with a dark mouth where the bore begins, and a mask of the
+ * cutting's footprint that punches a hole in the ground so it can be seen into.
+ */
+function tunnelPortals(m: MeshBuilder, pts: Sample[], hw: number): Chunk {
+  const mask = new MeshBuilder();
+  const W = hw + 0.6, G = 0.9; // wall offset; parapet above ground
+  const flat = (p: Sample, o: number, y: number) => [p.x + p.ty * o, y, -(p.y - p.tx * o)];
+  for (let i = 0; i < pts.length - 1; i++) {
+    let a = pts[i], b = pts[i + 1];
+    const cutA = a.h < -0.05 && a.h > -PORTAL_H, cutB = b.h < -0.05 && b.h > -PORTAL_H;
+    if (!cutA && !cutB) continue;
+    // Clip the piece at the portal so the hole stops exactly at the headwall.
+    const lerp = (p: Sample, q: Sample, f: number): Sample => ({ x: p.x + (q.x - p.x) * f, y: p.y + (q.y - p.y) * f, h: p.h + (q.h - p.h) * f, tx: p.tx, ty: p.ty });
+    if (a.h <= -PORTAL_H) a = lerp(a, b, (-PORTAL_H - a.h) / (b.h - a.h));
+    if (b.h <= -PORTAL_H) b = lerp(a, b, (-PORTAL_H - a.h) / (b.h - a.h));
+    mask.quad(flat(a, W + 0.4, 0), flat(a, -W - 0.4, 0), flat(b, -W - 0.4, 0), flat(b, W + 0.4, 0), MOUTH, [0, 1, 0]);
+    for (const side of [-1, 1]) {
+      const o = side * W;
+      const a0 = flat(a, o, a.h + 0.06), b0 = flat(b, o, b.h + 0.06), a1 = flat(a, o, G), b1 = flat(b, o, G);
+      m.quad(b1, b0, a0, a1, WALL); m.quad(a1, a0, b0, b1, WALL); // both faces (the far wall is what you see)
+      m.quad(flat(a, o + side * 0.5, G), flat(a, o, G), flat(b, o, G), flat(b, o + side * 0.5, G), '#d6d0c2', [0, 1, 0]); // coping
+    }
+  }
+  // Portal headwalls where the road crosses the clearance line.
+  for (let i = 0; i < pts.length - 1; i++) {
+    const a = pts[i], b = pts[i + 1];
+    if ((a.h > -PORTAL_H) === (b.h > -PORTAL_H)) continue;
+    const f = (-PORTAL_H - a.h) / (b.h - a.h), x = a.x + (b.x - a.x) * f, y = a.y + (b.y - a.y) * f;
+    const toward = a.h > b.h ? -1 : 1; // which way the cutting (daylight) is, along the tangent
+    const ux = a.ty, uy = -a.tx; // across the road
+    // Headwall above the opening (the road sits PORTAL_H below ground here: 5.5 m clearance plus a 1 m roof).
+    m.box(x - a.tx * toward * 0.75, y - a.ty * toward * 0.75, 2 * W + 3, 1.5, -1, G + 1.6, ux, uy, '#cfc8b8');
+    // The dark mouth of the bore, just in front of the headwall.
+    m.box(x + a.tx * toward * 0.08, y + a.ty * toward * 0.08, 2 * W, 0.1, -PORTAL_H, PORTAL_H - 1, ux, uy, MOUTH);
+  }
+  return mask.take();
 }
 
 /** One segment's mesh as it was in `net` (for the demolition effect). */
@@ -167,7 +211,11 @@ export function buildRoadGeometry(net: NetSnapshot): THREE.BufferGeometry {
     }
   }
   chunks.push(m.take());
-  return joinChunks(chunks);
+  const g = joinChunks(chunks);
+  const masks: Chunk[] = [];
+  for (const k of used) { const b = segCache.get(k); if (b?.mask) masks.push(b.mask); }
+  g.userData.mask = joinChunks(masks);
+  return g;
 }
 
 

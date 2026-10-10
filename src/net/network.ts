@@ -2,7 +2,7 @@ import {
   bez, closest, curveIntersections, dist, quadToCubic, smoothstep, split, straight, type Cubic, type V2,
 } from './geometry';
 import { ROAD_TYPES, roadWidth, type RoadTypeId } from './roadTypes';
-import { bridgeLift, type BridgeStyle } from './bridges';
+import { bridgeLift, tunnelDip, type BridgeStyle } from './bridges';
 import { cubicLength } from './geometry';
 import { LEVEL_H } from '../config';
 
@@ -29,6 +29,8 @@ export interface RSeg {
   lanes: number;
   /** Set on the piece of road that spans water. */
   bridge?: BridgeStyle;
+  /** A tunnel: the road dips underground between portal ramps at each end. */
+  tunnel?: boolean;
 }
 
 export interface NetSnapshot {
@@ -68,8 +70,9 @@ export class RoadNetwork {
   levelAt(s: RSeg, t: number, deck = true): number {
     const a = this.nodes.get(s.a)!.level, b = this.nodes.get(s.b)!.level;
     const base = a + (b - a) * smoothstep(t);
-    if (!s.bridge || !deck) return base;
-    return base + bridgeLift(s.bridge, base * LEVEL_H, t, cubicLength(this.cubic(s))) / LEVEL_H;
+    if (!deck || (!s.bridge && !s.tunnel)) return base;
+    const len = cubicLength(this.cubic(s));
+    return base + (s.tunnel ? tunnelDip(t, len) : bridgeLift(s.bridge!, base * LEVEL_H, t, len)) / LEVEL_H;
   }
 
   segsAt(nodeId: number): RSeg[] {
@@ -119,9 +122,10 @@ export class RoadNetwork {
     return n;
   }
 
-  private addSeg(a: number, b: number, c: Cubic, type: RoadTypeId, lanes: number, bridge?: BridgeStyle): RSeg {
+  private addSeg(a: number, b: number, c: Cubic, type: RoadTypeId, lanes: number, bridge?: BridgeStyle, tunnel?: boolean): RSeg {
     const s: RSeg = { id: this.nextId++, a, b, c1: c.p1, c2: c.p2, type, lanes };
     if (bridge) s.bridge = bridge;
+    if (tunnel) s.tunnel = true;
     this.segs.set(s.id, s);
     return s;
   }
@@ -136,8 +140,8 @@ export class RoadNetwork {
     const [l, r] = split(c, t);
     const mid = this.addNode(l.p3, this.levelAt(s, t, false));
     this.segs.delete(segId);
-    this.addSeg(s.a, mid.id, l, s.type, s.lanes, s.bridge);
-    this.addSeg(mid.id, s.b, r, s.type, s.lanes, s.bridge);
+    this.addSeg(s.a, mid.id, l, s.type, s.lanes, s.bridge, s.tunnel);
+    this.addSeg(mid.id, s.b, r, s.type, s.lanes, s.bridge, s.tunnel);
     return mid;
   }
 
@@ -182,7 +186,7 @@ export class RoadNetwork {
    * Options: a different height at the end, and "free" ends that only join a node already at that exact
    * spot (used for the inner points of ramps, which must not attach to roads they pass over).
    */
-  addRoad(c: Cubic, type: RoadTypeId, level: number, lanes = ROAD_TYPES[type].lanes, opts: { levelEnd?: number; freeStart?: boolean; freeEnd?: boolean } = {}): number[] {
+  addRoad(c: Cubic, type: RoadTypeId, level: number, lanes = ROAD_TYPES[type].lanes, opts: { levelEnd?: number; freeStart?: boolean; freeEnd?: boolean; tunnel?: boolean } = {}): number[] {
     const levelEnd = opts.levelEnd ?? level;
     const a = opts.freeStart ? this.resolveFree(c.p0, level) : this.resolve(c.p0, level);
     const b = opts.freeEnd ? this.resolveFree(c.p3, levelEnd) : this.resolve(c.p3, levelEnd);
@@ -190,7 +194,7 @@ export class RoadNetwork {
     let rest: Cubic = { p0: { x: a.x, y: a.y }, p1: c.p1, p2: c.p2, p3: { x: b.x, y: b.y } };
     let start = a;
     const out: number[] = [];
-    for (let guard = 0; guard < 64; guard++) {
+    for (let guard = 0; guard < 64 && !opts.tunnel; guard++) { // tunnels pass under everything
       const hit = this.firstCrossing(rest, start, b);
       if (!hit) break;
       const junction = this.splitSeg(hit.seg, hit.tOld);
@@ -202,7 +206,7 @@ export class RoadNetwork {
       start = junction;
       rest = r;
     }
-    out.push(this.addSeg(start.id, b.id, rest, type, lanes).id);
+    out.push(this.addSeg(start.id, b.id, rest, type, lanes, undefined, opts.tunnel).id);
     this.version++;
     return out;
   }

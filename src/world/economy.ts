@@ -1,4 +1,4 @@
-import { BRIDGES, approachLength, autoBridge, type BridgeChoice } from '../net/bridges';
+import { BRIDGES, TUNNEL_COST, approachLength, autoBridge, type BridgeChoice } from '../net/bridges';
 import { waterSpans } from './water';
 import { bez, cubicLength, dist, type Cubic, type V2 } from '../net/geometry';
 import type { RoadNetwork } from '../net/network';
@@ -39,11 +39,17 @@ export function bridgeCost(c: Cubic, type: RoadTypeId, lanes = ROAD_TYPES[type].
   return cost;
 }
 
+/** Extra cost of boring a road along c as a tunnel (portal ramps included). */
+export function tunnelCost(c: Cubic, type: RoadTypeId, lanes = ROAD_TYPES[type].lanes): number {
+  const width = roadWidth(ROAD_TYPES[type], lanes) * (type === 'highway' ? 2 : 1);
+  return cubicLength(c) * width * TUNNEL_COST;
+}
+
 /** Construction cost of a road along c (both directions for two-way roads; air costs extra). */
 export function roadCost(c: Cubic, type: RoadTypeId, level: number, lanes = ROAD_TYPES[type].lanes): number {
   const t = ROAD_TYPES[type];
   const dirs = type === 'highway' ? 2 : t.oneWay ? 1 : 2;
-  return cubicLength(c) * lanes * dirs * t.cost * (1 + level * 0.75);
+  return cubicLength(c) * lanes * dirs * t.cost * (1 + Math.max(0, level) * 0.75);
 }
 
 export interface Ledger {

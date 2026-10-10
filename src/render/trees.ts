@@ -7,6 +7,7 @@ import { MeshBuilder } from './meshBuilder';
 import { toonMaterial } from './toon';
 import { isUrbanCell } from './urban';
 import { waterDepth } from '../world/water';
+import { TUNNEL_RAMP } from '../net/bridges';
 
 /**
  * RollerCoaster Tycoon-style scenery on land that isn't road or lot. As in real
@@ -131,7 +132,10 @@ export class Trees {
     for (const s of net.segs.values()) {
       const c = net.cubic(s), r = net.halfWidth(s) + 4;
       const n = Math.max(2, Math.ceil(Math.hypot(c.p3.x - c.p0.x, c.p3.y - c.p0.y) / 3));
-      for (let k = 0; k <= n; k++) { const p = bez(c, k / n); mark(p.x, p.y, r); }
+      for (let k = 0; k <= n; k++) {
+        if (s.tunnel && k > n * 0.2 && k < n * 0.8 && n * 3 > 2 * TUNNEL_RAMP) continue; // woods grow over the bore
+        const p = bez(c, k / n); mark(p.x, p.y, r);
+      }
     }
     for (const b of buildings.values()) {
       const q = lotCorners(b);

@@ -24,7 +24,7 @@ npm run build
 | Draw a road | Pick a road type, click start, click end (keeps chaining) |
 | Curved road | C, then click start → bend point → end |
 | Bridge style | G cycles Auto / Concrete beam / Stone arch / Cast-iron truss / Suspension / Cable-stayed; inspect a bridge to rebuild it in another style |
-| Overpass height | `[` / `]` while drawing (ground, elevated, high) |
+| Height | `[` / `]` while drawing: tunnel, ground, elevated, high. Tunnels pass under roads, rivers and buildings; only the portal cuttings clear land |
 | Stop drawing | Right-click or Esc |
 | Add / remove a lane | `+` / `−`, then click a road |
 | Line a road with houses | Subdivision, then click a road |

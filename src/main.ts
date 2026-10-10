@@ -9,7 +9,7 @@ import type { NetSnapshot } from './net/network';
 import { busGeometry, CarMesh } from './render/carMesh';
 import { buildTransit } from './render/transitMesh';
 import { SignalMesh } from './render/signalMesh';
-import { toonMaterial } from './render/toon';
+import { holeMaterial, toonMaterial } from './render/toon';
 import { Trees } from './render/trees';
 import { buildUrbanGround, urbanCells } from './render/urban';
 import { buildWaterGeometry } from './render/water';
@@ -49,6 +49,10 @@ const trees = new Trees();
 view.scene.add(trees.group);
 const urban = new THREE.Mesh(new THREE.BufferGeometry(), staticMat);
 view.scene.add(urban);
+const holes = new THREE.Mesh(new THREE.BufferGeometry(), holeMaterial());
+holes.renderOrder = -1;
+holes.frustumCulled = false;
+view.scene.add(holes);
 const demolitions = new Demolitions();
 view.scene.add(demolitions.group);
 view.scene.add(new THREE.Mesh(buildWaterGeometry(), staticMat)); // rivers, lakes and the sea never change
@@ -154,6 +158,8 @@ world.onChange = () => {
   demolish(snap);
   roads.geometry.dispose();
   roads.geometry = buildRoadGeometry(snap);
+  holes.geometry.dispose();
+  holes.geometry = roads.geometry.userData.mask;
   lots.geometry.dispose();
   lots.geometry = buildBuildingGeometry(world.buildings.values());
   const cells = urbanCells(world.buildings.values());

@@ -10,7 +10,7 @@ import { Growth } from './growth';
 import { curveSamples, roadOverLot } from './buildings';
 import { roadWidth } from '../net/roadTypes';
 import { BULB_R } from '../config';
-import { approachLength, autoBridge, type BridgeChoice, type BridgeStyle } from '../net/bridges';
+import { TUNNEL_RAMP, approachLength, autoBridge, type BridgeChoice, type BridgeStyle } from '../net/bridges';
 import { cubicLength } from '../net/geometry';
 import { waterSpans } from './water';
 import { planBuildingFacing } from './buildings';
@@ -62,15 +62,17 @@ export class World {
   // ------------------------------------------------------------ roads
 
   /** Add a road; highways become two one-way carriageways either side of the drawn line. */
+  /** Add a road. Level -1 means a tunnel: a ground-level road that dips underground between portals. */
   addRoad(c: Cubic, type: RoadTypeId, level: number, bridge: BridgeChoice = 'auto'): number[] {
     const before = new Set(this.net.segs.keys());
-    if (type !== 'highway') this.net.addRoad(c, type, level);
+    const tunnel = level < 0, lv = Math.max(0, level), lanes = ROAD_TYPES[type].lanes;
+    if (type !== 'highway') this.net.addRoad(c, type, lv, lanes, { tunnel });
     else {
       const gap = highwaySpacing(ROAD_TYPES.highway.lanes) / 2;
-      this.net.addRoad(offsetCubic(c, gap), type, level);
-      this.net.addRoad(reverse(offsetCubic(c, -gap)), type, level);
+      this.net.addRoad(offsetCubic(c, gap), type, lv, lanes, { tunnel });
+      this.net.addRoad(reverse(offsetCubic(c, -gap)), type, lv, lanes, { tunnel });
     }
-    this.spanWater([...this.net.segs.keys()].filter((id) => !before.has(id)), bridge);
+    if (!tunnel) this.spanWater([...this.net.segs.keys()].filter((id) => !before.has(id)), bridge);
     return [...this.net.segs.keys()].filter((id) => !before.has(id));
   }
 
@@ -81,7 +83,7 @@ export class World {
   private spanWater(ids: number[], pref: BridgeChoice): void {
     for (const id of ids) {
       const s = this.net.segs.get(id);
-      if (!s || s.bridge || s.type === 'ring') continue;
+      if (!s || s.bridge || s.tunnel || s.type === 'ring') continue;
       const c = this.net.cubic(s), L = cubicLength(c);
       const spans: { ta: number; tb: number; style: BridgeStyle }[] = [];
       for (const w of waterSpans(c)) {
@@ -217,12 +219,18 @@ export class World {
   }
 
   /** Buildings a new road along c would run over (both carriageways for a highway). */
-  roadVictims(c: Cubic, type: RoadTypeId): Building[] {
+  roadVictims(c: Cubic, type: RoadTypeId, tunnel = false): Building[] {
     const ribbons: { pts: V2[]; hw: number }[] = [];
+    // A tunnel only clears land for its portal cuttings.
+    const keep = (pts: V2[]) => {
+      if (!tunnel) return pts;
+      const n = Math.ceil(Math.min(pts.length / 2, (TUNNEL_RAMP * 0.8) / Math.max(0.5, cubicLength(c) / pts.length)));
+      return [...pts.slice(0, n), ...pts.slice(pts.length - n)];
+    };
     if (type === 'highway') {
       const gap = highwaySpacing(ROAD_TYPES.highway.lanes) / 2, hw = roadWidth(ROAD_TYPES.highway, ROAD_TYPES.highway.lanes) / 2;
-      ribbons.push({ pts: curveSamples(offsetCubic(c, gap)), hw }, { pts: curveSamples(offsetCubic(c, -gap)), hw });
-    } else ribbons.push({ pts: curveSamples(c), hw: roadWidth(ROAD_TYPES[type], ROAD_TYPES[type].lanes) / 2 });
+      ribbons.push({ pts: keep(curveSamples(offsetCubic(c, gap))), hw }, { pts: keep(curveSamples(offsetCubic(c, -gap))), hw });
+    } else ribbons.push({ pts: keep(curveSamples(c)), hw: roadWidth(ROAD_TYPES[type], ROAD_TYPES[type].lanes) / 2 });
     const minX = Math.min(c.p0.x, c.p1.x, c.p2.x, c.p3.x) - 200, maxX = Math.max(c.p0.x, c.p1.x, c.p2.x, c.p3.x) + 200;
     const minY = Math.min(c.p0.y, c.p1.y, c.p2.y, c.p3.y) - 200, maxY = Math.max(c.p0.y, c.p1.y, c.p2.y, c.p3.y) + 200;
     const out: Building[] = [];

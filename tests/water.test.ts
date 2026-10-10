@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { straight } from '../src/net/geometry';
 import { indexNet, sampleShape, segShape } from '../src/net/shape';
-import { bridgeCost, roadCost } from '../src/world/economy';
+import { bridgeCost, roadCost, tunnelCost } from '../src/world/economy';
 import { isWater, waterDepth, waterSpans } from '../src/world/water';
 import { World } from '../src/world/world';
 
@@ -37,5 +37,22 @@ describe('water and bridges', () => {
     expect(susp).toBeGreaterThan(beam * 3);
     expect(bridgeCost(straight({ x: -500, y: 300 }, { x: -300, y: 300 }), 'avenue')).toBe(0);
     expect(roadCost(c, 'avenue', 0)).toBeGreaterThan(0);
+  });
+
+  it('builds tunnels under rivers and roads without junctions, bridges or buyouts', () => {
+    const w = new World();
+    w.addRoad(straight({ x: -100, y: -300 }, { x: -100, y: 300 }), 'avenue', 0); // a road the tunnel passes under
+    const nodesBefore = w.net.nodes.size;
+    const c = straight({ x: -400, y: 0 }, { x: 650, y: 0 }); // also under the river at x ~ 400
+    w.addRoad(c, 'avenue', -1);
+    const t = [...w.net.segs.values()].filter((s) => s.tunnel);
+    expect(t.length).toBe(1);
+    expect([...w.net.segs.values()].some((s) => s.bridge)).toBe(false);
+    expect(w.net.nodes.size).toBe(nodesBefore + 2); // just its two ends: no junction with the avenue
+    const pts = sampleShape(segShape(indexNet(w.net.snapshot()), t[0]), 5);
+    expect(Math.min(...pts.map((p) => p.h))).toBeLessThan(-8);
+    expect(pts[0].h).toBeGreaterThan(-0.5);
+    expect(pts[pts.length - 1].h).toBeGreaterThan(-0.5);
+    expect(tunnelCost(c, 'avenue')).toBeGreaterThan(roadCost(c, 'avenue', 0));
   });
 });

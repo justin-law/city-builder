@@ -6,7 +6,7 @@ import { ROAD_TYPES, roadWidth, highwaySpacing, type RoadTypeId } from '../net/r
 import { lotCorners, type Building, type BuildingKind } from '../world/buildings';
 import type { World } from '../world/world';
 import { INTERCHANGES, type InterchangeKind } from '../world/interchange';
-import { bridgeCost, fmt, RATES, roadCost } from '../world/economy';
+import { bridgeCost, fmt, RATES, roadCost, tunnelCost } from '../world/economy';
 import { BRIDGES, BRIDGE_ORDER, type BridgeChoice } from '../net/bridges';
 import { waterSpans } from '../world/water';
 import { CAREER } from '../world/career';
@@ -30,7 +30,7 @@ export interface ToolEvents {
   onToolChange(): void;
 }
 
-const GOOD = 0x58c4ff, BAD = 0xff5544, HILITE = 0xffe066;
+const GOOD = 0x58c4ff, BAD = 0xff5544, HILITE = 0xffe066, TUNNEL = 0xb07cff;
 
 /** Mouse & keyboard: camera control and every building tool, with live previews. */
 export class Tools {
@@ -118,7 +118,7 @@ export class Tools {
       }
     }
     if (e.target !== this.view.renderer.domElement && !this.drag) return;
-    this.mouse = this.view.pick(e.clientX, e.clientY, this.tool === 'road' ? this.level * LEVEL_H : 0);
+    this.mouse = this.view.pick(e.clientX, e.clientY, this.tool === 'road' ? Math.max(0, this.level) * LEVEL_H : 0);
     this.refresh();
   };
 
@@ -128,7 +128,7 @@ export class Tools {
     if (!d || d.moved) return;
     if (d.button === 2) { this.pts = []; this.refresh(); return; }
     if (d.button !== 0) return;
-    const p = this.view.pick(e.clientX, e.clientY, this.tool === 'road' ? this.level * LEVEL_H : 0);
+    const p = this.view.pick(e.clientX, e.clientY, this.tool === 'road' ? Math.max(0, this.level) * LEVEL_H : 0);
     if (p) this.click(p);
   };
 
@@ -144,7 +144,7 @@ export class Tools {
       this.refresh();
     }
     else if ((k === 'pageup' || k === ']') && this.tool === 'road') { this.level = Math.min(2, this.level + 1); this.ev.onToolChange(); this.refresh(); }
-    else if ((k === 'pagedown' || k === '[') && this.tool === 'road') { this.level = Math.max(0, this.level - 1); this.ev.onToolChange(); this.refresh(); }
+    else if ((k === 'pagedown' || k === '[') && this.tool === 'road') { this.level = Math.max(-1, this.level - 1); this.ev.onToolChange(); this.refresh(); }
     else if (k === 'f' && this.tool === 'interchange') { this.ixFlip = !this.ixFlip; this.ev.onMessage(this.ixFlip ? 'Flipped: loops on the exits' : 'Loops on the entries'); this.refresh(); }
     else if (k === 'g' && this.tool === 'road') { this.cycleBridge(); }
     else if (k === 'p') { const next = this.view.pixelScale === 2 ? 3 : this.view.pixelScale === 3 ? 1 : 2; this.view.setPixelScale(next); this.ev.onMessage(next === 1 ? 'Pixels: crisp (full resolution)' : `Pixels: ${next}× chunky`); }
@@ -242,8 +242,8 @@ export class Tools {
         const c = this.draftCurve(sp)!;
         if (cubicLength(c) < 8) break;
         if (this.draftErr) { this.ev.onMessage(this.draftErr, true); break; }
-        const cost = (roadCost(c, this.roadType, this.level) + bridgeCost(c, this.roadType, undefined, this.bridge)) * w.constructionShare(this.roadType);
-        const victims = w.roadVictims(c, this.roadType);
+        const cost = this.buildCost(c) * w.constructionShare(this.roadType);
+        const victims = w.roadVictims(c, this.roadType, this.level < 0);
         const err = this.condemnAndPay(victims, cost, this.roadType === 'highway');
         if (err) { this.ev.onMessage(err, true); break; }
         const ids = w.addRoad(c, this.roadType, this.level, this.bridge);
@@ -251,7 +251,7 @@ export class Tools {
           let note = '';
           if (this.roadType === 'highway' && w.career) note = ` Ribbon cutting: +${Math.round(w.career.ribbon(cubicLength(c) / 1000))} capital.`;
           w.commit();
-          this.ev.onMessage(`${ROAD_TYPES[this.roadType].name} built (${Math.round(cubicLength(c))} m, $${fmt(cost)})${victims.length ? `. ${victims.length} building${victims.length > 1 ? 's' : ''} condemned.` : '.'}${note}`);
+          this.ev.onMessage(`${ROAD_TYPES[this.roadType].name}${this.level < 0 ? ' tunnel' : ''} built (${Math.round(cubicLength(c))} m, $${fmt(cost)})${victims.length ? `. ${victims.length} building${victims.length > 1 ? 's' : ''} condemned.` : '.'}${note}`);
         }
         this.pts = [{ x: c.p3.x, y: c.p3.y }]; // keep drawing from the end
         break;
@@ -401,14 +401,14 @@ export class Tools {
     const w = this.world;
     if (this.tool === 'road') {
       const sp = this.snap(p);
-      this.marker(sp, this.level * LEVEL_H, GOOD);
+      this.marker(sp, Math.max(0, this.level) * LEVEL_H, GOOD);
       const c = this.draftCurve(this.curve && this.pts.length === 1 ? sp : sp);
       if (c) {
         for (const b of w.roadVictims(c, this.roadType)) this.lot(b, BAD);
         const width = this.roadType === 'highway' ? highwaySpacing(ROAD_TYPES.highway.lanes) + roadWidth(ROAD_TYPES.highway, 3) : roadWidth(ROAD_TYPES[this.roadType], ROAD_TYPES[this.roadType].lanes);
-        this.ribbon(c, width, this.level * LEVEL_H, this.draftErr ? BAD : GOOD);
-        if (ROAD_TYPES[this.roadType].oneWay) this.arrows(c, this.level * LEVEL_H + 0.8, this.draftErr ? BAD : 0xffffff);
-        if (this.curve && this.pts.length === 2) this.marker(this.pts[1], this.level * LEVEL_H, HILITE);
+        this.ribbon(c, width, Math.max(0, this.level) * LEVEL_H, this.draftErr ? BAD : this.level < 0 ? TUNNEL : GOOD);
+        if (ROAD_TYPES[this.roadType].oneWay) this.arrows(c, Math.max(0, this.level) * LEVEL_H + 0.8, this.draftErr ? BAD : 0xffffff);
+        if (this.curve && this.pts.length === 2) this.marker(this.pts[1], Math.max(0, this.level) * LEVEL_H, HILITE);
       }
       return;
     }
@@ -541,13 +541,13 @@ export class Tools {
     const t = ROAD_TYPES[this.roadType];
     const len = cubicLength(c);
     const lanes = t.lanes * (this.roadType === 'highway' ? 2 : t.oneWay ? 1 : 2);
-    const victims = this.world.roadVictims(c, this.roadType);
+    const victims = this.world.roadVictims(c, this.roadType, this.level < 0);
     const homes = victims.reduce((m, b) => m + b.households, 0);
     const condemn = victims.length ? ` + $${fmt(this.world.buyoutCost(victims))} buyouts (${victims.length} building${victims.length > 1 ? 's' : ''}${homes ? `, ${homes} household${homes > 1 ? 's' : ''}` : ''}${this.world.career && homes ? `, ${Math.ceil(homes * CAREER.perHousehold)} capital` : ''})` : '';
     const share = this.world.constructionShare(this.roadType);
-    const wet = waterSpans(c).reduce((m, s) => m + s.len, 0);
-    const bridge = wet ? ` · ${Math.round(wet)} m bridge (${this.bridge === 'auto' ? 'auto' : BRIDGES[this.bridge].name}, G)` : '';
-    return `${Math.round(len)} m · ${lanes} lanes${bridge} · $${fmt((roadCost(c, this.roadType, this.level) + bridgeCost(c, this.roadType, undefined, this.bridge)) * share)}${share < 1 ? ' (after federal aid)' : ''}${condemn}`;
+    const wet = this.level < 0 ? 0 : waterSpans(c).reduce((m, s) => m + s.len, 0);
+    const bridge = this.level < 0 ? ' · tunnel' : wet ? ` · ${Math.round(wet)} m bridge (${this.bridge === 'auto' ? 'auto' : BRIDGES[this.bridge].name}, G)` : '';
+    return `${Math.round(len)} m · ${lanes} lanes${bridge} · $${fmt(this.buildCost(c) * share)}${share < 1 ? ' (after federal aid)' : ''}${condemn}`;
   }
 
   cycleBridge(): void {
@@ -555,6 +555,12 @@ export class Tools {
     this.ev.onToolChange();
     this.ev.onMessage(this.bridge === 'auto' ? 'Bridges: auto (picked for the road and span)' : `Bridges: ${BRIDGES[this.bridge].name}. ${BRIDGES[this.bridge].blurb}`);
     this.refresh();
+  }
+
+  /** Road, bridge or tunnel construction cost before federal aid. */
+  private buildCost(c: Cubic): number {
+    if (this.level < 0) return roadCost(c, this.roadType, 0) + tunnelCost(c, this.roadType);
+    return roadCost(c, this.roadType, this.level) + bridgeCost(c, this.roadType, undefined, this.bridge);
   }
 }
 

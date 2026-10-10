@@ -1,3 +1,5 @@
+import { cubicLength } from '../net/geometry';
+import { TUNNEL_RAMP } from '../net/bridges';
 import { waterDepth } from './water';
 import { add, bez, dist, mul, right, tangent, type Cubic, type V2 } from '../net/geometry';
 import type { RoadNetwork, RSeg } from '../net/network';
@@ -547,13 +549,21 @@ export function blocked(net: RoadNetwork, b: Building, others: Iterable<Building
     const c = net.cubic(s), hw = net.halfWidth(s);
     const xs = [c.p0.x, c.p1.x, c.p2.x, c.p3.x], ys = [c.p0.y, c.p1.y, c.p2.y, c.p3.y];
     if (Math.max(...xs) + hw < minX || Math.min(...xs) - hw > maxX || Math.max(...ys) + hw < minY || Math.min(...ys) - hw > maxY) continue;
-    if (roadOverLot(corners, curveSamples(c), hw)) return true;
+    if (roadOverLot(corners, s.tunnel ? portalSamples(c) : curveSamples(c), hw)) return true;
   }
   for (const o of others) {
     if (dist({ x: o.ox + o.vx * o.d / 2, y: o.oy + o.vy * o.d / 2 }, { x: b.ox + b.vx * b.d / 2, y: b.oy + b.vy * b.d / 2 }) > (Math.hypot(o.w, o.d) + Math.hypot(b.w, b.d)) / 2) continue;
     if (rectsOverlap(corners, lotCorners(o))) return true;
   }
   return false;
+}
+
+/** For a tunnel: only the samples along its two portal cuttings (land above the bore stays usable). */
+export function portalSamples(c: Cubic): V2[] {
+  const pts = curveSamples(c);
+  const step = cubicLength(c) / Math.max(1, pts.length - 1);
+  const n = Math.min(Math.ceil(pts.length / 2), Math.ceil((TUNNEL_RAMP * 0.8) / Math.max(0.5, step)));
+  return [...pts.slice(0, n), ...pts.slice(pts.length - n)];
 }
 
 /** Points every ~2 m along a curve. */

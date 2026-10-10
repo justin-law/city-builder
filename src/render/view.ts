@@ -55,6 +55,7 @@ export class View {
     const ground = new THREE.Mesh(new THREE.PlaneGeometry(MAP_HALF * 2.4, MAP_HALF * 2.4), this.grass);
     ground.rotation.x = -Math.PI / 2;
     ground.position.y = -0.05;
+    ground.renderOrder = -2; // first: tunnel cuttings punch holes in it (see holeMaterial)
     this.scene.add(ground);
 
     new ResizeObserver(() => this.resize()).observe(host);

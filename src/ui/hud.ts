@@ -195,14 +195,14 @@ export class Hud {
     document.querySelectorAll<HTMLButtonElement>('[data-ix]').forEach((b) => b.classList.toggle('on', t.tool === 'interchange' && b.dataset.ix === t.ixKind));
     $('roadOpts').classList.toggle('hidden', t.tool !== 'road');
     $('curveBtn').classList.toggle('on', t.curve);
-    $('levelLabel').textContent = ['Ground', 'Elevated', 'High'][t.level];
+    $('levelLabel').textContent = t.level < 0 ? 'Tunnel' : ['Ground', 'Elevated', 'High'][t.level];
     $('bridgeLabel').textContent = t.bridge === 'auto' ? 'Auto' : BRIDGES[t.bridge].name;
   };
 
   bindRoadOpts(): void {
     $('curveBtn').addEventListener('click', () => { this.tools.curve = !this.tools.curve; this.onToolChange(); });
     $('levelUp').addEventListener('click', () => { this.tools.level = Math.min(2, this.tools.level + 1); this.onToolChange(); });
-    $('levelDown').addEventListener('click', () => { this.tools.level = Math.max(0, this.tools.level - 1); this.onToolChange(); });
+    $('levelDown').addEventListener('click', () => { this.tools.level = Math.max(-1, this.tools.level - 1); this.onToolChange(); });
     $('bridgeBtn').addEventListener('click', () => this.tools.cycleBridge());
   }
 
@@ -391,7 +391,7 @@ export class Hud {
       const br = s.bridge ? BRIDGES[s.bridge] : null;
       const bridgeHtml = s.bridge && br ? `<div class="row"><span>Bridge</span><b>${br.name}</b></div><p class="hint">${br.blurb}</p>
         <div class="ctl" style="grid-template-columns:1fr 1fr">${(Object.keys(BRIDGES) as BridgeStyle[]).map((k) => `<button data-bridge="${k}"${k === s.bridge ? ' class="on"' : ''}>${BRIDGES[k].name}</button>`).join('')}</div>` : '';
-      this.onInfo(`<h3>${t.name}${s.bridge ? ' bridge' : ''}</h3><p class="hint">${t.blurb}</p>${bridgeHtml}
+      this.onInfo(`<h3>${t.name}${s.bridge ? ' bridge' : s.tunnel ? ' tunnel' : ''}</h3><p class="hint">${t.blurb}</p>${bridgeHtml}
         <div class="row"><span>Lanes</span><b>${s.lanes} ${t.oneWay ? 'one way' : 'each way'}</b></div>
         <div class="row"><span>Speed limit</span><b>${Math.round(t.speed * 3.6)} km/h</b></div>
         <div class="row"><span>Traffic speed</span><b>${speeds.join(' / ')} km/h</b></div>

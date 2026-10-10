@@ -50,6 +50,24 @@ ${fragment.replace('vec4(vC, 1.0)', 'vec4(vC * uTint, 1.0)')}` : fragment,
   });
 }
 
+/**
+ * Tunnel cuttings: drawn right after the ground, this paints the cutting's
+ * footprint dark and resets its depth to "far", so the sunken road, walls and
+ * cars in the cutting show through the ground instead of being hidden by it.
+ */
+export function holeMaterial(): THREE.ShaderMaterial {
+  const m = new THREE.ShaderMaterial({
+    vertexShader: /* glsl */ `void main() { gl_Position = projectionMatrix * viewMatrix * modelMatrix * vec4(position, 1.0); }`,
+    fragmentShader: /* glsl */ `void main() { gl_FragColor = vec4(0.07, 0.07, 0.09, 1.0); gl_FragDepth = 1.0; }`,
+    // Depth test on but always passing: with the test off, WebGL also skips the depth write.
+    depthTest: true,
+    depthFunc: THREE.AlwaysDepth,
+    depthWrite: true,
+    side: THREE.DoubleSide,
+  });
+  return m;
+}
+
 /** Pixel-grass ground: speckled greens in world space (stable while panning), fading out when zoomed far. */
 export function grassMaterial(): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
