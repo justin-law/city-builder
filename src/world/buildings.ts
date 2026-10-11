@@ -15,6 +15,26 @@ export interface Space {
   y: number;
   /** Heading of a parked car, radians. */
   a: number;
+  /** Underground or inside a parking structure: the car isn't drawn while parked. */
+  hidden?: boolean;
+}
+
+/** n parking spaces underground (or inside a garage), entered at lot position (u, v). */
+function underground(b: Building, n: number, u: number, v: number): void {
+  const sp = localSpace(b, u, v, 1);
+  for (let k = 0; k < n; k++) b.spaces.push({ ...sp, hidden: true });
+}
+
+/** A garage ramp going down under the building: a dark opening with a concrete surround. */
+function garageRamp(b: Building, u: number, v: number): void {
+  b.blocks.push({ u, v, w: 6.4, d: 7, h: 0.08, color: '#2a2c33', plain: true });
+  b.blocks.push({ u: u - 3.4, v, w: 0.5, d: 7, h: 0.9, color: '#b9b3a7', plain: true });
+  b.blocks.push({ u: u + 3.4, v, w: 0.5, d: 7, h: 0.9, color: '#b9b3a7', plain: true });
+}
+
+/** Parallel parking along the kerb in front of a lot (on streets and avenues). */
+function kerbside(b: Building): void {
+  for (let u = -b.w / 2 + 4; u <= b.w / 2 - 4; u += 6.5) b.spaces.push(laneSpot(b, u, -3.2, 1, 0));
 }
 
 /** A box in the building's local frame: u along the road, v away from it. */
@@ -146,6 +166,7 @@ function downtownFiller(b: Building, rnd: () => number): boolean {
     b.paved.push({ u: 0, v: 1, w: b.w, d: 2, noApron: true });
     for (let k = 0; k < 4; k++) b.spaces.push(localSpace(b, -b.w / 2 + 4 + k * 3, b.d - 4, 1));
     b.jobs = Math.round(60 + tallest * 3);
+    underground(b, Math.round(b.jobs * 0.5), 0, b.d - 4);
     return true;
   }
   if (r < 0.4) { // parking garage: open decks with cars on the roof
@@ -157,6 +178,8 @@ function downtownFiller(b: Building, rnd: () => number): boolean {
     const n = b.spaces.length;
     for (let row = 0; row < 4; row++) for (let k = 0; k < 13; k++) b.spaces.push(localSpace(b, cu - gw / 2 + 3 + k * 3, cv - gd / 2 + 4 + row * 10.5, row % 2 ? -1 : 1));
     parkCars(b, rnd, n, 0.75, levels * lh);
+    b.spaces.length = n; // roof cars are scenery; the decks below hold the real spaces
+    underground(b, levels * 52, cu - gw / 2 + 6, 3);
     b.paved.push({ u: 18, v: 2, w: 8, d: 4 });
     b.jobs = 15;
     return true;
@@ -223,10 +246,12 @@ function towerLayout(b: Building, rnd: () => number): void {
       rooftop(b, rnd, cu, cv, 40, 34, h + 1.5);
     }
   }
-  // A cramped garage entrance: far fewer spaces than workers.
+  // Drop-off lane, a few visitor spaces, and an underground garage for most of the staff.
   b.paved.push({ u: 20, v: 25, w: 10, d: 44 });
-  for (let k = 0; k < 12; k++) b.spaces.push(localSpace(b, 17.5 + (k % 2) * 5, 10 + Math.floor(k / 2) * 5.4, 0));
+  for (let k = 0; k < 8; k++) b.spaces.push(localSpace(b, 17.5 + (k % 2) * 5, 10 + Math.floor(k / 2) * 5.4, 0));
   b.jobs = Math.round(120 + H * 2.5);
+  garageRamp(b, 20, 36);
+  underground(b, Math.round(b.jobs * 0.6), 20, 36);
 }
 
 /** Mid-rise apartments: a slab or L-shaped block over a parking lot. */
@@ -240,6 +265,8 @@ function apartmentLayout(b: Building, rnd: () => number): void {
   b.blocks.push({ u: 0, v: 13, w: 41, d: 15, h: 1.2, y0: h, color: trim, plain: true }); // parapet
   stallRows(b, -21, 4, 22, 44);
   b.households = Math.round(floors * 6);
+  garageRamp(b, -10, 2.5);
+  underground(b, b.households, -10, 2.5);
 }
 const GARAGE_DOOR = '#ece8dd', FRONT_DOORS = ['#6b3f2a', '#2f4a6b', '#7a2a2a', '#2e5a3e'];
 
@@ -392,6 +419,118 @@ function schoolLayout(b: Building, rnd: () => number): void {
   for (let u = -b.w / 2 + 6; u < b.w / 2 - 4; u += 13) b.trees.push({ u, v: b.d - 3, s: 0.9 + rnd() * 0.3 });
 }
 
+// ---- commercial variety
+
+const STORE_FRONTS = ['#e05a47', '#f2b134', '#4a9b7f', '#8a63c9', '#e8e2d0', '#3f8fd0', '#d9c7a0', '#c46d5e', '#7a9c8e', '#f07ab0'];
+const AWNINGS = ['#c0392b', '#1f6fb2', '#2e8b57', '#f2b134', '#6b3fa0', '#ffffff'];
+const MALL_NAMES: [string, string, string][] = [
+  ['STRIP-O-RAMA', '#e05a47', '#fff6e0'], ['PARKWAY CROSSING', '#2f4f8f', '#ffffff'], ['PLAZA DEL SPRAWL', '#c46d5e', '#fff3d6'],
+  ['OAK HOLLOW CENTER', '#2e6b4f', '#f4efe0'], ['SIXLANE SQUARE', '#4a4e5c', '#ffd23f'],
+];
+
+/** A row of storefronts with awnings and a parapet, one block per tenant. */
+function storefronts(b: Building, rnd: () => number, u0: number, u1: number, v: number, d: number, h: number): void {
+  let u = u0;
+  while (u < u1 - 6) {
+    const w = Math.min(u1 - u, 12 + rnd() * 14);
+    const hh = h + (rnd() < 0.3 ? 1.5 : 0);
+    b.blocks.push({ u: u + w / 2, v, w: w - 0.3, d, h: hh, color: STORE_FRONTS[(rnd() * STORE_FRONTS.length) | 0], roof: 'flat' });
+    b.blocks.push({ u: u + w / 2, v: v - d / 2 - 0.9, w: w - 1.2, d: 1.8, h: 0.25, y0: 3, color: AWNINGS[(rnd() * AWNINGS.length) | 0], plain: true });
+    u += w;
+  }
+}
+
+/** Strip malls: a classic row, an L with a grocery anchor, or a row with a pharmacy pad by the road. */
+function stripLayout(b: Building, rnd: () => number): void {
+  const [name, bg, fg] = MALL_NAMES[(rnd() * MALL_NAMES.length) | 0];
+  const style = (rnd() * 3) | 0;
+  if (style === 1) {
+    // Grocery anchor at one end, smaller shops beside it.
+    const side = rnd() < 0.5 ? -1 : 1;
+    b.blocks.push({ u: side * 40, v: 54, w: 38, d: 30, h: 8.5, color: ['#e8e2d0', '#d9c7a0', '#cfd8c4'][(rnd() * 3) | 0], roof: 'flat' });
+    b.blocks.push({ u: side * 40, v: 38.4, w: 14, d: 1.2, h: 3, y0: 5.5, color: '#2e8b57', plain: true }); // FRESHCO band
+    storefronts(b, rnd, side < 0 ? -20 : -58, side < 0 ? 58 : 20, 58, 18, 6);
+  } else storefronts(b, rnd, -58, 58, 58, 18, 6);
+  stallRows(b, -58, 58, 6, 46);
+  if (style === 2) {
+    // Pharmacy pad with its own drive-through window, out by the road.
+    b.blocks.push({ u: 44, v: 14, w: 18, d: 14, h: 5.5, color: '#f4f1ea', roof: 'flat' });
+    b.blocks.push({ u: 44, v: 14, w: 18.4, d: 14.4, h: 0.8, y0: 5.5, color: '#c0392b', plain: true });
+    b.blocks.push({ u: 53.3, v: 14, w: 0.3, d: 3, h: 1.4, y0: 1, color: '#3d4d6b', plain: true });
+  }
+  b.sign = { text: name, bg, fg };
+}
+
+const FAST_FOOD: { name: string; bg: string; fg: string; wall: string; roof: string; type: 'gable' | 'hip' | 'flat' }[] = [
+  { name: 'BURGER BARN', bg: '#c9322c', fg: '#f2c14e', wall: '#c9322c', roof: '#f2c14e', type: 'gable' },
+  { name: 'TACO HUT', bg: '#6b3fa0', fg: '#ffd23f', wall: '#e8d2a8', roof: '#6b3fa0', type: 'hip' },
+  { name: 'CLUCK SHACK', bg: '#c8322c', fg: '#ffffff', wall: '#f4f1ea', roof: '#c8322c', type: 'hip' },
+  { name: 'BEAN THERE', bg: '#2e5a3e', fg: '#f4efe0', wall: '#6b4a2e', roof: '#2e5a3e', type: 'flat' },
+  { name: 'DONUT WORRY', bg: '#f07ab0', fg: '#ffffff', wall: '#f7e1ea', roof: '#f07ab0', type: 'flat' },
+];
+const LANE = '#3b3f4b', CURB = '#d6d0c2';
+
+/**
+ * Fast food, every one with a drive-through: a lane enters on the right, wraps
+ * round the back past a menu board, and leaves past the pickup window on the left.
+ */
+function fastFoodLayout(b: Building, rnd: () => number): void {
+  const f = FAST_FOOD[(rnd() * FAST_FOOD.length) | 0];
+  const w = 12 + rnd() * 2, d = 10 + rnd() * 1.5;
+  b.blocks.push({ u: 6, v: 30, w, d, h: f.type === 'flat' ? 4.4 : 4.8, color: f.wall, roof: f.type, rise: 2, roofColor: f.roof });
+  if (f.type === 'flat') b.blocks.push({ u: 6, v: 30, w: w + 0.4, d: d + 0.4, h: 0.9, y0: 4.4, color: f.roof, plain: true });
+  b.blocks.push({ u: 6, v: 30, w: 14.6, d: 11.6, h: 0.01, color: f.roof });
+  b.paved.push({ u: 6, v: 30, w: 30, d: 26 });
+  stallRows(b, -20, 20, 4, 18);
+  // The drive-through lane, painted lighter, with a kerb between it and the building.
+  b.blocks.push({ u: 17, v: 31.5, w: 3.6, d: 19, h: 0.07, color: LANE, plain: true });
+  b.blocks.push({ u: 6.25, v: 40.5, w: 25.1, d: 3.6, h: 0.07, color: LANE, plain: true });
+  b.blocks.push({ u: -4.5, v: 31.5, w: 3.6, d: 19, h: 0.07, color: LANE, plain: true });
+  b.blocks.push({ u: 14.6, v: 31, w: 0.5, d: 15, h: 0.2, color: CURB, plain: true });
+  b.blocks.push({ u: 6, v: 38.1, w: 17, d: 0.5, h: 0.2, color: CURB, plain: true });
+  b.blocks.push({ u: -2.1, v: 31, w: 0.5, d: 15, h: 0.2, color: CURB, plain: true });
+  for (const v of [26, 33]) b.blocks.push({ u: 17, v, w: 0.5, d: 2, h: 0.09, color: '#ffffff', plain: true }); // arrows
+  for (const v of [35, 27]) b.blocks.push({ u: -4.5, v, w: 0.5, d: 2, h: 0.09, color: '#ffffff', plain: true });
+  // Menu board, pickup window with an awning, and a DRIVE THRU sign at the entrance.
+  b.blocks.push({ u: 19.6, v: 37, w: 0.4, d: 2.8, h: 2.3, color: '#2b2b2b', plain: true });
+  b.blocks.push({ u: 19.6, v: 37, w: 0.5, d: 2.9, h: 0.5, y0: 2.3, color: f.bg, plain: true });
+  b.blocks.push({ u: 6 - w / 2 - 0.1, v: 29, w: 0.3, d: 2.6, h: 1.3, y0: 1, color: '#3d4d6b', plain: true });
+  b.blocks.push({ u: 6 - w / 2 - 0.6, v: 29, w: 1.3, d: 3.4, h: 0.2, y0: 2.6, color: f.fg === '#ffffff' ? f.bg : f.fg, plain: true });
+  b.blocks.push({ u: 17, v: 21.2, w: 0.3, d: 0.3, h: 2, color: '#c8c8c0', plain: true });
+  b.blocks.push({ u: 17, v: 21.2, w: 1.6, d: 0.3, h: 0.6, y0: 2, color: f.bg, plain: true });
+  b.queue = [
+    laneSpot(b, 17, 27, 0, -1), laneSpot(b, 17, 34, 0, -1), laneSpot(b, 13, 40.5, 1, 0), laneSpot(b, 7, 40.5, 1, 0),
+    laneSpot(b, 1, 40.5, 1, 0), laneSpot(b, -4.5, 37, 0, 1), laneSpot(b, -4.5, 31, 0, 1), laneSpot(b, -4.5, 25, 0, 1),
+  ];
+  b.sign = { text: f.name, bg: f.bg, fg: f.fg };
+}
+
+const OFFICE_NAMES: [string, string, string][] = [
+  ['SYNERGY PARK', '#20303c', '#e8f2f8'], ['PARADIGM POINTE', '#2f4f8f', '#ffffff'], ['LEVERAGE CAMPUS', '#1f6a5a', '#eafff6'], ['CUBICLE COMMONS', '#4a4e5c', '#ffd23f'],
+];
+
+/** Office parks: twin mid-rise glass blocks, a low sprawling campus round a lawn, or one big glass box. */
+function officeLayout(b: Building, rnd: () => number): void {
+  const [name, bg, fg] = OFFICE_NAMES[(rnd() * OFFICE_NAMES.length) | 0];
+  const style = (rnd() * 3) | 0;
+  if (style === 0) {
+    b.blocks.push({ u: -30, v: 92, w: 40, d: 34, h: 26, color: '#8fb4c9', roof: 'flat', windows: 'bands', glass: '#4f7fa8' });
+    b.blocks.push({ u: 30, v: 92, w: 40, d: 34, h: 18, color: '#9fc3d6', roof: 'flat', windows: 'bands', glass: '#4f7fa8' });
+  } else if (style === 1) {
+    const c = ['#d9cdb5', '#c9b8a6', '#e3dccb'][(rnd() * 3) | 0];
+    b.blocks.push({ u: 0, v: 104, w: 110, d: 16, h: 9, color: c, roof: 'flat' });
+    b.blocks.push({ u: -47, v: 87, w: 16, d: 34, h: 9, color: c, roof: 'flat' });
+    b.blocks.push({ u: 47, v: 87, w: 16, d: 34, h: 9, color: c, roof: 'flat' });
+    b.blocks.push({ u: 0, v: 88, w: 70, d: 16, h: 0.06, color: '#5d9e3c', plain: true }); // courtyard lawn
+    b.trees = [{ u: -20, v: 88, s: 1.1 }, { u: 0, v: 86, s: 1.2 }, { u: 20, v: 89, s: 1 }];
+  } else {
+    b.blocks.push({ u: 0, v: 92, w: 64, d: 40, h: 22, color: '#2e4a63', roof: 'flat', windows: 'curtain', glass: '#6fb3d9' });
+    b.blocks.push({ u: 0, v: 92, w: 65, d: 41, h: 1.2, y0: 22, color: '#c8ccd2', plain: true });
+  }
+  stallRows(b, -62, 62, 8, 70);
+  b.sign = { text: name, bg, fg };
+}
+
 export const KINDS: Record<BuildingKind, KindInfo> = {
   school: {
     name: 'High School', w: 112, d: 138, jobs: 110, households: 0, cost: 0,
@@ -439,36 +578,15 @@ export const KINDS: Record<BuildingKind, KindInfo> = {
   },
   office: {
     name: 'Office Park', w: 130, d: 120, jobs: 380, households: 0, cost: 45000,
-    layout(b) {
-      b.blocks.push({ u: -30, v: 92, w: 40, d: 34, h: 26, color: '#8fb4c9', roof: 'flat' });
-      b.blocks.push({ u: 30, v: 92, w: 40, d: 34, h: 18, color: '#9fc3d6', roof: 'flat' });
-      stallRows(b, -62, 62, 8, 70);
-      b.sign = { text: 'SYNERGY PARK', bg: '#20303c', fg: '#e8f2f8' };
-    },
+    layout: officeLayout,
   },
   strip: {
-    name: 'Strip-o-Rama', w: 120, d: 70, jobs: 60, households: 0, cost: 20000,
-    layout(b) {
-      const colors = ['#e05a47', '#f2b134', '#4a9b7f', '#8a63c9', '#e8e2d0'];
-      for (let k = 0; k < 5; k++) b.blocks.push({ u: -46 + k * 23, v: 58, w: 22, d: 18, h: 6, color: colors[k], roof: 'flat' });
-      stallRows(b, -58, 58, 6, 48);
-      b.sign = { text: 'STRIP-O-RAMA', bg: '#e05a47', fg: '#fff6e0' };
-    },
+    name: 'Strip Mall', w: 120, d: 70, jobs: 60, households: 0, cost: 20000,
+    layout: stripLayout,
   },
   burger: {
-    name: 'Burger Barn', w: 44, d: 46, jobs: 14, households: 0, cost: 9000,
-    layout(b) {
-      b.blocks.push({ u: 6, v: 30, w: 14, d: 11, h: 5, color: '#c9322c', roof: 'gable' });
-      b.blocks.push({ u: 6, v: 30, w: 14.6, d: 11.6, h: 0.01, color: '#f2c14e' });
-      b.paved.push({ u: 6, v: 30, w: 30, d: 26 });
-      stallRows(b, -20, 20, 4, 18);
-      // Drive-through: in on the left, round the back, out past the window on the right.
-      b.queue = [
-        laneSpot(b, 17, 27, 0, -1), laneSpot(b, 17, 34, 0, -1), laneSpot(b, 13, 40.5, 1, 0), laneSpot(b, 7, 40.5, 1, 0),
-        laneSpot(b, 1, 40.5, 1, 0), laneSpot(b, -4.5, 37, 0, 1), laneSpot(b, -4.5, 31, 0, 1), laneSpot(b, -4.5, 25, 0, 1),
-      ];
-      b.sign = { text: 'BURGER BARN', bg: '#c9322c', fg: '#f2c14e' };
-    },
+    name: 'Fast Food', w: 44, d: 46, jobs: 14, households: 0, cost: 9000,
+    layout: fastFoodLayout,
   },
   gas: {
     name: 'Gulp Gas', w: 44, d: 40, jobs: 6, households: 0, cost: 8000,
@@ -503,9 +621,10 @@ export function planBuilding(net: RoadNetwork, kind: BuildingKind, seg: RSeg, t:
     id: nextBuildingId++, kind, ox: o.x, oy: o.y, ux: u.x, uy: u.y, vx: n.x, vy: n.y, w: info.w, d: info.d,
     access: { seg: seg.id, t, side, x: p.x, y: p.y }, spaces: [], blocks: [], paved: [], households: info.households, jobs: info.jobs,
   };
-  let s = seed;
+  let s = mixSeed(seed);
   const rnd = () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296);
   info.layout(b, rnd);
+  if ((kind === 'shops' || kind === 'apartments' || kind === 'tower') && (seg.type === 'street' || seg.type === 'avenue')) kerbside(b);
   return b;
 }
 
@@ -520,7 +639,7 @@ export function planBuildingFacing(kind: BuildingKind, front: V2, out: V2, acces
     id: nextBuildingId++, kind, ox: front.x, oy: front.y, ux: u.x, uy: u.y, vx: out.x, vy: out.y, w: w ?? info.w, d: info.d,
     access, spaces: [], blocks: [], paved: [], households: info.households, jobs: info.jobs,
   };
-  let s = seed;
+  let s = mixSeed(seed);
   const rnd = () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296);
   info.layout(b, rnd);
   return b;
@@ -624,4 +743,11 @@ export function reattach(net: RoadNetwork, buildings: Iterable<Building>): void 
     const side: 1 | -1 = (right(tangent(c, hit.t)).x * (front.x - hit.pt.x) + right(tangent(c, hit.t)).y * (front.y - hit.pt.y)) >= 0 ? 1 : -1;
     b.access = { seg: hit.seg.id, t: hit.t, side, x: hit.pt.x, y: hit.pt.y };
   }
+}
+
+/** Scramble a seed so nearby seeds (consecutive lots) don't give near-identical first random numbers. */
+function mixSeed(seed: number): number {
+  let h = Math.imul((seed | 0) ^ 0x9e3779b9, 0x85ebca6b);
+  h = Math.imul(h ^ (h >>> 13), 0xc2b2ae35);
+  return (h ^ (h >>> 16)) >>> 0;
 }

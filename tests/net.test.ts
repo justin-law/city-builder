@@ -110,3 +110,21 @@ describe('ramps', () => {
     expect(lane.h[lane.h.length - 1]).toBeLessThan(1); // ends at street level
   });
 });
+
+describe('highway extension', () => {
+  it('joins each carriageway to its own direction when extending from an open end, even at an angle', async () => {
+    const { World } = await import('../src/world/world');
+    const w = new World();
+    w.addRoad(straight({ x: 0, y: 0 }, { x: 400, y: 0 }), 'highway', 0);
+    // Extend from (roughly) the end, bending off to the north-east.
+    w.addRoad(straight({ x: 404, y: 3 }, { x: 700, y: 250 }), 'highway', 0);
+    const deadEnds = [...w.net.nodes.values()].filter((n) => w.net.segsAt(n.id).length === 1);
+    expect(deadEnds.length).toBe(4); // only the two far ends of the whole highway
+    // Every joint node passes traffic straight through: one segment arrives, one departs.
+    for (const n of w.net.nodes.values()) {
+      const segs = w.net.segsAt(n.id);
+      if (segs.length !== 2) continue;
+      expect(segs.filter((s) => s.b === n.id).length).toBe(1);
+    }
+  });
+});

@@ -68,12 +68,65 @@ export class World {
     const tunnel = level < 0, lv = Math.max(0, level), lanes = ROAD_TYPES[type].lanes;
     if (type !== 'highway') this.net.addRoad(c, type, lv, lanes, { tunnel });
     else {
-      const gap = highwaySpacing(ROAD_TYPES.highway.lanes) / 2;
-      this.net.addRoad(offsetCubic(c, gap), type, lv, lanes, { tunnel });
-      this.net.addRoad(reverse(offsetCubic(c, -gap)), type, lv, lanes, { tunnel });
+      const [fwd, back] = this.highwayCarriageways(c);
+      this.net.addRoad(fwd, type, lv, lanes, { tunnel });
+      this.net.addRoad(back, type, lv, lanes, { tunnel });
     }
     if (!tunnel) this.spanWater([...this.net.segs.keys()].filter((id) => !before.has(id)), bridge);
     return [...this.net.segs.keys()].filter((id) => !before.has(id));
+  }
+
+  /**
+   * An open end of an existing highway near p: the node where one carriageway
+   * arrives and the node where the other departs.
+   */
+  highwayEnd(p: V2): { arrive: RNode; depart: RNode; mid: V2; dir: V2 } | null {
+    const gap = highwaySpacing(ROAD_TYPES.highway.lanes);
+    const ends: { n: RNode; s: RSeg; arrive: boolean }[] = [];
+    for (const n of this.net.nodes.values()) {
+      if (Math.hypot(n.x - p.x, n.y - p.y) > gap * 1.3) continue;
+      const segs = this.net.segsAt(n.id);
+      if (segs.length !== 1 || segs[0].type !== 'highway') continue;
+      ends.push({ n, s: segs[0], arrive: segs[0].b === n.id });
+    }
+    let best: { arrive: RNode; depart: RNode; mid: V2; dir: V2 } | null = null, bestD = Infinity;
+    for (const a of ends) for (const d of ends) {
+      if (!a.arrive || d.arrive) continue;
+      const sep = Math.hypot(a.n.x - d.n.x, a.n.y - d.n.y);
+      if (sep < gap * 0.6 || sep > gap * 1.5) continue;
+      const mid = { x: (a.n.x + d.n.x) / 2, y: (a.n.y + d.n.y) / 2 };
+      const dd = Math.hypot(mid.x - p.x, mid.y - p.y);
+      if (dd >= bestD) continue;
+      const t = tangent(this.net.cubic(a.s), 1), l = Math.hypot(t.x, t.y) || 1;
+      bestD = dd;
+      best = { arrive: a.n, depart: d.n, mid, dir: { x: t.x / l, y: t.y / l } };
+    }
+    return best;
+  }
+
+  /**
+   * The two one-way carriageways for a highway drawn along c. Where c starts or
+   * ends at an existing highway's open end, each carriageway joins its own
+   * direction there and the road carries straight on.
+   */
+  highwayCarriageways(c: Cubic): [Cubic, Cubic] {
+    const gap = highwaySpacing(ROAD_TYPES.highway.lanes) / 2;
+    const L = Math.max(10, Math.hypot(c.p3.x - c.p0.x, c.p3.y - c.p0.y) / 3);
+    const s = this.highwayEnd(c.p0), e = this.highwayEnd(c.p3);
+    const k = { ...c };
+    // Start at an end: carry on in the old road's direction (traffic arriving there continues into the new road).
+    if (s) { k.p0 = s.mid; k.p1 = { x: s.mid.x + s.dir.x * L, y: s.mid.y + s.dir.y * L }; }
+    // Finish at an end: arrive heading the way that road's departing carriageway leaves (i.e. against its arriving one).
+    if (e) { k.p3 = e.mid; k.p2 = { x: e.mid.x + e.dir.x * L, y: e.mid.y + e.dir.y * L }; }
+    // Which side the forward carriageway goes: whichever lines up with the ends found.
+    let g = gap;
+    const near = (p: V2, q: V2) => Math.hypot(p.x - q.x, p.y - q.y);
+    if (s) g = near(offsetCubic(k, gap).p0, s.arrive) <= near(offsetCubic(k, -gap).p0, s.arrive) ? gap : -gap;
+    else if (e) g = near(offsetCubic(k, gap).p3, e.depart) <= near(offsetCubic(k, -gap).p3, e.depart) ? gap : -gap;
+    const fwd = offsetCubic(k, g), back = reverse(offsetCubic(k, -g));
+    if (s) { fwd.p0 = { x: s.arrive.x, y: s.arrive.y }; back.p3 = { x: s.depart.x, y: s.depart.y }; }
+    if (e) { fwd.p3 = { x: e.depart.x, y: e.depart.y }; back.p0 = { x: e.arrive.x, y: e.arrive.y }; }
+    return [fwd, back];
   }
 
   /**

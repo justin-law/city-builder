@@ -1,5 +1,5 @@
 import { CAR_LEN, CLOCK_SCALE, DAY_START, IDM, SIM_DT } from '../config';
-import { buildLaneGraph, pieceAt, projectOnPiece, type LaneGraph } from '../net/lanes';
+import { buildLaneGraph, pieceAt, projectOnPiece, type LaneGraph, type Piece } from '../net/lanes';
 import type { NetSnapshot } from '../net/network';
 
 export type SimKind = 'house' | 'rowhouse' | 'apartments' | 'megamart' | 'office' | 'tower' | 'strip' | 'shops' | 'burger' | 'gas' | 'school';
@@ -11,7 +11,7 @@ export interface SimBuilding {
   y: number;
   households: number;
   jobs: number;
-  spaces: { x: number; y: number; a: number }[];
+  spaces: { x: number; y: number; a: number; hidden?: boolean }[];
   /** Drive-through slots, window first. */
   queue?: { x: number; y: number; a: number }[];
   access: { seg: number; t: number; side: 1 | -1; x: number; y: number } | null;
@@ -254,6 +254,7 @@ export class TrafficSim {
   private tripEma = REF_TRIP;
   private induced = 1;
   private failedParking = 0;
+  private spaceHidden = new Uint8Array(0);
   private lastDay = -1;
   private statAcc = 0;
   lastStepMs = 0;
@@ -288,6 +289,7 @@ export class TrafficSim {
     const sameNet = !!this.g && w.netVersion !== undefined && w.netVersion === this.netVersion;
     this.netVersion = w.netVersion ?? -1;
     this.keepTraffic = sameNet;
+    this.oldG = sameNet ? null : this.g ?? null;
     if (!sameNet) this.g = buildLaneGraph(w.net);
     this.buildings = w.buildings;
     const g = this.g, B = w.buildings.length;
@@ -316,9 +318,10 @@ export class TrafficSim {
     this.spaceY = new Float32Array(nSpaces);
     this.spaceA = new Float32Array(nSpaces);
     this.spaceOcc = new Int32Array(nSpaces).fill(-1);
+    this.spaceHidden = new Uint8Array(nSpaces);
     for (let b = 0; b < B; b++) {
       const bd = w.buildings[b];
-      bd.spaces.forEach((sp, k) => { const i = this.bSpace0[b] + k; this.spaceX[i] = sp.x; this.spaceY[i] = sp.y; this.spaceA[i] = sp.a; });
+      bd.spaces.forEach((sp, k) => { const i = this.bSpace0[b] + k; this.spaceX[i] = sp.x; this.spaceY[i] = sp.y; this.spaceA[i] = sp.a; this.spaceHidden[i] = sp.hidden ? 1 : 0; });
       const a = bd.access;
       if (!a) continue;
       const ids = g.segEdges.get(a.seg);
@@ -346,6 +349,7 @@ export class TrafficSim {
     this.lines = this.routesIn.map((r) => this.makeLine(r)).filter((l): l is Line => !!l);
     this.lineRides = new Int32Array(this.lines.length);
     this.kindLists.clear();
+    this.carryBudget = 3000; // fresh routes for cars whose old route broke
     this.rebuildDrivers();
     this.visits = new Int32Array(B);
     this.dq = w.buildings.map(() => []);
@@ -357,6 +361,10 @@ export class TrafficSim {
     this.reqNow = new Float32Array(g.pieces.length).fill(Infinity);
     this.reqPrev = new Float32Array(g.pieces.length).fill(Infinity);
     this.keepTraffic = false;
+    // Cars carried onto the new roads pick their lanes now that occupancy arrays exist.
+    for (const i of this.carried) if (this.route[i]) this.chooseWant(i);
+    this.carried = [];
+    this.oldG = null;
     if (sameNet) return; // signal timing and junction stats carry on
     const nj = g.junctions.length;
     this.sigPhase = new Int16Array(nj);
@@ -368,6 +376,71 @@ export class TrafficSim {
     this.jDelay = new Float32Array(nj);
     this.jQueue = new Float32Array(nj);
     this.jQueueNow = new Int32Array(nj);
+  }
+
+  /** The new graph's lane matching an old lane (same segment, direction and lane index), or -1. */
+  private mapLane(oldG: LaneGraph, pid: number): number {
+    const p = oldG.pieces[pid];
+    if (!p || p.kind !== 0) return -1;
+    const e = oldG.edges[p.edge], ids = this.g.segEdges.get(e.seg);
+    const ne = ids ? ids[e.dir] : -1;
+    if (ne === undefined || ne < 0) return -1;
+    const lanes = this.g.edges[ne].lanes;
+    return lanes[Math.min(p.lane, lanes.length - 1)];
+  }
+
+  private mapEdge(oldG: LaneGraph, eid: number): number {
+    const e = oldG.edges[eid], ids = e ? this.g.segEdges.get(e.seg) : undefined;
+    return ids ? ids[e.dir] ?? -1 : -1;
+  }
+
+  /** Does the new graph connect edge a to edge b? */
+  private connects(a: number, b: number): boolean {
+    const g = this.g;
+    for (const l of g.edges[a].lanes) for (const c of g.pieces[l].out) if (g.pieces[g.pieces[c].to].edge === b) return true;
+    return false;
+  }
+
+  /**
+   * Move a driving car from the old lane graph onto the new one after a road
+   * edit: same lane on the same segment, rest of its route if that still
+   * connects, otherwise a fresh route (a limited number per edit).
+   */
+  private carryOver(i: number, o: number, old: { piece: Int32Array; s: Float32Array; v: Float32Array; route: (Int32Array | null)[]; ri: Int32Array; destS: Float32Array; laneCool: Float32Array; departT: Float64Array; thru: Uint8Array }, dest: number): boolean {
+    const oldG = this.oldG!, route = old.route[o];
+    if (dest < 0 || !route) return false;
+    let pid = old.piece[o], s = old.s[o], ri = old.ri[o];
+    const op = oldG.pieces[pid];
+    if (!op) return false;
+    if (op.kind === 1) { pid = op.to; s = 0; ri++; } // mid-junction: continue from the lane it was entering
+    const np = this.mapLane(oldG, pid);
+    if (np < 0) return false;
+    const pt = { x: 0, y: 0, h: 0, a: 0 };
+    pieceAt(oldG.pieces[pid], s, pt);
+    const P = this.g.pieces[np];
+    const ns = clamp(projectOnPiece(P, pt.x, pt.y), 0, Math.max(0, P.len - 0.5));
+    if (Math.hypot(pieceAtXY(P, ns).x - pt.x, pieceAtXY(P, ns).y - pt.y) > 6) return false; // the road moved
+    let next = Array.from(route.slice(ri), (e) => this.mapEdge(oldG, e));
+    const goals = this.goalsFor(dest);
+    let goal = goals.find((go) => go.edge === next[next.length - 1]);
+    const ok = next.length > 0 && next[0] === P.edge && next.every((e, k) => e >= 0 && (k === 0 || this.connects(next[k - 1], e))) && !!goal;
+    if (!ok) {
+      if (this.carryBudget-- <= 0) return false;
+      const r = this.findRoute([{ lane: np, s: ns, penalty: 0 }], goals);
+      if (!r) return false;
+      next = Array.from(r.route);
+      goal = r.goal;
+    }
+    this.state[i] = DRIVING;
+    this.dest[i] = dest;
+    this.piece[i] = np; this.s[i] = ns; this.v[i] = old.v[o];
+    this.route[i] = Int32Array.from(next); this.ri[i] = 0;
+    this.destLane[i] = goal!.lane; this.destS[i] = goal!.s;
+    this.plan[i] = -1; this.want[i] = np;
+    this.laneCool[i] = old.laneCool[o]; this.departT[i] = old.departT[o]; this.thru[i] = old.thru[o];
+    this.carAt[i] = -1;
+    this.carried.push(i);
+    return true;
   }
 
   /** Recreate driver arrays, keeping schedules and locations of drivers whose homes still exist. */
@@ -468,6 +541,8 @@ export class TrafficSim {
           continue;
         }
       }
+      // Roads changed: cars keep driving if their lane and route still exist (or a new route is found).
+      if (this.oldG && o !== undefined && old.state[o] === DRIVING && this.carryOver(i, o, old, mapB(old.dest[o]))) continue;
       this.state[i] = PARKED;
       // The car stays where it was parked (bus riders left theirs behind).
       const car = o !== undefined && old.carAt[o] !== undefined ? mapB(old.carAt[o]) : -1;
@@ -484,6 +559,10 @@ export class TrafficSim {
   private prevBuildingIds: number[] = [];
   private netVersion = -1;
   private keepTraffic = false;
+  /** The lane graph before a road edit, while drivers are moved onto the new one. */
+  private oldG: LaneGraph | null = null;
+  private carried: number[] = [];
+  private carryBudget = 0;
   private segTypes = new Map<number, string>();
 
   /** Snap a line's stops onto the street network (either direction, outside lane). */
@@ -1602,7 +1681,7 @@ export class TrafficSim {
         const q = this.dq[this.at[i]], slots = this.buildings[this.at[i]].queue!;
         const sp = slots[Math.min(slots.length - 1, q.indexOf(i))];
         out[o] = sp.x; out[o + 1] = 0; out[o + 2] = -sp.y; out[o + 3] = sp.a;
-      } else if (this.space[i] >= 0) {
+      } else if (this.space[i] >= 0 && !this.spaceHidden[this.space[i]]) {
         const sp = this.space[i];
         out[o] = this.spaceX[sp]; out[o + 1] = 0; out[o + 2] = -this.spaceY[sp]; out[o + 3] = this.spaceA[sp];
       } else {
@@ -1641,4 +1720,10 @@ function hashInt(x: number): number {
   x = Math.imul(x ^ (x >>> 16), 0x45d9f3b);
   x = Math.imul(x ^ (x >>> 16), 0x45d9f3b);
   return (x ^ (x >>> 16)) >>> 0;
+}
+
+function pieceAtXY(p: Piece, s: number): { x: number; y: number } {
+  const o = { x: 0, y: 0, h: 0, a: 0 };
+  pieceAt(p, s, o);
+  return o;
 }

@@ -34,7 +34,7 @@ const SUBDIVISION_NAMES = [
   'Whispering Pines Estates', 'Eagle Crest', 'Meadowbrook Commons', 'Fox Run', 'Willow Creek Reserve', 'Stonegate',
   'Heritage Oaks', 'Sunset Ridge', 'The Preserve at Quail Hollow', 'Brookfield Glen', 'Autumn Chase', 'Copper Canyon Villas',
 ];
-const BRAND: Record<BuildingKind, string> = { house: 'A developer', rowhouse: 'A developer', apartments: 'A developer', megamart: 'MegaMart', office: 'SYNERGY PARK', tower: 'A developer', strip: 'Strip-o-Rama', shops: 'Main Street', burger: 'Burger Barn', gas: 'Gulp Gas', school: 'The school district' };
+const BRAND: Record<BuildingKind, string> = { house: 'A developer', rowhouse: 'A developer', apartments: 'A developer', megamart: 'MegaMart', office: 'SYNERGY PARK', tower: 'A developer', strip: 'A mall developer', shops: 'Main Street', burger: 'A fast-food chain', gas: 'Gulp Gas', school: 'The school district' };
 
 /** Households per store before another one opens. */
 const RETAIL_PER: Partial<Record<BuildingKind, number>> = { strip: 220, burger: 260, gas: 320, megamart: 550 };

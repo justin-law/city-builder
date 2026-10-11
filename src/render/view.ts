@@ -89,7 +89,13 @@ export class View {
     this.camera.bottom = -this.zoom;
     this.camera.updateProjectionMatrix();
     const d = 3000;
-    const tx = this.target.x, tz = -this.target.y;
+    // Snap the camera to whole pixels of the low-resolution image, so panning
+    // shifts the picture by exact pixels instead of re-sampling it (no shimmer).
+    const mPx = (this.zoom * 2) / Math.max(1, this.target_.height);
+    const { rx, ry, fx, fy } = this.axes();
+    const along = Math.round((this.target.x * rx + this.target.y * ry) / mPx) * mPx;
+    const step = mPx / Math.sin(PITCH), up = Math.round((this.target.x * fx + this.target.y * fy) / step) * step;
+    const tx = rx * along + fx * up, tz = -(ry * along + fy * up);
     this.camera.position.set(tx + Math.sin(this.yaw) * Math.cos(PITCH) * d, Math.sin(PITCH) * d, tz + Math.cos(this.yaw) * Math.cos(PITCH) * d);
     this.camera.lookAt(tx, 0, tz);
     // Edge threshold tracks how many metres one rendered pixel covers.
@@ -116,13 +122,18 @@ export class View {
   pan(dx: number, dy: number): void {
     const h = this.host.clientHeight || 1;
     const mPerPx = (this.zoom * 2) / h;
-    const rx = Math.cos(this.yaw), ry = -Math.sin(this.yaw); // screen right on the ground (2D, y north)
-    const fx = -Math.sin(this.yaw), fy = -Math.cos(this.yaw); // screen up on the ground
+    const { rx, ry, fx, fy } = this.axes();
     const k = 1 / Math.sin(PITCH);
     this.target.x -= (rx * dx - fx * dy * k) * mPerPx;
     this.target.y -= (ry * dx - fy * dy * k) * mPerPx;
     this.clampTarget();
     this.updateCamera();
+  }
+
+  /** Screen right and screen up as directions on the ground (2D, y north). */
+  private axes() {
+    // The camera sits at +(sin yaw, cos yaw) from the target in three.js x/z (z = -y), looking back at it.
+    return { rx: Math.cos(this.yaw), ry: Math.sin(this.yaw), fx: -Math.sin(this.yaw), fy: Math.cos(this.yaw) };
   }
 
   zoomAt(factor: number, sx: number, sy: number): void {

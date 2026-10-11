@@ -28,6 +28,8 @@ export interface ToolEvents {
   onInfo(html: string | null): void;
   onMessage(text: string, error?: boolean): void;
   onToolChange(): void;
+  /** Esc with nothing to cancel: open (or close) the menu. */
+  onEscape?(): void;
 }
 
 const GOOD = 0x58c4ff, BAD = 0xff5544, HILITE = 0xffe066, TUNNEL = 0xb07cff;
@@ -136,7 +138,11 @@ export class Tools {
     if (e.target instanceof HTMLInputElement) return;
     const k = e.key.toLowerCase();
     this.keys.add(k);
-    if (k === 'escape') { this.pts.length ? (this.pts = []) : this.setTool('inspect'); this.refresh(); }
+    if (k === 'escape') {
+      if (this.pts.length) this.pts = [];
+      else { if (this.tool !== 'inspect') this.setTool('inspect'); this.ev.onEscape?.(); }
+      this.refresh();
+    }
     else if (k === 'c' && this.tool === 'road') { this.curve = !this.curve; this.pts = this.pts.slice(0, 1); this.ev.onToolChange(); this.refresh(); }
     else if ((k === ']' || k === '[') && this.tool === 'interchange') {
       this.ixScale = Math.round(Math.max(0.7, Math.min(1.6, this.ixScale + (k === ']' ? 0.1 : -0.1))) * 10) / 10;
@@ -564,4 +570,4 @@ export class Tools {
   }
 }
 
-const KIND_NAMES: Record<string, string> = { house: 'Home', rowhouse: 'Rowhouse block', apartments: 'Apartment block', megamart: 'MegaMart', office: 'Office park', tower: 'Office tower', strip: 'Strip mall', shops: 'Shop row', burger: 'Burger Barn', gas: 'Gas station', school: 'High school' };
+const KIND_NAMES: Record<string, string> = { house: 'Home', rowhouse: 'Rowhouse block', apartments: 'Apartment block', megamart: 'MegaMart', office: 'Office park', tower: 'Office tower', strip: 'Strip mall', shops: 'Shop row', burger: 'Fast food', gas: 'Gas station', school: 'High school' };

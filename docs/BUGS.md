@@ -54,6 +54,16 @@ Logged for later. Newest first.
 
 ## Gameplay
 
+- **Demo city gridlocks by mid-morning.** A headless run of the demo shows
+  average speed falling from 25 km/h at 06:30 to about 5 km/h by 11:00, with
+  roughly 1,700 cars still on the road. The worst links are the avenues: Elm
+  Avenue (x ≈ -110), the uptown avenues (x = 790 and 1010), and the avenue
+  leading to the estuary suspension bridge, all running at 1–5% of their speed
+  limit. This was already the case before the parking and carry-over changes;
+  those raised completed trips from 320 to 730 by 11:00. Likely causes:
+  spillback deadlock at junctions, plus every commuter funnelling across a few
+  river crossings. Fix: find the first jammed junction, check gap acceptance
+  and spillback rules, and consider a deadlock breaker.
 - **Schools can land on a stroad.** `Growth.addSchool` asks `placeCommercial`
   for avenue or stroad frontage within 700 m of a random house, so a school can
   end up next to a strip mall. Fix: score frontage by the number of houses within
@@ -62,9 +72,3 @@ Logged for later. Newest first.
   segment empty, so short spine pieces between cul-de-sacs lose a lot at each end.
   Fix: fill corners from the cross street, or shrink the margin where the
   neighbouring segment continues straight.
-- **Traffic readout dips after a road edit.** Building a road or restyling a
-  bridge changes the network, and for a few seconds the average speed readout
-  falls to 2–4 km/h before recovering. This is probably the lane-graph rebuild
-  resetting cars that were driving (`keepTraffic` only covers building-only
-  changes). Fix: carry driving cars over to the matching lanes of the new graph,
-  as `netVersion` already does for building changes.

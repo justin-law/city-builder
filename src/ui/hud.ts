@@ -69,6 +69,8 @@ export class Hud {
     $('helpBtn').addEventListener('click', () => $('help').classList.toggle('open'));
     $('cashBtn').addEventListener('click', () => { $('ledger').classList.toggle('hidden'); this.renderLedger(); });
     $('newGameBtn').addEventListener('click', () => this.newGameMenu());
+    $('undoBtn').addEventListener('click', () => this.undo?.(false));
+    $('redoBtn').addEventListener('click', () => this.undo?.(true));
     $('modal').addEventListener('change', (e) => {
       const input = e.target as HTMLInputElement;
       if (input.id === 'importFile' && input.files?.[0]) this.importGame?.(input.files[0]);
@@ -77,7 +79,7 @@ export class Hud {
       const t = e.target as HTMLElement;
       if (t.id === 'modal') { $('modal').classList.add('hidden'); return; }
       const b = t.closest<HTMLElement>('[data-mode]');
-      if (b) location.search = b.dataset.mode === 'sandbox' ? '' : `?mode=${b.dataset.mode}`;
+      if (b) location.search = `?mode=${b.dataset.mode}`;
       const ld = t.closest<HTMLElement>('[data-load]');
       if (ld) location.search = `?load=${ld.dataset.load}`;
       if (t.closest('[data-save]')) this.saveGame?.('manual').then(() => { this.onMessage('Game saved in this browser.'); this.newGameMenu(); }, (err) => this.onMessage(`Save failed: ${err}`, true));
@@ -234,6 +236,15 @@ export class Hud {
   exportGame: (() => void) | null = null;
   importGame: ((f: File) => void) | null = null;
   listSaves: (() => Promise<{ slot: string; savedAt: number; mode: string; clock: number }[]>) | null = null;
+
+  /** Undo (or redo) the last edit; set by main. */
+  undo?: (redo: boolean) => void;
+
+  /** Esc: open the menu, or close it if it's open. */
+  toggleMenu(): void {
+    if (!$('modal').classList.contains('hidden')) $('modal').classList.add('hidden');
+    else void this.newGameMenu();
+  }
 
   async newGameMenu(): Promise<void> {
     const saves = (await this.listSaves?.().catch(() => [])) ?? [];

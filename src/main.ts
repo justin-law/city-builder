@@ -23,6 +23,7 @@ import { Career } from './world/career';
 import { DAY_START } from './config';
 import { fromSave, getSave, listSaves, putSave, toSave, type SaveData } from './world/save';
 import { World } from './world/world';
+import { restore, snapshot, UndoHistory } from './world/undo';
 
 const view = new View(document.getElementById('game')!);
 const world = new World();
@@ -66,6 +67,7 @@ const tools = new Tools(world, view, {
   onInfo: (h) => hud.onInfo(h),
   onMessage: (t, e) => hud.onMessage(t, e),
   onToolChange: () => hud.onToolChange(),
+  onEscape: () => hud.toggleMenu(),
 });
 const hud = new Hud(world, tools, (s) => send({ type: 'speed', speed: s }), () => {
   overlayOn = !overlayOn;
@@ -111,7 +113,7 @@ world.economy.onHour = (h) => {
   if (hud.edgeVol) hud.edgeOrder().forEach((e, i) => segVolume.set(e.seg, (segVolume.get(e.seg) ?? 0) + (hud.edgeVol![i] ?? 0)));
   const before = world.buildings.size, nv = world.net.version;
   const news = world.growth.hour(h, { drivers: s.drivers, employed: s.employed, speed: world.economy.speedEma, approval: world.economy.approval, segVolume });
-  if (world.buildings.size !== before || world.net.version !== nv) world.commit();
+  if (world.buildings.size !== before || world.net.version !== nv) { background = true; world.commit(); background = false; }
   for (const n of news) hud.news(n);
   if (world.career) {
     const ended = world.career.ended;
@@ -127,6 +129,9 @@ world.economy.onDay = (l) => {
 hud.showAt = (p) => { view.target = { x: p.x, y: p.y }; view.zoom = Math.min(view.zoom, 350); view.updateCamera(); view.invalidate(); };
 
 let syncTimer = 0;
+// Undo: every change is recorded; player edits are undoable, the city growing on its own is not.
+const history = new UndoHistory();
+let background = false, restoring = false, booted = false;
 let prevBuildings = new Map<number, Building>();
 let prevNet: NetSnapshot | null = null;
 
@@ -155,7 +160,9 @@ function demolish(snap: NetSnapshot): void {
 world.onChange = () => {
   // Rebuild static meshes right away; send the world to the worker (debounced while drawing).
   const snap = world.net.snapshot();
-  demolish(snap);
+  if (restoring) { prevBuildings = new Map(world.buildings); prevNet = snap; } // undo: no demolition dust
+  else demolish(snap);
+  if (!restoring) history.record(snapshot(world, snap), booted && !background);
   roads.geometry.dispose();
   roads.geometry = buildRoadGeometry(snap);
   holes.geometry.dispose();
@@ -181,6 +188,25 @@ world.onChange = () => {
   syncTimer = window.setTimeout(() => send({ type: 'world', world: world.simData() }), 60);
 };
 
+function undoEdit(redo = false): void {
+  const s = redo ? history.redo() : history.undo();
+  if (!s) { hud.onMessage(redo ? 'Nothing to redo.' : 'Nothing to undo.', true); return; }
+  restoring = true;
+  restore(world, s.to, s.from);
+  tools.selected = null;
+  hud.onInfo(null);
+  world.commit();
+  restoring = false;
+  hud.onMessage(redo ? 'Redone.' : 'Undone. The money is back in the treasury.');
+}
+hud.undo = undoEdit;
+window.addEventListener('keydown', (e) => {
+  if (e.target instanceof HTMLInputElement) return;
+  const k = e.key.toLowerCase();
+  if ((e.ctrlKey || e.metaKey) && k === 'z') { e.preventDefault(); undoEdit(e.shiftKey); }
+  else if ((e.ctrlKey || e.metaKey) && k === 'y') { e.preventDefault(); undoEdit(true); }
+});
+
 // ---- start: a saved game, or a new one
 const params = new URLSearchParams(location.search);
 let mode = params.get('mode') ?? (params.has('blank') ? 'blank' : 'sandbox');
@@ -204,7 +230,34 @@ function loadGame(d: SaveData): void {
   hud.news(`Welcome back. It's ${new Date(d.savedAt).toLocaleDateString()} in the real world, and the traffic hasn't improved.`);
 }
 
-const slot = params.get('load');
+// Boot: a main menu (unless the URL already says what to play), then a loading screen while the city is built.
+const boot = document.getElementById('boot')!, bootBody = document.getElementById('bootBody')!;
+const showLoading = (text: string) => {
+  bootBody.innerHTML = `<div class="loading">${text}</div><div class="bar"><i></i></div>`;
+  return new Promise((r) => setTimeout(r, 50)); // let the browser paint it before the heavy lifting
+};
+async function mainMenu(): Promise<{ slot?: string; mode?: string }> {
+  const saves = await listSaves().catch(() => []);
+  const names: Record<string, string> = { sandbox: 'Sprawlville', moses: 'Master Builder', blank: 'Blank map' };
+  const when = (t: number) => new Date(t).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
+  const btn = (attr: string, title: string, sub: string) => `<button ${attr}><b>${title}</b><span>${sub}</span></button>`;
+  bootBody.innerHTML = `<div class="menu">
+    ${saves.map((sv) => btn(`data-slot="${sv.slot}"`, sv.slot === 'autosave' ? 'Continue' : 'Load saved city', `${names[sv.mode] ?? sv.mode} · saved ${when(sv.savedAt)}`)).join('')}
+    ${btn('data-mode="sandbox"', 'New city: Sprawlville', 'A growing suburb with a highway, a downtown and a river. Keep traffic moving.')}
+    ${btn('data-mode="moses"', 'Master Builder career', 'Push expressways through Old Harbor before your political capital runs out.')}
+    ${btn('data-mode="blank"', 'Blank map', 'Empty land, a river and the sea. Build from scratch.')}
+  </div>`;
+  return new Promise((resolve) => bootBody.addEventListener('click', (e) => {
+    const b = (e.target as HTMLElement).closest<HTMLElement>('button');
+    if (b) resolve(b.dataset.slot ? { slot: b.dataset.slot } : { mode: b.dataset.mode });
+  }));
+}
+let slot = params.get('load');
+if (!slot && !params.has('mode') && !params.has('blank')) {
+  const choice = await mainMenu();
+  if (choice.slot) slot = choice.slot; else mode = choice.mode ?? 'sandbox';
+}
+await showLoading(slot ? 'Loading your city…' : mode === 'blank' ? 'Clearing the land…' : 'Building the city…');
 if (slot) {
   const d = await getSave(slot).catch(() => null);
   if (d) loadGame(d);
@@ -213,6 +266,11 @@ if (slot) {
 view.target = { x: 40, y: 0 };
 view.zoom = slot ? 600 : 330;
 view.updateCamera();
+booted = true;
+history.reset(snapshot(world));
+document.body.classList.remove('booting');
+boot.classList.add('gone');
+setTimeout(() => boot.remove(), 600);
 
 hud.saveGame = (s) => putSave(s, toSave(world, mode, clockNow()));
 hud.listSaves = listSaves;

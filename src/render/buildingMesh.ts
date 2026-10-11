@@ -256,7 +256,8 @@ export function buildSigns(buildings: Iterable<Building>): THREE.Group {
   const group = new THREE.Group();
   for (const b of buildings) {
     if (!b.sign) continue;
-    const main = b.blocks.reduce((a, k) => (k.w * k.d > a.w * a.d ? k : a));
+    const solid = b.blocks.filter((k) => k.h >= 2 && !k.plain);
+    const main = (solid.length ? solid : b.blocks).reduce((a, k) => (k.w * k.d > a.w * a.d ? k : a));
     const w = Math.min(main.w * 0.7, b.sign.text.length * 4.2);
     const h = w / 4;
     const p = localPoint(b, main.u, main.v - main.d / 2 - 0.3);

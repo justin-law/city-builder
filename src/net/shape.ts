@@ -1,4 +1,4 @@
-import { LEVEL_H } from '../config';
+import { LANE_W, LEVEL_H } from '../config';
 import { arcTable, bez, dot, smoothstep, subCurve, tAtLength, tangent, type Cubic } from './geometry';
 import type { NetSnapshot, RNode, RSeg } from './network';
 import { ROAD_TYPES, roadWidth } from './roadTypes';
@@ -19,6 +19,8 @@ export interface SegShape {
   /** The trimmed centreline. */
   curve: Cubic;
   width: number;
+  /** Sideways shift of the road surface (metres, to the right of travel): widened highway carriageways grow outward, away from the median. */
+  shift: number;
   /** Height in metres at full-curve parameter t. */
   heightAt(t: number): number;
 }
@@ -62,6 +64,11 @@ export function junctionRadius(idx: NetIndex, n: number): number {
     const straightish = dot(d0, d1) < -0.9; // nearly opposite = road continues
     if (straightish && segs[0].type === segs[1].type && segs[0].lanes === segs[1].lanes) return 0.5;
   }
+  // A ramp joining or leaving a through highway: the highway carries on almost untrimmed.
+  const hw = segs.filter((s) => s.type === 'highway');
+  if (hw.length === 2 && segs.length === hw.length + segs.filter((s) => s.type === 'ramp').length && segs.length > 2) {
+    if (dot(outDir(idx, hw[0], n), outDir(idx, hw[1], n)) < -0.9) return 3;
+  }
   let w = 0;
   for (const s of segs) w = Math.max(w, widthOf(s));
   // Roundabout entries: keep the ring mostly lanes, so its capacity is visible to the sim.
@@ -85,6 +92,7 @@ export function segShape(idx: NetIndex, s: RSeg): SegShape {
     t1,
     curve: subCurve(full, t0, t1),
     width: widthOf(s),
+    shift: s.type === 'highway' ? ((s.lanes - ROAD_TYPES.highway.lanes) * LANE_W) / 2 : 0,
     heightAt: s.tunnel
       ? (t) => (la + (lb - la) * smoothstep(t)) * LEVEL_H + tunnelDip(t, total)
       : style
@@ -104,7 +112,7 @@ export function sampleShape(sh: SegShape, step: number): { x: number; y: number;
     const p = bez(sh.curve, tl);
     const tg = tangent(sh.curve, tl);
     const tf = sh.t0 + (sh.t1 - sh.t0) * tl;
-    out.push({ x: p.x, y: p.y, h: sh.heightAt(tf), tx: tg.x, ty: tg.y });
+    out.push({ x: p.x + tg.y * sh.shift, y: p.y - tg.x * sh.shift, h: sh.heightAt(tf), tx: tg.x, ty: tg.y });
   }
   return out;
 }

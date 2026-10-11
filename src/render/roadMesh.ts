@@ -2,7 +2,8 @@ import * as THREE from 'three';
 import { BULB_R, LANE_W } from '../config';
 import type { NetSnapshot } from '../net/network';
 import { ROAD_TYPES } from '../net/roadTypes';
-import { indexNet, sampleShape, segShape } from '../net/shape';
+import { fullCubic, indexNet, sampleShape, segShape, widthOf } from '../net/shape';
+import { bez, tangent } from '../net/geometry';
 import { MeshBuilder, joinChunks, type Chunk } from './meshBuilder';
 import { buildBridge, girderDepth } from './bridgeMesh';
 import { PORTAL_H } from '../net/bridges';
@@ -54,19 +55,64 @@ function segKey(s: NetSnapshot['segs'][number], sh: ReturnType<typeof segShape>)
   return [s.id, s.type, s.lanes, f.p0.x, f.p0.y, f.p1.x, f.p1.y, f.p2.x, f.p2.y, f.p3.x, f.p3.y, sh.t0.toFixed(4), sh.t1.toFixed(4), sh.heightAt(0), sh.heightAt(1), s.bridge ?? '', s.tunnel ? 'T' : ''].join('|');
 }
 
-function buildSegment(s: NetSnapshot['segs'][number], sh: ReturnType<typeof segShape>) {
+/**
+ * Where ramps meet highways: for a ramp, the highway carriageways at its ends
+ * (its first metres run inside them and aren't drawn, so it peels off the edge);
+ * for a highway, which ends have ramps (the edge line is dashed along the merge).
+ */
+interface RampCtx {
+  clip?: { x: number; y: number; nx: number; ny: number; hw: number }[];
+  merge?: [boolean, boolean];
+}
+
+function rampContext(net: NetSnapshot, idx: ReturnType<typeof indexNet>, s: NetSnapshot['segs'][number]): RampCtx | null {
+  if (s.type === 'ramp') {
+    const clip: NonNullable<RampCtx['clip']> = [];
+    for (const n of [s.a, s.b]) for (const h of idx.segsAt.get(n) ?? []) {
+      if (h.type !== 'highway') continue;
+      const c = fullCubic(idx, h), t = h.a === n ? 0 : 1, d = tangent(c, t), p = bez(c, t);
+      const shift = ((h.lanes - ROAD_TYPES.highway.lanes) * LANE_W) / 2;
+      clip.push({ x: p.x + d.y * shift, y: p.y - d.x * shift, nx: d.y, ny: -d.x, hw: widthOf(h) / 2 });
+      break;
+    }
+    return clip.length ? { clip } : null;
+  }
+  if (s.type === 'highway') {
+    const has = (n: number) => (idx.segsAt.get(n) ?? []).some((o) => o.type === 'ramp');
+    const merge: [boolean, boolean] = [has(s.a), has(s.b)];
+    return merge[0] || merge[1] ? { merge } : null;
+  }
+  return null;
+}
+
+function buildSegment(s: NetSnapshot['segs'][number], sh: ReturnType<typeof segShape>, ctx: RampCtx | null = null) {
   const m = new MeshBuilder();
   const t = ROAD_TYPES[s.type];
-  const pts = sampleShape(sh, 3);
+  let pts = sampleShape(sh, 3);
   const hw = sh.width / 2;
-  ribbon(m, pts, -hw, hw, s.type === 'highway' ? HIGHWAY : ASPHALT);
+  if (ctx?.clip) {
+    // Drop the stretch of ramp lying on the highway itself.
+    const inside = (p: Sample) => ctx.clip!.some((c) => Math.abs((p.x - c.x) * c.nx + (p.y - c.y) * c.ny) + hw * 0.5 < c.hw && Math.hypot(p.x - c.x, p.y - c.y) < 160);
+    let i0 = 0, i1 = pts.length - 1;
+    while (i0 < i1 - 1 && inside(pts[i0])) i0++;
+    while (i1 > i0 + 1 && inside(pts[i1])) i1--;
+    pts = pts.slice(Math.max(0, i0 - 1), i1 + 2);
+  }
+  ribbon(m, pts, -hw, hw, s.type === 'highway' || s.type === 'ramp' ? HIGHWAY : ASPHALT);
 
   // Markings (quiet residential streets have none)
   if (s.type === 'street') { /* plain asphalt */ }
   else if (t.oneWay) {
     const half = (s.lanes * LANE_W) / 2;
     stripe(m, pts, -half, 0.15, s.type === 'highway' ? YELLOW : WHITE, false);
-    stripe(m, pts, half, 0.15, WHITE, false);
+    if (ctx?.merge) {
+      // Outer edge line: dashed along the merge or diverge with a ramp (about 80 m), solid elsewhere.
+      const n = Math.min(Math.floor(pts.length / 2), 27);
+      const a = ctx.merge[0] ? n : 0, b = ctx.merge[1] ? pts.length - 1 - n : pts.length - 1;
+      if (a > 0) stripe(m, pts.slice(0, a + 1), half, 0.15, WHITE, true);
+      if (b > a) stripe(m, pts.slice(a, b + 1), half, 0.15, WHITE, false);
+      if (b < pts.length - 1) stripe(m, pts.slice(b), half, 0.15, WHITE, true);
+    } else stripe(m, pts, half, 0.15, WHITE, false);
     for (let k = 1; k < s.lanes; k++) stripe(m, pts, -half + k * LANE_W, 0.12, WHITE, true);
   } else {
     const med = t.median / 2;
@@ -179,14 +225,18 @@ export function buildRoadGeometry(net: NetSnapshot): THREE.BufferGeometry {
   for (const s of net.segs) {
     const sh = segShape(idx, s);
     const key = segKey(s, sh);
-    let built = segCache.get(key);
-    if (!built) { built = buildSegment(s, sh); segCache.set(key, built); }
-    used.add(key);
+    const ctx = rampContext(net, idx, s);
+    const ckey = ctx ? `${key}|${JSON.stringify(ctx)}` : key;
+    let built = segCache.get(ckey);
+    if (!built) { built = buildSegment(s, sh, ctx); segCache.set(ckey, built); }
+    used.add(ckey);
     chunks.push(built.chunk);
     if (!ends.has(s.a)) ends.set(s.a, []);
     if (!ends.has(s.b)) ends.set(s.b, []);
-    ends.get(s.a)!.push(...built.a);
-    ends.get(s.b)!.push(...built.b);
+    // A ramp peeling off a highway doesn't widen the junction plate (its start lies on the highway).
+    const onHighway = (n: number) => s.type === 'ramp' && (idx.segsAt.get(n) ?? []).some((o) => o.type === 'highway');
+    if (!onHighway(s.a)) ends.get(s.a)!.push(...built.a);
+    if (!onHighway(s.b)) ends.get(s.b)!.push(...built.b);
   }
   for (const k of segCache.keys()) if (!used.has(k)) segCache.delete(k);
   const m = new MeshBuilder();
@@ -206,8 +256,9 @@ export function buildRoadGeometry(net: NetSnapshot): THREE.BufferGeometry {
       disk(m, n.x, n.y, y + 0.005, r, ASPHALT, 20);
       continue;
     }
+    const plate = segs.every((o) => o.type === 'highway' || o.type === 'ramp') ? HIGHWAY : ASPHALT;
     for (let k = 1; k < hull.length - 1; k++) {
-      m.tri([hull[0][0], y + 0.01, hull[0][1]], [hull[k + 1][0], y + 0.01, hull[k + 1][1]], [hull[k][0], y + 0.01, hull[k][1]], ASPHALT, [0, 1, 0]);
+      m.tri([hull[0][0], y + 0.01, hull[0][1]], [hull[k + 1][0], y + 0.01, hull[k + 1][1]], [hull[k][0], y + 0.01, hull[k][1]], plate, [0, 1, 0]);
     }
   }
   chunks.push(m.take());

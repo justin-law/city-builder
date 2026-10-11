@@ -121,7 +121,9 @@ describe('buses', () => {
     // Jobs downtown in a tower with a tiny garage: the bus beats circling for a space.
     const buildings = all.filter((b) => b.kind !== 'office');
     const hit = net.nearestSeg({ x: 520, y: 0 }, 5)!;
-    buildings.push(planBuilding(net, 'tower', hit.seg, hit.t, 1, 3));
+    const tower = planBuilding(net, 'tower', hit.seg, hit.t, 1, 3);
+    tower.spaces = tower.spaces.filter((sp) => !sp.hidden).slice(0, 12); // no underground garage here
+    buildings.push(tower);
     const sim = new TrafficSim();
     const w = toWorld(net, buildings);
     // A loop: up the street past the houses, along the avenue to the office.
@@ -162,8 +164,26 @@ describe('world rebuilds', () => {
     expect(sim.stats().driving).toBe(before);
     for (let k = 0; k < 300; k++) sim.step(); // and they carry on without errors
     for (let i = 0; i < sim.n; i++) expect(Number.isFinite(sim.s[i])).toBe(true);
-    // A road edit (new version) rebuilds the lane graph and parks everyone.
+    // A road edit (new version) rebuilds the lane graph; cars are carried onto it and keep driving.
+    const driving = sim.stats().driving;
     sim.setWorld({ ...toWorld(net, more), netVersion: 8 });
-    expect(sim.stats().driving).toBe(0);
+    expect(sim.stats().driving).toBe(driving);
+    for (let k = 0; k < 600; k++) sim.step();
+    for (let i = 0; i < sim.n; i++) expect(Number.isFinite(sim.s[i])).toBe(true);
+  });
+
+  it('keeps cars driving when a junction gets traffic lights', () => {
+    const { net, buildings } = smallTown(24);
+    const sim = new TrafficSim();
+    sim.setWorld({ ...toWorld(net, buildings), netVersion: 1 });
+    sim.gameTime = 7 * 3600;
+    for (let k = 0; k < 6000 && sim.stats().driving < 4; k++) sim.step();
+    const before = sim.stats().driving;
+    const j = [...net.nodes.values()].find((n) => net.segsAt(n.id).length >= 3)!;
+    j.control = 'signal';
+    sim.setWorld({ ...toWorld(net, buildings), netVersion: 2 });
+    expect(sim.stats().driving).toBe(before);
+    for (let k = 0; k < 600; k++) sim.step();
+    for (let i = 0; i < sim.n; i++) expect(Number.isFinite(sim.s[i])).toBe(true);
   });
 });
