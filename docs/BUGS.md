@@ -15,6 +15,43 @@ Logged for later. Newest first.
   55 m) misses block interiors near the edge of the cluster. Fix: fill paved-cell
   holes enclosed by roads, or pave whole blocks bounded by streets.
 
+- **No animation when a bridge is restyled.** Rebuilding a bridge from the
+  inspector keeps the segment id, so `demolish()` in `main.ts` sees nothing
+  removed and the old structure just swaps out. Fix: in `Hud.restyle`, feed the
+  old segment's chunk (`segmentChunk`) to `Demolitions.add` before
+  `restyleBridge`.
+
+## Tunnels
+
+- **Junctions near tunnel portals.** A tunnel skips crossing detection when it's
+  built, but a road drawn across it later goes through `firstCrossing`, which
+  compares heights with `levelAt`. Near a portal, where the tunnel is still
+  shallow, the heights are close enough to make a junction. The tunnel segment is
+  then split, and each half gets its own full dip profile. Fix: never junction
+  with a `tunnel` segment except at its end nodes, or reject roads that cross a
+  portal ramp.
+- **Portals can be placed in water.** Nothing checks that a tunnel's ramps are on
+  dry land, so a portal can open in the river. Fix: in the road tool's draft
+  check, set `draftErr` when `waterDepth` is above about -3 along the first or
+  last `TUNNEL_RAMP` metres of the curve.
+- **Trees over tunnels are approximate.** `Trees.update` lets woods grow over the
+  middle 60% of a tunnel's samples rather than exactly over the bore beyond the
+  portals. Fix: use `portalSamples` (as `blocked()` does).
+
+## Bridges and water
+
+- **Splitting a bridge doubles its hump.** A junction made in the middle of a
+  bridge splits the segment; both halves keep `bridge` and each climbs and falls
+  on its own. Fix: like tunnels, only allow junctions at bridge end nodes, or put
+  the bridge profile on a span id shared by its pieces.
+- **Interchange ramps don't become bridges.** `buildInterchange` calls
+  `net.addRoad` directly, bypassing `World.spanWater`, so a ramp over water stays
+  flat on the surface. Fix: run `spanWater` on the new ramp segments (or reject
+  interchange plans that put ramps in water).
+- **The water map is fixed.** The river, lakes and coast are hard-coded in
+  `src/world/water.ts`, so every new game has the same geography. Fix: generate
+  the river path and lakes from the game seed, and save the seed.
+
 ## Gameplay
 
 - **Schools can land on a stroad.** `Growth.addSchool` asks `placeCommercial`
@@ -25,3 +62,9 @@ Logged for later. Newest first.
   segment empty, so short spine pieces between cul-de-sacs lose a lot at each end.
   Fix: fill corners from the cross street, or shrink the margin where the
   neighbouring segment continues straight.
+- **Traffic readout dips after a road edit.** Building a road or restyling a
+  bridge changes the network, and for a few seconds the average speed readout
+  falls to 2–4 km/h before recovering. This is probably the lane-graph rebuild
+  resetting cars that were driving (`keepTraffic` only covers building-only
+  changes). Fix: carry driving cars over to the matching lanes of the new graph,
+  as `netVersion` already does for building changes.
