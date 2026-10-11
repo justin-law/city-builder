@@ -4,6 +4,7 @@ import { blocked, planBuilding } from './buildings';
 import { indexNet, sampleShape, segShape } from '../net/shape';
 import type { BuildingKind } from './buildings';
 import type { World } from './world';
+import { setZone, zoneable } from './zoning';
 
 /**
  * A starter suburb: a stroad lined with big boxes, an avenue feeding curvy
@@ -66,6 +67,17 @@ export function buildDemoTown(w: World): void {
   }
   w.commit();
 
+  // Zoning to match: the stroads are commercial, uptown is office in the middle and apartments round it,
+  // the avenues feeding the suburbs are low-density residential.
+  for (const s of net.segs.values()) {
+    if (!zoneable(s) || s.zones) continue;
+    const p = net.pointAt(s, 0.5), dUp = Math.hypot(p.x - 900, p.y);
+    if (dUp < 230) setZone(s, 0, 'office');
+    else if (dUp < 420) setZone(s, 0, 'res-high');
+    else if (s.type === 'stroad') setZone(s, 0, 'commercial');
+    else if (s.type === 'avenue') setZone(s, 0, 'res-low');
+  }
+
   // Subdivisions: pods of curving streets and cul-de-sacs off the avenues (and the exurb avenues).
   const pod = (p: V2, side: 1 | -1, seed: number, length?: number) => {
     const hit = net.nearestSeg(p, 40, (s) => s.type === 'avenue');
@@ -80,6 +92,7 @@ export function buildDemoTown(w: World): void {
   // Fill in: developers keep adding pods off avenues and existing streets while there is clear land.
   // A suspension bridge from uptown across the estuary to open land in the south.
   w.addRoad(straight(P(1010, -340), P(1010, -1450)), 'avenue', 0, 'suspension');
+  for (const s of net.segs.values()) if (s.type === 'avenue' && !s.zones && !s.bridge) setZone(s, 0, 'res-low');
   for (let k = 0; k < 40; k++) w.growth.newSubdivision();
   for (let k = 0; k < 3; k++) w.growth.addSchool(1e9);
 

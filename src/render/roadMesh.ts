@@ -412,3 +412,26 @@ export class TrafficOverlay {
     this.colors.needsUpdate = true;
   }
 }
+
+/**
+ * Zoning overlay: a coloured strip along each zoned side of a road, just past
+ * the sidewalk (where the lots start), drawn translucent over everything.
+ */
+export function buildZoneGeometry(net: NetSnapshot, colors: Record<string, string>): THREE.BufferGeometry {
+  const idx = indexNet(net);
+  const m = new MeshBuilder();
+  for (const s of net.segs) {
+    if (!s.zones) continue;
+    const sh = segShape(idx, s);
+    const pts = sampleShape(sh, 4), hw = sh.width / 2;
+    for (const [side, z] of [[1, s.zones.r], [-1, s.zones.l]] as const) {
+      if (!z || !colors[z]) continue;
+      const o0 = side * (hw + 2.2), o1 = side * (hw + 9), o2 = side * (hw + 9.8);
+      ribbon(m, pts, Math.min(o0, o1), Math.max(o0, o1), colors[z], 0.3);
+      // A dark edge so the strip reads even on grass of a similar colour.
+      const dark = '#' + new THREE.Color(colors[z]).multiplyScalar(0.35).getHexString();
+      ribbon(m, pts, Math.min(o1, o2), Math.max(o1, o2), dark, 0.3);
+    }
+  }
+  return m.build();
+}

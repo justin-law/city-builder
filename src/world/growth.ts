@@ -4,6 +4,7 @@ import { ROAD_TYPES } from '../net/roadTypes';
 import { MAP_HALF } from '../config';
 import { blocked, curveSamples, KINDS, planBuilding, setTowerScale, type Building, type BuildingKind } from './buildings';
 import type { World } from './world';
+import { zoneAllows, zoneOf, type ZoneId } from './zoning';
 import { layPod } from './suburb';
 
 /** What the growth model needs from the simulation and the treasury each hour. */
@@ -37,7 +38,7 @@ const SUBDIVISION_NAMES = [
 const BRAND: Record<BuildingKind, string> = { house: 'A developer', rowhouse: 'A developer', apartments: 'A developer', megamart: 'MegaMart', office: 'SYNERGY PARK', tower: 'A developer', strip: 'A mall developer', shops: 'Main Street', burger: 'A fast-food chain', gas: 'Gulp Gas', school: 'The school district' };
 
 /** Households per store before another one opens. */
-const RETAIL_PER: Partial<Record<BuildingKind, number>> = { strip: 220, burger: 260, gas: 320, megamart: 550 };
+const RETAIL_PER: Partial<Record<BuildingKind, number>> = { strip: 220, burger: 260, gas: 320, shops: 300, megamart: 550 };
 
 /**
  * Sprawl: developers and corporations build where there is demand. Congestion
@@ -99,13 +100,25 @@ export class Growth {
     const downtown = towers.length ? { x: towers.reduce((m2, b) => m2 + b.ox, 0) / towers.length, y: towers.reduce((m2, b) => m2 + b.oy, 0) / towers.length } : null;
     setTowerScale(0.8 + houses / 2500);
     if (workers - jobs > 250 && this.rnd() < 0.25 * m) {
-      const b = downtown && this.rnd() < 0.7 ? this.placeCommercial('tower', downtown, 450) : this.placeCommercial('office');
+      // Office zoning decides where: towers near downtown, office parks out by the highway, a new downtown on office-zoned streets.
+      const b = (downtown && this.rnd() < 0.7 ? this.placeCommercial('tower', downtown, 600) : null) ?? this.placeCommercial('office') ?? this.placeCommercial('tower');
       if (b) news.push(b.kind === 'tower' && b.jobs < 50 ? 'A downtown lot becomes parking.' : b.kind === 'tower' ? `A ${Math.round(Math.max(...b.blocks.map((k) => (k.y0 ?? 0) + k.h)))} m tower rises downtown: ${b.jobs} jobs.` : `${KINDS.office.name} opened: ${b.jobs} jobs, ${b.spaces.length} parking spaces.`);
     }
-    // ---- apartments around downtown when housing is short
-    if (downtown && want > 4 && this.rnd() < 0.2 * m) {
-      const b = this.placeCommercial('apartments', downtown, 700);
-      if (b) news.push(`New apartments downtown: ${b.households} households.`);
+    // ---- apartments on high-density residential frontage when housing is short (clustering near downtown)
+    if (want > 3 && this.rnd() < 0.2 * m) {
+      const b = this.placeCommercial('apartments');
+      if (b) news.push(`New apartments: ${b.households} households.`);
+    }
+
+    // ---- demand meters, and a nudge when demand has nowhere to go
+    let shortRetail = 0;
+    for (const [kind, per] of Object.entries(RETAIL_PER) as [BuildingKind, number][]) shortRetail += Math.max(0, Math.floor(houses / per) - [...w.buildings.values()].filter((b) => b.kind === kind).length);
+    this.demand = { r: Math.min(1, (want - 1) / 8), c: Math.min(1, shortRetail / 4), o: Math.min(1, Math.max(0, workers - jobs) / 600) };
+    if (hod === 12) {
+      const zoned = (z: (x: ZoneId | undefined) => boolean) => !this.frontage(new Set(['street', 'avenue', 'stroad']), 1, undefined, Infinity, z).next().done;
+      if (this.demand.r > 0.5 && !zoned((z) => z === 'res-low' || z === 'res-med' || z === 'res-high')) news.push('People want to move here, but no frontage is zoned residential.');
+      if (this.demand.o > 0.5 && !zoned((z) => z === 'office')) news.push('Employers are looking for office space: zone some office frontage.');
+      if (this.demand.c > 0.5 && !zoned((z) => z === 'commercial')) news.push('Shops want to open near the new rooftops: zone some commercial frontage.');
     }
 
     // ---- a high school for every ~700 homes, somewhere among them
@@ -136,18 +149,27 @@ export class Growth {
   // ------------------------------------------------------------ placement
 
   /** Random frontage candidates on roads of the given types. */
-  private *frontage(types: Set<string>, tries: number, near?: V2, radius = Infinity): Generator<{ seg: RSeg; t: number; side: 1 | -1 }> {
+  /** Random frontage candidates on roads of the given types, on sides whose zone passes `zone` (if given). */
+  private *frontage(types: Set<string>, tries: number, near?: V2, radius = Infinity, zone?: (z: ZoneId | undefined) => boolean): Generator<{ seg: RSeg; t: number; side: 1 | -1; zone?: ZoneId }> {
     const net = this.world.net;
-    const segs = [...net.segs.values()].filter((s) => types.has(s.type) && (!near || dist(net.pointAt(s, 0.5), near) < radius + 150));
-    if (!segs.length) return;
-    const lens = segs.map((s) => dist(this.world.net.cubic(s).p0, this.world.net.cubic(s).p3));
-    const total = lens.reduce((a, b) => a + b, 0);
+    const sides: { seg: RSeg; side: 1 | -1; len: number }[] = [];
+    for (const s of net.segs.values()) {
+      if (!types.has(s.type) || (near && dist(net.pointAt(s, 0.5), near) > radius + 150)) continue;
+      const len = dist(net.cubic(s).p0, net.cubic(s).p3);
+      for (const side of [1, -1] as const) if (!zone || zone(zoneOf(s, side))) sides.push({ seg: s, side, len });
+    }
+    if (!sides.length) return;
+    const total = sides.reduce((a, b) => a + b.len, 0);
     for (let k = 0; k < tries; k++) {
       let r = this.rnd() * total, i = 0;
-      while (r > lens[i] && i < segs.length - 1) r -= lens[i++];
-      yield { seg: segs[i], t: 0.08 + this.rnd() * 0.84, side: this.rnd() < 0.5 ? 1 : -1 };
+      while (r > sides[i].len && i < sides.length - 1) r -= sides[i++].len;
+      const { seg, side } = sides[i];
+      yield { seg, t: 0.08 + this.rnd() * 0.84, side, zone: zoneOf(seg, side) };
     }
   }
+
+  /** How much the city wants each kind of zone (0–1), for the demand meters. */
+  demand = { r: 0, c: 0, o: 0 };
 
   private nearby(p: V2, r: number): Building[] {
     const out: Building[] = [];
@@ -177,8 +199,9 @@ export class Growth {
     const w = this.world;
     const ramps = this.rampNodes();
     let best: { b: Building; score: number } | null = null;
-    for (const { seg, t, side } of this.frontage(new Set(['street', 'avenue']), 24)) {
-      const b = planBuilding(w.net, 'house', seg, t, side, (this.rnd() * 1e9) | 0);
+    for (const { seg, t, side, zone } of this.frontage(new Set(['street', 'avenue']), 24, undefined, Infinity, (z) => z === 'res-low' || z === 'res-med')) {
+      const kind = zone === 'res-med' ? 'rowhouse' : 'house';
+      const b = planBuilding(w.net, kind, seg, t, side, (this.rnd() * 1e9) | 0);
       const c = { x: b.ox, y: b.oy };
       if (!inMap(c)) continue;
       const near = this.nearby(c, 160);
@@ -212,10 +235,12 @@ export class Growth {
   placeCommercial(kind: BuildingKind, near?: V2, radius = 500): Building | null {
     const w = this.world;
     const dense = kind === 'tower' || kind === 'apartments';
-    const types = dense ? new Set(['avenue', 'stroad', 'street']) : new Set(['stroad', 'avenue']);
+    const types = dense || kind === 'shops' ? new Set(['avenue', 'stroad', 'street']) : kind === 'school' ? new Set(['stroad', 'avenue', 'street']) : new Set(['stroad', 'avenue']);
     const ramps = this.rampNodes();
     let best: { b: Building; score: number } | null = null;
-    for (const { seg, t, side } of this.frontage(types, 40, near, radius)) {
+    const allowed = kind === 'school' ? undefined : (z: ZoneId | undefined) => zoneAllows(z, kind);
+    for (const { seg, t, side } of this.frontage(types, 40, near, radius, allowed)) {
+      if (kind === 'shops' && seg.type === 'stroad') continue; // shop rows want a walkable street
       const b = planBuilding(w.net, kind, seg, t, side, (this.rnd() * 1e9) | 0);
       const c = { x: b.ox, y: b.oy };
       if (!inMap(c) || (near && dist(c, near) > radius)) continue;
@@ -239,7 +264,7 @@ export class Growth {
   /** A developer lays a new pod of streets and cul-de-sacs off an avenue (or street) and fills it with houses. */
   newSubdivision(): string | null {
     const net = this.world.net;
-    for (const { seg, t, side } of this.frontage(new Set(['avenue', 'street']), 30)) {
+    for (const { seg, t, side } of this.frontage(new Set(['avenue', 'street']), 30, undefined, Infinity, (z) => z === 'res-low')) {
       const tg = tangent(net.cubic(seg), t), dir = mul(right(tg), side);
       const houses = layPod(this.world, net.pointAt(seg, t), dir, { seed: (this.rnd() * 1e9) | 0, length: 160 + this.rnd() * 120 });
       if (houses > 0) return `${SUBDIVISION_NAMES[this.namesUsed++ % SUBDIVISION_NAMES.length]} (${houses} homes)`;
@@ -259,7 +284,7 @@ export class Growth {
     // Find a site, but don't build yet: ask for something first.
     const w = this.world;
     const ramps = this.rampNodes();
-    for (const { seg, t, side } of this.frontage(new Set(['stroad', 'avenue']), 40)) {
+    for (const { seg, t, side } of this.frontage(new Set(['stroad', 'avenue']), 40, undefined, Infinity, (z) => z === (kind === 'megamart' ? 'commercial' : 'office'))) {
       const b = planBuilding(w.net, kind, seg, t, side, 1);
       const c = { x: b.ox, y: b.oy };
       if (!inMap(c)) continue;

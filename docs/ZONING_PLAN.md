@@ -1,6 +1,6 @@
 # Zoning: plan for review
 
-Status: **draft for discussion. Nothing here is built yet.**
+Status: **Phase 1 (frontage zoning, option C) is built.** Phases 2 and 3 are still proposals.
 
 ## Today
 

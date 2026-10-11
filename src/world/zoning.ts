@@ -1,0 +1,48 @@
+import type { RSeg } from '../net/network';
+import { ROAD_TYPES } from '../net/roadTypes';
+import type { BuildingKind } from './buildings';
+
+/**
+ * Frontage zoning. Each side of a street, avenue or stroad can carry a zone;
+ * the growth model only builds on zoned frontage and picks what to build from
+ * the zone, the road and demand. Side 1 is the right of the segment (a→b),
+ * side -1 the left, as for buildings.
+ */
+export type ZoneId = 'res-low' | 'res-med' | 'res-high' | 'commercial' | 'office';
+
+export const ZONES: Record<ZoneId, { name: string; short: string; color: string; blurb: string }> = {
+  'res-low': { name: 'Residential: low', short: 'R1', color: '#c8f56a', blurb: 'Houses, and developers lay new subdivisions off it.' },
+  'res-med': { name: 'Residential: medium', short: 'R2', color: '#3fae49', blurb: 'Rowhouses and townhomes.' },
+  'res-high': { name: 'Residential: high', short: 'R3', color: '#1d7a3a', blurb: 'Apartment blocks.' },
+  commercial: { name: 'Commercial', short: 'C', color: '#3f8fd0', blurb: 'All retail: strip malls, fast food and gas on stroads and avenues, shop rows on streets, big boxes by deal.' },
+  office: { name: 'Office', short: 'O', color: '#e8a93a', blurb: 'Office parks; towers once there is a downtown.' },
+};
+export const ZONE_ORDER: ZoneId[] = ['res-low', 'res-med', 'res-high', 'commercial', 'office'];
+
+/** Roads that can carry zoned frontage (they have driveways). */
+export const zoneable = (s: RSeg) => ROAD_TYPES[s.type].access;
+
+export function zoneOf(s: RSeg, side: 1 | -1): ZoneId | undefined {
+  return (side === 1 ? s.zones?.r : s.zones?.l) as ZoneId | undefined;
+}
+
+/** Set (or clear, with null) the zone on one side, or both sides (side 0). Replaces the object so snapshots aren't mutated. */
+export function setZone(s: RSeg, side: 1 | -1 | 0, zone: ZoneId | null): void {
+  const z = { ...(s.zones ?? {}) };
+  for (const k of side === 0 ? (['l', 'r'] as const) : side === 1 ? (['r'] as const) : (['l'] as const)) {
+    if (zone) z[k] = zone; else delete z[k];
+  }
+  if (z.l || z.r) s.zones = z; else delete s.zones;
+}
+
+/** Which buildings a zone allows (growth picks among them). */
+export function zoneAllows(zone: ZoneId | undefined, kind: BuildingKind): boolean {
+  switch (zone) {
+    case 'res-low': return kind === 'house';
+    case 'res-med': return kind === 'rowhouse' || kind === 'house';
+    case 'res-high': return kind === 'apartments';
+    case 'commercial': return kind === 'strip' || kind === 'burger' || kind === 'gas' || kind === 'shops' || kind === 'megamart';
+    case 'office': return kind === 'office' || kind === 'tower';
+    default: return kind === 'school'; // civic buildings can go on unzoned land
+  }
+}

@@ -1,3 +1,4 @@
+import { setZone } from '../src/world/zoning';
 import { describe, expect, it } from 'vitest';
 import { straight } from '../src/net/geometry';
 import type { SimStats } from '../src/sim/traffic';
@@ -67,10 +68,11 @@ describe('economy', () => {
 
 describe('growth', () => {
   it('builds homes when there are jobs, and slows down in traffic', () => {
-    const grow = (speed: number) => {
+    const grow = (speed: number, zoned = true) => {
       const w = new World();
       w.addRoad(straight({ x: -600, y: 0 }, { x: 600, y: 0 }), 'stroad', 0);
       w.addRoad(straight({ x: 0, y: -600 }, { x: 0, y: 600 }), 'avenue', 0);
+      if (zoned) for (const s of w.net.segs.values()) if (s.type === 'avenue') setZone(s, 0, 'res-low');
       const plan = w.planAt('office', { x: 200, y: 60 });
       if (plan?.ok) w.place(plan.b);
       const n0 = w.buildings.size;
@@ -81,5 +83,6 @@ describe('growth', () => {
     expect(free).toBeGreaterThan(20);
     expect(jammed).toBeLessThan(free);
     expect(jammed).toBeGreaterThan(0); // congestion slows growth, never stops it
+    expect(grow(14, false)).toBe(0); // nothing grows on unzoned land
   });
 });

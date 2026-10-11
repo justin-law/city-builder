@@ -13,7 +13,8 @@ import { holeMaterial, toonMaterial } from './render/toon';
 import { Trees } from './render/trees';
 import { buildUrbanGround, urbanCells } from './render/urban';
 import { buildWaterGeometry } from './render/water';
-import { buildRoadGeometry, markingMaterial, segmentChunk, TrafficOverlay } from './render/roadMesh';
+import { buildRoadGeometry, buildZoneGeometry, markingMaterial, segmentChunk, TrafficOverlay } from './render/roadMesh';
+import { ZONES } from './world/zoning';
 import { View } from './render/view';
 import type { FromWorker, ToWorker } from './sim/worker';
 import { Hud } from './ui/hud';
@@ -60,6 +61,13 @@ const holes = new THREE.Mesh(new THREE.BufferGeometry(), holeMaterial());
 holes.renderOrder = -1;
 holes.frustumCulled = false;
 view.scene.add(holes);
+// Zoning overlay: shown while the Zone tool is active (or the zone view is on).
+const zoneColors = Object.fromEntries(Object.entries(ZONES).map(([k, z]) => [k, z.color]));
+const zoneMesh = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.8, depthWrite: false }));
+zoneMesh.renderOrder = 3;
+zoneMesh.frustumCulled = false;
+view.scene.add(zoneMesh);
+const rebuildZones = () => { zoneMesh.geometry.dispose(); zoneMesh.geometry = buildZoneGeometry(world.net.snapshot(), zoneColors); view.invalidate(); };
 const demolitions = new Demolitions();
 view.scene.add(demolitions.group);
 view.scene.add(new THREE.Mesh(buildWaterGeometry(), staticMat)); // rivers, lakes and the sea never change
@@ -74,6 +82,7 @@ const tools = new Tools(world, view, {
   onMessage: (t, e) => hud.onMessage(t, e),
   onToolChange: () => hud.onToolChange(),
   onEscape: () => hud.toggleMenu(),
+  onZones: () => rebuildZones(),
 });
 const hud = new Hud(world, tools, (s) => send({ type: 'speed', speed: s }), () => {
   overlayOn = !overlayOn;
@@ -173,6 +182,7 @@ world.onChange = () => {
   roads.geometry = buildRoadGeometry(snap);
   holes.geometry.dispose();
   holes.geometry = roads.geometry.userData.mask;
+  rebuildZones();
   markings.geometry.dispose();
   markings.geometry = roads.geometry.userData.marks;
   lots.geometry.dispose();
@@ -300,6 +310,8 @@ function frame(now: number) {
   const t0 = performance.now();
   tools.update(now - last);
   const turning = view.animate(now - last);
+  const showZones = tools.tool === 'zone' || hud.zoneView;
+  if (zoneMesh.visible !== showZones) { zoneMesh.visible = showZones; view.invalidate(); }
   last = now;
   const moving = cars.tick(now);
   buses.tick(now);

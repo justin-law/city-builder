@@ -1,8 +1,9 @@
+import { setZone, zoneable, zoneOf, ZONES, type ZoneId } from '../world/zoning';
 import { buildRoadGeometry } from '../render/roadMesh';
 import { toonMaterial } from '../render/toon';
 import * as THREE from 'three';
 import { LEVEL_H } from '../config';
-import { bez, closest, cubicLength, quadToCubic, straight, tangent, type Cubic, type V2 } from '../net/geometry';
+import { bez, closest, cubicLength, offsetCubic, quadToCubic, straight, tangent, type Cubic, type V2 } from '../net/geometry';
 import type { RNode, RSeg } from '../net/network';
 import { ROAD_TYPES, roadWidth, highwaySpacing, type RoadTypeId } from '../net/roadTypes';
 import { lotCorners, type Building, type BuildingKind } from '../world/buildings';
@@ -17,7 +18,7 @@ import { smoothstep } from '../net/geometry';
 import type { View } from '../render/view';
 
 export type JunctionTool = 'signal' | 'priority' | 'stop' | 'roundabout';
-export type ToolId = 'inspect' | 'road' | 'interchange' | 'busRoute' | 'addLane' | 'removeLane' | 'bulldoze' | 'subdivide' | JunctionTool | BuildingKind;
+export type ToolId = 'inspect' | 'road' | 'interchange' | 'busRoute' | 'addLane' | 'removeLane' | 'bulldoze' | 'subdivide' | 'zone' | JunctionTool | BuildingKind;
 export const JUNCTION_TOOLS: Record<JunctionTool, { label: string; title: string }> = {
   signal: { label: 'Traffic lights', title: 'Click a junction: signals take turns by direction, timed to demand' },
   priority: { label: 'Priority road', title: 'Click a junction: the bigger road goes first, side streets wait for a gap' },
@@ -32,6 +33,8 @@ export interface ToolEvents {
   onToolChange(): void;
   /** Esc with nothing to cancel: open (or close) the menu. */
   onEscape?(): void;
+  /** Zoning was painted (redraw the zone overlay). */
+  onZones?(): void;
 }
 
 const GOOD = 0x58c4ff, BAD = 0xff5544, HILITE = 0xffe066, TUNNEL = 0xb07cff;
@@ -46,6 +49,9 @@ export class Tools {
   ixFlip = false;
   /** Interchange template size ([ and ] while placing). */
   ixScale = 1;
+  /** Zone the Zone tool paints ('none' clears zoning). */
+  zoneType: ZoneId | 'none' = 'res-low';
+  private zonePainted = 0;
   /** Roads to point out (e.g. the road a corporate deal wants widened); cleared on the next click. */
   highlight: { segs: number[]; at: V2; text: string } | null = null;
   /** Bridge style for new roads over water. */
@@ -83,6 +89,33 @@ export class Tools {
     this.ev.onToolChange();
   }
 
+  setZoneTool(z: ZoneId | 'none'): void {
+    this.zoneType = z;
+    this.setTool('zone');
+  }
+
+  /** The road side under p for the Zone tool: side 0 (both) near the centreline. */
+  private zoneTarget(p: V2): { seg: RSeg; side: 1 | -1 | 0; hit: { pt: V2; t: number } } | null {
+    const net = this.world.net;
+    const hit = net.nearestSeg(p, 30, zoneable);
+    if (!hit) return null;
+    const tg = tangent(net.cubic(hit.seg), hit.t);
+    const d = (p.x - hit.pt.x) * tg.y - (p.y - hit.pt.y) * tg.x; // + to the right of travel
+    return { seg: hit.seg, side: Math.abs(d) < net.halfWidth(hit.seg) ? 0 : d > 0 ? 1 : -1, hit };
+  }
+
+  /** Paint zoning on the road side under p (drag to paint along roads). */
+  private paintZone(p: V2): void {
+    const tgt = this.zoneTarget(p);
+    if (!tgt) return;
+    const zone = this.zoneType === 'none' ? null : this.zoneType;
+    const sides = tgt.side === 0 ? ([1, -1] as const) : ([tgt.side] as const);
+    if (sides.every((s) => (zoneOf(tgt.seg, s) ?? null) === zone)) return;
+    setZone(tgt.seg, tgt.side, zone);
+    this.zonePainted++;
+    this.ev.onZones?.();
+  }
+
   setInterchange(k: InterchangeKind): void {
     this.ixKind = k;
     this.setTool('interchange');
@@ -110,6 +143,11 @@ export class Tools {
   private onDown = (e: PointerEvent) => {
     this.drag = { x: e.clientX, y: e.clientY, moved: false, button: e.button };
     (e.target as Element).setPointerCapture?.(e.pointerId);
+    if (this.tool === 'zone' && e.button === 0 && e.target === this.view.renderer.domElement) {
+      this.zonePainted = 0;
+      const p = this.view.pick(e.clientX, e.clientY, 0);
+      if (p) this.paintZone(p);
+    }
   };
 
   private onMove = (e: PointerEvent) => {
@@ -125,12 +163,21 @@ export class Tools {
     }
     if (e.target !== this.view.renderer.domElement && !this.drag) return;
     this.mouse = this.view.pick(e.clientX, e.clientY, this.tool === 'road' ? Math.max(0, this.level) * LEVEL_H : 0);
+    if (this.drag && this.drag.button === 0 && this.tool === 'zone' && this.mouse) { this.drag.moved = true; this.paintZone(this.mouse); }
     this.refresh();
   };
 
   private onUp = (e: PointerEvent) => {
     const d = this.drag;
     this.drag = null;
+    if (this.tool === 'zone' && d?.button === 0) {
+      if (this.zonePainted) {
+        this.world.commit(); // one undo step per stroke
+        this.ev.onMessage(this.zoneType === 'none' ? 'Zoning cleared.' : `Zoned ${ZONES[this.zoneType].name.toLowerCase()}. Developers will build there when there's demand.`);
+      }
+      this.zonePainted = 0;
+      return;
+    }
     if (!d || d.moved) return;
     if (d.button === 2) { this.pts = []; this.refresh(); return; }
     if (d.button !== 0) return;
@@ -356,6 +403,7 @@ export class Tools {
         const hit = w.net.nearestSeg(p, 6, (s) => ROAD_TYPES[s.type].access);
         if (!hit) { this.ev.onMessage('Click a street, avenue or stroad to line it with houses', true); break; }
         const n = w.subdivide(hit.seg);
+        setZone(hit.seg, 0, 'res-low');
         if (n) { w.commit(); this.ev.onMessage(`${n} houses built. Every one comes with a two-car driveway.`); }
         else this.ev.onMessage('No room for houses here', true);
         break;
@@ -404,6 +452,7 @@ export class Tools {
         this.applyJunction(j, this.tool);
         break;
       }
+      case 'zone': break; // painting happens on pointer down/move
       default: {
         const plan = w.planAt(this.tool, p);
         if (!plan) { this.ev.onMessage('Must face a street, avenue or stroad', true); break; }
@@ -505,6 +554,15 @@ export class Tools {
       const chain = [...this.pts, stop];
       for (let k = 1; k < chain.length; k++) this.ribbonLevels(straight(chain[k - 1], chain[k]), 2, 0, 0, GOOD);
       this.marker(stop, 0, hit ? GOOD : BAD, 4);
+      return;
+    }
+    if (this.tool === 'zone') {
+      const tgt = this.zoneTarget(p);
+      if (tgt) {
+        const c = w.net.cubic(tgt.seg), hw = w.net.halfWidth(tgt.seg);
+        const color = this.zoneType === 'none' ? BAD : parseInt(ZONES[this.zoneType].color.slice(1), 16);
+        for (const side of tgt.side === 0 ? [1, -1] : [tgt.side]) this.ribbon(offsetCubic(c, side * (hw + 9)), 14, 0, color);
+      }
       return;
     }
     if (this.tool === 'interchange') {

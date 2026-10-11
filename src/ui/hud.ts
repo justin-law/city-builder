@@ -1,3 +1,4 @@
+import { ZONE_ORDER, ZONES, type ZoneId } from '../world/zoning';
 import { BRIDGES, type BridgeStyle } from '../net/bridges';
 import { bridgeCost } from '../world/economy';
 import { JUNCTION_TOOLS, type JunctionTool, type Tools, type ToolId } from '../input/tools';
@@ -114,6 +115,7 @@ export class Hud {
     window.addEventListener('keydown', (e) => {
       if (e.key === ' ') { e.preventDefault(); this.speed(this.currentSpeed ? 0 : this.lastSpeed); }
       if (e.key.toLowerCase() === 'v') $('overlayBtn').classList.toggle('on', this.toggleOverlay());
+      if (e.key.toLowerCase() === 'z' && !e.ctrlKey && !e.metaKey) { this.zoneView = !this.zoneView; this.onMessage(this.zoneView ? 'Zone view on (Z)' : 'Zone view off'); }
     });
     // Junction control buttons in the inspector (pointerdown: the panel re-renders while the sim runs).
     $('inspector').addEventListener('pointerdown', (e) => {
@@ -192,8 +194,39 @@ export class Hud {
       b.addEventListener('click', () => this.tools.setTool(id as ToolId));
       jt.appendChild(b);
     }
-    add('subdivide', 'Subdivision', 'Click a road to line both sides with houses');
-    for (const k of ['megamart', 'office', 'strip', 'burger', 'gas'] as BuildingKind[]) add(k, KINDS[k].name, `${KINDS[k].jobs} jobs`);
+    // Zoning: paint road frontage; the city decides what gets built there.
+    const zt = $('zoneTools');
+    const zb = (z: ZoneId | 'none', label: string, color: string, title: string) => {
+      const b = document.createElement('button');
+      b.dataset.zone = z;
+      b.title = title;
+      b.innerHTML = `<i class="sw" style="background:${color}"></i>${label}`;
+      b.addEventListener('click', () => this.tools.setZoneTool(z));
+      zt.appendChild(b);
+    };
+    for (const z of ZONE_ORDER) zb(z, ZONES[z].name, ZONES[z].color, ZONES[z].blurb);
+    zb('none', 'Unzone', '#ffffff', 'Clear zoning (existing buildings stay)');
+    const hint = document.createElement('div');
+    hint.className = 'hint';
+    hint.textContent = 'Click or drag along a road. Near the middle zones both sides. Z shows zones.';
+    zt.appendChild(hint);
+    add('subdivide', 'Subdivision', 'Click a road to line both sides with houses (and zone it low-density residential)');
+    // Placing buildings by hand is still possible, tucked away (sandbox).
+    const det = document.createElement('details');
+    det.className = 'place';
+    det.innerHTML = '<summary>Place directly (sandbox)</summary>';
+    const inner = document.createElement('div');
+    inner.className = 'list';
+    det.appendChild(inner);
+    $('placeTools').appendChild(det);
+    for (const k of ['megamart', 'office', 'strip', 'burger', 'gas'] as BuildingKind[]) {
+      const b = document.createElement('button');
+      b.dataset.tool = k;
+      b.title = `${KINDS[k].jobs} jobs`;
+      b.textContent = KINDS[k].name;
+      b.addEventListener('click', () => this.tools.setTool(k));
+      inner.appendChild(b);
+    }
     document.querySelectorAll<HTMLButtonElement>('[data-tool]').forEach((b) => {
       if (b.closest('#placeTools') || b.closest('#junctionTools') || b.closest('#transitTools')) return;
       b.addEventListener('click', () => this.tools.setTool(b.dataset.tool as ToolId));
@@ -205,6 +238,7 @@ export class Hud {
     document.querySelectorAll<HTMLButtonElement>('[data-tool]').forEach((b) => b.classList.toggle('on', b.dataset.tool === t.tool));
     document.querySelectorAll<HTMLButtonElement>('[data-road]').forEach((b) => b.classList.toggle('on', t.tool === 'road' && b.dataset.road === t.roadType));
     document.querySelectorAll<HTMLButtonElement>('[data-ix]').forEach((b) => b.classList.toggle('on', t.tool === 'interchange' && b.dataset.ix === t.ixKind));
+    document.querySelectorAll<HTMLButtonElement>('[data-zone]').forEach((b) => b.classList.toggle('on', t.tool === 'zone' && b.dataset.zone === t.zoneType));
     $('roadOpts').classList.toggle('hidden', t.tool !== 'road');
     $('curveBtn').classList.toggle('on', t.curve);
     $('levelLabel').textContent = t.level < 0 ? 'Tunnel' : ['Ground', 'Elevated', 'High'][t.level];
@@ -246,6 +280,9 @@ export class Hud {
   exportGame: (() => void) | null = null;
   importGame: ((f: File) => void) | null = null;
   listSaves: (() => Promise<{ slot: string; savedAt: number; mode: string; clock: number }[]>) | null = null;
+
+  /** Show the zoning overlay even when the Zone tool isn't active (Z). */
+  zoneView = false;
 
   /** Undo (or redo) the last edit; set by main. */
   undo?: (redo: boolean) => void;
@@ -344,6 +381,8 @@ export class Hud {
     $('statCash').textContent = `$${fmt(e.cash)}`;
     $('statCash').classList.toggle('neg', e.cash < 0);
     $('statApproval').textContent = `${Math.round(e.approval)}%`;
+    const dm = this.world.growth.demand;
+    for (const [id, v] of [['demR', dm.r], ['demC', dm.c], ['demO', dm.o]] as const) ($(id) as HTMLElement).style.height = `${2 + Math.max(0, v) * 14}px`;
     $('statApproval').classList.toggle('low', e.approval < 35);
     $('approvalStat').title = `Commuters ${Math.round(e.parts.commuters)} · Neighbourhoods ${Math.round(e.parts.neighbourhoods)} · Business ${Math.round(e.parts.business)}. Below 25% the council blocks highways.`;
     const c = this.world.career;

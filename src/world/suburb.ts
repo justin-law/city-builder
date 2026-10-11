@@ -4,6 +4,7 @@ import type { RSeg } from '../net/network';
 import { curveSamples, lotCorners, roadOverLot } from './buildings';
 import type { World } from './world';
 import { waterDepth } from './water';
+import { setZone } from './zoning';
 
 /** Street spacing that fits two rows of back-to-back lots (32 m deep each) plus the street. */
 const ROW = 82;
@@ -45,7 +46,11 @@ export function layPod(w: World, start: V2, dir: V2, opts: { length?: number; br
   }
   for (const c of branches) net.addRoad(c, 'street', 0);
   let houses = 0;
-  for (const seg of [...net.segs.values()]) if (!before.has(seg.id) && seg.type === 'street') houses += w.subdivide(seg);
+  for (const seg of [...net.segs.values()]) {
+    if (before.has(seg.id) || seg.type !== 'street') continue;
+    setZone(seg, 0, 'res-low'); // the developer zones its own streets for houses
+    houses += w.subdivide(seg);
+  }
   return houses;
 }
 

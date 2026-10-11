@@ -27,6 +27,9 @@ npm run build
 | Height | `[` / `]` while drawing: tunnel, ground, elevated, high. Tunnels pass under roads, rivers and buildings; only the portal cuttings clear land |
 | Stop drawing | Right-click or Esc |
 | Add / remove a lane | `+` / `−`, then click a road |
+| Zone frontage | Pick a zone (Residential low/medium/high, Commercial, Office) and click or drag along roads: the side under the cursor, or both sides near the middle. Unzone clears. Developers build there when there's demand (meters in the top bar). Z shows zones |
+| Rotate the view | Q / E or the ⟲ ⟳ buttons (quarter turns) |
+| Undo / redo | Ctrl+Z / Ctrl+Y |
 | Line a road with houses | Subdivision, then click a road |
 | Place a MegaMart etc. | Pick it, click near a road |
 | Interchange | Pick Diamond, Parclo, Cloverleaf, Trumpet or Stack; click where a highway crosses a road (F flips, `[` `]` resize) |
