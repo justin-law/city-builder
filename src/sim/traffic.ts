@@ -456,7 +456,7 @@ export class TrafficSim {
     B.forEach((b, bi) => {
       if (b.households <= 0) return;
       for (let h = 0; h < b.households; h++) {
-        const drivers = 1 + (hashInt(b.id * 7 + h) % 10 < 6 ? 1 : 0);
+        const drivers = 1 + (hashInt(b.id * 7 + h) % 10 < 3 ? 1 : 0);
         for (let k = 0; k < drivers; k++) {
           keys.push(`${b.id}:${h}:${k}`);
           homes.push(bi);
@@ -679,7 +679,7 @@ export class TrafficSim {
       const h = B[this.home[i]];
       let total = 0;
       const w = workplaces.map((j) => {
-        const x = Math.max(0, free[j]) * Math.exp(-Math.hypot(B[j].x - h.x, B[j].y - h.y) / 1800);
+        const x = Math.max(0, free[j]) * Math.exp(-Math.hypot(B[j].x - h.x, B[j].y - h.y) / 900); // most people work fairly close to home
         total += x;
         return x;
       });
@@ -751,7 +751,7 @@ export class TrafficSim {
     const gauss = () => (this.rnd() + this.rnd() + this.rnd() - 1.5) * 1.4;
     if (this.at[i] !== this.home[i]) legs.push({ at: 0, dest: HOME, dwell: 0 });
     if (this.work[i] >= 0) {
-      const ws = clamp(7.2 * H + gauss() * 0.8 * H, 5.5 * H, 10 * H);
+      const ws = clamp(7.6 * H + gauss() * 1.6 * H, 5 * H, 11 * H);
       legs.push({ at: day0 + ws, dest: WORK, dwell: 0 });
       if (this.rnd() < 0.2 * f) {
         const food = this.pickErrandOfKind(i, 'burger');

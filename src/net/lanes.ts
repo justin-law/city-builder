@@ -279,18 +279,23 @@ function segType(net: NetSnapshot, id: number) {
 }
 
 /**
- * Pick the control for a junction. Auto: signals where three or more approaches
- * are stroads, priority to the bigger road elsewhere (signals cost more time than they save at lighter flows). Highways, ramps
- * and roundabouts always use priority (merges yield, the ring has right of way).
+ * Pick the control for a junction. Auto: traffic lights where avenues and
+ * stroads meet each other, anywhere on a stroad, and at ramp ends on them;
+ * priority (stop signs on the smaller road) where streets meet an avenue or
+ * each other. Highway merges and roundabouts always
+ * use priority: merging traffic yields, the ring has right of way.
  */
 function resolveControl(want: string, ins: Edge[], degree: number, net: NetSnapshot): ControlKind {
   if (degree <= 2 || ins.length < 2) return 'none';
   const types = ins.map((e) => segType(net, e.seg));
-  const grade = types.some((t) => t === 'highway' || t === 'ramp' || t === 'ring');
-  if (want === 'signal' && !grade) return 'signal';
-  if (want === 'yield' && !grade) return 'stop';
-  if (want === 'priority' || grade) return 'priority';
-  return types.filter((t) => ROAD_TYPES[t].rank >= 3).length >= 3 ? 'signal' : 'priority';
+  const merge = types.some((t) => t === 'highway' || t === 'ring');
+  if (want === 'signal' && !merge) return 'signal';
+  if (want === 'yield' && !merge) return 'stop';
+  if (want === 'priority' || merge) return 'priority';
+  const big = types.filter((t) => t === 'avenue' || t === 'stroad').length;
+  const ramp = types.some((t) => t === 'ramp');
+  // (an avenue running straight through counts as two approaches: three or more means two big roads meet)
+  return big >= 3 || types.includes('stroad') || (big >= 1 && ramp) ? 'signal' : 'priority';
 }
 
 /** Group approaches into signal phases: roughly opposite approaches share a phase. */

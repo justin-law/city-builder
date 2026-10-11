@@ -8,7 +8,7 @@ import { MeshBuilder, joinChunks, type Chunk } from './meshBuilder';
 import { buildBridge, girderDepth } from './bridgeMesh';
 import { PORTAL_H } from '../net/bridges';
 
-const ASPHALT = '#4a4e5c', HIGHWAY = '#424655', WHITE = '#f4f2ea', YELLOW = '#ffc61a', SIDEWALK = '#d6d0c2', CONCRETE = '#b8b2a6';
+const ASPHALT = '#4a4e5c', HIGHWAY = '#424655', WHITE = '#f4f2ea', YELLOW = '#f0dc3a', SIDEWALK = '#d6d0c2', CONCRETE = '#b8b2a6';
 const LIFT = 0.06;
 
 type Sample = { x: number; y: number; h: number; tx: number; ty: number };

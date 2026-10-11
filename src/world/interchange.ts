@@ -323,6 +323,9 @@ function cubicLen(c: Cubic): number {
   return l;
 }
 
+/** Angle at which ramps leave and join highway carriageways. */
+const RAMP_ANGLE = (10 * Math.PI) / 180;
+
 const world = (s: Site, x: number, y: number): V2 => add(s.X, add(mul(s.ax, x), mul(s.ay, y)));
 
 /** Turn a local ramp into world curves, snapping its ends onto the real roads (loose: leave unsnappable ends where the template puts them). */
@@ -338,6 +341,14 @@ function placeRamp(net: RoadNetwork, site: Site, spec: RampSpec, loose = false):
     }
     // Leave or join the road along its own direction of travel.
     const t = dot(snap.dir, dir) >= 0 ? snap.dir : mul(snap.dir, -1);
+    if (p.on === 'A' || p.on === 'B') {
+      // Peel off / merge in at a slight angle from the outside, so the ramp visibly meets the carriageway's edge
+      // instead of running hidden under its deck for 100 m.
+      const k = spec.pts.indexOf(p), nb = spec.pts[k === 0 ? 1 : k - 1];
+      const side = Math.sign((t.x * (world(site, nb.x, nb.y).y - snap.pt.y)) - (t.y * (world(site, nb.x, nb.y).x - snap.pt.x))) || 1;
+      const phi = (k === 0 ? side : -side) * RAMP_ANGLE;
+      return { pos: snap.pt, dir: { x: t.x * Math.cos(phi) - t.y * Math.sin(phi), y: t.x * Math.sin(phi) + t.y * Math.cos(phi) }, level: snap.level, free: false };
+    }
     return { pos: snap.pt, dir: p.on === 'R' && Math.abs(dot(t, dir)) < 0.7 ? dir : t, level: snap.level, free: false };
   });
   const bad = pts.find((q) => typeof q === 'string');

@@ -48,7 +48,10 @@ export function buildDemoTown(w: World): void {
 
   // Uptown: a small grid east of the interchange, towers in the middle, apartments at the edges.
   const before = new Set(net.segs.keys());
-  for (const x of [790, 1010]) w.addRoad(straight(P(x, -340), P(x, 340)), 'avenue', 0);
+  // Uptown's avenues run on north and south to the exurb avenues, and two more avenues come in from Elm Avenue
+  // across the river: a downtown needs several ways in, or every commuter queues at one interchange.
+  for (const x of [790, 1010]) w.addRoad(straight(P(x, -760), P(x, 760)), 'avenue', 0);
+  for (const y of [-300, 300]) w.addRoad(straight(P(-105, y), P(1130, y)), 'avenue', 0);
   for (const y of [-175, 175]) w.addRoad(straight(P(650, y), P(1130, y)), 'street', 0);
   w.addRoad(straight(P(820, 0), P(1130, 0)), 'stroad', 0);
   const idx = indexNet(net.snapshot());

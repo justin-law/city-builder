@@ -266,7 +266,7 @@ function towerLayout(b: Building, rnd: () => number): void {
   // Drop-off lane, a few visitor spaces, and an underground garage for most of the staff.
   b.paved.push({ u: 20, v: 25, w: 10, d: 44 });
   for (let k = 0; k < 8; k++) b.spaces.push(localSpace(b, 17.5 + (k % 2) * 5, 10 + Math.floor(k / 2) * 5.4, 0));
-  b.jobs = Math.round(120 + H * 2.5);
+  b.jobs = Math.round(100 + H * 2);
   garageRamp(b, 20, 34);
   underground(b, Math.round(b.jobs * 0.6), 20, 34);
 }

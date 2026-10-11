@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { CAR_LEN } from '../src/config';
+import { CAR_LEN, CLOCK_SCALE, SIM_DT } from '../src/config';
 import { straight } from '../src/net/geometry';
 import { RoadNetwork } from '../src/net/network';
 import { TrafficSim, type WorldData } from '../src/sim/traffic';
@@ -49,7 +49,7 @@ describe('traffic simulation', () => {
     const sim = new TrafficSim();
     sim.setWorld(toWorld(net, buildings));
     let maxDriving = 0, trips = 0;
-    const steps = (24 * 3600) / 60 / 0.1; // one game day
+    const steps = (24 * 3600) / CLOCK_SCALE / SIM_DT; // one game day
     for (let k = 0; k < steps; k++) {
       sim.step();
       const st = sim.stats();

@@ -255,7 +255,15 @@ export class Tools {
     };
     const A = end(a, true), B = end(b, false);
     this.draftErr = A.err ?? B.err ?? null;
-    const tA = A.t ?? cd, tB = B.t ?? cd;
+    // On a highway, leave or join at a slight angle from the outside (so the ramp visibly meets the carriageway edge).
+    const angled = (t: V2, from: V2, toward: V2, leaving: boolean): V2 => {
+      const side = Math.sign(t.x * (toward.y - from.y) - t.y * (toward.x - from.x)) || 1;
+      const phi = (leaving ? side : -side) * (10 * Math.PI) / 180;
+      return { x: t.x * Math.cos(phi) - t.y * Math.sin(phi), y: t.x * Math.sin(phi) + t.y * Math.cos(phi) };
+    };
+    const onHw = (q: V2) => !!net.nearestSeg(q, 1.5, (s) => s.type === 'highway');
+    const tA = A.t ? (onHw(A.p) ? angled(A.t, A.p, B.p, true) : A.t) : cd;
+    const tB = B.t ? (onHw(B.p) ? angled(B.t, B.p, A.p, false) : B.t) : cd;
     const k = Math.hypot(B.p.x - A.p.x, B.p.y - A.p.y) * 0.42;
     return { p0: A.p, p1: { x: A.p.x + tA.x * k, y: A.p.y + tA.y * k }, p2: { x: B.p.x - tB.x * k, y: B.p.y - tB.y * k }, p3: B.p };
   }
@@ -270,7 +278,20 @@ export class Tools {
       if (pts.length === 1) return straight(a, end);
       return quadToCubic(a, pts[1], end);
     }
-    return straight(a, this.snapAngle(a, end));
+    const e = this.snapAngle(a, end);
+    // Carrying on from the end of a road at a gentle angle: curve smoothly out of it instead of kinking.
+    const net = this.world.net, n = net.nearestNode(a, 0.5);
+    if (n && !this.keys.has('shift')) {
+      const at = net.segsAt(n.id);
+      if (at.length === 1 && at[0].type === this.roadType) {
+        const s = at[0], t = tangent(net.cubic(s), s.a === n.id ? 0 : 1);
+        const dir = s.a === n.id ? { x: -t.x, y: -t.y } : t; // the way the old road was heading
+        const d = { x: e.x - a.x, y: e.y - a.y }, L = Math.hypot(d.x, d.y) || 1;
+        const cos = (d.x * dir.x + d.y * dir.y) / L;
+        if (cos > 0.75 && cos < 0.9995) return quadToCubic(a, { x: a.x + dir.x * L * 0.45, y: a.y + dir.y * L * 0.45 }, e);
+      }
+    }
+    return straight(a, e);
   }
 
   /** Last angle snap applied to the draft (shown in the tooltip). */

@@ -12,7 +12,7 @@ export const STEP = 2;
 export const SIM_DT = 0.1; // simulated seconds per step
 export const TICK_MS = 100; // real ms between worker ticks at 1× speed
 /** The day clock runs this many times faster than the cars drive. */
-export const CLOCK_SCALE = 30;
+export const CLOCK_SCALE = 15;
 export const DAY_START = 6 * 3600; // a new game starts at 06:00
 
 // Vehicles

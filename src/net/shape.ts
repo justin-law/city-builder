@@ -61,8 +61,8 @@ export function junctionRadius(idx: NetIndex, n: number): number {
   if (segs.length <= 1) return 2;
   if (segs.length === 2) {
     const d0 = outDir(idx, segs[0], n), d1 = outDir(idx, segs[1], n);
-    const straightish = dot(d0, d1) < -0.9; // nearly opposite = road continues
-    if (straightish && segs[0].type === segs[1].type && segs[0].lanes === segs[1].lanes) return 0.5;
+    // The same road carrying on (even round a bend): barely trimmed, so the pieces join seamlessly.
+    if (segs[0].type === segs[1].type && segs[0].lanes === segs[1].lanes && dot(d0, d1) < 0.3) return 0.5;
   }
   // A ramp joining or leaving a through highway: the highway carries on almost untrimmed.
   const hw = segs.filter((s) => s.type === 'highway');

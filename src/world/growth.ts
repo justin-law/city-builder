@@ -38,7 +38,7 @@ const SUBDIVISION_NAMES = [
 const BRAND: Record<BuildingKind, string> = { house: 'A developer', rowhouse: 'A developer', apartments: 'A developer', megamart: 'MegaMart', office: 'SYNERGY PARK', tower: 'A developer', strip: 'A mall developer', shops: 'Main Street', burger: 'A fast-food chain', gas: 'Gulp Gas', school: 'The school district' };
 
 /** Households per store before another one opens. */
-const RETAIL_PER: Partial<Record<BuildingKind, number>> = { strip: 220, burger: 260, gas: 320, shops: 300, megamart: 550 };
+const RETAIL_PER: Partial<Record<BuildingKind, number>> = { gas: 90, burger: 120, shops: 110, strip: 170, megamart: 450 };
 
 /**
  * Sprawl: developers and corporations build where there is demand. Congestion
@@ -86,7 +86,7 @@ export class Growth {
     const hod = h % 24;
 
     // ---- homes: people move in while there are jobs (and a little cheap-land sprawl anyway)
-    const want = Math.max(0, (jobs - workers) / 1.6) + 1;
+    const want = Math.max(0, (jobs - workers) / 1.6) + 2; // a trickle of newcomers even before there are jobs
     let n = Math.round(Math.min(want, 8) * 0.5 * m + this.rnd() * 0.5);
     let placed = 0;
     while (n-- > 0) if (this.placeHome()) placed++;
@@ -99,13 +99,13 @@ export class Growth {
     const towers = [...w.buildings.values()].filter((b) => b.kind === 'tower');
     const downtown = towers.length ? { x: towers.reduce((m2, b) => m2 + b.ox, 0) / towers.length, y: towers.reduce((m2, b) => m2 + b.oy, 0) / towers.length } : null;
     setTowerScale(0.8 + houses / 2500);
-    if (workers - jobs > 250 && this.rnd() < 0.25 * m) {
+    if (workers - jobs > 40 && this.rnd() < 0.3 * m) {
       // Office zoning decides where: towers near downtown, office parks out by the highway, a new downtown on office-zoned streets.
       const b = (downtown && this.rnd() < 0.7 ? this.placeCommercial('tower', downtown, 600) : null) ?? this.placeCommercial('office') ?? this.placeCommercial('tower');
       if (b) news.push(b.kind === 'tower' && b.jobs < 50 ? 'A downtown lot becomes parking.' : b.kind === 'tower' ? `A ${Math.round(Math.max(...b.blocks.map((k) => (k.y0 ?? 0) + k.h)))} m tower rises downtown: ${b.jobs} jobs.` : `${KINDS.office.name} opened: ${b.jobs} jobs, ${b.spaces.length} parking spaces.`);
     }
     // ---- apartments on high-density residential frontage when housing is short (clustering near downtown)
-    if (want > 3 && this.rnd() < 0.2 * m) {
+    if (this.rnd() < (want > 3 ? 0.25 : 0.08) * m) {
       const b = this.placeCommercial('apartments');
       if (b) news.push(`New apartments: ${b.households} households.`);
     }
@@ -113,7 +113,7 @@ export class Growth {
     // ---- demand meters, and a nudge when demand has nowhere to go
     let shortRetail = 0;
     for (const [kind, per] of Object.entries(RETAIL_PER) as [BuildingKind, number][]) shortRetail += Math.max(0, Math.floor(houses / per) - [...w.buildings.values()].filter((b) => b.kind === kind).length);
-    this.demand = { r: Math.min(1, (want - 1) / 8), c: Math.min(1, shortRetail / 4), o: Math.min(1, Math.max(0, workers - jobs) / 600) };
+    this.demand = { r: Math.min(1, 0.2 + (want - 2) / 8), c: Math.min(1, shortRetail / 4), o: Math.min(1, Math.max(0, workers - jobs) / 300) };
     if (hod === 12) {
       const zoned = (z: (x: ZoneId | undefined) => boolean) => !this.frontage(new Set(['street', 'avenue', 'stroad']), 1, undefined, Infinity, z).next().done;
       if (this.demand.r > 0.5 && !zoned((z) => z === 'res-low' || z === 'res-med' || z === 'res-high')) news.push('People want to move here, but no frontage is zoned residential.');
@@ -128,7 +128,7 @@ export class Growth {
     if (hod >= 8 && hod <= 18) {
       for (const [kind, per] of Object.entries(RETAIL_PER) as [BuildingKind, number][]) {
         const have = [...w.buildings.values()].filter((b) => b.kind === kind).length;
-        if (have >= Math.floor(houses / per) || this.rnd() > 0.15 * m) continue;
+        if (have >= Math.floor(houses / per) || this.rnd() > 0.3 * m) continue;
         if (kind === 'megamart') { this.offerDeal(h, 'megamart'); continue; } // big boxes negotiate
         const b = this.placeCommercial(kind);
         if (b) news.push(`${b.sign?.text ?? KINDS[kind].name} opened on ${ROAD_TYPES[w.net.segs.get(b.access?.seg ?? -1)?.type ?? 'avenue'].name.toLowerCase()} frontage.`);
