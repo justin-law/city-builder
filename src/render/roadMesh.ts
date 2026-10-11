@@ -51,11 +51,15 @@ class Marks {
   take(): Chunk { return { P: Float32Array.from(this.P), C: Float32Array.from(this.C), N: Float32Array.from(this.N) }; }
 }
 let marks: Marks | null = null; // the builder for the segment being built
+/** Trims a strip at offset o for the inside of bends at joints (set while a segment is built). */
+let insideTrim: ((pts: Sample[], o: number) => Sample[]) | null = null;
 const markColor = new Map<string, THREE.Color>();
 
 function stripe(_m: MeshBuilder, pts: Sample[], o: number, w: number, color: string, dashed: boolean): void {
   const mk = marks;
   if (!mk) return;
+  if (insideTrim) pts = insideTrim(pts, o);
+  if (pts.length < 2) return;
   const col = markColor.get(color) ?? markColor.set(color, new THREE.Color(color)).get(color)!;
   let s = 0;
   for (let i = 0; i < pts.length - 1; i++) {
@@ -91,7 +95,8 @@ export const markingMaterial = new THREE.ShaderMaterial({
 });
 
 /** Per-segment mesh cache: only segments whose shape changed are rebuilt after an edit. */
-const segCache = new Map<string, { chunk: Chunk; a: number[][]; b: number[][]; mask?: Chunk; marks?: Chunk }>();
+type EndMeta = { p: Sample; d: { x: number; y: number }; hw: number; walk: boolean };
+const segCache = new Map<string, { chunk: Chunk; a: number[][]; b: number[][]; mask?: Chunk; marks?: Chunk; meta?: { a: EndMeta; b: EndMeta } }>();
 
 function segKey(s: NetSnapshot['segs'][number], sh: ReturnType<typeof segShape>): string {
   const f = sh.full;
@@ -108,6 +113,40 @@ interface RampCtx {
   merge?: [boolean, boolean];
   /** Cul-de-sac bulb centres at this road's dead ends: sidewalks stop at the bulb. */
   bulbs?: { x: number; y: number }[];
+  /** Ends where the same road simply carries on into another piece: draw right up to the node. */
+  join?: [boolean, boolean];
+  /** At a joint that bends: turn angle (radians) and which side is the inside (+1 right of travel, -1 left), per end. */
+  bend?: [number, number, number, number];
+}
+
+/** Does the road carry straight on (or round a bend) into another piece of itself at node n? */
+function joinsAt(idx: ReturnType<typeof indexNet>, s: NetSnapshot['segs'][number], n: number): boolean {
+  const at = idx.segsAt.get(n) ?? [];
+  if (at.length !== 2) return false;
+  const o = at[0].id === s.id ? at[1] : at[0];
+  return o.type === s.type && o.lanes === s.lanes;
+}
+
+function segContext(net: NetSnapshot, idx: ReturnType<typeof indexNet>, s: NetSnapshot['segs'][number]): RampCtx | null {
+  const ctx = rampContext(net, idx, s);
+  const join: [boolean, boolean] = [joinsAt(idx, s, s.a), joinsAt(idx, s, s.b)];
+  if (!join[0] && !join[1]) return ctx;
+  // Bend at each joined end: angle between this piece (heading into the node) and the next (heading out).
+  const bend: [number, number, number, number] = [0, 0, 0, 0];
+  const c = fullCubic(idx, s);
+  [s.a, s.b].forEach((n, k) => {
+    if (!join[k]) return;
+    const at = idx.segsAt.get(n)!, o = at[0].id === s.id ? at[1] : at[0];
+    const din = k === 0 ? (() => { const t = tangent(c, 0); return { x: -t.x, y: -t.y }; })() : tangent(c, 1);
+    const oc = fullCubic(idx, o), to = tangent(oc, o.a === n ? 0 : 1), dout = o.a === n ? to : { x: -to.x, y: -to.y };
+    const cos = Math.max(-1, Math.min(1, din.x * dout.x + din.y * dout.y)), cr = din.x * dout.y - din.y * dout.x;
+    if (cos > 0.995) return;
+    // Turning left (cr > 0) puts the inside on the left of travel along this piece; travel along piece a→b, so flip at end a.
+    const insideOfTravel = cr > 0 ? -1 : 1;
+    bend[k * 2] = Math.round(Math.acos(cos) * 1000) / 1000;
+    bend[k * 2 + 1] = k === 0 ? -insideOfTravel : insideOfTravel;
+  });
+  return { ...(ctx ?? {}), join, bend };
 }
 
 function rampContext(net: NetSnapshot, idx: ReturnType<typeof indexNet>, s: NetSnapshot['segs'][number]): RampCtx | null {
@@ -140,6 +179,40 @@ function buildSegment(s: NetSnapshot['segs'][number], sh: ReturnType<typeof segS
   const t = ROAD_TYPES[s.type];
   let pts = sampleShape(sh, 3);
   const hw = sh.width / 2;
+  // On the inside of a bend, strips at offset o meet the next piece |o|·tan(angle/2) before the node: stop them there.
+  insideTrim = null;
+  if (ctx?.bend && (ctx.bend[0] || ctx.bend[2])) {
+    const b = ctx.bend;
+    insideTrim = (q: Sample[], o: number) => {
+      let out = q;
+      for (const end of [0, 1] as const) {
+        const ang = b[end * 2], side = b[end * 2 + 1];
+        if (!ang || Math.sign(o) !== side) continue;
+        const cut = Math.abs(o) * Math.tan(Math.min(1.9, ang) / 2); // joints bend up to ~107 deg (sharper is a junction)
+        const arr = end ? [...out].reverse() : [...out];
+        let i = 0, acc = 0;
+        while (i < arr.length - 1) {
+          const L = Math.hypot(arr[i + 1].x - arr[i].x, arr[i + 1].y - arr[i].y);
+          if (acc + L >= cut) {
+            // Cut exactly at the right distance, between samples i and i+1.
+            const f = (cut - acc) / Math.max(1e-6, L), a0 = arr[i], a1 = arr[i + 1];
+            arr[i] = { ...a0, x: a0.x + (a1.x - a0.x) * f, y: a0.y + (a1.y - a0.y) * f, h: a0.h + (a1.h - a0.h) * f };
+            break;
+          }
+          acc += L; i++;
+        }
+        const kept = arr.slice(i);
+        out = end ? kept.reverse() : kept;
+      }
+      return out;
+    };
+  }
+  if (ctx?.join) {
+    // Run right up to the node where the road carries on into its next piece (no gap in sidewalks or lines).
+    const node = (end: 0 | 1) => { const p = end ? sh.full.p3 : sh.full.p0, q = end ? pts[pts.length - 1] : pts[0]; return { ...q, x: p.x + q.ty * sh.shift, y: p.y - q.tx * sh.shift, h: sh.heightAt(end) }; };
+    if (ctx.join[0]) pts = [node(0), ...pts];
+    if (ctx.join[1]) pts = [...pts, node(1)];
+  }
   if (ctx?.clip) {
     // Drop the stretch of ramp lying on the highway itself.
     const inside = (p: Sample) => ctx.clip!.some((c) => Math.abs((p.x - c.x) * c.nx + (p.y - c.y) * c.ny) + hw * 0.5 < c.hw && Math.hypot(p.x - c.x, p.y - c.y) < 160);
@@ -191,10 +264,9 @@ function buildSegment(s: NetSnapshot['segs'][number], sh: ReturnType<typeof segS
   if (t.access && !elevated) {
     // Sidewalks stop where a cul-de-sac bulb begins (the bulb has its own ring of sidewalk).
     const walk = ctx?.bulbs ? pts.filter((p) => ctx.bulbs!.every((c) => Math.hypot(p.x - c.x, p.y - c.y) > BULB_R + 0.5)) : pts;
-    if (walk.length > 1) {
-      ribbon(m, walk, hw, hw + 1.8, SIDEWALK, 0.12);
-      ribbon(m, walk, -hw - 1.8, -hw, SIDEWALK, 0.12);
-    }
+    const wr = insideTrim ? insideTrim(walk, hw) : walk, wl = insideTrim ? insideTrim(walk, -hw) : walk; // trimmed at the road edge: sidewalks may overlap each other, never the road
+    if (wr.length > 1) ribbon(m, wr, hw, hw + 1.8, SIDEWALK, 0.12);
+    if (wl.length > 1) ribbon(m, wl, -hw - 1.8, -hw, SIDEWALK, 0.12);
   }
   // Viaduct: deck sides, underside and pillars where the road is in the air (bridges draw their own supports).
   const girder = s.bridge ? girderDepth(s.bridge) : 1.4;
@@ -220,7 +292,11 @@ function buildSegment(s: NetSnapshot['segs'][number], sh: ReturnType<typeof segS
   const mask = s.tunnel ? tunnelPortals(m, pts, hw) : undefined;
   const first = pts[0], last = pts[pts.length - 1];
   marks = null;
-  return { chunk: m.take(), a: [at(first, -hw), at(first, hw)], b: [at(last, -hw), at(last, hw)], mask, marks: mk.take() };
+  insideTrim = null;
+  // Ends: position, direction into the node, half width, sidewalk? (for mitring bends between pieces of the same road)
+  const walk = t.access && !elevated;
+  const meta = { a: { p: first, d: { x: -first.tx, y: -first.ty }, hw, walk }, b: { p: last, d: { x: last.tx, y: last.ty }, hw, walk } };
+  return { chunk: m.take(), a: [at(first, -hw), at(first, hw)], b: [at(last, -hw), at(last, hw)], mask, marks: mk.take(), meta };
 }
 
 const WALL = '#b9b3a7', MOUTH = '#1d1f26';
@@ -277,12 +353,14 @@ export function buildRoadGeometry(net: NetSnapshot, opts: { cache?: boolean; pla
   const useCache = opts.cache ?? true;
   const idx = indexNet(net);
   const ends = new Map<number, number[][]>(); // node → road edge points at its trimmed ends
+  const joinEnds = new Map<number, EndMeta[]>();
+  const m0 = new MeshBuilder();
   const chunks: Chunk[] = [];
   const used = new Set<string>();
   for (const s of net.segs) {
     const sh = segShape(idx, s);
     const key = segKey(s, sh);
-    const ctx = rampContext(net, idx, s);
+    const ctx = segContext(net, idx, s);
     const ckey = ctx ? `${key}|${JSON.stringify(ctx)}` : key;
     let built = useCache ? segCache.get(ckey) : undefined;
     if (!built) { built = buildSegment(s, sh, ctx); if (useCache) segCache.set(ckey, built); }
@@ -294,7 +372,14 @@ export function buildRoadGeometry(net: NetSnapshot, opts: { cache?: boolean; pla
     const onHighway = (n: number) => s.type === 'ramp' && (idx.segsAt.get(n) ?? []).some((o) => o.type === 'highway');
     if (!onHighway(s.a)) ends.get(s.a)!.push(...built.a);
     if (!onHighway(s.b)) ends.get(s.b)!.push(...built.b);
+    if (built.meta && ctx?.join) {
+      if (ctx.join[0]) (joinEnds.get(s.a) ?? joinEnds.set(s.a, []).get(s.a)!).push(built.meta.a);
+      if (ctx.join[1]) (joinEnds.get(s.b) ?? joinEnds.set(s.b, []).get(s.b)!).push(built.meta.b);
+    }
   }
+  // Bends where a road carries on into its next piece: fill the outside corner (asphalt and sidewalk), mitred.
+  for (const [, pair] of joinEnds) if (pair.length === 2) mitre(m0, pair[0], pair[1]);
+  chunks.push(m0.take());
   if (useCache) for (const k of segCache.keys()) if (!used.has(k)) segCache.delete(k);
   const m = new MeshBuilder();
   if (opts.plates === false) { const g = joinChunks(chunks); g.userData.mask = new THREE.BufferGeometry(); return g; }
@@ -434,4 +519,49 @@ export function buildZoneGeometry(net: NetSnapshot, colors: Record<string, strin
     }
   }
   return m.build();
+}
+
+/**
+ * Outside corner of a bend between two pieces of the same road: the gap
+ * between their outer edges (and sidewalks), filled up to where the edges meet.
+ */
+function mitre(m: MeshBuilder, A: EndMeta, B: EndMeta): void {
+  const cross = A.d.x * B.d.y - A.d.y * B.d.x;
+  if (Math.abs(cross) < 0.05) return; // straight on: nothing to fill
+  const y = (A.p.h + B.p.h) / 2 + LIFT;
+  // Edge point of each end at offset o (positive = right of its direction of travel along the piece).
+  const edge = (E: EndMeta, o: number) => {
+    const nx = E.d.y, ny = -E.d.x; // right of the direction into the node
+    return { x: E.p.x + nx * o, y: E.p.y + ny * o };
+  };
+  // Lines along each end's direction; the outer corner is where they meet beyond the node.
+  const meet = (p: { x: number; y: number }, d: { x: number; y: number }, q: { x: number; y: number }, e: { x: number; y: number }) => {
+    const den = d.x * e.y - d.y * e.x;
+    if (Math.abs(den) < 1e-6) return null;
+    const t = ((q.x - p.x) * e.y - (q.y - p.y) * e.x) / den, u = ((q.x - p.x) * d.y - (q.y - p.y) * d.x) / den;
+    return { x: p.x + d.x * t, y: p.y + d.y * t, t, u };
+  };
+  for (const side of [1, -1]) {
+    // A's right side meets B's left side (B runs the other way into the node).
+    const a0 = edge(A, side * A.hw), b0 = edge(B, -side * B.hw);
+    const c = meet(a0, A.d, b0, B.d);
+    if (!c || c.t <= 0 || c.u <= 0 || c.t > A.hw * 4) continue; // inner side (or a hairpin): no corner to fill
+    const P = (q: { x: number; y: number }, h = y) => [q.x, h, -q.y];
+    const node = { x: (A.p.x + B.p.x) / 2, y: (A.p.y + B.p.y) / 2 };
+    m.tri(P(node), P(a0), P(c), ASPHALT, [0, 1, 0]);
+    m.tri(P(node), P(c), P(b0), ASPHALT, [0, 1, 0]);
+    m.tri(P(node), P(c), P(a0), ASPHALT, [0, 1, 0]);
+    m.tri(P(node), P(b0), P(c), ASPHALT, [0, 1, 0]);
+    if (A.walk && B.walk) {
+      const a1 = edge(A, side * (A.hw + 1.8)), b1 = edge(B, -side * (B.hw + 1.8));
+      const c1 = meet(a1, A.d, b1, B.d);
+      if (c1) {
+        const h = y + 0.12;
+        for (const [p, q, r, s2] of [[a0, a1, c1, c], [b0, b1, c1, c]]) {
+          m.quad(P(p, h), P(q, h), P(r, h), P(s2, h), SIDEWALK, [0, 1, 0]);
+          m.quad(P(s2, h), P(r, h), P(q, h), P(p, h), SIDEWALK, [0, 1, 0]);
+        }
+      }
+    }
+  }
 }

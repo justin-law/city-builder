@@ -44,7 +44,8 @@ self.onmessage = (e: MessageEvent<ToWorker>) => {
 function tick() {
   if (!ready) return;
   const t0 = performance.now();
-  for (let k = 0; k < speed; k++) sim.step(SIM_DT);
+  // Fast speeds run as many steps as fit in the tick (a big city at 32x slows down instead of freezing).
+  for (let k = 0; k < speed; k++) { sim.step(SIM_DT); if (performance.now() - t0 > TICK_MS * 0.75) break; }
   const simMs = performance.now() - t0;
   if (speed > 0 || dirty) {
     dirty = false;

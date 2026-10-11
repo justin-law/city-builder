@@ -3,7 +3,7 @@ import { buildRoadGeometry } from '../render/roadMesh';
 import { toonMaterial } from '../render/toon';
 import * as THREE from 'three';
 import { LEVEL_H } from '../config';
-import { bez, closest, cubicLength, offsetCubic, quadToCubic, straight, tangent, type Cubic, type V2 } from '../net/geometry';
+import { bez, closest, cubicLength, minRadius, offsetCubic, quadToCubic, straight, tangent, type Cubic, type V2 } from '../net/geometry';
 import type { RNode, RSeg } from '../net/network';
 import { ROAD_TYPES, roadWidth, highwaySpacing, type RoadTypeId } from '../net/roadTypes';
 import { lotCorners, type Building, type BuildingKind } from '../world/buildings';
@@ -269,6 +269,16 @@ export class Tools {
   }
 
   private draftCurve(end: V2): Cubic | null {
+    const c = this.draftCurveRaw(end);
+    if (c && this.roadType === 'highway') {
+      // The inner carriageway would fold over itself on a bend tighter than this.
+      const need = highwaySpacing(ROAD_TYPES.highway.lanes) * 2.2;
+      if (minRadius(c) < need && !this.draftErr) this.draftErr = `Too tight for a highway: bends need a radius of at least ${Math.round(need)} m`;
+    }
+    return c;
+  }
+
+  private draftCurveRaw(end: V2): Cubic | null {
     const pts = this.pts;
     this.draftErr = null;
     if (!pts.length) return null;

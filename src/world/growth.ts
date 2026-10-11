@@ -87,10 +87,11 @@ export class Growth {
 
     // ---- homes: people move in while there are jobs (and a little cheap-land sprawl anyway)
     const want = Math.max(0, (jobs - workers) / 1.6) + 2; // a trickle of newcomers even before there are jobs
-    let n = Math.round(Math.min(want, 8) * 0.5 * m + this.rnd() * 0.5);
-    let placed = 0;
-    while (n-- > 0) if (this.placeHome()) placed++;
-    if (placed < Math.min(want, 6) * 0.3 * m && h - this.lastSubdivision >= 6) {
+    // Builders keep up with demand: a handful of homes an hour when it's quiet, a few dozen when people are queueing to move in.
+    let n = Math.round(Math.min(want, 40) * 0.6 * m + this.rnd() * 0.5);
+    let placed = 0, misses = 0;
+    while (n-- > 0 && misses < 4) { if (this.placeHome()) placed++; else misses++; }
+    if (placed < Math.min(want, 20) * 0.5 * m && h - this.lastSubdivision >= (want > 10 ? 2 : 4)) {
       const name = this.newSubdivision();
       if (name) { this.lastSubdivision = h; news.push(`New subdivision: ${name}. The developer built the street; you maintain it forever.`); }
     }
@@ -105,7 +106,8 @@ export class Growth {
       if (b) news.push(b.kind === 'tower' && b.jobs < 50 ? 'A downtown lot becomes parking.' : b.kind === 'tower' ? `A ${Math.round(Math.max(...b.blocks.map((k) => (k.y0 ?? 0) + k.h)))} m tower rises downtown: ${b.jobs} jobs.` : `${KINDS.office.name} opened: ${b.jobs} jobs, ${b.spaces.length} parking spaces.`);
     }
     // ---- apartments on high-density residential frontage when housing is short (clustering near downtown)
-    if (this.rnd() < (want > 3 ? 0.25 : 0.08) * m) {
+    for (let k = 0; k < (want > 10 ? 3 : 1); k++) {
+      if (this.rnd() > (want > 3 ? 0.4 : 0.1) * m) continue;
       const b = this.placeCommercial('apartments');
       if (b) news.push(`New apartments: ${b.households} households.`);
     }
@@ -199,21 +201,21 @@ export class Growth {
     const w = this.world;
     const ramps = this.rampNodes();
     let best: { b: Building; score: number } | null = null;
-    for (const { seg, t, side, zone } of this.frontage(new Set(['street', 'avenue']), 24, undefined, Infinity, (z) => z === 'res-low' || z === 'res-med')) {
+    for (const { seg, t, side, zone } of this.frontage(new Set(['street', 'avenue', 'stroad']), 24, undefined, Infinity, (z) => z === 'res-low' || z === 'res-med')) {
       const kind = zone === 'res-med' ? 'rowhouse' : 'house';
       const b = planBuilding(w.net, kind, seg, t, side, (this.rnd() * 1e9) | 0);
       const c = { x: b.ox, y: b.oy };
       if (!inMap(c)) continue;
       const near = this.nearby(c, 160);
       if (blocked(w.net, b, near)) continue;
-      let score = seg.type === 'street' ? 1 : 0.4;
+      let score = seg.type === 'street' ? 1 : seg.type === 'avenue' ? 0.5 : 0.3;
       score += Math.min(1, near.filter((o) => o.households > 0).length * 0.1);
       if (ramps.some((r) => dist(r, c) < 1500)) score += 0.6; // sprawl follows the fast road
-      score -= this.loudness(c) * 1.2;
+      score -= this.loudness(c) * 0.4; // highway noise lowers the price, it doesn't stop the builder
       score += this.rnd() * 0.3;
       if (!best || score > best.score) best = { b, score };
     }
-    if (!best || best.score < 0.3) return null;
+    if (!best) return null;
     w.place(best.b);
     return best.b;
   }

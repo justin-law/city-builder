@@ -1,4 +1,4 @@
-import { bez, curveIntersections, dist, offsetCubic, reverse, tangent, right, type Cubic, type V2 } from '../net/geometry';
+import { bez, curveIntersections, dist, offsetCubic, reverse, splitByTurn, tangent, right, type Cubic, type V2 } from '../net/geometry';
 import { RoadNetwork, type JunctionControl, type RNode, type RSeg } from '../net/network';
 import { ROAD_TYPES, highwaySpacing, type RoadTypeId } from '../net/roadTypes';
 import { indexNet, sampleShape, segShape } from '../net/shape';
@@ -69,9 +69,9 @@ export class World {
     const noJunction = (o: RSeg) => gradeSeparated(type, o.type);
     if (type !== 'highway') this.net.addRoad(c, type, lv, lanes, { tunnel, noJunction });
     else {
+      // Each carriageway goes in as a chain of short pieces: offsetting one long bend in a single curve is inaccurate.
       const [fwd, back] = this.highwayCarriageways(c);
-      this.net.addRoad(fwd, type, lv, lanes, { tunnel, noJunction });
-      this.net.addRoad(back, type, lv, lanes, { tunnel, noJunction });
+      for (const cw of [fwd, back]) for (const piece of cw) this.net.addRoad(piece, type, lv, lanes, { tunnel, noJunction });
     }
     if (!tunnel) this.spanWater([...this.net.segs.keys()].filter((id) => !before.has(id)), bridge);
     return [...this.net.segs.keys()].filter((id) => !before.has(id));
@@ -110,7 +110,7 @@ export class World {
    * ends at an existing highway's open end, each carriageway joins its own
    * direction there and the road carries straight on.
    */
-  highwayCarriageways(c: Cubic): [Cubic, Cubic] {
+  highwayCarriageways(c: Cubic): [Cubic[], Cubic[]] {
     const gap = highwaySpacing(ROAD_TYPES.highway.lanes) / 2;
     const L = Math.max(10, Math.hypot(c.p3.x - c.p0.x, c.p3.y - c.p0.y) / 3);
     const s = this.highwayEnd(c.p0), e = this.highwayEnd(c.p3);
@@ -123,10 +123,13 @@ export class World {
     let g = gap;
     const near = (p: V2, q: V2) => Math.hypot(p.x - q.x, p.y - q.y);
     if (s) g = near(offsetCubic(k, gap).p0, s.arrive) <= near(offsetCubic(k, -gap).p0, s.arrive) ? gap : -gap;
-    else if (e) g = near(offsetCubic(k, gap).p3, e.depart) <= near(offsetCubic(k, -gap).p3, e.depart) ? gap : -gap;
-    const fwd = offsetCubic(k, g), back = reverse(offsetCubic(k, -g));
-    if (s) { fwd.p0 = { x: s.arrive.x, y: s.arrive.y }; back.p3 = { x: s.depart.x, y: s.depart.y }; }
-    if (e) { fwd.p3 = { x: e.depart.x, y: e.depart.y }; back.p0 = { x: e.arrive.x, y: e.arrive.y }; }
+    else if (e) g = near(offsetCubic(k, gap).p3, e.depart) <= near(offsetCubic(k, -gap).p3, e.depart) ? gap : -gap; // (only the ends matter here)
+    // Offset piece by piece (each turning at most 30 deg): one offset curve for a long bend folds over itself.
+    const pieces = splitByTurn(k);
+    const fwd = pieces.map((p) => offsetCubic(p, g));
+    const back = pieces.map((p) => reverse(offsetCubic(p, -g))).reverse();
+    if (s) { fwd[0].p0 = { x: s.arrive.x, y: s.arrive.y }; back[back.length - 1].p3 = { x: s.depart.x, y: s.depart.y }; }
+    if (e) { fwd[fwd.length - 1].p3 = { x: e.depart.x, y: e.depart.y }; back[0].p0 = { x: e.arrive.x, y: e.arrive.y }; }
     return [fwd, back];
   }
 

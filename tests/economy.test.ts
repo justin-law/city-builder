@@ -76,7 +76,7 @@ describe('growth', () => {
       const plan = w.planAt('office', { x: 200, y: 60 });
       if (plan?.ok) w.place(plan.b);
       const n0 = w.buildings.size;
-      for (let h = 7; h < 31; h++) w.growth.hour(h, { drivers: 0, employed: 0, speed, approval: 60, segVolume: new Map() });
+      for (let h = 7; h < 15; h++) w.growth.hour(h, { drivers: 0, employed: 0, speed, approval: 60, segVolume: new Map() }); // before the zoned land fills up
       return w.buildings.size - n0;
     };
     const free = grow(14), jammed = grow(2);

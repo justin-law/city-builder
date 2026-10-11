@@ -149,3 +149,35 @@ export function offsetCubic(c: Cubic, d: number): Cubic {
 }
 
 export const smoothstep = (t: number) => t * t * (3 - 2 * t);
+
+/** Smallest radius of curvature along a cubic (metres; Infinity if straight). */
+export function minRadius(c: Cubic, n = 32): number {
+  let r = Infinity;
+  for (let i = 0; i <= n; i++) {
+    const t = i / n, u = 1 - t;
+    const dx = 3 * u * u * (c.p1.x - c.p0.x) + 6 * u * t * (c.p2.x - c.p1.x) + 3 * t * t * (c.p3.x - c.p2.x);
+    const dy = 3 * u * u * (c.p1.y - c.p0.y) + 6 * u * t * (c.p2.y - c.p1.y) + 3 * t * t * (c.p3.y - c.p2.y);
+    const ax = 6 * u * (c.p2.x - 2 * c.p1.x + c.p0.x) + 6 * t * (c.p3.x - 2 * c.p2.x + c.p1.x);
+    const ay = 6 * u * (c.p2.y - 2 * c.p1.y + c.p0.y) + 6 * t * (c.p3.y - 2 * c.p2.y + c.p1.y);
+    const cross = Math.abs(dx * ay - dy * ax), sp = Math.hypot(dx, dy);
+    if (cross > 1e-9) r = Math.min(r, (sp * sp * sp) / cross);
+  }
+  return r;
+}
+
+/** Split a cubic into pieces that each turn by at most maxTurn radians (for accurate offsetting). */
+export function splitByTurn(c: Cubic, maxTurn = Math.PI / 6): Cubic[] {
+  const a0 = tangent(c, 0), n = 16;
+  let turn = 0, prev = a0;
+  for (let i = 1; i <= n; i++) { const t = tangent(c, i / n); turn += Math.acos(Math.max(-1, Math.min(1, prev.x * t.x + prev.y * t.y))); prev = t; }
+  const k = Math.max(1, Math.ceil(turn / maxTurn));
+  const out: Cubic[] = [];
+  let rest = c;
+  for (let i = 0; i < k - 1; i++) {
+    const [l, r] = split(rest, 1 / (k - i));
+    out.push(l);
+    rest = r;
+  }
+  out.push(rest);
+  return out;
+}
