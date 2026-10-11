@@ -282,11 +282,30 @@ export class Growth {
     return false;
   }
 
-  private met(d: Deal): boolean {
+  /**
+   * The road a deal wants widened: the segment by the site, carried on through
+   * nodes where the same road simply continues (up to the next real junction).
+   */
+  dealRoad(d: Deal): RSeg[] {
     const net = this.world.net;
-    if (d.need.type === 'ramp') return this.rampNodes().some((r) => dist(r, d.at) < (d.need as { within: number }).within);
     const hit = net.nearestSeg(d.at, 30, (s) => ROAD_TYPES[s.type].access);
-    return !!hit && hit.seg.lanes >= d.need.lanes;
+    if (!hit) return [];
+    const road = [hit.seg], seen = new Set([hit.seg.id]);
+    for (let k = 0; k < road.length && road.length < 40; k++) {
+      for (const n of [road[k].a, road[k].b]) {
+        const at = net.segsAt(n);
+        if (at.length !== 2) continue; // a junction or a dead end: the road ends here
+        const next = at.find((o) => !seen.has(o.id) && o.type === hit.seg.type);
+        if (next) { seen.add(next.id); road.push(next); }
+      }
+    }
+    return road;
+  }
+
+  private met(d: Deal): boolean {
+    if (d.need.type === 'ramp') return this.rampNodes().some((r) => dist(r, d.at) < (d.need as { within: number }).within);
+    const road = this.dealRoad(d), lanes = d.need.lanes;
+    return road.length > 0 && road.every((s) => s.lanes >= lanes);
   }
 
   /** Accepted deals open once their condition is met; offers lapse after a few days. */

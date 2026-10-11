@@ -39,14 +39,17 @@ const fragment = /* glsl */ `
   void main() { gl_FragColor = vec4(vC, 1.0); }
 `;
 
-export function toonMaterial(opts: { color?: THREE.ColorRepresentation } = {}): THREE.ShaderMaterial {
-  const tinted = opts.color !== undefined;
+export function toonMaterial(opts: { color?: THREE.ColorRepresentation; opacity?: number } = {}): THREE.ShaderMaterial {
+  const tinted = opts.color !== undefined, alpha = opts.opacity ?? 1;
+  let frag = tinted ? `uniform vec3 uTint;\n${fragment.replace('vec4(vC, 1.0)', 'vec4(vC * uTint, 1.0)')}` : fragment;
+  if (alpha < 1) frag = frag.replace(', 1.0)', `, ${alpha.toFixed(3)})`);
   return new THREE.ShaderMaterial({
     vertexShader: vertex,
-    fragmentShader: tinted ? `uniform vec3 uTint;
-${fragment.replace('vec4(vC, 1.0)', 'vec4(vC * uTint, 1.0)')}` : fragment,
+    fragmentShader: frag,
     uniforms: { uSun: { value: SUN }, uTint: { value: new THREE.Color(opts.color ?? '#ffffff') } },
     vertexColors: !tinted, // a plain-coloured mesh uses the tint instead of vertex colours
+    transparent: alpha < 1,
+    depthWrite: alpha >= 1,
   });
 }
 

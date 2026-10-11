@@ -1,9 +1,9 @@
-import { bez, dist, offsetCubic, reverse, tangent, right, type Cubic, type V2 } from '../net/geometry';
+import { bez, curveIntersections, dist, offsetCubic, reverse, tangent, right, type Cubic, type V2 } from '../net/geometry';
 import { RoadNetwork, type JunctionControl, type RNode, type RSeg } from '../net/network';
 import { ROAD_TYPES, highwaySpacing, type RoadTypeId } from '../net/roadTypes';
 import { indexNet, sampleShape, segShape } from '../net/shape';
 import type { WorldData } from '../sim/traffic';
-import { buildInterchange, planInterchange, type InterchangeKind, type Plan } from './interchange';
+import { buildInterchange, fitInterchange, planInterchange, type Fit, type InterchangeKind, type Plan } from './interchange';
 import { Economy, RATES } from './economy';
 import { CAREER, type Career } from './career';
 import { Growth } from './growth';
@@ -66,11 +66,12 @@ export class World {
   addRoad(c: Cubic, type: RoadTypeId, level: number, bridge: BridgeChoice = 'auto'): number[] {
     const before = new Set(this.net.segs.keys());
     const tunnel = level < 0, lv = Math.max(0, level), lanes = ROAD_TYPES[type].lanes;
-    if (type !== 'highway') this.net.addRoad(c, type, lv, lanes, { tunnel });
+    const noJunction = (o: RSeg) => gradeSeparated(type, o.type);
+    if (type !== 'highway') this.net.addRoad(c, type, lv, lanes, { tunnel, noJunction });
     else {
       const [fwd, back] = this.highwayCarriageways(c);
-      this.net.addRoad(fwd, type, lv, lanes, { tunnel });
-      this.net.addRoad(back, type, lv, lanes, { tunnel });
+      this.net.addRoad(fwd, type, lv, lanes, { tunnel, noJunction });
+      this.net.addRoad(back, type, lv, lanes, { tunnel, noJunction });
     }
     if (!tunnel) this.spanWater([...this.net.segs.keys()].filter((id) => !before.has(id)), bridge);
     return [...this.net.segs.keys()].filter((id) => !before.has(id));
@@ -131,7 +132,9 @@ export class World {
 
   /**
    * Where new road crosses water, split it at the banks (plus room for the
-   * approach ramps) and make that piece a bridge.
+   * approach ramps) and make that piece a bridge. Where it crosses a road it
+   * mustn't meet at grade (a highway, or a ramp), it lifts over it on a short
+   * overpass the same way.
    */
   private spanWater(ids: number[], pref: BridgeChoice): void {
     for (const id of ids) {
@@ -139,12 +142,22 @@ export class World {
       if (!s || s.bridge || s.tunnel || s.type === 'ring') continue;
       const c = this.net.cubic(s), L = cubicLength(c);
       const spans: { ta: number; tb: number; style: BridgeStyle }[] = [];
-      for (const w of waterSpans(c)) {
-        const style = pref === 'auto' ? autoBridge(s.type, w.len) : pref;
+      const gaps: { ta: number; tb: number; len: number; over: boolean }[] = waterSpans(c).map((w) => ({ ...w, over: false }));
+      for (const o of this.net.segs.values()) {
+        if (o.id === s.id || o.tunnel || o.a === s.a || o.a === s.b || o.b === s.a || o.b === s.b || !gradeSeparated(s.type, o.type)) continue;
+        for (const [tn, to] of curveIntersections(c, this.net.cubic(o))) {
+          if (Math.abs(this.net.levelAt(s, tn) - this.net.levelAt(o, to)) > 0.5) continue; // already passes over or under
+          const half = (this.net.halfWidth(o) + 3) / L;
+          gaps.push({ ta: tn - half, tb: tn + half, len: half * 2 * L, over: true });
+        }
+      }
+      gaps.sort((a, b) => a.ta - b.ta);
+      for (const w of gaps) {
+        const style = pref !== 'auto' ? pref : w.over ? 'beam' : autoBridge(s.type, w.len);
         const ap = approachLength(style) / L;
         const ta = Math.max(0, w.ta - ap), tb = Math.min(1, w.tb + ap);
         const last = spans[spans.length - 1];
-        if (last && ta <= last.tb) last.tb = tb; else spans.push({ ta, tb, style });
+        if (last && ta <= last.tb) last.tb = Math.max(last.tb, tb); else spans.push({ ta, tb, style });
       }
       // Split from the far end back: the piece left of a split keeps [0, t] of the old curve, rescaled.
       let cur = id, scale = 1;
@@ -266,6 +279,10 @@ export class World {
   }
 
   // ------------------------------------------------------------ interchanges
+
+  fitInterchange(kind: InterchangeKind, p: V2, flip: boolean, scale = 1): Fit {
+    return fitInterchange(this.net, kind, p, flip, scale);
+  }
 
   planInterchange(kind: InterchangeKind, p: V2, flip: boolean, scale = 1): Plan | string {
     return planInterchange(this.net, kind, p, flip, scale);
@@ -429,3 +446,12 @@ function pointInQuad(p: V2, q: V2[]): boolean {
   return inside;
 }
 
+
+/**
+ * Road types that never meet at grade where they cross: highways cross nothing
+ * at grade, and ramps only join other roads at their ends.
+ */
+export function gradeSeparated(a: RoadTypeId, b: RoadTypeId): boolean {
+  if (a === 'ring' || b === 'ring') return false;
+  return a === 'highway' || b === 'highway' || (a === 'ramp') !== (b === 'ramp');
+}

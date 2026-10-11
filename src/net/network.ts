@@ -186,7 +186,7 @@ export class RoadNetwork {
    * Options: a different height at the end, and "free" ends that only join a node already at that exact
    * spot (used for the inner points of ramps, which must not attach to roads they pass over).
    */
-  addRoad(c: Cubic, type: RoadTypeId, level: number, lanes = ROAD_TYPES[type].lanes, opts: { levelEnd?: number; freeStart?: boolean; freeEnd?: boolean; tunnel?: boolean } = {}): number[] {
+  addRoad(c: Cubic, type: RoadTypeId, level: number, lanes = ROAD_TYPES[type].lanes, opts: { levelEnd?: number; freeStart?: boolean; freeEnd?: boolean; tunnel?: boolean; noJunction?: (s: RSeg) => boolean } = {}): number[] {
     const levelEnd = opts.levelEnd ?? level;
     const a = opts.freeStart ? this.resolveFree(c.p0, level) : this.resolve(c.p0, level);
     const b = opts.freeEnd ? this.resolveFree(c.p3, levelEnd) : this.resolve(c.p3, levelEnd);
@@ -195,7 +195,7 @@ export class RoadNetwork {
     let start = a;
     const out: number[] = [];
     for (let guard = 0; guard < 64 && !opts.tunnel; guard++) { // tunnels pass under everything
-      const hit = this.firstCrossing(rest, start, b);
+      const hit = this.firstCrossing(rest, start, b, opts.noJunction);
       if (!hit) break;
       const junction = this.splitSeg(hit.seg, hit.tOld);
       if (junction.id === start.id || junction.id === b.id) break;
@@ -217,12 +217,13 @@ export class RoadNetwork {
   }
 
   /** First same-height crossing of `c` with an existing segment, in order along `c`. */
-  private firstCrossing(c: Cubic, from: RNode, to: RNode): { seg: number; tNew: number; tOld: number } | null {
+  private firstCrossing(c: Cubic, from: RNode, to: RNode, skip?: (s: RSeg) => boolean): { seg: number; tNew: number; tOld: number } | null {
     let best: { seg: number; tNew: number; tOld: number } | null = null;
     const levelNew = (t: number) => from.level + (to.level - from.level) * smoothstep(t);
     const box = bbox(c);
     for (const s of this.segs.values()) {
       if (s.a === from.id || s.b === from.id || s.a === to.id || s.b === to.id) continue;
+      if (skip?.(s)) continue; // grade-separated: no junction here (it gets an overpass instead)
       const cs = this.cubic(s), b2 = bbox(cs);
       if (b2[0] > box[2] || b2[2] < box[0] || b2[1] > box[3] || b2[3] < box[1]) continue; // can't cross
       for (const [tNew, tOld] of curveIntersections(c, cs)) {

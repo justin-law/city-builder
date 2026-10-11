@@ -92,8 +92,10 @@ export class View {
     // Snap the camera to whole pixels of the low-resolution image, so panning
     // shifts the picture by exact pixels instead of re-sampling it (no shimmer).
     const mPx = (this.zoom * 2) / Math.max(1, this.target_.height);
+    const mPxX = (this.camera.right - this.camera.left) / Math.max(1, this.target_.width); // can differ slightly from mPx after rounding
     const { rx, ry, fx, fy } = this.axes();
-    const along = Math.round((this.target.x * rx + this.target.y * ry) / mPx) * mPx;
+    const along = Math.round((this.target.x * rx + this.target.y * ry) / mPxX) * mPxX;
+    this.onPixel?.(mPx);
     const step = mPx / Math.sin(PITCH), up = Math.round((this.target.x * fx + this.target.y * fy) / step) * step;
     const tx = rx * along + fx * up, tz = -(ry * along + fy * up);
     this.camera.position.set(tx + Math.sin(this.yaw) * Math.cos(PITCH) * d, Math.sin(PITCH) * d, tz + Math.cos(this.yaw) * Math.cos(PITCH) * d);
@@ -149,9 +151,23 @@ export class View {
     }
   }
 
+  /** Called with metres per low-res pixel whenever the camera changes (lane markings use it). */
+  onPixel?: (metresPerPixel: number) => void;
+
+  /** Quarter turns animate smoothly around the screen centre (see animate). */
+  private yawGoal: number | null = null;
   rotate(delta: number): void {
-    this.yaw += delta;
+    this.yawGoal = (this.yawGoal ?? this.yaw) + delta;
+  }
+
+  /** Advance a rotation in progress; returns true while turning. */
+  animate(dtMs: number): boolean {
+    if (this.yawGoal === null) return false;
+    const d = this.yawGoal - this.yaw;
+    if (Math.abs(d) < 0.002) { this.yaw = this.yawGoal; this.yawGoal = null; this.updateCamera(); return true; }
+    this.yaw += d * Math.min(1, dtMs / 90);
     this.updateCamera();
+    return true;
   }
 
   private clampTarget(): void {

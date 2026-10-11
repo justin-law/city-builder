@@ -54,8 +54,12 @@ function plaza(m: MeshBuilder, b: Building): void {
     const q = localPoint(b, k.u, k.v);
     m.box(q.x, q.y, k.w + 2.4, k.d + 2.4, 0, 0.06, b.ux, b.uy, PLAZA_EDGE);
   }
-  // Street trees in planters along the frontage, and a couple on the plaza.
+  // Street trees in planters along the frontage, and a couple on the plaza, never on a driveway or garage ramp.
+  const blocked = (u: number, v: number) =>
+    b.paved.some((p) => Math.abs(u - p.u) < p.w / 2 + 1.6 && v > p.v - p.d / 2 - 3 && v < p.v + p.d / 2 + 1.6 && (p.v - p.d / 2 < 4 || v > 1)) ||
+    (b.clear ?? []).some((c) => Math.abs(u - c.u) < c.w / 2 + 1 && Math.abs(v - c.v) < c.d / 2 + 1);
   for (let u = -b.w / 2 + 4; u <= b.w / 2 - 4; u += 11) {
+    if (blocked(u, -0.4)) continue;
     const p = localPoint(b, u, -0.4);
     m.box(p.x, p.y, 1.8, 1.8, 0, 0.6, b.ux, b.uy, PLANTER);
     m.box(p.x, p.y, 0.35, 0.35, 0.6, 1.8, b.ux, b.uy, '#6b4a2e');
@@ -63,6 +67,7 @@ function plaza(m: MeshBuilder, b: Building): void {
   }
   if (b.kind === 'tower') {
     for (const su of [-1, 1]) {
+      if (blocked(su * (b.w / 2 - 6), 4.5)) continue;
       const p = localPoint(b, su * (b.w / 2 - 6), 4.5);
       m.box(p.x, p.y, 3.2, 3.2, 0, 0.7, b.ux, b.uy, PLANTER);
       crown(m, p.x, p.y, 3.6, 2, YARD_GREENS[(b.id + su + 4) & 3]);

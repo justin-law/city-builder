@@ -13,7 +13,7 @@ import { holeMaterial, toonMaterial } from './render/toon';
 import { Trees } from './render/trees';
 import { buildUrbanGround, urbanCells } from './render/urban';
 import { buildWaterGeometry } from './render/water';
-import { buildRoadGeometry, segmentChunk, TrafficOverlay } from './render/roadMesh';
+import { buildRoadGeometry, markingMaterial, segmentChunk, TrafficOverlay } from './render/roadMesh';
 import { View } from './render/view';
 import type { FromWorker, ToWorker } from './sim/worker';
 import { Hud } from './ui/hud';
@@ -50,6 +50,12 @@ const trees = new Trees();
 view.scene.add(trees.group);
 const urban = new THREE.Mesh(new THREE.BufferGeometry(), staticMat);
 view.scene.add(urban);
+const markings = new THREE.Mesh(new THREE.BufferGeometry(), markingMaterial);
+markings.frustumCulled = false;
+view.scene.add(markings);
+// Keep lane lines at least ~1 low-res pixel wide (thinner ones flicker as the view moves); full detail when zoomed in.
+view.onPixel = (mPx) => { markingMaterial.uniforms.uMinHalf.value = mPx * 0.5; };
+view.updateCamera();
 const holes = new THREE.Mesh(new THREE.BufferGeometry(), holeMaterial());
 holes.renderOrder = -1;
 holes.frustumCulled = false;
@@ -96,7 +102,7 @@ worker.onmessage = (e: MessageEvent<FromWorker>) => {
     hud.jQueue = m.jQueue;
     if (world.career) world.economy.earn(world.career.collectTolls(m.stats.hwMetres), 'tolls');
     world.economy.update(m.stats, m.visits, m.buildingIds, m.occupancy, world.net, world.buildings, world.version);
-    if (overlay && m.edgeRatio.length) { overlay.update(m.edgeRatio); if (overlayOn) view.invalidate(); }
+    if (overlay && m.edgeRatio.length) { overlay.update(m.edgeRatio, m.edgeVol); if (overlayOn) view.invalidate(); }
   } else if (m.type === 'junctions') {
     hud.setJunctions(m.info);
     signals.setHeads(m.info.heads);
@@ -167,6 +173,8 @@ world.onChange = () => {
   roads.geometry = buildRoadGeometry(snap);
   holes.geometry.dispose();
   holes.geometry = roads.geometry.userData.mask;
+  markings.geometry.dispose();
+  markings.geometry = roads.geometry.userData.marks;
   lots.geometry.dispose();
   lots.geometry = buildBuildingGeometry(world.buildings.values());
   const cells = urbanCells(world.buildings.values());
@@ -291,6 +299,7 @@ let last = performance.now(), frames = 0, fpsT = last, fps = 0, mainMs = 0, hudT
 function frame(now: number) {
   const t0 = performance.now();
   tools.update(now - last);
+  const turning = view.animate(now - last);
   last = now;
   const moving = cars.tick(now);
   buses.tick(now);
@@ -298,7 +307,7 @@ function frame(now: number) {
   cars.setLowDetail(far);
   buses.setLowDetail(far);
   const wrecking = demolitions.tick(now);
-  if (view.frame(moving || wrecking)) frames++;
+  if (view.frame(moving || wrecking || turning)) frames++;
   mainMs = mainMs * 0.95 + (performance.now() - t0) * 0.05;
   if (now - fpsT > 1000) { fps = (frames * 1000) / (now - fpsT); frames = 0; fpsT = now; }
   if (now - hudT > 250) {

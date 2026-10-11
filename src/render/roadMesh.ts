@@ -3,7 +3,7 @@ import { BULB_R, LANE_W } from '../config';
 import type { NetSnapshot } from '../net/network';
 import { ROAD_TYPES } from '../net/roadTypes';
 import { fullCubic, indexNet, sampleShape, segShape, widthOf } from '../net/shape';
-import { bez, tangent } from '../net/geometry';
+import { bez, cubicLength, tangent } from '../net/geometry';
 import { MeshBuilder, joinChunks, type Chunk } from './meshBuilder';
 import { buildBridge, girderDepth } from './bridgeMesh';
 import { PORTAL_H } from '../net/bridges';
@@ -37,18 +37,61 @@ function ribbon(m: MeshBuilder, pts: Sample[], o0: number, o1: number, color: st
 }
 
 /** A painted line; dashed lines draw 3 m on, 6 m off. */
-function stripe(m: MeshBuilder, pts: Sample[], o: number, w: number, color: string, dashed: boolean): void {
+/**
+ * Lane markings go in their own mesh: each vertex sits on the line's centre and
+ * its normal holds the sideways offset. The marking shader widens lines to at
+ * least about one screen pixel, so thin lines don't flicker in and out as the
+ * view moves (they're far thinner than a pixel of the low-resolution image).
+ */
+class Marks {
+  private P: number[] = []; private C: number[] = []; private N: number[] = [];
+  vertex(p: number[], n: number[], c: THREE.Color): void {
+    this.P.push(p[0], p[1], p[2]); this.N.push(n[0], n[1], n[2]); this.C.push(c.r, c.g, c.b);
+  }
+  take(): Chunk { return { P: Float32Array.from(this.P), C: Float32Array.from(this.C), N: Float32Array.from(this.N) }; }
+}
+let marks: Marks | null = null; // the builder for the segment being built
+const markColor = new Map<string, THREE.Color>();
+
+function stripe(_m: MeshBuilder, pts: Sample[], o: number, w: number, color: string, dashed: boolean): void {
+  const mk = marks;
+  if (!mk) return;
+  const col = markColor.get(color) ?? markColor.set(color, new THREE.Color(color)).get(color)!;
   let s = 0;
   for (let i = 0; i < pts.length - 1; i++) {
     const a = pts[i], b = pts[i + 1];
     const seg = Math.hypot(b.x - a.x, b.y - a.y);
-    if (!dashed || s % 9 < 3) m.quad(at(a, o - w / 2, 0.03), at(a, o + w / 2, 0.03), at(b, o + w / 2, 0.03), at(b, o - w / 2, 0.03), color, [0, 1, 0]);
+    if (!dashed || s % 9 < 3) {
+      const ca = at(a, o, 0.03), cb = at(b, o, 0.03), h = w / 2;
+      const na = [a.ty * h, 0, a.tx * h], nb = [b.ty * h, 0, b.tx * h], ma = [-na[0], 0, -na[2]], mb = [-nb[0], 0, -nb[2]];
+      mk.vertex(ca, ma, col); mk.vertex(ca, na, col); mk.vertex(cb, nb, col);
+      mk.vertex(ca, ma, col); mk.vertex(cb, nb, col); mk.vertex(cb, mb, col);
+    }
     s += seg;
   }
 }
 
+/** Material for lane markings: flat colour, widened to a minimum screen width. */
+export const markingMaterial = new THREE.ShaderMaterial({
+  uniforms: { uMinHalf: { value: 0 } },
+  vertexShader: /* glsl */ `
+    uniform float uMinHalf;
+    varying vec3 vC;
+    void main() {
+      vC = color;
+      vec3 p = position;
+      float hw = length(normal.xz);
+      if (hw > 0.0) p.xz += normal.xz / hw * max(hw, uMinHalf);
+      gl_Position = projectionMatrix * viewMatrix * modelMatrix * vec4(p, 1.0);
+    }`,
+  fragmentShader: /* glsl */ `varying vec3 vC; void main() { gl_FragColor = vec4(vC, 1.0); }`,
+  vertexColors: true,
+  side: THREE.DoubleSide,
+  polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1,
+});
+
 /** Per-segment mesh cache: only segments whose shape changed are rebuilt after an edit. */
-const segCache = new Map<string, { chunk: Chunk; a: number[][]; b: number[][]; mask?: Chunk }>();
+const segCache = new Map<string, { chunk: Chunk; a: number[][]; b: number[][]; mask?: Chunk; marks?: Chunk }>();
 
 function segKey(s: NetSnapshot['segs'][number], sh: ReturnType<typeof segShape>): string {
   const f = sh.full;
@@ -63,6 +106,8 @@ function segKey(s: NetSnapshot['segs'][number], sh: ReturnType<typeof segShape>)
 interface RampCtx {
   clip?: { x: number; y: number; nx: number; ny: number; hw: number }[];
   merge?: [boolean, boolean];
+  /** Cul-de-sac bulb centres at this road's dead ends: sidewalks stop at the bulb. */
+  bulbs?: { x: number; y: number }[];
 }
 
 function rampContext(net: NetSnapshot, idx: ReturnType<typeof indexNet>, s: NetSnapshot['segs'][number]): RampCtx | null {
@@ -77,6 +122,10 @@ function rampContext(net: NetSnapshot, idx: ReturnType<typeof indexNet>, s: NetS
     }
     return clip.length ? { clip } : null;
   }
+  if (s.type === 'street' || s.type === 'avenue') {
+    const bulbs = [s.a, s.b].filter((n) => (idx.segsAt.get(n) ?? []).length === 1).map((n) => { const q = idx.nodes.get(n)!; return { x: q.x, y: q.y }; });
+    return bulbs.length ? { bulbs } : null;
+  }
   if (s.type === 'highway') {
     const has = (n: number) => (idx.segsAt.get(n) ?? []).some((o) => o.type === 'ramp');
     const merge: [boolean, boolean] = [has(s.a), has(s.b)];
@@ -87,6 +136,7 @@ function rampContext(net: NetSnapshot, idx: ReturnType<typeof indexNet>, s: NetS
 
 function buildSegment(s: NetSnapshot['segs'][number], sh: ReturnType<typeof segShape>, ctx: RampCtx | null = null) {
   const m = new MeshBuilder();
+  const mk = (marks = new Marks());
   const t = ROAD_TYPES[s.type];
   let pts = sampleShape(sh, 3);
   const hw = sh.width / 2;
@@ -100,27 +150,28 @@ function buildSegment(s: NetSnapshot['segs'][number], sh: ReturnType<typeof segS
   }
   ribbon(m, pts, -hw, hw, s.type === 'highway' || s.type === 'ramp' ? HIGHWAY : ASPHALT);
 
-  // Markings (quiet residential streets have none)
+  // Markings (quiet residential streets have none); they stop at cul-de-sac bulbs too.
+  const lines = ctx?.bulbs ? pts.filter((p) => ctx.bulbs!.every((c) => Math.hypot(p.x - c.x, p.y - c.y) > BULB_R)) : pts;
   if (s.type === 'street') { /* plain asphalt */ }
   else if (t.oneWay) {
     const half = (s.lanes * LANE_W) / 2;
-    stripe(m, pts, -half, 0.15, s.type === 'highway' ? YELLOW : WHITE, false);
+    stripe(m, lines, -half, 0.15, s.type === 'highway' ? YELLOW : WHITE, false);
     if (ctx?.merge) {
       // Outer edge line: dashed along the merge or diverge with a ramp (about 80 m), solid elsewhere.
-      const n = Math.min(Math.floor(pts.length / 2), 27);
-      const a = ctx.merge[0] ? n : 0, b = ctx.merge[1] ? pts.length - 1 - n : pts.length - 1;
-      if (a > 0) stripe(m, pts.slice(0, a + 1), half, 0.15, WHITE, true);
-      if (b > a) stripe(m, pts.slice(a, b + 1), half, 0.15, WHITE, false);
-      if (b < pts.length - 1) stripe(m, pts.slice(b), half, 0.15, WHITE, true);
-    } else stripe(m, pts, half, 0.15, WHITE, false);
-    for (let k = 1; k < s.lanes; k++) stripe(m, pts, -half + k * LANE_W, 0.12, WHITE, true);
+      const n = Math.min(Math.floor(lines.length / 2), 27);
+      const a = ctx.merge[0] ? n : 0, b = ctx.merge[1] ? lines.length - 1 - n : lines.length - 1;
+      if (a > 0) stripe(m, lines.slice(0, a + 1), half, 0.15, WHITE, true);
+      if (b > a) stripe(m, lines.slice(a, b + 1), half, 0.15, WHITE, false);
+      if (b < lines.length - 1) stripe(m, lines.slice(b), half, 0.15, WHITE, true);
+    } else stripe(m, lines, half, 0.15, WHITE, false);
+    for (let k = 1; k < s.lanes; k++) stripe(m, lines, -half + k * LANE_W, 0.12, WHITE, true);
   } else {
     const med = t.median / 2;
-    if (t.median > 2) { stripe(m, pts, -med, 0.15, YELLOW, false); stripe(m, pts, med, 0.15, YELLOW, false); }
-    else { stripe(m, pts, -0.2, 0.12, YELLOW, false); stripe(m, pts, 0.2, 0.12, YELLOW, false); }
+    if (t.median > 2) { stripe(m, lines, -med, 0.15, YELLOW, false); stripe(m, lines, med, 0.15, YELLOW, false); }
+    else { stripe(m, lines, -0.2, 0.12, YELLOW, false); stripe(m, lines, 0.2, 0.12, YELLOW, false); }
     for (const side of [-1, 1]) {
-      for (let k = 1; k < s.lanes; k++) stripe(m, pts, side * (med + k * LANE_W), 0.12, WHITE, true);
-      stripe(m, pts, side * (med + s.lanes * LANE_W), 0.15, WHITE, false);
+      for (let k = 1; k < s.lanes; k++) stripe(m, lines, side * (med + k * LANE_W), 0.12, WHITE, true);
+      stripe(m, lines, side * (med + s.lanes * LANE_W), 0.15, WHITE, false);
     }
   }
 
@@ -138,8 +189,12 @@ function buildSegment(s: NetSnapshot['segs'][number], sh: ReturnType<typeof segS
 
   const elevated = pts.some((p) => p.h > 1);
   if (t.access && !elevated) {
-    ribbon(m, pts, hw, hw + 1.8, SIDEWALK, 0.12);
-    ribbon(m, pts, -hw - 1.8, -hw, SIDEWALK, 0.12);
+    // Sidewalks stop where a cul-de-sac bulb begins (the bulb has its own ring of sidewalk).
+    const walk = ctx?.bulbs ? pts.filter((p) => ctx.bulbs!.every((c) => Math.hypot(p.x - c.x, p.y - c.y) > BULB_R + 0.5)) : pts;
+    if (walk.length > 1) {
+      ribbon(m, walk, hw, hw + 1.8, SIDEWALK, 0.12);
+      ribbon(m, walk, -hw - 1.8, -hw, SIDEWALK, 0.12);
+    }
   }
   // Viaduct: deck sides, underside and pillars where the road is in the air (bridges draw their own supports).
   const girder = s.bridge ? girderDepth(s.bridge) : 1.4;
@@ -164,7 +219,8 @@ function buildSegment(s: NetSnapshot['segs'][number], sh: ReturnType<typeof segS
   }
   const mask = s.tunnel ? tunnelPortals(m, pts, hw) : undefined;
   const first = pts[0], last = pts[pts.length - 1];
-  return { chunk: m.take(), a: [at(first, -hw), at(first, hw)], b: [at(last, -hw), at(last, hw)], mask };
+  marks = null;
+  return { chunk: m.take(), a: [at(first, -hw), at(first, hw)], b: [at(last, -hw), at(last, hw)], mask, marks: mk.take() };
 }
 
 const WALL = '#b9b3a7', MOUTH = '#1d1f26';
@@ -217,7 +273,8 @@ export function segmentChunk(net: NetSnapshot, segId: number): Chunk | null {
 }
 
 /** One merged mesh for every road surface, marking, junction plate, viaduct and pillar. */
-export function buildRoadGeometry(net: NetSnapshot): THREE.BufferGeometry {
+export function buildRoadGeometry(net: NetSnapshot, opts: { cache?: boolean; plates?: boolean } = {}): THREE.BufferGeometry {
+  const useCache = opts.cache ?? true;
   const idx = indexNet(net);
   const ends = new Map<number, number[][]>(); // node → road edge points at its trimmed ends
   const chunks: Chunk[] = [];
@@ -227,8 +284,8 @@ export function buildRoadGeometry(net: NetSnapshot): THREE.BufferGeometry {
     const key = segKey(s, sh);
     const ctx = rampContext(net, idx, s);
     const ckey = ctx ? `${key}|${JSON.stringify(ctx)}` : key;
-    let built = segCache.get(ckey);
-    if (!built) { built = buildSegment(s, sh, ctx); segCache.set(ckey, built); }
+    let built = useCache ? segCache.get(ckey) : undefined;
+    if (!built) { built = buildSegment(s, sh, ctx); if (useCache) segCache.set(ckey, built); }
     used.add(ckey);
     chunks.push(built.chunk);
     if (!ends.has(s.a)) ends.set(s.a, []);
@@ -238,8 +295,9 @@ export function buildRoadGeometry(net: NetSnapshot): THREE.BufferGeometry {
     if (!onHighway(s.a)) ends.get(s.a)!.push(...built.a);
     if (!onHighway(s.b)) ends.get(s.b)!.push(...built.b);
   }
-  for (const k of segCache.keys()) if (!used.has(k)) segCache.delete(k);
+  if (useCache) for (const k of segCache.keys()) if (!used.has(k)) segCache.delete(k);
   const m = new MeshBuilder();
+  if (opts.plates === false) { const g = joinChunks(chunks); g.userData.mask = new THREE.BufferGeometry(); return g; }
 
   // Junction plates: convex hull of the trimmed road ends around each node.
   for (const n of net.nodes) {
@@ -251,6 +309,7 @@ export function buildRoadGeometry(net: NetSnapshot): THREE.BufferGeometry {
     if (segs.length === 1) {
       // Dead end: a cul-de-sac bulb on local streets, a small turnaround otherwise.
       const s0 = segs[0], local = s0.type === 'street' || s0.type === 'avenue';
+      if (ROAD_TYPES[s0.type].oneWay) continue; // highways and ramps just end (no turnaround circle)
       const r = local ? BULB_R : segShape(idx, s0).width / 2 + 2;
       disk(m, n.x, n.y, y, r + (local ? 0.9 : 0), SIDEWALK, 20);
       disk(m, n.x, n.y, y + 0.005, r, ASPHALT, 20);
@@ -263,9 +322,10 @@ export function buildRoadGeometry(net: NetSnapshot): THREE.BufferGeometry {
   }
   chunks.push(m.take());
   const g = joinChunks(chunks);
-  const masks: Chunk[] = [];
-  for (const k of used) { const b = segCache.get(k); if (b?.mask) masks.push(b.mask); }
+  const masks: Chunk[] = [], lines: Chunk[] = [];
+  for (const k of used) { const b = segCache.get(k); if (b?.mask) masks.push(b.mask); if (b?.marks) lines.push(b.marks); }
   g.userData.mask = joinChunks(masks);
+  g.userData.marks = joinChunks(lines);
   return g;
 }
 
@@ -292,6 +352,8 @@ const overlayCache = new Map<string, Chunk>();
 export class TrafficOverlay {
   readonly mesh: THREE.Mesh;
   private ranges: [number, number][] = [];
+  /** Cars each direction holds when jammed (lanes × length ÷ 7 m). */
+  private jam: number[] = [];
   private colors: THREE.BufferAttribute;
 
   constructor(net: NetSnapshot, edgeOrder: { seg: number; dir: number }[]) {
@@ -323,6 +385,7 @@ export class TrafficOverlay {
       }
       const n = chunk ? chunk.P.length / 3 : 0;
       this.ranges.push([verts, verts + n]);
+      this.jam.push(s ? Math.max(1, (s.lanes * cubicLength(fullCubic(idx, s))) / 7) : 1);
       verts += n;
     }
     for (const k of overlayCache.keys()) if (!used.has(k)) overlayCache.delete(k);
@@ -332,11 +395,17 @@ export class TrafficOverlay {
     this.mesh.renderOrder = 2;
   }
 
-  /** Colour each direction by speed ÷ free-flow speed (green fast → red jammed). */
-  update(ratio: Float32Array): void {
+  /**
+   * Colour each direction by congestion: current speed ÷ speed limit, weighted by
+   * how full the road is, so a road with one car waiting at a light stays green
+   * and only roads that are both slow and crowded turn red.
+   */
+  update(ratio: Float32Array, vol?: Float32Array): void {
     const c = new THREE.Color(), arr = this.colors.array as Float32Array;
     this.ranges.forEach(([a, b], e) => {
-      const r = Math.max(0, Math.min(1, ratio[e] ?? 1));
+      const speed = Math.max(0, Math.min(1, ratio[e] ?? 1));
+      const full = vol ? Math.min(1, (vol[e] ?? 0) / (this.jam[e] * 0.25)) : 1;
+      const r = 1 - (1 - speed) * full;
       if (r > 0.85) c.set('#3fbf5a'); else if (r > 0.6) c.set('#e8d23a'); else if (r > 0.35) c.set('#e8842a'); else c.set('#d6312a');
       for (let v = a; v < b; v++) { arr[v * 3] = c.r; arr[v * 3 + 1] = c.g; arr[v * 3 + 2] = c.b; }
     });

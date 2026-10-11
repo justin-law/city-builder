@@ -1,3 +1,5 @@
+import { buildRoadGeometry } from '../render/roadMesh';
+import { toonMaterial } from '../render/toon';
 import * as THREE from 'three';
 import { LEVEL_H } from '../config';
 import { bez, closest, cubicLength, quadToCubic, straight, tangent, type Cubic, type V2 } from '../net/geometry';
@@ -5,7 +7,7 @@ import type { RNode, RSeg } from '../net/network';
 import { ROAD_TYPES, roadWidth, highwaySpacing, type RoadTypeId } from '../net/roadTypes';
 import { lotCorners, type Building, type BuildingKind } from '../world/buildings';
 import type { World } from '../world/world';
-import { INTERCHANGES, type InterchangeKind } from '../world/interchange';
+import { INTERCHANGES, type InterchangeKind, type PlannedRamp } from '../world/interchange';
 import { bridgeCost, fmt, RATES, roadCost, tunnelCost } from '../world/economy';
 import { BRIDGES, BRIDGE_ORDER, type BridgeChoice } from '../net/bridges';
 import { waterSpans } from '../world/water';
@@ -44,6 +46,8 @@ export class Tools {
   ixFlip = false;
   /** Interchange template size ([ and ] while placing). */
   ixScale = 1;
+  /** Roads to point out (e.g. the road a corporate deal wants widened); cleared on the next click. */
+  highlight: { segs: number[]; at: V2; text: string } | null = null;
   /** Bridge style for new roads over water. */
   bridge: BridgeChoice = 'auto';
   private pts: V2[] = []; // clicked points of the road being drawn
@@ -219,7 +223,61 @@ export class Tools {
       if (pts.length === 1) return straight(a, end);
       return quadToCubic(a, pts[1], end);
     }
-    return straight(a, end);
+    return straight(a, this.snapAngle(a, end));
+  }
+
+  /** Last angle snap applied to the draft (shown in the tooltip). */
+  private angleNote = '';
+
+  /** Direction of the road at point p (a node or a point on a road), or null. */
+  private roadDirAt(p: V2): V2 | null {
+    const net = this.world.net;
+    const n = net.nearestNode(p, 0.5);
+    if (n) {
+      const s = net.segsAt(n.id)[0];
+      return s ? tangent(net.cubic(s), s.a === n.id ? 0 : 1) : null;
+    }
+    const hit = net.nearestSeg(p, 1);
+    return hit ? tangent(net.cubic(hit.seg), hit.t) : null;
+  }
+
+  /**
+   * Square up a straight road: if it leaves an existing road at nearly 0, 90 or
+   * 180 degrees, make it exact; if it ends on a road at nearly a right angle,
+   * slide the end along that road until it meets it square. Shift turns this off.
+   */
+  private snapAngle(a: V2, end: V2): V2 {
+    this.angleNote = '';
+    if (this.keys.has('shift')) return end;
+    const net = this.world.net, TOL = (7 * Math.PI) / 180;
+    const d = { x: end.x - a.x, y: end.y - a.y }, L = Math.hypot(d.x, d.y);
+    if (L < 5) return end;
+    let out = end;
+    const ref = this.roadDirAt(a);
+    if (ref) {
+      const rel = Math.atan2(d.y, d.x) - Math.atan2(ref.y, ref.x);
+      const q = Math.round(rel / (Math.PI / 2)), off = rel - q * (Math.PI / 2);
+      const wrapped = Math.atan2(Math.sin(off), Math.cos(off));
+      if (Math.abs(wrapped) < TOL && Math.abs(wrapped) > 1e-4) {
+        const ang = Math.atan2(d.y, d.x) - wrapped;
+        out = { x: a.x + Math.cos(ang) * L, y: a.y + Math.sin(ang) * L };
+        this.angleNote = ['straight on', '90°', 'U-turn', '90°'][((q % 4) + 4) % 4];
+      } else if (Math.abs(wrapped) <= 1e-4) this.angleNote = ['straight on', '90°', 'U-turn', '90°'][((q % 4) + 4) % 4];
+    }
+    // Meeting a road: slide along it to the square crossing point if close.
+    const hit = net.nearestSeg(out, 3);
+    if (hit && !this.angleNote) {
+      const t = tangent(net.cubic(hit.seg), hit.t);
+      const u = { x: out.x - a.x, y: out.y - a.y }, ul = Math.hypot(u.x, u.y) || 1;
+      const cos = Math.abs((u.x * t.x + u.y * t.y) / ul);
+      if (cos < Math.sin(TOL * 1.5)) {
+        // Foot of the perpendicular from a onto the road's tangent line at the hit point.
+        const k = (a.x - hit.pt.x) * t.x + (a.y - hit.pt.y) * t.y;
+        const foot = { x: hit.pt.x + t.x * k, y: hit.pt.y + t.y * k };
+        if (Math.hypot(foot.x - hit.pt.x, foot.y - hit.pt.y) < 25) { out = foot; this.angleNote = '90° to the road'; }
+      }
+    }
+    return out;
   }
 
   private hoverSeg(filter?: (s: RSeg) => boolean) {
@@ -230,6 +288,7 @@ export class Tools {
 
   private click(p: V2): void {
     const w = this.world;
+    if (this.highlight) { this.highlight = null; this.refresh(); }
     switch (this.tool) {
       case 'inspect': {
         const b = w.buildingAt(p);
@@ -323,8 +382,10 @@ export class Tools {
         break;
       }
       case 'interchange': {
-        const plan = w.planInterchange(this.ixKind, p, this.ixFlip, this.ixScale);
-        if (typeof plan === 'string') { this.ev.onMessage(plan, true); break; }
+        const fit = w.fitInterchange(this.ixKind, p, this.ixFlip, this.ixScale);
+        if (!('plan' in fit)) { this.ev.onMessage(fit.error, true); break; }
+        const plan = fit.plan;
+        if (fit.adjusted) { this.ixScale = fit.scale; this.ixFlip = fit.flip; }
         const price = w.interchangePrice(plan);
         const err = this.condemnAndPay(price.victims, price.build, true, false);
         if (err) { this.ev.onMessage(err, true); break; }
@@ -402,9 +463,16 @@ export class Tools {
   refresh(): void {
     for (const c of [...this.preview.children]) { (c as THREE.Mesh).geometry?.dispose(); this.preview.remove(c); }
     this.view.invalidate();
+    const w = this.world;
+    if (this.highlight) {
+      for (const id of this.highlight.segs) {
+        const s = w.net.segs.get(id);
+        if (s) this.ribbon(w.net.cubic(s), w.net.halfWidth(s) * 2 + 4, 0, HILITE, s);
+      }
+      this.marker(this.highlight.at, 0, HILITE, 8);
+    }
     const p = this.mouse;
     if (!p) return;
-    const w = this.world;
     if (this.tool === 'road') {
       const sp = this.snap(p);
       this.marker(sp, Math.max(0, this.level) * LEVEL_H, GOOD);
@@ -440,10 +508,12 @@ export class Tools {
       return;
     }
     if (this.tool === 'interchange') {
-      const plan = w.planInterchange(this.ixKind, p, this.ixFlip, this.ixScale);
-      if (typeof plan === 'string') { this.marker(p, 0, BAD, 6); return; }
-      for (const r of plan.ramps) for (const pc of r.pieces) this.ribbonLevels(pc.c, 7, pc.l0, pc.l1, GOOD);
-      for (const b of w.interchangeVictims(plan)) this.lot(b, BAD);
+      // A translucent copy of the real ramps (red where it can't be built), so you can see how it fits.
+      const fit = w.fitInterchange(this.ixKind, p, this.ixFlip, this.ixScale);
+      const ramps = 'plan' in fit ? fit.plan.ramps : fit.ghost;
+      this.ghost(ramps, 'plan' in fit);
+      if ('plan' in fit) for (const b of w.interchangeVictims(fit.plan)) this.lot(b, BAD);
+      else this.marker(p, 0, BAD, 6);
       return;
     }
     if (isJunctionTool(this.tool)) {
@@ -455,6 +525,31 @@ export class Tools {
       const plan = w.planAt(this.tool, p);
       if (plan) this.lot(plan.b, plan.ok ? GOOD : BAD);
     }
+  }
+
+  private ghostOk = toonMaterial({ color: '#8fd6ff', opacity: 0.65 });
+  private ghostBad = toonMaterial({ color: '#ff6a5a', opacity: 0.55 });
+
+  /** Translucent ramps, built with the real road mesh code (decks, lanes, pillars). */
+  private ghost(ramps: PlannedRamp[], ok: boolean): void {
+    const nodes: RNode[] = [], segs: RSeg[] = [];
+    let id = 1;
+    const node = (p: V2, level: number) => {
+      const n = nodes.find((q) => Math.hypot(q.x - p.x, q.y - p.y) < 0.5 && Math.abs(q.level - level) < 0.3);
+      if (n) return n.id;
+      nodes.push({ id: id++, x: p.x, y: p.y, level });
+      return id - 1;
+    };
+    for (const r of ramps) for (const pc of r.pieces) {
+      const a = node(pc.c.p0, pc.l0), b = node(pc.c.p3, pc.l1);
+      if (a !== b) segs.push({ id: id++, a, b, c1: pc.c.p1, c2: pc.c.p2, type: r.type, lanes: r.lanes });
+    }
+    if (!segs.length) return;
+    const g = buildRoadGeometry({ nodes, segs }, { cache: false, plates: false });
+    const m = new THREE.Mesh(g, ok ? this.ghostOk : this.ghostBad);
+    m.renderOrder = 5;
+    m.position.y = 0.15;
+    this.preview.add(m);
   }
 
   private ribbon(c: Cubic, width: number, height: number, color: number, seg?: RSeg): void {
@@ -535,16 +630,19 @@ export class Tools {
   /** Cost estimate shown while drawing roads or placing an interchange. */
   draftInfo(): string | null {
     if (this.tool === 'interchange' && this.mouse) {
-      const plan = this.world.planInterchange(this.ixKind, this.mouse, this.ixFlip, this.ixScale);
-      if (typeof plan === 'string') return plan;
+      const fit = this.world.fitInterchange(this.ixKind, this.mouse, this.ixFlip, this.ixScale);
+      if (!('plan' in fit)) return `Can't build here: ${fit.error}`;
+      const plan = fit.plan;
       const price = this.world.interchangePrice(plan);
-      return `${INTERCHANGES[this.ixKind].name} · $${fmt(price.build)}${price.victims.length ? ` + $${fmt(price.buyouts)} to buy out ${price.victims.length} building${price.victims.length > 1 ? 's' : ''}` : ''} · size ${Math.round(this.ixScale * 100)}% ([ ]) · F flips`;
+      const note = fit.adjusted ? ` (fitted: ${Math.round(fit.scale * 100)}%${fit.flip !== this.ixFlip ? ', flipped' : ''})` : '';
+      return `${INTERCHANGES[this.ixKind].name}${note} · $${fmt(price.build)}${price.victims.length ? ` + $${fmt(price.buyouts)} to buy out ${price.victims.length} building${price.victims.length > 1 ? 's' : ''}` : ''} · size ${Math.round(this.ixScale * 100)}% ([ ]) · F flips`;
     }
     if (this.tool !== 'road' || !this.pts.length || !this.mouse) return null;
     const c = this.draftCurve(this.snap(this.mouse));
     if (!c) return null;
     if (this.draftErr) return this.draftErr;
     const t = ROAD_TYPES[this.roadType];
+    const snapNote = this.angleNote ? ` · ${this.angleNote} (Shift: free)` : '';
     const len = cubicLength(c);
     const lanes = t.lanes * (this.roadType === 'highway' ? 2 : t.oneWay ? 1 : 2);
     const victims = this.world.roadVictims(c, this.roadType, this.level < 0);
@@ -553,7 +651,12 @@ export class Tools {
     const share = this.world.constructionShare(this.roadType);
     const wet = this.level < 0 ? 0 : waterSpans(c).reduce((m, s) => m + s.len, 0);
     const bridge = this.level < 0 ? ' · tunnel' : wet ? ` · ${Math.round(wet)} m bridge (${this.bridge === 'auto' ? 'auto' : BRIDGES[this.bridge].name}, G)` : '';
-    return `${Math.round(len)} m · ${lanes} lanes${bridge} · $${fmt(this.buildCost(c) * share)}${share < 1 ? ' (after federal aid)' : ''}${condemn}`;
+    return `${Math.round(len)} m${snapNote} · ${lanes} lanes${bridge} · $${fmt(this.buildCost(c) * share)}${share < 1 ? ' (after federal aid)' : ''}${condemn}`;
+  }
+
+  /** Quarter-turn the camera (1 = like Q, -1 = like E). */
+  rotateView(dir: 1 | -1): void {
+    this.view.rotate((dir * Math.PI) / 2);
   }
 
   cycleBridge(): void {

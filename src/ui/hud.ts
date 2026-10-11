@@ -70,6 +70,8 @@ export class Hud {
     $('cashBtn').addEventListener('click', () => { $('ledger').classList.toggle('hidden'); this.renderLedger(); });
     $('newGameBtn').addEventListener('click', () => this.newGameMenu());
     $('undoBtn').addEventListener('click', () => this.undo?.(false));
+    $('rotL').addEventListener('click', () => this.tools.rotateView(1));
+    $('rotR').addEventListener('click', () => this.tools.rotateView(-1));
     $('redoBtn').addEventListener('click', () => this.undo?.(true));
     $('modal').addEventListener('change', (e) => {
       const input = e.target as HTMLInputElement;
@@ -98,7 +100,15 @@ export class Hud {
       const id = +b.dataset.deal!, g = this.world.growth;
       if (b.dataset.act === 'accept') { g.accept(id); this.onMessage('Deal signed. Now hold up your end.'); }
       else if (b.dataset.act === 'decline') g.decline(id);
-      else { const d = g.deals.find((x) => x.id === id); if (d) this.showAt?.(d.at); }
+      else {
+        const d = g.deals.find((x) => x.id === id);
+        if (d) {
+          this.showAt?.(d.at);
+          const road = d.need.type === 'lanes' ? g.dealRoad(d) : [];
+          this.tools.highlight = { segs: road.map((s) => s.id), at: d.at, text: d.need.type === 'lanes' ? `Widen to ${d.need.lanes} lanes each way` : 'Needs a highway ramp nearby' };
+          this.tools.refresh();
+        }
+      }
       this.lastDeals = null;
     });
     window.addEventListener('keydown', (e) => {

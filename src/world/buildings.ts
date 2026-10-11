@@ -25,11 +25,26 @@ function underground(b: Building, n: number, u: number, v: number): void {
   for (let k = 0; k < n; k++) b.spaces.push({ ...sp, hidden: true });
 }
 
-/** A garage ramp going down under the building: a dark opening with a concrete surround. */
+/**
+ * Entrance to an underground garage at (u, v), cars driving in towards +v: a
+ * ramp darkening as it goes down, side walls, a concrete portal with a dark
+ * opening and a striped header, and a blue P sign on top. Kept clear of trees.
+ */
 function garageRamp(b: Building, u: number, v: number): void {
-  b.blocks.push({ u, v, w: 6.4, d: 7, h: 0.08, color: '#2a2c33', plain: true });
-  b.blocks.push({ u: u - 3.4, v, w: 0.5, d: 7, h: 0.9, color: '#b9b3a7', plain: true });
-  b.blocks.push({ u: u + 3.4, v, w: 0.5, d: 7, h: 0.9, color: '#b9b3a7', plain: true });
+  const shades = ['#55585f', '#44474e', '#33353b', '#232428'];
+  shades.forEach((c, k) => b.blocks.push({ u, v: v - 3 + k * 2, w: 6.4, d: 2, h: 0.08, color: c, plain: true }));
+  for (const s of [-1, 1]) b.blocks.push({ u: u + s * 3.45, v: v + 0.5, w: 0.5, d: 7, h: 1.1, color: '#b9b3a7', plain: true });
+  const pv = v + 5; // portal
+  b.blocks.push({ u, v: pv, w: 8.4, d: 3, h: 3.4, color: '#c9c3b6', roof: 'flat', plain: true });
+  b.blocks.push({ u, v: pv - 1.55, w: 6, d: 0.1, h: 2.5, color: '#111216', plain: true }); // opening
+  b.blocks.push({ u, v: pv - 1.6, w: 6.8, d: 0.12, h: 0.45, y0: 2.6, color: '#f2c14e', plain: true }); // header stripe
+  b.blocks.push({ u, v: pv - 0.6, w: 2.2, d: 0.25, h: 2.2, y0: 3.4, color: '#1f5fbf', plain: true }); // P sign
+  b.blocks.push({ u: u - 0.4, v: pv - 0.75, w: 0.35, d: 0.06, h: 1.5, y0: 3.75, color: '#ffffff', plain: true });
+  b.blocks.push({ u: u + 0.05, v: pv - 0.75, w: 0.85, d: 0.06, h: 0.3, y0: 4.95, color: '#ffffff', plain: true });
+  b.blocks.push({ u: u + 0.05, v: pv - 0.75, w: 0.85, d: 0.06, h: 0.3, y0: 4.35, color: '#ffffff', plain: true });
+  b.blocks.push({ u: u + 0.45, v: pv - 0.75, w: 0.3, d: 0.06, h: 0.9, y0: 4.35, color: '#ffffff', plain: true });
+  (b.clear ??= []).push({ u, v: v + 1, w: 9, d: 12 });
+  b.paved.push({ u, v: Math.max(0.5, v - 3) / 2, w: 6.4, d: Math.max(1, v - 3) }); // drive from the street (with an apron over the sidewalk)
 }
 
 /** Parallel parking along the kerb in front of a lot (on streets and avenues). */
@@ -90,6 +105,8 @@ export interface Building {
   /** Yard trees in local coordinates (s = scale). */
   trees?: { u: number; v: number; s: number }[];
   /** Paved areas (parking, driveways) in local coordinates. */
+  /** Areas (lot coordinates) to keep free of trees and planters, e.g. garage entrances. */
+  clear?: { u: number; v: number; w: number; d: number }[];
   paved: { u: number; v: number; w: number; d: number; stalls?: boolean; color?: string; noApron?: boolean }[];
   households: number;
   jobs: number;
@@ -250,8 +267,8 @@ function towerLayout(b: Building, rnd: () => number): void {
   b.paved.push({ u: 20, v: 25, w: 10, d: 44 });
   for (let k = 0; k < 8; k++) b.spaces.push(localSpace(b, 17.5 + (k % 2) * 5, 10 + Math.floor(k / 2) * 5.4, 0));
   b.jobs = Math.round(120 + H * 2.5);
-  garageRamp(b, 20, 36);
-  underground(b, Math.round(b.jobs * 0.6), 20, 36);
+  garageRamp(b, 20, 34);
+  underground(b, Math.round(b.jobs * 0.6), 20, 34);
 }
 
 /** Mid-rise apartments: a slab or L-shaped block over a parking lot. */
@@ -265,8 +282,8 @@ function apartmentLayout(b: Building, rnd: () => number): void {
   b.blocks.push({ u: 0, v: 13, w: 41, d: 15, h: 1.2, y0: h, color: trim, plain: true }); // parapet
   stallRows(b, -21, 4, 22, 44);
   b.households = Math.round(floors * 6);
-  garageRamp(b, -10, 2.5);
-  underground(b, b.households, -10, 2.5);
+  garageRamp(b, -10, 1);
+  underground(b, b.households, -10, 1);
 }
 const GARAGE_DOOR = '#ece8dd', FRONT_DOORS = ['#6b3f2a', '#2f4a6b', '#7a2a2a', '#2e5a3e'];
 

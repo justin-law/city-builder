@@ -198,7 +198,7 @@ export function findSite(net: RoadNetwork, p: V2, kind: InterchangeKind): Site |
   const g = dist(hA.pt, hB.pt) / 2;
   let br = tangent(net.cubic(h0.cr), h0.tCr);
   if (dot(br, ay) < 0) br = mul(br, -1);
-  if (Math.abs(dot(br, ax)) > 0.5) return 'Interchanges need the roads to cross at close to a right angle';
+  if (Math.abs(dot(br, ax)) > 0.71) return 'The road crosses the highway at too sharp an angle (more than 45° off square)';
   const hwLevel = net.levelAt(hA.cw, hA.tCw), crossLevel = net.levelAt(h0.cr, h0.tCr);
   if (Math.abs(hwLevel - crossLevel) < 0.5) return kind === 'stack' ? 'One highway must pass over the other (draw it at a different height)' : 'The highway must pass over or under the road (draw them at different heights)';
   return { kind: kind === 'stack' ? 'highway' : 'road', X, ax, ay, g, hwLevel, crossLevel, br };
@@ -265,6 +265,58 @@ export function planInterchange(net: RoadNetwork, kind: InterchangeKind, p: V2, 
   return { site, ramps, cost };
 }
 
+/** The ramps of a template at a site, without the checks: for drawing a preview of something that doesn't fit. */
+function looseRamps(net: RoadNetwork, kind: InterchangeKind, site: Site, flip: boolean): PlannedRamp[] {
+  let specs: RampSpec[];
+  switch (kind) {
+    case 'diamond': specs = diamond(site.g); break;
+    case 'parclo': specs = parclo(site.g); break;
+    case 'cloverleaf': specs = cloverleaf(site.g); break;
+    case 'trumpet': specs = trumpet(site.g, site.ye ?? site.g + 120, site.roadType ?? 'avenue', site.hwLevel, site.crossLevel); break;
+    case 'stack': specs = stack(site.g, Math.min(site.hwLevel, site.crossLevel), Math.max(site.hwLevel, site.crossLevel) || 1); break;
+  }
+  if (flip && kind !== 'stack') specs = specs.map(flipSpec);
+  return specs.map((sp) => placeRamp(net, site, sp, true)).filter((r): r is PlannedRamp => typeof r !== 'string');
+}
+
+/** Where to draw a ghost when there's no valid site: on the nearest highway, square to it. */
+function fallbackSite(net: RoadNetwork, p: V2): Site {
+  let best: { s: RSeg; d: number; t: number; pt: V2 } | null = null;
+  for (const s of net.segs.values()) {
+    if (!isHighway(s)) continue;
+    const h = closest(net.cubic(s), p);
+    if (h.d < 300 && (!best || h.d < best.d)) best = { s, d: h.d, t: h.t, pt: h.pt };
+  }
+  const ax = best ? tangent(net.cubic(best.s), best.t) : { x: 1, y: 0 };
+  const lvl = best ? net.levelAt(best.s, best.t) : 1;
+  return { kind: 'road', X: best ? best.pt : p, ax, ay: { x: -ax.y, y: ax.x }, g: 11, hwLevel: lvl, crossLevel: lvl >= 0.5 ? 0 : 1, br: { x: -ax.y, y: ax.x } };
+}
+
+export type Fit = { plan: Plan; flip: boolean; scale: number; adjusted: boolean } | { error: string; ghost: PlannedRamp[] };
+
+/**
+ * Plan an interchange at p, trying other sizes and the flipped layout if the
+ * one asked for doesn't fit. On failure, returns the reason and a loose ghost
+ * of the layout so the player can see what it needs.
+ */
+export function fitInterchange(net: RoadNetwork, kind: InterchangeKind, p: V2, flip: boolean, scale = 1): Fit {
+  const first = planInterchange(net, kind, p, flip, scale);
+  if (typeof first !== 'string') return { plan: first, flip, scale, adjusted: false };
+  const site = findSite(net, p, kind);
+  if (typeof site !== 'string') {
+    const flips = kind === 'stack' ? [flip] : [flip, !flip];
+    for (const sc of [scale, scale * 0.85, scale * 1.15, scale * 0.7, scale * 1.3, scale * 1.5]) for (const f of flips) {
+      if (sc === scale && f === flip) continue;
+      const k = Math.max(0.6, Math.min(1.8, sc));
+      const plan = planInterchange(net, kind, p, f, k);
+      if (typeof plan !== 'string') return { plan, flip: f, scale: k, adjusted: true };
+    }
+  }
+  K = Math.max(0.6, Math.min(1.8, scale));
+  const ghost = looseRamps(net, kind, typeof site === 'string' ? fallbackSite(net, p) : site, flip);
+  return { error: first, ghost };
+}
+
 function cubicLen(c: Cubic): number {
   let l = 0, prev = c.p0;
   for (let i = 1; i <= 16; i++) { const q = bez(c, i / 16); l += dist(prev, q); prev = q; }
@@ -273,13 +325,17 @@ function cubicLen(c: Cubic): number {
 
 const world = (s: Site, x: number, y: number): V2 => add(s.X, add(mul(s.ax, x), mul(s.ay, y)));
 
-/** Turn a local ramp into world curves, snapping its ends onto the real roads. */
-function placeRamp(net: RoadNetwork, site: Site, spec: RampSpec): PlannedRamp | string {
+/** Turn a local ramp into world curves, snapping its ends onto the real roads (loose: leave unsnappable ends where the template puts them). */
+function placeRamp(net: RoadNetwork, site: Site, spec: RampSpec, loose = false): PlannedRamp | string {
   const pts = spec.pts.map((p) => {
     const dir = norm(add(mul(site.ax, p.dx), mul(site.ay, p.dy)));
     if (!p.on) return { pos: world(site, p.x, p.y), dir, level: p.level, free: true };
     const snap = snapAnchor(net, site, p);
-    if (typeof snap === 'string') return snap;
+    if (typeof snap === 'string') {
+      if (!loose) return snap;
+      const level = p.on === 'A' || p.on === 'B' ? site.hwLevel : site.crossLevel;
+      return { pos: world(site, p.x, p.y), dir, level, free: true };
+    }
     // Leave or join the road along its own direction of travel.
     const t = dot(snap.dir, dir) >= 0 ? snap.dir : mul(snap.dir, -1);
     return { pos: snap.pt, dir: p.on === 'R' && Math.abs(dot(t, dir)) < 0.7 ? dir : t, level: snap.level, free: false };
@@ -327,7 +383,9 @@ function snapAnchor(net: RoadNetwork, site: Site, p: Pt): { pt: V2; dir: V2; lev
     const d = tangent(c, h.t);
     if (!want(s, d)) continue;
     const lv = net.levelAt(s, h.t);
-    if (Math.abs(lv - level) > 0.5) continue;
+    // Roads must be at the crossing's height. A highway may sit lower a little way off (a ground-level highway
+    // only humps up over the road it crosses), but not a whole level (that's a different, stacked highway).
+    if (Math.abs(lv - level) > (p.on === 'R' ? 0.5 : 0.95)) continue;
     if (h.t < 0.001 || h.t > 0.999) {
       // At a segment end: fine if the road carries on through the node.
     }

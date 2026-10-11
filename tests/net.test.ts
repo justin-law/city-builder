@@ -128,3 +128,22 @@ describe('highway extension', () => {
     }
   });
 });
+
+describe('grade separation', () => {
+  it('lifts a ground-level highway over the roads it crosses instead of making junctions, and an interchange fits there', async () => {
+    const { World } = await import('../src/world/world');
+    const w = new World();
+    w.addRoad(straight({ x: -600, y: -400 }, { x: -600, y: 400 }), 'avenue', 0);
+    const nodesBefore = w.net.nodes.size;
+    w.addRoad(straight({ x: -950, y: 30 }, { x: -250, y: 30 }), 'highway', 0); // drawn at ground level, clear of the river
+    // No junction with the avenue: each carriageway only adds nodes at its ends and its overpass split points.
+    for (const n of w.net.nodes.values()) {
+      const types = new Set(w.net.segsAt(n.id).map((s) => s.type));
+      expect(types.has('highway') && types.has('avenue')).toBe(false);
+    }
+    expect(w.net.nodes.size).toBeGreaterThan(nodesBefore);
+    expect([...w.net.segs.values()].filter((s) => s.type === 'highway' && s.bridge).length).toBe(2);
+    const fit = w.fitInterchange('diamond', { x: -600, y: 30 }, false, 1);
+    expect('plan' in fit).toBe(true);
+  });
+});
