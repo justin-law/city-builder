@@ -6,6 +6,7 @@ import { fullCubic, indexNet, sampleShape, segShape, widthOf } from '../net/shap
 import { bez, cubicLength, tangent } from '../net/geometry';
 import { MeshBuilder, joinChunks, type Chunk } from './meshBuilder';
 import { buildBridge, girderDepth } from './bridgeMesh';
+import { chunkOf, mix, type ChunkPart } from './chunks';
 import { crown } from './foliage';
 import { PORTAL_H } from '../net/bridges';
 
@@ -374,27 +375,7 @@ export function buildRoadGeometry(net: NetSnapshot, opts: { cache?: boolean; pla
   const m = new MeshBuilder();
   if (opts.plates === false) { const g = joinChunks(chunks); g.userData.mask = new THREE.BufferGeometry(); return g; }
 
-  // Junction plates: convex hull of the trimmed road ends around each node.
-  for (const n of net.nodes) {
-    const segs = idx.segsAt.get(n.id) ?? [];
-    const pts = ends.get(n.id);
-    if (!pts || segs.length < 1) continue;
-    const y = pts.reduce((m2, p) => m2 + p[1], 0) / pts.length;
-    const hull = convexHull([...pts.map((p) => [p[0], p[2]]), [n.x, -n.y]]);
-    if (segs.length === 1) {
-      // Dead end: a cul-de-sac bulb on local streets, a small turnaround otherwise.
-      const s0 = segs[0], local = s0.type === 'street' || s0.type === 'avenue';
-      if (ROAD_TYPES[s0.type].oneWay) continue; // highways and ramps just end (no turnaround circle)
-      const r = local ? BULB_R : segShape(idx, s0).width / 2 + 2;
-      disk(m, n.x, n.y, y, r + (local ? 0.9 : 0), SIDEWALK, 20);
-      disk(m, n.x, n.y, y + 0.005, r, ASPHALT, 20);
-      continue;
-    }
-    const plate = segs.every((o) => o.type === 'highway' || o.type === 'ramp') ? HIGHWAY : ASPHALT;
-    for (let k = 1; k < hull.length - 1; k++) {
-      m.tri([hull[0][0], y + 0.01, hull[0][1]], [hull[k + 1][0], y + 0.01, hull[k + 1][1]], [hull[k][0], y + 0.01, hull[k][1]], plate, [0, 1, 0]);
-    }
-  }
+  for (const n of net.nodes) junctionPlate(m, idx, n, ends.get(n.id));
   chunks.push(m.take());
   const g = joinChunks(chunks);
   const masks: Chunk[] = [], lines: Chunk[] = [];
@@ -404,6 +385,93 @@ export function buildRoadGeometry(net: NetSnapshot, opts: { cache?: boolean; pla
   return g;
 }
 
+/** Junction plate: the convex hull of the trimmed road ends around a node (or a turning circle at a dead end). */
+function junctionPlate(m: MeshBuilder, idx: ReturnType<typeof indexNet>, n: NetSnapshot['nodes'][number], pts: number[][] | undefined): void {
+  const segs = idx.segsAt.get(n.id) ?? [];
+  if (!pts || !pts.length || segs.length < 1) return;
+  const y = pts.reduce((m2, p) => m2 + p[1], 0) / pts.length;
+  const hull = convexHull([...pts.map((p) => [p[0], p[2]]), [n.x, -n.y]]);
+  if (segs.length === 1) {
+    // Dead end: a cul-de-sac bulb on local streets, a small turnaround otherwise.
+    const s0 = segs[0], local = s0.type === 'street' || s0.type === 'avenue';
+    if (ROAD_TYPES[s0.type].oneWay) return; // highways and ramps just end (no turnaround circle)
+    const r = local ? BULB_R : segShape(idx, s0).width / 2 + 2;
+    disk(m, n.x, n.y, y, r + (local ? 0.9 : 0), SIDEWALK, 20);
+    disk(m, n.x, n.y, y + 0.005, r, ASPHALT, 20);
+    return;
+  }
+  const plate = segs.every((o) => o.type === 'highway' || o.type === 'ramp') ? HIGHWAY : ASPHALT;
+  for (let k = 1; k < hull.length - 1; k++) {
+    m.tri([hull[0][0], y + 0.01, hull[0][1]], [hull[k + 1][0], y + 0.01, hull[k + 1][1]], [hull[k][0], y + 0.01, hull[k][1]], plate, [0, 1, 0]);
+  }
+}
+
+/**
+ * The roads cut into chunks (see chunks.ts): each chunk holds the segments whose
+ * middle lies in it and the junctions at the nodes in it. A chunk's signature
+ * changes only when one of those does, so an edit rebuilds a chunk or two.
+ * Each chunk builds three geometries: the road surface, the lane markings and
+ * the tunnel-cutting mask.
+ */
+export function roadParts(net: NetSnapshot): Map<number, ChunkPart> {
+  const idx = indexNet(net);
+  type Built = NonNullable<ReturnType<typeof segCache.get>>;
+  const per = new Map<number, { sig: number; segs: Built[]; nodes: NetSnapshot['nodes'] }>();
+  const slot = (k: number) => per.get(k) ?? per.set(k, { sig: 17, segs: [], nodes: [] }).get(k)!;
+  const ends = new Map<number, number[][]>(), joinEnds = new Map<number, EndMeta[]>(), nodeSig = new Map<number, number>();
+  const used = new Set<string>();
+  for (const s of net.segs) {
+    const sh = segShape(idx, s);
+    const key = segKey(s, sh);
+    const ctx = segContext(net, idx, s);
+    const ckey = ctx ? `${key}|${JSON.stringify(ctx)}` : key;
+    let built = segCache.get(ckey);
+    if (!built) { built = buildSegment(s, sh, ctx); segCache.set(ckey, built); }
+    used.add(ckey);
+    const a = idx.nodes.get(s.a)!, b = idx.nodes.get(s.b)!;
+    const c = slot(chunkOf((a.x + s.c1.x + s.c2.x + b.x) / 4, (a.y + s.c1.y + s.c2.y + b.y) / 4));
+    c.segs.push(built);
+    c.sig = mix(c.sig, ckey);
+    for (const n of [s.a, s.b]) { if (!ends.has(n)) ends.set(n, []); nodeSig.set(n, mix(nodeSig.get(n) ?? 17, ckey)); }
+    // A ramp peeling off a highway doesn't widen the junction plate (its start lies on the highway).
+    const onHighway = (n: number) => s.type === 'ramp' && (idx.segsAt.get(n) ?? []).some((o) => o.type === 'highway');
+    if (!onHighway(s.a)) ends.get(s.a)!.push(...built.a);
+    if (!onHighway(s.b)) ends.get(s.b)!.push(...built.b);
+    if (built.meta && ctx?.join) {
+      if (ctx.join[0]) (joinEnds.get(s.a) ?? joinEnds.set(s.a, []).get(s.a)!).push(built.meta.a);
+      if (ctx.join[1]) (joinEnds.get(s.b) ?? joinEnds.set(s.b, []).get(s.b)!).push(built.meta.b);
+    }
+  }
+  for (const k of segCache.keys()) if (!used.has(k)) segCache.delete(k);
+  for (const n of net.nodes) {
+    const sig = nodeSig.get(n.id);
+    if (sig === undefined) continue;
+    const c = slot(chunkOf(n.x, n.y));
+    c.nodes.push(n);
+    c.sig = mix(mix(c.sig, n.id), sig);
+  }
+  const out = new Map<number, ChunkPart>();
+  for (const [k, c] of per) {
+    out.set(k, {
+      sig: c.sig,
+      build: () => {
+        const m = new MeshBuilder();
+        for (const n of c.nodes) {
+          const pair = joinEnds.get(n.id);
+          // Bends where a road carries on into its next piece: fill the outside corner (asphalt and sidewalk), mitred.
+          if (pair?.length === 2) mitre(m, pair[0], pair[1]);
+          junctionPlate(m, idx, n, ends.get(n.id));
+        }
+        return [
+          joinChunks([...c.segs.map((b) => b.chunk), m.take()]),
+          joinChunks(c.segs.flatMap((b) => (b.marks ? [b.marks] : []))),
+          joinChunks(c.segs.flatMap((b) => (b.mask ? [b.mask] : []))),
+        ];
+      },
+    });
+  }
+  return out;
+}
 
 function disk(m: MeshBuilder, x: number, y2d: number, h: number, r: number, color: string, n: number): void {
   for (let k = 0; k < n; k++) {

@@ -2,7 +2,8 @@ import '@fontsource-variable/nunito/wght.css';
 import './styles.css';
 import * as THREE from 'three';
 import { Tools } from './input/tools';
-import { buildBuildingGeometry, buildingChunk, buildSigns } from './render/buildingMesh';
+import { buildingChunk, buildingParts, buildSigns } from './render/buildingMesh';
+import { ChunkLayer } from './render/chunks';
 import { Demolitions } from './render/demolition';
 import { bez } from './net/geometry';
 import type { Building } from './world/buildings';
@@ -15,7 +16,7 @@ import { shadowOf } from './render/shadows';
 import { Trees } from './render/trees';
 import { buildUrbanGround, urbanCells } from './render/urban';
 import { buildWaterGeometry } from './render/water';
-import { buildRoadGeometry, buildZoneGeometry, markingMaterial, segmentChunk, TrafficOverlay } from './render/roadMesh';
+import { buildZoneGeometry, markingMaterial, roadParts, segmentChunk, TrafficOverlay } from './render/roadMesh';
 import { ZONES } from './world/zoning';
 import { View } from './render/view';
 import type { FromWorker, ToWorker } from './sim/worker';
@@ -36,11 +37,20 @@ const world = new World();
 
 // ---- static scenery (rebuilt only when the world changes)
 const staticMat = toonMaterial({ paving: 'ground' });
-const roads = new THREE.Mesh(new THREE.BufferGeometry(), toonMaterial({ paving: 'all' }));
-const lots = new THREE.Mesh(new THREE.BufferGeometry(), staticMat);
+// Roads and lots are chunked: an edit rebuilds only the chunks it touches, and off-screen chunks aren't drawn.
+const shadows = new THREE.Group();
+const roadShadows = new THREE.Group(), lotShadows = new THREE.Group();
+const roads = new ChunkLayer([
+  { material: toonMaterial({ paving: 'all' }), shadow: { group: roadShadows, make: shadowOf } },
+  { material: markingMaterial },
+  { material: holeMaterial(), renderOrder: -1 }, // tunnel cuttings
+]);
+const lots = new ChunkLayer([{ material: staticMat, shadow: { group: lotShadows, make: shadowOf } }]);
 let signs = new THREE.Group();
 let overlay: TrafficOverlay | null = null;
-let overlayOn = false;
+let overlayOn = false, overlayStale = true;
+/** What the last edit cost: chunks rebuilt, and milliseconds on the main thread. */
+const rebuilt = { roads: 0, lots: 0, ms: 0 };
 // Map views: none, traffic, pollution (V cycles through them).
 let mapView: 'none' | 'traffic' | 'pollution' = 'none';
 let smog: THREE.Mesh | null = null, smogVersion = -1;
@@ -49,7 +59,7 @@ function drawSmog(): void {
   if (smog && (!show || smogVersion !== world.living.version)) { view.scene.remove(smog); smog.geometry.dispose(); (smog.material as THREE.Material).dispose(); smog = null; view.invalidate(); }
   if (show && !smog) { smog = buildPollutionOverlay(world.living); smogVersion = world.living.version; view.scene.add(smog); view.invalidate(); }
 }
-view.scene.add(roads, lots, signs);
+view.scene.add(roads.group, lots.group, signs);
 
 // ---- cars
 const cars = new CarMesh();
@@ -66,23 +76,25 @@ const trees = new Trees();
 view.scene.add(trees.group);
 const urban = new THREE.Mesh(new THREE.BufferGeometry(), staticMat);
 view.scene.add(urban);
-const markings = new THREE.Mesh(new THREE.BufferGeometry(), markingMaterial);
-markings.frustumCulled = false;
-view.scene.add(markings);
 // Keep lane lines at least about a screen pixel wide (thinner ones flicker as the view moves); full detail when zoomed in.
 view.onPixel = (mPx) => { markingMaterial.uniforms.uMinHalf.value = mPx * 0.5; };
 view.updateCamera();
-const holes = new THREE.Mesh(new THREE.BufferGeometry(), holeMaterial());
-holes.renderOrder = -1;
-holes.frustumCulled = false;
-view.scene.add(holes);
 // Zoning overlay: shown while the Zone tool is active (or the zone view is on).
 const zoneColors = Object.fromEntries(Object.entries(ZONES).map(([k, z]) => [k, z.color]));
 const zoneMesh = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.72, depthWrite: false }));
 zoneMesh.renderOrder = 3;
 zoneMesh.frustumCulled = false;
 view.scene.add(zoneMesh);
-const rebuildZones = () => { zoneMesh.geometry.dispose(); zoneMesh.geometry = buildZoneGeometry(world.net.snapshot(), zoneColors); view.invalidate(); };
+// Built only while it is on screen (the Zone tool or the zone view).
+let zonesStale = true;
+const rebuildZones = () => { zonesStale = true; view.invalidate(); };
+function drawZones(show: boolean): void {
+  if (zoneMesh.visible !== show) { zoneMesh.visible = show; view.invalidate(); }
+  if (!show || !zonesStale) return;
+  zonesStale = false;
+  zoneMesh.geometry.dispose();
+  zoneMesh.geometry = buildZoneGeometry(world.net.snapshot(), zoneColors);
+}
 // Plot borders (the shared region only): your land always, the whole grid while claiming.
 let plotOverlay = new THREE.Group(), plotKey = '';
 view.scene.add(plotOverlay);
@@ -101,9 +113,7 @@ function drawPlots(): void {
 const demolitions = new Demolitions();
 view.scene.add(demolitions.group);
 // Ground shadows: twins of the meshes that stand up from the ground (see shadows.ts).
-const shadows = new THREE.Group();
-const roadShadow = shadowOf(roads), lotShadow = shadowOf(lots);
-shadows.add(roadShadow, lotShadow, trees.shadows, cars.shadow, buses.shadow, trucks.shadow);
+shadows.add(roadShadows, lotShadows, trees.shadows, cars.shadow, buses.shadow, trucks.shadow);
 view.scene.add(shadows);
 const water = new THREE.Mesh(buildWaterGeometry(), staticMat); // rivers, lakes and the sea never change
 view.scene.add(water);
@@ -125,7 +135,7 @@ const hud = new Hud(world, tools, (s) => send({ type: 'speed', speed: s }), () =
   overlayOn = mapView === 'traffic';
   if (mapView === 'pollution') world.living.survey(segVolumes());
   drawSmog();
-  if (overlay) overlay.mesh.visible = overlayOn;
+  drawTraffic();
   view.invalidate();
   return mapView === 'none' ? null : mapView === 'traffic' ? 'Traffic' : 'Pollution';
 });
@@ -152,7 +162,7 @@ worker.onmessage = (e: MessageEvent<FromWorker>) => {
     hud.jQueue = m.jQueue;
     if (world.career) world.economy.earn(world.career.collectTolls(m.stats.hwMetres), 'tolls');
     world.economy.update(m.stats, m.visits, m.buildingIds, m.occupancy, world.net, world.buildings, world.version);
-    if (overlay && m.edgeRatio.length) { overlay.update(m.edgeRatio, m.edgeVol); if (overlayOn) view.invalidate(); }
+    if (overlay && overlayOn && !overlayStale && m.edgeRatio.length) { overlay.update(m.edgeRatio, m.edgeVol); view.invalidate(); }
   } else if (m.type === 'junctions') {
     hud.setJunctions(m.info);
     signals.setHeads(m.info.heads);
@@ -227,17 +237,10 @@ world.onChange = () => {
   if (restoring) { prevBuildings = new Map(world.buildings); prevNet = snap; } // undo: no demolition dust
   else demolish(snap);
   if (!restoring) history.record(snapshot(world, snap), booted && !background);
-  roads.geometry.dispose();
-  roads.geometry = buildRoadGeometry(snap);
-  holes.geometry.dispose();
-  holes.geometry = roads.geometry.userData.mask;
+  const t0 = performance.now();
+  rebuilt.roads = roads.update(roadParts(snap));
+  rebuilt.lots = lots.update(buildingParts(world.buildings.values()));
   rebuildZones();
-  markings.geometry.dispose();
-  markings.geometry = roads.geometry.userData.marks;
-  lots.geometry.dispose();
-  lots.geometry = buildBuildingGeometry(world.buildings.values());
-  roadShadow.geometry = roads.geometry; // the shadow twins follow the rebuilt meshes
-  lotShadow.geometry = lots.geometry;
   const cells = urbanCells(world.buildings.values());
   urban.geometry.dispose();
   urban.geometry = buildUrbanGround(cells);
@@ -248,14 +251,23 @@ world.onChange = () => {
   view.scene.remove(signs);
   signs = buildSigns(world.buildings.values());
   view.scene.add(signs);
-  if (overlay) { view.scene.remove(overlay.mesh); overlay.mesh.geometry.dispose(); }
-  overlay = new TrafficOverlay(snap, hud.edgeOrder());
-  overlay.mesh.visible = overlayOn;
-  view.scene.add(overlay.mesh);
+  overlayStale = true;
+  drawTraffic();
+  rebuilt.ms = performance.now() - t0;
   view.invalidate();
   clearTimeout(syncTimer);
   syncTimer = window.setTimeout(() => send({ type: 'world', world: world.simData() }), 60);
 };
+
+/** The traffic view's ribbons are only built while that view is on. */
+function drawTraffic(): void {
+  if (!overlayOn || !overlayStale) { if (overlay) overlay.mesh.visible = overlayOn; return; }
+  overlayStale = false;
+  if (overlay) { view.scene.remove(overlay.mesh); overlay.mesh.geometry.dispose(); }
+  overlay = new TrafficOverlay(world.net.snapshot(), hud.edgeOrder());
+  if (hud.edgeRatio?.length) overlay.update(hud.edgeRatio, hud.edgeVol ?? undefined);
+  view.scene.add(overlay.mesh);
+}
 
 function undoEdit(redo = false): void {
   const s = redo ? history.redo() : history.undo();
@@ -363,8 +375,7 @@ function frame(now: number) {
   const t0 = performance.now();
   tools.update(now - last);
   const turning = view.animate(now - last);
-  const showZones = tools.tool === 'zone' || hud.zoneView;
-  if (zoneMesh.visible !== showZones) { zoneMesh.visible = showZones; view.invalidate(); }
+  drawZones(tools.tool === 'zone' || hud.zoneView);
   last = now;
   const moving = cars.tick(now);
   buses.tick(now);
@@ -389,4 +400,4 @@ function frame(now: number) {
 }
 requestAnimationFrame(frame);
 
-Object.assign(window, { game: { world, view, tools, cars, buses, trucks, water, drawPlots, worker, hud, signals, trees, demolitions } });
+Object.assign(window, { game: { world, view, tools, cars, buses, trucks, water, drawPlots, drawZones, rebuilt, roads, lots, worker, hud, signals, trees, demolitions } });

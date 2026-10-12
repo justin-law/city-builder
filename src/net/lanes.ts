@@ -124,6 +124,8 @@ function curveSpeed(x: Float32Array, y: Float32Array): number {
 
 export function buildLaneGraph(net: NetSnapshot): LaneGraph {
   const idx = indexNet(net);
+  segTypes = new Map(net.segs.map((s) => [s.id, s.type]));
+  const usedKeys = new Set<string>();
   const pieces: Piece[] = [];
   const edges: Edge[] = [];
   const segEdges = new Map<number, [number, number]>();
@@ -140,7 +142,12 @@ export function buildLaneGraph(net: NetSnapshot): LaneGraph {
     const type = ROAD_TYPES[s.type];
     const sh = segShape(idx, s);
     shapes.set(s.id, sh);
-    const centre = sampleShape(sh, 4);
+    const f = sh.full;
+    const key = `${s.type}|${s.lanes}|${f.p0.x},${f.p0.y},${f.p1.x},${f.p1.y},${f.p2.x},${f.p2.y},${f.p3.x},${f.p3.y}|${sh.t0},${sh.t1}|${idx.nodes.get(s.a)!.level},${idx.nodes.get(s.b)!.level}|${s.bridge ?? ''}|${s.tunnel ? 1 : 0}`;
+    usedKeys.add(key);
+    let cached = laneCache.get(key), slot = 0;
+    const fresh: NonNullable<typeof cached> = [];
+    const centre = cached ? [] : sampleShape(sh, 4);
     const ids: [number, number] = [-1, -1];
     for (const dir of type.oneWay ? [0] : [0, 1]) {
       const edgeId = edges.length;
@@ -148,14 +155,19 @@ export function buildLaneGraph(net: NetSnapshot): LaneGraph {
       for (let k = 0; k < s.lanes; k++) {
         // Offset to the right of the travel direction, measured from the centreline.
         const off = type.oneWay ? (k + 0.5 - s.lanes / 2) * LANE_W : type.median / 2 + (k + 0.5) * LANE_W;
-        const pts: Pt[] = centre.map((c) => {
-          const sign = dir === 0 ? 1 : -1;
-          // right of a→b is (ty, -tx); right of b→a is the opposite
-          return { x: c.x + c.ty * off * sign, y: c.y - c.tx * off * sign, h: c.h };
-        });
-        if (dir === 1) pts.reverse();
-        const r = resample(pts);
-        const p = addPiece({ kind: 0, edge: edgeId, lane: k, len: r.len, x: r.x, y: r.y, h: r.h, speed: Math.min(type.speed, curveSpeed(r.x, r.y)), out: [], from: -1, to: -1, conflicts: [], junction: -1, prio: 0, phase: 0, merge: false, ringEntry: false });
+        let r = cached?.[slot++];
+        if (!r) {
+          const pts: Pt[] = centre.map((c) => {
+            const sign = dir === 0 ? 1 : -1;
+            // right of a→b is (ty, -tx); right of b→a is the opposite
+            return { x: c.x + c.ty * off * sign, y: c.y - c.tx * off * sign, h: c.h };
+          });
+          if (dir === 1) pts.reverse();
+          const q = resample(pts);
+          r = { ...q, speed: Math.min(type.speed, curveSpeed(q.x, q.y)) };
+          fresh.push(r);
+        }
+        const p = addPiece({ kind: 0, edge: edgeId, lane: k, len: r.len, x: r.x, y: r.y, h: r.h, speed: r.speed, out: [], from: -1, to: -1, conflicts: [], junction: -1, prio: 0, phase: 0, merge: false, ringEntry: false });
         lanes.push(p.id);
       }
       const first = pieces[lanes[0]];
@@ -168,8 +180,10 @@ export function buildLaneGraph(net: NetSnapshot): LaneGraph {
       });
       ids[dir] = edgeId;
     }
+    if (!cached) laneCache.set(key, fresh);
     segEdges.set(s.id, ids);
   }
+  for (const k of laneCache.keys()) if (!usedKeys.has(k)) laneCache.delete(k);
 
   // ---- junction connections
   const inEdges = new Map<number, Edge[]>(), outEdges = new Map<number, Edge[]>();
@@ -274,9 +288,17 @@ export function buildLaneGraph(net: NetSnapshot): LaneGraph {
   return { pieces, edges, segEdges, shapes, junctions };
 }
 
-function segType(net: NetSnapshot, id: number) {
-  return net.segs.find((s) => s.id === id)!.type;
+/** Segment types of the network being built (a lookup by id, set at the start of buildLaneGraph). */
+let segTypes = new Map<number, NetSnapshot['segs'][number]['type']>();
+function segType(_net: NetSnapshot, id: number) {
+  return segTypes.get(id)!;
 }
+
+/**
+ * Sampled lanes of segments that haven't changed, kept from one build to the
+ * next: after an edit only the new or altered segments are sampled again.
+ */
+const laneCache = new Map<string, { x: Float32Array; y: Float32Array; h: Float32Array; len: number; speed: number }[]>();
 
 /**
  * Pick the control for a junction. Auto: traffic lights where avenues and

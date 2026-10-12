@@ -13,8 +13,7 @@
     if (game.water) game.water.scale.y = Math.max(1, z / 500);
     if (game.drawPlots) { game.tools.draftInfo(); game.drawPlots(); }
     const d = z > 1200 ? 2 : z > 450 ? 1 : 0; game.cars.setDetail(d); game.buses.setDetail(d);
-    const zones = game.tools.tool === 'zone' || game.hud.zoneView;
-    for (const c of v.scene.children) if (c.renderOrder === 3 && c.material && c.material.vertexColors && c.material.transparent) c.visible = zones;
+    if (game.drawZones) game.drawZones(game.tools.tool === 'zone' || game.hud.zoneView);
     v.frame(true);
   };
   window.shot = async (name, x, y, z, yaw) => { look(x, y, z, yaw); return post(name, game.view.renderer.domElement); };

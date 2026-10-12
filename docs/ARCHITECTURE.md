@@ -68,10 +68,17 @@ Measured on the demo town (2560×1600 rendered, on the development machine): abo
 frame at any zoom; 1.3 to 1.9 million triangles including ground shadows and
 21k trees.
 
-1. **Static geometry is merged and rebuilt only on edits.** All road
-   surfaces, markings and junction plates are one or two `BufferGeometry`s
-   with vertex colours. Buildings are another. They are not touched while
-   the simulation runs.
+1. **Static geometry is chunked and rebuilt only where it changed.** Roads
+   (surface, markings, tunnel masks) and lots are cut into 500 m chunks
+   (`src/render/chunks.ts`), a mesh each. Every segment and building keeps
+   its own cached triangles; a chunk has a signature of what is in it, and
+   an edit rebuilds only the chunks whose signature changed. Chunks off
+   screen are not drawn. On a filled region (4,700 buildings, 900 road
+   segments) an edit takes 10 to 40 ms on the main thread; as one merged
+   mesh it took about 800 ms. The traffic and zone overlays are built only
+   while they are showing. In the worker, the lane graph is still rebuilt
+   whole after a road edit, but lanes of unchanged segments are reused
+   (about 110 ms for that region, off the main thread).
 2. **Cars are one instanced draw call.** A custom shader reads per-instance
    `prev` and `curr` positions and **interpolates on the GPU** between
    simulation ticks, so the sim can step at 10 Hz while the screen renders at

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { chunkOf, mix, type ChunkPart } from './chunks';
 import { crown } from './foliage';
 import { toonMaterial } from './toon';
 import { localPoint, type Block, type Building } from '../world/buildings';
@@ -22,6 +23,25 @@ export function buildBuildingGeometry(buildings: Iterable<Building>): THREE.Buff
   }
   for (const id of cache.keys()) if (!used.has(id)) cache.delete(id);
   return joinChunks(chunks);
+}
+
+/** Every lot, building and parking stall, cut into chunks by lot centre (see chunks.ts). */
+export function buildingParts(buildings: Iterable<Building>): Map<number, ChunkPart> {
+  const per = new Map<number, { sig: number; list: Building[] }>();
+  const used = new Set<number>();
+  for (const b of buildings) {
+    const k = chunkOf(b.ox + b.vx * b.d / 2, b.oy + b.vy * b.d / 2);
+    const c = per.get(k) ?? per.set(k, { sig: 17, list: [] }).get(k)!;
+    c.list.push(b);
+    c.sig = mix(c.sig, b.id);
+    used.add(b.id);
+  }
+  for (const id of cache.keys()) if (!used.has(id)) cache.delete(id);
+  const out = new Map<number, ChunkPart>();
+  for (const [k, c] of per) {
+    out.set(k, { sig: c.sig, build: () => [joinChunks(c.list.map((b) => { let ch = cache.get(b.id); if (!ch) { ch = buildOne(b); cache.set(b.id, ch); } return ch; }))] });
+  }
+  return out;
 }
 
 /** One building's mesh (for the demolition effect, before the cache forgets it). */
