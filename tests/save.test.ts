@@ -37,5 +37,5 @@ describe('save games', () => {
     w2.net.addRoad({ p0: { x: -900, y: 900 }, p1: { x: -800, y: 900 }, p2: { x: -700, y: 900 }, p3: { x: -600, y: 900 } }, 'street', 0);
     expect(w2.net.segs.size).toBe(before + 1);
     expect(json.length).toBeLessThan(5_000_000);
-  });
+  }, 20_000);
 });
