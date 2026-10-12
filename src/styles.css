@@ -132,6 +132,8 @@ button.on .sw { box-shadow: 0 0 0 1.5px rgba(255, 255, 255, 0.85); }
 #modal .modes button:hover { background: #e7f1dd; box-shadow: 0 2px 0 #c9dcb9; }
 #modal .modes b { display: block; font-size: 14px; font-weight: 800; }
 #modal .modes span { color: var(--muted); font-size: 12px; }
+#modal .modes button.on, #modal .modes button.on:hover { background: var(--leaf); box-shadow: 0 2px 0 var(--leaf-deep); }
+#modal .modes button.on span { color: rgba(255, 255, 255, 0.88); }
 #modal .file { display: block; border-radius: 12px; padding: 10px 14px; background: var(--paper-2); box-shadow: 0 2px 0 var(--edge); cursor: pointer; }
 #modal .file b { display: block; font-size: 14px; font-weight: 800; }
 #modal .file span { color: var(--muted); font-size: 12px; }

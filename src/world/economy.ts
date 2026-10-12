@@ -71,6 +71,8 @@ export const net = (l: Ledger) => l.property + l.tolls + l.fares + l.sales + l.f
 /** Treasury, daily ledger and approval rating (main thread). */
 export class Economy {
   cash = 4_000_000;
+  /** Sandbox option: building costs nothing (it is still listed in the ledger) and the bond market never says no. */
+  unlimited = false;
   approval = 60;
   /** Approval parts, 0–100. */
   parts = { commuters: 60, neighbourhoods: 70, business: 60 };
@@ -93,11 +95,11 @@ export class Economy {
   private nearHighwayCache = { version: -1, share: 0 };
 
   save() {
-    return { cash: this.cash, approval: this.approval, parts: { ...this.parts }, today: this.today, yesterday: this.yesterday, speedEma: this.speedEma, grief: this.grief };
+    return { cash: this.cash, unlimited: this.unlimited, approval: this.approval, parts: { ...this.parts }, today: this.today, yesterday: this.yesterday, speedEma: this.speedEma, grief: this.grief };
   }
 
   load(o: ReturnType<Economy['save']>): void {
-    Object.assign(this, { cash: o.cash, approval: o.approval, parts: o.parts, today: o.today, yesterday: o.yesterday, speedEma: o.speedEma, grief: o.grief });
+    Object.assign(this, { cash: o.cash, unlimited: !!o.unlimited, approval: o.approval, parts: o.parts, today: o.today, yesterday: o.yesterday, speedEma: o.speedEma, grief: o.grief });
   }
 
   /** Current game time (seconds). */
@@ -108,7 +110,7 @@ export class Economy {
   /** Why this spending isn't allowed, or null. `highway` spending needs council approval too. */
   canSpend(amount: number, highway = false): string | null {
     if (highway && this.approval < RATES.vetoApproval) return `The council blocked it: approval is ${Math.round(this.approval)}%. Make commuters happier first.`;
-    if (this.cash - amount < RATES.debtLimit) return `Can't afford $${fmt(amount)}: the bond market has stopped lending.`;
+    if (!this.unlimited && this.cash - amount < RATES.debtLimit) return `Can't afford $${fmt(amount)}: the bond market has stopped lending.`;
     return null;
   }
 
@@ -116,7 +118,7 @@ export class Economy {
   trySpend(amount: number, kind: 'construction' | 'buyouts', highway = false): string | null {
     const err = this.canSpend(amount, highway);
     if (err) return err;
-    this.cash -= amount;
+    if (!this.unlimited) this.cash -= amount;
     this.today[kind] += amount;
     return null;
   }

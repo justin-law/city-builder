@@ -44,7 +44,7 @@ export function restore(w: World, s: Snapshot, from?: Snapshot | null): void {
   w.routes = structuredClone(s.routes);
   w.loadState(structuredClone(s.world));
   if (from) w.economy.cash += s.economy.cash - from.economy.cash;
-  else w.economy.load(structuredClone(s.economy));
+  else { const unlimited = w.economy.unlimited; w.economy.load(structuredClone(s.economy)); w.economy.unlimited = unlimited; } // the money option isn't an edit to undo
   w.growth.load(structuredClone(s.growth));
   if (s.career && w.career) w.career.load(structuredClone(s.career));
 }

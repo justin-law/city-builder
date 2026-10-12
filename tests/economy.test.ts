@@ -28,6 +28,20 @@ describe('economy', () => {
     expect(e.trySpend(10, 'construction', false)).toBeNull();
   });
 
+  it('with unlimited money, spends nothing and never runs out, but still lists the cost and saves the option', () => {
+    const e = new Economy();
+    e.cash = 100_000;
+    e.unlimited = true;
+    expect(e.trySpend(50_000_000, 'construction')).toBeNull();
+    expect(e.cash).toBe(100_000);
+    expect(e.today.construction).toBe(50_000_000);
+    const again = new Economy();
+    again.load(e.save());
+    expect(again.unlimited).toBe(true);
+    again.unlimited = false;
+    expect(again.trySpend(50_000_000, 'construction')).toMatch(/bond/);
+  });
+
   it('collects taxes, charges upkeep and closes the day', () => {
     const w = new World();
     w.addRoad(straight({ x: 0, y: 0 }, { x: 1000, y: 0 }), 'avenue', 0);

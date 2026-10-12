@@ -87,6 +87,12 @@ export class Hud {
       if (ld) location.search = `?load=${ld.dataset.load}`;
       if (t.closest('[data-save]')) this.saveGame?.('manual').then(() => { this.onMessage('Game saved in this browser.'); this.newGameMenu(); }, (err) => this.onMessage(`Save failed: ${err}`, true));
       if (t.closest('[data-export]')) this.exportGame?.();
+      if (t.closest('[data-unlimited]')) {
+        const e = this.world.economy;
+        e.unlimited = !e.unlimited;
+        this.onMessage(e.unlimited ? 'Unlimited money: build whatever you like.' : `Back on a budget: $${fmt(e.cash)} in the treasury.`);
+        void this.newGameMenu();
+      }
       if (t.closest('[data-close]')) $('modal').classList.add('hidden');
     });
     $('deals').addEventListener('pointerdown', (e) => {
@@ -302,6 +308,7 @@ export class Hud {
       ${loads}
       <button data-export><b>Export save file</b><span>Download this city as a .json file.</span></button>
       <label class="file"><b>Import save file</b><span>Load a city from a .json file.</span><input type="file" id="importFile" accept=".json,application/json"></label>
+      <button data-unlimited${this.world.economy.unlimited ? ' class="on"' : ''}><b>Unlimited money: ${this.world.economy.unlimited ? 'on' : 'off'}</b><span>Building and buyouts cost nothing. The ledger still shows what you would have spent. Saved with the city.</span></button>
     </div><h2 style="margin-top:16px">New game</h2><p>Your current city will be lost unless you save it.</p><div class="modes">
       <button data-mode="sandbox"><b>Sandbox: Sprawlville</b><span>A young car suburb with a stroad, big boxes and an elevated highway. Grow it however you like.</span></button>
       <button data-mode="moses"><b>Career: Master Builder</b><span>Old Harbor, a dense pre-war grid with no expressways. ${CAREER.days} days, a mandate to modernise, and political capital to spend on the homes in your way.</span></button>
@@ -378,8 +385,8 @@ export class Hud {
     $('ridersStat').classList.toggle('hidden', !this.world.routes.length);
     if (s) $('statRiders').textContent = `${(s.riding + s.waiting).toLocaleString()}`;
     const e = this.world.economy;
-    $('statCash').textContent = `$${fmt(e.cash)}`;
-    $('statCash').classList.toggle('neg', e.cash < 0);
+    $('statCash').textContent = e.unlimited ? 'Unlimited' : `$${fmt(e.cash)}`;
+    $('statCash').classList.toggle('neg', !e.unlimited && e.cash < 0);
     $('statApproval').textContent = `${Math.round(e.approval)}%`;
     const dm = this.world.growth.demand;
     for (const [id, v] of [['demR', dm.r], ['demC', dm.c], ['demO', dm.o], ['demI', dm.i]] as const) ($(id) as HTMLElement).style.height = `${2 + Math.max(0, v) * 14}px`;
