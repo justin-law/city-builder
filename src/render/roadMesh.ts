@@ -6,6 +6,7 @@ import { fullCubic, indexNet, sampleShape, segShape, widthOf } from '../net/shap
 import { bez, cubicLength, tangent } from '../net/geometry';
 import { MeshBuilder, joinChunks, type Chunk } from './meshBuilder';
 import { buildBridge, girderDepth } from './bridgeMesh';
+import { crown } from './foliage';
 import { PORTAL_H } from '../net/bridges';
 
 const ASPHALT = '#4a4e5c', HIGHWAY = '#424655', WHITE = '#f4f2ea', YELLOW = '#f0dc3a', SIDEWALK = '#d6d0c2', CONCRETE = '#b8b2a6';
@@ -17,17 +18,6 @@ type Sample = { x: number; y: number; h: number; tx: number; ty: number };
 const at = (p: Sample, o: number, dy = 0) => [p.x + p.ty * o, p.h + LIFT + dy, -(p.y - p.tx * o)];
 
 const CURB = '#cfc9bb', MEDIAN = '#5d9e3c';
-
-/** Octahedron tree crown centred at height y. */
-function crown(m: MeshBuilder, x: number, y2d: number, y: number, r: number, color: string): void {
-  const top = [x, y + r * 0.9, -y2d], bot = [x, y - r * 0.8, -y2d];
-  const ring = [[x + r, y, -y2d], [x, y, -y2d - r], [x - r, y, -y2d], [x, y, -y2d + r]];
-  for (let i = 0; i < 4; i++) {
-    const a = ring[i], c = ring[(i + 1) % 4];
-    m.tri(a, c, top, color);
-    m.tri(c, a, bot, color);
-  }
-}
 
 function ribbon(m: MeshBuilder, pts: Sample[], o0: number, o1: number, color: string, dy = 0): void {
   for (let i = 0; i < pts.length - 1; i++) {
@@ -41,7 +31,7 @@ function ribbon(m: MeshBuilder, pts: Sample[], o0: number, o1: number, color: st
  * Lane markings go in their own mesh: each vertex sits on the line's centre and
  * its normal holds the sideways offset. The marking shader widens lines to at
  * least about one screen pixel, so thin lines don't flicker in and out as the
- * view moves (they're far thinner than a pixel of the low-resolution image).
+ * view moves (from far away they're much thinner than a pixel).
  */
 class Marks {
   private P: number[] = []; private C: number[] = []; private N: number[] = [];

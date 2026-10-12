@@ -33,7 +33,8 @@ interface Wreck {
 export class Demolitions {
   readonly group = new THREE.Group();
   private wrecks: Wreck[] = [];
-  private mat = toonMaterial();
+  // The same paving colours as the standing meshes (see toonMaterial), so nothing changes colour as it comes down.
+  private mats = { building: toonMaterial({ paving: 'ground' }), road: toonMaterial({ paving: 'all' }) };
   private parts: THREE.InstancedMesh;
   // Particle state: position, velocity, age, life, size, kind (0 dust, 1 debris).
   private px = new Float32Array(MAX_PARTICLES); private py = new Float32Array(MAX_PARTICLES); private pz = new Float32Array(MAX_PARTICLES);
@@ -71,7 +72,7 @@ export class Demolitions {
     }
     const cx = (x0 + x1) / 2, cz = (z0 + z1) / 2;
     geo.translate(-cx, 0, -cz);
-    const mesh = new THREE.Mesh(geo, this.mat);
+    const mesh = new THREE.Mesh(geo, this.mats[kind]);
     mesh.position.set(cx, 0, cz);
     mesh.frustumCulled = false;
     this.group.add(mesh);

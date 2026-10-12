@@ -43,30 +43,30 @@ GPU, so the simulation can scale to tens of thousands of cars.
 |---|---|
 | Main thread per frame | **< 3 ms** (input, UI, one buffer upload, render submit) |
 | Worker per sim step | up to ~10 ms at 10 steps/s for 10–20k drivers |
-| Draw calls per frame | **< 20** (roads 1–2, buildings 1–2, cars 1, signs a few) |
-| GPU | Flat shading, no shadows, no post-processing; pixel ratio capped at 1.5 |
+| Draw calls per frame | **about 60 zoomed out, up to ~140 zoomed in** (scenery and its ground shadows, cars, signs, and one pair per kind of tree per visible tile) |
+| GPU | Flat shading with no lights or shadow maps; one full-screen pass; rendered at 2× the screen and filtered down (P turns that off) |
 | Memory | Typed arrays for all per-car and per-lane data; no per-car objects |
 
 ## 4. Rendering techniques
 
-**Look: RollerCoaster Tycoon.** The scene renders to a low-resolution target
-(2× or 3× chunky pixels; P cycles 2×, 3× and crisp), which is scaled up with
-nearest-neighbour filtering, from a 2:1 dimetric camera (30° pitch) that
-rotates in quarter turns. One full-screen post pass at that low resolution
-draws dark outlines from the second difference of depth (silhouettes and
-creases, but not slopes), converts to sRGB, and adds a light 4×4 ordered
-dither with 16-level colour quantisation. All scenery uses a toon shader:
-three flat tones per face from the normal (tops, sun-side walls, shade-side
-walls), with no lights evaluated. Grass is a world-space speckle shader whose
-cell size tracks zoom in power-of-two steps. Trees are two instanced draws
-(about 16 triangles each), placed from a fixed hashed grid with value-noise
-forests and filtered by a road and lot occupancy grid. The candidates are
-precomputed, so a rebuild takes about 10 ms. Buildings carry window rows and
-shop-front glass in their cached static mesh.
+**Look: Soft Diorama** (see `docs/ART_STYLE.md`). A 2:1 dimetric camera (30°
+pitch) that rotates in quarter turns. The scene renders to a target at twice
+the screen's resolution, and one full-screen pass turns it into the picture:
+it tints the ground shadows, shades concave corners from the second difference
+of depth, converts to sRGB, grades the colour and adds haze with distance. All
+scenery uses a toon shader: a few flat tones per face from the normal (tops,
+slopes and walls, each grading from shade to sun), with no lights evaluated.
+Ground shadows need no shadow map: casters are drawn again, squashed onto the
+ground along the sun's direction, writing only a flag into the alpha channel.
+Trees come from a fixed hashed grid with value-noise forests, filtered by a
+road and lot occupancy grid; zoomed out they are three instanced draws of
+about a dozen triangles a tree, zoomed in they are 500 m tiles of fuller trees
+with only the tiles in view drawn. Buildings carry windows, parapets and roof
+plant in their cached static mesh.
 
-Measured on the demo town: 0.2 ms per frame at 2× with outlines, against
-0.26 ms at full resolution without the low-res target; 14 draws and 495k
-triangles including 25k trees.
+Measured on the demo town (2560×1600 rendered, on the development machine): about 1 ms per
+frame at any zoom; 1.3 to 1.9 million triangles including ground shadows and
+21k trees.
 
 1. **Static geometry is merged and rebuilt only on edits.** All road
    surfaces, markings and junction plates are one or two `BufferGeometry`s

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { SUN, SUN_ELEVATION } from './toon';
 
 /**
  * Ground shadows without shadow maps. Every caster is drawn a second time,
@@ -8,18 +9,13 @@ import * as THREE from 'three';
  * shadows never darken twice, and the depth test hides shadows behind
  * buildings. Shadows land on the ground only (not on other buildings' walls).
  */
+const elevation = THREE.MathUtils.degToRad(SUN_ELEVATION);
 export const SHADOW = {
   /** Direction the light travels (unit vector, pointing down). */
-  uLight: { value: new THREE.Vector3(-0.4, -0.8, -0.4).normalize() },
+  uLight: { value: new THREE.Vector3(-SUN.x * Math.cos(elevation), -Math.sin(elevation), -SUN.y * Math.cos(elevation)).normalize() },
   /** Height of the plane shadows land on: above kerbs, markings and parking paint. */
   uPlane: { value: 0.3 },
 };
-
-/** Aim the shadows: `sun` points towards the light on the ground (x, z), elevation in degrees above the horizon. */
-export function setSun(sun: THREE.Vector2, elevation: number): void {
-  const e = THREE.MathUtils.degToRad(elevation);
-  SHADOW.uLight.value.set(-sun.x * Math.cos(e), -Math.sin(e), -sun.y * Math.cos(e)).normalize();
-}
 
 const project = /* glsl */ `
   uniform vec3 uLight;
@@ -62,21 +58,30 @@ export const shadowMaterial = new THREE.ShaderMaterial({
   ...blend,
 });
 
-/** For the car meshes, which place and turn each instance in their own vertex shader. */
-export function carShadowMaterial(uAlpha: { value: number }): THREE.ShaderMaterial {
+/** For the car meshes, which place and turn each instance in their own vertex shader (`styles`: several body shapes, see carMesh.ts). */
+export function carShadowMaterial(uAlpha: { value: number }, styles = false): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
     uniforms: { ...SHADOW, uAlpha },
+    defines: styles ? { STYLES: '' } : {},
     vertexShader: /* glsl */ `${project}
       attribute vec4 aPrev;
       attribute vec4 aCurr;
+      #ifdef STYLES
+        attribute vec4 aColor;
+        attribute vec3 aPos1, aPos2;
+      #endif
       uniform float uAlpha;
       void main() {
+        vec3 q = position;
+        #ifdef STYLES
+          if (aColor.w > 1.5) q = aPos2; else if (aColor.w > 0.5) q = aPos1;
+        #endif
         vec3 p = mix(aPrev.xyz, aCurr.xyz, uAlpha);
         float d = mod(aCurr.w - aPrev.w + 3.14159265, 6.28318531) - 3.14159265;
         float ang = aPrev.w + d * uAlpha;
         if (distance(aPrev.xyz, aCurr.xyz) > 25.0) { p = aCurr.xyz; ang = aCurr.w; }
         float c = cos(ang), s = sin(ang);
-        vec3 lp = vec3(position.x * c + position.z * s, position.y, -position.x * s + position.z * c);
+        vec3 lp = vec3(q.x * c + q.z * s, q.y, -q.x * s + q.z * c);
         gl_Position = projectionMatrix * viewMatrix * onGround(vec4(lp + p, 1.0));
       }`,
     fragmentShader: fragment,

@@ -1,7 +1,9 @@
 import * as THREE from 'three';
+import { crown } from './foliage';
 import { toonMaterial } from './toon';
-import { localPoint, type Building } from '../world/buildings';
+import { localPoint, type Block, type Building } from '../world/buildings';
 import { MeshBuilder, joinChunks, type Chunk } from './meshBuilder';
+import { CAR_STYLES, carTris, type VTri } from './vehicle';
 
 const LOT = '#555a66', LINE = '#f2efe6';
 
@@ -103,9 +105,10 @@ function buildOne(b: Building): Chunk {
       m.box(lx, ly, 5.2, 0.12, 0.04, 0.02, hx, hy, LINE);
     }
     // Buildings
-    for (const k of b.blocks) {
+    for (const [i, k] of b.blocks.entries()) {
       const c = localPoint(b, k.u, k.v);
       if (k.h < 0.05) continue; // roof colour markers handled below
+      if (k.plain && k.w === 1.9 && k.d === 4.4 && k.h === 1.4) { parkedCar(m, b, k); continue; } // scenery cars (see parkCars)
       if (b.kind === 'gas' && k.h < 1) {
         // canopy on posts
         m.box(c.x, c.y, k.w, k.d, 4.6, k.h, b.ux, b.uy, k.color, '#f2f2ee');
@@ -116,12 +119,23 @@ function buildOne(b: Building): Chunk {
         continue;
       }
       const y0 = k.y0 ?? 0;
-      m.box(c.x, c.y, k.w, k.d, y0, k.h, b.ux, b.uy, k.color);
+      // Flat roofs get a deck in roofing grey inside a parapet, and air-conditioning units if nothing else is up there.
+      // Thin slabs laid on top of a building (coloured parapets, cornices) count as its roof.
+      const cap = !!k.plain && y0 > 3 && k.h <= 2.6 && k.w >= 10 && k.d >= 10;
+      const flat = cap || (k.roof === 'flat' && !k.plain && k.h >= 3 && Math.min(k.w, k.d) >= 6);
+      const taken = flat && roofTaken(b, k);
+      m.box(c.x, c.y, k.w, k.d, y0, k.h, b.ux, b.uy, k.color, flat && (cap || !taken) ? ROOF_DECKS[(b.id + i) % ROOF_DECKS.length] : undefined);
+      if (flat) flatRoof(m, b, k, i, taken);
       if (!k.plain) windows(m, b, k);
       if (k.roof === 'gable' || k.roof === 'hip') {
         const roofColor = k.roofColor ?? b.blocks.find((r) => r.h < 0.05)?.color ?? '#7a4a3a';
         if (k.roof === 'hip') hip(m, b, k.u, k.v, k.w + 0.7, k.d + 0.7, y0 + k.h, k.rise ?? 2.4, roofColor);
         else gable(m, b, k.u, k.v, k.w + 0.6, k.d + 0.6, y0 + k.h, k.rise ?? 2.6, roofColor);
+        // A chimney through the roof of most houses.
+        if (b.kind === 'house' && !k.plain && b.id % 5 < 3) {
+          const q = localPoint(b, k.u + (b.id % 2 ? 0.24 : -0.24) * k.w, k.v + 0.12 * k.d);
+          m.box(q.x, q.y, 0.95, 0.95, y0 + k.h, (k.rise ?? 2.4) * 0.7 + 1.1, b.ux, b.uy, CHIMNEYS[b.id % CHIMNEYS.length]);
+        }
       }
     }
     // Yard trees: a few triangles each, baked into the lot's mesh.
@@ -134,43 +148,90 @@ function buildOne(b: Building): Chunk {
   return m.take();
 }
 
-const GLASS = '#3d4d6b', SHOPFRONT = '#5f7aa0';
+const GLASS = '#46597a', SHOPFRONT = '#5f7aa0', FRAME = '#f4f0e6', LOBBY = '#34425c';
 const YARD_GREENS = ['#3f7d2c', '#4a8a32', '#5b9a3a', '#356b27'];
+const ROOF_DECKS = ['#cfcbc0', '#c2beb4', '#d8d4ca', '#b9b6ad'];
+const AC_UNIT = '#e6e4de', SKYLIGHT = '#bfe0ee';
+const CHIMNEYS = ['#9a5a44', '#b9b0a2', '#8a4f3d'];
 
-/** Octahedron tree crown centred at height y (8 triangles). */
-function crown(m: MeshBuilder, x: number, y2d: number, y: number, r: number, color: string): void {
-  const top = [x, y + r * 0.9, -y2d], bot = [x, y - r * 0.8, -y2d];
-  const ring = [[x + r, y, -y2d], [x, y, -y2d - r], [x - r, y, -y2d], [x, y, -y2d + r]];
-  for (let i = 0; i < 4; i++) {
-    const a = ring[i], c = ring[(i + 1) % 4];
-    m.tri(a, c, top, color);
-    m.tri(c, a, bot, color);
+/** Is something standing on this block's roof (another tier, a parapet slab, plant rooms, parked cars)? */
+function roofTaken(b: Building, k: Block): boolean {
+  const top = (k.y0 ?? 0) + k.h;
+  return b.blocks.some((o) => o !== k && o.h >= 0.05 && (o.y0 ?? 0) > top - 0.95 && (o.y0 ?? 0) < top + 2.6
+    && Math.abs(o.u - k.u) < (o.w + k.w) / 2 && Math.abs(o.v - k.v) < (o.d + k.d) / 2);
+}
+
+/** A parapet round a flat roof, and (on a clear roof) air-conditioning units, plus skylights on the really big ones. */
+function flatRoof(m: MeshBuilder, b: Building, k: Block, i: number, taken: boolean): void {
+  const top = (k.y0 ?? 0) + k.h, area = k.w * k.d, t = 0.4, rh = area > 2000 ? 0.9 : 0.55;
+  for (const s of [-1, 1]) {
+    const f = localPoint(b, k.u, k.v + s * (k.d / 2 - t / 2)), e = localPoint(b, k.u + s * (k.w / 2 - t / 2), k.v);
+    m.box(f.x, f.y, k.w, t, top, rh, b.ux, b.uy, k.color);
+    m.box(e.x, e.y, t, k.d - 2 * t, top, rh, b.ux, b.uy, k.color);
+  }
+  if (taken || Math.min(k.w, k.d) < 7) return;
+  const r = rng(b.id * 7919 + i * 131 + 1);
+  const n = Math.max(1, Math.min(12, Math.round(area / 260)));
+  const cols = Math.max(1, Math.round(Math.sqrt((n * k.w) / k.d))), rows = Math.ceil(n / cols);
+  for (let a = 0; a < n; a++) {
+    const u = k.u + (((a % cols) + 0.5) / cols - 0.5) * (k.w - 4) + (r() - 0.5) * 1.6;
+    const v = k.v + ((Math.floor(a / cols) + 0.5) / rows - 0.5) * (k.d - 4) + (r() - 0.5) * 1.6;
+    const big = r() < 0.3, p = localPoint(b, u, v);
+    m.box(p.x, p.y, big ? 3.2 : 2, big ? 2.2 : 1.5, top, big ? 1.5 : 1, b.ux, b.uy, AC_UNIT);
+  }
+  if (area > 3000) { // rows of skylights on big-box stores
+    for (let u = -k.w / 2 + 9; u < k.w / 2 - 6; u += 14) for (let v = -k.d / 2 + 8; v < k.d / 2 - 5; v += 16) {
+      const p = localPoint(b, k.u + u, k.v + v);
+      m.box(p.x, p.y, 2.4, 5.5, top, 0.09, b.ux, b.uy, SKYLIGHT);
+    }
+  }
+}
+
+const carModels: VTri[][] = [];
+
+/** A parked car as scenery, in the same shapes as the moving traffic. */
+function parkedCar(m: MeshBuilder, b: Building, k: Block): void {
+  const c = localPoint(b, k.u, k.v), y0 = k.y0 ?? 0;
+  const seed = Math.abs(Math.round(k.u * 13 + k.v * 7)) + b.id;
+  const flip = seed & 1 ? 1 : -1; // nose in, or backed in
+  const fx = b.vx * flip, fy = b.vy * flip;
+  const style = seed % 5 < 3 ? 0 : seed % 5 === 3 ? 1 : 2;
+  const model = (carModels[style] ??= carTris(style % CAR_STYLES));
+  const paint = new THREE.Color(k.color), col: [number, number, number] = [paint.r, paint.g, paint.b];
+  for (const t of model) {
+    const [p, q, s] = t.p.map(([x, y, z]) => [c.x + x * fx + z * fy, y0 + y, -c.y - x * fy + z * fx]);
+    m.tri(p, q, s, t.color ?? col);
   }
 }
 
 /** Window rows on every wall (or a shop-front band for retail): small static quads, merged and cached. */
 function windows(m: MeshBuilder, b: Building, k: Building['blocks'][number]): void {
-  if (k.h < 3 || b.kind === 'megamart' || b.kind === 'gas') return;
+  if (k.h < 3 || b.kind === 'gas') return;
   const retail = b.kind === 'strip' || b.kind === 'shops' || b.kind === 'burger';
-  // Local (u, v) -> three.js position at height y, pushed slightly off the wall.
-  const at = (u: number, v: number, y: number) => { const p = localPoint(b, u, v); return [p.x, y, -p.y]; };
+  const home = b.kind === 'house' || b.kind === 'rowhouse';
+  // Local (u, v) -> three.js position at height y, pushed `off` metres out from the wall.
   const sides: { u: number; v: number; tu: number; tv: number; len: number; nu: number; nv: number }[] = [
-    { u: k.u, v: k.v - k.d / 2 - 0.06, tu: 1, tv: 0, len: k.w, nu: 0, nv: -1 },
-    { u: k.u, v: k.v + k.d / 2 + 0.06, tu: 1, tv: 0, len: k.w, nu: 0, nv: 1 },
-    { u: k.u - k.w / 2 - 0.06, v: k.v, tu: 0, tv: 1, len: k.d, nu: -1, nv: 0 },
-    { u: k.u + k.w / 2 + 0.06, v: k.v, tu: 0, tv: 1, len: k.d, nu: 1, nv: 0 },
+    { u: k.u, v: k.v - k.d / 2, tu: 1, tv: 0, len: k.w, nu: 0, nv: -1 },
+    { u: k.u, v: k.v + k.d / 2, tu: 1, tv: 0, len: k.w, nu: 0, nv: 1 },
+    { u: k.u - k.w / 2, v: k.v, tu: 0, tv: 1, len: k.d, nu: -1, nv: 0 },
+    { u: k.u + k.w / 2, v: k.v, tu: 0, tv: 1, len: k.d, nu: 1, nv: 0 },
   ];
   for (const sd of sides) {
     const nx = b.ux * sd.nu + b.vx * sd.nv, ny = b.uy * sd.nu + b.vy * sd.nv;
     const normal = [nx, 0, -ny];
-    const quad = (a0: number, a1: number, y0: number, y1: number, color: string) => {
-      const p0 = at(sd.u + sd.tu * a0, sd.v + sd.tv * a0, y0), p1 = at(sd.u + sd.tu * a1, sd.v + sd.tv * a1, y0);
-      const p2 = at(sd.u + sd.tu * a1, sd.v + sd.tv * a1, y1), p3 = at(sd.u + sd.tu * a0, sd.v + sd.tv * a0, y1);
+    const quad = (a0: number, a1: number, y0: number, y1: number, color: string, off = 0.07) => {
+      const at = (a: number, y: number) => { const p = localPoint(b, sd.u + sd.tu * a + sd.nu * off, sd.v + sd.tv * a + sd.nv * off); return [p.x, y, -p.y]; };
+      const p0 = at(a0, y0), p1 = at(a1, y0), p2 = at(a1, y1), p3 = at(a0, y1);
       // Wind the quad to face outwards (so it isn't culled).
       const ex = p1[0] - p0[0], ez = p1[2] - p0[2];
       const out = ex * normal[2] - ez * normal[0] > 0; // counter-clockwise seen from outside
       if (out) m.quad(p0, p1, p2, p3, color, normal); else m.quad(p1, p0, p3, p2, color, normal);
     };
+    if (b.kind === 'megamart') { // no windows: a glazed entrance, and a pale stripe round the big box
+      if (k.d < 10) { if (sd.nv === -1) quad(-sd.len / 2 + 4, sd.len / 2 - 4, 0.4, 4.6, LOBBY); }
+      else quad(-sd.len / 2 + 0.3, sd.len / 2 - 0.3, k.h - 2.8, k.h - 1.7, '#e9edf5');
+      continue;
+    }
     if (retail) { quad(-sd.len / 2 + 1, sd.len / 2 - 1, 0.7, Math.min(2.8, k.h - 0.6), SHOPFRONT); continue; }
     const base = k.y0 ?? 0, glass = k.glass ?? GLASS, style = k.windows ?? 'grid';
     if (style === 'curtain') { // all glass, with a spandrel line every few floors
@@ -188,11 +249,15 @@ function windows(m: MeshBuilder, b: Building, k: Building['blocks'][number]): vo
     }
     const across = Math.max(1, Math.floor(sd.len / 3));
     const step = sd.len / across;
-    for (let f = 0; f < floors; f++) {
+    // Tall buildings standing on the ground have a glazed lobby instead of ground-floor windows.
+    const lobby = !home && base === 0 && k.h > 12 && sd.len > 8;
+    if (lobby) quad(-sd.len / 2 + 1.2, sd.len / 2 - 1.2, 0.5, 3.5, LOBBY);
+    for (let f = lobby ? 1 : 0; f < floors; f++) {
       const y0 = base + 1.1 + f * 3.2;
       if (y0 + 1.5 > base + k.h - 0.3) break;
       for (let i = 0; i < across; i++) {
         const mid = -sd.len / 2 + step * (i + 0.5);
+        if (home) quad(mid - 0.88, mid + 0.88, y0 - 0.18, y0 + 1.68, FRAME, 0.04); // painted frames on houses
         quad(mid - 0.7, mid + 0.7, y0, y0 + 1.5, glass);
       }
     }
@@ -266,10 +331,11 @@ export function buildSigns(buildings: Iterable<Building>): THREE.Group {
     const w = Math.min(main.w * 0.7, b.sign.text.length * 4.2);
     const h = w / 4;
     const p = localPoint(b, main.u, main.v - main.d / 2 - 0.3);
-    const mesh = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ map: signTexture(b.sign.text, b.sign.bg, b.sign.fg), side: THREE.DoubleSide }));
+    // Two faces back to back, so the name reads the right way round from behind as well.
+    const mesh = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ map: signTexture(b.sign.text, b.sign.bg, b.sign.fg) }));
     mesh.position.set(p.x, main.h + h / 2 + 0.5, -p.y);
     mesh.lookAt(p.x - b.vx * 10, main.h + h / 2 + 0.5, -(p.y - b.vy * 10));
-    group.add(mesh);
+    group.add(mesh, mesh.clone().rotateY(Math.PI));
     // A tall pylon sign by the road for big boxes
     if (b.kind === 'megamart' || b.kind === 'burger' || b.kind === 'gas') {
       const q = localPoint(b, -b.w / 2 + 6, 3);
@@ -278,7 +344,7 @@ export function buildSigns(buildings: Iterable<Building>): THREE.Group {
       const board = new THREE.Mesh(new THREE.PlaneGeometry(9, 2.4), mesh.material);
       board.position.set(q.x, 12.5, -q.y);
       board.lookAt(q.x - b.vx * 10 + b.ux * 4, 12.5, -(q.y - b.vy * 10 + b.uy * 4));
-      group.add(pole, board);
+      group.add(pole, board, board.clone().rotateY(Math.PI));
     }
   }
   return group;

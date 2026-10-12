@@ -20,7 +20,7 @@ npm run build
 |---|---|
 | Pan | Drag with Inspect, right-drag, WASD |
 | Zoom / rotate | Mouse wheel · Q / E (quarter turns) |
-| Pixel size | P cycles 2× / 3× chunky pixels and crisp full resolution |
+| Picture quality | P switches between sharp (smooth edges) and fast (for slower graphics cards) |
 | Draw a road | Pick a road type, click start, click end (keeps chaining) |
 | Curved road | C, then click start → bend point → end |
 | Bridge style | G cycles Auto / Concrete beam / Stone arch / Cast-iron truss / Suspension / Cable-stayed; inspect a bridge to rebuild it in another style |

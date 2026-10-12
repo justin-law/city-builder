@@ -1,0 +1,86 @@
+/**
+ * Vehicle models as plain triangle lists, shared by the moving traffic
+ * (carMesh.ts) and the parked scenery baked into lots (buildingMesh.ts).
+ * Local frame: x forward, y up, z to the right; metres.
+ */
+type RGB = [number, number, number];
+
+export interface VTri {
+  p: [number[], number[], number[]];
+  /** A fixed colour, or null for the vehicle's own paint. */
+  color: RGB | null;
+}
+
+export const GLASS: RGB = [0.2, 0.27, 0.36];
+const TYRE: RGB = [0.1, 0.1, 0.12], BED: RGB = [0.2, 0.2, 0.23], HEAD: RGB = [1, 0.96, 0.8], TAIL: RGB = [0.78, 0.13, 0.1], TRIM: RGB = [0.86, 0.86, 0.84];
+
+class Shape {
+  tris: VTri[] = [];
+
+  /** Quad a-b-c-d, wound to face along `out`. */
+  quad(a: number[], b: number[], c: number[], d: number[], out: number[], color: RGB | null): void {
+    const ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2], vx = d[0] - a[0], vy = d[1] - a[1], vz = d[2] - a[2];
+    const facing = (uy * vz - uz * vy) * out[0] + (uz * vx - ux * vz) * out[1] + (ux * vy - uy * vx) * out[2];
+    if (facing >= 0) this.tris.push({ p: [a, b, c], color }, { p: [a, c, d], color });
+    else this.tris.push({ p: [a, d, c], color }, { p: [a, c, b], color });
+  }
+
+  /**
+   * A box, or a frustum when the top rectangle (x2..x3, half-width w1) differs from the bottom (x0..x1, half-width w0).
+   * `side` colours the four sides, `top` the top; faces listed in `skip` (t, b) are left out.
+   */
+  hull(x0: number, x1: number, w0: number, y0: number, x2: number, x3: number, w1: number, y1: number, side: RGB | null, top: RGB | null, skip = 'b'): void {
+    const b = [[x0, y0, -w0], [x1, y0, -w0], [x1, y0, w0], [x0, y0, w0]], t = [[x2, y1, -w1], [x3, y1, -w1], [x3, y1, w1], [x2, y1, w1]];
+    if (!skip.includes('t')) this.quad(t[0], t[1], t[2], t[3], [0, 1, 0], top);
+    this.quad(b[1], b[2], t[2], t[1], [1, 0, 0], side); // front
+    this.quad(b[3], b[0], t[0], t[3], [-1, 0, 0], side); // back
+    this.quad(b[0], b[1], t[1], t[0], [0, 0, -1], side); // left
+    this.quad(b[2], b[3], t[3], t[2], [0, 0, 1], side); // right
+    if (!skip.includes('b')) this.quad(b[0], b[1], b[2], b[3], [0, -1, 0], side);
+  }
+
+  box(x0: number, x1: number, y0: number, y1: number, w: number, color: RGB | null, skip = 'b', top: RGB | null = color): void {
+    this.hull(x0, x1, w, y0, x0, x1, w, y1, color, top, skip);
+  }
+}
+
+/** Body styles. Every style has the same triangles in the same order, so the car shader can switch between them. */
+export const CAR_STYLES = 3;
+interface CarDims { L: number; W: number; belt: number; roof: number; cab: [number, number, number, number]; bed: [number, number] | null }
+const DIMS: CarDims[] = [
+  { L: 4.5, W: 1.8, belt: 0.92, roof: 1.44, cab: [-1.3, 0.95, -0.85, 0.4], bed: null }, // sedan
+  { L: 4.7, W: 1.9, belt: 1.02, roof: 1.72, cab: [-2.2, 1.05, -2.05, 0.5], bed: null }, // SUV
+  { L: 5.3, W: 1.95, belt: 1.04, roof: 1.74, cab: [-0.35, 1.3, -0.25, 0.8], bed: [-2.5, -0.5] }, // pickup
+];
+
+/** Triangles of a car. The first `CAR_LOD[0]` are the body alone, the first `CAR_LOD[1]` body and cabin. */
+export function carTris(style: number): VTri[] {
+  const d = DIMS[style % CAR_STYLES], s = new Shape(), h = d.L / 2, w = d.W / 2;
+  s.box(-h, h, 0.3, d.belt, w, null);
+  // Cabin: glass all round, leaning in towards a painted roof.
+  s.hull(d.cab[0], d.cab[1], w - 0.07, d.belt, d.cab[2], d.cab[3], w - 0.24, d.roof, GLASS, null);
+  // Wheels: two dark blocks under the body, poking out at the sides.
+  for (const x of [h - 0.95, -h + 0.95]) s.box(x - 0.36, x + 0.36, 0, 0.7, w + 0.05, TYRE, 'tb');
+  // Head and tail lights.
+  s.quad([h + 0.02, d.belt - 0.32, -w + 0.12], [h + 0.02, d.belt - 0.32, w - 0.12], [h + 0.02, d.belt - 0.1, w - 0.12], [h + 0.02, d.belt - 0.1, -w + 0.12], [1, 0, 0], HEAD);
+  s.quad([-h - 0.02, d.belt - 0.3, -w + 0.12], [-h - 0.02, d.belt - 0.3, w - 0.12], [-h - 0.02, d.belt - 0.1, w - 0.12], [-h - 0.02, d.belt - 0.1, -w + 0.12], [-1, 0, 0], TAIL);
+  // A pickup's open bed (tucked away inside the cabin on the other styles).
+  const [b0, b1] = d.bed ?? [d.cab[2] + 0.2, d.cab[2] + 0.3], by = d.bed ? d.belt + 0.02 : d.belt + 0.1, bw = d.bed ? w - 0.16 : 0.1;
+  s.quad([b0, by, -bw], [b1, by, -bw], [b1, by, bw], [b0, by, bw], [0, 1, 0], BED);
+  return s.tris;
+}
+export const CAR_LOD = [10, 20];
+
+/** A 12 m city bus. The first `BUS_LOD[0]` triangles are the body, the first `BUS_LOD[1]` add the windows. */
+export function busTris(): VTri[] {
+  const s = new Shape(), h = 5.8, w = 1.25;
+  s.box(-h, h, 0.4, 3.05, w, null, 'b', TRIM);
+  s.box(-h + 0.5, h - 1.1, 1.75, 2.7, w + 0.03, GLASS, 'tb'); // window band
+  s.box(h - 0.4, h + 0.03, 1.35, 2.75, w - 0.12, GLASS, 'tb'); // windscreen
+  for (const x of [h - 2.3, -h + 2.6]) s.box(x - 0.5, x + 0.5, 0, 0.95, w + 0.05, TYRE, 'tb');
+  s.box(-2.2, 1.2, 3.05, 3.35, 0.8, TRIM); // roof unit
+  s.quad([h + 0.04, 0.7, -w + 0.15], [h + 0.04, 0.7, w - 0.15], [h + 0.04, 0.95, w - 0.15], [h + 0.04, 0.95, -w + 0.15], [1, 0, 0], HEAD);
+  s.quad([-h - 0.02, 0.8, -w + 0.15], [-h - 0.02, 0.8, w - 0.15], [-h - 0.02, 1.1, w - 0.15], [-h - 0.02, 1.1, -w + 0.15], [-1, 0, 0], TAIL);
+  return s.tris;
+}
+export const BUS_LOD = [10, 26];

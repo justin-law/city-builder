@@ -1,66 +1,68 @@
 import * as THREE from 'three';
 import { TICK_MS } from '../config';
 import { carShadowMaterial } from './shadows';
-import { LOOK } from './toon';
+import { LOOK, TONE_GLSL } from './toon';
+import { BUS_LOD, busTris, CAR_LOD, CAR_STYLES, carTris, type VTri } from './vehicle';
 
-const COLORS = ['#d63a2f', '#f2f2ee', '#26282c', '#b9bdc2', '#2f5fb3', '#f2c230', '#2f8f5b', '#7a2f8f', '#e8742a', '#5a6b7a'];
+// Mostly white, silver and grey, as on any real road, with some colour.
+const COLORS = ['#d2473b', '#f4f2ec', '#34373d', '#c3c7cb', '#3b6cb8', '#eebf3f', '#3f9163', '#3a8f9a', '#e3803a', '#66788a', '#f4f2ec', '#c3c7cb', '#d9cdb5', '#8a2f3a'];
 
-type Part = [THREE.BoxGeometry, number, number, number];
-
-/** Car body + cabin as one non-indexed geometry, with a per-vertex "glass" flag. */
-function carGeometry(): THREE.BufferGeometry {
-  return partsGeometry([
-    [new THREE.BoxGeometry(4.4, 1.0, 1.8), 0, 0.65, 0],
-    [new THREE.BoxGeometry(2.3, 0.75, 1.6), -0.3, 1.5, 1],
-  ]);
-}
-
-/** A 12 m city bus: body with a window band. */
-export function busGeometry(): THREE.BufferGeometry {
-  return partsGeometry([
-    [new THREE.BoxGeometry(11.6, 1.6, 2.5), 0, 1.15, 0],
-    [new THREE.BoxGeometry(11.0, 0.9, 2.55), 0, 2.4, 1],
-    [new THREE.BoxGeometry(11.6, 0.35, 2.5), 0, 3.0, 0],
-  ]);
-}
-
-function partsGeometry(parts: Part[]): THREE.BufferGeometry {
-  const pos: number[] = [], nor: number[] = [], glass: number[] = [];
-  for (const [g, ox, oy, isGlass] of parts) {
-    const ng = g.toNonIndexed();
-    const p = ng.attributes.position, n = ng.attributes.normal;
-    for (let i = 0; i < p.count; i++) {
-      pos.push(p.getX(i) + ox, p.getY(i) + oy, p.getZ(i));
-      nor.push(n.getX(i), n.getY(i), n.getZ(i));
-      glass.push(isGlass);
-    }
-  }
+/** Flat-shaded geometry from triangle lists: `shapes[0]` is the base shape, the rest are alternates the shader can switch to. */
+function vehicleGeometry(shapes: VTri[][], lod: number[]): THREE.BufferGeometry {
   const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  geo.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
-  geo.setAttribute('aGlass', new THREE.Float32BufferAttribute(glass, 1));
+  shapes.forEach((tris, k) => {
+    const pos: number[] = [], nor: number[] = [], tint: number[] = [];
+    for (const t of tris) {
+      const [a, b, c] = t.p;
+      const n = new THREE.Vector3(b[0] - a[0], b[1] - a[1], b[2] - a[2]).cross(new THREE.Vector3(c[0] - a[0], c[1] - a[1], c[2] - a[2])).normalize();
+      for (const p of t.p) {
+        pos.push(p[0], p[1], p[2]);
+        nor.push(n.x, n.y, n.z);
+        tint.push(...(t.color ?? [0, 0, 0]), t.color ? 1 : 0);
+      }
+    }
+    geo.setAttribute(k ? `aPos${k}` : 'position', new THREE.Float32BufferAttribute(pos, 3));
+    geo.setAttribute(k ? `aNor${k}` : 'normal', new THREE.Float32BufferAttribute(nor, 3));
+    if (!k) geo.setAttribute('aTint', new THREE.Float32BufferAttribute(tint, 4));
+  });
+  geo.userData.lod = lod.map((n) => n * 3); // vertex counts for the simpler levels of detail
   return geo;
+}
+
+/** Cars: a sedan, an SUV and a pickup in one geometry (each car picks one). */
+function carGeometry(): THREE.BufferGeometry {
+  return vehicleGeometry(Array.from({ length: CAR_STYLES }, (_, k) => carTris(k)), CAR_LOD);
+}
+
+/** A 12 m city bus. */
+export function busGeometry(): THREE.BufferGeometry {
+  return vehicleGeometry([busTris()], BUS_LOD);
 }
 
 const vertex = /* glsl */ `
   attribute vec4 aPrev;
   attribute vec4 aCurr;
-  attribute vec3 aColor;
-  attribute float aGlass;
+  attribute vec4 aColor; // paint colour, and which body style
+  attribute vec4 aTint; // a fixed colour for glass, tyres and lights (w = 1), or the paint (w = 0)
+  #ifdef STYLES
+    attribute vec3 aPos1, aNor1, aPos2, aNor2;
+  #endif
   uniform float uAlpha;
-  uniform vec2 uSun;
-  uniform vec3 uToneTop, uToneSun, uToneShade;
+  ${TONE_GLSL}
   varying vec3 vColor;
   void main() {
+    vec3 q = position, m = normal;
+    #ifdef STYLES
+      if (aColor.w > 1.5) { q = aPos2; m = aNor2; } else if (aColor.w > 0.5) { q = aPos1; m = aNor1; }
+    #endif
     vec3 p = mix(aPrev.xyz, aCurr.xyz, uAlpha);
     float d = mod(aCurr.w - aPrev.w + 3.14159265, 6.28318531) - 3.14159265;
     float ang = aPrev.w + d * uAlpha;
     if (distance(aPrev.xyz, aCurr.xyz) > 25.0) { p = aCurr.xyz; ang = aCurr.w; } // teleports (parking) snap
     float c = cos(ang), s = sin(ang);
-    vec3 lp = vec3(position.x * c + position.z * s, position.y, -position.x * s + position.z * c);
-    vec3 n = vec3(normal.x * c + normal.z * s, normal.y, -normal.x * s + normal.z * c);
-    vec3 light = n.y > 0.8 ? uToneTop : (dot(n.xz, uSun) > 0.0 ? uToneSun : uToneShade); // the art style's tones (see toon.ts)
-    vColor = mix(aColor, vec3(0.16, 0.2, 0.26), aGlass) * light;
+    vec3 lp = vec3(q.x * c + q.z * s, q.y, -q.x * s + q.z * c);
+    vec3 n = vec3(m.x * c + m.z * s, m.y, -m.x * s + m.z * c);
+    vColor = mix(aColor.rgb, aTint.rgb, aTint.a) * toneFor(n);
     gl_Position = projectionMatrix * viewMatrix * vec4(lp + p, 1.0);
   }
 `;
@@ -77,23 +79,32 @@ const fragment = /* glsl */ `
  */
 export class CarMesh {
   readonly mesh: THREE.Mesh;
-  /** Ground-shadow twin (same instances), shown by art styles with shadows. */
+  /** Ground-shadow twin (same instances; body and cabin only). */
   readonly shadow: THREE.Mesh;
-  private geo: THREE.InstancedBufferGeometry;
+  private geo = new THREE.InstancedBufferGeometry();
+  private shadowGeo = new THREE.InstancedBufferGeometry();
   private prev!: THREE.InstancedBufferAttribute;
   private curr!: THREE.InstancedBufferAttribute;
   private capacity = 0;
   private received = 0;
   private material: THREE.ShaderMaterial;
+  private lod: number[];
+  private styles: number;
   count = 0;
 
   constructor(geometry: THREE.BufferGeometry = carGeometry(), private readonly palette: string[] = COLORS) {
-    this.geo = new THREE.InstancedBufferGeometry();
-    this.geo.copy(geometry as unknown as THREE.InstancedBufferGeometry);
-    this.material = new THREE.ShaderMaterial({ vertexShader: vertex, fragmentShader: fragment, uniforms: { ...LOOK, uAlpha: { value: 1 } } });
+    this.styles = geometry.getAttribute('aPos1') ? CAR_STYLES : 1;
+    this.lod = geometry.userData.lod;
+    for (const [name, attr] of Object.entries(geometry.attributes)) {
+      this.geo.setAttribute(name, attr);
+      if (name !== 'aTint' && !name.startsWith('aNor') && name !== 'normal') this.shadowGeo.setAttribute(name, attr);
+    }
+    this.shadowGeo.setDrawRange(0, this.lod[1]);
+    const defines: Record<string, string> = this.styles > 1 ? { STYLES: '' } : {};
+    this.material = new THREE.ShaderMaterial({ vertexShader: vertex, fragmentShader: fragment, defines, uniforms: { ...LOOK, uAlpha: { value: 1 } } });
     this.mesh = new THREE.Mesh(this.geo, this.material);
     this.mesh.frustumCulled = false;
-    this.shadow = new THREE.Mesh(this.geo, carShadowMaterial(this.material.uniforms.uAlpha));
+    this.shadow = new THREE.Mesh(this.shadowGeo, carShadowMaterial(this.material.uniforms.uAlpha, this.styles > 1));
     this.shadow.frustumCulled = false;
     this.shadow.renderOrder = 1;
     this.ensure(1024);
@@ -104,17 +115,25 @@ export class CarMesh {
     const cap = Math.ceil(n * 1.5);
     const prev = new THREE.InstancedBufferAttribute(new Float32Array(cap * 4), 4);
     const curr = new THREE.InstancedBufferAttribute(new Float32Array(cap * 4), 4);
-    const color = new THREE.InstancedBufferAttribute(new Float32Array(cap * 3), 3);
+    const color = new THREE.InstancedBufferAttribute(new Float32Array(cap * 4), 4);
     for (const a of [prev, curr]) a.setUsage(THREE.DynamicDrawUsage);
     const c = new THREE.Color();
     for (let i = 0; i < cap; i++) {
-      c.set(this.palette[(Math.imul(i + 1, 2654435761) >>> 0) % this.palette.length]);
-      color.setXYZ(i, c.r, c.g, c.b);
+      const h = Math.imul(i + 1, 2654435761) >>> 0;
+      c.set(this.palette[h % this.palette.length]);
+      // Half the fleet are sedans, the rest SUVs and pickups.
+      const k = ((Math.imul(i + 7, 40503) >>> 4) % 100) / 100;
+      color.setXYZW(i, c.r, c.g, c.b, this.styles > 1 ? (k < 0.5 ? 0 : k < 0.8 ? 1 : 2) : 0);
     }
     if (this.curr) { prev.array.set(this.curr.array as Float32Array); curr.array.set(this.curr.array as Float32Array); }
-    this.geo.setAttribute('aPrev', prev);
-    this.geo.setAttribute('aCurr', curr);
-    this.geo.setAttribute('aColor', color);
+    for (const g of [this.geo, this.shadowGeo]) {
+      g.setAttribute('aPrev', prev);
+      g.setAttribute('aCurr', curr);
+      g.setAttribute('aColor', color);
+      // three.js notes the instance capacity the first time a geometry is drawn and never looks again:
+      // without this, cars beyond that first capacity would never appear.
+      (g as unknown as { _maxInstanceCount?: number })._maxInstanceCount = cap;
+    }
     this.prev = prev;
     this.curr = curr;
     this.capacity = cap;
@@ -133,15 +152,16 @@ export class CarMesh {
     this.curr.needsUpdate = true;
     this.count = n;
     this.geo.instanceCount = n;
+    this.shadowGeo.instanceCount = n;
     this.received = performance.now();
   }
 
-  /** Level of detail: far away, draw only each vehicle's first box (the body). */
-  private low = false;
-  setLowDetail(low: boolean): void {
-    if (low === this.low) return;
-    this.low = low;
-    this.geo.setDrawRange(0, low ? 36 : Infinity);
+  /** Level of detail: 0 = everything, 1 = body and cabin (wheels and lights are too small to see), 2 = the body alone. */
+  private detail = 0;
+  setDetail(level: number): void {
+    if (level === this.detail) return;
+    this.detail = level;
+    this.geo.setDrawRange(0, level === 0 ? Infinity : this.lod[2 - level]);
   }
 
   /** Advance the interpolation factor; returns true while cars are still moving between ticks. */

@@ -11,11 +11,11 @@ import type { BuildingKind } from './buildings';
 export type ZoneId = 'res-low' | 'res-med' | 'res-high' | 'commercial' | 'office';
 
 export const ZONES: Record<ZoneId, { name: string; short: string; color: string; blurb: string }> = {
-  'res-low': { name: 'Residential: low', short: 'R1', color: '#c8f56a', blurb: 'Houses, and developers lay new subdivisions off it.' },
-  'res-med': { name: 'Residential: medium', short: 'R2', color: '#3fae49', blurb: 'Rowhouses and townhomes.' },
-  'res-high': { name: 'Residential: high', short: 'R3', color: '#1d7a3a', blurb: 'Apartment blocks.' },
-  commercial: { name: 'Commercial', short: 'C', color: '#3f8fd0', blurb: 'All retail: strip malls, fast food and gas on stroads and avenues, shop rows on streets, big boxes by deal.' },
-  office: { name: 'Office', short: 'O', color: '#e8a93a', blurb: 'Office parks; towers once there is a downtown.' },
+  'res-low': { name: 'Residential: low', short: 'R1', color: '#d6e98f', blurb: 'Houses, and developers lay new subdivisions off it.' },
+  'res-med': { name: 'Residential: medium', short: 'R2', color: '#6dbb5e', blurb: 'Rowhouses and townhomes.' },
+  'res-high': { name: 'Residential: high', short: 'R3', color: '#2f8a4a', blurb: 'Apartment blocks.' },
+  commercial: { name: 'Commercial', short: 'C', color: '#5a9fd8', blurb: 'All retail: strip malls, fast food and gas on stroads and avenues, shop rows on streets, big boxes by deal.' },
+  office: { name: 'Office', short: 'O', color: '#eab54f', blurb: 'Office parks; towers once there is a downtown.' },
 };
 export const ZONE_ORDER: ZoneId[] = ['res-low', 'res-med', 'res-high', 'commercial', 'office'];
 

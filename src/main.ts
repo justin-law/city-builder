@@ -1,3 +1,4 @@
+import '@fontsource-variable/nunito/wght.css';
 import './styles.css';
 import * as THREE from 'three';
 import { Tools } from './input/tools';
@@ -11,7 +12,6 @@ import { buildTransit } from './render/transitMesh';
 import { SignalMesh } from './render/signalMesh';
 import { holeMaterial, toonMaterial } from './render/toon';
 import { shadowOf } from './render/shadows';
-import { ART_STYLES, styleById } from './render/style';
 import { Trees } from './render/trees';
 import { buildUrbanGround, urbanCells } from './render/urban';
 import { buildWaterGeometry } from './render/water';
@@ -56,7 +56,7 @@ view.scene.add(urban);
 const markings = new THREE.Mesh(new THREE.BufferGeometry(), markingMaterial);
 markings.frustumCulled = false;
 view.scene.add(markings);
-// Keep lane lines at least ~1 low-res pixel wide (thinner ones flicker as the view moves); full detail when zoomed in.
+// Keep lane lines at least about a screen pixel wide (thinner ones flicker as the view moves); full detail when zoomed in.
 view.onPixel = (mPx) => { markingMaterial.uniforms.uMinHalf.value = mPx * 0.5; };
 view.updateCamera();
 const holes = new THREE.Mesh(new THREE.BufferGeometry(), holeMaterial());
@@ -65,33 +65,18 @@ holes.frustumCulled = false;
 view.scene.add(holes);
 // Zoning overlay: shown while the Zone tool is active (or the zone view is on).
 const zoneColors = Object.fromEntries(Object.entries(ZONES).map(([k, z]) => [k, z.color]));
-const zoneMesh = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.8, depthWrite: false }));
+const zoneMesh = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.72, depthWrite: false }));
 zoneMesh.renderOrder = 3;
 zoneMesh.frustumCulled = false;
 view.scene.add(zoneMesh);
 const rebuildZones = () => { zoneMesh.geometry.dispose(); zoneMesh.geometry = buildZoneGeometry(world.net.snapshot(), zoneColors); view.invalidate(); };
 const demolitions = new Demolitions();
 view.scene.add(demolitions.group);
-// Ground shadows (art styles that use them): twins of the meshes that stand up from the ground.
+// Ground shadows: twins of the meshes that stand up from the ground (see shadows.ts).
 const shadows = new THREE.Group();
 const roadShadow = shadowOf(roads), lotShadow = shadowOf(lots);
 shadows.add(roadShadow, lotShadow, trees.shadows, cars.shadow, buses.shadow);
 view.scene.add(shadows);
-
-// ---- art style (draft): the picker in the top bar, or ?style=<id> in the address
-const styleSel = document.getElementById('styleSel') as HTMLSelectElement;
-for (const st of ART_STYLES) styleSel.add(new Option(st.name, st.id));
-function setStyle(id: string | null): void {
-  const st = styleById(id);
-  view.setStyle(st);
-  shadows.visible = !!st.shadow;
-  styleSel.value = st.id;
-  styleSel.title = st.blurb;
-  try { localStorage.setItem('oml-style', st.id); } catch { /* private mode */ }
-  view.invalidate();
-}
-styleSel.addEventListener('change', () => { setStyle(styleSel.value); styleSel.blur(); });
-setStyle(new URLSearchParams(location.search).get('style') ?? (() => { try { return localStorage.getItem('oml-style'); } catch { return null; } })());
 view.scene.add(new THREE.Mesh(buildWaterGeometry(), staticMat)); // rivers, lakes and the sea never change
 
 // ---- simulation worker
@@ -339,9 +324,10 @@ function frame(now: number) {
   last = now;
   const moving = cars.tick(now);
   buses.tick(now);
-  const far = view.zoom > 1200; // cabins are sub-pixel from up here
-  cars.setLowDetail(far);
-  buses.setLowDetail(far);
+  const detail = view.zoom > 1200 ? 2 : view.zoom > 450 ? 1 : 0; // from far away wheels, then cabins, are smaller than a pixel
+  cars.setDetail(detail);
+  buses.setDetail(detail);
+  if (trees.setNear(view.metresPerPixel < 0.9)) view.invalidate(); // fuller trees once they are more than a few pixels across
   const wrecking = demolitions.tick(now);
   if (view.frame(moving || wrecking || turning)) frames++;
   mainMs = mainMs * 0.95 + (performance.now() - t0) * 0.05;
@@ -355,4 +341,4 @@ function frame(now: number) {
 }
 requestAnimationFrame(frame);
 
-Object.assign(window, { game: { world, view, tools, cars, buses, worker, hud, signals, trees, demolitions, setStyle } });
+Object.assign(window, { game: { world, view, tools, cars, buses, worker, hud, signals, trees, demolitions } });

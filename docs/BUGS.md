@@ -4,9 +4,6 @@ Logged for later. Newest first.
 
 ## Rendering
 
-- **MegaMart sign reads backwards.** The sign faces the parking lot, so from the
-  default camera angle we see its back, where the texture is mirrored. Fix: draw
-  the back face with its own unmirrored texture (or a blank panel).
 - **Creek loops.** Creeks are contour lines of a noise field, so some close into
   rings around a hill. Real creeks don't do that. Fix: drop contour components that
   never reach the map edge or a larger body of water, or trace creeks downhill.
