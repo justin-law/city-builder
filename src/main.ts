@@ -22,6 +22,7 @@ import type { FromWorker, ToWorker } from './sim/worker';
 import { Hud } from './ui/hud';
 import { buildDemoTown } from './world/demo';
 import { buildOldCity } from './world/oldCity';
+import { buildRegion, DOWNTOWN } from './world/region';
 import { Career } from './world/career';
 import { DAY_START } from './config';
 import { fromSave, getSave, listSaves, putSave, toSave, type SaveData } from './world/save';
@@ -79,7 +80,8 @@ const shadows = new THREE.Group();
 const roadShadow = shadowOf(roads), lotShadow = shadowOf(lots);
 shadows.add(roadShadow, lotShadow, trees.shadows, cars.shadow, buses.shadow, trucks.shadow);
 view.scene.add(shadows);
-view.scene.add(new THREE.Mesh(buildWaterGeometry(), staticMat)); // rivers, lakes and the sea never change
+const water = new THREE.Mesh(buildWaterGeometry(), staticMat); // rivers, lakes and the sea never change
+view.scene.add(water);
 
 // ---- simulation worker
 const worker = new Worker(new URL('./sim/worker.ts', import.meta.url), { type: 'module' });
@@ -245,6 +247,7 @@ const clockNow = () => hud.stats?.clock ?? DAY_START;
 
 function newGame(): void {
   if (mode === 'blank') world.commit();
+  else if (mode === 'region') buildRegion(world);
   else if (mode === 'moses') {
     buildOldCity(world);
     world.career = new Career(DAY_START);
@@ -269,13 +272,14 @@ const showLoading = (text: string) => {
 };
 async function mainMenu(): Promise<{ slot?: string; mode?: string }> {
   const saves = await listSaves().catch(() => []);
-  const names: Record<string, string> = { sandbox: 'Sprawlville', moses: 'Master Builder', blank: 'Blank map' };
+  const names: Record<string, string> = { sandbox: 'Sprawlville', moses: 'Master Builder', blank: 'Blank map', region: 'The Region' };
   const when = (t: number) => new Date(t).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
   const btn = (attr: string, title: string, sub: string) => `<button ${attr}><b>${title}</b><span>${sub}</span></button>`;
   bootBody.innerHTML = `<div class="menu">
     ${saves.map((sv) => btn(`data-slot="${sv.slot}"`, sv.slot === 'autosave' ? 'Continue' : 'Load saved city', `${names[sv.mode] ?? sv.mode} · saved ${when(sv.savedAt)}`)).join('')}
     ${btn('data-mode="sandbox"', 'New city: Sprawlville', 'A growing suburb with a highway, a downtown and a river. Keep traffic moving.')}
     ${btn('data-mode="moses"', 'Master Builder career', 'Push expressways through Old Harbor before your political capital runs out.')}
+    ${btn('data-mode="region"', 'The Region (preview)', 'Ten kilometres of open land round a downtown that is already there. The map the shared world will use.')}
     ${btn('data-mode="blank"', 'Blank map', 'Empty land, a river and the sea. Build from scratch.')}
   </div>`;
   return new Promise((resolve) => bootBody.addEventListener('click', (e) => {
@@ -294,7 +298,7 @@ if (slot) {
   if (d) loadGame(d);
   else { hud.onMessage('That save could not be found; starting a new game.', true); newGame(); }
 } else newGame();
-view.target = { x: 40, y: 0 };
+view.target = mode === 'region' ? { ...DOWNTOWN } : { x: 40, y: 0 };
 view.zoom = slot ? 600 : 330;
 view.updateCamera();
 booted = true;
@@ -333,7 +337,8 @@ function frame(now: number) {
   cars.setDetail(detail);
   buses.setDetail(detail);
   trucks.setDetail(detail);
-  if (trees.setNear(view.metresPerPixel < 0.9)) view.invalidate(); // fuller trees once they are more than a few pixels across
+  water.scale.y = Math.max(1, view.zoom / 500); // the depth bands sit millimetres apart: spread them when seen from far away, or they flicker
+  if (trees.frame(view)) view.invalidate(); // plants the tiles coming into view and picks the detail for this zoom
   const wrecking = demolitions.tick(now);
   if (view.frame(moving || wrecking || turning)) frames++;
   mainMs = mainMs * 0.95 + (performance.now() - t0) * 0.05;
@@ -347,4 +352,4 @@ function frame(now: number) {
 }
 requestAnimationFrame(frame);
 
-Object.assign(window, { game: { world, view, tools, cars, buses, trucks, worker, hud, signals, trees, demolitions } });
+Object.assign(window, { game: { world, view, tools, cars, buses, trucks, water, worker, hud, signals, trees, demolitions } });

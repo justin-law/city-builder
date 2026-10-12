@@ -161,7 +161,7 @@ export function postMaterial(): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
     uniforms: {
       tColor: { value: null }, tDepth: { value: null },
-      uTexel: { value: new THREE.Vector2() }, uRange: { value: 8000 }, uEdge: { value: 1 }, uPx: { value: 2 }, uZoom: { value: 300 },
+      uTexel: { value: new THREE.Vector2() }, uRange: { value: 8000 }, uEdge: { value: 1 }, uPx: { value: 2 }, uZoom: { value: 300 }, uDist: { value: 3000 },
       uShadow: v3(0.56, 0.61, 0.82), uAO: { value: 0.38 },
       uSat: { value: 1.08 }, uContrast: { value: 1.04 }, uBright: { value: 0.02 },
       uHaze: { value: 0.2 }, uHazeColor: { value: new THREE.Color('#d6e8f4').convertLinearToSRGB() }, // applied in screen colour
@@ -173,7 +173,7 @@ export function postMaterial(): THREE.ShaderMaterial {
     fragmentShader: /* glsl */ `
       uniform sampler2D tColor, tDepth;
       uniform vec2 uTexel;
-      uniform float uRange, uEdge, uPx, uZoom;
+      uniform float uRange, uEdge, uPx, uZoom, uDist;
       uniform vec3 uShadow, uHazeColor;
       uniform float uAO, uSat, uContrast, uBright, uHaze, uVignette;
       varying vec2 vUv;
@@ -197,8 +197,8 @@ export function postMaterial(): THREE.ShaderMaterial {
         float l = dot(c, vec3(0.299, 0.587, 0.114));
         c = mix(vec3(l), c, uSat);
         c = clamp((c - 0.5) * uContrast + 0.5 + uBright, 0.0, 1.0);
-        // Haze towards the far side of the view (the camera sits 3000 m from the centre of the screen).
-        c = mix(c, uHazeColor, uHaze * smoothstep(-0.4, 1.0, (z - 3000.0) / (1.73 * uZoom)));
+        // Haze towards the far side of the view (the camera sits uDist metres from the centre of the screen).
+        c = mix(c, uHazeColor, uHaze * smoothstep(-0.4, 1.0, (z - uDist) / (1.73 * uZoom)));
         c *= 1.0 - uVignette * smoothstep(0.3, 0.8, distance(vUv, vec2(0.5)));
         gl_FragColor = vec4(c, 1.0);
       }`,

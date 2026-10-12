@@ -3,24 +3,28 @@ import { bez, cubicLength, type Cubic } from '../net/geometry';
 
 /**
  * Rivers, lakes and the ocean. One static field over the map: metres inside the
- * nearest water body (negative on land, clamped at -60), sampled on a 4 m grid.
+ * nearest water body (negative on land, clamped at -60), sampled on an 8 m grid.
  * The map is fixed for now: an ocean along the east edge, a river winding down
- * from the north past town to an estuary in the south-east, and two lakes in
- * the west. Everything that cares about water (lots, trees, roads, the renderer)
+ * from the north past the centre to an estuary in the south-east, and lakes
+ * scattered across the region. Everything that cares about water (lots, trees, roads, the renderer)
  * reads it from here.
  */
-export const WATER_CELL = 4;
+export const WATER_CELL = 8;
 const N = Math.ceil((MAP_HALF * 2) / WATER_CELL) + 1;
 const FAR = -60;
 
 /** River centreline control points: x, y, half width (it widens downstream). */
 const RIVER: [number, number, number][] = [
+  [-350, 5300, 24], [-150, 4400, 26], [320, 3500, 28], [-40, 2500, 31],
   [250, 1600, 34], [330, 1250, 38], [470, 950, 40], [355, 640, 42], [450, 330, 45], [392, 40, 48],
-  [435, -260, 50], [345, -560, 52], [470, -880, 56], [615, -1160, 62], [860, -1265, 72], [1150, -1260, 90], [1500, -1240, 110],
+  [435, -260, 50], [345, -560, 52], [470, -880, 56], [615, -1160, 62], [860, -1265, 72], [1150, -1260, 90],
+  [1750, -1330, 95], [2500, -1720, 105], [3350, -1520, 115], [4150, -1900, 130], [5300, -2000, 150],
 ];
 const LAKES = [
   { x: -1080, y: -960, r: 175 },
   { x: -1150, y: 1010, r: 150 },
+  { x: -2650, y: 2350, r: 270 }, { x: 2900, y: 2650, r: 230 }, { x: -3350, y: -1850, r: 310 }, { x: 1850, y: -3500, r: 250 },
+  { x: -1500, y: 3950, r: 210 }, { x: 3550, y: 650, r: 190 }, { x: -4050, y: 700, r: 240 }, { x: 250, y: -4250, r: 220 },
 ];
 
 function hash(x: number, y: number): number {
@@ -36,7 +40,7 @@ function noise(x: number, y: number): number {
 }
 
 /** x of the coastline at latitude y. */
-export const coastX = (y: number) => 1290 + 55 * Math.sin(y / 260 + 1) + 70 * (noise(y / 140, 3.5) - 0.5);
+export const coastX = (y: number) => 4560 + 150 * Math.sin(y / 900 + 2) + 55 * Math.sin(y / 260 + 1) + 70 * (noise(y / 140, 3.5) - 0.5);
 
 /** The river as dense samples (Catmull-Rom through the control points). */
 function riverSamples(): { x: number; y: number; hw: number }[] {
@@ -61,17 +65,20 @@ let field: Float32Array | null = null;
 function build(): Float32Array {
   const f = new Float32Array(N * N).fill(FAR);
   const at = (i: number) => -MAP_HALF + i * WATER_CELL;
-  // Ocean and lakes: closed-form, every grid point.
+  // Ocean: closed-form, every grid point.
   for (let j = 0; j < N; j++) {
     const y = at(j), cx = coastX(y);
-    for (let i = 0; i < N; i++) {
-      const x = at(i);
-      let v = x - cx;
-      for (const l of LAKES) {
-        const rr = l.r * (0.75 + 0.45 * noise(x / 80 + l.x, y / 80));
-        v = Math.max(v, rr - Math.hypot(x - l.x, y - l.y));
-      }
-      f[j * N + i] = Math.max(FAR, v);
+    for (let i = 0; i < N; i++) f[j * N + i] = Math.max(FAR, at(i) - cx);
+  }
+  // Lakes: each one over its own patch of the grid.
+  for (const l of LAKES) {
+    const R = l.r * 1.2 - FAR;
+    const i0 = Math.max(0, Math.floor((l.x - R + MAP_HALF) / WATER_CELL)), i1 = Math.min(N - 1, Math.ceil((l.x + R + MAP_HALF) / WATER_CELL));
+    const j0 = Math.max(0, Math.floor((l.y - R + MAP_HALF) / WATER_CELL)), j1 = Math.min(N - 1, Math.ceil((l.y + R + MAP_HALF) / WATER_CELL));
+    for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+      const x = at(i), y = at(j);
+      const v = l.r * (0.75 + 0.45 * noise(x / 80 + l.x, y / 80)) - Math.hypot(x - l.x, y - l.y);
+      if (v > f[j * N + i]) f[j * N + i] = v;
     }
   }
   // River: stamp each sample's disc, keeping the deepest value.

@@ -41,10 +41,11 @@ style system they lived in, are in git at commit `36f08b9`.
 
 - **Trees** (`src/render/trees.ts`, `src/render/foliage.ts`): three kinds, a
   spreading broadleaf, a tall broadleaf and a tiered conifer, built from
-  20-sided leafy blobs and cones with brown trunks. Zoomed in, the map is cut
-  into 500 m tiles of these fuller trees (30 to 70 triangles each) and only the
-  tiles on screen are drawn. Zoomed out, every tree is a dozen triangles in
-  three draws. Yard, street and median trees use the same leafy blob.
+  20-sided leafy blobs and cones with brown trunks. The map is cut into 500 m
+  tiles; a tile is planted the first time the camera comes near it, and only
+  tiles on screen are drawn. Up close each tree is 30 to 70 triangles, further
+  out a dozen, and from very far away (smaller than a pixel) none are drawn.
+  Yard, street and median trees use the same leafy blob.
 - **Vehicles** (`src/render/vehicle.ts`): one model with three body shapes
   (sedan, SUV, pickup) sharing the same triangles, so the car shader can give
   each car a shape as well as a colour. Sloped glass, wheels, head and tail

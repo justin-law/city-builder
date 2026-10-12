@@ -14,7 +14,7 @@ const BANDS: { th: number; y: number; color: string }[] = [
   { th: 9, y: 0.028, color: '#3fa6dc' },
   { th: 28, y: 0.034, color: '#2c82c6' }, // deep channel and open sea
 ];
-const STEP = 2; // grid cells per marching-squares cell (8 m)
+const STEP = 1; // grid cells per marching-squares cell (8 m)
 
 export function buildWaterGeometry(): THREE.BufferGeometry {
   const { f, n, cell } = waterGrid();

@@ -1,5 +1,5 @@
 /** World is measured in metres; the map spans ±MAP_HALF on both axes. */
-export const MAP_HALF = 1500;
+export const MAP_HALF = 5000;
 /** Height of one elevation level (overpasses), in metres. */
 export const LEVEL_H = 8;
 export const LANE_W = 3.5;

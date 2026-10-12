@@ -52,7 +52,7 @@ export class View {
     this.post.uniforms.tDepth.value = this.target_.depthTexture;
     this.postScene.add(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), this.post));
 
-    const ground = new THREE.Mesh(new THREE.PlaneGeometry(MAP_HALF * 2.4, MAP_HALF * 2.4), this.grass);
+    const ground = new THREE.Mesh(new THREE.PlaneGeometry(MAP_HALF * 2, MAP_HALF * 2), this.grass);
     ground.rotation.x = -Math.PI / 2;
     ground.position.y = -0.05;
     ground.renderOrder = -2; // first: tunnel cuttings punch holes in it (see holeMaterial)
@@ -94,8 +94,12 @@ export class View {
     this.camera.right = this.zoom * aspect;
     this.camera.top = this.zoom;
     this.camera.bottom = -this.zoom;
+    // The camera stands back far enough to see the whole view, and the depth range is kept as tight as the
+    // view allows: depth precision is what keeps thin layers (water bands, road markings) apart from far away.
+    const reach = this.zoom * 1.75 + 1200, d = reach + 600;
+    this.camera.near = d - reach;
+    this.camera.far = d + reach;
     this.camera.updateProjectionMatrix();
-    const d = 3000;
     // Snap the camera to whole rendered pixels, so panning shifts the picture
     // by exact pixels instead of re-sampling it (no shimmer).
     const mPx = (this.zoom * 2) / Math.max(1, this.target_.height);
@@ -111,12 +115,22 @@ export class View {
     this.post.uniforms.uRange.value = this.camera.far - this.camera.near;
     this.post.uniforms.uEdge.value = Math.max(0.6 * Math.min(1, this.css), mPx * 1.2);
     this.post.uniforms.uZoom.value = this.zoom;
+    this.post.uniforms.uDist.value = d - this.camera.near; // depth of the middle of the view
     this.needsRender = true;
   }
 
   /** Metres of ground across one screen (CSS) pixel. */
   get metresPerPixel(): number {
     return (this.zoom * 2) / (this.host.clientHeight || 1);
+  }
+
+  /** The patch of ground on screen, as a bounding box (2D, y north). */
+  groundBounds(): { x0: number; x1: number; y0: number; y1: number } {
+    const aspect = (this.host.clientWidth || 1) / (this.host.clientHeight || 1);
+    const { rx, ry, fx, fy } = this.axes();
+    const a = this.zoom * aspect, b = this.zoom / Math.sin(PITCH);
+    const dx = Math.abs(rx) * a + Math.abs(fx) * b, dy = Math.abs(ry) * a + Math.abs(fy) * b;
+    return { x0: this.target.x - dx, x1: this.target.x + dx, y0: this.target.y - dy, y1: this.target.y + dy };
   }
 
   /** Point on the horizontal plane at `height` under screen position (x, y). */
@@ -150,7 +164,7 @@ export class View {
 
   zoomAt(factor: number, sx: number, sy: number): void {
     const before = this.pick(sx, sy);
-    this.zoom = THREE.MathUtils.clamp(this.zoom * factor, 25, 1600);
+    this.zoom = THREE.MathUtils.clamp(this.zoom * factor, 25, MAP_HALF * 1.05);
     this.updateCamera();
     const after = this.pick(sx, sy);
     if (before && after) {

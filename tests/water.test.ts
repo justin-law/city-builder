@@ -7,7 +7,7 @@ import { World } from '../src/world/world';
 
 describe('water and bridges', () => {
   it('has a sea in the east, a river and lakes, and dry land in town', () => {
-    expect(isWater(1450, 0)).toBe(true); // ocean
+    expect(isWater(4900, 0)).toBe(true); // ocean
     expect(isWater(-1080, -960)).toBe(true); // west lake
     expect(isWater(0, 0)).toBe(false); // town centre
     expect(waterSpans(straight({ x: 0, y: 0 }, { x: 800, y: 0 })).length).toBe(1); // the river crosses the stroad

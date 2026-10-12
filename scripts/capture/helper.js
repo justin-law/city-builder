@@ -9,7 +9,8 @@
 
   window.look = (x, y, z, yaw) => {
     const v = game.view; v.resize(); v.target = { x, y }; v.zoom = z; if (yaw !== undefined) v.yaw = yaw; v.updateCamera();
-    game.trees.setNear(v.metresPerPixel < 0.9);
+    game.trees.frame(v, true);
+    if (game.water) game.water.scale.y = Math.max(1, z / 500);
     const d = z > 1200 ? 2 : z > 450 ? 1 : 0; game.cars.setDetail(d); game.buses.setDetail(d);
     const zones = game.tools.tool === 'zone' || game.hud.zoneView;
     for (const c of v.scene.children) if (c.renderOrder === 3 && c.material && c.material.vertexColors && c.material.transparent) c.visible = zones;

@@ -301,7 +301,7 @@ export class Hud {
 
   async newGameMenu(): Promise<void> {
     const saves = (await this.listSaves?.().catch(() => [])) ?? [];
-    const label: Record<string, string> = { sandbox: 'Sprawlville', moses: 'Master Builder', blank: 'Blank map' };
+    const label: Record<string, string> = { sandbox: 'Sprawlville', moses: 'Master Builder', blank: 'Blank map', region: 'The Region' };
     const loads = saves.map((s) => `<button data-load="${s.slot}"><b>Load ${s.slot === 'autosave' ? 'autosave' : 'saved game'}</b><span>${label[s.mode] ?? s.mode} · ${clockLabel(s.clock)} · saved ${new Date(s.savedAt).toLocaleString()}</span></button>`).join('');
     $('modalCard').innerHTML = `<h2>Menu</h2><div class="modes">
       <button data-save><b>Save game</b><span>Keep this city in this browser. The game also autosaves at the end of every day.</span></button>
@@ -312,6 +312,7 @@ export class Hud {
     </div><h2 style="margin-top:16px">New game</h2><p>Your current city will be lost unless you save it.</p><div class="modes">
       <button data-mode="sandbox"><b>Sandbox: Sprawlville</b><span>A young car suburb with a stroad, big boxes and an elevated highway. Grow it however you like.</span></button>
       <button data-mode="moses"><b>Career: Master Builder</b><span>Old Harbor, a dense pre-war grid with no expressways. ${CAREER.days} days, a mandate to modernise, and political capital to spend on the homes in your way.</span></button>
+      <button data-mode="region"><b>The Region (preview)</b><span>Ten kilometres of open land round a downtown that is already there. The map the shared world will use.</span></button>
       <button data-mode="blank"><b>Blank map</b><span>Nothing but grass and a budget.</span></button>
     </div><div class="acts" style="margin-top:12px"><button data-close>Cancel</button></div>`;
     $('modal').classList.remove('hidden');
