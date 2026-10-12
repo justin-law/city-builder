@@ -4,6 +4,7 @@ import { bez } from '../net/geometry';
 import type { RoadNetwork } from '../net/network';
 import { lotCorners, type Building } from '../world/buildings';
 import { MeshBuilder } from './meshBuilder';
+import { shadowOf } from './shadows';
 import { toonMaterial } from './toon';
 import { isUrbanCell } from './urban';
 import { waterDepth } from '../world/water';
@@ -82,6 +83,8 @@ export class Trees {
   private geos = [broadleaf(), conifer()];
   private mat = toonMaterial();
   private meshes: THREE.InstancedMesh[] = [];
+  /** Ground-shadow twins of the tree meshes (shown by art styles with shadows). */
+  readonly shadows = new THREE.Group();
   private key = '';
   /** Every potential tree (fixed for the whole game): cell index, kind, 16-float matrix, colour. */
   private cand: { cell: Int32Array; kind: Uint8Array; mat: Float32Array; col: Float32Array; water: Int32Array } | null = null;
@@ -168,6 +171,8 @@ export class Trees {
       (m.instanceColor!.array as Float32Array).set(cd.col.subarray(t * 3, t * 3 + 3), i * 3);
     }
     this.group.add(...this.meshes);
+    this.shadows.clear();
+    this.shadows.add(...this.meshes.map((m) => shadowOf(m)));
     this.buildWater(cd.water, free);
   }
 

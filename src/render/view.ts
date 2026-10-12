@@ -1,7 +1,9 @@
 import * as THREE from 'three';
 import { MAP_HALF } from '../config';
 import type { V2 } from '../net/geometry';
-import { grassMaterial, postMaterial } from './toon';
+import { setSun } from './shadows';
+import { ART_STYLES, type ArtStyle } from './style';
+import { grassMaterial, LOOK, postMaterial, SUN } from './toon';
 
 /** 2:1 dimetric, like RollerCoaster Tycoon. */
 const PITCH = THREE.MathUtils.degToRad(30);
@@ -20,8 +22,10 @@ export class View {
   yaw = THREE.MathUtils.degToRad(45);
   private needsRender = true;
   private raycaster = new THREE.Raycaster();
-  /** Screen pixels per rendered pixel: the chunky pixel-art look, and 4-9x less GPU fill. */
+  /** Screen pixels per rendered pixel: 2 is the chunky pixel-art look (and 4x less GPU fill); below 1 supersamples. */
   pixelScale = 2;
+  /** The art style in use (see style.ts). */
+  style: ArtStyle = ART_STYLES[0];
   /** Dark edge lines on silhouettes and creases. */
   outlines = true;
   private target_ = new THREE.WebGLRenderTarget(1, 1, { depthBuffer: true, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter });
@@ -66,14 +70,71 @@ export class View {
     this.needsRender = true;
   }
 
+  /** Switch art style: shading tones, ground, shadows, the final pass and the render resolution. */
+  setStyle(st: ArtStyle): void {
+    this.style = st;
+    const smooth = st.pixel === 'smooth';
+    this.renderer.domElement.style.imageRendering = smooth ? 'auto' : 'pixelated';
+    const filter = smooth ? THREE.LinearFilter : THREE.NearestFilter;
+    this.target_.texture.minFilter = filter;
+    this.target_.texture.magFilter = filter;
+    this.target_.dispose(); // re-created with the new filtering on the next frame
+    this.renderer.setClearColor(st.sky);
+
+    SUN.set(st.sun[0], st.sun[1]).normalize();
+    setSun(SUN, st.elevation);
+    LOOK.uToneTop.value.set(...st.tones.top);
+    LOOK.uToneSlope.value.set(...st.tones.slope);
+    LOOK.uToneSlopeShade.value.set(...st.tones.slopeShade);
+    LOOK.uToneSun.value.set(...st.tones.sun);
+    LOOK.uToneShade.value.set(...st.tones.shade);
+    LOOK.uSoft.value = st.tones.soft;
+    LOOK.uPaveMix.value = st.paving ? 1 : 0;
+    if (st.paving) { LOOK.uPaveDark.value.set(st.paving.dark); LOOK.uPaveLight.value.set(st.paving.light); }
+
+    const g = this.grass.uniforms;
+    g.uG0.value.set(...st.ground.base); g.uG1.value.set(...st.ground.dark); g.uG2.value.set(...st.ground.light);
+    g.uSpeckle.value = st.ground.speckle; g.uPatch.value = st.ground.patch; g.uPatchSoft.value = st.ground.patchSoft;
+
+    // Final pass. Ink is mixed in linear colour; wash and haze are applied after the conversion to screen colour.
+    const u = this.post.uniforms, screen = (hex: string) => { const c = new THREE.Color(hex).convertLinearToSRGB(); return [c.r, c.g, c.b] as const; };
+    u.uInkMix.value = st.outline.ink ? 1 : 0;
+    if (st.outline.ink) { const c = new THREE.Color(st.outline.ink); u.uInk.value.set(c.r, c.g, c.b); }
+    u.uWobble.value = st.outline.wobble;
+    u.uShadow.value.set(...(st.shadow?.tint ?? [1, 1, 1]));
+    u.uShadowSoft.value = st.shadow?.soft ?? 0;
+    u.uHatch.value = st.shadow?.hatch ?? 0;
+    u.uAO.value = st.ao;
+    u.uSat.value = st.sat; u.uContrast.value = st.contrast; u.uBright.value = st.bright;
+    u.uLift.value = st.wash?.amount ?? 0;
+    if (st.wash) u.uWash.value.set(...screen(st.wash.color));
+    u.uHaze.value = st.haze?.amount ?? 0;
+    if (st.haze) u.uHazeColor.value.set(...screen(st.haze.color));
+    u.uVignette.value = st.vignette; u.uTilt.value = st.tilt; u.uPaper.value = st.paper;
+    u.uLevels.value = st.levels; u.uDither.value = st.dither;
+
+    // Smooth styles render at 2x or more and let the browser filter the picture down (anti-aliasing).
+    this.pixelScale = smooth ? 0 : (st.pixel as number);
+    this.resize();
+  }
+
   resize(): void {
-    const s = Math.max(1, this.pixelScale);
+    let s = this.pixelScale;
+    if (s <= 0) {
+      const px = Math.max(1, this.host.clientWidth * this.host.clientHeight);
+      s = 1 / Math.max(1, Math.min(Math.max(2, window.devicePixelRatio || 1), Math.sqrt(9e6 / px))); // at most ~9 million pixels
+    }
+    this.css = s;
     const w = Math.max(1, Math.round(this.host.clientWidth / s)), h = Math.max(1, Math.round(this.host.clientHeight / s));
     this.renderer.setSize(w, h, false);
     this.target_.setSize(w, h);
     this.post.uniforms.uTexel.value.set(1 / w, 1 / h);
+    this.post.uniforms.uPx.value = 1 / s;
     this.updateCamera();
   }
+
+  /** Screen (CSS) pixels per rendered pixel right now. */
+  private css = 2;
 
   setPixelScale(s: number): void {
     this.pixelScale = s;
@@ -95,7 +156,7 @@ export class View {
     const mPxX = (this.camera.right - this.camera.left) / Math.max(1, this.target_.width); // can differ slightly from mPx after rounding
     const { rx, ry, fx, fy } = this.axes();
     const along = Math.round((this.target.x * rx + this.target.y * ry) / mPxX) * mPxX;
-    this.onPixel?.(mPx);
+    this.onPixel?.(mPx * Math.max(1, 0.8 / this.css)); // lane lines stay about a screen pixel wide when supersampling
     const step = mPx / Math.sin(PITCH), up = Math.round((this.target.x * fx + this.target.y * fy) / step) * step;
     const tx = rx * along + fx * up, tz = -(ry * along + fy * up);
     this.camera.position.set(tx + Math.sin(this.yaw) * Math.cos(PITCH) * d, Math.sin(PITCH) * d, tz + Math.cos(this.yaw) * Math.cos(PITCH) * d);
@@ -103,7 +164,11 @@ export class View {
     // Edge threshold tracks how many metres one rendered pixel covers.
     const mPerPx = (this.zoom * 2) / Math.max(1, this.target_.height);
     this.post.uniforms.uRange.value = this.camera.far - this.camera.near;
-    this.post.uniforms.uEdge.value = Math.max(0.6, mPerPx * 1.2);
+    this.post.uniforms.uEdge.value = Math.max(0.6 * Math.min(1, this.css), mPerPx * 1.2);
+    // Sharp styles thin their lines as you zoom out, so small things (trees, cars) aren't swallowed by ink.
+    const thin = this.style.pixel === 'smooth' ? THREE.MathUtils.clamp(150 / this.zoom, 0.5, 1) : 1;
+    this.post.uniforms.uLine.value = Math.max(1, (this.style.outline.width * thin) / this.css);
+    this.post.uniforms.uZoom.value = this.zoom;
     this.grass.uniforms.uZoom.value = this.zoom;
     this.grass.uniforms.uCell.value = Math.pow(2, Math.round(Math.log2(Math.max(0.25, mPerPx * 1.5)))); // power-of-two steps: no crawling while zooming
     this.needsRender = true;
@@ -179,7 +244,9 @@ export class View {
   frame(force: boolean): boolean {
     if (!force && !this.needsRender) return false;
     this.needsRender = false;
-    this.post.uniforms.uOutline.value = this.outlines ? 1 : 0;
+    // Sharp styles also fade their lines when zoomed far out, where every tree and kerb would otherwise turn to ink.
+    const fade = this.style.pixel === 'smooth' ? THREE.MathUtils.clamp(300 / this.zoom, 0.3, 1) : 1;
+    this.post.uniforms.uOutline.value = this.outlines ? this.style.outline.strength * fade : 0;
     this.renderer.info.reset();
     this.renderer.setRenderTarget(this.target_);
     this.renderer.render(this.scene, this.camera);

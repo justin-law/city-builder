@@ -10,6 +10,8 @@ import { busGeometry, CarMesh } from './render/carMesh';
 import { buildTransit } from './render/transitMesh';
 import { SignalMesh } from './render/signalMesh';
 import { holeMaterial, toonMaterial } from './render/toon';
+import { shadowOf } from './render/shadows';
+import { ART_STYLES, styleById } from './render/style';
 import { Trees } from './render/trees';
 import { buildUrbanGround, urbanCells } from './render/urban';
 import { buildWaterGeometry } from './render/water';
@@ -30,8 +32,8 @@ const view = new View(document.getElementById('game')!);
 const world = new World();
 
 // ---- static scenery (rebuilt only when the world changes)
-const staticMat = toonMaterial();
-const roads = new THREE.Mesh(new THREE.BufferGeometry(), staticMat);
+const staticMat = toonMaterial({ paving: 'ground' });
+const roads = new THREE.Mesh(new THREE.BufferGeometry(), toonMaterial({ paving: 'all' }));
 const lots = new THREE.Mesh(new THREE.BufferGeometry(), staticMat);
 let signs = new THREE.Group();
 let overlay: TrafficOverlay | null = null;
@@ -70,6 +72,26 @@ view.scene.add(zoneMesh);
 const rebuildZones = () => { zoneMesh.geometry.dispose(); zoneMesh.geometry = buildZoneGeometry(world.net.snapshot(), zoneColors); view.invalidate(); };
 const demolitions = new Demolitions();
 view.scene.add(demolitions.group);
+// Ground shadows (art styles that use them): twins of the meshes that stand up from the ground.
+const shadows = new THREE.Group();
+const roadShadow = shadowOf(roads), lotShadow = shadowOf(lots);
+shadows.add(roadShadow, lotShadow, trees.shadows, cars.shadow, buses.shadow);
+view.scene.add(shadows);
+
+// ---- art style (draft): the picker in the top bar, or ?style=<id> in the address
+const styleSel = document.getElementById('styleSel') as HTMLSelectElement;
+for (const st of ART_STYLES) styleSel.add(new Option(st.name, st.id));
+function setStyle(id: string | null): void {
+  const st = styleById(id);
+  view.setStyle(st);
+  shadows.visible = !!st.shadow;
+  styleSel.value = st.id;
+  styleSel.title = st.blurb;
+  try { localStorage.setItem('oml-style', st.id); } catch { /* private mode */ }
+  view.invalidate();
+}
+styleSel.addEventListener('change', () => { setStyle(styleSel.value); styleSel.blur(); });
+setStyle(new URLSearchParams(location.search).get('style') ?? (() => { try { return localStorage.getItem('oml-style'); } catch { return null; } })());
 view.scene.add(new THREE.Mesh(buildWaterGeometry(), staticMat)); // rivers, lakes and the sea never change
 
 // ---- simulation worker
@@ -187,6 +209,8 @@ world.onChange = () => {
   markings.geometry = roads.geometry.userData.marks;
   lots.geometry.dispose();
   lots.geometry = buildBuildingGeometry(world.buildings.values());
+  roadShadow.geometry = roads.geometry; // the shadow twins follow the rebuilt meshes
+  lotShadow.geometry = lots.geometry;
   const cells = urbanCells(world.buildings.values());
   urban.geometry.dispose();
   urban.geometry = buildUrbanGround(cells);
@@ -331,4 +355,4 @@ function frame(now: number) {
 }
 requestAnimationFrame(frame);
 
-Object.assign(window, { game: { world, view, tools, cars, buses, worker, hud, signals, trees, demolitions } });
+Object.assign(window, { game: { world, view, tools, cars, buses, worker, hud, signals, trees, demolitions, setStyle } });

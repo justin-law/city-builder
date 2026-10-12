@@ -1,5 +1,7 @@
 import * as THREE from 'three';
 import { TICK_MS } from '../config';
+import { carShadowMaterial } from './shadows';
+import { LOOK } from './toon';
 
 const COLORS = ['#d63a2f', '#f2f2ee', '#26282c', '#b9bdc2', '#2f5fb3', '#f2c230', '#2f8f5b', '#7a2f8f', '#e8742a', '#5a6b7a'];
 
@@ -46,6 +48,8 @@ const vertex = /* glsl */ `
   attribute vec3 aColor;
   attribute float aGlass;
   uniform float uAlpha;
+  uniform vec2 uSun;
+  uniform vec3 uToneTop, uToneSun, uToneShade;
   varying vec3 vColor;
   void main() {
     vec3 p = mix(aPrev.xyz, aCurr.xyz, uAlpha);
@@ -55,7 +59,7 @@ const vertex = /* glsl */ `
     float c = cos(ang), s = sin(ang);
     vec3 lp = vec3(position.x * c + position.z * s, position.y, -position.x * s + position.z * c);
     vec3 n = vec3(normal.x * c + normal.z * s, normal.y, -normal.x * s + normal.z * c);
-    vec3 light = n.y > 0.8 ? vec3(1.0) : (dot(n.xz, vec2(0.55, 0.83)) > 0.0 ? vec3(0.9, 0.84, 0.74) : vec3(0.5, 0.56, 0.74)); // warm light, cool shade
+    vec3 light = n.y > 0.8 ? uToneTop : (dot(n.xz, uSun) > 0.0 ? uToneSun : uToneShade); // the art style's tones (see toon.ts)
     vColor = mix(aColor, vec3(0.16, 0.2, 0.26), aGlass) * light;
     gl_Position = projectionMatrix * viewMatrix * vec4(lp + p, 1.0);
   }
@@ -73,6 +77,8 @@ const fragment = /* glsl */ `
  */
 export class CarMesh {
   readonly mesh: THREE.Mesh;
+  /** Ground-shadow twin (same instances), shown by art styles with shadows. */
+  readonly shadow: THREE.Mesh;
   private geo: THREE.InstancedBufferGeometry;
   private prev!: THREE.InstancedBufferAttribute;
   private curr!: THREE.InstancedBufferAttribute;
@@ -84,9 +90,12 @@ export class CarMesh {
   constructor(geometry: THREE.BufferGeometry = carGeometry(), private readonly palette: string[] = COLORS) {
     this.geo = new THREE.InstancedBufferGeometry();
     this.geo.copy(geometry as unknown as THREE.InstancedBufferGeometry);
-    this.material = new THREE.ShaderMaterial({ vertexShader: vertex, fragmentShader: fragment, uniforms: { uAlpha: { value: 1 } } });
+    this.material = new THREE.ShaderMaterial({ vertexShader: vertex, fragmentShader: fragment, uniforms: { ...LOOK, uAlpha: { value: 1 } } });
     this.mesh = new THREE.Mesh(this.geo, this.material);
     this.mesh.frustumCulled = false;
+    this.shadow = new THREE.Mesh(this.geo, carShadowMaterial(this.material.uniforms.uAlpha));
+    this.shadow.frustumCulled = false;
+    this.shadow.renderOrder = 1;
     this.ensure(1024);
   }
 
