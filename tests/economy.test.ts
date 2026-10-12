@@ -7,7 +7,7 @@ import { World } from '../src/world/world';
 
 const stats = (clock: number, metres = 0, over: Partial<SimStats> = {}): SimStats => ({
   clock, driving: 100, parked: 0, drivers: 100, tripsToday: 0, metres, hwMetres: 0, employed: 80, jobs: 100,
-  avgTrip: 200, avgSpeed: 10, induced: 1, failedParking: 0, stepMs: 0, rides: 0, riding: 0, waiting: 0, taxis: 0, buses: 0, ...over,
+  avgTrip: 200, avgSpeed: 10, induced: 1, failedParking: 0, stepMs: 0, rides: 0, riding: 0, waiting: 0, taxis: 0, buses: 0, trucks: 0, ...over,
 });
 
 describe('economy', () => {

@@ -10,7 +10,7 @@ export type ToWorker =
   | { type: 'clock'; t: number };
 
 export type FromWorker =
-  | { type: 'cars'; buf: ArrayBuffer; n: number; nPeople: number; simMs: number; lights: Uint8Array }
+  | { type: 'cars'; buf: ArrayBuffer; n: number; nCars: number; nPeople: number; simMs: number; lights: Uint8Array }
   | { type: 'stats'; stats: ReturnType<TrafficSim['stats']>; edgeRatio: Float32Array; edgeVol: Float32Array; occupancy: Int32Array; jDelay: Float32Array; jQueue: Float32Array; visits: Int32Array; buildingIds: Int32Array; lineRides: Int32Array; lineIds: Int32Array }
   | { type: 'junctions'; info: JunctionInfo };
 
@@ -53,7 +53,7 @@ function tick() {
     let buf = pool.pop();
     if (!buf || buf.byteLength < need) buf = new ArrayBuffer(need * 1.25);
     sim.writePositions(new Float32Array(buf, 0, sim.n * 4));
-    const msg: FromWorker = { type: 'cars', buf, n: sim.n, nPeople: sim.nPeople, simMs, lights: lights() };
+    const msg: FromWorker = { type: 'cars', buf, n: sim.n, nCars: sim.nCars, nPeople: sim.nPeople, simMs, lights: lights() };
     (self as DedicatedWorkerGlobalScope).postMessage(msg, [buf]);
   }
   if (ticks++ % 10 === 0) sendStats();

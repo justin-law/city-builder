@@ -84,3 +84,18 @@ export function busTris(): VTri[] {
   return s.tris;
 }
 export const BUS_LOD = [10, 26];
+
+/** A 14 m articulated truck, drawn rigid: a white box trailer behind a painted cab. First the trailer, then the cab, then the rest. */
+export function truckTris(): VTri[] {
+  const s = new Shape(), w = 1.28, BOX: RGB = [0.92, 0.93, 0.93], FRAME: RGB = [0.22, 0.23, 0.26];
+  s.box(-7, 3.7, 1.25, 4.05, w, BOX);
+  s.box(4.3, 7, 0.75, 3.2, w - 0.04, null);
+  s.box(6.6, 7.03, 1.9, 3.0, w - 0.14, GLASS, 'tb'); // windscreen
+  s.box(5.2, 6.6, 1.9, 2.95, w - 0.01, GLASS, 'tb'); // side windows
+  s.box(-6.6, 4.6, 0.75, 1.25, 0.55, FRAME, 'tb'); // chassis
+  for (const x of [5.6, 2.9, -4.6, -5.9]) s.box(x - 0.52, x + 0.52, 0, 1.04, w + 0.03, TYRE, 'tb');
+  s.quad([7.04, 0.95, -w + 0.15], [7.04, 0.95, w - 0.15], [7.04, 1.25, w - 0.15], [7.04, 1.25, -w + 0.15], [1, 0, 0], HEAD);
+  s.quad([-7.02, 1.3, -w + 0.1], [-7.02, 1.3, w - 0.1], [-7.02, 1.55, w - 0.1], [-7.02, 1.55, -w + 0.1], [-1, 0, 0], TAIL);
+  return s.tris;
+}
+export const TRUCK_LOD = [10, 20];

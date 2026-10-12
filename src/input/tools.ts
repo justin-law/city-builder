@@ -762,4 +762,4 @@ export class Tools {
   }
 }
 
-const KIND_NAMES: Record<string, string> = { house: 'Home', rowhouse: 'Rowhouse block', apartments: 'Apartment block', megamart: 'MegaMart', office: 'Office park', tower: 'Office tower', strip: 'Strip mall', shops: 'Shop row', burger: 'Fast food', gas: 'Gas station', school: 'High school' };
+const KIND_NAMES: Record<string, string> = { house: 'Home', rowhouse: 'Rowhouse block', apartments: 'Apartment block', megamart: 'MegaMart', office: 'Office park', tower: 'Office tower', strip: 'Strip mall', shops: 'Shop row', burger: 'Fast food', gas: 'Gas station', school: 'High school', warehouse: 'Warehouse', factory: 'Factory' };

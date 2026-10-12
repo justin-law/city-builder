@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { TICK_MS } from '../config';
 import { carShadowMaterial } from './shadows';
 import { LOOK, TONE_GLSL } from './toon';
-import { BUS_LOD, busTris, CAR_LOD, CAR_STYLES, carTris, type VTri } from './vehicle';
+import { BUS_LOD, busTris, CAR_LOD, CAR_STYLES, carTris, TRUCK_LOD, truckTris, type VTri } from './vehicle';
 
 // Mostly white, silver and grey, as on any real road, with some colour.
 const COLORS = ['#d2473b', '#f4f2ec', '#34373d', '#c3c7cb', '#3b6cb8', '#eebf3f', '#3f9163', '#3a8f9a', '#e3803a', '#66788a', '#f4f2ec', '#c3c7cb', '#d9cdb5', '#8a2f3a'];
@@ -38,6 +38,12 @@ function carGeometry(): THREE.BufferGeometry {
 export function busGeometry(): THREE.BufferGeometry {
   return vehicleGeometry([busTris()], BUS_LOD);
 }
+
+/** A truck: a white trailer behind a cab in the haulier's colour. */
+export function truckGeometry(): THREE.BufferGeometry {
+  return vehicleGeometry([truckTris()], TRUCK_LOD);
+}
+export const TRUCK_COLORS = ['#c8443a', '#2f5fa8', '#e9ebec', '#2f8a5b', '#e3a02c', '#3a3f48', '#e9ebec', '#7a4a9a'];
 
 const vertex = /* glsl */ `
   attribute vec4 aPrev;

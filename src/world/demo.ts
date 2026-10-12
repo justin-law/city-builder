@@ -44,6 +44,14 @@ export function buildDemoTown(w: World): void {
   place('office', -600, -90);
   place('megamart', -820, 90);
   place('gas', 700, -30);
+  // An industrial park out west, at the end of the avenue.
+  w.addRoad(straight(P(-700, 500), P(-1300, 500)), 'avenue', 0);
+  for (const s of net.segs.values()) if (s.type === 'avenue' && net.pointAt(s, 0.5).x < -705 && Math.abs(net.pointAt(s, 0.5).y - 500) < 5) setZone(s, 0, 'industrial');
+  place('warehouse', -830, 560);
+  place('factory', -960, 560);
+  place('warehouse', -1100, 560);
+  place('factory', -1030, 440);
+  place('warehouse', -1170, 440);
   w.commit();
 
   // Uptown: a small grid east of the interchange, towers in the middle, apartments at the edges.

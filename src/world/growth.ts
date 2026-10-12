@@ -2,7 +2,7 @@ import { dist, mul, right, tangent, type V2 } from '../net/geometry';
 import type { RSeg } from '../net/network';
 import { ROAD_TYPES } from '../net/roadTypes';
 import { MAP_HALF } from '../config';
-import { blocked, curveSamples, KINDS, planBuilding, setTowerScale, type Building, type BuildingKind } from './buildings';
+import { blocked, curveSamples, isIndustry, KINDS, planBuilding, setTowerScale, type Building, type BuildingKind } from './buildings';
 import type { World } from './world';
 import { zoneAllows, zoneOf, type ZoneId } from './zoning';
 import { layPod } from './suburb';
@@ -35,10 +35,13 @@ const SUBDIVISION_NAMES = [
   'Whispering Pines Estates', 'Eagle Crest', 'Meadowbrook Commons', 'Fox Run', 'Willow Creek Reserve', 'Stonegate',
   'Heritage Oaks', 'Sunset Ridge', 'The Preserve at Quail Hollow', 'Brookfield Glen', 'Autumn Chase', 'Copper Canyon Villas',
 ];
-const BRAND: Record<BuildingKind, string> = { house: 'A developer', rowhouse: 'A developer', apartments: 'A developer', megamart: 'MegaMart', office: 'SYNERGY PARK', tower: 'A developer', strip: 'A mall developer', shops: 'Main Street', burger: 'A fast-food chain', gas: 'Gulp Gas', school: 'The school district' };
+const BRAND: Record<BuildingKind, string> = { house: 'A developer', rowhouse: 'A developer', apartments: 'A developer', megamart: 'MegaMart', office: 'SYNERGY PARK', tower: 'A developer', strip: 'A mall developer', shops: 'Main Street', burger: 'A fast-food chain', gas: 'Gulp Gas', school: 'The school district', warehouse: 'A logistics firm', factory: 'A manufacturer' };
 
 /** Households per store before another one opens. */
 const RETAIL_PER: Partial<Record<BuildingKind, number>> = { gas: 90, burger: 120, shops: 110, strip: 170, megamart: 450 };
+
+/** Households per warehouse or factory: the city's shops need stocking, and not everyone works in an office. */
+const INDUSTRY_PER: Partial<Record<BuildingKind, number>> = { warehouse: 260, factory: 420 };
 
 /**
  * Sprawl: developers and corporations build where there is demand. Congestion
@@ -115,12 +118,25 @@ export class Growth {
     // ---- demand meters, and a nudge when demand has nowhere to go
     let shortRetail = 0;
     for (const [kind, per] of Object.entries(RETAIL_PER) as [BuildingKind, number][]) shortRetail += Math.max(0, Math.floor(houses / per) - [...w.buildings.values()].filter((b) => b.kind === kind).length);
-    this.demand = { r: Math.min(1, 0.2 + (want - 2) / 8), c: Math.min(1, shortRetail / 4), o: Math.min(1, Math.max(0, workers - jobs) / 300) };
+    let shortIndustry = 0;
+    for (const [kind, per] of Object.entries(INDUSTRY_PER) as [BuildingKind, number][]) shortIndustry += Math.max(0, Math.floor(houses / per) - [...w.buildings.values()].filter((b) => b.kind === kind).length);
+    this.demand = { r: Math.min(1, 0.2 + (want - 2) / 8), c: Math.min(1, shortRetail / 4), o: Math.min(1, Math.max(0, workers - jobs) / 300), i: Math.min(1, shortIndustry / 3) };
     if (hod === 12) {
       const zoned = (z: (x: ZoneId | undefined) => boolean) => !this.frontage(new Set(['street', 'avenue', 'stroad']), 1, undefined, Infinity, z).next().done;
       if (this.demand.r > 0.5 && !zoned((z) => z === 'res-low' || z === 'res-med' || z === 'res-high')) news.push('People want to move here, but no frontage is zoned residential.');
       if (this.demand.o > 0.5 && !zoned((z) => z === 'office')) news.push('Employers are looking for office space: zone some office frontage.');
       if (this.demand.c > 0.5 && !zoned((z) => z === 'commercial')) news.push('Shops want to open near the new rooftops: zone some commercial frontage.');
+      if (this.demand.i > 0.5 && !zoned((z) => z === 'industrial')) news.push('Warehouses and factories are looking for land: zone some industrial frontage on an avenue or stroad.');
+    }
+
+    // ---- industry follows the city too: warehouses to stock its shops, factories for the jobs
+    if (hod >= 7 && hod <= 18) {
+      for (const [kind, per] of Object.entries(INDUSTRY_PER) as [BuildingKind, number][]) {
+        const have = [...w.buildings.values()].filter((b) => b.kind === kind).length;
+        if (have >= Math.floor(houses / per) || this.rnd() > 0.3 * m) continue;
+        const b = this.placeCommercial(kind);
+        if (b) news.push(`${b.sign?.text ?? KINDS[kind].name} opened: ${b.jobs} jobs, and trucks at all hours.`);
+      }
     }
 
     // ---- a high school for every ~700 homes, somewhere among them
@@ -171,7 +187,7 @@ export class Growth {
   }
 
   /** How much the city wants each kind of zone (0–1), for the demand meters. */
-  demand = { r: 0, c: 0, o: 0 };
+  demand = { r: 0, c: 0, o: 0, i: 0 };
 
   private nearby(p: V2, r: number): Building[] {
     const out: Building[] = [];
@@ -212,6 +228,7 @@ export class Growth {
       score += Math.min(1, near.filter((o) => o.households > 0).length * 0.1);
       if (ramps.some((r) => dist(r, c) < 1500)) score += 0.6; // sprawl follows the fast road
       score -= this.loudness(c) * 0.4; // highway noise lowers the price, it doesn't stop the builder
+      if (near.some((o) => isIndustry(o.kind))) score -= 0.8; // nobody pays extra to live beside the truck yard
       score += this.rnd() * 0.3;
       if (!best || score > best.score) best = { b, score };
     }
@@ -251,7 +268,12 @@ export class Growth {
       let score = seg.type === 'stroad' ? 1 : 0.5;
       score += Math.min(1, (this.segVolume.get(seg.id) ?? 0) / 6);
       if (dense) score += Math.min(1.5, nb.filter((o) => o.kind === 'tower' || o.kind === 'apartments').length * 0.25); // downtowns cluster
-      else if (nb.some((o) => o.kind === kind)) score -= 1.2;
+      else if (isIndustry(kind)) {
+        // Industrial parks cluster, want the highway close and keep away from homes when they can.
+        score += Math.min(1, nb.filter((o) => isIndustry(o.kind)).length * 0.4);
+        if (ramps.some((r) => dist(r, c) < 900)) score += 0.8;
+        score -= Math.min(1, nb.filter((o) => o.households > 0 && Math.hypot(o.ox - c.x, o.oy - c.y) < 200).length * 0.1);
+      } else if (nb.some((o) => o.kind === kind)) score -= 1.2;
       if (kind === 'office' && ramps.some((r) => dist(r, c) < 900)) score += 0.8;
       score += this.rnd() * 0.3;
       if (!best || score > best.score) best = { b, score };

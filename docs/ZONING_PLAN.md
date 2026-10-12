@@ -2,6 +2,11 @@
 
 Status: **Phase 1 (frontage zoning, option C) is built.** Phases 2 and 3 are still proposals.
 
+**Industrial** was added later as a sixth zone: warehouses and factories on avenue and stroad frontage, about one
+warehouse per 260 households and one factory per 420. They cluster, prefer land near a highway ramp, and new homes
+avoid lots beside them. Each one bases two or three trucks at its loading docks; the trucks spend the day running
+to docks elsewhere (MegaMarts built from now on have two, and other industrial sites) and back.
+
 ## Today
 
 - **You place buildings by hand** from the Build menu: Subdivision, MegaMart,

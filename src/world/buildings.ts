@@ -5,7 +5,10 @@ import { add, bez, dist, mul, right, tangent, type Cubic, type V2 } from '../net
 import type { RoadNetwork, RSeg } from '../net/network';
 import { ROAD_TYPES } from '../net/roadTypes';
 
-export type BuildingKind = 'house' | 'rowhouse' | 'apartments' | 'megamart' | 'office' | 'tower' | 'strip' | 'shops' | 'burger' | 'gas' | 'school';
+export type BuildingKind = 'house' | 'rowhouse' | 'apartments' | 'megamart' | 'office' | 'tower' | 'strip' | 'shops' | 'burger' | 'gas' | 'school' | 'warehouse' | 'factory';
+
+/** Industry: where the trucks live. */
+export const isIndustry = (k: BuildingKind) => k === 'warehouse' || k === 'factory';
 
 /** Homes of any kind. */
 export const isHome = (k: BuildingKind) => k === 'house' || k === 'rowhouse' || k === 'apartments';
@@ -17,6 +20,13 @@ export interface Space {
   a: number;
   /** Underground or inside a parking structure: the car isn't drawn while parked. */
   hidden?: boolean;
+  /** A loading dock, for trucks only: 2 = home of one of this building's own trucks, 1 = for trucks making a delivery. */
+  truck?: 1 | 2;
+}
+
+/** A loading dock at lot position (u, v): the truck backs in, nose towards the road. */
+function dock(b: Building, u: number, v: number, kind: 1 | 2): void {
+  b.spaces.push({ ...localSpace(b, u, v, -1), truck: kind });
 }
 
 /** n parking spaces underground (or inside a garage), entered at lot position (u, v). */
@@ -548,7 +558,76 @@ function officeLayout(b: Building, rnd: () => number): void {
   b.sign = { text: name, bg, fg };
 }
 
+const WAREHOUSE_WALLS = ['#cfd6dc', '#d9d4c7', '#c3cbd1', '#dcd8cf'], WAREHOUSE_TRIM = ['#2f6fb0', '#d9822b', '#3f8f6b', '#b8443a'];
+const WAREHOUSE_NAMES: [string, string, string][] = [
+  ['BOXWORKS LOGISTICS', '#2f4f8f', '#ffffff'], ['SAME-DAY DEPOT', '#d9822b', '#20242c'], ['FULFILLMENT HUB 7', '#20303c', '#ffd23f'], ['PALLET PALACE', '#3f8f6b', '#f4efe0'],
+];
+const FACTORY_NAMES: [string, string, string][] = [
+  ['ACME WIDGETS', '#8e3a2f', '#f4efe0'], ['CONSOLIDATED SPROCKET', '#2e4a63', '#ffffff'], ['LONE STAR GASKET', '#20242c', '#ffd23f'], ['SPRAWLVILLE BOTTLING', '#1f6a5a', '#eafff6'],
+];
+const TRAILER = '#eef0f1';
+
+/**
+ * A distribution warehouse: one big shed with a row of loading docks facing a
+ * truck yard, a small office on the corner and staff parking beside it.
+ */
+function warehouseLayout(b: Building, rnd: () => number): void {
+  const wall = WAREHOUSE_WALLS[(rnd() * WAREHOUSE_WALLS.length) | 0], trim = WAREHOUSE_TRIM[(rnd() * WAREHOUSE_TRIM.length) | 0];
+  const [name, bg, fg] = WAREHOUSE_NAMES[(rnd() * WAREHOUSE_NAMES.length) | 0];
+  b.blocks.push({ u: 6, v: 64, w: 92, d: 58, h: 10.5, color: wall, roof: 'flat' });
+  b.blocks.push({ u: 6, v: 34.9, w: 92, d: 0.3, h: 1.2, y0: 8.6, color: trim, plain: true }); // colour band over the dock doors
+  b.blocks.push({ u: -41, v: 29, w: 18, d: 10, h: 4.6, color: '#ece7dc', roof: 'flat', windows: 'bands' }); // office
+  b.paved.push({ u: 16, v: 17.5, w: 72, d: 35 }); // truck yard
+  // Docks along the front of the shed: the building's own trucks, bays for visiting ones, and a few parked trailers.
+  for (let k = 0; k < 10; k++) {
+    const u = -14 + k * 5.6;
+    if (k < 3) dock(b, u, 27, 2);
+    else if (k < 6) dock(b, u, 27, 1);
+    else if (rnd() < 0.7) b.blocks.push({ u, v: 28.5, w: 2.6, d: 12, h: 2.9, y0: 1.1, color: TRAILER, plain: true });
+  }
+  stallRows(b, -53, -22, 3, 22);
+  b.trees = [];
+  for (let u = -b.w / 2 + 6; u < b.w / 2 - 4; u += 14) b.trees.push({ u, v: b.d - 3, s: 0.9 + rnd() * 0.3 });
+  b.sign = { text: name, bg, fg };
+}
+
+/**
+ * A factory: a production hall under a saw-tooth roof, a front office, two
+ * tall stacks and a tank farm out the back, docks for the trucks.
+ */
+function factoryLayout(b: Building, rnd: () => number): void {
+  const brick = ['#b86b4a', '#a8553f', '#c9a77c', '#9a6b52'][(rnd() * 4) | 0], roof = ['#8d9198', '#7a7f87', '#9aa0a6'][(rnd() * 3) | 0];
+  const [name, bg, fg] = FACTORY_NAMES[(rnd() * FACTORY_NAMES.length) | 0];
+  for (let k = 0; k < 4; k++) b.blocks.push({ u: 12, v: 42.5 + k * 13, w: 74, d: 13, h: 9, color: brick, roof: 'gable', rise: 3.2, roofColor: roof, windows: 'bands' });
+  b.blocks.push({ u: -41, v: 36, w: 24, d: 14, h: 7.4, color: '#e3dccb', roof: 'flat' }); // offices
+  for (const [u, h] of [[40, 30], [32, 25]]) {
+    b.blocks.push({ u, v: 96, w: 3.2, d: 3.2, h, color: '#a8553f', plain: true });
+    b.blocks.push({ u, v: 96, w: 3.5, d: 3.5, h: 2.2, y0: h - 4.5, color: '#efeae0', plain: true });
+  }
+  for (const [u, v, s, h] of [[-44, 62, 10, 12], [-44, 76, 10, 9], [-32, 69, 7, 14]]) b.blocks.push({ u, v, w: s, d: s, h, color: '#dfe3e6', plain: true }); // tanks
+  b.blocks.push({ u: -40, v: 69, w: 26, d: 28, h: 0.07, color: '#b9b3a7', plain: true }); // tank farm pad
+  b.paved.push({ u: 20, v: 18, w: 72, d: 36 });
+  for (let k = 0; k < 7; k++) {
+    const u = -8 + k * 5.6;
+    if (k < 2) dock(b, u, 27.5, 2);
+    else if (k < 5) dock(b, u, 27.5, 1);
+    else if (rnd() < 0.7) b.blocks.push({ u, v: 29, w: 2.6, d: 12, h: 2.9, y0: 1.1, color: TRAILER, plain: true });
+  }
+  stallRows(b, -58, -22, 3, 24);
+  b.trees = [];
+  for (let u = -b.w / 2 + 6; u < b.w / 2 - 4; u += 14) b.trees.push({ u, v: b.d - 3, s: 0.9 + rnd() * 0.3 });
+  b.sign = { text: name, bg, fg };
+}
+
 export const KINDS: Record<BuildingKind, KindInfo> = {
+  warehouse: {
+    name: 'Warehouse', w: 116, d: 98, jobs: 55, households: 0, cost: 30000,
+    layout: warehouseLayout,
+  },
+  factory: {
+    name: 'Factory', w: 124, d: 104, jobs: 140, households: 0, cost: 40000,
+    layout: factoryLayout,
+  },
   school: {
     name: 'High School', w: 112, d: 138, jobs: 110, households: 0, cost: 0,
     layout: schoolLayout,
@@ -590,6 +669,10 @@ export const KINDS: Record<BuildingKind, KindInfo> = {
       b.blocks.push({ u: 0, v: 112, w: 120, d: 70, h: 11, color: '#2f63b8', roof: 'flat' });
       b.blocks.push({ u: 0, v: 76, w: 34, d: 4, h: 13, color: '#f4c430', roof: 'flat' });
       stallRows(b, -82, 82, 8, 74);
+      // Goods come in round the side: a service drive and two loading docks.
+      b.paved.push({ u: -73, v: 113, w: 12, d: 74 });
+      dock(b, -76, 106, 1);
+      dock(b, -70.4, 106, 1);
       b.sign = { text: 'MEGAMART', bg: '#2f63b8', fg: '#f4c430' };
     },
   },

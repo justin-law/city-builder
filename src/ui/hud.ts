@@ -219,7 +219,7 @@ export class Hud {
     inner.className = 'list';
     det.appendChild(inner);
     $('placeTools').appendChild(det);
-    for (const k of ['megamart', 'office', 'strip', 'burger', 'gas'] as BuildingKind[]) {
+    for (const k of ['megamart', 'office', 'strip', 'burger', 'gas', 'warehouse', 'factory'] as BuildingKind[]) {
       const b = document.createElement('button');
       b.dataset.tool = k;
       b.title = `${KINDS[k].jobs} jobs`;
@@ -382,7 +382,7 @@ export class Hud {
     $('statCash').classList.toggle('neg', e.cash < 0);
     $('statApproval').textContent = `${Math.round(e.approval)}%`;
     const dm = this.world.growth.demand;
-    for (const [id, v] of [['demR', dm.r], ['demC', dm.c], ['demO', dm.o]] as const) ($(id) as HTMLElement).style.height = `${2 + Math.max(0, v) * 14}px`;
+    for (const [id, v] of [['demR', dm.r], ['demC', dm.c], ['demO', dm.o], ['demI', dm.i]] as const) ($(id) as HTMLElement).style.height = `${2 + Math.max(0, v) * 14}px`;
     $('statApproval').classList.toggle('low', e.approval < 35);
     $('approvalStat').title = `Commuters ${Math.round(e.parts.commuters)} · Neighbourhoods ${Math.round(e.parts.neighbourhoods)} · Business ${Math.round(e.parts.business)}. Below 25% the council blocks highways.`;
     const c = this.world.career;

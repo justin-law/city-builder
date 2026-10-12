@@ -101,8 +101,9 @@ function buildOne(b: Building): Chunk {
     for (const sp of b.spaces) {
       if (b.kind === 'house' || b.kind === 'rowhouse' || b.kind === 'shops' || b.kind === 'gas' || (b.kind === 'tower' && !b.paved.some((p) => p.stalls))) break;
       const hx = Math.cos(sp.a), hy = Math.sin(sp.a);
-      const lx = sp.x - hy * 1.35, ly = sp.y + hx * 1.35;
-      m.box(lx, ly, 5.2, 0.12, 0.04, 0.02, hx, hy, LINE);
+      const off = sp.truck ? 2.4 : 1.35; // loading docks are longer and wider
+      const lx = sp.x - hy * off, ly = sp.y + hx * off;
+      m.box(lx, ly, sp.truck ? 15 : 5.2, sp.truck ? 0.2 : 0.12, 0.04, 0.02, hx, hy, sp.truck ? '#f2c14e' : LINE);
     }
     // Buildings
     for (const [i, k] of b.blocks.entries()) {
@@ -232,6 +233,10 @@ function windows(m: MeshBuilder, b: Building, k: Building['blocks'][number]): vo
       else quad(-sd.len / 2 + 0.3, sd.len / 2 - 0.3, k.h - 2.8, k.h - 1.7, '#e9edf5');
       continue;
     }
+    if (b.kind === 'warehouse' && k.h > 8) { // a blank shed: roller doors along the dock side
+      if (sd.nv === -1) for (let a = -sd.len / 2 + 6; a < sd.len / 2 - 3; a += 5.6) quad(a - 1.7, a + 1.7, 1.1, 4.7, '#5b626b');
+      continue;
+    }
     if (retail) { quad(-sd.len / 2 + 1, sd.len / 2 - 1, 0.7, Math.min(2.8, k.h - 0.6), SHOPFRONT); continue; }
     const base = k.y0 ?? 0, glass = k.glass ?? GLASS, style = k.windows ?? 'grid';
     if (style === 'curtain') { // all glass, with a spandrel line every few floors
@@ -328,7 +333,7 @@ export function buildSigns(buildings: Iterable<Building>): THREE.Group {
     if (!b.sign) continue;
     const solid = b.blocks.filter((k) => k.h >= 2 && !k.plain);
     const main = (solid.length ? solid : b.blocks).reduce((a, k) => (k.w * k.d > a.w * a.d ? k : a));
-    const w = Math.min(main.w * 0.7, b.sign.text.length * 4.2);
+    const w = Math.min(main.w * 0.7, b.sign.text.length * 4.2, b.kind === 'warehouse' || b.kind === 'factory' ? 34 : Infinity); // sheds are long; their signs needn't be
     const h = w / 4;
     const p = localPoint(b, main.u, main.v - main.d / 2 - 0.3);
     // Two faces back to back, so the name reads the right way round from behind as well.

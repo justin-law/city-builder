@@ -7,7 +7,7 @@ import { Demolitions } from './render/demolition';
 import { bez } from './net/geometry';
 import type { Building } from './world/buildings';
 import type { NetSnapshot } from './net/network';
-import { busGeometry, CarMesh } from './render/carMesh';
+import { busGeometry, CarMesh, TRUCK_COLORS, truckGeometry } from './render/carMesh';
 import { buildTransit } from './render/transitMesh';
 import { SignalMesh } from './render/signalMesh';
 import { holeMaterial, toonMaterial } from './render/toon';
@@ -47,6 +47,8 @@ const signals = new SignalMesh();
 view.scene.add(signals.group);
 const buses = new CarMesh(busGeometry(), ['#f08a24']);
 view.scene.add(buses.mesh);
+const trucks = new CarMesh(truckGeometry(), TRUCK_COLORS);
+view.scene.add(trucks.mesh);
 let transit = new THREE.Group();
 view.scene.add(transit);
 const trees = new Trees();
@@ -75,7 +77,7 @@ view.scene.add(demolitions.group);
 // Ground shadows: twins of the meshes that stand up from the ground (see shadows.ts).
 const shadows = new THREE.Group();
 const roadShadow = shadowOf(roads), lotShadow = shadowOf(lots);
-shadows.add(roadShadow, lotShadow, trees.shadows, cars.shadow, buses.shadow);
+shadows.add(roadShadow, lotShadow, trees.shadows, cars.shadow, buses.shadow, trucks.shadow);
 view.scene.add(shadows);
 view.scene.add(new THREE.Mesh(buildWaterGeometry(), staticMat)); // rivers, lakes and the sea never change
 
@@ -103,7 +105,9 @@ worker.onmessage = (e: MessageEvent<FromWorker>) => {
   const m = e.data;
   if (m.type === 'cars') {
     const all = new Float32Array(m.buf, 0, m.n * 4);
-    cars.update(all.subarray(0, m.nPeople * 4), m.nPeople);
+    // Residents' cars first, then trucks, then buses.
+    cars.update(all.subarray(0, m.nCars * 4), m.nCars);
+    trucks.update(all.subarray(m.nCars * 4, m.nPeople * 4), m.nPeople - m.nCars);
     buses.update(all.subarray(m.nPeople * 4), m.n - m.nPeople);
     simMs = simMs * 0.9 + m.simMs * 0.1;
     if (signals.setLights(m.lights)) view.invalidate();
@@ -324,9 +328,11 @@ function frame(now: number) {
   last = now;
   const moving = cars.tick(now);
   buses.tick(now);
+  trucks.tick(now);
   const detail = view.zoom > 1200 ? 2 : view.zoom > 450 ? 1 : 0; // from far away wheels, then cabins, are smaller than a pixel
   cars.setDetail(detail);
   buses.setDetail(detail);
+  trucks.setDetail(detail);
   if (trees.setNear(view.metresPerPixel < 0.9)) view.invalidate(); // fuller trees once they are more than a few pixels across
   const wrecking = demolitions.tick(now);
   if (view.frame(moving || wrecking || turning)) frames++;
@@ -341,4 +347,4 @@ function frame(now: number) {
 }
 requestAnimationFrame(frame);
 
-Object.assign(window, { game: { world, view, tools, cars, buses, worker, hud, signals, trees, demolitions } });
+Object.assign(window, { game: { world, view, tools, cars, buses, trucks, worker, hud, signals, trees, demolitions } });
