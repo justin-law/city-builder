@@ -196,6 +196,10 @@ export class TrafficSim {
   /** Rides per line since the world was set. */
   lineRides = new Int32Array(0);
   private key: string[] = [];
+  /** A stable name for each vehicle (it survives the world being rebuilt; indices don't). */
+  get keys(): readonly string[] {
+    return this.key;
+  }
   home = new Int32Array(0);
   work = new Int32Array(0);
   state = new Uint8Array(0);

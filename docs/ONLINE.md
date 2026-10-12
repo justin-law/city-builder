@@ -1,0 +1,70 @@
+# Online play: the shared region
+
+One server holds one region and simulates it: traffic, growth, pollution,
+income. Players' browsers draw it and send commands. First version.
+
+## Run it
+
+```bash
+npm install
+npm run build
+npm start
+```
+
+Then open `http://localhost:8787` and pick **Play online**. The server also
+serves the game itself, so that one address is all players need.
+
+- `PORT` sets the port (default 8787).
+- `DATA_DIR` sets where the world is saved (default `./data`). The file is
+  `region.json`; delete it to start a fresh region.
+- `GET /health` reports players online, buildings, vehicles and step time.
+
+While developing, run `npm run dev` as well: the game on port 5181 connects to
+a server on port 8787. `?mode=online&name=Ann&server=ws://host:port` skips the
+menu and the name prompt.
+
+## Deploying
+
+It is one Node process (Node 20 or newer) that needs:
+
+- a port open for HTTP and WebSocket on the same address (behind HTTPS, the
+  game uses `wss://` by itself);
+- a disk that survives restarts for `DATA_DIR`, or the region resets on every
+  deploy;
+- about 300 MB of memory and one CPU core to start with.
+
+The `Dockerfile` in the repository builds and runs it. Any host that runs a
+container or a Node app with WebSockets and a persistent volume will do.
+Serverless and static hosts will not: the simulation has to keep running.
+
+## How it works
+
+- **Commands** (`src/online/commands.ts`): claim a plot, build a road,
+  bulldoze, zone, subdivide, add or remove a lane, set a junction's control,
+  place a utility. The server checks each against the land rules for the
+  player who sent it, applies it, and sends everyone the result. The browser
+  does not apply edits itself.
+- **World updates**: the road network and plot ownership are sent whole after
+  each change; buildings are sent as additions and removals.
+- **Vehicles**: ten times a second, each player is sent only the vehicles in
+  the part of the map they are looking at (none when zoomed out past 4.5 km,
+  at most 4,000).
+- **Clock**: the world runs at normal speed for everyone, all the time, with
+  or without players. A game day takes 96 minutes.
+- **Saving**: ten seconds after any change, every five minutes, at the end of
+  each game day, and on shutdown.
+
+## What this version does not do
+
+- **No accounts.** A player is a random id kept in their browser, plus a name.
+  Clearing browser data, or another browser, is a new player. Anyone who knew
+  another player's id could act as them.
+- **Money is not counted online.** Building is free; land and influence are
+  the limits. Influence is earned only while connected (3 per game hour).
+- **Not yet online:** interchanges, roundabouts, bus routes, corporate deals,
+  undo, placing shops or industry by hand.
+- **Utilities are one pool** for the whole region, not traded between players.
+- **No chat, no moderation, no rate limits.** Fine among friends; not ready
+  for strangers.
+- Road edits pause traffic for a moment while the lane graph is rebuilt, and
+  that pause grows with the size of the region.

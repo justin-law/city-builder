@@ -159,6 +159,12 @@ button.on .sw { box-shadow: 0 0 0 1.5px rgba(255, 255, 255, 0.85); }
 #help h3 { margin: 0 0 6px; font-size: 16px; }
 #help p { margin: 0 0 8px; color: var(--muted); }
 
+/* Online */
+#players { right: 10px; bottom: 46px; width: 210px; padding: 10px 12px; }
+#players h4 { margin: 0 0 4px; font-size: 10px; font-weight: 800; color: var(--muted); text-transform: uppercase; letter-spacing: 0.09em; }
+#players .away { opacity: 0.5; }
+body.online .speed, body.online #undoBtn, body.online #redoBtn, body.online #cashBtn { display: none; }
+
 /* Zoning */
 #zoneTools button { display: flex; align-items: center; gap: 8px; }
 #zoneTools .sw { width: 13px; height: 13px; border-radius: 4px; flex: none; margin: 0; box-shadow: 0 0 0 1.5px rgba(47, 58, 76, 0.18); }

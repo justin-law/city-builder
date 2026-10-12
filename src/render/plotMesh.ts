@@ -3,6 +3,7 @@ import { MAP_HALF } from '../config';
 import { PLOT, type PlotClass, type Plots } from '../world/plots';
 
 const CLASS_TINT: Record<PlotClass, number | null> = { core: 0xf0b541, inner: 0x5a9fd8, suburb: null };
+const THEIRS = 0xd9a6e8; // other players' land
 const MINE = 0xfff3c4, GOOD = 0x58c4ff, BAD = 0xff5544;
 
 /**
@@ -35,6 +36,7 @@ export function buildPlotOverlay(plots: Plots, opts: { grid: boolean; hover: num
       if (tint !== null) { const c = plots.corner(k); push(fills, tint, c.x, c.y, c.x + PLOT, c.y + PLOT, 0.45); }
     }
     for (const k of plots.owned) { const c = plots.corner(k); push(fills, MINE, c.x, c.y, c.x + PLOT, c.y + PLOT, 0.47); }
+    for (const [k, who] of plots.owner) if (who !== plots.me) { const c = plots.corner(k); push(fills, THEIRS, c.x, c.y, c.x + PLOT, c.y + PLOT, 0.47); }
     if (opts.hover >= 0 && !plots.owned.has(opts.hover)) {
       const c = plots.corner(opts.hover), col = opts.hoverOk ? GOOD : BAD;
       push(fills, col, c.x, c.y, c.x + PLOT, c.y + PLOT, 0.49);
@@ -42,6 +44,7 @@ export function buildPlotOverlay(plots: Plots, opts: { grid: boolean; hover: num
     }
   }
   for (const k of plots.owned) border(k, MINE, opts.line, 0.54);
+  for (const [k, who] of plots.owner) if (who !== plots.me) border(k, THEIRS, opts.line * 0.8, 0.53);
   const add = (m: Map<number, number[]>, opacity: number) => {
     for (const [color, pos] of m) {
       const g = new THREE.BufferGeometry();

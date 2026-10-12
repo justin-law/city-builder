@@ -2,6 +2,7 @@ import { setZone, zoneable, zoneOf, ZONES, type ZoneId } from '../world/zoning';
 import { buildRoadGeometry } from '../render/roadMesh';
 import { toonMaterial } from '../render/toon';
 import { PLOT_CLASSES } from '../world/plots';
+import type { Command } from '../online/commands';
 import * as THREE from 'three';
 import { LEVEL_H } from '../config';
 import { bez, closest, cubicLength, minRadius, offsetCubic, quadToCubic, straight, tangent, type Cubic, type V2 } from '../net/geometry';
@@ -53,6 +54,9 @@ export class Tools {
   /** Zone the Zone tool paints ('none' clears zoning). */
   zoneType: ZoneId | 'none' = 'res-low';
   private zonePainted = 0;
+  /** Online play: edits are sent to the server as commands instead of being made here. */
+  remote: ((cmd: Command) => void) | null = null;
+  private lastZoneSent = '';
   /** Why the last zoning stroke painted nothing (not your land, or not allowed this far out). */
   private zoneRefused: string | null = null;
   /** The plot under the cursor while claiming land (-1 = none). */
@@ -116,6 +120,11 @@ export class Tools {
     const zone = this.zoneType === 'none' ? null : this.zoneType;
     const sides = tgt.side === 0 ? ([1, -1] as const) : ([tgt.side] as const);
     if (sides.every((s) => (zoneOf(tgt.seg, s) ?? null) === zone)) return;
+    if (this.remote) {
+      const key = `${tgt.seg.id}:${tgt.side}:${zone}`;
+      if (key !== this.lastZoneSent) { this.lastZoneSent = key; this.remote({ t: 'zone', p, zone }); }
+      return;
+    }
     const plots = this.world.plots;
     if (plots) {
       // The frontage on each side has to be your land, and the zone one that is allowed that far from downtown.
@@ -383,6 +392,7 @@ export class Tools {
   private click(p: V2): void {
     const w = this.world;
     if (this.highlight) { this.highlight = null; this.refresh(); }
+    if (this.remote && this.tool !== 'inspect') { this.clickOnline(p, this.remote); this.refresh(); return; }
     switch (this.tool) {
       case 'inspect': {
         const b = w.buildingAt(p);
@@ -544,6 +554,34 @@ export class Tools {
       }
     }
     this.refresh();
+  }
+
+  /** Online: turn a click into a command for the server (which checks it, does it and tells everyone). */
+  private clickOnline(p: V2, send: (cmd: Command) => void): void {
+    switch (this.tool) {
+      case 'road': {
+        const sp = this.snap(p);
+        if (!this.pts.length) { this.pts = [sp]; return; }
+        if (this.curve && this.pts.length === 1) { this.pts.push(p); return; }
+        const c = this.draftCurve(sp)!;
+        if (cubicLength(c) < 8) return;
+        if (this.draftErr) { this.ev.onMessage(this.draftErr, true); return; }
+        send({ t: 'road', c, type: this.roadType, level: this.level, bridge: this.bridge });
+        this.pts = [{ x: c.p3.x, y: c.p3.y }]; // keep drawing from the end
+        return;
+      }
+      case 'addLane': send({ t: 'lanes', p, d: 1 }); return;
+      case 'removeLane': send({ t: 'lanes', p, d: -1 }); return;
+      case 'bulldoze': send({ t: 'bulldoze', p }); return;
+      case 'subdivide': send({ t: 'subdivide', p }); return;
+      case 'claim': if (this.world.plots) send({ t: 'claim', plot: this.world.plots.at(p) }); return;
+      case 'signal': case 'priority': case 'stop': send({ t: 'control', p, control: this.tool }); return;
+      case 'inspect': case 'zone': return; // painting happens on pointer down/move
+      case 'roundabout': case 'interchange': case 'busRoute':
+        this.ev.onMessage('Not available online yet: roundabouts, interchanges and bus routes are still single-player only.', true);
+        return;
+      default: send({ t: 'place', kind: this.tool, p });
+    }
   }
 
   /**

@@ -8,7 +8,11 @@ import type { ZoneId } from './zoning';
  * Land in the shared region. The map is a grid of square plots. A player may
  * only build on plots they hold; what may be zoned on a plot depends on how far
  * it is from downtown; and anything done downtown costs influence, which is
- * earned by playing. (One player for now: every plot nobody holds is empty.)
+ * earned by playing.
+ *
+ * Several players can hold land. The rules are always asked on behalf of one of
+ * them (`me`): alone that is the only player; on the server it is whoever sent
+ * the command being checked (see `as`).
  */
 export const PLOT = 500;
 const COLS = Math.round((MAP_HALF * 2) / PLOT);
@@ -29,17 +33,44 @@ const CORE_R = 700, INNER_R = 2000;
 export const INFLUENCE = { start: 30, perHour: 3, plot: 25, classFactor: { core: 3, inner: 2, suburb: 1 } as Record<PlotClass, number>, downtownChange: 2 };
 
 export class Plots {
-  /** Plots this player holds. */
+  /** The player the rules are being asked for. */
+  me = 'local';
+  /** Who holds each plot, and each player's influence. */
+  owner = new Map<number, string>();
+  private influences = new Map<string, number>();
+  /** Plots `me` holds. */
   owned = new Set<number>();
-  influence = INFLUENCE.start;
 
-  save() {
-    return { owned: [...this.owned], influence: this.influence };
+  get influence(): number {
+    return this.influences.get(this.me) ?? INFLUENCE.start;
+  }
+  set influence(v: number) {
+    this.influences.set(this.me, v);
   }
 
-  load(o: ReturnType<Plots['save']>): void {
-    this.owned = new Set(o.owned);
-    this.influence = o.influence;
+  /** Ask the rules on behalf of this player from now on. */
+  as(player: string): this {
+    this.me = player;
+    this.owned = new Set();
+    for (const [k, who] of this.owner) if (who === player) this.owned.add(k);
+    return this;
+  }
+
+  save() {
+    for (const k of this.owned) this.owner.set(k, this.me); // (plots added to `owned` directly)
+    return { me: this.me, owner: [...this.owner], influences: [...this.influences] };
+  }
+
+  load(o: ReturnType<Plots['save']> | { owned: number[]; influence: number }): void {
+    if ('owned' in o) { // saves from before there were several players
+      this.owner = new Map(o.owned.map((k) => [k, this.me]));
+      this.influences = new Map([[this.me, o.influence]]);
+    } else {
+      this.owner = new Map(o.owner);
+      this.influences = new Map(o.influences);
+      this.me = o.me;
+    }
+    this.as(this.me);
   }
 
   /** The plot containing p, or -1 off the map. */
@@ -81,6 +112,7 @@ export class Plots {
   claimError(k: number): string | null {
     if (k < 0) return 'That is off the map.';
     if (this.owned.has(k)) return 'You already hold this plot.';
+    if (this.owner.has(k)) return 'Another player holds this plot.';
     const c = this.corner(k);
     if (waterDepth(c.x + PLOT / 2, c.y + PLOT / 2) > 0) return 'That plot is under water.';
     // New land must touch land you hold, or a shared road.
@@ -98,6 +130,7 @@ export class Plots {
     if (err) return err;
     this.influence -= this.claimCost(k);
     this.owned.add(k);
+    this.owner.set(k, this.me);
     return null;
   }
 
@@ -139,15 +172,15 @@ export class Plots {
     return null;
   }
 
-  /** May the city build by itself at p? On your land, and downtown plots nobody holds (downtown fills itself in). */
+  /** May the city build by itself at p? On land somebody holds, and downtown (which fills itself in). */
   growOk(p: V2): boolean {
     const k = this.at(p);
-    return k >= 0 && (this.owned.has(k) || this.classOf(k) === 'core');
+    return k >= 0 && (this.owned.has(k) || this.owner.has(k) || this.classOf(k) === 'core');
   }
 
-  /** One game hour of play. */
-  hour(): void {
-    this.influence += INFLUENCE.perHour;
+  /** One game hour of play, for the players who are playing. */
+  hour(players: Iterable<string> = [this.me]): void {
+    for (const p of players) this.influences.set(p, (this.influences.get(p) ?? INFLUENCE.start) + INFLUENCE.perHour);
   }
 
   /** Every plot index (for drawing the grid). */

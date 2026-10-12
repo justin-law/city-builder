@@ -147,6 +147,15 @@ export class Hud {
     this.onToolChange();
   }
 
+  /** Online: who else is in the region. */
+  setPlayers(players: { id: string; name: string; online: boolean; plots: number }[], me: string): void {
+    const el = $('players');
+    el.classList.remove('hidden');
+    const on = players.filter((p) => p.online);
+    el.innerHTML = `<h4>${on.length} online</h4>` + players.filter((p) => p.online || p.plots).sort((a, b) => Number(b.online) - Number(a.online) || b.plots - a.plots).slice(0, 12)
+      .map((p) => `<div class="row${p.online ? '' : ' away'}"><span>${p.name.replace(/[<>&]/g, '')}${p.id === me ? ' (you)' : ''}</span><b>${p.plots} plot${p.plots === 1 ? '' : 's'}</b></div>`).join('');
+  }
+
   /** Cycle the map view: plain, traffic, pollution. */
   private nextView(): void {
     const v = this.toggleOverlay();

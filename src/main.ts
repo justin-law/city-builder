@@ -26,6 +26,10 @@ import { buildOldCity } from './world/oldCity';
 import { buildRegion, DOWNTOWN } from './world/region';
 import { buildPlotOverlay } from './render/plotMesh';
 import { buildPollutionOverlay } from './render/pollutionMesh';
+import { Connection, Fleet } from './online/client';
+import { VEHICLE_FLOATS, type FromServer, type PlayerInfo } from './online/protocol';
+import { Plots } from './world/plots';
+import { RoadNetwork } from './net/network';
 import { Career } from './world/career';
 import { DAY_START } from './config';
 import { fromSave, getSave, listSaves, putSave, toSave, type SaveData } from './world/save';
@@ -101,7 +105,7 @@ view.scene.add(plotOverlay);
 function drawPlots(): void {
   const plots = world.plots;
   const grid = tools.tool === 'claim', line = Math.max(3, view.metresPerPixel * 2.5);
-  const key = plots ? `${[...plots.owned].join()}|${grid}|${grid ? tools.hoverPlot : -1}|${Math.round(Math.log2(line) * 3)}` : '';
+  const key = plots ? `${[...plots.owner].join()}|${[...plots.owned].join()}|${grid}|${grid ? tools.hoverPlot : -1}|${Math.round(Math.log2(line) * 3)}` : '';
   if (key === plotKey) return;
   plotKey = key;
   view.scene.remove(plotOverlay);
@@ -236,7 +240,7 @@ world.onChange = () => {
   const snap = world.net.snapshot();
   if (restoring) { prevBuildings = new Map(world.buildings); prevNet = snap; } // undo: no demolition dust
   else demolish(snap);
-  if (!restoring) history.record(snapshot(world, snap), booted && !background);
+  if (!restoring && !online) history.record(snapshot(world, snap), booted && !background);
   const t0 = performance.now();
   rebuilt.roads = roads.update(roadParts(snap));
   rebuilt.lots = lots.update(buildingParts(world.buildings.values()));
@@ -256,6 +260,7 @@ world.onChange = () => {
   rebuilt.ms = performance.now() - t0;
   view.invalidate();
   clearTimeout(syncTimer);
+  if (online) return; // the server runs the simulation
   syncTimer = window.setTimeout(() => send({ type: 'world', world: world.simData() }), 60);
 };
 
@@ -270,6 +275,7 @@ function drawTraffic(): void {
 }
 
 function undoEdit(redo = false): void {
+  if (online) { hud.onMessage('There is no undo online: everyone shares this world.', true); return; }
   const s = redo ? history.redo() : history.undo();
   if (!s) { hud.onMessage(redo ? 'Nothing to redo.' : 'Nothing to undo.', true); return; }
   restoring = true;
@@ -292,6 +298,79 @@ window.addEventListener('keydown', (e) => {
 const params = new URLSearchParams(location.search);
 let mode = params.get('mode') ?? (params.has('blank') ? 'blank' : 'sandbox');
 const clockNow = () => hud.stats?.clock ?? DAY_START;
+
+// ---- online play: the world lives on a server; this browser draws it and sends commands
+let online: Connection | null = null;
+let players: PlayerInfo[] = [];
+function playOnline(): Promise<void> {
+  const stored = (k: string) => { try { return localStorage.getItem(k); } catch { return null; } };
+  const keep = (k: string, v: string) => { try { localStorage.setItem(k, v); } catch { /* private mode */ } };
+  const id = stored('oml-id') ?? crypto.randomUUID();
+  keep('oml-id', id);
+  const name = (params.get('name') ?? stored('oml-name') ?? window.prompt('Your name, Mayor?', '') ?? '').trim().slice(0, 24) || 'Mayor';
+  keep('oml-name', name);
+  // The server also serves the game, so by default it is wherever this page came from (in development: port 8787).
+  const url = params.get('server') ?? (location.port === '5181' ? `ws://${location.hostname}:8787` : `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}`);
+  const fleets = [new Fleet(), new Fleet(), new Fleet()], meshes = [cars, trucks, buses];
+  world.economy.unlimited = true; // money isn't counted online yet
+  document.body.classList.add('online');
+  return new Promise((ready) => {
+    const onMessage = (m: FromServer) => {
+      if (m.type === 'world') {
+        if (m.full) world.buildings.clear();
+        world.net = RoadNetwork.fromSnapshot(m.net);
+        world.net.version = m.netVersion;
+        for (const idGone of m.remove) world.buildings.delete(idGone);
+        for (const b of m.add) world.buildings.set(b.id, b);
+        (world.plots ??= new Plots()).load(m.plots);
+        world.plots.as(id);
+        restoring = m.full; // no demolition dust for the city appearing
+        world.commit();
+        restoring = false;
+        world.living.survey(new Map());
+        hud.setJunctions({ nodes: Int32Array.from(m.junctions.nodes), control: Uint8Array.from(m.junctions.control), heads: Float32Array.from(m.junctions.heads) });
+        signals.setHeads(Float32Array.from(m.junctions.heads));
+        ready();
+      } else if (m.type === 'tick') {
+        hud.stats = m.stats;
+        world.economy.approval = m.approval;
+        world.growth.demand = m.demand;
+        if (world.plots) world.plots.influence = m.influence;
+        if (signals.setLights(Uint8Array.from(m.lights))) view.invalidate();
+      } else if (m.type === 'homes') {
+        const bands = [0, 0, 0];
+        let sum = 0, n = 0;
+        for (let k = 0; k < m.homes.length; k += 3) {
+          const b = world.buildings.get(m.homes[k]);
+          if (!b) continue;
+          b.wealth = m.homes[k + 1] as 0 | 1 | 2; b.desire = m.homes[k + 2];
+          bands[b.wealth] += b.households; sum += b.desire; n++;
+        }
+        world.living.bands = bands;
+        if (n) world.living.desirability = sum / n;
+      } else if (m.type === 'result') hud.onMessage(m.text, !m.ok);
+      else if (m.type === 'news') hud.news(m.text);
+      else if (m.type === 'players' || m.type === 'welcome') {
+        const before = new Set(players.filter((p) => p.online).map((p) => p.id));
+        players = m.players;
+        if (m.type === 'players') for (const p of players) if (p.online && !before.has(p.id) && p.id !== id) hud.news(`${p.name} is here.`);
+        hud.setPlayers(players, id);
+      }
+    };
+    online = new Connection(url, id, name, {
+      message: onMessage,
+      vehicles: (data, counts) => {
+        let from = 3;
+        fleets.forEach((f, k) => { f.apply(data, from, counts[k]); from += counts[k] * VEHICLE_FLOATS; meshes[k].update(f.buf, f.n); });
+        view.invalidate();
+      },
+      status: (ok) => hud.onMessage(ok ? `Connected as ${name}.` : 'Lost the server. Trying again…', !ok),
+    });
+    tools.remote = (cmd) => online!.send({ type: 'cmd', cmd });
+    // Tell the server what we are looking at, so it only sends the vehicles here.
+    setInterval(() => online!.send({ type: 'view', ...view.groundBounds() }), 400);
+  });
+}
 
 function newGame(): void {
   if (mode === 'blank') world.commit();
@@ -327,6 +406,7 @@ async function mainMenu(): Promise<{ slot?: string; mode?: string }> {
     ${saves.map((sv) => btn(`data-slot="${sv.slot}"`, sv.slot === 'autosave' ? 'Continue' : 'Load saved city', `${names[sv.mode] ?? sv.mode} · saved ${when(sv.savedAt)}`)).join('')}
     ${btn('data-mode="sandbox"', 'New city: Sprawlville', 'A growing suburb with a highway, a downtown and a river. Keep traffic moving.')}
     ${btn('data-mode="moses"', 'Master Builder career', 'Push expressways through Old Harbor before your political capital runs out.')}
+    ${btn('data-mode="online"', 'Play online', 'One shared region, built by everyone who joins. Claim a plot and start your town.')}
     ${btn('data-mode="region"', 'The Region (preview)', 'Ten kilometres of open land round a downtown that is already there. The map the shared world will use.')}
     ${btn('data-mode="blank"', 'Blank map', 'Empty land, a river and the sea. Build from scratch.')}
   </div>`;
@@ -340,13 +420,14 @@ if (!slot && !params.has('mode') && !params.has('blank')) {
   const choice = await mainMenu();
   if (choice.slot) slot = choice.slot; else mode = choice.mode ?? 'sandbox';
 }
-await showLoading(slot ? 'Loading your city…' : mode === 'blank' ? 'Clearing the land…' : 'Building the city…');
-if (slot) {
+await showLoading(mode === 'online' ? 'Joining the region…' : slot ? 'Loading your city…' : mode === 'blank' ? 'Clearing the land…' : 'Building the city…');
+if (mode === 'online') await playOnline();
+else if (slot) {
   const d = await getSave(slot).catch(() => null);
   if (d) loadGame(d);
   else { hud.onMessage('That save could not be found; starting a new game.', true); newGame(); }
 } else newGame();
-view.target = mode === 'region' ? { ...DOWNTOWN } : { x: 40, y: 0 };
+view.target = mode === 'region' || mode === 'online' ? { ...DOWNTOWN } : { x: 40, y: 0 };
 view.zoom = slot ? 600 : 330;
 view.updateCamera();
 booted = true;
