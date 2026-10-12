@@ -58,6 +58,7 @@ export function layPod(w: World, start: V2, dir: V2, opts: { length?: number; br
 function clear(w: World, pts: V2[], counts: (s: RSeg) => boolean, gap: number): boolean {
   for (const q of pts) {
     if (Math.abs(q.x) > MAP_HALF - 60 || Math.abs(q.y) > MAP_HALF - 60) return false;
+    if (w.plots && !w.plots.owns(q)) return false; // a subdivision stays on the land its developer was given
     if (w.net.nearestSeg(q, gap, counts)) return false;
     if (waterDepth(q.x, q.y) > -30) return false; // developers don't build bridges
   }

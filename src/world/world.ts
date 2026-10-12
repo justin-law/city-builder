@@ -7,6 +7,7 @@ import { buildInterchange, fitInterchange, planInterchange, type Fit, type Inter
 import { Economy, RATES } from './economy';
 import { CAREER, type Career } from './career';
 import { Growth } from './growth';
+import { Plots } from './plots';
 import { curveSamples, roadOverLot } from './buildings';
 import { roadWidth } from '../net/roadTypes';
 import { BULB_R } from '../config';
@@ -37,6 +38,8 @@ export class World {
   readonly growth = new Growth(this);
   /** Set in the Master Builder scenario. */
   career: Career | null = null;
+  /** Land ownership, in the shared region only (elsewhere you may build anywhere). */
+  plots: Plots | null = null;
   routes: BusRoute[] = [];
   private nextRoute = 1;
 
@@ -180,12 +183,13 @@ export class World {
   }
 
   saveState() {
-    return { seed: this.seed, nextRoute: this.nextRoute };
+    return { seed: this.seed, nextRoute: this.nextRoute, plots: this.plots?.save() ?? null };
   }
 
   loadState(o: ReturnType<World['saveState']>): void {
     this.seed = o.seed;
     this.nextRoute = o.nextRoute;
+    if (o.plots) (this.plots ??= new Plots()).load(o.plots);
   }
 
   // ------------------------------------------------------------ transit

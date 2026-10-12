@@ -221,7 +221,7 @@ export class Growth {
       const kind = zone === 'res-med' ? 'rowhouse' : 'house';
       const b = planBuilding(w.net, kind, seg, t, side, (this.rnd() * 1e9) | 0);
       const c = { x: b.ox, y: b.oy };
-      if (!inMap(c)) continue;
+      if (!inMap(c) || !this.landOk(b)) continue;
       const near = this.nearby(c, 160);
       if (blocked(w.net, b, near)) continue;
       let score = seg.type === 'street' ? 1 : seg.type === 'avenue' ? 0.5 : 0.3;
@@ -262,7 +262,7 @@ export class Growth {
       if (kind === 'shops' && seg.type === 'stroad') continue; // shop rows want a walkable street
       const b = planBuilding(w.net, kind, seg, t, side, (this.rnd() * 1e9) | 0);
       const c = { x: b.ox, y: b.oy };
-      if (!inMap(c) || (near && dist(c, near) > radius)) continue;
+      if (!inMap(c) || (near && dist(c, near) > radius) || !this.landOk(b)) continue;
       const nb = this.nearby(c, 300);
       if (blocked(w.net, b, nb)) continue;
       let score = seg.type === 'stroad' ? 1 : 0.5;
@@ -284,6 +284,12 @@ export class Growth {
   }
 
   private segVolume = new Map<number, number>();
+
+  /** In the shared region, developers only build on land the player holds (and downtown, which fills itself in). */
+  private landOk(b: Building): boolean {
+    const plots = this.world.plots;
+    return !plots || plots.growOk({ x: b.ox + b.vx * b.d / 2, y: b.oy + b.vy * b.d / 2 });
+  }
 
   /** A developer lays a new pod of streets and cul-de-sacs off an avenue (or street) and fills it with houses. */
   newSubdivision(): string | null {

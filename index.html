@@ -66,6 +66,7 @@
         <button class="stat money" id="cashBtn" title="Treasury: click for the daily ledger"><span>Treasury</span><b id="statCash">$0</b></button>
         <div class="stat demand" title="Demand: residential, commercial, office, industrial. Zone frontage to let it grow."><span>Demand</span><b class="bars"><i id="demR" style="--c:#6dbb5e"></i><i id="demC" style="--c:#5a9fd8"></i><i id="demO" style="--c:#eab54f"></i><i id="demI" style="--c:#a58bc9"></i></b></div>
         <div class="stat" id="approvalStat"><span>Approval</span><b id="statApproval">–</b></div>
+        <div class="stat hidden" id="influenceStat" title="Influence: earned by playing. Spent on claiming plots and on any change downtown."><span>Influence</span><b id="statInfluence">0</b></div>
         <div class="stat hidden" id="careerStat" title="Political capital: condemning homes spends it; ribbon cuttings and happy commuters earn it"><span id="careerDay">Day 1</span><b id="statCapital">–</b></div>
       </div>
       <div class="panel group right">
@@ -79,6 +80,7 @@
 
     <nav id="tools" class="panel">
       <button data-tool="inspect" title="Inspect (Esc). Drag to pan.">Inspect</button>
+      <button data-tool="claim" id="claimBtn" class="hidden" title="Claim a plot of land. You can only build on plots you hold.">Plots</button>
       <h4>Roads</h4>
       <div id="roadTools" class="list"></div>
       <div class="pair">

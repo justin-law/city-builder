@@ -23,6 +23,7 @@ import { Hud } from './ui/hud';
 import { buildDemoTown } from './world/demo';
 import { buildOldCity } from './world/oldCity';
 import { buildRegion, DOWNTOWN } from './world/region';
+import { buildPlotOverlay } from './render/plotMesh';
 import { Career } from './world/career';
 import { DAY_START } from './config';
 import { fromSave, getSave, listSaves, putSave, toSave, type SaveData } from './world/save';
@@ -73,6 +74,21 @@ zoneMesh.renderOrder = 3;
 zoneMesh.frustumCulled = false;
 view.scene.add(zoneMesh);
 const rebuildZones = () => { zoneMesh.geometry.dispose(); zoneMesh.geometry = buildZoneGeometry(world.net.snapshot(), zoneColors); view.invalidate(); };
+// Plot borders (the shared region only): your land always, the whole grid while claiming.
+let plotOverlay = new THREE.Group(), plotKey = '';
+view.scene.add(plotOverlay);
+function drawPlots(): void {
+  const plots = world.plots;
+  const grid = tools.tool === 'claim', line = Math.max(3, view.metresPerPixel * 2.5);
+  const key = plots ? `${[...plots.owned].join()}|${grid}|${grid ? tools.hoverPlot : -1}|${Math.round(Math.log2(line) * 3)}` : '';
+  if (key === plotKey) return;
+  plotKey = key;
+  view.scene.remove(plotOverlay);
+  plotOverlay.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh) { m.geometry.dispose(); (m.material as THREE.Material).dispose(); } });
+  plotOverlay = plots ? buildPlotOverlay(plots, { grid, hover: tools.hoverPlot, hoverOk: tools.hoverPlot >= 0 && !plots.claimError(tools.hoverPlot), line }) : new THREE.Group();
+  view.scene.add(plotOverlay);
+  view.invalidate();
+}
 const demolitions = new Demolitions();
 view.scene.add(demolitions.group);
 // Ground shadows: twins of the meshes that stand up from the ground (see shadows.ts).
@@ -143,6 +159,7 @@ world.economy.onHour = (h) => {
   const news = world.growth.hour(h, { drivers: s.drivers, employed: s.employed, speed: world.economy.speedEma, approval: world.economy.approval, segVolume });
   if (world.buildings.size !== before || world.net.version !== nv) { background = true; world.commit(); background = false; }
   for (const n of news) hud.news(n);
+  world.plots?.hour();
   if (world.career) {
     const ended = world.career.ended;
     for (const n of world.career.hour(h * 3600, world.economy.parts.commuters)) hud.news(n);
@@ -338,6 +355,7 @@ function frame(now: number) {
   buses.setDetail(detail);
   trucks.setDetail(detail);
   water.scale.y = Math.max(1, view.zoom / 500); // the depth bands sit millimetres apart: spread them when seen from far away, or they flicker
+  drawPlots();
   if (trees.frame(view)) view.invalidate(); // plants the tiles coming into view and picks the detail for this zoom
   const wrecking = demolitions.tick(now);
   if (view.frame(moving || wrecking || turning)) frames++;
@@ -352,4 +370,4 @@ function frame(now: number) {
 }
 requestAnimationFrame(frame);
 
-Object.assign(window, { game: { world, view, tools, cars, buses, trucks, water, worker, hud, signals, trees, demolitions } });
+Object.assign(window, { game: { world, view, tools, cars, buses, trucks, water, drawPlots, worker, hud, signals, trees, demolitions } });

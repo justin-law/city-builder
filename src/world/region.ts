@@ -1,23 +1,25 @@
-import { straight, type V2 } from '../net/geometry';
+import { straight } from '../net/geometry';
 import { indexNet, sampleShape, segShape } from '../net/shape';
 import { blocked, planBuilding } from './buildings';
 import type { World } from './world';
+import { DOWNTOWN, Plots } from './plots';
 import { setZone, zoneable } from './zoning';
 
-/** The middle of the region's downtown. */
-export const DOWNTOWN: V2 = { x: -220, y: 0 };
+export { DOWNTOWN };
 
 /**
  * The shared region (groundwork for multiplayer): a 10 km map that starts with
  * a downtown already standing on the west bank of the river, a highway past
  * it, and four avenues running out to the edges of the map through empty
- * land, which is where the suburbs will go.
+ * land, which is where the suburbs will go. The land is divided into plots
+ * (see plots.ts); the avenues and the highway run along plot edges and belong
+ * to nobody.
  */
 export function buildRegion(w: World): void {
   const net = w.net;
   const P = (x: number, y: number) => ({ x, y });
   // Downtown: a grid of 150 m blocks, avenues round the edge and through the middle.
-  const xs = [-670, -520, -370, -220, -70, 80, 230], ys = [-450, -300, -150, 0, 150, 300, 450];
+  const xs = [-950, -800, -650, -500, -350, -200, -50], ys = [-450, -300, -150, 0, 150, 300, 450];
   const big = (k: number) => k === 0 || k === 3 || k === 6;
   xs.forEach((x, k) => w.addRoad(straight(P(x, ys[0]), P(x, ys[6])), big(k) ? 'avenue' : 'street', 0));
   ys.forEach((y, k) => w.addRoad(straight(P(xs[0], y), P(xs[6], y)), big(k) ? 'avenue' : 'street', 0));
@@ -48,8 +50,9 @@ export function buildRegion(w: World): void {
   w.addRoad(straight(P(xs[6], 0), P(4300, 0)), 'avenue', 0);
   w.addRoad(straight(P(DOWNTOWN.x, ys[6]), P(DOWNTOWN.x, 4300)), 'avenue', 0);
   w.addRoad(straight(P(DOWNTOWN.x, ys[0]), P(DOWNTOWN.x, -4700)), 'avenue', 0);
-  w.addRoad(straight(P(-1900, -4700), P(-1900, 4700)), 'highway', 1);
-  const plan = w.planInterchange('diamond', P(-1900, 0), false);
+  w.addRoad(straight(P(-2000, -4700), P(-2000, 4700)), 'highway', 1);
+  const plan = w.planInterchange('diamond', P(-2000, 0), false);
   if (typeof plan !== 'string') w.buildInterchange(plan);
+  w.plots = new Plots();
   w.commit();
 }

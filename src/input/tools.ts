@@ -1,6 +1,7 @@
 import { setZone, zoneable, zoneOf, ZONES, type ZoneId } from '../world/zoning';
 import { buildRoadGeometry } from '../render/roadMesh';
 import { toonMaterial } from '../render/toon';
+import { PLOT_CLASSES } from '../world/plots';
 import * as THREE from 'three';
 import { LEVEL_H } from '../config';
 import { bez, closest, cubicLength, minRadius, offsetCubic, quadToCubic, straight, tangent, type Cubic, type V2 } from '../net/geometry';
@@ -18,7 +19,7 @@ import { smoothstep } from '../net/geometry';
 import type { View } from '../render/view';
 
 export type JunctionTool = 'signal' | 'priority' | 'stop' | 'roundabout';
-export type ToolId = 'inspect' | 'road' | 'interchange' | 'busRoute' | 'addLane' | 'removeLane' | 'bulldoze' | 'subdivide' | 'zone' | JunctionTool | BuildingKind;
+export type ToolId = 'inspect' | 'road' | 'interchange' | 'busRoute' | 'addLane' | 'removeLane' | 'bulldoze' | 'subdivide' | 'zone' | 'claim' | JunctionTool | BuildingKind;
 export const JUNCTION_TOOLS: Record<JunctionTool, { label: string; title: string }> = {
   signal: { label: 'Traffic lights', title: 'Click a junction: signals take turns by direction, timed to demand' },
   priority: { label: 'Priority road', title: 'Click a junction: the bigger road goes first, side streets wait for a gap' },
@@ -52,6 +53,10 @@ export class Tools {
   /** Zone the Zone tool paints ('none' clears zoning). */
   zoneType: ZoneId | 'none' = 'res-low';
   private zonePainted = 0;
+  /** Why the last zoning stroke painted nothing (not your land, or not allowed this far out). */
+  private zoneRefused: string | null = null;
+  /** The plot under the cursor while claiming land (-1 = none). */
+  hoverPlot = -1;
   /** Roads to point out (e.g. the road a corporate deal wants widened); cleared on the next click. */
   highlight: { segs: number[]; at: V2; text: string } | null = null;
   /** Bridge style for new roads over water. */
@@ -111,6 +116,16 @@ export class Tools {
     const zone = this.zoneType === 'none' ? null : this.zoneType;
     const sides = tgt.side === 0 ? ([1, -1] as const) : ([tgt.side] as const);
     if (sides.every((s) => (zoneOf(tgt.seg, s) ?? null) === zone)) return;
+    const plots = this.world.plots;
+    if (plots) {
+      // The frontage on each side has to be your land, and the zone one that is allowed that far from downtown.
+      const net = this.world.net, tg = tangent(net.cubic(tgt.seg), tgt.hit.t), off = net.halfWidth(tgt.seg) + 15;
+      for (const s of sides) {
+        const q = { x: tgt.hit.pt.x + tg.y * s * off, y: tgt.hit.pt.y - tg.x * s * off };
+        const err = plots.landError(q) ?? (zone ? plots.zoneError(q, zone, tgt.seg.type) : null) ?? plots.downtownFee(q);
+        if (err) { this.zoneRefused = err; return; }
+      }
+    }
     setZone(tgt.seg, tgt.side, zone);
     this.zonePainted++;
     this.ev.onZones?.();
@@ -174,8 +189,9 @@ export class Tools {
       if (this.zonePainted) {
         this.world.commit(); // one undo step per stroke
         this.ev.onMessage(this.zoneType === 'none' ? 'Zoning cleared.' : `Zoned ${ZONES[this.zoneType].name.toLowerCase()}. Developers will build there when there's demand.`);
-      }
+      } else if (this.zoneRefused) this.ev.onMessage(this.zoneRefused, true);
       this.zonePainted = 0;
+      this.zoneRefused = null;
       return;
     }
     if (!d || d.moved) return;
@@ -385,12 +401,15 @@ export class Tools {
         const c = this.draftCurve(sp)!;
         if (cubicLength(c) < 8) break;
         if (this.draftErr) { this.ev.onMessage(this.draftErr, true); break; }
+        const land = w.plots ? w.plots.roadError(c) ?? w.plots.downtownFee(bez(c, 0.5), true) : null;
+        if (land) { this.ev.onMessage(land, true); break; }
         const cost = this.buildCost(c) * w.constructionShare(this.roadType);
         const victims = w.roadVictims(c, this.roadType, this.level < 0);
         const err = this.condemnAndPay(victims, cost, this.roadType === 'highway');
         if (err) { this.ev.onMessage(err, true); break; }
         const ids = w.addRoad(c, this.roadType, this.level, this.bridge);
         if (ids.length) {
+          w.plots?.downtownFee(bez(c, 0.5));
           let note = '';
           if (this.roadType === 'highway' && w.career) note = ` Ribbon cutting: +${Math.round(w.career.ribbon(cubicLength(c) / 1000))} capital.`;
           w.commit();
@@ -418,6 +437,13 @@ export class Tools {
       }
       case 'bulldoze': {
         const b = w.buildingAt(p);
+        if (w.plots) {
+          const hitRoad = b ? null : w.net.nearestSeg(p, 4);
+          const at = b ? { x: b.ox + b.vx * b.d / 2, y: b.oy + b.vy * b.d / 2 } : hitRoad ? w.net.pointAt(hitRoad.seg, 0.5) : null;
+          if (!at) break;
+          const err = (hitRoad && w.plots.shared(at) ? 'That road is shared: nobody owns it, and nobody may remove it.' : null) ?? w.plots.landError(at) ?? w.plots.downtownFee(at);
+          if (err) { this.ev.onMessage(err, true); break; }
+        }
         if (b) {
           const price = w.buyoutCost([b]);
           const err = this.condemnAndPay([b], 0, false);
@@ -433,6 +459,12 @@ export class Tools {
       case 'subdivide': {
         const hit = w.net.nearestSeg(p, 6, (s) => ROAD_TYPES[s.type].access);
         if (!hit) { this.ev.onMessage('Click a street, avenue or stroad to line it with houses', true); break; }
+        if (w.plots) {
+          const tg = tangent(w.net.cubic(hit.seg), hit.t), off = w.net.halfWidth(hit.seg) + 15;
+          const sides = [1, -1].map((s) => ({ x: hit.pt.x + tg.y * s * off, y: hit.pt.y - tg.x * s * off }));
+          const err = sides.map((q) => w.plots!.landError(q)).find((e) => e) ?? w.plots.downtownFee(hit.pt);
+          if (err) { this.ev.onMessage(err, true); break; }
+        }
         const n = w.subdivide(hit.seg);
         setZone(hit.seg, 0, 'res-low');
         if (n) { w.commit(); this.ev.onMessage(`${n} houses built. Every one comes with a two-car driveway.`); }
@@ -464,6 +496,8 @@ export class Tools {
         const fit = w.fitInterchange(this.ixKind, p, this.ixFlip, this.ixScale);
         if (!('plan' in fit)) { this.ev.onMessage(fit.error, true); break; }
         const plan = fit.plan;
+        const land = w.plots ? w.plots.landError(plan.site.X) ?? w.plots.downtownFee(plan.site.X) : null;
+        if (land) { this.ev.onMessage(land, true); break; }
         if (fit.adjusted) { this.ixScale = fit.scale; this.ixFlip = fit.flip; }
         const price = w.interchangePrice(plan);
         const err = this.condemnAndPay(price.victims, price.build, true, false);
@@ -484,10 +518,22 @@ export class Tools {
         break;
       }
       case 'zone': break; // painting happens on pointer down/move
+      case 'claim': {
+        const plots = w.plots;
+        if (!plots) break;
+        const k = plots.at(p), cost = plots.claimCost(k), err = plots.claim(k);
+        if (err) { this.ev.onMessage(err, true); break; }
+        w.commit();
+        this.ev.onMessage(`${PLOT_CLASSES[plots.classOf(k)].name} plot claimed${cost ? ` for ${cost} influence` : ' (your first is free)'}. ${PLOT_CLASSES[plots.classOf(k)].blurb}`);
+        break;
+      }
       default: {
         const plan = w.planAt(this.tool, p);
         if (!plan) { this.ev.onMessage('Must face a street, avenue or stroad', true); break; }
         if (!plan.ok) { this.ev.onMessage('Blocked by a road or another lot', true); break; }
+        const centre = { x: plan.b.ox + plan.b.vx * plan.b.d / 2, y: plan.b.oy + plan.b.vy * plan.b.d / 2 };
+        const land = w.plots ? w.plots.landError(centre) ?? w.plots.downtownFee(centre) : null;
+        if (land) { this.ev.onMessage(land, true); break; }
         w.place(plan.b);
         w.commit();
         this.ev.onMessage(`${plan.b.sign?.text ?? plan.b.kind} opened with ${plan.b.spaces.length} parking spaces`);
@@ -610,7 +656,7 @@ export class Tools {
       if (j) this.marker(j, j.level * LEVEL_H, HILITE, 12);
       return;
     }
-    if (this.tool !== 'inspect') {
+    if (this.tool !== 'inspect' && this.tool !== 'claim') {
       const plan = w.planAt(this.tool, p);
       if (plan) this.lot(plan.b, plan.ok ? GOOD : BAD);
     }
@@ -718,6 +764,14 @@ export class Tools {
 
   /** Cost estimate shown while drawing roads or placing an interchange. */
   draftInfo(): string | null {
+    const plots = this.world.plots;
+    this.hoverPlot = this.tool === 'claim' && plots && this.mouse ? plots.at(this.mouse) : -1;
+    if (this.tool === 'claim' && plots) {
+      if (this.hoverPlot < 0) return 'Click a plot to claim it';
+      if (plots.owned.has(this.hoverPlot)) return 'Your land';
+      const cls = PLOT_CLASSES[plots.classOf(this.hoverPlot)], err = plots.claimError(this.hoverPlot), cost = plots.claimCost(this.hoverPlot);
+      return err ?? `${cls.name} plot · ${cost ? `${cost} influence` : 'free (your first)'} · ${cls.blurb}`;
+    }
     if (this.tool === 'interchange' && this.mouse) {
       const fit = this.world.fitInterchange(this.ixKind, this.mouse, this.ixFlip, this.ixScale);
       if (!('plan' in fit)) return `Can't build here: ${fit.error}`;

@@ -395,6 +395,10 @@ export class Hud {
     $('approvalStat').title = `Commuters ${Math.round(e.parts.commuters)} · Neighbourhoods ${Math.round(e.parts.neighbourhoods)} · Business ${Math.round(e.parts.business)}. Below 25% the council blocks highways.`;
     const c = this.world.career;
     $('careerStat').classList.toggle('hidden', !c);
+    const plots = this.world.plots;
+    $('influenceStat').classList.toggle('hidden', !plots);
+    $('claimBtn').classList.toggle('hidden', !plots);
+    if (plots) $('statInfluence').textContent = `${Math.floor(plots.influence)}`;
     if (c) {
       $('careerDay').textContent = `Day ${c.day(e.clock)} of ${CAREER.days}`;
       $('statCapital').textContent = `${Math.floor(c.capital)} capital`;

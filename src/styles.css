@@ -47,7 +47,7 @@ h3 { font-weight: 800; }
 #topbar .stats { gap: 16px; flex: 0 1 auto; min-width: 0; overflow: hidden; }
 #topbar .right { margin-left: auto; gap: 6px; padding: 7px 8px; }
 @media (max-width: 1340px) { #topbar .wide { display: none; } #topbar .stats { gap: 13px; } }
-@media (max-width: 1120px) { #topbar .wide2 { display: none; } }
+@media (max-width: 1420px) { #topbar .wide2 { display: none; } }
 .brand { font: 900 18px/1 var(--font); letter-spacing: 0.01em; white-space: nowrap; }
 .brand span { display: inline-block; position: relative; background: var(--asphalt); color: #fff; padding: 3px 7px 6px; border-radius: 6px; }
 .brand span::after { content: ''; position: absolute; left: 6px; right: 6px; bottom: 3px; border-top: 2px dashed #f0dc6a; } /* a lane line */

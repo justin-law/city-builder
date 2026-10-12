@@ -1,0 +1,93 @@
+import { describe, expect, it } from 'vitest';
+import { straight } from '../src/net/geometry';
+import { INFLUENCE, Plots, PLOT } from '../src/world/plots';
+import { buildRegion } from '../src/world/region';
+import { World } from '../src/world/world';
+import { setZone } from '../src/world/zoning';
+
+describe('plots', () => {
+  it('classes land by distance from downtown', () => {
+    const p = new Plots();
+    expect(p.classOf(p.at({ x: -250, y: 250 }))).toBe('core');
+    expect(p.classOf(p.at({ x: -1750, y: 250 }))).toBe('inner');
+    expect(p.classOf(p.at({ x: -3750, y: 2250 }))).toBe('suburb');
+    expect(p.at({ x: 9000, y: 0 })).toBe(-1);
+  });
+
+  it('gives the first plot free, charges more for each one after, and wants new land to touch old land or a shared road', () => {
+    const p = new Plots();
+    const far = p.at({ x: -3750, y: 2250 }), byRoad = p.at({ x: -3750, y: 250 }), next = p.at({ x: -3750, y: 750 });
+    expect(p.claimError(far)).toMatch(/touch/);
+    expect(p.claimCost(byRoad)).toBe(0);
+    expect(p.claim(byRoad)).toBeNull();
+    expect(p.influence).toBe(INFLUENCE.start);
+    expect(p.claimCost(next)).toBe(INFLUENCE.plot);
+    expect(p.claim(next)).toBeNull(); // touches the first
+    expect(p.influence).toBe(INFLUENCE.start - INFLUENCE.plot);
+    expect(p.claim(p.at({ x: -3750, y: 1250 }))).toMatch(/influence/); // can't afford the third yet
+    for (let h = 0; h < 30; h++) p.hour();
+    expect(p.claim(p.at({ x: -3750, y: 1250 }))).toBeNull();
+    expect(p.claimError(byRoad)).toMatch(/already/);
+    expect(p.claimError(p.at({ x: 4900, y: 250 }))).toMatch(/water/);
+  });
+
+  it('keeps roads on your own land, but lets them reach the shared road on the edge', () => {
+    const p = new Plots();
+    p.claim(p.at({ x: -3750, y: 250 }));
+    expect(p.roadError(straight({ x: -3750, y: 0 }, { x: -3750, y: 400 }))).toBeNull(); // from the shared avenue into the plot
+    expect(p.roadError(straight({ x: -3750, y: 100 }, { x: -3750, y: 900 }))).toMatch(/leaves your land/);
+    expect(p.landError({ x: -3750, y: 250 })).toBeNull();
+    expect(p.landError({ x: -3750, y: -250 })).toMatch(/not your land/);
+    expect(p.shared({ x: -3000, y: 5 })).toBe(true);
+    expect(p.shared({ x: -3000, y: 200 })).toBe(false);
+  });
+
+  it('limits zoning by distance: anything downtown, medium density in the inner ring, houses beyond', () => {
+    const p = new Plots();
+    const core = { x: -250, y: 250 }, inner = { x: -1750, y: 250 }, suburb = { x: -3750, y: 2250 };
+    expect(p.zoneError(core, 'res-high', 'street')).toBeNull();
+    expect(p.zoneError(inner, 'res-med', 'street')).toBeNull();
+    expect(p.zoneError(inner, 'res-high', 'avenue')).toMatch(/medium density/);
+    expect(p.zoneError(suburb, 'res-low', 'street')).toBeNull();
+    expect(p.zoneError(suburb, 'res-med', 'street')).toMatch(/single-family/);
+    expect(p.zoneError(suburb, 'commercial', 'avenue')).toBeNull();
+    expect(p.zoneError(suburb, 'commercial', 'street')).toMatch(/avenues and stroads/);
+    expect(p.zoneError(suburb, 'office', 'avenue')).toMatch(/single-family/);
+  });
+
+  it('charges influence for changes downtown only', () => {
+    const p = new Plots();
+    expect(p.downtownFee({ x: -3750, y: 250 })).toBeNull();
+    expect(p.influence).toBe(INFLUENCE.start);
+    expect(p.downtownFee({ x: -250, y: 250 })).toBeNull();
+    expect(p.influence).toBe(INFLUENCE.start - INFLUENCE.downtownChange);
+    p.influence = 0;
+    expect(p.downtownFee({ x: -250, y: 250 })).toMatch(/influence/);
+  });
+
+  it('in the region, the city only grows on land you hold (and downtown), and claims survive a save', () => {
+    const w = new World();
+    buildRegion(w);
+    const plots = w.plots!;
+    // Zone the shared avenue's frontage along a suburban plot, without holding it: nothing may be built.
+    const at = { x: -3750, y: 0 };
+    const seg = w.net.nearestSeg(at, 5)!.seg;
+    setZone(seg, 0, 'res-low');
+    const before = w.buildings.size;
+    for (let k = 0; k < 40; k++) w.growth.placeHome();
+    const outside = [...w.buildings.values()].filter((b) => plots.classOf(plots.at({ x: b.ox, y: b.oy })) !== 'core').length;
+    expect(outside).toBe(0);
+    // Hold the plot north of the avenue: now homes go up there, and only there.
+    expect(plots.claim(plots.at({ x: -3750, y: 250 }))).toBeNull();
+    for (let k = 0; k < 200; k++) w.growth.placeHome();
+    const homes = [...w.buildings.values()].filter((b) => b.kind === 'house');
+    expect(homes.length).toBeGreaterThan(0);
+    expect(w.buildings.size).toBeGreaterThan(before);
+    for (const b of homes) expect(plots.owns({ x: b.ox + b.vx * b.d / 2, y: b.oy + b.vy * b.d / 2 })).toBe(true);
+
+    const again = new World();
+    again.loadState(JSON.parse(JSON.stringify(w.saveState())));
+    expect(again.plots!.owned.has(plots.at({ x: -3750, y: 250 }))).toBe(true);
+    expect(PLOT).toBe(500);
+  });
+});
