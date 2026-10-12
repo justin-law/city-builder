@@ -314,6 +314,7 @@ function playOnline(): Promise<void> {
   const fleets = [new Fleet(), new Fleet(), new Fleet()], meshes = [cars, trucks, buses];
   world.economy.unlimited = true; // money isn't counted online yet
   document.body.classList.add('online');
+  let wasOk = false;
   return new Promise((ready) => {
     const onMessage = (m: FromServer) => {
       if (m.type === 'world') {
@@ -364,7 +365,15 @@ function playOnline(): Promise<void> {
         fleets.forEach((f, k) => { f.apply(data, from, counts[k]); from += counts[k] * VEHICLE_FLOATS; meshes[k].update(f.buf, f.n); });
         view.invalidate();
       },
-      status: (ok) => hud.onMessage(ok ? `Connected as ${name}.` : 'Lost the server. Trying again…', !ok),
+      status: (ok) => {
+        if (booted) { if (ok !== wasOk) hud.onMessage(ok ? `Connected as ${name}.` : 'Lost the server. Trying again…', !ok); wasOk = ok; return; }
+        wasOk = ok;
+        // Still on the loading screen: say what is wrong instead of waiting in silence.
+        if (!ok) bootBody.innerHTML = `<div class="loading">Can't reach the game server</div>
+          <p class="tag" style="margin:8px 0 12px">Tried <b>${url.replace(/[<>&]/g, '')}</b>. Still trying every two seconds.<br>If you are running the game yourself, start the server with <b>npm start</b> in the project folder.</p>
+          <div class="menu"><button onclick="location.search=''"><b>Back to the menu</b><span>Play on your own instead.</span></button></div>`;
+        else bootBody.innerHTML = '<div class="loading">Joining the region…</div><div class="bar"><i></i></div>';
+      },
     });
     tools.remote = (cmd) => online!.send({ type: 'cmd', cmd });
     // Tell the server what we are looking at, so it only sends the vehicles here.

@@ -65,7 +65,7 @@ export class Connection {
       else this.on.vehicles(new Float32Array(e.data as ArrayBuffer), new Uint32Array(e.data as ArrayBuffer, 0, 3));
     };
     ws.onclose = () => {
-      if (this.connected) this.on.status(false);
+      this.on.status(false);
       this.connected = false;
       setTimeout(() => this.open(), 2000);
     };
