@@ -24,6 +24,7 @@ import { buildDemoTown } from './world/demo';
 import { buildOldCity } from './world/oldCity';
 import { buildRegion, DOWNTOWN } from './world/region';
 import { buildPlotOverlay } from './render/plotMesh';
+import { buildPollutionOverlay } from './render/pollutionMesh';
 import { Career } from './world/career';
 import { DAY_START } from './config';
 import { fromSave, getSave, listSaves, putSave, toSave, type SaveData } from './world/save';
@@ -40,6 +41,14 @@ const lots = new THREE.Mesh(new THREE.BufferGeometry(), staticMat);
 let signs = new THREE.Group();
 let overlay: TrafficOverlay | null = null;
 let overlayOn = false;
+// Map views: none, traffic, pollution (V cycles through them).
+let mapView: 'none' | 'traffic' | 'pollution' = 'none';
+let smog: THREE.Mesh | null = null, smogVersion = -1;
+function drawSmog(): void {
+  const show = mapView === 'pollution';
+  if (smog && (!show || smogVersion !== world.living.version)) { view.scene.remove(smog); smog.geometry.dispose(); (smog.material as THREE.Material).dispose(); smog = null; view.invalidate(); }
+  if (show && !smog) { smog = buildPollutionOverlay(world.living); smogVersion = world.living.version; view.scene.add(smog); view.invalidate(); }
+}
 view.scene.add(roads, lots, signs);
 
 // ---- cars
@@ -112,10 +121,13 @@ const tools = new Tools(world, view, {
   onZones: () => rebuildZones(),
 });
 const hud = new Hud(world, tools, (s) => send({ type: 'speed', speed: s }), () => {
-  overlayOn = !overlayOn;
+  mapView = mapView === 'none' ? 'traffic' : mapView === 'traffic' ? 'pollution' : 'none';
+  overlayOn = mapView === 'traffic';
+  if (mapView === 'pollution') world.living.survey(segVolumes());
+  drawSmog();
   if (overlay) overlay.mesh.visible = overlayOn;
   view.invalidate();
-  return overlayOn;
+  return mapView === 'none' ? null : mapView === 'traffic' ? 'Traffic' : 'Pollution';
 });
 hud.bindRoadOpts();
 
@@ -150,11 +162,18 @@ worker.onmessage = (e: MessageEvent<FromWorker>) => {
 
 // ---- economy & growth: the city builds itself between your projects
 world.growth.onBonus = (amount) => world.economy.earn(amount, 'deals');
+/** Cars on each road segment right now (both directions). */
+function segVolumes(): Map<number, number> {
+  const segVolume = new Map<number, number>();
+  if (hud.edgeVol) hud.edgeOrder().forEach((e, i) => segVolume.set(e.seg, (segVolume.get(e.seg) ?? 0) + (hud.edgeVol![i] ?? 0)));
+  return segVolume;
+}
 world.economy.onHour = (h) => {
   const s = hud.stats;
   if (!s) return;
-  const segVolume = new Map<number, number>();
-  if (hud.edgeVol) hud.edgeOrder().forEach((e, i) => segVolume.set(e.seg, (segVolume.get(e.seg) ?? 0) + (hud.edgeVol![i] ?? 0)));
+  const segVolume = segVolumes();
+  world.living.hour({ segVolume, avgTrip: s.avgTrip });
+  drawSmog();
   const before = world.buildings.size, nv = world.net.version;
   const news = world.growth.hour(h, { drivers: s.drivers, employed: s.employed, speed: world.economy.speedEma, approval: world.economy.approval, segVolume });
   if (world.buildings.size !== before || world.net.version !== nv) { background = true; world.commit(); background = false; }

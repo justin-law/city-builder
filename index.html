@@ -58,14 +58,16 @@
       </div>
       <div class="panel group stats">
         <div class="stat wide"><span>Drivers</span><b id="statDrivers">0</b></div>
-        <div class="stat"><span>Driving</span><b id="statDriving">0</b></div>
+        <div class="stat wide2"><span>Driving</span><b id="statDriving">0</b></div>
         <div class="stat wide"><span>Avg trip</span><b id="statTrip">–</b></div>
-        <div class="stat"><span>Avg speed</span><b id="statSpeed">–</b></div>
+        <div class="stat wide2"><span>Avg speed</span><b id="statSpeed">–</b></div>
         <div class="stat wide2" title="Faster trips → more and longer discretionary trips"><span>Induced</span><b id="statInduced">0%</b></div>
         <div class="stat hidden" id="ridersStat" title="People riding or waiting for a bus"><span>On the bus</span><b id="statRiders">0</b></div>
         <button class="stat money" id="cashBtn" title="Treasury: click for the daily ledger"><span>Treasury</span><b id="statCash">$0</b></button>
         <div class="stat demand" title="Demand: residential, commercial, office, industrial. Zone frontage to let it grow."><span>Demand</span><b class="bars"><i id="demR" style="--c:#6dbb5e"></i><i id="demC" style="--c:#5a9fd8"></i><i id="demO" style="--c:#eab54f"></i><i id="demI" style="--c:#a58bc9"></i></b></div>
         <div class="stat" id="approvalStat"><span>Approval</span><b id="statApproval">–</b></div>
+        <div class="stat" id="wealthStat"><span>High income</span><b id="statWealth">–</b></div>
+        <div class="stat hidden" id="servicesStat"><span>Services</span><b id="statServices">–</b></div>
         <div class="stat hidden" id="influenceStat" title="Influence: earned by playing. Spent on claiming plots and on any change downtown."><span>Influence</span><b id="statInfluence">0</b></div>
         <div class="stat hidden" id="careerStat" title="Political capital: condemning homes spends it; ribbon cuttings and happy commuters earn it"><span id="careerDay">Day 1</span><b id="statCapital">–</b></div>
       </div>
@@ -73,7 +75,7 @@
         <button id="undoBtn" class="icon" title="Undo (Ctrl+Z)"><svg viewBox="0 0 16 16" class="line"><path d="M5.5 3 2.5 6l3 3"/><path d="M3 6h6.5a3.5 3.5 0 0 1 0 7H6"/></svg></button>
         <button id="redoBtn" class="icon" title="Redo (Ctrl+Y)"><svg viewBox="0 0 16 16" class="line"><path d="m10.5 3 3 3-3 3"/><path d="M13 6H6.5a3.5 3.5 0 0 0 0 7H10"/></svg></button>
         <button id="newGameBtn" title="Save, load or start a new game (Esc)">Menu</button>
-        <button id="overlayBtn" title="Traffic data view (V)">Traffic view</button>
+        <button id="overlayBtn" title="Map views: traffic, then pollution (V)">Map views</button>
         <button id="helpBtn" class="icon" title="How to play">?</button>
       </div>
     </header>
@@ -96,6 +98,8 @@
       <div id="junctionTools" class="list"></div>
       <h4>Zoning</h4>
       <div id="zoneTools" class="list"></div>
+      <h4 id="utilityHead" class="hidden">Utilities</h4>
+      <div id="utilityTools" class="list hidden"></div>
       <h4>Build</h4>
       <div id="placeTools" class="list"></div>
     </nav>
@@ -131,7 +135,7 @@
       <div class="row"><span>Bus route</span><b>Click stops, then the first stop again</b></div>
       <div class="row"><span>Interchange</span><b>Pick one, click a highway crossing (F flips)</b></div>
       <div class="row"><span>Junction control</span><b>Inspect a junction, or use the Junctions tools</b></div>
-      <div class="row"><span>Traffic view</span><b>V</b></div>
+      <div class="row"><span>Map views</span><b>V (traffic, then pollution)</b></div>
       <div class="row"><span>Picture quality</span><b>P (sharp or fast)</b></div>
       <div class="row"><span>Pause</span><b>Space</b></div>
     </div>

@@ -35,7 +35,7 @@ const SUBDIVISION_NAMES = [
   'Whispering Pines Estates', 'Eagle Crest', 'Meadowbrook Commons', 'Fox Run', 'Willow Creek Reserve', 'Stonegate',
   'Heritage Oaks', 'Sunset Ridge', 'The Preserve at Quail Hollow', 'Brookfield Glen', 'Autumn Chase', 'Copper Canyon Villas',
 ];
-const BRAND: Record<BuildingKind, string> = { house: 'A developer', rowhouse: 'A developer', apartments: 'A developer', megamart: 'MegaMart', office: 'SYNERGY PARK', tower: 'A developer', strip: 'A mall developer', shops: 'Main Street', burger: 'A fast-food chain', gas: 'Gulp Gas', school: 'The school district', warehouse: 'A logistics firm', factory: 'A manufacturer' };
+const BRAND: Record<BuildingKind, string> = { house: 'A developer', rowhouse: 'A developer', apartments: 'A developer', megamart: 'MegaMart', office: 'SYNERGY PARK', tower: 'A developer', strip: 'A mall developer', shops: 'Main Street', burger: 'A fast-food chain', gas: 'Gulp Gas', school: 'The school district', warehouse: 'A logistics firm', factory: 'A manufacturer', power: 'The power company', waterworks: 'The water board', landfill: 'The county' };
 
 /** Households per store before another one opens. */
 const RETAIL_PER: Partial<Record<BuildingKind, number>> = { gas: 90, burger: 120, shops: 110, strip: 170, megamart: 450 };
@@ -73,7 +73,8 @@ export class Growth {
   rate(inp: GrowthInput): number {
     const traffic = clamp((inp.speed * 3.6 - 10) / 25, 0.2, 1.2);
     const mood = clamp(inp.approval / 60, 0.3, 1.3);
-    return traffic * mood;
+    // Nobody builds where the lights go out: short utilities slow everything down.
+    return traffic * mood * (0.35 + 0.65 * this.world.living.coverage());
   }
 
   /** One game hour. Returns news for the player. */

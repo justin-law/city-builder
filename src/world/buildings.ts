@@ -5,7 +5,10 @@ import { add, bez, dist, mul, right, tangent, type Cubic, type V2 } from '../net
 import type { RoadNetwork, RSeg } from '../net/network';
 import { ROAD_TYPES } from '../net/roadTypes';
 
-export type BuildingKind = 'house' | 'rowhouse' | 'apartments' | 'megamart' | 'office' | 'tower' | 'strip' | 'shops' | 'burger' | 'gas' | 'school' | 'warehouse' | 'factory';
+export type BuildingKind = 'house' | 'rowhouse' | 'apartments' | 'megamart' | 'office' | 'tower' | 'strip' | 'shops' | 'burger' | 'gas' | 'school' | 'warehouse' | 'factory' | 'power' | 'waterworks' | 'landfill';
+
+/** Utilities: power stations, water works and landfills. Built by players, not by developers. */
+export const isUtility = (k: BuildingKind) => k === 'power' || k === 'waterworks' || k === 'landfill';
 
 /** Industry: where the trucks live. */
 export const isIndustry = (k: BuildingKind) => k === 'warehouse' || k === 'factory';
@@ -121,6 +124,9 @@ export interface Building {
   households: number;
   jobs: number;
   sign?: { text: string; bg: string; fg: string };
+  /** Homes only (see living.ts): income band (0 low, 1 middle, 2 high) and desirability 0-100 as last scored. */
+  wealth?: 0 | 1 | 2;
+  desire?: number;
 }
 
 interface KindInfo {
@@ -619,7 +625,70 @@ function factoryLayout(b: Building, rnd: () => number): void {
   b.sign = { text: name, bg, fg };
 }
 
+/** A power station: turbine hall, two tall banded stacks, a switchyard out front. */
+function powerLayout(b: Building, rnd: () => number): void {
+  b.blocks.push({ u: 8, v: 62, w: 62, d: 34, h: 18, color: '#b9bec4', roof: 'flat', windows: 'bands', glass: '#5b6b7d' });
+  b.blocks.push({ u: -36, v: 58, w: 22, d: 22, h: 9, color: '#cfd3d8', roof: 'flat', plain: true });
+  for (const u of [22, 36]) {
+    b.blocks.push({ u, v: 88, w: 4.6, d: 4.6, h: 46, color: '#d9d5cc', plain: true });
+    for (const y of [34, 40]) b.blocks.push({ u, v: 88, w: 4.9, d: 4.9, h: 3, y0: y, color: '#c8443a', plain: true });
+  }
+  b.blocks.push({ u: 14, v: 24, w: 54, d: 20, h: 0.07, color: '#9a968c', plain: true }); // switchyard gravel
+  for (let k = 0; k < 6; k++) {
+    const u = -8 + k * 9;
+    b.blocks.push({ u, v: 24, w: 2.4, d: 2.4, h: 3.2, color: '#8d9198', plain: true });
+    b.blocks.push({ u, v: 24, w: 0.4, d: 15, h: 0.4, y0: 6.2, color: '#5b626b', plain: true });
+    b.blocks.push({ u, v: 24, w: 0.5, d: 0.5, h: 6.2, color: '#5b626b', plain: true });
+  }
+  stallRows(b, -52, -26, 3, 24);
+  b.trees = [];
+  for (let u = -b.w / 2 + 6; u < b.w / 2 - 4; u += 16) b.trees.push({ u, v: b.d - 3, s: 0.9 + rnd() * 0.3 });
+  b.sign = { text: 'SPRAWL POWER & LIGHT', bg: '#20303c', fg: '#ffd23f' };
+}
+
+/** A water works: settling basins, a pump house and a tank on legs. */
+function waterworksLayout(b: Building, rnd: () => number): void {
+  for (const [u, v] of [[-22, 34], [4, 34], [-22, 60], [4, 60]]) {
+    b.blocks.push({ u, v, w: 22, d: 22, h: 1.2, color: '#c9c3b6', plain: true });
+    b.blocks.push({ u, v, w: 19.5, d: 19.5, h: 0.2, y0: 1.2, color: '#4fa9d6', plain: true });
+  }
+  b.blocks.push({ u: 34, v: 36, w: 18, d: 14, h: 6.5, color: '#e3dccb', roof: 'hip', rise: 2.2, roofColor: '#5b7f9a' });
+  for (const [du, dv] of [[-3, -3], [3, -3], [3, 3], [-3, 3]]) b.blocks.push({ u: 36 + du, v: 64 + dv, w: 0.7, d: 0.7, h: 16, color: '#9aa0a6', plain: true });
+  b.blocks.push({ u: 36, v: 64, w: 11, d: 11, h: 6, y0: 16, color: '#dfe6ea', plain: true });
+  b.blocks.push({ u: 36, v: 64, w: 11.3, d: 11.3, h: 1.2, y0: 18, color: '#4f93c4', plain: true });
+  b.paved.push({ u: 34, v: 14, w: 20, d: 28 });
+  for (const u of [28, 31, 34, 37, 40]) b.spaces.push(localSpace(b, u, 12, 1));
+  b.trees = [];
+  for (let u = -b.w / 2 + 6; u < b.w / 2 - 4; u += 14) b.trees.push({ u, v: b.d - 3, s: 0.9 + rnd() * 0.3 });
+  b.sign = { text: 'REGIONAL WATER', bg: '#2f6fa8', fg: '#ffffff' };
+}
+
+/** A landfill: terraces of capped rubbish, an open working face, a gatehouse and a weighbridge. */
+function landfillLayout(b: Building, rnd: () => number): void {
+  const tiers: [number, number, number, string][] = [[96, 70, 3.5, '#8f9a6a'], [74, 52, 3.5, '#84905f'], [50, 34, 3.2, '#7d745f'], [26, 18, 2.4, '#6f6656']];
+  let y = 0;
+  for (const [w, d, h, color] of tiers) { b.blocks.push({ u: 4, v: 62, w, d, h, y0: y, color, plain: true }); y += h; }
+  for (let k = 0; k < 14; k++) b.blocks.push({ u: 4 + (rnd() - 0.5) * 20, v: 62 + (rnd() - 0.5) * 12, w: 1.5 + rnd() * 2, d: 1.5 + rnd() * 2, h: 0.6 + rnd(), y0: y, color: ['#c8443a', '#e9ebec', '#3b6cb8', '#eebf3f', '#34373d'][(rnd() * 5) | 0], plain: true });
+  b.blocks.push({ u: -44, v: 12, w: 9, d: 7, h: 3.4, color: '#e3dccb', roof: 'flat' });
+  b.blocks.push({ u: -30, v: 10, w: 4, d: 14, h: 0.12, color: '#8d9198', plain: true }); // weighbridge
+  b.paved.push({ u: -30, v: 13, w: 34, d: 26 });
+  for (const u of [-44, -41, -38]) b.spaces.push(localSpace(b, u, 22, 1));
+  b.sign = { text: 'COUNTY LANDFILL', bg: '#5a5248', fg: '#f4efe0' };
+}
+
 export const KINDS: Record<BuildingKind, KindInfo> = {
+  power: {
+    name: 'Power station', w: 120, d: 104, jobs: 40, households: 0, cost: 450000,
+    layout: powerLayout,
+  },
+  waterworks: {
+    name: 'Water works', w: 104, d: 84, jobs: 25, households: 0, cost: 280000,
+    layout: waterworksLayout,
+  },
+  landfill: {
+    name: 'Landfill', w: 116, d: 104, jobs: 15, households: 0, cost: 160000,
+    layout: landfillLayout,
+  },
   warehouse: {
     name: 'Warehouse', w: 116, d: 98, jobs: 55, households: 0, cost: 30000,
     layout: warehouseLayout,

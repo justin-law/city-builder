@@ -6,17 +6,20 @@ import { roadWidth } from '../net/roadTypes';
 import { ROAD_TYPES, type RoadTypeId } from '../net/roadTypes';
 import type { SimStats } from '../sim/traffic';
 import { isHome, type Building, type BuildingKind } from './buildings';
+import { BAND_TAX } from './living';
 
 /** Money is per game day unless noted. Tuned so a kilometre of avenue is about ten days of a small town's income. */
 export const RATES = {
   houseTax: 45,
   jobTax: 9,
   /** Sales tax per customer visit. */
-  sales: { house: 0, rowhouse: 0, apartments: 0, office: 0, tower: 0, megamart: 22, strip: 12, shops: 8, burger: 5, gas: 9, school: 0, warehouse: 0, factory: 0 } as Record<BuildingKind, number>,
+  sales: { house: 0, rowhouse: 0, apartments: 0, office: 0, tower: 0, megamart: 22, strip: 12, shops: 8, burger: 5, gas: 9, school: 0, warehouse: 0, factory: 0, power: 0, waterworks: 0, landfill: 0 } as Record<BuildingKind, number>,
+  /** Running cost of utilities, per day each. */
+  utility: { power: 6000, waterworks: 4000, landfill: 2500 } as Partial<Record<BuildingKind, number>>,
   fuelPerKm: 0.5,
   /** Upkeep per lane-metre at ground level; elevated roads cost more. */
   upkeep: 0.12,
-  buyout: { house: 60_000, rowhouse: 90_000, apartments: 2_500_000, office: 1_200_000, tower: 2_000_000, megamart: 900_000, strip: 400_000, shops: 150_000, burger: 250_000, gas: 300_000, school: 4_000_000, warehouse: 700_000, factory: 1_500_000 } as Record<BuildingKind, number>,
+  buyout: { house: 60_000, rowhouse: 90_000, apartments: 2_500_000, office: 1_200_000, tower: 2_000_000, megamart: 900_000, strip: 400_000, shops: 150_000, burger: 250_000, gas: 300_000, school: 4_000_000, warehouse: 700_000, factory: 1_500_000, power: 450_000, waterworks: 280_000, landfill: 160_000 } as Record<BuildingKind, number>,
   signals: 25_000,
   fare: 2,
   bus: 250_000,
@@ -147,7 +150,14 @@ export class Economy {
 
   propertyPerDay(buildings: Iterable<Building>): number {
     let t = 0;
-    for (const b of buildings) t += b.households * RATES.houseTax + b.jobs * RATES.jobTax;
+    // Richer households pay more (see living.ts); utilities cost money to run.
+    for (const b of buildings) t += b.households * RATES.houseTax * BAND_TAX[b.wealth ?? 1] + b.jobs * RATES.jobTax;
+    return t;
+  }
+
+  utilitiesPerDay(buildings: Iterable<Building>): number {
+    let t = 0;
+    for (const b of buildings) t += RATES.utility[b.kind] ?? 0;
     return t;
   }
 
@@ -178,7 +188,7 @@ export class Economy {
       const b = buildings.get(id);
       if (b) sales += d * RATES.sales[b.kind];
     }
-    const upkeep = this.upkeepPerDay(net) * frac;
+    const upkeep = (this.upkeepPerDay(net) + this.utilitiesPerDay(buildings.values())) * frac;
     const transit = stats.buses * RATES.busPerDay * frac;
     const fares = this.lastRides < 0 || stats.rides < this.lastRides ? 0 : (stats.rides - this.lastRides) * RATES.fare;
     this.lastRides = stats.rides;

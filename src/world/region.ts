@@ -2,6 +2,7 @@ import { straight } from '../net/geometry';
 import { indexNet, sampleShape, segShape } from '../net/shape';
 import { blocked, planBuilding } from './buildings';
 import type { World } from './world';
+import { UTILITIES } from './living';
 import { DOWNTOWN, Plots } from './plots';
 import { setZone, zoneable } from './zoning';
 
@@ -53,6 +54,17 @@ export function buildRegion(w: World): void {
   w.addRoad(straight(P(-2000, -4700), P(-2000, 4700)), 'highway', 1);
   const plan = w.planInterchange('diamond', P(-2000, 0), false);
   if (typeof plan !== 'string') w.buildInterchange(plan);
+  // Utilities for the city as it stands, out along the south avenue: enough of each kind to cover what's built.
   w.plots = new Plots();
+  let v = -1250;
+  for (const [kind, each] of [['power', UTILITIES.power.capacity], ['waterworks', UTILITIES.water.capacity], ['landfill', UTILITIES.waste.capacity]] as const) {
+    let need = 0;
+    for (const b of w.buildings.values()) need += b.households + b.jobs / 4;
+    for (let n = Math.ceil((need * 1.15) / each); n > 0; n--, v -= 170) {
+      const plan = w.planAt(kind, P(DOWNTOWN.x + (n % 2 ? 60 : -60), v));
+      if (plan?.ok) w.place(plan.b);
+    }
+  }
+  w.living.survey(new Map());
   w.commit();
 }

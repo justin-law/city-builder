@@ -8,6 +8,7 @@ import { Economy, RATES } from './economy';
 import { CAREER, type Career } from './career';
 import { Growth } from './growth';
 import { Plots } from './plots';
+import { Living } from './living';
 import { curveSamples, roadOverLot } from './buildings';
 import { roadWidth } from '../net/roadTypes';
 import { BULB_R } from '../config';
@@ -36,6 +37,8 @@ export class World {
   private seed = 1;
   readonly economy = new Economy();
   readonly growth = new Growth(this);
+  /** Pollution, utilities, desirability and income bands. */
+  readonly living = new Living(this);
   /** Set in the Master Builder scenario. */
   career: Career | null = null;
   /** Land ownership, in the shared region only (elsewhere you may build anywhere). */

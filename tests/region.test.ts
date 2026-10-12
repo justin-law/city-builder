@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { MAP_HALF } from '../src/config';
 import { TrafficSim } from '../src/sim/traffic';
+import { isUtility } from '../src/world/buildings';
 import { buildRegion, DOWNTOWN } from '../src/world/region';
 import { isWater } from '../src/world/water';
 import { World } from '../src/world/world';
@@ -18,8 +19,8 @@ describe('the region map', () => {
     const kinds = [...w.buildings.values()].map((b) => b.kind);
     expect(kinds.filter((k) => k === 'tower').length).toBeGreaterThan(20);
     expect(kinds.filter((k) => k === 'apartments').length).toBeGreaterThan(80);
-    // Every starting building is downtown; the rest of the map is open land.
-    for (const b of w.buildings.values()) expect(Math.hypot(b.ox - DOWNTOWN.x, b.oy - DOWNTOWN.y)).toBeLessThan(800);
+    // Every starting building is downtown (bar the utilities, down the south avenue); the rest of the map is open land.
+    for (const b of w.buildings.values()) if (!isUtility(b.kind)) expect(Math.hypot(b.ox - DOWNTOWN.x, b.oy - DOWNTOWN.y)).toBeLessThan(800);
     const xs = [...w.net.nodes.values()].map((n) => n.x), ys = [...w.net.nodes.values()].map((n) => n.y);
     expect(Math.min(...xs)).toBeLessThan(-4500);
     expect(Math.max(...xs)).toBeGreaterThan(4000);

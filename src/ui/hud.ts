@@ -11,6 +11,7 @@ import type { World } from '../world/world';
 import { fmt, net as ledgerNet, RATES, type Ledger } from '../world/economy';
 import { CAREER } from '../world/career';
 import { checkMovements } from '../net/movements';
+import { BANDS, UTILITIES, type Utility } from '../world/living';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
@@ -63,10 +64,10 @@ export class Hud {
     this.jIndex = new Map(Array.from(info.nodes, (n, i) => [n, i]));
   }
 
-  constructor(private readonly world: World, private readonly tools: Tools, private readonly setSpeed: (s: number) => void, private readonly toggleOverlay: () => boolean) {
+  constructor(private readonly world: World, private readonly tools: Tools, private readonly setSpeed: (s: number) => void, private readonly toggleOverlay: () => string | null) {
     this.buildPalette();
     document.querySelectorAll<HTMLButtonElement>('[data-speed]').forEach((b) => b.addEventListener('click', () => this.speed(+b.dataset.speed!)));
-    $('overlayBtn').addEventListener('click', () => $('overlayBtn').classList.toggle('on', this.toggleOverlay()));
+    $('overlayBtn').addEventListener('click', () => this.nextView());
     $('helpBtn').addEventListener('click', () => $('help').classList.toggle('open'));
     $('cashBtn').addEventListener('click', () => { $('ledger').classList.toggle('hidden'); this.renderLedger(); });
     $('newGameBtn').addEventListener('click', () => this.newGameMenu());
@@ -120,7 +121,7 @@ export class Hud {
     });
     window.addEventListener('keydown', (e) => {
       if (e.key === ' ') { e.preventDefault(); this.speed(this.currentSpeed ? 0 : this.lastSpeed); }
-      if (e.key.toLowerCase() === 'v') $('overlayBtn').classList.toggle('on', this.toggleOverlay());
+      if (e.key.toLowerCase() === 'v') this.nextView();
       if (e.key.toLowerCase() === 'z' && !e.ctrlKey && !e.metaKey) { this.zoneView = !this.zoneView; this.onMessage(this.zoneView ? 'Zone view on (Z)' : 'Zone view off'); }
     });
     // Junction control buttons in the inspector (pointerdown: the panel re-renders while the sim runs).
@@ -144,6 +145,13 @@ export class Hud {
     });
     this.speed(1);
     this.onToolChange();
+  }
+
+  /** Cycle the map view: plain, traffic, pollution. */
+  private nextView(): void {
+    const v = this.toggleOverlay();
+    $('overlayBtn').classList.toggle('on', !!v);
+    $('overlayBtn').textContent = v ? `${v} view` : 'Map views';
   }
 
   private currentSpeed = 1;
@@ -216,6 +224,14 @@ export class Hud {
     hint.className = 'hint';
     hint.textContent = 'Click or drag along a road. Near the middle zones both sides. Z shows zones.';
     zt.appendChild(hint);
+    // Utilities (the shared region only): public works the city pays for.
+    for (const k of ['power', 'waterworks', 'landfill'] as BuildingKind[]) {
+      const b = document.createElement('button');
+      b.dataset.tool = k;
+      b.title = `$${fmt(KINDS[k].cost)} to build, $${fmt(RATES.utility[k] ?? 0)} a day to run. ${k === 'waterworks' ? 'Clean.' : 'Pollutes: mind which way the wind blows (east).'}`;
+      b.textContent = KINDS[k].name;
+      $('utilityTools').appendChild(b);
+    }
     add('subdivide', 'Subdivision', 'Click a road to line both sides with houses (and zone it low-density residential)');
     // Placing buildings by hand is still possible, tucked away (sandbox).
     const det = document.createElement('details');
@@ -395,6 +411,18 @@ export class Hud {
     $('approvalStat').title = `Commuters ${Math.round(e.parts.commuters)} · Neighbourhoods ${Math.round(e.parts.neighbourhoods)} · Business ${Math.round(e.parts.business)}. Below 25% the council blocks highways.`;
     const c = this.world.career;
     $('careerStat').classList.toggle('hidden', !c);
+    const L = this.world.living, total = L.bands[0] + L.bands[1] + L.bands[2];
+    $('statWealth').textContent = total ? `${Math.round((L.bands[2] / total) * 100)}%` : '–';
+    $('wealthStat').title = `Households by income: ${L.bands[2].toLocaleString()} high, ${L.bands[1].toLocaleString()} middle, ${L.bands[0].toLocaleString()} low. Average desirability ${Math.round(L.desirability)}. Richer households pay more tax, and leave if the place gets worse.`;
+    $('servicesStat').classList.toggle('hidden', !this.world.plots);
+    $('utilityHead').classList.toggle('hidden', !this.world.plots);
+    $('utilityTools').classList.toggle('hidden', !this.world.plots);
+    if (this.world.plots) {
+      const cov = L.coverage();
+      $('statServices').textContent = `${Math.round(cov * 100)}%`;
+      $('statServices').classList.toggle('low', cov < 0.9);
+      $('servicesStat').title = (Object.keys(UTILITIES) as Utility[]).map((u) => `${UTILITIES[u].name} ${Math.round(L.coverage(u) * 100)}% (${Math.round(L.utilities[u].demand).toLocaleString()} needed, ${L.utilities[u].supply.toLocaleString()} supplied)`).join(' · ') + '. Shortages make homes less desirable and slow growth.';
+    }
     const plots = this.world.plots;
     $('influenceStat').classList.toggle('hidden', !plots);
     $('claimBtn').classList.toggle('hidden', !plots);
@@ -421,7 +449,14 @@ export class Hud {
       const idx = [...w.buildings.keys()].indexOf(b.id);
       const used = this.occupancy ? this.occupancy[idx * 2] : 0, total = this.occupancy ? this.occupancy[idx * 2 + 1] : b.spaces.length;
       const name = KINDS[b.kind].name;
-      this.onInfo(`<h3>${name}</h3>
+      const L = w.living, air = L.pollutionAt({ x: b.ox + b.vx * b.d / 2, y: b.oy + b.vy * b.d / 2 });
+      const home = b.households > 0 ? `<div class="row"><span>Households</span><b>${b.households} · ${BANDS[b.wealth ?? 1].toLowerCase()}</b></div>
+        <div class="row"><span>Desirability</span><b>${b.desire ?? '–'}${b.desire === undefined ? '' : ' / 100'}</b></div>` : '';
+      const utility = (Object.keys(UTILITIES) as Utility[]).find((u) => UTILITIES[u].kind === b.kind);
+      const serves = utility ? `<div class="row"><span>Serves</span><b>${UTILITIES[utility].capacity.toLocaleString()} households</b></div>
+        <div class="row"><span>${UTILITIES[utility].name} across the region</span><b>${Math.round(L.coverage(utility) * 100)}% of demand</b></div>` : '';
+      this.onInfo(`<h3>${name}</h3>${home}${serves}
+        <div class="row"><span>Air</span><b>${air < 0.05 ? 'Clean' : air < 0.25 ? 'Hazy' : air < 0.6 ? 'Polluted' : 'Foul'}</b></div>
         <div class="row"><span>Parking</span><b>${used} / ${total} spaces</b></div>
         ${b.jobs ? `<div class="row"><span>Jobs</span><b>${b.jobs}</b></div>` : ''}
         <div class="row"><span>Road access</span><b>${b.access ? 'Yes' : 'None, so nobody can drive here'}</b></div>`);

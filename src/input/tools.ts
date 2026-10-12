@@ -7,7 +7,7 @@ import { LEVEL_H } from '../config';
 import { bez, closest, cubicLength, minRadius, offsetCubic, quadToCubic, straight, tangent, type Cubic, type V2 } from '../net/geometry';
 import type { RNode, RSeg } from '../net/network';
 import { ROAD_TYPES, roadWidth, highwaySpacing, type RoadTypeId } from '../net/roadTypes';
-import { lotCorners, type Building, type BuildingKind } from '../world/buildings';
+import { isUtility, KINDS, lotCorners, type Building, type BuildingKind } from '../world/buildings';
 import type { World } from '../world/world';
 import { INTERCHANGES, type InterchangeKind, type PlannedRamp } from '../world/interchange';
 import { bridgeCost, fmt, RATES, roadCost, tunnelCost } from '../world/economy';
@@ -534,6 +534,10 @@ export class Tools {
         const centre = { x: plan.b.ox + plan.b.vx * plan.b.d / 2, y: plan.b.oy + plan.b.vy * plan.b.d / 2 };
         const land = w.plots ? w.plots.landError(centre) ?? w.plots.downtownFee(centre) : null;
         if (land) { this.ev.onMessage(land, true); break; }
+        if (isUtility(plan.b.kind)) { // utilities are public works: the city pays to build them
+          const pay = w.economy.trySpend(KINDS[plan.b.kind].cost, 'construction');
+          if (pay) { this.ev.onMessage(pay, true); break; }
+        }
         w.place(plan.b);
         w.commit();
         this.ev.onMessage(`${plan.b.sign?.text ?? plan.b.kind} opened with ${plan.b.spaces.length} parking spaces`);
@@ -816,4 +820,4 @@ export class Tools {
   }
 }
 
-const KIND_NAMES: Record<string, string> = { house: 'Home', rowhouse: 'Rowhouse block', apartments: 'Apartment block', megamart: 'MegaMart', office: 'Office park', tower: 'Office tower', strip: 'Strip mall', shops: 'Shop row', burger: 'Fast food', gas: 'Gas station', school: 'High school', warehouse: 'Warehouse', factory: 'Factory' };
+const KIND_NAMES: Record<string, string> = { house: 'Home', rowhouse: 'Rowhouse block', apartments: 'Apartment block', megamart: 'MegaMart', office: 'Office park', tower: 'Office tower', strip: 'Strip mall', shops: 'Shop row', burger: 'Fast food', gas: 'Gas station', school: 'High school', warehouse: 'Warehouse', factory: 'Factory', power: 'Power station', waterworks: 'Water works', landfill: 'Landfill' };
