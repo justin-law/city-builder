@@ -33,6 +33,23 @@ It is one Node process (Node 20 or newer) that needs:
   deploy;
 - about 300 MB of memory and one CPU core to start with.
 
+### Railway
+
+The repository is set up for it (`railway.json`, `Dockerfile`):
+
+1. New Project, Deploy from GitHub repo, pick this repository. It builds from
+   the `Dockerfile` and waits for `/health` to answer.
+2. On the service, add a **Volume** with the mount path `/data`. Without it
+   the region resets on every deploy.
+3. In the service's Settings, under Networking, **Generate Domain**. That
+   address is the game: open it and pick Play online.
+
+No variables need setting: Railway provides `PORT`, and `DATA_DIR` defaults to
+`/data` in the image. Keep it at one replica (two would be two separate
+worlds). The starting region uses about 100 MB of memory.
+
+### Anywhere else
+
 The `Dockerfile` in the repository builds and runs it. Any host that runs a
 container or a Node app with WebSockets and a persistent volume will do.
 Serverless and static hosts will not: the simulation has to keep running.
