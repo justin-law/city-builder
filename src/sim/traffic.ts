@@ -1762,28 +1762,104 @@ export class TrafficSim {
   // ================================================================ output
 
   /** Write every driver's car as (x, height, z, heading) in Three.js coordinates. */
+  /**
+   * Where every vehicle is drawn: x, height, -y and heading, four numbers each.
+   *
+   * The simulation itself moves a car between the road and its parking space
+   * (or a drive-through lane, or the next place in its queue) in one step. Here
+   * that step is drawn out: whenever a car changes what it is doing, it is
+   * shown driving the few metres between where it was and where it now is,
+   * over a few seconds, on a curve that leaves along one heading and arrives
+   * along the other. Pulling into a space, backing out of one, turning into a
+   * drive-through and creeping up its queue all come from this. A car bound
+   * for an underground garage drives to its ramp and then disappears.
+   */
   writePositions(out: Float32Array): void {
     const P = this.g.pieces;
     const tmp = { x: 0, y: 0, h: 0, a: 0 };
-    for (let i = 0; i < this.n; i++) {
-      const o = i * 4;
-      if (i >= this.nPeople && this.state[i] !== DRIVING) {
-        out[o] = 0; out[o + 1] = -500; out[o + 2] = 0; out[o + 3] = 0;
-      } else if (this.state[i] === DRIVING) {
-        pieceAt(P[this.piece[i]], this.s[i], tmp);
-        out[o] = tmp.x; out[o + 1] = tmp.h; out[o + 2] = -tmp.y; out[o + 3] = tmp.a;
-      } else if (this.state[i] === QUEUED) {
-        const q = this.dq[this.at[i]], slots = this.buildings[this.at[i]].queue!;
-        const sp = slots[Math.min(slots.length - 1, q.indexOf(i))];
-        out[o] = sp.x; out[o + 1] = 0; out[o + 2] = -sp.y; out[o + 3] = sp.a;
-      } else if (this.space[i] >= 0 && !this.spaceHidden[this.space[i]]) {
-        const sp = this.space[i];
-        out[o] = this.spaceX[sp]; out[o + 1] = 0; out[o + 2] = -this.spaceY[sp]; out[o + 3] = this.spaceA[sp];
-      } else {
-        out[o] = 0; out[o + 1] = -500; out[o + 2] = 0; out[o + 3] = 0;
+    const M = this.pose;
+    if (M.of !== this.key || M.mode.length !== this.n) {
+      // The vehicles were renumbered (the world changed): carry each one's pose over by its name, so a car that is
+      // half way into a parking space stays there. Newcomers start with no history.
+      const old = { ...M }, where = new Map(old.of.map((k, i) => [k, i]));
+      M.of = this.key;
+      M.mode = new Int16Array(this.n).fill(-1);
+      M.x = new Float32Array(this.n); M.y = new Float32Array(this.n); M.a = new Float32Array(this.n);
+      M.t0 = new Float64Array(this.n).fill(-1); M.dur = new Float32Array(this.n);
+      M.x0 = new Float32Array(this.n); M.y0 = new Float32Array(this.n); M.a0 = new Float32Array(this.n);
+      for (let i = 0; i < this.n; i++) {
+        const j = where.get(this.key[i]);
+        if (j === undefined || j >= old.mode.length) continue;
+        M.mode[i] = old.mode[j]; M.x[i] = old.x[j]; M.y[i] = old.y[j]; M.a[i] = old.a[j];
+        M.t0[i] = old.t0[j]; M.dur[i] = old.dur[j]; M.x0[i] = old.x0[j]; M.y0[i] = old.y0[j]; M.a0[i] = old.a0[j];
       }
     }
+    const elapsed = Math.max(0, this.simTime - M.at);
+    M.at = this.simTime;
+    for (let i = 0; i < this.n; i++) {
+      const o = i * 4;
+      // Where the simulation has it: a place, a heading, whether it can be seen there, and what it is doing
+      // (0 nowhere, 1 driving, 2 parked in sight, 3 parked out of sight, 100+ a place in a drive-through queue).
+      let x = 0, y = 0, h = 0, ang = 0, mode = 0, seen = false;
+      if (i >= this.nPeople && this.state[i] !== DRIVING) mode = 0;
+      else if (this.state[i] === DRIVING) {
+        pieceAt(P[this.piece[i]], this.s[i], tmp);
+        x = tmp.x; y = tmp.y; h = tmp.h; ang = tmp.a; mode = 1; seen = true;
+      } else if (this.state[i] === QUEUED) {
+        const q = this.dq[this.at[i]], slots = this.buildings[this.at[i]].queue!;
+        const k = Math.min(slots.length - 1, q.indexOf(i)), sp = slots[k];
+        x = sp.x; y = sp.y; ang = sp.a; mode = 100 + k; seen = true;
+      } else if (this.space[i] >= 0) {
+        const sp = this.space[i];
+        x = this.spaceX[sp]; y = this.spaceY[sp]; ang = this.spaceA[sp];
+        seen = !this.spaceHidden[sp]; mode = seen ? 2 : 3;
+      }
+      // A change of what it is doing: drive there from wherever it was last drawn (unless that is nowhere, or far away,
+      // which is a lift home or a new world, not a manoeuvre).
+      const was = M.mode[i], d = Math.hypot(x - M.x[i], y - M.y[i]);
+      // (also: a parked car that is suddenly somewhere else, and a driving one that has moved further than it could
+      // have driven, which is a car sent round the block from a full car park)
+      const moved = was !== mode || (mode === 1 ? M.t0[i] < 0 && d > this.v[i] * elapsed * 1.5 + 6 : d > 1.5);
+      if (moved && was > 0 && mode > 0 && !(was === 3 && mode === 3)) {
+        if (d > 1.5 && d < 90) { M.t0[i] = this.simTime; M.dur[i] = Math.max(1.6, Math.min(7, d / 3.5)); M.x0[i] = M.x[i] - (mode === 1 ? x : 0); M.y0[i] = M.y[i] - (mode === 1 ? y : 0); M.a0[i] = M.a[i]; } // (for a car joining the road: how far off it started)
+        else M.t0[i] = -1;
+      } else if (mode <= 0) M.t0[i] = -1;
+      M.mode[i] = mode;
+      let u = M.t0[i] >= 0 ? (this.simTime - M.t0[i]) / M.dur[i] : 1;
+      if (u >= 1 || u < 0) { M.t0[i] = -1; u = 1; }
+      if (u < 1) {
+        // Mid-manoeuvre: a curve from the old place to the new, leaving along the old heading (backwards, if the
+        // new place is behind) and arriving along the new one.
+        if (mode === 1) {
+          // Joining the road: the car is already moving along it, so the gap to where it started closes steadily
+          // instead (a curve to a target that is itself turning corners would lurch).
+          const e1 = u * u * (3 - 2 * u), a0 = M.a0[i];
+          let turn = ang - a0;
+          turn = Math.atan2(Math.sin(turn), Math.cos(turn));
+          M.x[i] = x + M.x0[i] * (1 - e1); M.y[i] = y + M.y0[i] * (1 - e1); M.a[i] = a0 + turn * Math.min(1, e1 * 1.6);
+          out[o] = M.x[i]; out[o + 1] = h * e1; out[o + 2] = -M.y[i]; out[o + 3] = M.a[i];
+          continue;
+        }
+        const x0 = M.x0[i], y0 = M.y0[i], a0 = M.a0[i], dx = x - x0, dy = y - y0, k = Math.hypot(dx, dy) * 0.42;
+        const s0 = Math.cos(a0) * dx + Math.sin(a0) * dy >= 0 ? 1 : -1, s1 = Math.cos(ang) * dx + Math.sin(ang) * dy >= 0 ? 1 : -1;
+        const x1 = x0 + Math.cos(a0) * k * s0, y1 = y0 + Math.sin(a0) * k * s0, x2 = x - Math.cos(ang) * k * s1, y2 = y - Math.sin(ang) * k * s1;
+        const e = u * u * (3 - 2 * u), m = 1 - e;
+        const px = m * m * m * x0 + 3 * m * m * e * x1 + 3 * m * e * e * x2 + e * e * e * x;
+        const py = m * m * m * y0 + 3 * m * m * e * y1 + 3 * m * e * e * y2 + e * e * e * y;
+        let turn = ang - a0;
+        turn = Math.atan2(Math.sin(turn), Math.cos(turn));
+        M.x[i] = px; M.y[i] = py; M.a[i] = a0 + turn * e;
+        out[o] = px; out[o + 1] = h * e; out[o + 2] = -py; out[o + 3] = M.a[i];
+        // (the remembered pose is where it is drawn, so a second change mid-manoeuvre carries on from there)
+        continue;
+      }
+      M.x[i] = x; M.y[i] = y; M.a[i] = ang;
+      if (seen) { out[o] = x; out[o + 1] = h; out[o + 2] = -y; out[o + 3] = ang; }
+      else { out[o] = 0; out[o + 1] = -500; out[o + 2] = 0; out[o + 3] = 0; }
+    }
   }
+  /** What each vehicle was last drawn doing, and the manoeuvre it is in the middle of (see writePositions). */
+  private pose = { at: 0, of: [] as string[], mode: new Int16Array(0), x: new Float32Array(0), y: new Float32Array(0), a: new Float32Array(0), t0: new Float64Array(0), dur: new Float32Array(0), x0: new Float32Array(0), y0: new Float32Array(0), a0: new Float32Array(0) };
 
   stats(): SimStats {
     let driving = 0, vs = 0, riding = 0, waiting = 0;

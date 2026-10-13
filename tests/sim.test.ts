@@ -187,3 +187,33 @@ function drivingSim(): TrafficSim {
   sim.walking = false;
   return sim;
 }
+
+describe('how cars are drawn', () => {
+  it('drives them into and out of parking spaces instead of jumping', async () => {
+    const { World } = await import('../src/world/world');
+    const { buildDemoTown } = await import('../src/world/demo');
+    const w = new World();
+    buildDemoTown(w);
+    const sim = drivingSim();
+    sim.setWorld(w.simData());
+    sim.gameTime = 7.2 * 3600;
+    let P = new Float32Array(sim.n * 4), Q = new Float32Array(sim.n * 4);
+    sim.writePositions(P);
+    let jumps = 0, glides = 0, steps = 0;
+    for (let k = 0; k < 4000; k++) {
+      sim.step(0.1);
+      sim.writePositions(Q);
+      for (let i = 0; i < sim.nCars; i++) {
+        if (P[i * 4 + 1] < -100 || Q[i * 4 + 1] < -100) continue; // out of sight before or after (a garage)
+        const d = Math.hypot(Q[i * 4] - P[i * 4], Q[i * 4 + 2] - P[i * 4 + 2]);
+        steps++;
+        if (d > 6 && d < 90) jumps++; // (further than that is a lift, which nobody is shown driving)
+        else if (d > 0.02 && d < 0.6) glides++;
+      }
+      [P, Q] = [Q, P];
+    }
+    expect(steps).toBeGreaterThan(100000);
+    expect(jumps).toBe(0);
+    expect(glides).toBeGreaterThan(500); // plenty of slow manoeuvring going on
+  }, 30_000);
+});
