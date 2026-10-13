@@ -1,0 +1,8 @@
+- economy consequences when people can't get to work because of traffic
+- garbage trucks, hearse, ambulance, school bus
+- need to add police, hospital, schools, parks, stadiums, manual place buildings
+- water physics - brown water sewage runoff
+- upzoning petitions
+- trains, boats, planes
+- multiplayer world needs to have highway access to the downtown core, make a t intersection that cuts through downtown
+- check if traffic currently routes based on shortest path, or quickest if there's heavy traffic

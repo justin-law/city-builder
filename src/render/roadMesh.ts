@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { BULB_R, LANE_W } from '../config';
 import type { NetSnapshot } from '../net/network';
 import { ROAD_TYPES } from '../net/roadTypes';
-import { fullCubic, indexNet, rampSide, sampleShape, segShape, throughHighway, widthOf } from '../net/shape';
+import { fullCubic, indexNet, rampSide, sampleShape, segShape, taperNode, throughHighway, widthOf } from '../net/shape';
 import { closest, cubicLength, tangent, type Cubic } from '../net/geometry';
 import { MeshBuilder, joinChunks, type Chunk } from './meshBuilder';
 import { buildBridge, girderDepth } from './bridgeMesh';
@@ -456,6 +456,7 @@ export function roadParts(net: NetSnapshot): Map<number, ChunkPart> {
   const per = new Map<number, { sig: number; segs: Built[]; nodes: NetSnapshot['nodes'] }>();
   const slot = (k: number) => per.get(k) ?? per.set(k, { sig: 17, segs: [], nodes: [] }).get(k)!;
   const ends = new Map<number, number[][]>(), joinEnds = new Map<number, EndMeta[]>(), nodeSig = new Map<number, number>();
+  const taperEnds = new Map<number, TaperEnd[]>();
   const used = new Set<string>();
   for (const s of net.segs) {
     const sh = segShape(idx, s);
@@ -479,6 +480,9 @@ export function roadParts(net: NetSnapshot): Map<number, ChunkPart> {
       if (ctx.join[0]) (joinEnds.get(s.a) ?? joinEnds.set(s.a, []).get(s.a)!).push(built.meta.a);
       if (ctx.join[1]) (joinEnds.get(s.b) ?? joinEnds.set(s.b, []).get(s.b)!).push(built.meta.b);
     }
+    if (built.meta && (s.type === 'highway' || s.type === 'ramp')) for (const [n, end] of [[s.a, built.meta.a], [s.b, built.meta.b]] as const) {
+      if (taperNode(idx, n)) (taperEnds.get(n) ?? taperEnds.set(n, []).get(n)!).push({ end, lanes: s.lanes, arrives: s.b === n });
+    }
   }
   for (const k of segCache.keys()) if (!used.has(k)) segCache.delete(k);
   for (const n of net.nodes) {
@@ -493,22 +497,67 @@ export function roadParts(net: NetSnapshot): Map<number, ChunkPart> {
     out.set(k, {
       sig: c.sig,
       build: () => {
-        const m = new MeshBuilder();
+        const m = new MeshBuilder(), lines = (marks = new Marks());
         for (const n of c.nodes) {
           const pair = joinEnds.get(n.id);
           // Bends where a road carries on into its next piece: fill the outside corner (asphalt and sidewalk), mitred.
           if (pair?.length === 2) mitre(m, pair[0], pair[1]);
-          junctionPlate(m, idx, n, ends.get(n.id));
+          const tp = taperEnds.get(n.id);
+          if (tp?.length === 2) taper(m, tp[0], tp[1]); else junctionPlate(m, idx, n, ends.get(n.id));
         }
+        marks = null;
         return [
           joinChunks([...c.segs.map((b) => b.chunk), m.take()]),
-          joinChunks(c.segs.flatMap((b) => (b.marks ? [b.marks] : []))),
+          joinChunks([...c.segs.flatMap((b) => (b.marks ? [b.marks] : [])), lines.take()]),
           joinChunks(c.segs.flatMap((b) => (b.mask ? [b.mask] : []))),
         ];
       },
     });
   }
   return out;
+}
+
+interface TaperEnd { end: EndMeta; lanes: number; arrives: boolean }
+
+/**
+ * Where a highway narrows into a ramp (or widens out of one): the road surface
+ * drawn straight from one to the other, its edge lines closing in, and each
+ * lane line carrying on until the edge reaches it, so the lanes can be seen to
+ * end and merge. On a viaduct it has the deck's sides and underside too.
+ */
+function taper(m: MeshBuilder, A: TaperEnd, B: TaperEnd): void {
+  const [from, to] = A.arrives ? [A, B] : [B, A]; // in the direction of travel
+  const p0 = from.end.p, p1 = to.end.p, len = Math.hypot(p1.x - p0.x, p1.y - p0.y);
+  if (len < 1) return;
+  const tx = (p1.x - p0.x) / len, ty = (p1.y - p0.y) / len, N = Math.max(4, Math.ceil(len / 4));
+  const mid = (f: number): Sample => ({ x: p0.x + (p1.x - p0.x) * f, y: p0.y + (p1.y - p0.y) * f, h: p0.h + (p1.h - p0.h) * f, tx, ty });
+  const pts = Array.from({ length: N + 1 }, (_, k) => mid(k / N));
+  const ease = (f: number) => f * f * (3 - 2 * f);
+  const half = (f: number) => from.end.hw + (to.end.hw - from.end.hw) * ease(f);
+  const paint = (f: number) => ((from.lanes + (to.lanes - from.lanes) * ease(f)) * LANE_W) / 2; // half the width between the edge lines
+  for (let k = 0; k < N; k++) {
+    const a = pts[k], b = pts[k + 1], ha = half(k / N), hb = half((k + 1) / N);
+    m.quad(at(a, -ha), at(a, ha), at(b, hb), at(b, -hb), HIGHWAY, [0, 1, 0]);
+    if (a.h < 0.5 && b.h < 0.5) continue;
+    m.quad(at(a, ha), at(a, ha, -1.4), at(b, hb, -1.4), at(b, hb), CONCRETE);
+    m.quad(at(b, -hb), at(b, -hb, -1.4), at(a, -ha, -1.4), at(a, -ha), CONCRETE);
+    m.quad(at(a, ha, -1.4), at(a, -ha, -1.4), at(b, -hb, -1.4), at(b, hb, -1.4), '#7d7a72', [0, -1, 0]);
+  }
+  // A line at a sideways offset that changes along the way.
+  const line = (off: (f: number) => number, color: string, dashed: boolean, f0 = 0, f1 = 1) => {
+    const q = pts.map((p, k) => ({ p, f: k / N })).filter((o) => o.f >= f0 - 1e-6 && o.f <= f1 + 1e-6).map(({ p, f }) => ({ ...p, x: p.x + ty * off(f), y: p.y - tx * off(f) }));
+    if (q.length > 1) stripe(m, q, 0, dashed ? 0.12 : 0.15, color, dashed);
+  };
+  line((f) => -paint(f), YELLOW, false);
+  line((f) => paint(f), WHITE, false);
+  // Lane lines keep to their lanes at the wide end, and stop where the closing edge line gets within a car's width of them.
+  const wide = from.lanes >= to.lanes ? from : to, w0 = (wide.lanes * LANE_W) / 2;
+  for (let j = 1; j < wide.lanes; j++) {
+    const o = -w0 + j * LANE_W;
+    const open = (f: number) => paint(f) - Math.abs(o) > 2.4;
+    const fs = pts.map((_, k) => k / N).filter(open);
+    if (fs.length > 1) line(() => o, WHITE, true, fs[0], fs[fs.length - 1]);
+  }
 }
 
 function disk(m: MeshBuilder, x: number, y2d: number, h: number, r: number, color: string, n: number): void {

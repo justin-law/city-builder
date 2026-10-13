@@ -74,8 +74,7 @@ export function junctionRadius(idx: NetIndex, n: number): number {
   if (segs.length === 2) {
     const d0 = outDir(idx, segs[0], n), d1 = outDir(idx, segs[1], n);
     // A highway that ends by narrowing into a ramp (or begins from one): a long taper, not a step.
-    const types = [segs[0].type, segs[1].type].sort().join();
-    if (types === 'highway,ramp' && dot(d0, d1) < -0.9) return 22;
+    if (taperNode(idx, n)) return TAPER_TRIM;
     // The same road carrying on (even round a bend): barely trimmed, so the pieces join seamlessly.
     if (segs[0].type === segs[1].type && segs[0].lanes === segs[1].lanes && dot(d0, d1) < 0.3) return 0.5;
   }
@@ -93,6 +92,18 @@ export function junctionRadius(idx: NetIndex, n: number): number {
   return w / 2 + 3;
 }
 
+/** Each road is cut back this far from a node where a highway narrows into a ramp (the taper is drawn between). */
+const TAPER_TRIM = 30;
+
+/** A highway that ends at node n by narrowing into one ramp, or begins there from one: the two of them. */
+export function taperNode(idx: NetIndex, n: number): { highway: RSeg; ramp: RSeg } | null {
+  const segs = idx.segsAt.get(n) ?? [];
+  if (segs.length !== 2) return null;
+  const highway = segs.find((s) => s.type === 'highway'), ramp = segs.find((s) => s.type === 'ramp');
+  if (!highway || !ramp || (highway.b === n) !== (ramp.a === n)) return null; // (one has to arrive and the other leave)
+  return dot(outDir(idx, highway, n), outDir(idx, ramp, n)) < -0.9 ? { highway, ramp } : null;
+}
+
 /** A highway carrying straight on through node n, past the ramps that leave and join it there: its two pieces. */
 export function throughHighway(idx: NetIndex, n: number): [RSeg, RSeg] | null {
   const segs = idx.segsAt.get(n) ?? [];
@@ -108,7 +119,7 @@ export function throughHighway(idx: NetIndex, n: number): [RSeg, RSeg] | null {
  * (+1 right, -1 left, 0 straight on from its end).
  */
 export function rampSide(idx: NetIndex, s: RSeg, n: number): { h: RSeg; side: number } | null {
-  if (s.type !== 'ramp') return null;
+  if (s.type !== 'ramp' || taperNode(idx, n)) return null; // (where the highway narrows into the ramp, the ramp is simply what is left of it)
   const hws = (idx.segsAt.get(n) ?? []).filter((o) => o.type === 'highway');
   if (!hws.length) return null;
   const leaving = s.a === n, h = hws.find((o) => (leaving ? o.a === n : o.b === n)) ?? hws[0];

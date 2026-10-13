@@ -235,7 +235,7 @@ function downtownFiller(b: Building, rnd: () => number, force?: boolean): boolea
   }
   if (r < 0.4) { // parking garage: open decks with cars on the roof
     const levels = 4 + ((rnd() * 4) | 0), lh = 3.1, gw = 44, gd = 40, cu = -2, cv = 23;
-    b.blocks.push({ u: cu, v: cv, w: gw - 1.2, d: gd - 1.2, h: levels * lh, color: '#4b4f57', roof: 'flat', plain: true });
+    b.blocks.push({ u: cu, v: cv, w: gw - 1.2, d: gd - 1.2, h: levels * lh - 0.45, color: '#4b4f57', roof: 'flat', plain: true }); // (stops inside the top deck: two roofs at one height flicker)
     for (let l = 0; l <= levels; l++) b.blocks.push({ u: cu, v: cv, w: gw, d: gd, h: 0.9, y0: l * lh - (l ? 0.9 : 0), color: '#d2cdc2', plain: true });
     b.blocks.push({ u: cu + gw / 2 - 3, v: cv - gd / 2 + 3, w: 5, d: 5, h: levels * lh + 3, color: '#c7bfae', roof: 'flat', plain: true }); // stair tower
     b.blocks.push({ u: cu - gw / 2 + 6, v: 2.5, w: 8, d: 1, h: 2.2, color: '#d9b23a', plain: true }); // PARK sign band
