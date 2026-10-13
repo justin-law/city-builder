@@ -61,6 +61,30 @@ style system they lived in, are in git at commit `36f08b9`.
 All of these are built in the mesh code from the same building data as
 before, so saved cities get the new models too.
 
+### Downtown buildings, by period
+
+Towers and apartment blocks are each drawn from a period, so a skyline reads
+as a city that grew over a century (`towerLayout`, `apartmentLayout` in
+`src/world/buildings.ts`).
+
+| Offices | | Apartments | |
+|---|---|---|---|
+| Chicago School, 1890s | brick base, shaft, heavy cornice | Tenement row, 1900 | narrow brick walk-ups, fire escapes, roof tanks |
+| Beaux-Arts, 1910s | block, slender tower, copper pyramid | Pre-war house, 1925 | brick on a limestone base, penthouse, water tower |
+| Art Deco, 1930 | stone tiers, crown, mast | Garden apartments, 1930s | stucco U round a court, tiled roof |
+| Setback tiers, 1930s | three broad steps | Tower in the park, 1955 | plain brick slab on a lawn |
+| International Style, 1950s | glass slab on a podium | Brutalist, 1970 | concrete, a balcony to every floor, stair core |
+| Miesian, 1960s | dark box over a recessed lobby | Painted slab, 1980s | slab, wing, coloured parapet |
+| Brutalist, 1970 | concrete, top-heavy, service core | Postmodern, 1990 | brick, pale bays, stepped skyline |
+| Twin towers on a podium, 1970s | | Podium and tower, 2010 | glass flats over a stone base |
+| Postmodern, 1985 | granite, gabled top | Five-over-one, 2015 | coloured panels over a concrete ground floor |
+| Glass and spire, 1990s | | | |
+| Corporate glass box, 2000s | | | |
+| Tapering glass, 2010s | stages shrinking to a blade | | |
+| Stacked boxes, 2015 | offset volumes, dark gaps | | |
+
+The low apartment types only appear on blocks of seven floors or fewer.
+
 ## Interface
 
 The city is a soft diorama; the interface round it is a city engineer's

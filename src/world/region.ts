@@ -20,7 +20,7 @@ export { DOWNTOWN };
 /** The downtown grid: 150 m blocks between these lines. The outer lines are the ring. */
 const XS = [-950, -800, -650, -500, -350, -200, -50], YS = [-450, -300, -150, 0, 150, 300, 450];
 /** Bump when the downtown's design changes: a saved region with an older one is rebuilt once (see rebuildDowntown). */
-export const DOWNTOWN_DESIGN = 2;
+export const DOWNTOWN_DESIGN = 3; // (3: the same plan as 2, rebuilt with the wider range of towers and apartment blocks)
 
 /**
  * Downtown, as it stands on day one. It is built to work on its own and to

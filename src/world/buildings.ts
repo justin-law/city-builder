@@ -229,54 +229,126 @@ function downtownFiller(b: Building, rnd: () => number): boolean {
 }
 
 /**
- * A downtown tower in one of six styles: stepped setbacks, a slim slab, twin
- * towers on a podium, a spire, Art Deco stone with a crown, or a wide glass
- * box. Height (and jobs) grow with the city.
+ * A downtown office tower from one of thirteen moments in the history of the
+ * tall building, so that a skyline reads as a city that grew over a century:
+ *
+ *  0 Chicago School, 1890s: a brick block in three parts, base, shaft and a heavy cornice
+ *  1 Beaux-Arts, 1910s: a wide block with a slender tower and a copper pyramid on top
+ *  2 Art Deco, 1930: stone tiers stepping back to a crown and a mast
+ *  3 Setback tiers, 1930s: three broad steps, as the zoning laws shaped them
+ *  4 International Style, 1950s: a thin glass slab standing on a low podium
+ *  5 Miesian, 1960s: a dark bronze-and-glass box raised over a recessed lobby
+ *  6 Brutalist, 1970: concrete, a top heavier than the base, a service core up the side
+ *  7 Twin towers on a podium, 1970s
+ *  8 Postmodern, 1985: pink granite, punched windows and a gabled top
+ *  9 Glass and spire, 1990s
+ * 10 Corporate glass box, 2000s
+ * 11 Tapering glass, 2010s: each stage smaller than the last, a blade at the top
+ * 12 Stacked boxes, 2015: offset glass volumes with dark gaps between
+ *
+ * Height (and jobs) grow with the city.
  */
 function towerLayout(b: Building, rnd: () => number): void {
   const H = (45 + rnd() * 70) * towerScale * (rnd() < 0.15 ? 1.5 : 1);
   const glass = GLASS_TONES[(rnd() * GLASS_TONES.length) | 0], stone = STONE[(rnd() * STONE.length) | 0], accent = ACCENTS[(rnd() * ACCENTS.length) | 0];
   if (downtownFiller(b, rnd)) return;
-  const style = (rnd() * 6) | 0;
+  const style = (rnd() * 13) | 0;
   const cu = -6, cv = 24; // footprint centre, leaving a strip for the garage entrance
+  const add = (k: Building['blocks'][number]) => b.blocks.push(k);
   switch (style) {
-    case 0: { // stepped setbacks
+    case 0: { // Chicago School: base, shaft, cornice
+      const brick = BRICK[(rnd() * BRICK.length) | 0], h = Math.min(H, 62);
+      add({ u: cu, v: cv, w: 35, d: 31, h: 8, color: stone, roof: 'flat' });
+      add({ u: cu, v: cv, w: 34, d: 30, h: h - 8, y0: 8, color: brick, roof: 'flat' });
+      add({ u: cu, v: cv, w: 36.4, d: 32.4, h: 1.6, y0: h - 1.8, color: CORNICE[(rnd() * CORNICE.length) | 0], plain: true }); // (stops short of the roof: two surfaces at one height flicker)
+      add({ u: cu - 8, v: cv + 7, w: 3.4, d: 3.4, h: 4.5, y0: h + 1, color: '#8a5a3c', plain: true }); // the water tank
+      break;
+    }
+    case 1: { // Beaux-Arts: a block, a tower and a copper pyramid
+      const copper = '#5fa08a', hb = H * 0.42;
+      add({ u: cu, v: cv, w: 36, d: 30, h: hb, color: stone, roof: 'flat' });
+      add({ u: cu, v: cv, w: 37, d: 31, h: 1.2, y0: hb - 1.4, color: '#efe9dc', plain: true });
+      add({ u: cu, v: cv, w: 17, d: 17, h: H - hb, y0: hb, color: stone, roof: 'flat' });
+      for (let k = 0; k < 4; k++) add({ u: cu, v: cv, w: 15 - k * 3.4, d: 15 - k * 3.4, h: H * 0.035, y0: H + k * H * 0.035, color: copper, plain: true });
+      add({ u: cu, v: cv, w: 0.9, d: 0.9, h: H * 0.1, y0: H * 1.14, color: '#d9b23a', plain: true });
+      break;
+    }
+    case 2: { // Art Deco: stone tiers and a crown
+      add({ u: cu, v: cv, w: 34, d: 32, h: H * 0.55, color: stone, roof: 'flat' });
+      add({ u: cu, v: cv, w: 24, d: 22, h: H * 0.3, y0: H * 0.55, color: stone, roof: 'flat' });
+      for (const su of [-1, 1]) add({ u: cu + su * 14.5, v: cv, w: 5, d: 20, h: H * 0.12, y0: H * 0.55, color: stone, roof: 'flat' }); // shoulders
+      add({ u: cu, v: cv, w: 14, d: 12, h: H * 0.12, y0: H * 0.85, color: accent, roof: 'flat', plain: true });
+      add({ u: cu, v: cv, w: 2, d: 2, h: H * 0.15, y0: H * 0.97, color: accent, plain: true });
+      break;
+    }
+    case 3: { // setback tiers
       const h1 = H * 0.35, h2 = H * 0.35, h3 = H * 0.3;
-      b.blocks.push({ u: cu, v: cv, w: 38, d: 34, h: h1, color: stone, roof: 'flat', glass });
-      b.blocks.push({ u: cu, v: cv, w: 28, d: 26, h: h2, y0: h1, color: stone, roof: 'flat', glass });
-      b.blocks.push({ u: cu, v: cv, w: 18, d: 17, h: h3, y0: h1 + h2, color: stone, roof: 'flat', glass });
+      add({ u: cu, v: cv, w: 38, d: 34, h: h1, color: stone, roof: 'flat', glass });
+      add({ u: cu, v: cv, w: 28, d: 26, h: h2, y0: h1, color: stone, roof: 'flat', glass });
+      add({ u: cu, v: cv, w: 18, d: 17, h: h3, y0: h1 + h2, color: stone, roof: 'flat', glass });
       rooftop(b, rnd, cu, cv, 18, 17, H);
       break;
     }
-    case 1: { // slim slab
-      b.blocks.push({ u: cu, v: cv, w: 40, d: 15, h: H, color: '#e8e4dc', roof: 'flat', windows: 'bands', glass });
-      b.blocks.push({ u: cu, v: cv, w: 41, d: 16, h: 2.5, y0: H, color: accent, plain: true });
+    case 4: { // International Style: a slab on a podium
+      const green = ['#7fb8a8', '#8fc1cf', '#9ccbb9'][(rnd() * 3) | 0];
+      add({ u: cu, v: cv, w: 42, d: 34, h: 8, color: '#e8e4dc', roof: 'flat', windows: 'bands', glass: green });
+      add({ u: cu, v: cv + 8, w: 40, d: 13, h: H - 8, y0: 8, color: '#dfe6e4', roof: 'flat', windows: 'bands', glass: green });
+      add({ u: cu + 6, v: cv + 8, w: 22, d: 9, h: 4, y0: H, color: '#59626b', plain: true }); // plant room
       break;
     }
-    case 2: { // twin towers on a podium
-      b.blocks.push({ u: cu, v: cv, w: 42, d: 34, h: 12, color: stone, roof: 'flat', windows: 'bands', glass });
-      b.blocks.push({ u: cu - 11, v: cv, w: 16, d: 16, h: H, y0: 12, color: glass, roof: 'flat', windows: 'curtain', glass: '#9fd0ee' });
-      b.blocks.push({ u: cu + 11, v: cv, w: 16, d: 16, h: H * 0.8, y0: 12, color: glass, roof: 'flat', windows: 'curtain', glass: '#9fd0ee' });
+    case 5: { // Miesian: a dark box over a glass lobby
+      add({ u: cu, v: cv, w: 24, d: 20, h: 7, color: '#8fa9b8', plain: true }); // the lobby, set back behind the columns
+      for (const su of [-1, 1]) for (const sv of [-1, 1]) add({ u: cu + su * 14, v: cv + sv * 11.5, w: 1.4, d: 1.4, h: 7, color: '#3a342e', plain: true });
+      add({ u: cu, v: cv, w: 30, d: 25, h: H - 7, y0: 7, color: '#3a342e', roof: 'flat', windows: 'curtain', glass: '#6b7f8c' });
       break;
     }
-    case 3: { // spire
-      b.blocks.push({ u: cu, v: cv, w: 26, d: 26, h: H, color: glass, roof: 'flat', windows: 'curtain', glass: '#a8dcf5' });
-      b.blocks.push({ u: cu, v: cv, w: 16, d: 16, h: H * 0.12, y0: H, color: glass, roof: 'flat', windows: 'curtain', glass: '#a8dcf5' });
-      b.blocks.push({ u: cu, v: cv, w: 1.4, d: 1.4, h: H * 0.3, y0: H * 1.12, color: '#e0e0e0', plain: true });
+    case 6: { // Brutalist: concrete, heavier at the top
+      const conc = ['#b9b2a4', '#a9a498', '#c4bdb0'][(rnd() * 3) | 0], ht = H * 0.78;
+      add({ u: cu + 2, v: cv, w: 30, d: 28, h: ht, color: conc, roof: 'flat' });
+      add({ u: cu + 2, v: cv, w: 35, d: 33, h: H - ht, y0: ht, color: conc, roof: 'flat', windows: 'bands', glass: '#4d5a66' });
+      add({ u: cu - 17, v: cv + 4, w: 7, d: 10, h: H + 6, color: '#a39d90', plain: true }); // the service core
       break;
     }
-    case 4: { // Art Deco: stone tiers and a crown
-      b.blocks.push({ u: cu, v: cv, w: 34, d: 32, h: H * 0.55, color: stone, roof: 'flat' });
-      b.blocks.push({ u: cu, v: cv, w: 24, d: 22, h: H * 0.3, y0: H * 0.55, color: stone, roof: 'flat' });
-      b.blocks.push({ u: cu, v: cv, w: 14, d: 12, h: H * 0.12, y0: H * 0.85, color: accent, roof: 'flat', plain: true });
-      b.blocks.push({ u: cu, v: cv, w: 2, d: 2, h: H * 0.15, y0: H * 0.97, color: accent, plain: true });
+    case 7: { // twin towers on a podium
+      add({ u: cu, v: cv, w: 42, d: 34, h: 12, color: stone, roof: 'flat', windows: 'bands', glass });
+      add({ u: cu - 11, v: cv, w: 16, d: 16, h: H, y0: 12, color: glass, roof: 'flat', windows: 'curtain', glass: '#9fd0ee' });
+      add({ u: cu + 11, v: cv, w: 16, d: 16, h: H * 0.8, y0: 12, color: glass, roof: 'flat', windows: 'curtain', glass: '#9fd0ee' });
       break;
     }
-    default: { // wide glass box
+    case 8: { // Postmodern: granite and a gabled top
+      const granite = ['#c9a08f', '#b9a999', '#c7b08a'][(rnd() * 3) | 0], hs = H * 0.86;
+      add({ u: cu, v: cv, w: 34, d: 28, h: 9, color: '#8a7f78', roof: 'flat', windows: 'bands', glass: '#3f4f5c' });
+      add({ u: cu, v: cv, w: 32, d: 26, h: hs - 9, y0: 9, color: granite, roof: 'flat' });
+      add({ u: cu, v: cv, w: 26, d: 22, h: H * 0.07, y0: hs, color: granite, roof: 'flat' });
+      add({ u: cu, v: cv, w: 20, d: 22, h: H * 0.07, y0: hs + H * 0.07, color: granite, roof: 'gable', rise: H * 0.09, roofColor: '#5fa08a', plain: true });
+      break;
+    }
+    case 9: { // glass and a spire
+      add({ u: cu, v: cv, w: 26, d: 26, h: H, color: glass, roof: 'flat', windows: 'curtain', glass: '#a8dcf5' });
+      add({ u: cu, v: cv, w: 16, d: 16, h: H * 0.12, y0: H, color: glass, roof: 'flat', windows: 'curtain', glass: '#a8dcf5' });
+      add({ u: cu, v: cv, w: 1.4, d: 1.4, h: H * 0.3, y0: H * 1.12, color: '#e0e0e0', plain: true });
+      break;
+    }
+    case 10: { // corporate glass box
       const h = H * 0.7;
-      b.blocks.push({ u: cu, v: cv, w: 40, d: 34, h, color: '#2e4a63', roof: 'flat', windows: 'curtain', glass });
-      b.blocks.push({ u: cu, v: cv, w: 41, d: 35, h: 1.5, y0: h, color: '#c8ccd2', plain: true });
+      add({ u: cu, v: cv, w: 40, d: 34, h, color: '#2e4a63', roof: 'flat', windows: 'curtain', glass });
+      add({ u: cu, v: cv, w: 41, d: 35, h: 1.5, y0: h, color: '#c8ccd2', plain: true });
       rooftop(b, rnd, cu, cv, 40, 34, h + 1.5);
+      break;
+    }
+    case 11: { // tapering glass
+      const stages = 5, pale = ['#a8dcf5', '#b5e3e0', '#c2dcf2'][(rnd() * 3) | 0], lean = rnd() < 0.5 ? 1 : -1;
+      for (let k = 0; k < stages; k++) add({ u: cu + lean * k * 0.9, v: cv, w: 30 - k * 2.6, d: 27 - k * 2.2, h: H / stages, y0: (k * H) / stages, color: glass, roof: 'flat', windows: 'curtain', glass: pale });
+      add({ u: cu + lean * 5.5, v: cv, w: 1, d: 12, h: H * 0.16, y0: H, color: '#e6ecf0', plain: true }); // the blade
+      break;
+    }
+    default: { // stacked boxes
+      const tones = [glass, GLASS_TONES[(rnd() * GLASS_TONES.length) | 0], '#2e4a63'], n = 3, gap = 2.4, hb = (H - gap * (n - 1)) / n;
+      for (let k = 0; k < n; k++) {
+        const y0 = k * (hb + gap), off = (k % 2 ? 1 : -1) * 3;
+        add({ u: cu + off, v: cv - off * 0.5, w: 30, d: 26, h: hb, y0, color: tones[k], roof: 'flat', windows: 'curtain', glass: '#a8dcf5' });
+        if (k < n - 1) add({ u: cu, v: cv, w: 22, d: 19, h: gap, y0: y0 + hb, color: '#27313b', plain: true });
+      }
     }
   }
   // Drop-off lane, a few visitor spaces, and an underground garage for most of the staff.
@@ -287,15 +359,105 @@ function towerLayout(b: Building, rnd: () => number): void {
   underground(b, Math.round(b.jobs * 0.6), 20, 34);
 }
 
-/** Mid-rise apartments: a slab or L-shaped block over a parking lot. */
+/**
+ * City apartments from one of nine periods (the lower ones only where the
+ * block is low enough to have been built that way):
+ *
+ *  0 Tenement row, 1900: narrow brick walk-ups side by side, cornices, fire escapes, roof tanks
+ *  1 Pre-war apartment house, 1925: brick over a limestone base, a penthouse set back, a water tower
+ *  2 Garden apartments, 1930s: a stucco U round a planted court
+ *  3 Tower in the park, 1955: a plain brick slab standing back on a lawn
+ *  4 Brutalist, 1970: concrete, a balcony along every floor, the stair core standing proud
+ *  5 Painted slab, 1980s: a slab with a wing and a coloured parapet
+ *  6 Postmodern, 1990: brick with pale bays and a stepped skyline
+ *  7 Podium and tower, 2010: glass flats rising from a low stone base
+ *  8 Five-over-one, 2015: panels in several colours over a concrete ground floor
+ *
+ * All of them park behind and below.
+ */
 function apartmentLayout(b: Building, rnd: () => number): void {
   const floors = 5 + ((rnd() * 7) | 0);
   const h = floors * 3.2 * Math.min(1.5, towerScale);
   const wall = ['#e8d9c0', '#d6e2e9', '#f1e7d0', '#c9b8a6', '#e3c9b8', '#cfd8c4'][(rnd() * 6) | 0];
   const trim = ['#c0392b', '#2c6fd0', '#1f8a6a', '#7a3fb0', '#d9b23a'][(rnd() * 5) | 0];
-  b.blocks.push({ u: 0, v: 13, w: 40, d: 14, h, color: wall, roof: 'flat' });
-  if (rnd() < 0.6) b.blocks.push({ u: 13, v: 26, w: 14, d: 16, h: h * 0.85, color: wall, roof: 'flat' }); // L wing
-  b.blocks.push({ u: 0, v: 13, w: 41, d: 15, h: 1.2, y0: h, color: trim, plain: true }); // parapet
+  const pick = <T,>(a: T[]) => a[(rnd() * a.length) | 0];
+  const add = (k: Building['blocks'][number]) => b.blocks.push(k);
+  const style = floors <= 7 ? pick([0, 0, 2, 5, 6, 8, 8, 1]) : pick([1, 3, 3, 4, 4, 5, 6, 7, 7]);
+  switch (style) {
+    case 0: { // tenement row
+      for (let k = 0; k < 3; k++) {
+        const u = -13.5 + k * 13.5, hk = h + (k === 1 ? 3.2 : 0) - (k === 2 ? 3.2 : 0);
+        add({ u, v: 12, w: 13.4, d: 15, h: hk, color: pick(BRICK), roof: 'flat' });
+        add({ u, v: 4.7, w: 13.8, d: 0.9, h: 1.1, y0: hk - 0.6, color: pick(CORNICE), plain: true });
+        add({ u: u + 3, v: 4.1, w: 3.2, d: 0.9, h: hk - 6.5, y0: 3.4, color: '#33363b', plain: true }); // fire escape
+        if (rnd() < 0.7) add({ u: u - 3, v: 15, w: 2.6, d: 2.6, h: 3.4, y0: hk + 1.2, color: '#8a5a3c', plain: true });
+      }
+      break;
+    }
+    case 1: { // pre-war apartment house
+      const brick = pick(BRICK);
+      add({ u: 0, v: 13, w: 40.6, d: 15.6, h: 6.4, color: '#e4dccb', roof: 'flat' });
+      add({ u: 0, v: 13, w: 40, d: 15, h: h - 6.4, y0: 6.4, color: brick, roof: 'flat' });
+      add({ u: 0, v: 13, w: 41.2, d: 16.2, h: 1, y0: h - 1.2, color: pick(CORNICE), plain: true });
+      add({ u: -3, v: 14, w: 26, d: 9, h: 3.4, y0: h, color: brick, roof: 'flat' }); // penthouse
+      for (const [du, dv] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) add({ u: 14 + du * 1.2, v: 14 + dv * 1.2, w: 0.3, d: 0.3, h: 3, y0: h, color: '#4a4a4a', plain: true });
+      add({ u: 14, v: 14, w: 3.4, d: 3.4, h: 3.6, y0: h + 3, color: '#8a5a3c', plain: true }); // water tower
+      if (rnd() < 0.5) add({ u: 13, v: 26, w: 14, d: 16, h: h * 0.9, color: brick, roof: 'flat' });
+      break;
+    }
+    case 2: { // garden apartments round a court
+      const stucco = pick(['#f1e7d0', '#efe2c4', '#e9dccb', '#f4ecd9']), tile = pick(['#b5553c', '#a6492f', '#8f5a3e']);
+      add({ u: 0, v: 17, w: 40, d: 7, h, color: stucco, roof: 'hip', rise: 2.2, roofColor: tile });
+      for (const su of [-1, 1]) add({ u: su * 16, v: 8.5, w: 8, d: 10, h, color: stucco, roof: 'hip', rise: 2.2, roofColor: tile });
+      b.trees = [{ u: -4, v: 8, s: 1 }, { u: 5, v: 9.5, s: 0.85 }];
+      break;
+    }
+    case 3: { // tower in the park
+      const brick = pick(['#a8553f', '#9a6b52', '#b86b4a', '#8e4a3a']);
+      add({ u: -2, v: 15, w: 34, d: 11, h, color: brick, roof: 'flat' });
+      add({ u: -2, v: 9.3, w: 5, d: 0.6, h, color: '#d8d2c4', plain: true }); // the stair window strip
+      add({ u: -2, v: 15, w: 8, d: 6, h: 3.6, y0: h, color: brick, plain: true }); // lift motor room
+      b.trees = [{ u: -18, v: 4, s: 1 }, { u: 8, v: 4, s: 0.9 }, { u: 19, v: 12, s: 1 }];
+      break;
+    }
+    case 4: { // brutalist, with a balcony to every floor
+      const conc = pick(['#bdb6a8', '#aaa598', '#c7c0b2']);
+      add({ u: 2, v: 13.5, w: 36, d: 13, h, color: conc, roof: 'flat', windows: 'bands', glass: '#4d5a66' });
+      for (let f = 1; f * 3.2 < h; f++) add({ u: 2, v: 6.2, w: 35, d: 1.7, h: 0.4, y0: f * 3.2 - 0.2, color: '#d2ccc0', plain: true });
+      add({ u: -18.5, v: 13.5, w: 5, d: 9, h: h + 4.5, color: '#9d978a', plain: true }); // the stair core
+      break;
+    }
+    case 6: { // postmodern brick with bays
+      const brick = pick(BRICK), pale = '#e9e2d3';
+      add({ u: 0, v: 13, w: 40, d: 14, h, color: brick, roof: 'flat' });
+      for (const u of [-13, 0, 13]) {
+        add({ u, v: 5.4, w: 5, d: 1.6, h: h - 3.2, y0: 3.2, color: pale, roof: 'flat' });
+        add({ u, v: 12, w: 8, d: 12, h: 2.4, y0: h, color: brick, plain: true }); // the stepped skyline
+      }
+      if (rnd() < 0.6) add({ u: 13, v: 26, w: 14, d: 16, h: h * 0.85, color: brick, roof: 'flat' });
+      break;
+    }
+    case 7: { // podium and tower
+      const pale = pick(['#a8dcf5', '#b9e0ea', '#c7dff0']), ht = h * 1.35;
+      add({ u: 0, v: 13, w: 40, d: 15, h: 7, color: pick(STONE), roof: 'flat', windows: 'bands', glass: '#3f4f5c' });
+      add({ u: -8, v: 13, w: 20, d: 14, h: ht - 7, y0: 7, color: pick(GLASS_TONES), roof: 'flat', windows: 'curtain', glass: pale });
+      for (let f = 3; f * 3.2 < ht - 1 && f < 20; f++) add({ u: -8, v: 5.4, w: 12, d: 1.3, h: 0.3, y0: f * 3.2, color: '#eef1f3', plain: true }); // balconies
+      add({ u: -8, v: 13, w: 8, d: 6, h: 2.6, y0: ht, color: '#59626b', plain: true });
+      break;
+    }
+    case 8: { // five-over-one
+      const tones = [pick(['#d97b4a', '#c9503c', '#e0a13a']), pick(['#e9e4d8', '#d6dde2']), pick(['#4d6f8f', '#5f7f6a', '#555d68'])];
+      add({ u: 0, v: 13, w: 40, d: 14, h: 4.6, color: '#8f9299', roof: 'flat', windows: 'bands', glass: '#34425c' });
+      for (let k = 0; k < 4; k++) add({ u: -15 + k * 10, v: 13 - (k % 2 ? 0.5 : 0), w: 10, d: 14 + (k % 2 ? 1 : 0), h: h - 4.6, y0: 4.6, color: tones[k % 3], roof: 'flat' });
+      if (rnd() < 0.6) add({ u: 13, v: 26, w: 14, d: 16, h, color: tones[1], roof: 'flat' });
+      break;
+    }
+    default: { // painted slab
+      add({ u: 0, v: 13, w: 40, d: 14, h, color: wall, roof: 'flat' });
+      if (rnd() < 0.6) add({ u: 13, v: 26, w: 14, d: 16, h: h * 0.85, color: wall, roof: 'flat' }); // L wing
+      add({ u: 0, v: 13, w: 41, d: 15, h: 1.2, y0: h, color: trim, plain: true }); // parapet
+    }
+  }
   stallRows(b, -21, 4, 22, 44);
   b.households = Math.round(floors * 6);
   garageRamp(b, -10, 1);
