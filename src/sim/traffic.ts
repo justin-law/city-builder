@@ -552,7 +552,9 @@ export class TrafficSim {
       const mapB = (oldB: number) => (oldB >= 0 && oldBuildingIds[oldB] !== undefined ? idToIndex.get(oldBuildingIds[oldB]) ?? -1 : -1);
       if (o !== undefined) {
         this.work[i] = mapB(old.work[o]);
-        this.legs[i] = old.legs[o];
+        // (the rest of the day's plan names buildings by their place in the old list: move each to its place in the
+        // new one, and send anyone bound for a building that has gone back home instead)
+        this.legs[i] = old.legs[o].map((l) => (l.dest < 0 ? l : { ...l, dest: (() => { const d = mapB(l.dest); return d >= 0 ? d : HOME; })() }));
         this.leg[i] = old.leg[o];
         this.nextT[i] = old.nextT[o];
         const where = old.state[o] === DRIVING ? mapB(old.dest[o]) : mapB(old.at[o]);
@@ -1548,6 +1550,7 @@ export class TrafficSim {
   private transitOption(from: number, to: number): { line: number; s1: number; s2: number; time: number } | null {
     if (from < 0 || to < 0) return null;
     const A = this.buildings[from], Bd = this.buildings[to];
+    if (!A || !Bd) return null;
     let best: { line: number; s1: number; s2: number; time: number } | null = null;
     this.lines.forEach((l, li) => {
       let s1 = -1, d1 = WALK, s2 = -1, d2 = WALK;

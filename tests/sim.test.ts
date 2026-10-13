@@ -217,3 +217,21 @@ describe('how cars are drawn', () => {
     expect(glides).toBeGreaterThan(500); // plenty of slow manoeuvring going on
   }, 30_000);
 });
+
+describe('a town that changes under its drivers', () => {
+  it('keeps running when buildings are knocked down while a bus line runs', () => {
+    const { net, buildings } = smallTown(16);
+    const sim = new TrafficSim();
+    const routes = [{ id: 1, stops: [{ x: 300, y: 60 }, { x: 300, y: 340 }, { x: 520, y: 0 }, { x: 100, y: 0 }], buses: 2 }];
+    sim.setWorld({ ...toWorld(net, buildings), routes });
+    sim.gameTime = 7 * 3600;
+    for (let k = 0; k < 2000; k++) sim.step();
+    // The megamart and the burger place go (everyone's errands pointed at them), and so do a few houses.
+    const left = buildings.filter((b, k) => b.kind !== 'megamart' && b.kind !== 'burger' && k % 5 !== 0);
+    sim.setWorld({ ...toWorld(net, left), routes });
+    const legs = (sim as unknown as { legs: { dest: number }[][] }).legs;
+    for (const day of legs) for (const l of day) expect(l.dest).toBeLessThan(left.length);
+    for (let k = 0; k < 20000; k++) sim.step();
+    expect(sim.stats().tripsToday).toBeGreaterThan(0);
+  });
+});

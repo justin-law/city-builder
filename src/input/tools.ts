@@ -1133,7 +1133,7 @@ export class Tools {
       return 'error' in plan ? plan.error : `${this.tool === 'fill' ? 'Fill in' : 'Dig out'} ${this.brush * 2} m across · $${fmt(plan.cost)} · drag to keep going`;
     }
     if (this.tool === 'connect') {
-      if (!this.pts.length) return 'Click a highway, then each road or highway to connect to it';
+      if (!this.pts.length) return 'Click a highway, then each road or highway to connect to it. For a T: stop one highway 200 to 400 m short of the other, pointing at it, then click both.';
       const c = this.connection();
       if (typeof c === 'string') return c;
       const price = this.world.interchangePrice(c.plan);
