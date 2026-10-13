@@ -47,7 +47,11 @@ export interface Site {
 }
 
 export interface PlannedRamp { pieces: { c: Cubic; l0: number; l1: number; free0: boolean; free1: boolean }[]; type: RoadTypeId; lanes: number }
-export interface Plan { site: Site; ramps: PlannedRamp[]; cost: number }
+export interface Plan {
+  site: Site; ramps: PlannedRamp[]; cost: number;
+  /** Open ends of highways whose traffic now all leaves by ramps before them: the leftover stretch is taken up. */
+  stubs?: V2[];
+}
 
 const P = (x: number, y: number, dx: number, dy: number, on?: Group, level?: number): Pt => ({ x, y, dx, dy, on, level });
 const ROAD_TYPES_AT_GRADE = new Set<RoadTypeId>(['street', 'avenue', 'stroad']);
@@ -414,6 +418,20 @@ export function buildInterchange(net: RoadNetwork, plan: Plan): number[] {
   for (const r of plan.ramps) {
     for (const pc of r.pieces) {
       ids.push(...net.addRoad(pc.c, r.type, pc.l0, r.lanes, { levelEnd: pc.l1, freeStart: pc.free0, freeEnd: pc.free1 }));
+    }
+  }
+  // A highway that now ends in ramps: take up what is left of it past the last one (a road to nowhere, off the
+  // end of a viaduct). Only ever back to the nearest ramp, and never more than a few hundred metres.
+  for (const p of plan.stubs ?? []) {
+    let node = net.nearestNode(p, 1), gone = 0;
+    while (node) {
+      const at = net.segsAt(node.id);
+      if (at.length !== 1 || at[0].type !== 'highway') break;
+      const s = at[0], far = net.nodes.get(s.a === node.id ? s.b : s.a)!;
+      gone += dist(node, far);
+      if (gone > 450 || !net.segsAt(far.id).some((o) => o.type === 'ramp' || (o.type === 'highway' && o.id !== s.id))) break;
+      net.removeSeg(s.id);
+      node = net.nodes.get(far.id) ?? null;
     }
   }
   return ids;

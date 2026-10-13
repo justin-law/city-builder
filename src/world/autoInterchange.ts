@@ -271,7 +271,7 @@ export function planConnection(net: RoadNetwork, picks: V2[], loops = false, sca
     if (box[0] > hub.x + 2 * REACH || box[2] < hub.x - 2 * REACH || box[1] > hub.y + 2 * REACH || box[3] < hub.y - 2 * REACH) continue;
     obstacles.push({ c, box, lv: (t) => net.levelAt(s, t), half: net.halfWidth(s), id: s.id });
   }
-  const ramps: PlannedRamp[] = [], skipped: string[] = [];
+  const ramps: PlannedRamp[] = [], skipped: string[] = [], stubs: V2[] = [];
   const RAMP = roadWidth(ROAD_TYPES.ramp, 1) / 2;
   /** A ramp that has been chosen, and what it put in the way of later ones (so it can be taken back). */
   interface Joint { p: V2; on: Path }
@@ -527,6 +527,8 @@ export function planConnection(net: RoadNetwork, picks: V2[], loops = false, sca
       for (const m of [inn, out]) if (m.built) { takeBack(m.built); m.built = null; }
       trumpet(inn, out);
     }
+    // The ends of a highway that stops here: anything left of it past its last ramp is taken up when this is built.
+    for (const m of moves) if (m.built) { if (m.fromEnd) stubs.push(pos(m.s.pts[m.s.pts.length - 1])); if (m.toStart) stubs.push(pos(m.u.pts[0])); }
     const lost = moves.filter((m) => !m.built).length;
     if (lost) skipped.push(`${lost} of ${moves.length} highway-to-highway movements did not fit${inn || out ? ': a T needs about 500 m of the through highway either side, and the other to stop at least 150 m short of it' : ''}`);
   };
@@ -678,5 +680,5 @@ export function planConnection(net: RoadNetwork, picks: V2[], loops = false, sca
   let cost = 0;
   for (const r of ramps) for (const pc of r.pieces) cost += cubicLength(pc.c) * ROAD_TYPES[r.type].cost * r.lanes * (ROAD_TYPES[r.type].oneWay ? 1 : 2) * (1 + Math.max(pc.l0, pc.l1) * 0.5);
   const site: Plan['site'] = { kind: 'road', X: hub, ax: { x: 1, y: 0 }, ay: { x: 0, y: 1 }, g: 0, hwLevel: 0, crossLevel: 0, br: { x: 0, y: 1 } };
-  return { plan: { site, ramps, cost }, skipped: [...new Set(skipped)], legs: legs.map((l) => l.at) };
+  return { plan: { site, ramps, cost, stubs }, skipped: [...new Set(skipped)], legs: legs.map((l) => l.at) };
 }
