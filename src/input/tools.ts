@@ -77,7 +77,7 @@ export class Tools {
   bridge: BridgeChoice = 'auto';
   private pts: V2[] = []; // clicked points of the road being drawn
   private mouse: V2 | null = null;
-  private drag: { x: number; y: number; moved: boolean; button: number } | null = null;
+  private drag: { x: number; y: number; moved: boolean; button: number; touch?: boolean } | null = null;
   private readonly preview = new THREE.Group();
   private readonly ghostMat = new THREE.MeshBasicMaterial({ color: GOOD, transparent: true, opacity: 0.45, depthTest: false });
   private keys = new Set<string>();
@@ -93,6 +93,7 @@ export class Tools {
     el.addEventListener('pointerdown', this.onDown);
     window.addEventListener('pointermove', this.onMove);
     window.addEventListener('pointerup', this.onUp);
+    window.addEventListener('pointercancel', (e) => { this.touches.delete(e.pointerId); if (this.touches.size < 2) this.pinch = null; this.drag = null; });
     el.addEventListener('wheel', (e) => { e.preventDefault(); view.zoomAt(e.deltaY > 0 ? 1.15 : 1 / 1.15, e.clientX, e.clientY); this.refresh(); }, { passive: false });
     el.addEventListener('contextmenu', (e) => e.preventDefault());
     window.addEventListener('keydown', this.onKey);
@@ -197,27 +198,83 @@ export class Tools {
 
   // ------------------------------------------------------------ pointer
 
+  /** Fingers on the map (touchscreens): one moves or acts, two move and zoom. */
+  private touches = new Map<number, { x: number; y: number }>();
+  private pinch: { d: number; cx: number; cy: number } | null = null;
+
+  /** Two fingers: pinch to zoom, drag both to move. Returns true while it has the gesture. */
+  private twoFingers(e: PointerEvent, phase: 'down' | 'move' | 'up'): boolean {
+    if (e.pointerType !== 'touch') return false;
+    if (phase === 'up') {
+      this.touches.delete(e.pointerId);
+      if (this.pinch && this.touches.size < 2) { this.pinch = null; this.drag = null; return true; } // the finger left behind doesn't click
+      return false;
+    }
+    if (phase === 'down' && e.target !== this.view.renderer.domElement) return false;
+    if (phase === 'move' && !this.touches.has(e.pointerId)) return false;
+    this.touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (this.touches.size < 2) return false;
+    const [a, b] = [...this.touches.values()];
+    const d = Math.hypot(a.x - b.x, a.y - b.y) || 1, cx = (a.x + b.x) / 2, cy = (a.y + b.y) / 2;
+    if (this.pinch) {
+      this.view.pan(cx - this.pinch.cx, cy - this.pinch.cy);
+      this.view.zoomAt(this.pinch.d / d, cx, cy);
+      this.refresh();
+    } else { // a second finger arrived: whatever the first was doing (a stroke of zoning, a road point) is off
+      if (this.drag) this.drag.moved = true;
+      this.zonePainted = 0;
+    }
+    this.pinch = { d, cx, cy };
+    return true;
+  }
+
+  /** Stop what is in hand: the road being drawn, or else the tool (what Esc and right-click do). */
+  cancel(): void {
+    if (this.pts.length) this.pts = [];
+    else if (this.tool !== 'inspect') this.setTool('inspect');
+    this.refresh();
+  }
+
+  flipInterchange(): void {
+    this.ixFlip = !this.ixFlip;
+    this.ev.onMessage(this.ixFlip ? 'Flipped: loops on the exits' : 'Loops on the entries');
+    this.ev.onToolChange();
+    this.refresh();
+  }
+
+  sizeInterchange(step: number): void {
+    this.ixScale = Math.round(Math.max(0.7, Math.min(1.6, this.ixScale + step)) * 10) / 10;
+    this.ev.onToolChange();
+    this.refresh();
+  }
+
   private onDown = (e: PointerEvent) => {
-    this.drag = { x: e.clientX, y: e.clientY, moved: false, button: e.button };
+    if (this.twoFingers(e, 'down')) return;
+    this.drag = { x: e.clientX, y: e.clientY, moved: false, button: e.button, touch: e.pointerType === 'touch' };
     (e.target as Element).setPointerCapture?.(e.pointerId);
+    if (e.pointerType === 'touch' && e.target === this.view.renderer.domElement) this.mouse = this.view.pick(e.clientX, e.clientY, this.tool === 'road' ? Math.max(0, this.level) * LEVEL_H : 0);
     if (this.tool === 'zone' && e.button === 0 && e.target === this.view.renderer.domElement) {
       this.zonePainted = 0;
       const p = this.view.pick(e.clientX, e.clientY, 0);
-      if (p) this.paintZone(p);
+      if (p && e.pointerType !== 'touch') this.paintZone(p); // (a finger paints once it moves, or on lifting: it may be the first of two)
     }
     if ((this.tool === 'fill' || this.tool === 'dig') && e.button === 0 && e.target === this.view.renderer.domElement) {
       this.terrainNote = { spent: 0, refused: null, n: 0 };
       this.lastStamp = null;
       const p = this.view.pick(e.clientX, e.clientY, 0);
-      if (p) this.paintTerrain(p);
+      if (p && e.pointerType !== 'touch') this.paintTerrain(p);
     }
   };
 
   private onMove = (e: PointerEvent) => {
+    if (this.twoFingers(e, 'move')) return;
     if (this.drag) {
       const dx = e.clientX - this.drag.x, dy = e.clientY - this.drag.y;
-      const panning = this.drag.button === 1 || this.drag.button === 2 || (this.drag.button === 0 && this.tool === 'inspect');
-      if (panning && (this.drag.moved || Math.hypot(dx, dy) > 4)) {
+      // A mouse moves the map with the right button (or the left, while inspecting). A finger moves it with any tool
+      // that works by tapping; with the painting tools one finger paints and two move.
+      const paints = this.tool === 'zone' || this.tool === 'fill' || this.tool === 'dig';
+      const panning = this.drag.button === 1 || this.drag.button === 2 || (this.drag.button === 0 && (this.tool === 'inspect' || (!!this.drag.touch && !paints)));
+      if (panning && (this.drag.moved || Math.hypot(dx, dy) > (this.drag.touch ? 9 : 4))) {
         this.drag.moved = true;
         this.view.pan(dx, dy);
         this.drag.x = e.clientX;
@@ -232,8 +289,14 @@ export class Tools {
   };
 
   private onUp = (e: PointerEvent) => {
+    if (this.twoFingers(e, 'up')) return;
     const d = this.drag;
     this.drag = null;
+    if (d?.touch && !d.moved && e.target === this.view.renderer.domElement) { // a tap with a painting tool
+      const p = this.view.pick(e.clientX, e.clientY, 0);
+      if (p && this.tool === 'zone') this.paintZone(p);
+      if (p && (this.tool === 'fill' || this.tool === 'dig')) this.paintTerrain(p);
+    }
     if (this.tool === 'zone' && d?.button === 0) {
       if (this.zonePainted) {
         this.world.commit(); // one undo step per stroke
@@ -269,15 +332,11 @@ export class Tools {
       this.refresh();
     }
     else if (k === 'c' && this.tool === 'road') { this.curve = !this.curve; this.pts = this.pts.slice(0, 1); this.ev.onToolChange(); this.refresh(); }
-    else if ((k === ']' || k === '[') && this.tool === 'interchange') {
-      this.ixScale = Math.round(Math.max(0.7, Math.min(1.6, this.ixScale + (k === ']' ? 0.1 : -0.1))) * 10) / 10;
-      this.ev.onMessage(`Interchange size ${Math.round(this.ixScale * 100)}%`);
-      this.refresh();
-    }
+    else if ((k === ']' || k === '[') && this.tool === 'interchange') this.sizeInterchange(k === ']' ? 0.1 : -0.1);
     else if ((k === ']' || k === '[') && (this.tool === 'fill' || this.tool === 'dig')) this.setBrush(this.brush + (k === ']' ? 4 : -4));
     else if ((k === 'pageup' || k === ']') && this.tool === 'road') { this.level = Math.min(2, this.level + 1); this.ev.onToolChange(); this.refresh(); }
     else if ((k === 'pagedown' || k === '[') && this.tool === 'road') { this.level = Math.max(-1, this.level - 1); this.ev.onToolChange(); this.refresh(); }
-    else if (k === 'f' && this.tool === 'interchange') { this.ixFlip = !this.ixFlip; this.ev.onMessage(this.ixFlip ? 'Flipped: loops on the exits' : 'Loops on the entries'); this.refresh(); }
+    else if (k === 'f' && this.tool === 'interchange') this.flipInterchange();
     else if (k === 'g' && this.tool === 'road') { this.cycleBridge(); }
     else if (k === 'p') { this.view.setSharp(!this.view.sharp); this.ev.onMessage(this.view.sharp ? 'Picture: sharp (smooth edges)' : 'Picture: fast (for slower graphics cards)'); }
     else if (k === 'q') this.view.rotate(Math.PI / 2); // quarter turns, like RCT

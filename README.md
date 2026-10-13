@@ -47,13 +47,17 @@ Online play, the server and deploying it: [docs/ONLINE.md](docs/ONLINE.md).
 | Plots (The Region and online) | Plots tool: click a plot to claim it. You can only build on land you hold; what may be zoned depends on the distance from downtown |
 | Utilities (The Region and online) | Power station, Water works, Landfill: pick one, click near a road on your land |
 | Menu | Save (autosaves daily), load, export/import a save file, unlimited money, or start a new game: Sandbox (Sprawlville), Career: Master Builder (Old Harbor), The Region, or a blank map. Play online is on the start screen |
-| Budget | Click the treasury for the daily ledger; corporate offers appear bottom right |
+| Budget | Click the treasury for the daily ledger; corporate offers appear on the left |
 | Bus route | Bus route tool: click stops along roads, then the first stop again; inspect a stop to add buses |
 | Junction control | Junctions tools (lights, priority, all-way stop, roundabout), or Inspect a junction |
-| Map views | V cycles traffic, then pollution |
+| Map views | V (or Views) cycles traffic, pollution, zones |
+| Terraform | Terrain: Fill land or Dig water, then click or drag; `[` `]` change the brush |
+| Goals (The Region and online) | The card on the left: your town's tier, what the next one needs, and what the residents are asking for |
+| Touchscreen | Drag to move, pinch to zoom, tap to build; with the painting tools (zones, terrain) one finger paints and two move. Every keyboard option has a button in the tool tray |
+| Map of the region | Bottom right (the map button on a phone): click to go there |
 | Pause | Space |
 
-## What's in the game so far (roadmap V0–V19)
+## What's in the game so far (roadmap V0–V23)
 
 - Free-form Bézier roads: street, avenue, stroad, highway (drawn as two
   one-way carriageways) and ramps; automatic junctions where roads cross at

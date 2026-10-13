@@ -107,6 +107,28 @@ Serverless and static hosts will not: the simulation has to keep running.
 - **Corporate deals** are offered to whoever holds the land the site is on;
   the bonus goes to their treasury.
 
+## Running the server: backups, the admin page, old saves
+
+- **Backups** (`server/backups.ts`): `DATA_DIR/backups/` gets a copy of
+  `region.json` and `accounts.json` every time the server starts (before it
+  touches anything), once a day while it runs, and whenever asked from the
+  admin page. The newest 5 start, 14 daily and 10 manual copies are kept.
+- **Old saves** (`migrate` in `src/world/save.ts`): the save file carries a
+  format number. An older file is brought up to date step by step when it is
+  loaded. A file that cannot be loaded stops the server with a message and is
+  left untouched: the server never starts a fresh world over a broken one.
+- **The admin page** (`server/admin.ts`, `server/admin.html`): `/cityhall`,
+  reached from the version number at the foot of the main menu. It shows the
+  server, the world, what growth sees, every player (town, treasury, when last
+  seen, account) and the server's log, and can: set a treasury or influence,
+  reset a password (it shows a new random one, once), kick, free a player's
+  plots, delete an account, announce to everyone, save, back up, download the
+  save, and restore a backup (the server restarts). **It is open to anyone
+  with the address.** Set the environment variable `ADMIN_KEY` to lock it;
+  the page is then `/cityhall?key=...`.
+- **Goals** (`src/world/goals.ts`): tiers and requests are worked out on the
+  server once a game hour for the players who are connected.
+
 ## To do
 
 The ordered plan is in `docs/ROADMAP.md` (milestones M4 to M8); bugs are in
@@ -114,14 +136,13 @@ The ordered plan is in `docs/ROADMAP.md` (milestones M4 to M8); bugs are in
 
 - Utilities traded between players.
 - Upzoning petitions.
-- Terraforming: water and land infill (see the backlog in `docs/ROADMAP.md`).
-- Password reset; balancing the online economy with real players.
+- Balancing the online economy and the goals with real players.
 - Chat, moderation and rate limits before opening it to strangers.
 - Rebuilding only the part of the lane graph an edit touches.
 
 ## What this version does not do
 
-- **No password reset**, and no e-mail on accounts.
+- **No e-mail on accounts**: a forgotten password is reset from the admin page.
 - **Utilities are one pool** for the whole region, not traded between players.
 - **No chat, no moderation, no rate limits** beyond sign-in. Fine among
   friends; not ready for strangers.

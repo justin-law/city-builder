@@ -22,6 +22,7 @@ import { ZONES } from './world/zoning';
 import { View } from './render/view';
 import type { FromWorker, ToWorker } from './sim/worker';
 import { Hud } from './ui/hud';
+import { Minimap } from './ui/minimap';
 import { buildDemoTown } from './world/demo';
 import { buildOldCity } from './world/oldCity';
 import { buildRegion, DOWNTOWN } from './world/region';
@@ -127,6 +128,7 @@ function terrainChanged(): void {
   seenTerrain = terrainVersion;
   waterMesh.update();
   trees.update(world.net, world.buildings, world.version, undefined, terrainStamps());
+  minimap.invalidate();
   view.invalidate();
 }
 
@@ -153,6 +155,16 @@ const hud = new Hud(world, tools, (s) => send({ type: 'speed', speed: s }), () =
   return mapView === 'none' ? null : mapView === 'traffic' ? 'Traffic' : 'Pollution';
 });
 hud.bindRoadOpts();
+hud.zoom = (f) => { view.zoomAt(f, window.innerWidth / 2, window.innerHeight / 2); tools.refresh(); };
+hud.sharp = (toggle) => { if (toggle) view.setSharp(!view.sharp); return view.sharp; };
+const minimap = new Minimap(document.getElementById('minimap') as HTMLCanvasElement, world, view, () => tools.refresh());
+/** The Region alone: the same tiers and requests as online, paid into the city's own treasury. */
+function soloGoals(hourly: boolean): void {
+  const plots = world.plots;
+  if (!plots || online) return;
+  if (hourly) for (const n of world.goals.hour([plots.me], (_p, cash, influence) => { world.economy.earn(cash, 'deals'); plots.grant(plots.me, influence); })) hud.news(n.text);
+  hud.goals = world.goals.view(plots.me);
+}
 
 worker.onmessage = (e: MessageEvent<FromWorker>) => {
   const m = e.data;
@@ -202,6 +214,7 @@ world.economy.onHour = (h) => {
   if (world.buildings.size !== before || world.net.version !== nv) { background = true; world.commit(); background = false; }
   for (const n of news) hud.news(n);
   world.plots?.hour();
+  soloGoals(true);
   if (world.career) {
     const ended = world.career.ended;
     for (const n of world.career.hour(h * 3600, world.economy.parts.commuters)) hud.news(n);
@@ -268,6 +281,8 @@ world.onChange = () => {
   view.scene.add(signs);
   overlayStale = true;
   drawTraffic();
+  minimap.invalidate();
+  if (booted) soloGoals(false);
   rebuilt.ms = performance.now() - t0;
   view.invalidate();
   clearTimeout(syncTimer);
@@ -350,7 +365,8 @@ async function mainMenu(): Promise<{ slot?: string; mode?: string }> {
   const front = `<div class="menu">
     ${btn('data-mode="online" class="go"', 'Play online', 'One shared region, built by everyone who joins. Claim a plot and start your town.')}
     ${btn('data-more', 'Other game modes', `Play on your own: sandbox, career, blank map${saves.length ? ', and your saved cities' : ''}.`)}
-  </div>`;
+  </div>
+  <a class="ver" href="${location.port === '5181' ? `http://${location.hostname}:8787` : ''}/cityhall" title="Version">v0.20</a>`; // (the version number is also the way in to the server's back office: server/admin.ts)
   const more = `<div class="menu">
     ${saves.map((sv) => btn(`data-slot="${sv.slot}"`, sv.slot === 'autosave' ? 'Continue' : 'Load saved city', `${names[sv.mode] ?? sv.mode} · saved ${when(sv.savedAt)}`)).join('')}
     ${btn('data-mode="sandbox"', 'Sandbox: Sprawlville', 'A growing suburb with a highway, a downtown and a river. Keep traffic moving.')}
@@ -412,6 +428,7 @@ if (camKey) {
 }
 view.updateCamera();
 booted = true;
+soloGoals(false);
 history.reset(snapshot(world));
 document.body.classList.remove('booting');
 boot.classList.add('gone');
@@ -457,9 +474,10 @@ function frame(now: number) {
     hudT = now;
     const info = view.renderer.info.render;
     hud.update({ fps, mainMs, simMs, calls: info.calls, tris: info.triangles });
+    minimap.draw();
   }
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
 
-Object.assign(window, { game: { world, view, tools, cars, buses, trucks, water, drawPlots, drawZones, rebuilt, roads, lots, worker, hud, signals, trees, demolitions } });
+Object.assign(window, { game: { world, view, tools, cars, buses, trucks, water, drawPlots, drawZones, rebuilt, roads, lots, worker, hud, signals, trees, demolitions, minimap } });

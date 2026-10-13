@@ -5,6 +5,18 @@ does not do yet is in `docs/ONLINE.md`.
 
 ## Online
 
+- **The admin page is open to anyone who finds it** (`/cityhall`, linked from
+  the version number on the main menu). It can reset passwords, delete
+  accounts, change treasuries and restore backups. That is as asked, for a
+  server among friends; set `ADMIN_KEY` in the server's environment to lock
+  it. It must be locked before strangers are let in.
+- **Restoring a backup relies on the host restarting the server** (Railway
+  does). Run by hand, the server just stops and has to be started again.
+- **Backups live on the same volume as the save.** They guard against a bad
+  deploy or a bad edit, not against losing the volume.
+- **Each terraforming stroke online is one command per disc**, and a dragged
+  stroke can send dozens. There is no rate limit.
+
 - **A browser player can be taken over by whoever asks first.** Players from
   before accounts are ids that every client can see; creating an account with
   that id (which the game does from the browser that holds it) takes its land.
@@ -30,10 +42,6 @@ does not do yet is in `docs/ONLINE.md`.
 - **Undo online is kept in memory**: a server restart forgets what could be
   undone. It refuses when the road has been cut by a later one.
 - **An undone road leaves the junction points** it cut into the roads it met.
-- **A change to the save format could stop the server starting** on an old
-  `region.json`. Nothing migrates it yet; `fromSave` only checks a version
-  number.
-- **No backups** of `region.json` beyond the one file.
 - **Nothing reclaims the plots of a player who never returns.**
 
 ## Plots and the region
@@ -72,9 +80,18 @@ does not do yet is in `docs/ONLINE.md`.
 
 ## Interface
 
-- **The tool palette scrolls** on a window about 800 px tall.
-- **Driving and Avg speed leave the top bar** below about 1,420 px wide, to
-  make room for the newer figures.
+- **Touch has only been tried in an emulated phone window.** Pinch, drag and
+  tap are handled; nobody has yet built a town with their thumbs.
+- **A tap with the road tool builds at once**, without the preview and price
+  a mouse gets while hovering.
+- **The minimap is north-up while the camera is turned 45 degrees**, so the
+  white rectangle is the camera's bounding box, not its true outline.
+- **On a phone the cards share the lower third of the screen** and can cover
+  an open tray; close one to see the other.
+- **Requests never expire** and are only checked once a game hour (four real
+  minutes), so the reward can arrive a little after the deed.
+- **Filled land stays bare**: no trees grow back on it.
+
 - **The road-drawing preview and the traffic overlay keep their old colours**,
   which don't match the Soft Diorama palette.
 

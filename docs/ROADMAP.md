@@ -24,8 +24,12 @@ Each milestone ends with something playable and measurable.
 | **V17** ✅ | Accounts (was M1) | Name and password; sessions the server checks; land, influence and money tied to the account; browser-id players move across by creating an account in that browser |
 | **V18** ✅ | Money online (was M2) | A treasury per player; building costs; property and sales tax from your own plots; upkeep of your own roads; utilities and buses paid by whoever builds them; books freeze 15 minutes after you leave |
 | **V19** ✅ | The rest of the tools online (was M3) | Interchanges, roundabouts, bus routes, corporate deals, placing shops and industry by hand, bridge restyling, and undo of your own recent edits |
+| **V20** ✅ | Safety net | Backups of the save files (at start, daily, by hand); save-format migration; password reset; the `/cityhall` admin page |
+| **V21** ✅ | Terraforming | Fill water in, dig land out, by the brush; saved and shared online; water drawn in tiles |
+| **V22** ✅ | Goals (was M6) | Town tiers (Homestead to City) and one request at a time from the residents; both pay money and influence |
+| **V23** ✅ | New interface, phones | Resource strip, tool dock with trays, goals card, minimap; a layout for an upright phone; touch gestures |
 
-**Status:** V0–V19 are done. The game's direction is now multiplayer first
+**Status:** V0–V23 are done. The game's direction is now multiplayer first
 (a persistent shared region), with single-player as a sandbox and tutorial.
 What comes next is below; known bugs are in `docs/BUGS.md`; how online play
 works and what it lacks is in `docs/ONLINE.md`.
@@ -38,11 +42,19 @@ In the order I would build them. Nothing here is started unless it says so.
 |---|---|---|---|
 | **M4** | Playing together | Shared utilities by contract between players; cross-border effects made visible (whose traffic, whose pollution); a regional council for shared projects | The cooperation and rivalry the mode is for |
 | **M5** | Upzoning petitions | Raise a plot's zoning class by petition: costs influence, nearby residents vote, takes days (design agreed in outline) | Deferred on request |
-| **M6** | Goals | What a player is working towards: decided after reviewing `docs/OBJECTIVES_PLAN.md` (requests from the city, tiers, seasons) | Undecided |
 | **M7** | Open to strangers | Chat, moderation, rate limits, name rules, abandoned-plot policy, backups of the save file | Today it is safe among friends only |
 | **M8** | Scale | Rebuild only the part of the lane graph an edit touches; send parked cars once instead of every tick; world updates as differences; several simulation threads | A full 10 km region will outgrow one whole-graph rebuild and one core |
 
 ## Backlog (not scheduled)
+
+Left over from goals, terraforming and the new interface:
+
+- Tier unlocks beyond money and influence (a civic building, a zoning allowance): a natural home for upzoning (M5).
+- More kinds of request (parks, schools, commute time), which need new buildings or figures first.
+- Goals balance: the tier thresholds and rewards are first guesses.
+- Terraforming: raising and lowering land (hills), not just land against water; beaches and trees growing back on filled land.
+- The interface on a real phone: it was laid out and tested in an emulated 390 px window, not on a device.
+- Lock the admin page by default before the server is opened to strangers (M7).
 
 Left over from accounts, money and the online tools:
 

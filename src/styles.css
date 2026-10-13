@@ -21,7 +21,7 @@
   --font: 'Nunito Variable', 'Nunito', ui-rounded, 'Segoe UI', system-ui, -apple-system, sans-serif;
 }
 * { box-sizing: border-box; }
-html, body { margin: 0; height: 100%; overflow: hidden; font: 600 13px/1.4 var(--font); color: var(--ink); background: #6aa6cc; user-select: none; }
+html, body { margin: 0; height: 100%; overflow: hidden; overscroll-behavior: none; -webkit-tap-highlight-color: transparent; font: 600 13px/1.4 var(--font); color: var(--ink); background: #6aa6cc; user-select: none; }
 #game { position: fixed; inset: 0; }
 #game canvas { display: block; }
 
@@ -41,58 +41,73 @@ button.on kbd { color: var(--leaf-deep); }
 .hidden { display: none !important; }
 h3 { font-weight: 800; }
 
-/* Top bar: a row of floating cards. */
-#topbar { position: fixed; top: 10px; left: 10px; right: 10px; display: flex; align-items: stretch; gap: 8px; pointer-events: none; }
-#topbar .group { position: static; pointer-events: auto; display: flex; align-items: center; gap: 12px; padding: 7px 12px; flex: none; }
-#topbar .stats { gap: 16px; flex: 0 1 auto; min-width: 0; overflow: hidden; }
-#topbar .right { margin-left: auto; gap: 6px; padding: 7px 8px; }
-@media (max-width: 1340px) { #topbar .wide { display: none; } #topbar .stats { gap: 13px; } }
-@media (max-width: 1420px) { #topbar .wide2 { display: none; } }
-.brand { font: 900 18px/1 var(--font); letter-spacing: 0.01em; white-space: nowrap; }
-.brand span { display: inline-block; position: relative; background: var(--asphalt); color: #fff; padding: 3px 7px 6px; border-radius: 6px; }
-.brand span::after { content: ''; position: absolute; left: 6px; right: 6px; bottom: 3px; border-top: 2px dashed #f0dc6a; } /* a lane line */
-.clock { font: 800 17px/1 var(--font); font-variant-numeric: tabular-nums; min-width: 88px; white-space: nowrap; }
+/*
+ * Layout, after looking at how The Sims, SimCity 4 and Age of Empires lay theirs out:
+ * - what you have sits in a thin strip along the top (Age of Empires' resource bar);
+ * - every tool lives in one dock at the bottom, by category, and a category opens a
+ *   tray of its tools (SimCity 4's menus, The Sims' single control strip);
+ * - what you are working towards is a short card on the left (Age of Empires' objectives);
+ * - the region and the camera are in the bottom-right corner (both city games' minimap);
+ * - everything else (figures, ledger, inspector, players) is a card that opens when asked for.
+ * The middle of the screen belongs to the city.
+ */
+#topbar { position: fixed; top: 10px; left: 10px; right: 10px; display: flex; align-items: stretch; gap: 8px; pointer-events: none; z-index: 4; }
+#topbar .group { position: static; pointer-events: auto; display: flex; align-items: center; gap: 14px; padding: 6px 12px; flex: none; border-radius: 14px; }
+#topbar .res { gap: 16px; }
+#topbar .right { margin-left: auto; gap: 6px; padding: 6px 7px; }
+#topbar .right button { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
+.clock { font: 800 16px/1 var(--font); font-variant-numeric: tabular-nums; min-width: 82px; white-space: nowrap; }
 .speed { display: flex; gap: 2px; background: var(--paper-2); border-radius: 10px; padding: 2px; }
 .speed button { padding: 5px 7px; background: none; box-shadow: none; border-radius: 8px; color: var(--muted); }
 .speed button:hover { background: var(--paper-3); color: var(--ink); }
 .speed button.on { background: var(--leaf); color: #fff; box-shadow: 0 1px 0 var(--leaf-deep); }
-.stat { display: flex; flex-direction: column; line-height: 1.15; }
-.stat span { white-space: nowrap; color: var(--muted); font-size: 10px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.07em; }
-.stat b { font-size: 15px; font-weight: 800; white-space: nowrap; font-variant-numeric: tabular-nums; }
-.stat b.up { color: var(--brick); }
-.right button { white-space: nowrap; }
-@media (max-width: 900px) { #topbar .stat:not(.money) span { font-size: 9px; } #topbar .stats { gap: 10px; } .brand { font-size: 15px; } }
+.stat { display: flex; align-items: center; gap: 7px; background: none; box-shadow: none; padding: 0; border-radius: 8px; line-height: 1.1; text-align: left; }
+button.stat:hover { background: none; }
+button.stat:hover b { color: var(--leaf-deep); }
+button.stat:active { transform: none; box-shadow: none; }
+.stat b { font-size: 15px; font-weight: 800; white-space: nowrap; font-variant-numeric: tabular-nums; display: block; }
+.stat small { display: block; font-size: 10.5px; font-weight: 700; color: var(--muted); white-space: nowrap; }
+.stat small.minus, .stat b.neg, .stat b.low { color: var(--brick); }
+.stat small:empty { display: none; }
+/* Little round badges, one per resource. */
+.ic { width: 22px; height: 22px; border-radius: 50%; flex: none; display: grid; place-items: center; color: #fff; font: 900 12px/1 var(--font); font-style: normal; }
+.ic.coin { background: var(--sun); box-shadow: inset 0 -2px 0 rgba(0, 0, 0, 0.14); }
+.ic.coin::before { content: '$'; }
+.ic.star { background: #8a63c9; }
+.ic.star::before { content: '★'; font-size: 11px; }
+.ic.home { background: var(--sky); }
+.ic.home::before { content: ''; width: 10px; height: 10px; background: #fff; clip-path: polygon(50% 0, 100% 45%, 86% 45%, 86% 100%, 14% 100%, 14% 45%, 0 45%); }
+.ic.smile { background: var(--leaf); }
+.ic.smile::before { content: ''; width: 10px; height: 5px; border: 2px solid #fff; border-top: 0; border-radius: 0 0 8px 8px; margin-top: 4px; }
 
-/* Tool palette */
-#tools { top: 70px; left: 10px; width: 186px; padding: 10px; display: flex; flex-direction: column; gap: 6px; max-height: calc(100vh - 82px); overflow-y: auto;
-  scrollbar-width: thin; scrollbar-color: var(--edge) transparent; }
-#tools h4 { margin: 8px 2px 0; font-size: 10px; font-weight: 800; color: var(--muted); text-transform: uppercase; letter-spacing: 0.09em; }
-#tools .list { display: flex; flex-direction: column; gap: 6px; }
-#tools .list button, #tools > button { text-align: left; }
-#tools #ixTools { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
-#tools #ixTools button { padding: 6px 7px; font-size: 12.5px; text-align: center; }
-#tools button[data-tool='bulldoze'].on { background: var(--brick); box-shadow: 0 2px 0 var(--brick-deep); }
-.pair { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
-/* Road swatches: a little strip of asphalt between kerbs, with its centre line. */
-.sw { display: inline-block; position: relative; width: 20px; height: 10px; border-radius: 3px; margin-right: 8px; vertical-align: -1px; background: var(--asphalt); box-shadow: 0 0 0 1.5px #e6e0d3; }
-.sw::after { content: ''; position: absolute; left: 2px; right: 2px; top: 50%; margin-top: -0.75px; border-top: 1.5px dashed #fff; }
-.road-street { height: 7px; }
-.road-street::after { display: none; }
-.road-stroad { height: 12px; }
-.road-stroad::after { border-top: 2px solid #8fc46a; margin-top: -1px; } /* the planted median */
-.road-highway { height: 12px; }
-.road-highway::after { border-top: 2px solid #f0dc6a; margin-top: -1px; }
-.road-ramp { width: 13px; }
-button.on .sw { box-shadow: 0 0 0 1.5px rgba(255, 255, 255, 0.85); }
-#roadOpts { top: 70px; left: 206px; display: flex; align-items: center; gap: 10px; padding: 7px 9px; }
-.level { display: flex; align-items: center; gap: 6px; }
-.level span { font-weight: 800; min-width: 62px; text-align: center; }
-.level .lbl { color: var(--muted); font-weight: 700; min-width: 0; }
-.level button { padding: 3px 8px; font-size: 10px; }
+/* Left column: goals, offers. */
+#leftcol { position: fixed; left: 10px; top: 62px; width: 268px; display: flex; flex-direction: column; gap: 8px; max-height: calc(100dvh - 200px); pointer-events: none; z-index: 2; }
+#leftcol .panel { position: static; pointer-events: auto; padding: 11px 13px; overflow-y: auto; }
+#goals h4, #players h4 { margin: 0; font-size: 10px; font-weight: 800; color: var(--muted); text-transform: uppercase; letter-spacing: 0.09em; }
+#goals .head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; cursor: pointer; }
+#goals .head b { font-size: 16px; font-weight: 900; }
+#goals .head small { color: var(--muted); font-weight: 700; }
+#goals .need { display: grid; grid-template-columns: 1fr auto; gap: 1px 8px; font-size: 12px; margin-top: 5px; }
+#goals .need span { color: var(--muted); }
+#goals .need b { font-variant-numeric: tabular-nums; }
+.meter { grid-column: 1 / -1; height: 5px; border-radius: 3px; background: var(--paper-3); overflow: hidden; }
+.meter i { display: block; height: 100%; background: var(--leaf); border-radius: 3px; }
+#goals .ask { margin-top: 10px; padding-top: 9px; border-top: 1.5px solid rgba(47, 58, 76, 0.1); }
+#goals .ask p { margin: 3px 0 6px; font-size: 12.5px; line-height: 1.35; }
+#goals .ask .foot { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 11.5px; color: var(--muted); margin-top: 6px; }
+#goals .ask button { padding: 2px 8px; font-size: 11px; }
+#goals.shut .body { display: none; }
+.deal + .deal { border-top: 1px solid var(--edge); padding-top: 12px; margin-top: 12px; }
+.deal h4 { margin: 0 0 3px; font-size: 11px; font-weight: 800; color: var(--sky); text-transform: uppercase; letter-spacing: 0.06em; }
+.deal p { margin: 0 0 8px; font-size: 12px; }
+.deal .acts { display: flex; gap: 6px; flex-wrap: wrap; }
+.deal .acts button { padding: 4px 9px; font-size: 12px; }
+.deal.protest h4 { color: var(--brick); }
 
-/* Cards on the right: inspector, budget, deals, help */
-#inspector { right: 10px; top: 70px; width: 260px; padding: 14px; }
-#inspector h3 { margin: 0 0 4px; font-size: 16px; }
+/* Cards on the right: inspector, ledger, figures, players, help. */
+.sheet { right: 10px; top: 62px; width: 270px; padding: 13px 14px; max-height: calc(100dvh - 290px); overflow-y: auto; z-index: 3; }
+.sheet h3 { margin: 0 0 4px; font-size: 16px; }
+.sheet .x { position: absolute; right: 8px; top: 8px; padding: 1px 7px; font-size: 13px; background: none; box-shadow: none; color: var(--muted); }
 .hint { color: var(--muted); margin: 0 0 8px; font-size: 12px; }
 .row { display: flex; justify-content: space-between; gap: 10px; padding: 3px 0; }
 .row + .row { border-top: 1px solid rgba(226, 217, 199, 0.7); }
@@ -100,30 +115,83 @@ button.on .sw { box-shadow: 0 0 0 1.5px rgba(255, 255, 255, 0.85); }
 .row b { font-weight: 800; text-align: right; }
 .ctl { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 10px; }
 .ctl button { padding: 5px 6px; font-size: 12px; }
-
-.stat.money { background: none; box-shadow: none; border-radius: 8px; padding: 0; text-align: left; cursor: pointer; }
-.stat.money:hover { background: none; }
-.stat.money:hover b { color: var(--leaf-deep); }
-.stat.money:active { transform: none; box-shadow: none; }
-.stat.money b.neg, .stat b.low { color: var(--brick); }
-#ledger { right: 10px; top: 70px; width: 300px; padding: 14px; z-index: 3; }
-#ledger h3 { margin: 0 0 6px; font-size: 16px; }
+#ledger { width: 300px; }
+#ledger h3 { margin: 0 0 6px; }
 #ledger table { width: 100%; border-collapse: collapse; font-size: 12px; }
 #ledger td { padding: 3px 0; }
 #ledger td.n { text-align: right; font-variant-numeric: tabular-nums; font-weight: 700; }
 #ledger tr.sum td { border-top: 2px solid var(--edge); font-weight: 800; }
 #ledger .minus { color: var(--brick); }
-#deals { right: 10px; bottom: 46px; width: 310px; padding: 12px 14px; display: flex; flex-direction: column; gap: 12px; }
-.deal + .deal { border-top: 1px solid var(--edge); padding-top: 12px; }
-.deal h4 { margin: 0 0 3px; font-size: 11px; font-weight: 800; color: var(--sky); text-transform: uppercase; letter-spacing: 0.06em; }
-.deal p { margin: 0 0 8px; font-size: 12px; }
-.deal .acts { display: flex; gap: 6px; }
-.deal .acts button { padding: 4px 9px; font-size: 12px; }
-.deal.protest h4 { color: var(--brick); }
+#players { width: 250px; }
+#players .away { opacity: 0.5; }
+#players .row small { color: var(--muted); font-weight: 700; }
+#players .me { margin-top: 6px; padding-top: 6px; border-top: 1.5px solid rgba(47, 58, 76, 0.1); display: flex; justify-content: space-between; align-items: center; gap: 6px; font-size: 12px; }
+#players .me button { border: 0; background: none; box-shadow: none; color: var(--muted); font-size: 11px; padding: 0; text-decoration: underline; }
+#help { right: 10px; top: 62px; width: 340px; padding: 14px; display: none; z-index: 5; max-height: calc(100dvh - 80px); overflow-y: auto; }
+#help.open { display: block; }
+#help h3 { margin: 0 0 6px; font-size: 16px; }
+#help p { margin: 0 0 8px; color: var(--muted); }
+
+/* The dock, and the tray of whichever category is open. */
+#bottom { position: fixed; left: 0; right: 0; bottom: 10px; display: flex; flex-direction: column; align-items: center; gap: 7px; pointer-events: none; z-index: 4; padding: 0 200px 0 10px; }
+#bottom .panel { position: static; pointer-events: auto; max-width: 100%; }
+#dock { display: flex; gap: 4px; padding: 6px; border-radius: 18px; }
+#dock button { position: relative; display: flex; flex-direction: column; align-items: center; gap: 3px; min-width: 62px; padding: 7px 8px 5px; border-radius: 13px; background: none; box-shadow: none; font-size: 11px; font-weight: 800; color: var(--ink); }
+#dock button:hover { background: var(--paper-2); }
+#dock button.on { background: var(--leaf); color: #fff; box-shadow: 0 2px 0 var(--leaf-deep); }
+#dock button[data-cat='bulldoze'].on { background: var(--brick); box-shadow: 0 2px 0 var(--brick-deep); }
+#dock svg { width: 20px; height: 20px; }
+#dock svg.line { stroke-width: 1.7; }
+/* Demand, where SimCity keeps it: on the zoning button. */
+#dock button[data-cat='zones'] { padding-right: 24px; }
+#dock .bars { position: absolute; right: 6px; top: 7px; display: flex; gap: 1.5px; align-items: flex-end; height: 16px; }
+#dock .bars i { display: block; width: 3px; height: 2px; background: var(--c); border-radius: 2px; transition: height 0.4s; box-shadow: 0 0 0 0.5px rgba(255, 255, 255, 0.7); }
+#tray { padding: 8px; border-radius: 16px; }
+#opts { margin-top: 7px; }
+#tray .sec { display: none; }
+#tray .sec.on { display: block; }
+.tiles + .tiles { margin-top: 6px; }
+.tiles { display: flex; gap: 6px; flex-wrap: wrap; justify-content: center; }
+.tiles:empty { display: none; }
+.tiles button { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; min-width: 78px; min-height: 46px; padding: 6px 10px; border-radius: 11px; }
+.tiles button b { font-weight: 800; font-size: 12.5px; white-space: nowrap; }
+.tiles button small { font-size: 10.5px; font-weight: 700; color: var(--muted); white-space: nowrap; }
+.tiles button.on small { color: rgba(255, 255, 255, 0.85); }
+.tiles .sw { margin: 0 0 1px; }
+#zoneTools .sw, #terrainTools .sw { width: 22px; height: 9px; border-radius: 4px; box-shadow: 0 0 0 1.5px rgba(47, 58, 76, 0.18); }
+#zoneTools .sw::after, #terrainTools .sw::after { display: none; }
+#opts { display: flex; gap: 8px; align-items: center; justify-content: center; flex-wrap: wrap; }
+#opts:not(:has(> :not(.hidden))) { display: none; }
+.optset { display: flex; gap: 8px; align-items: center; }
+#opts button { padding: 5px 10px; font-size: 12px; }
+.level { display: inline-flex; align-items: center; gap: 5px; background: var(--paper-2); border-radius: 10px; padding: 2px; }
+.level b { min-width: 58px; text-align: center; font-size: 12px; }
+.level button { padding: 3px 9px !important; font-size: 11px; background: var(--paper); }
+#cancelBtn { color: var(--brick-deep); }
+/* Road swatches: a little strip of asphalt between kerbs, with its centre line. */
+.sw { display: inline-block; position: relative; width: 22px; height: 10px; border-radius: 3px; background: var(--asphalt); box-shadow: 0 0 0 1.5px #e6e0d3; }
+.sw::after { content: ''; position: absolute; left: 2px; right: 2px; top: 50%; margin-top: -0.75px; border-top: 1.5px dashed #fff; }
+.road-street { height: 7px; }
+.road-street::after { display: none; }
+.road-stroad { height: 12px; }
+.road-stroad::after { border-top: 2px solid #8fc46a; margin-top: -1px; } /* the planted median */
+.road-highway { height: 12px; }
+.road-highway::after { border-top: 2px solid #f0dc6a; margin-top: -1px; }
+.road-ramp { width: 14px; }
+button.on .sw { box-shadow: 0 0 0 1.5px rgba(255, 255, 255, 0.85); }
+#draft { font: 700 13px var(--font); color: #fbf8f1; background: rgba(47, 58, 76, 0.86); padding: 6px 14px; border-radius: 14px; box-shadow: 0 6px 18px rgba(54, 66, 112, 0.25); pointer-events: none; max-width: 100%; text-align: center; }
+#draft:empty { display: none; }
+
+/* The corner: camera buttons and the map of the region. */
+#corner { position: fixed; right: 10px; bottom: 10px; display: flex; align-items: flex-end; gap: 7px; z-index: 3; pointer-events: none; }
+#corner .panel { position: static; pointer-events: auto; }
+#camera { display: grid; grid-template-columns: 1fr; gap: 4px; padding: 5px; border-radius: 13px; }
+#camera button { font-size: 15px; line-height: 1; }
+#minimap { width: 176px; height: 176px; border-radius: 16px; cursor: crosshair; border: 4px solid rgba(251, 248, 241, 0.96); background: #7fb069; touch-action: none; }
 
 /* Menu and verdict */
 #modal { position: fixed; inset: 0; background: rgba(47, 58, 76, 0.4); display: flex; align-items: center; justify-content: center; z-index: 10; }
-#modal .card { position: relative; width: min(560px, calc(100vw - 32px)); max-height: calc(100vh - 32px); overflow-y: auto; padding: 22px 24px; border-radius: 22px;
+#modal .card { position: relative; width: min(560px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); overflow-y: auto; padding: 22px 24px; border-radius: 22px;
   box-shadow: 0 24px 60px rgba(40, 50, 90, 0.35), 0 3px 8px rgba(54, 66, 112, 0.14); background: var(--paper); }
 #modal h2 { margin: 0 0 6px; font: 900 23px/1.15 var(--font); }
 #modal p { margin: 0 0 12px; color: var(--muted); }
@@ -142,38 +210,61 @@ button.on .sw { box-shadow: 0 0 0 1.5px rgba(255, 255, 255, 0.85); }
 #modal .score .row + .row { border-top: 0; }
 #modal .acts { display: flex; gap: 8px; justify-content: flex-end; }
 
-/* Small things round the edges */
-#perf { right: 10px; bottom: 10px; padding: 5px 11px; font: 600 11px ui-monospace, monospace; color: var(--muted); border-radius: 12px; background: rgba(251, 248, 241, 0.82); box-shadow: 0 2px 8px rgba(54, 66, 112, 0.14); }
-#rotate { left: 206px; bottom: 10px; padding: 5px; display: flex; gap: 5px; border-radius: 14px; }
-#rotate button svg { width: 16px; height: 16px; }
-#draft { position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%); font: 700 13px var(--font); color: #fbf8f1; background: rgba(47, 58, 76, 0.86); padding: 6px 14px; border-radius: 14px;
-  box-shadow: 0 6px 18px rgba(54, 66, 112, 0.25); pointer-events: none; white-space: nowrap; }
-#draft:empty { display: none; }
-#toast { position: fixed; left: 50%; top: 122px; transform: translate(-50%, -6px); background: var(--paper); padding: 9px 16px 9px 14px; border-radius: 14px; opacity: 0;
-  transition: opacity 0.2s, transform 0.2s; pointer-events: none; box-shadow: var(--shadow); max-width: 520px; font-weight: 700; }
+/* Small things */
+#perf { left: 10px; bottom: 10px; padding: 5px 11px; font: 600 11px ui-monospace, monospace; color: var(--muted); border-radius: 12px; background: rgba(251, 248, 241, 0.82); box-shadow: 0 2px 8px rgba(54, 66, 112, 0.14); display: none; z-index: 6; }
+body.perf #perf { display: block; }
+#toast { position: fixed; left: 50%; top: 64px; transform: translate(-50%, -6px); background: var(--paper); padding: 9px 16px 9px 14px; border-radius: 14px; opacity: 0;
+  transition: opacity 0.2s, transform 0.2s; pointer-events: none; box-shadow: var(--shadow); max-width: min(520px, calc(100vw - 24px)); font-weight: 700; z-index: 7; }
 #toast::before { content: ''; display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: var(--leaf); margin-right: 9px; }
 #toast.show { opacity: 1; transform: translate(-50%, 0); }
 #toast.error::before { background: var(--brick); }
-#help { right: 10px; top: 70px; width: 340px; padding: 14px; display: none; z-index: 2; }
-#help.open { display: block; }
-#help h3 { margin: 0 0 6px; font-size: 16px; }
-#help p { margin: 0 0 8px; color: var(--muted); }
-
-/* Online */
-#players { right: 10px; bottom: 46px; width: 210px; padding: 10px 12px; }
-#players h4 { margin: 0 0 4px; font-size: 10px; font-weight: 800; color: var(--muted); text-transform: uppercase; letter-spacing: 0.09em; }
-#players .away { opacity: 0.5; }
 body.online .speed, body.online #redoBtn { display: none; }
-body.online #deals { bottom: auto; top: 70px; right: 280px; }
-#players .me { margin-top: 6px; padding-top: 6px; border-top: 1.5px solid rgba(47, 58, 76, 0.1); display: flex; justify-content: space-between; align-items: center; gap: 6px; font-size: 12px; }
-#players .me button { border: 0; background: none; color: var(--muted); font: inherit; font-size: 11px; font-weight: 700; cursor: pointer; padding: 0; text-decoration: underline; }
+.onlymobile { display: none !important; }
+#game canvas { touch-action: none; }
 
-/* Zoning */
-#zoneTools button { display: flex; align-items: center; gap: 8px; }
-#zoneTools .sw { width: 13px; height: 13px; border-radius: 4px; flex: none; margin: 0; box-shadow: 0 0 0 1.5px rgba(47, 58, 76, 0.18); }
-#zoneTools .sw::after { display: none; }
-#zoneTools .hint { font-size: 11px; color: var(--muted); padding: 2px 2px 4px; line-height: 1.3; margin: 0; }
-.stat.demand .bars { display: flex; gap: 3px; align-items: flex-end; height: 17px; }
-.stat.demand .bars i { display: block; width: 7px; height: 2px; background: var(--c); border-radius: 3px; transition: height 0.4s; }
-details.place summary { cursor: pointer; font-size: 11px; font-weight: 700; color: var(--muted); padding: 4px 2px; }
-details.place .list { margin-top: 4px; }
+@media (max-width: 1100px) { #leftcol { width: 232px; } #dock button { min-width: 54px; padding: 7px 5px 5px; } }
+
+/*
+ * A phone held upright. The city keeps the middle of the screen: one row of
+ * figures on top, the dock (it scrolls sideways) at the bottom with the tray
+ * as a single scrolling row above it, and every card opens as a sheet over the
+ * dock, never taller than a third of the screen.
+ */
+@media (max-width: 720px) {
+  .nomobile { display: none !important; }
+  .onlymobile { display: grid !important; }
+  #topbar { top: 6px; left: 6px; right: 6px; gap: 5px; flex-wrap: wrap; }
+  #topbar .group { padding: 5px 9px; gap: 10px; border-radius: 12px; }
+  #topbar .res { flex: 1 1 100%; justify-content: space-between; order: 1; gap: 8px; }
+  #topbar .time { order: 2; }
+  #topbar .right { order: 3; padding: 5px 6px; gap: 5px; }
+  #topbar .right .lbl { display: none; }
+  #topbar .right button { padding: 7px 8px; }
+  .clock { font-size: 14px; min-width: 72px; }
+  .stat b { font-size: 14px; }
+  .ic { width: 19px; height: 19px; }
+  #leftcol { left: 6px; right: 62px; top: 92px; width: auto; max-height: 34dvh; }
+  body.map #goals .body, body.map #deals { display: none; }
+  #goals.shut { align-self: flex-start; }
+  .sheet, #help { left: 6px; right: 6px; top: auto; bottom: calc(132px + env(safe-area-inset-bottom)); width: auto; max-height: 34dvh; z-index: 5; }
+  #ledger, #players { width: auto; }
+  #bottom { bottom: 0; padding: 0; gap: 5px; align-items: stretch; }
+  #dock { border-radius: 16px 16px 0 0; padding: 5px 6px calc(5px + env(safe-area-inset-bottom)); overflow-x: auto; justify-content: flex-start; scrollbar-width: none; }
+  #dock::-webkit-scrollbar, #tray .sec::-webkit-scrollbar { display: none; }
+  #dock button { min-width: 58px; flex: none; padding: 6px 6px 4px; }
+  #tray { margin: 0 6px; padding: 6px; gap: 6px; }
+  #tray .sec.on { display: flex; flex-direction: row; overflow-x: auto; scrollbar-width: none; gap: 6px; }
+  .tiles + .tiles { margin-top: 0; }
+  .tiles { flex-wrap: nowrap; justify-content: flex-start; flex: none; }
+  .tiles button { min-width: 72px; min-height: 44px; flex: none; }
+  #opts { justify-content: flex-start; flex-wrap: nowrap; overflow-x: auto; }
+  #opts button { flex: none; padding: 7px 11px; }
+  #draft { margin: 0 6px; font-size: 12px; white-space: normal; align-self: center; }
+  #corner { right: 6px; bottom: auto; top: 92px; flex-direction: column; align-items: flex-end; }
+  #camera { grid-template-columns: 1fr; order: 1; }
+  #camera button { padding: 9px 10px; }
+  #minimap { display: none; width: 168px; height: 168px; order: 2; }
+  body.map #minimap { display: block; }
+  #toast { top: 96px; font-size: 12.5px; }
+  #modal .card { padding: 18px 16px; }
+}

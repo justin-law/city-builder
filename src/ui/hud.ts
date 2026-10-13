@@ -15,7 +15,8 @@ import { BANDS, UTILITIES, type Utility } from '../world/living';
 import { MONEY } from '../world/plots';
 import { flowNet, perRealHour } from '../world/treasury';
 import type { Money } from '../online/protocol';
-import { placeCost } from '../online/commands';
+import { placeCost, ROUNDABOUT_COST } from '../online/commands';
+import type { GoalsView } from '../world/goals';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
@@ -73,8 +74,10 @@ export class Hud {
     this.buildPalette();
     document.querySelectorAll<HTMLButtonElement>('[data-speed]').forEach((b) => b.addEventListener('click', () => this.speed(+b.dataset.speed!)));
     $('overlayBtn').addEventListener('click', () => this.nextView());
-    $('helpBtn').addEventListener('click', () => $('help').classList.toggle('open'));
-    $('cashBtn').addEventListener('click', () => { $('ledger').classList.toggle('hidden'); this.renderLedger(); });
+    $('helpBtn').addEventListener('click', () => { this.sheet(null); $('help').classList.toggle('open'); });
+    $('cashBtn').addEventListener('click', () => this.sheet('ledger'));
+    $('zoomIn').addEventListener('click', () => this.zoom?.(1 / 1.4));
+    $('zoomOut').addEventListener('click', () => this.zoom?.(1.4));
     $('newGameBtn').addEventListener('click', () => this.newGameMenu());
     $('undoBtn').addEventListener('click', () => this.undo?.(false));
     $('rotL').addEventListener('click', () => this.tools.rotateView(1));
@@ -99,6 +102,7 @@ export class Hud {
         this.onMessage(e.unlimited ? 'Unlimited money: build whatever you like.' : `Back on a budget: $${fmt(e.cash)} in the treasury.`);
         void this.newGameMenu();
       }
+      if (t.closest('[data-picture]')) { this.sharp?.(true); void this.newGameMenu(); }
       if (t.closest('[data-leave]')) location.search = '';
       if (t.closest('[data-signout]')) this.signOut?.();
       if (t.closest('[data-close]')) $('modal').classList.add('hidden');
@@ -130,7 +134,7 @@ export class Hud {
     window.addEventListener('keydown', (e) => {
       if (e.key === ' ') { e.preventDefault(); this.speed(this.currentSpeed ? 0 : this.lastSpeed); }
       if (e.key.toLowerCase() === 'v') this.nextView();
-      if (e.key.toLowerCase() === 'z' && !e.ctrlKey && !e.metaKey) { this.zoneView = !this.zoneView; this.onMessage(this.zoneView ? 'Zone view on (Z)' : 'Zone view off'); }
+      if (e.key.toLowerCase() === 'z' && !e.ctrlKey && !e.metaKey) { this.zoneView = !this.zoneView; this.onMessage(this.zoneView ? 'Zone view on (Z)' : 'Zone view off'); this.viewLabel(); }
     });
     // Junction control buttons in the inspector (pointerdown: the panel re-renders while the sim runs).
     $('inspector').addEventListener('pointerdown', (e) => {
@@ -156,25 +160,44 @@ export class Hud {
   }
 
   /** Online: who else is in the region. */
-  setPlayers(players: { id: string; name: string; online: boolean; plots: number }[], me: string): void {
-    const el = $('players');
-    el.classList.remove('hidden');
+  setPlayers(players: { id: string; name: string; online: boolean; plots: number; tier: string }[], me: string): void {
+    const el = $('players'), safe = (t: string) => t.replace(/[<>&]/g, '');
     const on = players.filter((p) => p.online);
-    el.innerHTML = `<h4>${on.length} online</h4>` + players.filter((p) => p.online || p.plots).sort((a, b) => Number(b.online) - Number(a.online) || b.plots - a.plots).slice(0, 12)
-      .map((p) => `<div class="row${p.online ? '' : ' away'}"><span>${p.name.replace(/[<>&]/g, '')}${p.id === me ? ' (you)' : ''}</span><b>${p.plots} plot${p.plots === 1 ? '' : 's'}</b></div>`).join('')
-      + `<div class="me"><span>Signed in as <b>${(players.find((p) => p.id === me)?.name ?? '').replace(/[<>&]/g, '')}</b></span><button id="signOutBtn">Sign out</button></div>`;
+    $('playersBtn').classList.remove('hidden');
+    $('playersBtn').textContent = `${on.length} online`;
+    el.innerHTML = `<h3>Mayors</h3>` + players.filter((p) => p.online || p.plots).sort((a, b) => Number(b.online) - Number(a.online) || b.plots - a.plots).slice(0, 20)
+      .map((p) => `<div class="row${p.online ? '' : ' away'}"><span>${safe(p.name)}${p.id === me ? ' (you)' : ''}</span><b>${p.tier}<small> · ${p.plots} plot${p.plots === 1 ? '' : 's'}</small></b></div>`).join('')
+      + `<div class="me"><span>Signed in as <b>${safe(players.find((p) => p.id === me)?.name ?? '')}</b></span><button id="signOutBtn">Sign out</button></div>`;
     document.getElementById('signOutBtn')?.addEventListener('click', () => this.signOut?.());
   }
 
   /** Online: sign out of the account (set by the session). */
   signOut: (() => void) | null = null;
 
-  /** Cycle the map view: plain, traffic, pollution. */
+  /** Cycle the map view: plain, traffic, pollution, zones. */
   private nextView(): void {
-    const v = this.toggleOverlay();
-    $('overlayBtn').classList.toggle('on', !!v);
-    $('overlayBtn').textContent = v ? `${v} view` : 'Map views';
+    // Zones come after the two the game draws for us (and are also on Z, on their own).
+    if (this.zoneView) { this.zoneView = false; this.mapView = null; }
+    else {
+      this.mapView = this.toggleOverlay();
+      if (!this.mapView && this.hadView) this.zoneView = true;
+    }
+    this.hadView = !!this.mapView;
+    this.viewLabel();
   }
+  private mapView: string | null = null;
+  private hadView = false;
+  private viewLabel(): void {
+    const v = this.mapView ?? (this.zoneView ? 'Zones' : null);
+    $('overlayBtn').classList.toggle('on', !!v);
+    $('overlayBtn').querySelector('.lbl')!.textContent = v ?? 'Views';
+    $('overlayBtn').title = `Map views: traffic, pollution, zones (V)${v ? `. Showing: ${v}` : ''}`;
+  }
+
+  /** Is the picture in sharp mode? Called with true, switches it first (set by main). */
+  sharp: ((toggle?: boolean) => boolean) | null = null;
+  /** Zoom the camera about the middle of the screen (set by main). */
+  zoom: ((factor: number) => void) | null = null;
 
   private currentSpeed = 1;
   private lastSpeed = 1;
@@ -186,114 +209,166 @@ export class Hud {
     document.querySelectorAll<HTMLButtonElement>('[data-speed]').forEach((b) => b.classList.toggle('on', +b.dataset.speed! === s));
   }
 
+  /** The dock category whose tray is open (null: none). */
+  private cat: string | null = null;
+
   private buildPalette(): void {
-    const roads = $('roadTools');
+    const tile = (parent: string, attr: string, value: string, html: string, title: string) => {
+      const b = document.createElement('button');
+      b.setAttribute(`data-${attr}`, value);
+      b.title = title;
+      b.innerHTML = html;
+      $(parent).appendChild(b);
+    };
     for (const t of Object.values(ROAD_TYPES)) {
       if (t.hidden) continue;
-      const b = document.createElement('button');
-      b.dataset.road = t.id;
-      b.title = t.blurb;
-      b.innerHTML = `<i class="sw road-${t.id}"></i>${t.name}`;
-      b.addEventListener('click', () => this.tools.setRoadType(t.id as RoadTypeId));
-      roads.appendChild(b);
+      const perMetre = t.cost * t.lanes * (t.id === 'highway' ? 2 : t.oneWay ? 1 : 2);
+      tile('roadTools', 'road', t.id, `<i class="sw road-${t.id}"></i><b>${t.name}</b><small>$${perMetre}/m</small>`, t.blurb);
     }
-    const places = $('placeTools');
-    const add = (id: ToolId, label: string, title: string) => {
-      const b = document.createElement('button');
-      b.dataset.tool = id;
-      b.title = title;
-      b.textContent = label;
-      b.addEventListener('click', () => this.tools.setTool(id));
-      places.appendChild(b);
-    };
-    const it = $('ixTools');
-    for (const [id, t] of Object.entries(INTERCHANGES)) {
-      const b = document.createElement('button');
-      b.dataset.ix = id;
-      b.title = t.blurb;
-      b.textContent = t.name;
-      b.addEventListener('click', () => this.tools.setInterchange(id as InterchangeKind));
-      it.appendChild(b);
-    }
-    const bt = document.createElement('button');
-    bt.dataset.tool = 'busRoute';
-    bt.title = 'Click stops along roads, then the first stop again to close the loop';
-    bt.textContent = 'Bus route';
-    bt.addEventListener('click', () => this.tools.setTool('busRoute'));
-    $('transitTools').appendChild(bt);
-    const jt = $('junctionTools');
-    for (const [id, t] of Object.entries(JUNCTION_TOOLS)) {
-      const b = document.createElement('button');
-      b.dataset.tool = id;
-      b.title = t.title;
-      b.textContent = t.label;
-      b.addEventListener('click', () => this.tools.setTool(id as ToolId));
-      jt.appendChild(b);
-    }
+    for (const [id, t] of Object.entries(INTERCHANGES)) tile('ixTools', 'ix', id, `<b>${t.name}</b><small>interchange</small>`, t.blurb);
+    tile('transitTools', 'tool', 'busRoute', `<b>Bus route</b><small>$${fmt(RATES.bus)} a bus</small>`, 'Click stops along roads, then the first stop again to close the loop');
+    const jCost: Record<string, string> = { signal: `$${fmt(RATES.signals)}`, priority: 'free', stop: 'free', roundabout: `$${fmt(ROUNDABOUT_COST)}` };
+    for (const [id, t] of Object.entries(JUNCTION_TOOLS)) tile('junctionTools', 'tool', id, `<b>${t.label}</b><small>${jCost[id]}</small>`, t.title);
     // Zoning: paint road frontage; the city decides what gets built there.
-    const zt = $('zoneTools');
-    const zb = (z: ZoneId | 'none', label: string, color: string, title: string) => {
-      const b = document.createElement('button');
-      b.dataset.zone = z;
-      b.title = title;
-      b.innerHTML = `<i class="sw" style="background:${color}"></i>${label}`;
-      b.addEventListener('click', () => this.tools.setZoneTool(z));
-      zt.appendChild(b);
-    };
-    for (const z of ZONE_ORDER) zb(z, ZONES[z].name, ZONES[z].color, ZONES[z].blurb);
-    zb('none', 'Unzone', '#ffffff', 'Clear zoning (existing buildings stay)');
-    const hint = document.createElement('div');
-    hint.className = 'hint';
-    hint.textContent = 'Click or drag along a road. Near the middle zones both sides. Z shows zones.';
-    zt.appendChild(hint);
+    for (const z of ZONE_ORDER) tile('zoneTools', 'zone', z, `<i class="sw" style="background:${ZONES[z].color}"></i><b>${/^Residential: /.test(ZONES[z].name) ? `${ZONES[z].name.slice(13, 14).toUpperCase()}${ZONES[z].name.slice(14)} density` : ZONES[z].name}</b>`, `${ZONES[z].blurb} Click or drag along a road; near the middle zones both sides.`);
+    tile('zoneTools', 'zone', 'none', '<i class="sw" style="background:#fff"></i><b>Unzone</b>', 'Clear zoning (existing buildings stay)');
     // Utilities (the shared region only): public works the city pays for.
     for (const k of ['power', 'waterworks', 'landfill'] as BuildingKind[]) {
-      const b = document.createElement('button');
-      b.dataset.tool = k;
-      b.title = `$${fmt(KINDS[k].cost)} to build, $${fmt(RATES.utility[k] ?? 0)} a day to run. ${k === 'waterworks' ? 'Clean.' : 'Pollutes: mind which way the wind blows (east).'}`;
-      b.textContent = KINDS[k].name;
-      $('utilityTools').appendChild(b);
+      tile('utilityTools', 'tool', k, `<b>${KINDS[k].name}</b><small>$${fmt(KINDS[k].cost)}</small>`, `$${fmt(KINDS[k].cost)} to build, $${fmt(RATES.utility[k] ?? 0)} a game day to run. ${k === 'waterworks' ? 'Clean.' : 'Pollutes: mind which way the wind blows (east).'}`);
     }
-    add('subdivide', 'Subdivision', 'Click a road to line both sides with houses (and zone it low-density residential)');
-    // Placing buildings by hand is still possible, tucked away (sandbox).
-    const det = document.createElement('details');
-    det.className = 'place';
-    det.innerHTML = '<summary>Place directly</summary>';
-    const inner = document.createElement('div');
-    inner.className = 'list';
-    det.appendChild(inner);
-    $('placeTools').appendChild(det);
-    for (const k of ['megamart', 'office', 'smalloffice', 'strip', 'shops', 'burger', 'gas', 'warehouse', 'factory'] as BuildingKind[]) {
-      const b = document.createElement('button');
-      b.dataset.tool = k;
-      b.title = `${KINDS[k].jobs} jobs. Free in a sandbox; online, $${fmt(placeCost(k))} to bring it in ahead of demand.`;
-      b.textContent = KINDS[k].name;
-      b.addEventListener('click', () => this.tools.setTool(k));
-      inner.appendChild(b);
+    tile('placeTools', 'tool', 'subdivide', '<b>Subdivision</b><small>houses on a road</small>', 'Click a road to line both sides with houses (and zone it low-density residential)');
+    for (const k of ['shops', 'burger', 'gas', 'strip', 'megamart', 'smalloffice', 'office', 'warehouse', 'factory'] as BuildingKind[]) {
+      tile('placeTools', 'tool', k, `<b>${KINDS[k].name}</b><small>${KINDS[k].jobs} jobs</small>`, `${KINDS[k].jobs} jobs. Free in a sandbox; online, $${fmt(placeCost(k))} to bring it in ahead of demand.`);
     }
-    document.querySelectorAll<HTMLButtonElement>('[data-tool]').forEach((b) => {
-      if (b.closest('#placeTools') || b.closest('#junctionTools') || b.closest('#transitTools')) return;
-      b.addEventListener('click', () => this.tools.setTool(b.dataset.tool as ToolId));
+    // One listener for every tile, and one for the dock.
+    $('tray').addEventListener('click', (e) => {
+      const b = (e.target as HTMLElement).closest<HTMLElement>('.tiles button');
+      if (!b) return;
+      const d = b.dataset, t = this.tools;
+      if (d.road) t.setRoadType(d.road as RoadTypeId);
+      else if (d.ix) t.setInterchange(d.ix as InterchangeKind);
+      else if (d.zone) t.setZoneTool(d.zone as ZoneId | 'none');
+      else if (d.tool) t.setTool(d.tool as ToolId);
     });
+    $('dock').addEventListener('click', (e) => {
+      const b = (e.target as HTMLElement).closest<HTMLElement>('[data-cat]');
+      if (b) this.pickCat(b.dataset.cat!);
+    });
+  }
+
+  /** A dock button: open that category's tray (and take up its usual tool), or close it if it is open. */
+  private pickCat(cat: string): void {
+    const t = this.tools;
+    if (cat === 'inspect' || this.cat === cat) { this.cat = null; t.setTool('inspect'); return; }
+    this.cat = cat;
+    if (cat === 'land') t.setTool('claim');
+    else if (cat === 'bulldoze') t.setTool('bulldoze');
+    else if (cat === 'roads') t.setRoadType(t.roadType);
+    else if (cat === 'zones') t.setZoneTool(t.zoneType);
+    else if (cat === 'terrain') t.setTool('fill');
+    else if (cat === 'transit') t.setTool('busRoute');
+    else { t.setTool('inspect'); this.cat = cat; this.onToolChange(); } // nothing in hand until a tile is picked
+  }
+
+  private static catOf(tool: ToolId): string | null {
+    switch (tool) {
+      case 'inspect': return null;
+      case 'road': case 'addLane': case 'removeLane': case 'interchange': return 'roads';
+      case 'zone': return 'zones';
+      case 'signal': case 'priority': case 'stop': case 'roundabout': return 'junctions';
+      case 'busRoute': return 'transit';
+      case 'power': case 'waterworks': case 'landfill': return 'services';
+      case 'fill': case 'dig': return 'terrain';
+      case 'claim': return 'land';
+      case 'bulldoze': return 'bulldoze';
+      default: return 'place';
+    }
   }
 
   onToolChange = () => {
     const t = this.tools;
+    // The tray follows the tool (so the keyboard shortcuts open the right one); a tray opened by hand stays until closed.
+    const own = Hud.catOf(t.tool);
+    if (own) this.cat = own;
+    else if (this.cat && !['junctions', 'services', 'place'].includes(this.cat)) this.cat = null;
+    const cat = this.cat;
+    document.querySelectorAll<HTMLElement>('#dock [data-cat]').forEach((b) => b.classList.toggle('on', b.dataset.cat === (cat ?? 'inspect')));
+    let open = false;
+    document.querySelectorAll<HTMLElement>('#tray .sec').forEach((sec) => { const on = sec.dataset.sec === cat; sec.classList.toggle('on', on); open ||= on; });
+    $('tray').classList.toggle('hidden', !open);
     document.querySelectorAll<HTMLButtonElement>('[data-tool]').forEach((b) => b.classList.toggle('on', b.dataset.tool === t.tool));
     document.querySelectorAll<HTMLButtonElement>('[data-road]').forEach((b) => b.classList.toggle('on', t.tool === 'road' && b.dataset.road === t.roadType));
     document.querySelectorAll<HTMLButtonElement>('[data-ix]').forEach((b) => b.classList.toggle('on', t.tool === 'interchange' && b.dataset.ix === t.ixKind));
     document.querySelectorAll<HTMLButtonElement>('[data-zone]').forEach((b) => b.classList.toggle('on', t.tool === 'zone' && b.dataset.zone === t.zoneType));
     $('roadOpts').classList.toggle('hidden', t.tool !== 'road');
+    $('ixOpts').classList.toggle('hidden', t.tool !== 'interchange');
+    $('brushOpts').classList.toggle('hidden', t.tool !== 'fill' && t.tool !== 'dig');
+    $('cancelBtn').classList.toggle('hidden', t.tool === 'inspect');
     $('curveBtn').classList.toggle('on', t.curve);
+    $('ixFlip').classList.toggle('on', t.ixFlip);
+    $('ixSize').textContent = `${Math.round(t.ixScale * 100)}%`;
+    $('brushSize').textContent = `${t.brush * 2} m`;
     $('levelLabel').textContent = t.level < 0 ? 'Tunnel' : ['Ground', 'Elevated', 'High'][t.level];
     $('bridgeLabel').textContent = t.bridge === 'auto' ? 'Auto' : BRIDGES[t.bridge].name;
   };
 
   bindRoadOpts(): void {
-    $('curveBtn').addEventListener('click', () => { this.tools.curve = !this.tools.curve; this.onToolChange(); });
-    $('levelUp').addEventListener('click', () => { this.tools.level = Math.min(2, this.tools.level + 1); this.onToolChange(); });
-    $('levelDown').addEventListener('click', () => { this.tools.level = Math.max(-1, this.tools.level - 1); this.onToolChange(); });
-    $('bridgeBtn').addEventListener('click', () => this.tools.cycleBridge());
+    const t = this.tools;
+    $('curveBtn').addEventListener('click', () => { t.curve = !t.curve; this.onToolChange(); });
+    $('levelUp').addEventListener('click', () => { t.level = Math.min(2, t.level + 1); this.onToolChange(); });
+    $('levelDown').addEventListener('click', () => { t.level = Math.max(-1, t.level - 1); this.onToolChange(); });
+    $('bridgeBtn').addEventListener('click', () => t.cycleBridge());
+    $('ixFlip').addEventListener('click', () => t.flipInterchange());
+    $('ixSmaller').addEventListener('click', () => t.sizeInterchange(-0.1));
+    $('ixBigger').addEventListener('click', () => t.sizeInterchange(0.1));
+    $('brushSmaller').addEventListener('click', () => t.setBrush(t.brush - 4));
+    $('brushBigger').addEventListener('click', () => t.setBrush(t.brush + 4));
+    $('cancelBtn').addEventListener('click', () => t.cancel());
+    // The cards on the right share one place: opening one closes the others.
+    $('popBtn').addEventListener('click', () => this.sheet('cityStats'));
+    $('playersBtn').addEventListener('click', () => this.sheet('players'));
+    $('mapBtn').addEventListener('click', () => { document.body.classList.toggle('map'); $('mapBtn').classList.toggle('on', document.body.classList.contains('map')); });
+    $('goals').addEventListener('click', (e) => {
+      const el = e.target as HTMLElement;
+      if (el.closest('[data-skip]')) { if (t.remote) t.remote({ t: 'skip' }); else { this.world.goals.skip(this.world.plots?.me ?? 'local'); this.goals = this.world.goals.view(this.world.plots?.me ?? 'local'); } }
+      else if (el.closest('.head')) { $('goals').classList.toggle('shut'); this.goalsTouched = true; }
+    });
+    window.addEventListener('keydown', (e) => { if (e.key === 'F3') { e.preventDefault(); document.body.classList.toggle('perf'); } });
+  }
+
+  /** Show one of the cards on the right (or close it if it is the one showing). */
+  private sheet(id: 'cityStats' | 'players' | 'ledger' | null): void {
+    const was = id && !$(id).classList.contains('hidden');
+    for (const k of ['cityStats', 'players', 'ledger']) $(k).classList.add('hidden');
+    if (id && !was) {
+      $(id).classList.remove('hidden');
+      $('help').classList.remove('open');
+      this.tools.selected = null;
+      this.onInfo(null);
+    }
+    this.renderLedger();
+  }
+
+  /** Where this player's town stands (online: sent by the server; in the Region alone: worked out here). */
+  goals: GoalsView | null = null;
+  private goalsTouched = false;
+  private lastGoals = '';
+
+  private renderGoals(): void {
+    const g = this.goals, el = $('goals');
+    el.classList.toggle('hidden', !g);
+    if (!g) return;
+    const bar = (have: number, want: number) => `<div class="meter"><i style="width:${Math.max(0, Math.min(100, (have / Math.max(1, want)) * 100))}%"></i></div>`;
+    const needs = g.next ? g.next.needs.map((n) => `<span>${n.label}</span><b>${n.have.toLocaleString()} / ${n.want.toLocaleString()}</b>${bar(n.have, n.want)}`).join('') : '';
+    const r = g.request;
+    const html = `<div class="head" title="Show or hide"><span><h4>Your town</h4><b>${g.name}</b></span><small>${g.next ? `next: ${g.next.name}` : 'the top tier'}</small></div>
+      <div class="body">${!g.town.plots ? '<p class="hint" style="margin:6px 0 0">Claim a plot (Land) to found your town.</p>' : g.next ? `<div class="need">${needs}</div><p class="hint" style="margin:5px 0 0">Reaching ${g.next.name} pays $${fmt(g.next.cash)} and ${g.next.influence} influence.</p>` : '<p class="hint" style="margin:6px 0 0">A city. There is always one more lane, though.</p>'}
+      ${r ? `<div class="ask"><h4>The residents ask</h4><p>${r.text}</p><div class="need"><span>So far</span><b>${r.have.toLocaleString()} / ${r.want.toLocaleString()}</b>${bar(r.have, r.want)}</div>
+        <div class="foot"><span>Pays $${fmt(r.cash)} · ${r.influence} influence</span><button data-skip title="Ask for something else">Not now</button></div></div>` : ''}</div>`;
+    if (html === this.lastGoals) return;
+    this.lastGoals = html;
+    if (!this.goalsTouched) el.classList.toggle('shut', window.innerWidth <= 720); // a phone starts with it folded
+    el.innerHTML = html;
   }
 
   onMessage = (text: string, error = false) => {
@@ -334,12 +409,14 @@ export class Hud {
   /** Esc: open the menu, or close it if it's open. */
   toggleMenu(): void {
     if (!$('modal').classList.contains('hidden')) $('modal').classList.add('hidden');
+    else if (this.cat) { this.cat = null; this.onToolChange(); } // Esc closes an open tray first
     else void this.newGameMenu();
   }
 
   async newGameMenu(): Promise<void> {
     if (this.money) { // online: the world is the server's, so there is nothing to save or load
       $('modalCard').innerHTML = `<h2>Menu</h2><div class="modes">
+        <button data-picture><b>Picture: ${this.sharp?.() ? 'sharp' : 'fast'}</b><span>Sharp smooths every edge; fast is for slower graphics cards and phones (P).</span></button>
         <button data-leave><b>Leave the region</b><span>Back to the main menu. Your town keeps its books for ${MONEY.idleSeconds / 60} minutes, then waits for you; nothing decays.</span></button>
         <button data-signout><b>Sign out</b><span>On a shared computer. You will need your name and password to come back.</span></button>
       </div><div class="acts" style="margin-top:12px"><button data-close>Cancel</button></div>`;
@@ -352,6 +429,7 @@ export class Hud {
     $('modalCard').innerHTML = `<h2>Menu</h2><div class="modes">
       <button data-save><b>Save game</b><span>Keep this city in this browser. The game also autosaves at the end of every day.</span></button>
       ${loads}
+      <button data-picture><b>Picture: ${this.sharp?.() ? 'sharp' : 'fast'}</b><span>Sharp smooths every edge; fast is for slower graphics cards and phones (P).</span></button>
       <button data-export><b>Export save file</b><span>Download this city as a .json file.</span></button>
       <label class="file"><b>Import save file</b><span>Load a city from a .json file.</span><input type="file" id="importFile" accept=".json,application/json"></label>
       <button data-unlimited${this.world.economy.unlimited ? ' class="on"' : ''}><b>Unlimited money: ${this.world.economy.unlimited ? 'on' : 'off'}</b><span>Building and buyouts cost nothing. The ledger still shows what you would have spent. Saved with the city.</span></button>
@@ -426,6 +504,7 @@ export class Hud {
 
   private lastInfo = '';
   onInfo = (html: string | null) => {
+    if (html && $('inspector').classList.contains('hidden')) { for (const k of ['cityStats', 'players', 'ledger']) $(k).classList.add('hidden'); $('help').classList.remove('open'); }
     $('inspector').classList.toggle('hidden', !html);
     if (html && html !== this.lastInfo) $('inspector').innerHTML = html;
     this.lastInfo = html ?? '';
@@ -447,21 +526,30 @@ export class Hud {
     if (s) $('statRiders').textContent = `${(s.riding + s.waiting).toLocaleString()}`;
     const e = this.world.economy;
     const cash = this.money ? this.money.cash : e.cash;
+    // What the treasury is doing: per real hour online, yesterday's balance alone.
+    const rate = this.money ? flowNet(this.money.hour) : e.yesterday ? ledgerNet(e.yesterday) : null;
+    $('statRate').textContent = rate === null ? '' : `${rate < 0 ? '−' : '+'}$${fmt(Math.abs(rate))}${this.money ? '/hour' : ' yesterday'}`;
+    $('statRate').classList.toggle('minus', (rate ?? 0) < 0);
+    const town = this.goals?.town;
+    $('statPop').textContent = (town && this.money ? town.households : this.world.census().houses).toLocaleString();
+    $('popBtn').title = `Households${town && this.money ? ' in your town' : ''}: click for the city's figures`;
+    $('cityNote').textContent = this.money ? 'Traffic figures are for the whole region.' : '';
+    this.renderGoals();
     $('statCash').textContent = e.unlimited && !this.money ? 'Unlimited' : `$${fmt(cash)}`;
     $('statCash').classList.toggle('neg', (!e.unlimited || !!this.money) && cash < 0);
     $('statApproval').textContent = `${Math.round(e.approval)}%`;
     const dm = this.world.growth.demand;
     for (const [id, v] of [['demR', dm.r], ['demC', dm.c], ['demO', dm.o], ['demI', dm.i]] as const) ($(id) as HTMLElement).style.height = `${2 + Math.max(0, v) * 14}px`;
+    ($('demR').parentElement as HTMLElement).title = `Demand: homes ${Math.round(dm.r * 100)}%, shops ${Math.round(dm.c * 100)}%, offices ${Math.round(dm.o * 100)}%, industry ${Math.round(dm.i * 100)}%`;
     $('statApproval').classList.toggle('low', e.approval < 35);
     $('approvalStat').title = `Commuters ${Math.round(e.parts.commuters)} · Neighbourhoods ${Math.round(e.parts.neighbourhoods)} · Business ${Math.round(e.parts.business)}. Below 25% the council blocks highways.`;
     const c = this.world.career;
     $('careerStat').classList.toggle('hidden', !c);
     const L = this.world.living, total = L.bands[0] + L.bands[1] + L.bands[2];
-    $('statWealth').textContent = total ? `${Math.round((L.bands[2] / total) * 100)}%` : '–';
+    $('statWealth').textContent = total ? `${L.bands[2].toLocaleString()} (${Math.round((L.bands[2] / total) * 100)}%)` : '–';
     $('wealthStat').title = `Households by income: ${L.bands[2].toLocaleString()} high, ${L.bands[1].toLocaleString()} middle, ${L.bands[0].toLocaleString()} low. Average desirability ${Math.round(L.desirability)}. Richer households pay more tax, and leave if the place gets worse.`;
     $('servicesStat').classList.toggle('hidden', !this.world.plots);
     $('utilityHead').classList.toggle('hidden', !this.world.plots);
-    $('utilityTools').classList.toggle('hidden', !this.world.plots);
     if (this.world.plots) {
       const cov = L.coverage();
       $('statServices').textContent = `${Math.round(cov * 100)}%`;

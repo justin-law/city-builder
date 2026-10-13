@@ -140,6 +140,8 @@ export async function joinRegion(g: Game): Promise<void> {
         if (m.all) setTerrain(m.all);
         for (const s of m.add ?? []) addStamp(s);
         g.terrainChanged();
+      } else if (m.type === 'goals') {
+        hud.goals = m.goals;
       } else if (m.type === 'deals') {
         if (m.deals.length > world.growth.deals.length) hud.news('A corporation has an offer for you.');
         world.growth.deals = m.deals;
