@@ -134,17 +134,28 @@ does not do yet is in `docs/ONLINE.md`.
 - **The road-drawing preview and the traffic overlay keep their old colours**,
   which don't match the Soft Diorama palette.
 
-## Connect tool (experiment)
+## Highways and the Connect tool
 
-- Checked by tests (every movement reachable) and by pictures of six layouts,
-  not yet by watching traffic drive them or by hand on a phone.
-- A highway that ends at an ordinary road is not handled (draw it across).
-- Ramps are only checked against roads and each other, not for running too
-  close alongside something at the same height, nor against water.
+Checked by the interchange lab (`npm run lab`, and the same checks as unit
+tests): 36 real-life layouts, each built by the planner and tested for every
+movement being drivable, dead ends, kinks and steps at joins, grades, decks
+sharing space, and room to weave. Two of them are also driven by a morning's
+simulated commuters. Known limits:
+
+- Left turns between two highways are either all loops or all flyovers; the
+  tool does not mix them (a real "cloverstack").
+- U-turns are never built: at a shallow crossing (under 40 degrees) or a Y,
+  only the easy turns exist.
+- A trumpet's loop is 42 m in radius (about 25 km/h); a cloverleaf's 38 m.
 - Three or more picks are solved a pair at a time, so a crowded site can
   leave movements out (the tool says which).
-- Flyovers may climb up to 17%, and a highway ending at another keeps a 60 m
-  stub past its last exit.
+- Ramps are checked against roads and each other, not against water or
+  buildings other than to price the buyouts.
+- A highway narrowing into a ramp at its end is drawn as a plain taper with
+  no lane lines on it.
+- Hand-drawn ramps (the Ramp road type) leave a highway at 10 degrees and
+  climb from the first metre; only the tool's ramps stay level until clear.
+- Not checked on a phone, nor online against the live server.
 
 ## Rendering
 

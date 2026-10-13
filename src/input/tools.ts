@@ -487,13 +487,14 @@ export class Tools {
       if (!q) continue;
       const near = (s: RSeg) => { const a = net.nodes.get(s.a)!.level, b = net.nodes.get(s.b)!.level; return !s.tunnel && L >= Math.min(a, b) - 0.75 && L <= Math.max(a, b) + 0.75; };
       // (a few metres beyond the deck's edge still counts: the gap between a highway's two carriageways is the highway too)
-      const hit = net.nearestSeg(q, 6, near);
+      // (when drawing; other tools have to be on the deck itself, or things beside a viaduct could not be clicked)
+      const hit = net.nearestSeg(q, road ? 6 : 0, near);
       if (!hit) continue;
       const lv = net.levelAt(hit.seg, hit.t);
       if (Math.abs(lv - L) > 0.3) continue;
       // (again, at the deck's exact height)
       const exact = this.view.pick(sx, sy, lv * LEVEL_H);
-      if (exact && net.nearestSeg(exact, 7, (s) => s === hit.seg)) top = { p: exact, lv };
+      if (exact && net.nearestSeg(exact, road ? 7 : 0.5, (s) => s === hit.seg)) top = { p: exact, lv };
     }
     if (!top) return plane;
     if (!road) return top.p;

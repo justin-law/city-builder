@@ -26,7 +26,7 @@ export function clear(): void {
   const w = game.world;
   for (const id of mine) w.net.removeSeg(id);
   mine = [];
-  for (const c of [...lines.children]) { (c as THREE.Line).geometry.dispose(); lines.remove(c); }
+  for (const c of [...lines.children]) { (c as THREE.Mesh).geometry.dispose(); lines.remove(c); }
   w.commit();
   // (in a hidden tab nothing runs the wrecking animations: finish them, or the old roads stay in the picture)
   (game as unknown as { demolitions?: { tick(now: number): unknown } }).demolitions?.tick(performance.now() + 1e7);
@@ -37,7 +37,7 @@ export function build(name: string, opts: { loops?: boolean; scale?: number } = 
   const sc = SCENARIOS.find((s) => s.name === name);
   if (!sc) return { error: `no scenario ${name}` };
   const w = game.world, before = new Set(w.net.segs.keys());
-  for (const r of sc.roads(site)) w.addRoad(r.c, r.type, r.level);
+  for (const r of sc.roads(site)) for (const id of w.addRoad(r.c, r.type, r.level)) if (r.lanes) w.net.setLanes(id, r.lanes);
   const drawn = new Set(w.net.segs.keys());
   const c = planConnection(w.net, sc.picks(site), opts.loops ?? !!sc.loops, opts.scale ?? sc.scale ?? 1);
   if (typeof c !== 'string') w.buildInterchange(c.plan, false);
@@ -110,7 +110,17 @@ export function trace(from: number, to: number, color = 0xff2bd6): { len: number
     }
     void l;
   });
-  const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial({ color, depthTest: false, transparent: true }));
+  // A ribbon 2.4 m wide along the way (a line a pixel wide cannot be seen from any height).
+  const pos: number[] = [];
+  for (let i = 0; i < pts.length - 1; i++) {
+    const a = pts[i], b = pts[i + 1], dx = b.x - a.x, dz = b.z - a.z, l = Math.hypot(dx, dz);
+    if (l < 0.01) continue;
+    const nx = (-dz / l) * 1.2, nz = (dx / l) * 1.2;
+    pos.push(a.x - nx, a.y, a.z - nz, a.x + nx, a.y, a.z + nz, b.x + nx, b.y, b.z + nz, a.x - nx, a.y, a.z - nz, b.x + nx, b.y, b.z + nz, b.x - nx, b.y, b.z - nz);
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  const line = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color, depthTest: false, transparent: true, opacity: 0.9, side: THREE.DoubleSide }));
   line.renderOrder = 999;
   lines.add(line);
   game.view.invalidate();
@@ -120,7 +130,7 @@ export function trace(from: number, to: number, color = 0xff2bd6): { len: number
 }
 
 export function untrace(): void {
-  for (const c of [...lines.children]) { (c as THREE.Line).geometry.dispose(); lines.remove(c); }
+  for (const c of [...lines.children]) { (c as THREE.Mesh).geometry.dispose(); lines.remove(c); }
   game.view.invalidate();
 }
 void LEVEL_H;

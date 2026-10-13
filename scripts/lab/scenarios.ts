@@ -8,7 +8,7 @@ import { waterDepth } from '../../src/world/water';
  * Connect tool. `npm run lab` builds every one and checks it (see check.ts);
  * the game page can build them side by side for a look (see page.ts).
  */
-export interface Road { c: Cubic; type: RoadTypeId; level: number }
+export interface Road { c: Cubic; type: RoadTypeId; level: number; /** Lanes each way, if not the usual number. */ lanes?: number }
 export interface Scenario {
   name: string;
   /** What it is in real life, and what the tool ought to make of it. */
@@ -37,7 +37,7 @@ const along = (o: V2, deg: number, d: number, side = 0): V2 => {
   const a = (deg * Math.PI) / 180;
   return at(o, Math.cos(a) * d + Math.sin(a) * side, Math.sin(a) * d - Math.cos(a) * side);
 };
-const hw = (c: Cubic, level: number): Road => ({ c, type: 'highway', level });
+const hw = (c: Cubic, level: number, lanes?: number): Road => ({ c, type: 'highway', level, lanes });
 const road = (c: Cubic, level = 0, type: RoadTypeId = 'avenue'): Road => ({ c, type, level });
 
 export const SCENARIOS: Scenario[] = [
@@ -95,6 +95,27 @@ export const SCENARIOS: Scenario[] = [
     roads: (o) => [hw(through(o, 0, 1400), 1), hw(line(o, -1300, -620, -260, -150), 1)], picks: (o) => [along(o, 0, 400), at(o, -800, -390)], radius: 900, allow: /eastbound → Highway westbound|westbound → Highway westbound/ },
   { name: 'tee-trumpet', about: 'Trumpet: the T again, asking for loops instead of flyovers.',
     roads: (o) => [hw(through(o, 0, 1300), 1), hw(line(o, 0, -1100, 0, -260), 0)], picks: (o) => [along(o, 0, -500), at(o, 0, -700)], loops: true },
+
+  { name: 'tee-near', about: 'T where the ending highway stops only 170 m short: little room for anything.',
+    roads: (o) => [hw(through(o, 0, 1300), 1), hw(line(o, 0, -1100, 0, -170), 1)], picks: (o) => [along(o, 0, -500), at(o, 0, -700)] },
+  { name: 'tee-far', about: 'T where the ending highway stops 430 m short.',
+    roads: (o) => [hw(through(o, 0, 1300), 1), hw(line(o, 0, -1250, 0, -430), 1)], picks: (o) => [along(o, 0, -500), at(o, 0, -800)] },
+  { name: 'tee-over', about: 'T where the through highway is on the ground and the one that ends is elevated.',
+    roads: (o) => [hw(through(o, 0, 1300), 0), hw(line(o, 0, -1100, 0, -260), 1)], picks: (o) => [along(o, 0, -500), at(o, 0, -700)] },
+  { name: 'tee-bend', about: 'T on a bend: the through highway curves, the other arrives on a curve of its own.',
+    roads: (o) => [hw(bend(o, [-1300, 150], [0, -150], [1300, 150]), 1), hw(bend(o, [-500, -1200], [-60, -800], [0, -300]), 1)], picks: (o) => [at(o, -600, 22), at(o, -200, -900)] },
+
+  // ------------------------------------------------------------ other widths and heights
+  { name: 'stack-wide', about: 'Stack between highways widened to four lanes each way (ramps must still meet the outer lane).',
+    roads: (o) => [hw(through(o, 0, 1300), 1, 4), hw(through(o, 90, 1300), 0, 4)], picks: (o) => [along(o, 0, -500), along(o, 90, -500)] },
+  { name: 'diamond-narrow', about: 'Diamond on a two-lane highway.',
+    roads: (o) => [hw(through(o, 0, 1200), 1, 2), road(through(o, 90, 800))], picks: (o) => [along(o, 0, -400), along(o, 90, 350)] },
+  { name: 'cloverleaf-high', about: 'Cloverleaf between highways on the second and first levels.',
+    roads: (o) => [hw(through(o, 0, 1300), 2), hw(through(o, 90, 1300), 1)], picks: (o) => [along(o, 0, -500), along(o, 90, -500)], loops: true },
+  { name: 'stack-two-apart', about: 'Stack between a ground-level highway and one two levels up.',
+    roads: (o) => [hw(through(o, 0, 1300), 2), hw(through(o, 90, 1300), 0)], picks: (o) => [along(o, 0, -500), along(o, 90, -500)] },
+  { name: 'cross-35', about: 'Highways crossing at 35 degrees: only the easy turns exist (the sharp ones would be U-turns).',
+    roads: (o) => [hw(through(o, 0, 1500), 1), hw(through(o, 35, 1500), 0)], picks: (o) => [along(o, 0, -600), along(o, 35, -600)], radius: 1000, allow: /eastbound → Highway (west|south)bound|(west|south)bound → Highway eastbound|westbound → Highway (east|north)bound|(east|north)bound → Highway westbound|northbound → Highway southbound|southbound → Highway northbound/ },
 
   // ------------------------------------------------------------ odd ones
   { name: 'parallel', about: 'Two highways running side by side 220 m apart (a bypass beside the old road): slip ramps between them.',

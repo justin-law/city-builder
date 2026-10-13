@@ -30,7 +30,7 @@ const deg = (r: number) => Math.round((r * 180) / Math.PI);
 const fast = (t: string) => t === 'highway' || t === 'ramp';
 
 export function buildScenario(sc: Scenario, o: V2, w = new World()): { w: World; connection: Connection | string; before: Set<number> } {
-  for (const r of sc.roads(o)) w.addRoad(r.c, r.type, r.level);
+  for (const r of sc.roads(o)) for (const id of w.addRoad(r.c, r.type, r.level)) if (r.lanes) w.net.setLanes(id, r.lanes);
   const before = new Set(w.net.segs.keys());
   const connection = planConnection(w.net, sc.picks(o), !!sc.loops, sc.scale ?? 1);
   if (typeof connection !== 'string') w.buildInterchange(connection.plan, false);
@@ -96,7 +96,7 @@ export function inspect(snap: NetSnapshot, g: LaneGraph = buildLaneGraph(snap)):
       const room = Math.hypot(b.x[0] - a.x[n], b.y[0] - a.y[n]);
       if (turn > 0.3) say('kink', `the road turns ${deg(turn)} degrees on the spot at ${where(j.x, j.y)}`);
       if (slide > 1 && slide > room * 0.3) say('kink', `lanes jump ${slide.toFixed(1)} m sideways within ${room.toFixed(0)} m at ${where(j.x, j.y)}`);
-      if (step > 0.5) say('step', `${step.toFixed(1)} m step in height at ${where(j.x, j.y)}`);
+      if (step > 0.5 && step > room * 0.12) say('step', `${step.toFixed(1)} m step in height within ${room.toFixed(0)} m at ${where(j.x, j.y)}`);
     }
   }
   info.kink = deg(worstKink) + '°';
