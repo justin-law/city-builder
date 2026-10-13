@@ -6,6 +6,8 @@ import { blocked, type Building, type BuildingKind, centreOf, curveSamples, isIn
 import type { World } from './world';
 import { zoneAllows, zoneOf, type ZoneId } from './zoning';
 import { layPod } from './suburb';
+import { fillGap, GAP_FILLER } from './infill';
+import { indexNet } from '../net/shape';
 
 /** What the growth model needs from the simulation and the treasury each hour. */
 export interface GrowthInput {
@@ -147,6 +149,9 @@ export class Growth {
     // ---- a high school for every ~700 homes, somewhere among them
     if (hod === 9 && this.rnd() < 0.3 * m && this.addSchool(houses)) news.push('The school district opened a new high school. Every student arrives by car.');
 
+    // ---- gaps in built-up streets fill in
+    if (hod >= 8 && hod <= 18) this.infill();
+
     // ---- retail follows rooftops (sooner when the city is short of shops)
     if (hod >= 8 && hod <= 18) {
       for (const [kind, per] of Object.entries(RETAIL_PER) as [BuildingKind, number][]) {
@@ -234,6 +239,8 @@ export class Growth {
       const b = this.placeCommercial('smalloffice');
       if (b) news.push(`${b.sign?.text ?? KINDS.smalloffice.name} opened: ${b.jobs} jobs.`);
     }
+    // Gaps: where a street's standard lots have left a strip too narrow for another, something narrower goes in.
+    if (this.rnd() < 0.7 * m) this.infill();
     // Apartments on high-density frontage, about one block a game hour while people are queueing to move in.
     if (this.rnd() < m * share * 2) {
       const b = this.placeCommercial('apartments');
@@ -275,6 +282,44 @@ export class Growth {
       const t = slots > 0 ? (EDGE + (Math.floor(this.rnd() * slots) + 0.5) * w) / full : 0.08 + this.rnd() * 0.84;
       yield { seg, t, side, zone: z };
     }
+  }
+
+  /**
+   * Finish off a zoned street: one building in a gap that a standard lot no
+   * longer fits (a narrow house, a walk-up, a shopfront: see infill.ts). Only
+   * on sides that already have buildings, and only while there is demand for
+   * that kind of thing. Returns what was built, if anything.
+   */
+  /** Road sides found to have no gap, and how much was built on them at the time (so they aren't searched again until that changes). */
+  private noGap = new Map<number, number>();
+
+  infill(): Building | null {
+    const w = this.world, net = w.net, used = this.usedFrontage();
+    const sides: { seg: RSeg; side: 1 | -1; zone: ZoneId; key: number; built: number }[] = [];
+    for (const s of net.segs.values()) {
+      if (!s.zones || !ROAD_TYPES[s.type].access) continue;
+      for (const side of [1, -1] as const) {
+        const zone = zoneOf(s, side);
+        if (!zone || !GAP_FILLER[zone]) continue;
+        if ((zone === 'commercial' ? this.demand.c : this.demand.r) <= 0.05) continue;
+        if (zone === 'commercial' && s.type === 'stroad') continue; // shopfronts want a walkable street
+        const key = s.id * 2 + (side === 1 ? 1 : 0), built = used.get(key) ?? 0;
+        if (built < 30) continue; // an empty street has no gaps yet, only room
+        if (this.noGap.get(key) === built) continue; // looked already, and nothing has been built there since
+        sides.push({ seg: s, side, zone, key, built });
+      }
+    }
+    if (!sides.length) return null;
+    const idx = indexNet(net.snapshot());
+    for (let tries = Math.min(3, sides.length); tries > 0; tries--) {
+      const { seg, side, zone, key, built } = sides.splice(Math.floor(this.rnd() * sides.length), 1)[0];
+      const c = net.cubic(seg), reach = dist(c.p0, c.p3) / 2 + 90;
+      const b = fillGap(net, seg, side, zone, (this.rnd() * 1e9) | 0, this.nearby(net.pointAt(seg, 0.5), reach), idx);
+      if (!b || !inMap({ x: b.ox, y: b.oy }) || !this.landOk(b)) { this.noGap.set(key, built); continue; }
+      w.place(b);
+      return b;
+    }
+    return null;
   }
 
   /** Metres of frontage taken up by lots on each side of each road (key: segment id x 2, +1 for the right side). */

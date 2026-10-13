@@ -4,6 +4,7 @@ import { indexNet, sampleShape, segShape } from '../net/shape';
 import { APARTMENT_FORMS, blocked, forceNextStyle, planBuilding, TOWER_FORMS } from './buildings';
 import type { World } from './world';
 import { UTILITIES } from './living';
+import { frontageOf, GAP_EDGE, widestFit } from './infill';
 import { DOWNTOWN, Plots, splitAtPlotBorders } from './plots';
 import { setZone, zoneable } from './zoning';
 
@@ -80,32 +81,20 @@ function buildDowntown(w: World): void {
   // Infill: a downtown has no vacant lots. Whatever frontage the big buildings left (corners, the gaps between
   // them) is measured and built on to fit: shopfronts and walk-up flats come in any width from 10 m, and a
   // terrace of rowhouses takes a 30 m gap now and then. The widest thing that fits goes in, so little is left over.
-  const WIDTHS = [38, 32, 27, 22, 18, 14, 11], kinds = ['storefront', 'walkup', 'storefront', 'rowhouse', 'walkup'] as const;
+  const kinds = ['storefront', 'walkup', 'storefront', 'rowhouse', 'walkup'] as const;
   for (const seg of [...net.segs.values()]) {
     if (before.has(seg.id)) continue;
-    const sh = segShape(idx, seg), len = sampleShape(sh, 1).length, mid = net.pointAt(seg, 0.5);
-    const near = [...w.buildings.values()].filter((b) => Math.hypot(b.ox - mid.x, b.oy - mid.y) < len / 2 + 110);
+    const f = frontageOf(net, seg, idx), mid = net.pointAt(seg, 0.5);
+    const near = [...w.buildings.values()].filter((b) => Math.hypot(b.ox - mid.x, b.oy - mid.y) < f.len / 2 + 110);
     for (const side of [1, -1] as const) {
-      for (let d = 12; d < len - 12;) {
-        let placed = 0;
+      for (let d = GAP_EDGE; d < f.len - GAP_EDGE;) {
         const kind = kinds[k % kinds.length];
-        for (const width of kind === 'rowhouse' ? [30] : WIDTHS) {
-          if (d + width > len - 12) continue;
-          const t = sh.t0 + (sh.t1 - sh.t0) * ((d + width / 2) / len);
-          for (const depth of kind === 'rowhouse' ? [26] : [26, 19, 14]) {
-            if (kind === 'walkup' && depth < 19) continue;
-            const b = planBuilding(net, kind, seg, t, side, 9000 + k * 7919, { w: width, d: depth });
-            if (blocked(net, b, near)) continue;
-            if (kind !== 'storefront') b.cars = 0.2; // homes between office towers: most who live in them walk
-            w.place(b);
-            near.push(b);
-            placed = width;
-            break;
-          }
-          if (placed) break;
-        }
-        k++;
-        d += placed ? placed + 0.5 : 4;
+        const b = widestFit(net, kind, seg, side, f, d, 9000 + k++ * 7919, near);
+        if (!b) { d += 4; continue; }
+        if (kind !== 'storefront') b.cars = 0.2; // homes between office towers: most who live in them walk
+        w.place(b);
+        near.push(b);
+        d += b.w + 0.5;
       }
     }
   }

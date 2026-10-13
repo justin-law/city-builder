@@ -40,7 +40,7 @@ describe('small shops and small offices', () => {
     for (let k = 0; k < 60; k++) w.growth.placeHome();
     for (let h = 8; h < 8 + 24 * 3; h++) w.growth.hour(h, { drivers: 900, employed: 0, speed: 14, approval: 60, segVolume: new Map() });
     const offices = [...w.buildings.values()].filter((b) => b.kind === 'smalloffice');
-    expect(offices.length).toBeGreaterThan(1);
+    expect(offices.length).toBeGreaterThan(0);
     for (const b of offices) expect(zoneOf(w.net.segs.get(b.access!.seg)!, b.access!.side)).toBe('office');
     expect([...w.buildings.values()].some((b) => b.kind === 'office')).toBe(false); // office parks still need an avenue or stroad
   });

@@ -22,7 +22,10 @@ export const isCityBlock = (k: BuildingKind) => k === 'tower' || k === 'apartmen
 /** The small ones that fill a city street between them. */
 export const isCityInfill = (k: BuildingKind) => k === 'rowhouse' || k === 'shops' || k === 'smalloffice' || k === 'storefront' || k === 'walkup';
 /** Kinds that take whatever lot size they are given (see planBuilding's `size`), and the range they come in. */
-export const FLEXIBLE: Partial<Record<BuildingKind, { minW: number; maxW: number; minD: number }>> = { storefront: { minW: 10, maxW: 40, minD: 13 }, walkup: { minW: 12, maxW: 40, minD: 19 } };
+export const FLEXIBLE: Partial<Record<BuildingKind, { minW: number; maxW: number; minD: number }>> = {
+  storefront: { minW: 10, maxW: 40, minD: 13 }, walkup: { minW: 12, maxW: 40, minD: 19 },
+  house: { minW: 12, maxW: 18, minD: 32 }, // (a house on a narrow lot is a smaller house: see houseLayout)
+};
 
 export interface Space {
   x: number;
