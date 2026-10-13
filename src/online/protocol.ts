@@ -19,6 +19,12 @@ export type FromServer =
   | { type: 'news'; text: string }
   | { type: 'players'; players: PlayerInfo[] }
   | { type: 'tick'; stats: SimStats; approval: number; demand: { r: number; c: number; o: number; i: number }; influence: number; lights: number[] }
+  /**
+   * Every few seconds: how each road direction is flowing, in the order the lane graph lists them
+   * (each segment forwards, then backwards if it is two-way). Speed as a share of the limit, 0-255;
+   * cars on it now, in tenths. `netVersion` says which road network the list belongs to.
+   */
+  | { type: 'edges'; netVersion: number; speed: number[]; cars: number[] }
   /** Once a game hour: every home's income band and desirability, as [id, band, desirability] triples. */
   | { type: 'homes'; homes: number[] };
 

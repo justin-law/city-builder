@@ -173,6 +173,12 @@ function tick(): void {
   pulse();
   world.economy.update(stats, sim.visits, Int32Array.from(sim.buildings, (b) => b.id), occupancies(sim), world.net, world.buildings, world.version);
   const lights = [...signalLights(sim, headRefs)];
+  // Every three seconds: how the roads are flowing (the traffic view, and the road inspector).
+  if (clients.size && ticks % 30 === 1) {
+    const speed: number[] = [], cars: number[] = [];
+    sim.g.edges.forEach((e, i) => { speed.push(Math.round(255 * Math.max(0, Math.min(1, sim.edgeSpeed[i] / e.speed)))); cars.push(Math.round(sim.edgeVol[i] * 10)); });
+    all({ type: 'edges', netVersion: world.net.version, speed, cars });
+  }
   for (const c of clients) send(c, { type: 'tick', stats, approval: world.economy.approval, demand: world.growth.demand, influence: plots.as(c.id).influence, lights });
 }
 setInterval(tick, TICK_MS);

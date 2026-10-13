@@ -353,6 +353,9 @@ if (mode === 'online') {
   await joinRegion({
     world, view, hud, tools, signals, fleets: [cars, trucks, buses], params, bootBody,
     booted: () => booted,
+    trafficChanged: () => {
+      if (overlay && overlayOn && !overlayStale && hud.edgeRatio?.length) { overlay.update(hud.edgeRatio, hud.edgeVol ?? undefined); view.invalidate(); }
+    },
     quietly: (apply) => { restoring = true; apply(); restoring = false; }, // no demolition dust for the city appearing
   });
 }

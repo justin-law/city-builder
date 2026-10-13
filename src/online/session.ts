@@ -21,6 +21,8 @@ export interface Game {
   params: URLSearchParams;
   /** The loading screen's body, for saying what is wrong while joining. */
   bootBody: HTMLElement;
+  /** New road speeds and volumes are in the HUD: recolour the traffic view if it is showing. */
+  trafficChanged(): void;
   /** Has the game left the loading screen? */
   booted(): boolean;
   /** Apply a change to the world without demolition effects (the city appearing on arrival). */
@@ -73,6 +75,11 @@ export function joinRegion(g: Game): Promise<void> {
         world.growth.demand = m.demand;
         if (world.plots) world.plots.influence = m.influence;
         if (signals.setLights(Uint8Array.from(m.lights))) view.invalidate();
+      } else if (m.type === 'edges') {
+        if (m.netVersion !== world.net.version) return; // for a road network we don't have (yet, or any more)
+        hud.edgeRatio = Float32Array.from(m.speed, (v) => v / 255);
+        hud.edgeVol = Float32Array.from(m.cars, (v) => v / 10);
+        g.trafficChanged();
       } else if (m.type === 'homes') {
         const bands = [0, 0, 0];
         let sum = 0, n = 0;
