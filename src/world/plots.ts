@@ -1,8 +1,9 @@
 import { MAP_HALF } from '../config';
-import { bez, cubicLength, type Cubic, type V2 } from '../net/geometry';
-import type { RoadTypeId } from '../net/roadTypes';
+import { bez, cubicLength, tangent, type Cubic, type V2 } from '../net/geometry';
+import type { RoadNetwork } from '../net/network';
+import { ROAD_TYPES, type RoadTypeId } from '../net/roadTypes';
 import { waterDepth } from './water';
-import type { ZoneId } from './zoning';
+import { setZone, zoneOf, type ZoneId } from './zoning';
 
 /**
  * Land in the shared region. The map is a grid of square plots. A player may
@@ -28,6 +29,39 @@ export const PLOT_CLASSES: Record<PlotClass, { name: string; blurb: string }> = 
   suburb: { name: 'Suburb', blurb: 'Single-family homes; shops and industry on avenues and stroads only.' },
 };
 const CORE_R = 700, INNER_R = 2000;
+
+/**
+ * Cut every road with frontage where it crosses a plot border, so each piece
+ * fronts one plot on each side. Zoning is per piece and side: without this, a
+ * long shared avenue would be zoned (and built on) as one, past the land of
+ * whoever zoned it. Safe to run again: pieces already cut are left alone.
+ * Returns the number of cuts made.
+ */
+export function splitAtPlotBorders(net: RoadNetwork): number {
+  let cuts = 0;
+  // (rounded to the centimetre: a road running exactly along a border must not flicker from one side to the other)
+  const cell = (v: number) => Math.floor((Math.round(v * 100) / 100 + MAP_HALF) / PLOT);
+  for (const s of [...net.segs.values()]) {
+    if (!ROAD_TYPES[s.type].access || s.bridge || s.tunnel) continue;
+    const c = net.cubic(s), len = cubicLength(c), n = Math.max(2, Math.ceil(len / 4));
+    const ts: number[] = [];
+    let prev = bez(c, 0);
+    for (let k = 1; k <= n; k++) {
+      const p = bez(c, k / n);
+      if (cell(p.x) !== cell(prev.x) || cell(p.y) !== cell(prev.y)) ts.push((k - 0.5) / n);
+      prev = p;
+    }
+    // Cut from the far end back, so the piece still to be cut keeps its start.
+    let cur = s.id, upTo = 1;
+    for (const t of ts.reverse()) {
+      if (t * len < 12 || (1 - t) * len < 12) continue; // a junction is (nearly) there already
+      const pieces = net.splitAt(cur, t / upTo);
+      if (!pieces) continue;
+      cur = pieces[0]; upTo = t; cuts++;
+    }
+  }
+  return cuts;
+}
 
 /** Influence: what you start with, what an hour of play earns, and what things cost. */
 export const INFLUENCE = { start: 30, perHour: 3, plot: 25, classFactor: { core: 3, inner: 2, suburb: 1 } as Record<PlotClass, number>, downtownChange: 2 };
@@ -176,6 +210,25 @@ export class Plots {
   growOk(p: V2): boolean {
     const k = this.at(p);
     return k >= 0 && (this.owned.has(k) || this.owner.has(k) || this.classOf(k) === 'core');
+  }
+
+  /**
+   * Clear zoning from frontage nobody holds (outside downtown, which is zoned from the start).
+   * Returns the number of sides cleared.
+   */
+  clearUnheldZones(net: RoadNetwork): number {
+    let cleared = 0;
+    for (const s of net.segs.values()) {
+      if (!s.zones) continue;
+      const c = net.cubic(s), p = bez(c, 0.5), tg = tangent(c, 0.5), off = net.halfWidth(s) + 15;
+      for (const side of [1, -1] as const) {
+        if (!zoneOf(s, side)) continue;
+        const k = this.at({ x: p.x + tg.y * side * off, y: p.y - tg.x * side * off });
+        if (k < 0 || (!this.owner.has(k) && this.classOf(k) !== 'core')) { setZone(s, side, null); cleared++; }
+      }
+    }
+    if (cleared) net.version++;
+    return cleared;
   }
 
   /** One game hour of play, for the players who are playing. */

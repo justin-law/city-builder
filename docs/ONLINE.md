@@ -18,6 +18,8 @@ serves the game itself, so that one address is all players need.
 - `DATA_DIR` sets where the world is saved (default `./data`). The file is
   `region.json`; delete it to start a fresh region.
 - `GET /health` reports players online, buildings, vehicles and step time.
+- `GET /debug` reports what the growth model sees: demand, how much frontage
+  is zoned and free per zone, building counts, utilities. No player ids.
 
 While developing, run `npm run dev` as well: the game on port 5181 connects to
 a server on port 8787. `?mode=online&name=Ann&server=ws://host:port` skips the
@@ -71,7 +73,11 @@ Serverless and static hosts will not: the simulation has to keep running.
 - **Growth**: zoned land fills a little every ten game minutes (40 real
   seconds), with the fuller round of building once a game hour. A shared
   region always has people wanting to move to its suburbs; offices downtown
-  follow the new workers.
+  follow the new workers. Lots sit side by side on a grid along each road.
+  Developers never lay streets on a plot: its owner plans the roads.
+- **Roads are cut at plot borders**, so the frontage along each plot is zoned
+  separately. Inspect a road to see each side's zone, how much frontage is
+  free, and what is holding building up.
 - **Saving**: ten seconds after any change, every five minutes, at the end of
   each game day, and on shutdown.
 

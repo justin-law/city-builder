@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { straight } from '../src/net/geometry';
 import { isUtility } from '../src/world/buildings';
-import { INFLUENCE, Plots, PLOT } from '../src/world/plots';
+import { INFLUENCE, Plots, PLOT, splitAtPlotBorders } from '../src/world/plots';
 import { buildRegion } from '../src/world/region';
 import { World } from '../src/world/world';
 import { setZone } from '../src/world/zoning';
@@ -64,6 +64,28 @@ describe('plots', () => {
     expect(p.influence).toBe(INFLUENCE.start - INFLUENCE.downtownChange);
     p.influence = 0;
     expect(p.downtownFee({ x: -250, y: 250 })).toMatch(/influence/);
+  });
+
+  it('cuts roads at plot borders and clears zoning that spilled onto land nobody holds', () => {
+    // A world from before roads were cut: one 2 km avenue along the plots' edge, zoned as a single piece.
+    const w = new World();
+    w.plots = new Plots();
+    w.addRoad(straight({ x: -4200, y: 3000 }, { x: -2300, y: 3000 }), 'avenue', 0);
+    const whole = [...w.net.segs.values()];
+    expect(whole.length).toBe(1);
+    setZone(whole[0], 0, 'res-low');
+    w.plots.owner.set(w.plots.at({ x: -3750, y: 3250 }), 'ann'); // Ann holds one plot north of it
+
+    expect(splitAtPlotBorders(w.net)).toBe(4); // borders at x = -4000, -3500, -3000, -2500
+    expect(splitAtPlotBorders(w.net)).toBe(0); // and nothing more the second time
+    expect(w.net.segs.size).toBe(5);
+    expect(w.plots.clearUnheldZones(w.net)).toBe(9); // ten sides were zoned; one fronts Ann's plot
+    const zoned = [...w.net.segs.values()].filter((s) => s.zones);
+    expect(zoned.length).toBe(1);
+    const c = w.net.cubic(zoned[0]);
+    expect(Math.min(c.p0.x, c.p3.x)).toBeGreaterThan(-4010);
+    expect(Math.max(c.p0.x, c.p3.x)).toBeLessThan(-3490);
+    expect(Object.keys(zoned[0].zones!).length).toBe(1); // the north side only
   });
 
   it('in the region, the city only grows on land you hold (and downtown), and claims survive a save', () => {

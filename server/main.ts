@@ -19,6 +19,7 @@ import { applyCommand } from '../src/online/commands';
 import { VEHICLE_FLOATS, type FromServer, type PlayerInfo, type ToServer } from '../src/online/protocol';
 import { junctionInfo, occupancies, segVolumes, signalLights, type HeadRefs } from '../src/sim/report';
 import { TrafficSim } from '../src/sim/traffic';
+import { splitAtPlotBorders } from '../src/world/plots';
 import { buildRegion } from '../src/world/region';
 import { fromSave, toSave, type SaveData } from '../src/world/save';
 import { World } from '../src/world/world';
@@ -46,6 +47,12 @@ if (fs.existsSync(FILE)) {
   console.log('New region built');
 }
 const plots = world.plots!;
+// Worlds saved before roads were cut at plot borders: cut them now, and clear zoning that had spilled
+// onto frontage nobody holds (a long shared avenue used to be zoned as one piece).
+{
+  const cuts = splitAtPlotBorders(world.net), cleared = plots.clearUnheldZones(world.net);
+  if (cuts || cleared) console.log(`Tidied the road network: ${cuts} cuts at plot borders, ${cleared} unheld zoned sides cleared`);
+}
 let changed = true; // the world differs from what the simulation and the players have
 world.onChange = () => { changed = true; };
 world.commit();
@@ -127,7 +134,7 @@ function pulse(): void {
   if (k === lastPulse) return;
   const first = lastPulse < 0;
   lastPulse = k;
-  if (first) return;
+  if (first) { world.growth.refreshDemand(sim.stats().drivers); return; } // the meters are right from the first second
   const segVolume = segVolumes(sim);
   const s = sim.stats(), before = world.buildings.size;
   const news = world.growth.pulse({ drivers: s.drivers, employed: s.employed, speed: world.economy.speedEma, approval: world.economy.approval, segVolume }, PULSE / 3600);
@@ -172,10 +179,36 @@ setInterval(tick, TICK_MS);
 setInterval(save, 5 * 60 * 1000);
 for (const sig of ['SIGINT', 'SIGTERM'] as const) process.on(sig, () => { save(); process.exit(0); });
 
+/** GET /debug: what the growth model sees, for working out why something isn't building. No player ids. */
+function debugReport() {
+  const kinds: Record<string, number> = {}, zoned: Record<string, { sides: number; metres: number; free: number; onStreet: number }> = {};
+  let households = 0, jobs = 0;
+  for (const b of world.buildings.values()) { kinds[b.kind] = (kinds[b.kind] ?? 0) + 1; households += b.households; jobs += b.jobs; }
+  for (const s of world.net.segs.values()) {
+    if (!s.zones) continue;
+    for (const f of world.growth.frontageReport(s)) {
+      if (!f.zone) continue;
+      const z = (zoned[f.zone] ??= { sides: 0, metres: 0, free: 0, onStreet: 0 });
+      z.sides++; z.free += Math.round(f.free);
+      const c = world.net.cubic(s), len = Math.hypot(c.p3.x - c.p0.x, c.p3.y - c.p0.y);
+      z.metres += Math.round(len);
+      if (s.type === 'street') z.onStreet++;
+    }
+  }
+  const s = sim.stats();
+  const inp = { drivers: s.drivers, employed: s.employed, speed: world.economy.speedEma, approval: world.economy.approval, segVolume: new Map<number, number>() };
+  return {
+    clock: sim.gameTime, players: clients.size, plotsHeld: plots.owner.size, kinds, households, jobs, drivers: s.drivers,
+    demand: world.growth.demand, growthRate: world.growth.rate(inp), speedKmh: world.economy.speedEma * 3.6, approval: world.economy.approval,
+    utilities: world.living.utilities, zoned, lastPulse: world.growth.lastPulse, stepMs: sim.lastStepMs,
+  };
+}
+
 // ---------------------------------------------------------------- http + websocket
 const MIME: Record<string, string> = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.woff2': 'font/woff2', '.svg': 'image/svg+xml', '.png': 'image/png', '.json': 'application/json' };
 const server = http.createServer((req, res) => {
   const url = new URL(req.url ?? '/', 'http://x');
+  if (url.pathname === '/debug') { res.setHeader('Content-Type', 'application/json'); res.end(JSON.stringify(debugReport(), null, 1)); return; }
   if (url.pathname === '/health') { res.end(JSON.stringify({ players: clients.size, buildings: world.buildings.size, vehicles: sim.n, stepMs: sim.lastStepMs })); return; }
   const file = path.join(DIST, path.normalize(url.pathname === '/' ? 'index.html' : url.pathname));
   if (!file.startsWith(DIST) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) { res.statusCode = 404; res.end('Not found'); return; }

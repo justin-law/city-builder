@@ -40,6 +40,9 @@ const BRAND: Record<BuildingKind, string> = { house: 'A developer', rowhouse: 'A
 /** Households per store before another one opens. */
 const RETAIL_PER: Partial<Record<BuildingKind, number>> = { gas: 90, burger: 120, shops: 110, strip: 170, megamart: 450 };
 
+/** Lots keep this far from the ends of a road (the junction and its corner). */
+const EDGE = 10;
+
 /** Households per warehouse or factory: the city's shops need stocking, and not everyone works in an office. */
 const INDUSTRY_PER: Partial<Record<BuildingKind, number>> = { warehouse: 260, factory: 420 };
 
@@ -95,7 +98,8 @@ export class Growth {
     let n = Math.round(Math.min(want, 40) * 0.6 * m + this.rnd() * 0.5);
     let placed = 0, misses = 0;
     while (n-- > 0 && misses < 4) { if (this.placeHome()) placed++; else misses++; }
-    if (placed < Math.min(want, 20) * 0.5 * m && h - this.lastSubdivision >= (want > 10 ? 2 : 4)) {
+    // Where land is held in plots, developers don't lay streets of their own: the plot's owner plans the roads.
+    if (!w.plots && placed < Math.min(want, 20) * 0.5 * m && h - this.lastSubdivision >= (want > 10 ? 2 : 4)) {
       const name = this.newSubdivision();
       if (name) { this.lastSubdivision = h; news.push(`New subdivision: ${name}. The developer built the street; you maintain it forever.`); }
     }
@@ -117,11 +121,7 @@ export class Growth {
     }
 
     // ---- demand meters, and a nudge when demand has nowhere to go
-    let shortRetail = 0;
-    for (const [kind, per] of Object.entries(RETAIL_PER) as [BuildingKind, number][]) shortRetail += Math.max(0, Math.floor(houses / per) - [...w.buildings.values()].filter((b) => b.kind === kind).length);
-    let shortIndustry = 0;
-    for (const [kind, per] of Object.entries(INDUSTRY_PER) as [BuildingKind, number][]) shortIndustry += Math.max(0, Math.floor(houses / per) - [...w.buildings.values()].filter((b) => b.kind === kind).length);
-    this.demand = { r: Math.min(1, 0.2 + (want - 2) / 8), c: Math.min(1, shortRetail / 4), o: Math.min(1, Math.max(0, workers - jobs) / 300), i: Math.min(1, shortIndustry / 3) };
+    this.refreshDemand(inp.drivers);
     if (hod === 12) {
       const zoned = (z: (x: ZoneId | undefined) => boolean) => !this.frontage(new Set(['street', 'avenue', 'stroad']), 1, undefined, Infinity, z).next().done;
       if (this.demand.r > 0.5 && !zoned((z) => z === 'res-low' || z === 'res-med' || z === 'res-high')) news.push('People want to move here, but no frontage is zoned residential.');
@@ -176,7 +176,19 @@ export class Growth {
     return this.world.plots ? Math.max(want, 16) : want;
   }
 
+  /** Work out the demand meters from what stands in the city now (also done every hour and every pulse). */
+  refreshDemand(drivers: number): void {
+    const kinds = new Map<BuildingKind, number>();
+    let houses = 0, jobs = 0;
+    for (const b of this.world.buildings.values()) { houses += b.households; jobs += b.jobs; kinds.set(b.kind, (kinds.get(b.kind) ?? 0) + 1); }
+    const short = (per: Partial<Record<BuildingKind, number>>) => (Object.entries(per) as [BuildingKind, number][]).reduce((n, [kind, each]) => n + Math.max(0, Math.floor(houses / each) - (kinds.get(kind) ?? 0)), 0);
+    const workers = drivers * 0.85, want = this.wantHomes(jobs, workers);
+    this.demand = { r: Math.min(1, 0.2 + (want - 2) / 8), c: Math.min(1, short(RETAIL_PER) / 4), o: Math.min(1, Math.max(0, workers - jobs) / 300), i: Math.min(1, short(INDUSTRY_PER) / 3) };
+  }
+
   private homeCarry = 0;
+  /** For the server's /debug page. */
+  lastPulse = { homes: 0, news: 0 };
 
   /**
    * A share of an hour's building, for a world that runs in real time (online):
@@ -189,22 +201,36 @@ export class Growth {
     for (const b of w.buildings.values()) { houses += b.households; jobs += b.jobs; }
     const m = Math.max(0.5, this.rate(inp));
     this.segVolume = inp.segVolume;
-    this.homeCarry = Math.min(12, this.homeCarry + Math.min(this.wantHomes(jobs, inp.drivers * 0.85), 40) * 0.6 * m * share);
+    this.refreshDemand(inp.drivers);
+    this.homeCarry = Math.min(12, this.homeCarry + Math.min(this.wantHomes(jobs, inp.drivers * 0.85), 40) * 0.6 * m * share * 2);
     while (this.homeCarry >= 1) {
       this.homeCarry--;
       if (!this.placeHome()) { this.homeCarry = 0; break; } // nowhere zoned for them
     }
     const count = (kind: BuildingKind) => { let n = 0; for (const b of w.buildings.values()) if (b.kind === kind) n++; return n; };
-    for (const [kind, per] of Object.entries(RETAIL_PER) as [BuildingKind, number][]) {
-      if (kind === 'megamart' || count(kind) >= Math.floor(houses / per) || this.rnd() > (0.3 + 0.6 * this.demand.c) * m * share * 2) continue;
-      const b = this.placeCommercial(kind);
-      if (b) news.push(`${b.sign?.text ?? KINDS[kind].name} opened on ${ROAD_TYPES[w.net.segs.get(b.access?.seg ?? -1)?.type ?? 'avenue'].name.toLowerCase()} frontage.`);
+    // At most one shop a pulse: about one every minute or two while the city is short of them. Try the kinds the
+    // city lacks in a random order, and take the first that finds a site (most kinds need an avenue or stroad).
+    if (this.rnd() < (0.3 + 0.6 * this.demand.c) * m) {
+      const short = (Object.entries(RETAIL_PER) as [BuildingKind, number][]).filter(([kind, per]) => kind !== 'megamart' && count(kind) < Math.floor(houses / per)).map(([kind]) => kind);
+      for (let k = short.length - 1; k > 0; k--) { const j = Math.floor(this.rnd() * (k + 1)); [short[k], short[j]] = [short[j], short[k]]; }
+      for (const kind of short) {
+        const b = this.placeCommercial(kind);
+        if (!b) continue;
+        news.push(`${b.sign?.text ?? KINDS[kind].name} opened on ${ROAD_TYPES[w.net.segs.get(b.access?.seg ?? -1)?.type ?? 'avenue'].name.toLowerCase()} frontage.`);
+        break;
+      }
     }
     for (const [kind, per] of Object.entries(INDUSTRY_PER) as [BuildingKind, number][]) {
       if (count(kind) >= Math.floor(houses / per) || this.rnd() > (0.3 + 0.6 * this.demand.i) * m * share * 2) continue;
       const b = this.placeCommercial(kind);
       if (b) news.push(`${b.sign?.text ?? KINDS[kind].name} opened: ${b.jobs} jobs, and trucks at all hours.`);
     }
+    // Apartments on high-density frontage, about one block a game hour while people are queueing to move in.
+    if (this.rnd() < m * share * 2) {
+      const b = this.placeCommercial('apartments');
+      if (b) news.push(`New apartments: ${b.households} households.`);
+    }
+    this.lastPulse = { homes: w.buildings.size, news: news.length };
     return news;
   }
 
@@ -212,13 +238,20 @@ export class Growth {
 
   /** Random frontage candidates on roads of the given types. */
   /** Random frontage candidates on roads of the given types, on sides whose zone passes `zone` (if given). */
-  private *frontage(types: Set<string>, tries: number, near?: V2, radius = Infinity, zone?: (z: ZoneId | undefined) => boolean): Generator<{ seg: RSeg; t: number; side: 1 | -1; zone?: ZoneId }> {
+  private *frontage(types: Set<string>, tries: number, near?: V2, radius = Infinity, zone?: (z: ZoneId | undefined) => boolean, need = 0, pitch?: (z: ZoneId | undefined) => number): Generator<{ seg: RSeg; t: number; side: 1 | -1; zone?: ZoneId }> {
     const net = this.world.net;
     const sides: { seg: RSeg; side: 1 | -1; len: number }[] = [];
+    // With `need` (the width of what is to be built), sides are picked by how much frontage is still free,
+    // and sides without room are skipped: otherwise a city of full streets wastes every try on them.
+    const used = need > 0 ? this.usedFrontage() : null;
     for (const s of net.segs.values()) {
       if (!types.has(s.type) || (near && dist(net.pointAt(s, 0.5), near) > radius + 150)) continue;
       const len = dist(net.cubic(s).p0, net.cubic(s).p3);
-      for (const side of [1, -1] as const) if (!zone || zone(zoneOf(s, side))) sides.push({ seg: s, side, len });
+      for (const side of [1, -1] as const) {
+        if (zone && !zone(zoneOf(s, side))) continue;
+        const free = used ? len - (used.get(s.id * 2 + (side === 1 ? 1 : 0)) ?? 0) : len;
+        if (free >= need) sides.push({ seg: s, side, len: free });
+      }
     }
     if (!sides.length) return;
     const total = sides.reduce((a, b) => a + b.len, 0);
@@ -226,8 +259,50 @@ export class Growth {
       let r = this.rnd() * total, i = 0;
       while (r > sides[i].len && i < sides.length - 1) r -= sides[i++].len;
       const { seg, side } = sides[i];
-      yield { seg, t: 0.08 + this.rnd() * 0.84, side, zone: zoneOf(seg, side) };
+      const z = zoneOf(seg, side), w = pitch?.(z) ?? 0, full = dist(net.cubic(seg).p0, net.cubic(seg).p3);
+      // With a lot width, lots sit on a grid along the road, side by side: dropped at random they leave gaps
+      // a little too small for anything, and a street is "full" at two thirds of what it could hold.
+      const slots = w > 0 ? Math.floor((full - 2 * EDGE) / w) : 0;
+      const t = slots > 0 ? (EDGE + (Math.floor(this.rnd() * slots) + 0.5) * w) / full : 0.08 + this.rnd() * 0.84;
+      yield { seg, t, side, zone: z };
     }
+  }
+
+  /** Metres of frontage taken up by lots on each side of each road (key: segment id x 2, +1 for the right side). */
+  private usedFrontage(): Map<number, number> {
+    const used = new Map<number, number>();
+    for (const b of this.world.buildings.values()) {
+      if (!b.access) continue;
+      const k = b.access.seg * 2 + (b.access.side === 1 ? 1 : 0);
+      used.set(k, (used.get(k) ?? 0) + b.w);
+    }
+    return used;
+  }
+
+  /**
+   * What is zoned on each side of a road, how much frontage is free, and what (if anything) is holding it up.
+   * For the road inspector: the answer to "why is nothing building here?".
+   */
+  frontageReport(s: RSeg): { side: 1 | -1; zone: ZoneId | undefined; free: number; note: string }[] {
+    const net = this.world.net, used = this.usedFrontage();
+    const len = dist(net.cubic(s).p0, net.cubic(s).p3);
+    const big = s.type === 'avenue' || s.type === 'stroad';
+    const smallest: Record<ZoneId, number> = { 'res-low': 18, 'res-med': 18, 'res-high': 46, commercial: big ? 44 : 40, office: big ? 130 : 54, industrial: 116 };
+    return ([1, -1] as const).map((side) => {
+      const zone = zoneOf(s, side), free = Math.max(0, len - (used.get(s.id * 2 + (side === 1 ? 1 : 0)) ?? 0));
+      const d = this.demand;
+      let note: string;
+      if (!ROAD_TYPES[s.type].access) note = 'No frontage: this road has no driveways.';
+      else if (!zone) note = 'Not zoned: nothing will build.';
+      else if (zone === 'industrial' && !big) note = 'Industry needs an avenue or stroad.';
+      else if (free < smallest[zone] + 2 * EDGE) note = 'Full: no room for another lot.';
+      else if (zone === 'commercial') note = d.c > 0.05 ? (big ? 'Shops are looking: one should open soon.' : 'Only small shop rows open on a street.') : 'The city has all the shops it needs for now.';
+      else if (zone === 'office') note = d.o > 0.05 ? (big ? 'Employers are looking.' : 'On a street, only towers next to a downtown.') : 'No demand: there are more jobs than workers.';
+      else if (zone === 'industrial') note = d.i > 0.05 ? 'Industry is looking for land.' : 'The city has the industry it needs for now.';
+      else if (zone === 'res-high') note = 'Apartments go up when housing is short.';
+      else note = 'Homes are going up.';
+      return { side, zone, free, note };
+    });
   }
 
   /** How much the city wants each kind of zone (0–1), for the demand meters. */
@@ -261,7 +336,7 @@ export class Growth {
     const w = this.world;
     const ramps = this.rampNodes();
     let best: { b: Building; score: number } | null = null;
-    for (const { seg, t, side, zone } of this.frontage(new Set(['street', 'avenue', 'stroad']), 24, undefined, Infinity, (z) => z === 'res-low' || z === 'res-med')) {
+    for (const { seg, t, side, zone } of this.frontage(new Set(['street', 'avenue', 'stroad']), 24, undefined, Infinity, (z) => z === 'res-low' || z === 'res-med', 16, (z) => KINDS[z === 'res-med' ? 'rowhouse' : 'house'].w)) {
       const kind = zone === 'res-med' ? 'rowhouse' : 'house';
       const b = planBuilding(w.net, kind, seg, t, side, (this.rnd() * 1e9) | 0);
       const c = { x: b.ox, y: b.oy };
@@ -302,7 +377,7 @@ export class Growth {
     const ramps = this.rampNodes();
     let best: { b: Building; score: number } | null = null;
     const allowed = kind === 'school' ? undefined : (z: ZoneId | undefined) => zoneAllows(z, kind);
-    for (const { seg, t, side } of this.frontage(types, 40, near, radius, allowed)) {
+    for (const { seg, t, side } of this.frontage(types, 40, near, radius, allowed, kind === 'school' ? 0 : KINDS[kind].w * 0.9, kind === 'school' ? undefined : () => KINDS[kind].w + 2)) {
       if (kind === 'shops' && seg.type === 'stroad') continue; // shop rows want a walkable street
       const b = planBuilding(w.net, kind, seg, t, side, (this.rnd() * 1e9) | 0);
       const c = { x: b.ox, y: b.oy };

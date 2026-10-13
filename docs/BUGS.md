@@ -37,9 +37,13 @@ does not do yet is in `docs/ONLINE.md`.
   in the single-player Region, whoever holds the land.
 - **Other players' plots are empty in the single-player Region**: there is
   nobody else there.
-- **Zoning rules are checked at one point per side** (15 m off the road at the
-  cursor), so a road running along a plot border can be zoned slightly past
-  it.
+- **Streets developers laid on plots before this was stopped are still
+  there** in older online worlds. Their owner can bulldoze them.
+- **A player's own road across two of their plots is one piece**, zoned as
+  one; only roads that cross a border are cut there when the region is built
+  or loaded, not roads built later.
+- **Lots on a grid can leave an unused strip** at the end of a road, up to a
+  lot's width.
 
 ## Living conditions
 

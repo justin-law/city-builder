@@ -507,7 +507,9 @@ export class Hud {
       const br = s.bridge ? BRIDGES[s.bridge] : null;
       const bridgeHtml = s.bridge && br ? `<div class="row"><span>Bridge</span><b>${br.name}</b></div><p class="hint">${br.blurb}</p>
         <div class="ctl" style="grid-template-columns:1fr 1fr">${(Object.keys(BRIDGES) as BridgeStyle[]).map((k) => `<button data-bridge="${k}"${k === s.bridge ? ' class="on"' : ''}>${BRIDGES[k].name}</button>`).join('')}</div>` : '';
-      this.onInfo(`<h3>${t.name}${s.bridge ? ' bridge' : s.tunnel ? ' tunnel' : ''}</h3><p class="hint">${t.blurb}</p>${bridgeHtml}
+      // Zoning on each side, and what (if anything) is holding building up.
+      const zoning = t.access ? w.growth.frontageReport(s).map((f) => `<div class="row"><span>${f.side === 1 ? 'Right' : 'Left'} side</span><b>${f.zone ? ZONES[f.zone].name : 'Not zoned'}${f.zone ? ` · ${Math.round(f.free)} m free` : ''}</b></div><p class="hint">${f.note}</p>`).join('') : '';
+      this.onInfo(`<h3>${t.name}${s.bridge ? ' bridge' : s.tunnel ? ' tunnel' : ''}</h3><p class="hint">${t.blurb}</p>${bridgeHtml}${zoning}
         <div class="row"><span>Lanes</span><b>${s.lanes} ${t.oneWay ? 'one way' : 'each way'}</b></div>
         <div class="row"><span>Speed limit</span><b>${Math.round(t.speed * 3.6)} km/h</b></div>
         <div class="row"><span>Traffic speed</span><b>${speeds.join(' / ')} km/h</b></div>

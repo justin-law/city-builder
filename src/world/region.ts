@@ -3,7 +3,7 @@ import { indexNet, sampleShape, segShape } from '../net/shape';
 import { blocked, planBuilding } from './buildings';
 import type { World } from './world';
 import { UTILITIES } from './living';
-import { DOWNTOWN, Plots } from './plots';
+import { DOWNTOWN, Plots, splitAtPlotBorders } from './plots';
 import { setZone, zoneable } from './zoning';
 
 export { DOWNTOWN };
@@ -65,6 +65,8 @@ export function buildRegion(w: World): void {
       if (plan?.ok) w.place(plan.b);
     }
   }
+  // The long avenues are cut at plot borders, so the frontage along each plot is zoned (and built on) separately.
+  splitAtPlotBorders(net);
   w.living.survey(new Map());
   w.commit();
 }

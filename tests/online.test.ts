@@ -72,6 +72,34 @@ describe('online play', () => {
     for (const b of w.buildings.values()) if (b.kind === 'house' || b.kind === 'rowhouse' || b.kind === 'shops') expect(w.plots!.as('ann').owns({ x: b.ox + b.vx * b.d / 2, y: b.oy + b.vy * b.d / 2 })).toBe(true);
   });
 
+  it("leaves the streets to the plot's owner, finds the free frontage in a full town, and can say why a road is idle", () => {
+    const w = new World();
+    buildRegion(w);
+    run(w, 'ann', { t: 'claim', plot: w.plots!.at({ x: -3750, y: 250 }) });
+    // Low-density zoning along the shared avenue: exactly where developers used to lay their own streets.
+    expect(run(w, 'ann', { t: 'zone', p: { x: -3750, y: 20 }, zone: 'res-low' }).ok).toBe(true);
+    let drivers = 0;
+    for (const b of w.buildings.values()) drivers += b.households * 1.3;
+    const inp = { drivers, employed: drivers * 0.8, speed: 20 / 3.6, approval: 60, segVolume: new Map<number, number>() };
+    const segs = w.net.segs.size;
+    const go = (pulses: number) => { for (let k = 0; k < pulses; k++) { if (k % 6 === 0) w.growth.hour(8 + ((k / 6) % 10), inp); w.growth.pulse(inp, 1 / 6); } };
+    go(90);
+    expect(w.net.segs.size).toBe(segs); // no streets but hers
+    const avenue = w.net.nearestSeg({ x: -3750, y: 0 }, 5)!.seg;
+    const north = w.growth.frontageReport(avenue).find((f) => f.zone === 'res-low')!;
+    expect(north.note).toMatch(/Full/); // an hour on, the avenue frontage is built out
+    expect(w.growth.frontageReport(avenue).find((f) => !f.zone)!.note).toMatch(/Not zoned/);
+
+    // A new street, zoned for homes and (on a street) industry: homes arrive promptly although the rest of town is full.
+    run(w, 'ann', { t: 'road', c: straight({ x: -3750, y: 0 }, { x: -3750, y: 420 }), type: 'street', level: 0, bridge: 'auto' });
+    run(w, 'ann', { t: 'zone', p: { x: -3742, y: 250 }, zone: 'res-low' });
+    const street = w.net.nearestSeg({ x: -3750, y: 250 }, 5)!.seg;
+    const homes = () => [...w.buildings.values()].filter((b) => b.access?.seg === street.id).length;
+    go(6); // four real minutes
+    expect(homes()).toBeGreaterThan(5);
+    expect(w.growth.frontageReport(street).some((f) => /Homes are going up|Full/.test(f.note))).toBe(true);
+  });
+
   it('keeps influence per player, pays only those playing, and survives a save', () => {
     const p = new Plots();
     p.as('ann').claim(p.at({ x: -3750, y: 250 }));
