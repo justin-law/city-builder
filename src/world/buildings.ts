@@ -246,6 +246,8 @@ function downtownFiller(b: Building, rnd: () => number): boolean {
  * 11 Tapering glass, 2010s: each stage smaller than the last, a blade at the top
  * 12 Stacked boxes, 2015: offset glass volumes with dark gaps between
  *
+ * Most of them come in two or three forms (a Chicago block may be solid, or a
+ * U round a light court; a Miesian tower may be bronze, or white, or a pair).
  * Height (and jobs) grow with the city.
  */
 function towerLayout(b: Building, rnd: () => number): void {
@@ -253,32 +255,71 @@ function towerLayout(b: Building, rnd: () => number): void {
   const glass = GLASS_TONES[(rnd() * GLASS_TONES.length) | 0], stone = STONE[(rnd() * STONE.length) | 0], accent = ACCENTS[(rnd() * ACCENTS.length) | 0];
   if (downtownFiller(b, rnd)) return;
   const style = (rnd() * 13) | 0;
+  const form = (rnd() * 3) | 0; // most styles come in two or three forms
   const cu = -6, cv = 24; // footprint centre, leaving a strip for the garage entrance
   const add = (k: Building['blocks'][number]) => b.blocks.push(k);
   switch (style) {
     case 0: { // Chicago School: base, shaft, cornice
-      const brick = BRICK[(rnd() * BRICK.length) | 0], h = Math.min(H, 62);
+      const brick = BRICK[(rnd() * BRICK.length) | 0], h = Math.min(H, 62), cornice = CORNICE[(rnd() * CORNICE.length) | 0];
       add({ u: cu, v: cv, w: 35, d: 31, h: 8, color: stone, roof: 'flat' });
-      add({ u: cu, v: cv, w: 34, d: 30, h: h - 8, y0: 8, color: brick, roof: 'flat' });
-      add({ u: cu, v: cv, w: 36.4, d: 32.4, h: 1.6, y0: h - 1.8, color: CORNICE[(rnd() * CORNICE.length) | 0], plain: true }); // (stops short of the roof: two surfaces at one height flicker)
-      add({ u: cu - 8, v: cv + 7, w: 3.4, d: 3.4, h: 4.5, y0: h + 1, color: '#8a5a3c', plain: true }); // the water tank
+      if (form === 1) { // a U round a light court, open to the street
+        add({ u: cu, v: cv + 9, w: 34, d: 12, h: h - 8, y0: 8, color: brick, roof: 'flat' });
+        for (const su of [-1, 1]) {
+          add({ u: cu + su * 11.5, v: cv - 6, w: 11, d: 18, h: h - 8, y0: 8, color: brick, roof: 'flat' });
+          add({ u: cu + su * 11.5, v: cv - 6, w: 12.6, d: 19.6, h: 1.4, y0: h - 1.6, color: cornice, plain: true });
+        }
+        add({ u: cu, v: cv + 9, w: 35.6, d: 13.6, h: 1.4, y0: h - 1.6, color: cornice, plain: true });
+      } else {
+        add({ u: cu, v: cv, w: 34, d: 30, h: h - 8, y0: 8, color: brick, roof: 'flat' });
+        if (form === 2) add({ u: cu, v: cv, w: 34.6, d: 30.6, h: 6.4, y0: h - 8, color: stone, roof: 'flat' }); // an attic storey in stone under the cornice
+        add({ u: cu, v: cv, w: 36.4, d: 32.4, h: 1.6, y0: h - 1.8, color: cornice, plain: true }); // (stops short of the roof: two surfaces at one height flicker)
+      }
+      add({ u: cu - 8, v: cv + 9, w: 3.4, d: 3.4, h: 4.5, y0: h + 1, color: '#8a5a3c', plain: true }); // the water tank
       break;
     }
-    case 1: { // Beaux-Arts: a block, a tower and a copper pyramid
+    case 1: { // Beaux-Arts: a block, a tower and a copper top
       const copper = '#5fa08a', hb = H * 0.42;
       add({ u: cu, v: cv, w: 36, d: 30, h: hb, color: stone, roof: 'flat' });
       add({ u: cu, v: cv, w: 37, d: 31, h: 1.2, y0: hb - 1.4, color: '#efe9dc', plain: true });
-      add({ u: cu, v: cv, w: 17, d: 17, h: H - hb, y0: hb, color: stone, roof: 'flat' });
-      for (let k = 0; k < 4; k++) add({ u: cu, v: cv, w: 15 - k * 3.4, d: 15 - k * 3.4, h: H * 0.035, y0: H + k * H * 0.035, color: copper, plain: true });
-      add({ u: cu, v: cv, w: 0.9, d: 0.9, h: H * 0.1, y0: H * 1.14, color: '#d9b23a', plain: true });
+      if (form === 1) { // a clock tower at the front, with a lantern
+        add({ u: cu, v: cv - 8, w: 13, d: 13, h: H - hb, y0: hb, color: stone, roof: 'flat' });
+        add({ u: cu, v: cv - 8, w: 14.4, d: 14.4, h: 1.2, y0: H - 1.4, color: '#efe9dc', plain: true });
+        add({ u: cu, v: cv - 14.6, w: 5, d: 0.4, h: 5, y0: H - 9, color: '#f4efe2', plain: true }); // the clock face
+        add({ u: cu, v: cv - 8, w: 7, d: 7, h: H * 0.08, y0: H, color: stone, plain: true });
+        add({ u: cu, v: cv - 8, w: 5, d: 5, h: H * 0.05, y0: H * 1.08, color: copper, plain: true });
+        add({ u: cu, v: cv - 8, w: 0.8, d: 0.8, h: H * 0.09, y0: H * 1.13, color: '#d9b23a', plain: true });
+      } else {
+        add({ u: cu, v: cv, w: 17, d: 17, h: H - hb, y0: hb, color: stone, roof: 'flat' });
+        if (form === 2) { // a mansard: two steep copper stages and corner pavilions on the block
+          for (const su of [-1, 1]) add({ u: cu + su * 14, v: cv - 11, w: 7, d: 7, h: 5, y0: hb, color: copper, plain: true });
+          add({ u: cu, v: cv, w: 15, d: 15, h: H * 0.06, y0: H, color: copper, plain: true });
+          add({ u: cu, v: cv, w: 11, d: 11, h: H * 0.05, y0: H * 1.06, color: copper, plain: true });
+        } else for (let k = 0; k < 4; k++) add({ u: cu, v: cv, w: 15 - k * 3.4, d: 15 - k * 3.4, h: H * 0.035, y0: H + k * H * 0.035, color: copper, plain: true });
+        add({ u: cu, v: cv, w: 0.9, d: 0.9, h: H * 0.1, y0: H * (form === 2 ? 1.11 : 1.14), color: '#d9b23a', plain: true });
+      }
       break;
     }
-    case 2: { // Art Deco: stone tiers and a crown
-      add({ u: cu, v: cv, w: 34, d: 32, h: H * 0.55, color: stone, roof: 'flat' });
-      add({ u: cu, v: cv, w: 24, d: 22, h: H * 0.3, y0: H * 0.55, color: stone, roof: 'flat' });
-      for (const su of [-1, 1]) add({ u: cu + su * 14.5, v: cv, w: 5, d: 20, h: H * 0.12, y0: H * 0.55, color: stone, roof: 'flat' }); // shoulders
-      add({ u: cu, v: cv, w: 14, d: 12, h: H * 0.12, y0: H * 0.85, color: accent, roof: 'flat', plain: true });
-      add({ u: cu, v: cv, w: 2, d: 2, h: H * 0.15, y0: H * 0.97, color: accent, plain: true });
+    case 2: { // Art Deco
+      if (form === 1) { // a slender shaft between four buttresses that stop at different heights
+        add({ u: cu, v: cv, w: 20, d: 20, h: H * 0.9, color: stone, roof: 'flat' });
+        [[-1, -1, 0.5], [1, -1, 0.62], [-1, 1, 0.62], [1, 1, 0.5]].forEach(([su, sv, f]) => add({ u: cu + su * 11, v: cv + sv * 10, w: 12, d: 11, h: H * f, color: stone, roof: 'flat' }));
+        add({ u: cu, v: cv, w: 12, d: 12, h: H * 0.08, y0: H * 0.9, color: accent, plain: true });
+        add({ u: cu, v: cv, w: 6, d: 6, h: H * 0.06, y0: H * 0.98, color: accent, plain: true });
+        add({ u: cu, v: cv, w: 1.2, d: 1.2, h: H * 0.16, y0: H * 1.04, color: '#d8d8d2', plain: true });
+      } else if (form === 2) { // a thin slab stepping down at each end
+        add({ u: cu, v: cv, w: 14, d: 22, h: H, color: stone, roof: 'flat' });
+        for (const su of [-1, 1]) {
+          add({ u: cu + su * 11, v: cv, w: 8, d: 20, h: H * 0.82, color: stone, roof: 'flat' });
+          add({ u: cu + su * 17.5, v: cv, w: 5, d: 18, h: H * 0.6, color: stone, roof: 'flat' });
+        }
+        add({ u: cu, v: cv, w: 38, d: 26, h: 9, color: stone, roof: 'flat' });
+      } else { // stone tiers and a crown
+        add({ u: cu, v: cv, w: 34, d: 32, h: H * 0.55, color: stone, roof: 'flat' });
+        add({ u: cu, v: cv, w: 24, d: 22, h: H * 0.3, y0: H * 0.55, color: stone, roof: 'flat' });
+        for (const su of [-1, 1]) add({ u: cu + su * 14.5, v: cv, w: 5, d: 20, h: H * 0.12, y0: H * 0.55, color: stone, roof: 'flat' }); // shoulders
+        add({ u: cu, v: cv, w: 14, d: 12, h: H * 0.12, y0: H * 0.85, color: accent, roof: 'flat', plain: true });
+        add({ u: cu, v: cv, w: 2, d: 2, h: H * 0.15, y0: H * 0.97, color: accent, plain: true });
+      }
       break;
     }
     case 3: { // setback tiers
@@ -289,24 +330,50 @@ function towerLayout(b: Building, rnd: () => number): void {
       rooftop(b, rnd, cu, cv, 18, 17, H);
       break;
     }
-    case 4: { // International Style: a slab on a podium
+    case 4: { // International Style
       const green = ['#7fb8a8', '#8fc1cf', '#9ccbb9'][(rnd() * 3) | 0];
-      add({ u: cu, v: cv, w: 42, d: 34, h: 8, color: '#e8e4dc', roof: 'flat', windows: 'bands', glass: green });
-      add({ u: cu, v: cv + 8, w: 40, d: 13, h: H - 8, y0: 8, color: '#dfe6e4', roof: 'flat', windows: 'bands', glass: green });
-      add({ u: cu + 6, v: cv + 8, w: 22, d: 9, h: 4, y0: H, color: '#59626b', plain: true }); // plant room
+      if (form === 1) { // the slab alone, on stilts, with a low glass pavilion beside it
+        for (let k = 0; k < 5; k++) add({ u: cu - 16 + k * 8, v: cv + 6, w: 1.2, d: 9, h: 6, color: '#d8d8d2', plain: true });
+        add({ u: cu, v: cv + 6, w: 38, d: 13, h: H - 6, y0: 6, color: '#dfe6e4', roof: 'flat', windows: 'bands', glass: green });
+        add({ u: cu - 8, v: cv - 9, w: 20, d: 10, h: 5, color: '#e8e4dc', roof: 'flat', windows: 'bands', glass: green });
+        add({ u: cu + 8, v: cv + 6, w: 14, d: 8, h: 3.5, y0: H, color: '#59626b', plain: true });
+      } else if (form === 2) { // a tall slab and a lower one at right angles
+        add({ u: cu, v: cv + 9, w: 40, d: 12, h: H, color: '#dfe6e4', roof: 'flat', windows: 'bands', glass: green });
+        add({ u: cu - 11, v: cv - 5, w: 13, d: 20, h: H * 0.4, color: '#e8e4dc', roof: 'flat', windows: 'bands', glass: green });
+        add({ u: cu + 10, v: cv + 9, w: 14, d: 8, h: 3.5, y0: H, color: '#59626b', plain: true });
+      } else { // a slab on a podium
+        add({ u: cu, v: cv, w: 42, d: 34, h: 8, color: '#e8e4dc', roof: 'flat', windows: 'bands', glass: green });
+        add({ u: cu, v: cv + 8, w: 40, d: 13, h: H - 8, y0: 8, color: '#dfe6e4', roof: 'flat', windows: 'bands', glass: green });
+        add({ u: cu + 6, v: cv + 8, w: 22, d: 9, h: 4, y0: H, color: '#59626b', plain: true }); // plant room
+      }
       break;
     }
-    case 5: { // Miesian: a dark box over a glass lobby
-      add({ u: cu, v: cv, w: 24, d: 20, h: 7, color: '#8fa9b8', plain: true }); // the lobby, set back behind the columns
-      for (const su of [-1, 1]) for (const sv of [-1, 1]) add({ u: cu + su * 14, v: cv + sv * 11.5, w: 1.4, d: 1.4, h: 7, color: '#3a342e', plain: true });
-      add({ u: cu, v: cv, w: 30, d: 25, h: H - 7, y0: 7, color: '#3a342e', roof: 'flat', windows: 'curtain', glass: '#6b7f8c' });
+    case 5: { // Miesian: a box over a glass lobby
+      const frame = form === 2 ? '#e9e6df' : '#3a342e', pane = form === 2 ? '#4f6a7d' : '#6b7f8c'; // (the white ones are the travertine kind)
+      const box = (u: number, w: number, d: number, h: number) => {
+        add({ u, v: cv, w: w - 6, d: d - 5, h: 7, color: '#8fa9b8', plain: true }); // the lobby, set back behind the columns
+        for (const su of [-1, 1]) for (const sv of [-1, 1]) add({ u: u + su * (w / 2 - 1), v: cv + sv * (d / 2 - 1), w: 1.4, d: 1.4, h: 7, color: frame, plain: true });
+        add({ u, v: cv, w, d, h: h - 7, y0: 7, color: frame, roof: 'flat', windows: 'curtain', glass: pane });
+      };
+      if (form === 1) { box(cu - 10, 17, 24, H); box(cu + 10, 17, 24, H * 0.72); } // a pair, one shorter
+      else box(cu, 30, 25, H);
       break;
     }
-    case 6: { // Brutalist: concrete, heavier at the top
-      const conc = ['#b9b2a4', '#a9a498', '#c4bdb0'][(rnd() * 3) | 0], ht = H * 0.78;
-      add({ u: cu + 2, v: cv, w: 30, d: 28, h: ht, color: conc, roof: 'flat' });
-      add({ u: cu + 2, v: cv, w: 35, d: 33, h: H - ht, y0: ht, color: conc, roof: 'flat', windows: 'bands', glass: '#4d5a66' });
-      add({ u: cu - 17, v: cv + 4, w: 7, d: 10, h: H + 6, color: '#a39d90', plain: true }); // the service core
+    case 6: { // Brutalist
+      const conc = ['#b9b2a4', '#a9a498', '#c4bdb0'][(rnd() * 3) | 0];
+      if (form === 1) { // an upside-down ziggurat: every stage wider than the one below
+        for (let k = 0; k < 3; k++) add({ u: cu + 2, v: cv, w: 24 + k * 6, d: 22 + k * 5, h: H / 3, y0: (k * H) / 3, color: conc, roof: 'flat', windows: k === 2 ? 'bands' : 'grid', glass: '#4d5a66' });
+        add({ u: cu - 17, v: cv, w: 6, d: 9, h: H + 5, color: '#a39d90', plain: true });
+      } else if (form === 2) { // a slab hung between two cores, banded with concrete fins
+        add({ u: cu + 1, v: cv, w: 26, d: 24, h: H, color: conc, roof: 'flat', windows: 'bands', glass: '#4d5a66' });
+        for (const su of [-1, 1]) add({ u: cu + 1 + su * 16, v: cv, w: 6, d: 12, h: H + 5, color: '#a39d90', plain: true });
+        for (let y = 12; y < H - 4; y += 12.8) add({ u: cu + 1, v: cv, w: 27.4, d: 25.4, h: 1, y0: y, color: '#cfc8ba', plain: true });
+      } else { // heavier at the top, the service core standing proud
+        const ht = H * 0.78;
+        add({ u: cu + 2, v: cv, w: 30, d: 28, h: ht, color: conc, roof: 'flat' });
+        add({ u: cu + 2, v: cv, w: 35, d: 33, h: H - ht, y0: ht, color: conc, roof: 'flat', windows: 'bands', glass: '#4d5a66' });
+        add({ u: cu - 17, v: cv + 4, w: 7, d: 10, h: H + 6, color: '#a39d90', plain: true }); // the service core
+      }
       break;
     }
     case 7: { // twin towers on a podium
@@ -315,12 +382,19 @@ function towerLayout(b: Building, rnd: () => number): void {
       add({ u: cu + 11, v: cv, w: 16, d: 16, h: H * 0.8, y0: 12, color: glass, roof: 'flat', windows: 'curtain', glass: '#9fd0ee' });
       break;
     }
-    case 8: { // Postmodern: granite and a gabled top
-      const granite = ['#c9a08f', '#b9a999', '#c7b08a'][(rnd() * 3) | 0], hs = H * 0.86;
+    case 8: { // Postmodern: granite, and a top with a joke in it
+      const granite = ['#c9a08f', '#b9a999', '#c7b08a'][(rnd() * 3) | 0], hs = H * 0.86, copper = '#5fa08a';
       add({ u: cu, v: cv, w: 34, d: 28, h: 9, color: '#8a7f78', roof: 'flat', windows: 'bands', glass: '#3f4f5c' });
       add({ u: cu, v: cv, w: 32, d: 26, h: hs - 9, y0: 9, color: granite, roof: 'flat' });
-      add({ u: cu, v: cv, w: 26, d: 22, h: H * 0.07, y0: hs, color: granite, roof: 'flat' });
-      add({ u: cu, v: cv, w: 20, d: 22, h: H * 0.07, y0: hs + H * 0.07, color: granite, roof: 'gable', rise: H * 0.09, roofColor: '#5fa08a', plain: true });
+      if (form === 1) { // a stepped pyramid
+        for (let k = 0; k < 4; k++) add({ u: cu, v: cv, w: 26 - k * 6, d: 21 - k * 5, h: H * 0.045, y0: hs + k * H * 0.045, color: k === 3 ? copper : granite, plain: true });
+      } else if (form === 2) { // a broken pediment: two gables with a gap between
+        add({ u: cu, v: cv, w: 30, d: 24, h: H * 0.05, y0: hs, color: granite, roof: 'flat' });
+        for (const su of [-1, 1]) add({ u: cu + su * 9, v: cv, w: 10, d: 24, h: H * 0.05, y0: hs + H * 0.05, color: granite, roof: 'gable', rise: H * 0.08, roofColor: copper, plain: true });
+      } else { // one great gable
+        add({ u: cu, v: cv, w: 26, d: 22, h: H * 0.07, y0: hs, color: granite, roof: 'flat' });
+        add({ u: cu, v: cv, w: 20, d: 22, h: H * 0.07, y0: hs + H * 0.07, color: granite, roof: 'gable', rise: H * 0.09, roofColor: copper, plain: true });
+      }
       break;
     }
     case 9: { // glass and a spire
@@ -336,17 +410,24 @@ function towerLayout(b: Building, rnd: () => number): void {
       rooftop(b, rnd, cu, cv, 40, 34, h + 1.5);
       break;
     }
-    case 11: { // tapering glass
+    case 11: { // contemporary glass that changes as it rises
       const stages = 5, pale = ['#a8dcf5', '#b5e3e0', '#c2dcf2'][(rnd() * 3) | 0], lean = rnd() < 0.5 ? 1 : -1;
-      for (let k = 0; k < stages; k++) add({ u: cu + lean * k * 0.9, v: cv, w: 30 - k * 2.6, d: 27 - k * 2.2, h: H / stages, y0: (k * H) / stages, color: glass, roof: 'flat', windows: 'curtain', glass: pale });
-      add({ u: cu + lean * 5.5, v: cv, w: 1, d: 12, h: H * 0.16, y0: H, color: '#e6ecf0', plain: true }); // the blade
+      if (form === 1) { // a twist: each stage turned a little off the one below
+        for (let k = 0; k < stages; k++) add({ u: cu + [0, 1.6, 2.2, 1.6, 0][k] * lean, v: cv + [0, -1.2, 0, 1.2, 2][k], w: 26 - (k % 2) * 3, d: 23 + (k % 2) * 3, h: H / stages, y0: (k * H) / stages, color: glass, roof: 'flat', windows: 'curtain', glass: pale });
+      } else if (form === 2) { // a wedge: the top cut on a slope
+        add({ u: cu, v: cv, w: 28, d: 24, h: H * 0.7, color: glass, roof: 'flat', windows: 'curtain', glass: pale });
+        for (let k = 0; k < 4; k++) add({ u: cu + lean * (k * 3.5), v: cv, w: 28 - k * 7, d: 24, h: H * 0.075, y0: H * 0.7 + k * H * 0.075, color: glass, roof: 'flat', windows: 'curtain', glass: pale });
+      } else { // a taper, with a blade at the top
+        for (let k = 0; k < stages; k++) add({ u: cu + lean * k * 0.9, v: cv, w: 30 - k * 2.6, d: 27 - k * 2.2, h: H / stages, y0: (k * H) / stages, color: glass, roof: 'flat', windows: 'curtain', glass: pale });
+        add({ u: cu + lean * 5.5, v: cv, w: 1, d: 12, h: H * 0.16, y0: H, color: '#e6ecf0', plain: true });
+      }
       break;
     }
     default: { // stacked boxes
-      const tones = [glass, GLASS_TONES[(rnd() * GLASS_TONES.length) | 0], '#2e4a63'], n = 3, gap = 2.4, hb = (H - gap * (n - 1)) / n;
+      const tones = [glass, GLASS_TONES[(rnd() * GLASS_TONES.length) | 0], '#2e4a63', '#3aa1a8'], n = form === 1 ? 4 : 3, gap = 2.4, hb = (H - gap * (n - 1)) / n;
       for (let k = 0; k < n; k++) {
-        const y0 = k * (hb + gap), off = (k % 2 ? 1 : -1) * 3;
-        add({ u: cu + off, v: cv - off * 0.5, w: 30, d: 26, h: hb, y0, color: tones[k], roof: 'flat', windows: 'curtain', glass: '#a8dcf5' });
+        const y0 = k * (hb + gap), off = (k % 2 ? 1 : -1) * 3, top = form === 2 && k === n - 1; // (form 2: the top box overhangs the rest)
+        add({ u: cu + (form === 1 ? 0 : off) + (top ? 2 : 0), v: cv - (form === 1 ? off : off * 0.5), w: top ? 36 : 30, d: top ? 30 : 26, h: hb, y0, color: tones[k], roof: 'flat', windows: 'curtain', glass: '#a8dcf5' });
         if (k < n - 1) add({ u: cu, v: cv, w: 22, d: 19, h: gap, y0: y0 + hb, color: '#27313b', plain: true });
       }
     }
@@ -373,7 +454,9 @@ function towerLayout(b: Building, rnd: () => number): void {
  *  7 Podium and tower, 2010: glass flats rising from a low stone base
  *  8 Five-over-one, 2015: panels in several colours over a concrete ground floor
  *
- * All of them park behind and below.
+ * Most come in two or three forms (a pre-war house may be a plain block, an H
+ * round an entrance court, or stepped back at the top). All of them park
+ * behind and below.
  */
 function apartmentLayout(b: Building, rnd: () => number): void {
   const floors = 5 + ((rnd() * 7) | 0);
@@ -383,72 +466,155 @@ function apartmentLayout(b: Building, rnd: () => number): void {
   const pick = <T,>(a: T[]) => a[(rnd() * a.length) | 0];
   const add = (k: Building['blocks'][number]) => b.blocks.push(k);
   const style = floors <= 7 ? pick([0, 0, 2, 5, 6, 8, 8, 1]) : pick([1, 3, 3, 4, 4, 5, 6, 7, 7]);
+  const form = (rnd() * 3) | 0; // most styles come in two or three forms
   switch (style) {
     case 0: { // tenement row
-      for (let k = 0; k < 3; k++) {
-        const u = -13.5 + k * 13.5, hk = h + (k === 1 ? 3.2 : 0) - (k === 2 ? 3.2 : 0);
-        add({ u, v: 12, w: 13.4, d: 15, h: hk, color: pick(BRICK), roof: 'flat' });
-        add({ u, v: 4.7, w: 13.8, d: 0.9, h: 1.1, y0: hk - 0.6, color: pick(CORNICE), plain: true });
-        add({ u: u + 3, v: 4.1, w: 3.2, d: 0.9, h: hk - 6.5, y0: 3.4, color: '#33363b', plain: true }); // fire escape
+      const n = form === 1 ? 4 : 3, wk = 40.5 / n; // (form 1: four narrower houses, each with a stoop)
+      for (let k = 0; k < n; k++) {
+        const u = -20.25 + wk * (k + 0.5), hk = h + (k === 1 ? 3.2 : 0) - (k === n - 1 ? 3.2 : 0);
+        add({ u, v: 12, w: wk - 0.1, d: 15, h: hk, color: pick(BRICK), roof: 'flat' });
+        add({ u, v: 4.7, w: wk + 0.3, d: 0.9, h: 1.1, y0: hk - 0.6, color: pick(CORNICE), plain: true });
+        add({ u: u + wk * 0.22, v: 4.1, w: Math.min(3.2, wk * 0.3), d: 0.9, h: hk - 6.5, y0: 3.4, color: '#33363b', plain: true }); // fire escape
+        if (form === 1) add({ u: u - wk * 0.2, v: 3.4, w: 2.2, d: 2.2, h: 1.1, color: '#b9b2a4', plain: true }); // the stoop
+        if (form === 2) add({ u, v: 3.9, w: wk - 1, d: 1.4, h: 0.25, y0: 3.3, color: pick(AWNINGS), plain: true }); // shops along the pavement
         if (rnd() < 0.7) add({ u: u - 3, v: 15, w: 2.6, d: 2.6, h: 3.4, y0: hk + 1.2, color: '#8a5a3c', plain: true });
       }
       break;
     }
     case 1: { // pre-war apartment house
-      const brick = pick(BRICK);
-      add({ u: 0, v: 13, w: 40.6, d: 15.6, h: 6.4, color: '#e4dccb', roof: 'flat' });
-      add({ u: 0, v: 13, w: 40, d: 15, h: h - 6.4, y0: 6.4, color: brick, roof: 'flat' });
-      add({ u: 0, v: 13, w: 41.2, d: 16.2, h: 1, y0: h - 1.2, color: pick(CORNICE), plain: true });
-      add({ u: -3, v: 14, w: 26, d: 9, h: 3.4, y0: h, color: brick, roof: 'flat' }); // penthouse
-      for (const [du, dv] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) add({ u: 14 + du * 1.2, v: 14 + dv * 1.2, w: 0.3, d: 0.3, h: 3, y0: h, color: '#4a4a4a', plain: true });
-      add({ u: 14, v: 14, w: 3.4, d: 3.4, h: 3.6, y0: h + 3, color: '#8a5a3c', plain: true }); // water tower
-      if (rnd() < 0.5) add({ u: 13, v: 26, w: 14, d: 16, h: h * 0.9, color: brick, roof: 'flat' });
+      const brick = pick(BRICK), cornice = pick(CORNICE), base = '#e4dccb';
+      const tank = (u: number, v: number, y: number) => {
+        for (const [du, dv] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) add({ u: u + du * 1.2, v: v + dv * 1.2, w: 0.3, d: 0.3, h: 3, y0: y, color: '#4a4a4a', plain: true });
+        add({ u, v, w: 3.4, d: 3.4, h: 3.6, y0: y + 3, color: '#8a5a3c', plain: true });
+      };
+      if (form === 1) { // an H: two wings to the street, the entrance in the court between
+        add({ u: 0, v: 15.5, w: 40, d: 9, h, color: brick, roof: 'flat' });
+        for (const su of [-1, 1]) {
+          add({ u: su * 13.5, v: 8, w: 13.6, d: 6.6, h: 6.4, color: base, roof: 'flat' });
+          add({ u: su * 13.5, v: 8, w: 13, d: 6, h: h - 6.4, y0: 6.4, color: brick, roof: 'flat' });
+          add({ u: su * 13.5, v: 8, w: 14.2, d: 7.2, h: 1, y0: h - 1.2, color: cornice, plain: true });
+        }
+        add({ u: 0, v: 9.5, w: 5, d: 3, h: 0.3, y0: 3.2, color: '#2f5a4a', plain: true }); // the canopy
+        tank(8, 16, h);
+      } else if (form === 2) { // the top steps back twice, as the later ones did
+        add({ u: 0, v: 13, w: 40.6, d: 15.6, h: 6.4, color: base, roof: 'flat' });
+        add({ u: 0, v: 13, w: 40, d: 15, h: h * 0.72 - 6.4, y0: 6.4, color: brick, roof: 'flat' });
+        add({ u: 0, v: 13.5, w: 30, d: 12, h: h * 0.16, y0: h * 0.72, color: brick, roof: 'flat' });
+        add({ u: 0, v: 14, w: 18, d: 9, h: h * 0.12, y0: h * 0.88, color: brick, roof: 'flat' });
+        tank(0, 14, h);
+      } else {
+        add({ u: 0, v: 13, w: 40.6, d: 15.6, h: 6.4, color: base, roof: 'flat' });
+        add({ u: 0, v: 13, w: 40, d: 15, h: h - 6.4, y0: 6.4, color: brick, roof: 'flat' });
+        add({ u: 0, v: 13, w: 41.2, d: 16.2, h: 1, y0: h - 1.2, color: cornice, plain: true });
+        add({ u: -3, v: 14, w: 26, d: 9, h: 3.4, y0: h, color: brick, roof: 'flat' }); // penthouse
+        tank(14, 14, h);
+        if (rnd() < 0.5) add({ u: 13, v: 26, w: 14, d: 16, h: h * 0.9, color: brick, roof: 'flat' });
+      }
       break;
     }
-    case 2: { // garden apartments round a court
+    case 2: { // garden apartments
       const stucco = pick(['#f1e7d0', '#efe2c4', '#e9dccb', '#f4ecd9']), tile = pick(['#b5553c', '#a6492f', '#8f5a3e']);
-      add({ u: 0, v: 17, w: 40, d: 7, h, color: stucco, roof: 'hip', rise: 2.2, roofColor: tile });
-      for (const su of [-1, 1]) add({ u: su * 16, v: 8.5, w: 8, d: 10, h, color: stucco, roof: 'hip', rise: 2.2, roofColor: tile });
-      b.trees = [{ u: -4, v: 8, s: 1 }, { u: 5, v: 9.5, s: 0.85 }];
+      if (form === 1) { // two ranges end-on to the street, a garden walk between them
+        for (const su of [-1, 1]) add({ u: su * 12.5, v: 12.5, w: 9, d: 15, h, color: stucco, roof: 'gable', rise: 2.4, roofColor: tile });
+        b.trees = [{ u: 0, v: 7, s: 0.9 }, { u: 0, v: 14, s: 1 }];
+      } else if (form === 2) { // an L with brick ends
+        const brick = pick(BRICK);
+        add({ u: -3, v: 16.5, w: 34, d: 8, h, color: stucco, roof: 'hip', rise: 2.2, roofColor: tile });
+        add({ u: 15, v: 11, w: 9, d: 16, h, color: brick, roof: 'hip', rise: 2.2, roofColor: tile });
+        b.trees = [{ u: -12, v: 7, s: 1 }, { u: 0, v: 8, s: 0.85 }];
+      } else { // a U round a court
+        add({ u: 0, v: 17, w: 40, d: 7, h, color: stucco, roof: 'hip', rise: 2.2, roofColor: tile });
+        for (const su of [-1, 1]) add({ u: su * 16, v: 8.5, w: 8, d: 10, h, color: stucco, roof: 'hip', rise: 2.2, roofColor: tile });
+        b.trees = [{ u: -4, v: 8, s: 1 }, { u: 5, v: 9.5, s: 0.85 }];
+      }
       break;
     }
     case 3: { // tower in the park
       const brick = pick(['#a8553f', '#9a6b52', '#b86b4a', '#8e4a3a']);
-      add({ u: -2, v: 15, w: 34, d: 11, h, color: brick, roof: 'flat' });
-      add({ u: -2, v: 9.3, w: 5, d: 0.6, h, color: '#d8d2c4', plain: true }); // the stair window strip
-      add({ u: -2, v: 15, w: 8, d: 6, h: 3.6, y0: h, color: brick, plain: true }); // lift motor room
-      b.trees = [{ u: -18, v: 4, s: 1 }, { u: 8, v: 4, s: 0.9 }, { u: 19, v: 12, s: 1 }];
+      if (form === 1) { // a cross: four wings off one lift shaft
+        add({ u: 2, v: 13, w: 34, d: 9, h, color: brick, roof: 'flat' });
+        add({ u: 8, v: 14, w: 9, d: 17, h, color: brick, roof: 'flat' });
+        add({ u: 8, v: 13, w: 7, d: 7, h: 3.6, y0: h, color: brick, plain: true });
+      } else if (form === 2) { // two point blocks
+        for (const [u, f] of [[-11, 1], [10, 0.8]]) {
+          add({ u, v: 13, w: 14, d: 13, h: h * f, color: brick, roof: 'flat' });
+          add({ u, v: 13, w: 5, d: 5, h: 3.2, y0: h * f, color: brick, plain: true });
+        }
+      } else { // a slab
+        add({ u: -2, v: 15, w: 34, d: 11, h, color: brick, roof: 'flat' });
+        add({ u: -2, v: 9.3, w: 5, d: 0.6, h, color: '#d8d2c4', plain: true }); // the stair window strip
+        add({ u: -2, v: 15, w: 8, d: 6, h: 3.6, y0: h, color: brick, plain: true }); // lift motor room
+      }
+      b.trees = [{ u: -18, v: 4, s: 1 }, { u: 0, v: 4.5, s: 0.9 }, { u: 19, v: 5, s: 1 }];
       break;
     }
-    case 4: { // brutalist, with a balcony to every floor
-      const conc = pick(['#bdb6a8', '#aaa598', '#c7c0b2']);
-      add({ u: 2, v: 13.5, w: 36, d: 13, h, color: conc, roof: 'flat', windows: 'bands', glass: '#4d5a66' });
-      for (let f = 1; f * 3.2 < h; f++) add({ u: 2, v: 6.2, w: 35, d: 1.7, h: 0.4, y0: f * 3.2 - 0.2, color: '#d2ccc0', plain: true });
-      add({ u: -18.5, v: 13.5, w: 5, d: 9, h: h + 4.5, color: '#9d978a', plain: true }); // the stair core
+    case 4: { // brutalist
+      const conc = pick(['#bdb6a8', '#aaa598', '#c7c0b2']), slab = '#d2ccc0';
+      if (form === 1) { // terraces: every two floors step back from the street
+        const steps = Math.max(2, Math.ceil(floors / 2));
+        for (let k = 0; k < steps; k++) {
+          const y0 = k * 6.4, hk = Math.min(6.4, h - y0);
+          if (hk <= 0) break;
+          add({ u: 2, v: 13.5 + k * 1.1, w: 36, d: 13 - k * 2.2, h: hk, y0, color: conc, roof: 'flat', windows: 'bands', glass: '#4d5a66' });
+        }
+        add({ u: -18.5, v: 14, w: 5, d: 9, h: h + 3, color: '#9d978a', plain: true });
+      } else if (form === 2) { // balcony boxes, staggered floor by floor
+        add({ u: 2, v: 13.5, w: 36, d: 13, h, color: conc, roof: 'flat' });
+        for (let f = 1; f * 3.2 < h - 1; f++) for (let k = 0; k < 5; k++) if ((f + k) % 2 === 0) add({ u: -12 + k * 7, v: 6.3, w: 4.6, d: 1.5, h: 1.2, y0: f * 3.2, color: slab, plain: true });
+        add({ u: -18.5, v: 13.5, w: 5, d: 9, h: h + 4.5, color: '#9d978a', plain: true });
+      } else { // a balcony along every floor
+        add({ u: 2, v: 13.5, w: 36, d: 13, h, color: conc, roof: 'flat', windows: 'bands', glass: '#4d5a66' });
+        for (let f = 1; f * 3.2 < h; f++) add({ u: 2, v: 6.2, w: 35, d: 1.7, h: 0.4, y0: f * 3.2 - 0.2, color: slab, plain: true });
+        add({ u: -18.5, v: 13.5, w: 5, d: 9, h: h + 4.5, color: '#9d978a', plain: true }); // the stair core
+      }
       break;
     }
-    case 6: { // postmodern brick with bays
+    case 6: { // postmodern brick
       const brick = pick(BRICK), pale = '#e9e2d3';
-      add({ u: 0, v: 13, w: 40, d: 14, h, color: brick, roof: 'flat' });
-      for (const u of [-13, 0, 13]) {
-        add({ u, v: 5.4, w: 5, d: 1.6, h: h - 3.2, y0: 3.2, color: pale, roof: 'flat' });
-        add({ u, v: 12, w: 8, d: 12, h: 2.4, y0: h, color: brick, plain: true }); // the stepped skyline
+      if (form === 1) { // gables to the street and a corner turret
+        add({ u: 0, v: 13, w: 40, d: 14, h, color: brick, roof: 'flat' });
+        for (const u of [-11, 3]) add({ u, v: 9, w: 11, d: 6, h: 2, y0: h, color: brick, roof: 'gable', rise: 3.4, roofColor: '#5d5a57', plain: true });
+        add({ u: 17, v: 7.5, w: 7, d: 7, h: h + 4, color: pale, roof: 'hip', rise: 3.5, roofColor: '#5fa08a' });
+      } else {
+        add({ u: 0, v: 13, w: 40, d: 14, h, color: brick, roof: 'flat' });
+        for (const u of form === 2 ? [-10, 10] : [-13, 0, 13]) {
+          add({ u, v: 5.4, w: form === 2 ? 7 : 5, d: 1.6, h: h - 3.2, y0: 3.2, color: pale, roof: 'flat' });
+          add({ u, v: 12, w: form === 2 ? 11 : 8, d: 12, h: 2.4, y0: h, color: brick, plain: true }); // the stepped skyline
+        }
+        if (form === 2) add({ u: 0, v: 5.8, w: 6, d: 0.6, h: 6, color: pale, plain: true }); // a tall arched doorway, more or less
       }
       if (rnd() < 0.6) add({ u: 13, v: 26, w: 14, d: 16, h: h * 0.85, color: brick, roof: 'flat' });
       break;
     }
     case 7: { // podium and tower
-      const pale = pick(['#a8dcf5', '#b9e0ea', '#c7dff0']), ht = h * 1.35;
+      const pale = pick(['#a8dcf5', '#b9e0ea', '#c7dff0']), ht = h * 1.35, tone = pick(GLASS_TONES);
       add({ u: 0, v: 13, w: 40, d: 15, h: 7, color: pick(STONE), roof: 'flat', windows: 'bands', glass: '#3f4f5c' });
-      add({ u: -8, v: 13, w: 20, d: 14, h: ht - 7, y0: 7, color: pick(GLASS_TONES), roof: 'flat', windows: 'curtain', glass: pale });
-      for (let f = 3; f * 3.2 < ht - 1 && f < 20; f++) add({ u: -8, v: 5.4, w: 12, d: 1.3, h: 0.3, y0: f * 3.2, color: '#eef1f3', plain: true }); // balconies
-      add({ u: -8, v: 13, w: 8, d: 6, h: 2.6, y0: ht, color: '#59626b', plain: true });
+      const tower = (u: number, w: number, top: number) => {
+        add({ u, v: 13, w, d: 14, h: top - 7, y0: 7, color: tone, roof: 'flat', windows: 'curtain', glass: pale });
+        for (let f = 3; f * 3.2 < top - 1 && f < 20; f++) add({ u, v: 5.4, w: w * 0.6, d: 1.3, h: 0.3, y0: f * 3.2, color: '#eef1f3', plain: true }); // balconies
+        add({ u, v: 13, w: w * 0.4, d: 6, h: 2.6, y0: top, color: '#59626b', plain: true });
+      };
+      if (form === 1) { tower(-11, 14, ht); tower(9, 14, ht * 0.75); } // two towers, one shorter
+      else if (form === 2) { // one tower, with a coloured fin up each side
+        tower(-6, 20, ht);
+        for (const su of [-1, 1]) add({ u: -6 + su * 10.4, v: 13, w: 0.8, d: 15, h: ht - 4, y0: 7, color: trim, plain: true });
+      } else tower(-8, 20, ht);
       break;
     }
     case 8: { // five-over-one
       const tones = [pick(['#d97b4a', '#c9503c', '#e0a13a']), pick(['#e9e4d8', '#d6dde2']), pick(['#4d6f8f', '#5f7f6a', '#555d68'])];
       add({ u: 0, v: 13, w: 40, d: 14, h: 4.6, color: '#8f9299', roof: 'flat', windows: 'bands', glass: '#34425c' });
-      for (let k = 0; k < 4; k++) add({ u: -15 + k * 10, v: 13 - (k % 2 ? 0.5 : 0), w: 10, d: 14 + (k % 2 ? 1 : 0), h: h - 4.6, y0: 4.6, color: tones[k % 3], roof: 'flat' });
+      if (form === 1) { // two blocks with a bridge of flats across the gap
+        for (const su of [-1, 1]) add({ u: su * 12, v: 13, w: 16, d: 14, h: h - 4.6, y0: 4.6, color: tones[su < 0 ? 0 : 2], roof: 'flat' });
+        add({ u: 0, v: 14, w: 8, d: 8, h: h - 4.6 - 6.4, y0: 11, color: tones[1], roof: 'flat' });
+      } else if (form === 2) { // a corner that rises a floor higher under a tilted roof
+        add({ u: -5, v: 13, w: 30, d: 14, h: h - 4.6, y0: 4.6, color: tones[1], roof: 'flat' });
+        add({ u: 15, v: 12.5, w: 10, d: 15, h: h - 4.6 + 3.2, y0: 4.6, color: tones[0], roof: 'flat' });
+        add({ u: 15, v: 12.5, w: 11.5, d: 16.5, h: 0.5, y0: h + 3.6, color: '#3d444d', plain: true });
+        for (const u of [-14, -4]) add({ u, v: 5.7, w: 4, d: 0.8, h: h - 8, y0: 6, color: tones[2], plain: true });
+      } else {
+        for (let k = 0; k < 4; k++) add({ u: -15 + k * 10, v: 13 - (k % 2 ? 0.5 : 0), w: 10, d: 14 + (k % 2 ? 1 : 0), h: h - 4.6, y0: 4.6, color: tones[k % 3], roof: 'flat' });
+      }
       if (rnd() < 0.6) add({ u: 13, v: 26, w: 14, d: 16, h, color: tones[1], roof: 'flat' });
       break;
     }

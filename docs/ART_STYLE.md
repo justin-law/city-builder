@@ -83,7 +83,7 @@ as a city that grew over a century (`towerLayout`, `apartmentLayout` in
 | Tapering glass, 2010s | stages shrinking to a blade | | |
 | Stacked boxes, 2015 | offset volumes, dark gaps | | |
 
-The low apartment types only appear on blocks of seven floors or fewer.
+The low apartment types only appear on blocks of seven floors or fewer. Most styles come in two or three forms, picked per building: for example a Chicago block may be solid, a U round a light court, or have a stone attic; a pre-war apartment house may be a plain block, an H round an entrance court, or stepped back at the top; a tower in the park may be a slab, a cross, or two point blocks.
 
 ## Interface
 
