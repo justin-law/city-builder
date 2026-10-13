@@ -28,7 +28,7 @@ import { buildPlotOverlay } from './render/plotMesh';
 import { buildPollutionOverlay } from './render/pollutionMesh';
 import { joinRegion } from './online/session';
 import { Career } from './world/career';
-import { DAY_START } from './config';
+import { DAY_START, MAP_HALF } from './config';
 import { fromSave, getSave, listSaves, putSave, toSave, type SaveData } from './world/save';
 import { World } from './world/world';
 import { restore, snapshot, UndoHistory } from './world/undo';
@@ -366,6 +366,23 @@ else if (slot) {
 } else newGame();
 view.target = mode === 'region' || mode === 'online' ? { ...DOWNTOWN } : { x: 40, y: 0 };
 view.zoom = slot ? 600 : 330;
+// Back where you were looking: the camera is remembered in this browser for the online region and for each saved city.
+const camKey = mode === 'online' ? 'oml-camera:online' : slot ? `oml-camera:${slot}` : null;
+if (camKey) {
+  try {
+    const c = JSON.parse(localStorage.getItem(camKey) ?? 'null') as { x: number; y: number; zoom: number; yaw: number } | null;
+    if (c && [c.x, c.y, c.zoom, c.yaw].every(Number.isFinite)) { view.target = { x: c.x, y: c.y }; view.zoom = Math.max(25, Math.min(MAP_HALF * 1.05, c.zoom)); view.yaw = Math.round((c.yaw - Math.PI / 4) / (Math.PI / 2)) * (Math.PI / 2) + Math.PI / 4; } // (a whole quarter turn, in case it was saved mid-turn)
+  } catch { /* nothing remembered, or storage is off */ }
+  let last = '';
+  const remember = () => {
+    const now = JSON.stringify({ x: Math.round(view.target.x), y: Math.round(view.target.y), zoom: Math.round(view.zoom), yaw: view.yaw });
+    if (now === last) return;
+    last = now;
+    try { localStorage.setItem(camKey, now); } catch { /* private mode */ }
+  };
+  setInterval(remember, 2000);
+  window.addEventListener('pagehide', remember);
+}
 view.updateCamera();
 booted = true;
 history.reset(snapshot(world));
