@@ -192,6 +192,13 @@ body #boot .scene { filter: drop-shadow(0 8px 12px rgba(14, 30, 52, 0.3)); }
   #topbar .group { padding: 4px 5px; gap: 5px; }
   .stat b, .clock { font-size: 16px; }
   .stat { padding: 3px 7px 3px 4px; }
+  /* All five speeds fit beside the clock: everything in that row is a little narrower. */
+  .clock { padding: 7px 6px; letter-spacing: 0.02em; }
+  .speed button { padding: 7px 2px; }
+  .speed button svg { width: 13px !important; }
+  .speed button:nth-child(n+4) svg { width: 17px !important; }
+  #topbar .right button { padding: 7px 6px; }
+  #topbar .right { gap: 4px; }
   #dock { padding: 5px 0 calc(4px + env(safe-area-inset-bottom)); gap: 0; border-radius: 9px 9px 0 0; }
   #dock button { min-width: 62px; }
   #dock button svg { width: 40px; height: 40px; padding: 9px; }
