@@ -5,7 +5,9 @@ driver going from one parking space to another, and "just one more lane"
 always fixes traffic. For a while.
 
 Design docs: [DESIGN](docs/DESIGN.md) · [ARCHITECTURE](docs/ARCHITECTURE.md) ·
-[TRAFFIC](docs/TRAFFIC.md) · [ROADMAP](docs/ROADMAP.md)
+[TRAFFIC](docs/TRAFFIC.md) · [ART STYLE](docs/ART_STYLE.md) · [ONLINE](docs/ONLINE.md)
+
+What's next: [ROADMAP](docs/ROADMAP.md) · Known problems: [BUGS](docs/BUGS.md)
 
 ```bash
 npm install

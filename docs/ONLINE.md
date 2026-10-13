@@ -77,6 +77,9 @@ Serverless and static hosts will not: the simulation has to keep running.
 
 ## To do
 
+The ordered plan is in `docs/ROADMAP.md` (milestones M1 to M8); bugs are in
+`docs/BUGS.md`. In short:
+
 - **Accounts** (planned, not started). Today a player is a random id kept in
   their browser, so plots can't follow them to another browser or device and
   are lost to them if site data is cleared. Accounts need: sign-up and sign-in

@@ -15,10 +15,50 @@ Each milestone ends with something playable and measurable.
 | **V8** ✅ | Moses mode | Pre-built city scenario; eminent domain; political capital |
 | **V9** ✅ | Transit & driver behaviour | Buses with mode choice, lane changing (MOBIL), drive-through queues, gas stops. (Street parking and parking minimums moved to the backlog.) |
 | **V10** ✅ | Scale | Level of detail for distant cars; save/load; 20k+ drivers |
+| **V11** ✅ | Look | Soft Diorama art style; new trees, vehicles and building detail; restyled interface and boot screen |
+| **V12** ✅ | Zoning & industry | Frontage zoning (six zones); industrial buildings; trucks based at loading docks |
+| **V13** ✅ | The Region | 10 km map with a standing downtown; scenery loaded by tile; plots, ownership and zoning by distance; influence |
+| **V14** ✅ | Living conditions | Pollution carried by wind; desirability; income bands; power, water and waste |
+| **V15** ✅ | Chunking | Roads and lots drawn as 500 m chunks; edits rebuild only what changed |
+| **V16** ✅ | Online, first version | A server holding one shared region; commands checked server-side; deployed on Railway |
 
-**Status:** V0–V10 are done. Next: the backlog below.
+**Status:** V0–V16 are done. The game's direction is now multiplayer first
+(a persistent shared region), with single-player as a sandbox and tutorial.
+What comes next is below; known bugs are in `docs/BUGS.md`; how online play
+works and what it lacks is in `docs/ONLINE.md`.
 
-Findings from the slice that shape the next milestones:
+## Next milestones
+
+In the order I would build them. Nothing here is started unless it says so.
+
+| # | Milestone | Contents | Why it is next |
+|---|---|---|---|
+| **M1** | Accounts | Sign-up and sign-in (or an existing provider); plots and influence tied to the account; move today's browser-id players across; sessions the server checks | Players lose their plots when they change browser, and can be impersonated |
+| **M2** | Money online | Building costs, per-player treasury, property tax from your own plots, upkeep of your own roads, utilities paid for by whoever builds them | Building is free online, so nothing but land limits a player |
+| **M3** | The rest of the tools online | Interchanges, roundabouts, bus routes, corporate deals, placing shops and industry by hand, some form of undo | They exist in single-player and are refused online |
+| **M4** | Playing together | Shared utilities by contract between players; cross-border effects made visible (whose traffic, whose pollution); a regional council for shared projects | The cooperation and rivalry the mode is for |
+| **M5** | Upzoning petitions | Raise a plot's zoning class by petition: costs influence, nearby residents vote, takes days (design agreed in outline) | Deferred on request |
+| **M6** | Goals | What a player is working towards: decided after reviewing `docs/OBJECTIVES_PLAN.md` (requests from the city, tiers, seasons) | Undecided |
+| **M7** | Open to strangers | Chat, moderation, rate limits, name rules, abandoned-plot policy, backups of the save file | Today it is safe among friends only |
+| **M8** | Scale | Rebuild only the part of the lane graph an edit touches; send parked cars once instead of every tick; world updates as differences; several simulation threads | A full 10 km region will outgrow one whole-graph rebuild and one core |
+
+## Backlog (not scheduled)
+
+- Tuning by play: influence earned and plot prices; desirability weights and
+  income thresholds; utility capacities and costs; households per warehouse
+  and factory; truck runs per day; how fast zoned land fills online.
+- Single-player: a tutorial; the smaller "start from a small town" idea;
+  zoning phases 2 and 3 (`docs/ZONING_PLAN.md`).
+- Industry with consequences beyond jobs (approval, budget).
+- Articulated trucks; freight to shops other than MegaMart.
+- A generated map (river, lakes, coast from a seed) instead of the fixed one.
+- Street parking, parking minimums, bus route paths drawn along roads,
+  transit cuts in the career.
+- Shadows cast onto other buildings.
+
+## Findings from earlier milestones
+
+
 - Junctions, not lanes, are the bottleneck: widening the stroad and avenues
   raised rush-hour speed only from 21 to 24 km/h. Signals and interchanges
   (V5, V6) will be the stronger levers.
@@ -55,7 +95,9 @@ Findings from the slice that shape the next milestones:
   direction and pick the right carriageway, direction arrows, template
   sizing, a movement checker that names missing movements) and a richer
   downtown (tower styles, apartments, clustering growth).
-- Backlog: incremental lane-graph rebuilds, street parking, parking minimums (needs variable lot layouts),
-  route paths drawn along the roads, transit cuts in the career.
-- Not built yet: saving, lane changing beyond
-  simple gap checks, drive-through queues, fuel stops.
+- V12 to V16 findings: an edit on a filled region cost about 800 ms as one
+  merged mesh and 10 to 40 ms chunked. The simulation uses about 0.35 ms per
+  step for 1,100 moving cars, so one core has room for a few hundred thousand
+  vehicles. Zoned land online looked dead until building ran every ten game
+  minutes and the region had standing demand for homes. The server's memory
+  with the starting region is about 100 MB.
