@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>City Hall · One More Lane</title>
+<style>
+  :root { --ink: #2f3a4c; --muted: #7d8696; --card: #fbf8f1; --edge: #e4dccb; --green: #55a049; --brick: #b9483a; }
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 18px; background: #e9eef2; color: var(--ink); font: 14px/1.45 system-ui, 'Segoe UI', sans-serif; }
+  h1 { margin: 0 0 4px; font-size: 22px; }
+  h2 { margin: 0 0 8px; font-size: 15px; }
+  p.sub { margin: 0 0 14px; color: var(--muted); }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(330px, 1fr)); gap: 12px; align-items: start; }
+  section { background: var(--card); border-radius: 12px; padding: 14px; box-shadow: 0 1px 0 var(--edge); overflow-x: auto; }
+  section.wide { grid-column: 1 / -1; }
+  table { border-collapse: collapse; width: 100%; font-size: 13px; }
+  th, td { text-align: left; padding: 4px 8px 4px 0; border-bottom: 1px solid var(--edge); white-space: nowrap; vertical-align: top; }
+  th { color: var(--muted); font-weight: 600; font-size: 11px; text-transform: uppercase; letter-spacing: 0.05em; }
+  td.n, th.n { text-align: right; font-variant-numeric: tabular-nums; }
+  button { font: inherit; font-size: 12px; border: 1px solid var(--edge); background: #fff; border-radius: 7px; padding: 3px 8px; cursor: pointer; color: inherit; }
+  button:hover { border-color: var(--green); }
+  button.danger:hover { border-color: var(--brick); color: var(--brick); }
+  .kv { display: grid; grid-template-columns: auto 1fr; gap: 2px 14px; }
+  .kv span { color: var(--muted); }
+  .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #c9c3b5; margin-right: 6px; }
+  .dot.on { background: var(--green); }
+  pre { margin: 0; font: 12px/1.4 ui-monospace, Consolas, monospace; white-space: pre-wrap; word-break: break-word; max-height: 340px; overflow: auto; }
+  #note { position: fixed; right: 16px; bottom: 16px; max-width: 520px; background: var(--ink); color: #fff; padding: 10px 14px; border-radius: 10px; display: none; white-space: pre-wrap; user-select: all; }
+  .acts { display: flex; gap: 6px; flex-wrap: wrap; }
+  small { color: var(--muted); }
+</style>
+</head>
+<body>
+<h1>City Hall</h1>
+<p class="sub">The server's back office: the world, the players and the save files. Refreshes every five seconds. <a href="/">Back to the game</a></p>
+<div class="grid">
+  <section><h2>Server</h2><div class="kv" id="server"></div>
+    <div class="acts" style="margin-top:10px">
+      <button data-act="save">Save now</button><button data-act="backup">Back up now</button><a href="" id="dl"><button>Download region.json</button></a>
+      <button data-act="announce" data-ask="Message to everyone online:">Announce…</button>
+    </div></section>
+  <section><h2>World</h2><div class="kv" id="world"></div></section>
+  <section><h2>Growth</h2><div class="kv" id="growth"></div><table id="zoned" style="margin-top:8px"></table></section>
+  <section class="wide"><h2>Players</h2><table id="players"></table>
+    <p class="sub" style="margin:8px 0 0"><small>Reset password shows a new random password once: pass it on to the player. Free plots gives a player's land back to the map (buildings and roads stay). Delete account frees the name; the land stays under the id.</small></p></section>
+  <section><h2>Backups</h2><table id="backups"></table><p class="sub" style="margin:8px 0 0"><small>Restore puts a backup in place of the live world and restarts the server (a copy of the current world is kept first).</small></p></section>
+  <section><h2>Buildings</h2><table id="kinds"></table></section>
+  <section class="wide"><h2>Server log</h2><pre id="log"></pre></section>
+</div>
+<div id="note"></div>
+<script>
+const key = new URLSearchParams(location.search).get('key');
+const q = key ? '?key=' + encodeURIComponent(key) : '';
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const money = (n) => (n < 0 ? '-' : '') + '$' + (Math.abs(n) >= 1e6 ? (Math.abs(n) / 1e6).toFixed(2) + 'M' : Math.abs(n) >= 1e4 ? Math.round(Math.abs(n) / 1000) + 'k' : Math.round(Math.abs(n)));
+const ago = (t) => { if (!t) return 'never'; const s = (Date.now() - t) / 1000; return s < 90 ? Math.round(s) + ' s ago' : s < 5400 ? Math.round(s / 60) + ' min ago' : s < 129600 ? Math.round(s / 3600) + ' h ago' : Math.round(s / 86400) + ' d ago'; };
+const kv = (o) => Object.entries(o).map(([k, v]) => `<span>${esc(k)}</span><b>${esc(v)}</b>`).join('');
+const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+const clock = (t) => `${DAYS[Math.floor(t / 86400) % 7]} ${String(Math.floor((t % 86400) / 3600)).padStart(2, '0')}:${String(Math.floor((t % 3600) / 60)).padStart(2, '0')} (day ${Math.floor(t / 86400) + 1})`;
+let noteTimer = 0;
+function note(text, sticky) { const n = $('note'); n.textContent = text; n.style.display = 'block'; clearTimeout(noteTimer); if (!sticky) noteTimer = setTimeout(() => { n.style.display = 'none'; }, 5000); }
+$('note').onclick = () => { $('note').style.display = 'none'; };
+$('dl').href = '/api/admin/save.json' + q;
+
+async function load() {
+  let s;
+  try { s = await (await fetch('/api/admin/state' + q)).json(); } catch { $('server').innerHTML = kv({ Status: 'Not answering' }); return; }
+  $('server').innerHTML = kv({ 'Up for': Math.round(s.server.uptime / 60) + ' min', 'Memory': s.server.memoryMb + ' MB', 'Traffic step': s.server.stepMs.toFixed(2) + ' ms', 'Last saved': ago(s.server.savedAt), 'Save format': 'v' + s.server.saveVersion, 'Players online': s.server.online, 'Admin page': s.server.locked ? 'locked with ADMIN_KEY' : 'open to anyone with the address' });
+  const w = s.world;
+  $('world').innerHTML = kv({ 'Game clock': clock(w.clock), 'Households': w.households.toLocaleString(), 'Jobs': w.jobs.toLocaleString(), 'Drivers': w.drivers.toLocaleString(), 'Vehicles': w.vehicles.toLocaleString(), 'Road segments': w.segments.toLocaleString(), 'Plots held': w.plotsHeld, 'Bus routes': w.routes, 'Corporate offers': w.deals, 'Terraforming stamps': w.terrain, 'Traffic speed': w.speedKmh.toFixed(0) + ' km/h', 'Approval': Math.round(w.approval) + '%' });
+  $('growth').innerHTML = kv({ 'Demand R / C / O / I': [w.demand.r, w.demand.c, w.demand.o, w.demand.i].map((v) => v.toFixed(2)).join(' / '), 'Growth rate': w.growthRate.toFixed(2), 'Utilities': Object.entries(w.utilities).map(([k, u]) => `${k} ${Math.round(u.demand)}/${u.supply}`).join(', '), 'Money pace': '×' + w.moneyPace });
+  $('zoned').innerHTML = '<tr><th>Zone</th><th class="n">Sides</th><th class="n">Metres</th><th class="n">Free</th></tr>' + Object.entries(w.zoned).map(([z, v]) => `<tr><td>${esc(z)}</td><td class="n">${v.sides}</td><td class="n">${v.metres}</td><td class="n">${v.free}</td></tr>`).join('');
+  $('kinds').innerHTML = '<tr><th>Kind</th><th class="n">Count</th></tr>' + Object.entries(w.kinds).sort((a, b) => b[1] - a[1]).map(([k, n]) => `<tr><td>${esc(k)}</td><td class="n">${n}</td></tr>`).join('');
+  $('players').innerHTML = '<tr><th>Player</th><th>Account</th><th>Seen</th><th>Town</th><th class="n">Plots</th><th class="n">Homes</th><th class="n">Treasury</th><th class="n">Net / hour</th><th class="n">Influence</th><th>Away</th><th></th></tr>' + s.players.map((p) => `<tr>
+      <td><span class="dot${p.online ? ' on' : ''}"></span><b>${esc(p.name)}</b><br><small>${esc(p.id.slice(0, 8))}</small></td>
+      <td>${p.account ? 'since ' + new Date(p.created).toLocaleDateString() + (p.sessions ? `<br><small>${p.sessions} session${p.sessions > 1 ? 's' : ''}</small>` : '') : '<small>browser player<br>(no account)</small>'}</td>
+      <td>${p.online ? 'now' : ago(p.seen)}</td><td>${esc(p.tier)}${p.request ? `<br><small>asked for: ${esc(p.request)}</small>` : ''}</td>
+      <td class="n">${p.plots}</td><td class="n">${p.households}</td><td class="n">${money(p.cash)}</td><td class="n">${money(p.net)}</td><td class="n">${Math.floor(p.influence)}</td>
+      <td>${p.online ? '' : p.awaySeconds >= 900 ? 'books frozen' : Math.round(p.awaySeconds / 60) + ' min'}</td>
+      <td><div class="acts">
+        <button data-act="cash" data-id="${esc(p.id)}" data-ask="Set ${esc(p.name)}'s treasury to (dollars):" data-num>Money…</button>
+        <button data-act="influence" data-id="${esc(p.id)}" data-ask="Set ${esc(p.name)}'s influence to:" data-num>Influence…</button>
+        <button data-act="goto" data-id="${esc(p.id)}">Where?</button>
+        ${p.online ? `<button data-act="kick" data-id="${esc(p.id)}">Kick</button>` : ''}
+        ${p.account ? `<button data-act="reset" data-id="${esc(p.id)}" data-confirm="Give ${esc(p.name)} a new random password and sign them out everywhere?">Reset password</button>` : ''}
+        ${p.plots ? `<button class="danger" data-act="release" data-id="${esc(p.id)}" data-confirm="Give all ${p.plots} of ${esc(p.name)}'s plots back to the map?">Free plots</button>` : ''}
+        ${p.account ? `<button class="danger" data-act="delete" data-id="${esc(p.id)}" data-confirm="Delete ${esc(p.name)}'s account? They will not be able to sign in again.">Delete account</button>` : ''}
+      </div></td></tr>`).join('');
+  $('backups').innerHTML = '<tr><th>When</th><th>Kind</th><th class="n">Size</th><th></th></tr>' + (s.backups.length ? s.backups.map((b) => `<tr><td>${new Date(b.at).toLocaleString()}</td><td>${esc(b.kind)}</td><td class="n">${(b.bytes / 1e6).toFixed(1)} MB</td><td><button class="danger" data-act="restore" data-name="${esc(b.name)}" data-confirm="Replace the live world with this backup and restart the server?">Restore</button></td></tr>`).join('') : '<tr><td colspan="4"><small>None yet.</small></td></tr>');
+  const log = $('log'), atEnd = log.scrollTop + log.clientHeight >= log.scrollHeight - 8;
+  log.textContent = s.log.join('\n');
+  if (atEnd) log.scrollTop = log.scrollHeight;
+}
+
+document.addEventListener('click', async (e) => {
+  const b = e.target.closest('button[data-act]');
+  if (!b) return;
+  const a = { act: b.dataset.act, id: b.dataset.id, name: b.dataset.name };
+  if (b.dataset.confirm && !confirm(b.dataset.confirm)) return;
+  if (b.dataset.ask) { const v = prompt(b.dataset.ask); if (v === null || v === '') return; a.value = 'num' in b.dataset ? Number(v.replace(/[, $]/g, '')) : v; if ('num' in b.dataset && !Number.isFinite(a.value)) return note('That is not a number.'); }
+  const r = await (await fetch('/api/admin/do' + q, { method: 'POST', body: JSON.stringify(a) })).json();
+  note(r.text, a.act === 'reset' || a.act === 'goto');
+  load();
+});
+load();
+setInterval(load, 5000);
+</script>
+</body>
+</html>

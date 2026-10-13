@@ -7,8 +7,27 @@ import type { World, BusRoute } from './world';
  * Save games: the whole world as versioned JSON. Drivers are not saved; they
  * wake up at home and pick up their schedules at the saved time of day.
  */
+export const SAVE_VERSION = 2;
+/**
+ * How to bring an older save up to date, one version at a time: MIGRATIONS[n]
+ * turns a version-n save into version n + 1. When the format changes, raise
+ * SAVE_VERSION and add the step here, so old cities (and the shared region's
+ * file on the server) still load.
+ */
+const MIGRATIONS: Record<number, (d: SaveData) => void> = {
+  // 1 -> 2: terraforming (world.terrain) and per-player money (plots.cashes) arrived. Both are optional when read.
+  1: () => {},
+};
+
+export function migrate(d: SaveData): SaveData {
+  if (!Number.isInteger(d.version) || d.version < 1) throw new Error('This is not a One More Lane save file.');
+  if (d.version > SAVE_VERSION) throw new Error(`This save is from a newer version of the game (save format ${d.version}; this build reads up to ${SAVE_VERSION}).`);
+  while (d.version < SAVE_VERSION) { MIGRATIONS[d.version](d); d.version++; }
+  return d;
+}
+
 export interface SaveData {
-  version: 1;
+  version: number;
   mode: string;
   clock: number;
   savedAt: number;
@@ -23,7 +42,7 @@ export interface SaveData {
 
 export function toSave(w: World, mode: string, clock: number): SaveData {
   return {
-    version: 1, mode, clock, savedAt: Date.now(),
+    version: SAVE_VERSION, mode, clock, savedAt: Date.now(),
     net: w.net.snapshot(),
     buildings: [...w.buildings.values()],
     routes: w.routes,
@@ -36,7 +55,7 @@ export function toSave(w: World, mode: string, clock: number): SaveData {
 
 /** Load a save into a fresh world. */
 export function fromSave(d: SaveData, w: World): void {
-  if (d.version !== 1) throw new Error(`Unknown save version ${d.version}`);
+  migrate(d);
   w.net = RoadNetwork.fromSnapshot(d.net);
   w.buildings = new Map(d.buildings.map((b) => [b.id, b]));
   setNextBuildingId(Math.max(0, ...d.buildings.map((b) => b.id)) + 1);

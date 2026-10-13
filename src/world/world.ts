@@ -9,12 +9,14 @@ import { CAREER, type Career } from './career';
 import { Growth } from './growth';
 import { Plots } from './plots';
 import { Living } from './living';
+import { Goals } from './goals';
 import { curveSamples, roadOverLot } from './buildings';
 import { roadWidth } from '../net/roadTypes';
 import { BULB_R } from '../config';
 import { TUNNEL_RAMP, approachLength, autoBridge, type BridgeChoice, type BridgeStyle } from '../net/bridges';
 import { cubicLength } from '../net/geometry';
-import { waterSpans } from './water';
+import { addStamp, setTerrain, TERRAIN, terrainStamps, waterSpans, wetShare, type Stamp } from './water';
+import { MAP_HALF } from '../config';
 import { planBuildingFacing } from './buildings';
 import { KINDS, blocked, lotCorners, planBuilding, reattach, type Building, type BuildingKind } from './buildings';
 
@@ -41,6 +43,8 @@ export class World {
   readonly growth = new Growth(this);
   /** Pollution, utilities, desirability and income bands. */
   readonly living = new Living(this);
+  /** Town tiers and residents' requests (the shared region). */
+  readonly goals = new Goals(this);
   /** Set in the Master Builder scenario. */
   career: Career | null = null;
   /** Land ownership, in the shared region only (elsewhere you may build anywhere). */
@@ -187,14 +191,53 @@ export class World {
     this.net.setBridge(segId, style);
   }
 
+  // ------------------------------------------------------------ terraforming
+
+  /**
+   * What filling in (or digging out) a disc of radius r at p would cost, or why it can't be done.
+   * You pay for the part that actually changes: filling dry land is free and pointless.
+   */
+  terraformPlan(p: V2, rIn: number, fill: boolean): { cost: number } | { error: string } {
+    const r = Math.max(TERRAIN.minR, Math.min(TERRAIN.maxR, rIn));
+    if (!(Math.abs(p.x) < MAP_HALF - r && Math.abs(p.y) < MAP_HALF - r)) return { error: 'That is off the map.' };
+    if (terrainStamps().length >= TERRAIN.maxStamps) return { error: 'The region has been dug and filled as much as it can be.' };
+    const wet = wetShare(p.x, p.y, r), share = fill ? wet : 1 - wet;
+    if (share < 0.02) return { error: fill ? 'That is dry land already.' : 'That is water already.' };
+    if (!fill) {
+      // Nothing may be flooded: lots, and roads that aren't already bridges or tunnels.
+      for (const b of this.buildings.values()) {
+        const c = lotCorners(b), reach = r + 4 + Math.hypot(b.w, b.d) / 2;
+        if (Math.hypot(b.ox + b.vx * b.d / 2 - p.x, b.oy + b.vy * b.d / 2 - p.y) > reach) continue;
+        if (c.some((q) => dist(q, p) < r + 4) || dist({ x: b.ox + b.vx * b.d / 2, y: b.oy + b.vy * b.d / 2 }, p) < r + 4) return { error: 'A building is in the way.' };
+      }
+      for (const s of this.net.segs.values()) {
+        if (s.bridge || s.tunnel) continue;
+        const c = this.net.cubic(s);
+        if (Math.min(c.p0.x, c.p1.x, c.p2.x, c.p3.x) > p.x + r + 30 || Math.max(c.p0.x, c.p1.x, c.p2.x, c.p3.x) < p.x - r - 30 || Math.min(c.p0.y, c.p1.y, c.p2.y, c.p3.y) > p.y + r + 30 || Math.max(c.p0.y, c.p1.y, c.p2.y, c.p3.y) < p.y - r - 30) continue;
+        const n = Math.max(2, Math.ceil(cubicLength(c) / 4)), reach = r + this.net.halfWidth(s) + 4;
+        for (let k = 0; k <= n; k++) if (dist(bez(c, k / n), p) < reach) return { error: 'A road is in the way.' };
+      }
+    }
+    return { cost: Math.round(Math.PI * r * r * share * (fill ? TERRAIN.fillCost : TERRAIN.digCost)) };
+  }
+
+  /** Fill in or dig out a disc (check `terraformPlan` first). Returns the stamp, for undoing. */
+  terraform(p: V2, r: number, fill: boolean): Stamp {
+    const s: Stamp = { x: Math.round(p.x), y: Math.round(p.y), r: Math.round(Math.max(TERRAIN.minR, Math.min(TERRAIN.maxR, r))), fill };
+    addStamp(s);
+    return s;
+  }
+
   saveState() {
-    return { seed: this.seed, nextRoute: this.nextRoute, plots: this.plots?.save() ?? null };
+    return { seed: this.seed, nextRoute: this.nextRoute, plots: this.plots?.save() ?? null, terrain: [...terrainStamps()] as Stamp[] | undefined, goals: this.goals.save() as ReturnType<Goals['save']> | undefined };
   }
 
   loadState(o: ReturnType<World['saveState']>): void {
     this.seed = o.seed;
     this.nextRoute = o.nextRoute;
     if (o.plots) (this.plots ??= new Plots()).load(o.plots);
+    setTerrain(o.terrain ?? []);
+    this.goals.load(o.goals);
   }
 
   // ------------------------------------------------------------ transit

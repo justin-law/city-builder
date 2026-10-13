@@ -61,6 +61,83 @@ function riverSamples(): { x: number; y: number; hw: number }[] {
 }
 
 let field: Float32Array | null = null;
+/** The map as it was made, before anybody dug or filled anything. */
+let natural: Float32Array | null = null;
+
+/**
+ * Terraforming: a disc of land filled in, or of water dug out. The map's water
+ * is the natural field with every stamp applied in order.
+ */
+export interface Stamp { x: number; y: number; r: number; fill: boolean }
+export const TERRAIN = { minR: 12, maxR: 60, /** dollars per square metre */ fillCost: 55, digCost: 35, maxStamps: 6000 };
+let stamps: Stamp[] = [];
+/** Goes up whenever the water changes (the renderer and the trees watch it). */
+export let terrainVersion = 0;
+/** Grid cells [i0, j0, i1, j1] changed since the renderer last asked. */
+let dirty: [number, number, number, number][] = [];
+
+function press(f: Float32Array, s: Stamp): [number, number, number, number] {
+  // A filled disc leaves land rising to a bank a few metres past its edge; a dug one, water shelving from its rim.
+  const R = s.r + (s.fill ? 40 : 16);
+  const i0 = Math.max(0, Math.floor((s.x - R + MAP_HALF) / WATER_CELL)), i1 = Math.min(N - 1, Math.ceil((s.x + R + MAP_HALF) / WATER_CELL));
+  const j0 = Math.max(0, Math.floor((s.y - R + MAP_HALF) / WATER_CELL)), j1 = Math.min(N - 1, Math.ceil((s.y + R + MAP_HALF) / WATER_CELL));
+  for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+    const d = Math.hypot(-MAP_HALF + i * WATER_CELL - s.x, -MAP_HALF + j * WATER_CELL - s.y);
+    const k = j * N + i;
+    if (s.fill) f[k] = Math.max(FAR, Math.min(f[k], d - s.r));
+    else f[k] = Math.max(f[k], Math.min(s.r - d, 12)); // (ponds stay shallow)
+  }
+  return [i0, j0, i1, j1];
+}
+
+/** Replace all terraforming (a world being loaded, or arriving from the server). */
+export function setTerrain(list: Stamp[]): void {
+  if (!list.length && !stamps.length) return;
+  natural ??= build();
+  // Only the ground under stamps that came or went needs redrawing.
+  const key = (s: Stamp) => `${s.x},${s.y},${s.r},${s.fill}`;
+  const had = new Set(stamps.map(key)), has = new Set(list.map(key));
+  const changed = [...stamps.filter((s) => !has.has(key(s))), ...list.filter((s) => !had.has(key(s)))];
+  if (!changed.length && list.length === stamps.length) return;
+  stamps = [...list];
+  field = natural.slice();
+  for (const s of stamps) press(field, s);
+  for (const s of changed) {
+    const R = s.r + 40, c = (v: number) => Math.max(0, Math.min(N - 1, Math.round((v + MAP_HALF) / WATER_CELL)));
+    dirty.push([c(s.x - R) - 1, c(s.y - R) - 1, c(s.x + R) + 1, c(s.y + R) + 1]);
+  }
+  terrainVersion++;
+}
+
+/** Fill or dig one more disc. */
+export function addStamp(s: Stamp): void {
+  natural ??= build();
+  field ??= natural.slice();
+  if (field === natural) field = natural.slice();
+  stamps.push(s);
+  dirty.push(press(field, s));
+  terrainVersion++;
+}
+
+export const terrainStamps = (): readonly Stamp[] => stamps;
+
+/** The grid cells changed since this was last called. */
+export function takeDirty(): [number, number, number, number][] {
+  const d = dirty;
+  dirty = [];
+  return d;
+}
+
+/** How much of a disc is water now: 0 (all land) to 1 (all water), from a handful of samples. */
+export function wetShare(x: number, y: number, r: number): number {
+  let wet = 0, n = 0;
+  for (let a = -2; a <= 2; a++) for (let b = -2; b <= 2; b++) {
+    if (a * a + b * b > 5) continue;
+    n++;
+    if (waterDepth(x + (a / 2) * r, y + (b / 2) * r) > 0) wet++;
+  }
+  return wet / n;
+}
 
 function build(): Float32Array {
   const f = new Float32Array(N * N).fill(FAR);
@@ -96,7 +173,7 @@ function build(): Float32Array {
 
 /** Metres inside water at (x, y): positive in water, negative on land (down to -60). */
 export function waterDepth(x: number, y: number): number {
-  const f = (field ??= build());
+  const f = (field ??= natural ??= build());
   const gx = (x + MAP_HALF) / WATER_CELL, gy = (y + MAP_HALF) / WATER_CELL;
   if (gx < 0 || gy < 0 || gx >= N - 1 || gy >= N - 1) return x > 0 ? 60 : FAR; // off the map: the sea lies east
   const i = Math.floor(gx), j = Math.floor(gy), fx = gx - i, fy = gy - j;
@@ -108,7 +185,7 @@ export const isWater = (x: number, y: number) => waterDepth(x, y) > 0;
 
 /** Raw grid access for the renderer. */
 export function waterGrid(): { f: Float32Array; n: number; cell: number } {
-  return { f: (field ??= build()), n: N, cell: WATER_CELL };
+  return { f: (field ??= natural ??= build()), n: N, cell: WATER_CELL };
 }
 
 /** Stretches of a curve over water, as curve parameters, with their length in metres. */

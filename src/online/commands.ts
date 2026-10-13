@@ -6,6 +6,7 @@ import { bridgeCost, fmt, RATES, roadCost, tunnelCost } from '../world/economy';
 import { INTERCHANGES, type InterchangeKind } from '../world/interchange';
 import { PLOT_CLASSES } from '../world/plots';
 import { perRealHour } from '../world/treasury';
+import { setTerrain, terrainStamps } from '../world/water';
 import type { World } from '../world/world';
 import { setZone, zoneable, zoneNote, zoneOf, ZONES, type ZoneId } from '../world/zoning';
 
@@ -28,13 +29,16 @@ export type Command =
   | { t: 'route'; stops: V2[] }
   | { t: 'bus'; route: number; act: 'add' | 'remove' | 'delete' }
   | { t: 'restyle'; seg: number; style: BridgeStyle }
-  | { t: 'deal'; id: number; act: 'accept' | 'decline' };
+  | { t: 'deal'; id: number; act: 'accept' | 'decline' }
+  | { t: 'terrain'; p: V2; r: number; fill: boolean }
+  /** Pass on the residents' current request. */
+  | { t: 'skip' };
 
 /**
  * What came of a command. `undo` takes it back and returns the money (or says
  * why it no longer can); it is called for the same player, a little later.
  */
-export type Result = { ok: true; text: string; undo?: () => string | null } | { ok: false; text: string };
+export type Result = { ok: true; text: string; undo?: () => string | null; terrain?: true } | { ok: false; text: string };
 const no = (text: string): Result => ({ ok: false, text });
 const yes = (text: string, undo?: () => string | null): Result => ({ ok: true, text, undo });
 
@@ -312,6 +316,27 @@ export function applyCommand(w: World, cmd: Command): Result {
         plots.cash += cost;
         return null;
       });
+    }
+    case 'terrain': {
+      const r = Number(cmd.r) || 0, fill = !!cmd.fill;
+      const plan = w.terraformPlan(cmd.p, r, fill);
+      if ('error' in plan) return no(plan.error);
+      // The whole disc has to be on your own land.
+      const rim = [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1], [0.7, 0.7], [-0.7, 0.7], [0.7, -0.7], [-0.7, -0.7]].map(([a, b]) => ({ x: cmd.p.x + a * r, y: cmd.p.y + b * r }));
+      const err = rim.map((q) => plots.landError(q)).find((e) => e) ?? short(plan.cost) ?? plots.downtownFee(cmd.p);
+      if (err) return no(err);
+      const s = w.terraform(cmd.p, r, fill);
+      plots.cash -= plan.cost;
+      return { ok: true, terrain: true, text: '', undo: () => {
+        if (!terrainStamps().includes(s)) return 'That has been changed since.';
+        setTerrain(terrainStamps().filter((x) => x !== s));
+        plots.cash += plan.cost;
+        return null;
+      } };
+    }
+    case 'skip': {
+      w.goals.skip(plots.me);
+      return yes('Request set aside. The residents will think of something else within the hour.');
     }
     case 'deal': {
       const d = w.growth.deals.find((x) => x.id === cmd.id && x.for === plots.me);

@@ -13,14 +13,14 @@ import type { World } from '../world/world';
 import { INTERCHANGES, type InterchangeKind, type PlannedRamp } from '../world/interchange';
 import { bridgeCost, fmt, RATES, roadCost, tunnelCost } from '../world/economy';
 import { BRIDGES, BRIDGE_ORDER, type BridgeChoice } from '../net/bridges';
-import { waterSpans } from '../world/water';
+import { TERRAIN, waterSpans } from '../world/water';
 import { CAREER } from '../world/career';
 import { checkMovements } from '../net/movements';
 import { smoothstep } from '../net/geometry';
 import type { View } from '../render/view';
 
 export type JunctionTool = 'signal' | 'priority' | 'stop' | 'roundabout';
-export type ToolId = 'inspect' | 'road' | 'interchange' | 'busRoute' | 'addLane' | 'removeLane' | 'bulldoze' | 'subdivide' | 'zone' | 'claim' | JunctionTool | BuildingKind;
+export type ToolId = 'inspect' | 'fill' | 'dig' | 'road' | 'interchange' | 'busRoute' | 'addLane' | 'removeLane' | 'bulldoze' | 'subdivide' | 'zone' | 'claim' | JunctionTool | BuildingKind;
 export const JUNCTION_TOOLS: Record<JunctionTool, { label: string; title: string }> = {
   signal: { label: 'Traffic lights', title: 'Click a junction: signals take turns by direction, timed to demand' },
   priority: { label: 'Priority road', title: 'Click a junction: the bigger road goes first, side streets wait for a gap' },
@@ -37,6 +37,8 @@ export interface ToolEvents {
   onEscape?(): void;
   /** Zoning was painted (redraw the zone overlay). */
   onZones?(): void;
+  /** Land was filled or dug (redraw the water). */
+  onTerrain?(): void;
 }
 
 const GOOD = 0x58c4ff, BAD = 0xff5544, HILITE = 0xffe066, TUNNEL = 0xb07cff;
@@ -54,6 +56,10 @@ export class Tools {
   /** Zone the Zone tool paints ('none' clears zoning). */
   zoneType: ZoneId | 'none' = 'res-low';
   private zonePainted = 0;
+  /** Radius of the Fill and Dig brushes, in metres ([ and ] change it). */
+  brush = 24;
+  private lastStamp: V2 | null = null;
+  private terrainNote: { spent: number; refused: string | null; n: number } = { spent: 0, refused: null, n: 0 };
   /** Online play: edits are sent to the server as commands instead of being made here. */
   remote: ((cmd: Command) => void) | null = null;
   /** Online: ask the server to take back this player's last edit. */
@@ -145,6 +151,28 @@ export class Tools {
     this.ev.onZones?.();
   }
 
+  setBrush(r: number): void {
+    this.brush = Math.max(TERRAIN.minR, Math.min(TERRAIN.maxR, Math.round(r / 4) * 4));
+    this.ev.onToolChange();
+    this.refresh();
+  }
+
+  /** Fill in or dig out the disc under p (drag to keep going). */
+  private paintTerrain(p: V2): void {
+    if (this.lastStamp && Math.hypot(p.x - this.lastStamp.x, p.y - this.lastStamp.y) < this.brush * 0.6) return;
+    this.lastStamp = p;
+    const w = this.world, fill = this.tool === 'fill', note = this.terrainNote;
+    if (this.remote) { this.remote({ t: 'terrain', p, r: this.brush, fill }); return; }
+    const plan = w.terraformPlan(p, this.brush, fill);
+    if ('error' in plan) { note.refused = plan.error; return; }
+    const land = w.plots ? [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]].map(([a, b]) => w.plots!.landError({ x: p.x + a * this.brush, y: p.y + b * this.brush })).find((e) => e) : null;
+    const err = land ?? w.economy.trySpend(plan.cost, 'construction');
+    if (err) { note.refused = err; return; }
+    w.terraform(p, this.brush, fill);
+    note.spent += plan.cost; note.n++;
+    this.ev.onTerrain?.();
+  }
+
   setInterchange(k: InterchangeKind): void {
     this.ixKind = k;
     this.setTool('interchange');
@@ -177,6 +205,12 @@ export class Tools {
       const p = this.view.pick(e.clientX, e.clientY, 0);
       if (p) this.paintZone(p);
     }
+    if ((this.tool === 'fill' || this.tool === 'dig') && e.button === 0 && e.target === this.view.renderer.domElement) {
+      this.terrainNote = { spent: 0, refused: null, n: 0 };
+      this.lastStamp = null;
+      const p = this.view.pick(e.clientX, e.clientY, 0);
+      if (p) this.paintTerrain(p);
+    }
   };
 
   private onMove = (e: PointerEvent) => {
@@ -193,6 +227,7 @@ export class Tools {
     if (e.target !== this.view.renderer.domElement && !this.drag) return;
     this.mouse = this.view.pick(e.clientX, e.clientY, this.tool === 'road' ? Math.max(0, this.level) * LEVEL_H : 0);
     if (this.drag && this.drag.button === 0 && this.tool === 'zone' && this.mouse) { this.drag.moved = true; this.paintZone(this.mouse); }
+    if (this.drag && this.drag.button === 0 && (this.tool === 'fill' || this.tool === 'dig') && this.mouse) { this.drag.moved = true; this.paintTerrain(this.mouse); }
     this.refresh();
   };
 
@@ -206,6 +241,15 @@ export class Tools {
       } else if (this.zoneRefused) this.ev.onMessage(this.zoneRefused, true);
       this.zonePainted = 0;
       this.zoneRefused = null;
+      return;
+    }
+    if ((this.tool === 'fill' || this.tool === 'dig') && d?.button === 0) {
+      const note = this.terrainNote;
+      if (note.n) {
+        this.world.commit(); // one undo step per stroke
+        this.ev.onMessage(`${this.tool === 'fill' ? 'Land filled in' : 'Water dug out'} for $${fmt(note.spent)}.`);
+      } else if (note.refused) this.ev.onMessage(note.refused, true);
+      this.terrainNote = { spent: 0, refused: null, n: 0 };
       return;
     }
     if (!d || d.moved) return;
@@ -230,6 +274,7 @@ export class Tools {
       this.ev.onMessage(`Interchange size ${Math.round(this.ixScale * 100)}%`);
       this.refresh();
     }
+    else if ((k === ']' || k === '[') && (this.tool === 'fill' || this.tool === 'dig')) this.setBrush(this.brush + (k === ']' ? 4 : -4));
     else if ((k === 'pageup' || k === ']') && this.tool === 'road') { this.level = Math.min(2, this.level + 1); this.ev.onToolChange(); this.refresh(); }
     else if ((k === 'pagedown' || k === '[') && this.tool === 'road') { this.level = Math.max(-1, this.level - 1); this.ev.onToolChange(); this.refresh(); }
     else if (k === 'f' && this.tool === 'interchange') { this.ixFlip = !this.ixFlip; this.ev.onMessage(this.ixFlip ? 'Flipped: loops on the exits' : 'Loops on the entries'); this.refresh(); }
@@ -532,7 +577,7 @@ export class Tools {
         this.applyJunction(j, this.tool);
         break;
       }
-      case 'zone': break; // painting happens on pointer down/move
+      case 'zone': case 'fill': case 'dig': break; // painting happens on pointer down/move
       case 'claim': {
         const plots = w.plots;
         if (!plots) break;
@@ -543,7 +588,7 @@ export class Tools {
         break;
       }
       default: {
-        const plan = w.planAt(this.tool, p);
+        const plan = w.planAt(this.tool as BuildingKind, p);
         if (!plan) { this.ev.onMessage('Must face a street, avenue or stroad', true); break; }
         if (!plan.ok) { this.ev.onMessage('Blocked by a road or another lot', true); break; }
         const centre = { x: plan.b.ox + plan.b.vx * plan.b.d / 2, y: plan.b.oy + plan.b.vy * plan.b.d / 2 };
@@ -581,7 +626,7 @@ export class Tools {
       case 'subdivide': send({ t: 'subdivide', p }); return;
       case 'claim': if (this.world.plots) send({ t: 'claim', plot: this.world.plots.at(p) }); return;
       case 'signal': case 'priority': case 'stop': send({ t: 'control', p, control: this.tool }); return;
-      case 'inspect': case 'zone': return; // painting happens on pointer down/move
+      case 'inspect': case 'zone': case 'fill': case 'dig': return; // painting happens on pointer down/move
       case 'roundabout': send({ t: 'roundabout', p }); return;
       case 'interchange': {
         const fit = this.world.fitInterchange(this.ixKind, p, this.ixFlip, this.ixScale);
@@ -598,7 +643,7 @@ export class Tools {
         this.ev.onMessage(this.pts.length === 1 ? 'First stop placed. Add more stops, then click the first stop again to close the loop.' : `Stop ${this.pts.length} placed`);
         return;
       }
-      default: send({ t: 'place', kind: this.tool, p });
+      default: send({ t: 'place', kind: this.tool as BuildingKind, p });
     }
   }
 
@@ -694,6 +739,11 @@ export class Tools {
       this.marker(stop, 0, hit ? GOOD : BAD, 4);
       return;
     }
+    if (this.tool === 'fill' || this.tool === 'dig') {
+      const plan = w.terraformPlan(p, this.brush, this.tool === 'fill');
+      this.marker(p, 0, 'error' in plan ? BAD : this.tool === 'fill' ? 0xd9c58a : GOOD, this.brush);
+      return;
+    }
     if (this.tool === 'zone') {
       const tgt = this.zoneTarget(p);
       if (tgt) {
@@ -718,7 +768,7 @@ export class Tools {
       return;
     }
     if (this.tool !== 'inspect' && this.tool !== 'claim') {
-      const plan = w.planAt(this.tool, p);
+      const plan = w.planAt(this.tool as BuildingKind, p);
       if (plan) this.lot(plan.b, plan.ok ? GOOD : BAD);
     }
   }
@@ -832,6 +882,10 @@ export class Tools {
       if (plots.owned.has(this.hoverPlot)) return 'Your land';
       const cls = PLOT_CLASSES[plots.classOf(this.hoverPlot)], err = plots.claimError(this.hoverPlot), cost = plots.claimCost(this.hoverPlot);
       return err ?? `${cls.name} plot · ${cost ? `${cost} influence` : 'free (your first)'} · ${cls.blurb}`;
+    }
+    if ((this.tool === 'fill' || this.tool === 'dig') && this.mouse) {
+      const plan = this.world.terraformPlan(this.mouse, this.brush, this.tool === 'fill');
+      return 'error' in plan ? plan.error : `${this.tool === 'fill' ? 'Fill in' : 'Dig out'} ${this.brush * 2} m across · $${fmt(plan.cost)} · drag to keep going`;
     }
     if (this.tool === 'interchange' && this.mouse) {
       const fit = this.world.fitInterchange(this.ixKind, this.mouse, this.ixFlip, this.ixScale);

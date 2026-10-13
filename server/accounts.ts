@@ -99,6 +99,36 @@ export class Accounts {
     return a ? { id: a.id, name: a.name } : null;
   }
 
+  /** Every account, without its secrets (for the admin page). */
+  list(): { id: string; name: string; created: number; sessions: number }[] {
+    const n = new Map<string, number>();
+    for (const s of this.sessions.values()) n.set(s.id, (n.get(s.id) ?? 0) + 1);
+    return [...this.byId.values()].map((a) => ({ id: a.id, name: a.name, created: a.created, sessions: n.get(a.id) ?? 0 }));
+  }
+
+  /** Give an account a new random password and sign it out everywhere. Returns the password, to pass on to its owner. */
+  resetPassword(id: string): string | null {
+    const a = this.byId.get(id);
+    if (!a) return null;
+    const password = crypto.randomBytes(9).toString('base64url');
+    a.salt = crypto.randomBytes(16).toString('hex');
+    a.hash = scrypt(password, a.salt);
+    for (const [h, s] of this.sessions) if (s.id === id) this.sessions.delete(h);
+    this.save();
+    return password;
+  }
+
+  /** Delete an account (its land stays under its id until somebody is given it). */
+  remove(id: string): boolean {
+    const a = this.byId.get(id);
+    if (!a) return false;
+    this.byId.delete(id);
+    this.byName.delete(a.name.toLowerCase());
+    for (const [h, s] of this.sessions) if (s.id === id) this.sessions.delete(h);
+    this.save();
+    return true;
+  }
+
   signOut(token: unknown): void {
     if (typeof token === 'string' && this.sessions.delete(sha(token))) this.save();
   }

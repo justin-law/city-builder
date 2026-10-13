@@ -102,6 +102,23 @@ export class Plots {
     this.cashes.set(player, this.cashOf(player) + amount);
   }
 
+  influenceOf(player: string): number {
+    return this.influences.get(player) ?? INFLUENCE.start;
+  }
+
+  /** Add to (or set) a player's influence. */
+  grant(player: string, amount: number, set = false): void {
+    this.influences.set(player, set ? amount : this.influenceOf(player) + amount);
+  }
+
+  /** Give all of a player's plots back to the map. Returns how many. */
+  release(player: string): number {
+    let n = 0;
+    for (const [k, who] of [...this.owner]) if (who === player) { this.owner.delete(k); n++; }
+    this.as(this.me);
+    return n;
+  }
+
   /** Who holds the land at p, if anyone. */
   ownerAt(p: V2): string | undefined {
     return this.owner.get(this.at(p));

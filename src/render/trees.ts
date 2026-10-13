@@ -263,10 +263,11 @@ export class Trees {
   }
 
   /** Note where roads, lots and paving are (skipped when nothing changed) and re-plant the tiles they touch. */
-  update(net: RoadNetwork, buildings: Map<number, Building>, buildingVersion: number, urban?: Set<number>): void {
-    const key = `${net.version}:${buildingVersion}:${buildings.size}`;
+  update(net: RoadNetwork, buildings: Map<number, Building>, buildingVersion: number, urban?: Set<number>, terrain: readonly { x: number; y: number; r: number }[] = []): void {
+    const key = `${net.version}:${buildingVersion}:${buildings.size}:${terrain.length}`;
     if (key === this.key) return;
     this.key = key;
+    urban ??= this.urban;
     const free = this.free.fill(1);
     const mark = (x: number, y: number, r: number) => {
       const i0 = Math.floor((x - r + MAP_HALF) / CELL), i1 = Math.floor((x + r + MAP_HALF) / CELL);
@@ -291,6 +292,8 @@ export class Trees {
       const r = Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)) / 2 + (dense ? 12 : 2);
       mark(cx, cy, r);
     }
+    // Dug or filled ground is bare: no woods in a new pond, none yet on new land.
+    for (const s of terrain) mark(s.x, s.y, s.r + 6);
     this.urban = urban;
     for (const t of this.tiles) if (t) this.refresh(t);
   }

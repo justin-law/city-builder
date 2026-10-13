@@ -20,11 +20,15 @@ import { VEHICLE_FLOATS, type FromServer, type PlayerInfo, type ToServer } from 
 import { junctionInfo, occupancies, segVolumes, signalLights, type HeadRefs } from '../src/sim/report';
 import { TrafficSim } from '../src/sim/traffic';
 import { MONEY, splitAtPlotBorders } from '../src/world/plots';
-import { perRealHour, Treasury, type Flow } from '../src/world/treasury';
+import { flowNet, perRealHour, Treasury, type Flow } from '../src/world/treasury';
 import { fmt } from '../src/world/economy';
 import { Accounts } from './accounts';
 import { buildRegion } from '../src/world/region';
-import { fromSave, toSave, type SaveData } from '../src/world/save';
+import { fromSave, SAVE_VERSION, toSave, type SaveData } from '../src/world/save';
+import { TIER_INFLUENCE, TIERS } from '../src/world/goals';
+import { handleAdmin, serverLog, type AdminContext } from './admin';
+import { Backups } from './backups';
+import { terrainStamps } from '../src/world/water';
 import { World } from '../src/world/world';
 
 const PORT = Number(process.env.PORT ?? 8787);
@@ -39,10 +43,22 @@ const world = new World();
 const sim = new TrafficSim();
 const names = new Map<string, string>();
 let startClock: number | null = null;
+/** When each player was last connected (real time). */
+const seen = new Map<string, number>();
+const backups = new Backups(DATA);
 if (fs.existsSync(FILE)) {
-  const d = JSON.parse(fs.readFileSync(FILE, 'utf8')) as { save: SaveData; players: [string, string][] };
-  fromSave(d.save, world);
+  backups.take('start'); // before anything is changed or written: a bad deploy can always be rolled back
+  let d: { save: SaveData; players: [string, string][]; seen?: [string, number][] };
+  try {
+    d = JSON.parse(fs.readFileSync(FILE, 'utf8')) as typeof d;
+    fromSave(d.save, world); // (brings older save formats up to date: see migrate in save.ts)
+  } catch (e) {
+    // Never start a fresh world over one that failed to load: stop, and leave the file for a person to look at.
+    console.error(`Could not load ${FILE}. The file has been left alone; a copy is in ${path.join(DATA, 'backups')}.`, e);
+    process.exit(1);
+  }
   for (const [id, name] of d.players) names.set(id, name);
+  for (const [id, t] of d.seen ?? []) seen.set(id, t);
   startClock = d.save.clock;
   console.log(`Loaded ${FILE}: ${world.buildings.size} buildings, ${world.net.segs.size} road segments, ${names.size} players`);
 } else {
@@ -67,14 +83,18 @@ if (startClock !== null) sim.gameTime = startClock;
 function save(): void {
   fs.mkdirSync(DATA, { recursive: true });
   const tmp = FILE + '.tmp';
-  fs.writeFileSync(tmp, JSON.stringify({ save: toSave(world, 'region', sim.gameTime), players: [...names] }));
+  fs.writeFileSync(tmp, JSON.stringify({ save: toSave(world, 'region', sim.gameTime), players: [...names], seen: [...seen] }));
   fs.renameSync(tmp, FILE);
+  savedAt = Date.now();
 }
+
+let savedAt = 0;
+setInterval(() => { save(); backups.take('daily'); }, 24 * 3600 * 1000);
 
 // ---------------------------------------------------------------- players
 interface Client { ws: WebSocket; id: string; known: Set<number>; view: { x0: number; x1: number; y0: number; y1: number } | null; deals: string }
 /** Each player's last few edits that can still be taken back (kept until the server restarts). */
-const undos = new Map<string, { at: number; undo: () => string | null }[]>();
+const undos = new Map<string, { at: number; undo: () => string | null; terrain?: boolean }[]>();
 const UNDO_KEEP = 20, UNDO_MS = 10 * 60 * 1000;
 const clients = new Set<Client>();
 const send = (c: Client, m: FromServer) => { if (c.ws.readyState === c.ws.OPEN) c.ws.send(JSON.stringify(m)); };
@@ -84,7 +104,7 @@ const online = () => new Set([...clients].map((c) => c.id));
 function playerList(): PlayerInfo[] {
   const on = online(), count = new Map<string, number>();
   for (const who of plots.owner.values()) count.set(who, (count.get(who) ?? 0) + 1);
-  return [...names].map(([id, name]) => ({ id, name, online: on.has(id), plots: count.get(id) ?? 0 }));
+  return [...names].map(([id, name]) => ({ id, name, online: on.has(id), plots: count.get(id) ?? 0, tier: TIERS[world.goals.tierOf(id)].name }));
 }
 
 let junctions = { nodes: [] as number[], control: [] as number[], heads: [] as number[] };
@@ -119,6 +139,22 @@ let saveSoon: ReturnType<typeof setTimeout> | undefined;
 
 // ---------------------------------------------------------------- the clock
 world.growth.onBonus = (amount, deal) => { if (deal.for) plots.pay(deal.for, amount); };
+/** Tiers and requests: promote, pay, ask; then tell each player where their town stands. */
+function goalsHour(): void {
+  const on = online();
+  for (const p of on) plots.grant(p, world.goals.tierOf(p) * TIER_INFLUENCE);
+  const before = playerList().map((p) => p.tier).join();
+  const news = world.goals.hour(on, (p, cash, influence) => { plots.pay(p, cash); plots.grant(p, influence); }, (p) => names.get(p) ?? 'A mayor');
+  for (const n of news) {
+    for (const c of clients) {
+      if (c.id === n.player) send(c, { type: 'news', text: n.text });
+      else if (n.all) send(c, { type: 'news', text: n.all });
+    }
+  }
+  if (playerList().map((p) => p.tier).join() !== before) all({ type: 'players', players: playerList() });
+  for (const c of clients) send(c, { type: 'goals', goals: world.goals.view(c.id) });
+}
+
 /** Tell each player about the corporate offers on their land, when they change. */
 function sendDeals(): void {
   for (const c of clients) {
@@ -139,6 +175,7 @@ world.economy.onHour = (h) => {
   for (const text of news) if (!/offer for you/.test(text)) all({ type: 'news', text });
   sendDeals();
   plots.hour(online());
+  goalsHour();
   const homes: number[] = [];
   for (const b of world.buildings.values()) if (b.households > 0) homes.push(b.id, b.wealth ?? 1, b.desire ?? 60);
   all({ type: 'homes', homes });
@@ -263,8 +300,61 @@ function api(req: http.IncomingMessage, res: http.ServerResponse, what: string):
   });
 }
 
+// ---------------------------------------------------------------- the admin page (see admin.ts)
+const admin: AdminContext = {
+  state() {
+    const on = online(), accts = new Map(accounts.list().map((a) => [a.id, a]));
+    const ids = new Set([...names.keys(), ...plots.owner.values()]);
+    return {
+      server: { uptime: process.uptime(), memoryMb: Math.round(process.memoryUsage().rss / 1e6), stepMs: sim.lastStepMs, savedAt, saveVersion: SAVE_VERSION, online: clients.size, locked: !!process.env.ADMIN_KEY },
+      world: { ...debugReport(), vehicles: sim.n, segments: world.net.segs.size, terrain: terrainStamps().length },
+      players: [...ids].map((id) => {
+        const v = world.goals.view(id), a = accts.get(id);
+        return {
+          id, name: names.get(id) ?? '(unnamed)', online: on.has(id), seen: seen.get(id) ?? 0, account: !!a, created: a?.created ?? 0, sessions: a?.sessions ?? 0,
+          plots: v.town.plots, households: v.town.households, tier: v.name, request: v.request?.kind ?? '',
+          cash: plots.cashOf(id), influence: plots.influenceOf(id), net: perRealHour(flowNet(treasury.flowOf(id))), awaySeconds: plots.away.get(id)?.seconds ?? 0,
+        };
+      }).sort((a, b) => Number(b.online) - Number(a.online) || b.plots - a.plots || b.seen - a.seen),
+      backups: backups.list(),
+      log: serverLog,
+    };
+  },
+  saveFile() { save(); return fs.readFileSync(FILE, 'utf8'); },
+  act(a) {
+    const id = String(a.id ?? ''), name = names.get(id) ?? id.slice(0, 8), value = Number(a.value);
+    const known = () => { if (!names.has(id) && ![...plots.owner.values()].includes(id)) throw new Error('No such player.'); };
+    switch (a.act) {
+      case 'save': save(); return 'Saved.';
+      case 'backup': save(); return `Backed up as ${backups.take('manual')}.`;
+      case 'announce': all({ type: 'news', text: String(a.value ?? '').slice(0, 200) }); return `Told ${clients.size} player${clients.size === 1 ? '' : 's'}.`;
+      case 'cash': known(); if (!Number.isFinite(value)) throw new Error('Not a number.'); plots.pay(id, value - plots.cashOf(id)); return `${name}'s treasury is now $${fmt(value)}.`;
+      case 'influence': known(); if (!Number.isFinite(value)) throw new Error('Not a number.'); plots.grant(id, value, true); return `${name}'s influence is now ${Math.floor(value)}.`;
+      case 'kick': for (const c of clients) if (c.id === id) c.ws.close(); return `${name} disconnected (they can come straight back).`;
+      case 'goto': {
+        known();
+        const mine = [...plots.owner].filter(([, who]) => who === id).map(([k]) => plots.corner(k));
+        return mine.length ? `${name}'s plots (south-west corners): ${mine.map((c) => `${c.x}, ${c.y}`).join(' · ')}` : `${name} holds no land.`;
+      }
+      case 'reset': { const pw = accounts.resetPassword(id); if (!pw) throw new Error('No such account.'); for (const c of clients) if (c.id === id) c.ws.close(); return `${name}'s new password: ${pw}`; }
+      case 'release': { known(); const n = plots.release(id); world.commit(); all({ type: 'players', players: playerList() }); return `${n} plot${n === 1 ? '' : 's'} of ${name}'s given back to the map.`; }
+      case 'delete': if (!accounts.remove(id)) throw new Error('No such account.'); for (const c of clients) if (c.id === id) c.ws.close(); return `${name}'s account deleted. Their land is still held under the id; free the plots to release it.`;
+      case 'restore': {
+        save();
+        backups.take('before-restore');
+        if (!backups.restore(String(a.name ?? ''))) throw new Error('No such backup.');
+        console.log('Restored a backup: restarting.');
+        setTimeout(() => process.exit(0), 300); // (no save on the way out: the restored files are the world now; the host starts us again)
+        return 'Restored. The server is restarting: reload in a few seconds.';
+      }
+    }
+    throw new Error('Unknown action.');
+  },
+};
+
 const server = http.createServer((req, res) => {
   const url = new URL(req.url ?? '/', 'http://x');
+  if (handleAdmin(req, res, url, admin)) return;
   if (url.pathname.startsWith('/api/')) { api(req, res, url.pathname.slice(5)); return; }
   if (url.pathname === '/debug') { res.setHeader('Content-Type', 'application/json'); res.end(JSON.stringify(debugReport(), null, 1)); return; }
   if (url.pathname === '/health') { res.end(JSON.stringify({ players: clients.size, buildings: world.buildings.size, vehicles: sim.n, stepMs: sim.lastStepMs })); return; }
@@ -288,7 +378,10 @@ wss.on('connection', (ws) => {
       clients.add(c);
       send(c, { type: 'welcome', you: who.id, name: who.name, players: playerList() });
       sendWorld(c);
+      if (terrainStamps().length) send(c, { type: 'terrain', all: [...terrainStamps()] });
       sendDeals();
+      send(c, { type: 'goals', goals: world.goals.view(who.id) });
+      seen.set(who.id, Date.now());
       all({ type: 'players', players: playerList() });
       const earned = treasury.returned(who.id);
       if (Math.abs(earned) >= 1) send(c, { type: 'news', text: `While you were away your town ${earned >= 0 ? 'brought in' : 'cost you'} $${fmt(Math.abs(earned))}. (It keeps its books for ${MONEY.idleSeconds / 60} minutes after you leave.)` });
@@ -303,10 +396,18 @@ wss.on('connection', (ws) => {
       plots.as(c.id);
       let r: ReturnType<typeof applyCommand>;
       try { r = applyCommand(world, m.cmd); } catch (e) { r = { ok: false, text: 'That did not work.' }; console.error('command failed', m.cmd, e); }
-      if (r.ok) {
+      if (r.ok && r.terrain) { // the shoreline moved: nothing for the traffic to hear about, so no full update
+        all({ type: 'terrain', add: [terrainStamps()[terrainStamps().length - 1]] });
+        clearTimeout(saveSoon);
+        saveSoon = setTimeout(save, 10_000);
+        const mine = undos.get(c.id) ?? undos.set(c.id, []).get(c.id)!;
+        mine.push({ at: Date.now(), undo: r.undo!, terrain: true });
+        if (mine.length > UNDO_KEEP) mine.shift();
+      } else if (r.ok) {
         world.commit();
         if (m.cmd.t === 'claim') all({ type: 'players', players: playerList() });
         if (m.cmd.t === 'deal') sendDeals();
+        if (m.cmd.t === 'skip' || m.cmd.t === 'claim') send(c, { type: 'goals', goals: world.goals.view(c.id) });
         if (r.undo) {
           const mine = undos.get(c.id) ?? undos.set(c.id, []).get(c.id)!;
           mine.push({ at: Date.now(), undo: r.undo });
@@ -320,13 +421,15 @@ wss.on('connection', (ws) => {
       plots.as(c.id);
       let err: string | null;
       try { err = last.undo(); } catch (e) { err = 'That could not be undone.'; console.error('undo failed', e); }
-      if (!err) world.commit();
+      if (!err && last.terrain) all({ type: 'terrain', all: [...terrainStamps()] });
+      else if (!err) world.commit();
       send(c, { type: 'result', ok: !err, text: err ?? 'Undone. The money is back in your treasury.' });
     }
   });
   ws.on('close', () => {
     if (!c) return;
     clients.delete(c);
+    seen.set(c.id, Date.now());
     all({ type: 'players', players: playerList() });
     console.log(`${names.get(c.id)} left (${clients.size} online)`);
   });

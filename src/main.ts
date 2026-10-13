@@ -15,7 +15,8 @@ import { holeMaterial, toonMaterial } from './render/toon';
 import { shadowOf } from './render/shadows';
 import { Trees } from './render/trees';
 import { buildUrbanGround, urbanCells } from './render/urban';
-import { buildWaterGeometry } from './render/water';
+import { WaterMesh } from './render/water';
+import { terrainStamps, terrainVersion } from './world/water';
 import { buildZoneGeometry, markingMaterial, roadParts, segmentChunk, TrafficOverlay } from './render/roadMesh';
 import { ZONES } from './world/zoning';
 import { View } from './render/view';
@@ -116,8 +117,18 @@ view.scene.add(demolitions.group);
 // Ground shadows: twins of the meshes that stand up from the ground (see shadows.ts).
 shadows.add(roadShadows, lotShadows, trees.shadows, cars.shadow, buses.shadow, trucks.shadow);
 view.scene.add(shadows);
-const water = new THREE.Mesh(buildWaterGeometry(), staticMat); // rivers, lakes and the sea never change
+const waterMesh = new WaterMesh(staticMat); // rivers, lakes and the sea: redrawn only where somebody digs or fills
+const water = waterMesh.group;
 view.scene.add(water);
+let seenTerrain = terrainVersion;
+/** The shoreline moved (terraforming): redraw the water there, and clear the trees from it. */
+function terrainChanged(): void {
+  if (seenTerrain === terrainVersion) return;
+  seenTerrain = terrainVersion;
+  waterMesh.update();
+  trees.update(world.net, world.buildings, world.version, undefined, terrainStamps());
+  view.invalidate();
+}
 
 // ---- simulation worker
 const worker = new Worker(new URL('./sim/worker.ts', import.meta.url), { type: 'module' });
@@ -130,6 +141,7 @@ const tools = new Tools(world, view, {
   onToolChange: () => hud.onToolChange(),
   onEscape: () => hud.toggleMenu(),
   onZones: () => rebuildZones(),
+  onTerrain: () => terrainChanged(),
 });
 const hud = new Hud(world, tools, (s) => send({ type: 'speed', speed: s }), () => {
   mapView = mapView === 'none' ? 'traffic' : mapView === 'traffic' ? 'pollution' : 'none';
@@ -245,7 +257,9 @@ world.onChange = () => {
   const cells = urbanCells(world.buildings.values());
   urban.geometry.dispose();
   urban.geometry = buildUrbanGround(cells);
-  trees.update(world.net, world.buildings, world.version, cells);
+  seenTerrain = terrainVersion;
+  waterMesh.update();
+  trees.update(world.net, world.buildings, world.version, cells, terrainStamps());
   view.scene.remove(transit);
   transit = buildTransit(world.routes);
   view.scene.add(transit);
@@ -365,6 +379,7 @@ if (mode === 'online') {
   await joinRegion({
     world, view, hud, tools, signals, fleets: [cars, trucks, buses], params, bootBody,
     booted: () => booted,
+    terrainChanged,
     trafficChanged: () => {
       if (overlay && overlayOn && !overlayStale && hud.edgeRatio?.length) { overlay.update(hud.edgeRatio, hud.edgeVol ?? undefined); view.invalidate(); }
     },

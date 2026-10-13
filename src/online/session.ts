@@ -5,6 +5,7 @@ import type { SignalMesh } from '../render/signalMesh';
 import type { View } from '../render/view';
 import type { Hud } from '../ui/hud';
 import { Plots } from '../world/plots';
+import { addStamp, setTerrain } from '../world/water';
 import type { World } from '../world/world';
 import { Connection, Fleet } from './client';
 import { VEHICLE_FLOATS, type FromServer, type PlayerInfo } from './protocol';
@@ -21,6 +22,8 @@ export interface Game {
   params: URLSearchParams;
   /** The loading screen's body, for signing in and for saying what is wrong while joining. */
   bootBody: HTMLElement;
+  /** The shoreline moved: redraw the water. */
+  terrainChanged(): void;
   /** New road speeds and volumes are in the HUD: recolour the traffic view if it is showing. */
   trafficChanged(): void;
   /** Has the game left the loading screen? */
@@ -133,6 +136,10 @@ export async function joinRegion(g: Game): Promise<void> {
         }
         world.living.bands = bands;
         if (n) world.living.desirability = sum / n;
+      } else if (m.type === 'terrain') {
+        if (m.all) setTerrain(m.all);
+        for (const s of m.add ?? []) addStamp(s);
+        g.terrainChanged();
       } else if (m.type === 'deals') {
         if (m.deals.length > world.growth.deals.length) hud.news('A corporation has an offer for you.');
         world.growth.deals = m.deals;
