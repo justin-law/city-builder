@@ -35,7 +35,7 @@ const SUBDIVISION_NAMES = [
   'Whispering Pines Estates', 'Eagle Crest', 'Meadowbrook Commons', 'Fox Run', 'Willow Creek Reserve', 'Stonegate',
   'Heritage Oaks', 'Sunset Ridge', 'The Preserve at Quail Hollow', 'Brookfield Glen', 'Autumn Chase', 'Copper Canyon Villas',
 ];
-const BRAND: Record<BuildingKind, string> = { house: 'A developer', rowhouse: 'A developer', apartments: 'A developer', megamart: 'MegaMart', office: 'SYNERGY PARK', tower: 'A developer', strip: 'A mall developer', shops: 'Main Street', burger: 'A fast-food chain', gas: 'Gulp Gas', school: 'The school district', warehouse: 'A logistics firm', factory: 'A manufacturer', power: 'The power company', waterworks: 'The water board', landfill: 'The county' };
+const BRAND: Record<BuildingKind, string> = { house: 'A developer', rowhouse: 'A developer', apartments: 'A developer', megamart: 'MegaMart', office: 'SYNERGY PARK', tower: 'A developer', strip: 'A mall developer', shops: 'Main Street', burger: 'A fast-food chain', gas: 'Gulp Gas', school: 'The school district', warehouse: 'A logistics firm', factory: 'A manufacturer', power: 'The power company', waterworks: 'The water board', landfill: 'The county', smalloffice: 'A local firm' };
 
 /** Households per store before another one opens. */
 const RETAIL_PER: Partial<Record<BuildingKind, number>> = { gas: 90, burger: 120, shops: 110, strip: 170, megamart: 450 };
@@ -110,8 +110,10 @@ export class Growth {
     setTowerScale(0.8 + houses / 2500);
     if (workers - jobs > 40 && this.rnd() < 0.3 * m) {
       // Office zoning decides where: towers near downtown, office parks out by the highway, a new downtown on office-zoned streets.
-      const b = (downtown && this.rnd() < 0.7 ? this.placeCommercial('tower', downtown, 600) : null) ?? this.placeCommercial('office') ?? this.placeCommercial('tower');
-      if (b) news.push(b.kind === 'tower' && b.jobs < 50 ? 'A downtown lot becomes parking.' : b.kind === 'tower' ? `A ${Math.round(Math.max(...b.blocks.map((k) => (k.y0 ?? 0) + k.h)))} m tower rises downtown: ${b.jobs} jobs.` : `${KINDS.office.name} opened: ${b.jobs} jobs, ${b.spaces.length} parking spaces.`);
+      // Small practices and low-rises open anywhere that is zoned for it; the big employers follow below.
+      const b = (this.rnd() < 0.4 ? this.placeCommercial('smalloffice') : null)
+        ?? (downtown && this.rnd() < 0.7 ? this.placeCommercial('tower', downtown, 600) : null) ?? this.placeCommercial('office') ?? this.placeCommercial('tower') ?? this.placeCommercial('smalloffice');
+      if (b) news.push(b.kind === 'tower' && b.jobs < 50 ? 'A downtown lot becomes parking.' : b.kind === 'tower' ? `A ${Math.round(Math.max(...b.blocks.map((k) => (k.y0 ?? 0) + k.h)))} m tower rises downtown: ${b.jobs} jobs.` : `${b.sign?.text ?? KINDS[b.kind].name} opened: ${b.jobs} jobs, ${b.spaces.length} parking spaces.`);
     }
     // ---- apartments on high-density residential frontage when housing is short (clustering near downtown)
     for (let k = 0; k < (want > 10 ? 3 : 1); k++) {
@@ -225,6 +227,11 @@ export class Growth {
       const b = this.placeCommercial(kind);
       if (b) news.push(`${b.sign?.text ?? KINDS[kind].name} opened: ${b.jobs} jobs, and trucks at all hours.`);
     }
+    // Small offices while there are more workers than jobs.
+    if (this.demand.o > 0.05 && this.rnd() < (0.3 + 0.6 * this.demand.o) * m * share * 3) {
+      const b = this.placeCommercial('smalloffice');
+      if (b) news.push(`${b.sign?.text ?? KINDS.smalloffice.name} opened: ${b.jobs} jobs.`);
+    }
     // Apartments on high-density frontage, about one block a game hour while people are queueing to move in.
     if (this.rnd() < m * share * 2) {
       const b = this.placeCommercial('apartments');
@@ -287,7 +294,7 @@ export class Growth {
     const net = this.world.net, used = this.usedFrontage();
     const len = dist(net.cubic(s).p0, net.cubic(s).p3);
     const big = s.type === 'avenue' || s.type === 'stroad';
-    const smallest: Record<ZoneId, number> = { 'res-low': 18, 'res-med': 18, 'res-high': 46, commercial: big ? 44 : 40, office: big ? 130 : 54, industrial: 116 };
+    const smallest: Record<ZoneId, number> = { 'res-low': 18, 'res-med': 18, 'res-high': 46, commercial: big ? 44 : 40, office: 40, industrial: 116 };
     return ([1, -1] as const).map((side) => {
       const zone = zoneOf(s, side), free = Math.max(0, len - (used.get(s.id * 2 + (side === 1 ? 1 : 0)) ?? 0));
       const d = this.demand;
@@ -297,7 +304,7 @@ export class Growth {
       else if (zone === 'industrial' && !big) note = 'Industry needs an avenue or stroad.';
       else if (free < smallest[zone] + 2 * EDGE) note = 'Full: no room for another lot.';
       else if (zone === 'commercial') note = d.c > 0.05 ? (big ? 'Shops are looking: one should open soon.' : 'Only small shop rows open on a street.') : 'The city has all the shops it needs for now.';
-      else if (zone === 'office') note = d.o > 0.05 ? (big ? 'Employers are looking.' : 'On a street, only towers next to a downtown.') : 'No demand: there are more jobs than workers.';
+      else if (zone === 'office') note = d.o > 0.05 ? (big ? 'Employers are looking.' : 'Small offices open on a street.') : 'No demand: there are more jobs than workers.';
       else if (zone === 'industrial') note = d.i > 0.05 ? 'Industry is looking for land.' : 'The city has the industry it needs for now.';
       else if (zone === 'res-high') note = 'Apartments go up when housing is short.';
       else note = 'Homes are going up.';
@@ -373,7 +380,7 @@ export class Growth {
   placeCommercial(kind: BuildingKind, near?: V2, radius = 500): Building | null {
     const w = this.world;
     const dense = kind === 'tower' || kind === 'apartments';
-    const types = dense || kind === 'shops' ? new Set(['avenue', 'stroad', 'street']) : kind === 'school' ? new Set(['stroad', 'avenue', 'street']) : new Set(['stroad', 'avenue']);
+    const types = dense || kind === 'shops' || kind === 'smalloffice' ? new Set(['avenue', 'stroad', 'street']) : kind === 'school' ? new Set(['stroad', 'avenue', 'street']) : new Set(['stroad', 'avenue']);
     const ramps = this.rampNodes();
     let best: { b: Building; score: number } | null = null;
     const allowed = kind === 'school' ? undefined : (z: ZoneId | undefined) => zoneAllows(z, kind);

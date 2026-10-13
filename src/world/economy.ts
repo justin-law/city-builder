@@ -13,13 +13,13 @@ export const RATES = {
   houseTax: 45,
   jobTax: 9,
   /** Sales tax per customer visit. */
-  sales: { house: 0, rowhouse: 0, apartments: 0, office: 0, tower: 0, megamart: 22, strip: 12, shops: 8, burger: 5, gas: 9, school: 0, warehouse: 0, factory: 0, power: 0, waterworks: 0, landfill: 0 } as Record<BuildingKind, number>,
+  sales: { house: 0, rowhouse: 0, apartments: 0, office: 0, tower: 0, megamart: 22, strip: 12, shops: 8, burger: 5, gas: 9, school: 0, warehouse: 0, factory: 0, power: 0, waterworks: 0, landfill: 0, smalloffice: 0 } as Record<BuildingKind, number>,
   /** Running cost of utilities, per day each. */
   utility: { power: 6000, waterworks: 4000, landfill: 2500 } as Partial<Record<BuildingKind, number>>,
   fuelPerKm: 0.5,
   /** Upkeep per lane-metre at ground level; elevated roads cost more. */
   upkeep: 0.12,
-  buyout: { house: 60_000, rowhouse: 90_000, apartments: 2_500_000, office: 1_200_000, tower: 2_000_000, megamart: 900_000, strip: 400_000, shops: 150_000, burger: 250_000, gas: 300_000, school: 4_000_000, warehouse: 700_000, factory: 1_500_000, power: 450_000, waterworks: 280_000, landfill: 160_000 } as Record<BuildingKind, number>,
+  buyout: { house: 60_000, rowhouse: 90_000, apartments: 2_500_000, office: 1_200_000, tower: 2_000_000, megamart: 900_000, strip: 400_000, shops: 150_000, burger: 250_000, gas: 300_000, school: 4_000_000, warehouse: 700_000, factory: 1_500_000, power: 450_000, waterworks: 280_000, landfill: 160_000, smalloffice: 220_000 } as Record<BuildingKind, number>,
   signals: 25_000,
   fare: 2,
   bus: 250_000,
@@ -213,7 +213,7 @@ export class Economy {
       let ok = 0, n = 0;
       for (let k = 0; k < buildingIds.length; k++) {
         const b = buildings.get(buildingIds[k]);
-        if (!b || isHome(b.kind) || b.kind === 'office' || b.kind === 'tower') continue;
+        if (!b || isHome(b.kind) || b.kind === 'office' || b.kind === 'tower' || b.kind === 'smalloffice') continue;
         const used = occupancy[k * 2], total = occupancy[k * 2 + 1];
         if (!total) continue;
         n++;

@@ -51,6 +51,14 @@ In the order I would build them. Nothing here is started unless it says so.
   zoning phases 2 and 3 (`docs/ZONING_PLAN.md`).
 - Industry with consequences beyond jobs (approval, budget).
 - Articulated trucks; freight to shops other than MegaMart.
+- **Terraforming: water and land infill.** Let players reshape the shoreline:
+  fill in water to make buildable land (reclaiming a lakeshore, narrowing the
+  river, extending the coast) and dig land out to make water (a canal, a
+  harbour, a lake). Needs: the water map to become editable and saved with
+  the world (today it is fixed in `src/world/water.ts`); the water mesh,
+  trees and creeks to rebuild where it changes; rules for what it costs and
+  who may do it on shared water; and bridges, lots and tunnels to react when
+  the water under or beside them changes.
 - A generated map (river, lakes, coast from a seed) instead of the fixed one.
 - Street parking, parking minimums, bus route paths drawn along roads,
   transit cuts in the career.

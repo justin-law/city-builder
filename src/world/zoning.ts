@@ -48,7 +48,7 @@ export function zoneNote(zone: ZoneId, road: RSeg['type']): string {
       : 'Zoned industrial, but nothing will build on a street: warehouses and factories need an avenue or stroad.';
     case 'office': return big
       ? 'Zoned office. Employers come when there are workers to hire.'
-      : 'Zoned office. Office parks need an avenue or stroad; on a street only towers build, and only next to a downtown.';
+      : 'Zoned office. Small offices open on a street; office parks need an avenue or stroad.';
     case 'res-high': return 'Zoned for apartments. They go up when housing is short.';
     default: return `Zoned ${ZONES[zone].name.toLowerCase()}. Homes go up as people move in.`;
   }
@@ -61,7 +61,7 @@ export function zoneAllows(zone: ZoneId | undefined, kind: BuildingKind): boolea
     case 'res-med': return kind === 'rowhouse' || kind === 'house';
     case 'res-high': return kind === 'apartments';
     case 'commercial': return kind === 'strip' || kind === 'burger' || kind === 'gas' || kind === 'shops' || kind === 'megamart';
-    case 'office': return kind === 'office' || kind === 'tower';
+    case 'office': return kind === 'office' || kind === 'tower' || kind === 'smalloffice';
     case 'industrial': return kind === 'warehouse' || kind === 'factory';
     default: return kind === 'school'; // civic buildings can go on unzoned land
   }

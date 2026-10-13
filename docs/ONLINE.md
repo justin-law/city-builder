@@ -97,6 +97,7 @@ The ordered plan is in `docs/ROADMAP.md` (milestones M1 to M8); bugs are in
 - Interchanges, roundabouts, bus routes, corporate deals and undo online.
 - Utilities traded between players.
 - Upzoning petitions.
+- Terraforming: water and land infill (see the backlog in `docs/ROADMAP.md`).
 - Chat, moderation and rate limits before opening it to strangers.
 - Rebuilding only the part of the lane graph an edit touches.
 

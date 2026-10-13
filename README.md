@@ -88,6 +88,10 @@ Online play, the server and deploying it: [docs/ONLINE.md](docs/ONLINE.md).
   box) with rooftop detail and heights that grow with the city, mid-rise
   apartments, and growth that clusters towers around downtown. Sprawlville
   has an uptown east of the interchange.
+- Small shops in five forms (shop rows, shops with flats above, a corner cafe
+  with a patio, a neighbourhood market, standalone stores) and small offices
+  in four (a brick professional building, a glass low-rise, houses turned
+  into practices, a walk-in clinic), for streets as well as avenues.
 - Zoning: six zones painted on road frontage (three residential densities,
   commercial, office, industrial); the city decides what to build there.
 - Industry and freight: warehouses and factories with loading docks, and

@@ -250,7 +250,7 @@ export class Hud {
     inner.className = 'list';
     det.appendChild(inner);
     $('placeTools').appendChild(det);
-    for (const k of ['megamart', 'office', 'strip', 'burger', 'gas', 'warehouse', 'factory'] as BuildingKind[]) {
+    for (const k of ['megamart', 'office', 'smalloffice', 'strip', 'shops', 'burger', 'gas', 'warehouse', 'factory'] as BuildingKind[]) {
       const b = document.createElement('button');
       b.dataset.tool = k;
       b.title = `${KINDS[k].jobs} jobs`;

@@ -5,7 +5,7 @@ import { add, bez, dist, mul, right, tangent, type Cubic, type V2 } from '../net
 import type { RoadNetwork, RSeg } from '../net/network';
 import { ROAD_TYPES } from '../net/roadTypes';
 
-export type BuildingKind = 'house' | 'rowhouse' | 'apartments' | 'megamart' | 'office' | 'tower' | 'strip' | 'shops' | 'burger' | 'gas' | 'school' | 'warehouse' | 'factory' | 'power' | 'waterworks' | 'landfill';
+export type BuildingKind = 'house' | 'rowhouse' | 'apartments' | 'megamart' | 'office' | 'tower' | 'strip' | 'shops' | 'burger' | 'gas' | 'school' | 'warehouse' | 'factory' | 'power' | 'waterworks' | 'landfill' | 'smalloffice';
 
 /** Utilities: power stations, water works and landfills. Built by players, not by developers. */
 export const isUtility = (k: BuildingKind) => k === 'power' || k === 'waterworks' || k === 'landfill';
@@ -676,6 +676,135 @@ function landfillLayout(b: Building, rnd: () => number): void {
   b.sign = { text: 'COUNTY LANDFILL', bg: '#5a5248', fg: '#f4efe0' };
 }
 
+const SHOP_FRONTS = ['#d9c7a0', '#7a9c8e', '#c46d5e', '#e0b25a', '#6f7fa8', '#cdb9a0', '#8fa9c4', '#d98f6a'];
+const UPPER_WINDOW = '#46597a', PATIO = '#d9cdb5', UMBRELLAS = ['#c0392b', '#1f6fb2', '#2e8b57', '#f2b134'];
+const CORNER_NAMES: [string, string, string][] = [
+  ['DAILY GRIND', '#5a3a26', '#f4e6cf'], ['CORNER GROCER', '#2e6b4f', '#f4efe0'], ['LUCKY NOODLE', '#b8322c', '#ffe9a8'], ['SCOOPS', '#f07ab0', '#ffffff'],
+  ['THE HARDWARE STORE', '#c0392b', '#ffffff'], ['PAGE TURNER BOOKS', '#2f4f8f', '#f4efe0'], ['FRESH CUTS', '#20242c', '#ffd23f'],
+];
+
+/** Upper-floor windows on a block's street face (shops only get a shopfront band from the renderer). */
+function upperWindows(b: Building, u: number, w: number, vFront: number, y: number): void {
+  const n = Math.max(1, Math.floor(w / 3.2));
+  for (let k = 0; k < n; k++) b.blocks.push({ u: u - w / 2 + (w / n) * (k + 0.5), v: vFront - 0.07, w: 1.4, d: 0.1, h: 1.5, y0: y, color: UPPER_WINDOW, plain: true });
+}
+
+/**
+ * Small shops for a street, in one of five forms: a row of little shopfronts, shops with flats above,
+ * a corner cafe with a patio, a neighbourhood market with its own few stalls, or a pair of standalone stores.
+ */
+function shopsLayout(b: Building, rnd: () => number): void {
+  const pick = <T,>(a: T[]) => a[(rnd() * a.length) | 0];
+  const awning = (u: number, w: number, v: number, y = 3) => b.blocks.push({ u, v: v - 0.9, w: w - 1, d: 1.8, h: 0.25, y0: y, color: pick(AWNINGS), plain: true });
+  const rearParking = (v: number, us: number[]) => { b.paved.push({ u: 0, v, w: 36, d: 9, noApron: true }); for (const u of us) b.spaces.push(localSpace(b, u, v, 1)); };
+  const style = (rnd() * 5) | 0;
+  if (style === 0) { // the classic row
+    for (let k = 0; k < 4; k++) b.blocks.push({ u: -15 + k * 10, v: 9, w: 9.6, d: 12, h: 6 + rnd() * 4, color: pick(SHOP_FRONTS), roof: 'flat' });
+    rearParking(22, [-15, -9, -3, 3, 9, 15]);
+  } else if (style === 1) { // shops with flats above: three taller fronts, cornices, windows upstairs
+    for (let k = 0; k < 3; k++) {
+      const u = -13 + k * 13, h = 9.5 + ((rnd() * 2) | 0) * 3.2, wall = pick(BRICK);
+      b.blocks.push({ u, v: 9, w: 12.6, d: 12, h, color: wall, roof: 'flat' });
+      b.blocks.push({ u, v: 9, w: 13, d: 12.4, h: 0.7, y0: h, color: pick(CORNICE), plain: true });
+      for (let y = 4.6; y + 1.8 < h; y += 3.2) upperWindows(b, u, 12.6, 3, y);
+      awning(u, 12.6, 3);
+    }
+    rearParking(22, [-15, -9, -3, 3, 9, 15]);
+    b.jobs = 24;
+  } else if (style === 2) { // corner cafe with a patio, and a neighbour
+    const [name, bg, fg] = pick(CORNER_NAMES);
+    b.blocks.push({ u: -10, v: 10, w: 17, d: 13, h: 5.2, color: pick(SHOP_FRONTS), roof: 'flat' });
+    b.blocks.push({ u: -10, v: 10, w: 17.4, d: 13.4, h: 0.6, y0: 5.2, color: bg, plain: true });
+    awning(-10, 17, 3.5);
+    b.blocks.push({ u: 10, v: 9, w: 17, d: 11, h: 0.06, color: PATIO, plain: true }); // patio
+    for (const [du, dv] of [[-5, -2.5], [0, -2.5], [5, -2.5], [-2.5, 2], [2.5, 2]]) {
+      b.blocks.push({ u: 10 + du, v: 9 + dv, w: 1.1, d: 1.1, h: 0.8, color: '#6b4a2e', plain: true }); // table
+      b.blocks.push({ u: 10 + du, v: 9 + dv, w: 0.14, d: 0.14, h: 1.6, y0: 0.8, color: '#c8c8c0', plain: true });
+      b.blocks.push({ u: 10 + du, v: 9 + dv, w: 2.6, d: 2.6, h: 0.22, y0: 2.4, color: pick(UMBRELLAS), plain: true }); // umbrella
+    }
+    for (const dv of [-5.3, 5.3]) b.blocks.push({ u: 10, v: 9 + dv, w: 17, d: 0.5, h: 0.7, color: ISLAND, plain: true }); // hedges
+    rearParking(22, [-15, -9, -3, 3, 9, 15]);
+    b.jobs = 12;
+    b.sign = { text: name, bg, fg };
+  } else if (style === 3) { // neighbourhood market: one wide store set back behind a few stalls
+    const [name, bg, fg] = pick(CORNER_NAMES);
+    b.blocks.push({ u: 0, v: 19.5, w: 32, d: 13, h: 5.6, color: pick(['#f4f1ea', '#e8e2d0', '#d9c7a0']), roof: 'flat' });
+    b.blocks.push({ u: 0, v: 19.5, w: 32.4, d: 13.4, h: 0.9, y0: 5.6, color: bg, plain: true });
+    awning(0, 30, 13);
+    for (const [u, c] of [[-11, '#e8842a'], [-8.5, '#c0392b'], [8.5, '#5b9a3a'], [11, '#f2c14e']] as const) b.blocks.push({ u, v: 11.8, w: 1.8, d: 1.1, h: 0.9, color: c, plain: true }); // produce bins
+    b.paved.push({ u: 0, v: 5.5, w: 36, d: 11 });
+    for (const u of [-13.5, -10.8, -8.1, -5.4, 5.4, 8.1, 10.8, 13.5]) b.spaces.push(localSpace(b, u, 5.6, 1));
+    b.jobs = 16;
+    b.sign = { text: name, bg, fg };
+  } else { // two standalone stores with a shared lot between
+    const [name, bg, fg] = pick(CORNER_NAMES);
+    b.blocks.push({ u: -12.5, v: 10, w: 13, d: 14, h: 4.8, color: pick(SHOP_FRONTS), roof: 'hip', rise: 1.8, roofColor: pick(REAL_ROOFS) });
+    b.blocks.push({ u: 12.5, v: 10, w: 13, d: 14, h: 5.4, color: pick(SHOP_FRONTS), roof: 'flat' });
+    b.blocks.push({ u: 12.5, v: 10, w: 13.4, d: 14.4, h: 0.7, y0: 5.4, color: bg, plain: true });
+    awning(12.5, 13, 3);
+    b.paved.push({ u: 0, v: 13, w: 11, d: 26 });
+    for (const v of [6, 11.4, 16.8, 22.2]) { b.spaces.push(localSpace(b, -2.8, v, 1)); b.spaces.push(localSpace(b, 2.8, v, 1)); }
+    b.jobs = 14;
+    b.sign = { text: name, bg, fg };
+  }
+}
+
+const PRACTICE_NAMES: [string, string, string][] = [
+  ['DEWEY & HOWE, ATTORNEYS', '#20303c', '#e8d9a8'], ['BRIGHT SMILE DENTAL', '#2f8fa8', '#ffffff'], ['LEDGER & SONS CPA', '#2e4a63', '#f4efe0'],
+  ['SPRAWL TITLE CO.', '#5a3a26', '#f4e6cf'], ['OAKMONT INSURANCE', '#2e6b4f', '#f4efe0'], ['PIXEL PUSHERS DESIGN', '#7a4a9a', '#ffffff'],
+];
+
+/**
+ * Small offices for a street or avenue, in one of four forms: a three-storey brick professional building,
+ * a two-storey glass low-rise, a pair of houses turned into practices, or a walk-in clinic.
+ */
+function smallOfficeLayout(b: Building, rnd: () => number): void {
+  const pick = <T,>(a: T[]) => a[(rnd() * a.length) | 0];
+  const lotBehind = () => { stallRows(b, -18, 18, 18, 37.5); b.paved.push({ u: 16, v: 9, w: 5, d: 18 }); }; // parking behind, a drive down the side
+  const style = (rnd() * 4) | 0;
+  if (style === 0) { // brick professional building
+    const [name, bg, fg] = pick(PRACTICE_NAMES);
+    b.blocks.push({ u: -3, v: 10, w: 26, d: 13, h: 10.6, color: pick(BRICK), roof: 'flat' });
+    b.blocks.push({ u: -3, v: 10, w: 26.4, d: 13.4, h: 0.8, y0: 10.6, color: pick(CORNICE), plain: true });
+    b.blocks.push({ u: -3, v: 2.9, w: 5, d: 1.6, h: 0.3, y0: 3, color: bg, plain: true }); // entrance canopy
+    lotBehind();
+    b.jobs = 48;
+    b.sign = { text: name, bg, fg };
+  } else if (style === 1) { // glass low-rise
+    const [name, bg, fg] = pick(OFFICE_NAMES);
+    b.blocks.push({ u: -3, v: 10, w: 28, d: 13, h: 7.6, color: pick(['#9fc3d6', '#8fb4c9', '#b9d2de']), roof: 'flat', windows: 'bands', glass: '#4f7fa8' });
+    b.blocks.push({ u: -3, v: 10, w: 28.5, d: 13.5, h: 0.5, y0: 7.6, color: '#c8ccd2', plain: true });
+    b.blocks.push({ u: -3, v: 3.2, w: 6, d: 0.2, h: 3.1, color: '#34425c', plain: true }); // glazed entrance
+    lotBehind();
+    b.jobs = 40;
+    b.sign = { text: name, bg, fg };
+  } else if (style === 2) { // two houses turned into practices, each with a shingle out front
+    for (const su of [-1, 1]) {
+      const [, bg] = pick(PRACTICE_NAMES);
+      b.blocks.push({ u: su * 10, v: 12, w: 13, d: 11, h: 6.2, color: pick(REAL_WALLS), roof: 'hip', rise: 2.4, roofColor: pick(REAL_ROOFS) });
+      b.blocks.push({ u: su * 10, v: 6.44, w: 1.2, d: 0.12, h: 2.1, color: pick(FRONT_DOORS), plain: true });
+      b.blocks.push({ u: su * 10, v: 3.2, w: 1.2, d: 6.4, h: 0.05, color: COPING, plain: true }); // front walk
+      b.blocks.push({ u: su * 10 + 3, v: 2.2, w: 0.2, d: 0.2, h: 1.6, color: '#f4f0e6', plain: true }); // shingle post
+      b.blocks.push({ u: su * 10 + 3, v: 2.2, w: 2, d: 0.14, h: 0.8, y0: 1.2, color: bg, plain: true });
+    }
+    b.paved.push({ u: 0, v: 12, w: 5, d: 24 });
+    stallRows(b, -18, 18, 24, 37.5);
+    b.trees = [{ u: -17, v: 3, s: 0.8 }, { u: 17, v: 3, s: 0.8 }];
+    b.jobs = 14;
+  } else { // walk-in clinic: one storey, a coloured band and a cross
+    const band = pick(['#2f8fa8', '#c0392b', '#2e8b57']);
+    b.blocks.push({ u: -2, v: 11, w: 30, d: 14, h: 4.8, color: '#f4f1ea', roof: 'flat' });
+    b.blocks.push({ u: -2, v: 11, w: 30.4, d: 14.4, h: 0.9, y0: 3.9, color: band, plain: true });
+    b.blocks.push({ u: -2, v: 2.6, w: 8, d: 3, h: 0.3, y0: 3.2, color: band, plain: true }); // drop-off canopy
+    for (const du of [-3.5, 3.5]) b.blocks.push({ u: -2 + du, v: 1.4, w: 0.3, d: 0.3, h: 3.2, color: '#d8d8d2', plain: true });
+    b.blocks.push({ u: 9, v: 3.9, w: 0.5, d: 0.12, h: 1.9, y0: 5.4, color: band, plain: true }); // a cross on the parapet
+    b.blocks.push({ u: 9, v: 3.9, w: 1.9, d: 0.12, h: 0.5, y0: 6.1, color: band, plain: true });
+    lotBehind();
+    b.jobs = 30;
+    b.sign = { text: pick(['URGENT-ISH CARE', 'WALK-IN CLINIC', 'FAMILY MEDICINE']), bg: band, fg: '#ffffff' };
+  }
+}
+
 export const KINDS: Record<BuildingKind, KindInfo> = {
   power: {
     name: 'Power station', w: 120, d: 104, jobs: 40, households: 0, cost: 450000,
@@ -725,12 +854,11 @@ export const KINDS: Record<BuildingKind, KindInfo> = {
   },
   shops: {
     name: 'Main Street Shops', w: 40, d: 28, jobs: 20, households: 0, cost: 0,
-    layout(b, rnd) {
-      const fronts = ['#d9c7a0', '#7a9c8e', '#c46d5e', '#e0b25a', '#6f7fa8'];
-      for (let k = 0; k < 4; k++) b.blocks.push({ u: -15 + k * 10, v: 9, w: 9.6, d: 12, h: 6 + rnd() * 4, color: fronts[(rnd() * fronts.length) | 0], roof: 'flat' });
-      b.paved.push({ u: 0, v: 22, w: 36, d: 9, noApron: true });
-      for (const u of [-15, -9, -3, 3, 9, 15]) b.spaces.push(localSpace(b, u, 22, 1));
-    },
+    layout: shopsLayout,
+  },
+  smalloffice: {
+    name: 'Small Offices', w: 40, d: 38, jobs: 40, households: 0, cost: 12000,
+    layout: smallOfficeLayout,
   },
   megamart: {
     name: 'MegaMart Supercenter', w: 170, d: 150, jobs: 160, households: 0, cost: 60000,

@@ -135,6 +135,13 @@ does not do yet is in `docs/ONLINE.md`.
   Fix: fill corners from the cross street, or shrink the margin where the
   neighbouring segment continues straight.
 
+## Buildings
+
+- **The newer small shops and small offices have not been looked at on
+  screen.** Their layouts are checked by tests (inside the lot, parking, a
+  mesh that builds), but details such as cafe umbrellas, upper windows and
+  signs on hip roofs may need adjusting once seen.
+
 ## Tests and tooling
 
 - **The whole-city save test takes about four seconds** since the map grew to
