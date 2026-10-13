@@ -554,6 +554,22 @@ export class TrafficOverlay {
     });
     this.colors.needsUpdate = true;
   }
+
+  /**
+   * Colour each direction by whose cars are on it: `who` is a group per
+   * direction (255 = no cars), `palette` a colour per group. Roads with little
+   * on them are drawn pale, so the busy ones stand out.
+   */
+  updateWho(who: Uint8Array, palette: string[], vol?: Float32Array): void {
+    const c = new THREE.Color(), pale = new THREE.Color('#ffffff'), arr = this.colors.array as Float32Array;
+    this.ranges.forEach(([a, b], e) => {
+      const g = who[e] ?? 255;
+      if (g === 255) c.set('#ffffff');
+      else c.set(palette[g] ?? palette[0]).lerp(pale, 0.55 * (1 - Math.min(1, (vol?.[e] ?? 0) / Math.max(1, this.jam[e] * 0.12))));
+      for (let v = a; v < b; v++) { arr[v * 3] = c.r; arr[v * 3 + 1] = c.g; arr[v * 3 + 2] = c.b; }
+    });
+    this.colors.needsUpdate = true;
+  }
 }
 
 /**

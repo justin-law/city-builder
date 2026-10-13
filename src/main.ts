@@ -28,6 +28,8 @@ import { ZONES } from './world/zoning';
 import { View } from './render/view';
 import type { FromWorker, ToWorker } from './sim/worker';
 import { Hud } from './ui/hud';
+import { townColor, type MapView } from './ui/towns';
+import type { Blame } from './world/living';
 import { Minimap } from './ui/minimap';
 import { buildDemoTown } from './world/demo';
 import { buildOldCity } from './world/oldCity';
@@ -60,13 +62,55 @@ let overlay: TrafficOverlay | null = null;
 let overlayOn = false, overlayStale = true;
 /** What the last edit cost: chunks rebuilt, and milliseconds on the main thread. */
 const rebuilt = { roads: 0, lots: 0, ms: 0 };
-// Map views: none, traffic, pollution (V cycles through them).
-let mapView: 'none' | 'traffic' | 'pollution' = 'none';
-let smog: THREE.Mesh | null = null, smogVersion = -1;
+// Map views (V steps through them; see ui/towns.ts): traffic and pollution, each also "by town".
+let mapView: MapView = 'none';
+let smog: THREE.Mesh | null = null, smogKey = '';
+/** The towns the "by town" views colour by: as the server lists them, or (alone) whoever holds land. Group n is towns[n - 1]. */
+const townList = (): string[] => hud.whose?.towns ?? [...new Set(world.plots?.owner.values() ?? [])].sort();
+const townPalette = () => [townColor(0), ...townList().map((_, k) => townColor(k + 1))];
+/** Who a survey of the air should blame: the holder of the land a source stands on, and for a highway, whoever's cars are on it. */
+function blame(): Blame | undefined {
+  const plots = world.plots;
+  if (!plots) return undefined;
+  const index = new Map(townList().map((id, k) => [id, k + 1]));
+  const segGroup = new Map<number, number>();
+  if (hud.whose) hud.edgeOrder().forEach((e, i) => { const g = hud.whose!.who[i]; if (g !== 255 && !segGroup.has(e.seg)) segGroup.set(e.seg, g); });
+  return { groups: index.size + 1, ofPoint: (p) => index.get(plots.ownerAt(p) ?? '') ?? 0, ofSeg: (id) => segGroup.get(id) ?? 0 };
+}
 function drawSmog(): void {
-  const show = mapView === 'pollution';
-  if (smog && (!show || smogVersion !== world.living.version)) { view.scene.remove(smog); smog.geometry.dispose(); (smog.material as THREE.Material).dispose(); smog = null; view.invalidate(); }
-  if (show && !smog) { smog = buildPollutionOverlay(world.living); smogVersion = world.living.version; view.scene.add(smog); view.invalidate(); }
+  const show = mapView === 'pollution' || mapView === 'pollutionBy', by = mapView === 'pollutionBy';
+  if (by && !world.living.whose) world.living.survey(segVolumes(), blame()); // (something else re-surveyed without apportioning it)
+  const key = `${mapView}:${world.living.version}`;
+  if (smog && (!show || smogKey !== key)) { view.scene.remove(smog); smog.geometry.dispose(); (smog.material as THREE.Material).dispose(); smog = null; view.invalidate(); }
+  if (show && !smog) { smog = buildPollutionOverlay(world.living, by ? townPalette() : undefined); smogKey = `${mapView}:${world.living.version}`; view.scene.add(smog); view.invalidate(); }
+  if (by) hud.legend = legendFor('pollutionBy');
+}
+/** Colour the traffic ribbons for the view that is showing. */
+function paintTraffic(): void {
+  if (!overlay || !overlayOn || overlayStale) return;
+  if (mapView === 'trafficBy' && hud.whose) { overlay.updateWho(hud.whose.who, townPalette(), hud.edgeVol ?? undefined); hud.legend = legendFor('trafficBy'); }
+  else if (hud.edgeRatio?.length) overlay.update(hud.edgeRatio, hud.edgeVol ?? undefined);
+  view.invalidate();
+}
+/** The key to a "by town" view: each town's colour, and how much of the traffic or the smog is its. */
+function legendFor(v: 'trafficBy' | 'pollutionBy'): { color: string; id: string; figure: string }[] {
+  const towns = townList(), amount = new Array<number>(towns.length + 1).fill(0);
+  if (v === 'trafficBy') (hud.whose?.load ?? []).forEach((n, g) => { amount[g] = n; });
+  else if (world.living.whose) world.living.pollution.forEach((p, k) => { if (p >= 0.04) amount[world.living.whose![k]] += p; });
+  const total = amount.reduce((a, b) => a + b, 0) || 1;
+  return amount.map((n, g) => ({ color: townColor(g), id: g ? towns[g - 1] : '', figure: v === 'trafficBy' ? `${Math.round(n).toLocaleString()} cars` : `${Math.round((n / total) * 100)}%`, n }))
+    .filter((r) => r.n > 0 || r.id).sort((a, b) => b.n - a.n);
+}
+function setMapView(v: MapView): void {
+  mapView = v;
+  overlayOn = v === 'traffic' || v === 'trafficBy';
+  hud.zoneView = v === 'zones';
+  hud.legend = null;
+  if (v === 'pollution' || v === 'pollutionBy') world.living.survey(segVolumes(), v === 'pollutionBy' ? blame() : undefined);
+  drawSmog();
+  drawTraffic();
+  paintTraffic();
+  view.invalidate();
 }
 view.scene.add(roads.group, lots.group, signs);
 
@@ -151,15 +195,7 @@ const tools = new Tools(world, view, {
   onZones: () => rebuildZones(),
   onTerrain: () => terrainChanged(),
 });
-const hud = new Hud(world, tools, (s) => send({ type: 'speed', speed: s }), () => {
-  mapView = mapView === 'none' ? 'traffic' : mapView === 'traffic' ? 'pollution' : 'none';
-  overlayOn = mapView === 'traffic';
-  if (mapView === 'pollution') world.living.survey(segVolumes());
-  drawSmog();
-  drawTraffic();
-  view.invalidate();
-  return mapView === 'none' ? null : mapView === 'traffic' ? 'Traffic' : 'Pollution';
-});
+const hud = new Hud(world, tools, (s) => send({ type: 'speed', speed: s }), (v) => setMapView(v));
 hud.bindRoadOpts();
 hud.zoom = (f) => { view.zoomAt(f, window.innerWidth / 2, window.innerHeight / 2); tools.refresh(); };
 hud.sharp = (toggle) => { if (toggle) view.setSharp(!view.sharp); return view.sharp; };
@@ -193,7 +229,7 @@ worker.onmessage = (e: MessageEvent<FromWorker>) => {
     hud.jQueue = m.jQueue;
     if (world.career) world.economy.earn(world.career.collectTolls(m.stats.hwMetres), 'tolls');
     world.economy.update(m.stats, m.visits, m.buildingIds, m.occupancy, world.net, world.buildings, world.version);
-    if (overlay && overlayOn && !overlayStale && m.edgeRatio.length) { overlay.update(m.edgeRatio, m.edgeVol); view.invalidate(); }
+    paintTraffic();
   } else if (m.type === 'junctions') {
     hud.setJunctions(m.info);
     signals.setHeads(m.info.heads);
@@ -299,11 +335,11 @@ world.onChange = () => {
 /** The traffic view's ribbons are only built while that view is on. */
 function drawTraffic(): void {
   if (!overlayOn || !overlayStale) { if (overlay) overlay.mesh.visible = overlayOn; return; }
-  overlayStale = false;
   if (overlay) { view.scene.remove(overlay.mesh); overlay.mesh.geometry.dispose(); }
   overlay = new TrafficOverlay(world.net.snapshot(), hud.edgeOrder());
-  if (hud.edgeRatio?.length) overlay.update(hud.edgeRatio, hud.edgeVol ?? undefined);
+  overlayStale = false;
   view.scene.add(overlay.mesh);
+  paintTraffic();
 }
 
 function undoEdit(redo = false): void {
@@ -403,7 +439,7 @@ if (mode === 'online') {
     booted: () => booted,
     terrainChanged,
     trafficChanged: () => {
-      if (overlay && overlayOn && !overlayStale && hud.edgeRatio?.length) { overlay.update(hud.edgeRatio, hud.edgeVol ?? undefined); view.invalidate(); }
+      paintTraffic();
     },
     quietly: (apply) => { restoring = true; apply(); restoring = false; }, // no demolition dust for the city appearing
   });

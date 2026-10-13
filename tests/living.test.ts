@@ -89,3 +89,47 @@ describe('utilities', () => {
     expect(L.parts(home, quiet, { shops: [], schools: [] }).utilities).toBeLessThan(-8);
   });
 });
+
+describe('whose smog and whose traffic', () => {
+  it('says whose pollution each patch of air mostly is', async () => {
+    const { World } = await import('../src/world/world');
+    const { straight } = await import('../src/net/geometry');
+    const w = new World();
+    w.addRoad(straight({ x: 2000, y: 3000 }, { x: 3200, y: 3000 }), 'avenue', 0);
+    w.commit();
+    // A factory at each end of the avenue, one on each side of x = 2600.
+    for (const x of [2150, 3050]) { const plan = w.planAt('factory', { x, y: 3030 })!; expect(plan.ok).toBe(true); w.place(plan.b); }
+    w.commit();
+    const blame = { groups: 3, ofPoint: (p: { x: number }) => (p.x < 2600 ? 1 : 2) };
+    w.living.survey(new Map(), blame);
+    const L = w.living, at = (x: number, y: number) => Math.floor((y + 5000) / 100) * 100 + Math.floor((x + 5000) / 100);
+    expect(L.whose![at(2200, 3080)]).toBe(1);
+    expect(L.whose![at(3100, 3080)]).toBe(2);
+    expect(L.pollutionAt({ x: 2200, y: 3080 })).toBeGreaterThan(0.1);
+    // An ordinary survey (the hourly one) doesn't apportion anything.
+    L.survey(new Map());
+    expect(L.whose).toBeNull();
+  });
+
+  it('counts the cars on each road by the town they live in', async () => {
+    const { World } = await import('../src/world/world');
+    const { TrafficSim } = await import('../src/sim/traffic');
+    const { buildRegion } = await import('../src/world/region');
+    const w = new World();
+    buildRegion(w);
+    const sim = new TrafficSim();
+    sim.setWorld(w.simData());
+    sim.gameTime = 7.5 * 3600;
+    for (let k = 0; k < 3000; k++) sim.step(0.1);
+    // Two groups by where the car lives: west or east of the middle of downtown.
+    const groupOf = Uint8Array.from(sim.buildings, (b) => (b.x < -500 ? 1 : 2));
+    const out = new Float32Array(sim.g.edges.length * 3);
+    sim.edgeOrigins(groupOf, 3, out);
+    let west = 0, east = 0, none = 0;
+    for (let e = 0; e < sim.g.edges.length; e++) { none += out[e * 3]; west += out[e * 3 + 1]; east += out[e * 3 + 2]; }
+    expect(none).toBe(0);
+    expect(west).toBeGreaterThan(10);
+    expect(east).toBeGreaterThan(10);
+    expect(west + east).toBeLessThanOrEqual(sim.stats().driving);
+  }, 20_000);
+});

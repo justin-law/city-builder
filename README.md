@@ -50,14 +50,14 @@ Online play, the server and deploying it: [docs/ONLINE.md](docs/ONLINE.md).
 | Budget | Click the treasury for the daily ledger; corporate offers appear on the left |
 | Bus route | Bus route tool: click stops along roads, then the first stop again; inspect a stop to add buses |
 | Junction control | Junctions tools (lights, priority, all-way stop, roundabout), or Inspect a junction |
-| Map views | V (or Views) cycles traffic, pollution, zones |
+| Map views | Views lists them; V steps through: traffic, whose traffic, pollution, whose smog, zones. The two "whose" views colour roads and bad air by the town they come from (plots only; whose traffic is online only) |
 | Terraform | Terrain: Fill land or Dig water, then click or drag; `[` `]` change the brush |
 | Goals (The Region and online) | The card on the left: your town's tier, what the next one needs, and what the residents are asking for |
 | Touchscreen | Drag to move, pinch to zoom. With a tool in hand, the Build / Move switch (by the camera buttons) decides what one finger does: Build uses the tool (tap, or press, slide to see the preview and price, and lift; zones and terrain paint as you slide); Move drags the map while the tool aims at the crosshair in the middle, and Place builds there. Two fingers always move and zoom. Every keyboard option has a button in the tool tray |
 | Map of the region | Bottom right (the map button on a phone): click to go there |
 | Pause | Space |
 
-## What's in the game so far (roadmap V0–V24)
+## What's in the game so far (roadmap V0–V25)
 
 - Free-form Bézier roads: street, avenue, stroad, highway (drawn as two
   one-way carriageways) and ramps; automatic junctions where roads cross at

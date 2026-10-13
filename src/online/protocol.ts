@@ -47,7 +47,9 @@ export type FromServer =
    * (each segment forwards, then backwards if it is two-way). Speed as a share of the limit, 0-255;
    * cars on it now, in tenths. `netVersion` says which road network the list belongs to.
    */
-  | { type: 'edges'; netVersion: number; speed: number[]; cars: number[] }
+  | { type: 'edges'; netVersion: number; speed: number[]; cars: number[];
+      /** Whose traffic: the towns (player ids; a road's `who` is an index into this plus one, 0 = downtown and nobody's), which town most of each road's cars live in (255 = no cars), and how many cars each has on the road now. */
+      towns: string[]; who: number[]; load: number[] }
   /** Once a game hour: every home's income band and desirability, as [id, band, desirability] triples. */
   | { type: 'homes'; homes: number[] };
 

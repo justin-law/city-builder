@@ -285,11 +285,29 @@ function tick(): void {
   if (clients.size && ticks % 30 === 1) {
     const speed: number[] = [], cars: number[] = [];
     sim.g.edges.forEach((e, i) => { speed.push(Math.round(255 * Math.max(0, Math.min(1, sim.edgeSpeed[i] / e.speed)))); cars.push(Math.round(sim.edgeVol[i] * 10)); });
-    for (const c of clients) if (c.view) send(c, { type: 'edges', netVersion: world.net.version, speed, cars });
+    // Whose traffic it is: the town most of each road's cars live in (smoothed over half a minute or so).
+    const towns = [...new Set(plots.owner.values())].sort(), G = towns.length + 1, E = sim.g.edges.length;
+    if (origins.length !== E * G || originKey !== `${world.version}:${towns.join()}`) {
+      origins = new Float32Array(E * G);
+      originKey = `${world.version}:${towns.join()}`;
+      const index = new Map(towns.map((id, k) => [id, k + 1]));
+      homeGroup = Uint8Array.from(sim.buildings, (b) => index.get(plots.ownerAt(b) ?? '') ?? 0);
+    }
+    for (let k = 0; k < origins.length; k++) origins[k] *= 0.8;
+    sim.edgeOrigins(homeGroup, G, origins);
+    const who: number[] = [], load = new Array<number>(G).fill(0);
+    for (let e = 0; e < E; e++) {
+      let best = 0, total = 0;
+      for (let g = 0; g < G; g++) { const n = origins[e * G + g]; total += n; load[g] += n * 0.2; if (n > origins[e * G + best]) best = g; }
+      who.push(total < 0.5 ? 255 : best);
+    }
+    for (const c of clients) if (c.view) send(c, { type: 'edges', netVersion: world.net.version, speed, cars, towns, who, load: load.map((n) => Math.round(n)) });
   }
   for (const c of clients) if (c.view) send(c, { type: 'tick', stats, approval: world.economy.approval, demand: world.growth.demand, influence: plots.as(c.id).influence, lights, money: { cash: plots.cash, hour: hourly(treasury.flowOf(c.id)) } });
 }
 let booksAt = { clock: -1, real: 0 };
+/** Cars on each road by the town they live in (edges x groups, decaying), and each building's group. */
+let origins = new Float32Array(0), originKey = '', homeGroup = new Uint8Array(0);
 const hourly = (f: Flow): Flow => ({ property: perRealHour(f.property), sales: perRealHour(f.sales), fares: perRealHour(f.fares), upkeep: perRealHour(f.upkeep), utilities: perRealHour(f.utilities), transit: perRealHour(f.transit) });
 setInterval(tick, TICK_MS);
 setInterval(save, 5 * 60 * 1000);

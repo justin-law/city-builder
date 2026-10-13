@@ -38,6 +38,9 @@ export const BAND_TAX = [0.6, 1, 1.9];
 /** Desirability a home needs to hold the middle and the high band. */
 const BAND_AT = [42, 68];
 
+/** How a survey apportions blame for pollution: how many groups there are (0 = nobody's), and which one a place or a road belongs to. */
+export interface Blame { groups: number; ofPoint(p: V2): number; ofSeg?(seg: number): number }
+
 export interface DesireParts { base: number; pollution: number; traffic: number; commute: number; amenities: number; utilities: number }
 
 export class Living {
@@ -47,6 +50,12 @@ export class Living {
   /** Households in each income band, and the average desirability of homes. */
   bands = [0, 0, 0];
   desirability = 60;
+  /**
+   * Per cell, whose pollution it mostly is: a group number from the last survey
+   * that was asked to apportion blame (0 = nobody's: downtown, shared roads), or null.
+   */
+  whose: Uint8Array | null = null;
+  private shares: Float32Array[] | null = null;
   /** Bumped whenever the pollution field is recomputed (the overlay redraws). */
   version = 0;
   private rng = 4242;
@@ -71,7 +80,8 @@ export class Living {
     return u ? one(u) : Math.min(one('power'), one('water'), one('waste'));
   }
 
-  private stamp(x: number, y: number, strength: number, radius: number): void {
+  private stamp(x: number, y: number, strength: number, radius: number, group = 0): void {
+    const part = this.shares?.[group];
     // The plume leans east: its centre sits downwind of the source.
     const cx = x + radius * DRIFT, r = radius * 1.15;
     const i0 = Math.max(0, Math.floor((cx - r + MAP_HALF) / POLL_CELL)), i1 = Math.min(GN - 1, Math.floor((cx + r + MAP_HALF) / POLL_CELL));
@@ -80,18 +90,22 @@ export class Living {
       const px = -MAP_HALF + (i + 0.5) * POLL_CELL, py = -MAP_HALF + (j + 0.5) * POLL_CELL;
       // Distance to the nearer of the source and the plume centre, so the air is foul at the gate too.
       const d = Math.min(Math.hypot(px - x, py - y), Math.hypot(px - cx, py - y) * 0.85);
-      if (d < r) this.pollution[j * GN + i] += strength * (1 - d / r) ** 2;
+      if (d >= r) continue;
+      const add = strength * (1 - d / r) ** 2;
+      this.pollution[j * GN + i] += add;
+      if (part) part[j * GN + i] += add;
     }
   }
 
   /** Recompute pollution and utilities from what stands on the map. `segVolume`: cars on each road now. */
-  survey(segVolume: Map<number, number>): void {
+  survey(segVolume: Map<number, number>, who?: Blame): void {
     const w = this.world;
     this.pollution.fill(0);
+    this.shares = who ? Array.from({ length: who.groups }, () => new Float32Array(GN * GN)) : null;
     for (const u of Object.values(this.utilities)) { u.supply = 0; u.demand = 0; }
     for (const b of w.buildings.values()) {
       const src = SOURCES[b.kind];
-      if (src) this.stamp(b.ox + b.vx * b.d / 2, b.oy + b.vy * b.d / 2, src[0], src[1]);
+      if (src) this.stamp(b.ox + b.vx * b.d / 2, b.oy + b.vy * b.d / 2, src[0], src[1], who?.ofPoint(centreOf(b)) ?? 0);
       const n = units(b);
       for (const [k, u] of Object.entries(UTILITIES) as [Utility, (typeof UTILITIES)[Utility]][]) {
         this.utilities[k].demand += n;
@@ -103,8 +117,19 @@ export class Living {
       if (s.type !== 'highway' && s.type !== 'ramp') continue;
       const c = w.net.cubic(s), n = Math.max(1, Math.round(cubicLength(c) / 150));
       const strength = (s.type === 'highway' ? 0.16 : 0.08) + Math.min(0.3, (segVolume.get(s.id) ?? 0) * 0.02);
-      for (let k = 0; k <= n; k++) { const p = bez(c, k / n); this.stamp(p.x, p.y, strength / 2, 260); }
+      const g = who?.ofSeg?.(s.id) ?? 0;
+      for (let k = 0; k <= n; k++) { const p = bez(c, k / n); this.stamp(p.x, p.y, strength / 2, 260, g); }
     }
+    // Whose it is: the group most of each cell's pollution comes from.
+    if (this.shares) {
+      const whose = (this.whose = new Uint8Array(GN * GN));
+      for (let k = 0; k < whose.length; k++) {
+        let best = 0;
+        for (let g = 1; g < this.shares.length; g++) if (this.shares[g][k] > this.shares[best][k]) best = g;
+        whose[k] = best;
+      }
+    } else this.whose = null;
+    this.shares = null;
     this.version++;
   }
 

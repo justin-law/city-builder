@@ -1,0 +1,19 @@
+/**
+ * The colours towns are drawn in on the "by town" map views. A group number is
+ * a town's place in the list the views were given, plus one; group 0 is nobody's
+ * (downtown, the shared roads).
+ */
+export const NOBODY = '#8b97a6';
+const PALETTE = ['#e4572e', '#2e86de', '#f2a30f', '#8e5bd0', '#17a589', '#e84a9b', '#7d9c1f', '#c2703a', '#3bb3d9', '#b0413e'];
+export const townColor = (group: number): string => (group <= 0 ? NOBODY : PALETTE[(group - 1) % PALETTE.length]);
+
+/** The map views, in the order V steps through them. The "by town" ones need land to be held in plots. */
+export type MapView = 'none' | 'traffic' | 'trafficBy' | 'pollution' | 'pollutionBy' | 'zones';
+export const MAP_VIEWS: { id: MapView; name: string; blurb: string; plots?: boolean }[] = [
+  { id: 'none', name: 'Off', blurb: 'The city as it is.' },
+  { id: 'traffic', name: 'Traffic', blurb: 'Green flows, red crawls.' },
+  { id: 'trafficBy', name: 'Whose traffic', blurb: 'Each road in the colour of the town most of its cars come from.', plots: true },
+  { id: 'pollution', name: 'Pollution', blurb: 'Where the air is bad, and how bad.' },
+  { id: 'pollutionBy', name: 'Whose smog', blurb: 'Bad air in the colour of the town it mostly comes from.', plots: true },
+  { id: 'zones', name: 'Zones', blurb: 'What each stretch of frontage is zoned for.' },
+];

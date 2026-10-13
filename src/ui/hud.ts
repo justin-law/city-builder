@@ -17,6 +17,7 @@ import { flowNet, perRealHour } from '../world/treasury';
 import type { Money } from '../online/protocol';
 import { placeCost, ROUNDABOUT_COST } from '../online/commands';
 import type { GoalsView } from '../world/goals';
+import { MAP_VIEWS, type MapView } from './towns';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 /** The cards that open on the right, one at a time (the inspector shares the spot). */
@@ -72,10 +73,11 @@ export class Hud {
     this.jIndex = new Map(Array.from(info.nodes, (n, i) => [n, i]));
   }
 
-  constructor(private readonly world: World, private readonly tools: Tools, private readonly setSpeed: (s: number) => void, private readonly toggleOverlay: () => string | null) {
+  constructor(private readonly world: World, private readonly tools: Tools, private readonly setSpeed: (s: number) => void, private readonly setView: (v: MapView) => void) {
     this.buildPalette();
     document.querySelectorAll<HTMLButtonElement>('[data-speed]').forEach((b) => b.addEventListener('click', () => this.speed(+b.dataset.speed!)));
-    $('overlayBtn').addEventListener('click', () => this.nextView());
+    $('overlayBtn').addEventListener('click', () => this.viewMenu());
+    $('viewMenu').addEventListener('click', (e) => { const b = (e.target as HTMLElement).closest<HTMLElement>('[data-view]'); if (b) this.pickView(b.dataset.view as MapView); });
     $('helpBtn').addEventListener('click', () => { this.sheet(null); $('help').classList.toggle('open'); });
     $('cashBtn').addEventListener('click', () => this.sheet('ledger'));
     $('zoomIn').addEventListener('click', () => this.zoom?.(1 / 1.4));
@@ -136,7 +138,7 @@ export class Hud {
     window.addEventListener('keydown', (e) => {
       if (e.key === ' ') { e.preventDefault(); this.speed(this.currentSpeed ? 0 : this.lastSpeed); }
       if (e.key.toLowerCase() === 'v') this.nextView();
-      if (e.key.toLowerCase() === 'z' && !e.ctrlKey && !e.metaKey) { this.zoneView = !this.zoneView; this.onMessage(this.zoneView ? 'Zone view on (Z)' : 'Zone view off'); this.viewLabel(); }
+      if (e.key.toLowerCase() === 'z' && !e.ctrlKey && !e.metaKey) this.pickView(this.view === 'zones' ? 'none' : 'zones');
     });
     // Junction control buttons in the inspector (pointerdown: the panel re-renders while the sim runs).
     $('inspector').addEventListener('pointerdown', (e) => {
@@ -166,6 +168,7 @@ export class Hud {
     const el = $('players'), safe = (t: string) => t.replace(/[<>&]/g, '');
     const on = players.filter((p) => p.online);
     $('playersBtn').classList.remove('hidden');
+    this.names = new Map(players.map((p) => [p.id, p.name]));
     $('playersBtn').textContent = `${on.length} online`;
     el.innerHTML = `<h3>Mayors</h3>` + players.filter((p) => p.online || p.plots).sort((a, b) => Number(b.online) - Number(a.online) || b.plots - a.plots).slice(0, 20)
       .map((p) => `<div class="row${p.online ? '' : ' away'}"><span>${safe(p.name)}${p.id === me ? ' (you)' : ''}</span><b>${p.tier}<small> · ${p.plots} plot${p.plots === 1 ? '' : 's'}</small></b></div>`).join('')
@@ -176,24 +179,48 @@ export class Hud {
   /** Online: sign out of the account (set by the session). */
   signOut: (() => void) | null = null;
 
-  /** Cycle the map view: plain, traffic, pollution, zones. */
-  private nextView(): void {
-    // Zones come after the two the game draws for us (and are also on Z, on their own).
-    if (this.zoneView) { this.zoneView = false; this.mapView = null; }
-    else {
-      this.mapView = this.toggleOverlay();
-      if (!this.mapView && this.hadView) this.zoneView = true;
-    }
-    this.hadView = !!this.mapView;
-    this.viewLabel();
+  /** The map view showing, and V to step to the next. */
+  private view: MapView = 'none';
+  private views(): typeof MAP_VIEWS {
+    return MAP_VIEWS.filter((v) => !v.plots || !!this.world.plots);
   }
-  private mapView: string | null = null;
-  private hadView = false;
+  private nextView(): void {
+    const vs = this.views();
+    this.pickView(vs[(vs.findIndex((v) => v.id === this.view) + 1) % vs.length].id);
+  }
+  private pickView(v: MapView): void {
+    this.view = v;
+    this.setView(v);
+    this.viewLabel();
+    $('viewMenu').classList.add('hidden');
+  }
   private viewLabel(): void {
-    const v = this.mapView ?? (this.zoneView ? 'Zones' : null);
-    $('overlayBtn').classList.toggle('on', !!v);
-    $('overlayBtn').querySelector('.lbl')!.textContent = v ?? 'Views';
-    $('overlayBtn').title = `Map views: traffic, pollution, zones (V)${v ? `. Showing: ${v}` : ''}`;
+    const v = MAP_VIEWS.find((x) => x.id === this.view)!, on = this.view !== 'none';
+    $('overlayBtn').classList.toggle('on', on);
+    $('overlayBtn').querySelector('.lbl')!.textContent = on ? v.name : 'Views';
+    $('overlayBtn').title = `Map views (V steps through them)${on ? `. Showing: ${v.name}` : ''}`;
+  }
+  /** The list of map views, under the Views button. */
+  private viewMenu(): void {
+    const el = $('viewMenu');
+    if (!el.classList.toggle('hidden')) el.innerHTML = this.views().map((v) => `<button data-view="${v.id}"${v.id === this.view ? ' class="on"' : ''}><b>${v.name}</b><span>${v.blurb}</span></button>`).join('');
+  }
+
+  /** The key to a "by town" map view (set by main while one is showing): a colour, whose it is, and a figure. */
+  legend: { color: string; id: string; figure: string }[] | null = null;
+  /** Online: whose cars are on each road (see the `edges` message). */
+  whose: { towns: string[]; who: Uint8Array; load: number[] } | null = null;
+  private names = new Map<string, string>();
+  private lastLegend = '';
+  private renderLegend(): void {
+    const el = $('legend'), me = this.world.plots?.me;
+    const html = this.legend ? `<h4>${this.view === 'trafficBy' ? 'Whose cars are on the road' : 'Whose smog it is'}</h4>` + this.legend.map((r) =>
+      `<div class="row"><span><i class="dot" style="background:${r.color}"></i>${r.id ? (r.id === me ? 'Your town' : (this.names.get(r.id) ?? 'A town').replace(/[<>&]/g, '')) : 'Downtown and the rest'}</span><b>${r.figure}</b></div>`).join('')
+      + (this.view === 'trafficBy' && !this.whose ? '<p class="hint" style="margin:6px 0 0">Only online: the server knows where each car lives.</p>' : '') : '';
+    if (html === this.lastLegend) return;
+    this.lastLegend = html;
+    el.innerHTML = html;
+    el.classList.toggle('hidden', !html);
   }
 
   /** Is the picture in sharp mode? Called with true, switches it first (set by main). */
@@ -558,6 +585,7 @@ export class Hud {
     $('popBtn').dataset.tip = `Households${town && this.money ? ' on your land' : ' in the city'}. Click for traffic and other figures.`;
     $('cityNote').textContent = this.money ? 'Traffic figures are for the whole region.' : '';
     this.renderGoals();
+    this.renderLegend();
     $('statCash').textContent = e.unlimited && !this.money ? 'Unlimited' : `$${fmt(cash)}`;
     $('statCash').classList.toggle('neg', (!e.unlimited || !!this.money) && cash < 0);
     $('statApproval').textContent = `${Math.round(e.approval)}%`;

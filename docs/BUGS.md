@@ -97,6 +97,13 @@ does not do yet is in `docs/ONLINE.md`.
 
 ## Interface
 
+- **Whose traffic is online only.** The server knows where each car lives;
+  the single-player worker doesn't report it.
+- **Whose smog blames the land a source stands on**, and for a highway
+  whoever's cars are on it. Ordinary roads make no pollution in this model, so
+  a town's commuters only show in the smog view where they use a highway.
+- **A road with no cars on it is drawn white** in the whose-traffic view.
+
 - **Touch has only been tried in an emulated phone window.** With a tool in
   hand a Build / Move switch appears: in Build a finger uses the tool (tap,
   or press, slide and lift); in Move it drags the map, the tool aims at a

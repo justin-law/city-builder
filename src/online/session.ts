@@ -124,6 +124,7 @@ export async function joinRegion(g: Game): Promise<void> {
         if (m.netVersion !== world.net.version) return; // for a road network we don't have (yet, or any more)
         hud.edgeRatio = Float32Array.from(m.speed, (v) => v / 255);
         hud.edgeVol = Float32Array.from(m.cars, (v) => v / 10);
+        hud.whose = { towns: m.towns, who: Uint8Array.from(m.who), load: m.load };
         g.trafficChanged();
       } else if (m.type === 'homes') {
         const bands = [0, 0, 0];

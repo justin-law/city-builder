@@ -1799,6 +1799,19 @@ export class TrafficSim {
     };
   }
 
+  /**
+   * Whose cars are on each road: adds, for every car driving now, one to
+   * `out[edge * groups + group of the building it lives in]`.
+   */
+  edgeOrigins(groupOf: Uint8Array, groups: number, out: Float32Array): void {
+    const P = this.g.pieces;
+    for (let i = 0; i < this.nCars; i++) {
+      if (this.state[i] !== DRIVING) continue;
+      const p = P[this.piece[i]];
+      if (p && p.kind === 0) out[p.edge * groups + groupOf[this.home[i]]]++;
+    }
+  }
+
   /** Parked cars per building (for inspection). */
   occupancy(b: number): { used: number; total: number } {
     let used = 0;
