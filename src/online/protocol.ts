@@ -16,7 +16,10 @@ export type ToServer =
   | { type: 'cmd'; cmd: Command }
   /** Take back my last edit (see Result.undo in commands.ts). */
   | { type: 'undo' }
-  /** The patch of ground this player is looking at: only vehicles there are sent. */
+  /**
+   * The patch of ground this player is looking at: only vehicles there are sent.
+   * A tab in the background sends a view with no numbers in it, and is sent next to nothing until it is looked at again.
+   */
   | { type: 'view'; x0: number; x1: number; y0: number; y1: number };
 
 export type FromServer =
@@ -24,7 +27,11 @@ export type FromServer =
   /** The token wasn't accepted: sign in again. */
   | { type: 'denied' }
   /** The road network and land, whole; buildings as changes since the last one this client was sent (`full` = start from nothing). */
-  | { type: 'world'; full: boolean; net: NetSnapshot; netVersion: number; add: Building[]; remove: number[]; routes: BusRoute[]; plots: ReturnType<Plots['save']>; junctions: { nodes: number[]; control: number[]; heads: number[] } }
+  | { type: 'world'; full: boolean; netVersion: number; add: Building[]; remove: number[]; routes: BusRoute[];
+      /** The roads (with their zoning and junctions): only when they have changed since this client was last sent them. */
+      net?: NetSnapshot; junctions?: { nodes: number[]; control: number[]; heads: number[] };
+      /** Who holds which plot: only when that has changed. */
+      plots?: ReturnType<Plots['save']> }
   | { type: 'result'; ok: boolean; text: string }
   | { type: 'news'; text: string }
   | { type: 'players'; players: PlayerInfo[] }
@@ -50,7 +57,72 @@ export interface Money { cash: number; hour: Flow }
 export interface PlayerInfo { id: string; name: string; online: boolean; plots: number; tier: string }
 
 /**
- * Vehicles in view, binary: a Uint32 header [cars, trucks, buses], then five
- * Float32 per vehicle (id, x, height, z, heading), cars first.
+ * Vehicles, binary, ten times a second. Bytes out are what a server costs to
+ * run, so the message says as little as it can:
+ *
+ * - **moving** vehicles in the player's view are listed in full every time;
+ * - a vehicle that is **standing** (parked, or stopped at a light) is sent
+ *   once, when it comes to rest or comes into view, and the browser keeps it
+ *   until it is listed as moving again or named in **gone**;
+ * - each vehicle is ten bytes: its id and heading in four, and its position
+ *   in six, as whole steps from the middle of the view.
+ *
+ * Layout (little-endian): flags u8 (1 = forget every vehicle first), pad u8,
+ * gone count u16, origin x i32, origin z i32, moving counts u16 x3 (cars,
+ * trucks, buses), standing counts u16 x3; then the moving records, the
+ * standing records, and the gone ids (u32 each).
  */
 export const VEHICLE_FLOATS = 5;
+const HEADER = 24, RECORD = 10, XZ = 8, H = 20;
+/** One vehicle as the simulation knows it: id, x, height, z, heading (radians). */
+export type VehicleList = number[] | Float32Array;
+export interface VehicleMessage { reset: boolean; moving: Float32Array[]; standing: Float32Array[]; gone: Uint32Array }
+
+/**
+ * Pack a vehicle message. `moving` and `standing` are three lists each (cars,
+ * trucks, buses) of five numbers per vehicle; `origin` is the middle of the view.
+ */
+export function packVehicles(reset: boolean, origin: { x: number; z: number }, moving: VehicleList[], standing: VehicleList[], gone: number[]): ArrayBuffer {
+  const n = [...moving, ...standing].reduce((m, l) => m + l.length / VEHICLE_FLOATS, 0);
+  const buf = new ArrayBuffer(HEADER + n * RECORD + gone.length * 4), d = new DataView(buf);
+  const ox = Math.round(origin.x), oz = Math.round(origin.z);
+  d.setUint8(0, reset ? 1 : 0);
+  d.setUint16(2, gone.length, true);
+  d.setInt32(4, ox, true);
+  d.setInt32(8, oz, true);
+  let o = HEADER;
+  [...moving, ...standing].forEach((l, k) => {
+    d.setUint16(12 + k * 2, l.length / VEHICLE_FLOATS, true);
+    for (let i = 0; i < l.length; i += VEHICLE_FLOATS) {
+      const turn = ((l[i + 4] / (Math.PI * 2)) % 1 + 1) % 1;
+      d.setUint32(o, ((l[i] << 8) | (Math.round(turn * 256) & 255)) >>> 0, true);
+      d.setInt16(o + 4, Math.max(-32768, Math.min(32767, Math.round((l[i + 1] - ox) * XZ))), true);
+      d.setInt16(o + 6, Math.max(-32768, Math.min(32767, Math.round((l[i + 3] - oz) * XZ))), true);
+      d.setInt16(o + 8, Math.max(-32768, Math.min(32767, Math.round(l[i + 2] * H))), true);
+      o += RECORD;
+    }
+  });
+  for (const id of gone) { d.setUint32(o, id, true); o += 4; }
+  return buf;
+}
+
+export function unpackVehicles(buf: ArrayBuffer): VehicleMessage {
+  const d = new DataView(buf), ox = d.getInt32(4, true), oz = d.getInt32(8, true);
+  let o = HEADER;
+  const lists: Float32Array[] = [];
+  for (let k = 0; k < 6; k++) {
+    const n = d.getUint16(12 + k * 2, true), l = new Float32Array(n * VEHICLE_FLOATS);
+    for (let i = 0; i < n; i++, o += RECORD) {
+      const a = d.getUint32(o, true);
+      l[i * 5] = a >>> 8;
+      l[i * 5 + 1] = ox + d.getInt16(o + 4, true) / XZ;
+      l[i * 5 + 2] = d.getInt16(o + 8, true) / H;
+      l[i * 5 + 3] = oz + d.getInt16(o + 6, true) / XZ;
+      l[i * 5 + 4] = ((a & 255) / 256) * Math.PI * 2;
+    }
+    lists.push(l);
+  }
+  const gone = new Uint32Array(d.getUint16(2, true));
+  for (let i = 0; i < gone.length; i++, o += 4) gone[i] = d.getUint32(o, true);
+  return { reset: d.getUint8(0) === 1, moving: lists.slice(0, 3), standing: lists.slice(3), gone };
+}

@@ -8,7 +8,7 @@ import { Plots } from '../world/plots';
 import { addStamp, setTerrain } from '../world/water';
 import type { World } from '../world/world';
 import { Connection, Fleet } from './client';
-import { VEHICLE_FLOATS, type FromServer, type PlayerInfo } from './protocol';
+import type { FromServer, PlayerInfo } from './protocol';
 
 /** What the game hands over when it joins a shared region. */
 export interface Game {
@@ -99,19 +99,19 @@ export async function joinRegion(g: Game): Promise<void> {
       } else if (m.type === 'world') {
         const arrive = () => {
           if (m.full) world.buildings.clear();
-          world.net = RoadNetwork.fromSnapshot(m.net);
-          world.net.version = m.netVersion;
+          if (m.net) { world.net = RoadNetwork.fromSnapshot(m.net); world.net.version = m.netVersion; }
           for (const gone of m.remove) world.buildings.delete(gone);
           for (const b of m.add) world.buildings.set(b.id, b);
           world.routes = m.routes;
-          (world.plots ??= new Plots()).load(m.plots);
-          world.plots.as(id);
+          if (m.plots) { (world.plots ??= new Plots()).load(m.plots); world.plots.as(id); }
           world.commit();
         };
         if (m.full) g.quietly(arrive); else arrive();
         world.living.survey(new Map());
-        hud.setJunctions({ nodes: Int32Array.from(m.junctions.nodes), control: Uint8Array.from(m.junctions.control), heads: Float32Array.from(m.junctions.heads) });
-        signals.setHeads(Float32Array.from(m.junctions.heads));
+        if (m.junctions) {
+          hud.setJunctions({ nodes: Int32Array.from(m.junctions.nodes), control: Uint8Array.from(m.junctions.control), heads: Float32Array.from(m.junctions.heads) });
+          signals.setHeads(Float32Array.from(m.junctions.heads));
+        }
         ready();
       } else if (m.type === 'tick') {
         hud.stats = m.stats;
@@ -157,9 +157,13 @@ export async function joinRegion(g: Game): Promise<void> {
     };
     const conn = new Connection(url, token, {
       message: onMessage,
-      vehicles: (data, counts) => {
-        let from = 3;
-        fleets.forEach((f, k) => { f.apply(data, from, counts[k]); from += counts[k] * VEHICLE_FLOATS; g.fleets[k].update(f.buf, f.n); });
+      vehicles: (m) => {
+        fleets.forEach((f, k) => {
+          if (m.reset) f.clear();
+          f.apply(m.moving[k], m.standing[k]);
+          f.remove(m.gone);
+          g.fleets[k].update(f.buf, f.n);
+        });
         view.invalidate();
       },
       status: (ok) => {
@@ -179,7 +183,11 @@ export async function joinRegion(g: Game): Promise<void> {
       forget(TOKEN);
       fetch(`${api}/api/signout`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token }) }).catch(() => {}).finally(() => { location.search = ''; });
     };
-    // Tell the server what we are looking at, so it only sends the vehicles here.
-    setInterval(() => conn.send({ type: 'view', ...view.groundBounds() }), 400);
+    // Tell the server what we are looking at, so it only sends the vehicles here. A tab in the background is
+    // looking at nothing: it says so, and the server stops streaming to it (bytes sent are what the server costs).
+    const nowhere = { x0: NaN, x1: NaN, y0: NaN, y1: NaN };
+    const look = () => conn.send({ type: 'view', ...(document.hidden ? nowhere : view.groundBounds()) });
+    setInterval(look, 400);
+    document.addEventListener('visibilitychange', look);
   });
 }

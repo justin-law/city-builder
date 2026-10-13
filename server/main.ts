@@ -13,10 +13,11 @@
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
+import zlib from 'node:zlib';
 import { WebSocketServer, type WebSocket } from 'ws';
 import { SIM_DT, TICK_MS } from '../src/config';
 import { applyCommand } from '../src/online/commands';
-import { VEHICLE_FLOATS, type FromServer, type PlayerInfo, type ToServer } from '../src/online/protocol';
+import { packVehicles, type FromServer, type PlayerInfo, type ToServer } from '../src/online/protocol';
 import { junctionInfo, occupancies, segVolumes, signalLights, type HeadRefs } from '../src/sim/report';
 import { TrafficSim } from '../src/sim/traffic';
 import { MONEY, splitAtPlotBorders } from '../src/world/plots';
@@ -92,12 +93,20 @@ let savedAt = 0;
 setInterval(() => { save(); backups.take('daily'); }, 24 * 3600 * 1000);
 
 // ---------------------------------------------------------------- players
-interface Client { ws: WebSocket; id: string; known: Set<number>; view: { x0: number; x1: number; y0: number; y1: number } | null; deals: string }
+interface Client {
+  ws: WebSocket; id: string; known: Set<number>; view: { x0: number; x1: number; y0: number; y1: number } | null; deals: string;
+  /** Are vehicles being sent to this player now, and which standing ones do they hold (id -> the tick it was last seen standing)? */
+  streaming: boolean; standing: Map<number, number>;
+  /** The roads and the land this player was last sent (see netRev, plotsKey); `stale` = the world changed while their tab was hidden. */
+  netRev: number; plotsKey: string; stale: boolean;
+}
 /** Each player's last few edits that can still be taken back (kept until the server restarts). */
 const undos = new Map<string, { at: number; undo: () => string | null; terrain?: boolean }[]>();
 const UNDO_KEEP = 20, UNDO_MS = 10 * 60 * 1000;
 const clients = new Set<Client>();
-const send = (c: Client, m: FromServer) => { if (c.ws.readyState === c.ws.OPEN) c.ws.send(JSON.stringify(m)); };
+/** Bytes sent since the server started, by kind (text is counted before it is compressed on the wire): for the admin page. */
+const sent = { vehicles: 0, text: 0, files: 0 };
+const send = (c: Client, m: FromServer) => { if (c.ws.readyState !== c.ws.OPEN) return; const s = JSON.stringify(m); sent.text += s.length; c.ws.send(s); };
 const all = (m: FromServer) => { for (const c of clients) send(c, m); };
 const online = () => new Set([...clients].map((c) => c.id));
 
@@ -119,8 +128,13 @@ function sendWorld(c: Client): void {
   const full = c.known.size === 0;
   for (const b of add) c.known.add(b.id);
   for (const id of remove) c.known.delete(id);
-  send(c, { type: 'world', full, net: world.net.snapshot(), netVersion: world.net.version, add, remove, routes: world.routes, plots: plots.save(), junctions });
+  // The roads and the land are sent only when they have changed: most updates are a building or two going up.
+  const roads = c.netRev !== netRev, key = [...plots.owner].join(), land = c.plotsKey !== key;
+  c.netRev = netRev; c.plotsKey = key; c.stale = false;
+  send(c, { type: 'world', full, netVersion: world.net.version, add, remove, routes: world.routes, ...(roads ? { net: world.net.snapshot(), junctions } : {}), ...(land ? { plots: plots.save() } : {}) });
 }
+/** Goes up whenever the roads, their zoning or their junctions change. */
+let netRev = 0, netWas = '';
 
 /** Push the world into the simulation and out to the players. */
 function sync(): void {
@@ -130,7 +144,10 @@ function sync(): void {
   headRefs = j.refs;
   junctions = { nodes: [...j.info.nodes], control: [...j.info.control], heads: [...j.info.heads] };
   vehicleIds = Int32Array.from(sim.keys, (k) => ids.get(k) ?? ids.set(k, ids.size + 1).get(k)!);
-  for (const c of clients) sendWorld(c);
+  const netNow = JSON.stringify(world.net.snapshot());
+  if (netNow !== netWas) { netWas = netNow; netRev++; }
+  // A player whose tab is in the background is brought up to date when they look again.
+  for (const c of clients) if (c.view) sendWorld(c); else c.stale = true;
   // Save soon after a change (as well as every few minutes), so a crash loses little.
   clearTimeout(saveSoon);
   saveSoon = setTimeout(save, 10_000);
@@ -198,30 +215,53 @@ function pulse(): void {
   for (const text of news) all({ type: 'news', text });
 }
 
-let positions = new Float32Array(0);
+let positions = new Float32Array(0), before = new Float32Array(0);
 let ticks = 0;
 function tick(): void {
   if (changed) sync();
   sim.step(SIM_DT);
-  // Vehicles, to each player whose view is close enough to see them.
+  // Vehicles, to each player whose view is close enough to see them: the moving ones every time,
+  // the standing ones once (see packVehicles). Bytes sent are most of what this server costs to run.
   if (clients.size) {
     if (positions.length < sim.n * 4) positions = new Float32Array(sim.n * 6);
     const P = positions;
     sim.writePositions(P.subarray(0, sim.n * 4));
+    const fresh = before.length !== sim.n * 4; // (the vehicles were renumbered: nothing to compare with)
     for (const c of clients) {
       const v = c.view;
-      if (!v || v.x1 - v.x0 > MAX_VIEW || v.y1 - v.y0 > MAX_VIEW || c.ws.bufferedAmount > 2e6) continue;
-      const out = new Float32Array(3 + MAX_VEHICLES * VEHICLE_FLOATS), counts = new Uint32Array(out.buffer, 0, 3);
-      let o = 3, total = 0;
-      for (let i = 0; i < sim.n && total < MAX_VEHICLES; i++) {
+      if (!v || v.x1 - v.x0 > MAX_VIEW || v.y1 - v.y0 > MAX_VIEW) {
+        // Looking from too far to see cars, or not looking at all: one message to clear them, then silence.
+        if (c.streaming) { c.streaming = false; c.standing.clear(); c.ws.send(packVehicles(true, { x: 0, z: 0 }, [[], [], []], [[], [], []], []), { binary: true, compress: false }); }
+        continue;
+      }
+      if (c.ws.bufferedAmount > 2e6) continue;
+      const reset = !c.streaming;
+      c.streaming = true;
+      const moving: number[][] = [[], [], []], standing: number[][] = [[], [], []], gone: number[] = [];
+      let nMoving = 0, nStanding = 0;
+      for (let i = 0; i < sim.n; i++) {
         const x = P[i * 4], h = P[i * 4 + 1], z = P[i * 4 + 2];
         if (h < -100 || x < v.x0 || x > v.x1 || -z < v.y0 || -z > v.y1) continue;
-        counts[i < sim.nCars ? 0 : i < sim.nPeople ? 1 : 2]++;
-        out[o++] = vehicleIds[i]; out[o++] = x; out[o++] = h; out[o++] = z; out[o++] = P[i * 4 + 3];
-        total++;
+        const id = vehicleIds[i], kind = i < sim.nCars ? 0 : i < sim.nPeople ? 1 : 2;
+        const still = !fresh && Math.abs(x - before[i * 4]) + Math.abs(z - before[i * 4 + 2]) + Math.abs(h - before[i * 4 + 1]) < 0.005;
+        if (!still) {
+          if (nMoving++ >= MAX_VEHICLES) continue;
+          c.standing.delete(id);
+          moving[kind].push(id, x, h, z, P[i * 4 + 3]);
+        } else if (c.standing.has(id)) c.standing.set(id, ticks);
+        else if (nStanding++ < MAX_VEHICLES) { // (any over the limit go in the next message)
+          c.standing.set(id, ticks);
+          standing[kind].push(id, x, h, z, P[i * 4 + 3]);
+        }
       }
-      c.ws.send(out.subarray(0, o), { binary: true });
+      // Standing vehicles this player holds that are no longer standing in view.
+      for (const [id, seenAt] of c.standing) if (seenAt !== ticks) { c.standing.delete(id); if (gone.length < 60000) gone.push(id); }
+      const msg = packVehicles(reset, { x: (v.x0 + v.x1) / 2, z: -(v.y0 + v.y1) / 2 }, moving, standing, gone);
+      sent.vehicles += msg.byteLength;
+      c.ws.send(msg, { binary: true, compress: false });
     }
+    if (before.length !== sim.n * 4) before = new Float32Array(sim.n * 4);
+    before.set(P.subarray(0, sim.n * 4));
   }
   if (ticks++ % 10) return;
   // Once a second: the books, and the numbers for everyone's top bar.
@@ -239,9 +279,9 @@ function tick(): void {
   if (clients.size && ticks % 30 === 1) {
     const speed: number[] = [], cars: number[] = [];
     sim.g.edges.forEach((e, i) => { speed.push(Math.round(255 * Math.max(0, Math.min(1, sim.edgeSpeed[i] / e.speed)))); cars.push(Math.round(sim.edgeVol[i] * 10)); });
-    all({ type: 'edges', netVersion: world.net.version, speed, cars });
+    for (const c of clients) if (c.view) send(c, { type: 'edges', netVersion: world.net.version, speed, cars });
   }
-  for (const c of clients) send(c, { type: 'tick', stats, approval: world.economy.approval, demand: world.growth.demand, influence: plots.as(c.id).influence, lights, money: { cash: plots.cash, hour: hourly(treasury.flowOf(c.id)) } });
+  for (const c of clients) if (c.view) send(c, { type: 'tick', stats, approval: world.economy.approval, demand: world.growth.demand, influence: plots.as(c.id).influence, lights, money: { cash: plots.cash, hour: hourly(treasury.flowOf(c.id)) } });
 }
 let booksAt = { clock: -1, real: 0 };
 const hourly = (f: Flow): Flow => ({ property: perRealHour(f.property), sales: perRealHour(f.sales), fares: perRealHour(f.fares), upkeep: perRealHour(f.upkeep), utilities: perRealHour(f.utilities), transit: perRealHour(f.transit) });
@@ -276,6 +316,7 @@ function debugReport() {
 }
 
 // ---------------------------------------------------------------- http + websocket
+const zipped = new Map<string, Buffer>();
 const MIME: Record<string, string> = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.woff2': 'font/woff2', '.svg': 'image/svg+xml', '.png': 'image/png', '.json': 'application/json' };
 /** POST /api/signup, /api/signin, /api/signout: JSON in, JSON out. (Open to other origins: no cookies are involved.) */
 function api(req: http.IncomingMessage, res: http.ServerResponse, what: string): void {
@@ -306,7 +347,7 @@ const admin: AdminContext = {
     const on = online(), accts = new Map(accounts.list().map((a) => [a.id, a]));
     const ids = new Set([...names.keys(), ...plots.owner.values()]);
     return {
-      server: { uptime: process.uptime(), memoryMb: Math.round(process.memoryUsage().rss / 1e6), stepMs: sim.lastStepMs, savedAt, saveVersion: SAVE_VERSION, online: clients.size, locked: !!process.env.ADMIN_KEY },
+      server: { uptime: process.uptime(), memoryMb: Math.round(process.memoryUsage().rss / 1e6), stepMs: sim.lastStepMs, savedAt, saveVersion: SAVE_VERSION, online: clients.size, sent, locked: !!process.env.ADMIN_KEY },
       world: { ...debugReport(), vehicles: sim.n, segments: world.net.segs.size, terrain: terrainStamps().length },
       players: [...ids].map((id) => {
         const v = world.goals.view(id), a = accts.get(id);
@@ -360,10 +401,27 @@ const server = http.createServer((req, res) => {
   if (url.pathname === '/health') { res.end(JSON.stringify({ players: clients.size, buildings: world.buildings.size, vehicles: sim.n, stepMs: sim.lastStepMs })); return; }
   const file = path.join(DIST, path.normalize(url.pathname === '/' ? 'index.html' : url.pathname));
   if (!file.startsWith(DIST) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) { res.statusCode = 404; res.end('Not found'); return; }
-  res.setHeader('Content-Type', MIME[path.extname(file)] ?? 'application/octet-stream');
+  const ext = path.extname(file);
+  res.setHeader('Content-Type', MIME[ext] ?? 'application/octet-stream');
+  // Files with a fingerprint in their name never change: browsers keep them. The page itself is always asked for again.
+  res.setHeader('Cache-Control', url.pathname.startsWith('/assets/') ? 'public, max-age=31536000, immutable' : 'no-cache');
+  // Text is sent compressed (each file is compressed once, then kept).
+  if (/^\.(html|js|css|svg|json)$/.test(ext) && /\bgzip\b/.test(String(req.headers['accept-encoding'] ?? ''))) {
+    const st = fs.statSync(file), key = `${file}:${st.mtimeMs}`;
+    const z = zipped.get(key) ?? zipped.set(key, zlib.gzipSync(fs.readFileSync(file), { level: 9 })).get(key)!;
+    res.setHeader('Content-Encoding', 'gzip');
+    res.setHeader('Vary', 'Accept-Encoding');
+    sent.files += z.length;
+    res.end(z);
+    return;
+  }
+  sent.files += fs.statSync(file).size;
   fs.createReadStream(file).pipe(res);
 });
-const wss = new WebSocketServer({ server, maxPayload: 1 << 20 });
+// Text messages (the world, road speeds) are compressed on the wire; the vehicle stream is already as small as it gets.
+const wss = new WebSocketServer({ server, maxPayload: 1 << 20, perMessageDeflate: { threshold: 512, serverNoContextTakeover: true, clientNoContextTakeover: true } });
+// A quiet connection (a tab in the background) is kept open with a ping, or the host's proxy would drop it.
+setInterval(() => { for (const c of clients) if (c.ws.readyState === c.ws.OPEN) c.ws.ping(); }, 25_000);
 wss.on('connection', (ws) => {
   let c: Client | null = null;
   ws.on('message', (raw) => {
@@ -374,7 +432,7 @@ wss.on('connection', (ws) => {
       const who = accounts.check(m.token);
       if (!who) { ws.send(JSON.stringify({ type: 'denied' } satisfies FromServer)); ws.close(); return; }
       names.set(who.id, who.name);
-      c = { ws, id: who.id, known: new Set(), view: null, deals: '[]' };
+      c = { ws, id: who.id, known: new Set(), view: null, deals: '[]', streaming: false, standing: new Map(), netRev: -1, plotsKey: '\u0000', stale: false };
       clients.add(c);
       send(c, { type: 'welcome', you: who.id, name: who.name, players: playerList() });
       sendWorld(c);
@@ -391,7 +449,8 @@ wss.on('connection', (ws) => {
     if (!c) return;
     if (m.type === 'view') {
       const ok = [m.x0, m.x1, m.y0, m.y1].every((v) => Number.isFinite(v));
-      c.view = ok ? { x0: m.x0 - 60, x1: m.x1 + 60, y0: m.y0 - 60, y1: m.y1 + 60 } : null;
+      c.view = ok ? { x0: m.x0 - 60, x1: m.x1 + 60, y0: m.y0 - 60, y1: m.y1 + 60 } : null; // (no numbers: the tab is in the background)
+      if (c.view && c.stale) sendWorld(c);
     } else if (m.type === 'cmd') {
       plots.as(c.id);
       let r: ReturnType<typeof applyCommand>;

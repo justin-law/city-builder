@@ -31,12 +31,13 @@ does not do yet is in `docs/ONLINE.md`.
   the only consequence is that nothing can be built.
 - **Everyone's treasury is sent to every client** with the plot data.
 - **Vehicles vanish when zoomed out.** They are only sent when the view is
-  narrower than 4.5 km, and at most 4,000 at once, so a dense area can show
-  only some of its cars. Fix: send moving cars first, and parked cars once.
-- **Parked cars are sent ten times a second** like moving ones, which wastes
-  most of the bandwidth. Same fix.
-- **The whole road network is sent after every change.** Fine at this size;
-  it grows with the region. Fix: send differences.
+  narrower than 4.5 km, and at most 4,000 moving ones at once.
+- **A car waiting at a red light counts as standing**, so it is re-sent each
+  time it stops (ten bytes). Harmless; noted because it looks odd in a trace.
+- **The whole road network is sent whenever any road, zone or junction
+  changes** (not for buildings any more). Fine at this size. Fix: differences.
+- **Vehicle updates are still ten a second.** Five, with the browser smoothing
+  between them, would halve what is left of the bandwidth.
 - **Every road edit pauses traffic briefly** while the lane graph is rebuilt
   for the whole map (about 0.1 s on a 900-segment region, growing with size).
 - **Undo online is kept in memory**: a server restart forgets what could be

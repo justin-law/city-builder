@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { straight } from '../src/net/geometry';
 import { Fleet } from '../src/online/client';
+import { packVehicles, unpackVehicles } from '../src/online/protocol';
 import { applyCommand, type Command } from '../src/online/commands';
 import { INFLUENCE, Plots } from '../src/world/plots';
 import { buildRegion } from '../src/world/region';
@@ -124,13 +125,45 @@ describe('online play', () => {
   it('keeps each vehicle in the same slot while it stays in view', () => {
     const f = new Fleet();
     const rec = (...v: [number, number][]) => Float32Array.from(v.flatMap(([id, x]) => [id, x, 0, 0, 0]));
-    f.apply(rec([7, 10], [9, 20]), 0, 2);
+    f.apply(rec([7, 10], [9, 20]));
     expect([f.buf[0], f.buf[4]]).toEqual([10, 20]);
-    f.apply(rec([9, 21], [7, 11]), 0, 2); // same vehicles, other order
+    f.apply(rec([9, 21], [7, 11])); // same vehicles, other order
     expect([f.buf[0], f.buf[4]]).toEqual([11, 21]);
-    f.apply(rec([9, 22]), 0, 1); // 7 left the view: its slot is parked underground
+    f.apply(rec([9, 22])); // 7 left the view: its slot is parked underground
     expect(f.buf[1]).toBe(-500);
-    f.apply(rec([9, 23], [12, 30]), 0, 2); // a newcomer takes the free slot
+    f.apply(rec([9, 23], [12, 30])); // a newcomer takes the free slot
     expect([f.buf[0], f.buf[4], f.n]).toEqual([30, 23, 2]);
+  });
+
+  it('is told about a standing vehicle once, and keeps it until it moves or goes', () => {
+    const f = new Fleet();
+    const rec = (...v: [number, number][]) => Float32Array.from(v.flatMap(([id, x]) => [id, x, 0, 0, 0]));
+    f.apply(rec([1, 10]), rec([2, 50], [3, 60])); // 1 is driving; 2 and 3 are parked
+    for (let k = 0; k < 5; k++) f.apply(rec([1, 11 + k])); // the parked ones aren't mentioned again
+    expect([f.buf[0], f.buf[4], f.buf[8]]).toEqual([15, 50, 60]);
+    f.apply(rec([1, 16], [2, 51])); // 2 pulls out: it is a moving vehicle now
+    f.apply(rec([1, 17])); // ...and has driven out of view
+    expect(f.buf[4 + 1]).toBe(-500);
+    expect(f.buf[8]).toBe(60);
+    f.remove(Uint32Array.of(3, 1)); // 3 is gone (into a garage); 1 is moving, so that isn't for it
+    expect([f.buf[8 + 1], f.buf[0]]).toEqual([-500, 17]);
+    f.clear();
+    expect(f.buf[1]).toBe(-500);
+  });
+
+  it('packs a vehicle into ten bytes and gets it back within a hand\'s width', () => {
+    const cars = [5, -3712.4, 0, 208.33, 1.234, 70000, -3600.02, 6.5, 251.9, -2.5], bus = [9, -3650, 0, 300, 6.2];
+    const buf = packVehicles(true, { x: -3700, z: 250 }, [cars, [], bus], [[], [1234567, -3690.5, -0.4, 180, 0], []], [42, 43]);
+    expect(buf.byteLength).toBe(24 + 4 * 10 + 2 * 4); // against 20 bytes a vehicle before
+    const m = unpackVehicles(buf);
+    expect(m.reset).toBe(true);
+    expect([...m.gone]).toEqual([42, 43]);
+    expect(m.moving.map((l) => l.length / 5)).toEqual([2, 0, 1]);
+    expect(m.standing.map((l) => l.length / 5)).toEqual([0, 1, 0]);
+    const near = (a: ArrayLike<number>, b: number[], k: number) => { for (let i = 0; i < 5; i++) expect(Math.abs(a[k * 5 + i] - b[k * 5 + i])).toBeLessThan(i === 0 ? 1e-9 : i === 4 ? 0.03 : 0.07); };
+    near(m.moving[0], [5, -3712.4, 0, 208.33, 1.234, 70000, -3600.02, 6.5, 251.9, -2.5 + Math.PI * 2], 0);
+    near(m.moving[0], [5, -3712.4, 0, 208.33, 1.234, 70000, -3600.02, 6.5, 251.9, -2.5 + Math.PI * 2], 1);
+    near(m.moving[2], bus, 0);
+    near(m.standing[1], [1234567, -3690.5, -0.4, 180, 0], 0);
   });
 });

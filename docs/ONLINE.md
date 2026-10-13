@@ -63,11 +63,17 @@ Serverless and static hosts will not: the simulation has to keep running.
   place a utility. The server checks each against the land rules for the
   player who sent it, applies it, and sends everyone the result. The browser
   does not apply edits itself.
-- **World updates**: the road network and plot ownership are sent whole after
-  each change; buildings are sent as additions and removals.
-- **Vehicles**: ten times a second, each player is sent only the vehicles in
-  the part of the map they are looking at (none when zoomed out past 4.5 km,
-  at most 4,000).
+- **World updates**: buildings are sent as additions and removals; the road
+  network and plot ownership are sent whole, but only when they change.
+- **Vehicles**: ten times a second, each player is sent the vehicles in
+  their view, in a packed binary message (`packVehicles` in
+  `src/online/protocol.ts`): moving ones every time, standing ones once, ten
+  bytes each. A tab in the background says it is looking at nothing and is
+  sent nothing until it is looked at again; the world it missed arrives then.
+- **Bandwidth** is most of what the server costs to run. Besides the above:
+  roads and plots are only re-sent when they change, text messages are
+  compressed on the wire, and the game's files are gzipped and cached by the
+  browser. The admin page shows bytes sent since the server started.
 - **Clock**: the world runs at normal speed for everyone, all the time, with
   or without players. A game day takes 96 minutes.
 - **Growth**: zoned land fills a little every ten game minutes (40 real
