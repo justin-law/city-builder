@@ -88,7 +88,9 @@ export function applyCommand(w: World, cmd: Command): Result {
       if (!(len >= 8 && len < 3000)) return no('That road is too short or too long.');
       const level = Math.max(-1, Math.min(2, cmd.level | 0));
       const mid = bez(cmd.c, 0.5);
-      const err = plots.roadError(cmd.c) ?? plots.downtownFee(mid, true);
+      const land = plots.roadPlan(cmd.c, !!net.nearestSeg(cmd.c.p0, 2) || !!net.nearestSeg(cmd.c.p3, 2));
+      if ('error' in land) return no(land.error);
+      const err = land.influence ? null : plots.downtownFee(mid, true);
       if (err) return no(err);
       const victims = w.roadVictims(cmd.c, cmd.type, level < 0);
       if (victims.some((b) => !plots.owns(centreOf(b)))) return no('That road would knock down a building on land you do not hold.');
@@ -99,10 +101,10 @@ export function applyCommand(w: World, cmd: Command): Result {
       const ids = w.addRoad(cmd.c, cmd.type, level, cmd.bridge);
       if (!ids.length) { for (const b of victims) w.buildings.set(b.id, b); return no('That road could not be built there.'); }
       const fee = plots.influence;
-      plots.downtownFee(mid);
+      if (land.influence) plots.influence -= land.influence; else plots.downtownFee(mid);
       const paid = fee - plots.influence;
       plots.cash -= cost;
-      return yes(`${t.name}${level < 0 ? ' tunnel' : ''} built: ${Math.round(len)} m${price(cost)}${victims.length ? `. ${victims.length} building${victims.length > 1 ? 's' : ''} bought out.` : '.'}`, () => {
+      return yes(`${t.name}${level < 0 ? ' tunnel' : ''} built: ${Math.round(len)} m${price(cost)}${victims.length ? `. ${victims.length} building${victims.length > 1 ? 's' : ''} bought out.` : '.'}${land.influence ? ` ${land.influence} influence spent crossing land you do not hold: it is a shared road now.` : ''}`, () => {
         if (ids.some((id) => !net.segs.has(id))) return 'That road has been changed since. Bulldoze it instead.';
         const mine = new Set(ids);
         for (const b of w.buildings.values()) if (b.access && mine.has(b.access.seg)) return 'Buildings have gone up along that road. Bulldoze it instead.';

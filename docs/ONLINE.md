@@ -154,3 +154,11 @@ The ordered plan is in `docs/ROADMAP.md` (milestones M4 to M8); bugs are in
   friends; not ready for strangers.
 - Road edits pause traffic for a moment while the lane graph is rebuilt, and
   that pause grows with the size of the region.
+
+## Connector roads
+
+A road may leave your land: across plots nobody holds, or downtown, for 3
+influence per 100 m off your land (`INFLUENCE.connector`, `Plots.roadPlan`).
+It has to start from your land or from an existing road, and may never cross
+another player's plot. Nobody pays its upkeep, and nobody can bulldoze it
+unless they later claim the plot it is on.

@@ -237,3 +237,11 @@ therefore helps at first, then attracts traffic until it is congested again.
 | Vertical slice | 2,000–5,000 | 500–2,000 |
 | Mid game | 10,000 | 3,000–5,000 |
 | Late game | 20,000+ | 8,000+ (with level of detail) |
+
+## Between the rush hours
+
+The day used to empty out: with six test suburbs, 20 cars were moving in the
+whole region at 13:00. Now about one worker in six works a late shift, more
+go out for lunch or run an errand in work time, and people at home go out
+once or twice (`MIDDAY` in `sim/traffic.ts`). Same test: about 145 cars at
+13:00, and the 08:00 peak is a little lighter (573 cars against 790).

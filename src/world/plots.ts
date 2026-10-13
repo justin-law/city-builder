@@ -64,7 +64,9 @@ export function splitAtPlotBorders(net: RoadNetwork): number {
 }
 
 /** Influence: what you start with, what an hour of play earns, and what things cost. */
-export const INFLUENCE = { start: 30, perHour: 3, plot: 25, classFactor: { core: 3, inner: 2, suburb: 1 } as Record<PlotClass, number>, downtownChange: 2 };
+export const INFLUENCE = { start: 30, perHour: 3, plot: 25, classFactor: { core: 3, inner: 2, suburb: 1 } as Record<PlotClass, number>, downtownChange: 2,
+  /** Per 100 m of road across land you do not hold. */
+  connector: 3 };
 
 /**
  * Money in the shared region. Each player has a treasury of their own.
@@ -238,6 +240,30 @@ export class Plots {
     const n = Math.max(2, Math.ceil(cubicLength(c) / 10));
     for (let k = 0; k <= n; k++) if (!this.owns(bez(c, k / n), 15)) return this.owned.size ? 'That road leaves your land. Claim the plot first (Plots).' : 'You have no land yet. Claim a plot first (Plots).';
     return null;
+  }
+
+  /**
+   * What a road along c takes: nothing on your own land; influence where it
+   * crosses land nobody holds or downtown (a connector: it joins towns up, and
+   * once built it is nobody's to remove). Never across another player's land.
+   * `joined`: does either end meet an existing road?
+   */
+  roadPlan(c: Cubic, joined: boolean): { error: string } | { influence: number } {
+    const len = cubicLength(c), n = Math.max(2, Math.ceil(len / 10));
+    let off = 0;
+    for (let k = 0; k <= n; k++) {
+      const p = bez(c, k / n);
+      if (this.owns(p, 15)) continue;
+      const who = this.ownerAt(p);
+      if (who && who !== this.me) return { error: 'That road would cross land another player holds.' };
+      off++;
+    }
+    if (!off) return { influence: 0 };
+    if (!this.owned.size) return { error: 'You have no land yet. Claim a plot first (Plots).' };
+    if (!joined && !this.owns(c.p0, 15) && !this.owns(c.p3, 15)) return { error: 'A road across land you do not hold has to start from your land or from another road.' };
+    const influence = Math.max(1, Math.ceil(((off / (n + 1)) * len / 100) * INFLUENCE.connector));
+    if (influence > this.influence) return { error: `A road across land you do not hold takes influence: ${influence} for this one (${INFLUENCE.connector} per 100 m); you have ${Math.floor(this.influence)}.` };
+    return { influence };
   }
 
   /** Why something at p (a lot, a zone's frontage, a thing to bulldoze) is off limits, or null. */

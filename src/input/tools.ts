@@ -641,7 +641,8 @@ export class Tools {
         const c = this.draftCurve(sp)!;
         if (cubicLength(c) < 8) break;
         if (this.draftErr) { this.ev.onMessage(this.draftErr, true); break; }
-        const land = w.plots ? w.plots.roadError(c) ?? w.plots.downtownFee(bez(c, 0.5), true) : null;
+        const plan = w.plots?.roadPlan(c, !!w.net.nearestSeg(c.p0, 2) || !!w.net.nearestSeg(c.p3, 2));
+        const land = plan && 'error' in plan ? plan.error : plan?.influence ? null : w.plots?.downtownFee(bez(c, 0.5), true) ?? null;
         if (land) { this.ev.onMessage(land, true); break; }
         const cost = this.buildCost(c) * w.constructionShare(this.roadType);
         const victims = w.roadVictims(c, this.roadType, this.level < 0);
@@ -649,8 +650,8 @@ export class Tools {
         if (err) { this.ev.onMessage(err, true); break; }
         const ids = w.addRoad(c, this.roadType, this.level, this.bridge);
         if (ids.length) {
-          w.plots?.downtownFee(bez(c, 0.5));
-          let note = '';
+          if (w.plots && plan && 'influence' in plan && plan.influence) w.plots.influence -= plan.influence; else w.plots?.downtownFee(bez(c, 0.5));
+          let note = plan && 'influence' in plan && plan.influence ? ` ${plan.influence} influence spent crossing land you do not hold.` : '';
           if (this.roadType === 'highway' && w.career) note = ` Ribbon cutting: +${Math.round(w.career.ribbon(cubicLength(c) / 1000))} capital.`;
           w.commit();
           this.ev.onMessage(`${ROAD_TYPES[this.roadType].name}${this.level < 0 ? ' tunnel' : ''} built (${Math.round(cubicLength(c))} m, $${fmt(cost)})${victims.length ? `. ${victims.length} building${victims.length > 1 ? 's' : ''} condemned.` : '.'}${note}`);
@@ -1119,9 +1120,13 @@ export class Tools {
     const homes = victims.reduce((m, b) => m + b.households, 0);
     const condemn = victims.length ? ` + $${fmt(this.world.buyoutCost(victims))} buyouts (${victims.length} building${victims.length > 1 ? 's' : ''}${homes ? `, ${homes} household${homes > 1 ? 's' : ''}` : ''}${this.world.career && homes ? `, ${Math.ceil(homes * CAREER.perHousehold)} capital` : ''})` : '';
     const share = this.world.constructionShare(this.roadType);
+    // Across land you do not hold: what it takes in influence, or why not.
+    const land = this.world.plots?.roadPlan(c, !!this.world.net.nearestSeg(c.p0, 2) || !!this.world.net.nearestSeg(c.p3, 2));
+    if (land && 'error' in land) return land.error;
+    const fee = land?.influence ? ` · ${land.influence} influence (off your land)` : '';
     const wet = this.level < 0 ? 0 : waterSpans(c).reduce((m, s) => m + s.len, 0);
     const bridge = this.level < 0 ? ' · tunnel' : wet ? ` · ${Math.round(wet)} m bridge (${this.bridge === 'auto' ? 'auto' : BRIDGES[this.bridge].name}, G)` : '';
-    return `${Math.round(len)} m${snapNote} · ${lanes} lanes${bridge} · $${fmt(this.buildCost(c) * share)}${share < 1 ? ' (after federal aid)' : ''}${condemn}`;
+    return `${Math.round(len)} m${snapNote} · ${lanes} lanes${bridge} · $${fmt(this.buildCost(c) * share)}${share < 1 ? ' (after federal aid)' : ''}${condemn}${fee}`;
   }
 
   /** Quarter-turn the camera (1 = like Q, -1 = like E). */

@@ -30,7 +30,7 @@ describe('online play', () => {
 
     // Ann builds a street on her plot from the shared avenue; Bob can't build on it, nor bulldoze it.
     const street: Command = { t: 'road', c: straight({ x: -3750, y: 0 }, { x: -3750, y: 400 }), type: 'street', level: 0, bridge: 'auto' };
-    expect(run(w, 'bob', street).text).toMatch(/leaves your land/);
+    expect(run(w, 'bob', street).text).toMatch(/another player holds/);
     const segs = w.net.segs.size;
     expect(run(w, 'ann', street).ok).toBe(true);
     expect(w.net.segs.size).toBeGreaterThan(segs);

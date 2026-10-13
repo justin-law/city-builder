@@ -194,3 +194,27 @@ describe('accounts', () => {
     expect(refused).toBeGreaterThan(0);
   });
 });
+
+describe('connector roads', () => {
+  it('cross unclaimed land for influence, never another player\'s land', async () => {
+    const { Plots, INFLUENCE } = await import('../src/world/plots');
+    const { straight } = await import('../src/net/geometry');
+    const plots = new Plots();
+    plots.as('ann');
+    const home = plots.at({ x: -2250, y: 2250 });
+    plots.claim(home);
+    const c = plots.corner(home);
+    const inside = straight({ x: c.x + 50, y: c.y + 250 }, { x: c.x + 450, y: c.y + 250 });
+    expect(plots.roadPlan(inside, false)).toEqual({ influence: 0 });
+    const out = straight({ x: c.x + 450, y: c.y + 250 }, { x: c.x + 900, y: c.y + 250 }); // 400 m across the next plot
+    const plan = plots.roadPlan(out, false);
+    expect('influence' in plan && plan.influence).toBeGreaterThanOrEqual(Math.floor(3.5 * INFLUENCE.connector));
+    const far = straight({ x: c.x + 1200, y: c.y + 250 }, { x: c.x + 1500, y: c.y + 250 });
+    expect('error' in plots.roadPlan(far, false)).toBe(true); // touches nothing
+    expect('influence' in plots.roadPlan(far, true)).toBe(true); // ...unless it starts from a road
+    plots.as('bob');
+    plots.claim(plots.at({ x: c.x + 750, y: c.y + 250 }));
+    plots.as('ann');
+    expect(plots.roadPlan(out, false)).toEqual({ error: 'That road would cross land another player holds.' });
+  });
+});
