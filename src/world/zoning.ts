@@ -36,6 +36,24 @@ export function setZone(s: RSeg, side: 1 | -1 | 0, zone: ZoneId | null): void {
   if (z.l || z.r) s.zones = z; else delete s.zones;
 }
 
+/** What to tell a player who has just zoned frontage on this kind of road: what will build there, or why little will. */
+export function zoneNote(zone: ZoneId, road: RSeg['type']): string {
+  const big = road === 'avenue' || road === 'stroad';
+  switch (zone) {
+    case 'commercial': return big
+      ? 'Zoned commercial. Shops open as the city needs them.'
+      : 'Zoned commercial. On a street only small shop rows open: strip malls, fast food and gas stations need an avenue or stroad.';
+    case 'industrial': return big
+      ? 'Zoned industrial. Warehouses and factories come as the city grows.'
+      : 'Zoned industrial, but nothing will build on a street: warehouses and factories need an avenue or stroad.';
+    case 'office': return big
+      ? 'Zoned office. Employers come when there are workers to hire.'
+      : 'Zoned office. Office parks need an avenue or stroad; on a street only towers build, and only next to a downtown.';
+    case 'res-high': return 'Zoned for apartments. They go up when housing is short.';
+    default: return `Zoned ${ZONES[zone].name.toLowerCase()}. Homes go up as people move in.`;
+  }
+}
+
 /** Which buildings a zone allows (growth picks among them). */
 export function zoneAllows(zone: ZoneId | undefined, kind: BuildingKind): boolean {
   switch (zone) {

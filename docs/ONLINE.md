@@ -68,8 +68,28 @@ Serverless and static hosts will not: the simulation has to keep running.
   at most 4,000).
 - **Clock**: the world runs at normal speed for everyone, all the time, with
   or without players. A game day takes 96 minutes.
+- **Growth**: zoned land fills a little every ten game minutes (40 real
+  seconds), with the fuller round of building once a game hour. A shared
+  region always has people wanting to move to its suburbs; offices downtown
+  follow the new workers.
 - **Saving**: ten seconds after any change, every five minutes, at the end of
   each game day, and on shutdown.
+
+## To do
+
+- **Accounts** (planned, not started). Today a player is a random id kept in
+  their browser, so plots can't follow them to another browser or device and
+  are lost to them if site data is cleared. Accounts need: sign-up and sign-in
+  (or sign-in through an existing provider), the server tying plots and
+  influence to the account instead of the browser id, a way to move today's
+  browser-id players onto accounts, and sessions the server can check, so a
+  player can no longer be impersonated by anyone who learns their id.
+- Money online (building costs, taxes per player).
+- Interchanges, roundabouts, bus routes, corporate deals and undo online.
+- Utilities traded between players.
+- Upzoning petitions.
+- Chat, moderation and rate limits before opening it to strangers.
+- Rebuilding only the part of the lane graph an edit touches.
 
 ## What this version does not do
 

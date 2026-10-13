@@ -4,7 +4,7 @@ import { ROAD_TYPES, type RoadTypeId } from '../net/roadTypes';
 import { KINDS, type BuildingKind } from '../world/buildings';
 import { PLOT_CLASSES } from '../world/plots';
 import type { World } from '../world/world';
-import { setZone, zoneable, zoneOf, ZONES, type ZoneId } from '../world/zoning';
+import { setZone, zoneable, zoneNote, zoneOf, ZONES, type ZoneId } from '../world/zoning';
 
 /**
  * Online play: every edit a player makes travels to the server as one of these
@@ -86,7 +86,7 @@ export function applyCommand(w: World, cmd: Command): Result {
         if (err) return no(err);
       }
       setZone(hit.seg, side, cmd.zone);
-      return yes(cmd.zone ? `Zoned ${ZONES[cmd.zone].name.toLowerCase()}. Developers will build there when there's demand.` : 'Zoning cleared.');
+      return yes(cmd.zone ? zoneNote(cmd.zone, hit.seg.type) : 'Zoning cleared.');
     }
     case 'place': {
       if (!PLACEABLE.has(cmd.kind)) return no('Developers build that on zoned land; it cannot be placed by hand online.');

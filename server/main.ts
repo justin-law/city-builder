@@ -121,6 +121,23 @@ world.economy.onHour = (h) => {
 };
 world.economy.onDay = () => save();
 
+/** Between the hourly rounds, zoned land fills a little every ten game minutes (40 real seconds). */
+const PULSE = 600;
+let lastPulse = -1;
+function pulse(): void {
+  const k = Math.floor(sim.gameTime / PULSE);
+  if (k === lastPulse) return;
+  const first = lastPulse < 0;
+  lastPulse = k;
+  if (first) return;
+  const segVolume = new Map<number, number>();
+  sim.g.edges.forEach((e, i) => segVolume.set(e.seg, (segVolume.get(e.seg) ?? 0) + (sim.edgeVol[i] ?? 0)));
+  const s = sim.stats(), before = world.buildings.size;
+  const news = world.growth.pulse({ drivers: s.drivers, employed: s.employed, speed: world.economy.speedEma, approval: world.economy.approval, segVolume }, PULSE / 3600);
+  if (world.buildings.size !== before) world.commit();
+  for (const text of news) all({ type: 'news', text });
+}
+
 let positions = new Float32Array(0);
 let ticks = 0;
 function tick(): void {
@@ -151,6 +168,7 @@ function tick(): void {
   const stats = sim.stats();
   const occ = new Int32Array(sim.buildings.length * 2);
   for (let b = 0; b < sim.buildings.length; b++) { const u = sim.occupancy(b); occ[b * 2] = u.used; occ[b * 2 + 1] = u.total; }
+  pulse();
   world.economy.update(stats, sim.visits, Int32Array.from(sim.buildings, (b) => b.id), occ, world.net, world.buildings, world.version);
   const lights = headRefs.map(([j, ph]) => (sim.sigPhase[j] !== ph || sim.sigStage[j] === 2 ? 0 : sim.sigStage[j] === 1 ? 1 : 2));
   for (const c of clients) send(c, { type: 'tick', stats, approval: world.economy.approval, demand: world.growth.demand, influence: plots.as(c.id).influence, lights });

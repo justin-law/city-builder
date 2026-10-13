@@ -44,6 +44,34 @@ describe('online play', () => {
     expect(run(w, 'ann', { t: 'place', kind: 'megamart', p: { x: -3750, y: 300 } }).ok).toBe(false);
   });
 
+  it('fills zoned land steadily, and says what a zone will get on that road', () => {
+    const w = new World();
+    buildRegion(w);
+    run(w, 'ann', { t: 'claim', plot: w.plots!.at({ x: -1750, y: 250 }) });
+    run(w, 'ann', { t: 'road', c: straight({ x: -1700, y: 0 }, { x: -1700, y: 450 }), type: 'street', level: 0, bridge: 'auto' });
+    run(w, 'ann', { t: 'road', c: straight({ x: -1700, y: 250 }, { x: -1540, y: 250 }), type: 'street', level: 0, bridge: 'auto' });
+    expect(run(w, 'ann', { t: 'zone', p: { x: -1700, y: 120 }, zone: 'res-low' }).text).toMatch(/Homes go up/);
+    expect(run(w, 'ann', { t: 'zone', p: { x: -1700, y: 350 }, zone: 'res-med' }).ok).toBe(true);
+    expect(run(w, 'ann', { t: 'zone', p: { x: -1620, y: 250 }, zone: 'commercial' }).text).toMatch(/only small shop rows/);
+    expect(run(w, 'ann', { t: 'zone', p: { x: -1620, y: 250 }, zone: 'industrial' }).text).toMatch(/nothing will build on a street/);
+    run(w, 'ann', { t: 'zone', p: { x: -1620, y: 250 }, zone: 'commercial' });
+    expect(run(w, 'ann', { t: 'zone', p: { x: -1300, y: 20 }, zone: 'commercial' }).ok).toBe(false); // not her land
+
+    // The server's rhythm: a pulse every ten game minutes. Two game hours (eight real minutes) of them.
+    let drivers = 0;
+    for (const b of w.buildings.values()) drivers += b.households * 1.3;
+    const inp = { drivers, employed: drivers * 0.8, speed: 20 / 3.6, approval: 60, segVolume: new Map<number, number>() };
+    const homes = () => [...w.buildings.values()].filter((b) => b.kind === 'house' || b.kind === 'rowhouse').length;
+    w.growth.hour(8, inp);
+    w.growth.pulse(inp, 1 / 6);
+    expect(homes()).toBeGreaterThan(0); // something within the first pulse
+    for (let k = 0; k < 11; k++) w.growth.pulse(inp, 1 / 6);
+    expect(homes()).toBeGreaterThan(8);
+    expect([...w.buildings.values()].some((b) => b.kind === 'shops')).toBe(true);
+    // All of it on Ann's plot.
+    for (const b of w.buildings.values()) if (b.kind === 'house' || b.kind === 'rowhouse' || b.kind === 'shops') expect(w.plots!.as('ann').owns({ x: b.ox + b.vx * b.d / 2, y: b.oy + b.vy * b.d / 2 })).toBe(true);
+  });
+
   it('keeps influence per player, pays only those playing, and survives a save', () => {
     const p = new Plots();
     p.as('ann').claim(p.at({ x: -3750, y: 250 }));

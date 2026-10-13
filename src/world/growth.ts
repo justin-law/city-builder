@@ -90,7 +90,7 @@ export class Growth {
     const hod = h % 24;
 
     // ---- homes: people move in while there are jobs (and a little cheap-land sprawl anyway)
-    const want = Math.max(0, (jobs - workers) / 1.6) + 2; // a trickle of newcomers even before there are jobs
+    const want = this.wantHomes(jobs, workers);
     // Builders keep up with demand: a handful of homes an hour when it's quiet, a few dozen when people are queueing to move in.
     let n = Math.round(Math.min(want, 40) * 0.6 * m + this.rnd() * 0.5);
     let placed = 0, misses = 0;
@@ -143,11 +143,11 @@ export class Growth {
     // ---- a high school for every ~700 homes, somewhere among them
     if (hod === 9 && this.rnd() < 0.3 * m && this.addSchool(houses)) news.push('The school district opened a new high school. Every student arrives by car.');
 
-    // ---- retail follows rooftops
+    // ---- retail follows rooftops (sooner when the city is short of shops)
     if (hod >= 8 && hod <= 18) {
       for (const [kind, per] of Object.entries(RETAIL_PER) as [BuildingKind, number][]) {
         const have = [...w.buildings.values()].filter((b) => b.kind === kind).length;
-        if (have >= Math.floor(houses / per) || this.rnd() > 0.3 * m) continue;
+        if (have >= Math.floor(houses / per) || this.rnd() > (0.3 + 0.4 * this.demand.c) * m) continue;
         if (kind === 'megamart') { this.offerDeal(h, 'megamart'); continue; } // big boxes negotiate
         const b = this.placeCommercial(kind);
         if (b) news.push(`${b.sign?.text ?? KINDS[kind].name} opened on ${ROAD_TYPES[w.net.segs.get(b.access?.seg ?? -1)?.type ?? 'avenue'].name.toLowerCase()} frontage.`);
@@ -162,6 +162,49 @@ export class Growth {
 
     // ---- deals
     news.push(...this.checkDeals(h, inp));
+    return news;
+  }
+
+  /**
+   * Households that want to move in this hour: more jobs than workers draws
+   * people, and there is always a trickle. A shared region is a metropolis
+   * people are moving to: its suburbs fill steadily whatever downtown's books
+   * say (and offices then follow the new workers).
+   */
+  private wantHomes(jobs: number, workers: number): number {
+    const want = Math.max(0, (jobs - workers) / 1.6) + 2;
+    return this.world.plots ? Math.max(want, 16) : want;
+  }
+
+  private homeCarry = 0;
+
+  /**
+   * A share of an hour's building, for a world that runs in real time (online):
+   * called every few game minutes, so zoned land fills steadily instead of in
+   * one batch an hour. Homes, shops and industry only; everything else stays hourly.
+   */
+  pulse(inp: GrowthInput, share: number): string[] {
+    const w = this.world, news: string[] = [];
+    let houses = 0, jobs = 0;
+    for (const b of w.buildings.values()) { houses += b.households; jobs += b.jobs; }
+    const m = Math.max(0.5, this.rate(inp));
+    this.segVolume = inp.segVolume;
+    this.homeCarry = Math.min(12, this.homeCarry + Math.min(this.wantHomes(jobs, inp.drivers * 0.85), 40) * 0.6 * m * share);
+    while (this.homeCarry >= 1) {
+      this.homeCarry--;
+      if (!this.placeHome()) { this.homeCarry = 0; break; } // nowhere zoned for them
+    }
+    const count = (kind: BuildingKind) => { let n = 0; for (const b of w.buildings.values()) if (b.kind === kind) n++; return n; };
+    for (const [kind, per] of Object.entries(RETAIL_PER) as [BuildingKind, number][]) {
+      if (kind === 'megamart' || count(kind) >= Math.floor(houses / per) || this.rnd() > (0.3 + 0.6 * this.demand.c) * m * share * 2) continue;
+      const b = this.placeCommercial(kind);
+      if (b) news.push(`${b.sign?.text ?? KINDS[kind].name} opened on ${ROAD_TYPES[w.net.segs.get(b.access?.seg ?? -1)?.type ?? 'avenue'].name.toLowerCase()} frontage.`);
+    }
+    for (const [kind, per] of Object.entries(INDUSTRY_PER) as [BuildingKind, number][]) {
+      if (count(kind) >= Math.floor(houses / per) || this.rnd() > (0.3 + 0.6 * this.demand.i) * m * share * 2) continue;
+      const b = this.placeCommercial(kind);
+      if (b) news.push(`${b.sign?.text ?? KINDS[kind].name} opened: ${b.jobs} jobs, and trucks at all hours.`);
+    }
     return news;
   }
 

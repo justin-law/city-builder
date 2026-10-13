@@ -1,4 +1,4 @@
-import { setZone, zoneable, zoneOf, ZONES, type ZoneId } from '../world/zoning';
+import { setZone, zoneable, zoneNote, zoneOf, ZONES, type ZoneId } from '../world/zoning';
 import { buildRoadGeometry } from '../render/roadMesh';
 import { toonMaterial } from '../render/toon';
 import { PLOT_CLASSES } from '../world/plots';
@@ -57,6 +57,8 @@ export class Tools {
   /** Online play: edits are sent to the server as commands instead of being made here. */
   remote: ((cmd: Command) => void) | null = null;
   private lastZoneSent = '';
+  /** The kind of road last zoned in this stroke (for the note about what will build there). */
+  private zonedRoad: RoadTypeId = 'street';
   /** Why the last zoning stroke painted nothing (not your land, or not allowed this far out). */
   private zoneRefused: string | null = null;
   /** The plot under the cursor while claiming land (-1 = none). */
@@ -136,6 +138,7 @@ export class Tools {
       }
     }
     setZone(tgt.seg, tgt.side, zone);
+    this.zonedRoad = tgt.seg.type;
     this.zonePainted++;
     this.ev.onZones?.();
   }
@@ -197,7 +200,7 @@ export class Tools {
     if (this.tool === 'zone' && d?.button === 0) {
       if (this.zonePainted) {
         this.world.commit(); // one undo step per stroke
-        this.ev.onMessage(this.zoneType === 'none' ? 'Zoning cleared.' : `Zoned ${ZONES[this.zoneType].name.toLowerCase()}. Developers will build there when there's demand.`);
+        this.ev.onMessage(this.zoneType === 'none' ? 'Zoning cleared.' : zoneNote(this.zoneType, this.zonedRoad));
       } else if (this.zoneRefused) this.ev.onMessage(this.zoneRefused, true);
       this.zonePainted = 0;
       this.zoneRefused = null;
