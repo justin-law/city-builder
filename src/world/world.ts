@@ -24,6 +24,8 @@ export interface BusRoute {
   color: string;
   stops: V2[];
   buses: number;
+  /** Online: the player who opened it (and pays for it). */
+  owner?: string;
 }
 
 const ROUTE_COLORS = ['#2f63b8', '#2f9e5a', '#e8742a', '#8a63c9', '#d63a2f', '#1fa3a3'];

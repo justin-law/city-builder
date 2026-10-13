@@ -81,37 +81,49 @@ Serverless and static hosts will not: the simulation has to keep running.
 - **Saving**: ten seconds after any change, every five minutes, at the end of
   each game day, and on shutdown.
 
+## Accounts, money and undo
+
+- **Accounts** (`server/accounts.ts`, saved in `DATA_DIR/accounts.json`): a
+  name and a password. The server stores a salted scrypt hash, and a hash of
+  each session token; the browser keeps the token (90 days). `POST
+  /api/signup`, `/api/signin`, `/api/signout`; the WebSocket's first message
+  carries the token. A player from before accounts moves across by creating an
+  account in the browser they used: it takes over that browser's id, and so
+  its plots and influence.
+- **Money** (`src/world/treasury.ts`, `MONEY` in `src/world/plots.ts`): each
+  player has a treasury, starting at $2M. Property and sales tax come from the
+  buildings on your plots; you pay upkeep for the roads on them (shared roads
+  are free), running costs for utilities on them and for bus routes you
+  opened. All of it runs 40 times the single-player rate, because the shared
+  clock can't be sped up. Roads, lanes, signals, roundabouts, interchanges,
+  utilities, buses, buyouts and hand-placed businesses cost what they cost
+  alone. Nothing can be built on credit.
+- **Away**: a town keeps its books for 15 minutes after its mayor disconnects,
+  then they freeze, income and costs alike, until the mayor is back. Nothing
+  decays. Influence is still earned only while connected.
+- **Undo** (Ctrl+Z, or the button): takes back your own last edit, up to 20 of
+  them and for ten minutes each, with the money. Not claims, bulldozed roads,
+  roundabouts or interchanges.
+- **Corporate deals** are offered to whoever holds the land the site is on;
+  the bonus goes to their treasury.
+
 ## To do
 
-The ordered plan is in `docs/ROADMAP.md` (milestones M1 to M8); bugs are in
+The ordered plan is in `docs/ROADMAP.md` (milestones M4 to M8); bugs are in
 `docs/BUGS.md`. In short:
 
-- **Accounts** (planned, not started). Today a player is a random id kept in
-  their browser, so plots can't follow them to another browser or device and
-  are lost to them if site data is cleared. Accounts need: sign-up and sign-in
-  (or sign-in through an existing provider), the server tying plots and
-  influence to the account instead of the browser id, a way to move today's
-  browser-id players onto accounts, and sessions the server can check, so a
-  player can no longer be impersonated by anyone who learns their id.
-- Money online (building costs, taxes per player).
-- Interchanges, roundabouts, bus routes, corporate deals and undo online.
 - Utilities traded between players.
 - Upzoning petitions.
 - Terraforming: water and land infill (see the backlog in `docs/ROADMAP.md`).
+- Password reset; balancing the online economy with real players.
 - Chat, moderation and rate limits before opening it to strangers.
 - Rebuilding only the part of the lane graph an edit touches.
 
 ## What this version does not do
 
-- **No accounts.** A player is a random id kept in their browser, plus a name.
-  Clearing browser data, or another browser, is a new player. Anyone who knew
-  another player's id could act as them.
-- **Money is not counted online.** Building is free; land and influence are
-  the limits. Influence is earned only while connected (3 per game hour).
-- **Not yet online:** interchanges, roundabouts, bus routes, corporate deals,
-  undo, placing shops or industry by hand.
+- **No password reset**, and no e-mail on accounts.
 - **Utilities are one pool** for the whole region, not traded between players.
-- **No chat, no moderation, no rate limits.** Fine among friends; not ready
-  for strangers.
+- **No chat, no moderation, no rate limits** beyond sign-in. Fine among
+  friends; not ready for strangers.
 - Road edits pause traffic for a moment while the lane graph is rebuilt, and
   that pause grows with the size of the region.

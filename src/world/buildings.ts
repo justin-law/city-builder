@@ -794,7 +794,7 @@ function smallOfficeLayout(b: Building, rnd: () => number): void {
   } else { // walk-in clinic: one storey, a coloured band and a cross
     const band = pick(['#2f8fa8', '#c0392b', '#2e8b57']);
     b.blocks.push({ u: -2, v: 11, w: 30, d: 14, h: 4.8, color: '#f4f1ea', roof: 'flat' });
-    b.blocks.push({ u: -2, v: 11, w: 30.4, d: 14.4, h: 0.9, y0: 3.9, color: band, plain: true });
+    b.blocks.push({ u: -2, v: 11, w: 30.4, d: 14.4, h: 0.8, y0: 3.9, color: band, plain: true });
     b.blocks.push({ u: -2, v: 2.6, w: 8, d: 3, h: 0.3, y0: 3.2, color: band, plain: true }); // drop-off canopy
     for (const du of [-3.5, 3.5]) b.blocks.push({ u: -2 + du, v: 1.4, w: 0.3, d: 0.3, h: 3.2, color: '#d8d8d2', plain: true });
     b.blocks.push({ u: 9, v: 3.9, w: 0.5, d: 0.12, h: 1.9, y0: 5.4, color: band, plain: true }); // a cross on the parapet

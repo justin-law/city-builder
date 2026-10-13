@@ -21,8 +21,11 @@ Each milestone ends with something playable and measurable.
 | **V14** ✅ | Living conditions | Pollution carried by wind; desirability; income bands; power, water and waste |
 | **V15** ✅ | Chunking | Roads and lots drawn as 500 m chunks; edits rebuild only what changed |
 | **V16** ✅ | Online, first version | A server holding one shared region; commands checked server-side; deployed on Railway |
+| **V17** ✅ | Accounts (was M1) | Name and password; sessions the server checks; land, influence and money tied to the account; browser-id players move across by creating an account in that browser |
+| **V18** ✅ | Money online (was M2) | A treasury per player; building costs; property and sales tax from your own plots; upkeep of your own roads; utilities and buses paid by whoever builds them; books freeze 15 minutes after you leave |
+| **V19** ✅ | The rest of the tools online (was M3) | Interchanges, roundabouts, bus routes, corporate deals, placing shops and industry by hand, bridge restyling, and undo of your own recent edits |
 
-**Status:** V0–V16 are done. The game's direction is now multiplayer first
+**Status:** V0–V19 are done. The game's direction is now multiplayer first
 (a persistent shared region), with single-player as a sandbox and tutorial.
 What comes next is below; known bugs are in `docs/BUGS.md`; how online play
 works and what it lacks is in `docs/ONLINE.md`.
@@ -33,9 +36,6 @@ In the order I would build them. Nothing here is started unless it says so.
 
 | # | Milestone | Contents | Why it is next |
 |---|---|---|---|
-| **M1** | Accounts | Sign-up and sign-in (or an existing provider); plots and influence tied to the account; move today's browser-id players across; sessions the server checks | Players lose their plots when they change browser, and can be impersonated |
-| **M2** | Money online | Building costs, per-player treasury, property tax from your own plots, upkeep of your own roads, utilities paid for by whoever builds them | Building is free online, so nothing but land limits a player |
-| **M3** | The rest of the tools online | Interchanges, roundabouts, bus routes, corporate deals, placing shops and industry by hand, some form of undo | They exist in single-player and are refused online |
 | **M4** | Playing together | Shared utilities by contract between players; cross-border effects made visible (whose traffic, whose pollution); a regional council for shared projects | The cooperation and rivalry the mode is for |
 | **M5** | Upzoning petitions | Raise a plot's zoning class by petition: costs influence, nearby residents vote, takes days (design agreed in outline) | Deferred on request |
 | **M6** | Goals | What a player is working towards: decided after reviewing `docs/OBJECTIVES_PLAN.md` (requests from the city, tiers, seasons) | Undecided |
@@ -43,6 +43,16 @@ In the order I would build them. Nothing here is started unless it says so.
 | **M8** | Scale | Rebuild only the part of the lane graph an edit touches; send parked cars once instead of every tick; world updates as differences; several simulation threads | A full 10 km region will outgrow one whole-graph rebuild and one core |
 
 ## Backlog (not scheduled)
+
+Left over from accounts, money and the online tools:
+
+- Password reset (needs e-mail, or an admin command); changing a name or password.
+- Balance of the online economy: taxes run 40 times the single-player rate
+  (`MONEY.pace`), a newcomer starts with $2M, buses are dear next to a young
+  town's income. All first guesses, untested with real players.
+- A player in debt online just can't build; nothing else happens.
+- Undo online does not cover claims, bulldozed roads, roundabouts or interchanges.
+- Per-route ridership and parking figures in the online inspector.
 
 - Tuning by play: influence earned and plot prices; desirability weights and
   income thresholds; utility capacities and costs; households per warehouse

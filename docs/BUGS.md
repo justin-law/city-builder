@@ -5,12 +5,19 @@ does not do yet is in `docs/ONLINE.md`.
 
 ## Online
 
-- **Identity is the browser.** A player is a random id in their browser's
-  storage. Another browser or cleared site data is a new player, and the old
-  plots stay on the map owned by an id nobody can use. Fix: accounts (M1).
-- **Names are not unique or checked.** Two players can both be "Mayor".
-- **Building is free.** Costs are not charged online, and the treasury is
-  hidden. Fix: M2.
+- **A browser player can be taken over by whoever asks first.** Players from
+  before accounts are ids that every client can see; creating an account with
+  that id (which the game does from the browser that holds it) takes its land.
+  Once taken it can't be taken again. Fine among friends.
+- **No password reset.** Whoever runs the server can delete the account's
+  entry in `accounts.json`; the land stays under the old id.
+- **The sign-in throttle trusts the forwarded address**, so it can be dodged.
+- **The online economy is unbalanced by design guess**: see the backlog in
+  `docs/ROADMAP.md`. A two-bus route costs more to run than a street of
+  houses pays.
+- **Treasuries can go negative** while online if running costs exceed taxes;
+  the only consequence is that nothing can be built.
+- **Everyone's treasury is sent to every client** with the plot data.
 - **Vehicles vanish when zoomed out.** They are only sent when the view is
   narrower than 4.5 km, and at most 4,000 at once, so a dense area can show
   only some of its cars. Fix: send moving cars first, and parked cars once.
@@ -20,8 +27,9 @@ does not do yet is in `docs/ONLINE.md`.
   it grows with the region. Fix: send differences.
 - **Every road edit pauses traffic briefly** while the lane graph is rebuilt
   for the whole map (about 0.1 s on a 900-segment region, growing with size).
-- **Corporate deals are thrown away** on the server each hour, since there is
-  no online interface for them.
+- **Undo online is kept in memory**: a server restart forgets what could be
+  undone. It refuses when the road has been cut by a later one.
+- **An undone road leaves the junction points** it cut into the roads it met.
 - **A change to the save format could stop the server starting** on an old
   `region.json`. Nothing migrates it yet; `fromSave` only checks a version
   number.
@@ -32,7 +40,7 @@ does not do yet is in `docs/ONLINE.md`.
 
 - **An interchange only checks that its centre is on your land**, so its
   ramps can be built across a neighbour's plot (single-player Region; online
-  refuses interchanges altogether).
+  every ramp is checked).
 - **Lane changes, junction controls and bus routes are allowed on any road**
   in the single-player Region, whoever holds the land.
 - **Other players' plots are empty in the single-player Region**: there is
@@ -69,8 +77,6 @@ does not do yet is in `docs/ONLINE.md`.
   make room for the newer figures.
 - **The road-drawing preview and the traffic overlay keep their old colours**,
   which don't match the Soft Diorama palette.
-- **The players panel can cover the corporate offers panel** (bottom right) if
-  both were ever shown; they aren't today.
 
 ## Rendering
 

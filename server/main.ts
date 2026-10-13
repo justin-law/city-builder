@@ -19,7 +19,10 @@ import { applyCommand } from '../src/online/commands';
 import { VEHICLE_FLOATS, type FromServer, type PlayerInfo, type ToServer } from '../src/online/protocol';
 import { junctionInfo, occupancies, segVolumes, signalLights, type HeadRefs } from '../src/sim/report';
 import { TrafficSim } from '../src/sim/traffic';
-import { splitAtPlotBorders } from '../src/world/plots';
+import { MONEY, splitAtPlotBorders } from '../src/world/plots';
+import { perRealHour, Treasury, type Flow } from '../src/world/treasury';
+import { fmt } from '../src/world/economy';
+import { Accounts } from './accounts';
 import { buildRegion } from '../src/world/region';
 import { fromSave, toSave, type SaveData } from '../src/world/save';
 import { World } from '../src/world/world';
@@ -47,6 +50,9 @@ if (fs.existsSync(FILE)) {
   console.log('New region built');
 }
 const plots = world.plots!;
+const treasury = new Treasury(world);
+fs.mkdirSync(DATA, { recursive: true });
+const accounts = new Accounts(path.join(DATA, 'accounts.json'));
 // Worlds saved before roads were cut at plot borders: cut them now, and clear zoning that had spilled
 // onto frontage nobody holds (a long shared avenue used to be zoned as one piece).
 {
@@ -66,7 +72,10 @@ function save(): void {
 }
 
 // ---------------------------------------------------------------- players
-interface Client { ws: WebSocket; id: string; known: Set<number>; view: { x0: number; x1: number; y0: number; y1: number } | null }
+interface Client { ws: WebSocket; id: string; known: Set<number>; view: { x0: number; x1: number; y0: number; y1: number } | null; deals: string }
+/** Each player's last few edits that can still be taken back (kept until the server restarts). */
+const undos = new Map<string, { at: number; undo: () => string | null }[]>();
+const UNDO_KEEP = 20, UNDO_MS = 10 * 60 * 1000;
 const clients = new Set<Client>();
 const send = (c: Client, m: FromServer) => { if (c.ws.readyState === c.ws.OPEN) c.ws.send(JSON.stringify(m)); };
 const all = (m: FromServer) => { for (const c of clients) send(c, m); };
@@ -90,7 +99,7 @@ function sendWorld(c: Client): void {
   const full = c.known.size === 0;
   for (const b of add) c.known.add(b.id);
   for (const id of remove) c.known.delete(id);
-  send(c, { type: 'world', full, net: world.net.snapshot(), netVersion: world.net.version, add, remove, plots: plots.save(), junctions });
+  send(c, { type: 'world', full, net: world.net.snapshot(), netVersion: world.net.version, add, remove, routes: world.routes, plots: plots.save(), junctions });
 }
 
 /** Push the world into the simulation and out to the players. */
@@ -109,16 +118,26 @@ function sync(): void {
 let saveSoon: ReturnType<typeof setTimeout> | undefined;
 
 // ---------------------------------------------------------------- the clock
-world.growth.onBonus = (amount) => world.economy.earn(amount, 'deals');
+world.growth.onBonus = (amount, deal) => { if (deal.for) plots.pay(deal.for, amount); };
+/** Tell each player about the corporate offers on their land, when they change. */
+function sendDeals(): void {
+  for (const c of clients) {
+    const mine = world.growth.deals.filter((d) => d.for === c.id), key = JSON.stringify(mine);
+    if (key === c.deals) continue;
+    c.deals = key;
+    send(c, { type: 'deals', deals: mine });
+  }
+}
 world.economy.onHour = (h) => {
   const segVolume = segVolumes(sim);
   const s = sim.stats();
   world.living.hour({ segVolume, avgTrip: s.avgTrip });
   const before = world.buildings.size, nv = world.net.version;
   const news = world.growth.hour(h, { drivers: s.drivers, employed: s.employed, speed: world.economy.speedEma, approval: world.economy.approval, segVolume });
-  world.growth.deals = []; // corporate deals aren't offered online yet
+  world.growth.deals = world.growth.deals.filter((d) => d.for); // (an offer for land nobody holds has nobody to take it)
   if (world.buildings.size !== before || world.net.version !== nv) world.commit();
   for (const text of news) if (!/offer for you/.test(text)) all({ type: 'news', text });
+  sendDeals();
   plots.hour(online());
   const homes: number[] = [];
   for (const b of world.buildings.values()) if (b.households > 0) homes.push(b.id, b.wealth ?? 1, b.desire ?? 60);
@@ -172,6 +191,12 @@ function tick(): void {
   const stats = sim.stats();
   pulse();
   world.economy.update(stats, sim.visits, Int32Array.from(sim.buildings, (b) => b.id), occupancies(sim), world.net, world.buildings, world.version);
+  // Everyone's books: taxes in, upkeep out (for fifteen minutes after a mayor leaves, then they freeze).
+  const now = Date.now(), lineIds = sim.lineIds();
+  if (booksAt.clock >= 0 && sim.gameTime > booksAt.clock) {
+    treasury.step(sim.gameTime - booksAt.clock, (now - booksAt.real) / 1000, online(), sim.buildings.map((b, k) => [b.id, sim.visits[k]] as [number, number]), lineIds.map((id, k) => [id, sim.lineRides[k]] as [number, number]));
+  }
+  booksAt = { clock: sim.gameTime, real: now };
   const lights = [...signalLights(sim, headRefs)];
   // Every three seconds: how the roads are flowing (the traffic view, and the road inspector).
   if (clients.size && ticks % 30 === 1) {
@@ -179,8 +204,10 @@ function tick(): void {
     sim.g.edges.forEach((e, i) => { speed.push(Math.round(255 * Math.max(0, Math.min(1, sim.edgeSpeed[i] / e.speed)))); cars.push(Math.round(sim.edgeVol[i] * 10)); });
     all({ type: 'edges', netVersion: world.net.version, speed, cars });
   }
-  for (const c of clients) send(c, { type: 'tick', stats, approval: world.economy.approval, demand: world.growth.demand, influence: plots.as(c.id).influence, lights });
+  for (const c of clients) send(c, { type: 'tick', stats, approval: world.economy.approval, demand: world.growth.demand, influence: plots.as(c.id).influence, lights, money: { cash: plots.cash, hour: hourly(treasury.flowOf(c.id)) } });
 }
+let booksAt = { clock: -1, real: 0 };
+const hourly = (f: Flow): Flow => ({ property: perRealHour(f.property), sales: perRealHour(f.sales), fares: perRealHour(f.fares), upkeep: perRealHour(f.upkeep), utilities: perRealHour(f.utilities), transit: perRealHour(f.transit) });
 setInterval(tick, TICK_MS);
 setInterval(save, 5 * 60 * 1000);
 for (const sig of ['SIGINT', 'SIGTERM'] as const) process.on(sig, () => { save(); process.exit(0); });
@@ -205,6 +232,7 @@ function debugReport() {
   const inp = { drivers: s.drivers, employed: s.employed, speed: world.economy.speedEma, approval: world.economy.approval, segVolume: new Map<number, number>() };
   return {
     clock: sim.gameTime, players: clients.size, plotsHeld: plots.owner.size, kinds, households, jobs, drivers: s.drivers,
+    accounts: accounts.count, deals: world.growth.deals.length, routes: world.routes.length, moneyPace: MONEY.pace,
     demand: world.growth.demand, growthRate: world.growth.rate(inp), speedKmh: world.economy.speedEma * 3.6, approval: world.economy.approval,
     utilities: world.living.utilities, zoned, lastPulse: world.growth.lastPulse, stepMs: sim.lastStepMs,
   };
@@ -212,8 +240,32 @@ function debugReport() {
 
 // ---------------------------------------------------------------- http + websocket
 const MIME: Record<string, string> = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.woff2': 'font/woff2', '.svg': 'image/svg+xml', '.png': 'image/png', '.json': 'application/json' };
+/** POST /api/signup, /api/signin, /api/signout: JSON in, JSON out. (Open to other origins: no cookies are involved.) */
+function api(req: http.IncomingMessage, res: http.ServerResponse, what: string): void {
+  res.setHeader('Access-Control-Allow-Origin', '*');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+  res.setHeader('Content-Type', 'application/json');
+  if (req.method === 'OPTIONS') { res.end(); return; }
+  if (req.method !== 'POST') { res.statusCode = 405; res.end('{}'); return; }
+  let body = '';
+  req.on('data', (d) => { body += d; if (body.length > 4096) req.destroy(); });
+  req.on('end', () => {
+    let m: Record<string, unknown>;
+    try { m = JSON.parse(body) as Record<string, unknown>; } catch { res.statusCode = 400; res.end('{}'); return; }
+    const from = String(req.headers['x-forwarded-for'] ?? req.socket.remoteAddress ?? '').split(',')[0].trim();
+    if (what === 'signout') { accounts.signOut(m.token); res.end('{"ok":true}'); return; }
+    // A player from before accounts (an id kept in their browser) can be taken over, once, by the account made in that browser.
+    const r = what === 'signup'
+      ? accounts.signUp(m.name, m.password, from, m.adopt, (id) => names.has(id))
+      : accounts.signIn(m.name, m.password, from);
+    if (r.ok) { names.set(r.id, r.name); if (what === 'signup') console.log(`New account: ${r.name}${r.id === m.adopt ? ' (took over a browser player)' : ''}`); }
+    res.end(JSON.stringify(r));
+  });
+}
+
 const server = http.createServer((req, res) => {
   const url = new URL(req.url ?? '/', 'http://x');
+  if (url.pathname.startsWith('/api/')) { api(req, res, url.pathname.slice(5)); return; }
   if (url.pathname === '/debug') { res.setHeader('Content-Type', 'application/json'); res.end(JSON.stringify(debugReport(), null, 1)); return; }
   if (url.pathname === '/health') { res.end(JSON.stringify({ players: clients.size, buildings: world.buildings.size, vehicles: sim.n, stepMs: sim.lastStepMs })); return; }
   const file = path.join(DIST, path.normalize(url.pathname === '/' ? 'index.html' : url.pathname));
@@ -228,14 +280,19 @@ wss.on('connection', (ws) => {
     let m: ToServer;
     try { m = JSON.parse(String(raw)) as ToServer; } catch { return; }
     if (m.type === 'hello') {
-      if (c || typeof m.id !== 'string' || m.id.length < 8 || m.id.length > 64) return;
-      names.set(m.id, String(m.name || 'Mayor').slice(0, 24));
-      c = { ws, id: m.id, known: new Set(), view: null };
+      if (c) return;
+      const who = accounts.check(m.token);
+      if (!who) { ws.send(JSON.stringify({ type: 'denied' } satisfies FromServer)); ws.close(); return; }
+      names.set(who.id, who.name);
+      c = { ws, id: who.id, known: new Set(), view: null, deals: '[]' };
       clients.add(c);
-      send(c, { type: 'welcome', you: m.id, players: playerList() });
+      send(c, { type: 'welcome', you: who.id, name: who.name, players: playerList() });
       sendWorld(c);
+      sendDeals();
       all({ type: 'players', players: playerList() });
-      console.log(`${names.get(m.id)} joined (${clients.size} online)`);
+      const earned = treasury.returned(who.id);
+      if (Math.abs(earned) >= 1) send(c, { type: 'news', text: `While you were away your town ${earned >= 0 ? 'brought in' : 'cost you'} $${fmt(Math.abs(earned))}. (It keeps its books for ${MONEY.idleSeconds / 60} minutes after you leave.)` });
+      console.log(`${who.name} joined (${clients.size} online)`);
       return;
     }
     if (!c) return;
@@ -246,8 +303,25 @@ wss.on('connection', (ws) => {
       plots.as(c.id);
       let r: ReturnType<typeof applyCommand>;
       try { r = applyCommand(world, m.cmd); } catch (e) { r = { ok: false, text: 'That did not work.' }; console.error('command failed', m.cmd, e); }
-      if (r.ok) { world.commit(); if (m.cmd.t === 'claim') all({ type: 'players', players: playerList() }); }
+      if (r.ok) {
+        world.commit();
+        if (m.cmd.t === 'claim') all({ type: 'players', players: playerList() });
+        if (m.cmd.t === 'deal') sendDeals();
+        if (r.undo) {
+          const mine = undos.get(c.id) ?? undos.set(c.id, []).get(c.id)!;
+          mine.push({ at: Date.now(), undo: r.undo });
+          if (mine.length > UNDO_KEEP) mine.shift();
+        }
+      }
       if (r.text) send(c, { type: 'result', ok: r.ok, text: r.text });
+    } else if (m.type === 'undo') {
+      const last = undos.get(c.id)?.pop();
+      if (!last || Date.now() - last.at > UNDO_MS) { undos.delete(c.id); send(c, { type: 'result', ok: false, text: 'Nothing to undo. (Edits can be taken back for ten minutes; claims, bulldozed roads, roundabouts and interchanges cannot.)' }); return; }
+      plots.as(c.id);
+      let err: string | null;
+      try { err = last.undo(); } catch (e) { err = 'That could not be undone.'; console.error('undo failed', e); }
+      if (!err) world.commit();
+      send(c, { type: 'result', ok: !err, text: err ?? 'Undone. The money is back in your treasury.' });
     }
   });
   ws.on('close', () => {

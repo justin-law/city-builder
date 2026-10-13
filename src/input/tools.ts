@@ -56,6 +56,8 @@ export class Tools {
   private zonePainted = 0;
   /** Online play: edits are sent to the server as commands instead of being made here. */
   remote: ((cmd: Command) => void) | null = null;
+  /** Online: ask the server to take back this player's last edit. */
+  remoteUndo: (() => void) | null = null;
   private lastZoneSent = '';
   /** The kind of road last zoned in this stroke (for the note about what will build there). */
   private zonedRoad: RoadTypeId = 'street';
@@ -580,9 +582,22 @@ export class Tools {
       case 'claim': if (this.world.plots) send({ t: 'claim', plot: this.world.plots.at(p) }); return;
       case 'signal': case 'priority': case 'stop': send({ t: 'control', p, control: this.tool }); return;
       case 'inspect': case 'zone': return; // painting happens on pointer down/move
-      case 'roundabout': case 'interchange': case 'busRoute':
-        this.ev.onMessage('Not available online yet: roundabouts, interchanges and bus routes are still single-player only.', true);
+      case 'roundabout': send({ t: 'roundabout', p }); return;
+      case 'interchange': {
+        const fit = this.world.fitInterchange(this.ixKind, p, this.ixFlip, this.ixScale);
+        if (!('plan' in fit)) { this.ev.onMessage(fit.error, true); return; }
+        if (fit.adjusted) { this.ixScale = fit.scale; this.ixFlip = fit.flip; }
+        send({ t: 'interchange', kind: this.ixKind, p, flip: this.ixFlip, scale: this.ixScale });
         return;
+      }
+      case 'busRoute': {
+        const hit = this.world.net.nearestSeg(p, 12, (s) => s.type !== 'highway' && s.type !== 'ramp');
+        if (!hit) { this.ev.onMessage('Bus stops go on streets, avenues and stroads', true); return; }
+        if (this.pts.length >= 2 && Math.hypot(hit.pt.x - this.pts[0].x, hit.pt.y - this.pts[0].y) < 20) { send({ t: 'route', stops: this.pts }); this.pts = []; return; }
+        this.pts.push(hit.pt);
+        this.ev.onMessage(this.pts.length === 1 ? 'First stop placed. Add more stops, then click the first stop again to close the loop.' : `Stop ${this.pts.length} placed`);
+        return;
+      }
       default: send({ t: 'place', kind: this.tool, p });
     }
   }
@@ -606,6 +621,7 @@ export class Tools {
   /** Set a junction's control, or rebuild it as a roundabout. */
   applyJunction(j: RNode, kind: JunctionTool): void {
     const w = this.world;
+    if (this.remote) { this.remote(kind === 'roundabout' ? { t: 'roundabout', p: { x: j.x, y: j.y } } : { t: 'control', p: { x: j.x, y: j.y }, control: kind }); return; }
     if (kind === 'roundabout') {
       const pay = w.economy.trySpend(150_000, 'construction');
       if (pay) { this.ev.onMessage(pay, true); return; }

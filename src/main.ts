@@ -272,7 +272,10 @@ function drawTraffic(): void {
 }
 
 function undoEdit(redo = false): void {
-  if (online) { hud.onMessage('There is no undo online: everyone shares this world.', true); return; }
+  if (online) {
+    if (redo) hud.onMessage('There is no redo online.', true); else tools.remoteUndo?.();
+    return;
+  }
   const s = redo ? history.redo() : history.undo();
   if (!s) { hud.onMessage(redo ? 'Nothing to redo.' : 'Nothing to undo.', true); return; }
   restoring = true;
@@ -329,17 +332,26 @@ async function mainMenu(): Promise<{ slot?: string; mode?: string }> {
   const names: Record<string, string> = { sandbox: 'Sprawlville', moses: 'Master Builder', blank: 'Blank map', region: 'The Region' };
   const when = (t: number) => new Date(t).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
   const btn = (attr: string, title: string, sub: string) => `<button ${attr}><b>${title}</b><span>${sub}</span></button>`;
-  bootBody.innerHTML = `<div class="menu">
-    ${saves.map((sv) => btn(`data-slot="${sv.slot}"`, sv.slot === 'autosave' ? 'Continue' : 'Load saved city', `${names[sv.mode] ?? sv.mode} · saved ${when(sv.savedAt)}`)).join('')}
-    ${btn('data-mode="sandbox"', 'New city: Sprawlville', 'A growing suburb with a highway, a downtown and a river. Keep traffic moving.')}
-    ${btn('data-mode="moses"', 'Master Builder career', 'Push expressways through Old Harbor before your political capital runs out.')}
-    ${btn('data-mode="online"', 'Play online', 'One shared region, built by everyone who joins. Claim a plot and start your town.')}
-    ${btn('data-mode="region"', 'The Region (preview)', 'Ten kilometres of open land round a downtown that is already there. The map the shared world will use.')}
-    ${btn('data-mode="blank"', 'Blank map', 'Empty land, a river and the sea. Build from scratch.')}
+  // Online play is the game; playing alone (a sandbox, and a place to learn the tools) is one step behind it.
+  const front = `<div class="menu">
+    ${btn('data-mode="online" class="go"', 'Play online', 'One shared region, built by everyone who joins. Claim a plot and start your town.')}
+    ${btn('data-more', 'Other game modes', `Play on your own: sandbox, career, blank map${saves.length ? ', and your saved cities' : ''}.`)}
   </div>`;
+  const more = `<div class="menu">
+    ${saves.map((sv) => btn(`data-slot="${sv.slot}"`, sv.slot === 'autosave' ? 'Continue' : 'Load saved city', `${names[sv.mode] ?? sv.mode} · saved ${when(sv.savedAt)}`)).join('')}
+    ${btn('data-mode="sandbox"', 'Sandbox: Sprawlville', 'A growing suburb with a highway, a downtown and a river. Keep traffic moving.')}
+    ${btn('data-mode="moses"', 'Master Builder career', 'Push expressways through Old Harbor before your political capital runs out.')}
+    ${btn('data-mode="region"', 'The Region, alone', 'The online map with nobody else on it: a quiet place to try plots, zoning and utilities.')}
+    ${btn('data-mode="blank"', 'Blank map', 'Empty land, a river and the sea. Build from scratch.')}
+    ${btn('data-back class="back"', 'Back', 'To the main menu.')}
+  </div>`;
+  bootBody.innerHTML = front;
   return new Promise((resolve) => bootBody.addEventListener('click', (e) => {
     const b = (e.target as HTMLElement).closest<HTMLElement>('button');
-    if (b) resolve(b.dataset.slot ? { slot: b.dataset.slot } : { mode: b.dataset.mode });
+    if (!b) return;
+    if ('more' in b.dataset) bootBody.innerHTML = more;
+    else if ('back' in b.dataset) bootBody.innerHTML = front;
+    else resolve(b.dataset.slot ? { slot: b.dataset.slot } : { mode: b.dataset.mode });
   }));
 }
 let slot = params.get('load');

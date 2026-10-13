@@ -45,7 +45,7 @@ export class Connection {
   connected = false;
 
   constructor(
-    private readonly url: string, private readonly id: string, private readonly name: string,
+    private readonly url: string, private readonly token: string,
     private readonly on: { message(m: FromServer): void; vehicles(data: Float32Array, counts: Uint32Array): void; status(connected: boolean): void },
   ) {
     this.open();
@@ -56,7 +56,7 @@ export class Connection {
     ws.binaryType = 'arraybuffer';
     ws.onopen = () => {
       this.connected = true;
-      ws.send(JSON.stringify({ type: 'hello', id: this.id, name: this.name } satisfies ToServer));
+      ws.send(JSON.stringify({ type: 'hello', token: this.token } satisfies ToServer));
       for (const m of this.queue.splice(0)) ws.send(m);
       this.on.status(true);
     };
@@ -65,11 +65,19 @@ export class Connection {
       else this.on.vehicles(new Float32Array(e.data as ArrayBuffer), new Uint32Array(e.data as ArrayBuffer, 0, 3));
     };
     ws.onclose = () => {
-      this.on.status(false);
       this.connected = false;
+      if (this.closed) return;
+      this.on.status(false);
       setTimeout(() => this.open(), 2000);
     };
   }
+
+  /** Hang up for good (signing out, or the server turned the token down). */
+  close(): void {
+    this.closed = true;
+    this.ws?.close();
+  }
+  private closed = false;
 
   send(m: ToServer): void {
     const s = JSON.stringify(m);

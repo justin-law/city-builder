@@ -22,9 +22,21 @@
         box-shadow: 0 2px 0 #e2d9c7; transition: background 0.12s, transform 0.06s; }
       #boot .menu button:hover { background: #e7f1dd; box-shadow: 0 2px 0 #c9dcb9; }
       #boot .menu button:active { transform: translateY(1px); }
-      #boot .menu button:first-child { background: #55a049; color: #fff; box-shadow: 0 2px 0 #3f8338; }
-      #boot .menu button:first-child:hover { background: #4b9440; }
-      #boot .menu button:first-child span { color: rgba(255, 255, 255, 0.86); }
+      #boot .menu button.go, #boot .signin button.go { background: #55a049; color: #fff; box-shadow: 0 2px 0 #3f8338; }
+      #boot .menu button.go:hover, #boot .signin button.go:hover { background: #4b9440; }
+      #boot .menu button.go span { color: rgba(255, 255, 255, 0.86); }
+      #boot .menu button.go { padding: 16px 16px; }
+      #boot .menu button.go b { font-size: 19px; }
+      #boot .menu button.back { background: none; padding: 6px 14px; }
+      #boot .menu button.back span { display: none; }
+      #boot .signin { display: grid; gap: 8px; text-align: left; }
+      #boot .signin input { border: 2px solid #e4dccb; background: #fff; border-radius: 10px; padding: 9px 12px; font: inherit; font-weight: 700; color: inherit; outline: none; }
+      #boot .signin input:focus { border-color: #55a049; }
+      #boot .signin .acts { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+      #boot .signin button { border: 0; background: #f2ecdf; border-radius: 12px; padding: 10px 14px; cursor: pointer; font: inherit; font-weight: 800; color: inherit; }
+      #boot .signin button:disabled { opacity: 0.6; cursor: default; }
+      #boot .signin .err { margin: 0; color: #b9483a; font-size: 13px; font-weight: 700; }
+      #boot .signin a { color: inherit; }
       #boot .menu b { display: block; font-size: 15px; font-weight: 800; }
       #boot .menu span { color: #7d8696; font-size: 12px; font-weight: 600; }
       #boot .loading { font-weight: 800; margin: 6px 0 4px; }

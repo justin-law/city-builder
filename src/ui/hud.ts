@@ -12,6 +12,10 @@ import { fmt, net as ledgerNet, RATES, type Ledger } from '../world/economy';
 import { CAREER } from '../world/career';
 import { checkMovements } from '../net/movements';
 import { BANDS, UTILITIES, type Utility } from '../world/living';
+import { MONEY } from '../world/plots';
+import { flowNet, perRealHour } from '../world/treasury';
+import type { Money } from '../online/protocol';
+import { placeCost } from '../online/commands';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
@@ -43,6 +47,7 @@ export class Hud {
   private routeAction(id: number, act: string): void {
     const w = this.world, r = w.routes.find((x) => x.id === id);
     if (!r) return;
+    if (this.tools.remote) { this.tools.remote({ t: 'bus', route: id, act: act as 'add' | 'remove' | 'delete' }); return; }
     if (act === 'add') {
       const err = w.economy.trySpend(RATES.bus, 'construction');
       if (err) { this.onMessage(err, true); return; }
@@ -94,6 +99,8 @@ export class Hud {
         this.onMessage(e.unlimited ? 'Unlimited money: build whatever you like.' : `Back on a budget: $${fmt(e.cash)} in the treasury.`);
         void this.newGameMenu();
       }
+      if (t.closest('[data-leave]')) location.search = '';
+      if (t.closest('[data-signout]')) this.signOut?.();
       if (t.closest('[data-close]')) $('modal').classList.add('hidden');
     });
     $('deals').addEventListener('pointerdown', (e) => {
@@ -105,9 +112,10 @@ export class Hud {
         this.lastDeals = null;
         return;
       }
-      const id = +b.dataset.deal!, g = this.world.growth;
-      if (b.dataset.act === 'accept') { g.accept(id); this.onMessage('Deal signed. Now hold up your end.'); }
-      else if (b.dataset.act === 'decline') g.decline(id);
+      const id = +b.dataset.deal!, g = this.world.growth, act = b.dataset.act;
+      if (this.tools.remote && (act === 'accept' || act === 'decline')) this.tools.remote({ t: 'deal', id, act });
+      else if (act === 'accept') { g.accept(id); this.onMessage('Deal signed. Now hold up your end.'); }
+      else if (act === 'decline') g.decline(id);
       else {
         const d = g.deals.find((x) => x.id === id);
         if (d) {
@@ -153,8 +161,13 @@ export class Hud {
     el.classList.remove('hidden');
     const on = players.filter((p) => p.online);
     el.innerHTML = `<h4>${on.length} online</h4>` + players.filter((p) => p.online || p.plots).sort((a, b) => Number(b.online) - Number(a.online) || b.plots - a.plots).slice(0, 12)
-      .map((p) => `<div class="row${p.online ? '' : ' away'}"><span>${p.name.replace(/[<>&]/g, '')}${p.id === me ? ' (you)' : ''}</span><b>${p.plots} plot${p.plots === 1 ? '' : 's'}</b></div>`).join('');
+      .map((p) => `<div class="row${p.online ? '' : ' away'}"><span>${p.name.replace(/[<>&]/g, '')}${p.id === me ? ' (you)' : ''}</span><b>${p.plots} plot${p.plots === 1 ? '' : 's'}</b></div>`).join('')
+      + `<div class="me"><span>Signed in as <b>${(players.find((p) => p.id === me)?.name ?? '').replace(/[<>&]/g, '')}</b></span><button id="signOutBtn">Sign out</button></div>`;
+    document.getElementById('signOutBtn')?.addEventListener('click', () => this.signOut?.());
   }
+
+  /** Online: sign out of the account (set by the session). */
+  signOut: (() => void) | null = null;
 
   /** Cycle the map view: plain, traffic, pollution. */
   private nextView(): void {
@@ -245,7 +258,7 @@ export class Hud {
     // Placing buildings by hand is still possible, tucked away (sandbox).
     const det = document.createElement('details');
     det.className = 'place';
-    det.innerHTML = '<summary>Place directly (sandbox)</summary>';
+    det.innerHTML = '<summary>Place directly</summary>';
     const inner = document.createElement('div');
     inner.className = 'list';
     det.appendChild(inner);
@@ -253,7 +266,7 @@ export class Hud {
     for (const k of ['megamart', 'office', 'smalloffice', 'strip', 'shops', 'burger', 'gas', 'warehouse', 'factory'] as BuildingKind[]) {
       const b = document.createElement('button');
       b.dataset.tool = k;
-      b.title = `${KINDS[k].jobs} jobs`;
+      b.title = `${KINDS[k].jobs} jobs. Free in a sandbox; online, $${fmt(placeCost(k))} to bring it in ahead of demand.`;
       b.textContent = KINDS[k].name;
       b.addEventListener('click', () => this.tools.setTool(k));
       inner.appendChild(b);
@@ -325,6 +338,14 @@ export class Hud {
   }
 
   async newGameMenu(): Promise<void> {
+    if (this.money) { // online: the world is the server's, so there is nothing to save or load
+      $('modalCard').innerHTML = `<h2>Menu</h2><div class="modes">
+        <button data-leave><b>Leave the region</b><span>Back to the main menu. Your town keeps its books for ${MONEY.idleSeconds / 60} minutes, then waits for you; nothing decays.</span></button>
+        <button data-signout><b>Sign out</b><span>On a shared computer. You will need your name and password to come back.</span></button>
+      </div><div class="acts" style="margin-top:12px"><button data-close>Cancel</button></div>`;
+      $('modal').classList.remove('hidden');
+      return;
+    }
     const saves = (await this.listSaves?.().catch(() => [])) ?? [];
     const label: Record<string, string> = { sandbox: 'Sprawlville', moses: 'Master Builder', blank: 'Blank map', region: 'The Region' };
     const loads = saves.map((s) => `<button data-load="${s.slot}"><b>Load ${s.slot === 'autosave' ? 'autosave' : 'saved game'}</b><span>${label[s.mode] ?? s.mode} · ${clockLabel(s.clock)} · saved ${new Date(s.savedAt).toLocaleString()}</span></button>`).join('');
@@ -376,9 +397,23 @@ export class Hud {
     $('deals').classList.toggle('hidden', !html);
   }
 
+  /** Online: this player's treasury, and what comes in and goes out in a real hour (sent by the server). */
+  money: Money | null = null;
+
   renderLedger(): void {
     if ($('ledger').classList.contains('hidden')) return;
     const e = this.world.economy;
+    if (this.money) {
+      const f = this.money.hour, net = flowNet(f);
+      const line = (label: string, v: number, minus = false) => (v > 0.5 ? `<tr><td>${label}</td><td class="n${minus ? ' minus' : ''}">${minus ? '−' : ''}$${fmt(v)}</td></tr>` : '');
+      $('ledger').innerHTML = `<h3>Your treasury</h3>
+        <table><tr><td></td><td class="n"><b>Per hour</b></td></tr>
+        ${line('Property tax', f.property)}${line('Sales tax', f.sales)}${line('Bus fares', f.fares)}
+        ${line('Road upkeep', f.upkeep, true)}${line('Utilities', f.utilities, true)}${line('Bus service', f.transit, true)}
+        <tr class="sum"><td>Net</td><td class="n${net < 0 ? ' minus' : ''}">${net < 0 ? '−' : ''}$${fmt(Math.abs(net))}</td></tr></table>
+        <p class="hint" style="margin-top:8px">Per hour of real time, from the land you hold: taxes from the buildings on it, upkeep for the roads on it (shared roads are free). Your town keeps earning for ${MONEY.idleSeconds / 60} minutes after you leave, then waits for you.</p>`;
+      return;
+    }
     const row = (label: string, k: keyof Ledger, minus = false) => `<tr><td>${label}</td><td class="n${minus ? ' minus' : ''}">${minus ? '−' : ''}$${fmt(e.today[k])}</td><td class="n${minus ? ' minus' : ''}">${e.yesterday ? `${minus ? '−' : ''}$${fmt(e.yesterday[k])}` : '–'}</td></tr>`;
     const upkeep = e.upkeepPerDay(this.world.net);
     $('ledger').innerHTML = `<h3>City budget</h3>
@@ -411,8 +446,9 @@ export class Hud {
     $('ridersStat').classList.toggle('hidden', !this.world.routes.length);
     if (s) $('statRiders').textContent = `${(s.riding + s.waiting).toLocaleString()}`;
     const e = this.world.economy;
-    $('statCash').textContent = e.unlimited ? 'Unlimited' : `$${fmt(e.cash)}`;
-    $('statCash').classList.toggle('neg', !e.unlimited && e.cash < 0);
+    const cash = this.money ? this.money.cash : e.cash;
+    $('statCash').textContent = e.unlimited && !this.money ? 'Unlimited' : `$${fmt(cash)}`;
+    $('statCash').classList.toggle('neg', (!e.unlimited || !!this.money) && cash < 0);
     $('statApproval').textContent = `${Math.round(e.approval)}%`;
     const dm = this.world.growth.demand;
     for (const [id, v] of [['demR', dm.r], ['demC', dm.c], ['demO', dm.o], ['demI', dm.i]] as const) ($(id) as HTMLElement).style.height = `${2 + Math.max(0, v) * 14}px`;
@@ -476,8 +512,8 @@ export class Hud {
         <div class="row"><span>Stops</span><b>${r.stops.length}</b></div>
         <div class="row"><span>Buses</span><b>${r.buses}</b></div>
         <div class="row"><span>Rides so far</span><b>${(this.lineRides.get(r.id) ?? 0).toLocaleString()}</b></div>
-        <div class="row"><span>Running cost</span><b>$${fmt(r.buses * RATES.busPerDay)}/day</b></div>
-        <div class="ctl"><button data-bus="add">+ Bus ($${fmt(RATES.bus)})</button><button data-bus="remove">− Bus</button><button data-bus="delete">Discontinue</button></div>`);
+        <div class="row"><span>Running cost</span><b>${this.money ? `$${fmt(perRealHour(r.buses * RATES.busPerDay))}/hour` : `$${fmt(r.buses * RATES.busPerDay)}/day`}</b></div>
+        ${r.owner && r.owner !== w.plots?.me ? '<p class="hint">Run by another player.</p>' : `<div class="ctl"><button data-bus="add">+ Bus ($${fmt(RATES.bus)})</button><button data-bus="remove">− Bus</button><button data-bus="delete">Discontinue</button></div>`}`);
     } else if (sel.node !== undefined) {
       const n = w.net.nodes.get(sel.node);
       if (!n) { this.onInfo(null); return; }
@@ -522,6 +558,7 @@ export class Hud {
   private restyle(segId: number, style: BridgeStyle): void {
     const w = this.world, s = w.net.segs.get(segId);
     if (!s || s.bridge === style) return;
+    if (this.tools.remote) { this.tools.remote({ t: 'restyle', seg: segId, style }); return; }
     const c = w.net.cubic(s);
     const cost = bridgeCost(c, s.type, s.lanes, style) * (s.type === 'highway' ? 0.5 : 1) * w.constructionShare(s.type);
     const err = w.economy.trySpend(cost, 'construction');

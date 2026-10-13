@@ -19,7 +19,7 @@ export interface Game {
   /** The meshes for cars, trucks and buses, in that order. */
   fleets: [CarMesh, CarMesh, CarMesh];
   params: URLSearchParams;
-  /** The loading screen's body, for saying what is wrong while joining. */
+  /** The loading screen's body, for signing in and for saying what is wrong while joining. */
   bootBody: HTMLElement;
   /** New road speeds and volumes are in the HUD: recolour the traffic view if it is showing. */
   trafficChanged(): void;
@@ -31,35 +31,76 @@ export interface Game {
 
 const stored = (k: string) => { try { return localStorage.getItem(k); } catch { return null; } };
 const keep = (k: string, v: string) => { try { localStorage.setItem(k, v); } catch { /* private mode */ } };
+const forget = (k: string) => { try { localStorage.removeItem(k); } catch { /* private mode */ } };
+const TOKEN = 'oml-token';
+
+/**
+ * Sign in, or make an account: a form on the loading screen. Resolves with a
+ * session token once the server has accepted a name and password.
+ */
+function signIn(g: Game, api: string): Promise<string> {
+  // A player from before there were accounts lives on as an id in this browser: a new account takes their land over.
+  const old = stored('oml-id');
+  g.bootBody.innerHTML = `<form class="signin" autocomplete="on">
+      <div class="loading">Sign in to play online</div>
+      <p class="tag" style="margin:4px 0 10px">One shared region, built by everyone who joins. Your land and money stay with your account.</p>
+      <input name="name" placeholder="Mayor's name" maxlength="20" autocomplete="username" required>
+      <input name="password" type="password" placeholder="Password (8 characters or more)" maxlength="200" autocomplete="current-password" required>
+      <p class="err" hidden></p>
+      <div class="acts"><button type="submit" data-act="signin" class="go">Sign in</button><button type="submit" data-act="signup">Create account</button></div>
+      <p class="tag" style="margin:10px 0 0;font-size:12px">${old ? 'Played before there were accounts? Create one in this browser and the plots you already hold move to it. ' : ''}There is no password reset yet, so pick one you will remember. <a href="?">Back to the menu</a></p>
+    </form>`;
+  const form = g.bootBody.querySelector('form')!, err = form.querySelector<HTMLElement>('.err')!;
+  return new Promise((resolve) => {
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const act = (e.submitter as HTMLElement | null)?.dataset.act === 'signup' ? 'signup' : 'signin';
+      const d = new FormData(form);
+      err.hidden = true;
+      form.querySelectorAll('button').forEach((b) => { b.disabled = true; });
+      let r: { ok: boolean; token?: string; error?: string };
+      try {
+        r = await (await fetch(`${api}/api/${act}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: d.get('name'), password: d.get('password'), adopt: act === 'signup' ? old : undefined }) })).json();
+      } catch { r = { ok: false, error: `Can't reach the game server (${api.replace(/[<>&]/g, '')}). If you run the game yourself, start it with npm start.` }; }
+      form.querySelectorAll('button').forEach((b) => { b.disabled = false; });
+      if (!r.ok || !r.token) { err.textContent = r.error ?? 'That did not work.'; err.hidden = false; return; }
+      keep(TOKEN, r.token);
+      if (act === 'signup') forget('oml-id');
+      resolve(r.token);
+    });
+  });
+}
 
 /**
  * Online play: the world lives on a server. This browser draws what the server
  * sends and turns the player's clicks into commands for it; it runs no
  * simulation of its own. Resolves once the region has arrived.
  */
-export function joinRegion(g: Game): Promise<void> {
+export async function joinRegion(g: Game): Promise<void> {
   const { world, view, hud, tools, signals } = g;
-  // Who we are: a random id kept in this browser, and a name. (Accounts are planned: see docs/ROADMAP.md, M1.)
-  const id = stored('oml-id') ?? crypto.randomUUID();
-  keep('oml-id', id);
-  const name = (g.params.get('name') ?? stored('oml-name') ?? window.prompt('Your name, Mayor?', '') ?? '').trim().slice(0, 24) || 'Mayor';
-  keep('oml-name', name);
   // The server also serves the game, so by default it is wherever this page came from (in development: port 8787).
   const url = g.params.get('server') ?? (location.port === '5181' ? `ws://${location.hostname}:8787` : `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}`);
+  const api = url.replace(/^ws/, 'http').replace(/\/$/, '');
+  const token = stored(TOKEN) ?? await signIn(g, api);
+  g.bootBody.innerHTML = '<div class="loading">Joining the region…</div><div class="bar"><i></i></div>';
   const fleets = [new Fleet(), new Fleet(), new Fleet()];
-  let players: PlayerInfo[] = [], wasOk = false;
-  world.economy.unlimited = true; // money isn't counted online yet
+  let players: PlayerInfo[] = [], wasOk = false, id = '', name = '';
   document.body.classList.add('online');
 
   return new Promise((ready) => {
     const onMessage = (m: FromServer) => {
-      if (m.type === 'world') {
+      if (m.type === 'denied') { // the session has run out, or the account is gone
+        conn.close();
+        forget(TOKEN);
+        location.reload();
+      } else if (m.type === 'world') {
         const arrive = () => {
           if (m.full) world.buildings.clear();
           world.net = RoadNetwork.fromSnapshot(m.net);
           world.net.version = m.netVersion;
           for (const gone of m.remove) world.buildings.delete(gone);
           for (const b of m.add) world.buildings.set(b.id, b);
+          world.routes = m.routes;
           (world.plots ??= new Plots()).load(m.plots);
           world.plots.as(id);
           world.commit();
@@ -71,9 +112,10 @@ export function joinRegion(g: Game): Promise<void> {
         ready();
       } else if (m.type === 'tick') {
         hud.stats = m.stats;
+        hud.money = m.money;
         world.economy.approval = m.approval;
         world.growth.demand = m.demand;
-        if (world.plots) world.plots.influence = m.influence;
+        if (world.plots) { world.plots.influence = m.influence; world.plots.cash = m.money.cash; }
         if (signals.setLights(Uint8Array.from(m.lights))) view.invalidate();
       } else if (m.type === 'edges') {
         if (m.netVersion !== world.net.version) return; // for a road network we don't have (yet, or any more)
@@ -91,16 +133,20 @@ export function joinRegion(g: Game): Promise<void> {
         }
         world.living.bands = bands;
         if (n) world.living.desirability = sum / n;
+      } else if (m.type === 'deals') {
+        if (m.deals.length > world.growth.deals.length) hud.news('A corporation has an offer for you.');
+        world.growth.deals = m.deals;
       } else if (m.type === 'result') hud.onMessage(m.text, !m.ok);
       else if (m.type === 'news') hud.news(m.text);
       else if (m.type === 'players' || m.type === 'welcome') {
+        if (m.type === 'welcome') { id = m.you; name = m.name; world.plots?.as(id); }
         const before = new Set(players.filter((p) => p.online).map((p) => p.id));
         players = m.players;
         if (m.type === 'players') for (const p of players) if (p.online && !before.has(p.id) && p.id !== id) hud.news(`${p.name} is here.`);
         hud.setPlayers(players, id);
       }
     };
-    const conn = new Connection(url, id, name, {
+    const conn = new Connection(url, token, {
       message: onMessage,
       vehicles: (data, counts) => {
         let from = 3;
@@ -108,7 +154,7 @@ export function joinRegion(g: Game): Promise<void> {
         view.invalidate();
       },
       status: (ok) => {
-        if (g.booted()) { if (ok !== wasOk) hud.onMessage(ok ? `Connected as ${name}.` : 'Lost the server. Trying again…', !ok); wasOk = ok; return; }
+        if (g.booted()) { if (ok !== wasOk) hud.onMessage(ok ? `Connected as ${name || 'you'}.` : 'Lost the server. Trying again…', !ok); wasOk = ok; return; }
         wasOk = ok;
         // Still on the loading screen: say what is wrong instead of waiting in silence.
         if (!ok) g.bootBody.innerHTML = `<div class="loading">Can't reach the game server</div>
@@ -118,6 +164,12 @@ export function joinRegion(g: Game): Promise<void> {
       },
     });
     tools.remote = (cmd) => conn.send({ type: 'cmd', cmd });
+    tools.remoteUndo = () => conn.send({ type: 'undo' });
+    hud.signOut = () => {
+      conn.close();
+      forget(TOKEN);
+      fetch(`${api}/api/signout`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token }) }).catch(() => {}).finally(() => { location.search = ''; });
+    };
     // Tell the server what we are looking at, so it only sends the vehicles here.
     setInterval(() => conn.send({ type: 'view', ...view.groundBounds() }), 400);
   });

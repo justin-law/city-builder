@@ -66,12 +66,56 @@ export function splitAtPlotBorders(net: RoadNetwork): number {
 /** Influence: what you start with, what an hour of play earns, and what things cost. */
 export const INFLUENCE = { start: 30, perHour: 3, plot: 25, classFactor: { core: 3, inner: 2, suburb: 1 } as Record<PlotClass, number>, downtownChange: 2 };
 
+/**
+ * Money in the shared region. Each player has a treasury of their own.
+ * `pace`: taxes and running costs come in this many times faster than the
+ * single-player rates, since the shared clock can't be sped up (a game day is
+ * 96 real minutes). `idleSeconds`: a town goes on earning (and paying) for
+ * this long after its mayor leaves, then its books freeze until they return.
+ */
+export const MONEY = { start: 2_000_000, pace: 40, idleSeconds: 15 * 60 };
+
 export class Plots {
   /** The player the rules are being asked for. */
   me = 'local';
   /** Who holds each plot, and each player's influence. */
   owner = new Map<number, string>();
   private influences = new Map<string, number>();
+  /** Each player's treasury (online only; alone, the city's money is in Economy). */
+  private cashes = new Map<string, number>();
+  /** Real seconds each player has been away since they were last here, and what their town made in that time. */
+  away = new Map<string, { seconds: number; earned: number }>();
+
+  get cash(): number {
+    return this.cashes.get(this.me) ?? MONEY.start;
+  }
+  set cash(v: number) {
+    this.cashes.set(this.me, v);
+  }
+
+  cashOf(player: string): number {
+    return this.cashes.get(player) ?? MONEY.start;
+  }
+
+  /** Add to (or take from) a player's treasury. */
+  pay(player: string, amount: number): void {
+    this.cashes.set(player, this.cashOf(player) + amount);
+  }
+
+  /** Who holds the land at p, if anyone. */
+  ownerAt(p: V2): string | undefined {
+    return this.owner.get(this.at(p));
+  }
+
+  /** Everything `from` holds becomes `to`'s (a browser's player moving into an account). */
+  rename(from: string, to: string): void {
+    if (from === to) return;
+    for (const [k, who] of this.owner) if (who === from) this.owner.set(k, to);
+    for (const m of [this.influences, this.cashes, this.away] as Map<string, unknown>[]) {
+      if (m.has(from)) { m.set(to, m.get(from)); m.delete(from); }
+    }
+    this.as(this.me);
+  }
   /** Plots `me` holds. */
   owned = new Set<number>();
 
@@ -92,7 +136,7 @@ export class Plots {
 
   save() {
     for (const k of this.owned) this.owner.set(k, this.me); // (plots added to `owned` directly)
-    return { me: this.me, owner: [...this.owner], influences: [...this.influences] };
+    return { me: this.me, owner: [...this.owner], influences: [...this.influences], cashes: [...this.cashes], away: [...this.away] };
   }
 
   load(o: ReturnType<Plots['save']> | { owned: number[]; influence: number }): void {
@@ -102,6 +146,8 @@ export class Plots {
     } else {
       this.owner = new Map(o.owner);
       this.influences = new Map(o.influences);
+      this.cashes = new Map(o.cashes ?? []); // (saves from before money was counted online have none)
+      this.away = new Map(o.away ?? []);
       this.me = o.me;
     }
     this.as(this.me);

@@ -163,7 +163,10 @@ button.on .sw { box-shadow: 0 0 0 1.5px rgba(255, 255, 255, 0.85); }
 #players { right: 10px; bottom: 46px; width: 210px; padding: 10px 12px; }
 #players h4 { margin: 0 0 4px; font-size: 10px; font-weight: 800; color: var(--muted); text-transform: uppercase; letter-spacing: 0.09em; }
 #players .away { opacity: 0.5; }
-body.online .speed, body.online #undoBtn, body.online #redoBtn, body.online #cashBtn { display: none; }
+body.online .speed, body.online #redoBtn { display: none; }
+body.online #deals { bottom: auto; top: 70px; right: 280px; }
+#players .me { margin-top: 6px; padding-top: 6px; border-top: 1.5px solid rgba(47, 58, 76, 0.1); display: flex; justify-content: space-between; align-items: center; gap: 6px; font-size: 12px; }
+#players .me button { border: 0; background: none; color: var(--muted); font: inherit; font-size: 11px; font-weight: 700; cursor: pointer; padding: 0; text-decoration: underline; }
 
 /* Zoning */
 #zoneTools button { display: flex; align-items: center; gap: 8px; }

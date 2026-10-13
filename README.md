@@ -53,7 +53,7 @@ Online play, the server and deploying it: [docs/ONLINE.md](docs/ONLINE.md).
 | Map views | V cycles traffic, then pollution |
 | Pause | Space |
 
-## What's in the game so far (roadmap V0–V16)
+## What's in the game so far (roadmap V0–V19)
 
 - Free-form Bézier roads: street, avenue, stroad, highway (drawn as two
   one-way carriageways) and ramps; automatic junctions where roads cross at

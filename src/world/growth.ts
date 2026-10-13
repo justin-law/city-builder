@@ -29,6 +29,8 @@ export interface Deal {
   expires: number;
   accepted: boolean;
   text: string;
+  /** In the shared region: the player whose land the site is on (the offer is theirs alone). */
+  for?: string;
 }
 
 const SUBDIVISION_NAMES = [
@@ -157,7 +159,7 @@ export class Growth {
     }
 
     // ---- a corporation comes calling most mornings
-    if (hod === 10 && !this.deals.some((d) => !d.accepted) && this.rnd() < 0.7) {
+    if (hod === 10 && (w.plots ? this.deals.filter((d) => !d.accepted).length < 6 : !this.deals.some((d) => !d.accepted)) && this.rnd() < 0.7) {
       const kind: BuildingKind = this.rnd() < 0.6 ? 'megamart' : 'office';
       if (this.offerDeal(h, kind)) news.push(`${BRAND[kind]} has an offer for you.`);
     }
@@ -436,14 +438,17 @@ export class Growth {
 
   /** A corporation proposes a deal (public for tests and scenarios). */
   offerDeal(h: number, kind: 'megamart' | 'office'): boolean {
-    if (this.deals.some((d) => d.kind === kind)) return false;
+    const w = this.world, plots = w.plots;
+    // One offer of each kind at a time (in the shared region: for each player).
+    if (!plots && this.deals.some((d) => d.kind === kind)) return false;
     // Find a site, but don't build yet: ask for something first.
-    const w = this.world;
     const ramps = this.rampNodes();
     for (const { seg, t, side } of this.frontage(new Set(['stroad', 'avenue']), 40, undefined, Infinity, (z) => z === (kind === 'megamart' ? 'commercial' : 'office'))) {
       const b = planBuilding(w.net, kind, seg, t, side, 1);
       const c = { x: b.ox, y: b.oy };
       if (!inMap(c)) continue;
+      const owner = plots?.ownerAt({ x: b.ox + b.vx * b.d / 2, y: b.oy + b.vy * b.d / 2 });
+      if (plots && (!owner || this.deals.some((d) => d.kind === kind && d.for === owner))) continue;
       const nb = this.nearby(c, 600);
       if (nb.some((o) => o.kind === kind) || blocked(w.net, b, nb)) continue;
       const hasRamp = ramps.some((r) => dist(r, c) < 900);
@@ -457,7 +462,7 @@ export class Growth {
         : need.type === 'lanes'
           ? `SYNERGY PARK will bring ${KINDS.office.jobs} jobs here if the ${name} gets ${need.lanes} lanes each way. "Our associates refuse to sit in traffic."`
           : `SYNERGY PARK will bring ${KINDS.office.jobs} jobs here if you build an interchange within 900 m. "Synergy requires on-ramps."`;
-      this.deals.push({ id: this.nextDeal++, kind, at: c, need, bonus: kind === 'megamart' ? 450_000 : 600_000, expires: h * 3600 + 3 * 86400, accepted: false, text });
+      this.deals.push({ id: this.nextDeal++, kind, at: c, need, bonus: kind === 'megamart' ? 450_000 : 600_000, expires: h * 3600 + 3 * 86400, accepted: false, text, for: owner });
       return true;
     }
     return false;
@@ -498,7 +503,7 @@ export class Growth {
         this.setVolumes(inp.segVolume);
         const b = this.placeCommercial(d.kind, d.at);
         this.deals.splice(this.deals.indexOf(d), 1);
-        if (b) { this.onBonus?.(d.bonus); news.push(`${BRAND[d.kind]} kept its promise: a ${KINDS[d.kind].name} with ${b.spaces.length} parking spaces. Signing bonus $${Math.round(d.bonus / 1000)}k.`); }
+        if (b) { this.onBonus?.(d.bonus, d); news.push(`${BRAND[d.kind]} kept its promise: a ${KINDS[d.kind].name} with ${b.spaces.length} parking spaces. Signing bonus $${Math.round(d.bonus / 1000)}k.`); }
         else news.push(`${BRAND[d.kind]} couldn't find room for its store after all.`);
       } else if (now > d.expires) {
         this.deals.splice(this.deals.indexOf(d), 1);
@@ -509,7 +514,7 @@ export class Growth {
   }
 
   /** Paid when a deal completes. */
-  onBonus: ((amount: number) => void) | null = null;
+  onBonus: ((amount: number, deal: Deal) => void) | null = null;
 
   accept(id: number): void {
     const d = this.deals.find((x) => x.id === id);

@@ -1,15 +1,18 @@
 import { bez, cubicLength, tangent, type Cubic, type V2 } from '../net/geometry';
-import type { BridgeChoice } from '../net/bridges';
+import { BRIDGES, type BridgeChoice, type BridgeStyle } from '../net/bridges';
 import { ROAD_TYPES, type RoadTypeId } from '../net/roadTypes';
-import { KINDS, type BuildingKind } from '../world/buildings';
+import { blocked, isUtility, KINDS, type BuildingKind } from '../world/buildings';
+import { bridgeCost, fmt, RATES, roadCost, tunnelCost } from '../world/economy';
+import { INTERCHANGES, type InterchangeKind } from '../world/interchange';
 import { PLOT_CLASSES } from '../world/plots';
+import { perRealHour } from '../world/treasury';
 import type { World } from '../world/world';
 import { setZone, zoneable, zoneNote, zoneOf, ZONES, type ZoneId } from '../world/zoning';
 
 /**
  * Online play: every edit a player makes travels to the server as one of these
- * commands. The server checks it against the land rules for that player,
- * applies it to the one shared world, and sends everyone the result.
+ * commands. The server checks it against the land rules and the player's
+ * treasury, applies it to the one shared world, and sends everyone the result.
  */
 export type Command =
   | { t: 'claim'; plot: number }
@@ -19,14 +22,35 @@ export type Command =
   | { t: 'place'; kind: BuildingKind; p: V2 }
   | { t: 'subdivide'; p: V2 }
   | { t: 'lanes'; p: V2; d: 1 | -1 }
-  | { t: 'control'; p: V2; control: 'signal' | 'priority' | 'stop' };
+  | { t: 'control'; p: V2; control: 'signal' | 'priority' | 'stop' }
+  | { t: 'roundabout'; p: V2 }
+  | { t: 'interchange'; kind: InterchangeKind; p: V2; flip: boolean; scale: number }
+  | { t: 'route'; stops: V2[] }
+  | { t: 'bus'; route: number; act: 'add' | 'remove' | 'delete' }
+  | { t: 'restyle'; seg: number; style: BridgeStyle }
+  | { t: 'deal'; id: number; act: 'accept' | 'decline' };
 
-export type Result = { ok: true; text: string } | { ok: false; text: string };
+/**
+ * What came of a command. `undo` takes it back and returns the money (or says
+ * why it no longer can); it is called for the same player, a little later.
+ */
+export type Result = { ok: true; text: string; undo?: () => string | null } | { ok: false; text: string };
 const no = (text: string): Result => ({ ok: false, text });
-const yes = (text: string): Result => ({ ok: true, text });
+const yes = (text: string, undo?: () => string | null): Result => ({ ok: true, text, undo });
 
-/** Kinds a player may place by hand online (everything else is built by developers on zoned land). */
-const PLACEABLE = new Set<BuildingKind>(['power', 'waterworks', 'landfill']);
+/** Kinds a player may place by hand, and the zone each counts as (which decides how far from downtown it may go). */
+const PLACE_ZONE: Partial<Record<BuildingKind, ZoneId | null>> = {
+  power: null, waterworks: null, landfill: null,
+  megamart: 'commercial', strip: 'commercial', shops: 'commercial', burger: 'commercial', gas: 'commercial',
+  office: 'office', smalloffice: 'office', warehouse: 'industrial', factory: 'industrial',
+};
+/** What placing a building by hand costs: utilities their price, a business the incentive that brings it in ahead of demand. */
+export const placeCost = (kind: BuildingKind) => (isUtility(kind) ? KINDS[kind].cost : Math.max(50_000, KINDS[kind].cost * 5));
+export const ROUNDABOUT_COST = 150_000;
+const MAX_ROUTES = 8;
+
+const centreOf = (b: { ox: number; oy: number; vx: number; vy: number; d: number }): V2 => ({ x: b.ox + b.vx * b.d / 2, y: b.oy + b.vy * b.d / 2 });
+const finite = (p: V2 | undefined): p is V2 => !!p && Number.isFinite(p.x) && Number.isFinite(p.y);
 
 /**
  * Apply a command for the player the world's plots are currently speaking for
@@ -36,6 +60,10 @@ export function applyCommand(w: World, cmd: Command): Result {
   const plots = w.plots;
   if (!plots) return no('This world has no plots.');
   const net = w.net;
+  /** Why this can't be paid for, or null. */
+  const short = (amount: number) => (amount > plots.cash ? `That costs $${fmt(amount)}; you have $${fmt(Math.max(0, plots.cash))} in the treasury.` : null);
+  const price = (amount: number) => (amount ? ` ($${fmt(amount)})` : '');
+  if ('p' in cmd && !finite(cmd.p)) return no('Nowhere to do that.');
   switch (cmd.t) {
     case 'claim': {
       const cost = plots.claimCost(cmd.plot), err = plots.claim(cmd.plot);
@@ -46,87 +74,252 @@ export function applyCommand(w: World, cmd: Command): Result {
     case 'road': {
       const t = ROAD_TYPES[cmd.type];
       if (!t || t.hidden) return no('No such road.');
+      if (cmd.bridge !== 'auto' && !BRIDGES[cmd.bridge]) return no('No such bridge.');
+      if (![cmd.c?.p0, cmd.c?.p1, cmd.c?.p2, cmd.c?.p3].every(finite)) return no('That road could not be built there.');
       const len = cubicLength(cmd.c);
       if (!(len >= 8 && len < 3000)) return no('That road is too short or too long.');
+      const level = Math.max(-1, Math.min(2, cmd.level | 0));
       const mid = bez(cmd.c, 0.5);
       const err = plots.roadError(cmd.c) ?? plots.downtownFee(mid, true);
       if (err) return no(err);
-      const victims = w.roadVictims(cmd.c, cmd.type, cmd.level < 0);
-      if (victims.some((b) => !plots.owns({ x: b.ox + b.vx * b.d / 2, y: b.oy + b.vy * b.d / 2 }))) return no('That road would knock down a building on land you do not hold.');
+      const victims = w.roadVictims(cmd.c, cmd.type, level < 0);
+      if (victims.some((b) => !plots.owns(centreOf(b)))) return no('That road would knock down a building on land you do not hold.');
+      const cost = (level < 0 ? roadCost(cmd.c, cmd.type, 0) + tunnelCost(cmd.c, cmd.type) : roadCost(cmd.c, cmd.type, level) + bridgeCost(cmd.c, cmd.type, undefined, cmd.bridge)) + w.buyoutCost(victims);
+      const money = short(cost);
+      if (money) return no(money);
       for (const b of victims) w.removeBuilding(b.id);
-      const ids = w.addRoad(cmd.c, cmd.type, Math.max(-1, Math.min(2, cmd.level | 0)), cmd.bridge);
-      if (!ids.length) return no('That road could not be built there.');
+      const ids = w.addRoad(cmd.c, cmd.type, level, cmd.bridge);
+      if (!ids.length) { for (const b of victims) w.buildings.set(b.id, b); return no('That road could not be built there.'); }
+      const fee = plots.influence;
       plots.downtownFee(mid);
-      return yes(`${t.name}${cmd.level < 0 ? ' tunnel' : ''} built (${Math.round(len)} m)${victims.length ? `. ${victims.length} building${victims.length > 1 ? 's' : ''} condemned.` : '.'}`);
+      const paid = fee - plots.influence;
+      plots.cash -= cost;
+      return yes(`${t.name}${level < 0 ? ' tunnel' : ''} built: ${Math.round(len)} m${price(cost)}${victims.length ? `. ${victims.length} building${victims.length > 1 ? 's' : ''} bought out.` : '.'}`, () => {
+        if (ids.some((id) => !net.segs.has(id))) return 'That road has been changed since. Bulldoze it instead.';
+        const mine = new Set(ids);
+        for (const b of w.buildings.values()) if (b.access && mine.has(b.access.seg)) return 'Buildings have gone up along that road. Bulldoze it instead.';
+        for (const id of ids) net.removeSeg(id);
+        for (const b of victims) if (!blocked(net, b, w.buildings.values())) w.buildings.set(b.id, b);
+        plots.cash += cost; plots.influence += paid;
+        return null;
+      });
     }
     case 'bulldoze': {
       const b = w.buildingAt(cmd.p);
       const hit = b ? null : net.nearestSeg(cmd.p, 4);
-      const at = b ? { x: b.ox + b.vx * b.d / 2, y: b.oy + b.vy * b.d / 2 } : hit ? net.pointAt(hit.seg, 0.5) : null;
+      const at = b ? centreOf(b) : hit ? net.pointAt(hit.seg, 0.5) : null;
       if (!at) return no('Nothing to bulldoze there.');
-      const err = (hit && plots.shared(at) ? 'That road is shared: nobody owns it, and nobody may remove it.' : null) ?? plots.landError(at) ?? plots.downtownFee(at);
+      const cost = b ? w.buyoutCost([b]) : 0;
+      const err = (hit && plots.shared(at) ? 'That road is shared: nobody owns it, and nobody may remove it.' : null) ?? plots.landError(at) ?? short(cost) ?? plots.downtownFee(at);
       if (err) return no(err);
-      if (b) { w.removeBuilding(b.id); return yes(`${KINDS[b.kind].name} bulldozed. The neighbours noticed.`); }
-      net.removeSeg(hit!.seg.id);
-      return yes('Road removed.');
+      if (!b) { net.removeSeg(hit!.seg.id); return yes('Road removed.'); }
+      w.removeBuilding(b.id);
+      plots.cash -= cost;
+      return yes(`${KINDS[b.kind].name} bought out for $${fmt(cost)} and bulldozed. The neighbours noticed.`, () => {
+        if (blocked(net, b, w.buildings.values())) return 'Something else stands there now.';
+        w.buildings.set(b.id, b);
+        plots.cash += cost;
+        return null;
+      });
     }
     case 'zone': {
       const hit = net.nearestSeg(cmd.p, 30, zoneable);
       if (!hit) return no('Zones go along streets, avenues and stroads.');
-      const tg = tangent(net.cubic(hit.seg), hit.t);
+      const seg = hit.seg, tg = tangent(net.cubic(seg), hit.t);
       const d = (cmd.p.x - hit.pt.x) * tg.y - (cmd.p.y - hit.pt.y) * tg.x; // + to the right of travel
-      const side: 1 | -1 | 0 = Math.abs(d) < net.halfWidth(hit.seg) ? 0 : d > 0 ? 1 : -1;
+      const side: 1 | -1 | 0 = Math.abs(d) < net.halfWidth(seg) ? 0 : d > 0 ? 1 : -1;
       const sides = side === 0 ? ([1, -1] as const) : ([side] as const);
-      if (sides.every((s) => (zoneOf(hit.seg, s) ?? null) === cmd.zone)) return yes('');
+      if (sides.every((s) => (zoneOf(seg, s) ?? null) === cmd.zone)) return yes('');
       if (cmd.zone && !ZONES[cmd.zone]) return no('No such zone.');
-      const off = net.halfWidth(hit.seg) + 15;
-      for (const s of sides) {
-        const q = { x: hit.pt.x + tg.y * s * off, y: hit.pt.y - tg.x * s * off };
-        const err = plots.landError(q) ?? (cmd.zone ? plots.zoneError(q, cmd.zone, hit.seg.type) : null) ?? plots.downtownFee(q);
+      const off = net.halfWidth(seg) + 15, fee = plots.influence;
+      const checks = sides.map((s) => ({ x: hit.pt.x + tg.y * s * off, y: hit.pt.y - tg.x * s * off }));
+      for (const q of checks) {
+        const err = plots.landError(q) ?? (cmd.zone ? plots.zoneError(q, cmd.zone, seg.type) : null) ?? plots.downtownFee(q, true);
         if (err) return no(err);
       }
-      setZone(hit.seg, side, cmd.zone);
-      return yes(cmd.zone ? zoneNote(cmd.zone, hit.seg.type) : 'Zoning cleared.');
+      for (const q of checks) plots.downtownFee(q);
+      const paid = fee - plots.influence, was = { r: zoneOf(seg, 1) ?? null, l: zoneOf(seg, -1) ?? null };
+      setZone(seg, side, cmd.zone);
+      return yes(cmd.zone ? zoneNote(cmd.zone, seg.type) : 'Zoning cleared.', () => {
+        if (net.segs.get(seg.id) !== seg) return 'That road has been changed since.';
+        setZone(seg, 1, was.r); setZone(seg, -1, was.l);
+        plots.influence += paid;
+        return null;
+      });
     }
     case 'place': {
-      if (!PLACEABLE.has(cmd.kind)) return no('Developers build that on zoned land; it cannot be placed by hand online.');
+      const zone = PLACE_ZONE[cmd.kind];
+      if (zone === undefined) return no('Developers build that on zoned land; it cannot be placed by hand.');
       const plan = w.planAt(cmd.kind, cmd.p);
       if (!plan) return no('Must face a street, avenue or stroad');
       if (!plan.ok) return no('Blocked by a road or another lot');
-      const centre = { x: plan.b.ox + plan.b.vx * plan.b.d / 2, y: plan.b.oy + plan.b.vy * plan.b.d / 2 };
-      const err = plots.landError(centre) ?? plots.downtownFee(centre);
+      const centre = centreOf(plan.b), road = net.segs.get(plan.b.access?.seg ?? -1)?.type ?? 'street', cost = placeCost(cmd.kind);
+      const err = plots.landError(centre) ?? (zone ? plots.zoneError(centre, zone, road) : null) ?? short(cost) ?? plots.downtownFee(centre);
       if (err) return no(err);
       w.place(plan.b);
-      return yes(`${KINDS[cmd.kind].name} built.`);
+      plots.cash -= cost;
+      const b = plan.b;
+      return yes(`${b.sign?.text ?? KINDS[cmd.kind].name} built${price(cost)}.`, () => {
+        if (!w.buildings.has(b.id)) return 'It is already gone.';
+        w.buildings.delete(b.id);
+        plots.cash += cost;
+        return null;
+      });
     }
     case 'subdivide': {
       const hit = net.nearestSeg(cmd.p, 6, (s) => ROAD_TYPES[s.type].access);
       if (!hit) return no('Click a street, avenue or stroad to line it with houses');
-      const tg = tangent(net.cubic(hit.seg), hit.t), off = net.halfWidth(hit.seg) + 15;
+      const seg = hit.seg, tg = tangent(net.cubic(seg), hit.t), off = net.halfWidth(seg) + 15;
       const err = [1, -1].map((s) => plots.landError({ x: hit.pt.x + tg.y * s * off, y: hit.pt.y - tg.x * s * off })).find((e) => e) ?? plots.downtownFee(hit.pt);
       if (err) return no(err);
-      const n = w.subdivide(hit.seg);
+      const before = new Set(w.buildings.keys()), was = { r: zoneOf(seg, 1) ?? null, l: zoneOf(seg, -1) ?? null };
+      const n = w.subdivide(seg);
       if (!n) return no('No room for houses here');
-      setZone(hit.seg, 0, 'res-low');
-      return yes(`${n} houses built. Every one comes with a two-car driveway.`);
+      setZone(seg, 0, 'res-low');
+      const built = [...w.buildings.keys()].filter((id) => !before.has(id));
+      return yes(`${n} houses built. Every one comes with a two-car driveway.`, () => {
+        for (const id of built) w.buildings.delete(id);
+        if (net.segs.get(seg.id) === seg) { setZone(seg, 1, was.r); setZone(seg, -1, was.l); }
+        return null;
+      });
     }
     case 'lanes': {
       const hit = net.nearestSeg(cmd.p, 6);
       if (!hit) return no('Click a road.');
-      const at = net.pointAt(hit.seg, 0.5);
-      const err = plots.shared(at) ? null : plots.landError(at); // anyone may widen a shared road
+      const seg = hit.seg, t = ROAD_TYPES[seg.type], at = net.pointAt(seg, 0.5);
+      const before = seg.lanes, adding = cmd.d > 0;
+      const cost = adding && before < t.maxLanes ? cubicLength(net.cubic(seg)) * (t.oneWay ? 1 : 2) * t.cost : 0;
+      const err = (plots.shared(at) ? null : plots.landError(at)) ?? short(cost); // anyone may widen a shared road
       if (err) return no(err);
-      const before = hit.seg.lanes;
-      if (!net.setLanes(hit.seg.id, before + cmd.d)) return no(`${ROAD_TYPES[hit.seg.type].name} already has ${before} lanes.`);
-      return yes(cmd.d > 0 ? `One more lane! ${hit.seg.lanes} lanes each way now. Traffic is fixed (for now).` : `Lane removed: ${hit.seg.lanes} lanes each way.`);
+      if (!net.setLanes(seg.id, before + (adding ? 1 : -1))) return no(`${t.name} already has ${before} lanes.`);
+      plots.cash -= cost;
+      return yes(adding ? `One more lane${price(cost)}! ${seg.lanes} lanes each way now. Traffic is fixed (for now).` : `Lane removed: ${seg.lanes} lanes each way.`, () => {
+        if (net.segs.get(seg.id) !== seg) return 'That road has been changed since.';
+        net.setLanes(seg.id, before);
+        plots.cash += cost;
+        return null;
+      });
     }
     case 'control': {
       const j = w.junctionAt(cmd.p);
       if (!j) return no('Click a junction where three or more roads meet');
-      const err = plots.shared(j) ? null : plots.landError(j);
+      if (net.segsAt(j.id).some((s) => s.type === 'ring')) return no('Roundabouts run themselves: entering traffic yields');
+      const cost = cmd.control === 'signal' && j.control !== 'signal' ? RATES.signals : 0;
+      const err = (plots.shared(j) ? null : plots.landError(j)) ?? short(cost);
       if (err) return no(err);
+      const was = j.control;
       w.setControl(j.id, cmd.control === 'stop' ? 'yield' : cmd.control);
-      return yes(cmd.control === 'signal' ? 'Traffic lights installed.' : cmd.control === 'priority' ? 'Priority set: the bigger road goes first.' : 'All-way stop: everyone stops, then takes turns.');
+      plots.cash -= cost;
+      return yes(cmd.control === 'signal' ? `Traffic lights installed${price(cost)}.` : cmd.control === 'priority' ? 'Priority set: the bigger road goes first.' : 'All-way stop: everyone stops, then takes turns.', () => {
+        if (net.nodes.get(j.id) !== j) return 'That junction has been changed since.';
+        j.control = was;
+        net.version++;
+        plots.cash += cost;
+        return null;
+      });
+    }
+    case 'roundabout': {
+      const j = w.junctionAt(cmd.p);
+      if (!j) return no('Click a junction where three or more roads meet');
+      const err = (plots.owns(j, 25) ? null : plots.landError(j)) ?? short(ROUNDABOUT_COST) ?? plots.downtownFee(j, true) ?? w.makeRoundabout(j.id);
+      if (err) return no(err);
+      plots.downtownFee(j);
+      plots.cash -= ROUNDABOUT_COST;
+      return yes(`Roundabout built${price(ROUNDABOUT_COST)}. Yield to traffic already on the ring.`);
+    }
+    case 'interchange': {
+      if (!INTERCHANGES[cmd.kind]) return no('No such interchange.');
+      const fit = w.fitInterchange(cmd.kind, cmd.p, !!cmd.flip, Math.max(0.7, Math.min(1.6, Number(cmd.scale) || 1)));
+      if (!('plan' in fit)) return no(fit.error);
+      const plan = fit.plan, X = plan.site.X;
+      // The crossing has to be on (or beside) your land, and no ramp may cross land somebody else holds.
+      if (!plots.owns(X, 60)) return no(plots.landError(X) ?? 'That is not your land.');
+      for (const r of plan.ramps) for (const pc of r.pieces) for (const t of [0, 0.25, 0.5, 0.75, 1]) {
+        const who = plots.ownerAt(bez(pc.c, t));
+        if (who && who !== plots.me) return no('Its ramps would cross land another player holds.');
+      }
+      const cost = w.interchangePrice(plan);
+      if (cost.victims.some((b) => !plots.owns(centreOf(b)))) return no('That interchange would knock down a building on land you do not hold.');
+      const err = short(cost.build + cost.buyouts) ?? plots.downtownFee(X);
+      if (err) return no(err);
+      const gone = w.buildInterchange(plan);
+      plots.cash -= cost.build + cost.buyouts;
+      return yes(`${INTERCHANGES[cmd.kind].name} built for $${fmt(cost.build)}${gone ? `, ${gone} building${gone > 1 ? 's' : ''} bought out ($${fmt(cost.buyouts)})` : ''}.`);
+    }
+    case 'route': {
+      if (!Array.isArray(cmd.stops) || cmd.stops.length < 2 || cmd.stops.length > 24 || !cmd.stops.every(finite)) return no('A bus route needs between 2 and 24 stops.');
+      if (w.routes.filter((r) => r.owner === plots.me).length >= MAX_ROUTES) return no(`You already run ${MAX_ROUTES} bus routes.`);
+      if (!plots.owned.size) return no('You have no land yet. Claim a plot first (Plots).');
+      const stops: V2[] = [];
+      for (const p of cmd.stops) {
+        const hit = net.nearestSeg(p, 12, (s) => s.type !== 'highway' && s.type !== 'ramp');
+        if (!hit) return no('Bus stops go on streets, avenues and stroads');
+        stops.push(hit.pt);
+      }
+      if (!stops.some((s) => plots.owns(s, 30))) return no('A route has to stop on your own land somewhere.');
+      let len = 0;
+      for (let k = 0; k < stops.length; k++) len += Math.hypot(stops[(k + 1) % stops.length].x - stops[k].x, stops[(k + 1) % stops.length].y - stops[k].y);
+      const buses = Math.max(2, Math.round(len / 700)), cost = buses * RATES.bus;
+      const money = short(cost);
+      if (money) return no(money);
+      const r = w.addRoute(stops, buses);
+      r.owner = plots.me;
+      plots.cash -= cost;
+      return yes(`${r.name} opened: ${stops.length} stops, ${buses} buses ($${fmt(cost)}, then $${fmt(perRealHour(buses * RATES.busPerDay))} an hour to run). The car dealers' association is concerned.`, () => {
+        if (!w.routes.includes(r)) return 'That route is already gone.';
+        w.removeRoute(r.id);
+        plots.cash += cost;
+        return null;
+      });
+    }
+    case 'bus': {
+      const r = w.routes.find((x) => x.id === cmd.route);
+      if (!r) return no('No such route.');
+      if (r.owner !== plots.me) return no('That route belongs to another player.');
+      if (cmd.act === 'add') {
+        const money = short(RATES.bus);
+        if (money) return no(money);
+        r.buses++;
+        plots.cash -= RATES.bus;
+        return yes(`${r.name}: ${r.buses} buses now ($${fmt(RATES.bus)}).`, () => {
+          if (!w.routes.includes(r) || r.buses <= 1) return 'That route has changed since.';
+          r.buses--;
+          plots.cash += RATES.bus;
+          return null;
+        });
+      }
+      if (cmd.act === 'remove') {
+        if (r.buses <= 1) return no('A route needs at least one bus.');
+        r.buses--;
+        return yes(`${r.name}: ${r.buses} bus${r.buses > 1 ? 'es' : ''} now.`);
+      }
+      w.removeRoute(r.id);
+      return yes(`${r.name} discontinued. The highway lobby sends its regards.`);
+    }
+    case 'restyle': {
+      const s = net.segs.get(cmd.seg);
+      if (!s || !s.bridge || !BRIDGES[cmd.style] || s.bridge === cmd.style) return no('No bridge to rebuild there.');
+      const at = net.pointAt(s, 0.5);
+      const cost = bridgeCost(net.cubic(s), s.type, s.lanes, cmd.style) * (s.type === 'highway' ? 0.5 : 1);
+      const err = (plots.shared(at) ? null : plots.owns(at, 40) ? null : plots.landError(at)) ?? short(cost);
+      if (err) return no(err);
+      const was = s.bridge;
+      w.restyleBridge(s.id, cmd.style);
+      plots.cash -= cost;
+      return yes(`Rebuilt as a ${BRIDGES[cmd.style].name.toLowerCase()} bridge for $${fmt(cost)}.`, () => {
+        if (net.segs.get(s.id) !== s) return 'That bridge has been changed since.';
+        w.restyleBridge(s.id, was);
+        plots.cash += cost;
+        return null;
+      });
+    }
+    case 'deal': {
+      const d = w.growth.deals.find((x) => x.id === cmd.id && x.for === plots.me);
+      if (!d) return no('That offer has lapsed.');
+      if (cmd.act === 'accept') { w.growth.accept(d.id); return yes('Deal signed. Now hold up your end.'); }
+      w.growth.decline(d.id);
+      return yes('Offer declined.');
     }
   }
+  return no('The server does not know how to do that.');
 }
