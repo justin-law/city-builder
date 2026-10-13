@@ -100,6 +100,8 @@ export interface Access {
 export interface Building {
   id: number;
   kind: BuildingKind;
+  /** Towers and apartment blocks: which style it is, and which form of that style (see towerLayout, apartmentLayout). */
+  form?: [number, number];
   /** Front-centre of the lot, at the road edge. */
   ox: number;
   oy: number;
@@ -183,8 +185,24 @@ function parkCars(b: Building, rnd: () => number, from: number, fill: number, y 
  * and stone mid-rises built out to the sidewalk, multi-storey parking garages,
  * and surface lots where buildings used to be. Returns false to build a tower.
  */
-function downtownFiller(b: Building, rnd: () => number): boolean {
-  const r = rnd();
+/**
+ * The next tower or apartment block laid out takes this style and form instead
+ * of drawing lots ('filler': one of the lesser things that stand between
+ * towers). For places built to show every kind there is, such as the region's
+ * downtown.
+ */
+let forced: { style: number; form: number } | 'filler' | null = null;
+export function forceNextStyle(f: { style: number; form: number } | 'filler' | null): void {
+  forced = f;
+}
+/** Every style and form there is of each: [style, form] pairs. */
+export const TOWER_FORMS: [number, number][] = [0, 1, 2, 4, 5, 6, 8, 11, 12].flatMap((s) => [0, 1, 2].map((f) => [s, f] as [number, number])).concat([[3, 0], [7, 0], [9, 0], [10, 0]]);
+export const APARTMENT_FORMS: [number, number][] = [0, 1, 2, 3, 4, 6, 7, 8].flatMap((s) => [0, 1, 2].map((f) => [s, f] as [number, number])).concat([[5, 0]]);
+
+function downtownFiller(b: Building, rnd: () => number, force?: boolean): boolean {
+  let r = rnd();
+  if (force === false) return false;
+  if (force && r >= 0.5) r -= 0.5;
   if (r < 0.26) { // a row of mid-rises built to the lot line
     let u = -b.w / 2 + 1, tallest = 0;
     while (u < b.w / 2 - 8) {
@@ -253,9 +271,12 @@ function downtownFiller(b: Building, rnd: () => number): boolean {
 function towerLayout(b: Building, rnd: () => number): void {
   const H = (45 + rnd() * 70) * towerScale * (rnd() < 0.15 ? 1.5 : 1);
   const glass = GLASS_TONES[(rnd() * GLASS_TONES.length) | 0], stone = STONE[(rnd() * STONE.length) | 0], accent = ACCENTS[(rnd() * ACCENTS.length) | 0];
-  if (downtownFiller(b, rnd)) return;
-  const style = (rnd() * 13) | 0;
-  const form = (rnd() * 3) | 0; // most styles come in two or three forms
+  const want = forced;
+  forced = null;
+  if (downtownFiller(b, rnd, want === null ? undefined : want === 'filler')) return;
+  const drawn = [(rnd() * 13) | 0, (rnd() * 3) | 0]; // most styles come in two or three forms
+  const style = want && want !== 'filler' ? want.style : drawn[0], form = want && want !== 'filler' ? want.form : drawn[1];
+  b.form = [style, form];
   const cu = -6, cv = 24; // footprint centre, leaving a strip for the garage entrance
   const add = (k: Building['blocks'][number]) => b.blocks.push(k);
   switch (style) {
@@ -459,14 +480,19 @@ function towerLayout(b: Building, rnd: () => number): void {
  * behind and below.
  */
 function apartmentLayout(b: Building, rnd: () => number): void {
-  const floors = 5 + ((rnd() * 7) | 0);
+  const want = forced !== 'filler' ? forced : null;
+  forced = null;
+  let floors = 5 + ((rnd() * 7) | 0);
+  // (asked for a low kind or a tall one: build it at a height that kind was built at)
+  if (want) floors = [0, 2, 8].includes(want.style) ? Math.min(floors, 7) : [3, 4, 7].includes(want.style) ? Math.max(floors, 8) : floors;
   const h = floors * 3.2 * Math.min(1.5, towerScale);
   const wall = ['#e8d9c0', '#d6e2e9', '#f1e7d0', '#c9b8a6', '#e3c9b8', '#cfd8c4'][(rnd() * 6) | 0];
   const trim = ['#c0392b', '#2c6fd0', '#1f8a6a', '#7a3fb0', '#d9b23a'][(rnd() * 5) | 0];
   const pick = <T,>(a: T[]) => a[(rnd() * a.length) | 0];
   const add = (k: Building['blocks'][number]) => b.blocks.push(k);
-  const style = floors <= 7 ? pick([0, 0, 2, 5, 6, 8, 8, 1]) : pick([1, 3, 3, 4, 4, 5, 6, 7, 7]);
-  const form = (rnd() * 3) | 0; // most styles come in two or three forms
+  const drawn = [floors <= 7 ? pick([0, 0, 2, 5, 6, 8, 8, 1]) : pick([1, 3, 3, 4, 4, 5, 6, 7, 7]), (rnd() * 3) | 0]; // most styles come in two or three forms
+  const style = want ? want.style : drawn[0], form = want ? want.form : drawn[1];
+  b.form = [style, form];
   switch (style) {
     case 0: { // tenement row
       const n = form === 1 ? 4 : 3, wk = 40.5 / n; // (form 1: four narrower houses, each with a stoop)

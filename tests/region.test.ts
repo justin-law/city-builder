@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { MAP_HALF, SIM_DT } from '../src/config';
 import { TrafficSim } from '../src/sim/traffic';
-import { isUtility } from '../src/world/buildings';
+import { APARTMENT_FORMS, isUtility, TOWER_FORMS } from '../src/world/buildings';
 import { buildRegion, DOWNTOWN, DOWNTOWN_DESIGN, rebuildDowntown } from '../src/world/region';
 import { isWater } from '../src/world/water';
 import { World } from '../src/world/world';
@@ -45,6 +45,10 @@ describe('the region map', () => {
     expect(inGrid.filter((s) => s.type === 'stroad').length).toBeGreaterThanOrEqual(20);
     const towers = [...w.buildings.values()].filter((b) => b.kind === 'tower');
     expect(towers.filter((b) => Math.hypot(b.ox - DOWNTOWN.x, b.oy - DOWNTOWN.y) > 300).length).toBeGreaterThan(8);
+    // Downtown shows one of every kind of tower and apartment block there is.
+    const built = (kind: string) => new Set([...w.buildings.values()].filter((b) => b.kind === kind && b.form).map((b) => b.form!.join()));
+    for (const f of TOWER_FORMS) expect(built('tower').has(f.join()), `tower ${f}`).toBe(true);
+    for (const f of APARTMENT_FORMS) expect(built('apartments').has(f.join()), `apartments ${f}`).toBe(true);
     // The regional avenues come in three lanes each way.
     expect(w.net.nearestSeg({ x: -3000, y: 0 }, 5)!.seg.lanes).toBe(3);
 

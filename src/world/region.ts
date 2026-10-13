@@ -1,7 +1,7 @@
 import { straight } from '../net/geometry';
 import type { RoadTypeId } from '../net/roadTypes';
 import { indexNet, sampleShape, segShape } from '../net/shape';
-import { blocked, planBuilding } from './buildings';
+import { APARTMENT_FORMS, blocked, forceNextStyle, planBuilding, TOWER_FORMS } from './buildings';
 import type { World } from './world';
 import { UTILITIES } from './living';
 import { DOWNTOWN, Plots, splitAtPlotBorders } from './plots';
@@ -45,7 +45,12 @@ function buildDowntown(w: World): void {
   w.commit();
 
   const idx = indexNet(net.snapshot());
-  let k = 0, slot = 0;
+  let k = 0, slot = 0, towers = 0, blocks = 0;
+  // Downtown is the showcase: it has one of every kind of tower and apartment block there is (in an order that
+  // keeps like from standing next to like), and between the towers the garages, car parks and lesser blocks.
+  const mix = <T,>(a: T[]) => a.map((x, i) => [x, (i * 7919 + 13) % 97] as const).sort((p, q) => p[1] - q[1]).map((p) => p[0]);
+  const towerForms = mix(TOWER_FORMS), blockForms = mix(APARTMENT_FORMS);
+  const pair = ([style, form]: [number, number]) => ({ style, form });
   for (const seg of [...net.segs.values()]) {
     if (before.has(seg.id)) continue;
     const sh = segShape(idx, seg), len = sampleShape(sh, 1).length;
@@ -56,8 +61,14 @@ function buildDowntown(w: World): void {
         // Towers thin out from the middle: every lot at the centre, one in three by the ring.
         const tower = far < 170 || (far < 480 && slot % (far < 330 ? 2 : 3) === 0);
         slot++;
+        // Three towers in four are real ones, until every kind has been built once; after that, one in two.
+        if (tower) forceNextStyle(towers < towerForms.length * 4 / 3 ? (towers % 4 === 3 ? 'filler' : pair(towerForms[(towers - Math.floor(towers / 4)) % towerForms.length])) : null);
+        else forceNextStyle(pair(blockForms[blocks % blockForms.length]));
         const b = planBuilding(net, tower ? 'tower' : 'apartments', seg, t, side, 4000 + k++ * 7919);
-        if (!blocked(net, b, w.buildings.values())) w.place(b);
+        forceNextStyle(null);
+        if (blocked(net, b, w.buildings.values())) continue;
+        w.place(b);
+        if (tower) towers++; else blocks++;
       }
     }
     const m = net.pointAt(seg, 0.5);
