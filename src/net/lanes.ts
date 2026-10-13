@@ -143,7 +143,7 @@ export function buildLaneGraph(net: NetSnapshot): LaneGraph {
     const sh = segShape(idx, s);
     shapes.set(s.id, sh);
     const f = sh.full;
-    const key = `${s.type}|${s.lanes}|${f.p0.x},${f.p0.y},${f.p1.x},${f.p1.y},${f.p2.x},${f.p2.y},${f.p3.x},${f.p3.y}|${sh.t0},${sh.t1}|${idx.nodes.get(s.a)!.level},${idx.nodes.get(s.b)!.level}|${s.bridge ?? ''}|${s.tunnel ? 1 : 0}`;
+    const key = `${s.type}|${s.lanes}|${f.p0.x},${f.p0.y},${f.p1.x},${f.p1.y},${f.p2.x},${f.p2.y},${f.p3.x},${f.p3.y}|${sh.t0},${sh.t1}|${idx.nodes.get(s.a)!.level},${idx.nodes.get(s.b)!.level}|${s.bridge ?? ''}|${s.tunnel ? 1 : 0}|${sh.sig}`;
     usedKeys.add(key);
     let cached = laneCache.get(key), slot = 0;
     const fresh: NonNullable<typeof cached> = [];

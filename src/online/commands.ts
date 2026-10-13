@@ -5,6 +5,7 @@ import { blocked, type BuildingKind, centreOf, isUtility, KINDS } from '../world
 import { bridgeCost, fmt, RATES, roadCost, tunnelCost } from '../world/economy';
 import { INTERCHANGES, type InterchangeKind, type Plan } from '../world/interchange';
 import { planConnection } from '../world/autoInterchange';
+import { MAX_LEVEL } from '../config';
 import { PLOT_CLASSES } from '../world/plots';
 import { perRealHour } from '../world/treasury';
 import { setTerrain, terrainStamps } from '../world/water';
@@ -86,7 +87,7 @@ export function applyCommand(w: World, cmd: Command): Result {
       if (![cmd.c?.p0, cmd.c?.p1, cmd.c?.p2, cmd.c?.p3].every(finite)) return no('That road could not be built there.');
       const len = cubicLength(cmd.c);
       if (!(len >= 8 && len < 3000)) return no('That road is too short or too long.');
-      const level = Math.max(-1, Math.min(2, cmd.level | 0));
+      const level = Math.max(-1, Math.min(MAX_LEVEL, cmd.level | 0));
       const mid = bez(cmd.c, 0.5);
       const land = plots.roadPlan(cmd.c, !!net.nearestSeg(cmd.c.p0, 2) || !!net.nearestSeg(cmd.c.p3, 2));
       if ('error' in land) return no(land.error);

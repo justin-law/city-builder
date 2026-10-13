@@ -5,6 +5,7 @@ import { ROAD_TYPES, roadWidth, type RoadTypeId } from './roadTypes';
 import { bridgeLift, tunnelDip, type BridgeStyle } from './bridges';
 import { cubicLength } from './geometry';
 import { LEVEL_H } from '../config';
+import { endSlopes, hermite } from './grade';
 
 export type JunctionControl = 'auto' | 'yield' | 'priority' | 'signal';
 
@@ -41,6 +42,7 @@ export interface NetSnapshot {
 }
 
 const SNAP = 6; // metres
+const NONE: readonly RSeg[] = [];
 const LEVEL_TOL = 0.4; // crossings closer than this in height become junctions
 
 /** The editable road network (main thread). */
@@ -71,16 +73,28 @@ export class RoadNetwork {
   /** Height in levels at t, including a bridge's climb over the water (unless `deck` is false). */
   levelAt(s: RSeg, t: number, deck = true): number {
     const a = this.nodes.get(s.a)!.level, b = this.nodes.get(s.b)!.level;
-    const base = a + (b - a) * smoothstep(t);
+    let base = a;
+    if (a !== b) {
+      // (a road that carries on through its end nodes keeps its grade there: see grade.ts)
+      const [ma, mb] = endSlopes(s, (id) => this.nodes.get(id)!, (id) => this.adjacent().get(id) ?? NONE, ROAD_TYPES[s.type].oneWay);
+      base = hermite(a, b, ma, mb, t);
+    }
     if (!deck || (!s.bridge && !s.tunnel)) return base;
     const len = cubicLength(this.cubic(s));
     return base + (s.tunnel ? tunnelDip(t, len) : bridgeLift(s.bridge!, base * LEVEL_H, t, len)) / LEVEL_H;
   }
 
   segsAt(nodeId: number): RSeg[] {
-    const out: RSeg[] = [];
-    for (const s of this.segs.values()) if (s.a === nodeId || s.b === nodeId) out.push(s);
-    return out;
+    return [...(this.adjacent().get(nodeId) ?? NONE)];
+  }
+
+  /** The segments at each node (rebuilt after an edit). */
+  private adj: Map<number, RSeg[]> | null = null;
+  private adjacent(): Map<number, RSeg[]> {
+    if (this.adj) return this.adj;
+    const m = (this.adj = new Map<number, RSeg[]>());
+    for (const s of this.segs.values()) for (const n of [s.a, s.b]) (m.get(n) ?? m.set(n, []).get(n)!).push(s);
+    return m;
   }
 
   halfWidth(s: RSeg): number {
@@ -130,6 +144,7 @@ export class RoadNetwork {
     if (tunnel) s.tunnel = true;
     if (zones) s.zones = { ...zones };
     this.segs.set(s.id, s);
+    this.adj = null;
     return s;
   }
 
@@ -143,6 +158,7 @@ export class RoadNetwork {
     const [l, r] = split(c, t);
     const mid = this.addNode(l.p3, this.levelAt(s, t, false));
     this.segs.delete(segId);
+    this.adj = null;
     this.addSeg(s.a, mid.id, l, s.type, s.lanes, s.bridge, s.tunnel, s.zones);
     this.addSeg(mid.id, s.b, r, s.type, s.lanes, s.bridge, s.tunnel, s.zones);
     return mid;
@@ -177,6 +193,15 @@ export class RoadNetwork {
     const hit = same ?? this.nearestSeg(p, 0);
     if (hit && dist(hit.pt, p) < this.halfWidth(hit.seg) + 1) return this.splitSeg(hit.seg.id, hit.t);
     return this.addNode(p, level);
+  }
+
+  /** The height of whatever a new road ending at p would join (see resolve), or `level` if it would join nothing. */
+  levelNear(p: V2, level: number, snap = SNAP): number {
+    const n = this.nearestNode(p, snap, level) ?? this.nearestNode(p, snap * 0.6);
+    if (n) return n.level;
+    const same = this.nearestSeg(p, 0, (s) => Math.abs(this.levelAt(s, closestT(this.cubic(s), p)) - level) < LEVEL_TOL);
+    const hit = same ?? this.nearestSeg(p, 0);
+    return hit && dist(hit.pt, p) < this.halfWidth(hit.seg) + 1 ? this.levelAt(hit.seg, hit.t, false) : level;
   }
 
   /** A node exactly at p (and this height), or a new one. */
@@ -242,6 +267,7 @@ export class RoadNetwork {
     const s = this.segs.get(id);
     if (!s) return;
     this.segs.delete(id);
+    this.adj = null;
     for (const n of [s.a, s.b]) if (!this.segsAt(n).length) this.nodes.delete(n);
     this.version++;
   }

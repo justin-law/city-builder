@@ -147,3 +147,37 @@ describe('grade separation', () => {
     expect('plan' in fit).toBe(true);
   });
 });
+
+describe('height changes along a road', () => {
+  it('a highway continued at another height stays one road and takes its time over the climb', async () => {
+    const { World } = await import('../src/world/world');
+    const { straight } = await import('../src/net/geometry');
+    const w = new World(), at = { x: 2000, y: 200 }; // (dry land)
+    w.addRoad(straight({ x: at.x - 200, y: at.y }, { x: at.x + 300, y: at.y }), 'highway', 1);
+    w.addRoad(straight({ x: at.x + 300, y: at.y }, { x: at.x + 1000, y: at.y }), 'highway', 3); // two levels up
+    w.addRoad(straight({ x: at.x + 1000, y: at.y }, { x: at.x + 1400, y: at.y }), 'highway', 0); // and down to the ground, in less room than it would like
+    const net = w.net, hw = [...net.segs.values()];
+    expect(hw.every((s) => Number.isFinite(net.nodes.get(s.a)!.level) && Number.isFinite(net.nodes.get(s.b)!.level))).toBe(true);
+    // One road: only the two far ends of each carriageway are open.
+    const degree = new Map<number, number>();
+    for (const s of hw) for (const n of [s.a, s.b]) degree.set(n, (degree.get(n) ?? 0) + 1);
+    expect([...degree.values()].filter((d) => d === 1)).toHaveLength(4);
+    // The climb of two levels takes 320 m, not the whole 700 m piece and not a wall at its start.
+    const up = hw.find((s) => net.nodes.get(s.a)!.level === 1 && net.nodes.get(s.b)!.level === 3)!;
+    expect(Math.abs(net.nodes.get(up.b)!.x - net.nodes.get(up.a)!.x)).toBeCloseTo(320, -1);
+    // Nowhere steeper than a car can climb, and no step where pieces meet.
+    for (const s of hw) for (let k = 0; k < 20; k++) {
+      const a = net.levelAt(s, k / 20), b = net.levelAt(s, (k + 1) / 20), len = Math.hypot(net.nodes.get(s.b)!.x - net.nodes.get(s.a)!.x, net.nodes.get(s.b)!.y - net.nodes.get(s.a)!.y) / 20;
+      expect((Math.abs(b - a) * 8) / len).toBeLessThan(0.12);
+    }
+  });
+
+  it('an open highway end is found from anywhere on it', async () => {
+    const { World } = await import('../src/world/world');
+    const { straight } = await import('../src/net/geometry');
+    const w = new World(), at = { x: 2000, y: 200 };
+    w.addRoad(straight({ x: at.x - 200, y: at.y }, { x: at.x + 300, y: at.y }), 'highway', 1);
+    for (const off of [-10, 0, 10, 24, -24]) expect(w.highwayEnd({ x: at.x + 300, y: at.y + off }), `${off} m off the middle`).not.toBeNull();
+    expect(w.highwayEnd({ x: at.x + 300, y: at.y + 40 })).toBeNull();
+  });
+});

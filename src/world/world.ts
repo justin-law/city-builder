@@ -14,7 +14,7 @@ import { centreOf, curveSamples, roadOverLot } from './buildings';
 import { roadWidth } from '../net/roadTypes';
 import { BULB_R } from '../config';
 import { TUNNEL_RAMP, approachLength, autoBridge, type BridgeChoice, type BridgeStyle } from '../net/bridges';
-import { cubicLength } from '../net/geometry';
+import { arcTable, cubicLength, subCurve, tAtLength } from '../net/geometry';
 import { addStamp, setTerrain, TERRAIN, terrainStamps, waterSpans, wetShare, type Stamp } from './water';
 import { MAP_HALF } from '../config';
 import { planBuildingFacing } from './buildings';
@@ -81,11 +81,26 @@ export class World {
     const before = new Set(this.net.segs.keys());
     const tunnel = level < 0, lv = Math.max(0, level), lanes = ROAD_TYPES[type].lanes;
     const noJunction = (o: RSeg) => gradeSeparated(type, o.type);
-    if (type !== 'highway') this.net.addRoad(c, type, lv, lanes, { tunnel, noJunction });
-    else {
+    // Where the road joins something at another height it climbs (or drops) to its own over a fitting distance,
+    // not over however long its first piece happens to be.
+    const run = (type === 'highway' ? 160 : 100), total = cubicLength(c);
+    const profile = (from: number, to: number) => {
+      const dIn = from === lv ? 0 : Math.min(total * (to === lv ? 1 : 0.5), run * Math.abs(from - lv));
+      const dOut = to === lv ? 0 : Math.min(total - dIn, run * Math.abs(to - lv));
+      return { cuts: [dIn, total - dOut].filter((d) => d > 15 && d < total - 15), at: (d: number) => Math.round((dIn > 0 && d < dIn ? from + ((lv - from) * d) / dIn : dOut > 0 && d > total - dOut ? to + ((lv - to) * Math.max(0, total - d)) / dOut : lv) * 1000) / 1000 };
+    };
+    if (type !== 'highway') {
+      const p = tunnel ? profile(lv, lv) : profile(this.net.levelNear(c.p0, lv), this.net.levelNear(c.p3, lv));
+      const table = arcTable(c), ts = [0, ...p.cuts.map((d) => tAtLength(table, d)), 1], ds = [0, ...p.cuts, total];
+      for (let k = 0; k < ts.length - 1; k++) this.net.addRoad(subCurve(c, ts[k], ts[k + 1]), type, tunnel ? lv : p.at(ds[k]), lanes, { levelEnd: tunnel ? lv : p.at(ds[k + 1]), tunnel, noJunction });
+    } else {
       // Each carriageway goes in as a chain of short pieces: offsetting one long bend in a single curve is inaccurate.
-      const [fwd, back] = this.highwayCarriageways(c);
-      for (const cw of [fwd, back]) for (const piece of cw) this.net.addRoad(piece, type, lv, lanes, { tunnel, noJunction });
+      const s = this.highwayEnd(c.p0), e = this.highwayEnd(c.p3);
+      const p = tunnel ? profile(lv, lv) : profile(s ? s.arrive.level : lv, e ? e.depart.level : lv);
+      const [fwd, back, cum] = this.highwayCarriageways(c, p.cuts), n = fwd.length;
+      const scale = total / (cum[n] || 1); // (the centreline may have been bent to meet an open end: measure along what was built)
+      fwd.forEach((piece, i) => this.net.addRoad(piece, type, p.at(cum[i] * scale), lanes, { levelEnd: p.at(cum[i + 1] * scale), tunnel, noJunction }));
+      back.forEach((piece, j) => this.net.addRoad(piece, type, p.at(cum[n - j] * scale), lanes, { levelEnd: p.at(cum[n - 1 - j] * scale), tunnel, noJunction }));
     }
     if (!tunnel) this.spanWater([...this.net.segs.keys()].filter((id) => !before.has(id)), bridge);
     return [...this.net.segs.keys()].filter((id) => !before.has(id));
@@ -99,7 +114,7 @@ export class World {
     const gap = highwaySpacing(ROAD_TYPES.highway.lanes);
     const ends: { n: RNode; s: RSeg; arrive: boolean }[] = [];
     for (const n of this.net.nodes.values()) {
-      if (Math.hypot(n.x - p.x, n.y - p.y) > gap * 1.3) continue;
+      if (Math.hypot(n.x - p.x, n.y - p.y) > gap * 2.2) continue;
       const segs = this.net.segsAt(n.id);
       if (segs.length !== 1 || segs[0].type !== 'highway') continue;
       ends.push({ n, s: segs[0], arrive: segs[0].b === n.id });
@@ -111,7 +126,7 @@ export class World {
       if (sep < gap * 0.6 || sep > gap * 1.5) continue;
       const mid = { x: (a.n.x + d.n.x) / 2, y: (a.n.y + d.n.y) / 2 };
       const dd = Math.hypot(mid.x - p.x, mid.y - p.y);
-      if (dd >= bestD) continue;
+      if (dd >= bestD || dd > gap * 1.4) continue; // (anywhere on the end of the road will do: either carriageway, or the gap between)
       const t = tangent(this.net.cubic(a.s), 1), l = Math.hypot(t.x, t.y) || 1;
       bestD = dd;
       best = { arrive: a.n, depart: d.n, mid, dir: { x: t.x / l, y: t.y / l } };
@@ -124,7 +139,7 @@ export class World {
    * ends at an existing highway's open end, each carriageway joins its own
    * direction there and the road carries straight on.
    */
-  highwayCarriageways(c: Cubic): [Cubic[], Cubic[]] {
+  highwayCarriageways(c: Cubic, cuts: number[] = []): [Cubic[], Cubic[], number[]] {
     const gap = highwaySpacing(ROAD_TYPES.highway.lanes) / 2;
     const L = Math.max(10, Math.hypot(c.p3.x - c.p0.x, c.p3.y - c.p0.y) / 3);
     const s = this.highwayEnd(c.p0), e = this.highwayEnd(c.p3);
@@ -139,12 +154,16 @@ export class World {
     if (s) g = near(offsetCubic(k, gap).p0, s.arrive) <= near(offsetCubic(k, -gap).p0, s.arrive) ? gap : -gap;
     else if (e) g = near(offsetCubic(k, gap).p3, e.depart) <= near(offsetCubic(k, -gap).p3, e.depart) ? gap : -gap; // (only the ends matter here)
     // Offset piece by piece (each turning at most 30 deg): one offset curve for a long bend folds over itself.
-    const pieces = splitByTurn(k);
+    // (also cut at the given distances along it, where the road's grade changes; `cum` is the distance at each joint)
+    const table = arcTable(k), ts = [0, ...cuts.map((d) => tAtLength(table, d)), 1];
+    const pieces = ts.slice(1).flatMap((t1, i) => splitByTurn(subCurve(k, ts[i], t1)));
+    const cum = [0];
+    for (const p of pieces) cum.push(cum[cum.length - 1] + cubicLength(p));
     const fwd = pieces.map((p) => offsetCubic(p, g));
     const back = pieces.map((p) => reverse(offsetCubic(p, -g))).reverse();
     if (s) { fwd[0].p0 = { x: s.arrive.x, y: s.arrive.y }; back[back.length - 1].p3 = { x: s.depart.x, y: s.depart.y }; }
     if (e) { fwd[fwd.length - 1].p3 = { x: e.depart.x, y: e.depart.y }; back[0].p0 = { x: e.arrive.x, y: e.arrive.y }; }
-    return [fwd, back];
+    return [fwd, back, cum];
   }
 
   /**

@@ -1,8 +1,9 @@
 import { LANE_W, LEVEL_H } from '../config';
-import { arcTable, bez, dot, smoothstep, subCurve, tAtLength, tangent, type Cubic } from './geometry';
+import { arcTable, bez, cross, dot, smoothstep, subCurve, tAtLength, tangent, type Cubic } from './geometry';
 import type { NetSnapshot, RNode, RSeg } from './network';
 import { ROAD_TYPES, roadWidth } from './roadTypes';
 import { bridgeLift, tunnelDip } from './bridges';
+import { endSlopes, hermite } from './grade';
 
 /**
  * Shared road geometry, used by both the renderer and the simulation so cars
@@ -23,7 +24,18 @@ export interface SegShape {
   shift: number;
   /** Height in metres at full-curve parameter t. */
   heightAt(t: number): number;
+  /**
+   * Ramps: sideways shift (metres, right of travel) at the start and at the end, fading out over TAPER metres.
+   * A ramp's curve begins on the highway's centreline (that is where the node is); it is drawn and driven from
+   * the lane it actually leaves or joins.
+   */
+  taper: [number, number];
+  /** Everything about the shape that depends on the roads around it (for caches keyed on a segment's own numbers). */
+  sig: string;
 }
+
+/** A ramp is back on its own centreline this far from the highway (or by 45% of its length, if shorter). */
+const TAPER = 80;
 
 export interface NetIndex {
   nodes: Map<number, RNode>;
@@ -64,7 +76,9 @@ export function junctionRadius(idx: NetIndex, n: number): number {
     // The same road carrying on (even round a bend): barely trimmed, so the pieces join seamlessly.
     if (segs[0].type === segs[1].type && segs[0].lanes === segs[1].lanes && dot(d0, d1) < 0.3) return 0.5;
   }
-  // A ramp joining or leaving a through highway: the highway carries on almost untrimmed.
+  // A ramp joining or leaving a through highway: the highway carries on untrimmed (it is one road, drawn and driven
+  // without a break), or almost so where its lane count changes there.
+  if (throughHighway(idx, n)) return 0.5;
   const hw = segs.filter((s) => s.type === 'highway');
   if (hw.length === 2 && segs.length === hw.length + segs.filter((s) => s.type === 'ramp').length && segs.length > 2) {
     if (dot(outDir(idx, hw[0], n), outDir(idx, hw[1], n)) < -0.9) return 3;
@@ -76,6 +90,37 @@ export function junctionRadius(idx: NetIndex, n: number): number {
   return w / 2 + 3;
 }
 
+/** A highway carrying straight on through node n, past the ramps that leave and join it there: its two pieces. */
+export function throughHighway(idx: NetIndex, n: number): [RSeg, RSeg] | null {
+  const segs = idx.segsAt.get(n) ?? [];
+  if (segs.length < 3) return null;
+  const hw = segs.filter((s) => s.type === 'highway');
+  if (hw.length !== 2 || hw[0].lanes !== hw[1].lanes || segs.some((s) => s.type !== 'highway' && s.type !== 'ramp')) return null;
+  return dot(outDir(idx, hw[0], n), outDir(idx, hw[1], n)) < -0.9 ? [hw[0], hw[1]] : null;
+}
+
+/**
+ * The carriageway a ramp runs beside at node n (the piece going the ramp's way
+ * from there, or the one that ends there), and which side of it the ramp is on
+ * (+1 right, -1 left, 0 straight on from its end).
+ */
+export function rampSide(idx: NetIndex, s: RSeg, n: number): { h: RSeg; side: number } | null {
+  if (s.type !== 'ramp') return null;
+  const hws = (idx.segsAt.get(n) ?? []).filter((o) => o.type === 'highway');
+  if (!hws.length) return null;
+  const leaving = s.a === n, h = hws.find((o) => (leaving ? o.a === n : o.b === n)) ?? hws[0];
+  const hd = tangent(fullCubic(idx, h), h.a === n ? 0 : 1), rd = tangent(fullCubic(idx, s), leaving ? 0 : 1);
+  const turn = cross(hd, rd); // > 0: the ramp heads left of the highway's direction
+  return { h, side: Math.abs(turn) < 0.03 ? 0 : (turn > 0) === leaving ? -1 : 1 };
+}
+
+/** Where a ramp's lane really is at node n: on the outermost lane(s) of the carriageway, on its side. */
+function rampTaper(idx: NetIndex, s: RSeg, n: number): number {
+  const r = rampSide(idx, s, n);
+  if (!r) return 0;
+  return r.side * ((r.h.lanes - s.lanes) / 2) * LANE_W + ((r.h.lanes - ROAD_TYPES.highway.lanes) * LANE_W) / 2;
+}
+
 export function segShape(idx: NetIndex, s: RSeg): SegShape {
   const full = fullCubic(idx, s);
   const table = arcTable(full);
@@ -84,9 +129,15 @@ export function segShape(idx: NetIndex, s: RSeg): SegShape {
   const rb = Math.min(junctionRadius(idx, s.b), total * 0.4);
   const t0 = tAtLength(table, ra), t1 = tAtLength(table, total - rb);
   const la = idx.nodes.get(s.a)!.level, lb = idx.nodes.get(s.b)!.level;
+  // (the same height profile as RoadNetwork.levelAt: see grade.ts)
+  const [ma, mb] = la === lb ? [0, 0] : endSlopes(s, (id) => idx.nodes.get(id)!, (id) => idx.segsAt.get(id) ?? [], ROAD_TYPES[s.type].oneWay);
+  const base = (t: number) => (la === lb ? la : hermite(la, lb, ma, mb, t)) * LEVEL_H;
   const style = s.bridge;
+  const taper: [number, number] = [rampTaper(idx, s, s.a), rampTaper(idx, s, s.b)];
   return {
     seg: s,
+    taper,
+    sig: `${ma.toFixed(5)},${mb.toFixed(5)},${taper[0]},${taper[1]}`,
     full,
     t0,
     t1,
@@ -94,10 +145,10 @@ export function segShape(idx: NetIndex, s: RSeg): SegShape {
     width: widthOf(s),
     shift: s.type === 'highway' ? ((s.lanes - ROAD_TYPES.highway.lanes) * LANE_W) / 2 : 0,
     heightAt: s.tunnel
-      ? (t) => (la + (lb - la) * smoothstep(t)) * LEVEL_H + tunnelDip(t, total)
+      ? (t) => base(t) + tunnelDip(t, total)
       : style
-      ? (t) => { const base = (la + (lb - la) * smoothstep(t)) * LEVEL_H; return base + bridgeLift(style, base, t, total); }
-      : (t) => (la + (lb - la) * smoothstep(t)) * LEVEL_H,
+      ? (t) => { const h = base(t); return h + bridgeLift(style, h, t, total); }
+      : base,
   };
 }
 
@@ -107,12 +158,14 @@ export function sampleShape(sh: SegShape, step: number): { x: number; y: number;
   const total = table[table.length - 1];
   const n = Math.max(2, Math.ceil(total / step));
   const out = [];
+  const [ta, tb] = sh.taper, T = Math.min(TAPER, total * 0.45), fade = (d: number) => (d >= T ? 0 : 1 - smoothstep(d / T));
   for (let i = 0; i <= n; i++) {
-    const tl = tAtLength(table, (total * i) / n);
+    const d = (total * i) / n, tl = tAtLength(table, d);
     const p = bez(sh.curve, tl);
     const tg = tangent(sh.curve, tl);
     const tf = sh.t0 + (sh.t1 - sh.t0) * tl;
-    out.push({ x: p.x + tg.y * sh.shift, y: p.y - tg.x * sh.shift, h: sh.heightAt(tf), tx: tg.x, ty: tg.y });
+    const shift = sh.shift + (ta ? ta * fade(d) : 0) + (tb ? tb * fade(total - d) : 0);
+    out.push({ x: p.x + tg.y * shift, y: p.y - tg.x * shift, h: sh.heightAt(tf), tx: tg.x, ty: tg.y });
   }
   return out;
 }

@@ -4,7 +4,7 @@ import { toonMaterial } from '../render/toon';
 import { PLOT_CLASSES } from '../world/plots';
 import type { Command } from '../online/commands';
 import * as THREE from 'three';
-import { LEVEL_H } from '../config';
+import { LEVEL_H, MAX_LEVEL } from '../config';
 import { bez, closest, cubicLength, minRadius, offsetCubic, quadToCubic, straight, tangent, type Cubic, type V2 } from '../net/geometry';
 import type { RNode, RSeg } from '../net/network';
 import { ROAD_TYPES, roadWidth, highwaySpacing, type RoadTypeId } from '../net/roadTypes';
@@ -251,7 +251,7 @@ export class Tools {
   /** Use the tool at the crosshair (the Place button). */
   placeAtAim(): void {
     const a = this.aimPoint();
-    const p = this.view.pick(a.x, a.y, this.tool === 'road' ? Math.max(0, this.level) * LEVEL_H : 0);
+    const p = this.pickWorld(a.x, a.y);
     if (!p) return;
     if (this.tool === 'zone') {
       this.zonePainted = 0; this.zoneRefused = null; this.lastZoneSent = '';
@@ -380,7 +380,7 @@ export class Tools {
     this.drag = { x: e.clientX, y: e.clientY, moved: false, button: e.button, touch: e.pointerType === 'touch' };
     if (e.pointerType === 'touch' && !this.touched) { this.touched = true; this.ev.onToolChange(); }
     (e.target as Element).setPointerCapture?.(e.pointerId);
-    if (e.pointerType === 'touch' && e.target === this.view.renderer.domElement) this.mouse = this.view.pick(e.clientX, e.clientY, this.tool === 'road' ? Math.max(0, this.level) * LEVEL_H : 0);
+    if (e.pointerType === 'touch' && e.target === this.view.renderer.domElement) this.mouse = this.pickWorld(e.clientX, e.clientY);
     if (this.tool === 'zone' && e.button === 0 && e.target === this.view.renderer.domElement) {
       this.zonePainted = 0;
       const p = this.view.pick(e.clientX, e.clientY, 0);
@@ -409,7 +409,7 @@ export class Tools {
       }
     }
     if (e.target !== this.view.renderer.domElement && !this.drag) return;
-    this.mouse = this.view.pick(e.clientX, e.clientY, this.tool === 'road' ? Math.max(0, this.level) * LEVEL_H : 0);
+    this.mouse = this.pickWorld(e.clientX, e.clientY);
     const painting = this.drag && this.drag.button === 0 && this.mouse && !(this.drag.touch && this.touchMode === 'move');
     if (painting && this.tool === 'zone') { this.drag!.moved = true; this.paintZone(this.mouse!); }
     if (painting && (this.tool === 'fill' || this.tool === 'dig')) { this.drag!.moved = true; this.paintTerrain(this.mouse!); }
@@ -436,7 +436,7 @@ export class Tools {
     if (!d || d.moved) return;
     if (d.button === 2) { this.pts = []; this.refresh(); return; }
     if (d.button !== 0) return;
-    const p = this.view.pick(e.clientX, e.clientY, this.tool === 'road' ? Math.max(0, this.level) * LEVEL_H : 0);
+    const p = this.pickWorld(e.clientX, e.clientY);
     if (p) this.click(p);
   };
 
@@ -453,7 +453,7 @@ export class Tools {
     else if ((k === ']' || k === '[') && (this.tool === 'interchange' || this.tool === 'connect')) this.sizeInterchange(k === ']' ? 0.1 : -0.1);
     else if (k === 'enter' && this.tool === 'connect') this.buildConnection();
     else if ((k === ']' || k === '[') && (this.tool === 'fill' || this.tool === 'dig')) this.setBrush(this.brush + (k === ']' ? 4 : -4));
-    else if ((k === 'pageup' || k === ']') && this.tool === 'road') { this.level = Math.min(2, this.level + 1); this.ev.onToolChange(); this.refresh(); }
+    else if ((k === 'pageup' || k === ']') && this.tool === 'road') { this.level = Math.min(MAX_LEVEL, this.level + 1); this.ev.onToolChange(); this.refresh(); }
     else if ((k === 'pagedown' || k === '[') && this.tool === 'road') { this.level = Math.max(-1, this.level - 1); this.ev.onToolChange(); this.refresh(); }
     else if (k === 'f' && (this.tool === 'interchange' || this.tool === 'connect')) this.flipInterchange();
     else if (k === 'g' && this.tool === 'road') { this.cycleBridge(); }
@@ -465,6 +465,44 @@ export class Tools {
     else if (k === '=' || k === '+') this.setTool('addLane');
     else if (k === '-') this.setTool('removeLane');
   };
+
+  // ------------------------------------------------------------ picking
+
+  /**
+   * The point on the map under a screen position. Roads run at several
+   * heights and the view looks down at an angle, so "under the cursor" depends
+   * on the height meant: the top-most road deck the cursor is over, if any
+   * (so an elevated road can be clicked where it is seen), else the ground.
+   * The road tool draws on the plane of its own height, but starts from, and
+   * finishes on the end of, whatever road the cursor is over.
+   */
+  private pickWorld(sx: number, sy: number): V2 | null {
+    const road = this.tool === 'road';
+    const plane = this.view.pick(sx, sy, road ? Math.max(0, this.level) * LEVEL_H : 0);
+    if (this.tool === 'zone' || this.tool === 'fill' || this.tool === 'dig' || this.tool === 'claim') return plane;
+    const net = this.world.net;
+    let top: { p: V2; lv: number } | null = null;
+    for (let L = MAX_LEVEL; L >= 0 && !top; L -= 0.5) {
+      const q = this.view.pick(sx, sy, L * LEVEL_H);
+      if (!q) continue;
+      const near = (s: RSeg) => { const a = net.nodes.get(s.a)!.level, b = net.nodes.get(s.b)!.level; return !s.tunnel && L >= Math.min(a, b) - 0.75 && L <= Math.max(a, b) + 0.75; };
+      // (a few metres beyond the deck's edge still counts: the gap between a highway's two carriageways is the highway too)
+      const hit = net.nearestSeg(q, 6, near);
+      if (!hit) continue;
+      const lv = net.levelAt(hit.seg, hit.t);
+      if (Math.abs(lv - L) > 0.3) continue;
+      // (again, at the deck's exact height)
+      const exact = this.view.pick(sx, sy, lv * LEVEL_H);
+      if (exact && net.nearestSeg(exact, 7, (s) => s === hit.seg)) top = { p: exact, lv };
+    }
+    if (!top) return plane;
+    if (!road) return top.p;
+    if (Math.abs(top.lv - Math.max(0, this.level)) < 0.05) return plane;
+    // Drawing: a ramp always ends on a road; other roads only take a road at another height by its open end.
+    const end = net.nearestNode(top.p, 24);
+    const open = !!end && net.segsAt(end.id).length === 1 && Math.abs(end.level - top.lv) < 0.5;
+    return !this.pts.length || this.roadType === 'ramp' || open ? top.p : plane;
+  }
 
   // ------------------------------------------------------------ snapping
 
@@ -874,7 +912,7 @@ export class Tools {
 
   /** Rebuild the preview ghost for the current tool and mouse position. */
   refresh(): void {
-    if (this.aiming) { const a = this.aimPoint(); this.mouse = this.view.pick(a.x, a.y, this.tool === 'road' ? Math.max(0, this.level) * LEVEL_H : 0); }
+    if (this.aiming) { const a = this.aimPoint(); this.mouse = this.pickWorld(a.x, a.y); }
     for (const c of [...this.preview.children]) { (c as THREE.Mesh).geometry?.dispose(); this.preview.remove(c); }
     this.view.invalidate();
     const w = this.world;

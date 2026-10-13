@@ -7,6 +7,7 @@ import type { SimStats } from '../sim/traffic';
 import type { JunctionInfo } from '../sim/report';
 import { type BuildingKind, centreOf, KINDS } from '../world/buildings';
 import { INTERCHANGES, type InterchangeKind } from '../world/interchange';
+import { LEVEL_NAMES, MAX_LEVEL } from '../config';
 import type { World } from '../world/world';
 import { fmt, net as ledgerNet, RATES, type Ledger } from '../world/economy';
 import { CAREER } from '../world/career';
@@ -370,14 +371,14 @@ export class Hud {
     $('ixFlip').classList.toggle('on', t.ixFlip);
     $('ixSize').textContent = `${Math.round(t.ixScale * 100)}%`;
     $('brushSize').textContent = `${t.brush * 2} m`;
-    $('levelLabel').textContent = t.level < 0 ? 'Tunnel' : ['Ground', 'Elevated', 'High'][t.level];
+    $('levelLabel').textContent = t.level < 0 ? 'Tunnel' : LEVEL_NAMES[t.level];
     $('bridgeLabel').textContent = t.bridge === 'auto' ? 'Auto' : BRIDGES[t.bridge].name;
   };
 
   bindRoadOpts(): void {
     const t = this.tools;
     $('curveBtn').addEventListener('click', () => { t.curve = !t.curve; this.onToolChange(); });
-    $('levelUp').addEventListener('click', () => { t.level = Math.min(2, t.level + 1); this.onToolChange(); });
+    $('levelUp').addEventListener('click', () => { t.level = Math.min(MAX_LEVEL, t.level + 1); this.onToolChange(); });
     $('levelDown').addEventListener('click', () => { t.level = Math.max(-1, t.level - 1); this.onToolChange(); });
     $('bridgeBtn').addEventListener('click', () => t.cycleBridge());
     $('ixFlip').addEventListener('click', () => t.flipInterchange());

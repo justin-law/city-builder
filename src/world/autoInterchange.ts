@@ -1,7 +1,8 @@
 import { LEVEL_H } from '../config';
-import { bez, closest, cross, cubicLength, curveIntersections, dist, dot, minRadius, norm, right, segIntersect, smoothstep, tangent, type Cubic, type V2 } from '../net/geometry';
+import { hermite, roughLength, throughGrade } from '../net/grade';
+import { bez, closest, cross, cubicLength, curveIntersections, dist, dot, minRadius, norm, right, segIntersect, tangent, type Cubic, type V2 } from '../net/geometry';
 import type { RoadNetwork, RSeg } from '../net/network';
-import { ROAD_TYPES, type RoadTypeId } from '../net/roadTypes';
+import { ROAD_TYPES, roadWidth, type RoadTypeId } from '../net/roadTypes';
 import type { Plan, PlannedRamp } from './interchange';
 
 /**
@@ -31,12 +32,17 @@ const REACH = 700; // how far along each road from the pick is looked at
 const STEP = 8; // spacing of the points a road is measured at
 const PEEL = (10 * Math.PI) / 180; // ramps leave and join a highway at this angle
 const SEP = 0.8; // levels between a ramp and anything it crosses
-const SLOPE = 0.17; // steepest ramp
+const SLOPE = 0.07; // steepest a piece of ramp may average (its middle is half as steep again)
+const RUN = LEVEL_H / 0.065; // metres of ramp to climb or drop one level comfortably
+const GAP = 1.5; // clear ground between the edges of two decks at the same height
+const NEAR = 150; // a ramp runs beside the road it leaves or joins for up to this far
 const MIN_R = 20; // tightest bend, metres
 const JOIN = 8; // crossings this close to a ramp's own ends are it joining its roads
 const SHARED = 50; // ...and this close, against another ramp that starts or ends at the same point
 const TERMINAL = 75; // a diamond's junctions sit this far out from the highway
-const SIZES = [1, 0.8, 1.25, 0.65, 1.5];
+const SIZES = [1, 0.8, 1.25, 0.65, 1.5, 1.75, 2];
+const UTURN = Math.cos((140 * Math.PI) / 180); // a turn sharper than this is a U-turn, and is not built
+const SPACING = 70; // least distance along a highway between one ramp's end and the next
 const STUB = 60; // a ramp turning off a road that ends leaves it this far before the end
 const FAR = 'a road neither crosses a highway nor ends within 450 m of one';
 
@@ -46,7 +52,8 @@ interface Path { pts: Sample[]; ids: Set<number>; type: RoadTypeId; lanes: numbe
 interface Leg { highway: boolean; paths: Path[]; at: V2 }
 type Piece = PlannedRamp['pieces'][number];
 interface Knot { p: V2; d: V2; lv: number }
-interface Obstacle { c: Cubic; box: number[]; lv(t: number): number }
+/** Something a ramp must keep clear of: a road that is there, or a ramp already chosen. `id`: the segment, for roads that are there. */
+interface Obstacle { c: Cubic; box: number[]; lv(t: number): number; half: number; id?: number; pts?: { x: number; y: number; lv: number }[] }
 
 export interface Connection {
   plan: Plan;
@@ -170,24 +177,73 @@ function through(knots: Knot[]): Piece[] {
   return out;
 }
 
-const boxOf = (c: Cubic) => [Math.min(c.p0.x, c.p1.x, c.p2.x, c.p3.x), Math.min(c.p0.y, c.p1.y, c.p2.y, c.p3.y), Math.max(c.p0.x, c.p1.x, c.p2.x, c.p3.x), Math.max(c.p0.y, c.p1.y, c.p2.y, c.p3.y)];
-const pieceLevel = (pc: Piece) => (t: number) => pc.l0 + (pc.l1 - pc.l0) * smoothstep(t);
+/**
+ * A sharp turn laid out the way a road engineer would: straight, a round arc,
+ * straight (one curve through a turn of 90 degrees or more comes out pointed).
+ * Returns the knots from a to b; gentle turns and S-bends are left as they are.
+ */
+function fillet(a: Knot, b: Knot): Knot[] {
+  const den = cross(a.d, b.d), turn = Math.acos(Math.max(-1, Math.min(1, dot(a.d, b.d))));
+  if (turn < 1.2 || Math.abs(den) < 0.1) return [a, b];
+  // Where the two headings' lines meet: ahead of a, behind b.
+  const ab = { x: b.p.x - a.p.x, y: b.p.y - a.p.y }, ta = cross(ab, b.d) / den, tb = cross(ab, a.d) / den;
+  if (ta < 25 || tb > -25) return [a, b];
+  const t = Math.min(ta, -tb), I = { x: a.p.x + a.d.x * ta, y: a.p.y + a.d.y * ta };
+  const r = t / Math.tan(turn / 2), bis = norm({ x: b.d.x - a.d.x, y: b.d.y - a.d.y }), off = r / Math.cos(turn / 2) - r;
+  const pts: { p: V2; d: V2 }[] = [a];
+  if (ta - t > 20) pts.push({ p: { x: I.x - a.d.x * t, y: I.y - a.d.y * t }, d: a.d });
+  pts.push({ p: { x: I.x + bis.x * off, y: I.y + bis.y * off }, d: norm({ x: a.d.x + b.d.x, y: a.d.y + b.d.y }) });
+  if (-tb - t > 20) pts.push({ p: { x: I.x + b.d.x * t, y: I.y + b.d.y * t }, d: b.d });
+  pts.push(b);
+  // Heights spread evenly along the way.
+  const at = [0];
+  for (let i = 1; i < pts.length; i++) at.push(at[i - 1] + dist(pts[i - 1].p, pts[i].p));
+  return pts.map((q, i) => ({ p: q.p, d: q.d, lv: a.lv + ((b.lv - a.lv) * at[i]) / (at[at.length - 1] || 1) }));
+}
 
-/** Can these pieces be built: drivable, and clear (by a level) of everything they cross? */
-function fits(pieces: Piece[], obstacles: Obstacle[]): boolean {
-  const start = pieces[0].c.p0, end = pieces[pieces.length - 1].c.p3;
-  for (const pc of pieces) {
+const boxOf = (c: Cubic) => [Math.min(c.p0.x, c.p1.x, c.p2.x, c.p3.x), Math.min(c.p0.y, c.p1.y, c.p2.y, c.p3.y), Math.max(c.p0.x, c.p1.x, c.p2.x, c.p3.x), Math.max(c.p0.y, c.p1.y, c.p2.y, c.p3.y)];
+/** The height along each piece of a ramp as it will be built: one even grade through the joints (see net/grade.ts). */
+function levelsOf(pieces: Piece[]): ((t: number) => number)[] {
+  const len = pieces.map((pc) => roughLength(pc.c.p0, pc.c.p1, pc.c.p2, pc.c.p3));
+  const grade = (i: number) => (i <= 0 || i >= pieces.length ? 0 : throughGrade(pieces[i - 1].l0, pieces[i].l0, pieces[i].l1, len[i - 1], len[i]));
+  return pieces.map((pc, i) => { const ma = grade(i) * len[i], mb = grade(i + 1) * len[i]; return (t: number) => (pc.l0 === pc.l1 && !ma && !mb ? pc.l0 : hermite(pc.l0, pc.l1, ma, mb, t)); });
+}
+
+function sampled(o: Obstacle): NonNullable<Obstacle['pts']> {
+  if (o.pts) return o.pts;
+  const n = Math.max(2, Math.ceil(roughLength(o.c.p0, o.c.p1, o.c.p2, o.c.p3) / 7));
+  o.pts = [];
+  for (let i = 0; i <= n; i++) { const p = bez(o.c, i / n); o.pts.push({ x: p.x, y: p.y, lv: o.lv(i / n) }); }
+  return o.pts;
+}
+
+/**
+ * Can these pieces be built? They must be drivable (no hairpins, no walls),
+ * cross other roads only with a level between, and keep their deck clear of
+ * every other deck at the same height. `own` are the roads the ramp leaves
+ * and joins: beside those it may run, near its own ends.
+ */
+function fits(pieces: Piece[], obstacles: Obstacle[], own: Set<number>, half: number): boolean {
+  const start = pieces[0].c.p0, end = pieces[pieces.length - 1].c.p3, lvs = levelsOf(pieces);
+  for (let k = 0; k < pieces.length; k++) {
+    const pc = pieces[k], lv = lvs[k];
     const len = cubicLength(pc.c);
     if (len < 2 || minRadius(pc.c) < MIN_R || (Math.abs(pc.l1 - pc.l0) * LEVEL_H) / len > SLOPE) return false;
-    const box = boxOf(pc.c), lv = pieceLevel(pc);
+    const box = boxOf(pc.c), mine = sampled({ c: pc.c, box, lv, half });
     for (const o of obstacles) {
-      if (o.box[0] > box[2] || o.box[2] < box[0] || o.box[1] > box[3] || o.box[3] < box[1]) continue;
+      const pad = half + o.half + GAP;
+      if (o.box[0] > box[2] + pad || o.box[2] < box[0] - pad || o.box[1] > box[3] + pad || o.box[3] < box[1] - pad) continue;
+      // Another ramp at the same end of the same road runs with this one for a while before they part.
+      const twin = (e: V2) => o.id === undefined && (dist(o.c.p0, e) < 1 || dist(o.c.p3, e) < 1);
+      const beside = (q: V2, e: V2) => dist(q, e) < (twin(e) ? SHARED : o.id !== undefined && own.has(o.id) ? NEAR : JOIN + half + o.half);
       for (const [tn, to] of curveIntersections(pc.c, o.c, 32)) {
         const q = bez(pc.c, tn);
-        // (two ramps off the same end of a road run together for a while before they part)
-        const mine = (e: V2) => dist(q, e) < (dist(o.c.p0, e) < 1 || dist(o.c.p3, e) < 1 ? SHARED : JOIN);
-        if (mine(start) || mine(end)) continue;
+        if (dist(q, start) < (twin(start) ? SHARED : JOIN) || dist(q, end) < (twin(end) ? SHARED : JOIN)) continue;
         if (Math.abs(lv(tn) - o.lv(to)) < SEP) return false;
+      }
+      for (const p of mine) {
+        if (beside(p, start) || beside(p, end)) continue;
+        for (const q of sampled(o)) if (Math.abs(p.lv - q.lv) < 0.6 && Math.hypot(p.x - q.x, p.y - q.y) < pad) return false;
       }
     }
   }
@@ -212,21 +268,39 @@ export function planConnection(net: RoadNetwork, picks: V2[], loops = false, sca
   for (const s of net.segs.values()) {
     const c = net.cubic(s), box = boxOf(c);
     if (box[0] > hub.x + 2 * REACH || box[2] < hub.x - 2 * REACH || box[1] > hub.y + 2 * REACH || box[3] < hub.y - 2 * REACH) continue;
-    obstacles.push({ c, box, lv: (t) => net.levelAt(s, t) });
+    obstacles.push({ c, box, lv: (t) => net.levelAt(s, t), half: net.halfWidth(s), id: s.id });
   }
   const ramps: PlannedRamp[] = [], skipped: string[] = [];
-  const accept = (pieces: Piece[], type: RoadTypeId = 'ramp', lanes = 1) => {
-    ramps.push({ pieces, type, lanes });
-    for (const pc of pieces) obstacles.push({ c: pc.c, box: boxOf(pc.c), lv: pieceLevel(pc) });
+  const RAMP = roadWidth(ROAD_TYPES.ramp, 1) / 2;
+  /** A ramp that has been chosen, and what it put in the way of later ones (so it can be taken back). */
+  interface Joint { p: V2; on: Path }
+  interface Built { ramp: PlannedRamp; obs: Obstacle[]; ends: Joint[] }
+  /** Where ramps leave and join highways: the next one keeps its distance (a driver needs room between an entry and an exit). */
+  const joints: Joint[] = [];
+  const accept = (pieces: Piece[], type: RoadTypeId = 'ramp', lanes = 1, ends: Joint[] = []): Built => {
+    const ramp: PlannedRamp = { pieces, type, lanes };
+    ramps.push(ramp);
+    const lvs = levelsOf(pieces), half = roadWidth(ROAD_TYPES[type], lanes) / 2;
+    const obs = pieces.map((pc, k): Obstacle => ({ c: pc.c, box: boxOf(pc.c), lv: lvs[k], half }));
+    obstacles.push(...obs);
+    joints.push(...ends);
+    return { ramp, obs, ends };
+  };
+  const takeBack = (b: Built) => {
+    ramps.splice(ramps.indexOf(b.ramp), 1);
+    for (const o of b.obs) obstacles.splice(obstacles.indexOf(o), 1);
+    for (const e of b.ends) joints.splice(joints.indexOf(e), 1);
+  };
+  /** Does this ramp fit? `own`: the roads it leaves and joins. `ends`: which of its two ends are on a highway. */
+  const tryRamp = (k: Knot[], own: Path[], ends: [boolean, boolean] = [true, true]): Built | null => {
+    const pieces = through(k), on = [{ p: k[0].p, on: own[0] }, { p: k[k.length - 1].p, on: own[own.length - 1] }].filter((_, i) => ends[i]);
+    if (on.some((e) => joints.some((j) => { const d = dist(e.p, j.p); return j.on === e.on && d > 1 && d < SPACING; }))) return null;
+    return fits(pieces, obstacles, new Set(own.flatMap((q) => [...q.ids])), RAMP) ? accept(pieces, 'ramp', 1, on) : null;
   };
   /** The first of these shapes that fits is built. */
-  const first = (shapes: Iterable<Knot[] | null>): boolean => {
-    for (const k of shapes) {
-      if (!k) continue;
-      const pieces = through(k);
-      if (fits(pieces, obstacles)) { accept(pieces); return true; }
-    }
-    return false;
+  const first = (shapes: Iterable<Knot[] | null>, own: Path[], ends: [boolean, boolean] = [true, true]): Built | null => {
+    for (const k of shapes) { const b = k && tryRamp(k, own, ends); if (b) return b; }
+    return null;
   };
   const leave = (q: Sample, peel = true): Knot => ({ p: pos(q), d: peel ? rot(dir(q), -PEEL) : dir(q), lv: q.lv });
   const join = (q: Sample, peel = true): Knot => ({ p: pos(q), d: peel ? rot(dir(q), PEEL) : dir(q), lv: q.lv });
@@ -235,11 +309,29 @@ export function planConnection(net: RoadNetwork, picks: V2[], loops = false, sca
 
   // ---------------------------------------------------------------- highway to highway
 
-  /** One movement: off the end or the right of `s`, onto the start or the right of `u`. */
-  const movement = (s: Path, u: Path, hint: V2, pass: 'loop' | 'direct' | 'fly'): boolean | null | 'none' => {
+  /** How one carriageway meets another: where, and what kind of turn it is from the first onto the second. */
+  interface Meeting {
+    s: Path; u: Path;
+    /** Metres along each where they meet (the crossing, or where one's end points at the other, or where they run closest). */
+    cs: number; cu: number;
+    qs: Sample; qu: Sample;
+    /** They cross on the map here. */
+    x: V2 | null;
+    /** `s` ends short of `u` (a T): the ramp carries on from its end. Likewise `u` starts here. */
+    fromEnd: boolean; toStart: boolean;
+    sideBySide: boolean;
+    /** Turning left (across the oncoming carriageway). */
+    left: boolean;
+    /** Distance from the end of `s` (or back from the start of `u`) to the other road. */
+    room: number;
+    built: Built | null;
+  }
+
+  /** Work out how `s` meets `u`, or 'none' if no traffic could want to go from one to the other, or null if they clash. */
+  const meet = (s: Path, u: Path, hint: V2): Meeting | 'none' | null => {
     const sEnd = s.pts[s.pts.length - 1], uStart = u.pts[0];
     const x = closestTo(crossings(s.pts, u.pts), hint);
-    let cs = 0, cu = 0, fromEnd = false, toStart = false, room = 200 * K;
+    let cs = 0, cu = 0, fromEnd = false, toStart = false, room = 200 * K, sideBySide = false;
     if (x) { cs = x.sa; cu = x.sb; }
     else {
       // They do not cross: one ends near the other (a T), or they pass side by side.
@@ -250,70 +342,146 @@ export function planConnection(net: RoadNetwork, picks: V2[], loops = false, sca
       if (fromEnd) { const h = crossings(ray(sEnd, 1), u.pts).sort((a, b) => a.sa - b.sa)[0]; cs = sEnd.s; cu = h ? h.sb : nearest(u.pts, pos(sEnd)).q.s; room = h ? h.sa : room; }
       if (toStart) { const h = crossings(ray(uStart, -1), s.pts).sort((a, b) => a.sa - b.sa)[0]; cu = uStart.s; if (!fromEnd) { cs = h ? h.sb : nearest(s.pts, pos(uStart)).q.s; room = h ? h.sa : room; } }
       if (!fromEnd && !toStart) {
-        let bd = 500;
-        for (const a of s.pts) for (const b of u.pts) { const d = Math.hypot(a.x - b.x, a.y - b.y); if (d < bd) { bd = d; cs = a.s; cu = b.s; } }
-        if (bd >= 500) return 'none';
+        // (the nearest pair of points, and of those the pair nearest where the player pointed)
+        let bd = Infinity, gap = 500;
+        for (const a of s.pts) for (const b of u.pts) {
+          const d = Math.hypot(a.x - b.x, a.y - b.y);
+          if (d >= 500) continue;
+          const score = d + 0.25 * (Math.hypot(a.x - hint.x, a.y - hint.y) + Math.hypot(b.x - hint.x, b.y - hint.y));
+          if (score < bd) { bd = score; gap = d; cs = a.s; cu = b.s; }
+        }
+        if (gap >= 500) return 'none';
+        sideBySide = true;
       }
       // A road that starts here has no traffic to give yet, and one that ends here cannot take any.
       if ((!fromEnd && s.dead0 && cs - s.pts[0].s < 150) || (!toStart && u.dead1 && u.pts[u.pts.length - 1].s - cu < 150)) return 'none';
       room = Math.max(100, Math.min(400, room));
     }
     const qs = at(s, cs)!, qu = at(u, cu)!;
-    const left = !!x && cross(dir(qs), dir(qu)) > 0;
     if (x && Math.abs(qs.lv - qu.lv) < SEP) return null; // (said once, by the caller)
-    const exit = (d: number) => (fromEnd ? sEnd : at(s, cs - d)), entry = (d: number) => (toStart ? uStart : at(u, cu + d));
+    // Doubling back (more than 140 degrees round) is a U-turn: real interchanges leave those out, and so does this.
+    if (dot(dir(qs), dir(qu)) < UTURN) return 'none';
+    return { s, u, cs, cu, qs, qu, x: x ? x.p : null, fromEnd, toStart, sideBySide, left: cross(dir(qs), dir(qu)) > 0, room, built: null };
+  };
 
-    if (pass === 'loop') {
-      if (!left) return false;
-      // The wedge past the crossing, to the right of both roads: a circle touching both, driven clockwise.
-      const w = Math.acos(Math.max(-1, Math.min(1, -dot(dir(qs), dir(qu)))));
-      if (w < 0.7 || w > 2.6) return false;
-      return first(SIZES.map((f) => {
-        const R = 38 * K * f, d = R / Math.tan(w / 2), E = at(s, cs + d), M = at(u, cu - d);
-        if (!E || !M) return null;
-        const bis = norm({ x: qs.dx - qu.dx, y: qs.dy - qu.dy }), c = { x: x!.p.x + (bis.x * R) / Math.sin(w / 2), y: x!.p.y + (bis.y * R) / Math.sin(w / 2) };
-        const r0 = norm({ x: E.x - c.x, y: E.y - c.y }), sweep = Math.PI + w;
-        const on = (f2: number): Knot => { const r = rot(r0, -sweep * f2); return { p: { x: c.x + r.x * R, y: c.y + r.y * R }, d: right(r), lv: E.lv + (M.lv - E.lv) * f2 }; };
-        return [leave(E), on(1 / 3), on(2 / 3), join(M)];
-      }));
-    }
-    if (pass === 'direct') {
-      if (left) return false; // a left turn straight across would cross the road it has just left
-      // (at a road's end the ramp still peels off a little before it, and joins a little after a start: the end itself
-      // is left for a flyover to carry straight on from, so no two ramps share a node)
-      return first(SIZES.map((f) => {
-        const E = fromEnd ? at(s, sEnd.s - STUB) : exit(room * f), M = toStart ? at(u, uStart.s + STUB) : entry(room * f);
-        return E && M && dist(pos(E), pos(M)) > 30 ? [leave(E), join(M)] : null;
-      }));
-    }
-    // Flyover: beside the road it leaves, across at a level of its own, then beside the road it joins.
-    const levels = [0, 1, 2, 3, 4].filter((F) => !x || (Math.abs(F - qs.lv) >= SEP && Math.abs(F - qu.lv) >= SEP))
-      .sort((a, b) => Math.abs(a - qs.lv) + Math.abs(a - qu.lv) - Math.abs(b - qs.lv) - Math.abs(b - qu.lv) || a - b);
+  /** A left turn as a loop: past the crossing, a circle to the right touching both roads, driven clockwise. */
+  const loop = (m: Meeting): Built | null => {
+    const { s, u, cs, cu, qs, qu } = m;
+    if (!m.x || !m.left) return null;
+    const w = Math.acos(Math.max(-1, Math.min(1, -dot(dir(qs), dir(qu)))));
+    if (w < 0.7 || w > 2.6) return null;
+    return first(SIZES.map((f) => {
+      const R = 38 * K * f, d = R / Math.tan(w / 2), E = at(s, cs + d), M = at(u, cu - d);
+      if (!E || !M) return null;
+      const bis = norm({ x: qs.dx - qu.dx, y: qs.dy - qu.dy }), c = { x: m.x!.x + (bis.x * R) / Math.sin(w / 2), y: m.x!.y + (bis.y * R) / Math.sin(w / 2) };
+      const r0 = norm({ x: E.x - c.x, y: E.y - c.y }), sweep = Math.PI + w;
+      const on = (f2: number): Knot => { const r = rot(r0, -sweep * f2); return { p: { x: c.x + r.x * R, y: c.y + r.y * R }, d: right(r), lv: E.lv + (M.lv - E.lv) * f2 }; };
+      return [leave(E), on(1 / 3), on(2 / 3), join(M)];
+    }), [s, u]);
+  };
+
+  /** One curve (rounded, if it turns far) off the right of one road and onto the right of the other. */
+  const direct = (m: Meeting): Built | null => {
+    const { s, u, cs, cu } = m, sEnd = s.pts[s.pts.length - 1], uStart = u.pts[0];
+    if (m.x && m.left) return null; // a left turn straight across would cross the road it has just left
+    // (at a road's end the ramp still peels off a little before it, and joins a little after a start: the end itself
+    // is left for a flyover to carry straight on from, so no two ramps share a node)
+    return first(SIZES.map((f) => {
+      const E = m.fromEnd ? at(s, sEnd.s - STUB) : at(s, cs - m.room * f), M = m.toStart ? at(u, uStart.s + STUB) : at(u, cu + m.room * f);
+      return E && M && dist(pos(E), pos(M)) > 30 ? fillet(leave(E), join(M)) : null;
+    }), [s, u]);
+  };
+
+  /** The levels a ramp might cross at, cheapest climb first. */
+  const flightLevels = (m: Meeting) => [0, 1, 2, 3, 4].filter((F) => !m.x || (Math.abs(F - m.qs.lv) >= SEP && Math.abs(F - m.qu.lv) >= SEP))
+    .sort((a, b) => Math.abs(a - m.qs.lv) + Math.abs(a - m.qu.lv) - Math.abs(b - m.qs.lv) - Math.abs(b - m.qu.lv) || a - b);
+
+  /** Flyover: beside the road it leaves, across at a level of its own, then beside the road it joins. */
+  const fly = (m: Meeting): Built | null => {
+    const { s, u, cs, cu, qs, qu, fromEnd, toStart, room } = m, sEnd = s.pts[s.pts.length - 1], uStart = u.pts[0];
     const shapes: (Knot[] | null)[] = [];
-    for (const F of levels) for (const f of SIZES) {
-      const L = 200 * K * f, E = exit(L * 1.5), M = entry(L * 1.5), run = Math.max(40, Math.min(L * 0.75, room - 60));
-      const w1 = fromEnd ? sEnd : at(s, cs - L * 0.75), w2 = toStart ? uStart : at(u, cu + L * 0.75);
+    // Between roads running side by side a link can go anywhere along them: try a few places, so that several
+    // links (each way, both directions) end up one after another instead of all crossing at one spot.
+    for (const F of flightLevels(m)) for (const slide of m.sideBySide ? [0, 1, -1, 2, -2].map((k) => k * 400 * K) : [0]) for (const f of SIZES) {
+      // It is at its own level `clear` metres either side of the crossing, and takes as long a run as the climb needs.
+      const L = 200 * K * f, clear = L * 0.75, up = Math.max(clear, Math.abs(F - qs.lv) * RUN), down = Math.max(clear, Math.abs(F - qu.lv) * RUN);
+      const E = fromEnd ? sEnd : at(s, cs - clear - up + slide), M = toStart ? uStart : at(u, cu + clear + down + slide), run = (need: number) => Math.max(40, Math.min(need, room - 60));
+      const w1 = fromEnd ? sEnd : at(s, cs - clear + slide), w2 = toStart ? uStart : at(u, cu + clear + slide);
       if (!E || !M || !w1 || !w2) { shapes.push(null); continue; }
-      const k1: Knot = fromEnd ? { p: { x: E.x + E.dx * run, y: E.y + E.dy * run }, d: dir(E), lv: F } : beside(w1, F);
-      const k2: Knot = toStart ? { p: { x: M.x - M.dx * run, y: M.y - M.dy * run }, d: dir(M), lv: F } : beside(w2, F);
-      shapes.push([leave(E, !fromEnd), k1, k2, join(M, !toStart)]);
+      const k1: Knot = fromEnd ? { p: { x: E.x + E.dx * run(up), y: E.y + E.dy * run(up) }, d: dir(E), lv: F } : beside(w1, F);
+      const k2: Knot = toStart ? { p: { x: M.x - M.dx * run(down), y: M.y - M.dy * run(down) }, d: dir(M), lv: F } : beside(w2, F);
+      shapes.push([leave(E, !fromEnd), ...fillet(k1, k2), join(M, !toStart)]);
     }
-    return first(shapes);
+    return first(shapes, [s, u], [!fromEnd, !toStart]);
+  };
+
+  /**
+   * A trumpet: the two left turns of a T sharing one bridge. `out` leaves the far carriageway on a loop that comes
+   * round onto the bridge; `inn` crosses on the bridge beside it and wraps round the outside of the loop to join.
+   * Both are at one level over (or under) the through road, so a T needs only one extra level, not two.
+   */
+  const trumpet = (inn: Meeting, out: Meeting): boolean => {
+    const far = inn.u, sEnd = inn.s.pts[inn.s.pts.length - 1], uStart = out.u.pts[0];
+    const ds = dir(out.qs), du = dir(uStart), dn = dir(sEnd);
+    const lean = dot(ds, right(du));
+    if (lean < 0.35) return false; // (the road ends too nearly alongside the other for a loop to come round onto it)
+    for (const F of flightLevels(out)) for (const f of SIZES) {
+      const R = 42 * K * f;
+      // The loop leaves `far` where a circle of radius R on its right comes round to the line of the departing road.
+      const E = at(far, out.cs + (R * (1 - dot(ds, du))) / lean);
+      if (!E) continue;
+      const c = { x: E.x + right(dir(E)).x * R, y: E.y + right(dir(E)).y * R };
+      const r0 = norm({ x: E.x - c.x, y: E.y - c.y }), r1 = rot(du, Math.PI / 2); // (clockwise: the centre is on the right, so the car is to the left of its heading from it)
+      let sweep = Math.atan2(cross(r1, r0), dot(r1, r0));
+      if (sweep <= 0) sweep += 2 * Math.PI;
+      const arc = (t: number, lv: number): Knot => { const r = rot(r0, -sweep * t); return { p: { x: c.x + r.x * R, y: c.y + r.y * R }, d: right(r), lv }; };
+      const down = Math.max(40, Math.min(Math.abs(F - uStart.lv) * RUN, out.room - 50));
+      const loopKnots: Knot[] = [leave(E), arc(1 / 3, E.lv + (F - E.lv) / 3), arc(2 / 3, E.lv + ((F - E.lv) * 2) / 3), arc(1, F),
+        { p: { x: uStart.x - du.x * down, y: uStart.y - du.y * down }, d: du, lv: F }, { p: pos(uStart), d: du, lv: uStart.lv }];
+      // The other way: over the bridge, then round the outside of the loop (same centre) and down onto `far`.
+      const Rw = dot({ x: c.x - sEnd.x, y: c.y - sEnd.y }, rot(dn, Math.PI / 2));
+      if (Rw < R + 2 * RAMP + GAP) continue;
+      const up = Math.max(40, Math.min(Math.abs(F - sEnd.lv) * RUN, inn.room - 50));
+      const side = { p: { x: c.x + right(dn).x * Rw, y: c.y + right(dn).y * Rw }, d: dn }, top = { p: { x: c.x + dn.x * Rw, y: c.y + dn.y * Rw }, d: rot(dn, Math.PI / 2) }, back = { p: { x: c.x - right(dn).x * Rw, y: c.y - right(dn).y * Rw }, d: rot(dn, Math.PI) };
+      const hit = nearest(far.pts, back.p), M = at(far, hit.q.s + hit.d + 30 * K);
+      if (!M) continue;
+      // (it comes down to the road's level on the way round: nothing is beneath it there)
+      const wrap = fillet({ ...back, lv: M.lv + (F - M.lv) * 0.3 }, join(M));
+      const innKnots: Knot[] = [{ p: pos(sEnd), d: dn, lv: sEnd.lv }, { p: { x: sEnd.x + dn.x * up, y: sEnd.y + dn.y * up }, d: dn, lv: F }, { ...side, lv: F }, { ...top, lv: M.lv + (F - M.lv) * 0.65 }, ...wrap];
+      const a = tryRamp(loopKnots, [far, out.u], [true, false]);
+      if (!a) continue;
+      const b = tryRamp(innKnots, [inn.s, far], [false, true]);
+      if (!b) { takeBack(a); continue; }
+      out.built = a; inn.built = b;
+      return true;
+    }
+    return false;
   };
 
   const highways = (A: Leg, B: Leg) => {
     const hint = { x: (A.at.x + B.at.x) / 2, y: (A.at.y + B.at.y) / 2 };
-    let moves: { s: Path; u: Path; done: boolean | null | 'none' }[] = [];
-    for (const [X, Y] of [[A, B], [B, A]]) for (const s of X.paths) for (const u of Y.paths) moves.push({ s, u, done: false });
-    // Loops first (they need the corner by the crossing), then the easy right turns, then whatever is left flies.
-    for (const pass of loops ? (['loop', 'direct', 'fly'] as const) : (['direct', 'fly'] as const)) {
-      for (const m of moves) if (m.done === false) m.done = movement(m.s, m.u, hint, pass);
+    const moves: Meeting[] = [];
+    let clash = false;
+    for (const [X, Y] of [[A, B], [B, A]]) for (const s of X.paths) for (const u of Y.paths) {
+      const m = meet(s, u, hint);
+      if (m === null) clash = true; else if (m !== 'none') moves.push(m);
     }
-    moves = moves.filter((m) => m.done !== 'none');
+    if (clash) { skipped.push('one highway has to pass over or under the other'); return; }
     if (!moves.length) { skipped.push('those highways are too far apart'); return; }
-    const lost = moves.filter((m) => !m.done).length;
-    if (moves.some((m) => m.done === null)) skipped.push('one highway has to pass over or under the other');
-    else if (lost) skipped.push(`${lost} of ${moves.length} highway-to-highway movements did not fit`);
+    // A T's two left turns: onto the far carriageway from the road that ends, and off it onto the road that starts.
+    const inn = moves.find((m) => m.fromEnd && m.left && !m.x), out = inn && moves.find((m) => m.toStart && m.left && !m.x && m.s === inn.u);
+    // Loops first (they need the corner by the crossing), then the easy right turns, then whatever is left flies.
+    if (loops) for (const m of moves) m.built ??= loop(m);
+    for (const m of moves) if (!(m.left && (m.x || m.fromEnd || m.toStart))) m.built ??= direct(m);
+    if (loops && inn && out) trumpet(inn, out);
+    for (const m of moves) m.built ??= fly(m);
+    // A T whose two flyovers would not both fit (they cross, so one needs two levels of climb): a trumpet instead.
+    if (inn && out && (!inn.built || !out.built)) {
+      for (const m of [inn, out]) if (m.built) { takeBack(m.built); m.built = null; }
+      trumpet(inn, out);
+    }
+    const lost = moves.filter((m) => !m.built).length;
+    if (lost) skipped.push(`${lost} of ${moves.length} highway-to-highway movements did not fit`);
   };
 
   // ---------------------------------------------------------------- highway to road
@@ -340,14 +508,15 @@ export function planConnection(net: RoadNetwork, picks: V2[], loops = false, sca
     for (const lv of levels) {
       const pieces = through(approach ? [{ p: E, d: e, lv: end.q.lv }, { p: approach, d: n, lv }, { p: far, d: n, lv }] : [{ p: E, d: e, lv: end.q.lv }, { p: far, d: n, lv }]);
       pieces[0].free0 = false; pieces[pieces.length - 1].free1 = true;
-      if (!fits(pieces, obstacles)) continue;
+      if (!fits(pieces, obstacles, road.ids, roadWidth(ROAD_TYPES[road.type], road.lanes) / 2)) continue;
+      const lvs = levelsOf(pieces);
       accept(pieces, road.type, road.lanes);
       // Measure the new road like any other, so the ramps below can be laid against it.
       const pts: Sample[] = [];
       let gone = 0;
       for (const pc of pieces) {
         const len = cubicLength(pc.c), m = Math.max(2, Math.ceil(len / STEP));
-        for (let i = pts.length ? 1 : 0; i <= m; i++) { const p = bez(pc.c, i / m), d = tangent(pc.c, i / m); pts.push({ x: p.x, y: p.y, dx: d.x, dy: d.y, lv: pieceLevel(pc)(i / m), s: gone + (len * i) / m }); }
+        for (let i = pts.length ? 1 : 0; i <= m; i++) { const p = bez(pc.c, i / m), d = tangent(pc.c, i / m); pts.push({ x: p.x, y: p.y, dx: d.x, dy: d.y, lv: lvs[pieces.indexOf(pc)](i / m), s: gone + (len * i) / m }); }
         gone += len;
       }
       return { pts, ids: new Set(), type: road.type, lanes: road.lanes, dead0: true, dead1: true };
@@ -355,12 +524,74 @@ export function planConnection(net: RoadNetwork, picks: V2[], loops = false, sca
     return 'no room to carry the road over or under the highway';
   };
 
-  /** A diamond at any angle: each carriageway gets a junction on the road, on its right, with a ramp off and a ramp on. */
+  /**
+   * A highway that simply ends at a road (the end of the line): its two carriageways are brought down to one
+   * junction on the road. Returns false if that is not what is here.
+   */
+  const terminus = (H: Leg, road: Path): boolean => {
+    const reach = (q: Sample) => nearest(road.pts, pos(q));
+    const inn = H.paths.find((c) => c.dead1 && reach(c.pts[c.pts.length - 1]).d < 350), out = H.paths.find((c) => c.dead0 && reach(c.pts[0]).d < 350);
+    const ends = [inn && inn.pts[inn.pts.length - 1], out && out.pts[0]].filter((q): q is Sample => !!q);
+    if (!ends.length) return false;
+    const mid = { x: ends.reduce((n, q) => n + q.x, 0) / ends.length, y: ends.reduce((n, q) => n + q.y, 0) / ends.length };
+    // Where the highway's own line meets the road, if it points at it; else the nearest point of the road.
+    const aim = ends[0] === out?.pts[0] && ends.length === 1 ? -1 : 1, d0 = dir(ends[0]);
+    const ray: Sample[] = [{ ...ends[0], x: mid.x, y: mid.y, s: 0 }, { ...ends[0], x: mid.x + d0.x * aim * 400, y: mid.y + d0.y * aim * 400, s: 400 }];
+    const hit = crossings(ray, road.pts).sort((a, b) => a.sa - b.sa)[0];
+    const T = hit ? at(road, hit.sb)! : reach({ ...ends[0], x: mid.x, y: mid.y }).q;
+    if (T.s - road.pts[0].s < 15 || road.pts[road.pts.length - 1].s - T.s < 15) return false; // (the road ends there too: that is a road being carried across)
+    if (dist(pos(T), mid) < 60) { skipped.push('the highway ends too close to the road: leave 60 m for the ramps to come down'); return true; }
+    let h = right(dir(T));
+    if (dot(h, { x: T.x - mid.x, y: T.y - mid.y }) < 0) h = rot(h, Math.PI);
+    // Each ramp comes in from its own carriageway's side, so the two fan out from the junction instead of lying on each other.
+    const fan = (q: Sample) => norm({ x: h.x * 45 - dir(T).x * dot({ x: q.x - mid.x, y: q.y - mid.y }, dir(T)), y: h.y * 45 - dir(T).y * dot({ x: q.x - mid.x, y: q.y - mid.y }, dir(T)) });
+    let n = 0;
+    if (inn) { const e = inn.pts[inn.pts.length - 1]; if (tryRamp([{ p: pos(e), d: dir(e), lv: e.lv }, { p: pos(T), d: fan(e), lv: T.lv }], [inn, road], [false, false])) n++; }
+    if (out) { const e = out.pts[0], f = fan(e); if (tryRamp([{ p: pos(T), d: { x: -f.x, y: -f.y }, lv: T.lv }, { p: pos(e), d: dir(e), lv: e.lv }], [road, out], [false, false])) n++; }
+    if (n < ends.length) skipped.push('the ramps from the end of the highway down to the road did not fit');
+    return true;
+  };
+
+  /**
+   * A loop on-ramp (the "parclo" quadrant): traffic on the road that has passed the highway turns right into a loop
+   * and comes round onto the carriageway, instead of turning left across the road at the junction.
+   * Returns how far along the road from the crossing the loop takes up, or 0 if it did not fit.
+   */
+  const loopOn = (c: Path, road: Path, x: { sa: number; sb: number }, side: number): number => {
+    const qc = at(c, x.sa)!, dc = dir(qc);
+    for (const f of [1, 0.85, 1.2, 1.4]) {
+      const R = 38 * K * f;
+      for (let pass = 0, e = R * 1.7; pass < 3; pass++) {
+        // (the road may bend: place the start, see which way the road runs there, and place it again)
+        const S = at(road, x.sb + side * e);
+        if (!S) break;
+        const away = { x: S.dx * side, y: S.dy * side }, d0 = rot(away, (-40 * Math.PI) / 180), lean = dot(away, right(dc));
+        if (lean < 0.4) break;
+        const want = (R * (1 - dot(d0, dc))) / lean;
+        if (Math.abs(want - e) > 1 && pass < 2) { e = want; continue; }
+        const ctr = { x: S.x + right(d0).x * R, y: S.y + right(d0).y * R }, r0 = norm({ x: S.x - ctr.x, y: S.y - ctr.y }), r1 = rot(dc, Math.PI / 2);
+        let sweep = Math.atan2(cross(r1, r0), dot(r1, r0));
+        if (sweep <= 0) sweep += 2 * Math.PI;
+        const land = nearest(c.pts, { x: ctr.x + r1.x * R, y: ctr.y + r1.y * R });
+        if (land.d > 8) break;
+        const M = land.q, arc = (t: number): Knot => { const r = rot(r0, -sweep * t); return { p: { x: ctr.x + r.x * R, y: ctr.y + r.y * R }, d: right(r), lv: S.lv + (M.lv - S.lv) * t }; };
+        if (tryRamp([{ p: pos(S), d: d0, lv: S.lv }, arc(1 / 3), arc(2 / 3), join(M)], [road, c], [false, true])) return e;
+        break;
+      }
+    }
+    return 0;
+  };
+
+  /**
+   * A diamond at any angle: each carriageway gets a junction on the road, on its right, with a ramp off and a ramp on.
+   * With loops asked for it becomes a partial cloverleaf: a loop on-ramp in each of those corners as well.
+   */
   const diamond = (H: Leg, R: Leg) => {
     const before = ramps.length;
     const hint = { x: (H.at.x + R.at.x) / 2, y: (H.at.y + R.at.y) / 2 };
     let road = R.paths[0];
     if (!H.paths.some((c) => crossings(c.pts, road.pts).length)) {
+      if (terminus(H, road)) { if (ramps.length > before) joined.add(R); return; }
       const across = carryAcross(H, road);
       if (typeof across === 'string') { if (across !== FAR) skipped.push(across); return; }
       road = across;
@@ -374,14 +605,16 @@ export function planConnection(net: RoadNetwork, picks: V2[], loops = false, sca
       if (sin < 0.45) { skipped.push('the road crosses the highway at too shallow an angle'); return; }
       // Along the road towards the carriageway's right, far enough to be clear of it; no further than the road goes.
       const side = Math.sign(dot(dir(qr), right(dir(qc)))), a = road.pts[0].s, b = road.pts[road.pts.length - 1].s;
-      const want = x.sb + (side * TERMINAL) / sin, sT = Math.max(a, Math.min(b, want));
+      // (a loop takes the corner nearest the highway: the junction then sits beyond it)
+      const taken = loops ? loopOn(c, road, x, side) : 0;
+      const want = x.sb + side * Math.max(TERMINAL / sin, taken ? taken + 45 : 0), sT = Math.max(a, Math.min(b, want));
       if (Math.abs(sT - x.sb) * sin < 45) { skipped.push('the road ends too close to the highway for a ramp'); continue; }
       const T = at(road, sT)!;
       let h = right(dir(T));
       if (dot(h, dir(qc)) < 0) h = rot(h, Math.PI);
       const t: Knot = { p: pos(T), d: h, lv: T.lv };
-      const off = first(SIZES.map((f) => { const E = at(c, x.sa - 260 * K * f); return E ? [leave(E), t] : null; }));
-      const on = first(SIZES.map((f) => { const M = at(c, x.sa + 260 * K * f); return M ? [t, join(M)] : null; }));
+      const off = first(SIZES.map((f) => { const E = at(c, x.sa - 260 * K * f); return E ? [leave(E), t] : null; }), [c, R.paths[0]], [true, false]);
+      const on = first(SIZES.map((f) => { const M = at(c, x.sa + 260 * K * f); return M ? [t, join(M)] : null; }), [c, R.paths[0]], [false, true]);
       if (!off || !on) skipped.push(`${!off && !on ? 'two ramps' : 'a ramp'} to the road did not fit`);
     }
     if (ramps.length > before) joined.add(R);

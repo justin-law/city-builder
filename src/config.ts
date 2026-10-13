@@ -2,6 +2,10 @@
 export const MAP_HALF = 5000;
 /** Height of one elevation level (overpasses), in metres. */
 export const LEVEL_H = 8;
+/** The highest level a road can be drawn at (ground is 0). */
+export const MAX_LEVEL = 4;
+/** Names of the levels, for the road tool. */
+export const LEVEL_NAMES = ['Ground', 'Elevated', 'High', 'Higher', 'Highest'];
 export const LANE_W = 3.5;
 /** Radius of a cul-de-sac bulb (houses fan out around it). */
 export const BULB_R = 11;
