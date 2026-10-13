@@ -316,7 +316,7 @@ world.onChange = () => {
   waterMesh.update();
   trees.update(world.net, world.buildings, world.version, cells, terrainStamps());
   view.scene.remove(transit);
-  transit = buildTransit(world.routes);
+  transit = buildTransit(world.routes, world.net);
   view.scene.add(transit);
   view.scene.remove(signs);
   signs = buildSigns(world.buildings.values());

@@ -256,6 +256,28 @@ export class World {
     this.routes = this.routes.filter((r) => r.id !== id);
   }
 
+  /**
+   * Add a stop at p to a route (where it lengthens the loop least), or take
+   * away the stop nearest p. Returns why not, or null.
+   */
+  editStop(r: BusRoute, p: V2, add: boolean): string | null {
+    if (add) {
+      const hit = this.net.nearestSeg(p, 12, (s) => s.type !== 'highway' && s.type !== 'ramp');
+      if (!hit) return 'Bus stops go on streets, avenues and stroads';
+      if (r.stops.length >= 24) return 'A route can have 24 stops at most.';
+      if (r.stops.some((s) => dist(s, hit.pt) < 20)) return 'There is already a stop of this route here.';
+      let best = 0, bd = Infinity;
+      r.stops.forEach((a, k) => { const b = r.stops[(k + 1) % r.stops.length], d = dist(a, hit.pt) + dist(hit.pt, b) - dist(a, b); if (d < bd) { bd = d; best = k; } });
+      r.stops = [...r.stops.slice(0, best + 1), hit.pt, ...r.stops.slice(best + 1)];
+      return null;
+    }
+    const k = r.stops.reduce((b, s, i) => (dist(s, p) < dist(r.stops[b], p) ? i : b), 0);
+    if (dist(r.stops[k], p) > 25) return `Click one of ${r.name}'s stops to remove it`;
+    if (r.stops.length <= 2) return 'A route needs two stops. Discontinue it instead.';
+    r.stops = r.stops.filter((_, i) => i !== k);
+    return null;
+  }
+
   /** The route with a stop near p. */
   routeAt(p: V2): BusRoute | null {
     for (const r of this.routes) for (const s of r.stops) if (dist(s, p) < 14) return r;

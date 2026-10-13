@@ -51,6 +51,7 @@ export class Hud {
   private routeAction(id: number, act: string): void {
     const w = this.world, r = w.routes.find((x) => x.id === id);
     if (!r) return;
+    if (act === 'addStop' || act === 'removeStop') { this.tools.setStopTool(id, act === 'addStop'); return; }
     if (this.tools.remote) { this.tools.remote({ t: 'bus', route: id, act: act as 'add' | 'remove' | 'delete' }); return; }
     if (act === 'add') {
       const err = w.economy.trySpend(RATES.bus, 'construction');
@@ -98,15 +99,18 @@ export class Hud {
       if (b) location.search = `?mode=${b.dataset.mode}`;
       const ld = t.closest<HTMLElement>('[data-load]');
       if (ld) location.search = `?load=${ld.dataset.load}`;
-      if (t.closest('[data-save]')) this.saveGame?.('manual').then(() => { this.onMessage('Game saved in this browser.'); this.newGameMenu(); }, (err) => this.onMessage(`Save failed: ${err}`, true));
+      const pg = t.closest<HTMLElement>('[data-page]');
+      if (pg) void this.newGameMenu(pg.dataset.page as Hud['menuPage']);
+      if (t.closest('[data-help]')) { $('modal').classList.add('hidden'); this.sheet(null); $('help').classList.add('open'); }
+      if (t.closest('[data-save]')) this.saveGame?.('manual').then(() => { this.onMessage('Game saved in this browser.'); $('modal').classList.add('hidden'); }, (err) => this.onMessage(`Save failed: ${err}`, true));
       if (t.closest('[data-export]')) this.exportGame?.();
       if (t.closest('[data-unlimited]')) {
         const e = this.world.economy;
         e.unlimited = !e.unlimited;
         this.onMessage(e.unlimited ? 'Unlimited money: build whatever you like.' : `Back on a budget: $${fmt(e.cash)} in the treasury.`);
-        void this.newGameMenu();
+        void this.newGameMenu(this.menuPage);
       }
-      if (t.closest('[data-picture]')) { this.sharp?.(true); void this.newGameMenu(); }
+      if (t.closest('[data-picture]')) { this.sharp?.(true); void this.newGameMenu(this.menuPage); }
       if (t.closest('[data-leave]')) location.search = '';
       if (t.closest('[data-signout]')) this.signOut?.();
       if (t.closest('[data-close]')) $('modal').classList.add('hidden');
@@ -238,6 +242,7 @@ export class Hud {
     document.querySelectorAll<HTMLButtonElement>('[data-speed]').forEach((b) => b.classList.toggle('on', +b.dataset.speed! === s));
   }
 
+  private routeTiles = '';
   /** The dock category whose tray is open (null: none). */
   private cat: string | null = null;
 
@@ -278,6 +283,7 @@ export class Hud {
       if (d.road) t.setRoadType(d.road as RoadTypeId);
       else if (d.ix) t.setInterchange(d.ix as InterchangeKind);
       else if (d.zone) t.setZoneTool(d.zone as ZoneId | 'none');
+      else if (d.route) { t.setTool('inspect'); this.cat = 'transit'; t.selected = { route: +d.route }; this.onToolChange(); t.refresh(); }
       else if (d.tool) t.setTool(d.tool as ToolId);
     });
     $('dock').addEventListener('click', (e) => {
@@ -306,7 +312,7 @@ export class Hud {
       case 'road': case 'addLane': case 'removeLane': case 'interchange': case 'connect': return 'roads';
       case 'zone': return 'zones';
       case 'signal': case 'priority': case 'stop': case 'roundabout': return 'junctions';
-      case 'busRoute': return 'transit';
+      case 'busRoute': case 'stopAdd': case 'stopRemove': return 'transit';
       case 'power': case 'waterworks': case 'landfill': return 'services';
       case 'fill': case 'dig': return 'terrain';
       case 'claim': return 'land';
@@ -320,7 +326,7 @@ export class Hud {
     // The tray follows the tool (so the keyboard shortcuts open the right one); a tray opened by hand stays until closed.
     const own = Hud.catOf(t.tool);
     if (own) this.cat = own;
-    else if (this.cat && !['junctions', 'services', 'place'].includes(this.cat)) this.cat = null;
+    else if (this.cat && !['junctions', 'services', 'place', 'transit'].includes(this.cat)) this.cat = null;
     const cat = this.cat;
     document.querySelectorAll<HTMLElement>('#dock [data-cat]').forEach((b) => b.classList.toggle('on', b.dataset.cat === (cat ?? 'inspect')));
     let open = false;
@@ -330,6 +336,21 @@ export class Hud {
     document.querySelectorAll<HTMLButtonElement>('[data-road]').forEach((b) => b.classList.toggle('on', t.tool === 'road' && b.dataset.road === t.roadType));
     document.querySelectorAll<HTMLButtonElement>('[data-ix]').forEach((b) => b.classList.toggle('on', t.tool === 'interchange' && b.dataset.ix === t.ixKind));
     document.querySelectorAll<HTMLButtonElement>('[data-zone]').forEach((b) => b.classList.toggle('on', t.tool === 'zone' && b.dataset.zone === t.zoneType));
+    // Your bus routes, as tiles beside the Bus route tool: click one to change its stops and buses, or to discontinue it.
+    const mine = this.world.routes.filter((r) => !r.owner || r.owner === this.world.plots?.me);
+    const key = mine.map((r) => `${r.id}:${r.stops.length}:${r.buses}`).join() + `|${t.selected?.route ?? ''}`;
+    if (key !== this.routeTiles) {
+      this.routeTiles = key;
+      $('transitTools').querySelectorAll('[data-route]').forEach((b) => b.remove());
+      for (const r of mine) {
+        const b = document.createElement('button');
+        b.dataset.route = String(r.id);
+        b.title = 'Change this route: add or remove stops and buses, or discontinue it';
+        b.classList.toggle('on', t.selected?.route === r.id);
+        b.innerHTML = `<i class="sw" style="background:${r.color}"></i><b>${r.name}</b><small>${r.stops.length} stops · ${r.buses} buses</small>`;
+        $('transitTools').appendChild(b);
+      }
+    }
     $('roadOpts').classList.toggle('hidden', t.tool !== 'road');
     $('ixOpts').classList.toggle('hidden', t.tool !== 'interchange' && t.tool !== 'connect');
     $('ixBuild').classList.toggle('hidden', t.tool !== 'connect' || typeof t.connection() === 'string');
@@ -467,32 +488,48 @@ export class Hud {
     else void this.newGameMenu();
   }
 
-  async newGameMenu(): Promise<void> {
-    if (this.money) { // online: the world is the server's, so there is nothing to save or load
-      $('modalCard').innerHTML = `<h2>Menu</h2><div class="modes">
-        <button data-picture><b>Picture: ${this.sharp?.() ? 'sharp' : 'fast'}</b><span>Sharp smooths every edge; fast is for slower graphics cards and phones (P).</span></button>
-        <button data-leave><b>Leave the region</b><span>Back to the main menu. Your town keeps its books for ${MONEY.idleSeconds / 60} minutes, then waits for you; nothing decays.</span></button>
-        <button data-signout><b>Sign out</b><span>On a shared computer. You will need your name and password to come back.</span></button>
-      </div><div class="acts" style="margin-top:12px"><button data-close>Cancel</button></div>`;
-      $('modal').classList.remove('hidden');
-      return;
+  private menuPage: 'main' | 'load' | 'new' | 'options' = 'main';
+
+  /**
+   * The menu (Esc). One short list; saving, loading, starting over and the
+   * options each have a page of their own behind it. Online the world is the
+   * server's, so there is nothing to save, load or start over.
+   */
+  async newGameMenu(page: Hud['menuPage'] = 'main'): Promise<void> {
+    this.menuPage = page;
+    const card = $('modalCard'), online = !!this.money || !!this.tools.remote;
+    const picture = `<button data-picture><b>Graphics: ${this.sharp?.() ? 'sharp' : 'fast'}</b><span>Sharp smooths every edge. Fast is for phones and slower graphics cards.</span></button>`;
+    const back = '<div class="acts" style="margin-top:12px"><button data-page="main">Back</button></div>';
+    card.classList.toggle('slim', page === 'main');
+    if (page === 'main') {
+      card.innerHTML = `<h2>Menu</h2><div class="menu">
+        <button data-close class="go">Back to the game</button>
+        ${online ? '' : '<button data-save>Save</button><button data-page="load">Load</button><button data-page="new">New game</button>'}
+        <button data-page="options">Options</button>
+        <button data-help>How to play</button>
+        <button data-leave>${online ? 'Leave the region' : 'Quit to the main menu'}</button>
+      </div>${online ? `<p class="foot">Your town carries on for ${MONEY.idleSeconds / 60} minutes after you leave, then waits for you. <a data-signout>Sign out</a></p>` : ''}`;
+    } else if (page === 'options') {
+      card.innerHTML = `<h2>Options</h2><div class="modes">${picture}
+        ${online ? '' : `<button data-unlimited${this.world.economy.unlimited ? ' class="on"' : ''}><b>Unlimited money: ${this.world.economy.unlimited ? 'on' : 'off'}</b><span>Building and buyouts cost nothing. Saved with the city.</span></button>`}
+      </div>${back}`;
+    } else if (page === 'load') {
+      const saves = (await this.listSaves?.().catch(() => [])) ?? [];
+      const label: Record<string, string> = { sandbox: 'Sprawlville', moses: 'Master Builder', blank: 'Blank map', region: 'The Region' };
+      const loads = saves.map((s) => `<button data-load="${s.slot}"><b>${s.slot === 'autosave' ? 'Autosave' : 'Saved game'}</b><span>${label[s.mode] ?? s.mode} · ${clockLabel(s.clock)} · saved ${new Date(s.savedAt).toLocaleString()}</span></button>`).join('');
+      card.innerHTML = `<h2>Load</h2><p>The city you are playing is lost unless you save it first.</p><div class="modes">
+        ${loads || '<p>Nothing saved in this browser yet.</p>'}
+        <label class="file"><b>From a file</b><span>A city exported earlier as a .json file.</span><input type="file" id="importFile" accept=".json,application/json"></label>
+        <button data-export><b>Export this city to a file</b><span>Download it as a .json file, to keep or to move to another browser.</span></button>
+      </div>${back}`;
+    } else {
+      card.innerHTML = `<h2>New game</h2><p>The city you are playing is lost unless you save it first.</p><div class="modes">
+        <button data-mode="sandbox"><b>Sandbox: Sprawlville</b><span>A young car suburb to grow however you like.</span></button>
+        <button data-mode="moses"><b>Career: Master Builder</b><span>A dense old city, ${CAREER.days} days and a mandate to build expressways.</span></button>
+        <button data-mode="region"><b>The Region</b><span>The map the shared world uses, to yourself.</span></button>
+        <button data-mode="blank"><b>Blank map</b><span>Nothing but grass and a budget.</span></button>
+      </div>${back}`;
     }
-    const saves = (await this.listSaves?.().catch(() => [])) ?? [];
-    const label: Record<string, string> = { sandbox: 'Sprawlville', moses: 'Master Builder', blank: 'Blank map', region: 'The Region' };
-    const loads = saves.map((s) => `<button data-load="${s.slot}"><b>Load ${s.slot === 'autosave' ? 'autosave' : 'saved game'}</b><span>${label[s.mode] ?? s.mode} · ${clockLabel(s.clock)} · saved ${new Date(s.savedAt).toLocaleString()}</span></button>`).join('');
-    $('modalCard').innerHTML = `<h2>Menu</h2><div class="modes">
-      <button data-save><b>Save game</b><span>Keep this city in this browser. The game also autosaves at the end of every day.</span></button>
-      ${loads}
-      <button data-picture><b>Picture: ${this.sharp?.() ? 'sharp' : 'fast'}</b><span>Sharp smooths every edge; fast is for slower graphics cards and phones (P).</span></button>
-      <button data-export><b>Export save file</b><span>Download this city as a .json file.</span></button>
-      <label class="file"><b>Import save file</b><span>Load a city from a .json file.</span><input type="file" id="importFile" accept=".json,application/json"></label>
-      <button data-unlimited${this.world.economy.unlimited ? ' class="on"' : ''}><b>Unlimited money: ${this.world.economy.unlimited ? 'on' : 'off'}</b><span>Building and buyouts cost nothing. The ledger still shows what you would have spent. Saved with the city.</span></button>
-    </div><h2 style="margin-top:16px">New game</h2><p>Your current city will be lost unless you save it.</p><div class="modes">
-      <button data-mode="sandbox"><b>Sandbox: Sprawlville</b><span>A young car suburb with a stroad, big boxes and an elevated highway. Grow it however you like.</span></button>
-      <button data-mode="moses"><b>Career: Master Builder</b><span>Old Harbor, a dense pre-war grid with no expressways. ${CAREER.days} days, a mandate to modernise, and political capital to spend on the homes in your way.</span></button>
-      <button data-mode="region"><b>The Region (preview)</b><span>Ten kilometres of open land round a downtown that is already there. The map the shared world will use.</span></button>
-      <button data-mode="blank"><b>Blank map</b><span>Nothing but grass and a budget.</span></button>
-    </div><div class="acts" style="margin-top:12px"><button data-close>Cancel</button></div>`;
     $('modal').classList.remove('hidden');
   }
 
@@ -661,7 +698,7 @@ export class Hud {
         <div class="row"><span>Buses</span><b>${r.buses}</b></div>
         <div class="row"><span>Rides so far</span><b>${(this.lineRides.get(r.id) ?? 0).toLocaleString()}</b></div>
         <div class="row"><span>Running cost</span><b>${this.money ? `$${fmt(perRealHour(r.buses * RATES.busPerDay))}/hour` : `$${fmt(r.buses * RATES.busPerDay)}/day`}</b></div>
-        ${r.owner && r.owner !== w.plots?.me ? '<p class="hint">Run by another player.</p>' : `<div class="ctl"><button data-bus="add">+ Bus ($${fmt(RATES.bus)})</button><button data-bus="remove">− Bus</button><button data-bus="delete">Discontinue</button></div>`}`);
+        ${r.owner && r.owner !== w.plots?.me ? '<p class="hint">Run by another player.</p>' : `<div class="ctl"><button data-bus="addStop">+ Stop</button><button data-bus="removeStop">− Stop</button></div><div class="ctl"><button data-bus="add">+ Bus ($${fmt(RATES.bus)})</button><button data-bus="remove">− Bus</button></div><div class="ctl" style="grid-template-columns:1fr"><button data-bus="delete">Discontinue the route</button></div>`}`);
     } else if (sel.node !== undefined) {
       const n = w.net.nodes.get(sel.node);
       if (!n) { this.onInfo(null); return; }

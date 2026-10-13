@@ -21,7 +21,7 @@ import { smoothstep } from '../net/geometry';
 import type { View } from '../render/view';
 
 export type JunctionTool = 'signal' | 'priority' | 'stop' | 'roundabout';
-export type ToolId = 'inspect' | 'fill' | 'dig' | 'road' | 'interchange' | 'connect' | 'busRoute' | 'addLane' | 'removeLane' | 'bulldoze' | 'subdivide' | 'zone' | 'claim' | JunctionTool | BuildingKind;
+export type ToolId = 'inspect' | 'fill' | 'dig' | 'road' | 'interchange' | 'connect' | 'busRoute' | 'stopAdd' | 'stopRemove' | 'addLane' | 'removeLane' | 'bulldoze' | 'subdivide' | 'zone' | 'claim' | JunctionTool | BuildingKind;
 export const JUNCTION_TOOLS: Record<JunctionTool, { label: string; title: string }> = {
   signal: { label: 'Traffic lights', title: 'Click a junction: signals take turns by direction, timed to demand' },
   priority: { label: 'Priority road', title: 'Click a junction: the bigger road goes first, side streets wait for a gap' },
@@ -342,6 +342,26 @@ export class Tools {
     this.refresh();
   }
 
+  // ------------------------------------------------------------ editing a bus route
+
+  /** The route whose stops the Add stop and Remove stop tools change. */
+  editRoute = -1;
+  setStopTool(route: number, add: boolean): void {
+    this.editRoute = route;
+    this.setTool(add ? 'stopAdd' : 'stopRemove');
+    this.ev.onMessage(add ? 'Click a road to add a stop there. Esc when done.' : 'Click a stop to remove it. Esc when done.');
+  }
+
+  private editStop(p: V2): void {
+    const w = this.world, r = w.routes.find((x) => x.id === this.editRoute), add = this.tool === 'stopAdd';
+    if (!r) { this.setTool('inspect'); return; }
+    if (this.remote) { this.remote({ t: 'stop', route: r.id, p, add }); return; }
+    const err = w.editStop(r, p, add);
+    if (err) { this.ev.onMessage(err, true); return; }
+    w.commit();
+    this.ev.onMessage(`${r.name}: ${r.stops.length} stops now.`);
+  }
+
   flipInterchange(): void {
     this.ixFlip = !this.ixFlip;
     this.ev.onMessage(this.tool === 'connect' ? (this.ixFlip ? 'Left turns between highways by loops' : 'Left turns between highways by flyovers') : this.ixFlip ? 'Flipped: loops on the exits' : 'Loops on the entries');
@@ -601,6 +621,7 @@ export class Tools {
     const w = this.world;
     if (this.highlight) { this.highlight = null; this.refresh(); }
     if (this.tool === 'connect') { this.pickForConnection(p); this.refresh(); return; }
+    if (this.tool === 'stopAdd' || this.tool === 'stopRemove') { this.editStop(p); this.refresh(); return; }
     if (this.remote && this.tool !== 'inspect') { this.clickOnline(p, this.remote); this.refresh(); return; }
     switch (this.tool) {
       case 'inspect': {
@@ -898,6 +919,19 @@ export class Tools {
       if (hit) {
         const c = w.net.cubic(hit.seg);
         this.ribbon(c, w.net.halfWidth(hit.seg) * 2 + 2, 0, this.tool === 'bulldoze' ? BAD : HILITE, hit.seg);
+      }
+      return;
+    }
+    if (this.tool === 'stopAdd' || this.tool === 'stopRemove') {
+      const r = w.routes.find((x) => x.id === this.editRoute);
+      if (!r) return;
+      for (const q of r.stops) this.marker(q, 0, HILITE, 4);
+      if (this.tool === 'stopAdd') {
+        const hit = w.net.nearestSeg(p, 12, (s) => s.type !== 'highway' && s.type !== 'ramp');
+        this.marker(hit ? hit.pt : p, 0, hit ? GOOD : BAD, 5);
+      } else {
+        const q = r.stops.reduce((b, s) => (Math.hypot(s.x - p.x, s.y - p.y) < Math.hypot(b.x - p.x, b.y - p.y) ? s : b));
+        if (Math.hypot(q.x - p.x, q.y - p.y) < 25) this.marker(q, 0, BAD, 7);
       }
       return;
     }

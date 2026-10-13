@@ -31,6 +31,8 @@ export type Command =
   | { t: 'connect'; picks: V2[]; loops: boolean; scale: number }
   | { t: 'route'; stops: V2[] }
   | { t: 'bus'; route: number; act: 'add' | 'remove' | 'delete' }
+  /** Add a stop to a route at p, or remove the stop there. */
+  | { t: 'stop'; route: number; p: V2; add: boolean }
   | { t: 'restyle'; seg: number; style: BridgeStyle }
   | { t: 'deal'; id: number; act: 'accept' | 'decline' }
   | { t: 'terrain'; p: V2; r: number; fill: boolean }
@@ -285,6 +287,19 @@ export function applyCommand(w: World, cmd: Command): Result {
         if (!w.routes.includes(r)) return 'That route is already gone.';
         w.removeRoute(r.id);
         plots.cash += cost;
+        return null;
+      });
+    }
+    case 'stop': {
+      const r = w.routes.find((x) => x.id === cmd.route);
+      if (!r) return no('No such route.');
+      if (r.owner !== plots.me) return no('That route belongs to another player.');
+      if (!finite(cmd.p)) return no('Click a road.');
+      const was = r.stops, err = w.editStop(r, cmd.p, !!cmd.add);
+      if (err) return no(err);
+      return yes(`${r.name}: ${r.stops.length} stops now.`, () => {
+        if (!w.routes.includes(r)) return 'That route is already gone.';
+        r.stops = was;
         return null;
       });
     }
