@@ -128,7 +128,7 @@ export class Living {
     const all = [...this.world.buildings.values()];
     const centre = (b: Building) => ({ x: b.ox + b.vx * b.d / 2, y: b.oy + b.vy * b.d / 2 });
     const near = {
-      shops: all.filter((b) => b.kind === 'megamart' || b.kind === 'strip' || b.kind === 'shops').map(centre),
+      shops: all.filter((b) => b.kind === 'megamart' || b.kind === 'strip' || b.kind === 'shops' || b.kind === 'storefront').map(centre),
       schools: all.filter((b) => b.kind === 'school').map(centre),
     };
     const bands = [0, 0, 0];

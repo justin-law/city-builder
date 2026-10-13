@@ -85,6 +85,19 @@ as a city that grew over a century (`towerLayout`, `apartmentLayout` in
 
 The low apartment types only appear on blocks of seven floors or fewer. Most styles come in two or three forms, picked per building: for example a Chicago block may be solid, a U round a light court, or have a stone attic; a pre-war apartment house may be a plain block, an H round an entrance court, or stepped back at the top; a tower in the park may be a slab, a cross, or two point blocks.
 
+### Infill: buildings that fit the gap
+
+Two kinds are built to whatever frontage is free, from about 10 m to 40 m,
+and are what make a downtown street continuous:
+
+- **Storefronts**: as many narrow fronts as fit (one per 9 m or so), each its
+  own height and colour, shops below and flats above; sometimes a single
+  storey under a tall sign.
+- **Walk-up apartments**: three to six floors of brick, plain with a stoop,
+  or with bays, or with fire escapes; wide ones are two or three in a row.
+
+The ground between city buildings is paved, not grass (`src/render/urban.ts`).
+
 ## Interface
 
 The city is a soft diorama; the interface round it is a city engineer's

@@ -58,9 +58,9 @@ export function zoneNote(zone: ZoneId, road: RSeg['type']): string {
 export function zoneAllows(zone: ZoneId | undefined, kind: BuildingKind): boolean {
   switch (zone) {
     case 'res-low': return kind === 'house';
-    case 'res-med': return kind === 'rowhouse' || kind === 'house';
-    case 'res-high': return kind === 'apartments';
-    case 'commercial': return kind === 'strip' || kind === 'burger' || kind === 'gas' || kind === 'shops' || kind === 'megamart';
+    case 'res-med': return kind === 'rowhouse' || kind === 'house' || kind === 'walkup';
+    case 'res-high': return kind === 'apartments' || kind === 'walkup';
+    case 'commercial': return kind === 'strip' || kind === 'burger' || kind === 'gas' || kind === 'shops' || kind === 'storefront' || kind === 'megamart';
     case 'office': return kind === 'office' || kind === 'tower' || kind === 'smalloffice';
     case 'industrial': return kind === 'warehouse' || kind === 'factory';
     default: return kind === 'school'; // civic buildings can go on unzoned land

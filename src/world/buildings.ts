@@ -5,7 +5,7 @@ import { add, bez, dist, mul, right, tangent, type Cubic, type V2 } from '../net
 import type { RoadNetwork, RSeg } from '../net/network';
 import { ROAD_TYPES } from '../net/roadTypes';
 
-export type BuildingKind = 'house' | 'rowhouse' | 'apartments' | 'megamart' | 'office' | 'tower' | 'strip' | 'shops' | 'burger' | 'gas' | 'school' | 'warehouse' | 'factory' | 'power' | 'waterworks' | 'landfill' | 'smalloffice';
+export type BuildingKind = 'house' | 'rowhouse' | 'apartments' | 'megamart' | 'office' | 'tower' | 'strip' | 'shops' | 'burger' | 'gas' | 'school' | 'warehouse' | 'factory' | 'power' | 'waterworks' | 'landfill' | 'smalloffice' | 'storefront' | 'walkup';
 
 /** Utilities: power stations, water works and landfills. Built by players, not by developers. */
 export const isUtility = (k: BuildingKind) => k === 'power' || k === 'waterworks' || k === 'landfill';
@@ -14,7 +14,9 @@ export const isUtility = (k: BuildingKind) => k === 'power' || k === 'waterworks
 export const isIndustry = (k: BuildingKind) => k === 'warehouse' || k === 'factory';
 
 /** Homes of any kind. */
-export const isHome = (k: BuildingKind) => k === 'house' || k === 'rowhouse' || k === 'apartments';
+export const isHome = (k: BuildingKind) => k === 'house' || k === 'rowhouse' || k === 'apartments' || k === 'walkup';
+/** Kinds that take whatever lot size they are given (see planBuilding's `size`), and the range they come in. */
+export const FLEXIBLE: Partial<Record<BuildingKind, { minW: number; maxW: number; minD: number }>> = { storefront: { minW: 10, maxW: 40, minD: 13 }, walkup: { minW: 12, maxW: 40, minD: 19 } };
 
 export interface Space {
   x: number;
@@ -1111,6 +1113,69 @@ const PRACTICE_NAMES: [string, string, string][] = [
 ];
 
 /**
+ * Shopfronts for whatever frontage there is, from 10 m to 40 m: the building
+ * that fills the gap between two bigger ones in a built-up street. It is as
+ * many narrow fronts as fit (about one per 9 m), each its own height and
+ * colour, shops below and flats above; a short one may be a single storey
+ * under a tall sign. A deep lot has a yard behind for deliveries; a shallow
+ * one is all building.
+ */
+function storefrontLayout(b: Building, rnd: () => number): void {
+  const pick = <T,>(a: T[]) => a[(rnd() * a.length) | 0];
+  const n = Math.max(1, Math.round(b.w / 9.5)), fw = (b.w - 1.2) / n;
+  const deep = b.d >= 22, bd = deep ? 12 : Math.max(8, b.d - 4), vc = 3 + bd / 2;
+  const sign = n <= 2 && rnd() < 0.3;
+  for (let k = 0; k < n; k++) {
+    const u = -b.w / 2 + 0.6 + fw * (k + 0.5);
+    const h = sign ? 4.8 : 6.4 + ((rnd() * 4) | 0) * 3.2;
+    b.blocks.push({ u, v: vc, w: fw - 0.15, d: bd, h, color: pick(rnd() < 0.55 ? BRICK : SHOP_FRONTS), roof: 'flat' });
+    if (!sign && rnd() < 0.6) b.blocks.push({ u, v: vc, w: fw + 0.3, d: bd + 0.4, h: 0.6, y0: h - 0.8, color: pick(CORNICE), plain: true });
+    for (let y = 4.6; y + 1.8 < h; y += 3.2) upperWindows(b, u, fw - 0.15, 3, y);
+    b.blocks.push({ u, v: 2.2, w: fw - 1, d: 1.7, h: 0.25, y0: 3, color: pick(AWNINGS), plain: true });
+  }
+  if (sign) {
+    const [name, bg, fg] = pick(CORNER_NAMES);
+    b.blocks.push({ u: 0, v: 3.3, w: b.w - 1.4, d: 0.6, h: 2.2, y0: 4.6, color: bg, plain: true });
+    b.sign = { text: name, bg, fg };
+  }
+  b.jobs = Math.round(n * (sign ? 3 : 4.5));
+  if (deep) {
+    b.paved.push({ u: 0, v: (15 + b.d) / 2, w: b.w - 2, d: b.d - 16, noApron: true });
+    for (let u = -b.w / 2 + 3; u <= b.w / 2 - 3; u += 3.2) b.spaces.push(localSpace(b, u, b.d - 4, 1));
+  }
+  underground(b, n * 2, 0, b.d - 2); // (and the lane behind takes the rest)
+}
+
+/**
+ * A walk-up apartment house for whatever frontage there is, from 12 m to 40 m:
+ * three to six floors of brick, the other thing that fills a gap in a city
+ * street. Three forms: a plain front with a cornice and a stoop, one with
+ * bays, one with fire escapes. Wide ones are two or three houses in a row.
+ */
+function walkupLayout(b: Building, rnd: () => number): void {
+  const pick = <T,>(a: T[]) => a[(rnd() * a.length) | 0];
+  const n = Math.max(1, Math.round(b.w / 14)), fw = (b.w - 1.2) / n;
+  const bd = Math.min(14, Math.max(9, b.d - 9)), vc = 3.5 + bd / 2;
+  let homes = 0;
+  for (let k = 0; k < n; k++) {
+    const u = -b.w / 2 + 0.6 + fw * (k + 0.5), floors = 3 + ((rnd() * 4) | 0), h = floors * 3.2, brick = pick(BRICK), form = (rnd() * 3) | 0;
+    b.blocks.push({ u, v: vc, w: fw - 0.15, d: bd, h, color: brick, roof: 'flat' });
+    b.blocks.push({ u, v: vc - bd / 2 - 0.3, w: fw + 0.2, d: 0.8, h: 1, y0: h - 0.7, color: pick(CORNICE), plain: true });
+    if (form === 1) for (const du of fw > 9 ? [-fw / 4, fw / 4] : [0]) b.blocks.push({ u: u + du, v: vc - bd / 2 - 0.7, w: Math.min(3.4, fw * 0.3), d: 1.4, h: h - 3.2, y0: 3.2, color: '#e9e2d3', roof: 'flat' }); // bays
+    if (form === 2) b.blocks.push({ u: u + fw * 0.2, v: vc - bd / 2 - 0.45, w: Math.min(3, fw * 0.3), d: 0.9, h: h - 6.4, y0: 3.4, color: '#33363b', plain: true }); // fire escape
+    b.blocks.push({ u: u - fw * 0.2, v: vc - bd / 2 - 1.1, w: 2, d: 2.2, h: 1, color: '#b9b2a4', plain: true }); // the stoop
+    if (rnd() < 0.4) b.blocks.push({ u: u - 1, v: vc + 1, w: 2.4, d: 2.4, h: 3.2, y0: h + 1, color: '#8a5a3c', plain: true }); // a roof tank
+    homes += Math.max(2, Math.round((fw / 7) * floors * 0.7));
+  }
+  b.households = homes;
+  if (b.d >= 24) {
+    b.paved.push({ u: 0, v: (vc + bd / 2 + b.d) / 2 + 0.5, w: b.w - 2, d: b.d - vc - bd / 2 - 1, noApron: true });
+    for (let u = -b.w / 2 + 3; u <= b.w / 2 - 3; u += 3.2) b.spaces.push(localSpace(b, u, b.d - 4, 1));
+  }
+  underground(b, Math.ceil(homes * 0.6), 0, b.d - 2);
+}
+
+/**
  * Small offices for a street or avenue, in one of four forms: a three-storey brick professional building,
  * a two-storey glass low-rise, a pair of houses turned into practices, or a walk-in clinic.
  */
@@ -1212,6 +1277,14 @@ export const KINDS: Record<BuildingKind, KindInfo> = {
     name: 'Main Street Shops', w: 40, d: 28, jobs: 20, households: 0, cost: 0,
     layout: shopsLayout,
   },
+  storefront: {
+    name: 'Storefronts', w: 20, d: 24, jobs: 8, households: 0, cost: 0,
+    layout: storefrontLayout,
+  },
+  walkup: {
+    name: 'Walk-up Apartments', w: 20, d: 26, jobs: 0, households: 6, cost: 0,
+    layout: walkupLayout,
+  },
   smalloffice: {
     name: 'Small Offices', w: 40, d: 38, jobs: 40, households: 0, cost: 12000,
     layout: smallOfficeLayout,
@@ -1261,8 +1334,8 @@ export function setNextBuildingId(n: number): void {
 }
 
 /** Plan a building facing road segment `seg` at parameter t, on the given side. */
-export function planBuilding(net: RoadNetwork, kind: BuildingKind, seg: RSeg, t: number, side: 1 | -1, seed: number): Building {
-  const info = KINDS[kind];
+export function planBuilding(net: RoadNetwork, kind: BuildingKind, seg: RSeg, t: number, side: 1 | -1, seed: number, size?: { w: number; d: number }): Building {
+  const info = size && FLEXIBLE[kind] ? { ...KINDS[kind], ...size } : KINDS[kind]; // (only the flexible kinds can be built to a size)
   const c = net.cubic(seg);
   const tg = tangent(c, t);
   const p = net.pointAt(seg, t);
@@ -1277,7 +1350,7 @@ export function planBuilding(net: RoadNetwork, kind: BuildingKind, seg: RSeg, t:
   let s = mixSeed(seed);
   const rnd = () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296);
   info.layout(b, rnd);
-  if ((kind === 'shops' || kind === 'apartments' || kind === 'tower') && (seg.type === 'street' || seg.type === 'avenue')) kerbside(b);
+  if ((kind === 'shops' || kind === 'storefront' || kind === 'walkup' || kind === 'apartments' || kind === 'tower') && (seg.type === 'street' || seg.type === 'avenue')) kerbside(b);
   return b;
 }
 

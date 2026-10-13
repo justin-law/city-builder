@@ -105,7 +105,7 @@ function buildOne(b: Building): Chunk {
     }
     // Stall lines: one line along each parked car's left side
     for (const sp of b.spaces) {
-      if (b.kind === 'house' || b.kind === 'rowhouse' || b.kind === 'shops' || b.kind === 'gas' || (b.kind === 'tower' && !b.paved.some((p) => p.stalls))) break;
+      if (b.kind === 'house' || b.kind === 'rowhouse' || b.kind === 'shops' || b.kind === 'storefront' || b.kind === 'walkup' || b.kind === 'gas' || (b.kind === 'tower' && !b.paved.some((p) => p.stalls))) break;
       const hx = Math.cos(sp.a), hy = Math.sin(sp.a);
       const off = sp.truck ? 2.4 : 1.35; // loading docks are longer and wider
       const lx = sp.x - hy * off, ly = sp.y + hx * off;
@@ -214,7 +214,7 @@ function parkedCar(m: MeshBuilder, b: Building, k: Block): void {
 /** Window rows on every wall (or a shop-front band for retail): small static quads, merged and cached. */
 function windows(m: MeshBuilder, b: Building, k: Building['blocks'][number]): void {
   if (k.h < 3 || b.kind === 'gas') return;
-  const retail = b.kind === 'strip' || b.kind === 'shops' || b.kind === 'burger';
+  const retail = b.kind === 'strip' || b.kind === 'shops' || b.kind === 'storefront' || b.kind === 'burger';
   const home = b.kind === 'house' || b.kind === 'rowhouse';
   // Local (u, v) -> three.js position at height y, pushed `off` metres out from the wall.
   const sides: { u: number; v: number; tu: number; tv: number; len: number; nu: number; nv: number }[] = [

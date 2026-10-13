@@ -41,7 +41,7 @@ export interface GoalsView {
   done: number;
 }
 
-const SHOPS = new Set<BuildingKind>(['megamart', 'strip', 'shops', 'burger', 'gas']);
+const SHOPS = new Set<BuildingKind>(['megamart', 'strip', 'shops', 'storefront', 'burger', 'gas']);
 const STEPS = [10, 25, 50, 100, 150, 200, 300, 400, 600, 800, 1000, 1300, 1600, 2000, 2500, 3000, 4000, 5000];
 const nextStep = (v: number) => STEPS.find((s) => s > v) ?? Math.ceil((v + 1) / 1000) * 1000;
 

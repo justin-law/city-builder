@@ -29,7 +29,7 @@ export function urbanCells(buildings: Iterable<Building>): Set<number> {
   // a street of rowhouses in a suburb keeps its grass.
   const big = new Map<number, number>();
   for (const b of list) {
-    const small = b.kind === 'rowhouse' || b.kind === 'shops' || b.kind === 'smalloffice';
+    const small = b.kind === 'rowhouse' || b.kind === 'shops' || b.kind === 'smalloffice' || b.kind === 'storefront' || b.kind === 'walkup';
     if (!isUrban(b) && !small) continue;
     const cx = b.ox + b.vx * b.d / 2, cy = b.oy + b.vy * b.d / 2;
     const ci = Math.floor(cx / URBAN_CELL), cj = Math.floor(cy / URBAN_CELL);

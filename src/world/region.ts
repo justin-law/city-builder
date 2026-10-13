@@ -20,7 +20,7 @@ export { DOWNTOWN };
 /** The downtown grid: 150 m blocks between these lines. The outer lines are the ring. */
 const XS = [-950, -800, -650, -500, -350, -200, -50], YS = [-450, -300, -150, 0, 150, 300, 450];
 /** Bump when the downtown's design changes: a saved region with an older one is rebuilt once (see rebuildDowntown). */
-export const DOWNTOWN_DESIGN = 4; // (4: as 3, with the gaps filled in) // (3: the same plan as 2, rebuilt with the wider range of towers and apartment blocks)
+export const DOWNTOWN_DESIGN = 4; // (4: as 3, with the gaps filled in by shopfronts, walk-ups and terraces) // (3: the same plan as 2, rebuilt with the wider range of towers and apartment blocks)
 
 /**
  * Downtown, as it stands on day one. It is built to work on its own and to
@@ -75,24 +75,34 @@ function buildDowntown(w: World): void {
     if (zoneable(seg)) setZone(seg, 0, Math.hypot(m.x - DOWNTOWN.x, m.y - DOWNTOWN.y) < 330 ? 'office' : 'res-high');
   }
   // Infill: a downtown has no vacant lots. Whatever frontage the big buildings left (corners, the gaps between
-  // them) takes the largest small thing that fits: offices over shops, a shop row, a terrace of rowhouses.
-  const small = ['smalloffice', 'shops', 'rowhouse'] as const;
+  // them) is measured and built on to fit: shopfronts and walk-up flats come in any width from 10 m, and a
+  // terrace of rowhouses takes a 30 m gap now and then. The widest thing that fits goes in, so little is left over.
+  const WIDTHS = [38, 32, 27, 22, 18, 14, 11], kinds = ['storefront', 'walkup', 'storefront', 'rowhouse', 'walkup'] as const;
   for (const seg of [...net.segs.values()]) {
     if (before.has(seg.id)) continue;
-    const sh = segShape(idx, seg), len = sampleShape(sh, 1).length;
+    const sh = segShape(idx, seg), len = sampleShape(sh, 1).length, mid = net.pointAt(seg, 0.5);
+    const near = [...w.buildings.values()].filter((b) => Math.hypot(b.ox - mid.x, b.oy - mid.y) < len / 2 + 110);
     for (const side of [1, -1] as const) {
-      for (let d = 18; d < len - 18;) {
-        const t = sh.t0 + (sh.t1 - sh.t0) * (d / len);
+      for (let d = 12; d < len - 12;) {
         let placed = 0;
-        for (let c = 0; c < small.length && !placed; c++) {
-          const kind = small[c === 2 ? 2 : (c + k) % 2]; // (offices and shops take turns at being tried first)
-          const b = planBuilding(net, kind, seg, t, side, 9000 + k++ * 7919);
-          if (blocked(net, b, w.buildings.values())) continue;
-          if (kind === 'rowhouse') b.cars = 0.2; // a terrace between office towers: most who live in it walk
-          w.place(b);
-          placed = b.w;
+        const kind = kinds[k % kinds.length];
+        for (const width of kind === 'rowhouse' ? [30] : WIDTHS) {
+          if (d + width > len - 12) continue;
+          const t = sh.t0 + (sh.t1 - sh.t0) * ((d + width / 2) / len);
+          for (const depth of kind === 'rowhouse' ? [26] : [26, 19, 14]) {
+            if (kind === 'walkup' && depth < 19) continue;
+            const b = planBuilding(net, kind, seg, t, side, 9000 + k * 7919, { w: width, d: depth });
+            if (blocked(net, b, near)) continue;
+            if (kind !== 'storefront') b.cars = 0.2; // homes between office towers: most who live in them walk
+            w.place(b);
+            near.push(b);
+            placed = width;
+            break;
+          }
+          if (placed) break;
         }
-        d += placed ? placed + 1 : 5;
+        k++;
+        d += placed ? placed + 0.5 : 4;
       }
     }
   }

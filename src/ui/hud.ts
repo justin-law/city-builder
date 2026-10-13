@@ -237,7 +237,7 @@ export class Hud {
       tile('utilityTools', 'tool', k, `<b>${KINDS[k].name}</b><small>$${fmt(KINDS[k].cost)}</small>`, `$${fmt(KINDS[k].cost)} to build, $${fmt(RATES.utility[k] ?? 0)} a game day to run. ${k === 'waterworks' ? 'Clean.' : 'Pollutes: mind which way the wind blows (east).'}`);
     }
     tile('placeTools', 'tool', 'subdivide', '<b>Subdivision</b><small>houses on a road</small>', 'Click a road to line both sides with houses (and zone it low-density residential)');
-    for (const k of ['shops', 'burger', 'gas', 'strip', 'megamart', 'smalloffice', 'office', 'warehouse', 'factory'] as BuildingKind[]) {
+    for (const k of ['storefront', 'shops', 'burger', 'gas', 'strip', 'megamart', 'smalloffice', 'office', 'warehouse', 'factory'] as BuildingKind[]) {
       tile('placeTools', 'tool', k, `<b>${KINDS[k].name}</b><small>${KINDS[k].jobs} jobs</small>`, `${KINDS[k].jobs} jobs. Free in a sandbox; online, $${fmt(placeCost(k))} to bring it in ahead of demand.`);
     }
     // One listener for every tile, and one for the dock.

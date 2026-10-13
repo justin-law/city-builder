@@ -37,10 +37,10 @@ const SUBDIVISION_NAMES = [
   'Whispering Pines Estates', 'Eagle Crest', 'Meadowbrook Commons', 'Fox Run', 'Willow Creek Reserve', 'Stonegate',
   'Heritage Oaks', 'Sunset Ridge', 'The Preserve at Quail Hollow', 'Brookfield Glen', 'Autumn Chase', 'Copper Canyon Villas',
 ];
-const BRAND: Record<BuildingKind, string> = { house: 'A developer', rowhouse: 'A developer', apartments: 'A developer', megamart: 'MegaMart', office: 'SYNERGY PARK', tower: 'A developer', strip: 'A mall developer', shops: 'Main Street', burger: 'A fast-food chain', gas: 'Gulp Gas', school: 'The school district', warehouse: 'A logistics firm', factory: 'A manufacturer', power: 'The power company', waterworks: 'The water board', landfill: 'The county', smalloffice: 'A local firm' };
+const BRAND: Record<BuildingKind, string> = { house: 'A developer', rowhouse: 'A developer', apartments: 'A developer', megamart: 'MegaMart', office: 'SYNERGY PARK', tower: 'A developer', strip: 'A mall developer', shops: 'Main Street', burger: 'A fast-food chain', gas: 'Gulp Gas', school: 'The school district', warehouse: 'A logistics firm', factory: 'A manufacturer', power: 'The power company', waterworks: 'The water board', landfill: 'The county', smalloffice: 'A local firm', storefront: 'Main Street', walkup: 'A developer' };
 
 /** Households per store before another one opens. */
-const RETAIL_PER: Partial<Record<BuildingKind, number>> = { gas: 90, burger: 120, shops: 110, strip: 170, megamart: 450 };
+const RETAIL_PER: Partial<Record<BuildingKind, number>> = { gas: 90, burger: 120, shops: 110, storefront: 140, strip: 170, megamart: 450 };
 
 /** Lots keep this far from the ends of a road (the junction and its corner). */
 const EDGE = 10;
@@ -346,7 +346,7 @@ export class Growth {
     const ramps = this.rampNodes();
     let best: { b: Building; score: number } | null = null;
     for (const { seg, t, side, zone } of this.frontage(new Set(['street', 'avenue', 'stroad']), 24, undefined, Infinity, (z) => z === 'res-low' || z === 'res-med', 16, (z) => KINDS[z === 'res-med' ? 'rowhouse' : 'house'].w)) {
-      const kind = zone === 'res-med' ? 'rowhouse' : 'house';
+      const kind = zone === 'res-med' ? (this.rnd() < 0.3 ? 'walkup' : 'rowhouse') : 'house'; // (medium density: terraces, and now and then a walk-up)
       const b = planBuilding(w.net, kind, seg, t, side, (this.rnd() * 1e9) | 0);
       const c = { x: b.ox, y: b.oy };
       if (!inMap(c) || !this.landOk(b)) continue;
@@ -382,12 +382,12 @@ export class Growth {
   placeCommercial(kind: BuildingKind, near?: V2, radius = 500): Building | null {
     const w = this.world;
     const dense = kind === 'tower' || kind === 'apartments';
-    const types = dense || kind === 'shops' || kind === 'smalloffice' ? new Set(['avenue', 'stroad', 'street']) : kind === 'school' ? new Set(['stroad', 'avenue', 'street']) : new Set(['stroad', 'avenue']);
+    const types = dense || kind === 'shops' || kind === 'storefront' || kind === 'smalloffice' ? new Set(['avenue', 'stroad', 'street']) : kind === 'school' ? new Set(['stroad', 'avenue', 'street']) : new Set(['stroad', 'avenue']);
     const ramps = this.rampNodes();
     let best: { b: Building; score: number } | null = null;
     const allowed = kind === 'school' ? undefined : (z: ZoneId | undefined) => zoneAllows(z, kind);
     for (const { seg, t, side } of this.frontage(types, 40, near, radius, allowed, kind === 'school' ? 0 : KINDS[kind].w * 0.9, kind === 'school' ? undefined : () => KINDS[kind].w + 2)) {
-      if (kind === 'shops' && seg.type === 'stroad') continue; // shop rows want a walkable street
+      if ((kind === 'shops' || kind === 'storefront') && seg.type === 'stroad') continue; // shop rows want a walkable street
       const b = planBuilding(w.net, kind, seg, t, side, (this.rnd() * 1e9) | 0);
       const c = { x: b.ox, y: b.oy };
       if (!inMap(c) || (near && dist(c, near) > radius) || !this.landOk(b)) continue;

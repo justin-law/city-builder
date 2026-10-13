@@ -2,7 +2,7 @@ import { CAR_LEN, CLOCK_SCALE, DAY_START, IDM, SIM_DT } from '../config';
 import { buildLaneGraph, pieceAt, projectOnPiece, type LaneGraph, type Piece } from '../net/lanes';
 import type { NetSnapshot } from '../net/network';
 
-export type SimKind = 'house' | 'rowhouse' | 'apartments' | 'megamart' | 'office' | 'tower' | 'strip' | 'shops' | 'burger' | 'gas' | 'school' | 'warehouse' | 'factory' | 'power' | 'waterworks' | 'landfill' | 'smalloffice';
+export type SimKind = 'house' | 'rowhouse' | 'apartments' | 'megamart' | 'office' | 'tower' | 'strip' | 'shops' | 'burger' | 'gas' | 'school' | 'warehouse' | 'factory' | 'power' | 'waterworks' | 'landfill' | 'smalloffice' | 'storefront' | 'walkup';
 
 export interface SimBuilding {
   id: number;
@@ -480,7 +480,7 @@ export class TrafficSim {
         // Houses have a car or two each. In an apartment block some households have none: they walk, or take the bus.
         const roll = hashInt(b.id * 7 + h) % 10;
         // Terraces come between: one car, mostly.
-        const drivers = b.cars !== undefined ? (roll < b.cars * 10 ? 1 : 0) : b.kind === 'apartments' ? (roll < APARTMENT_CARS ? 1 : 0) : b.kind === 'rowhouse' ? (roll < 7 ? 1 : 0) : 1 + (roll < 3 ? 1 : 0);
+        const drivers = b.cars !== undefined ? (roll < b.cars * 10 ? 1 : 0) : b.kind === 'apartments' || b.kind === 'walkup' ? (roll < APARTMENT_CARS ? 1 : 0) : b.kind === 'rowhouse' ? (roll < 7 ? 1 : 0) : 1 + (roll < 3 ? 1 : 0);
         for (let k = 0; k < drivers; k++) {
           keys.push(`${b.id}:${h}:${k}`);
           homes.push(bi);
@@ -754,7 +754,7 @@ export class TrafficSim {
     let l = this.kindLists.get(kind);
     if (!l) {
       l = [];
-      this.buildings.forEach((b, j) => { if ((b.kind === kind || (kind === 'strip' && b.kind === 'shops')) && this.bLane[j] >= 0) l!.push(j); });
+      this.buildings.forEach((b, j) => { if ((b.kind === kind || (kind === 'strip' && (b.kind === 'shops' || b.kind === 'storefront'))) && this.bLane[j] >= 0) l!.push(j); });
       this.kindLists.set(kind, l);
     }
     return l;

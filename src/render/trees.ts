@@ -288,7 +288,7 @@ export class Trees {
       // The lot's bounding box (slightly generous; a few yard trees go missing, nothing grows through a roof).
       const cx = (Math.min(...xs) + Math.max(...xs)) / 2, cy = (Math.min(...ys) + Math.max(...ys)) / 2;
       // Downtown lots are paved well past their edges (see the plaza in buildingMesh): no woodland there.
-      const dense = b.kind === 'tower' || b.kind === 'apartments' || b.kind === 'shops';
+      const dense = b.kind === 'tower' || b.kind === 'apartments' || b.kind === 'shops' || b.kind === 'storefront' || b.kind === 'walkup';
       const r = Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)) / 2 + (dense ? 12 : 2);
       mark(cx, cy, r);
     }
