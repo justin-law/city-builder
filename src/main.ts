@@ -32,6 +32,8 @@ import { townColor, type MapView } from './ui/towns';
 import type { Blame } from './world/living';
 import { Minimap } from './ui/minimap';
 import { buildDemoTown } from './world/demo';
+import { buildTutorialTown } from './world/tutorialTown';
+import { Tutorial } from './ui/tutorial';
 import { buildOldCity } from './world/oldCity';
 import { buildRegion, DOWNTOWN } from './world/region';
 import { buildPlotOverlay } from './render/plotMesh';
@@ -373,8 +375,12 @@ const clockNow = () => hud.stats?.clock ?? DAY_START;
 // ---- online play: the world lives on a server; this browser draws it and sends commands (see online/session.ts)
 let online = false;
 
+/** Where the tutorial's town is (when a tutorial has just been started). */
+let tutorialAt: { x: number; y: number } | null = null;
+
 function newGame(): void {
   if (mode === 'blank') world.commit();
+  else if (mode === 'tutorial') tutorialAt = buildTutorialTown(world);
   else if (mode === 'region') buildRegion(world);
   else if (mode === 'moses') {
     buildOldCity(world);
@@ -400,12 +406,13 @@ const showLoading = (text: string) => {
 };
 async function mainMenu(): Promise<{ slot?: string; mode?: string }> {
   const saves = await listSaves().catch(() => []);
-  const names: Record<string, string> = { sandbox: 'Sprawlville', moses: 'Master Builder', blank: 'Blank map', region: 'The Region' };
+  const names: Record<string, string> = { sandbox: 'Sprawlville', moses: 'Master Builder', blank: 'Blank map', region: 'The Region', tutorial: 'Tutorial town' };
   const when = (t: number) => new Date(t).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
   const btn = (attr: string, title: string, sub: string) => `<button ${attr}><b>${title}</b><span>${sub}</span></button>`;
   // Online play is the game; playing alone (a sandbox, and a place to learn the tools) is one step behind it.
   const front = `<div class="menu">
     ${btn('data-mode="online" class="go"', 'Play online', 'One shared region, built by everyone who joins. Claim a plot and start your town.')}
+    ${btn('data-mode="tutorial"', 'Learn to play', 'A ten-minute tutorial in a small town: roads, zoning, junctions, buses, a highway, and how online play works.')}
     ${btn('data-more', 'Other game modes', `Play on your own: sandbox, career, blank map${saves.length ? ', and your saved cities' : ''}.`)}
   </div>
   <a class="ver" href="${location.port === '5181' ? `http://${location.hostname}:8787` : ''}/cityhall" title="Version">v0.20</a>`; // (the version number is also the way in to the server's back office: server/admin.ts)
@@ -449,7 +456,9 @@ else if (slot) {
   if (d) loadGame(d);
   else { hud.onMessage('That save could not be found; starting a new game.', true); newGame(); }
 } else newGame();
-view.target = mode === 'region' || mode === 'online' ? { ...DOWNTOWN } : { x: 40, y: 0 };
+const tut = tutorialAt as { x: number; y: number } | null; // (set by newGame)
+view.target = tut ? { x: tut.x + 100, y: tut.y } : mode === 'region' || mode === 'online' ? { ...DOWNTOWN } : { x: 40, y: 0 };
+if (tut) new Tutorial(world, view);
 view.zoom = slot ? 600 : 330;
 // Back where you were looking: the camera is remembered in this browser for the online region and for each saved city.
 const camKey = mode === 'online' ? 'oml-camera:online' : slot ? `oml-camera:${slot}` : null;
