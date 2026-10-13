@@ -11,6 +11,8 @@ export interface SimBuilding {
   y: number;
   households: number;
   jobs: number;
+  /** Share of households with a car, where it isn't the usual for that kind of home (terraces in a downtown: few). */
+  cars?: number;
   /** truck: a loading dock (2 = home of one of the building's own trucks, 1 = for visiting trucks). */
   spaces: { x: number; y: number; a: number; hidden?: boolean; truck?: 1 | 2 }[];
   /** Drive-through slots, window first. */
@@ -477,7 +479,8 @@ export class TrafficSim {
       for (let h = 0; h < b.households; h++) {
         // Houses have a car or two each. In an apartment block some households have none: they walk, or take the bus.
         const roll = hashInt(b.id * 7 + h) % 10;
-        const drivers = b.kind === 'apartments' ? (roll < APARTMENT_CARS ? 1 : 0) : 1 + (roll < 3 ? 1 : 0);
+        // Terraces come between: one car, mostly.
+        const drivers = b.cars !== undefined ? (roll < b.cars * 10 ? 1 : 0) : b.kind === 'apartments' ? (roll < APARTMENT_CARS ? 1 : 0) : b.kind === 'rowhouse' ? (roll < 7 ? 1 : 0) : 1 + (roll < 3 ? 1 : 0);
         for (let k = 0; k < drivers; k++) {
           keys.push(`${b.id}:${h}:${k}`);
           homes.push(bi);

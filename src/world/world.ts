@@ -66,7 +66,7 @@ export class World {
       net: this.net.snapshot(),
       buildings: [...this.buildings.values()].map((b) => ({
         id: b.id, kind: b.kind, x: b.ox + b.vx * b.d / 2, y: b.oy + b.vy * b.d / 2,
-        households: b.households, jobs: b.jobs, spaces: b.spaces, access: b.access, queue: b.queue,
+        households: b.households, jobs: b.jobs, spaces: b.spaces, access: b.access, queue: b.queue, cars: b.cars,
       })),
       routes: this.routes.map((r) => ({ id: r.id, stops: r.stops, buses: r.buses })),
       netVersion: this.net.version,

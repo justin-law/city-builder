@@ -5,18 +5,19 @@ import { waterDepth } from '../world/water';
 
 /**
  * Downtown ground. Wherever three or more dense lots (towers, apartments, shop
- * rows) sit within 55 m, the ground is paved: block interiors, corners and the
+ * rows) sit within 66 m, the ground is paved: block interiors, corners and the
  * gaps between plazas, so towers stand in a city instead of on a lawn. Built on
  * an 8 m grid with per-lot stamping, a few milliseconds per edit.
  */
 export const URBAN_CELL = 8;
-const REACH = 55;
+const REACH = 66; // (far enough to reach the middle of a 150 m block from the lots round its edge)
 const MIN_LOTS = 3;
 const PAVING = '#cbc3b2';
 
 // Shop rows get their own plazas but don't pave the neighbourhood around them.
 const isUrban = (b: Building) => b.kind === 'tower' || b.kind === 'apartments';
-const isYard = (b: Building) => b.kind === 'house' || b.kind === 'rowhouse';
+// (rowhouses among towers are city terraces: their back yards are paved courts like everything round them)
+const isYard = (b: Building) => b.kind === 'house';
 const key = (i: number, j: number) => (i + 4096) * 8192 + (j + 4096);
 
 /** Paved cells (keys of i, j on the 8 m grid). */
@@ -24,19 +25,24 @@ export function urbanCells(buildings: Iterable<Building>): Set<number> {
   const count = new Map<number, number>();
   const r = Math.ceil(REACH / URBAN_CELL);
   const list = [...buildings];
+  // Small city buildings (terraces, shop rows, offices over shops) count for half, and only beside something big:
+  // a street of rowhouses in a suburb keeps its grass.
+  const big = new Map<number, number>();
   for (const b of list) {
-    if (!isUrban(b)) continue;
+    const small = b.kind === 'rowhouse' || b.kind === 'shops' || b.kind === 'smalloffice';
+    if (!isUrban(b) && !small) continue;
     const cx = b.ox + b.vx * b.d / 2, cy = b.oy + b.vy * b.d / 2;
     const ci = Math.floor(cx / URBAN_CELL), cj = Math.floor(cy / URBAN_CELL);
     for (let dj = -r; dj <= r; dj++) for (let di = -r; di <= r; di++) {
       if (di * di + dj * dj > r * r) continue;
       const k = key(ci + di, cj + dj);
-      count.set(k, (count.get(k) ?? 0) + 1);
+      count.set(k, (count.get(k) ?? 0) + (small ? 0.5 : 1));
+      if (!small) big.set(k, (big.get(k) ?? 0) + 1);
     }
   }
   const out = new Set<number>();
   for (const [k, n] of count) {
-    if (n < MIN_LOTS) continue;
+    if (n < MIN_LOTS || !big.has(k)) continue;
     const i = Math.floor(k / 8192) - 4096, j = (k % 8192) - 4096;
     if (waterDepth((i + 0.5) * URBAN_CELL, (j + 0.5) * URBAN_CELL) > -4) continue; // the waterfront stops at the bank
     out.add(k);

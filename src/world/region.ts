@@ -20,7 +20,7 @@ export { DOWNTOWN };
 /** The downtown grid: 150 m blocks between these lines. The outer lines are the ring. */
 const XS = [-950, -800, -650, -500, -350, -200, -50], YS = [-450, -300, -150, 0, 150, 300, 450];
 /** Bump when the downtown's design changes: a saved region with an older one is rebuilt once (see rebuildDowntown). */
-export const DOWNTOWN_DESIGN = 3; // (3: the same plan as 2, rebuilt with the wider range of towers and apartment blocks)
+export const DOWNTOWN_DESIGN = 4; // (4: as 3, with the gaps filled in) // (3: the same plan as 2, rebuilt with the wider range of towers and apartment blocks)
 
 /**
  * Downtown, as it stands on day one. It is built to work on its own and to
@@ -73,6 +73,28 @@ function buildDowntown(w: World): void {
     }
     const m = net.pointAt(seg, 0.5);
     if (zoneable(seg)) setZone(seg, 0, Math.hypot(m.x - DOWNTOWN.x, m.y - DOWNTOWN.y) < 330 ? 'office' : 'res-high');
+  }
+  // Infill: a downtown has no vacant lots. Whatever frontage the big buildings left (corners, the gaps between
+  // them) takes the largest small thing that fits: offices over shops, a shop row, a terrace of rowhouses.
+  const small = ['smalloffice', 'shops', 'rowhouse'] as const;
+  for (const seg of [...net.segs.values()]) {
+    if (before.has(seg.id)) continue;
+    const sh = segShape(idx, seg), len = sampleShape(sh, 1).length;
+    for (const side of [1, -1] as const) {
+      for (let d = 18; d < len - 18;) {
+        const t = sh.t0 + (sh.t1 - sh.t0) * (d / len);
+        let placed = 0;
+        for (let c = 0; c < small.length && !placed; c++) {
+          const kind = small[c === 2 ? 2 : (c + k) % 2]; // (offices and shops take turns at being tried first)
+          const b = planBuilding(net, kind, seg, t, side, 9000 + k++ * 7919);
+          if (blocked(net, b, w.buildings.values())) continue;
+          if (kind === 'rowhouse') b.cars = 0.2; // a terrace between office towers: most who live in it walk
+          w.place(b);
+          placed = b.w;
+        }
+        d += placed ? placed + 1 : 5;
+      }
+    }
   }
   // Every crossing gives way by road rank, no lights: measured, a grid of signals this tight loses a third of its speed.
   for (const n of net.nodes.values()) if (n.x >= XS[0] - 1 && n.x <= XS[6] + 1 && n.y >= YS[0] - 1 && n.y <= YS[6] + 1 && net.segsAt(n.id).length >= 3) n.control = 'priority';

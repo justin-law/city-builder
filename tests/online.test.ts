@@ -48,6 +48,7 @@ describe('online play', () => {
   it('fills zoned land steadily, and says what a zone will get on that road', () => {
     const w = new World();
     buildRegion(w);
+    const downtown = new Set(w.buildings.keys()); // (it has terraces and a shop row of its own)
     run(w, 'ann', { t: 'claim', plot: w.plots!.at({ x: -1750, y: 250 }) });
     run(w, 'ann', { t: 'road', c: straight({ x: -1700, y: 0 }, { x: -1700, y: 450 }), type: 'street', level: 0, bridge: 'auto' });
     run(w, 'ann', { t: 'road', c: straight({ x: -1700, y: 250 }, { x: -1540, y: 250 }), type: 'street', level: 0, bridge: 'auto' });
@@ -70,7 +71,7 @@ describe('online play', () => {
     expect(homes()).toBeGreaterThan(8);
     expect([...w.buildings.values()].some((b) => b.kind === 'shops')).toBe(true);
     // All of it on Ann's plot.
-    for (const b of w.buildings.values()) if (b.kind === 'house' || b.kind === 'rowhouse' || b.kind === 'shops') expect(w.plots!.as('ann').owns({ x: b.ox + b.vx * b.d / 2, y: b.oy + b.vy * b.d / 2 })).toBe(true);
+    for (const b of w.buildings.values()) if (!downtown.has(b.id) && (b.kind === 'house' || b.kind === 'rowhouse' || b.kind === 'shops')) expect(w.plots!.as('ann').owns({ x: b.ox + b.vx * b.d / 2, y: b.oy + b.vy * b.d / 2 })).toBe(true);
   });
 
   it("leaves the streets to the plot's owner, finds the free frontage in a full town, and can say why a road is idle", () => {

@@ -51,6 +51,10 @@ does not do yet is in `docs/ONLINE.md`.
   server starts (roads and buildings inside the grid are replaced; nothing
   else). It is skipped, with a line in the log, if a player holds a plot
   inside downtown.
+- **Downtown's gaps are filled with terraces only.** Shop rows and small
+  offices are 40 m wide and the gaps between the big lots are narrower, so
+  the infill is all rowhouses (given few cars, as their residents walk).
+  A narrower shop front would vary it.
 - **Regional avenues jam before downtown does.** By design, but the default
   control where a suburb's avenue meets a regional avenue is traffic lights,
   which is the first thing to clog. Players can change it to priority.

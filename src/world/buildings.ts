@@ -100,6 +100,8 @@ export interface Access {
 export interface Building {
   id: number;
   kind: BuildingKind;
+  /** Share of households with a car, where it isn't the usual for this kind of home. */
+  cars?: number;
   /** Towers and apartment blocks: which style it is, and which form of that style (see towerLayout, apartmentLayout). */
   form?: [number, number];
   /** Front-centre of the lot, at the road edge. */
