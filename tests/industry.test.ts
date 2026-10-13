@@ -1,19 +1,12 @@
 import { describe, expect, it } from 'vitest';
+import { toWorld } from './helpers';
 import { CLOCK_SCALE, SIM_DT } from '../src/config';
 import { straight } from '../src/net/geometry';
 import { RoadNetwork } from '../src/net/network';
-import { TrafficSim, TRUCK_LEN, type WorldData } from '../src/sim/traffic';
-import { isIndustry, planBuilding, reattach, type Building, type BuildingKind } from '../src/world/buildings';
+import { TrafficSim, TRUCK_LEN } from '../src/sim/traffic';
+import { isIndustry, planBuilding, type Building, type BuildingKind } from '../src/world/buildings';
 import { World } from '../src/world/world';
 import { setZone, zoneOf } from '../src/world/zoning';
-
-function toWorld(net: RoadNetwork, buildings: Building[]): WorldData {
-  reattach(net, buildings);
-  return {
-    net: net.snapshot(),
-    buildings: buildings.map((b) => ({ id: b.id, kind: b.kind, x: b.ox + b.vx * b.d / 2, y: b.oy + b.vy * b.d / 2, households: b.households, jobs: b.jobs, spaces: b.spaces, access: b.access })),
-  };
-}
 
 describe('industry', () => {
   it('builds warehouses and factories on industrial frontage only, and keeps new homes away from them', () => {

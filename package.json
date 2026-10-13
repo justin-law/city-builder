@@ -10,7 +10,6 @@
     "preview": "vite preview",
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
-    "server": "tsx server/main.ts",
     "start": "node --import tsx server/main.ts"
   },
   "dependencies": {

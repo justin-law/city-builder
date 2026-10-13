@@ -131,8 +131,15 @@ s* = s0 + v·T + v·Δv / (2·√(a_max·b))
 - Cars slow for curves: desired speed is capped by curvature
   (`v ≤ √(a_lat · R)`).
 - **Lane choice** happens on entering a segment: the car picks the least
-  occupied lane that has a connection toward its next segment. Lane changing
-  mid-segment (MOBIL) is planned.
+  occupied lane that has a connection toward its next segment. Mid-segment,
+  cars change lanes to overtake by the MOBIL rule (a gain for the driver,
+  weighed against the braking it forces on the car behind).
+- **Trucks** are 14 m long and keep a little under the limit. Each warehouse
+  and factory bases two or three at its own loading docks; a truck makes
+  about five runs a day to a dock elsewhere (other industry, MegaMarts) and
+  back. Trucks only park at docks, cars never do, and trucks are not counted
+  as drivers or in the average trip.
+- **Buses** are 12 m long and run their line's loop in traffic (see 2b).
 
 ## 4. Routing
 
@@ -145,8 +152,9 @@ s* = s0 + v·T + v·Δv / (2·√(a_max·b))
 
 ## 5. Parking
 
-- Every building has **parking spaces** (driveways, surface lots; later
-  garages and street parking) and an **access point**: a segment, a position
+- Every building has **parking spaces** (driveways, surface lots, garages and
+  underground parking for dense buildings, kerbside spaces on streets and
+  avenues) and an **access point**: a segment, a position
   along it, and a side.
 - A trip **starts at a space**: the car waits for a gap, then enters the
   road at the access point. A trip **ends at a space**: the car drives to the

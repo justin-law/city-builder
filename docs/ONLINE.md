@@ -31,7 +31,7 @@ It is one Node process (Node 20 or newer) that needs:
   game uses `wss://` by itself);
 - a disk that survives restarts for `DATA_DIR`, or the region resets on every
   deploy;
-- about 300 MB of memory and one CPU core to start with.
+- one CPU core and a few hundred MB of memory (the starting region uses about 100 MB).
 
 ### Railway
 

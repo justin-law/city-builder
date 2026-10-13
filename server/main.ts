@@ -1,7 +1,7 @@
 /**
  * The game server: one shared region, simulated here and nowhere else.
  *
- *   npm run build && npm run server        (PORT, default 8787; DATA_DIR, default ./data)
+ *   npm run build && npm start        (PORT, default 8787; DATA_DIR, default ./data)
  *
  * It serves the built game (dist/) and a WebSocket on the same port. Players
  * send commands (src/online/commands.ts); the server checks them against the
@@ -15,9 +15,9 @@ import http from 'node:http';
 import path from 'node:path';
 import { WebSocketServer, type WebSocket } from 'ws';
 import { SIM_DT, TICK_MS } from '../src/config';
-import { CONTROL_CODE } from '../src/net/lanes';
 import { applyCommand } from '../src/online/commands';
 import { VEHICLE_FLOATS, type FromServer, type PlayerInfo, type ToServer } from '../src/online/protocol';
+import { junctionInfo, occupancies, segVolumes, signalLights, type HeadRefs } from '../src/sim/report';
 import { TrafficSim } from '../src/sim/traffic';
 import { buildRegion } from '../src/world/region';
 import { fromSave, toSave, type SaveData } from '../src/world/save';
@@ -72,7 +72,7 @@ function playerList(): PlayerInfo[] {
 }
 
 let junctions = { nodes: [] as number[], control: [] as number[], heads: [] as number[] };
-let headRefs: [number, number][] = [];
+let headRefs: HeadRefs = [];
 /** A number for every vehicle that stays the same for as long as the server runs. */
 const ids = new Map<string, number>();
 let vehicleIds = new Int32Array(0);
@@ -90,10 +90,9 @@ function sendWorld(c: Client): void {
 function sync(): void {
   changed = false;
   sim.setWorld(world.simData());
-  headRefs = [];
-  const heads: number[] = [];
-  sim.g.junctions.forEach((j, ji) => { for (const h of j.heads) { headRefs.push([ji, h.phase]); heads.push(h.x, h.y, h.h, h.a); } });
-  junctions = { nodes: sim.g.junctions.map((j) => j.node), control: sim.g.junctions.map((j) => CONTROL_CODE[j.control]), heads };
+  const j = junctionInfo(sim);
+  headRefs = j.refs;
+  junctions = { nodes: [...j.info.nodes], control: [...j.info.control], heads: [...j.info.heads] };
   vehicleIds = Int32Array.from(sim.keys, (k) => ids.get(k) ?? ids.set(k, ids.size + 1).get(k)!);
   for (const c of clients) sendWorld(c);
   // Save soon after a change (as well as every few minutes), so a crash loses little.
@@ -105,8 +104,7 @@ let saveSoon: ReturnType<typeof setTimeout> | undefined;
 // ---------------------------------------------------------------- the clock
 world.growth.onBonus = (amount) => world.economy.earn(amount, 'deals');
 world.economy.onHour = (h) => {
-  const segVolume = new Map<number, number>();
-  sim.g.edges.forEach((e, i) => segVolume.set(e.seg, (segVolume.get(e.seg) ?? 0) + (sim.edgeVol[i] ?? 0)));
+  const segVolume = segVolumes(sim);
   const s = sim.stats();
   world.living.hour({ segVolume, avgTrip: s.avgTrip });
   const before = world.buildings.size, nv = world.net.version;
@@ -130,8 +128,7 @@ function pulse(): void {
   const first = lastPulse < 0;
   lastPulse = k;
   if (first) return;
-  const segVolume = new Map<number, number>();
-  sim.g.edges.forEach((e, i) => segVolume.set(e.seg, (segVolume.get(e.seg) ?? 0) + (sim.edgeVol[i] ?? 0)));
+  const segVolume = segVolumes(sim);
   const s = sim.stats(), before = world.buildings.size;
   const news = world.growth.pulse({ drivers: s.drivers, employed: s.employed, speed: world.economy.speedEma, approval: world.economy.approval, segVolume }, PULSE / 3600);
   if (world.buildings.size !== before) world.commit();
@@ -166,11 +163,9 @@ function tick(): void {
   if (ticks++ % 10) return;
   // Once a second: the books, and the numbers for everyone's top bar.
   const stats = sim.stats();
-  const occ = new Int32Array(sim.buildings.length * 2);
-  for (let b = 0; b < sim.buildings.length; b++) { const u = sim.occupancy(b); occ[b * 2] = u.used; occ[b * 2 + 1] = u.total; }
   pulse();
-  world.economy.update(stats, sim.visits, Int32Array.from(sim.buildings, (b) => b.id), occ, world.net, world.buildings, world.version);
-  const lights = headRefs.map(([j, ph]) => (sim.sigPhase[j] !== ph || sim.sigStage[j] === 2 ? 0 : sim.sigStage[j] === 1 ? 1 : 2));
+  world.economy.update(stats, sim.visits, Int32Array.from(sim.buildings, (b) => b.id), occupancies(sim), world.net, world.buildings, world.version);
+  const lights = [...signalLights(sim, headRefs)];
   for (const c of clients) send(c, { type: 'tick', stats, approval: world.economy.approval, demand: world.growth.demand, influence: plots.as(c.id).influence, lights });
 }
 setInterval(tick, TICK_MS);

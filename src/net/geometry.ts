@@ -4,7 +4,6 @@ export interface V2 {
   y: number;
 }
 
-export const v2 = (x: number, y: number): V2 => ({ x, y });
 export const add = (a: V2, b: V2): V2 => ({ x: a.x + b.x, y: a.y + b.y });
 export const sub = (a: V2, b: V2): V2 => ({ x: a.x - b.x, y: a.y - b.y });
 export const mul = (a: V2, k: number): V2 => ({ x: a.x * k, y: a.y * k });

@@ -4,7 +4,7 @@ import { bridgeCost } from '../world/economy';
 import { JUNCTION_TOOLS, type JunctionTool, type Tools, type ToolId } from '../input/tools';
 import { ROAD_TYPES, type RoadTypeId } from '../net/roadTypes';
 import type { SimStats } from '../sim/traffic';
-import type { JunctionInfo } from '../sim/worker';
+import type { JunctionInfo } from '../sim/report';
 import { KINDS, type BuildingKind } from '../world/buildings';
 import { INTERCHANGES, type InterchangeKind } from '../world/interchange';
 import type { World } from '../world/world';

@@ -10,6 +10,16 @@ traffic, for a while, until the faster roads invite more and longer trips.
 
 Working title: **One More Lane**.
 
+> **Where this document stands.** This is the original vision, written before
+> the game existed. Most of it is built; some has changed. The biggest change
+> is direction: the game is now multiplayer first, a persistent shared region
+> where each player builds a suburb around one downtown, with the
+> single-player modes as sandbox and tutorial. For what exists and what is
+> next, see `docs/ROADMAP.md`; for online play, `docs/ONLINE.md`. Things this
+> document calls "later" that now exist: interchange templates, buses, freight
+> trucks, zoning (the city, not the player, places most buildings), and
+> multiplayer. Eras, advisors, rail and parking policy are still unbuilt.
+
 ---
 
 ## 1. Pillars
@@ -148,6 +158,5 @@ Streetcars, and the transit you'd be pressured to cut, arrive with V9.
 ## 8. Out of scope (for now)
 
 - Pedestrians and cyclists as agents (they exist as statistics).
-- Freight trucks (later milestone).
 - Terrain sculpting; the map is flat with a river.
-- Multiplayer, mods.
+- Mods.

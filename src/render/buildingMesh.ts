@@ -11,20 +11,6 @@ const LOT = '#555a66', LINE = '#f2efe6';
 /** Buildings never change after placement, so each one's triangles are cached by id. */
 const cache = new Map<number, Chunk>();
 
-/** One merged mesh for every lot, building and parking stall. */
-export function buildBuildingGeometry(buildings: Iterable<Building>): THREE.BufferGeometry {
-  const chunks: Chunk[] = [];
-  const used = new Set<number>();
-  for (const b of buildings) {
-    let c = cache.get(b.id);
-    if (!c) { c = buildOne(b); cache.set(b.id, c); }
-    chunks.push(c);
-    used.add(b.id);
-  }
-  for (const id of cache.keys()) if (!used.has(id)) cache.delete(id);
-  return joinChunks(chunks);
-}
-
 /** Every lot, building and parking stall, cut into chunks by lot centre (see chunks.ts). */
 export function buildingParts(buildings: Iterable<Building>): Map<number, ChunkPart> {
   const per = new Map<number, { sig: number; list: Building[] }>();

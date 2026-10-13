@@ -1,6 +1,6 @@
 /// <reference lib="webworker" />
 import { SIM_DT, TICK_MS } from '../config';
-import { CONTROL_CODE } from '../net/lanes';
+import { junctionInfo, occupancies, signalLights, type HeadRefs, type JunctionInfo } from './report';
 import { TrafficSim, type WorldData } from './traffic';
 
 export type ToWorker =
@@ -13,14 +13,6 @@ export type FromWorker =
   | { type: 'cars'; buf: ArrayBuffer; n: number; nCars: number; nPeople: number; simMs: number; lights: Uint8Array }
   | { type: 'stats'; stats: ReturnType<TrafficSim['stats']>; edgeRatio: Float32Array; edgeVol: Float32Array; occupancy: Int32Array; jDelay: Float32Array; jQueue: Float32Array; visits: Int32Array; buildingIds: Int32Array; lineRides: Int32Array; lineIds: Int32Array }
   | { type: 'junctions'; info: JunctionInfo };
-
-/** Junction layout for the main thread: node ids, resolved control, and signal heads. */
-export interface JunctionInfo {
-  nodes: Int32Array;
-  control: Uint8Array;
-  /** x, y, height, angle per signal head */
-  heads: Float32Array;
-}
 
 const sim = new TrafficSim();
 let speed = 1;
@@ -66,12 +58,7 @@ function sendStats() {
     ratio[e] = sim.edgeSpeed[e] / sim.g.edges[e].speed;
     vol[e] = sim.edgeVol[e];
   }
-  const occ = new Int32Array(sim.buildings.length * 2);
-  for (let b = 0; b < sim.buildings.length; b++) {
-    const o = sim.occupancy(b);
-    occ[b * 2] = o.used;
-    occ[b * 2 + 1] = o.total;
-  }
+  const occ = occupancies(sim);
   const jDelay = sim.jDelay.slice(), jQueue = sim.jQueue.slice();
   const visits = sim.visits.slice(), buildingIds = Int32Array.from(sim.buildings, (b) => b.id);
   const lineRides = sim.lineRides.slice(), lineIds = Int32Array.from(sim.lineIds());
@@ -79,31 +66,16 @@ function sendStats() {
   (self as DedicatedWorkerGlobalScope).postMessage(msg, [ratio.buffer, vol.buffer, occ.buffer, jDelay.buffer, jQueue.buffer, visits.buffer, buildingIds.buffer, lineRides.buffer, lineIds.buffer]);
 }
 
-/** Signal heads in junction order: (junction, phase) for each. */
-let headRefs: [number, number][] = [];
+/** Which junction and phase each signal head belongs to. */
+let headRefs: HeadRefs = [];
 
 function sendJunctions() {
-  const J = sim.g.junctions;
-  headRefs = [];
-  const heads: number[] = [];
-  J.forEach((j, ji) => { for (const h of j.heads) { headRefs.push([ji, h.phase]); heads.push(h.x, h.y, h.h, h.a); } });
-  const info: JunctionInfo = {
-    nodes: Int32Array.from(J.map((j) => j.node)),
-    control: Uint8Array.from(J.map((j) => CONTROL_CODE[j.control])),
-    heads: Float32Array.from(heads),
-  };
+  const { info, refs } = junctionInfo(sim);
+  headRefs = refs;
   const msg: FromWorker = { type: 'junctions', info };
   (self as DedicatedWorkerGlobalScope).postMessage(msg);
 }
 
-/** 0 red, 1 amber, 2 green per signal head. */
-function lights(): Uint8Array {
-  const out = new Uint8Array(headRefs.length);
-  for (let k = 0; k < headRefs.length; k++) {
-    const [j, ph] = headRefs[k];
-    out[k] = sim.sigPhase[j] !== ph || sim.sigStage[j] === 2 ? 0 : sim.sigStage[j] === 1 ? 1 : 2;
-  }
-  return out;
-}
+const lights = () => signalLights(sim, headRefs);
 
 setInterval(tick, TICK_MS);

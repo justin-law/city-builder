@@ -4,6 +4,10 @@ A browser city builder about car-centric sprawl, where every car is a real
 driver going from one parking space to another, and "just one more lane"
 always fixes traffic. For a while.
 
+It plays alone (a sandbox city, a career, a blank map) or online, where
+everyone who joins builds their own town on a plot of one shared 10 km region
+around the same downtown.
+
 Design docs: [DESIGN](docs/DESIGN.md) · [ARCHITECTURE](docs/ARCHITECTURE.md) ·
 [TRAFFIC](docs/TRAFFIC.md) · [ART STYLE](docs/ART_STYLE.md) · [ONLINE](docs/ONLINE.md)
 
@@ -11,10 +15,13 @@ What's next: [ROADMAP](docs/ROADMAP.md) · Known problems: [BUGS](docs/BUGS.md)
 
 ```bash
 npm install
-npm run dev      # http://localhost:5181
-npm test         # network, lane graph and traffic simulation tests
+npm run dev      # the game alone, at http://localhost:5181
+npm test
 npm run build
+npm start        # the online server (and the built game) at http://localhost:8787
 ```
+
+Online play, the server and deploying it: [docs/ONLINE.md](docs/ONLINE.md).
 
 ## Controls
 
@@ -37,14 +44,16 @@ npm run build
 | Interchange | Pick Diamond, Parclo, Cloverleaf, Trumpet or Stack; click where a highway crosses a road (F flips, `[` `]` resize) |
 | Custom ramps | Ramp tool: click on (or near) a highway, then the road. Ramps leave and join in the direction of traffic, on the right carriageway, with arrows in the preview |
 | Check an interchange | Inspect a highway or ramp, then "Check interchange here": which movements work and which are missing |
-| Menu | Save (autosaves daily), load, export/import a save file, or start a new game: Sandbox (Sprawlville), Career: Master Builder (Old Harbor), or a blank map |
+| Plots (The Region and online) | Plots tool: click a plot to claim it. You can only build on land you hold; what may be zoned depends on the distance from downtown |
+| Utilities (The Region and online) | Power station, Water works, Landfill: pick one, click near a road on your land |
+| Menu | Save (autosaves daily), load, export/import a save file, unlimited money, or start a new game: Sandbox (Sprawlville), Career: Master Builder (Old Harbor), The Region, or a blank map. Play online is on the start screen |
 | Budget | Click the treasury for the daily ledger; corporate offers appear bottom right |
 | Bus route | Bus route tool: click stops along roads, then the first stop again; inspect a stop to add buses |
 | Junction control | Junctions tools (lights, priority, all-way stop, roundabout), or Inspect a junction |
-| Traffic view | V |
+| Map views | V cycles traffic, then pollution |
 | Pause | Space |
 
-## What's in the game so far (roadmap V0–V10)
+## What's in the game so far (roadmap V0–V16)
 
 - Free-form Bézier roads: street, avenue, stroad, highway (drawn as two
   one-way carriageways) and ramps; automatic junctions where roads cross at
@@ -79,15 +88,32 @@ npm run build
   box) with rooftop detail and heights that grow with the city, mid-rise
   apartments, and growth that clusters towers around downtown. Sprawlville
   has an uptown east of the interchange.
-- Simulation in a Web Worker; cars drawn in one instanced call with GPU
-  interpolation; static meshes cached per road and building.
+- Zoning: six zones painted on road frontage (three residential densities,
+  commercial, office, industrial); the city decides what to build there.
+- Industry and freight: warehouses and factories with loading docks, and
+  trucks that run deliveries from them all day.
+- The Region: a 10 km map with a downtown already standing, divided into
+  500 m plots. Claim land with influence (earned by playing); zoning is
+  limited by distance from downtown; the main avenues and the highway are
+  shared.
+- Living conditions: pollution carried by the wind, a desirability score for
+  every home, three income bands that pay different taxes, and power, water
+  and waste plants the region has to keep up with.
+- Online: one server simulates one persistent region; players join by name,
+  each on their own plots, and see each other's towns and traffic.
+- A soft low-poly look with ground shadows, and an interface in the same
+  colours.
+- Simulation in a Web Worker (or on the server); cars drawn in one instanced
+  call with GPU interpolation; roads and lots drawn as 500 m chunks, so an
+  edit rebuilds only what it touches.
 
-## Performance (measured in the browser)
+## Performance (as measured during development, on one desktop PC)
 
 | Scenario | Result |
 |---|---|
-| Demo town, 417 drivers | ~0.03 ms per sim step on average |
-| 1,440 houses, 2,757 drivers, 1,355 driving at peak | **0.37 ms** per sim step |
-| Editing the 2,757-driver city | 20–33 ms per road edit |
-| Frame | ≈ 7–30 draw calls, 0.3 ms render submit |
-| Grid city, 4,983 buildings, **20,406 drivers**, 13,000 driving at peak | 5.3 ms per sim step; about 54 ms of sim per 100 ms tick at 8× in the browser |
+| Sprawlville: 3,346 vehicles, about 1,100 driving at rush hour | 0.34 ms per simulation step (10 steps a second at normal speed) |
+| A filled Region: 4,600 buildings, 14,800 vehicles, 1,800 driving | 0.8 ms per step |
+| Grid city: 4,983 buildings, 20,406 drivers, 13,000 driving at peak | 5.3 ms per step (measured at V10) |
+| An edit on the filled Region | 10 to 40 ms on the main thread; about 110 ms in the worker to rebuild the lane graph |
+| A frame at 2560×1600 | 1 to 6 ms, 60 to 500 draw calls depending on zoom |
+| The online server with the starting Region | about 100 MB of memory, 1 to 3 ms per step |

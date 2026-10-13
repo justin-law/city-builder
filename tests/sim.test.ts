@@ -1,17 +1,10 @@
 import { describe, expect, it } from 'vitest';
+import { toWorld } from './helpers';
 import { CAR_LEN, CLOCK_SCALE, SIM_DT } from '../src/config';
 import { straight } from '../src/net/geometry';
 import { RoadNetwork } from '../src/net/network';
-import { TrafficSim, type WorldData } from '../src/sim/traffic';
-import { planBuilding, reattach, type Building, type BuildingKind } from '../src/world/buildings';
-
-function toWorld(net: RoadNetwork, buildings: Building[]): WorldData {
-  reattach(net, buildings);
-  return {
-    net: net.snapshot(),
-    buildings: buildings.map((b) => ({ id: b.id, kind: b.kind, x: b.ox + b.vx * b.d / 2, y: b.oy + b.vy * b.d / 2, households: b.households, jobs: b.jobs, spaces: b.spaces, access: b.access })),
-  };
-}
+import { TrafficSim } from '../src/sim/traffic';
+import { planBuilding, type Building, type BuildingKind } from '../src/world/buildings';
 
 /** A street with houses on both sides and an office park at the far end. */
 function smallTown(houses = 12) {

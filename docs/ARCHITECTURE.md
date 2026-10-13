@@ -37,6 +37,13 @@ GPU, so the simulation can scale to tens of thousands of cars.
   after upload: a double-buffered ping-pong with no allocation.
 - Statistics and per-road speeds are sent at a lower rate (about 1 Hz).
 
+**Online** (see `docs/ONLINE.md`) moves the right-hand column, and the world
+itself, to a server. The browser keeps a copy of the world to draw, runs no
+simulation, and sends each edit as a command (`src/online/commands.ts`) for
+the server to check and apply. The simulation code is the same: `src/sim` and
+`src/world` are plain TypeScript with no browser or Three.js dependencies, so
+they run in the worker, in Node on the server, and in the tests.
+
 ## 3. Performance budget (target hardware: a mid-range laptop)
 
 | Budget | Target |
@@ -120,9 +127,13 @@ frame at any zoom; 1.3 to 1.9 million triangles including ground shadows and
 - **Fixed time step** (0.1 s of simulated time) for stability and
   determinism; game speed runs more steps per tick.
 - **Time compression:** cars drive at real speeds, but the day clock runs
-  30× faster (`CLOCK_SCALE`), so a day lasts 48 real minutes at normal speed.
-  As in most city builders, a 2-minute drive therefore spans about an hour of
-  the clock.
+  15× faster (`CLOCK_SCALE`), so a day lasts 96 real minutes at normal speed
+  (12 at ▶▶▶, 3 at ⏩). As in most city builders, a 4-minute drive therefore
+  spans an hour of the clock.
+- **Rebuilding after an edit:** if only buildings changed, the lane graph and
+  the cars on it are kept. After a road edit the lane graph is rebuilt whole,
+  reusing the sampled lanes of unchanged segments, and cars on the road are
+  carried onto the new graph where their lane and route still exist.
 - **Measured scale (V10),** for a 27×27-block grid city with 4,983 buildings
   and 20,406 drivers:
 
@@ -141,7 +152,7 @@ frame at any zoom; 1.3 to 1.9 million triangles including ground shadows and
 
 ## 6. Coordinates
 
-- World units are **metres**. The map is 3 km × 3 km.
+- World units are **metres**. The map is 10 km × 10 km (`MAP_HALF`), centred on the origin.
 - Simulation and network use 2D `(x, y)` with y pointing north. Three.js
   maps this to `(x, height, −y)`.
 - Elevation is in levels (0 = ground, 1 = 8 m, 2 = 16 m) and interpolated
@@ -151,13 +162,31 @@ frame at any zoom; 1.3 to 1.9 million triangles including ground shadows and
 
 ```
 src/
-  config.ts          constants
-  net/               road network: geometry, road types, network editing, lane graph
-  world/             buildings, parking lots, placement
-  sim/               traffic simulation (pure; runs in the worker and in tests)
-  render/            Three.js scene, road/building/car meshes
-  input/             tools: roads, lanes, buildings, camera
-  ui/                HTML HUD
-tests/               headless simulation and geometry tests
-docs/                design documents
+  main.ts            the browser game: scene, worker, boot menu, frame loop
+  config.ts          constants (map size, clock, tick, vehicle sizes)
+  net/               road network: geometry, road types, editing, bridges and tunnels, lane graph
+  world/             everything that is the city, with no rendering:
+                       world.ts (the editing API), buildings, zoning, growth, economy,
+                       living (pollution, desirability, income, utilities), plots (land and influence),
+                       interchange, water, save, undo, career, and the starting maps
+                       (demo = Sprawlville, oldCity = Old Harbor, region = The Region)
+  sim/               traffic simulation: traffic.ts (the model), worker.ts (the browser's thread),
+                       report.ts (what the sim reports to whoever draws it)
+  online/            online play: commands (the rules, shared by browser and server), protocol,
+                       client (connection, vehicle slots), session (the browser's side)
+  render/            Three.js: view and camera, the look (toon.ts, shadows.ts), chunks, and a
+                       mesh builder per thing (roads, bridges, buildings, vehicles, trees, water,
+                       signals, plots, pollution, demolition)
+  input/             tools.ts: mouse and keyboard, every building tool, live previews
+  ui/                hud.ts: the HTML interface
+server/main.ts       the online server: one shared region, the built game, a WebSocket
+tests/               headless tests (vitest); helpers.ts
+scripts/             boot-scene.cjs (the boot screen's artwork), capture/ (screenshot tooling)
+docs/                DESIGN (the original vision), ARCHITECTURE, TRAFFIC, ART_STYLE, ONLINE,
+                       ROADMAP (done and next), BUGS, ZONING_PLAN (options considered)
 ```
+
+Rules of thumb the layout follows: `net`, `world`, `sim` and `online/commands`
+never import from `render`, `input` or `ui`, and never touch the DOM, so the
+server and the tests can use them. `main.ts` is the only place that knows
+about everything.
