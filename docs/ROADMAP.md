@@ -28,8 +28,9 @@ Each milestone ends with something playable and measurable.
 | **V21** ✅ | Terraforming | Fill water in, dig land out, by the brush; saved and shared online; water drawn in tiles |
 | **V22** ✅ | Goals (was M6) | Town tiers (Homestead to City) and one request at a time from the residents; both pay money and influence |
 | **V23** ✅ | New interface, phones | Resource strip, tool dock with trays, goals card, minimap; a layout for an upright phone; touch gestures |
+| **V24** ✅ | Cheaper to run; a downtown that works | Vehicle stream cut by about 85%; short trips walked, half of apartment households car-free; downtown rebuilt with a ring, avenues and spread-out offices |
 
-**Status:** V0–V23 are done. The game's direction is now multiplayer first
+**Status:** V0–V24 are done. The game's direction is now multiplayer first
 (a persistent shared region), with single-player as a sandbox and tutorial.
 What comes next is below; known bugs are in `docs/BUGS.md`; how online play
 works and what it lacks is in `docs/ONLINE.md`.

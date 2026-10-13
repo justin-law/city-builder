@@ -34,7 +34,7 @@ function town(control: JunctionControl, major: RoadTypeId = 'avenue', minor: Roa
     net: net.snapshot(),
     buildings: bs.map((b) => ({ id: b.id, kind: b.kind, x: b.ox + b.vx * b.d / 2, y: b.oy + b.vy * b.d / 2, households: b.households, jobs: b.jobs, spaces: b.spaces, access: b.access })),
   };
-  const sim = new TrafficSim();
+  const sim = drivingSim();
   sim.setWorld(w);
   return sim;
 }
@@ -111,8 +111,15 @@ describe('roundabouts', () => {
       expect(Math.min(...fromRing.map((c) => c.prio))).toBeGreaterThan(Math.max(...entering.map((c) => c.prio)));
     }
     // Every approach can reach every other approach through the ring.
-    const sim = new TrafficSim();
+    const sim = drivingSim();
     sim.setWorld({ net: w.net.snapshot(), buildings: [] });
     expect(sim.g.edges.length).toBeGreaterThan(8);
   });
 });
+
+/** A simulation in which nobody walks: these towns are small enough that everybody would. */
+function drivingSim(): TrafficSim {
+  const sim = new TrafficSim();
+  sim.walking = false;
+  return sim;
+}

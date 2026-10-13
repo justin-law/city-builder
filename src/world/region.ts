@@ -1,4 +1,5 @@
 import { straight } from '../net/geometry';
+import type { RoadTypeId } from '../net/roadTypes';
 import { indexNet, sampleShape, segShape } from '../net/shape';
 import { blocked, planBuilding } from './buildings';
 import type { World } from './world';
@@ -16,41 +17,111 @@ export { DOWNTOWN };
  * (see plots.ts); the avenues and the highway run along plot edges and belong
  * to nobody.
  */
-export function buildRegion(w: World): void {
+/** The downtown grid: 150 m blocks between these lines. The outer lines are the ring. */
+const XS = [-950, -800, -650, -500, -350, -200, -50], YS = [-450, -300, -150, 0, 150, 300, 450];
+/** Bump when the downtown's design changes: a saved region with an older one is rebuilt once (see rebuildDowntown). */
+export const DOWNTOWN_DESIGN = 2;
+
+/**
+ * Downtown, as it stands on day one. It is built to work on its own and to
+ * have room for the suburbs' cars, so that traffic is the suburbs' doing:
+ *
+ * - a **ring** of stroads (three lanes each way) round the edge, which the
+ *   four regional avenues join: cars from outside spread round it and enter
+ *   near where they are going, rather than all meeting at one crossing;
+ * - **avenues** (two lanes each way) for every block inside, no back streets;
+ * - the **offices spread** through the whole grid among the apartments, not
+ *   stacked on the middle crossing: more kerb to arrive at, and more people
+ *   living within a walk of their desk (short trips are made on foot, and
+ *   half of apartment households keep no car: see traffic.ts).
+ */
+function buildDowntown(w: World): void {
   const net = w.net;
   const P = (x: number, y: number) => ({ x, y });
-  // Downtown: a grid of 150 m blocks, avenues round the edge and through the middle.
-  const xs = [-950, -800, -650, -500, -350, -200, -50], ys = [-450, -300, -150, 0, 150, 300, 450];
-  const big = (k: number) => k === 0 || k === 3 || k === 6;
-  xs.forEach((x, k) => w.addRoad(straight(P(x, ys[0]), P(x, ys[6])), big(k) ? 'avenue' : 'street', 0));
-  ys.forEach((y, k) => w.addRoad(straight(P(xs[0], y), P(xs[6], y)), big(k) ? 'avenue' : 'street', 0));
+  const before = new Set(net.segs.keys());
+  const edge = (k: number) => k === 0 || k === 6;
+  XS.forEach((x, k) => w.addRoad(straight(P(x, YS[0]), P(x, YS[6])), edge(k) ? 'stroad' : 'avenue', 0));
+  YS.forEach((y, k) => w.addRoad(straight(P(XS[0], y), P(XS[6], y)), edge(k) ? 'stroad' : 'avenue', 0));
   w.commit();
 
-  // Towers in the middle, apartments round them.
   const idx = indexNet(net.snapshot());
-  let k = 0;
+  let k = 0, slot = 0;
   for (const seg of [...net.segs.values()]) {
+    if (before.has(seg.id)) continue;
     const sh = segShape(idx, seg), len = sampleShape(sh, 1).length;
     for (let d = 34; d < len - 34; d += 60) {
       const t = sh.t0 + (sh.t1 - sh.t0) * (d / len), p = net.pointAt(seg, t);
       const far = Math.hypot(p.x - DOWNTOWN.x, p.y - DOWNTOWN.y);
       for (const side of [1, -1] as const) {
-        const b = planBuilding(net, far < 250 ? 'tower' : 'apartments', seg, t, side, 4000 + k++ * 7919);
+        // Towers thin out from the middle: every lot at the centre, one in three by the ring.
+        const tower = far < 170 || (far < 480 && slot % (far < 330 ? 2 : 3) === 0);
+        slot++;
+        const b = planBuilding(net, tower ? 'tower' : 'apartments', seg, t, side, 4000 + k++ * 7919);
         if (!blocked(net, b, w.buildings.values())) w.place(b);
       }
     }
+    const m = net.pointAt(seg, 0.5);
+    if (zoneable(seg)) setZone(seg, 0, Math.hypot(m.x - DOWNTOWN.x, m.y - DOWNTOWN.y) < 330 ? 'office' : 'res-high');
   }
-  for (const s of net.segs.values()) {
-    if (!zoneable(s)) continue;
-    const p = net.pointAt(s, 0.5);
-    setZone(s, 0, Math.hypot(p.x - DOWNTOWN.x, p.y - DOWNTOWN.y) < 290 ? 'office' : 'res-high');
+  // Every crossing gives way by road rank, no lights: measured, a grid of signals this tight loses a third of its speed.
+  for (const n of net.nodes.values()) if (n.x >= XS[0] - 1 && n.x <= XS[6] + 1 && n.y >= YS[0] - 1 && n.y <= YS[6] + 1 && net.segsAt(n.id).length >= 3) n.control = 'priority';
+  net.version++;
+  w.downtownDesign = DOWNTOWN_DESIGN;
+}
+
+/** The regional avenues carry every suburb's commuters: three lanes each way at least (anyone may add more). */
+function widenRegionalAvenues(w: World): void {
+  const net = w.net;
+  for (const sg of [...net.segs.values()]) {
+    const m = net.pointAt(sg, 0.5);
+    const outside = m.x < XS[0] || m.x > XS[6] || m.y < YS[0] || m.y > YS[6];
+    if (sg.type === 'avenue' && outside && (Math.abs(m.y) < 2 || Math.abs(m.x - DOWNTOWN.x) < 2) && sg.lanes < 3) net.setLanes(sg.id, 3);
   }
+}
+
+/**
+ * Replace the downtown of a saved region with the current design: everything
+ * inside the grid goes (roads, buildings) and is built again. The rest of the
+ * region, and everybody's land, is untouched. Returns false (and changes
+ * nothing) if a player holds land inside it.
+ */
+export function rebuildDowntown(w: World): boolean {
+  const inside = (x: number, y: number, pad = 0) => x > XS[0] - pad && x < XS[6] + pad && y > YS[0] - pad && y < YS[6] + pad;
+  if (w.plots) for (const k of w.plots.owner.keys()) { const c = w.plots.corner(k); if (inside(c.x + 250, c.y + 250, -1)) return false; }
+  for (const b of [...w.buildings.values()]) if (inside(b.ox + b.vx * b.d / 2, b.oy + b.vy * b.d / 2, 60)) w.buildings.delete(b.id);
+  for (const s of [...w.net.segs.values()]) { const p = w.net.pointAt(s, 0.5); if (inside(p.x, p.y, 1)) w.net.removeSeg(s.id); }
+  w.routes = w.routes.filter((r) => !r.stops.some((p) => inside(p.x, p.y, 1)));
+  // The four regional avenues end at the old grid's edge. Take up each one's last piece and lay it again once the
+  // new grid is down, so that it joins the ring properly.
+  const gates = [{ x: XS[0], y: 0 }, { x: XS[6], y: 0 }, { x: DOWNTOWN.x, y: YS[0] }, { x: DOWNTOWN.x, y: YS[6] }];
+  const stubs: { c: ReturnType<typeof straight>; type: RoadTypeId; lanes: number; bridge?: string }[] = [];
+  for (const g of gates) {
+    const n = w.net.nearestNode(g, 2);
+    if (!n) continue;
+    for (const s of w.net.segsAt(n.id)) { stubs.push({ c: w.net.cubic(s), type: s.type, lanes: s.lanes }); w.net.removeSeg(s.id); }
+  }
+  buildDowntown(w);
+  for (const st of stubs) for (const id of w.addRoad(st.c, st.type, 0)) w.net.setLanes(id, st.lanes);
+  for (const n of w.net.nodes.values()) if (gates.some((g) => Math.hypot(g.x - n.x, g.y - n.y) < 2)) n.control = 'priority';
+  widenRegionalAvenues(w);
+  splitAtPlotBorders(w.net);
+  w.commit();
+  return true;
+}
+
+export function buildRegion(w: World): void {
+  const net = w.net;
+  const P = (x: number, y: number) => ({ x, y });
+  const xs = XS, ys = YS;
+  buildDowntown(w);
 
   // Out to the edges of the map: an avenue each way (bridging whatever water is in the way) and a highway to the west.
   w.addRoad(straight(P(xs[0], 0), P(-4700, 0)), 'avenue', 0);
   w.addRoad(straight(P(xs[6], 0), P(4300, 0)), 'avenue', 0);
   w.addRoad(straight(P(DOWNTOWN.x, ys[6]), P(DOWNTOWN.x, 4300)), 'avenue', 0);
   w.addRoad(straight(P(DOWNTOWN.x, ys[0]), P(DOWNTOWN.x, -4700)), 'avenue', 0);
+  widenRegionalAvenues(w);
+  for (const n of net.nodes.values()) if ([[xs[0], 0], [xs[6], 0], [DOWNTOWN.x, ys[0]], [DOWNTOWN.x, ys[6]]].some(([x, y]) => Math.hypot(x - n.x, y - n.y) < 2)) n.control = 'priority';
   w.addRoad(straight(P(-2000, -4700), P(-2000, 4700)), 'highway', 1);
   const plan = w.planInterchange('diamond', P(-2000, 0), false);
   if (typeof plan !== 'string') w.buildInterchange(plan);

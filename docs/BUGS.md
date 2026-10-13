@@ -47,6 +47,18 @@ does not do yet is in `docs/ONLINE.md`.
 
 ## Plots and the region
 
+- **A saved region gets the current downtown once, automatically**, when the
+  server starts (roads and buildings inside the grid are replaced; nothing
+  else). It is skipped, with a line in the log, if a player holds a plot
+  inside downtown.
+- **Regional avenues jam before downtown does.** By design, but the default
+  control where a suburb's avenue meets a regional avenue is traffic lights,
+  which is the first thing to clog. Players can change it to priority.
+- **People who walk are not drawn**, and a walker whose next trip is a long
+  one is given a lift with their car, as bus riders are.
+- **Approval still expects 40 km/h**, which a downtown of 150 m blocks never
+  reaches at rush hour; a region with few suburbs sits near 60 to 70%.
+
 - **An interchange only checks that its centre is on your land**, so its
   ramps can be built across a neighbour's plot (single-player Region; online
   every ramp is checked).

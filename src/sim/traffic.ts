@@ -68,6 +68,9 @@ const TRUCK_RUNS = 5; // deliveries a truck tries to make in a day
 const BUS_CAP = 60;
 const WALK = 450; // metres people will walk to a stop
 const WALK_SPEED = 1.4;
+/** Apartment households with a car, out of ten. */
+const APARTMENT_CARS = 5;
+const WALK_TRIP_MIN = 250, WALK_TRIP_MAX = 600; // how far people will walk a whole trip (it varies by person)
 const BUS_SPEED = 7; // average, including stops
 const TRANSIT_BIAS = 1.3; // car culture: a bus trip must beat the car by this factor
 const WAIT_MAX = 900; // seconds before a waiting rider gives up and calls a taxi
@@ -472,7 +475,9 @@ export class TrafficSim {
     B.forEach((b, bi) => {
       if (b.households <= 0) return;
       for (let h = 0; h < b.households; h++) {
-        const drivers = 1 + (hashInt(b.id * 7 + h) % 10 < 3 ? 1 : 0);
+        // Houses have a car or two each. In an apartment block some households have none: they walk, or take the bus.
+        const roll = hashInt(b.id * 7 + h) % 10;
+        const drivers = b.kind === 'apartments' ? (roll < APARTMENT_CARS ? 1 : 0) : 1 + (roll < 3 ? 1 : 0);
         for (let k = 0; k < drivers; k++) {
           keys.push(`${b.id}:${h}:${k}`);
           homes.push(bi);
@@ -1147,6 +1152,7 @@ export class TrafficSim {
       const dest = this.resolveDest(i, L.dest);
       if (dest < 0 || dest === this.at[i]) { this.advanceLeg(i); continue; }
       let p = this.pending[i];
+      if (!p && i < this.nCars && this.walks(i, this.at[i], dest)) continue;
       if (!p) {
         // Mode choice: the bus if it is competitive (or the car isn't here), else drive; a taxi as last resort.
         const carHere = this.carAt[i] === this.at[i];
@@ -1577,6 +1583,30 @@ export class TrafficSim {
     this.tripEma += (tt - this.tripEma) * 0.02;
     this.advanceLeg(p);
   }
+
+  /**
+   * A short trip is made on foot: the car stays where it is parked and never
+   * touches the road. How far counts as short differs from person to person
+   * (250 to 600 m as the crow flies). This is what lets a dense downtown work:
+   * the people who live a few blocks from the office are not in the traffic,
+   * and the people who drive in from the suburbs are.
+   */
+  private walks(i: number, from: number, dest: number): boolean {
+    const a = this.buildings[from], b = this.buildings[dest];
+    if (!a || !b || !this.walking) return false;
+    const d = Math.hypot(a.x - b.x, a.y - b.y);
+    if (d > WALK_TRIP_MIN + (hashInt(i * 31 + 7) % 1000) / 1000 * (WALK_TRIP_MAX - WALK_TRIP_MIN)) return false;
+    this.walked++;
+    this.at[i] = dest;
+    if (dest !== this.home[i] && dest !== this.work[i]) this.visits[dest]++;
+    this.advanceLeg(i);
+    if (this.nextT[i] !== Infinity) this.nextT[i] += (d * 1.3) / WALK_SPEED; // (streets aren't straight lines)
+    return true;
+  }
+  /** Trips made on foot so far. */
+  walked = 0;
+  /** Whether anyone walks (tests of driving turn it off: their towns are a few hundred metres across). */
+  walking = true;
 
   /** No car and no bus: somebody gives them a lift (and the car comes along, to keep things simple). */
   private taxi(i: number, dest: number): void {

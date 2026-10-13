@@ -57,7 +57,7 @@ Online play, the server and deploying it: [docs/ONLINE.md](docs/ONLINE.md).
 | Map of the region | Bottom right (the map button on a phone): click to go there |
 | Pause | Space |
 
-## What's in the game so far (roadmap V0–V23)
+## What's in the game so far (roadmap V0–V24)
 
 - Free-form Bézier roads: street, avenue, stroad, highway (drawn as two
   one-way carriageways) and ramps; automatic junctions where roads cross at

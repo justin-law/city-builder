@@ -183,6 +183,30 @@ distance) and a daily schedule:
 - Fuel: cars burn fuel with distance; a low tank adds a gas station stop.
   (Planned.)
 
+## 6b. Walking, and households without a car
+
+- **Short trips are walked.** If a trip is shorter than the person's own
+  limit (250 to 600 m as the crow flies, fixed per person), nobody drives: the
+  person arrives after the walk and the car stays parked. A shop visited on
+  foot still counts as a customer.
+- **Half of apartment households keep no car.** Houses have one or two.
+- Together these are what let a dense downtown work. Measured on the shared
+  region's downtown with nothing else on the map, 06:00 to 10:00:
+
+| Downtown | Rush-hour speed | Notes |
+|---|---|---|
+| First design: towers stacked on the middle crossing, back streets, everybody drives | 6 km/h | Gridlock: 480 trips finished in 2.5 hours, 2,000 cars stuck |
+| + walking, + car-free apartment households | 12 km/h | Moves, slowly |
+| + two-lane streets | 20 km/h | |
+| Current design (ring of stroads, avenues inside, offices spread, give-way crossings) | 33 km/h | 43 km/h by mid-morning |
+
+  With suburbs feeding it (houses on plots along two of the avenues), the
+  downtown itself stayed at 27 to 40 km/h up to twenty plots; the queues
+  form on the regional avenues and at the suburbs' own junctions, which is
+  where players can do something about them.
+- A grid of signals at 150 m spacing was a third slower than give-way
+  crossings at every load tried: downtown's junctions are set to priority.
+
 ## 7. Induced demand
 
 The city remembers how long recent trips took. When the average trip gets

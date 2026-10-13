@@ -31,7 +31,7 @@ function smallTown(houses = 12) {
 describe('traffic simulation', () => {
   it('creates drivers for households, parked at home', () => {
     const { net, buildings } = smallTown();
-    const sim = new TrafficSim();
+    const sim = drivingSim();
     sim.setWorld(toWorld(net, buildings));
     expect(sim.n).toBeGreaterThanOrEqual(12);
     expect(sim.stats().driving).toBe(0);
@@ -39,7 +39,7 @@ describe('traffic simulation', () => {
 
   it('runs a full day of parking-to-parking trips without errors', () => {
     const { net, buildings } = smallTown(16);
-    const sim = new TrafficSim();
+    const sim = drivingSim();
     sim.setWorld(toWorld(net, buildings));
     let maxDriving = 0, trips = 0;
     const steps = (24 * 3600) / CLOCK_SCALE / SIM_DT; // one game day
@@ -56,7 +56,7 @@ describe('traffic simulation', () => {
 
   it('never lets cars on the same lane overlap', () => {
     const { net, buildings } = smallTown(24);
-    const sim = new TrafficSim();
+    const sim = drivingSim();
     sim.setWorld(toWorld(net, buildings));
     // jump to the morning rush
     sim.gameTime = 7 * 3600;
@@ -74,7 +74,7 @@ describe('traffic simulation', () => {
 
   it('parks arriving cars in the destination lot', () => {
     const { net, buildings } = smallTown(16);
-    const sim = new TrafficSim();
+    const sim = drivingSim();
     sim.setWorld(toWorld(net, buildings));
     const office = buildings.findIndex((b) => b.kind === 'office');
     for (let k = 0; k < (5 * 3600) / 60 / 0.1; k++) sim.step(); // 06:00 → 11:00
@@ -86,7 +86,7 @@ describe('driver behaviour', () => {
   it('overtakes slow traffic on multi-lane roads (MOBIL) without overlaps', () => {
     const { net, buildings } = smallTown(24);
     for (const s of net.segs.values()) if (s.type === 'avenue') net.setLanes(s.id, 3);
-    const sim = new TrafficSim();
+    const sim = drivingSim();
     sim.setWorld(toWorld(net, buildings));
     sim.gameTime = 7 * 3600;
     for (let k = 0; k < 3000; k++) sim.step();
@@ -98,7 +98,7 @@ describe('driver behaviour', () => {
     const { net, buildings } = smallTown(16);
     const hit = net.nearestSeg({ x: 200, y: 0 }, 5)!;
     buildings.push(planBuilding(net, 'gas', hit.seg, hit.t, 1, 5));
-    const sim = new TrafficSim();
+    const sim = drivingSim();
     sim.setWorld(toWorld(net, buildings));
     for (let i = 0; i < sim.n; i++) sim.fuel[i] = 9; // everyone nearly empty
     const before = sim.fuel.reduce((m, f) => m + f, 0);
@@ -117,7 +117,7 @@ describe('buses', () => {
     const tower = planBuilding(net, 'tower', hit.seg, hit.t, 1, 3);
     tower.spaces = tower.spaces.filter((sp) => !sp.hidden).slice(0, 12); // no underground garage here
     buildings.push(tower);
-    const sim = new TrafficSim();
+    const sim = drivingSim();
     const w = toWorld(net, buildings);
     // A loop: up the street past the houses, along the avenue to the office.
     w.routes = [{ id: 1, buses: 2, stops: [{ x: 303, y: 360 }, { x: 303, y: 180 }, { x: 330, y: 3 }, { x: 520, y: 3 }] }];
@@ -144,7 +144,7 @@ describe('buses', () => {
 describe('world rebuilds', () => {
   it('keeps cars on the road when only buildings change', () => {
     const { net, buildings } = smallTown(24);
-    const sim = new TrafficSim();
+    const sim = drivingSim();
     const w1 = { ...toWorld(net, buildings), netVersion: 7 };
     sim.setWorld(w1);
     sim.gameTime = 7 * 3600;
@@ -167,7 +167,7 @@ describe('world rebuilds', () => {
 
   it('keeps cars driving when a junction gets traffic lights', () => {
     const { net, buildings } = smallTown(24);
-    const sim = new TrafficSim();
+    const sim = drivingSim();
     sim.setWorld({ ...toWorld(net, buildings), netVersion: 1 });
     sim.gameTime = 7 * 3600;
     for (let k = 0; k < 6000 && sim.stats().driving < 4; k++) sim.step();
@@ -180,3 +180,10 @@ describe('world rebuilds', () => {
     for (let i = 0; i < sim.n; i++) expect(Number.isFinite(sim.s[i])).toBe(true);
   });
 });
+
+/** A simulation in which nobody walks: these towns are small enough that everybody would. */
+function drivingSim(): TrafficSim {
+  const sim = new TrafficSim();
+  sim.walking = false;
+  return sim;
+}

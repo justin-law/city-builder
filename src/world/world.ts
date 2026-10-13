@@ -49,6 +49,8 @@ export class World {
   career: Career | null = null;
   /** Land ownership, in the shared region only (elsewhere you may build anywhere). */
   plots: Plots | null = null;
+  /** Which design of downtown this region has (the shared region only; see region.ts). */
+  downtownDesign = 0;
   routes: BusRoute[] = [];
   private nextRoute = 1;
 
@@ -229,7 +231,7 @@ export class World {
   }
 
   saveState() {
-    return { seed: this.seed, nextRoute: this.nextRoute, plots: this.plots?.save() ?? null, terrain: [...terrainStamps()] as Stamp[] | undefined, goals: this.goals.save() as ReturnType<Goals['save']> | undefined };
+    return { seed: this.seed, nextRoute: this.nextRoute, plots: this.plots?.save() ?? null, terrain: [...terrainStamps()] as Stamp[] | undefined, goals: this.goals.save() as ReturnType<Goals['save']> | undefined, downtown: this.downtownDesign as number | undefined };
   }
 
   loadState(o: ReturnType<World['saveState']>): void {
@@ -238,6 +240,7 @@ export class World {
     if (o.plots) (this.plots ??= new Plots()).load(o.plots);
     setTerrain(o.terrain ?? []);
     this.goals.load(o.goals);
+    this.downtownDesign = o.downtown ?? (o.plots ? 1 : 0);
   }
 
   // ------------------------------------------------------------ transit
