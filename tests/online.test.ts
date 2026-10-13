@@ -1,3 +1,4 @@
+import { centreOf } from '../src/world/buildings';
 import { describe, expect, it } from 'vitest';
 import { straight } from '../src/net/geometry';
 import { Fleet } from '../src/online/client';
@@ -71,7 +72,7 @@ describe('online play', () => {
     expect(homes()).toBeGreaterThan(8);
     expect([...w.buildings.values()].some((b) => b.kind === 'shops')).toBe(true);
     // All of it on Ann's plot.
-    for (const b of w.buildings.values()) if (!downtown.has(b.id) && (b.kind === 'house' || b.kind === 'rowhouse' || b.kind === 'shops')) expect(w.plots!.as('ann').owns({ x: b.ox + b.vx * b.d / 2, y: b.oy + b.vy * b.d / 2 })).toBe(true);
+    for (const b of w.buildings.values()) if (!downtown.has(b.id) && (b.kind === 'house' || b.kind === 'rowhouse' || b.kind === 'shops')) expect(w.plots!.as('ann').owns(centreOf(b))).toBe(true);
   });
 
   it("leaves the streets to the plot's owner, finds the free frontage in a full town, and can say why a road is idle", () => {

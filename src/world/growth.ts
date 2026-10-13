@@ -2,7 +2,7 @@ import { dist, mul, right, tangent, type V2 } from '../net/geometry';
 import type { RSeg } from '../net/network';
 import { ROAD_TYPES } from '../net/roadTypes';
 import { MAP_HALF } from '../config';
-import { blocked, curveSamples, isIndustry, KINDS, planBuilding, setTowerScale, type Building, type BuildingKind } from './buildings';
+import { blocked, type Building, type BuildingKind, centreOf, curveSamples, isIndustry, KINDS, planBuilding, setTowerScale } from './buildings';
 import type { World } from './world';
 import { zoneAllows, zoneOf, type ZoneId } from './zoning';
 import { layPod } from './suburb';
@@ -416,7 +416,7 @@ export class Growth {
   /** In the shared region, developers only build on land the player holds (and downtown, which fills itself in). */
   private landOk(b: Building): boolean {
     const plots = this.world.plots;
-    return !plots || plots.growOk({ x: b.ox + b.vx * b.d / 2, y: b.oy + b.vy * b.d / 2 });
+    return !plots || plots.growOk(centreOf(b));
   }
 
   /** A developer lays a new pod of streets and cul-de-sacs off an avenue (or street) and fills it with houses. */
@@ -447,7 +447,7 @@ export class Growth {
       const b = planBuilding(w.net, kind, seg, t, side, 1);
       const c = { x: b.ox, y: b.oy };
       if (!inMap(c)) continue;
-      const owner = plots?.ownerAt({ x: b.ox + b.vx * b.d / 2, y: b.oy + b.vy * b.d / 2 });
+      const owner = plots?.ownerAt(centreOf(b));
       if (plots && (!owner || this.deals.some((d) => d.kind === kind && d.for === owner))) continue;
       const nb = this.nearby(c, 600);
       if (nb.some((o) => o.kind === kind) || blocked(w.net, b, nb)) continue;

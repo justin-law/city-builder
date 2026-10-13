@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { straight } from '../src/net/geometry';
-import { isUtility } from '../src/world/buildings';
+import { centreOf, isUtility } from '../src/world/buildings';
 import { INFLUENCE, Plots, PLOT, splitAtPlotBorders } from '../src/world/plots';
 import { buildRegion } from '../src/world/region';
 import { World } from '../src/world/world';
@@ -106,7 +106,7 @@ describe('plots', () => {
     const homes = [...w.buildings.values()].filter((b) => b.kind === 'house');
     expect(homes.length).toBeGreaterThan(0);
     expect(w.buildings.size).toBeGreaterThan(before);
-    for (const b of homes) expect(plots.owns({ x: b.ox + b.vx * b.d / 2, y: b.oy + b.vy * b.d / 2 })).toBe(true);
+    for (const b of homes) expect(plots.owns(centreOf(b))).toBe(true);
 
     const again = new World();
     again.loadState(JSON.parse(JSON.stringify(w.saveState())));

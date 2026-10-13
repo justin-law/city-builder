@@ -8,7 +8,7 @@ import { LEVEL_H } from '../config';
 import { bez, closest, cubicLength, minRadius, offsetCubic, quadToCubic, straight, tangent, type Cubic, type V2 } from '../net/geometry';
 import type { RNode, RSeg } from '../net/network';
 import { ROAD_TYPES, roadWidth, highwaySpacing, type RoadTypeId } from '../net/roadTypes';
-import { isUtility, KINDS, lotCorners, type Building, type BuildingKind } from '../world/buildings';
+import { type Building, type BuildingKind, centreOf, isUtility, KINDS, lotCorners } from '../world/buildings';
 import type { World } from '../world/world';
 import { INTERCHANGES, type InterchangeKind, type PlannedRamp } from '../world/interchange';
 import { bridgeCost, fmt, RATES, roadCost, tunnelCost } from '../world/economy';
@@ -227,6 +227,26 @@ export class Tools {
     return { x: r.left + r.width / 2, y: r.top + r.height * 0.44 };
   }
 
+  /** A stroke of zoning is over: commit it as one undo step and say what will build there (or why nothing was zoned). */
+  private endZoneStroke(): void {
+    if (this.zonePainted) {
+      this.world.commit();
+      this.ev.onMessage(this.zoneType === 'none' ? 'Zoning cleared.' : zoneNote(this.zoneType, this.zonedRoad));
+    } else if (this.zoneRefused) this.ev.onMessage(this.zoneRefused, true);
+    this.zonePainted = 0;
+    this.zoneRefused = null;
+  }
+
+  /** A stroke of filling or digging is over: one undo step, and the bill. */
+  private endTerrainStroke(): void {
+    const note = this.terrainNote;
+    if (note.n) {
+      this.world.commit();
+      this.ev.onMessage(`${this.tool === 'fill' ? 'Land filled in' : 'Water dug out'} for $${fmt(note.spent)}.`);
+    } else if (note.refused) this.ev.onMessage(note.refused, true);
+    this.terrainNote = { spent: 0, refused: null, n: 0 };
+  }
+
   /** Use the tool at the crosshair (the Place button). */
   placeAtAim(): void {
     const a = this.aimPoint();
@@ -235,17 +255,12 @@ export class Tools {
     if (this.tool === 'zone') {
       this.zonePainted = 0; this.zoneRefused = null; this.lastZoneSent = '';
       this.paintZone(p);
-      if (this.zonePainted) { this.world.commit(); this.ev.onMessage(this.zoneType === 'none' ? 'Zoning cleared.' : zoneNote(this.zoneType, this.zonedRoad)); }
-      else if (this.zoneRefused) this.ev.onMessage(this.zoneRefused, true);
-      this.zonePainted = 0;
+      this.endZoneStroke();
     } else if (this.tool === 'fill' || this.tool === 'dig') {
       this.terrainNote = { spent: 0, refused: null, n: 0 };
       this.lastStamp = null;
       this.paintTerrain(p);
-      const note = this.terrainNote;
-      if (note.n) { this.world.commit(); this.ev.onMessage(`${this.tool === 'fill' ? 'Land filled in' : 'Water dug out'} for $${fmt(note.spent)}.`); }
-      else if (note.refused) this.ev.onMessage(note.refused, true);
-      this.terrainNote = { spent: 0, refused: null, n: 0 };
+      this.endTerrainStroke();
     } else this.click(p);
     this.refresh();
   }
@@ -356,24 +371,8 @@ export class Tools {
       if (p && this.tool === 'zone') this.paintZone(p);
       if (p && (this.tool === 'fill' || this.tool === 'dig')) this.paintTerrain(p);
     }
-    if (this.tool === 'zone' && d?.button === 0) {
-      if (this.zonePainted) {
-        this.world.commit(); // one undo step per stroke
-        this.ev.onMessage(this.zoneType === 'none' ? 'Zoning cleared.' : zoneNote(this.zoneType, this.zonedRoad));
-      } else if (this.zoneRefused) this.ev.onMessage(this.zoneRefused, true);
-      this.zonePainted = 0;
-      this.zoneRefused = null;
-      return;
-    }
-    if ((this.tool === 'fill' || this.tool === 'dig') && d?.button === 0) {
-      const note = this.terrainNote;
-      if (note.n) {
-        this.world.commit(); // one undo step per stroke
-        this.ev.onMessage(`${this.tool === 'fill' ? 'Land filled in' : 'Water dug out'} for $${fmt(note.spent)}.`);
-      } else if (note.refused) this.ev.onMessage(note.refused, true);
-      this.terrainNote = { spent: 0, refused: null, n: 0 };
-      return;
-    }
+    if (this.tool === 'zone' && d?.button === 0) { this.endZoneStroke(); return; }
+    if ((this.tool === 'fill' || this.tool === 'dig') && d?.button === 0) { this.endTerrainStroke(); return; }
     if (!d || d.moved) return;
     if (d.button === 2) { this.pts = []; this.refresh(); return; }
     if (d.button !== 0) return;
@@ -617,7 +616,7 @@ export class Tools {
         const b = w.buildingAt(p);
         if (w.plots) {
           const hitRoad = b ? null : w.net.nearestSeg(p, 4);
-          const at = b ? { x: b.ox + b.vx * b.d / 2, y: b.oy + b.vy * b.d / 2 } : hitRoad ? w.net.pointAt(hitRoad.seg, 0.5) : null;
+          const at = b ? centreOf(b) : hitRoad ? w.net.pointAt(hitRoad.seg, 0.5) : null;
           if (!at) break;
           const err = (hitRoad && w.plots.shared(at) ? 'That road is shared: nobody owns it, and nobody may remove it.' : null) ?? w.plots.landError(at) ?? w.plots.downtownFee(at);
           if (err) { this.ev.onMessage(err, true); break; }
@@ -709,7 +708,7 @@ export class Tools {
         const plan = w.planAt(this.tool as BuildingKind, p);
         if (!plan) { this.ev.onMessage('Must face a street, avenue or stroad', true); break; }
         if (!plan.ok) { this.ev.onMessage('Blocked by a road or another lot', true); break; }
-        const centre = { x: plan.b.ox + plan.b.vx * plan.b.d / 2, y: plan.b.oy + plan.b.vy * plan.b.d / 2 };
+        const centre = centreOf(plan.b);
         const land = w.plots ? w.plots.landError(centre) ?? w.plots.downtownFee(centre) : null;
         if (land) { this.ev.onMessage(land, true); break; }
         if (isUtility(plan.b.kind)) { // utilities are public works: the city pays to build them

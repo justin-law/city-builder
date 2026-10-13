@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import type { Building } from '../world/buildings';
+import { isCityBlock, isCityInfill, type Building } from '../world/buildings';
 import { MeshBuilder } from './meshBuilder';
 import { waterDepth } from '../world/water';
 
@@ -15,7 +15,7 @@ const MIN_LOTS = 3;
 const PAVING = '#cbc3b2';
 
 // Shop rows get their own plazas but don't pave the neighbourhood around them.
-const isUrban = (b: Building) => b.kind === 'tower' || b.kind === 'apartments';
+const isUrban = (b: Building) => isCityBlock(b.kind);
 // (rowhouses among towers are city terraces: their back yards are paved courts like everything round them)
 const isYard = (b: Building) => b.kind === 'house';
 const key = (i: number, j: number) => (i + 4096) * 8192 + (j + 4096);
@@ -29,7 +29,7 @@ export function urbanCells(buildings: Iterable<Building>): Set<number> {
   // a street of rowhouses in a suburb keeps its grass.
   const big = new Map<number, number>();
   for (const b of list) {
-    const small = b.kind === 'rowhouse' || b.kind === 'shops' || b.kind === 'smalloffice' || b.kind === 'storefront' || b.kind === 'walkup';
+    const small = isCityInfill(b.kind);
     if (!isUrban(b) && !small) continue;
     const cx = b.ox + b.vx * b.d / 2, cy = b.oy + b.vy * b.d / 2;
     const ci = Math.floor(cx / URBAN_CELL), cj = Math.floor(cy / URBAN_CELL);

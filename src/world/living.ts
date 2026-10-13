@@ -1,6 +1,6 @@
 import { MAP_HALF } from '../config';
 import { bez, cubicLength, type V2 } from '../net/geometry';
-import { isHome, isUtility, type Building, type BuildingKind } from './buildings';
+import { type Building, type BuildingKind, centreOf, isHome, isUtility } from './buildings';
 import type { World } from './world';
 
 /**
@@ -110,7 +110,7 @@ export class Living {
 
   /** What a home's desirability is made of (each part is points added to the total). */
   parts(b: Building, inp: { segVolume: Map<number, number>; avgTrip: number }, near: { shops: V2[]; schools: V2[] }): DesireParts {
-    const p = { x: b.ox + b.vx * b.d / 2, y: b.oy + b.vy * b.d / 2 };
+    const p = centreOf(b);
     const within = (list: V2[], r: number) => list.some((q) => Math.abs(q.x - p.x) < r && Math.abs(q.y - p.y) < r && Math.hypot(q.x - p.x, q.y - p.y) < r);
     return {
       base: b.kind === 'house' ? 62 : 58,
@@ -126,7 +126,7 @@ export class Living {
   hour(inp: { segVolume: Map<number, number>; avgTrip: number }): void {
     this.survey(inp.segVolume);
     const all = [...this.world.buildings.values()];
-    const centre = (b: Building) => ({ x: b.ox + b.vx * b.d / 2, y: b.oy + b.vy * b.d / 2 });
+    const centre = (b: Building) => (centreOf(b));
     const near = {
       shops: all.filter((b) => b.kind === 'megamart' || b.kind === 'strip' || b.kind === 'shops' || b.kind === 'storefront').map(centre),
       schools: all.filter((b) => b.kind === 'school').map(centre),

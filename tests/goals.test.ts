@@ -1,3 +1,4 @@
+import { centreOf } from '../src/world/buildings';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -47,7 +48,7 @@ describe('goals', () => {
     expect(paid.length).toBe(n); // not paid twice
 
     // The houses go; the tier stays. Other players' towns don't count as hers.
-    for (const b of [...w.buildings.values()]) if (w.plots!.ownerAt({ x: b.ox + b.vx * b.d / 2, y: b.oy + b.vy * b.d / 2 }) === 'ann') w.buildings.delete(b.id);
+    for (const b of [...w.buildings.values()]) if (w.plots!.ownerAt(centreOf(b)) === 'ann') w.buildings.delete(b.id);
     hour();
     expect(g.view('ann').tier).toBe(1);
     expect(g.view('bob')).toMatchObject({ tier: 0, request: null });

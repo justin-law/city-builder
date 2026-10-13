@@ -5,7 +5,7 @@ import type { RoadNetwork } from '../net/network';
 import { roadWidth } from '../net/roadTypes';
 import { ROAD_TYPES, type RoadTypeId } from '../net/roadTypes';
 import type { SimStats } from '../sim/traffic';
-import { isHome, type Building, type BuildingKind } from './buildings';
+import { type Building, type BuildingKind, centreOf, isHome } from './buildings';
 import { BAND_TAX } from './living';
 
 /** Money is per game day unless noted. Tuned so a kilometre of avenue is about ten days of a small town's income. */
@@ -252,7 +252,7 @@ export class Economy {
     for (const b of buildings.values()) {
       if (!isHome(b.kind)) continue;
       houses++;
-      const p = { x: b.ox + b.vx * b.d / 2, y: b.oy + b.vy * b.d / 2 };
+      const p = centreOf(b);
       if (samples.some((pts) => pts.some((q) => dist(q, p) < 80))) near++;
     }
     const share = houses ? near / houses : 0;

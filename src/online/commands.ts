@@ -1,7 +1,7 @@
 import { bez, cubicLength, tangent, type Cubic, type V2 } from '../net/geometry';
 import { BRIDGES, type BridgeChoice, type BridgeStyle } from '../net/bridges';
 import { ROAD_TYPES, type RoadTypeId } from '../net/roadTypes';
-import { blocked, isUtility, KINDS, type BuildingKind } from '../world/buildings';
+import { blocked, type BuildingKind, centreOf, isUtility, KINDS } from '../world/buildings';
 import { bridgeCost, fmt, RATES, roadCost, tunnelCost } from '../world/economy';
 import { INTERCHANGES, type InterchangeKind } from '../world/interchange';
 import { PLOT_CLASSES } from '../world/plots';
@@ -53,7 +53,6 @@ export const placeCost = (kind: BuildingKind) => (isUtility(kind) ? KINDS[kind].
 export const ROUNDABOUT_COST = 150_000;
 const MAX_ROUTES = 8;
 
-const centreOf = (b: { ox: number; oy: number; vx: number; vy: number; d: number }): V2 => ({ x: b.ox + b.vx * b.d / 2, y: b.oy + b.vy * b.d / 2 });
 const finite = (p: V2 | undefined): p is V2 => !!p && Number.isFinite(p.x) && Number.isFinite(p.y);
 
 /**

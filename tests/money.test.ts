@@ -1,3 +1,4 @@
+import { centreOf } from '../src/world/buildings';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -113,7 +114,7 @@ describe('money online', () => {
   it('pays each player from their own land, and stops fifteen minutes after they leave', () => {
     const { w } = annsTown(), p = w.plots!;
     run(w, 'ann', { t: 'subdivide', p: { x: -3750, y: 200 } });
-    const homes = [...w.buildings.values()].filter((b) => p.ownerAt({ x: b.ox + b.vx * b.d / 2, y: b.oy + b.vy * b.d / 2 }) === 'ann').length;
+    const homes = [...w.buildings.values()].filter((b) => p.ownerAt(centreOf(b)) === 'ann').length;
     expect(homes).toBeGreaterThan(10);
     const t = new Treasury(w);
     const start = p.cashOf('ann');
@@ -141,7 +142,7 @@ describe('money online', () => {
     // Sales tax goes to whoever holds the shop's land; money survives a save.
     const shop = run(w, 'ann', { t: 'place', kind: 'burger', p: { x: -3600, y: 30 } });
     expect(shop.ok).toBe(true);
-    const burger = [...w.buildings.values()].find((b) => b.kind === 'burger' && p.ownerAt({ x: b.ox + b.vx * b.d / 2, y: b.oy + b.vy * b.d / 2 }) === 'ann')!;
+    const burger = [...w.buildings.values()].find((b) => b.kind === 'burger' && p.ownerAt(centreOf(b)) === 'ann')!;
     t.step(900, 60, new Set(['ann']), [[burger.id, 0]]);
     const cash = p.cashOf('ann');
     t.step(1, 0.07, new Set(['ann']), [[burger.id, 10]]);

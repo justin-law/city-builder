@@ -1,3 +1,4 @@
+import { centreOf } from './buildings';
 import { cubicLength } from '../net/geometry';
 import { ROAD_TYPES } from '../net/roadTypes';
 import { RATES } from './economy';
@@ -39,7 +40,7 @@ export class Treasury {
     const of = (who: string) => next.get(who) ?? next.set(who, noFlow()).get(who)!;
     for (const who of new Set(plots.owner.values())) of(who);
     for (const b of w.buildings.values()) {
-      const who = plots.ownerAt({ x: b.ox + b.vx * b.d / 2, y: b.oy + b.vy * b.d / 2 });
+      const who = plots.ownerAt(centreOf(b));
       if (!who) continue;
       const f = of(who);
       f.property += b.households * RATES.houseTax * BAND_TAX[b.wealth ?? 1] + b.jobs * RATES.jobTax;
@@ -75,7 +76,7 @@ export class Treasury {
       this.lastVisits.set(id, v);
       const d = v >= last ? v - last : v; // counts restart when the simulation is given a new world
       const b = d ? w.buildings.get(id) : undefined;
-      const who = b && RATES.sales[b.kind] ? plots.ownerAt({ x: b.ox + b.vx * b.d / 2, y: b.oy + b.vy * b.d / 2 }) : undefined;
+      const who = b && RATES.sales[b.kind] ? plots.ownerAt(centreOf(b)) : undefined;
       if (who) sales.set(who, (sales.get(who) ?? 0) + d * RATES.sales[b!.kind]);
     }
     for (const [id, v] of rides) {

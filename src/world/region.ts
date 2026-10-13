@@ -19,6 +19,9 @@ export { DOWNTOWN };
  */
 /** The downtown grid: 150 m blocks between these lines. The outer lines are the ring. */
 const XS = [-950, -800, -650, -500, -350, -200, -50], YS = [-450, -300, -150, 0, 150, 300, 450];
+/** Where the four regional avenues meet the ring. */
+const GATES = [{ x: XS[0], y: 0 }, { x: XS[6], y: 0 }, { x: DOWNTOWN.x, y: YS[0] }, { x: DOWNTOWN.x, y: YS[6] }];
+const atGate = (n: { x: number; y: number }) => GATES.some((g) => Math.hypot(g.x - n.x, g.y - n.y) < 2);
 /** Bump when the downtown's design changes: a saved region with an older one is rebuilt once (see rebuildDowntown). */
 export const DOWNTOWN_DESIGN = 4; // (4: as 3, with the gaps filled in by shopfronts, walk-ups and terraces) // (3: the same plan as 2, rebuilt with the wider range of towers and apartment blocks)
 
@@ -136,16 +139,15 @@ export function rebuildDowntown(w: World): boolean {
   w.routes = w.routes.filter((r) => !r.stops.some((p) => inside(p.x, p.y, 1)));
   // The four regional avenues end at the old grid's edge. Take up each one's last piece and lay it again once the
   // new grid is down, so that it joins the ring properly.
-  const gates = [{ x: XS[0], y: 0 }, { x: XS[6], y: 0 }, { x: DOWNTOWN.x, y: YS[0] }, { x: DOWNTOWN.x, y: YS[6] }];
   const stubs: { c: ReturnType<typeof straight>; type: RoadTypeId; lanes: number; bridge?: string }[] = [];
-  for (const g of gates) {
+  for (const g of GATES) {
     const n = w.net.nearestNode(g, 2);
     if (!n) continue;
     for (const s of w.net.segsAt(n.id)) { stubs.push({ c: w.net.cubic(s), type: s.type, lanes: s.lanes }); w.net.removeSeg(s.id); }
   }
   buildDowntown(w);
   for (const st of stubs) for (const id of w.addRoad(st.c, st.type, 0)) w.net.setLanes(id, st.lanes);
-  for (const n of w.net.nodes.values()) if (gates.some((g) => Math.hypot(g.x - n.x, g.y - n.y) < 2)) n.control = 'priority';
+  for (const n of w.net.nodes.values()) if (atGate(n)) n.control = 'priority';
   widenRegionalAvenues(w);
   splitAtPlotBorders(w.net);
   w.commit();
@@ -164,7 +166,7 @@ export function buildRegion(w: World): void {
   w.addRoad(straight(P(DOWNTOWN.x, ys[6]), P(DOWNTOWN.x, 4300)), 'avenue', 0);
   w.addRoad(straight(P(DOWNTOWN.x, ys[0]), P(DOWNTOWN.x, -4700)), 'avenue', 0);
   widenRegionalAvenues(w);
-  for (const n of net.nodes.values()) if ([[xs[0], 0], [xs[6], 0], [DOWNTOWN.x, ys[0]], [DOWNTOWN.x, ys[6]]].some(([x, y]) => Math.hypot(x - n.x, y - n.y) < 2)) n.control = 'priority';
+  for (const n of net.nodes.values()) if (atGate(n)) n.control = 'priority';
   w.addRoad(straight(P(-2000, -4700), P(-2000, 4700)), 'highway', 1);
   const plan = w.planInterchange('diamond', P(-2000, 0), false);
   if (typeof plan !== 'string') w.buildInterchange(plan);

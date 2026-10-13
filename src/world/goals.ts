@@ -1,4 +1,4 @@
-import { isHome, type BuildingKind } from './buildings';
+import { centreOf, isHome, isShop } from './buildings';
 import type { World } from './world';
 
 /**
@@ -41,7 +41,6 @@ export interface GoalsView {
   done: number;
 }
 
-const SHOPS = new Set<BuildingKind>(['megamart', 'strip', 'shops', 'storefront', 'burger', 'gas']);
 const STEPS = [10, 25, 50, 100, 150, 200, 300, 400, 600, 800, 1000, 1300, 1600, 2000, 2500, 3000, 4000, 5000];
 const nextStep = (v: number) => STEPS.find((s) => s > v) ?? Math.ceil((v + 1) / 1000) * 1000;
 
@@ -73,9 +72,9 @@ export class Goals {
     for (const who of plots.owner.values()) if (who === player) t.plots++;
     let homes = 0, sum = 0;
     for (const b of w.buildings.values()) {
-      if (plots.ownerAt({ x: b.ox + b.vx * b.d / 2, y: b.oy + b.vy * b.d / 2 }) !== player) continue;
+      if (plots.ownerAt(centreOf(b)) !== player) continue;
       t.households += b.households; t.jobs += b.jobs;
-      if (SHOPS.has(b.kind)) t.shops++;
+      if (isShop(b.kind)) t.shops++;
       if (isHome(b.kind)) { homes++; sum += b.desire ?? 60; if (b.wealth === 2) t.high += b.households; }
     }
     t.desire = homes ? Math.round(sum / homes) : 0;

@@ -10,7 +10,7 @@ import { Growth } from './growth';
 import { Plots } from './plots';
 import { Living } from './living';
 import { Goals } from './goals';
-import { curveSamples, roadOverLot } from './buildings';
+import { centreOf, curveSamples, roadOverLot } from './buildings';
 import { roadWidth } from '../net/roadTypes';
 import { BULB_R } from '../config';
 import { TUNNEL_RAMP, approachLength, autoBridge, type BridgeChoice, type BridgeStyle } from '../net/bridges';
@@ -210,7 +210,7 @@ export class World {
       for (const b of this.buildings.values()) {
         const c = lotCorners(b), reach = r + 4 + Math.hypot(b.w, b.d) / 2;
         if (Math.hypot(b.ox + b.vx * b.d / 2 - p.x, b.oy + b.vy * b.d / 2 - p.y) > reach) continue;
-        if (c.some((q) => dist(q, p) < r + 4) || dist({ x: b.ox + b.vx * b.d / 2, y: b.oy + b.vy * b.d / 2 }, p) < r + 4) return { error: 'A building is in the way.' };
+        if (c.some((q) => dist(q, p) < r + 4) || dist(centreOf(b), p) < r + 4) return { error: 'A building is in the way.' };
       }
       for (const s of this.net.segs.values()) {
         if (s.bridge || s.tunnel) continue;

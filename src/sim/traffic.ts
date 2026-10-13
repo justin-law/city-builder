@@ -1,8 +1,10 @@
+import type { BuildingKind } from '../world/buildings';
 import { CAR_LEN, CLOCK_SCALE, DAY_START, IDM, SIM_DT } from '../config';
 import { buildLaneGraph, pieceAt, projectOnPiece, type LaneGraph, type Piece } from '../net/lanes';
 import type { NetSnapshot } from '../net/network';
 
-export type SimKind = 'house' | 'rowhouse' | 'apartments' | 'megamart' | 'office' | 'tower' | 'strip' | 'shops' | 'burger' | 'gas' | 'school' | 'warehouse' | 'factory' | 'power' | 'waterworks' | 'landfill' | 'smalloffice' | 'storefront' | 'walkup';
+/** What a building is, as far as traffic cares (the same kinds the world has). */
+export type SimKind = BuildingKind;
 
 export interface SimBuilding {
   id: number;
@@ -703,7 +705,7 @@ export class TrafficSim {
     const B = this.buildings;
     const free = B.map((b) => b.jobs);
     for (let i = 0; i < this.nCars; i++) if (this.work[i] >= 0) free[this.work[i]]--;
-    const workplaces = B.map((b, i) => i).filter((i) => B[i].jobs > 0 && this.bLane[i] >= 0);
+    const workplaces = B.map((_, i) => i).filter((i) => B[i].jobs > 0 && this.bLane[i] >= 0);
     for (let i = 0; i < this.nCars; i++) {
       if (this.work[i] >= 0 && this.bLane[this.work[i]] >= 0) continue;
       this.work[i] = -1;

@@ -5,7 +5,7 @@ import { JUNCTION_TOOLS, type JunctionTool, type Tools, type ToolId } from '../i
 import { ROAD_TYPES, type RoadTypeId } from '../net/roadTypes';
 import type { SimStats } from '../sim/traffic';
 import type { JunctionInfo } from '../sim/report';
-import { KINDS, type BuildingKind } from '../world/buildings';
+import { type BuildingKind, centreOf, KINDS } from '../world/buildings';
 import { INTERCHANGES, type InterchangeKind } from '../world/interchange';
 import type { World } from '../world/world';
 import { fmt, net as ledgerNet, RATES, type Ledger } from '../world/economy';
@@ -19,6 +19,8 @@ import { placeCost, ROUNDABOUT_COST } from '../online/commands';
 import type { GoalsView } from '../world/goals';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
+/** The cards that open on the right, one at a time (the inspector shares the spot). */
+const SHEETS = ['cityStats', 'players', 'ledger'] as const;
 const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
 export function clockLabel(t: number): string {
@@ -360,7 +362,7 @@ export class Hud {
   /** Show one of the cards on the right (or close it if it is the one showing). */
   private sheet(id: 'cityStats' | 'players' | 'ledger' | null): void {
     const was = id && !$(id).classList.contains('hidden');
-    for (const k of ['cityStats', 'players', 'ledger']) $(k).classList.add('hidden');
+    for (const k of SHEETS) $(k).classList.add('hidden');
     if (id && !was) {
       $(id).classList.remove('hidden');
       $('help').classList.remove('open');
@@ -525,7 +527,7 @@ export class Hud {
 
   private lastInfo = '';
   onInfo = (html: string | null) => {
-    if (html && $('inspector').classList.contains('hidden')) { for (const k of ['cityStats', 'players', 'ledger']) $(k).classList.add('hidden'); $('help').classList.remove('open'); }
+    if (html && $('inspector').classList.contains('hidden')) { for (const k of SHEETS) $(k).classList.add('hidden'); $('help').classList.remove('open'); }
     $('inspector').classList.toggle('hidden', !html);
     if (html && html !== this.lastInfo) $('inspector').innerHTML = html;
     this.lastInfo = html ?? '';
@@ -608,7 +610,7 @@ export class Hud {
       const idx = [...w.buildings.keys()].indexOf(b.id);
       const used = this.occupancy ? this.occupancy[idx * 2] : 0, total = this.occupancy ? this.occupancy[idx * 2 + 1] : b.spaces.length;
       const name = KINDS[b.kind].name;
-      const L = w.living, air = L.pollutionAt({ x: b.ox + b.vx * b.d / 2, y: b.oy + b.vy * b.d / 2 });
+      const L = w.living, air = L.pollutionAt(centreOf(b));
       const home = b.households > 0 ? `<div class="row"><span>Households</span><b>${b.households} · ${BANDS[b.wealth ?? 1].toLowerCase()}</b></div>
         <div class="row"><span>Desirability</span><b>${b.desire ?? '–'}${b.desire === undefined ? '' : ' / 100'}</b></div>` : '';
       const utility = (Object.keys(UTILITIES) as Utility[]).find((u) => UTILITIES[u].kind === b.kind);

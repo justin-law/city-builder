@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { MAP_HALF } from '../config';
 import { bez } from '../net/geometry';
 import type { RoadNetwork } from '../net/network';
-import { lotCorners, type Building } from '../world/buildings';
+import { lotCorners, type Building, isCityBlock } from '../world/buildings';
 import { MeshBuilder } from './meshBuilder';
 import { blob, cone, trunk, type Emit } from './foliage';
 import { shadowOf } from './shadows';
@@ -288,7 +288,7 @@ export class Trees {
       // The lot's bounding box (slightly generous; a few yard trees go missing, nothing grows through a roof).
       const cx = (Math.min(...xs) + Math.max(...xs)) / 2, cy = (Math.min(...ys) + Math.max(...ys)) / 2;
       // Downtown lots are paved well past their edges (see the plaza in buildingMesh): no woodland there.
-      const dense = b.kind === 'tower' || b.kind === 'apartments' || b.kind === 'shops' || b.kind === 'storefront' || b.kind === 'walkup';
+      const dense = isCityBlock(b.kind) || b.kind === 'shops' || b.kind === 'storefront' || b.kind === 'walkup';
       const r = Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)) / 2 + (dense ? 12 : 2);
       mark(cx, cy, r);
     }

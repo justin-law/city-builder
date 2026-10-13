@@ -91,7 +91,7 @@ describe('the region map', () => {
     const sim = new TrafficSim();
     sim.setWorld(w.simData());
     sim.gameTime = 6.5 * 3600;
-    const far = sim.buildings.map((b, i) => i).filter((i) => sim.buildings[i].x < -3000);
+    const far = sim.buildings.map((_, i) => i).filter((i) => sim.buildings[i].x < -3000);
     while (sim.gameTime < 9 * 3600) sim.step(SIM_DT);
     const P = new Float32Array(sim.n * 4);
     sim.writePositions(P);

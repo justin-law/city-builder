@@ -15,6 +15,12 @@ export const isIndustry = (k: BuildingKind) => k === 'warehouse' || k === 'facto
 
 /** Homes of any kind. */
 export const isHome = (k: BuildingKind) => k === 'house' || k === 'rowhouse' || k === 'apartments' || k === 'walkup';
+/** Somewhere to buy things (what residents mean by "a shop"). */
+export const isShop = (k: BuildingKind) => k === 'megamart' || k === 'strip' || k === 'shops' || k === 'storefront' || k === 'burger' || k === 'gas';
+/** The big buildings of a city centre. */
+export const isCityBlock = (k: BuildingKind) => k === 'tower' || k === 'apartments';
+/** The small ones that fill a city street between them. */
+export const isCityInfill = (k: BuildingKind) => k === 'rowhouse' || k === 'shops' || k === 'smalloffice' || k === 'storefront' || k === 'walkup';
 /** Kinds that take whatever lot size they are given (see planBuilding's `size`), and the range they come in. */
 export const FLEXIBLE: Partial<Record<BuildingKind, { minW: number; maxW: number; minD: number }>> = { storefront: { minW: 10, maxW: 40, minD: 13 }, walkup: { minW: 12, maxW: 40, minD: 19 } };
 
@@ -1370,6 +1376,9 @@ export function planBuildingFacing(kind: BuildingKind, front: V2, out: V2, acces
   info.layout(b, rnd);
   return b;
 }
+
+/** The middle of a building's lot. */
+export const centreOf = (b: { ox: number; oy: number; vx: number; vy: number; d: number }): V2 => ({ x: b.ox + b.vx * b.d / 2, y: b.oy + b.vy * b.d / 2 });
 
 /** Lot corners in world space. */
 export function lotCorners(b: Building): V2[] {

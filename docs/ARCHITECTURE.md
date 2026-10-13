@@ -164,26 +164,34 @@ frame at any zoom; 1.3 to 1.9 million triangles including ground shadows and
 src/
   main.ts            the browser game: scene, worker, boot menu, frame loop
   config.ts          constants (map size, clock, tick, vehicle sizes)
+  styles.css         where everything in the interface goes; theme.css: what it looks like
   net/               road network: geometry, road types, editing, bridges and tunnels, lane graph
   world/             everything that is the city, with no rendering:
-                       world.ts (the editing API), buildings, zoning, growth, economy,
-                       living (pollution, desirability, income, utilities), plots (land and influence),
-                       interchange, water, save, undo, career, and the starting maps
-                       (demo = Sprawlville, oldCity = Old Harbor, region = The Region)
+                       world.ts (the editing API), buildings (every kind, its layouts, and the
+                       predicates that say what a kind is), zoning, growth, economy,
+                       living (pollution, desirability, income, utilities), plots (land, influence
+                       and each player's money), treasury (who earns and pays what online),
+                       goals (town tiers and residents' requests), interchange, water (and
+                       terraforming), save (with migrations), undo, career, and the starting maps
+                       (demo = Sprawlville, oldCity = Old Harbor, region = The Region and its downtown)
   sim/               traffic simulation: traffic.ts (the model), worker.ts (the browser's thread),
                        report.ts (what the sim reports to whoever draws it)
-  online/            online play: commands (the rules, shared by browser and server), protocol,
-                       client (connection, vehicle slots), session (the browser's side)
+  online/            online play: commands (the rules, shared by browser and server), protocol
+                       (messages, and the packed vehicle stream), client (connection, vehicle
+                       slots), session (the browser's side: signing in, applying what arrives)
   render/            Three.js: view and camera, the look (toon.ts, shadows.ts), chunks, and a
                        mesh builder per thing (roads, bridges, buildings, vehicles, trees, water,
-                       signals, plots, pollution, demolition)
-  input/             tools.ts: mouse and keyboard, every building tool, live previews
-  ui/                hud.ts: the HTML interface
-server/main.ts       the online server: one shared region, the built game, a WebSocket
+                       signals, plots, pollution, demolition, urban paving)
+  input/             tools.ts: mouse, keyboard and touch, every building tool, live previews
+  ui/                hud.ts: the HTML interface; minimap.ts
+server/              main.ts (the online server: one shared region, the built game, a WebSocket),
+                       accounts.ts, backups.ts, admin.ts + admin.html (the /cityhall page)
 tests/               headless tests (vitest); helpers.ts
-scripts/             boot-scene.cjs (the boot screen's artwork), capture/ (screenshot tooling)
+scripts/             boot-scene.cjs (the boot screen's artwork), capture/ (screenshot tooling),
+                       measure-traffic.mts (npm run measure: the region's rush hour, with or
+                       without test suburbs)
 docs/                DESIGN (the original vision), ARCHITECTURE, TRAFFIC, ART_STYLE, ONLINE,
-                       ROADMAP (done and next), BUGS, ZONING_PLAN (options considered)
+                       ROADMAP (done and next), BUGS, ZONING_PLAN and OBJECTIVES_PLAN (options considered)
 ```
 
 Rules of thumb the layout follows: `net`, `world`, `sim` and `online/commands`
