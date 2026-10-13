@@ -98,6 +98,10 @@ export const SCENARIOS: Scenario[] = [
 
   { name: 'tee-near', about: 'T where the ending highway stops only 170 m short: little room for anything.',
     roads: (o) => [hw(through(o, 0, 1300), 1), hw(line(o, 0, -1100, 0, -170), 1)], picks: (o) => [along(o, 0, -500), at(o, 0, -700)] },
+  { name: 'tee-tight', about: 'T where the ending highway stops 110 m short, both at the same height: the flyovers have to start climbing before its end.',
+    roads: (o) => [hw(through(o, 0, 1300), 1), hw(line(o, 0, -900, 0, -110), 1)], picks: (o) => [along(o, 0, -500), at(o, 0, -500)] },
+  { name: 'tee-short', about: 'T onto a through highway only 450 m long either side (its own ends must not be taken for the junction).',
+    roads: (o) => [hw(through(o, 0, 450), 1), hw(line(o, 0, -700, 0, -250), 1)], picks: (o) => [along(o, 0, -200), at(o, 0, -450)], radius: 440 },
   { name: 'tee-far', about: 'T where the ending highway stops 430 m short.',
     roads: (o) => [hw(through(o, 0, 1300), 1), hw(line(o, 0, -1250, 0, -430), 1)], picks: (o) => [along(o, 0, -500), at(o, 0, -800)] },
   { name: 'tee-over', about: 'T where the through highway is on the ground and the one that ends is elevated.',

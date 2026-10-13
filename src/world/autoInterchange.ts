@@ -359,7 +359,10 @@ export function planConnection(net: RoadNetwork, picks: V2[], loops = false, sca
       const ray = (q: Sample, sign: number): Sample[] => [{ ...q, s: 0 }, { ...q, x: q.x + q.dx * sign * REACH, y: q.y + q.dy * sign * REACH, s: REACH }];
       // (the end that matters is the one nearer the other road: a short highway is dead at both)
       const off = (q: Sample, o: Path) => nearest(o.pts, pos(q)).d;
-      fromEnd = s.dead1 && off(sEnd, u) < 500 && off(sEnd, u) <= off(s.pts[0], u); toStart = u.dead0 && off(uStart, s) < 500 && off(uStart, s) <= off(u.pts[u.pts.length - 1], s);
+      // ...and it has to be the part of its road that comes nearest: a short through road's own far end is not "ending at" anything.
+      const nearestOf = (a: Path, b: Path) => a.pts.reduce((best, q) => { const d = off(q, b); return d < best.d ? { d, s: q.s } : best; }, { d: Infinity, s: 0 });
+      const ns = nearestOf(s, u), nu = nearestOf(u, s);
+      fromEnd = s.dead1 && off(sEnd, u) < 500 && sEnd.s - ns.s < 60; toStart = u.dead0 && off(uStart, s) < 500 && nu.s - uStart.s < 60;
       if (fromEnd) { const h = crossings(ray(sEnd, 1), u.pts).sort((a, b) => a.sa - b.sa)[0]; cs = sEnd.s; cu = h ? h.sb : nearest(u.pts, pos(sEnd)).q.s; room = h ? h.sa : room; }
       if (toStart) { const h = crossings(ray(uStart, -1), s.pts).sort((a, b) => a.sa - b.sa)[0]; cu = uStart.s; if (!fromEnd) { cs = h ? h.sb : nearest(s.pts, pos(uStart)).q.s; room = h ? h.sa : room; } }
       if (!fromEnd && !toStart) {
@@ -408,10 +411,11 @@ export function planConnection(net: RoadNetwork, picks: V2[], loops = false, sca
     if (m.x && m.left) return null; // a left turn straight across would cross the road it has just left
     // (at a road's end the ramp still peels off a little before it, and joins a little after a start: the end itself
     // is left for a flyover to carry straight on from, so no two ramps share a node)
-    return first(SIZES.map((f) => {
-      const ex = exitKnots(s, m.fromEnd ? sEnd.s - STUB : cs - m.room * f - 60), en = entryKnots(u, m.toStart ? uStart.s + STUB : cu + m.room * f + 60);
+    // (...and further back if a flyover has already taken that stretch)
+    return first((m.fromEnd || m.toStart ? [0, 100, 200, 300] : [0]).flatMap((back) => SIZES.map((f) => {
+      const ex = exitKnots(s, m.fromEnd ? sEnd.s - STUB - back : cs - m.room * f - 60), en = entryKnots(u, m.toStart ? uStart.s + STUB + back : cu + m.room * f + 60);
       return ex && en && dist(ex[1].p, en[0].p) > 30 ? [ex[0], ...fillet(ex[1], en[0]), en[1]] : null;
-    }), [s, u]);
+    })), [s, u]);
   };
 
   /** The levels a ramp might cross at, cheapest climb first. */
@@ -434,6 +438,24 @@ export function planConnection(net: RoadNetwork, picks: V2[], loops = false, sca
       const k1: Knot = fromEnd ? { p: { x: sEnd.x + sEnd.dx * run(up), y: sEnd.y + sEnd.dy * run(up) }, d: dir(sEnd), lv: F } : beside(w1, F);
       const k2: Knot = toStart ? { p: { x: uStart.x - uStart.dx * run(down), y: uStart.y - uStart.dy * run(down) }, d: dir(uStart), lv: F } : beside(w2, F);
       shapes.push([...ex, ...fillet(k1, k2), ...en]);
+      // Where a road ends too close to the other for the climb to fit beyond its end, the ramp leaves it early (or
+      // joins it late) and does part of the climb alongside.
+      if (f !== 1 || (!fromEnd && !toStart)) continue;
+      const avail = Math.max(20, room - 45), side = FLAT * Math.tan(PEEL) + 1.5;
+      const needUp = Math.abs(F - qs.lv) * RUN, needDown = Math.abs(F - qu.lv) * RUN;
+      if ((!fromEnd || needUp <= avail) && (!toStart || needDown <= avail)) continue;
+      let ex2: Knot[] | null = ex, en2: Knot[] | null = en, a1 = k1, a2 = k2;
+      if (fromEnd && needUp > avail) {
+        const r = right(dir(sEnd));
+        ex2 = exitKnots(s, sEnd.s - FLAT - (needUp - avail));
+        a1 = { p: { x: sEnd.x + sEnd.dx * avail + r.x * side, y: sEnd.y + sEnd.dy * avail + r.y * side }, d: dir(sEnd), lv: F };
+      }
+      if (toStart && needDown > avail) {
+        const r = right(dir(uStart));
+        en2 = entryKnots(u, uStart.s + FLAT + (needDown - avail));
+        a2 = { p: { x: uStart.x - uStart.dx * avail + r.x * side, y: uStart.y - uStart.dy * avail + r.y * side }, d: dir(uStart), lv: F };
+      }
+      shapes.push(ex2 && en2 ? [...ex2, ...fillet(a1, a2), ...en2] : null);
     }
     return first(shapes, [s, u], [!fromEnd, !toStart]);
   };
@@ -495,8 +517,10 @@ export function planConnection(net: RoadNetwork, picks: V2[], loops = false, sca
     const inn = moves.find((m) => m.fromEnd && m.left && !m.x), out = inn && moves.find((m) => m.toStart && m.left && !m.x && m.s === inn.u);
     // Loops first (they need the corner by the crossing), then the easy right turns, then whatever is left flies.
     if (loops) for (const m of moves) m.built ??= loop(m);
-    for (const m of moves) if (!(m.left && (m.x || m.fromEnd || m.toStart))) m.built ??= direct(m);
     if (loops && inn && out) trumpet(inn, out);
+    // (a T's left turns before its right turns: they may need the stretch by the road's end to climb alongside)
+    if (inn && out && !inn.built) { inn.built = fly(inn); out.built = fly(out); }
+    for (const m of moves) if (!(m.left && (m.x || m.fromEnd || m.toStart))) m.built ??= direct(m);
     for (const m of moves) m.built ??= fly(m);
     // A T whose two flyovers would not both fit (they cross, so one needs two levels of climb): a trumpet instead.
     if (inn && out && (!inn.built || !out.built)) {
@@ -504,7 +528,7 @@ export function planConnection(net: RoadNetwork, picks: V2[], loops = false, sca
       trumpet(inn, out);
     }
     const lost = moves.filter((m) => !m.built).length;
-    if (lost) skipped.push(`${lost} of ${moves.length} highway-to-highway movements did not fit`);
+    if (lost) skipped.push(`${lost} of ${moves.length} highway-to-highway movements did not fit${inn || out ? ': a T needs about 500 m of the through highway either side, and the other to stop at least 150 m short of it' : ''}`);
   };
 
   // ---------------------------------------------------------------- highway to road
