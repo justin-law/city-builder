@@ -87,6 +87,18 @@ does not do yet is in `docs/ONLINE.md`.
 - **Old saves start every home at middle income** and drift from there.
 - **Income drift has only been seen in tests**, not over a long play session.
 
+## Vehicles
+
+- **Parking manoeuvres are drawn, not simulated.** A car pulling in crosses
+  the lot in a smooth curve and may pass through parked cars or the corner of
+  a building; nothing waits for it. Checked by measurement and by plotting
+  the paths, not by watching it live in the game.
+- **A car leaving a space slides to its lane** rather than reversing out and
+  turning: its position closes on the moving car while its heading swings
+  round.
+- **Lane changes are still a sideways step** in the simulation (the picture
+  smooths them a little).
+
 ## Industry and trucks
 
 - **MegaMarts in saves made before trucks have no loading docks**, so trucks

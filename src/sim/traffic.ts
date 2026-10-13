@@ -1819,9 +1819,9 @@ export class TrafficSim {
       const was = M.mode[i], d = Math.hypot(x - M.x[i], y - M.y[i]);
       // (also: a parked car that is suddenly somewhere else, and a driving one that has moved further than it could
       // have driven, which is a car sent round the block from a full car park)
-      const moved = was !== mode || (mode === 1 ? M.t0[i] < 0 && d > this.v[i] * elapsed * 1.5 + 6 : d > 1.5);
+      const moved = was !== mode || (M.t0[i] < 0 && d > (mode === 1 ? this.v[i] * elapsed * 1.5 + 6 : 1.5)); // (not while a manoeuvre is under way: then it is meant to be elsewhere)
       if (moved && was > 0 && mode > 0 && !(was === 3 && mode === 3)) {
-        if (d > 1.5 && d < 90) { M.t0[i] = this.simTime; M.dur[i] = Math.max(1.6, Math.min(7, d / 3.5)); M.x0[i] = M.x[i] - (mode === 1 ? x : 0); M.y0[i] = M.y[i] - (mode === 1 ? y : 0); M.a0[i] = M.a[i]; } // (for a car joining the road: how far off it started)
+        if (d > 1.5 && d < 90) { M.t0[i] = this.simTime; M.dur[i] = Math.max(1.6, Math.min(14, d / 5)); /* car-park speed: about 5 m/s */ M.x0[i] = M.x[i] - (mode === 1 ? x : 0); M.y0[i] = M.y[i] - (mode === 1 ? y : 0); M.a0[i] = M.a[i]; } // (for a car joining the road: how far off it started)
         else M.t0[i] = -1;
       } else if (mode <= 0) M.t0[i] = -1;
       M.mode[i] = mode;
@@ -1833,10 +1833,8 @@ export class TrafficSim {
         if (mode === 1) {
           // Joining the road: the car is already moving along it, so the gap to where it started closes steadily
           // instead (a curve to a target that is itself turning corners would lurch).
-          const e1 = u * u * (3 - 2 * u), a0 = M.a0[i];
-          let turn = ang - a0;
-          turn = Math.atan2(Math.sin(turn), Math.cos(turn));
-          M.x[i] = x + M.x0[i] * (1 - e1); M.y[i] = y + M.y0[i] * (1 - e1); M.a[i] = a0 + turn * Math.min(1, e1 * 1.6);
+          const e1 = u * u * (3 - 2 * u);
+          M.x[i] = x + M.x0[i] * (1 - e1); M.y[i] = y + M.y0[i] * (1 - e1); M.a[i] = steer(M.a[i], ang, TURN_RATE * elapsed);
           out[o] = M.x[i]; out[o + 1] = h * e1; out[o + 2] = -M.y[i]; out[o + 3] = M.a[i];
           continue;
         }
@@ -1846,9 +1844,10 @@ export class TrafficSim {
         const e = u * u * (3 - 2 * u), m = 1 - e;
         const px = m * m * m * x0 + 3 * m * m * e * x1 + 3 * m * e * e * x2 + e * e * e * x;
         const py = m * m * m * y0 + 3 * m * m * e * y1 + 3 * m * e * e * y2 + e * e * e * y;
-        let turn = ang - a0;
-        turn = Math.atan2(Math.sin(turn), Math.cos(turn));
-        M.x[i] = px; M.y[i] = py; M.a[i] = a0 + turn * e;
+        // It points the way it is moving (or straight back from it, when reversing out), settling to its place's heading at the end.
+        const vx = px - M.x[i], vy = py - M.y[i], along = Math.atan2(vy, vx);
+        const want = u > 0.8 || Math.hypot(vx, vy) < 0.02 ? ang : Math.cos(along - M.a[i]) >= 0 ? along : along + Math.PI;
+        M.x[i] = px; M.y[i] = py; M.a[i] = steer(M.a[i], want, TURN_RATE * elapsed);
         out[o] = px; out[o + 1] = h * e; out[o + 2] = -py; out[o + 3] = M.a[i];
         // (the remembered pose is where it is drawn, so a second change mid-manoeuvre carries on from there)
         continue;
@@ -1894,6 +1893,14 @@ export class TrafficSim {
     for (let k = 0; k < this.bSpaceN[b]; k++) if (this.spaceOcc[this.bSpace0[b] + k] >= 0) used++;
     return { used, total: this.bSpaceN[b] };
   }
+}
+
+/** How fast a manoeuvring car swings round, radians a second. */
+const TURN_RATE = 1.9;
+/** Turn heading `a` towards `to` by at most `max` radians, the short way round. */
+function steer(a: number, to: number, max: number): number {
+  const d = Math.atan2(Math.sin(to - a), Math.cos(to - a));
+  return a + Math.max(-max, Math.min(max, d));
 }
 
 function clamp(v: number, lo: number, hi: number) {

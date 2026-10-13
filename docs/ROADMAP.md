@@ -30,8 +30,9 @@ Each milestone ends with something playable and measurable.
 | **V23** ✅ | New interface, phones | Resource strip, tool dock with trays, goals card, minimap; a layout for an upright phone; touch gestures |
 | **V24** ✅ | Cheaper to run; a downtown that works | Vehicle stream cut by about 85%; short trips walked, half of apartment households car-free; downtown rebuilt with a ring, avenues and spread-out offices |
 | **V25** ✅ | Built-up streets; whose traffic, whose smog | Storefronts and walk-ups in any width; growth and the downtown generator fill the gaps standard lots leave; map views that colour roads and bad air by the town they come from |
+| **V26** ✅ | Cars that park | Vehicles are drawn driving into and out of parking spaces and through drive-throughs, instead of jumping |
 
-**Status:** V0–V25 are done. The game's direction is now multiplayer first
+**Status:** V0–V26 are done. The game's direction is now multiplayer first
 (a persistent shared region), with single-player as a sandbox and tutorial.
 What comes next is below; known bugs are in `docs/BUGS.md`; how online play
 works and what it lacks is in `docs/ONLINE.md`.
@@ -75,14 +76,16 @@ Left over from accounts, money and the online tools:
   zoning phases 2 and 3 (`docs/ZONING_PLAN.md`).
 - Industry with consequences beyond jobs (approval, budget).
 - Articulated trucks; freight to shops other than MegaMart.
-- **Terraforming: water and land infill.** Let players reshape the shoreline:
-  fill in water to make buildable land (reclaiming a lakeshore, narrowing the
-  river, extending the coast) and dig land out to make water (a canal, a
-  harbour, a lake). Needs: the water map to become editable and saved with
-  the world (today it is fixed in `src/world/water.ts`); the water mesh,
-  trees and creeks to rebuild where it changes; rules for what it costs and
-  who may do it on shared water; and bridges, lots and tunnels to react when
-  the water under or beside them changes.
+- **Interchanges first, roads after.** Today an interchange can only be
+  dropped where a highway already crosses a road. The other way round should
+  work too: place an interchange on open land as a free-standing piece with
+  stubs (two for the highway each way, two or more for the cross road), then
+  draw highways and roads out from the stubs, snapping to them. Needs: an
+  interchange plan that doesn't depend on an existing crossing (it lays its
+  own short lengths of highway and cross road); stubs the road tool
+  recognises as ends to continue from, for both carriageways at once;
+  rotation and size while placing; the land rules for something that may sit
+  across several plots; and the price shown before anything connects to it.
 - A generated map (river, lakes, coast from a seed) instead of the fixed one.
 - Street parking, parking minimums, bus route paths drawn along roads,
   transit cuts in the career.

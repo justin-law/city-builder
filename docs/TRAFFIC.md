@@ -159,6 +159,14 @@ s* = s0 + v·T + v·Δv / (2·√(a_max·b))
 - A trip **starts at a space**: the car waits for a gap, then enters the
   road at the access point. A trip **ends at a space**: the car drives to the
   destination's access point and takes a free space.
+- **How it is drawn:** the simulation moves a car between the road and its
+  space (or a drive-through lane, or the next place in its queue) in one
+  step. The picture draws that step out over a few seconds (`writePositions`
+  in `src/sim/traffic.ts`): the car follows a curve that leaves along its old
+  heading and arrives along the new one, at car-park speed, turning at a
+  steady rate; a car bound for an underground garage drives to the ramp and
+  then disappears. This is drawing only: the lane is free the moment the
+  simulation says so, and the manoeuvre can pass through parked cars.
 - **Full lots:** the car circles: it drives on to a nearby segment and tries
   again. After several attempts it tries another building of the same kind,
   then gives up and goes home. Circling is real traffic.
