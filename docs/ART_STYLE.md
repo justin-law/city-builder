@@ -63,20 +63,21 @@ before, so saved cities get the new models too.
 
 ## Interface
 
-The city is a soft diorama; the interface round it is deliberately not. It is
-a city engineer's control console (`src/theme.css` skins it; `src/styles.css`
-lays it out):
+The city is a soft diorama; the interface round it is a city engineer's
+console in daylight (`src/theme.css` skins it; `src/styles.css` lays it out):
 
-- **Chrome**: bevelled blue-steel plates with a light top edge and a dark
-  bottom one, small corners. The idea is SimCity 4's and The Sims' frames.
-- **Read-outs**: every figure sits in a dark inset window with lit numerals
-  (money green, the clock amber), like an instrument.
-- **Tools**: round glossy buttons in the dock; flat plates in the trays.
+- **Chrome**: frosted glass, pale blue-grey with a white rim, the map blurred
+  behind it. SimCity 4's translucent chrome, made as light as the SimCity
+  that followed it. (A first version in dark steel blue was too heavy.)
+- **Read-outs**: every figure sits in its own inset window, like an
+  instrument; money is green, losses red.
+- **Tools**: round glossy azure buttons in the dock; white plates in the trays.
 - **On**: whatever is switched on is a green highway guide sign with a white
   border. The bulldozer is stop-sign red.
 - **Lettering**: Barlow and Barlow Condensed, drawn from California's road
   signs and number plates; labels in condensed capitals.
-- **News**: the one pale element, a ticker strip, as in SimCity.
+- **Dark things**: only the news strip, the label that follows the tool, and
+  explanations, so that they read over glass and grass alike.
 - **Demand** has its own meter at the left of the dock (R, C, O, I).
 
 ## Known rough edges

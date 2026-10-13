@@ -53,7 +53,7 @@ Online play, the server and deploying it: [docs/ONLINE.md](docs/ONLINE.md).
 | Map views | V (or Views) cycles traffic, pollution, zones |
 | Terraform | Terrain: Fill land or Dig water, then click or drag; `[` `]` change the brush |
 | Goals (The Region and online) | The card on the left: your town's tier, what the next one needs, and what the residents are asking for |
-| Touchscreen | Drag to move, pinch to zoom. With a tool in hand, the Build / Move switch (by the camera buttons) decides what one finger does: Build aims the tool (press, slide to see the preview and price, lift to place; zones and terrain paint as you slide), Move drags the map. Two fingers always move and zoom. Every keyboard option has a button in the tool tray |
+| Touchscreen | Drag to move, pinch to zoom. With a tool in hand, the Build / Move switch (by the camera buttons) decides what one finger does: Build uses the tool (tap, or press, slide to see the preview and price, and lift; zones and terrain paint as you slide); Move drags the map while the tool aims at the crosshair in the middle, and Place builds there. Two fingers always move and zoom. Every keyboard option has a button in the tool tray |
 | Map of the region | Bottom right (the map button on a phone): click to go there |
 | Pause | Space |
 

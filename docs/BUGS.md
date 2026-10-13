@@ -81,9 +81,10 @@ does not do yet is in `docs/ONLINE.md`.
 ## Interface
 
 - **Touch has only been tried in an emulated phone window.** With a tool in
-  hand a Build / Move switch appears: in Build a finger aims the tool (press,
-  slide, lift to place), in Move it drags the map. Two fingers always move
-  and zoom.
+  hand a Build / Move switch appears: in Build a finger uses the tool (tap,
+  or press, slide and lift); in Move it drags the map, the tool aims at a
+  crosshair in the middle of the screen, and Place builds there. Two fingers
+  always move and zoom.
 - **Explanations (influence, approval, demand) open on hover or on a tap**;
   on a phone they stay until something else is tapped.
 - **The minimap is north-up while the camera is turned 45 degrees**, so the

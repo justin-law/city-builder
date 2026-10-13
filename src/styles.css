@@ -114,7 +114,7 @@ button.stat:active { transform: none; box-shadow: none; }
 .row span { color: var(--muted); }
 .row b { font-weight: 800; text-align: right; }
 .ctl { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 10px; }
-.ctl button { padding: 5px 6px; font-size: 12px; }
+.ctl button { padding: 5px 6px; font-size: 12px; min-width: 0; overflow-wrap: anywhere; }
 #ledger { width: 300px; }
 #ledger h3 { margin: 0 0 6px; }
 #ledger table { width: 100%; border-collapse: collapse; font-size: 12px; }
@@ -159,7 +159,7 @@ button.stat:active { transform: none; box-shadow: none; }
 #opts { display: flex; gap: 8px; align-items: center; justify-content: center; flex-wrap: wrap; }
 #opts:not(:has(> :not(.hidden))) { display: none; }
 .optset { display: flex; gap: 8px; align-items: center; }
-#opts button { padding: 5px 10px; font-size: 12px; }
+#opts button { padding: 5px 10px; font-size: 12px; white-space: nowrap; }
 .level { display: inline-flex; align-items: center; gap: 5px; background: var(--paper-2); border-radius: 10px; padding: 2px; }
 .level b { min-width: 58px; text-align: center; font-size: 12px; }
 .level button { padding: 3px 9px !important; font-size: 11px; background: var(--paper); }
@@ -184,6 +184,12 @@ button.on .sw { box-shadow: 0 0 0 1.5px rgba(255, 255, 255, 0.85); }
 #camera { display: grid; grid-template-columns: 1fr; gap: 4px; padding: 5px; border-radius: 13px; }
 #camera button { font-size: 15px; line-height: 1; }
 #minimap { width: 176px; height: 176px; border-radius: 16px; cursor: crosshair; border: 4px solid rgba(251, 248, 241, 0.96); background: #7fb069; touch-action: none; }
+
+/* The crosshair that Move mode aims with (touchscreens). */
+#aim { position: fixed; width: 34px; height: 34px; margin: -17px 0 0 -17px; border: 2px solid #fff; border-radius: 50%; box-shadow: 0 0 0 1.5px rgba(20, 42, 72, 0.75), inset 0 0 0 1.5px rgba(20, 42, 72, 0.75); pointer-events: none; z-index: 1; }
+#aim::before, #aim::after { content: ''; position: absolute; left: 50%; top: 50%; background: #fff; box-shadow: 0 0 0 1px rgba(20, 42, 72, 0.75); }
+#aim::before { width: 2px; height: 12px; margin: -6px 0 0 -1px; }
+#aim::after { width: 12px; height: 2px; margin: -1px 0 0 -6px; }
 
 /* Menu and verdict */
 #modal { position: fixed; inset: 0; background: rgba(47, 58, 76, 0.4); display: flex; align-items: center; justify-content: center; z-index: 10; }
@@ -245,16 +251,20 @@ body.online .speed, body.online #redoBtn { display: none; }
   .sheet, #help { left: 6px; right: 6px; top: auto; bottom: calc(132px + env(safe-area-inset-bottom)); width: auto; max-height: 34dvh; z-index: 5; }
   #ledger, #players { width: auto; }
   #bottom { bottom: 0; padding: 0; gap: 5px; align-items: stretch; }
-  #dock { border-radius: 16px 16px 0 0; padding: 5px 6px calc(5px + env(safe-area-inset-bottom)); overflow-x: auto; justify-content: flex-start; scrollbar-width: none; }
+  #dock { border-radius: 16px 16px 0 0; padding: 5px 6px calc(5px + env(safe-area-inset-bottom)); overflow-x: auto; overflow-y: hidden; touch-action: pan-x; overscroll-behavior: contain; justify-content: flex-start; scrollbar-width: none; }
   #dock::-webkit-scrollbar, #tray .sec::-webkit-scrollbar { display: none; }
   #dock button { min-width: 58px; flex: none; padding: 6px 6px 4px; }
   #tray { margin: 0 6px; padding: 6px; gap: 6px; }
-  #tray .sec.on { display: flex; flex-direction: row; overflow-x: auto; scrollbar-width: none; gap: 6px; }
+  /* One row that slides sideways and nowhere else (a box that scrolls one way will scroll the other unless told not to). */
+  #tray .sec.on { display: flex; flex-direction: row; overflow-x: auto; overflow-y: hidden; touch-action: pan-x; overscroll-behavior: contain; scrollbar-width: none; gap: 6px; padding-bottom: 2px; }
   .tiles + .tiles { margin-top: 0; }
   .tiles { flex-wrap: nowrap; justify-content: flex-start; flex: none; }
   .tiles button { min-width: 72px; min-height: 44px; flex: none; }
-  #opts { justify-content: flex-start; flex-wrap: nowrap; overflow-x: auto; }
-  #opts button { flex: none; padding: 7px 11px; }
+  /* The options wrap onto a second line when a long bridge name needs the room, rather than running off the edge. */
+  #opts { justify-content: flex-start; flex-wrap: wrap; gap: 6px; }
+  .optset { flex-wrap: wrap; gap: 6px; }
+  #opts button { flex: none; padding: 7px 10px; white-space: nowrap; }
+  .level b { min-width: 48px; }
   #draft { margin: 0 6px; font-size: 12px; white-space: normal; align-self: center; }
   #corner { right: 6px; bottom: auto; top: 92px; flex-direction: column; align-items: flex-end; }
   #camera { grid-template-columns: 1fr; order: 1; }

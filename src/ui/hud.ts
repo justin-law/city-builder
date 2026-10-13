@@ -308,6 +308,11 @@ export class Hud {
     $('modeBtn').classList.toggle('hidden', t.tool === 'inspect' || !(t.touched || window.innerWidth <= 720));
     $('modeBtn').textContent = t.touchMode === 'build' ? 'Build' : 'Move';
     $('modeBtn').classList.toggle('on', t.touchMode === 'build');
+    // Move mode aims the tool at a crosshair in the middle of the map; Place builds there.
+    $('placeBtn').classList.toggle('hidden', !t.aiming);
+    const aim = $('aim'), at = t.aimPoint();
+    aim.classList.toggle('hidden', !t.aiming);
+    aim.style.left = `${at.x}px`; aim.style.top = `${at.y}px`;
     $('curveBtn').classList.toggle('on', t.curve);
     $('ixFlip').classList.toggle('on', t.ixFlip);
     $('ixSize').textContent = `${Math.round(t.ixScale * 100)}%`;
@@ -330,8 +335,9 @@ export class Hud {
     $('cancelBtn').addEventListener('click', () => t.cancel());
     $('modeBtn').addEventListener('click', () => {
       t.setTouchMode(t.touchMode === 'build' ? 'move' : 'build');
-      this.onMessage(t.touchMode === 'build' ? 'Build: press, slide to aim, lift to place. Two fingers move the map.' : 'Move: drag the map freely. Nothing is built until you switch back.');
+      this.onMessage(t.touchMode === 'build' ? 'Build: tap to place, or press and slide to aim, then lift. Two fingers move the map.' : 'Move: drag the map under the crosshair to aim, then press Place.');
     });
+    $('placeBtn').addEventListener('click', () => t.placeAtAim());
     // The cards on the right share one place: opening one closes the others.
     $('popBtn').addEventListener('click', () => this.sheet('cityStats'));
     $('playersBtn').addEventListener('click', () => this.sheet('players'));

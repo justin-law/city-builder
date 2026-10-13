@@ -210,6 +210,44 @@ export class Tools {
   setTouchMode(m: 'build' | 'move'): void {
     this.touchMode = m;
     this.ev.onToolChange();
+    this.refresh();
+  }
+
+  /**
+   * Aiming: in Move mode with a tool in hand, the tool points at the crosshair in the middle of the
+   * screen. Dragging the map moves the ground under it, the preview and price follow, and Place builds there.
+   */
+  get aiming(): boolean {
+    return this.touchMode === 'move' && this.tool !== 'inspect' && (this.touched || window.innerWidth <= 720);
+  }
+
+  /** Where the crosshair is on the screen: the middle of the map that the interface leaves showing. */
+  aimPoint(): { x: number; y: number } {
+    const r = this.view.renderer.domElement.getBoundingClientRect();
+    return { x: r.left + r.width / 2, y: r.top + r.height * 0.44 };
+  }
+
+  /** Use the tool at the crosshair (the Place button). */
+  placeAtAim(): void {
+    const a = this.aimPoint();
+    const p = this.view.pick(a.x, a.y, this.tool === 'road' ? Math.max(0, this.level) * LEVEL_H : 0);
+    if (!p) return;
+    if (this.tool === 'zone') {
+      this.zonePainted = 0; this.zoneRefused = null; this.lastZoneSent = '';
+      this.paintZone(p);
+      if (this.zonePainted) { this.world.commit(); this.ev.onMessage(this.zoneType === 'none' ? 'Zoning cleared.' : zoneNote(this.zoneType, this.zonedRoad)); }
+      else if (this.zoneRefused) this.ev.onMessage(this.zoneRefused, true);
+      this.zonePainted = 0;
+    } else if (this.tool === 'fill' || this.tool === 'dig') {
+      this.terrainNote = { spent: 0, refused: null, n: 0 };
+      this.lastStamp = null;
+      this.paintTerrain(p);
+      const note = this.terrainNote;
+      if (note.n) { this.world.commit(); this.ev.onMessage(`${this.tool === 'fill' ? 'Land filled in' : 'Water dug out'} for $${fmt(note.spent)}.`); }
+      else if (note.refused) this.ev.onMessage(note.refused, true);
+      this.terrainNote = { spent: 0, refused: null, n: 0 };
+    } else this.click(p);
+    this.refresh();
   }
 
   /** Fingers on the map (touchscreens): one moves or acts, two move and zoom. */
@@ -308,7 +346,7 @@ export class Tools {
     const d = this.drag;
     this.drag = null;
     if (d?.touch && this.touchMode === 'move' && this.tool !== 'inspect') { // Move mode: a finger never builds
-      if (!d.moved) this.ev.onMessage('Move mode: switch to Build to use the tool.');
+      if (!d.moved) this.ev.onMessage('Move mode: line the crosshair up, then press Place. (Or switch to Build and tap.)');
       this.zonePainted = 0;
       this.terrainNote = { spent: 0, refused: null, n: 0 };
       return;
@@ -773,6 +811,7 @@ export class Tools {
 
   /** Rebuild the preview ghost for the current tool and mouse position. */
   refresh(): void {
+    if (this.aiming) { const a = this.aimPoint(); this.mouse = this.view.pick(a.x, a.y, this.tool === 'road' ? Math.max(0, this.level) * LEVEL_H : 0); }
     for (const c of [...this.preview.children]) { (c as THREE.Mesh).geometry?.dispose(); this.preview.remove(c); }
     this.view.invalidate();
     const w = this.world;
