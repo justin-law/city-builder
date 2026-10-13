@@ -100,7 +100,7 @@ function segKey(s: NetSnapshot['segs'][number], sh: ReturnType<typeof segShape>)
  * for a highway, which ends have ramps (the edge line is dashed along the merge).
  */
 interface RampCtx {
-  clip?: { x: number; y: number; nx: number; ny: number; hw: number }[];
+  clip?: { x: number; y: number; nx: number; ny: number; hw: number; ax: number; ay: number; ends: boolean }[];
   merge?: [boolean, boolean];
   /** Cul-de-sac bulb centres at this road's dead ends: sidewalks stop at the bulb. */
   bulbs?: { x: number; y: number }[];
@@ -147,7 +147,7 @@ function rampContext(net: NetSnapshot, idx: ReturnType<typeof indexNet>, s: NetS
       if (h.type !== 'highway') continue;
       const c = fullCubic(idx, h), t = h.a === n ? 0 : 1, d = tangent(c, t), p = bez(c, t);
       const shift = ((h.lanes - ROAD_TYPES.highway.lanes) * LANE_W) / 2;
-      clip.push({ x: p.x + d.y * shift, y: p.y - d.x * shift, nx: d.y, ny: -d.x, hw: widthOf(h) / 2 });
+      clip.push({ x: p.x + d.y * shift, y: p.y - d.x * shift, nx: d.y, ny: -d.x, hw: widthOf(h) / 2, ax: t ? -d.x : d.x, ay: t ? -d.y : d.y, ends: (idx.segsAt.get(n) ?? []).filter((o) => o.type === 'highway').length === 1 });
       break;
     }
     return clip.length ? { clip } : null;
@@ -206,7 +206,8 @@ function buildSegment(s: NetSnapshot['segs'][number], sh: ReturnType<typeof segS
   }
   if (ctx?.clip) {
     // Drop the stretch of ramp lying on the highway itself.
-    const inside = (p: Sample) => ctx.clip!.some((c) => Math.abs((p.x - c.x) * c.nx + (p.y - c.y) * c.ny) + hw * 0.5 < c.hw && Math.hypot(p.x - c.x, p.y - c.y) < 160);
+    // (alongside it, that is: a ramp carrying straight on past a highway's end is not on the highway)
+    const inside = (p: Sample) => ctx.clip!.some((c) => Math.abs((p.x - c.x) * c.nx + (p.y - c.y) * c.ny) + hw * 0.5 < c.hw && Math.hypot(p.x - c.x, p.y - c.y) < 160 && (!c.ends || (p.x - c.x) * c.ax + (p.y - c.y) * c.ay > -2));
     let i0 = 0, i1 = pts.length - 1;
     while (i0 < i1 - 1 && inside(pts[i0])) i0++;
     while (i1 > i0 + 1 && inside(pts[i1])) i1--;

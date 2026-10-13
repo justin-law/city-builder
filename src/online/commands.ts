@@ -3,7 +3,8 @@ import { BRIDGES, type BridgeChoice, type BridgeStyle } from '../net/bridges';
 import { ROAD_TYPES, type RoadTypeId } from '../net/roadTypes';
 import { blocked, type BuildingKind, centreOf, isUtility, KINDS } from '../world/buildings';
 import { bridgeCost, fmt, RATES, roadCost, tunnelCost } from '../world/economy';
-import { INTERCHANGES, type InterchangeKind } from '../world/interchange';
+import { INTERCHANGES, type InterchangeKind, type Plan } from '../world/interchange';
+import { planConnection } from '../world/autoInterchange';
 import { PLOT_CLASSES } from '../world/plots';
 import { perRealHour } from '../world/treasury';
 import { setTerrain, terrainStamps } from '../world/water';
@@ -26,6 +27,8 @@ export type Command =
   | { t: 'control'; p: V2; control: 'signal' | 'priority' | 'stop' }
   | { t: 'roundabout'; p: V2 }
   | { t: 'interchange'; kind: InterchangeKind; p: V2; flip: boolean; scale: number }
+  /** Ramps worked out between the roads at these points (an experiment: world/autoInterchange.ts). */
+  | { t: 'connect'; picks: V2[]; loops: boolean; scale: number }
   | { t: 'route'; stops: V2[] }
   | { t: 'bus'; route: number; act: 'add' | 'remove' | 'delete' }
   | { t: 'restyle'; seg: number; style: BridgeStyle }
@@ -230,11 +233,21 @@ export function applyCommand(w: World, cmd: Command): Result {
       plots.cash -= ROUNDABOUT_COST;
       return yes(`Roundabout built${price(ROUNDABOUT_COST)}. Yield to traffic already on the ring.`);
     }
-    case 'interchange': {
-      if (!INTERCHANGES[cmd.kind]) return no('No such interchange.');
-      const fit = w.fitInterchange(cmd.kind, cmd.p, !!cmd.flip, Math.max(0.7, Math.min(1.6, Number(cmd.scale) || 1)));
-      if (!('plan' in fit)) return no(fit.error);
-      const plan = fit.plan, X = plan.site.X;
+    case 'interchange': case 'connect': {
+      const scale = Math.max(0.7, Math.min(1.6, Number(cmd.scale) || 1));
+      let plan: Plan, name: string;
+      if (cmd.t === 'connect') {
+        if (!Array.isArray(cmd.picks) || cmd.picks.length > 8 || !cmd.picks.every((p) => Number.isFinite(p?.x) && Number.isFinite(p?.y))) return no('Pick the roads to connect.');
+        const c = planConnection(w.net, cmd.picks, !!cmd.loops, scale);
+        if (typeof c === 'string') return no(c);
+        plan = c.plan; name = `${plan.ramps.length} ramps`;
+      } else {
+        if (!INTERCHANGES[cmd.kind]) return no('No such interchange.');
+        const fit = w.fitInterchange(cmd.kind, cmd.p, !!cmd.flip, scale);
+        if (!('plan' in fit)) return no(fit.error);
+        plan = fit.plan; name = INTERCHANGES[cmd.kind].name;
+      }
+      const X = plan.site.X;
       // The crossing has to be on (or beside) your land, and no ramp may cross land somebody else holds.
       if (!plots.owns(X, 60)) return no(plots.landError(X) ?? 'That is not your land.');
       for (const r of plan.ramps) for (const pc of r.pieces) for (const t of [0, 0.25, 0.5, 0.75, 1]) {
@@ -245,9 +258,9 @@ export function applyCommand(w: World, cmd: Command): Result {
       if (cost.victims.some((b) => !plots.owns(centreOf(b)))) return no('That interchange would knock down a building on land you do not hold.');
       const err = short(cost.build + cost.buyouts) ?? plots.downtownFee(X);
       if (err) return no(err);
-      const gone = w.buildInterchange(plan);
+      const gone = w.buildInterchange(plan, cmd.t === 'interchange');
       plots.cash -= cost.build + cost.buyouts;
-      return yes(`${INTERCHANGES[cmd.kind].name} built for $${fmt(cost.build)}${gone ? `, ${gone} building${gone > 1 ? 's' : ''} bought out ($${fmt(cost.buyouts)})` : ''}.`);
+      return yes(`${name} built for $${fmt(cost.build)}${gone ? `, ${gone} building${gone > 1 ? 's' : ''} bought out ($${fmt(cost.buyouts)})` : ''}.`);
     }
     case 'route': {
       if (!Array.isArray(cmd.stops) || cmd.stops.length < 2 || cmd.stops.length > 24 || !cmd.stops.every(finite)) return no('A bus route needs between 2 and 24 stops.');

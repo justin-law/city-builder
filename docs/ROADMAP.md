@@ -76,6 +76,11 @@ Left over from accounts, money and the online tools:
   zoning phases 2 and 3 (`docs/ZONING_PLAN.md`).
 - Industry with consequences beyond jobs (approval, budget).
 - Articulated trucks; freight to shops other than MegaMart.
+- **Connect (experiment, in).** A tool that works out ramps from the roads
+  the player picks, at any angle: `src/world/autoInterchange.ts`, with its
+  tests in `tests/autoInterchange.test.ts`. Keep it if it plays well; to drop
+  it, delete those two files and the lines marked "connect" in `tools.ts`,
+  `hud.ts`, `commands.ts` and `index.html`. Known limits are in BUGS.md.
 - **Interchanges first, roads after.** Today an interchange can only be
   dropped where a highway already crosses a road. The other way round should
   work too: place an interchange on open land as a free-standing piece with

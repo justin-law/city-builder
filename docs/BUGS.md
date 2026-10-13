@@ -134,6 +134,18 @@ does not do yet is in `docs/ONLINE.md`.
 - **The road-drawing preview and the traffic overlay keep their old colours**,
   which don't match the Soft Diorama palette.
 
+## Connect tool (experiment)
+
+- Checked by tests (every movement reachable) and by pictures of six layouts,
+  not yet by watching traffic drive them or by hand on a phone.
+- A highway that ends at an ordinary road is not handled (draw it across).
+- Ramps are only checked against roads and each other, not for running too
+  close alongside something at the same height, nor against water.
+- Three or more picks are solved a pair at a time, so a crowded site can
+  leave movements out (the tool says which).
+- Flyovers may climb up to 17%, and a highway ending at another keeps a 60 m
+  stub past its last exit.
+
 ## Rendering
 
 - **Shadows fall on the ground only.** A tower does not shade its neighbour's

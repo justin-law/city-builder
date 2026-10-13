@@ -11,6 +11,7 @@ import { ROAD_TYPES, roadWidth, highwaySpacing, type RoadTypeId } from '../net/r
 import { type Building, type BuildingKind, centreOf, isUtility, KINDS, lotCorners } from '../world/buildings';
 import type { World } from '../world/world';
 import { INTERCHANGES, type InterchangeKind, type PlannedRamp } from '../world/interchange';
+import { planConnection, type Connection } from '../world/autoInterchange'; // (connect: an experiment)
 import { bridgeCost, fmt, RATES, roadCost, tunnelCost } from '../world/economy';
 import { BRIDGES, BRIDGE_ORDER, type BridgeChoice } from '../net/bridges';
 import { TERRAIN, waterSpans } from '../world/water';
@@ -20,7 +21,7 @@ import { smoothstep } from '../net/geometry';
 import type { View } from '../render/view';
 
 export type JunctionTool = 'signal' | 'priority' | 'stop' | 'roundabout';
-export type ToolId = 'inspect' | 'fill' | 'dig' | 'road' | 'interchange' | 'busRoute' | 'addLane' | 'removeLane' | 'bulldoze' | 'subdivide' | 'zone' | 'claim' | JunctionTool | BuildingKind;
+export type ToolId = 'inspect' | 'fill' | 'dig' | 'road' | 'interchange' | 'connect' | 'busRoute' | 'addLane' | 'removeLane' | 'bulldoze' | 'subdivide' | 'zone' | 'claim' | JunctionTool | BuildingKind;
 export const JUNCTION_TOOLS: Record<JunctionTool, { label: string; title: string }> = {
   signal: { label: 'Traffic lights', title: 'Click a junction: signals take turns by direction, timed to demand' },
   priority: { label: 'Priority road', title: 'Click a junction: the bigger road goes first, side streets wait for a gap' },
@@ -302,9 +303,48 @@ export class Tools {
     this.refresh();
   }
 
+  // ------------------------------------------------------------ connect (an experiment: see world/autoInterchange.ts)
+
+  private connectMemo: { key: string; value: Connection | string } | null = null;
+  /** The ramps that would join the roads picked so far (`pts`), or why there are none. */
+  connection(): Connection | string {
+    const key = `${this.world.net.version}|${this.pts.map((p) => `${p.x},${p.y}`).join()}|${this.ixFlip}|${this.ixScale}`;
+    if (this.connectMemo?.key !== key) this.connectMemo = { key, value: planConnection(this.world.net, this.pts, this.ixFlip, this.ixScale) };
+    return this.connectMemo.value;
+  }
+
+  private pickForConnection(p: V2): void {
+    const hit = this.world.net.nearestSeg(p, 30, (s) => s.type !== 'ramp' && s.type !== 'ring');
+    if (!hit) { this.ev.onMessage('Click a highway, or a road to connect to it', true); return; }
+    this.pts.push(hit.pt);
+    const c = this.connection();
+    this.ev.onMessage(typeof c === 'string' ? c : `${c.plan.ramps.length} ramps planned. Pick more roads, or Build (Enter).`);
+    this.ev.onToolChange();
+  }
+
+  /** Build what the Connect tool has planned. */
+  buildConnection(): void {
+    const w = this.world, c = this.connection();
+    if (typeof c === 'string') { this.ev.onMessage(c, true); return; }
+    if (this.remote) this.remote({ t: 'connect', picks: this.pts, loops: this.ixFlip, scale: this.ixScale });
+    else {
+      const X = c.plan.site.X, land = w.plots ? w.plots.landError(X) ?? w.plots.downtownFee(X) : null;
+      if (land) { this.ev.onMessage(land, true); return; }
+      const price = w.interchangePrice(c.plan);
+      const err = this.condemnAndPay(price.victims, price.build, true, false);
+      if (err) { this.ev.onMessage(err, true); return; }
+      w.buildInterchange(c.plan, false);
+      w.commit();
+      this.ev.onMessage(`${c.plan.ramps.length} ramps built for $${fmt(price.build)}${c.skipped.length ? `. Left out: ${c.skipped.join('; ')}` : ''}.`);
+    }
+    this.pts = [];
+    this.ev.onToolChange();
+    this.refresh();
+  }
+
   flipInterchange(): void {
     this.ixFlip = !this.ixFlip;
-    this.ev.onMessage(this.ixFlip ? 'Flipped: loops on the exits' : 'Loops on the entries');
+    this.ev.onMessage(this.tool === 'connect' ? (this.ixFlip ? 'Left turns between highways by loops' : 'Left turns between highways by flyovers') : this.ixFlip ? 'Flipped: loops on the exits' : 'Loops on the entries');
     this.ev.onToolChange();
     this.refresh();
   }
@@ -390,11 +430,12 @@ export class Tools {
       this.refresh();
     }
     else if (k === 'c' && this.tool === 'road') { this.curve = !this.curve; this.pts = this.pts.slice(0, 1); this.ev.onToolChange(); this.refresh(); }
-    else if ((k === ']' || k === '[') && this.tool === 'interchange') this.sizeInterchange(k === ']' ? 0.1 : -0.1);
+    else if ((k === ']' || k === '[') && (this.tool === 'interchange' || this.tool === 'connect')) this.sizeInterchange(k === ']' ? 0.1 : -0.1);
+    else if (k === 'enter' && this.tool === 'connect') this.buildConnection();
     else if ((k === ']' || k === '[') && (this.tool === 'fill' || this.tool === 'dig')) this.setBrush(this.brush + (k === ']' ? 4 : -4));
     else if ((k === 'pageup' || k === ']') && this.tool === 'road') { this.level = Math.min(2, this.level + 1); this.ev.onToolChange(); this.refresh(); }
     else if ((k === 'pagedown' || k === '[') && this.tool === 'road') { this.level = Math.max(-1, this.level - 1); this.ev.onToolChange(); this.refresh(); }
-    else if (k === 'f' && this.tool === 'interchange') this.flipInterchange();
+    else if (k === 'f' && (this.tool === 'interchange' || this.tool === 'connect')) this.flipInterchange();
     else if (k === 'g' && this.tool === 'road') { this.cycleBridge(); }
     else if (k === 'p') { this.view.setSharp(!this.view.sharp); this.ev.onMessage(this.view.sharp ? 'Picture: sharp (smooth edges)' : 'Picture: fast (for slower graphics cards)'); }
     else if (k === 'q') this.view.rotate(Math.PI / 2); // quarter turns, like RCT
@@ -559,6 +600,7 @@ export class Tools {
   private click(p: V2): void {
     const w = this.world;
     if (this.highlight) { this.highlight = null; this.refresh(); }
+    if (this.tool === 'connect') { this.pickForConnection(p); this.refresh(); return; }
     if (this.remote && this.tool !== 'inspect') { this.clickOnline(p, this.remote); this.refresh(); return; }
     switch (this.tool) {
       case 'inspect': {
@@ -821,6 +863,17 @@ export class Tools {
       }
       this.marker(this.highlight.at, 0, HILITE, 8);
     }
+    if (this.tool === 'connect') {
+      const c = this.connection();
+      for (const q of this.pts) this.marker(q, 0, HILITE, 9);
+      if (typeof c !== 'string') {
+        this.ghost(c.plan.ramps, true);
+        for (const b of w.interchangeVictims(c.plan)) this.lot(b, BAD);
+      }
+      const hit = this.mouse && w.net.nearestSeg(this.mouse, 30, (s) => s.type !== 'ramp' && s.type !== 'ring');
+      if (hit) this.ribbon(w.net.cubic(hit.seg), w.net.halfWidth(hit.seg) * 2 + 2, 0, HILITE, hit.seg);
+      return;
+    }
     const p = this.mouse;
     if (!p) return;
     if (this.tool === 'road') {
@@ -1004,6 +1057,13 @@ export class Tools {
     if ((this.tool === 'fill' || this.tool === 'dig') && this.mouse) {
       const plan = this.world.terraformPlan(this.mouse, this.brush, this.tool === 'fill');
       return 'error' in plan ? plan.error : `${this.tool === 'fill' ? 'Fill in' : 'Dig out'} ${this.brush * 2} m across · $${fmt(plan.cost)} · drag to keep going`;
+    }
+    if (this.tool === 'connect') {
+      if (!this.pts.length) return 'Click a highway, then each road or highway to connect to it';
+      const c = this.connection();
+      if (typeof c === 'string') return c;
+      const price = this.world.interchangePrice(c.plan);
+      return `${c.plan.ramps.length} ramps · $${fmt(price.build)}${price.victims.length ? ` + $${fmt(price.buyouts)} to buy out ${price.victims.length}` : ''}${c.skipped.length ? ` · left out: ${c.skipped[0]}` : ''} · Enter builds · F: ${this.ixFlip ? 'loops' : 'flyovers'} · size ${Math.round(this.ixScale * 100)}% ([ ])`;
     }
     if (this.tool === 'interchange' && this.mouse) {
       const fit = this.world.fitInterchange(this.ixKind, this.mouse, this.ixFlip, this.ixScale);

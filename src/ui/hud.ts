@@ -255,6 +255,7 @@ export class Hud {
       tile('roadTools', 'road', t.id, `<i class="sw road-${t.id}"></i><b>${t.name}</b><small>$${perMetre}/m</small>`, t.blurb);
     }
     for (const [id, t] of Object.entries(INTERCHANGES)) tile('ixTools', 'ix', id, `<b>${t.name}</b><small>interchange</small>`, t.blurb);
+    tile('ixTools', 'tool', 'connect', '<b>Connect</b><small>pick the roads</small>', 'Experimental. Click a highway, then every road or highway that should connect to it: the ramps are worked out for you. Enter builds.');
     tile('transitTools', 'tool', 'busRoute', `<b>Bus route</b><small>$${fmt(RATES.bus)} a bus</small>`, 'Click stops along roads, then the first stop again to close the loop');
     const jCost: Record<string, string> = { signal: `$${fmt(RATES.signals)}`, priority: 'free', stop: 'free', roundabout: `$${fmt(ROUNDABOUT_COST)}` };
     for (const [id, t] of Object.entries(JUNCTION_TOOLS)) tile('junctionTools', 'tool', id, `<b>${t.label}</b><small>${jCost[id]}</small>`, t.title);
@@ -302,7 +303,7 @@ export class Hud {
   private static catOf(tool: ToolId): string | null {
     switch (tool) {
       case 'inspect': return null;
-      case 'road': case 'addLane': case 'removeLane': case 'interchange': return 'roads';
+      case 'road': case 'addLane': case 'removeLane': case 'interchange': case 'connect': return 'roads';
       case 'zone': return 'zones';
       case 'signal': case 'priority': case 'stop': case 'roundabout': return 'junctions';
       case 'busRoute': return 'transit';
@@ -330,7 +331,9 @@ export class Hud {
     document.querySelectorAll<HTMLButtonElement>('[data-ix]').forEach((b) => b.classList.toggle('on', t.tool === 'interchange' && b.dataset.ix === t.ixKind));
     document.querySelectorAll<HTMLButtonElement>('[data-zone]').forEach((b) => b.classList.toggle('on', t.tool === 'zone' && b.dataset.zone === t.zoneType));
     $('roadOpts').classList.toggle('hidden', t.tool !== 'road');
-    $('ixOpts').classList.toggle('hidden', t.tool !== 'interchange');
+    $('ixOpts').classList.toggle('hidden', t.tool !== 'interchange' && t.tool !== 'connect');
+    $('ixBuild').classList.toggle('hidden', t.tool !== 'connect' || typeof t.connection() === 'string');
+    $('ixFlip').textContent = t.tool === 'connect' ? (t.ixFlip ? 'Loops' : 'Flyovers') : 'Flip';
     $('brushOpts').classList.toggle('hidden', t.tool !== 'fill' && t.tool !== 'dig');
     $('cancelBtn').classList.toggle('hidden', t.tool === 'inspect');
     // The Build / Move switch: for fingers, once one has touched the map (or on a phone-sized window), with a tool in hand.
@@ -357,6 +360,7 @@ export class Hud {
     $('levelDown').addEventListener('click', () => { t.level = Math.max(-1, t.level - 1); this.onToolChange(); });
     $('bridgeBtn').addEventListener('click', () => t.cycleBridge());
     $('ixFlip').addEventListener('click', () => t.flipInterchange());
+    $('ixBuild').addEventListener('click', () => t.buildConnection());
     $('ixSmaller').addEventListener('click', () => t.sizeInterchange(-0.1));
     $('ixBigger').addEventListener('click', () => t.sizeInterchange(0.1));
     $('brushSmaller').addEventListener('click', () => t.setBrush(t.brush - 4));

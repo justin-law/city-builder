@@ -399,12 +399,12 @@ export class World {
   }
 
   /** Build an interchange; buildings in the way are taken by eminent domain. Returns how many were demolished. */
-  buildInterchange(plan: Plan): number {
+  buildInterchange(plan: Plan, replace = true): number {
     const victims = this.interchangeVictims(plan);
     // Replace any ramps already at this crossing.
     const X = plan.site.X;
     for (const s of [...this.net.segs.values()]) {
-      if (s.type !== 'ramp') continue;
+      if (!replace || s.type !== 'ramp') continue;
       const mid = this.net.pointAt(s, 0.5);
       if (Math.hypot(mid.x - X.x, mid.y - X.y) < 330) this.net.removeSeg(s.id);
     }
