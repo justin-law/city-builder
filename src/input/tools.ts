@@ -198,6 +198,20 @@ export class Tools {
 
   // ------------------------------------------------------------ pointer
 
+  /**
+   * Touchscreens, with a tool in hand: in 'build' a finger uses the tool (press, slide to aim with the
+   * preview and price under the finger, lift to place; the painting tools paint as it slides); in 'move'
+   * a finger moves the map and nothing is built. Two fingers always move and zoom.
+   */
+  touchMode: 'build' | 'move' = 'build';
+  /** Has a finger ever touched the map? (The Build / Move switch appears once one has.) */
+  touched = false;
+
+  setTouchMode(m: 'build' | 'move'): void {
+    this.touchMode = m;
+    this.ev.onToolChange();
+  }
+
   /** Fingers on the map (touchscreens): one moves or acts, two move and zoom. */
   private touches = new Map<number, { x: number; y: number }>();
   private pinch: { d: number; cx: number; cy: number } | null = null;
@@ -251,6 +265,7 @@ export class Tools {
   private onDown = (e: PointerEvent) => {
     if (this.twoFingers(e, 'down')) return;
     this.drag = { x: e.clientX, y: e.clientY, moved: false, button: e.button, touch: e.pointerType === 'touch' };
+    if (e.pointerType === 'touch' && !this.touched) { this.touched = true; this.ev.onToolChange(); }
     (e.target as Element).setPointerCapture?.(e.pointerId);
     if (e.pointerType === 'touch' && e.target === this.view.renderer.domElement) this.mouse = this.view.pick(e.clientX, e.clientY, this.tool === 'road' ? Math.max(0, this.level) * LEVEL_H : 0);
     if (this.tool === 'zone' && e.button === 0 && e.target === this.view.renderer.domElement) {
@@ -270,10 +285,9 @@ export class Tools {
     if (this.twoFingers(e, 'move')) return;
     if (this.drag) {
       const dx = e.clientX - this.drag.x, dy = e.clientY - this.drag.y;
-      // A mouse moves the map with the right button (or the left, while inspecting). A finger moves it with any tool
-      // that works by tapping; with the painting tools one finger paints and two move.
-      const paints = this.tool === 'zone' || this.tool === 'fill' || this.tool === 'dig';
-      const panning = this.drag.button === 1 || this.drag.button === 2 || (this.drag.button === 0 && (this.tool === 'inspect' || (!!this.drag.touch && !paints)));
+      // A mouse moves the map with the right button (or the left, while inspecting). A finger moves it while
+      // inspecting or in Move mode; in Build mode it aims the tool instead (see touchMode).
+      const panning = this.drag.button === 1 || this.drag.button === 2 || (this.drag.button === 0 && (this.tool === 'inspect' || (!!this.drag.touch && this.touchMode === 'move')));
       if (panning && (this.drag.moved || Math.hypot(dx, dy) > (this.drag.touch ? 9 : 4))) {
         this.drag.moved = true;
         this.view.pan(dx, dy);
@@ -283,8 +297,9 @@ export class Tools {
     }
     if (e.target !== this.view.renderer.domElement && !this.drag) return;
     this.mouse = this.view.pick(e.clientX, e.clientY, this.tool === 'road' ? Math.max(0, this.level) * LEVEL_H : 0);
-    if (this.drag && this.drag.button === 0 && this.tool === 'zone' && this.mouse) { this.drag.moved = true; this.paintZone(this.mouse); }
-    if (this.drag && this.drag.button === 0 && (this.tool === 'fill' || this.tool === 'dig') && this.mouse) { this.drag.moved = true; this.paintTerrain(this.mouse); }
+    const painting = this.drag && this.drag.button === 0 && this.mouse && !(this.drag.touch && this.touchMode === 'move');
+    if (painting && this.tool === 'zone') { this.drag!.moved = true; this.paintZone(this.mouse!); }
+    if (painting && (this.tool === 'fill' || this.tool === 'dig')) { this.drag!.moved = true; this.paintTerrain(this.mouse!); }
     this.refresh();
   };
 
@@ -292,6 +307,12 @@ export class Tools {
     if (this.twoFingers(e, 'up')) return;
     const d = this.drag;
     this.drag = null;
+    if (d?.touch && this.touchMode === 'move' && this.tool !== 'inspect') { // Move mode: a finger never builds
+      if (!d.moved) this.ev.onMessage('Move mode: switch to Build to use the tool.');
+      this.zonePainted = 0;
+      this.terrainNote = { spent: 0, refused: null, n: 0 };
+      return;
+    }
     if (d?.touch && !d.moved && e.target === this.view.renderer.domElement) { // a tap with a painting tool
       const p = this.view.pick(e.clientX, e.clientY, 0);
       if (p && this.tool === 'zone') this.paintZone(p);

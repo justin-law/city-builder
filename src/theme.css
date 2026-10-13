@@ -1,0 +1,197 @@
+/*
+ * The look of the interface: a city engineer's control console.
+ *
+ * Taken from the games it descends from, not from their colours alone:
+ * - SimCity 4 and The Sims frame the map in blue-steel chrome with a bevel
+ *   you could run a thumb along, and put every figure in a dark inset
+ *   read-out, like an instrument;
+ * - their tools are round glossy buttons, not text;
+ * - and this game's own subject supplies the rest: whatever is switched on is
+ *   a green highway guide sign, white border and all; the bulldozer is
+ *   stop-sign red; the lettering is Barlow, drawn from California's road
+ *   signs and number plates.
+ * Layout lives in styles.css; this file only skins it.
+ */
+:root {
+  --paper: #33485f;
+  --paper-2: #47627f;
+  --paper-3: #567598;
+  --edge: #121c27;
+  --ink: #edf3f8;
+  --muted: #a3b7ca;
+  --asphalt: #7b8794;
+  --leaf: #1c9450; /* guide-sign green */
+  --leaf-deep: #0d5c30;
+  --sky: #6cc0f0;
+  --sun: #f5c542;
+  --brick: #ff8370;
+  --brick-deep: #9c2a1b;
+  --stop: #d43a2a;
+  --lcd: #0e1822;
+  --shadow: 0 8px 22px rgba(8, 16, 28, 0.5), 0 1px 3px rgba(8, 16, 28, 0.5);
+  --font: 'Barlow', 'Segoe UI', system-ui, -apple-system, sans-serif;
+  --cond: 'Barlow Condensed', 'Bahnschrift', 'Roboto Condensed', 'Arial Narrow', sans-serif;
+  --bevel: inset 0 1px 0 rgba(255, 255, 255, 0.3), inset 0 -1px 0 rgba(0, 0, 0, 0.35);
+}
+html, body { font: 500 13.5px/1.4 var(--font); }
+
+/* Chrome: bevelled steel plates. */
+.panel { background: linear-gradient(180deg, rgba(78, 105, 134, 0.96), rgba(46, 67, 92, 0.97)); border: 1px solid #101a25; border-radius: 6px; box-shadow: var(--bevel), var(--shadow); }
+#topbar .group, #leftcol .panel, #dock, #tray, #camera, #modal .card, .sheet, #help { border-radius: 6px; }
+h3, #modal h2, .sheet h3, #help h3 { font-family: var(--cond); font-weight: 700; letter-spacing: 0.03em; text-transform: uppercase; }
+#goals h4, .deal h4, .cap { font: 700 11px/1.2 var(--cond); letter-spacing: 0.12em; text-transform: uppercase; color: var(--muted); }
+
+/* Buttons: raised keys. Whatever is on is a highway guide sign. */
+button { font-family: var(--font); font-weight: 600; color: var(--ink); background: linear-gradient(180deg, #5d7b9b, #405b78); border: 1px solid #101a25; border-radius: 4px;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.32), 0 1px 2px rgba(0, 0, 0, 0.4); text-shadow: 0 1px 0 rgba(0, 0, 0, 0.35); }
+button:hover { background: linear-gradient(180deg, #6c8cae, #4a6788); }
+button:active { transform: translateY(1px); box-shadow: inset 0 2px 3px rgba(0, 0, 0, 0.45); }
+button.on, button.on:hover { background: linear-gradient(180deg, #23a45b, #15763f); color: #fff; border-color: #073a1d; box-shadow: inset 0 0 0 1.5px rgba(255, 255, 255, 0.92), 0 1px 3px rgba(0, 0, 0, 0.5); }
+button:disabled { opacity: 0.55; }
+kbd { background: var(--lcd); color: var(--muted); box-shadow: none; }
+
+/* Read-outs: dark inset windows with lit figures. */
+.stat, .clock { background: var(--lcd); border: 1px solid #070d13; border-radius: 3px; box-shadow: inset 0 2px 4px rgba(0, 0, 0, 0.7), 0 1px 0 rgba(255, 255, 255, 0.16); padding: 3px 9px 3px 4px; position: relative; }
+button.stat, button.stat:hover { background: var(--lcd); text-shadow: none; }
+button.stat:hover b { color: #fff; }
+button.stat:active { transform: none; box-shadow: inset 0 2px 4px rgba(0, 0, 0, 0.7), 0 1px 0 rgba(255, 255, 255, 0.16); }
+.stat b { font: 600 18px/1 var(--cond); letter-spacing: 0.03em; color: #e6f2ff; }
+.stat.money b { color: #b8f07a; }
+.stat small { font: 600 11px/1.1 var(--cond); letter-spacing: 0.04em; color: #7fa06a; }
+.stat small.minus, .stat b.neg, .stat b.low { color: var(--brick); }
+.clock { font: 600 18px/1 var(--cond); letter-spacing: 0.05em; color: #ffd66b; padding: 7px 10px; min-width: 0; }
+#topbar .group { gap: 6px; padding: 5px 6px; }
+#topbar .res { gap: 6px; }
+.ic { width: 20px; height: 20px; border-radius: 3px; box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.4), inset 0 -1px 0 rgba(0, 0, 0, 0.25); font-family: var(--cond); }
+.ic.coin { background: #e0a920; }
+.ic.star { background: #7a5cc4; }
+.ic.home { background: #2f86c9; }
+.ic.smile { background: #1c9450; }
+.speed { background: var(--lcd); border-radius: 4px; box-shadow: inset 0 2px 4px rgba(0, 0, 0, 0.6); padding: 2px; }
+.speed button { border: 0; background: none; box-shadow: none; color: var(--muted); border-radius: 3px; }
+.speed button:hover { background: rgba(255, 255, 255, 0.12); color: #fff; }
+.speed button.on { background: linear-gradient(180deg, #23a45b, #15763f); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.85); }
+
+/* An explanation under (or over) anything that carries one: on hover, or on a tap. */
+[data-tip]::after { content: attr(data-tip); position: absolute; left: 0; top: calc(100% + 9px); width: max-content; max-width: min(300px, calc(100vw - 24px)); padding: 8px 10px; white-space: normal; text-align: left;
+  font: 500 12.5px/1.4 var(--font); letter-spacing: 0; text-transform: none; text-shadow: none; color: #1d2733; background: #f6f1d6; border: 1px solid #101a25; border-radius: 3px;
+  box-shadow: 0 6px 16px rgba(8, 16, 28, 0.5); opacity: 0; pointer-events: none; z-index: 20; }
+[data-tip]:hover::after, [data-tip].tip::after { opacity: 1; }
+[data-tip].up::after { top: auto; bottom: calc(100% + 9px); }
+[data-tip].right::after { left: auto; right: 0; }
+
+/* The dock: round glossy buttons, as SimCity and The Sims have them. */
+#dock { padding: 6px 8px 5px; gap: 2px; align-items: flex-end; }
+#dock button { background: none; border: 0; box-shadow: none; text-shadow: 0 1px 1px rgba(0, 0, 0, 0.6); font: 600 11.5px/1 var(--cond); letter-spacing: 0.08em; text-transform: uppercase; color: #d5e1ec; gap: 4px; padding: 2px 5px 3px; min-width: 60px; }
+#dock button:hover { background: none; color: #fff; }
+#dock button svg { width: 42px; height: 42px; padding: 10px; border-radius: 50%; color: #f2f7fb; background: radial-gradient(circle at 36% 26%, #a5c2dd 0%, #5b7c9f 46%, #2f4966 100%); border: 1px solid #0c151f;
+  box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.65), inset 0 -3px 5px rgba(0, 0, 0, 0.3), 0 2px 4px rgba(0, 0, 0, 0.5); }
+#dock button:hover svg { background: radial-gradient(circle at 36% 26%, #c0d8ee 0%, #6c8fb4 46%, #385577 100%); }
+#dock button:active { transform: none; }
+#dock button:active svg { transform: translateY(1px); box-shadow: inset 0 3px 6px rgba(0, 0, 0, 0.5); }
+#dock button.on, #dock button.on:hover { background: none; box-shadow: none; color: #fff; }
+#dock button.on svg { background: radial-gradient(circle at 36% 26%, #6fdc9a 0%, #1c9450 50%, #0b5a2e 100%); box-shadow: 0 0 0 2px #fff, 0 0 0 3px #073a1d, 0 2px 5px rgba(0, 0, 0, 0.6); }
+#dock button[data-cat='bulldoze'].on svg { background: radial-gradient(circle at 36% 26%, #ff9a8a 0%, var(--stop) 50%, #7e1a10 100%); box-shadow: 0 0 0 2px #fff, 0 0 0 3px #5a120b, 0 2px 5px rgba(0, 0, 0, 0.6); }
+#dock button[data-cat='bulldoze'].on { background: none; box-shadow: none; }
+#dock button[data-cat='zones'] { padding-right: 5px; }
+#dock button[data-cat='zones'] svg { padding: 11px; }
+
+/* Demand: its own instrument, where SimCity keeps the RCI meter. */
+#demand { position: relative; flex: none; align-self: stretch; display: flex; flex-direction: column; justify-content: flex-end; gap: 3px; margin-right: 8px; padding: 5px 9px 4px; background: var(--lcd); border: 1px solid #070d13; border-radius: 3px;
+  box-shadow: inset 0 2px 4px rgba(0, 0, 0, 0.7), 0 1px 0 rgba(255, 255, 255, 0.16); cursor: help; }
+#demand .cap { font-size: 10px; color: #7f95aa; text-align: center; }
+#demand .bars { display: flex; gap: 6px; align-items: flex-end; height: 32px; padding: 0 1px; border-bottom: 1px solid #3a4c5f; }
+#demand .bars i { display: block; width: 11px; height: 3px; background: var(--c); border-radius: 1px 1px 0 0; box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.45); transition: height 0.4s; }
+#demand .keys { display: flex; gap: 6px; padding: 0 1px; }
+#demand .keys b { width: 11px; text-align: center; font: 700 10.5px/1 var(--cond); color: var(--c); }
+
+/* Tool plates in the tray. */
+.tiles button { border-radius: 4px; min-height: 48px; }
+.tiles button b { font: 600 14px/1.1 var(--cond); letter-spacing: 0.05em; text-transform: uppercase; }
+.tiles button small { font: 500 11.5px/1.1 var(--cond); letter-spacing: 0.04em; color: #b9cbdc; text-shadow: none; }
+.tiles button.on small { color: #d9f5e3; }
+.sw { box-shadow: 0 0 0 1.5px #dfe6ec; border-radius: 2px; }
+#zoneTools .sw, #terrainTools .sw { box-shadow: 0 0 0 1px #0c151f, inset 0 1px 0 rgba(255, 255, 255, 0.45); border-radius: 2px; }
+.level { background: var(--lcd); border-radius: 4px; box-shadow: inset 0 2px 4px rgba(0, 0, 0, 0.6); }
+.level b { font: 600 13px/1 var(--cond); letter-spacing: 0.06em; text-transform: uppercase; color: #ffd66b; }
+.level button { background: linear-gradient(180deg, #5d7b9b, #405b78); }
+#cancelBtn { color: #ffd0c8; }
+#modeBtn { font: 700 11px/1 var(--cond); letter-spacing: 0.08em; text-transform: uppercase; padding: 8px 4px; }
+
+/* Cards. */
+.row + .row { border-top: 1px solid rgba(255, 255, 255, 0.09); }
+.row b { font-weight: 600; }
+.hint { color: var(--muted); }
+#goals .head b { font: 700 21px/1.05 var(--cond); letter-spacing: 0.04em; text-transform: uppercase; color: #fff; }
+#goals .ask, #players .me { border-top: 1px solid rgba(255, 255, 255, 0.14); }
+#goals .need b, #ledger td.n { font-family: var(--cond); font-size: 14px; letter-spacing: 0.03em; }
+.meter { height: 7px; border-radius: 1px; background: var(--lcd); box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.7), 0 1px 0 rgba(255, 255, 255, 0.12); }
+.meter i { border-radius: 0; background: linear-gradient(180deg, #7be39f, #1c9450); }
+#ledger tr.sum td { border-top: 1px solid rgba(255, 255, 255, 0.4); }
+.deal + .deal { border-top: 1px solid rgba(255, 255, 255, 0.14); }
+#players .me button, .sheet .x { background: none; border: 0; box-shadow: none; color: var(--muted); }
+#minimap { border: 1px solid #0c151f; border-radius: 4px; box-shadow: 0 0 0 3px #3d5673, 0 0 0 4px #0c151f, inset 0 0 0 1px rgba(255, 255, 255, 0.25), var(--shadow); margin: 4px; }
+#camera { padding: 4px; gap: 3px; }
+
+/* The news strip: the one pale thing on the console, like SimCity's ticker. */
+#toast { background: #f4f1e4; color: #1d2733; border: 1px solid #101a25; border-radius: 3px; font: 600 13.5px/1.35 var(--font); box-shadow: inset 0 1px 0 #fff, var(--shadow); }
+#toast::before { border-radius: 1px; width: 8px; height: 8px; background: #1c9450; box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.25); }
+#toast.error::before { background: var(--stop); }
+#draft { background: rgba(14, 24, 34, 0.9); border: 1px solid #070d13; border-radius: 3px; font: 600 13.5px/1.3 var(--cond); letter-spacing: 0.04em; color: #ffd66b; }
+#perf { background: rgba(14, 24, 34, 0.85); color: #9fb3c6; border-radius: 3px; }
+
+/* Menus. */
+#modal { background: rgba(8, 14, 22, 0.6); }
+#modal .card { background: linear-gradient(180deg, #4a6582, #2c415a); border-radius: 6px; box-shadow: var(--bevel), 0 24px 60px rgba(0, 0, 0, 0.6); }
+#modal h2 { font-size: 26px; }
+#modal p, #modal .modes span, #modal .file span { color: var(--muted); }
+#modal .modes button, #modal .file { border-radius: 4px; }
+#modal .modes button:hover { background: linear-gradient(180deg, #6c8cae, #4a6788); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.32), 0 1px 2px rgba(0, 0, 0, 0.4); }
+#modal .modes b { font: 600 16px/1.2 var(--cond); letter-spacing: 0.05em; text-transform: uppercase; }
+#modal .modes button.on, #modal .modes button.on:hover { background: linear-gradient(180deg, #23a45b, #15763f); box-shadow: inset 0 0 0 1.5px rgba(255, 255, 255, 0.92); }
+#modal .file { background: linear-gradient(180deg, #5d7b9b, #405b78); border: 1px solid #101a25; box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.32); }
+
+/* The title screen wears the same console (its own rules are in index.html, so that it shows before any of this loads). */
+body #boot { background: linear-gradient(#4f86ad 0%, #86b4d2 55%, #c3dbea 100%); font-family: var(--font); color: var(--ink); }
+body #boot .card { background: linear-gradient(180deg, #4a6582, #2a3e56); border: 1px solid #101a25; border-radius: 6px; box-shadow: var(--bevel), 0 24px 60px rgba(8, 16, 28, 0.55); }
+body #boot h1 { font: 800 40px/1.05 var(--cond); letter-spacing: 0.04em; color: #fff; text-shadow: 0 2px 0 rgba(0, 0, 0, 0.35); }
+body #boot h1 span { background: linear-gradient(180deg, #23a45b, #15763f); border-radius: 4px; padding: 0 10px 2px; box-shadow: inset 0 0 0 2px #fff, 0 0 0 1px #073a1d, 0 2px 4px rgba(0, 0, 0, 0.4); }
+body #boot h1 span::after { display: none; }
+body #boot p.tag, body #boot .menu span { color: var(--muted); font-weight: 500; }
+body #boot .menu button, body #boot .signin button { background: linear-gradient(180deg, #5d7b9b, #405b78); border: 1px solid #101a25; border-radius: 4px; box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.32), 0 1px 2px rgba(0, 0, 0, 0.4); color: var(--ink); }
+body #boot .menu button:hover, body #boot .signin button:hover { background: linear-gradient(180deg, #6c8cae, #4a6788); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.32), 0 1px 2px rgba(0, 0, 0, 0.4); }
+body #boot .menu b { font: 600 17px/1.2 var(--cond); letter-spacing: 0.05em; text-transform: uppercase; }
+body #boot .menu button.go, body #boot .signin button.go, body #boot .menu button.go:hover, body #boot .signin button.go:hover { background: linear-gradient(180deg, #23a45b, #15763f); border-color: #073a1d; box-shadow: inset 0 0 0 2px rgba(255, 255, 255, 0.92), 0 2px 4px rgba(0, 0, 0, 0.45); color: #fff; }
+body #boot .menu button.go b { font-size: 24px; }
+body #boot .menu button.go span { color: #d9f5e3; }
+body #boot .menu button.back { background: none; border: 0; box-shadow: none; }
+body #boot .signin input { background: var(--lcd); border: 1px solid #070d13; border-radius: 3px; box-shadow: inset 0 2px 4px rgba(0, 0, 0, 0.7), 0 1px 0 rgba(255, 255, 255, 0.16); color: #e6f2ff; font-weight: 500; }
+body #boot .signin input::placeholder { color: #6f8499; }
+body #boot .signin input:focus { border-color: #23a45b; }
+body #boot .signin .err { color: var(--brick); }
+body #boot .loading { font: 600 17px/1.2 var(--cond); letter-spacing: 0.06em; text-transform: uppercase; }
+body #boot .bar { background: var(--lcd); border-radius: 1px; box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.7); }
+body #boot .bar i { background: linear-gradient(180deg, #7be39f, #1c9450); border-radius: 0; }
+body #boot .ver { color: #7f95aa; }
+body #boot .scene { filter: drop-shadow(0 8px 12px rgba(8, 16, 28, 0.45)); }
+
+@media (max-width: 1100px) { #dock button { min-width: 52px; } #dock button svg { width: 38px; height: 38px; padding: 9px; } }
+@media (max-width: 720px) {
+  #topbar .group { padding: 4px 5px; gap: 5px; }
+  .stat b, .clock { font-size: 16px; }
+  .stat { padding: 3px 7px 3px 4px; }
+  #dock { padding: 5px 0 calc(4px + env(safe-area-inset-bottom)); gap: 0; border-radius: 6px 6px 0 0; }
+  #dock button { min-width: 62px; }
+  #dock button svg { width: 40px; height: 40px; padding: 9px; }
+  /* The demand meter stays put while the tools scroll past it. */
+  #demand { position: sticky; left: 0; z-index: 1; margin: 0 4px 0 5px; box-shadow: inset 0 2px 4px rgba(0, 0, 0, 0.7), 6px 0 8px -2px rgba(20, 32, 46, 0.9); }
+  #demand .bars { height: 28px; gap: 4px; }
+  #demand .keys { gap: 4px; }
+  #demand .bars i, #demand .keys b { width: 9px; }
+  /* Explanations open as a strip under the top bar, wherever the thing tapped is. */
+  #topbar [data-tip]::after { position: fixed; left: 8px; right: 8px; top: 104px; width: auto; max-width: none; }
+  #demand[data-tip]::after { position: fixed; left: 8px; right: 8px; bottom: calc(84px + env(safe-area-inset-bottom)); top: auto; width: auto; max-width: none; }
+  #leftcol { top: 104px; }
+  #corner { top: 104px; }
+  #toast { top: 108px; }
+}

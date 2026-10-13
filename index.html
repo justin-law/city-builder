@@ -60,10 +60,10 @@
     <!-- Top: what you have (left), the clock (middle), the few global buttons (right). -->
     <header id="topbar">
       <div class="panel group res">
-        <button class="stat money" id="cashBtn" title="Treasury: click for the ledger"><i class="ic coin"></i><span><b id="statCash">$0</b><small id="statRate"></small></span></button>
-        <div class="stat hidden" id="influenceStat" title="Influence: earned by playing. Spent on claiming plots and on any change downtown."><i class="ic star"></i><b id="statInfluence">0</b></div>
-        <button class="stat" id="popBtn" title="Households: click for the city's figures"><i class="ic home"></i><b id="statPop">0</b></button>
-        <div class="stat" id="approvalStat"><i class="ic smile"></i><b id="statApproval">–</b></div>
+        <button class="stat money" id="cashBtn" data-tip="Treasury. Click for the ledger."><i class="ic coin"></i><span><b id="statCash">$0</b><small id="statRate"></small></span></button>
+        <button class="stat hidden" id="influenceStat" data-tip="Influence"><i class="ic star"></i><b id="statInfluence">0</b></button>
+        <button class="stat" id="popBtn" data-tip="Households. Click for the city's figures."><i class="ic home"></i><b id="statPop">0</b></button>
+        <button class="stat" id="approvalStat" data-tip="Approval"><i class="ic smile"></i><b id="statApproval">–</b></button>
         <div class="stat hidden" id="careerStat" title="Political capital: condemning homes spends it; ribbon cuttings and happy commuters earn it"><i class="ic star"></i><span><b id="statCapital">–</b><small id="careerDay">Day 1</small></span></div>
       </div>
       <div class="panel group time">
@@ -148,10 +148,15 @@
         </div>
       </div>
       <nav id="dock" class="panel">
+        <div id="demand" class="up" tabindex="0" data-tip="Demand">
+          <span class="cap">Demand</span>
+          <div class="bars"><i id="demR" style="--c:#7fd06e"></i><i id="demC" style="--c:#6cb4ee"></i><i id="demO" style="--c:#f2c25c"></i><i id="demI" style="--c:#bda2e2"></i></div>
+          <div class="keys"><b style="--c:#7fd06e">R</b><b style="--c:#6cb4ee">C</b><b style="--c:#f2c25c">O</b><b style="--c:#bda2e2">I</b></div>
+        </div>
         <button data-cat="inspect" title="Inspect (Esc). Drag to move the map."><svg viewBox="0 0 20 20" class="line"><circle cx="8.5" cy="8.5" r="5"/><path d="m12.5 12.5 5 5"/></svg><span>Inspect</span></button>
         <button data-cat="land" id="claimBtn" class="hidden" title="Claim a plot of land. You can only build on plots you hold."><svg viewBox="0 0 20 20" class="line"><path d="M5 18V3"/><path d="M5 4h10l-2.5 3.5L15 11H5"/></svg><span>Land</span></button>
         <button data-cat="roads" title="Roads, lanes and interchanges (R)"><svg viewBox="0 0 20 20" class="line"><path d="M6 2 3 18M14 2l3 16"/><path d="M10 3v2.5M10 8.5v3M10 14.5v3"/></svg><span>Roads</span></button>
-        <button data-cat="zones" title="Zoning: paint road frontage and the city builds there"><svg viewBox="0 0 20 20"><rect x="2" y="2" width="7" height="7" rx="1.5" fill="#6dbb5e"/><rect x="11" y="2" width="7" height="7" rx="1.5" fill="#5a9fd8"/><rect x="2" y="11" width="7" height="7" rx="1.5" fill="#eab54f"/><rect x="11" y="11" width="7" height="7" rx="1.5" fill="#a58bc9"/></svg><span>Zones</span><b class="bars" title="Demand: residential, commercial, office, industrial"><i id="demR" style="--c:#6dbb5e"></i><i id="demC" style="--c:#5a9fd8"></i><i id="demO" style="--c:#eab54f"></i><i id="demI" style="--c:#a58bc9"></i></b></button>
+        <button data-cat="zones" title="Zoning: paint road frontage and the city builds there"><svg viewBox="0 0 20 20"><rect x="2" y="2" width="7" height="7" rx="1.5" fill="#6dbb5e"/><rect x="11" y="2" width="7" height="7" rx="1.5" fill="#5a9fd8"/><rect x="2" y="11" width="7" height="7" rx="1.5" fill="#eab54f"/><rect x="11" y="11" width="7" height="7" rx="1.5" fill="#a58bc9"/></svg><span>Zones</span></button>
         <button data-cat="junctions" title="Traffic lights, priority, stops and roundabouts"><svg viewBox="0 0 20 20" class="line"><rect x="6.5" y="1.5" width="7" height="14" rx="3"/><circle cx="10" cy="5" r="1" fill="currentColor"/><circle cx="10" cy="8.5" r="1" fill="currentColor"/><circle cx="10" cy="12" r="1" fill="currentColor"/><path d="M10 15.5v3"/></svg><span>Junctions</span></button>
         <button data-cat="transit" title="Bus routes"><svg viewBox="0 0 20 20" class="line"><rect x="3" y="3" width="14" height="11.5" rx="2.5"/><path d="M3 9h14M6.5 14.5v2M13.5 14.5v2"/></svg><span>Transit</span></button>
         <button data-cat="services" id="utilityHead" class="hidden" title="Power, water and waste"><svg viewBox="0 0 20 20" class="line"><path d="M11 1.5 4 11.5h5l-1 7 7-10h-5z"/></svg><span>Services</span></button>
@@ -164,6 +169,7 @@
     <!-- The region at a glance, and the camera. -->
     <div id="corner">
       <div id="camera" class="panel">
+        <button id="modeBtn" class="hidden" title="On a touchscreen: Build means a finger uses the tool; Move means a finger moves the map">Build</button>
         <button id="rotL" class="icon" title="Rotate the view (Q)"><svg viewBox="0 0 16 16" class="line"><path d="M2.8 8a5.2 5.2 0 1 0 1.5-3.700"/><path d="M4.3 1.5v2.8h2.8"/></svg></button>
         <button id="rotR" class="icon" title="Rotate the view (E)"><svg viewBox="0 0 16 16" class="line flip"><path d="M2.8 8a5.2 5.2 0 1 0 1.5-3.700"/><path d="M4.3 1.5v2.8h2.8"/></svg></button>
         <button id="zoomIn" class="icon" title="Zoom in (wheel, or pinch)">+</button>

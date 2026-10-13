@@ -20,11 +20,18 @@
 
   window.uiShot = async (name, opts = {}) => {
     const W = innerWidth, H = innerHeight, K = 2;
-    if (!window._font) {
-      let url = null;
-      for (const sh of document.styleSheets) { let rules = []; try { rules = [...sh.cssRules]; } catch {} for (const r of rules) if (r.constructor.name === 'CSSFontFaceRule' && /nunito-latin-wght-normal/.test(r.cssText)) { const m = /url\(["']?([^"')]+)["']?\)/.exec(r.cssText); if (m) url = new URL(m[1], sh.href || location.href).href; } }
-      if (url) { const u8 = new Uint8Array(await (await fetch(url)).arrayBuffer()); let bin = ''; for (let i = 0; i < u8.length; i += 8192) bin += String.fromCharCode(...u8.subarray(i, i + 8192));
-        window._font = `@font-face { font-family: 'Nunito Variable'; font-weight: 200 1000; src: url(data:font/woff2;base64,${btoa(bin)}) format('woff2'); }`; } else window._font = '';
+    if (window._font === undefined) {
+      // Inline the interface's web fonts (the Latin faces), or the snapshot falls back to system fonts.
+      let css = '';
+      for (const sh of document.styleSheets) { let rules = []; try { rules = [...sh.cssRules]; } catch {}
+        for (const r of rules) {
+          const t = r.cssText, m = /url\(["']?([^"')]*(barlow(?:-condensed)?)-latin-(\d+)-normal\.woff2)["']?\)/.exec(t); if (r.constructor.name !== 'CSSFontFaceRule' || !m) continue;
+          const fam = m[2] === 'barlow' ? 'Barlow' : 'Barlow Condensed', wt = m[3];
+          const u8 = new Uint8Array(await (await fetch(new URL(m[1], sh.href || location.href).href)).arrayBuffer()); let bin = ''; for (let i = 0; i < u8.length; i += 8192) bin += String.fromCharCode(...u8.subarray(i, i + 8192));
+          css += `@font-face { font-family: '${fam}'; font-weight: ${wt}; src: url(data:font/woff2;base64,${btoa(bin)}) format('woff2'); }
+`;
+        } }
+      window._font = css;
     }
     const styleOf = (cs) => { let s = ''; for (const p of cs) s += `${p}:${cs.getPropertyValue(p)};`; return s; };
     const clone = (el) => {
@@ -43,7 +50,7 @@
       for (const k of kids) if (k[0] === 1) into.appendChild(k[1]);
       return c;
     };
-    const root = document.createElement('div'); root.setAttribute('xmlns', 'http://www.w3.org/1999/xhtml'); root.setAttribute('style', `position:relative;width:${W}px;height:${H}px;overflow:hidden;font:600 13px/1.4 'Nunito Variable',sans-serif;color:#2f3a4c;`);
+    const root = document.createElement('div'); root.setAttribute('xmlns', 'http://www.w3.org/1999/xhtml'); root.setAttribute('style', `position:relative;width:${W}px;height:${H}px;overflow:hidden;font:500 13.5px/1.4 Barlow,sans-serif;color:#edf3f8;`);
     const st = document.createElement('style'); st.textContent = window._font; root.appendChild(st);
     for (const el of document.body.children) { if (el.id === 'game' || el.tagName === 'SCRIPT' || (el.id === 'boot' && !opts.boot)) continue; const c = clone(el); if (c) root.appendChild(c); }
     const xml = new XMLSerializer().serializeToString(root);

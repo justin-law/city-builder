@@ -80,10 +80,12 @@ does not do yet is in `docs/ONLINE.md`.
 
 ## Interface
 
-- **Touch has only been tried in an emulated phone window.** Pinch, drag and
-  tap are handled; nobody has yet built a town with their thumbs.
-- **A tap with the road tool builds at once**, without the preview and price
-  a mouse gets while hovering.
+- **Touch has only been tried in an emulated phone window.** With a tool in
+  hand a Build / Move switch appears: in Build a finger aims the tool (press,
+  slide, lift to place), in Move it drags the map. Two fingers always move
+  and zoom.
+- **Explanations (influence, approval, demand) open on hover or on a tap**;
+  on a phone they stay until something else is tapped.
 - **The minimap is north-up while the camera is turned 45 degrees**, so the
   white rectangle is the camera's bounding box, not its true outline.
 - **On a phone the cards share the lower third of the screen** and can cover

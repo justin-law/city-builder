@@ -142,10 +142,6 @@ button.stat:active { transform: none; box-shadow: none; }
 #dock button[data-cat='bulldoze'].on { background: var(--brick); box-shadow: 0 2px 0 var(--brick-deep); }
 #dock svg { width: 20px; height: 20px; }
 #dock svg.line { stroke-width: 1.7; }
-/* Demand, where SimCity keeps it: on the zoning button. */
-#dock button[data-cat='zones'] { padding-right: 24px; }
-#dock .bars { position: absolute; right: 6px; top: 7px; display: flex; gap: 1.5px; align-items: flex-end; height: 16px; }
-#dock .bars i { display: block; width: 3px; height: 2px; background: var(--c); border-radius: 2px; transition: height 0.4s; box-shadow: 0 0 0 0.5px rgba(255, 255, 255, 0.7); }
 #tray { padding: 8px; border-radius: 16px; }
 #opts { margin-top: 7px; }
 #tray .sec { display: none; }

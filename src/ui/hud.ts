@@ -12,7 +12,7 @@ import { fmt, net as ledgerNet, RATES, type Ledger } from '../world/economy';
 import { CAREER } from '../world/career';
 import { checkMovements } from '../net/movements';
 import { BANDS, UTILITIES, type Utility } from '../world/living';
-import { MONEY } from '../world/plots';
+import { INFLUENCE, MONEY } from '../world/plots';
 import { flowNet, perRealHour } from '../world/treasury';
 import type { Money } from '../online/protocol';
 import { placeCost, ROUNDABOUT_COST } from '../online/commands';
@@ -304,6 +304,10 @@ export class Hud {
     $('ixOpts').classList.toggle('hidden', t.tool !== 'interchange');
     $('brushOpts').classList.toggle('hidden', t.tool !== 'fill' && t.tool !== 'dig');
     $('cancelBtn').classList.toggle('hidden', t.tool === 'inspect');
+    // The Build / Move switch: for fingers, once one has touched the map (or on a phone-sized window), with a tool in hand.
+    $('modeBtn').classList.toggle('hidden', t.tool === 'inspect' || !(t.touched || window.innerWidth <= 720));
+    $('modeBtn').textContent = t.touchMode === 'build' ? 'Build' : 'Move';
+    $('modeBtn').classList.toggle('on', t.touchMode === 'build');
     $('curveBtn').classList.toggle('on', t.curve);
     $('ixFlip').classList.toggle('on', t.ixFlip);
     $('ixSize').textContent = `${Math.round(t.ixScale * 100)}%`;
@@ -324,6 +328,10 @@ export class Hud {
     $('brushSmaller').addEventListener('click', () => t.setBrush(t.brush - 4));
     $('brushBigger').addEventListener('click', () => t.setBrush(t.brush + 4));
     $('cancelBtn').addEventListener('click', () => t.cancel());
+    $('modeBtn').addEventListener('click', () => {
+      t.setTouchMode(t.touchMode === 'build' ? 'move' : 'build');
+      this.onMessage(t.touchMode === 'build' ? 'Build: press, slide to aim, lift to place. Two fingers move the map.' : 'Move: drag the map freely. Nothing is built until you switch back.');
+    });
     // The cards on the right share one place: opening one closes the others.
     $('popBtn').addEventListener('click', () => this.sheet('cityStats'));
     $('playersBtn').addEventListener('click', () => this.sheet('players'));
@@ -332,6 +340,13 @@ export class Hud {
       const el = e.target as HTMLElement;
       if (el.closest('[data-skip]')) { if (t.remote) t.remote({ t: 'skip' }); else { this.world.goals.skip(this.world.plots?.me ?? 'local'); this.goals = this.world.goals.view(this.world.plots?.me ?? 'local'); } }
       else if (el.closest('.head')) { $('goals').classList.toggle('shut'); this.goalsTouched = true; }
+    });
+    // Explanations: hovering shows them; so does a tap (phones have no hover), until the next tap anywhere.
+    document.addEventListener('click', (e) => {
+      const el = (e.target as HTMLElement).closest<HTMLElement>('#influenceStat, #approvalStat, #demand');
+      const was = el?.classList.contains('tip');
+      document.querySelectorAll('.tip').forEach((x) => x.classList.remove('tip'));
+      if (el && !was) el.classList.add('tip');
     });
     window.addEventListener('keydown', (e) => { if (e.key === 'F3') { e.preventDefault(); document.body.classList.toggle('perf'); } });
   }
@@ -532,17 +547,22 @@ export class Hud {
     $('statRate').classList.toggle('minus', (rate ?? 0) < 0);
     const town = this.goals?.town;
     $('statPop').textContent = (town && this.money ? town.households : this.world.census().houses).toLocaleString();
-    $('popBtn').title = `Households${town && this.money ? ' in your town' : ''}: click for the city's figures`;
+    $('popBtn').dataset.tip = `Households${town && this.money ? ' on your land' : ' in the city'}. Click for traffic and other figures.`;
     $('cityNote').textContent = this.money ? 'Traffic figures are for the whole region.' : '';
     this.renderGoals();
     $('statCash').textContent = e.unlimited && !this.money ? 'Unlimited' : `$${fmt(cash)}`;
     $('statCash').classList.toggle('neg', (!e.unlimited || !!this.money) && cash < 0);
     $('statApproval').textContent = `${Math.round(e.approval)}%`;
     const dm = this.world.growth.demand;
-    for (const [id, v] of [['demR', dm.r], ['demC', dm.c], ['demO', dm.o], ['demI', dm.i]] as const) ($(id) as HTMLElement).style.height = `${2 + Math.max(0, v) * 14}px`;
-    ($('demR').parentElement as HTMLElement).title = `Demand: homes ${Math.round(dm.r * 100)}%, shops ${Math.round(dm.c * 100)}%, offices ${Math.round(dm.o * 100)}%, industry ${Math.round(dm.i * 100)}%`;
+    for (const [id, v] of [['demR', dm.r], ['demC', dm.c], ['demO', dm.o], ['demI', dm.i]] as const) ($(id) as HTMLElement).style.height = `${3 + Math.max(0, Math.min(1, v)) * 97}%`;
+    const pc = (v: number) => `${Math.round(Math.max(0, v) * 100)}%`;
+    $('demand').dataset.tip = `Demand: how much the region wants more of each kind of building. Residential ${pc(dm.r)}, Commercial ${pc(dm.c)}, Office ${pc(dm.o)}, Industrial ${pc(dm.i)}. Zone frontage for whatever is high and it gets built.`;
     $('statApproval').classList.toggle('low', e.approval < 35);
-    $('approvalStat').title = `Commuters ${Math.round(e.parts.commuters)} · Neighbourhoods ${Math.round(e.parts.neighbourhoods)} · Business ${Math.round(e.parts.business)}. Below 25% the council blocks highways.`;
+    $('approvalStat').dataset.tip = this.money
+      ? `Approval: how content the region's residents are, out of 100%. It follows traffic speed, homes beside highways or lost to bulldozers, and whether customers can reach the shops. The city grows faster when it is high.`
+      : `Approval: how content residents are, out of 100%. Commuters ${Math.round(e.parts.commuters)} (traffic speed), neighbourhoods ${Math.round(e.parts.neighbourhoods)} (homes by highways, demolitions), business ${Math.round(e.parts.business)} (customers reaching shops). The city grows faster when it is high; below 25% the council blocks highways.`;
+    $('influenceStat').dataset.tip = `Influence: your standing in the region. You earn ${INFLUENCE.perHour} an hour while playing (more as your town moves up tiers), and more from goals. It is spent on claiming plots (${INFLUENCE.plot} for the second, rising with each) and on any change downtown (${INFLUENCE.downtownChange} each).`;
+    $('cashBtn').dataset.tip = this.money ? 'Your treasury, and what it gains or loses in an hour of real time. Click for the ledger.' : 'The city treasury, and yesterday\'s balance. Click for the ledger.';
     const c = this.world.career;
     $('careerStat').classList.toggle('hidden', !c);
     const L = this.world.living, total = L.bands[0] + L.bands[1] + L.bands[2];

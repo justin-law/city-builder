@@ -1,5 +1,11 @@
-import '@fontsource-variable/nunito/wght.css';
+import '@fontsource/barlow/500.css';
+import '@fontsource/barlow/600.css';
+import '@fontsource/barlow-condensed/500.css';
+import '@fontsource/barlow-condensed/600.css';
+import '@fontsource/barlow-condensed/700.css';
+import '@fontsource/barlow-condensed/800.css';
 import './styles.css';
+import './theme.css';
 import * as THREE from 'three';
 import { Tools } from './input/tools';
 import { buildingChunk, buildingParts, buildSigns } from './render/buildingMesh';
