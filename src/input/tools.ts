@@ -641,7 +641,8 @@ export class Tools {
 
   /**
    * Square up a straight road: if it leaves an existing road at nearly 0, 90 or
-   * 180 degrees, make it exact; if it ends on a road at nearly a right angle,
+   * 180 degrees, make it exact; failing that, if it runs nearly north-south or
+   * east-west, put it on the map's grid; if it ends on a road at nearly a right angle,
    * slide the end along that road until it meets it square. Shift turns this off.
    */
   private snapAngle(a: V2, end: V2): V2 {
@@ -662,9 +663,18 @@ export class Tools {
         this.angleNote = ['straight on', '90°', 'U-turn', '90°'][((q % 4) + 4) % 4];
       } else if (Math.abs(wrapped) <= 1e-4) this.angleNote = ['straight on', '90°', 'U-turn', '90°'][((q % 4) + 4) % 4];
     }
+    // Nothing to square up against (or not close to it): the map's own grid, north-south and east-west, which is
+    // how the plots lie.
+    if (!this.angleNote) {
+      const ang = Math.atan2(d.y, d.x), q = Math.round(ang / (Math.PI / 2)), off = ang - q * (Math.PI / 2);
+      if (Math.abs(off) < TOL) {
+        out = q % 2 ? { x: a.x, y: a.y + Math.sign(d.y) * L } : { x: a.x + Math.sign(d.x) * L, y: a.y };
+        this.angleNote = q % 2 ? 'north-south, on the grid' : 'east-west, on the grid';
+      }
+    }
     // Meeting a road: slide along it to the square crossing point if close.
     const hit = net.nearestSeg(out, 3);
-    if (hit && !this.angleNote) {
+    if (hit && (!this.angleNote || /grid/.test(this.angleNote))) {
       const t = tangent(net.cubic(hit.seg), hit.t);
       const u = { x: out.x - a.x, y: out.y - a.y }, ul = Math.hypot(u.x, u.y) || 1;
       const cos = Math.abs((u.x * t.x + u.y * t.y) / ul);
