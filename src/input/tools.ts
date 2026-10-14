@@ -341,7 +341,7 @@ export class Tools {
       if (err) { this.ev.onMessage(err, true); return; }
       w.buildInterchange(c.plan, false);
       w.commit();
-      this.ev.onMessage(`${c.plan.ramps.length} ramps built for $${fmt(price.build)}${c.skipped.length ? `. Left out: ${c.skipped.join('; ')}` : ''}.`);
+      this.ev.onMessage(`${c.plan.ramps.length} ramps built for $${fmt(price.build)}${c.note ? `, ${c.note}` : ''}${c.skipped.length ? `. Left out: ${c.skipped.join('; ')}` : ''}.`);
     }
     this.pts = [];
     this.ev.onToolChange();
@@ -987,8 +987,13 @@ export class Tools {
       const c = this.connection();
       for (const q of this.pts) this.marker(q, 0, HILITE, 9);
       if (typeof c !== 'string') {
-        this.ghost(c.plan.ramps, true);
+        this.ghost(c.plan.ramps, true); // (the ramps that fit, in blue)
         for (const b of w.interchangeVictims(c.plan)) this.lot(b, BAD);
+        // The movements that did not fit, in red: the way a driver would want to go, through the crossing.
+        for (const f of c.failed) {
+          const [a, x, b] = f.path, h = (f.level + 0.5) * LEVEL_H;
+          this.ribbon(quadToCubic(a, { x: 2 * x.x - (a.x + b.x) / 2, y: 2 * x.y - (a.y + b.y) / 2 }, b), 7, h, BAD);
+        }
       }
       const hit = this.mouse && w.net.nearestSeg(this.mouse, 30, (s) => s.type !== 'ramp' && s.type !== 'ring');
       if (hit) this.ribbon(w.net.cubic(hit.seg), w.net.halfWidth(hit.seg) * 2 + 2, 0, HILITE, hit.seg);
@@ -1214,7 +1219,7 @@ export class Tools {
       if (typeof c === 'string') return c;
       const price = this.world.interchangePrice(c.plan);
       const inf = this.world.plots?.offLandInfluence(c.plan.ramps.flatMap((r) => r.pieces.map((pc) => pc.c))) ?? 0;
-      return `${c.plan.ramps.length} ramps · $${fmt(price.build)}${inf ? ` + ${inf} influence (off your land)` : ''}${price.victims.length ? ` + $${fmt(price.buyouts)} to buy out ${price.victims.length}` : ''}${c.skipped.length ? ` · left out: ${c.skipped[0]}` : ''} · Enter builds · F: ${this.ixFlip ? 'loops' : 'flyovers'} · size ${Math.round(this.ixScale * 100)}% ([ ])`;
+      return `${c.plan.ramps.length} ramps · $${fmt(price.build)}${inf ? ` + ${inf} influence (off your land)` : ''}${price.victims.length ? ` + $${fmt(price.buyouts)} to buy out ${price.victims.length}` : ''}${c.note ? ` · ${c.note}` : ''}${c.skipped.length ? ` · left out: ${c.skipped[0]}` : ''} · Enter builds · F: ${this.ixFlip ? 'loops' : 'flyovers'} · size ${Math.round(this.ixScale * 100)}% ([ ])`;
     }
     if (this.tool === 'interchange' && this.mouse) {
       const fit = this.world.fitInterchange(this.ixKind, this.mouse, this.ixFlip, this.ixScale);

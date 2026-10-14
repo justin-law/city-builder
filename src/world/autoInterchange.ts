@@ -60,6 +60,10 @@ export interface Connection {
   plan: Plan;
   /** Movements that could not be fitted, in words. */
   skipped: string[];
+  /** Highway-to-highway movements that could not be fitted: the way a driver would want to go (to draw in red), and its name. */
+  failed: { path: V2[]; name: string; level: number }[];
+  /** Anything else worth saying about the plan. */
+  note?: string;
   /** Where each accepted pick landed on its road. */
   legs: V2[];
 }
@@ -255,6 +259,16 @@ function fits(pieces: Piece[], obstacles: Obstacle[], own: Set<number>, half: nu
 
 /** Ramps connecting the roads at these picks, or why nothing can be built. */
 export function planConnection(net: RoadNetwork, picks: V2[], loops = false, scale = 1): Connection | string {
+  const first = plan(net, picks, loops, scale);
+  // Flyovers that do not all fit (most often: a highway stops too soon past the crossing to climb beside it) may
+  // all fit as loops, which turn in the corners instead. Then that is the plan, and it says so.
+  if (loops || typeof first === 'string' || !first.failed.length) return first;
+  const other = plan(net, picks, true, scale);
+  if (typeof other === 'string' || other.failed.length >= first.failed.length) return first;
+  return { ...other, note: `loops for the left turns (flyovers would leave out ${first.failed.length})` };
+}
+
+function plan(net: RoadNetwork, picks: V2[], loops: boolean, scale: number): Connection | string {
   const K = Math.max(0.7, Math.min(1.6, scale));
   const legs: Leg[] = [];
   for (const p of picks) {
@@ -271,7 +285,7 @@ export function planConnection(net: RoadNetwork, picks: V2[], loops = false, sca
     if (box[0] > hub.x + 2 * REACH || box[2] < hub.x - 2 * REACH || box[1] > hub.y + 2 * REACH || box[3] < hub.y - 2 * REACH) continue;
     obstacles.push({ c, box, lv: (t) => net.levelAt(s, t), half: net.halfWidth(s), id: s.id });
   }
-  const ramps: PlannedRamp[] = [], skipped: string[] = [], stubs: V2[] = [];
+  const ramps: PlannedRamp[] = [], skipped: string[] = [], stubs: V2[] = [], failed: Connection['failed'] = [];
   const RAMP = roadWidth(ROAD_TYPES.ramp, 1) / 2;
   /** A ramp that has been chosen, and what it put in the way of later ones (so it can be taken back). */
   interface Joint { p: V2; on: Path }
@@ -529,8 +543,21 @@ export function planConnection(net: RoadNetwork, picks: V2[], loops = false, sca
     }
     // The ends of a highway that stops here: anything left of it past its last ramp is taken up when this is built.
     for (const m of moves) if (m.built) { if (m.fromEnd) stubs.push(pos(m.s.pts[m.s.pts.length - 1])); if (m.toStart) stubs.push(pos(m.u.pts[0])); }
-    const lost = moves.filter((m) => !m.built).length;
-    if (lost) skipped.push(`${lost} of ${moves.length} highway-to-highway movements did not fit${inn || out ? ': a T needs about 500 m of the through highway either side, and the other to stop at least 150 m short of it' : ''}`);
+    const lost = moves.filter((m) => !m.built);
+    if (!lost.length) return;
+    // Say which, and draw them: the way a driver would want to go, in red.
+    const heading = (q: Sample) => ['eastbound', 'northbound', 'westbound', 'southbound'][((Math.round(Math.atan2(q.dy, q.dx) / (Math.PI / 2)) % 4) + 4) % 4];
+    for (const m of lost) {
+      const a = at(m.s, m.cs - 140) ?? m.s.pts[0], b = at(m.u, m.cu + 140) ?? m.u.pts[m.u.pts.length - 1];
+      failed.push({ path: [pos(a), m.x ?? { x: (m.qs.x + m.qu.x) / 2, y: (m.qs.y + m.qu.y) / 2 }, pos(b)], name: `${heading(m.qs)} to ${heading(m.qu)}`, level: Math.max(m.qs.lv, m.qu.lv) });
+    }
+    // Why, when it is the usual reason: a highway that stops too soon past the crossing to climb beside it.
+    // (how far each road the movement uses runs on past where they meet, before it ends, either way along it)
+    const ends = (p: Path, c: number) => Math.min(p.dead0 ? c - p.pts[0].s : Infinity, p.dead1 ? p.pts[p.pts.length - 1].s - c : Infinity);
+    const short = lost.map((m) => Math.min(ends(m.s, m.cs), ends(m.u, m.cu))).reduce((a, b) => Math.min(a, b), Infinity);
+    const why = inn || out ? ': a T needs about 500 m of the through highway either side, and the other to stop at least 150 m short of it'
+      : short < 600 ? `: a highway ends ${Math.round(short)} m from the crossing, and a ramp needs about 450 m of it to climb beside, or room in the corner for a loop. Lengthen it` : '';
+    skipped.push(`${lost.length} of ${moves.length} highway-to-highway movements did not fit (${failed.slice(-lost.length).map((f) => f.name).join(', ')}; in red)${why}`);
   };
 
   // ---------------------------------------------------------------- highway to road
@@ -680,5 +707,5 @@ export function planConnection(net: RoadNetwork, picks: V2[], loops = false, sca
   let cost = 0;
   for (const r of ramps) for (const pc of r.pieces) cost += cubicLength(pc.c) * ROAD_TYPES[r.type].cost * r.lanes * (ROAD_TYPES[r.type].oneWay ? 1 : 2) * (1 + Math.max(pc.l0, pc.l1) * 0.5);
   const site: Plan['site'] = { kind: 'road', X: hub, ax: { x: 1, y: 0 }, ay: { x: 0, y: 1 }, g: 0, hwLevel: 0, crossLevel: 0, br: { x: 0, y: 1 } };
-  return { plan: { site, ramps, cost, stubs }, skipped: [...new Set(skipped)], legs: legs.map((l) => l.at) };
+  return { plan: { site, ramps, cost, stubs }, skipped: [...new Set(skipped)], failed, legs: legs.map((l) => l.at) };
 }

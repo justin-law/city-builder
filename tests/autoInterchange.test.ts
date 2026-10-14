@@ -22,6 +22,28 @@ describe('connections worked out from picked roads', () => {
     });
   }
 
+  it('uses loops when flyovers would not all fit, and names (and maps) any movement left out', () => {
+    // As on a player's map: one highway stops about 375 m past the crossing, too soon for a flyover to climb beside it.
+    const o = site, Q = (x: number, y: number): V2 => ({ x: o.x + x, y: o.y + y });
+    const w = new World();
+    w.addRoad(straight(Q(-800, 0), Q(550, 0)), 'highway', 1);
+    w.addRoad(straight(Q(0, 600), Q(0, -375)), 'highway', 2);
+    const c = planConnection(w.net, [Q(-400, 0), Q(0, 350)]);
+    if (typeof c === 'string') throw new Error(c);
+    expect(c.failed).toEqual([]);
+    expect(c.note).toMatch(/loops/);
+    expect(c.plan.ramps.length).toBe(8);
+    // Shorter still: some left turns fit neither way. They are named, and each has a path to draw.
+    const w2 = new World();
+    w2.addRoad(straight(Q(-800, 0), Q(800, 0)), 'highway', 1);
+    w2.addRoad(straight(Q(0, 900), Q(0, -300)), 'highway', 2);
+    const c2 = planConnection(w2.net, [Q(-500, 0), Q(0, 500)]);
+    if (typeof c2 === 'string') throw new Error(c2);
+    expect(c2.failed.length).toBeGreaterThan(0);
+    for (const f of c2.failed) { expect(f.path.length).toBe(3); expect(f.name).toMatch(/^(east|west|north|south)bound to (east|west|north|south)bound$/); }
+    expect(c2.skipped[0]).toContain(c2.failed[0].name);
+  });
+
   it('says why when nothing can be built', () => {
     const w = new World();
     w.addRoad(straight(P(-800, 0), P(800, 0)), 'highway', 0);
