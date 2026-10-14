@@ -13,13 +13,13 @@ export const RATES = {
   houseTax: 45,
   jobTax: 9,
   /** Sales tax per customer visit. */
-  sales: { house: 0, rowhouse: 0, apartments: 0, office: 0, tower: 0, megamart: 22, strip: 12, shops: 8, burger: 5, gas: 9, school: 0, warehouse: 0, factory: 0, power: 0, waterworks: 0, landfill: 0, smalloffice: 0, storefront: 6, walkup: 0, police: 0, fire: 0, hospital: 0, cemetery: 0 } as Record<BuildingKind, number>,
+  sales: { house: 0, rowhouse: 0, apartments: 0, office: 0, tower: 0, megamart: 22, strip: 12, shops: 8, burger: 5, gas: 9, school: 0, warehouse: 0, factory: 0, power: 0, waterworks: 0, landfill: 0, smalloffice: 0, storefront: 6, walkup: 0, police: 0, fire: 0, hospital: 0, cemetery: 0, park: 0, sportsfield: 0, stadium: 0, cinema: 0, amusement: 0 } as Record<BuildingKind, number>,
   /** Running cost of utilities, per day each. */
   utility: { power: 6000, waterworks: 4000, landfill: 2500 } as Partial<Record<BuildingKind, number>>,
   fuelPerKm: 0.5,
   /** Upkeep per lane-metre at ground level; elevated roads cost more. */
   upkeep: 0.12,
-  buyout: { house: 60_000, rowhouse: 90_000, apartments: 2_500_000, office: 1_200_000, tower: 2_000_000, megamart: 900_000, strip: 400_000, shops: 150_000, burger: 250_000, gas: 300_000, school: 4_000_000, warehouse: 700_000, factory: 1_500_000, power: 450_000, waterworks: 280_000, landfill: 160_000, smalloffice: 220_000, storefront: 110_000, walkup: 400_000, police: 400_000, fire: 400_000, hospital: 3_000_000, cemetery: 500_000 } as Record<BuildingKind, number>,
+  buyout: { house: 60_000, rowhouse: 90_000, apartments: 2_500_000, office: 1_200_000, tower: 2_000_000, megamart: 900_000, strip: 400_000, shops: 150_000, burger: 250_000, gas: 300_000, school: 4_000_000, warehouse: 700_000, factory: 1_500_000, power: 450_000, waterworks: 280_000, landfill: 160_000, smalloffice: 220_000, storefront: 110_000, walkup: 400_000, police: 400_000, fire: 400_000, hospital: 3_000_000, cemetery: 500_000, park: 200_000, sportsfield: 300_000, stadium: 4_000_000, cinema: 500_000, amusement: 1_500_000 } as Record<BuildingKind, number>,
   signals: 25_000,
   fare: 2,
   bus: 250_000,

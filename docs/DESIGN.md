@@ -160,3 +160,22 @@ Streetcars, and the transit you'd be pressured to cut, arrive with V9.
 - Pedestrians and cyclists as agents (they exist as statistics).
 - Terrain sculpting; the map is flat with a river.
 - Mods.
+
+## Services and leisure (desirability)
+
+A home gains desirability from what it has in reach (`PERKS` in `src/world/living.ts`).
+One of each kind counts; services are capped at +10 and leisure at +12.
+
+| Building | Points | Within |
+|---|---|---|
+| Police station | +3 | 1.5 km |
+| Fire station | +3 | 1.5 km |
+| Hospital | +5 | 2.5 km |
+| Cemetery | +1 | 500 m |
+| Park | +5 | 400 m |
+| Sports fields | +4 | 900 m |
+| Cinema | +3 | 1.2 km |
+| Amusement park | +4 | 2 km |
+| Stadium | +4 | 2.5 km (and −6 within 300 m: noise, crowds) |
+
+The home inspector lists what a home has in reach and what it lacks.

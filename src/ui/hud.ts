@@ -5,7 +5,7 @@ import { JUNCTION_TOOLS, type JunctionTool, type Tools, type ToolId } from '../i
 import { ROAD_TYPES, type RoadTypeId } from '../net/roadTypes';
 import type { SimStats } from '../sim/traffic';
 import type { JunctionInfo } from '../sim/report';
-import { brandOf, type BuildingKind, centreOf, isUtility, KINDS } from '../world/buildings';
+import { brandOf, type Building, type BuildingKind, centreOf, isUtility, KINDS } from '../world/buildings';
 import { buildingThumbs } from './thumbs';
 import { INTERCHANGES, type InterchangeKind } from '../world/interchange';
 import { LEVEL_NAMES, MAX_LEVEL } from '../config';
@@ -13,7 +13,7 @@ import type { World } from '../world/world';
 import { APPROVAL, APPROVAL_WEIGHTS, fmt, net as ledgerNet, RATES, type Ledger, type Mood } from '../world/economy';
 import { CAREER } from '../world/career';
 import { checkMovements } from '../net/movements';
-import { BANDS, UTILITIES, type Utility } from '../world/living';
+import { BANDS, nearOf, PERK_CAP, PERKS, perksAt, UTILITIES, type Utility } from '../world/living';
 import { INFLUENCE, MONEY } from '../world/plots';
 import { flowNet, perRealHour } from '../world/treasury';
 import type { Money } from '../online/protocol';
@@ -26,6 +26,7 @@ const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getEleme
 /** The Build menu's sections, in the manner of a furniture catalogue sorted by function. */
 const BUILD_SECTIONS: { name: string; blurb: string; icon: string; kinds: (BuildingKind | 'subdivide')[] }[] = [
   { name: 'Services', blurb: 'Police, fire, health, schools and public works: only a mayor builds these', icon: '<path d="M10 2 3.5 4.5v5c0 4 2.8 7 6.5 8.5 3.700-1.500 6.500-4.500 6.500-8.500v-5z"/><path d="M10 6.500v6M7 9.500h6"/>', kinds: ['police', 'fire', 'hospital', 'school', 'cemetery', 'landfill', 'power', 'waterworks'] },
+  { name: 'Leisure', blurb: 'Parks, sport and entertainment: homes within reach of them are nicer to live in', icon: '<path d="M10 17v-5"/><path d="M10 12c-3.500 0-5.500-2-5.500-4.500 0-1.500 1-2.700 2.300-3C7.300 3 8.500 2 10 2s2.700 1 3.200 2.500c1.300.300 2.300 1.500 2.300 3C15.500 10 13.500 12 10 12z"/><path d="M6 17h8"/>', kinds: ['park', 'sportsfield', 'cinema', 'amusement', 'stadium'] },
   { name: 'Homes', blurb: 'Houses and apartments', icon: '<path d="M3 9.500 10 3l7 6.500"/><path d="M5 8.500V17h10V8.500"/><path d="M8.500 17v-5h3v5"/>', kinds: ['subdivide', 'house', 'rowhouse', 'walkup', 'apartments'] },
   { name: 'Shops', blurb: 'Shops, food and fuel', icon: '<path d="M4 7h12l-1 10H5z"/><path d="M7 7V5.500a3 3 0 0 1 6 0V7"/>', kinds: ['storefront', 'shops', 'burger', 'gas', 'strip', 'megamart'] },
   { name: 'Offices', blurb: 'Offices and towers', icon: '<rect x="4.500" y="2.500" width="11" height="15" rx="1"/><path d="M7.500 6h1.500M11 6h1.500M7.500 9.500h1.500M11 9.500h1.500M7.500 13h1.500M11 13h1.500"/>', kinds: ['smalloffice', 'office', 'tower'] },
@@ -297,9 +298,11 @@ export class Hud {
       for (const kind of c.kinds) {
         const info = kind === 'subdivide' ? null : KINDS[kind], n = info?.households ?? 0;
         const size = !info ? 'houses on a road' : isUtility(kind as BuildingKind) ? `$${fmt(info.cost)}` : n ? `${n} ${n === 1 ? 'home' : 'homes'}` : `${info.jobs} jobs`;
+        const perk = info ? PERKS[kind as BuildingKind] : undefined;
+        const good = perk ? ` Homes within ${perk.within >= 1000 ? `${perk.within / 1000} km` : `${perk.within} m`}: +${perk.points} desirability${perk.beside ? ` (but ${perk.beside.points} within ${perk.beside.within} m)` : ''}.` : '';
         const title = !info ? 'Click a road to line both sides with houses (and zone it low-density residential)'
           : isUtility(kind as BuildingKind) ? `$${fmt(info.cost)} to build, $${fmt(RATES.utility[kind as BuildingKind] ?? 0)} a game day to run. ${kind === 'waterworks' ? 'Clean.' : 'Pollutes: mind which way the wind blows.'}`
-          : `${size}. Free in a sandbox; online, $${fmt(placeCost(kind as BuildingKind))} to bring it in ahead of demand.`;
+          : `${size}.${good} Free in a sandbox; online, $${fmt(placeCost(kind as BuildingKind))}${perk ? '' : ' to bring it in ahead of demand'}.`;
         tile('placeTools', 'tool', kind, `<span class="frame"><img alt="" data-pic="${kind === 'subdivide' ? 'house' : kind}"></span><b>${info ? info.name : 'Subdivision'}</b><small>${size}</small>`, title);
         ($('placeTools').lastElementChild as HTMLElement).dataset.shelf = String(k);
       }
@@ -742,6 +745,16 @@ export class Hud {
     this.inspect();
   }
 
+  /** For a home: the services and leisure it has in reach, and what is missing (so a mayor can see what to build). */
+  private perkRows(b: Building): string {
+    const at = perksAt(centreOf(b), nearOf(this.world.buildings.values()));
+    const have = at.list.map((x) => `<div class="row"><span>${x.label}</span><b>${x.points > 0 ? '+' : ''}${x.points}</b></div>`).join('');
+    const got = new Set(at.list.map((x) => x.label));
+    const lacks = Object.values(PERKS).filter((x) => !got.has(x.label) && x.points > 1).map((x) => x.label.toLowerCase());
+    const total = `<div class="row"><span>Counted: services · leisure</span><b>+${at.services} of ${PERK_CAP.services} · ${at.leisure > 0 ? '+' : ''}${at.leisure} of ${PERK_CAP.leisure}</b></div>`;
+    return `${have}${at.list.length ? total : ''}${lacks.length ? `<p class="hint" style="margin:6px 0 0">Nothing in reach yet: ${lacks.join(', ')}. Services add up to ${PERK_CAP.services} points and leisure up to ${PERK_CAP.leisure}.</p>` : ''}`;
+  }
+
   private inspect(): void {
     const sel = this.tools.selected;
     if (!sel) return;
@@ -754,11 +767,13 @@ export class Hud {
       const name = KINDS[b.kind].name;
       const L = w.living, air = L.pollutionAt(centreOf(b));
       const home = b.households > 0 ? `<div class="row"><span>Households</span><b>${b.households} · ${BANDS[b.wealth ?? 1].toLowerCase()}</b></div>
-        <div class="row"><span>Desirability</span><b>${b.desire ?? '–'}${b.desire === undefined ? '' : ' / 100'}</b></div>` : '';
+        <div class="row"><span>Desirability</span><b>${b.desire ?? '–'}${b.desire === undefined ? '' : ' / 100'}</b></div>${this.perkRows(b)}` : '';
+      const perk = PERKS[b.kind];
+      const gives = perk ? `<div class="row"><span>Homes within ${perk.within >= 1000 ? `${perk.within / 1000} km` : `${perk.within} m`}</span><b>+${perk.points} desirability</b></div>${perk.beside ? `<div class="row"><span>Homes within ${perk.beside.within} m</span><b>${perk.beside.points} (noise)</b></div>` : ''}` : '';
       const utility = (Object.keys(UTILITIES) as Utility[]).find((u) => UTILITIES[u].kind === b.kind);
       const serves = utility ? `<div class="row"><span>Serves</span><b>${UTILITIES[utility].capacity.toLocaleString()} households</b></div>
         <div class="row"><span>${UTILITIES[utility].name} across the region</span><b>${Math.round(L.coverage(utility) * 100)}% of demand</b></div>` : '';
-      this.onInfo(`<h3>${name}</h3>${home}${serves}
+      this.onInfo(`<h3>${name}</h3>${home}${serves}${gives}
         <div class="row"><span>Air</span><b>${air < 0.05 ? 'Clean' : air < 0.25 ? 'Hazy' : air < 0.6 ? 'Polluted' : 'Foul'}</b></div>
         <div class="row"><span>Parking</span><b>${used} / ${total} spaces</b></div>
         ${b.jobs ? `<div class="row"><span>Jobs</span><b>${b.jobs}</b></div>` : ''}

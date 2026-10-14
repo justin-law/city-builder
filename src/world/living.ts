@@ -11,7 +11,8 @@ import type { World } from './world';
  * - utilities: power, water and waste capacity against what the city needs
  *   (only in the shared region; elsewhere they are taken as given);
  * - desirability of every home, from pollution, traffic on its street, the
- *   commute, shops and schools nearby, and utilities;
+ *   commute, shops and schools nearby, services and leisure in reach
+ *   (police, fire, a hospital; parks, sport, entertainment), and utilities;
  * - income: each home is low, middle or high income, and drifts towards the
  *   band its desirability supports. Richer homes pay more property tax.
  */
@@ -41,7 +42,52 @@ const BAND_AT = [42, 68];
 /** How a survey apportions blame for pollution: how many groups there are (0 = nobody's), and which one a place or a road belongs to. */
 export interface Blame { groups: number; ofPoint(p: V2): number; ofSeg?(seg: number): number }
 
-export interface DesireParts { base: number; pollution: number; traffic: number; commute: number; amenities: number; utilities: number }
+export interface DesireParts { base: number; pollution: number; traffic: number; commute: number; amenities: number; services: number; leisure: number; utilities: number }
+
+/**
+ * What a home gains from having something within reach: points of desirability, and how near it has to be
+ * (metres). One of each kind counts, and each group has a ceiling, so a town wants a bit of everything, not
+ * five parks. A stadium is good to have in town and bad to have next door.
+ */
+export type Perk = 'services' | 'leisure';
+export const PERKS: Partial<Record<BuildingKind, { group: Perk; points: number; within: number; label: string; beside?: { points: number; within: number } }>> = {
+  police: { group: 'services', points: 3, within: 1500, label: 'Police station' },
+  fire: { group: 'services', points: 3, within: 1500, label: 'Fire station' },
+  hospital: { group: 'services', points: 5, within: 2500, label: 'Hospital' },
+  cemetery: { group: 'services', points: 1, within: 500, label: 'Cemetery (quiet neighbours)' },
+  park: { group: 'leisure', points: 5, within: 400, label: 'Park' },
+  sportsfield: { group: 'leisure', points: 4, within: 900, label: 'Sports fields' },
+  cinema: { group: 'leisure', points: 3, within: 1200, label: 'Cinema' },
+  amusement: { group: 'leisure', points: 4, within: 2000, label: 'Amusement park' },
+  stadium: { group: 'leisure', points: 4, within: 2500, label: 'Stadium', beside: { points: -6, within: 300 } },
+};
+export const PERK_CAP: Record<Perk, number> = { services: 10, leisure: 12 };
+export type Near = { shops: V2[]; schools: V2[]; perks?: Map<BuildingKind, V2[]> };
+
+/** Where the things homes care about are (for scoring many homes against the same map). */
+export function nearOf(buildings: Iterable<Building>): Near {
+  const near: Required<Near> = { shops: [], schools: [], perks: new Map() };
+  for (const b of buildings) {
+    if (b.kind === 'megamart' || b.kind === 'strip' || b.kind === 'shops' || b.kind === 'storefront') near.shops.push(centreOf(b));
+    else if (b.kind === 'school') near.schools.push(centreOf(b));
+    else if (PERKS[b.kind]) (near.perks.get(b.kind) ?? near.perks.set(b.kind, []).get(b.kind)!).push(centreOf(b));
+  }
+  return near;
+}
+
+/** The services and leisure a home at p has in reach: each one's label and points, and the two totals (capped). */
+export function perksAt(p: V2, near: Near): { list: { label: string; points: number }[]; services: number; leisure: number } {
+  const list: { label: string; points: number }[] = [], sum = { services: 0, leisure: 0 };
+  let beside = 0;
+  for (const [kind, at] of near.perks ?? []) {
+    const perk = PERKS[kind]!;
+    let d = Infinity;
+    for (const q of at) d = Math.min(d, Math.hypot(q.x - p.x, q.y - p.y));
+    if (d < perk.within) { sum[perk.group] += perk.points; list.push({ label: perk.label, points: perk.points }); }
+    if (perk.beside && d < perk.beside.within) { beside += perk.beside.points; list.push({ label: `${perk.label} next door (noise, crowds)`, points: perk.beside.points }); }
+  }
+  return { list, services: Math.min(PERK_CAP.services, sum.services), leisure: Math.min(PERK_CAP.leisure, sum.leisure) + beside };
+}
 
 export class Living {
   readonly pollution = new Float32Array(GN * GN);
@@ -134,8 +180,8 @@ export class Living {
   }
 
   /** What a home's desirability is made of (each part is points added to the total). */
-  parts(b: Building, inp: { segVolume: Map<number, number>; avgTrip: number }, near: { shops: V2[]; schools: V2[] }): DesireParts {
-    const p = centreOf(b);
+  parts(b: Building, inp: { segVolume: Map<number, number>; avgTrip: number }, near: Near): DesireParts {
+    const p = centreOf(b), perks = perksAt(p, near);
     const within = (list: V2[], r: number) => list.some((q) => Math.abs(q.x - p.x) < r && Math.abs(q.y - p.y) < r && Math.hypot(q.x - p.x, q.y - p.y) < r);
     return {
       base: b.kind === 'house' ? 62 : 58,
@@ -143,6 +189,8 @@ export class Living {
       traffic: -Math.min(14, (inp.segVolume.get(b.access?.seg ?? -1) ?? 0) * 2),
       commute: Math.max(-15, Math.min(10, 10 - ((inp.avgTrip - 150) / 350) * 25)),
       amenities: (within(near.shops, 700) ? 6 : 0) + (within(near.schools, 1500) ? 6 : 0),
+      services: perks.services,
+      leisure: perks.leisure,
       utilities: -35 * (1 - this.coverage()),
     };
   }
@@ -151,17 +199,13 @@ export class Living {
   hour(inp: { segVolume: Map<number, number>; avgTrip: number }): void {
     this.survey(inp.segVolume);
     const all = [...this.world.buildings.values()];
-    const centre = (b: Building) => (centreOf(b));
-    const near = {
-      shops: all.filter((b) => b.kind === 'megamart' || b.kind === 'strip' || b.kind === 'shops' || b.kind === 'storefront').map(centre),
-      schools: all.filter((b) => b.kind === 'school').map(centre),
-    };
+    const near = nearOf(all);
     const bands = [0, 0, 0];
     let sum = 0, homes = 0;
     for (const b of all) {
       if (!isHome(b.kind)) continue;
       const parts = this.parts(b, inp, near);
-      const d = Math.max(0, Math.min(100, parts.base + parts.pollution + parts.traffic + parts.commute + parts.amenities + parts.utilities));
+      const d = Math.max(0, Math.min(100, parts.base + parts.pollution + parts.traffic + parts.commute + parts.amenities + parts.services + parts.leisure + parts.utilities));
       b.desire = Math.round(d);
       let band = b.wealth ?? 1;
       // Households don't all move at once: a few homes change hands each hour, one band at a time.
