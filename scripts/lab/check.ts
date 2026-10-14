@@ -2,7 +2,8 @@ import type { V2 } from '../../src/net/geometry';
 import { buildLaneGraph, type LaneGraph } from '../../src/net/lanes';
 import { checkMovements } from '../../src/net/movements';
 import type { NetSnapshot } from '../../src/net/network';
-import { indexNet, sampleShape, segShape } from '../../src/net/shape';
+import { indexNet, laneFade, sampleShape, segShape } from '../../src/net/shape';
+import { LANE_W } from '../../src/config';
 import { planConnection, type Connection } from '../../src/world/autoInterchange';
 import { World } from '../../src/world/world';
 import { RAMP_RULES } from '../../src/net/rampRules';
@@ -124,7 +125,20 @@ export function inspect(snap: NetSnapshot, g: LaneGraph = buildLaneGraph(snap)):
   if (Number.isFinite(slowest)) info.slowest = Math.round(slowest * 3.6) + ' km/h';
 
   // ---- overlaps: two decks in the same place at the same height
-  const decks = snap.segs.map((s) => { const sh = segShape(idx, s); return { s, hw: sh.width / 2, pts: sampleShape(sh, 5) }; });
+  // (a highway losing lanes towards an end narrows there: its deck is measured as drawn, the outer edge closing in)
+  const decks = snap.segs.map((s) => {
+    const sh = segShape(idx, s), raw = sampleShape(sh, 5), hw = sh.width / 2;
+    if (!sh.grow[0] && !sh.grow[1]) return { s, hw, pts: raw, hws: null as number[] | null };
+    const along = [0];
+    for (let i = 1; i < raw.length; i++) along.push(along[i - 1] + Math.hypot(raw[i].x - raw[i - 1].x, raw[i].y - raw[i - 1].y));
+    const total = along[along.length - 1], hws: number[] = [];
+    const pts = raw.map((p, i) => {
+      const narrow = LANE_W * (sh.grow[0] * laneFade(along[i], total) + sh.grow[1] * laneFade(total - along[i], total));
+      hws.push(hw - narrow / 2);
+      return { ...p, x: p.x - (p.ty * narrow) / 2, y: p.y + (p.tx * narrow) / 2 };
+    });
+    return { s, hw, pts, hws };
+  });
   const CELL = 24, grid = new Map<string, { d: number; i: number }[]>();
   decks.forEach((dk, d) => dk.pts.forEach((p, i) => { const k = `${Math.floor(p.x / CELL)},${Math.floor(p.y / CELL)}`; (grid.get(k) ?? grid.set(k, []).get(k)!).push({ d, i }); }));
   const nodesOf = (s: NetSnapshot['segs'][number]) => [s.a, s.b];
@@ -144,7 +158,7 @@ export function inspect(snap: NetSnapshot, g: LaneGraph = buildLaneGraph(snap)):
       const B = decks[o.d], q = B.pts[o.i];
       if (!fast(A.s.type) && !fast(B.s.type)) continue; // (ordinary roads meeting each other is the street grid's business)
       if (Math.abs(p.h - q.h) > 4.6) continue;
-      if (Math.hypot(p.x - q.x, p.y - q.y) > A.hw + B.hw - 0.4) continue;
+      if (Math.hypot(p.x - q.x, p.y - q.y) > (A.hws ? A.hws[A.pts.indexOf(p)] : A.hw) + (B.hws ? B.hws[o.i] : B.hw) - 0.4) continue;
       const lk = links(A.s, B.s);
       if (lk.some((n) => { const nd = idx.nodes.get(n)!; return Math.hypot(nd.x - p.x, nd.y - p.y) < 130; })) continue;
       const key = `${A.s.id}|${B.s.id}`, c = clash.get(key);
@@ -214,8 +228,7 @@ export function inspect(snap: NetSnapshot, g: LaneGraph = buildLaneGraph(snap)):
       const d = dirOut(r);
       const ang = Math.min(...roads.map((o) => { const e = dirOut(o); return Math.acos(Math.min(1, Math.abs(d.x * e.x + d.y * e.y))) * 180 / Math.PI; }));
       shallow = Math.min(shallow, ang);
-      // (measured, not yet a failure: the Connect planner's parclo loops meet the road at about 40 degrees)
-      void ang;
+      if (ang < RAMP_RULES.terminalAngle - 1) say('terminal', `a ramp meets the road at only ${Math.round(ang)} degrees at ${where(n.x, n.y)}`);
     }
   }
   info.terminal = Math.round(shallow) + '°';

@@ -642,7 +642,7 @@ function plan(net: RoadNetwork, picks: V2[], loops: boolean, scale: number, ramp
         // (the road may bend: place the start, see which way the road runs there, and place it again)
         const S = at(road, x.sb + side * e);
         if (!S) break;
-        const away = { x: S.dx * side, y: S.dy * side }, d0 = rot(away, (-40 * Math.PI) / 180), lean = dot(away, right(dc));
+        const away = { x: S.dx * side, y: S.dy * side }, d0 = rot(away, (-RAMP_RULES.terminalAngle * Math.PI) / 180), lean = dot(away, right(dc)); // (turning off the road no more sharply than a junction allows)
         if (lean < 0.4) break;
         const want = (R * (1 - dot(d0, dc))) / lean;
         if (Math.abs(want - e) > 1 && pass < 2) { e = want; continue; }
