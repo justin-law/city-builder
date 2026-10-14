@@ -71,6 +71,24 @@ export interface Ledger {
 const emptyLedger = (): Ledger => ({ property: 0, tolls: 0, fares: 0, transit: 0, sales: 0, fuel: 0, deals: 0, upkeep: 0, construction: 0, buyouts: 0 });
 export const net = (l: Ledger) => l.property + l.tolls + l.fares + l.sales + l.fuel + l.deals - l.upkeep - l.transit - l.construction - l.buyouts;
 
+/** How much each part of approval counts. */
+export const APPROVAL_WEIGHTS = { commuters: 0.45, neighbourhoods: 0.3, business: 0.25 } as const;
+/** Approval: where a commuter's speed scores nothing and full marks (km/h), and how near a highway bothers a home (m). */
+export const APPROVAL = { slowKmh: 12, fastKmh: 40, highwayNear: 80, highwayWeight: 160 } as const;
+
+/** Approval and the figures behind each part of it (what the approval panel shows). */
+export interface Mood {
+  approval: number;
+  parts: { commuters: number; neighbourhoods: number; business: number };
+  speedKmh: number;
+  /** Share of homes within APPROVAL.highwayNear of a highway or ramp, 0-1. */
+  nearHighway: number;
+  /** Points lost to homes demolished lately. */
+  grief: number;
+  /** Businesses with customer parking, and how many had nobody in it, or no space left (last counted in opening hours). */
+  shops: number; shopsEmpty: number; shopsFull: number;
+}
+
 /** Treasury, daily ledger and approval rating (main thread). */
 export class Economy {
   cash = 4_000_000;
@@ -96,6 +114,12 @@ export class Economy {
   private grief = 0;
   private upkeepCache = { version: -1, perDay: 0 };
   private nearHighwayCache = { version: -1, share: 0 };
+  private shops = { n: 0, empty: 0, full: 0 };
+
+  mood(): Mood {
+    return { approval: this.approval, parts: { ...this.parts }, speedKmh: this.speedEma * 3.6, nearHighway: this.nearHighwayCache.share, grief: this.grief,
+      shops: this.shops.n, shopsEmpty: this.shops.empty, shopsFull: this.shops.full };
+  }
 
   save() {
     return { cash: this.cash, unlimited: this.unlimited, approval: this.approval, parts: { ...this.parts }, today: this.today, yesterday: this.yesterday, speedEma: this.speedEma, grief: this.grief };
@@ -205,12 +229,12 @@ export class Economy {
     // ---- approval
     const hours = dt / 3600;
     if (stats.driving > 20) this.speedEma += (stats.avgSpeed - this.speedEma) * Math.min(1, hours * 0.6);
-    this.parts.commuters = clamp(((this.speedEma * 3.6 - 12) / (40 - 12)) * 100, 0, 100);
+    this.parts.commuters = clamp(((this.speedEma * 3.6 - APPROVAL.slowKmh) / (APPROVAL.fastKmh - APPROVAL.slowKmh)) * 100, 0, 100);
     this.grief *= Math.pow(0.97, hours);
-    this.parts.neighbourhoods = clamp(100 - 160 * this.nearHighwayShare(net, buildings, version) - this.grief, 0, 100);
+    this.parts.neighbourhoods = clamp(100 - APPROVAL.highwayWeight * this.nearHighwayShare(net, buildings, version) - this.grief, 0, 100);
     const hod = (clock % 86400) / 3600;
     if (hod > 9 && hod < 21) {
-      let ok = 0, n = 0;
+      let ok = 0, n = 0, empty = 0, full = 0;
       for (let k = 0; k < buildingIds.length; k++) {
         const b = buildings.get(buildingIds[k]);
         if (!b || isHome(b.kind) || b.kind === 'office' || b.kind === 'tower' || b.kind === 'smalloffice') continue;
@@ -218,11 +242,12 @@ export class Economy {
         if (!total) continue;
         n++;
         const f = used / total;
-        if (f > 0.04 && f < 0.95) ok++;
+        if (f > 0.04 && f < 0.95) ok++; else if (f <= 0.04) empty++; else full++;
       }
+      this.shops = { n, empty, full };
       if (n) this.parts.business += ((ok / n) * 100 - this.parts.business) * Math.min(1, hours * 0.5);
     }
-    const target = 0.45 * this.parts.commuters + 0.3 * this.parts.neighbourhoods + 0.25 * this.parts.business;
+    const W = APPROVAL_WEIGHTS, target = W.commuters * this.parts.commuters + W.neighbourhoods * this.parts.neighbourhoods + W.business * this.parts.business;
     this.approval += (target - this.approval) * Math.min(1, hours * 0.25);
 
     // ---- calendar
@@ -253,7 +278,7 @@ export class Economy {
       if (!isHome(b.kind)) continue;
       houses++;
       const p = centreOf(b);
-      if (samples.some((pts) => pts.some((q) => dist(q, p) < 80))) near++;
+      if (samples.some((pts) => pts.some((q) => dist(q, p) < APPROVAL.highwayNear))) near++;
     }
     const share = houses ? near / houses : 0;
     this.nearHighwayCache = { version, share };

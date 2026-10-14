@@ -306,7 +306,7 @@ function tick(): void {
     }
     for (const c of clients) if (c.view) send(c, { type: 'edges', netVersion: world.net.version, speed, cars, towns, who, load: load.map((n) => Math.round(n)) });
   }
-  for (const c of clients) if (c.view) send(c, { type: 'tick', stats, approval: world.economy.approval, demand: world.growth.demand, influence: plots.as(c.id).influence, lights, money: { cash: plots.cash, hour: hourly(treasury.flowOf(c.id)) } });
+  for (const c of clients) if (c.view) send(c, { type: 'tick', stats, approval: world.economy.approval, mood: world.economy.mood(), demand: world.growth.demand, influence: plots.as(c.id).influence, lights, money: { cash: plots.cash, hour: hourly(treasury.flowOf(c.id)) } });
 }
 let booksAt = { clock: -1, real: 0 };
 /** Cars on each road by the town they live in (edges x groups, decaying), and each building's group. */

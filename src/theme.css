@@ -138,6 +138,21 @@ button.stat:active { transform: none; box-shadow: var(--inset); }
 #goals .need b, #ledger td.n { font-family: var(--cond); font-size: 14px; letter-spacing: 0.03em; }
 .meter { height: 7px; border-radius: 4px; background: #d3deea; box-shadow: var(--inset); }
 .meter i { border-radius: 4px; background: linear-gradient(180deg, #4cc47c, #1c9450); }
+#approval .part { padding: 9px 0 8px; border-top: 1px solid rgba(36, 62, 92, 0.18); }
+#approval .part .top { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+#approval .part .top b { font: 700 15px/1.1 var(--cond); letter-spacing: 0.04em; text-transform: uppercase; }
+#approval .part .top small { color: var(--muted); white-space: nowrap; }
+#approval .part .top small b { font-size: 17px; color: var(--ink); }
+#approval { width: 330px; }
+#approval .part .meter { margin: 5px 0 6px; }
+#approval .part .meter i { display: block; height: 100%; }
+#approval .part.mid .meter i { background: linear-gradient(180deg, #f2c14e, #d99a1c); }
+#approval .part.bad .meter i { background: linear-gradient(180deg, #e2705a, var(--brick)); }
+#approval .part p { margin: 0 0 4px; }
+#approval .part .fix { color: var(--ink); }
+#approval .drag { font: 700 10.5px/1 var(--cond); letter-spacing: 0.1em; text-transform: uppercase; color: #fff; background: var(--brick); border-radius: 3px; padding: 2px 5px; margin-left: 6px; vertical-align: 2px; }
+#approval .big { font: 700 30px/1 var(--cond); }
+#approval .big.low { color: var(--brick); }
 #ledger tr.sum td { border-top: 1.5px solid rgba(36, 62, 92, 0.45); }
 .deal + .deal { border-top: 1px solid rgba(36, 62, 92, 0.18); }
 #players .me button, .sheet .x { background: none; border: 0; box-shadow: none; color: var(--muted); }

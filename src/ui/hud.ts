@@ -9,7 +9,7 @@ import { type BuildingKind, centreOf, KINDS } from '../world/buildings';
 import { INTERCHANGES, type InterchangeKind } from '../world/interchange';
 import { LEVEL_NAMES, MAX_LEVEL } from '../config';
 import type { World } from '../world/world';
-import { fmt, net as ledgerNet, RATES, type Ledger } from '../world/economy';
+import { APPROVAL, APPROVAL_WEIGHTS, fmt, net as ledgerNet, RATES, type Ledger, type Mood } from '../world/economy';
 import { CAREER } from '../world/career';
 import { checkMovements } from '../net/movements';
 import { BANDS, UTILITIES, type Utility } from '../world/living';
@@ -22,7 +22,7 @@ import { MAP_VIEWS, type MapView } from './towns';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 /** The cards that open on the right, one at a time (the inspector shares the spot). */
-const SHEETS = ['cityStats', 'players', 'ledger'] as const;
+const SHEETS = ['cityStats', 'players', 'ledger', 'approval'] as const;
 const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
 export function clockLabel(t: number): string {
@@ -82,6 +82,7 @@ export class Hud {
     $('viewMenu').addEventListener('click', (e) => { const b = (e.target as HTMLElement).closest<HTMLElement>('[data-view]'); if (b) this.pickView(b.dataset.view as MapView); });
     $('helpBtn').addEventListener('click', () => { this.sheet(null); $('help').classList.toggle('open'); });
     $('cashBtn').addEventListener('click', () => this.sheet('ledger'));
+    $('approvalStat').addEventListener('click', () => this.sheet('approval'));
     $('zoomIn').addEventListener('click', () => this.zoom?.(1 / 1.4));
     $('zoomOut').addEventListener('click', () => this.zoom?.(1.4));
     $('newGameBtn').addEventListener('click', () => this.newGameMenu());
@@ -404,7 +405,7 @@ export class Hud {
     });
     // Explanations: hovering shows them; so does a tap (phones have no hover), until the next tap anywhere.
     document.addEventListener('click', (e) => {
-      const el = (e.target as HTMLElement).closest<HTMLElement>('#influenceStat, #approvalStat, #demand');
+      const el = (e.target as HTMLElement).closest<HTMLElement>('#influenceStat, #demand');
       const was = el?.classList.contains('tip');
       document.querySelectorAll('.tip').forEach((x) => x.classList.remove('tip'));
       if (el && !was) el.classList.add('tip');
@@ -413,7 +414,7 @@ export class Hud {
   }
 
   /** Show one of the cards on the right (or close it if it is the one showing). */
-  private sheet(id: 'cityStats' | 'players' | 'ledger' | null): void {
+  private sheet(id: (typeof SHEETS)[number] | null): void {
     const was = id && !$(id).classList.contains('hidden');
     for (const k of SHEETS) $(k).classList.add('hidden');
     if (id && !was) {
@@ -423,6 +424,7 @@ export class Hud {
       this.onInfo(null);
     }
     this.renderLedger();
+    this.renderApproval();
   }
 
   /** Where this player's town stands (online: sent by the server; in the Region alone: worked out here). */
@@ -594,6 +596,42 @@ export class Hud {
       <p class="hint" style="margin-top:8px">Upkeep runs $${fmt(upkeep)} a day for every lane you've ever built. Approval: commuters ${Math.round(e.parts.commuters)}, neighbourhoods ${Math.round(e.parts.neighbourhoods)}, business ${Math.round(e.parts.business)}.</p>`;
   }
 
+  /** Online: the region's approval and what is behind it (sent by the server). */
+  mood: Mood | null = null;
+  private lastMood = '';
+
+  /** The approval card: each part's score, the figures behind it, and what would raise it. */
+  renderApproval(): void {
+    if ($('approval').classList.contains('hidden')) return;
+    const m = this.mood ?? this.world.economy.mood(), W = APPROVAL_WEIGHTS, pct = (v: number) => Math.round(v * 100);
+    // What each part takes off a perfect score: the biggest of these is the thing to fix first.
+    const lost = { commuters: W.commuters * (100 - m.parts.commuters), neighbourhoods: W.neighbourhoods * (100 - m.parts.neighbourhoods), business: W.business * (100 - m.parts.business) };
+    const worst = (Object.keys(lost) as (keyof typeof lost)[]).reduce((a, b) => (lost[b] > lost[a] ? b : a));
+    const part = (k: keyof typeof lost, name: string, why: string, fix: string) => {
+      const v = Math.round(m.parts[k]);
+      return `<div class="part ${v < 40 ? 'bad' : v < 65 ? 'mid' : ''}">
+        <div class="top"><span><b>${name}</b>${k === worst && lost[k] >= 5 ? '<span class="drag">Biggest drag</span>' : ''}</span><small><b>${v}</b> of 100</small></div>
+        <div class="meter"><i style="width:${v}%"></i></div>
+        <p class="hint">${why} Counts for ${pct(W[k])}% of approval.</p>${v < 80 ? `<p class="fix">${fix}</p>` : ''}</div>`;
+    };
+    const hw = Math.round(APPROVAL.highwayWeight * m.nearHighway), grief = Math.round(m.grief);
+    const speed = `Moving traffic averages <b>${Math.round(m.speedKmh)} km/h</b>. ${APPROVAL.fastKmh} km/h or more is full marks; ${APPROVAL.slowKmh} or less scores nothing.`;
+    const homes = `<b>${pct(m.nearHighway)}%</b> of homes are within ${APPROVAL.highwayNear} m of a highway or ramp${hw ? ` (−${hw} points)` : ''}.${grief ? ` Homes demolished lately cost another <b>${grief}</b>; that fades by itself over a few days.` : ' No hard feelings over demolished homes.'}`;
+    const one = (n: number, a: string, b: string) => (n === 1 ? a : b);
+    const shops = m.shops
+      ? `Of ${m.shops} businesses with customer parking, <b>${m.shopsEmpty}</b> ${one(m.shopsEmpty, 'has nobody in it', 'have nobody in them')} and <b>${m.shopsFull}</b> ${one(m.shopsFull, 'has a full car park', 'have full car parks')} (counted between 9 am and 9 pm).`
+      : 'Counted between 9 am and 9 pm: how many businesses have customers, and room for more.';
+    const html = `<h3>Approval</h3>
+      <div class="row"><span class="big${m.approval < 35 ? ' low' : ''}">${Math.round(m.approval)}%</span><span class="hint" style="max-width:68%;text-align:right">${this.mood ? 'One figure for the whole region, shared by every mayor.' : 'How content your residents are.'} It follows the three scores below.</span></div>
+      ${part('commuters', 'Commuters', speed, 'Open <b>Views</b> and pick Traffic to find the red roads. Give them another lane or a second way round, put lights or a roundabout on junctions where cars queue, join highways to the streets with ramps, and run a bus along the busiest roads.')}
+      ${part('neighbourhoods', 'Neighbourhoods', homes, `Keep highways and ramps ${APPROVAL.highwayNear} m or more from housing: route them past homes, not through them, and do not zone homes beside one. Bulldozing a home with people in it costs most; build round them.`)}
+      ${part('business', 'Business', shops, m.shopsFull > m.shopsEmpty
+        ? 'Customers cannot park. Zone more commercial land to spread them out, and run a bus route past the busy shops so fewer arrive by car.'
+        : 'Shops are short of customers. Zone homes within a short drive, and make sure each shop is on a road that connects to them.')}
+      <p class="hint" style="margin-top:8px">Why it matters: the ${this.mood ? 'region' : 'city'} grows up to 30% faster at high approval, and at a third of the pace when it is very low.${this.mood ? '' : ` Below ${RATES.vetoApproval}% the council blocks new highways.`}</p>`;
+    if (html !== this.lastMood) $('approval').innerHTML = this.lastMood = html;
+  }
+
   private lastInfo = '';
   onInfo = (html: string | null) => {
     if (html && $('inspector').classList.contains('hidden')) { for (const k of SHEETS) $(k).classList.add('hidden'); $('help').classList.remove('open'); }
@@ -636,9 +674,10 @@ export class Hud {
     const pc = (v: number) => `${Math.round(Math.max(0, v) * 100)}%`;
     $('demand').dataset.tip = `Demand: how much the region wants more of each kind of building. Residential ${pc(dm.r)}, Commercial ${pc(dm.c)}, Office ${pc(dm.o)}, Industrial ${pc(dm.i)}. Zone frontage for whatever is high and it gets built.`;
     $('statApproval').classList.toggle('low', e.approval < 35);
+    this.renderApproval();
     $('approvalStat').dataset.tip = this.money
-      ? `Approval: how content the region's residents are, out of 100%. It follows traffic speed, homes beside highways or lost to bulldozers, and whether customers can reach the shops. The city grows faster when it is high.`
-      : `Approval: how content residents are, out of 100%. Commuters ${Math.round(e.parts.commuters)} (traffic speed), neighbourhoods ${Math.round(e.parts.neighbourhoods)} (homes by highways, demolitions), business ${Math.round(e.parts.business)} (customers reaching shops). The city grows faster when it is high; below 25% the council blocks highways.`;
+      ? `Approval: how content the region's residents are, out of 100%. It follows traffic speed, homes beside highways or lost to bulldozers, and whether customers can reach the shops. The city grows faster when it is high. Click for what is behind it.`
+      : `Approval: how content residents are, out of 100%. Commuters ${Math.round(e.parts.commuters)} (traffic speed), neighbourhoods ${Math.round(e.parts.neighbourhoods)} (homes by highways, demolitions), business ${Math.round(e.parts.business)} (customers reaching shops). The city grows faster when it is high; below 25% the council blocks highways. Click for what is behind it.`;
     $('influenceStat').dataset.tip = `Influence: your standing in the region. You earn ${INFLUENCE.perHour} an hour while playing (more as your town moves up tiers), and more from goals. It is spent on claiming plots (${INFLUENCE.plot} for the second, rising with each) and on any change downtown (${INFLUENCE.downtownChange} each).`;
     $('cashBtn').dataset.tip = this.money ? 'Your treasury, and what it gains or loses in an hour of real time. Click for the ledger.' : 'The city treasury, and yesterday\'s balance. Click for the ledger.';
     const c = this.world.career;

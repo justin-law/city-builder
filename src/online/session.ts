@@ -119,6 +119,7 @@ export async function joinRegion(g: Game): Promise<void> {
         hud.stats = m.stats;
         hud.money = m.money;
         world.economy.approval = m.approval;
+        hud.mood = m.mood;
         world.growth.demand = m.demand;
         if (world.plots) { world.plots.influence = m.influence; world.plots.cash = m.money.cash; }
         if (signals.setLights(Uint8Array.from(m.lights))) view.invalidate();
