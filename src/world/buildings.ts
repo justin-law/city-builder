@@ -1140,7 +1140,11 @@ const BRIGHT = ['#e05a47', '#f2b134', '#3f8fd0', '#4a9b7f', '#8a63c9', '#f07ab0'
 /** A neighbourhood park: lawn, paths, a pond, a playground, a bandstand, and a lot of trees. */
 function parkLayout(b: Building, rnd: () => number): void {
   const flip = rnd() < 0.5 ? -1 : 1, hw = b.w / 2 - 2;
-  b.blocks.push({ u: 0, v: b.d / 2, w: b.w - 4, d: b.d - 4, h: 0.06, color: '#74b558', plain: true });
+  // Lawn everywhere but a small car park in one front corner.
+  b.blocks.push({ u: 0, v: b.d / 2 + 7, w: b.w - 4, d: b.d - 18, h: 0.06, color: '#74b558', plain: true });
+  b.blocks.push({ u: -flip * 13, v: 9, w: b.w - 30, d: 14, h: 0.06, color: '#74b558', plain: true });
+  b.paved.push({ u: flip * (hw - 13), v: 8, w: 26, d: 16 });
+  for (let k = 0; k < 8; k++) b.spaces.push(localSpace(b, flip * (hw - 2.5 - k * 3), 9, 1));
   b.blocks.push({ u: 0, v: b.d / 2, w: 2.4, d: b.d - 4, h: 0.08, color: '#dcd3bd', plain: true }, { u: 0, v: b.d / 2, w: b.w - 4, d: 2.4, h: 0.08, color: '#dcd3bd', plain: true });
   // Pond, with a paler shore.
   b.blocks.push({ u: flip * hw * 0.52, v: b.d * 0.72, w: 19, d: 15, h: 0.09, color: '#d9d2b8', plain: true }, { u: flip * hw * 0.52, v: b.d * 0.72, w: 16, d: 12, h: 0.11, color: '#4fa9d6', plain: true });
@@ -1162,7 +1166,7 @@ function parkLayout(b: Building, rnd: () => number): void {
   b.trees = [];
   for (let k = 0; k < Math.round((b.w * b.d) / 130); k++) {
     const u = -hw + rnd() * hw * 2, v = 4 + rnd() * (b.d - 8);
-    if (Math.abs(u) < 3 || Math.abs(v - b.d / 2) < 3 || Math.hypot(u - flip * hw * 0.52, v - b.d * 0.72) < 11 || Math.hypot(u - pu, v - pv) < 10) continue;
+    if (Math.abs(u) < 3 || Math.abs(v - b.d / 2) < 3 || Math.hypot(u - flip * hw * 0.52, v - b.d * 0.72) < 11 || Math.hypot(u - pu, v - pv) < 10 || (v < 18 && u * flip > hw - 28)) continue;
     b.trees.push({ u, v, s: 0.9 + rnd() * 0.6 });
   }
   b.sign = { text: PARK_NAMES[(rnd() * PARK_NAMES.length) | 0], bg: '#2f6f4a', fg: '#f4efe0' };

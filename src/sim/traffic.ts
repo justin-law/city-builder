@@ -88,6 +88,19 @@ const TANK_KM = 60; // a full tank, in (game-scaled) km
 const LOW_FUEL_KM = 10;
 const HOLD_MAX = 40; // seconds a car will block the road waiting to join a full drive-through
 const HOME = -1, WORK = -2;
+/**
+ * Weekends (Saturday and Sunday): offices and industry are shut, so there is no rush hour, and people go out.
+ * `out`: the share of drivers who make a leisure trip; `pull`: how much each kind of place draws, before distance;
+ * `stay`: how long they stay, in minutes. A stadium has a game on at two o'clock, and everyone arrives for it.
+ */
+const WEEKEND = {
+  out: 0.6, reach: 3000, kickoff: 14,
+  pull: { stadium: 4, amusement: 3, cinema: 2, sportsfield: 1.5, park: 1 } as Partial<Record<SimKind, number>>,
+  stay: { stadium: [150, 180], amusement: [150, 240], cinema: [120, 150], sportsfield: [80, 150], park: [45, 90] } as Partial<Record<SimKind, [number, number]>>,
+};
+/** Places that are open, and staffed, at the weekend. */
+const WEEKEND_WORK = new Set<SimKind>(['megamart', 'strip', 'shops', 'storefront', 'burger', 'gas', 'police', 'fire', 'hospital', 'cemetery', 'park', 'sportsfield', 'stadium', 'cinema', 'amusement', 'power', 'waterworks', 'landfill']);
+export const isWeekend = (gameTime: number) => Math.floor(gameTime / 86400) % 7 >= 5;
 const REF_TRIP = 210; // seconds; trips faster than this induce extra demand
 
 // Junction control (simulated seconds)
@@ -351,7 +364,7 @@ export class TrafficSim {
     this.spaceHidden = new Uint8Array(nSpaces);
     this.spaceTruck = new Uint8Array(nSpaces);
     this.truckStops = null;
-    this.anywhere = this.homesList = null;
+    this.anywhere = this.homesList = this.leisure = null;
     for (let b = 0; b < B; b++) {
       const bd = w.buildings[b];
       bd.spaces.forEach((sp, k) => { const i = this.bSpace0[b] + k; this.spaceX[i] = sp.x; this.spaceY[i] = sp.y; this.spaceA[i] = sp.a; this.spaceHidden[i] = sp.hidden ? 1 : 0; this.spaceTruck[i] = sp.truck ?? 0; });
@@ -893,7 +906,21 @@ export class TrafficSim {
     const legs: Leg[] = [];
     const gauss = () => (this.rnd() + this.rnd() + this.rnd() - 1.5) * 1.4;
     if (this.at[i] !== this.home[i]) legs.push({ at: 0, dest: HOME, dwell: 0 });
-    if (this.work[i] >= 0) {
+    const weekend = isWeekend(this.gameTime), working = this.work[i] >= 0 && (!weekend || WEEKEND_WORK.has(this.buildings[this.work[i]].kind));
+    if (weekend && !working) {
+      // A day off: perhaps the shops in the morning, then out somewhere for the afternoon.
+      if (this.rnd() < 0.35 * f) {
+        const errand = this.pickErrand(i);
+        if (errand >= 0) legs.push({ at: day0 + (8.5 + this.rnd() * 2) * H, dest: errand, dwell: 30 * 60 }, { at: 0, dest: HOME, dwell: 0 });
+      }
+      const fun = this.rnd() < WEEKEND.out * f ? this.pickLeisure(i) : -1;
+      if (fun >= 0) {
+        const kind = this.buildings[fun].kind, [a, b] = WEEKEND.stay[kind] ?? [60, 120];
+        const at = kind === 'stadium' ? WEEKEND.kickoff - 0.2 - this.rnd() * 1.3 : kind === 'cinema' ? 12 + this.rnd() * 7 : 10.5 + this.rnd() * 5.5;
+        const dwell = kind === 'stadium' ? (WEEKEND.kickoff + 2 + this.rnd() * 0.5 - at) * H : (a + this.rnd() * (b - a)) * 60;
+        legs.push({ at: day0 + at * H, dest: fun, dwell }, { at: 0, dest: HOME, dwell: 0 });
+      }
+    } else if (this.work[i] >= 0) {
       // Most work office hours; about one in six works a late shift, so somebody is always on the way somewhere.
       const late = hashInt(i * 53 + 11) % 6 === 0;
       const ws = late ? (10 + (hashInt(i * 17 + 3) % 1000) / 250) * H : clamp(7.6 * H + gauss() * 1.6 * H, 5 * H, 11 * H);
@@ -951,6 +978,18 @@ export class TrafficSim {
     }
     return best;
   }
+
+  /** Somewhere to spend a day off: a leisure place with room to park, the bigger draws and the nearer ones more often. */
+  private pickLeisure(i: number): number {
+    const B = this.buildings, h = B[this.home[i]];
+    this.leisure ??= B.map((_, j) => j).filter((j) => WEEKEND.pull[B[j].kind] && this.bLane[j] >= 0 && this.bSpaceN[j] > 0);
+    let total = 0;
+    const wts = this.leisure.map((j) => { const w = WEEKEND.pull[B[j].kind]! * Math.exp(-Math.hypot(B[j].x - h.x, B[j].y - h.y) / WEEKEND.reach); total += w; return w; });
+    let x = this.rnd() * total;
+    for (let k = 0; k < wts.length; k++) { x -= wts[k]; if (x <= 0) return this.leisure[k]; }
+    return this.leisure.length ? this.leisure[this.leisure.length - 1] : -1;
+  }
+  private leisure: number[] | null = null;
 
   private pickErrandOfKind(i: number, kind: SimKind): number {
     const B = this.buildings, w = this.work[i] >= 0 ? B[this.work[i]] : B[this.home[i]];

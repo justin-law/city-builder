@@ -13,7 +13,7 @@ export const RATES = {
   houseTax: 45,
   jobTax: 9,
   /** Sales tax per customer visit. */
-  sales: { house: 0, rowhouse: 0, apartments: 0, office: 0, tower: 0, megamart: 22, strip: 12, shops: 8, burger: 5, gas: 9, school: 0, warehouse: 0, factory: 0, power: 0, waterworks: 0, landfill: 0, smalloffice: 0, storefront: 6, walkup: 0, police: 0, fire: 0, hospital: 0, cemetery: 0, park: 0, sportsfield: 0, stadium: 0, cinema: 0, amusement: 0 } as Record<BuildingKind, number>,
+  sales: { house: 0, rowhouse: 0, apartments: 0, office: 0, tower: 0, megamart: 22, strip: 12, shops: 8, burger: 5, gas: 9, school: 0, warehouse: 0, factory: 0, power: 0, waterworks: 0, landfill: 0, smalloffice: 0, storefront: 6, walkup: 0, police: 0, fire: 0, hospital: 0, cemetery: 0, park: 0, sportsfield: 2, stadium: 10, cinema: 6, amusement: 12 } as Record<BuildingKind, number>,
   /** Running cost of utilities, per day each. */
   utility: { power: 6000, waterworks: 4000, landfill: 2500 } as Partial<Record<BuildingKind, number>>,
   fuelPerKm: 0.5,

@@ -265,3 +265,14 @@ a home. On a call they take a free car space, or stop at the door if there is
 none. They are traffic and jobs only: nothing in the city depends on them yet.
 Every list of vehicles (worker to page, server to player) is one list per
 fleet, in the order `FLEETS` gives.
+
+## Weekends
+
+Saturday and Sunday (`isWeekend`, `WEEKEND` in `src/sim/traffic.ts`): offices,
+schools and industry are shut, so there is no rush hour. Shops, services and
+leisure places are staffed as usual. Of the drivers with the day off, about a
+third go shopping in the morning and about 60% go out: to a stadium (a game at
+14:00, everyone arriving in the hour and a half before and leaving together), an
+amusement park, a cinema, sports fields or a park, the bigger draws and the
+nearer ones more often. Only places with parking are chosen. Visits pay sales
+tax (amusement park $12, stadium $10, cinema $6, sports fields $2).
