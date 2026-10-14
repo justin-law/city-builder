@@ -48,6 +48,9 @@ dead end cannot be made one-way. Homes on either side keep their driveways.
   roundabout entry), every lane feeds it; a narrower road entering a two-lane
   ring feeds both its lanes. Only the ring's outer lane exits, so drivers going
   further round take the inner lane and move out before their exit.
+- Every lane leads somewhere: a lane the rules leave with no way on (the outer
+  lanes at a dead end, the middle of a wide road at a T, a lane dropped where
+  the road narrows) carries on straight, or turns the way of its side.
 - A car stuck in a lane with no connection to its next road (too late to
   change lanes) takes any open exit and re-routes.
 - Each connection is a short Bézier path through the junction. Two

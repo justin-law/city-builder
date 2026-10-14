@@ -226,8 +226,9 @@ export function buildLaneGraph(net: NetSnapshot): LaneGraph {
         return { eo, kind, side };
       });
       const straights = exits.filter((e) => e.kind === 'straight');
-      for (const ex of exits) {
-        const nIn = ein.lanes.length, nOut = ex.eo.lanes.length;
+      const nIn = ein.lanes.length;
+      const plan = exits.map((ex) => {
+        const nOut = ex.eo.lanes.length;
         const pairs: [number, number][] = [];
         const ringEntry = segType(net, ex.eo.seg) === 'ring' && segType(net, ein.seg) !== 'ring';
         if (exits.length === 1 && ex.kind !== 'u' && ringEntry && nOut > nIn) {
@@ -254,6 +255,20 @@ export function buildLaneGraph(net: NetSnapshot): LaneGraph {
           // Extra outgoing lanes (a road widening) are fed from the outermost incoming lane.
           if (nOut > nIn && !alignOuter) for (let j = nIn; j < nOut; j++) pairs.push([nIn - 1, j]);
         }
+        return { ex, pairs, ringEntry };
+      });
+      // Every lane leads somewhere: a lane the rules above left with no way on (the outer lanes at a dead
+      // end, the middle of a wide road at a T, a lane dropped where the road narrows) would stop a car in it
+      // for good. It carries on straight if it can, else turns the way of its side of the road.
+      const fed = new Set(plan.flatMap((p) => p.pairs.map(([i]) => i)));
+      for (let i = 0; i < nIn && plan.length; i++) {
+        if (fed.has(i)) continue;
+        const side = i < (nIn - 1) / 2 ? 'left' : 'right';
+        const p = plan.find((q) => q.ex.kind === 'straight') ?? plan.find((q) => q.ex.kind === side) ?? plan.find((q) => q.ex.kind !== 'u') ?? plan[0];
+        const nOut = p.ex.eo.lanes.length;
+        p.pairs.push([i, p.ex.kind === 'right' ? nOut - 1 : p.ex.kind === 'left' ? 0 : Math.min(i, nOut - 1)]);
+      }
+      for (const { ex, pairs, ringEntry } of plan) {
         for (const [i, j] of pairs) {
           const src = ein.lanes[i], dst = ex.eo.lanes[j];
           const c = connectionCurve(laneEnd(src), laneStart(dst), ex.kind === 'u');

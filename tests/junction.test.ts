@@ -57,6 +57,18 @@ describe('junction control', () => {
     expect(Math.min(...prios('avenue'))).toBeGreaterThan(Math.max(...prios('street')));
   });
 
+  it('gives every lane a way on: the outer lanes at a dead end, and lanes dropped where a road narrows', () => {
+    const net = new RoadNetwork();
+    net.addRoad(straight({ x: -400, y: 0 }, { x: 0, y: 0 }), 'avenue', 0, 3); // a dead end at x = -400
+    net.addRoad(straight({ x: 0, y: 0 }, { x: 400, y: 0 }), 'avenue', 0, 1); // narrows to one lane each way at x = 0
+    net.addRoad(straight({ x: 0, y: 0 }, { x: 0, y: 300 }), 'avenue', 0, 2);
+    const g = buildLaneGraph(net.snapshot());
+    for (const e of g.edges) {
+      if (!e.out.length) continue;
+      for (const l of e.lanes) expect(g.pieces[l].out.length, `lane ${e.lanes.indexOf(l)} of ${e.lanes.length} into node ${e.to}`).toBeGreaterThan(0);
+    }
+  });
+
   it('honours a player-chosen control', () => {
     const net = cross('avenue', 'avenue');
     centre(net).control = 'yield';
