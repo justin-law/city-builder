@@ -71,17 +71,29 @@ function stripe(_m: MeshBuilder, pts: Sample[], o: number, w: number, color: str
   if (insideTrim) pts = insideTrim(pts, o);
   if (pts.length < 2) return;
   const col = markColor.get(color) ?? markColor.set(color, new THREE.Color(color)).get(color)!;
-  let s = 0;
-  for (let i = 0; i < pts.length - 1; i++) {
-    const a = pts[i], b = pts[i + 1];
-    const seg = Math.hypot(b.x - a.x, b.y - a.y);
-    if (!dashed || s % 9 < 3) {
-      const ca = at(a, o, 0.03), cb = at(b, o, 0.03), h = w / 2;
-      const na = [a.ty * h, 0, a.tx * h], nb = [b.ty * h, 0, b.tx * h], ma = [-na[0], 0, -na[2]], mb = [-nb[0], 0, -nb[2]];
-      mk.vertex(ca, ma, col); mk.vertex(ca, na, col); mk.vertex(cb, nb, col);
-      mk.vertex(ca, ma, col); mk.vertex(cb, nb, col); mk.vertex(cb, mb, col);
+  const h = w / 2;
+  const quad = (a: Sample, b: Sample) => {
+    const ca = at(a, o, 0.03), cb = at(b, o, 0.03);
+    const na = [a.ty * h, 0, a.tx * h], nb = [b.ty * h, 0, b.tx * h], ma = [-na[0], 0, -na[2]], mb = [-nb[0], 0, -nb[2]];
+    mk.vertex(ca, ma, col); mk.vertex(ca, na, col); mk.vertex(cb, nb, col);
+    mk.vertex(ca, ma, col); mk.vertex(cb, nb, col); mk.vertex(cb, mb, col);
+  };
+  if (!dashed) { for (let i = 0; i < pts.length - 1; i++) quad(pts[i], pts[i + 1]); return; }
+  // Dashes, 3 m on and 6 off, fitted to the piece: a whole number of them, each centred in its stretch, so the
+  // piece begins and ends half a gap from a dash and the gaps stay even where one piece of road meets the next
+  // (they used to restart at every joint, which put two dashes almost end to end wherever a ramp split a highway).
+  const lens = [0];
+  for (let i = 0; i < pts.length - 1; i++) lens.push(lens[i] + Math.hypot(pts[i + 1].x - pts[i].x, pts[i + 1].y - pts[i].y));
+  const total = lens[lens.length - 1], P = total / Math.max(1, Math.round(total / 9)), on = Math.min(3, P / 3);
+  const lerp = (a: Sample, b: Sample, f: number): Sample => ({ ...a, x: a.x + (b.x - a.x) * f, y: a.y + (b.y - a.y) * f, h: a.h + (b.h - a.h) * f });
+  for (let k = 0; (k + 0.5) * P - on / 2 < total; k++) {
+    const d0 = (k + 0.5) * P - on / 2, d1 = d0 + on;
+    for (let i = 0; i < pts.length - 1; i++) {
+      const s0 = lens[i], s1 = lens[i + 1];
+      if (s1 <= d0 || s0 >= d1 || s1 === s0) continue;
+      const a = pts[i], b = pts[i + 1];
+      quad(lerp(a, b, Math.max(0, (d0 - s0) / (s1 - s0))), lerp(a, b, Math.min(1, (d1 - s0) / (s1 - s0))));
     }
-    s += seg;
   }
 }
 
@@ -318,6 +330,10 @@ function buildSegment(s: NetSnapshot['segs'][number], sh: ReturnType<typeof segS
   }
   // Viaduct: deck sides, underside and pillars where the road is in the air (bridges draw their own supports).
   const girder = s.bridge ? girderDepth(s.bridge) : 1.4;
+  // Along a merge or diverge, a ramp's deck runs flush beside the highway's, a hair lower where the two overlap:
+  // there the highway's side starts just below the ramp's surface, or its top edge shows through as a thin line.
+  const nm = Math.min(Math.floor(pts.length / 2), 27);
+  const sideTop = (i: number) => (ctx?.merge && ((ctx.merge[0] && i <= nm) || (ctx.merge[1] && i >= pts.length - 1 - nm)) ? -0.05 : 0);
   for (let i = 0; i < pts.length - 1 && girder > 0; i++) {
     const a = pts[i], b = pts[i + 1];
     if (a.h < 0.5 && b.h < 0.5) continue;
@@ -327,7 +343,7 @@ function buildSegment(s: NetSnapshot['segs'][number], sh: ReturnType<typeof segS
     for (const side of [-1, 1]) {
       if (side < 0 ? la > -hw || lb > -hw : ha < hw || hb < hw) continue;
       const o = side * hw;
-      const top0 = at(a, o), top1 = at(b, o), bot0 = at(a, o, -girder), bot1 = at(b, o, -girder);
+      const top0 = at(a, o, sideTop(i)), top1 = at(b, o, sideTop(i + 1)), bot0 = at(a, o, -girder), bot1 = at(b, o, -girder);
       if (side > 0) m.quad(top0, bot0, bot1, top1, CONCRETE); else m.quad(top1, bot1, bot0, top0, CONCRETE);
     }
     m.quad(at(a, ha, -girder), at(a, Math.min(la, ha), -girder), at(b, Math.min(lb, hb), -girder), at(b, hb, -girder), '#7d7a72', [0, -1, 0]);

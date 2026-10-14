@@ -49,9 +49,9 @@ export function tunnelCost(c: Cubic, type: RoadTypeId, lanes = ROAD_TYPES[type].
 }
 
 /** Construction cost of a road along c (both directions for two-way roads; air costs extra). */
-export function roadCost(c: Cubic, type: RoadTypeId, level: number, lanes = ROAD_TYPES[type].lanes): number {
+export function roadCost(c: Cubic, type: RoadTypeId, level: number, lanes = ROAD_TYPES[type].lanes, single = false): number {
   const t = ROAD_TYPES[type];
-  const dirs = type === 'highway' ? 2 : t.oneWay ? 1 : 2;
+  const dirs = type === 'highway' && !single ? 2 : t.oneWay ? 1 : 2;
   return cubicLength(c) * lanes * dirs * t.cost * (1 + Math.max(0, level) * 0.75);
 }
 

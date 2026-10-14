@@ -31,6 +31,12 @@ what comes later.
 the type's limits (1–6), widening the road geometry. Lanes cost money to
 build and maintain.
 
+On a **ramp**, + Lane and − Lane change the whole ramp, from where it leaves to
+where it joins. The Interchange and Connect tools build one- or two-lane ramps
+(the Ramps button, L). The Highway tool's **One side** button (O) draws a
+single carriageway the way you draw it, for putting back a side that was
+removed: start or finish on a carriageway's open end and it joins it.
+
 **One-way** makes a street, avenue or stroad one-way, the whole road from
 junction to junction at once: click again to turn it round, and again for
 two-way. The road keeps its width, so every lane, both sides' worth, runs the

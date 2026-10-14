@@ -296,6 +296,18 @@ function fallbackSite(net: RoadNetwork, p: V2): Site {
   return { kind: 'road', X: best ? best.pt : p, ax, ay: { x: -ax.y, y: ax.x }, g: 11, hwLevel: lvl, crossLevel: lvl >= 0.5 ? 0 : 1, br: { x: -ax.y, y: ax.x } };
 }
 
+/** The same plan with its ramps (not the roads it carries on) this many lanes wide, and priced to match. */
+export function withRampLanes(plan: Plan, lanes: number): Plan {
+  if (lanes === 1) return plan;
+  let cost = plan.cost;
+  const ramps = plan.ramps.map((r) => {
+    if (r.type !== 'ramp' || r.lanes === lanes) return r;
+    for (const pc of r.pieces) cost += cubicLen(pc.c) * ROAD_TYPES.ramp.cost * (lanes - r.lanes) * (1 + Math.max(pc.l0, pc.l1) * 0.5);
+    return { ...r, lanes };
+  });
+  return { ...plan, ramps, cost };
+}
+
 export type Fit = { plan: Plan; flip: boolean; scale: number; adjusted: boolean } | { error: string; ghost: PlannedRamp[] };
 
 /**

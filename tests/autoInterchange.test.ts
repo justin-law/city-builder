@@ -21,6 +21,13 @@ describe('connections worked out from picked roads', () => {
       expect(r.problems, JSON.stringify(r.info)).toEqual([]);
     });
   }
+  // The same layouts with two-lane ramps (the Ramps button, L): wider, so they have to fit and join just as cleanly.
+  for (const sc of SCENARIOS.filter((x) => !x.refuse)) {
+    it(`${sc.name}, two-lane ramps`, () => {
+      const r = checkScenario(sc, site, 2);
+      expect(r.problems, JSON.stringify(r.info)).toEqual([]);
+    });
+  }
 
   it('uses loops when flyovers would not all fit, and names (and maps) any movement left out', () => {
     // As on a player's map: one highway stops about 375 m past the crossing, too soon for a flyover to climb beside it.

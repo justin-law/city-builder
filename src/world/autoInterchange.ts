@@ -258,17 +258,17 @@ function fits(pieces: Piece[], obstacles: Obstacle[], own: Set<number>, half: nu
 // ------------------------------------------------------------------ the planner
 
 /** Ramps connecting the roads at these picks, or why nothing can be built. */
-export function planConnection(net: RoadNetwork, picks: V2[], loops = false, scale = 1): Connection | string {
-  const first = plan(net, picks, loops, scale);
+export function planConnection(net: RoadNetwork, picks: V2[], loops = false, scale = 1, rampLanes = 1): Connection | string {
+  const first = plan(net, picks, loops, scale, rampLanes);
   // Flyovers that do not all fit (most often: a highway stops too soon past the crossing to climb beside it) may
   // all fit as loops, which turn in the corners instead. Then that is the plan, and it says so.
   if (loops || typeof first === 'string' || !first.failed.length) return first;
-  const other = plan(net, picks, true, scale);
+  const other = plan(net, picks, true, scale, rampLanes);
   if (typeof other === 'string' || other.failed.length >= first.failed.length) return first;
   return { ...other, note: `loops for the left turns (flyovers would leave out ${first.failed.length})` };
 }
 
-function plan(net: RoadNetwork, picks: V2[], loops: boolean, scale: number): Connection | string {
+function plan(net: RoadNetwork, picks: V2[], loops: boolean, scale: number, rampLanes: number): Connection | string {
   const K = Math.max(0.7, Math.min(1.6, scale));
   const legs: Leg[] = [];
   for (const p of picks) {
@@ -286,7 +286,7 @@ function plan(net: RoadNetwork, picks: V2[], loops: boolean, scale: number): Con
     obstacles.push({ c, box, lv: (t) => net.levelAt(s, t), half: net.halfWidth(s), id: s.id });
   }
   const ramps: PlannedRamp[] = [], skipped: string[] = [], stubs: V2[] = [], failed: Connection['failed'] = [];
-  const RAMP = roadWidth(ROAD_TYPES.ramp, 1) / 2;
+  const RAMP = roadWidth(ROAD_TYPES.ramp, rampLanes) / 2;
   /** A ramp that has been chosen, and what it put in the way of later ones (so it can be taken back). */
   interface Joint { p: V2; on: Path }
   interface Built { ramp: PlannedRamp; obs: Obstacle[]; ends: Joint[] }
@@ -310,7 +310,7 @@ function plan(net: RoadNetwork, picks: V2[], loops: boolean, scale: number): Con
   const tryRamp = (k: Knot[], own: Path[], ends: [boolean, boolean] = [true, true]): Built | null => {
     const pieces = through(k), on = [{ p: k[0].p, on: own[0] }, { p: k[k.length - 1].p, on: own[own.length - 1] }].filter((_, i) => ends[i]);
     if (on.some((e) => joints.some((j) => { const d = dist(e.p, j.p); return j.on === e.on && d > 1 && d < SPACING; }))) return null;
-    return fits(pieces, obstacles, new Set(own.flatMap((q) => [...q.ids])), RAMP) ? accept(pieces, 'ramp', 1, on) : null;
+    return fits(pieces, obstacles, new Set(own.flatMap((q) => [...q.ids])), RAMP) ? accept(pieces, 'ramp', rampLanes, on) : null;
   };
   /** The first of these shapes that fits is built. */
   const first = (shapes: Iterable<Knot[] | null>, own: Path[], ends: [boolean, boolean] = [true, true]): Built | null => {

@@ -29,17 +29,17 @@ export interface Report {
 const deg = (r: number) => Math.round((r * 180) / Math.PI);
 const fast = (t: string) => t === 'highway' || t === 'ramp';
 
-export function buildScenario(sc: Scenario, o: V2, w = new World()): { w: World; connection: Connection | string; before: Set<number> } {
+export function buildScenario(sc: Scenario, o: V2, w = new World(), rampLanes = 1): { w: World; connection: Connection | string; before: Set<number> } {
   for (const r of sc.roads(o)) for (const id of w.addRoad(r.c, r.type, r.level)) if (r.lanes) w.net.setLanes(id, r.lanes);
   const before = new Set(w.net.segs.keys());
-  const connection = planConnection(w.net, sc.picks(o), !!sc.loops, sc.scale ?? 1);
+  const connection = planConnection(w.net, sc.picks(o), !!sc.loops, sc.scale ?? 1, rampLanes);
   if (typeof connection !== 'string') w.buildInterchange(connection.plan, false);
   return { w, connection, before };
 }
 
-export function checkScenario(sc: Scenario, o: V2): Report {
+export function checkScenario(sc: Scenario, o: V2, rampLanes = 1): Report {
   const problems: string[] = [], info: Report['info'] = {};
-  const { w, connection } = buildScenario(sc, o);
+  const { w, connection } = buildScenario(sc, o, undefined, rampLanes);
   if (sc.refuse) {
     const ok = typeof connection === 'string' && sc.refuse.test(connection);
     return { name: sc.name, ok, problems: ok ? [] : [`expected a refusal like ${sc.refuse}, got ${typeof connection === 'string' ? connection : 'a plan'}`], info: { said: typeof connection === 'string' ? connection : '' } };

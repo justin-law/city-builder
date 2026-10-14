@@ -20,7 +20,7 @@ import { setZone, zoneable, zoneNote, zoneOf, ZONES, zoneStretch, type ZoneId } 
 export type Command =
   | { t: 'claim'; plot: number }
   | { t: 'unclaim'; plot: number }
-  | { t: 'road'; c: Cubic; type: RoadTypeId; level: number; bridge: BridgeChoice }
+  | { t: 'road'; c: Cubic; type: RoadTypeId; level: number; bridge: BridgeChoice; single?: boolean }
   | { t: 'bulldoze'; p: V2 }
   | { t: 'zone'; p: V2; zone: ZoneId | null }
   | { t: 'place'; kind: BuildingKind; p: V2; seed?: number }
@@ -29,9 +29,9 @@ export type Command =
   | { t: 'oneway'; p: V2 }
   | { t: 'control'; p: V2; control: 'signal' | 'priority' | 'stop' }
   | { t: 'roundabout'; p: V2; lanes?: 1 | 2 }
-  | { t: 'interchange'; kind: InterchangeKind; p: V2; flip: boolean; scale: number }
+  | { t: 'interchange'; kind: InterchangeKind; p: V2; flip: boolean; scale: number; lanes?: 1 | 2 }
   /** Ramps worked out between the roads at these points (an experiment: world/autoInterchange.ts). */
-  | { t: 'connect'; picks: V2[]; loops: boolean; scale: number }
+  | { t: 'connect'; picks: V2[]; loops: boolean; scale: number; lanes?: 1 | 2 }
   | { t: 'route'; stops: V2[] }
   | { t: 'bus'; route: number; act: 'add' | 'remove' | 'delete' }
   /** Add a stop to a route at p, or remove the stop there. */
@@ -61,6 +61,10 @@ const PLACE_ZONE: Partial<Record<BuildingKind, ZoneId | null>> = {
 /** What placing a building by hand costs: utilities their price, a business the incentive that brings it in ahead of demand. */
 export const placeCost = (kind: BuildingKind) => (isUtility(kind) ? KINDS[kind].cost : Math.max(50_000, KINDS[kind].cost * 5));
 export const ROUNDABOUT_COST = 150_000;
+/** What + Lane / − Lane says it did. */
+export const laneNote = (type: RoadTypeId, lanes: number, adding: boolean, cost = '') =>
+  type === 'ramp' ? `Ramp ${adding ? 'widened' : 'narrowed'} to ${lanes} lane${lanes > 1 ? 's' : ''}, all along${cost}.`
+    : adding ? `One more lane${cost}! ${lanes} lanes ${ROAD_TYPES[type].oneWay ? 'one way' : 'each way'} now. Traffic is fixed (for now).` : `Lane removed: ${lanes} lanes ${ROAD_TYPES[type].oneWay ? 'one way' : 'each way'}.`;
 /** A large (two-lane) roundabout costs more, before buying out what is in its way. */
 export const roundaboutCost = (lanes: 1 | 2) => (lanes === 2 ? 2.5 * ROUNDABOUT_COST : ROUNDABOUT_COST);
 const MAX_ROUTES = 8;
@@ -106,9 +110,10 @@ export function applyCommand(w: World, cmd: Command): Result {
       if ('error' in land) return no(land.error);
       const err = land.influence ? null : plots.downtownFee(mid, true);
       if (err) return no(err);
-      const victims = w.roadVictims(cmd.c, cmd.type, level < 0);
+      const single = cmd.type === 'highway' && !!cmd.single, half = single ? 0.5 : 1;
+      const victims = w.roadVictims(cmd.c, cmd.type, level < 0, single);
       if (victims.some((b) => !plots.owns(centreOf(b)))) return no('That road would knock down a building on land you do not hold.');
-      const cost = (level < 0 ? roadCost(cmd.c, cmd.type, 0) + tunnelCost(cmd.c, cmd.type) : roadCost(cmd.c, cmd.type, level) + bridgeCost(cmd.c, cmd.type, undefined, cmd.bridge)) + w.buyoutCost(victims);
+      const cost = (level < 0 ? roadCost(cmd.c, cmd.type, 0, undefined, single) + tunnelCost(cmd.c, cmd.type) * half : roadCost(cmd.c, cmd.type, level, undefined, single) + bridgeCost(cmd.c, cmd.type, undefined, cmd.bridge) * half) + w.buyoutCost(victims);
       const money = short(cost);
       if (money) return no(money);
       for (const b of victims) w.removeBuilding(b.id);
@@ -119,7 +124,7 @@ export function applyCommand(w: World, cmd: Command): Result {
         const k = net.cubic(sg), kx = [k.p0.x, k.p1.x, k.p2.x, k.p3.x], ky = [k.p0.y, k.p1.y, k.p2.y, k.p3.y];
         if (Math.max(...kx) >= Math.min(...xs) - M && Math.min(...kx) <= Math.max(...xs) + M && Math.max(...ky) >= Math.min(...ys) - M && Math.min(...ky) <= Math.max(...ys) + M) was.set(sg.id, k);
       }
-      const made = w.addRoad(cmd.c, cmd.type, level, cmd.bridge);
+      const made = w.addRoad(cmd.c, cmd.type, level, cmd.bridge, single);
       if (!made.length) { for (const b of victims) w.buildings.set(b.id, b); return no('That road could not be built there.'); }
       // What undo takes away again: the new road only. `made` also holds the halves of any road the new one
       // split where it joined or crossed it, and those were there before (undo used to take them too: a highway
@@ -233,19 +238,17 @@ export function applyCommand(w: World, cmd: Command): Result {
     case 'lanes': {
       const hit = net.nearestSeg(cmd.p, 6);
       if (!hit) return no('Click a road.');
-      const seg = hit.seg, t = ROAD_TYPES[seg.type], at = net.pointAt(seg, 0.5);
-      if (seg.type === 'ring') return no('A roundabout keeps the lanes it was built with: build a large one for two lanes' + '.');
-      const before = seg.lanes, adding = cmd.d > 0;
-      const cost = adding && before < t.maxLanes ? cubicLength(net.cubic(seg)) * (t.oneWay ? 1 : 2) * t.cost : 0;
-      const err = (plots.shared(at) ? null : plots.landError(at)) ?? short(cost); // anyone may widen a shared road
+      const seg = hit.seg, at = net.pointAt(seg, 0.5), adding = cmd.d > 0;
+      const ch = w.laneChange(seg.id, adding ? 1 : -1);
+      if ('error' in ch) return no(ch.error);
+      const err = (plots.shared(at) ? null : plots.landError(at)) ?? short(ch.cost); // anyone may widen a shared road
       if (err) return no(err);
-      if (!net.setLanes(seg.id, before + (adding ? 1 : -1))) return no(`${t.name} already has ${before} lanes.`);
-      plots.cash -= cost;
-      return yes(adding ? `One more lane${price(cost)}! ${seg.lanes} lanes each way now. Traffic is fixed (for now).` : `Lane removed: ${seg.lanes} lanes each way.`, () => {
-        if (net.segs.get(seg.id) !== seg) return 'That road has been changed since.';
-        net.setLanes(seg.id, before);
-        plots.cash += cost;
-        return null;
+      ch.apply();
+      plots.cash -= ch.cost;
+      return yes(laneNote(seg.type, ch.lanes, adding, price(ch.cost)), () => {
+        const e = ch.undo();
+        if (!e) plots.cash += ch.cost;
+        return e;
       });
     }
     case 'oneway': {
@@ -293,12 +296,12 @@ export function applyCommand(w: World, cmd: Command): Result {
       let plan: Plan, name: string;
       if (cmd.t === 'connect') {
         if (!Array.isArray(cmd.picks) || cmd.picks.length > 8 || !cmd.picks.every((p) => Number.isFinite(p?.x) && Number.isFinite(p?.y))) return no('Pick the roads to connect.');
-        const c = planConnection(w.net, cmd.picks, !!cmd.loops, scale);
+        const c = planConnection(w.net, cmd.picks, !!cmd.loops, scale, cmd.lanes === 2 ? 2 : 1);
         if (typeof c === 'string') return no(c);
         plan = c.plan; name = `${plan.ramps.length} ramps`;
       } else {
         if (!INTERCHANGES[cmd.kind]) return no('No such interchange.');
-        const fit = w.fitInterchange(cmd.kind, cmd.p, !!cmd.flip, scale);
+        const fit = w.fitInterchange(cmd.kind, cmd.p, !!cmd.flip, scale, cmd.lanes === 2 ? 2 : 1);
         if (!('plan' in fit)) return no(fit.error);
         plan = fit.plan; name = INTERCHANGES[cmd.kind].name;
       }

@@ -2,7 +2,7 @@ import { setZone, zoneable, zoneNote, zoneOf, ZONES, zoneSpan, zoneStretch, type
 import { buildRoadGeometry, markingMaterial } from '../render/roadMesh';
 import { toonMaterial } from '../render/toon';
 import { PLOT_CLASSES } from '../world/plots';
-import { roundaboutCost, type Command } from '../online/commands';
+import { laneNote, roundaboutCost, type Command } from '../online/commands';
 import * as THREE from 'three';
 import { LEVEL_H, MAX_LEVEL } from '../config';
 import { bez, closest, cubicLength, minRadius, offsetCubic, quadToCubic, split, straight, tangent, type Cubic, type V2 } from '../net/geometry';
@@ -313,10 +313,30 @@ export class Tools {
   // ------------------------------------------------------------ connect (an experiment: see world/autoInterchange.ts)
 
   private connectMemo: { key: string; value: Connection | string } | null = null;
+  /** Lanes on the ramps the Interchange and Connect tools build (L). */
+  rampLanes: 1 | 2 = 1;
+  /** Highways: draw one carriageway (the way it is drawn) instead of both (O). For putting back a side that was removed. */
+  oneSide = false;
+
+  setRampLanes(n: 1 | 2): void {
+    this.rampLanes = n;
+    this.connectMemo = null;
+    this.ev.onToolChange();
+    this.ev.onMessage(n === 2 ? 'Two-lane ramps: they carry about twice as many cars' : 'One-lane ramps');
+    this.refresh();
+  }
+
+  toggleOneSide(): void {
+    this.oneSide = !this.oneSide;
+    this.pts = this.pts.slice(0, 1);
+    this.ev.onToolChange();
+    this.ev.onMessage(this.oneSide ? 'One side: draws a single carriageway, traffic going the way you draw. Start or finish on a carriageway end to join it.' : 'Both sides: draws the whole highway');
+    this.refresh();
+  }
   /** The ramps that would join the roads picked so far (`pts`), or why there are none. */
   connection(): Connection | string {
-    const key = `${this.world.net.version}|${this.pts.map((p) => `${p.x},${p.y}`).join()}|${this.ixFlip}|${this.ixScale}`;
-    if (this.connectMemo?.key !== key) this.connectMemo = { key, value: planConnection(this.world.net, this.pts, this.ixFlip, this.ixScale) };
+    const key = `${this.world.net.version}|${this.pts.map((p) => `${p.x},${p.y}`).join()}|${this.ixFlip}|${this.ixScale}|${this.rampLanes}`;
+    if (this.connectMemo?.key !== key) this.connectMemo = { key, value: planConnection(this.world.net, this.pts, this.ixFlip, this.ixScale, this.rampLanes) };
     return this.connectMemo.value;
   }
 
@@ -333,7 +353,7 @@ export class Tools {
   buildConnection(): void {
     const w = this.world, c = this.connection();
     if (typeof c === 'string') { this.ev.onMessage(c, true); return; }
-    if (this.remote) this.remote({ t: 'connect', picks: this.pts, loops: this.ixFlip, scale: this.ixScale });
+    if (this.remote) this.remote({ t: 'connect', picks: this.pts, loops: this.ixFlip, scale: this.ixScale, lanes: this.rampLanes });
     else {
       const X = c.plan.site.X, land = w.plots ? w.plots.landError(X) ?? w.plots.downtownFee(X) : null;
       if (land) { this.ev.onMessage(land, true); return; }
@@ -484,6 +504,8 @@ export class Tools {
     else if ((k === 'pageup' || k === ']') && this.tool === 'road') { this.level = Math.min(MAX_LEVEL, this.level + 1); this.ev.onToolChange(); this.refresh(); }
     else if ((k === 'pagedown' || k === '[') && this.tool === 'road') { this.level = Math.max(-1, this.level - 1); this.ev.onToolChange(); this.refresh(); }
     else if (k === 'f' && (this.tool === 'interchange' || this.tool === 'connect')) this.flipInterchange();
+    else if (k === 'l' && (this.tool === 'interchange' || this.tool === 'connect')) this.setRampLanes(this.rampLanes === 1 ? 2 : 1);
+    else if (k === 'o' && this.tool === 'road' && this.roadType === 'highway') this.toggleOneSide();
     else if (k === 'g' && this.tool === 'road') { this.cycleBridge(); }
     else if (k === 'p') { this.view.setSharp(!this.view.sharp); this.ev.onMessage(this.view.sharp ? 'Picture: sharp (smooth edges)' : 'Picture: fast (for slower graphics cards)'); }
     else if (k === 'q') this.view.rotate(Math.PI / 2); // quarter turns, like RCT
@@ -553,7 +575,7 @@ export class Tools {
    * of travel, picking the nearby carriageway that runs the right way if needed,
    * so exits peel off and on-ramps merge in smoothly. Other ends point along the chord.
    */
-  private smartRamp(a: V2, b: V2): Cubic {
+  private smartRamp(a: V2, b: V2, angle = true): Cubic {
     const net = this.world.net;
     const chord = { x: b.x - a.x, y: b.y - a.y }, L = Math.hypot(chord.x, chord.y) || 1;
     const cd = { x: chord.x / L, y: chord.y / L };
@@ -582,7 +604,7 @@ export class Tools {
       const phi = (leaving ? side : -side) * (10 * Math.PI) / 180;
       return { x: t.x * Math.cos(phi) - t.y * Math.sin(phi), y: t.x * Math.sin(phi) + t.y * Math.cos(phi) };
     };
-    const onHw = (q: V2) => !!net.nearestSeg(q, 1.5, (s) => s.type === 'highway');
+    const onHw = (q: V2) => angle && !!net.nearestSeg(q, 1.5, (s) => s.type === 'highway');
     const tA = A.t ? (onHw(A.p) ? angled(A.t, A.p, B.p, true) : A.t) : cd;
     const tB = B.t ? (onHw(B.p) ? angled(B.t, B.p, A.p, false) : B.t) : cd;
     const k = Math.hypot(B.p.x - A.p.x, B.p.y - A.p.y) * 0.42;
@@ -591,7 +613,7 @@ export class Tools {
 
   private draftCurve(end: V2): Cubic | null {
     const c = this.draftCurveRaw(end);
-    if (c && this.roadType === 'highway') {
+    if (c && this.roadType === 'highway' && !this.single) {
       // The inner carriageway would fold over itself on a bend tighter than this.
       const need = highwaySpacing(ROAD_TYPES.highway.lanes) * 2.2;
       if (minRadius(c) < need && !this.draftErr) this.draftErr = `Too tight for a highway: bends need a radius of at least ${Math.round(need)} m`;
@@ -605,6 +627,7 @@ export class Tools {
     if (!pts.length) return null;
     const a = pts[0];
     if (this.roadType === 'ramp' && !this.curve) return this.smartRamp(a, end);
+    if (this.single && !this.curve) return this.smartRamp(a, end, false); // (one carriageway: joins others the way their traffic goes)
     if (this.curve) {
       if (pts.length === 1) return straight(a, end);
       return quadToCubic(a, pts[1], end);
@@ -723,10 +746,10 @@ export class Tools {
         const land = plan && 'error' in plan ? plan.error : plan?.influence ? null : w.plots?.downtownFee(bez(c, 0.5), true) ?? null;
         if (land) { this.ev.onMessage(land, true); break; }
         const cost = this.buildCost(c) * w.constructionShare(this.roadType);
-        const victims = w.roadVictims(c, this.roadType, this.level < 0);
+        const victims = w.roadVictims(c, this.roadType, this.level < 0, this.single);
         const err = this.condemnAndPay(victims, cost, this.roadType === 'highway');
         if (err) { this.ev.onMessage(err, true); break; }
-        const ids = w.addRoad(c, this.roadType, this.level, this.bridge);
+        const ids = w.addRoad(c, this.roadType, this.level, this.bridge, this.single);
         if (ids.length) {
           if (w.plots && plan && 'influence' in plan && plan.influence) w.plots.influence -= plan.influence; else w.plots?.downtownFee(bez(c, 0.5));
           let note = plan && 'influence' in plan && plan.influence ? ` ${plan.influence} influence spent crossing land you do not hold.` : '';
@@ -741,18 +764,15 @@ export class Tools {
       case 'removeLane': {
         const hit = w.net.nearestSeg(p, 6);
         if (!hit) break;
-        if (hit.seg.type === 'ring') { this.ev.onMessage('A roundabout keeps the lanes it was built with: build a large one for two lanes', true); break; }
-        const before = hit.seg.lanes;
-        const t = ROAD_TYPES[hit.seg.type];
-        const adding = this.tool === 'addLane';
-        if (adding && before < t.maxLanes) {
-          const err = w.economy.trySpend(cubicLength(w.net.cubic(hit.seg)) * (t.oneWay ? 1 : 2) * t.cost, 'construction');
+        const adding = this.tool === 'addLane', ch = w.laneChange(hit.seg.id, adding ? 1 : -1);
+        if ('error' in ch) { this.ev.onMessage(ch.error, true); break; }
+        if (ch.cost) {
+          const err = w.economy.trySpend(ch.cost, 'construction');
           if (err) { this.ev.onMessage(err, true); break; }
         }
-        if (w.net.setLanes(hit.seg.id, before + (adding ? 1 : -1))) {
-          w.commit();
-          this.ev.onMessage(this.tool === 'addLane' ? `One more lane! ${hit.seg.lanes} lanes each way now. Traffic is fixed (for now).` : `Lane removed: ${hit.seg.lanes} lanes each way.`);
-        } else this.ev.onMessage(`${ROAD_TYPES[hit.seg.type].name} already has ${before} lanes (limit ${this.tool === 'addLane' ? ROAD_TYPES[hit.seg.type].maxLanes : ROAD_TYPES[hit.seg.type].minLanes})`, true);
+        ch.apply();
+        w.commit();
+        this.ev.onMessage(laneNote(hit.seg.type, ch.lanes, adding, ch.cost ? ` ($${fmt(ch.cost)})` : ''));
         break;
       }
       case 'oneWay': {
@@ -824,7 +844,7 @@ export class Tools {
         break;
       }
       case 'interchange': {
-        const fit = w.fitInterchange(this.ixKind, p, this.ixFlip, this.ixScale);
+        const fit = w.fitInterchange(this.ixKind, p, this.ixFlip, this.ixScale, this.rampLanes);
         if (!('plan' in fit)) { this.ev.onMessage(fit.error, true); break; }
         const plan = fit.plan;
         const land = w.plots ? w.plots.landError(plan.site.X) ?? w.plots.downtownFee(plan.site.X) : null;
@@ -901,7 +921,7 @@ export class Tools {
         const c = this.draftCurve(sp)!;
         if (cubicLength(c) < 8) return;
         if (this.draftErr) { this.ev.onMessage(this.draftErr, true); return; }
-        send({ t: 'road', c, type: this.roadType, level: this.level, bridge: this.bridge });
+        send({ t: 'road', c, type: this.roadType, level: this.level, bridge: this.bridge, single: this.single });
         this.pts = [{ x: c.p3.x, y: c.p3.y }]; // keep drawing from the end
         return;
       }
@@ -923,10 +943,10 @@ export class Tools {
       case 'inspect': case 'zone': case 'fill': case 'dig': return; // painting happens on pointer down/move
       case 'roundabout': case 'bigRoundabout': send({ t: 'roundabout', p, lanes: this.tool === 'bigRoundabout' ? 2 : 1 }); return;
       case 'interchange': {
-        const fit = this.world.fitInterchange(this.ixKind, p, this.ixFlip, this.ixScale);
+        const fit = this.world.fitInterchange(this.ixKind, p, this.ixFlip, this.ixScale, this.rampLanes);
         if (!('plan' in fit)) { this.ev.onMessage(fit.error, true); return; }
         if (fit.adjusted) { this.ixScale = fit.scale; this.ixFlip = fit.flip; }
-        send({ t: 'interchange', kind: this.ixKind, p, flip: this.ixFlip, scale: this.ixScale });
+        send({ t: 'interchange', kind: this.ixKind, p, flip: this.ixFlip, scale: this.ixScale, lanes: this.rampLanes });
         return;
       }
       case 'busRoute': {
@@ -1023,16 +1043,16 @@ export class Tools {
       this.marker(sp, Math.max(0, this.level) * LEVEL_H, GOOD);
       const c = this.draftCurve(this.curve && this.pts.length === 1 ? sp : sp);
       if (c) {
-        for (const b of w.roadVictims(c, this.roadType)) this.lot(b, BAD);
-        const width = this.roadType === 'highway' ? highwaySpacing(ROAD_TYPES.highway.lanes) + roadWidth(ROAD_TYPES.highway, 3) : roadWidth(ROAD_TYPES[this.roadType], ROAD_TYPES[this.roadType].lanes);
+        for (const b of w.roadVictims(c, this.roadType, false, this.single)) this.lot(b, BAD);
+        const width = this.roadType === 'highway' && !this.single ? highwaySpacing(ROAD_TYPES.highway.lanes) + roadWidth(ROAD_TYPES.highway, 3) : roadWidth(ROAD_TYPES[this.roadType], ROAD_TYPES[this.roadType].lanes);
         if (this.level < 0) this.ribbon(c, width, 0, this.draftErr ? BAD : TUNNEL); // (a tunnel is out of sight: its line on the ground)
         else {
           // A ghost of the road itself: its surface, lanes, deck and pillars, see-through (red if it cannot be built).
           const lv = this.level, lanes = ROAD_TYPES[this.roadType].lanes;
-          const curves = this.roadType === 'highway' ? (() => { const [fwd, back] = w.highwayCarriageways(c); return [...fwd, ...back]; })() : [c];
+          const curves = this.roadType === 'highway' && !this.single ? (() => { const [fwd, back] = w.highwayCarriageways(c); return [...fwd, ...back]; })() : [c];
           this.ghost([{ type: this.roadType, lanes, pieces: curves.map((k) => ({ c: k, l0: lv, l1: lv, free0: true, free1: true })) }], !this.draftErr, true);
         }
-        if (ROAD_TYPES[this.roadType].oneWay) this.arrows(c, Math.max(0, this.level) * LEVEL_H + 0.8, this.draftErr ? BAD : 0xffffff);
+        if (ROAD_TYPES[this.roadType].oneWay || this.single) this.arrows(c, Math.max(0, this.level) * LEVEL_H + 0.8, this.draftErr ? BAD : 0xffffff);
         if (this.curve && this.pts.length === 2) this.marker(this.pts[1], Math.max(0, this.level) * LEVEL_H, HILITE);
       }
       return;
@@ -1052,8 +1072,9 @@ export class Tools {
           if (next) this.arrows((next === 1) !== flip ? c : { p0: c.p3, p1: c.p2, p2: c.p1, p3: c.p0 }, 0.8, 0xffffff);
         }
       } else if (hit) {
-        const c = w.net.cubic(hit.seg);
-        this.ribbon(c, w.net.halfWidth(hit.seg) * 2 + 2, 0, this.tool === 'bulldoze' ? BAD : HILITE, hit.seg);
+        // (+ Lane and − Lane change a ramp all along: light all of it)
+        const all = (this.tool === 'addLane' || this.tool === 'removeLane') && hit.seg.type === 'ramp' ? w.net.stretch(hit.seg.id).map((x) => x.seg) : [hit.seg];
+        for (const s of all) this.ribbon(w.net.cubic(s), w.net.halfWidth(s) * 2 + 2, 0, this.tool === 'bulldoze' ? BAD : HILITE, s);
       }
       return;
     }
@@ -1097,7 +1118,7 @@ export class Tools {
     }
     if (this.tool === 'interchange') {
       // A translucent copy of the real ramps (red where it can't be built), so you can see how it fits.
-      const fit = w.fitInterchange(this.ixKind, p, this.ixFlip, this.ixScale);
+      const fit = w.fitInterchange(this.ixKind, p, this.ixFlip, this.ixScale, this.rampLanes);
       const ramps = 'plan' in fit ? fit.plan.ramps : fit.ghost;
       this.ghost(ramps, 'plan' in fit);
       if ('plan' in fit) for (const b of w.interchangeVictims(fit.plan)) this.lot(b, BAD);
@@ -1244,16 +1265,16 @@ export class Tools {
       if (typeof c === 'string') return c;
       const price = this.world.interchangePrice(c.plan);
       const inf = this.world.plots?.offLandInfluence(c.plan.ramps.flatMap((r) => r.pieces.map((pc) => pc.c))) ?? 0;
-      return `${c.plan.ramps.length} ramps · $${fmt(price.build)}${inf ? ` + ${inf} influence (off your land)` : ''}${price.victims.length ? ` + $${fmt(price.buyouts)} to buy out ${price.victims.length}` : ''}${c.note ? ` · ${c.note}` : ''}${c.skipped.length ? ` · left out: ${c.skipped[0]}` : ''} · Enter builds · F: ${this.ixFlip ? 'loops' : 'flyovers'} · size ${Math.round(this.ixScale * 100)}% ([ ])`;
+      return `${c.plan.ramps.length} ramps · $${fmt(price.build)}${inf ? ` + ${inf} influence (off your land)` : ''}${price.victims.length ? ` + $${fmt(price.buyouts)} to buy out ${price.victims.length}` : ''}${c.note ? ` · ${c.note}` : ''}${c.skipped.length ? ` · left out: ${c.skipped[0]}` : ''} · Enter builds · F: ${this.ixFlip ? 'loops' : 'flyovers'} · L: ${this.rampLanes}-lane ramps · size ${Math.round(this.ixScale * 100)}% ([ ])`;
     }
     if (this.tool === 'interchange' && this.mouse) {
-      const fit = this.world.fitInterchange(this.ixKind, this.mouse, this.ixFlip, this.ixScale);
+      const fit = this.world.fitInterchange(this.ixKind, this.mouse, this.ixFlip, this.ixScale, this.rampLanes);
       if (!('plan' in fit)) return `Can't build here: ${fit.error}`;
       const plan = fit.plan;
       const price = this.world.interchangePrice(plan);
       const inf = this.world.plots?.offLandInfluence(plan.ramps.flatMap((r) => r.pieces.map((pc) => pc.c))) ?? 0;
       const note = (inf ? ` · ${inf} influence (off your land)` : '') + (fit.adjusted ? ` (fitted: ${Math.round(fit.scale * 100)}%${fit.flip !== this.ixFlip ? ', flipped' : ''})` : '');
-      return `${INTERCHANGES[this.ixKind].name}${note} · $${fmt(price.build)}${price.victims.length ? ` + $${fmt(price.buyouts)} to buy out ${price.victims.length} building${price.victims.length > 1 ? 's' : ''}` : ''} · size ${Math.round(this.ixScale * 100)}% ([ ]) · F flips`;
+      return `${INTERCHANGES[this.ixKind].name}${note} · $${fmt(price.build)}${price.victims.length ? ` + $${fmt(price.buyouts)} to buy out ${price.victims.length} building${price.victims.length > 1 ? 's' : ''}` : ''} · L: ${this.rampLanes}-lane ramps · size ${Math.round(this.ixScale * 100)}% ([ ]) · F flips`;
     }
     if (this.tool !== 'road' || !this.pts.length || !this.mouse) return null;
     const c = this.draftCurve(this.snap(this.mouse));
@@ -1290,8 +1311,14 @@ export class Tools {
 
   /** Road, bridge or tunnel construction cost before federal aid. */
   private buildCost(c: Cubic): number {
-    if (this.level < 0) return roadCost(c, this.roadType, 0) + tunnelCost(c, this.roadType);
-    return roadCost(c, this.roadType, this.level) + bridgeCost(c, this.roadType, undefined, this.bridge);
+    const half = this.single ? 0.5 : 1;
+    if (this.level < 0) return roadCost(c, this.roadType, 0, undefined, this.single) + tunnelCost(c, this.roadType) * half;
+    return roadCost(c, this.roadType, this.level, undefined, this.single) + bridgeCost(c, this.roadType, undefined, this.bridge) * half;
+  }
+
+  /** Drawing a single carriageway of highway (see oneSide). */
+  get single(): boolean {
+    return this.oneSide && this.roadType === 'highway';
   }
 }
 

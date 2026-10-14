@@ -3,7 +3,7 @@ import { RoadNetwork, type JunctionControl, type RNode, type RSeg } from '../net
 import { ROAD_TYPES, highwaySpacing, type RoadTypeId } from '../net/roadTypes';
 import { indexNet, sampleShape, segShape } from '../net/shape';
 import type { WorldData } from '../sim/traffic';
-import { buildInterchange, fitInterchange, planInterchange, type Fit, type InterchangeKind, type Plan } from './interchange';
+import { buildInterchange, fitInterchange, planInterchange, withRampLanes, type Fit, type InterchangeKind, type Plan } from './interchange';
 import { Economy, RATES } from './economy';
 import { CAREER, type Career } from './career';
 import { Growth } from './growth';
@@ -87,7 +87,7 @@ export class World {
 
   /** Add a road; highways become two one-way carriageways either side of the drawn line. */
   /** Add a road. Level -1 means a tunnel: a ground-level road that dips underground between portals. */
-  addRoad(c: Cubic, type: RoadTypeId, level: number, bridge: BridgeChoice = 'auto'): number[] {
+  addRoad(c: Cubic, type: RoadTypeId, level: number, bridge: BridgeChoice = 'auto', single = false): number[] {
     const before = new Set(this.net.segs.keys());
     const tunnel = level < 0, lv = Math.max(0, level), lanes = ROAD_TYPES[type].lanes;
     const noJunction = (o: RSeg) => gradeSeparated(type, o.type);
@@ -99,7 +99,7 @@ export class World {
       const dOut = to === lv ? 0 : Math.min(total - dIn, run * Math.abs(to - lv));
       return { cuts: [dIn, total - dOut].filter((d) => d > 15 && d < total - 15), at: (d: number) => Math.round((dIn > 0 && d < dIn ? from + ((lv - from) * d) / dIn : dOut > 0 && d > total - dOut ? to + ((lv - to) * Math.max(0, total - d)) / dOut : lv) * 1000) / 1000 };
     };
-    if (type !== 'highway') {
+    if (type !== 'highway' || single) { // (single: one carriageway of highway, the way it was drawn)
       const p = tunnel ? profile(lv, lv) : profile(this.net.levelNear(c.p0, lv), this.net.levelNear(c.p3, lv));
       const table = arcTable(c), ts = [0, ...p.cuts.map((d) => tAtLength(table, d)), 1], ds = [0, ...p.cuts, total];
       for (let k = 0; k < ts.length - 1; k++) this.net.addRoad(subCurve(c, ts[k], ts[k + 1]), type, tunnel ? lv : p.at(ds[k]), lanes, { levelEnd: tunnel ? lv : p.at(ds[k + 1]), tunnel, noJunction });
@@ -462,16 +462,43 @@ export class World {
 
   // ------------------------------------------------------------ interchanges
 
-  fitInterchange(kind: InterchangeKind, p: V2, flip: boolean, scale = 1): Fit {
-    return fitInterchange(this.net, kind, p, flip, scale);
+  fitInterchange(kind: InterchangeKind, p: V2, flip: boolean, scale = 1, rampLanes = 1): Fit {
+    const fit = fitInterchange(this.net, kind, p, flip, scale);
+    return 'plan' in fit ? { ...fit, plan: withRampLanes(fit.plan, rampLanes) } : fit;
   }
 
-  planInterchange(kind: InterchangeKind, p: V2, flip: boolean, scale = 1): Plan | string {
-    return planInterchange(this.net, kind, p, flip, scale);
+  planInterchange(kind: InterchangeKind, p: V2, flip: boolean, scale = 1, rampLanes = 1): Plan | string {
+    const plan = planInterchange(this.net, kind, p, flip, scale);
+    return typeof plan === 'string' ? plan : withRampLanes(plan, rampLanes);
+  }
+
+  /**
+   * One more lane (d = 1) or one fewer (-1) on the road at segId: a ramp all along, from where it leaves to
+   * where it joins (it is in many pieces), any other road just the piece clicked. Returns what it costs and
+   * how to do it and undo it, or why not.
+   */
+  laneChange(segId: number, d: 1 | -1): { error: string } | { segs: RSeg[]; lanes: number; cost: number; apply: () => void; undo: () => string | null } {
+    const s = this.net.segs.get(segId);
+    if (!s) return { error: 'Click a road.' };
+    if (s.type === 'ring') return { error: 'A roundabout keeps the lanes it was built with: build a large one for two lanes.' };
+    const t = ROAD_TYPES[s.type], lanes = s.lanes + d;
+    if (lanes > t.maxLanes || lanes < t.minLanes) return { error: `${t.name} already has ${s.lanes} lane${s.lanes > 1 ? 's' : ''} (limit ${d > 0 ? t.maxLanes : t.minLanes})` };
+    const segs = s.type === 'ramp' ? this.net.stretch(segId).map((x) => x.seg) : [s];
+    const before = segs.map((x) => x.lanes);
+    const cost = d > 0 ? segs.reduce((m, x) => m + cubicLength(this.net.cubic(x)) * (t.oneWay ? 1 : 2) * t.cost * Math.max(1, lanes - x.lanes), 0) : 0;
+    return {
+      segs, lanes, cost,
+      apply: () => { for (const x of segs) this.net.setLanes(x.id, lanes); },
+      undo: () => {
+        if (segs.some((x) => this.net.segs.get(x.id) !== x)) return 'That road has been changed since.';
+        segs.forEach((x, k) => this.net.setLanes(x.id, before[k]));
+        return null;
+      },
+    };
   }
 
   /** Buildings a new road along c would run over (both carriageways for a highway). */
-  roadVictims(c: Cubic, type: RoadTypeId, tunnel = false): Building[] {
+  roadVictims(c: Cubic, type: RoadTypeId, tunnel = false, single = false): Building[] {
     const ribbons: { pts: V2[]; hw: number }[] = [];
     // A tunnel only clears land for its portal cuttings.
     const keep = (pts: V2[]) => {
@@ -479,7 +506,7 @@ export class World {
       const n = Math.ceil(Math.min(pts.length / 2, (TUNNEL_RAMP * 0.8) / Math.max(0.5, cubicLength(c) / pts.length)));
       return [...pts.slice(0, n), ...pts.slice(pts.length - n)];
     };
-    if (type === 'highway') {
+    if (type === 'highway' && !single) {
       const gap = highwaySpacing(ROAD_TYPES.highway.lanes) / 2, hw = roadWidth(ROAD_TYPES.highway, ROAD_TYPES.highway.lanes) / 2;
       ribbons.push({ pts: keep(curveSamples(offsetCubic(c, gap))), hw }, { pts: keep(curveSamples(offsetCubic(c, -gap))), hw });
     } else ribbons.push({ pts: keep(curveSamples(c)), hw: roadWidth(ROAD_TYPES[type], ROAD_TYPES[type].lanes) / 2 });
