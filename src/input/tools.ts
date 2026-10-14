@@ -375,12 +375,19 @@ export class Tools {
     this.refresh();
   }
 
+  /** Where the press that may become a dragged road began, and whether it has become one. */
+  private roadFrom: V2 | null = null;
+  private roadDrag = false;
+
   private onDown = (e: PointerEvent) => {
     if (this.twoFingers(e, 'down')) return;
     this.drag = { x: e.clientX, y: e.clientY, moved: false, button: e.button, touch: e.pointerType === 'touch' };
     if (e.pointerType === 'touch' && !this.touched) { this.touched = true; this.ev.onToolChange(); }
     (e.target as Element).setPointerCapture?.(e.pointerId);
     if (e.pointerType === 'touch' && e.target === this.view.renderer.domElement) this.mouse = this.pickWorld(e.clientX, e.clientY);
+    // Roads are drawn by pressing where they start, dragging, and letting go where they end.
+    this.roadFrom = this.tool === 'road' && !this.curve && e.button === 0 && e.target === this.view.renderer.domElement && !(e.pointerType === 'touch' && this.touchMode === 'move') ? this.pickWorld(e.clientX, e.clientY) : null;
+    this.roadDrag = false;
     if (this.tool === 'zone' && e.button === 0 && e.target === this.view.renderer.domElement) {
       this.zonePainted = 0;
       const p = this.view.pick(e.clientX, e.clientY, 0);
@@ -408,6 +415,11 @@ export class Tools {
         this.drag.y = e.clientY;
       }
     }
+    if (this.drag && this.roadFrom && !this.roadDrag && Math.hypot(e.clientX - this.drag.x, e.clientY - this.drag.y) > (this.drag.touch ? 9 : 5)) {
+      this.roadDrag = true;
+      this.drag.moved = true;
+      if (!this.pts.length) this.click(this.roadFrom); // (the first point; a road already begun with a click carries on from there)
+    }
     if (e.target !== this.view.renderer.domElement && !this.drag) return;
     this.mouse = this.pickWorld(e.clientX, e.clientY);
     const painting = this.drag && this.drag.button === 0 && this.mouse && !(this.drag.touch && this.touchMode === 'move');
@@ -430,6 +442,14 @@ export class Tools {
       const p = this.view.pick(e.clientX, e.clientY, 0);
       if (p && this.tool === 'zone') this.paintZone(p);
       if (p && (this.tool === 'fill' || this.tool === 'dig')) this.paintTerrain(p);
+    }
+    if (this.roadDrag) { // letting go finishes the road (each drag is a road of its own)
+      this.roadDrag = false;
+      const p = this.pickWorld(e.clientX, e.clientY);
+      if (p && this.pts.length) this.click(p);
+      this.pts = [];
+      this.refresh();
+      return;
     }
     if (this.tool === 'zone' && d?.button === 0) { this.endZoneStroke(); return; }
     if ((this.tool === 'fill' || this.tool === 'dig') && d?.button === 0) { this.endTerrainStroke(); return; }

@@ -22,7 +22,7 @@ const tray = (sec: string) => `#tray .sec.on[data-sec="${sec}"]`;
 const STEPS: Step[] = [
   { title: 'Look around', text: 'Drag the map to move. Scroll (or pinch) to zoom. <b>Q</b> and <b>E</b> turn the view.',
     done: (n, w) => Math.hypot(n.x - w.x, n.y - w.y) > 50 || Math.abs(n.zoom / w.zoom - 1) > 0.12 },
-  { title: 'Draw a street', text: 'Open <b>Roads</b> and pick <b>Street</b>. Click on the avenue, then click again a couple of hundred metres away to finish. Esc puts the tool down.',
+  { title: 'Draw a street', text: 'Open <b>Roads</b> and pick <b>Street</b>. Press on the avenue, drag a couple of hundred metres away, and let go. Esc puts the tool down.',
     spots: [`${tray('roads')} [data-road="street"]`, '#dock [data-cat="roads"]'], done: (n, w) => n.streets > w.streets },
   { title: 'Zone it for homes', text: 'You do not place houses: you zone land and people build. Open <b>Zones</b>, pick <b>Low density</b>, and drag along your street.',
     spots: [`${tray('zones')} [data-zone="res-low"]`, '#dock [data-cat="zones"]'], done: (n) => n.zones.has('res-low') },
