@@ -12,7 +12,7 @@ export class Minimap {
   private readonly base: HTMLCanvasElement;
   private readonly g: CanvasRenderingContext2D;
   private stale = true;
-  private readonly size: number;
+  private size: number;
 
   constructor(private readonly canvas: HTMLCanvasElement, private readonly world: World, private readonly view: View, private readonly moved: () => void) {
     this.size = canvas.width;
@@ -30,6 +30,15 @@ export class Minimap {
     };
     canvas.addEventListener('pointerdown', (e) => { canvas.setPointerCapture(e.pointerId); go(e); });
     canvas.addEventListener('pointermove', (e) => { if (e.buttons || e.pointerType === 'touch') go(e); });
+  }
+
+  /** Draw at this many screen pixels across (twice that many canvas pixels, so it stays sharp at any size). */
+  setSize(css: number): void {
+    this.size = Math.round(css * 2);
+    this.canvas.width = this.canvas.height = this.size;
+    this.base.width = this.base.height = this.size;
+    this.stale = true;
+    this.draw();
   }
 
   /** The world changed: redraw the map itself next time. */
