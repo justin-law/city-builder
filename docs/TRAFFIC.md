@@ -49,7 +49,8 @@ the ramp starts beside the through lanes at the gore. Lanes a highway gains or
 loses taper over 120 m. Every tool builds ramps by the same rules
 (`net/rampRules.ts`: lane lengths, tapers, grades, radii, spacing, terminals),
 and the interchange lab checks them. Where a flyover climbs right beside a gore
-there is no room for the lane yet, and that ramp keeps the old form.
+there is no room for the lane, and that ramp keeps the old form (drawn over the
+highway's outer lane); so do left-hand ramps, and an exit and entry sharing one point.
 
 On a **ramp**, + Lane and − Lane change the whole ramp, from where it leaves to
 where it joins. The Interchange and Connect tools build one- or two-lane ramps
