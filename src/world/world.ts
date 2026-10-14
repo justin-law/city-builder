@@ -12,6 +12,7 @@ import { Living } from './living';
 import { Goals } from './goals';
 import { centreOf, curveSamples, roadOverLot } from './buildings';
 import { convertAlong, convertShare, offRoads, surface } from './overlaps';
+import { attachRamps } from '../net/auxLanes';
 import { roadWidth } from '../net/roadTypes';
 import { BULB_R } from '../config';
 import { TUNNEL_RAMP, approachLength, autoBridge, type BridgeChoice, type BridgeStyle } from '../net/bridges';
@@ -131,6 +132,8 @@ export class World {
       back.forEach((piece, j) => this.net.addRoad(piece, type, p.at(cum[n - j] * scale), lanes, { levelEnd: p.at(cum[n - 1 - j] * scale), tunnel, noJunction }));
     }
     if (!tunnel) this.spanWater([...this.net.segs.keys()].filter((id) => !before.has(id)), bridge);
+    // A ramp drawn by hand onto a highway: its ends there become a speed-change lane and a gore (net/auxLanes).
+    if (type === 'ramp') attachRamps(this.net, [...this.net.segs.keys()].filter((id) => !before.has(id)));
     return [...this.net.segs.keys()].filter((id) => !before.has(id));
   }
 
@@ -626,7 +629,10 @@ export class World {
       const mid = this.net.pointAt(s, 0.5);
       if (Math.hypot(mid.x - X.x, mid.y - X.y) < 330) this.net.removeSeg(s.id);
     }
+    const before = new Set(this.net.segs.keys());
     buildInterchange(this.net, plan);
+    // Each ramp end on a highway becomes a speed-change lane and a gore (see net/auxLanes).
+    attachRamps(this.net, [...this.net.segs.values()].filter((s) => s.type === 'ramp' && !before.has(s.id)).map((s) => s.id));
     for (const b of victims) this.removeBuilding(b.id);
     return victims.length;
   }

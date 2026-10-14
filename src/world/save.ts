@@ -1,6 +1,7 @@
 import { RoadNetwork, type NetSnapshot } from '../net/network';
 import { landfillDocks, reattach, setNextBuildingId, type Building } from './buildings';
 import { mergeOverlaps } from './overlaps';
+import { attachRamps } from '../net/auxLanes';
 import { Career } from './career';
 import type { World, BusRoute } from './world';
 
@@ -8,7 +9,7 @@ import type { World, BusRoute } from './world';
  * Save games: the whole world as versioned JSON. Drivers are not saved; they
  * wake up at home and pick up their schedules at the saved time of day.
  */
-export const SAVE_VERSION = 5;
+export const SAVE_VERSION = 6;
 /**
  * How to bring an older save up to date, one version at a time: MIGRATIONS[n]
  * turns a version-n save into version n + 1. When the format changes, raise
@@ -19,6 +20,11 @@ const MIGRATIONS: Record<number, (d: SaveData) => void> = {
   // 1 -> 2: terraforming (world.terrain) and per-player money (plots.cashes) arrived. Both are optional when read.
   1: () => {},
   // 2 -> 3: parking garages' inner block stopped level with the top deck, and the two roofs flickered.
+  // 5 -> 6: ramp ends lying on their highways become speed-change lanes and gores (net/auxLanes).
+  5: (d) => {
+    const net = RoadNetwork.fromSnapshot(d.net);
+    if (attachRamps(net)) d.net = net.snapshot();
+  },
   // 4 -> 5: roads drawn on top of roads (a street along an avenue) are merged into one (world/overlaps.ts).
   4: (d) => {
     const net = RoadNetwork.fromSnapshot(d.net);

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { straight, type V2 } from '../src/net/geometry';
 import { planConnection } from '../src/world/autoInterchange';
+import { buildLaneGraph } from '../src/net/lanes';
 import { World } from '../src/world/world';
 import { drySite } from '../scripts/lab/scenarios';
 
@@ -86,5 +87,34 @@ describe('highways that gain or lose lanes', () => {
     expect(r.problems.filter((p) => p.startsWith('kink'))).toEqual([]);
     // Every lane of the wide half has somewhere to go (westbound: two lanes merge away).
     for (const e of g.edges) if (e.out.length) for (const l of e.lanes) expect(g.pieces[l].out.length).toBeGreaterThan(0);
+  });
+});
+
+describe('ramps meet highways at a gore, beside a speed-change lane', () => {
+  it('every ramp end on the highway leaves or joins beside the through lanes, and removing a ramp takes its lane away', () => {
+    const o = drySite(), Q = (x: number, y: number): V2 => ({ x: o.x + x, y: o.y + y });
+    const w = new World();
+    w.addRoad(straight(Q(-900, 0), Q(900, 0)), 'highway', 1);
+    w.addRoad(straight(Q(0, -700), Q(0, 700)), 'avenue', 0);
+    const c = planConnection(w.net, [Q(-400, 0), Q(0, 400)]);
+    if (typeof c === 'string') throw new Error(c);
+    w.buildInterchange(c.plan, false);
+    const hw = () => [...w.net.segs.values()].filter((s) => s.type === 'highway');
+    // Four ramp ends on the highway, each beside a speed-change lane: the piece next to it has a lane more.
+    const gores = [...w.net.nodes.values()].filter((n) => w.net.segsAt(n.id).some((s) => s.type === 'ramp') && w.net.segsAt(n.id).filter((s) => s.type === 'highway').length === 2);
+    expect(gores).toHaveLength(4);
+    for (const n of gores) {
+      const r = w.net.segsAt(n.id).find((s) => s.type === 'ramp')!;
+      expect(r.port?.[r.a === n.id ? 'a' : 'b']).toBeTruthy(); // (starts beside the highway, not on its centreline)
+      const lanes = w.net.segsAt(n.id).filter((s) => s.type === 'highway').map((s) => s.lanes).sort();
+      expect(lanes).toEqual([3, 4]);
+    }
+    expect(hw().some((s) => s.aux)).toBe(true);
+    // Every lane goes somewhere, and every movement still works.
+    const g = buildLaneGraph(w.net.snapshot());
+    for (const e of g.edges) if (e.out.length) for (const l of e.lanes) expect(g.pieces[l].out.length).toBeGreaterThan(0);
+    // Take the ramps away: the highway is back to three lanes everywhere.
+    for (const s of [...w.net.segs.values()]) if (s.type === 'ramp') w.net.removeSeg(s.id);
+    expect(hw().every((s) => s.lanes === 3 && !s.aux)).toBe(true);
   });
 });

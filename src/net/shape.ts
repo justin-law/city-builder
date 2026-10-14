@@ -64,8 +64,8 @@ export function indexNet(net: NetSnapshot): NetIndex {
 }
 
 export function fullCubic(idx: NetIndex, s: RSeg): Cubic {
-  const a = idx.nodes.get(s.a)!, b = idx.nodes.get(s.b)!;
-  return { p0: { x: a.x, y: a.y }, p1: s.c1, p2: s.c2, p3: { x: b.x, y: b.y } };
+  const a = idx.nodes.get(s.a)!, b = idx.nodes.get(s.b)!, pa = s.port?.a, pb = s.port?.b;
+  return { p0: { x: a.x + (pa?.x ?? 0), y: a.y + (pa?.y ?? 0) }, p1: s.c1, p2: s.c2, p3: { x: b.x + (pb?.x ?? 0), y: b.y + (pb?.y ?? 0) } };
 }
 
 export const widthOf = (s: RSeg) => roadWidth(ROAD_TYPES[s.type], s.lanes);
@@ -179,9 +179,13 @@ function lanesEnding(idx: NetIndex, s: RSeg, n: number): number {
 
 /** Where a ramp's lane really is at node n: on the outermost lane(s) of the carriageway, on its side. */
 function rampTaper(idx: NetIndex, s: RSeg, n: number): number {
+  if (s.port?.[s.a === n ? 'a' : 'b']) return 0; // (it already starts where its lane is)
   const r = rampSide(idx, s, n);
   if (!r) return 0;
-  return r.side * ((r.h.lanes - s.lanes) / 2) * LANE_W + ((r.h.lanes - ROAD_TYPES.highway.lanes) * LANE_W) / 2;
+  // At a gore (see net/auxLanes) the ramp's lanes are the outer lanes of the wider piece, the one with the
+  // speed-change lane: beside the narrower one, not on it. Elsewhere, an old-style ramp end lies on the highway.
+  const o = nextHighway(idx, r.h, n), h = o && o.lanes > r.h.lanes ? o : r.h;
+  return r.side * ((h.lanes - s.lanes) / 2) * LANE_W + ((h.lanes - ROAD_TYPES.highway.lanes) * LANE_W) / 2;
 }
 
 export function segShape(idx: NetIndex, s: RSeg): SegShape {

@@ -45,6 +45,15 @@ export function checkMovements(net: NetSnapshot, center: V2, r = 500): MovementR
       inside = now;
     }
   });
+  // (and where one piece of road ends inside the circle and the next starts outside it, or the other way round:
+  // a road can be split right on it)
+  g.edges.forEach((ed, a) => {
+    const end = d(ends[a].ex, ends[a].ey) < r;
+    for (const b of ed.out) {
+      if (d(ends[b].sx, ends[b].sy) < r === end) continue;
+      (end ? outs : ins).push({ e: b, name: legName(b), at: { x: ends[b].sx, y: ends[b].sy } });
+    }
+  });
   // A road leg pairs an inbound and outbound edge that cross the circle close together (U-turns don't count).
   const sameLeg = (a: V2, b: V2) => Math.hypot(a.x - b.x, a.y - b.y) < 80;
   const local = (e: number) => { const q = ends[e]; return d(q.sx, q.sy) < r * 1.4 || d(q.ex, q.ey) < r * 1.4; };

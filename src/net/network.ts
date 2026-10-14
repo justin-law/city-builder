@@ -6,6 +6,7 @@ import { bridgeLift, tunnelDip, tunnelPortal, type BridgeStyle } from './bridges
 import { cubicLength } from './geometry';
 import { LEVEL_H } from '../config';
 import { endSlopes, hermite } from './grade';
+import { releaseAux } from './auxLanes';
 
 export type JunctionControl = 'auto' | 'yield' | 'priority' | 'signal';
 
@@ -36,6 +37,13 @@ export interface RSeg {
   zones?: { l?: string; r?: string };
   /** Made one-way (not for highways, ramps or rings, which are anyway): 1 = a→b only, -1 = b→a. */
   oneWay?: 1 | -1;
+  /** Highways: lanes of this piece that are a ramp's speed-change lane (see net/auxLanes), taken away with the ramp. */
+  aux?: number;
+  /**
+   * Where this road really starts (a) or ends (b), as an offset from its node: a ramp at a gore leaves from beside
+   * the highway's outer lane, not from the node on the highway's centreline (see net/auxLanes).
+   */
+  port?: { a?: V2; b?: V2 };
   /** Online: the player who built it (they may remove it again wherever it runs). */
   owner?: string;
 }
@@ -69,8 +77,8 @@ export class RoadNetwork {
   }
 
   cubic(s: RSeg): Cubic {
-    const a = this.nodes.get(s.a)!, b = this.nodes.get(s.b)!;
-    return { p0: { x: a.x, y: a.y }, p1: s.c1, p2: s.c2, p3: { x: b.x, y: b.y } };
+    const a = this.nodes.get(s.a)!, b = this.nodes.get(s.b)!, pa = s.port?.a, pb = s.port?.b;
+    return { p0: { x: a.x + (pa?.x ?? 0), y: a.y + (pa?.y ?? 0) }, p1: s.c1, p2: s.c2, p3: { x: b.x + (pb?.x ?? 0), y: b.y + (pb?.y ?? 0) } };
   }
 
   /** Height in levels at parameter t (smoothed so ramps ease in and out). */
@@ -142,9 +150,10 @@ export class RoadNetwork {
     return n;
   }
 
-  private addSeg(a: number, b: number, c: Cubic, type: RoadTypeId, lanes: number, bridge?: BridgeStyle, tunnel?: boolean, zones?: RSeg['zones'], owner?: string, oneWay?: 1 | -1): RSeg {
+  private addSeg(a: number, b: number, c: Cubic, type: RoadTypeId, lanes: number, bridge?: BridgeStyle, tunnel?: boolean, zones?: RSeg['zones'], owner?: string, oneWay?: 1 | -1, aux?: number): RSeg {
     const s: RSeg = { id: this.nextId++, a, b, c1: c.p1, c2: c.p2, type, lanes };
     if (oneWay) s.oneWay = oneWay;
+    if (aux) s.aux = aux;
     if (owner) s.owner = owner;
     if (bridge) s.bridge = bridge;
     if (tunnel) s.tunnel = true;
@@ -165,8 +174,11 @@ export class RoadNetwork {
     const mid = this.addNode(l.p3, this.levelAt(s, t, false));
     this.segs.delete(segId);
     this.adj = null;
-    this.addSeg(s.a, mid.id, l, s.type, s.lanes, s.bridge, s.tunnel, s.zones, s.owner, s.oneWay);
-    this.addSeg(mid.id, s.b, r, s.type, s.lanes, s.bridge, s.tunnel, s.zones, s.owner, s.oneWay);
+    const L = this.addSeg(s.a, mid.id, l, s.type, s.lanes, s.bridge, s.tunnel, s.zones, s.owner, s.oneWay, s.aux);
+    const Rg = this.addSeg(mid.id, s.b, r, s.type, s.lanes, s.bridge, s.tunnel, s.zones, s.owner, s.oneWay, s.aux);
+    // (each half keeps the offset start or end it has; the new middle node is where the curve really is)
+    if (s.port?.a) L.port = { a: s.port.a };
+    if (s.port?.b) Rg.port = { b: s.port.b };
     return mid;
   }
 
@@ -311,6 +323,24 @@ export class RoadNetwork {
     return best;
   }
 
+  /**
+   * Move one end of segment `id` onto node `to` (the node it left goes, if nothing else uses it), optionally with
+   * a new control point at that end.
+   */
+  moveEnd(id: number, end: 'a' | 'b', to: number, ctrl?: V2, port?: V2): void {
+    const s = this.segs.get(id);
+    if (!s || !this.nodes.has(to)) return;
+    const from = s[end];
+    s[end] = to;
+    if (ctrl) { if (end === 'a') s.c1 = ctrl; else s.c2 = ctrl; }
+    const ports = { ...(s.port ?? {}) };
+    if (port) ports[end] = port; else delete ports[end];
+    if (ports.a || ports.b) s.port = ports; else delete s.port;
+    this.adj = null;
+    if (from !== to && !this.segsAt(from).length) this.nodes.delete(from);
+    this.version++;
+  }
+
   removeSeg(id: number): void {
     const s = this.segs.get(id);
     if (!s) return;
@@ -318,6 +348,7 @@ export class RoadNetwork {
     this.adj = null;
     for (const n of [s.a, s.b]) if (!this.segsAt(n).length) this.nodes.delete(n);
     this.version++;
+    if (s.type === 'ramp') releaseAux(this); // (its speed-change lanes go with it)
   }
 
   setLanes(id: number, lanes: number): boolean {

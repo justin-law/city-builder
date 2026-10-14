@@ -244,8 +244,17 @@ export function buildLaneGraph(net: NetSnapshot): LaneGraph {
         } else if (exits.length === 1 && ex.kind !== 'u' && segType(net, ein.seg) === 'highway' && segType(net, ex.eo.seg) === 'highway') {
           // A highway carrying on with more or fewer lanes: they keep their places from the median, and the lanes
           // added or dropped on the outside open out of (or taper into) the outermost one (see SegShape.grow).
+          // (lanes a ramp brings in here are the ramp's own: not fed from the highway)
+          // (and any beyond those open out of the ramp's outer lane: see the ramp's own case below)
+          const fromRamps = ins.filter((o) => segType(net, o.seg) === 'ramp').reduce((m, o) => m + o.lanes.length, 0);
           for (let i = 0; i < nIn; i++) pairs.push([i, Math.min(i, nOut - 1)]);
-          for (let j = nIn; j < nOut; j++) pairs.push([nIn - 1, j]);
+          if (!fromRamps) for (let j = nIn; j < nOut; j++) pairs.push([nIn - 1, j]);
+        } else if (exits.length === 1 && ex.kind !== 'u' && segType(net, ein.seg) === 'ramp' && segType(net, ex.eo.seg) === 'highway' && (() => { const t = ins.find((o) => segType(net, o.seg) === 'highway'); return !!t && nOut >= t.lanes.length + nIn; })()) {
+          // A ramp joining at a gore (net/auxLanes): its lanes are the ones just outside the through lanes, and any
+          // further out (a speed-change lane longer than one lane's worth, or a highway already wider) open out of its outer lane.
+          const thru = ins.find((o) => segType(net, o.seg) === 'highway')!.lanes.length;
+          for (let i = 0; i < nIn; i++) pairs.push([i, thru + i]);
+          for (let j = thru + nIn; j < nOut; j++) pairs.push([nIn - 1, j]);
         } else if (exits.length === 1 && ex.kind !== 'u') {
           // The only way on (a roundabout entry, a lane drop): every lane feeds it, aligned from the outside.
           for (let i = 0; i < nIn; i++) pairs.push([i, Math.max(0, Math.min(nOut - 1, i - (nIn - nOut)))]);
@@ -256,6 +265,15 @@ export function buildLaneGraph(net: NetSnapshot): LaneGraph {
           // right (diverge), or when we are the road merging in from the right (on-ramp).
           const diverging = straights.length > 1 && straights.every((o) => o.side >= ex.side);
           const merging = mergesFromRight(ein, ex.eo, ins, laneEnd);
+          // A ramp leaving at a gore (net/auxLanes): it takes the lanes just outside the through lanes, and any lanes
+          // further out (tapering away there) end in its outer lane.
+          const thruOut = exits.find((o) => o !== ex && o.kind === 'straight' && segType(net, o.eo.seg) === 'highway');
+          if (diverging && segType(net, ein.seg) === 'highway' && segType(net, ex.eo.seg) === 'ramp' && thruOut && nIn >= thruOut.eo.lanes.length + nOut) {
+            const thru = thruOut.eo.lanes.length;
+            for (let j = 0; j < nOut; j++) pairs.push([thru + j, j]);
+            for (let i = thru + nOut; i < nIn; i++) pairs.push([i, nOut - 1]);
+            return { ex, pairs, ringEntry };
+          }
           const alignOuter = diverging || merging;
           const shift = alignOuter ? nOut - nIn : 0;
           for (let i = 0; i < nIn; i++) {

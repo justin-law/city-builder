@@ -2,8 +2,8 @@ import * as THREE from 'three';
 import { BULB_R, LANE_W } from '../config';
 import type { NetSnapshot } from '../net/network';
 import { ROAD_TYPES, dirLanes } from '../net/roadTypes';
-import { fullCubic, indexNet, laneFade, rampSide, sampleShape, segShape, taperNode, throughHighway, throughRoad, widthOf } from '../net/shape';
-import { bez, closest, cubicLength, tangent, type Cubic } from '../net/geometry';
+import { fullCubic, indexNet, laneFade, nextHighway, rampSide, sampleShape, segShape, taperNode, throughHighway, throughRoad, widthOf } from '../net/shape';
+import { bez, closest, cubicLength, smoothstep, tangent, type Cubic } from '../net/geometry';
 import { MeshBuilder, joinChunks, type Chunk } from './meshBuilder';
 import { buildBridge, girderDepth } from './bridgeMesh';
 import { chunkOf, mix, type ChunkPart } from './chunks';
@@ -133,6 +133,10 @@ function segKey(s: NetSnapshot['segs'][number], sh: ReturnType<typeof segShape>)
 interface RampCtx {
   clip?: { end: 0 | 1; side: number; edge: number; along: Cubic[] }[];
   merge?: [boolean, boolean];
+  /** Highway ends where a ramp leaves or joins (beside it, at a gore, or on it, the old way). */
+  rampAt?: [boolean, boolean];
+  /** Highway ends at a gore where this piece carries the ramp's lane (see net/auxLanes): its edge meets the ramp's. */
+  gore?: [boolean, boolean];
   /** Cul-de-sac bulb centres at this road's dead ends: sidewalks stop at the bulb. */
   bulbs?: { x: number; y: number }[];
   /** Where a ramp meets this road from the side (see throughRoad): no sidewalk on that side within r of the point. */
@@ -213,8 +217,14 @@ function rampContext(net: NetSnapshot, idx: ReturnType<typeof indexNet>, s: NetS
   }
   if (s.type === 'highway') {
     const has = (n: number) => (idx.segsAt.get(n) ?? []).some((o) => o.type === 'ramp');
-    const merge: [boolean, boolean] = [has(s.a), has(s.b)];
-    return merge[0] || merge[1] ? { merge } : null;
+    const rampAt: [boolean, boolean] = [has(s.a), has(s.b)];
+    // The dashed edge line along a merge belongs to an old-style ramp end, lying on the highway; at a gore the
+    // ramp's lane is its own (the speed-change lane), and the edge stays solid.
+    const old = (n: number) => { const o = nextHighway(idx, s, n); return !o || o.lanes === s.lanes; };
+    const merge: [boolean, boolean] = [rampAt[0] && old(s.a), rampAt[1] && old(s.b)];
+    const atGore = (n: number) => { const o = nextHighway(idx, s, n); return !!o && o.lanes < s.lanes && (idx.segsAt.get(n) ?? []).some((r) => r.type === 'ramp' && !!r.port?.[r.a === n ? 'a' : 'b']); };
+    const gore: [boolean, boolean] = [atGore(s.a), atGore(s.b)];
+    return rampAt[0] || rampAt[1] ? { ...(merge[0] || merge[1] ? { merge } : {}), rampAt, ...(gore[0] || gore[1] ? { gore } : {}) } : null;
   }
   return null;
 }
@@ -276,13 +286,17 @@ function buildSegment(s: NetSnapshot['segs'][number], sh: ReturnType<typeof segS
     }
   }
   // A highway losing lanes towards an end (see SegShape.grow): its outer edge closes in over the taper.
-  const narrows = s.type === 'highway' && (sh.grow[0] > 0 || sh.grow[1] > 0);
+  // At a gore its edge eases in to meet the ramp's (a ramp's shoulder is narrower than a highway's).
+  const narrows = s.type === 'highway' && (sh.grow[0] > 0 || sh.grow[1] > 0 || !!ctx?.gore);
   if (narrows) {
     lo ??= new Float32Array(pts.length).fill(-hw); hi ??= new Float32Array(pts.length).fill(hw);
     const along = [0];
     for (let i = 1; i < pts.length; i++) along.push(along[i - 1] + Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y));
-    const total = along[along.length - 1];
-    for (let i = 0; i < pts.length; i++) hi[i] = Math.min(hi[i], hw - LANE_W * (sh.grow[0] * laneFade(along[i], total) + sh.grow[1] * laneFade(total - along[i], total)));
+    const total = along[along.length - 1], step = t.shoulder - ROAD_TYPES.ramp.shoulder, ease = (d: number) => (d >= 25 ? 0 : 1 - smoothstep(d / 25));
+    for (let i = 0; i < pts.length; i++) {
+      const g = (ctx?.gore?.[0] ? step * ease(along[i]) : 0) + (ctx?.gore?.[1] ? step * ease(total - along[i]) : 0);
+      hi[i] = Math.min(hi[i], hw - g - LANE_W * (sh.grow[0] * laneFade(along[i], total) + sh.grow[1] * laneFade(total - along[i], total)));
+    }
   }
   const cut = lo && hi ? { lo, hi } : null;
   const surface = s.type === 'highway' || s.type === 'ramp' ? HIGHWAY : ASPHALT;
@@ -364,7 +378,7 @@ function buildSegment(s: NetSnapshot['segs'][number], sh: ReturnType<typeof segS
   // Along a merge or diverge, a ramp's deck runs flush beside the highway's, a hair lower where the two overlap:
   // there the highway's side starts just below the ramp's surface, or its top edge shows through as a thin line.
   const nm = Math.min(Math.floor(pts.length / 2), 27);
-  const sideTop = (i: number) => (ctx?.merge && ((ctx.merge[0] && i <= nm) || (ctx.merge[1] && i >= pts.length - 1 - nm)) ? -0.05 : 0);
+  const sideTop = (i: number) => (ctx?.rampAt && ((ctx.rampAt[0] && i <= nm) || (ctx.rampAt[1] && i >= pts.length - 1 - nm)) ? -0.05 : 0);
   for (let i = 0; i < pts.length - 1 && girder > 0; i++) {
     const a = pts[i], b = pts[i + 1];
     if (a.h < 0.5 && b.h < 0.5) continue;
