@@ -17,11 +17,33 @@ describe('roads drawn on top of roads', () => {
   };
   const along = (w: World, y = 0) => [...w.net.segs.values()].filter((s) => { const m = w.net.pointAt(s, 0.5); return Math.abs(m.y - (o.y + y)) < 3; });
 
-  it('builds nothing where the road is already there, and says so', () => {
+  it('builds nothing where the same road is already there', () => {
     const w = town(), before = w.net.segs.size;
-    expect(w.newRoadShare(straight(Q(-400, 0), Q(0, 0)), 'street', 0)).toBe(0);
-    expect(w.addRoad(straight(Q(-400, 0), Q(0, 0)), 'street', 0)).toEqual([]);
+    expect(w.newRoadShare(straight(Q(-400, 0), Q(0, 0)), 'avenue', 0)).toBe(0);
+    expect(w.addRoad(straight(Q(-400, 0), Q(0, 0)), 'avenue', 0)).toEqual([]);
+    expect(w.lastMerged).toBe(0);
     expect(w.net.segs.size).toBe(before);
+  });
+
+  it('merges a bigger road drawn over a smaller one: that stretch is upgraded', () => {
+    const w = new World();
+    w.addRoad(straight(Q(-400, 0), Q(400, 0)), 'street', 0);
+    const st = [...w.net.segs.values()][0];
+    st.zones = { l: 'res-low', r: 'commercial' };
+    // An avenue drawn over the middle of it, 300 m of 800.
+    const c = straight(Q(-150, 0), Q(150, 0));
+    expect(w.newRoadShare(c, 'avenue', 0)).toBeCloseTo(1, 1); // (paid for: it is new avenue, all of it)
+    expect(w.mergeShare(c, 'avenue', 0)).toBeCloseTo(1, 1);
+    w.addRoad(c, 'avenue', 0);
+    expect(w.lastMerged).toBeGreaterThan(280);
+    const kinds = [...w.net.segs.values()].map((s) => ({ type: s.type, len: Math.round(cubicLength(w.net.cubic(s))), zones: s.zones })).sort((a, b) => a.len - b.len);
+    expect(kinds.map((k) => k.type).sort()).toEqual(['avenue', 'street', 'street']);
+    expect(kinds.find((k) => k.type === 'avenue')!.len).toBeCloseTo(300, -1);
+    expect(kinds.every((k) => k.zones?.l === 'res-low' && k.zones?.r === 'commercial')).toBe(true); // (zoning kept)
+    expect([...w.net.segs.values()].find((s) => s.type === 'avenue')!.lanes).toBe(2);
+    // A street drawn back over the avenue just joins it: no downgrade.
+    expect(w.mergeShare(c, 'street', 0)).toBe(0);
+    expect(w.newRoadShare(c, 'street', 0)).toBe(0);
   });
 
   it('builds only the part off the road, joined to it where it leaves', () => {

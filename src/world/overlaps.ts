@@ -60,6 +60,62 @@ export function alongRoads(net: RoadNetwork, c: Cubic, lv: number): [number, num
   return runs;
 }
 
+/** Drawing this kind over that one upgrades it (street to avenue to stroad); a smaller road drawn over a bigger one just joins it. */
+const upgrades = (drawn: RoadTypeId, there: RoadTypeId) => ROAD_TYPES[drawn].rank > ROAD_TYPES[there].rank;
+
+/**
+ * Merge a road drawn along c (type `type`, height lv) into the roads under it: where it runs along a smaller
+ * kind, that stretch becomes the kind drawn (an avenue drawn over a street makes it an avenue), keeping its
+ * zoning and the buildings on it. Returns the metres changed.
+ */
+export function convertAlong(net: RoadNetwork, c: Cubic, lv: number, type: RoadTypeId): number {
+  let changed = 0;
+  for (const [t0, t1] of alongRoads(net, c, lv)) {
+    // Which roads lie under this stretch, and how much of each.
+    const near = nearby(net, c), under = new Map<number, [number, number]>();
+    const n = Math.max(2, Math.ceil((cubicLength(c) * (t1 - t0)) / STEP));
+    for (let k = 0; k <= n; k++) {
+      const t = t0 + ((t1 - t0) * k) / n, h = roadUnder(net, bez(c, t), tangent(c, t), lv, near);
+      if (!h || !upgrades(type, h.seg.type)) continue;
+      const r = under.get(h.seg.id);
+      under.set(h.seg.id, r ? [Math.min(r[0], h.t), Math.max(r[1], h.t)] : [h.t, h.t]);
+    }
+    for (const [id, [a0, b0]] of under) {
+      const s = net.segs.get(id);
+      if (!s) continue;
+      const L = cubicLength(net.cubic(s)), stub = 15 / Math.max(1, L);
+      const a = a0 < stub ? 0 : a0, b = b0 > 1 - stub ? 1 : b0; // (on to its end rather than leave a scrap of the old kind)
+      if ((b - a) * L < 6) continue;
+      let piece = s.id;
+      if (b < 1) piece = net.splitAt(piece, b)?.[0] ?? piece;
+      if (a > 0) piece = net.splitAt(piece, a / b)?.[1] ?? piece;
+      const p = net.segs.get(piece)!, t = ROAD_TYPES[type];
+      p.type = type;
+      p.lanes = Math.max(t.minLanes, Math.min(t.maxLanes, t.lanes));
+      changed += cubicLength(net.cubic(p));
+    }
+  }
+  if (changed) net.version++;
+  return changed;
+}
+
+/** How much of a road drawn along c (0 to 1) lies on smaller roads, which drawing it would turn into its kind. */
+export function convertShare(net: RoadNetwork, c: Cubic, lv: number, type: RoadTypeId): number {
+  const runs = alongRoads(net, c, lv);
+  if (!runs.length) return 0;
+  const near = nearby(net, c);
+  let other = 0, all = 0;
+  for (const [t0, t1] of runs) {
+    const n = Math.max(2, Math.ceil((cubicLength(c) * (t1 - t0)) / STEP));
+    for (let k = 0; k <= n; k++) {
+      const t = t0 + ((t1 - t0) * k) / n, h = roadUnder(net, bez(c, t), tangent(c, t), lv, near);
+      all++;
+      if (h && upgrades(type, h.seg.type)) other++;
+    }
+  }
+  return all ? (other / all) * runs.reduce((m, [a, b]) => m + (b - a), 0) : 0;
+}
+
 /** The parts of c that are not on an existing road (the complement of alongRoads), long enough to build. */
 export function offRoads(net: RoadNetwork, c: Cubic, lv: number): [number, number][] | null {
   const runs = alongRoads(net, c, lv);

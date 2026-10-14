@@ -32,7 +32,8 @@ the type's limits (1–6), widening the road geometry. Lanes cost money to
 build and maintain.
 
 A street, avenue or stroad drawn **along one already there** is not built on
-top of it: only the parts off the existing road are built (and paid for), joined
+top of it but merged with it: a bigger kind drawn over a smaller one upgrades that
+stretch (an avenue over a street), and the parts off the existing road are built, joined
 to it where they meet it (`world/overlaps.ts`). Saves from before this are
 merged once on loading (save format 5): the narrower of two roads in one place
 goes, its zoning passing to the other.

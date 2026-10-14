@@ -746,18 +746,19 @@ export class Tools {
         const land = plan && 'error' in plan ? plan.error : plan?.influence ? null : w.plots?.downtownFee(bez(c, 0.5), true) ?? null;
         if (land) { this.ev.onMessage(land, true); break; }
         const share = w.newRoadShare(c, this.roadType, this.level);
-        if (share <= 0) { this.ev.onMessage("There's already a road there", true); this.pts = [{ x: c.p3.x, y: c.p3.y }]; break; }
+        if (share <= 0) { this.ev.onMessage(`There's already ${ROAD_TYPES[this.roadType].name === 'Avenue' ? 'an avenue' : `a ${ROAD_TYPES[this.roadType].name.toLowerCase()}`} there`, true); this.pts = [{ x: c.p3.x, y: c.p3.y }]; break; }
         const cost = this.buildCost(c) * w.constructionShare(this.roadType) * share;
         const victims = w.roadVictims(c, this.roadType, this.level < 0, this.single);
         const err = this.condemnAndPay(victims, cost, this.roadType === 'highway');
         if (err) { this.ev.onMessage(err, true); break; }
         const ids = w.addRoad(c, this.roadType, this.level, this.bridge, this.single);
-        if (ids.length) {
+        if (ids.length || w.lastMerged) {
           if (w.plots && plan && 'influence' in plan && plan.influence) w.plots.influence -= plan.influence; else w.plots?.downtownFee(bez(c, 0.5));
           let note = plan && 'influence' in plan && plan.influence ? ` ${plan.influence} influence spent crossing land you do not hold.` : '';
           if (this.roadType === 'highway' && w.career) note = ` Ribbon cutting: +${Math.round(w.career.ribbon(cubicLength(c) / 1000))} capital.`;
           w.commit();
-          this.ev.onMessage(`${ROAD_TYPES[this.roadType].name}${this.level < 0 ? ' tunnel' : ''} built (${Math.round(cubicLength(c))} m, $${fmt(cost)})${victims.length ? `. ${victims.length} building${victims.length > 1 ? 's' : ''} condemned.` : '.'}${note}`);
+          const merged = w.lastMerged ? ` ${Math.round(w.lastMerged)} m of the road there made ${ROAD_TYPES[this.roadType].name.toLowerCase()}.` : '';
+          this.ev.onMessage(`${ROAD_TYPES[this.roadType].name}${this.level < 0 ? ' tunnel' : ''} built (${Math.round(cubicLength(c))} m, $${fmt(cost)})${victims.length ? `. ${victims.length} building${victims.length > 1 ? 's' : ''} condemned.` : '.'}${merged}${note}`);
         }
         this.pts = [{ x: c.p3.x, y: c.p3.y }]; // keep drawing from the end
         break;
@@ -1307,8 +1308,9 @@ export class Tools {
     const bridge = this.level < 0 ? ' · tunnel' : wet ? ` · ${Math.round(wet)} m bridge (${this.bridge === 'auto' ? 'auto' : BRIDGES[this.bridge].name}, G)` : '';
     // Along a road already there: that part is not built (or paid for) again.
     const fresh = this.world.newRoadShare(c, this.roadType, this.level);
-    if (fresh <= 0) return "There's already a road there";
-    const along = fresh < 1 ? ` · ${Math.round(len * (1 - fresh))} m along the road already there` : '';
+    if (fresh <= 0) return `There's already ${t.name === 'Avenue' ? 'an avenue' : `a ${t.name.toLowerCase()}`} there`;
+    const swap = this.world.mergeShare(c, this.roadType, this.level);
+    const along = (fresh < 1 ? ` · ${Math.round(len * (1 - fresh))} m along the road already there` : '') + (swap > 0.02 ? ` (${Math.round(len * swap)} m of it becomes ${t.name.toLowerCase()})` : '');
     return `${Math.round(len)} m${snapNote} · ${lanes} lanes${bridge}${along} · $${fmt(this.buildCost(c) * share * fresh)}${share < 1 ? ' (after federal aid)' : ''}${condemn}${fee}`;
   }
 

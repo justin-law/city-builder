@@ -11,7 +11,7 @@ import { Plots } from './plots';
 import { Living } from './living';
 import { Goals } from './goals';
 import { centreOf, curveSamples, roadOverLot } from './buildings';
-import { offRoads, surface } from './overlaps';
+import { convertAlong, convertShare, offRoads, surface } from './overlaps';
 import { roadWidth } from '../net/roadTypes';
 import { BULB_R } from '../config';
 import { TUNNEL_RAMP, approachLength, autoBridge, type BridgeChoice, type BridgeStyle } from '../net/bridges';
@@ -92,11 +92,14 @@ export class World {
   /** Add a road; highways become two one-way carriageways either side of the drawn line. */
   /** Add a road. Level -1 means a tunnel: a ground-level road that dips underground between portals. */
   addRoad(c: Cubic, type: RoadTypeId, level: number, bridge: BridgeChoice = 'auto', single = false): number[] {
-    // Drawn along a road that is already there: only the parts off it are built, joined to it where they
-    // meet it (two roads in one place looked like one and drove like two).
+    // Drawn along a road that is already there: the two are merged. Where the road there is a smaller kind it
+    // becomes the kind drawn; only the parts off it are built new, joined to it where they meet it (two roads in
+    // one place looked like one and drove like two).
+    if (!this.alongChecked) this.lastMerged = 0;
     if (surface(type) && level >= 0 && !this.alongChecked) {
       const parts = offRoads(this.net, c, level);
       if (parts) {
+        this.lastMerged = convertAlong(this.net, c, level, type);
         const ids: number[] = [];
         this.alongChecked = true;
         try { for (const [a, b] of parts) ids.push(...this.addRoad(subCurve(c, a, b), type, level, bridge, single)); } finally { this.alongChecked = false; }
@@ -385,11 +388,22 @@ export class World {
   /** (set while addRoad builds the parts of a road that run off the roads already there) */
   private alongChecked = false;
 
-  /** How much of a road drawn along c would be new (0 to 1): the rest runs along roads already there, and is not built or paid for. */
+  /** How much of a road drawn along c (0 to 1) lies on smaller roads, which it would upgrade to its kind. */
+  mergeShare(c: Cubic, type: RoadTypeId, level: number): number {
+    return surface(type) && level >= 0 ? convertShare(this.net, c, level, type) : 0;
+  }
+
+  /** Metres of road the last addRoad merged into the kind drawn (a street drawn over turned into an avenue, say). */
+  lastMerged = 0;
+
+  /**
+   * How much of a road drawn along c is paid for (0 to 1): what is new, and what upgrades a smaller road to this
+   * kind. Running along a road of the same kind, or a bigger one, changes nothing and costs nothing.
+   */
   newRoadShare(c: Cubic, type: RoadTypeId, level: number): number {
     if (!surface(type) || level < 0) return 1;
     const parts = offRoads(this.net, c, level);
-    return parts ? parts.reduce((m, [a, b]) => m + (b - a), 0) : 1;
+    return parts ? parts.reduce((m, [a, b]) => m + (b - a), 0) + convertShare(this.net, c, level, type) : 1;
   }
 
   /** Radius of the ring a roundabout here would have: a two-lane one is wider, and its island bigger. */

@@ -111,7 +111,7 @@ export function applyCommand(w: World, cmd: Command): Result {
       const err = land.influence ? null : plots.downtownFee(mid, true);
       if (err) return no(err);
       const single = cmd.type === 'highway' && !!cmd.single, share = w.newRoadShare(cmd.c, cmd.type, level), half = (single ? 0.5 : 1) * share;
-      if (share <= 0) return no("There's already a road there.");
+      if (share <= 0) return no(`There's already ${t.name === 'Avenue' ? 'an avenue' : `a ${t.name.toLowerCase()}`} there.`);
       const victims = w.roadVictims(cmd.c, cmd.type, level < 0, single);
       if (victims.some((b) => !plots.owns(centreOf(b)))) return no('That road would knock down a building on land you do not hold.');
       const cost = (level < 0 ? roadCost(cmd.c, cmd.type, 0, undefined, single) * share + tunnelCost(cmd.c, cmd.type) * half : roadCost(cmd.c, cmd.type, level, undefined, single) * share + bridgeCost(cmd.c, cmd.type, undefined, cmd.bridge) * half) + w.buyoutCost(victims);
@@ -126,7 +126,7 @@ export function applyCommand(w: World, cmd: Command): Result {
         if (Math.max(...kx) >= Math.min(...xs) - M && Math.min(...kx) <= Math.max(...xs) + M && Math.max(...ky) >= Math.min(...ys) - M && Math.min(...ky) <= Math.max(...ys) + M) was.set(sg.id, k);
       }
       const made = w.addRoad(cmd.c, cmd.type, level, cmd.bridge, single);
-      if (!made.length) { for (const b of victims) w.buildings.set(b.id, b); return no('That road could not be built there.'); }
+      if (!made.length && !w.lastMerged) { for (const b of victims) w.buildings.set(b.id, b); return no('That road could not be built there.'); }
       // What undo takes away again: the new road only. `made` also holds the halves of any road the new one
       // split where it joined or crossed it, and those were there before (undo used to take them too: a highway
       // could be lost by drawing a road onto it and undoing).
