@@ -67,10 +67,32 @@ function outDir(idx: NetIndex, s: RSeg, n: number) {
   return s.a === n ? t : { x: -t.x, y: -t.y };
 }
 
-/** How far segments are cut back from node n. */
-export function junctionRadius(idx: NetIndex, n: number): number {
+/**
+ * An ordinary road (street, avenue, stroad) carrying straight on through node n, where only ramps join it (an
+ * interchange's ramp terminal): its two pieces. It is drawn through without a break, lanes and all, like a real
+ * road the ramps meet, and the ramps stop at its edge.
+ */
+export function throughRoad(idx: NetIndex, n: number): [RSeg, RSeg] | null {
+  const segs = idx.segsAt.get(n) ?? [];
+  if (segs.length < 3) return null;
+  const road = segs.filter((s) => s.type === 'street' || s.type === 'avenue' || s.type === 'stroad');
+  if (road.length !== 2 || segs.some((s) => !road.includes(s) && s.type !== 'ramp')) return null;
+  const [p, q] = road;
+  if (p.type !== q.type || p.lanes !== q.lanes || !!p.oneWay !== !!q.oneWay) return null;
+  return dot(outDir(idx, p, n), outDir(idx, q, n)) < -0.9 ? [p, q] : null;
+}
+
+/** How far segments are cut back from node n (`s`: the segment asking, where that makes a difference). */
+export function junctionRadius(idx: NetIndex, n: number, s?: RSeg): number {
   const segs = idx.segsAt.get(n) ?? [];
   if (segs.length <= 1) return 2;
+  const through = throughRoad(idx, n);
+  if (through) {
+    if (!s || through.includes(s)) return 0; // (its two pieces meet at the node: nothing is drawn between them)
+    // A ramp stops just past the road's edge: further back the shallower the angle it meets it at.
+    const sin = Math.abs(cross(outDir(idx, s, n), outDir(idx, through[0], n)));
+    return widthOf(through[0]) / 2 / Math.max(0.35, sin) + 1.5;
+  }
   if (segs.length === 2) {
     const d0 = outDir(idx, segs[0], n), d1 = outDir(idx, segs[1], n);
     // A highway that ends by narrowing into a ramp (or begins from one): a long taper, not a step.
@@ -139,8 +161,8 @@ export function segShape(idx: NetIndex, s: RSeg): SegShape {
   const full = fullCubic(idx, s);
   const table = arcTable(full);
   const total = table[table.length - 1];
-  const ra = Math.min(junctionRadius(idx, s.a), total * 0.4);
-  const rb = Math.min(junctionRadius(idx, s.b), total * 0.4);
+  const ra = Math.min(junctionRadius(idx, s.a, s), total * 0.4);
+  const rb = Math.min(junctionRadius(idx, s.b, s), total * 0.4);
   const t0 = tAtLength(table, ra), t1 = tAtLength(table, total - rb);
   const la = idx.nodes.get(s.a)!.level, lb = idx.nodes.get(s.b)!.level;
   // (the same height profile as RoadNetwork.levelAt: see grade.ts)

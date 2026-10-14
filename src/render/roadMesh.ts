@@ -2,8 +2,8 @@ import * as THREE from 'three';
 import { BULB_R, LANE_W } from '../config';
 import type { NetSnapshot } from '../net/network';
 import { ROAD_TYPES, dirLanes } from '../net/roadTypes';
-import { fullCubic, indexNet, rampSide, sampleShape, segShape, taperNode, throughHighway, widthOf } from '../net/shape';
-import { closest, cubicLength, tangent, type Cubic } from '../net/geometry';
+import { fullCubic, indexNet, rampSide, sampleShape, segShape, taperNode, throughHighway, throughRoad, widthOf } from '../net/shape';
+import { bez, closest, cubicLength, tangent, type Cubic } from '../net/geometry';
 import { MeshBuilder, joinChunks, type Chunk } from './meshBuilder';
 import { buildBridge, girderDepth } from './bridgeMesh';
 import { chunkOf, mix, type ChunkPart } from './chunks';
@@ -135,6 +135,8 @@ interface RampCtx {
   merge?: [boolean, boolean];
   /** Cul-de-sac bulb centres at this road's dead ends: sidewalks stop at the bulb. */
   bulbs?: { x: number; y: number }[];
+  /** Where a ramp meets this road from the side (see throughRoad): no sidewalk on that side within r of the point. */
+  mouths?: { x: number; y: number; r: number; side: 1 | -1 }[];
   /** Ends where the same road simply carries on into another piece: draw right up to the node. */
   join?: [boolean, boolean];
   /** At a joint that bends: turn angle (radians) and which side is the inside (+1 right of travel, -1 left), per end. */
@@ -192,9 +194,22 @@ function rampContext(net: NetSnapshot, idx: ReturnType<typeof indexNet>, s: NetS
     });
     return clip.length ? { clip } : null;
   }
-  if (s.type === 'street' || s.type === 'avenue') {
-    const bulbs = [s.a, s.b].filter((n) => (idx.segsAt.get(n) ?? []).length === 1).map((n) => { const q = idx.nodes.get(n)!; return { x: q.x, y: q.y }; });
-    return bulbs.length ? { bulbs } : null;
+  if (s.type === 'street' || s.type === 'avenue' || s.type === 'stroad') {
+    const bulbs = s.type === 'stroad' ? [] : [s.a, s.b].filter((n) => (idx.segsAt.get(n) ?? []).length === 1).map((n) => { const q = idx.nodes.get(n)!; return { x: q.x, y: q.y }; });
+    // Ramps meeting it from the side at an interchange: the sidewalk on that side stops for the ramp's mouth.
+    const mouths: NonNullable<RampCtx['mouths']> = [];
+    const c = fullCubic(idx, s);
+    for (const n of [s.a, s.b]) {
+      if (!throughRoad(idx, n)?.includes(s)) continue;
+      const q = idx.nodes.get(n)!, tg = tangent(c, n === s.a ? 0 : 1);
+      for (const r of idx.segsAt.get(n) ?? []) {
+        if (r.type !== 'ramp') continue;
+        const rc = fullCubic(idx, r), rt = tangent(rc, r.a === n ? 0 : 1), out = r.a === n ? rt : { x: -rt.x, y: -rt.y };
+        const sin = tg.x * out.y - tg.y * out.x; // > 0: the ramp is on the left of this road's a→b
+        mouths.push({ x: Math.round(q.x * 10) / 10, y: Math.round(q.y * 10) / 10, r: Math.round((widthOf(r) / 2 / Math.max(0.35, Math.abs(sin)) + 6) * 10) / 10, side: sin > 0 ? -1 : 1 });
+      }
+    }
+    return bulbs.length || mouths.length ? { ...(bulbs.length ? { bulbs } : {}), ...(mouths.length ? { mouths } : {}) } : null;
   }
   if (s.type === 'highway') {
     const has = (n: number) => (idx.segsAt.get(n) ?? []).some((o) => o.type === 'ramp');
@@ -325,8 +340,11 @@ function buildSegment(s: NetSnapshot['segs'][number], sh: ReturnType<typeof segS
     // Sidewalks stop where a cul-de-sac bulb begins (the bulb has its own ring of sidewalk).
     const walk = ctx?.bulbs ? pts.filter((p) => ctx.bulbs!.every((c) => Math.hypot(p.x - c.x, p.y - c.y) > BULB_R + 0.5)) : pts;
     const wr = insideTrim ? insideTrim(walk, hw) : walk, wl = insideTrim ? insideTrim(walk, -hw) : walk; // trimmed at the road edge: sidewalks may overlap each other, never the road
-    if (wr.length > 1) ribbon(m, wr, hw, hw + 1.8, SIDEWALK, 0.12);
-    if (wl.length > 1) ribbon(m, wl, -hw - 1.8, -hw, SIDEWALK, 0.12);
+    // (and stop for a ramp's mouth on their side)
+    const open = (pts: Sample[], side: 1 | -1) => (ctx?.mouths ? pts.filter((p) => ctx.mouths!.every((g) => g.side !== side || Math.hypot(p.x - g.x, p.y - g.y) > g.r)) : pts);
+    const wr2 = open(wr, 1), wl2 = open(wl, -1);
+    if (wr2.length > 1) ribbon(m, wr2, hw, hw + 1.8, SIDEWALK, 0.12);
+    if (wl2.length > 1) ribbon(m, wl2, -hw - 1.8, -hw, SIDEWALK, 0.12);
   }
   // Viaduct: deck sides, underside and pillars where the road is in the air (bridges draw their own supports).
   const girder = s.bridge ? girderDepth(s.bridge) : 1.4;
@@ -471,6 +489,37 @@ function junctionPlate(m: MeshBuilder, idx: ReturnType<typeof indexNet>, n: NetS
   if (!pts || !pts.length || segs.length < 1) return;
   if (throughHighway(idx, n.id)) return; // (the highway is drawn straight through: its ramps grow out of its edge)
   const y = pts.reduce((m2, p) => m2 + p[1], 0) / pts.length;
+  const road = throughRoad(idx, n.id);
+  if (road) {
+    // An interchange's ramp terminal: the road is drawn straight through, lanes and all, and each ramp's mouth is
+    // paved from its end out to the road's near edge, flared a little either side.
+    const tg = (() => { const t = tangent(fullCubic(idx, road[0]), road[0].a === n.id ? 0 : 1); return road[0].a === n.id ? t : { x: -t.x, y: -t.y }; })();
+    const H = widthOf(road[0]) / 2, P = (x: number, z: number) => [x, y + 0.01, -z];
+    for (const r of segs) {
+      if (r.type !== 'ramp') continue;
+      const sh = segShape(idx, r), atA = r.a === n.id, t = atA ? sh.t0 : sh.t1;
+      const e = bez(sh.full, t), rt = tangent(sh.full, t), l = Math.hypot(rt.x, rt.y) || 1;
+      const out = atA ? { x: rt.x / l, y: rt.y / l } : { x: -rt.x / l, y: -rt.y / l }; // (away from the node)
+      const side = Math.sign(tg.x * out.y - tg.y * out.x) || 1, nx = -tg.y * side, ny = tg.x * side; // toward the ramp
+      const hw = sh.width / 2, px = -out.y, py = out.x;
+      const corner = (k: number) => ({ x: e.x + px * hw * k, y: e.y + py * hw * k });
+      // Where a corner, followed back toward the road, meets its near edge (then 2.5 m further out along it).
+      const onEdge = (c: { x: number; y: number }, k: number) => {
+        const ex = n.x + nx * (H - 0.3), ey = n.y + ny * (H - 0.3);
+        const den = -out.x * tg.y + out.y * tg.x || 1e-6;
+        const s = ((ex - c.x) * tg.y - (ey - c.y) * tg.x) / den;
+        const q = { x: c.x - out.x * s, y: c.y - out.y * s };
+        const away = Math.sign((q.x - e.x) * tg.x + (q.y - e.y) * tg.y) || k;
+        return { x: q.x + tg.x * 2.5 * away, y: q.y + tg.y * 2.5 * away };
+      };
+      const a = corner(1), b = corner(-1), qa = onEdge(a, 1), qb = onEdge(b, -1);
+      for (const [p, q, s2] of [[a, b, qb], [a, qb, qa]] as const) {
+        m.tri(P(p.x, p.y), P(q.x, q.y), P(s2.x, s2.y), ASPHALT, [0, 1, 0]);
+        m.tri(P(p.x, p.y), P(s2.x, s2.y), P(q.x, q.y), ASPHALT, [0, 1, 0]);
+      }
+    }
+    return;
+  }
   const hull = convexHull([...pts.map((p) => [p[0], p[2]]), [n.x, -n.y]]);
   if (segs.length === 1) {
     // Dead end: a cul-de-sac bulb on local streets, a small turnaround otherwise.
@@ -573,8 +622,15 @@ function taper(m: MeshBuilder, A: TaperEnd, B: TaperEnd): void {
   const [from, to] = A.arrives ? [A, B] : [B, A]; // in the direction of travel
   const p0 = from.end.p, p1 = to.end.p, len = Math.hypot(p1.x - p0.x, p1.y - p0.y);
   if (len < 1) return;
-  const tx = (p1.x - p0.x) / len, ty = (p1.y - p0.y) / len, N = Math.max(4, Math.ceil(len / 4));
-  const mid = (f: number): Sample => ({ x: p0.x + (p1.x - p0.x) * f, y: p0.y + (p1.y - p0.y) * f, h: p0.h + (p1.h - p0.h) * f, tx, ty });
+  const N = Math.max(4, Math.ceil(len / 4));
+  // Square across to each road at its own end (the way it is heading there), turning from one to the other along
+  // the way: square to the straight line between the ends instead, the taper met a road that leaves at an angle
+  // in a thin wedge of a crack.
+  const d0 = from.end.d, d1 = { x: -to.end.d.x, y: -to.end.d.y }; // (an end's d points out of its road)
+  const mid = (f: number): Sample => {
+    const dx = d0.x + (d1.x - d0.x) * f, dy = d0.y + (d1.y - d0.y) * f, l = Math.hypot(dx, dy) || 1;
+    return { x: p0.x + (p1.x - p0.x) * f, y: p0.y + (p1.y - p0.y) * f, h: p0.h + (p1.h - p0.h) * f, tx: dx / l, ty: dy / l };
+  };
   const pts = Array.from({ length: N + 1 }, (_, k) => mid(k / N));
   const ease = (f: number) => f * f * (3 - 2 * f);
   const half = (f: number) => from.end.hw + (to.end.hw - from.end.hw) * ease(f);
@@ -589,7 +645,7 @@ function taper(m: MeshBuilder, A: TaperEnd, B: TaperEnd): void {
   }
   // A line at a sideways offset that changes along the way.
   const line = (off: (f: number) => number, color: string, dashed: boolean, f0 = 0, f1 = 1) => {
-    const q = pts.map((p, k) => ({ p, f: k / N })).filter((o) => o.f >= f0 - 1e-6 && o.f <= f1 + 1e-6).map(({ p, f }) => ({ ...p, x: p.x + ty * off(f), y: p.y - tx * off(f) }));
+    const q = pts.map((p, k) => ({ p, f: k / N })).filter((o) => o.f >= f0 - 1e-6 && o.f <= f1 + 1e-6).map(({ p, f }) => ({ ...p, x: p.x + p.ty * off(f), y: p.y - p.tx * off(f) }));
     if (q.length > 1) stripe(m, q, 0, dashed ? 0.12 : 0.15, color, dashed);
   };
   line((f) => -paint(f), YELLOW, false);
