@@ -222,6 +222,23 @@ describe('undoing a road', () => {
     expect(highways()).toBeCloseTo(before, 0);
     expect([...w.net.segs.values()].filter((s) => s.type === 'ramp' && Math.abs(w.net.pointAt(s, 0.5).y - 2225) < 100)).toHaveLength(0);
   });
+
+  it('takes back both carriageways of a highway carried on from the end of another', () => {
+    const w = new World();
+    buildRegion(w);
+    const p = w.plots!;
+    for (const x of [-3750, -3250]) for (const y of [250, 750]) { p.as('ann'); p.owned.add(p.at({ x, y })); p.owner.set(p.at({ x, y }), 'ann'); }
+    p.pay('ann', 50_000_000);
+    const count = () => [...w.net.segs.values()].filter((s) => s.type === 'highway').length;
+    expect(run(w, 'ann', { t: 'road', c: straight({ x: -3900, y: 400 }, { x: -3500, y: 400 }), type: 'highway', level: 1, bridge: 'auto' }).ok).toBe(true);
+    const first = count();
+    // On from its end, bending away: each carriageway curves to meet its own end, well off the line drawn.
+    const r = run(w, 'ann', { t: 'road', c: straight({ x: -3500, y: 400 }, { x: -3100, y: 600 }), type: 'highway', level: 1, bridge: 'auto' });
+    if (!r.ok) throw new Error(r.text);
+    expect(count()).toBeGreaterThan(first);
+    expect(r.undo!()).toBeNull();
+    expect(count()).toBe(first);
+  });
 });
 
 describe('highways across other land', () => {

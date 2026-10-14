@@ -1,6 +1,6 @@
 import { bez, closest, cubicLength, tangent, type Cubic, type V2 } from '../net/geometry';
 import { BRIDGES, type BridgeChoice, type BridgeStyle } from '../net/bridges';
-import { ROAD_TYPES, highwaySpacing, type RoadTypeId } from '../net/roadTypes';
+import { ROAD_TYPES, type RoadTypeId } from '../net/roadTypes';
 import { blocked, type BuildingKind, centreOf, isUtility, KINDS } from '../world/buildings';
 import { bridgeCost, fmt, RATES, roadCost, tunnelCost } from '../world/economy';
 import { INTERCHANGES, type InterchangeKind, type Plan } from '../world/interchange';
@@ -109,13 +109,27 @@ export function applyCommand(w: World, cmd: Command): Result {
       const money = short(cost);
       if (money) return no(money);
       for (const b of victims) w.removeBuilding(b.id);
+      // The roads near the new one as they were, to tell its own pieces from the halves of roads it splits.
+      const xs = [cmd.c.p0.x, cmd.c.p1.x, cmd.c.p2.x, cmd.c.p3.x], ys = [cmd.c.p0.y, cmd.c.p1.y, cmd.c.p2.y, cmd.c.p3.y], M = 80;
+      const was = new Map<number, Cubic>();
+      for (const sg of net.segs.values()) {
+        const k = net.cubic(sg), kx = [k.p0.x, k.p1.x, k.p2.x, k.p3.x], ky = [k.p0.y, k.p1.y, k.p2.y, k.p3.y];
+        if (Math.max(...kx) >= Math.min(...xs) - M && Math.min(...kx) <= Math.max(...xs) + M && Math.max(...ky) >= Math.min(...ys) - M && Math.min(...ky) <= Math.max(...ys) + M) was.set(sg.id, k);
+      }
       const made = w.addRoad(cmd.c, cmd.type, level, cmd.bridge);
       if (!made.length) { for (const b of victims) w.buildings.set(b.id, b); return no('That road could not be built there.'); }
       // What undo takes away again: the new road only. `made` also holds the halves of any road the new one
       // split where it joined or crossed it, and those were there before (undo used to take them too: a highway
       // could be lost by drawing a road onto it and undoing).
-      const reach = cmd.type === 'highway' ? highwaySpacing(ROAD_TYPES.highway.lanes) / 2 + 3 : 3;
-      const ids = made.filter((id) => { const sg = net.segs.get(id)!; return sg.type === cmd.type && closest(cmd.c, net.pointAt(sg, 0.5)).d < reach; });
+      // (by what was there: not by distance from the line drawn, since a highway's carriageways bend well away from it
+      // to meet another highway's end, and undo used to leave one of them behind)
+      const split = [...was.keys()].filter((id) => !net.segs.has(id));
+      const ids = made.filter((id) => {
+        const sg = net.segs.get(id);
+        if (!sg || was.has(id) || sg.type !== cmd.type) return false;
+        const m = net.pointAt(sg, 0.5);
+        return !split.some((old) => closest(was.get(old)!, m).d < 2);
+      });
       for (const id of ids) net.segs.get(id)!.owner = plots.me; // (theirs to remove again, wherever it runs)
       const fee = plots.influence;
       if (land.influence) plots.influence -= land.influence; else plots.downtownFee(mid);
