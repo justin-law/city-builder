@@ -89,7 +89,16 @@ export class Hud {
 
   constructor(private readonly world: World, private readonly tools: Tools, private readonly setSpeed: (s: number) => void, private readonly setView: (v: MapView) => void) {
     this.buildPalette();
-    document.querySelectorAll<HTMLButtonElement>('[data-speed]').forEach((b) => b.addEventListener('click', () => this.speed(+b.dataset.speed!)));
+    // (on a phone only the speed it runs at shows: tapping it opens the others, and choosing one closes them again)
+    const time = document.querySelector<HTMLElement>('#topbar .time')!, phone = () => window.matchMedia('(max-width: 720px)').matches;
+    document.querySelectorAll<HTMLButtonElement>('[data-speed]').forEach((b) => b.addEventListener('click', () => {
+      if (phone() && !time.classList.contains('open')) { time.classList.add('open'); return; }
+      time.classList.remove('open');
+      this.speed(+b.dataset.speed!);
+    }));
+    $('clock').addEventListener('click', () => { if (phone()) time.classList.toggle('open'); });
+    document.addEventListener('pointerdown', (e) => { if (!time.contains(e.target as Node)) time.classList.remove('open'); }); // (a tap anywhere else closes it)
+    $('camToggle').addEventListener('click', () => $('camera').classList.toggle('open'));
     $('overlayBtn').addEventListener('click', () => this.viewMenu());
     $('viewMenu').addEventListener('click', (e) => { const b = (e.target as HTMLElement).closest<HTMLElement>('[data-view]'); if (b) this.pickView(b.dataset.view as MapView); });
     $('helpBtn').addEventListener('click', () => { this.sheet(null); $('help').classList.toggle('open'); });
@@ -398,7 +407,7 @@ export class Hud {
     $('cancelBtn').classList.toggle('hidden', t.tool === 'inspect');
     // The Build / Move switch: for fingers, once one has touched the map (or on a phone-sized window), with a tool in hand.
     $('modeBtn').classList.toggle('hidden', t.tool === 'inspect' || !(t.touched || window.innerWidth <= 720));
-    $('modeBtn').textContent = t.touchMode === 'build' ? 'Build' : 'Move';
+    $('modeBtn').textContent = t.touchMode === 'build' ? 'Draw' : 'Move'; // (not "Build": that is the button that builds a planned interchange)
     $('modeBtn').classList.toggle('on', t.touchMode === 'build');
     // Move mode aims the tool at a crosshair in the middle of the map; Place builds there.
     $('placeBtn').classList.toggle('hidden', !t.aiming);
@@ -496,6 +505,8 @@ export class Hud {
 
   onMessage = (text: string, error = false) => {
     const t = $('toast');
+    // (on a touchscreen, without the keyboard shortcuts: "Build (Enter)" is just "Build")
+    if (window.matchMedia('(pointer: coarse), (max-width: 720px)').matches) text = text.replace(/\s*\((?:Enter|Esc|Space|Shift[^)]*|Ctrl[^)]*|[A-Z]|\[ \])\)/g, '').replace(/ · [A-Z] (flips|toggles)/g, '');
     t.textContent = text;
     t.className = `show${error ? ' error' : ''}`;
     clearTimeout(this.toastTimer);

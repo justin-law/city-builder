@@ -410,7 +410,7 @@ export class Tools {
     if (this.twoFingers(e, 'down')) return;
     this.drag = { x: e.clientX, y: e.clientY, moved: false, button: e.button, touch: e.pointerType === 'touch' };
     if (e.pointerType === 'touch' && !this.touched) { this.touched = true; this.ev.onToolChange(); }
-    (e.target as Element).setPointerCapture?.(e.pointerId);
+    try { (e.target as Element).setPointerCapture?.(e.pointerId); } catch { /* (a pointer the browser no longer knows: nothing to capture) */ }
     if (e.pointerType === 'touch' && e.target === this.view.renderer.domElement) this.mouse = this.pickWorld(e.clientX, e.clientY);
     // Roads are drawn by pressing where they start, dragging, and letting go where they end.
     this.roadFrom = this.tool === 'road' && !this.curve && e.button === 0 && e.target === this.view.renderer.domElement && !(e.pointerType === 'touch' && this.touchMode === 'move') ? this.pickWorld(e.clientX, e.clientY) : null;
@@ -460,7 +460,7 @@ export class Tools {
     const d = this.drag;
     this.drag = null;
     if (d?.touch && this.touchMode === 'move' && this.tool !== 'inspect') { // Move mode: a finger never builds
-      if (!d.moved) this.ev.onMessage('Move mode: line the crosshair up, then press Place. (Or switch to Build and tap.)');
+      if (!d.moved) this.ev.onMessage('Move mode: line the crosshair up, then press Place. (Or switch to Draw and tap.)');
       this.zonePainted = 0;
       this.terrainNote = { spent: 0, refused: null, n: 0 };
       return;

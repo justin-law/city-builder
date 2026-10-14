@@ -12,22 +12,31 @@ interface Step {
   title: string;
   /** What to do, in a sentence or two (HTML). */
   text: string;
-  /** Buttons to point at: the first of these selectors that is on screen is ringed. */
+  /** The same for a touchscreen, where it differs beyond "click" becoming "tap". */
+  touch?: string;
+  /** Buttons to point at: the first of these selectors that is on screen is ringed ("phone:" ones only on a phone). */
   spots?: string[];
   /** Done? `now` is the world as it is, `was` as it was when the step began. Info cards have none (they wait for Next). */
   done?: (now: Seen, was: Seen) => boolean;
 }
 
 const tray = (sec: string) => `#tray .sec.on[data-sec="${sec}"]`;
+/** A phone-sized screen (its own layout), and a touchscreen (fingers, not a mouse and keys). */
+const phone = () => window.matchMedia('(max-width: 720px)').matches;
+const touch = () => phone() || window.matchMedia('(pointer: coarse)').matches;
 const STEPS: Step[] = [
   { title: 'Look around', text: 'Drag the map to move. Scroll (or pinch) to zoom. <b>Q</b> and <b>E</b> turn the view.',
+    touch: 'Drag the map with one finger to move it, and pinch to zoom. The <b>compass</b> button on the right holds the buttons that turn and zoom the view.',
+    spots: ['phone:#camToggle'],
     done: (n, w) => Math.hypot(n.x - w.x, n.y - w.y) > 50 || Math.abs(n.zoom / w.zoom - 1) > 0.12 },
   { title: 'Draw a street', text: 'Open <b>Roads</b> and pick <b>Street</b>. Press on the avenue, drag a couple of hundred metres away, and let go. Esc puts the tool down.',
+    touch: 'Open <b>Roads</b> and pick <b>Street</b>. Put a finger on the avenue, drag a couple of hundred metres away, and lift it. <b>Cancel</b> puts the tool down. (With a tool in hand, two fingers move the map.)',
     spots: [`${tray('roads')} [data-road="street"]`, '#dock [data-cat="roads"]'], done: (n, w) => n.streets > w.streets },
   { title: 'Zone it for homes', text: 'You do not place houses: you zone land and people build. Open <b>Zones</b>, pick <b>Low density</b>, and drag along your street.',
     spots: [`${tray('zones')} [data-zone="res-low"]`, '#dock [data-cat="zones"]'], done: (n) => n.zones.has('res-low') },
   { title: 'Let the town grow', text: 'Homes take a few game hours to arrive, so press the <b>fastest</b> speed button (the last one beside the clock) and watch. They come while there are jobs to drive to: the <b>R</b> bar in the demand meter shows how keen people are to move in.',
-    spots: ['[data-speed="32"]:not(.on)', '#demand'], done: (n, w) => n.homes >= w.homes + 3 },
+    touch: 'Homes take a few game hours to arrive, so tap the <b>speed</b> button beside the clock and pick the <b>fastest</b> (the last one). They come while there are jobs to drive to: the <b>R</b> bar in the demand meter shows how keen people are to move in.',
+    spots: ['[data-speed="32"]:not(.on)', 'phone:#topbar .time:not(.open) [data-speed].on:not([data-speed="32"])', '#demand'], done: (n, w) => n.homes >= w.homes + 3 },
   { title: 'Zone some shops', text: 'Put the clock back to normal speed if you like. Residents want somewhere to spend money: pick <b>Commercial</b> in Zones and drag along the avenue. (One stroke zones about 200 m; keep dragging for more.)',
     spots: [`${tray('zones')} [data-zone="commercial"]`, '#dock [data-cat="zones"]'], done: (n) => n.zones.has('commercial') },
   { title: 'Control a junction', text: 'Where your street meets the avenue, cars take turns as best they can. Open <b>Junctions</b>, pick <b>Traffic lights</b>, and click that crossing.',
@@ -81,8 +90,14 @@ export class Tutorial {
     if (!step) return;
     if (step.done?.(this.see(), this.was)) { this.next(true); return; }
     // Point at the first of the step's buttons that can be seen.
-    const spot = (step.spots ?? []).map((q) => document.querySelector(q)).find((e) => e && (e as HTMLElement).getClientRects().length) ?? null;
-    if (spot !== this.ringed) { this.ringed?.classList.remove('tut-ring'); spot?.classList.add('tut-ring'); this.ringed = spot; }
+    const spot = (step.spots ?? []).filter((q) => phone() || !q.startsWith('phone:')).map((q) => document.querySelector(q.replace(/^phone:/, ''))).find((e) => e && (e as HTMLElement).getClientRects().length) ?? null;
+    if (spot !== this.ringed) {
+      this.ringed?.classList.remove('tut-ring');
+      spot?.classList.add('tut-ring');
+      this.ringed = spot;
+      // (a row of tiles scrolls sideways on a phone: bring the one meant into view)
+      if (spot?.closest('#tray, #dock')) spot.scrollIntoView({ block: 'nearest', inline: 'center', behavior: 'smooth' });
+    }
   }
 
   private next(earned = false): void {
@@ -110,7 +125,7 @@ export class Tutorial {
     this.el.innerHTML = `<h4>Tutorial · ${this.at + 1} of ${n}</h4>
       <div class="bar"><i style="width:${(this.at / n) * 100}%"></i></div>
       ${earned ? '<div class="tick">Done. Next:</div>' : ''}
-      <div class="head"><b>${step.title}</b></div><p>${step.text}</p>
+      <div class="head"><b>${step.title}</b></div><p>${touch() ? step.touch ?? step.text.replace(/\bClick\b/g, 'Tap').replace(/\bclick\b/g, 'tap') : step.text}</p>
       <div class="acts">${step.done ? '<button data-next>Skip</button>' : '<button data-next class="on">Next</button>'}<button data-end>Close</button></div>`;
   }
 }

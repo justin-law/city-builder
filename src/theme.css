@@ -270,3 +270,57 @@ body #boot .scene { filter: drop-shadow(0 8px 12px rgba(14, 30, 52, 0.3)); }
 #tutorial .acts button { padding: 3px 10px; font-size: 12px; }
 .tut-ring { outline: 3px solid #ffb300; outline-offset: 3px; animation: tut-ring 1.1s ease-in-out infinite; }
 @keyframes tut-ring { 50% { outline-color: rgba(255, 179, 0, 0.25); outline-offset: 7px; } }
+
+/*
+ * A phone, held upright: as little as possible over the city. One row along the top (the figures, the clock and
+ * a single speed button that opens the others); undo, views, the map and the menu in a slim column down the right
+ * edge, with the camera's buttons folded behind one more there; the dock a little smaller along the bottom.
+ */
+@media (max-width: 720px) {
+  #topbar { flex-wrap: nowrap; gap: 5px; }
+  #topbar .res { flex: 1 1 auto; order: 1; justify-content: flex-start; gap: 2px; min-width: 0; }
+  #topbar .res .stat { padding: 3px 5px 3px 3px; gap: 3px; }
+  #topbar .res .stat small { display: none; }
+  .stat b, .clock { font-size: 14px; }
+  .ic { width: 17px; height: 17px; }
+  #topbar .time { order: 2; position: relative; flex: none; }
+  .clock { min-width: 0; padding: 6px 4px; }
+  /* Only the speed it is running at shows; tap it for the others. */
+  #topbar .time .speed button { display: none; }
+  #topbar .time .speed button.on { display: block; }
+  #topbar .time.open .speed { position: absolute; top: calc(100% + 6px); right: 0; display: flex; padding: 5px; gap: 4px; border-radius: 12px; background: var(--panel, #eef3f8); box-shadow: 0 6px 18px rgba(20, 42, 72, 0.25); pointer-events: auto; }
+  #topbar .time.open .speed button { display: block; padding: 9px 9px; }
+  /* The column down the right edge. */
+  #topbar .right { position: fixed; right: 6px; top: 58px; flex-direction: column; padding: 4px; gap: 4px; order: 3; }
+  #topbar .right button { padding: 8px; }
+  #topbar .right .lbl { display: none; }
+  /* (the camera's buttons and the Build / Move switch hang under that column, clear of the tray whatever its height) */
+  #corner { top: 252px; bottom: auto; right: 6px; }
+  #corner.big { flex-direction: column; }
+  #corner.big #camera, #camera { grid-auto-flow: row; grid-template-columns: 1fr; }
+  #mapSize { display: none; }
+  /* The camera's buttons, folded until asked for. */
+  #camera:not(.open) > button:not(#camToggle):not(#modeBtn):not(#placeBtn) { display: none; }
+  #camera.open #camToggle { background: #dfe9f3; }
+  #camera button { padding: 8px; }
+  #leftcol { top: 58px; right: 56px; }
+  /* Messages come up in the middle of the map, clear of the cards at the top and the buttons at the bottom. */
+  #toast { top: 46%; bottom: auto; max-width: calc(100vw - 80px); }
+  #topbar [data-tip]::after { top: 58px; }
+  #viewMenu { top: 58px; right: 56px; }
+  /* The dock: smaller buttons, so most of them are in view at once. */
+  #dock button { min-width: 54px; padding: 4px 3px 3px; }
+  #dock button svg { width: 34px; height: 34px; padding: 7px; }
+  #dock button span { font-size: 10px; }
+  #demand .bars { height: 22px; }
+  .sheet, #help { bottom: calc(112px + env(safe-area-inset-bottom)); right: 56px; }
+}
+
+/* The tutorial card on a phone: compact, between the top row and the right-hand column. */
+@media (max-width: 720px) {
+  #tutorial { padding: 9px 11px; }
+  #tutorial h4 { margin: 0 0 4px; font-size: 11px; }
+  #tutorial .head b { font-size: 16px; }
+  #tutorial p { margin: 4px 0 6px; font-size: 13px; line-height: 1.35; }
+  #tutorial .acts button { padding: 6px 12px; }
+}
