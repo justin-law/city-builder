@@ -22,6 +22,7 @@ import { randomBytes } from 'node:crypto';
 import { closeGaps, layPieces, type RoadPiece } from '../src/world/repair';
 import { packVehicles, type FromServer, type PlayerInfo, type ToServer } from '../src/online/protocol';
 import { junctionInfo, occupancies, segVolumes, signalLights, type HeadRefs } from '../src/sim/report';
+import { fleetOf, N_FLEETS } from '../src/sim/fleets';
 import { TrafficSim } from '../src/sim/traffic';
 import { MONEY, splitAtPlotBorders } from '../src/world/plots';
 import { flowNet, perRealHour, Treasury, type Flow } from '../src/world/treasury';
@@ -225,6 +226,7 @@ function pulse(): void {
 }
 
 let positions = new Float32Array(0), before = new Float32Array(0);
+const none = (): number[][] => Array.from({ length: N_FLEETS }, () => []);
 let ticks = 0;
 function tick(): void {
   if (changed) sync();
@@ -240,18 +242,18 @@ function tick(): void {
       const v = c.view;
       if (!v || v.x1 - v.x0 > MAX_VIEW || v.y1 - v.y0 > MAX_VIEW) {
         // Looking from too far to see cars, or not looking at all: one message to clear them, then silence.
-        if (c.streaming) { c.streaming = false; c.standing.clear(); c.ws.send(packVehicles(true, { x: 0, z: 0 }, [[], [], []], [[], [], []], []), { binary: true, compress: false }); }
+        if (c.streaming) { c.streaming = false; c.standing.clear(); c.ws.send(packVehicles(true, { x: 0, z: 0 }, none(), none(), []), { binary: true, compress: false }); }
         continue;
       }
       if (c.ws.bufferedAmount > 2e6) continue;
       const reset = !c.streaming;
       c.streaming = true;
-      const moving: number[][] = [[], [], []], standing: number[][] = [[], [], []], gone: number[] = [];
+      const moving = none(), standing = none(), gone: number[] = [];
       let nMoving = 0, nStanding = 0;
       for (let i = 0; i < sim.n; i++) {
         const x = P[i * 4], h = P[i * 4 + 1], z = P[i * 4 + 2];
         if (h < -100 || x < v.x0 || x > v.x1 || -z < v.y0 || -z > v.y1) continue;
-        const id = vehicleIds[i], kind = i < sim.nCars ? 0 : i < sim.nPeople ? 1 : 2;
+        const id = vehicleIds[i], kind = fleetOf(sim.fleetEnds, i);
         const still = !fresh && Math.abs(x - before[i * 4]) + Math.abs(z - before[i * 4 + 2]) + Math.abs(h - before[i * 4 + 1]) < 0.005;
         if (!still) {
           if (nMoving++ >= MAX_VEHICLES) continue;

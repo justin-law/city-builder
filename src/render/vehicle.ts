@@ -99,3 +99,98 @@ export function truckTris(): VTri[] {
   return s.tris;
 }
 export const TRUCK_LOD = [10, 20];
+
+const WHITE: RGB = [0.95, 0.95, 0.94], RED: RGB = [0.82, 0.13, 0.11], BLUE: RGB = [0.13, 0.33, 0.85], BLACK: RGB = [0.09, 0.09, 0.11], STEEL: RGB = [0.72, 0.74, 0.77];
+
+/** A box between two sides (z0..z1), for things that are not down the middle of the vehicle. */
+function boxAt(s: Shape, x0: number, x1: number, y0: number, y1: number, z0: number, z1: number, color: RGB): void {
+  const b = [[x0, y0, z0], [x1, y0, z0], [x1, y0, z1], [x0, y0, z1]], t = [[x0, y1, z0], [x1, y1, z0], [x1, y1, z1], [x0, y1, z1]];
+  s.quad(t[0], t[1], t[2], t[3], [0, 1, 0], color);
+  s.quad(b[1], b[2], t[2], t[1], [1, 0, 0], color);
+  s.quad(b[3], b[0], t[0], t[3], [-1, 0, 0], color);
+  s.quad(b[0], b[1], t[1], t[0], [0, 0, -1], color);
+  s.quad(b[2], b[3], t[3], t[2], [0, 0, 1], color);
+}
+
+/** Red and blue lights across a roof at x, from y up. */
+function lightBar(s: Shape, x: number, y: number, w: number): void {
+  boxAt(s, x - 0.14, x + 0.14, y, y + 0.2, -w, -0.04, RED);
+  boxAt(s, x - 0.14, x + 0.14, y, y + 0.2, 0.04, w, BLUE);
+}
+
+function lamps(s: Shape, front: number, back: number, y: number, w: number): void {
+  s.quad([front, y, -w], [front, y, w], [front, y + 0.25, w], [front, y + 0.25, -w], [1, 0, 0], HEAD);
+  s.quad([back, y, -w], [back, y, w], [back, y + 0.25, w], [back, y + 0.25, -w], [-1, 0, 0], TAIL);
+}
+
+/** The services' vehicles. Each starts with its main body (ten triangles) and then its cab, for the far-off levels of detail. */
+export const SERVICE_LOD = [10, 20];
+
+/** A 9 m rear-loading garbage truck: a painted hopper behind a white cab. */
+export function garbageTruckTris(): VTri[] {
+  const s = new Shape(), w = 1.25;
+  s.box(-4.0, 1.7, 1.0, 3.3, w, null);
+  s.box(2.0, 4.5, 0.7, 2.9, w - 0.05, WHITE);
+  s.hull(-4.5, -4.0, w, 1.0, -4.5, -4.0, w - 0.1, 2.7, BLACK, BLACK); // the loading hopper at the back
+  s.box(4.2, 4.53, 1.7, 2.7, w - 0.16, GLASS, 'tb');
+  s.box(2.9, 4.2, 1.7, 2.7, w - 0.02, GLASS, 'tb');
+  s.box(-4.2, 4.3, 0.6, 1.0, 0.6, [0.22, 0.23, 0.26], 'tb');
+  for (const x of [3.2, -1.9, -3.1]) s.box(x - 0.5, x + 0.5, 0, 1.0, w + 0.03, TYRE, 'tb');
+  lamps(s, 4.54, -4.52, 0.95, w - 0.2);
+  return s.tris;
+}
+
+/** A patrol car: white with black doors, lights on the roof. */
+export function policeCarTris(): VTri[] {
+  const s = new Shape(), h = 2.45, w = 0.92;
+  s.box(-h, h, 0.3, 0.94, w, null);
+  s.hull(-1.35, 0.95, w - 0.07, 0.94, -0.9, 0.4, w - 0.24, 1.46, GLASS, null);
+  s.box(-0.95, 0.75, 0.34, 0.92, w + 0.02, BLACK, 'tb'); // the doors
+  lightBar(s, -0.2, 1.46, 0.5);
+  for (const x of [h - 0.95, -h + 0.95]) s.box(x - 0.36, x + 0.36, 0, 0.7, w + 0.05, TYRE, 'tb');
+  lamps(s, h + 0.02, -h - 0.02, 0.64, w - 0.12);
+  return s.tris;
+}
+
+/** A 10 m fire engine: red, a white stripe, a ladder along the roof. */
+export function fireEngineTris(): VTri[] {
+  const s = new Shape(), w = 1.25;
+  s.box(-5, 1.9, 0.9, 3.0, w, null);
+  s.box(1.9, 5, 0.7, 2.9, w, null);
+  s.box(4.7, 5.03, 1.7, 2.7, w - 0.14, GLASS, 'tb');
+  s.box(2.6, 4.7, 1.7, 2.7, w + 0.01, GLASS, 'tb');
+  s.box(-5.02, 5.02, 1.25, 1.5, w + 0.02, WHITE, 'tb');
+  s.box(-4.7, 1.5, 3.0, 3.28, 0.42, STEEL); // ladder
+  for (let x = -4.2; x < 1.4; x += 0.9) s.box(x, x + 0.12, 3.28, 3.34, 0.42, [0.5, 0.52, 0.55], 'b');
+  lightBar(s, 3.6, 2.9, 0.9);
+  for (const x of [3.6, -2.4, -3.6]) s.box(x - 0.52, x + 0.52, 0, 1.04, w + 0.03, TYRE, 'tb');
+  lamps(s, 5.04, -5.02, 0.95, w - 0.2);
+  return s.tris;
+}
+
+/** An ambulance: a white box body on a van cab, a red stripe down each side. */
+export function ambulanceTris(): VTri[] {
+  const s = new Shape(), w = 1.08;
+  s.box(-3.3, 1.0, 0.75, 2.85, w, null);
+  s.box(1.0, 3.3, 0.6, 2.05, w - 0.08, null);
+  s.box(2.6, 3.33, 1.35, 1.95, w - 0.2, GLASS, 'tb');
+  s.box(1.5, 2.6, 1.35, 1.95, w - 0.06, GLASS, 'tb');
+  s.box(-3.32, 1.02, 1.4, 1.72, w + 0.02, RED, 'tb');
+  s.box(-1.6, -0.9, 1.95, 2.55, w + 0.03, RED, 'tb'); // the cross, more or less
+  lightBar(s, 0.6, 2.85, 0.8);
+  for (const x of [2.3, -2.1]) s.box(x - 0.42, x + 0.42, 0, 0.84, w + 0.03, TYRE, 'tb');
+  lamps(s, 3.34, -3.32, 0.8, w - 0.2);
+  return s.tris;
+}
+
+/** A hearse: long, black, glass most of the way back, chrome along the sill. */
+export function hearseTris(): VTri[] {
+  const s = new Shape(), h = 2.9, w = 0.94;
+  s.box(-h, h, 0.3, 0.98, w, null);
+  s.hull(-2.75, 1.25, w - 0.06, 0.98, -2.6, 0.7, w - 0.2, 1.62, GLASS, null);
+  s.box(-h - 0.01, h + 0.01, 0.9, 0.98, w + 0.02, STEEL, 'tb');
+  s.box(-2.55, -1.0, 1.05, 1.5, w - 0.1, [0.82, 0.8, 0.74], 'tb'); // curtains
+  for (const x of [h - 0.95, -h + 1.0]) s.box(x - 0.36, x + 0.36, 0, 0.7, w + 0.05, TYRE, 'tb');
+  lamps(s, h + 0.02, -h - 0.02, 0.62, w - 0.12);
+  return s.tris;
+}

@@ -5,7 +5,8 @@ import { JUNCTION_TOOLS, type JunctionTool, type Tools, type ToolId } from '../i
 import { ROAD_TYPES, type RoadTypeId } from '../net/roadTypes';
 import type { SimStats } from '../sim/traffic';
 import type { JunctionInfo } from '../sim/report';
-import { brandOf, type BuildingKind, centreOf, KINDS } from '../world/buildings';
+import { brandOf, type BuildingKind, centreOf, isUtility, KINDS } from '../world/buildings';
+import { buildingThumbs } from './thumbs';
 import { INTERCHANGES, type InterchangeKind } from '../world/interchange';
 import { LEVEL_NAMES, MAX_LEVEL } from '../config';
 import type { World } from '../world/world';
@@ -22,6 +23,15 @@ import { MAP_VIEWS, type MapView } from './towns';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 /** The cards that open on the right, one at a time (the inspector shares the spot). */
+/** The Build menu's sections, in the manner of a furniture catalogue sorted by function. */
+const BUILD_SECTIONS: { name: string; blurb: string; icon: string; kinds: (BuildingKind | 'subdivide')[] }[] = [
+  { name: 'Services', blurb: 'Police, fire, health, schools and public works: only a mayor builds these', icon: '<path d="M10 2 3.5 4.5v5c0 4 2.8 7 6.5 8.5 3.700-1.500 6.500-4.500 6.500-8.500v-5z"/><path d="M10 6.500v6M7 9.500h6"/>', kinds: ['police', 'fire', 'hospital', 'school', 'cemetery', 'landfill', 'power', 'waterworks'] },
+  { name: 'Homes', blurb: 'Houses and apartments', icon: '<path d="M3 9.500 10 3l7 6.500"/><path d="M5 8.500V17h10V8.500"/><path d="M8.500 17v-5h3v5"/>', kinds: ['subdivide', 'house', 'rowhouse', 'walkup', 'apartments'] },
+  { name: 'Shops', blurb: 'Shops, food and fuel', icon: '<path d="M4 7h12l-1 10H5z"/><path d="M7 7V5.500a3 3 0 0 1 6 0V7"/>', kinds: ['storefront', 'shops', 'burger', 'gas', 'strip', 'megamart'] },
+  { name: 'Offices', blurb: 'Offices and towers', icon: '<rect x="4.500" y="2.500" width="11" height="15" rx="1"/><path d="M7.500 6h1.500M11 6h1.500M7.500 9.500h1.500M11 9.500h1.500M7.500 13h1.500M11 13h1.500"/>', kinds: ['smalloffice', 'office', 'tower'] },
+  { name: 'Industry', blurb: 'Warehouses and factories', icon: '<path d="M2.500 17V9l5 3V9l5 3V4h4v13z"/>', kinds: ['warehouse', 'factory'] },
+];
+
 const SHEETS = ['cityStats', 'players', 'ledger', 'approval'] as const;
 const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
@@ -248,6 +258,12 @@ export class Hud {
   /** The dock category whose tray is open (null: none). */
   private cat: string | null = null;
 
+  /** Show one section of the Build menu. */
+  private shelf(k: number): void {
+    document.querySelectorAll<HTMLElement>('#placeCats [data-shelf]').forEach((t) => t.classList.toggle('on', +t.dataset.shelf! === k));
+    document.querySelectorAll<HTMLElement>('#placeTools [data-shelf]').forEach((t) => t.classList.toggle('hidden', +t.dataset.shelf! !== k));
+  }
+
   private buildPalette(): void {
     const tile = (parent: string, attr: string, value: string, html: string, title: string) => {
       const b = document.createElement('button');
@@ -269,15 +285,29 @@ export class Hud {
     // Zoning: paint road frontage; the city decides what gets built there.
     for (const z of ZONE_ORDER) tile('zoneTools', 'zone', z, `<i class="sw" style="background:${ZONES[z].color}"></i><b>${/^Residential: /.test(ZONES[z].name) ? `${ZONES[z].name.slice(13, 14).toUpperCase()}${ZONES[z].name.slice(14)} density` : ZONES[z].name}</b>`, `${ZONES[z].blurb} Click or drag along a road; near the middle zones both sides.`);
     tile('zoneTools', 'zone', 'none', '<i class="sw" style="background:#fff"></i><b>Unzone</b>', 'Clear zoning (existing buildings stay)');
-    // Utilities (the shared region only): public works the city pays for.
-    for (const k of ['power', 'waterworks', 'landfill'] as BuildingKind[]) {
-      tile('utilityTools', 'tool', k, `<b>${KINDS[k].name}</b><small>$${fmt(KINDS[k].cost)}</small>`, `$${fmt(KINDS[k].cost)} to build, $${fmt(RATES.utility[k] ?? 0)} a game day to run. ${k === 'waterworks' ? 'Clean.' : 'Pollutes: mind which way the wind blows (east).'}`);
+    // The Build menu, laid out like a furniture catalogue: a row of sections, and in each a shelf of framed pictures.
+    // Services come first (they are the ones only a mayor builds); the rest the city also builds by itself on zoned land.
+    const cats = $('placeCats');
+    for (const [k, c] of BUILD_SECTIONS.entries()) {
+      const t = document.createElement('button');
+      t.dataset.shelf = String(k);
+      t.title = c.blurb;
+      t.innerHTML = `<svg viewBox="0 0 20 20" class="line">${c.icon}</svg><span>${c.name}</span>`;
+      cats.appendChild(t);
+      for (const kind of c.kinds) {
+        const info = kind === 'subdivide' ? null : KINDS[kind], n = info?.households ?? 0;
+        const size = !info ? 'houses on a road' : isUtility(kind as BuildingKind) ? `$${fmt(info.cost)}` : n ? `${n} ${n === 1 ? 'home' : 'homes'}` : `${info.jobs} jobs`;
+        const title = !info ? 'Click a road to line both sides with houses (and zone it low-density residential)'
+          : isUtility(kind as BuildingKind) ? `$${fmt(info.cost)} to build, $${fmt(RATES.utility[kind as BuildingKind] ?? 0)} a game day to run. ${kind === 'waterworks' ? 'Clean.' : 'Pollutes: mind which way the wind blows.'}`
+          : `${size}. Free in a sandbox; online, $${fmt(placeCost(kind as BuildingKind))} to bring it in ahead of demand.`;
+        tile('placeTools', 'tool', kind, `<span class="frame"><img alt="" data-pic="${kind === 'subdivide' ? 'house' : kind}"></span><b>${info ? info.name : 'Subdivision'}</b><small>${size}</small>`, title);
+        ($('placeTools').lastElementChild as HTMLElement).dataset.shelf = String(k);
+      }
     }
-    tile('placeTools', 'tool', 'subdivide', '<b>Subdivision</b><small>houses on a road</small>', 'Click a road to line both sides with houses (and zone it low-density residential)');
-    for (const k of ['house', 'rowhouse', 'walkup', 'apartments', 'storefront', 'shops', 'burger', 'gas', 'strip', 'megamart', 'smalloffice', 'office', 'tower', 'warehouse', 'factory', 'school'] as BuildingKind[]) {
-      const n = KINDS[k].households, size = n ? `${n} ${n === 1 ? 'home' : 'homes'}` : `${KINDS[k].jobs} jobs`;
-      tile('placeTools', 'tool', k, `<b>${KINDS[k].name}</b><small>${size}</small>`, `${size}. Free in a sandbox; online, $${fmt(placeCost(k))} to bring it in ahead of demand.`);
-    }
+    cats.addEventListener('click', (e) => { const t = (e.target as HTMLElement).closest<HTMLElement>('[data-shelf]'); if (t) this.shelf(+t.dataset.shelf!); });
+    this.shelf(0);
+    const kinds = [...new Set(BUILD_SECTIONS.flatMap((c) => c.kinds).map((k) => (k === 'subdivide' ? 'house' : k)))] as BuildingKind[];
+    buildingThumbs(kinds, (kind, url) => document.querySelectorAll<HTMLImageElement>(`#placeTools img[data-pic="${kind}"]`).forEach((img) => { img.src = url; }));
     // One listener for every tile, and one for the dock.
     $('tray').addEventListener('click', (e) => {
       const b = (e.target as HTMLElement).closest<HTMLElement>('.tiles button');
@@ -316,7 +346,6 @@ export class Hud {
       case 'zone': return 'zones';
       case 'signal': case 'priority': case 'stop': case 'roundabout': return 'junctions';
       case 'busRoute': case 'stopAdd': case 'stopRemove': return 'transit';
-      case 'power': case 'waterworks': case 'landfill': return 'services';
       case 'fill': case 'dig': return 'terrain';
       case 'claim': return 'land';
       case 'bulldoze': return 'bulldoze';
@@ -691,7 +720,6 @@ export class Hud {
     $('statWealth').textContent = total ? `${L.bands[2].toLocaleString()} (${Math.round((L.bands[2] / total) * 100)}%)` : '–';
     $('wealthStat').title = `Households by income: ${L.bands[2].toLocaleString()} high, ${L.bands[1].toLocaleString()} middle, ${L.bands[0].toLocaleString()} low. Average desirability ${Math.round(L.desirability)}. Richer households pay more tax, and leave if the place gets worse.`;
     $('servicesStat').classList.toggle('hidden', !this.world.plots);
-    $('utilityHead').classList.toggle('hidden', !this.world.plots);
     if (this.world.plots) {
       const cov = L.coverage();
       $('statServices').textContent = `${Math.round(cov * 100)}%`;

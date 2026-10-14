@@ -1,4 +1,5 @@
 import { centreOf } from '../src/world/buildings';
+import { BUS_FLEET, N_FLEETS } from '../src/sim/fleets';
 import { zoneOf } from '../src/world/zoning';
 import { describe, expect, it } from 'vitest';
 import { straight } from '../src/net/geometry';
@@ -156,17 +157,17 @@ describe('online play', () => {
 
   it('packs a vehicle into ten bytes and gets it back within a hand\'s width', () => {
     const cars = [5, -3712.4, 0, 208.33, 1.234, 70000, -3600.02, 6.5, 251.9, -2.5], bus = [9, -3650, 0, 300, 6.2];
-    const buf = packVehicles(true, { x: -3700, z: 250 }, [cars, [], bus], [[], [1234567, -3690.5, -0.4, 180, 0], []], [42, 43]);
-    expect(buf.byteLength).toBe(24 + 4 * 10 + 2 * 4); // against 20 bytes a vehicle before
+    const buf = packVehicles(true, { x: -3700, z: 250 }, [cars, [], [], [], [], [], [], bus], [[], [1234567, -3690.5, -0.4, 180, 0]], [42, 43]); // (a list for each fleet; short ones are padded)
+    expect(buf.byteLength).toBe(12 + N_FLEETS * 4 + 4 * 10 + 2 * 4); // against 20 bytes a vehicle before
     const m = unpackVehicles(buf);
     expect(m.reset).toBe(true);
     expect([...m.gone]).toEqual([42, 43]);
-    expect(m.moving.map((l) => l.length / 5)).toEqual([2, 0, 1]);
-    expect(m.standing.map((l) => l.length / 5)).toEqual([0, 1, 0]);
+    expect(m.moving.map((l) => l.length / 5)).toEqual([2, 0, 0, 0, 0, 0, 0, 1]);
+    expect(m.standing.map((l) => l.length / 5)).toEqual([0, 1, 0, 0, 0, 0, 0, 0]);
     const near = (a: ArrayLike<number>, b: number[], k: number) => { for (let i = 0; i < 5; i++) expect(Math.abs(a[k * 5 + i] - b[k * 5 + i])).toBeLessThan(i === 0 ? 1e-9 : i === 4 ? 0.03 : 0.07); };
     near(m.moving[0], [5, -3712.4, 0, 208.33, 1.234, 70000, -3600.02, 6.5, 251.9, -2.5 + Math.PI * 2], 0);
     near(m.moving[0], [5, -3712.4, 0, 208.33, 1.234, 70000, -3600.02, 6.5, 251.9, -2.5 + Math.PI * 2], 1);
-    near(m.moving[2], bus, 0);
+    near(m.moving[BUS_FLEET], bus, 0);
     near(m.standing[1], [1234567, -3690.5, -0.4, 180, 0], 0);
   });
 });

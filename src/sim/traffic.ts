@@ -4,6 +4,8 @@ import { buildLaneGraph, pieceAt, projectOnPiece, type LaneGraph, type Piece } f
 import type { NetSnapshot } from '../net/network';
 
 /** What a building is, as far as traffic cares (the same kinds the world has). */
+import { N_FLEETS, SERVICE as SERVICES, TRUCK_FLEET } from './fleets';
+
 export type SimKind = BuildingKind;
 
 export interface SimBuilding {
@@ -205,6 +207,10 @@ export class TrafficSim {
   /** Rides per line since the world was set. */
   lineRides = new Int32Array(0);
   private key: string[] = [];
+  /** Where each fleet ends in the numbering of vehicles (see fleets.ts). */
+  fleetEnds: number[] = new Array(N_FLEETS).fill(0);
+  /** Each vehicle's fleet (0 for cars and buses: only the ones based at a dock need telling apart). */
+  private cls = new Uint8Array(0);
   /** A stable name for each vehicle (it survives the world being rebuilt; indices don't). */
   get keys(): readonly string[] {
     return this.key;
@@ -345,6 +351,7 @@ export class TrafficSim {
     this.spaceHidden = new Uint8Array(nSpaces);
     this.spaceTruck = new Uint8Array(nSpaces);
     this.truckStops = null;
+    this.anywhere = this.homesList = null;
     for (let b = 0; b < B; b++) {
       const bd = w.buildings[b];
       bd.spaces.forEach((sp, k) => { const i = this.bSpace0[b] + k; this.spaceX[i] = sp.x; this.spaceY[i] = sp.y; this.spaceA[i] = sp.a; this.spaceHidden[i] = sp.hidden ? 1 : 0; this.spaceTruck[i] = sp.truck ?? 0; });
@@ -496,16 +503,24 @@ export class TrafficSim {
     });
     // Trucks: one for each home dock, parked there overnight.
     const nCars = keys.length;
-    B.forEach((b, bi) => b.spaces.forEach((sp, k) => {
-      if (sp.truck !== 2) return;
-      keys.push(`truck:${b.id}:${k}`); homes.push(bi); homeSpaces.push(this.bSpace0[bi] + k);
-    }));
+    // (haulage trucks, then each service's vehicles: one fleet after another, see fleets.ts)
+    const ends = [nCars], fleet: number[] = [];
+    for (let f = TRUCK_FLEET; f < N_FLEETS - 1; f++) {
+      B.forEach((b, bi) => b.spaces.forEach((sp, k) => {
+        if (sp.truck !== 2 || (SERVICES[b.kind]?.fleet ?? TRUCK_FLEET) !== f) return;
+        keys.push(`truck:${b.id}:${k}`); homes.push(bi); homeSpaces.push(this.bSpace0[bi] + k); fleet.push(f);
+      }));
+      ends.push(keys.length);
+    }
     this.nCars = nCars;
     const nPeople = keys.length;
     for (const l of this.lines) for (let k = 0; k < l.buses; k++) { keys.push(`bus:${l.id}:${k}`); homes.push(-1); homeSpaces.push(-1); }
     const n = keys.length;
     this.n = n;
     this.nPeople = nPeople;
+    this.fleetEnds = [...ends, n];
+    this.cls = new Uint8Array(n);
+    fleet.forEach((f, k) => { this.cls[nCars + k] = f; });
     this.key = keys;
     this.home = Int32Array.from(homes);
     this.homeSpace = Int32Array.from(homeSpaces);
@@ -547,7 +562,7 @@ export class TrafficSim {
     for (let i = 0; i < nPeople; i++) {
       const o = oldIndex.get(keys[i]);
       this.vf[i] = o !== undefined ? old.vf[o] : i >= nCars ? 0.8 + this.rnd() * 0.1 : 0.9 + this.rnd() * 0.2; // trucks keep below the limit
-      if (i >= nCars) this.vlen[i] = TRUCK_LEN;
+      if (i >= nCars) this.vlen[i] = this.cls[i] > TRUCK_FLEET ? SERVICES[B[homes[i]].kind]!.len : TRUCK_LEN;
       this.fuel[i] = o !== undefined ? old.fuel[o] : LOW_FUEL_KM + this.rnd() * (TANK_KM - LOW_FUEL_KM);
       // Carry over workplace and current location by building id.
       const mapB = (oldB: number) => (oldB >= 0 && oldBuildingIds[oldB] !== undefined ? idToIndex.get(oldBuildingIds[oldB]) ?? -1 : -1);
@@ -738,14 +753,18 @@ export class TrafficSim {
       return true;
     }
     const s0 = this.bSpace0[b], n = this.bSpaceN[b];
-    if (!n) return false;
-    const want = i >= this.nCars && i < this.nPeople ? 1 : 0; // trucks take visitor docks, cars take car spaces
+    // Trucks take visitor docks, cars take car spaces. A service vehicle on a call takes a car space if one is free,
+    // and stops at the door if not (it is not there to park).
+    const service = this.cls[i] > TRUCK_FLEET;
+    if (!n) { this.space[i] = -1; return service; }
+    const want = this.cls[i] === TRUCK_FLEET ? 1 : 0;
     const start = (this.rnd() * n) | 0;
     for (let k = 0; k < n; k++) {
       const sp = s0 + ((start + k) % n);
       if (this.spaceOcc[sp] < 0 && this.spaceTruck[sp] === want) { this.spaceOcc[sp] = i; this.space[i] = sp; return true; }
     }
-    return false;
+    this.space[i] = -1;
+    return service;
   }
 
   private freeSpace(i: number): void {
@@ -810,11 +829,62 @@ export class TrafficSim {
     return legs;
   }
 
+  /**
+   * A service vehicle's day, by what it is. Garbage trucks do rounds of the houses and come back to tip; police
+   * cars patrol from place to place all day; fire engines and ambulances go out on calls and return; a hearse
+   * collects from a home or the hospital and brings them to the cemetery.
+   */
+  private serviceSchedule(i: number): Leg[] {
+    const B = this.buildings, H = 3600, me = this.home[i], home = B[me], f = this.cls[i];
+    const legs: Leg[] = [];
+    if (this.at[i] !== me) legs.push({ at: 0, dest: HOME, dwell: 10 * 60 });
+    this.anywhere ??= B.map((_, j) => j).filter((j) => this.bLane[j] >= 0);
+    this.homesList ??= this.anywhere.filter((j) => B[j].households > 0);
+    const any = this.anywhere.filter((j) => j !== me), homes = this.homesList;
+    // Somewhere to go, nearer places more often (`reach` metres is where it starts to tail off).
+    const pick = (from: number[], reach: number): number => {
+      if (!from.length) return -1;
+      let total = 0;
+      const w = from.map((j) => { const x = Math.exp(-Math.hypot(B[j].x - home.x, B[j].y - home.y) / reach); total += x; return x; });
+      let r = this.rnd() * total;
+      for (let q = 0; q < from.length; q++) { r -= w[q]; if (r <= 0) return from[q]; }
+      return from[from.length - 1];
+    };
+    const day0 = Math.floor(this.gameTime / 86400) * 86400, min = (a: number, b: number) => (a + this.rnd() * (b - a)) * 60;
+    const calls = (n: number, from: number, to: number) => Array.from({ length: n }, () => day0 + (from + this.rnd() * (to - from)) * H).sort((a, b) => a - b);
+    if (f === 2) { // garbage: two rounds of the houses, tipping at the landfill after each
+      let t = day0 + (5.5 + this.rnd() * 2) * H;
+      for (let round = 0; round < 2 && homes.length; round++, t += (4 + this.rnd()) * H) {
+        for (let k = 0; k < 7; k++) legs.push({ at: k ? 0 : t, dest: pick(homes, 2500), dwell: min(1.5, 3) });
+        legs.push({ at: 0, dest: HOME, dwell: min(25, 45) });
+      }
+    } else if (f === 3) { // police: on patrol round the clock, back at the station now and then
+      for (let k = 0; k < 16 && any.length; k++) {
+        if (k % 4 === 3) legs.push({ at: 0, dest: HOME, dwell: min(15, 30) });
+        else legs.push({ at: k ? 0 : day0 + this.rnd() * 2 * H, dest: pick(any, 4000), dwell: min(5, 20) });
+      }
+      legs.push({ at: 0, dest: HOME, dwell: min(20, 40) });
+    } else if (f === 4) { // fire: a few calls a day, anywhere
+      for (const t of calls(3, 6, 23)) if (any.length) legs.push({ at: t, dest: pick(any, 5000), dwell: min(20, 40) }, { at: 0, dest: HOME, dwell: min(20, 30) });
+    } else if (f === 5) { // ambulance: to someone's home and back to the hospital, day and night
+      for (const t of calls(6, 0, 24)) if (homes.length) legs.push({ at: t, dest: pick(homes, 5000), dwell: min(6, 10) }, { at: 0, dest: HOME, dwell: min(10, 20) });
+    } else { // hearse: from the hospital, or a home, to the cemetery
+      const hospitals = this.ofKind('hospital');
+      for (const t of calls(2, 9, 16)) {
+        const from = hospitals.length && this.rnd() < 0.5 ? hospitals[(this.rnd() * hospitals.length) | 0] : pick(homes, 6000);
+        if (from >= 0) legs.push({ at: t, dest: from, dwell: min(15, 25) }, { at: 0, dest: HOME, dwell: min(40, 60) });
+      }
+    }
+    return legs.filter((l) => l.dest !== -1);
+  }
+  private anywhere: number[] | null = null;
+  private homesList: number[] | null = null;
+
   private makeSchedule(i: number): void {
     const day0 = Math.floor(this.gameTime / 86400) * 86400;
     const H = 3600, f = this.induced;
     if (i >= this.nCars) {
-      const legs = this.truckSchedule(i);
+      const legs = this.cls[i] > TRUCK_FLEET ? this.serviceSchedule(i) : this.truckSchedule(i);
       this.legs[i] = legs;
       this.leg[i] = 0;
       this.nextT[i] = legs.length ? Math.max(legs[0].at, this.gameTime) : Infinity;

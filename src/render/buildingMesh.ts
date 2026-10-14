@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { chunkOf, mix, type ChunkPart } from './chunks';
 import { crown } from './foliage';
 import { toonMaterial } from './toon';
-import { localPoint, type Block, type Building } from '../world/buildings';
+import { bayLength, localPoint, type Block, type Building } from '../world/buildings';
 import { MeshBuilder, joinChunks, type Chunk } from './meshBuilder';
 import { CAR_STYLES, carTris, type VTri } from './vehicle';
 
@@ -109,7 +109,7 @@ function buildOne(b: Building): Chunk {
       const hx = Math.cos(sp.a), hy = Math.sin(sp.a);
       const off = sp.truck ? 2.4 : 1.35; // loading docks are longer and wider
       const lx = sp.x - hy * off, ly = sp.y + hx * off;
-      m.box(lx, ly, sp.truck ? 15 : 5.2, sp.truck ? 0.2 : 0.12, 0.04, 0.02, hx, hy, sp.truck ? '#f2c14e' : LINE);
+      m.box(lx, ly, sp.truck ? bayLength(b.kind) : 5.2, sp.truck ? 0.2 : 0.12, 0.04, 0.02, hx, hy, sp.truck ? '#f2c14e' : LINE);
     }
     // Buildings
     for (const [i, k] of b.blocks.entries()) {

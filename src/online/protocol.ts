@@ -1,4 +1,5 @@
 import type { NetSnapshot } from '../net/network';
+import { N_FLEETS } from '../sim/fleets';
 import type { SimStats } from '../sim/traffic';
 import type { Building } from '../world/buildings';
 import type { Mood } from '../world/economy';
@@ -71,21 +72,23 @@ export interface PlayerInfo { id: string; name: string; online: boolean; plots: 
  *   in six, as whole steps from the middle of the view.
  *
  * Layout (little-endian): flags u8 (1 = forget every vehicle first), pad u8,
- * gone count u16, origin x i32, origin z i32, moving counts u16 x3 (cars,
- * trucks, buses), standing counts u16 x3; then the moving records, the
+ * gone count u16, origin x i32, origin z i32, moving counts u16 for each fleet
+ * (see sim/fleets.ts), standing counts likewise; then the moving records, the
  * standing records, and the gone ids (u32 each).
  */
 export const VEHICLE_FLOATS = 5;
-const HEADER = 24, RECORD = 10, XZ = 8, H = 20;
+const HEADER = 12 + N_FLEETS * 4, RECORD = 10, XZ = 8, H = 20;
 /** One vehicle as the simulation knows it: id, x, height, z, heading (radians). */
 export type VehicleList = number[] | Float32Array;
 export interface VehicleMessage { reset: boolean; moving: Float32Array[]; standing: Float32Array[]; gone: Uint32Array }
 
 /**
- * Pack a vehicle message. `moving` and `standing` are three lists each (cars,
- * trucks, buses) of five numbers per vehicle; `origin` is the middle of the view.
+ * Pack a vehicle message. `moving` and `standing` are a list for each fleet
+ * of five numbers per vehicle; `origin` is the middle of the view.
  */
 export function packVehicles(reset: boolean, origin: { x: number; z: number }, moving: VehicleList[], standing: VehicleList[], gone: number[]): ArrayBuffer {
+  const pad = (l: VehicleList[]) => Array.from({ length: N_FLEETS }, (_, k) => l[k] ?? []);
+  moving = pad(moving); standing = pad(standing);
   const n = [...moving, ...standing].reduce((m, l) => m + l.length / VEHICLE_FLOATS, 0);
   const buf = new ArrayBuffer(HEADER + n * RECORD + gone.length * 4), d = new DataView(buf);
   const ox = Math.round(origin.x), oz = Math.round(origin.z);
@@ -113,7 +116,7 @@ export function unpackVehicles(buf: ArrayBuffer): VehicleMessage {
   const d = new DataView(buf), ox = d.getInt32(4, true), oz = d.getInt32(8, true);
   let o = HEADER;
   const lists: Float32Array[] = [];
-  for (let k = 0; k < 6; k++) {
+  for (let k = 0; k < N_FLEETS * 2; k++) {
     const n = d.getUint16(12 + k * 2, true), l = new Float32Array(n * VEHICLE_FLOATS);
     for (let i = 0; i < n; i++, o += RECORD) {
       const a = d.getUint32(o, true);
@@ -127,5 +130,5 @@ export function unpackVehicles(buf: ArrayBuffer): VehicleMessage {
   }
   const gone = new Uint32Array(d.getUint16(2, true));
   for (let i = 0; i < gone.length; i++, o += 4) gone[i] = d.getUint32(o, true);
-  return { reset: d.getUint8(0) === 1, moving: lists.slice(0, 3), standing: lists.slice(3), gone };
+  return { reset: d.getUint8(0) === 1, moving: lists.slice(0, N_FLEETS), standing: lists.slice(N_FLEETS), gone };
 }

@@ -17,8 +17,8 @@ export interface Game {
   hud: Hud;
   tools: Tools;
   signals: SignalMesh;
-  /** The meshes for cars, trucks and buses, in that order. */
-  fleets: [CarMesh, CarMesh, CarMesh];
+  /** A mesh for each fleet of vehicles, in the simulation's order (see sim/fleets.ts). */
+  fleets: CarMesh[];
   params: URLSearchParams;
   /** The loading screen's body, for signing in and for saying what is wrong while joining. */
   bootBody: HTMLElement;
@@ -88,7 +88,7 @@ export async function joinRegion(g: Game): Promise<void> {
   const api = url.replace(/^ws/, 'http').replace(/\/$/, '');
   const token = stored(TOKEN) ?? await signIn(g, api);
   g.bootBody.innerHTML = '<div class="loading">Joining the region…</div><div class="bar"><i></i></div>';
-  const fleets = [new Fleet(), new Fleet(), new Fleet()];
+  const fleets = g.fleets.map(() => new Fleet());
   let players: PlayerInfo[] = [], wasOk = false, id = '', name = '';
   document.body.classList.add('online');
 

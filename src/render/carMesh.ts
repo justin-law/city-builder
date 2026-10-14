@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { TICK_MS } from '../config';
 import { carShadowMaterial } from './shadows';
 import { LOOK, TONE_GLSL } from './toon';
-import { BUS_LOD, busTris, CAR_LOD, CAR_STYLES, carTris, TRUCK_LOD, truckTris, type VTri } from './vehicle';
+import { ambulanceTris, BUS_LOD, busTris, CAR_LOD, CAR_STYLES, carTris, fireEngineTris, garbageTruckTris, hearseTris, policeCarTris, SERVICE_LOD, TRUCK_LOD, truckTris, type VTri } from './vehicle';
 
 // Mostly white, silver and grey, as on any real road, with some colour.
 const COLORS = ['#d2473b', '#f4f2ec', '#34373d', '#c3c7cb', '#3b6cb8', '#eebf3f', '#3f9163', '#3a8f9a', '#e3803a', '#66788a', '#f4f2ec', '#c3c7cb', '#d9cdb5', '#8a2f3a'];
@@ -43,6 +43,14 @@ export function busGeometry(): THREE.BufferGeometry {
 export function truckGeometry(): THREE.BufferGeometry {
   return vehicleGeometry([truckTris()], TRUCK_LOD);
 }
+/** The services' vehicles, in fleet order (see sim/fleets.ts): what each looks like, and the paint it comes in. */
+export const SERVICE_VEHICLES: { geometry(): THREE.BufferGeometry; colors: string[] }[] = [
+  { geometry: () => vehicleGeometry([garbageTruckTris()], SERVICE_LOD), colors: ['#2f7d4f', '#3b8a5c', '#2f6f8f'] },
+  { geometry: () => vehicleGeometry([policeCarTris()], SERVICE_LOD), colors: ['#f4f4f2'] },
+  { geometry: () => vehicleGeometry([fireEngineTris()], SERVICE_LOD), colors: ['#c8201c'] },
+  { geometry: () => vehicleGeometry([ambulanceTris()], SERVICE_LOD), colors: ['#f4f4f2'] },
+  { geometry: () => vehicleGeometry([hearseTris()], SERVICE_LOD), colors: ['#17181c'] },
+];
 export const TRUCK_COLORS = ['#c8443a', '#2f5fa8', '#e9ebec', '#2f8a5b', '#e3a02c', '#3a3f48', '#e9ebec', '#7a4a9a'];
 
 const vertex = /* glsl */ `

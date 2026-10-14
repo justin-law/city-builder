@@ -125,7 +125,19 @@ button.stat:active { transform: none; box-shadow: var(--inset); }
 #zoneTools .sw, #terrainTools .sw { box-shadow: 0 0 0 1px rgba(26, 48, 78, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.45); border-radius: 2px; }
 .level { background: var(--well); border: 1px solid var(--line); border-radius: 6px; box-shadow: var(--inset); }
 .level b { font: 600 13px/1 var(--cond); letter-spacing: 0.06em; text-transform: uppercase; color: #17324d; }
-#placeTools { max-width: 1010px; }
+/* The Build menu: sections along the top, a shelf of framed pictures below. */
+#placeCats { display: flex; gap: 6px; justify-content: center; margin-bottom: 8px; }
+#placeCats button { display: flex; align-items: center; gap: 6px; padding: 6px 13px 6px 10px; border-radius: 16px; font: 700 13px/1 var(--cond); letter-spacing: 0.07em; text-transform: uppercase; }
+#placeCats button svg { width: 16px; height: 16px; }
+#placeCats button.on { background: var(--ink); color: #fff; border-color: var(--ink); box-shadow: none; }
+#placeTools { max-width: 1010px; gap: 8px; }
+#placeTools button { padding: 5px 5px 6px; min-width: 0; width: 112px; border-radius: 9px; gap: 3px; }
+#placeTools .frame { display: block; width: 100px; height: 73px; border-radius: 6px; overflow: hidden; background: linear-gradient(180deg, #cfe6f5 0%, #e9f3f8 52%, #b9d79a 53%, #a5cb86 100%); box-shadow: inset 0 0 0 1.5px rgba(36, 62, 92, 0.4), inset 0 2px 5px rgba(20, 42, 72, 0.2); }
+#placeTools .frame img { display: block; width: 100%; height: 100%; object-fit: cover; }
+#placeTools .frame img:not([src]) { visibility: hidden; }
+#placeTools button b { font-size: 12.5px; white-space: normal; text-align: center; line-height: 1.05; }
+#placeTools button.on .frame { box-shadow: inset 0 0 0 2px #fff, inset 0 2px 5px rgba(20, 42, 72, 0.2); }
+@media (max-width: 720px) { #placeTools { max-width: none; } #placeCats { justify-content: flex-start; margin-bottom: 0; flex: none; } #tray .sec.on[data-sec="place"] { flex-direction: row; } }
 /* The two that end what you are doing: say so. */
 #act { display: flex; gap: 12px; justify-content: center; }
 #act:not(:has(> :not(.hidden))) { display: none; }

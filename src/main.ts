@@ -14,7 +14,7 @@ import { Demolitions } from './render/demolition';
 import { bez } from './net/geometry';
 import type { Building } from './world/buildings';
 import type { NetSnapshot } from './net/network';
-import { busGeometry, CarMesh, TRUCK_COLORS, truckGeometry } from './render/carMesh';
+import { busGeometry, CarMesh, SERVICE_VEHICLES, TRUCK_COLORS, truckGeometry } from './render/carMesh';
 import { buildTransit } from './render/transitMesh';
 import { SignalMesh } from './render/signalMesh';
 import { holeMaterial, toonMaterial } from './render/toon';
@@ -125,6 +125,10 @@ const buses = new CarMesh(busGeometry(), ['#f08a24']);
 view.scene.add(buses.mesh);
 const trucks = new CarMesh(truckGeometry(), TRUCK_COLORS);
 view.scene.add(trucks.mesh);
+// Every fleet's mesh, in the simulation's order (see sim/fleets.ts): the services each have their own vehicle.
+const services = SERVICE_VEHICLES.map((v) => new CarMesh(v.geometry(), v.colors));
+for (const s of services) view.scene.add(s.mesh);
+const fleets = [cars, trucks, ...services, buses];
 let transit = new THREE.Group();
 view.scene.add(transit);
 const trees = new Trees();
@@ -168,7 +172,7 @@ function drawPlots(): void {
 const demolitions = new Demolitions();
 view.scene.add(demolitions.group);
 // Ground shadows: twins of the meshes that stand up from the ground (see shadows.ts).
-shadows.add(roadShadows, lotShadows, trees.shadows, cars.shadow, buses.shadow, trucks.shadow);
+shadows.add(roadShadows, lotShadows, trees.shadows, ...fleets.map((f) => f.shadow));
 view.scene.add(shadows);
 const waterMesh = new WaterMesh(staticMat); // rivers, lakes and the sea: redrawn only where somebody digs or fills
 const water = waterMesh.group;
@@ -214,10 +218,8 @@ worker.onmessage = (e: MessageEvent<FromWorker>) => {
   const m = e.data;
   if (m.type === 'cars') {
     const all = new Float32Array(m.buf, 0, m.n * 4);
-    // Residents' cars first, then trucks, then buses.
-    cars.update(all.subarray(0, m.nCars * 4), m.nCars);
-    trucks.update(all.subarray(m.nCars * 4, m.nPeople * 4), m.nPeople - m.nCars);
-    buses.update(all.subarray(m.nPeople * 4), m.n - m.nPeople);
+    // One fleet after another: residents' cars first, buses last.
+    fleets.forEach((f, k) => { const from = k ? m.ends[k - 1] : 0; f.update(all.subarray(from * 4, m.ends[k] * 4), m.ends[k] - from); });
     simMs = simMs * 0.9 + m.simMs * 0.1;
     if (signals.setLights(m.lights)) view.invalidate();
     send({ type: 'return', buf: m.buf }, [m.buf]);
@@ -442,7 +444,7 @@ await showLoading(mode === 'online' ? 'Joining the region…' : slot ? 'Loading 
 if (mode === 'online') {
   online = true;
   await joinRegion({
-    world, view, hud, tools, signals, fleets: [cars, trucks, buses], params, bootBody,
+    world, view, hud, tools, signals, fleets, params, bootBody,
     booted: () => booted,
     terrainChanged,
     trafficChanged: () => {
@@ -508,12 +510,9 @@ function frame(now: number) {
   drawZones(tools.tool === 'zone' || hud.zoneView);
   last = now;
   const moving = cars.tick(now);
-  buses.tick(now);
-  trucks.tick(now);
+  for (const f of fleets) if (f !== cars) f.tick(now);
   const detail = view.zoom > 1200 ? 2 : view.zoom > 450 ? 1 : 0; // from far away wheels, then cabins, are smaller than a pixel
-  cars.setDetail(detail);
-  buses.setDetail(detail);
-  trucks.setDetail(detail);
+  for (const f of fleets) f.setDetail(detail);
   water.scale.y = Math.max(1, view.zoom / 500); // the depth bands sit millimetres apart: spread them when seen from far away, or they flicker
   drawPlots();
   if (trees.frame(view)) view.invalidate(); // plants the tiles coming into view and picks the detail for this zoom

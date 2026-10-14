@@ -252,3 +252,16 @@ whole region at 13:00. Now about one worker in six works a late shift, more
 go out for lunch or run an errand in work time, and people at home go out
 once or twice (`MIDDAY` in `sim/traffic.ts`). Same test: about 145 cars at
 13:00, and the 08:00 peak is a little lighter (573 cars against 790).
+
+## Service vehicles
+
+Police stations, fire stations, hospitals, cemeteries and landfills each have
+bays for their own vehicles (`src/sim/fleets.ts`): patrol cars, fire engines,
+ambulances, a hearse, garbage trucks. They are scheduled like haulage trucks,
+each to its own pattern: garbage trucks do two rounds of the houses and tip
+after each; police patrol round the clock; fire engines and ambulances go out
+on a few calls a day and come back; the hearse collects from the hospital or
+a home. On a call they take a free car space, or stop at the door if there is
+none. They are traffic and jobs only: nothing in the city depends on them yet.
+Every list of vehicles (worker to page, server to player) is one list per
+fleet, in the order `FLEETS` gives.
