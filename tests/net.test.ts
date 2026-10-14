@@ -209,12 +209,12 @@ describe('roads that stop just short of each other', () => {
     const { closeGaps } = await import('../src/world/repair');
     const { straight } = await import('../src/net/geometry');
     const w = new World();
-    w.net.addRoad(straight({ x: 0, y: 0 }, { x: 400, y: 0 }), 'avenue', 0);
-    w.net.addRoad(straight({ x: 100, y: 6 }, { x: 100, y: 200 }), 'street', 0); // stops 6 m short of the avenue
+    w.net.addRoad(straight({ x: 0, y: 0 }, { x: 400, y: 0 }), 'street', 0);
+    w.net.addRoad(straight({ x: 100, y: 7 }, { x: 100, y: 200 }), 'street', 0); // stops 7 m short of the first street's centre, just off its kerb
     w.net.addRoad(straight({ x: 300, y: 18 }, { x: 300, y: 200 }), 'street', 0); // 18 m short
     w.net.addRoad(straight({ x: 200, y: 60 }, { x: 200, y: 200 }), 'street', 0); // 60 m: a real dead end, left alone
     const deadEnds = () => [...w.net.nodes.values()].filter((n) => w.net.segsAt(n.id).length === 1 && n.y < 100).length;
-    expect(deadEnds()).toBe(5); // three streets and the avenue's two ends
+    expect(deadEnds()).toBe(5); // three streets and the first one's two ends
     expect(closeGaps(w)).toBe(2);
     expect(deadEnds()).toBe(3);
     expect(closeGaps(w)).toBe(0);
