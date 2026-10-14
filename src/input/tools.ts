@@ -1,5 +1,5 @@
 import { setZone, zoneable, zoneNote, zoneOf, ZONES, type ZoneId } from '../world/zoning';
-import { buildRoadGeometry } from '../render/roadMesh';
+import { buildRoadGeometry, markingMaterial } from '../render/roadMesh';
 import { toonMaterial } from '../render/toon';
 import { PLOT_CLASSES } from '../world/plots';
 import type { Command } from '../online/commands';
@@ -965,7 +965,13 @@ export class Tools {
       if (c) {
         for (const b of w.roadVictims(c, this.roadType)) this.lot(b, BAD);
         const width = this.roadType === 'highway' ? highwaySpacing(ROAD_TYPES.highway.lanes) + roadWidth(ROAD_TYPES.highway, 3) : roadWidth(ROAD_TYPES[this.roadType], ROAD_TYPES[this.roadType].lanes);
-        this.ribbon(c, width, Math.max(0, this.level) * LEVEL_H, this.draftErr ? BAD : this.level < 0 ? TUNNEL : GOOD);
+        if (this.level < 0) this.ribbon(c, width, 0, this.draftErr ? BAD : TUNNEL); // (a tunnel is out of sight: its line on the ground)
+        else {
+          // A ghost of the road itself: its surface, lanes, deck and pillars, see-through (red if it cannot be built).
+          const lv = this.level, lanes = ROAD_TYPES[this.roadType].lanes;
+          const curves = this.roadType === 'highway' ? (() => { const [fwd, back] = w.highwayCarriageways(c); return [...fwd, ...back]; })() : [c];
+          this.ghost([{ type: this.roadType, lanes, pieces: curves.map((k) => ({ c: k, l0: lv, l1: lv, free0: true, free1: true })) }], !this.draftErr, true);
+        }
         if (ROAD_TYPES[this.roadType].oneWay) this.arrows(c, Math.max(0, this.level) * LEVEL_H + 0.8, this.draftErr ? BAD : 0xffffff);
         if (this.curve && this.pts.length === 2) this.marker(this.pts[1], Math.max(0, this.level) * LEVEL_H, HILITE);
       }
@@ -1041,9 +1047,11 @@ export class Tools {
 
   private ghostOk = toonMaterial({ color: '#8fd6ff', opacity: 0.65 });
   private ghostBad = toonMaterial({ color: '#ff6a5a', opacity: 0.55 });
+  /** A road being drawn: its own colours, see-through. */
+  private ghostRoad = toonMaterial({ opacity: 0.72, paving: 'all' });
 
   /** Translucent ramps, built with the real road mesh code (decks, lanes, pillars). */
-  private ghost(ramps: PlannedRamp[], ok: boolean): void {
+  private ghost(ramps: PlannedRamp[], ok: boolean, plain = false): void {
     const nodes: RNode[] = [], segs: RSeg[] = [];
     let id = 1;
     const node = (p: V2, level: number) => {
@@ -1058,10 +1066,13 @@ export class Tools {
     }
     if (!segs.length) return;
     const g = buildRoadGeometry({ nodes, segs }, { cache: false, plates: false });
-    const m = new THREE.Mesh(g, ok ? this.ghostOk : this.ghostBad);
+    const m = new THREE.Mesh(g, !ok ? this.ghostBad : plain ? this.ghostRoad : this.ghostOk);
     m.renderOrder = 5;
     m.position.y = 0.15;
     this.preview.add(m);
+    // (its lane lines too: they are a mesh of their own)
+    const marks = g.userData.marks as THREE.BufferGeometry | undefined;
+    if (plain && ok && marks?.getAttribute('position')?.count) { const l = new THREE.Mesh(marks, markingMaterial); l.renderOrder = 6; l.position.y = 0.17; this.preview.add(l); }
   }
 
   private ribbon(c: Cubic, width: number, height: number, color: number, seg?: RSeg): void {

@@ -381,7 +381,7 @@ export function buildRoadGeometry(net: NetSnapshot, opts: { cache?: boolean; pla
   const ends = new Map<number, number[][]>(); // node → road edge points at its trimmed ends
   const joinEnds = new Map<number, EndMeta[]>();
   const m0 = new MeshBuilder();
-  const chunks: Chunk[] = [];
+  const chunks: Chunk[] = [], ghostMarks: Chunk[] = [];
   const used = new Set<string>();
   for (const s of net.segs) {
     const sh = segShape(idx, s);
@@ -392,6 +392,7 @@ export function buildRoadGeometry(net: NetSnapshot, opts: { cache?: boolean; pla
     if (!built) { built = buildSegment(s, sh, ctx); if (useCache) segCache.set(ckey, built); }
     used.add(ckey);
     chunks.push(built.chunk);
+    if (built.marks) ghostMarks.push(built.marks);
     if (!ends.has(s.a)) ends.set(s.a, []);
     if (!ends.has(s.b)) ends.set(s.b, []);
     // A ramp peeling off a highway that carries on doesn't make a junction plate (its start lies on the highway).
@@ -409,7 +410,7 @@ export function buildRoadGeometry(net: NetSnapshot, opts: { cache?: boolean; pla
   chunks.push(m0.take());
   if (useCache) for (const k of segCache.keys()) if (!used.has(k)) segCache.delete(k);
   const m = new MeshBuilder();
-  if (opts.plates === false) { const g = joinChunks(chunks); g.userData.mask = new THREE.BufferGeometry(); return g; }
+  if (opts.plates === false) { const g = joinChunks(chunks); g.userData.mask = new THREE.BufferGeometry(); g.userData.marks = joinChunks(ghostMarks); return g; }
 
   for (const n of net.nodes) junctionPlate(m, idx, n, ends.get(n.id));
   chunks.push(m.take());
