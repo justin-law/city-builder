@@ -117,6 +117,11 @@
     <!-- Bottom: every tool, by category. Picking a category opens its tray. -->
     <div id="bottom">
       <div id="draft"></div>
+      <!-- What ends the job in hand: on their own, above everything else down here. -->
+      <div id="act">
+        <button id="ixBuild" class="hidden" title="Build the planned ramps (Enter)">Build</button>
+        <button id="cancelBtn" class="hidden" title="Stop what you are doing (Esc, or right-click)">Cancel</button>
+      </div>
       <div id="tray" class="panel hidden">
         <div class="sec" data-sec="roads">
           <div id="roadTools" class="tiles"></div>
@@ -144,12 +149,10 @@
           <span id="ixOpts" class="optset hidden">
             <button id="ixFlip" title="Flip the loops to the other side (F)">Flip</button>
             <span class="level"><button id="ixSmaller" title="Smaller ([)">−</button><b id="ixSize">100%</b><button id="ixBigger" title="Bigger (])">+</button></span>
-            <button id="ixBuild" class="hidden on" title="Build the planned ramps (Enter)">Build</button>
           </span>
           <span id="brushOpts" class="optset hidden">
             <span class="level"><button id="brushSmaller" title="Smaller brush ([)">−</button><b id="brushSize">48 m</b><button id="brushBigger" title="Bigger brush (])">+</button></span>
           </span>
-          <button id="cancelBtn" class="hidden" title="Stop what you are doing (Esc, or right-click)">Cancel</button>
         </div>
       </div>
       <nav id="dock" class="panel">
