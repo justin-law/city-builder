@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { straight } from '../src/net/geometry';
 import { blocked, brandOf, KINDS, type BuildingKind } from '../src/world/buildings';
+import { buildDemoTown } from '../src/world/demo';
+import { dealBrand } from '../src/world/growth';
 import { World } from '../src/world/world';
 
 describe('brands and looks', () => {
@@ -35,4 +37,23 @@ describe('brands and looks', () => {
       expect(plan.b.blocks.length, kind).toBeGreaterThan(0);
     }
   });
+
+  it('a supercenter offer names its chain, and that chain is the one that opens', () => {
+    for (let n = 0, seen = new Set<string>(); n < 4; n++) {
+      const w = new World();
+      buildDemoTown(w);
+      for (const b of [...w.buildings.values()]) if (b.kind === 'megamart') w.buildings.delete(b.id);
+      for (const s of w.net.segs.values()) if (s.type === 'stroad' || s.type === 'avenue') s.zones = { l: 'commercial', r: 'commercial' };
+      (w.growth as unknown as { rng: number }).rng = 1000 + n * 7919;
+      if (!w.growth.offerDeal(10, 'megamart')) continue;
+      const d = w.growth.deals[w.growth.deals.length - 1], chain = dealBrand(d);
+      expect(d.text.startsWith(chain)).toBe(true);
+      expect(chain).not.toMatch(/chain/);
+      const b = w.growth.placeCommercial('megamart', d.at, 500, d.seed)!;
+      expect(b.sign!.text).toBe(brandOf('megamart', d.seed!));
+      expect(b.sign!.text.toLowerCase()).toBe(chain.toLowerCase());
+      seen.add(chain);
+      if (n === 3) expect(seen.size).toBeGreaterThan(1);
+    }
+  }, 60000);
 });

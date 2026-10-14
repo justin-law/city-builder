@@ -920,6 +920,12 @@ export function brandOf(kind: BuildingKind, seed: number): string | null {
   return list ? list[turn(seed, list.length)] : null;
 }
 
+/** The same, as you would write it in a sentence ("Costlo Wholesale"). */
+export function brandName(kind: BuildingKind, seed: number): string | null {
+  const b = brandOf(kind, seed);
+  return b === 'MEGAMART' ? 'MegaMart' : b && b.toLowerCase().replace(/(^|[\s-])([a-z])/g, (_m, p: string, c: string) => p + c.toUpperCase());
+}
+
 /** A canopy on four posts (a fuel court, a garden centre's shade). */
 function canopy(b: Building, u: number, v: number, w: number, d: number, y: number, color: string): void {
   b.blocks.push({ u, v, w, d, h: 1, y0: y, color, plain: true });

@@ -2,7 +2,7 @@ import { dist, mul, right, tangent, type V2 } from '../net/geometry';
 import type { RSeg } from '../net/network';
 import { ROAD_TYPES } from '../net/roadTypes';
 import { MAP_HALF } from '../config';
-import { blocked, type Building, type BuildingKind, centreOf, curveSamples, isIndustry, KINDS, planBuilding, setTowerScale } from './buildings';
+import { blocked, brandName, brandOf, type Building, type BuildingKind, centreOf, curveSamples, isIndustry, KINDS, planBuilding, setTowerScale } from './buildings';
 import type { World } from './world';
 import { zoneAllows, zoneOf, type ZoneId } from './zoning';
 import { layPod } from './suburb';
@@ -33,7 +33,12 @@ export interface Deal {
   text: string;
   /** In the shared region: the player whose land the site is on (the offer is theirs alone). */
   for?: string;
+  /** Which chain is asking: the seed its store will be built from (so the one that offered is the one that opens). */
+  seed?: number;
 }
+
+/** Who a deal is with, by name. */
+export const dealBrand = (d: { kind: BuildingKind; seed?: number }) => (d.seed !== undefined ? brandName(d.kind, d.seed) : null) ?? BRAND[d.kind];
 
 const SUBDIVISION_NAMES = [
   'Whispering Pines Estates', 'Eagle Crest', 'Meadowbrook Commons', 'Fox Run', 'Willow Creek Reserve', 'Stonegate',
@@ -169,7 +174,7 @@ export class Growth {
     // ---- a corporation comes calling most mornings
     if (hod === 10 && (w.plots ? this.deals.filter((d) => !d.accepted).length < 6 : !this.deals.some((d) => !d.accepted)) && this.rnd() < 0.7) {
       const kind: BuildingKind = this.rnd() < 0.6 ? 'megamart' : 'office';
-      if (this.offerDeal(h, kind)) news.push(`${BRAND[kind]} has an offer for you.`);
+      if (this.offerDeal(h, kind)) news.push(`${dealBrand(this.deals[this.deals.length - 1])} has an offer for you.`);
     }
 
     // ---- deals
@@ -427,7 +432,7 @@ export class Growth {
     return null;
   }
 
-  placeCommercial(kind: BuildingKind, near?: V2, radius = 500): Building | null {
+  placeCommercial(kind: BuildingKind, near?: V2, radius = 500, seed?: number): Building | null {
     const w = this.world;
     const dense = kind === 'tower' || kind === 'apartments';
     const types = dense || kind === 'shops' || kind === 'storefront' || kind === 'smalloffice' ? new Set(['avenue', 'stroad', 'street']) : kind === 'school' ? new Set(['stroad', 'avenue', 'street']) : new Set(['stroad', 'avenue']);
@@ -436,7 +441,7 @@ export class Growth {
     const allowed = kind === 'school' ? undefined : (z: ZoneId | undefined) => zoneAllows(z, kind);
     for (const { seg, t, side } of this.frontage(types, 40, near, radius, allowed, kind === 'school' ? 0 : KINDS[kind].w * 0.9, kind === 'school' ? undefined : () => KINDS[kind].w + 2)) {
       if ((kind === 'shops' || kind === 'storefront') && seg.type === 'stroad') continue; // shop rows want a walkable street
-      const b = planBuilding(w.net, kind, seg, t, side, (this.rnd() * 1e9) | 0);
+      const b = planBuilding(w.net, kind, seg, t, side, seed ?? (this.rnd() * 1e9) | 0);
       const c = { x: b.ox, y: b.oy };
       if (!inMap(c) || (near && dist(c, near) > radius) || !this.landOk(b)) continue;
       const nb = this.nearby(c, 300);
@@ -492,8 +497,12 @@ export class Growth {
     if (!plots && this.deals.some((d) => d.kind === kind)) return false;
     // Find a site, but don't build yet: ask for something first.
     const ramps = this.rampNodes();
+    // Which chain: one that has no store in town yet, if there is one.
+    const here = new Set([...w.buildings.values()].filter((o) => o.kind === 'megamart').map((o) => o.sign?.text));
+    const fresh = [0, 1, 2, 3].filter((k) => !here.has(brandOf('megamart', k) ?? '')), pool = fresh.length ? fresh : [0, 1, 2, 3];
+    const seed = kind === 'megamart' ? pool[(this.rnd() * pool.length) | 0] : undefined, chain = seed === undefined ? '' : brandName(kind, seed)!;
     for (const { seg, t, side } of this.frontage(new Set(['stroad', 'avenue']), 40, undefined, Infinity, (z) => z === (kind === 'megamart' ? 'commercial' : 'office'))) {
-      const b = planBuilding(w.net, kind, seg, t, side, 1);
+      const b = planBuilding(w.net, kind, seg, t, side, seed ?? 1);
       const c = { x: b.ox, y: b.oy };
       if (!inMap(c)) continue;
       const owner = plots?.ownerAt(centreOf(b));
@@ -506,12 +515,12 @@ export class Growth {
       if (need.type === 'lanes' && need.lanes > ROAD_TYPES[seg.type].maxLanes) continue;
       const text = kind === 'megamart'
         ? need.type === 'lanes'
-          ? `A big-box chain wants to open a supercenter here if you widen the ${name} to ${need.lanes} lanes each way. "Our customers deserve one more lane."`
-          : `A big-box chain will build a supercenter here if there's a highway interchange within 900 m. "We go where the off-ramps go."`
+          ? `${chain} wants to open a store here if you widen the ${name} to ${need.lanes} lanes each way. "Our customers deserve one more lane."`
+          : `${chain} will build a store here if there's a highway interchange within 900 m. "We go where the off-ramps go."`
         : need.type === 'lanes'
           ? `SYNERGY PARK will bring ${KINDS.office.jobs} jobs here if the ${name} gets ${need.lanes} lanes each way. "Our associates refuse to sit in traffic."`
           : `SYNERGY PARK will bring ${KINDS.office.jobs} jobs here if you build an interchange within 900 m. "Synergy requires on-ramps."`;
-      this.deals.push({ id: this.nextDeal++, kind, at: c, need, bonus: kind === 'megamart' ? 450_000 : 600_000, expires: h * 3600 + 3 * 86400, accepted: false, text, for: owner });
+      this.deals.push({ id: this.nextDeal++, kind, at: c, need, bonus: kind === 'megamart' ? 450_000 : 600_000, expires: h * 3600 + 3 * 86400, accepted: false, text, for: owner, seed });
       return true;
     }
     return false;
@@ -550,13 +559,13 @@ export class Growth {
     for (const d of [...this.deals]) {
       if (d.accepted && this.met(d)) {
         this.setVolumes(inp.segVolume);
-        const b = this.placeCommercial(d.kind, d.at);
+        const b = this.placeCommercial(d.kind, d.at, 500, d.seed);
         this.deals.splice(this.deals.indexOf(d), 1);
-        if (b) { this.onBonus?.(d.bonus, d); news.push(`${BRAND[d.kind]} kept its promise: a ${KINDS[d.kind].name} with ${b.spaces.length} parking spaces. Signing bonus $${Math.round(d.bonus / 1000)}k.`); }
-        else news.push(`${BRAND[d.kind]} couldn't find room for its store after all.`);
+        if (b) { this.onBonus?.(d.bonus, d); news.push(`${dealBrand(d)} kept its promise: a ${KINDS[d.kind].name.toLowerCase()} with ${b.spaces.length} parking spaces. Signing bonus $${Math.round(d.bonus / 1000)}k.`); }
+        else news.push(`${dealBrand(d)} couldn't find room for its store after all.`);
       } else if (now > d.expires) {
         this.deals.splice(this.deals.indexOf(d), 1);
-        news.push(`${BRAND[d.kind]} took its business to the next town over.`);
+        news.push(`${dealBrand(d)} took its business to the next town over.`);
       }
     }
     return news;
