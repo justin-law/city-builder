@@ -1,3 +1,4 @@
+import { RAMP_RULES } from '../net/rampRules';
 import { add, bez, closest, curveIntersections, dist, dot, mul, norm, sub, tangent, type Cubic, type V2 } from '../net/geometry';
 import type { RoadNetwork, RSeg } from '../net/network';
 import { ROAD_TYPES, type RoadTypeId } from '../net/roadTypes';
@@ -60,7 +61,7 @@ const ROAD_TYPES_AT_GRADE = new Set<RoadTypeId>(['street', 'avenue', 'stroad']);
 
 /** Template size factor ([ and ] in the tool): bigger means gentler, faster ramps and more land. */
 let K = 1;
-const LOOP_BASE = 38; // loop radius
+const LOOP_BASE = RAMP_RULES.loop; // loop radius
 const OUTER_BASE = 240; // reach of outer ramps along each road (≥ 5.83 × LOOP so they clear the loops)
 const DIAMOND_BASE = 260;
 const sz = () => ({ LOOP: LOOP_BASE * K, OUTER: OUTER_BASE * K, DIAMOND: DIAMOND_BASE * K });

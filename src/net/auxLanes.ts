@@ -1,3 +1,4 @@
+import { RAMP_RULES } from './rampRules';
 import { LANE_W, LEVEL_H } from '../config';
 import { bez, closest, cubicLength, tangent, type Cubic, type V2 } from './geometry';
 import type { RoadNetwork, RSeg } from './network';
@@ -15,7 +16,7 @@ import type { RoadNetwork, RSeg } from './network';
  */
 
 /** Length (metres) of a speed-change lane, its taper included: an exit's before the gore, an entry's after it. */
-export const AUX = { exit: 220, entry: 260 } as const;
+export const AUX = { exit: RAMP_RULES.exitLane, entry: RAMP_RULES.entryLane } as const;
 /** How far along a ramp to look for where it has come clear of the highway. */
 const SEARCH = 360;
 
@@ -112,7 +113,7 @@ function attachAt(net: RoadNetwork, n: number): boolean {
   const lanes = (exit ? out : inn).lanes, k = ramp.lanes;
   // The speed-change lane first: upstream of an exit, downstream of an entry, as far as there is room (unless the
   // highway is wide enough there already).
-  if (!wide && !extend(net, n, exit, exit ? AUX.exit : AUX.entry, lanes + k)) return false;
+  if (!wide && !extend(net, n, exit, exit ? AUX.exit : AUX.entry, lanes + k, ramp.id)) return false;
   // The gore stays where the ramp met the highway; the ramp now leaves (or joins) from beside the through lanes,
   // its lane the outer one of the piece with the speed-change lane. Its first curve is moved out with it, so it
   // keeps its heading and comes back onto its own line by the end of that curve.
@@ -127,14 +128,14 @@ function attachAt(net: RoadNetwork, n: number): boolean {
  * Carry a speed-change lane on from node n (upstream for an exit, downstream for an entry) for up to `len` metres,
  * through plain nodes only, and only as far as there is room. Returns whether the piece at n was widened.
  */
-function extend(net: RoadNetwork, n: number, exit: boolean, len: number, lanes: number): boolean {
+function extend(net: RoadNetwork, n: number, exit: boolean, len: number, lanes: number, own = -1): boolean {
   let node = n, first = true;
   while (len > 20 && (first || plain(net, node))) {
     const s = net.segsAt(node).find((o) => o.type === 'highway' && (exit ? o.b === node : o.a === node));
     if (!s || s.lanes >= lanes) return !first;
     // Only as far as there is room: not into another road at the same height (a ramp running close beside).
-    const room = clearRun(net, s, exit, lanes);
-    if (room < (first ? 60 : 20)) return !first; // (a speed-change lane shorter than that is no use)
+    const room = clearRun(net, s, exit, lanes, own);
+    if (room < (first ? RAMP_RULES.shortestLane : 20)) return !first; // (a speed-change lane shorter than that is no use)
     if (room < len) len = room;
     const L = cubicLength(net.cubic(s));
     let piece = s;
@@ -159,11 +160,11 @@ function extend(net: RoadNetwork, n: number, exit: boolean, len: number, lanes: 
  * upstream; its end a for an entry's, carried downstream), it could be widened to `lanes` lanes before its outer
  * edge ran into another road at about the same height.
  */
-function clearRun(net: RoadNetwork, s: RSeg, exit: boolean, lanes: number): number {
+function clearRun(net: RoadNetwork, s: RSeg, exit: boolean, lanes: number, own = -1): number {
   const c = net.cubic(s), L = cubicLength(c), N = Math.max(2, Math.ceil(L / 4));
   // (across the strip it would add: from the present outer lane to the new edge, its shoulder and a little more)
   const was = (s.lanes - 1.5) * W, edge = (lanes - 1.5) * W + 3.5 + 0.5, across = [was + 1, (was + edge) / 2, edge];
-  const near = [...net.segs.values()].filter((o) => o.id !== s.id && o.type !== 'highway');
+  const near = [...net.segs.values()].filter((o) => o.id !== s.id && o.id !== own && o.type !== 'highway'); // (not the ramp the lane is for)
   for (let i = 0; i <= N; i++) {
     const t = exit ? 1 - i / N : i / N, p = bez(c, t), tg = tangent(c, t), l = Math.hypot(tg.x, tg.y) || 1;
     const lv = net.levelAt(s, t);

@@ -1,3 +1,4 @@
+import { RAMP_RULES } from '../net/rampRules';
 import { LEVEL_H } from '../config';
 import { hermite, roughLength, throughGrade } from '../net/grade';
 import { bez, closest, cross, cubicLength, curveIntersections, dist, dot, minRadius, norm, right, segIntersect, tangent, type Cubic, type V2 } from '../net/geometry';
@@ -30,20 +31,20 @@ import type { Plan, PlannedRamp } from './interchange';
 
 const REACH = 700; // how far along each road from the pick is looked at
 const STEP = 8; // spacing of the points a road is measured at
-const PEEL = (8 * Math.PI) / 180; // ramps leave and join a highway at this angle (from its outer lane: see net/shape.ts)
-const FLAT = 85; // ...and stay level with it this far, until their deck is clear of the highway's
+const PEEL = (RAMP_RULES.peel * Math.PI) / 180; // ramps leave and join a highway at this angle (from its outer lane: see net/shape.ts)
+const FLAT = RAMP_RULES.flat; // ...and stay level with it this far, until their deck is clear of the highway's
 const SEP = 0.8; // levels between a ramp and anything it crosses
-const SLOPE = 0.07; // steepest a piece of ramp may average (its middle is half as steep again)
-const RUN = LEVEL_H / 0.065; // metres of ramp to climb or drop one level comfortably
+const SLOPE = RAMP_RULES.grade; // steepest a piece of ramp may average (its middle is half as steep again)
+const RUN = RAMP_RULES.climb; // metres of ramp to climb or drop one level comfortably
 const GAP = 1.5; // clear ground between the edges of two decks at the same height
 const NEAR = 150; // a ramp runs beside the road it leaves or joins for up to this far
-const MIN_R = 20; // tightest bend, metres
+const MIN_R = RAMP_RULES.tightest; // tightest bend, metres
 const JOIN = 8; // crossings this close to a ramp's own ends are it joining its roads
 const SHARED = 50; // ...and this close, against another ramp that starts or ends at the same point
-const TERMINAL = 75; // a diamond's junctions sit this far out from the highway
+const TERMINAL = RAMP_RULES.terminal; // a diamond's junctions sit this far out from the highway
 const SIZES = [1, 0.8, 1.25, 0.65, 1.5, 1.75, 2];
 const UTURN = Math.cos((140 * Math.PI) / 180); // a turn sharper than this is a U-turn, and is not built
-const SPACING = 70; // least distance along a highway between one ramp's end and the next
+const SPACING = RAMP_RULES.spacing; // least distance along a highway between one ramp's end and the next
 const STUB = 110; // a ramp turning off a road that ends leaves it this far before the end
 const FAR = 'a road neither crosses a highway nor ends within 450 m of one';
 

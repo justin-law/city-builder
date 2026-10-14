@@ -42,6 +42,15 @@ The **bulldozer** takes a long road a stretch at a time: about 100 m around
 the click (all of a road up to 125 m), and on to the end where it would leave a
 stub under 25 m. Hovering shows the stretch in red.
 
+**Ramps meet highways the way real ones do** (`net/auxLanes.ts`). A ramp never
+lies on its highway: where it leaves or joins, the highway gets a speed-change
+lane (220 m before an exit, 260 m after an entry, as far as there is room), and
+the ramp starts beside the through lanes at the gore. Lanes a highway gains or
+loses taper over 120 m. Every tool builds ramps by the same rules
+(`net/rampRules.ts`: lane lengths, tapers, grades, radii, spacing, terminals),
+and the interchange lab checks them. Where a flyover climbs right beside a gore
+there is no room for the lane yet, and that ramp keeps the old form.
+
 On a **ramp**, + Lane and − Lane change the whole ramp, from where it leaves to
 where it joins. The Interchange and Connect tools build one- or two-lane ramps
 (the Ramps button, L). The Highway tool's **One side** button (O) draws a

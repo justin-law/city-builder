@@ -1,3 +1,4 @@
+import { RAMP_RULES } from './rampRules';
 import { LANE_W, LEVEL_H } from '../config';
 import { arcTable, bez, cross, dot, smoothstep, subCurve, tAtLength, tangent, type Cubic } from './geometry';
 import type { NetSnapshot, RNode, RSeg } from './network';
@@ -43,7 +44,7 @@ export interface SegShape {
 /** A ramp is back on its own centreline this far from the highway (or by 45% of its length, if shorter). */
 const TAPER = 80;
 /** Lanes added or dropped on a highway open out or close up over this many metres (or 45% of the piece). */
-export const LANE_TAPER = 120;
+export const LANE_TAPER = RAMP_RULES.laneTaper;
 /** How much of a dropped lane is left d metres from where it ends (1 there, 0 from LANE_TAPER on), on a piece `total` long. */
 export const laneFade = (d: number, total: number) => { const T = Math.min(LANE_TAPER, total * 0.45); return d >= T ? 0 : 1 - smoothstep(d / T); };
 

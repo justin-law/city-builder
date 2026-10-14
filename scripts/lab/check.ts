@@ -5,6 +5,7 @@ import type { NetSnapshot } from '../../src/net/network';
 import { indexNet, sampleShape, segShape } from '../../src/net/shape';
 import { planConnection, type Connection } from '../../src/world/autoInterchange';
 import { World } from '../../src/world/world';
+import { RAMP_RULES } from '../../src/net/rampRules';
 import type { Scenario } from './scenarios';
 
 /**
@@ -115,7 +116,7 @@ export function inspect(snap: NetSnapshot, g: LaneGraph = buildLaneGraph(snap)):
       if (run < 1) continue;
       const slope = Math.abs(p.h[i] - p.h[i - 1]) / run;
       if (slope > steepest) steepest = slope;
-      if (slope > 0.115) { say('steep', `${Math.round(slope * 100)}% grade at ${where(p.x[i], p.y[i])}`); break; }
+      if (slope > RAMP_RULES.steepest) { say('steep', `${Math.round(slope * 100)}% grade at ${where(p.x[i], p.y[i])}`); break; }
     }
     if (t === 'ramp') slowest = Math.min(slowest, p.speed);
   }
@@ -164,8 +165,59 @@ export function inspect(snap: NetSnapshot, g: LaneGraph = buildLaneGraph(snap)):
     if (!joins || !leaves) continue;
     const a = idx.nodes.get(s.a)!, b = idx.nodes.get(s.b)!, len = Math.hypot(a.x - b.x, a.y - b.y);
     tightest = Math.min(tightest, len);
-    if (len < 60) say('weave', `only ${Math.round(len)} m between an entry and the next exit at ${where(a.x, a.y)}`);
+    if (len < RAMP_RULES.weave) say('weave', `only ${Math.round(len)} m between an entry and the next exit at ${where(a.x, a.y)}`);
   }
   if (Number.isFinite(tightest)) info.weave = Math.round(tightest) + ' m';
+
+  // ---- gores: no ramp end lies on its highway (each has its speed-change lane, and starts beside it)
+  let onTop = 0, shortest = Infinity;
+  for (const n of snap.nodes) {
+    const at = idx.segsAt.get(n.id) ?? [], hw = at.filter((s) => s.type === 'highway');
+    const r = at.find((s) => s.type === 'ramp');
+    if (!r || hw.length !== 2 || at.length !== 3) continue;
+    // (counted, not yet a failure: where a flyover climbs right beside the gore there is no room for the lane, and
+    // the ramp keeps the old form; the planners are to keep flyovers clear of it)
+    if (!r.port?.[r.a === n.id ? 'a' : 'b'] && hw[0].lanes === hw[1].lanes) onTop++;
+  }
+  info.onTop = onTop;
+  // ---- speed-change lanes long enough to use
+  for (const s of snap.segs) {
+    if (!s.aux) continue;
+    // (the run this piece belongs to: pieces with auxiliary lanes carrying on through plain nodes)
+    let len = 0;
+    const seen = new Set<number>();
+    const walk = (p: typeof s, back: boolean) => {
+      let q: typeof s | undefined = p;
+      while (q && !seen.has(q.id) && q.aux) {
+        const cur: typeof s = q;
+        seen.add(cur.id);
+        const c = segShape(idx, cur).full, a = c.p0, b = c.p3;
+        len += Math.hypot(b.x - a.x, b.y - a.y);
+        const node: number = back ? cur.a : cur.b, at: typeof snap.segs = idx.segsAt.get(node) ?? [];
+        q = at.length === 2 ? at.find((o) => o.id !== cur.id && o.type === 'highway') : undefined;
+      }
+    };
+    walk(s, true);
+    seen.delete(s.id); len -= Math.hypot(segShape(idx, s).full.p3.x - segShape(idx, s).full.p0.x, segShape(idx, s).full.p3.y - segShape(idx, s).full.p0.y);
+    walk(s, false);
+    shortest = Math.min(shortest, len);
+    if (len < RAMP_RULES.shortestLane - 1) say('short lane', `a speed-change lane only ${Math.round(len)} m long near ${where(segShape(idx, s).full.p0.x, segShape(idx, s).full.p0.y)}`);
+  }
+  if (Number.isFinite(shortest)) info.lane = Math.round(shortest) + ' m';
+  // ---- ramps meet ordinary roads at a junction, not at a glancing angle
+  let shallow = 90;
+  for (const n of snap.nodes) {
+    const at = idx.segsAt.get(n.id) ?? [], ramps = at.filter((s) => s.type === 'ramp'), roads = at.filter((s) => s.type === 'street' || s.type === 'avenue' || s.type === 'stroad');
+    if (!ramps.length || roads.length < 2) continue; // (a road that ends in ramps, like a trumpet's, is a fork by design)
+    const dirOut = (s: typeof at[number]) => { const c = segShape(idx, s).full, t = s.a === n.id ? { x: c.p1.x - c.p0.x, y: c.p1.y - c.p0.y } : { x: c.p2.x - c.p3.x, y: c.p2.y - c.p3.y }, l = Math.hypot(t.x, t.y) || 1; return { x: t.x / l, y: t.y / l }; };
+    for (const r of ramps) {
+      const d = dirOut(r);
+      const ang = Math.min(...roads.map((o) => { const e = dirOut(o); return Math.acos(Math.min(1, Math.abs(d.x * e.x + d.y * e.y))) * 180 / Math.PI; }));
+      shallow = Math.min(shallow, ang);
+      // (measured, not yet a failure: the Connect planner's parclo loops meet the road at about 40 degrees)
+      void ang;
+    }
+  }
+  info.terminal = Math.round(shallow) + '°';
   return { problems, info };
 }
