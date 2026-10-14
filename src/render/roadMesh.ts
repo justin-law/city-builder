@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { BULB_R, LANE_W } from '../config';
 import type { NetSnapshot } from '../net/network';
 import { ROAD_TYPES, dirLanes } from '../net/roadTypes';
-import { fullCubic, indexNet, rampSide, sampleShape, segShape, taperNode, throughHighway, throughRoad, widthOf } from '../net/shape';
+import { fullCubic, indexNet, laneFade, rampSide, sampleShape, segShape, taperNode, throughHighway, throughRoad, widthOf } from '../net/shape';
 import { bez, closest, cubicLength, tangent, type Cubic } from '../net/geometry';
 import { MeshBuilder, joinChunks, type Chunk } from './meshBuilder';
 import { buildBridge, girderDepth } from './bridgeMesh';
@@ -152,7 +152,7 @@ function nextPiece(idx: ReturnType<typeof indexNet>, s: NetSnapshot['segs'][numb
   const at = idx.segsAt.get(n) ?? [];
   if (at.length === 2) {
     const o = at[0].id === s.id ? at[1] : at[0];
-    return o.type === s.type && o.lanes === s.lanes ? o : null;
+    return o.type === s.type && (o.lanes === s.lanes || s.type === 'highway') ? o : null;
   }
   const hw = s.type === 'highway' ? throughHighway(idx, n) : null;
   return hw ? (hw[0].id === s.id ? hw[1] : hw[0]) : null;
@@ -275,6 +275,15 @@ function buildSegment(s: NetSnapshot['segs'][number], sh: ReturnType<typeof segS
       }
     }
   }
+  // A highway losing lanes towards an end (see SegShape.grow): its outer edge closes in over the taper.
+  const narrows = s.type === 'highway' && (sh.grow[0] > 0 || sh.grow[1] > 0);
+  if (narrows) {
+    lo ??= new Float32Array(pts.length).fill(-hw); hi ??= new Float32Array(pts.length).fill(hw);
+    const along = [0];
+    for (let i = 1; i < pts.length; i++) along.push(along[i - 1] + Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y));
+    const total = along[along.length - 1];
+    for (let i = 0; i < pts.length; i++) hi[i] = Math.min(hi[i], hw - LANE_W * (sh.grow[0] * laneFade(along[i], total) + sh.grow[1] * laneFade(total - along[i], total)));
+  }
   const cut = lo && hi ? { lo, hi } : null;
   const surface = s.type === 'highway' || s.type === 'ramp' ? HIGHWAY : ASPHALT;
   if (!cut) ribbon(m, pts, -hw, hw, surface);
@@ -283,7 +292,7 @@ function buildSegment(s: NetSnapshot['segs'][number], sh: ReturnType<typeof segS
       const a = pts[i], b = pts[i + 1];
       if (cut.lo[i] >= cut.hi[i] && cut.lo[i + 1] >= cut.hi[i + 1]) continue;
       // (a hair lower where it is partly under the carriageway, so the two surfaces never fight)
-      const da = cut.lo[i] > -hw || cut.hi[i] < hw ? -0.02 : 0, db = cut.lo[i + 1] > -hw || cut.hi[i + 1] < hw ? -0.02 : 0;
+      const da = ctx?.clip && (cut.lo[i] > -hw || cut.hi[i] < hw) ? -0.02 : 0, db = ctx?.clip && (cut.lo[i + 1] > -hw || cut.hi[i + 1] < hw) ? -0.02 : 0;
       m.quad(at(a, Math.min(cut.lo[i], cut.hi[i]), da), at(a, cut.hi[i], da), at(b, cut.hi[i + 1], db), at(b, Math.min(cut.lo[i + 1], cut.hi[i + 1]), db), surface, [0, 1, 0]);
     }
   }
@@ -304,7 +313,11 @@ function buildSegment(s: NetSnapshot['segs'][number], sh: ReturnType<typeof segS
   else if (t.oneWay) {
     const half = (s.lanes * LANE_W) / 2;
     stripe(m, seen(lines, -half), -half, 0.15, s.type === 'highway' ? YELLOW : WHITE, false);
-    if (ctx?.merge) {
+    if (narrows && cut && lines === pts) {
+      // The outer edge line follows the closing edge (moved out to each point's edge, then drawn at the paint's edge).
+      const edge = pts.map((p, i) => { const o = Math.min(half, cut.hi[i] - t.shoulder) - half; return { ...p, x: p.x + p.ty * o, y: p.y - p.tx * o }; });
+      stripe(m, edge, half, 0.15, WHITE, false);
+    } else if (ctx?.merge) {
       // Outer edge line: dashed along the merge or diverge with a ramp (about 80 m), solid elsewhere.
       const n = Math.min(Math.floor(lines.length / 2), 27);
       const a = ctx.merge[0] ? n : 0, b = ctx.merge[1] ? lines.length - 1 - n : lines.length - 1;
@@ -359,9 +372,10 @@ function buildSegment(s: NetSnapshot['segs'][number], sh: ReturnType<typeof segS
     const la = cut ? cut.lo[i] : -hw, lb = cut ? cut.lo[i + 1] : -hw, ha = cut ? cut.hi[i] : hw, hb = cut ? cut.hi[i + 1] : hw;
     if (la >= ha && lb >= hb) continue;
     for (const side of [-1, 1]) {
-      if (side < 0 ? la > -hw || lb > -hw : ha < hw || hb < hw) continue;
-      const o = side * hw;
-      const top0 = at(a, o, sideTop(i)), top1 = at(b, o, sideTop(i + 1)), bot0 = at(a, o, -girder), bot1 = at(b, o, -girder);
+      const along = side > 0 && narrows && !ctx?.clip; // (the edge of a highway closing in over a lane taper)
+      if (!along && (side < 0 ? la > -hw || lb > -hw : ha < hw || hb < hw)) continue;
+      const o0 = along ? ha : side * hw, o1 = along ? hb : side * hw;
+      const top0 = at(a, o0, sideTop(i)), top1 = at(b, o1, sideTop(i + 1)), bot0 = at(a, o0, -girder), bot1 = at(b, o1, -girder);
       if (side > 0) m.quad(top0, bot0, bot1, top1, CONCRETE); else m.quad(top1, bot1, bot0, top0, CONCRETE);
     }
     m.quad(at(a, ha, -girder), at(a, Math.min(la, ha), -girder), at(b, Math.min(lb, hb), -girder), at(b, hb, -girder), '#7d7a72', [0, -1, 0]);
@@ -371,7 +385,7 @@ function buildSegment(s: NetSnapshot['segs'][number], sh: ReturnType<typeof segS
   for (let i = 1; i < pts.length && !s.bridge; i++) {
     since += Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y);
     if (since < 32 || pts[i].h < 3) continue;
-    if (cut && (cut.lo[i] > -hw || cut.hi[i] < hw)) continue; // (no pier of its own while it shares the highway's deck)
+    if (cut && ctx?.clip && (cut.lo[i] > -hw || cut.hi[i] < hw)) continue; // (no pier of its own while it shares the highway's deck)
     since = 0;
     const p = pts[i];
     m.box(p.x, p.y, 1.6, Math.min(hw * 1.4, 8), -0.1, p.h - 1.3, p.tx, p.ty, CONCRETE);

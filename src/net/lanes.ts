@@ -2,7 +2,7 @@ import { LANE_W, LAT_ACC, STEP } from '../config';
 import { bez, cross, dist, segIntersect, type Cubic, type V2 } from './geometry';
 import type { NetSnapshot } from './network';
 import { ROAD_TYPES, dirLanes } from './roadTypes';
-import { indexNet, sampleShape, segShape, type SegShape } from './shape';
+import { indexNet, laneFade, sampleShape, segShape, type SegShape } from './shape';
 
 /**
  * A drivable path: either a lane along a segment, or a connection through a
@@ -151,18 +151,24 @@ export function buildLaneGraph(net: NetSnapshot): LaneGraph {
     const ids: [number, number] = [-1, -1];
     // A road made one-way carries all its lanes in the one direction (see isOneWay).
     const one = type.oneWay || !!s.oneWay, nl = dirLanes(s);
+    // Lanes that taper away towards an end (a highway losing lanes there): they ease into the lane inside them.
+    const [g0, g1] = sh.grow, along: number[] = [];
+    if (g0 || g1) { let d = 0; centre.forEach((c, i) => { if (i) d += Math.hypot(c.x - centre[i - 1].x, c.y - centre[i - 1].y); along.push(d); }); }
+    const run = along.length ? along[along.length - 1] : 0;
     for (const dir of type.oneWay || s.oneWay === 1 ? [0] : s.oneWay === -1 ? [1] : [0, 1]) {
       const edgeId = edges.length;
       const lanes: number[] = [];
       for (let k = 0; k < nl; k++) {
         // Offset to the right of the travel direction, measured from the centreline.
         const off = one ? (k + 0.5 - nl / 2) * LANE_W : type.median / 2 + (k + 0.5) * LANE_W;
+        // (how far inward, at sample i, a lane that ends at either end has moved to meet the lane it merges into)
+        const inward = (i: number) => (k >= nl - g0 ? (k - (nl - g0 - 1)) * LANE_W * laneFade(along[i], run) : 0) + (k >= nl - g1 ? (k - (nl - g1 - 1)) * LANE_W * laneFade(run - along[i], run) : 0);
         let r = cached?.[slot++];
         if (!r) {
-          const pts: Pt[] = centre.map((c) => {
-            const sign = dir === 0 ? 1 : -1;
+          const pts: Pt[] = centre.map((c, i) => {
+            const sign = dir === 0 ? 1 : -1, o = along.length ? off - inward(i) : off;
             // right of a→b is (ty, -tx); right of b→a is the opposite
-            return { x: c.x + c.ty * off * sign, y: c.y - c.tx * off * sign, h: c.h };
+            return { x: c.x + c.ty * o * sign, y: c.y - c.tx * o * sign, h: c.h };
           });
           if (dir === 1) pts.reverse();
           const q = resample(pts);
@@ -235,6 +241,11 @@ export function buildLaneGraph(net: NetSnapshot): LaneGraph {
           // Onto a two-lane ring from a narrower road: either lane of the ring, aligned from the outside
           // (the outer for the next exit, the inner to go further round).
           for (let j = 0; j < nOut; j++) pairs.push([Math.max(0, Math.min(nIn - 1, j - (nOut - nIn))), j]);
+        } else if (exits.length === 1 && ex.kind !== 'u' && segType(net, ein.seg) === 'highway' && segType(net, ex.eo.seg) === 'highway') {
+          // A highway carrying on with more or fewer lanes: they keep their places from the median, and the lanes
+          // added or dropped on the outside open out of (or taper into) the outermost one (see SegShape.grow).
+          for (let i = 0; i < nIn; i++) pairs.push([i, Math.min(i, nOut - 1)]);
+          for (let j = nIn; j < nOut; j++) pairs.push([nIn - 1, j]);
         } else if (exits.length === 1 && ex.kind !== 'u') {
           // The only way on (a roundabout entry, a lane drop): every lane feeds it, aligned from the outside.
           for (let i = 0; i < nIn; i++) pairs.push([i, Math.max(0, Math.min(nOut - 1, i - (nIn - nOut)))]);

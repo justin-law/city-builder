@@ -72,3 +72,19 @@ describe('one side of a highway', () => {
     for (const n of ends) expect(w.net.segsAt(n.id)).toHaveLength(2);
   });
 });
+
+describe('highways that gain or lose lanes', () => {
+  it('taper over a distance instead of stepping (no lane jumps sideways where the count changes)', async () => {
+    const { inspect } = await import('../scripts/lab/check');
+    const { buildLaneGraph } = await import('../src/net/lanes');
+    const o = drySite(), w = new World();
+    w.addRoad(straight({ x: o.x - 700, y: o.y }, { x: o.x + 700, y: o.y }), 'highway', 1);
+    for (const s of [...w.net.segs.values()]) { const c = w.net.cubic(s); w.net.splitSeg(s.id, (o.x - c.p0.x) / (c.p3.x - c.p0.x)); }
+    for (const s of [...w.net.segs.values()]) if (w.net.pointAt(s, 0.5).x > o.x) w.net.setLanes(s.id, 5);
+    const snap = w.net.snapshot(), g = buildLaneGraph(snap);
+    const r = inspect(snap, g);
+    expect(r.problems.filter((p) => p.startsWith('kink'))).toEqual([]);
+    // Every lane of the wide half has somewhere to go (westbound: two lanes merge away).
+    for (const e of g.edges) if (e.out.length) for (const l of e.lanes) expect(g.pieces[l].out.length).toBeGreaterThan(0);
+  });
+});

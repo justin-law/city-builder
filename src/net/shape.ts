@@ -30,12 +30,22 @@ export interface SegShape {
    * the lane it actually leaves or joins.
    */
   taper: [number, number];
+  /**
+   * Highways: lanes this piece has more of than the highway carrying on from each end (beyond any that ramps
+   * take off or bring in there). Those lanes taper away to nothing over LANE_TAPER metres towards that end:
+   * the deck narrows and the lanes merge, where the lane count steps down (or up, the other way round).
+   */
+  grow: [number, number];
   /** Everything about the shape that depends on the roads around it (for caches keyed on a segment's own numbers). */
   sig: string;
 }
 
 /** A ramp is back on its own centreline this far from the highway (or by 45% of its length, if shorter). */
 const TAPER = 80;
+/** Lanes added or dropped on a highway open out or close up over this many metres (or 45% of the piece). */
+export const LANE_TAPER = 120;
+/** How much of a dropped lane is left d metres from where it ends (1 there, 0 from LANE_TAPER on), on a piece `total` long. */
+export const laneFade = (d: number, total: number) => { const T = Math.min(LANE_TAPER, total * 0.45); return d >= T ? 0 : 1 - smoothstep(d / T); };
 
 export interface NetIndex {
   nodes: Map<number, RNode>;
@@ -97,8 +107,9 @@ export function junctionRadius(idx: NetIndex, n: number, s?: RSeg): number {
     const d0 = outDir(idx, segs[0], n), d1 = outDir(idx, segs[1], n);
     // A highway that ends by narrowing into a ramp (or begins from one): a long taper, not a step.
     if (taperNode(idx, n)) return TAPER_TRIM;
-    // The same road carrying on (even round a bend): barely trimmed, so the pieces join seamlessly.
-    if (segs[0].type === segs[1].type && segs[0].lanes === segs[1].lanes && dot(d0, d1) < 0.3) return 0.5;
+    // The same road carrying on (even round a bend): barely trimmed, so the pieces join seamlessly. (A highway
+    // that gains or loses lanes there carries on too: the extra lanes taper, see grow.)
+    if (segs[0].type === segs[1].type && (segs[0].lanes === segs[1].lanes || segs[0].type === 'highway') && dot(d0, d1) < 0.3) return 0.5;
   }
   // A ramp joining or leaving a through highway: the highway carries on untrimmed (it is one road, drawn and driven
   // without a break), or almost so where its lane count changes there.
@@ -131,7 +142,7 @@ export function throughHighway(idx: NetIndex, n: number): [RSeg, RSeg] | null {
   const segs = idx.segsAt.get(n) ?? [];
   if (segs.length < 3) return null;
   const hw = segs.filter((s) => s.type === 'highway');
-  if (hw.length !== 2 || hw[0].lanes !== hw[1].lanes || segs.some((s) => s.type !== 'highway' && s.type !== 'ramp')) return null;
+  if (hw.length !== 2 || segs.some((s) => s.type !== 'highway' && s.type !== 'ramp')) return null;
   return dot(outDir(idx, hw[0], n), outDir(idx, hw[1], n)) < -0.9 ? [hw[0], hw[1]] : null;
 }
 
@@ -148,6 +159,22 @@ export function rampSide(idx: NetIndex, s: RSeg, n: number): { h: RSeg; side: nu
   const hd = tangent(fullCubic(idx, h), h.a === n ? 0 : 1), rd = tangent(fullCubic(idx, s), leaving ? 0 : 1);
   const turn = cross(hd, rd); // > 0: the ramp heads left of the highway's direction
   return { h, side: Math.abs(turn) < 0.03 ? 0 : (turn > 0) === leaving ? -1 : 1 };
+}
+
+/** The highway carrying straight on from highway piece s at node n, if there is one. */
+export function nextHighway(idx: NetIndex, s: RSeg, n: number): RSeg | null {
+  if (s.type !== 'highway') return null;
+  const d = outDir(idx, s, n);
+  return (idx.segsAt.get(n) ?? []).find((o) => o.id !== s.id && o.type === 'highway' && (s.b === n) === (o.a === n) && dot(d, outDir(idx, o, n)) < -0.9) ?? null;
+}
+
+/** Lanes of highway piece s that end (or begin) at node n without a ramp to go to (or come from): see SegShape.grow. */
+function lanesEnding(idx: NetIndex, s: RSeg, n: number): number {
+  const o = nextHighway(idx, s, n);
+  if (!o) return 0;
+  const arriving = s.b === n;
+  const ramps = (idx.segsAt.get(n) ?? []).filter((r) => r.type === 'ramp' && (arriving ? r.a === n : r.b === n)).reduce((m, r) => m + r.lanes, 0);
+  return Math.max(0, s.lanes - o.lanes - ramps);
 }
 
 /** Where a ramp's lane really is at node n: on the outermost lane(s) of the carriageway, on its side. */
@@ -170,12 +197,14 @@ export function segShape(idx: NetIndex, s: RSeg): SegShape {
   const base = (t: number) => (la === lb ? la : hermite(la, lb, ma, mb, t)) * LEVEL_H;
   const style = s.bridge;
   const taper: [number, number] = [rampTaper(idx, s, s.a), rampTaper(idx, s, s.b)];
+  const grow: [number, number] = [lanesEnding(idx, s, s.a), lanesEnding(idx, s, s.b)];
   // (a tunnel comes up to a portal only where it meets a road in daylight, or stops)
   const pa = !!s.tunnel && tunnelPortal(idx.segsAt.get(s.a) ?? []), pb = !!s.tunnel && tunnelPortal(idx.segsAt.get(s.b) ?? []);
   return {
     seg: s,
     taper,
-    sig: `${ma.toFixed(5)},${mb.toFixed(5)},${taper[0]},${taper[1]}${s.tunnel ? `,${+pa}${+pb}` : ''}`,
+    grow,
+    sig: `${ma.toFixed(5)},${mb.toFixed(5)},${taper[0]},${taper[1]},${grow[0]},${grow[1]}${s.tunnel ? `,${+pa}${+pb}` : ''}`,
     full,
     t0,
     t1,
