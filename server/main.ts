@@ -19,7 +19,7 @@ import { SIM_DT, TICK_MS } from '../src/config';
 import { applyCommand } from '../src/online/commands';
 import { ROAD_TYPES } from '../src/net/roadTypes';
 import { randomBytes } from 'node:crypto';
-import { layPieces, type RoadPiece } from '../src/world/repair';
+import { closeGaps, layPieces, type RoadPiece } from '../src/world/repair';
 import { packVehicles, type FromServer, type PlayerInfo, type ToServer } from '../src/online/protocol';
 import { junctionInfo, occupancies, segVolumes, signalLights, type HeadRefs } from '../src/sim/report';
 import { TrafficSim } from '../src/sim/traffic';
@@ -413,6 +413,12 @@ const admin: AdminContext = {
       case 'reset': { const pw = accounts.resetPassword(id); if (!pw) throw new Error('No such account.'); for (const c of clients) if (c.id === id) c.ws.close(); return `${name}'s new password: ${pw}`; }
       case 'release': { known(); const n = plots.release(id); world.commit(); all({ type: 'players', players: playerList() }); return `${n} plot${n === 1 ? '' : 's'} of ${name}'s given back to the map.`; }
       case 'delete': if (!accounts.remove(id)) throw new Error('No such account.'); for (const c of clients) if (c.id === id) c.ws.close(); return `${name}'s account deleted. Their land is still held under the id; free the plots to release it.`;
+      case 'gaps': { // join up roads that stop just short of each other (see world/repair.ts)
+        save();
+        const made = backups.take('manual');
+        const n = closeGaps(world, 24, Array.isArray(a.box) ? (a.box as number[]) : undefined);
+        return `${n} gaps closed (backed up first as ${made}).`;
+      }
       case 'roads': { // mend a lost road: lengths of road put back exactly as given (see world/repair.ts)
         const pieces = (a.pieces ?? []) as RoadPiece[], remove = ((a.remove ?? []) as number[]).filter((n) => world.net.segs.has(n));
         if (!Array.isArray(pieces) || (!pieces.length && !remove.length && !a.owner) || pieces.length > 40 || !pieces.every((p) => ROAD_TYPES[p.type] && [...p.from, ...p.to, p.l0, p.l1, p.lanes].every(Number.isFinite))) throw new Error('Not a list of road pieces.');

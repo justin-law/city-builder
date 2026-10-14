@@ -180,6 +180,22 @@ export class RoadNetwork {
     return [l, r];
   }
 
+  /**
+   * Close a small gap: the road that dead-ends at `nodeId` is stretched to meet `segId` at t (which is split
+   * there), so the two join. For gaps of a few metres; a longer one wants a piece of road instead.
+   */
+  weld(nodeId: number, segId: number, t: number): boolean {
+    const mine = this.segsAt(nodeId);
+    if (mine.length !== 1 || mine[0].id === segId || !this.segs.has(segId)) return false;
+    const to = this.splitSeg(segId, t), s = mine[0];
+    if (to.id === nodeId || s.a === to.id || s.b === to.id) return false;
+    if (s.a === nodeId) s.a = to.id; else s.b = to.id;
+    this.nodes.delete(nodeId);
+    this.adj = null;
+    this.version++;
+    return true;
+  }
+
   setBridge(id: number, style: BridgeStyle | undefined): void {
     const s = this.segs.get(id);
     if (!s) return;

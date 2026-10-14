@@ -529,9 +529,10 @@ export class Tools {
 
   /** Snap a road point to an existing node or onto a road centreline. */
   private snap(p: V2): V2 {
-    const n = this.world.net.nearestNode(p, 10);
+    // (generously: a click on the kerb beside a road, or on the edge of a cul-de-sac's bulb, means that road)
+    const n = this.world.net.nearestNode(p, 14);
     if (n) return { x: n.x, y: n.y };
-    const hit = this.world.net.nearestSeg(p, 0);
+    const hit = this.world.net.nearestSeg(p, 5);
     if (hit) return hit.pt;
     return p;
   }
