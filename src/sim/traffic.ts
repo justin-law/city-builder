@@ -79,7 +79,9 @@ const WALK_SPEED = 1.4;
 /** Apartment households with a car, out of ten. */
 const APARTMENT_CARS = 5;
 /** Trips between the rush hours (chances per person per day): lunch out, an errand in work time, and people at home going out once, or again. */
-const MIDDAY = { lunch: 0.35, errand: 0.25, home: 0.85, again: 0.5 };
+const MIDDAY = { lunch: 0.2, errand: 0.25, home: 0.85, again: 0.5 };
+/** Lunch is taken any time from 11:00 to 14:00 (hours), so the midday peak is real but not one crush. */
+const LUNCH = [11, 14] as const;
 const WALK_TRIP_MIN = 250, WALK_TRIP_MAX = 600; // how far people will walk a whole trip (it varies by person)
 const BUS_SPEED = 7; // average, including stops
 const TRANSIT_BIAS = 1.3; // car culture: a bus trip must beat the car by this factor
@@ -950,7 +952,7 @@ export class TrafficSim {
       if (this.rnd() < MIDDAY.lunch * f) {
         const burger = this.pickErrandOfKind(i, 'burger'), food = burger >= 0 ? burger : this.pickErrand(i);
         if (food >= 0) {
-          legs.push({ at: day0 + Math.max(ws + 1.5 * H, 12 * H + (this.rnd() - 0.3) * 1.6 * H), dest: food, dwell: 15 * 60 });
+          legs.push({ at: day0 + Math.max(ws + 1.5 * H, (LUNCH[0] + this.rnd() * (LUNCH[1] - LUNCH[0])) * H), dest: food, dwell: 15 * 60 });
           legs.push({ at: 0, dest: WORK, dwell: 0 });
         }
       } else if (this.rnd() < MIDDAY.errand * f) {

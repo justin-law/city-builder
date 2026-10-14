@@ -264,6 +264,11 @@ go out for lunch or run an errand in work time, and people at home go out
 once or twice (`MIDDAY` in `sim/traffic.ts`). Same test: about 145 cars at
 13:00, and the 08:00 peak is a little lighter (573 cars against 790).
 
+Lunch is one worker in five, any time from 11:00 to 14:00 (`LUNCH`). At one in
+three in a 90-minute window, the shared world's downtown had three times as
+many cars driving at 14:00 as at 08:00, and no amount of extra lanes moved them:
+the junctions there, 50 to 200 m apart, were the limit.
+
 ## Service vehicles
 
 Police stations, fire stations, hospitals, cemeteries and landfills each have
