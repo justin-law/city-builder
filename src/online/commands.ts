@@ -10,7 +10,7 @@ import { INFLUENCE, PLOT_CLASSES } from '../world/plots';
 import { perRealHour } from '../world/treasury';
 import { setTerrain, terrainStamps } from '../world/water';
 import type { World } from '../world/world';
-import { setZone, zoneable, zoneNote, zoneOf, ZONES, type ZoneId } from '../world/zoning';
+import { setZone, zoneable, zoneNote, zoneOf, ZONES, zoneStretch, type ZoneId } from '../world/zoning';
 
 /**
  * Online play: every edit a player makes travels to the server as one of these
@@ -158,10 +158,11 @@ export function applyCommand(w: World, cmd: Command): Result {
       }
       for (const q of checks) plots.downtownFee(q);
       const paid = fee - plots.influence, was = { r: zoneOf(seg, 1) ?? null, l: zoneOf(seg, -1) ?? null };
-      setZone(seg, side, cmd.zone);
+      const part = zoneStretch(net, seg, hit.t); // (a long road is zoned a stretch at a time)
+      setZone(part, side, cmd.zone);
       return yes(cmd.zone ? zoneNote(cmd.zone, seg.type) : 'Zoning cleared.', () => {
-        if (net.segs.get(seg.id) !== seg) return 'That road has been changed since.';
-        setZone(seg, 1, was.r); setZone(seg, -1, was.l);
+        if (net.segs.get(part.id) !== part) return 'That road has been changed since.';
+        setZone(part, 1, was.r); setZone(part, -1, was.l);
         plots.influence += paid;
         return null;
       });

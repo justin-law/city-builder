@@ -22,6 +22,7 @@ export function buildTutorialTown(w: World): V2 {
   place('shops', -180, 30);
   place('burger', -330, -40);
   w.economy.unlimited = true;
+  w.growth.noDeals = true;
   w.commit();
   return o;
 }

@@ -1,4 +1,5 @@
 import { centreOf } from '../src/world/buildings';
+import { zoneOf } from '../src/world/zoning';
 import { describe, expect, it } from 'vitest';
 import { straight } from '../src/net/geometry';
 import { Fleet } from '../src/online/client';
@@ -88,7 +89,7 @@ describe('online play', () => {
     const go = (pulses: number) => { for (let k = 0; k < pulses; k++) { if (k % 6 === 0) w.growth.hour(8 + ((k / 6) % 10), inp); w.growth.pulse(inp, 1 / 6); } };
     go(90);
     expect(w.net.segs.size).toBe(segs); // no streets but hers
-    const avenue = w.net.nearestSeg({ x: -3750, y: 0 }, 5)!.seg;
+    const avenue = [...w.net.segs.values()].find((x) => x.type === 'avenue' && (zoneOf(x, 1) === 'res-low' || zoneOf(x, -1) === 'res-low') && Math.abs(w.net.pointAt(x, 0.5).x + 3750) < 250)!; // (the stretch she zoned)
     const north = w.growth.frontageReport(avenue).find((f) => f.zone === 'res-low')!;
     expect(north.note).toMatch(/Full/); // an hour on, the avenue frontage is built out
     expect(w.growth.frontageReport(avenue).find((f) => !f.zone)!.note).toMatch(/Not zoned/);

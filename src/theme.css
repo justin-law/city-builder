@@ -125,7 +125,12 @@ button.stat:active { transform: none; box-shadow: var(--inset); }
 #zoneTools .sw, #terrainTools .sw { box-shadow: 0 0 0 1px rgba(26, 48, 78, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.45); border-radius: 2px; }
 .level { background: var(--well); border: 1px solid var(--line); border-radius: 6px; box-shadow: var(--inset); }
 .level b { font: 600 13px/1 var(--cond); letter-spacing: 0.06em; text-transform: uppercase; color: #17324d; }
-#cancelBtn { color: var(--brick-deep); }
+/* The two that end what you are doing: say so. */
+#opts #ixBuild, #opts #cancelBtn { font: 700 15px/1 var(--cond); letter-spacing: 0.08em; text-transform: uppercase; padding: 11px 22px; border-radius: 8px; }
+#opts #ixBuild { padding: 11px 34px; background: linear-gradient(180deg, #37c274, #1c9450); color: #fff; border-color: #167a41; box-shadow: 0 3px 0 #116234, 0 0 0 3px rgba(55, 194, 116, 0.28); }
+#opts #ixBuild:hover { background: linear-gradient(180deg, #45d083, #20a258); }
+#opts #cancelBtn { background: linear-gradient(180deg, #fff, #fbe9e4); color: var(--brick-deep); border: 1.5px solid var(--brick); box-shadow: 0 2px 0 rgba(140, 50, 35, 0.35); }
+#opts #cancelBtn:hover { background: var(--brick); color: #fff; }
 #modeBtn, #placeBtn { font: 700 11px/1 var(--cond); letter-spacing: 0.08em; text-transform: uppercase; padding: 9px 4px; }
 #placeBtn { padding: 13px 4px; }
 

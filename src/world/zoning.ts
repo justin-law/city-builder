@@ -1,4 +1,5 @@
-import type { RSeg } from '../net/network';
+import { cubicLength } from '../net/geometry';
+import type { RoadNetwork, RSeg } from '../net/network';
 import { ROAD_TYPES } from '../net/roadTypes';
 import type { BuildingKind } from './buildings';
 
@@ -25,6 +26,26 @@ export const zoneable = (s: RSeg) => ROAD_TYPES[s.type].access;
 
 export function zoneOf(s: RSeg, side: 1 | -1): ZoneId | undefined {
   return (side === 1 ? s.zones?.r : s.zones?.l) as ZoneId | undefined;
+}
+
+/** About the most frontage one stroke of zoning covers (m): a longer road is zoned a stretch at a time. */
+export const ZONE_MAX = 200;
+
+/** The stretch of a segment that zoning at t covers, as [t0, t1]: all of a short one, one of its equal parts for a long one. */
+export function zoneSpan(net: RoadNetwork, seg: RSeg, t: number): [number, number] {
+  const n = Math.round(cubicLength(net.cubic(seg)) / ZONE_MAX);
+  if (n < 2) return [0, 1];
+  const k = Math.min(n - 1, Math.max(0, Math.floor(t * n)));
+  return [k / n, (k + 1) / n];
+}
+
+/** The piece of road to zone for a stroke at t: a long segment is cut so that only the stretch under the stroke is zoned. */
+export function zoneStretch(net: RoadNetwork, seg: RSeg, t: number): RSeg {
+  const [t0, t1] = zoneSpan(net, seg, t);
+  let id = seg.id;
+  if (t1 < 1) id = net.splitAt(id, t1)?.[0] ?? id;
+  if (t0 > 0) id = net.splitAt(id, t0 / t1)?.[1] ?? id;
+  return net.segs.get(id)!;
 }
 
 /** Set (or clear, with null) the zone on one side, or both sides (side 0). Replaces the object so snapshots aren't mutated. */

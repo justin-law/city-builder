@@ -61,10 +61,13 @@ export class Growth {
   private namesUsed = 0;
   private lastSubdivision = -99;
 
+  /** No corporate offers (the tutorial: one thing at a time). */
+  noDeals = false;
+
   constructor(private readonly world: World) {}
 
   save() {
-    return { deals: this.deals, nextDeal: this.nextDeal, rng: this.rng, namesUsed: this.namesUsed, lastSubdivision: this.lastSubdivision };
+    return { noDeals: this.noDeals, deals: this.deals, nextDeal: this.nextDeal, rng: this.rng, namesUsed: this.namesUsed, lastSubdivision: this.lastSubdivision };
   }
 
   load(o: ReturnType<Growth['save']>): void {
@@ -484,6 +487,7 @@ export class Growth {
   /** A corporation proposes a deal (public for tests and scenarios). */
   offerDeal(h: number, kind: 'megamart' | 'office'): boolean {
     const w = this.world, plots = w.plots;
+    if (this.noDeals) return false;
     // One offer of each kind at a time (in the shared region: for each player).
     if (!plots && this.deals.some((d) => d.kind === kind)) return false;
     // Find a site, but don't build yet: ask for something first.

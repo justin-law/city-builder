@@ -1,11 +1,11 @@
-import { setZone, zoneable, zoneNote, zoneOf, ZONES, type ZoneId } from '../world/zoning';
+import { setZone, zoneable, zoneNote, zoneOf, ZONES, zoneSpan, zoneStretch, type ZoneId } from '../world/zoning';
 import { buildRoadGeometry, markingMaterial } from '../render/roadMesh';
 import { toonMaterial } from '../render/toon';
 import { PLOT_CLASSES } from '../world/plots';
 import type { Command } from '../online/commands';
 import * as THREE from 'three';
 import { LEVEL_H, MAX_LEVEL } from '../config';
-import { bez, closest, cubicLength, minRadius, offsetCubic, quadToCubic, straight, tangent, type Cubic, type V2 } from '../net/geometry';
+import { bez, closest, cubicLength, minRadius, offsetCubic, quadToCubic, split, straight, tangent, type Cubic, type V2 } from '../net/geometry';
 import type { RNode, RSeg } from '../net/network';
 import { ROAD_TYPES, roadWidth, highwaySpacing, type RoadTypeId } from '../net/roadTypes';
 import { type Building, type BuildingKind, centreOf, isUtility, KINDS, lotCorners } from '../world/buildings';
@@ -133,7 +133,7 @@ export class Tools {
     const sides = tgt.side === 0 ? ([1, -1] as const) : ([tgt.side] as const);
     if (sides.every((s) => (zoneOf(tgt.seg, s) ?? null) === zone)) return;
     if (this.remote) {
-      const key = `${tgt.seg.id}:${tgt.side}:${zone}`;
+      const key = `${tgt.seg.id}:${zoneSpan(this.world.net, tgt.seg, tgt.hit.t)[0]}:${tgt.side}:${zone}`;
       if (key !== this.lastZoneSent) { this.lastZoneSent = key; this.remote({ t: 'zone', p, zone }); }
       return;
     }
@@ -147,7 +147,7 @@ export class Tools {
         if (err) { this.zoneRefused = err; return; }
       }
     }
-    setZone(tgt.seg, tgt.side, zone);
+    setZone(zoneStretch(this.world.net, tgt.seg, tgt.hit.t), tgt.side, zone); // (a long road: only the stretch under the cursor)
     this.zonedRoad = tgt.seg.type;
     this.zonePainted++;
     this.ev.onZones?.();
@@ -1019,7 +1019,9 @@ export class Tools {
     if (this.tool === 'zone') {
       const tgt = this.zoneTarget(p);
       if (tgt) {
-        const c = w.net.cubic(tgt.seg), hw = w.net.halfWidth(tgt.seg);
+        // (what one stroke will zone: all of a short road, a stretch of a long one)
+        const [t0, t1] = zoneSpan(w.net, tgt.seg, tgt.hit.t), whole = w.net.cubic(tgt.seg), upTo = t1 < 1 ? split(whole, t1)[0] : whole;
+        const c = t0 > 0 ? split(upTo, t0 / t1)[1] : upTo, hw = w.net.halfWidth(tgt.seg);
         const color = this.zoneType === 'none' ? BAD : parseInt(ZONES[this.zoneType].color.slice(1), 16);
         for (const side of tgt.side === 0 ? [1, -1] : [tgt.side]) this.ribbon(offsetCubic(c, side * (hw + 9)), 14, 0, color);
       }

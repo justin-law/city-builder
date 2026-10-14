@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { straight } from '../src/net/geometry';
-import { setZone, zoneOf } from '../src/world/zoning';
+import { setZone, zoneOf, zoneStretch, ZONE_MAX } from '../src/world/zoning';
 import { World } from '../src/world/world';
 
 const hour = (w: World, h: number, drivers = 0) => w.growth.hour(h, { drivers, employed: 0, speed: 14, approval: 60, segVolume: new Map() });
@@ -16,6 +16,23 @@ describe('frontage zoning', () => {
     const parts = [...w.net.segs.values()].filter((x) => x.type === 'avenue');
     expect(parts.length).toBe(2);
     for (const p of parts) { expect(zoneOf(p, 1)).toBe('commercial'); expect(zoneOf(p, -1)).toBe('res-low'); }
+  });
+
+  it('zones a long road a stretch at a time', () => {
+    const w = new World();
+    w.addRoad(straight({ x: -1300, y: 300 }, { x: -300, y: 300 }), 'avenue', 0);
+    const s = [...w.net.segs.values()][0];
+    const part = zoneStretch(w.net, s, 0.47);
+    setZone(part, 1, 'commercial');
+    const len = (x: typeof s) => Math.abs(w.net.nodes.get(x.b)!.x - w.net.nodes.get(x.a)!.x);
+    expect(len(part)).toBeLessThanOrEqual(ZONE_MAX * 1.25);
+    const zoned = [...w.net.segs.values()].filter((x) => zoneOf(x, 1));
+    expect(zoned).toEqual([part]);
+    expect([...w.net.segs.values()].reduce((m, x) => m + len(x), 0)).toBeCloseTo(1000, 3);
+    // The next stroke along takes the next stretch, with no slivers left between; a short road is zoned whole.
+    const rest = [...w.net.segs.values()].find((x) => w.net.nodes.get(x.a)!.x > -800 && x !== part)!;
+    expect(len(zoneStretch(w.net, rest, 0.1))).toBeCloseTo(200, 3);
+    expect(zoneStretch(w.net, part, 0.5)).toBe(part);
   });
 
   it('builds retail on commercial frontage and offices on office frontage, nothing elsewhere', () => {
