@@ -89,7 +89,7 @@ export function applyCommand(w: World, cmd: Command): Result {
       if (!(len >= 8 && len < 3000)) return no('That road is too short or too long.');
       const level = Math.max(-1, Math.min(MAX_LEVEL, cmd.level | 0));
       const mid = bez(cmd.c, 0.5);
-      const land = plots.roadPlan(cmd.c, !!net.nearestSeg(cmd.c.p0, 2) || !!net.nearestSeg(cmd.c.p3, 2));
+      const land = plots.roadPlan(cmd.c, !!net.nearestSeg(cmd.c.p0, 2) || !!net.nearestSeg(cmd.c.p3, 2), cmd.type === 'highway' || cmd.type === 'ramp');
       if ('error' in land) return no(land.error);
       const err = land.influence ? null : plots.downtownFee(mid, true);
       if (err) return no(err);
@@ -106,6 +106,7 @@ export function applyCommand(w: World, cmd: Command): Result {
       // could be lost by drawing a road onto it and undoing).
       const reach = cmd.type === 'highway' ? highwaySpacing(ROAD_TYPES.highway.lanes) / 2 + 3 : 3;
       const ids = made.filter((id) => { const sg = net.segs.get(id)!; return sg.type === cmd.type && closest(cmd.c, net.pointAt(sg, 0.5)).d < reach; });
+      for (const id of ids) net.segs.get(id)!.owner = plots.me; // (theirs to remove again, wherever it runs)
       const fee = plots.influence;
       if (land.influence) plots.influence -= land.influence; else plots.downtownFee(mid);
       const paid = fee - plots.influence;
@@ -126,7 +127,9 @@ export function applyCommand(w: World, cmd: Command): Result {
       const at = b ? centreOf(b) : hit ? net.pointAt(hit.seg, 0.5) : null;
       if (!at) return no('Nothing to bulldoze there.');
       const cost = b ? w.buyoutCost([b]) : 0;
-      const err = (hit && plots.shared(at) ? 'That road is shared: nobody owns it, and nobody may remove it.' : null) ?? plots.landError(at) ?? short(cost) ?? plots.downtownFee(at);
+      // A highway or ramp you built is yours to remove wherever it runs (it may cross land you do not hold).
+      const mine = !!hit && hit.seg.owner === plots.me && (hit.seg.type === 'highway' || hit.seg.type === 'ramp');
+      const err = mine ? null : (hit && plots.shared(at) ? 'That road is shared: nobody owns it, and nobody may remove it.' : null) ?? plots.landError(at) ?? short(cost) ?? plots.downtownFee(at);
       if (err) return no(err);
       if (!b) { net.removeSeg(hit!.seg.id); return yes('Road removed.'); }
       w.removeBuilding(b.id);

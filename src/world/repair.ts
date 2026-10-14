@@ -12,7 +12,8 @@ export interface RoadPiece { type: RoadTypeId; lanes: number; from: [number, num
  * and nothing is knocked down. One-way roads run from `from` to `to`.
  * Returns the ids of the new segments.
  */
-export function layPieces(w: World, pieces: RoadPiece[]): number[] {
+export function layPieces(w: World, pieces: RoadPiece[], remove: number[] = []): number[] {
+  for (const id of remove) w.net.removeSeg(id);
   const ids: number[] = [];
   for (const p of pieces) {
     const noJunction = (o: RSeg) => gradeSeparated(p.type, o.type);

@@ -700,7 +700,7 @@ export class Tools {
         const c = this.draftCurve(sp)!;
         if (cubicLength(c) < 8) break;
         if (this.draftErr) { this.ev.onMessage(this.draftErr, true); break; }
-        const plan = w.plots?.roadPlan(c, !!w.net.nearestSeg(c.p0, 2) || !!w.net.nearestSeg(c.p3, 2));
+        const plan = w.plots?.roadPlan(c, !!w.net.nearestSeg(c.p0, 2) || !!w.net.nearestSeg(c.p3, 2), this.roadType === 'highway' || this.roadType === 'ramp');
         const land = plan && 'error' in plan ? plan.error : plan?.influence ? null : w.plots?.downtownFee(bez(c, 0.5), true) ?? null;
         if (land) { this.ev.onMessage(land, true); break; }
         const cost = this.buildCost(c) * w.constructionShare(this.roadType);
@@ -1180,7 +1180,7 @@ export class Tools {
     const condemn = victims.length ? ` + $${fmt(this.world.buyoutCost(victims))} buyouts (${victims.length} building${victims.length > 1 ? 's' : ''}${homes ? `, ${homes} household${homes > 1 ? 's' : ''}` : ''}${this.world.career && homes ? `, ${Math.ceil(homes * CAREER.perHousehold)} capital` : ''})` : '';
     const share = this.world.constructionShare(this.roadType);
     // Across land you do not hold: what it takes in influence, or why not.
-    const land = this.world.plots?.roadPlan(c, !!this.world.net.nearestSeg(c.p0, 2) || !!this.world.net.nearestSeg(c.p3, 2));
+    const land = this.world.plots?.roadPlan(c, !!this.world.net.nearestSeg(c.p0, 2) || !!this.world.net.nearestSeg(c.p3, 2), this.roadType === 'highway' || this.roadType === 'ramp');
     if (land && 'error' in land) return land.error;
     const fee = land?.influence ? ` · ${land.influence} influence (off your land)` : '';
     const wet = this.level < 0 ? 0 : waterSpans(c).reduce((m, s) => m + s.len, 0);

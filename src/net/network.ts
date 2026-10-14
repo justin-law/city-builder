@@ -34,6 +34,8 @@ export interface RSeg {
   tunnel?: boolean;
   /** Frontage zoning per side (l = left of a→b, r = right); see world/zoning. */
   zones?: { l?: string; r?: string };
+  /** Online: the player who built it (they may remove it again wherever it runs). */
+  owner?: string;
 }
 
 export interface NetSnapshot {
@@ -138,8 +140,9 @@ export class RoadNetwork {
     return n;
   }
 
-  private addSeg(a: number, b: number, c: Cubic, type: RoadTypeId, lanes: number, bridge?: BridgeStyle, tunnel?: boolean, zones?: RSeg['zones']): RSeg {
+  private addSeg(a: number, b: number, c: Cubic, type: RoadTypeId, lanes: number, bridge?: BridgeStyle, tunnel?: boolean, zones?: RSeg['zones'], owner?: string): RSeg {
     const s: RSeg = { id: this.nextId++, a, b, c1: c.p1, c2: c.p2, type, lanes };
+    if (owner) s.owner = owner;
     if (bridge) s.bridge = bridge;
     if (tunnel) s.tunnel = true;
     if (zones) s.zones = { ...zones };
@@ -159,8 +162,8 @@ export class RoadNetwork {
     const mid = this.addNode(l.p3, this.levelAt(s, t, false));
     this.segs.delete(segId);
     this.adj = null;
-    this.addSeg(s.a, mid.id, l, s.type, s.lanes, s.bridge, s.tunnel, s.zones);
-    this.addSeg(mid.id, s.b, r, s.type, s.lanes, s.bridge, s.tunnel, s.zones);
+    this.addSeg(s.a, mid.id, l, s.type, s.lanes, s.bridge, s.tunnel, s.zones, s.owner);
+    this.addSeg(mid.id, s.b, r, s.type, s.lanes, s.bridge, s.tunnel, s.zones, s.owner);
     return mid;
   }
 

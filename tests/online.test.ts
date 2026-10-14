@@ -187,3 +187,25 @@ describe('undoing a road', () => {
     expect([...w.net.segs.values()].filter((s) => s.type === 'ramp' && Math.abs(w.net.pointAt(s, 0.5).y - 2225) < 100)).toHaveLength(0);
   });
 });
+
+describe('highways across other land', () => {
+  it('a highway may cross another player\'s plot for influence, and its builder may remove it', () => {
+    const w = new World();
+    buildRegion(w);
+    const p = w.plots!;
+    expect(run(w, 'ann', { t: 'claim', plot: p.at({ x: -3750, y: 250 }) }).ok).toBe(true);
+    expect(run(w, 'bob', { t: 'claim', plot: p.at({ x: -3250, y: 250 }) }).ok).toBe(true);
+    p.pay('ann', 50_000_000); p.grant('ann', 500, true);
+    const across = straight({ x: -3900, y: 250 }, { x: -3100, y: 250 }); // from Ann's plot right through Bob's
+    expect(run(w, 'ann', { t: 'road', c: across, type: 'avenue', level: 0, bridge: 'auto' }).text).toMatch(/another player holds/);
+    const before = p.influenceOf('ann');
+    const built = run(w, 'ann', { t: 'road', c: across, type: 'highway', level: 1, bridge: 'auto' });
+    expect(built.ok, built.text).toBe(true);
+    expect(before - p.influenceOf('ann')).toBeGreaterThanOrEqual(20); // 400 m over Bob's plot at 6 per 100 m
+    // Bob cannot remove it (it is not his, though it is over his land... it is Ann's highway); Ann can, even there.
+    const overBob = { x: -3250, y: 260 };
+    expect(w.net.nearestSeg(overBob, 4)?.seg.owner).toBe('ann');
+    expect(run(w, 'ann', { t: 'bulldoze', p: overBob }).ok).toBe(true);
+    expect(w.net.nearestSeg(overBob, 4)).toBeNull();
+  });
+});

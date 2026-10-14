@@ -115,8 +115,9 @@ export class World {
     const ends: { n: RNode; s: RSeg; arrive: boolean }[] = [];
     for (const n of this.net.nodes.values()) {
       if (Math.hypot(n.x - p.x, n.y - p.y) > gap * 2.2) continue;
-      const segs = this.net.segsAt(n.id);
-      if (segs.length !== 1 || segs[0].type !== 'highway') continue;
+      // (the end of a carriageway: one piece of highway, whatever ramps leave or join there)
+      const at = this.net.segsAt(n.id), segs = at.filter((s) => s.type === 'highway');
+      if (segs.length !== 1 || at.some((s) => s.type !== 'highway' && s.type !== 'ramp')) continue;
       ends.push({ n, s: segs[0], arrive: segs[0].b === n.id });
     }
     let best: { arrive: RNode; depart: RNode; mid: V2; dir: V2 } | null = null, bestD = Infinity;

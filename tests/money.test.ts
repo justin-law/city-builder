@@ -215,6 +215,6 @@ describe('connector roads', () => {
     plots.as('bob');
     plots.claim(plots.at({ x: c.x + 750, y: c.y + 250 }));
     plots.as('ann');
-    expect(plots.roadPlan(out, false)).toEqual({ error: 'That road would cross land another player holds.' });
+    expect(plots.roadPlan(out, false)).toMatchObject({ error: expect.stringMatching(/another player holds/) });
   });
 });

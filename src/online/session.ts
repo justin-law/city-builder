@@ -51,13 +51,15 @@ function signIn(g: Game, api: string): Promise<string> {
       <input name="password" type="password" placeholder="Password (8 characters or more)" maxlength="200" autocomplete="current-password" required>
       <p class="err" hidden></p>
       <div class="acts"><button type="submit" data-act="signin" class="go">Sign in</button><button type="submit" data-act="signup">Create account</button></div>
-      <p class="tag" style="margin:10px 0 0;font-size:12px">${old ? 'Played before there were accounts? Create one in this browser and the plots you already hold move to it. ' : ''}There is no password reset yet, so pick one you will remember. <a href="?">Back to the menu</a></p>
+      <div class="acts" style="margin-top:8px"><button type="submit" data-act="guest" formnovalidate>Play as a guest</button></div>
+      <p class="tag" style="margin:10px 0 0;font-size:12px">${old ? 'Played before there were accounts? Create one in this browser and the plots you already hold move to it. ' : ''}A guest needs no name or password, but is tied to this browser: clear its data and the town is out of reach. With an account, pick a password you will remember. <a href="?">Back to the menu</a></p>
     </form>`;
   const form = g.bootBody.querySelector('form')!, err = form.querySelector<HTMLElement>('.err')!;
   return new Promise((resolve) => {
     form.addEventListener('submit', async (e) => {
       e.preventDefault();
-      const act = (e.submitter as HTMLElement | null)?.dataset.act === 'signup' ? 'signup' : 'signin';
+      const which = (e.submitter as HTMLElement | null)?.dataset.act;
+      const act = which === 'signup' ? 'signup' : which === 'guest' ? 'guest' : 'signin';
       const d = new FormData(form);
       err.hidden = true;
       form.querySelectorAll('button').forEach((b) => { b.disabled = true; });

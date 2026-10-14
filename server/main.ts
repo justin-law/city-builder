@@ -18,6 +18,7 @@ import { WebSocketServer, type WebSocket } from 'ws';
 import { SIM_DT, TICK_MS } from '../src/config';
 import { applyCommand } from '../src/online/commands';
 import { ROAD_TYPES } from '../src/net/roadTypes';
+import { randomBytes } from 'node:crypto';
 import { layPieces, type RoadPiece } from '../src/world/repair';
 import { packVehicles, type FromServer, type PlayerInfo, type ToServer } from '../src/online/protocol';
 import { junctionInfo, occupancies, segVolumes, signalLights, type HeadRefs } from '../src/sim/report';
@@ -359,10 +360,16 @@ function api(req: http.IncomingMessage, res: http.ServerResponse, what: string):
     const from = String(req.headers['x-forwarded-for'] ?? req.socket.remoteAddress ?? '').split(',')[0].trim();
     if (what === 'signout') { accounts.signOut(m.token); res.end('{"ok":true}'); return; }
     // A player from before accounts (an id kept in their browser) can be taken over, once, by the account made in that browser.
-    const r = what === 'signup'
+    // A guest: an account made on the spot with a name and a password nobody has to know. It lives as long as the
+    // browser keeps its session (the town stays on the map either way).
+    const guest = () => {
+      for (let k = 0; k < 6; k++) { const g = accounts.signUp(`Guest ${1000 + Math.floor(Math.random() * 9000)}`, randomBytes(18).toString('hex'), from); if (g.ok || !/taken/.test(g.error)) return g; }
+      return { ok: false as const, error: 'Could not make a guest just now. Try again.' };
+    };
+    const r = what === 'guest' ? guest() : what === 'signup'
       ? accounts.signUp(m.name, m.password, from, m.adopt, (id) => names.has(id))
       : accounts.signIn(m.name, m.password, from);
-    if (r.ok) { names.set(r.id, r.name); if (what === 'signup') console.log(`New account: ${r.name}${r.id === m.adopt ? ' (took over a browser player)' : ''}`); }
+    if (r.ok) { names.set(r.id, r.name); if (what === 'guest') console.log(`New guest: ${r.name}`); if (what === 'signup') console.log(`New account: ${r.name}${r.id === m.adopt ? ' (took over a browser player)' : ''}`); }
     res.end(JSON.stringify(r));
   });
 }
@@ -407,12 +414,23 @@ const admin: AdminContext = {
       case 'release': { known(); const n = plots.release(id); world.commit(); all({ type: 'players', players: playerList() }); return `${n} plot${n === 1 ? '' : 's'} of ${name}'s given back to the map.`; }
       case 'delete': if (!accounts.remove(id)) throw new Error('No such account.'); for (const c of clients) if (c.id === id) c.ws.close(); return `${name}'s account deleted. Their land is still held under the id; free the plots to release it.`;
       case 'roads': { // mend a lost road: lengths of road put back exactly as given (see world/repair.ts)
-        const pieces = a.pieces as RoadPiece[];
-        if (!Array.isArray(pieces) || !pieces.length || pieces.length > 40 || !pieces.every((p) => ROAD_TYPES[p.type] && [...p.from, ...p.to, p.l0, p.l1, p.lanes].every(Number.isFinite))) throw new Error('Not a list of road pieces.');
+        const pieces = (a.pieces ?? []) as RoadPiece[], remove = ((a.remove ?? []) as number[]).filter((n) => world.net.segs.has(n));
+        if (!Array.isArray(pieces) || (!pieces.length && !remove.length && !a.owner) || pieces.length > 40 || !pieces.every((p) => ROAD_TYPES[p.type] && [...p.from, ...p.to, p.l0, p.l1, p.lanes].every(Number.isFinite))) throw new Error('Not a list of road pieces.');
         save();
         const made = backups.take('manual');
-        const ids = layPieces(world, pieces);
-        return `${ids.length} road segments laid (backed up first as ${made}).`;
+        const ids = layPieces(world, pieces, remove);
+        // `owner`: whose the new pieces are, and (with `claim`) every highway and ramp inside the given box [x0, y0, x1, y1].
+        let claimed = 0;
+        if (typeof a.owner === 'string') {
+          for (const id of ids) world.net.segs.get(id)!.owner = a.owner;
+          const box = a.claim as number[] | undefined;
+          if (Array.isArray(box) && box.length === 4) for (const sg of world.net.segs.values()) {
+            const m = world.net.pointAt(sg, 0.5);
+            if ((sg.type === 'highway' || sg.type === 'ramp') && !sg.owner && m.x >= box[0] && m.x <= box[2] && m.y >= box[1] && m.y <= box[3]) { sg.owner = a.owner; claimed++; }
+          }
+          world.commit();
+        }
+        return `${remove.length} segments removed, ${ids.length} laid, ${claimed} marked as theirs (backed up first as ${made}).`;
       }
       case 'restore': {
         save();

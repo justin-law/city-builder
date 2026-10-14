@@ -181,3 +181,24 @@ describe('height changes along a road', () => {
     expect(w.highwayEnd({ x: at.x + 300, y: at.y + 40 })).toBeNull();
   });
 });
+
+describe('joining two highways end to end', () => {
+  it('finds an end that has ramps on it, and a highway drawn between two ends joins both carriageways', async () => {
+    const { World } = await import('../src/world/world');
+    const { straight } = await import('../src/net/geometry');
+    const { buildLaneGraph } = await import('../src/net/lanes');
+    const w = new World(), y = 200;
+    w.addRoad(straight({ x: 1400, y }, { x: 1900, y }), 'highway', 1);
+    w.addRoad(straight({ x: 2200, y }, { x: 2700, y }), 'highway', 1);
+    // A ramp leaving from the very end of one carriageway, as an interchange at a highway's end does.
+    const end = w.highwayEnd({ x: 1900, y })!;
+    w.net.addRoad(straight({ x: end.arrive.x, y: end.arrive.y }, { x: end.arrive.x + 60, y: end.arrive.y - 80 }), 'ramp', 1, 1, { levelEnd: 0 });
+    expect(w.highwayEnd({ x: 1900, y })).not.toBeNull();
+    w.addRoad(straight({ x: 1900, y }, { x: 2200, y }), 'highway', 1);
+    const g = buildLaneGraph(w.net.snapshot());
+    const edge = (x: number, east: boolean) => g.edges.find((e) => { const q = g.pieces[e.lanes[0]], n = q.x.length - 1; return (q.x[n] > q.x[0]) === east && Math.min(q.x[0], q.x[n]) <= x && Math.max(q.x[0], q.x[n]) >= x; })!.id;
+    const reach = (from: number, to: number) => { const seen = new Set([from]), st = [from]; while (st.length) for (const o of g.edges[st.pop()!].out) if (!seen.has(o)) { seen.add(o); st.push(o); } return seen.has(to); };
+    expect(reach(edge(1500, true), edge(2600, true))).toBe(true);
+    expect(reach(edge(2600, false), edge(1500, false))).toBe(true);
+  });
+});
