@@ -145,8 +145,15 @@ s* = s0 + v·T + v·Δv / (2·√(a_max·b))
 
 - Graph: directed segments (segment + direction). Transitions exist where a
   lane connection joins them.
-- Cost: segment length ÷ live travel speed (an exponential moving average
-  of observed car speeds), plus a junction penalty.
+- Cost: projected seconds, never distance. For each segment and the junction
+  movement out of it, the longer of (a) length ÷ live travel speed (an
+  exponential moving average of observed car speeds, so queues count) and
+  (b) length ÷ speed limit plus what the junction costs on an empty road:
+  the average wait at lights, a full stop at a stop sign, the gap a minor
+  movement waits for, and the time lost slowing for the turn. Carrying
+  straight on along a highway past a ramp costs nothing. So a highway that
+  is out of the way wins whenever it is quicker, and a quiet avenue with a
+  light every block is not mistaken for a fast road.
 - **A\*** with a straight-line / top-speed heuristic. Routes are computed
   when a trip starts and when the network changes.
 

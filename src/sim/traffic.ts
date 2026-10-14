@@ -326,6 +326,7 @@ export class TrafficSim {
       this.edgeSum = new Float64Array(ne);
       this.edgeCnt = new Int32Array(ne);
       this.edgeVol = new Float32Array(ne);
+      this.turn = this.turnCosts();
     }
 
     // ---- building access lanes & spaces
@@ -897,10 +898,39 @@ export class TrafficSim {
 
   // ================================================================ routing
 
-  private edgeCost(e: number): number {
-    const ed = this.g.edges[e];
-    return ed.len / Math.max(1.5, this.edgeSpeed[e]) + 2;
+  /**
+   * Projected seconds to drive `len` metres of edge e and through its junction into its k-th way out: the
+   * time at the speed traffic is doing there now, or the empty-road time plus what the junction costs
+   * (lights, a stop, giving way, slowing for the turn), whichever is longer. Queues show up in the first;
+   * the second is what a quiet road with a light every block is really worth.
+   */
+  private legCost(e: number, k: number, len: number): number {
+    return Math.max(len / Math.max(1.5, this.edgeSpeed[e]), len / this.g.edges[e].speed + this.turn[e][k]);
   }
+
+  /** What each junction movement costs on an empty road, per edge and way out (seconds). */
+  private turnCosts(): Float32Array[] {
+    const g = this.g, P = g.pieces, lose = 1 / IDM.a + 1 / IDM.b;
+    return g.edges.map((ed) => {
+      const out = new Float32Array(ed.out.length).fill(Infinity);
+      for (const l of ed.lanes) for (const c of P[l].out) {
+        const conn = P[c], to = g.edges[P[conn.to].edge], k = ed.out.indexOf(to.id), J = g.junctions[conn.junction];
+        if (k < 0) continue;
+        // Slowing from v to u and picking up again loses (v - u)^2 / 2v (1/a + 1/b) seconds against carrying straight on.
+        const v = Math.min(ed.speed, to.speed), slow = (u: number) => ((Math.max(0, v - u) ** 2) / (2 * v)) * lose;
+        let t = conn.len / Math.max(1.5, conn.speed) + slow(conn.speed);
+        if (J.control === 'signal') {
+          // (red for the other phases' share of the cycle: the average wait, and the stop, for those who meet it)
+          const n = Math.max(2, J.phases), red = (n - 1) / n, cycle = n * ((SIG.minGreen + SIG.maxGreen) / 3 + SIG.amber + SIG.allRed);
+          t += (red * red * cycle) / 2 + red * (slow(0) - slow(conn.speed));
+        } else if (J.control === 'stop') t += slow(0) - slow(conn.speed) + 2;
+        else if (conn.conflicts.some((o) => P[o].prio > conn.prio)) t += conn.merge ? MERGE_GAP / 2 : GAP; // giving way
+        out[k] = Math.min(out[k], t);
+      }
+      return out.map((t) => (t === Infinity ? 2 : t));
+    });
+  }
+  private turn: Float32Array[] = [];
 
   /** A* from (lane, s) starts to any goal; returns the edge sequence and the chosen start/goal. */
   private findRoute(starts: { lane: number; s: number; penalty: number }[], goals: Goal[]): { route: Int32Array; start: number; goal: Goal } | null {
@@ -930,9 +960,9 @@ export class TrafficSim {
           if (c < bestTotal) { bestTotal = c; bestGoal = go; bestEnd = -2 - k; bestStart = k; }
         }
       }
-      const toEnd = (edges[e].len - st.s) / sp + st.penalty;
-      for (const e2 of edges[e].out) {
-        const c = toEnd + 2;
+      const out = edges[e].out;
+      for (let j = 0; j < out.length; j++) {
+        const e2 = out[j], c = this.legCost(e, j, edges[e].len - st.s) + st.penalty;
         if (c < cost(e2)) { set(e2, c, -2 - k, k); heap.push(c + this.h(e2, gx, gy), e2); }
       }
     });
@@ -944,8 +974,9 @@ export class TrafficSim {
         const c = ge + go.s / Math.max(1.5, this.edgeSpeed[e]) + go.penalty;
         if (c < bestTotal) { bestTotal = c; bestGoal = go; bestEnd = e; bestStart = startOf[e]; }
       }
-      const through = ge + this.edgeCost(e);
-      for (const e2 of edges[e].out) {
+      const out = edges[e].out;
+      for (let j = 0; j < out.length; j++) {
+        const e2 = out[j], through = ge + this.legCost(e, j, edges[e].len);
         if (through < cost(e2)) { set(e2, through, e, startOf[e]); heap.push(through + this.h(e2, gx, gy), e2); }
       }
     }
