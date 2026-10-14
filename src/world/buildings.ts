@@ -151,7 +151,8 @@ interface KindInfo {
   jobs: number;
   households: number;
   cost: number;
-  layout(b: Building, rnd: () => number): void;
+  /** `seed`: the building's own (kinds that come in brands take theirs from it, in turn). */
+  layout(b: Building, rnd: () => number, seed: number): void;
 }
 
 // Suburban siding and shingles.
@@ -874,8 +875,8 @@ const LANE = '#3b3f4b', CURB = '#d6d0c2';
  * Fast food, every one with a drive-through: a lane enters on the right, wraps
  * round the back past a menu board, and leaves past the pickup window on the left.
  */
-function fastFoodLayout(b: Building, rnd: () => number): void {
-  const f = FAST_FOOD[(rnd() * FAST_FOOD.length) | 0];
+function fastFoodLayout(b: Building, rnd: () => number, seed = 0): void {
+  const f = FAST_FOOD[turn(seed, FAST_FOOD.length)];
   const w = 12 + rnd() * 2, d = 10 + rnd() * 1.5;
   b.blocks.push({ u: 6, v: 30, w, d, h: f.type === 'flat' ? 4.4 : 4.8, color: f.wall, roof: f.type, rise: 2, roofColor: f.roof });
   if (f.type === 'flat') b.blocks.push({ u: 6, v: 30, w: w + 0.4, d: d + 0.4, h: 0.9, y0: 4.4, color: f.roof, plain: true });
@@ -904,6 +905,127 @@ function fastFoodLayout(b: Building, rnd: () => number): void {
   ];
   b.sign = { text: f.name, bg: f.bg, fg: f.fg };
 }
+
+// ---- chains: supercenters and gas stations come in brands, each with its own building
+
+/** Which of n looks a building with this seed gets: they come round in turn, so a town gets all of them. */
+const turn = (seed: number, n: number) => (((seed | 0) % n) + n) % n;
+
+const SUPERCENTERS = ['MEGAMART', 'COSTLO WHOLESALE', 'BULLSEYE', 'HAMMER DEPOT'];
+const GAS_BRANDS = ['GULP GAS', 'SHALE', "PETRO PETE'S", 'QUIK-N-GO'];
+
+/** The brand a building of this kind and seed will be (for kinds that come in brands). */
+export function brandOf(kind: BuildingKind, seed: number): string | null {
+  const list = kind === 'megamart' ? SUPERCENTERS : kind === 'gas' ? GAS_BRANDS : kind === 'burger' ? FAST_FOOD.map((f) => f.name) : null;
+  return list ? list[turn(seed, list.length)] : null;
+}
+
+/** A canopy on four posts (a fuel court, a garden centre's shade). */
+function canopy(b: Building, u: number, v: number, w: number, d: number, y: number, color: string): void {
+  b.blocks.push({ u, v, w, d, h: 1, y0: y, color, plain: true });
+  for (const su of [-1, 1]) for (const sv of [-1, 1]) b.blocks.push({ u: u + su * (w / 2 - 0.8), v: v + sv * (d / 2 - 0.8), w: 0.5, d: 0.5, h: y, color: '#d8d8d2', plain: true });
+}
+
+/**
+ * Supercenters, by chain. All of them: a big box at the back of a big car
+ * park, with a service drive and two loading docks round the side.
+ */
+function supercenterLayout(b: Building, _rnd: () => number, seed = 0): void {
+  const brand = turn(seed, SUPERCENTERS.length);
+  let lot = 82; // how far right the car park runs
+  if (brand === 0) {
+    // MegaMart: the blue box with a yellow porch.
+    b.blocks.push({ u: 0, v: 112, w: 120, d: 70, h: 11, color: '#2f63b8', roof: 'flat' });
+    b.blocks.push({ u: 0, v: 76, w: 34, d: 4, h: 13, color: '#f4c430', roof: 'flat' });
+    b.sign = { text: 'MEGAMART', bg: '#2f63b8', fg: '#f4c430' };
+  } else if (brand === 1) {
+    // Costlo Wholesale: a plain pale warehouse with a red stripe, the way in at one corner, a tyre centre at the
+    // other, and the members' fuel court out in the car park.
+    b.blocks.push({ u: 0, v: 112, w: 126, d: 70, h: 12, color: '#e4e1d8', roof: 'flat' });
+    b.blocks.push({ u: 0, v: 76.8, w: 126.4, d: 0.5, h: 1.5, y0: 9.4, color: '#d2232a', plain: true });
+    b.blocks.push({ u: 0, v: 76.8, w: 126.4, d: 0.5, h: 0.5, y0: 8.6, color: '#1f4f9c', plain: true });
+    b.blocks.push({ u: 48, v: 74, w: 26, d: 8, h: 8.5, color: '#c7c3b8', roof: 'flat' }); // entrance
+    b.blocks.push({ u: -46, v: 74.5, w: 24, d: 5, h: 6, color: '#b9b5aa', roof: 'flat', plain: true }); // tyre centre
+    for (const du of [-8, -2.7, 2.7, 8]) b.blocks.push({ u: -46 + du, v: 71.9, w: 4, d: 0.2, h: 3.6, color: '#3d4350', plain: true });
+    lot = 40;
+    b.paved.push({ u: 62, v: 41, w: 40, d: 66 });
+    canopy(b, 62, 30, 26, 30, 5, '#d2232a');
+    for (const du of [-8, 0, 8]) for (const dv of [-9, 0, 9]) b.blocks.push({ u: 62 + du, v: 30 + dv, w: 0.9, d: 3, h: 1.5, color: '#eeeeea', plain: true }); // pumps
+    b.sign = { text: 'COSTLO WHOLESALE', bg: '#ffffff', fg: '#d2232a' };
+  } else if (brand === 2) {
+    // Bullseye: red box, a tall cream entrance, and a row of red balls to keep cars off the pavement.
+    b.blocks.push({ u: 0, v: 114, w: 116, d: 64, h: 10, color: '#c8102e', roof: 'flat' });
+    b.blocks.push({ u: -26, v: 79, w: 42, d: 6, h: 12.5, color: '#f4efe6', roof: 'flat' });
+    b.blocks.push({ u: 30, v: 81.6, w: 60, d: 0.5, h: 1.6, y0: 6.6, color: '#f4efe6', plain: true });
+    for (let u = -44; u <= -8; u += 4) b.blocks.push({ u, v: 73.5, w: 1.2, d: 1.2, h: 1.2, color: '#c8102e', plain: true });
+    b.trees = [{ u: 12, v: 78, s: 0.9 }, { u: 26, v: 78, s: 1 }, { u: 40, v: 78, s: 0.9 }, { u: 54, v: 78, s: 1 }];
+    b.sign = { text: 'BULLSEYE', bg: '#c8102e', fg: '#ffffff' };
+  } else {
+    // Hammer Depot: a tan shed under an orange band, a lumber canopy on the front, and a fenced garden centre beside it.
+    b.blocks.push({ u: -12, v: 112, w: 98, d: 70, h: 11.5, color: '#d8d0bd', roof: 'flat' });
+    b.blocks.push({ u: -12, v: 76.8, w: 98.4, d: 0.5, h: 2.2, y0: 8.6, color: '#f96302', plain: true });
+    canopy(b, -44, 72.5, 26, 8, 6, '#f96302');
+    for (let k = 0; k < 4; k++) b.blocks.push({ u: -52 + k * 5.4, v: 73, w: 4, d: 2.4, h: 1.6, color: k % 2 ? '#c9a66b' : '#b98f52', plain: true }); // stacked timber
+    b.blocks.push({ u: 56, v: 112, w: 34, d: 70, h: 0.08, color: '#a9ad9c', plain: true }); // garden centre yard
+    canopy(b, 56, 126, 30, 38, 5.5, '#2f7d4f');
+    for (const [u, v, w, d] of [[56, 77.2, 34, 0.3], [72.9, 112, 0.3, 70], [56, 146.8, 34, 0.3]]) b.blocks.push({ u, v, w, d, h: 2.6, color: '#3f4a45', plain: true }); // fence
+    for (let r = 0; r < 4; r++) for (let k = 0; k < 5; k++) b.blocks.push({ u: 44 + k * 6, v: 82 + r * 6, w: 4, d: 2.2, h: 0.9, color: ['#3f9c4a', '#5cab3e', '#c85a8a', '#e0b23a'][(r + k) % 4], plain: true }); // plants
+    b.sign = { text: 'HAMMER DEPOT', bg: '#f96302', fg: '#ffffff' };
+  }
+  stallRows(b, -82, lot, 8, 74);
+  // Goods come in round the side: a service drive and two loading docks.
+  b.paved.push({ u: -73, v: 113, w: 12, d: 74 });
+  dock(b, -76, 106, 1);
+  dock(b, -70.4, 106, 1);
+}
+
+/** Gas stations, by brand: a canopy over the pumps (raised on posts when drawn) and a shop, on a paved lot. */
+function gasLayout(b: Building, _rnd: () => number, seed = 0): void {
+  const brand = turn(seed, GAS_BRANDS.length);
+  b.paved.push({ u: 0, v: 20, w: 42, d: 38 });
+  const pumps = (us: number[], vs: number[], along: boolean) => {
+    for (const u of us) for (const v of vs) {
+      b.blocks.push({ u: u + (along ? 0 : 2.6), v: v + (along ? 3 : 0), w: along ? 2.4 : 0.8, d: along ? 0.8 : 2.4, h: 1.5, color: '#eeeeea', plain: true });
+      b.spaces.push(localSpace(b, u, v, 1));
+    }
+  };
+  if (brand === 0) {
+    b.blocks.push({ u: 0, v: 16, w: 24, d: 12, h: 0.6, color: '#1fa37a', roof: 'flat' }); // canopy
+    b.blocks.push({ u: 0, v: 33, w: 16, d: 8, h: 4, color: '#f2f2ee', roof: 'flat' });
+    pumps([-8, 0, 8], [12, 20], false);
+    b.sign = { text: 'GULP GAS', bg: '#1fa37a', fg: '#ffffff' };
+  } else if (brand === 1) {
+    // Shale: a long yellow canopy edged in red, and a shop with a red fascia.
+    b.blocks.push({ u: 0, v: 15, w: 30, d: 11, h: 0.6, color: '#f7d117', roof: 'flat' });
+    b.blocks.push({ u: 0, v: 9.4, w: 30, d: 0.3, h: 1, y0: 4.4, color: '#d8232a', plain: true });
+    b.blocks.push({ u: 0, v: 33, w: 22, d: 9, h: 4.2, color: '#f6f0dc', roof: 'flat' });
+    b.blocks.push({ u: 0, v: 33, w: 22.4, d: 9.4, h: 1, y0: 4.2, color: '#d8232a', plain: true });
+    pumps([-9, 0, 9], [11, 19], false);
+    b.sign = { text: 'SHALE', bg: '#f7d117', fg: '#d8232a' };
+  } else if (brand === 2) {
+    // Petro Pete's: blue canopy, a small shop, and a car wash tunnel beside it.
+    b.blocks.push({ u: -4, v: 15, w: 26, d: 12, h: 0.6, color: '#1f5fbf', roof: 'flat' });
+    b.blocks.push({ u: -8, v: 33, w: 14, d: 8, h: 4, color: '#eef2f6', roof: 'flat' });
+    b.blocks.push({ u: -8, v: 33, w: 14.4, d: 8.4, h: 1, y0: 4, color: '#1f5fbf', plain: true });
+    b.blocks.push({ u: 14, v: 30, w: 7, d: 16, h: 4.4, color: '#dfe6ee', roof: 'flat', plain: true }); // car wash
+    b.blocks.push({ u: 14, v: 21.9, w: 4.4, d: 0.2, h: 3.2, color: '#2a3344', plain: true });
+    b.blocks.push({ u: 14, v: 21.8, w: 7.2, d: 0.3, h: 1, y0: 3.4, color: '#35b6e8', plain: true });
+    pumps([-12, -4, 4], [11, 19], false);
+    b.sign = { text: "PETRO PETE'S", bg: '#1f5fbf', fg: '#ffffff' };
+  } else {
+    // Quik-N-Go: more shop than pumps. The canopy runs away from the road down one side, a big store on the other.
+    b.blocks.push({ u: -10, v: 19, w: 13, d: 26, h: 0.6, color: '#d2232a', roof: 'flat' });
+    b.blocks.push({ u: 11, v: 23, w: 17, d: 26, h: 4.8, color: '#f4f1ea', roof: 'flat' });
+    b.blocks.push({ u: 11, v: 23, w: 17.4, d: 26.4, h: 1.1, y0: 4.8, color: '#d2232a', plain: true });
+    b.blocks.push({ u: 2.4, v: 23, w: 0.3, d: 10, h: 1.1, y0: 3, color: '#f2b134', plain: true }); // awning over the door
+    pumps([-13, -7], [10, 19, 28], true);
+    b.sign = { text: 'QUIK-N-GO', bg: '#d2232a', fg: '#ffffff' };
+  }
+}
+
+const POWER_NAMES = ['SPRAWL POWER & LIGHT', 'TRI-COUNTY ELECTRIC', 'VALLEY GENERATING CO.'];
+const WATER_NAMES = ['REGIONAL WATER', 'CLEARWATER WORKS', 'MUNICIPAL WATER DISTRICT'];
+const LANDFILL_NAMES = ['COUNTY LANDFILL', 'MOUNT TRASHMORE', 'REGIONAL WASTE AUTHORITY'];
 
 const OFFICE_NAMES: [string, string, string][] = [
   ['SYNERGY PARK', '#20303c', '#e8f2f8'], ['PARADIGM POINTE', '#2f4f8f', '#ffffff'], ['LEVERAGE CAMPUS', '#1f6a5a', '#eafff6'], ['CUBICLE COMMONS', '#4a4e5c', '#ffd23f'],
@@ -994,11 +1116,12 @@ function factoryLayout(b: Building, rnd: () => number): void {
 
 /** A power station: turbine hall, two tall banded stacks, a switchyard out front. */
 function powerLayout(b: Building, rnd: () => number): void {
-  b.blocks.push({ u: 8, v: 62, w: 62, d: 34, h: 18, color: '#b9bec4', roof: 'flat', windows: 'bands', glass: '#5b6b7d' });
+  const hall = ['#b9bec4', '#c9bfae', '#a9b4bd'][(rnd() * 3) | 0], band = ['#c8443a', '#2f6fa8', '#d9822b'][(rnd() * 3) | 0], power = POWER_NAMES[(rnd() * POWER_NAMES.length) | 0];
+  b.blocks.push({ u: 8, v: 62, w: 62, d: 34, h: 18, color: hall, roof: 'flat', windows: 'bands', glass: '#5b6b7d' });
   b.blocks.push({ u: -36, v: 58, w: 22, d: 22, h: 9, color: '#cfd3d8', roof: 'flat', plain: true });
   for (const u of [22, 36]) {
     b.blocks.push({ u, v: 88, w: 4.6, d: 4.6, h: 46, color: '#d9d5cc', plain: true });
-    for (const y of [34, 40]) b.blocks.push({ u, v: 88, w: 4.9, d: 4.9, h: 3, y0: y, color: '#c8443a', plain: true });
+    for (const y of [34, 40]) b.blocks.push({ u, v: 88, w: 4.9, d: 4.9, h: 3, y0: y, color: band, plain: true });
   }
   b.blocks.push({ u: 14, v: 24, w: 54, d: 20, h: 0.07, color: '#9a968c', plain: true }); // switchyard gravel
   for (let k = 0; k < 6; k++) {
@@ -1010,7 +1133,7 @@ function powerLayout(b: Building, rnd: () => number): void {
   stallRows(b, -52, -26, 3, 24);
   b.trees = [];
   for (let u = -b.w / 2 + 6; u < b.w / 2 - 4; u += 16) b.trees.push({ u, v: b.d - 3, s: 0.9 + rnd() * 0.3 });
-  b.sign = { text: 'SPRAWL POWER & LIGHT', bg: '#20303c', fg: '#ffd23f' };
+  b.sign = { text: power, bg: '#20303c', fg: '#ffd23f' };
 }
 
 /** A water works: settling basins, a pump house and a tank on legs. */
@@ -1019,7 +1142,8 @@ function waterworksLayout(b: Building, rnd: () => number): void {
     b.blocks.push({ u, v, w: 22, d: 22, h: 1.2, color: '#c9c3b6', plain: true });
     b.blocks.push({ u, v, w: 19.5, d: 19.5, h: 0.2, y0: 1.2, color: '#4fa9d6', plain: true });
   }
-  b.blocks.push({ u: 34, v: 36, w: 18, d: 14, h: 6.5, color: '#e3dccb', roof: 'hip', rise: 2.2, roofColor: '#5b7f9a' });
+  const tile = ['#5b7f9a', '#8e4a3a', '#4f6f58'][(rnd() * 3) | 0], water = WATER_NAMES[(rnd() * WATER_NAMES.length) | 0];
+  b.blocks.push({ u: 34, v: 36, w: 18, d: 14, h: 6.5, color: ['#e3dccb', '#d9c7a0', '#c9d3d8'][(rnd() * 3) | 0], roof: rnd() < 0.5 ? 'hip' : 'gable', rise: 2.2, roofColor: tile });
   for (const [du, dv] of [[-3, -3], [3, -3], [3, 3], [-3, 3]]) b.blocks.push({ u: 36 + du, v: 64 + dv, w: 0.7, d: 0.7, h: 16, color: '#9aa0a6', plain: true });
   b.blocks.push({ u: 36, v: 64, w: 11, d: 11, h: 6, y0: 16, color: '#dfe6ea', plain: true });
   b.blocks.push({ u: 36, v: 64, w: 11.3, d: 11.3, h: 1.2, y0: 18, color: '#4f93c4', plain: true });
@@ -1027,7 +1151,7 @@ function waterworksLayout(b: Building, rnd: () => number): void {
   for (const u of [28, 31, 34, 37, 40]) b.spaces.push(localSpace(b, u, 12, 1));
   b.trees = [];
   for (let u = -b.w / 2 + 6; u < b.w / 2 - 4; u += 14) b.trees.push({ u, v: b.d - 3, s: 0.9 + rnd() * 0.3 });
-  b.sign = { text: 'REGIONAL WATER', bg: '#2f6fa8', fg: '#ffffff' };
+  b.sign = { text: water, bg: '#2f6fa8', fg: '#ffffff' };
 }
 
 /** A landfill: terraces of capped rubbish, an open working face, a gatehouse and a weighbridge. */
@@ -1040,7 +1164,7 @@ function landfillLayout(b: Building, rnd: () => number): void {
   b.blocks.push({ u: -30, v: 10, w: 4, d: 14, h: 0.12, color: '#8d9198', plain: true }); // weighbridge
   b.paved.push({ u: -30, v: 13, w: 34, d: 26 });
   for (const u of [-44, -41, -38]) b.spaces.push(localSpace(b, u, 22, 1));
-  b.sign = { text: 'COUNTY LANDFILL', bg: '#5a5248', fg: '#f4efe0' };
+  b.sign = { text: LANDFILL_NAMES[(rnd() * LANDFILL_NAMES.length) | 0], bg: '#5a5248', fg: '#f4efe0' };
 }
 
 const SHOP_FRONTS = ['#d9c7a0', '#7a9c8e', '#c46d5e', '#e0b25a', '#6f7fa8', '#cdb9a0', '#8fa9c4', '#d98f6a'];
@@ -1269,7 +1393,8 @@ export const KINDS: Record<BuildingKind, KindInfo> = {
     layout(b, rnd) {
       // Three narrow brick houses sharing walls, two cars squeezed in behind.
       const bricks = ['#a4553f', '#b86a4b', '#8e4a3a', '#c07a5a', '#9c5d4a'];
-      for (let k = 0; k < 3; k++) b.blocks.push({ u: -10 + k * 10, v: 8, w: 9.6, d: 11, h: 8 + rnd() * 3, color: bricks[(rnd() * bricks.length) | 0], roof: 'flat' });
+      const roofs = ['#4a4f58', '#5d4a42', '#3f4a52'], pitched = rnd() < 0.5; // a terrace is all flat roofs or all gables
+      for (let k = 0; k < 3; k++) b.blocks.push({ u: -10 + k * 10, v: 8, w: 9.6, d: 11, h: 8 + rnd() * 3, color: bricks[(rnd() * bricks.length) | 0], roof: pitched ? 'gable' : 'flat', rise: 2.2, roofColor: roofs[(rnd() * roofs.length) | 0] });
       b.paved.push({ u: 0, v: 21, w: 26, d: 8, noApron: true });
       for (const u of [-9, -3, 3, 9]) b.spaces.push(localSpace(b, u, 21, 1));
     },
@@ -1299,17 +1424,8 @@ export const KINDS: Record<BuildingKind, KindInfo> = {
     layout: smallOfficeLayout,
   },
   megamart: {
-    name: 'MegaMart Supercenter', w: 170, d: 150, jobs: 160, households: 0, cost: 60000,
-    layout(b) {
-      b.blocks.push({ u: 0, v: 112, w: 120, d: 70, h: 11, color: '#2f63b8', roof: 'flat' });
-      b.blocks.push({ u: 0, v: 76, w: 34, d: 4, h: 13, color: '#f4c430', roof: 'flat' });
-      stallRows(b, -82, 82, 8, 74);
-      // Goods come in round the side: a service drive and two loading docks.
-      b.paved.push({ u: -73, v: 113, w: 12, d: 74 });
-      dock(b, -76, 106, 1);
-      dock(b, -70.4, 106, 1);
-      b.sign = { text: 'MEGAMART', bg: '#2f63b8', fg: '#f4c430' };
-    },
+    name: 'Supercenter', w: 170, d: 150, jobs: 160, households: 0, cost: 60000,
+    layout: supercenterLayout,
   },
   office: {
     name: 'Office Park', w: 130, d: 120, jobs: 380, households: 0, cost: 45000,
@@ -1324,14 +1440,8 @@ export const KINDS: Record<BuildingKind, KindInfo> = {
     layout: fastFoodLayout,
   },
   gas: {
-    name: 'Gulp Gas', w: 44, d: 40, jobs: 6, households: 0, cost: 8000,
-    layout(b) {
-      b.paved.push({ u: 0, v: 20, w: 42, d: 38 });
-      b.blocks.push({ u: 0, v: 16, w: 24, d: 12, h: 0.6, color: '#1fa37a', roof: 'flat' }); // canopy (raised below)
-      b.blocks.push({ u: 0, v: 33, w: 16, d: 8, h: 4, color: '#f2f2ee', roof: 'flat' });
-      for (const u of [-8, 0, 8]) for (const v of [12, 20]) b.spaces.push(localSpace(b, u, v, 1));
-      b.sign = { text: 'GULP GAS', bg: '#1fa37a', fg: '#ffffff' };
-    },
+    name: 'Gas Station', w: 44, d: 40, jobs: 6, households: 0, cost: 8000,
+    layout: gasLayout,
   },
 };
 
@@ -1358,7 +1468,7 @@ export function planBuilding(net: RoadNetwork, kind: BuildingKind, seg: RSeg, t:
   };
   let s = mixSeed(seed);
   const rnd = () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296);
-  info.layout(b, rnd);
+  info.layout(b, rnd, seed);
   if ((kind === 'shops' || kind === 'storefront' || kind === 'walkup' || kind === 'apartments' || kind === 'tower') && (seg.type === 'street' || seg.type === 'avenue')) kerbside(b);
   return b;
 }
@@ -1376,7 +1486,7 @@ export function planBuildingFacing(kind: BuildingKind, front: V2, out: V2, acces
   };
   let s = mixSeed(seed);
   const rnd = () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296);
-  info.layout(b, rnd);
+  info.layout(b, rnd, seed);
   return b;
 }
 

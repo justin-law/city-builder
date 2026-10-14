@@ -5,7 +5,7 @@ import { JUNCTION_TOOLS, type JunctionTool, type Tools, type ToolId } from '../i
 import { ROAD_TYPES, type RoadTypeId } from '../net/roadTypes';
 import type { SimStats } from '../sim/traffic';
 import type { JunctionInfo } from '../sim/report';
-import { type BuildingKind, centreOf, KINDS } from '../world/buildings';
+import { brandOf, type BuildingKind, centreOf, KINDS } from '../world/buildings';
 import { INTERCHANGES, type InterchangeKind } from '../world/interchange';
 import { LEVEL_NAMES, MAX_LEVEL } from '../config';
 import type { World } from '../world/world';
@@ -274,8 +274,9 @@ export class Hud {
       tile('utilityTools', 'tool', k, `<b>${KINDS[k].name}</b><small>$${fmt(KINDS[k].cost)}</small>`, `$${fmt(KINDS[k].cost)} to build, $${fmt(RATES.utility[k] ?? 0)} a game day to run. ${k === 'waterworks' ? 'Clean.' : 'Pollutes: mind which way the wind blows (east).'}`);
     }
     tile('placeTools', 'tool', 'subdivide', '<b>Subdivision</b><small>houses on a road</small>', 'Click a road to line both sides with houses (and zone it low-density residential)');
-    for (const k of ['storefront', 'shops', 'burger', 'gas', 'strip', 'megamart', 'smalloffice', 'office', 'warehouse', 'factory'] as BuildingKind[]) {
-      tile('placeTools', 'tool', k, `<b>${KINDS[k].name}</b><small>${KINDS[k].jobs} jobs</small>`, `${KINDS[k].jobs} jobs. Free in a sandbox; online, $${fmt(placeCost(k))} to bring it in ahead of demand.`);
+    for (const k of ['house', 'rowhouse', 'walkup', 'apartments', 'storefront', 'shops', 'burger', 'gas', 'strip', 'megamart', 'smalloffice', 'office', 'tower', 'warehouse', 'factory', 'school'] as BuildingKind[]) {
+      const n = KINDS[k].households, size = n ? `${n} ${n === 1 ? 'home' : 'homes'}` : `${KINDS[k].jobs} jobs`;
+      tile('placeTools', 'tool', k, `<b>${KINDS[k].name}</b><small>${size}</small>`, `${size}. Free in a sandbox; online, $${fmt(placeCost(k))} to bring it in ahead of demand.`);
     }
     // One listener for every tile, and one for the dock.
     $('tray').addEventListener('click', (e) => {
@@ -358,6 +359,9 @@ export class Hud {
     $('ixBuild').classList.toggle('hidden', t.tool !== 'connect' || typeof t.connection() === 'string');
     $('ixFlip').textContent = t.tool === 'connect' ? (t.ixFlip ? 'Loops' : 'Flyovers') : 'Flip';
     $('brushOpts').classList.toggle('hidden', t.tool !== 'fill' && t.tool !== 'dig');
+    const placing = t.tool in KINDS;
+    $('styleOpts').classList.toggle('hidden', !placing);
+    if (placing) $('styleName').textContent = brandOf(t.tool as BuildingKind, t.style) ?? '';
     $('cancelBtn').classList.toggle('hidden', t.tool === 'inspect');
     // The Build / Move switch: for fingers, once one has touched the map (or on a phone-sized window), with a tool in hand.
     $('modeBtn').classList.toggle('hidden', t.tool === 'inspect' || !(t.touched || window.innerWidth <= 720));
@@ -384,6 +388,7 @@ export class Hud {
     $('bridgeBtn').addEventListener('click', () => t.cycleBridge());
     $('ixFlip').addEventListener('click', () => t.flipInterchange());
     $('ixBuild').addEventListener('click', () => t.buildConnection());
+    $('styleBtn').addEventListener('click', () => { t.nextStyle(); this.onToolChange(); });
     $('ixSmaller').addEventListener('click', () => t.sizeInterchange(-0.1));
     $('ixBigger').addEventListener('click', () => t.sizeInterchange(0.1));
     $('brushSmaller').addEventListener('click', () => t.setBrush(t.brush - 4));

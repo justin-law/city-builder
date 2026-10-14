@@ -56,6 +56,9 @@ export class Tools {
   ixScale = 1;
   /** Zone the Zone tool paints ('none' clears zoning). */
   zoneType: ZoneId | 'none' = 'res-low';
+  /** Which look (or brand) the building in hand will have: the preview shows it, Next style moves on. */
+  style = (Math.random() * 1000) | 0;
+  nextStyle(): void { this.style++; this.refresh(); }
   private zonePainted = 0;
   /** Radius of the Fill and Dig brushes, in metres ([ and ] change it). */
   brush = 24;
@@ -469,6 +472,7 @@ export class Tools {
       else { if (this.tool !== 'inspect') this.setTool('inspect'); this.ev.onEscape?.(); }
       this.refresh();
     }
+    else if (k === 'n' && this.tool in KINDS) { this.nextStyle(); this.ev.onToolChange(); }
     else if (k === 'c' && this.tool === 'road') { this.curve = !this.curve; this.pts = this.pts.slice(0, 1); this.ev.onToolChange(); this.refresh(); }
     else if ((k === ']' || k === '[') && (this.tool === 'interchange' || this.tool === 'connect')) this.sizeInterchange(k === ']' ? 0.1 : -0.1);
     else if (k === 'enter' && this.tool === 'connect') this.buildConnection();
@@ -829,7 +833,7 @@ export class Tools {
         break;
       }
       default: {
-        const plan = w.planAt(this.tool as BuildingKind, p);
+        const plan = w.planAt(this.tool as BuildingKind, p, this.style);
         if (!plan) { this.ev.onMessage('Must face a street, avenue or stroad', true); break; }
         if (!plan.ok) { this.ev.onMessage('Blocked by a road or another lot', true); break; }
         const centre = centreOf(plan.b);
@@ -840,6 +844,7 @@ export class Tools {
           if (pay) { this.ev.onMessage(pay, true); break; }
         }
         w.place(plan.b);
+        this.style++; // (the next one differs)
         w.commit();
         this.ev.onMessage(`${plan.b.sign?.text ?? plan.b.kind} opened with ${plan.b.spaces.length} parking spaces`);
       }
@@ -884,7 +889,7 @@ export class Tools {
         this.ev.onMessage(this.pts.length === 1 ? 'First stop placed. Add more stops, then click the first stop again to close the loop.' : `Stop ${this.pts.length} placed`);
         return;
       }
-      default: send({ t: 'place', kind: this.tool as BuildingKind, p });
+      default: send({ t: 'place', kind: this.tool as BuildingKind, p, seed: this.style++ });
     }
   }
 
@@ -1042,7 +1047,7 @@ export class Tools {
       return;
     }
     if (this.tool !== 'inspect' && this.tool !== 'claim') {
-      const plan = w.planAt(this.tool as BuildingKind, p);
+      const plan = w.planAt(this.tool as BuildingKind, p, this.style);
       if (plan) this.lot(plan.b, plan.ok ? GOOD : BAD);
     }
   }
@@ -1223,4 +1228,4 @@ export class Tools {
   }
 }
 
-const KIND_NAMES: Record<string, string> = { house: 'Home', rowhouse: 'Rowhouse block', apartments: 'Apartment block', megamart: 'MegaMart', office: 'Office park', tower: 'Office tower', strip: 'Strip mall', shops: 'Shop row', burger: 'Fast food', gas: 'Gas station', school: 'High school', warehouse: 'Warehouse', factory: 'Factory', power: 'Power station', waterworks: 'Water works', landfill: 'Landfill', smalloffice: 'Small offices', storefront: 'Storefronts', walkup: 'Walk-up apartments' };
+const KIND_NAMES: Record<string, string> = { house: 'Home', rowhouse: 'Rowhouse block', apartments: 'Apartment block', megamart: 'Supercenter', office: 'Office park', tower: 'Office tower', strip: 'Strip mall', shops: 'Shop row', burger: 'Fast food', gas: 'Gas station', school: 'High school', warehouse: 'Warehouse', factory: 'Factory', power: 'Power station', waterworks: 'Water works', landfill: 'Landfill', smalloffice: 'Small offices', storefront: 'Storefronts', walkup: 'Walk-up apartments' };

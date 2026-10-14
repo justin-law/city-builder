@@ -125,6 +125,7 @@ button.stat:active { transform: none; box-shadow: var(--inset); }
 #zoneTools .sw, #terrainTools .sw { box-shadow: 0 0 0 1px rgba(26, 48, 78, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.45); border-radius: 2px; }
 .level { background: var(--well); border: 1px solid var(--line); border-radius: 6px; box-shadow: var(--inset); }
 .level b { font: 600 13px/1 var(--cond); letter-spacing: 0.06em; text-transform: uppercase; color: #17324d; }
+#placeTools { max-width: 1010px; }
 /* The two that end what you are doing: say so. */
 #act { display: flex; gap: 12px; justify-content: center; }
 #act:not(:has(> :not(.hidden))) { display: none; }

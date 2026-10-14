@@ -39,7 +39,7 @@ const SUBDIVISION_NAMES = [
   'Whispering Pines Estates', 'Eagle Crest', 'Meadowbrook Commons', 'Fox Run', 'Willow Creek Reserve', 'Stonegate',
   'Heritage Oaks', 'Sunset Ridge', 'The Preserve at Quail Hollow', 'Brookfield Glen', 'Autumn Chase', 'Copper Canyon Villas',
 ];
-const BRAND: Record<BuildingKind, string> = { house: 'A developer', rowhouse: 'A developer', apartments: 'A developer', megamart: 'MegaMart', office: 'SYNERGY PARK', tower: 'A developer', strip: 'A mall developer', shops: 'Main Street', burger: 'A fast-food chain', gas: 'Gulp Gas', school: 'The school district', warehouse: 'A logistics firm', factory: 'A manufacturer', power: 'The power company', waterworks: 'The water board', landfill: 'The county', smalloffice: 'A local firm', storefront: 'Main Street', walkup: 'A developer' };
+const BRAND: Record<BuildingKind, string> = { house: 'A developer', rowhouse: 'A developer', apartments: 'A developer', megamart: 'A supercenter chain', office: 'SYNERGY PARK', tower: 'A developer', strip: 'A mall developer', shops: 'Main Street', burger: 'A fast-food chain', gas: 'Gulp Gas', school: 'The school district', warehouse: 'A logistics firm', factory: 'A manufacturer', power: 'The power company', waterworks: 'The water board', landfill: 'The county', smalloffice: 'A local firm', storefront: 'Main Street', walkup: 'A developer' };
 
 /** Households per store before another one opens. */
 const RETAIL_PER: Partial<Record<BuildingKind, number>> = { gas: 90, burger: 120, shops: 110, storefront: 140, strip: 170, megamart: 450 };
@@ -506,8 +506,8 @@ export class Growth {
       if (need.type === 'lanes' && need.lanes > ROAD_TYPES[seg.type].maxLanes) continue;
       const text = kind === 'megamart'
         ? need.type === 'lanes'
-          ? `MegaMart wants to open a Supercenter here if you widen the ${name} to ${need.lanes} lanes each way. "Our customers deserve one more lane."`
-          : `MegaMart will build a Supercenter here if there's a highway interchange within 900 m. "We go where the off-ramps go."`
+          ? `A big-box chain wants to open a supercenter here if you widen the ${name} to ${need.lanes} lanes each way. "Our customers deserve one more lane."`
+          : `A big-box chain will build a supercenter here if there's a highway interchange within 900 m. "We go where the off-ramps go."`
         : need.type === 'lanes'
           ? `SYNERGY PARK will bring ${KINDS.office.jobs} jobs here if the ${name} gets ${need.lanes} lanes each way. "Our associates refuse to sit in traffic."`
           : `SYNERGY PARK will bring ${KINDS.office.jobs} jobs here if you build an interchange within 900 m. "Synergy requires on-ramps."`;

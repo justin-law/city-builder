@@ -458,14 +458,14 @@ export class World {
   // ------------------------------------------------------------ buildings
 
   /** Plan a building near point p, facing the nearest road that allows access. */
-  planAt(kind: BuildingKind, p: V2): { b: Building; ok: boolean } | null {
+  planAt(kind: BuildingKind, p: V2, seed = this.seed): { b: Building; ok: boolean } | null {
     const info = KINDS[kind];
     const hit = this.net.nearestSeg(p, Math.max(info.d, 40), (s) => ROAD_TYPES[s.type].access);
     if (!hit) return null;
     const c = this.net.cubic(hit.seg);
     const r = right(tangent(c, hit.t));
     const side: 1 | -1 = r.x * (p.x - hit.pt.x) + r.y * (p.y - hit.pt.y) >= 0 ? 1 : -1;
-    const b = planBuilding(this.net, kind, hit.seg, hit.t, side, this.seed);
+    const b = planBuilding(this.net, kind, hit.seg, hit.t, side, seed);
     return { b, ok: !blocked(this.net, b, this.buildings.values()) };
   }
 
