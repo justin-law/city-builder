@@ -1,6 +1,6 @@
-import { bez, cubicLength, tangent, type Cubic, type V2 } from '../net/geometry';
+import { bez, closest, cubicLength, tangent, type Cubic, type V2 } from '../net/geometry';
 import { BRIDGES, type BridgeChoice, type BridgeStyle } from '../net/bridges';
-import { ROAD_TYPES, type RoadTypeId } from '../net/roadTypes';
+import { ROAD_TYPES, highwaySpacing, type RoadTypeId } from '../net/roadTypes';
 import { blocked, type BuildingKind, centreOf, isUtility, KINDS } from '../world/buildings';
 import { bridgeCost, fmt, RATES, roadCost, tunnelCost } from '../world/economy';
 import { INTERCHANGES, type InterchangeKind, type Plan } from '../world/interchange';
@@ -99,8 +99,13 @@ export function applyCommand(w: World, cmd: Command): Result {
       const money = short(cost);
       if (money) return no(money);
       for (const b of victims) w.removeBuilding(b.id);
-      const ids = w.addRoad(cmd.c, cmd.type, level, cmd.bridge);
-      if (!ids.length) { for (const b of victims) w.buildings.set(b.id, b); return no('That road could not be built there.'); }
+      const made = w.addRoad(cmd.c, cmd.type, level, cmd.bridge);
+      if (!made.length) { for (const b of victims) w.buildings.set(b.id, b); return no('That road could not be built there.'); }
+      // What undo takes away again: the new road only. `made` also holds the halves of any road the new one
+      // split where it joined or crossed it, and those were there before (undo used to take them too: a highway
+      // could be lost by drawing a road onto it and undoing).
+      const reach = cmd.type === 'highway' ? highwaySpacing(ROAD_TYPES.highway.lanes) / 2 + 3 : 3;
+      const ids = made.filter((id) => { const sg = net.segs.get(id)!; return sg.type === cmd.type && closest(cmd.c, net.pointAt(sg, 0.5)).d < reach; });
       const fee = plots.influence;
       if (land.influence) plots.influence -= land.influence; else plots.downtownFee(mid);
       const paid = fee - plots.influence;

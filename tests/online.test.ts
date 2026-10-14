@@ -169,3 +169,21 @@ describe('online play', () => {
     near(m.standing[1], [1234567, -3690.5, -0.4, 180, 0], 0);
   });
 });
+
+describe('undoing a road', () => {
+  it('takes back the new road only, not the road it joined', () => {
+    const w = new World();
+    buildRegion(w);
+    const p = w.plots!, plot = p.at({ x: -2250, y: 2250 });
+    expect(run(w, 'emily', { t: 'claim', plot }).ok).toBe(true);
+    p.pay('emily', 50_000_000);
+    const highways = () => [...w.net.segs.values()].filter((s) => s.type === 'highway').reduce((n, s) => n + Math.abs(w.net.nodes.get(s.a)!.y - w.net.nodes.get(s.b)!.y), 0);
+    const before = highways();
+    // A ramp from her land up onto the shared highway's southbound carriageway (which it splits in two).
+    const r = run(w, 'emily', { t: 'road', c: straight({ x: -2200, y: 2300 }, { x: -2010, y: 2150 }), type: 'ramp', level: 1, bridge: 'auto' });
+    if (!r.ok) throw new Error(r.text);
+    expect(r.undo!()).toBeNull();
+    expect(highways()).toBeCloseTo(before, 0);
+    expect([...w.net.segs.values()].filter((s) => s.type === 'ramp' && Math.abs(w.net.pointAt(s, 0.5).y - 2225) < 100)).toHaveLength(0);
+  });
+});
