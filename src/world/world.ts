@@ -335,26 +335,48 @@ export class World {
     this.net.version++;
   }
 
+  /** Radius of the ring a roundabout here would have: a two-lane one is wider, and its island bigger. */
+  roundaboutRadius(nodeId: number, lanes: 1 | 2 = 1): number {
+    const segs = this.net.segsAt(nodeId);
+    return Math.max(0, ...segs.map((s) => this.net.halfWidth(s))) + (lanes === 2 ? 30 : 14);
+  }
+
+  /** Buildings a roundabout here would run over, or that stand where its island would be. */
+  roundaboutVictims(nodeId: number, lanes: 1 | 2 = 1): Building[] {
+    const node = this.net.nodes.get(nodeId);
+    if (!node) return [];
+    const R = this.roundaboutRadius(nodeId, lanes), hw = roadWidth(ROAD_TYPES.ring, lanes) / 2;
+    const ring = Array.from({ length: 49 }, (_, k) => ({ x: node.x + Math.cos((k / 48) * Math.PI * 2) * R, y: node.y + Math.sin((k / 48) * Math.PI * 2) * R }));
+    const out: Building[] = [];
+    for (const b of this.buildings.values()) {
+      if (Math.hypot(b.ox - node.x, b.oy - node.y) > R + 150) continue;
+      const corners = lotCorners(b);
+      if (corners.some((c) => dist(c, node) < R) || roadOverLot(corners, ring, hw)) out.push(b);
+    }
+    return out;
+  }
+
   /**
    * Replace a junction with a one-way ring: every road is cut back to the ring,
    * and ring arcs join them counter-clockwise (traffic keeps right). Entering
-   * traffic yields to the ring. Returns an error message, or null on success.
+   * traffic yields to the ring. Two lanes make a bigger ring: the inner lane goes
+   * round, and drivers move out to the outer one to leave. Anything in the way is
+   * bought out (see roundaboutVictims). Returns an error message, or null on success.
    */
-  makeRoundabout(nodeId: number): string | null {
+  makeRoundabout(nodeId: number, lanes: 1 | 2 = 1): string | null {
     const net = this.net, node = net.nodes.get(nodeId);
     if (!node) return 'No junction there';
     const segs = net.segsAt(nodeId);
     if (segs.length < 3) return 'A roundabout needs three or more roads meeting';
     if (segs.some((s) => s.type === 'highway' || s.type === 'ramp' || s.type === 'ring')) return 'Highways and ramps need interchanges, not roundabouts';
-    const hw = Math.max(...segs.map((s) => net.halfWidth(s)));
-    const R = hw + 14;
+    const R = this.roundaboutRadius(nodeId, lanes);
     // Where each road crosses the ring.
     const cuts: { seg: RSeg; t: number }[] = [];
     for (const s of segs) {
       const c = net.cubic(s);
       const atA = s.a === nodeId;
       const far = atA ? c.p3 : c.p0;
-      if (dist(far, node) < R + 10) return 'Roads are too short here for a roundabout';
+      if (dist(far, node) < R + 10) return `Roads are too short here for a${lanes === 2 ? ' large' : ''} roundabout: each needs ${Math.ceil(R + 10)} m to the next junction`;
       let lo = atA ? 0 : 1, hi = atA ? 1 : 0;
       for (let k = 0; k < 30; k++) {
         const mid = (lo + hi) / 2;
@@ -362,6 +384,7 @@ export class World {
       }
       cuts.push({ seg: s, t: (lo + hi) / 2 });
     }
+    for (const b of this.roundaboutVictims(nodeId, lanes)) this.removeBuilding(b.id);
     const ringNodes = cuts.map(({ seg, t }) => net.splitSeg(seg.id, t));
     for (const s of net.segsAt(nodeId)) net.removeSeg(s.id);
     const ang = (n: RNode) => Math.atan2(n.y - node.y, n.x - node.x);
@@ -382,7 +405,7 @@ export class World {
           p0, p1: { x: p0.x - Math.sin(t0) * h, y: p0.y + Math.cos(t0) * h },
           p2: { x: p3.x + Math.sin(t1) * h, y: p3.y - Math.cos(t1) * h }, p3,
         };
-        net.addRoad(c, 'ring', node.level, 1); // single lane: arcs are too short to change lanes
+        net.addRoad(c, 'ring', node.level, lanes);
       }
     }
     return null;

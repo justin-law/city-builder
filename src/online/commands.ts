@@ -27,7 +27,7 @@ export type Command =
   | { t: 'subdivide'; p: V2 }
   | { t: 'lanes'; p: V2; d: 1 | -1 }
   | { t: 'control'; p: V2; control: 'signal' | 'priority' | 'stop' }
-  | { t: 'roundabout'; p: V2 }
+  | { t: 'roundabout'; p: V2; lanes?: 1 | 2 }
   | { t: 'interchange'; kind: InterchangeKind; p: V2; flip: boolean; scale: number }
   /** Ramps worked out between the roads at these points (an experiment: world/autoInterchange.ts). */
   | { t: 'connect'; picks: V2[]; loops: boolean; scale: number }
@@ -60,6 +60,8 @@ const PLACE_ZONE: Partial<Record<BuildingKind, ZoneId | null>> = {
 /** What placing a building by hand costs: utilities their price, a business the incentive that brings it in ahead of demand. */
 export const placeCost = (kind: BuildingKind) => (isUtility(kind) ? KINDS[kind].cost : Math.max(50_000, KINDS[kind].cost * 5));
 export const ROUNDABOUT_COST = 150_000;
+/** A large (two-lane) roundabout costs more, before buying out what is in its way. */
+export const roundaboutCost = (lanes: 1 | 2) => (lanes === 2 ? 2.5 * ROUNDABOUT_COST : ROUNDABOUT_COST);
 const MAX_ROUTES = 8;
 
 const finite = (p: V2 | undefined): p is V2 => !!p && Number.isFinite(p.x) && Number.isFinite(p.y);
@@ -231,6 +233,7 @@ export function applyCommand(w: World, cmd: Command): Result {
       const hit = net.nearestSeg(cmd.p, 6);
       if (!hit) return no('Click a road.');
       const seg = hit.seg, t = ROAD_TYPES[seg.type], at = net.pointAt(seg, 0.5);
+      if (seg.type === 'ring') return no('A roundabout keeps the lanes it was built with: build a large one for two lanes' + '.');
       const before = seg.lanes, adding = cmd.d > 0;
       const cost = adding && before < t.maxLanes ? cubicLength(net.cubic(seg)) * (t.oneWay ? 1 : 2) * t.cost : 0;
       const err = (plots.shared(at) ? null : plots.landError(at)) ?? short(cost); // anyone may widen a shared road
@@ -265,11 +268,14 @@ export function applyCommand(w: World, cmd: Command): Result {
     case 'roundabout': {
       const j = w.junctionAt(cmd.p);
       if (!j) return no('Click a junction where three or more roads meet');
-      const err = (plots.owns(j, 25) ? null : plots.landError(j)) ?? short(ROUNDABOUT_COST) ?? plots.downtownFee(j, true) ?? w.makeRoundabout(j.id);
+      const lanes = cmd.lanes === 2 ? 2 : 1, victims = w.roundaboutVictims(j.id, lanes), cost = roundaboutCost(lanes) + w.buyoutCost(victims);
+      const err = (plots.owns(j, w.roundaboutRadius(j.id, lanes) + 6) ? null : plots.landError(j))
+        ?? (victims.some((b) => !plots.owns(centreOf(b))) ? 'That roundabout would knock down a building on land you do not hold.' : null)
+        ?? short(cost) ?? plots.downtownFee(j, true) ?? w.makeRoundabout(j.id, lanes);
       if (err) return no(err);
       plots.downtownFee(j);
-      plots.cash -= ROUNDABOUT_COST;
-      return yes(`Roundabout built${price(ROUNDABOUT_COST)}. Yield to traffic already on the ring.`);
+      plots.cash -= cost;
+      return yes(`${lanes === 2 ? 'Large roundabout' : 'Roundabout'} built${price(cost)}${victims.length ? `, ${victims.length} building${victims.length > 1 ? 's' : ''} bought out` : ''}. Yield to traffic already on the ring.`);
     }
     case 'interchange': case 'connect': {
       const scale = Math.max(0.7, Math.min(1.6, Number(cmd.scale) || 1));

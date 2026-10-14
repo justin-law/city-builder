@@ -2,7 +2,7 @@ import { setZone, zoneable, zoneNote, zoneOf, ZONES, zoneSpan, zoneStretch, type
 import { buildRoadGeometry, markingMaterial } from '../render/roadMesh';
 import { toonMaterial } from '../render/toon';
 import { PLOT_CLASSES } from '../world/plots';
-import type { Command } from '../online/commands';
+import { roundaboutCost, type Command } from '../online/commands';
 import * as THREE from 'three';
 import { LEVEL_H, MAX_LEVEL } from '../config';
 import { bez, closest, cubicLength, minRadius, offsetCubic, quadToCubic, split, straight, tangent, type Cubic, type V2 } from '../net/geometry';
@@ -20,13 +20,14 @@ import { checkMovements } from '../net/movements';
 import { smoothstep } from '../net/geometry';
 import type { View } from '../render/view';
 
-export type JunctionTool = 'signal' | 'priority' | 'stop' | 'roundabout';
+export type JunctionTool = 'signal' | 'priority' | 'stop' | 'roundabout' | 'bigRoundabout';
 export type ToolId = 'inspect' | 'fill' | 'dig' | 'road' | 'interchange' | 'connect' | 'busRoute' | 'stopAdd' | 'stopRemove' | 'addLane' | 'removeLane' | 'bulldoze' | 'subdivide' | 'zone' | 'claim' | JunctionTool | BuildingKind;
 export const JUNCTION_TOOLS: Record<JunctionTool, { label: string; title: string }> = {
   signal: { label: 'Traffic lights', title: 'Click a junction: signals take turns by direction, timed to demand' },
   priority: { label: 'Priority road', title: 'Click a junction: the bigger road goes first, side streets wait for a gap' },
   stop: { label: 'All-way stop', title: 'Click a junction: everyone stops, then goes in turn' },
   roundabout: { label: 'Roundabout', title: 'Click a junction: replace it with a one-way ring. Entering traffic yields.' },
+  bigRoundabout: { label: 'Large roundabout', title: 'Click a junction: a wider ring with two lanes. Drivers going further round use the inner lane; it needs more room, and buys out what is in the way.' },
 };
 const isJunctionTool = (t: ToolId): t is JunctionTool => t in JUNCTION_TOOLS;
 
@@ -740,6 +741,7 @@ export class Tools {
       case 'removeLane': {
         const hit = w.net.nearestSeg(p, 6);
         if (!hit) break;
+        if (hit.seg.type === 'ring') { this.ev.onMessage('A roundabout keeps the lanes it was built with: build a large one for two lanes', true); break; }
         const before = hit.seg.lanes;
         const t = ROAD_TYPES[hit.seg.type];
         const adding = this.tool === 'addLane';
@@ -829,7 +831,8 @@ export class Tools {
       case 'signal':
       case 'priority':
       case 'stop':
-      case 'roundabout': {
+      case 'roundabout':
+      case 'bigRoundabout': {
         const j = w.junctionAt(p);
         if (!j) { this.ev.onMessage('Click a junction where three or more roads meet', true); break; }
         this.applyJunction(j, this.tool);
@@ -906,7 +909,7 @@ export class Tools {
       }
       case 'signal': case 'priority': case 'stop': send({ t: 'control', p, control: this.tool }); return;
       case 'inspect': case 'zone': case 'fill': case 'dig': return; // painting happens on pointer down/move
-      case 'roundabout': send({ t: 'roundabout', p }); return;
+      case 'roundabout': case 'bigRoundabout': send({ t: 'roundabout', p, lanes: this.tool === 'bigRoundabout' ? 2 : 1 }); return;
       case 'interchange': {
         const fit = this.world.fitInterchange(this.ixKind, p, this.ixFlip, this.ixScale);
         if (!('plan' in fit)) { this.ev.onMessage(fit.error, true); return; }
@@ -945,17 +948,19 @@ export class Tools {
   /** Set a junction's control, or rebuild it as a roundabout. */
   applyJunction(j: RNode, kind: JunctionTool): void {
     const w = this.world;
-    if (this.remote) { this.remote(kind === 'roundabout' ? { t: 'roundabout', p: { x: j.x, y: j.y } } : { t: 'control', p: { x: j.x, y: j.y }, control: kind }); return; }
-    if (kind === 'roundabout') {
-      const pay = w.economy.trySpend(150_000, 'construction');
+    const ring = kind === 'roundabout' || kind === 'bigRoundabout', lanes = kind === 'bigRoundabout' ? 2 : 1;
+    if (this.remote) { this.remote(ring ? { t: 'roundabout', p: { x: j.x, y: j.y }, lanes } : { t: 'control', p: { x: j.x, y: j.y }, control: kind as 'signal' | 'priority' | 'stop' }); return; }
+    if (ring) {
+      const victims = w.roundaboutVictims(j.id, lanes), cost = roundaboutCost(lanes) + w.buyoutCost(victims);
+      const pay = w.economy.trySpend(cost, 'construction');
       if (pay) { this.ev.onMessage(pay, true); return; }
-      const err = w.makeRoundabout(j.id);
-      if (err) { w.economy.cash += 150_000; w.economy.today.construction -= 150_000; } // refund
+      const err = w.makeRoundabout(j.id, lanes);
+      if (err) { w.economy.cash += cost; w.economy.today.construction -= cost; } // refund
       if (err) { this.ev.onMessage(err, true); return; }
       if (this.selected?.node === j.id) this.selected = null;
       this.ev.onInfo(null);
       w.commit();
-      this.ev.onMessage('Roundabout built. Yield to traffic already on the ring.');
+      this.ev.onMessage(`${lanes === 2 ? 'Large roundabout' : 'Roundabout'} built${victims.length ? `, ${victims.length} building${victims.length > 1 ? 's' : ''} bought out` : ''}. Yield to traffic already on the ring.`);
       return;
     }
     if (w.net.segsAt(j.id).some((s) => s.type === 'ring')) { this.ev.onMessage('Roundabouts run themselves: entering traffic yields', true); return; }

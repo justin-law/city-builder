@@ -35,7 +35,7 @@ export const ROAD_TYPES: Record<RoadTypeId, RoadType> = {
   stroad: { id: 'stroad', name: 'Stroad', lanes: 3, minLanes: 2, maxLanes: 6, speed: kmh(70), oneWay: false, access: true, median: 3.5, shoulder: 1.5, cost: 90, level: 0, rank: 3, blurb: 'Half street, half road, all parking lots. Strip malls love it.' },
   highway: { id: 'highway', name: 'Highway', lanes: 3, minLanes: 2, maxLanes: 10, speed: kmh(110), oneWay: true, access: false, median: 0, shoulder: 3, cost: 160, level: 1, rank: 5, blurb: 'Divided highway, drawn as two carriageways. No driveways: use ramps.' },
   ramp: { id: 'ramp', name: 'Ramp', lanes: 1, minLanes: 1, maxLanes: 2, speed: kmh(60), oneWay: true, access: false, median: 0, shoulder: 1.5, cost: 120, level: 0, rank: 1, blurb: 'One-way link between highways and roads.' },
-  ring: { id: 'ring', name: 'Roundabout', lanes: 1, minLanes: 1, maxLanes: 1, speed: kmh(40), oneWay: true, access: false, median: 0, shoulder: 1.2, cost: 80, level: 0, rank: 6, hidden: true, blurb: 'One-way ring. Entering traffic yields to traffic already circulating.' },
+  ring: { id: 'ring', name: 'Roundabout', lanes: 1, minLanes: 1, maxLanes: 2, speed: kmh(40), oneWay: true, access: false, median: 0, shoulder: 1.2, cost: 80, level: 0, rank: 6, hidden: true, blurb: 'One-way ring. Entering traffic yields to traffic already circulating.' },
 };
 
 /** Total paved width of a road. */

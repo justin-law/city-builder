@@ -115,6 +115,51 @@ describe('roundabouts', () => {
     sim.setWorld({ net: w.net.snapshot(), buildings: [] });
     expect(sim.g.edges.length).toBeGreaterThan(8);
   });
+
+  it('builds a large two-lane roundabout that the morning rush gets round', async () => {
+    const { World } = await import('../src/world/world');
+    const w = new World();
+    w.addRoad(straight({ x: -400, y: 0 }, { x: 400, y: 0 }), 'street', 0);
+    w.addRoad(straight({ x: 0, y: -400 }, { x: 0, y: 400 }), 'avenue', 0);
+    const j = w.junctionAt({ x: 2, y: 2 })!;
+    const R = w.roundaboutRadius(j.id, 2);
+    expect(R).toBeGreaterThan(w.roundaboutRadius(j.id, 1) + 10);
+    expect(w.makeRoundabout(j.id, 2)).toBeNull();
+    const ring = [...w.net.segs.values()].filter((s) => s.type === 'ring');
+    expect(ring.length).toBe(4);
+    expect(ring.every((s) => s.lanes === 2)).toBe(true);
+    const g = buildLaneGraph(w.net.snapshot());
+    // A one-lane street entering feeds both lanes of the ring; only the outer lane leaves it.
+    const isRing = (e: number) => w.net.segs.get(g.edges[e].seg)!.type === 'ring';
+    const conns = g.pieces.filter((p) => p.kind === 1);
+    const streetIn = conns.filter((c) => c.ringEntry && w.net.segs.get(g.edges[g.pieces[c.from].edge].seg)!.type === 'street');
+    expect(new Set(streetIn.map((c) => g.pieces[c.to].lane))).toEqual(new Set([0, 1]));
+    const leaving = conns.filter((c) => isRing(g.pieces[c.from].edge) && !isRing(g.pieces[c.to].edge));
+    expect(leaving.length).toBeGreaterThan(0);
+    expect(leaving.every((c) => g.pieces[c.from].lane === 1)).toBe(true);
+
+    // Houses on the outer arms, offices near the ring: rush hour has to go round it.
+    const bs: Building[] = [];
+    let seed = 1;
+    for (const [dx, dy] of [[0, -1], [0, 1], [-1, 0], [1, 0]]) {
+      const seg = w.net.nearestSeg({ x: dx * 250, y: dy * 250 }, 5)!.seg;
+      const a = w.net.nodes.get(seg.a)!, outer = (t: number) => (a.x ** 2 + a.y ** 2 > R * R + 100 ? 0.5 - t : 0.5 + t);
+      for (let k = 0; k < 6; k++) for (const side of [1, -1] as const) bs.push(planBuilding(w.net, 'house', seg, outer(0.1 + k * 0.06), side, seed++));
+      const hit = w.net.nearestSeg({ x: dx * (R + 60), y: dy * (R + 60) }, 5)!;
+      bs.push(planBuilding(w.net, 'office', hit.seg, hit.t, 1, seed++));
+    }
+    reattach(w.net, bs);
+    const sim = drivingSim();
+    sim.setWorld({ net: w.net.snapshot(), buildings: bs.map((b) => ({ id: b.id, kind: b.kind, x: b.ox + b.vx * b.d / 2, y: b.oy + b.vy * b.d / 2, households: b.households, jobs: b.jobs, spaces: b.spaces, access: b.access })) });
+    sim.gameTime = 7 * 3600;
+    const inner = new Set<number>();
+    for (let k = 0; k < 6000; k++) {
+      sim.step();
+      for (let i = 0; i < sim.n; i++) if (sim.state[i] === 1) { const p = sim.g.pieces[sim.piece[i]]; if (p.kind === 0 && isRing(p.edge) && p.lane === 0) inner.add(i); }
+    }
+    expect(inner.size).toBeGreaterThan(0); // somebody used the inner lane
+    expect(sim.stats().tripsToday).toBeGreaterThan(sim.n * 0.5);
+  });
 });
 
 /** A simulation in which nobody walks: these towns are small enough that everybody would. */

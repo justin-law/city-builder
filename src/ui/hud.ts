@@ -17,7 +17,7 @@ import { BANDS, nearOf, PERK_CAP, PERKS, perksAt, UTILITIES, type Utility } from
 import { INFLUENCE, MONEY } from '../world/plots';
 import { flowNet, perRealHour } from '../world/treasury';
 import type { Money } from '../online/protocol';
-import { placeCost, ROUNDABOUT_COST } from '../online/commands';
+import { placeCost, roundaboutCost } from '../online/commands';
 import type { GoalsView } from '../world/goals';
 import { MAP_VIEWS, type MapView } from './towns';
 
@@ -282,7 +282,7 @@ export class Hud {
     for (const [id, t] of Object.entries(INTERCHANGES)) tile('ixTools', 'ix', id, `<b>${t.name}</b><small>interchange</small>`, t.blurb);
     tile('ixTools', 'tool', 'connect', '<b>Connect</b><small>pick the roads</small>', 'Experimental. Click a highway, then every road or highway that should connect to it: the ramps are worked out for you. Enter builds.');
     tile('transitTools', 'tool', 'busRoute', `<b>Bus route</b><small>$${fmt(RATES.bus)} a bus</small>`, 'Click stops along roads, then the first stop again to close the loop');
-    const jCost: Record<string, string> = { signal: `$${fmt(RATES.signals)}`, priority: 'free', stop: 'free', roundabout: `$${fmt(ROUNDABOUT_COST)}` };
+    const jCost: Record<string, string> = { signal: `$${fmt(RATES.signals)}`, priority: 'free', stop: 'free', roundabout: `$${fmt(roundaboutCost(1))}`, bigRoundabout: `$${fmt(roundaboutCost(2))}` };
     for (const [id, t] of Object.entries(JUNCTION_TOOLS)) tile('junctionTools', 'tool', id, `<b>${t.label}</b><small>${jCost[id]}</small>`, t.title);
     // Zoning: paint road frontage; the city decides what gets built there.
     for (const z of ZONE_ORDER) tile('zoneTools', 'zone', z, `<i class="sw" style="background:${ZONES[z].color}"></i><b>${/^Residential: /.test(ZONES[z].name) ? `${ZONES[z].name.slice(13, 14).toUpperCase()}${ZONES[z].name.slice(14)} density` : ZONES[z].name}</b>`, `${ZONES[z].blurb} Click or drag along a road; near the middle zones both sides.`);
@@ -348,7 +348,7 @@ export class Hud {
       case 'inspect': return null;
       case 'road': case 'addLane': case 'removeLane': case 'interchange': case 'connect': return 'roads';
       case 'zone': return 'zones';
-      case 'signal': case 'priority': case 'stop': case 'roundabout': return 'junctions';
+      case 'signal': case 'priority': case 'stop': case 'roundabout': case 'bigRoundabout': return 'junctions';
       case 'busRoute': case 'stopAdd': case 'stopRemove': return 'transit';
       case 'fill': case 'dig': return 'terrain';
       case 'claim': return 'land';
@@ -805,7 +805,7 @@ export class Hud {
         <div class="row"><span>Control</span><b>${label}${want === 'auto' && !ring ? ' (auto)' : ''}</b></div>
         <div class="row"><span>Avg wait per car</span><b>${delay.toFixed(1)} s</b></div>
         <div class="row"><span>Cars waiting now</span><b>${Math.round(queue)}</b></div>
-        ${ring ? '' : `<div class="ctl">${btn('signal', 'Lights', want === 'signal')}${btn('priority', 'Priority', want === 'priority')}${btn('stop', 'Stop', want === 'yield')}${btn('roundabout', 'Roundabout', false)}</div>`}`);
+        ${ring ? '' : `<div class="ctl">${btn('signal', 'Lights', want === 'signal')}${btn('priority', 'Priority', want === 'priority')}${btn('stop', 'Stop', want === 'yield')}${btn('roundabout', 'Roundabout', false)}${btn('bigRoundabout', 'Large', false)}</div>`}`);
     } else if (sel.seg !== undefined) {
       const s = w.net.segs.get(sel.seg);
       if (!s) { this.onInfo(null); return; }

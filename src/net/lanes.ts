@@ -227,7 +227,12 @@ export function buildLaneGraph(net: NetSnapshot): LaneGraph {
       for (const ex of exits) {
         const nIn = ein.lanes.length, nOut = ex.eo.lanes.length;
         const pairs: [number, number][] = [];
-        if (exits.length === 1 && ex.kind !== 'u') {
+        const ringEntry = segType(net, ex.eo.seg) === 'ring' && segType(net, ein.seg) !== 'ring';
+        if (exits.length === 1 && ex.kind !== 'u' && ringEntry && nOut > nIn) {
+          // Onto a two-lane ring from a narrower road: either lane of the ring, aligned from the outside
+          // (the outer for the next exit, the inner to go further round).
+          for (let j = 0; j < nOut; j++) pairs.push([Math.max(0, Math.min(nIn - 1, j - (nOut - nIn))), j]);
+        } else if (exits.length === 1 && ex.kind !== 'u') {
           // The only way on (a roundabout entry, a lane drop): every lane feeds it, aligned from the outside.
           for (let i = 0; i < nIn; i++) pairs.push([i, Math.max(0, Math.min(nOut - 1, i - (nIn - nOut)))]);
         } else if (ex.kind === 'right') pairs.push([nIn - 1, nOut - 1]);
@@ -262,7 +267,7 @@ export function buildLaneGraph(net: NetSnapshot): LaneGraph {
           const conn = addPiece({
             kind: 1, edge: -1, lane: -1, len: Math.max(0.5, r.len), x: r.x, y: r.y, h: r.h, speed: Math.min(speedLimit, curveSpeed(r.x, r.y)), out: [], from: src, to: dst, conflicts: [],
             junction: jid, prio: rank * 4 + MOVE_BONUS[ex.kind], phase, merge: false,
-            ringEntry: ROAD_TYPES[segType(net, ex.eo.seg)].id === 'ring' && segType(net, ein.seg) !== 'ring',
+            ringEntry,
           });
           pieces[src].out.push(conn.id);
           nodeConns.push(conn.id);
