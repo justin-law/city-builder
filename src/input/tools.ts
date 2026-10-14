@@ -4,7 +4,7 @@ import { toonMaterial } from '../render/toon';
 import { PLOT_CLASSES } from '../world/plots';
 import { laneNote, roundaboutCost, type Command } from '../online/commands';
 import * as THREE from 'three';
-import { LEVEL_H, MAX_LEVEL } from '../config';
+import { LEVEL_H, LEVEL_NAMES, MAX_LEVEL } from '../config';
 import { bez, closest, cubicLength, minRadius, offsetCubic, quadToCubic, split, straight, tangent, type Cubic, type V2 } from '../net/geometry';
 import type { RNode, RSeg } from '../net/network';
 import { ROAD_TYPES, roadWidth, highwaySpacing, type RoadTypeId } from '../net/roadTypes';
@@ -567,6 +567,22 @@ export class Tools {
     return p;
   }
 
+  /**
+   * Starting a road on one that is already there (carrying a highway on from its end, say): take its height, so
+   * the new road carries on level with it. It climbs or drops only if the height is changed after that.
+   */
+  private matchLevel(p: V2): void {
+    if (this.level < 0) return; // (a tunnel is drawn on purpose)
+    const w = this.world, end = this.roadType === 'highway' && !this.single ? w.highwayEnd(p) : null;
+    const on = end ? end.arrive.level : w.net.nearestNode(p, 14) || w.net.nearestSeg(p, 5) ? w.net.levelNear(p, this.level) : null;
+    if (on === null || Math.abs(on - Math.round(on)) > 0.05) return; // (nothing there, or partway up a slope)
+    const lv = Math.max(0, Math.min(MAX_LEVEL, Math.round(on)));
+    if (lv === this.level) return;
+    this.level = lv;
+    this.ev.onToolChange();
+    this.ev.onMessage(`Height set to ${LEVEL_NAMES[lv]}, level with the road you started on (change it to climb or drop)`);
+  }
+
   /** Why the current draft can't be built (e.g. a wrong-way merge), shown in red. */
   private draftErr: string | null = null;
 
@@ -737,7 +753,7 @@ export class Tools {
       }
       case 'road': {
         const sp = this.snap(p);
-        if (!this.pts.length) { this.pts = [sp]; break; }
+        if (!this.pts.length) { this.pts = [sp]; this.matchLevel(sp); break; }
         if (this.curve && this.pts.length === 1) { this.pts.push(p); break; }
         const c = this.draftCurve(sp)!;
         if (cubicLength(c) < 8) break;
@@ -1060,7 +1076,9 @@ export class Tools {
           // A ghost of the road itself: its surface, lanes, deck and pillars, see-through (red if it cannot be built).
           const lv = this.level, lanes = ROAD_TYPES[this.roadType].lanes;
           const curves = this.roadType === 'highway' && !this.single ? (() => { const [fwd, back] = w.highwayCarriageways(c); return [...fwd, ...back]; })() : [c];
-          this.ghost([{ type: this.roadType, lanes, pieces: curves.map((k) => ({ c: k, l0: lv, l1: lv, free0: true, free1: true })) }], !this.draftErr, true);
+          // (at its ends, the height of what it joins there: it climbs or drops from that to the height chosen)
+          const L0 = w.net.levelNear(c.p0, lv), L1 = w.net.levelNear(c.p3, lv), lvAt = (q: V2) => (Math.hypot(q.x - c.p0.x, q.y - c.p0.y) < 30 ? L0 : Math.hypot(q.x - c.p3.x, q.y - c.p3.y) < 30 ? L1 : lv);
+          this.ghost([{ type: this.roadType, lanes, pieces: curves.map((k) => ({ c: k, l0: lvAt(k.p0), l1: lvAt(k.p3), free0: true, free1: true })) }], !this.draftErr, true);
         }
         if (ROAD_TYPES[this.roadType].oneWay || this.single) this.arrows(c, Math.max(0, this.level) * LEVEL_H + 0.8, this.draftErr ? BAD : 0xffffff);
         if (this.curve && this.pts.length === 2) this.marker(this.pts[1], Math.max(0, this.level) * LEVEL_H, HILITE);
