@@ -110,10 +110,11 @@ export function applyCommand(w: World, cmd: Command): Result {
       if ('error' in land) return no(land.error);
       const err = land.influence ? null : plots.downtownFee(mid, true);
       if (err) return no(err);
-      const single = cmd.type === 'highway' && !!cmd.single, half = single ? 0.5 : 1;
+      const single = cmd.type === 'highway' && !!cmd.single, share = w.newRoadShare(cmd.c, cmd.type, level), half = (single ? 0.5 : 1) * share;
+      if (share <= 0) return no("There's already a road there.");
       const victims = w.roadVictims(cmd.c, cmd.type, level < 0, single);
       if (victims.some((b) => !plots.owns(centreOf(b)))) return no('That road would knock down a building on land you do not hold.');
-      const cost = (level < 0 ? roadCost(cmd.c, cmd.type, 0, undefined, single) + tunnelCost(cmd.c, cmd.type) * half : roadCost(cmd.c, cmd.type, level, undefined, single) + bridgeCost(cmd.c, cmd.type, undefined, cmd.bridge) * half) + w.buyoutCost(victims);
+      const cost = (level < 0 ? roadCost(cmd.c, cmd.type, 0, undefined, single) * share + tunnelCost(cmd.c, cmd.type) * half : roadCost(cmd.c, cmd.type, level, undefined, single) * share + bridgeCost(cmd.c, cmd.type, undefined, cmd.bridge) * half) + w.buyoutCost(victims);
       const money = short(cost);
       if (money) return no(money);
       for (const b of victims) w.removeBuilding(b.id);

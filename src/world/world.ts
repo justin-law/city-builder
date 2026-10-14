@@ -11,6 +11,7 @@ import { Plots } from './plots';
 import { Living } from './living';
 import { Goals } from './goals';
 import { centreOf, curveSamples, roadOverLot } from './buildings';
+import { offRoads, surface } from './overlaps';
 import { roadWidth } from '../net/roadTypes';
 import { BULB_R } from '../config';
 import { TUNNEL_RAMP, approachLength, autoBridge, type BridgeChoice, type BridgeStyle } from '../net/bridges';
@@ -91,6 +92,17 @@ export class World {
   /** Add a road; highways become two one-way carriageways either side of the drawn line. */
   /** Add a road. Level -1 means a tunnel: a ground-level road that dips underground between portals. */
   addRoad(c: Cubic, type: RoadTypeId, level: number, bridge: BridgeChoice = 'auto', single = false): number[] {
+    // Drawn along a road that is already there: only the parts off it are built, joined to it where they
+    // meet it (two roads in one place looked like one and drove like two).
+    if (surface(type) && level >= 0 && !this.alongChecked) {
+      const parts = offRoads(this.net, c, level);
+      if (parts) {
+        const ids: number[] = [];
+        this.alongChecked = true;
+        try { for (const [a, b] of parts) ids.push(...this.addRoad(subCurve(c, a, b), type, level, bridge, single)); } finally { this.alongChecked = false; }
+        return ids;
+      }
+    }
     const before = new Set(this.net.segs.keys());
     const tunnel = level < 0, lv = Math.max(0, level), lanes = ROAD_TYPES[type].lanes;
     const noJunction = (o: RSeg) => gradeSeparated(type, o.type);
@@ -368,6 +380,16 @@ export class World {
         return null;
       },
     };
+  }
+
+  /** (set while addRoad builds the parts of a road that run off the roads already there) */
+  private alongChecked = false;
+
+  /** How much of a road drawn along c would be new (0 to 1): the rest runs along roads already there, and is not built or paid for. */
+  newRoadShare(c: Cubic, type: RoadTypeId, level: number): number {
+    if (!surface(type) || level < 0) return 1;
+    const parts = offRoads(this.net, c, level);
+    return parts ? parts.reduce((m, [a, b]) => m + (b - a), 0) : 1;
   }
 
   /** Radius of the ring a roundabout here would have: a two-lane one is wider, and its island bigger. */

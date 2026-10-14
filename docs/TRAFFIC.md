@@ -31,6 +31,12 @@ what comes later.
 the type's limits (1–6), widening the road geometry. Lanes cost money to
 build and maintain.
 
+A street, avenue or stroad drawn **along one already there** is not built on
+top of it: only the parts off the existing road are built (and paid for), joined
+to it where they meet it (`world/overlaps.ts`). Saves from before this are
+merged once on loading (save format 5): the narrower of two roads in one place
+goes, its zoning passing to the other.
+
 The **bulldozer** takes a long road a stretch at a time: about 100 m around
 the click (all of a road up to 125 m), and on to the end where it would leave a
 stub under 25 m. Hovering shows the stretch in red.

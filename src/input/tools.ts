@@ -745,7 +745,9 @@ export class Tools {
         const plan = w.plots?.roadPlan(c, !!w.net.nearestSeg(c.p0, 2) || !!w.net.nearestSeg(c.p3, 2), this.roadType === 'highway' || this.roadType === 'ramp');
         const land = plan && 'error' in plan ? plan.error : plan?.influence ? null : w.plots?.downtownFee(bez(c, 0.5), true) ?? null;
         if (land) { this.ev.onMessage(land, true); break; }
-        const cost = this.buildCost(c) * w.constructionShare(this.roadType);
+        const share = w.newRoadShare(c, this.roadType, this.level);
+        if (share <= 0) { this.ev.onMessage("There's already a road there", true); this.pts = [{ x: c.p3.x, y: c.p3.y }]; break; }
+        const cost = this.buildCost(c) * w.constructionShare(this.roadType) * share;
         const victims = w.roadVictims(c, this.roadType, this.level < 0, this.single);
         const err = this.condemnAndPay(victims, cost, this.roadType === 'highway');
         if (err) { this.ev.onMessage(err, true); break; }
@@ -1303,7 +1305,11 @@ export class Tools {
     const fee = land?.influence ? ` · ${land.influence} influence (off your land)` : '';
     const wet = this.level < 0 ? 0 : waterSpans(c).reduce((m, s) => m + s.len, 0);
     const bridge = this.level < 0 ? ' · tunnel' : wet ? ` · ${Math.round(wet)} m bridge (${this.bridge === 'auto' ? 'auto' : BRIDGES[this.bridge].name}, G)` : '';
-    return `${Math.round(len)} m${snapNote} · ${lanes} lanes${bridge} · $${fmt(this.buildCost(c) * share)}${share < 1 ? ' (after federal aid)' : ''}${condemn}${fee}`;
+    // Along a road already there: that part is not built (or paid for) again.
+    const fresh = this.world.newRoadShare(c, this.roadType, this.level);
+    if (fresh <= 0) return "There's already a road there";
+    const along = fresh < 1 ? ` · ${Math.round(len * (1 - fresh))} m along the road already there` : '';
+    return `${Math.round(len)} m${snapNote} · ${lanes} lanes${bridge}${along} · $${fmt(this.buildCost(c) * share * fresh)}${share < 1 ? ' (after federal aid)' : ''}${condemn}${fee}`;
   }
 
   /** Quarter-turn the camera (1 = like Q, -1 = like E). */
