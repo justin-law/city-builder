@@ -235,6 +235,35 @@ export class Plots {
     return null;
   }
 
+  /**
+   * Influence back for giving plot k up: half of what the plot you claimed last cost (plots get dearer
+   * the more you hold, so that is the price the next one falls by). Nothing for your only plot.
+   */
+  giveUpRefund(k: number): number {
+    return this.owned.has(k) && this.owned.size > 1 ? Math.floor((INFLUENCE.plot * (this.owned.size - 1) * INFLUENCE.classFactor[this.classOf(k)]) / 2) : 0;
+  }
+
+  /**
+   * Give plot k back to the map. Everything on it stays where it is, but it is nobody's: it pays you no tax and
+   * costs you no upkeep, the city stops building there, and another mayor may claim it as it stands.
+   */
+  giveUp(k: number): string | null {
+    if (!this.owned.has(k)) return 'You do not hold that plot.';
+    this.influence += this.giveUpRefund(k);
+    this.owned.delete(k);
+    this.owner.delete(k);
+    return null;
+  }
+
+  /** Put back a plot just given up (undo): null if it has been taken in the meantime. */
+  takeBack(k: number, refund: number): string | null {
+    if (this.owner.has(k)) return 'Somebody else has claimed that plot since.';
+    this.influence -= refund;
+    this.owned.add(k);
+    this.owner.set(k, this.me);
+    return null;
+  }
+
   // ------------------------------------------------------------ building rules
 
   /** Why a road along c can't be built by this player, or null. */

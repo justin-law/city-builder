@@ -19,6 +19,7 @@ import { setZone, zoneable, zoneNote, zoneOf, ZONES, zoneStretch, type ZoneId } 
  */
 export type Command =
   | { t: 'claim'; plot: number }
+  | { t: 'unclaim'; plot: number }
   | { t: 'road'; c: Cubic; type: RoadTypeId; level: number; bridge: BridgeChoice }
   | { t: 'bulldoze'; p: V2 }
   | { t: 'zone'; p: V2; zone: ZoneId | null }
@@ -81,6 +82,13 @@ export function applyCommand(w: World, cmd: Command): Result {
       if (err) return no(err);
       const cls = PLOT_CLASSES[plots.classOf(cmd.plot)];
       return yes(`${cls.name} plot claimed${cost ? ` for ${cost} influence` : ' (your first is free)'}. ${cls.blurb}`);
+    }
+    case 'unclaim': {
+      const refund = plots.giveUpRefund(cmd.plot), err = plots.giveUp(cmd.plot);
+      if (err) return no(err);
+      plots.clearUnheldZones(net); // (nobody's land is not zoned)
+      const k = cmd.plot;
+      return yes(`Plot given up${refund ? `: ${refund} influence back` : ''}. What stands on it stays, but it is nobody's now.`, () => plots.takeBack(k, refund));
     }
     case 'road': {
       const t = ROAD_TYPES[cmd.type];

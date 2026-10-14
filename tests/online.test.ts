@@ -105,6 +105,40 @@ describe('online play', () => {
     expect(w.growth.frontageReport(street).some((f) => /Homes are going up|Full/.test(f.note))).toBe(true);
   });
 
+  it('lets a mayor give a plot up: some influence back, what stands on it stays, and anyone may claim it', () => {
+    const w = new World();
+    buildRegion(w);
+    const plots = w.plots!, first = plots.at({ x: -3750, y: 250 }), second = plots.at({ x: -3750, y: 750 });
+    run(w, 'ann', { t: 'claim', plot: first });
+    run(w, 'ann', { t: 'claim', plot: second });
+    expect(plots.as('ann').influence).toBe(INFLUENCE.start - INFLUENCE.plot);
+    run(w, 'ann', { t: 'road', c: straight({ x: -3750, y: 500 }, { x: -3750, y: 900 }), type: 'street', level: 0, bridge: 'auto' });
+    expect(run(w, 'ann', { t: 'zone', p: { x: -3742, y: 800 }, zone: 'res-low' }).ok).toBe(true);
+    const roads = w.net.segs.size;
+    expect(run(w, 'bob', { t: 'unclaim', plot: second }).ok).toBe(false); // not his to give
+    const gone = run(w, 'ann', { t: 'unclaim', plot: second });
+    expect(gone.ok).toBe(true);
+    expect(gone.text).toMatch(/12 influence back/); // half of the 25 it cost
+    expect(plots.owner.has(second)).toBe(false);
+    expect(plots.as('ann').influence).toBe(INFLUENCE.start - INFLUENCE.plot + 12);
+    expect(w.net.segs.size).toBe(roads); // the street is still there
+    expect([...w.net.segs.values()].some((s) => s.zones && w.net.pointAt(s, 0.5).y > 760)).toBe(false); // but nobody's land is not zoned
+    expect(run(w, 'ann', { t: 'zone', p: { x: -3742, y: 800 }, zone: 'res-low' }).ok).toBe(false); // and she can no longer build there
+    // Undo puts it back, unless somebody has taken it.
+    expect(gone.ok && gone.undo?.()).toBeNull();
+    expect(plots.owner.get(second)).toBe('ann');
+    expect(plots.as('ann').influence).toBe(INFLUENCE.start - INFLUENCE.plot);
+    const again = run(w, 'ann', { t: 'unclaim', plot: second });
+    run(w, 'bob', { t: 'claim', plot: plots.at({ x: -3250, y: 250 }) });
+    plots.grant('bob', 100);
+    expect(run(w, 'bob', { t: 'claim', plot: plots.at({ x: -3250, y: 750 }) }).ok).toBe(true); // (so that his land touches hers)
+    expect(run(w, 'bob', { t: 'claim', plot: second }).ok).toBe(true);
+    expect(again.ok && again.undo?.()).toMatch(/claimed/);
+    // Her only plot: nothing back, and she may start again somewhere else for free.
+    expect(run(w, 'ann', { t: 'unclaim', plot: first }).text).not.toMatch(/back/);
+    expect(plots.as('ann').claimCost(plots.at({ x: -3750, y: -250 }))).toBe(0);
+  });
+
   it('keeps influence per player, pays only those playing, and survives a save', () => {
     const p = new Plots();
     p.as('ann').claim(p.at({ x: -3750, y: 250 }));

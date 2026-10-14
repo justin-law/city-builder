@@ -75,6 +75,8 @@ export class Tools {
   private zoneRefused: string | null = null;
   /** The plot under the cursor while claiming land (-1 = none). */
   hoverPlot = -1;
+  /** The plot of yours that has been clicked once with the Land tool: a second click gives it up. */
+  private givingUp = -1;
   /** Roads to point out (e.g. the road a corporate deal wants widened); cleared on the next click. */
   highlight: { segs: number[]; at: V2; text: string } | null = null;
   /** Bridge style for new roads over water. */
@@ -107,6 +109,7 @@ export class Tools {
 
   setTool(t: ToolId): void {
     this.tool = t;
+    this.givingUp = -1;
     this.pts = [];
     if (t !== 'road') this.curve = false;
     this.refresh();
@@ -826,7 +829,19 @@ export class Tools {
       case 'claim': {
         const plots = w.plots;
         if (!plots) break;
-        const k = plots.at(p), cost = plots.claimCost(k), err = plots.claim(k);
+        const k = plots.at(p);
+        if (plots.owned.has(k)) { // your own: the second click gives it up
+          if (this.givingUp !== k) { this.givingUp = k; break; }
+          this.givingUp = -1;
+          const refund = plots.giveUpRefund(k);
+          plots.giveUp(k);
+          plots.clearUnheldZones(w.net);
+          w.commit();
+          this.ev.onMessage(`Plot given up${refund ? `: ${refund} influence back` : ''}. What stands on it stays, but it is nobody's now.`);
+          break;
+        }
+        this.givingUp = -1;
+        const cost = plots.claimCost(k), err = plots.claim(k);
         if (err) { this.ev.onMessage(err, true); break; }
         w.commit();
         this.ev.onMessage(`${PLOT_CLASSES[plots.classOf(k)].name} plot claimed${cost ? ` for ${cost} influence` : ' (your first is free)'}. ${PLOT_CLASSES[plots.classOf(k)].blurb}`);
@@ -870,7 +885,15 @@ export class Tools {
       case 'removeLane': send({ t: 'lanes', p, d: -1 }); return;
       case 'bulldoze': send({ t: 'bulldoze', p }); return;
       case 'subdivide': send({ t: 'subdivide', p }); return;
-      case 'claim': if (this.world.plots) send({ t: 'claim', plot: this.world.plots.at(p) }); return;
+      case 'claim': {
+        const plots = this.world.plots;
+        if (!plots) return;
+        const k = plots.at(p);
+        if (!plots.owned.has(k)) { this.givingUp = -1; send({ t: 'claim', plot: k }); }
+        else if (this.givingUp !== k) this.givingUp = k; // (asks first: see draftInfo)
+        else { this.givingUp = -1; send({ t: 'unclaim', plot: k }); }
+        return;
+      }
       case 'signal': case 'priority': case 'stop': send({ t: 'control', p, control: this.tool }); return;
       case 'inspect': case 'zone': case 'fill': case 'dig': return; // painting happens on pointer down/move
       case 'roundabout': send({ t: 'roundabout', p }); return;
@@ -1163,7 +1186,11 @@ export class Tools {
     this.hoverPlot = this.tool === 'claim' && plots && this.mouse ? plots.at(this.mouse) : -1;
     if (this.tool === 'claim' && plots) {
       if (this.hoverPlot < 0) return 'Click a plot to claim it';
-      if (plots.owned.has(this.hoverPlot)) return 'Your land';
+      if (plots.owned.has(this.hoverPlot)) {
+        const back = plots.giveUpRefund(this.hoverPlot), gets = back ? `${back} influence back` : 'nothing back for your only plot';
+        if (this.givingUp !== this.hoverPlot) { this.givingUp = -1; return `Your land · click to give it up (${gets})`; }
+        return `Give this plot up? Click again to confirm · ${gets} · its buildings and roads stay, but stop paying you tax, and anyone may claim it`;
+      }
       const cls = PLOT_CLASSES[plots.classOf(this.hoverPlot)], err = plots.claimError(this.hoverPlot), cost = plots.claimCost(this.hoverPlot);
       return err ?? `${cls.name} plot · ${cost ? `${cost} influence` : 'free (your first)'} · ${cls.blurb}`;
     }

@@ -162,3 +162,12 @@ influence per 100 m off your land (`INFLUENCE.connector`, `Plots.roadPlan`).
 It has to start from your land or from an existing road, and may never cross
 another player's plot. Nobody pays its upkeep, and nobody can bulldoze it
 unless they later claim the plot it is on.
+
+## Giving a plot up
+
+With the Land tool, click a plot of your own, then click it again to confirm.
+Half the influence the last plot cost comes back (nothing for your only plot).
+What stands on the plot stays, but it is nobody's: no tax or upkeep for you,
+its zoning is cleared, the city stops building there, and anyone may claim it
+as it stands. Undo takes it back unless somebody else has claimed it. Giving up
+your only plot lets you start again elsewhere: the first plot is always free.
