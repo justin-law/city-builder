@@ -21,7 +21,7 @@ import { smoothstep } from '../net/geometry';
 import type { View } from '../render/view';
 
 export type JunctionTool = 'signal' | 'priority' | 'stop' | 'roundabout' | 'bigRoundabout';
-export type ToolId = 'inspect' | 'fill' | 'dig' | 'road' | 'interchange' | 'connect' | 'busRoute' | 'stopAdd' | 'stopRemove' | 'addLane' | 'removeLane' | 'bulldoze' | 'subdivide' | 'zone' | 'claim' | JunctionTool | BuildingKind;
+export type ToolId = 'inspect' | 'fill' | 'dig' | 'road' | 'interchange' | 'connect' | 'busRoute' | 'stopAdd' | 'stopRemove' | 'addLane' | 'removeLane' | 'oneWay' | 'bulldoze' | 'subdivide' | 'zone' | 'claim' | JunctionTool | BuildingKind;
 export const JUNCTION_TOOLS: Record<JunctionTool, { label: string; title: string }> = {
   signal: { label: 'Traffic lights', title: 'Click a junction: signals take turns by direction, timed to demand' },
   priority: { label: 'Priority road', title: 'Click a junction: the bigger road goes first, side streets wait for a gap' },
@@ -755,6 +755,17 @@ export class Tools {
         } else this.ev.onMessage(`${ROAD_TYPES[hit.seg.type].name} already has ${before} lanes (limit ${this.tool === 'addLane' ? ROAD_TYPES[hit.seg.type].maxLanes : ROAD_TYPES[hit.seg.type].minLanes})`, true);
         break;
       }
+      case 'oneWay': {
+        const hit = w.net.nearestSeg(p, 6);
+        if (!hit) break;
+        const at = w.net.pointAt(hit.seg, 0.5), land = w.plots && !w.plots.shared(at) ? w.plots.landError(at) : null;
+        if (land) { this.ev.onMessage(land, true); break; }
+        const r = w.cycleOneWay(hit.seg.id);
+        if ('error' in r) { this.ev.onMessage(r.error, true); break; }
+        w.commit();
+        this.ev.onMessage(r.text);
+        break;
+      }
       case 'bulldoze': {
         const b = w.buildingAt(p);
         if (w.plots) {
@@ -895,6 +906,7 @@ export class Tools {
         return;
       }
       case 'addLane': send({ t: 'lanes', p, d: 1 }); return;
+      case 'oneWay': send({ t: 'oneway', p }); return;
       case 'removeLane': send({ t: 'lanes', p, d: -1 }); return;
       case 'bulldoze': send({ t: 'bulldoze', p }); return;
       case 'subdivide': send({ t: 'subdivide', p }); return;
@@ -1025,13 +1037,21 @@ export class Tools {
       }
       return;
     }
-    if (this.tool === 'addLane' || this.tool === 'removeLane' || this.tool === 'bulldoze' || this.tool === 'subdivide') {
+    if (this.tool === 'addLane' || this.tool === 'removeLane' || this.tool === 'bulldoze' || this.tool === 'subdivide' || this.tool === 'oneWay') {
       if (this.tool === 'bulldoze') {
         const b = w.buildingAt(p);
         if (b) { this.lot(b, BAD); return; }
       }
-      const hit = this.hoverSeg(this.tool === 'subdivide' ? (s) => ROAD_TYPES[s.type].access : undefined);
-      if (hit) {
+      const hit = this.hoverSeg(this.tool === 'subdivide' ? (s) => ROAD_TYPES[s.type].access : this.tool === 'oneWay' ? (s) => !ROAD_TYPES[s.type].oneWay : undefined);
+      if (hit && this.tool === 'oneWay') {
+        // The whole road changes, so light it all up, with the way traffic would go after this click.
+        const next = !hit.seg.oneWay ? 1 : hit.seg.oneWay === 1 ? -1 : 0;
+        for (const { seg, flip } of w.net.stretch(hit.seg.id)) {
+          const c = w.net.cubic(seg);
+          this.ribbon(c, w.net.halfWidth(seg) * 2 + 2, 0, HILITE, seg);
+          if (next) this.arrows((next === 1) !== flip ? c : { p0: c.p3, p1: c.p2, p2: c.p1, p3: c.p0 }, 0.8, 0xffffff);
+        }
+      } else if (hit) {
         const c = w.net.cubic(hit.seg);
         this.ribbon(c, w.net.halfWidth(hit.seg) * 2 + 2, 0, this.tool === 'bulldoze' ? BAD : HILITE, hit.seg);
       }

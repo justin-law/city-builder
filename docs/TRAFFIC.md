@@ -25,11 +25,17 @@ what comes later.
 | Stroad | 3 | 70 km/h | yes | yes | Strip-mall land; dangerous and slow in practice |
 | Highway | 3 (one carriageway) | 110 km/h | **no** | no | Drawn as two parallel carriageways |
 | Ramp | 1 | 60 km/h | no | no | Connects highways to roads |
-| Ring | 1 | 40 km/h | no | no | Built by the Roundabout tool, never drawn directly |
+| Ring | 1 or 2 | 40 km/h | no | no | Built by the Roundabout tools (Large: two lanes, a wider ring), never drawn directly |
 
 **Add lane / Remove lane** changes lanes per direction on any segment within
 the type's limits (1–6), widening the road geometry. Lanes cost money to
 build and maintain.
+
+**One-way** makes a street, avenue or stroad one-way, the whole road from
+junction to junction at once: click again to turn it round, and again for
+two-way. The road keeps its width, so every lane, both sides' worth, runs the
+same way (an avenue's 2 + 2 becomes 4); arrows are painted down each lane. A
+dead end cannot be made one-way. Homes on either side keep their driveways.
 
 ### Lanes & connections
 
@@ -39,7 +45,9 @@ build and maintain.
   right turns from the outermost lane, left turns from the innermost lane,
   straight-through from all lanes. One-lane roads allow every movement.
   Dead ends allow U-turns. When an approach has only one way on (a
-  roundabout entry), every lane feeds it.
+  roundabout entry), every lane feeds it; a narrower road entering a two-lane
+  ring feeds both its lanes. Only the ring's outer lane exits, so drivers going
+  further round take the inner lane and move out before their exit.
 - A car stuck in a lane with no connection to its next road (too late to
   change lanes) takes any open exit and re-routes.
 - Each connection is a short Bézier path through the junction. Two

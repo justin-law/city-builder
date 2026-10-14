@@ -335,6 +335,38 @@ export class World {
     this.net.version++;
   }
 
+  /**
+   * Click a road with the One-way tool: two-way, then one-way the way it was drawn, then turned round,
+   * then two-way again. The whole road from junction to junction changes together. Returns what
+   * happened (and how to put it back), or an error.
+   */
+  cycleOneWay(segId: number): { text: string; undo: () => string | null } | { error: string } {
+    const net = this.net, s = net.segs.get(segId);
+    if (!s) return { error: 'Click a road.' };
+    if (ROAD_TYPES[s.type].oneWay) return { error: 'Highways, ramps and roundabouts are one-way already.' };
+    const stretch = net.stretch(segId), next = !s.oneWay ? 1 : s.oneWay === 1 ? -1 : undefined;
+    if (next) {
+      const first = stretch[0], last = stretch[stretch.length - 1];
+      const ends = [first.flip ? first.seg.b : first.seg.a, last.flip ? last.seg.a : last.seg.b];
+      if (ends.some((n) => net.segsAt(n).length < 2)) return { error: 'A one-way road needs a way in and a way out: this one is a dead end.' };
+    }
+    const was = stretch.map(({ seg }) => [seg, seg.oneWay] as const);
+    for (const { seg, flip } of stretch) {
+      if (next) seg.oneWay = flip ? (-next as 1 | -1) : next; else delete seg.oneWay;
+    }
+    net.version++;
+    const text = next === 1 ? 'One-way now: traffic follows the arrows. Click it again to turn it round.' : next === -1 ? 'Turned round. Click it again to make it two-way.' : 'Two-way again.';
+    return {
+      text,
+      undo: () => {
+        if (was.some(([seg]) => net.segs.get(seg.id) !== seg)) return 'That road has been changed since.';
+        for (const [seg, o] of was) { if (o) seg.oneWay = o; else delete seg.oneWay; }
+        net.version++;
+        return null;
+      },
+    };
+  }
+
   /** Radius of the ring a roundabout here would have: a two-lane one is wider, and its island bigger. */
   roundaboutRadius(nodeId: number, lanes: 1 | 2 = 1): number {
     const segs = this.net.segsAt(nodeId);

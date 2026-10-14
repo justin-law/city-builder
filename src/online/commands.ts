@@ -26,6 +26,7 @@ export type Command =
   | { t: 'place'; kind: BuildingKind; p: V2; seed?: number }
   | { t: 'subdivide'; p: V2 }
   | { t: 'lanes'; p: V2; d: 1 | -1 }
+  | { t: 'oneway'; p: V2 }
   | { t: 'control'; p: V2; control: 'signal' | 'priority' | 'stop' }
   | { t: 'roundabout'; p: V2; lanes?: 1 | 2 }
   | { t: 'interchange'; kind: InterchangeKind; p: V2; flip: boolean; scale: number }
@@ -246,6 +247,16 @@ export function applyCommand(w: World, cmd: Command): Result {
         plots.cash += cost;
         return null;
       });
+    }
+    case 'oneway': {
+      const hit = net.nearestSeg(cmd.p, 6);
+      if (!hit) return no('Click a road.');
+      const at = net.pointAt(hit.seg, 0.5);
+      const err = plots.shared(at) ? null : plots.landError(at);
+      if (err) return no(err);
+      const r = w.cycleOneWay(hit.seg.id);
+      if ('error' in r) return no(r.error);
+      return yes(r.text, r.undo);
     }
     case 'control': {
       const j = w.junctionAt(cmd.p);

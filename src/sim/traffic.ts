@@ -376,12 +376,14 @@ export class TrafficSim {
       const ids = g.segEdges.get(a.seg);
       if (!ids) continue;
       const [fwd, back] = ids;
-      const mainEdge = a.side === 1 || back < 0 ? fwd : back;
+      // (a road made one-way the other way round has only its back edge)
+      const mainEdge = fwd < 0 ? back : a.side === 1 || back < 0 ? fwd : back;
       const altEdge = mainEdge === fwd ? back : fwd;
       const lanesOf = (e: number) => g.edges[e].lanes;
       const main = lanesOf(mainEdge);
       // building on the right of travel → outermost lane; on the left of a one-way → innermost
-      const lane = a.side === 1 || back >= 0 ? main[main.length - 1] : main[0];
+      const right = fwd >= 0 && back >= 0 ? true : (mainEdge === fwd) === (a.side === 1);
+      const lane = right ? main[main.length - 1] : main[0];
       this.bLane[b] = lane;
       this.bS[b] = clamp(projectOnPiece(g.pieces[lane], a.x, a.y), 3, g.pieces[lane].len - 3);
       if (altEdge >= 0) {

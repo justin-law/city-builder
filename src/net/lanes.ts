@@ -1,7 +1,7 @@
 import { LANE_W, LAT_ACC, STEP } from '../config';
 import { bez, cross, dist, segIntersect, type Cubic, type V2 } from './geometry';
 import type { NetSnapshot } from './network';
-import { ROAD_TYPES } from './roadTypes';
+import { ROAD_TYPES, dirLanes } from './roadTypes';
 import { indexNet, sampleShape, segShape, type SegShape } from './shape';
 
 /**
@@ -143,18 +143,20 @@ export function buildLaneGraph(net: NetSnapshot): LaneGraph {
     const sh = segShape(idx, s);
     shapes.set(s.id, sh);
     const f = sh.full;
-    const key = `${s.type}|${s.lanes}|${f.p0.x},${f.p0.y},${f.p1.x},${f.p1.y},${f.p2.x},${f.p2.y},${f.p3.x},${f.p3.y}|${sh.t0},${sh.t1}|${idx.nodes.get(s.a)!.level},${idx.nodes.get(s.b)!.level}|${s.bridge ?? ''}|${s.tunnel ? 1 : 0}|${sh.sig}`;
+    const key = `${s.type}|${s.lanes}|${f.p0.x},${f.p0.y},${f.p1.x},${f.p1.y},${f.p2.x},${f.p2.y},${f.p3.x},${f.p3.y}|${sh.t0},${sh.t1}|${idx.nodes.get(s.a)!.level},${idx.nodes.get(s.b)!.level}|${s.bridge ?? ''}|${s.tunnel ? 1 : 0}|${s.oneWay ?? 0}|${sh.sig}`;
     usedKeys.add(key);
     let cached = laneCache.get(key), slot = 0;
     const fresh: NonNullable<typeof cached> = [];
     const centre = cached ? [] : sampleShape(sh, 4);
     const ids: [number, number] = [-1, -1];
-    for (const dir of type.oneWay ? [0] : [0, 1]) {
+    // A road made one-way carries all its lanes in the one direction (see isOneWay).
+    const one = type.oneWay || !!s.oneWay, nl = dirLanes(s);
+    for (const dir of type.oneWay || s.oneWay === 1 ? [0] : s.oneWay === -1 ? [1] : [0, 1]) {
       const edgeId = edges.length;
       const lanes: number[] = [];
-      for (let k = 0; k < s.lanes; k++) {
+      for (let k = 0; k < nl; k++) {
         // Offset to the right of the travel direction, measured from the centreline.
-        const off = type.oneWay ? (k + 0.5 - s.lanes / 2) * LANE_W : type.median / 2 + (k + 0.5) * LANE_W;
+        const off = one ? (k + 0.5 - nl / 2) * LANE_W : type.median / 2 + (k + 0.5) * LANE_W;
         let r = cached?.[slot++];
         if (!r) {
           const pts: Pt[] = centre.map((c) => {

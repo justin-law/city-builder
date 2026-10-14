@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { BULB_R, LANE_W } from '../config';
 import type { NetSnapshot } from '../net/network';
-import { ROAD_TYPES } from '../net/roadTypes';
+import { ROAD_TYPES, dirLanes } from '../net/roadTypes';
 import { fullCubic, indexNet, rampSide, sampleShape, segShape, taperNode, throughHighway, widthOf } from '../net/shape';
 import { closest, cubicLength, tangent, type Cubic } from '../net/geometry';
 import { MeshBuilder, joinChunks, type Chunk } from './meshBuilder';
@@ -45,6 +45,25 @@ let marks: Marks | null = null; // the builder for the segment being built
 /** Trims a strip at offset o for the inside of bends at joints (set while a segment is built). */
 let insideTrim: ((pts: Sample[], o: number) => Sample[]) | null = null;
 const markColor = new Map<string, THREE.Color>();
+
+/** Painted arrows down each of n lanes, pointing along the samples (dir 1) or back (-1), every 45 m or so. */
+function arrows(m: MeshBuilder, pts: Sample[], n: number, dir: 1 | -1): void {
+  if (pts.length < 6) return;
+  let run = 0;
+  for (let i = 1; i < pts.length - 1; i++) {
+    run += Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y);
+    if (run < 45 && !(i === Math.floor(pts.length / 2) && run > 12)) continue;
+    run = 0;
+    const p = pts[i];
+    // (u along a→b, o to its right; turned half round for traffic b→a, which keeps the winding)
+    const P = (u: number, o: number) => [p.x + (p.tx * u + p.ty * o) * dir, p.h + LIFT + 0.03, -(p.y + (p.ty * u - p.tx * o) * dir)];
+    for (let k = 0; k < n; k++) {
+      const c = (k + 0.5 - n / 2) * LANE_W * dir;
+      m.quad(P(-3.5, c - 0.22), P(-3.5, c + 0.22), P(0.8, c + 0.22), P(0.8, c - 0.22), WHITE, [0, 1, 0]);
+      m.quad(P(0.8, c - 0.9), P(0.8, c + 0.9), P(3.4, c), P(3.4, c), WHITE, [0, 1, 0]);
+    }
+  }
+}
 
 function stripe(_m: MeshBuilder, pts: Sample[], o: number, w: number, color: string, dashed: boolean): void {
   const mk = marks;
@@ -91,7 +110,7 @@ const segCache = new Map<string, { chunk: Chunk; a: number[][]; b: number[][]; m
 
 function segKey(s: NetSnapshot['segs'][number], sh: ReturnType<typeof segShape>): string {
   const f = sh.full;
-  return [s.id, s.type, s.lanes, f.p0.x, f.p0.y, f.p1.x, f.p1.y, f.p2.x, f.p2.y, f.p3.x, f.p3.y, sh.t0.toFixed(4), sh.t1.toFixed(4), sh.heightAt(0), sh.heightAt(1), s.bridge ?? '', s.tunnel ? 'T' : '', sh.sig].join('|');
+  return [s.id, s.type, s.lanes, s.oneWay ?? 0, f.p0.x, f.p0.y, f.p1.x, f.p1.y, f.p2.x, f.p2.y, f.p3.x, f.p3.y, sh.t0.toFixed(4), sh.t1.toFixed(4), sh.heightAt(0), sh.heightAt(1), s.bridge ?? '', s.tunnel ? 'T' : '', sh.sig].join('|');
 }
 
 /**
@@ -246,7 +265,15 @@ function buildSegment(s: NetSnapshot['segs'][number], sh: ReturnType<typeof segS
 
   // Markings (quiet residential streets have none); they stop at cul-de-sac bulbs too.
   const lines = ctx?.bulbs ? pts.filter((p) => ctx.bulbs!.every((c) => Math.hypot(p.x - c.x, p.y - c.y) > BULB_R)) : pts;
-  if (s.type === 'street') { /* plain asphalt */ }
+  if (s.oneWay) {
+    // Made one-way: lane lines across the whole width (no centre line), arrows down every lane.
+    const n = dirLanes(s), half = (n * LANE_W) / 2;
+    if (s.type !== 'street') {
+      for (const side of [-1, 1]) stripe(m, lines, side * half, 0.15, WHITE, false);
+      for (let k = 1; k < n; k++) stripe(m, lines, -half + k * LANE_W, 0.12, WHITE, true);
+    }
+    arrows(m, lines, n, s.oneWay);
+  } else if (s.type === 'street') { /* plain asphalt */ }
   else if (t.oneWay) {
     const half = (s.lanes * LANE_W) / 2;
     stripe(m, seen(lines, -half), -half, 0.15, s.type === 'highway' ? YELLOW : WHITE, false);
@@ -270,7 +297,7 @@ function buildSegment(s: NetSnapshot['segs'][number], sh: ReturnType<typeof segS
   }
 
   // Stroads get a raised, planted median with trees, opening up near junctions for turn lanes.
-  if (s.type === 'stroad' && pts.length > 20 && !pts.some((p) => p.h > 1)) {
+  if (s.type === 'stroad' && !s.oneWay && pts.length > 20 && !pts.some((p) => p.h > 1)) {
     const med = t.median / 2, mid = pts.slice(8, pts.length - 8);
     ribbon(m, mid, -med + 0.2, med - 0.2, CURB, 0.18);
     ribbon(m, mid, -med + 0.5, med - 0.5, MEDIAN, 0.22);
@@ -605,7 +632,7 @@ export class TrafficOverlay {
           const t = ROAD_TYPES[s.type];
           const pts = sampleShape(sh, 4);
           const half = sh.width / 2;
-          if (t.oneWay) ribbon(m, pts, -half + 0.5, half - 0.5, '#ffffff', 0.25);
+          if (t.oneWay || s.oneWay) ribbon(m, pts, -half + 0.5, half - 0.5, '#ffffff', 0.25);
           else if (e.dir === 0) ribbon(m, pts, t.median / 2 + 0.3, half - 0.5, '#ffffff', 0.25);
           else ribbon(m, pts, -half + 0.5, -t.median / 2 - 0.3, '#ffffff', 0.25);
           chunk = m.take();

@@ -34,6 +34,8 @@ export interface RSeg {
   tunnel?: boolean;
   /** Frontage zoning per side (l = left of a→b, r = right); see world/zoning. */
   zones?: { l?: string; r?: string };
+  /** Made one-way (not for highways, ramps or rings, which are anyway): 1 = a→b only, -1 = b→a. */
+  oneWay?: 1 | -1;
   /** Online: the player who built it (they may remove it again wherever it runs). */
   owner?: string;
 }
@@ -140,8 +142,9 @@ export class RoadNetwork {
     return n;
   }
 
-  private addSeg(a: number, b: number, c: Cubic, type: RoadTypeId, lanes: number, bridge?: BridgeStyle, tunnel?: boolean, zones?: RSeg['zones'], owner?: string): RSeg {
+  private addSeg(a: number, b: number, c: Cubic, type: RoadTypeId, lanes: number, bridge?: BridgeStyle, tunnel?: boolean, zones?: RSeg['zones'], owner?: string, oneWay?: 1 | -1): RSeg {
     const s: RSeg = { id: this.nextId++, a, b, c1: c.p1, c2: c.p2, type, lanes };
+    if (oneWay) s.oneWay = oneWay;
     if (owner) s.owner = owner;
     if (bridge) s.bridge = bridge;
     if (tunnel) s.tunnel = true;
@@ -162,8 +165,8 @@ export class RoadNetwork {
     const mid = this.addNode(l.p3, this.levelAt(s, t, false));
     this.segs.delete(segId);
     this.adj = null;
-    this.addSeg(s.a, mid.id, l, s.type, s.lanes, s.bridge, s.tunnel, s.zones, s.owner);
-    this.addSeg(mid.id, s.b, r, s.type, s.lanes, s.bridge, s.tunnel, s.zones, s.owner);
+    this.addSeg(s.a, mid.id, l, s.type, s.lanes, s.bridge, s.tunnel, s.zones, s.owner, s.oneWay);
+    this.addSeg(mid.id, s.b, r, s.type, s.lanes, s.bridge, s.tunnel, s.zones, s.owner, s.oneWay);
     return mid;
   }
 
@@ -194,6 +197,32 @@ export class RoadNetwork {
     this.adj = null;
     this.version++;
     return true;
+  }
+
+  /**
+   * The road a segment is part of, from junction to junction (through bends where only it carries on):
+   * each piece with `flip` set where it is drawn the other way round from the first.
+   */
+  stretch(segId: number): { seg: RSeg; flip: boolean }[] {
+    const first = this.segs.get(segId);
+    if (!first) return [];
+    const out = [{ seg: first, flip: false }], seen = new Set([first.id]);
+    // Walk out of each end: forward from b, back from a.
+    for (const [start, back] of [[first.b, false], [first.a, true]] as const) {
+      let node = start;
+      for (let guard = 0; guard < 500; guard++) {
+        const next = this.segsAt(node).filter((o) => !seen.has(o.id));
+        if (this.segsAt(node).length !== 2 || next.length !== 1 || next[0].type !== first.type) break;
+        const o = next[0];
+        seen.add(o.id);
+        // Carrying on the way we went: forward if it starts where we are (when walking forward).
+        const along = o.a === node;
+        const f = back ? along : !along;
+        if (back) out.unshift({ seg: o, flip: f }); else out.push({ seg: o, flip: f });
+        node = along ? o.b : o.a;
+      }
+    }
+    return out;
   }
 
   setBridge(id: number, style: BridgeStyle | undefined): void {

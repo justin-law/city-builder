@@ -2,7 +2,7 @@ import { ZONE_ORDER, ZONES, type ZoneId } from '../world/zoning';
 import { BRIDGES, type BridgeStyle } from '../net/bridges';
 import { bridgeCost } from '../world/economy';
 import { JUNCTION_TOOLS, type JunctionTool, type Tools, type ToolId } from '../input/tools';
-import { ROAD_TYPES, type RoadTypeId } from '../net/roadTypes';
+import { ROAD_TYPES, dirLanes, isOneWay, type RoadTypeId } from '../net/roadTypes';
 import type { SimStats } from '../sim/traffic';
 import type { JunctionInfo } from '../sim/report';
 import { brandOf, type Building, type BuildingKind, centreOf, isParking, isUtility, KINDS, PARKING_REACH } from '../world/buildings';
@@ -346,7 +346,7 @@ export class Hud {
   private static catOf(tool: ToolId): string | null {
     switch (tool) {
       case 'inspect': return null;
-      case 'road': case 'addLane': case 'removeLane': case 'interchange': case 'connect': return 'roads';
+      case 'road': case 'addLane': case 'removeLane': case 'oneWay': case 'interchange': case 'connect': return 'roads';
       case 'zone': return 'zones';
       case 'signal': case 'priority': case 'stop': case 'roundabout': case 'bigRoundabout': return 'junctions';
       case 'busRoute': case 'stopAdd': case 'stopRemove': return 'transit';
@@ -820,7 +820,7 @@ export class Hud {
       // Zoning on each side, and what (if anything) is holding building up.
       const zoning = t.access ? w.growth.frontageReport(s).map((f) => `<div class="row"><span>${f.side === 1 ? 'Right' : 'Left'} side</span><b>${f.zone ? ZONES[f.zone].name : 'Not zoned'}${f.zone ? ` · ${Math.round(f.free)} m free` : ''}</b></div><p class="hint">${f.note}</p>`).join('') : '';
       this.onInfo(`<h3>${t.name}${s.bridge ? ' bridge' : s.tunnel ? ' tunnel' : ''}</h3><p class="hint">${t.blurb}</p>${bridgeHtml}${zoning}
-        <div class="row"><span>Lanes</span><b>${s.lanes} ${t.oneWay ? 'one way' : 'each way'}</b></div>
+        <div class="row"><span>Lanes</span><b>${dirLanes(s)} ${isOneWay(s) ? 'one way' : 'each way'}</b></div>
         <div class="row"><span>Speed limit</span><b>${Math.round(t.speed * 3.6)} km/h</b></div>
         <div class="row"><span>Traffic speed</span><b>${speeds.join(' / ')} km/h</b></div>
         <div class="row"><span>Cars on it now</span><b>${vol.toFixed(1)}</b></div>
@@ -857,8 +857,8 @@ export class Hud {
   edgeOrder(): { seg: number; dir: number }[] {
     const out: { seg: number; dir: number }[] = [];
     for (const s of this.world.net.segs.values()) {
-      out.push({ seg: s.id, dir: 0 });
-      if (!ROAD_TYPES[s.type].oneWay) out.push({ seg: s.id, dir: 1 });
+      if (s.oneWay !== -1) out.push({ seg: s.id, dir: 0 });
+      if (!ROAD_TYPES[s.type].oneWay && s.oneWay !== 1) out.push({ seg: s.id, dir: 1 });
     }
     return out;
   }

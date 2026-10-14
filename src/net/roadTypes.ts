@@ -38,6 +38,14 @@ export const ROAD_TYPES: Record<RoadTypeId, RoadType> = {
   ring: { id: 'ring', name: 'Roundabout', lanes: 1, minLanes: 1, maxLanes: 2, speed: kmh(40), oneWay: true, access: false, median: 0, shoulder: 1.2, cost: 80, level: 0, rank: 6, hidden: true, blurb: 'One-way ring. Entering traffic yields to traffic already circulating.' },
 };
 
+/**
+ * Does traffic on this segment go one way only? Highways, ramps and rings always do; any other road
+ * may be made one-way (RSeg.oneWay), and then every lane, both sides' worth, runs the same way.
+ */
+export const isOneWay = (s: { type: RoadTypeId; oneWay?: 1 | -1 }) => ROAD_TYPES[s.type].oneWay || !!s.oneWay;
+/** Lanes in each direction it carries traffic. */
+export const dirLanes = (s: { lanes: number; oneWay?: 1 | -1 }) => (s.oneWay ? s.lanes * 2 : s.lanes);
+
 /** Total paved width of a road. */
 export function roadWidth(t: RoadType, lanes: number): number {
   return t.oneWay ? lanes * LANE_W + t.shoulder * 2 : lanes * 2 * LANE_W + t.median + t.shoulder * 2;
