@@ -276,3 +276,12 @@ third go shopping in the morning and about 60% go out: to a stadium (a game at
 amusement park, a cinema, sports fields or a park, the bigger draws and the
 nearer ones more often. Only places with parking are chosen. Visits pay sales
 tax (amusement park $12, stadium $10, cinema $6, sports fields $2).
+
+## Parking lots
+
+Three kinds can be built (Build menu, Parking): a parking lot, a big lot and a
+multi-storey garage. Placing one lays tarmac across to every lot beside or
+behind it within 40 m (`padBetween`), and a building placed next to an existing
+car park lays it too. A car whose destination has no free space parks in a
+car park next door instead (`shares`, worked out in `World.simData`) and its
+driver walks over; each use pays a $2-3 parking fee.

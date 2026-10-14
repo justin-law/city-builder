@@ -22,6 +22,8 @@ export interface SimBuilding {
   /** Drive-through slots, window first. */
   queue?: { x: number; y: number; a: number }[];
   access: { seg: number; t: number; side: 1 | -1; x: number; y: number } | null;
+  /** Car parks next door (building ids) its visitors may use when its own spaces are full. */
+  shares?: number[];
 }
 
 /** A bus line: stops in order (the line loops back to the first). */
@@ -364,6 +366,7 @@ export class TrafficSim {
     this.spaceHidden = new Uint8Array(nSpaces);
     this.spaceTruck = new Uint8Array(nSpaces);
     this.truckStops = null;
+    { const index = new Map(w.buildings.map((b, k) => [b.id, k])); this.shares = w.buildings.map((b) => b.shares?.map((id) => index.get(id)!).filter((k) => k !== undefined)); }
     this.anywhere = this.homesList = this.leisure = null;
     for (let b = 0; b < B; b++) {
       const bd = w.buildings[b];
@@ -766,10 +769,11 @@ export class TrafficSim {
       return true;
     }
     const s0 = this.bSpace0[b], n = this.bSpaceN[b];
+    // (failing that, a car park next door: see below)
     // Trucks take visitor docks, cars take car spaces. A service vehicle on a call takes a car space if one is free,
     // and stops at the door if not (it is not there to park).
     const service = this.cls[i] > TRUCK_FLEET;
-    if (!n) { this.space[i] = -1; return service; }
+    if (!n) { this.space[i] = -1; return service || (this.cls[i] !== TRUCK_FLEET && this.shared(i, b)); }
     const want = this.cls[i] === TRUCK_FLEET ? 1 : 0;
     const start = (this.rnd() * n) | 0;
     for (let k = 0; k < n; k++) {
@@ -777,8 +781,22 @@ export class TrafficSim {
       if (this.spaceOcc[sp] < 0 && this.spaceTruck[sp] === want) { this.spaceOcc[sp] = i; this.space[i] = sp; return true; }
     }
     this.space[i] = -1;
-    return service;
+    return service || (want === 0 && this.shared(i, b));
   }
+
+  /** A space in a car park next to building b (its own being full or none): the car parks there, and its driver walks over. */
+  private shared(i: number, b: number): boolean {
+    for (const lot of this.shares[b] ?? []) {
+      const s0 = this.bSpace0[lot], n = this.bSpaceN[lot], start = (this.rnd() * n) | 0;
+      for (let k = 0; k < n; k++) {
+        const sp = s0 + ((start + k) % n);
+        if (this.spaceOcc[sp] < 0 && this.spaceTruck[sp] === 0) { this.spaceOcc[sp] = i; this.space[i] = sp; this.visits[lot]++; return true; }
+      }
+    }
+    return false;
+  }
+  /** Per building, the car parks next door (indices). */
+  private shares: (number[] | undefined)[] = [];
 
   private freeSpace(i: number): void {
     if (this.space[i] >= 0 && this.spaceOcc[this.space[i]] === i) this.spaceOcc[this.space[i]] = -1;
@@ -1714,7 +1732,7 @@ export class TrafficSim {
     const A = this.buildings[from], Bd = this.buildings[to];
     let t = (Math.hypot(Bd.x - A.x, Bd.y - A.y) * 1.3) / 9 + 30;
     if (to === this.home[i]) return t; // the driveway is always free
-    const n = this.bSpaceN[to], B = this.buildings[to];
+    const n = this.bSpaceN[to] + (this.shares[to] ?? []).reduce((m, l) => m + this.bSpaceN[l], 0), B = this.buildings[to];
     t += 60; // finding the space and walking in
     if (n === 0) return t + 900;
     if (B.jobs > n * 2) t += 500; // everyone knows downtown parking is hopeless

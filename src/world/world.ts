@@ -18,7 +18,7 @@ import { arcTable, cubicLength, subCurve, tAtLength } from '../net/geometry';
 import { addStamp, setTerrain, TERRAIN, terrainStamps, waterSpans, wetShare, type Stamp } from './water';
 import { MAP_HALF } from '../config';
 import { planBuildingFacing } from './buildings';
-import { KINDS, blocked, lotCorners, planBuilding, reattach, type Building, type BuildingKind } from './buildings';
+import { KINDS, blocked, isParking, lotCorners, lotGap, padBetween, PARKING_REACH, planBuilding, reattach, type Building, type BuildingKind } from './buildings';
 
 export interface BusRoute {
   id: number;
@@ -61,12 +61,22 @@ export class World {
     this.onChange?.();
   }
 
+  /** The car parks next door to b that its visitors may use when its own spaces are full (ids). */
+  private sharedParking(b: Building): number[] | undefined {
+    if (isParking(b.kind)) return undefined;
+    const lots = this.lots ??= [...this.buildings.values()].filter((o) => isParking(o.kind));
+    const near = lots.filter((o) => Math.hypot(o.ox - b.ox, o.oy - b.oy) < Math.max(o.w, o.d) + Math.max(b.w, b.d) + PARKING_REACH && lotGap(b, o) <= PARKING_REACH);
+    return near.length ? near.map((o) => o.id) : undefined;
+  }
+  private lots: Building[] | null = null;
+
   simData(): WorldData {
+    this.lots = null;
     return {
       net: this.net.snapshot(),
       buildings: [...this.buildings.values()].map((b) => ({
         id: b.id, kind: b.kind, x: b.ox + b.vx * b.d / 2, y: b.oy + b.vy * b.d / 2,
-        households: b.households, jobs: b.jobs, spaces: b.spaces, access: b.access, queue: b.queue, cars: b.cars,
+        households: b.households, jobs: b.jobs, spaces: b.spaces, access: b.access, queue: b.queue, cars: b.cars, shares: this.sharedParking(b),
       })),
       routes: this.routes.map((r) => ({ id: r.id, stops: r.stops, buses: r.buses })),
       netVersion: this.net.version,
@@ -470,6 +480,15 @@ export class World {
   }
 
   place(b: Building): void {
+    // Tarmac across to the neighbours, where a car park is on one side or the other, so cars can get to it.
+    if (isParking(b.kind) || [...this.buildings.values()].some((o) => isParking(o.kind))) {
+      for (const o of this.buildings.values()) {
+        if (!isParking(b.kind) && !isParking(o.kind)) continue;
+        if (Math.hypot(o.ox - b.ox, o.oy - b.oy) > Math.max(o.w, o.d) + Math.max(b.w, b.d) + PARKING_REACH) continue;
+        const pad = padBetween(b, o);
+        if (pad) b.paved.push(pad);
+      }
+    }
     this.buildings.set(b.id, b);
     this.seed++;
   }

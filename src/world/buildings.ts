@@ -6,7 +6,7 @@ import { add, bez, dist, mul, right, tangent, type Cubic, type V2 } from '../net
 import type { RoadNetwork, RSeg } from '../net/network';
 import { ROAD_TYPES } from '../net/roadTypes';
 
-export type BuildingKind = 'house' | 'rowhouse' | 'apartments' | 'megamart' | 'office' | 'tower' | 'strip' | 'shops' | 'burger' | 'gas' | 'school' | 'warehouse' | 'factory' | 'power' | 'waterworks' | 'landfill' | 'smalloffice' | 'storefront' | 'walkup' | 'police' | 'fire' | 'hospital' | 'cemetery' | 'park' | 'sportsfield' | 'stadium' | 'cinema' | 'amusement';
+export type BuildingKind = 'house' | 'rowhouse' | 'apartments' | 'megamart' | 'office' | 'tower' | 'strip' | 'shops' | 'burger' | 'gas' | 'school' | 'warehouse' | 'factory' | 'power' | 'waterworks' | 'landfill' | 'smalloffice' | 'storefront' | 'walkup' | 'police' | 'fire' | 'hospital' | 'cemetery' | 'park' | 'sportsfield' | 'stadium' | 'cinema' | 'amusement' | 'parking' | 'parkinglarge' | 'garage';
 
 /** Utilities: power stations, water works and landfills. Built by players, not by developers. */
 export const isUtility = (k: BuildingKind) => k === 'power' || k === 'waterworks' || k === 'landfill';
@@ -1272,6 +1272,71 @@ function amusementLayout(b: Building, rnd: () => number): void {
   b.sign = { text: FUN_NAMES[(rnd() * FUN_NAMES.length) | 0], bg: '#e05a47', fg: '#fff7d6' };
 }
 
+// ---- parking: lots and a garage that the buildings around them share
+
+export const isParking = (k: BuildingKind) => k === 'parking' || k === 'parkinglarge' || k === 'garage';
+/** How far apart two lots may be (metres between their edges) and still share a car park across the gap. */
+export const PARKING_REACH = 40;
+
+/** Where lot o lies in b's own coordinates: its extent across (u) and back from the road (v). */
+function boundsIn(b: Building, o: Building): { u0: number; u1: number; v0: number; v1: number } {
+  const us: number[] = [], vs: number[] = [];
+  for (const p of lotCorners(o)) { const dx = p.x - b.ox, dy = p.y - b.oy; us.push(dx * b.ux + dy * b.uy); vs.push(dx * b.vx + dy * b.vy); }
+  return { u0: Math.min(...us), u1: Math.max(...us), v0: Math.min(...vs), v1: Math.max(...vs) };
+}
+
+/** Metres between the edges of two lots (0 where they touch or overlap). */
+export function lotGap(b: Building, o: Building): number {
+  const r = boundsIn(b, o);
+  const du = Math.max(0, r.u0 - b.w / 2, -b.w / 2 - r.u1), dv = Math.max(0, r.v0 - b.d, -r.v1);
+  return Math.hypot(du, dv);
+}
+
+/**
+ * Tarmac across the gap from b to a neighbouring lot o, beside it or behind it (in b's coordinates), so that a
+ * car park on one side can be driven to from the other. Null when they are not near enough side by side.
+ */
+export function padBetween(b: Building, o: Building): Building['paved'][number] | null {
+  const r = boundsIn(b, o), hw = b.w / 2;
+  const across = (lo: number, hi: number, width: number) => { const a = Math.max(lo, 6), z = Math.min(hi, b.d); return z - a >= 8 ? { mid: (a + z) / 2, len: Math.min(z - a, width) } : null; };
+  if (r.u0 >= hw - 1 && r.u0 - hw <= PARKING_REACH) { const o2 = across(r.v0, r.v1, 22); if (o2) return { u: (hw - 1 + r.u0 + 1) / 2, v: o2.mid, w: r.u0 - hw + 2, d: o2.len, noApron: true }; }
+  if (r.u1 <= -hw + 1 && -hw - r.u1 <= PARKING_REACH) { const o2 = across(r.v0, r.v1, 22); if (o2) return { u: (-hw + 1 + r.u1 - 1) / 2, v: o2.mid, w: -hw - r.u1 + 2, d: o2.len, noApron: true }; }
+  if (r.v0 >= b.d - 1 && r.v0 - b.d <= PARKING_REACH) {
+    const a = Math.max(r.u0, -hw), z = Math.min(r.u1, hw);
+    if (z - a >= 8) return { u: (a + z) / 2, v: (b.d - 1 + r.v0 + 1) / 2, w: Math.min(z - a, 22), d: r.v0 - b.d + 2, noApron: true };
+  }
+  return null;
+}
+
+/** A surface car park: rows of stalls, lamp posts, a pay booth; the big one has planted islands and trees. */
+function parkingLayout(b: Building, rnd: () => number): void {
+  const big = b.w > 60;
+  stallRows(b, -b.w / 2 + 1.5, b.w / 2 - 1.5, 1.5, b.d - 1.5);
+  // (no scenery cars: the stalls are real spaces, and the cars that use them are the ones you see)
+  b.blocks.push({ u: -b.w / 2 + 4, v: 3.2, w: 2.4, d: 2.4, h: 2.6, color: '#e8e2d4', roof: 'flat', plain: true }); // pay booth
+  b.blocks.push({ u: -b.w / 2 + 4, v: 3.2, w: 2.8, d: 2.8, h: 0.3, y0: 2.6, color: '#1f5fbf', plain: true });
+  for (let u = -b.w / 2 + 10; u < b.w / 2 - 4; u += big ? 22 : 18) for (const v of big ? [b.d * 0.33, b.d * 0.7] : [b.d / 2]) {
+    b.blocks.push({ u, v, w: 0.35, d: 0.35, h: 8, color: '#9aa0a6', plain: true }, { u, v, w: 1.6, d: 0.5, h: 0.35, y0: 8, color: '#e8e8e2', plain: true });
+  }
+  b.sign = { text: big ? 'PARK & SHOP' : 'PUBLIC PARKING', bg: '#1f5fbf', fg: '#ffffff' };
+}
+
+/** A multi-storey garage: open decks on a dark core, a stair tower, cars on the roof, and its spaces inside. */
+function garageLayout(b: Building, rnd: () => number): void {
+  const levels = 4 + ((rnd() * 4) | 0), lh = 3.1, gw = b.w - 6, gd = b.d - 8, cu = 0, cv = b.d / 2 + 1;
+  b.blocks.push({ u: cu, v: cv, w: gw - 1.2, d: gd - 1.2, h: levels * lh - 0.45, color: '#4b4f57', roof: 'flat', plain: true });
+  for (let l = 0; l <= levels; l++) b.blocks.push({ u: cu, v: cv, w: gw, d: gd, h: 0.9, y0: l * lh - (l ? 0.9 : 0), color: ['#d2cdc2', '#cfd3d8', '#d9cfbd'][(rnd() * 3) | 0], plain: true });
+  b.blocks.push({ u: cu + gw / 2 - 3, v: cv - gd / 2 + 3, w: 5, d: 5, h: levels * lh + 3, color: '#c7bfae', roof: 'flat', plain: true }); // stair tower
+  b.blocks.push({ u: cu - gw / 2 + 6, v: cv - gd / 2 - 0.4, w: 8, d: 0.6, h: 2.2, y0: 2.6, color: '#d9b23a', plain: true }); // PARK band
+  const n = b.spaces.length;
+  for (let row = 0; row < 4; row++) for (let k = 0; k < Math.floor((gw - 6) / 3); k++) b.spaces.push(localSpace(b, cu - gw / 2 + 3 + k * 3, cv - gd / 2 + 4 + row * (gd - 8) / 3, row % 2 ? -1 : 1));
+  parkCars(b, rnd, n, 0.75, levels * lh);
+  b.spaces.length = n; // (roof cars are scenery; the decks below hold the real spaces)
+  underground(b, levels * 48, cu - gw / 2 + 6, 3);
+  b.paved.push({ u: cu - gw / 2 + 6, v: 2.5, w: 9, d: 5 });
+  b.sign = { text: ['CITY PARKING', 'PARK HERE', 'GARAGE'][(rnd() * 3) | 0], bg: '#d9b23a', fg: '#20242c' };
+}
+
 const POWER_NAMES = ['SPRAWL POWER & LIGHT', 'TRI-COUNTY ELECTRIC', 'VALLEY GENERATING CO.'];
 const WATER_NAMES = ['REGIONAL WATER', 'CLEARWATER WORKS', 'MUNICIPAL WATER DISTRICT'];
 const LANDFILL_NAMES = ['COUNTY LANDFILL', 'MOUNT TRASHMORE', 'REGIONAL WASTE AUTHORITY'];
@@ -1631,6 +1696,9 @@ export const KINDS: Record<BuildingKind, KindInfo> = {
   stadium: { name: 'Stadium', w: 170, d: 170, jobs: 120, households: 0, cost: 120000, layout: stadiumLayout },
   cinema: { name: 'Cinema', w: 80, d: 84, jobs: 25, households: 0, cost: 25000, layout: cinemaLayout },
   amusement: { name: 'Amusement Park', w: 134, d: 122, jobs: 70, households: 0, cost: 70000, layout: amusementLayout },
+  parking: { name: 'Parking Lot', w: 40, d: 40, jobs: 2, households: 0, cost: 8000, layout: parkingLayout },
+  parkinglarge: { name: 'Big Parking Lot', w: 84, d: 64, jobs: 3, households: 0, cost: 16000, layout: parkingLayout },
+  garage: { name: 'Parking Garage', w: 50, d: 48, jobs: 8, households: 0, cost: 40000, layout: garageLayout },
   warehouse: {
     name: 'Warehouse', w: 116, d: 98, jobs: 55, households: 0, cost: 30000,
     layout: warehouseLayout,
