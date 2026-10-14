@@ -59,8 +59,16 @@ export const TUNNEL_RAMP = 90;
 /** Boring cost per square metre of road. */
 export const TUNNEL_COST = 210;
 
-/** How far below its own level a tunnel's road is at curve parameter t (negative metres). */
-export function tunnelDip(t: number, len: number): number {
-  const a = Math.min(0.45, TUNNEL_RAMP / Math.max(1, len));
-  return -TUNNEL_DEPTH * smoothstep(Math.min(1, t / a)) * smoothstep(Math.min(1, (1 - t) / a));
+/**
+ * How far below its own level a tunnel's road is at curve parameter t (negative metres). It climbs to a portal at
+ * an end that comes up into daylight (`portalA`, `portalB`), and stays down at one that carries on as more tunnel.
+ */
+export function tunnelDip(t: number, len: number, portalA = true, portalB = true): number {
+  const a = Math.min(portalA && portalB ? 0.45 : 0.9, TUNNEL_RAMP / Math.max(1, len));
+  return -TUNNEL_DEPTH * (portalA ? smoothstep(Math.min(1, t / a)) : 1) * (portalB ? smoothstep(Math.min(1, (1 - t) / a)) : 1);
+}
+
+/** Does a tunnel come up at a node with these roads at it? Not where it only carries on as more tunnel. */
+export function tunnelPortal(segs: readonly { tunnel?: boolean }[]): boolean {
+  return segs.length < 2 || segs.some((o) => !o.tunnel);
 }

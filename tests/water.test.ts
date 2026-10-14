@@ -55,4 +55,24 @@ describe('water and bridges', () => {
     expect(pts[pts.length - 1].h).toBeGreaterThan(-0.5);
     expect(tunnelCost(c, 'avenue')).toBeGreaterThan(roadCost(c, 'avenue', 0));
   });
+
+  it('keeps a tunnel underground where it carries on as more tunnel, and brings it up where a road in daylight meets it', () => {
+    const w = new World();
+    const A = { x: -900, y: 900 }, B = { x: -500, y: 900 }, C = { x: -100, y: 1000 }, D = { x: 200, y: 1000 };
+    w.addRoad(straight(A, B), 'avenue', -1);
+    w.addRoad(straight(B, C), 'avenue', -1); // drawn on from the first tunnel's end
+    const depth = (p: { x: number; y: number }) => {
+      const idx = indexNet(w.net.snapshot());
+      let best = { d: Infinity, h: 0 };
+      for (const s of w.net.segs.values()) for (const q of sampleShape(segShape(idx, s), 4)) { const d = Math.hypot(q.x - p.x, q.y - p.y); if (d < best.d) best = { d, h: q.h }; }
+      return best.h;
+    };
+    expect(depth(A)).toBeGreaterThan(-0.5); // in at a portal
+    expect(depth(B)).toBeLessThan(-8); // and still down there where the two tunnels meet (it used to come up for air)
+    expect(depth(C)).toBeGreaterThan(-0.5); // out at the far end, where it stops
+    w.addRoad(straight(C, D), 'avenue', 0); // a road on the surface from its end: still a portal
+    expect(depth(C)).toBeGreaterThan(-0.5);
+    const at = w.net.nearestNode(B, 1)!, s = w.net.segsAt(at.id)[0];
+    expect(w.net.levelAt(s, s.a === at.id ? 0 : 1)).toBeLessThan(-1); // the network agrees with the drawing
+  });
 });

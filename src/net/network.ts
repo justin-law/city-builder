@@ -2,7 +2,7 @@ import {
   bez, closest, curveIntersections, dist, quadToCubic, smoothstep, split, straight, type Cubic, type V2,
 } from './geometry';
 import { ROAD_TYPES, roadWidth, type RoadTypeId } from './roadTypes';
-import { bridgeLift, tunnelDip, type BridgeStyle } from './bridges';
+import { bridgeLift, tunnelDip, tunnelPortal, type BridgeStyle } from './bridges';
 import { cubicLength } from './geometry';
 import { LEVEL_H } from '../config';
 import { endSlopes, hermite } from './grade';
@@ -83,7 +83,7 @@ export class RoadNetwork {
     }
     if (!deck || (!s.bridge && !s.tunnel)) return base;
     const len = cubicLength(this.cubic(s));
-    return base + (s.tunnel ? tunnelDip(t, len) : bridgeLift(s.bridge!, base * LEVEL_H, t, len)) / LEVEL_H;
+    return base + (s.tunnel ? tunnelDip(t, len, tunnelPortal(this.segsAt(s.a)), tunnelPortal(this.segsAt(s.b))) : bridgeLift(s.bridge!, base * LEVEL_H, t, len)) / LEVEL_H;
   }
 
   segsAt(nodeId: number): RSeg[] {

@@ -2,7 +2,7 @@ import { LANE_W, LEVEL_H } from '../config';
 import { arcTable, bez, cross, dot, smoothstep, subCurve, tAtLength, tangent, type Cubic } from './geometry';
 import type { NetSnapshot, RNode, RSeg } from './network';
 import { ROAD_TYPES, roadWidth } from './roadTypes';
-import { bridgeLift, tunnelDip } from './bridges';
+import { bridgeLift, tunnelDip, tunnelPortal } from './bridges';
 import { endSlopes, hermite } from './grade';
 
 /**
@@ -148,10 +148,12 @@ export function segShape(idx: NetIndex, s: RSeg): SegShape {
   const base = (t: number) => (la === lb ? la : hermite(la, lb, ma, mb, t)) * LEVEL_H;
   const style = s.bridge;
   const taper: [number, number] = [rampTaper(idx, s, s.a), rampTaper(idx, s, s.b)];
+  // (a tunnel comes up to a portal only where it meets a road in daylight, or stops)
+  const pa = !!s.tunnel && tunnelPortal(idx.segsAt.get(s.a) ?? []), pb = !!s.tunnel && tunnelPortal(idx.segsAt.get(s.b) ?? []);
   return {
     seg: s,
     taper,
-    sig: `${ma.toFixed(5)},${mb.toFixed(5)},${taper[0]},${taper[1]}`,
+    sig: `${ma.toFixed(5)},${mb.toFixed(5)},${taper[0]},${taper[1]}${s.tunnel ? `,${+pa}${+pb}` : ''}`,
     full,
     t0,
     t1,
@@ -159,7 +161,7 @@ export function segShape(idx: NetIndex, s: RSeg): SegShape {
     width: widthOf(s),
     shift: s.type === 'highway' ? ((s.lanes - ROAD_TYPES.highway.lanes) * LANE_W) / 2 : 0,
     heightAt: s.tunnel
-      ? (t) => base(t) + tunnelDip(t, total)
+      ? (t) => base(t) + tunnelDip(t, total, pa, pb)
       : style
       ? (t) => { const h = base(t); return h + bridgeLift(style, h, t, total); }
       : base,
