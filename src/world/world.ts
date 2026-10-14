@@ -404,21 +404,38 @@ export class World {
     const R = this.roundaboutRadius(nodeId, lanes);
     // Where each road crosses the ring.
     const cuts: { seg: RSeg; t: number }[] = [];
-    for (const s of segs) {
-      const c = net.cubic(s);
-      const atA = s.a === nodeId;
-      const far = atA ? c.p3 : c.p0;
-      if (dist(far, node) < R + 10) return `Roads are too short here for a${lanes === 2 ? ' large' : ''} roundabout: each needs ${Math.ceil(R + 10)} m to the next junction`;
-      let lo = atA ? 0 : 1, hi = atA ? 1 : 0;
-      for (let k = 0; k < 30; k++) {
-        const mid = (lo + hi) / 2;
-        if (dist(bez(c, mid), node) < R) lo = mid; else hi = mid;
+    // Nodes that end up inside the ring: the centre, and any bend or split along a road short of it
+    // (a road is often in pieces near a junction: where an earlier roundabout was, or a driveway).
+    const inside = new Set([nodeId]);
+    const short = `Roads are too short here for a${lanes === 2 ? ' large' : ''} roundabout: each needs ${Math.ceil(R + 10)} m to the next junction`;
+    for (const first of segs) {
+      // Follow the road out, through points where only it carries on, to the piece that crosses the ring.
+      let s = first, from = nodeId;
+      for (let guard = 0; ; guard++) {
+        const atA = s.a === from, far = net.nodes.get(atA ? s.b : s.a)!;
+        const on = net.segsAt(far.id).filter((o) => o.id !== s.id);
+        const carries = on.length === 1 && on[0].type !== 'highway' && on[0].type !== 'ramp' && on[0].type !== 'ring' && !inside.has(on[0].a === far.id ? on[0].b : on[0].a);
+        if (dist(far, node) < R + (carries ? 2 : 10)) {
+          if (!carries || guard > 20) return short;
+          inside.add(far.id);
+          s = on[0];
+          from = far.id;
+          continue;
+        }
+        const c = net.cubic(s);
+        let lo = atA ? 0 : 1, hi = atA ? 1 : 0;
+        for (let k = 0; k < 30; k++) {
+          const mid = (lo + hi) / 2;
+          if (dist(bez(c, mid), node) < R) lo = mid; else hi = mid;
+        }
+        cuts.push({ seg: s, t: (lo + hi) / 2 });
+        break;
       }
-      cuts.push({ seg: s, t: (lo + hi) / 2 });
     }
     for (const b of this.roundaboutVictims(nodeId, lanes)) this.removeBuilding(b.id);
     const ringNodes = cuts.map(({ seg, t }) => net.splitSeg(seg.id, t));
-    for (const s of net.segsAt(nodeId)) net.removeSeg(s.id);
+    for (const n of ringNodes) inside.delete(n.id); // (a cut right at a split point keeps that node, on the ring)
+    for (const n of inside) for (const s of net.segsAt(n)) net.removeSeg(s.id);
     const ang = (n: RNode) => Math.atan2(n.y - node.y, n.x - node.x);
     const ring = ringNodes.map((n) => ({ n, a: ang(n) })).sort((p, q) => p.a - q.a);
     const at = (a: number): V2 => ({ x: node.x + Math.cos(a) * R, y: node.y + Math.sin(a) * R });

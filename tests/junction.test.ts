@@ -116,6 +116,28 @@ describe('roundabouts', () => {
     expect(sim.g.edges.length).toBeGreaterThan(8);
   });
 
+  it('builds over a junction whose roads are in pieces close to it (an old ring, a driveway)', async () => {
+    const { World } = await import('../src/world/world');
+    const w = new World();
+    w.addRoad(straight({ x: -300, y: 0 }, { x: 300, y: 0 }), 'avenue', 0);
+    w.addRoad(straight({ x: 0, y: -300 }, { x: 0, y: 300 }), 'avenue', 0);
+    // Split every arm 16 m and 28 m out: the roads carry on through those points.
+    for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) for (const r of [28, 16]) {
+      const hit = w.net.nearestSeg({ x: dx * r, y: dy * r }, 3)!;
+      w.net.splitSeg(hit.seg.id, hit.t);
+    }
+    for (const lanes of [1, 2] as const) {
+      const v = new World();
+      v.net = (await import('../src/net/network')).RoadNetwork.fromSnapshot(w.net.snapshot());
+      const j = v.junctionAt({ x: 1, y: 1 })!;
+      const R = v.roundaboutRadius(j.id, lanes);
+      expect(v.makeRoundabout(j.id, lanes)).toBeNull();
+      expect([...v.net.segs.values()].filter((s) => s.type === 'ring')).toHaveLength(4);
+      // Nothing left inside the ring but the ring.
+      for (const n of v.net.nodes.values()) expect(Math.hypot(n.x, n.y)).toBeGreaterThan(R - 1);
+    }
+  });
+
   it('builds a large two-lane roundabout that the morning rush gets round', async () => {
     const { World } = await import('../src/world/world');
     const w = new World();
