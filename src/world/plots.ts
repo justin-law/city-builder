@@ -269,6 +269,21 @@ export class Plots {
     return { influence };
   }
 
+  /** What these lengths of highway ramp take in influence: nothing on your own land, the connector rate over land nobody holds, more over another player's plot. */
+  offLandInfluence(curves: Cubic[]): number {
+    let total = 0;
+    for (const c of curves) {
+      const len = cubicLength(c), n = Math.max(2, Math.ceil(len / 10));
+      for (let k = 0; k < n; k++) {
+        const q = bez(c, (k + 0.5) / n);
+        if (this.owns(q, 15)) continue;
+        const who = this.ownerAt(q);
+        total += (len / n / 100) * (who && who !== this.me ? INFLUENCE.through : INFLUENCE.connector);
+      }
+    }
+    return Math.ceil(total);
+  }
+
   /** Why something at p (a lot, a zone's frontage, a thing to bulldoze) is off limits, or null. */
   landError(p: V2): string | null {
     return this.owns(p) ? null : this.owned.size ? 'That is not your land. Claim the plot first (Plots).' : 'You have no land yet. Claim a plot first (Plots).';

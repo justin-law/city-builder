@@ -209,3 +209,21 @@ describe('highways across other land', () => {
     expect(w.net.nearestSeg(overBob, 4)).toBeNull();
   });
 });
+
+describe('ramps off your own land', () => {
+  it('an interchange on land you do not hold costs influence, and its ramps are yours', () => {
+    const w = new World();
+    buildRegion(w);
+    const p = w.plots!;
+    expect(run(w, 'ann', { t: 'claim', plot: p.at({ x: -3750, y: 250 }) }).ok).toBe(true);
+    p.pay('ann', 50_000_000);
+    const diamond: Command = { t: 'interchange', kind: 'diamond', p: { x: -2000, y: 0 }, flip: false, scale: 1 };
+    p.grant('ann', 5, true);
+    expect(run(w, 'ann', diamond).text).toMatch(/take influence/);
+    p.grant('ann', 500, true);
+    const r = run(w, 'ann', diamond);
+    expect(r.ok, r.text).toBe(true);
+    expect(p.influenceOf('ann')).toBeLessThan(480);
+    expect([...w.net.segs.values()].filter((s) => s.type === 'ramp' && s.owner === 'ann').length).toBeGreaterThanOrEqual(4);
+  });
+});

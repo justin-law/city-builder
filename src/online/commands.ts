@@ -6,7 +6,7 @@ import { bridgeCost, fmt, RATES, roadCost, tunnelCost } from '../world/economy';
 import { INTERCHANGES, type InterchangeKind, type Plan } from '../world/interchange';
 import { planConnection } from '../world/autoInterchange';
 import { MAX_LEVEL } from '../config';
-import { PLOT_CLASSES } from '../world/plots';
+import { INFLUENCE, PLOT_CLASSES } from '../world/plots';
 import { perRealHour } from '../world/treasury';
 import { setTerrain, terrainStamps } from '../world/water';
 import type { World } from '../world/world';
@@ -261,19 +261,21 @@ export function applyCommand(w: World, cmd: Command): Result {
         plan = fit.plan; name = INTERCHANGES[cmd.kind].name;
       }
       const X = plan.site.X;
-      // The crossing has to be on (or beside) your land, and no ramp may cross land somebody else holds.
-      if (!plots.owns(X, 60)) return no(plots.landError(X) ?? 'That is not your land.');
-      for (const r of plan.ramps) for (const pc of r.pieces) for (const t of [0, 0.25, 0.5, 0.75, 1]) {
-        const who = plots.ownerAt(bez(pc.c, t));
-        if (who && who !== plots.me) return no('Its ramps would cross land another player holds.');
-      }
+      // Ramps may run off your land: over land nobody holds, or another player's plot, for influence (as a highway may).
+      if (!plots.owned.size) return no('You have no land yet. Claim a plot first (Plots).');
+      const influence = plots.offLandInfluence(plan.ramps.flatMap((r) => r.pieces.map((pc) => pc.c)));
+      if (influence > plots.influence) return no(`Ramps on land you do not hold take influence: ${influence} for these (${INFLUENCE.connector} per 100 m, ${INFLUENCE.through} over another player's plot); you have ${Math.floor(plots.influence)}.`);
       const cost = w.interchangePrice(plan);
-      if (cost.victims.some((b) => !plots.owns(centreOf(b)))) return no('That interchange would knock down a building on land you do not hold.');
+      if (cost.victims.some((b) => !plots.owns(centreOf(b)))) return no('That would knock down a building on land you do not hold.');
       const err = short(cost.build + cost.buyouts) ?? plots.downtownFee(X);
       if (err) return no(err);
-      const gone = w.buildInterchange(plan, cmd.t === 'interchange');
+      const before = new Set(net.segs.keys());
+      // (a template replaces the ramps already at its crossing, but only on your own land: elsewhere they may be somebody else's)
+      const gone = w.buildInterchange(plan, cmd.t === 'interchange' && plots.owns(X, 60));
+      for (const sg of net.segs.values()) if (!before.has(sg.id) && sg.type === 'ramp') sg.owner = plots.me; // (yours to remove again)
       plots.cash -= cost.build + cost.buyouts;
-      return yes(`${name} built for $${fmt(cost.build)}${gone ? `, ${gone} building${gone > 1 ? 's' : ''} bought out ($${fmt(cost.buyouts)})` : ''}.`);
+      plots.influence -= influence;
+      return yes(`${name} built for $${fmt(cost.build)}${influence ? ` and ${influence} influence` : ''}${gone ? `, ${gone} building${gone > 1 ? 's' : ''} bought out ($${fmt(cost.buyouts)})` : ''}.`);
     }
     case 'route': {
       if (!Array.isArray(cmd.stops) || cmd.stops.length < 2 || cmd.stops.length > 24 || !cmd.stops.every(finite)) return no('A bus route needs between 2 and 24 stops.');

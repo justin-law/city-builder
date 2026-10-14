@@ -1169,14 +1169,16 @@ export class Tools {
       const c = this.connection();
       if (typeof c === 'string') return c;
       const price = this.world.interchangePrice(c.plan);
-      return `${c.plan.ramps.length} ramps · $${fmt(price.build)}${price.victims.length ? ` + $${fmt(price.buyouts)} to buy out ${price.victims.length}` : ''}${c.skipped.length ? ` · left out: ${c.skipped[0]}` : ''} · Enter builds · F: ${this.ixFlip ? 'loops' : 'flyovers'} · size ${Math.round(this.ixScale * 100)}% ([ ])`;
+      const inf = this.world.plots?.offLandInfluence(c.plan.ramps.flatMap((r) => r.pieces.map((pc) => pc.c))) ?? 0;
+      return `${c.plan.ramps.length} ramps · $${fmt(price.build)}${inf ? ` + ${inf} influence (off your land)` : ''}${price.victims.length ? ` + $${fmt(price.buyouts)} to buy out ${price.victims.length}` : ''}${c.skipped.length ? ` · left out: ${c.skipped[0]}` : ''} · Enter builds · F: ${this.ixFlip ? 'loops' : 'flyovers'} · size ${Math.round(this.ixScale * 100)}% ([ ])`;
     }
     if (this.tool === 'interchange' && this.mouse) {
       const fit = this.world.fitInterchange(this.ixKind, this.mouse, this.ixFlip, this.ixScale);
       if (!('plan' in fit)) return `Can't build here: ${fit.error}`;
       const plan = fit.plan;
       const price = this.world.interchangePrice(plan);
-      const note = fit.adjusted ? ` (fitted: ${Math.round(fit.scale * 100)}%${fit.flip !== this.ixFlip ? ', flipped' : ''})` : '';
+      const inf = this.world.plots?.offLandInfluence(plan.ramps.flatMap((r) => r.pieces.map((pc) => pc.c))) ?? 0;
+      const note = (inf ? ` · ${inf} influence (off your land)` : '') + (fit.adjusted ? ` (fitted: ${Math.round(fit.scale * 100)}%${fit.flip !== this.ixFlip ? ', flipped' : ''})` : '');
       return `${INTERCHANGES[this.ixKind].name}${note} · $${fmt(price.build)}${price.victims.length ? ` + $${fmt(price.buyouts)} to buy out ${price.victims.length} building${price.victims.length > 1 ? 's' : ''}` : ''} · size ${Math.round(this.ixScale * 100)}% ([ ]) · F flips`;
     }
     if (this.tool !== 'road' || !this.pts.length || !this.mouse) return null;
