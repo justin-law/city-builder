@@ -790,7 +790,8 @@ export class Tools {
         const b = w.buildingAt(p);
         if (w.plots) {
           const hitRoad = b ? null : w.net.nearestSeg(p, 4);
-          const at = b ? centreOf(b) : hitRoad ? w.net.pointAt(hitRoad.seg, 0.5) : null;
+          const span = hitRoad ? w.bulldozeSpan(hitRoad.seg, hitRoad.t) : null;
+          const at = b ? centreOf(b) : hitRoad && span ? w.net.pointAt(hitRoad.seg, (span[0] + span[1]) / 2) : null;
           if (!at) break;
           const err = (hitRoad && w.plots.shared(at) ? 'That road is shared: nobody owns it, and nobody may remove it.' : null) ?? w.plots.landError(at) ?? w.plots.downtownFee(at);
           if (err) { this.ev.onMessage(err, true); break; }
@@ -804,7 +805,13 @@ export class Tools {
           break;
         }
         const hit = w.net.nearestSeg(p, 4);
-        if (hit) { w.net.removeSeg(hit.seg.id); w.commit(); }
+        if (hit) {
+          // (a long road goes a stretch at a time: see bulldozeSpan)
+          const [t0, t1] = w.bulldozeSpan(hit.seg, hit.t), piece = w.bulldozePiece(hit.seg, hit.t), len = cubicLength(w.net.cubic(piece));
+          w.net.removeSeg(piece.id);
+          w.commit();
+          if (t0 > 0 || t1 < 1) this.ev.onMessage(`${Math.round(len)} m of road removed. Click again for more.`);
+        }
         break;
       }
       case 'subdivide': {
@@ -1074,7 +1081,8 @@ export class Tools {
       } else if (hit) {
         // (+ Lane and − Lane change a ramp all along: light all of it)
         const all = (this.tool === 'addLane' || this.tool === 'removeLane') && hit.seg.type === 'ramp' ? w.net.stretch(hit.seg.id).map((x) => x.seg) : [hit.seg];
-        for (const s of all) this.ribbon(w.net.cubic(s), w.net.halfWidth(s) * 2 + 2, 0, this.tool === 'bulldoze' ? BAD : HILITE, s);
+        // (the bulldozer takes a long road a stretch at a time: light just that stretch)
+        for (const s of all) this.ribbon(w.net.cubic(s), w.net.halfWidth(s) * 2 + 2, 0, this.tool === 'bulldoze' ? BAD : HILITE, s, this.tool === 'bulldoze' ? w.bulldozeSpan(s, hit.t) : [0, 1]);
       }
       return;
     }
@@ -1166,12 +1174,13 @@ export class Tools {
     if (plain && ok && marks?.getAttribute('position')?.count) { const l = new THREE.Mesh(marks, markingMaterial); l.renderOrder = 6; l.position.y = 0.17; this.preview.add(l); }
   }
 
-  private ribbon(c: Cubic, width: number, height: number, color: number, seg?: RSeg): void {
-    const n = Math.max(8, Math.ceil(cubicLength(c) / 4));
+  private ribbon(c: Cubic, width: number, height: number, color: number, seg?: RSeg, span: [number, number] = [0, 1]): void {
+    const n = Math.max(8, Math.ceil((cubicLength(c) * (span[1] - span[0])) / 4));
     const pos: number[] = [];
     const net = this.world.net;
     for (let i = 0; i < n; i++) {
-      const pts = [i / n, (i + 1) / n].map((t) => {
+      const pts = [i / n, (i + 1) / n].map((u) => {
+        const t = span[0] + (span[1] - span[0]) * u;
         const q = bez(c, t), tg = tangent(c, t);
         const h = seg ? net.levelAt(seg, t) * LEVEL_H : height;
         return { q, tg, h };

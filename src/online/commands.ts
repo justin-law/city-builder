@@ -156,14 +156,19 @@ export function applyCommand(w: World, cmd: Command): Result {
     case 'bulldoze': {
       const b = w.buildingAt(cmd.p);
       const hit = b ? null : net.nearestSeg(cmd.p, 4);
-      const at = b ? centreOf(b) : hit ? net.pointAt(hit.seg, 0.5) : null;
+      const span = hit ? w.bulldozeSpan(hit.seg, hit.t) : null;
+      const at = b ? centreOf(b) : hit && span ? net.pointAt(hit.seg, (span[0] + span[1]) / 2) : null;
       if (!at) return no('Nothing to bulldoze there.');
       const cost = b ? w.buyoutCost([b]) : 0;
       // A highway or ramp you built is yours to remove wherever it runs (it may cross land you do not hold).
       const mine = !!hit && hit.seg.owner === plots.me && (hit.seg.type === 'highway' || hit.seg.type === 'ramp');
       const err = mine ? null : (hit && plots.shared(at) ? 'That road is shared: nobody owns it, and nobody may remove it.' : null) ?? plots.landError(at) ?? short(cost) ?? plots.downtownFee(at);
       if (err) return no(err);
-      if (!b) { net.removeSeg(hit!.seg.id); return yes('Road removed.'); }
+      if (!b) {
+        const piece = w.bulldozePiece(hit!.seg, hit!.t), len = cubicLength(net.cubic(piece));
+        net.removeSeg(piece.id);
+        return yes(span![0] > 0 || span![1] < 1 ? `${Math.round(len)} m of road removed. Click again for more.` : 'Road removed.');
+      }
       w.removeBuilding(b.id);
       plots.cash -= cost;
       return yes(`${KINDS[b.kind].name} bought out for $${fmt(cost)} and bulldozed. The neighbours noticed.`, () => {

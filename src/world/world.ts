@@ -33,6 +33,9 @@ export interface BusRoute {
 const ROUTE_COLORS = ['#2f63b8', '#2f9e5a', '#e8742a', '#8a63c9', '#d63a2f', '#1fa3a3'];
 
 /** Everything the player builds: roads and buildings (main thread). */
+/** The most road (metres) one click of the bulldozer removes, and the shortest stub it will leave beside it. */
+export const BULLDOZE_MAX = 100, BULLDOZE_STUB = 25;
+
 export class World {
   net = new RoadNetwork();
   buildings = new Map<number, Building>();
@@ -470,6 +473,34 @@ export class World {
   planInterchange(kind: InterchangeKind, p: V2, flip: boolean, scale = 1, rampLanes = 1): Plan | string {
     const plan = planInterchange(this.net, kind, p, flip, scale);
     return typeof plan === 'string' ? plan : withRampLanes(plan, rampLanes);
+  }
+
+  /**
+   * The stretch of a segment that one click of the bulldozer at t takes, as [t0, t1]: all of a short one,
+   * about BULLDOZE_MAX metres of a long one, centred where it was clicked (and on to the end where that would
+   * leave only a stub), so a long road can be shortened a bit at a time instead of vanishing at once.
+   */
+  bulldozeSpan(seg: RSeg, t: number): [number, number] {
+    const c = this.net.cubic(seg), table = arcTable(c), L = table[table.length - 1];
+    if (L <= BULLDOZE_MAX * 1.25) return [0, 1];
+    const at = (() => { // (metres along it at t)
+      const k = Math.min(table.length - 2, Math.floor(t * (table.length - 1))), f = t * (table.length - 1) - k;
+      return table[k] + (table[k + 1] - table[k]) * f;
+    })();
+    let d0 = Math.max(0, at - BULLDOZE_MAX / 2), d1 = Math.min(L, d0 + BULLDOZE_MAX);
+    d0 = Math.max(0, d1 - BULLDOZE_MAX);
+    if (d0 < BULLDOZE_STUB) d0 = 0;
+    if (L - d1 < BULLDOZE_STUB) d1 = L;
+    return [d0 > 0 ? tAtLength(table, d0) : 0, d1 < L ? tAtLength(table, d1) : 1];
+  }
+
+  /** Cut out the stretch bulldozeSpan picks (splitting the road around it) and return it, ready to remove. */
+  bulldozePiece(seg: RSeg, t: number): RSeg {
+    const [t0, t1] = this.bulldozeSpan(seg, t);
+    let id = seg.id;
+    if (t1 < 1) id = this.net.splitAt(id, t1)?.[0] ?? id;
+    if (t0 > 0) id = this.net.splitAt(id, t0 / t1)?.[1] ?? id;
+    return this.net.segs.get(id)!;
   }
 
   /**

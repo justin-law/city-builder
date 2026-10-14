@@ -31,6 +31,10 @@ what comes later.
 the type's limits (1–6), widening the road geometry. Lanes cost money to
 build and maintain.
 
+The **bulldozer** takes a long road a stretch at a time: about 100 m around
+the click (all of a road up to 125 m), and on to the end where it would leave a
+stub under 25 m. Hovering shows the stretch in red.
+
 On a **ramp**, + Lane and − Lane change the whole ramp, from where it leaves to
 where it joins. The Interchange and Connect tools build one- or two-lane ramps
 (the Ramps button, L). The Highway tool's **One side** button (O) draws a
