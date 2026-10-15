@@ -52,7 +52,9 @@ describe('plots', () => {
     expect(p.zoneError(suburb, 'res-low', 'street')).toBeNull();
     expect(p.zoneError(suburb, 'res-med', 'street')).toMatch(/single-family/);
     expect(p.zoneError(suburb, 'commercial', 'avenue')).toBeNull();
-    expect(p.zoneError(suburb, 'commercial', 'street')).toMatch(/avenues and stroads/);
+    expect(p.zoneError(suburb, 'commercial', 'street')).toBeNull(); // (small shop rows: a new town's first jobs)
+    expect(p.zoneError(suburb, 'industrial', 'street')).toMatch(/avenues and stroads/);
+    expect(p.zoneError(suburb, 'industrial', 'avenue')).toBeNull();
     expect(p.zoneError(suburb, 'office', 'avenue')).toMatch(/single-family/);
   });
 

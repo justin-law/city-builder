@@ -101,7 +101,8 @@ export interface GoalsView {
   name: string;
   town: Town;
   /** `opens`: the unlock keys (unlocks.ts) the next tier opens. */
-  next: { name: string; cash: number; influence: number; needs: { label: string; have: number; want: number }[]; opens: string[] } | null;
+  /** `needs`: each requirement, with how to meet it (`hint`) while it is unmet. */
+  next: { name: string; cash: number; influence: number; needs: { label: string; have: number; want: number; hint?: string }[]; opens: string[] } | null;
   request: (Request & { have: number }) | null;
   done: number;
   /** The open rung of each objective (one climbed to the top is left out). */
@@ -168,18 +169,24 @@ export class Goals {
       : `Keep cars on your roads moving at ${r.want}% of the speed limit${by}.`;
   }
 
+  /** How this town can add jobs with the tools it has: shops on any street, services, and industry once it may build avenues. */
+  private jobsHint(player: string): string {
+    const avenues = !this.world.lockedFor(player, 'road:avenue');
+    return avenues ? 'zone shops, or industry along an avenue; a school or police station brings jobs too' : 'zone shops along your streets, or build a school or police station';
+  }
+
   private have(kind: RequestKind, t: Town): number {
     return kind === 'homes' ? t.households : kind === 'shops' ? t.shops : kind === 'jobs' ? t.jobs : kind === 'desire' ? t.desire : kind === 'bus' ? t.routes : t.high;
   }
 
   /** The next thing to ask this town for, or null if there is nothing sensible yet. */
-  private ask(s: State, t: Town): Request | null {
+  private ask(p: string, s: State, t: Town): Request | null {
     if (!t.plots) return null;
     const c: Request[] = [];
     const homes = nextStep(t.households);
     c.push({ kind: 'homes', want: homes, cash: 60_000 + homes * 400, influence: 6, text: `Families are asking about your town. Make room for ${homes} households.` });
     if (t.households >= 20 && t.shops < Math.ceil(t.households / 150)) c.push({ kind: 'shops', want: t.shops + 1, cash: 120_000, influence: 8, text: t.shops ? 'The shops are crowded. Residents want another one: zone commercial frontage, or bring a business in.' : 'There is nowhere to buy milk. Residents want a shop: zone commercial frontage, or bring a business in.' });
-    if (t.households >= 40 && t.jobs < t.households * 0.5) { const jobs = nextStep(t.jobs); c.push({ kind: 'jobs', want: jobs, cash: 100_000 + jobs * 300, influence: 8, text: `Everybody here drives downtown to work. Get ${jobs} jobs onto your own land: offices, shops or industry.` }); }
+    if (t.households >= 40 && t.jobs < t.households * 0.5) { const jobs = nextStep(t.jobs); c.push({ kind: 'jobs', want: jobs, cash: 100_000 + jobs * 300, influence: 8, text: `Everybody here drives downtown to work. Get ${jobs} jobs onto your own land: ${this.jobsHint(p)}.` }); }
     if (t.households >= 30 && t.desire < 75) { const d = Math.floor(t.desire / 5) * 5 + 5; c.push({ kind: 'desire', want: d, cash: 150_000, influence: 12, text: `Residents think the town could be nicer. Raise the average desirability of your homes to ${d}: less traffic past the door, cleaner air, shorter trips.` }); }
     if (t.households >= 150 && !t.routes) c.push({ kind: 'bus', want: 1, cash: 400_000, influence: 15, text: 'Downtown is asking for fewer cars. Open a bus route from your town.' });
     if (t.households >= 100) { const h = nextStep(t.high); c.push({ kind: 'wealth', want: h, cash: 150_000 + h * 1000, influence: 12, text: `The council would like a better class of taxpayer. Attract ${h} high-income households: they come where homes are most desirable.` }); }
@@ -241,7 +248,7 @@ export class Goals {
         out.push({ player: p, text: `Request met: $${Math.round(r.cash / 1000)}k and ${r.influence} influence. The residents already have another idea.` });
       }
       if (!s.request) {
-        s.request = this.ask(s, t);
+        s.request = this.ask(p, s, t);
         if (s.request && this.have(s.request.kind, t) >= s.request.want) s.request = null; // (already true: ask again next hour)
       }
     }
@@ -263,7 +270,11 @@ export class Goals {
       tier: s.tier, name: TIERS[s.tier].name, town: t, done: s.done, veteran: !!s.veteran,
       next: n ? {
         name: n.name, cash: n.cash, influence: n.influence,
-        needs: [{ label: 'Households', have: t.households, want: n.households }, { label: 'Jobs', have: t.jobs, want: n.jobs }, { label: 'Desirability', have: t.desire, want: n.desire }].filter((x) => x.want > 0),
+        needs: [
+          { label: 'Households', have: t.households, want: n.households, hint: 'zone your streets for homes, or line a street with houses (Build, Subdivision)' },
+          { label: 'Jobs', have: t.jobs, want: n.jobs, hint: this.jobsHint(player) },
+          { label: 'Desirability', have: t.desire, want: n.desire, hint: 'less traffic past the door, cleaner air, and shops, schools and parks nearby (Views, Desirability shows where)' },
+        ].filter((x) => x.want > 0).map((x) => (x.have >= x.want ? { label: x.label, have: x.have, want: x.want } : x)),
         opens: Object.keys(this.world.unlocks).filter((k) => this.world.unlocks[k].tier === s.tier + 1),
       } : null,
       request: s.request ? { ...s.request, have: this.have(s.request.kind, t) } : null,

@@ -226,7 +226,10 @@ export function applyCommand(w: World, cmd: Command): Result {
       if (!plan) return no('Must face a street, avenue or stroad');
       if (!plan.ok) return no(plan.why ?? 'Blocked by a road or another lot');
       const centre = centreOf(plan.b), road = net.segs.get(plan.b.access?.seg ?? -1)?.type ?? 'street', cost = placeCost(cmd.kind);
-      const err = plots.landError(centre) ?? (zone ? plots.zoneError(centre, zone, road) : null) ?? short(cost) ?? plots.downtownFee(centre);
+      // (suburban streets take small shops only: big stores, fast food and gas need an avenue or stroad)
+      const small = zone !== 'commercial' || road !== 'street' || plots.classOf(plots.at(centre)) !== 'suburb' || cmd.kind === 'storefront' || cmd.kind === 'shops'
+        ? null : 'In the suburbs, only small shops go on streets. Big stores, fast food and gas need avenues and stroads.';
+      const err = plots.landError(centre) ?? (zone ? plots.zoneError(centre, zone, road) : null) ?? small ?? short(cost) ?? plots.downtownFee(centre);
       if (err) return no(err);
       w.place(plan.b);
       plots.cash -= cost;
