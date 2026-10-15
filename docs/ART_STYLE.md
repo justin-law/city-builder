@@ -98,6 +98,52 @@ and are what make a downtown street continuous:
 
 The ground between city buildings is paved, not grass (`src/render/urban.ts`).
 
+## Time of day
+
+`src/render/daylight.ts` moves the light with the game clock. The sun rises
+in the south-east at 06:00, stands where the look was designed (`SUN`,
+`SUN_ELEVATION`) in the early afternoon and sets at 20:00. Shadows swing round
+and lengthen with it (never from a sun lower than 16 degrees; they fade out
+instead), the light turns golden when the sun is low, and after dusk the city
+goes a moonlit blue that stays readable. All of it is the shared uniforms
+(`LOOK`, `SHADOW`, the final pass), so nothing is rebuilt as the hours pass.
+
+After dark:
+
+- **Windows** light up a few at a time through the evening and go dark in the
+  small hours, warm lamps mostly and now and then a cool office light. A face
+  that lights up carries a code in its vertex colour (`glowing()` in
+  `toon.ts`); the toon shader takes it off again, so by day it draws as before.
+  Glass walls are cut into an office per floor, so towers light in a pattern.
+- **Streetlights** (`streetlights.ts`) stand along every road but in tunnels,
+  and throw a warm pool onto the road. Shopfronts and lobbies stay lit.
+- **Cars** show head and tail lights.
+
+**T** switches between the clock, always day (the designed look) and always
+night, remembered on that computer.
+
+## Things moving about
+
+- **Construction** (`construction.ts`): a new building is left out of the lot
+  meshes while it goes up. Scaffolding with a walkway and netting climbs a
+  storey ahead of it, a tower crane slews beside anything over about 22 m, and
+  the scaffolding comes down when it is done. Not for loads, undo, or more than
+  60 buildings at once.
+- **People** (`life.ts`) pace the sidewalks, a few on quiet streets and crowds
+  where the blocks hold many homes and jobs. **Boats** run up and down the
+  rivers and lakes (a few on the open sea), with a wake. **Smoke** drifts from
+  factory and power station chimneys. All are moved in the vertex shader from
+  one time uniform, which only runs while the game does.
+
+## Architecture themes
+
+`src/render/themes.ts` repaints homes, rowhouses, walk-ups, shops and small
+offices in one of six palettes: Classic American (as built), Mediterranean,
+Nordic, Southwest adobe, Seaside pastel and Brownstone. Each original colour on
+a building maps to one theme colour, so matching parts still match. Towers and
+big buildings keep their period designs. **H** steps through them; it is only
+how that screen draws the city, so nothing is saved.
+
 ## Interface
 
 The city is a soft diorama; the interface round it is a city engineer's

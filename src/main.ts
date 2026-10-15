@@ -11,6 +11,7 @@ import { Tools } from './input/tools';
 import { buildingChunk, buildingParts, buildSigns } from './render/buildingMesh';
 import { ChunkLayer } from './render/chunks';
 import { Demolitions } from './render/demolition';
+import { Constructions } from './render/construction';
 import { bez } from './net/geometry';
 import type { Building } from './world/buildings';
 import type { NetSnapshot } from './net/network';
@@ -26,6 +27,10 @@ import { terrainStamps, terrainVersion } from './world/water';
 import { buildZoneGeometry, markingMaterial, roadParts, segmentChunk, TrafficOverlay } from './render/roadMesh';
 import { ZONES } from './world/zoning';
 import { View } from './render/view';
+import { Daylight, type DaylightMode } from './render/daylight';
+import { forgetUnusedSamples, Streetlights } from './render/streetlights';
+import { Life } from './render/life';
+import { nextTheme } from './render/themes';
 import type { FromWorker, ToWorker } from './sim/worker';
 import { Hud } from './ui/hud';
 import { townColor, type MapView } from './ui/towns';
@@ -187,6 +192,33 @@ function drawPlots(): void {
 }
 const demolitions = new Demolitions();
 view.scene.add(demolitions.group);
+// New buildings go up behind scaffolding; the lot meshes take them back when they're finished.
+const constructions = new Constructions();
+view.scene.add(constructions.group);
+constructions.onDone = () => { rebuilt.lots = lots.update(buildingParts(world.buildings.values(), constructions.building)); view.invalidate(); };
+// Day and night follow the game clock (T: day and night, always day, always night).
+const daylight = new Daylight();
+const streetlights = new Streetlights();
+view.scene.add(streetlights.group);
+// People on the sidewalks, boats on the water, smoke from the chimneys.
+const life = new Life();
+view.scene.add(life.group);
+const LIGHT_MODES: DaylightMode[] = ['cycle', 'day', 'night'];
+try { const m = localStorage.getItem('daylight') as DaylightMode | null; if (m && LIGHT_MODES.includes(m)) daylight.mode = m; } catch { /* (no storage) */ }
+window.addEventListener('keydown', (e: KeyboardEvent) => {
+  if ((e.key !== 't' && e.key !== 'T') || e.ctrlKey || e.metaKey || e.altKey || e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+  daylight.mode = LIGHT_MODES[(LIGHT_MODES.indexOf(daylight.mode) + 1) % LIGHT_MODES.length];
+  try { localStorage.setItem('daylight', daylight.mode); } catch { /* (no storage) */ }
+  hud.onMessage(daylight.mode === 'cycle' ? 'Day and night follow the clock.' : daylight.mode === 'day' ? 'Always daytime.' : 'Always night.');
+});
+// H: the next architecture theme for homes and shops (how this screen paints them; nothing is saved).
+window.addEventListener('keydown', (e: KeyboardEvent) => {
+  if ((e.key !== 'h' && e.key !== 'H') || e.ctrlKey || e.metaKey || e.altKey || e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+  const t = nextTheme();
+  rebuilt.lots = lots.update(buildingParts(world.buildings.values(), constructions.building));
+  view.invalidate();
+  hud.onMessage(`Homes and shops: ${t.name}.`);
+});
 // Ground shadows: twins of the meshes that stand up from the ground (see shadows.ts).
 shadows.add(roadShadows, lotShadows, trees.shadows, ...fleets.map((f) => f.shadow));
 view.scene.add(shadows);
@@ -200,6 +232,7 @@ function terrainChanged(): void {
   seenTerrain = terrainVersion;
   waterMesh.update();
   trees.update(world.net, world.buildings, world.version, undefined, terrainStamps());
+  life.updateWater();
   minimap.invalidate();
   view.invalidate();
 }
@@ -341,6 +374,8 @@ let prevNet: NetSnapshot | null = null;
 /** Play demolition effects for whatever disappeared since the last change (not for loads or new games). */
 function demolish(snap: NetSnapshot): void {
   const gone = [...prevBuildings.values()].filter((b) => !world.buildings.has(b.id));
+  constructions.cancel(gone.map((b) => b.id));
+  if (booted) constructions.add([...world.buildings.values()].filter((b) => !prevBuildings.has(b.id)), buildingChunk);
   if (gone.length && gone.length < 300) for (const b of gone) demolitions.add(buildingChunk(b), 'building');
   if (prevNet) {
     const ids = new Set(snap.segs.map((s) => s.id));
@@ -368,7 +403,7 @@ world.onChange = () => {
   if (!restoring && !online) history.record(snapshot(world, snap), booted && !background);
   const t0 = performance.now();
   rebuilt.roads = roads.update(roadParts(snap));
-  rebuilt.lots = lots.update(buildingParts(world.buildings.values()));
+  rebuilt.lots = lots.update(buildingParts(world.buildings.values(), constructions.building));
   rebuildZones();
   const cells = urbanCells(world.buildings.values());
   urban.geometry.dispose();
@@ -382,6 +417,9 @@ world.onChange = () => {
   view.scene.remove(signs);
   signs = buildSigns(world.buildings.values());
   view.scene.add(signs);
+  streetlights.update(snap);
+  life.update(snap, world.buildings.values());
+  forgetUnusedSamples();
   overlayStale = true;
   drawTraffic();
   minimap.invalidate();
@@ -575,7 +613,7 @@ let last = performance.now(), frames = 0, fpsT = last, fps = 0, mainMs = 0, hudT
 function frame(now: number) {
   const t0 = performance.now();
   tools.update(now - last);
-  const turning = view.animate(now - last);
+  const turning = view.animate(now - last), dt = now - last;
   drawZones(tools.tool === 'zone' || hud.zoneView);
   last = now;
   const moving = cars.tick(now);
@@ -585,8 +623,12 @@ function frame(now: number) {
   water.scale.y = Math.max(1, view.zoom / 500); // the depth bands sit millimetres apart: spread them when seen from far away, or they flicker
   drawPlots();
   if (trees.frame(view)) view.invalidate(); // plants the tiles coming into view and picks the detail for this zoom
+  if (daylight.update(clockNow(), view.post.uniforms, view.renderer)) view.invalidate();
+  streetlights.frame(view.zoom);
+  life.frame(dt, moving, view.zoom);
   const wrecking = demolitions.tick(now);
-  if (view.frame(moving || wrecking || turning)) frames++;
+  const building = constructions.tick(now);
+  if (view.frame(moving || wrecking || building || turning)) frames++;
   mainMs = mainMs * 0.95 + (performance.now() - t0) * 0.05;
   if (now - fpsT > 1000) { fps = (frames * 1000) / (now - fpsT); frames = 0; fpsT = now; }
   if (now - hudT > 250) {
@@ -600,4 +642,4 @@ function frame(now: number) {
 }
 requestAnimationFrame(frame);
 
-Object.assign(window, { game: { world, view, tools, cars, buses, trucks, water, drawPlots, drawZones, rebuilt, roads, lots, worker, hud, signals, trees, demolitions, minimap } });
+Object.assign(window, { game: { world, view, tools, cars, buses, trucks, water, drawPlots, drawZones, rebuilt, roads, lots, worker, hud, signals, trees, demolitions, constructions, minimap, daylight, streetlights, life } });

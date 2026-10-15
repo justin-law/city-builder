@@ -77,6 +77,10 @@ const vertex = /* glsl */ `
     vec3 lp = vec3(q.x * c + q.z * s, q.y, -q.x * s + q.z * c);
     vec3 n = vec3(m.x * c + m.z * s, m.y, -m.x * s + m.z * c);
     vColor = mix(aColor.rgb, aTint.rgb, aTint.a) * toneFor(n);
+    // Head and tail lights (see vehicle.ts) shine after dark.
+    vec3 t = aTint.rgb;
+    bool head = t.r > 0.99 && t.g > 0.9 && t.b > 0.75 && t.b < 0.85, tail = t.r > 0.7 && t.r < 0.85 && t.g < 0.2 && t.b < 0.15;
+    if (aTint.a > 0.5 && (head || tail)) vColor = mix(vColor, head ? vec3(1.0, 0.95, 0.75) : vec3(1.0, 0.12, 0.08), smoothstep(0.25, 0.9, uNight));
     gl_Position = projectionMatrix * viewMatrix * vec4(lp + p, 1.0);
   }
 `;

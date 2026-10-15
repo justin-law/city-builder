@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import { chunkOf, mix, type ChunkPart } from './chunks';
 import { crown } from './foliage';
-import { toonMaterial } from './toon';
+import { glowing, toonMaterial } from './toon';
+import { theme, themed } from './themes';
 import { bayLength, localPoint, type Block, type Building } from '../world/buildings';
 import { MeshBuilder, joinChunks, type Chunk } from './meshBuilder';
 import { CAR_STYLES, carTris, type VTri } from './vehicle';
@@ -10,14 +11,18 @@ const LOT = '#555a66', LINE = '#f2efe6';
 
 /** Buildings never change after placement, so each one's triangles are cached by id. */
 const cache = new Map<number, Chunk>();
+/** The architecture theme the cache was built in (see themes.ts). */
+let cachedTheme = '';
 
-/** Every lot, building and parking stall, cut into chunks by lot centre (see chunks.ts). */
-export function buildingParts(buildings: Iterable<Building>): Map<number, ChunkPart> {
+/** Every lot, building and parking stall, cut into chunks by lot centre (see chunks.ts); not those in `skip` (going up, see construction.ts). */
+export function buildingParts(buildings: Iterable<Building>, skip?: ReadonlySet<number>): Map<number, ChunkPart> {
   const per = new Map<number, { sig: number; list: Building[] }>();
   const used = new Set<number>();
+  if (cachedTheme !== theme().id) { cache.clear(); cachedTheme = theme().id; }
   for (const b of buildings) {
+    if (skip?.has(b.id)) { used.add(b.id); continue; }
     const k = chunkOf(b.ox + b.vx * b.d / 2, b.oy + b.vy * b.d / 2);
-    const c = per.get(k) ?? per.set(k, { sig: 17, list: [] }).get(k)!;
+    const c = per.get(k) ?? per.set(k, { sig: mix(17, cachedTheme), list: [] }).get(k)!;
     c.list.push(b);
     c.sig = mix(c.sig, b.id);
     used.add(b.id);
@@ -85,7 +90,8 @@ function plaza(m: MeshBuilder, b: Building): void {
   }
 }
 
-function buildOne(b: Building): Chunk {
+function buildOne(original: Building): Chunk {
+  const b = themed(original);
   const m = new MeshBuilder();
   if (URBAN.has(b.kind)) plaza(m, b);
   {
@@ -223,10 +229,13 @@ function windows(m: MeshBuilder, b: Building, k: Building['blocks'][number]): vo
     { u: k.u - k.w / 2, v: k.v, tu: 0, tv: 1, len: k.d, nu: -1, nv: 0 },
     { u: k.u + k.w / 2, v: k.v, tu: 0, tv: 1, len: k.d, nu: 1, nv: 0 },
   ];
+  // Which windows light up when, after dark (see glowing): stable per window, so a block of flats lights up a few at a time.
+  let lights = b.id * 2654435761 + Math.round(k.u * 31 + k.v * 17 + (k.y0 ?? 0) * 7);
+  const lit = (color: string, always = false) => glowing(color, always ? 0 : 1 + ((lights = Math.imul(lights ^ (lights >>> 15), 2246822519) >>> 0) % 15));
   for (const sd of sides) {
     const nx = b.ux * sd.nu + b.vx * sd.nv, ny = b.uy * sd.nu + b.vy * sd.nv;
     const normal = [nx, 0, -ny];
-    const quad = (a0: number, a1: number, y0: number, y1: number, color: string, off = 0.07) => {
+    const quad = (a0: number, a1: number, y0: number, y1: number, color: string | [number, number, number], off = 0.07) => {
       const at = (a: number, y: number) => { const p = localPoint(b, sd.u + sd.tu * a + sd.nu * off, sd.v + sd.tv * a + sd.nv * off); return [p.x, y, -p.y]; };
       const p0 = at(a0, y0), p1 = at(a1, y0), p2 = at(a1, y1), p3 = at(a0, y1);
       // Wind the quad to face outwards (so it isn't culled).
@@ -235,7 +244,7 @@ function windows(m: MeshBuilder, b: Building, k: Building['blocks'][number]): vo
       if (out) m.quad(p0, p1, p2, p3, color, normal); else m.quad(p1, p0, p3, p2, color, normal);
     };
     if (b.kind === 'megamart') { // no windows: a glazed entrance, and a pale stripe round the big box
-      if (k.d < 10) { if (sd.nv === -1) quad(-sd.len / 2 + 4, sd.len / 2 - 4, 0.4, 4.6, LOBBY); }
+      if (k.d < 10) { if (sd.nv === -1) quad(-sd.len / 2 + 4, sd.len / 2 - 4, 0.4, 4.6, lit(LOBBY, true)); }
       else quad(-sd.len / 2 + 0.3, sd.len / 2 - 0.3, k.h - 2.8, k.h - 1.7, '#e9edf5');
       continue;
     }
@@ -243,10 +252,15 @@ function windows(m: MeshBuilder, b: Building, k: Building['blocks'][number]): vo
       if (sd.nv === -1) for (let a = -sd.len / 2 + 6; a < sd.len / 2 - 3; a += 5.6) quad(a - 1.7, a + 1.7, 1.1, 4.7, '#5b626b');
       continue;
     }
-    if (retail) { quad(-sd.len / 2 + 1, sd.len / 2 - 1, 0.7, Math.min(2.8, k.h - 0.6), SHOPFRONT); continue; }
+    if (retail) { quad(-sd.len / 2 + 1, sd.len / 2 - 1, 0.7, Math.min(2.8, k.h - 0.6), glowing(SHOPFRONT, 1 + (b.id % 4))); continue; }
     const base = k.y0 ?? 0, glass = k.glass ?? GLASS, style = k.windows ?? 'grid';
+    // Glass walls are cut into a floor and about 10 m of facade per piece: one colour by day, lit office by office at night.
+    const glassWall = (a0: number, a1: number, y0: number, y1: number, floor: number) => {
+      const n = Math.max(1, Math.round((a1 - a0) / 10));
+      for (let y = y0; y < y1 - 0.01; y += floor) for (let i = 0; i < n; i++) quad(a0 + ((a1 - a0) * i) / n, a0 + ((a1 - a0) * (i + 1)) / n, y, Math.min(y + floor, y1), lit(glass));
+    };
     if (style === 'curtain') { // all glass, with a spandrel line every few floors
-      for (let y = base + 0.6; y < base + k.h - 1; y += 3.6 * 4) quad(-sd.len / 2 + 0.6, sd.len / 2 - 0.6, y, Math.min(y + 3.6 * 4 - 0.5, base + k.h - 0.6), glass);
+      for (let y = base + 0.6; y < base + k.h - 1; y += 3.6 * 4) glassWall(-sd.len / 2 + 0.6, sd.len / 2 - 0.6, y, Math.min(y + 3.6 * 4 - 0.5, base + k.h - 0.6), 3.6);
       continue;
     }
     const floors = Math.max(1, Math.floor((k.h - 0.8) / 3.2));
@@ -254,7 +268,7 @@ function windows(m: MeshBuilder, b: Building, k: Building['blocks'][number]): vo
       for (let f = 0; f < floors; f++) {
         const y = base + 1.1 + f * 3.2;
         if (y + 1.4 > base + k.h - 0.3) break;
-        quad(-sd.len / 2 + 0.8, sd.len / 2 - 0.8, y, y + 1.4, glass);
+        glassWall(-sd.len / 2 + 0.8, sd.len / 2 - 0.8, y, y + 1.4, 1.4);
       }
       continue;
     }
@@ -262,14 +276,14 @@ function windows(m: MeshBuilder, b: Building, k: Building['blocks'][number]): vo
     const step = sd.len / across;
     // Tall buildings standing on the ground have a glazed lobby instead of ground-floor windows.
     const lobby = !home && base === 0 && k.h > 12 && sd.len > 8;
-    if (lobby) quad(-sd.len / 2 + 1.2, sd.len / 2 - 1.2, 0.5, 3.5, LOBBY);
+    if (lobby) quad(-sd.len / 2 + 1.2, sd.len / 2 - 1.2, 0.5, 3.5, lit(LOBBY, true));
     for (let f = lobby ? 1 : 0; f < floors; f++) {
       const y0 = base + 1.1 + f * 3.2;
       if (y0 + 1.5 > base + k.h - 0.3) break;
       for (let i = 0; i < across; i++) {
         const mid = -sd.len / 2 + step * (i + 0.5);
         if (home) quad(mid - 0.88, mid + 0.88, y0 - 0.18, y0 + 1.68, FRAME, 0.04); // painted frames on houses
-        quad(mid - 0.7, mid + 0.7, y0, y0 + 1.5, glass);
+        quad(mid - 0.7, mid + 0.7, y0, y0 + 1.5, lit(glass));
       }
     }
   }

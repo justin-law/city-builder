@@ -28,11 +28,26 @@ export const LOOK = {
   /** Paving: neutral dark surfaces (asphalt) and neutral light ones (concrete, sidewalks) take these colours. */
   uPaveDark: { value: new THREE.Color('#6c7078') },
   uPaveLight: { value: new THREE.Color('#e6e0d3') },
+  /** 0 by day, 1 at night (see daylight.ts). */
+  uNight: { value: 0 },
+  /** Of the windows in town, how many have a light on now (0..1; they only show after dark). */
+  uWindows: { value: 0 },
 };
+
+/**
+ * Faces that light up after dark (windows, lamps) carry their colour with the red channel raised by 4 + 2�j:
+ * j = 1..15 sets how late in the evening this window's light comes on and goes off, j = 0 is lit all night.
+ * The toon shader takes the code off again, so by day they draw in their own colour.
+ */
+export function glowing(color: string | THREE.Color, j: number): [number, number, number] {
+  const c = typeof color === 'string' ? new THREE.Color(color) : color;
+  return [4 + 2 * (Math.max(0, Math.min(15, Math.floor(j)))) + Math.min(c.r, 1) * 0.999, c.g, c.b];
+}
 
 /** GLSL: the tone for a face with world normal n (walls and slopes grade from shade to sun as they turn to the light). */
 export const TONE_GLSL = /* glsl */ `
   uniform vec2 uSun;
+  uniform float uNight, uWindows;
   uniform vec3 uToneTop, uToneSlope, uToneSlopeShade, uToneSun, uToneShade;
   vec3 toneFor(vec3 n) {
     float w = smoothstep(-0.35, 0.65, dot(n.xz, uSun) / max(1e-4, length(n.xz)));
@@ -46,10 +61,15 @@ const vertex = /* glsl */ `
     uniform float uPaveMaxY;
   #endif
   varying vec3 vC;
+  #ifdef CLIP
+    varying float vY;
+  #endif
   void main() {
     vec3 c = vec3(1.0);
+    float glow = -1.0; // a window or lamp: which (see glowing())
     #ifdef USE_COLOR
       c = color;
+      if (c.r > 3.5) { float x = c.r - 4.0; glow = floor(x / 2.0); c.r = x - 2.0 * glow; }
     #endif
     #ifdef USE_INSTANCING_COLOR
       // Vertex colours above 1 mark parts that keep their own colour (tree trunks) instead of taking the instance's.
@@ -73,6 +93,15 @@ const vertex = /* glsl */ `
       }
     #endif
     vC = c * toneFor(n);
+    if (glow >= 0.0) {
+      // Lights on after dark: windows in their turn (a warm lamp, or now and then a cool office light), lamps always.
+      float on = glow < 0.5 ? 1.0 : step(glow / 16.0, uWindows);
+      vec3 light = mod(glow, 5.0) < 1.0 && glow > 0.5 ? vec3(0.78, 0.86, 1.0) : vec3(1.0, 0.78, 0.45);
+      vC = mix(vC, light, on * smoothstep(0.25, 0.9, uNight));
+    }
+    #ifdef CLIP
+      vY = wp.y;
+    #endif
     gl_Position = projectionMatrix * viewMatrix * wp;
   }
 `;
@@ -85,16 +114,21 @@ const fragment = /* glsl */ `
 /**
  * paving: 'ground' recolours neutral flat surfaces near the ground (lots, plazas);
  * 'all' recolours them at any height (roads, including elevated decks).
+ * clip: nothing above this height (world metres) is drawn (buildings going up, see construction.ts).
  */
-export function toonMaterial(opts: { color?: THREE.ColorRepresentation; opacity?: number; paving?: 'ground' | 'all' } = {}): THREE.ShaderMaterial {
+export function toonMaterial(opts: { color?: THREE.ColorRepresentation; opacity?: number; paving?: 'ground' | 'all'; clip?: { value: number } } = {}): THREE.ShaderMaterial {
   const tinted = opts.color !== undefined, alpha = opts.opacity ?? 1;
   let frag = tinted ? `uniform vec3 uTint;\n${fragment.replace('vec4(vC, 1.0)', 'vec4(vC * uTint, 1.0)')}` : fragment;
   if (alpha < 1) frag = frag.replace(', 1.0)', `, ${alpha.toFixed(3)})`);
+  if (opts.clip) frag = `uniform float uClip;\nvarying float vY;\n${frag.replace('void main() {', 'void main() {\n  if (vY > uClip) discard;')}`;
+  const defines: Record<string, string> = {};
+  if (opts.paving) defines.PAVING = '';
+  if (opts.clip) defines.CLIP = '';
   return new THREE.ShaderMaterial({
     vertexShader: vertex,
     fragmentShader: frag,
-    defines: opts.paving ? { PAVING: '' } : {},
-    uniforms: { ...LOOK, uTint: { value: new THREE.Color(opts.color ?? '#ffffff') }, uPaveMaxY: { value: opts.paving === 'all' ? 1e6 : 0.6 } },
+    defines,
+    uniforms: { ...LOOK, uTint: { value: new THREE.Color(opts.color ?? '#ffffff') }, uPaveMaxY: { value: opts.paving === 'all' ? 1e6 : 0.6 }, uClip: opts.clip ?? { value: 0 } },
     vertexColors: !tinted, // a plain-coloured mesh uses the tint instead of vertex colours
     transparent: alpha < 1,
     depthWrite: alpha >= 1,
@@ -126,7 +160,7 @@ export function holeMaterial(): THREE.ShaderMaterial {
  */
 export function grassMaterial(): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
-    uniforms: { uBase: v3(0.47, 0.67, 0.34) },
+    uniforms: { uBase: v3(0.47, 0.67, 0.34), uToneTop: LOOK.uToneTop },
     vertexShader: /* glsl */ `
       varying vec2 vW;
       void main() {
@@ -135,7 +169,7 @@ export function grassMaterial(): THREE.ShaderMaterial {
         gl_Position = projectionMatrix * viewMatrix * w;
       }`,
     fragmentShader: /* glsl */ `
-      uniform vec3 uBase;
+      uniform vec3 uBase, uToneTop;
       varying vec2 vW;
       float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
       float vnoise(vec2 p) {
@@ -146,7 +180,7 @@ export function grassMaterial(): THREE.ShaderMaterial {
         float n = vnoise(vW / 230.0) * 0.7 + vnoise(vW / 70.0 + 13.0) * 0.3;
         vec3 warm = vec3(0.06, 0.02, -0.02), cool = vec3(-0.04, -0.03, -0.01);
         vec3 c = uBase + mix(warm, cool, smoothstep(0.25, 0.8, n)) * 0.8;
-        gl_FragColor = vec4(pow(max(c, vec3(0.0)), vec3(2.2)), 1.0);
+        gl_FragColor = vec4(pow(max(c, vec3(0.0)), vec3(2.2)) * uToneTop / vec3(1.0, 0.99, 0.95), 1.0); // lit like the tops of things: as designed by day, dim and blue at night
       }`,
   });
 }
