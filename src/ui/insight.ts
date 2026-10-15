@@ -3,7 +3,10 @@ import { MAP_HALF } from '../config';
 import { bez } from '../net/geometry';
 import { type Building, type BuildingKind, centreOf, isHome, KINDS } from '../world/buildings';
 import { demandWhy } from '../world/growth';
-import { BANDS, type DesireParts, nearOf, PERK_CAP, perksAt, POLL_CELL, UTILITIES, type Utility } from '../world/living';
+import { AMENITIES, BANDS, type DesireParts, nearOf, PERK_CAP, PERKS, perksAt, POLL_CELL, UTILITIES, type Utility } from '../world/living';
+
+/** A distance in words: 350 m, 1.8 km. */
+export const metres = (m: number) => (m >= 1000 ? `${m / 1000} km` : `${m} m`);
 import type { World } from '../world/world';
 
 /**
@@ -125,7 +128,8 @@ export function fieldLegend(world: World, view: FieldView): Legend {
         { color: hex(0.5), label: 'Some', figure: homes(count((b) => of(b) > 0 && of(b) < cap)) },
         { color: hex(0), label: 'None in reach', figure: homes(count((b) => of(b) <= 0)) },
       ],
-      note: view === 'services' ? 'Police and fire stations reach 1.5 km, a hospital 2.5 km. Green is fully covered.' : 'A park reaches 400 m, sports fields 900 m, a cinema 1.2 km, amusement parks and stadiums 2 to 2.5 km (but nobody wants a stadium next door).',
+      note: (view === 'services' ? `Police and fire stations reach ${metres(PERKS.police!.within)}, a hospital ${metres(PERKS.hospital!.within)}.` : `A park reaches ${metres(PERKS.park!.within)}, sports fields ${metres(PERKS.sportsfield!.within)}, a cinema ${metres(PERKS.cinema!.within)}, an amusement park ${metres(PERKS.amusement!.within)} and a stadium ${metres(PERKS.stadium!.within)} (but nobody wants a stadium next door).`)
+        + ' Homes in the nearer half of the reach get all the points, and fewer from there out. Green is fully covered.',
     };
   }
   const L = world.living;
@@ -167,9 +171,9 @@ const PARTS: { k: Exclude<keyof DesireParts, 'base'>; name: string; best: number
   { k: 'noise', name: 'Quiet', best: 0, worst: -14, fix: 'Highways, busy stroads, industry and wind turbines are loud. Keep homes back from them, or calm the traffic in a district. <b>Views, Noise</b> shows where.' },
   { k: 'traffic', name: 'Quiet streets', best: 0, worst: -14, fix: 'Through traffic on residential streets. Give it a faster way round on an avenue or highway, so the homes\' own streets stay quiet.' },
   { k: 'commute', name: 'Commute', best: 10, worst: -15, fix: 'Long trips. Fix the jams (<b>Views, Traffic</b>), and zone jobs nearer to homes.' },
-  { k: 'amenities', name: 'Shops and schools', best: 12, worst: 0, fix: 'Shops within 700 m and a school within 1.5 km add 6 each. Zone some commercial frontage near the homes, and build a school.' },
-  { k: 'services', name: 'Police, fire, health', best: PERK_CAP.services, worst: 0, fix: 'Build police and fire stations and a hospital within reach. <b>Views, Services</b> shows the gaps.' },
-  { k: 'leisure', name: 'Parks and fun', best: PERK_CAP.leisure, worst: -6, fix: 'A park within 400 m does the most. Sports fields, a cinema and the bigger attractions reach further. <b>Views, Leisure</b> shows the gaps.' },
+  { k: 'amenities', name: 'Shops and schools', best: 12, worst: 0, fix: `A shop within ${metres(AMENITIES.shop.within)} and a high school within ${metres(AMENITIES.school.within)} add up to ${AMENITIES.shop.points} each, a primary school within ${metres(AMENITIES.primary.within)} up to ${AMENITIES.primary.points}: the nearer, the more. Zone some commercial frontage near the homes, and build schools.` },
+  { k: 'services', name: 'Police, fire, health', best: PERK_CAP.services, worst: 0, fix: `Build police and fire stations (they reach ${metres(PERKS.police!.within)}) and a hospital (${metres(PERKS.hospital!.within)}) near the homes: the nearer, the more they count. <b>Views, Services</b> shows the gaps.` },
+  { k: 'leisure', name: 'Parks and fun', best: PERK_CAP.leisure, worst: -6, fix: `A park within ${metres(PERKS.park!.within)} does the most. Sports fields, a cinema and the bigger attractions reach further. <b>Views, Leisure</b> shows the gaps.` },
   { k: 'utilities', name: 'Power, water, waste', best: 0, worst: -35, fix: 'Demand is running ahead of supply. Build another power plant, waterworks or landfill (Services, in the Build menu).' },
 ];
 

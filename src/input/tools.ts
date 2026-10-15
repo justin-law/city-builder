@@ -16,6 +16,7 @@ import { planConnection, type Connection } from '../world/autoInterchange'; // (
 import { bridgeCost, fmt, RATES, roadCost, tunnelCost } from '../world/economy';
 import { BRIDGES, BRIDGE_ORDER, type BridgeChoice } from '../net/bridges';
 import { TERRAIN, waterSpans } from '../world/water';
+import { fade, FULL_SHARE, reachOf } from '../world/living';
 import { HILLS } from '../world/hills';
 import { Districts } from '../world/districts';
 import { CAREER } from '../world/career';
@@ -1152,6 +1153,9 @@ export class Tools {
       }
       this.marker(this.highlight.at, 0, HILITE, 8);
     }
+    // Inspecting a police station, a park, a school...: how far its good reaches, and the homes inside that.
+    const sb = this.tool === 'inspect' && this.selected?.building !== undefined ? w.buildings.get(this.selected.building) : undefined;
+    if (sb) this.reach(sb.kind, centreOf(sb));
     if (this.tool === 'connect') {
       const c = this.connection();
       for (const q of this.pts) this.marker(q, 0, HILITE, 9);
@@ -1273,6 +1277,43 @@ export class Tools {
     if (this.tool !== 'inspect' && this.tool !== 'claim') {
       const plan = w.planAt(this.tool as BuildingKind, p, this.style);
       if (plan) this.lot(plan.b, plan.ok ? GOOD : BAD);
+      if (plan?.ok) this.reach(this.tool as BuildingKind, centreOf(plan.b));
+    }
+  }
+
+  /**
+   * Two rings for how far a building's good reaches homes (see world/living.ts): inside the inner one a home
+   * gets all of it, between the two less and less, beyond the outer nothing. The homes it helps light up,
+   * brighter where they get it all.
+   */
+  private reach(kind: BuildingKind, at: V2): void {
+    const r = reachOf(kind);
+    if (r === null) return;
+    for (const [radius, opacity] of [[r, 0.9], [r * FULL_SHARE, 0.55]]) {
+      const ring = new THREE.Mesh(new THREE.RingGeometry(radius - Math.max(4, r * 0.012), radius, 128), this.ghostMat.clone());
+      (ring.material as THREE.MeshBasicMaterial).color.set(HILITE);
+      (ring.material as THREE.MeshBasicMaterial).opacity = opacity;
+      ring.rotation.x = -Math.PI / 2;
+      ring.position.set(at.x, 1.2, -at.y);
+      this.preview.add(ring);
+    }
+    const full: number[] = [], part: number[] = [];
+    for (const b of this.world.buildings.values()) {
+      if (!b.households) continue;
+      const c = centreOf(b), f = Math.abs(c.x - at.x) > r || Math.abs(c.y - at.y) > r ? 0 : fade(Math.hypot(c.x - at.x, c.y - at.y), r);
+      if (f <= 0) continue;
+      const q = lotCorners(b);
+      (f >= 1 ? full : part).push(...[q[0], q[1], q[2], q[0], q[2], q[3]].flatMap((v) => [v.x, 1, -v.y]));
+    }
+    for (const [pos, opacity] of [[full, 0.55], [part, 0.25]] as const) {
+      if (!pos.length) continue;
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+      const m = new THREE.Mesh(g, this.ghostMat.clone());
+      (m.material as THREE.MeshBasicMaterial).color.set(HILITE);
+      (m.material as THREE.MeshBasicMaterial).opacity = opacity;
+      (m.material as THREE.MeshBasicMaterial).side = THREE.DoubleSide;
+      this.preview.add(m);
     }
   }
 
