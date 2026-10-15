@@ -13,7 +13,7 @@ import type { World } from '../world/world';
 import { APPROVAL, APPROVAL_WEIGHTS, fmt, net as ledgerNet, RATES, type Ledger, type Mood } from '../world/economy';
 import { CAREER } from '../world/career';
 import { checkMovements } from '../net/movements';
-import { BANDS, nearOf, PERK_CAP, PERKS, perksAt, UTILITIES, type Utility } from '../world/living';
+import { BANDS, harvest, nearOf, PERK_CAP, PERKS, perksAt, SEATS, SUPPLY, UTILITIES, type Utility } from '../world/living';
 import { INFLUENCE, MONEY } from '../world/plots';
 import { flowNet, perRealHour } from '../world/treasury';
 import type { Money } from '../online/protocol';
@@ -26,7 +26,8 @@ const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getEleme
 /** The cards that open on the right, one at a time (the inspector shares the spot). */
 /** The Build menu's sections, in the manner of a furniture catalogue sorted by function. */
 const BUILD_SECTIONS: { name: string; blurb: string; icon: string; kinds: (BuildingKind | 'subdivide')[] }[] = [
-  { name: 'Services', blurb: 'Police, fire, health, schools and public works: only a mayor builds these', icon: '<path d="M10 2 3.5 4.5v5c0 4 2.8 7 6.5 8.5 3.700-1.500 6.500-4.500 6.500-8.500v-5z"/><path d="M10 6.500v6M7 9.500h6"/>', kinds: ['police', 'fire', 'hospital', 'school', 'cemetery', 'landfill', 'power', 'waterworks'] },
+  { name: 'Services', blurb: 'Police, fire, health and schools: only a mayor builds these', icon: '<path d="M10 2 3.5 4.5v5c0 4 2.8 7 6.5 8.5 3.700-1.500 6.500-4.500 6.500-8.500v-5z"/><path d="M10 6.500v6M7 9.500h6"/>', kinds: ['police', 'fire', 'hospital', 'primary', 'school', 'college', 'cemetery'] },
+  { name: 'Utilities', blurb: 'Power, water, sewage and waste: only a mayor builds these, and a town needs enough of each', icon: '<path d="M11.500 2 4.500 11h5l-1 7 7-9h-5z"/>', kinds: ['power', 'wind', 'solar', 'hydro', 'waterworks', 'sewage', 'landfill', 'recycling', 'incinerator'] },
   { name: 'Leisure', blurb: 'Parks, sport and entertainment: homes within reach of them are nicer to live in', icon: '<path d="M10 17v-5"/><path d="M10 12c-3.500 0-5.500-2-5.500-4.500 0-1.500 1-2.700 2.300-3C7.300 3 8.500 2 10 2s2.700 1 3.200 2.500c1.300.300 2.300 1.500 2.300 3C15.500 10 13.500 12 10 12z"/><path d="M6 17h8"/>', kinds: ['park', 'sportsfield', 'cinema', 'amusement', 'stadium'] },
   { name: 'Parking', blurb: 'Car parks the buildings next to them share: tarmac is laid across to the neighbours', icon: '<rect x="3" y="3" width="14" height="14" rx="3"/><path d="M8 14V6h3a2.500 2.500 0 0 1 0 5H8"/>', kinds: ['parking', 'parkinglarge', 'garage'] },
   { name: 'Homes', blurb: 'Houses and apartments', icon: '<path d="M3 9.500 10 3l7 6.500"/><path d="M5 8.500V17h10V8.500"/><path d="M8.500 17v-5h3v5"/>', kinds: ['subdivide', 'house', 'rowhouse', 'walkup', 'apartments'] },
@@ -34,6 +35,15 @@ const BUILD_SECTIONS: { name: string; blurb: string; icon: string; kinds: (Build
   { name: 'Offices', blurb: 'Offices and towers', icon: '<rect x="4.500" y="2.500" width="11" height="15" rx="1"/><path d="M7.500 6h1.500M11 6h1.500M7.500 9.500h1.500M11 9.500h1.500M7.500 13h1.500M11 13h1.500"/>', kinds: ['smalloffice', 'office', 'tower'] },
   { name: 'Industry', blurb: 'Warehouses and factories', icon: '<path d="M2.500 17V9l5 3V9l5 3V4h4v13z"/>', kinds: ['warehouse', 'factory'] },
 ];
+
+/** What each utility is like to live near (the Build menu's tooltip). */
+const UTILITY_NOTE: Partial<Record<BuildingKind, string>> = {
+  power: 'Pollutes: mind which way the wind blows.', wind: 'Clean, but the turbines hum.', solar: 'Clean and quiet.', hydro: 'Clean. It has to back onto a river or lake.',
+  waterworks: 'Clean. Farms need water too.', sewage: 'Smells a little and soils the ground nearby; without one, sewage soaks into the ground round the homes.',
+  landfill: 'Pollutes the air and the ground.', recycling: 'Clean, a little noisy.', incinerator: 'Burns rubbish and makes some power. Smoky.',
+};
+/** What a plant supplies, in words: "power for 1,600 households". */
+const supplies = (kind: BuildingKind) => (Object.entries(SUPPLY[kind] ?? {}) as [Utility, number][]).map(([u, n]) => `${UTILITIES[u].name.toLowerCase()} for ${n.toLocaleString()} households`).join(' and ');
 
 const SHEETS = ['cityStats', 'players', 'ledger', 'approval'] as const;
 const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
@@ -313,7 +323,7 @@ export class Hud {
         const perk = info ? PERKS[kind as BuildingKind] : undefined;
         const good = perk ? ` Homes within ${perk.within >= 1000 ? `${perk.within / 1000} km` : `${perk.within} m`}: +${perk.points} desirability${perk.beside ? ` (but ${perk.beside.points} within ${perk.beside.within} m)` : ''}.` : '';
         const title = !info ? 'Click a road to line both sides with houses (and zone it low-density residential)'
-          : isUtility(kind as BuildingKind) ? `$${fmt(info.cost)} to build, $${fmt(RATES.utility[kind as BuildingKind] ?? 0)} a game day to run. ${kind === 'waterworks' ? 'Clean.' : 'Pollutes: mind which way the wind blows.'}`
+          : isUtility(kind as BuildingKind) ? `$${fmt(info.cost)} to build, $${fmt(RATES.utility[kind as BuildingKind] ?? 0)} a game day to run. Supplies ${supplies(kind as BuildingKind)}. ${UTILITY_NOTE[kind as BuildingKind] ?? ''}`
           : `${size}.${good}${isParking(kind as BuildingKind) ? ` Buildings within ${PARKING_REACH} m use it when their own spaces are full: tarmac is laid across to them.` : ''} Free in a sandbox; online, $${fmt(placeCost(kind as BuildingKind))}${perk ? '' : ' to bring it in ahead of demand'}.`;
         tile('placeTools', 'tool', kind, `<span class="frame"><img alt="" data-pic="${kind === 'subdivide' ? 'house' : kind}"></span><b>${info ? info.name : 'Subdivision'}</b><small>${size}</small>`, title);
         ($('placeTools').lastElementChild as HTMLElement).dataset.shelf = String(k);
@@ -811,11 +821,16 @@ export class Hud {
         <div class="row"><span>Desirability</span><b>${b.desire ?? '–'}${b.desire === undefined ? '' : ' / 100'}</b></div>${this.perkRows(b)}` : '';
       const perk = PERKS[b.kind];
       const gives = perk ? `<div class="row"><span>Homes within ${perk.within >= 1000 ? `${perk.within / 1000} km` : `${perk.within} m`}</span><b>+${perk.points} desirability</b></div>${perk.beside ? `<div class="row"><span>Homes within ${perk.beside.within} m</span><b>${perk.beside.points} (noise)</b></div>` : ''}` : '';
-      const utility = (Object.keys(UTILITIES) as Utility[]).find((u) => UTILITIES[u].kind === b.kind);
-      const serves = utility ? `<div class="row"><span>Serves</span><b>${UTILITIES[utility].capacity.toLocaleString()} households</b></div>
-        <div class="row"><span>${UTILITIES[utility].name} across the region</span><b>${Math.round(L.coverage(utility) * 100)}% of demand</b></div>` : '';
+      const serves = (Object.entries(SUPPLY[b.kind] ?? {}) as [Utility, number][]).map(([u, n]) => `<div class="row"><span>${UTILITIES[u].name}</span><b>${n.toLocaleString()} households</b></div>
+        <div class="row"><span>${UTILITIES[u].name} across the region</span><b>${Math.round(L.coverage(u) * 100)}% of demand</b></div>`).join('')
+        + (b.kind === 'primary' || b.kind === 'school' || b.kind === 'college' ? `<div class="row"><span>School places</span><b>${SEATS[b.kind].toLocaleString()} households</b></div>
+        <div class="row"><span>Households with a place</span><b>${Math.round(L.education[b.kind === 'school' ? 'high' : b.kind] * 100)}%</b></div>` : '')
+        + (b.kind === 'farm' ? `<div class="row"><span>Harvest</span><b>${Math.round(harvest(L.coverage('water'), L.groundAt(centreOf(b))) * 100)}%</b></div>` : '');
+      const soil = L.groundAt(centreOf(b)), noise = L.noiseAt(centreOf(b));
       this.onInfo(`<h3>${name}</h3>${home}${serves}${gives}
         <div class="row"><span>Air</span><b>${air < 0.05 ? 'Clean' : air < 0.25 ? 'Hazy' : air < 0.6 ? 'Polluted' : 'Foul'}</b></div>
+        <div class="row"><span>Ground</span><b>${soil < 0.05 ? 'Clean' : soil < 0.3 ? 'Tainted' : soil < 0.6 ? 'Polluted' : 'Poisoned'}</b></div>
+        <div class="row"><span>Noise</span><b>${noise < 0.05 ? 'Quiet' : noise < 0.3 ? 'Some' : noise < 0.6 ? 'Loud' : 'Deafening'}</b></div>
         <div class="row"><span>Parking</span><b>${used} / ${total} spaces</b></div>
         ${b.jobs ? `<div class="row"><span>Jobs</span><b>${b.jobs}</b></div>` : ''}
         <div class="row"><span>Road access</span><b>${b.access ? 'Yes' : 'None, so nobody can drive here'}</b></div>`);

@@ -5,7 +5,7 @@ import { ZONE_ORDER, type ZoneId } from './zoning';
 
 /** Residential, commercial, office, industrial. */
 export type Rcio = { r: number; c: number; o: number; i: number };
-const ZONE_GROUP: Record<ZoneId, keyof Rcio> = { 'res-low': 'r', 'res-med': 'r', 'res-high': 'r', commercial: 'c', office: 'o', industrial: 'i' };
+const ZONE_GROUP: Record<ZoneId, keyof Rcio> = { 'res-low': 'r', 'res-med': 'r', 'res-high': 'r', commercial: 'c', office: 'o', industrial: 'i', farm: 'i' };
 
 /** One player's town in figures (what goals, the interface and the server all read). */
 export interface Town {

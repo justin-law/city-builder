@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { straight } from '../src/net/geometry';
-import { centreOf, isUtility } from '../src/world/buildings';
+import { centreOf, isSchool, isUtility } from '../src/world/buildings';
 import { INFLUENCE, Plots, PLOT, splitAtPlotBorders } from '../src/world/plots';
 import { buildRegion } from '../src/world/region';
 import { World } from '../src/world/world';
@@ -98,7 +98,7 @@ describe('plots', () => {
     setZone(seg, 0, 'res-low');
     const before = w.buildings.size;
     for (let k = 0; k < 40; k++) w.growth.placeHome();
-    const outside = [...w.buildings.values()].filter((b) => !isUtility(b.kind) && plots.classOf(plots.at({ x: b.ox, y: b.oy })) !== 'core').length;
+    const outside = [...w.buildings.values()].filter((b) => !isUtility(b.kind) && !isSchool(b.kind) && plots.classOf(plots.at({ x: b.ox, y: b.oy })) !== 'core').length;
     expect(outside).toBe(0);
     // Hold the plot north of the avenue: now homes go up there, and only there.
     expect(plots.claim(plots.at({ x: -3750, y: 250 }))).toBeNull();

@@ -1,8 +1,7 @@
 import { centreOf } from './buildings';
 import { cubicLength } from '../net/geometry';
 import { ROAD_TYPES } from '../net/roadTypes';
-import { RATES } from './economy';
-import { BAND_TAX } from './living';
+import { buildingTax, RATES } from './economy';
 import { MONEY } from './plots';
 import type { World } from './world';
 
@@ -43,7 +42,7 @@ export class Treasury {
       const who = plots.ownerAt(centreOf(b));
       if (!who) continue;
       const f = of(who);
-      f.property += b.households * RATES.houseTax * BAND_TAX[b.wealth ?? 1] + b.jobs * RATES.jobTax;
+      f.property += buildingTax(b);
       f.utilities += RATES.utility[b.kind] ?? 0;
     }
     for (const s of w.net.segs.values()) {

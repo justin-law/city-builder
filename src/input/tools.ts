@@ -934,7 +934,7 @@ export class Tools {
       default: {
         const plan = w.planAt(this.tool as BuildingKind, p, this.style);
         if (!plan) { this.ev.onMessage('Must face a street, avenue or stroad', true); break; }
-        if (!plan.ok) { this.ev.onMessage('Blocked by a road or another lot', true); break; }
+        if (!plan.ok) { this.ev.onMessage(plan.why ?? 'Blocked by a road or another lot', true); break; }
         const centre = centreOf(plan.b);
         const land = w.plots ? w.plots.landError(centre) ?? w.plots.downtownFee(centre) : null;
         if (land) { this.ev.onMessage(land, true); break; }
@@ -1371,4 +1371,4 @@ export class Tools {
   }
 }
 
-const KIND_NAMES: Record<string, string> = { house: 'Home', rowhouse: 'Rowhouse block', apartments: 'Apartment block', megamart: 'Supercenter', office: 'Office park', tower: 'Office tower', strip: 'Strip mall', shops: 'Shop row', burger: 'Fast food', gas: 'Gas station', school: 'High school', warehouse: 'Warehouse', factory: 'Factory', power: 'Power station', waterworks: 'Water works', landfill: 'Landfill', smalloffice: 'Small offices', storefront: 'Storefronts', walkup: 'Walk-up apartments', police: 'Police station', fire: 'Fire station', hospital: 'Hospital', cemetery: 'Cemetery', park: 'Park', sportsfield: 'Sports fields', stadium: 'Stadium', cinema: 'Cinema', amusement: 'Amusement park', parking: 'Parking lot', parkinglarge: 'Big parking lot', garage: 'Parking garage' };
+const KIND_NAMES: Record<string, string> = { house: 'Home', rowhouse: 'Rowhouse block', apartments: 'Apartment block', megamart: 'Supercenter', office: 'Office park', tower: 'Office tower', strip: 'Strip mall', shops: 'Shop row', burger: 'Fast food', gas: 'Gas station', school: 'High school', warehouse: 'Warehouse', factory: 'Factory', power: 'Power station', waterworks: 'Water works', landfill: 'Landfill', sewage: 'Sewage works', wind: 'Wind farm', solar: 'Solar farm', hydro: 'Hydro dam', recycling: 'Recycling centre', incinerator: 'Waste-to-energy plant', primary: 'Elementary school', college: 'Community college', farm: 'Farm', smalloffice: 'Small offices', storefront: 'Storefronts', walkup: 'Walk-up apartments', police: 'Police station', fire: 'Fire station', hospital: 'Hospital', cemetery: 'Cemetery', park: 'Park', sportsfield: 'Sports fields', stadium: 'Stadium', cinema: 'Cinema', amusement: 'Amusement park', parking: 'Parking lot', parkinglarge: 'Big parking lot', garage: 'Parking garage' };

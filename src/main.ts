@@ -80,11 +80,11 @@ function blame(): Blame | undefined {
   return { groups: index.size + 1, ofPoint: (p) => index.get(plots.ownerAt(p) ?? '') ?? 0, ofSeg: (id) => segGroup.get(id) ?? 0 };
 }
 function drawSmog(): void {
-  const show = mapView === 'pollution' || mapView === 'pollutionBy', by = mapView === 'pollutionBy';
+  const show = mapView === 'pollution' || mapView === 'pollutionBy' || mapView === 'ground' || mapView === 'noise', by = mapView === 'pollutionBy';
   if (by && !world.living.whose) world.living.survey(segVolumes(), blame()); // (something else re-surveyed without apportioning it)
   const key = `${mapView}:${world.living.version}`;
   if (smog && (!show || smogKey !== key)) { view.scene.remove(smog); smog.geometry.dispose(); (smog.material as THREE.Material).dispose(); smog = null; view.invalidate(); }
-  if (show && !smog) { smog = buildPollutionOverlay(world.living, by ? townPalette() : undefined); smogKey = `${mapView}:${world.living.version}`; view.scene.add(smog); view.invalidate(); }
+  if (show && !smog) { smog = buildPollutionOverlay(world.living, by ? townPalette() : undefined, mapView === 'ground' || mapView === 'noise' ? mapView : 'air'); smogKey = `${mapView}:${world.living.version}`; view.scene.add(smog); view.invalidate(); }
   if (by) hud.legend = legendFor('pollutionBy');
 }
 /** Colour the traffic ribbons for the view that is showing. */
@@ -108,7 +108,7 @@ function setMapView(v: MapView): void {
   overlayOn = v === 'traffic' || v === 'trafficBy';
   hud.zoneView = v === 'zones';
   hud.legend = null;
-  if (v === 'pollution' || v === 'pollutionBy') world.living.survey(segVolumes(), v === 'pollutionBy' ? blame() : undefined);
+  if (v === 'pollution' || v === 'pollutionBy' || v === 'ground' || v === 'noise') world.living.survey(segVolumes(), v === 'pollutionBy' ? blame() : undefined);
   drawSmog();
   drawTraffic();
   paintTraffic();

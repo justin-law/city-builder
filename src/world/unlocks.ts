@@ -14,8 +14,10 @@ import { TIERS } from './goals';
 export interface Unlock { tier: number }
 export type UnlockTable = Readonly<Record<string, Unlock>>;
 
-/** Empty until milestone unlocks are designed: nothing is locked yet. */
-export const UNLOCKS: UnlockTable = {};
+/** Until milestone unlocks are designed, only farmland is locked: it opens at Village. */
+export const UNLOCKS: UnlockTable = {
+  'zone:farm': { tier: 2 },
+};
 
 /** The key for a command, or null for commands that are never locked (claiming land, bulldozing, deals...). */
 export function commandKey(cmd: Command): string | null {

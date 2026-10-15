@@ -6,10 +6,14 @@ import { add, bez, dist, mul, right, tangent, type Cubic, type V2 } from '../net
 import type { RoadNetwork, RSeg } from '../net/network';
 import { ROAD_TYPES } from '../net/roadTypes';
 
-export type BuildingKind = 'house' | 'rowhouse' | 'apartments' | 'megamart' | 'office' | 'tower' | 'strip' | 'shops' | 'burger' | 'gas' | 'school' | 'warehouse' | 'factory' | 'power' | 'waterworks' | 'landfill' | 'smalloffice' | 'storefront' | 'walkup' | 'police' | 'fire' | 'hospital' | 'cemetery' | 'park' | 'sportsfield' | 'stadium' | 'cinema' | 'amusement' | 'parking' | 'parkinglarge' | 'garage';
+export type BuildingKind = 'house' | 'rowhouse' | 'apartments' | 'megamart' | 'office' | 'tower' | 'strip' | 'shops' | 'burger' | 'gas' | 'school' | 'warehouse' | 'factory' | 'power' | 'waterworks' | 'landfill' | 'smalloffice' | 'storefront' | 'walkup' | 'police' | 'fire' | 'hospital' | 'cemetery' | 'park' | 'sportsfield' | 'stadium' | 'cinema' | 'amusement' | 'parking' | 'parkinglarge' | 'garage'
+  | 'sewage' | 'wind' | 'solar' | 'hydro' | 'recycling' | 'incinerator' | 'primary' | 'college' | 'farm';
 
-/** Utilities: power stations, water works and landfills. Built by players, not by developers. */
-export const isUtility = (k: BuildingKind) => k === 'power' || k === 'waterworks' || k === 'landfill';
+/** Utilities: power (from coal, wind, sun or a river), water, sewage and waste works. Built by players, not by developers. */
+const UTILITY_KINDS = new Set<BuildingKind>(['power', 'wind', 'solar', 'hydro', 'waterworks', 'sewage', 'landfill', 'recycling', 'incinerator']);
+export const isUtility = (k: BuildingKind) => UTILITY_KINDS.has(k);
+/** Schools of every level. */
+export const isSchool = (k: BuildingKind) => k === 'primary' || k === 'school' || k === 'college';
 
 /** Industry: where the trucks live. */
 export const isIndustry = (k: BuildingKind) => k === 'warehouse' || k === 'factory';
@@ -143,6 +147,8 @@ export interface Building {
   /** Homes only (see living.ts): income band (0 low, 1 middle, 2 high) and desirability 0-100 as last scored. */
   wealth?: 0 | 1 | 2;
   desire?: number;
+  /** Farms only (see living.ts): this season's harvest, 0 to 1 (water, and clean soil). */
+  harvest?: number;
 }
 
 interface KindInfo {
@@ -1674,6 +1680,165 @@ function smallOfficeLayout(b: Building, rnd: () => number): void {
   }
 }
 
+// ---- utilities beyond the first three, schools beyond the high school, and farms (see living.ts)
+
+const pick = <T,>(a: readonly T[], rnd: () => number) => a[(rnd() * a.length) | 0];
+const SEWAGE_NAMES = ['WASTEWATER TREATMENT', 'CLEARWATER RECLAMATION', 'BACKSIDE CREEK WORKS', 'MUNICIPAL SANITATION'];
+
+/** A sewage works: settling tanks, aeration lanes, two digesters and an office. */
+function sewageLayout(b: Building, rnd: () => number): void {
+  for (const [u, v] of [[-26, 30], [-26, 60]]) {
+    b.blocks.push({ u, v, w: 24, d: 24, h: 1.6, color: '#bdb6a8', plain: true });
+    b.blocks.push({ u, v, w: 21.5, d: 21.5, h: 0.2, y0: 1.6, color: '#7d8a5c', plain: true });
+    b.blocks.push({ u, v, w: 21.5, d: 0.5, h: 0.6, y0: 1.8, color: '#8d9198', plain: true }); // the scraper bridge
+  }
+  for (let k = 0; k < 3; k++) {
+    b.blocks.push({ u: 8, v: 26 + k * 12, w: 30, d: 10, h: 1.2, color: '#c9c3b6', plain: true });
+    b.blocks.push({ u: 8, v: 26 + k * 12, w: 28, d: 8, h: 0.2, y0: 1.2, color: '#8a7a52', plain: true });
+  }
+  for (const u of [32, 40]) {
+    b.blocks.push({ u, v: 66, w: 7, d: 7, h: 9, color: '#c7ccd2', plain: true });
+    b.blocks.push({ u, v: 66, w: 5, d: 5, h: 3, y0: 9, color: '#c7ccd2', plain: true });
+  }
+  b.blocks.push({ u: 30, v: 14, w: 16, d: 10, h: 4.2, color: pick(['#e3dccb', '#c9d3d8'], rnd), roof: 'flat' });
+  b.paved.push({ u: 30, v: 5, w: 22, d: 8 });
+  for (const u of [24, 27, 30, 33]) b.spaces.push(localSpace(b, u, 5, 1));
+  b.trees = [];
+  for (let u = -b.w / 2 + 6; u < b.w / 2 - 4; u += 12) b.trees.push({ u, v: b.d - 3, s: 0.9 + rnd() * 0.3 });
+  b.sign = { text: pick(SEWAGE_NAMES, rnd), bg: '#3d5a4a', fg: '#f4efe0' };
+}
+
+/** One wind turbine at lot position (u, v): a tower, a nacelle, and three tapering blades facing the road. */
+function turbine(b: Building, u: number, v: number, turn: number): void {
+  const hub = 58;
+  b.blocks.push({ u, v, w: 7, d: 7, h: 0.08, color: '#a9a49a', plain: true }); // the gravel pad
+  b.blocks.push({ u, v, w: 2.2, d: 2.2, h: hub, color: '#eef0f2', plain: true });
+  b.blocks.push({ u, v: v + 1.5, w: 2.6, d: 7, h: 2.8, y0: hub - 1, color: '#e4e7ea', plain: true });
+  for (let k = 0; k < 3; k++) {
+    const a = Math.PI / 2 + turn + (k * 2 * Math.PI) / 3;
+    for (let r = 2; r < 24; r += 2.2) {
+      const t = 1.3 - r / 30;
+      b.blocks.push({ u: u + Math.cos(a) * r, v: v - 2.3, w: t, d: 0.4, h: t, y0: hub + 0.4 + Math.sin(a) * r, color: '#f4f6f8', plain: true });
+    }
+  }
+}
+
+/** A wind farm: three turbines on a grass lot, a track to each, a small substation by the gate. */
+function windLayout(b: Building, rnd: () => number): void {
+  [[-28, 36], [10, 70], [32, 30]].forEach(([u, v], k) => {
+    b.blocks.push({ u, v: v / 2, w: 3.2, d: v, h: 0.05, color: '#b9b2a4', plain: true });
+    turbine(b, u, v, rnd() * 2 + k);
+  });
+  b.blocks.push({ u: -36, v: 10, w: 12, d: 9, h: 0.07, color: '#9a968c', plain: true });
+  for (const du of [-3, 0, 3]) b.blocks.push({ u: -36 + du, v: 10, w: 1.6, d: 1.6, h: 2.6, color: '#8d9198', plain: true });
+  b.spaces.push(localSpace(b, -22, 6, 1), localSpace(b, -19, 6, 1));
+  b.sign = { text: pick(['BREEZY ACRES WIND', 'TALL GRASS WIND FARM', 'NORTHWIND ENERGY'], rnd), bg: '#2f6fa8', fg: '#ffffff' };
+}
+
+/** A solar farm: rows of dark panels on legs, an inverter shed, a fence. */
+function solarLayout(b: Building, rnd: () => number): void {
+  const rows = Math.floor((b.d - 22) / 7);
+  for (let k = 0; k < rows; k++) {
+    const v = 20 + k * 7;
+    b.blocks.push({ u: 6, v, w: b.w - 26, d: 3.6, h: 0.18, y0: 1.5, color: '#1f3a5c', plain: true });
+    b.blocks.push({ u: 6, v: v - 1.9, w: b.w - 26, d: 0.2, h: 0.2, y0: 1.5, color: '#c8ccd2', plain: true }); // the frame's edge
+    for (let u = -b.w / 2 + 16; u < b.w / 2 - 6; u += 12) b.blocks.push({ u, v, w: 0.3, d: 0.3, h: 1.5, color: '#8d9198', plain: true });
+  }
+  b.blocks.push({ u: -b.w / 2 + 8, v: 10, w: 8, d: 6, h: 2.4, color: '#dcdcd4', roof: 'flat', plain: true }); // the inverter shed (low, so the picture in the menu shows the panels)
+  for (const s of [-1, 1]) b.blocks.push({ u: s * (b.w / 2 - 1), v: b.d / 2, w: 0.15, d: b.d - 4, h: 2, color: '#9aa0a6', plain: true });
+  b.spaces.push(localSpace(b, -b.w / 2 + 8, 3, 1));
+  b.sign = { text: pick(['SUNNY SIDE SOLAR', 'BRIGHT ACRES SOLAR', 'HIGH NOON POWER'], rnd), bg: '#f2b134', fg: '#20242c' };
+}
+
+/** A hydro station: a concrete dam along the back of the lot, holding back the river, a powerhouse and a switchyard. */
+function hydroLayout(b: Building, rnd: () => number): void {
+  b.blocks.push({ u: 0, v: b.d - 6, w: b.w, d: 12, h: 16, color: '#c9c5bb', roof: 'flat', plain: true });
+  for (let k = -2; k <= 2; k++) b.blocks.push({ u: k * 14, v: b.d - 12.2, w: 8, d: 0.3, h: 12, color: '#b4afa4', plain: true }); // the gates
+  b.blocks.push({ u: 0, v: b.d - 17, w: 46, d: 10, h: 0.2, color: '#5fb1dc', plain: true }); // the tailrace
+  b.blocks.push({ u: -24, v: 26, w: 26, d: 16, h: 9, color: pick(['#e3dccb', '#c9bfae'], rnd), roof: 'gable', rise: 2.4, roofColor: '#4a4f58' });
+  b.blocks.push({ u: 18, v: 18, w: 28, d: 16, h: 0.07, color: '#9a968c', plain: true });
+  for (let k = 0; k < 4; k++) {
+    b.blocks.push({ u: 8 + k * 7, v: 18, w: 2.2, d: 2.2, h: 3, color: '#8d9198', plain: true });
+    b.blocks.push({ u: 8 + k * 7, v: 18, w: 0.4, d: 12, h: 0.4, y0: 6, color: '#5b626b', plain: true });
+    b.blocks.push({ u: 8 + k * 7, v: 18, w: 0.5, d: 0.5, h: 6, color: '#5b626b', plain: true });
+  }
+  b.paved.push({ u: -24, v: 8, w: 22, d: 14 });
+  for (const u of [-32, -29, -26]) b.spaces.push(localSpace(b, u, 6, 1));
+  b.sign = { text: pick(['FALLS HYDRO', 'RIVER BEND POWER', 'TAILWATER HYDRO'], rnd), bg: '#20303c', fg: '#7fd3ff' };
+}
+
+/** A recycling centre: a big shed, bales of paper, plastic and metal, and skips for each. */
+function recyclingLayout(b: Building, rnd: () => number): void {
+  b.blocks.push({ u: 10, v: 46, w: 54, d: 34, h: 11, color: pick(['#2e7d4f', '#3f6f9f', '#7a8b5a'], rnd), roof: 'gable', rise: 2.5, roofColor: '#c8ccd2', plain: true });
+  const bales = ['#4f8fd0', '#e9ebec', '#c8443a', '#eebf3f', '#8d9198', '#b88a5a'];
+  for (let k = 0; k < 18; k++) b.blocks.push({ u: -38 + (k % 6) * 3, v: 30 + Math.floor(k / 6) * 3, w: 2.4, d: 2.4, h: 1.6 + (k % 3) * 0.8, color: pick(bales, rnd), plain: true });
+  for (let k = 0; k < 4; k++) b.blocks.push({ u: -36 + k * 6, v: 56, w: 5, d: 9, h: 2.2, color: ['#2e8b57', '#1f6fb2', '#f2b134', '#c0392b'][k], plain: true });
+  b.paved.push({ u: 0, v: 14, w: b.w - 6, d: 24 });
+  for (const u of [-30, -27, -24, -21]) b.spaces.push(localSpace(b, u, 8, 1));
+  b.sign = { text: pick(['RE-CYCLE-O-RAMA', 'SECOND LIFE MATERIALS', 'ROUND AGAIN RECYCLING'], rnd), bg: '#2e8b57', fg: '#ffffff' };
+}
+
+/** A waste-to-energy plant: a tipping hall, a tall boiler house and one tall stack. Burns rubbish, makes a little power, and smoke. */
+function incineratorLayout(b: Building, rnd: () => number): void {
+  b.blocks.push({ u: -16, v: 40, w: 40, d: 30, h: 14, color: pick(['#b9bec4', '#c9bfae', '#9fb3c4'], rnd), roof: 'flat', windows: 'bands', glass: '#5b6b7d' });
+  b.blocks.push({ u: 18, v: 50, w: 26, d: 26, h: 30, color: '#d9d5cc', roof: 'flat', plain: true });
+  b.blocks.push({ u: 36, v: 74, w: 5, d: 5, h: 72, color: '#d9d5cc', plain: true });
+  b.blocks.push({ u: 36, v: 74, w: 5.3, d: 5.3, h: 3, y0: 62, color: '#c8443a', plain: true });
+  b.blocks.push({ u: -16, v: 24.9, w: 26, d: 0.4, h: 6, color: '#5b626b', plain: true }); // the tipping bays' doors
+  b.paved.push({ u: -16, v: 12, w: 40, d: 22 });
+  for (const u of [24, 27, 30]) b.spaces.push(localSpace(b, u, 8, 1));
+  b.sign = { text: pick(['BURNMORE ENERGY', 'ASHGROVE POWER', 'FURNACE HILL'], rnd), bg: '#4a4e5c', fg: '#ffb347' };
+}
+
+/** An elementary school: one storey of brick round a courtyard, a playground and a small field. */
+function primaryLayout(b: Building, rnd: () => number): void {
+  const brick = pick(['#b86b4a', '#c9a77c', '#a8553f', '#d4b896'], rnd);
+  b.blocks.push({ u: -10, v: 30, w: 46, d: 12, h: 4.6, color: brick, roof: 'flat' });
+  b.blocks.push({ u: -27, v: 48, w: 12, d: 24, h: 4.6, color: brick, roof: 'flat' });
+  b.blocks.push({ u: 8, v: 44, w: 14, d: 14, h: 7, color: '#e3dccb', roof: 'flat', plain: true }); // the gym
+  b.blocks.push({ u: -10, v: 23.4, w: 8, d: 1.6, h: 0.3, y0: 3, color: '#2c5aa0', plain: true });
+  b.blocks.push({ u: -6, v: 68, w: 26, d: 16, h: 0.06, color: '#3f9c32', plain: true }); // the field
+  b.blocks.push({ u: 26, v: 64, w: 16, d: 16, h: 0.06, color: '#c49a6c', plain: true }); // the playground
+  for (const [u, v, c] of [[22, 60, '#c0392b'], [30, 67, '#f2b134'], [24, 69, '#2c5aa0']] as const) b.blocks.push({ u, v, w: 2.5, d: 2.5, h: 2.4, color: c, plain: true });
+  const n = b.spaces.length;
+  stallRows(b, -36, 36, 3, 20);
+  parkCars(b, rnd, n, 0.5);
+  b.trees = [];
+  for (let u = -b.w / 2 + 5; u < b.w / 2 - 4; u += 12) b.trees.push({ u, v: b.d - 3, s: 0.9 + rnd() * 0.3 });
+  b.sign = { text: `${pick(['MAPLE', 'LINCOLN', 'WASHINGTON', 'PINE HILL', 'RIVERSIDE'], rnd)} ELEMENTARY`, bg: '#2c5aa0', fg: '#ffffff' };
+}
+
+/** A community college: three brick halls round a quad, a glass library, and a big car park. */
+function collegeLayout(b: Building, rnd: () => number): void {
+  const brick = pick(['#a8553f', '#9a6b52', '#c9a77c'], rnd);
+  b.blocks.push({ u: 20, v: 74, w: 70, d: 18, h: 13, color: brick, roof: 'flat' });
+  for (const s of [-1, 1]) b.blocks.push({ u: 20 + s * 30, v: 104, w: 16, d: 40, h: 10, color: brick, roof: 'flat' });
+  b.blocks.push({ u: 20, v: 124, w: 34, d: 18, h: 9, color: '#8fb4c9', roof: 'flat', windows: 'curtain', glass: '#4f7fa8' });
+  b.blocks.push({ u: 20, v: 102, w: 40, d: 24, h: 0.06, color: '#4fae3a', plain: true }); // the quad
+  b.blocks.push({ u: 20, v: 102, w: 2, d: 24, h: 0.08, color: '#d9cdb5', plain: true });
+  const n = b.spaces.length;
+  stallRows(b, -72, 70, 3, 60);
+  parkCars(b, rnd, n, 0.6);
+  b.trees = [];
+  for (let v = 74; v < b.d - 4; v += 12) b.trees.push({ u: -b.w / 2 + 4, v, s: 1 + rnd() * 0.3 });
+  b.sign = { text: `${pick(['VALLEY', 'COUNTY', 'LAKESIDE', 'TRI-CITY'], rnd)} COMMUNITY COLLEGE`, bg: '#5a2a3a', fg: '#f4e6cf' };
+}
+
+/** A farm: strips of crops running back from the road, a farmhouse, a red barn and a silo. */
+function farmLayout(b: Building, rnd: () => number): void {
+  const crops = pick([['#7fae3a', '#6e9c30'], ['#d9b84a', '#c9a63a'], ['#5f8f3a', '#8fb84a'], ['#b8955a', '#a0804a']], rnd);
+  const strips = 8, sw = (b.w - 46) / strips;
+  for (let k = 0; k < strips; k++) b.blocks.push({ u: -b.w / 2 + 44 + sw * (k + 0.5), v: b.d / 2 + 2, w: sw - 0.6, d: b.d - 10, h: 0.25, color: crops[k % 2], plain: true });
+  b.blocks.push({ u: -b.w / 2 + 14, v: 18, w: 12, d: 10, h: 6, color: pick(HOUSE_COLORS, rnd), roof: 'gable', rise: 2.6, roofColor: pick(ROOF_COLORS, rnd) });
+  b.blocks.push({ u: -b.w / 2 + 16, v: 52, w: 16, d: 24, h: 8, color: '#b23a2c', roof: 'gable', rise: 4, roofColor: '#5b5d63' });
+  b.blocks.push({ u: -b.w / 2 + 31, v: 44, w: 5, d: 5, h: 16, color: '#c8ccd2', plain: true });
+  b.blocks.push({ u: -b.w / 2 + 31, v: 44, w: 5.2, d: 5.2, h: 1.5, y0: 16, color: '#9aa0a6', plain: true });
+  b.paved.push({ u: -b.w / 2 + 28, v: 18, w: 6, d: 36, color: '#b9a98a' });
+  b.spaces.push(localSpace(b, -b.w / 2 + 28, 10, 1), localSpace(b, -b.w / 2 + 28, 16, 1));
+  b.trees = [{ u: -b.w / 2 + 4, v: 8, s: 1.1 }, { u: -b.w / 2 + 5, v: 32, s: 1 }];
+}
+
+
 export const KINDS: Record<BuildingKind, KindInfo> = {
   power: {
     name: 'Power station', w: 120, d: 104, jobs: 40, households: 0, cost: 450000,
@@ -1687,6 +1852,15 @@ export const KINDS: Record<BuildingKind, KindInfo> = {
     name: 'Landfill', w: 116, d: 104, jobs: 15, households: 0, cost: 160000,
     layout: landfillLayout,
   },
+  sewage: { name: 'Sewage Works', w: 100, d: 84, jobs: 20, households: 0, cost: 220000, layout: sewageLayout },
+  wind: { name: 'Wind Farm', w: 96, d: 100, jobs: 4, households: 0, cost: 260000, layout: windLayout },
+  solar: { name: 'Solar Farm', w: 104, d: 90, jobs: 3, households: 0, cost: 200000, layout: solarLayout },
+  hydro: { name: 'Hydro Dam', w: 96, d: 60, jobs: 15, households: 0, cost: 520000, layout: hydroLayout },
+  recycling: { name: 'Recycling Centre', w: 96, d: 72, jobs: 35, households: 0, cost: 180000, layout: recyclingLayout },
+  incinerator: { name: 'Waste-to-Energy Plant', w: 100, d: 90, jobs: 30, households: 0, cost: 380000, layout: incineratorLayout },
+  primary: { name: 'Elementary School', w: 80, d: 80, jobs: 40, households: 0, cost: 0, layout: primaryLayout },
+  college: { name: 'Community College', w: 150, d: 140, jobs: 180, households: 0, cost: 0, layout: collegeLayout },
+  farm: { name: 'Farm', w: 140, d: 120, jobs: 8, households: 0, cost: 0, layout: farmLayout },
   police: { name: 'Police Station', w: 60, d: 56, jobs: 45, households: 0, cost: 30000, layout: policeLayout },
   fire: { name: 'Fire Station', w: 58, d: 56, jobs: 30, households: 0, cost: 30000, layout: fireLayout },
   hospital: { name: 'Hospital', w: 130, d: 120, jobs: 300, households: 0, cost: 80000, layout: hospitalLayout },
@@ -1827,13 +2001,23 @@ export function lotCorners(b: Building): V2[] {
 
 export { localPoint };
 
+/** Why a building can't stand where it is planned, other than being in the way (see blocked): a dam needs a river behind it. */
+export function siteError(b: Building): string | null {
+  if (b.kind !== 'hydro') return null;
+  let wet = 0;
+  for (const u of [-b.w / 3, 0, b.w / 3]) if ([10, 25, 40].some((dv) => { const p = localPoint(b, u, b.d + dv); return waterDepth(p.x, p.y) > 0; })) wet++; // (within 40 m behind it)
+  return wet >= 2 ? null : 'A hydro dam has to back onto a river or lake: put it on a road along the bank.';
+}
+
 /** True if the building's lot overlaps a road or another lot. */
 export function blocked(net: RoadNetwork, b: Building, others: Iterable<Building>): boolean {
   const corners = lotCorners(b);
-  // No building in the water (or right on the bank).
+  // No building in the water (or right on the bank). A dam's back wall stands in the water: only the front half of its lot must be dry.
+  const dam = b.kind === 'hydro';
   for (let i = 0; i < 4; i++) {
     const p = corners[i], q = corners[(i + 1) % 4];
-    if (waterDepth(p.x, p.y) > -3 || waterDepth((p.x + q.x) / 2, (p.y + q.y) / 2) > -3) return true;
+    if ((!dam || i < 2) && waterDepth(p.x, p.y) > -3) return true;
+    if ((!dam || i !== 2) && waterDepth((p.x + q.x) / 2, (p.y + q.y) / 2) > -3) return true;
   }
   const mid = { x: (corners[0].x + corners[2].x) / 2, y: (corners[0].y + corners[2].y) / 2 };
   if (waterDepth(mid.x, mid.y) > -3) return true;

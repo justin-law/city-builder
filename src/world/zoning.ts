@@ -9,7 +9,7 @@ import type { BuildingKind } from './buildings';
  * the zone, the road and demand. Side 1 is the right of the segment (a→b),
  * side -1 the left, as for buildings.
  */
-export type ZoneId = 'res-low' | 'res-med' | 'res-high' | 'commercial' | 'office' | 'industrial';
+export type ZoneId = 'res-low' | 'res-med' | 'res-high' | 'commercial' | 'office' | 'industrial' | 'farm';
 
 export const ZONES: Record<ZoneId, { name: string; short: string; color: string; blurb: string }> = {
   'res-low': { name: 'Residential: low', short: 'R1', color: '#d6e98f', blurb: 'Houses, and developers lay new subdivisions off it.' },
@@ -18,8 +18,9 @@ export const ZONES: Record<ZoneId, { name: string; short: string; color: string;
   commercial: { name: 'Commercial', short: 'C', color: '#5a9fd8', blurb: 'All retail: strip malls, fast food and gas on stroads and avenues, shop rows on streets, big boxes by deal.' },
   office: { name: 'Office', short: 'O', color: '#eab54f', blurb: 'Office parks; towers once there is a downtown.' },
   industrial: { name: 'Industrial', short: 'I', color: '#a58bc9', blurb: 'Warehouses and factories on avenues and stroads. Jobs, and trucks all day; nobody wants to live next door.' },
+  farm: { name: 'Farmland', short: 'F', color: '#c9a94a', blurb: 'Farms out past the edge of town, on any road. Crops need water and clean soil: keep factories and landfills away.' },
 };
-export const ZONE_ORDER: ZoneId[] = ['res-low', 'res-med', 'res-high', 'commercial', 'office', 'industrial'];
+export const ZONE_ORDER: ZoneId[] = ['res-low', 'res-med', 'res-high', 'commercial', 'office', 'industrial', 'farm'];
 
 /** Roads that can carry zoned frontage (they have driveways). */
 export const zoneable = (s: RSeg) => ROAD_TYPES[s.type].access;
@@ -71,6 +72,7 @@ export function zoneNote(zone: ZoneId, road: RSeg['type']): string {
       ? 'Zoned office. Employers come when there are workers to hire.'
       : 'Zoned office. Small offices open on a street; office parks need an avenue or stroad.';
     case 'res-high': return 'Zoned for apartments. They go up when housing is short.';
+    case 'farm': return 'Zoned for farms. Farmers come while the town has water and the soil is clean.';
     default: return `Zoned ${ZONES[zone].name.toLowerCase()}. Homes go up as people move in.`;
   }
 }
@@ -84,6 +86,7 @@ export function zoneAllows(zone: ZoneId | undefined, kind: BuildingKind): boolea
     case 'commercial': return kind === 'strip' || kind === 'burger' || kind === 'gas' || kind === 'shops' || kind === 'storefront' || kind === 'megamart';
     case 'office': return kind === 'office' || kind === 'tower' || kind === 'smalloffice';
     case 'industrial': return kind === 'warehouse' || kind === 'factory';
+    case 'farm': return kind === 'farm';
     default: return kind === 'school'; // civic buildings can go on unzoned land
   }
 }

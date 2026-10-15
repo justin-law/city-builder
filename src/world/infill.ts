@@ -51,6 +51,7 @@ export const GAP_FILLER: Record<ZoneId, { standard: BuildingKind; filler: Buildi
   'res-high': { standard: 'apartments', filler: 'walkup' },
   commercial: { standard: 'shops', filler: 'storefront' },
   office: null,
+  farm: null,
   industrial: null,
 };
 

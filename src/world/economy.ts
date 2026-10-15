@@ -12,14 +12,16 @@ import { BAND_TAX } from './living';
 export const RATES = {
   houseTax: 45,
   jobTax: 9,
+  /** What a farm's crops sell for, per day at a full harvest. */
+  farm: 2400,
   /** Sales tax per customer visit. */
-  sales: { house: 0, rowhouse: 0, apartments: 0, office: 0, tower: 0, megamart: 22, strip: 12, shops: 8, burger: 5, gas: 9, school: 0, warehouse: 0, factory: 0, power: 0, waterworks: 0, landfill: 0, smalloffice: 0, storefront: 6, walkup: 0, police: 0, fire: 0, hospital: 0, cemetery: 0, park: 0, sportsfield: 2, stadium: 10, cinema: 6, amusement: 12, parking: 2, parkinglarge: 2, garage: 3 } as Record<BuildingKind, number>,
+  sales: { house: 0, rowhouse: 0, apartments: 0, office: 0, tower: 0, megamart: 22, strip: 12, shops: 8, burger: 5, gas: 9, school: 0, warehouse: 0, factory: 0, power: 0, waterworks: 0, landfill: 0, smalloffice: 0, storefront: 6, walkup: 0, police: 0, fire: 0, hospital: 0, cemetery: 0, park: 0, sportsfield: 2, stadium: 10, cinema: 6, amusement: 12, parking: 2, parkinglarge: 2, garage: 3, sewage: 0, wind: 0, solar: 0, hydro: 0, recycling: 0, incinerator: 0, primary: 0, college: 0, farm: 0 } as Record<BuildingKind, number>,
   /** Running cost of utilities, per day each. */
-  utility: { power: 6000, waterworks: 4000, landfill: 2500 } as Partial<Record<BuildingKind, number>>,
+  utility: { power: 6000, waterworks: 4000, landfill: 2500, sewage: 3500, wind: 1200, solar: 900, hydro: 3000, recycling: 2800, incinerator: 5000 } as Partial<Record<BuildingKind, number>>,
   fuelPerKm: 0.5,
   /** Upkeep per lane-metre at ground level; elevated roads cost more. */
   upkeep: 0.12,
-  buyout: { house: 60_000, rowhouse: 90_000, apartments: 2_500_000, office: 1_200_000, tower: 2_000_000, megamart: 900_000, strip: 400_000, shops: 150_000, burger: 250_000, gas: 300_000, school: 4_000_000, warehouse: 700_000, factory: 1_500_000, power: 450_000, waterworks: 280_000, landfill: 160_000, smalloffice: 220_000, storefront: 110_000, walkup: 400_000, police: 400_000, fire: 400_000, hospital: 3_000_000, cemetery: 500_000, park: 200_000, sportsfield: 300_000, stadium: 4_000_000, cinema: 500_000, amusement: 1_500_000, parking: 120_000, parkinglarge: 250_000, garage: 900_000 } as Record<BuildingKind, number>,
+  buyout: { house: 60_000, rowhouse: 90_000, apartments: 2_500_000, office: 1_200_000, tower: 2_000_000, megamart: 900_000, strip: 400_000, shops: 150_000, burger: 250_000, gas: 300_000, school: 4_000_000, warehouse: 700_000, factory: 1_500_000, power: 450_000, waterworks: 280_000, landfill: 160_000, smalloffice: 220_000, storefront: 110_000, walkup: 400_000, police: 400_000, fire: 400_000, hospital: 3_000_000, cemetery: 500_000, park: 200_000, sportsfield: 300_000, stadium: 4_000_000, cinema: 500_000, amusement: 1_500_000, parking: 120_000, parkinglarge: 250_000, garage: 900_000, sewage: 220_000, wind: 260_000, solar: 200_000, hydro: 520_000, recycling: 180_000, incinerator: 380_000, primary: 1_500_000, college: 5_000_000, farm: 300_000 } as Record<BuildingKind, number>,
   signals: 25_000,
   fare: 2,
   bus: 250_000,
@@ -30,6 +32,11 @@ export const RATES = {
   /** Approval below this and the council blocks highways and interchanges. */
   vetoApproval: 25,
 };
+
+/** What a building pays each day: property tax on its households (richer ones pay more), tax on its jobs, and a farm's crops. */
+export function buildingTax(b: Building): number {
+  return b.households * RATES.houseTax * BAND_TAX[b.wealth ?? 1] + b.jobs * RATES.jobTax + (b.kind === 'farm' ? RATES.farm * (b.harvest ?? 1) : 0);
+}
 
 /** Extra cost of the bridges a road along c would need. */
 export function bridgeCost(c: Cubic, type: RoadTypeId, lanes = ROAD_TYPES[type].lanes, pref: BridgeChoice = 'auto'): number {
@@ -175,7 +182,7 @@ export class Economy {
   propertyPerDay(buildings: Iterable<Building>): number {
     let t = 0;
     // Richer households pay more (see living.ts); utilities cost money to run.
-    for (const b of buildings) t += b.households * RATES.houseTax * BAND_TAX[b.wealth ?? 1] + b.jobs * RATES.jobTax;
+    for (const b of buildings) t += buildingTax(b);
     return t;
   }
 

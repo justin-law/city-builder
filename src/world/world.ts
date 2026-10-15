@@ -23,7 +23,7 @@ import { arcTable, cubicLength, subCurve, tAtLength } from '../net/geometry';
 import { addStamp, setTerrain, TERRAIN, terrainStamps, waterSpans, wetShare, type Stamp } from './water';
 import { MAP_HALF } from '../config';
 import { planBuildingFacing } from './buildings';
-import { KINDS, blocked, isParking, lotCorners, lotGap, padBetween, PARKING_REACH, planBuilding, reattach, type Building, type BuildingKind } from './buildings';
+import { KINDS, blocked, isParking, lotCorners, lotGap, padBetween, PARKING_REACH, planBuilding, reattach, siteError, type Building, type BuildingKind } from './buildings';
 
 export interface BusRoute {
   id: number;
@@ -655,7 +655,8 @@ export class World {
   // ------------------------------------------------------------ buildings
 
   /** Plan a building near point p, facing the nearest road that allows access. */
-  planAt(kind: BuildingKind, p: V2, seed = this.seed): { b: Building; ok: boolean } | null {
+  /** `why`: what is wrong with the site itself, beyond something being in the way. */
+  planAt(kind: BuildingKind, p: V2, seed = this.seed): { b: Building; ok: boolean; why?: string } | null {
     const info = KINDS[kind];
     const hit = this.net.nearestSeg(p, Math.max(info.d, 40), (s) => ROAD_TYPES[s.type].access);
     if (!hit) return null;
@@ -663,7 +664,8 @@ export class World {
     const r = right(tangent(c, hit.t));
     const side: 1 | -1 = r.x * (p.x - hit.pt.x) + r.y * (p.y - hit.pt.y) >= 0 ? 1 : -1;
     const b = planBuilding(this.net, kind, hit.seg, hit.t, side, seed);
-    return { b, ok: !blocked(this.net, b, this.buildings.values()) };
+    const why = siteError(b) ?? undefined;
+    return { b, ok: !why && !blocked(this.net, b, this.buildings.values()), why };
   }
 
   place(b: Building): void {

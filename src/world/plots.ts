@@ -321,6 +321,7 @@ export class Plots {
   /** Why this zone can't go on frontage at p, facing a road of this type, or null. */
   zoneError(p: V2, zone: ZoneId, road: RoadTypeId): string | null {
     const cls = this.classOf(this.at(p));
+    if (zone === 'farm') return cls === 'suburb' ? null : 'Farms belong out in the country, past the inner ring.';
     if (cls === 'core') return null;
     const big = road === 'avenue' || road === 'stroad';
     const ok = cls === 'inner'
