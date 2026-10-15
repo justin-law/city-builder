@@ -70,7 +70,7 @@ export class World {
 
   /** Why this player may not use a tool or command yet (its unlock key: see unlocks.ts), or null. */
   lockedFor(player: string, key: string | null): string | null {
-    if (!this.plots || this.economy.unlimited) return null;
+    if (!this.plots || this.economy.unlimited || this.goals.isVeteran(player)) return null;
     return lockReason(key, this.goals.tierOf(player), this.unlocks);
   }
 
@@ -297,7 +297,7 @@ export class World {
   }
 
   saveState() {
-    return { seed: this.seed, nextRoute: this.nextRoute, plots: this.plots?.save() ?? null, terrain: [...terrainStamps()] as Stamp[] | undefined, goals: this.goals.save() as ReturnType<Goals['save']> | undefined, downtown: this.downtownDesign as number | undefined };
+    return { seed: this.seed, nextRoute: this.nextRoute, plots: this.plots?.save() ?? null, terrain: [...terrainStamps()] as Stamp[] | undefined, goals: this.goals.save() as ReturnType<Goals['save']> | undefined, downtown: this.downtownDesign as number | undefined, unlocks: 1 as number | undefined };
   }
 
   loadState(o: ReturnType<World['saveState']>): void {
@@ -306,6 +306,8 @@ export class World {
     if (o.plots) (this.plots ??= new Plots()).load(o.plots);
     setTerrain(o.terrain ?? []);
     this.goals.load(o.goals);
+    // A save from before tools were locked by tier: every town already founded keeps every tool.
+    if (this.plots && !o.unlocks) for (const who of new Set(this.plots.owner.values())) this.goals.grandfather(who);
     this.downtownDesign = o.downtown ?? (o.plots ? 1 : 0);
   }
 

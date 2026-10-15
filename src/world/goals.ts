@@ -69,7 +69,11 @@ const figure = (kind: ObjectiveKind, t: Town): number | null => (kind === 'popul
 export type RequestKind = 'homes' | 'shops' | 'jobs' | 'desire' | 'bus' | 'wealth';
 export interface Request { kind: RequestKind; want: number; cash: number; influence: number; text: string }
 /** `obj`: how many rungs of each objective the town has climbed (absent in saves from before objectives: none). */
-interface State { tier: number; request: Request | null; done: number; last?: RequestKind; obj?: Partial<Record<ObjectiveKind, number>> }
+interface State {
+  tier: number; request: Request | null; done: number; last?: RequestKind; obj?: Partial<Record<ObjectiveKind, number>>;
+  /** A town founded before tools were locked by tier: it keeps every tool (see World.loadState). */
+  veteran?: true;
+}
 
 /** An objective as the card shows it. `have` is null while traffic has not been measured. */
 export interface ObjectiveView {
@@ -93,6 +97,8 @@ export interface GoalsView {
   done: number;
   /** The open rung of each objective (one climbed to the top is left out). */
   objectives: ObjectiveView[];
+  /** Founded before tools were locked by tier: every tool is open. */
+  veteran: boolean;
 }
 
 const STEPS = [10, 25, 50, 100, 150, 200, 300, 400, 600, 800, 1000, 1300, 1600, 2000, 2500, 3000, 4000, 5000];
@@ -117,6 +123,15 @@ export class Goals {
 
   tierOf(player: string): number {
     return this.states.get(player)?.tier ?? 0;
+  }
+
+  /** Let a town keep every tool whatever its tier (it was founded before tools were locked by tier). */
+  grandfather(player: string): void {
+    this.state(player).veteran = true;
+  }
+
+  isVeteran(player: string): boolean {
+    return !!this.states.get(player)?.veteran;
   }
 
   town(player: string): Town {
@@ -214,7 +229,7 @@ export class Goals {
   view(player: string): GoalsView {
     const s = this.state(player), t = this.town(player), n = TIERS[s.tier + 1];
     return {
-      tier: s.tier, name: TIERS[s.tier].name, town: t, done: s.done,
+      tier: s.tier, name: TIERS[s.tier].name, town: t, done: s.done, veteran: !!s.veteran,
       next: n ? {
         name: n.name, cash: n.cash, influence: n.influence,
         needs: [{ label: 'Households', have: t.households, want: n.households }, { label: 'Jobs', have: t.jobs, want: n.jobs }, { label: 'Desirability', have: t.desire, want: n.desire }].filter((x) => x.want > 0),
