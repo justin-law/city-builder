@@ -23,6 +23,8 @@ import { Trees } from './render/trees';
 import { buildUrbanGround, urbanCells } from './render/urban';
 import { WaterMesh } from './render/water';
 import { terrainStamps, terrainVersion } from './world/water';
+import { hillStamps, hillVersion } from './world/hills';
+import { HillMesh } from './render/hillMesh';
 import { buildZoneGeometry, markingMaterial, roadParts, segmentChunk, TrafficOverlay } from './render/roadMesh';
 import { ZONES } from './world/zoning';
 import { View } from './render/view';
@@ -179,13 +181,19 @@ view.scene.add(shadows);
 const waterMesh = new WaterMesh(staticMat); // rivers, lakes and the sea: redrawn only where somebody digs or fills
 const water = waterMesh.group;
 view.scene.add(water);
-let seenTerrain = terrainVersion;
-/** The shoreline moved (terraforming): redraw the water there, and clear the trees from it. */
+const hillMesh = new HillMesh(toonMaterial()); // raised ground: redrawn only where somebody raises or lowers it
+view.scene.add(hillMesh.group);
+let seenTerrain = terrainVersion, seenHills = hillVersion;
+/** Where the trees may not grow: dug or filled ground, and new hills (bare earth for now). */
+const bareGround = () => [...terrainStamps(), ...hillStamps()];
+/** The shoreline or the hills moved (terraforming): redraw the water and hills there, and clear the trees from it. */
 function terrainChanged(): void {
-  if (seenTerrain === terrainVersion) return;
+  if (seenTerrain === terrainVersion && seenHills === hillVersion) return;
   seenTerrain = terrainVersion;
+  seenHills = hillVersion;
   waterMesh.update();
-  trees.update(world.net, world.buildings, world.version, undefined, terrainStamps());
+  hillMesh.update();
+  trees.update(world.net, world.buildings, world.version, undefined, bareGround());
   minimap.invalidate();
   view.invalidate();
 }
@@ -334,8 +342,10 @@ world.onChange = () => {
   urban.geometry.dispose();
   urban.geometry = buildUrbanGround(cells);
   seenTerrain = terrainVersion;
+  seenHills = hillVersion;
   waterMesh.update();
-  trees.update(world.net, world.buildings, world.version, cells, terrainStamps());
+  hillMesh.update();
+  trees.update(world.net, world.buildings, world.version, cells, bareGround());
   view.scene.remove(transit);
   transit = buildTransit(world.routes, world.net);
   view.scene.add(transit);

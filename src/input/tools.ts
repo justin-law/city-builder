@@ -15,6 +15,7 @@ import { planConnection, type Connection } from '../world/autoInterchange'; // (
 import { bridgeCost, fmt, RATES, roadCost, tunnelCost } from '../world/economy';
 import { BRIDGES, BRIDGE_ORDER, type BridgeChoice } from '../net/bridges';
 import { TERRAIN, waterSpans } from '../world/water';
+import { HILLS } from '../world/hills';
 import { CAREER } from '../world/career';
 import { openLine, transitRoad, vehicleWord } from '../world/trams';
 import { checkMovements } from '../net/movements';
@@ -22,7 +23,7 @@ import { smoothstep } from '../net/geometry';
 import type { View } from '../render/view';
 
 export type JunctionTool = 'signal' | 'priority' | 'stop' | 'roundabout' | 'bigRoundabout';
-export type ToolId = 'inspect' | 'fill' | 'dig' | 'road' | 'interchange' | 'connect' | 'busRoute' | 'tramRoute' | 'stopAdd' | 'stopRemove' | 'addLane' | 'removeLane' | 'oneWay' | 'bulldoze' | 'subdivide' | 'zone' | 'claim' | JunctionTool | BuildingKind;
+export type ToolId = 'inspect' | 'fill' | 'dig' | 'raise' | 'lower' | 'road' | 'interchange' | 'connect' | 'busRoute' | 'tramRoute' | 'stopAdd' | 'stopRemove' | 'addLane' | 'removeLane' | 'oneWay' | 'bulldoze' | 'subdivide' | 'zone' | 'claim' | JunctionTool | BuildingKind;
 export const JUNCTION_TOOLS: Record<JunctionTool, { label: string; title: string }> = {
   signal: { label: 'Traffic lights', title: 'Click a junction: signals take turns by direction, timed to demand' },
   priority: { label: 'Priority road', title: 'Click a junction: the bigger road goes first, side streets wait for a gap' },
@@ -31,6 +32,9 @@ export const JUNCTION_TOOLS: Record<JunctionTool, { label: string; title: string
   bigRoundabout: { label: 'Large roundabout', title: 'Click a junction: a wider ring with two lanes. Drivers going further round use the inner lane; it needs more room, and buys out what is in the way.' },
 };
 const isJunctionTool = (t: ToolId): t is JunctionTool => t in JUNCTION_TOOLS;
+/** The tools painted with a round brush: land and water, and hills. */
+const isBrush = (t: ToolId) => t === 'fill' || t === 'dig' || t === 'raise' || t === 'lower';
+const isHillTool = (t: ToolId) => t === 'raise' || t === 'lower';
 
 export interface ToolEvents {
   onInfo(html: string | null): void;
@@ -162,7 +166,8 @@ export class Tools {
   }
 
   setBrush(r: number): void {
-    this.brush = Math.max(TERRAIN.minR, Math.min(TERRAIN.maxR, Math.round(r / 4) * 4));
+    const lim = isHillTool(this.tool) ? HILLS : TERRAIN;
+    this.brush = Math.max(lim.minR, Math.min(lim.maxR, Math.round(r / 4) * 4));
     this.ev.onToolChange();
     this.refresh();
   }
@@ -171,14 +176,14 @@ export class Tools {
   private paintTerrain(p: V2): void {
     if (this.lastStamp && Math.hypot(p.x - this.lastStamp.x, p.y - this.lastStamp.y) < this.brush * 0.6) return;
     this.lastStamp = p;
-    const w = this.world, fill = this.tool === 'fill', note = this.terrainNote;
-    if (this.remote) { this.remote({ t: 'terrain', p, r: this.brush, fill }); return; }
-    const plan = w.terraformPlan(p, this.brush, fill);
+    const w = this.world, fill = this.tool === 'fill', note = this.terrainNote, hill = isHillTool(this.tool), raise = this.tool === 'raise';
+    if (this.remote) { this.remote(hill ? { t: 'hill', p, r: this.brush, raise } : { t: 'terrain', p, r: this.brush, fill }); return; }
+    const plan = hill ? w.hillPlan(p, this.brush, raise) : w.terraformPlan(p, this.brush, fill);
     if ('error' in plan) { note.refused = plan.error; return; }
     const land = w.plots ? [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]].map(([a, b]) => w.plots!.landError({ x: p.x + a * this.brush, y: p.y + b * this.brush })).find((e) => e) : null;
     const err = land ?? w.economy.trySpend(plan.cost, 'construction');
     if (err) { note.refused = err; return; }
-    w.terraform(p, this.brush, fill);
+    if (hill) w.shapeHill(p, this.brush, raise); else w.terraform(p, this.brush, fill);
     note.spent += plan.cost; note.n++;
     this.ev.onTerrain?.();
   }
@@ -251,7 +256,8 @@ export class Tools {
     const note = this.terrainNote;
     if (note.n) {
       this.world.commit();
-      this.ev.onMessage(`${this.tool === 'fill' ? 'Land filled in' : 'Water dug out'} for $${fmt(note.spent)}.`);
+      const did = { fill: 'Land filled in', dig: 'Water dug out', raise: 'Ground raised', lower: 'Ground lowered' } as Record<string, string>;
+      this.ev.onMessage(`${did[this.tool] ?? 'Done'} for $${fmt(note.spent)}.${this.tool === 'raise' ? ' Click again to build it higher.' : ''}`);
     } else if (note.refused) this.ev.onMessage(note.refused, true);
     this.terrainNote = { spent: 0, refused: null, n: 0 };
   }
@@ -265,7 +271,7 @@ export class Tools {
       this.zonePainted = 0; this.zoneRefused = null; this.lastZoneSent = '';
       this.paintZone(p);
       this.endZoneStroke();
-    } else if (this.tool === 'fill' || this.tool === 'dig') {
+    } else if (isBrush(this.tool)) {
       this.terrainNote = { spent: 0, refused: null, n: 0 };
       this.lastStamp = null;
       this.paintTerrain(p);
@@ -421,7 +427,7 @@ export class Tools {
       const p = this.view.pick(e.clientX, e.clientY, 0);
       if (p && e.pointerType !== 'touch') this.paintZone(p); // (a finger paints once it moves, or on lifting: it may be the first of two)
     }
-    if ((this.tool === 'fill' || this.tool === 'dig') && e.button === 0 && e.target === this.view.renderer.domElement) {
+    if (isBrush(this.tool) && e.button === 0 && e.target === this.view.renderer.domElement) {
       this.terrainNote = { spent: 0, refused: null, n: 0 };
       this.lastStamp = null;
       const p = this.view.pick(e.clientX, e.clientY, 0);
@@ -452,7 +458,7 @@ export class Tools {
     this.mouse = this.pickWorld(e.clientX, e.clientY);
     const painting = this.drag && this.drag.button === 0 && this.mouse && !(this.drag.touch && this.touchMode === 'move');
     if (painting && this.tool === 'zone') { this.drag!.moved = true; this.paintZone(this.mouse!); }
-    if (painting && (this.tool === 'fill' || this.tool === 'dig')) { this.drag!.moved = true; this.paintTerrain(this.mouse!); }
+    if (painting && (isBrush(this.tool))) { this.drag!.moved = true; this.paintTerrain(this.mouse!); }
     this.refresh();
   };
 
@@ -469,7 +475,7 @@ export class Tools {
     if (d?.touch && !d.moved && e.target === this.view.renderer.domElement) { // a tap with a painting tool
       const p = this.view.pick(e.clientX, e.clientY, 0);
       if (p && this.tool === 'zone') this.paintZone(p);
-      if (p && (this.tool === 'fill' || this.tool === 'dig')) this.paintTerrain(p);
+      if (p && (isBrush(this.tool))) this.paintTerrain(p);
     }
     if (this.roadDrag) { // letting go finishes the road (each drag is a road of its own)
       this.roadDrag = false;
@@ -480,7 +486,7 @@ export class Tools {
       return;
     }
     if (this.tool === 'zone' && d?.button === 0) { this.endZoneStroke(); return; }
-    if ((this.tool === 'fill' || this.tool === 'dig') && d?.button === 0) { this.endTerrainStroke(); return; }
+    if (isBrush(this.tool) && d?.button === 0) { this.endTerrainStroke(); return; }
     if (!d || d.moved) return;
     if (d.button === 2) { this.pts = []; this.refresh(); return; }
     if (d.button !== 0) return;
@@ -501,7 +507,7 @@ export class Tools {
     else if (k === 'c' && this.tool === 'road') { this.curve = !this.curve; this.pts = this.pts.slice(0, 1); this.ev.onToolChange(); this.refresh(); }
     else if ((k === ']' || k === '[') && (this.tool === 'interchange' || this.tool === 'connect')) this.sizeInterchange(k === ']' ? 0.1 : -0.1);
     else if (k === 'enter' && this.tool === 'connect') this.buildConnection();
-    else if ((k === ']' || k === '[') && (this.tool === 'fill' || this.tool === 'dig')) this.setBrush(this.brush + (k === ']' ? 4 : -4));
+    else if ((k === ']' || k === '[') && (isBrush(this.tool))) this.setBrush(this.brush + (k === ']' ? 4 : -4));
     else if ((k === 'pageup' || k === ']') && this.tool === 'road') { this.level = Math.min(MAX_LEVEL, this.level + 1); this.ev.onToolChange(); this.refresh(); }
     else if ((k === 'pagedown' || k === '[') && this.tool === 'road') { this.level = Math.max(-1, this.level - 1); this.ev.onToolChange(); this.refresh(); }
     else if (k === 'f' && (this.tool === 'interchange' || this.tool === 'connect')) this.flipInterchange();
@@ -530,7 +536,7 @@ export class Tools {
   private pickWorld(sx: number, sy: number): V2 | null {
     const road = this.tool === 'road';
     const plane = this.view.pick(sx, sy, road ? Math.max(0, this.level) * LEVEL_H : 0);
-    if (this.tool === 'zone' || this.tool === 'fill' || this.tool === 'dig' || this.tool === 'claim') return plane;
+    if (this.tool === 'zone' || isBrush(this.tool) || this.tool === 'claim') return plane;
     const net = this.world.net;
     let top: { p: V2; lv: number } | null = null;
     for (let L = MAX_LEVEL; L >= 0 && !top; L -= 0.5) {
@@ -635,6 +641,7 @@ export class Tools {
       const need = highwaySpacing(ROAD_TYPES.highway.lanes) * 2.2;
       if (minRadius(c) < need && !this.draftErr) this.draftErr = `Too tight for a highway: bends need a radius of at least ${Math.round(need)} m`;
     }
+    if (c && !this.draftErr) this.draftErr = this.world.hillError(c, this.level);
     return c;
   }
 
@@ -895,7 +902,7 @@ export class Tools {
         this.applyJunction(j, this.tool);
         break;
       }
-      case 'zone': case 'fill': case 'dig': break; // painting happens on pointer down/move
+      case 'zone': case 'fill': case 'dig': case 'raise': case 'lower': break; // painting happens on pointer down/move
       case 'claim': {
         const plots = w.plots;
         if (!plots) break;
@@ -966,7 +973,7 @@ export class Tools {
         return;
       }
       case 'signal': case 'priority': case 'stop': send({ t: 'control', p, control: this.tool }); return;
-      case 'inspect': case 'zone': case 'fill': case 'dig': return; // painting happens on pointer down/move
+      case 'inspect': case 'zone': case 'fill': case 'dig': case 'raise': case 'lower': return; // painting happens on pointer down/move
       case 'roundabout': case 'bigRoundabout': send({ t: 'roundabout', p, lanes: this.tool === 'bigRoundabout' ? 2 : 1 }); return;
       case 'interchange': {
         const fit = this.world.fitInterchange(this.ixKind, p, this.ixFlip, this.ixScale, this.rampLanes);
@@ -1130,9 +1137,9 @@ export class Tools {
       this.marker(stop, 0, hit ? GOOD : BAD, 4);
       return;
     }
-    if (this.tool === 'fill' || this.tool === 'dig') {
-      const plan = w.terraformPlan(p, this.brush, this.tool === 'fill');
-      this.marker(p, 0, 'error' in plan ? BAD : this.tool === 'fill' ? 0xd9c58a : GOOD, this.brush);
+    if (isBrush(this.tool)) {
+      const plan = isHillTool(this.tool) ? w.hillPlan(p, this.brush, this.tool === 'raise') : w.terraformPlan(p, this.brush, this.tool === 'fill');
+      this.marker(p, 0, 'error' in plan ? BAD : this.tool === 'fill' || this.tool === 'raise' ? 0xd9c58a : GOOD, this.brush);
       return;
     }
     if (this.tool === 'zone') {
@@ -1286,7 +1293,11 @@ export class Tools {
       const cls = PLOT_CLASSES[plots.classOf(this.hoverPlot)], err = plots.claimError(this.hoverPlot), cost = plots.claimCost(this.hoverPlot);
       return err ?? `${cls.name} plot · ${cost ? `${cost} influence` : 'free (your first)'} · ${cls.blurb}`;
     }
-    if ((this.tool === 'fill' || this.tool === 'dig') && this.mouse) {
+    if (isHillTool(this.tool) && this.mouse) {
+      const plan = this.world.hillPlan(this.mouse, this.brush, this.tool === 'raise');
+      return 'error' in plan ? plan.error : `${this.tool === 'raise' ? 'Raise' : 'Lower'} the ground ${HILLS.step} m, ${this.brush * 2} m across · $${fmt(plan.cost)} · click again for more`;
+    }
+    if (isBrush(this.tool) && this.mouse) {
       const plan = this.world.terraformPlan(this.mouse, this.brush, this.tool === 'fill');
       return 'error' in plan ? plan.error : `${this.tool === 'fill' ? 'Fill in' : 'Dig out'} ${this.brush * 2} m across · $${fmt(plan.cost)} · drag to keep going`;
     }

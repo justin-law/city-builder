@@ -10,6 +10,7 @@ import { INFLUENCE, PLOT_CLASSES } from '../world/plots';
 import { perRealHour } from '../world/treasury';
 import { openLine, transitRoad, vehiclePerDay, vehiclePrice, vehicleWord } from '../world/trams';
 import { setTerrain, terrainStamps } from '../world/water';
+import { hillStamps, setHills } from '../world/hills';
 import type { World } from '../world/world';
 import { setZone, zoneable, zoneNote, zoneOf, ZONES, zoneStretch, type ZoneId } from '../world/zoning';
 
@@ -40,6 +41,7 @@ export type Command =
   | { t: 'restyle'; seg: number; style: BridgeStyle }
   | { t: 'deal'; id: number; act: 'accept' | 'decline' }
   | { t: 'terrain'; p: V2; r: number; fill: boolean }
+  | { t: 'hill'; p: V2; r: number; raise: boolean }
   /** Pass on the residents' current request. */
   | { t: 'skip' };
 
@@ -47,7 +49,7 @@ export type Command =
  * What came of a command. `undo` takes it back and returns the money (or says
  * why it no longer can); it is called for the same player, a little later.
  */
-export type Result = { ok: true; text: string; undo?: () => string | null; terrain?: true } | { ok: false; text: string };
+export type Result = { ok: true; text: string; undo?: () => string | null; terrain?: true; hills?: true } | { ok: false; text: string };
 const no = (text: string): Result => ({ ok: false, text });
 const yes = (text: string, undo?: () => string | null): Result => ({ ok: true, text, undo });
 
@@ -106,6 +108,8 @@ export function applyCommand(w: World, cmd: Command): Result {
       const len = cubicLength(cmd.c);
       if (!(len >= 8 && len < 3000)) return no('That road is too short or too long.');
       const level = Math.max(-1, Math.min(MAX_LEVEL, cmd.level | 0));
+      const hill = w.hillError(cmd.c, level);
+      if (hill) return no(hill);
       const mid = bez(cmd.c, 0.5);
       const land = plots.roadPlan(cmd.c, !!net.nearestSeg(cmd.c.p0, 2) || !!net.nearestSeg(cmd.c.p3, 2), cmd.type === 'highway' || cmd.type === 'ramp');
       if ('error' in land) return no(land.error);
@@ -422,6 +426,23 @@ export function applyCommand(w: World, cmd: Command): Result {
       return { ok: true, terrain: true, text: '', undo: () => {
         if (!terrainStamps().includes(s)) return 'That has been changed since.';
         setTerrain(terrainStamps().filter((x) => x !== s));
+        plots.cash += plan.cost;
+        return null;
+      } };
+    }
+    case 'hill': {
+      const r = Number(cmd.r) || 0, raise = !!cmd.raise;
+      if (!finite(cmd.p)) return no('Click the ground.');
+      const plan = w.hillPlan(cmd.p, r, raise);
+      if ('error' in plan) return no(plan.error);
+      const rim = [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1], [0.7, 0.7], [-0.7, 0.7], [0.7, -0.7], [-0.7, -0.7]].map(([a, b]) => ({ x: cmd.p.x + a * r, y: cmd.p.y + b * r }));
+      const err = rim.map((q) => plots.landError(q)).find((e) => e) ?? short(plan.cost) ?? plots.downtownFee(cmd.p);
+      if (err) return no(err);
+      const s = w.shapeHill(cmd.p, r, raise);
+      plots.cash -= plan.cost;
+      return { ok: true, terrain: true, hills: true, text: '', undo: () => {
+        if (!hillStamps().includes(s)) return 'That has been changed since.';
+        setHills(hillStamps().filter((x) => x !== s));
         plots.cash += plan.cost;
         return null;
       } };

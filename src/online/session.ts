@@ -1,3 +1,4 @@
+import { setHills } from '../world/hills';
 import type { Tools } from '../input/tools';
 import { RoadNetwork } from '../net/network';
 import type { CarMesh } from '../render/carMesh';
@@ -143,6 +144,9 @@ export async function joinRegion(g: Game): Promise<void> {
       } else if (m.type === 'terrain') {
         if (m.all) setTerrain(m.all);
         for (const s of m.add ?? []) addStamp(s);
+        g.terrainChanged();
+      } else if (m.type === 'hills') {
+        setHills(m.all);
         g.terrainChanged();
       } else if (m.type === 'goals') {
         hud.goals = m.goals;

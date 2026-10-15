@@ -14,11 +14,12 @@ import { centreOf, curveSamples, roadOverLot } from './buildings';
 import { convertAlong, convertShare, offRoads, surface } from './overlaps';
 import { attachRamps } from '../net/auxLanes';
 import { roadWidth } from '../net/roadTypes';
-import { BULB_R } from '../config';
+import { BULB_R, LEVEL_H } from '../config';
 import { TUNNEL_RAMP, approachLength, autoBridge, type BridgeChoice, type BridgeStyle } from '../net/bridges';
 import { arcTable, cubicLength, subCurve, tAtLength } from '../net/geometry';
 import { addStamp, setTerrain, TERRAIN, terrainStamps, waterSpans, wetShare, type Stamp } from './water';
 import { MAP_HALF } from '../config';
+import { addHill, hillHeight, hillOnRoad, HILLS, hillStamps, peakIn, setHills, type HillStamp } from './hills';
 import { planBuildingFacing } from './buildings';
 import { KINDS, blocked, isParking, lotCorners, lotGap, padBetween, PARKING_REACH, planBuilding, reattach, type Building, type BuildingKind } from './buildings';
 
@@ -261,20 +262,60 @@ export class World {
     if (share < 0.02) return { error: fill ? 'That is dry land already.' : 'That is water already.' };
     if (!fill) {
       // Nothing may be flooded: lots, and roads that aren't already bridges or tunnels.
-      for (const b of this.buildings.values()) {
-        const c = lotCorners(b), reach = r + 4 + Math.hypot(b.w, b.d) / 2;
-        if (Math.hypot(b.ox + b.vx * b.d / 2 - p.x, b.oy + b.vy * b.d / 2 - p.y) > reach) continue;
-        if (c.some((q) => dist(q, p) < r + 4) || dist(centreOf(b), p) < r + 4) return { error: 'A building is in the way.' };
-      }
-      for (const s of this.net.segs.values()) {
-        if (s.bridge || s.tunnel) continue;
-        const c = this.net.cubic(s);
-        if (Math.min(c.p0.x, c.p1.x, c.p2.x, c.p3.x) > p.x + r + 30 || Math.max(c.p0.x, c.p1.x, c.p2.x, c.p3.x) < p.x - r - 30 || Math.min(c.p0.y, c.p1.y, c.p2.y, c.p3.y) > p.y + r + 30 || Math.max(c.p0.y, c.p1.y, c.p2.y, c.p3.y) < p.y - r - 30) continue;
-        const n = Math.max(2, Math.ceil(cubicLength(c) / 4)), reach = r + this.net.halfWidth(s) + 4;
-        for (let k = 0; k <= n; k++) if (dist(bez(c, k / n), p) < reach) return { error: 'A road is in the way.' };
-      }
+      const err = this.inTheWay(p, r, (s) => !!(s.bridge || s.tunnel));
+      if (err) return { error: err };
     }
     return { cost: Math.round(Math.PI * r * r * share * (fill ? TERRAIN.fillCost : TERRAIN.digCost)) };
+  }
+
+  /** Why the ground in a disc can't be changed: a building or a road (other than the ones `spared`) on it. */
+  private inTheWay(p: V2, r: number, spared: (s: RSeg) => boolean): string | null {
+    for (const b of this.buildings.values()) {
+      const c = lotCorners(b), reach = r + 4 + Math.hypot(b.w, b.d) / 2;
+      if (Math.hypot(b.ox + b.vx * b.d / 2 - p.x, b.oy + b.vy * b.d / 2 - p.y) > reach) continue;
+      if (c.some((q) => dist(q, p) < r + 4) || dist(centreOf(b), p) < r + 4) return 'A building is in the way.';
+    }
+    for (const s of this.net.segs.values()) {
+      if (spared(s)) continue;
+      const c = this.net.cubic(s);
+      if (Math.min(c.p0.x, c.p1.x, c.p2.x, c.p3.x) > p.x + r + 30 || Math.max(c.p0.x, c.p1.x, c.p2.x, c.p3.x) < p.x - r - 30 || Math.min(c.p0.y, c.p1.y, c.p2.y, c.p3.y) > p.y + r + 30 || Math.max(c.p0.y, c.p1.y, c.p2.y, c.p3.y) < p.y - r - 30) continue;
+      const n = Math.max(2, Math.ceil(cubicLength(c) / 4)), reach = r + this.net.halfWidth(s) + 4;
+      for (let k = 0; k <= n; k++) if (dist(bez(c, k / n), p) < reach) return 'A road is in the way.';
+    }
+    return null;
+  }
+
+  /**
+   * What raising (or lowering) the ground under a disc of radius r at p would cost, or why it can't be done.
+   * Hills go up on open dry land; a tunnel may already run under it. Lowering only takes away hill: the plain stays.
+   */
+  hillPlan(p: V2, rIn: number, raise: boolean): { cost: number } | { error: string } {
+    const r = Math.max(HILLS.minR, Math.min(HILLS.maxR, rIn));
+    if (!(Math.abs(p.x) < MAP_HALF - r && Math.abs(p.y) < MAP_HALF - r)) return { error: 'That is off the map.' };
+    if (hillStamps().length >= HILLS.maxStamps) return { error: 'The region has been shaped as much as it can be.' };
+    const peak = peakIn(p.x, p.y, r);
+    if (raise) {
+      if (wetShare(p.x, p.y, r) > 0.02) return { error: 'Hills go on dry land: fill the water in first.' };
+      if (hillHeight(p.x, p.y) >= HILLS.maxH - 0.5) return { error: `That hill is as high as hills go (${HILLS.maxH} m).` };
+      const err = this.inTheWay(p, r, (s) => !!s.tunnel);
+      if (err) return { error: err };
+    } else if (peak < 0.3) return { error: 'That is flat already.' };
+    // (a dome's volume is about a third of its cylinder; lowering moves only what is there)
+    const h = raise ? Math.min(HILLS.step, HILLS.maxH - hillHeight(p.x, p.y)) : Math.min(HILLS.step, peak);
+    return { cost: Math.round((Math.PI * r * r * h) / 3 * HILLS.cost) };
+  }
+
+  /** Why a road along c at this level can't be built for a hill in the way (tunnels go under, bridges high enough over), or null. */
+  hillError(c: Cubic, level: number): string | null {
+    if (level < 0) return null;
+    return hillOnRoad(c, level * LEVEL_H) ? 'A hill is in the way: tunnel under it, bridge high over it, or lower it first.' : null;
+  }
+
+  /** Raise or lower the ground under a disc (check `hillPlan` first). Returns the stamp, for undoing. */
+  shapeHill(p: V2, r: number, raise: boolean): HillStamp {
+    const s: HillStamp = { x: Math.round(p.x), y: Math.round(p.y), r: Math.round(Math.max(HILLS.minR, Math.min(HILLS.maxR, r))), h: raise ? HILLS.step : -HILLS.step };
+    addHill(s);
+    return s;
   }
 
   /** Fill in or dig out a disc (check `terraformPlan` first). Returns the stamp, for undoing. */
@@ -285,7 +326,7 @@ export class World {
   }
 
   saveState() {
-    return { seed: this.seed, nextRoute: this.nextRoute, plots: this.plots?.save() ?? null, terrain: [...terrainStamps()] as Stamp[] | undefined, goals: this.goals.save() as ReturnType<Goals['save']> | undefined, downtown: this.downtownDesign as number | undefined };
+    return { seed: this.seed, nextRoute: this.nextRoute, plots: this.plots?.save() ?? null, terrain: [...terrainStamps()] as Stamp[] | undefined, hills: [...hillStamps()] as HillStamp[] | undefined, goals: this.goals.save() as ReturnType<Goals['save']> | undefined, downtown: this.downtownDesign as number | undefined };
   }
 
   loadState(o: ReturnType<World['saveState']>): void {
@@ -293,6 +334,7 @@ export class World {
     this.nextRoute = o.nextRoute;
     if (o.plots) (this.plots ??= new Plots()).load(o.plots);
     setTerrain(o.terrain ?? []);
+    setHills(o.hills ?? []);
     this.goals.load(o.goals);
     this.downtownDesign = o.downtown ?? (o.plots ? 1 : 0);
   }
