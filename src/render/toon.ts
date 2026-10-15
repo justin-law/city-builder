@@ -35,7 +35,7 @@ export const LOOK = {
 };
 
 /**
- * Faces that light up after dark (windows, lamps) carry their colour with the red channel raised by 4 + 2·j:
+ * Faces that light up after dark (windows, lamps) carry their colour with the red channel raised by 4 + 2ï¿½j:
  * j = 1..15 sets how late in the evening this window's light comes on and goes off, j = 0 is lit all night.
  * The toon shader takes the code off again, so by day they draw in their own colour.
  */
@@ -61,6 +61,9 @@ const vertex = /* glsl */ `
     uniform float uPaveMaxY;
   #endif
   varying vec3 vC;
+  #ifdef CLIP
+    varying float vY;
+  #endif
   void main() {
     vec3 c = vec3(1.0);
     float glow = -1.0; // a window or lamp: which (see glowing())
@@ -96,6 +99,9 @@ const vertex = /* glsl */ `
       vec3 light = mod(glow, 5.0) < 1.0 && glow > 0.5 ? vec3(0.78, 0.86, 1.0) : vec3(1.0, 0.78, 0.45);
       vC = mix(vC, light, on * smoothstep(0.25, 0.9, uNight));
     }
+    #ifdef CLIP
+      vY = wp.y;
+    #endif
     gl_Position = projectionMatrix * viewMatrix * wp;
   }
 `;
@@ -108,16 +114,21 @@ const fragment = /* glsl */ `
 /**
  * paving: 'ground' recolours neutral flat surfaces near the ground (lots, plazas);
  * 'all' recolours them at any height (roads, including elevated decks).
+ * clip: nothing above this height (world metres) is drawn (buildings going up, see construction.ts).
  */
-export function toonMaterial(opts: { color?: THREE.ColorRepresentation; opacity?: number; paving?: 'ground' | 'all' } = {}): THREE.ShaderMaterial {
+export function toonMaterial(opts: { color?: THREE.ColorRepresentation; opacity?: number; paving?: 'ground' | 'all'; clip?: { value: number } } = {}): THREE.ShaderMaterial {
   const tinted = opts.color !== undefined, alpha = opts.opacity ?? 1;
   let frag = tinted ? `uniform vec3 uTint;\n${fragment.replace('vec4(vC, 1.0)', 'vec4(vC * uTint, 1.0)')}` : fragment;
   if (alpha < 1) frag = frag.replace(', 1.0)', `, ${alpha.toFixed(3)})`);
+  if (opts.clip) frag = `uniform float uClip;\nvarying float vY;\n${frag.replace('void main() {', 'void main() {\n  if (vY > uClip) discard;')}`;
+  const defines: Record<string, string> = {};
+  if (opts.paving) defines.PAVING = '';
+  if (opts.clip) defines.CLIP = '';
   return new THREE.ShaderMaterial({
     vertexShader: vertex,
     fragmentShader: frag,
-    defines: opts.paving ? { PAVING: '' } : {},
-    uniforms: { ...LOOK, uTint: { value: new THREE.Color(opts.color ?? '#ffffff') }, uPaveMaxY: { value: opts.paving === 'all' ? 1e6 : 0.6 } },
+    defines,
+    uniforms: { ...LOOK, uTint: { value: new THREE.Color(opts.color ?? '#ffffff') }, uPaveMaxY: { value: opts.paving === 'all' ? 1e6 : 0.6 }, uClip: opts.clip ?? { value: 0 } },
     vertexColors: !tinted, // a plain-coloured mesh uses the tint instead of vertex colours
     transparent: alpha < 1,
     depthWrite: alpha >= 1,

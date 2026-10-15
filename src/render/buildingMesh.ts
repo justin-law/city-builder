@@ -11,11 +11,12 @@ const LOT = '#555a66', LINE = '#f2efe6';
 /** Buildings never change after placement, so each one's triangles are cached by id. */
 const cache = new Map<number, Chunk>();
 
-/** Every lot, building and parking stall, cut into chunks by lot centre (see chunks.ts). */
-export function buildingParts(buildings: Iterable<Building>): Map<number, ChunkPart> {
+/** Every lot, building and parking stall, cut into chunks by lot centre (see chunks.ts); not those in `skip` (going up, see construction.ts). */
+export function buildingParts(buildings: Iterable<Building>, skip?: ReadonlySet<number>): Map<number, ChunkPart> {
   const per = new Map<number, { sig: number; list: Building[] }>();
   const used = new Set<number>();
   for (const b of buildings) {
+    if (skip?.has(b.id)) { used.add(b.id); continue; }
     const k = chunkOf(b.ox + b.vx * b.d / 2, b.oy + b.vy * b.d / 2);
     const c = per.get(k) ?? per.set(k, { sig: 17, list: [] }).get(k)!;
     c.list.push(b);

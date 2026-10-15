@@ -11,6 +11,7 @@ import { Tools } from './input/tools';
 import { buildingChunk, buildingParts, buildSigns } from './render/buildingMesh';
 import { ChunkLayer } from './render/chunks';
 import { Demolitions } from './render/demolition';
+import { Constructions } from './render/construction';
 import { bez } from './net/geometry';
 import type { Building } from './world/buildings';
 import type { NetSnapshot } from './net/network';
@@ -173,6 +174,10 @@ function drawPlots(): void {
 }
 const demolitions = new Demolitions();
 view.scene.add(demolitions.group);
+// New buildings go up behind scaffolding; the lot meshes take them back when they're finished.
+const constructions = new Constructions();
+view.scene.add(constructions.group);
+constructions.onDone = () => { rebuilt.lots = lots.update(buildingParts(world.buildings.values(), constructions.building)); view.invalidate(); };
 // Day and night follow the game clock (T: day and night, always day, always night).
 const daylight = new Daylight();
 const streetlights = new Streetlights();
@@ -313,6 +318,8 @@ let prevNet: NetSnapshot | null = null;
 /** Play demolition effects for whatever disappeared since the last change (not for loads or new games). */
 function demolish(snap: NetSnapshot): void {
   const gone = [...prevBuildings.values()].filter((b) => !world.buildings.has(b.id));
+  constructions.cancel(gone.map((b) => b.id));
+  if (booted) constructions.add([...world.buildings.values()].filter((b) => !prevBuildings.has(b.id)), buildingChunk);
   if (gone.length && gone.length < 300) for (const b of gone) demolitions.add(buildingChunk(b), 'building');
   if (prevNet) {
     const ids = new Set(snap.segs.map((s) => s.id));
@@ -340,7 +347,7 @@ world.onChange = () => {
   if (!restoring && !online) history.record(snapshot(world, snap), booted && !background);
   const t0 = performance.now();
   rebuilt.roads = roads.update(roadParts(snap));
-  rebuilt.lots = lots.update(buildingParts(world.buildings.values()));
+  rebuilt.lots = lots.update(buildingParts(world.buildings.values(), constructions.building));
   rebuildZones();
   const cells = urbanCells(world.buildings.values());
   urban.geometry.dispose();
@@ -549,7 +556,8 @@ function frame(now: number) {
   if (daylight.update(clockNow(), view.post.uniforms, view.renderer)) view.invalidate();
   streetlights.frame(view.zoom);
   const wrecking = demolitions.tick(now);
-  if (view.frame(moving || wrecking || turning)) frames++;
+  const building = constructions.tick(now);
+  if (view.frame(moving || wrecking || building || turning)) frames++;
   mainMs = mainMs * 0.95 + (performance.now() - t0) * 0.05;
   if (now - fpsT > 1000) { fps = (frames * 1000) / (now - fpsT); frames = 0; fpsT = now; }
   if (now - hudT > 250) {
@@ -562,4 +570,4 @@ function frame(now: number) {
 }
 requestAnimationFrame(frame);
 
-Object.assign(window, { game: { world, view, tools, cars, buses, trucks, water, drawPlots, drawZones, rebuilt, roads, lots, worker, hud, signals, trees, demolitions, minimap, daylight, streetlights } });
+Object.assign(window, { game: { world, view, tools, cars, buses, trucks, water, drawPlots, drawZones, rebuilt, roads, lots, worker, hud, signals, trees, demolitions, constructions, minimap, daylight, streetlights } });
