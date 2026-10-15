@@ -26,7 +26,7 @@ describe('goals', () => {
     const paid: [number, number][] = [];
     const hour = () => g.hour(['ann'], (_p, cash, influence) => paid.push([cash, influence]), () => 'Ann');
     expect(g.view('ann')).toMatchObject({ tier: 0, name: 'Homestead' });
-    expect(g.view('ann').next!.needs[0]).toEqual({ label: 'Households', have: 0, want: TIERS[1].households });
+    expect(g.view('ann').next!.needs[0]).toMatchObject({ label: 'Households', have: 0, want: TIERS[1].households, hint: expect.stringMatching(/homes/) });
     hour();
     expect(g.view('ann').request).toMatchObject({ kind: 'homes', want: 10, have: 0 }); // the first thing anyone asks for
     expect(paid).toEqual([]);

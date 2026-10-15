@@ -26,7 +26,7 @@ export type PlotClass = 'core' | 'inner' | 'suburb';
 export const PLOT_CLASSES: Record<PlotClass, { name: string; blurb: string }> = {
   core: { name: 'Downtown', blurb: 'Any zone. Every change here costs influence.' },
   inner: { name: 'Inner ring', blurb: 'Up to medium density: houses, rowhouses, shops, offices, industry.' },
-  suburb: { name: 'Suburb', blurb: 'Single-family homes; shops and industry on avenues and stroads only.' },
+  suburb: { name: 'Suburb', blurb: 'Single-family homes and shops; industry on avenues and stroads only.' },
 };
 const CORE_R = 700, INNER_R = 2000;
 
@@ -324,15 +324,16 @@ export class Plots {
     if (zone === 'farm') return cls === 'suburb' ? null : 'Farms belong out in the country, past the inner ring.';
     if (cls === 'core') return null;
     const big = road === 'avenue' || road === 'stroad';
+    // (shops are allowed on suburban streets too, as small shop rows: a new town's first jobs, before it has an avenue)
     const ok = cls === 'inner'
       ? zone !== 'res-high'
-      : zone === 'res-low' || ((zone === 'commercial' || zone === 'industrial') && big);
+      : zone === 'res-low' || zone === 'commercial' || (zone === 'industrial' && big);
     if (ok) return null;
     return cls === 'inner'
       ? 'The inner ring is zoned for medium density at most. Apartments belong downtown.'
-      : zone === 'commercial' || zone === 'industrial'
-        ? 'In the suburbs, shops and industry go on avenues and stroads.'
-        : 'This far out it is single-family homes only.';
+      : zone === 'industrial'
+        ? 'In the suburbs, industry goes on avenues and stroads.'
+        : 'This far out it is single-family homes and shops only.';
   }
 
   /** Pay for a change at p if it is downtown; returns why not, or null. `dry` only checks. */

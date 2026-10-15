@@ -634,7 +634,7 @@ export class Hud {
     el.classList.toggle('hidden', !g);
     if (!g) return;
     const bar = (have: number, want: number) => `<div class="meter"><i style="width:${Math.max(0, Math.min(100, (have / Math.max(1, want)) * 100))}%"></i></div>`;
-    const needs = g.next ? g.next.needs.map((n) => `<span>${n.label}</span><b>${n.have.toLocaleString()} / ${n.want.toLocaleString()}</b>${bar(n.have, n.want)}`).join('') : '';
+    const needs = g.next ? g.next.needs.map((n) => `<span>${n.label}</span><b>${n.have.toLocaleString()} / ${n.want.toLocaleString()}</b>${bar(n.have, n.want)}${n.hint && n.have < n.want ? `<p class="hint chal">${n.hint[0].toUpperCase()}${n.hint.slice(1)}.</p>` : ''}`).join('') : '';
     const r = g.request;
     // Objectives: each one's open rung, with how far along it is (a rung that needs a bigger town says so instead).
     const objs = g.town.plots ? (g.objectives ?? []).map((o) => {
