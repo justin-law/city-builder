@@ -19,6 +19,7 @@ import { flowNet, perRealHour } from '../world/treasury';
 import type { Money } from '../online/protocol';
 import { placeCost, roundaboutCost } from '../online/commands';
 import type { GoalsView } from '../world/goals';
+import { lockReason, tileKey } from '../world/unlocks';
 import { MAP_VIEWS, type MapView } from './towns';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -89,6 +90,7 @@ export class Hud {
 
   constructor(private readonly world: World, private readonly tools: Tools, private readonly setSpeed: (s: number) => void, private readonly setView: (v: MapView) => void) {
     this.buildPalette();
+    tools.locked = (key) => this.lockOf(key);
     // (on a phone only the speed it runs at shows: tapping it opens the others, and choosing one closes them again)
     const time = document.querySelector<HTMLElement>('#topbar .time')!, phone = () => window.matchMedia('(max-width: 720px)').matches;
     document.querySelectorAll<HTMLButtonElement>('[data-speed]').forEach((b) => b.addEventListener('click', () => {
@@ -503,6 +505,25 @@ export class Hud {
     el.innerHTML = html;
   }
 
+  /** Why a tool can't be used yet, by its unlock key (world/unlocks.ts): the tier comes from the goals card, which online is the server's. */
+  lockOf(key: string | null): string | null {
+    if (!this.world.plots || this.world.economy.unlimited) return null;
+    return lockReason(key, this.goals?.tier ?? 0, this.world.unlocks);
+  }
+
+  private lastLocks = '';
+  /** Grey out the tiles in the tray this town hasn't unlocked yet. */
+  private renderLocks(): void {
+    const key = `${this.goals?.tier ?? 0}:${!!this.world.plots && !this.world.economy.unlimited}:${Object.keys(this.world.unlocks).length}`;
+    if (key === this.lastLocks) return;
+    this.lastLocks = key;
+    document.querySelectorAll<HTMLButtonElement>('#tray .tiles button').forEach((b) => {
+      const why = this.lockOf(tileKey(b.dataset));
+      b.classList.toggle('locked', !!why);
+      if (why) b.dataset.lock = why; else delete b.dataset.lock;
+    });
+  }
+
   onMessage = (text: string, error = false) => {
     const t = $('toast');
     // (on a touchscreen, without the keyboard shortcuts: "Build (Enter)" is just "Build")
@@ -721,6 +742,7 @@ export class Hud {
     $('popBtn').dataset.tip = `Households${town && this.money ? ' on your land' : ' in the city'}. Click for traffic and other figures.`;
     $('cityNote').textContent = this.money ? 'Traffic figures are for the whole region.' : '';
     this.renderGoals();
+    this.renderLocks();
     this.renderLegend();
     $('statCash').textContent = e.unlimited && !this.money ? 'Unlimited' : `$${fmt(cash)}`;
     $('statCash').classList.toggle('neg', (!e.unlimited || !!this.money) && cash < 0);

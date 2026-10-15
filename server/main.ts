@@ -195,6 +195,7 @@ world.economy.onHour = (h) => {
   const segVolume = segVolumes(sim);
   const s = sim.stats();
   world.living.hour({ segVolume, avgTrip: s.avgTrip });
+  world.stats.measureFlow(sim.g.edges.map((e, i) => ({ seg: e.seg, ratio: sim.edgeSpeed[i] / e.speed, cars: sim.edgeVol[i] })));
   const before = world.buildings.size, nv = world.net.version;
   const news = world.growth.hour(h, { drivers: s.drivers, employed: s.employed, speed: world.economy.speedEma, approval: world.economy.approval, segVolume });
   world.growth.deals = world.growth.deals.filter((d) => d.for); // (an offer for land nobody holds has nobody to take it)

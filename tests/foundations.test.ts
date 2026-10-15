@@ -1,0 +1,115 @@
+import { describe, expect, it } from 'vitest';
+import { straight } from '../src/net/geometry';
+import { applyCommand, type Command } from '../src/online/commands';
+import { EventBus } from '../src/world/events';
+import { Field } from '../src/world/field';
+import { buildRegion } from '../src/world/region';
+import { commandKey, lockReason, tileKey, toolKey } from '../src/world/unlocks';
+import { World } from '../src/world/world';
+
+function annsTown() {
+  const w = new World();
+  buildRegion(w);
+  const run = (cmd: Command) => { w.plots!.as('ann'); const r = applyCommand(w, cmd); if (r.ok) w.commit(); return r; };
+  run({ t: 'claim', plot: w.plots!.at({ x: -3750, y: 250 }) });
+  return { w, run };
+}
+/** Two streets of houses on Ann's plot (a little over 25 households), the first street zoned for houses. */
+function houses(run: (cmd: Command) => unknown) {
+  for (const y of [150, 300]) {
+    run({ t: 'road', c: straight({ x: -3980, y }, { x: -3520, y }), type: 'street', level: 0, bridge: 'auto' });
+    run({ t: 'subdivide', p: { x: -3750, y } });
+  }
+}
+
+describe('field', () => {
+  it('stamps, reads and spreads values over the map', () => {
+    const f = new Field(100, 1000); // 20 x 20 cells
+    expect(f.n).toBe(20);
+    expect(f.index({ x: -1000, y: -1000 })).toBe(0);
+    expect(f.index({ x: 1000, y: 0 })).toBe(-1);
+    f.stamp({ x: 50, y: 50 }, 1, 300);
+    const centre = f.at({ x: 50, y: 50 });
+    expect(centre).toBeGreaterThan(0.9);
+    expect(f.at({ x: 250, y: 50 })).toBeLessThan(centre);
+    expect(f.at({ x: 900, y: 900 })).toBe(0);
+    const total = f.data.reduce((a, b) => a + b, 0);
+    f.spread(3);
+    expect(f.at({ x: 50, y: 50 })).toBeLessThan(centre); // the peak flattens...
+    expect(f.at({ x: 450, y: 50 })).toBeGreaterThan(0); // ...outwards
+    expect(f.data.reduce((a, b) => a + b, 0)).toBeCloseTo(total, 3); // and nothing is lost away from the edges
+  });
+});
+
+describe('event bus', () => {
+  it('tells every listener, and stops when asked', () => {
+    const bus = new EventBus();
+    const heard: string[] = [];
+    const stop = bus.on('tier', (e) => heard.push(`${e.player}:${e.name}`));
+    bus.emit('tier', { player: 'ann', tier: 1, name: 'Hamlet' });
+    stop();
+    bus.emit('tier', { player: 'ann', tier: 2, name: 'Village' });
+    expect(heard).toEqual(['ann:Hamlet']);
+  });
+});
+
+describe('city stats', () => {
+  it("counts a town's homes, zoning and traffic flow, and nobody else's", () => {
+    const { w, run } = annsTown();
+    houses(run);
+    const t = w.stats.town('ann');
+    expect(t.households).toBeGreaterThan(25);
+    expect(t.built.r).toBeGreaterThan(5);
+    expect(t.zoned.r).toBeGreaterThan(400); // subdividing zones the road low-density
+    expect(t.flow).toBeNull(); // not measured yet
+    expect(w.stats.town('bob')).toMatchObject({ households: 0, plots: 0 });
+
+    // Ann's roads at half speed; a shared avenue (nobody's) jammed solid doesn't count.
+    const mine = [...w.net.segs.values()].filter((s) => s.owner === 'ann' || w.plots!.ownerAt(w.net.nodes.get(s.a)!) === 'ann');
+    const shared = [...w.net.segs.values()].find((s) => !mine.includes(s))!;
+    expect(mine.length).toBeGreaterThan(0);
+    w.stats.measureFlow([...mine.map((s) => ({ seg: s.id, ratio: 0.5, cars: 4 })), { seg: shared.id, ratio: 0, cars: 50 }]);
+    expect(w.stats.flowOf('ann')).toBe(50);
+    // A night of empty roads barely moves it; free-flowing rush hours bring it up.
+    w.stats.measureFlow(mine.map((s) => ({ seg: s.id, ratio: 1, cars: 0.01 })));
+    expect(w.stats.flowOf('ann')).toBe(50);
+    for (let k = 0; k < 6; k++) w.stats.measureFlow(mine.map((s) => ({ seg: s.id, ratio: 1, cars: 4 })));
+    expect(w.stats.flowOf('ann')).toBeGreaterThan(90);
+    expect(w.stats.town('ann').flow).toBe(w.stats.flowOf('ann'));
+  });
+});
+
+describe('unlocks', () => {
+  it('gives every tool, tile and command the same key', () => {
+    expect(commandKey({ t: 'road', c: straight({ x: 0, y: 0 }, { x: 10, y: 0 }), type: 'highway', level: 0, bridge: 'auto' })).toBe('road:highway');
+    expect(toolKey('road', { road: 'highway' })).toBe('road:highway');
+    expect(tileKey({ road: 'highway' })).toBe('road:highway');
+    expect(commandKey({ t: 'interchange', kind: 'stack', p: { x: 0, y: 0 }, flip: false, scale: 1 })).toBe(tileKey({ ix: 'stack' }));
+    expect(commandKey({ t: 'place', kind: 'megamart', p: { x: 0, y: 0 } })).toBe(tileKey({ tool: 'megamart' }));
+    expect(commandKey({ t: 'subdivide', p: { x: 0, y: 0 } })).toBe(toolKey('subdivide'));
+    expect(commandKey({ t: 'zone', p: { x: 0, y: 0 }, zone: 'res-high' })).toBe(tileKey({ zone: 'res-high' }));
+    expect(commandKey({ t: 'roundabout', p: { x: 0, y: 0 }, lanes: 2 })).toBe(toolKey('bigRoundabout'));
+    expect(commandKey({ t: 'control', p: { x: 0, y: 0 }, control: 'signal' })).toBe(toolKey('signal'));
+    expect(commandKey({ t: 'route', stops: [] })).toBe(toolKey('busRoute'));
+    // Never locked: land, bulldozing, unzoning, inspecting.
+    expect(commandKey({ t: 'claim', plot: 0 })).toBeNull();
+    expect(commandKey({ t: 'bulldoze', p: { x: 0, y: 0 } })).toBeNull();
+    expect(tileKey({ zone: 'none' })).toBeNull();
+    expect(toolKey('inspect')).toBeNull();
+    expect(lockReason('road:highway', 0, {})).toBeNull(); // nothing is locked by default
+  });
+
+  it('the server refuses a locked tool until the town reaches its tier', () => {
+    const { w, run } = annsTown();
+    w.unlocks = { 'road:street': { tier: 1 } };
+    const street = (y: number) => ({ t: 'road', c: straight({ x: -3980, y }, { x: -3520, y }), type: 'street', level: 0, bridge: 'auto' }) as const;
+    expect(run(street(150))).toMatchObject({ ok: false, text: expect.stringMatching(/Hamlet/) });
+    w.economy.unlimited = true; // the sandbox option opens everything
+    houses(run);
+    w.economy.unlimited = false;
+    expect(run(street(450)).ok).toBe(false);
+    w.goals.hour(['ann'], () => {});
+    expect(w.goals.tierOf('ann')).toBe(1);
+    expect(run(street(450)).ok).toBe(true);
+  });
+});

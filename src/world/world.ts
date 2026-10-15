@@ -10,6 +10,9 @@ import { Growth } from './growth';
 import { Plots } from './plots';
 import { Living } from './living';
 import { Goals } from './goals';
+import { EventBus } from './events';
+import { CityStats } from './stats';
+import { lockReason, UNLOCKS, type UnlockTable } from './unlocks';
 import { centreOf, curveSamples, roadOverLot } from './buildings';
 import { convertAlong, convertShare, offRoads, surface } from './overlaps';
 import { attachRamps } from '../net/auxLanes';
@@ -50,6 +53,12 @@ export class World {
   readonly living = new Living(this);
   /** Town tiers and residents' requests (the shared region). */
   readonly goals = new Goals(this);
+  /** Each town's figures: households, jobs, happiness, zoning, traffic flow. */
+  readonly stats = new CityStats(this);
+  /** Tiers reached, objectives and requests met (see events.ts). */
+  readonly events = new EventBus();
+  /** What each tier unlocks (see unlocks.ts). */
+  unlocks: UnlockTable = UNLOCKS;
   /** Set in the Master Builder scenario. */
   career: Career | null = null;
   /** Land ownership, in the shared region only (elsewhere you may build anywhere). */
@@ -58,6 +67,12 @@ export class World {
   downtownDesign = 0;
   routes: BusRoute[] = [];
   private nextRoute = 1;
+
+  /** Why this player may not use a tool or command yet (its unlock key: see unlocks.ts), or null. */
+  lockedFor(player: string, key: string | null): string | null {
+    if (!this.plots || this.economy.unlimited) return null;
+    return lockReason(key, this.goals.tierOf(player), this.unlocks);
+  }
 
   /** Call after any edit: re-attach buildings to roads and notify listeners. */
   commit(): void {

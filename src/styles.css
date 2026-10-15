@@ -162,6 +162,7 @@ button.stat:active { transform: none; box-shadow: none; }
 .tiles button b { font-weight: 800; font-size: 12.5px; white-space: nowrap; }
 .tiles button small { font-size: 10.5px; font-weight: 700; color: var(--muted); white-space: nowrap; }
 .tiles button.on small { color: rgba(255, 255, 255, 0.85); }
+.tiles button.locked { opacity: 0.45; }
 .tiles .sw { margin: 0 0 1px; }
 #zoneTools .sw, #terrainTools .sw { width: 22px; height: 9px; border-radius: 4px; box-shadow: 0 0 0 1.5px rgba(47, 58, 76, 0.18); }
 #zoneTools .sw::after, #terrainTools .sw::after { display: none; }

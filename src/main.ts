@@ -269,6 +269,7 @@ world.economy.onHour = (h) => {
   if (!s) return;
   const segVolume = segVolumes();
   world.living.hour({ segVolume, avgTrip: s.avgTrip });
+  if (hud.edgeRatio && hud.edgeVol) { const r = hud.edgeRatio, v = hud.edgeVol; world.stats.measureFlow(hud.edgeOrder().map((e, i) => ({ seg: e.seg, ratio: r[i] ?? 1, cars: v[i] ?? 0 }))); }
   drawSmog();
   const before = world.buildings.size, nv = world.net.version;
   const news = world.growth.hour(h, { drivers: s.drivers, employed: s.employed, speed: world.economy.speedEma, approval: world.economy.approval, segVolume });
