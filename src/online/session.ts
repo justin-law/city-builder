@@ -106,6 +106,7 @@ export async function joinRegion(g: Game): Promise<void> {
           for (const gone of m.remove) world.buildings.delete(gone);
           for (const b of m.add) world.buildings.set(b.id, b);
           world.routes = m.routes;
+          if (m.districts) world.districts.load(m.districts);
           if (m.plots) { (world.plots ??= new Plots()).load(m.plots); world.plots.as(id); }
           world.commit();
         };

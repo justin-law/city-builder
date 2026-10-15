@@ -142,7 +142,7 @@ function sendWorld(c: Client): void {
   // The roads and the land are sent only when they have changed: most updates are a building or two going up.
   const roads = c.netRev !== netRev, key = [...plots.owner].join(), land = c.plotsKey !== key;
   c.netRev = netRev; c.plotsKey = key; c.stale = false;
-  send(c, { type: 'world', full, netVersion: world.net.version, add, remove, routes: world.routes, ...(roads ? { net: world.net.snapshot(), junctions } : {}), ...(land ? { plots: plots.save() } : {}) });
+  send(c, { type: 'world', full, netVersion: world.net.version, add, remove, routes: world.routes, districts: world.districts.save(), ...(roads ? { net: world.net.snapshot(), junctions } : {}), ...(land ? { plots: plots.save() } : {}) });
 }
 /** Goes up whenever the roads, their zoning or their junctions change. */
 let netRev = 0, netWas = '';

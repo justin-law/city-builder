@@ -1,3 +1,4 @@
+import { POLICIES, POLICY_ORDER, type PolicyId } from '../world/districts';
 import { vehiclePerDay, vehiclePrice, vehicleWord } from '../world/trams';
 import { ZONE_ORDER, ZONES, type ZoneId } from '../world/zoning';
 import { BRIDGES, type BridgeStyle } from '../net/bridges';
@@ -81,6 +82,41 @@ export class Hud {
       this.onMessage(`${r.name} discontinued. The highway lobby sends its regards.`);
     }
     w.commit();
+  }
+
+  /** The district tiles and card: found a new district, paint one, rub out, switch a policy, or dissolve it. */
+  private districtAction(act: 'new' | 'pick' | 'erase' | 'policy' | 'delete', id: number, policy?: PolicyId): void {
+    const w = this.world, t = this.tools, remote = t.remote;
+    if (act === 'new') {
+      if (remote) { remote({ t: 'district', act: 'new' }); this.onMessage('Founding a district: pick its tile when it appears, then paint it.'); return; }
+      const d = w.districts.create();
+      t.setDistrictTool(d.id);
+      w.commit();
+      this.onMessage(`${d.name} founded. Paint it over the map, then pick its policies.`);
+      return;
+    }
+    if (act === 'erase') { t.setDistrictTool(null); this.onMessage('Drag over districts to rub them out.'); return; }
+    if (act === 'pick') { t.setDistrictTool(id); return; }
+    const d = w.districts.get(id);
+    if (!d) return;
+    if (act === 'policy' && policy && POLICIES[policy]) {
+      if (remote) { remote({ t: 'district', act: 'policy', id, policy }); return; }
+      const on = w.togglePolicy(id, policy);
+      w.commit();
+      this.onMessage(`${d.name}: ${POLICIES[policy].name.toLowerCase()} ${on ? 'on' : 'off'}.`);
+    } else if (act === 'delete') {
+      if (remote) { remote({ t: 'district', act: 'delete', id }); } else {
+        const calm = d.policies.includes('calming');
+        w.districts.remove(id);
+        w.districtsChanged(calm);
+        w.commit();
+        this.onMessage(`${d.name} is no longer a district.`);
+      }
+      t.selected = null;
+      t.setTool('inspect');
+      this.onInfo(null);
+    }
+    this.lastInfo = '';
   }
 
   setJunctions(info: JunctionInfo): void {
@@ -175,6 +211,9 @@ export class Hud {
         this.lastInfo = '';
         return;
       }
+      const pb = (e.target as HTMLElement).closest<HTMLElement>('[data-policy]');
+      const did = this.tools.selected?.district;
+      if (pb && did !== undefined) { this.districtAction(pb.dataset.policy === 'delete' ? 'delete' : pb.dataset.policy === 'paint' ? 'pick' : 'policy', did, pb.dataset.policy as PolicyId); return; }
       const rb = (e.target as HTMLElement).closest<HTMLElement>('[data-bus]');
       const rid = this.tools.selected?.route;
       if (rb && rid !== undefined) { this.routeAction(rid, rb.dataset.bus!); return; }
@@ -267,6 +306,7 @@ export class Hud {
   }
 
   private routeTiles = '';
+  private districtTiles = '';
   /** The dock category whose tray is open (null: none). */
   private cat: string | null = null;
 
@@ -332,6 +372,7 @@ export class Hud {
       else if (d.ix) t.setInterchange(d.ix as InterchangeKind);
       else if (d.zone) t.setZoneTool(d.zone as ZoneId | 'none');
       else if (d.route) { t.setTool('inspect'); this.cat = 'transit'; t.selected = { route: +d.route }; this.onToolChange(); t.refresh(); }
+      else if (d.district) this.districtAction(d.district === 'new' ? 'new' : d.district === 'none' ? 'erase' : 'pick', +d.district);
       else if (d.tool) t.setTool(d.tool as ToolId);
     });
     $('dock').addEventListener('click', (e) => {
@@ -358,7 +399,7 @@ export class Hud {
     switch (tool) {
       case 'inspect': return null;
       case 'road': case 'addLane': case 'removeLane': case 'oneWay': case 'interchange': case 'connect': return 'roads';
-      case 'zone': return 'zones';
+      case 'zone': case 'district': return 'zones';
       case 'signal': case 'priority': case 'stop': case 'roundabout': case 'bigRoundabout': return 'junctions';
       case 'busRoute': case 'tramRoute': case 'stopAdd': case 'stopRemove': return 'transit';
       case 'fill': case 'dig': case 'raise': case 'lower': return 'terrain';
@@ -398,11 +439,29 @@ export class Hud {
         $('transitTools').appendChild(b);
       }
     }
+    // Districts, as tiles after the zones: found one, paint one of yours, or rub out.
+    const ds = this.world.districts.list.filter((d) => !d.owner || d.owner === this.world.plots?.me);
+    const dkey = ds.map((d) => `${d.id}:${d.name}:${d.policies.length}`).join() + `|${t.tool === 'district' ? t.districtId : ''}`;
+    if (dkey !== this.districtTiles) {
+      this.districtTiles = dkey;
+      $('zoneTools').querySelectorAll('[data-district]').forEach((b) => b.remove());
+      const add = (id: string, html: string, title: string, on: boolean) => {
+        const b = document.createElement('button');
+        b.dataset.district = id;
+        b.title = title;
+        b.innerHTML = html;
+        b.classList.toggle('on', on);
+        $('zoneTools').appendChild(b);
+      };
+      add('new', '<b>+ District</b><small>name an area</small>', 'Found a district: paint it over the map, then give it its own policies (free transit, traffic calming, a heavy traffic ban, a high-rise ban).', false);
+      for (const d of ds) add(String(d.id), `<i class="sw" style="background:${d.color}"></i><b>${d.name}</b><small>${d.policies.length ? `${d.policies.length} polic${d.policies.length > 1 ? 'ies' : 'y'}` : 'no policies'}</small>`, 'Paint this district, and change its policies', t.tool === 'district' && t.districtId === d.id);
+      if (ds.length) add('none', '<i class="sw" style="background:#fff"></i><b>Undistrict</b>', 'Rub districts out', t.tool === 'district' && t.districtId === null);
+    }
     $('roadOpts').classList.toggle('hidden', t.tool !== 'road');
     $('ixOpts').classList.toggle('hidden', t.tool !== 'interchange' && t.tool !== 'connect');
     $('ixBuild').classList.toggle('hidden', t.tool !== 'connect' || typeof t.connection() === 'string');
     $('ixFlip').textContent = t.tool === 'connect' ? (t.ixFlip ? 'Loops' : 'Flyovers') : 'Flip';
-    $('brushOpts').classList.toggle('hidden', t.tool !== 'fill' && t.tool !== 'dig' && t.tool !== 'raise' && t.tool !== 'lower');
+    $('brushOpts').classList.toggle('hidden', t.tool !== 'fill' && t.tool !== 'dig' && t.tool !== 'raise' && t.tool !== 'lower' && t.tool !== 'district');
     const placing = t.tool in KINDS;
     $('styleOpts').classList.toggle('hidden', !placing);
     if (placing) $('styleName').textContent = brandOf(t.tool as BuildingKind, t.style) ?? '';
@@ -799,6 +858,18 @@ export class Hud {
         <div class="row"><span>Parking</span><b>${used} / ${total} spaces</b></div>
         ${b.jobs ? `<div class="row"><span>Jobs</span><b>${b.jobs}</b></div>` : ''}
         <div class="row"><span>Road access</span><b>${b.access ? 'Yes' : 'None, so nobody can drive here'}</b></div>`);
+    } else if (sel.district !== undefined) {
+      const d = w.districts.get(sel.district);
+      if (!d) { this.onInfo(null); return; }
+      const mine = !d.owner || d.owner === w.plots?.me;
+      const ha = w.districts.cellsOf(d.id).length * 0.25;
+      const homes = [...w.buildings.values()].filter((b) => b.households > 0 && w.districts.at(b.ox, b.oy)?.id === d.id).reduce((m, b) => m + b.households, 0);
+      const rows = POLICY_ORDER.map((p) => `<div class="row" title="${POLICIES[p].blurb}"><span>${POLICIES[p].name}</span>${mine ? `<button data-policy="${p}" class="${d.policies.includes(p) ? 'on' : ''}">${d.policies.includes(p) ? 'On' : 'Off'}</button>` : `<b>${d.policies.includes(p) ? 'On' : 'Off'}</b>`}</div>`).join('');
+      this.onInfo(`<h3 style="color:${d.color}">${d.name}</h3><p class="hint">A district: its policies apply to everything inside it. Hover a policy to see what it does.</p>
+        <div class="row"><span>Area</span><b>${ha.toLocaleString()} ha</b></div>
+        <div class="row"><span>Households</span><b>${homes.toLocaleString()}</b></div>
+        ${rows}
+        ${mine ? '<div class="ctl"><button data-policy="paint">Paint it</button><button data-policy="delete">Dissolve</button></div>' : '<p class="hint">Drawn by another player.</p>'}`);
     } else if (sel.route !== undefined) {
       const r = w.routes.find((x) => x.id === sel.route);
       if (!r) { this.onInfo(null); return; }

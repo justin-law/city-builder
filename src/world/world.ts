@@ -10,6 +10,7 @@ import { Growth } from './growth';
 import { Plots } from './plots';
 import { Living } from './living';
 import { Goals } from './goals';
+import { Districts, type PolicyId } from './districts';
 import { centreOf, curveSamples, roadOverLot } from './buildings';
 import { convertAlong, convertShare, offRoads, surface } from './overlaps';
 import { attachRamps } from '../net/auxLanes';
@@ -62,6 +63,8 @@ export class World {
   downtownDesign = 0;
   routes: BusRoute[] = [];
   private nextRoute = 1;
+  /** Named areas with their own policies (see districts.ts). */
+  readonly districts = new Districts();
 
   /** Call after any edit: re-attach buildings to roads and notify listeners. */
   commit(): void {
@@ -81,12 +84,27 @@ export class World {
 
   simData(): WorldData {
     this.lots = null;
+    const d = this.districts, net = this.net.snapshot();
+    // District policies the simulation has to know about: calmed and truck-free roads, and free fares.
+    if (d.list.some((x) => x.policies.includes('calming') || x.policies.includes('noTrucks'))) {
+      for (const s of net.segs) {
+        if (s.type === 'highway' || s.type === 'ramp') continue;
+        const m = this.net.pointAt(s, 0.5), at = d.at(m.x, m.y);
+        if (at?.policies.includes('calming')) s.calm = true;
+        if (at?.policies.includes('noTrucks')) s.noTrucks = true;
+      }
+    }
+    const free = d.list.some((x) => x.policies.includes('freeTransit'));
     return {
-      net: this.net.snapshot(),
-      buildings: [...this.buildings.values()].map((b) => ({
-        id: b.id, kind: b.kind, x: b.ox + b.vx * b.d / 2, y: b.oy + b.vy * b.d / 2,
-        households: b.households, jobs: b.jobs, spaces: b.spaces, access: b.access, queue: b.queue, cars: b.cars, shares: this.sharedParking(b),
-      })),
+      net,
+      buildings: [...this.buildings.values()].map((b) => {
+        const x = b.ox + b.vx * b.d / 2, y = b.oy + b.vy * b.d / 2;
+        return {
+          id: b.id, kind: b.kind, x, y,
+          households: b.households, jobs: b.jobs, spaces: b.spaces, access: b.access, queue: b.queue, cars: b.cars, shares: this.sharedParking(b),
+          ...(free && d.has(x, y, 'freeTransit') ? { freeFare: true } : {}),
+        };
+      }),
       routes: this.routes.map((r) => ({ id: r.id, stops: r.stops, buses: r.buses, tram: r.tram })),
       netVersion: this.net.version,
     };
@@ -325,8 +343,30 @@ export class World {
     return s;
   }
 
+  /**
+   * A district was painted or a policy changed. Calmed roads change the lane graph's speeds, so the
+   * simulation has to rebuild it (the road network counts as edited); the rest it picks up from the world.
+   */
+  districtsChanged(roads: boolean): void {
+    if (roads) this.net.version++;
+  }
+
+  /** Paint a district (null: clear) under a brush. Returns how many 50 m cells changed. */
+  paintDistrict(p: V2, r: number, id: number | null, may?: (cell: number) => boolean): number {
+    const n = this.districts.paint(p, r, id, may);
+    if (n) this.districtsChanged(this.districts.list.some((x) => x.policies.includes('calming')));
+    return n;
+  }
+
+  /** Turn a district's policy on or off. Returns whether it is on now. */
+  togglePolicy(id: number, policy: PolicyId): boolean {
+    const on = this.districts.toggle(id, policy);
+    this.districtsChanged(policy === 'calming');
+    return on;
+  }
+
   saveState() {
-    return { seed: this.seed, nextRoute: this.nextRoute, plots: this.plots?.save() ?? null, terrain: [...terrainStamps()] as Stamp[] | undefined, hills: [...hillStamps()] as HillStamp[] | undefined, goals: this.goals.save() as ReturnType<Goals['save']> | undefined, downtown: this.downtownDesign as number | undefined };
+    return { seed: this.seed, nextRoute: this.nextRoute, plots: this.plots?.save() ?? null, terrain: [...terrainStamps()] as Stamp[] | undefined, hills: [...hillStamps()] as HillStamp[] | undefined, goals: this.goals.save() as ReturnType<Goals['save']> | undefined, downtown: this.downtownDesign as number | undefined, districts: this.districts.save() as ReturnType<Districts['save']> | undefined };
   }
 
   loadState(o: ReturnType<World['saveState']>): void {
@@ -335,6 +375,7 @@ export class World {
     if (o.plots) (this.plots ??= new Plots()).load(o.plots);
     setTerrain(o.terrain ?? []);
     setHills(o.hills ?? []);
+    this.districts.load(o.districts);
     this.goals.load(o.goals);
     this.downtownDesign = o.downtown ?? (o.plots ? 1 : 0);
   }

@@ -16,6 +16,7 @@ import { bridgeCost, fmt, RATES, roadCost, tunnelCost } from '../world/economy';
 import { BRIDGES, BRIDGE_ORDER, type BridgeChoice } from '../net/bridges';
 import { TERRAIN, waterSpans } from '../world/water';
 import { HILLS } from '../world/hills';
+import { Districts } from '../world/districts';
 import { CAREER } from '../world/career';
 import { openLine, transitRoad, vehicleWord } from '../world/trams';
 import { checkMovements } from '../net/movements';
@@ -23,7 +24,7 @@ import { smoothstep } from '../net/geometry';
 import type { View } from '../render/view';
 
 export type JunctionTool = 'signal' | 'priority' | 'stop' | 'roundabout' | 'bigRoundabout';
-export type ToolId = 'inspect' | 'fill' | 'dig' | 'raise' | 'lower' | 'road' | 'interchange' | 'connect' | 'busRoute' | 'tramRoute' | 'stopAdd' | 'stopRemove' | 'addLane' | 'removeLane' | 'oneWay' | 'bulldoze' | 'subdivide' | 'zone' | 'claim' | JunctionTool | BuildingKind;
+export type ToolId = 'inspect' | 'fill' | 'dig' | 'raise' | 'lower' | 'district' | 'road' | 'interchange' | 'connect' | 'busRoute' | 'tramRoute' | 'stopAdd' | 'stopRemove' | 'addLane' | 'removeLane' | 'oneWay' | 'bulldoze' | 'subdivide' | 'zone' | 'claim' | JunctionTool | BuildingKind;
 export const JUNCTION_TOOLS: Record<JunctionTool, { label: string; title: string }> = {
   signal: { label: 'Traffic lights', title: 'Click a junction: signals take turns by direction, timed to demand' },
   priority: { label: 'Priority road', title: 'Click a junction: the bigger road goes first, side streets wait for a gap' },
@@ -33,7 +34,9 @@ export const JUNCTION_TOOLS: Record<JunctionTool, { label: string; title: string
 };
 const isJunctionTool = (t: ToolId): t is JunctionTool => t in JUNCTION_TOOLS;
 /** The tools painted with a round brush: land and water, and hills. */
-const isBrush = (t: ToolId) => t === 'fill' || t === 'dig' || t === 'raise' || t === 'lower';
+const isBrush = (t: ToolId) => t === 'fill' || t === 'dig' || t === 'raise' || t === 'lower' || t === 'district';
+/** How big the district brush may be. */
+const DISTRICT_BRUSH = { minR: 25, maxR: 200 };
 const isHillTool = (t: ToolId) => t === 'raise' || t === 'lower';
 
 export interface ToolEvents {
@@ -94,7 +97,7 @@ export class Tools {
   private readonly ghostMat = new THREE.MeshBasicMaterial({ color: GOOD, transparent: true, opacity: 0.45, depthTest: false });
   private keys = new Set<string>();
   /** Selected object for the inspector. */
-  selected: { seg?: number; building?: number; node?: number; route?: number } | null = null;
+  selected: { seg?: number; building?: number; node?: number; route?: number; district?: number } | null = null;
   /** Where the inspector was last clicked (for checks around that spot). */
   selectedAt: V2 | null = null;
 
@@ -166,16 +169,40 @@ export class Tools {
   }
 
   setBrush(r: number): void {
-    const lim = isHillTool(this.tool) ? HILLS : TERRAIN;
+    const lim = this.tool === 'district' ? DISTRICT_BRUSH : isHillTool(this.tool) ? HILLS : TERRAIN;
     this.brush = Math.max(lim.minR, Math.min(lim.maxR, Math.round(r / 4) * 4));
     this.ev.onToolChange();
     this.refresh();
+  }
+
+  // ------------------------------------------------------------ districts
+
+  /** The district the District tool paints (null: it rubs districts out). */
+  districtId: number | null = null;
+  /** Take up the District tool, painting district `id` (null: erasing). */
+  setDistrictTool(id: number | null): void {
+    this.districtId = id;
+    if (this.brush < DISTRICT_BRUSH.minR * 2) this.brush = 60;
+    this.setTool('district');
+    this.selected = id === null ? null : { district: id };
+    this.refresh();
+  }
+
+  /** Paint the district in hand under p (or rub it out). */
+  private paintDistrict(p: V2): void {
+    const w = this.world, note = this.terrainNote, r = Math.max(DISTRICT_BRUSH.minR, Math.min(DISTRICT_BRUSH.maxR, this.brush));
+    if (this.remote) { this.remote({ t: 'district', act: 'paint', id: this.districtId, p, r }); return; }
+    // (in the shared region, only on your own land)
+    const may = w.plots ? (cell: number) => !w.plots!.landError(Districts.centre(cell)) : undefined;
+    const n = w.paintDistrict(p, r, this.districtId, may);
+    if (n) { note.n += n; this.ev.onZones?.(); } else if (w.plots) note.refused = 'Districts go on your own land.';
   }
 
   /** Fill in or dig out the disc under p (drag to keep going). */
   private paintTerrain(p: V2): void {
     if (this.lastStamp && Math.hypot(p.x - this.lastStamp.x, p.y - this.lastStamp.y) < this.brush * 0.6) return;
     this.lastStamp = p;
+    if (this.tool === 'district') { this.paintDistrict(p); return; }
     const w = this.world, fill = this.tool === 'fill', note = this.terrainNote, hill = isHillTool(this.tool), raise = this.tool === 'raise';
     if (this.remote) { this.remote(hill ? { t: 'hill', p, r: this.brush, raise } : { t: 'terrain', p, r: this.brush, fill }); return; }
     const plan = hill ? w.hillPlan(p, this.brush, raise) : w.terraformPlan(p, this.brush, fill);
@@ -256,6 +283,13 @@ export class Tools {
     const note = this.terrainNote;
     if (note.n) {
       this.world.commit();
+      if (this.tool === 'district') {
+        this.world.commit();
+        const d = this.districtId === null ? null : this.world.districts.get(this.districtId);
+        this.ev.onMessage(d ? `${d.name}: ${this.world.districts.cellsOf(d.id).length * 0.25} hectares.` : 'District rubbed out there.');
+        this.terrainNote = { spent: 0, refused: null, n: 0 };
+        return;
+      }
       const did = { fill: 'Land filled in', dig: 'Water dug out', raise: 'Ground raised', lower: 'Ground lowered' } as Record<string, string>;
       this.ev.onMessage(`${did[this.tool] ?? 'Done'} for $${fmt(note.spent)}.${this.tool === 'raise' ? ' Click again to build it higher.' : ''}`);
     } else if (note.refused) this.ev.onMessage(note.refused, true);
@@ -754,7 +788,8 @@ export class Tools {
         const rt = b ? null : w.routeAt(p);
         const j = b || rt ? null : w.junctionAt(p);
         const s = b || rt || j ? null : w.net.nearestSeg(p, 4);
-        this.selected = b ? { building: b.id } : rt ? { route: rt.id } : j ? { node: j.id } : s ? { seg: s.seg.id } : null;
+        const dz = b || rt || j || s ? undefined : w.districts.at(p.x, p.y);
+        this.selected = b ? { building: b.id } : rt ? { route: rt.id } : j ? { node: j.id } : s ? { seg: s.seg.id } : dz ? { district: dz.id } : null;
         this.selectedAt = p;
         if (!this.selected) this.ev.onInfo(null);
         break;
@@ -902,7 +937,7 @@ export class Tools {
         this.applyJunction(j, this.tool);
         break;
       }
-      case 'zone': case 'fill': case 'dig': case 'raise': case 'lower': break; // painting happens on pointer down/move
+      case 'zone': case 'fill': case 'dig': case 'raise': case 'lower': case 'district': break; // painting happens on pointer down/move
       case 'claim': {
         const plots = w.plots;
         if (!plots) break;
@@ -973,7 +1008,7 @@ export class Tools {
         return;
       }
       case 'signal': case 'priority': case 'stop': send({ t: 'control', p, control: this.tool }); return;
-      case 'inspect': case 'zone': case 'fill': case 'dig': case 'raise': case 'lower': return; // painting happens on pointer down/move
+      case 'inspect': case 'zone': case 'fill': case 'dig': case 'raise': case 'lower': case 'district': return; // painting happens on pointer down/move
       case 'roundabout': case 'bigRoundabout': send({ t: 'roundabout', p, lanes: this.tool === 'bigRoundabout' ? 2 : 1 }); return;
       case 'interchange': {
         const fit = this.world.fitInterchange(this.ixKind, p, this.ixFlip, this.ixScale, this.rampLanes);
@@ -1137,6 +1172,11 @@ export class Tools {
       this.marker(stop, 0, hit ? GOOD : BAD, 4);
       return;
     }
+    if (this.tool === 'district') {
+      const d = this.districtId === null ? null : w.districts.get(this.districtId);
+      this.marker(p, 0, d ? new THREE.Color(d.color).getHex() : BAD, this.brush);
+      return;
+    }
     if (isBrush(this.tool)) {
       const plan = isHillTool(this.tool) ? w.hillPlan(p, this.brush, this.tool === 'raise') : w.terraformPlan(p, this.brush, this.tool === 'fill');
       this.marker(p, 0, 'error' in plan ? BAD : this.tool === 'fill' || this.tool === 'raise' ? 0xd9c58a : GOOD, this.brush);
@@ -1292,6 +1332,10 @@ export class Tools {
       }
       const cls = PLOT_CLASSES[plots.classOf(this.hoverPlot)], err = plots.claimError(this.hoverPlot), cost = plots.claimCost(this.hoverPlot);
       return err ?? `${cls.name} plot · ${cost ? `${cost} influence` : 'free (your first)'} · ${cls.blurb}`;
+    }
+    if (this.tool === 'district') {
+      const d = this.districtId === null ? null : this.world.districts.get(this.districtId);
+      return d ? `Paint ${d.name} · ${this.brush * 2} m brush · drag to keep going` : `Rub districts out · ${this.brush * 2} m brush`;
     }
     if (isHillTool(this.tool) && this.mouse) {
       const plan = this.world.hillPlan(this.mouse, this.brush, this.tool === 'raise');

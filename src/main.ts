@@ -25,6 +25,7 @@ import { WaterMesh } from './render/water';
 import { terrainStamps, terrainVersion } from './world/water';
 import { hillStamps, hillVersion } from './world/hills';
 import { HillMesh } from './render/hillMesh';
+import { buildDistricts } from './render/districtMesh';
 import { buildZoneGeometry, markingMaterial, roadParts, segmentChunk, TrafficOverlay } from './render/roadMesh';
 import { ZONES } from './world/zoning';
 import { View } from './render/view';
@@ -352,6 +353,7 @@ world.onChange = () => {
   view.scene.remove(signs);
   signs = buildSigns(world.buildings.values());
   view.scene.add(signs);
+  drawDistricts();
   overlayStale = true;
   drawTraffic();
   minimap.invalidate();
@@ -528,6 +530,22 @@ hud.importGame = (f) => {
   f.text().then((txt) => putSave('import', JSON.parse(txt) as SaveData)).then(() => { location.search = '?load=import'; }, (err) => hud.onMessage(`Couldn't read that file: ${err}`, true));
 };
 
+// ---- districts: a wash of colour over each, while they are being painted or one is picked
+let districts = new THREE.Group(), districtsAt = -1;
+view.scene.add(districts);
+function drawDistricts(): void {
+  const show = tools.tool === 'district' || tools.selected?.district !== undefined || (tools.tool === 'zone' && world.districts.list.length > 0);
+  if (show && districtsAt !== world.districts.version) {
+    view.scene.remove(districts);
+    districts.traverse((o) => { if (o instanceof THREE.Mesh) o.geometry.dispose(); });
+    districts = buildDistricts(world.districts);
+    view.scene.add(districts);
+    districtsAt = world.districts.version;
+    view.invalidate();
+  }
+  if (districts.visible !== show) { districts.visible = show; view.invalidate(); }
+}
+
 // ---- frame loop: render only when the camera, scenery or cars changed
 let last = performance.now(), frames = 0, fpsT = last, fps = 0, mainMs = 0, hudT = 0;
 function frame(now: number) {
@@ -535,6 +553,7 @@ function frame(now: number) {
   tools.update(now - last);
   const turning = view.animate(now - last);
   drawZones(tools.tool === 'zone' || hud.zoneView);
+  drawDistricts();
   last = now;
   const moving = cars.tick(now);
   for (const f of fleets) if (f !== cars) f.tick(now);

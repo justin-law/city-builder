@@ -11,6 +11,7 @@ import { perRealHour } from '../world/treasury';
 import { openLine, transitRoad, vehiclePerDay, vehiclePrice, vehicleWord } from '../world/trams';
 import { setTerrain, terrainStamps } from '../world/water';
 import { hillStamps, setHills } from '../world/hills';
+import { Districts, POLICIES, type PolicyId } from '../world/districts';
 import type { World } from '../world/world';
 import { setZone, zoneable, zoneNote, zoneOf, ZONES, zoneStretch, type ZoneId } from '../world/zoning';
 
@@ -42,6 +43,10 @@ export type Command =
   | { t: 'deal'; id: number; act: 'accept' | 'decline' }
   | { t: 'terrain'; p: V2; r: number; fill: boolean }
   | { t: 'hill'; p: V2; r: number; raise: boolean }
+  | { t: 'district'; act: 'new' }
+  | { t: 'district'; act: 'paint'; id: number | null; p: V2; r: number }
+  | { t: 'district'; act: 'policy'; id: number; policy: PolicyId }
+  | { t: 'district'; act: 'delete'; id: number }
   /** Pass on the residents' current request. */
   | { t: 'skip' };
 
@@ -71,6 +76,7 @@ export const laneNote = (type: RoadTypeId, lanes: number, adding: boolean, cost 
 /** A large (two-lane) roundabout costs more, before buying out what is in its way. */
 export const roundaboutCost = (lanes: 1 | 2) => (lanes === 2 ? 2.5 * ROUNDABOUT_COST : ROUNDABOUT_COST);
 const MAX_ROUTES = 8;
+const MAX_DISTRICTS = 6;
 
 const finite = (p: V2 | undefined): p is V2 => !!p && Number.isFinite(p.x) && Number.isFinite(p.y);
 
@@ -446,6 +452,44 @@ export function applyCommand(w: World, cmd: Command): Result {
         plots.cash += plan.cost;
         return null;
       } };
+    }
+    case 'district': {
+      const ds = w.districts;
+      if (cmd.act === 'new') {
+        if (!plots.owned.size) return no('You have no land yet. Claim a plot first (Plots).');
+        if (ds.list.filter((d) => d.owner === plots.me).length >= MAX_DISTRICTS) return no(`You already have ${MAX_DISTRICTS} districts.`);
+        const d = ds.create(plots.me);
+        return yes(`${d.name} founded. Paint it over your land, then pick its policies.`);
+      }
+      if (cmd.act === 'paint') {
+        if (!finite(cmd.p)) return no('Click the map.');
+        const d = cmd.id === null ? null : ds.get(cmd.id);
+        if (cmd.id !== null && !d) return no('No such district.');
+        if (d && d.owner !== plots.me) return no('That district belongs to another player.');
+        // Only your own land, and never into or out of somebody else's district.
+        const may = (cell: number) => {
+          const other = ds.cellDistrict(cell);
+          if (other !== undefined && ds.get(other)?.owner !== plots.me) return false;
+          return !plots.landError(Districts.centre(cell));
+        };
+        const n = w.paintDistrict(cmd.p, Math.max(25, Math.min(200, Number(cmd.r) || 0)), cmd.id, may);
+        return n ? yes('') : no(d ? 'Districts go on your own land.' : 'No district of yours there.');
+      }
+      const d = ds.get(cmd.id);
+      if (!d) return no('No such district.');
+      if (d.owner !== plots.me) return no('That district belongs to another player.');
+      if (cmd.act === 'policy') {
+        if (!POLICIES[cmd.policy]) return no('No such policy.');
+        const on = w.togglePolicy(d.id, cmd.policy);
+        return yes(`${d.name}: ${POLICIES[cmd.policy].name.toLowerCase()} ${on ? 'on' : 'off'}.`);
+      }
+      if (cmd.act === 'delete') {
+        const calm = d.policies.includes('calming');
+        ds.remove(d.id);
+        w.districtsChanged(calm);
+        return yes(`${d.name} is no longer a district.`);
+      }
+      return no('That did not work.');
     }
     case 'skip': {
       w.goals.skip(plots.me);

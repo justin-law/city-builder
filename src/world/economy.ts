@@ -218,8 +218,10 @@ export class Economy {
     }
     const upkeep = (this.upkeepPerDay(net) + this.utilitiesPerDay(buildings.values())) * frac;
     const transit = (stats.buses * RATES.busPerDay + (stats.trams ?? 0) * RATES.tramPerDay) * frac;
-    const fares = this.lastRides < 0 || stats.rides < this.lastRides ? 0 : (stats.rides - this.lastRides) * RATES.fare;
-    this.lastRides = stats.rides;
+    // (free rides, in districts with free transit, pay no fare)
+    const paid = stats.rides - (stats.freeRides ?? 0);
+    const fares = this.lastRides < 0 || paid < this.lastRides ? 0 : (paid - this.lastRides) * RATES.fare;
+    this.lastRides = paid;
     this.today.transit += transit;
     this.today.fares += fares;
     this.cash += fares - transit;
