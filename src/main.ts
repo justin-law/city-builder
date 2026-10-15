@@ -28,8 +28,9 @@ import { buildZoneGeometry, markingMaterial, roadParts, segmentChunk, TrafficOve
 import { ZONES } from './world/zoning';
 import { View } from './render/view';
 import { Daylight, type DaylightMode } from './render/daylight';
-import { Streetlights } from './render/streetlights';
+import { forgetUnusedSamples, Streetlights } from './render/streetlights';
 import { Life } from './render/life';
+import { nextTheme } from './render/themes';
 import type { FromWorker, ToWorker } from './sim/worker';
 import { Hud } from './ui/hud';
 import { townColor, type MapView } from './ui/towns';
@@ -193,6 +194,14 @@ window.addEventListener('keydown', (e: KeyboardEvent) => {
   daylight.mode = LIGHT_MODES[(LIGHT_MODES.indexOf(daylight.mode) + 1) % LIGHT_MODES.length];
   try { localStorage.setItem('daylight', daylight.mode); } catch { /* (no storage) */ }
   hud.onMessage(daylight.mode === 'cycle' ? 'Day and night follow the clock.' : daylight.mode === 'day' ? 'Always daytime.' : 'Always night.');
+});
+// H: the next architecture theme for homes and shops (how this screen paints them; nothing is saved).
+window.addEventListener('keydown', (e: KeyboardEvent) => {
+  if ((e.key !== 'h' && e.key !== 'H') || e.ctrlKey || e.metaKey || e.altKey || e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+  const t = nextTheme();
+  rebuilt.lots = lots.update(buildingParts(world.buildings.values(), constructions.building));
+  view.invalidate();
+  hud.onMessage(`Homes and shops: ${t.name}.`);
 });
 // Ground shadows: twins of the meshes that stand up from the ground (see shadows.ts).
 shadows.add(roadShadows, lotShadows, trees.shadows, ...fleets.map((f) => f.shadow));
@@ -368,6 +377,7 @@ world.onChange = () => {
   view.scene.add(signs);
   streetlights.update(snap);
   life.update(snap, world.buildings.values());
+  forgetUnusedSamples();
   overlayStale = true;
   drawTraffic();
   minimap.invalidate();

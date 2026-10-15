@@ -2,10 +2,11 @@ import * as THREE from 'three';
 import { MAP_HALF } from '../config';
 import type { NetSnapshot } from '../net/network';
 import { ROAD_TYPES } from '../net/roadTypes';
-import { indexNet, sampleShape, segShape } from '../net/shape';
+import { indexNet } from '../net/shape';
 import { localPoint, type Building } from '../world/buildings';
 import { terrainVersion, waterDepth } from '../world/water';
 import { MeshBuilder } from './meshBuilder';
+import { roadSamples } from './streetlights';
 import { LOOK, TONE_GLSL } from './toon';
 
 /**
@@ -184,9 +185,9 @@ export class Life {
     for (const s of net.segs) {
       const t = ROAD_TYPES[s.type];
       if (!t.access || s.tunnel) continue;
-      const sh = segShape(idx, s), pts = sampleShape(sh, 3);
+      const { pts, width } = roadSamples(idx, s);
       if (pts.some((p) => p.h > 1) || pts.length < 4) continue;
-      const r = rng(s.id), hw = sh.width / 2;
+      const r = rng(s.id), hw = width / 2;
       // Someone every hundred metres or so of quiet street, crowds where the blocks are full of homes and jobs.
       let total = 0;
       for (let i = 1; i < pts.length; i++) total += Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y);

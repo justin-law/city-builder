@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { chunkOf, mix, type ChunkPart } from './chunks';
 import { crown } from './foliage';
 import { glowing, toonMaterial } from './toon';
+import { theme, themed } from './themes';
 import { bayLength, localPoint, type Block, type Building } from '../world/buildings';
 import { MeshBuilder, joinChunks, type Chunk } from './meshBuilder';
 import { CAR_STYLES, carTris, type VTri } from './vehicle';
@@ -10,15 +11,18 @@ const LOT = '#555a66', LINE = '#f2efe6';
 
 /** Buildings never change after placement, so each one's triangles are cached by id. */
 const cache = new Map<number, Chunk>();
+/** The architecture theme the cache was built in (see themes.ts). */
+let cachedTheme = '';
 
 /** Every lot, building and parking stall, cut into chunks by lot centre (see chunks.ts); not those in `skip` (going up, see construction.ts). */
 export function buildingParts(buildings: Iterable<Building>, skip?: ReadonlySet<number>): Map<number, ChunkPart> {
   const per = new Map<number, { sig: number; list: Building[] }>();
   const used = new Set<number>();
+  if (cachedTheme !== theme().id) { cache.clear(); cachedTheme = theme().id; }
   for (const b of buildings) {
     if (skip?.has(b.id)) { used.add(b.id); continue; }
     const k = chunkOf(b.ox + b.vx * b.d / 2, b.oy + b.vy * b.d / 2);
-    const c = per.get(k) ?? per.set(k, { sig: 17, list: [] }).get(k)!;
+    const c = per.get(k) ?? per.set(k, { sig: mix(17, cachedTheme), list: [] }).get(k)!;
     c.list.push(b);
     c.sig = mix(c.sig, b.id);
     used.add(b.id);
@@ -86,7 +90,8 @@ function plaza(m: MeshBuilder, b: Building): void {
   }
 }
 
-function buildOne(b: Building): Chunk {
+function buildOne(original: Building): Chunk {
+  const b = themed(original);
   const m = new MeshBuilder();
   if (URBAN.has(b.kind)) plaza(m, b);
   {

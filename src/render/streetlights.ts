@@ -1,7 +1,7 @@
 import * as THREE from 'three';
-import type { NetSnapshot } from '../net/network';
+import type { NetSnapshot, RSeg } from '../net/network';
 import { ROAD_TYPES, type RoadTypeId } from '../net/roadTypes';
-import { indexNet, sampleShape, segShape } from '../net/shape';
+import { indexNet, sampleShape, segShape, type NetIndex } from '../net/shape';
 import { MeshBuilder } from './meshBuilder';
 import { glowing, LOOK, toonMaterial } from './toon';
 
@@ -17,6 +17,34 @@ const POLE_H: Record<RoadTypeId, number> = { street: 6.5, avenue: 8, stroad: 8.5
 /** How far the arm reaches out over the road. */
 const ARM = 1.8;
 const POOL_R = 9;
+
+type Samples = { pts: ReturnType<typeof sampleShape>; width: number };
+const samples = new Map<string, Samples>();
+let samplesUsed = new Set<string>();
+
+/**
+ * A road's centreline every 3 m and its paved width, cached between edits (streetlights and the people on the
+ * sidewalks both walk along them; working them out for every road on every change is too slow on a big map).
+ * Call `forgetUnusedSamples` after a pass over the network.
+ */
+export function roadSamples(idx: NetIndex, s: RSeg): Samples {
+  const a = idx.nodes.get(s.a)!, b = idx.nodes.get(s.b)!;
+  const key = [s.id, s.type, s.lanes, s.oneWay ?? 0, s.tunnel ? 1 : 0, a.x, a.y, a.level, b.x, b.y, b.level, s.c1.x, s.c1.y, s.c2.x, s.c2.y,
+    (idx.segsAt.get(s.a) ?? []).map((o) => o.id + o.type + o.lanes).join(), (idx.segsAt.get(s.b) ?? []).map((o) => o.id + o.type + o.lanes).join()].join('|');
+  samplesUsed.add(key);
+  let got = samples.get(key);
+  if (!got) {
+    const sh = segShape(idx, s);
+    got = { pts: sampleShape(sh, 3), width: sh.width };
+    samples.set(key, got);
+  }
+  return got;
+}
+
+export function forgetUnusedSamples(): void {
+  for (const k of samples.keys()) if (!samplesUsed.has(k)) samples.delete(k);
+  samplesUsed = new Set();
+}
 
 /** One lamp's pole, 1 m tall and wide (scaled per road type), standing at the origin with its arm out along +x. */
 function poleGeometry(): THREE.BufferGeometry {
@@ -70,9 +98,8 @@ export class Streetlights {
     const at: number[] = []; // x, y (2D), height, angle, pole height, arm direction (x, y)
     for (const s of net.segs) {
       if (s.tunnel) continue;
-      const t = ROAD_TYPES[s.type], sh = segShape(idx, s);
-      const pts = sampleShape(sh, 2);
-      const spacing = SPACING[s.type], hw = sh.width / 2;
+      const t = ROAD_TYPES[s.type], { pts, width } = roadSamples(idx, s);
+      const spacing = SPACING[s.type], hw = width / 2;
       // One-way carriageways (highways, ramps, rings) light from the right; two-way roads stagger the lamps side to side.
       const sides = t.oneWay || s.oneWay ? [1] : [1, -1];
       let along = 0, next = spacing * 0.5, k = 0;
