@@ -45,6 +45,12 @@ export function clockLabel(t: number): string {
   return `${DAYS[day % 7]} ${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
 }
 
+/** How long until a moment (ms since 1970), roughly: "5 h", "2 days". */
+function until(t: number): string {
+  const h = Math.max(0, (t - Date.now()) / 3_600_000);
+  return h >= 48 ? `${Math.round(h / 24)} days` : h >= 1 ? `${Math.round(h)} h` : `${Math.max(1, Math.round(h * 60))} min`;
+}
+
 /** What an unlock key (world/unlocks.ts) opens, in words for the goals card. */
 function unlockLabel(key: string): string {
   const [kind, id] = key.split(':') as [string, string | undefined];
@@ -516,6 +522,7 @@ export class Hud {
     const html = `<div class="head" title="Show or hide"><span><h4>Your town</h4><b>${g.name}</b></span><small>${g.next ? `next: ${g.next.name}` : 'the top tier'}</small></div>
       <div class="body">${!g.town.plots ? '<p class="hint" style="margin:6px 0 0">Claim a plot (Land) to found your town.</p>' : g.next ? `<div class="need">${needs}</div><p class="hint" style="margin:5px 0 0">Reaching ${g.next.name} pays $${fmt(g.next.cash)} and ${g.next.influence} influence${g.next.opens?.length && this.world.plots && !this.world.economy.unlimited && !g.veteran ? `, and opens ${g.next.opens.map(unlockLabel).join(', ')}` : ''}.</p>` : '<p class="hint" style="margin:6px 0 0">A metropolis. There is always one more lane, though.</p>'}
       ${objs ? `<div class="objs"><h4>Objectives</h4><div class="need">${objs}</div></div>` : ''}
+      ${g.challenges?.length ? `<div class="objs"><h4>Challenges</h4><div class="need">${g.challenges.map((c) => `<span title="${c.text} Pays $${fmt(c.cash)} and ${c.influence} influence.">${c.period === 'daily' ? 'Today' : 'This week'}${c.done ? ' ✓' : ''}</span><b>${c.done ? 'done' : `${c.have.toLocaleString()} / ${c.want.toLocaleString()}`}</b>${bar(c.have, c.want)}<p class="hint chal">${c.text} ${c.done ? '' : `Ends in ${until(c.ends)}.`}</p>`).join('')}</div></div>` : ''}
       ${g.town.plots && g.badges?.length ? `<div class="objs"><h4>Achievements · ${g.badges.filter((b) => b.earned).length} of ${g.badges.length}</h4><div class="badges">${g.badges.map((b) => `<span class="badge${b.earned ? ' got' : ''}" title="${b.blurb}${b.earned ? ' (earned)' : ''}">${b.name}</span>`).join('')}</div></div>` : ''}
       ${r ? `<div class="ask"><h4>The residents ask</h4><p>${r.text}</p><div class="need"><span>So far</span><b>${r.have.toLocaleString()} / ${r.want.toLocaleString()}</b>${bar(r.have, r.want)}</div>
         <div class="foot"><span>Pays $${fmt(r.cash)} · ${r.influence} influence</span><button data-skip title="Ask for something else">Not now</button></div></div>` : ''}</div>`;

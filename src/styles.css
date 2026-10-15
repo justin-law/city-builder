@@ -94,6 +94,7 @@ button.stat:active { transform: none; box-shadow: none; }
 .meter i { display: block; height: 100%; background: var(--leaf); border-radius: 3px; }
 #goals .ask, #goals .objs { margin-top: 10px; padding-top: 9px; border-top: 1.5px solid rgba(47, 58, 76, 0.1); }
 #goals .need b.later { color: var(--muted); font-weight: 700; }
+#goals .need .chal { grid-column: 1 / -1; margin: 1px 0 5px; font-size: 11px; }
 #goals .badges { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 5px; }
 #goals .badge { font-size: 10.5px; font-weight: 800; padding: 2px 7px; border-radius: 9px; color: var(--muted); border: 1.5px dashed rgba(47, 58, 76, 0.22); }
 #goals .badge.got { color: #fff; background: #3f9b5f; border: 1.5px solid #3f9b5f; }

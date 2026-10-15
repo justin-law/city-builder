@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { straight } from '../src/net/geometry';
 import { applyCommand, type Command } from '../src/online/commands';
-import { OBJECTIVES } from '../src/world/goals';
+import { OBJECTIVES, type Town } from '../src/world/goals';
+import { periodOf, pick, REWARD, step } from '../src/world/challenges';
 import { buildRegion } from '../src/world/region';
 import { fromSave, toSave } from '../src/world/save';
 import { World } from '../src/world/world';
@@ -82,5 +83,52 @@ describe('achievements', () => {
     const again = new World();
     fromSave(JSON.parse(JSON.stringify(toSave(w, 'region', 0))), again);
     expect(earned(again)).toEqual(['founder', 'tycoon']);
+  });
+});
+
+describe('challenges', () => {
+  const DAY = 86_400_000;
+  it('sets the same daily challenge for everyone, measures it from the start, pays once, and moves on with the date', () => {
+    const t = (o: Partial<Town>): Town => ({ plots: 1, households: 100, jobs: 50, shops: 2, desire: 60, high: 0, routes: 0, flow: 90, zoned: { r: 500, c: 0, o: 0, i: 0 }, built: { r: 10, c: 2, o: 0, i: 0 }, ...o });
+    // Two towns, one date: the same kind of challenge (sized to each town).
+    const n = periodOf('daily', 20_000 * DAY);
+    expect(pick('daily', n, t({}))!.kind).toBe(pick('daily', n, t({ households: 900 }))!.kind);
+    // A brand-new town only gets challenges it can do.
+    for (let d = 0; d < 7; d++) expect(['homes', 'zoning']).toContain(pick('daily', d, t({ households: 0, shops: 0, jobs: 0 }))!.kind);
+    // Flowing hours in a row: a jam starts the count again.
+    const c = { period: n, kind: 'flowing' as const, base: 0, want: 3 };
+    expect([step(c, t({})), step(c, t({ flow: 40 })), step(c, t({})), step(c, t({})), step(c, t({}))]).toEqual([false, false, false, false, true]);
+    expect(step(c, t({}))).toBe(false); // (met once)
+    // Weeks run Monday to Sunday: 1970-01-05 was a Monday.
+    expect(periodOf('weekly', 4 * DAY - 1)).toBe(periodOf('weekly', 0));
+    expect(periodOf('weekly', 4 * DAY)).toBe(periodOf('weekly', 0) + 1);
+  });
+
+  it('runs in the goals hour: set, met and paid, then replaced the next day', () => {
+    const { w, run } = annsTown(), g = w.goals;
+    const paid: number[] = [], heard: string[] = [];
+    w.events.on('challenge', (e) => heard.push(`${e.period}:${e.kind}`));
+    // A day whose challenge is to add households.
+    let day = 0;
+    while (pick('daily', day, w.stats.town('ann'))!.kind !== 'homes') day++;
+    const now = day * DAY + 1000;
+    const hour = (at = now) => g.hour(['ann'], (_p, cash) => paid.push(cash), undefined, undefined, at);
+    hour();
+    const daily = () => g.view('ann', now).challenges.find((c) => c.period === 'daily')!;
+    expect(daily()).toMatchObject({ have: 0, done: false, cash: REWARD.daily.cash });
+    expect(daily().ends).toBe((day + 1) * DAY);
+    houses(run);
+    hour();
+    expect(heard).toContain('daily:homes');
+    expect(paid).toContain(REWARD.daily.cash);
+    expect(daily()).toMatchObject({ done: true });
+    const n = heard.length;
+    hour();
+    expect(heard.length).toBe(n); // paid once
+    // The next day brings a new one, measured from the town as it is then.
+    hour(now + DAY);
+    const next = g.view('ann', now + DAY).challenges.find((c) => c.period === 'daily')!;
+    expect(next).toMatchObject({ done: false, have: 0 });
+    expect(g.view('ann', now + DAY).challenges.length).toBe(2); // and a weekly one alongside
   });
 });

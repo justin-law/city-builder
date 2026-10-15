@@ -1,4 +1,5 @@
 import { ACHIEVEMENTS } from './achievements';
+import { challengeText, periodEnd, periodOf, pick, progress, REWARD, step, type Challenge, type Period } from './challenges';
 import type { Town } from './stats';
 import type { World } from './world';
 
@@ -17,6 +18,8 @@ export type { Town } from './stats';
  *   keep traffic moving (speed against the limit, once the town is big enough
  *   for that to be hard). Each is a ladder: meeting a rung pays once, and the
  *   next rung shows. They are checked once a game hour, like tiers.
+ * - **Challenges**: one daily and one weekly, the same for the whole region
+ *   (challenges.ts): a reason to come back tomorrow.
  * - **Requests**: one thing at a time that the residents or downtown ask for
  *   ("somewhere to shop", "a bus into town"). Meeting it pays a little, and
  *   the next request arrives within the hour. Nothing happens if you ignore it.
@@ -75,6 +78,8 @@ export interface Request { kind: RequestKind; want: number; cash: number; influe
  */
 interface State {
   tier: number; request: Request | null; done: number; last?: RequestKind; obj?: Partial<Record<ObjectiveKind, number>>; badges?: string[];
+  /** The current daily and weekly challenge. */
+  ch?: Partial<Record<Period, Challenge>>;
   /** A town founded before tools were locked by tier: it keeps every tool (see World.loadState). */
   veteran?: true;
 }
@@ -105,6 +110,8 @@ export interface GoalsView {
   veteran: boolean;
   /** Every achievement, and whether this town has it. */
   badges: { id: string; name: string; blurb: string; earned: boolean }[];
+  /** This day's and this week's challenge (once the hour has set them). `ends`: when it runs out (ms since 1970). */
+  challenges: { period: Period; text: string; have: number; want: number; done: boolean; cash: number; influence: number; ends: number }[];
 }
 
 const STEPS = [10, 25, 50, 100, 150, 200, 300, 400, 600, 800, 1000, 1300, 1600, 2000, 2500, 3000, 4000, 5000];
@@ -185,10 +192,10 @@ export class Goals {
    * Once a game hour: promote the towns that have earned it, pay for the
    * objectives and requests that have been met and hand out new requests.
    * `pay` gives the rewards; `cashOf` is each town's treasury (for the
-   * achievements). Returns what to tell people: `all` is news for the whole
+   * achievements); `now` is the real time, for the challenges. Returns what to tell people: `all` is news for the whole
    * region. Each step is also announced on `world.events`.
    */
-  hour(players: Iterable<string>, pay: (player: string, cash: number, influence: number) => void, nameOf: (player: string) => string = () => 'Your town', cashOf: (player: string) => number = () => 0): { player: string; text: string; all?: string }[] {
+  hour(players: Iterable<string>, pay: (player: string, cash: number, influence: number) => void, nameOf: (player: string) => string = () => 'Your town', cashOf: (player: string) => number = () => 0, now = Date.now()): { player: string; text: string; all?: string }[] {
     const out: { player: string; text: string; all?: string }[] = [];
     const ev = this.world.events;
     for (const p of players) {
@@ -216,6 +223,16 @@ export class Goals {
         ev.emit('achievement', { player: p, id: a.id, name: a.name });
         out.push({ player: p, text: `Achievement: ${a.name}. ${a.blurb}`, all: `${nameOf(p)} earned ${a.name}.` });
       }
+      for (const period of ['daily', 'weekly'] as Period[]) {
+        const n = periodOf(period, now), ch = (s.ch ??= {});
+        const c = ch[period];
+        if (!c || c.period !== n) { const fresh = t.plots ? pick(period, n, t) : null; if (fresh) ch[period] = fresh; else delete ch[period]; continue; }
+        if (!step(c, t)) continue;
+        const { cash, influence } = REWARD[period];
+        pay(p, cash, influence);
+        ev.emit('challenge', { player: p, period, kind: c.kind, cash, influence });
+        out.push({ player: p, text: `${period === 'daily' ? 'Daily' : 'Weekly'} challenge done: $${Math.round(cash / 1000)}k and ${influence} influence.` });
+      }
       const r = s.request;
       if (r && this.have(r.kind, t) >= r.want) {
         pay(p, r.cash, r.influence);
@@ -240,7 +257,7 @@ export class Goals {
     s.request = null;
   }
 
-  view(player: string): GoalsView {
+  view(player: string, now = Date.now()): GoalsView {
     const s = this.state(player), t = this.town(player), n = TIERS[s.tier + 1];
     return {
       tier: s.tier, name: TIERS[s.tier].name, town: t, done: s.done, veteran: !!s.veteran,
@@ -255,6 +272,11 @@ export class Goals {
         return r ? [{ kind, label: o.label, unit: o.unit, text: this.objectiveText(kind, r), have: figure(kind, t), want: r.want, households: r.households, cash: r.cash, influence: r.influence, rung: s.obj?.[kind] ?? 0, rungs: o.rungs.length }] : [];
       }),
       badges: ACHIEVEMENTS.map((a) => ({ id: a.id, name: a.name, blurb: a.blurb, earned: !!s.badges?.includes(a.id) })),
+      challenges: (['daily', 'weekly'] as Period[]).flatMap((period) => {
+        const c = s.ch?.[period];
+        if (!c || c.period !== periodOf(period, now)) return [];
+        return [{ period, text: challengeText(c, period), have: Math.min(c.want, progress(c, t)), want: c.want, done: !!c.done, ...REWARD[period], ends: periodEnd(period, c.period) }];
+      }),
     };
   }
 }
