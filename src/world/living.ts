@@ -82,19 +82,29 @@ export interface DesireParts { base: number; pollution: number; ground: number; 
  */
 export type Perk = 'services' | 'leisure';
 export const PERKS: Partial<Record<BuildingKind, { group: Perk; points: number; within: number; label: string; beside?: { points: number; within: number } }>> = {
-  police: { group: 'services', points: 3, within: 1500, label: 'Police station' },
-  fire: { group: 'services', points: 3, within: 1500, label: 'Fire station' },
-  hospital: { group: 'services', points: 5, within: 2500, label: 'Hospital' },
-  cemetery: { group: 'services', points: 1, within: 500, label: 'Cemetery (quiet neighbours)' },
-  park: { group: 'leisure', points: 5, within: 400, label: 'Park' },
-  sportsfield: { group: 'leisure', points: 4, within: 900, label: 'Sports fields' },
-  cinema: { group: 'leisure', points: 3, within: 1200, label: 'Cinema' },
-  amusement: { group: 'leisure', points: 4, within: 2000, label: 'Amusement park' },
-  stadium: { group: 'leisure', points: 4, within: 2500, label: 'Stadium', beside: { points: -6, within: 300 } },
+  police: { group: 'services', points: 3, within: 1000, label: 'Police station' },
+  fire: { group: 'services', points: 3, within: 1000, label: 'Fire station' },
+  hospital: { group: 'services', points: 5, within: 1800, label: 'Hospital' },
+  cemetery: { group: 'services', points: 1, within: 400, label: 'Cemetery (quiet neighbours)' },
+  park: { group: 'leisure', points: 5, within: 350, label: 'Park' },
+  sportsfield: { group: 'leisure', points: 4, within: 700, label: 'Sports fields' },
+  cinema: { group: 'leisure', points: 3, within: 900, label: 'Cinema' },
+  amusement: { group: 'leisure', points: 4, within: 1500, label: 'Amusement park' },
+  stadium: { group: 'leisure', points: 4, within: 2000, label: 'Stadium', beside: { points: -6, within: 300 } },
 };
+/**
+ * Nearer is better: a home gets all of a building's points within FULL_SHARE of its reach, and from there
+ * fewer and fewer, down to none at the edge. (Distance is as the crow flies.)
+ */
+export const FULL_SHARE = 0.5;
+export function fade(d: number, within: number): number {
+  return d <= within * FULL_SHARE ? 1 : Math.max(0, (within - d) / (within * (1 - FULL_SHARE)));
+}
+/** Points rounded to a tenth (fading makes fractions; nobody needs more digits). */
+const tenth = (x: number) => Math.round(x * 10) / 10;
 export const PERK_CAP: Record<Perk, number> = { services: 10, leisure: 12 };
 /** Amenities: how near a home a shop or school has to be (metres, as the crow flies), and the points it adds. */
-export const AMENITIES = { shop: { within: 700, points: 6 }, school: { within: 1500, points: 6 }, primary: { within: 900, points: 4 }, college: { within: 4000, points: 3 } } as const;
+export const AMENITIES = { shop: { within: 600, points: 6 }, school: { within: 1200, points: 6 }, primary: { within: 700, points: 4 }, college: { within: 3000, points: 3 } } as const;
 const SHOP_KINDS: BuildingKind[] = ['megamart', 'strip', 'shops', 'storefront'];
 /** How far a building's good reaches homes (metres, straight-line), or null if homes don't count it. */
 export function reachOf(kind: BuildingKind): number | null {
@@ -125,10 +135,11 @@ export function perksAt(p: V2, near: Near): { list: { label: string; points: num
     const perk = PERKS[kind]!;
     let d = Infinity;
     for (const q of at) d = Math.min(d, Math.hypot(q.x - p.x, q.y - p.y));
-    if (d < perk.within) { sum[perk.group] += perk.points; list.push({ label: perk.label, points: perk.points }); }
+    const pts = tenth(perk.points * fade(d, perk.within));
+    if (pts > 0) { sum[perk.group] += pts; list.push({ label: perk.label, points: pts }); }
     if (perk.beside && d < perk.beside.within) { beside += perk.beside.points; list.push({ label: `${perk.label} next door (noise, crowds)`, points: perk.beside.points }); }
   }
-  return { list, services: Math.min(PERK_CAP.services, sum.services), leisure: Math.min(PERK_CAP.leisure, sum.leisure) + beside };
+  return { list, services: tenth(Math.min(PERK_CAP.services, sum.services)), leisure: tenth(Math.min(PERK_CAP.leisure, sum.leisure) + beside) };
 }
 
 /** A farm's harvest, 0 to 1: it needs water, and clean soil. */
@@ -270,7 +281,8 @@ export class Living {
   /** What a home's desirability is made of (each part is points added to the total). */
   parts(b: Building, inp: { segVolume: Map<number, number>; avgTrip: number }, near: Near): DesireParts {
     const p = centreOf(b), perks = perksAt(p, near);
-    const within = (list: V2[] | undefined, r: number) => !!list?.some((q) => Math.abs(q.x - p.x) < r && Math.abs(q.y - p.y) < r && Math.hypot(q.x - p.x, q.y - p.y) < r);
+    // (the nearest of each kind, faded by its distance)
+    const within = (list: V2[] | undefined, r: number) => { let best = 0; for (const q of list ?? []) if (Math.abs(q.x - p.x) < r && Math.abs(q.y - p.y) < r) best = Math.max(best, fade(Math.hypot(q.x - p.x, q.y - p.y), r)); return best; };
     return {
       base: b.kind === 'house' ? 62 : 58,
       pollution: -55 * Math.min(1, this.pollutionAt(p)),
@@ -278,8 +290,8 @@ export class Living {
       noise: -14 * Math.min(1, this.noiseAt(p)),
       traffic: -Math.min(14, (inp.segVolume.get(b.access?.seg ?? -1) ?? 0) * 2),
       commute: Math.max(-15, Math.min(10, 10 - ((inp.avgTrip - 150) / 350) * 25)),
-      amenities: (within(near.shops, AMENITIES.shop.within) ? AMENITIES.shop.points : 0) + (within(near.schools, AMENITIES.school.within) ? AMENITIES.school.points : 0)
-        + (within(near.primaries, AMENITIES.primary.within) ? AMENITIES.primary.points : 0) + (within(near.colleges, AMENITIES.college.within) ? AMENITIES.college.points : 0),
+      amenities: tenth(within(near.shops, AMENITIES.shop.within) * AMENITIES.shop.points + within(near.schools, AMENITIES.school.within) * AMENITIES.school.points
+        + within(near.primaries, AMENITIES.primary.within) * AMENITIES.primary.points + within(near.colleges, AMENITIES.college.within) * AMENITIES.college.points),
       services: perks.services,
       leisure: perks.leisure,
       utilities: -35 * (1 - this.coverage()) - 12 * (1 - this.coverage('sewage')),

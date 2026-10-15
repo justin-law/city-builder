@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { straight } from '../src/net/geometry';
 import { centreOf, KINDS, type BuildingKind } from '../src/world/buildings';
-import { nearOf, PERK_CAP, PERKS, perksAt } from '../src/world/living';
+import { fade, FULL_SHARE, nearOf, PERK_CAP, PERKS, perksAt } from '../src/world/living';
 import { World } from '../src/world/world';
 
 describe('services and leisure make homes nicer', () => {
@@ -49,5 +49,28 @@ describe('services and leisure make homes nicer', () => {
         expect(k.v - k.d / 2, `${kind} front`).toBeGreaterThanOrEqual(-0.6);
       }
     }
+  });
+});
+
+describe('nearer is better', () => {
+  it('a home gets all the points in the nearer half of the reach, then fewer, and none at the edge', () => {
+    const r = PERKS.police!.within;
+    expect(fade(r * 0.3, r)).toBe(1);
+    expect(fade(r * FULL_SHARE, r)).toBe(1);
+    expect(fade(r * 0.75, r)).toBeCloseTo(0.5);
+    expect(fade(r, r)).toBe(0);
+    expect(fade(r * 1.2, r)).toBe(0);
+  });
+
+  it('a park half way out of reach counts for half', () => {
+    const w = new World();
+    w.addRoad(straight({ x: -1500, y: 300 }, { x: -100, y: 300 }), 'avenue', 0);
+    const home = w.planAt('house', { x: -1000, y: 270 }, 5)!.b;
+    w.place(home);
+    const park = w.planAt('park', { x: -1000 + PERKS.park!.within * 0.75, y: 330 }, 5)!.b;
+    w.place(park);
+    const d = Math.hypot(centreOf(park).x - centreOf(home).x, centreOf(park).y - centreOf(home).y);
+    expect(perksAt(centreOf(home), nearOf(w.buildings.values())).leisure).toBeCloseTo(PERKS.park!.points * fade(d, PERKS.park!.within), 1);
+    expect(perksAt(centreOf(home), nearOf(w.buildings.values())).leisure).toBeLessThan(PERKS.park!.points);
   });
 });
