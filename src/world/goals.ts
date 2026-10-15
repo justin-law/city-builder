@@ -1,3 +1,4 @@
+import { ACHIEVEMENTS } from './achievements';
 import type { Town } from './stats';
 import type { World } from './world';
 
@@ -68,9 +69,12 @@ const figure = (kind: ObjectiveKind, t: Town): number | null => (kind === 'popul
 
 export type RequestKind = 'homes' | 'shops' | 'jobs' | 'desire' | 'bus' | 'wealth';
 export interface Request { kind: RequestKind; want: number; cash: number; influence: number; text: string }
-/** `obj`: how many rungs of each objective the town has climbed (absent in saves from before objectives: none). */
+/**
+ * `obj`: how many rungs of each objective the town has climbed; `badges`: the achievements it has earned
+ * (both absent in saves from before they existed: none).
+ */
 interface State {
-  tier: number; request: Request | null; done: number; last?: RequestKind; obj?: Partial<Record<ObjectiveKind, number>>;
+  tier: number; request: Request | null; done: number; last?: RequestKind; obj?: Partial<Record<ObjectiveKind, number>>; badges?: string[];
   /** A town founded before tools were locked by tier: it keeps every tool (see World.loadState). */
   veteran?: true;
 }
@@ -99,6 +103,8 @@ export interface GoalsView {
   objectives: ObjectiveView[];
   /** Founded before tools were locked by tier: every tool is open. */
   veteran: boolean;
+  /** Every achievement, and whether this town has it. */
+  badges: { id: string; name: string; blurb: string; earned: boolean }[];
 }
 
 const STEPS = [10, 25, 50, 100, 150, 200, 300, 400, 600, 800, 1000, 1300, 1600, 2000, 2500, 3000, 4000, 5000];
@@ -178,10 +184,11 @@ export class Goals {
   /**
    * Once a game hour: promote the towns that have earned it, pay for the
    * objectives and requests that have been met and hand out new requests.
-   * `pay` gives the rewards. Returns what to tell people: `all` is news for
-   * the whole region. Each step is also announced on `world.events`.
+   * `pay` gives the rewards; `cashOf` is each town's treasury (for the
+   * achievements). Returns what to tell people: `all` is news for the whole
+   * region. Each step is also announced on `world.events`.
    */
-  hour(players: Iterable<string>, pay: (player: string, cash: number, influence: number) => void, nameOf: (player: string) => string = () => 'Your town'): { player: string; text: string; all?: string }[] {
+  hour(players: Iterable<string>, pay: (player: string, cash: number, influence: number) => void, nameOf: (player: string) => string = () => 'Your town', cashOf: (player: string) => number = () => 0): { player: string; text: string; all?: string }[] {
     const out: { player: string; text: string; all?: string }[] = [];
     const ev = this.world.events;
     for (const p of players) {
@@ -201,6 +208,13 @@ export class Goals {
           ev.emit('objective', { player: p, kind, want: o.want, cash: o.cash, influence: o.influence });
           out.push({ player: p, text: `Objective met (${OBJECTIVES[kind].label.toLowerCase()}): $${Math.round(o.cash / 1000)}k and ${o.influence} influence.` });
         }
+      }
+      const facts = { town: t, tier: s.tier, top: TIERS.length - 1, cash: cashOf(p), rungs: Object.values(s.obj ?? {}).reduce((a, b) => a + b, 0) };
+      for (const a of ACHIEVEMENTS) {
+        if (s.badges?.includes(a.id) || !a.earned(facts)) continue;
+        (s.badges ??= []).push(a.id);
+        ev.emit('achievement', { player: p, id: a.id, name: a.name });
+        out.push({ player: p, text: `Achievement: ${a.name}. ${a.blurb}`, all: `${nameOf(p)} earned ${a.name}.` });
       }
       const r = s.request;
       if (r && this.have(r.kind, t) >= r.want) {
@@ -240,6 +254,7 @@ export class Goals {
         const r = this.rung(s, kind), o = OBJECTIVES[kind];
         return r ? [{ kind, label: o.label, unit: o.unit, text: this.objectiveText(kind, r), have: figure(kind, t), want: r.want, households: r.households, cash: r.cash, influence: r.influence, rung: s.obj?.[kind] ?? 0, rungs: o.rungs.length }] : [];
       }),
+      badges: ACHIEVEMENTS.map((a) => ({ id: a.id, name: a.name, blurb: a.blurb, earned: !!s.badges?.includes(a.id) })),
     };
   }
 }

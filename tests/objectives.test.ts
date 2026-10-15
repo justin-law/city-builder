@@ -61,3 +61,26 @@ describe('objectives', () => {
     expect(rungs(again)).toEqual(rungs(w)); // (traffic flow is measured afresh after a load)
   });
 });
+
+describe('achievements', () => {
+  it('awards each badge once, tells the region, and keeps it in the save', () => {
+    const { w } = annsTown(), g = w.goals;
+    const heard: string[] = [];
+    w.events.on('achievement', (e) => heard.push(e.id));
+    let cash = 0;
+    const hour = () => g.hour(['ann'], () => {}, () => 'Ann', () => cash);
+    const news = hour();
+    expect(heard).toEqual(['founder']);
+    expect(news.some((n) => n.all === 'Ann earned Founder.')).toBe(true);
+    cash = 12_000_000;
+    hour(); hour();
+    expect(heard).toEqual(['founder', 'tycoon']); // once each
+    cash = 0;
+    hour();
+    const earned = (x: World) => x.goals.view('ann').badges.filter((b) => b.earned).map((b) => b.id);
+    expect(earned(w)).toEqual(['founder', 'tycoon']); // and kept when the money goes
+    const again = new World();
+    fromSave(JSON.parse(JSON.stringify(toSave(w, 'region', 0))), again);
+    expect(earned(again)).toEqual(['founder', 'tycoon']);
+  });
+});

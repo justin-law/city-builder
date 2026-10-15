@@ -6,6 +6,8 @@
 export interface GameEvents {
   /** A town moved up a tier (`tier` is the new one). */
   tier: { player: string; tier: number; name: string };
+  /** A badge was earned (achievements.ts). */
+  achievement: { player: string; id: string; name: string };
   /** An objective was met and paid for. */
   objective: { player: string; kind: string; want: number; cash: number; influence: number };
   /** The residents' request was met and paid for. */
