@@ -19,6 +19,8 @@ const GROUPS: { name: string; keys: Key[] }[] = [
     { keys: 'Z', what: 'Zoning view on or off' },
     { keys: 'M', what: 'Bigger or smaller region map' },
     { keys: 'P', what: 'Sharp or fast picture' },
+    { keys: 'T', what: 'Day and night, always day, always night' },
+    { keys: 'U', what: 'Next look for homes and shops (architecture theme)' },
   ] },
   { name: 'Tools', keys: [
     { keys: 'Esc', what: 'Stop drawing, put the tool down, then the menu' },

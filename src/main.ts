@@ -220,9 +220,9 @@ window.addEventListener('keydown', (e: KeyboardEvent) => {
   try { localStorage.setItem('daylight', daylight.mode); } catch { /* (no storage) */ }
   hud.onMessage(daylight.mode === 'cycle' ? 'Day and night follow the clock.' : daylight.mode === 'day' ? 'Always daytime.' : 'Always night.');
 });
-// H: the next architecture theme for homes and shops (how this screen paints them; nothing is saved).
+// U: the next architecture theme for homes and shops (how this screen paints them; nothing is saved). (H opens the happiness card.)
 window.addEventListener('keydown', (e: KeyboardEvent) => {
-  if ((e.key !== 'h' && e.key !== 'H') || e.ctrlKey || e.metaKey || e.altKey || e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+  if ((e.key !== 'u' && e.key !== 'U') || e.ctrlKey || e.metaKey || e.altKey || e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
   const t = nextTheme();
   rebuilt.lots = lots.update(buildingParts(world.buildings.values(), constructions.building));
   view.invalidate();

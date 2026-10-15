@@ -141,7 +141,7 @@ night, remembered on that computer.
 offices in one of six palettes: Classic American (as built), Mediterranean,
 Nordic, Southwest adobe, Seaside pastel and Brownstone. Each original colour on
 a building maps to one theme colour, so matching parts still match. Towers and
-big buildings keep their period designs. **H** steps through them; it is only
+big buildings keep their period designs. **U** steps through them; it is only
 how that screen draws the city, so nothing is saved.
 
 ## Interface

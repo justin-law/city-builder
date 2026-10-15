@@ -30,6 +30,8 @@ Online play, the server and deploying it: [docs/ONLINE.md](docs/ONLINE.md).
 | Pan | Drag with Inspect, right-drag, WASD |
 | Zoom / rotate | Mouse wheel · Q / E (quarter turns) |
 | Picture quality | P switches between sharp (smooth edges) and fast (for slower graphics cards) |
+| Day and night | T: day and night follow the clock, always day, or always night |
+| Building look | U steps through architecture themes for homes and shops (only on your screen) |
 | Draw a road | Pick a road type, click start, click end (keeps chaining) |
 | Curved road | C, then click start → bend point → end |
 | Bridge style | G cycles Auto / Concrete beam / Stone arch / Cast-iron truss / Suspension / Cable-stayed; inspect a bridge to rebuild it in another style |
