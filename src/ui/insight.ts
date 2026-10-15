@@ -23,7 +23,7 @@ function ramp(t: number, out = new THREE.Color()): THREE.Color {
   return t < 0.5 ? out.copy(RAMP[0]).lerp(RAMP[1], t * 2) : out.copy(RAMP[1]).lerp(RAMP[2], (t - 0.5) * 2);
 }
 const hex = (t: number) => `#${ramp(t).getHexString()}`;
-const UTILITY_COLOR: Record<Utility, string> = { power: '#f2c230', water: '#3d9be0', waste: '#9a7448' };
+const UTILITY_COLOR: Record<Utility, string> = { power: '#f2c230', water: '#3d9be0', waste: '#9a7448', sewage: '#7a8f4e' };
 
 /** Desirability 25 or under shows as the worst red, 80 or over as the best green. */
 const desireT = (d: number) => (d - 25) / 55;
@@ -37,7 +37,7 @@ export function townHomes(world: World): Building[] {
 
 /** A home that isn't there: what one built at p would score (the street outside it is taken as quiet). */
 const siteAt = (p: { x: number; y: number }) => ({ kind: 'house', ox: p.x, oy: p.y, vx: 0, vy: 0, d: 0 }) as unknown as Building;
-const total = (q: DesireParts) => Math.max(0, Math.min(100, q.base + q.pollution + q.traffic + q.commute + q.amenities + q.services + q.leisure + q.utilities));
+const total = (q: DesireParts) => Math.max(0, Math.min(100, q.base + q.pollution + q.ground + q.noise + q.traffic + q.commute + q.amenities + q.services + q.leisure + q.utilities));
 
 const GN = Math.ceil((MAP_HALF * 2) / POLL_CELL);
 
@@ -130,7 +130,7 @@ export function fieldLegend(world: World, view: FieldView): Legend {
   }
   const L = world.living;
   return {
-    title: 'Power, water and waste',
+    title: 'Power, water, waste and sewage',
     rows: (Object.keys(UTILITIES) as Utility[]).map((u) => ({
       color: UTILITY_COLOR[u],
       label: UTILITIES[u].name,
@@ -138,14 +138,14 @@ export function fieldLegend(world: World, view: FieldView): Legend {
     })),
     note: world.plots
       ? 'Plants serve the whole region, so where they stand doesn\'t matter (except for the smoke). The ground is tinted by how well demand is met; a shortfall costs every home up to 35 desirability.'
-      : 'Outside the shared region, power, water and waste are taken care of.',
+      : 'Outside the shared region, power, water, waste and sewage are taken care of.',
   };
 }
 
 /** The town's happiness: the average of each part of its homes' desirability, weighted by households. */
 export function happiness(world: World, segVolume: Map<number, number>, avgTrip: number) {
   const L = world.living, town = townHomes(world), near = nearOf(world.buildings.values()), inp = { segVolume, avgTrip };
-  const sum: DesireParts = { base: 0, pollution: 0, traffic: 0, commute: 0, amenities: 0, services: 0, leisure: 0, utilities: 0 };
+  const sum: DesireParts = { base: 0, pollution: 0, ground: 0, noise: 0, traffic: 0, commute: 0, amenities: 0, services: 0, leisure: 0, utilities: 0 };
   let n = 0, score = 0, poor = 0;
   const bands = [0, 0, 0];
   for (const b of town) {
@@ -163,6 +163,8 @@ export function happiness(world: World, segVolume: Map<number, number>, avgTrip:
 /** Each part of desirability: how it is named, the best and worst it can be, and what to do about it. */
 const PARTS: { k: Exclude<keyof DesireParts, 'base'>; name: string; best: number; worst: number; fix: string }[] = [
   { k: 'pollution', name: 'Clean air', best: 0, worst: -55, fix: 'Homes downwind (east) of factories, power plants, landfills or a highway breathe their smoke. Zone homes upwind, or put the industry further off. <b>Views, Pollution</b> shows where.' },
+  { k: 'ground', name: 'Clean ground', best: 0, worst: -20, fix: 'Landfills, industry and homes without a sewage works soil the ground nearby. Build a sewage works, and keep landfills away from homes. <b>Views, Ground</b> shows where.' },
+  { k: 'noise', name: 'Quiet', best: 0, worst: -14, fix: 'Highways, busy stroads, industry and wind turbines are loud. Keep homes back from them, or calm the traffic in a district. <b>Views, Noise</b> shows where.' },
   { k: 'traffic', name: 'Quiet streets', best: 0, worst: -14, fix: 'Through traffic on residential streets. Give it a faster way round on an avenue or highway, so the homes\' own streets stay quiet.' },
   { k: 'commute', name: 'Commute', best: 10, worst: -15, fix: 'Long trips. Fix the jams (<b>Views, Traffic</b>), and zone jobs nearer to homes.' },
   { k: 'amenities', name: 'Shops and schools', best: 12, worst: 0, fix: 'Shops within 700 m and a school within 1.5 km add 6 each. Zone some commercial frontage near the homes, and build a school.' },

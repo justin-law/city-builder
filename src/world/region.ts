@@ -1,9 +1,9 @@
 import { straight } from '../net/geometry';
 import type { RoadTypeId } from '../net/roadTypes';
 import { indexNet, sampleShape, segShape } from '../net/shape';
-import { APARTMENT_FORMS, blocked, forceNextStyle, planBuilding, TOWER_FORMS } from './buildings';
+import { APARTMENT_FORMS, blocked, centreOf, forceNextStyle, isHome, planBuilding, TOWER_FORMS, type BuildingKind } from './buildings';
 import type { World } from './world';
-import { UTILITIES } from './living';
+import { SEATS, UTILITIES } from './living';
 import { frontageOf, GAP_EDGE, widestFit } from './infill';
 import { DOWNTOWN, Plots, splitAtPlotBorders } from './plots';
 import { setZone, zoneable } from './zoning';
@@ -162,10 +162,19 @@ export function buildRegion(w: World): void {
   // Utilities for the city as it stands, out along the south avenue: enough of each kind to cover what's built.
   w.plots = new Plots();
   let v = -1250;
-  for (const [kind, each] of [['power', UTILITIES.power.capacity], ['waterworks', UTILITIES.water.capacity], ['landfill', UTILITIES.waste.capacity]] as const) {
+  for (const [kind, each] of [['power', UTILITIES.power.capacity], ['waterworks', UTILITIES.water.capacity], ['landfill', UTILITIES.waste.capacity], ['sewage', UTILITIES.sewage.capacity]] as const) {
     let need = 0;
     for (const b of w.buildings.values()) need += b.households + b.jobs / 4;
     for (let n = Math.ceil((need * 1.15) / each); n > 0; n--, v -= 170) {
+      const plan = w.planAt(kind, P(DOWNTOWN.x + (n % 2 ? 60 : -60), v));
+      if (plan?.ok) w.place(plan.b);
+    }
+  }
+  // Schools for its households, the same way: elementary schools and high schools (a college is for the players to build).
+  for (const [kind, each] of [['primary', SEATS.primary], ['school', SEATS.school]] as const) {
+    let need = 0;
+    for (const b of w.buildings.values()) if (isHome(b.kind)) need += b.households;
+    for (let n = Math.ceil(need / each); n > 0; n--, v -= 170) {
       const plan = w.planAt(kind, P(DOWNTOWN.x + (n % 2 ? 60 : -60), v));
       if (plan?.ok) w.place(plan.b);
     }
@@ -175,3 +184,32 @@ export function buildRegion(w: World): void {
   w.living.survey(new Map());
   w.commit();
 }
+
+/**
+ * A region saved before sewage works and elementary schools existed has none, and every home there
+ * would lose desirability to it at once. Give it what a new region starts with: enough of each to
+ * serve what stands, out along the south avenue below downtown, on land nobody holds. Kinds it
+ * already has are left alone. Returns how many were built.
+ */
+export function addMissingServices(w: World): number {
+  if (!w.plots) return 0;
+  const has = new Set([...w.buildings.values()].map((b) => b.kind));
+  let units = 0, homes = 0;
+  for (const b of w.buildings.values()) { units += b.households + b.jobs / 4; if (isHome(b.kind)) homes += b.households; }
+  const want: [BuildingKind, number][] = [];
+  if (!has.has('sewage')) want.push(['sewage', Math.ceil((units * 1.15) / UTILITIES.sewage.capacity)]);
+  if (!has.has('primary')) want.push(['primary', Math.ceil(homes / SEATS.primary)]);
+  if (!has.has('school')) want.push(['school', Math.ceil(homes / SEATS.school)]);
+  let built = 0, v = -1250, side = 1;
+  for (const [kind, n] of want) {
+    for (let k = 0; k < n && v > -4600;) {
+      const plan = w.planAt(kind, { x: DOWNTOWN.x + side * 60, y: v });
+      if (plan?.ok && !w.plots.ownerAt(centreOf(plan.b))) { w.place(plan.b); built++; k++; }
+      if (side < 0) v -= 170;
+      side = -side;
+    }
+  }
+  if (built) { w.living.survey(new Map()); w.commit(); }
+  return built;
+}
+

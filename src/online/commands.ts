@@ -61,7 +61,7 @@ const yes = (text: string, undo?: () => string | null): Result => ({ ok: true, t
 
 /** Kinds a player may place by hand, and the zone each counts as (which decides how far from downtown it may go). */
 const PLACE_ZONE: Partial<Record<BuildingKind, ZoneId | null>> = {
-  power: null, waterworks: null, landfill: null,
+  power: null, waterworks: null, landfill: null, sewage: null, wind: null, solar: null, hydro: null, recycling: null, incinerator: null, primary: null, college: null,
   police: null, fire: null, hospital: null, cemetery: null, park: null, sportsfield: null, stadium: null, cinema: null, amusement: null, parking: null, parkinglarge: null, garage: null,
   house: 'res-low', rowhouse: 'res-med', walkup: 'res-med', apartments: 'res-high', tower: 'office', school: null,
   megamart: 'commercial', strip: 'commercial', shops: 'commercial', storefront: 'commercial', burger: 'commercial', gas: 'commercial',
@@ -224,7 +224,7 @@ export function applyCommand(w: World, cmd: Command): Result {
       if (zone === undefined) return no('Developers build that on zoned land; it cannot be placed by hand.');
       const plan = w.planAt(cmd.kind, cmd.p, Number.isFinite(cmd.seed) ? Math.abs(cmd.seed! | 0) : undefined); // (the look the player was shown)
       if (!plan) return no('Must face a street, avenue or stroad');
-      if (!plan.ok) return no('Blocked by a road or another lot');
+      if (!plan.ok) return no(plan.why ?? 'Blocked by a road or another lot');
       const centre = centreOf(plan.b), road = net.segs.get(plan.b.access?.seg ?? -1)?.type ?? 'street', cost = placeCost(cmd.kind);
       const err = plots.landError(centre) ?? (zone ? plots.zoneError(centre, zone, road) : null) ?? short(cost) ?? plots.downtownFee(centre);
       if (err) return no(err);

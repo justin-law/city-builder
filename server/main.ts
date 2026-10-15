@@ -28,7 +28,7 @@ import { MONEY, splitAtPlotBorders } from '../src/world/plots';
 import { flowNet, perRealHour, Treasury, type Flow } from '../src/world/treasury';
 import { fmt } from '../src/world/economy';
 import { Accounts } from './accounts';
-import { buildRegion, DOWNTOWN_DESIGN, rebuildDowntown } from '../src/world/region';
+import { addMissingServices, buildRegion, DOWNTOWN_DESIGN, rebuildDowntown } from '../src/world/region';
 import { fromSave, SAVE_VERSION, toSave, type SaveData } from '../src/world/save';
 import { TIER_INFLUENCE, TIERS } from '../src/world/goals';
 import { handleAdmin, serverLog, type AdminContext } from './admin';
@@ -76,6 +76,11 @@ if (world.downtownDesign < DOWNTOWN_DESIGN) {
   const before = world.buildings.size;
   if (rebuildDowntown(world)) console.log(`Rebuilt downtown to design ${DOWNTOWN_DESIGN}: ${before} buildings before, ${world.buildings.size} now`);
   else console.log('Downtown left as it is: a player holds land inside it.');
+}
+// A region saved before sewage works and elementary schools existed gets what a new one starts with, once.
+{
+  const n = addMissingServices(world);
+  if (n) console.log(`Added ${n} sewage works and schools the region was saved without`);
 }
 const plots = world.plots!;
 const treasury = new Treasury(world);
