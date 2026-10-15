@@ -82,6 +82,7 @@
         <button id="redoBtn" class="icon" title="Redo (Ctrl+Y)"><svg viewBox="0 0 16 16" class="line"><path d="m10.5 3 3 3-3 3"/><path d="M13 6H6.5a3.5 3.5 0 0 0 0 7H10"/></svg></button>
         <button id="overlayBtn" title="Map views: traffic, pollution, zones (V)"><svg viewBox="0 0 16 16" class="line"><path d="M8 2 1.8 5 8 8l6.2-3z"/><path d="m1.8 8 6.2 3 6.2-3"/><path d="m1.8 11 6.2 3 6.2-3"/></svg><span class="lbl">Views</span></button>
         <button id="mapBtn" class="icon onlymobile" title="Map of the region"><svg viewBox="0 0 16 16" class="line"><path d="M1.8 4 6 2.5l4 1.5 4.2-1.5v9.5L10 13.5 6 12l-4.2 1.5z"/><path d="M6 2.5V12M10 4v9.5"/></svg></button>
+        <button id="logBtn" class="icon" title="News, and what the advisor says"><svg viewBox="0 0 16 16" class="line"><path d="M4 11.5V7a4 4 0 0 1 8 0v4.5l1.2 1.3H2.8z"/><path d="M6.6 14.2a1.5 1.5 0 0 0 2.8 0"/></svg></button>
         <button id="newGameBtn" title="Menu (Esc)"><svg viewBox="0 0 16 16" class="line"><path d="M2.5 4h11M2.5 8h11M2.5 12h11"/></svg><span class="lbl">Menu</span></button>
         <button id="helpBtn" class="icon nomobile" title="How to play">?</button>
       </div>
@@ -101,6 +102,10 @@
     <aside id="ledger" class="panel sheet hidden"></aside>
     <aside id="approval" class="panel sheet hidden"></aside>
     <aside id="players" class="panel sheet hidden"></aside>
+    <aside id="happiness" class="panel sheet breakdown hidden"></aside>
+    <aside id="demandCard" class="panel sheet breakdown hidden"></aside>
+    <aside id="keys" class="panel sheet hidden"></aside>
+    <aside id="log" class="panel sheet hidden"></aside>
     <nav id="viewMenu" class="panel hidden"></nav>
     <aside id="cityStats" class="panel sheet hidden">
       <h3>The city</h3>
@@ -110,7 +115,7 @@
       <div class="row"><span>Average speed</span><b id="statSpeed">–</b></div>
       <div class="row" title="Faster trips → more and longer discretionary trips"><span>Induced traffic</span><b id="statInduced">0%</b></div>
       <div class="row hidden" id="ridersStat"><span>On the bus</span><b id="statRiders">0</b></div>
-      <div class="row" id="wealthStat"><span>High-income households</span><b id="statWealth">–</b></div>
+      <div class="row link" id="wealthStat"><span>High-income households</span><b id="statWealth">–</b></div>
       <div class="row hidden" id="servicesStat"><span>Power, water and waste</span><b id="statServices">–</b></div>
       <p class="hint" id="cityNote" style="margin:8px 0 0"></p>
     </aside>
@@ -213,12 +218,14 @@
       <div class="row"><span>Bus route</span><b>Click stops, then the first stop again</b></div>
       <div class="row"><span>Interchange</span><b>Pick one, click a highway crossing (F flips)</b></div>
       <div class="row"><span>Junction control</span><b>Inspect a junction, or use the Junctions tools</b></div>
-      <div class="row"><span>Map views</span><b>V (traffic, pollution, zones)</b></div>
+      <div class="row"><span>Map views</span><b>V (traffic, pollution, zones, desirability, services, leisure, utilities)</b></div>
+      <div class="row"><span>What people like here</span><b>H, or click High-income households</b></div>
       <div class="row"><span>Picture quality</span><b>P (sharp or fast)</b></div>
       <div class="row"><span>Terrain brush size</span><b>[ and ] with Fill or Dig</b></div>
-      <div class="row"><span>On a touchscreen</span><b>Drag to move, pinch to zoom, tap to build; two fingers move while painting</b></div>
+      <div class="row"><span>On a touchscreen</span><b>Drag to move, pinch to zoom, twist to turn, tap to build; press and hold for what is there</b></div>
       <div class="row"><span>Performance figures</span><b>F3</b></div>
       <div class="row"><span>Pause</span><b>Space</b></div>
+      <p style="margin:8px 0 0"><button id="keysBtn">Every shortcut (?)</button></p>
     </div>
     <script type="module" src="/src/main.ts"></script>
   </body>

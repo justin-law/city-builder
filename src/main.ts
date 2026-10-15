@@ -29,6 +29,7 @@ import { View } from './render/view';
 import type { FromWorker, ToWorker } from './sim/worker';
 import { Hud } from './ui/hud';
 import { townColor, type MapView } from './ui/towns';
+import { buildFieldOverlay, fieldLegend, isFieldView } from './ui/insight';
 import type { Blame } from './world/living';
 import { Minimap } from './ui/minimap';
 import { buildDemoTown } from './world/demo';
@@ -104,13 +105,27 @@ function legendFor(v: 'trafficBy' | 'pollutionBy'): { color: string; id: string;
   return amount.map((n, g) => ({ color: townColor(g), id: g ? towns[g - 1] : '', figure: v === 'trafficBy' ? `${Math.round(n).toLocaleString()} cars` : `${Math.round((n / total) * 100)}%`, n }))
     .filter((r) => r.n > 0 || r.id).sort((a, b) => b.n - a.n);
 }
+// The "what a home here would get" views (desirability, services, leisure, utilities): see ui/insight.ts.
+let field: THREE.Mesh | null = null, fieldKey = '', fieldAt = 0;
+function drawField(force = false): void {
+  const show = isFieldView(mapView), key = show ? `${mapView}:${world.version}:${world.living.version}` : '';
+  if (key === fieldKey || (show && field && !force && performance.now() - fieldAt < 2000)) return; // (while the city changes, redrawn every couple of seconds)
+  fieldKey = key;
+  fieldAt = performance.now();
+  if (field) { view.scene.remove(field); field.geometry.dispose(); (field.material as THREE.Material).dispose(); field = null; }
+  if (isFieldView(mapView)) { field = buildFieldOverlay(world, mapView, hud.stats?.avgTrip ?? 300); view.scene.add(field); }
+  hud.fieldLegend = isFieldView(mapView) ? fieldLegend(world, mapView) : null;
+  view.invalidate();
+}
 function setMapView(v: MapView): void {
   mapView = v;
   overlayOn = v === 'traffic' || v === 'trafficBy';
   hud.zoneView = v === 'zones';
   hud.legend = null;
   if (v === 'pollution' || v === 'pollutionBy') world.living.survey(segVolumes(), v === 'pollutionBy' ? blame() : undefined);
+  if (isFieldView(v)) world.living.survey(segVolumes()); // (online the server keeps the books: bring the air and the utilities up to date here)
   drawSmog();
+  drawField(true);
   drawTraffic();
   paintTraffic();
   view.invalidate();
@@ -248,7 +263,7 @@ function scenarioTick(hourly: boolean): void {
 function soloGoals(hourly: boolean): void {
   const plots = world.plots;
   if (!plots || online) return;
-  if (hourly) for (const n of world.goals.hour([plots.me], (_p, cash, influence) => { world.economy.earn(cash, 'deals'); plots.grant(plots.me, influence); }, undefined, () => world.economy.cash)) hud.news(n.text);
+  if (hourly) for (const n of world.goals.hour([plots.me], (_p, cash, influence) => { world.economy.earn(cash, 'deals'); plots.grant(plots.me, influence); }, undefined, () => world.economy.cash)) hud.news(n.text, 'progress');
   hud.goals = world.goals.view(plots.me);
 }
 
@@ -578,6 +593,7 @@ function frame(now: number) {
     hudT = now;
     const info = view.renderer.info.render;
     hud.update({ fps, mainMs, simMs, calls: info.calls, tris: info.triangles });
+    drawField();
     minimap.draw();
   }
   requestAnimationFrame(frame);

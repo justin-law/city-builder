@@ -22,6 +22,10 @@ import { TIERS, type GoalsView } from '../world/goals';
 import { lockReason, tileKey } from '../world/unlocks';
 import { scenarioById, type ScenarioView } from '../world/scenarios';
 import { MAP_VIEWS, type MapView } from './towns';
+import { demandHtml, happiness, happinessHtml, type Legend } from './insight';
+import { shortcutsHtml } from './shortcuts';
+import { advise, Advisor } from './advisor';
+import { kindOf, NOTICE_KINDS, Notices, type NoticeKind } from './notices';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 /** The cards that open on the right, one at a time (the inspector shares the spot). */
@@ -36,7 +40,7 @@ const BUILD_SECTIONS: { name: string; blurb: string; icon: string; kinds: (Build
   { name: 'Industry', blurb: 'Warehouses and factories', icon: '<path d="M2.500 17V9l5 3V9l5 3V4h4v13z"/>', kinds: ['warehouse', 'factory'] },
 ];
 
-const SHEETS = ['cityStats', 'players', 'ledger', 'approval'] as const;
+const SHEETS = ['cityStats', 'players', 'ledger', 'approval', 'happiness', 'demandCard', 'keys', 'log'] as const;
 const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
 export function clockLabel(t: number): string {
@@ -107,6 +111,7 @@ export class Hud {
 
   constructor(private readonly world: World, private readonly tools: Tools, private readonly setSpeed: (s: number) => void, private readonly setView: (v: MapView) => void) {
     this.buildPalette();
+    this.listen();
     tools.locked = (key) => this.lockOf(key);
     // (on a phone only the speed it runs at shows: tapping it opens the others, and choosing one closes them again)
     const time = document.querySelector<HTMLElement>('#topbar .time')!, phone = () => window.matchMedia('(max-width: 720px)').matches;
@@ -123,6 +128,11 @@ export class Hud {
     $('helpBtn').addEventListener('click', () => { this.sheet(null); $('help').classList.toggle('open'); });
     $('cashBtn').addEventListener('click', () => this.sheet('ledger'));
     $('approvalStat').addEventListener('click', () => this.sheet('approval'));
+    $('wealthStat').addEventListener('click', () => this.sheet('happiness'));
+    $('demand').addEventListener('click', () => this.sheet('demandCard'));
+    $('keysBtn').addEventListener('click', () => { $('help').classList.remove('open'); this.sheet('keys'); });
+    // (a "show it on the map" link in a card)
+    for (const id of ['happiness', 'demandCard'] as const) $(id).addEventListener('click', (e) => { const b = (e.target as HTMLElement).closest<HTMLElement>('[data-view]'); if (b) this.pickView(b.dataset.view as MapView); });
     $('zoomIn').addEventListener('click', () => this.zoom?.(1 / 1.4));
     $('zoomOut').addEventListener('click', () => this.zoom?.(1.4));
     $('newGameBtn').addEventListener('click', () => this.newGameMenu());
@@ -185,6 +195,9 @@ export class Hud {
       if (e.key === ' ') { e.preventDefault(); this.speed(this.currentSpeed ? 0 : this.lastSpeed); }
       if (e.key.toLowerCase() === 'v') this.nextView();
       if (e.key.toLowerCase() === 'z' && !e.ctrlKey && !e.metaKey) this.pickView(this.view === 'zones' ? 'none' : 'zones');
+      const typing = e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement;
+      if (!typing && e.key.toLowerCase() === 'h' && !e.ctrlKey && !e.metaKey) this.sheet('happiness');
+      if (!typing && (e.key === '?' || (e.key === '/' && !e.ctrlKey && !e.metaKey))) { e.preventDefault(); $('help').classList.remove('open'); this.sheet('keys'); }
     });
     // Junction control buttons in the inspector (pointerdown: the panel re-renders while the sim runs).
     $('inspector').addEventListener('pointerdown', (e) => {
@@ -254,13 +267,16 @@ export class Hud {
 
   /** The key to a "by town" map view (set by main while one is showing): a colour, whose it is, and a figure. */
   legend: { color: string; id: string; figure: string }[] | null = null;
+  /** Or the key to one of the other views (desirability, services...), with its own title and labels. */
+  fieldLegend: Legend | null = null;
   /** Online: whose cars are on each road (see the `edges` message). */
   whose: { towns: string[]; who: Uint8Array; load: number[] } | null = null;
   private names = new Map<string, string>();
   private lastLegend = '';
   private renderLegend(): void {
-    const el = $('legend'), me = this.world.plots?.me;
-    const html = this.legend ? `<h4>${this.view === 'trafficBy' ? 'Whose cars are on the road' : 'Whose smog it is'}</h4>` + this.legend.map((r) =>
+    const el = $('legend'), me = this.world.plots?.me, f = this.fieldLegend;
+    const html = f ? `<h4>${f.title}</h4>` + f.rows.map((r) => `<div class="row"><span><i class="dot" style="background:${r.color}"></i>${r.label}</span><b>${r.figure}</b></div>`).join('') + (f.note ? `<p class="hint" style="margin:6px 0 0">${f.note}</p>` : '')
+      : this.legend ? `<h4>${this.view === 'trafficBy' ? 'Whose cars are on the road' : 'Whose smog it is'}</h4>` + this.legend.map((r) =>
       `<div class="row"><span><i class="dot" style="background:${r.color}"></i>${r.id ? (r.id === me ? 'Your town' : (this.names.get(r.id) ?? 'A town').replace(/[<>&]/g, '')) : 'Downtown and the rest'}</span><b>${r.figure}</b></div>`).join('')
       + (this.view === 'trafficBy' && !this.whose ? '<p class="hint" style="margin:6px 0 0">Only online: the server knows where each car lives.</p>' : '') : '';
     if (html === this.lastLegend) return;
@@ -477,10 +493,11 @@ export class Hud {
       const el = e.target as HTMLElement;
       if (el.closest('[data-skip]')) { if (t.remote) t.remote({ t: 'skip' }); else { this.world.goals.skip(this.world.plots?.me ?? 'local'); this.goals = this.world.goals.view(this.world.plots?.me ?? 'local'); } }
       else if (el.closest('.head')) { $('goals').classList.toggle('shut'); this.goalsTouched = true; }
+      else if (el.closest<HTMLElement>('[data-tab]')) { this.goalsTab = el.closest<HTMLElement>('[data-tab]')!.dataset.tab!; this.goalsTouched = true; try { localStorage.setItem('goalsTab', this.goalsTab); } catch { /* (no storage) */ } this.renderGoals(); }
     });
     // Explanations: hovering shows them; so does a tap (phones have no hover), until the next tap anywhere.
     document.addEventListener('click', (e) => {
-      const el = (e.target as HTMLElement).closest<HTMLElement>('#influenceStat, #demand');
+      const el = (e.target as HTMLElement).closest<HTMLElement>('#influenceStat');
       const was = el?.classList.contains('tip');
       document.querySelectorAll('.tip').forEach((x) => x.classList.remove('tip'));
       if (el && !was) el.classList.add('tip');
@@ -500,11 +517,38 @@ export class Hud {
     }
     this.renderLedger();
     this.renderApproval();
+    this.renderInsight(true);
+    this.renderLog();
+  }
+
+  private lastInsight = '';
+  private insightAt = 0;
+  /** The happiness, demand and shortcut cards, whichever is open (they follow the city as it changes, every second or two). */
+  private renderInsight(force = false): void {
+    const open = (id: string) => !$(id).classList.contains('hidden');
+    if (!force && performance.now() - this.insightAt < 1500) return;
+    this.insightAt = performance.now();
+    let html = '', id = '';
+    if (open('happiness')) { id = 'happiness'; html = happinessHtml(happiness(this.world, this.segVolumes(), this.stats?.avgTrip ?? 300), !!this.world.plots); }
+    else if (open('demandCard')) { id = 'demandCard'; html = demandHtml(this.world, this.stats?.drivers ?? 0, this.world.growth.demand); }
+    else if (open('keys')) { id = 'keys'; html = shortcutsHtml(this.tools.tool, window.matchMedia('(pointer: coarse)').matches); }
+    if (!id || id + html === this.lastInsight) return;
+    this.lastInsight = id + html;
+    $(id).innerHTML = html;
+  }
+
+  /** Cars on each road segment right now (both directions). */
+  segVolumes(): Map<number, number> {
+    const v = new Map<number, number>(), vol = this.edgeVol;
+    if (vol) this.edgeOrder().forEach((e, i) => v.set(e.seg, (v.get(e.seg) ?? 0) + (vol[i] ?? 0)));
+    return v;
   }
 
   /** Where this player's town stands (online: sent by the server; in the Region alone: worked out here). */
   goals: GoalsView | null = null;
   private goalsTouched = false;
+  /** The tab of the "Your town" card showing (remembered between visits). */
+  private goalsTab = (() => { try { return localStorage.getItem('goalsTab') ?? 'town'; } catch { return 'town'; } })();
   private lastGoals = '';
 
   private renderGoals(): void {
@@ -520,13 +564,23 @@ export class Hud {
       const have = o.have === null ? 'measuring' : `${o.have.toLocaleString()} / ${o.want.toLocaleString()}`;
       return `<span title="${o.text} Pays $${fmt(o.cash)} and ${o.influence} influence (step ${o.rung + 1} of ${o.rungs}).">${o.label}</span>${short ? `<b class="later">from ${o.households.toLocaleString()} households</b>${bar(g.town.households, o.households)}` : `<b>${have}</b>${bar(o.have ?? 0, o.want)}`}`;
     }).join('') : '';
+    // The card has three tabs, so it stays short: the next tier and the residents' request; objectives and challenges; achievements.
+    const tier = !g.town.plots ? '<p class="hint" style="margin:6px 0 0">Claim a plot (Land) to found your town.</p>' : g.next ? `<div class="need">${needs}</div><p class="hint" style="margin:5px 0 0">Reaching ${g.next.name} pays $${fmt(g.next.cash)} and ${g.next.influence} influence${g.next.opens?.length && this.world.plots && !this.world.economy.unlimited && !g.veteran ? `, and opens ${g.next.opens.map(unlockLabel).join(', ')}` : ''}.</p>` : '<p class="hint" style="margin:6px 0 0">A metropolis. There is always one more lane, though.</p>';
+    const ask = r ? `<div class="ask"><h4>The residents ask</h4><p>${r.text}</p><div class="need"><span>So far</span><b>${r.have.toLocaleString()} / ${r.want.toLocaleString()}</b>${bar(r.have, r.want)}</div>
+        <div class="foot"><span>Pays $${fmt(r.cash)} · ${r.influence} influence</span><button data-skip title="Ask for something else">Not now</button></div></div>` : '';
+    const chals = g.challenges ?? [];
+    const goals = `${objs ? `<div class="objs"><h4>Objectives</h4><div class="need">${objs}</div></div>` : ''}
+      ${chals.length ? `<div class="objs"><h4>Challenges</h4><div class="need">${chals.map((c) => `<span title="${c.text} Pays $${fmt(c.cash)} and ${c.influence} influence.">${c.period === 'daily' ? 'Today' : 'This week'}${c.done ? ' ✓' : ''}</span><b>${c.done ? 'done' : `${c.have.toLocaleString()} / ${c.want.toLocaleString()}`}</b>${bar(c.have, c.want)}<p class="hint chal">${c.text} ${c.done ? '' : `Ends in ${until(c.ends)}.`}</p>`).join('')}</div></div>` : ''}`;
+    const badges = g.badges ?? [], got = badges.filter((b) => b.earned).length;
+    const shelf = badges.length ? `<div class="badges">${badges.map((b) => `<span class="badge${b.earned ? ' got' : ''}" title="${b.blurb}${b.earned ? ' (earned)' : ''}">${b.name}</span>`).join('')}</div><p class="hint" style="margin:6px 0 0">Hover or tap a badge for how to earn it.</p>` : '';
+    const tabs = g.town.plots ? [
+      { id: 'town', name: 'Next tier', html: tier + ask },
+      { id: 'goals', name: `Goals${chals.filter((c) => !c.done).length + (g.objectives?.length ?? 0) ? ` · ${chals.filter((c) => !c.done).length + (g.objectives?.length ?? 0)}` : ''}`, html: goals.trim() || '<p class="hint" style="margin:6px 0 0">No objectives yet.</p>' },
+      ...(badges.length ? [{ id: 'badges', name: `Badges · ${got}/${badges.length}`, html: shelf }] : []),
+    ] : [];
+    const tab = tabs.find((t) => t.id === this.goalsTab) ?? tabs[0];
     const html = `<div class="head" title="Show or hide"><span><h4>Your town</h4><b>${g.name}</b></span><small>${g.next ? `next: ${g.next.name}` : 'the top tier'}</small></div>
-      <div class="body">${!g.town.plots ? '<p class="hint" style="margin:6px 0 0">Claim a plot (Land) to found your town.</p>' : g.next ? `<div class="need">${needs}</div><p class="hint" style="margin:5px 0 0">Reaching ${g.next.name} pays $${fmt(g.next.cash)} and ${g.next.influence} influence${g.next.opens?.length && this.world.plots && !this.world.economy.unlimited && !g.veteran ? `, and opens ${g.next.opens.map(unlockLabel).join(', ')}` : ''}.</p>` : '<p class="hint" style="margin:6px 0 0">A metropolis. There is always one more lane, though.</p>'}
-      ${objs ? `<div class="objs"><h4>Objectives</h4><div class="need">${objs}</div></div>` : ''}
-      ${g.challenges?.length ? `<div class="objs"><h4>Challenges</h4><div class="need">${g.challenges.map((c) => `<span title="${c.text} Pays $${fmt(c.cash)} and ${c.influence} influence.">${c.period === 'daily' ? 'Today' : 'This week'}${c.done ? ' ✓' : ''}</span><b>${c.done ? 'done' : `${c.have.toLocaleString()} / ${c.want.toLocaleString()}`}</b>${bar(c.have, c.want)}<p class="hint chal">${c.text} ${c.done ? '' : `Ends in ${until(c.ends)}.`}</p>`).join('')}</div></div>` : ''}
-      ${g.town.plots && g.badges?.length ? `<div class="objs"><h4>Achievements · ${g.badges.filter((b) => b.earned).length} of ${g.badges.length}</h4><div class="badges">${g.badges.map((b) => `<span class="badge${b.earned ? ' got' : ''}" title="${b.blurb}${b.earned ? ' (earned)' : ''}">${b.name}</span>`).join('')}</div></div>` : ''}
-      ${r ? `<div class="ask"><h4>The residents ask</h4><p>${r.text}</p><div class="need"><span>So far</span><b>${r.have.toLocaleString()} / ${r.want.toLocaleString()}</b>${bar(r.have, r.want)}</div>
-        <div class="foot"><span>Pays $${fmt(r.cash)} · ${r.influence} influence</span><button data-skip title="Ask for something else">Not now</button></div></div>` : ''}</div>`;
+      <div class="body">${tab ? `<div class="tabs">${tabs.map((t) => `<button data-tab="${t.id}"${t === tab ? ' class="on"' : ''}>${t.name}</button>`).join('')}</div>${tab.html}` : tier}</div>`;
     if (html === this.lastGoals) return;
     this.lastGoals = html;
     if (!this.goalsTouched) el.classList.toggle('shut', window.innerWidth <= 720); // a phone starts with it folded
@@ -595,9 +649,73 @@ export class Hud {
 
   /** City news (growth, deals) queue up instead of overwriting each other. */
   private newsQueue: string[] = [];
-  news(text: string): void {
+  /** City news: shown in turn, and kept in the log under its kind (a guess from the words, if not given). */
+  news(text: string, kind: NoticeKind = kindOf(text)): void {
+    this.notices.add(kind, text, this.clock());
+    this.toast(text);
+  }
+  private toast(text: string): void {
     this.newsQueue.push(text);
     if (!$('toast').classList.contains('show')) this.nextNews();
+  }
+  private clock(): number | null {
+    return this.stats?.clock ?? null;
+  }
+
+  /** Everything the town has been told (the log card, behind the bell). */
+  readonly notices = new Notices();
+  /** What is going wrong, found every so often (see ui/advisor.ts); it tells the event bus, and the log listens. */
+  private advisor = new Advisor((type, e) => this.world.events.emit(type, e));
+  private advisedAt = 0;
+  private logKind: NoticeKind | 'all' = 'all';
+  private lastLog = '';
+
+  /** Listen to the event bus: the advisor's problems go into the log, and the new ones are shown. */
+  private listen(): void {
+    const ev = this.world.events;
+    ev.on('advice', (a) => { this.notices.add('advisor', `${a.title}. ${a.text}`, this.clock(), a.at, a.id); this.toast(`Advisor: ${a.title}. Open the news (bell) for more.`); });
+    ev.on('solved', (a) => this.notices.solve(a.id));
+    $('logBtn').addEventListener('click', () => this.sheet('log'));
+    $('log').addEventListener('click', (e) => {
+      const t = e.target as HTMLElement, k = t.closest<HTMLElement>('[data-kind]'), at = t.closest<HTMLElement>('[data-at]');
+      if (k) { this.logKind = k.dataset.kind as NoticeKind | 'all'; this.renderLog(); }
+      if (at) { const [x, y] = at.dataset.at!.split(',').map(Number); this.showAt?.({ x, y }); }
+    });
+  }
+
+  /** Look the town over (every 15 seconds or so, once the simulation has reported). */
+  private runAdvisor(cash: number, rate: number | null): void {
+    const now = performance.now();
+    if (!this.stats || now - this.advisedAt < 15_000) return;
+    this.advisedAt = now;
+    this.advisor.update(advise(this.world, {
+      edgeRatio: this.edgeRatio, edgeVol: this.edgeVol, edges: this.edgeOrder(),
+      jNodes: this.junctions?.nodes ?? null, jDelay: this.jDelay, jQueue: this.jQueue,
+      mood: this.mood ?? this.world.economy.mood(), cash, rate,
+    }), now);
+  }
+
+  /** The log card: the advisor's standing problems, then the news, filtered by kind. */
+  private renderLog(): void {
+    const open = !$('log').classList.contains('hidden'), n = this.notices;
+    if (open) n.markSeen();
+    const unseen = n.unseen();
+    $('logBtn').dataset.count = unseen ? String(Math.min(99, unseen)) : '';
+    if (!open) return;
+    const key = `${n.version}|${this.logKind}|${this.advisor.current.map((a) => a.id).join()}`;
+    if (key === this.lastLog) return;
+    this.lastLog = key;
+    const safe = (t: string) => t.replace(/[<>&]/g, '');
+    const show = (at?: { x: number; y: number }) => (at ? `<button class="show" data-at="${Math.round(at.x)},${Math.round(at.y)}">Show</button>` : '');
+    const color = Object.fromEntries(NOTICE_KINDS.map((k) => [k.id, k.color]));
+    const now = this.advisor.current.length
+      ? this.advisor.current.map((a) => `<div class="advice"><p><b>${a.title}.</b> ${a.text}</p>${show(a.at)}</div>`).join('')
+      : '<p class="hint">Nothing needs your attention right now.</p>';
+    const chips = [{ id: 'all', name: 'All', color: '' }, ...NOTICE_KINDS].map((k) => `<button data-kind="${k.id}"${k.id === this.logKind ? ' class="on"' : ''}>${k.color ? `<i class="dot" style="background:${k.color}"></i>` : ''}${k.name}</button>`).join('');
+    const list = n.list.filter((x) => this.logKind === 'all' || x.kind === this.logKind);
+    const items = list.length ? list.map((x) => `<div class="item${x.solved ? ' solved' : ''}"><i class="dot" style="background:${color[x.kind]}"></i><div><small>${x.clock === null ? '' : clockLabel(x.clock)}${x.solved ? ' · sorted out' : ''}</small><p>${safe(x.text)}</p></div>${show(x.at)}</div>`).join('')
+      : '<p class="hint">Nothing yet.</p>';
+    $('log').innerHTML = `<h3>News</h3><h4>The advisor says</h4>${now}<div class="chips">${chips}</div>${items}`;
   }
   private nextNews(): void {
     const n = this.newsQueue.shift();
@@ -795,6 +913,8 @@ export class Hud {
     const cash = this.money ? this.money.cash : e.cash;
     // What the treasury is doing: per real hour online, yesterday's balance alone.
     const rate = this.money ? flowNet(this.money.hour) : e.yesterday ? ledgerNet(e.yesterday) : null;
+    this.runAdvisor(cash, rate);
+    this.renderLog();
     $('statRate').textContent = rate === null ? '' : `${rate < 0 ? '−' : '+'}$${fmt(Math.abs(rate))}${this.money ? '/hour' : ' yesterday'}`;
     $('statRate').classList.toggle('minus', (rate ?? 0) < 0);
     const town = this.goals?.town;
@@ -811,9 +931,10 @@ export class Hud {
     const dm = this.world.growth.demand;
     for (const [id, v] of [['demR', dm.r], ['demC', dm.c], ['demO', dm.o], ['demI', dm.i]] as const) ($(id) as HTMLElement).style.height = `${3 + Math.max(0, Math.min(1, v)) * 97}%`;
     const pc = (v: number) => `${Math.round(Math.max(0, v) * 100)}%`;
-    $('demand').dataset.tip = `Demand: how much the region wants more of each kind of building. Residential ${pc(dm.r)}, Commercial ${pc(dm.c)}, Office ${pc(dm.o)}, Industrial ${pc(dm.i)}. Zone frontage for whatever is high and it gets built.`;
+    $('demand').dataset.tip = `Demand: how much the region wants more of each kind of building. Residential ${pc(dm.r)}, Commercial ${pc(dm.c)}, Office ${pc(dm.o)}, Industrial ${pc(dm.i)}. Zone frontage for whatever is high and it gets built. Click for why.`;
     $('statApproval').classList.toggle('low', e.approval < 35);
     this.renderApproval();
+    this.renderInsight();
     $('approvalStat').dataset.tip = this.money
       ? `Approval: how content the region's residents are, out of 100%. It follows traffic speed, homes beside highways or lost to bulldozers, and whether customers can reach the shops. The city grows faster when it is high. Click for what is behind it.`
       : `Approval: how content residents are, out of 100%. Commuters ${Math.round(e.parts.commuters)} (traffic speed), neighbourhoods ${Math.round(e.parts.neighbourhoods)} (homes by highways, demolitions), business ${Math.round(e.parts.business)} (customers reaching shops). The city grows faster when it is high; below 25% the council blocks highways. Click for what is behind it.`;
@@ -823,7 +944,7 @@ export class Hud {
     $('careerStat').classList.toggle('hidden', !c);
     const L = this.world.living, total = L.bands[0] + L.bands[1] + L.bands[2];
     $('statWealth').textContent = total ? `${L.bands[2].toLocaleString()} (${Math.round((L.bands[2] / total) * 100)}%)` : '–';
-    $('wealthStat').title = `Households by income: ${L.bands[2].toLocaleString()} high, ${L.bands[1].toLocaleString()} middle, ${L.bands[0].toLocaleString()} low. Average desirability ${Math.round(L.desirability)}. Richer households pay more tax, and leave if the place gets worse.`;
+    $('wealthStat').title = `Households by income: ${L.bands[2].toLocaleString()} high, ${L.bands[1].toLocaleString()} middle, ${L.bands[0].toLocaleString()} low. Average desirability ${Math.round(L.desirability)}. Richer households pay more tax, and leave if the place gets worse. Click for what makes people happy here (H).`;
     $('servicesStat').classList.toggle('hidden', !this.world.plots);
     if (this.world.plots) {
       const cov = L.coverage();
