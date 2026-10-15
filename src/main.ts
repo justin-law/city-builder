@@ -240,7 +240,7 @@ window.addEventListener('keydown', (e: KeyboardEvent) => { if ((e.key === 'm' ||
 function soloGoals(hourly: boolean): void {
   const plots = world.plots;
   if (!plots || online) return;
-  if (hourly) for (const n of world.goals.hour([plots.me], (_p, cash, influence) => { world.economy.earn(cash, 'deals'); plots.grant(plots.me, influence); })) hud.news(n.text);
+  if (hourly) for (const n of world.goals.hour([plots.me], (_p, cash, influence) => { world.economy.earn(cash, 'deals'); plots.grant(plots.me, influence); })) hud.news(n.text, 'progress');
   hud.goals = world.goals.view(plots.me);
 }
 

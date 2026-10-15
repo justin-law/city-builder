@@ -1,0 +1,45 @@
+import { describe, expect, it } from 'vitest';
+import { advise, Advisor, type Advice, type Readings } from '../src/ui/advisor';
+import { kindOf } from '../src/ui/notices';
+import { World } from '../src/world/world';
+
+const calm = (over: Partial<Readings> = {}): Readings => ({
+  edgeRatio: null, edgeVol: null, edges: [], jNodes: null, jDelay: null, jQueue: null,
+  mood: { approval: 60, parts: { commuters: 60, neighbourhoods: 60, business: 60 }, speedKmh: 40, nearHighway: 0, grief: 0, shops: 0, shopsEmpty: 0, shopsFull: 0 },
+  cash: 1_000_000, rate: 100, ...over,
+});
+
+describe('advisor', () => {
+  it('has nothing to say about an empty map', () => {
+    expect(advise(new World(), calm())).toEqual([]);
+  });
+
+  it('notices an empty treasury and low approval, worst first', () => {
+    const w = new World();
+    const ids = advise(w, calm({ cash: -5, mood: { ...calm().mood, approval: 20 } })).map((a) => a.id);
+    expect(ids).toEqual(['broke', 'approval']);
+  });
+
+  it('tells a problem once, says when it is solved, and keeps quiet if it comes straight back', () => {
+    const told: string[] = [];
+    const adv = new Advisor((type, e) => told.push(`${type}:${e.id}`), 1000);
+    const a: Advice = { id: 'broke', topic: 'money', title: 'Broke', text: '' };
+    adv.update([a], 0);
+    adv.update([a], 100);
+    adv.update([], 200);
+    adv.update([a], 500); // (back within the quiet spell: not told, so never "solved" either)
+    adv.update([], 600);
+    adv.update([a], 5000);
+    expect(told).toEqual(['advice:broke', 'solved:broke', 'advice:broke']);
+  });
+});
+
+describe('news kinds', () => {
+  it('sorts news by its words', () => {
+    expect(kindOf('Your town is now a Village! The region sends $50k and 10 influence.')).toBe('progress');
+    expect(kindOf('Request met: $120k and 8 influence.')).toBe('progress');
+    expect(kindOf('Day closed: deficit of $1,200. Upkeep alone was $900.')).toBe('money');
+    expect(kindOf('Sam is here.')).toBe('people');
+    expect(kindOf('People want to move here, but no frontage is zoned residential.')).toBe('city');
+  });
+});

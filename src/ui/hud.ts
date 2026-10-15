@@ -23,6 +23,8 @@ import { lockReason, tileKey } from '../world/unlocks';
 import { MAP_VIEWS, type MapView } from './towns';
 import { demandHtml, happiness, happinessHtml, type Legend } from './insight';
 import { shortcutsHtml } from './shortcuts';
+import { advise, Advisor } from './advisor';
+import { kindOf, NOTICE_KINDS, Notices, type NoticeKind } from './notices';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 /** The cards that open on the right, one at a time (the inspector shares the spot). */
@@ -37,7 +39,7 @@ const BUILD_SECTIONS: { name: string; blurb: string; icon: string; kinds: (Build
   { name: 'Industry', blurb: 'Warehouses and factories', icon: '<path d="M2.500 17V9l5 3V9l5 3V4h4v13z"/>', kinds: ['warehouse', 'factory'] },
 ];
 
-const SHEETS = ['cityStats', 'players', 'ledger', 'approval', 'happiness', 'demandCard', 'keys'] as const;
+const SHEETS = ['cityStats', 'players', 'ledger', 'approval', 'happiness', 'demandCard', 'keys', 'log'] as const;
 const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
 export function clockLabel(t: number): string {
@@ -92,6 +94,7 @@ export class Hud {
 
   constructor(private readonly world: World, private readonly tools: Tools, private readonly setSpeed: (s: number) => void, private readonly setView: (v: MapView) => void) {
     this.buildPalette();
+    this.listen();
     tools.locked = (key) => this.lockOf(key);
     // (on a phone only the speed it runs at shows: tapping it opens the others, and choosing one closes them again)
     const time = document.querySelector<HTMLElement>('#topbar .time')!, phone = () => window.matchMedia('(max-width: 720px)').matches;
@@ -495,6 +498,7 @@ export class Hud {
     this.renderLedger();
     this.renderApproval();
     this.renderInsight(true);
+    this.renderLog();
   }
 
   private lastInsight = '';
@@ -573,9 +577,73 @@ export class Hud {
 
   /** City news (growth, deals) queue up instead of overwriting each other. */
   private newsQueue: string[] = [];
-  news(text: string): void {
+  /** City news: shown in turn, and kept in the log under its kind (a guess from the words, if not given). */
+  news(text: string, kind: NoticeKind = kindOf(text)): void {
+    this.notices.add(kind, text, this.clock());
+    this.toast(text);
+  }
+  private toast(text: string): void {
     this.newsQueue.push(text);
     if (!$('toast').classList.contains('show')) this.nextNews();
+  }
+  private clock(): number | null {
+    return this.stats?.clock ?? null;
+  }
+
+  /** Everything the town has been told (the log card, behind the bell). */
+  readonly notices = new Notices();
+  /** What is going wrong, found every so often (see ui/advisor.ts); it tells the event bus, and the log listens. */
+  private advisor = new Advisor((type, e) => this.world.events.emit(type, e));
+  private advisedAt = 0;
+  private logKind: NoticeKind | 'all' = 'all';
+  private lastLog = '';
+
+  /** Listen to the event bus: the advisor's problems go into the log, and the new ones are shown. */
+  private listen(): void {
+    const ev = this.world.events;
+    ev.on('advice', (a) => { this.notices.add('advisor', `${a.title}. ${a.text}`, this.clock(), a.at, a.id); this.toast(`Advisor: ${a.title}. Open the news (bell) for more.`); });
+    ev.on('solved', (a) => this.notices.solve(a.id));
+    $('logBtn').addEventListener('click', () => this.sheet('log'));
+    $('log').addEventListener('click', (e) => {
+      const t = e.target as HTMLElement, k = t.closest<HTMLElement>('[data-kind]'), at = t.closest<HTMLElement>('[data-at]');
+      if (k) { this.logKind = k.dataset.kind as NoticeKind | 'all'; this.renderLog(); }
+      if (at) { const [x, y] = at.dataset.at!.split(',').map(Number); this.showAt?.({ x, y }); }
+    });
+  }
+
+  /** Look the town over (every 15 seconds or so, once the simulation has reported). */
+  private runAdvisor(cash: number, rate: number | null): void {
+    const now = performance.now();
+    if (!this.stats || now - this.advisedAt < 15_000) return;
+    this.advisedAt = now;
+    this.advisor.update(advise(this.world, {
+      edgeRatio: this.edgeRatio, edgeVol: this.edgeVol, edges: this.edgeOrder(),
+      jNodes: this.junctions?.nodes ?? null, jDelay: this.jDelay, jQueue: this.jQueue,
+      mood: this.mood ?? this.world.economy.mood(), cash, rate,
+    }), now);
+  }
+
+  /** The log card: the advisor's standing problems, then the news, filtered by kind. */
+  private renderLog(): void {
+    const open = !$('log').classList.contains('hidden'), n = this.notices;
+    if (open) n.markSeen();
+    const unseen = n.unseen();
+    $('logBtn').dataset.count = unseen ? String(Math.min(99, unseen)) : '';
+    if (!open) return;
+    const key = `${n.version}|${this.logKind}|${this.advisor.current.map((a) => a.id).join()}`;
+    if (key === this.lastLog) return;
+    this.lastLog = key;
+    const safe = (t: string) => t.replace(/[<>&]/g, '');
+    const show = (at?: { x: number; y: number }) => (at ? `<button class="show" data-at="${Math.round(at.x)},${Math.round(at.y)}">Show</button>` : '');
+    const color = Object.fromEntries(NOTICE_KINDS.map((k) => [k.id, k.color]));
+    const now = this.advisor.current.length
+      ? this.advisor.current.map((a) => `<div class="advice"><p><b>${a.title}.</b> ${a.text}</p>${show(a.at)}</div>`).join('')
+      : '<p class="hint">Nothing needs your attention right now.</p>';
+    const chips = [{ id: 'all', name: 'All', color: '' }, ...NOTICE_KINDS].map((k) => `<button data-kind="${k.id}"${k.id === this.logKind ? ' class="on"' : ''}>${k.color ? `<i class="dot" style="background:${k.color}"></i>` : ''}${k.name}</button>`).join('');
+    const list = n.list.filter((x) => this.logKind === 'all' || x.kind === this.logKind);
+    const items = list.length ? list.map((x) => `<div class="item${x.solved ? ' solved' : ''}"><i class="dot" style="background:${color[x.kind]}"></i><div><small>${x.clock === null ? '' : clockLabel(x.clock)}${x.solved ? ' · sorted out' : ''}</small><p>${safe(x.text)}</p></div>${show(x.at)}</div>`).join('')
+      : '<p class="hint">Nothing yet.</p>';
+    $('log').innerHTML = `<h3>News</h3><h4>The advisor says</h4>${now}<div class="chips">${chips}</div>${items}`;
   }
   private nextNews(): void {
     const n = this.newsQueue.shift();
@@ -772,6 +840,8 @@ export class Hud {
     const cash = this.money ? this.money.cash : e.cash;
     // What the treasury is doing: per real hour online, yesterday's balance alone.
     const rate = this.money ? flowNet(this.money.hour) : e.yesterday ? ledgerNet(e.yesterday) : null;
+    this.runAdvisor(cash, rate);
+    this.renderLog();
     $('statRate').textContent = rate === null ? '' : `${rate < 0 ? '−' : '+'}$${fmt(Math.abs(rate))}${this.money ? '/hour' : ' yesterday'}`;
     $('statRate').classList.toggle('minus', (rate ?? 0) < 0);
     const town = this.goals?.town;

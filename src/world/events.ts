@@ -10,6 +10,10 @@ export interface GameEvents {
   objective: { player: string; kind: string; want: number; cash: number; influence: number };
   /** The residents' request was met and paid for. */
   request: { player: string; kind: string; want: number; cash: number; influence: number };
+  /** The advisor spotted a problem (ui/advisor.ts): `id` names it, so it is told once while it lasts. */
+  advice: { id: string; topic: string; title: string; text: string; at?: { x: number; y: number } };
+  /** The advisor's problem has gone away. */
+  solved: { id: string; topic: string; title: string };
 }
 
 type Listener<T> = (e: T) => void;
