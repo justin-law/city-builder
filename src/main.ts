@@ -43,6 +43,7 @@ import { Career } from './world/career';
 import { DAY_START, MAP_HALF } from './config';
 import { fromSave, getSave, listSaves, putSave, toSave, type SaveData } from './world/save';
 import { World } from './world/world';
+import { judge, scenarioById, scenarioView, SCENARIOS, type CityFacts } from './world/scenarios';
 import { restore, snapshot, UndoHistory } from './world/undo';
 
 const view = new View(document.getElementById('game')!);
@@ -222,6 +223,27 @@ sizeMap(mapSize);
 window.addEventListener('resize', () => sizeMap(mapSize)); // (a window opened hidden starts at no size at all)
 document.getElementById('mapSize')!.addEventListener('click', () => sizeMap(mapSize + 1));
 window.addEventListener('keydown', (e: KeyboardEvent) => { if ((e.key === 'm' || e.key === 'M') && !(e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) && !e.ctrlKey && !e.metaKey) sizeMap(mapSize + 1); });
+/** The city in figures, for a scenario to judge (world/scenarios.ts). */
+function cityFacts(): CityFacts {
+  const c = world.census(), s = hud.stats;
+  return {
+    households: c.houses, jobs: c.jobs, approval: world.economy.approval, tripMin: (s?.avgTrip ?? 0) / 60, speedKmh: world.economy.speedEma * 3.6,
+    cash: world.economy.cash, desire: world.plots ? world.goals.town(world.plots.me).desire : world.living.desirability,
+    tier: world.plots ? world.goals.tierOf(world.plots.me) : 0, highwayKm: world.career?.highwayKm ?? 0, displaced: world.career?.displaced ?? 0,
+  };
+}
+/** Where the scenario stands (for its card), and, once its deadline has passed, its verdict. */
+function scenarioTick(hourly: boolean): void {
+  const st = world.scenario;
+  if (!st || online) { hud.scenario = null; return; }
+  const f = cityFacts(), clock = clockNow();
+  const stars = hourly ? judge(st, f, clock) : null;
+  hud.scenario = scenarioView(st, f, clock);
+  if (stars === null) return;
+  try { if (stars > Number(localStorage.getItem(`oml-stars:${st.id}`) ?? -1)) localStorage.setItem(`oml-stars:${st.id}`, String(stars)); } catch { /* (no storage) */ }
+  if (st.id !== 'moses') hud.showScenarioEnd(st.id); // (the career has its own verdict, which shows the stars)
+}
+
 /** The Region alone: the same tiers and requests as online, paid into the city's own treasury. */
 function soloGoals(hourly: boolean): void {
   const plots = world.plots;
@@ -241,6 +263,7 @@ worker.onmessage = (e: MessageEvent<FromWorker>) => {
     send({ type: 'return', buf: m.buf }, [m.buf]);
   } else if (m.type === 'stats') {
     hud.stats = m.stats;
+    scenarioTick(false);
     hud.occupancy = m.occupancy;
     hud.edgeRatio = m.edgeRatio;
     hud.edgeVol = m.edgeVol;
@@ -281,8 +304,10 @@ world.economy.onHour = (h) => {
   if (world.career) {
     const ended = world.career.ended;
     for (const n of world.career.hour(h * 3600, world.economy.parts.commuters)) hud.news(n);
+    scenarioTick(false);
     if (!ended && world.career.ended) hud.showVerdict();
   }
+  scenarioTick(true);
 };
 world.economy.onDay = (l) => {
   putSave('autosave', toSave(world, mode, clockNow())).catch(() => {});
@@ -423,11 +448,12 @@ const showLoading = (text: string) => {
   bootBody.innerHTML = `<div class="loading">${text}</div><div class="bar"><i></i></div>`;
   return new Promise((r) => setTimeout(r, 50)); // let the browser paint it before the heavy lifting
 };
-async function mainMenu(): Promise<{ slot?: string; mode?: string }> {
+async function mainMenu(): Promise<{ slot?: string; mode?: string; scenario?: string }> {
   const saves = await listSaves().catch(() => []);
   const names: Record<string, string> = { sandbox: 'Sprawlville', moses: 'Master Builder', blank: 'Blank map', region: 'The Region', tutorial: 'Tutorial town' };
   const when = (t: number) => new Date(t).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
   const btn = (attr: string, title: string, sub: string) => `<button ${attr}><b>${title}</b><span>${sub}</span></button>`;
+  const best = (id: string) => { let n = -1; try { n = Number(localStorage.getItem(`oml-stars:${id}`) ?? -1); } catch { /* (no storage) */ } return n < 0 ? '' : `Best: ${'★'.repeat(n)}${'☆'.repeat(3 - n)}`; };
   // Online play is the game; playing alone (a sandbox, and a place to learn the tools) is one step behind it.
   const front = `<div class="menu">
     ${btn('data-mode="online" class="go"', 'Play online', 'One shared region, built by everyone who joins. Claim a plot and start your town.')}
@@ -441,6 +467,7 @@ async function mainMenu(): Promise<{ slot?: string; mode?: string }> {
     ${btn('data-mode="moses"', 'Master Builder career', 'Push expressways through Old Harbor before your political capital runs out.')}
     ${btn('data-mode="region"', 'The Region, alone', 'The online map with nobody else on it: a quiet place to try plots, zoning and utilities.')}
     ${btn('data-mode="blank"', 'Blank map', 'Empty land, a river and the sea. Build from scratch.')}
+    ${SCENARIOS.filter((sc) => sc.id !== 'moses').map((sc) => btn(`data-mode="${sc.mode}" data-scenario="${sc.id}"`, `Scenario: ${sc.name}`, `${sc.blurb} ${best(sc.id)}`)).join('')}
     ${btn('data-back class="back"', 'Back', 'To the main menu.')}
   </div>`;
   bootBody.innerHTML = front;
@@ -449,13 +476,15 @@ async function mainMenu(): Promise<{ slot?: string; mode?: string }> {
     if (!b) return;
     if ('more' in b.dataset) bootBody.innerHTML = more;
     else if ('back' in b.dataset) bootBody.innerHTML = front;
-    else resolve(b.dataset.slot ? { slot: b.dataset.slot } : { mode: b.dataset.mode });
+    else resolve(b.dataset.slot ? { slot: b.dataset.slot } : { mode: b.dataset.mode, scenario: b.dataset.scenario });
   }));
 }
 let slot = params.get('load');
+/** A scenario to play on this map (the career always is one). */
+let scenario: string | null = params.get('scenario');
 if (!slot && !params.has('mode') && !params.has('blank')) {
   const choice = await mainMenu();
-  if (choice.slot) slot = choice.slot; else mode = choice.mode ?? 'sandbox';
+  if (choice.slot) slot = choice.slot; else { mode = choice.mode ?? 'sandbox'; scenario = choice.scenario ?? null; }
 }
 await showLoading(mode === 'online' ? 'Joining the region…' : slot ? 'Loading your city…' : mode === 'blank' ? 'Clearing the land…' : 'Building the city…');
 if (mode === 'online') {
@@ -474,7 +503,15 @@ else if (slot) {
   const d = await getSave(slot).catch(() => null);
   if (d) loadGame(d);
   else { hud.onMessage('That save could not be found; starting a new game.', true); newGame(); }
-} else newGame();
+} else {
+  newGame();
+  const sc = scenarioById(scenario ?? (mode === 'moses' ? 'moses' : null));
+  if (sc && sc.mode === mode) {
+    world.scenario = { id: sc.id, start: clockNow(), base: cityFacts() };
+    if (sc.id !== 'moses') setTimeout(() => hud.news(`${sc.name}: ${sc.blurb} You have ${sc.days} days.`), 600);
+  }
+}
+scenarioTick(false);
 const tut = tutorialAt as { x: number; y: number } | null; // (set by newGame)
 view.target = tut ? { x: tut.x + 100, y: tut.y } : mode === 'region' || mode === 'online' ? { ...DOWNTOWN } : { x: 40, y: 0 };
 if (tut) new Tutorial(world, view);

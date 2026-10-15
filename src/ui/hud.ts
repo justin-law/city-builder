@@ -20,6 +20,7 @@ import type { Money } from '../online/protocol';
 import { placeCost, roundaboutCost } from '../online/commands';
 import { TIERS, type GoalsView } from '../world/goals';
 import { lockReason, tileKey } from '../world/unlocks';
+import { scenarioById, type ScenarioView } from '../world/scenarios';
 import { MAP_VIEWS, type MapView } from './towns';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -137,7 +138,7 @@ export class Hud {
       const t = e.target as HTMLElement;
       if (t.id === 'modal') { $('modal').classList.add('hidden'); return; }
       const b = t.closest<HTMLElement>('[data-mode]');
-      if (b) location.search = `?mode=${b.dataset.mode}`;
+      if (b) location.search = `?mode=${b.dataset.mode}${b.dataset.scenario ? `&scenario=${b.dataset.scenario}` : ''}`;
       const ld = t.closest<HTMLElement>('[data-load]');
       if (ld) location.search = `?load=${ld.dataset.load}`;
       const pg = t.closest<HTMLElement>('[data-page]');
@@ -532,6 +533,36 @@ export class Hud {
     el.innerHTML = html;
   }
 
+  /** The scenario being played (set by main, alone only), shown on its own card. */
+  scenario: ScenarioView | null = null;
+  private lastScenario = '';
+
+  private renderScenario(): void {
+    const v = this.scenario, el = $('scenario');
+    el.classList.toggle('hidden', !v);
+    if (!v) return;
+    const stars = (n: number) => `<span class="stars">${'★'.repeat(n)}${'☆'.repeat(3 - n)}</span>`;
+    const days = Math.floor(v.left / 86400), hours = Math.floor((v.left % 86400) / 3600);
+    const html = `<div class="head"><span><h4>Scenario</h4><b>${v.name}</b></span><small>${v.done ? 'judged' : `${days ? `${days} d ` : ''}${hours} h left`}</small></div>
+      <div class="need">${v.goals.map((g) => `<span title="${g.next ? `Next star at ${g.next}` : 'Three stars'}">${g.label}</span><b>${g.value} ${stars(g.stars)}</b>`).join('')}</div>
+      <p class="hint" style="margin:5px 0 0">${v.done ? 'Result' : 'Rating now'}: ${stars(v.stars)} (your weakest goal decides).</p>`;
+    if (html === this.lastScenario) return;
+    this.lastScenario = html;
+    el.innerHTML = html;
+  }
+
+  /** The scenario's deadline has passed: its result. */
+  showScenarioEnd(id: string): void {
+    const v = this.scenario, sc = scenarioById(id);
+    if (!v || !sc) return;
+    const stars = (n: number) => `${'★'.repeat(n)}${'☆'.repeat(3 - n)}`;
+    const title = ['Not this time', 'One star', 'Two stars', 'Three stars!'][v.stars];
+    $('modalCard').innerHTML = `<h2>${title}</h2><p>${sc.name}: ${stars(v.stars)}. The rating is your weakest goal's.</p><div class="score">
+      ${v.goals.map((g) => `<div class="row"><span>${g.label}</span><b>${g.value} ${stars(g.stars)}</b></div>`).join('')}
+    </div><div class="acts"><button data-close>Keep building</button><button data-mode="${sc.mode}" data-scenario="${sc.id}" class="on">Try again</button></div>`;
+    $('modal').classList.remove('hidden');
+  }
+
   /** Why a tool can't be used yet, by its unlock key (world/unlocks.ts): the tier comes from the goals card, which online is the server's. */
   lockOf(key: string | null): string | null {
     if (!this.world.plots || this.world.economy.unlimited || this.goals?.veteran) return null;
@@ -656,6 +687,7 @@ export class Hud {
       <div class="row"><span>Tolls collected</span><b>$${fmt(c.tolls)}</b></div>
       <div class="row"><span>Treasury</span><b>$${fmt(e.cash)}</b></div>
       <div class="row"><span>Political capital</span><b>${Math.floor(c.capital)}</b></div>
+      ${this.scenario ? `<div class="row"><span>Rating</span><b>${'★'.repeat(this.scenario.stars)}${'☆'.repeat(3 - this.scenario.stars)}</b></div>` : ''}
     </div><div class="acts"><button data-close>Keep building</button><button data-mode="moses" class="on">New career</button></div>`;
     $('modal').classList.remove('hidden');
   }
@@ -770,6 +802,7 @@ export class Hud {
     $('popBtn').dataset.tip = `Households${town && this.money ? ' on your land' : ' in the city'}. Click for traffic and other figures.`;
     $('cityNote').textContent = this.money ? 'Traffic figures are for the whole region.' : '';
     this.renderGoals();
+    this.renderScenario();
     this.renderLocks();
     this.renderLegend();
     $('statCash').textContent = e.unlimited && !this.money ? 'Unlimited' : `$${fmt(cash)}`;

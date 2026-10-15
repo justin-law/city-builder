@@ -43,7 +43,7 @@ html, body { font: 500 13.5px/1.4 var(--font); }
   border: 1px solid rgba(255, 255, 255, 0.95); border-radius: 9px; box-shadow: var(--shadow); }
 #topbar .group, #leftcol .panel, #dock, #tray, #camera, .sheet, #help { border-radius: 9px; }
 h3, #modal h2, .sheet h3, #help h3 { font-family: var(--cond); font-weight: 700; letter-spacing: 0.03em; text-transform: uppercase; }
-#goals h4, #legend h4, .deal h4, .cap { font: 700 11px/1.2 var(--cond); letter-spacing: 0.12em; text-transform: uppercase; color: var(--muted); }
+#goals h4, #scenario h4, #legend h4, .deal h4, .cap { font: 700 11px/1.2 var(--cond); letter-spacing: 0.12em; text-transform: uppercase; color: var(--muted); }
 .deal h4 { color: var(--sky); }
 
 /* Buttons: white keys. Whatever is on is a highway guide sign. */
@@ -154,9 +154,9 @@ button.stat:active { transform: none; box-shadow: var(--inset); }
 .row + .row { border-top: 1px solid rgba(36, 62, 92, 0.13); }
 .row b { font-weight: 600; }
 .hint { color: var(--muted); }
-#goals .head b { font: 700 21px/1.05 var(--cond); letter-spacing: 0.04em; text-transform: uppercase; color: var(--ink); }
+#scenario .head b, #goals .head b { font: 700 21px/1.05 var(--cond); letter-spacing: 0.04em; text-transform: uppercase; color: var(--ink); }
 #goals .ask, #goals .objs, #players .me { border-top: 1px solid rgba(36, 62, 92, 0.18); }
-#goals .need b, #ledger td.n { font-family: var(--cond); font-size: 14px; letter-spacing: 0.03em; }
+#goals .need b, #scenario .need b, #ledger td.n { font-family: var(--cond); font-size: 14px; letter-spacing: 0.03em; }
 .meter { height: 7px; border-radius: 4px; background: #d3deea; box-shadow: var(--inset); }
 .meter i { border-radius: 4px; background: linear-gradient(180deg, #4cc47c, #1c9450); }
 #approval .part { padding: 9px 0 8px; border-top: 1px solid rgba(36, 62, 92, 0.18); }

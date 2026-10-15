@@ -13,6 +13,7 @@ import { Goals } from './goals';
 import { EventBus } from './events';
 import { CityStats } from './stats';
 import { lockReason, UNLOCKS, type UnlockTable } from './unlocks';
+import type { ScenarioState } from './scenarios';
 import { centreOf, curveSamples, roadOverLot } from './buildings';
 import { convertAlong, convertShare, offRoads, surface } from './overlaps';
 import { attachRamps } from '../net/auxLanes';
@@ -61,6 +62,8 @@ export class World {
   unlocks: UnlockTable = UNLOCKS;
   /** Set in the Master Builder scenario. */
   career: Career | null = null;
+  /** The scenario being played, if any (scenarios.ts). */
+  scenario: ScenarioState | null = null;
   /** Land ownership, in the shared region only (elsewhere you may build anywhere). */
   plots: Plots | null = null;
   /** Which design of downtown this region has (the shared region only; see region.ts). */
@@ -297,7 +300,7 @@ export class World {
   }
 
   saveState() {
-    return { seed: this.seed, nextRoute: this.nextRoute, plots: this.plots?.save() ?? null, terrain: [...terrainStamps()] as Stamp[] | undefined, goals: this.goals.save() as ReturnType<Goals['save']> | undefined, downtown: this.downtownDesign as number | undefined, unlocks: 1 as number | undefined };
+    return { seed: this.seed, nextRoute: this.nextRoute, plots: this.plots?.save() ?? null, terrain: [...terrainStamps()] as Stamp[] | undefined, goals: this.goals.save() as ReturnType<Goals['save']> | undefined, downtown: this.downtownDesign as number | undefined, unlocks: 1 as number | undefined, scenario: this.scenario ?? undefined };
   }
 
   loadState(o: ReturnType<World['saveState']>): void {
@@ -309,6 +312,7 @@ export class World {
     // A save from before tools were locked by tier: every town already founded keeps every tool.
     if (this.plots && !o.unlocks) for (const who of new Set(this.plots.owner.values())) this.goals.grandfather(who);
     this.downtownDesign = o.downtown ?? (o.plots ? 1 : 0);
+    this.scenario = o.scenario ?? null;
   }
 
   // ------------------------------------------------------------ transit
