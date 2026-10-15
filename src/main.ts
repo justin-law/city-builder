@@ -219,6 +219,7 @@ const sizeMap = (k: number) => {
   try { localStorage.setItem('mapSize', String(MAP_SIZES[mapSize])); } catch { /* (no storage) */ }
 };
 sizeMap(mapSize);
+window.addEventListener('resize', () => sizeMap(mapSize)); // (a window opened hidden starts at no size at all)
 document.getElementById('mapSize')!.addEventListener('click', () => sizeMap(mapSize + 1));
 window.addEventListener('keydown', (e: KeyboardEvent) => { if ((e.key === 'm' || e.key === 'M') && !(e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) && !e.ctrlKey && !e.metaKey) sizeMap(mapSize + 1); });
 /** The Region alone: the same tiers and requests as online, paid into the city's own treasury. */

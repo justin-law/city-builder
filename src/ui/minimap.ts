@@ -95,6 +95,7 @@ export class Minimap {
   /** Draw the map with the camera's patch of ground on it. Cheap: call it a few times a second. */
   draw(): void {
     if (!this.canvas.getClientRects().length) return; // hidden (a phone with the map closed)
+    if (this.size < 1) return; // sized while the window had no size (a hidden tab): drawImage would throw and stop the frame loop
     if (this.stale) { this.stale = false; this.drawBase(); }
     const g = this.g, b = this.view.groundBounds();
     g.clearRect(0, 0, this.size, this.size);
