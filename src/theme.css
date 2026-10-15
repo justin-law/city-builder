@@ -367,3 +367,7 @@ body #boot .scene { filter: drop-shadow(0 8px 12px rgba(14, 30, 52, 0.3)); }
 #goals .tabs { display: flex; gap: 3px; margin: 8px 0 2px; }
 #goals .tabs button { flex: 1; padding: 3px 4px; font: 700 11px/1.2 var(--cond); letter-spacing: 0.05em; text-transform: uppercase; white-space: nowrap; }
 #goals .tabs + .ask, #goals .tabs + .objs { border-top: 0; margin-top: 4px; padding-top: 2px; }
+/* A box being dragged over the map (Shift and drag, or the Area switch): everything in it is taken at once. */
+#areaBox { position: fixed; display: none; z-index: 4; pointer-events: none; border: 2px dashed #ffe066; background: rgba(255, 224, 102, 0.12); border-radius: 3px; }
+#areaBox.bad { border-color: #ff6a5a; background: rgba(255, 106, 90, 0.12); }
+#areaBtn.on { background: #ffe066; color: var(--ink); }

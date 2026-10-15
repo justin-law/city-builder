@@ -1,6 +1,6 @@
 import { toolKey } from '../world/unlocks';
 import { zoneWord } from '../world/growth';
-import { setZone, zoneable, zoneNote, zoneOf, ZONES, zoneSpan, zoneStretch, type ZoneId } from '../world/zoning';
+import { setZone, zoneable, zoneNote, zoneOf, ZONE_MAX, ZONES, zoneSpan, zoneStretch, type ZoneId } from '../world/zoning';
 import { buildRoadGeometry, markingMaterial } from '../render/roadMesh';
 import { toonMaterial } from '../render/toon';
 import { PLOT_CLASSES } from '../world/plots';
@@ -36,6 +36,10 @@ export const JUNCTION_TOOLS: Record<JunctionTool, { label: string; title: string
   bigRoundabout: { label: 'Large roundabout', title: 'Click a junction: a wider ring with two lanes. Drivers going further round use the inner lane; it needs more room, and buys out what is in the way.' },
 };
 const isJunctionTool = (t: ToolId): t is JunctionTool => t in JUNCTION_TOOLS;
+/** Tools that can take a box of things at once (see Tools.areaTool). */
+const AREA_TOOLS: ToolId[] = ['bulldoze', 'zone', 'signal', 'priority', 'stop'];
+/** A box dragged on the screen, in pixels. */
+type Box = { x0: number; y0: number; x1: number; y1: number };
 /** The tools painted with a round brush: land and water, and hills. */
 const isBrush = (t: ToolId) => t === 'fill' || t === 'dig' || t === 'raise' || t === 'lower' || t === 'district';
 /** How big the district brush may be. */
@@ -134,6 +138,7 @@ export class Tools {
 
   setTool(t: ToolId): void {
     if (this.refused(toolKey(t, { road: this.roadType, ix: this.ixKind, zone: this.zoneType }))) return;
+    if (t !== this.tool) this.areaMode = false;
     this.tool = t;
     this.givingUp = -1;
     this.pts = [];
@@ -347,6 +352,123 @@ export class Tools {
     this.refresh();
   }
 
+  // ------------------------------------------------------------ a box of things at once
+
+  /** Use the tool on everything in a box dragged on the screen (Shift and drag, or the Area switch): bulldoze, zone, junction controls. */
+  get areaTool(): boolean {
+    return AREA_TOOLS.includes(this.tool);
+  }
+  /** The Area switch: a drag draws a box instead of panning or painting (for fingers, and for anyone without Shift). */
+  areaMode = false;
+  setAreaMode(on: boolean): void {
+    this.areaMode = on;
+    this.ev.onToolChange();
+  }
+  /** The box being dragged, in screen pixels. */
+  private box: Box | null = null;
+  private boxEl: HTMLDivElement | null = null;
+
+  private drawBox(): void {
+    const b = this.box;
+    if (!this.boxEl) {
+      this.boxEl = document.createElement('div');
+      this.boxEl.id = 'areaBox';
+      document.body.appendChild(this.boxEl);
+    }
+    const el = this.boxEl;
+    el.style.display = b ? 'block' : 'none';
+    if (!b) return;
+    el.classList.toggle('bad', this.tool === 'bulldoze');
+    Object.assign(el.style, { left: `${Math.min(b.x0, b.x1)}px`, top: `${Math.min(b.y0, b.y1)}px`, width: `${Math.abs(b.x1 - b.x0)}px`, height: `${Math.abs(b.y1 - b.y0)}px` });
+  }
+
+  /** Is a point on the map (at height h) inside the box, as seen on the screen? */
+  private inBox(b: Box, p: V2, h = 0): boolean {
+    const v = new THREE.Vector3(p.x, h, -p.y).project(this.view.camera), r = this.view.renderer.domElement.getBoundingClientRect();
+    const x = r.left + ((v.x + 1) / 2) * r.width, y = r.top + ((1 - v.y) / 2) * r.height;
+    return x >= Math.min(b.x0, b.x1) && x <= Math.max(b.x0, b.x1) && y >= Math.min(b.y0, b.y1) && y <= Math.max(b.y0, b.y1);
+  }
+
+  /** What the tool in hand would take in the box: buildings (by their middle), roads (whole, both ends inside), junctions. */
+  private areaTargets(b: Box): { buildings: Building[]; segs: RSeg[]; nodes: RNode[] } {
+    const w = this.world, net = w.net, at = (n: RNode) => this.inBox(b, n, Math.max(0, n.level) * LEVEL_H);
+    this.view.camera.updateMatrixWorld(); // (as the screen shows it, even before the next frame is drawn)
+    if (this.tool === 'bulldoze') return {
+      buildings: [...w.buildings.values()].filter((x) => this.inBox(b, centreOf(x))),
+      segs: [...net.segs.values()].filter((s) => at(net.nodes.get(s.a)!) && at(net.nodes.get(s.b)!)),
+      nodes: [],
+    };
+    if (this.tool === 'zone') return { buildings: [], nodes: [], segs: [...net.segs.values()].filter((s) => zoneable(s) && this.inBox(b, net.pointAt(s, 0.5))) };
+    return { buildings: [], segs: [], nodes: [...net.nodes.values()].filter((n) => net.segsAt(n.id).length >= 3 && !net.segsAt(n.id).some((s) => s.type === 'ring') && at(n)) };
+  }
+
+  private previewArea(b: Box): void {
+    const t = this.areaTargets(b), net = this.world.net;
+    const color = this.tool === 'bulldoze' ? BAD : this.tool === 'zone' ? (this.zoneType === 'none' ? BAD : parseInt(ZONES[this.zoneType].color.slice(1), 16)) : HILITE;
+    for (const x of t.buildings) this.lot(x, color);
+    for (const s of t.segs) this.ribbon(net.cubic(s), net.halfWidth(s) * 2 + (this.tool === 'zone' ? 30 : 2), 0, color, s);
+    for (const n of t.nodes) this.marker(n, Math.max(0, n.level) * LEVEL_H, color, 12);
+  }
+
+  /**
+   * Run fn as one edit: the world commits once at the end (one undo step), and the messages each piece
+   * would have shown are held back; returns the refusals.
+   */
+  private asOne(fn: () => void): string[] {
+    const w = this.world, ev = this.ev, say = ev.onMessage, refused: string[] = [];
+    let commits = 0;
+    w.commit = () => { commits++; };
+    ev.onMessage = (text, error) => { if (error) refused.push(text); };
+    try { fn(); } finally {
+      delete (w as { commit?: unknown }).commit; // (back to World's own)
+      ev.onMessage = say;
+    }
+    if (commits) w.commit();
+    return refused;
+  }
+
+  private applyArea(b: Box): void {
+    const t = this.areaTargets(b), w = this.world, net = w.net;
+    if (this.tool === 'zone') {
+      // Every stretch of every road in the box, as if painted along (each one checked like a stroke would be).
+      this.zonePainted = 0; this.zoneRefused = null; this.lastZoneSent = '';
+      for (const s of t.segs) {
+        const n = Math.max(1, Math.round(cubicLength(net.cubic(s)) / (ZONE_MAX / 2)));
+        const pts = Array.from({ length: n }, (_, k) => net.pointAt(s, (k + 0.5) / n)).filter((p) => this.inBox(b, p));
+        for (const p of pts) this.paintZone(p);
+      }
+      this.endZoneStroke();
+      return;
+    }
+    if (isJunctionTool(this.tool)) {
+      if (!t.nodes.length) { this.ev.onMessage('No junctions in the box.', true); return; }
+      const before = t.nodes.map((n) => n.control);
+      const refused = this.asOne(() => { for (const n of t.nodes) this.applyJunction(n, this.tool as JunctionTool); });
+      const done = this.remote ? t.nodes.length : t.nodes.filter((n, k) => net.nodes.get(n.id)?.control !== before[k]).length;
+      this.ev.onMessage(done ? `${JUNCTION_TOOLS[this.tool as JunctionTool].label} at ${done} junction${done === 1 ? '' : 's'}.${refused.length ? ` ${refused[0]}` : ''}` : refused[0] ?? 'Those junctions already work that way.', !done);
+      return;
+    }
+    // Bulldoze: everything in the box. Online, the server takes each piece in turn (and checks each).
+    if (this.remote) {
+      for (const x of t.buildings) this.remote({ t: 'bulldoze', p: centreOf(x) });
+      for (const s of t.segs) this.remote({ t: 'bulldoze', p: net.pointAt(s, 0.5) });
+      return;
+    }
+    const plots = w.plots, why = (p: V2, road: boolean) => (plots ? (road && plots.shared(p) ? 'That road is shared: nobody owns it, and nobody may remove it.' : null) ?? plots.landError(p) ?? plots.downtownFee(p) : null);
+    const refused: string[] = [];
+    const buildings = t.buildings.filter((x) => { const e = why(centreOf(x), false); if (e) refused.push(e); return !e; });
+    const segs = t.segs.filter((s) => { const e = why(net.pointAt(s, 0.5), true); if (e) refused.push(e); return !e; });
+    if (!buildings.length && !segs.length) { this.ev.onMessage(refused[0] ?? 'Nothing in the box to bulldoze.', true); return; }
+    const price = w.buyoutCost(buildings);
+    const err = buildings.length ? this.condemnAndPay(buildings, 0, false) : null;
+    if (err) { this.ev.onMessage(err, true); return; }
+    let metres = 0;
+    for (const s of segs) { metres += cubicLength(net.cubic(s)); net.removeSeg(s.id); }
+    w.commit();
+    const parts = [buildings.length ? `${buildings.length} building${buildings.length === 1 ? '' : 's'} bought out for $${fmt(price)}` : '', segs.length ? `${Math.round(metres).toLocaleString()} m of road` : ''].filter(Boolean);
+    this.ev.onMessage(`Bulldozed: ${parts.join(' and ')}.${refused.length ? ` Some was left: ${refused[0]}` : ''}`);
+  }
+
   /** Fingers on the map (touchscreens): one moves or acts, two move and zoom. */
   private touches = new Map<number, { x: number; y: number }>();
   private pinch: { d: number; cx: number; cy: number; a: number } | null = null;
@@ -383,7 +505,8 @@ export class Tools {
       this.twist += da;
       if (Math.abs(this.twist) > TWIST) { this.view.rotate(Math.sign(this.twist) * Math.PI / 2); this.twist = 0; }
       this.refresh();
-    } else { // a second finger arrived: whatever the first was doing (a stroke of zoning, a road point, a press and hold) is off
+    } else { // a second finger arrived: whatever the first was doing (a stroke of zoning, a road point, a press and hold, a box) is off
+      if (this.box) { this.box = null; this.drawBox(); }
       if (this.drag) this.drag.moved = true;
       this.zonePainted = 0;
       this.twist = 0;
@@ -516,6 +639,14 @@ export class Tools {
 
   private onDown = (e: PointerEvent) => {
     if (this.twoFingers(e, 'down')) return;
+    // A box of things at once: Shift and drag, or any drag with the Area switch on.
+    if (e.button === 0 && e.target === this.view.renderer.domElement && this.areaTool && (e.shiftKey || this.areaMode)) {
+      this.box = { x0: e.clientX, y0: e.clientY, x1: e.clientX, y1: e.clientY };
+      this.drag = null;
+      try { (e.target as Element).setPointerCapture?.(e.pointerId); } catch { /* (gone) */ }
+      this.drawBox();
+      return;
+    }
     this.drag = { x: e.clientX, y: e.clientY, moved: false, button: e.button, touch: e.pointerType === 'touch' };
     if (e.pointerType === 'touch' && !this.touched) { this.touched = true; this.ev.onToolChange(); }
     try { (e.target as Element).setPointerCapture?.(e.pointerId); } catch { /* (a pointer the browser no longer knows: nothing to capture) */ }
@@ -543,6 +674,7 @@ export class Tools {
 
   private onMove = (e: PointerEvent) => {
     if (this.twoFingers(e, 'move')) return;
+    if (this.box) { this.box.x1 = e.clientX; this.box.y1 = e.clientY; this.drawBox(); this.refresh(); return; }
     if (this.hold && Math.hypot(e.clientX - this.hold.x, e.clientY - this.hold.y) > 9) this.endHold();
     if (this.drag) {
       const dx = e.clientX - this.drag.x, dy = e.clientY - this.drag.y;
@@ -572,6 +704,14 @@ export class Tools {
   private onUp = (e: PointerEvent) => {
     this.endHold();
     if (this.twoFingers(e, 'up')) return;
+    if (this.box) {
+      const b = this.box;
+      this.box = null;
+      this.drawBox();
+      if (Math.abs(b.x1 - b.x0) > 6 || Math.abs(b.y1 - b.y0) > 6) this.applyArea(b);
+      this.refresh();
+      return;
+    }
     const d = this.drag;
     this.drag = null;
     if (d?.touch && this.touchMode === 'move' && this.tool !== 'inspect') { // Move mode: a finger never builds
@@ -1160,6 +1300,7 @@ export class Tools {
     for (const c of [...this.preview.children]) { (c as THREE.Mesh).geometry?.dispose(); this.preview.remove(c); }
     this.view.invalidate();
     const w = this.world;
+    if (this.box) { this.previewArea(this.box); return; }
     if (this.highlight) {
       for (const id of this.highlight.segs) {
         const s = w.net.segs.get(id);

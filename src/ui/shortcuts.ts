@@ -9,6 +9,7 @@ type Key = { keys: string; what: string; tools?: ToolId[] };
 const DRAWING: ToolId[] = ['road'];
 const IX: ToolId[] = ['interchange', 'connect'];
 const TERRAIN: ToolId[] = ['fill', 'dig'];
+const AREA: ToolId[] = ['bulldoze', 'zone', 'signal', 'priority', 'stop'];
 
 const GROUPS: { name: string; keys: Key[] }[] = [
   { name: 'Map', keys: [
@@ -29,6 +30,7 @@ const GROUPS: { name: string; keys: Key[] }[] = [
     { keys: 'B', what: 'Bulldoze' },
     { keys: '+ · −', what: 'Add or remove a lane, then click a road' },
     { keys: 'Ctrl Z · Ctrl Y', what: 'Undo · redo' },
+    { keys: 'Shift drag', what: 'A box of things at once (bulldoze, zoning, junctions)', tools: AREA },
   ] },
   { name: 'Drawing roads', keys: [
     { keys: 'C', what: 'Curved road: start, bend, end', tools: DRAWING },

@@ -520,6 +520,8 @@ export class Hud {
     $('styleOpts').classList.toggle('hidden', !placing);
     if (placing) $('styleName').textContent = brandOf(t.tool as BuildingKind, t.style) ?? '';
     $('cancelBtn').classList.toggle('hidden', t.tool === 'inspect');
+    $('areaBtn').classList.toggle('hidden', !t.areaTool);
+    $('areaBtn').classList.toggle('on', t.areaMode);
     // The Build / Move switch: for fingers, once one has touched the map (or on a phone-sized window), with a tool in hand.
     $('modeBtn').classList.toggle('hidden', t.tool === 'inspect' || !(t.touched || window.innerWidth <= 720));
     $('modeBtn').textContent = t.touchMode === 'build' ? 'Draw' : 'Move'; // (not "Build": that is the button that builds a planned interchange)
@@ -558,6 +560,10 @@ export class Hud {
     $('brushSmaller').addEventListener('click', () => t.setBrush(t.brush - 4));
     $('brushBigger').addEventListener('click', () => t.setBrush(t.brush + 4));
     $('cancelBtn').addEventListener('click', () => t.cancel());
+    $('areaBtn').addEventListener('click', () => {
+      t.setAreaMode(!t.areaMode);
+      if (t.areaMode) this.onMessage('Area: drag a box over the map to use the tool on everything in it. (Shift and drag does the same.)');
+    });
     $('modeBtn').addEventListener('click', () => {
       t.setTouchMode(t.touchMode === 'build' ? 'move' : 'build');
       this.onMessage(t.touchMode === 'build' ? 'Build: tap to place, or press and slide to aim, then lift. Two fingers move the map.' : 'Move: drag the map under the crosshair to aim, then press Place.');
