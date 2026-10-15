@@ -171,7 +171,7 @@ function goalsHour(): void {
   const on = online();
   for (const p of on) plots.grant(p, world.goals.tierOf(p) * TIER_INFLUENCE);
   const before = playerList().map((p) => p.tier).join();
-  const news = world.goals.hour(on, (p, cash, influence) => { plots.pay(p, cash); plots.grant(p, influence); }, (p) => names.get(p) ?? 'A mayor');
+  const news = world.goals.hour(on, (p, cash, influence) => { plots.pay(p, cash); plots.grant(p, influence); }, (p) => names.get(p) ?? 'A mayor', (p) => plots.cashOf(p));
   for (const n of news) {
     for (const c of clients) {
       if (c.id === n.player) send(c, { type: 'news', text: n.text });
@@ -180,6 +180,17 @@ function goalsHour(): void {
   }
   if (playerList().map((p) => p.tier).join() !== before) all({ type: 'players', players: playerList() });
   for (const c of clients) send(c, { type: 'goals', goals: world.goals.view(c.id) });
+}
+
+/** What each player was last sent of their goals card: between the hours it is sent again when it has changed (progress bars move). */
+const goalsSent = new WeakMap<Client, string>();
+function refreshGoals(): void {
+  for (const c of clients) {
+    const goals = world.goals.view(c.id), key = JSON.stringify(goals);
+    if (goalsSent.get(c) === key) continue;
+    goalsSent.set(c, key);
+    send(c, { type: 'goals', goals });
+  }
 }
 
 /** Tell each player about the corporate offers on their land, when they change. */
@@ -195,6 +206,7 @@ world.economy.onHour = (h) => {
   const segVolume = segVolumes(sim);
   const s = sim.stats();
   world.living.hour({ segVolume, avgTrip: s.avgTrip });
+  world.stats.measureFlow(sim.g.edges.map((e, i) => ({ seg: e.seg, ratio: sim.edgeSpeed[i] / e.speed, cars: sim.edgeVol[i] })));
   const before = world.buildings.size, nv = world.net.version;
   const news = world.growth.hour(h, { drivers: s.drivers, employed: s.employed, speed: world.economy.speedEma, approval: world.economy.approval, segVolume });
   world.growth.deals = world.growth.deals.filter((d) => d.for); // (an offer for land nobody holds has nobody to take it)
@@ -285,6 +297,7 @@ function tick(): void {
     treasury.step(sim.gameTime - booksAt.clock, (now - booksAt.real) / 1000, online(), sim.buildings.map((b, k) => [b.id, sim.visits[k]] as [number, number]), lineIds.map((id, k) => [id, sim.lineRides[k]] as [number, number]));
   }
   booksAt = { clock: sim.gameTime, real: now };
+  if (clients.size && ticks % 300 === 151) refreshGoals(); // (every 30 s, off the beat of the other periodic messages)
   const lights = [...signalLights(sim, headRefs)];
   // Every three seconds: how the roads are flowing (the traffic view, and the road inspector).
   if (clients.size && ticks % 30 === 1) {

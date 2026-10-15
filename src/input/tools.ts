@@ -1,3 +1,4 @@
+import { toolKey } from '../world/unlocks';
 import { setZone, zoneable, zoneNote, zoneOf, ZONES, zoneSpan, zoneStretch, type ZoneId } from '../world/zoning';
 import { buildRoadGeometry, markingMaterial } from '../render/roadMesh';
 import { toonMaterial } from '../render/toon';
@@ -69,6 +70,8 @@ export class Tools {
   remote: ((cmd: Command) => void) | null = null;
   /** Online: ask the server to take back this player's last edit. */
   remoteUndo: (() => void) | null = null;
+  /** Why a tool (by its unlock key: world/unlocks.ts) can't be used yet, or null; set by the interface. */
+  locked: ((key: string | null) => string | null) | null = null;
   private lastZoneSent = '';
   /** The kind of road last zoned in this stroke (for the note about what will build there). */
   private zonedRoad: RoadTypeId = 'street';
@@ -108,7 +111,15 @@ export class Tools {
     window.addEventListener('blur', () => this.keys.clear());
   }
 
+  /** Say why a tool can't be picked up yet, if it can't. */
+  private refused(key: string | null): boolean {
+    const why = this.locked?.(key) ?? null;
+    if (why) this.ev.onMessage(why, true);
+    return !!why;
+  }
+
   setTool(t: ToolId): void {
+    if (this.refused(toolKey(t, { road: this.roadType, ix: this.ixKind, zone: this.zoneType }))) return;
     this.tool = t;
     this.givingUp = -1;
     this.pts = [];
@@ -118,6 +129,7 @@ export class Tools {
   }
 
   setZoneTool(z: ZoneId | 'none'): void {
+    if (this.refused(toolKey('zone', { zone: z }))) return;
     this.zoneType = z;
     this.setTool('zone');
   }
@@ -183,11 +195,13 @@ export class Tools {
   }
 
   setInterchange(k: InterchangeKind): void {
+    if (this.refused(toolKey('interchange', { ix: k }))) return;
     this.ixKind = k;
     this.setTool('interchange');
   }
 
   setRoadType(t: RoadTypeId): void {
+    if (this.refused(toolKey('road', { road: t }))) return;
     this.roadType = t;
     this.level = ROAD_TYPES[t].level;
     this.setTool('road');

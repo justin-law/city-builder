@@ -22,6 +22,7 @@ describe('online play', () => {
   it('lets two players claim land, and keeps each off the other\'s', () => {
     const w = new World();
     buildRegion(w);
+    w.unlocks = {}; // (every tool open: these tests are about land and money, not tiers)
     const p = w.plots!;
     const mine = p.at({ x: -3750, y: 250 }), theirs = p.at({ x: -3250, y: 250 });
     expect(run(w, 'ann', { t: 'claim', plot: mine }).ok).toBe(true);
@@ -51,6 +52,7 @@ describe('online play', () => {
   it('fills zoned land steadily, and says what a zone will get on that road', () => {
     const w = new World();
     buildRegion(w);
+    w.unlocks = {}; // (every tool open: these tests are about land and money, not tiers)
     const downtown = new Set(w.buildings.keys()); // (it has terraces and a shop row of its own)
     run(w, 'ann', { t: 'claim', plot: w.plots!.at({ x: -1750, y: 250 }) });
     run(w, 'ann', { t: 'road', c: straight({ x: -1700, y: 0 }, { x: -1700, y: 450 }), type: 'street', level: 0, bridge: 'auto' });
@@ -80,6 +82,7 @@ describe('online play', () => {
   it("leaves the streets to the plot's owner, finds the free frontage in a full town, and can say why a road is idle", () => {
     const w = new World();
     buildRegion(w);
+    w.unlocks = {}; // (every tool open: these tests are about land and money, not tiers)
     run(w, 'ann', { t: 'claim', plot: w.plots!.at({ x: -3750, y: 250 }) });
     // Low-density zoning along the shared avenue: exactly where developers used to lay their own streets.
     expect(run(w, 'ann', { t: 'zone', p: { x: -3750, y: 20 }, zone: 'res-low' }).ok).toBe(true);
@@ -108,6 +111,7 @@ describe('online play', () => {
   it('lets a mayor give a plot up: some influence back, what stands on it stays, and anyone may claim it', () => {
     const w = new World();
     buildRegion(w);
+    w.unlocks = {}; // (every tool open: these tests are about land and money, not tiers)
     const plots = w.plots!, first = plots.at({ x: -3750, y: 250 }), second = plots.at({ x: -3750, y: 750 });
     run(w, 'ann', { t: 'claim', plot: first });
     run(w, 'ann', { t: 'claim', plot: second });
@@ -210,6 +214,7 @@ describe('undoing a road', () => {
   it('takes back the new road only, not the road it joined', () => {
     const w = new World();
     buildRegion(w);
+    w.unlocks = {}; // (every tool open: these tests are about land and money, not tiers)
     const p = w.plots!, plot = p.at({ x: -2250, y: 2250 });
     expect(run(w, 'emily', { t: 'claim', plot }).ok).toBe(true);
     p.pay('emily', 50_000_000);
@@ -226,6 +231,7 @@ describe('undoing a road', () => {
   it('takes back both carriageways of a highway carried on from the end of another', () => {
     const w = new World();
     buildRegion(w);
+    w.unlocks = {}; // (every tool open: these tests are about land and money, not tiers)
     const p = w.plots!;
     for (const x of [-3750, -3250]) for (const y of [250, 750]) { p.as('ann'); p.owned.add(p.at({ x, y })); p.owner.set(p.at({ x, y }), 'ann'); }
     p.pay('ann', 50_000_000);
@@ -245,6 +251,7 @@ describe('highways across other land', () => {
   it('a highway may cross another player\'s plot for influence, and its builder may remove it', () => {
     const w = new World();
     buildRegion(w);
+    w.unlocks = {}; // (every tool open: these tests are about land and money, not tiers)
     const p = w.plots!;
     expect(run(w, 'ann', { t: 'claim', plot: p.at({ x: -3750, y: 250 }) }).ok).toBe(true);
     expect(run(w, 'bob', { t: 'claim', plot: p.at({ x: -3250, y: 250 }) }).ok).toBe(true);
@@ -267,6 +274,7 @@ describe('ramps off your own land', () => {
   it('an interchange on land you do not hold costs influence, and its ramps are yours', () => {
     const w = new World();
     buildRegion(w);
+    w.unlocks = {}; // (every tool open: these tests are about land and money, not tiers)
     const p = w.plots!;
     expect(run(w, 'ann', { t: 'claim', plot: p.at({ x: -3750, y: 250 }) }).ok).toBe(true);
     p.pay('ann', 50_000_000);

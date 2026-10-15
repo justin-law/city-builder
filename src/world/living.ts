@@ -1,6 +1,6 @@
-import { MAP_HALF } from '../config';
 import { bez, cubicLength, type V2 } from '../net/geometry';
 import { type Building, type BuildingKind, centreOf, isHome, isUtility } from './buildings';
+import { Field } from './field';
 import type { World } from './world';
 
 /**
@@ -17,7 +17,6 @@ import type { World } from './world';
  *   band its desirability supports. Richer homes pay more property tax.
  */
 export const POLL_CELL = 100;
-const GN = Math.ceil((MAP_HALF * 2) / POLL_CELL);
 
 /** How far the wind carries a plume east of its source, as a share of its radius. */
 const DRIFT = 0.45;
@@ -90,7 +89,9 @@ export function perksAt(p: V2, near: Near): { list: { label: string; points: num
 }
 
 export class Living {
-  readonly pollution = new Float32Array(GN * GN);
+  readonly pollutionField = new Field(POLL_CELL);
+  /** The pollution field's cells (for the overlay). */
+  readonly pollution = this.pollutionField.data;
   /** Supply and demand per utility, in household units. */
   utilities: Record<Utility, { supply: number; demand: number }> = { power: { supply: 0, demand: 0 }, water: { supply: 0, demand: 0 }, waste: { supply: 0, demand: 0 } };
   /** Households in each income band, and the average desirability of homes. */
@@ -115,8 +116,7 @@ export class Living {
 
   /** Pollution at a point, 0 (clean) to about 1 (next to a factory) and beyond. */
   pollutionAt(p: V2): number {
-    const i = Math.floor((p.x + MAP_HALF) / POLL_CELL), j = Math.floor((p.y + MAP_HALF) / POLL_CELL);
-    return i < 0 || j < 0 || i >= GN || j >= GN ? 0 : this.pollution[j * GN + i];
+    return this.pollutionField.at(p);
   }
 
   /** Share of demand met, 0 to 1, for one utility or the worst of the three. Outside the shared region utilities are taken as given. */
@@ -130,24 +130,21 @@ export class Living {
     const part = this.shares?.[group];
     // The plume leans east: its centre sits downwind of the source.
     const cx = x + radius * DRIFT, r = radius * 1.15;
-    const i0 = Math.max(0, Math.floor((cx - r + MAP_HALF) / POLL_CELL)), i1 = Math.min(GN - 1, Math.floor((cx + r + MAP_HALF) / POLL_CELL));
-    const j0 = Math.max(0, Math.floor((y - r + MAP_HALF) / POLL_CELL)), j1 = Math.min(GN - 1, Math.floor((y + r + MAP_HALF) / POLL_CELL));
-    for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
-      const px = -MAP_HALF + (i + 0.5) * POLL_CELL, py = -MAP_HALF + (j + 0.5) * POLL_CELL;
+    this.pollutionField.forCells(cx, y, r, (k, px, py) => {
       // Distance to the nearer of the source and the plume centre, so the air is foul at the gate too.
       const d = Math.min(Math.hypot(px - x, py - y), Math.hypot(px - cx, py - y) * 0.85);
-      if (d >= r) continue;
+      if (d >= r) return;
       const add = strength * (1 - d / r) ** 2;
-      this.pollution[j * GN + i] += add;
-      if (part) part[j * GN + i] += add;
-    }
+      this.pollution[k] += add;
+      if (part) part[k] += add;
+    });
   }
 
   /** Recompute pollution and utilities from what stands on the map. `segVolume`: cars on each road now. */
   survey(segVolume: Map<number, number>, who?: Blame): void {
     const w = this.world;
     this.pollution.fill(0);
-    this.shares = who ? Array.from({ length: who.groups }, () => new Float32Array(GN * GN)) : null;
+    this.shares = who ? Array.from({ length: who.groups }, () => new Float32Array(this.pollution.length)) : null;
     for (const u of Object.values(this.utilities)) { u.supply = 0; u.demand = 0; }
     for (const b of w.buildings.values()) {
       const src = SOURCES[b.kind];
@@ -168,7 +165,7 @@ export class Living {
     }
     // Whose it is: the group most of each cell's pollution comes from.
     if (this.shares) {
-      const whose = (this.whose = new Uint8Array(GN * GN));
+      const whose = (this.whose = new Uint8Array(this.pollution.length));
       for (let k = 0; k < whose.length; k++) {
         let best = 0;
         for (let g = 1; g < this.shares.length; g++) if (this.shares[g][k] > this.shares[best][k]) best = g;

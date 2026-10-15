@@ -9,6 +9,7 @@ import { MAX_LEVEL } from '../config';
 import { INFLUENCE, PLOT_CLASSES } from '../world/plots';
 import { perRealHour } from '../world/treasury';
 import { setTerrain, terrainStamps } from '../world/water';
+import { commandKey } from '../world/unlocks';
 import type { World } from '../world/world';
 import { setZone, zoneable, zoneNote, zoneOf, ZONES, zoneStretch, type ZoneId } from '../world/zoning';
 
@@ -83,6 +84,8 @@ export function applyCommand(w: World, cmd: Command): Result {
   const short = (amount: number) => (amount > plots.cash ? `That costs $${fmt(amount)}; you have $${fmt(Math.max(0, plots.cash))} in the treasury.` : null);
   const price = (amount: number) => (amount ? ` ($${fmt(amount)})` : '');
   if ('p' in cmd && !finite(cmd.p)) return no('Nowhere to do that.');
+  const locked = w.lockedFor(plots.me, commandKey(cmd));
+  if (locked) return no(locked);
   switch (cmd.t) {
     case 'claim': {
       const cost = plots.claimCost(cmd.plot), err = plots.claim(cmd.plot);
