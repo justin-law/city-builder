@@ -1,13 +1,20 @@
-import { centreOf, isHome, isShop } from './buildings';
+import type { Town } from './stats';
 import type { World } from './world';
+
+export type { Town } from './stats';
 
 /**
  * What a mayor is working towards in the shared region (docs/OBJECTIVES_PLAN.md).
- * Two layers, neither of them a contest:
+ * Three layers, none of them a contest:
  *
  * - **Tiers**: a town moves up from Homestead to City as it grows and becomes
  *   a better place to live. Each step pays money and influence once, and
  *   raises the influence the town earns per hour. A tier is never lost.
+ * - **Objectives**: three standing targets, always on the card: grow
+ *   (households), keep residents happy (average desirability of homes), and
+ *   keep traffic moving (speed against the limit, once the town is big enough
+ *   for that to be hard). Each is a ladder: meeting a rung pays once, and the
+ *   next rung shows. They are checked once a game hour, like tiers.
  * - **Requests**: one thing at a time that the residents or downtown ask for
  *   ("somewhere to shop", "a bus into town"). Meeting it pays a little, and
  *   the next request arrives within the hour. Nothing happens if you ignore it.
@@ -24,14 +31,56 @@ export const TIERS: Tier[] = [
 /** Extra influence per game hour of play, per tier reached. */
 export const TIER_INFLUENCE = 1;
 
-/** A player's town in figures. */
-export interface Town { plots: number; households: number; jobs: number; shops: number; desire: number; high: number; routes: number }
+export type ObjectiveKind = 'population' | 'happiness' | 'flow';
+/** One rung of an objective: the figure to reach, the households the town needs for it to count, and the reward. */
+export interface Rung { want: number; households: number; cash: number; influence: number }
+export const OBJECTIVES: Record<ObjectiveKind, { label: string; unit: string; rungs: Rung[] }> = {
+  population: { label: 'Grow', unit: 'households', rungs: [
+    { want: 50, households: 0, cash: 100_000, influence: 5 },
+    { want: 150, households: 0, cash: 200_000, influence: 10 },
+    { want: 400, households: 0, cash: 400_000, influence: 20 },
+    { want: 1000, households: 0, cash: 800_000, influence: 35 },
+    { want: 2500, households: 0, cash: 1_500_000, influence: 60 },
+    { want: 5000, households: 0, cash: 3_000_000, influence: 100 },
+  ] },
+  // (a handful of houses is not a town: happiness counts from 20 households, traffic from 100)
+  happiness: { label: 'Keep residents happy', unit: 'desirability', rungs: [
+    { want: 55, households: 20, cash: 100_000, influence: 8 },
+    { want: 60, households: 80, cash: 200_000, influence: 12 },
+    { want: 65, households: 200, cash: 350_000, influence: 18 },
+    { want: 70, households: 500, cash: 600_000, influence: 30 },
+    { want: 75, households: 1200, cash: 1_000_000, influence: 50 },
+  ] },
+  flow: { label: 'Keep traffic moving', unit: '% of the speed limit', rungs: [
+    { want: 80, households: 100, cash: 150_000, influence: 10 },
+    { want: 80, households: 300, cash: 300_000, influence: 15 },
+    { want: 75, households: 800, cash: 600_000, influence: 25 },
+    { want: 75, households: 2000, cash: 1_200_000, influence: 45 },
+    { want: 70, households: 4000, cash: 2_500_000, influence: 80 },
+  ] },
+};
+export const OBJECTIVE_ORDER: ObjectiveKind[] = ['population', 'happiness', 'flow'];
+
+/** An objective's figure for a town (traffic flow is null until the simulation has measured it). */
+const figure = (kind: ObjectiveKind, t: Town): number | null => (kind === 'population' ? t.households : kind === 'happiness' ? t.desire : t.flow);
 
 export type RequestKind = 'homes' | 'shops' | 'jobs' | 'desire' | 'bus' | 'wealth';
 export interface Request { kind: RequestKind; want: number; cash: number; influence: number; text: string }
-interface State { tier: number; request: Request | null; done: number; last?: RequestKind }
+/** `obj`: how many rungs of each objective the town has climbed (absent in saves from before objectives: none). */
+interface State { tier: number; request: Request | null; done: number; last?: RequestKind; obj?: Partial<Record<ObjectiveKind, number>> }
 
-/** What the interface shows: where the town stands, what the next tier needs, and the open request. */
+/** An objective as the card shows it. `have` is null while traffic has not been measured. */
+export interface ObjectiveView {
+  kind: ObjectiveKind; label: string; unit: string; text: string;
+  have: number | null; want: number;
+  /** Households the town needs before this rung counts (0: none). */
+  households: number;
+  cash: number; influence: number;
+  /** The rung (from 0) and how many there are. */
+  rung: number; rungs: number;
+}
+
+/** What the interface shows: where the town stands, what the next tier needs, the objectives and the open request. */
 export interface GoalsView {
   tier: number;
   name: string;
@@ -39,6 +88,8 @@ export interface GoalsView {
   next: { name: string; cash: number; influence: number; needs: { label: string; have: number; want: number }[] } | null;
   request: (Request & { have: number }) | null;
   done: number;
+  /** The open rung of each objective (one climbed to the top is left out). */
+  objectives: ObjectiveView[];
 }
 
 const STEPS = [10, 25, 50, 100, 150, 200, 300, 400, 600, 800, 1000, 1300, 1600, 2000, 2500, 3000, 4000, 5000];
@@ -66,20 +117,24 @@ export class Goals {
   }
 
   town(player: string): Town {
-    const w = this.world, plots = w.plots;
-    const t: Town = { plots: 0, households: 0, jobs: 0, shops: 0, desire: 0, high: 0, routes: 0 };
-    if (!plots) return t;
-    for (const who of plots.owner.values()) if (who === player) t.plots++;
-    let homes = 0, sum = 0;
-    for (const b of w.buildings.values()) {
-      if (plots.ownerAt(centreOf(b)) !== player) continue;
-      t.households += b.households; t.jobs += b.jobs;
-      if (isShop(b.kind)) t.shops++;
-      if (isHome(b.kind)) { homes++; sum += b.desire ?? 60; if (b.wealth === 2) t.high += b.households; }
-    }
-    t.desire = homes ? Math.round(sum / homes) : 0;
-    t.routes = w.routes.filter((r) => (r.owner ?? 'local') === player).length;
-    return t;
+    return this.world.stats.town(player);
+  }
+
+  /** The rung of an objective this town is on, or null when it has climbed them all. */
+  private rung(s: State, kind: ObjectiveKind): Rung | null {
+    return OBJECTIVES[kind].rungs[s.obj?.[kind] ?? 0] ?? null;
+  }
+
+  private meets(kind: ObjectiveKind, r: Rung, t: Town): boolean {
+    const v = figure(kind, t);
+    return v !== null && t.households >= r.households && v >= r.want;
+  }
+
+  private objectiveText(kind: ObjectiveKind, r: Rung): string {
+    const by = r.households ? ` with at least ${r.households.toLocaleString()} households` : '';
+    return kind === 'population' ? `Make room for ${r.want.toLocaleString()} households.`
+      : kind === 'happiness' ? `Raise the average desirability of your homes to ${r.want}${by}.`
+      : `Keep cars on your roads moving at ${r.want}% of the speed limit${by}.`;
   }
 
   private have(kind: RequestKind, t: Town): number {
@@ -104,11 +159,13 @@ export class Goals {
 
   /**
    * Once a game hour: promote the towns that have earned it, pay for the
-   * requests that have been met and hand out new ones. `pay` gives the rewards.
-   * Returns what to tell people: `all` is news for the whole region.
+   * objectives and requests that have been met and hand out new requests.
+   * `pay` gives the rewards. Returns what to tell people: `all` is news for
+   * the whole region. Each step is also announced on `world.events`.
    */
   hour(players: Iterable<string>, pay: (player: string, cash: number, influence: number) => void, nameOf: (player: string) => string = () => 'Your town'): { player: string; text: string; all?: string }[] {
     const out: { player: string; text: string; all?: string }[] = [];
+    const ev = this.world.events;
     for (const p of players) {
       const s = this.state(p), t = this.town(p);
       while (s.tier + 1 < TIERS.length) {
@@ -116,11 +173,21 @@ export class Goals {
         if (t.households < n.households || t.jobs < n.jobs || t.desire < n.desire) break;
         s.tier++;
         pay(p, n.cash, n.influence);
+        ev.emit('tier', { player: p, tier: s.tier, name: n.name });
         out.push({ player: p, text: `Your town is now a ${n.name}! The region sends $${Math.round(n.cash / 1000)}k and ${n.influence} influence.`, all: `${nameOf(p)}'s town is now a ${n.name}.` });
+      }
+      for (const kind of OBJECTIVE_ORDER) {
+        for (let o = this.rung(s, kind); o && t.plots && this.meets(kind, o, t); o = this.rung(s, kind)) {
+          (s.obj ??= {})[kind] = (s.obj[kind] ?? 0) + 1;
+          pay(p, o.cash, o.influence);
+          ev.emit('objective', { player: p, kind, want: o.want, cash: o.cash, influence: o.influence });
+          out.push({ player: p, text: `Objective met (${OBJECTIVES[kind].label.toLowerCase()}): $${Math.round(o.cash / 1000)}k and ${o.influence} influence.` });
+        }
       }
       const r = s.request;
       if (r && this.have(r.kind, t) >= r.want) {
         pay(p, r.cash, r.influence);
+        ev.emit('request', { player: p, kind: r.kind, want: r.want, cash: r.cash, influence: r.influence });
         s.done++; s.last = r.kind; s.request = null;
         out.push({ player: p, text: `Request met: $${Math.round(r.cash / 1000)}k and ${r.influence} influence. The residents already have another idea.` });
       }
@@ -150,6 +217,10 @@ export class Goals {
         needs: [{ label: 'Households', have: t.households, want: n.households }, { label: 'Jobs', have: t.jobs, want: n.jobs }, { label: 'Desirability', have: t.desire, want: n.desire }].filter((x) => x.want > 0),
       } : null,
       request: s.request ? { ...s.request, have: this.have(s.request.kind, t) } : null,
+      objectives: OBJECTIVE_ORDER.flatMap((kind) => {
+        const r = this.rung(s, kind), o = OBJECTIVES[kind];
+        return r ? [{ kind, label: o.label, unit: o.unit, text: this.objectiveText(kind, r), have: figure(kind, t), want: r.want, households: r.households, cash: r.cash, influence: r.influence, rung: s.obj?.[kind] ?? 0, rungs: o.rungs.length }] : [];
+      }),
     };
   }
 }

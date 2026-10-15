@@ -495,8 +495,15 @@ export class Hud {
     const bar = (have: number, want: number) => `<div class="meter"><i style="width:${Math.max(0, Math.min(100, (have / Math.max(1, want)) * 100))}%"></i></div>`;
     const needs = g.next ? g.next.needs.map((n) => `<span>${n.label}</span><b>${n.have.toLocaleString()} / ${n.want.toLocaleString()}</b>${bar(n.have, n.want)}`).join('') : '';
     const r = g.request;
+    // Objectives: each one's open rung, with how far along it is (a rung that needs a bigger town says so instead).
+    const objs = g.town.plots ? (g.objectives ?? []).map((o) => {
+      const short = g.town.households < o.households;
+      const have = o.have === null ? 'measuring' : `${o.have.toLocaleString()} / ${o.want.toLocaleString()}`;
+      return `<span title="${o.text} Pays $${fmt(o.cash)} and ${o.influence} influence (step ${o.rung + 1} of ${o.rungs}).">${o.label}</span>${short ? `<b class="later">from ${o.households.toLocaleString()} households</b>${bar(g.town.households, o.households)}` : `<b>${have}</b>${bar(o.have ?? 0, o.want)}`}`;
+    }).join('') : '';
     const html = `<div class="head" title="Show or hide"><span><h4>Your town</h4><b>${g.name}</b></span><small>${g.next ? `next: ${g.next.name}` : 'the top tier'}</small></div>
       <div class="body">${!g.town.plots ? '<p class="hint" style="margin:6px 0 0">Claim a plot (Land) to found your town.</p>' : g.next ? `<div class="need">${needs}</div><p class="hint" style="margin:5px 0 0">Reaching ${g.next.name} pays $${fmt(g.next.cash)} and ${g.next.influence} influence.</p>` : '<p class="hint" style="margin:6px 0 0">A city. There is always one more lane, though.</p>'}
+      ${objs ? `<div class="objs"><h4>Objectives</h4><div class="need">${objs}</div></div>` : ''}
       ${r ? `<div class="ask"><h4>The residents ask</h4><p>${r.text}</p><div class="need"><span>So far</span><b>${r.have.toLocaleString()} / ${r.want.toLocaleString()}</b>${bar(r.have, r.want)}</div>
         <div class="foot"><span>Pays $${fmt(r.cash)} · ${r.influence} influence</span><button data-skip title="Ask for something else">Not now</button></div></div>` : ''}</div>`;
     if (html === this.lastGoals) return;
