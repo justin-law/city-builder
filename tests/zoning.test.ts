@@ -57,4 +57,25 @@ describe('frontage zoning', () => {
       if (k.kind === 'house' || k.kind === 'rowhouse') expect(k.zone).toBe('res-med');
     }
   });
+  it('rezoned land that is built up changes hands: developers buy out the old homes and build what it is zoned for now', () => {
+    const w = new World();
+    w.addRoad(straight({ x: -1300, y: 300 }, { x: -200, y: 300 }), 'avenue', 0);
+    w.addRoad(straight({ x: -1300, y: -300 }, { x: -200, y: -300 }), 'avenue', 0);
+    for (const s of w.net.segs.values()) setZone(s, 0, 'res-low');
+    for (let k = 0; k < 400; k++) w.growth.placeHome(); // both avenues lined with houses
+    const main = [...w.net.segs.values()].find((s) => w.net.pointAt(s, 0.5).y > 0)!;
+    const onMain = () => [...w.buildings.values()].filter((b) => b.access?.seg === main.id && b.access.side === 1);
+    const houses = onMain().length;
+    expect(houses).toBeGreaterThan(5);
+    setZone(main, 1, 'commercial');
+    w.commit();
+    expect(onMain().every((b) => w.growth.misfit(b) === 'commercial')).toBe(true);
+    expect(w.growth.frontageReport(main).find((f) => f.side === 1)!.note).toMatch(/rezoned/);
+    const news: string[] = [];
+    for (let h = 8; h < 8 + 24 * 3; h++) news.push(...hour(w, h, 300));
+    expect(news.some((n) => /bought out/.test(n))).toBe(true);
+    const now = onMain();
+    expect(now.some((b) => ['strip', 'burger', 'gas', 'shops', 'storefront'].includes(b.kind))).toBe(true);
+    expect(now.filter((b) => b.kind === 'house').length).toBeLessThan(houses);
+  });
 });

@@ -1,4 +1,5 @@
 import { toolKey } from '../world/unlocks';
+import { zoneWord } from '../world/growth';
 import { setZone, zoneable, zoneNote, zoneOf, ZONES, zoneSpan, zoneStretch, type ZoneId } from '../world/zoning';
 import { buildRoadGeometry, markingMaterial } from '../render/roadMesh';
 import { toonMaterial } from '../render/toon';
@@ -179,7 +180,9 @@ export class Tools {
         if (err) { this.zoneRefused = err; return; }
       }
     }
-    setZone(zoneStretch(this.world.net, tgt.seg, tgt.hit.t), tgt.side, zone); // (a long road: only the stretch under the cursor)
+    const stretch = zoneStretch(this.world.net, tgt.seg, tgt.hit.t); // (a long road: only the stretch under the cursor)
+    setZone(stretch, tgt.side, zone);
+    for (const s of sides) this.zoneStroke.add(`${stretch.id}:${s}`);
     this.zonedRoad = tgt.seg.type;
     this.zonePainted++;
     this.ev.onZones?.();
@@ -291,11 +294,22 @@ export class Tools {
   private endZoneStroke(): void {
     if (this.zonePainted) {
       this.world.commit();
-      this.ev.onMessage(this.zoneType === 'none' ? 'Zoning cleared.' : zoneNote(this.zoneType, this.zonedRoad));
+      // What stood there already stays: say so, or it looks as if the new zoning did nothing.
+      const g = this.world.growth;
+      let old = 0, homes = 0;
+      for (const b of this.world.buildings.values()) if (b.access && this.zoneStroke.has(`${b.access.seg}:${b.access.side}`) && g.misfit(b)) { old++; homes += b.households ? 1 : 0; }
+      const zone = this.zoneType === 'none' ? null : this.zoneType;
+      const note = zone ? zoneNote(zone, this.zonedRoad) : 'Zoning cleared.';
+      this.ev.onMessage(zone && old
+        ? `${note} ${old} ${homes === old ? (old === 1 ? 'home' : 'homes') : old === 1 ? 'building' : 'buildings'} already stand${old === 1 ? 's' : ''} on it: developers buy them out as ${zoneWord(zone)} is wanted, or bulldoze them to start sooner.`
+        : note);
     } else if (this.zoneRefused) this.ev.onMessage(this.zoneRefused, true);
     this.zonePainted = 0;
     this.zoneRefused = null;
+    this.zoneStroke.clear();
   }
+  /** The frontage this stroke of zoning covered ("seg:side"), to find what already stands on it. */
+  private zoneStroke = new Set<string>();
 
   /** A stroke of filling or digging is over: one undo step, and the bill. */
   private endTerrainStroke(): void {
