@@ -16,6 +16,7 @@ import { bez } from './net/geometry';
 import type { Building } from './world/buildings';
 import type { NetSnapshot } from './net/network';
 import { busGeometry, tramGeometry, CarMesh, SERVICE_VEHICLES, TRUCK_COLORS, truckGeometry } from './render/carMesh';
+import { buildUturns } from './render/uturnMesh';
 import { buildTransit } from './render/transitMesh';
 import { SignalMesh } from './render/signalMesh';
 import { holeMaterial, LOOK, toonMaterial } from './render/toon';
@@ -169,6 +170,10 @@ const services = SERVICE_VEHICLES.map((v) => new CarMesh(v.geometry(), v.colors)
 for (const s of services) view.scene.add(s.mesh);
 const fleets = [cars, trucks, ...services, buses, trams];
 let transit = new THREE.Group();
+// The paved turnarounds at highways' open ends (see net/uturns.ts).
+const uturnMat = toonMaterial({ paving: 'all' });
+uturnMat.side = THREE.DoubleSide;
+let uturns: THREE.Mesh | null = null, uturnsAt = -1;
 view.scene.add(transit);
 // (districts: see drawDistricts)
 let districts = new THREE.Group(), districtsAt = -1;
@@ -442,6 +447,12 @@ world.onChange = () => {
   waterMesh.update();
   hillMesh.update();
   trees.update(world.net, world.buildings, world.version, cells, bareGround());
+  if (uturnsAt !== world.net.version) {
+    if (uturns) { view.scene.remove(uturns); uturns.geometry.dispose(); }
+    uturns = buildUturns(snap, uturnMat);
+    if (uturns) view.scene.add(uturns);
+    uturnsAt = world.net.version;
+  }
   view.scene.remove(transit);
   transit = buildTransit(world.routes, world.net);
   view.scene.add(transit);

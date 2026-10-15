@@ -87,6 +87,7 @@ export function inspect(snap: NetSnapshot, g: LaneGraph = buildLaneGraph(snap)):
     if (!segs.length || !segs.every((s) => fast(s.type))) continue;
     for (const id of j.conns) {
       const c = g.pieces[id], a = g.pieces[c.from], b = g.pieces[c.to];
+      if (c.uturn) continue; // (turning round at a highway's open end is meant to)
       const n = a.x.length - 1;
       const da = Math.atan2(a.y[n] - a.y[n - 1], a.x[n] - a.x[n - 1]), db = Math.atan2(b.y[1] - b.y[0], b.x[1] - b.x[0]);
       let turn = Math.abs(db - da);
