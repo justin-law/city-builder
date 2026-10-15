@@ -1,13 +1,25 @@
-import { centreOf, isHome, isShop } from './buildings';
+import { ACHIEVEMENTS } from './achievements';
+import { challengeText, periodEnd, periodOf, pick, progress, REWARD, step, type Challenge, type Period } from './challenges';
+import type { Town } from './stats';
 import type { World } from './world';
+
+export type { Town } from './stats';
 
 /**
  * What a mayor is working towards in the shared region (docs/OBJECTIVES_PLAN.md).
- * Two layers, neither of them a contest:
+ * Three layers, none of them a contest:
  *
- * - **Tiers**: a town moves up from Homestead to City as it grows and becomes
- *   a better place to live. Each step pays money and influence once, and
- *   raises the influence the town earns per hour. A tier is never lost.
+ * - **Tiers**: a town moves up from Homestead to Metropolis as it grows and
+ *   becomes a better place to live. Each step pays money and influence once,
+ *   raises the influence the town earns per hour, and unlocks tools
+ *   (unlocks.ts). A tier is never lost.
+ * - **Objectives**: three standing targets, always on the card: grow
+ *   (households), keep residents happy (average desirability of homes), and
+ *   keep traffic moving (speed against the limit, once the town is big enough
+ *   for that to be hard). Each is a ladder: meeting a rung pays once, and the
+ *   next rung shows. They are checked once a game hour, like tiers.
+ * - **Challenges**: one daily and one weekly, the same for the whole region
+ *   (challenges.ts): a reason to come back tomorrow.
  * - **Requests**: one thing at a time that the residents or downtown ask for
  *   ("somewhere to shop", "a bus into town"). Meeting it pays a little, and
  *   the next request arrives within the hour. Nothing happens if you ignore it.
@@ -20,25 +32,86 @@ export const TIERS: Tier[] = [
   { name: 'Suburb', households: 300, jobs: 100, desire: 50, cash: 600_000, influence: 40 },
   { name: 'Town', households: 800, jobs: 400, desire: 55, cash: 1_200_000, influence: 80 },
   { name: 'City', households: 2000, jobs: 1200, desire: 60, cash: 2_500_000, influence: 150 },
+  { name: 'Metropolis', households: 5000, jobs: 3000, desire: 62, cash: 5_000_000, influence: 300 },
 ];
 /** Extra influence per game hour of play, per tier reached. */
 export const TIER_INFLUENCE = 1;
 
-/** A player's town in figures. */
-export interface Town { plots: number; households: number; jobs: number; shops: number; desire: number; high: number; routes: number }
+export type ObjectiveKind = 'population' | 'happiness' | 'flow';
+/** One rung of an objective: the figure to reach, the households the town needs for it to count, and the reward. */
+export interface Rung { want: number; households: number; cash: number; influence: number }
+export const OBJECTIVES: Record<ObjectiveKind, { label: string; unit: string; rungs: Rung[] }> = {
+  population: { label: 'Grow', unit: 'households', rungs: [
+    { want: 50, households: 0, cash: 100_000, influence: 5 },
+    { want: 150, households: 0, cash: 200_000, influence: 10 },
+    { want: 400, households: 0, cash: 400_000, influence: 20 },
+    { want: 1000, households: 0, cash: 800_000, influence: 35 },
+    { want: 2500, households: 0, cash: 1_500_000, influence: 60 },
+    { want: 5000, households: 0, cash: 3_000_000, influence: 100 },
+  ] },
+  // (a handful of houses is not a town: happiness counts from 20 households, traffic from 100)
+  happiness: { label: 'Keep residents happy', unit: 'desirability', rungs: [
+    { want: 55, households: 20, cash: 100_000, influence: 8 },
+    { want: 60, households: 80, cash: 200_000, influence: 12 },
+    { want: 65, households: 200, cash: 350_000, influence: 18 },
+    { want: 70, households: 500, cash: 600_000, influence: 30 },
+    { want: 75, households: 1200, cash: 1_000_000, influence: 50 },
+  ] },
+  flow: { label: 'Keep traffic moving', unit: '% of the speed limit', rungs: [
+    { want: 80, households: 100, cash: 150_000, influence: 10 },
+    { want: 80, households: 300, cash: 300_000, influence: 15 },
+    { want: 75, households: 800, cash: 600_000, influence: 25 },
+    { want: 75, households: 2000, cash: 1_200_000, influence: 45 },
+    { want: 70, households: 4000, cash: 2_500_000, influence: 80 },
+  ] },
+};
+export const OBJECTIVE_ORDER: ObjectiveKind[] = ['population', 'happiness', 'flow'];
+
+/** An objective's figure for a town (traffic flow is null until the simulation has measured it). */
+const figure = (kind: ObjectiveKind, t: Town): number | null => (kind === 'population' ? t.households : kind === 'happiness' ? t.desire : t.flow);
 
 export type RequestKind = 'homes' | 'shops' | 'jobs' | 'desire' | 'bus' | 'wealth';
 export interface Request { kind: RequestKind; want: number; cash: number; influence: number; text: string }
-interface State { tier: number; request: Request | null; done: number; last?: RequestKind }
+/**
+ * `obj`: how many rungs of each objective the town has climbed; `badges`: the achievements it has earned
+ * (both absent in saves from before they existed: none).
+ */
+interface State {
+  tier: number; request: Request | null; done: number; last?: RequestKind; obj?: Partial<Record<ObjectiveKind, number>>; badges?: string[];
+  /** The current daily and weekly challenge. */
+  ch?: Partial<Record<Period, Challenge>>;
+  /** A town founded before tools were locked by tier: it keeps every tool (see World.loadState). */
+  veteran?: true;
+}
 
-/** What the interface shows: where the town stands, what the next tier needs, and the open request. */
+/** An objective as the card shows it. `have` is null while traffic has not been measured. */
+export interface ObjectiveView {
+  kind: ObjectiveKind; label: string; unit: string; text: string;
+  have: number | null; want: number;
+  /** Households the town needs before this rung counts (0: none). */
+  households: number;
+  cash: number; influence: number;
+  /** The rung (from 0) and how many there are. */
+  rung: number; rungs: number;
+}
+
+/** What the interface shows: where the town stands, what the next tier needs, the objectives and the open request. */
 export interface GoalsView {
   tier: number;
   name: string;
   town: Town;
-  next: { name: string; cash: number; influence: number; needs: { label: string; have: number; want: number }[] } | null;
+  /** `opens`: the unlock keys (unlocks.ts) the next tier opens. */
+  next: { name: string; cash: number; influence: number; needs: { label: string; have: number; want: number }[]; opens: string[] } | null;
   request: (Request & { have: number }) | null;
   done: number;
+  /** The open rung of each objective (one climbed to the top is left out). */
+  objectives: ObjectiveView[];
+  /** Founded before tools were locked by tier: every tool is open. */
+  veteran: boolean;
+  /** Every achievement, and whether this town has it. */
+  badges: { id: string; name: string; blurb: string; earned: boolean }[];
+  /** This day's and this week's challenge (once the hour has set them). `ends`: when it runs out (ms since 1970). */
+  challenges: { period: Period; text: string; have: number; want: number; done: boolean; cash: number; influence: number; ends: number }[];
 }
 
 const STEPS = [10, 25, 50, 100, 150, 200, 300, 400, 600, 800, 1000, 1300, 1600, 2000, 2500, 3000, 4000, 5000];
@@ -65,21 +138,34 @@ export class Goals {
     return this.states.get(player)?.tier ?? 0;
   }
 
+  /** Let a town keep every tool whatever its tier (it was founded before tools were locked by tier). */
+  grandfather(player: string): void {
+    this.state(player).veteran = true;
+  }
+
+  isVeteran(player: string): boolean {
+    return !!this.states.get(player)?.veteran;
+  }
+
   town(player: string): Town {
-    const w = this.world, plots = w.plots;
-    const t: Town = { plots: 0, households: 0, jobs: 0, shops: 0, desire: 0, high: 0, routes: 0 };
-    if (!plots) return t;
-    for (const who of plots.owner.values()) if (who === player) t.plots++;
-    let homes = 0, sum = 0;
-    for (const b of w.buildings.values()) {
-      if (plots.ownerAt(centreOf(b)) !== player) continue;
-      t.households += b.households; t.jobs += b.jobs;
-      if (isShop(b.kind)) t.shops++;
-      if (isHome(b.kind)) { homes++; sum += b.desire ?? 60; if (b.wealth === 2) t.high += b.households; }
-    }
-    t.desire = homes ? Math.round(sum / homes) : 0;
-    t.routes = w.routes.filter((r) => (r.owner ?? 'local') === player).length;
-    return t;
+    return this.world.stats.town(player);
+  }
+
+  /** The rung of an objective this town is on, or null when it has climbed them all. */
+  private rung(s: State, kind: ObjectiveKind): Rung | null {
+    return OBJECTIVES[kind].rungs[s.obj?.[kind] ?? 0] ?? null;
+  }
+
+  private meets(kind: ObjectiveKind, r: Rung, t: Town): boolean {
+    const v = figure(kind, t);
+    return v !== null && t.households >= r.households && v >= r.want;
+  }
+
+  private objectiveText(kind: ObjectiveKind, r: Rung): string {
+    const by = r.households ? ` with at least ${r.households.toLocaleString()} households` : '';
+    return kind === 'population' ? `Make room for ${r.want.toLocaleString()} households.`
+      : kind === 'happiness' ? `Raise the average desirability of your homes to ${r.want}${by}.`
+      : `Keep cars on your roads moving at ${r.want}% of the speed limit${by}.`;
   }
 
   private have(kind: RequestKind, t: Town): number {
@@ -104,11 +190,14 @@ export class Goals {
 
   /**
    * Once a game hour: promote the towns that have earned it, pay for the
-   * requests that have been met and hand out new ones. `pay` gives the rewards.
-   * Returns what to tell people: `all` is news for the whole region.
+   * objectives and requests that have been met and hand out new requests.
+   * `pay` gives the rewards; `cashOf` is each town's treasury (for the
+   * achievements); `now` is the real time, for the challenges. Returns what to tell people: `all` is news for the whole
+   * region. Each step is also announced on `world.events`.
    */
-  hour(players: Iterable<string>, pay: (player: string, cash: number, influence: number) => void, nameOf: (player: string) => string = () => 'Your town'): { player: string; text: string; all?: string }[] {
+  hour(players: Iterable<string>, pay: (player: string, cash: number, influence: number) => void, nameOf: (player: string) => string = () => 'Your town', cashOf: (player: string) => number = () => 0, now = Date.now()): { player: string; text: string; all?: string }[] {
     const out: { player: string; text: string; all?: string }[] = [];
+    const ev = this.world.events;
     for (const p of players) {
       const s = this.state(p), t = this.town(p);
       while (s.tier + 1 < TIERS.length) {
@@ -116,11 +205,38 @@ export class Goals {
         if (t.households < n.households || t.jobs < n.jobs || t.desire < n.desire) break;
         s.tier++;
         pay(p, n.cash, n.influence);
+        ev.emit('tier', { player: p, tier: s.tier, name: n.name });
         out.push({ player: p, text: `Your town is now a ${n.name}! The region sends $${Math.round(n.cash / 1000)}k and ${n.influence} influence.`, all: `${nameOf(p)}'s town is now a ${n.name}.` });
+      }
+      for (const kind of OBJECTIVE_ORDER) {
+        for (let o = this.rung(s, kind); o && t.plots && this.meets(kind, o, t); o = this.rung(s, kind)) {
+          (s.obj ??= {})[kind] = (s.obj[kind] ?? 0) + 1;
+          pay(p, o.cash, o.influence);
+          ev.emit('objective', { player: p, kind, want: o.want, cash: o.cash, influence: o.influence });
+          out.push({ player: p, text: `Objective met (${OBJECTIVES[kind].label.toLowerCase()}): $${Math.round(o.cash / 1000)}k and ${o.influence} influence.` });
+        }
+      }
+      const facts = { town: t, tier: s.tier, top: TIERS.length - 1, cash: cashOf(p), rungs: Object.values(s.obj ?? {}).reduce((a, b) => a + b, 0) };
+      for (const a of ACHIEVEMENTS) {
+        if (s.badges?.includes(a.id) || !a.earned(facts)) continue;
+        (s.badges ??= []).push(a.id);
+        ev.emit('achievement', { player: p, id: a.id, name: a.name });
+        out.push({ player: p, text: `Achievement: ${a.name}. ${a.blurb}`, all: `${nameOf(p)} earned ${a.name}.` });
+      }
+      for (const period of ['daily', 'weekly'] as Period[]) {
+        const n = periodOf(period, now), ch = (s.ch ??= {});
+        const c = ch[period];
+        if (!c || c.period !== n) { const fresh = t.plots ? pick(period, n, t) : null; if (fresh) ch[period] = fresh; else delete ch[period]; continue; }
+        if (!step(c, t)) continue;
+        const { cash, influence } = REWARD[period];
+        pay(p, cash, influence);
+        ev.emit('challenge', { player: p, period, kind: c.kind, cash, influence });
+        out.push({ player: p, text: `${period === 'daily' ? 'Daily' : 'Weekly'} challenge done: $${Math.round(cash / 1000)}k and ${influence} influence.` });
       }
       const r = s.request;
       if (r && this.have(r.kind, t) >= r.want) {
         pay(p, r.cash, r.influence);
+        ev.emit('request', { player: p, kind: r.kind, want: r.want, cash: r.cash, influence: r.influence });
         s.done++; s.last = r.kind; s.request = null;
         out.push({ player: p, text: `Request met: $${Math.round(r.cash / 1000)}k and ${r.influence} influence. The residents already have another idea.` });
       }
@@ -141,15 +257,26 @@ export class Goals {
     s.request = null;
   }
 
-  view(player: string): GoalsView {
+  view(player: string, now = Date.now()): GoalsView {
     const s = this.state(player), t = this.town(player), n = TIERS[s.tier + 1];
     return {
-      tier: s.tier, name: TIERS[s.tier].name, town: t, done: s.done,
+      tier: s.tier, name: TIERS[s.tier].name, town: t, done: s.done, veteran: !!s.veteran,
       next: n ? {
         name: n.name, cash: n.cash, influence: n.influence,
         needs: [{ label: 'Households', have: t.households, want: n.households }, { label: 'Jobs', have: t.jobs, want: n.jobs }, { label: 'Desirability', have: t.desire, want: n.desire }].filter((x) => x.want > 0),
+        opens: Object.keys(this.world.unlocks).filter((k) => this.world.unlocks[k].tier === s.tier + 1),
       } : null,
       request: s.request ? { ...s.request, have: this.have(s.request.kind, t) } : null,
+      objectives: OBJECTIVE_ORDER.flatMap((kind) => {
+        const r = this.rung(s, kind), o = OBJECTIVES[kind];
+        return r ? [{ kind, label: o.label, unit: o.unit, text: this.objectiveText(kind, r), have: figure(kind, t), want: r.want, households: r.households, cash: r.cash, influence: r.influence, rung: s.obj?.[kind] ?? 0, rungs: o.rungs.length }] : [];
+      }),
+      badges: ACHIEVEMENTS.map((a) => ({ id: a.id, name: a.name, blurb: a.blurb, earned: !!s.badges?.includes(a.id) })),
+      challenges: (['daily', 'weekly'] as Period[]).flatMap((period) => {
+        const c = s.ch?.[period];
+        if (!c || c.period !== periodOf(period, now)) return [];
+        return [{ period, text: challengeText(c, period), have: Math.min(c.want, progress(c, t)), want: c.want, done: !!c.done, ...REWARD[period], ends: periodEnd(period, c.period) }];
+      }),
     };
   }
 }

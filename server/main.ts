@@ -171,7 +171,7 @@ function goalsHour(): void {
   const on = online();
   for (const p of on) plots.grant(p, world.goals.tierOf(p) * TIER_INFLUENCE);
   const before = playerList().map((p) => p.tier).join();
-  const news = world.goals.hour(on, (p, cash, influence) => { plots.pay(p, cash); plots.grant(p, influence); }, (p) => names.get(p) ?? 'A mayor');
+  const news = world.goals.hour(on, (p, cash, influence) => { plots.pay(p, cash); plots.grant(p, influence); }, (p) => names.get(p) ?? 'A mayor', (p) => plots.cashOf(p));
   for (const n of news) {
     for (const c of clients) {
       if (c.id === n.player) send(c, { type: 'news', text: n.text });

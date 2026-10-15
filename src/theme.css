@@ -155,7 +155,7 @@ button.stat:active { transform: none; box-shadow: var(--inset); }
 .row b { font-weight: 600; }
 .hint { color: var(--muted); }
 #goals .head b { font: 700 21px/1.05 var(--cond); letter-spacing: 0.04em; text-transform: uppercase; color: var(--ink); }
-#goals .ask, #players .me { border-top: 1px solid rgba(36, 62, 92, 0.18); }
+#goals .ask, #goals .objs, #players .me { border-top: 1px solid rgba(36, 62, 92, 0.18); }
 #goals .need b, #ledger td.n { font-family: var(--cond); font-size: 14px; letter-spacing: 0.03em; }
 .meter { height: 7px; border-radius: 4px; background: #d3deea; box-shadow: var(--inset); }
 .meter i { border-radius: 4px; background: linear-gradient(180deg, #4cc47c, #1c9450); }

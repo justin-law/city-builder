@@ -5,7 +5,8 @@ import { TIERS } from './goals';
  * What a town has to grow into before it may use a tool. Every tool and every
  * command has a key ("road:highway", "ix:stack", "zone:res-high",
  * "place:megamart", "junction:signal"...); a key in the table opens at that
- * tier. Keys not in the table are always open.
+ * tier. Keys not in the table are always open. Only new building is locked:
+ * nothing a town already has is taken away.
  *
  * Locks only apply in the shared region (online, and The Region alone), and
  * never with unlimited money: the sandbox keeps every tool. The server checks
@@ -14,8 +15,24 @@ import { TIERS } from './goals';
 export interface Unlock { tier: number }
 export type UnlockTable = Readonly<Record<string, Unlock>>;
 
-/** Empty until milestone unlocks are designed: nothing is locked yet. */
-export const UNLOCKS: UnlockTable = {};
+/**
+ * What each tier opens, by tier name: the one place to change the pacing.
+ * A town starts with streets, low-density homes, shops and industry,
+ * priority junctions, stops and roundabouts, and terraforming.
+ */
+const BY_TIER: Record<string, string[]> = {
+  Hamlet: ['junction:signal', 'transit:bus'],
+  Village: ['road:avenue', 'zone:res-med'],
+  Suburb: ['road:stroad', 'road:highway', 'road:ramp', 'ix:diamond', 'zone:office'],
+  Town: ['zone:res-high', 'ix:parclo', 'ix:cloverleaf', 'ix:trumpet', 'ix:stack', 'connect'],
+  City: ['place:stadium', 'place:amusement'],
+};
+
+export const UNLOCKS: UnlockTable = Object.fromEntries(Object.entries(BY_TIER).flatMap(([name, keys]) => {
+  const tier = TIERS.findIndex((t) => t.name === name);
+  if (tier < 0) throw new Error(`Unlocks: no tier called ${name}`);
+  return keys.map((k) => [k, { tier }]);
+}));
 
 /** The key for a command, or null for commands that are never locked (claiming land, bulldozing, deals...). */
 export function commandKey(cmd: Command): string | null {

@@ -4,7 +4,13 @@ import { applyCommand, type Command } from '../src/online/commands';
 import { EventBus } from '../src/world/events';
 import { Field } from '../src/world/field';
 import { buildRegion } from '../src/world/region';
-import { commandKey, lockReason, tileKey, toolKey } from '../src/world/unlocks';
+import { commandKey, lockReason, tileKey, toolKey, UNLOCKS } from '../src/world/unlocks';
+import { ROAD_TYPES } from '../src/net/roadTypes';
+import { INTERCHANGES } from '../src/world/interchange';
+import { ZONES } from '../src/world/zoning';
+import { KINDS } from '../src/world/buildings';
+import { TIERS } from '../src/world/goals';
+import { fromSave, toSave } from '../src/world/save';
 import { World } from '../src/world/world';
 
 function annsTown() {
@@ -97,6 +103,39 @@ describe('unlocks', () => {
     expect(tileKey({ zone: 'none' })).toBeNull();
     expect(toolKey('inspect')).toBeNull();
     expect(lockReason('road:highway', 0, {})).toBeNull(); // nothing is locked by default
+  });
+
+  it('locks real things, at real tiers: a new town has streets, and is told what comes next', () => {
+    const exists = (k: string) => {
+      const [kind, id = ''] = k.split(':');
+      return kind === 'road' ? id in ROAD_TYPES : kind === 'ix' ? id in INTERCHANGES : kind === 'zone' ? id in ZONES : kind === 'place' ? id in KINDS
+        : ['junction:signal', 'junction:priority', 'junction:stop', 'junction:roundabout', 'junction:bigRoundabout', 'transit:bus', 'connect', 'terrain', 'lanes', 'oneway'].includes(k);
+    };
+    for (const [k, u] of Object.entries(UNLOCKS)) { expect(exists(k), k).toBe(true); expect(u.tier).toBeGreaterThan(0); expect(u.tier).toBeLessThan(TIERS.length); }
+    expect(TIERS.at(-1)!.name).toBe('Metropolis');
+    const { w, run } = annsTown();
+    const road = (type: 'street' | 'avenue', y: number) => run({ t: 'road', c: straight({ x: -3980, y }, { x: -3520, y }), type, level: 0, bridge: 'auto' });
+    expect(road('avenue', 150)).toMatchObject({ ok: false, text: expect.stringMatching(/Village/) });
+    expect(road('street', 150).ok).toBe(true);
+    expect(w.goals.view('ann').next!.opens).toEqual(Object.keys(UNLOCKS).filter((k) => UNLOCKS[k].tier === 1));
+  });
+
+  it('lets towns founded before tools were locked keep every tool', () => {
+    const { w } = annsTown();
+    const old = JSON.parse(JSON.stringify(toSave(w, 'region', 0)));
+    delete old.world.unlocks; // (as saved before tiers locked anything)
+    const again = new World();
+    fromSave(old, again);
+    const run = (who: string, cmd: Command) => { again.plots!.as(who); const r = applyCommand(again, cmd); if (r.ok) again.commit(); return r; };
+    const avenue = (y: number) => ({ t: 'road', c: straight({ x: -3980, y }, { x: -3520, y }), type: 'avenue', level: 0, bridge: 'auto' }) as const;
+    expect(again.goals.view('ann').veteran).toBe(true);
+    expect(run('ann', avenue(150)).ok).toBe(true);
+    // A newcomer after the change starts at the bottom, and a save made now doesn't grandfather anyone else.
+    expect(run('bob', { t: 'claim', plot: again.plots!.at({ x: -3250, y: 250 }) }).ok).toBe(true);
+    expect(again.lockedFor('bob', 'road:avenue')).toMatch(/Village/);
+    const later = new World();
+    fromSave(JSON.parse(JSON.stringify(toSave(again, 'region', 0))), later);
+    expect([later.goals.isVeteran('ann'), later.goals.isVeteran('bob')]).toEqual([true, false]);
   });
 
   it('the server refuses a locked tool until the town reaches its tier', () => {

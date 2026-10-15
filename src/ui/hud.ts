@@ -18,7 +18,7 @@ import { INFLUENCE, MONEY } from '../world/plots';
 import { flowNet, perRealHour } from '../world/treasury';
 import type { Money } from '../online/protocol';
 import { placeCost, roundaboutCost } from '../online/commands';
-import type { GoalsView } from '../world/goals';
+import { TIERS, type GoalsView } from '../world/goals';
 import { lockReason, tileKey } from '../world/unlocks';
 import { MAP_VIEWS, type MapView } from './towns';
 import { demandHtml, happiness, happinessHtml, type Legend } from './insight';
@@ -47,6 +47,22 @@ export function clockLabel(t: number): string {
   const s = t - day * 86400;
   const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60);
   return `${DAYS[day % 7]} ${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+}
+
+/** How long until a moment (ms since 1970), roughly: "5 h", "2 days". */
+function until(t: number): string {
+  const h = Math.max(0, (t - Date.now()) / 3_600_000);
+  return h >= 48 ? `${Math.round(h / 24)} days` : h >= 1 ? `${Math.round(h)} h` : `${Math.max(1, Math.round(h * 60))} min`;
+}
+
+/** What an unlock key (world/unlocks.ts) opens, in words for the goals card. */
+function unlockLabel(key: string): string {
+  const [kind, id] = key.split(':') as [string, string | undefined];
+  if (kind === 'road' && id) return `${ROAD_TYPES[id as RoadTypeId]?.name.toLowerCase() ?? id}s`;
+  if (kind === 'zone' && id) { const n = ZONES[id as ZoneId]?.name ?? id, m = /^Residential: (\w+)/.exec(n); return m ? `${m[1]}-density housing` : `${n.toLowerCase()} zoning`; }
+  if (kind === 'ix' && id) return `${INTERCHANGES[id as InterchangeKind]?.name.toLowerCase() ?? id} interchanges`;
+  if (kind === 'place' && id) return `${KINDS[id as BuildingKind]?.name.toLowerCase() ?? id}s`;
+  return ({ 'junction:signal': 'traffic lights', 'junction:bigRoundabout': 'large roundabouts', 'transit:bus': 'bus routes', connect: 'Connect (ramps worked out for you)', terrain: 'terraforming' } as Record<string, string>)[key] ?? key;
 }
 
 /** HTML overlay: top bar, tool palette, stats, inspector, performance panel. */
@@ -361,12 +377,14 @@ export class Hud {
     const t = this.tools;
     if (cat === 'inspect' || this.cat === cat) { this.cat = null; t.setTool('inspect'); return; }
     this.cat = cat;
+    // (each tray's usual tool, or one this town has unlocked; if none is, the tray opens with nothing in hand)
+    const open = (key: string | null) => !this.lockOf(key);
     if (cat === 'land') t.setTool('claim');
     else if (cat === 'bulldoze') t.setTool('bulldoze');
-    else if (cat === 'roads') t.setRoadType(t.roadType);
-    else if (cat === 'zones') t.setZoneTool(t.zoneType);
-    else if (cat === 'terrain') t.setTool('fill');
-    else if (cat === 'transit') t.setTool('busRoute');
+    else if (cat === 'roads') t.setRoadType(open(`road:${t.roadType}`) ? t.roadType : 'street');
+    else if (cat === 'zones') t.setZoneTool(open(`zone:${t.zoneType}`) ? t.zoneType : 'res-low');
+    else if (cat === 'terrain' && open('terrain')) t.setTool('fill');
+    else if (cat === 'transit' && open('transit:bus')) t.setTool('busRoute');
     else { t.setTool('inspect'); this.cat = cat; this.onToolChange(); } // nothing in hand until a tile is picked
   }
 
@@ -536,8 +554,17 @@ export class Hud {
     const bar = (have: number, want: number) => `<div class="meter"><i style="width:${Math.max(0, Math.min(100, (have / Math.max(1, want)) * 100))}%"></i></div>`;
     const needs = g.next ? g.next.needs.map((n) => `<span>${n.label}</span><b>${n.have.toLocaleString()} / ${n.want.toLocaleString()}</b>${bar(n.have, n.want)}`).join('') : '';
     const r = g.request;
+    // Objectives: each one's open rung, with how far along it is (a rung that needs a bigger town says so instead).
+    const objs = g.town.plots ? (g.objectives ?? []).map((o) => {
+      const short = g.town.households < o.households;
+      const have = o.have === null ? 'measuring' : `${o.have.toLocaleString()} / ${o.want.toLocaleString()}`;
+      return `<span title="${o.text} Pays $${fmt(o.cash)} and ${o.influence} influence (step ${o.rung + 1} of ${o.rungs}).">${o.label}</span>${short ? `<b class="later">from ${o.households.toLocaleString()} households</b>${bar(g.town.households, o.households)}` : `<b>${have}</b>${bar(o.have ?? 0, o.want)}`}`;
+    }).join('') : '';
     const html = `<div class="head" title="Show or hide"><span><h4>Your town</h4><b>${g.name}</b></span><small>${g.next ? `next: ${g.next.name}` : 'the top tier'}</small></div>
-      <div class="body">${!g.town.plots ? '<p class="hint" style="margin:6px 0 0">Claim a plot (Land) to found your town.</p>' : g.next ? `<div class="need">${needs}</div><p class="hint" style="margin:5px 0 0">Reaching ${g.next.name} pays $${fmt(g.next.cash)} and ${g.next.influence} influence.</p>` : '<p class="hint" style="margin:6px 0 0">A city. There is always one more lane, though.</p>'}
+      <div class="body">${!g.town.plots ? '<p class="hint" style="margin:6px 0 0">Claim a plot (Land) to found your town.</p>' : g.next ? `<div class="need">${needs}</div><p class="hint" style="margin:5px 0 0">Reaching ${g.next.name} pays $${fmt(g.next.cash)} and ${g.next.influence} influence${g.next.opens?.length && this.world.plots && !this.world.economy.unlimited && !g.veteran ? `, and opens ${g.next.opens.map(unlockLabel).join(', ')}` : ''}.</p>` : '<p class="hint" style="margin:6px 0 0">A metropolis. There is always one more lane, though.</p>'}
+      ${objs ? `<div class="objs"><h4>Objectives</h4><div class="need">${objs}</div></div>` : ''}
+      ${g.challenges?.length ? `<div class="objs"><h4>Challenges</h4><div class="need">${g.challenges.map((c) => `<span title="${c.text} Pays $${fmt(c.cash)} and ${c.influence} influence.">${c.period === 'daily' ? 'Today' : 'This week'}${c.done ? ' ✓' : ''}</span><b>${c.done ? 'done' : `${c.have.toLocaleString()} / ${c.want.toLocaleString()}`}</b>${bar(c.have, c.want)}<p class="hint chal">${c.text} ${c.done ? '' : `Ends in ${until(c.ends)}.`}</p>`).join('')}</div></div>` : ''}
+      ${g.town.plots && g.badges?.length ? `<div class="objs"><h4>Achievements · ${g.badges.filter((b) => b.earned).length} of ${g.badges.length}</h4><div class="badges">${g.badges.map((b) => `<span class="badge${b.earned ? ' got' : ''}" title="${b.blurb}${b.earned ? ' (earned)' : ''}">${b.name}</span>`).join('')}</div></div>` : ''}
       ${r ? `<div class="ask"><h4>The residents ask</h4><p>${r.text}</p><div class="need"><span>So far</span><b>${r.have.toLocaleString()} / ${r.want.toLocaleString()}</b>${bar(r.have, r.want)}</div>
         <div class="foot"><span>Pays $${fmt(r.cash)} · ${r.influence} influence</span><button data-skip title="Ask for something else">Not now</button></div></div>` : ''}</div>`;
     if (html === this.lastGoals) return;
@@ -548,20 +575,21 @@ export class Hud {
 
   /** Why a tool can't be used yet, by its unlock key (world/unlocks.ts): the tier comes from the goals card, which online is the server's. */
   lockOf(key: string | null): string | null {
-    if (!this.world.plots || this.world.economy.unlimited) return null;
+    if (!this.world.plots || this.world.economy.unlimited || this.goals?.veteran) return null;
     return lockReason(key, this.goals?.tier ?? 0, this.world.unlocks);
   }
 
   private lastLocks = '';
   /** Grey out the tiles in the tray this town hasn't unlocked yet. */
   private renderLocks(): void {
-    const key = `${this.goals?.tier ?? 0}:${!!this.world.plots && !this.world.economy.unlimited}:${Object.keys(this.world.unlocks).length}`;
+    const key = `${this.goals?.tier ?? 0}:${!!this.world.plots && !this.world.economy.unlimited && !this.goals?.veteran}:${Object.keys(this.world.unlocks).length}`;
     if (key === this.lastLocks) return;
     this.lastLocks = key;
     document.querySelectorAll<HTMLButtonElement>('#tray .tiles button').forEach((b) => {
-      const why = this.lockOf(tileKey(b.dataset));
+      const k = tileKey(b.dataset), why = this.lockOf(k);
       b.classList.toggle('locked', !!why);
-      if (why) b.dataset.lock = why; else delete b.dataset.lock;
+      b.querySelector('.lock')?.remove();
+      if (why && k) b.insertAdjacentHTML('beforeend', `<em class="lock">at ${TIERS[this.world.unlocks[k].tier].name}</em>`);
     });
   }
 
