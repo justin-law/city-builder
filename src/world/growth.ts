@@ -55,6 +55,28 @@ const EDGE = 10;
 /** Households per warehouse or factory: the city's shops need stocking, and not everyone works in an office. */
 const INDUSTRY_PER: Partial<Record<BuildingKind, number>> = { warehouse: 260, factory: 420 };
 
+const wantHomes = (jobs: number, workers: number, region: boolean) => {
+  const want = Math.max(0, (jobs - workers) / 1.6) + 2;
+  return region ? Math.max(want, 16) : want;
+};
+
+/**
+ * The demand meters and what is behind them (the interface explains them with this): households and
+ * jobs, the workers among the drivers, households wanting to move in, and the shops and industry that
+ * the number of households calls for but that are not there yet.
+ */
+export function demandWhy(buildings: Iterable<Building>, drivers: number, region: boolean) {
+  const kinds = new Map<BuildingKind, number>();
+  let houses = 0, jobs = 0;
+  for (const b of buildings) { houses += b.households; jobs += b.jobs; kinds.set(b.kind, (kinds.get(b.kind) ?? 0) + 1); }
+  const short = (per: Partial<Record<BuildingKind, number>>) => (Object.entries(per) as [BuildingKind, number][])
+    .map(([kind, each]) => ({ kind, short: Math.max(0, Math.floor(houses / each) - (kinds.get(kind) ?? 0)), each })).filter((x) => x.short > 0);
+  const workers = drivers * 0.85, want = wantHomes(jobs, workers, region), retail = short(RETAIL_PER), industry = short(INDUSTRY_PER);
+  const sum = (l: { short: number }[]) => l.reduce((n, x) => n + x.short, 0);
+  const demand = { r: Math.min(1, 0.2 + (want - 2) / 8), c: Math.min(1, sum(retail) / 4), o: Math.min(1, Math.max(0, workers - jobs) / 300), i: Math.min(1, sum(industry) / 3) };
+  return { demand, houses, jobs, workers, want, retail, industry };
+}
+
 /**
  * Sprawl: developers and corporations build where there is demand. Congestion
  * and low approval only slow growth; they never stop it or knock anything down.
@@ -189,18 +211,12 @@ export class Growth {
    * say (and offices then follow the new workers).
    */
   private wantHomes(jobs: number, workers: number): number {
-    const want = Math.max(0, (jobs - workers) / 1.6) + 2;
-    return this.world.plots ? Math.max(want, 16) : want;
+    return wantHomes(jobs, workers, !!this.world.plots);
   }
 
   /** Work out the demand meters from what stands in the city now (also done every hour and every pulse). */
   refreshDemand(drivers: number): void {
-    const kinds = new Map<BuildingKind, number>();
-    let houses = 0, jobs = 0;
-    for (const b of this.world.buildings.values()) { houses += b.households; jobs += b.jobs; kinds.set(b.kind, (kinds.get(b.kind) ?? 0) + 1); }
-    const short = (per: Partial<Record<BuildingKind, number>>) => (Object.entries(per) as [BuildingKind, number][]).reduce((n, [kind, each]) => n + Math.max(0, Math.floor(houses / each) - (kinds.get(kind) ?? 0)), 0);
-    const workers = drivers * 0.85, want = this.wantHomes(jobs, workers);
-    this.demand = { r: Math.min(1, 0.2 + (want - 2) / 8), c: Math.min(1, short(RETAIL_PER) / 4), o: Math.min(1, Math.max(0, workers - jobs) / 300), i: Math.min(1, short(INDUSTRY_PER) / 3) };
+    this.demand = demandWhy(this.world.buildings.values(), drivers, !!this.world.plots).demand;
   }
 
   private homeCarry = 0;

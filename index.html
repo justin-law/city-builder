@@ -100,6 +100,9 @@
     <aside id="ledger" class="panel sheet hidden"></aside>
     <aside id="approval" class="panel sheet hidden"></aside>
     <aside id="players" class="panel sheet hidden"></aside>
+    <aside id="happiness" class="panel sheet breakdown hidden"></aside>
+    <aside id="demandCard" class="panel sheet breakdown hidden"></aside>
+    <aside id="keys" class="panel sheet hidden"></aside>
     <nav id="viewMenu" class="panel hidden"></nav>
     <aside id="cityStats" class="panel sheet hidden">
       <h3>The city</h3>
@@ -109,7 +112,7 @@
       <div class="row"><span>Average speed</span><b id="statSpeed">–</b></div>
       <div class="row" title="Faster trips → more and longer discretionary trips"><span>Induced traffic</span><b id="statInduced">0%</b></div>
       <div class="row hidden" id="ridersStat"><span>On the bus</span><b id="statRiders">0</b></div>
-      <div class="row" id="wealthStat"><span>High-income households</span><b id="statWealth">–</b></div>
+      <div class="row link" id="wealthStat"><span>High-income households</span><b id="statWealth">–</b></div>
       <div class="row hidden" id="servicesStat"><span>Power, water and waste</span><b id="statServices">–</b></div>
       <p class="hint" id="cityNote" style="margin:8px 0 0"></p>
     </aside>
@@ -212,12 +215,14 @@
       <div class="row"><span>Bus route</span><b>Click stops, then the first stop again</b></div>
       <div class="row"><span>Interchange</span><b>Pick one, click a highway crossing (F flips)</b></div>
       <div class="row"><span>Junction control</span><b>Inspect a junction, or use the Junctions tools</b></div>
-      <div class="row"><span>Map views</span><b>V (traffic, pollution, zones)</b></div>
+      <div class="row"><span>Map views</span><b>V (traffic, pollution, zones, desirability, services, leisure, utilities)</b></div>
+      <div class="row"><span>What people like here</span><b>H, or click High-income households</b></div>
       <div class="row"><span>Picture quality</span><b>P (sharp or fast)</b></div>
       <div class="row"><span>Terrain brush size</span><b>[ and ] with Fill or Dig</b></div>
-      <div class="row"><span>On a touchscreen</span><b>Drag to move, pinch to zoom, tap to build; two fingers move while painting</b></div>
+      <div class="row"><span>On a touchscreen</span><b>Drag to move, pinch to zoom, twist to turn, tap to build; press and hold for what is there</b></div>
       <div class="row"><span>Performance figures</span><b>F3</b></div>
       <div class="row"><span>Pause</span><b>Space</b></div>
+      <p style="margin:8px 0 0"><button id="keysBtn">Every shortcut (?)</button></p>
     </div>
     <script type="module" src="/src/main.ts"></script>
   </body>

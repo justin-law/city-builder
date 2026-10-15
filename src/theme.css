@@ -324,3 +324,27 @@ body #boot .scene { filter: drop-shadow(0 8px 12px rgba(14, 30, 52, 0.3)); }
   #tutorial p { margin: 4px 0 6px; font-size: 13px; line-height: 1.35; }
   #tutorial .acts button { padding: 6px 12px; }
 }
+
+/* The happiness and demand cards: the same breakdown as the approval card. */
+.breakdown .part { padding: 9px 0 8px; border-top: 1px solid rgba(36, 62, 92, 0.18); }
+.breakdown .part .top { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+.breakdown .part .top b { font: 700 15px/1.1 var(--cond); letter-spacing: 0.04em; text-transform: uppercase; }
+.breakdown .part .top small { color: var(--muted); white-space: nowrap; }
+.breakdown .part .top small b { font-size: 17px; color: var(--ink); }
+.breakdown .part .meter { margin: 5px 0 6px; }
+.breakdown .part .meter i { display: block; height: 100%; }
+.breakdown .part.mid .meter i { background: linear-gradient(180deg, #f2c14e, #d99a1c); }
+.breakdown .part.bad .meter i { background: linear-gradient(180deg, #e2705a, var(--brick)); }
+.breakdown .part p { margin: 0 0 4px; }
+.breakdown .part .fix { color: var(--ink); }
+.breakdown .drag { font: 700 10.5px/1 var(--cond); letter-spacing: 0.1em; text-transform: uppercase; color: #fff; background: var(--brick); border-radius: 3px; padding: 2px 5px; margin-left: 6px; vertical-align: 2px; }
+.breakdown .big { font: 700 30px/1 var(--cond); }
+.breakdown .big.low { color: var(--brick); }
+.breakdown button.link, .row.link { cursor: pointer; }
+.breakdown button.link { background: none; box-shadow: none; padding: 0; color: var(--ink); text-decoration: underline; font: inherit; }
+#demand { cursor: pointer; }
+#legend { max-width: 290px; }
+/* The shortcut list (? or /): the keys for the tool in hand come first, highlighted. */
+#keys h4 { margin: 10px 0 2px; font: 700 12px/1 var(--cond); letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); }
+#keys kbd { font: 600 12px/1.3 var(--cond); white-space: nowrap; padding: 1px 6px; border-radius: 4px; background: #e8eef5; box-shadow: inset 0 -1px 0 rgba(26, 48, 78, 0.25); color: var(--ink); }
+#keys .row.on span { color: var(--ink); font-weight: 600; }

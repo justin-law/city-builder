@@ -45,6 +45,8 @@ export interface ToolEvents {
 }
 
 const GOOD = 0x58c4ff, BAD = 0xff5544, HILITE = 0xffe066, TUNNEL = 0xb07cff;
+/** Touchscreens: how long a still finger is held before it shows what is there, and how far two fingers twist to turn the view. */
+const HOLD_MS = 550, TWIST = 0.5;
 
 /** Mouse & keyboard: camera control and every building tool, with live previews. */
 export class Tools {
@@ -103,7 +105,7 @@ export class Tools {
     el.addEventListener('pointerdown', this.onDown);
     window.addEventListener('pointermove', this.onMove);
     window.addEventListener('pointerup', this.onUp);
-    window.addEventListener('pointercancel', (e) => { this.touches.delete(e.pointerId); if (this.touches.size < 2) this.pinch = null; this.drag = null; });
+    window.addEventListener('pointercancel', (e) => { this.endHold(); this.touches.delete(e.pointerId); if (this.touches.size < 2) this.pinch = null; this.drag = null; });
     el.addEventListener('wheel', (e) => { e.preventDefault(); view.zoomAt(e.deltaY > 0 ? 1.15 : 1 / 1.15, e.clientX, e.clientY); this.refresh(); }, { passive: false });
     el.addEventListener('contextmenu', (e) => e.preventDefault());
     window.addEventListener('keydown', this.onKey);
@@ -289,7 +291,16 @@ export class Tools {
 
   /** Fingers on the map (touchscreens): one moves or acts, two move and zoom. */
   private touches = new Map<number, { x: number; y: number }>();
-  private pinch: { d: number; cx: number; cy: number } | null = null;
+  private pinch: { d: number; cx: number; cy: number; a: number } | null = null;
+  /** How far two fingers have twisted since the view last turned (radians): a quarter turn once it passes TWIST. */
+  private twist = 0;
+  /** A finger held still on the map: after HOLD_MS it shows what is there, whatever tool is in hand. */
+  private hold: { timer: number; x: number; y: number } | null = null;
+
+  private endHold(): void {
+    if (this.hold) clearTimeout(this.hold.timer);
+    this.hold = null;
+  }
 
   /** Two fingers: pinch to zoom, drag both to move. Returns true while it has the gesture. */
   private twoFingers(e: PointerEvent, phase: 'down' | 'move' | 'up'): boolean {
@@ -304,17 +315,42 @@ export class Tools {
     this.touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
     if (this.touches.size < 2) return false;
     const [a, b] = [...this.touches.values()];
-    const d = Math.hypot(a.x - b.x, a.y - b.y) || 1, cx = (a.x + b.x) / 2, cy = (a.y + b.y) / 2;
+    const d = Math.hypot(a.x - b.x, a.y - b.y) || 1, cx = (a.x + b.x) / 2, cy = (a.y + b.y) / 2, ang = Math.atan2(b.y - a.y, b.x - a.x);
     if (this.pinch) {
       this.view.pan(cx - this.pinch.cx, cy - this.pinch.cy);
       this.view.zoomAt(this.pinch.d / d, cx, cy);
+      // Twisting turns the view a quarter at a time (the city is drawn for four angles), the way the fingers turn.
+      let da = ang - this.pinch.a;
+      if (da > Math.PI) da -= 2 * Math.PI; else if (da < -Math.PI) da += 2 * Math.PI;
+      this.twist += da;
+      if (Math.abs(this.twist) > TWIST) { this.view.rotate(Math.sign(this.twist) * Math.PI / 2); this.twist = 0; }
       this.refresh();
-    } else { // a second finger arrived: whatever the first was doing (a stroke of zoning, a road point) is off
+    } else { // a second finger arrived: whatever the first was doing (a stroke of zoning, a road point, a press and hold) is off
       if (this.drag) this.drag.moved = true;
       this.zonePainted = 0;
+      this.twist = 0;
+      this.endHold();
     }
-    this.pinch = { d, cx, cy };
+    this.pinch = { d, cx, cy, a: ang };
     return true;
+  }
+
+  /**
+   * A finger held still: show what is under it, and let the lift that follows do nothing (it is not a tap,
+   * so no road point, no building, no zoning). The tool stays in hand.
+   */
+  private held(x: number, y: number): void {
+    this.hold = null;
+    if (!this.drag || this.drag.moved || this.touches.size > 1) return;
+    const p = this.pickWorld(x, y);
+    if (!p) return;
+    this.drag.moved = true;
+    this.roadFrom = null;
+    this.zonePainted = 0;
+    this.inspectAt(p);
+    if (!this.selected) this.ev.onMessage('Nothing here to inspect.');
+    navigator.vibrate?.(15);
+    this.refresh();
   }
 
   /** Stop what is in hand: the road being drawn, or else the tool (what Esc and right-click do). */
@@ -426,6 +462,11 @@ export class Tools {
     if (e.pointerType === 'touch' && !this.touched) { this.touched = true; this.ev.onToolChange(); }
     try { (e.target as Element).setPointerCapture?.(e.pointerId); } catch { /* (a pointer the browser no longer knows: nothing to capture) */ }
     if (e.pointerType === 'touch' && e.target === this.view.renderer.domElement) this.mouse = this.pickWorld(e.clientX, e.clientY);
+    this.endHold();
+    if (e.pointerType === 'touch' && e.target === this.view.renderer.domElement) {
+      const { clientX: x, clientY: y } = e;
+      this.hold = { x, y, timer: window.setTimeout(() => this.held(x, y), HOLD_MS) };
+    }
     // Roads are drawn by pressing where they start, dragging, and letting go where they end.
     this.roadFrom = this.tool === 'road' && !this.curve && e.button === 0 && e.target === this.view.renderer.domElement && !(e.pointerType === 'touch' && this.touchMode === 'move') ? this.pickWorld(e.clientX, e.clientY) : null;
     this.roadDrag = false;
@@ -444,6 +485,7 @@ export class Tools {
 
   private onMove = (e: PointerEvent) => {
     if (this.twoFingers(e, 'move')) return;
+    if (this.hold && Math.hypot(e.clientX - this.hold.x, e.clientY - this.hold.y) > 9) this.endHold();
     if (this.drag) {
       const dx = e.clientX - this.drag.x, dy = e.clientY - this.drag.y;
       // A mouse moves the map with the right button (or the left, while inspecting). A finger moves it while
@@ -470,6 +512,7 @@ export class Tools {
   };
 
   private onUp = (e: PointerEvent) => {
+    this.endHold();
     if (this.twoFingers(e, 'up')) return;
     const d = this.drag;
     this.drag = null;
@@ -748,6 +791,18 @@ export class Tools {
 
   // ------------------------------------------------------------ actions
 
+  /** Show what is at p in the inspector: a building, a bus route, a junction or a road. */
+  private inspectAt(p: V2): void {
+    const w = this.world;
+    const b = w.buildingAt(p);
+    const rt = b ? null : w.routeAt(p);
+    const j = b || rt ? null : w.junctionAt(p);
+    const s = b || rt || j ? null : w.net.nearestSeg(p, 4);
+    this.selected = b ? { building: b.id } : rt ? { route: rt.id } : j ? { node: j.id } : s ? { seg: s.seg.id } : null;
+    this.selectedAt = p;
+    if (!this.selected) this.ev.onInfo(null);
+  }
+
   private click(p: V2): void {
     const w = this.world;
     if (this.highlight) { this.highlight = null; this.refresh(); }
@@ -755,16 +810,7 @@ export class Tools {
     if (this.tool === 'stopAdd' || this.tool === 'stopRemove') { this.editStop(p); this.refresh(); return; }
     if (this.remote && this.tool !== 'inspect') { this.clickOnline(p, this.remote); this.refresh(); return; }
     switch (this.tool) {
-      case 'inspect': {
-        const b = w.buildingAt(p);
-        const rt = b ? null : w.routeAt(p);
-        const j = b || rt ? null : w.junctionAt(p);
-        const s = b || rt || j ? null : w.net.nearestSeg(p, 4);
-        this.selected = b ? { building: b.id } : rt ? { route: rt.id } : j ? { node: j.id } : s ? { seg: s.seg.id } : null;
-        this.selectedAt = p;
-        if (!this.selected) this.ev.onInfo(null);
-        break;
-      }
+      case 'inspect': this.inspectAt(p); break;
       case 'road': {
         const sp = this.snap(p);
         if (!this.pts.length) { this.pts = [sp]; this.matchLevel(sp); break; }

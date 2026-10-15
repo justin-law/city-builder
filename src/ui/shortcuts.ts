@@ -1,0 +1,73 @@
+import type { ToolId } from '../input/tools';
+
+/**
+ * Every keyboard shortcut, for the on-screen list (? or /). Each has the tools it works with, if it
+ * only works with some, so the list can put the ones for the tool in hand first. Keep this in step
+ * with the key handlers in input/tools.ts, ui/hud.ts and main.ts.
+ */
+type Key = { keys: string; what: string; tools?: ToolId[] };
+const DRAWING: ToolId[] = ['road'];
+const IX: ToolId[] = ['interchange', 'connect'];
+const TERRAIN: ToolId[] = ['fill', 'dig'];
+
+const GROUPS: { name: string; keys: Key[] }[] = [
+  { name: 'Map', keys: [
+    { keys: 'W A S D · arrows', what: 'Move the map' },
+    { keys: 'Wheel', what: 'Zoom' },
+    { keys: 'Q · E', what: 'Turn the view a quarter' },
+    { keys: 'V', what: 'Next map view' },
+    { keys: 'Z', what: 'Zoning view on or off' },
+    { keys: 'M', what: 'Bigger or smaller region map' },
+    { keys: 'P', what: 'Sharp or fast picture' },
+  ] },
+  { name: 'Tools', keys: [
+    { keys: 'Esc', what: 'Stop drawing, put the tool down, then the menu' },
+    { keys: 'Right-click', what: 'Stop drawing' },
+    { keys: 'R', what: 'Roads' },
+    { keys: 'B', what: 'Bulldoze' },
+    { keys: '+ · −', what: 'Add or remove a lane, then click a road' },
+    { keys: 'Ctrl Z · Ctrl Y', what: 'Undo · redo' },
+  ] },
+  { name: 'Drawing roads', keys: [
+    { keys: 'C', what: 'Curved road: start, bend, end', tools: DRAWING },
+    { keys: '[ · ]', what: 'Lower or raise (overpass, tunnel)', tools: DRAWING },
+    { keys: 'Page Up · Page Down', what: 'Raise or lower', tools: DRAWING },
+    { keys: 'G', what: 'Bridge style', tools: DRAWING },
+    { keys: 'O', what: 'Highway: one carriageway', tools: DRAWING },
+  ] },
+  { name: 'Interchanges', keys: [
+    { keys: 'F', what: 'Flip it', tools: IX },
+    { keys: '[ · ]', what: 'Smaller or bigger', tools: IX },
+    { keys: 'L', what: 'One or two ramp lanes', tools: IX },
+    { keys: 'Enter', what: 'Build the connection', tools: ['connect'] },
+  ] },
+  { name: 'Terrain and buildings', keys: [
+    { keys: '[ · ]', what: 'Brush size', tools: TERRAIN },
+    { keys: 'N', what: 'Next building style' },
+  ] },
+  { name: 'Panels', keys: [
+    { keys: 'Space', what: 'Pause or play' },
+    { keys: 'H', what: 'Happiness: what people like and dislike' },
+    { keys: '? · /', what: 'This list' },
+    { keys: 'F3', what: 'Performance figures' },
+  ] },
+];
+
+/** What a finger does, for touchscreens. */
+const TOUCH: Key[] = [
+  { keys: 'Drag', what: 'Move the map (or use the tool in hand, in Draw)' },
+  { keys: 'Two fingers', what: 'Move and pinch to zoom' },
+  { keys: 'Twist two fingers', what: 'Turn the view a quarter' },
+  { keys: 'Press and hold', what: 'What is here, with any tool in hand' },
+];
+
+/** The shortcut card: the keys for the tool in hand first, then the rest by group. */
+export function shortcutsHtml(tool: ToolId, touch: boolean): string {
+  const row = (k: Key, on = false) => `<div class="row${on ? ' on' : ''}"><span>${k.what}</span><kbd>${k.keys}</kbd></div>`;
+  const now = GROUPS.flatMap((g) => g.keys).filter((k) => k.tools?.includes(tool));
+  const groups = GROUPS.map((g) => ({ ...g, keys: g.keys.filter((k) => !k.tools?.includes(tool)) })).filter((g) => g.keys.length);
+  return `<h3>Shortcuts</h3>
+    ${touch ? `<h4>Fingers</h4>${TOUCH.map((k) => row(k)).join('')}` : ''}
+    ${now.length ? `<h4>With this tool</h4>${now.map((k) => row(k, true)).join('')}` : ''}
+    ${groups.map((g) => `<h4>${g.name}</h4>${g.keys.map((k) => row(k)).join('')}`).join('')}`;
+}

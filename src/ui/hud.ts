@@ -21,6 +21,8 @@ import { placeCost, roundaboutCost } from '../online/commands';
 import type { GoalsView } from '../world/goals';
 import { lockReason, tileKey } from '../world/unlocks';
 import { MAP_VIEWS, type MapView } from './towns';
+import { demandHtml, happiness, happinessHtml, type Legend } from './insight';
+import { shortcutsHtml } from './shortcuts';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 /** The cards that open on the right, one at a time (the inspector shares the spot). */
@@ -35,7 +37,7 @@ const BUILD_SECTIONS: { name: string; blurb: string; icon: string; kinds: (Build
   { name: 'Industry', blurb: 'Warehouses and factories', icon: '<path d="M2.500 17V9l5 3V9l5 3V4h4v13z"/>', kinds: ['warehouse', 'factory'] },
 ];
 
-const SHEETS = ['cityStats', 'players', 'ledger', 'approval'] as const;
+const SHEETS = ['cityStats', 'players', 'ledger', 'approval', 'happiness', 'demandCard', 'keys'] as const;
 const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
 export function clockLabel(t: number): string {
@@ -106,6 +108,11 @@ export class Hud {
     $('helpBtn').addEventListener('click', () => { this.sheet(null); $('help').classList.toggle('open'); });
     $('cashBtn').addEventListener('click', () => this.sheet('ledger'));
     $('approvalStat').addEventListener('click', () => this.sheet('approval'));
+    $('wealthStat').addEventListener('click', () => this.sheet('happiness'));
+    $('demand').addEventListener('click', () => this.sheet('demandCard'));
+    $('keysBtn').addEventListener('click', () => { $('help').classList.remove('open'); this.sheet('keys'); });
+    // (a "show it on the map" link in a card)
+    for (const id of ['happiness', 'demandCard'] as const) $(id).addEventListener('click', (e) => { const b = (e.target as HTMLElement).closest<HTMLElement>('[data-view]'); if (b) this.pickView(b.dataset.view as MapView); });
     $('zoomIn').addEventListener('click', () => this.zoom?.(1 / 1.4));
     $('zoomOut').addEventListener('click', () => this.zoom?.(1.4));
     $('newGameBtn').addEventListener('click', () => this.newGameMenu());
@@ -168,6 +175,9 @@ export class Hud {
       if (e.key === ' ') { e.preventDefault(); this.speed(this.currentSpeed ? 0 : this.lastSpeed); }
       if (e.key.toLowerCase() === 'v') this.nextView();
       if (e.key.toLowerCase() === 'z' && !e.ctrlKey && !e.metaKey) this.pickView(this.view === 'zones' ? 'none' : 'zones');
+      const typing = e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement;
+      if (!typing && e.key.toLowerCase() === 'h' && !e.ctrlKey && !e.metaKey) this.sheet('happiness');
+      if (!typing && (e.key === '?' || (e.key === '/' && !e.ctrlKey && !e.metaKey))) { e.preventDefault(); $('help').classList.remove('open'); this.sheet('keys'); }
     });
     // Junction control buttons in the inspector (pointerdown: the panel re-renders while the sim runs).
     $('inspector').addEventListener('pointerdown', (e) => {
@@ -237,13 +247,16 @@ export class Hud {
 
   /** The key to a "by town" map view (set by main while one is showing): a colour, whose it is, and a figure. */
   legend: { color: string; id: string; figure: string }[] | null = null;
+  /** Or the key to one of the other views (desirability, services...), with its own title and labels. */
+  fieldLegend: Legend | null = null;
   /** Online: whose cars are on each road (see the `edges` message). */
   whose: { towns: string[]; who: Uint8Array; load: number[] } | null = null;
   private names = new Map<string, string>();
   private lastLegend = '';
   private renderLegend(): void {
-    const el = $('legend'), me = this.world.plots?.me;
-    const html = this.legend ? `<h4>${this.view === 'trafficBy' ? 'Whose cars are on the road' : 'Whose smog it is'}</h4>` + this.legend.map((r) =>
+    const el = $('legend'), me = this.world.plots?.me, f = this.fieldLegend;
+    const html = f ? `<h4>${f.title}</h4>` + f.rows.map((r) => `<div class="row"><span><i class="dot" style="background:${r.color}"></i>${r.label}</span><b>${r.figure}</b></div>`).join('') + (f.note ? `<p class="hint" style="margin:6px 0 0">${f.note}</p>` : '')
+      : this.legend ? `<h4>${this.view === 'trafficBy' ? 'Whose cars are on the road' : 'Whose smog it is'}</h4>` + this.legend.map((r) =>
       `<div class="row"><span><i class="dot" style="background:${r.color}"></i>${r.id ? (r.id === me ? 'Your town' : (this.names.get(r.id) ?? 'A town').replace(/[<>&]/g, '')) : 'Downtown and the rest'}</span><b>${r.figure}</b></div>`).join('')
       + (this.view === 'trafficBy' && !this.whose ? '<p class="hint" style="margin:6px 0 0">Only online: the server knows where each car lives.</p>' : '') : '';
     if (html === this.lastLegend) return;
@@ -461,7 +474,7 @@ export class Hud {
     });
     // Explanations: hovering shows them; so does a tap (phones have no hover), until the next tap anywhere.
     document.addEventListener('click', (e) => {
-      const el = (e.target as HTMLElement).closest<HTMLElement>('#influenceStat, #demand');
+      const el = (e.target as HTMLElement).closest<HTMLElement>('#influenceStat');
       const was = el?.classList.contains('tip');
       document.querySelectorAll('.tip').forEach((x) => x.classList.remove('tip'));
       if (el && !was) el.classList.add('tip');
@@ -481,6 +494,30 @@ export class Hud {
     }
     this.renderLedger();
     this.renderApproval();
+    this.renderInsight(true);
+  }
+
+  private lastInsight = '';
+  private insightAt = 0;
+  /** The happiness, demand and shortcut cards, whichever is open (they follow the city as it changes, every second or two). */
+  private renderInsight(force = false): void {
+    const open = (id: string) => !$(id).classList.contains('hidden');
+    if (!force && performance.now() - this.insightAt < 1500) return;
+    this.insightAt = performance.now();
+    let html = '', id = '';
+    if (open('happiness')) { id = 'happiness'; html = happinessHtml(happiness(this.world, this.segVolumes(), this.stats?.avgTrip ?? 300), !!this.world.plots); }
+    else if (open('demandCard')) { id = 'demandCard'; html = demandHtml(this.world, this.stats?.drivers ?? 0, this.world.growth.demand); }
+    else if (open('keys')) { id = 'keys'; html = shortcutsHtml(this.tools.tool, window.matchMedia('(pointer: coarse)').matches); }
+    if (!id || id + html === this.lastInsight) return;
+    this.lastInsight = id + html;
+    $(id).innerHTML = html;
+  }
+
+  /** Cars on each road segment right now (both directions). */
+  segVolumes(): Map<number, number> {
+    const v = new Map<number, number>(), vol = this.edgeVol;
+    if (vol) this.edgeOrder().forEach((e, i) => v.set(e.seg, (v.get(e.seg) ?? 0) + (vol[i] ?? 0)));
+    return v;
   }
 
   /** Where this player's town stands (online: sent by the server; in the Region alone: worked out here). */
@@ -750,9 +787,10 @@ export class Hud {
     const dm = this.world.growth.demand;
     for (const [id, v] of [['demR', dm.r], ['demC', dm.c], ['demO', dm.o], ['demI', dm.i]] as const) ($(id) as HTMLElement).style.height = `${3 + Math.max(0, Math.min(1, v)) * 97}%`;
     const pc = (v: number) => `${Math.round(Math.max(0, v) * 100)}%`;
-    $('demand').dataset.tip = `Demand: how much the region wants more of each kind of building. Residential ${pc(dm.r)}, Commercial ${pc(dm.c)}, Office ${pc(dm.o)}, Industrial ${pc(dm.i)}. Zone frontage for whatever is high and it gets built.`;
+    $('demand').dataset.tip = `Demand: how much the region wants more of each kind of building. Residential ${pc(dm.r)}, Commercial ${pc(dm.c)}, Office ${pc(dm.o)}, Industrial ${pc(dm.i)}. Zone frontage for whatever is high and it gets built. Click for why.`;
     $('statApproval').classList.toggle('low', e.approval < 35);
     this.renderApproval();
+    this.renderInsight();
     $('approvalStat').dataset.tip = this.money
       ? `Approval: how content the region's residents are, out of 100%. It follows traffic speed, homes beside highways or lost to bulldozers, and whether customers can reach the shops. The city grows faster when it is high. Click for what is behind it.`
       : `Approval: how content residents are, out of 100%. Commuters ${Math.round(e.parts.commuters)} (traffic speed), neighbourhoods ${Math.round(e.parts.neighbourhoods)} (homes by highways, demolitions), business ${Math.round(e.parts.business)} (customers reaching shops). The city grows faster when it is high; below 25% the council blocks highways. Click for what is behind it.`;
@@ -762,7 +800,7 @@ export class Hud {
     $('careerStat').classList.toggle('hidden', !c);
     const L = this.world.living, total = L.bands[0] + L.bands[1] + L.bands[2];
     $('statWealth').textContent = total ? `${L.bands[2].toLocaleString()} (${Math.round((L.bands[2] / total) * 100)}%)` : '–';
-    $('wealthStat').title = `Households by income: ${L.bands[2].toLocaleString()} high, ${L.bands[1].toLocaleString()} middle, ${L.bands[0].toLocaleString()} low. Average desirability ${Math.round(L.desirability)}. Richer households pay more tax, and leave if the place gets worse.`;
+    $('wealthStat').title = `Households by income: ${L.bands[2].toLocaleString()} high, ${L.bands[1].toLocaleString()} middle, ${L.bands[0].toLocaleString()} low. Average desirability ${Math.round(L.desirability)}. Richer households pay more tax, and leave if the place gets worse. Click for what makes people happy here (H).`;
     $('servicesStat').classList.toggle('hidden', !this.world.plots);
     if (this.world.plots) {
       const cov = L.coverage();

@@ -1,0 +1,219 @@
+import * as THREE from 'three';
+import { MAP_HALF } from '../config';
+import { bez } from '../net/geometry';
+import { type Building, type BuildingKind, centreOf, isHome, KINDS } from '../world/buildings';
+import { demandWhy } from '../world/growth';
+import { BANDS, type DesireParts, nearOf, PERK_CAP, perksAt, POLL_CELL, UTILITIES, type Utility } from '../world/living';
+import type { World } from '../world/world';
+
+/**
+ * Seeing why the city is the way it is: the map views that colour the ground by what a home there
+ * would get (desirability, services, leisure, utilities), the town's happiness broken into its parts,
+ * and what is behind the demand meters. All of it is worked out here from the same rules the
+ * simulation uses (world/living.ts, world/growth.ts), so the explanations can't drift from the game.
+ */
+
+export type FieldView = 'desire' | 'services' | 'leisure' | 'utilities';
+export const isFieldView = (v: string): v is FieldView => v === 'desire' || v === 'services' || v === 'leisure' || v === 'utilities';
+
+/** From bad (red) through middling (amber) to good (green), for t from 0 to 1. */
+const RAMP = ['#d64541', '#f0a830', '#4cae4f'].map((c) => new THREE.Color(c));
+function ramp(t: number, out = new THREE.Color()): THREE.Color {
+  t = Math.max(0, Math.min(1, t));
+  return t < 0.5 ? out.copy(RAMP[0]).lerp(RAMP[1], t * 2) : out.copy(RAMP[1]).lerp(RAMP[2], (t - 0.5) * 2);
+}
+const hex = (t: number) => `#${ramp(t).getHexString()}`;
+const UTILITY_COLOR: Record<Utility, string> = { power: '#f2c230', water: '#3d9be0', waste: '#9a7448' };
+
+/** Desirability 25 or under shows as the worst red, 80 or over as the best green. */
+const desireT = (d: number) => (d - 25) / 55;
+
+/** The homes that count as "your town": on your land in the shared region, every home anywhere else. */
+export function townHomes(world: World): Building[] {
+  const plots = world.plots, out: Building[] = [];
+  for (const b of world.buildings.values()) if (isHome(b.kind) && (!plots || plots.ownerAt(centreOf(b)) === plots.me)) out.push(b);
+  return out;
+}
+
+/** A home that isn't there: what one built at p would score (the street outside it is taken as quiet). */
+const siteAt = (p: { x: number; y: number }) => ({ kind: 'house', ox: p.x, oy: p.y, vx: 0, vy: 0, d: 0 }) as unknown as Building;
+const total = (q: DesireParts) => Math.max(0, Math.min(100, q.base + q.pollution + q.traffic + q.commute + q.amenities + q.services + q.leisure + q.utilities));
+
+const GN = Math.ceil((MAP_HALF * 2) / POLL_CELL);
+
+/** The cells anything stands on or runs through, and their neighbours: the views colour only the built-up map. */
+function builtUp(world: World): Uint8Array {
+  const mark = new Uint8Array(GN * GN), at = (x: number, y: number) => {
+    const i = Math.floor((x + MAP_HALF) / POLL_CELL), j = Math.floor((y + MAP_HALF) / POLL_CELL);
+    if (i >= 0 && j >= 0 && i < GN && j < GN) mark[j * GN + i] = 1;
+  };
+  for (const b of world.buildings.values()) { const c = centreOf(b); at(c.x, c.y); }
+  for (const s of world.net.segs.values()) {
+    const c = world.net.cubic(s), n = Math.max(1, Math.ceil(Math.hypot(c.p3.x - c.p0.x, c.p3.y - c.p0.y) / 50));
+    for (let k = 0; k <= n; k++) { const p = bez(c, k / n); at(p.x, p.y); }
+  }
+  const out = new Uint8Array(GN * GN);
+  for (let j = 0; j < GN; j++) for (let i = 0; i < GN; i++) {
+    if (!mark[j * GN + i]) continue;
+    for (let b = Math.max(0, j - 1); b <= Math.min(GN - 1, j + 1); b++) for (let a = Math.max(0, i - 1); a <= Math.min(GN - 1, i + 1); a++) out[b * GN + a] = 1;
+  }
+  return out;
+}
+
+/**
+ * One of the "what a home here would get" views, as a sheet of coloured cells over the built-up map.
+ * (The pollution field should be fresh: survey it first.)
+ */
+export function buildFieldOverlay(world: World, view: FieldView, avgTrip: number): THREE.Mesh {
+  const L = world.living, near = nearOf(world.buildings.values()), inp = { segVolume: new Map<number, number>(), avgTrip };
+  const cov = L.coverage(), short = new THREE.Color(), col = new THREE.Color();
+  // Utilities: the cells a plant stands on, in its utility's colour (supply is shared by the whole region, not piped).
+  const plant = new Map<number, Utility>();
+  if (view === 'utilities') for (const b of world.buildings.values()) {
+    const u = (Object.keys(UTILITIES) as Utility[]).find((k) => UTILITIES[k].kind === b.kind);
+    const c = centreOf(b), i = Math.floor((c.x + MAP_HALF) / POLL_CELL), j = Math.floor((c.y + MAP_HALF) / POLL_CELL);
+    if (u && i >= 0 && j >= 0 && i < GN && j < GN) plant.set(j * GN + i, u);
+  }
+  ramp(cov === 1 ? 1 : cov * 0.6, short);
+  const mask = builtUp(world), pos: number[] = [], rgba: number[] = [];
+  for (let j = 0; j < GN; j++) for (let i = 0; i < GN; i++) {
+    const k = j * GN + i;
+    if (!mask[k]) continue;
+    const p = { x: -MAP_HALF + (i + 0.5) * POLL_CELL, y: -MAP_HALF + (j + 0.5) * POLL_CELL };
+    let a = 0.42;
+    if (view === 'desire') ramp(desireT(total(L.parts(siteAt(p), inp, near))), col);
+    else if (view === 'services') ramp(perksAt(p, near).services / PERK_CAP.services, col);
+    else if (view === 'leisure') ramp(perksAt(p, near).leisure / PERK_CAP.leisure, col);
+    else if (plant.has(k)) { col.set(UTILITY_COLOR[plant.get(k)!]); a = 0.85; }
+    else { col.copy(short); a = 0.3; }
+    const x0 = p.x - POLL_CELL / 2, y0 = p.y - POLL_CELL / 2, x1 = x0 + POLL_CELL, y1 = y0 + POLL_CELL, h = 0.7;
+    pos.push(x0, h, -y0, x1, h, -y0, x1, h, -y1, x0, h, -y0, x1, h, -y1, x0, h, -y1);
+    for (let n = 0; n < 6; n++) rgba.push(col.r, col.g, col.b, a);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('color', new THREE.Float32BufferAttribute(rgba, 4));
+  const mesh = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false, side: THREE.DoubleSide }));
+  mesh.renderOrder = 2;
+  mesh.frustumCulled = false;
+  return mesh;
+}
+
+export interface Legend { title: string; rows: { color: string; label: string; figure: string }[]; note?: string }
+
+const homes = (n: number) => `${n.toLocaleString()} ${n === 1 ? 'household' : 'households'}`;
+
+/** The key to a field view: what the colours mean, and how many of the town's households are in each. */
+export function fieldLegend(world: World, view: FieldView): Legend {
+  const town = townHomes(world), near = nearOf(world.buildings.values());
+  const count = (test: (b: Building) => boolean) => town.filter(test).reduce((n, b) => n + b.households, 0);
+  if (view === 'desire') return {
+    title: 'Desirability',
+    rows: [
+      { color: hex(desireT(80)), label: 'Sought after (68+)', figure: homes(count((b) => (b.desire ?? 60) >= 68)) },
+      { color: hex(desireT(55)), label: 'Fine (42 to 67)', figure: homes(count((b) => (b.desire ?? 60) >= 42 && (b.desire ?? 60) < 68)) },
+      { color: hex(desireT(30)), label: 'Poor (under 42)', figure: homes(count((b) => (b.desire ?? 60) < 42)) },
+    ],
+    note: `What a new home on each patch would score, out of 100. ${BANDS[2]} households need 68, ${BANDS[1].toLowerCase()} 42. Press H for what is behind it.`,
+  };
+  if (view === 'services' || view === 'leisure') {
+    const cap = PERK_CAP[view], of = (b: Building) => perksAt(centreOf(b), near)[view];
+    return {
+      title: view === 'services' ? 'Police, fire and health' : 'Parks, sport and fun',
+      rows: [
+        { color: hex(1), label: `All ${cap} points`, figure: homes(count((b) => of(b) >= cap)) },
+        { color: hex(0.5), label: 'Some', figure: homes(count((b) => of(b) > 0 && of(b) < cap)) },
+        { color: hex(0), label: 'None in reach', figure: homes(count((b) => of(b) <= 0)) },
+      ],
+      note: view === 'services' ? 'Police and fire stations reach 1.5 km, a hospital 2.5 km. Green is fully covered.' : 'A park reaches 400 m, sports fields 900 m, a cinema 1.2 km, amusement parks and stadiums 2 to 2.5 km (but nobody wants a stadium next door).',
+    };
+  }
+  const L = world.living;
+  return {
+    title: 'Power, water and waste',
+    rows: (Object.keys(UTILITIES) as Utility[]).map((u) => ({
+      color: UTILITY_COLOR[u],
+      label: UTILITIES[u].name,
+      figure: `${Math.round(L.coverage(u) * 100)}% · ${Math.round(L.utilities[u].supply).toLocaleString()} for ${Math.round(L.utilities[u].demand).toLocaleString()}`,
+    })),
+    note: world.plots
+      ? 'Plants serve the whole region, so where they stand doesn\'t matter (except for the smoke). The ground is tinted by how well demand is met; a shortfall costs every home up to 35 desirability.'
+      : 'Outside the shared region, power, water and waste are taken care of.',
+  };
+}
+
+/** The town's happiness: the average of each part of its homes' desirability, weighted by households. */
+export function happiness(world: World, segVolume: Map<number, number>, avgTrip: number) {
+  const L = world.living, town = townHomes(world), near = nearOf(world.buildings.values()), inp = { segVolume, avgTrip };
+  const sum: DesireParts = { base: 0, pollution: 0, traffic: 0, commute: 0, amenities: 0, services: 0, leisure: 0, utilities: 0 };
+  let n = 0, score = 0, poor = 0;
+  const bands = [0, 0, 0];
+  for (const b of town) {
+    const q = L.parts(b, inp, near), w = b.households;
+    for (const k of Object.keys(sum) as (keyof DesireParts)[]) sum[k] += q[k] * w;
+    const d = total(q);
+    score += d * w; n += w;
+    if (d < 42) poor += w;
+    bands[b.wealth ?? 1] += w;
+  }
+  const avg = Object.fromEntries(Object.entries(sum).map(([k, v]) => [k, n ? v / n : 0])) as unknown as DesireParts;
+  return { households: n, score: n ? score / n : 0, parts: avg, poor, bands };
+}
+
+/** Each part of desirability: how it is named, the best and worst it can be, and what to do about it. */
+const PARTS: { k: Exclude<keyof DesireParts, 'base'>; name: string; best: number; worst: number; fix: string }[] = [
+  { k: 'pollution', name: 'Clean air', best: 0, worst: -55, fix: 'Homes downwind (east) of factories, power plants, landfills or a highway breathe their smoke. Zone homes upwind, or put the industry further off. <b>Views, Pollution</b> shows where.' },
+  { k: 'traffic', name: 'Quiet streets', best: 0, worst: -14, fix: 'Through traffic on residential streets. Give it a faster way round on an avenue or highway, so the homes\' own streets stay quiet.' },
+  { k: 'commute', name: 'Commute', best: 10, worst: -15, fix: 'Long trips. Fix the jams (<b>Views, Traffic</b>), and zone jobs nearer to homes.' },
+  { k: 'amenities', name: 'Shops and schools', best: 12, worst: 0, fix: 'Shops within 700 m and a school within 1.5 km add 6 each. Zone some commercial frontage near the homes, and build a school.' },
+  { k: 'services', name: 'Police, fire, health', best: PERK_CAP.services, worst: 0, fix: 'Build police and fire stations and a hospital within reach. <b>Views, Services</b> shows the gaps.' },
+  { k: 'leisure', name: 'Parks and fun', best: PERK_CAP.leisure, worst: -6, fix: 'A park within 400 m does the most. Sports fields, a cinema and the bigger attractions reach further. <b>Views, Leisure</b> shows the gaps.' },
+  { k: 'utilities', name: 'Power, water, waste', best: 0, worst: -35, fix: 'Demand is running ahead of supply. Build another power plant, waterworks or landfill (Services, in the Build menu).' },
+];
+
+/** The happiness card: the town's average desirability, each part of it, and the one to fix first. */
+export function happinessHtml(h: ReturnType<typeof happiness>, region: boolean): string {
+  if (!h.households) return `<h3>Happiness</h3><p class="hint">No homes yet${region ? ' on your land' : ''}. Zone some residential frontage and people will move in.</p>`;
+  // What each part costs against its best: the biggest one is what to fix first.
+  const lost = PARTS.map((p) => ({ ...p, v: h.parts[p.k], lost: p.best - h.parts[p.k] }));
+  const worst = lost.reduce((a, b) => (b.lost > a.lost ? b : a));
+  const rows = lost.map((p) => {
+    const share = (p.v - p.worst) / Math.max(1, p.best - p.worst), v = Math.round(p.v * 10) / 10;
+    return `<div class="part ${share < 0.4 ? 'bad' : share < 0.75 ? 'mid' : ''}">
+      <div class="top"><span><b>${p.name}</b>${p === worst && p.lost >= 3 ? '<span class="drag">Biggest drag</span>' : ''}</span><small><b>${v > 0 ? '+' : ''}${v}</b> (best ${p.best > 0 ? '+' : ''}${p.best})</small></div>
+      <div class="meter"><i style="width:${Math.round(Math.max(0, Math.min(1, share)) * 100)}%"></i></div>
+      ${p.lost >= 2 ? `<p class="fix">${p.fix}</p>` : ''}</div>`;
+  }).join('');
+  const pct = (n: number) => `${Math.round((n / h.households) * 100)}%`;
+  return `<h3>Happiness</h3>
+    <div class="row"><span class="big${h.score < 42 ? ' low' : ''}">${Math.round(h.score)}</span><span class="hint" style="max-width:66%;text-align:right">How much people want to live in ${region ? 'your town' : 'the city'}: the average desirability of its ${h.households.toLocaleString()} households, out of 100.</span></div>
+    <div class="row"><span>High · middle · low income</span><b>${pct(h.bands[2])} · ${pct(h.bands[1])} · ${pct(h.bands[0])}</b></div>
+    ${h.poor ? `<div class="row"><span>Households in poor homes (under 42)</span><b>${h.poor.toLocaleString()}</b></div>` : ''}
+    ${rows}
+    <p class="hint" style="margin-top:8px">Every home starts from about 60 and gains or loses points for each of these. Households drift up an income band at 42 and 68, and richer ones pay more tax. <button class="link" data-view="desire">Show desirability on the map</button></p>`;
+}
+
+const CODE = { r: 'Residential', c: 'Commercial', o: 'Office', i: 'Industrial' } as const;
+
+/** The demand card: each meter, and in plain words what is pushing it up or holding it down. */
+export function demandHtml(world: World, drivers: number, shown: { r: number; c: number; o: number; i: number }): string {
+  const w = demandWhy(world.buildings.values(), drivers, !!world.plots);
+  const pc = (v: number) => `${Math.round(Math.max(0, Math.min(1, v)) * 100)}%`;
+  // (the three furthest behind: "gas station, 28 more (one per 90 households)")
+  const list = (l: { kind: BuildingKind; short: number; each: number }[]) => [...l].sort((a, b) => b.short - a.short).slice(0, 3)
+    .map((x) => `${KINDS[x.kind].name.toLowerCase()}, ${x.short} more (one per ${x.each} households)`).join('; ');
+  const jobsGap = Math.round(w.jobs - w.workers);
+  const why = {
+    r: jobsGap > 0
+      ? `There are ${jobsGap.toLocaleString()} more jobs than workers, so people want to move in.${world.plots ? ' The region also draws a steady stream of newcomers.' : ''}`
+      : world.plots ? 'The region draws a steady stream of newcomers, whatever the jobs.' : 'Jobs and workers are about even: only a trickle of people want to move in. Zone offices, shops or industry to draw more.',
+    c: w.retail.length ? `${w.houses.toLocaleString()} households could keep more shops in business: ${list(w.retail)}.` : 'The town has the shops its households can keep busy. More homes bring more demand.',
+    o: w.workers > w.jobs ? `${Math.round(w.workers - w.jobs).toLocaleString()} workers have no job in town, so employers are looking for office space.` : 'Every worker already has a job: offices wait until there are more residents.',
+    i: w.industry.length ? `The shops need stocking, and there is work for more: ${list(w.industry)}.` : 'Industry keeps pace with the households. It grows as the town does.',
+  };
+  const rows = (Object.keys(CODE) as (keyof typeof CODE)[]).map((k) =>
+    `<div class="part"><div class="top"><span><b>${CODE[k]}</b></span><small><b>${pc(shown[k])}</b></small></div><div class="meter"><i style="width:${pc(shown[k])}"></i></div><p class="hint">${why[k]}</p></div>`).join('');
+  return `<h3>Demand</h3><p class="hint">How much the ${world.plots ? 'region' : 'city'} wants more of each kind of building. Zone frontage for what is high and it gets built; zoning for what is low just waits.</p>
+    ${rows}
+    <div class="row"><span>Households · jobs · workers</span><b>${w.houses.toLocaleString()} · ${w.jobs.toLocaleString()} · ${Math.round(w.workers).toLocaleString()}</b></div>`;
+}
