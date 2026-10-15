@@ -492,6 +492,7 @@ export class Hud {
       const el = e.target as HTMLElement;
       if (el.closest('[data-skip]')) { if (t.remote) t.remote({ t: 'skip' }); else { this.world.goals.skip(this.world.plots?.me ?? 'local'); this.goals = this.world.goals.view(this.world.plots?.me ?? 'local'); } }
       else if (el.closest('.head')) { $('goals').classList.toggle('shut'); this.goalsTouched = true; }
+      else if (el.closest<HTMLElement>('[data-tab]')) { this.goalsTab = el.closest<HTMLElement>('[data-tab]')!.dataset.tab!; this.goalsTouched = true; try { localStorage.setItem('goalsTab', this.goalsTab); } catch { /* (no storage) */ } this.renderGoals(); }
     });
     // Explanations: hovering shows them; so does a tap (phones have no hover), until the next tap anywhere.
     document.addEventListener('click', (e) => {
@@ -545,6 +546,8 @@ export class Hud {
   /** Where this player's town stands (online: sent by the server; in the Region alone: worked out here). */
   goals: GoalsView | null = null;
   private goalsTouched = false;
+  /** The tab of the "Your town" card showing (remembered between visits). */
+  private goalsTab = (() => { try { return localStorage.getItem('goalsTab') ?? 'town'; } catch { return 'town'; } })();
   private lastGoals = '';
 
   private renderGoals(): void {
@@ -560,13 +563,23 @@ export class Hud {
       const have = o.have === null ? 'measuring' : `${o.have.toLocaleString()} / ${o.want.toLocaleString()}`;
       return `<span title="${o.text} Pays $${fmt(o.cash)} and ${o.influence} influence (step ${o.rung + 1} of ${o.rungs}).">${o.label}</span>${short ? `<b class="later">from ${o.households.toLocaleString()} households</b>${bar(g.town.households, o.households)}` : `<b>${have}</b>${bar(o.have ?? 0, o.want)}`}`;
     }).join('') : '';
+    // The card has three tabs, so it stays short: the next tier and the residents' request; objectives and challenges; achievements.
+    const tier = !g.town.plots ? '<p class="hint" style="margin:6px 0 0">Claim a plot (Land) to found your town.</p>' : g.next ? `<div class="need">${needs}</div><p class="hint" style="margin:5px 0 0">Reaching ${g.next.name} pays $${fmt(g.next.cash)} and ${g.next.influence} influence${g.next.opens?.length && this.world.plots && !this.world.economy.unlimited && !g.veteran ? `, and opens ${g.next.opens.map(unlockLabel).join(', ')}` : ''}.</p>` : '<p class="hint" style="margin:6px 0 0">A metropolis. There is always one more lane, though.</p>';
+    const ask = r ? `<div class="ask"><h4>The residents ask</h4><p>${r.text}</p><div class="need"><span>So far</span><b>${r.have.toLocaleString()} / ${r.want.toLocaleString()}</b>${bar(r.have, r.want)}</div>
+        <div class="foot"><span>Pays $${fmt(r.cash)} · ${r.influence} influence</span><button data-skip title="Ask for something else">Not now</button></div></div>` : '';
+    const chals = g.challenges ?? [];
+    const goals = `${objs ? `<div class="objs"><h4>Objectives</h4><div class="need">${objs}</div></div>` : ''}
+      ${chals.length ? `<div class="objs"><h4>Challenges</h4><div class="need">${chals.map((c) => `<span title="${c.text} Pays $${fmt(c.cash)} and ${c.influence} influence.">${c.period === 'daily' ? 'Today' : 'This week'}${c.done ? ' ✓' : ''}</span><b>${c.done ? 'done' : `${c.have.toLocaleString()} / ${c.want.toLocaleString()}`}</b>${bar(c.have, c.want)}<p class="hint chal">${c.text} ${c.done ? '' : `Ends in ${until(c.ends)}.`}</p>`).join('')}</div></div>` : ''}`;
+    const badges = g.badges ?? [], got = badges.filter((b) => b.earned).length;
+    const shelf = badges.length ? `<div class="badges">${badges.map((b) => `<span class="badge${b.earned ? ' got' : ''}" title="${b.blurb}${b.earned ? ' (earned)' : ''}">${b.name}</span>`).join('')}</div><p class="hint" style="margin:6px 0 0">Hover or tap a badge for how to earn it.</p>` : '';
+    const tabs = g.town.plots ? [
+      { id: 'town', name: 'Next tier', html: tier + ask },
+      { id: 'goals', name: `Goals${chals.filter((c) => !c.done).length + (g.objectives?.length ?? 0) ? ` · ${chals.filter((c) => !c.done).length + (g.objectives?.length ?? 0)}` : ''}`, html: goals.trim() || '<p class="hint" style="margin:6px 0 0">No objectives yet.</p>' },
+      ...(badges.length ? [{ id: 'badges', name: `Badges · ${got}/${badges.length}`, html: shelf }] : []),
+    ] : [];
+    const tab = tabs.find((t) => t.id === this.goalsTab) ?? tabs[0];
     const html = `<div class="head" title="Show or hide"><span><h4>Your town</h4><b>${g.name}</b></span><small>${g.next ? `next: ${g.next.name}` : 'the top tier'}</small></div>
-      <div class="body">${!g.town.plots ? '<p class="hint" style="margin:6px 0 0">Claim a plot (Land) to found your town.</p>' : g.next ? `<div class="need">${needs}</div><p class="hint" style="margin:5px 0 0">Reaching ${g.next.name} pays $${fmt(g.next.cash)} and ${g.next.influence} influence${g.next.opens?.length && this.world.plots && !this.world.economy.unlimited && !g.veteran ? `, and opens ${g.next.opens.map(unlockLabel).join(', ')}` : ''}.</p>` : '<p class="hint" style="margin:6px 0 0">A metropolis. There is always one more lane, though.</p>'}
-      ${objs ? `<div class="objs"><h4>Objectives</h4><div class="need">${objs}</div></div>` : ''}
-      ${g.challenges?.length ? `<div class="objs"><h4>Challenges</h4><div class="need">${g.challenges.map((c) => `<span title="${c.text} Pays $${fmt(c.cash)} and ${c.influence} influence.">${c.period === 'daily' ? 'Today' : 'This week'}${c.done ? ' ✓' : ''}</span><b>${c.done ? 'done' : `${c.have.toLocaleString()} / ${c.want.toLocaleString()}`}</b>${bar(c.have, c.want)}<p class="hint chal">${c.text} ${c.done ? '' : `Ends in ${until(c.ends)}.`}</p>`).join('')}</div></div>` : ''}
-      ${g.town.plots && g.badges?.length ? `<div class="objs"><h4>Achievements · ${g.badges.filter((b) => b.earned).length} of ${g.badges.length}</h4><div class="badges">${g.badges.map((b) => `<span class="badge${b.earned ? ' got' : ''}" title="${b.blurb}${b.earned ? ' (earned)' : ''}">${b.name}</span>`).join('')}</div></div>` : ''}
-      ${r ? `<div class="ask"><h4>The residents ask</h4><p>${r.text}</p><div class="need"><span>So far</span><b>${r.have.toLocaleString()} / ${r.want.toLocaleString()}</b>${bar(r.have, r.want)}</div>
-        <div class="foot"><span>Pays $${fmt(r.cash)} · ${r.influence} influence</span><button data-skip title="Ask for something else">Not now</button></div></div>` : ''}</div>`;
+      <div class="body">${tab ? `<div class="tabs">${tabs.map((t) => `<button data-tab="${t.id}"${t === tab ? ' class="on"' : ''}>${t.name}</button>`).join('')}</div>${tab.html}` : tier}</div>`;
     if (html === this.lastGoals) return;
     this.lastGoals = html;
     if (!this.goalsTouched) el.classList.toggle('shut', window.innerWidth <= 720); // a phone starts with it folded

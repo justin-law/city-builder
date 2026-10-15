@@ -363,3 +363,7 @@ body #boot .scene { filter: drop-shadow(0 8px 12px rgba(14, 30, 52, 0.3)); }
 #log .item small { color: var(--muted); font-size: 11px; }
 #log .item.solved p { text-decoration: line-through; opacity: 0.6; }
 #log button.show { flex: none; padding: 2px 8px; font-size: 12px; }
+/* "Your town" in three tabs: the next tier and the request, objectives and challenges, achievements. */
+#goals .tabs { display: flex; gap: 3px; margin: 8px 0 2px; }
+#goals .tabs button { flex: 1; padding: 3px 4px; font: 700 11px/1.2 var(--cond); letter-spacing: 0.05em; text-transform: uppercase; white-space: nowrap; }
+#goals .tabs + .ask, #goals .tabs + .objs { border-top: 0; margin-top: 4px; padding-top: 2px; }
