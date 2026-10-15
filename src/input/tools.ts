@@ -16,12 +16,13 @@ import { bridgeCost, fmt, RATES, roadCost, tunnelCost } from '../world/economy';
 import { BRIDGES, BRIDGE_ORDER, type BridgeChoice } from '../net/bridges';
 import { TERRAIN, waterSpans } from '../world/water';
 import { CAREER } from '../world/career';
+import { openLine, transitRoad, vehicleWord } from '../world/trams';
 import { checkMovements } from '../net/movements';
 import { smoothstep } from '../net/geometry';
 import type { View } from '../render/view';
 
 export type JunctionTool = 'signal' | 'priority' | 'stop' | 'roundabout' | 'bigRoundabout';
-export type ToolId = 'inspect' | 'fill' | 'dig' | 'road' | 'interchange' | 'connect' | 'busRoute' | 'stopAdd' | 'stopRemove' | 'addLane' | 'removeLane' | 'oneWay' | 'bulldoze' | 'subdivide' | 'zone' | 'claim' | JunctionTool | BuildingKind;
+export type ToolId = 'inspect' | 'fill' | 'dig' | 'road' | 'interchange' | 'connect' | 'busRoute' | 'tramRoute' | 'stopAdd' | 'stopRemove' | 'addLane' | 'removeLane' | 'oneWay' | 'bulldoze' | 'subdivide' | 'zone' | 'claim' | JunctionTool | BuildingKind;
 export const JUNCTION_TOOLS: Record<JunctionTool, { label: string; title: string }> = {
   signal: { label: 'Traffic lights', title: 'Click a junction: signals take turns by direction, timed to demand' },
   priority: { label: 'Priority road', title: 'Click a junction: the bigger road goes first, side streets wait for a gap' },
@@ -848,21 +849,20 @@ export class Tools {
         else this.ev.onMessage('No room for houses here', true);
         break;
       }
-      case 'busRoute': {
-        const hit = w.net.nearestSeg(p, 12, (s) => s.type !== 'highway' && s.type !== 'ramp');
-        if (!hit) { this.ev.onMessage('Bus stops go on streets, avenues and stroads', true); break; }
+      case 'busRoute': case 'tramRoute': {
+        const tram = this.tool === 'tramRoute';
+        const hit = w.net.nearestSeg(p, 12, transitRoad);
+        if (!hit) { this.ev.onMessage(`${tram ? 'Tram' : 'Bus'} stops go on streets, avenues and stroads`, true); break; }
         const stop = hit.pt;
         if (this.pts.length >= 2 && Math.hypot(stop.x - this.pts[0].x, stop.y - this.pts[0].y) < 20) {
-          // Closing the loop: buy enough buses for a bus every few minutes.
-          let len = 0;
-          for (let k = 0; k < this.pts.length; k++) len += Math.hypot(this.pts[(k + 1) % this.pts.length].x - this.pts[k].x, this.pts[(k + 1) % this.pts.length].y - this.pts[k].y);
-          const buses = Math.max(2, Math.round(len / 700));
-          const err = w.economy.trySpend(buses * RATES.bus, 'construction');
+          // Closing the loop: buy enough vehicles for one every few minutes (and, for a tram, the track).
+          const { vehicles: buses, cost } = openLine(this.pts, tram, w.net);
+          const err = w.economy.trySpend(cost, 'construction');
           if (err) { this.ev.onMessage(err, true); break; }
-          const r = w.addRoute(this.pts, buses);
+          const r = w.addRoute(this.pts, buses, tram);
           this.pts = [];
           w.commit();
-          this.ev.onMessage(`${r.name} opened: ${r.stops.length} stops, ${buses} buses ($${fmt(buses * RATES.bus)}). The car dealers' association is concerned.`);
+          this.ev.onMessage(`${r.name} opened: ${r.stops.length} stops, ${buses} ${vehicleWord(tram, buses)} ($${fmt(cost)}${tram ? ' with the track' : ''}). ${tram ? 'The streetcar is back.' : "The car dealers' association is concerned."}`);
           break;
         }
         this.pts.push(stop);
@@ -975,10 +975,11 @@ export class Tools {
         send({ t: 'interchange', kind: this.ixKind, p, flip: this.ixFlip, scale: this.ixScale, lanes: this.rampLanes });
         return;
       }
-      case 'busRoute': {
-        const hit = this.world.net.nearestSeg(p, 12, (s) => s.type !== 'highway' && s.type !== 'ramp');
-        if (!hit) { this.ev.onMessage('Bus stops go on streets, avenues and stroads', true); return; }
-        if (this.pts.length >= 2 && Math.hypot(hit.pt.x - this.pts[0].x, hit.pt.y - this.pts[0].y) < 20) { send({ t: 'route', stops: this.pts }); this.pts = []; return; }
+      case 'busRoute': case 'tramRoute': {
+        const tram = this.tool === 'tramRoute';
+        const hit = this.world.net.nearestSeg(p, 12, transitRoad);
+        if (!hit) { this.ev.onMessage(`${tram ? 'Tram' : 'Bus'} stops go on streets, avenues and stroads`, true); return; }
+        if (this.pts.length >= 2 && Math.hypot(hit.pt.x - this.pts[0].x, hit.pt.y - this.pts[0].y) < 20) { send({ t: 'route', stops: this.pts, ...(tram ? { tram } : {}) }); this.pts = []; return; }
         this.pts.push(hit.pt);
         this.ev.onMessage(this.pts.length === 1 ? 'First stop placed. Add more stops, then click the first stop again to close the loop.' : `Stop ${this.pts.length} placed`);
         return;
@@ -1120,8 +1121,8 @@ export class Tools {
       }
       return;
     }
-    if (this.tool === 'busRoute') {
-      const hit = w.net.nearestSeg(p, 12, (s) => s.type !== 'highway' && s.type !== 'ramp');
+    if (this.tool === 'busRoute' || this.tool === 'tramRoute') {
+      const hit = w.net.nearestSeg(p, 12, transitRoad);
       const stop = hit ? hit.pt : p;
       for (const q of this.pts) this.marker(q, 0, HILITE, 4);
       const chain = [...this.pts, stop];

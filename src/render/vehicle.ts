@@ -85,6 +85,28 @@ export function busTris(): VTri[] {
 }
 export const BUS_LOD = [10, 26];
 
+/**
+ * A 24 m tram: two cars joined at a bellows, painted below a long window band, pantograph on the roof.
+ * The first `TRAM_LOD[0]` triangles are the two bodies, the first `TRAM_LOD[1]` add the windows.
+ */
+export function tramTris(): VTri[] {
+  const s = new Shape(), h = 12, w = 1.3, BELLOWS: RGB = [0.25, 0.26, 0.29];
+  s.box(0.5, h, 0.35, 3.2, w, null, 'b', TRIM);
+  s.box(-h, -0.5, 0.35, 3.2, w, null, 'b', TRIM);
+  s.box(1, h - 1.2, 1.4, 2.75, w + 0.03, GLASS, 'tb');
+  s.box(-h + 1.2, -1, 1.4, 2.75, w + 0.03, GLASS, 'tb');
+  s.box(h - 0.45, h + 0.03, 1.2, 2.8, w - 0.12, GLASS, 'tb'); // windscreen
+  s.box(-h - 0.03, -h + 0.45, 1.2, 2.8, w - 0.12, GLASS, 'tb'); // the cab at the other end
+  s.box(-0.5, 0.5, 0.5, 3.0, w - 0.15, BELLOWS, 'tb');
+  for (const x of [h - 2.5, 3, -3, -h + 2.5]) s.box(x - 0.9, x + 0.9, 0, 0.5, w - 0.1, TYRE, 'tb'); // bogies
+  s.box(2.5, 5.5, 3.2, 3.5, 0.7, TRIM); // roof equipment
+  s.box(3.6, 4.4, 3.5, 4.5, 0.06, BELLOWS, 'b'); // pantograph
+  s.quad([h + 0.04, 0.7, -w + 0.15], [h + 0.04, 0.7, w - 0.15], [h + 0.04, 0.95, w - 0.15], [h + 0.04, 0.95, -w + 0.15], [1, 0, 0], HEAD);
+  s.quad([-h - 0.04, 0.7, -w + 0.15], [-h - 0.04, 0.7, w - 0.15], [-h - 0.04, 0.95, w - 0.15], [-h - 0.04, 0.95, -w + 0.15], [-1, 0, 0], TAIL);
+  return s.tris;
+}
+export const TRAM_LOD = [20, 52];
+
 /** A 14 m articulated truck, drawn rigid: a white box trailer behind a painted cab. First the trailer, then the cab, then the rest. */
 export function truckTris(): VTri[] {
   const s = new Shape(), w = 1.28, BOX: RGB = [0.92, 0.93, 0.93], FRAME: RGB = [0.22, 0.23, 0.26];

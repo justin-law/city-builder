@@ -27,7 +27,10 @@ export interface BusRoute {
   name: string;
   color: string;
   stops: V2[];
+  /** Vehicles on the line: buses, or trams on a tram line. */
   buses: number;
+  /** A tram line (see trams.ts). */
+  tram?: boolean;
   /** Online: the player who opened it (and pays for it). */
   owner?: string;
 }
@@ -83,7 +86,7 @@ export class World {
         id: b.id, kind: b.kind, x: b.ox + b.vx * b.d / 2, y: b.oy + b.vy * b.d / 2,
         households: b.households, jobs: b.jobs, spaces: b.spaces, access: b.access, queue: b.queue, cars: b.cars, shares: this.sharedParking(b),
       })),
-      routes: this.routes.map((r) => ({ id: r.id, stops: r.stops, buses: r.buses })),
+      routes: this.routes.map((r) => ({ id: r.id, stops: r.stops, buses: r.buses, tram: r.tram })),
       netVersion: this.net.version,
     };
   }
@@ -296,9 +299,9 @@ export class World {
 
   // ------------------------------------------------------------ transit
 
-  addRoute(stops: V2[], buses: number): BusRoute {
+  addRoute(stops: V2[], buses: number, tram = false): BusRoute {
     const k = this.nextRoute++;
-    const r: BusRoute = { id: k, name: `Route ${k}`, color: ROUTE_COLORS[(k - 1) % ROUTE_COLORS.length], stops, buses };
+    const r: BusRoute = { id: k, name: tram ? `Tram ${k}` : `Route ${k}`, color: ROUTE_COLORS[(k - 1) % ROUTE_COLORS.length], stops, buses, ...(tram ? { tram } : {}) };
     this.routes.push(r);
     return r;
   }
@@ -314,7 +317,7 @@ export class World {
   editStop(r: BusRoute, p: V2, add: boolean): string | null {
     if (add) {
       const hit = this.net.nearestSeg(p, 12, (s) => s.type !== 'highway' && s.type !== 'ramp');
-      if (!hit) return 'Bus stops go on streets, avenues and stroads';
+      if (!hit) return `${r.tram ? 'Tram' : 'Bus'} stops go on streets, avenues and stroads`;
       if (r.stops.length >= 24) return 'A route can have 24 stops at most.';
       if (r.stops.some((s) => dist(s, hit.pt) < 20)) return 'There is already a stop of this route here.';
       let best = 0, bd = Infinity;

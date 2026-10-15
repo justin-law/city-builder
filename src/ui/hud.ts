@@ -1,3 +1,4 @@
+import { vehiclePerDay, vehiclePrice, vehicleWord } from '../world/trams';
 import { ZONE_ORDER, ZONES, type ZoneId } from '../world/zoning';
 import { BRIDGES, type BridgeStyle } from '../net/bridges';
 import { bridgeCost } from '../world/economy';
@@ -67,7 +68,7 @@ export class Hud {
     if (act === 'addStop' || act === 'removeStop') { this.tools.setStopTool(id, act === 'addStop'); return; }
     if (this.tools.remote) { this.tools.remote({ t: 'bus', route: id, act: act as 'add' | 'remove' | 'delete' }); return; }
     if (act === 'add') {
-      const err = w.economy.trySpend(RATES.bus, 'construction');
+      const err = w.economy.trySpend(vehiclePrice(r.tram), 'construction');
       if (err) { this.onMessage(err, true); return; }
       r.buses++;
     } else if (act === 'remove') {
@@ -291,6 +292,7 @@ export class Hud {
     for (const [id, t] of Object.entries(INTERCHANGES)) tile('ixTools', 'ix', id, `<b>${t.name}</b><small>interchange</small>`, t.blurb);
     tile('ixTools', 'tool', 'connect', '<b>Connect</b><small>pick the roads</small>', 'Experimental. Click a highway, then every road or highway that should connect to it: the ramps are worked out for you. Enter builds.');
     tile('transitTools', 'tool', 'busRoute', `<b>Bus route</b><small>$${fmt(RATES.bus)} a bus</small>`, 'Click stops along roads, then the first stop again to close the loop');
+    tile('transitTools', 'tool', 'tramRoute', `<b>Tram line</b><small>$${fmt(RATES.tram)} a tram + track</small>`, 'Click stops along roads, then the first stop again to close the loop. Rails are laid in the road between stops. A tram carries three busloads, and people who would not take the bus will ride it.');
     const jCost: Record<string, string> = { signal: `$${fmt(RATES.signals)}`, priority: 'free', stop: 'free', roundabout: `$${fmt(roundaboutCost(1))}`, bigRoundabout: `$${fmt(roundaboutCost(2))}` };
     for (const [id, t] of Object.entries(JUNCTION_TOOLS)) tile('junctionTools', 'tool', id, `<b>${t.label}</b><small>${jCost[id]}</small>`, t.title);
     // Zoning: paint road frontage; the city decides what gets built there.
@@ -358,7 +360,7 @@ export class Hud {
       case 'road': case 'addLane': case 'removeLane': case 'oneWay': case 'interchange': case 'connect': return 'roads';
       case 'zone': return 'zones';
       case 'signal': case 'priority': case 'stop': case 'roundabout': case 'bigRoundabout': return 'junctions';
-      case 'busRoute': case 'stopAdd': case 'stopRemove': return 'transit';
+      case 'busRoute': case 'tramRoute': case 'stopAdd': case 'stopRemove': return 'transit';
       case 'fill': case 'dig': return 'terrain';
       case 'claim': return 'land';
       case 'bulldoze': return 'bulldoze';
@@ -392,7 +394,7 @@ export class Hud {
         b.dataset.route = String(r.id);
         b.title = 'Change this route: add or remove stops and buses, or discontinue it';
         b.classList.toggle('on', t.selected?.route === r.id);
-        b.innerHTML = `<i class="sw" style="background:${r.color}"></i><b>${r.name}</b><small>${r.stops.length} stops · ${r.buses} buses</small>`;
+        b.innerHTML = `<i class="sw" style="background:${r.color}"></i><b>${r.name}</b><small>${r.stops.length} stops · ${r.buses} ${vehicleWord(r.tram, r.buses)}</small>`;
         $('transitTools').appendChild(b);
       }
     }
@@ -637,7 +639,7 @@ export class Hud {
       $('ledger').innerHTML = `<h3>Your treasury</h3>
         <table><tr><td></td><td class="n"><b>Per hour</b></td></tr>
         ${line('Property tax', f.property)}${line('Sales tax', f.sales)}${line('Bus fares', f.fares)}
-        ${line('Road upkeep', f.upkeep, true)}${line('Utilities', f.utilities, true)}${line('Bus service', f.transit, true)}
+        ${line('Road upkeep', f.upkeep, true)}${line('Utilities', f.utilities, true)}${line('Transit service', f.transit, true)}
         <tr class="sum"><td>Net</td><td class="n${net < 0 ? ' minus' : ''}">${net < 0 ? '−' : ''}$${fmt(Math.abs(net))}</td></tr></table>
         <p class="hint" style="margin-top:8px">Per hour of real time, from the land you hold: taxes from the buildings on it, upkeep for the roads on it (shared roads are free). Your town keeps earning for ${MONEY.idleSeconds / 60} minutes after you leave, then waits for you.</p>`;
       return;
@@ -647,7 +649,7 @@ export class Hud {
     $('ledger').innerHTML = `<h3>City budget</h3>
       <table><tr><td></td><td class="n"><b>Today</b></td><td class="n"><b>Yesterday</b></td></tr>
       ${row('Property tax', 'property')}${this.world.career ? row('Highway tolls', 'tolls') : ''}${this.world.routes.length ? row('Bus fares', 'fares') : ''}${row('Sales tax', 'sales')}${row('Fuel tax', 'fuel')}${row('Corporate deals', 'deals')}
-      ${row('Road upkeep', 'upkeep', true)}${this.world.routes.length ? row('Bus service', 'transit', true) : ''}${row('Construction', 'construction', true)}${row('Buyouts', 'buyouts', true)}
+      ${row('Road upkeep', 'upkeep', true)}${this.world.routes.length ? row('Transit service', 'transit', true) : ''}${row('Construction', 'construction', true)}${row('Buyouts', 'buyouts', true)}
       <tr class="sum"><td>Net</td><td class="n">$${fmt(ledgerNet(e.today))}</td><td class="n">${e.yesterday ? `$${fmt(ledgerNet(e.yesterday))}` : '–'}</td></tr></table>
       <p class="hint" style="margin-top:8px">Upkeep runs $${fmt(upkeep)} a day for every lane you've ever built. Approval: commuters ${Math.round(e.parts.commuters)}, neighbourhoods ${Math.round(e.parts.neighbourhoods)}, business ${Math.round(e.parts.business)}.</p>`;
   }
@@ -800,12 +802,13 @@ export class Hud {
     } else if (sel.route !== undefined) {
       const r = w.routes.find((x) => x.id === sel.route);
       if (!r) { this.onInfo(null); return; }
-      this.onInfo(`<h3 style="color:${r.color}">${r.name}</h3><p class="hint">Buses run the loop in order, stopping at every stop. People within ${450} m walk to the nearest stop.</p>
+      const V = r.tram ? 'Tram' : 'Bus', perDay = r.buses * vehiclePerDay(r.tram);
+      this.onInfo(`<h3 style="color:${r.color}">${r.name}</h3><p class="hint">${r.tram ? 'Trams run the loop on rails in the road' : 'Buses run the loop in order'}, stopping at every stop. People within ${450} m walk to the nearest stop.</p>
         <div class="row"><span>Stops</span><b>${r.stops.length}</b></div>
-        <div class="row"><span>Buses</span><b>${r.buses}</b></div>
+        <div class="row"><span>${r.tram ? 'Trams' : 'Buses'}</span><b>${r.buses}</b></div>
         <div class="row"><span>Rides so far</span><b>${(this.lineRides.get(r.id) ?? 0).toLocaleString()}</b></div>
-        <div class="row"><span>Running cost</span><b>${this.money ? `$${fmt(perRealHour(r.buses * RATES.busPerDay))}/hour` : `$${fmt(r.buses * RATES.busPerDay)}/day`}</b></div>
-        ${r.owner && r.owner !== w.plots?.me ? '<p class="hint">Run by another player.</p>' : `<div class="ctl"><button data-bus="addStop">+ Stop</button><button data-bus="removeStop">− Stop</button></div><div class="ctl"><button data-bus="add">+ Bus ($${fmt(RATES.bus)})</button><button data-bus="remove">− Bus</button></div><div class="ctl" style="grid-template-columns:1fr"><button data-bus="delete">Discontinue the route</button></div>`}`);
+        <div class="row"><span>Running cost</span><b>${this.money ? `$${fmt(perRealHour(perDay))}/hour` : `$${fmt(perDay)}/day`}</b></div>
+        ${r.owner && r.owner !== w.plots?.me ? '<p class="hint">Run by another player.</p>' : `<div class="ctl"><button data-bus="addStop">+ Stop</button><button data-bus="removeStop">− Stop</button></div><div class="ctl"><button data-bus="add">+ ${V} ($${fmt(vehiclePrice(r.tram))})</button><button data-bus="remove">− ${V}</button></div><div class="ctl" style="grid-template-columns:1fr"><button data-bus="delete">Discontinue the ${r.tram ? 'line' : 'route'}</button></div>`}`);
     } else if (sel.node !== undefined) {
       const n = w.net.nodes.get(sel.node);
       if (!n) { this.onInfo(null); return; }

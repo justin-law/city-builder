@@ -14,7 +14,7 @@ import { Demolitions } from './render/demolition';
 import { bez } from './net/geometry';
 import type { Building } from './world/buildings';
 import type { NetSnapshot } from './net/network';
-import { busGeometry, CarMesh, SERVICE_VEHICLES, TRUCK_COLORS, truckGeometry } from './render/carMesh';
+import { busGeometry, tramGeometry, CarMesh, SERVICE_VEHICLES, TRUCK_COLORS, truckGeometry } from './render/carMesh';
 import { buildTransit } from './render/transitMesh';
 import { SignalMesh } from './render/signalMesh';
 import { holeMaterial, toonMaterial } from './render/toon';
@@ -123,12 +123,14 @@ const signals = new SignalMesh();
 view.scene.add(signals.group);
 const buses = new CarMesh(busGeometry(), ['#f08a24']);
 view.scene.add(buses.mesh);
+const trams = new CarMesh(tramGeometry(), ['#d8322b']);
+view.scene.add(trams.mesh);
 const trucks = new CarMesh(truckGeometry(), TRUCK_COLORS);
 view.scene.add(trucks.mesh);
 // Every fleet's mesh, in the simulation's order (see sim/fleets.ts): the services each have their own vehicle.
 const services = SERVICE_VEHICLES.map((v) => new CarMesh(v.geometry(), v.colors));
 for (const s of services) view.scene.add(s.mesh);
-const fleets = [cars, trucks, ...services, buses];
+const fleets = [cars, trucks, ...services, buses, trams];
 let transit = new THREE.Group();
 view.scene.add(transit);
 const trees = new Trees();
@@ -233,7 +235,7 @@ worker.onmessage = (e: MessageEvent<FromWorker>) => {
   const m = e.data;
   if (m.type === 'cars') {
     const all = new Float32Array(m.buf, 0, m.n * 4);
-    // One fleet after another: residents' cars first, buses last.
+    // One fleet after another: residents' cars first, trams last.
     fleets.forEach((f, k) => { const from = k ? m.ends[k - 1] : 0; f.update(all.subarray(from * 4, m.ends[k] * 4), m.ends[k] - from); });
     simMs = simMs * 0.9 + m.simMs * 0.1;
     if (signals.setLights(m.lights)) view.invalidate();

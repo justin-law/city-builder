@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { TICK_MS } from '../config';
 import { carShadowMaterial } from './shadows';
 import { LOOK, TONE_GLSL } from './toon';
-import { ambulanceTris, BUS_LOD, busTris, CAR_LOD, CAR_STYLES, carTris, fireEngineTris, garbageTruckTris, hearseTris, policeCarTris, SERVICE_LOD, TRUCK_LOD, truckTris, type VTri } from './vehicle';
+import { ambulanceTris, BUS_LOD, busTris, TRAM_LOD, tramTris, CAR_LOD, CAR_STYLES, carTris, fireEngineTris, garbageTruckTris, hearseTris, policeCarTris, SERVICE_LOD, TRUCK_LOD, truckTris, type VTri } from './vehicle';
 
 // Mostly white, silver and grey, as on any real road, with some colour.
 const COLORS = ['#d2473b', '#f4f2ec', '#34373d', '#c3c7cb', '#3b6cb8', '#eebf3f', '#3f9163', '#3a8f9a', '#e3803a', '#66788a', '#f4f2ec', '#c3c7cb', '#d9cdb5', '#8a2f3a'];
@@ -37,6 +37,11 @@ function carGeometry(): THREE.BufferGeometry {
 /** A 12 m city bus. */
 export function busGeometry(): THREE.BufferGeometry {
   return vehicleGeometry([busTris()], BUS_LOD);
+}
+
+/** A 24 m two-car tram. */
+export function tramGeometry(): THREE.BufferGeometry {
+  return vehicleGeometry([tramTris()], TRAM_LOD);
 }
 
 /** A truck: a white trailer behind a cab in the haulier's colour. */
