@@ -24,6 +24,7 @@ const undo = (w: World, player: string, r: ReturnType<typeof run>) => { w.plots!
 function annsTown() {
   const w = new World();
   buildRegion(w);
+  w.unlocks = {}; // (every tool open: these tests are about land and money, not tiers)
   run(w, 'ann', { t: 'claim', plot: w.plots!.at({ x: -3750, y: 250 }) });
   const c = straight({ x: -3750, y: 0 }, { x: -3750, y: 400 });
   const road = run(w, 'ann', { t: 'road', c, type: 'street', level: 0, bridge: 'auto' });

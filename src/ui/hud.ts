@@ -18,7 +18,7 @@ import { INFLUENCE, MONEY } from '../world/plots';
 import { flowNet, perRealHour } from '../world/treasury';
 import type { Money } from '../online/protocol';
 import { placeCost, roundaboutCost } from '../online/commands';
-import type { GoalsView } from '../world/goals';
+import { TIERS, type GoalsView } from '../world/goals';
 import { lockReason, tileKey } from '../world/unlocks';
 import { MAP_VIEWS, type MapView } from './towns';
 
@@ -43,6 +43,16 @@ export function clockLabel(t: number): string {
   const s = t - day * 86400;
   const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60);
   return `${DAYS[day % 7]} ${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+}
+
+/** What an unlock key (world/unlocks.ts) opens, in words for the goals card. */
+function unlockLabel(key: string): string {
+  const [kind, id] = key.split(':') as [string, string | undefined];
+  if (kind === 'road' && id) return `${ROAD_TYPES[id as RoadTypeId]?.name.toLowerCase() ?? id}s`;
+  if (kind === 'zone' && id) { const n = ZONES[id as ZoneId]?.name ?? id, m = /^Residential: (\w+)/.exec(n); return m ? `${m[1]}-density housing` : `${n.toLowerCase()} zoning`; }
+  if (kind === 'ix' && id) return `${INTERCHANGES[id as InterchangeKind]?.name.toLowerCase() ?? id} interchanges`;
+  if (kind === 'place' && id) return `${KINDS[id as BuildingKind]?.name.toLowerCase() ?? id}s`;
+  return ({ 'junction:signal': 'traffic lights', 'junction:bigRoundabout': 'large roundabouts', 'transit:bus': 'bus routes', connect: 'Connect (ramps worked out for you)', terrain: 'terraforming' } as Record<string, string>)[key] ?? key;
 }
 
 /** HTML overlay: top bar, tool palette, stats, inspector, performance panel. */
@@ -345,12 +355,14 @@ export class Hud {
     const t = this.tools;
     if (cat === 'inspect' || this.cat === cat) { this.cat = null; t.setTool('inspect'); return; }
     this.cat = cat;
+    // (each tray's usual tool, or one this town has unlocked; if none is, the tray opens with nothing in hand)
+    const open = (key: string | null) => !this.lockOf(key);
     if (cat === 'land') t.setTool('claim');
     else if (cat === 'bulldoze') t.setTool('bulldoze');
-    else if (cat === 'roads') t.setRoadType(t.roadType);
-    else if (cat === 'zones') t.setZoneTool(t.zoneType);
-    else if (cat === 'terrain') t.setTool('fill');
-    else if (cat === 'transit') t.setTool('busRoute');
+    else if (cat === 'roads') t.setRoadType(open(`road:${t.roadType}`) ? t.roadType : 'street');
+    else if (cat === 'zones') t.setZoneTool(open(`zone:${t.zoneType}`) ? t.zoneType : 'res-low');
+    else if (cat === 'terrain' && open('terrain')) t.setTool('fill');
+    else if (cat === 'transit' && open('transit:bus')) t.setTool('busRoute');
     else { t.setTool('inspect'); this.cat = cat; this.onToolChange(); } // nothing in hand until a tile is picked
   }
 
@@ -502,7 +514,7 @@ export class Hud {
       return `<span title="${o.text} Pays $${fmt(o.cash)} and ${o.influence} influence (step ${o.rung + 1} of ${o.rungs}).">${o.label}</span>${short ? `<b class="later">from ${o.households.toLocaleString()} households</b>${bar(g.town.households, o.households)}` : `<b>${have}</b>${bar(o.have ?? 0, o.want)}`}`;
     }).join('') : '';
     const html = `<div class="head" title="Show or hide"><span><h4>Your town</h4><b>${g.name}</b></span><small>${g.next ? `next: ${g.next.name}` : 'the top tier'}</small></div>
-      <div class="body">${!g.town.plots ? '<p class="hint" style="margin:6px 0 0">Claim a plot (Land) to found your town.</p>' : g.next ? `<div class="need">${needs}</div><p class="hint" style="margin:5px 0 0">Reaching ${g.next.name} pays $${fmt(g.next.cash)} and ${g.next.influence} influence.</p>` : '<p class="hint" style="margin:6px 0 0">A city. There is always one more lane, though.</p>'}
+      <div class="body">${!g.town.plots ? '<p class="hint" style="margin:6px 0 0">Claim a plot (Land) to found your town.</p>' : g.next ? `<div class="need">${needs}</div><p class="hint" style="margin:5px 0 0">Reaching ${g.next.name} pays $${fmt(g.next.cash)} and ${g.next.influence} influence${g.next.opens?.length && this.world.plots && !this.world.economy.unlimited ? `, and opens ${g.next.opens.map(unlockLabel).join(', ')}` : ''}.</p>` : '<p class="hint" style="margin:6px 0 0">A metropolis. There is always one more lane, though.</p>'}
       ${objs ? `<div class="objs"><h4>Objectives</h4><div class="need">${objs}</div></div>` : ''}
       ${r ? `<div class="ask"><h4>The residents ask</h4><p>${r.text}</p><div class="need"><span>So far</span><b>${r.have.toLocaleString()} / ${r.want.toLocaleString()}</b>${bar(r.have, r.want)}</div>
         <div class="foot"><span>Pays $${fmt(r.cash)} · ${r.influence} influence</span><button data-skip title="Ask for something else">Not now</button></div></div>` : ''}</div>`;
@@ -525,9 +537,10 @@ export class Hud {
     if (key === this.lastLocks) return;
     this.lastLocks = key;
     document.querySelectorAll<HTMLButtonElement>('#tray .tiles button').forEach((b) => {
-      const why = this.lockOf(tileKey(b.dataset));
+      const k = tileKey(b.dataset), why = this.lockOf(k);
       b.classList.toggle('locked', !!why);
-      if (why) b.dataset.lock = why; else delete b.dataset.lock;
+      b.querySelector('.lock')?.remove();
+      if (why && k) b.insertAdjacentHTML('beforeend', `<em class="lock">at ${TIERS[this.world.unlocks[k].tier].name}</em>`);
     });
   }
 

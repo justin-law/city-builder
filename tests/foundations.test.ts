@@ -4,7 +4,12 @@ import { applyCommand, type Command } from '../src/online/commands';
 import { EventBus } from '../src/world/events';
 import { Field } from '../src/world/field';
 import { buildRegion } from '../src/world/region';
-import { commandKey, lockReason, tileKey, toolKey } from '../src/world/unlocks';
+import { commandKey, lockReason, tileKey, toolKey, UNLOCKS } from '../src/world/unlocks';
+import { ROAD_TYPES } from '../src/net/roadTypes';
+import { INTERCHANGES } from '../src/world/interchange';
+import { ZONES } from '../src/world/zoning';
+import { KINDS } from '../src/world/buildings';
+import { TIERS } from '../src/world/goals';
 import { World } from '../src/world/world';
 
 function annsTown() {
@@ -97,6 +102,21 @@ describe('unlocks', () => {
     expect(tileKey({ zone: 'none' })).toBeNull();
     expect(toolKey('inspect')).toBeNull();
     expect(lockReason('road:highway', 0, {})).toBeNull(); // nothing is locked by default
+  });
+
+  it('locks real things, at real tiers: a new town has streets, and is told what comes next', () => {
+    const exists = (k: string) => {
+      const [kind, id = ''] = k.split(':');
+      return kind === 'road' ? id in ROAD_TYPES : kind === 'ix' ? id in INTERCHANGES : kind === 'zone' ? id in ZONES : kind === 'place' ? id in KINDS
+        : ['junction:signal', 'junction:priority', 'junction:stop', 'junction:roundabout', 'junction:bigRoundabout', 'transit:bus', 'connect', 'terrain', 'lanes', 'oneway'].includes(k);
+    };
+    for (const [k, u] of Object.entries(UNLOCKS)) { expect(exists(k), k).toBe(true); expect(u.tier).toBeGreaterThan(0); expect(u.tier).toBeLessThan(TIERS.length); }
+    expect(TIERS.at(-1)!.name).toBe('Metropolis');
+    const { w, run } = annsTown();
+    const road = (type: 'street' | 'avenue', y: number) => run({ t: 'road', c: straight({ x: -3980, y }, { x: -3520, y }), type, level: 0, bridge: 'auto' });
+    expect(road('avenue', 150)).toMatchObject({ ok: false, text: expect.stringMatching(/Village/) });
+    expect(road('street', 150).ok).toBe(true);
+    expect(w.goals.view('ann').next!.opens).toEqual(Object.keys(UNLOCKS).filter((k) => UNLOCKS[k].tier === 1));
   });
 
   it('the server refuses a locked tool until the town reaches its tier', () => {

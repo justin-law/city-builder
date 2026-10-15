@@ -7,9 +7,10 @@ export type { Town } from './stats';
  * What a mayor is working towards in the shared region (docs/OBJECTIVES_PLAN.md).
  * Three layers, none of them a contest:
  *
- * - **Tiers**: a town moves up from Homestead to City as it grows and becomes
- *   a better place to live. Each step pays money and influence once, and
- *   raises the influence the town earns per hour. A tier is never lost.
+ * - **Tiers**: a town moves up from Homestead to Metropolis as it grows and
+ *   becomes a better place to live. Each step pays money and influence once,
+ *   raises the influence the town earns per hour, and unlocks tools
+ *   (unlocks.ts). A tier is never lost.
  * - **Objectives**: three standing targets, always on the card: grow
  *   (households), keep residents happy (average desirability of homes), and
  *   keep traffic moving (speed against the limit, once the town is big enough
@@ -27,6 +28,7 @@ export const TIERS: Tier[] = [
   { name: 'Suburb', households: 300, jobs: 100, desire: 50, cash: 600_000, influence: 40 },
   { name: 'Town', households: 800, jobs: 400, desire: 55, cash: 1_200_000, influence: 80 },
   { name: 'City', households: 2000, jobs: 1200, desire: 60, cash: 2_500_000, influence: 150 },
+  { name: 'Metropolis', households: 5000, jobs: 3000, desire: 62, cash: 5_000_000, influence: 300 },
 ];
 /** Extra influence per game hour of play, per tier reached. */
 export const TIER_INFLUENCE = 1;
@@ -85,7 +87,8 @@ export interface GoalsView {
   tier: number;
   name: string;
   town: Town;
-  next: { name: string; cash: number; influence: number; needs: { label: string; have: number; want: number }[] } | null;
+  /** `opens`: the unlock keys (unlocks.ts) the next tier opens. */
+  next: { name: string; cash: number; influence: number; needs: { label: string; have: number; want: number }[]; opens: string[] } | null;
   request: (Request & { have: number }) | null;
   done: number;
   /** The open rung of each objective (one climbed to the top is left out). */
@@ -215,6 +218,7 @@ export class Goals {
       next: n ? {
         name: n.name, cash: n.cash, influence: n.influence,
         needs: [{ label: 'Households', have: t.households, want: n.households }, { label: 'Jobs', have: t.jobs, want: n.jobs }, { label: 'Desirability', have: t.desire, want: n.desire }].filter((x) => x.want > 0),
+        opens: Object.keys(this.world.unlocks).filter((k) => this.world.unlocks[k].tier === s.tier + 1),
       } : null,
       request: s.request ? { ...s.request, have: this.have(s.request.kind, t) } : null,
       objectives: OBJECTIVE_ORDER.flatMap((kind) => {
