@@ -26,6 +26,8 @@ import { terrainStamps, terrainVersion } from './world/water';
 import { buildZoneGeometry, markingMaterial, roadParts, segmentChunk, TrafficOverlay } from './render/roadMesh';
 import { ZONES } from './world/zoning';
 import { View } from './render/view';
+import { Daylight, type DaylightMode } from './render/daylight';
+import { Streetlights } from './render/streetlights';
 import type { FromWorker, ToWorker } from './sim/worker';
 import { Hud } from './ui/hud';
 import { townColor, type MapView } from './ui/towns';
@@ -171,6 +173,18 @@ function drawPlots(): void {
 }
 const demolitions = new Demolitions();
 view.scene.add(demolitions.group);
+// Day and night follow the game clock (T: day and night, always day, always night).
+const daylight = new Daylight();
+const streetlights = new Streetlights();
+view.scene.add(streetlights.group);
+const LIGHT_MODES: DaylightMode[] = ['cycle', 'day', 'night'];
+try { const m = localStorage.getItem('daylight') as DaylightMode | null; if (m && LIGHT_MODES.includes(m)) daylight.mode = m; } catch { /* (no storage) */ }
+window.addEventListener('keydown', (e: KeyboardEvent) => {
+  if ((e.key !== 't' && e.key !== 'T') || e.ctrlKey || e.metaKey || e.altKey || e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+  daylight.mode = LIGHT_MODES[(LIGHT_MODES.indexOf(daylight.mode) + 1) % LIGHT_MODES.length];
+  try { localStorage.setItem('daylight', daylight.mode); } catch { /* (no storage) */ }
+  hud.onMessage(daylight.mode === 'cycle' ? 'Day and night follow the clock.' : daylight.mode === 'day' ? 'Always daytime.' : 'Always night.');
+});
 // Ground shadows: twins of the meshes that stand up from the ground (see shadows.ts).
 shadows.add(roadShadows, lotShadows, trees.shadows, ...fleets.map((f) => f.shadow));
 view.scene.add(shadows);
@@ -340,6 +354,7 @@ world.onChange = () => {
   view.scene.remove(signs);
   signs = buildSigns(world.buildings.values());
   view.scene.add(signs);
+  streetlights.update(snap);
   overlayStale = true;
   drawTraffic();
   minimap.invalidate();
@@ -531,6 +546,8 @@ function frame(now: number) {
   water.scale.y = Math.max(1, view.zoom / 500); // the depth bands sit millimetres apart: spread them when seen from far away, or they flicker
   drawPlots();
   if (trees.frame(view)) view.invalidate(); // plants the tiles coming into view and picks the detail for this zoom
+  if (daylight.update(clockNow(), view.post.uniforms, view.renderer)) view.invalidate();
+  streetlights.frame(view.zoom);
   const wrecking = demolitions.tick(now);
   if (view.frame(moving || wrecking || turning)) frames++;
   mainMs = mainMs * 0.95 + (performance.now() - t0) * 0.05;
@@ -545,4 +562,4 @@ function frame(now: number) {
 }
 requestAnimationFrame(frame);
 
-Object.assign(window, { game: { world, view, tools, cars, buses, trucks, water, drawPlots, drawZones, rebuilt, roads, lots, worker, hud, signals, trees, demolitions, minimap } });
+Object.assign(window, { game: { world, view, tools, cars, buses, trucks, water, drawPlots, drawZones, rebuilt, roads, lots, worker, hud, signals, trees, demolitions, minimap, daylight, streetlights } });

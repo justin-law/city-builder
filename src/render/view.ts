@@ -26,7 +26,8 @@ export class View {
    */
   sharp = true;
   private target_ = new THREE.WebGLRenderTarget(1, 1, { depthBuffer: true, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter });
-  private post = postMaterial();
+  /** The final pass (its uniforms are the colour grade, haze and shadow tint; daylight.ts sets them). */
+  readonly post = postMaterial();
   private postScene = new THREE.Scene();
   private postCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
   private grass = grassMaterial();
