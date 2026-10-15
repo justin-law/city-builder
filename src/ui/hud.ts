@@ -860,6 +860,7 @@ export class Hud {
     } else {
       card.innerHTML = `<h2>New game</h2><p>The city you are playing is lost unless you save it first.</p><div class="modes">
         <button data-mode="sandbox"><b>Sandbox: Sprawlville</b><span>A young car suburb to grow however you like.</span></button>
+        <button data-mode="model"><b>Model City</b><span>A town laid out to do well by the simulation's rules, to compare with Sprawlville.</span></button>
         <button data-mode="moses"><b>Career: Master Builder</b><span>A dense old city, ${CAREER.days} days and a mandate to build expressways.</span></button>
         <button data-mode="region"><b>The Region</b><span>The map the shared world uses, to yourself.</span></button>
         <button data-mode="blank"><b>Blank map</b><span>Nothing but grass and a budget.</span></button>

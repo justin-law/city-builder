@@ -14,7 +14,8 @@
     "typecheck": "tsc --noEmit",
     "start": "node --import tsx server/main.ts",
     "measure": "node --import tsx scripts/measure-traffic.mts",
-    "lab": "node --import tsx scripts/interchange-lab.mts"
+    "lab": "node --import tsx scripts/interchange-lab.mts",
+    "compare": "node --import tsx scripts/compare-cities.mts"
   },
   "dependencies": {
     "@fontsource/barlow": "^5.3.0",

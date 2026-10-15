@@ -53,6 +53,7 @@ import { Career } from './world/career';
 import { DAY_START, MAP_HALF } from './config';
 import { fromSave, getSave, listSaves, putSave, toSave, type SaveData } from './world/save';
 import { World } from './world/world';
+import { buildModelCity, MODEL_CITY } from './world/modelCity';
 import { judge, scenarioById, scenarioView, SCENARIOS, type CityFacts } from './world/scenarios';
 import { restore, snapshot, UndoHistory } from './world/undo';
 
@@ -504,12 +505,16 @@ const clockNow = () => hud.stats?.clock ?? DAY_START;
 // ---- online play: the world lives on a server; this browser draws it and sends commands (see online/session.ts)
 let online = false;
 
+/** Where Model City is (when one has just been built; a saved one is found the same way). */
+let modelAt: { x: number; y: number } | null = null;
+
 /** Where the tutorial's town is (when a tutorial has just been started). */
 let tutorialAt: { x: number; y: number } | null = null;
 
 function newGame(): void {
   if (mode === 'blank') world.commit();
   else if (mode === 'tutorial') tutorialAt = buildTutorialTown(world);
+  else if (mode === 'model') modelAt = buildModelCity(world);
   else if (mode === 'region') buildRegion(world);
   else if (mode === 'moses') {
     buildOldCity(world);
@@ -536,7 +541,7 @@ const showLoading = (text: string) => {
 };
 async function mainMenu(): Promise<{ slot?: string; mode?: string; scenario?: string }> {
   const saves = await listSaves().catch(() => []);
-  const names: Record<string, string> = { sandbox: 'Sprawlville', moses: 'Master Builder', blank: 'Blank map', region: 'The Region', tutorial: 'Tutorial town' };
+  const names: Record<string, string> = { sandbox: 'Sprawlville', model: 'Model City', moses: 'Master Builder', blank: 'Blank map', region: 'The Region', tutorial: 'Tutorial town' };
   const when = (t: number) => new Date(t).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
   const btn = (attr: string, title: string, sub: string) => `<button ${attr}><b>${title}</b><span>${sub}</span></button>`;
   const best = (id: string) => { let n = -1; try { n = Number(localStorage.getItem(`oml-stars:${id}`) ?? -1); } catch { /* (no storage) */ } return n < 0 ? '' : `Best: ${'★'.repeat(n)}${'☆'.repeat(3 - n)}`; };
@@ -550,6 +555,7 @@ async function mainMenu(): Promise<{ slot?: string; mode?: string; scenario?: st
   const more = `<div class="menu">
     ${saves.map((sv) => btn(`data-slot="${sv.slot}"`, sv.slot === 'autosave' ? 'Continue' : 'Load saved city', `${names[sv.mode] ?? sv.mode} · saved ${when(sv.savedAt)}`)).join('')}
     ${btn('data-mode="sandbox"', 'Sandbox: Sprawlville', 'A growing suburb with a highway, a downtown and a river. Keep traffic moving.')}
+    ${btn('data-mode="model"', 'Model City', 'A town laid out to do well: a road hierarchy, shops and services within reach of every home, industry downwind, trams. Compare it with Sprawlville.')}
     ${btn('data-mode="moses"', 'Master Builder career', 'Push expressways through Old Harbor before your political capital runs out.')}
     ${btn('data-mode="region"', 'The Region, alone', 'The online map with nobody else on it: a quiet place to try plots, zoning and utilities.')}
     ${btn('data-mode="blank"', 'Blank map', 'Empty land, a river and the sea. Build from scratch.')}
@@ -599,7 +605,7 @@ else if (slot) {
 }
 scenarioTick(false);
 const tut = tutorialAt as { x: number; y: number } | null; // (set by newGame)
-view.target = tut ? { x: tut.x + 100, y: tut.y } : mode === 'region' || mode === 'online' ? { ...DOWNTOWN } : { x: 40, y: 0 };
+view.target = tut ? { x: tut.x + 100, y: tut.y } : mode === 'region' || mode === 'online' ? { ...DOWNTOWN } : mode === 'model' ? { ...(modelAt ?? MODEL_CITY) } : { x: 40, y: 0 };
 if (tut) new Tutorial(world, view);
 view.zoom = slot ? 600 : 330;
 // Back where you were looking: the camera is remembered in this browser for the online region and for each saved city.
