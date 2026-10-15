@@ -1,3 +1,6 @@
+import { citizenName, residentKey, type CitizenInfo } from '../sim/citizens';
+import { POLICIES, POLICY_ORDER, type PolicyId } from '../world/districts';
+import { vehiclePerDay, vehiclePrice, vehicleWord } from '../world/trams';
 import { ZONE_ORDER, ZONES, type ZoneId } from '../world/zoning';
 import { BRIDGES, type BridgeStyle } from '../net/bridges';
 import { bridgeCost } from '../world/economy';
@@ -8,7 +11,7 @@ import type { JunctionInfo } from '../sim/report';
 import { brandOf, type Building, type BuildingKind, centreOf, isParking, isUtility, KINDS, PARKING_REACH } from '../world/buildings';
 import { buildingThumbs } from './thumbs';
 import { INTERCHANGES, type InterchangeKind } from '../world/interchange';
-import { LEVEL_NAMES, MAX_LEVEL } from '../config';
+import { CLOCK_SCALE, LEVEL_NAMES, MAX_LEVEL } from '../config';
 import type { World } from '../world/world';
 import { APPROVAL, APPROVAL_WEIGHTS, fmt, net as ledgerNet, RATES, type Ledger, type Mood } from '../world/economy';
 import { CAREER } from '../world/career';
@@ -79,6 +82,10 @@ export class Hud {
   private jIndex = new Map<number, number>();
 
   lineRides = new Map<number, number>();
+  /** The citizen being followed, as the simulation last told it (see sim/citizens.ts). */
+  citizen: CitizenInfo | null = null;
+  /** Follow a citizen by key, or stop (null). Set by main.ts. */
+  follow: (key: string | null) => void = () => {};
   /** Result of the last "check interchange" (shown while that road stays selected). */
   private movementCheck: ReturnType<typeof checkMovements> | null = null;
   private checkedSeg = -1;
@@ -89,7 +96,7 @@ export class Hud {
     if (act === 'addStop' || act === 'removeStop') { this.tools.setStopTool(id, act === 'addStop'); return; }
     if (this.tools.remote) { this.tools.remote({ t: 'bus', route: id, act: act as 'add' | 'remove' | 'delete' }); return; }
     if (act === 'add') {
-      const err = w.economy.trySpend(RATES.bus, 'construction');
+      const err = w.economy.trySpend(vehiclePrice(r.tram), 'construction');
       if (err) { this.onMessage(err, true); return; }
       r.buses++;
     } else if (act === 'remove') {
@@ -102,6 +109,41 @@ export class Hud {
       this.onMessage(`${r.name} discontinued. The highway lobby sends its regards.`);
     }
     w.commit();
+  }
+
+  /** The district tiles and card: found a new district, paint one, rub out, switch a policy, or dissolve it. */
+  private districtAction(act: 'new' | 'pick' | 'erase' | 'policy' | 'delete', id: number, policy?: PolicyId): void {
+    const w = this.world, t = this.tools, remote = t.remote;
+    if (act === 'new') {
+      if (remote) { remote({ t: 'district', act: 'new' }); this.onMessage('Founding a district: pick its tile when it appears, then paint it.'); return; }
+      const d = w.districts.create();
+      t.setDistrictTool(d.id);
+      w.commit();
+      this.onMessage(`${d.name} founded. Paint it over the map, then pick its policies.`);
+      return;
+    }
+    if (act === 'erase') { t.setDistrictTool(null); this.onMessage('Drag over districts to rub them out.'); return; }
+    if (act === 'pick') { t.setDistrictTool(id); return; }
+    const d = w.districts.get(id);
+    if (!d) return;
+    if (act === 'policy' && policy && POLICIES[policy]) {
+      if (remote) { remote({ t: 'district', act: 'policy', id, policy }); return; }
+      const on = w.togglePolicy(id, policy);
+      w.commit();
+      this.onMessage(`${d.name}: ${POLICIES[policy].name.toLowerCase()} ${on ? 'on' : 'off'}.`);
+    } else if (act === 'delete') {
+      if (remote) { remote({ t: 'district', act: 'delete', id }); } else {
+        const calm = d.policies.includes('calming');
+        w.districts.remove(id);
+        w.districtsChanged(calm);
+        w.commit();
+        this.onMessage(`${d.name} is no longer a district.`);
+      }
+      t.selected = null;
+      t.setTool('inspect');
+      this.onInfo(null);
+    }
+    this.lastInfo = '';
   }
 
   setJunctions(info: JunctionInfo): void {
@@ -206,6 +248,11 @@ export class Hud {
         this.lastInfo = '';
         return;
       }
+      const fb = (e.target as HTMLElement).closest<HTMLElement>('[data-follow]');
+      if (fb) { const key = fb.dataset.follow!; this.follow(key || null); this.lastInfo = ''; return; }
+      const pb = (e.target as HTMLElement).closest<HTMLElement>('[data-policy]');
+      const did = this.tools.selected?.district;
+      if (pb && did !== undefined) { this.districtAction(pb.dataset.policy === 'delete' ? 'delete' : pb.dataset.policy === 'paint' ? 'pick' : 'policy', did, pb.dataset.policy as PolicyId); return; }
       const rb = (e.target as HTMLElement).closest<HTMLElement>('[data-bus]');
       const rid = this.tools.selected?.route;
       if (rb && rid !== undefined) { this.routeAction(rid, rb.dataset.bus!); return; }
@@ -301,6 +348,7 @@ export class Hud {
   }
 
   private routeTiles = '';
+  private districtTiles = '';
   /** The dock category whose tray is open (null: none). */
   private cat: string | null = null;
 
@@ -326,6 +374,7 @@ export class Hud {
     for (const [id, t] of Object.entries(INTERCHANGES)) tile('ixTools', 'ix', id, `<b>${t.name}</b><small>interchange</small>`, t.blurb);
     tile('ixTools', 'tool', 'connect', '<b>Connect</b><small>pick the roads</small>', 'Experimental. Click a highway, then every road or highway that should connect to it: the ramps are worked out for you. Enter builds.');
     tile('transitTools', 'tool', 'busRoute', `<b>Bus route</b><small>$${fmt(RATES.bus)} a bus</small>`, 'Click stops along roads, then the first stop again to close the loop');
+    tile('transitTools', 'tool', 'tramRoute', `<b>Tram line</b><small>$${fmt(RATES.tram)} a tram + track</small>`, 'Click stops along roads, then the first stop again to close the loop. Rails are laid in the road between stops. A tram carries three busloads, and people who would not take the bus will ride it.');
     const jCost: Record<string, string> = { signal: `$${fmt(RATES.signals)}`, priority: 'free', stop: 'free', roundabout: `$${fmt(roundaboutCost(1))}`, bigRoundabout: `$${fmt(roundaboutCost(2))}` };
     for (const [id, t] of Object.entries(JUNCTION_TOOLS)) tile('junctionTools', 'tool', id, `<b>${t.label}</b><small>${jCost[id]}</small>`, t.title);
     // Zoning: paint road frontage; the city decides what gets built there.
@@ -365,6 +414,7 @@ export class Hud {
       else if (d.ix) t.setInterchange(d.ix as InterchangeKind);
       else if (d.zone) t.setZoneTool(d.zone as ZoneId | 'none');
       else if (d.route) { t.setTool('inspect'); this.cat = 'transit'; t.selected = { route: +d.route }; this.onToolChange(); t.refresh(); }
+      else if (d.district) this.districtAction(d.district === 'new' ? 'new' : d.district === 'none' ? 'erase' : 'pick', +d.district);
       else if (d.tool) t.setTool(d.tool as ToolId);
     });
     $('dock').addEventListener('click', (e) => {
@@ -393,10 +443,10 @@ export class Hud {
     switch (tool) {
       case 'inspect': return null;
       case 'road': case 'addLane': case 'removeLane': case 'oneWay': case 'interchange': case 'connect': return 'roads';
-      case 'zone': return 'zones';
+      case 'zone': case 'district': return 'zones';
       case 'signal': case 'priority': case 'stop': case 'roundabout': case 'bigRoundabout': return 'junctions';
-      case 'busRoute': case 'stopAdd': case 'stopRemove': return 'transit';
-      case 'fill': case 'dig': return 'terrain';
+      case 'busRoute': case 'tramRoute': case 'stopAdd': case 'stopRemove': return 'transit';
+      case 'fill': case 'dig': case 'raise': case 'lower': return 'terrain';
       case 'claim': return 'land';
       case 'bulldoze': return 'bulldoze';
       default: return 'place';
@@ -429,15 +479,33 @@ export class Hud {
         b.dataset.route = String(r.id);
         b.title = 'Change this route: add or remove stops and buses, or discontinue it';
         b.classList.toggle('on', t.selected?.route === r.id);
-        b.innerHTML = `<i class="sw" style="background:${r.color}"></i><b>${r.name}</b><small>${r.stops.length} stops · ${r.buses} buses</small>`;
+        b.innerHTML = `<i class="sw" style="background:${r.color}"></i><b>${r.name}</b><small>${r.stops.length} stops · ${r.buses} ${vehicleWord(r.tram, r.buses)}</small>`;
         $('transitTools').appendChild(b);
       }
+    }
+    // Districts, as tiles after the zones: found one, paint one of yours, or rub out.
+    const ds = this.world.districts.list.filter((d) => !d.owner || d.owner === this.world.plots?.me);
+    const dkey = ds.map((d) => `${d.id}:${d.name}:${d.policies.length}`).join() + `|${t.tool === 'district' ? t.districtId : ''}`;
+    if (dkey !== this.districtTiles) {
+      this.districtTiles = dkey;
+      $('zoneTools').querySelectorAll('[data-district]').forEach((b) => b.remove());
+      const add = (id: string, html: string, title: string, on: boolean) => {
+        const b = document.createElement('button');
+        b.dataset.district = id;
+        b.title = title;
+        b.innerHTML = html;
+        b.classList.toggle('on', on);
+        $('zoneTools').appendChild(b);
+      };
+      add('new', '<b>+ District</b><small>name an area</small>', 'Found a district: paint it over the map, then give it its own policies (free transit, traffic calming, a heavy traffic ban, a high-rise ban).', false);
+      for (const d of ds) add(String(d.id), `<i class="sw" style="background:${d.color}"></i><b>${d.name}</b><small>${d.policies.length ? `${d.policies.length} polic${d.policies.length > 1 ? 'ies' : 'y'}` : 'no policies'}</small>`, 'Paint this district, and change its policies', t.tool === 'district' && t.districtId === d.id);
+      if (ds.length) add('none', '<i class="sw" style="background:#fff"></i><b>Undistrict</b>', 'Rub districts out', t.tool === 'district' && t.districtId === null);
     }
     $('roadOpts').classList.toggle('hidden', t.tool !== 'road');
     $('ixOpts').classList.toggle('hidden', t.tool !== 'interchange' && t.tool !== 'connect');
     $('ixBuild').classList.toggle('hidden', t.tool !== 'connect' || typeof t.connection() === 'string');
     $('ixFlip').textContent = t.tool === 'connect' ? (t.ixFlip ? 'Loops' : 'Flyovers') : 'Flip';
-    $('brushOpts').classList.toggle('hidden', t.tool !== 'fill' && t.tool !== 'dig');
+    $('brushOpts').classList.toggle('hidden', t.tool !== 'fill' && t.tool !== 'dig' && t.tool !== 'raise' && t.tool !== 'lower' && t.tool !== 'district');
     const placing = t.tool in KINDS;
     $('styleOpts').classList.toggle('hidden', !placing);
     if (placing) $('styleName').textContent = brandOf(t.tool as BuildingKind, t.style) ?? '';
@@ -836,7 +904,7 @@ export class Hud {
       $('ledger').innerHTML = `<h3>Your treasury</h3>
         <table><tr><td></td><td class="n"><b>Per hour</b></td></tr>
         ${line('Property tax', f.property)}${line('Sales tax', f.sales)}${line('Bus fares', f.fares)}
-        ${line('Road upkeep', f.upkeep, true)}${line('Utilities', f.utilities, true)}${line('Bus service', f.transit, true)}
+        ${line('Road upkeep', f.upkeep, true)}${line('Utilities', f.utilities, true)}${line('Transit service', f.transit, true)}
         <tr class="sum"><td>Net</td><td class="n${net < 0 ? ' minus' : ''}">${net < 0 ? '−' : ''}$${fmt(Math.abs(net))}</td></tr></table>
         <p class="hint" style="margin-top:8px">Per hour of real time, from the land you hold: taxes from the buildings on it, upkeep for the roads on it (shared roads are free). Your town keeps earning for ${MONEY.idleSeconds / 60} minutes after you leave, then waits for you.</p>`;
       return;
@@ -846,7 +914,7 @@ export class Hud {
     $('ledger').innerHTML = `<h3>City budget</h3>
       <table><tr><td></td><td class="n"><b>Today</b></td><td class="n"><b>Yesterday</b></td></tr>
       ${row('Property tax', 'property')}${this.world.career ? row('Highway tolls', 'tolls') : ''}${this.world.routes.length ? row('Bus fares', 'fares') : ''}${row('Sales tax', 'sales')}${row('Fuel tax', 'fuel')}${row('Corporate deals', 'deals')}
-      ${row('Road upkeep', 'upkeep', true)}${this.world.routes.length ? row('Bus service', 'transit', true) : ''}${row('Construction', 'construction', true)}${row('Buyouts', 'buyouts', true)}
+      ${row('Road upkeep', 'upkeep', true)}${this.world.routes.length ? row('Transit service', 'transit', true) : ''}${row('Construction', 'construction', true)}${row('Buyouts', 'buyouts', true)}
       <tr class="sum"><td>Net</td><td class="n">$${fmt(ledgerNet(e.today))}</td><td class="n">${e.yesterday ? `$${fmt(ledgerNet(e.yesterday))}` : '–'}</td></tr></table>
       <p class="hint" style="margin-top:8px">Upkeep runs $${fmt(upkeep)} a day for every lane you've ever built. Approval: commuters ${Math.round(e.parts.commuters)}, neighbourhoods ${Math.round(e.parts.neighbourhoods)}, business ${Math.round(e.parts.business)}.</p>`;
   }
@@ -1000,16 +1068,41 @@ export class Hud {
         <div class="row"><span>Air</span><b>${air < 0.05 ? 'Clean' : air < 0.25 ? 'Hazy' : air < 0.6 ? 'Polluted' : 'Foul'}</b></div>
         <div class="row"><span>Parking</span><b>${used} / ${total} spaces</b></div>
         ${b.jobs ? `<div class="row"><span>Jobs</span><b>${b.jobs}</b></div>` : ''}
-        <div class="row"><span>Road access</span><b>${b.access ? 'Yes' : 'None, so nobody can drive here'}</b></div>`);
+        <div class="row"><span>Road access</span><b>${b.access ? 'Yes' : 'None, so nobody can drive here'}</b></div>
+        ${b.households > 0 && !this.tools.remote ? `<p class="hint" style="margin-top:6px">Who lives here (click to follow):</p>${Array.from({ length: Math.min(4, b.households) }, (_, h) => residentKey(b.id, h)).map((k) => `<div class="row"><span>${citizenName(k)}</span><button data-follow="${k}">Follow</button></div>`).join('')}` : ''}`);
+    } else if (sel.citizen !== undefined) {
+      const c = this.citizen;
+      if (!c || c.key !== sel.citizen) { this.onInfo(`<h3>${citizenName(sel.citizen) ?? 'Somebody'}</h3><p class="hint">Finding them…</p>`); return; }
+      const where = (id: number) => { const b = w.buildings.get(id); return b ? (b.sign?.text ?? KINDS[b.kind].name) : 'nowhere yet'; };
+      const line = c.line >= 0 ? w.routes.find((r) => r.id === c.line) : undefined;
+      this.onInfo(`<h3>${c.name}</h3><p class="hint">${c.age}, followed by the camera. ${c.doing}${line ? ` (${line.name})` : ''}.</p>
+        <div class="row"><span>Lives at</span><b>${where(c.home)}</b></div>
+        <div class="row"><span>Works at</span><b>${c.work >= 0 ? where(c.work) : 'No job'}</b></div>
+        <div class="row"><span>Trips today</span><b>${c.trips}</b></div>
+        ${c.trips ? `<div class="row"><span>Last trip</span><b>${Math.max(1, Math.round((c.lastTrip * CLOCK_SCALE) / 60))} min</b></div>` : ''}
+        <div class="ctl" style="grid-template-columns:1fr"><button data-follow="">Stop following</button></div>`);
+    } else if (sel.district !== undefined) {
+      const d = w.districts.get(sel.district);
+      if (!d) { this.onInfo(null); return; }
+      const mine = !d.owner || d.owner === w.plots?.me;
+      const ha = w.districts.cellsOf(d.id).length * 0.25;
+      const homes = [...w.buildings.values()].filter((b) => b.households > 0 && w.districts.at(b.ox, b.oy)?.id === d.id).reduce((m, b) => m + b.households, 0);
+      const rows = POLICY_ORDER.map((p) => `<div class="row" title="${POLICIES[p].blurb}"><span>${POLICIES[p].name}</span>${mine ? `<button data-policy="${p}" class="${d.policies.includes(p) ? 'on' : ''}">${d.policies.includes(p) ? 'On' : 'Off'}</button>` : `<b>${d.policies.includes(p) ? 'On' : 'Off'}</b>`}</div>`).join('');
+      this.onInfo(`<h3 style="color:${d.color}">${d.name}</h3><p class="hint">A district: its policies apply to everything inside it. Hover a policy to see what it does.</p>
+        <div class="row"><span>Area</span><b>${ha.toLocaleString()} ha</b></div>
+        <div class="row"><span>Households</span><b>${homes.toLocaleString()}</b></div>
+        ${rows}
+        ${mine ? '<div class="ctl"><button data-policy="paint">Paint it</button><button data-policy="delete">Dissolve</button></div>' : '<p class="hint">Drawn by another player.</p>'}`);
     } else if (sel.route !== undefined) {
       const r = w.routes.find((x) => x.id === sel.route);
       if (!r) { this.onInfo(null); return; }
-      this.onInfo(`<h3 style="color:${r.color}">${r.name}</h3><p class="hint">Buses run the loop in order, stopping at every stop. People within ${450} m walk to the nearest stop.</p>
+      const V = r.tram ? 'Tram' : 'Bus', perDay = r.buses * vehiclePerDay(r.tram);
+      this.onInfo(`<h3 style="color:${r.color}">${r.name}</h3><p class="hint">${r.tram ? 'Trams run the loop on rails in the road' : 'Buses run the loop in order'}, stopping at every stop. People within ${450} m walk to the nearest stop.</p>
         <div class="row"><span>Stops</span><b>${r.stops.length}</b></div>
-        <div class="row"><span>Buses</span><b>${r.buses}</b></div>
+        <div class="row"><span>${r.tram ? 'Trams' : 'Buses'}</span><b>${r.buses}</b></div>
         <div class="row"><span>Rides so far</span><b>${(this.lineRides.get(r.id) ?? 0).toLocaleString()}</b></div>
-        <div class="row"><span>Running cost</span><b>${this.money ? `$${fmt(perRealHour(r.buses * RATES.busPerDay))}/hour` : `$${fmt(r.buses * RATES.busPerDay)}/day`}</b></div>
-        ${r.owner && r.owner !== w.plots?.me ? '<p class="hint">Run by another player.</p>' : `<div class="ctl"><button data-bus="addStop">+ Stop</button><button data-bus="removeStop">− Stop</button></div><div class="ctl"><button data-bus="add">+ Bus ($${fmt(RATES.bus)})</button><button data-bus="remove">− Bus</button></div><div class="ctl" style="grid-template-columns:1fr"><button data-bus="delete">Discontinue the route</button></div>`}`);
+        <div class="row"><span>Running cost</span><b>${this.money ? `$${fmt(perRealHour(perDay))}/hour` : `$${fmt(perDay)}/day`}</b></div>
+        ${r.owner && r.owner !== w.plots?.me ? '<p class="hint">Run by another player.</p>' : `<div class="ctl"><button data-bus="addStop">+ Stop</button><button data-bus="removeStop">− Stop</button></div><div class="ctl"><button data-bus="add">+ ${V} ($${fmt(vehiclePrice(r.tram))})</button><button data-bus="remove">− ${V}</button></div><div class="ctl" style="grid-template-columns:1fr"><button data-bus="delete">Discontinue the ${r.tram ? 'line' : 'route'}</button></div>`}`);
     } else if (sel.node !== undefined) {
       const n = w.net.nodes.get(sel.node);
       if (!n) { this.onInfo(null); return; }

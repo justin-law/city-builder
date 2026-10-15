@@ -1,0 +1,77 @@
+import * as THREE from 'three';
+import { MAP_HALF } from '../config';
+import { hillGrid, takeHillDirty } from '../world/hills';
+import { MeshBuilder } from './meshBuilder';
+
+/**
+ * Hills: the raised ground as faceted grass, a little darker and drier with
+ * height and turning to bare earth and rock on the steep sides. Drawn in
+ * square tiles like the water: raising or lowering redraws only the tiles it
+ * touches, and flat tiles draw nothing at all.
+ */
+const TILE = 64;
+const GRASS: [number, number, number] = [0.47, 0.67, 0.34], HIGH: [number, number, number] = [0.42, 0.58, 0.3], EARTH: [number, number, number] = [0.6, 0.53, 0.38], ROCK: [number, number, number] = [0.55, 0.54, 0.5];
+const lin = (c: [number, number, number]) => c.map((v) => Math.pow(v, 2.2)) as [number, number, number];
+const mix = (a: [number, number, number], b: [number, number, number], t: number): [number, number, number] => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+/** The ground plane sits just below zero (see view.ts): a hill's foot meets it there. */
+const BASE = -0.05;
+
+function buildPatch(i0: number, j0: number, i1: number, j1: number): THREE.BufferGeometry | null {
+  const { f, n, cell } = hillGrid();
+  if (!f) return null;
+  const m = new MeshBuilder();
+  const h = (i: number, j: number) => f[j * n + i];
+  const X = (i: number) => -MAP_HALF + i * cell;
+  const P = (i: number, j: number) => [X(i), BASE + h(i, j), -X(j)];
+  for (let j = j0; j < j1; j++) for (let i = i0; i < i1; i++) {
+    const a = h(i, j), b = h(i + 1, j), c = h(i + 1, j + 1), d = h(i, j + 1);
+    if (a < 0.02 && b < 0.02 && c < 0.02 && d < 0.02) continue;
+    const top = Math.max(a, b, c, d), slope = (top - Math.min(a, b, c, d)) / cell;
+    let col = mix(GRASS, HIGH, Math.min(1, top / 30));
+    if (slope > 0.8) col = mix(col, slope > 1.3 ? ROCK : EARTH, Math.min(1, (slope - 0.8) / 0.5));
+    const rgb = lin(col);
+    // (split along the shorter diagonal, so ridges follow the ground)
+    if (Math.abs(a - c) <= Math.abs(b - d)) {
+      m.tri(P(i, j), P(i + 1, j), P(i + 1, j + 1), rgb);
+      m.tri(P(i, j), P(i + 1, j + 1), P(i, j + 1), rgb);
+    } else {
+      m.tri(P(i, j), P(i + 1, j), P(i, j + 1), rgb);
+      m.tri(P(i + 1, j), P(i + 1, j + 1), P(i, j + 1), rgb);
+    }
+  }
+  return m.n ? m.build() : null;
+}
+
+export class HillMesh {
+  readonly group = new THREE.Group();
+  private tiles = new Map<number, THREE.Mesh>();
+  private readonly across: number;
+
+  constructor(private readonly material: THREE.Material) {
+    this.across = Math.ceil((hillGrid().n - 1) / TILE);
+    takeHillDirty();
+    for (let ty = 0; ty < this.across; ty++) for (let tx = 0; tx < this.across; tx++) this.build(tx, ty);
+  }
+
+  private build(tx: number, ty: number): void {
+    const key = ty * this.across + tx, old = this.tiles.get(key), max = hillGrid().n - 1;
+    if (old) { this.group.remove(old); old.geometry.dispose(); this.tiles.delete(key); }
+    const g = buildPatch(tx * TILE, ty * TILE, Math.min(max, (tx + 1) * TILE), Math.min(max, (ty + 1) * TILE));
+    if (!g) return;
+    g.computeBoundingSphere();
+    const m = new THREE.Mesh(g, this.material);
+    this.tiles.set(key, m);
+    this.group.add(m);
+  }
+
+  /** Redraw the tiles raising or lowering has touched. Returns true if anything changed. */
+  update(): boolean {
+    const todo = new Set<number>();
+    for (const [i0, j0, i1, j1] of takeHillDirty()) {
+      for (let ty = Math.max(0, Math.floor((j0 - 1) / TILE)); ty <= Math.min(this.across - 1, Math.floor(j1 / TILE)); ty++)
+        for (let tx = Math.max(0, Math.floor((i0 - 1) / TILE)); tx <= Math.min(this.across - 1, Math.floor(i1 / TILE)); tx++) todo.add(ty * this.across + tx);
+    }
+    for (const k of todo) this.build(k % this.across, Math.floor(k / this.across));
+    return todo.size > 0;
+  }
+}

@@ -46,6 +46,9 @@ export interface RSeg {
   port?: { a?: V2; b?: V2 };
   /** Online: the player who built it (they may remove it again wherever it runs). */
   owner?: string;
+  /** Only in what the simulation is sent: in a district with traffic calming (30 km/h), or with a heavy traffic ban. */
+  calm?: boolean;
+  noTrucks?: boolean;
 }
 
 export interface NetSnapshot {

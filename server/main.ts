@@ -34,6 +34,7 @@ import { TIER_INFLUENCE, TIERS } from '../src/world/goals';
 import { handleAdmin, serverLog, type AdminContext } from './admin';
 import { Backups } from './backups';
 import { terrainStamps } from '../src/world/water';
+import { hillStamps } from '../src/world/hills';
 import { World } from '../src/world/world';
 
 const PORT = Number(process.env.PORT ?? 8787);
@@ -111,7 +112,7 @@ interface Client {
   netRev: number; plotsKey: string; stale: boolean;
 }
 /** Each player's last few edits that can still be taken back (kept until the server restarts). */
-const undos = new Map<string, { at: number; undo: () => string | null; terrain?: boolean }[]>();
+const undos = new Map<string, { at: number; undo: () => string | null; terrain?: boolean; hills?: boolean }[]>();
 const UNDO_KEEP = 20, UNDO_MS = 10 * 60 * 1000;
 const clients = new Set<Client>();
 /** Bytes sent since the server started, by kind (text is counted before it is compressed on the wire): for the admin page. */
@@ -141,7 +142,7 @@ function sendWorld(c: Client): void {
   // The roads and the land are sent only when they have changed: most updates are a building or two going up.
   const roads = c.netRev !== netRev, key = [...plots.owner].join(), land = c.plotsKey !== key;
   c.netRev = netRev; c.plotsKey = key; c.stale = false;
-  send(c, { type: 'world', full, netVersion: world.net.version, add, remove, routes: world.routes, ...(roads ? { net: world.net.snapshot(), junctions } : {}), ...(land ? { plots: plots.save() } : {}) });
+  send(c, { type: 'world', full, netVersion: world.net.version, add, remove, routes: world.routes, districts: world.districts.save(), ...(roads ? { net: world.net.snapshot(), junctions } : {}), ...(land ? { plots: plots.save() } : {}) });
 }
 /** Goes up whenever the roads, their zoning or their junctions change. */
 let netRev = 0, netWas = '';
@@ -510,6 +511,7 @@ wss.on('connection', (ws) => {
       send(c, { type: 'welcome', you: who.id, name: who.name, players: playerList() });
       sendWorld(c);
       if (terrainStamps().length) send(c, { type: 'terrain', all: [...terrainStamps()] });
+      if (hillStamps().length) send(c, { type: 'hills', all: [...hillStamps()] });
       sendDeals();
       send(c, { type: 'goals', goals: world.goals.view(who.id) });
       seen.set(who.id, Date.now());
@@ -528,12 +530,12 @@ wss.on('connection', (ws) => {
       plots.as(c.id);
       let r: ReturnType<typeof applyCommand>;
       try { r = applyCommand(world, m.cmd); } catch (e) { r = { ok: false, text: 'That did not work.' }; console.error('command failed', m.cmd, e); }
-      if (r.ok && r.terrain) { // the shoreline moved: nothing for the traffic to hear about, so no full update
-        all({ type: 'terrain', add: [terrainStamps()[terrainStamps().length - 1]] });
+      if (r.ok && r.terrain) { // the shoreline or the hills moved: nothing for the traffic to hear about, so no full update
+        all(r.hills ? { type: 'hills', all: [...hillStamps()] } : { type: 'terrain', add: [terrainStamps()[terrainStamps().length - 1]] });
         clearTimeout(saveSoon);
         saveSoon = setTimeout(save, 10_000);
         const mine = undos.get(c.id) ?? undos.set(c.id, []).get(c.id)!;
-        mine.push({ at: Date.now(), undo: r.undo!, terrain: true });
+        mine.push({ at: Date.now(), undo: r.undo!, terrain: true, hills: r.hills });
         if (mine.length > UNDO_KEEP) mine.shift();
       } else if (r.ok) {
         world.commit();
@@ -553,7 +555,7 @@ wss.on('connection', (ws) => {
       plots.as(c.id);
       let err: string | null;
       try { err = last.undo(); } catch (e) { err = 'That could not be undone.'; console.error('undo failed', e); }
-      if (!err && last.terrain) all({ type: 'terrain', all: [...terrainStamps()] });
+      if (!err && last.terrain) all(last.hills ? { type: 'hills', all: [...hillStamps()] } : { type: 'terrain', all: [...terrainStamps()] });
       else if (!err) world.commit();
       send(c, { type: 'result', ok: !err, text: err ?? 'Undone. The money is back in your treasury.' });
     }

@@ -8,8 +8,11 @@ import { planConnection } from '../world/autoInterchange';
 import { MAX_LEVEL } from '../config';
 import { INFLUENCE, PLOT_CLASSES } from '../world/plots';
 import { perRealHour } from '../world/treasury';
+import { openLine, transitRoad, vehiclePerDay, vehiclePrice, vehicleWord } from '../world/trams';
 import { setTerrain, terrainStamps } from '../world/water';
 import { commandKey } from '../world/unlocks';
+import { hillStamps, setHills } from '../world/hills';
+import { Districts, POLICIES, type PolicyId } from '../world/districts';
 import type { World } from '../world/world';
 import { setZone, zoneable, zoneNote, zoneOf, ZONES, zoneStretch, type ZoneId } from '../world/zoning';
 
@@ -33,13 +36,18 @@ export type Command =
   | { t: 'interchange'; kind: InterchangeKind; p: V2; flip: boolean; scale: number; lanes?: 1 | 2 }
   /** Ramps worked out between the roads at these points (an experiment: world/autoInterchange.ts). */
   | { t: 'connect'; picks: V2[]; loops: boolean; scale: number; lanes?: 1 | 2 }
-  | { t: 'route'; stops: V2[] }
+  | { t: 'route'; stops: V2[]; tram?: boolean }
   | { t: 'bus'; route: number; act: 'add' | 'remove' | 'delete' }
   /** Add a stop to a route at p, or remove the stop there. */
   | { t: 'stop'; route: number; p: V2; add: boolean }
   | { t: 'restyle'; seg: number; style: BridgeStyle }
   | { t: 'deal'; id: number; act: 'accept' | 'decline' }
   | { t: 'terrain'; p: V2; r: number; fill: boolean }
+  | { t: 'hill'; p: V2; r: number; raise: boolean }
+  | { t: 'district'; act: 'new' }
+  | { t: 'district'; act: 'paint'; id: number | null; p: V2; r: number }
+  | { t: 'district'; act: 'policy'; id: number; policy: PolicyId }
+  | { t: 'district'; act: 'delete'; id: number }
   /** Pass on the residents' current request. */
   | { t: 'skip' };
 
@@ -47,7 +55,7 @@ export type Command =
  * What came of a command. `undo` takes it back and returns the money (or says
  * why it no longer can); it is called for the same player, a little later.
  */
-export type Result = { ok: true; text: string; undo?: () => string | null; terrain?: true } | { ok: false; text: string };
+export type Result = { ok: true; text: string; undo?: () => string | null; terrain?: true; hills?: true } | { ok: false; text: string };
 const no = (text: string): Result => ({ ok: false, text });
 const yes = (text: string, undo?: () => string | null): Result => ({ ok: true, text, undo });
 
@@ -69,6 +77,7 @@ export const laneNote = (type: RoadTypeId, lanes: number, adding: boolean, cost 
 /** A large (two-lane) roundabout costs more, before buying out what is in its way. */
 export const roundaboutCost = (lanes: 1 | 2) => (lanes === 2 ? 2.5 * ROUNDABOUT_COST : ROUNDABOUT_COST);
 const MAX_ROUTES = 8;
+const MAX_DISTRICTS = 6;
 
 const finite = (p: V2 | undefined): p is V2 => !!p && Number.isFinite(p.x) && Number.isFinite(p.y);
 
@@ -108,6 +117,8 @@ export function applyCommand(w: World, cmd: Command): Result {
       const len = cubicLength(cmd.c);
       if (!(len >= 8 && len < 3000)) return no('That road is too short or too long.');
       const level = Math.max(-1, Math.min(MAX_LEVEL, cmd.level | 0));
+      const hill = w.hillError(cmd.c, level);
+      if (hill) return no(hill);
       const mid = bez(cmd.c, 0.5);
       const land = plots.roadPlan(cmd.c, !!net.nearestSeg(cmd.c.p0, 2) || !!net.nearestSeg(cmd.c.p3, 2), cmd.type === 'highway' || cmd.type === 'ramp');
       if ('error' in land) return no(land.error);
@@ -332,25 +343,24 @@ export function applyCommand(w: World, cmd: Command): Result {
       return yes(`${name} built for $${fmt(cost.build)}${influence ? ` and ${influence} influence` : ''}${gone ? `, ${gone} building${gone > 1 ? 's' : ''} bought out ($${fmt(cost.buyouts)})` : ''}.`);
     }
     case 'route': {
-      if (!Array.isArray(cmd.stops) || cmd.stops.length < 2 || cmd.stops.length > 24 || !cmd.stops.every(finite)) return no('A bus route needs between 2 and 24 stops.');
-      if (w.routes.filter((r) => r.owner === plots.me).length >= MAX_ROUTES) return no(`You already run ${MAX_ROUTES} bus routes.`);
+      const tram = !!cmd.tram, what = tram ? 'tram line' : 'bus route';
+      if (!Array.isArray(cmd.stops) || cmd.stops.length < 2 || cmd.stops.length > 24 || !cmd.stops.every(finite)) return no(`A ${what} needs between 2 and 24 stops.`);
+      if (w.routes.filter((r) => r.owner === plots.me).length >= MAX_ROUTES) return no(`You already run ${MAX_ROUTES} bus routes and tram lines.`);
       if (!plots.owned.size) return no('You have no land yet. Claim a plot first (Plots).');
       const stops: V2[] = [];
       for (const p of cmd.stops) {
-        const hit = net.nearestSeg(p, 12, (s) => s.type !== 'highway' && s.type !== 'ramp');
-        if (!hit) return no('Bus stops go on streets, avenues and stroads');
+        const hit = net.nearestSeg(p, 12, transitRoad);
+        if (!hit) return no(`${tram ? 'Tram' : 'Bus'} stops go on streets, avenues and stroads`);
         stops.push(hit.pt);
       }
-      if (!stops.some((s) => plots.owns(s, 30))) return no('A route has to stop on your own land somewhere.');
-      let len = 0;
-      for (let k = 0; k < stops.length; k++) len += Math.hypot(stops[(k + 1) % stops.length].x - stops[k].x, stops[(k + 1) % stops.length].y - stops[k].y);
-      const buses = Math.max(2, Math.round(len / 700)), cost = buses * RATES.bus;
+      if (!stops.some((s) => plots.owns(s, 30))) return no(`A ${what} has to stop on your own land somewhere.`);
+      const { vehicles: buses, cost } = openLine(stops, tram, net);
       const money = short(cost);
       if (money) return no(money);
-      const r = w.addRoute(stops, buses);
+      const r = w.addRoute(stops, buses, tram);
       r.owner = plots.me;
       plots.cash -= cost;
-      return yes(`${r.name} opened: ${stops.length} stops, ${buses} buses ($${fmt(cost)}, then $${fmt(perRealHour(buses * RATES.busPerDay))} an hour to run). The car dealers' association is concerned.`, () => {
+      return yes(`${r.name} opened: ${stops.length} stops, ${buses} ${vehicleWord(tram, buses)} ($${fmt(cost)}${tram ? ' with the track' : ''}, then $${fmt(perRealHour(buses * vehiclePerDay(tram)))} an hour to run). ${tram ? 'The streetcar is back.' : "The car dealers' association is concerned."}`, () => {
         if (!w.routes.includes(r)) return 'That route is already gone.';
         w.removeRoute(r.id);
         plots.cash += cost;
@@ -374,22 +384,23 @@ export function applyCommand(w: World, cmd: Command): Result {
       const r = w.routes.find((x) => x.id === cmd.route);
       if (!r) return no('No such route.');
       if (r.owner !== plots.me) return no('That route belongs to another player.');
+      const price = vehiclePrice(r.tram);
       if (cmd.act === 'add') {
-        const money = short(RATES.bus);
+        const money = short(price);
         if (money) return no(money);
         r.buses++;
-        plots.cash -= RATES.bus;
-        return yes(`${r.name}: ${r.buses} buses now ($${fmt(RATES.bus)}).`, () => {
+        plots.cash -= price;
+        return yes(`${r.name}: ${r.buses} ${vehicleWord(r.tram, r.buses)} now ($${fmt(price)}).`, () => {
           if (!w.routes.includes(r) || r.buses <= 1) return 'That route has changed since.';
           r.buses--;
-          plots.cash += RATES.bus;
+          plots.cash += price;
           return null;
         });
       }
       if (cmd.act === 'remove') {
-        if (r.buses <= 1) return no('A route needs at least one bus.');
+        if (r.buses <= 1) return no(`A ${r.tram ? 'line needs at least one tram' : 'route needs at least one bus'}.`);
         r.buses--;
-        return yes(`${r.name}: ${r.buses} bus${r.buses > 1 ? 'es' : ''} now.`);
+        return yes(`${r.name}: ${r.buses} ${vehicleWord(r.tram, r.buses)} now.`);
       }
       w.removeRoute(r.id);
       return yes(`${r.name} discontinued. The highway lobby sends its regards.`);
@@ -427,6 +438,61 @@ export function applyCommand(w: World, cmd: Command): Result {
         plots.cash += plan.cost;
         return null;
       } };
+    }
+    case 'hill': {
+      const r = Number(cmd.r) || 0, raise = !!cmd.raise;
+      if (!finite(cmd.p)) return no('Click the ground.');
+      const plan = w.hillPlan(cmd.p, r, raise);
+      if ('error' in plan) return no(plan.error);
+      const rim = [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1], [0.7, 0.7], [-0.7, 0.7], [0.7, -0.7], [-0.7, -0.7]].map(([a, b]) => ({ x: cmd.p.x + a * r, y: cmd.p.y + b * r }));
+      const err = rim.map((q) => plots.landError(q)).find((e) => e) ?? short(plan.cost) ?? plots.downtownFee(cmd.p);
+      if (err) return no(err);
+      const s = w.shapeHill(cmd.p, r, raise);
+      plots.cash -= plan.cost;
+      return { ok: true, terrain: true, hills: true, text: '', undo: () => {
+        if (!hillStamps().includes(s)) return 'That has been changed since.';
+        setHills(hillStamps().filter((x) => x !== s));
+        plots.cash += plan.cost;
+        return null;
+      } };
+    }
+    case 'district': {
+      const ds = w.districts;
+      if (cmd.act === 'new') {
+        if (!plots.owned.size) return no('You have no land yet. Claim a plot first (Plots).');
+        if (ds.list.filter((d) => d.owner === plots.me).length >= MAX_DISTRICTS) return no(`You already have ${MAX_DISTRICTS} districts.`);
+        const d = ds.create(plots.me);
+        return yes(`${d.name} founded. Paint it over your land, then pick its policies.`);
+      }
+      if (cmd.act === 'paint') {
+        if (!finite(cmd.p)) return no('Click the map.');
+        const d = cmd.id === null ? null : ds.get(cmd.id);
+        if (cmd.id !== null && !d) return no('No such district.');
+        if (d && d.owner !== plots.me) return no('That district belongs to another player.');
+        // Only your own land, and never into or out of somebody else's district.
+        const may = (cell: number) => {
+          const other = ds.cellDistrict(cell);
+          if (other !== undefined && ds.get(other)?.owner !== plots.me) return false;
+          return !plots.landError(Districts.centre(cell));
+        };
+        const n = w.paintDistrict(cmd.p, Math.max(25, Math.min(200, Number(cmd.r) || 0)), cmd.id, may);
+        return n ? yes('') : no(d ? 'Districts go on your own land.' : 'No district of yours there.');
+      }
+      const d = ds.get(cmd.id);
+      if (!d) return no('No such district.');
+      if (d.owner !== plots.me) return no('That district belongs to another player.');
+      if (cmd.act === 'policy') {
+        if (!POLICIES[cmd.policy]) return no('No such policy.');
+        const on = w.togglePolicy(d.id, cmd.policy);
+        return yes(`${d.name}: ${POLICIES[cmd.policy].name.toLowerCase()} ${on ? 'on' : 'off'}.`);
+      }
+      if (cmd.act === 'delete') {
+        const calm = d.policies.includes('calming');
+        ds.remove(d.id);
+        w.districtsChanged(calm);
+        return yes(`${d.name} is no longer a district.`);
+      }
+      return no('That did not work.');
     }
     case 'skip': {
       w.goals.skip(plots.me);

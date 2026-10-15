@@ -1,0 +1,100 @@
+import { bez, cubicLength, subCurve, type V2 } from '../net/geometry';
+import type { RoadNetwork, RSeg } from '../net/network';
+import { RATES } from './economy';
+
+/**
+ * Trams: a line of stops like a bus route, run by longer vehicles on rails laid
+ * in the road. A tram costs more than a bus and the track costs money by the
+ * metre, but a tram carries three busloads, boards quickly, and people who
+ * would never take a bus will take one (see sim/traffic.ts).
+ */
+export const TRAM = {
+  /** A tram for about every this many metres of loop (a bus is every 700 m). */
+  spacing: 1100,
+};
+
+/** Roads a stop may stand on (and a tram or bus may run along): not highways or ramps. */
+export const transitRoad = (s: RSeg) => s.type !== 'highway' && s.type !== 'ramp';
+
+/** Loop length through the stops, as the crow flies. */
+export function loopLength(stops: V2[]): number {
+  let len = 0;
+  for (let k = 0; k < stops.length; k++) len += Math.hypot(stops[(k + 1) % stops.length].x - stops[k].x, stops[(k + 1) % stops.length].y - stops[k].y);
+  return len;
+}
+
+/** How many vehicles a new line through these stops starts with, and what opening it costs (vehicles, plus track for a tram). */
+export function openLine(stops: V2[], tram: boolean, net?: RoadNetwork): { vehicles: number; cost: number; track: number } {
+  const len = loopLength(stops);
+  const vehicles = Math.max(2, Math.round(len / (tram ? TRAM.spacing : 700)));
+  const track = tram ? Math.round((net ? pathLength(tramPath(net, stops)) : len * 1.25) * RATES.tramTrack) : 0;
+  return { vehicles, cost: vehicles * (tram ? RATES.tram : RATES.bus) + track, track };
+}
+
+/** What one more vehicle on a line costs, and what each costs a day to run. */
+export const vehiclePrice = (tram?: boolean) => (tram ? RATES.tram : RATES.bus);
+export const vehiclePerDay = (tram?: boolean) => (tram ? RATES.tramPerDay : RATES.busPerDay);
+/** "bus"/"buses" or "tram"/"trams". */
+export const vehicleWord = (tram: boolean | undefined, n: number) => (tram ? (n === 1 ? 'tram' : 'trams') : n === 1 ? 'bus' : 'buses');
+
+const pathLength = (path: TramPiece[]) => path.reduce((m, p) => m + p.pts.reduce((a, q, k) => (k ? a + Math.hypot(q.x - p.pts[k - 1].x, q.y - p.pts[k - 1].y) : a), 0), 0);
+
+/** A stretch of track: points along one road, in the direction trams run, with that road's half width. */
+export interface TramPiece { seg: number; pts: V2[]; half: number }
+
+/**
+ * Where the rails go: the shortest way by road from each stop to the next,
+ * round the loop. Drawn only; the trams themselves find their own way like
+ * any vehicle, which is this way unless a one-way street sends them round.
+ */
+export function tramPath(net: RoadNetwork, stops: V2[]): TramPiece[] {
+  const hits = stops.map((s) => net.nearestSeg(s, 14, transitRoad));
+  const out: TramPiece[] = [];
+  const piece = (s: RSeg, t0: number, t1: number) => {
+    if (Math.abs(t1 - t0) < 1e-4) return;
+    const c = net.cubic(s), lo = Math.min(t0, t1), hi = Math.max(t0, t1);
+    const sub = subCurve(c, lo, hi), n = Math.max(2, Math.ceil(cubicLength(sub) / 6));
+    const pts = Array.from({ length: n + 1 }, (_, k) => bez(sub, k / n));
+    if (t1 < t0) pts.reverse();
+    out.push({ seg: s.id, pts, half: net.halfWidth(s) });
+  };
+  for (let k = 0; k < hits.length; k++) {
+    const a = hits[k], b = hits[(k + 1) % hits.length];
+    if (!a || !b) continue;
+    if (a.seg.id === b.seg.id) { piece(a.seg, a.t, b.t); continue; }
+    // Dijkstra over junctions, starting from both ends of the stop's road and finishing at either end of the next one's.
+    const len = (s: RSeg) => cubicLength(net.cubic(s));
+    const La = len(a.seg), Lb = len(b.seg);
+    const dist = new Map<number, number>([[a.seg.a, a.t * La], [a.seg.b, (1 - a.t) * La]]);
+    const prev = new Map<number, RSeg>();
+    const done = new Set<number>();
+    const goalCost = (n: number) => (n === b.seg.a ? b.t * Lb : n === b.seg.b ? (1 - b.t) * Lb : Infinity);
+    let best = Infinity, bestEnd = -1;
+    for (let guard = 0; guard < 5000; guard++) {
+      let u = -1, du = Infinity;
+      for (const [n, d] of dist) if (!done.has(n) && d < du) { du = d; u = n; }
+      if (u < 0 || du >= best) break;
+      done.add(u);
+      if (du + goalCost(u) < best) { best = du + goalCost(u); bestEnd = u; }
+      for (const s of net.segsAt(u)) {
+        if (!transitRoad(s) || s.id === a.seg.id || s.id === b.seg.id) continue;
+        const v = s.a === u ? s.b : s.a, dv = du + len(s);
+        if (dv < (dist.get(v) ?? Infinity)) { dist.set(v, dv); prev.set(v, s); }
+      }
+    }
+    if (bestEnd < 0) continue;
+    // Walk back from the end to the start, then lay the pieces in running order.
+    const chain: { s: RSeg; from: number }[] = [];
+    for (let n = bestEnd, guard = 0; prev.has(n) && guard < 5000; guard++) {
+      const s = prev.get(n)!, from = s.a === n ? s.b : s.a;
+      chain.push({ s, from });
+      n = from;
+    }
+    chain.reverse();
+    const start = chain.length ? chain[0].from : bestEnd;
+    piece(a.seg, a.t, start === a.seg.a ? 0 : 1);
+    for (const { s, from } of chain) piece(s, from === s.a ? 0 : 1, from === s.a ? 1 : 0);
+    piece(b.seg, bestEnd === b.seg.a ? 0 : 1, b.t);
+  }
+  return out;
+}

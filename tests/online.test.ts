@@ -200,8 +200,8 @@ describe('online play', () => {
     const m = unpackVehicles(buf);
     expect(m.reset).toBe(true);
     expect([...m.gone]).toEqual([42, 43]);
-    expect(m.moving.map((l) => l.length / 5)).toEqual([2, 0, 0, 0, 0, 0, 0, 1]);
-    expect(m.standing.map((l) => l.length / 5)).toEqual([0, 1, 0, 0, 0, 0, 0, 0]);
+    expect(m.moving.map((l) => l.length / 5)).toEqual([2, 0, 0, 0, 0, 0, 0, 1, 0]);
+    expect(m.standing.map((l) => l.length / 5)).toEqual([0, 1, 0, 0, 0, 0, 0, 0, 0]);
     const near = (a: ArrayLike<number>, b: number[], k: number) => { for (let i = 0; i < 5; i++) expect(Math.abs(a[k * 5 + i] - b[k * 5 + i])).toBeLessThan(i === 0 ? 1e-9 : i === 4 ? 0.03 : 0.07); };
     near(m.moving[0], [5, -3712.4, 0, 208.33, 1.234, 70000, -3600.02, 6.5, 251.9, -2.5 + Math.PI * 2], 0);
     near(m.moving[0], [5, -3712.4, 0, 208.33, 1.234, 70000, -3600.02, 6.5, 251.9, -2.5 + Math.PI * 2], 1);

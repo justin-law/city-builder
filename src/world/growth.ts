@@ -460,6 +460,7 @@ export class Growth {
       const b = planBuilding(w.net, kind, seg, t, side, seed ?? (this.rnd() * 1e9) | 0);
       const c = { x: b.ox, y: b.oy };
       if (!inMap(c) || (near && dist(c, near) > radius) || !this.landOk(b)) continue;
+      if (dense && w.districts.has(c.x, c.y, 'noHighrise')) continue; // (a district's high-rise ban)
       const nb = this.nearby(c, 300);
       if (blocked(w.net, b, nb)) continue;
       let score = seg.type === 'stroad' ? 1 : 0.5;

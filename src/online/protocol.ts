@@ -1,3 +1,5 @@
+import type { Districts } from '../world/districts';
+import type { HillStamp } from '../world/hills';
 import type { NetSnapshot } from '../net/network';
 import { N_FLEETS } from '../sim/fleets';
 import type { SimStats } from '../sim/traffic';
@@ -30,6 +32,8 @@ export type FromServer =
   | { type: 'denied' }
   /** The road network and land, whole; buildings as changes since the last one this client was sent (`full` = start from nothing). */
   | { type: 'world'; full: boolean; netVersion: number; add: Building[]; remove: number[]; routes: BusRoute[];
+      /** Districts and their policies (small: sent whole every time). */
+      districts?: ReturnType<Districts['save']>;
       /** The roads (with their zoning and junctions): only when they have changed since this client was last sent them. */
       net?: NetSnapshot; junctions?: { nodes: number[]; control: number[]; heads: number[] };
       /** Who holds which plot: only when that has changed. */
@@ -44,6 +48,7 @@ export type FromServer =
   | { type: 'goals'; goals: GoalsView }
   /** Terraforming: discs just filled or dug (`add`), or the whole list (`all`, on arrival and after an undo). */
   | { type: 'terrain'; add?: Stamp[]; all?: Stamp[] }
+  | { type: 'hills'; all: HillStamp[] }
   /**
    * Every few seconds: how each road direction is flowing, in the order the lane graph lists them
    * (each segment forwards, then backwards if it is two-way). Speed as a share of the limit, 0-255;

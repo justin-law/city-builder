@@ -15,7 +15,7 @@ import { Constructions } from './render/construction';
 import { bez } from './net/geometry';
 import type { Building } from './world/buildings';
 import type { NetSnapshot } from './net/network';
-import { busGeometry, CarMesh, SERVICE_VEHICLES, TRUCK_COLORS, truckGeometry } from './render/carMesh';
+import { busGeometry, tramGeometry, CarMesh, SERVICE_VEHICLES, TRUCK_COLORS, truckGeometry } from './render/carMesh';
 import { buildTransit } from './render/transitMesh';
 import { SignalMesh } from './render/signalMesh';
 import { holeMaterial, toonMaterial } from './render/toon';
@@ -24,6 +24,10 @@ import { Trees } from './render/trees';
 import { buildUrbanGround, urbanCells } from './render/urban';
 import { WaterMesh } from './render/water';
 import { terrainStamps, terrainVersion } from './world/water';
+import { hillStamps, hillVersion } from './world/hills';
+import { HillMesh } from './render/hillMesh';
+import { buildDistricts } from './render/districtMesh';
+import type { CitizenInfo } from './sim/citizens';
 import { buildZoneGeometry, markingMaterial, roadParts, segmentChunk, TrafficOverlay } from './render/roadMesh';
 import { ZONES } from './world/zoning';
 import { View } from './render/view';
@@ -144,14 +148,19 @@ const signals = new SignalMesh();
 view.scene.add(signals.group);
 const buses = new CarMesh(busGeometry(), ['#f08a24']);
 view.scene.add(buses.mesh);
+const trams = new CarMesh(tramGeometry(), ['#d8322b']);
+view.scene.add(trams.mesh);
 const trucks = new CarMesh(truckGeometry(), TRUCK_COLORS);
 view.scene.add(trucks.mesh);
 // Every fleet's mesh, in the simulation's order (see sim/fleets.ts): the services each have their own vehicle.
 const services = SERVICE_VEHICLES.map((v) => new CarMesh(v.geometry(), v.colors));
 for (const s of services) view.scene.add(s.mesh);
-const fleets = [cars, trucks, ...services, buses];
+const fleets = [cars, trucks, ...services, buses, trams];
 let transit = new THREE.Group();
 view.scene.add(transit);
+// (districts: see drawDistricts)
+let districts = new THREE.Group(), districtsAt = -1;
+view.scene.add(districts);
 const trees = new Trees();
 view.scene.add(trees.group);
 const urban = new THREE.Mesh(new THREE.BufferGeometry(), staticMat);
@@ -225,13 +234,19 @@ view.scene.add(shadows);
 const waterMesh = new WaterMesh(staticMat); // rivers, lakes and the sea: redrawn only where somebody digs or fills
 const water = waterMesh.group;
 view.scene.add(water);
-let seenTerrain = terrainVersion;
-/** The shoreline moved (terraforming): redraw the water there, and clear the trees from it. */
+const hillMesh = new HillMesh(toonMaterial()); // raised ground: redrawn only where somebody raises or lowers it
+view.scene.add(hillMesh.group);
+let seenTerrain = terrainVersion, seenHills = hillVersion;
+/** Where the trees may not grow: dug or filled ground, and new hills (bare earth for now). */
+const bareGround = () => [...terrainStamps(), ...hillStamps()];
+/** The shoreline or the hills moved (terraforming): redraw the water and hills there, and clear the trees from it. */
 function terrainChanged(): void {
-  if (seenTerrain === terrainVersion) return;
+  if (seenTerrain === terrainVersion && seenHills === hillVersion) return;
   seenTerrain = terrainVersion;
+  seenHills = hillVersion;
   waterMesh.update();
-  trees.update(world.net, world.buildings, world.version, undefined, terrainStamps());
+  hillMesh.update();
+  trees.update(world.net, world.buildings, world.version, undefined, bareGround());
   life.updateWater();
   minimap.invalidate();
   view.invalidate();
@@ -249,6 +264,7 @@ const tools = new Tools(world, view, {
   onEscape: () => hud.toggleMenu(),
   onZones: () => rebuildZones(),
   onTerrain: () => terrainChanged(),
+  onPick: (p) => { if (!online) { picking = true; send({ type: 'pick', x: p.x, y: p.y }); } },
 });
 const hud = new Hud(world, tools, (s) => send({ type: 'speed', speed: s }), (v) => setMapView(v));
 hud.bindRoadOpts();
@@ -304,7 +320,8 @@ worker.onmessage = (e: MessageEvent<FromWorker>) => {
   const m = e.data;
   if (m.type === 'cars') {
     const all = new Float32Array(m.buf, 0, m.n * 4);
-    // One fleet after another: residents' cars first, buses last.
+    if (m.follow !== undefined) citizenNews(m.follow, all);
+    // One fleet after another: residents' cars first, trams last.
     fleets.forEach((f, k) => { const from = k ? m.ends[k - 1] : 0; f.update(all.subarray(from * 4, m.ends[k] * 4), m.ends[k] - from); });
     simMs = simMs * 0.9 + m.simMs * 0.1;
     if (signals.setLights(m.lights)) view.invalidate();
@@ -409,8 +426,10 @@ world.onChange = () => {
   urban.geometry.dispose();
   urban.geometry = buildUrbanGround(cells);
   seenTerrain = terrainVersion;
+  seenHills = hillVersion;
   waterMesh.update();
-  trees.update(world.net, world.buildings, world.version, cells, terrainStamps());
+  hillMesh.update();
+  trees.update(world.net, world.buildings, world.version, cells, bareGround());
   view.scene.remove(transit);
   transit = buildTransit(world.routes, world.net);
   view.scene.add(transit);
@@ -420,6 +439,7 @@ world.onChange = () => {
   streetlights.update(snap);
   life.update(snap, world.buildings.values());
   forgetUnusedSamples();
+  drawDistricts();
   overlayStale = true;
   drawTraffic();
   minimap.invalidate();
@@ -608,6 +628,53 @@ hud.importGame = (f) => {
   f.text().then((txt) => putSave('import', JSON.parse(txt) as SaveData)).then(() => { location.search = '?load=import'; }, (err) => hud.onMessage(`Couldn't read that file: ${err}`, true));
 };
 
+// ---- following a citizen: the worker says where they are; the camera keeps them in the middle
+let picking = false, followAt: { x: number; y: number } | null = null;
+function citizenNews(info: CitizenInfo | null, all: Float32Array): void {
+  const sel = tools.selected;
+  if (!info) {
+    // (nobody under a click: leave the selection alone; somebody followed is gone: say so)
+    if (!picking && sel?.citizen) { hud.onMessage(`${hud.citizen?.name ?? 'They'} moved away.`); tools.selected = null; hud.onInfo(null); hud.citizen = null; }
+    picking = false;
+    return;
+  }
+  if (picking) { tools.selected = { citizen: info.key }; picking = false; }
+  if (tools.selected?.citizen !== info.key) { send({ type: 'follow', key: null }); hud.citizen = null; followAt = null; return; }
+  hud.citizen = info;
+  const o = info.index * 4, b = world.buildings.get(info.at) ?? world.buildings.get(info.home);
+  followAt = info.driving && all[o + 1] > -100 ? { x: all[o], y: -all[o + 2] } : b ? { x: b.ox + b.vx * b.d / 2, y: b.oy + b.vy * b.d / 2 } : followAt;
+}
+hud.follow = (key) => {
+  if (online) return;
+  send({ type: 'follow', key });
+  tools.selected = key ? { citizen: key } : null;
+  if (!key) { hud.citizen = null; followAt = null; hud.onInfo(null); } else { view.zoom = Math.min(view.zoom, 120); view.updateCamera(); view.invalidate(); }
+};
+/** Ease the camera towards the citizen being followed. */
+function followCamera(dt: number): boolean {
+  if (!followAt || !tools.selected?.citizen) { followAt = null; return false; }
+  const k = 1 - Math.exp(-dt / 250), t = view.target;
+  if (Math.hypot(followAt.x - t.x, followAt.y - t.y) < 0.05) return false;
+  view.target = { x: t.x + (followAt.x - t.x) * k, y: t.y + (followAt.y - t.y) * k };
+  view.updateCamera();
+  view.invalidate();
+  return true;
+}
+
+// ---- districts: a wash of colour over each, while they are being painted or one is picked
+function drawDistricts(): void {
+  const show = tools.tool === 'district' || tools.selected?.district !== undefined || (tools.tool === 'zone' && world.districts.list.length > 0);
+  if (show && districtsAt !== world.districts.version) {
+    view.scene.remove(districts);
+    districts.traverse((o) => { if (o instanceof THREE.Mesh) o.geometry.dispose(); });
+    districts = buildDistricts(world.districts);
+    view.scene.add(districts);
+    districtsAt = world.districts.version;
+    view.invalidate();
+  }
+  if (districts.visible !== show) { districts.visible = show; view.invalidate(); }
+}
+
 // ---- frame loop: render only when the camera, scenery or cars changed
 let last = performance.now(), frames = 0, fpsT = last, fps = 0, mainMs = 0, hudT = 0;
 function frame(now: number) {
@@ -615,6 +682,8 @@ function frame(now: number) {
   tools.update(now - last);
   const turning = view.animate(now - last), dt = now - last;
   drawZones(tools.tool === 'zone' || hud.zoneView);
+  drawDistricts();
+  followCamera(now - last);
   last = now;
   const moving = cars.tick(now);
   for (const f of fleets) if (f !== cars) f.tick(now);

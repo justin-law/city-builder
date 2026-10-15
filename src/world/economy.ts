@@ -25,6 +25,10 @@ export const RATES = {
   bus: 250_000,
   /** Operating cost per bus per day (drivers, fuel, the works). */
   busPerDay: 1_800,
+  /** A two-car tram set (see world/trams.ts), what one costs a day to run, and track laid in the road per metre of line. */
+  tram: 600_000,
+  tramPerDay: 2_600,
+  tramTrack: 900,
   /** Below this the bond market stops lending: no more construction. */
   debtLimit: -1_000_000,
   /** Approval below this and the council blocks highways and interchanges. */
@@ -213,9 +217,11 @@ export class Economy {
       if (b) sales += d * RATES.sales[b.kind];
     }
     const upkeep = (this.upkeepPerDay(net) + this.utilitiesPerDay(buildings.values())) * frac;
-    const transit = stats.buses * RATES.busPerDay * frac;
-    const fares = this.lastRides < 0 || stats.rides < this.lastRides ? 0 : (stats.rides - this.lastRides) * RATES.fare;
-    this.lastRides = stats.rides;
+    const transit = (stats.buses * RATES.busPerDay + (stats.trams ?? 0) * RATES.tramPerDay) * frac;
+    // (free rides, in districts with free transit, pay no fare)
+    const paid = stats.rides - (stats.freeRides ?? 0);
+    const fares = this.lastRides < 0 || paid < this.lastRides ? 0 : (paid - this.lastRides) * RATES.fare;
+    this.lastRides = paid;
     this.today.transit += transit;
     this.today.fares += fares;
     this.cash += fares - transit;

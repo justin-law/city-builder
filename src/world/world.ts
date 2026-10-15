@@ -14,15 +14,17 @@ import { EventBus } from './events';
 import { CityStats } from './stats';
 import { lockReason, UNLOCKS, type UnlockTable } from './unlocks';
 import type { ScenarioState } from './scenarios';
+import { Districts, type PolicyId } from './districts';
 import { centreOf, curveSamples, roadOverLot } from './buildings';
 import { convertAlong, convertShare, offRoads, surface } from './overlaps';
 import { attachRamps } from '../net/auxLanes';
 import { roadWidth } from '../net/roadTypes';
-import { BULB_R } from '../config';
+import { BULB_R, LEVEL_H } from '../config';
 import { TUNNEL_RAMP, approachLength, autoBridge, type BridgeChoice, type BridgeStyle } from '../net/bridges';
 import { arcTable, cubicLength, subCurve, tAtLength } from '../net/geometry';
 import { addStamp, setTerrain, TERRAIN, terrainStamps, waterSpans, wetShare, type Stamp } from './water';
 import { MAP_HALF } from '../config';
+import { addHill, hillHeight, hillOnRoad, HILLS, hillStamps, peakIn, setHills, type HillStamp } from './hills';
 import { planBuildingFacing } from './buildings';
 import { KINDS, blocked, isParking, lotCorners, lotGap, padBetween, PARKING_REACH, planBuilding, reattach, type Building, type BuildingKind } from './buildings';
 
@@ -31,7 +33,10 @@ export interface BusRoute {
   name: string;
   color: string;
   stops: V2[];
+  /** Vehicles on the line: buses, or trams on a tram line. */
   buses: number;
+  /** A tram line (see trams.ts). */
+  tram?: boolean;
   /** Online: the player who opened it (and pays for it). */
   owner?: string;
 }
@@ -70,6 +75,8 @@ export class World {
   downtownDesign = 0;
   routes: BusRoute[] = [];
   private nextRoute = 1;
+  /** Named areas with their own policies (see districts.ts). */
+  readonly districts = new Districts();
 
   /** Why this player may not use a tool or command yet (its unlock key: see unlocks.ts), or null. */
   lockedFor(player: string, key: string | null): string | null {
@@ -95,13 +102,28 @@ export class World {
 
   simData(): WorldData {
     this.lots = null;
+    const d = this.districts, net = this.net.snapshot();
+    // District policies the simulation has to know about: calmed and truck-free roads, and free fares.
+    if (d.list.some((x) => x.policies.includes('calming') || x.policies.includes('noTrucks'))) {
+      for (const s of net.segs) {
+        if (s.type === 'highway' || s.type === 'ramp') continue;
+        const m = this.net.pointAt(s, 0.5), at = d.at(m.x, m.y);
+        if (at?.policies.includes('calming')) s.calm = true;
+        if (at?.policies.includes('noTrucks')) s.noTrucks = true;
+      }
+    }
+    const free = d.list.some((x) => x.policies.includes('freeTransit'));
     return {
-      net: this.net.snapshot(),
-      buildings: [...this.buildings.values()].map((b) => ({
-        id: b.id, kind: b.kind, x: b.ox + b.vx * b.d / 2, y: b.oy + b.vy * b.d / 2,
-        households: b.households, jobs: b.jobs, spaces: b.spaces, access: b.access, queue: b.queue, cars: b.cars, shares: this.sharedParking(b),
-      })),
-      routes: this.routes.map((r) => ({ id: r.id, stops: r.stops, buses: r.buses })),
+      net,
+      buildings: [...this.buildings.values()].map((b) => {
+        const x = b.ox + b.vx * b.d / 2, y = b.oy + b.vy * b.d / 2;
+        return {
+          id: b.id, kind: b.kind, x, y,
+          households: b.households, jobs: b.jobs, spaces: b.spaces, access: b.access, queue: b.queue, cars: b.cars, shares: this.sharedParking(b),
+          ...(free && d.has(x, y, 'freeTransit') ? { freeFare: true } : {}),
+        };
+      }),
+      routes: this.routes.map((r) => ({ id: r.id, stops: r.stops, buses: r.buses, tram: r.tram })),
       netVersion: this.net.version,
     };
   }
@@ -276,20 +298,60 @@ export class World {
     if (share < 0.02) return { error: fill ? 'That is dry land already.' : 'That is water already.' };
     if (!fill) {
       // Nothing may be flooded: lots, and roads that aren't already bridges or tunnels.
-      for (const b of this.buildings.values()) {
-        const c = lotCorners(b), reach = r + 4 + Math.hypot(b.w, b.d) / 2;
-        if (Math.hypot(b.ox + b.vx * b.d / 2 - p.x, b.oy + b.vy * b.d / 2 - p.y) > reach) continue;
-        if (c.some((q) => dist(q, p) < r + 4) || dist(centreOf(b), p) < r + 4) return { error: 'A building is in the way.' };
-      }
-      for (const s of this.net.segs.values()) {
-        if (s.bridge || s.tunnel) continue;
-        const c = this.net.cubic(s);
-        if (Math.min(c.p0.x, c.p1.x, c.p2.x, c.p3.x) > p.x + r + 30 || Math.max(c.p0.x, c.p1.x, c.p2.x, c.p3.x) < p.x - r - 30 || Math.min(c.p0.y, c.p1.y, c.p2.y, c.p3.y) > p.y + r + 30 || Math.max(c.p0.y, c.p1.y, c.p2.y, c.p3.y) < p.y - r - 30) continue;
-        const n = Math.max(2, Math.ceil(cubicLength(c) / 4)), reach = r + this.net.halfWidth(s) + 4;
-        for (let k = 0; k <= n; k++) if (dist(bez(c, k / n), p) < reach) return { error: 'A road is in the way.' };
-      }
+      const err = this.inTheWay(p, r, (s) => !!(s.bridge || s.tunnel));
+      if (err) return { error: err };
     }
     return { cost: Math.round(Math.PI * r * r * share * (fill ? TERRAIN.fillCost : TERRAIN.digCost)) };
+  }
+
+  /** Why the ground in a disc can't be changed: a building or a road (other than the ones `spared`) on it. */
+  private inTheWay(p: V2, r: number, spared: (s: RSeg) => boolean): string | null {
+    for (const b of this.buildings.values()) {
+      const c = lotCorners(b), reach = r + 4 + Math.hypot(b.w, b.d) / 2;
+      if (Math.hypot(b.ox + b.vx * b.d / 2 - p.x, b.oy + b.vy * b.d / 2 - p.y) > reach) continue;
+      if (c.some((q) => dist(q, p) < r + 4) || dist(centreOf(b), p) < r + 4) return 'A building is in the way.';
+    }
+    for (const s of this.net.segs.values()) {
+      if (spared(s)) continue;
+      const c = this.net.cubic(s);
+      if (Math.min(c.p0.x, c.p1.x, c.p2.x, c.p3.x) > p.x + r + 30 || Math.max(c.p0.x, c.p1.x, c.p2.x, c.p3.x) < p.x - r - 30 || Math.min(c.p0.y, c.p1.y, c.p2.y, c.p3.y) > p.y + r + 30 || Math.max(c.p0.y, c.p1.y, c.p2.y, c.p3.y) < p.y - r - 30) continue;
+      const n = Math.max(2, Math.ceil(cubicLength(c) / 4)), reach = r + this.net.halfWidth(s) + 4;
+      for (let k = 0; k <= n; k++) if (dist(bez(c, k / n), p) < reach) return 'A road is in the way.';
+    }
+    return null;
+  }
+
+  /**
+   * What raising (or lowering) the ground under a disc of radius r at p would cost, or why it can't be done.
+   * Hills go up on open dry land; a tunnel may already run under it. Lowering only takes away hill: the plain stays.
+   */
+  hillPlan(p: V2, rIn: number, raise: boolean): { cost: number } | { error: string } {
+    const r = Math.max(HILLS.minR, Math.min(HILLS.maxR, rIn));
+    if (!(Math.abs(p.x) < MAP_HALF - r && Math.abs(p.y) < MAP_HALF - r)) return { error: 'That is off the map.' };
+    if (hillStamps().length >= HILLS.maxStamps) return { error: 'The region has been shaped as much as it can be.' };
+    const peak = peakIn(p.x, p.y, r);
+    if (raise) {
+      if (wetShare(p.x, p.y, r) > 0.02) return { error: 'Hills go on dry land: fill the water in first.' };
+      if (hillHeight(p.x, p.y) >= HILLS.maxH - 0.5) return { error: `That hill is as high as hills go (${HILLS.maxH} m).` };
+      const err = this.inTheWay(p, r, (s) => !!s.tunnel);
+      if (err) return { error: err };
+    } else if (peak < 0.3) return { error: 'That is flat already.' };
+    // (a dome's volume is about a third of its cylinder; lowering moves only what is there)
+    const h = raise ? Math.min(HILLS.step, HILLS.maxH - hillHeight(p.x, p.y)) : Math.min(HILLS.step, peak);
+    return { cost: Math.round((Math.PI * r * r * h) / 3 * HILLS.cost) };
+  }
+
+  /** Why a road along c at this level can't be built for a hill in the way (tunnels go under, bridges high enough over), or null. */
+  hillError(c: Cubic, level: number): string | null {
+    if (level < 0) return null;
+    return hillOnRoad(c, level * LEVEL_H) ? 'A hill is in the way: tunnel under it, bridge high over it, or lower it first.' : null;
+  }
+
+  /** Raise or lower the ground under a disc (check `hillPlan` first). Returns the stamp, for undoing. */
+  shapeHill(p: V2, r: number, raise: boolean): HillStamp {
+    const s: HillStamp = { x: Math.round(p.x), y: Math.round(p.y), r: Math.round(Math.max(HILLS.minR, Math.min(HILLS.maxR, r))), h: raise ? HILLS.step : -HILLS.step };
+    addHill(s);
+    return s;
   }
 
   /** Fill in or dig out a disc (check `terraformPlan` first). Returns the stamp, for undoing. */
@@ -299,8 +361,30 @@ export class World {
     return s;
   }
 
+  /**
+   * A district was painted or a policy changed. Calmed roads change the lane graph's speeds, so the
+   * simulation has to rebuild it (the road network counts as edited); the rest it picks up from the world.
+   */
+  districtsChanged(roads: boolean): void {
+    if (roads) this.net.version++;
+  }
+
+  /** Paint a district (null: clear) under a brush. Returns how many 50 m cells changed. */
+  paintDistrict(p: V2, r: number, id: number | null, may?: (cell: number) => boolean): number {
+    const n = this.districts.paint(p, r, id, may);
+    if (n) this.districtsChanged(this.districts.list.some((x) => x.policies.includes('calming')));
+    return n;
+  }
+
+  /** Turn a district's policy on or off. Returns whether it is on now. */
+  togglePolicy(id: number, policy: PolicyId): boolean {
+    const on = this.districts.toggle(id, policy);
+    this.districtsChanged(policy === 'calming');
+    return on;
+  }
+
   saveState() {
-    return { seed: this.seed, nextRoute: this.nextRoute, plots: this.plots?.save() ?? null, terrain: [...terrainStamps()] as Stamp[] | undefined, goals: this.goals.save() as ReturnType<Goals['save']> | undefined, downtown: this.downtownDesign as number | undefined, unlocks: 1 as number | undefined, scenario: this.scenario ?? undefined };
+    return { seed: this.seed, nextRoute: this.nextRoute, plots: this.plots?.save() ?? null, terrain: [...terrainStamps()] as Stamp[] | undefined, hills: [...hillStamps()] as HillStamp[] | undefined, goals: this.goals.save() as ReturnType<Goals['save']> | undefined, downtown: this.downtownDesign as number | undefined, districts: this.districts.save() as ReturnType<Districts['save']> | undefined, unlocks: 1 as number | undefined, scenario: this.scenario ?? undefined };
   }
 
   loadState(o: ReturnType<World['saveState']>): void {
@@ -308,6 +392,8 @@ export class World {
     this.nextRoute = o.nextRoute;
     if (o.plots) (this.plots ??= new Plots()).load(o.plots);
     setTerrain(o.terrain ?? []);
+    setHills(o.hills ?? []);
+    this.districts.load(o.districts);
     this.goals.load(o.goals);
     // A save from before tools were locked by tier: every town already founded keeps every tool.
     if (this.plots && !o.unlocks) for (const who of new Set(this.plots.owner.values())) this.goals.grandfather(who);
@@ -317,9 +403,9 @@ export class World {
 
   // ------------------------------------------------------------ transit
 
-  addRoute(stops: V2[], buses: number): BusRoute {
+  addRoute(stops: V2[], buses: number, tram = false): BusRoute {
     const k = this.nextRoute++;
-    const r: BusRoute = { id: k, name: `Route ${k}`, color: ROUTE_COLORS[(k - 1) % ROUTE_COLORS.length], stops, buses };
+    const r: BusRoute = { id: k, name: tram ? `Tram ${k}` : `Route ${k}`, color: ROUTE_COLORS[(k - 1) % ROUTE_COLORS.length], stops, buses, ...(tram ? { tram } : {}) };
     this.routes.push(r);
     return r;
   }
@@ -335,7 +421,7 @@ export class World {
   editStop(r: BusRoute, p: V2, add: boolean): string | null {
     if (add) {
       const hit = this.net.nearestSeg(p, 12, (s) => s.type !== 'highway' && s.type !== 'ramp');
-      if (!hit) return 'Bus stops go on streets, avenues and stroads';
+      if (!hit) return `${r.tram ? 'Tram' : 'Bus'} stops go on streets, avenues and stroads`;
       if (r.stops.length >= 24) return 'A route can have 24 stops at most.';
       if (r.stops.some((s) => dist(s, hit.pt) < 20)) return 'There is already a stop of this route here.';
       let best = 0, bd = Infinity;

@@ -1,3 +1,4 @@
+import { setHills } from '../world/hills';
 import type { Tools } from '../input/tools';
 import { RoadNetwork } from '../net/network';
 import type { CarMesh } from '../render/carMesh';
@@ -105,6 +106,7 @@ export async function joinRegion(g: Game): Promise<void> {
           for (const gone of m.remove) world.buildings.delete(gone);
           for (const b of m.add) world.buildings.set(b.id, b);
           world.routes = m.routes;
+          if (m.districts) world.districts.load(m.districts);
           if (m.plots) { (world.plots ??= new Plots()).load(m.plots); world.plots.as(id); }
           world.commit();
         };
@@ -143,6 +145,9 @@ export async function joinRegion(g: Game): Promise<void> {
       } else if (m.type === 'terrain') {
         if (m.all) setTerrain(m.all);
         for (const s of m.add ?? []) addStamp(s);
+        g.terrainChanged();
+      } else if (m.type === 'hills') {
+        setHills(m.all);
         g.terrainChanged();
       } else if (m.type === 'goals') {
         hud.goals = m.goals;

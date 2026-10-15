@@ -175,7 +175,7 @@ export function buildLaneGraph(net: NetSnapshot): LaneGraph {
           r = { ...q, speed: Math.min(type.speed, curveSpeed(q.x, q.y)) };
           fresh.push(r);
         }
-        const p = addPiece({ kind: 0, edge: edgeId, lane: k, len: r.len, x: r.x, y: r.y, h: r.h, speed: r.speed, out: [], from: -1, to: -1, conflicts: [], junction: -1, prio: 0, phase: 0, merge: false, ringEntry: false });
+        const p = addPiece({ kind: 0, edge: edgeId, lane: k, len: r.len, x: r.x, y: r.y, h: r.h, speed: s.calm ? Math.min(r.speed, CALM_SPEED) : r.speed, out: [], from: -1, to: -1, conflicts: [], junction: -1, prio: 0, phase: 0, merge: false, ringEntry: false });
         lanes.push(p.id);
       }
       const first = pieces[lanes[0]];
@@ -184,7 +184,7 @@ export function buildLaneGraph(net: NetSnapshot): LaneGraph {
         id: edgeId, seg: s.id, dir: dir as 0 | 1,
         from: dir === 0 ? s.a : s.b, to: dir === 0 ? s.b : s.a,
         lanes, len: lanes.reduce((m, l) => m + pieces[l].len, 0) / lanes.length,
-        speed: type.speed, access: type.access, out: [], ex: first.x[n], ey: first.y[n],
+        speed: s.calm ? Math.min(type.speed, CALM_SPEED) : type.speed, access: type.access, out: [], ex: first.x[n], ey: first.y[n],
       });
       ids[dir] = edgeId;
     }
@@ -349,6 +349,9 @@ function segType(_net: NetSnapshot, id: number) {
  * Sampled lanes of segments that haven't changed, kept from one build to the
  * next: after an edit only the new or altered segments are sampled again.
  */
+/** Speed limit (m/s) on a road in a district with traffic calming (see world/districts.ts). */
+export const CALM_SPEED = 30 / 3.6;
+
 const laneCache = new Map<string, { x: Float32Array; y: Float32Array; h: Float32Array; len: number; speed: number }[]>();
 
 /**
