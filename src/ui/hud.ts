@@ -405,7 +405,7 @@ export class Hud {
         const perk = info ? PERKS[kind as BuildingKind] : undefined;
         const good = perk ? ` Homes within ${perk.within >= 1000 ? `${perk.within / 1000} km` : `${perk.within} m`}: +${perk.points} desirability${perk.beside ? ` (but ${perk.beside.points} within ${perk.beside.within} m)` : ''}.` : '';
         const title = !info ? 'Click a road to line both sides with houses (and zone it low-density residential)'
-          : isUtility(kind as BuildingKind) ? `$${fmt(info.cost)} to build, $${fmt(RATES.utility[kind as BuildingKind] ?? 0)} a game day to run. Supplies ${supplies(kind as BuildingKind)}. ${UTILITY_NOTE[kind as BuildingKind] ?? ''}`
+          : isUtility(kind as BuildingKind) ? `$${fmt(info.cost)} to build, $${fmt(RATES.utility[kind as BuildingKind] ?? 0)} a game day to run. Supplies ${supplies(kind as BuildingKind)}, wherever it stands: homes don't need to be near it. ${UTILITY_NOTE[kind as BuildingKind] ?? ''}`
           : `${size}.${good}${isParking(kind as BuildingKind) ? ` Buildings within ${PARKING_REACH} m use it when their own spaces are full: tarmac is laid across to them.` : ''} Free in a sandbox; online, $${fmt(placeCost(kind as BuildingKind))}${perk ? '' : ' to bring it in ahead of demand'}.`;
         tile('placeTools', 'tool', kind, `<span class="frame"><img alt="" data-pic="${kind === 'subdivide' ? 'house' : kind}"></span><b>${info ? info.name : 'Subdivision'}</b><small>${size}</small>`, title);
         ($('placeTools').lastElementChild as HTMLElement).dataset.shelf = String(k);
@@ -1070,9 +1070,10 @@ export class Hud {
       const home = b.households > 0 ? `<div class="row"><span>Households</span><b>${b.households} · ${BANDS[b.wealth ?? 1].toLowerCase()}</b></div>
         <div class="row"><span>Desirability</span><b>${b.desire ?? '–'}${b.desire === undefined ? '' : ' / 100'}</b></div>${this.perkRows(b)}` : '';
       const perk = PERKS[b.kind];
-      const gives = perk ? `<div class="row"><span>Homes within ${perk.within >= 1000 ? `${perk.within / 1000} km` : `${perk.within} m`}</span><b>+${perk.points} desirability</b></div>${perk.beside ? `<div class="row"><span>Homes within ${perk.beside.within} m</span><b>${perk.beside.points} (noise)</b></div>` : ''}` : '';
+      const gives = perk ? `<div class="row"><span>Homes within ${perk.within >= 1000 ? `${perk.within / 1000} km` : `${perk.within} m`}</span><b>+${perk.points} desirability</b></div>${perk.beside ? `<div class="row"><span>Homes within ${perk.beside.within} m</span><b>${perk.beside.points} (noise)</b></div>` : ''}<p class="hint">Measured as the crow flies: every home inside the ring on the map gets all of it, a home just outside gets nothing.</p>` : '';
       const serves = (Object.entries(SUPPLY[b.kind] ?? {}) as [Utility, number][]).map(([u, n]) => `<div class="row"><span>${UTILITIES[u].name}</span><b>${n.toLocaleString()} households</b></div>
         <div class="row"><span>${UTILITIES[u].name} across the region</span><b>${Math.round(L.coverage(u) * 100)}% of demand</b></div>`).join('')
+        + (SUPPLY[b.kind] ? '<p class="hint">It serves the whole region through the grid, so how far homes are from it makes no difference. Only a shortfall does.</p>' : '')
         + (b.kind === 'primary' || b.kind === 'school' || b.kind === 'college' ? `<div class="row"><span>School places</span><b>${SEATS[b.kind].toLocaleString()} households</b></div>
         <div class="row"><span>Households with a place</span><b>${Math.round(L.education[b.kind === 'school' ? 'high' : b.kind] * 100)}%</b></div>` : '')
         + (b.kind === 'farm' ? `<div class="row"><span>Harvest</span><b>${Math.round(harvest(L.coverage('water'), L.groundAt(centreOf(b))) * 100)}%</b></div>` : '');

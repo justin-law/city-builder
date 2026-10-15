@@ -86,6 +86,7 @@ const vertex = /* glsl */ `
     vec3 t = aTint.rgb;
     bool head = t.r > 0.99 && t.g > 0.9 && t.b > 0.75 && t.b < 0.85, tail = t.r > 0.7 && t.r < 0.85 && t.g < 0.2 && t.b < 0.15;
     if (aTint.a > 0.5 && (head || tail)) vColor = mix(vColor, head ? vec3(1.0, 0.95, 0.75) : vec3(1.0, 0.12, 0.08), smoothstep(0.25, 0.9, uNight));
+    vColor = mute(vColor);
     gl_Position = projectionMatrix * viewMatrix * vec4(lp + p, 1.0);
   }
 `;

@@ -93,13 +93,22 @@ export const PERKS: Partial<Record<BuildingKind, { group: Perk; points: number; 
   stadium: { group: 'leisure', points: 4, within: 2500, label: 'Stadium', beside: { points: -6, within: 300 } },
 };
 export const PERK_CAP: Record<Perk, number> = { services: 10, leisure: 12 };
+/** Amenities: how near a home a shop or school has to be (metres, as the crow flies), and the points it adds. */
+export const AMENITIES = { shop: { within: 700, points: 6 }, school: { within: 1500, points: 6 }, primary: { within: 900, points: 4 }, college: { within: 4000, points: 3 } } as const;
+const SHOP_KINDS: BuildingKind[] = ['megamart', 'strip', 'shops', 'storefront'];
+/** How far a building's good reaches homes (metres, straight-line), or null if homes don't count it. */
+export function reachOf(kind: BuildingKind): number | null {
+  if (PERKS[kind]) return PERKS[kind]!.within;
+  if (SHOP_KINDS.includes(kind)) return AMENITIES.shop.within;
+  return kind === 'school' || kind === 'primary' || kind === 'college' ? AMENITIES[kind].within : null;
+}
 export type Near = { shops: V2[]; schools: V2[]; primaries?: V2[]; colleges?: V2[]; perks?: Map<BuildingKind, V2[]> };
 
 /** Where the things homes care about are (for scoring many homes against the same map). */
 export function nearOf(buildings: Iterable<Building>): Near {
   const near: Required<Near> = { shops: [], schools: [], primaries: [], colleges: [], perks: new Map() };
   for (const b of buildings) {
-    if (b.kind === 'megamart' || b.kind === 'strip' || b.kind === 'shops' || b.kind === 'storefront') near.shops.push(centreOf(b));
+    if (SHOP_KINDS.includes(b.kind)) near.shops.push(centreOf(b));
     else if (b.kind === 'school') near.schools.push(centreOf(b));
     else if (b.kind === 'primary') near.primaries.push(centreOf(b));
     else if (b.kind === 'college') near.colleges.push(centreOf(b));
@@ -269,7 +278,8 @@ export class Living {
       noise: -14 * Math.min(1, this.noiseAt(p)),
       traffic: -Math.min(14, (inp.segVolume.get(b.access?.seg ?? -1) ?? 0) * 2),
       commute: Math.max(-15, Math.min(10, 10 - ((inp.avgTrip - 150) / 350) * 25)),
-      amenities: (within(near.shops, 700) ? 6 : 0) + (within(near.schools, 1500) ? 6 : 0) + (within(near.primaries, 900) ? 4 : 0) + (within(near.colleges, 4000) ? 3 : 0),
+      amenities: (within(near.shops, AMENITIES.shop.within) ? AMENITIES.shop.points : 0) + (within(near.schools, AMENITIES.school.within) ? AMENITIES.school.points : 0)
+        + (within(near.primaries, AMENITIES.primary.within) ? AMENITIES.primary.points : 0) + (within(near.colleges, AMENITIES.college.within) ? AMENITIES.college.points : 0),
       services: perks.services,
       leisure: perks.leisure,
       utilities: -35 * (1 - this.coverage()) - 12 * (1 - this.coverage('sewage')),

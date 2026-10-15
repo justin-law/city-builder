@@ -50,7 +50,7 @@ const pacerVertex = /* glsl */ `
     vec3 q = vec3(position.x * cs + position.z * sn, position.y, -position.x * sn + position.z * cs);
     vec3 n = vec3(normal.x * cs + normal.z * sn, normal.y, -normal.x * sn + normal.z * cs);
     q.y += uBob * abs(sin(uTime * aB.w * 3.3 + aA.w * 40.0)); // a step in the walk, a bob on the water
-    vC = c * toneFor(n);
+    vC = mute(c * toneFor(n));
     gl_Position = projectionMatrix * viewMatrix * vec4(q + at, 1.0);
   }`;
 
@@ -66,7 +66,7 @@ const smokeVertex = /* glsl */ `
     float size = (1.0 + 4.2 * t) * (1.0 - smoothstep(0.75, 1.0, t)) * smoothstep(0.0, 0.06, t);
     vec3 at = aA.xyz + vec3(uWind.x * t * 60.0, 30.0 * sqrt(t), uWind.y * t * 60.0);
     vec3 shade = mix(vec3(0.9, 0.89, 0.87), vec3(0.72, 0.73, 0.76), t);
-    vC = shade * toneFor(normal);
+    vC = mute(shade * toneFor(normal));
     gl_Position = projectionMatrix * viewMatrix * vec4(position * size + at, 1.0);
   }`;
 

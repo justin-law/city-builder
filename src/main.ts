@@ -18,7 +18,7 @@ import type { NetSnapshot } from './net/network';
 import { busGeometry, tramGeometry, CarMesh, SERVICE_VEHICLES, TRUCK_COLORS, truckGeometry } from './render/carMesh';
 import { buildTransit } from './render/transitMesh';
 import { SignalMesh } from './render/signalMesh';
-import { holeMaterial, toonMaterial } from './render/toon';
+import { holeMaterial, LOOK, toonMaterial } from './render/toon';
 import { shadowOf } from './render/shadows';
 import { Trees } from './render/trees';
 import { buildUrbanGround, urbanCells } from './render/urban';
@@ -126,8 +126,20 @@ function drawField(force = false): void {
   hud.fieldLegend = isFieldView(mapView) ? fieldLegend(world, mapView) : null;
   view.invalidate();
 }
+/** How washed out the city is drawn: while a map view is on, its colours are the thing to look at (see MUTE_GLSL). */
+const MUTED = 0.72;
+let muteGoal = 0;
+/** Ease the city's colours towards muted or back; true while still changing. */
+function fadeMute(dt: number): boolean {
+  const m = LOOK.uMute;
+  if (m.value === muteGoal) return false;
+  const step = dt / 250;
+  m.value = m.value < muteGoal ? Math.min(muteGoal, m.value + step) : Math.max(muteGoal, m.value - step);
+  return true;
+}
 function setMapView(v: MapView): void {
   mapView = v;
+  muteGoal = v === 'none' ? 0 : MUTED;
   overlayOn = v === 'traffic' || v === 'trafficBy';
   hud.zoneView = v === 'zones';
   hud.legend = null;
@@ -681,7 +693,7 @@ let last = performance.now(), frames = 0, fpsT = last, fps = 0, mainMs = 0, hudT
 function frame(now: number) {
   const t0 = performance.now();
   tools.update(now - last);
-  const turning = view.animate(now - last), dt = now - last;
+  const fading = fadeMute(now - last), turning = view.animate(now - last) || fading, dt = now - last;
   drawZones(tools.tool === 'zone' || hud.zoneView);
   drawDistricts();
   followCamera(now - last);

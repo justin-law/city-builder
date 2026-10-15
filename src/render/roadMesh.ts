@@ -9,7 +9,7 @@ import { buildBridge, girderDepth } from './bridgeMesh';
 import { chunkOf, mix, type ChunkPart } from './chunks';
 import { crown } from './foliage';
 import { PORTAL_H } from '../net/bridges';
-import { LOOK } from './toon';
+import { LOOK, MUTE_GLSL } from './toon';
 
 const ASPHALT = '#4a4e5c', HIGHWAY = '#424655', WHITE = '#f4f2ea', YELLOW = '#f0dc3a', SIDEWALK = '#d6d0c2', CONCRETE = '#b8b2a6';
 const LIFT = 0.06;
@@ -100,13 +100,14 @@ function stripe(_m: MeshBuilder, pts: Sample[], o: number, w: number, color: str
 
 /** Material for lane markings: flat colour, widened to a minimum screen width. */
 export const markingMaterial = new THREE.ShaderMaterial({
-  uniforms: { uMinHalf: { value: 0 }, uToneTop: LOOK.uToneTop },
+  uniforms: { uMinHalf: { value: 0 }, uToneTop: LOOK.uToneTop, uMute: LOOK.uMute },
   vertexShader: /* glsl */ `
     uniform float uMinHalf;
     uniform vec3 uToneTop;
+    ${MUTE_GLSL}
     varying vec3 vC;
     void main() {
-      vC = color * uToneTop / vec3(1.0, 0.99, 0.95); // as drawn by day; dimmer at night (see daylight.ts)
+      vC = mute(color * uToneTop / vec3(1.0, 0.99, 0.95)); // as drawn by day; dimmer at night (see daylight.ts)
       vec3 p = position;
       float hw = length(normal.xz);
       if (hw > 0.0) p.xz += normal.xz / hw * max(hw, uMinHalf);

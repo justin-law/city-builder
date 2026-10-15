@@ -32,7 +32,17 @@ export const LOOK = {
   uNight: { value: 0 },
   /** Of the windows in town, how many have a light on now (0..1; they only show after dark). */
   uWindows: { value: 0 },
+  /** 0 normally; towards 1 the city fades to pale greys, so a map view's colours stand out (see MUTE_GLSL). */
+  uMute: { value: 0 },
 };
+
+/** GLSL: wash a colour out towards a pale grey of the same lightness, by uMute (linear colour). */
+export const MUTE_GLSL = /* glsl */ `
+  uniform float uMute;
+  vec3 mute(vec3 c) {
+    float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
+    return mix(c, vec3(l * 0.55 + 0.3), uMute);
+  }`;
 
 /**
  * Faces that light up after dark (windows, lamps) carry their colour with the red channel raised by 4 + 2�j:
@@ -46,6 +56,7 @@ export function glowing(color: string | THREE.Color, j: number): [number, number
 
 /** GLSL: the tone for a face with world normal n (walls and slopes grade from shade to sun as they turn to the light). */
 export const TONE_GLSL = /* glsl */ `
+  ${MUTE_GLSL}
   uniform vec2 uSun;
   uniform float uNight, uWindows;
   uniform vec3 uToneTop, uToneSlope, uToneSlopeShade, uToneSun, uToneShade;
@@ -99,6 +110,7 @@ const vertex = /* glsl */ `
       vec3 light = mod(glow, 5.0) < 1.0 && glow > 0.5 ? vec3(0.78, 0.86, 1.0) : vec3(1.0, 0.78, 0.45);
       vC = mix(vC, light, on * smoothstep(0.25, 0.9, uNight));
     }
+    vC = mute(vC);
     #ifdef CLIP
       vY = wp.y;
     #endif
@@ -160,7 +172,7 @@ export function holeMaterial(): THREE.ShaderMaterial {
  */
 export function grassMaterial(): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
-    uniforms: { uBase: v3(0.47, 0.67, 0.34), uToneTop: LOOK.uToneTop },
+    uniforms: { uBase: v3(0.47, 0.67, 0.34), uToneTop: LOOK.uToneTop, uMute: LOOK.uMute },
     vertexShader: /* glsl */ `
       varying vec2 vW;
       void main() {
@@ -170,6 +182,7 @@ export function grassMaterial(): THREE.ShaderMaterial {
       }`,
     fragmentShader: /* glsl */ `
       uniform vec3 uBase, uToneTop;
+      ${MUTE_GLSL}
       varying vec2 vW;
       float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
       float vnoise(vec2 p) {
@@ -180,7 +193,7 @@ export function grassMaterial(): THREE.ShaderMaterial {
         float n = vnoise(vW / 230.0) * 0.7 + vnoise(vW / 70.0 + 13.0) * 0.3;
         vec3 warm = vec3(0.06, 0.02, -0.02), cool = vec3(-0.04, -0.03, -0.01);
         vec3 c = uBase + mix(warm, cool, smoothstep(0.25, 0.8, n)) * 0.8;
-        gl_FragColor = vec4(pow(max(c, vec3(0.0)), vec3(2.2)) * uToneTop / vec3(1.0, 0.99, 0.95), 1.0); // lit like the tops of things: as designed by day, dim and blue at night
+        gl_FragColor = vec4(mute(pow(max(c, vec3(0.0)), vec3(2.2)) * uToneTop / vec3(1.0, 0.99, 0.95)), 1.0); // lit like the tops of things: as designed by day, dim and blue at night
       }`,
   });
 }
