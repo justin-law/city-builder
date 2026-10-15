@@ -182,6 +182,17 @@ function goalsHour(): void {
   for (const c of clients) send(c, { type: 'goals', goals: world.goals.view(c.id) });
 }
 
+/** What each player was last sent of their goals card: between the hours it is sent again when it has changed (progress bars move). */
+const goalsSent = new WeakMap<Client, string>();
+function refreshGoals(): void {
+  for (const c of clients) {
+    const goals = world.goals.view(c.id), key = JSON.stringify(goals);
+    if (goalsSent.get(c) === key) continue;
+    goalsSent.set(c, key);
+    send(c, { type: 'goals', goals });
+  }
+}
+
 /** Tell each player about the corporate offers on their land, when they change. */
 function sendDeals(): void {
   for (const c of clients) {
@@ -286,6 +297,7 @@ function tick(): void {
     treasury.step(sim.gameTime - booksAt.clock, (now - booksAt.real) / 1000, online(), sim.buildings.map((b, k) => [b.id, sim.visits[k]] as [number, number]), lineIds.map((id, k) => [id, sim.lineRides[k]] as [number, number]));
   }
   booksAt = { clock: sim.gameTime, real: now };
+  if (clients.size && ticks % 300 === 151) refreshGoals(); // (every 30 s, off the beat of the other periodic messages)
   const lights = [...signalLights(sim, headRefs)];
   // Every three seconds: how the roads are flowing (the traffic view, and the road inspector).
   if (clients.size && ticks % 30 === 1) {
