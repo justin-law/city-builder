@@ -20,7 +20,7 @@ export const HILLS = {
   /** The highest a hill can go. */
   maxH: 48,
   /** Dollars per cubic metre of earth moved. */
-  cost: 6,
+  cost: 2,
   maxStamps: 4000,
   /** Ground higher than this counts as hill: no lots or surface roads on it. */
   flat: 0.6,

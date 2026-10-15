@@ -59,16 +59,17 @@ export function buildTransit(routes: BusRoute[], net: RoadNetwork): THREE.Group 
   return g;
 }
 
-/** Gauge of the track (m) and how wide each rail is drawn. */
-const GAUGE = 1.435, RAIL = 0.16;
+/** Gauge of the track (m), how wide each rail is drawn, and the paved track bed under them. */
+const GAUGE = 1.435, RAIL = 0.24, BED = 2.6;
+const BED_COLOR = new THREE.Color('#a39d90'), RAIL_COLOR = new THREE.Color('#3b3e44');
 
 /**
- * A tram line's rails: two thin steel strips in the lane a tram runs in (the
- * outside one, on the right of the way it goes), along the road from each
- * stop to the next. One mesh per line.
+ * A tram line's track: a paved bed with two steel rails on it, in the lane a
+ * tram runs in (the outside one, on the right of the way it goes), along the
+ * road from each stop to the next. One mesh per line.
  */
 function rails(net: RoadNetwork, r: BusRoute): THREE.Mesh {
-  const pos: number[] = [];
+  const pos: number[] = [], col: number[] = [];
   for (const pc of tramPath(net, r.stops)) {
     const seg = net.segs.get(pc.seg);
     const lane = Math.min(1.8, pc.half / 2), off = Math.max(0, pc.half - lane); // (centre of the outside lane)
@@ -77,17 +78,20 @@ function rails(net: RoadNetwork, r: BusRoute): THREE.Mesh {
       const a = pc.pts[k], b = pc.pts[k + 1], l = Math.hypot(b.x - a.x, b.y - a.y) || 1;
       const rx = (b.y - a.y) / l, ry = -(b.x - a.x) / l; // to the right of travel
       const ha = seg ? net.levelAt(seg, k / (n - 1)) * LEVEL_H : 0, hb = seg ? net.levelAt(seg, (k + 1) / (n - 1)) * LEVEL_H : 0;
-      for (const side of [-1, 1]) {
-        const o = off + (side * GAUGE) / 2;
-        const p = (q: V2, d: number, h: number) => [q.x + rx * d, h + 0.07, -(q.y + ry * d)];
-        const a0 = p(a, o - RAIL / 2, ha), a1 = p(a, o + RAIL / 2, ha), b0 = p(b, o - RAIL / 2, hb), b1 = p(b, o + RAIL / 2, hb);
+      const strip = (o: number, w: number, lift: number, c: THREE.Color) => {
+        const p = (q: V2, d: number, h: number) => [q.x + rx * d, h + lift, -(q.y + ry * d)];
+        const a0 = p(a, o - w / 2, ha), a1 = p(a, o + w / 2, ha), b0 = p(b, o - w / 2, hb), b1 = p(b, o + w / 2, hb);
         pos.push(...a0, ...b0, ...b1, ...a0, ...b1, ...a1);
-      }
+        for (let v = 0; v < 6; v++) col.push(c.r, c.g, c.b);
+      };
+      strip(off, BED, 0.06, BED_COLOR);
+      for (const side of [-1, 1]) strip(off + (side * GAUGE) / 2, RAIL, 0.09, RAIL_COLOR);
     }
   }
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  const mat = new THREE.MeshBasicMaterial({ color: '#5d6168', side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  const mat = new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
   return new THREE.Mesh(geo, mat);
 }
 

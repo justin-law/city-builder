@@ -49,6 +49,8 @@ export interface ToolEvents {
   onZones?(): void;
   /** Land was filled or dug (redraw the water). */
   onTerrain?(): void;
+  /** Inspecting: was there a car under the click? (Its driver is followed if so.) */
+  onPick?(p: V2): void;
 }
 
 const GOOD = 0x58c4ff, BAD = 0xff5544, HILITE = 0xffe066, TUNNEL = 0xb07cff;
@@ -97,7 +99,7 @@ export class Tools {
   private readonly ghostMat = new THREE.MeshBasicMaterial({ color: GOOD, transparent: true, opacity: 0.45, depthTest: false });
   private keys = new Set<string>();
   /** Selected object for the inspector. */
-  selected: { seg?: number; building?: number; node?: number; route?: number; district?: number } | null = null;
+  selected: { seg?: number; building?: number; node?: number; route?: number; district?: number; citizen?: string } | null = null;
   /** Where the inspector was last clicked (for checks around that spot). */
   selectedAt: V2 | null = null;
 
@@ -790,6 +792,7 @@ export class Tools {
         const s = b || rt || j ? null : w.net.nearestSeg(p, 4);
         const dz = b || rt || j || s ? undefined : w.districts.at(p.x, p.y);
         this.selected = b ? { building: b.id } : rt ? { route: rt.id } : j ? { node: j.id } : s ? { seg: s.seg.id } : dz ? { district: dz.id } : null;
+        if (!b) this.ev.onPick?.(p); // (a car under the click wins over the road: see main.ts)
         this.selectedAt = p;
         if (!this.selected) this.ev.onInfo(null);
         break;

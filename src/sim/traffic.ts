@@ -5,6 +5,7 @@ import type { NetSnapshot } from '../net/network';
 
 /** What a building is, as far as traffic cares (the same kinds the world has). */
 import { BUS_FLEET, N_FLEETS, SERVICE as SERVICES, TRUCK_FLEET } from './fleets';
+import { citizenAge, citizenName, type CitizenInfo } from './citizens';
 
 export type SimKind = BuildingKind;
 
@@ -238,6 +239,10 @@ export class TrafficSim {
   private rideFree = new Uint8Array(0);
   /** Free rides completed. */
   freeRides = 0;
+  /** Each person's trips today, and how long their last one took (for following a citizen). */
+  private myTrips = new Uint16Array(0);
+  private myLast = new Float32Array(0);
+  private keyIndex: Map<string, number> | null = null;
   /** Edges a haulage truck avoids (a district's heavy traffic ban). */
   private banned = new Uint8Array(0);
   private rideFrom = new Int32Array(0);
@@ -605,6 +610,9 @@ export class TrafficSim {
     this.carAt = new Int32Array(n).fill(-1);
     this.rideLine = new Int32Array(n).fill(-1);
     this.rideFree = new Uint8Array(n);
+    this.myTrips = new Uint16Array(n);
+    this.myLast = new Float32Array(n);
+    this.keyIndex = null;
     this.rideFrom = new Int32Array(n);
     this.rideTo = new Int32Array(n);
     this.waitStart = new Float64Array(n);
@@ -1308,6 +1316,7 @@ export class TrafficSim {
     if (day !== this.lastDay) {
       this.lastDay = day;
       this.tripsToday = 0;
+      this.myTrips.fill(0);
       for (let i = 0; i < this.nPeople; i++) if (this.state[i] === PARKED) this.makeSchedule(i);
     }
     this.buildLists();
@@ -1682,6 +1691,46 @@ export class TrafficSim {
   // ================================================================ transit
 
   /** Route ids of the lines that are running (same order as lineRides). */
+  // ================================================================ named citizens (see citizens.ts)
+
+  /** The vehicle index of the resident with this key, or -1. */
+  citizenIndex(key: string): number {
+    this.keyIndex ??= new Map(this.key.slice(0, this.nCars).map((k, i) => [k, i]));
+    return this.keyIndex.get(key) ?? -1;
+  }
+
+  /** The resident whose car is drawn nearest (x, y), within r metres: their key, or null. */
+  pickCitizen(x: number, y: number, r = 12): string | null {
+    const M = this.pose;
+    if (M.of !== this.key) return null;
+    let best = -1, bd = r;
+    for (let i = 0; i < Math.min(this.nCars, M.x.length); i++) {
+      const d = Math.hypot(M.x[i] - x, M.y[i] - y);
+      if (d < bd) { bd = d; best = i; }
+    }
+    return best >= 0 ? this.key[best] : null;
+  }
+
+  /** Where a citizen is and what they are doing, or null if nobody has that key now. */
+  citizen(key: string): CitizenInfo | null {
+    const i = this.citizenIndex(key), name = citizenName(key);
+    if (i < 0 || !name) return null;
+    const B = this.buildings, id = (b: number) => (b >= 0 && B[b] ? B[b].id : -1);
+    const st = this.state[i], dest = this.dest[i], at = this.at[i];
+    const place = (b: number) => (b < 0 ? 'somewhere' : b === this.home[i] ? 'home' : b === this.work[i] ? 'work' : `the ${B[b]?.kind ?? 'place'}`);
+    const line = st === WAITING || st === RIDING ? this.lines[this.rideLine[i]]?.id ?? -1 : -1;
+    const doing = st === DRIVING ? `Driving to ${place(dest)}`
+      : st === QUEUED ? `In the drive-through at ${place(dest)}`
+      : st === WAITING ? `Waiting at a stop, going to ${place(dest)}`
+      : st === RIDING ? `On the ${this.lines[this.rideLine[i]]?.tram ? 'tram' : 'bus'} to ${place(dest)}`
+      : at === this.home[i] ? 'At home' : at === this.work[i] ? 'At work' : `At ${place(at)}`;
+    return {
+      key, name, age: citizenAge(key), index: i, driving: st === DRIVING, doing,
+      home: id(this.home[i]), work: id(this.work[i]), at: id(at), dest: id(dest), line,
+      trips: this.myTrips[i] ?? 0, lastTrip: this.myLast[i] ?? 0,
+    };
+  }
+
   lineIds(): number[] {
     return this.lines.map((l) => l.id);
   }
@@ -1802,6 +1851,7 @@ export class TrafficSim {
     if (b !== this.home[p] && b !== this.work[p]) this.visits[b]++;
     const tt = this.simTime - this.departT[p];
     this.tripEma += (tt - this.tripEma) * 0.02;
+    this.myTrips[p]++; this.myLast[p] = tt;
     this.advanceLeg(p);
   }
 
@@ -1874,6 +1924,7 @@ export class TrafficSim {
         this.visits[b]++;
         const tt = this.simTime - this.departT[i];
         this.tripEma += (tt - this.tripEma) * 0.02;
+        this.myTrips[i]++; this.myLast[i] = tt;
         return;
       }
       // Queue spills onto the road: block the lane (traffic behind waits) until a slot opens.
@@ -1920,6 +1971,7 @@ export class TrafficSim {
         if (b !== this.home[i] && b !== this.work[i]) this.visits[b]++;
         const tt = this.simTime - this.departT[i];
         this.tripEma += (tt - this.tripEma) * 0.02;
+        this.myTrips[i]++; this.myLast[i] = tt;
       }
       this.advanceLeg(i);
       return;

@@ -2,15 +2,21 @@
 import { SIM_DT, TICK_MS } from '../config';
 import { junctionInfo, occupancies, signalLights, type HeadRefs, type JunctionInfo } from './report';
 import { TrafficSim, type WorldData } from './traffic';
+import type { CitizenInfo } from './citizens';
 
 export type ToWorker =
   | { type: 'world'; world: WorldData }
   | { type: 'speed'; speed: number }
   | { type: 'return'; buf: ArrayBuffer }
-  | { type: 'clock'; t: number };
+  | { type: 'clock'; t: number }
+  /** Follow a citizen (by key), pick the one whose car is nearest a point, or stop following (null). */
+  | { type: 'follow'; key: string | null }
+  | { type: 'pick'; x: number; y: number };
 
 export type FromWorker =
-  | { type: 'cars'; buf: ArrayBuffer; n: number; nCars: number; nPeople: number; /** where each fleet ends (see fleets.ts) */ ends: number[]; simMs: number; lights: Uint8Array }
+  | { type: 'cars'; buf: ArrayBuffer; n: number; nCars: number; nPeople: number; /** where each fleet ends (see fleets.ts) */ ends: number[]; simMs: number; lights: Uint8Array;
+      /** The citizen being followed, if any (null: they are gone, or there was nobody there to pick). */
+      follow?: CitizenInfo | null }
   | { type: 'stats'; stats: ReturnType<TrafficSim['stats']>; edgeRatio: Float32Array; edgeVol: Float32Array; occupancy: Int32Array; jDelay: Float32Array; jQueue: Float32Array; visits: Int32Array; buildingIds: Int32Array; lineRides: Int32Array; lineIds: Int32Array }
   | { type: 'junctions'; info: JunctionInfo };
 
@@ -20,6 +26,8 @@ let ready = false;
 let dirty = true; // send positions even while paused after a world change
 const pool: ArrayBuffer[] = [];
 let ticks = 0;
+/** The citizen being followed (their key), and whether the page has to hear that they could not be found. */
+let follow: string | null = null, lost = false;
 
 self.onmessage = (e: MessageEvent<ToWorker>) => {
   const m = e.data;
@@ -31,6 +39,8 @@ self.onmessage = (e: MessageEvent<ToWorker>) => {
   } else if (m.type === 'speed') speed = m.speed;
   else if (m.type === 'clock') sim.gameTime = m.t; // loaded game: drivers pick up their schedules at this time
   else if (m.type === 'return') pool.push(m.buf);
+  else if (m.type === 'follow') { follow = m.key; lost = !!m.key; dirty = true; }
+  else if (m.type === 'pick') { follow = sim.pickCitizen(m.x, m.y); lost = true; dirty = true; }
 };
 
 function tick() {
@@ -46,6 +56,12 @@ function tick() {
     if (!buf || buf.byteLength < need) buf = new ArrayBuffer(need * 1.25);
     sim.writePositions(new Float32Array(buf, 0, sim.n * 4));
     const msg: FromWorker = { type: 'cars', buf, n: sim.n, nCars: sim.nCars, nPeople: sim.nPeople, ends: sim.fleetEnds, simMs, lights: lights() };
+    if (follow || lost) {
+      const info = follow ? sim.citizen(follow) : null;
+      msg.follow = info;
+      lost = false;
+      if (!info) follow = null;
+    }
     (self as DedicatedWorkerGlobalScope).postMessage(msg, [buf]);
   }
   if (ticks++ % 10 === 0) sendStats();

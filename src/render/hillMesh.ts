@@ -28,7 +28,7 @@ function buildPatch(i0: number, j0: number, i1: number, j1: number): THREE.Buffe
     if (a < 0.02 && b < 0.02 && c < 0.02 && d < 0.02) continue;
     const top = Math.max(a, b, c, d), slope = (top - Math.min(a, b, c, d)) / cell;
     let col = mix(GRASS, HIGH, Math.min(1, top / 30));
-    if (slope > 0.55) col = mix(col, slope > 0.9 ? ROCK : EARTH, Math.min(1, (slope - 0.55) / 0.35));
+    if (slope > 0.8) col = mix(col, slope > 1.3 ? ROCK : EARTH, Math.min(1, (slope - 0.8) / 0.5));
     const rgb = lin(col);
     // (split along the shorter diagonal, so ridges follow the ground)
     if (Math.abs(a - c) <= Math.abs(b - d)) {

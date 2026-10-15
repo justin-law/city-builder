@@ -1,3 +1,4 @@
+import { citizenName, residentKey, type CitizenInfo } from '../sim/citizens';
 import { POLICIES, POLICY_ORDER, type PolicyId } from '../world/districts';
 import { vehiclePerDay, vehiclePrice, vehicleWord } from '../world/trams';
 import { ZONE_ORDER, ZONES, type ZoneId } from '../world/zoning';
@@ -10,7 +11,7 @@ import type { JunctionInfo } from '../sim/report';
 import { brandOf, type Building, type BuildingKind, centreOf, isParking, isUtility, KINDS, PARKING_REACH } from '../world/buildings';
 import { buildingThumbs } from './thumbs';
 import { INTERCHANGES, type InterchangeKind } from '../world/interchange';
-import { LEVEL_NAMES, MAX_LEVEL } from '../config';
+import { CLOCK_SCALE, LEVEL_NAMES, MAX_LEVEL } from '../config';
 import type { World } from '../world/world';
 import { APPROVAL, APPROVAL_WEIGHTS, fmt, net as ledgerNet, RATES, type Ledger, type Mood } from '../world/economy';
 import { CAREER } from '../world/career';
@@ -59,6 +60,10 @@ export class Hud {
   private jIndex = new Map<number, number>();
 
   lineRides = new Map<number, number>();
+  /** The citizen being followed, as the simulation last told it (see sim/citizens.ts). */
+  citizen: CitizenInfo | null = null;
+  /** Follow a citizen by key, or stop (null). Set by main.ts. */
+  follow: (key: string | null) => void = () => {};
   /** Result of the last "check interchange" (shown while that road stays selected). */
   private movementCheck: ReturnType<typeof checkMovements> | null = null;
   private checkedSeg = -1;
@@ -211,6 +216,8 @@ export class Hud {
         this.lastInfo = '';
         return;
       }
+      const fb = (e.target as HTMLElement).closest<HTMLElement>('[data-follow]');
+      if (fb) { const key = fb.dataset.follow!; this.follow(key || null); this.lastInfo = ''; return; }
       const pb = (e.target as HTMLElement).closest<HTMLElement>('[data-policy]');
       const did = this.tools.selected?.district;
       if (pb && did !== undefined) { this.districtAction(pb.dataset.policy === 'delete' ? 'delete' : pb.dataset.policy === 'paint' ? 'pick' : 'policy', did, pb.dataset.policy as PolicyId); return; }
@@ -857,7 +864,19 @@ export class Hud {
         <div class="row"><span>Air</span><b>${air < 0.05 ? 'Clean' : air < 0.25 ? 'Hazy' : air < 0.6 ? 'Polluted' : 'Foul'}</b></div>
         <div class="row"><span>Parking</span><b>${used} / ${total} spaces</b></div>
         ${b.jobs ? `<div class="row"><span>Jobs</span><b>${b.jobs}</b></div>` : ''}
-        <div class="row"><span>Road access</span><b>${b.access ? 'Yes' : 'None, so nobody can drive here'}</b></div>`);
+        <div class="row"><span>Road access</span><b>${b.access ? 'Yes' : 'None, so nobody can drive here'}</b></div>
+        ${b.households > 0 && !this.tools.remote ? `<p class="hint" style="margin-top:6px">Who lives here (click to follow):</p>${Array.from({ length: Math.min(4, b.households) }, (_, h) => residentKey(b.id, h)).map((k) => `<div class="row"><span>${citizenName(k)}</span><button data-follow="${k}">Follow</button></div>`).join('')}` : ''}`);
+    } else if (sel.citizen !== undefined) {
+      const c = this.citizen;
+      if (!c || c.key !== sel.citizen) { this.onInfo(`<h3>${citizenName(sel.citizen) ?? 'Somebody'}</h3><p class="hint">Finding them…</p>`); return; }
+      const where = (id: number) => { const b = w.buildings.get(id); return b ? (b.sign?.text ?? KINDS[b.kind].name) : 'nowhere yet'; };
+      const line = c.line >= 0 ? w.routes.find((r) => r.id === c.line) : undefined;
+      this.onInfo(`<h3>${c.name}</h3><p class="hint">${c.age}, followed by the camera. ${c.doing}${line ? ` (${line.name})` : ''}.</p>
+        <div class="row"><span>Lives at</span><b>${where(c.home)}</b></div>
+        <div class="row"><span>Works at</span><b>${c.work >= 0 ? where(c.work) : 'No job'}</b></div>
+        <div class="row"><span>Trips today</span><b>${c.trips}</b></div>
+        ${c.trips ? `<div class="row"><span>Last trip</span><b>${Math.max(1, Math.round((c.lastTrip * CLOCK_SCALE) / 60))} min</b></div>` : ''}
+        <div class="ctl" style="grid-template-columns:1fr"><button data-follow="">Stop following</button></div>`);
     } else if (sel.district !== undefined) {
       const d = w.districts.get(sel.district);
       if (!d) { this.onInfo(null); return; }
