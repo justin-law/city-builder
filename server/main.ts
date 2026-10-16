@@ -21,7 +21,7 @@ import { ROAD_TYPES } from '../src/net/roadTypes';
 import { randomBytes } from 'node:crypto';
 import { closeGaps, layPieces, type RoadPiece } from '../src/world/repair';
 import { packVehicles, type FromServer, type PlayerInfo, type ToServer } from '../src/online/protocol';
-import { junctionInfo, occupancies, segVolumes, signalLights, type HeadRefs } from '../src/sim/report';
+import { junctionInfo, occupancies, parkedIn, segVolumes, signalLights, type HeadRefs } from '../src/sim/report';
 import { fleetOf, N_FLEETS } from '../src/sim/fleets';
 import { TrafficSim } from '../src/sim/traffic';
 import { MONEY, splitAtPlotBorders } from '../src/world/plots';
@@ -330,7 +330,11 @@ function tick(): void {
       for (let g = 0; g < G; g++) { const n = origins[e * G + g]; total += n; load[g] += n * 0.2; if (n > origins[e * G + best]) best = g; }
       who.push(total < 0.5 ? 255 : best);
     }
-    for (const c of clients) if (c.view) send(c, { type: 'edges', netVersion: world.net.version, speed, cars, towns, who, load: load.map((n) => Math.round(n)) });
+    const occ = occupancies(sim);
+    for (const c of clients) if (c.view) {
+      send(c, { type: 'edges', netVersion: world.net.version, speed, cars, towns, who, load: load.map((n) => Math.round(n)) });
+      send(c, { type: 'parked', parked: parkedIn(sim, occ, c.view) });
+    }
   }
   for (const c of clients) if (c.view) send(c, { type: 'tick', stats, approval: world.economy.approval, mood: world.economy.mood(), demand: world.growth.demand, influence: plots.as(c.id).influence, lights, money: { cash: plots.cash, hour: hourly(treasury.flowOf(c.id)) } });
 }

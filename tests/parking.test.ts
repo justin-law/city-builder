@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { SIM_DT } from '../src/config';
 import { straight, type V2 } from '../src/net/geometry';
+import { occupancies, parkedById, parkedIn } from '../src/sim/report';
 import { TrafficSim } from '../src/sim/traffic';
 import { lotGap, planBuilding, type Building, type BuildingKind } from '../src/world/buildings';
 import { World } from '../src/world/world';
@@ -50,5 +51,29 @@ describe('parking lots', () => {
     expect(without.jobs).toBeGreaterThan(without.spaces); // more staff than spaces
     expect(withLot.inLot).toBeGreaterThan(0);
     expect(withLot.failed).toBeLessThan(without.failed);
+  }, 200000);
+});
+
+describe("the building inspector's parking count", () => {
+  it('reports the cars parked at a building by its id, offline and (for buildings in view) online', () => {
+    const { w, office } = town(false);
+    const sim = new TrafficSim();
+    sim.walking = false;
+    sim.gameTime = 2 * 86400 + 6 * 3600; // a Wednesday, 06:00
+    sim.setWorld(w.simData());
+    for (let k = 0; k < (5 * 3600) / 15 / SIM_DT; k++) sim.step(SIM_DT); // to 11:00
+    const S = sim as unknown as { buildings: { id: number; x: number; y: number }[] };
+    const k = S.buildings.findIndex((b) => b.id === office.id), used = sim.occupancy(k).used;
+    expect(used).toBeGreaterThan(0);
+    const occ = occupancies(sim);
+    // Offline (the worker's stats): keyed by id, so it holds however the world's building map is ordered now.
+    w.buildings.delete(office.id); w.buildings.set(office.id, office); // (as an online update re-adds it, at the end)
+    expect(parkedById(Int32Array.from(S.buildings, (b) => b.id), occ).get(office.id)).toBe(used);
+    // Online (the server's message): the buildings with spaces in the player's view, and nothing outside it.
+    const { x, y } = S.buildings[k];
+    const near = parkedIn(sim, occ, { x0: x - 50, x1: x + 50, y0: y - 50, y1: y + 50 });
+    expect(near.length % 2).toBe(0);
+    expect(near[near.indexOf(office.id) + 1]).toBe(used);
+    expect(parkedIn(sim, occ, { x0: x + 5000, x1: x + 5100, y0: y, y1: y + 100 })).toEqual([]);
   }, 200000);
 });
