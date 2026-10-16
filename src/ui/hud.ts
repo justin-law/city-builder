@@ -99,9 +99,10 @@ function unlockLabel(key: string): string {
 export class Hud {
   private toastTimer = 0;
   stats: SimStats | null = null;
-  occupancy: Int32Array | null = null;
   /** What each building has in stock, from the simulation (see sim/supply.ts: Supply.report). */
   supply: Float32Array | null = null;
+  /** Cars parked at each building, by id: from the worker, or online from the server (buildings in view only). */
+  parked = new Map<number, number>();
   edgeRatio: Float32Array | null = null;
   edgeVol: Float32Array | null = null;
   jDelay: Float32Array | null = null;
@@ -1106,9 +1107,10 @@ export class Hud {
   }
 
   /** For a building in the supply chain: what it has in stock, what its trucks do, and what it lacks. */
-  private supplyRows(b: Building, idx: number): string {
+  private supplyRows(b: Building): string {
     const r = ROLES[b.kind];
     if (!r || !this.supply) return ''; // (online, the server keeps the stock to itself for now)
+    const idx = [...this.world.buildings.keys()].indexOf(b.id); // (the simulation lists buildings in the world's order)
     const s = this.supply, at = (k: number) => (s && s.length >= (idx + 1) * REPORT ? s[idx * REPORT + k] : 0);
     const loads = (n: number) => `${n < 9.95 ? n.toFixed(1) : Math.round(n)}`;
     const row = (label: string, v: string) => `<div class="row"><span>${label}</span><b>${v}</b></div>`;
@@ -1155,8 +1157,7 @@ export class Hud {
     if (sel.building !== undefined) {
       const b = w.buildings.get(sel.building);
       if (!b) { this.onInfo(null); return; }
-      const idx = [...w.buildings.keys()].indexOf(b.id);
-      const used = this.occupancy ? this.occupancy[idx * 2] : 0, total = this.occupancy ? this.occupancy[idx * 2 + 1] : b.spaces.length;
+      const used = this.parked.get(b.id) ?? '–', total = b.spaces.length; // (– : not counted yet)
       const name = KINDS[b.kind].name;
       const L = w.living, air = L.pollutionAt(centreOf(b));
       const home = b.households > 0 ? `<div class="row"><span>Households</span><b>${b.households} · ${BANDS[b.wealth ?? 1].toLowerCase()}</b></div>
@@ -1170,7 +1171,7 @@ export class Hud {
         <div class="row"><span>Households with a place</span><b>${Math.round(L.education[b.kind === 'school' ? 'high' : b.kind] * 100)}%</b></div>` : '')
         + (b.kind === 'farm' ? `<div class="row"><span>Harvest</span><b>${Math.round(harvest(L.coverage('water'), L.groundAt(centreOf(b))) * 100)}%</b></div>` : '');
       const soil = L.groundAt(centreOf(b)), noise = L.noiseAt(centreOf(b));
-      this.onInfo(`<h3>${name}</h3>${home}${serves}${this.supplyRows(b, idx)}${gives}
+      this.onInfo(`<h3>${name}</h3>${home}${serves}${this.supplyRows(b)}${gives}
         <div class="row"><span>Air</span><b>${air < 0.05 ? 'Clean' : air < 0.25 ? 'Hazy' : air < 0.6 ? 'Polluted' : 'Foul'}</b></div>
         <div class="row"><span>Ground</span><b>${soil < 0.05 ? 'Clean' : soil < 0.3 ? 'Tainted' : soil < 0.6 ? 'Polluted' : 'Poisoned'}</b></div>
         <div class="row"><span>Noise</span><b>${noise < 0.05 ? 'Quiet' : noise < 0.3 ? 'Some' : noise < 0.6 ? 'Loud' : 'Deafening'}</b></div>

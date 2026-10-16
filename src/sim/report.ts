@@ -52,3 +52,19 @@ export function occupancies(sim: TrafficSim): Int32Array {
   }
   return occ;
 }
+
+/** Parked cars per building id, from `occupancies` and the building ids in the same order (what the building inspector reads). */
+export function parkedById(ids: ArrayLike<number>, occ: Int32Array): Map<number, number> {
+  const out = new Map<number, number>();
+  for (let k = 0; k < ids.length; k++) out.set(ids[k], occ[k * 2]);
+  return out;
+}
+
+/** Online: parked cars in the buildings with spaces inside a player's view, as [id, used] pairs (their inspector has no simulation of its own). */
+export function parkedIn(sim: TrafficSim, occ: Int32Array, v: { x0: number; x1: number; y0: number; y1: number }): number[] {
+  const out: number[] = [];
+  sim.buildings.forEach((b, k) => {
+    if (occ[k * 2 + 1] && b.x >= v.x0 && b.x <= v.x1 && b.y >= v.y0 && b.y <= v.y1) out.push(b.id, occ[k * 2]);
+  });
+  return out;
+}
