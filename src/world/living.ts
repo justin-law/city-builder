@@ -1,17 +1,20 @@
 import { bez, cubicLength, type V2 } from '../net/geometry';
 import { type Building, type BuildingKind, centreOf, isHome, isUtility } from './buildings';
 import { Field } from './field';
+import { hillHeight, hillStamps } from './hills';
 import type { World } from './world';
 
 /**
  * What makes a place good or bad to live in, worked out once a game hour:
  *
  * - pollution: a coarse field over the map, fed by industry, power plants,
- *   landfills and busy highways, and carried downwind (the wind blows east);
+ *   landfills and busy highways, and carried downwind (the wind blows east).
+ *   Hills are in its way: there is less of it in their lee;
  * - ground pollution: what soaks into the soil round factories, landfills,
  *   sewage works and gas stations, and round homes whose sewage has nowhere
  *   to go. It seeps a little way and doesn't blow about. Farms hate it;
- * - noise: highways and busy stroads, industry, plants and wind turbines;
+ * - noise: highways and busy stroads, industry, plants and wind turbines.
+ *   A hill in between muffles it;
  * - utilities: power, water, sewage and waste capacity against what the city
  *   needs (only in the shared region; elsewhere they are taken as given).
  *   Power comes from coal, wind, sun or a dammed river; waste goes to a
@@ -35,6 +38,25 @@ const SOURCES: Partial<Record<BuildingKind, [number, number]>> = { factory: [1, 
 const GROUND: Partial<Record<BuildingKind, [number, number]>> = { factory: [0.7, 420], warehouse: [0.25, 260], landfill: [1, 480], sewage: [0.35, 260], incinerator: [0.3, 320], power: [0.3, 300], gas: [0.35, 110] };
 /** Noise sources. */
 const NOISE: Partial<Record<BuildingKind, [number, number]>> = { factory: [0.5, 260], warehouse: [0.35, 220], power: [0.4, 250], incinerator: [0.4, 250], recycling: [0.3, 200], wind: [0.3, 260], amusement: [0.3, 250] };
+
+/**
+ * Hills stand in the way of smoke and noise. How much of what spreads from (x, y) gets to (px, py): 1 with
+ * nothing in between, less the higher the ground rises above the straight line from the source (a few metres
+ * up) to the place (head height), down to `floor` behind a hill `full` metres above that line. Ground
+ * pollution soaks through the soil, so hills don't stop it.
+ */
+const AIR_SHADOW = { up: 8, full: 20, floor: 0.2 }, NOISE_SHADOW = { up: 3, full: 8, floor: 0.08 };
+function past(x: number, y: number, px: number, py: number, s: { up: number; full: number; floor: number }): number {
+  const d = Math.hypot(px - x, py - y);
+  if (d < 30) return 1;
+  const h0 = hillHeight(x, y) + s.up, h1 = hillHeight(px, py) + 2, n = Math.ceil(d / 20);
+  let over = 0;
+  for (let k = 1; k < n; k++) {
+    const t = k / n;
+    over = Math.max(over, hillHeight(x + (px - x) * t, y + (py - y) * t) - (h0 + (h1 - h0) * t));
+  }
+  return over <= 0 ? 1 : Math.max(s.floor, 1 - over / s.full);
+}
 
 export type Utility = 'power' | 'water' | 'sewage' | 'waste';
 /** Each utility, and the plant that first comes to mind for it (others supply it too: see SUPPLY). */
@@ -204,15 +226,19 @@ export class Living {
     return u ? one(u) : Math.min(...ESSENTIAL.map(one));
   }
 
+  /** Hills on the map this survey (when there are none, nothing is in anything's way). */
+  private hilly = false;
+
   private stamp(x: number, y: number, strength: number, radius: number, group = 0): void {
     const part = this.shares?.[group];
+    const hilly = this.hilly;
     // The plume leans east: its centre sits downwind of the source.
     const cx = x + radius * DRIFT, r = radius * 1.15;
     this.pollutionField.forCells(cx, y, r, (k, px, py) => {
       // Distance to the nearer of the source and the plume centre, so the air is foul at the gate too.
       const d = Math.min(Math.hypot(px - x, py - y), Math.hypot(px - cx, py - y) * 0.85);
       if (d >= r) return;
-      const add = strength * (1 - d / r) ** 2;
+      const add = strength * (1 - d / r) ** 2 * (hilly ? past(x, y, px, py, AIR_SHADOW) : 1);
       this.pollution[k] += add;
       if (part) part[k] += add;
     });
@@ -221,6 +247,8 @@ export class Living {
   /** Recompute pollution, noise, utilities and schooling from what stands on the map. `segVolume`: cars on each road now. */
   survey(segVolume: Map<number, number>, who?: Blame): void {
     const w = this.world;
+    this.hilly = hillStamps().some((s) => s.h > 0);
+    const quiet = (p: V2) => (this.hilly ? (cx: number, cy: number) => past(p.x, p.y, cx, cy, NOISE_SHADOW) : undefined);
     this.pollution.fill(0);
     this.ground.fill(0);
     this.noise.fill(0);
@@ -232,7 +260,7 @@ export class Living {
       const c = centreOf(b), src = SOURCES[b.kind], gr = GROUND[b.kind], no = NOISE[b.kind];
       if (src) this.stamp(c.x, c.y, src[0], src[1], who?.ofPoint(c) ?? 0);
       if (gr) this.groundField.stamp(c, gr[0], gr[1]);
-      if (no) this.noiseField.stamp(c, no[0], no[1]);
+      if (no) this.noiseField.stamp(c, no[0], no[1], quiet(c));
       const n = units(b), supply = SUPPLY[b.kind];
       for (const k of Object.keys(this.utilities) as Utility[]) {
         this.utilities[k].demand += n;
@@ -257,7 +285,7 @@ export class Living {
       for (let k = 0; k <= n; k++) {
         const p = bez(c, k / n);
         if (fast) this.stamp(p.x, p.y, strength / 2, 260, g);
-        this.noiseField.stamp(p, loud, fast ? 300 : 160);
+        this.noiseField.stamp(p, loud, fast ? 300 : 160, quiet(p));
       }
     }
     // Schooling: the share of households with a place at each level. Each level adds to the workforce on its own.
