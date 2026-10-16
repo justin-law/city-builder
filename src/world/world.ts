@@ -49,6 +49,8 @@ const ROUTE_COLORS = ['#2f63b8', '#2f9e5a', '#e8742a', '#8a63c9', '#d63a2f', '#1
 /** Everything the player builds: roads and buildings (main thread). */
 /** The most road (metres) one click of the bulldozer removes, and the shortest stub it will leave beside it. */
 export const BULLDOZE_MAX = 100, BULLDOZE_STUB = 25;
+/** How far one carriageway of a highway may end short of the other and still count as one open end (m). */
+export const HIGHWAY_STAGGER = 260;
 
 export class World {
   net = new RoadNetwork();
@@ -209,7 +211,7 @@ export class World {
     const gap = highwaySpacing(ROAD_TYPES.highway.lanes);
     const ends: { n: RNode; s: RSeg; arrive: boolean }[] = [];
     for (const n of this.net.nodes.values()) {
-      if (Math.hypot(n.x - p.x, n.y - p.y) > gap * 2.2) continue;
+      if (Math.hypot(n.x - p.x, n.y - p.y) > gap * 2.2 + HIGHWAY_STAGGER) continue;
       // (the end of a carriageway: one piece of highway, whatever ramps leave or join there)
       const at = this.net.segsAt(n.id), segs = at.filter((s) => s.type === 'highway');
       if (segs.length !== 1 || at.some((s) => s.type !== 'highway' && s.type !== 'ramp')) continue;
@@ -218,14 +220,20 @@ export class World {
     let best: { arrive: RNode; depart: RNode; mid: V2; dir: V2 } | null = null, bestD = Infinity;
     for (const a of ends) for (const d of ends) {
       if (!a.arrive || d.arrive) continue;
-      const sep = Math.hypot(a.n.x - d.n.x, a.n.y - d.n.y);
-      if (sep < gap * 0.6 || sep > gap * 1.5) continue;
-      const mid = { x: (a.n.x + d.n.x) / 2, y: (a.n.y + d.n.y) / 2 };
+      const t = tangent(this.net.cubic(a.s), 1), l = Math.hypot(t.x, t.y) || 1, dir = { x: t.x / l, y: t.y / l };
+      // The other carriageway runs back the other way, beside this one. Its end may stop short of this one's, or
+      // run on past it (one side cut back, or drawn on its own): across the road they are a carriageway apart.
+      const u = tangent(this.net.cubic(d.s), 0), ul = Math.hypot(u.x, u.y) || 1;
+      if ((u.x * dir.x + u.y * dir.y) / ul > -0.7) continue;
+      const vx = d.n.x - a.n.x, vy = d.n.y - a.n.y, along = vx * dir.x + vy * dir.y, across = Math.abs(vx * dir.y - vy * dir.x);
+      if (across < gap * 0.6 || across > gap * 1.5 || Math.abs(along) > HIGHWAY_STAGGER) continue;
+      // The end of the road is where its longer carriageway ends: the middle of the road there.
+      const lead = Math.max(0, along), lag = Math.max(0, -along);
+      const mid = { x: (a.n.x + dir.x * lead + d.n.x + dir.x * lag) / 2, y: (a.n.y + dir.y * lead + d.n.y + dir.y * lag) / 2 };
       const dd = Math.hypot(mid.x - p.x, mid.y - p.y);
-      if (dd >= bestD || dd > gap * 1.4) continue; // (anywhere on the end of the road will do: either carriageway, or the gap between)
-      const t = tangent(this.net.cubic(a.s), 1), l = Math.hypot(t.x, t.y) || 1;
+      if (dd >= bestD || dd > gap * 1.4 + Math.abs(along)) continue; // (anywhere on the end of the road will do: either carriageway, or the gap between)
       bestD = dd;
-      best = { arrive: a.n, depart: d.n, mid, dir: { x: t.x / l, y: t.y / l } };
+      best = { arrive: a.n, depart: d.n, mid, dir };
     }
     return best;
   }
