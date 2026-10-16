@@ -260,10 +260,12 @@ const bareGround = () => [...terrainStamps(), ...hillStamps()];
 /** The shoreline or the hills moved (terraforming): redraw the water and hills there, and clear the trees from it. */
 function terrainChanged(): void {
   if (seenTerrain === terrainVersion && seenHills === hillVersion) return;
+  const shoreMoved = seenTerrain !== terrainVersion;
   seenTerrain = terrainVersion;
   seenHills = hillVersion;
   waterMesh.update();
   hillMesh.update();
+  if (shoreMoved) hillMesh.shoreMoved(); // (hills taper at the water's edge)
   trees.update(world.net, world.buildings, world.version, undefined, bareGround());
   life.updateWater();
   minimap.invalidate();

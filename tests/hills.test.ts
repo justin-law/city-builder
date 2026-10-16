@@ -3,9 +3,10 @@ import { straight } from '../src/net/geometry';
 import { blocked, planBuilding } from '../src/world/buildings';
 import { HILLS, hillHeight, setHills } from '../src/world/hills';
 import { fromSave, toSave } from '../src/world/save';
+import { isWater, setTerrain } from '../src/world/water';
 import { World } from '../src/world/world';
 
-afterEach(() => setHills([])); // the hills are one map for the whole process
+afterEach(() => { setHills([]); setTerrain([]); }); // the hills and the water are one map for the whole process
 
 describe('hills', () => {
   it('raises ground a step at a click, lowers it again, and keeps it in the save', () => {
@@ -41,5 +42,20 @@ describe('hills', () => {
     const seg = w.net.nearestSeg({ x: 3000, y: 3500 }, 5)!.seg;
     const lot = planBuilding(w.net, 'house', seg, 0.5, -1, 1); // the side towards the hill
     expect(blocked(w.net, lot, [])).toBe(true);
+  });
+
+  it('slopes a hill down to the shore: never into the water, and dug water takes the hill with it', () => {
+    const w = new World();
+    // A lake lies round (-1080, -960), about 175 m across the middle; raise a big hill on its bank.
+    const p = { x: -1080 + 300, y: -960 };
+    expect(w.hillPlan(p, 120, true)).toHaveProperty('cost');
+    for (let k = 0; k < 4; k++) w.shapeHill(p, 120, true);
+    expect(hillHeight(p.x, p.y)).toBeGreaterThan(15);
+    for (let x = p.x - 200; x < p.x; x += 4) if (isWater(x, p.y)) expect(hillHeight(x, p.y)).toBe(0);
+    expect(w.hillPlan({ x: -1080, y: -960 }, 40, true)).toMatchObject({ error: expect.stringMatching(/dry land/) });
+    // Dig a pond into the hill's flank: no hill in it.
+    w.terraform({ x: p.x + 60, y: p.y + 40 }, 20, false);
+    expect(isWater(p.x + 60, p.y + 40)).toBe(true);
+    expect(hillHeight(p.x + 60, p.y + 40)).toBe(0);
   });
 });

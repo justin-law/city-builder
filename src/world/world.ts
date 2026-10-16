@@ -22,7 +22,7 @@ import { roadWidth } from '../net/roadTypes';
 import { BULB_R, LEVEL_H } from '../config';
 import { TUNNEL_RAMP, approachLength, autoBridge, type BridgeChoice, type BridgeStyle } from '../net/bridges';
 import { arcTable, cubicLength, subCurve, tAtLength } from '../net/geometry';
-import { addStamp, setTerrain, TERRAIN, terrainStamps, waterSpans, wetShare, type Stamp } from './water';
+import { addStamp, setTerrain, TERRAIN, terrainStamps, waterDepth, waterSpans, wetShare, type Stamp } from './water';
 import { MAP_HALF } from '../config';
 import { addHill, hillHeight, hillOnRoad, HILLS, hillStamps, peakIn, setHills, type HillStamp } from './hills';
 import { planBuildingFacing } from './buildings';
@@ -350,7 +350,8 @@ export class World {
     if (hillStamps().length >= HILLS.maxStamps) return { error: 'The region has been shaped as much as it can be.' };
     const peak = peakIn(p.x, p.y, r);
     if (raise) {
-      if (wetShare(p.x, p.y, r) > 0.02) return { error: 'Hills go on dry land: fill the water in first.' };
+      // (near the water is fine: a hill slopes down to the beach, see hills.ts)
+      if (waterDepth(p.x, p.y) > -8) return { error: 'Hills go on dry land: fill the water in first.' };
       if (hillHeight(p.x, p.y) >= HILLS.maxH - 0.5) return { error: `That hill is as high as hills go (${HILLS.maxH} m).` };
       const err = this.inTheWay(p, r, (s) => !!s.tunnel);
       if (err) return { error: err };

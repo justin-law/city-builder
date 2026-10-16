@@ -1,5 +1,6 @@
 import { MAP_HALF } from '../config';
 import { bez, cubicLength, type Cubic } from '../net/geometry';
+import { waterDepth } from './water';
 
 /**
  * Hills: ground raised above the plain (which is height 0 everywhere else).
@@ -81,13 +82,22 @@ export function takeHillDirty(): [number, number, number, number][] {
 }
 
 /** Height of the ground at (x, y), in metres. */
+/**
+ * How much of a hill stands at a point, from how far inland it is (water depth: negative on land). Hills slope
+ * down to nothing at the top of the beach, so they never stand in the sea, a lake or a river, nor cover them
+ * (and land dug out into water later takes the hill down with it).
+ */
+export const shore = (depth: number) => Math.max(0, Math.min(1, (-depth - 8) / 14));
+
 export function hillHeight(x: number, y: number): number {
   if (!field) return 0;
+  const k = shore(waterDepth(x, y));
+  if (k <= 0) return 0;
   const gx = (x + MAP_HALF) / HILL_CELL, gy = (y + MAP_HALF) / HILL_CELL;
   if (gx < 0 || gy < 0 || gx >= N - 1 || gy >= N - 1) return 0;
   const i = Math.floor(gx), j = Math.floor(gy), fx = gx - i, fy = gy - j, f = field;
   const a = f[j * N + i], b = f[j * N + i + 1], c = f[(j + 1) * N + i], d = f[(j + 1) * N + i + 1];
-  return (a * (1 - fx) + b * fx) * (1 - fy) + (c * (1 - fx) + d * fx) * fy;
+  return ((a * (1 - fx) + b * fx) * (1 - fy) + (c * (1 - fx) + d * fx) * fy) * k;
 }
 
 export const onHill = (x: number, y: number) => hillHeight(x, y) > HILLS.flat;
