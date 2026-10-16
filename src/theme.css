@@ -418,3 +418,17 @@ body #boot .scene { filter: drop-shadow(0 8px 12px rgba(14, 30, 52, 0.3)); }
   #modalCard button { padding: 8px 10px; }
   #modalCard button span { font-size: 11.5px; }
 }
+/* The map key on a phone: long lists (every subway line in New York) are one slim line a row, and scroll in place. */
+@media (max-width: 720px) {
+  #leftcol > * { flex-shrink: 0; }
+  #legend { max-height: 30dvh; overflow-y: auto; padding: 7px 9px; }
+  #legend .row { padding: 2px 0; font-size: 12px; gap: 6px; }
+  #legend .row span { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #legend .row b { flex: none; font-size: 11px; white-space: nowrap; }
+  #legend .hint { font-size: 11px; }
+}
+/* (and in the Transit tray, each line's tile is kept narrow: its name is cut short, the whole of it is in the tile's tooltip and the inspector) */
+@media (max-width: 720px) {
+  #transitTools button[data-route] { max-width: 128px; }
+  #transitTools button[data-route] b, #transitTools button[data-route] small { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+}

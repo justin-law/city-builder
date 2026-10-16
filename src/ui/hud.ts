@@ -490,7 +490,7 @@ export class Hud {
       for (const r of mine) {
         const b = document.createElement('button');
         b.dataset.route = String(r.id);
-        b.title = 'Change this route: add or remove stops and buses, or discontinue it';
+        b.title = `${r.name}. Change this route: add or remove stops and buses, or discontinue it`;
         b.classList.toggle('on', t.selected?.route === r.id);
         b.innerHTML = `<i class="sw" style="background:${r.color}"></i><b>${r.name}</b><small>${r.stops.length} ${MODES[modeOf(r)].stop}s · ${r.buses} ${vehicleWord(modeOf(r), r.buses)}</small>`;
         $('transitTools').appendChild(b);
