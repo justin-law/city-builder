@@ -84,6 +84,8 @@ const MAX_ROUTES = 8;
 const MAX_DISTRICTS = 6;
 
 const finite = (p: V2 | undefined): p is V2 => !!p && Number.isFinite(p.x) && Number.isFinite(p.y);
+/** Is `k` one of the table's own keys? (Commands come from the wire: "constructor" is in every object's prototype.) */
+const known = <T extends object>(table: T, k: unknown): k is keyof T => typeof k === 'string' && Object.hasOwn(table, k);
 
 /**
  * Apply a command for the player the world's plots are currently speaking for
@@ -114,9 +116,9 @@ export function applyCommand(w: World, cmd: Command): Result {
       return yes(`Plot given up${refund ? `: ${refund} influence back` : ''}. What stands on it stays, but it is nobody's now.`, () => plots.takeBack(k, refund));
     }
     case 'road': {
-      const t = ROAD_TYPES[cmd.type];
+      const t = known(ROAD_TYPES, cmd.type) ? ROAD_TYPES[cmd.type] : undefined;
       if (!t || t.hidden) return no('No such road.');
-      if (cmd.bridge !== 'auto' && !BRIDGES[cmd.bridge]) return no('No such bridge.');
+      if (cmd.bridge !== 'auto' && !known(BRIDGES, cmd.bridge)) return no('No such bridge.');
       if (![cmd.c?.p0, cmd.c?.p1, cmd.c?.p2, cmd.c?.p3].every(finite)) return no('That road could not be built there.');
       const len = cubicLength(cmd.c);
       if (!(len >= 8 && len < 3000)) return no('That road is too short or too long.');
@@ -206,7 +208,7 @@ export function applyCommand(w: World, cmd: Command): Result {
       const side: 1 | -1 | 0 = Math.abs(d) < net.halfWidth(seg) ? 0 : d > 0 ? 1 : -1;
       const sides = side === 0 ? ([1, -1] as const) : ([side] as const);
       if (sides.every((s) => (zoneOf(seg, s) ?? null) === cmd.zone)) return yes('');
-      if (cmd.zone && !ZONES[cmd.zone]) return no('No such zone.');
+      if (cmd.zone && !known(ZONES, cmd.zone)) return no('No such zone.');
       const off = net.halfWidth(seg) + 15, fee = plots.influence;
       const checks = sides.map((s) => ({ x: hit.pt.x + tg.y * s * off, y: hit.pt.y - tg.x * s * off }));
       for (const q of checks) {
@@ -225,7 +227,7 @@ export function applyCommand(w: World, cmd: Command): Result {
       });
     }
     case 'place': {
-      const zone = PLACE_ZONE[cmd.kind];
+      const zone = known(PLACE_ZONE, cmd.kind) ? PLACE_ZONE[cmd.kind] : undefined;
       if (zone === undefined) return no('Developers build that on zoned land; it cannot be placed by hand.');
       const plan = w.planAt(cmd.kind, cmd.p, Number.isFinite(cmd.seed) ? Math.abs(cmd.seed! | 0) : undefined, true); // (the look the player was shown, snapped as they were shown)
       if (!plan) return no('Must face a street, avenue or stroad');
@@ -331,7 +333,7 @@ export function applyCommand(w: World, cmd: Command): Result {
         if (typeof c === 'string') return no(c);
         plan = c.plan; name = `${plan.ramps.length} ramps`;
       } else {
-        if (!INTERCHANGES[cmd.kind]) return no('No such interchange.');
+        if (!known(INTERCHANGES, cmd.kind)) return no('No such interchange.');
         const fit = w.fitInterchange(cmd.kind, cmd.p, !!cmd.flip, scale, cmd.lanes === 2 ? 2 : 1);
         if (!('plan' in fit)) return no(fit.error);
         plan = fit.plan; name = INTERCHANGES[cmd.kind].name;
@@ -423,7 +425,7 @@ export function applyCommand(w: World, cmd: Command): Result {
     }
     case 'restyle': {
       const s = net.segs.get(cmd.seg);
-      if (!s || !s.bridge || !BRIDGES[cmd.style] || s.bridge === cmd.style) return no('No bridge to rebuild there.');
+      if (!s || !s.bridge || !known(BRIDGES, cmd.style) || s.bridge === cmd.style) return no('No bridge to rebuild there.');
       const at = net.pointAt(s, 0.5);
       const cost = bridgeCost(net.cubic(s), s.type, s.lanes, cmd.style) * (s.type === 'highway' ? 0.5 : 1);
       const err = (plots.shared(at) ? null : plots.owns(at, 40) ? null : plots.landError(at)) ?? short(cost);
@@ -515,7 +517,7 @@ export function applyCommand(w: World, cmd: Command): Result {
       if (!d) return no('No such district.');
       if (d.owner !== plots.me) return no('That district belongs to another player.');
       if (cmd.act === 'policy') {
-        if (!POLICIES[cmd.policy]) return no('No such policy.');
+        if (!known(POLICIES, cmd.policy)) return no('No such policy.');
         const on = w.togglePolicy(d.id, cmd.policy);
         return yes(`${d.name}: ${POLICIES[cmd.policy].name.toLowerCase()} ${on ? 'on' : 'off'}.`);
       }

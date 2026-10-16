@@ -19,3 +19,18 @@ describe('town figures after a claim', () => {
     expect(w.stats.flowOf('ann')).toBe(50);
   });
 });
+
+describe('commands from the wire', () => {
+  it('turn away names that are only on the prototype, and leave the treasury alone', () => {
+    const w = new World();
+    buildRegion(w);
+    w.plots!.as('ann');
+    expect(applyCommand(w, { t: 'claim', plot: w.plots!.at({ x: -3750, y: 250 }) }).ok).toBe(true);
+    const cash = w.plots!.cash;
+    const odd = 'constructor' as never;
+    expect(applyCommand(w, { t: 'road', c: straight({ x: -3980, y: 190 }, { x: -3520, y: 190 }), type: odd, level: 0, bridge: 'auto' }).ok).toBe(false);
+    expect(applyCommand(w, { t: 'road', c: straight({ x: -3980, y: 190 }, { x: -3520, y: 190 }), type: 'street', level: 0, bridge: odd }).ok).toBe(false);
+    expect(applyCommand(w, { t: 'place', kind: odd, p: { x: -3750, y: 220 } } as never).ok).toBe(false);
+    expect(w.plots!.cash).toBe(cash);
+  });
+});
