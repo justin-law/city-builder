@@ -799,6 +799,8 @@ export class World {
     const r = right(tangent(c, hit.t));
     const side: 1 | -1 = r.x * (p.x - hit.pt.x) + r.y * (p.y - hit.pt.y) >= 0 ? 1 : -1;
     const judge = (b: Building) => { const why = siteError(b) ?? undefined; return { b, ok: !why && !blocked(this.net, b, this.buildings.values()), why }; };
+    // Past the end of a dead-end road, or over its turning circle: the lots at the end, facing back down it.
+    for (const b of this.endCapLots(kind, hit.seg, p, seed)) { const j = judge(b); if (j.ok) return j; }
     const free = judge(planBuilding(this.net, kind, hit.seg, hit.t, side, seed));
     // Snap flush against a neighbour along the same side of the road, when it is close (and the snapped lot fits).
     const shift = snap ? this.snapShift(free.b, hit.seg.id, side) : 0;
@@ -807,6 +809,36 @@ export class World {
     if (t <= 0.001 || t >= 0.999) return free;
     const snapped = judge(planBuilding(this.net, kind, hit.seg, t, side, seed));
     return snapped.ok || !free.ok ? snapped : free;
+  }
+
+  /**
+   * The lots at the closed end of a dead-end road for a small building placed by hand near it (p past the
+   * road's last stretch or over its turning circle): straight on, facing back down the road, and on a
+   * street's turning circle the angled pie lots a subdivision lays there too. Nearest to p first; empty
+   * when p isn't at a dead end. The road end is the lot's frontage, as for a subdivision's pie lots.
+   */
+  private endCapLots(kind: BuildingKind, seg: RSeg, p: V2, seed: number): Building[] {
+    const info = KINDS[kind];
+    if (info.w > 24) return [];
+    const out: Building[] = [];
+    for (const end of [0, 1] as const) {
+      const nodeId = end === 0 ? seg.a : seg.b;
+      if (this.net.segsAt(nodeId).length !== 1) continue;
+      const node = this.net.nodes.get(nodeId)!, tg = tangent(this.net.cubic(seg), end);
+      const d = end === 1 ? tg : { x: -tg.x, y: -tg.y }; // (pointing out of the dead end)
+      const dx = p.x - node.x, dy = p.y - node.y, along = dx * d.x + dy * d.y;
+      if (Math.hypot(dx, dy) > BULB_R + info.d + 10 || (along < -4 && Math.hypot(dx, dy) > BULB_R + 4)) continue;
+      const bulb = seg.type === 'street' || seg.type === 'avenue', reach = bulb ? BULB_R + 3 : this.net.halfWidth(seg) + 2;
+      const angles = bulb && info.w <= 18 ? [0, -55, 55, -110, 110] : [0];
+      for (const deg of angles) {
+        const a = (deg * Math.PI) / 180;
+        const o = { x: d.x * Math.cos(a) - d.y * Math.sin(a), y: d.x * Math.sin(a) + d.y * Math.cos(a) };
+        const front = { x: node.x + o.x * reach, y: node.y + o.y * reach };
+        out.push(planBuildingFacing(kind, front, o, { seg: seg.id, t: end, side: 1, x: node.x, y: node.y }, seed, kind === 'house' ? 14 : undefined));
+      }
+    }
+    const far = (b: Building) => { const q = centreOf(b); return Math.hypot(q.x - p.x, q.y - p.y); };
+    return out.sort((a, b) => far(a) - far(b));
   }
 
   /**
