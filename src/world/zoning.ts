@@ -1,3 +1,4 @@
+import { bigRoad, type ZoningRules } from './rules';
 import { cubicLength } from '../net/geometry';
 import type { RoadNetwork, RSeg } from '../net/network';
 import { ROAD_TYPES } from '../net/roadTypes';
@@ -58,12 +59,19 @@ export function setZone(s: RSeg, side: 1 | -1 | 0, zone: ZoneId | null): void {
   if (z.l || z.r) s.zones = z; else delete s.zones;
 }
 
-/** What to tell a player who has just zoned frontage: what will build there. (Any zone may face any road.) */
-export function zoneNote(zone: ZoneId, _road?: RSeg['type']): string {
+/** What to tell a player who has just zoned frontage on this kind of road: what will build there (under 'classic' rules, or why little will). */
+export function zoneNote(zone: ZoneId, road?: RSeg['type'], rules: ZoningRules = 'open'): string {
+  const big = rules === 'open' || bigRoad(road);
   switch (zone) {
-    case 'commercial': return 'Zoned commercial. Shops open as the city needs them.';
-    case 'industrial': return 'Zoned industrial. Warehouses and factories come as the city grows.';
-    case 'office': return 'Zoned office. Employers come when there are workers to hire.';
+    case 'commercial': return big
+      ? 'Zoned commercial. Shops open as the city needs them.'
+      : 'Zoned commercial. On a street only small shop rows open: strip malls, fast food and gas stations need an avenue or stroad.';
+    case 'industrial': return big
+      ? 'Zoned industrial. Warehouses and factories come as the city grows.'
+      : 'Zoned industrial, but nothing will build on a street: warehouses and factories need an avenue or stroad.';
+    case 'office': return big
+      ? 'Zoned office. Employers come when there are workers to hire.'
+      : 'Zoned office. Small offices open on a street; office parks need an avenue or stroad.';
     case 'res-high': return 'Zoned for apartments. They go up when housing is short.';
     case 'farm': return 'Zoned for farms. Farmers come while the town has water and the soil is clean.';
     default: return `Zoned ${ZONES[zone].name.toLowerCase()}. Homes go up as people move in.`;

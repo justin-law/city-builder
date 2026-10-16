@@ -50,4 +50,17 @@ describe('the road to Village', () => {
     w.goals.hour(['ann'], () => {});
     expect(w.goals.tierOf('ann')).toBeGreaterThanOrEqual(VILLAGE);
   });
+
+  it("under 'classic' rules a suburban street takes only small shops, and no industry", () => {
+    const w = new World();
+    buildRegion(w);
+    w.zoningRules = 'classic';
+    const run = (cmd: Command) => { w.plots!.as('ann'); const r = applyCommand(w, cmd); if (r.ok) w.commit(); return r; };
+    run({ t: 'claim', plot: w.plots!.at({ x: -3750, y: 250 }) });
+    run({ t: 'road', c: straight({ x: -3980, y: 430 }, { x: -3520, y: 430 }), type: 'street', level: 0, bridge: 'auto' });
+    expect(run({ t: 'zone', p: { x: -3750, y: 430 }, zone: 'commercial' }).ok).toBe(true);
+    expect(run({ t: 'zone', p: { x: -3650, y: 430 }, zone: 'industrial' }).text).toMatch(/avenues and stroads/);
+    expect(run({ t: 'place', kind: 'burger', p: { x: -3600, y: 445 } }).text).toMatch(/only small shops/);
+    expect(w.goals.view('ann').next!.needs.find((n) => n.label === 'Households')).toBeTruthy();
+  });
 });

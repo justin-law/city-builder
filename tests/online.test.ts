@@ -40,7 +40,10 @@ describe('online play', () => {
     expect(run(w, 'bob', { t: 'bulldoze', p: { x: -3750, y: 200 } }).text).toMatch(/not your land/);
     expect(run(w, 'bob', { t: 'zone', p: { x: -3735, y: 200 }, zone: 'res-low' }).text).toMatch(/not your land/);
     expect(run(w, 'ann', { t: 'zone', p: { x: -3750, y: 200 }, zone: 'res-low' }).ok).toBe(true);
-    expect(run(w, 'ann', { t: 'zone', p: { x: -3750, y: 200 }, zone: 'res-high' }).text).toMatch(/single-family/);
+    w.zoningRules = 'classic';
+    expect(run(w, 'ann', { t: 'zone', p: { x: -3750, y: 200 }, zone: 'res-high' }).text).toMatch(/single-family/); // (the old rules, kept as 'classic')
+    w.zoningRules = 'open';
+    expect(run(w, 'ann', { t: 'zone', p: { x: -3750, y: 200 }, zone: 'res-high' }).text).toMatch(/apartments/); // ('open' rules: any zone, any plot)
     expect(run(w, 'ann', { t: 'subdivide', p: { x: -3750, y: 200 } }).text).toMatch(/houses built/);
     // Nobody may remove the shared avenue, but anyone may widen it.
     expect(run(w, 'ann', { t: 'bulldoze', p: { x: -3300, y: 0 } }).text).toMatch(/shared/);

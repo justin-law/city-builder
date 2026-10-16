@@ -169,9 +169,11 @@ export class Goals {
       : `Keep cars on your roads moving at ${r.want}% of the speed limit${by}.`;
   }
 
-  /** How a town adds jobs: shops and industry may face any road, its own streets included. */
-  private jobsHint(_player: string): string {
-    return 'zone shops or industry along your streets, or build a school or police station';
+  /** How a town adds jobs with the rules and tools it has ('classic' rules keep industry to avenues). */
+  private jobsHint(player: string): string {
+    if (this.world.zoningRules === 'open') return 'zone shops or industry along your streets, or build a school or police station';
+    const avenues = !this.world.lockedFor(player, 'road:avenue');
+    return avenues ? 'zone shops, or industry along an avenue; a school or police station brings jobs too' : 'zone shops along your streets, or build a school or police station';
   }
 
   private have(kind: RequestKind, t: Town): number {
