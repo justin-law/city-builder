@@ -36,6 +36,8 @@ export const JUNCTION_TOOLS: Record<JunctionTool, { label: string; title: string
   bigRoundabout: { label: 'Large roundabout', title: 'Click a junction: a wider ring with two lanes. Drivers going further round use the inner lane; it needs more room, and buys out what is in the way.' },
 };
 const isJunctionTool = (t: ToolId): t is JunctionTool => t in JUNCTION_TOOLS;
+/** Edge scrolling: how near the window's edge (CSS px) the mouse starts moving the map, and how fast at the very edge (px per ms, like the arrow keys). */
+const EDGE = { margin: 18, speed: 0.8 };
 /** One step of tilting the camera (T, Y, Alt and the wheel, the camera buttons). */
 const TILT_STEP = THREE.MathUtils.degToRad(6);
 /** Tools that draw or paint as the mouse is dragged (with any other, a drag moves the map). */
@@ -135,7 +137,9 @@ export class Tools {
     el.addEventListener('contextmenu', (e) => e.preventDefault());
     window.addEventListener('keydown', this.onKey);
     window.addEventListener('keyup', (e) => this.keys.delete(e.key.toLowerCase()));
-    window.addEventListener('blur', () => this.keys.clear());
+    window.addEventListener('blur', () => { this.keys.clear(); this.edge = null; });
+    // (the mouse leaving the window stops edge scrolling: relatedTarget is null when it goes off the page)
+    document.addEventListener('mouseout', (e) => { if (!e.relatedTarget) this.edge = null; });
   }
 
   /** Say why a tool can't be picked up yet, if it can't. */
@@ -270,8 +274,18 @@ export class Tools {
     if (k.has('d') || k.has('arrowright')) dx -= d;
     if (k.has('w') || k.has('arrowup')) dy += d;
     if (k.has('s') || k.has('arrowdown')) dy -= d;
-    if (dx || dy) this.view.pan(dx, dy);
+    // Edge scrolling: a mouse resting near the edge of the window moves the map that way, faster the closer it is.
+    const m = this.edge;
+    if (m && !this.drag && document.hasFocus()) {
+      const r = this.view.renderer.domElement.getBoundingClientRect(), E = EDGE.margin;
+      const push = (v: number, lo: number, hi: number) => (v < lo + E ? (lo + E - v) / E : v > hi - E ? -(v - (hi - E)) / E : 0);
+      const ex = push(m.x, r.left, r.right), ey = push(m.y, r.top, r.bottom);
+      if (ex || ey) this.view.pan(Math.max(-1, Math.min(1, ex)) * dtMs * EDGE.speed, Math.max(-1, Math.min(1, ey)) * dtMs * EDGE.speed);
+    }
   }
+
+  /** Where a mouse is resting over the map (for edge scrolling), or null: off the window, over a panel, or not a mouse. */
+  private edge: { x: number; y: number } | null = null;
 
   // ------------------------------------------------------------ pointer
 
@@ -691,6 +705,7 @@ export class Tools {
   };
 
   private onMove = (e: PointerEvent) => {
+    this.edge = e.pointerType === 'mouse' && e.target === this.view.renderer.domElement ? { x: e.clientX, y: e.clientY } : null;
     if (this.twoFingers(e, 'move')) return;
     if (this.box) { this.box.x1 = e.clientX; this.box.y1 = e.clientY; this.drawBox(); this.refresh(); return; }
     if (this.hold && Math.hypot(e.clientX - this.hold.x, e.clientY - this.hold.y) > 9) this.endHold();
