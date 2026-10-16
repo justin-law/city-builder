@@ -2,12 +2,12 @@ import type { BuildingKind } from '../world/buildings';
 import { CAR_LEN, CLOCK_SCALE, DAY_START, IDM, SIM_DT } from '../config';
 import { buildLaneGraph, pieceAt, projectOnPiece, type LaneGraph, type Piece } from '../net/lanes';
 import type { NetSnapshot } from '../net/network';
-
-/** What a building is, as far as traffic cares (the same kinds the world has). */
+import { clamp } from '../net/geometry';
 import { BUS_FLEET, N_FLEETS, SERVICE as SERVICES, TRUCK_FLEET } from './fleets';
 import { citizenAge, citizenName, type CitizenInfo } from './citizens';
 import { EDGE_REACH, isTerminalKind, Supply, TRUCK_HOURS, type Job, type SupplyTotals } from './supply';
 
+/** What a building is, as far as traffic cares (the same kinds the world has). */
 export type SimKind = BuildingKind;
 
 export interface SimBuilding {
@@ -1569,18 +1569,11 @@ export class TrafficSim {
     const k = lanes.indexOf(pid);
     if (lanes.length < 2 || k < 0) return -1;
     const route = this.route[i]!, next = route[this.ri[i] + 1];
-    const { a: A, b: Bk, s0, T } = IDM;
-    const sqrtAB = 2 * Math.sqrt(A * Bk);
-    const idm = (vv: number, v0: number, gap: number, dv: number) => {
-      const sStar = s0 + Math.max(0, vv * T + (vv * dv) / sqrtAB);
-      const r = vv / Math.max(0.1, v0);
-      return A * (1 - r * r * r * r - (sStar / Math.max(0.2, gap)) ** 2);
-    };
     const v0 = p.speed * this.vf[i];
     // Current lane: the car ahead of us.
-    let aOld = idm(v, v0, 1e6, 0);
+    let aOld = this.idm(v, v0, 1e6, 0);
     const r = this.rank[i];
-    if (r > 0) { const L = this.order[this.pStart[pid] + r - 1]; if (this.piece[L] === pid) aOld = idm(v, v0, this.s[L] - s - (this.vlen[L] + this.vlen[i]) / 2, v - this.v[L]); }
+    if (r > 0) { const L = this.order[this.pStart[pid] + r - 1]; if (this.piece[L] === pid) aOld = this.idm(v, v0, this.s[L] - s - (this.vlen[L] + this.vlen[i]) / 2, v - this.v[L]); }
     if (aOld > 0.3) return -1; // already free to accelerate: no reason to move
     let best = -1, bestGain = 0.35;
     for (const nl of [lanes[k - 1], lanes[k + 1]]) {
@@ -1600,13 +1593,13 @@ export class TrafficSim {
       const me = this.vlen[i], ll = lead >= 0 ? (this.vlen[lead] + me) / 2 : 0, fl = fol >= 0 ? (this.vlen[fol] + me) / 2 : 0;
       if ((lead >= 0 && ld < ll + 2) || (fol >= 0 && fd < fl + 2)) continue;
       const vNew0 = P[nl].speed * this.vf[i];
-      const aNew = lead >= 0 ? idm(v, vNew0, ld - ll, v - this.v[lead]) : idm(v, vNew0, 1e6, 0);
+      const aNew = lead >= 0 ? this.idm(v, vNew0, ld - ll, v - this.v[lead]) : this.idm(v, vNew0, 1e6, 0);
       let impact = 0;
       if (fol >= 0) {
         const vf = this.v[fol], f0 = P[nl].speed * this.vf[fol];
-        const after = idm(vf, f0, fd - fl, vf - v);
+        const after = this.idm(vf, f0, fd - fl, vf - v);
         if (after < -4) continue; // unsafe for the car behind
-        const before = lead >= 0 ? idm(vf, f0, fd + ld - (this.vlen[lead] + this.vlen[fol]) / 2, vf - this.v[lead]) : idm(vf, f0, 1e6, 0);
+        const before = lead >= 0 ? this.idm(vf, f0, fd + ld - (this.vlen[lead] + this.vlen[fol]) / 2, vf - this.v[lead]) : this.idm(vf, f0, 1e6, 0);
         impact = Math.max(0, before - after);
       }
       const gain = aNew - aOld - 0.3 * impact; // politeness 0.3
@@ -2233,7 +2226,6 @@ export class TrafficSim {
 
   // ================================================================ output
 
-  /** Write every driver's car as (x, height, z, heading) in Three.js coordinates. */
   /**
    * Where every vehicle is drawn: x, height, -y and heading, four numbers each.
    *
@@ -2383,9 +2375,6 @@ function steer(a: number, to: number, max: number): number {
   return a + Math.max(-max, Math.min(max, d));
 }
 
-function clamp(v: number, lo: number, hi: number) {
-  return v < lo ? lo : v > hi ? hi : v;
-}
 
 function hashInt(x: number): number {
   x = Math.imul(x ^ (x >>> 16), 0x45d9f3b);

@@ -1,9 +1,8 @@
 import { BRIDGES, TUNNEL_COST, approachLength, autoBridge, type BridgeChoice } from '../net/bridges';
 import { waterSpans } from './water';
-import { bez, cubicLength, dist, type Cubic, type V2 } from '../net/geometry';
+import { bez, clamp, cubicLength, dist, type Cubic, type V2 } from '../net/geometry';
 import type { RoadNetwork } from '../net/network';
-import { roadWidth } from '../net/roadTypes';
-import { ROAD_TYPES, type RoadTypeId } from '../net/roadTypes';
+import { ROAD_TYPES, roadWidth, type RoadTypeId } from '../net/roadTypes';
 import type { SimStats } from '../sim/traffic';
 import { type Building, type BuildingKind, centreOf, isHome, farmScale } from './buildings';
 import { BAND_TAX, type DesireParts } from './living';
@@ -329,9 +328,6 @@ export class Economy {
   }
 }
 
-function clamp(v: number, lo: number, hi: number) {
-  return v < lo ? lo : v > hi ? hi : v;
-}
 
 export function fmt(n: number): string {
   const a = Math.abs(n);

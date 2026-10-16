@@ -21,8 +21,6 @@ export const isSchool = (k: BuildingKind) => k === 'primary' || k === 'school' |
 
 /** Industry: where the trucks live. */
 export const isIndustry = (k: BuildingKind) => k === 'warehouse' || k === 'factory';
-/** Where raw materials come from: mines and logging camps (farms grow on farmland). Placed by hand. */
-export const isExtractor = (k: BuildingKind) => k === 'mine' || k === 'forestry';
 /** The ways in and out of the map, for people and freight: ports, rail yards and airports. Built by players. */
 export const isTerminal = (k: BuildingKind) => k === 'seaport' || k === 'railyard' || k === 'airport';
 
@@ -1064,9 +1062,6 @@ function gasLayout(b: Building, _rnd: () => number, seed = 0): void {
 
 // ---- emergency and civic services: each has bays for its own vehicles (see sim/fleets.ts)
 
-/** Police, fire, hospital, cemetery: built by hand, staffed, and the home of a few vehicles that go out on calls. */
-export const isService = (k: BuildingKind) => k === 'police' || k === 'fire' || k === 'hospital' || k === 'cemetery';
-
 /** How long the painted bay at a home dock is: a truck's, or the service vehicle's that lives there. */
 export const bayLength = (kind: BuildingKind) => (SERVICE[kind] ? SERVICE[kind]!.len + 1.2 : 15);
 
@@ -1162,8 +1157,6 @@ function cemeteryLayout(b: Building, rnd: () => number): void {
 }
 
 // ---- parks, sport and entertainment: places that make the homes around them nicer to live in (see living.ts)
-
-export const isLeisure = (k: BuildingKind) => k === 'park' || k === 'sportsfield' || k === 'stadium' || k === 'cinema' || k === 'amusement';
 
 const PARK_NAMES = ['CITY PARK', 'WILLOW GREEN', 'FOUNDERS PARK', 'MEADOW COMMON'], CINEMA_NAMES = ['CINEPLEX 12', 'STARLITE CINEMAS', 'THE ROXY', 'MEGAPLEX'];
 const STADIUM_NAMES = ['SPRAWLVILLE FIELD', 'MEGAMART ARENA', 'MUNICIPAL STADIUM'], FUN_NAMES = ['FUNLAND', 'WONDER PIER', 'THRILL CITY'];
@@ -1341,7 +1334,7 @@ export function padBetween(b: Building, o: Building): Building['paved'][number] 
 }
 
 /** A surface car park: rows of stalls, lamp posts, a pay booth; the big one has planted islands and trees. */
-function parkingLayout(b: Building, rnd: () => number): void {
+function parkingLayout(b: Building, _rnd: () => number): void {
   const big = b.w > 60;
   stallRows(b, -b.w / 2 + 1.5, b.w / 2 - 1.5, 1.5, b.d - 1.5);
   // (no scenery cars: the stalls are real spaces, and the cars that use them are the ones you see)
