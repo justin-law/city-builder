@@ -6,6 +6,7 @@ import type { RoadNetwork } from '../net/network';
 import { toonMaterial } from './toon';
 import type { BusRoute } from '../world/world';
 import { tramPath, transitRoad } from '../world/trams';
+import { railHeight } from './freight';
 
 /** Where a stop's shelter stands: on the kerb, to the right of a bus heading for the route's next stop. */
 export function stopPlace(net: RoadNetwork, r: BusRoute, k: number): { x: number; y: number; h: number; yaw: number } {
@@ -25,7 +26,7 @@ export function stopPlace(net: RoadNetwork, r: BusRoute, k: number): { x: number
  */
 export function buildTransit(routes: BusRoute[], net: RoadNetwork): THREE.Group {
   const g = new THREE.Group();
-  for (const r of routes) if (r.metro) g.add(subway(r));
+  for (const r of routes) if (r.metro) g.add(r.rail ? railway(r) : subway(r));
   const stops = routes.reduce((m, r) => m + (r.metro ? 0 : r.stops.length), 0);
   if (!stops) return g;
   // Local frame: x along the road, z away from it (the shelter opens towards the road).
@@ -85,6 +86,36 @@ function subway(r: BusRoute): THREE.Group {
   const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineDashedMaterial({ color: r.color, dashSize: 14, gapSize: 10, transparent: true, opacity: 0.55 }));
   line.computeLineDistances();
   g.add(line);
+  return g;
+}
+
+/**
+ * A railway: track on a ballast bed straight from each station to the next (on a causeway over water: see
+ * render/freight.ts, which runs the trains along it), and at every station a platform with a canopy in the
+ * line's colour and a sign. One mesh per line.
+ */
+function railway(r: BusRoute): THREE.Group {
+  const g = new THREE.Group(), m = new MeshBuilder();
+  const color = new THREE.Color(r.color).getStyle();
+  r.stops.forEach((a, k) => {
+    const b = r.stops[(k + 1) % r.stops.length], len = Math.hypot(b.x - a.x, b.y - a.y) || 1, ux = (b.x - a.x) / len, uy = (b.y - a.y) / len;
+    // In pieces, so the track can rise onto its causeway where it crosses water.
+    const n = Math.max(1, Math.ceil(len / 40));
+    for (let j = 0; j < n; j++) {
+      const x = a.x + ux * len * (j + 0.5) / n, y = a.y + uy * len * (j + 0.5) / n, h = railHeight(x, y), piece = len / n + 0.4;
+      if (h > 1) { m.box(x, y, piece, 5, h - 1.2, 1.2, ux, uy, '#b9b3a7'); if (j % 2 === 0) m.box(x, y, 2, 3, 0, h - 1.2, ux, uy, '#9a968c'); } // deck and piers
+      m.box(x, y, piece, BED, h - 0.1, 0.1, ux, uy, '#8f877a');
+      for (const s of [-1, 1]) m.box(x + uy * s * GAUGE / 2, y - ux * s * GAUGE / 2, piece, RAIL, h, 0.14, ux, uy, '#3b3e44');
+    }
+    // The station: a platform beside the track, a canopy, a sign.
+    const px = a.x + uy * 4.5, py = a.y - ux * 4.5;
+    m.box(px, py, 60, 4, 0, 0.9, ux, uy, '#c9c6bd');
+    m.box(px, py, 40, 3.4, 3.6, 0.3, ux, uy, color);
+    for (const d of [-16, 0, 16]) m.box(px + ux * d, py + uy * d, 0.3, 0.3, 0.9, 2.7, ux, uy, '#3c4654');
+    m.box(px + ux * 24, py + uy * 24, 0.3, 0.3, 0, 4.6, ux, uy, '#3c4654');
+    m.box(px + ux * 24, py + uy * 24, 1.6, 0.3, 4.4, 1.4, ux, uy, color);
+  });
+  g.add(new THREE.Mesh(m.build(), toonMaterial()));
   return g;
 }
 

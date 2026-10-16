@@ -164,7 +164,9 @@ for New York the Ambrose Channel (Lower Bay), the Atlantic off the
 Rockaways, Long Island Sound and Raritan Bay; for the region, the sea along
 its east edge. From every entry, water a ship can float in
 (`waterDepth > 20`) reaches the Upper Bay, Port Newark, the Hudson piers,
-the East River and Jamaica Bay (tested in `tests/nyc.test.ts`).
+the East River and Jamaica Bay (tested in `tests/nyc.test.ts`). The cargo
+ports' ships use them: they are the sea links of `src/world/outside.ts`, and
+on a map this big the way in is found on the coarse 64 m copy of the water.
 
 **What each player is sent** (`src/online/interest.ts`):
 

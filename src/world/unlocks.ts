@@ -75,7 +75,7 @@ export function toolKey(tool: string, o: { road?: string; ix?: string; zone?: st
     case 'zone': return o.zone && o.zone !== 'none' ? `zone:${o.zone}` : null;
     case 'signal': case 'priority': case 'stop': case 'roundabout': case 'bigRoundabout': return `junction:${tool}`;
     case 'busRoute': return 'transit:bus';
-    case 'metroLine': return 'transit:metro';
+    case 'metroLine': case 'railLine': return 'transit:metro';
     case 'fill': case 'dig': return 'terrain';
     case 'addLane': return 'lanes';
     case 'oneWay': return 'oneway';

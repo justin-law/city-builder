@@ -10,7 +10,7 @@ import { LEVEL_H, LEVEL_NAMES, MAX_LEVEL } from '../config';
 import { bez, closest, cubicLength, minRadius, offsetCubic, quadToCubic, split, straight, tangent, type Cubic, type V2 } from '../net/geometry';
 import type { RNode, RSeg } from '../net/network';
 import { ROAD_TYPES, roadWidth, highwaySpacing, type RoadTypeId } from '../net/roadTypes';
-import { type Building, type BuildingKind, centreOf, isUtility, KINDS, lotCorners } from '../world/buildings';
+import { type Building, type BuildingKind, centreOf, isTerminal, isUtility, KINDS, lotCorners } from '../world/buildings';
 import { buildingChunk } from '../render/buildingMesh';
 import { joinChunks } from '../render/meshBuilder';
 import type { World } from '../world/world';
@@ -31,7 +31,7 @@ import { smoothstep } from '../net/geometry';
 import type { View } from '../render/view';
 
 export type JunctionTool = 'signal' | 'priority' | 'stop' | 'roundabout' | 'bigRoundabout';
-export type ToolId = 'inspect' | 'fill' | 'dig' | 'raise' | 'lower' | 'plant' | 'district' | 'road' | 'interchange' | 'connect' | 'busRoute' | 'tramRoute' | 'metroLine' | 'stopAdd' | 'stopRemove' | 'addLane' | 'removeLane' | 'oneWay' | 'bulldoze' | 'subdivide' | 'zone' | 'claim' | JunctionTool | BuildingKind;
+export type ToolId = 'inspect' | 'fill' | 'dig' | 'raise' | 'lower' | 'plant' | 'district' | 'road' | 'interchange' | 'connect' | 'busRoute' | 'tramRoute' | 'metroLine' | 'railLine' | 'stopAdd' | 'stopRemove' | 'addLane' | 'removeLane' | 'oneWay' | 'bulldoze' | 'subdivide' | 'zone' | 'claim' | JunctionTool | BuildingKind;
 export const JUNCTION_TOOLS: Record<JunctionTool, { label: string; title: string }> = {
   signal: { label: 'Traffic lights', title: 'Click a junction: signals take turns by direction, timed to demand' },
   priority: { label: 'Priority road', title: 'Click a junction: the bigger road goes first, side streets wait for a gap' },
@@ -1211,16 +1211,18 @@ export class Tools {
         this.ev.onMessage(this.pts.length === 1 ? 'First stop placed. Add more stops, then click the first stop again to close the loop.' : `Stop ${this.pts.length} placed`);
         break;
       }
-      case 'metroLine': {
-        // A subway: stations anywhere on land, 150 m apart or more; click the first again to close the loop.
+      case 'metroLine': case 'railLine': {
+        // A subway (or a railway, the same above ground): stations anywhere on land, 150 m apart or more; click the
+        // first again to close the loop.
+        const rail = this.tool === 'railLine';
         if (this.pts.length >= 2 && Math.hypot(p.x - this.pts[0].x, p.y - this.pts[0].y) < 40) {
-          const { vehicles, cost } = openLine(this.pts, 'metro');
+          const { vehicles, cost } = openLine(this.pts, rail ? 'rail' : 'metro');
           const err = w.economy.trySpend(cost, 'construction');
           if (err) { this.ev.onMessage(err, true); break; }
-          const r = w.addRoute(this.pts, vehicles, false, true);
+          const r = w.addRoute(this.pts, vehicles, false, true, rail);
           this.pts = [];
           w.commit();
-          this.ev.onMessage(`${r.name} opened: ${r.stops.length} stations, ${vehicles} trains ($${fmt(cost)} with the tunnels). People within 800 m of a station leave the car at home.`);
+          this.ev.onMessage(`${r.name} opened: ${r.stops.length} stations, ${vehicles} trains ($${fmt(cost)} with the ${rail ? 'track' : 'tunnels'}). People within 800 m of a station leave the car at home${rail ? '; freight rail yards near a station send goods along it' : ''}.`);
           break;
         }
         const why = this.stationError(p);
@@ -1284,7 +1286,7 @@ export class Tools {
         const centre = centreOf(plan.b);
         const land = w.plots ? w.plots.landError(centre) ?? w.plots.downtownFee(centre) : null;
         if (land) { this.ev.onMessage(land, true); break; }
-        if (isUtility(plan.b.kind)) { // utilities are public works: the city pays to build them
+        if (isUtility(plan.b.kind) || isTerminal(plan.b.kind)) { // utilities and terminals are public works: the city pays to build them
           const pay = w.economy.trySpend(KINDS[plan.b.kind].cost, 'construction');
           if (pay) { this.ev.onMessage(pay, true); break; }
         }
@@ -1335,8 +1337,8 @@ export class Tools {
         send({ t: 'interchange', kind: this.ixKind, p, flip: this.ixFlip, scale: this.ixScale, lanes: this.rampLanes });
         return;
       }
-      case 'metroLine': {
-        if (this.pts.length >= 2 && Math.hypot(p.x - this.pts[0].x, p.y - this.pts[0].y) < 40) { send({ t: 'route', stops: this.pts, metro: true }); this.pts = []; return; }
+      case 'metroLine': case 'railLine': {
+        if (this.pts.length >= 2 && Math.hypot(p.x - this.pts[0].x, p.y - this.pts[0].y) < 40) { send({ t: 'route', stops: this.pts, metro: true, ...(this.tool === 'railLine' ? { rail: true } : {}) }); this.pts = []; return; }
         const why = this.stationError(p);
         if (why) { this.ev.onMessage(why, true); return; }
         this.pts.push({ x: Math.round(p.x), y: Math.round(p.y) });
@@ -1500,7 +1502,7 @@ export class Tools {
       }
       return;
     }
-    if (this.tool === 'metroLine') {
+    if (this.tool === 'metroLine' || this.tool === 'railLine') {
       for (const q of this.pts) this.marker(q, 0, HILITE, 6);
       const chain = [...this.pts, p];
       for (let k = 1; k < chain.length; k++) this.ribbonLevels(straight(chain[k - 1], chain[k]), 3, 0, 0, GOOD);
@@ -1835,4 +1837,4 @@ export class Tools {
   }
 }
 
-const KIND_NAMES: Record<string, string> = { house: 'Home', rowhouse: 'Rowhouse block', apartments: 'Apartment block', megamart: 'Supercenter', office: 'Office park', tower: 'Office tower', strip: 'Strip mall', shops: 'Shop row', burger: 'Fast food', gas: 'Gas station', school: 'High school', warehouse: 'Warehouse', factory: 'Factory', datacenter: 'Data center', power: 'Power station', waterworks: 'Water works', landfill: 'Landfill', sewage: 'Sewage works', wind: 'Wind farm', solar: 'Solar farm', hydro: 'Hydro dam', recycling: 'Recycling centre', incinerator: 'Waste-to-energy plant', primary: 'Elementary school', college: 'Community college', farm: 'Farm', smalloffice: 'Small offices', storefront: 'Storefronts', walkup: 'Walk-up apartments', police: 'Police station', fire: 'Fire station', hospital: 'Hospital', cemetery: 'Cemetery', park: 'Park', sportsfield: 'Sports fields', stadium: 'Stadium', cinema: 'Cinema', amusement: 'Amusement park', parking: 'Parking lot', parkinglarge: 'Big parking lot', garage: 'Parking garage' };
+const KIND_NAMES: Record<string, string> = { house: 'Home', rowhouse: 'Rowhouse block', apartments: 'Apartment block', megamart: 'Supercenter', office: 'Office park', tower: 'Office tower', strip: 'Strip mall', shops: 'Shop row', burger: 'Fast food', gas: 'Gas station', school: 'High school', warehouse: 'Warehouse', factory: 'Factory', datacenter: 'Data center', mine: 'Mine', forestry: 'Logging camp', seaport: 'Cargo port', railyard: 'Freight rail yard', airport: 'Airport', power: 'Power station', waterworks: 'Water works', landfill: 'Landfill', sewage: 'Sewage works', wind: 'Wind farm', solar: 'Solar farm', hydro: 'Hydro dam', recycling: 'Recycling centre', incinerator: 'Waste-to-energy plant', primary: 'Elementary school', college: 'Community college', farm: 'Farm', smalloffice: 'Small offices', storefront: 'Storefronts', walkup: 'Walk-up apartments', police: 'Police station', fire: 'Fire station', hospital: 'Hospital', cemetery: 'Cemetery', park: 'Park', sportsfield: 'Sports fields', stadium: 'Stadium', cinema: 'Cinema', amusement: 'Amusement park', parking: 'Parking lot', parkinglarge: 'Big parking lot', garage: 'Parking garage' };

@@ -37,6 +37,7 @@ import { View } from './render/view';
 import { Daylight, type DaylightMode } from './render/daylight';
 import { forgetUnusedSamples, Streetlights } from './render/streetlights';
 import { Life } from './render/life';
+import { Freight } from './render/freight';
 import { nextTheme } from './render/themes';
 import { parkedById } from './sim/report';
 import type { FromWorker, ToWorker } from './sim/worker';
@@ -234,6 +235,9 @@ view.scene.add(streetlights.group);
 // People on the sidewalks, boats on the water, smoke from the chimneys.
 const life = new Life();
 view.scene.add(life.group);
+// Ships coming into the ports, planes into the airports, trains round the railways (see render/freight.ts).
+const freight = new Freight();
+view.scene.add(freight.group);
 const LIGHT_MODES: DaylightMode[] = ['cycle', 'day', 'night'];
 try { const m = localStorage.getItem('daylight') as DaylightMode | null; if (m && LIGHT_MODES.includes(m)) daylight.mode = m; } catch { /* (no storage) */ }
 window.addEventListener('keydown', (e: KeyboardEvent) => {
@@ -286,6 +290,7 @@ function terrainChanged(): void {
   murk.update(world.buildings.values());
   trees.update(world.net, world.buildings, world.version, undefined, bareGround());
   life.updateWater();
+  freight.update(world.buildings.values(), world.routes); // (ships find their way in again)
   minimap.invalidate();
   view.invalidate();
 }
@@ -367,6 +372,7 @@ worker.onmessage = (e: MessageEvent<FromWorker>) => {
   } else if (m.type === 'stats') {
     hud.stats = m.stats;
     scenarioTick(false);
+    hud.supply = m.supply;
     hud.parked = parkedById(m.buildingIds, m.occupancy);
     hud.edgeRatio = m.edgeRatio;
     hud.edgeVol = m.edgeVol;
@@ -484,6 +490,7 @@ world.onChange = () => {
   view.scene.add(signs);
   streetlights.update(snap);
   life.update(snap, world.buildings.values());
+  freight.update(world.buildings.values(), world.routes);
   forgetUnusedSamples();
   drawDistricts();
   overlayStale = true;
@@ -790,6 +797,7 @@ function frame(now: number) {
   if (daylight.update(clockNow(), view.post.uniforms, view.renderer)) view.invalidate();
   streetlights.frame(view.zoom);
   life.frame(dt, moving, view.zoom);
+  freight.frame(dt, moving, view.zoom);
   const wrecking = demolitions.tick(now);
   const building = constructions.tick(now);
   if (view.frame(moving || wrecking || building || turning)) frames++;
@@ -806,4 +814,4 @@ function frame(now: number) {
 }
 requestAnimationFrame(frame);
 
-Object.assign(window, { game: { world, view, tools, cars, buses, trucks, water, waterMesh, hillMesh, drawPlots, drawZones, rebuilt, roads, lots, worker, hud, signals, trees, demolitions, constructions, minimap, daylight, streetlights, life } });
+Object.assign(window, { game: { world, view, tools, cars, buses, trucks, water, waterMesh, hillMesh, drawPlots, drawZones, rebuilt, roads, lots, worker, hud, signals, trees, demolitions, constructions, minimap, daylight, streetlights, life, freight } });

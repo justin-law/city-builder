@@ -1,7 +1,7 @@
 import { bez, closest, cubicLength, tangent, type Cubic, type V2 } from '../net/geometry';
 import { BRIDGES, type BridgeChoice, type BridgeStyle } from '../net/bridges';
 import { ROAD_TYPES, type RoadTypeId } from '../net/roadTypes';
-import { blocked, type BuildingKind, centreOf, isUtility, KINDS } from '../world/buildings';
+import { blocked, type BuildingKind, centreOf, isTerminal, isUtility, KINDS } from '../world/buildings';
 import { bridgeCost, fmt, RATES, roadCost, tunnelCost } from '../world/economy';
 import { INTERCHANGES, type InterchangeKind, type Plan } from '../world/interchange';
 import { planConnection } from '../world/autoInterchange';
@@ -37,7 +37,7 @@ export type Command =
   | { t: 'interchange'; kind: InterchangeKind; p: V2; flip: boolean; scale: number; lanes?: 1 | 2 }
   /** Ramps worked out between the roads at these points (an experiment: world/autoInterchange.ts). */
   | { t: 'connect'; picks: V2[]; loops: boolean; scale: number; lanes?: 1 | 2 }
-  | { t: 'route'; stops: V2[]; tram?: boolean; metro?: boolean }
+  | { t: 'route'; stops: V2[]; tram?: boolean; metro?: boolean; rail?: boolean }
   | { t: 'bus'; route: number; act: 'add' | 'remove' | 'delete' }
   /** Add a stop to a route at p, or remove the stop there. */
   | { t: 'stop'; route: number; p: V2; add: boolean }
@@ -68,10 +68,11 @@ const PLACE_ZONE: Partial<Record<BuildingKind, ZoneId | null>> = {
   police: null, fire: null, hospital: null, cemetery: null, park: null, sportsfield: null, stadium: null, cinema: null, amusement: null, parking: null, parkinglarge: null, garage: null,
   house: 'res-low', rowhouse: 'res-med', walkup: 'res-med', apartments: 'res-high', tower: 'office', school: null,
   megamart: 'com-med', strip: 'com-med', shops: 'com-low', storefront: 'com-low', burger: 'com-low', gas: 'com-low',
-  office: 'office', smalloffice: 'office', warehouse: 'industrial', factory: 'industrial', datacenter: 'industrial',
+  office: 'office', smalloffice: 'office', warehouse: 'industrial', factory: 'industrial', datacenter: 'industrial', mine: 'industrial', forestry: 'industrial',
+  seaport: null, railyard: null, airport: null,
 };
 /** What placing a building by hand costs: utilities their price, a business the incentive that brings it in ahead of demand. */
-export const placeCost = (kind: BuildingKind) => (isUtility(kind) ? KINDS[kind].cost : Math.max(50_000, KINDS[kind].cost * 5));
+export const placeCost = (kind: BuildingKind) => (isUtility(kind) || isTerminal(kind) ? KINDS[kind].cost : Math.max(50_000, KINDS[kind].cost * 5));
 export const ROUNDABOUT_COST = 150_000;
 /** What + Lane / − Lane says it did. */
 export const laneNote = (type: RoadTypeId, lanes: number, adding: boolean, cost = '') =>
@@ -349,7 +350,7 @@ export function applyCommand(w: World, cmd: Command): Result {
       return yes(`${name} built for $${fmt(cost.build)}${influence ? ` and ${influence} influence` : ''}${gone ? `, ${gone} building${gone > 1 ? 's' : ''} bought out ($${fmt(cost.buyouts)})` : ''}.`);
     }
     case 'route': {
-      const metro = !!cmd.metro, tram = !metro && !!cmd.tram, mode = metro ? 'metro' : tram ? 'tram' : 'bus', what = MODES[mode].line;
+      const rail = !!cmd.rail, metro = rail || !!cmd.metro, tram = !metro && !!cmd.tram, mode = rail ? 'rail' : metro ? 'metro' : tram ? 'tram' : 'bus', what = MODES[mode].line;
       if (!Array.isArray(cmd.stops) || cmd.stops.length < 2 || cmd.stops.length > 24 || !cmd.stops.every(finite)) return no(`A ${what} needs between 2 and 24 stops.`);
       if (w.routes.filter((r) => r.owner === plots.me).length >= MAX_ROUTES) return no(`You already run ${MAX_ROUTES} bus routes and tram lines.`);
       if (!plots.owned.size) return no('You have no land yet. Claim a plot first (Plots).');
@@ -368,10 +369,10 @@ export function applyCommand(w: World, cmd: Command): Result {
       const { vehicles: buses, cost } = openLine(stops, mode, net);
       const money = short(cost);
       if (money) return no(money);
-      const r = w.addRoute(stops, buses, tram, metro);
+      const r = w.addRoute(stops, buses, tram, metro, rail);
       r.owner = plots.me;
       plots.cash -= cost;
-      return yes(`${r.name} opened: ${stops.length} ${MODES[mode].stop}s, ${buses} ${vehicleWord(mode, buses)} ($${fmt(cost)}${metro ? ' with the tunnels' : tram ? ' with the track' : ''}, then $${fmt(perRealHour(buses * vehiclePerDay(mode)))} an hour to run). ${metro ? 'Down it goes.' : tram ? 'The streetcar is back.' : "The car dealers' association is concerned."}`, () => {
+      return yes(`${r.name} opened: ${stops.length} ${MODES[mode].stop}s, ${buses} ${vehicleWord(mode, buses)} ($${fmt(cost)}${rail ? ' with the track' : metro ? ' with the tunnels' : tram ? ' with the track' : ''}, then $${fmt(perRealHour(buses * vehiclePerDay(mode)))} an hour to run). ${rail ? 'All aboard.' : metro ? 'Down it goes.' : tram ? 'The streetcar is back.' : "The car dealers' association is concerned."}`, () => {
         if (!w.routes.includes(r)) return 'That route is already gone.';
         w.removeRoute(r.id);
         plots.cash += cost;

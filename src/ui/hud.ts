@@ -1,6 +1,7 @@
 import { citizenName, residentKey, type CitizenInfo } from '../sim/citizens';
 import { POLICIES, POLICY_ORDER, type PolicyId } from '../world/districts';
 import { MODES, modeOf, vehiclePerDay, vehiclePrice, vehicleWord } from '../world/trams';
+import { GOOD_NAMES, GOODS, LOCAL_SUPPLY, PER_VISIT, RAW, REPORT, ROLES, WARES } from '../sim/supply';
 import { ZONE_ORDER, ZONES, type ZoneId } from '../world/zoning';
 import type { FoliageKind } from '../world/foliage';
 import { BRIDGES, type BridgeStyle } from '../net/bridges';
@@ -9,7 +10,7 @@ import { JUNCTION_TOOLS, type JunctionTool, type Tools, type ToolId } from '../i
 import { ROAD_TYPES, dirLanes, isOneWay, type RoadTypeId } from '../net/roadTypes';
 import type { SimStats } from '../sim/traffic';
 import type { JunctionInfo } from '../sim/report';
-import { brandOf, type Building, type BuildingKind, centreOf, isParking, isUtility, KINDS, PARKING_REACH } from '../world/buildings';
+import { brandOf, type Building, type BuildingKind, centreOf, isParking, isTerminal, isUtility, KINDS, PARKING_REACH } from '../world/buildings';
 import { buildingThumbs } from './thumbs';
 import { INTERCHANGES, type InterchangeKind } from '../world/interchange';
 import { CLOCK_SCALE, LEVEL_NAMES, MAX_LEVEL } from '../config';
@@ -42,7 +43,8 @@ const BUILD_SECTIONS: { name: string; blurb: string; icon: string; kinds: (Build
   { name: 'Homes', blurb: 'Houses and apartments', icon: '<path d="M3 9.500 10 3l7 6.500"/><path d="M5 8.500V17h10V8.500"/><path d="M8.500 17v-5h3v5"/>', kinds: ['subdivide', 'house', 'rowhouse', 'walkup', 'apartments'] },
   { name: 'Shops', blurb: 'Shops, food and fuel', icon: '<path d="M4 7h12l-1 10H5z"/><path d="M7 7V5.500a3 3 0 0 1 6 0V7"/>', kinds: ['storefront', 'shops', 'burger', 'gas', 'strip', 'megamart'] },
   { name: 'Offices', blurb: 'Offices and towers', icon: '<rect x="4.500" y="2.500" width="11" height="15" rx="1"/><path d="M7.500 6h1.500M11 6h1.500M7.500 9.500h1.500M11 9.500h1.500M7.500 13h1.500M11 13h1.500"/>', kinds: ['smalloffice', 'office', 'tower'] },
-  { name: 'Industry', blurb: 'Warehouses, factories and data centers', icon: '<path d="M2.500 17V9l5 3V9l5 3V4h4v13z"/>', kinds: ['warehouse', 'factory', 'datacenter'] },
+  { name: 'Industry', blurb: 'Mines and logging camps for raw materials, factories, warehouses and data centers', icon: '<path d="M2.500 17V9l5 3V9l5 3V4h4v13z"/>', kinds: ['mine', 'forestry', 'factory', 'warehouse', 'datacenter'] },
+  { name: 'Terminals', blurb: 'Ports, freight rail yards and airports: freight and people in and out of the map', icon: '<path d="M10 2.500v12"/><path d="M4 11c0 3.500 2.700 5.500 6 5.500s6-2 6-5.500"/><path d="M7 6h6"/><circle cx="10" cy="3.500" r="1.200"/>', kinds: ['seaport', 'railyard', 'airport'] },
 ];
 
 /** What each utility is like to live near (the Build menu's tooltip). */
@@ -51,6 +53,14 @@ const UTILITY_NOTE: Partial<Record<BuildingKind, string>> = {
   waterworks: 'Clean. Farms need water too.', sewage: 'Smells a little and soils the ground nearby; without one, sewage soaks into the ground round the homes.',
   landfill: 'Pollutes the air and the ground.', recycling: 'Clean, a little noisy.', incinerator: 'Burns rubbish and makes some power. Smoky.',
   datacenter: 'Few jobs, and a huge draw on power and water. Its warm outflow turns nearby rivers and lakes murky, and its fans hum.',
+  mine: 'Digs ore, and its trucks take it to the factories. Dusty and loud: it fouls the ground round it.',
+  forestry: 'Fells and saws timber, and its trucks take it to the factories. A little noisy.',
+  farm: 'Grows crops, and its truck takes them to the factories.',
+  factory: 'Makes goods from crops, ore and timber its trucks fetch (slowly, without them), and sends them to the warehouses.',
+  warehouse: 'Stocks the shops: its trucks fetch goods from the factories and deliver them. Shops with empty shelves sell nothing.',
+  seaport: 'It has to back onto water ships can reach from the sea. Ships call every few hours: they take away what trucks bring, and bring in what the town lacks. People drive here to take the ferry.',
+  railyard: 'Freight goes by the rail line through it: put a station of a railway (or subway) line within 400 m. A line that reaches the edge of the map trades with the rest of the country; otherwise it carries freight between the yards along it.',
+  airport: 'Planes bring in goods the town is short of, and fly out what it makes. People drive here to fly away. Huge, and loud.',
 };
 /** What a plant supplies, in words: "power for 1,600 households". */
 const supplies = (kind: BuildingKind) => (Object.entries(SUPPLY[kind] ?? {}) as [Utility, number][]).map(([u, n]) => `${UTILITIES[u].name.toLowerCase()} for ${n.toLocaleString()} households`).join(' and ');
@@ -89,6 +99,8 @@ function unlockLabel(key: string): string {
 export class Hud {
   private toastTimer = 0;
   stats: SimStats | null = null;
+  /** What each building has in stock, from the simulation (see sim/supply.ts: Supply.report). */
+  supply: Float32Array | null = null;
   /** Cars parked at each building, by id: from the worker, or online from the server (buildings in view only). */
   parked = new Map<number, number>();
   edgeRatio: Float32Array | null = null;
@@ -398,6 +410,7 @@ export class Hud {
     for (const [id, t] of Object.entries(INTERCHANGES)) tile('ixTools', 'ix', id, `<b>${t.name}</b><small>interchange</small>`, `${t.blurb} (Or use Connect, and the ramps are worked out for you.)`);
     tile('transitTools', 'tool', 'busRoute', `<b>Bus route</b><small>$${fmt(RATES.bus)} a bus</small>`, 'Click stops along roads, then the first stop again to close the loop');
     tile('transitTools', 'tool', 'metroLine', `<b>Subway</b><small>$${fmt(RATES.metroStation)} a station + tunnel</small>`, 'Click stations anywhere on land, then the first one again to close the loop. The trains run underground, out of the traffic, and people walk up to 800 m to a station: the way to take cars off the roads where homes and jobs are dense.');
+    tile('transitTools', 'tool', 'railLine', `<b>Railway</b><small>$${fmt(RATES.railStation)} a station + track</small>`, 'Click stations anywhere, then the first one again to close the loop. Trains run on their own track above ground, carrying people (who walk up to 800 m to a station) and freight: a freight rail yard within 400 m of a station sends goods along the line, to the other yards on it, and off the map if a station stands near the edge (the main line).');
     tile('transitTools', 'tool', 'tramRoute', `<b>Tram line</b><small>$${fmt(RATES.tram)} a tram + track</small>`, 'Click stops along roads, then the first stop again to close the loop. Rails are laid in the road between stops. A tram carries three busloads, and people who would not take the bus will ride it.');
     const jCost: Record<string, string> = { signal: `$${fmt(RATES.signals)}`, priority: 'free', stop: 'free', roundabout: `$${fmt(roundaboutCost(1))}`, bigRoundabout: `$${fmt(roundaboutCost(2))}` };
     for (const [id, t] of Object.entries(JUNCTION_TOOLS)) tile('junctionTools', 'tool', id, `<b>${t.label}</b><small>${jCost[id]}</small>`, t.title);
@@ -416,11 +429,12 @@ export class Hud {
       cats.appendChild(t);
       for (const kind of c.kinds) {
         const info = kind === 'subdivide' ? null : KINDS[kind], n = info?.households ?? 0;
-        const size = !info ? 'houses on a road' : isUtility(kind as BuildingKind) ? `$${fmt(info.cost)}` : n ? `${n} ${n === 1 ? 'home' : 'homes'}` : `${info.jobs} jobs`;
+        const size = !info ? 'houses on a road' : isUtility(kind as BuildingKind) || isTerminal(kind as BuildingKind) ? `$${fmt(info.cost)}` : n ? `${n} ${n === 1 ? 'home' : 'homes'}` : `${info.jobs} jobs`;
         const perk = info ? PERKS[kind as BuildingKind] : undefined;
         const good = perk ? ` Homes within ${metres(perk.within * FULL_SHARE)}: +${perk.points} desirability, fading to nothing at ${metres(perk.within)}${perk.beside ? ` (but ${perk.beside.points} within ${perk.beside.within} m)` : ''}.` : '';
         const title = !info ? 'Click a road to line both sides with houses (and zone it low-density residential)'
           : isUtility(kind as BuildingKind) ? `$${fmt(info.cost)} to build, $${fmt(RATES.utility[kind as BuildingKind] ?? 0)} a game day to run. Supplies ${supplies(kind as BuildingKind)}, wherever it stands: homes don't need to be near it. ${UTILITY_NOTE[kind as BuildingKind] ?? ''}`
+          : isTerminal(kind as BuildingKind) ? `$${fmt(info.cost)} to build; ${info.jobs} jobs. ${UTILITY_NOTE[kind as BuildingKind] ?? ''}`
           : `${size}.${good}${UTILITY_NOTE[kind as BuildingKind] ? ` ${UTILITY_NOTE[kind as BuildingKind]}` : ''}${isParking(kind as BuildingKind) ? ` Buildings within ${PARKING_REACH} m use it when their own spaces are full: tarmac is laid across to them.` : ''} Free in a sandbox; online, $${fmt(placeCost(kind as BuildingKind))}${perk ? '' : ' to bring it in ahead of demand'}.`;
         tile('placeTools', 'tool', kind, `<span class="frame"><img alt="" data-pic="${kind === 'subdivide' ? 'house' : kind}"></span><b>${info ? info.name : 'Subdivision'}</b><small>${size}</small>`, title);
         ($('placeTools').lastElementChild as HTMLElement).dataset.shelf = String(k);
@@ -471,7 +485,7 @@ export class Hud {
       case 'road': case 'addLane': case 'removeLane': case 'oneWay': case 'interchange': case 'connect': return 'roads';
       case 'zone': case 'district': return 'zones';
       case 'signal': case 'priority': case 'stop': case 'roundabout': case 'bigRoundabout': return 'junctions';
-      case 'busRoute': case 'tramRoute': case 'metroLine': case 'stopAdd': case 'stopRemove': return 'transit';
+      case 'busRoute': case 'tramRoute': case 'metroLine': case 'railLine': case 'stopAdd': case 'stopRemove': return 'transit';
       case 'fill': case 'dig': case 'raise': case 'lower': case 'plant': return 'terrain';
       case 'claim': return 'land';
       case 'bulldoze': return 'bulldoze';
@@ -943,11 +957,11 @@ export class Hud {
         <p class="hint" style="margin-top:8px">Per hour of real time, from the land you hold: taxes from the buildings on it, upkeep for the roads on it (shared roads are free). Your town keeps earning for ${MONEY.idleSeconds / 60} minutes after you leave, then waits for you.</p>`;
       return;
     }
-    const row = (label: string, k: keyof Ledger, minus = false) => `<tr><td>${label}</td><td class="n${minus ? ' minus' : ''}">${minus ? '−' : ''}$${fmt(e.today[k])}</td><td class="n${minus ? ' minus' : ''}">${e.yesterday ? `${minus ? '−' : ''}$${fmt(e.yesterday[k])}` : '–'}</td></tr>`;
+    const row = (label: string, k: keyof Ledger, minus = false) => `<tr><td>${label}</td><td class="n${minus ? ' minus' : ''}">${minus ? '−' : ''}$${fmt(e.today[k] ?? 0)}</td><td class="n${minus ? ' minus' : ''}">${e.yesterday ? `${minus ? '−' : ''}$${fmt(e.yesterday[k] ?? 0)}` : '–'}</td></tr>`;
     const upkeep = e.upkeepPerDay(this.world.net);
     $('ledger').innerHTML = `<h3>City budget</h3>
       <table><tr><td></td><td class="n"><b>Today</b></td><td class="n"><b>Yesterday</b></td></tr>
-      ${row('Property tax', 'property')}${this.world.career ? row('Highway tolls', 'tolls') : ''}${this.world.routes.length ? row('Bus fares', 'fares') : ''}${row('Sales tax', 'sales')}${row('Fuel tax', 'fuel')}${row('Corporate deals', 'deals')}
+      ${row('Property tax', 'property')}${this.world.career ? row('Highway tolls', 'tolls') : ''}${this.world.routes.length ? row('Bus fares', 'fares') : ''}${row('Sales tax', 'sales')}${row('Fuel tax', 'fuel')}${row('Corporate deals', 'deals')}${e.today.trade || e.yesterday?.trade ? row('Freight duty', 'trade') : ''}
       ${row('Road upkeep', 'upkeep', true)}${this.world.routes.length ? row('Transit service', 'transit', true) : ''}${row('Construction', 'construction', true)}${row('Buyouts', 'buyouts', true)}
       <tr class="sum"><td>Net</td><td class="n">$${fmt(ledgerNet(e.today))}</td><td class="n">${e.yesterday ? `$${fmt(ledgerNet(e.yesterday))}` : '–'}</td></tr></table>
       <p class="hint" style="margin-top:8px">Upkeep runs $${fmt(upkeep)} a day for every lane you've ever built. Approval: commuters ${Math.round(e.parts.commuters)}, neighbourhoods ${Math.round(e.parts.neighbourhoods)}, business ${Math.round(e.parts.business)}, surroundings ${Math.round(e.parts.surroundings)}.</p>`;
@@ -1022,6 +1036,17 @@ export class Hud {
     }
     $('ridersStat').classList.toggle('hidden', !this.world.routes.length);
     if (s) $('statRiders').textContent = `${(s.riding + s.waiting).toLocaleString()}`;
+    // The supply chain (see sim/supply.ts).
+    const fr = s?.freight, n = (v: number) => Math.round(v).toLocaleString();
+    $('freightStat').classList.toggle('hidden', !fr || fr.delivered + fr.imports + fr.exports < 0.5);
+    $('shelvesStat').classList.toggle('hidden', !fr?.shops);
+    $('travelStat').classList.toggle('hidden', !fr?.travellers);
+    if (fr) {
+      $('statFreight').textContent = `${n(fr.delivered)} · ${n(fr.imports)} · ${n(fr.exports)}`;
+      $('statShelves').textContent = `${fr.bare} of ${fr.shops}`;
+      $('statShelves').classList.toggle('up', fr.bare > 0);
+      $('statTravel').textContent = fr.travellers.toLocaleString();
+    }
     const e = this.world.economy;
     const cash = this.money ? this.money.cash : e.cash;
     // What the treasury is doing: per real hour online, yesterday's balance alone.
@@ -1081,6 +1106,40 @@ export class Hud {
     this.inspect();
   }
 
+  /** For a building in the supply chain: what it has in stock, what its trucks do, and what it lacks. */
+  private supplyRows(b: Building): string {
+    const r = ROLES[b.kind];
+    if (!r || !this.supply) return ''; // (online, the server keeps the stock to itself for now)
+    const idx = [...this.world.buildings.keys()].indexOf(b.id); // (the simulation lists buildings in the world's order)
+    const s = this.supply, at = (k: number) => (s && s.length >= (idx + 1) * REPORT ? s[idx * REPORT + k] : 0);
+    const loads = (n: number) => `${n < 9.95 ? n.toFixed(1) : Math.round(n)}`;
+    const row = (label: string, v: string) => `<div class="row"><span>${label}</span><b>${v}</b></div>`;
+    const hint = (t: string) => `<p class="hint">${t}</p>`;
+    const trucks = b.spaces.filter((sp) => sp.truck === 2).length;
+    let out = trucks ? row('Trucks', `${trucks}`) : '';
+    if (r.makes !== undefined) {
+      const g = GOODS[r.makes];
+      out += row(`${GOOD_NAMES[g]} ready to go`, `${loads(at(r.makes))} of ${r.cap} loads`)
+        + hint(`Its truck${trucks === 1 ? '' : 's'} take${trucks === 1 ? 's' : ''} the ${g} to the factories, or to a port, rail yard or airport to sell beyond the map. When it is full, it stops.`);
+    } else if (r.factory) {
+      const raw = RAW.reduce((m, g) => m + at(g), 0);
+      out += row('Crops, ore and timber', `${loads(raw)} of ${r.cap} loads`) + row('Goods made', `${loads(at(WARES))} of ${r.cap} loads`);
+      if (raw < 0.05) out += hint(`Nothing coming in to make goods from: it gets by on what local suppliers have, at ${Math.round(LOCAL_SUPPLY * 100)}% of its pace. Farms, a mine or a logging camp would keep it busy.`);
+    } else if (r.store) out += row('Goods in stock', `${loads(at(WARES))} of ${r.cap} loads`) + hint('Its trucks fetch goods from the factories (or the terminals) and stock the shops.');
+    else if (r.shop) {
+      out += row('Shelves', `${Math.round((at(WARES) / r.cap) * 100)}% stocked`);
+      if (at(WARES) < PER_VISIT * 5) out += hint('The shelves are bare: customers are turned away, and pay no sales tax. Warehouses keep the shops stocked.');
+    } else if (r.gate) {
+      const link = at(6);
+      out += row('Brought in, waiting for trucks', `${loads(GOODS.reduce((m, _, g) => m + at(g), 0))} loads`) + row('Waiting to go out', `${loads(at(4))} loads`);
+      out += hint(link === 1 ? `${b.kind === 'seaport' ? 'Ships call' : b.kind === 'airport' ? 'Planes land' : 'Trains call'} every few hours: they take away what the trucks bring, and bring in what the town is short of.`
+        : link === 2 ? "Its rail line doesn't reach the edge of the map, so its trains carry freight between the yards along it. A station near the edge joins the main line."
+        : b.kind === 'seaport' ? "Ships can't reach it from the sea."
+        : 'No freight trains: put a station of a railway (or subway) line within 400 m, and run the line to the edge of the map or to another yard.');
+    }
+    return out;
+  }
+
   /** For a home: the services and leisure it has in reach, and what is missing (so a mayor can see what to build). */
   private perkRows(b: Building): string {
     const at = perksAt(centreOf(b), nearOf(this.world.buildings.values()));
@@ -1112,7 +1171,7 @@ export class Hud {
         <div class="row"><span>Households with a place</span><b>${Math.round(L.education[b.kind === 'school' ? 'high' : b.kind] * 100)}%</b></div>` : '')
         + (b.kind === 'farm' ? `<div class="row"><span>Harvest</span><b>${Math.round(harvest(L.coverage('water'), L.groundAt(centreOf(b))) * 100)}%</b></div>` : '');
       const soil = L.groundAt(centreOf(b)), noise = L.noiseAt(centreOf(b));
-      this.onInfo(`<h3>${name}</h3>${home}${serves}${gives}
+      this.onInfo(`<h3>${name}</h3>${home}${serves}${this.supplyRows(b)}${gives}
         <div class="row"><span>Air</span><b>${air < 0.05 ? 'Clean' : air < 0.25 ? 'Hazy' : air < 0.6 ? 'Polluted' : 'Foul'}</b></div>
         <div class="row"><span>Ground</span><b>${soil < 0.05 ? 'Clean' : soil < 0.3 ? 'Tainted' : soil < 0.6 ? 'Polluted' : 'Poisoned'}</b></div>
         <div class="row"><span>Noise</span><b>${noise < 0.05 ? 'Quiet' : noise < 0.3 ? 'Some' : noise < 0.6 ? 'Loud' : 'Deafening'}</b></div>
@@ -1147,7 +1206,7 @@ export class Hud {
       const r = w.routes.find((x) => x.id === sel.route);
       if (!r) { this.onInfo(null); return; }
       const md = modeOf(r), M = MODES[md], V = M.one[0].toUpperCase() + M.one.slice(1), perDay = r.buses * vehiclePerDay(md);
-      this.onInfo(`<h3 style="color:${r.color}">${r.name}</h3><p class="hint">${md === 'metro' ? 'Trains run the loop underground, out of the traffic' : md === 'tram' ? 'Trams run the loop on rails in the road' : 'Buses run the loop in order'}, stopping at every ${M.stop}. People within ${M.walk} m walk to the nearest ${M.stop}.</p>
+      this.onInfo(`<h3 style="color:${r.color}">${r.name}</h3><p class="hint">${md === 'rail' ? 'Trains run the loop on their own track, carrying people and the freight of any rail yard by a station' : md === 'metro' ? 'Trains run the loop underground, out of the traffic (and the freight of any rail yard by a station)' : md === 'tram' ? 'Trams run the loop on rails in the road' : 'Buses run the loop in order'}, stopping at every ${M.stop}. People within ${M.walk} m walk to the nearest ${M.stop}.</p>
         <div class="row"><span>Stops</span><b>${r.stops.length}</b></div>
         <div class="row"><span>${M.many[0].toUpperCase() + M.many.slice(1)}</span><b>${r.buses}</b></div>
         <div class="row"><span>Rides so far</span><b>${(this.lineRides.get(r.id) ?? 0).toLocaleString()}</b></div>

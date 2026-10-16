@@ -33,11 +33,11 @@ export const POLL_CELL = 100;
 /** How far the wind carries a plume east of its source, as a share of its radius. */
 const DRIFT = 0.45;
 /** Pollution sources: strength at the source, and reach in metres. */
-const SOURCES: Partial<Record<BuildingKind, [number, number]>> = { factory: [1, 700], warehouse: [0.3, 380], power: [1.2, 900], landfill: [0.9, 600], incinerator: [0.8, 650], sewage: [0.25, 300] };
+const SOURCES: Partial<Record<BuildingKind, [number, number]>> = { factory: [1, 700], warehouse: [0.3, 380], power: [1.2, 900], landfill: [0.9, 600], incinerator: [0.8, 650], sewage: [0.25, 300], mine: [0.6, 500], seaport: [0.3, 450], airport: [0.4, 700] };
 /** Ground pollution sources, the same way (it doesn't drift). */
-const GROUND: Partial<Record<BuildingKind, [number, number]>> = { factory: [0.7, 420], datacenter: [0.15, 260], warehouse: [0.25, 260], landfill: [1, 480], sewage: [0.35, 260], incinerator: [0.3, 320], power: [0.3, 300], gas: [0.35, 110] };
+const GROUND: Partial<Record<BuildingKind, [number, number]>> = { factory: [0.7, 420], datacenter: [0.15, 260], warehouse: [0.25, 260], landfill: [1, 480], sewage: [0.35, 260], incinerator: [0.3, 320], power: [0.3, 300], gas: [0.35, 110], mine: [0.9, 420], railyard: [0.25, 260], seaport: [0.2, 260] };
 /** Noise sources. */
-const NOISE: Partial<Record<BuildingKind, [number, number]>> = { factory: [0.5, 260], datacenter: [0.35, 240], warehouse: [0.35, 220], power: [0.4, 250], incinerator: [0.4, 250], recycling: [0.3, 200], wind: [0.3, 260], amusement: [0.3, 250] };
+const NOISE: Partial<Record<BuildingKind, [number, number]>> = { factory: [0.5, 260], datacenter: [0.35, 240], warehouse: [0.35, 220], power: [0.4, 250], incinerator: [0.4, 250], recycling: [0.3, 200], wind: [0.3, 260], amusement: [0.3, 250], mine: [0.55, 320], forestry: [0.35, 240], seaport: [0.4, 320], railyard: [0.5, 340], airport: [0.8, 1100] };
 
 /**
  * Hills stand in the way of smoke and noise. How much of what spreads from (x, y) gets to (px, py): 1 with

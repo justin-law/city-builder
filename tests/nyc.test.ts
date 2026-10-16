@@ -8,6 +8,7 @@ import { buildNYC, buildRegion, DOWNTOWN } from '../src/world/region';
 import { fromSave, migrate, toSave, type SaveData } from '../src/world/save';
 import { coarseWater, waterDepth, waterTiles } from '../src/world/water';
 import { World } from '../src/world/world';
+import { linksOf, seaRoute, setOutsideLinks } from '../src/world/outside';
 
 const depth = (lon: number, lat: number) => { const p = fromLonLat(lon, lat); return waterDepth(p.x, p.y); };
 
@@ -139,5 +140,38 @@ describe('maps and old saves', () => {
     fromSave(JSON.parse(JSON.stringify(d)) as SaveData, new World());
     expect(mapId()).toBe('region');
     expect(MAP_HALF).toBe(5000);
+  });
+});
+
+describe('ships into New York', () => {
+  afterAll(() => { setOutsideLinks(null); setMap('region'); });
+
+  it('come in from the map\'s four ocean entries and sail on open water to berths all round the harbour', () => {
+    setMap('nyc');
+    setOutsideLinks(null);
+    const sea = linksOf('sea');
+    expect(sea.map((l) => l.name).sort()).toEqual(seaEntries().map((e) => e.name).sort());
+    expect(sea).toHaveLength(4);
+    const berths: [string, number, number][] = [
+      ['Port Newark', -74.145, 40.69], ['the Hudson piers', -74.012, 40.762], ['Red Hook', -74.022, 40.68],
+      ['the East River at the UN', -73.963, 40.749], ['the Kill van Kull', -74.11, 40.6425], ['Jamaica Bay', -73.85, 40.62],
+    ];
+    for (const [name, lon, lat] of berths) {
+      const p = fromLonLat(lon, lat);
+      expect(waterDepth(p.x, p.y), name).toBeGreaterThan(0);
+      const r = seaRoute(p);
+      expect(r, name).not.toBeNull();
+      // From an entry...
+      expect(Math.min(...sea.map((l) => Math.hypot(l.x - r![0].x, l.y - r![0].y))), name).toBeLessThan(200);
+      // ...to the berth, over water all the way.
+      expect(Math.hypot(r![r!.length - 1].x - p.x, r![r!.length - 1].y - p.y), name).toBeLessThan(160);
+      for (let k = 0; k < r!.length - 1; k++) {
+        const a = r![k], b = r![k + 1], n = Math.ceil(Math.hypot(b.x - a.x, b.y - a.y) / 20);
+        for (let q = 1; q < n; q++) expect(waterDepth(a.x + ((b.x - a.x) * q) / n, a.y + ((b.y - a.y) * q) / n), name).toBeGreaterThan(0);
+      }
+    }
+    // Inland water the sea does not reach: the Central Park Reservoir.
+    const pond = fromLonLat(-73.9625, 40.7855);
+    expect(seaRoute(pond)).toBeNull();
   });
 });
