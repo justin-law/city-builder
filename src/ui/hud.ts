@@ -1,6 +1,7 @@
 import { citizenName, residentKey, type CitizenInfo } from '../sim/citizens';
 import { POLICIES, POLICY_ORDER, type PolicyId } from '../world/districts';
 import { MODES, modeOf, vehiclePerDay, vehiclePrice, vehicleWord } from '../world/trams';
+import { GOOD_NAMES, GOODS, LOCAL_SUPPLY, PER_VISIT, RAW, REPORT, ROLES, WARES } from '../sim/supply';
 import { ZONE_ORDER, ZONES, type ZoneId } from '../world/zoning';
 import type { FoliageKind } from '../world/foliage';
 import { BRIDGES, type BridgeStyle } from '../net/bridges';
@@ -99,6 +100,8 @@ export class Hud {
   private toastTimer = 0;
   stats: SimStats | null = null;
   occupancy: Int32Array | null = null;
+  /** What each building has in stock, from the simulation (see sim/supply.ts: Supply.report). */
+  supply: Float32Array | null = null;
   edgeRatio: Float32Array | null = null;
   edgeVol: Float32Array | null = null;
   jDelay: Float32Array | null = null;
@@ -406,6 +409,7 @@ export class Hud {
     for (const [id, t] of Object.entries(INTERCHANGES)) tile('ixTools', 'ix', id, `<b>${t.name}</b><small>interchange</small>`, `${t.blurb} (Or use Connect, and the ramps are worked out for you.)`);
     tile('transitTools', 'tool', 'busRoute', `<b>Bus route</b><small>$${fmt(RATES.bus)} a bus</small>`, 'Click stops along roads, then the first stop again to close the loop');
     tile('transitTools', 'tool', 'metroLine', `<b>Subway</b><small>$${fmt(RATES.metroStation)} a station + tunnel</small>`, 'Click stations anywhere on land, then the first one again to close the loop. The trains run underground, out of the traffic, and people walk up to 800 m to a station: the way to take cars off the roads where homes and jobs are dense.');
+    tile('transitTools', 'tool', 'railLine', `<b>Railway</b><small>$${fmt(RATES.railStation)} a station + track</small>`, 'Click stations anywhere, then the first one again to close the loop. Trains run on their own track above ground, carrying people (who walk up to 800 m to a station) and freight: a freight rail yard within 400 m of a station sends goods along the line, to the other yards on it, and off the map if a station stands near the edge (the main line).');
     tile('transitTools', 'tool', 'tramRoute', `<b>Tram line</b><small>$${fmt(RATES.tram)} a tram + track</small>`, 'Click stops along roads, then the first stop again to close the loop. Rails are laid in the road between stops. A tram carries three busloads, and people who would not take the bus will ride it.');
     const jCost: Record<string, string> = { signal: `$${fmt(RATES.signals)}`, priority: 'free', stop: 'free', roundabout: `$${fmt(roundaboutCost(1))}`, bigRoundabout: `$${fmt(roundaboutCost(2))}` };
     for (const [id, t] of Object.entries(JUNCTION_TOOLS)) tile('junctionTools', 'tool', id, `<b>${t.label}</b><small>${jCost[id]}</small>`, t.title);
@@ -480,7 +484,7 @@ export class Hud {
       case 'road': case 'addLane': case 'removeLane': case 'oneWay': case 'interchange': case 'connect': return 'roads';
       case 'zone': case 'district': return 'zones';
       case 'signal': case 'priority': case 'stop': case 'roundabout': case 'bigRoundabout': return 'junctions';
-      case 'busRoute': case 'tramRoute': case 'metroLine': case 'stopAdd': case 'stopRemove': return 'transit';
+      case 'busRoute': case 'tramRoute': case 'metroLine': case 'railLine': case 'stopAdd': case 'stopRemove': return 'transit';
       case 'fill': case 'dig': case 'raise': case 'lower': case 'plant': return 'terrain';
       case 'claim': return 'land';
       case 'bulldoze': return 'bulldoze';
@@ -1031,6 +1035,17 @@ export class Hud {
     }
     $('ridersStat').classList.toggle('hidden', !this.world.routes.length);
     if (s) $('statRiders').textContent = `${(s.riding + s.waiting).toLocaleString()}`;
+    // The supply chain (see sim/supply.ts).
+    const fr = s?.freight, n = (v: number) => Math.round(v).toLocaleString();
+    $('freightStat').classList.toggle('hidden', !fr || fr.delivered + fr.imports + fr.exports < 0.5);
+    $('shelvesStat').classList.toggle('hidden', !fr?.shops);
+    $('travelStat').classList.toggle('hidden', !fr?.travellers);
+    if (fr) {
+      $('statFreight').textContent = `${n(fr.delivered)} · ${n(fr.imports)} · ${n(fr.exports)}`;
+      $('statShelves').textContent = `${fr.bare} of ${fr.shops}`;
+      $('statShelves').classList.toggle('up', fr.bare > 0);
+      $('statTravel').textContent = fr.travellers.toLocaleString();
+    }
     const e = this.world.economy;
     const cash = this.money ? this.money.cash : e.cash;
     // What the treasury is doing: per real hour online, yesterday's balance alone.
@@ -1090,6 +1105,39 @@ export class Hud {
     this.inspect();
   }
 
+  /** For a building in the supply chain: what it has in stock, what its trucks do, and what it lacks. */
+  private supplyRows(b: Building, idx: number): string {
+    const r = ROLES[b.kind];
+    if (!r || !this.supply) return ''; // (online, the server keeps the stock to itself for now)
+    const s = this.supply, at = (k: number) => (s && s.length >= (idx + 1) * REPORT ? s[idx * REPORT + k] : 0);
+    const loads = (n: number) => `${n < 9.95 ? n.toFixed(1) : Math.round(n)}`;
+    const row = (label: string, v: string) => `<div class="row"><span>${label}</span><b>${v}</b></div>`;
+    const hint = (t: string) => `<p class="hint">${t}</p>`;
+    const trucks = b.spaces.filter((sp) => sp.truck === 2).length;
+    let out = trucks ? row('Trucks', `${trucks}`) : '';
+    if (r.makes !== undefined) {
+      const g = GOODS[r.makes];
+      out += row(`${GOOD_NAMES[g]} ready to go`, `${loads(at(r.makes))} of ${r.cap} loads`)
+        + hint(`Its truck${trucks === 1 ? '' : 's'} take${trucks === 1 ? 's' : ''} the ${g} to the factories, or to a port, rail yard or airport to sell beyond the map. When it is full, it stops.`);
+    } else if (r.factory) {
+      const raw = RAW.reduce((m, g) => m + at(g), 0);
+      out += row('Crops, ore and timber', `${loads(raw)} of ${r.cap} loads`) + row('Goods made', `${loads(at(WARES))} of ${r.cap} loads`);
+      if (raw < 0.05) out += hint(`Nothing coming in to make goods from: it gets by on what local suppliers have, at ${Math.round(LOCAL_SUPPLY * 100)}% of its pace. Farms, a mine or a logging camp would keep it busy.`);
+    } else if (r.store) out += row('Goods in stock', `${loads(at(WARES))} of ${r.cap} loads`) + hint('Its trucks fetch goods from the factories (or the terminals) and stock the shops.');
+    else if (r.shop) {
+      out += row('Shelves', `${Math.round((at(WARES) / r.cap) * 100)}% stocked`);
+      if (at(WARES) < PER_VISIT * 5) out += hint('The shelves are bare: customers are turned away, and pay no sales tax. Warehouses keep the shops stocked.');
+    } else if (r.gate) {
+      const link = at(6);
+      out += row('Brought in, waiting for trucks', `${loads(GOODS.reduce((m, _, g) => m + at(g), 0))} loads`) + row('Waiting to go out', `${loads(at(4))} loads`);
+      out += hint(link === 1 ? `${b.kind === 'seaport' ? 'Ships call' : b.kind === 'airport' ? 'Planes land' : 'Trains call'} every few hours: they take away what the trucks bring, and bring in what the town is short of.`
+        : link === 2 ? "Its rail line doesn't reach the edge of the map, so its trains carry freight between the yards along it. A station near the edge joins the main line."
+        : b.kind === 'seaport' ? "Ships can't reach it from the sea."
+        : 'No freight trains: put a station of a railway (or subway) line within 400 m, and run the line to the edge of the map or to another yard.');
+    }
+    return out;
+  }
+
   /** For a home: the services and leisure it has in reach, and what is missing (so a mayor can see what to build). */
   private perkRows(b: Building): string {
     const at = perksAt(centreOf(b), nearOf(this.world.buildings.values()));
@@ -1122,7 +1170,7 @@ export class Hud {
         <div class="row"><span>Households with a place</span><b>${Math.round(L.education[b.kind === 'school' ? 'high' : b.kind] * 100)}%</b></div>` : '')
         + (b.kind === 'farm' ? `<div class="row"><span>Harvest</span><b>${Math.round(harvest(L.coverage('water'), L.groundAt(centreOf(b))) * 100)}%</b></div>` : '');
       const soil = L.groundAt(centreOf(b)), noise = L.noiseAt(centreOf(b));
-      this.onInfo(`<h3>${name}</h3>${home}${serves}${gives}
+      this.onInfo(`<h3>${name}</h3>${home}${serves}${this.supplyRows(b, idx)}${gives}
         <div class="row"><span>Air</span><b>${air < 0.05 ? 'Clean' : air < 0.25 ? 'Hazy' : air < 0.6 ? 'Polluted' : 'Foul'}</b></div>
         <div class="row"><span>Ground</span><b>${soil < 0.05 ? 'Clean' : soil < 0.3 ? 'Tainted' : soil < 0.6 ? 'Polluted' : 'Poisoned'}</b></div>
         <div class="row"><span>Noise</span><b>${noise < 0.05 ? 'Quiet' : noise < 0.3 ? 'Some' : noise < 0.6 ? 'Loud' : 'Deafening'}</b></div>
@@ -1157,7 +1205,7 @@ export class Hud {
       const r = w.routes.find((x) => x.id === sel.route);
       if (!r) { this.onInfo(null); return; }
       const md = modeOf(r), M = MODES[md], V = M.one[0].toUpperCase() + M.one.slice(1), perDay = r.buses * vehiclePerDay(md);
-      this.onInfo(`<h3 style="color:${r.color}">${r.name}</h3><p class="hint">${md === 'metro' ? 'Trains run the loop underground, out of the traffic' : md === 'tram' ? 'Trams run the loop on rails in the road' : 'Buses run the loop in order'}, stopping at every ${M.stop}. People within ${M.walk} m walk to the nearest ${M.stop}.</p>
+      this.onInfo(`<h3 style="color:${r.color}">${r.name}</h3><p class="hint">${md === 'rail' ? 'Trains run the loop on their own track, carrying people and the freight of any rail yard by a station' : md === 'metro' ? 'Trains run the loop underground, out of the traffic (and the freight of any rail yard by a station)' : md === 'tram' ? 'Trams run the loop on rails in the road' : 'Buses run the loop in order'}, stopping at every ${M.stop}. People within ${M.walk} m walk to the nearest ${M.stop}.</p>
         <div class="row"><span>Stops</span><b>${r.stops.length}</b></div>
         <div class="row"><span>${M.many[0].toUpperCase() + M.many.slice(1)}</span><b>${r.buses}</b></div>
         <div class="row"><span>Rides so far</span><b>${(this.lineRides.get(r.id) ?? 0).toLocaleString()}</b></div>

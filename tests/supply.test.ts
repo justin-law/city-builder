@@ -73,6 +73,21 @@ describe('the supply chain', () => {
     expect(s.totals.delivered).toBeCloseTo(load);
   });
 
+  it('brings in only what the town is short of', () => {
+    const B: SimBuilding[] = (['factory', 'seaport'] as BuildingKind[]).map((kind, k) => ({ id: k + 1, kind, x: k * 500, y: 0, households: 0, jobs: 10, spaces: [], access: null, linked: true }));
+    const s = new Supply();
+    s.reset(B, () => true, [], 0);
+    // An empty factory wants raw materials (its room shared between the three); nobody wants goods.
+    expect(s.shortage(CROPS)).toBeCloseTo(10 / 3);
+    expect(s.shortage(WARES)).toBe(0);
+    s.tick(0.01, 12 * 3600); // (a ship calls)
+    expect(s.calls.sea).toBe(1);
+    expect(s.totals.imports).toBeCloseTo(10, 0);
+    expect(s.stock[1 * G + WARES]).toBe(0);
+    // Now that it is on the quay, there is no shortage left to bring in.
+    expect(s.shortage(ORE)).toBeCloseTo(0);
+  });
+
   it('sends real trucks through the traffic: crops to the factory, goods to the warehouse and on to the shop', () => {
     const { net, bs } = strip([['farm', -1100], ['factory', -500], ['warehouse', 300], ['megamart', 1000]], 20);
     const sim = new TrafficSim();
@@ -84,7 +99,7 @@ describe('the supply chain', () => {
     run(sim, 5, 15, () => { loaded = Math.max(loaded, sim.loaded()); });
     const f = sim.stats().freight!;
     expect(loaded).toBeGreaterThan(0); // trucks were seen on the road with a load on
-    expect(f.delivered).toBeGreaterThan(3);
+    expect(f.delivered).toBeGreaterThan(12); // (six trucks here, each making trip after trip)
     expect(stock(sim, factory, CROPS) + stock(sim, factory, WARES)).toBeGreaterThan(0);
     expect(stock(sim, farm, CROPS)).toBeLessThan(6); // (the farm's crops went somewhere)
     expect(stock(sim, mart, WARES)).toBeGreaterThan(shelf0 * 0.8); // the shelves were kept stocked
@@ -240,5 +255,39 @@ describe('terminals', () => {
     let travellers = 0;
     for (let day = 0; day < 4; day++) { run(sim, day * 24, 24); travellers = sim.stats().freight!.travellers; }
     expect(travellers).toBeGreaterThan(0);
+  });
+});
+
+describe('railways', () => {
+  it('are subway lines above ground: stations anywhere, cheaper track, the same trains, kept in the save', async () => {
+    const { openLine, modeOf, MODES } = await import('../src/world/trams');
+    const { toSave, fromSave } = await import('../src/world/save');
+    const w = new World();
+    const r = w.addRoute([{ x: 0, y: 0 }, { x: 3000, y: 0 }], 2, false, true, true);
+    expect(r).toMatchObject({ metro: true, rail: true });
+    expect(r.name).toMatch(/Railway/);
+    expect(modeOf(r)).toBe('rail');
+    expect(MODES.rail.stop).toBe('station');
+    const stops = [{ x: 0, y: 0 }, { x: 3000, y: 0 }, { x: 3000, y: 3000 }];
+    expect(openLine(stops, 'rail').track).toBeLessThan(openLine(stops, 'metro').track);
+    expect(w.simData().routes![0]).toMatchObject({ metro: true, rail: true });
+    const back = new World();
+    fromSave(JSON.parse(JSON.stringify(toSave(w, 'sandbox', 6 * 3600))), back);
+    expect(back.routes[0]).toMatchObject({ metro: true, rail: true, name: r.name });
+  });
+
+  it('can be opened online, through a command', async () => {
+    const { applyCommand } = await import('../src/online/commands');
+    const { buildRegion } = await import('../src/world/region');
+    const w = new World();
+    buildRegion(w);
+    w.unlocks = {};
+    const p = w.plots!.as('ann');
+    w.plots!.claim(p.at({ x: -3750, y: 250 }));
+    w.plots!.cash = 1e9;
+    const r = applyCommand(w, { t: 'route', stops: [{ x: -3750, y: 300 }, { x: -4800, y: 0 }], metro: true, rail: true });
+    expect(r.ok).toBe(true);
+    expect(r.text).toMatch(/Railway/);
+    expect(w.routes.at(-1)).toMatchObject({ rail: true, metro: true, owner: 'ann' });
   });
 });

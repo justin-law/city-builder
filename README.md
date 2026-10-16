@@ -49,6 +49,8 @@ Online play, the server and deploying it: [docs/ONLINE.md](docs/ONLINE.md).
 | Check an interchange | Inspect a highway or ramp, then "Check interchange here": which movements work and which are missing |
 | Plots (The Region and online) | Plots tool: click a plot to claim it. You can only build on land you hold; what may be zoned depends on the distance from downtown |
 | Utilities (The Region and online) | Power station, Water works, Landfill: pick one, click near a road on your land |
+| Supply chain | Build, Industry: a Mine or Logging camp (farms grow on farmland) sends raw materials by truck to the factories; factories send goods to the warehouses; warehouse trucks stock the shops. Shops with bare shelves turn customers away and pay no sales tax. Inspect any of them for its stock |
+| Ports, rail yards, airports | Build, Terminals. A Cargo port goes on a road along a shore ships can reach from the sea; ships take away what trucks bring and bring in what the town lacks. A Freight rail yard trades along a Railway (Transit, Railway: a subway line above ground) with a station within 400 m of it: off the map if a station is near the edge, else with the other yards on the line. People drive to all three to go away for the day |
 | Menu | Save (autosaves daily), load, export/import a save file, unlimited money, or start a new game: Sandbox (Sprawlville), Career: Master Builder (Old Harbor), The Region, or a blank map. Play online is on the start screen |
 | Budget | Click the treasury for the daily ledger; corporate offers appear on the left |
 | Bus route | Bus route tool: click stops along roads, then the first stop again; inspect a stop to add buses |

@@ -31,7 +31,7 @@ import { smoothstep } from '../net/geometry';
 import type { View } from '../render/view';
 
 export type JunctionTool = 'signal' | 'priority' | 'stop' | 'roundabout' | 'bigRoundabout';
-export type ToolId = 'inspect' | 'fill' | 'dig' | 'raise' | 'lower' | 'plant' | 'district' | 'road' | 'interchange' | 'connect' | 'busRoute' | 'tramRoute' | 'metroLine' | 'stopAdd' | 'stopRemove' | 'addLane' | 'removeLane' | 'oneWay' | 'bulldoze' | 'subdivide' | 'zone' | 'claim' | JunctionTool | BuildingKind;
+export type ToolId = 'inspect' | 'fill' | 'dig' | 'raise' | 'lower' | 'plant' | 'district' | 'road' | 'interchange' | 'connect' | 'busRoute' | 'tramRoute' | 'metroLine' | 'railLine' | 'stopAdd' | 'stopRemove' | 'addLane' | 'removeLane' | 'oneWay' | 'bulldoze' | 'subdivide' | 'zone' | 'claim' | JunctionTool | BuildingKind;
 export const JUNCTION_TOOLS: Record<JunctionTool, { label: string; title: string }> = {
   signal: { label: 'Traffic lights', title: 'Click a junction: signals take turns by direction, timed to demand' },
   priority: { label: 'Priority road', title: 'Click a junction: the bigger road goes first, side streets wait for a gap' },
@@ -1211,16 +1211,18 @@ export class Tools {
         this.ev.onMessage(this.pts.length === 1 ? 'First stop placed. Add more stops, then click the first stop again to close the loop.' : `Stop ${this.pts.length} placed`);
         break;
       }
-      case 'metroLine': {
-        // A subway: stations anywhere on land, 150 m apart or more; click the first again to close the loop.
+      case 'metroLine': case 'railLine': {
+        // A subway (or a railway, the same above ground): stations anywhere on land, 150 m apart or more; click the
+        // first again to close the loop.
+        const rail = this.tool === 'railLine';
         if (this.pts.length >= 2 && Math.hypot(p.x - this.pts[0].x, p.y - this.pts[0].y) < 40) {
-          const { vehicles, cost } = openLine(this.pts, 'metro');
+          const { vehicles, cost } = openLine(this.pts, rail ? 'rail' : 'metro');
           const err = w.economy.trySpend(cost, 'construction');
           if (err) { this.ev.onMessage(err, true); break; }
-          const r = w.addRoute(this.pts, vehicles, false, true);
+          const r = w.addRoute(this.pts, vehicles, false, true, rail);
           this.pts = [];
           w.commit();
-          this.ev.onMessage(`${r.name} opened: ${r.stops.length} stations, ${vehicles} trains ($${fmt(cost)} with the tunnels). People within 800 m of a station leave the car at home.`);
+          this.ev.onMessage(`${r.name} opened: ${r.stops.length} stations, ${vehicles} trains ($${fmt(cost)} with the ${rail ? 'track' : 'tunnels'}). People within 800 m of a station leave the car at home${rail ? '; freight rail yards near a station send goods along it' : ''}.`);
           break;
         }
         const why = this.stationError(p);
@@ -1335,8 +1337,8 @@ export class Tools {
         send({ t: 'interchange', kind: this.ixKind, p, flip: this.ixFlip, scale: this.ixScale, lanes: this.rampLanes });
         return;
       }
-      case 'metroLine': {
-        if (this.pts.length >= 2 && Math.hypot(p.x - this.pts[0].x, p.y - this.pts[0].y) < 40) { send({ t: 'route', stops: this.pts, metro: true }); this.pts = []; return; }
+      case 'metroLine': case 'railLine': {
+        if (this.pts.length >= 2 && Math.hypot(p.x - this.pts[0].x, p.y - this.pts[0].y) < 40) { send({ t: 'route', stops: this.pts, metro: true, ...(this.tool === 'railLine' ? { rail: true } : {}) }); this.pts = []; return; }
         const why = this.stationError(p);
         if (why) { this.ev.onMessage(why, true); return; }
         this.pts.push({ x: Math.round(p.x), y: Math.round(p.y) });
@@ -1500,7 +1502,7 @@ export class Tools {
       }
       return;
     }
-    if (this.tool === 'metroLine') {
+    if (this.tool === 'metroLine' || this.tool === 'railLine') {
       for (const q of this.pts) this.marker(q, 0, HILITE, 6);
       const chain = [...this.pts, p];
       for (let k = 1; k < chain.length; k++) this.ribbonLevels(straight(chain[k - 1], chain[k]), 3, 0, 0, GOOD);

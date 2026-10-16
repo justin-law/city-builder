@@ -172,16 +172,17 @@ src/
                        living (pollution, desirability, income, utilities), plots (land, influence
                        and each player's money), treasury (who earns and pays what online),
                        goals (town tiers and residents' requests), interchange, water (and
-                       terraforming), save (with migrations), undo, career, and the starting maps
+                       terraforming), outside (the ways off the map: sea lanes, the main line, air corridors, as data),
+                       save (with migrations), undo, career, and the starting maps
                        (demo = Sprawlville, oldCity = Old Harbor, region = The Region and its downtown)
-  sim/               traffic simulation: traffic.ts (the model), worker.ts (the browser's thread),
+  sim/               traffic simulation: traffic.ts (the model), supply.ts (stock, and the trucks' jobs: the supply chain), worker.ts (the browser's thread),
                        report.ts (what the sim reports to whoever draws it)
   online/            online play: commands (the rules, shared by browser and server), protocol
                        (messages, and the packed vehicle stream), client (connection, vehicle
                        slots), session (the browser's side: signing in, applying what arrives)
   render/            Three.js: view and camera, the look (toon.ts, shadows.ts), chunks, and a
                        mesh builder per thing (roads, bridges, buildings, vehicles, trees, water,
-                       signals, plots, pollution, demolition, urban paving)
+                       signals, plots, pollution, demolition, urban paving; freight: ships, planes and trains)
   input/             tools.ts: mouse, keyboard and touch, every building tool, live previews
   ui/                hud.ts: the HTML interface; minimap.ts
 server/              main.ts (the online server: one shared region, the built game, a WebSocket),

@@ -1620,7 +1620,9 @@ export class TrafficSim {
     const cur = legs[this.leg[i]];
     this.leg[i]++;
     const next = legs[this.leg[i]];
-    this.nextT[i] = next ? Math.max(next.at, this.gameTime + (cur ? cur.dwell : 0)) : Infinity;
+    // (a haulage truck at the end of its job looks for the next one once it has unloaded: see dispatch)
+    const haulage = i >= this.nCars && i < this.nPeople && this.cls[i] === TRUCK_FLEET;
+    this.nextT[i] = next ? Math.max(next.at, this.gameTime + (cur ? cur.dwell : 0)) : haulage ? this.gameTime + (cur ? cur.dwell : 0) : Infinity;
   }
 
   /**

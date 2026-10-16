@@ -35,7 +35,7 @@ export const ROLES: Partial<Record<BuildingKind, Role>> = {
   farm: { makes: CROPS, rate: 0.35, cap: 6 },
   mine: { makes: ORE, rate: 0.8, cap: 10 },
   forestry: { makes: TIMBER, rate: 0.6, cap: 8 },
-  factory: { factory: true, rate: 0.8, cap: 10 },
+  factory: { factory: true, rate: 1, cap: 10 },
   warehouse: { store: true, cap: 24 },
   megamart: { shop: true, cap: 12 }, strip: { shop: true, cap: 8 }, shops: { shop: true, cap: 3 }, storefront: { shop: true, cap: 1.5 }, burger: { shop: true, cap: 2 }, gas: { shop: true, cap: 2 },
   seaport: { gate: 'sea', cap: 60, every: 6 },
@@ -44,7 +44,7 @@ export const ROLES: Partial<Record<BuildingKind, Role>> = {
 };
 export const isTerminalKind = (k: BuildingKind) => ROLES[k]?.gate !== undefined;
 /** What a customer's visit takes off the shelves (loads), and how much a factory makes without raw materials (share of its rate). */
-export const PER_VISIT = 0.02, LOCAL_SUPPLY = 0.3;
+export const PER_VISIT = 0.015, LOCAL_SUPPLY = 0.5;
 /** Shelves are restocked below this share full; warehouses refill below this; factories order raw below this. */
 const SHOP_LOW = 0.75, STORE_LOW = 0.8, RAW_LOW = 0.7;
 /** A truck is on the road from 05:00 to 22:00. */
@@ -220,10 +220,12 @@ export class Supply {
   shortage(g: number): number {
     let want = 0, have = 0;
     for (const i of this.members) {
-      const k = i * G + g;
-      const [need, room] = this.need(i, g);
-      if (need > 0) want += room;
+      const k = i * G + g, r = this.role[i]!;
       have += Math.max(0, this.stock[k] - this.held[k]) * (this.source(i, g) ? 1 : 0);
+      if (r.gate) continue; // (room to send things away is not a want)
+      const [need, room] = this.need(i, g);
+      // (a factory's room is for crops, ore and timber together: a share of it each)
+      if (need > 0) want += r.factory ? room / RAW.length : room;
     }
     return Math.max(0, want - have);
   }
