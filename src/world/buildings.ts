@@ -8,7 +8,7 @@ import type { RoadNetwork, RSeg } from '../net/network';
 import { ROAD_TYPES } from '../net/roadTypes';
 
 export type BuildingKind = 'house' | 'rowhouse' | 'apartments' | 'megamart' | 'office' | 'tower' | 'strip' | 'shops' | 'burger' | 'gas' | 'school' | 'warehouse' | 'factory' | 'power' | 'waterworks' | 'landfill' | 'smalloffice' | 'storefront' | 'walkup' | 'police' | 'fire' | 'hospital' | 'cemetery' | 'park' | 'sportsfield' | 'stadium' | 'cinema' | 'amusement' | 'parking' | 'parkinglarge' | 'garage'
-  | 'sewage' | 'wind' | 'solar' | 'hydro' | 'recycling' | 'incinerator' | 'primary' | 'college' | 'farm';
+  | 'sewage' | 'wind' | 'solar' | 'hydro' | 'recycling' | 'incinerator' | 'primary' | 'college' | 'farm' | 'datacenter';
 
 /** Utilities: power (from coal, wind, sun or a river), water, sewage and waste works. Built by players, not by developers. */
 const UTILITY_KINDS = new Set<BuildingKind>(['power', 'wind', 'solar', 'hydro', 'waterworks', 'sewage', 'landfill', 'recycling', 'incinerator']);
@@ -1791,6 +1791,42 @@ function incineratorLayout(b: Building, rnd: () => number): void {
   b.sign = { text: pick(['BURNMORE ENERGY', 'ASHGROVE POWER', 'FURNACE HILL'], rnd), bg: '#4a4e5c', fg: '#ffb347' };
 }
 
+/**
+ * A data center: two long windowless halls with banks of chillers on the roof, a glass entrance block, cooling
+ * towers out the back, a row of backup generators and a substation. It draws a great deal of power and water,
+ * and the warm water it lets out turns nearby rivers and lakes murky (see render/murkMesh.ts).
+ */
+function datacenterLayout(b: Building, rnd: () => number): void {
+  const shell = pick(['#e4e6e8', '#d9dcdf', '#e8e4dc'], rnd), trim = pick(['#2f6fa8', '#3a8f9a', '#5b6b7d'], rnd);
+  const halls: [number, number][] = [[-24, 52], [30, 40]]; // (u, width) of each hall
+  for (const [u, w] of halls) {
+    b.blocks.push({ u, v: 56, w, d: 38, h: 11, color: shell, roof: 'flat', plain: true });
+    b.blocks.push({ u, v: 36.8, w: w - 2, d: 0.4, h: 0.9, y0: 8.6, color: trim, plain: true }); // a coloured band along the front
+    // Chillers on the roof, in rows, each a box with a dark fan on top.
+    for (let cu = u - w / 2 + 4; cu <= u + w / 2 - 4; cu += 6) for (const cv of [44, 51, 58, 65]) {
+      b.blocks.push({ u: cu, v: cv, w: 4.4, d: 4.4, h: 1.8, y0: 11, color: '#c9ccd0', plain: true });
+      b.blocks.push({ u: cu, v: cv, w: 2.6, d: 2.6, h: 0.25, y0: 12.8, color: '#3d4048', plain: true });
+    }
+  }
+  b.blocks.push({ u: -38, v: 25, w: 22, d: 12, h: 7, color: '#8fa7b8', roof: 'flat', windows: 'curtain', glass: '#3d5a73' }); // the entrance
+  // Cooling towers out the back, steaming (see render/life.ts).
+  for (const u of [-30, -12, 6]) {
+    b.blocks.push({ u, v: 88, w: 12, d: 12, h: 13, color: '#cfd4d6', plain: true });
+    b.blocks.push({ u, v: 88, w: 12.6, d: 12.6, h: 1.2, y0: 13, color: '#9aa0a6', plain: true });
+    b.blocks.push({ u, v: 88, w: 7, d: 7, h: 0.3, y0: 14.2, color: '#3d4048', plain: true });
+  }
+  // Backup generators along the side, and a substation of transformers on gravel.
+  for (let v = 42; v <= 72; v += 7.5) b.blocks.push({ u: 56, v, w: 4, d: 6, h: 3, color: '#5b626b', plain: true });
+  b.blocks.push({ u: 38, v: 88, w: 30, d: 20, h: 0.07, color: '#9a968c', plain: true });
+  for (const [u, v] of [[30, 84], [38, 84], [46, 84], [30, 92], [38, 92], [46, 92]]) b.blocks.push({ u, v, w: 3, d: 2.4, h: 2.8, color: '#8d9198', plain: true });
+  const n = b.spaces.length;
+  stallRows(b, -8, 50, 3, 22);
+  parkCars(b, rnd, n, 0.35);
+  b.trees = [];
+  for (let u = -b.w / 2 + 5; u < -28; u += 11) b.trees.push({ u, v: 8, s: 0.9 + rnd() * 0.3 });
+  b.sign = { text: pick(['NIMBUS CLOUD', 'DATAVAULT', 'CIRRUS COMPUTE', 'MEGAHASH'], rnd), bg: '#1e2a38', fg: '#7fd6ff' };
+}
+
 /** An elementary school: one storey of brick round a courtyard, a playground and a small field. */
 function primaryLayout(b: Building, rnd: () => number): void {
   const brick = pick(['#b86b4a', '#c9a77c', '#a8553f', '#d4b896'], rnd);
@@ -1878,6 +1914,7 @@ export const KINDS: Record<BuildingKind, KindInfo> = {
     name: 'Warehouse', w: 116, d: 98, jobs: 55, households: 0, cost: 30000,
     layout: warehouseLayout,
   },
+  datacenter: { name: 'Data Center', w: 124, d: 100, jobs: 60, households: 0, cost: 90000, layout: datacenterLayout },
   factory: {
     name: 'Factory', w: 124, d: 104, jobs: 140, households: 0, cost: 40000,
     layout: factoryLayout,
