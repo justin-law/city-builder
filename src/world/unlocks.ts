@@ -34,6 +34,15 @@ export const UNLOCKS: UnlockTable = Object.fromEntries(Object.entries(BY_TIER).f
   return keys.map((k) => [k, { tier }]);
 }));
 
+/** Road building in all its forms: road types (ramps included), interchanges, Connect, and junction controls. */
+export const isRoadKey = (k: string) => k.startsWith('road:') || k.startsWith('ix:') || k === 'connect' || k.startsWith('junction:');
+/**
+ * Online, every kind of road is open from the start (a shared region needs its highways and interchanges
+ * from day one); zoning, buildings and bus routes still open by tier. The server uses this table, and so
+ * does the browser of anyone playing online.
+ */
+export const ONLINE_UNLOCKS: UnlockTable = Object.fromEntries(Object.entries(UNLOCKS).filter(([k]) => !isRoadKey(k)));
+
 /** The key for a command, or null for commands that are never locked (claiming land, bulldozing, deals...). */
 export function commandKey(cmd: Command): string | null {
   switch (cmd.t) {
