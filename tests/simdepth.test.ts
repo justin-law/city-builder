@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import { straight, type V2 } from '../src/net/geometry';
 import { centreOf, isUtility, type BuildingKind } from '../src/world/buildings';
 import { buildingTax, RATES } from '../src/world/economy';
@@ -7,6 +7,7 @@ import { FARM_GROUND_MAX, harvest, SUPPLY } from '../src/world/living';
 import { buildRegion } from '../src/world/region';
 import { lockReason } from '../src/world/unlocks';
 import { waterDepth } from '../src/world/water';
+import { setHills } from '../src/world/hills';
 import { World } from '../src/world/world';
 import { setZone } from '../src/world/zoning';
 import { drySite } from '../scripts/lab/scenarios';
@@ -167,5 +168,26 @@ describe('education', () => {
     put('primary', 120); put('college', -300);
     w.living.hour(quiet);
     expect(home.desire! - before).toBe(4 + 3);
+  });
+});
+
+describe('hills', () => {
+  afterEach(() => setHills([])); // (the hills are one map for the whole process)
+
+  it('stand in the way of smoke and noise, but not of what soaks into the ground', () => {
+    const { w, put } = town();
+    const f = put('factory', 0), c = centreOf(f);
+    const at = (dx: number) => ({ x: c.x + dx, y: c.y });
+    w.living.survey(new Map());
+    const air = w.living.pollutionAt(at(380)), noise = w.living.noiseAt(at(190)), soil = w.living.groundAt(at(190)), upwind = w.living.pollutionAt(at(-300));
+    expect(air).toBeGreaterThan(0.1);
+    expect(noise).toBeGreaterThan(0.02);
+    // A ridge 40 m high just east of the factory's yard, running north and south.
+    setHills([-150, -100, -50, 0, 50, 100, 150].map((dy) => ({ x: c.x + 110, y: c.y + dy, r: 45, h: 40 })));
+    w.living.survey(new Map());
+    expect(w.living.pollutionAt(at(380))).toBeLessThan(air * 0.6);
+    expect(w.living.noiseAt(at(190))).toBeLessThan(noise * 0.5);
+    expect(w.living.groundAt(at(190))).toBeCloseTo(soil, 5);
+    expect(w.living.pollutionAt(at(-300))).toBeCloseTo(upwind, 5); // (nothing in the way on the other side)
   });
 });
