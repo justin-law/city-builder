@@ -11,6 +11,8 @@ import { bez, closest, cubicLength, minRadius, offsetCubic, quadToCubic, split, 
 import type { RNode, RSeg } from '../net/network';
 import { ROAD_TYPES, roadWidth, highwaySpacing, type RoadTypeId } from '../net/roadTypes';
 import { type Building, type BuildingKind, centreOf, isUtility, KINDS, lotCorners } from '../world/buildings';
+import { buildingChunk } from '../render/buildingMesh';
+import { joinChunks } from '../render/meshBuilder';
 import type { World } from '../world/world';
 import { INTERCHANGES, type InterchangeKind, type PlannedRamp } from '../world/interchange';
 import { planConnection, type Connection } from '../world/autoInterchange'; // (connect: an experiment)
@@ -67,6 +69,14 @@ export interface ToolEvents {
 }
 
 const GOOD = 0x58c4ff, BAD = 0xff5544, HILITE = 0xffe066, TUNNEL = 0xb07cff;
+/** Blend a see-through material's colour but leave the picture's alpha (the ground-shadow mask, see render/shadows.ts) alone. */
+function keepAlpha<M extends THREE.Material>(m: M): M {
+  Object.assign(m, {
+    blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, blendSrc: THREE.SrcAlphaFactor, blendDst: THREE.OneMinusSrcAlphaFactor,
+    blendEquationAlpha: THREE.AddEquation, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor,
+  });
+  return m;
+}
 /** Touchscreens: how long a still finger is held before it shows what is there, and how far two fingers twist to turn the view. */
 const HOLD_MS = 550, TWIST = 0.5;
 
@@ -1217,7 +1227,7 @@ export class Tools {
         break;
       }
       default: {
-        const plan = w.planAt(this.tool as BuildingKind, p, this.style);
+        const plan = w.planAt(this.tool as BuildingKind, p, this.style, true);
         if (!plan) { this.ev.onMessage('Must face a street, avenue or stroad', true); break; }
         if (!plan.ok) { this.ev.onMessage(plan.why ?? 'Blocked by a road or another lot', true); break; }
         const centre = centreOf(plan.b);
@@ -1469,8 +1479,8 @@ export class Tools {
       return;
     }
     if (this.tool !== 'inspect' && this.tool !== 'claim') {
-      const plan = w.planAt(this.tool as BuildingKind, p, this.style);
-      if (plan) this.lot(plan.b, plan.ok ? GOOD : BAD);
+      const plan = w.planAt(this.tool as BuildingKind, p, this.style, true);
+      if (plan) this.buildingGhost(plan.b, plan.ok);
       if (plan?.ok) this.reach(this.tool as BuildingKind, centreOf(plan.b));
     }
   }
@@ -1604,6 +1614,22 @@ export class Tools {
     (m.material as THREE.MeshBasicMaterial).color.set(color);
     m.position.set(p.x, h + 0.8, -p.y);
     this.preview.add(m);
+  }
+
+  /** See-through materials for the building in hand: as it will look, or red where it can't go. Neither touches the shadow mask (alpha). */
+  private readonly houseGhost = keepAlpha(toonMaterial({ paving: 'ground', opacity: 0.85 }));
+  private readonly houseGhostBad = keepAlpha(toonMaterial({ color: '#ff5a48', opacity: 0.55 }));
+  private readonly lotLine = [new THREE.LineBasicMaterial({ color: BAD, transparent: true, opacity: 0.9 }), new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.7 })].map(keepAlpha);
+
+  /** The building in hand, drawn as itself at the cursor (red if it can't go there), with its lot's outline. */
+  private buildingGhost(b: Building, ok: boolean): void {
+    const m = new THREE.Mesh(joinChunks([buildingChunk(b)]), ok ? this.houseGhost : this.houseGhostBad);
+    m.position.y = 0.06;
+    m.renderOrder = 11;
+    this.preview.add(m);
+    const c = lotCorners(b);
+    const g = new THREE.BufferGeometry().setFromPoints(c.map((q) => new THREE.Vector3(q.x, 0.4, -q.y)));
+    this.preview.add(new THREE.LineLoop(g, this.lotLine[ok ? 1 : 0]));
   }
 
   private lot(b: Building, color: number): void {
