@@ -93,7 +93,7 @@ export function depthFor(net: RoadNetwork, seg: RSeg, side: 1 | -1, t: number, w
   const probe = lotAt(net, 'tower', seg, t, side, w, reach);
   const o = { x: probe.ox, y: probe.oy }, R = reach + w;
   const roads: { pts: { x: number; y: number }[]; hw: number; x0: number; x1: number; y0: number; y1: number }[] = [];
-  for (const s of net.segs.values()) {
+  for (const s of net.segsIn(o.x - R, o.y - R, o.x + R, o.y + R)) {
     if (s.id === seg.id || s.tunnel) continue;
     const c = net.cubic(s), xs = [c.p0.x, c.p1.x, c.p2.x, c.p3.x], ys = [c.p0.y, c.p1.y, c.p2.y, c.p3.y], hw = net.halfWidth(s);
     const x0 = Math.min(...xs) - hw, x1 = Math.max(...xs) + hw, y0 = Math.min(...ys) - hw, y1 = Math.max(...ys) + hw;

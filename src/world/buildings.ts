@@ -2308,7 +2308,8 @@ export function blocked(net: RoadNetwork, b: Building, others: Iterable<Building
   }
   const minX = Math.min(...corners.map((c) => c.x)), maxX = Math.max(...corners.map((c) => c.x));
   const minY = Math.min(...corners.map((c) => c.y)), maxY = Math.max(...corners.map((c) => c.y));
-  for (const s of net.segs.values()) {
+  // (only the roads near the lot: see RoadNetwork.segsIn)
+  for (const s of net.segsIn(minX, minY, maxX, maxY)) {
     const c = net.cubic(s), hw = net.halfWidth(s);
     const xs = [c.p0.x, c.p1.x, c.p2.x, c.p3.x], ys = [c.p0.y, c.p1.y, c.p2.y, c.p3.y];
     if (Math.max(...xs) + hw < minX || Math.min(...xs) - hw > maxX || Math.max(...ys) + hw < minY || Math.min(...ys) - hw > maxY) continue;
@@ -2340,7 +2341,10 @@ export function curveSamples(c: Cubic): V2[] {
 /** Does a road (centreline samples, half width hw) cover part of a lot? A road just touching the lot front doesn't count. */
 export function roadOverLot(corners: V2[], pts: V2[], hw: number): boolean {
   const reach = Math.max(0, hw - 1);
+  const x0 = Math.min(corners[0].x, corners[1].x, corners[2].x, corners[3].x) - reach, x1 = Math.max(corners[0].x, corners[1].x, corners[2].x, corners[3].x) + reach;
+  const y0 = Math.min(corners[0].y, corners[1].y, corners[2].y, corners[3].y) - reach, y1 = Math.max(corners[0].y, corners[1].y, corners[2].y, corners[3].y) + reach;
   for (const p of pts) {
+    if (p.x < x0 || p.x > x1 || p.y < y0 || p.y > y1) continue; // (nowhere near the lot)
     if (insideQuad(p, corners)) return true;
     for (let i = 0; i < 4; i++) {
       const a = corners[i], e = corners[(i + 1) % 4];

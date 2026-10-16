@@ -4,7 +4,8 @@ import { centreOf, isSchool, isUtility } from '../src/world/buildings';
 import { mapId, seaEntries, setMap } from '../src/world/maps';
 import { fromLonLat, toLonLat } from '../src/world/nyc';
 import { PLOT, plotsOnSharedRoads } from '../src/world/plots';
-import { buildNYC, buildRegion, DOWNTOWN, DOWNTOWN_DESIGN } from '../src/world/region';
+import { buildNYC, buildRegion, DOWNTOWN } from '../src/world/region';
+import { MANHATTAN_DESIGN, onManhattan } from '../src/world/manhattan';
 import { fromSave, migrate, toSave, type SaveData } from '../src/world/save';
 import { coarseWater, waterDepth, waterTiles } from '../src/world/water';
 import { World } from '../src/world/world';
@@ -13,6 +14,10 @@ import { linksOf, seaRoute, setOutsideLinks } from '../src/world/outside';
 const depth = (lon: number, lat: number) => { const p = fromLonLat(lon, lat); return waterDepth(p.x, p.y); };
 
 describe('the New York map', () => {
+  // (New York on day one takes a while to build: once, for the tests that look at it, and only when one does,
+  // so the tests of the water's laziness see it untouched)
+  let built: World | null = null;
+  const nycWorld = () => { if (!built) { built = new World(); buildNYC(built); } return built; };
   beforeAll(() => { setMap('nyc'); });
   afterAll(() => { setMap('region'); });
 
@@ -81,15 +86,14 @@ describe('the New York map', () => {
     }
   });
 
-  it('starts with Midtown on Manhattan, regional avenues across the boroughs, and land to claim along them', () => {
-    const w = new World();
-    buildNYC(w);
-    expect(w.buildings.size).toBeGreaterThan(200);
-    expect(w.downtownDesign).toBe(DOWNTOWN_DESIGN); // (already the current design: the once-only rebuild of an older downtown never runs on it)
+  it('starts with Manhattan built up, regional avenues across the boroughs, and land to claim along them', () => {
+    const w = nycWorld();
+    expect(w.buildings.size).toBeGreaterThan(5000);
+    expect(w.manhattanDesign).toBe(MANHATTAN_DESIGN); // (already the current design: the once-only rebuild of an older Manhattan never runs on it)
     for (const b of w.buildings.values()) {
       const c = centreOf(b);
       expect(waterDepth(c.x, c.y)).toBeLessThan(0);
-      if (!isUtility(b.kind) && !isSchool(b.kind)) expect(Math.hypot(c.x - DOWNTOWN.x, c.y - DOWNTOWN.y)).toBeLessThan(800);
+      if (!isUtility(b.kind) && !isSchool(b.kind)) expect(onManhattan(c)).toBe(true);
     }
     expect(w.buildings.size - [...w.buildings.values()].filter((b) => isUtility(b.kind) || isSchool(b.kind)).length).toBeGreaterThan(200);
     expect([...w.buildings.values()].filter((b) => isUtility(b.kind)).length).toBeGreaterThanOrEqual(4);
@@ -110,11 +114,10 @@ describe('the New York map', () => {
     const bay = fromLonLat(-74.045, 40.665);
     expect(plots.claimError(plots.at(bay))).toMatch(/water/);
     expect(plots.corner(k).x % PLOT).toBe(0);
-  });
+  }, 180_000);
 
   it('saves which map it is on, and loads back onto it', () => {
-    const w = new World();
-    buildNYC(w);
+    const w = nycWorld();
     const d = JSON.parse(JSON.stringify(toSave(w, 'region', 7 * 3600))) as SaveData;
     expect(d.map).toBe('nyc');
     setMap('region');
