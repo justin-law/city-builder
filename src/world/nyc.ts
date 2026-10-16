@@ -396,3 +396,14 @@ export function nycWater(): WaterSource {
     beach: (x, y) => y < fromLonLat(0, 40.59).y && x > fromLonLat(-74.26, 0).x,
   };
 }
+
+/** Is p on Staten Island (its outline as drawn, before the shore's wobble)? */
+export function onStatenIsland(p: V2): boolean {
+  const ring = LAND.statenIsland.map(([lon, lat]) => fromLonLat(lon, lat));
+  let c = false;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const a = ring[i], b = ring[j];
+    if ((a.y > p.y) !== (b.y > p.y) && p.x < ((b.x - a.x) * (p.y - a.y)) / (b.y - a.y) + a.x) c = !c;
+  }
+  return c;
+}

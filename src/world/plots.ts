@@ -128,6 +128,8 @@ export class Plots {
   me = 'local';
   /** Who holds each plot, and each player's influence. */
   owner = new Map<number, string>();
+  /** Bumped whenever a plot changes hands (caches of who holds what key on it). */
+  revision = 0;
   private influences = new Map<string, number>();
   /** Each player's treasury (online only; alone, the city's money is in Economy). */
   private cashes = new Map<string, number>();
@@ -163,6 +165,7 @@ export class Plots {
   release(player: string): number {
     let n = 0;
     for (const [k, who] of [...this.owner]) if (who === player) { this.owner.delete(k); n++; }
+    this.revision++;
     this.as(this.me);
     return n;
   }
@@ -176,6 +179,7 @@ export class Plots {
   rename(from: string, to: string): void {
     if (from === to) return;
     for (const [k, who] of this.owner) if (who === from) this.owner.set(k, to);
+    this.revision++;
     for (const m of [this.influences, this.cashes, this.away] as Map<string, unknown>[]) {
       if (m.has(from)) { m.set(to, m.get(from)); m.delete(from); }
     }
@@ -200,11 +204,12 @@ export class Plots {
   }
 
   save() {
-    for (const k of this.owned) this.owner.set(k, this.me); // (plots added to `owned` directly)
+    for (const k of this.owned) if (this.owner.get(k) !== this.me) { this.owner.set(k, this.me); this.revision++; } // (plots added to `owned` directly)
     return { me: this.me, owner: [...this.owner], influences: [...this.influences], cashes: [...this.cashes], away: [...this.away] };
   }
 
   load(o: ReturnType<Plots['save']> | { owned: number[]; influence: number }): void {
+    this.revision++;
     if ('owned' in o) { // saves from before there were several players
       this.owner = new Map(o.owned.map((k) => [k, this.me]));
       this.influences = new Map([[this.me, o.influence]]);
@@ -280,6 +285,7 @@ export class Plots {
     this.influence -= this.claimCost(k);
     this.owned.add(k);
     this.owner.set(k, this.me);
+    this.revision++;
     return null;
   }
 
@@ -300,6 +306,7 @@ export class Plots {
     this.influence += this.giveUpRefund(k);
     this.owned.delete(k);
     this.owner.delete(k);
+    this.revision++;
     return null;
   }
 
@@ -309,6 +316,7 @@ export class Plots {
     this.influence -= refund;
     this.owned.add(k);
     this.owner.set(k, this.me);
+    this.revision++;
     return null;
   }
 

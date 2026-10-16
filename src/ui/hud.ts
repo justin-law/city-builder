@@ -15,7 +15,7 @@ import { buildingThumbs } from './thumbs';
 import { INTERCHANGES, type InterchangeKind } from '../world/interchange';
 import { CLOCK_SCALE, LEVEL_NAMES, MAX_LEVEL } from '../config';
 import type { World } from '../world/world';
-import { APPROVAL, APPROVAL_WEIGHTS, fmt, net as ledgerNet, RATES, type Ledger, type Mood } from '../world/economy';
+import { fmt, net as ledgerNet, RATES, type Mood } from '../world/economy';
 import { CAREER } from '../world/career';
 import { checkMovements } from '../net/movements';
 import { BANDS, FULL_SHARE, harvest, nearOf, PERK_CAP, PERKS, perksAt, SEATS, SUPPLY, UTILITIES, type Utility } from '../world/living';
@@ -29,72 +29,14 @@ import { scenarioById, type ScenarioView } from '../world/scenarios';
 import { MAP_VIEWS, type MapView } from './towns';
 import { demandHtml, happiness, happinessHtml, metres, type Legend } from './insight';
 import { shortcutsHtml } from './shortcuts';
+import { BUILD_SECTIONS, clockLabel, supplies, unlockLabel, until, UTILITY_NOTE } from './hudData';
+import { approvalHtml, ledgerHtml } from './cards';
 import { advise, Advisor } from './advisor';
 import { kindOf, NOTICE_KINDS, Notices, type NoticeKind } from './notices';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 /** The cards that open on the right, one at a time (the inspector shares the spot). */
-/** The Build menu's sections, in the manner of a furniture catalogue sorted by function. */
-const BUILD_SECTIONS: { name: string; blurb: string; icon: string; kinds: (BuildingKind | 'subdivide')[] }[] = [
-  { name: 'Services', blurb: 'Police, fire, health and schools: only a mayor builds these', icon: '<path d="M10 2 3.5 4.5v5c0 4 2.8 7 6.5 8.5 3.700-1.500 6.500-4.500 6.500-8.500v-5z"/><path d="M10 6.500v6M7 9.500h6"/>', kinds: ['police', 'fire', 'hospital', 'primary', 'school', 'college', 'cemetery'] },
-  { name: 'Utilities', blurb: 'Power, water, sewage and waste: only a mayor builds these, and a town needs enough of each', icon: '<path d="M11.500 2 4.500 11h5l-1 7 7-9h-5z"/>', kinds: ['power', 'wind', 'solar', 'hydro', 'waterworks', 'sewage', 'landfill', 'recycling', 'incinerator'] },
-  { name: 'Leisure', blurb: 'Parks, sport and entertainment: homes within reach of them are nicer to live in', icon: '<path d="M10 17v-5"/><path d="M10 12c-3.500 0-5.500-2-5.500-4.500 0-1.500 1-2.700 2.300-3C7.300 3 8.500 2 10 2s2.700 1 3.200 2.500c1.300.300 2.300 1.500 2.300 3C15.500 10 13.500 12 10 12z"/><path d="M6 17h8"/>', kinds: ['park', 'sportsfield', 'cinema', 'amusement', 'stadium'] },
-  { name: 'Parking', blurb: 'Car parks the buildings next to them share: tarmac is laid across to the neighbours', icon: '<rect x="3" y="3" width="14" height="14" rx="3"/><path d="M8 14V6h3a2.500 2.500 0 0 1 0 5H8"/>', kinds: ['parking', 'parkinglarge', 'garage'] },
-  { name: 'Homes', blurb: 'Houses and apartments', icon: '<path d="M3 9.500 10 3l7 6.500"/><path d="M5 8.500V17h10V8.500"/><path d="M8.500 17v-5h3v5"/>', kinds: ['subdivide', 'house', 'rowhouse', 'walkup', 'apartments'] },
-  { name: 'Shops', blurb: 'Shops, food and fuel', icon: '<path d="M4 7h12l-1 10H5z"/><path d="M7 7V5.500a3 3 0 0 1 6 0V7"/>', kinds: ['storefront', 'shops', 'burger', 'gas', 'strip', 'megamart'] },
-  { name: 'Offices', blurb: 'Offices and towers', icon: '<rect x="4.500" y="2.500" width="11" height="15" rx="1"/><path d="M7.500 6h1.500M11 6h1.500M7.500 9.500h1.500M11 9.500h1.500M7.500 13h1.500M11 13h1.500"/>', kinds: ['smalloffice', 'office', 'tower'] },
-  { name: 'Industry', blurb: 'Mines and logging camps for raw materials, factories, warehouses and data centers', icon: '<path d="M2.500 17V9l5 3V9l5 3V4h4v13z"/>', kinds: ['mine', 'forestry', 'factory', 'warehouse', 'datacenter'] },
-  { name: 'Terminals', blurb: 'Ports, freight rail yards and airports: freight and people in and out of the map', icon: '<path d="M10 2.500v12"/><path d="M4 11c0 3.500 2.700 5.500 6 5.500s6-2 6-5.500"/><path d="M7 6h6"/><circle cx="10" cy="3.500" r="1.200"/>', kinds: ['seaport', 'railyard', 'airport'] },
-];
-
-/** What each utility is like to live near (the Build menu's tooltip). */
-const UTILITY_NOTE: Partial<Record<BuildingKind, string>> = {
-  power: 'Pollutes: mind which way the wind blows.', wind: 'Clean, but the turbines hum.', solar: 'Clean and quiet.', hydro: 'Clean. It has to back onto a river or lake.',
-  waterworks: 'Clean. Farms need water too.', sewage: 'Smells a little and soils the ground nearby; without one, sewage soaks into the ground round the homes.',
-  landfill: 'Pollutes the air and the ground.', recycling: 'Clean, a little noisy.', incinerator: 'Burns rubbish and makes some power. Smoky.',
-  datacenter: 'Few jobs, and a huge draw on power and water. Its warm outflow turns nearby rivers and lakes murky, and its fans hum.',
-  mine: 'Digs ore, and its trucks take it to the factories. Dusty and loud: it fouls the ground round it.',
-  forestry: 'Fells and saws timber, and its trucks take it to the factories. A little noisy.',
-  farm: 'Grows crops, and its truck takes them to the factories.',
-  factory: 'Makes goods from crops, ore and timber its trucks fetch (slowly, without them), and sends them to the warehouses.',
-  warehouse: 'Stocks the shops: its trucks fetch goods from the factories and deliver them. Shops with empty shelves sell nothing.',
-  seaport: 'It has to back onto water ships can reach from the sea. Ships call every few hours: they take away what trucks bring, and bring in what the town lacks. People drive here to take the ferry.',
-  railyard: 'Freight goes by the rail line through it: put a station of a railway (or subway) line within 400 m. A line that reaches the edge of the map trades with the rest of the country; otherwise it carries freight between the yards along it.',
-  airport: 'Planes bring in goods the town is short of, and fly out what it makes. People drive here to fly away. Huge, and loud.',
-};
-/** What a plant supplies, in words: "power for 1,600 households". */
-const supplies = (kind: BuildingKind) => (Object.entries(SUPPLY[kind] ?? {}) as [Utility, number][]).map(([u, n]) => `${UTILITIES[u].name.toLowerCase()} for ${n.toLocaleString()} households`).join(' and ');
-
 const SHEETS = ['cityStats', 'players', 'ledger', 'approval', 'happiness', 'demandCard', 'keys', 'log'] as const;
-const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
-
-export function clockLabel(t: number): string {
-  const day = Math.floor(t / 86400);
-  const s = t - day * 86400;
-  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60);
-  return `${DAYS[day % 7]} ${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
-}
-
-/** How long until a moment (ms since 1970), roughly: "5 h", "2 days". */
-function until(t: number): string {
-  const h = Math.max(0, (t - Date.now()) / 3_600_000);
-  return h >= 48 ? `${Math.round(h / 24)} days` : h >= 1 ? `${Math.round(h)} h` : `${Math.max(1, Math.round(h * 60))} min`;
-}
-
-/** What an unlock key (world/unlocks.ts) opens, in words for the goals card. */
-function unlockLabel(key: string): string {
-  const [kind, id] = key.split(':') as [string, string | undefined];
-  if (kind === 'road' && id) return `${ROAD_TYPES[id as RoadTypeId]?.name.toLowerCase() ?? id}s`;
-  if (kind === 'zone' && id) {
-    if (id === 'com-high') return 'the CBD (high-density commercial) zoning';
-    const n = ZONES[id as ZoneId]?.name ?? id, m = /^(Residential|Commercial): (\w+)/.exec(n);
-    return m ? `${m[2]}-density ${m[1] === 'Residential' ? 'housing' : 'commercial zoning'}` : `${n.toLowerCase()} zoning`;
-  }
-  if (kind === 'ix' && id) return `${INTERCHANGES[id as InterchangeKind]?.name.toLowerCase() ?? id} interchanges`;
-  if (kind === 'place' && id) return `${KINDS[id as BuildingKind]?.name.toLowerCase() ?? id}s`;
-  return ({ 'junction:signal': 'traffic lights', 'junction:bigRoundabout': 'large roundabouts', 'transit:bus': 'bus routes', 'transit:metro': 'the subway', connect: 'Connect (ramps worked out for you)', terrain: 'terraforming' } as Record<string, string>)[key] ?? key;
-}
-
 /** HTML overlay: top bar, tool palette, stats, inspector, performance panel. */
 export class Hud {
   private toastTimer = 0;
@@ -945,26 +887,7 @@ export class Hud {
 
   renderLedger(): void {
     if ($('ledger').classList.contains('hidden')) return;
-    const e = this.world.economy;
-    if (this.money) {
-      const f = this.money.hour, net = flowNet(f);
-      const line = (label: string, v: number, minus = false) => (v > 0.5 ? `<tr><td>${label}</td><td class="n${minus ? ' minus' : ''}">${minus ? '−' : ''}$${fmt(v)}</td></tr>` : '');
-      $('ledger').innerHTML = `<h3>Your treasury</h3>
-        <table><tr><td></td><td class="n"><b>Per hour</b></td></tr>
-        ${line('Property tax', f.property)}${line('Sales tax', f.sales)}${line('Bus fares', f.fares)}
-        ${line('Road upkeep', f.upkeep, true)}${line('Utilities', f.utilities, true)}${line('Transit service', f.transit, true)}
-        <tr class="sum"><td>Net</td><td class="n${net < 0 ? ' minus' : ''}">${net < 0 ? '−' : ''}$${fmt(Math.abs(net))}</td></tr></table>
-        <p class="hint" style="margin-top:8px">Per hour of real time, from the land you hold: taxes from the buildings on it, upkeep for the roads on it (shared roads are free). Your town keeps earning for ${MONEY.idleSeconds / 60} minutes after you leave, then waits for you.</p>`;
-      return;
-    }
-    const row = (label: string, k: keyof Ledger, minus = false) => `<tr><td>${label}</td><td class="n${minus ? ' minus' : ''}">${minus ? '−' : ''}$${fmt(e.today[k] ?? 0)}</td><td class="n${minus ? ' minus' : ''}">${e.yesterday ? `${minus ? '−' : ''}$${fmt(e.yesterday[k] ?? 0)}` : '–'}</td></tr>`;
-    const upkeep = e.upkeepPerDay(this.world.net);
-    $('ledger').innerHTML = `<h3>City budget</h3>
-      <table><tr><td></td><td class="n"><b>Today</b></td><td class="n"><b>Yesterday</b></td></tr>
-      ${row('Property tax', 'property')}${this.world.career ? row('Highway tolls', 'tolls') : ''}${this.world.routes.length ? row('Bus fares', 'fares') : ''}${row('Sales tax', 'sales')}${row('Fuel tax', 'fuel')}${row('Corporate deals', 'deals')}${e.today.trade || e.yesterday?.trade ? row('Freight duty', 'trade') : ''}
-      ${row('Road upkeep', 'upkeep', true)}${this.world.routes.length ? row('Transit service', 'transit', true) : ''}${row('Construction', 'construction', true)}${row('Buyouts', 'buyouts', true)}
-      <tr class="sum"><td>Net</td><td class="n">$${fmt(ledgerNet(e.today))}</td><td class="n">${e.yesterday ? `$${fmt(ledgerNet(e.yesterday))}` : '–'}</td></tr></table>
-      <p class="hint" style="margin-top:8px">Upkeep runs $${fmt(upkeep)} a day for every lane you've ever built. Approval: commuters ${Math.round(e.parts.commuters)}, neighbourhoods ${Math.round(e.parts.neighbourhoods)}, business ${Math.round(e.parts.business)}, surroundings ${Math.round(e.parts.surroundings)}.</p>`;
+    $('ledger').innerHTML = ledgerHtml(this.world, this.money);
   }
 
   /** Online: the region's approval and what is behind it (sent by the server). */
@@ -974,42 +897,7 @@ export class Hud {
   /** The approval card: each part's score, the figures behind it, and what would raise it. */
   renderApproval(): void {
     if ($('approval').classList.contains('hidden')) return;
-    const m = this.mood ?? this.world.economy.mood(), W = APPROVAL_WEIGHTS, pct = (v: number) => Math.round(v * 100);
-    // What each part takes off a perfect score: the biggest of these is the thing to fix first.
-    const sur = m.parts.surroundings ?? 60;
-    const lost = { commuters: W.commuters * (100 - m.parts.commuters), neighbourhoods: W.neighbourhoods * (100 - m.parts.neighbourhoods), business: W.business * (100 - m.parts.business), surroundings: W.surroundings * (100 - sur) };
-    const worst = (Object.keys(lost) as (keyof typeof lost)[]).reduce((a, b) => (lost[b] > lost[a] ? b : a));
-    const part = (k: keyof typeof lost, name: string, why: string, fix: string) => {
-      const v = Math.round(k === 'surroundings' ? sur : m.parts[k]);
-      return `<div class="part ${v < 40 ? 'bad' : v < 65 ? 'mid' : ''}">
-        <div class="top"><span><b>${name}</b>${k === worst && lost[k] >= 5 ? '<span class="drag">Biggest drag</span>' : ''}</span><small><b>${v}</b> of 100</small></div>
-        <div class="meter"><i style="width:${v}%"></i></div>
-        <p class="hint">${why} Counts for ${pct(W[k])}% of approval.</p>${v < 80 ? `<p class="fix">${fix}</p>` : ''}</div>`;
-    };
-    const hw = Math.round(APPROVAL.highwayWeight * m.nearHighway), grief = Math.round(m.grief);
-    const speed = `Moving traffic averages <b>${Math.round(m.speedKmh)} km/h</b>. ${APPROVAL.fastKmh} km/h or more is full marks; ${APPROVAL.slowKmh} or less scores nothing.`;
-    const homes = `<b>${pct(m.nearHighway)}%</b> of homes are within ${APPROVAL.highwayNear} m of a highway or ramp${hw ? ` (−${hw} points)` : ''}.${grief ? ` Homes demolished lately cost another <b>${grief}</b>; that fades by itself over a few days.` : ' No hard feelings over demolished homes.'}`;
-    const one = (n: number, a: string, b: string) => (n === 1 ? a : b);
-    // Surroundings: the average home's desirability, and its biggest pluses and minuses (points on that home's score).
-    const DP: Record<string, string> = { pollution: 'smog', ground: 'dirty ground', noise: 'noise', traffic: 'traffic outside', commute: 'the commute', amenities: 'shops and schools', services: 'police, fire and health', leisure: 'parks and leisure', utilities: 'power, water and sewage' };
-    const hp = m.homes?.parts as Record<string, number> | undefined;
-    const minus = hp ? Object.entries(DP).filter(([k]) => (hp[k] ?? 0) <= -1).sort((a, b) => hp[a[0]] - hp[b[0]]).slice(0, 3).map(([k, n]) => `${n} <b>−${Math.abs(Math.round(hp[k]))}</b>`) : [];
-    const plus = hp ? Object.entries(DP).filter(([k]) => (hp[k] ?? 0) >= 1).sort((a, b) => hp[b[0]] - hp[a[0]]).slice(0, 3).map(([k, n]) => `${n} <b>+${Math.round(hp[k])}</b>`) : [];
-    const surroundings = m.homes
-      ? `The average home scores <b>${Math.round(m.homes.desire)}</b> for desirability (as in the Desirability view).${minus.length ? ` Costing it most: ${minus.join(', ')}.` : ''}${plus.length ? ` Helping: ${plus.join(', ')}.` : ''}`
-      : 'How desirable the average home is: clean air, quiet, and parks, shops and services nearby. Scored every game hour.';
-    const shops = m.shops
-      ? `Of ${m.shops} businesses with customer parking, <b>${m.shopsEmpty}</b> ${one(m.shopsEmpty, 'has nobody in it', 'have nobody in them')} and <b>${m.shopsFull}</b> ${one(m.shopsFull, 'has a full car park', 'have full car parks')} (counted between 9 am and 9 pm).`
-      : 'Counted between 9 am and 9 pm: how many businesses have customers, and room for more.';
-    const html = `<h3>Approval</h3>
-      <div class="row"><span class="big${m.approval < 35 ? ' low' : ''}">${Math.round(m.approval)}%</span><span class="hint" style="max-width:68%;text-align:right">${this.mood ? 'One figure for the whole region, shared by every mayor.' : 'How content your residents are.'} It follows the four scores below.</span></div>
-      ${part('commuters', 'Commuters', speed, 'Open <b>Views</b> and pick Traffic to find the red roads. Give them another lane or a second way round, put lights or a roundabout on junctions where cars queue, join highways to the streets with ramps, and run a bus along the busiest roads.')}
-      ${part('neighbourhoods', 'Neighbourhoods', homes, `Keep highways and ramps ${APPROVAL.highwayNear} m or more from housing: route them past homes, not through them, and do not zone homes beside one. Bulldozing a home with people in it costs most; build round them.`)}
-      ${part('surroundings', 'Surroundings', surroundings, 'Open <b>Views</b> and look at Desirability, Pollution and Noise. Keep smoke and heavy traffic away from homes (and upwind of them), and put parks, shops, schools and services within reach of every neighbourhood.')}
-      ${part('business', 'Business', shops, m.shopsFull > m.shopsEmpty
-        ? 'Customers cannot park. Zone more commercial land to spread them out, and run a bus route past the busy shops so fewer arrive by car.'
-        : 'Shops are short of customers. Zone homes within a short drive, and make sure each shop is on a road that connects to them.')}
-      <p class="hint" style="margin-top:8px">Why it matters: the ${this.mood ? 'region' : 'city'} grows up to 30% faster at high approval, and at a third of the pace when it is very low.${this.mood ? '' : ` Below ${RATES.vetoApproval}% the council blocks new highways.`}</p>`;
+    const html = approvalHtml(this.mood ?? this.world.economy.mood(), !!this.mood);
     if (html !== this.lastMood) $('approval').innerHTML = this.lastMood = html;
   }
 

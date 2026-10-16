@@ -70,7 +70,7 @@ describe('online play', () => {
     // The server's rhythm: a pulse every ten game minutes. Two game hours (eight real minutes) of them.
     let drivers = 0;
     for (const b of w.buildings.values()) drivers += b.households * 1.3;
-    const inp = { drivers, employed: drivers * 0.8, speed: 20 / 3.6, approval: 60, segVolume: new Map<number, number>() };
+    const inp = { drivers, employed: drivers * 0.8, approval: 60, segVolume: new Map<number, number>() };
     const homes = () => [...w.buildings.values()].filter((b) => b.kind === 'house' || b.kind === 'rowhouse').length;
     w.growth.hour(8, inp);
     w.growth.pulse(inp, 1 / 6);
@@ -91,7 +91,7 @@ describe('online play', () => {
     expect(run(w, 'ann', { t: 'zone', p: { x: -3750, y: 20 }, zone: 'res-low' }).ok).toBe(true);
     let drivers = 0;
     for (const b of w.buildings.values()) drivers += b.households * 1.3;
-    const inp = { drivers, employed: drivers * 0.8, speed: 20 / 3.6, approval: 60, segVolume: new Map<number, number>() };
+    const inp = { drivers, employed: drivers * 0.8, approval: 60, segVolume: new Map<number, number>() };
     const segs = w.net.segs.size;
     const go = (pulses: number) => { for (let k = 0; k < pulses; k++) { if (k % 6 === 0) w.growth.hour(8 + ((k / 6) % 10), inp); w.growth.pulse(inp, 1 / 6); } };
     go(90);

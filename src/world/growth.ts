@@ -1,4 +1,4 @@
-import { dist, mul, right, tangent, type V2 } from '../net/geometry';
+import { clamp, dist, mul, right, tangent, type V2 } from '../net/geometry';
 import type { RSeg } from '../net/network';
 import { ROAD_TYPES } from '../net/roadTypes';
 import { MAP_HALF } from '../config';
@@ -14,8 +14,6 @@ import { indexNet } from '../net/shape';
 export interface GrowthInput {
   drivers: number;
   employed: number;
-  /** Average speed of moving cars, m/s. */
-  speed: number;
   approval: number;
   /** Cars per segment (both directions), for retail site choice. */
   segVolume: Map<number, number>;
@@ -47,9 +45,9 @@ const SUBDIVISION_NAMES = [
 ];
 const BRAND: Record<BuildingKind, string> = { house: 'A developer', rowhouse: 'A developer', apartments: 'A developer', police: 'The city', fire: 'The city', hospital: 'The hospital board', cemetery: 'The parish', park: 'The parks board', sportsfield: 'The parks board', stadium: 'The team', cinema: 'A cinema chain', amusement: 'A showman', parking: 'A parking company', parkinglarge: 'A parking company', garage: 'A parking company', megamart: 'A supercenter chain', office: 'SYNERGY PARK', tower: 'A developer', strip: 'A mall developer', shops: 'Main Street', burger: 'A fast-food chain', gas: 'Gulp Gas', school: 'The school district', warehouse: 'A logistics firm', factory: 'A manufacturer', datacenter: 'A tech company', power: 'The power company', waterworks: 'The water board', landfill: 'The county', sewage: 'The water board', wind: 'The power company', solar: 'The power company', hydro: 'The power company', recycling: 'The county', incinerator: 'The county', primary: 'The school district', college: 'The college board', farm: 'A farmer', mine: 'A mining company', forestry: 'A timber company', seaport: 'The port authority', railyard: 'The railroad', airport: 'The airport authority', smalloffice: 'A local firm', storefront: 'Main Street', walkup: 'A developer' };
 
-/** Households per store before another one opens. */
 /** The news of a new farm: how big, and how many jobs. */
 const farmNews = (b: Building) => `A farmer bought ${Math.round((b.w * b.d) / 10000)} hectares and planted crops: ${b.jobs} jobs, and fresh food for the town.`;
+/** Households per store before another one opens. */
 const RETAIL_PER: Partial<Record<BuildingKind, number>> = { gas: 90, burger: 120, shops: 110, storefront: 140, strip: 170, megamart: 450 };
 
 /** Lots keep this far from the ends of a road (the junction and its corner). */
@@ -116,12 +114,14 @@ export class Growth {
     return this.rng / 4294967296;
   }
 
-  /** Growth speed: 1 is a healthy town; congestion and unhappy voters slow it down. */
+  /**
+   * Growth speed: 1 is a healthy town; unhappy voters slow it down. (Congestion counts once, through
+   * approval's commuters part: it used to be multiplied in again here.)
+   */
   rate(inp: GrowthInput): number {
-    const traffic = clamp((inp.speed * 3.6 - 10) / 25, 0.2, 1.2);
     const mood = clamp(inp.approval / 60, 0.3, 1.3);
     // Nobody builds where the lights go out: short utilities slow everything down.
-    return traffic * mood * (0.35 + 0.65 * this.world.living.coverage());
+    return mood * (0.35 + 0.65 * this.world.living.coverage());
   }
 
   /** One game hour. Returns news for the player. */
@@ -511,7 +511,6 @@ export class Growth {
     return best.b;
   }
 
-  /** A store or office where traffic is heavy and competitors are far. */
   /** Build a school among the houses if the district is short of one (a high school every ~700 homes, an elementary school every ~1000). */
   addSchool(houses: number, kind: 'school' | 'primary' = 'school'): Building | null {
     const all = [...this.world.buildings.values()];
@@ -743,6 +742,3 @@ function inMap(p: V2): boolean {
   return Math.abs(p.x) < MAP_HALF - 60 && Math.abs(p.y) < MAP_HALF - 60;
 }
 
-function clamp(v: number, lo: number, hi: number) {
-  return v < lo ? lo : v > hi ? hi : v;
-}

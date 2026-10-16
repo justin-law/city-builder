@@ -148,6 +148,7 @@ export function offsetCubic(c: Cubic, d: number): Cubic {
 }
 
 export const smoothstep = (t: number) => t * t * (3 - 2 * t);
+export const clamp = (v: number, lo: number, hi: number) => (v < lo ? lo : v > hi ? hi : v);
 
 /** Smallest radius of curvature along a cubic (metres; Infinity if straight). */
 export function minRadius(c: Cubic, n = 32): number {

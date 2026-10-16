@@ -41,7 +41,7 @@ describe('the road to Village', () => {
     // The developers fill the shop street over a few game hours.
     let drivers = 0;
     for (const b of w.buildings.values()) drivers += b.households * 1.3;
-    const inp = { drivers, employed: drivers * 0.8, speed: 20 / 3.6, approval: 60, segVolume: new Map<number, number>() };
+    const inp = { drivers, employed: drivers * 0.8, approval: 60, segVolume: new Map<number, number>() };
     for (let h = 0; h < 12 && w.stats.town('ann').jobs < TIERS[VILLAGE].jobs; h++) { w.growth.hour(8 + h, inp); for (let k = 0; k < 6; k++) w.growth.pulse(inp, 1 / 6); w.commit(); }
     const t = w.stats.town('ann');
     expect([...w.buildings.values()].some((b) => isShop(b.kind) && w.plots!.ownerAt(centreOf(b)) === 'ann')).toBe(true);

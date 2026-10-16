@@ -1,155 +1,17 @@
-import type { BuildingKind } from '../world/buildings';
 import { CAR_LEN, CLOCK_SCALE, DAY_START, IDM, SIM_DT } from '../config';
 import { buildLaneGraph, pieceAt, projectOnPiece, type LaneGraph, type Piece } from '../net/lanes';
-import type { NetSnapshot } from '../net/network';
-
-/** What a building is, as far as traffic cares (the same kinds the world has). */
+import { clamp } from '../net/geometry';
 import { BUS_FLEET, N_FLEETS, SERVICE as SERVICES, TRUCK_FLEET } from './fleets';
 import { citizenAge, citizenName, type CitizenInfo } from './citizens';
-import { EDGE_REACH, isTerminalKind, Supply, TRUCK_HOURS, type Job, type SupplyTotals } from './supply';
-
-export type SimKind = BuildingKind;
-
-export interface SimBuilding {
-  id: number;
-  kind: SimKind;
-  x: number;
-  y: number;
-  households: number;
-  jobs: number;
-  /** Share of households with a car, where it isn't the usual for that kind of home (terraces in a downtown: few). */
-  cars?: number;
-  /** truck: a loading dock (2 = home of one of the building's own trucks, 1 = for visiting trucks). */
-  spaces: { x: number; y: number; a: number; hidden?: boolean; truck?: 1 | 2 }[];
-  /** Drive-through slots, window first. */
-  queue?: { x: number; y: number; a: number }[];
-  access: { seg: number; t: number; side: 1 | -1; x: number; y: number } | null;
-  /** Car parks next door (building ids) its visitors may use when its own spaces are full. */
-  shares?: number[];
-  /** In a district with free transit: rides to and from here cost nothing. */
-  freeFare?: boolean;
-  /** Farms, mines and logging camps: how much they produce against the usual (a big farm more, a failing harvest less). */
-  output?: number;
-  /** A port: whether ships can reach it from the open sea (see world/outside.ts). */
-  linked?: boolean;
-}
-
-/** A bus or tram line: stops in order (the line loops back to the first). */
-export interface SimRoute {
-  id: number;
-  stops: { x: number; y: number }[];
-  /** Vehicles on the line (buses, or trams on a tram line). */
-  buses: number;
-  /** A tram line: longer vehicles that carry more, board faster, and that people would rather ride. */
-  tram?: boolean;
-  /**
-   * A subway line: stations anywhere (not on a road), trains in tunnels that never meet the traffic. Its trains are
-   * not vehicles on the road: a rider waits for the next one and arrives when the timetable says.
-   */
-  metro?: boolean;
-  /** A railway: a subway line above ground (see world/trams.ts). Trains on any such line also carry freight between the yards on it. */
-  rail?: boolean;
-}
-
-export interface WorldData {
-  net: NetSnapshot;
-  buildings: SimBuilding[];
-  routes?: SimRoute[];
-  /** The ways off the map (see world/outside.ts): a rail line with a station near a rail link runs off the map. */
-  outside?: { mode: string; x: number; y: number }[];
-  /** Road network edit counter: when it is unchanged, the lane graph and cars on the road are kept. */
-  netVersion?: number;
-}
-
-export interface SimStats {
-  clock: number;
-  driving: number;
-  parked: number;
-  drivers: number;
-  tripsToday: number;
-  /** Metres driven by every car since the game started (fuel tax). */
-  metres: number;
-  /** Metres driven on highways and ramps (tolls). */
-  hwMetres: number;
-  employed: number;
-  jobs: number;
-  avgTrip: number; // seconds of driving
-  avgSpeed: number; // m/s of moving cars
-  induced: number; // discretionary-trip multiplier
-  failedParking: number;
-  stepMs: number;
-  /** Transit: rides completed (and how many of them were free), people riding or waiting now, taxi fallbacks. */
-  rides: number;
-  freeRides?: number;
-  riding: number;
-  waiting: number;
-  taxis: number;
-  buses: number;
-  /** Trams running (absent from stats made before there were any), and subway trains. */
-  trams?: number;
-  trains?: number;
-  trucks: number;
-  /** The supply chain (see supply.ts): loads moved since the world was set, and shops with bare shelves now. */
-  freight?: SupplyTotals & { bare: number; shops: number; calls: number };
-}
+import { EDGE_REACH, isTerminalKind, Supply, TRUCK_HOURS, type Job } from './supply';
+import type { SimBuilding, SimKind, SimRoute, SimStats, WorldData } from './types';
+import { APARTMENT_CARS, AWAY, BUS_CAP, BUS_LEN, BUS_SPEED, ERRAND_REACH, FREE_FARE, GAP, HOLD_MAX, isWeekend, LOW_FUEL_KM, LUNCH, MERGE_GAP, METRO, MIDDAY, REF_TRIP, RING_GAP, SERVICE, SIG, TANK_KM, THRU_SHARE, TRAM_BIAS, TRAM_CAP, TRAM_LEN, TRAM_SPEED, TRANSIT_BIAS, TRAVEL, TRUCK_BAN, TRUCK_DWELL, TRUCK_IDLE, TRUCK_LEN, WAIT_MAX, WALK, WALK_SPEED, WALK_TRIP_MAX, WALK_TRIP_MIN, WEEKEND, WEEKEND_WORK } from './tuning';
+import { Heap } from './heap';
+export type { SimBuilding, SimKind, SimRoute, SimStats, WorldData } from './types';
+export { isWeekend, TRUCK_LEN } from './tuning';
 
 const PARKED = 0, DRIVING = 1, QUEUED = 2, WAITING = 3, RIDING = 4;
-// Transit
-const BUS_LEN = 12;
-// Freight
-export const TRUCK_LEN = 14;
-/** Minutes a truck spends loading or unloading, and waits before looking again when there is nothing to move. */
-const TRUCK_DWELL = [15, 30], TRUCK_IDLE = 25;
-/** Chance a day that someone goes away for the day (by plane, ship or train, on business or not) when there is a terminal, and hours away. */
-const TRAVEL = 0.03, AWAY = [4, 12];
-const BUS_CAP = 60;
-/** Trams: a 24 m two-car set that holds three busloads and boards through every door. */
-const TRAM_LEN = 24, TRAM_CAP = 180;
-const WALK = 450; // metres people will walk to a stop
-const WALK_SPEED = 1.4;
-/** Apartment households with a car, out of ten. */
-const APARTMENT_CARS = 5;
-/** Trips between the rush hours (chances per person per day): lunch out, an errand in work time, and people at home going out once, or again. */
-const MIDDAY = { lunch: 0.2, errand: 0.25, home: 0.85, again: 0.5 };
-/** Lunch is taken any time from 11:00 to 14:00 (hours), so the midday peak is real but not one crush. */
-const LUNCH = [11, 14] as const;
-const WALK_TRIP_MIN = 250, WALK_TRIP_MAX = 600; // how far people will walk a whole trip (it varies by person)
-const BUS_SPEED = 7; // average, including stops
-const TRANSIT_BIAS = 1.3; // car culture: a bus trip must beat the car by this factor
-const TRAM_SPEED = 8; // a tram keeps its own lane through the stops and boards quickly
-const TRAM_BIAS = 1.1; // people who would never take the bus will take a tram
-/** Subway: average speed between stations including stops, the stop itself, how far people walk to a station, and how much they like it. */
-const METRO = { speed: 14, dwell: 20, walk: 800, bias: 1.0, cap: 900 };
-const FREE_FARE = 0.8; // a free ride: transit only has to come within this share of its usual margin over the car
-/** Seconds a haulage truck counts against each road in a heavy traffic ban (enough to send through traffic round). */
-const TRUCK_BAN = 240;
-const WAIT_MAX = 900; // seconds before a waiting rider gives up and calls a taxi
-const SERVICE = 18; // simulated seconds per car at a drive-through window
-const THRU_SHARE = 0.7; // Burger Barn customers who stay in the car
-const TANK_KM = 60; // a full tank, in (game-scaled) km
-const LOW_FUEL_KM = 10;
-const HOLD_MAX = 40; // seconds a car will block the road waiting to join a full drive-through
 const HOME = -1, WORK = -2;
-/**
- * Weekends (Saturday and Sunday): offices and industry are shut, so there is no rush hour, and people go out.
- * `out`: the share of drivers who make a leisure trip; `pull`: how much each kind of place draws, before distance;
- * `stay`: how long they stay, in minutes. A stadium has a game on at two o'clock, and everyone arrives for it.
- */
-const WEEKEND = {
-  out: 0.6, reach: 3000, kickoff: 14,
-  pull: { stadium: 4, amusement: 3, cinema: 2, sportsfield: 1.5, park: 1 } as Partial<Record<SimKind, number>>,
-  stay: { stadium: [150, 180], amusement: [150, 240], cinema: [120, 150], sportsfield: [80, 150], park: [45, 90] } as Partial<Record<SimKind, [number, number]>>,
-};
-/** Places that are open, and staffed, at the weekend. */
-const WEEKEND_WORK = new Set<SimKind>(['megamart', 'strip', 'shops', 'storefront', 'burger', 'gas', 'police', 'fire', 'hospital', 'cemetery', 'park', 'sportsfield', 'stadium', 'cinema', 'amusement', 'power', 'waterworks', 'landfill']);
-export const isWeekend = (gameTime: number) => Math.floor(gameTime / 86400) % 7 >= 5;
-const REF_TRIP = 210; // seconds; trips faster than this induce extra demand
-
-// Junction control (simulated seconds)
-const GAP = 4; // a minor movement needs this much time before a major car arrives
-const MERGE_GAP = 2; // zip merges accept a shorter gap
-const RING_GAP = 3; // roundabout entries: circulating traffic is slow and close
-const SIG = { minGreen: 7, maxGreen: 35, amber: 3, allRed: 1.5, gapOut: 2.5 } as const;
 /** gateOpen results */
 const OPEN = 0, BUSY = 1, FULL = 2, HELD = 3;
 
@@ -182,44 +44,6 @@ interface Goal {
   lane: number;
   s: number;
   penalty: number;
-}
-
-/** Binary min-heap of (key, value) for A*. */
-class Heap {
-  private k: number[] = [];
-  private v: number[] = [];
-  get size() { return this.k.length; }
-  clear() { this.k.length = 0; this.v.length = 0; }
-  push(key: number, val: number) {
-    const k = this.k, v = this.v;
-    let i = k.length;
-    k.push(key); v.push(val);
-    while (i > 0) {
-      const p = (i - 1) >> 1;
-      if (k[p] <= key) break;
-      k[i] = k[p]; v[i] = v[p]; i = p;
-    }
-    k[i] = key; v[i] = val;
-  }
-  peekKey() { return this.k[0]; }
-  pop(): number {
-    const k = this.k, v = this.v, top = v[0];
-    const lk = k.pop()!, lv = v.pop()!;
-    if (k.length) {
-      let i = 0;
-      const n = k.length;
-      for (;;) {
-        const l = 2 * i + 1, r = l + 1;
-        let m = i, mk = lk;
-        if (l < n && k[l] < mk) { m = l; mk = k[l]; }
-        if (r < n && k[r] < mk) { m = r; mk = k[r]; }
-        if (m === i) break;
-        k[i] = k[m]; v[i] = v[m]; i = m;
-      }
-      k[i] = lk; v[i] = lv;
-    }
-    return top;
-  }
 }
 
 export class TrafficSim {
@@ -469,9 +293,11 @@ export class TrafficSim {
     this.carry = this.transitSnapshot();
     // (bus lines first, then tram lines: their vehicles are numbered in that order, one fleet after the other)
     const lines = this.routesIn.map((r) => this.makeLine(r)).filter((l): l is Line => !!l);
+    this.lines.forEach((l, k) => this.rideTotals.set(l.id, this.lineRides[k] ?? 0));
     // (subway lines last: they have no vehicles on the road)
     this.lines = [...lines.filter((l) => !l.tram && !l.metro), ...lines.filter((l) => l.tram && !l.metro), ...lines.filter((l) => l.metro)];
-    this.lineRides = new Int32Array(this.lines.length);
+    // (rides so far, by line: kept when the world is re-sent, which happens whenever anything is built)
+    this.lineRides = Int32Array.from(this.lines, (l) => this.rideTotals.get(l.id) ?? 0);
     this.kindLists.clear();
     this.terminals = null;
     // The supply chain: rail lines run off the map where a station is near a rail link at the edge.
@@ -921,6 +747,7 @@ export class TrafficSim {
     let total = 0;
     for (const j of this.ofKind(kind)) {
       const b = B[j];
+      if (Math.hypot(b.x - h.x, b.y - h.y) > ERRAND_REACH) continue;
       const w = Math.exp(-Math.hypot(b.x - h.x, b.y - h.y) / (900 * this.induced));
       opts.push(j); wts.push(w); total += w;
     }
@@ -1166,7 +993,7 @@ export class TrafficSim {
       const d = Math.hypot(B[j].x - w.x, B[j].y - w.y) * (0.7 + this.rnd() * 0.6);
       if (d < bd) { bd = d; best = j; }
     }
-    return best;
+    return bd > ERRAND_REACH ? -1 : best;
   }
 
   private resolveDest(i: number, d: number): number {
@@ -1494,7 +1321,12 @@ export class TrafficSim {
       let L = legs[this.leg[i]];
       // Running on fumes: stop for gas on the way.
       if (i < this.nCars && this.fuel[i] < LOW_FUEL_KM && !this.pending[i] && this.buildings[this.resolveDest(i, L.dest)]?.kind !== 'gas') {
-        const gas = this.nearestOfKind(this.at[i], 'gas');
+        let gas = this.nearestOfKind(this.at[i], 'gas');
+        const B = this.buildings, here = B[this.at[i]];
+        if (gas >= 0 && Math.hypot(B[gas].x - here.x, B[gas].y - here.y) > ERRAND_REACH) {
+          gas = -1;
+          if (this.at[i] === this.home[i]) this.fuel[i] = TANK_KM; // (no station near: filled up at home)
+        }
         if (gas >= 0 && gas !== this.at[i]) { legs.splice(this.leg[i], 0, { at: 0, dest: gas, dwell: 6 * 60 }); L = legs[this.leg[i]]; this.fuelStops++; }
       }
       const dest = this.resolveDest(i, L.dest);
@@ -1557,18 +1389,11 @@ export class TrafficSim {
     const k = lanes.indexOf(pid);
     if (lanes.length < 2 || k < 0) return -1;
     const route = this.route[i]!, next = route[this.ri[i] + 1];
-    const { a: A, b: Bk, s0, T } = IDM;
-    const sqrtAB = 2 * Math.sqrt(A * Bk);
-    const idm = (vv: number, v0: number, gap: number, dv: number) => {
-      const sStar = s0 + Math.max(0, vv * T + (vv * dv) / sqrtAB);
-      const r = vv / Math.max(0.1, v0);
-      return A * (1 - r * r * r * r - (sStar / Math.max(0.2, gap)) ** 2);
-    };
     const v0 = p.speed * this.vf[i];
     // Current lane: the car ahead of us.
-    let aOld = idm(v, v0, 1e6, 0);
+    let aOld = this.idm(v, v0, 1e6, 0);
     const r = this.rank[i];
-    if (r > 0) { const L = this.order[this.pStart[pid] + r - 1]; if (this.piece[L] === pid) aOld = idm(v, v0, this.s[L] - s - (this.vlen[L] + this.vlen[i]) / 2, v - this.v[L]); }
+    if (r > 0) { const L = this.order[this.pStart[pid] + r - 1]; if (this.piece[L] === pid) aOld = this.idm(v, v0, this.s[L] - s - (this.vlen[L] + this.vlen[i]) / 2, v - this.v[L]); }
     if (aOld > 0.3) return -1; // already free to accelerate: no reason to move
     let best = -1, bestGain = 0.35;
     for (const nl of [lanes[k - 1], lanes[k + 1]]) {
@@ -1588,13 +1413,13 @@ export class TrafficSim {
       const me = this.vlen[i], ll = lead >= 0 ? (this.vlen[lead] + me) / 2 : 0, fl = fol >= 0 ? (this.vlen[fol] + me) / 2 : 0;
       if ((lead >= 0 && ld < ll + 2) || (fol >= 0 && fd < fl + 2)) continue;
       const vNew0 = P[nl].speed * this.vf[i];
-      const aNew = lead >= 0 ? idm(v, vNew0, ld - ll, v - this.v[lead]) : idm(v, vNew0, 1e6, 0);
+      const aNew = lead >= 0 ? this.idm(v, vNew0, ld - ll, v - this.v[lead]) : this.idm(v, vNew0, 1e6, 0);
       let impact = 0;
       if (fol >= 0) {
         const vf = this.v[fol], f0 = P[nl].speed * this.vf[fol];
-        const after = idm(vf, f0, fd - fl, vf - v);
+        const after = this.idm(vf, f0, fd - fl, vf - v);
         if (after < -4) continue; // unsafe for the car behind
-        const before = lead >= 0 ? idm(vf, f0, fd + ld - (this.vlen[lead] + this.vlen[fol]) / 2, vf - this.v[lead]) : idm(vf, f0, 1e6, 0);
+        const before = lead >= 0 ? this.idm(vf, f0, fd + ld - (this.vlen[lead] + this.vlen[fol]) / 2, vf - this.v[lead]) : this.idm(vf, f0, 1e6, 0);
         impact = Math.max(0, before - after);
       }
       const gain = aNew - aOld - 0.3 * impact; // politeness 0.3
@@ -1856,6 +1681,24 @@ export class TrafficSim {
     };
   }
 
+  /**
+   * Each home's commute: the mean of its residents' last trips, in seconds, by building id. Homes whose
+   * residents haven't made a trip yet are left out. (A town's commute is worked out from these, so one
+   * town isn't scored on another's traffic.)
+   */
+  homeTrips(): Map<number, number> {
+    const sum = new Map<number, [number, number]>();
+    for (let i = 0; i < this.nPeople; i++) {
+      const h = this.home[i], t = this.myLast[i];
+      if (h < 0 || !(t > 0)) continue;
+      const id = this.buildings[h]?.id;
+      if (id === undefined) continue;
+      const a = sum.get(id) ?? sum.set(id, [0, 0]).get(id)!;
+      a[0] += t; a[1]++;
+    }
+    return new Map([...sum].map(([id, [t, n]]) => [id, t / n]));
+  }
+
   lineIds(): number[] {
     return this.lines.map((l) => l.id);
   }
@@ -1991,6 +1834,9 @@ export class TrafficSim {
     // (cars on the road average a little faster than their trips do, door to door through the junctions)
     this.roadSpeed += (Math.max(2, Math.min(9, (v / n) * 0.75)) - this.roadSpeed) * 0.2;
   }
+
+  /** Rides so far on each line (by route id), carried over when the world is rebuilt. */
+  private rideTotals = new Map<number, number>();
 
   /** Subway riders on their way, as [time they get there, person]. */
   private metroDue: [number, number][] = [];
@@ -2203,7 +2049,6 @@ export class TrafficSim {
 
   // ================================================================ output
 
-  /** Write every driver's car as (x, height, z, heading) in Three.js coordinates. */
   /**
    * Where every vehicle is drawn: x, height, -y and heading, four numbers each.
    *
@@ -2353,9 +2198,6 @@ function steer(a: number, to: number, max: number): number {
   return a + Math.max(-max, Math.min(max, d));
 }
 
-function clamp(v: number, lo: number, hi: number) {
-  return v < lo ? lo : v > hi ? hi : v;
-}
 
 function hashInt(x: number): number {
   x = Math.imul(x ^ (x >>> 16), 0x45d9f3b);

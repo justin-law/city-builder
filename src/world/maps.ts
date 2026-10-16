@@ -57,7 +57,6 @@ export const isMapId = (v: unknown): v is MapId => v === 'region' || v === 'nyc'
 let current: MapId = 'region';
 /** The map being played. */
 export const mapId = (): MapId => current;
-export const mapInfo = (): MapInfo => MAPS[current];
 /** Where ships enter the current map from the open sea (see SeaEntry). */
 export const seaEntries = (): SeaEntry[] => MAPS[current].seaEntries();
 

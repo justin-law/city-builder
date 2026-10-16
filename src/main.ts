@@ -18,6 +18,7 @@ import type { NetSnapshot } from './net/network';
 import { busGeometry, tramGeometry, CarMesh, SERVICE_VEHICLES, TRUCK_COLORS, truckGeometry } from './render/carMesh';
 import { buildUturns } from './render/uturnMesh';
 import { buildTransit } from './render/transitMesh';
+import { buildTransitOverlay } from './render/transitOverlay';
 import { SignalMesh } from './render/signalMesh';
 import { holeMaterial, LOOK, toonMaterial } from './render/toon';
 import { shadowOf } from './render/shadows';
@@ -373,6 +374,7 @@ worker.onmessage = (e: MessageEvent<FromWorker>) => {
     hud.stats = m.stats;
     scenarioTick(false);
     hud.supply = m.supply;
+    lastTrips = { ids: m.buildingIds, trips: m.homeTrips };
     hud.parked = parkedById(m.buildingIds, m.occupancy);
     hud.edgeRatio = m.edgeRatio;
     hud.edgeVol = m.edgeVol;
@@ -392,6 +394,13 @@ worker.onmessage = (e: MessageEvent<FromWorker>) => {
 // ---- economy & growth: the city builds itself between your projects
 world.growth.onBonus = (amount) => world.economy.earn(amount, 'deals');
 /** Cars on each road segment right now (both directions). */
+/** Each home's residents' last trips, by building (from the sim's latest stats): in the region, a town's commute is its own. */
+let lastTrips: { ids: Int32Array; trips: Float32Array } | null = null;
+function homeTrips(): Map<number, number> {
+  const out = new Map<number, number>();
+  lastTrips?.ids.forEach((id, k) => { if (lastTrips!.trips[k] > 0) out.set(id, lastTrips!.trips[k]); });
+  return out;
+}
 function segVolumes(): Map<number, number> {
   const segVolume = new Map<number, number>();
   if (hud.edgeVol) hud.edgeOrder().forEach((e, i) => segVolume.set(e.seg, (segVolume.get(e.seg) ?? 0) + (hud.edgeVol![i] ?? 0)));
@@ -401,12 +410,12 @@ world.economy.onHour = (h) => {
   const s = hud.stats;
   if (!s) return;
   const segVolume = segVolumes();
-  world.living.hour({ segVolume, avgTrip: s.avgTrip });
+  world.living.hour({ segVolume, avgTrip: s.avgTrip, homeTrips: homeTrips() });
   if (hud.edgeRatio && hud.edgeVol) { const r = hud.edgeRatio, v = hud.edgeVol; world.stats.measureFlow(hud.edgeOrder().map((e, i) => ({ seg: e.seg, ratio: r[i] ?? 1, cars: v[i] ?? 0 }))); }
   drawSmog();
-  const before = world.buildings.size, nv = world.net.version;
-  const news = world.growth.hour(h, { drivers: s.drivers, employed: s.employed, speed: world.economy.speedEma, approval: world.economy.approval, segVolume });
-  if (world.buildings.size !== before || world.net.version !== nv) { background = true; world.commit(); background = false; }
+  const before = world.buildingsKey(), nv = world.net.version;
+  const news = world.growth.hour(h, { drivers: s.drivers, employed: s.employed, approval: world.economy.approval, segVolume });
+  if (world.buildingsKey() !== before || world.net.version !== nv) { background = true; world.commit(); background = false; }
   for (const n of news) hud.news(n);
   world.plots?.hour();
   soloGoals(true);
@@ -778,6 +787,25 @@ function drawDistricts(): void {
   if (districts.visible !== show) { districts.visible = show; view.invalidate(); }
 }
 
+// ---- transit lines on the map: all of them in the Transit view, and the one picked (in the inspector or the tray) at any time
+let transitLines: THREE.Group | null = null, transitKey = '';
+function drawTransitLines(): void {
+  const all = mapView === 'transit', only = tools.selected?.route;
+  const width = Math.max(8, view.zoom / 70);
+  const key = all || only !== undefined ? `${all}:${only ?? ''}:${world.net.version}:${world.routes.map((r) => `${r.id}/${r.stops.length}/${r.color}`).join()}:${Math.round(width)}` : '';
+  if (all) {
+    const MD = (r: { tram?: boolean; metro?: boolean }) => (r.metro ? 'subway' : r.tram ? 'tram' : 'bus');
+    hud.fieldLegend = world.routes.length
+      ? { title: 'Transit lines', rows: world.routes.map((r) => ({ color: r.color, label: `${r.name} (${MD(r)})`, figure: `${(hud.lineRides.get(r.id) ?? 0).toLocaleString()} rides` })), note: 'Click a line\'s stop to pick it out.' }
+      : { title: 'Transit lines', rows: [], note: 'No lines yet: open Transit in the dock to start a bus route, a tram line or a subway.' };
+  }
+  if (key === transitKey) return;
+  transitKey = key;
+  if (transitLines) { view.scene.remove(transitLines); transitLines.traverse((o) => { if (o instanceof THREE.Mesh) { o.geometry.dispose(); (o.material as THREE.Material).dispose(); } }); transitLines = null; }
+  if (key) { transitLines = buildTransitOverlay(world.routes, world.net, all ? only : only, width); view.scene.add(transitLines); }
+  view.invalidate();
+}
+
 // ---- frame loop: render only when the camera, scenery or cars changed
 let last = performance.now(), frames = 0, fpsT = last, fps = 0, mainMs = 0, hudT = 0;
 function frame(now: number) {
@@ -785,6 +813,7 @@ function frame(now: number) {
   tools.update(now - last);
   const fading = fadeMute(now - last), turning = view.animate(now - last) || fading, dt = now - last;
   drawZones(tools.tool === 'zone' || hud.zoneView);
+  drawTransitLines();
   drawDistricts();
   followCamera(now - last);
   last = now;
