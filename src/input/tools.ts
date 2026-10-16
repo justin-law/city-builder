@@ -21,6 +21,7 @@ import { BRIDGES, BRIDGE_ORDER, type BridgeChoice } from '../net/bridges';
 import { TERRAIN, waterSpans, wetShare } from '../world/water';
 import { fade, FULL_SHARE, reachOf } from '../world/living';
 import { HILLS } from '../world/hills';
+import { FOLIAGE, FOLIAGE_KINDS, type FoliageKind } from '../world/foliage';
 import { Districts } from '../world/districts';
 import { CAREER } from '../world/career';
 import { openLine, transitRoad, vehicleWord } from '../world/trams';
@@ -30,7 +31,7 @@ import { smoothstep } from '../net/geometry';
 import type { View } from '../render/view';
 
 export type JunctionTool = 'signal' | 'priority' | 'stop' | 'roundabout' | 'bigRoundabout';
-export type ToolId = 'inspect' | 'fill' | 'dig' | 'raise' | 'lower' | 'district' | 'road' | 'interchange' | 'connect' | 'busRoute' | 'tramRoute' | 'metroLine' | 'stopAdd' | 'stopRemove' | 'addLane' | 'removeLane' | 'oneWay' | 'bulldoze' | 'subdivide' | 'zone' | 'claim' | JunctionTool | BuildingKind;
+export type ToolId = 'inspect' | 'fill' | 'dig' | 'raise' | 'lower' | 'plant' | 'district' | 'road' | 'interchange' | 'connect' | 'busRoute' | 'tramRoute' | 'metroLine' | 'stopAdd' | 'stopRemove' | 'addLane' | 'removeLane' | 'oneWay' | 'bulldoze' | 'subdivide' | 'zone' | 'claim' | JunctionTool | BuildingKind;
 export const JUNCTION_TOOLS: Record<JunctionTool, { label: string; title: string }> = {
   signal: { label: 'Traffic lights', title: 'Click a junction: signals take turns by direction, timed to demand' },
   priority: { label: 'Priority road', title: 'Click a junction: the bigger road goes first, side streets wait for a gap' },
@@ -49,8 +50,8 @@ const DRAG_DRAWS: ToolId[] = ['road', 'zone', 'fill', 'dig', 'raise', 'lower', '
 const AREA_TOOLS: ToolId[] = ['bulldoze', 'zone', 'signal', 'priority', 'stop'];
 /** A box dragged on the screen, in pixels. */
 type Box = { x0: number; y0: number; x1: number; y1: number };
-/** The tools painted with a round brush: land and water, and hills. */
-const isBrush = (t: ToolId) => t === 'fill' || t === 'dig' || t === 'raise' || t === 'lower' || t === 'district';
+/** The tools painted with a round brush: land and water, hills, trees and districts. */
+const isBrush = (t: ToolId) => t === 'fill' || t === 'dig' || t === 'raise' || t === 'lower' || t === 'plant' || t === 'district';
 /** How big the district brush may be. */
 const DISTRICT_BRUSH = { minR: 25, maxR: 200 };
 const isHillTool = (t: ToolId) => t === 'raise' || t === 'lower';
@@ -99,6 +100,14 @@ export class Tools {
   private zonePainted = 0;
   /** Radius of the Fill and Dig brushes, in metres ([ and ] change it). */
   brush = 24;
+  /** What the Plant tool puts down ('clear' takes trees away, planted or wild). */
+  foliage: FoliageKind | 'clear' = 'woods';
+  /** Take up the Plant tool with this kind of foliage (or to clear). */
+  setPlantTool(kind: FoliageKind | 'clear'): void {
+    this.foliage = kind;
+    this.setTool('plant');
+    this.setBrush(this.brush);
+  }
   private lastStamp: V2 | null = null;
   private terrainNote: { spent: number; refused: string | null; n: number } = { spent: 0, refused: null, n: 0 };
   /** Online play: edits are sent to the server as commands instead of being made here. */
@@ -218,7 +227,7 @@ export class Tools {
   }
 
   setBrush(r: number): void {
-    const lim = this.tool === 'district' ? DISTRICT_BRUSH : isHillTool(this.tool) ? HILLS : TERRAIN;
+    const lim = this.tool === 'district' ? DISTRICT_BRUSH : isHillTool(this.tool) ? HILLS : this.tool === 'plant' ? FOLIAGE : TERRAIN;
     this.brush = Math.max(lim.minR, Math.min(lim.maxR, Math.round(r / 4) * 4));
     this.ev.onToolChange();
     this.refresh();
@@ -252,6 +261,7 @@ export class Tools {
     if (this.lastStamp && Math.hypot(p.x - this.lastStamp.x, p.y - this.lastStamp.y) < this.brush * 0.6) return;
     this.lastStamp = p;
     if (this.tool === 'district') { this.paintDistrict(p); return; }
+    if (this.tool === 'plant') { this.paintFoliage(p); return; }
     const w = this.world, fill = this.tool === 'fill', note = this.terrainNote, hill = isHillTool(this.tool), raise = this.tool === 'raise';
     if (this.remote) { this.remote(hill ? { t: 'hill', p, r: this.brush, raise } : { t: 'terrain', p, r: this.brush, fill }); return; }
     const plan = hill ? w.hillPlan(p, this.brush, raise) : w.terraformPlan(p, this.brush, fill);
@@ -260,6 +270,20 @@ export class Tools {
     const err = land ?? w.economy.trySpend(plan.cost, 'construction');
     if (err) { note.refused = err; return; }
     if (hill) w.shapeHill(p, this.brush, raise); else w.terraform(p, this.brush, fill);
+    note.spent += plan.cost; note.n++;
+    this.ev.onTerrain?.();
+  }
+
+  /** Plant (or clear) the disc under p (drag to keep going). Trees take only where nothing is built. */
+  private paintFoliage(p: V2): void {
+    const w = this.world, note = this.terrainNote, kind = this.foliage;
+    if (this.remote) { this.remote({ t: 'foliage', p, r: this.brush, kind }); return; }
+    const plan = w.foliagePlan(p, this.brush, kind);
+    if ('error' in plan) { note.refused = plan.error; return; }
+    const land = w.plots ? [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]].map(([a, b]) => w.plots!.landError({ x: p.x + a * this.brush, y: p.y + b * this.brush })).find((e) => e) : null;
+    const err = land ?? w.economy.trySpend(plan.cost, 'construction');
+    if (err) { note.refused = err; return; }
+    w.plantFoliage(p, this.brush, kind);
     note.spent += plan.cost; note.n++;
     this.ev.onTerrain?.();
   }
@@ -362,7 +386,8 @@ export class Tools {
         this.terrainNote = { spent: 0, refused: null, n: 0 };
         return;
       }
-      const did = { fill: 'Land filled in', dig: 'Water dug out', raise: 'Ground raised', lower: 'Ground lowered' } as Record<string, string>;
+      const planted = this.foliage === 'clear' ? 'Trees cleared' : `${FOLIAGE_KINDS.find((f) => f.id === this.foliage)?.name ?? 'Trees'} planted`;
+      const did = { fill: 'Land filled in', dig: 'Water dug out', raise: 'Ground raised', lower: 'Ground lowered', plant: planted } as Record<string, string>;
       this.ev.onMessage(`${did[this.tool] ?? 'Done'} for $${fmt(note.spent)}.${this.tool === 'raise' ? ' Click again to build it higher.' : ''}`);
     } else if (note.refused) this.ev.onMessage(note.refused, true);
     this.terrainNote = { spent: 0, refused: null, n: 0 };
@@ -1230,7 +1255,7 @@ export class Tools {
         this.applyJunction(j, this.tool);
         break;
       }
-      case 'zone': case 'fill': case 'dig': case 'raise': case 'lower': case 'district': break; // painting happens on pointer down/move
+      case 'zone': case 'fill': case 'dig': case 'raise': case 'lower': case 'plant': case 'district': break; // painting happens on pointer down/move
       case 'claim': {
         const plots = w.plots;
         if (!plots) break;
@@ -1301,7 +1326,7 @@ export class Tools {
         return;
       }
       case 'signal': case 'priority': case 'stop': send({ t: 'control', p, control: this.tool }); return;
-      case 'inspect': case 'zone': case 'fill': case 'dig': case 'raise': case 'lower': case 'district': return; // painting happens on pointer down/move
+      case 'inspect': case 'zone': case 'fill': case 'dig': case 'raise': case 'lower': case 'plant': case 'district': return; // painting happens on pointer down/move
       case 'roundabout': case 'bigRoundabout': send({ t: 'roundabout', p, lanes: this.tool === 'bigRoundabout' ? 2 : 1 }); return;
       case 'interchange': {
         const fit = this.world.fitInterchange(this.ixKind, p, this.ixFlip, this.ixScale, this.rampLanes);
@@ -1496,6 +1521,11 @@ export class Tools {
     if (this.tool === 'district') {
       const d = this.districtId === null ? null : w.districts.get(this.districtId);
       this.marker(p, 0, d ? new THREE.Color(d.color).getHex() : BAD, this.brush);
+      return;
+    }
+    if (this.tool === 'plant') {
+      const plan = w.foliagePlan(p, this.brush, this.foliage);
+      this.marker(p, 0, 'error' in plan ? BAD : this.foliage === 'clear' ? 0xd9c58a : 0x6fbf4a, this.brush);
       return;
     }
     if (isBrush(this.tool)) {
@@ -1712,6 +1742,11 @@ export class Tools {
     if (this.tool === 'district') {
       const d = this.districtId === null ? null : this.world.districts.get(this.districtId);
       return d ? `Paint ${d.name} · ${this.brush * 2} m brush · drag to keep going` : `Rub districts out · ${this.brush * 2} m brush`;
+    }
+    if (this.tool === 'plant' && this.mouse) {
+      const plan = this.world.foliagePlan(this.mouse, this.brush, this.foliage);
+      const what = this.foliage === 'clear' ? 'Clear trees' : `Plant ${FOLIAGE_KINDS.find((f) => f.id === this.foliage)?.name.toLowerCase()}`;
+      return 'error' in plan ? plan.error : `${what}, ${this.brush * 2} m across · $${fmt(plan.cost)} · drag to keep going ([ and ] for size)`;
     }
     if (isHillTool(this.tool) && this.mouse) {
       const plan = this.world.hillPlan(this.mouse, this.brush, this.tool === 'raise');

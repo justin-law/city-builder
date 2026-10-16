@@ -1,6 +1,7 @@
 import { ZONING_RULES } from '../world/rules';
 import { ONLINE_UNLOCKS } from '../world/unlocks';
 import { setHills } from '../world/hills';
+import { setFoliage } from '../world/foliage';
 import type { Tools } from '../input/tools';
 import { RoadNetwork } from '../net/network';
 import type { CarMesh } from '../render/carMesh';
@@ -153,6 +154,9 @@ export async function joinRegion(g: Game): Promise<void> {
         g.terrainChanged();
       } else if (m.type === 'hills') {
         setHills(m.all);
+        g.terrainChanged();
+      } else if (m.type === 'foliage') {
+        setFoliage(m.all);
         g.terrainChanged();
       } else if (m.type === 'goals') {
         hud.goals = m.goals;

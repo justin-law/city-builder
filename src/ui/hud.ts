@@ -2,6 +2,7 @@ import { citizenName, residentKey, type CitizenInfo } from '../sim/citizens';
 import { POLICIES, POLICY_ORDER, type PolicyId } from '../world/districts';
 import { MODES, modeOf, vehiclePerDay, vehiclePrice, vehicleWord } from '../world/trams';
 import { ZONE_ORDER, ZONES, type ZoneId } from '../world/zoning';
+import type { FoliageKind } from '../world/foliage';
 import { BRIDGES, type BridgeStyle } from '../net/bridges';
 import { bridgeCost } from '../world/economy';
 import { JUNCTION_TOOLS, type JunctionTool, type Tools, type ToolId } from '../input/tools';
@@ -436,6 +437,7 @@ export class Hud {
       else if (d.ix) t.setInterchange(d.ix as InterchangeKind);
       else if (d.zone) t.setZoneTool(d.zone as ZoneId | 'none');
       else if (d.route) { t.setTool('inspect'); this.cat = 'transit'; t.selected = { route: +d.route }; this.onToolChange(); t.refresh(); }
+      else if (d.foliage) t.setPlantTool(d.foliage as FoliageKind | 'clear');
       else if (d.district) this.districtAction(d.district === 'new' ? 'new' : d.district === 'none' ? 'erase' : 'pick', +d.district);
       else if (d.tool) t.setTool(d.tool as ToolId);
     });
@@ -468,7 +470,7 @@ export class Hud {
       case 'zone': case 'district': return 'zones';
       case 'signal': case 'priority': case 'stop': case 'roundabout': case 'bigRoundabout': return 'junctions';
       case 'busRoute': case 'tramRoute': case 'metroLine': case 'stopAdd': case 'stopRemove': return 'transit';
-      case 'fill': case 'dig': case 'raise': case 'lower': return 'terrain';
+      case 'fill': case 'dig': case 'raise': case 'lower': case 'plant': return 'terrain';
       case 'claim': return 'land';
       case 'bulldoze': return 'bulldoze';
       default: return 'place';
@@ -489,6 +491,7 @@ export class Hud {
     document.querySelectorAll<HTMLButtonElement>('[data-tool]').forEach((b) => b.classList.toggle('on', b.dataset.tool === t.tool));
     document.querySelectorAll<HTMLButtonElement>('[data-road]').forEach((b) => b.classList.toggle('on', t.tool === 'road' && b.dataset.road === t.roadType));
     document.querySelectorAll<HTMLButtonElement>('[data-ix]').forEach((b) => b.classList.toggle('on', t.tool === 'interchange' && b.dataset.ix === t.ixKind));
+    document.querySelectorAll<HTMLButtonElement>('[data-foliage]').forEach((b) => b.classList.toggle('on', t.tool === 'plant' && b.dataset.foliage === t.foliage));
     document.querySelectorAll<HTMLButtonElement>('[data-zone]').forEach((b) => b.classList.toggle('on', t.tool === 'zone' && b.dataset.zone === t.zoneType));
     // Your bus routes, as tiles beside the Bus route tool: click one to change its stops and buses, or to discontinue it.
     const mine = this.world.routes.filter((r) => !r.owner || r.owner === this.world.plots?.me);
@@ -527,7 +530,7 @@ export class Hud {
     $('ixOpts').classList.toggle('hidden', t.tool !== 'interchange' && t.tool !== 'connect');
     $('ixBuild').classList.toggle('hidden', t.tool !== 'connect' || typeof t.connection() === 'string');
     $('ixFlip').textContent = t.tool === 'connect' ? (t.ixFlip ? 'Loops' : 'Flyovers') : 'Flip';
-    $('brushOpts').classList.toggle('hidden', t.tool !== 'fill' && t.tool !== 'dig' && t.tool !== 'raise' && t.tool !== 'lower' && t.tool !== 'district');
+    $('brushOpts').classList.toggle('hidden', t.tool !== 'fill' && t.tool !== 'dig' && t.tool !== 'raise' && t.tool !== 'lower' && t.tool !== 'plant' && t.tool !== 'district');
     const placing = t.tool in KINDS;
     $('styleOpts').classList.toggle('hidden', !placing);
     if (placing) $('styleName').textContent = brandOf(t.tool as BuildingKind, t.style) ?? '';

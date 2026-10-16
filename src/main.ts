@@ -26,6 +26,7 @@ import { buildUrbanGround, urbanCells } from './render/urban';
 import { WaterMesh } from './render/water';
 import { terrainStamps, terrainVersion } from './world/water';
 import { hillStamps, hillVersion } from './world/hills';
+import { foliageVersion } from './world/foliage';
 import { HillMesh } from './render/hillMesh';
 import { buildDistricts } from './render/districtMesh';
 import type { CitizenInfo } from './sim/citizens';
@@ -254,15 +255,16 @@ const water = waterMesh.group;
 view.scene.add(water);
 const hillMesh = new HillMesh(toonMaterial()); // raised ground: redrawn only where somebody raises or lowers it
 view.scene.add(hillMesh.group);
-let seenTerrain = terrainVersion, seenHills = hillVersion;
+let seenTerrain = terrainVersion, seenHills = hillVersion, seenFoliage = foliageVersion;
 /** Where the trees may not grow: dug or filled ground, and new hills (bare earth for now). */
 const bareGround = () => [...terrainStamps(), ...hillStamps()];
-/** The shoreline or the hills moved (terraforming): redraw the water and hills there, and clear the trees from it. */
+/** The shoreline or the hills moved (terraforming), or trees were planted or cleared: redraw the water, hills and woods. */
 function terrainChanged(): void {
-  if (seenTerrain === terrainVersion && seenHills === hillVersion) return;
+  if (seenTerrain === terrainVersion && seenHills === hillVersion && seenFoliage === foliageVersion) return;
   const shoreMoved = seenTerrain !== terrainVersion;
   seenTerrain = terrainVersion;
   seenHills = hillVersion;
+  seenFoliage = foliageVersion;
   waterMesh.update();
   hillMesh.update();
   if (shoreMoved) hillMesh.shoreMoved(); // (hills taper at the water's edge)
@@ -447,6 +449,7 @@ world.onChange = () => {
   urban.geometry = buildUrbanGround(cells);
   seenTerrain = terrainVersion;
   seenHills = hillVersion;
+  seenFoliage = foliageVersion;
   waterMesh.update();
   hillMesh.update();
   trees.update(world.net, world.buildings, world.version, cells, bareGround());

@@ -26,6 +26,7 @@ import { arcTable, cubicLength, subCurve, tAtLength } from '../net/geometry';
 import { addStamp, setTerrain, TERRAIN, terrainStamps, waterDepth, waterSpans, wetShare, type Stamp } from './water';
 import { MAP_HALF } from '../config';
 import { addHill, hillHeight, hillOnRoad, HILLS, hillStamps, peakIn, setHills, type HillStamp } from './hills';
+import { addFoliage, FOLIAGE, foliageStamps, setFoliage, type FoliageKind, type FoliageStamp } from './foliage';
 import { planBuildingFacing } from './buildings';
 import { KINDS, blocked, isParking, lotCorners, lotGap, padBetween, PARKING_REACH, planBuilding, reattach, ROADLESS, siteError, damSiteNear, type Building, type BuildingKind } from './buildings';
 
@@ -400,6 +401,26 @@ export class World {
     return s;
   }
 
+  /**
+   * What planting `kind` over a disc (or clearing it, with 'clear') would cost, or why it can't be done.
+   * Trees only take where nothing is built: the brush may sweep over roads and lots, which stay bare.
+   */
+  foliagePlan(p: V2, rIn: number, kind: FoliageKind | 'clear'): { cost: number } | { error: string } {
+    const r = Math.max(FOLIAGE.minR, Math.min(FOLIAGE.maxR, rIn));
+    if (!(Math.abs(p.x) < MAP_HALF - r && Math.abs(p.y) < MAP_HALF - r)) return { error: 'That is off the map.' };
+    if (foliageStamps().length >= FOLIAGE.maxStamps) return { error: 'The region has been planted as much as it can be.' };
+    const wet = wetShare(p.x, p.y, r);
+    if (kind !== 'clear' && wet > 0.6) return { error: 'Trees grow on land: fill the water in first.' };
+    return { cost: Math.round(Math.PI * r * r * (1 - wet) * (kind === 'clear' ? FOLIAGE.clearCost : FOLIAGE.plantCost)) };
+  }
+
+  /** Plant (or clear) a disc (check `foliagePlan` first). Returns the stamp, for undoing. */
+  plantFoliage(p: V2, r: number, kind: FoliageKind | 'clear'): FoliageStamp {
+    const s: FoliageStamp = { x: Math.round(p.x), y: Math.round(p.y), r: Math.round(Math.max(FOLIAGE.minR, Math.min(FOLIAGE.maxR, r))), kind };
+    addFoliage(s);
+    return s;
+  }
+
   /** Fill in or dig out a disc (check `terraformPlan` first). Returns the stamp, for undoing. */
   terraform(p: V2, r: number, fill: boolean): Stamp {
     const s: Stamp = { x: Math.round(p.x), y: Math.round(p.y), r: Math.round(Math.max(TERRAIN.minR, Math.min(TERRAIN.maxR, r))), fill };
@@ -430,7 +451,7 @@ export class World {
   }
 
   saveState() {
-    return { seed: this.seed, nextRoute: this.nextRoute, plots: this.plots?.save() ?? null, terrain: [...terrainStamps()] as Stamp[] | undefined, hills: [...hillStamps()] as HillStamp[] | undefined, goals: this.goals.save() as ReturnType<Goals['save']> | undefined, downtown: this.downtownDesign as number | undefined, districts: this.districts.save() as ReturnType<Districts['save']> | undefined, unlocks: 1 as number | undefined, scenario: this.scenario ?? undefined };
+    return { seed: this.seed, nextRoute: this.nextRoute, plots: this.plots?.save() ?? null, terrain: [...terrainStamps()] as Stamp[] | undefined, hills: [...hillStamps()] as HillStamp[] | undefined, foliage: [...foliageStamps()] as FoliageStamp[] | undefined, goals: this.goals.save() as ReturnType<Goals['save']> | undefined, downtown: this.downtownDesign as number | undefined, districts: this.districts.save() as ReturnType<Districts['save']> | undefined, unlocks: 1 as number | undefined, scenario: this.scenario ?? undefined };
   }
 
   loadState(o: ReturnType<World['saveState']>): void {
@@ -439,6 +460,7 @@ export class World {
     if (o.plots) (this.plots ??= new Plots()).load(o.plots);
     setTerrain(o.terrain ?? []);
     setHills(o.hills ?? []);
+    setFoliage(o.foliage ?? []);
     this.districts.load(o.districts);
     this.goals.load(o.goals);
     // A save from before tools were locked by tier: every town already founded keeps every tool.

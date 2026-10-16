@@ -35,6 +35,7 @@ import { handleAdmin, serverLog, type AdminContext } from './admin';
 import { Backups } from './backups';
 import { terrainStamps } from '../src/world/water';
 import { hillStamps } from '../src/world/hills';
+import { foliageStamps } from '../src/world/foliage';
 import { World } from '../src/world/world';
 import { ZONING_RULES } from '../src/world/rules';
 import { ONLINE_UNLOCKS } from '../src/world/unlocks';
@@ -121,7 +122,7 @@ interface Client {
   netRev: number; plotsKey: string; stale: boolean;
 }
 /** Each player's last few edits that can still be taken back (kept until the server restarts). */
-const undos = new Map<string, { at: number; undo: () => string | null; terrain?: boolean; hills?: boolean }[]>();
+const undos = new Map<string, { at: number; undo: () => string | null; terrain?: boolean; hills?: boolean; foliage?: boolean }[]>();
 const UNDO_KEEP = 20, UNDO_MS = 10 * 60 * 1000;
 const clients = new Set<Client>();
 /** Bytes sent since the server started, by kind (text is counted before it is compressed on the wire): for the admin page. */
@@ -532,6 +533,7 @@ wss.on('connection', (ws) => {
       sendWorld(c);
       if (terrainStamps().length) send(c, { type: 'terrain', all: [...terrainStamps()] });
       if (hillStamps().length) send(c, { type: 'hills', all: [...hillStamps()] });
+      if (foliageStamps().length) send(c, { type: 'foliage', all: [...foliageStamps()] });
       sendDeals();
       send(c, { type: 'goals', goals: world.goals.view(who.id) });
       seen.set(who.id, Date.now());
@@ -550,12 +552,12 @@ wss.on('connection', (ws) => {
       plots.as(c.id);
       let r: ReturnType<typeof applyCommand>;
       try { r = applyCommand(world, m.cmd); } catch (e) { r = { ok: false, text: 'That did not work.' }; console.error('command failed', m.cmd, e); }
-      if (r.ok && r.terrain) { // the shoreline or the hills moved: nothing for the traffic to hear about, so no full update
-        all(r.hills ? { type: 'hills', all: [...hillStamps()] } : { type: 'terrain', add: [terrainStamps()[terrainStamps().length - 1]] });
+      if (r.ok && r.terrain) { // the shoreline, the hills or the woods changed: nothing for the traffic to hear about, so no full update
+        all(r.foliage ? { type: 'foliage', all: [...foliageStamps()] } : r.hills ? { type: 'hills', all: [...hillStamps()] } : { type: 'terrain', add: [terrainStamps()[terrainStamps().length - 1]] });
         clearTimeout(saveSoon);
         saveSoon = setTimeout(save, 10_000);
         const mine = undos.get(c.id) ?? undos.set(c.id, []).get(c.id)!;
-        mine.push({ at: Date.now(), undo: r.undo!, terrain: true, hills: r.hills });
+        mine.push({ at: Date.now(), undo: r.undo!, terrain: true, hills: r.hills, foliage: r.foliage });
         if (mine.length > UNDO_KEEP) mine.shift();
       } else if (r.ok) {
         world.commit();
@@ -575,7 +577,7 @@ wss.on('connection', (ws) => {
       plots.as(c.id);
       let err: string | null;
       try { err = last.undo(); } catch (e) { err = 'That could not be undone.'; console.error('undo failed', e); }
-      if (!err && last.terrain) all(last.hills ? { type: 'hills', all: [...hillStamps()] } : { type: 'terrain', all: [...terrainStamps()] });
+      if (!err && last.terrain) all(last.foliage ? { type: 'foliage', all: [...foliageStamps()] } : last.hills ? { type: 'hills', all: [...hillStamps()] } : { type: 'terrain', all: [...terrainStamps()] });
       else if (!err) world.commit();
       send(c, { type: 'result', ok: !err, text: err ?? 'Undone. The money is back in your treasury.' });
     }

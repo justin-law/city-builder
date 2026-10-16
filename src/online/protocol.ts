@@ -1,5 +1,6 @@
 import type { Districts } from '../world/districts';
 import type { HillStamp } from '../world/hills';
+import type { FoliageStamp } from '../world/foliage';
 import type { NetSnapshot } from '../net/network';
 import { N_FLEETS } from '../sim/fleets';
 import type { SimStats } from '../sim/traffic';
@@ -49,6 +50,8 @@ export type FromServer =
   /** Terraforming: discs just filled or dug (`add`), or the whole list (`all`, on arrival and after an undo). */
   | { type: 'terrain'; add?: Stamp[]; all?: Stamp[] }
   | { type: 'hills'; all: HillStamp[] }
+  /** Planted and cleared foliage: the whole list (on arrival, and whenever it changes). */
+  | { type: 'foliage'; all: FoliageStamp[] }
   /**
    * Every few seconds: how each road direction is flowing, in the order the lane graph lists them
    * (each segment forwards, then backwards if it is two-way). Speed as a share of the limit, 0-255;
