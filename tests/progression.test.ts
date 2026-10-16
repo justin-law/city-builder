@@ -28,7 +28,7 @@ describe('the road to Village', () => {
     // Three streets of houses, and a fourth for jobs: shops (industry would do as well: any zone works on a street).
     for (const y of [70, 190, 310]) { expect(street(y).ok).toBe(true); expect(run({ t: 'subdivide', p: { x: -3750, y } }).ok).toBe(true); }
     expect(street(430).ok).toBe(true);
-    expect(run({ t: 'zone', p: { x: -3750, y: 430 }, zone: 'commercial' })).toMatchObject({ ok: true });
+    expect(run({ t: 'zone', p: { x: -3750, y: 430 }, zone: 'com-med' })).toMatchObject({ ok: true });
     expect(run({ t: 'place', kind: 'burger', p: { x: -3600, y: 445 } }).ok).toBe(true); // (any business may face a street)
 
     // The jobs requirement says how to meet it, with the tools this town has.
@@ -58,7 +58,7 @@ describe('the road to Village', () => {
     const run = (cmd: Command) => { w.plots!.as('ann'); const r = applyCommand(w, cmd); if (r.ok) w.commit(); return r; };
     run({ t: 'claim', plot: w.plots!.at({ x: -3750, y: 250 }) });
     run({ t: 'road', c: straight({ x: -3980, y: 430 }, { x: -3520, y: 430 }), type: 'street', level: 0, bridge: 'auto' });
-    expect(run({ t: 'zone', p: { x: -3750, y: 430 }, zone: 'commercial' }).ok).toBe(true);
+    expect(run({ t: 'zone', p: { x: -3750, y: 430 }, zone: 'com-med' }).ok).toBe(true);
     expect(run({ t: 'zone', p: { x: -3650, y: 430 }, zone: 'industrial' }).text).toMatch(/avenues and stroads/);
     expect(run({ t: 'place', kind: 'burger', p: { x: -3600, y: 445 } }).text).toMatch(/only small shops/);
     expect(w.goals.view('ann').next!.needs.find((n) => n.label === 'Households')).toBeTruthy();

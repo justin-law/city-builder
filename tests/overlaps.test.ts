@@ -29,7 +29,7 @@ describe('roads drawn on top of roads', () => {
     const w = new World();
     w.addRoad(straight(Q(-400, 0), Q(400, 0)), 'street', 0);
     const st = [...w.net.segs.values()][0];
-    st.zones = { l: 'res-low', r: 'commercial' };
+    st.zones = { l: 'res-low', r: 'com-med' };
     // An avenue drawn over the middle of it, 300 m of 800.
     const c = straight(Q(-150, 0), Q(150, 0));
     expect(w.newRoadShare(c, 'avenue', 0)).toBeCloseTo(1, 1); // (paid for: it is new avenue, all of it)
@@ -39,7 +39,7 @@ describe('roads drawn on top of roads', () => {
     const kinds = [...w.net.segs.values()].map((s) => ({ type: s.type, len: Math.round(cubicLength(w.net.cubic(s))), zones: s.zones })).sort((a, b) => a.len - b.len);
     expect(kinds.map((k) => k.type).sort()).toEqual(['avenue', 'street', 'street']);
     expect(kinds.find((k) => k.type === 'avenue')!.len).toBeCloseTo(300, -1);
-    expect(kinds.every((k) => k.zones?.l === 'res-low' && k.zones?.r === 'commercial')).toBe(true); // (zoning kept)
+    expect(kinds.every((k) => k.zones?.l === 'res-low' && k.zones?.r === 'com-med')).toBe(true); // (zoning kept)
     expect([...w.net.segs.values()].find((s) => s.type === 'avenue')!.lanes).toBe(2);
     // A street drawn back over the avenue just joins it: no downgrade.
     expect(w.mergeShare(c, 'street', 0)).toBe(0);
