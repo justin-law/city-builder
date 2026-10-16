@@ -85,7 +85,7 @@ export function buildDemoTown(w: World): void {
     const p = net.pointAt(s, 0.5), dUp = Math.hypot(p.x - 900, p.y);
     if (dUp < 230) setZone(s, 0, 'office');
     else if (dUp < 420) setZone(s, 0, 'res-high');
-    else if (s.type === 'stroad') setZone(s, 0, 'commercial');
+    else if (s.type === 'stroad') setZone(s, 0, 'com-med');
     else if (s.type === 'avenue') setZone(s, 0, 'res-low');
   }
 

@@ -59,6 +59,38 @@ export const ZONING_RULES: Record<'solo' | 'online', ZoningRules> = { solo: 'ope
   - The water test is looser: one of three points within 60 m behind the dam, not two within 40 m.
   - With no bank in reach, it says so: "there is no clear bank within 200 m of here".
 
+## Commercial density zones
+
+Commercial zoning comes in three densities, like housing. They sit beside the homes in the Zones tray
+and on the number keys.
+
+| Zone | Key | Builds | Opens |
+|---|---|---|---|
+| Commercial: low (`com-low`), "Corner shops" | 4 | shop rows, storefronts, fast food, gas stations | from the start |
+| Commercial: medium (`com-med`), "Shops & offices" | 5 | everything the single Commercial zone built (shop rows, storefronts, strip malls, fast food, gas, MegaMarts by deal) and small offices | from the start (commercial was never locked) |
+| Commercial: high (`com-high`), "CBD" | 6 | towers and big office buildings only | at Town |
+
+- **What each zone builds** is decided by `zoneAllows` in src/world/zoning.ts.
+- **One commercial meter (C) drives all three.**
+  - Shops grow on low and medium frontage as before.
+  - The CBD gets towers and office buildings both from the commercial meter and from the existing hunt
+    for office space when there are more workers than jobs (`Growth.hour`, src/world/growth.ts).
+  - The road inspector says what each will get.
+- **Old saves:** frontage zoned `commercial` becomes `com-med`, which builds everything it did before.
+  This is the step from save format 7 to 8 in `MIGRATIONS` (src/world/save.ts).
+- **Under 'classic' rules** the CBD is treated like apartments. It is allowed downtown only: not in the
+  inner ring or the suburbs (`Plots.zoneError`). Under 'open' it is allowed anywhere, like every zone.
+- **The other number keys:** 1–3 are housing low, medium and high, 7 is office, 8 industrial and
+  9 farmland. That is the tray's order, `ZONE_ORDER`.
+
+**Changing the tier gates:** the CBD's gate is `'zone:com-high'` in the `Town` list of `BY_TIER`
+(src/world/unlocks.ts).
+- Move the key to another tier's list to open it earlier or later. Delete it to open it from the start.
+- Add `'zone:com-med'` or `'zone:com-low'` to a tier's list to lock those too.
+- The same table applies online, where only road keys are opened up (`ONLINE_UNLOCKS`).
+- The tests in tests/commercialDensity.test.ts check the gate, the kinds each zone builds, and the
+  migration.
+
 ## Online: every road from the start
 
 This one isn't part of the zoning rule set. It is a separate unlock table.

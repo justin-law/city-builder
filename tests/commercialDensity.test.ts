@@ -1,0 +1,70 @@
+import { describe, expect, it } from 'vitest';
+import { straight } from '../src/net/geometry';
+import { applyCommand, type Command } from '../src/online/commands';
+import { buildRegion } from '../src/world/region';
+import { fromSave, SAVE_VERSION, toSave, type SaveData } from '../src/world/save';
+import { TIERS } from '../src/world/goals';
+import { World } from '../src/world/world';
+import { setZone, zoneAllows, zoneOf, ZONE_ORDER, type ZoneId } from '../src/world/zoning';
+
+const SHOPS = ['storefront', 'shops', 'burger', 'gas', 'strip', 'megamart'] as const;
+
+describe('commercial zoning by density', () => {
+  it('each density allows its own kinds: corner shops low, shops and small offices medium, towers in the CBD', () => {
+    expect(ZONE_ORDER.slice(3, 6)).toEqual(['com-low', 'com-med', 'com-high']);
+    const allowed = (z: ZoneId) => (['storefront', 'shops', 'burger', 'gas', 'strip', 'megamart', 'smalloffice', 'office', 'tower'] as const).filter((k) => zoneAllows(z, k));
+    expect(allowed('com-low')).toEqual(['storefront', 'shops', 'burger', 'gas']);
+    expect(allowed('com-med')).toEqual(['storefront', 'shops', 'burger', 'gas', 'strip', 'megamart', 'smalloffice']); // (what the one commercial zone built, and small offices)
+    expect(allowed('com-high')).toEqual(['office', 'tower']);
+  });
+
+  it('developers build the right kinds on each, and the CBD grows from the commercial meter', () => {
+    const w = new World();
+    // Three avenues, one zoned for each density, and streets of houses with no shops: the city wants commerce.
+    const zones: ZoneId[] = ['com-low', 'com-med', 'com-high'];
+    zones.forEach((_, k) => w.addRoad(straight({ x: -1400, y: k * 200 }, { x: -800, y: k * 200 }), 'avenue', 0));
+    for (const y of [-600, -450, -300]) w.addRoad(straight({ x: -1400, y }, { x: -800, y }), 'street', 0);
+    w.commit();
+    for (const s of w.net.segs.values()) {
+      const y = w.net.pointAt(s, 0.5).y;
+      if (s.type === 'street') w.subdivide(s);
+      else setZone(s, 0, zones[Math.round(y / 200)]);
+    }
+    w.commit();
+    const inp = { drivers: 3000, employed: 1500, speed: 14, approval: 60, segVolume: new Map<number, number>() };
+    for (let h = 8; h < 8 + 24 * 2; h++) { w.growth.hour(h % 24, inp); w.commit(); }
+    const on = (z: ZoneId) => [...w.buildings.values()].filter((b) => b.access && zoneOf(w.net.segs.get(b.access.seg)!, b.access.side) === z && b.households === 0);
+    for (const z of zones) for (const b of on(z)) expect(zoneAllows(z, b.kind), `${b.kind} on ${z}`).toBe(true);
+    expect(on('com-low').some((b) => (SHOPS as readonly string[]).includes(b.kind))).toBe(true);
+    expect(on('com-med').length).toBeGreaterThan(0);
+    expect(on('com-high').some((b) => b.kind === 'tower' || b.kind === 'office')).toBe(true);
+  });
+
+  it('the CBD opens at Town (solo and online); low and medium commercial from the start', () => {
+    const w = new World();
+    buildRegion(w);
+    const run = (cmd: Command) => { w.plots!.as('ann'); const r = applyCommand(w, cmd); if (r.ok) w.commit(); return r; };
+    run({ t: 'claim', plot: w.plots!.at({ x: -3750, y: 250 }) });
+    run({ t: 'road', c: straight({ x: -3980, y: 150 }, { x: -3520, y: 150 }), type: 'street', level: 0, bridge: 'auto' });
+    const zone = (z: ZoneId, x: number) => run({ t: 'zone', p: { x, y: 162 }, zone: z });
+    expect(zone('com-low', -3900).ok).toBe(true);
+    expect(zone('com-med', -3800).ok).toBe(true);
+    expect(zone('com-high', -3700)).toMatchObject({ ok: false, text: expect.stringMatching(/Town/) });
+    w.goals.setTier('ann', TIERS.findIndex((t) => t.name === 'Town'));
+    expect(zone('com-high', -3700).ok).toBe(true);
+  });
+
+  it('old saves: frontage zoned commercial becomes medium-density commercial', () => {
+    const w = new World();
+    w.addRoad(straight({ x: -1300, y: 300 }, { x: -700, y: 300 }), 'stroad', 0);
+    w.commit();
+    for (const s of w.net.segs.values()) setZone(s, 0, 'com-med');
+    const d = JSON.parse(JSON.stringify(toSave(w, 'sandbox', 0))) as SaveData;
+    d.version = 7;
+    for (const s of d.net.segs) s.zones = { l: 'commercial', r: 'commercial' }; // (as version 7 saved it)
+    const again = new World();
+    fromSave(d, again);
+    expect(d.version).toBe(SAVE_VERSION);
+    for (const s of again.net.segs.values()) expect([zoneOf(s, 1), zoneOf(s, -1)]).toEqual(['com-med', 'com-med']);
+  });
+});

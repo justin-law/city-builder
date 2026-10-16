@@ -9,7 +9,7 @@ import type { World, BusRoute } from './world';
  * Save games: the whole world as versioned JSON. Drivers are not saved; they
  * wake up at home and pick up their schedules at the saved time of day.
  */
-export const SAVE_VERSION = 7;
+export const SAVE_VERSION = 8;
 /**
  * How to bring an older save up to date, one version at a time: MIGRATIONS[n]
  * turns a version-n save into version n + 1. When the format changes, raise
@@ -17,6 +17,9 @@ export const SAVE_VERSION = 7;
  * file on the server) still load.
  */
 const MIGRATIONS: Record<number, (d: SaveData) => void> = {
+  // 7 -> 8: commercial zoning split by density. The one commercial zone becomes 'com-med' (shops, strip malls
+  // and big boxes, as it was; small offices may come too); 'com-low' (corner shops) and 'com-high' (the CBD) are new.
+  7: (d) => { for (const s of d.net.segs) for (const k of ['l', 'r'] as const) if (s.zones?.[k] === 'commercial') s.zones[k] = 'com-med'; },
   // 6 -> 7: hills (world.hills), districts with policies (world.districts) and tram lines (routes[].tram) arrived.
   // All are optional when read: an older save simply has none.
   6: () => {},

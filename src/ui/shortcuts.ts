@@ -31,6 +31,7 @@ const GROUPS: { name: string; keys: Key[] }[] = [
     { keys: 'Right-drag', what: 'Move the map with any tool in hand' },
     { keys: 'R', what: 'Roads' },
     { keys: 'B', what: 'Bulldoze' },
+    { keys: '1 – 9', what: 'Zones: homes low, medium, high (1–3); commercial low, medium, CBD (4–6); office 7, industry 8, farmland 9' },
     { keys: '+ · −', what: 'Add or remove a lane, then click a road' },
     { keys: 'Ctrl Z · Ctrl Y', what: 'Undo · redo' },
     { keys: 'Shift drag', what: 'A box of things at once (bulldoze, zoning, junctions)', tools: AREA },

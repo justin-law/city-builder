@@ -135,7 +135,7 @@ export function buildModelCity(w: World): V2 {
 
   // Zoning, so the city keeps growing the same way: shops on the avenues (offices and flats in the
   // centre), industry in the park, houses on the outer streets (subdividing zoned those already).
-  const zoneOfAvenue = (x: number, y: number): ZoneId | null => (x > HALF + 100 ? 'industrial' : !town(x, y) ? null : Math.hypot(x, y) < 300 ? 'office' : Math.abs(x) < 520 && Math.abs(y) < 520 ? 'res-high' : 'commercial');
+  const zoneOfAvenue = (x: number, y: number): ZoneId | null => (x > HALF + 100 ? 'industrial' : !town(x, y) ? null : Math.hypot(x, y) < 300 ? 'office' : Math.abs(x) < 520 && Math.abs(y) < 520 ? 'res-high' : 'com-low');
   for (const s of net.segs.values()) {
     if (!zoneable(s) || s.zones || s.type !== 'avenue') continue;
     const p = net.pointAt(s, 0.5), z = zoneOfAvenue(p.x - o.x, p.y - o.y);

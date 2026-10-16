@@ -43,7 +43,7 @@ describe('brands and looks', () => {
       const w = new World();
       buildDemoTown(w);
       for (const b of [...w.buildings.values()]) if (b.kind === 'megamart') w.buildings.delete(b.id);
-      for (const s of w.net.segs.values()) if (s.type === 'stroad' || s.type === 'avenue') s.zones = { l: 'commercial', r: 'commercial' };
+      for (const s of w.net.segs.values()) if (s.type === 'stroad' || s.type === 'avenue') s.zones = { l: 'com-med', r: 'com-med' };
       (w.growth as unknown as { rng: number }).rng = 1000 + n * 7919;
       if (!w.growth.offerDeal(10, 'megamart')) continue;
       const d = w.growth.deals[w.growth.deals.length - 1], chain = dealBrand(d);
