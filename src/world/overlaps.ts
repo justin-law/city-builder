@@ -35,7 +35,7 @@ function roadUnder(net: RoadNetwork, p: V2, tg: V2, lv: number, near: RSeg[], sk
 
 const nearby = (net: RoadNetwork, c: Cubic) => {
   const b = box(c, 40);
-  return [...net.segs.values()].filter((s) => {
+  return net.segsIn(b[0], b[1], b[2], b[3]).filter((s) => { // (only the roads round it: see RoadNetwork.segsIn)
     if (!surface(s.type)) return false;
     const o = box(net.cubic(s), 0);
     return !(o[0] > b[2] || o[2] < b[0] || o[1] > b[3] || o[3] < b[1]);

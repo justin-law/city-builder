@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { MAP_HALF } from '../config';
+import { MAP_HALF, onMapResize } from '../config';
 import type { V2 } from '../net/geometry';
 import { grassMaterial, postMaterial, SKY } from './toon';
 
@@ -62,6 +62,8 @@ export class View {
     ground.position.y = -0.05;
     ground.renderOrder = -2; // first: tunnel cuttings punch holes in it (see holeMaterial)
     this.scene.add(ground);
+    // Another map: the ground is its size.
+    onMapResize(() => { ground.geometry.dispose(); ground.geometry = new THREE.PlaneGeometry(MAP_HALF * 2, MAP_HALF * 2); this.clampTarget(); this.invalidate(); });
 
     new ResizeObserver(() => this.resize()).observe(host);
     this.resize();

@@ -26,14 +26,30 @@ interface Slot {
   renderOrder?: number;
   /** Also keep a ground-shadow twin of each mesh in this group (see shadows.ts). */
   shadow?: { group: THREE.Group; make(mesh: THREE.Mesh): THREE.Mesh };
+  /** Only drawn close up (see `far`): lane markings, a pixel wide or less from far away. */
+  nearOnly?: boolean;
 }
 
 /** A set of chunk meshes, one per slot (e.g. road surface, lane markings, tunnel mask) per chunk. */
 export class ChunkLayer {
   readonly group = new THREE.Group();
   private live = new Map<number, { sig: number; meshes: THREE.Mesh[] }>();
+  /** Drawn from far away? Then the near-only slots and the shadows are left out (a 40 km map holds hundreds of chunks). */
+  private isFar = false;
 
   constructor(private readonly slots: Slot[]) {}
+
+  /** From far away (true) or close up: returns whether that changed anything. */
+  far(far: boolean): boolean {
+    if (far === this.isFar) return false;
+    this.isFar = far;
+    for (const { meshes } of this.live.values()) for (const m of meshes) this.show(m);
+    for (const slot of this.slots) if (slot.shadow) slot.shadow.group.visible = !far;
+    return true;
+  }
+  private show(m: THREE.Mesh): void {
+    m.visible = !(this.isFar && this.slots[m.userData.slot as number]?.nearOnly);
+  }
 
   /** Bring the meshes in line with `parts`; returns how many chunks were rebuilt. */
   update(parts: Map<number, ChunkPart>): number {
@@ -50,6 +66,8 @@ export class ChunkLayer {
         geo.computeBoundingSphere();
         geo.boundingSphere!.radius += 20; // lane lines are widened in their shader
         const mesh = new THREE.Mesh(geo, slot.material);
+        mesh.userData.slot = k;
+        this.show(mesh);
         if (slot.renderOrder !== undefined) mesh.renderOrder = slot.renderOrder;
         this.group.add(mesh);
         meshes.push(mesh);

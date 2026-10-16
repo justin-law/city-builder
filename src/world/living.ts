@@ -176,13 +176,13 @@ export const FARM_GROUND_MAX = 0.3;
 export class Living {
   readonly pollutionField = new Field(POLL_CELL);
   /** The pollution field's cells (for the overlay). */
-  readonly pollution = this.pollutionField.data;
+  get pollution(): Float32Array { return this.pollutionField.data; }
   /** Ground pollution: what has soaked into the soil. */
   readonly groundField = new Field(POLL_CELL);
-  readonly ground = this.groundField.data;
+  get ground(): Float32Array { return this.groundField.data; }
   /** Noise. */
   readonly noiseField = new Field(POLL_CELL);
-  readonly noise = this.noiseField.data;
+  get noise(): Float32Array { return this.noiseField.data; }
   /** Supply and demand per utility, in household units. */
   utilities: Record<Utility, { supply: number; demand: number }> = { power: { supply: 0, demand: 0 }, water: { supply: 0, demand: 0 }, sewage: { supply: 0, demand: 0 }, waste: { supply: 0, demand: 0 } };
   education: Education = { primary: 1, high: 1, college: 0, workforce: 1 };

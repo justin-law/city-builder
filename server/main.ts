@@ -9,6 +9,11 @@
  * the traffic runs whether or not anyone is connected, at normal speed.
  * The world is saved to DATA_DIR/region.json ten seconds after any change,
  * every few minutes, and on exit.
+ *
+ * One world, on one map (WORLD_MAP: `region`, the default, or `nyc`, for a new world; a saved world
+ * stays on the map it was made on). Each player is sent only the part of it round where they are
+ * looking (src/online/interest.ts), so a big map with many players costs in proportion to what each
+ * one sees. SYNC=all sends everything to everyone, as before there was interest management (to compare).
  */
 import fs from 'node:fs';
 import http from 'node:http';
@@ -37,6 +42,11 @@ import { terrainStamps } from '../src/world/water';
 import { hillStamps } from '../src/world/hills';
 import { foliageStamps } from '../src/world/foliage';
 import { World } from '../src/world/world';
+import { isMapId, mapId, setMap } from '../src/world/maps';
+import { buildNYC, DOWNTOWN } from '../src/world/region';
+import { CHUNK, chunkOf, chunksIn, indexSnapshot, inRect, interest, netCheck, netDelta, VehicleGrid, type ChunkRect, type NetDelta, type NetIndex } from '../src/online/interest';
+import type { NetSnapshot } from '../src/net/network';
+import { centreOf, type Building } from '../src/world/buildings';
 import { ZONING_RULES } from '../src/world/rules';
 import { ONLINE_UNLOCKS } from '../src/world/unlocks';
 
@@ -46,8 +56,29 @@ const FILE = path.join(DATA, 'region.json');
 const DIST = path.resolve('dist');
 /** Vehicles are only sent to a player whose view is narrower than this, and at most this many. */
 const MAX_VIEW = 4500, MAX_VEHICLES = 4000;
+/** `all`: every player is sent the whole world (the old way, kept for comparison: see scripts/load-test.mts). */
+const SEND_ALL = process.env.SYNC === 'all';
 
 // ---------------------------------------------------------------- the world
+// Which map: the saved world's (it stays on the map it was made on), or WORLD_MAP for a new one.
+const backups = new Backups(DATA);
+type Saved = { save: SaveData; players: [string, string][]; seen?: [string, number][] };
+function readSaved(): Saved | null {
+  if (!fs.existsSync(FILE)) return null;
+  backups.take('start'); // before anything is changed or written: a bad deploy can always be rolled back
+  try {
+    return JSON.parse(fs.readFileSync(FILE, 'utf8')) as Saved;
+  } catch (e) {
+    // Never start a fresh world over one that failed to load: stop, and leave the file for a person to look at.
+    console.error(`Could not read ${FILE}. The file has been left alone; a copy is in ${path.join(DATA, 'backups')}.`, e);
+    process.exit(1);
+  }
+}
+const saved = readSaved();
+const wanted = process.env.WORLD_MAP ?? 'region';
+if (!isMapId(wanted)) { console.error(`WORLD_MAP=${wanted}: there is no such map (region, nyc).`); process.exit(1); }
+if (saved && (saved.save.map ?? 'region') !== wanted && process.env.WORLD_MAP) console.warn(`WORLD_MAP=${wanted}, but the saved world is on the ${saved.save.map ?? 'region'} map: carrying on with the saved world. (Move ${FILE} away to start a new one.)`);
+if (!saved) setMap(wanted);
 const world = new World();
 world.zoningRules = ZONING_RULES.online; // (see rules.ts and docs/zoning-rules.md)
 world.unlocks = ONLINE_UNLOCKS; // (every road open online; zoning and buildings still open by tier)
@@ -56,13 +87,10 @@ const names = new Map<string, string>();
 let startClock: number | null = null;
 /** When each player was last connected (real time). */
 const seen = new Map<string, number>();
-const backups = new Backups(DATA);
-if (fs.existsSync(FILE)) {
-  backups.take('start'); // before anything is changed or written: a bad deploy can always be rolled back
-  let d: { save: SaveData; players: [string, string][]; seen?: [string, number][] };
+if (saved) {
+  const d = saved;
   try {
-    d = JSON.parse(fs.readFileSync(FILE, 'utf8')) as typeof d;
-    fromSave(d.save, world); // (brings older save formats up to date: see migrate in save.ts)
+    fromSave(d.save, world); // (brings older save formats up to date, and puts the world on its map: see save.ts)
   } catch (e) {
     // Never start a fresh world over one that failed to load: stop, and leave the file for a person to look at.
     console.error(`Could not load ${FILE}. The file has been left alone; a copy is in ${path.join(DATA, 'backups')}.`, e);
@@ -71,13 +99,16 @@ if (fs.existsSync(FILE)) {
   for (const [id, name] of d.players) names.set(id, name);
   for (const [id, t] of d.seen ?? []) seen.set(id, t);
   startClock = d.save.clock;
-  console.log(`Loaded ${FILE}: ${world.buildings.size} buildings, ${world.net.segs.size} road segments, ${names.size} players`);
+  console.log(`Loaded ${FILE}: the ${mapId()} map, ${world.buildings.size} buildings, ${world.net.segs.size} road segments, ${names.size} players`);
+} else if (mapId() === 'nyc') {
+  buildNYC(world);
+  console.log('New world built: New York');
 } else {
   buildRegion(world);
   console.log('New region built');
 }
 // A region saved with an older downtown gets the current one, once (the rest of the map is left as it is).
-if (world.downtownDesign < DOWNTOWN_DESIGN) {
+if (mapId() === 'region' && world.downtownDesign < DOWNTOWN_DESIGN) {
   const before = world.buildings.size;
   if (rebuildDowntown(world)) console.log(`Rebuilt downtown to design ${DOWNTOWN_DESIGN}: ${before} buildings before, ${world.buildings.size} now`);
   else console.log('Downtown left as it is: a player holds land inside it.');
@@ -120,6 +151,10 @@ interface Client {
   streaming: boolean; standing: Map<number, number>;
   /** The roads and the land this player was last sent (see netRev, plotsKey); `stale` = the world changed while their tab was hidden. */
   netRev: number; plotsKey: string; stale: boolean;
+  /** The chunks this player holds the buildings of, and the chunks round their view when last worked out (see interest.ts). */
+  chunks: Set<number>; areaKey: string;
+  /** Bytes sent to this player (text counted before compression). */
+  bytes: number;
 }
 /** Each player's last few edits that can still be taken back (kept until the server restarts). */
 const undos = new Map<string, { at: number; undo: () => string | null; terrain?: boolean; hills?: boolean; foliage?: boolean }[]>();
@@ -127,14 +162,27 @@ const UNDO_KEEP = 20, UNDO_MS = 10 * 60 * 1000;
 const clients = new Set<Client>();
 /** Bytes sent since the server started, by kind (text is counted before it is compressed on the wire): for the admin page. */
 const sent = { vehicles: 0, text: 0, files: 0 };
-const send = (c: Client, m: FromServer) => { if (c.ws.readyState !== c.ws.OPEN) return; const s = JSON.stringify(m); sent.text += s.length; c.ws.send(s); };
-const all = (m: FromServer) => { for (const c of clients) send(c, m); };
+const send = (c: Client, m: FromServer) => { if (c.ws.readyState !== c.ws.OPEN) return; const s = JSON.stringify(m); sent.text += s.length; c.bytes += s.length; c.ws.send(s); };
+/** The same message to everyone: turned into text once, however many players there are. */
+const all = (m: FromServer) => {
+  const s = JSON.stringify(m);
+  for (const c of clients) { if (c.ws.readyState !== c.ws.OPEN) continue; sent.text += s.length; c.bytes += s.length; c.ws.send(s); }
+};
 const online = () => new Set([...clients].map((c) => c.id));
 
+/** The mayors worth listing: those here now, and those who hold land (not every guest who ever looked in). */
 function playerList(): PlayerInfo[] {
   const on = online(), count = new Map<string, number>();
   for (const who of plots.owner.values()) count.set(who, (count.get(who) ?? 0) + 1);
-  return [...names].map(([id, name]) => ({ id, name, online: on.has(id), plots: count.get(id) ?? 0, tier: TIERS[world.goals.tierOf(id)].name }));
+  return [...names].filter(([id]) => on.has(id) || count.has(id)).map(([id, name]) => ({ id, name, online: on.has(id), plots: count.get(id) ?? 0, tier: TIERS[world.goals.tierOf(id)].name }));
+}
+/**
+ * Tell everyone who is here, soon: players coming and going in a rush (a busy evening, a restart) make one
+ * message each half second, not one per arrival to every player there (which grows as the square of the players).
+ */
+let playersSoon: ReturnType<typeof setTimeout> | undefined;
+function announcePlayers(): void {
+  playersSoon ??= setTimeout(() => { playersSoon = undefined; all({ type: 'players', players: playerList() }); }, 500);
 }
 
 let junctions = { nodes: [] as number[], control: [] as number[], heads: [] as number[] };
@@ -143,37 +191,92 @@ let headRefs: HeadRefs = [];
 const ids = new Map<string, number>();
 let vehicleIds = new Int32Array(0);
 
+/** Buildings by chunk (see interest.ts), kept up to date as the world changes. */
+const byChunk = new Map<number, Set<number>>(), chunkOfBuilding = new Map<number, number>();
+function indexBuildings(): void {
+  for (const [id, k] of chunkOfBuilding) if (!world.buildings.has(id)) { chunkOfBuilding.delete(id); byChunk.get(k)?.delete(id); }
+  for (const b of world.buildings.values()) {
+    if (chunkOfBuilding.has(b.id)) continue;
+    const p = centreOf(b), k = chunkOf(p.x, p.y);
+    chunkOfBuilding.set(b.id, k);
+    (byChunk.get(k) ?? byChunk.set(k, new Set()).get(k)!).add(b.id);
+  }
+}
+/** Where a player is looking, or (before they have said) round their land, or downtown. */
+function areaOf(c: Client): { want: ChunkRect; keep: ChunkRect } {
+  if (c.view) return interest(c.view);
+  const mine = [...plots.owner].filter(([, who]) => who === c.id).map(([k]) => plots.corner(k));
+  const at = mine.length ? mine[0] : DOWNTOWN;
+  return interest({ x0: at.x - 1500, x1: at.x + 1500, y0: at.y - 1500, y1: at.y + 1500 });
+}
+
 function sendWorld(c: Client): void {
-  const add = [...world.buildings.values()].filter((b) => !c.known.has(b.id));
-  const remove = [...c.known].filter((id) => !world.buildings.has(id));
-  const full = c.known.size === 0;
+  const full = c.known.size === 0 && c.netRev < 0;
+  let add: Building[], remove: number[];
+  if (SEND_ALL) {
+    add = [...world.buildings.values()].filter((b) => !c.known.has(b.id));
+    remove = [...c.known].filter((id) => !world.buildings.has(id));
+  } else {
+    // The buildings of the chunks round the view, and of those sent before that are still near enough to keep.
+    const area = areaOf(c);
+    for (const k of [...c.chunks]) if (!inRect(area.keep, k)) c.chunks.delete(k);
+    for (const k of chunksIn(area.want)) c.chunks.add(k);
+    const want = new Set<number>();
+    for (const k of c.chunks) for (const id of byChunk.get(k) ?? []) want.add(id);
+    add = [...want].filter((id) => !c.known.has(id)).map((id) => world.buildings.get(id)!);
+    remove = [...c.known].filter((id) => !want.has(id));
+  }
   for (const b of add) c.known.add(b.id);
   for (const id of remove) c.known.delete(id);
   // The roads and the land are sent only when they have changed: most updates are a building or two going up.
-  const roads = c.netRev !== netRev, key = [...plots.owner].join(), land = c.plotsKey !== key;
+  // Roads go as the changes since the network this player has (while those are still kept), else whole.
+  const key = [...plots.owner].join(), land = c.plotsKey !== key;
+  let roads: { net: NetSnapshot; junctions: typeof junctions } | { netDelta: NetDelta[]; netCheck: number; junctions: typeof junctions } | object = {};
+  if (c.netRev !== netRev) {
+    const steps: NetDelta[] = [];
+    for (let r = c.netRev + 1; r <= netRev && c.netRev >= 0 && !SEND_ALL; r++) { const d = netDeltas.get(r); if (!d) break; steps.push(d); }
+    roads = steps.length && steps.length === netRev - c.netRev ? { netDelta: steps, netCheck: netCheckNow, junctions } : { net: world.net.snapshot(), junctions };
+  }
   c.netRev = netRev; c.plotsKey = key; c.stale = false;
-  send(c, { type: 'world', full, netVersion: world.net.version, add, remove, routes: world.routes, districts: world.districts.save(), ...(roads ? { net: world.net.snapshot(), junctions } : {}), ...(land ? { plots: plots.save() } : {}) });
+  send(c, { type: 'world', full, netVersion: world.net.version, add, remove, routes: world.routes, districts: world.districts.save(), ...roads, ...(land ? { plots: plots.save() } : {}) });
 }
-/** Goes up whenever the roads, their zoning or their junctions change. */
-let netRev = 0, netWas = '';
+/** Goes up whenever the roads, their zoning or their junctions change; the changes that made each revision are kept a while. */
+let netRev = 0, netIndex: NetIndex = { nodes: new Map(), segs: new Map() }, netCheckNow = 0;
+const netDeltas = new Map<number, NetDelta>();
 
 /** Push the world into the simulation and out to the players. */
 function sync(): void {
   changed = false;
+  const t0 = performance.now();
   sim.setWorld(world.simData());
+  syncTime.simMs = performance.now() - t0;
   const j = junctionInfo(sim);
   headRefs = j.refs;
   junctions = { nodes: [...j.info.nodes], control: [...j.info.control], heads: [...j.info.heads] };
   vehicleIds = Int32Array.from(sim.keys, (k) => ids.get(k) ?? ids.set(k, ids.size + 1).get(k)!);
-  const netNow = JSON.stringify(world.net.snapshot());
-  if (netNow !== netWas) { netWas = netNow; netRev++; }
+  const snap = world.net.snapshot(), next = indexSnapshot(snap), d = netDelta(netIndex, snap, next);
+  if (d.nodes.length || d.segs.length || d.nodesGone.length || d.segsGone.length) {
+    netRev++;
+    netDeltas.set(netRev, d);
+    netDeltas.delete(netRev - 30);
+    netIndex = next;
+    netCheckNow = netCheck(snap);
+  }
+  indexBuildings();
+  // Road directions by chunk (in the lane graph's order), for sending each player the road speeds near them.
+  edgesByChunk.clear();
+  sim.g.edges.forEach((e, i) => { const sg = world.net.segs.get(e.seg); if (!sg) return; const p = world.net.pointAt(sg, 0.5), k = chunkOf(p.x, p.y); (edgesByChunk.get(k) ?? edgesByChunk.set(k, []).get(k)!).push(i); });
   // A player whose tab is in the background is brought up to date when they look again.
+  const t1 = performance.now();
   for (const c of clients) if (c.view) sendWorld(c); else c.stale = true;
+  syncTime.sendMs = performance.now() - t1;
+  syncTime.otherMs = t1 - t0 - syncTime.simMs;
   // Save soon after a change (as well as every few minutes), so a crash loses little.
   clearTimeout(saveSoon);
   saveSoon = setTimeout(save, 10_000);
 }
 let saveSoon: ReturnType<typeof setTimeout> | undefined;
+const edgesByChunk = new Map<number, number[]>();
 
 // ---------------------------------------------------------------- the clock
 world.growth.onBonus = (amount, deal) => { if (deal.for) plots.pay(deal.for, amount); };
@@ -189,7 +292,7 @@ function goalsHour(): void {
       else if (n.all) send(c, { type: 'news', text: n.all });
     }
   }
-  if (playerList().map((p) => p.tier).join() !== before) all({ type: 'players', players: playerList() });
+  if (playerList().map((p) => p.tier).join() !== before) announcePlayers();
   for (const c of clients) send(c, { type: 'goals', goals: world.goals.view(c.id) });
 }
 
@@ -226,9 +329,12 @@ world.economy.onHour = (h) => {
   sendDeals();
   plots.hour(online());
   goalsHour();
-  const homes: number[] = [];
-  for (const b of world.buildings.values()) if (b.households > 0) homes.push(b.id, b.wealth ?? 1, b.desire ?? 60);
-  all({ type: 'homes', homes });
+  // (each player hears about the homes they hold)
+  for (const c of clients) {
+    const homes: number[] = [];
+    for (const id of c.known) { const b = world.buildings.get(id); if (b && b.households > 0) homes.push(b.id, b.wealth ?? 1, b.desire ?? 60); }
+    send(c, { type: 'homes', homes });
+  }
 };
 world.economy.onDay = () => save();
 
@@ -249,17 +355,46 @@ function pulse(): void {
 }
 
 let positions = new Float32Array(0), before = new Float32Array(0);
+const grid = new VehicleGrid();
+/** How long each tick takes, all of it (the simulation and everything sent): smoothed, and the worst in the last ten seconds. */
+const tickTime = { ms: 0, maxMs: 0, worst: 0, sendMs: 0, at: 0 };
+/** Rebuilds of the simulation after edits: how long one takes (smoothed), and how many there have been. */
+const syncTime = { ms: 0, count: 0, simMs: 0, sendMs: 0, otherMs: 0 };
 const none = (): number[][] => Array.from({ length: N_FLEETS }, () => []);
 let ticks = 0;
 function tick(): void {
-  if (changed) sync();
+  const t0 = performance.now();
+  tickBody();
+  const ms = performance.now() - t0;
+  tickTime.ms = tickTime.ms * 0.95 + ms * 0.05;
+  tickTime.worst = Math.max(tickTime.worst, ms);
+  if (t0 - tickTime.at > 10_000) { tickTime.maxMs = tickTime.worst; tickTime.worst = 0; tickTime.at = t0; }
+}
+/**
+ * Rebuilding the simulation after an edit costs in proportion to the whole world (the lane graph and the
+ * drivers: half a second on a busy New York map). So edits are gathered up: after a rebuild that took
+ * t ms, the next waits 4t (at most three seconds), and however many players built meanwhile, one
+ * rebuild takes them all. On a small world that is no wait at all.
+ */
+let syncAt = 0;
+function tickBody(): void {
+  if (changed && performance.now() >= syncAt) {
+    const t = performance.now();
+    sync();
+    const ms = performance.now() - t;
+    syncAt = performance.now() + Math.min(3000, 4 * ms);
+    syncTime.ms = syncTime.ms ? syncTime.ms * 0.8 + ms * 0.2 : ms;
+    syncTime.count++;
+  }
   sim.step(SIM_DT);
+  const t1 = performance.now();
   // Vehicles, to each player whose view is close enough to see them: the moving ones every time,
   // the standing ones once (see packVehicles). Bytes sent are most of what this server costs to run.
   if (clients.size) {
     if (positions.length < sim.n * 4) positions = new Float32Array(sim.n * 6);
     const P = positions;
     sim.writePositions(P.subarray(0, sim.n * 4));
+    if (!SEND_ALL) grid.build(P, sim.n);
     const fresh = before.length !== sim.n * 4; // (the vehicles were renumbered: nothing to compare with)
     for (const c of clients) {
       const v = c.view;
@@ -273,13 +408,13 @@ function tick(): void {
       c.streaming = true;
       const moving = none(), standing = none(), gone: number[] = [];
       let nMoving = 0, nStanding = 0;
-      for (let i = 0; i < sim.n; i++) {
+      const look = (i: number) => {
         const x = P[i * 4], h = P[i * 4 + 1], z = P[i * 4 + 2];
-        if (h < -100 || x < v.x0 || x > v.x1 || -z < v.y0 || -z > v.y1) continue;
+        if (h < -100 || x < v.x0 || x > v.x1 || -z < v.y0 || -z > v.y1) return;
         const id = vehicleIds[i], kind = fleetOf(sim.fleetEnds, i);
         const still = !fresh && Math.abs(x - before[i * 4]) + Math.abs(z - before[i * 4 + 2]) + Math.abs(h - before[i * 4 + 1]) < 0.005;
         if (!still) {
-          if (nMoving++ >= MAX_VEHICLES) continue;
+          if (nMoving++ >= MAX_VEHICLES) return;
           c.standing.delete(id);
           moving[kind].push(id, x, h, z, P[i * 4 + 3]);
         } else if (c.standing.has(id)) c.standing.set(id, ticks);
@@ -287,16 +422,20 @@ function tick(): void {
           c.standing.set(id, ticks);
           standing[kind].push(id, x, h, z, P[i * 4 + 3]);
         }
-      }
+      };
+      // Only the vehicles in the cells under the view (see VehicleGrid), not every vehicle in the world.
+      if (SEND_ALL) for (let i = 0; i < sim.n; i++) look(i); else grid.forEachIn(v, look);
       // Standing vehicles this player holds that are no longer standing in view.
       for (const [id, seenAt] of c.standing) if (seenAt !== ticks) { c.standing.delete(id); if (gone.length < 60000) gone.push(id); }
       const msg = packVehicles(reset, { x: (v.x0 + v.x1) / 2, z: -(v.y0 + v.y1) / 2 }, moving, standing, gone);
       sent.vehicles += msg.byteLength;
+      c.bytes += msg.byteLength;
       c.ws.send(msg, { binary: true, compress: false });
     }
     if (before.length !== sim.n * 4) before = new Float32Array(sim.n * 4);
     before.set(P.subarray(0, sim.n * 4));
   }
+  tickTime.sendMs = tickTime.sendMs * 0.95 + (performance.now() - t1) * 0.05;
   if (ticks++ % 10) return;
   // Once a second: the books, and the numbers for everyone's top bar.
   const stats = sim.stats();
@@ -331,9 +470,15 @@ function tick(): void {
       who.push(total < 0.5 ? 255 : best);
     }
     const occ = occupancies(sim);
-    for (const c of clients) if (c.view) {
-      send(c, { type: 'edges', netVersion: world.net.version, speed, cars, towns, who, load: load.map((n) => Math.round(n)) });
+    for (const c of clients) {
+      if (!c.view) continue;
       send(c, { type: 'parked', parked: parkedIn(sim, occ, c.view) });
+      if (SEND_ALL) { send(c, { type: 'edges', netVersion: world.net.version, speed, cars, towns, who, load: load.map((n) => Math.round(n)) }); continue; }
+      // The road directions in the chunks this player holds; the rest of the world's roads are none of their business.
+      const idx: number[] = [];
+      for (const k of c.chunks) for (const e of edgesByChunk.get(k) ?? []) idx.push(e);
+      idx.sort((a, b) => a - b);
+      send(c, { type: 'edges', netVersion: world.net.version, idx, count: E, speed: idx.map((e) => speed[e]), cars: idx.map((e) => cars[e]), towns, who: idx.map((e) => who[e]), load: load.map((n) => Math.round(n)) });
     }
   }
   for (const c of clients) if (c.view) send(c, { type: 'tick', stats, approval: world.economy.approval, mood: world.economy.mood(), demand: world.growth.demand, influence: plots.as(c.id).influence, lights, money: { cash: plots.cash, hour: hourly(treasury.flowOf(c.id)) } });
@@ -370,6 +515,12 @@ function debugReport() {
     demand: world.growth.demand, growthRate: world.growth.rate(inp), speedKmh: world.economy.speedEma * 3.6, approval: world.economy.approval,
     utilities: world.living.utilities, zoned, lastPulse: world.growth.lastPulse, stepMs: sim.lastStepMs,
   };
+}
+
+/** What a tick costs, and what is being sent, for /health and the load test (scripts/load-test.mts). */
+function healthTimes() {
+  const r = (v: number) => Math.round(v * 100) / 100;
+  return { tickMs: r(tickTime.ms), tickMaxMs: r(tickTime.maxMs), sendMs: r(tickTime.sendMs), syncMs: r(syncTime.ms), syncs: syncTime.count, lastSync: { simMs: r(syncTime.simMs), otherMs: r(syncTime.otherMs), sendMs: r(syncTime.sendMs) }, sync: SEND_ALL ? 'all' : 'interest', memoryMb: Math.round(process.memoryUsage().rss / 1e6), heapMb: Math.round(process.memoryUsage().heapUsed / 1e6), sentBytes: sent.vehicles + sent.text, perPlayerBytes: [...clients].map((c) => c.bytes), chunkSize: CHUNK };
 }
 
 // ---------------------------------------------------------------- http + websocket
@@ -442,7 +593,7 @@ const admin: AdminContext = {
         const was = world.goals.tierOf(id);
         world.goals.setTier(id, value);
         for (const c of clients) if (c.id === id) { send(c, { type: 'goals', goals: world.goals.view(id) }); if (value !== was) send(c, { type: 'news', text: `City Hall has made your town a ${TIERS[value].name}.` }); }
-        all({ type: 'players', players: playerList() });
+        announcePlayers();
         clearTimeout(saveSoon); saveSoon = setTimeout(save, 10_000);
         return value === was ? `${name}'s town is a ${TIERS[value].name} already.` : `${name}'s town is now a ${TIERS[value].name} (was a ${TIERS[was].name}); its tools follow, and no reward was paid for the jump.`;
       }
@@ -452,7 +603,7 @@ const admin: AdminContext = {
         return mine.length ? `${name}'s plots (south-west corners): ${mine.map((c) => `${c.x}, ${c.y}`).join(' · ')}` : `${name} holds no land.`;
       }
       case 'reset': { const pw = accounts.resetPassword(id); if (!pw) throw new Error('No such account.'); for (const c of clients) if (c.id === id) c.ws.close(); return `${name}'s new password: ${pw}`; }
-      case 'release': { known(); const n = plots.release(id); world.commit(); all({ type: 'players', players: playerList() }); return `${n} plot${n === 1 ? '' : 's'} of ${name}'s given back to the map.`; }
+      case 'release': { known(); const n = plots.release(id); world.commit(); announcePlayers(); return `${n} plot${n === 1 ? '' : 's'} of ${name}'s given back to the map.`; }
       case 'delete': if (!accounts.remove(id)) throw new Error('No such account.'); for (const c of clients) if (c.id === id) c.ws.close(); return `${name}'s account deleted. Their land is still held under the id; free the plots to release it.`;
       case 'gaps': { // join up roads that stop just short of each other (see world/repair.ts)
         save();
@@ -497,7 +648,7 @@ const server = http.createServer((req, res) => {
   if (handleAdmin(req, res, url, admin)) return;
   if (url.pathname.startsWith('/api/')) { api(req, res, url.pathname.slice(5)); return; }
   if (url.pathname === '/debug') { res.setHeader('Content-Type', 'application/json'); res.end(JSON.stringify(debugReport(), null, 1)); return; }
-  if (url.pathname === '/health') { res.end(JSON.stringify({ players: clients.size, buildings: world.buildings.size, vehicles: sim.n, stepMs: sim.lastStepMs })); return; }
+  if (url.pathname === '/health') { res.end(JSON.stringify({ players: clients.size, map: mapId(), buildings: world.buildings.size, vehicles: sim.n, stepMs: sim.lastStepMs, ...healthTimes() })); return; }
   const file = path.join(DIST, path.normalize(url.pathname === '/' ? 'index.html' : url.pathname));
   if (!file.startsWith(DIST) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) { res.statusCode = 404; res.end('Not found'); return; }
   const ext = path.extname(file);
@@ -531,9 +682,9 @@ wss.on('connection', (ws) => {
       const who = accounts.check(m.token);
       if (!who) { ws.send(JSON.stringify({ type: 'denied' } satisfies FromServer)); ws.close(); return; }
       names.set(who.id, who.name);
-      c = { ws, id: who.id, known: new Set(), view: null, deals: '[]', streaming: false, standing: new Map(), netRev: -1, plotsKey: '\u0000', stale: false };
+      c = { ws, id: who.id, known: new Set(), view: null, deals: '[]', streaming: false, standing: new Map(), netRev: -1, plotsKey: '\u0000', stale: false, chunks: new Set(), areaKey: '', bytes: 0 };
       clients.add(c);
-      send(c, { type: 'welcome', you: who.id, name: who.name, players: playerList() });
+      send(c, { type: 'welcome', you: who.id, name: who.name, players: playerList(), map: mapId() });
       sendWorld(c);
       if (terrainStamps().length) send(c, { type: 'terrain', all: [...terrainStamps()] });
       if (hillStamps().length) send(c, { type: 'hills', all: [...hillStamps()] });
@@ -541,7 +692,7 @@ wss.on('connection', (ws) => {
       sendDeals();
       send(c, { type: 'goals', goals: world.goals.view(who.id) });
       seen.set(who.id, Date.now());
-      all({ type: 'players', players: playerList() });
+      announcePlayers();
       const earned = treasury.returned(who.id);
       if (Math.abs(earned) >= 1) send(c, { type: 'news', text: `While you were away your town ${earned >= 0 ? 'brought in' : 'cost you'} $${fmt(Math.abs(earned))}. (It keeps its books for ${MONEY.idleSeconds / 60} minutes after you leave.)` });
       console.log(`${who.name} joined (${clients.size} online)`);
@@ -551,7 +702,13 @@ wss.on('connection', (ws) => {
     if (m.type === 'view') {
       const ok = [m.x0, m.x1, m.y0, m.y1].every((v) => Number.isFinite(v));
       c.view = ok ? { x0: m.x0 - 60, x1: m.x1 + 60, y0: m.y0 - 60, y1: m.y1 + 60 } : null; // (no numbers: the tab is in the background)
-      if (c.view && c.stale) sendWorld(c);
+      if (!c.view) return;
+      // Moved far enough that other chunks are in reach (or out of it): send the buildings there.
+      const key = SEND_ALL ? '' : JSON.stringify(interest(c.view));
+      if (c.stale || key !== c.areaKey) { c.areaKey = key; sendWorld(c); }
+    } else if (m.type === 'resync') {
+      c.netRev = -1;
+      sendWorld(c);
     } else if (m.type === 'cmd') {
       plots.as(c.id);
       let r: ReturnType<typeof applyCommand>;
@@ -565,7 +722,7 @@ wss.on('connection', (ws) => {
         if (mine.length > UNDO_KEEP) mine.shift();
       } else if (r.ok) {
         world.commit();
-        if (m.cmd.t === 'claim') all({ type: 'players', players: playerList() });
+        if (m.cmd.t === 'claim') announcePlayers();
         if (m.cmd.t === 'deal') sendDeals();
         if (m.cmd.t === 'skip' || m.cmd.t === 'claim') send(c, { type: 'goals', goals: world.goals.view(c.id) });
         if (r.undo) {
@@ -590,7 +747,7 @@ wss.on('connection', (ws) => {
     if (!c) return;
     clients.delete(c);
     seen.set(c.id, Date.now());
-    all({ type: 'players', players: playerList() });
+    announcePlayers();
     console.log(`${names.get(c.id)} left (${clients.size} online)`);
   });
 });

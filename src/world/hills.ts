@@ -1,5 +1,6 @@
-import { MAP_HALF } from '../config';
+import { MAP_HALF, onMapResize } from '../config';
 import { bez, cubicLength, type Cubic } from '../net/geometry';
+import { TILE, TiledField } from './tiles';
 import { waterDepth } from './water';
 
 /**
@@ -8,9 +9,10 @@ import { waterDepth } from './water';
  * replaying the player's raise and lower stamps in order, so it is saved and
  * sent online as a short list. Nothing is built on a hill: lots and surface
  * roads keep off it, a tunnel goes under it and a high enough bridge over it.
+ * The grid is kept in tiles (tiles.ts): flat ground, which is nearly all of it, is never stored.
  */
 export const HILL_CELL = 8;
-const N = Math.ceil((MAP_HALF * 2) / HILL_CELL) + 1;
+let N = Math.ceil((MAP_HALF * 2) / HILL_CELL) + 1;
 
 /** Raise (h > 0) or lower (h < 0) the ground over a disc of radius r by up to |h| metres at its centre. */
 export interface HillStamp { x: number; y: number; r: number; h: number }
@@ -27,7 +29,8 @@ export const HILLS = {
   flat: 0.6,
 };
 
-let field: Float32Array | null = null;
+let field: TiledField | null = null;
+const flat = () => new TiledField(N, () => 0);
 let stamps: HillStamp[] = [];
 /** Goes up whenever the hills change (the renderer and the trees watch it). */
 export let hillVersion = 0;
@@ -36,14 +39,13 @@ let dirty: [number, number, number, number][] = [];
 /** A smooth dome: full height in the middle, easing to nothing at the rim. */
 const dome = (d: number, r: number) => (d >= r ? 0 : 0.5 + 0.5 * Math.cos((Math.PI * d) / r));
 
-function press(f: Float32Array, s: HillStamp): [number, number, number, number] {
+function press(f: TiledField, s: HillStamp): [number, number, number, number] {
   const i0 = Math.max(0, Math.floor((s.x - s.r + MAP_HALF) / HILL_CELL)), i1 = Math.min(N - 1, Math.ceil((s.x + s.r + MAP_HALF) / HILL_CELL));
   const j0 = Math.max(0, Math.floor((s.y - s.r + MAP_HALF) / HILL_CELL)), j1 = Math.min(N - 1, Math.ceil((s.y + s.r + MAP_HALF) / HILL_CELL));
   for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
     const k = dome(Math.hypot(-MAP_HALF + i * HILL_CELL - s.x, -MAP_HALF + j * HILL_CELL - s.y), s.r);
     if (k <= 0) continue;
-    const o = j * N + i;
-    f[o] = Math.max(0, Math.min(HILLS.maxH, f[o] + s.h * k));
+    f.set(i, j, Math.max(0, Math.min(HILLS.maxH, f.get(i, j) + s.h * k)));
   }
   return [i0, j0, i1, j1];
 }
@@ -55,7 +57,7 @@ export function setHills(list: readonly HillStamp[]): void {
   if (list.length === stamps.length && list.every((s, k) => key(s) === key(stamps[k]))) return;
   const before = stamps;
   stamps = [...list];
-  field = new Float32Array(N * N);
+  field = flat();
   for (const s of stamps) press(field, s);
   for (const s of [...before, ...list]) {
     const c = (v: number) => Math.max(0, Math.min(N - 1, Math.round((v + MAP_HALF) / HILL_CELL)));
@@ -66,7 +68,7 @@ export function setHills(list: readonly HillStamp[]): void {
 
 /** Raise or lower one more disc. */
 export function addHill(s: HillStamp): void {
-  field ??= new Float32Array(N * N);
+  field ??= flat();
   stamps.push(s);
   dirty.push(press(field, s));
   hillVersion++;
@@ -96,7 +98,7 @@ export function hillHeight(x: number, y: number): number {
   const gx = (x + MAP_HALF) / HILL_CELL, gy = (y + MAP_HALF) / HILL_CELL;
   if (gx < 0 || gy < 0 || gx >= N - 1 || gy >= N - 1) return 0;
   const i = Math.floor(gx), j = Math.floor(gy), fx = gx - i, fy = gy - j, f = field;
-  const a = f[j * N + i], b = f[j * N + i + 1], c = f[(j + 1) * N + i], d = f[(j + 1) * N + i + 1];
+  const a = f.get(i, j), b = f.get(i + 1, j), c = f.get(i, j + 1), d = f.get(i + 1, j + 1);
   return ((a * (1 - fx) + b * fx) * (1 - fy) + (c * (1 - fx) + d * fx) * fy) * k;
 }
 
@@ -127,7 +129,10 @@ export function hillOnRoad(c: Cubic, deck = 0): { x: number; y: number } | null 
   return null;
 }
 
-/** Raw grid access for the renderer. */
-export function hillGrid(): { f: Float32Array | null; n: number; cell: number } {
-  return { f: field, n: N, cell: HILL_CELL };
+/** Grid access for the renderer: null while there are no hills, and the tiles that have any (TILE points a side). */
+export function hillGrid(): { f: TiledField | null; n: number; cell: number; tile: number } {
+  return { f: field, n: N, cell: HILL_CELL, tile: TILE };
 }
+
+// A map of another size: no hills yet (the world being loaded brings its own).
+onMapResize(() => { N = Math.ceil((MAP_HALF * 2) / HILL_CELL) + 1; field = null; stamps = []; dirty = []; hillVersion++; });

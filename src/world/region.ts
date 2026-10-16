@@ -7,6 +7,8 @@ import { SEATS, UTILITIES } from './living';
 import { frontageOf, GAP_EDGE, widestFit } from './infill';
 import { DOWNTOWN, Plots, splitAtPlotBorders } from './plots';
 import { setZone, zoneable } from './zoning';
+import { mapId } from './maps';
+import { fromLonLat, nycSharedRoads } from './nyc';
 
 export { DOWNTOWN };
 
@@ -18,10 +20,16 @@ export { DOWNTOWN };
  * (see plots.ts); the avenues and the highway run along plot edges and belong
  * to nobody.
  */
-/** The downtown grid: 150 m blocks between these lines. The outer lines are the ring. */
-const XS = [-950, -800, -650, -500, -350, -200, -50], YS = [-450, -300, -150, 0, 150, 300, 450];
+/** The downtown grid: 150 m blocks between these lines, round the middle of downtown (which the map sets). The outer lines are the ring. */
+const GRID = [-450, -300, -150, 0, 150, 300, 450];
+let XS = GRID.map((o) => DOWNTOWN.x + o), YS = GRID.map((o) => DOWNTOWN.y + o);
 /** Where the four regional avenues meet the ring. */
-const GATES = [{ x: XS[0], y: 0 }, { x: XS[6], y: 0 }, { x: DOWNTOWN.x, y: YS[0] }, { x: DOWNTOWN.x, y: YS[6] }];
+let GATES = [{ x: XS[0], y: DOWNTOWN.y }, { x: XS[6], y: DOWNTOWN.y }, { x: DOWNTOWN.x, y: YS[0] }, { x: DOWNTOWN.x, y: YS[6] }];
+/** Put the grid where downtown is on this map. */
+function locate(): void {
+  XS = GRID.map((o) => DOWNTOWN.x + o); YS = GRID.map((o) => DOWNTOWN.y + o);
+  GATES = [{ x: XS[0], y: DOWNTOWN.y }, { x: XS[6], y: DOWNTOWN.y }, { x: DOWNTOWN.x, y: YS[0] }, { x: DOWNTOWN.x, y: YS[6] }];
+}
 const atGate = (n: { x: number; y: number }) => GATES.some((g) => Math.hypot(g.x - n.x, g.y - n.y) < 2);
 /** Bump when the downtown's design changes: a saved region with an older one is rebuilt once (see rebuildDowntown). */
 export const DOWNTOWN_DESIGN = 4; // (4: as 3, with the gaps filled in by shopfronts, walk-ups and terraces) // (3: the same plan as 2, rebuilt with the wider range of towers and apartment blocks)
@@ -40,6 +48,7 @@ export const DOWNTOWN_DESIGN = 4; // (4: as 3, with the gaps filled in by shopfr
  *   half of apartment households keep no car: see traffic.ts).
  */
 function buildDowntown(w: World): void {
+  locate();
   const net = w.net;
   const P = (x: number, y: number) => ({ x, y });
   const before = new Set(net.segs.keys());
@@ -110,7 +119,7 @@ function widenRegionalAvenues(w: World): void {
   for (const sg of [...net.segs.values()]) {
     const m = net.pointAt(sg, 0.5);
     const outside = m.x < XS[0] || m.x > XS[6] || m.y < YS[0] || m.y > YS[6];
-    if (sg.type === 'avenue' && outside && (Math.abs(m.y) < 2 || Math.abs(m.x - DOWNTOWN.x) < 2) && sg.lanes < 3) net.setLanes(sg.id, 3);
+    if (sg.type === 'avenue' && outside && (Math.abs(m.y - DOWNTOWN.y) < 2 || Math.abs(m.x - DOWNTOWN.x) < 2) && sg.lanes < 3) net.setLanes(sg.id, 3);
   }
 }
 
@@ -121,6 +130,7 @@ function widenRegionalAvenues(w: World): void {
  * nothing) if a player holds land inside it.
  */
 export function rebuildDowntown(w: World): boolean {
+  locate();
   const inside = (x: number, y: number, pad = 0) => x > XS[0] - pad && x < XS[6] + pad && y > YS[0] - pad && y < YS[6] + pad;
   if (w.plots) for (const k of w.plots.owner.keys()) { const c = w.plots.corner(k); if (inside(c.x + 250, c.y + 250, -1)) return false; }
   for (const b of [...w.buildings.values()]) if (inside(b.ox + b.vx * b.d / 2, b.oy + b.vy * b.d / 2, 60)) w.buildings.delete(b.id);
@@ -192,7 +202,7 @@ export function buildRegion(w: World): void {
  * already has are left alone. Returns how many were built.
  */
 export function addMissingServices(w: World): number {
-  if (!w.plots) return 0;
+  if (!w.plots || mapId() !== 'region') return 0; // (the south avenue below is the region's)
   const has = new Set([...w.buildings.values()].map((b) => b.kind));
   let units = 0, homes = 0;
   for (const b of w.buildings.values()) { units += b.households + b.jobs / 4; if (isHome(b.kind)) homes += b.households; }
@@ -213,3 +223,45 @@ export function addMissingServices(w: World): number {
   return built;
 }
 
+
+/**
+ * New York on day one (the online world's other map, see maps.ts and nyc.ts): the same downtown as the
+ * region's, standing in Midtown, and the regional avenues nobody owns (NYC_SHARED_ROADS), each three lanes
+ * each way, bridging the rivers and the Narrows on the way. The utilities and schools it needs stand out
+ * in the Meadowlands along the crosstown avenue west, where the Jersey side keeps its power stations
+ * and its landfill. Everything else is the players'.
+ */
+export function buildNYC(w: World): void {
+  buildDowntown(w);
+  const net = w.net;
+  for (const raw of nycSharedRoads()) {
+    const line = raw.map((p) => GATES.find((g) => Math.hypot(g.x - p.x, g.y - p.y) < 30) ?? p); // (meeting the ring exactly at its gates)
+    for (let i = 0; i < line.length - 1; i++) {
+      for (const id of w.addRoad(straight(line[i], line[i + 1]), 'avenue', 0)) if (net.segs.has(id)) net.setLanes(id, 3);
+    }
+  }
+  for (const n of net.nodes.values()) if (atGate(n)) n.control = 'priority';
+  w.plots = new Plots();
+  // Utilities and schools, alternating sides of the Meadowlands stretch of the crosstown avenue, 170 m apart.
+  const a = fromLonLat(-74.07, 40.75), b = fromLonLat(-74.17, 40.735), len = Math.hypot(b.x - a.x, b.y - a.y);
+  const ux = (b.x - a.x) / len, uy = (b.y - a.y) / len;
+  let d = 400, side = 1;
+  const place = (kind: BuildingKind): boolean => {
+    for (; d < len - 200; d += 85, side = -side) {
+      const plan = w.planAt(kind, { x: a.x + ux * d - uy * side * 60, y: a.y + uy * d + ux * side * 60 });
+      if (plan?.ok) { w.place(plan.b); d += 85; side = -side; return true; }
+    }
+    return false;
+  };
+  const units = () => { let n = 0; for (const b of w.buildings.values()) n += b.households + b.jobs / 4; return n; };
+  const homes = () => { let n = 0; for (const b of w.buildings.values()) if (isHome(b.kind)) n += b.households; return n; };
+  for (const [kind, each] of [['power', UTILITIES.power.capacity], ['waterworks', UTILITIES.water.capacity], ['landfill', UTILITIES.waste.capacity], ['sewage', UTILITIES.sewage.capacity]] as const) {
+    for (let n = Math.ceil((units() * 1.15) / each); n > 0; n--) if (!place(kind)) break;
+  }
+  for (const [kind, each] of [['primary', SEATS.primary], ['school', SEATS.school]] as const) {
+    for (let n = Math.ceil(homes() / each); n > 0; n--) if (!place(kind)) break;
+  }
+  splitAtPlotBorders(net);
+  w.living.survey(new Map());
+  w.commit();
+}

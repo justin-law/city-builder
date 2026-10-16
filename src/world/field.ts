@@ -7,14 +7,28 @@ import type { V2 } from '../net/geometry';
  * grid covers the whole map, row by row from the south-west corner.
  */
 export class Field {
-  /** Cells along each side. */
-  readonly n: number;
-  readonly data: Float32Array;
+  private n_ = 0;
+  private data_ = new Float32Array(0);
+  private half_ = 0;
 
-  constructor(readonly cell: number, readonly half = MAP_HALF) {
-    this.n = Math.ceil((half * 2) / cell);
-    this.data = new Float32Array(this.n * this.n);
+  /** `half`: the half-width it covers; by default the map's, following the map when it changes (maps.ts). */
+  constructor(readonly cell: number, private readonly fixedHalf?: number) {
+    this.fit();
   }
+
+  /** (Re)size to the map: a field made for another map starts again at nothing. */
+  private fit(): void {
+    const half = this.fixedHalf ?? MAP_HALF;
+    if (half === this.half_) return;
+    this.half_ = half;
+    this.n_ = Math.ceil((half * 2) / this.cell);
+    this.data_ = new Float32Array(this.n_ * this.n_);
+  }
+
+  get half(): number { this.fit(); return this.half_; }
+  /** Cells along each side. */
+  get n(): number { this.fit(); return this.n_; }
+  get data(): Float32Array { this.fit(); return this.data_; }
 
   /** The cell a point falls in, or -1 off the map. */
   index(p: V2): number {

@@ -9,6 +9,8 @@ import type { SignalMesh } from '../render/signalMesh';
 import type { View } from '../render/view';
 import type { Hud } from '../ui/hud';
 import { Plots } from '../world/plots';
+import { setMap } from '../world/maps';
+import { applyNetDelta, netCheck } from './interest';
 import { addStamp, setTerrain } from '../world/water';
 import type { World } from '../world/world';
 import { Connection, Fleet } from './client';
@@ -28,6 +30,8 @@ export interface Game {
   bootBody: HTMLElement;
   /** The shoreline moved: redraw the water. */
   terrainChanged(): void;
+  /** The server's world is on another map than the one this page started on (world/maps.ts): redraw everything drawn from the map. */
+  mapChanged(): void;
   /** New road speeds and volumes are in the HUD: recolour the traffic view if it is showing. */
   trafficChanged(): void;
   /** Has the game left the loading screen? */
@@ -108,6 +112,12 @@ export async function joinRegion(g: Game): Promise<void> {
         const arrive = () => {
           if (m.full) world.buildings.clear();
           if (m.net) { world.net = RoadNetwork.fromSnapshot(m.net); world.net.version = m.netVersion; }
+          else if (m.netDelta) {
+            const snap = applyNetDelta(world.net.snapshot(), m.netDelta);
+            if (m.netCheck !== undefined && netCheck(snap) !== m.netCheck) conn.send({ type: 'resync' }); // (out of step: the whole network comes next)
+            world.net = RoadNetwork.fromSnapshot(snap);
+            world.net.version = m.netVersion;
+          }
           for (const gone of m.remove) world.buildings.delete(gone);
           for (const b of m.add) world.buildings.set(b.id, b);
           world.routes = m.routes;
@@ -132,9 +142,17 @@ export async function joinRegion(g: Game): Promise<void> {
         if (signals.setLights(Uint8Array.from(m.lights))) view.invalidate();
       } else if (m.type === 'edges') {
         if (m.netVersion !== world.net.version) return; // for a road network we don't have (yet, or any more)
-        hud.edgeRatio = Float32Array.from(m.speed, (v) => v / 255);
-        hud.edgeVol = Float32Array.from(m.cars, (v) => v / 10);
-        hud.whose = { towns: m.towns, who: Uint8Array.from(m.who), load: m.load };
+        if (m.idx && m.count !== undefined) {
+          // Only the roads near this player: the rest flow freely, empty and nobody's, as far as this browser is concerned.
+          const ratio = new Float32Array(m.count).fill(1), vol = new Float32Array(m.count), who = new Uint8Array(m.count).fill(255);
+          m.idx.forEach((e, k) => { ratio[e] = m.speed[k] / 255; vol[e] = m.cars[k] / 10; who[e] = m.who[k]; });
+          hud.edgeRatio = ratio; hud.edgeVol = vol;
+          hud.whose = { towns: m.towns, who, load: m.load };
+        } else {
+          hud.edgeRatio = Float32Array.from(m.speed, (v) => v / 255);
+          hud.edgeVol = Float32Array.from(m.cars, (v) => v / 10);
+          hud.whose = { towns: m.towns, who: Uint8Array.from(m.who), load: m.load };
+        }
         g.trafficChanged();
       } else if (m.type === 'parked') {
         const parked = new Map<number, number>();
@@ -170,7 +188,11 @@ export async function joinRegion(g: Game): Promise<void> {
       } else if (m.type === 'result') hud.onMessage(m.text, !m.ok);
       else if (m.type === 'news') hud.news(m.text);
       else if (m.type === 'players' || m.type === 'welcome') {
-        if (m.type === 'welcome') { id = m.you; name = m.name; world.plots?.as(id); }
+        if (m.type === 'welcome') {
+          id = m.you; name = m.name; world.plots?.as(id);
+          // (before the world arrives: its grids and its plots are the map's. A server from before maps is the region.)
+          if (setMap(m.map ?? 'region')) g.mapChanged();
+        }
         const before = new Set(players.filter((p) => p.online).map((p) => p.id));
         players = m.players;
         if (m.type === 'players') for (const p of players) if (p.online && !before.has(p.id) && p.id !== id) hud.news(`${p.name} is here.`);

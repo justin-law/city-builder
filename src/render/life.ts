@@ -4,7 +4,7 @@ import type { NetSnapshot } from '../net/network';
 import { ROAD_TYPES } from '../net/roadTypes';
 import { indexNet } from '../net/shape';
 import { localPoint, type Building } from '../world/buildings';
-import { terrainVersion, waterDepth } from '../world/water';
+import { coarseDepth, terrainVersion } from '../world/water';
 import { MeshBuilder } from './meshBuilder';
 import { roadSamples } from './streetlights';
 import { LOOK, TONE_GLSL } from './toon';
@@ -222,13 +222,14 @@ export class Life {
     this.seenTerrain = terrainVersion;
     const boats: number[] = [];
     const r = rng(7);
-    const deep = (x: number, y: number) => waterDepth(x, y) > 4;
+    const deep = (x: number, y: number) => coarseDepth(x, y) > 4; // (the coarse copy: looking over the whole map works out none of its tiles)
     // Candidate spots on a coarse grid, in shuffled order.
     const spots: [number, number][] = [];
     for (let y = -MAP_HALF + 40; y < MAP_HALF; y += 90) for (let x = -MAP_HALF + 40; x < MAP_HALF; x += 90) if (deep(x, y)) spots.push([x, y]);
     for (let i = spots.length - 1; i > 0; i--) { const j = Math.floor(r() * (i + 1)); [spots[i], spots[j]] = [spots[j], spots[i]]; }
     // Rivers and lakes first, where they run through town; the open sea gets a few.
-    const sea = (p: [number, number]) => waterDepth(p[0], p[1]) > 25 ? 1 : 0;
+    const open = new Map(spots.map((p) => [p, coarseDepth(p[0], p[1]) > 25 ? 1 : 0]));
+    const sea = (p: [number, number]) => open.get(p)!;
     spots.sort((a, b) => sea(a) - sea(b));
     const inland = spots.filter((p) => !sea(p)).length;
     const want = Math.min(48, Math.ceil(inland / 4) + 6);

@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { MAP_HALF } from '../config';
+import { MAP_HALF, onMapResize } from '../config';
 import { bez } from '../net/geometry';
 import { type Building, type BuildingKind, centreOf, isHome, KINDS } from '../world/buildings';
 import { demandWhy } from '../world/growth';
@@ -67,7 +67,8 @@ export function townHomes(world: World): Building[] {
 const siteAt = (p: { x: number; y: number }) => ({ kind: 'house', ox: p.x, oy: p.y, vx: 0, vy: 0, d: 0 }) as unknown as Building;
 const total = (q: DesireParts) => Math.max(0, Math.min(100, q.base + q.pollution + q.ground + q.noise + q.traffic + q.commute + q.amenities + q.services + q.leisure + q.utilities));
 
-const GN = Math.ceil((MAP_HALF * 2) / POLL_CELL);
+let GN = Math.ceil((MAP_HALF * 2) / POLL_CELL);
+onMapResize(() => { GN = Math.ceil((MAP_HALF * 2) / POLL_CELL); });
 
 /** The cells anything stands on or runs through, and their neighbours: the views colour only the built-up map. */
 function builtUp(world: World): Uint8Array {

@@ -49,7 +49,8 @@ import { buildDemoTown } from './world/demo';
 import { buildTutorialTown } from './world/tutorialTown';
 import { Tutorial } from './ui/tutorial';
 import { buildOldCity } from './world/oldCity';
-import { addMissingServices, buildRegion, DOWNTOWN } from './world/region';
+import { addMissingServices, buildNYC, buildRegion, DOWNTOWN } from './world/region';
+import { mapId, setMap } from './world/maps';
 import { buildPlotOverlay } from './render/plotMesh';
 import { buildPollutionOverlay } from './render/pollutionMesh';
 import { joinRegion } from './online/session';
@@ -71,7 +72,7 @@ const shadows = new THREE.Group();
 const roadShadows = new THREE.Group(), lotShadows = new THREE.Group();
 const roads = new ChunkLayer([
   { material: toonMaterial({ paving: 'all' }), shadow: { group: roadShadows, make: shadowOf } },
-  { material: markingMaterial },
+  { material: markingMaterial, nearOnly: true },
   { material: holeMaterial(), renderOrder: -1 }, // tunnel cuttings
 ]);
 const lots = new ChunkLayer([{ material: staticMat, shadow: { group: lotShadows, make: shadowOf } }]);
@@ -260,6 +261,16 @@ water.add(murk.mesh);
 const hillMesh = new HillMesh(toonMaterial()); // raised ground: redrawn only where somebody raises or lowers it
 view.scene.add(hillMesh.group);
 let seenTerrain = terrainVersion, seenHills = hillVersion, seenFoliage = foliageVersion;
+/** The world is on another map now (see world/maps.ts): everything drawn from the map starts again. */
+function mapChanged(): void {
+  waterMesh.reset();
+  hillMesh.reset();
+  trees.reset();
+  seenTerrain = -1; // (redraw what depends on the water)
+  terrainChanged();
+  minimap.invalidate();
+  view.invalidate();
+}
 /** Where the trees may not grow: dug or filled ground, and new hills (bare earth for now). */
 const bareGround = () => [...terrainStamps(), ...hillStamps()];
 /** The shoreline or the hills moved (terraforming), or trees were planted or cleared: redraw the water, hills and woods. */
@@ -538,6 +549,7 @@ function newGame(): void {
   else if (mode === 'tutorial') tutorialAt = buildTutorialTown(world);
   else if (mode === 'model') modelAt = buildModelCity(world);
   else if (mode === 'region') buildRegion(world);
+  else if (mode === 'nyc') { setMap('nyc'); mapChanged(); buildNYC(world); }
   else if (mode === 'moses') {
     buildOldCity(world);
     world.career = new Career(DAY_START);
@@ -547,7 +559,9 @@ function newGame(): void {
 }
 
 function loadGame(d: SaveData): void {
-  fromSave(d, world);
+  const was = mapId();
+  fromSave(d, world); // (puts the world on its map: world/maps.ts)
+  if (mapId() !== was) mapChanged();
   addMissingServices(world); // (a region saved before sewage works and elementary schools existed)
   mode = d.mode;
   send({ type: 'clock', t: d.clock });
@@ -577,7 +591,7 @@ const showLoading = (text: string) => {
 async function mainMenu(): Promise<{ slot?: string; mode?: string; scenario?: string }> {
   try { sessionStorage.removeItem(RESUME_KEY); } catch { /* (no storage) */ } // (at the menu: a refresh shows the menu again)
   const saves = await listSaves().catch(() => []);
-  const names: Record<string, string> = { sandbox: 'Sprawlville', model: 'Model City', moses: 'Master Builder', blank: 'Blank map', region: 'The Region', tutorial: 'Tutorial town' };
+  const names: Record<string, string> = { sandbox: 'Sprawlville', model: 'Model City', moses: 'Master Builder', blank: 'Blank map', region: 'The Region', nyc: 'New York', tutorial: 'Tutorial town' };
   const when = (t: number) => new Date(t).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
   const btn = (attr: string, title: string, sub: string) => `<button ${attr}><b>${title}</b><span>${sub}</span></button>`;
   const best = (id: string) => { let n = -1; try { n = Number(localStorage.getItem(`oml-stars:${id}`) ?? -1); } catch { /* (no storage) */ } return n < 0 ? '' : `Best: ${'★'.repeat(n)}${'☆'.repeat(3 - n)}`; };
@@ -594,6 +608,7 @@ async function mainMenu(): Promise<{ slot?: string; mode?: string; scenario?: st
     ${btn('data-mode="model"', 'Model City', 'A town laid out to do well: a road hierarchy, shops and services within reach of every home, industry downwind, trams. Compare it with Sprawlville.')}
     ${btn('data-mode="moses"', 'Master Builder career', 'Push expressways through Old Harbor before your political capital runs out.')}
     ${btn('data-mode="region"', 'The Region, alone', 'The online map with nobody else on it: a quiet place to try plots, zoning and utilities.')}
+    ${btn('data-mode="nyc"', 'New York, alone', 'The harbour, the five boroughs, the Jersey side and the Sound, on a map sixteen times the size of the region. Midtown is built; the rest is yours.')}
     ${btn('data-mode="blank"', 'Blank map', 'Empty land, a river and the sea. Build from scratch.')}
     ${SCENARIOS.filter((sc) => sc.id !== 'moses').map((sc) => btn(`data-mode="${sc.mode}" data-scenario="${sc.id}"`, `Scenario: ${sc.name}`, `${sc.blurb} ${best(sc.id)}`)).join('')}
     ${btn('data-back class="back"', 'Back', 'To the main menu.')}
@@ -626,6 +641,7 @@ if (mode === 'online') {
     world, view, hud, tools, signals, fleets, params, bootBody,
     booted: () => booted,
     terrainChanged,
+    mapChanged,
     trafficChanged: () => {
       paintTraffic();
     },
@@ -646,12 +662,12 @@ else if (slot) {
 }
 scenarioTick(false);
 const tut = tutorialAt as { x: number; y: number } | null; // (set by newGame)
-view.target = tut ? { x: tut.x + 100, y: tut.y } : mode === 'region' || mode === 'online' ? { ...DOWNTOWN } : mode === 'model' ? { ...(modelAt ?? MODEL_CITY) } : { x: 40, y: 0 };
+view.target = tut ? { x: tut.x + 100, y: tut.y } : mode === 'region' || mode === 'online' || mode === 'nyc' ? { ...DOWNTOWN } : mode === 'model' ? { ...(modelAt ?? MODEL_CITY) } : { x: 40, y: 0 };
 if (tut) new Tutorial(world, view);
 view.zoom = slot ? 600 : 330;
 // Back where you were looking: the camera is remembered in this browser for the online region and for each saved city
 // (and, playing alone, for the city this tab goes back to on a refresh).
-const camKey = mode === 'online' ? 'oml-camera:online' : `oml-camera:${slot ?? RESUME}`;
+const camKey = mode === 'online' ? `oml-camera:online${mapId() === 'region' ? '' : `:${mapId()}`}` : `oml-camera:${slot ?? RESUME}`;
 if (camKey) {
   try {
     const c = JSON.parse(localStorage.getItem(camKey) ?? 'null') as { x: number; y: number; zoom: number; yaw: number } | null;
@@ -767,6 +783,9 @@ function frame(now: number) {
   for (const f of fleets) f.setDetail(detail);
   water.scale.y = Math.max(1, view.zoom / 500); // the depth bands sit millimetres apart: spread them when seen from far away, or they flicker
   drawPlots();
+  if (waterMesh.frame(view)) view.invalidate(); // builds the water tiles coming into view, or shows the whole map's from far away
+  const far = view.metresPerPixel > 5; // (lane lines and ground shadows are under a pixel: fewer draws over a big map)
+  if (roads.far(far) || lots.far(far)) view.invalidate();
   if (trees.frame(view)) view.invalidate(); // plants the tiles coming into view and picks the detail for this zoom
   if (daylight.update(clockNow(), view.post.uniforms, view.renderer)) view.invalidate();
   streetlights.frame(view.zoom);
@@ -787,4 +806,4 @@ function frame(now: number) {
 }
 requestAnimationFrame(frame);
 
-Object.assign(window, { game: { world, view, tools, cars, buses, trucks, water, drawPlots, drawZones, rebuilt, roads, lots, worker, hud, signals, trees, demolitions, constructions, minimap, daylight, streetlights, life } });
+Object.assign(window, { game: { world, view, tools, cars, buses, trucks, water, waterMesh, hillMesh, drawPlots, drawZones, rebuilt, roads, lots, worker, hud, signals, trees, demolitions, constructions, minimap, daylight, streetlights, life } });
