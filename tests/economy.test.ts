@@ -78,6 +78,26 @@ describe('economy', () => {
     w.economy.update(stats(7 * 3600 + 4 * 3600 + 600), none, none, none, w.net, w.buildings, w.version + 1);
     expect(w.economy.parts.neighbourhoods).toBeLessThan(before - 8);
   });
+
+  it('follows how desirable homes are: their surroundings count for part of approval', () => {
+    const w = new World();
+    w.addRoad(straight({ x: 0, y: 0 }, { x: 1000, y: 0 }), 'avenue', 0);
+    w.subdivide([...w.net.segs.values()][0]);
+    w.living.hour({ segVolume: new Map(), avgTrip: 150 });
+    const homes = w.economy.homes!;
+    expect(homes.desire).toBeGreaterThan(0);
+    expect(homes.parts.pollution).toBeLessThanOrEqual(0);
+    const none = new Int32Array(0);
+    const run = (from: number) => { for (let t = 0; t < 12 * 3600; t += 600) w.economy.update(stats(from + t), none, none, none, w.net, w.buildings, w.version); };
+    run(7 * 3600);
+    expect(Math.abs(w.economy.parts.surroundings - homes.desire)).toBeLessThan(3);
+    // Homes in a foul place: the surroundings part, and approval with it, go down.
+    const approval = w.economy.approval;
+    w.economy.homes = { ...homes, desire: 10 };
+    run(19 * 3600);
+    expect(w.economy.parts.surroundings).toBeLessThan(20);
+    expect(w.economy.approval).toBeLessThan(approval);
+  });
 });
 
 describe('growth', () => {

@@ -6,7 +6,7 @@ import { roadWidth } from '../net/roadTypes';
 import { ROAD_TYPES, type RoadTypeId } from '../net/roadTypes';
 import type { SimStats } from '../sim/traffic';
 import { type Building, type BuildingKind, centreOf, isHome } from './buildings';
-import { BAND_TAX } from './living';
+import { BAND_TAX, type DesireParts } from './living';
 
 /** Money is per game day unless noted. Tuned so a kilometre of avenue is about ten days of a small town's income. */
 export const RATES = {
@@ -83,15 +83,17 @@ const emptyLedger = (): Ledger => ({ property: 0, tolls: 0, fares: 0, transit: 0
 export const net = (l: Ledger) => l.property + l.tolls + l.fares + l.sales + l.fuel + l.deals - l.upkeep - l.transit - l.construction - l.buyouts;
 
 /** How much each part of approval counts. */
-export const APPROVAL_WEIGHTS = { commuters: 0.45, neighbourhoods: 0.3, business: 0.25 } as const;
+export const APPROVAL_WEIGHTS = { commuters: 0.4, neighbourhoods: 0.25, business: 0.2, surroundings: 0.15 } as const;
 /** Approval: where a commuter's speed scores nothing and full marks (km/h), and how near a highway bothers a home (m). */
 export const APPROVAL = { slowKmh: 12, fastKmh: 40, highwayNear: 80, highwayWeight: 160 } as const;
 
 /** Approval and the figures behind each part of it (what the approval panel shows). */
 export interface Mood {
   approval: number;
-  parts: { commuters: number; neighbourhoods: number; business: number };
+  parts: { commuters: number; neighbourhoods: number; business: number; surroundings: number };
   speedKmh: number;
+  /** The average household's desirability, and what it is made of (living.ts): null before any homes are scored. */
+  homes?: { desire: number; parts: DesireParts } | null;
   /** Share of homes within APPROVAL.highwayNear of a highway or ramp, 0-1. */
   nearHighway: number;
   /** Points lost to homes demolished lately. */
@@ -107,7 +109,9 @@ export class Economy {
   unlimited = false;
   approval = 60;
   /** Approval parts, 0–100. */
-  parts = { commuters: 60, neighbourhoods: 70, business: 60 };
+  parts = { commuters: 60, neighbourhoods: 70, business: 60, surroundings: 60 };
+  /** Homes' surroundings on average (set each game hour by living.ts): what the surroundings part follows. */
+  homes: { desire: number; parts: DesireParts } | null = null;
   today = emptyLedger();
   yesterday: Ledger | null = null;
   /** Called once per game hour (growth hooks in here). */
@@ -129,7 +133,7 @@ export class Economy {
 
   mood(): Mood {
     return { approval: this.approval, parts: { ...this.parts }, speedKmh: this.speedEma * 3.6, nearHighway: this.nearHighwayCache.share, grief: this.grief,
-      shops: this.shops.n, shopsEmpty: this.shops.empty, shopsFull: this.shops.full };
+      shops: this.shops.n, shopsEmpty: this.shops.empty, shopsFull: this.shops.full, homes: this.homes };
   }
 
   save() {
@@ -137,7 +141,7 @@ export class Economy {
   }
 
   load(o: ReturnType<Economy['save']>): void {
-    Object.assign(this, { cash: o.cash, unlimited: !!o.unlimited, approval: o.approval, parts: o.parts, today: o.today, yesterday: o.yesterday, speedEma: o.speedEma, grief: o.grief });
+    Object.assign(this, { cash: o.cash, unlimited: !!o.unlimited, approval: o.approval, parts: { ...o.parts, surroundings: o.parts.surroundings ?? 60 } /* (saved before surroundings counted) */, today: o.today, yesterday: o.yesterday, speedEma: o.speedEma, grief: o.grief });
   }
 
   /** Current game time (seconds). */
@@ -260,7 +264,9 @@ export class Economy {
       this.shops = { n, empty, full };
       if (n) this.parts.business += ((ok / n) * 100 - this.parts.business) * Math.min(1, hours * 0.5);
     }
-    const W = APPROVAL_WEIGHTS, target = W.commuters * this.parts.commuters + W.neighbourhoods * this.parts.neighbourhoods + W.business * this.parts.business;
+    // Surroundings: how desirable the average home is (pollution, noise, parks, services... as the map views show it).
+    if (this.homes) this.parts.surroundings += (clamp(this.homes.desire, 0, 100) - this.parts.surroundings) * Math.min(1, hours * 0.5);
+    const W = APPROVAL_WEIGHTS, target = W.commuters * this.parts.commuters + W.neighbourhoods * this.parts.neighbourhoods + W.business * this.parts.business + W.surroundings * this.parts.surroundings;
     this.approval += (target - this.approval) * Math.min(1, hours * 0.25);
 
     // ---- calendar
