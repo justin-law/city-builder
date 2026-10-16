@@ -28,6 +28,7 @@ import { MAP_HALF } from '../config';
 import { addHill, hillHeight, hillOnRoad, HILLS, hillStamps, peakIn, setHills, type HillStamp } from './hills';
 import { addFoliage, FOLIAGE, foliageStamps, setFoliage, type FoliageKind, type FoliageStamp } from './foliage';
 import { planBuildingFacing } from './buildings';
+import { stationSite } from './trams';
 import { KINDS, blocked, isParking, lotCorners, lotGap, padBetween, PARKING_REACH, planBuilding, reattach, ROADLESS, siteError, damSiteNear, farmScale, portRoute, type Building, type BuildingKind } from './buildings';
 import { customOutsideLinks, outsideLinks, setOutsideLinks, type OutsideLink } from './outside';
 
@@ -499,7 +500,9 @@ export class World {
    */
   editStop(r: BusRoute, p: V2, add: boolean): string | null {
     if (add) {
-      const hit = r.metro ? { pt: { x: Math.round(p.x), y: Math.round(p.y) } } : this.net.nearestSeg(p, 12, (s) => s.type !== 'highway' && s.type !== 'ramp');
+      const site = r.metro ? stationSite(this.net, p) : null;
+      if (r.metro && !site) return 'Stations go beside the road, not on it: there is no room here.';
+      const hit = site ? { pt: site } : this.net.nearestSeg(p, 12, (s) => s.type !== 'highway' && s.type !== 'ramp');
       if (!hit) return `${r.tram ? 'Tram' : 'Bus'} stops go on streets, avenues and stroads`;
       if (r.stops.length >= 24) return 'A route can have 24 stops at most.';
       if (r.stops.some((s) => dist(s, hit.pt) < (r.metro ? 150 : 20))) return r.metro ? 'There is already a station of this line here.' : 'There is already a stop of this route here.';

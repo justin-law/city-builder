@@ -5,7 +5,7 @@ import { tangent, type V2 } from '../net/geometry';
 import type { RoadNetwork } from '../net/network';
 import { toonMaterial } from './toon';
 import type { BusRoute } from '../world/world';
-import { tramPath, transitRoad } from '../world/trams';
+import { stationSite, tramPath, transitRoad } from '../world/trams';
 import { railHeight } from './freight';
 
 /** Where a stop's shelter stands: on the kerb, to the right of a bus heading for the route's next stop. */
@@ -26,7 +26,7 @@ export function stopPlace(net: RoadNetwork, r: BusRoute, k: number): { x: number
  */
 export function buildTransit(routes: BusRoute[], net: RoadNetwork): THREE.Group {
   const g = new THREE.Group();
-  for (const r of routes) if (r.metro) g.add(r.rail ? railway(r) : subway(r));
+  for (const r of routes) if (r.metro) g.add(r.rail ? railway(r) : subway(r, net));
   const stops = routes.reduce((m, r) => m + (r.metro ? 0 : r.stops.length), 0);
   if (!stops) return g;
   // Local frame: x along the road, z away from it (the shelter opens towards the road).
@@ -66,12 +66,14 @@ export function buildTransit(routes: BusRoute[], net: RoadNetwork): THREE.Group 
 /**
  * A subway line: an entrance at every station (a paved forecourt, stairs going down under a glass canopy in the
  * line's colour, and a tall sign with a disc in that colour), and a dashed line between stations where the tunnel
- * runs. One mesh per line, and the line.
+ * runs. One mesh per line, and the line. The entrance stands beside the road: a station saved where a road now
+ * runs (or saved before stations kept off roads) is drawn on the land next to it, not on the carriageway.
  */
-function subway(r: BusRoute): THREE.Group {
+function subway(r: BusRoute, net: RoadNetwork): THREE.Group {
   const g = new THREE.Group(), m = new MeshBuilder();
   const color = new THREE.Color(r.color).getStyle();
-  for (const s of r.stops) {
+  for (const at of r.stops) {
+    const s = stationSite(net, at) ?? at;
     m.box(s.x, s.y, 12, 9, 0, 0.18, 1, 0, '#c9c6bd'); // forecourt
     m.box(s.x, s.y, 3.2, 6, 0.18, 0.04, 1, 0, '#2a2d33'); // the stairs going down
     for (const side of [-1, 1]) m.box(s.x + side * 1.8, s.y, 0.4, 6.4, 0.18, 1.1, 1, 0, '#8e939b'); // side walls

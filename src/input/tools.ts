@@ -24,7 +24,7 @@ import { HILLS } from '../world/hills';
 import { FOLIAGE, FOLIAGE_KINDS, type FoliageKind } from '../world/foliage';
 import { Districts } from '../world/districts';
 import { CAREER } from '../world/career';
-import { openLine, transitRoad, vehicleWord } from '../world/trams';
+import { openLine, stationSite, transitRoad, vehicleWord } from '../world/trams';
 import { isWater } from '../world/water';
 import { checkMovements } from '../net/movements';
 import { smoothstep } from '../net/geometry';
@@ -1225,9 +1225,9 @@ export class Tools {
           this.ev.onMessage(`${r.name} opened: ${r.stops.length} stations, ${vehicles} trains ($${fmt(cost)} with the ${rail ? 'track' : 'tunnels'}). People within 800 m of a station leave the car at home${rail ? '; freight rail yards near a station send goods along it' : ''}.`);
           break;
         }
-        const why = this.stationError(p);
-        if (why) { this.ev.onMessage(why, true); break; }
-        this.pts.push({ x: Math.round(p.x), y: Math.round(p.y) });
+        const site = this.stationAt(p);
+        if (typeof site === 'string') { this.ev.onMessage(site, true); break; }
+        this.pts.push(site);
         this.ev.onMessage(this.pts.length === 1 ? 'First station placed. Put stations where people live and work, then click the first one again to close the loop.' : `Station ${this.pts.length} placed`);
         break;
       }
@@ -1339,9 +1339,9 @@ export class Tools {
       }
       case 'metroLine': case 'railLine': {
         if (this.pts.length >= 2 && Math.hypot(p.x - this.pts[0].x, p.y - this.pts[0].y) < 40) { send({ t: 'route', stops: this.pts, metro: true, ...(this.tool === 'railLine' ? { rail: true } : {}) }); this.pts = []; return; }
-        const why = this.stationError(p);
-        if (why) { this.ev.onMessage(why, true); return; }
-        this.pts.push({ x: Math.round(p.x), y: Math.round(p.y) });
+        const site = this.stationAt(p);
+        if (typeof site === 'string') { this.ev.onMessage(site, true); return; }
+        this.pts.push(site);
         this.ev.onMessage(this.pts.length === 1 ? 'First station placed. Put stations where people live and work, then click the first one again to close the loop.' : `Station ${this.pts.length} placed`);
         return;
       }
@@ -1358,11 +1358,16 @@ export class Tools {
     }
   }
 
-  /** Why a subway station can't go at p (in the water, or too close to the last one), or null. */
-  private stationError(p: V2): string | null {
-    if (isWater(p.x, p.y)) return 'Stations go on land (the tunnels may run under water).';
-    if (this.pts.some((q) => Math.hypot(q.x - p.x, q.y - p.y) < 150)) return 'Too close to another station: put them 150 m apart or more.';
-    return null;
+  /**
+   * Where a station clicked at p goes (beside the road, if p is on one: see stationSite), or why it can't (in the
+   * water, no clear ground by the road, or too close to the last one).
+   */
+  private stationAt(p: V2): V2 | string {
+    const q = stationSite(this.world.net, p);
+    if (!q) return 'Stations go beside the road, not on it: there is no room here.';
+    if (isWater(q.x, q.y)) return 'Stations go on land (the tunnels may run under water).';
+    if (this.pts.some((s) => Math.hypot(s.x - q.x, s.y - q.y) < 150)) return 'Too close to another station: put them 150 m apart or more.';
+    return q;
   }
 
   /**
@@ -1506,7 +1511,8 @@ export class Tools {
       for (const q of this.pts) this.marker(q, 0, HILITE, 6);
       const chain = [...this.pts, p];
       for (let k = 1; k < chain.length; k++) this.ribbonLevels(straight(chain[k - 1], chain[k]), 3, 0, 0, GOOD);
-      this.marker(p, 0, this.stationError(p) ? BAD : GOOD, 6);
+      const site = this.stationAt(p);
+      this.marker(typeof site === 'string' ? p : site, 0, typeof site === 'string' ? BAD : GOOD, 6);
       // (the ring a station's riders walk from)
       this.marker(p, 0, GOOD, 800);
       return;
