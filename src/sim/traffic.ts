@@ -1856,6 +1856,24 @@ export class TrafficSim {
     };
   }
 
+  /**
+   * Each home's commute: the mean of its residents' last trips, in seconds, by building id. Homes whose
+   * residents haven't made a trip yet are left out. (A town's commute is worked out from these, so one
+   * town isn't scored on another's traffic.)
+   */
+  homeTrips(): Map<number, number> {
+    const sum = new Map<number, [number, number]>();
+    for (let i = 0; i < this.nPeople; i++) {
+      const h = this.home[i], t = this.myLast[i];
+      if (h < 0 || !(t > 0)) continue;
+      const id = this.buildings[h]?.id;
+      if (id === undefined) continue;
+      const a = sum.get(id) ?? sum.set(id, [0, 0]).get(id)!;
+      a[0] += t; a[1]++;
+    }
+    return new Map([...sum].map(([id, [t, n]]) => [id, t / n]));
+  }
+
   lineIds(): number[] {
     return this.lines.map((l) => l.id);
   }

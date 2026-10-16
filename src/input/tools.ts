@@ -1792,7 +1792,7 @@ export class Tools {
     if (land && 'error' in land) return land.error;
     const fee = land?.influence ? ` · ${land.influence} influence (off your land)` : '';
     const wet = this.level < 0 ? 0 : waterSpans(c).reduce((m, s) => m + s.len, 0);
-    const bridge = this.level < 0 ? ' · tunnel' : wet ? ` · ${Math.round(wet)} m bridge (${this.bridge === 'auto' ? 'auto' : BRIDGES[this.bridge].name}, G)` : '';
+    const bridge = this.level < 0 ? ' · tunnel' : wet ? ` · ${Math.round(wet)} m bridge, $${fmt(bridgeCost(c, this.roadType, undefined, this.bridge) * (this.single ? 0.5 : 1) * share)} of the price (${this.bridge === 'auto' ? 'auto' : BRIDGES[this.bridge].name}, G)` : '';
     // Along a road already there: that part is not built (or paid for) again.
     const fresh = this.world.newRoadShare(c, this.roadType, this.level);
     if (fresh <= 0) return `There's already ${t.name === 'Avenue' ? 'an avenue' : `a ${t.name.toLowerCase()}`} there`;

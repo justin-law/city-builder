@@ -927,7 +927,7 @@ export class World {
   }
 
   /** Line both sides of an access road with houses. Returns how many were placed. */
-  subdivide(seg: RSeg): number {
+  subdivide(seg: RSeg, sides: readonly (1 | -1)[] = [1, -1]): number {
     if (!ROAD_TYPES[seg.type].access) return 0;
     const idx = indexNet(this.net.snapshot());
     const sh = segShape(idx, seg);
@@ -935,7 +935,7 @@ export class World {
     const len = total; // ~1 m samples
     let placed = 0;
     // Wall-to-wall lots: where one won't fit (the inside of a bend), slide along a little and try again.
-    for (const side of [1, -1] as const) {
+    for (const side of sides) {
       for (let s = 13; s < len - 13;) {
         const t = sh.t0 + (sh.t1 - sh.t0) * (s / len);
         const b = planBuilding(this.net, 'house', seg, t, side, this.seed++);
@@ -947,7 +947,7 @@ export class World {
       }
     }
     // Cul-de-sac bulbs: pie lots fanned around the turning circle.
-    if (seg.type === 'street') {
+    if (seg.type === 'street' && sides.length === 2) {
       for (const end of [0, 1] as const) {
         const nodeId = end === 0 ? seg.a : seg.b;
         if (this.net.segsAt(nodeId).length !== 1) continue;

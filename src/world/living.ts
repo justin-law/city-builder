@@ -126,6 +126,12 @@ export function fade(d: number, within: number): number {
 }
 /** Points rounded to a tenth (fading makes fractions; nobody needs more digits). */
 const tenth = (x: number) => Math.round(x * 10) / 10;
+/**
+ * Desirability points for an average trip of this many seconds: +10 up to 3 minutes, nothing at 400 s,
+ * at worst -15 (from about 12 minutes). (It used to bottom out at 500 s, which a town of a few hundred
+ * households 2 km from downtown reached with ordinary traffic, and then nothing a mayor did showed.)
+ */
+export const commutePoints = (trip: number) => Math.max(-15, Math.min(10, 10 - (trip - 180) / 22));
 export const PERK_CAP: Record<Perk, number> = { services: 10, leisure: 12 };
 /** Amenities: how near a home a shop or school has to be (metres, as the crow flies), and the points it adds. */
 export const AMENITIES = { shop: { within: 600, points: 6 }, school: { within: 1200, points: 6 }, primary: { within: 700, points: 4 }, college: { within: 3000, points: 3 } } as const;
@@ -319,7 +325,7 @@ export class Living {
       ground: -20 * Math.min(1, this.groundAt(p)),
       noise: -14 * Math.min(1, this.noiseAt(p)),
       traffic: -Math.min(14, (inp.segVolume.get(b.access?.seg ?? -1) ?? 0) * 2),
-      commute: Math.max(-15, Math.min(10, 10 - ((inp.avgTrip - 150) / 350) * 25)),
+      commute: commutePoints(inp.avgTrip),
       amenities: tenth(within(near.shops, AMENITIES.shop.within) * AMENITIES.shop.points + within(near.schools, AMENITIES.school.within) * AMENITIES.school.points
         + within(near.primaries, AMENITIES.primary.within) * AMENITIES.primary.points + within(near.colleges, AMENITIES.college.within) * AMENITIES.college.points),
       services: perks.services,
@@ -328,9 +334,31 @@ export class Living {
     };
   }
 
+  /**
+   * In the shared region, each town's commute is its own residents' (from `homeTrips`, the sim's last trip
+   * per home), so a town isn't scored on downtown's traffic or a neighbour's. Towns with too few trips
+   * measured yet, and land nobody holds, use the region's average.
+   */
+  private townTrips(inp: { avgTrip: number; homeTrips?: Map<number, number> }): (b: Building) => number {
+    const plots = this.world.plots, trips = inp.homeTrips;
+    if (!plots || !trips) return () => inp.avgTrip;
+    const by = new Map<string, [number, number]>();
+    for (const b of this.world.buildings.values()) {
+      const t = trips.get(b.id);
+      if (t === undefined || !isHome(b.kind)) continue;
+      const who = plots.ownerAt(centreOf(b));
+      if (!who) continue;
+      const a = by.get(who) ?? by.set(who, [0, 0]).get(who)!;
+      a[0] += t; a[1]++;
+    }
+    const town = new Map([...by].filter(([, [, n]]) => n >= 10).map(([who, [t, n]]) => [who, t / n]));
+    return (b) => town.get(plots.ownerAt(centreOf(b)) ?? '') ?? inp.avgTrip;
+  }
+
   /** One game hour: survey the map, score every home, let some households move up or down a band, and see how the farms are doing. */
-  hour(inp: { segVolume: Map<number, number>; avgTrip: number }): void {
+  hour(inp: { segVolume: Map<number, number>; avgTrip: number; homeTrips?: Map<number, number> }): void {
     this.survey(inp.segVolume);
+    const tripOf = this.townTrips(inp);
     const all = [...this.world.buildings.values()];
     const near = nearOf(all);
     const bands = [0, 0, 0];
@@ -340,7 +368,7 @@ export class Living {
     for (const b of all) {
       if (b.kind === 'farm') { b.harvest = harvest(water, this.groundAt(centreOf(b))); continue; }
       if (!isHome(b.kind)) continue;
-      const parts = this.parts(b, inp, near);
+      const parts = this.parts(b, { segVolume: inp.segVolume, avgTrip: tripOf(b) }, near);
       const d = Math.max(0, Math.min(100, Object.values(parts).reduce((a, x) => a + x, 0)));
       b.desire = Math.round(d);
       for (const [k, v] of Object.entries(parts)) avg[k] = (avg[k] ?? 0) + v * b.households;

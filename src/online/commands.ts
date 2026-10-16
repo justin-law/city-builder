@@ -162,7 +162,8 @@ export function applyCommand(w: World, cmd: Command): Result {
       if (land.influence) plots.influence -= land.influence; else plots.downtownFee(mid);
       const paid = fee - plots.influence;
       plots.cash -= cost;
-      return yes(`${t.name}${level < 0 ? ' tunnel' : ''} built: ${Math.round(len)} m${price(cost)}${victims.length ? `. ${victims.length} building${victims.length > 1 ? 's' : ''} bought out.` : '.'}${land.influence ? ` ${land.influence} influence spent crossing land you do not hold: it is a shared road now.` : ''}${w.connectHint(cmd.c, cmd.type, plots.me)}`, () => {
+      const over = level < 0 ? 0 : bridgeCost(cmd.c, cmd.type, undefined, cmd.bridge) * half;
+      return yes(`${t.name}${level < 0 ? ' tunnel' : ''} built: ${Math.round(len)} m${price(cost)}${over >= 1000 ? ` (a bridge over water: $${fmt(over)} of it)` : ''}${victims.length ? `. ${victims.length} building${victims.length > 1 ? 's' : ''} bought out.` : '.'}${land.influence ? ` ${land.influence} influence spent crossing land you do not hold: it is a shared road now.` : ''}${w.connectHint(cmd.c, cmd.type, plots.me)}`, () => {
         if (ids.some((id) => !net.segs.has(id))) return 'That road has been changed since. Bulldoze it instead.';
         const mine = new Set(ids);
         for (const b of w.buildings.values()) if (b.access && mine.has(b.access.seg)) return 'Buildings have gone up along that road. Bulldoze it instead.';
@@ -249,12 +250,15 @@ export function applyCommand(w: World, cmd: Command): Result {
       const hit = net.nearestSeg(cmd.p, 6, (s) => ROAD_TYPES[s.type].access);
       if (!hit) return no('Click a street, avenue or stroad to line it with houses');
       const seg = hit.seg, tg = tangent(net.cubic(seg), hit.t), off = net.halfWidth(seg) + 15;
-      const err = [1, -1].map((s) => plots.landError({ x: hit.pt.x + tg.y * s * off, y: hit.pt.y - tg.x * s * off })).find((e) => e) ?? plots.downtownFee(hit.pt);
+      // A street along the edge of your land: houses on your side only (the other side is someone else's).
+      const errs = ([1, -1] as const).map((s) => plots.landError({ x: hit.pt.x + tg.y * s * off, y: hit.pt.y - tg.x * s * off }));
+      const sides = ([1, -1] as const).filter((_, k) => !errs[k]);
+      const err = (sides.length ? null : errs[0] ?? errs[1]) ?? plots.downtownFee(hit.pt);
       if (err) return no(err);
       const before = new Set(w.buildings.keys()), was = { r: zoneOf(seg, 1) ?? null, l: zoneOf(seg, -1) ?? null };
-      const n = w.subdivide(seg);
+      const n = w.subdivide(seg, sides);
       if (!n) return no('No room for houses here');
-      setZone(seg, 0, 'res-low');
+      for (const s of sides) setZone(seg, s, 'res-low');
       const built = [...w.buildings.keys()].filter((id) => !before.has(id));
       return yes(`${n} houses built. Every one comes with a two-car driveway.`, () => {
         for (const id of built) w.buildings.delete(id);

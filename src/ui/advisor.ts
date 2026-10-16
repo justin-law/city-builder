@@ -53,7 +53,7 @@ export function advise(world: World, r: Readings): Advice[] {
     r.edges.forEach((e, i) => { if (r.edgeRatio![i] < 0.3 && r.edgeVol![i] >= 8 && (worst < 0 || r.edgeVol![i] > r.edgeVol![worst])) worst = i; });
     const s = worst >= 0 ? w.net.segs.get(r.edges[worst].seg) : undefined;
     if (s) out.push({ id: 'road', topic: 'traffic', title: 'Traffic crawls on a busy road', worse: 2 + r.edgeVol[worst] / 30,
-      text: `${Math.round(r.edgeVol[worst])} cars are crawling along a ${ROAD_TYPES[s.type].name.toLowerCase()} at ${Math.round(r.edgeRatio[worst] * 100)}% of the limit. Another lane, a second way round, or a bus would help.`, at: bez(w.net.cubic(s), 0.5) });
+      text: `${Math.round(r.edgeVol[worst])} cars are crawling along ${/^[aeiou]/i.test(ROAD_TYPES[s.type].name) ? 'an' : 'a'} ${ROAD_TYPES[s.type].name.toLowerCase()} at ${Math.round(r.edgeRatio[worst] * 100)}% of the limit. Another lane, a second way round, or a bus would help.`, at: bez(w.net.cubic(s), 0.5) });
   }
 
   // Power, water or waste running short (the shared region only: elsewhere they are taken care of).
