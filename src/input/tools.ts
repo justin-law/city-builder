@@ -36,6 +36,8 @@ export const JUNCTION_TOOLS: Record<JunctionTool, { label: string; title: string
   bigRoundabout: { label: 'Large roundabout', title: 'Click a junction: a wider ring with two lanes. Drivers going further round use the inner lane; it needs more room, and buys out what is in the way.' },
 };
 const isJunctionTool = (t: ToolId): t is JunctionTool => t in JUNCTION_TOOLS;
+/** Tools that draw or paint as the mouse is dragged (with any other, a drag moves the map). */
+const DRAG_DRAWS: ToolId[] = ['road', 'zone', 'fill', 'dig', 'raise', 'lower', 'district'];
 /** Tools that can take a box of things at once (see Tools.areaTool). */
 const AREA_TOOLS: ToolId[] = ['bulldoze', 'zone', 'signal', 'priority', 'stop'];
 /** A box dragged on the screen, in pixels. */
@@ -680,7 +682,9 @@ export class Tools {
       const dx = e.clientX - this.drag.x, dy = e.clientY - this.drag.y;
       // A mouse moves the map with the right button (or the left, while inspecting). A finger moves it while
       // inspecting or in Move mode; in Build mode it aims the tool instead (see touchMode).
-      const panning = this.drag.button === 1 || this.drag.button === 2 || (this.drag.button === 0 && (this.tool === 'inspect' || (!!this.drag.touch && this.touchMode === 'move')));
+      // (with a mouse, a tool that is used by clicking (a building, a junction control, the bulldozer...) moves the map when dragged too:
+      // only the tools that draw or paint as they are dragged keep the left button to themselves)
+      const panning = this.drag.button === 1 || this.drag.button === 2 || (this.drag.button === 0 && (this.tool === 'inspect' || (!!this.drag.touch && this.touchMode === 'move') || (!this.drag.touch && !DRAG_DRAWS.includes(this.tool))));
       if (panning && (this.drag.moved || Math.hypot(dx, dy) > (this.drag.touch ? 9 : 4))) {
         this.drag.moved = true;
         this.view.pan(dx, dy);
@@ -736,7 +740,7 @@ export class Tools {
     if (this.tool === 'zone' && d?.button === 0) { this.endZoneStroke(); return; }
     if (isBrush(this.tool) && d?.button === 0) { this.endTerrainStroke(); return; }
     if (!d || d.moved) return;
-    if (d.button === 2) { this.pts = []; this.refresh(); return; }
+    if (d.button === 2) { this.cancel(); return; } // a right-click: stop drawing, or with nothing drawn, put the tool down
     if (d.button !== 0) return;
     const p = this.pickWorld(e.clientX, e.clientY);
     if (p) this.click(p);

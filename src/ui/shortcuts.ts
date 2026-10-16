@@ -25,7 +25,8 @@ const GROUPS: { name: string; keys: Key[] }[] = [
   ] },
   { name: 'Tools', keys: [
     { keys: 'Esc', what: 'Stop drawing, put the tool down, then the menu' },
-    { keys: 'Right-click', what: 'Stop drawing' },
+    { keys: 'Right-click', what: 'Stop drawing, or put the tool down' },
+    { keys: 'Right-drag', what: 'Move the map with any tool in hand' },
     { keys: 'R', what: 'Roads' },
     { keys: 'B', what: 'Bulldoze' },
     { keys: '+ · −', what: 'Add or remove a lane, then click a road' },
