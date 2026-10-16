@@ -579,7 +579,10 @@ export class Tools {
   private connectMemo: { key: string; value: Connection | string } | null = null;
   /** Lanes on the ramps the Interchange and Connect tools build (L). */
   rampLanes: 1 | 2 = 1;
-  /** Highways: draw one carriageway (the way it is drawn) instead of both (O). For putting back a side that was removed. */
+  /**
+   * One-way (O): a highway is drawn as one carriageway, any other road with all its lanes one way, traffic going
+   * the way it is drawn. (Ramps and roundabouts are one-way anyway.)
+   */
   oneSide = false;
 
   setRampLanes(n: 1 | 2): void {
@@ -594,7 +597,8 @@ export class Tools {
     this.oneSide = !this.oneSide;
     this.pts = this.pts.slice(0, 1);
     this.ev.onToolChange();
-    this.ev.onMessage(this.oneSide ? 'One side: draws a single carriageway, traffic going the way you draw. Start or finish on a carriageway end to join it.' : 'Both sides: draws the whole highway');
+    const hw = this.roadType === 'highway';
+    this.ev.onMessage(this.oneSide ? (hw ? 'One-way: draws a single carriageway, traffic going the way you draw. Start or finish on a carriageway end to join it.' : 'One-way: every lane goes the way you draw it. Give it a way in and a way out.') : hw ? 'Both sides: draws the whole highway' : 'Two-way');
     this.refresh();
   }
   /** The ramps that would join the roads picked so far (`pts`), or why there are none. */
@@ -807,7 +811,7 @@ export class Tools {
     else if ((k === 'pagedown' || k === '[') && this.tool === 'road') { this.level = Math.max(-1, this.level - 1); this.ev.onToolChange(); this.refresh(); }
     else if (k === 'f' && (this.tool === 'interchange' || this.tool === 'connect')) this.flipInterchange();
     else if (k === 'l' && (this.tool === 'interchange' || this.tool === 'connect')) this.setRampLanes(this.rampLanes === 1 ? 2 : 1);
-    else if (k === 'o' && this.tool === 'road' && this.roadType === 'highway') this.toggleOneSide();
+    else if (k === 'o' && this.tool === 'road' && !ROAD_TYPES[this.roadType].oneWay) this.toggleOneSide();
     else if (k === 'g' && this.tool === 'road') { this.cycleBridge(); }
     else if (k === 'p') { this.view.setSharp(!this.view.sharp); this.ev.onMessage(this.view.sharp ? 'Picture: sharp (smooth edges)' : 'Picture: fast (for slower graphics cards)'); }
     else if (k === 'q') this.view.rotate(Math.PI / 2); // quarter turns, like RCT
@@ -1077,13 +1081,15 @@ export class Tools {
         const victims = w.roadVictims(c, this.roadType, this.level < 0, this.single);
         const err = this.condemnAndPay(victims, cost, this.roadType === 'highway');
         if (err) { this.ev.onMessage(err, true); break; }
-        const ids = w.addRoad(c, this.roadType, this.level, this.bridge, this.single);
+        const ids = w.addRoad(c, this.roadType, this.level, this.bridge, this.single || this.oneWayRoad);
         if (ids.length || w.lastMerged) {
           if (w.plots && plan && 'influence' in plan && plan.influence) w.plots.influence -= plan.influence; else w.plots?.downtownFee(bez(c, 0.5));
           let note = plan && 'influence' in plan && plan.influence ? ` ${plan.influence} influence spent crossing land you do not hold.` : '';
           if (this.roadType === 'highway' && w.career) note = ` Ribbon cutting: +${Math.round(w.career.ribbon(cubicLength(c) / 1000))} capital.`;
           w.commit();
           const merged = w.lastMerged ? ` ${Math.round(w.lastMerged)} m of the road there made ${ROAD_TYPES[this.roadType].name.toLowerCase()}.` : '';
+          // (a one-way road left open at either end: traffic driving into it can't get out)
+          if (this.oneWayRoad && [c.p0, c.p3].some((q) => { const n = w.net.nearestNode(q, 2); return !!n && w.net.segsAt(n.id).length < 2; })) note += ' One-way roads need a way in and a way out: join both ends to other roads.';
           this.ev.onMessage(`${ROAD_TYPES[this.roadType].name}${this.level < 0 ? ' tunnel' : ''} built (${Math.round(cubicLength(c))} m, $${fmt(cost)})${victims.length ? `. ${victims.length} building${victims.length > 1 ? 's' : ''} condemned.` : '.'}${merged}${note}${w.connectHint(c, this.roadType)}`);
         }
         this.pts = [{ x: c.p3.x, y: c.p3.y }]; // keep drawing from the end
@@ -1256,7 +1262,7 @@ export class Tools {
         const c = this.draftCurve(sp)!;
         if (cubicLength(c) < 8) return;
         if (this.draftErr) { this.ev.onMessage(this.draftErr, true); return; }
-        send({ t: 'road', c, type: this.roadType, level: this.level, bridge: this.bridge, single: this.single });
+        send({ t: 'road', c, type: this.roadType, level: this.level, bridge: this.bridge, single: this.single || this.oneWayRoad });
         this.pts = [{ x: c.p3.x, y: c.p3.y }]; // keep drawing from the end
         return;
       }
@@ -1394,7 +1400,7 @@ export class Tools {
           const L0 = w.net.levelNear(c.p0, lv), L1 = w.net.levelNear(c.p3, lv), lvAt = (q: V2) => (Math.hypot(q.x - c.p0.x, q.y - c.p0.y) < 30 ? L0 : Math.hypot(q.x - c.p3.x, q.y - c.p3.y) < 30 ? L1 : lv);
           this.ghost([{ type: this.roadType, lanes, pieces: curves.map((k) => ({ c: k, l0: lvAt(k.p0), l1: lvAt(k.p3), free0: true, free1: true })) }], !this.draftErr, true);
         }
-        if (ROAD_TYPES[this.roadType].oneWay || this.single) this.arrows(c, Math.max(0, this.level) * LEVEL_H + 0.8, this.draftErr ? BAD : 0xffffff);
+        if (ROAD_TYPES[this.roadType].oneWay || this.single || this.oneWayRoad) this.arrows(c, Math.max(0, this.level) * LEVEL_H + 0.8, this.draftErr ? BAD : 0xffffff);
         if (this.curve && this.pts.length === 2) this.marker(this.pts[1], Math.max(0, this.level) * LEVEL_H, HILITE);
       }
       return;
@@ -1742,6 +1748,11 @@ export class Tools {
   /** Drawing a single carriageway of highway (see oneSide). */
   get single(): boolean {
     return this.oneSide && this.roadType === 'highway';
+  }
+
+  /** Drawing a street, avenue or stroad one-way (see oneSide). */
+  get oneWayRoad(): boolean {
+    return this.oneSide && this.roadType !== 'highway' && !ROAD_TYPES[this.roadType].oneWay;
   }
 }
 

@@ -542,8 +542,8 @@ export class Hud {
     $('ixSize').textContent = `${Math.round(t.ixScale * 100)}%`;
     $('rampBtn').textContent = `${t.rampLanes}-lane ramps`;
     $('rampBtn').classList.toggle('on', t.rampLanes === 2);
-    $('sideBtn').classList.toggle('hidden', t.roadType !== 'highway');
-    $('sideBtn').textContent = t.oneSide ? 'One side' : 'Both sides';
+    $('sideBtn').classList.toggle('hidden', !!ROAD_TYPES[t.roadType].oneWay);
+    $('sideBtn').textContent = t.oneSide ? 'One-way' : t.roadType === 'highway' ? 'Both sides' : 'Two-way';
     $('sideBtn').classList.toggle('on', t.oneSide);
     $('brushSize').textContent = `${t.brush * 2} m`;
     $('levelLabel').textContent = t.level < 0 ? 'Tunnel' : LEVEL_NAMES[t.level];

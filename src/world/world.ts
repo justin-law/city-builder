@@ -1,5 +1,5 @@
 import { ZONING_RULES, type ZoningRules } from './rules';
-import { bez, curveIntersections, dist, offsetCubic, reverse, splitByTurn, tangent, right, type Cubic, type V2 } from '../net/geometry';
+import { bez, closest, curveIntersections, dist, offsetCubic, reverse, splitByTurn, tangent, right, type Cubic, type V2 } from '../net/geometry';
 import { RoadNetwork, type JunctionControl, type RNode, type RSeg } from '../net/network';
 import { ROAD_TYPES, highwaySpacing, type RoadTypeId } from '../net/roadTypes';
 import { indexNet, sampleShape, segShape } from '../net/shape';
@@ -198,6 +198,17 @@ export class World {
     if (!tunnel) this.spanWater([...this.net.segs.keys()].filter((id) => !before.has(id)), bridge);
     // A ramp drawn by hand onto a highway: its ends there become a speed-change lane and a gore (net/auxLanes).
     if (type === 'ramp') attachRamps(this.net, [...this.net.segs.keys()].filter((id) => !before.has(id)));
+    // Any other road drawn one-way: its new pieces carry traffic the way it was drawn (not the halves of roads it cut).
+    if (single && type !== 'highway' && canOneWay(type)) {
+      for (const id of this.net.segs.keys()) {
+        if (before.has(id)) continue;
+        const s = this.net.segs.get(id)!, m = this.net.pointAt(s, 0.5), hit = closest(c, m);
+        if (hit.d > 3) continue;
+        const a = tangent(this.net.cubic(s), 0.5), b = tangent(c, hit.t);
+        s.oneWay = a.x * b.x + a.y * b.y >= 0 ? 1 : -1;
+      }
+      this.net.version++;
+    }
     return [...this.net.segs.keys()].filter((id) => !before.has(id));
   }
 
@@ -944,6 +955,9 @@ function pointInQuad(p: V2, q: V2[]): boolean {
   return inside;
 }
 
+
+/** Roads that can be made one-way, all their lanes the same way (the rest are one-way already: highways' carriageways, ramps, rings). */
+export const canOneWay = (t: RoadTypeId) => !ROAD_TYPES[t].oneWay;
 
 /**
  * Road types that never meet at grade where they cross: highways cross nothing
