@@ -45,11 +45,14 @@ export class Field {
     for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) fn(j * n + i, -half + (i + 0.5) * cell, -half + (j + 0.5) * cell);
   }
 
-  /** Add a soft round bump: `strength` at p, falling off to nothing at radius r. */
-  stamp(p: V2, strength: number, r: number): void {
+  /**
+   * Add a soft round bump: `strength` at p, falling off to nothing at radius r. `through`, if given, says
+   * how much of it reaches each cell centre (0 to 1): hills in the way, for noise.
+   */
+  stamp(p: V2, strength: number, r: number, through?: (cx: number, cy: number) => number): void {
     this.forCells(p.x, p.y, r, (k, cx, cy) => {
       const d = Math.hypot(cx - p.x, cy - p.y);
-      if (d < r) this.data[k] += strength * (1 - d / r) ** 2;
+      if (d < r) this.data[k] += strength * (1 - d / r) ** 2 * (through ? through(cx, cy) : 1);
     });
   }
 
