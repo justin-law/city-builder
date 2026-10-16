@@ -16,7 +16,7 @@ const GROUPS: { name: string; keys: Key[] }[] = [
     { keys: 'W A S D · arrows', what: 'Move the map' },
     { keys: 'Wheel', what: 'Zoom' },
     { keys: 'Q · E', what: 'Turn the view a quarter' },
-    { keys: 'T · Y · Alt wheel', what: 'Lower or raise the camera' },
+    { keys: 'J · K · Alt wheel', what: 'Lower or raise the camera' },
     { keys: 'V', what: 'Next map view' },
     { keys: 'Z', what: 'Zoning view on or off' },
     { keys: 'M', what: 'Bigger or smaller region map' },

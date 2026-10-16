@@ -775,8 +775,8 @@ export class Tools {
     else if (k === 'g' && this.tool === 'road') { this.cycleBridge(); }
     else if (k === 'p') { this.view.setSharp(!this.view.sharp); this.ev.onMessage(this.view.sharp ? 'Picture: sharp (smooth edges)' : 'Picture: fast (for slower graphics cards)'); }
     else if (k === 'q') this.view.rotate(Math.PI / 2); // quarter turns, like RCT
-    else if (k === 't' && !e.ctrlKey && !e.metaKey) this.tiltView(-1);
-    else if (k === 'y' && !e.ctrlKey && !e.metaKey) this.tiltView(1);
+    else if (k === 'j' && !e.ctrlKey && !e.metaKey) this.tiltView(-1);
+    else if (k === 'k' && !e.ctrlKey && !e.metaKey) this.tiltView(1);
     else if (k === 'e') this.view.rotate(-Math.PI / 2);
     else if (k === 'r') this.setRoadType(this.roadType);
     else if (k === 'b') this.setTool('bulldoze');
@@ -1663,7 +1663,7 @@ export class Tools {
   /** Quarter-turn the camera (1 = like Q, -1 = like E). */
   /** Tilt the camera a step: -1 lowers it towards the street, 1 raises it towards overhead. */
   tiltView(dir: 1 | -1): void {
-    if (!this.view.tilt(dir * TILT_STEP)) this.ev.onMessage(dir < 0 ? 'The camera is as low as it goes. (Y raises it.)' : 'The camera is as high as it goes. (T lowers it.)');
+    if (!this.view.tilt(dir * TILT_STEP)) this.ev.onMessage(dir < 0 ? 'The camera is as low as it goes. (K raises it.)' : 'The camera is as high as it goes. (J lowers it.)');
     this.view.invalidate();
   }
 
