@@ -3,7 +3,7 @@ import { zoneWord } from '../world/growth';
 import { setZone, zoneable, zoneNote, zoneOf, ZONE_MAX, ZONES, zoneSpan, zoneStretch, type ZoneId } from '../world/zoning';
 import { buildRoadGeometry, markingMaterial } from '../render/roadMesh';
 import { toonMaterial } from '../render/toon';
-import { PLOT_CLASSES } from '../world/plots';
+import { PLOT as PLOT_SIZE, PLOT_CLASSES } from '../world/plots';
 import { laneNote, roundaboutCost, type Command } from '../online/commands';
 import * as THREE from 'three';
 import { LEVEL_H, LEVEL_NAMES, MAX_LEVEL } from '../config';
@@ -16,7 +16,7 @@ import { INTERCHANGES, type InterchangeKind, type PlannedRamp } from '../world/i
 import { planConnection, type Connection } from '../world/autoInterchange'; // (connect: an experiment)
 import { bridgeCost, fmt, RATES, roadCost, tunnelCost } from '../world/economy';
 import { BRIDGES, BRIDGE_ORDER, type BridgeChoice } from '../net/bridges';
-import { TERRAIN, waterSpans } from '../world/water';
+import { TERRAIN, waterSpans, wetShare } from '../world/water';
 import { fade, FULL_SHARE, reachOf } from '../world/living';
 import { HILLS } from '../world/hills';
 import { FOLIAGE, FOLIAGE_KINDS, type FoliageKind } from '../world/foliage';
@@ -605,6 +605,15 @@ export class Tools {
     return this.connectMemo.value;
   }
 
+  /** Take up the Connect tool with this highway already picked (the inspector's button). */
+  connectFrom(seg: number): void {
+    const s = this.world.net.segs.get(seg);
+    if (!s) return;
+    this.setTool('connect');
+    if (this.tool !== 'connect') return; // (locked: setTool said why)
+    this.pickForConnection(this.world.net.pointAt(s, 0.5));
+  }
+
   private pickForConnection(p: V2): void {
     const hit = this.world.net.nearestSeg(p, 30, (s) => s.type !== 'ramp' && s.type !== 'ring');
     if (!hit) { this.ev.onMessage('Click a highway, or a road to connect to it', true); return; }
@@ -1075,7 +1084,7 @@ export class Tools {
           if (this.roadType === 'highway' && w.career) note = ` Ribbon cutting: +${Math.round(w.career.ribbon(cubicLength(c) / 1000))} capital.`;
           w.commit();
           const merged = w.lastMerged ? ` ${Math.round(w.lastMerged)} m of the road there made ${ROAD_TYPES[this.roadType].name.toLowerCase()}.` : '';
-          this.ev.onMessage(`${ROAD_TYPES[this.roadType].name}${this.level < 0 ? ' tunnel' : ''} built (${Math.round(cubicLength(c))} m, $${fmt(cost)})${victims.length ? `. ${victims.length} building${victims.length > 1 ? 's' : ''} condemned.` : '.'}${merged}${note}`);
+          this.ev.onMessage(`${ROAD_TYPES[this.roadType].name}${this.level < 0 ? ' tunnel' : ''} built (${Math.round(cubicLength(c))} m, $${fmt(cost)})${victims.length ? `. ${victims.length} building${victims.length > 1 ? 's' : ''} condemned.` : '.'}${merged}${note}${w.connectHint(c, this.roadType)}`);
         }
         this.pts = [{ x: c.p3.x, y: c.p3.y }]; // keep drawing from the end
         break;
@@ -1635,7 +1644,9 @@ export class Tools {
         return `Give this plot up? Click again to confirm · ${gets} · its buildings and roads stay, but stop paying you tax, and anyone may claim it`;
       }
       const cls = PLOT_CLASSES[plots.classOf(this.hoverPlot)], err = plots.claimError(this.hoverPlot), cost = plots.claimCost(this.hoverPlot);
-      return err ?? `${cls.name} plot · ${cost ? `${cost} influence` : 'free (your first)'} · ${cls.blurb}`;
+      const c = plots.corner(this.hoverPlot), PS = PLOT_SIZE, wet = wetShare(c.x + PS / 2, c.y + PS / 2, PS / 2);
+      const water = wet > 0.5 ? ' · mostly water: fill it in to build on it, or bridge across' : '';
+      return err ?? `${cls.name} plot · ${cost ? `${cost} influence` : 'free (your first)'} · ${cls.blurb}${water}`;
     }
     if (this.tool === 'district') {
       const d = this.districtId === null ? null : this.world.districts.get(this.districtId);

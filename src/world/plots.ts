@@ -2,7 +2,6 @@ import { MAP_HALF } from '../config';
 import { bez, cubicLength, tangent, type Cubic, type V2 } from '../net/geometry';
 import type { RoadNetwork } from '../net/network';
 import { ROAD_TYPES, type RoadTypeId } from '../net/roadTypes';
-import { waterDepth } from './water';
 import { setZone, zoneOf, type ZoneId } from './zoning';
 
 /**
@@ -215,7 +214,6 @@ export class Plots {
     if (this.owned.has(k)) return 'You already hold this plot.';
     if (this.owner.has(k)) return 'Another player holds this plot.';
     const c = this.corner(k);
-    if (waterDepth(c.x + PLOT / 2, c.y + PLOT / 2) > 0) return 'That plot is under water.';
     // New land must touch land you hold, or a shared road.
     const i = k % COLS, j = Math.floor(k / COLS);
     const touches = [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([di, dj]) => i + di >= 0 && i + di < COLS && j + dj >= 0 && j + dj < COLS && this.owned.has((j + dj) * COLS + i + di));

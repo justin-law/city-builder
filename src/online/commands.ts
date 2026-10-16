@@ -161,7 +161,7 @@ export function applyCommand(w: World, cmd: Command): Result {
       if (land.influence) plots.influence -= land.influence; else plots.downtownFee(mid);
       const paid = fee - plots.influence;
       plots.cash -= cost;
-      return yes(`${t.name}${level < 0 ? ' tunnel' : ''} built: ${Math.round(len)} m${price(cost)}${victims.length ? `. ${victims.length} building${victims.length > 1 ? 's' : ''} bought out.` : '.'}${land.influence ? ` ${land.influence} influence spent crossing land you do not hold: it is a shared road now.` : ''}`, () => {
+      return yes(`${t.name}${level < 0 ? ' tunnel' : ''} built: ${Math.round(len)} m${price(cost)}${victims.length ? `. ${victims.length} building${victims.length > 1 ? 's' : ''} bought out.` : '.'}${land.influence ? ` ${land.influence} influence spent crossing land you do not hold: it is a shared road now.` : ''}${w.connectHint(cmd.c, cmd.type, plots.me)}`, () => {
         if (ids.some((id) => !net.segs.has(id))) return 'That road has been changed since. Bulldoze it instead.';
         const mine = new Set(ids);
         for (const b of w.buildings.values()) if (b.access && mine.has(b.access.seg)) return 'Buildings have gone up along that road. Bulldoze it instead.';

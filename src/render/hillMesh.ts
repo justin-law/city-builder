@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { MAP_HALF } from '../config';
-import { hillGrid, takeHillDirty } from '../world/hills';
+import { hillGrid, hillStamps, shore, takeHillDirty } from '../world/hills';
+import { waterGrid } from '../world/water';
 import { MeshBuilder } from './meshBuilder';
 
 /**
@@ -20,7 +21,8 @@ function buildPatch(i0: number, j0: number, i1: number, j1: number): THREE.Buffe
   const { f, n, cell } = hillGrid();
   if (!f) return null;
   const m = new MeshBuilder();
-  const h = (i: number, j: number) => f[j * n + i];
+  const wet = waterGrid().f; // (the same grid: hills taper away to nothing at the shore, see hills.ts)
+  const h = (i: number, j: number) => f[j * n + i] * shore(wet[j * n + i]);
   const X = (i: number) => -MAP_HALF + i * cell;
   const P = (i: number, j: number) => [X(i), BASE + h(i, j), -X(j)];
   for (let j = j0; j < j1; j++) for (let i = i0; i < i1; i++) {
@@ -62,6 +64,18 @@ export class HillMesh {
     const m = new THREE.Mesh(g, this.material);
     this.tiles.set(key, m);
     this.group.add(m);
+  }
+
+  /** The water moved (dug or filled): redraw every tile with a hill on it, since hills taper at the shore. */
+  shoreMoved(): void {
+    const todo = new Set<number>();
+    const T = TILE * hillGrid().cell;
+    for (const s of hillStamps()) {
+      for (let ty = Math.floor((s.y - s.r + MAP_HALF) / T); ty <= Math.floor((s.y + s.r + MAP_HALF) / T); ty++)
+        for (let tx = Math.floor((s.x - s.r + MAP_HALF) / T); tx <= Math.floor((s.x + s.r + MAP_HALF) / T); tx++)
+          if (tx >= 0 && ty >= 0 && tx < this.across && ty < this.across) todo.add(ty * this.across + tx);
+    }
+    for (const k of todo) this.build(k % this.across, Math.floor(k / this.across));
   }
 
   /** Redraw the tiles raising or lowering has touched. Returns true if anything changed. */

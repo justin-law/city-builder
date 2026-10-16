@@ -261,11 +261,13 @@ const bareGround = () => [...terrainStamps(), ...hillStamps()];
 /** The shoreline or the hills moved (terraforming), or trees were planted or cleared: redraw the water, hills and woods. */
 function terrainChanged(): void {
   if (seenTerrain === terrainVersion && seenHills === hillVersion && seenFoliage === foliageVersion) return;
+  const shoreMoved = seenTerrain !== terrainVersion;
   seenTerrain = terrainVersion;
   seenHills = hillVersion;
   seenFoliage = foliageVersion;
   waterMesh.update();
   hillMesh.update();
+  if (shoreMoved) hillMesh.shoreMoved(); // (hills taper at the water's edge)
   trees.update(world.net, world.buildings, world.version, undefined, bareGround());
   life.updateWater();
   minimap.invalidate();

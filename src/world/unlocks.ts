@@ -23,8 +23,8 @@ export type UnlockTable = Readonly<Record<string, Unlock>>;
 const BY_TIER: Record<string, string[]> = {
   Hamlet: ['junction:signal', 'transit:bus'],
   Village: ['road:avenue', 'zone:res-med', 'zone:farm'],
-  Suburb: ['road:stroad', 'road:highway', 'road:ramp', 'ix:diamond', 'zone:office'],
-  Town: ['zone:res-high', 'ix:parclo', 'ix:cloverleaf', 'ix:trumpet', 'ix:stack', 'connect'],
+  Suburb: ['road:stroad', 'road:highway', 'road:ramp', 'ix:diamond', 'connect', 'zone:office'],
+  Town: ['zone:res-high', 'ix:parclo', 'ix:cloverleaf', 'ix:trumpet', 'ix:stack'],
   City: ['place:stadium', 'place:amusement'],
 };
 
