@@ -5,7 +5,7 @@ import { MAP_HALF } from '../config';
 import { blocked, brandName, brandOf, type Building, type BuildingKind, centreOf, curveSamples, isHome, isIndustry, KINDS, planBuilding, setTowerScale } from './buildings';
 import { FARM_GROUND_MAX } from './living';
 import type { World } from './world';
-import { zoneAllows, zoneOf, type ZoneId } from './zoning';
+import { ZONE_ORDER, ZONES, zoneAllows, zoneOf, type ZoneId } from './zoning';
 import { layPod } from './suburb';
 import { fillGap, GAP_FILLER } from './infill';
 import { indexNet } from '../net/shape';
@@ -58,6 +58,9 @@ const FARM_WATER = 0.8;
 
 /** Households per warehouse or factory: the city's shops need stocking, and not everyone works in an office. */
 const INDUSTRY_PER: Partial<Record<BuildingKind, number>> = { warehouse: 260, factory: 420 };
+
+/** A zone in a few words: "commercial", "residential". */
+export const zoneWord = (z: ZoneId) => (z.startsWith('res-') ? 'residential' : ZONES[z].name.toLowerCase());
 
 const wantHomes = (jobs: number, workers: number, region: boolean) => {
   const want = Math.max(0, (jobs - workers) / 1.6) + 2;
@@ -171,6 +174,10 @@ export class Growth {
       if (this.demand.i > 0.5 && !zoned((z) => z === 'industrial')) news.push('Warehouses and factories are looking for land: zone some industrial frontage on an avenue or stroad.');
       news.push(...this.noonNews(houses, workers - jobs));
     }
+
+    // ---- rezoned land changes hands: developers buy out what stood there before, when the new zone is wanted
+    const redone = this.redevelop(m);
+    if (redone) news.push(redone);
 
     // ---- industry follows the city too: warehouses to stock its shops, factories for the jobs
     if (hod >= 7 && hod <= 18) {
@@ -377,6 +384,8 @@ export class Growth {
     const len = dist(net.cubic(s).p0, net.cubic(s).p3);
     const big = s.type === 'avenue' || s.type === 'stroad';
     const smallest: Record<ZoneId, number> = { 'res-low': 18, 'res-med': 18, 'res-high': 46, commercial: big ? 44 : 40, office: 40, industrial: 116, farm: KINDS.farm.w };
+    // (buildings on this road from before it was rezoned, on each side)
+    const misfits = (side: 1 | -1) => { let n = 0; for (const b of this.world.buildings.values()) if (b.access?.seg === s.id && b.access.side === side && this.misfit(b)) n++; return n; };
     return ([1, -1] as const).map((side) => {
       const zone = zoneOf(s, side), free = Math.max(0, len - (used.get(s.id * 2 + (side === 1 ? 1 : 0)) ?? 0));
       const d = this.demand;
@@ -385,6 +394,7 @@ export class Growth {
       else if (!zone) note = 'Not zoned: nothing will build.';
       else if (zone === 'industrial' && !big) note = 'Industry needs an avenue or stroad.';
       else if (zone === 'farm' && this.world.living.groundAt(net.pointAt(s, 0.5)) > FARM_GROUND_MAX) note = 'The soil here is too polluted to farm.';
+      else if (misfits(side) && free < smallest[zone] + 2 * EDGE) note = `Built up before it was rezoned: ${misfits(side)} older building${misfits(side) === 1 ? '' : 's'} still stand${misfits(side) === 1 ? 's' : ''} here. ${this.wants(zone) > 0.05 ? 'Developers are buying them out to build' : 'Developers will buy them out to build'} ${zoneWord(zone)} ${this.wants(zone) > 0.05 ? 'now' : 'once it is wanted'}, or bulldoze them yourself.`;
       else if (free < smallest[zone] + 2 * EDGE) note = 'Full: no room for another lot.';
       else if (zone === 'commercial') note = d.c > 0.05 ? (big ? 'Shops are looking: one should open soon.' : 'Only small shop rows open on a street.') : 'The city has all the shops it needs for now.';
       else if (zone === 'office') note = d.o > 0.05 ? (big ? 'Employers are looking.' : 'Small offices open on a street.') : 'No demand: there are more jobs than workers.';
@@ -398,6 +408,46 @@ export class Growth {
 
   /** How much the city wants each kind of zone (0–1), for the demand meters. */
   demand = { r: 0, c: 0, o: 0, i: 0 };
+
+  /**
+   * The zone a building's frontage has been rezoned to, if that zone doesn't allow it (houses on what is now
+   * commercial frontage, say); null if it fits, or isn't the kind of building zones decide.
+   */
+  misfit(b: Building): ZoneId | null {
+    const s = b.access ? this.world.net.segs.get(b.access.seg) : undefined, zone = s ? zoneOf(s, b.access!.side) : undefined;
+    if (!zone || zoneAllows(zone, b.kind) || !ZONE_ORDER.some((z) => zoneAllows(z, b.kind))) return null;
+    return zone;
+  }
+
+  /** How much the city wants what a zone builds (0–1). */
+  private wants(zone: ZoneId): number {
+    const d = this.demand;
+    return zone === 'commercial' ? d.c : zone === 'office' ? d.o : zone === 'industrial' ? d.i : zone === 'farm' ? 0.3 : d.r;
+  }
+
+  /**
+   * Rezoned frontage: while the new zone is wanted, developers buy out a few of the buildings left over from
+   * the old one each hour (willing sellers: no hard feelings), and the land is built up again as zoned.
+   * Returns the news, if anything was bought.
+   */
+  private redevelop(m: number): string | null {
+    const by = new Map<ZoneId, Building[]>();
+    for (const b of this.world.buildings.values()) { const z = this.misfit(b); if (z) (by.get(z) ?? by.set(z, []).get(z)!).push(b); }
+    let homes = 0, others = 0, to: ZoneId | null = null;
+    for (const [zone, list] of by) {
+      const want = this.wants(zone);
+      if (want <= 0.05) continue;
+      for (let n = Math.min(list.length, Math.max(1, Math.round(4 * want * m))); n > 0; n--) {
+        const b = list[n - 1];
+        if (b.households) homes += b.households; else others++;
+        this.world.buildings.delete(b.id);
+        to = zone;
+      }
+    }
+    if (!to) return null;
+    const what = homes ? `${homes} household${homes === 1 ? '' : 's'}` : `${others} building${others === 1 ? '' : 's'}`;
+    return `Developers bought out ${what} on land rezoned ${zoneWord(to)}, to build what it is zoned for now.`;
+  }
 
   private nearby(p: V2, r: number): Building[] {
     const out: Building[] = [];
