@@ -34,3 +34,18 @@ describe('commands from the wire', () => {
     expect(w.plots!.cash).toBe(cash);
   });
 });
+
+describe('growth changes', () => {
+  it('are noticed when as many buildings go up as were knocked down', () => {
+    const w = new World();
+    w.addRoad(straight({ x: -600, y: 0 }, { x: 600, y: 0 }), 'avenue', 0);
+    const a = w.planAt('house', { x: -300, y: 30 })!.b;
+    w.place(a);
+    w.commit();
+    const before = w.buildingsKey();
+    w.buildings.delete(a.id);
+    w.place(w.planAt('house', { x: 300, y: 30 })!.b);
+    expect(w.buildings.size).toBe(1);
+    expect(w.buildingsKey()).not.toBe(before);
+  });
+});

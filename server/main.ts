@@ -321,10 +321,10 @@ world.economy.onHour = (h) => {
   const s = sim.stats();
   world.living.hour({ segVolume, avgTrip: s.avgTrip, homeTrips: sim.homeTrips() });
   world.stats.measureFlow(sim.g.edges.map((e, i) => ({ seg: e.seg, ratio: sim.edgeSpeed[i] / e.speed, cars: sim.edgeVol[i] })));
-  const before = world.buildings.size, nv = world.net.version;
+  const before = world.buildingsKey(), nv = world.net.version;
   const news = world.growth.hour(h, { drivers: s.drivers, employed: s.employed, approval: world.economy.approval, segVolume });
   world.growth.deals = world.growth.deals.filter((d) => d.for); // (an offer for land nobody holds has nobody to take it)
-  if (world.buildings.size !== before || world.net.version !== nv) world.commit();
+  if (world.buildingsKey() !== before || world.net.version !== nv) world.commit();
   for (const text of news) if (!/offer for you/.test(text)) all({ type: 'news', text });
   sendDeals();
   plots.hour(online());
@@ -348,9 +348,9 @@ function pulse(): void {
   lastPulse = k;
   if (first) { world.growth.refreshDemand(sim.stats().drivers); return; } // the meters are right from the first second
   const segVolume = segVolumes(sim);
-  const s = sim.stats(), before = world.buildings.size;
+  const s = sim.stats(), before = world.buildingsKey();
   const news = world.growth.pulse({ drivers: s.drivers, employed: s.employed, approval: world.economy.approval, segVolume }, PULSE / 3600);
-  if (world.buildings.size !== before) world.commit();
+  if (world.buildingsKey() !== before) world.commit();
   for (const text of news) all({ type: 'news', text });
 }
 

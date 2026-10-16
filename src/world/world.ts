@@ -116,6 +116,16 @@ export class World {
       : ' To join it to the highway, use Connect (Roads, then Connect): click the highway, then this road.';
   }
 
+  /**
+   * Which buildings stand, in brief: their count and the newest id (ids only ever grow). It changes when any
+   * are added or removed, even as many as were knocked down go up elsewhere in the same hour.
+   */
+  buildingsKey(): string {
+    let top = 0;
+    for (const id of this.buildings.keys()) if (id > top) top = id;
+    return `${this.buildings.size}:${top}`;
+  }
+
   /** Call after any edit: re-attach buildings to roads and notify listeners. */
   commit(): void {
     reattach(this.net, this.buildings.values());
