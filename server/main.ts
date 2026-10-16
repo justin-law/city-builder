@@ -35,6 +35,7 @@ import { fmt } from '../src/world/economy';
 import { Accounts } from './accounts';
 import { addMissingServices, buildRegion, DOWNTOWN_DESIGN, rebuildDowntown } from '../src/world/region';
 import { fromSave, SAVE_VERSION, toSave, type SaveData } from '../src/world/save';
+import { transplantToNYC } from '../src/world/transplant';
 import { TIER_INFLUENCE, TIERS } from '../src/world/goals';
 import { handleAdmin, serverLog, type AdminContext } from './admin';
 import { Backups } from './backups';
@@ -133,7 +134,10 @@ world.onChange = () => { changed = true; };
 world.commit();
 if (startClock !== null) sim.gameTime = startClock;
 
+/** The world on disk is no longer this one (see the admin action move-to-nyc): stop the clock and never save over it. */
+let frozen = false;
 function save(): void {
+  if (frozen) return;
   fs.mkdirSync(DATA, { recursive: true });
   const tmp = FILE + '.tmp';
   fs.writeFileSync(tmp, JSON.stringify({ save: toSave(world, 'region', sim.gameTime), players: [...names], seen: [...seen] }));
@@ -363,6 +367,7 @@ const syncTime = { ms: 0, count: 0, simMs: 0, sendMs: 0, otherMs: 0 };
 const none = (): number[][] => Array.from({ length: N_FLEETS }, () => []);
 let ticks = 0;
 function tick(): void {
+  if (frozen) return;
   const t0 = performance.now();
   tickBody();
   const ms = performance.now() - t0;
@@ -637,6 +642,26 @@ const admin: AdminContext = {
         console.log('Restored a backup: restarting.');
         setTimeout(() => process.exit(0), 300); // (no save on the way out: the restored files are the world now; the host starts us again)
         return 'Restored. The server is restarting: reload in a few seconds.';
+      }
+      case 'move-to-nyc': { // the shared world becomes New York, with these players' towns moved onto Staten Island (see world/transplant.ts)
+        if (mapId() === 'nyc') throw new Error('The world is on the New York map already.');
+        const list = Array.isArray(a.players) ? (a.players as unknown[]).map(String) : [];
+        if (!list.length) throw new Error('Name the players to move (their ids).');
+        const holders = new Set(plots.owner.values());
+        for (const id of list) if (!holders.has(id)) throw new Error(`${names.get(id) ?? id} holds no land.`);
+        save();
+        const made = backups.take('before-nyc'); // (the region and the accounts as they are now: restore it to go back)
+        const { save: next, report } = transplantToNYC(JSON.parse(JSON.stringify(toSave(world, 'region', sim.gameTime))) as SaveData, list);
+        frozen = true; // (this world is gone from disk from here on: nothing may save it, or tick it on a map that has changed under it)
+        const tmp = FILE + '.tmp';
+        fs.writeFileSync(tmp, JSON.stringify({ save: next, players: [...names].filter(([id]) => list.includes(id)), seen: [...seen].filter(([id]) => list.includes(id)) }));
+        fs.renameSync(tmp, FILE);
+        const where = report.players.map((p) => `${names.get(p.id) ?? p.id}: ${p.groups.map((g) => `${g.plots} plots at ${g.lat.toFixed(3)} N ${(-g.lon).toFixed(3)} W`).join(', ')}${p.left.buildings ? ` (${p.left.buildings} buildings left behind)` : ''}`).join('; ');
+        console.log(`Moved to New York (backed up first as ${made}): ${where}. Restarting.`);
+        all({ type: 'news', text: 'The region is moving to New York. Back in a moment.' });
+        // (a non-zero exit: the host restarts a server that stops on a failure, and the New York world loads)
+        setTimeout(() => process.exit(1), 500);
+        return `Moved to New York (backed up first as ${made}). ${where}. The server is restarting: reload in a few seconds.`;
       }
     }
     throw new Error('Unknown action.');
