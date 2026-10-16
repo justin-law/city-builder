@@ -18,6 +18,7 @@ import type { NetSnapshot } from './net/network';
 import { busGeometry, tramGeometry, CarMesh, SERVICE_VEHICLES, TRUCK_COLORS, truckGeometry } from './render/carMesh';
 import { buildUturns } from './render/uturnMesh';
 import { buildTransit } from './render/transitMesh';
+import { buildTransitOverlay } from './render/transitOverlay';
 import { SignalMesh } from './render/signalMesh';
 import { holeMaterial, LOOK, toonMaterial } from './render/toon';
 import { shadowOf } from './render/shadows';
@@ -784,6 +785,25 @@ function drawDistricts(): void {
   if (districts.visible !== show) { districts.visible = show; view.invalidate(); }
 }
 
+// ---- transit lines on the map: all of them in the Transit view, and the one picked (in the inspector or the tray) at any time
+let transitLines: THREE.Group | null = null, transitKey = '';
+function drawTransitLines(): void {
+  const all = mapView === 'transit', only = tools.selected?.route;
+  const width = Math.max(8, view.zoom / 70);
+  const key = all || only !== undefined ? `${all}:${only ?? ''}:${world.net.version}:${world.routes.map((r) => `${r.id}/${r.stops.length}/${r.color}`).join()}:${Math.round(width)}` : '';
+  if (all) {
+    const MD = (r: { tram?: boolean; metro?: boolean }) => (r.metro ? 'subway' : r.tram ? 'tram' : 'bus');
+    hud.fieldLegend = world.routes.length
+      ? { title: 'Transit lines', rows: world.routes.map((r) => ({ color: r.color, label: `${r.name} (${MD(r)})`, figure: `${(hud.lineRides.get(r.id) ?? 0).toLocaleString()} rides` })), note: 'Click a line\'s stop to pick it out.' }
+      : { title: 'Transit lines', rows: [], note: 'No lines yet: open Transit in the dock to start a bus route, a tram line or a subway.' };
+  }
+  if (key === transitKey) return;
+  transitKey = key;
+  if (transitLines) { view.scene.remove(transitLines); transitLines.traverse((o) => { if (o instanceof THREE.Mesh) { o.geometry.dispose(); (o.material as THREE.Material).dispose(); } }); transitLines = null; }
+  if (key) { transitLines = buildTransitOverlay(world.routes, world.net, all ? only : only, width); view.scene.add(transitLines); }
+  view.invalidate();
+}
+
 // ---- frame loop: render only when the camera, scenery or cars changed
 let last = performance.now(), frames = 0, fpsT = last, fps = 0, mainMs = 0, hudT = 0;
 function frame(now: number) {
@@ -791,6 +811,7 @@ function frame(now: number) {
   tools.update(now - last);
   const fading = fadeMute(now - last), turning = view.animate(now - last) || fading, dt = now - last;
   drawZones(tools.tool === 'zone' || hud.zoneView);
+  drawTransitLines();
   drawDistricts();
   followCamera(now - last);
   last = now;

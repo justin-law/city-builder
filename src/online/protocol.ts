@@ -75,6 +75,8 @@ export type FromServer =
       towns: string[]; who: number[]; load: number[] }
   /** With the edges: cars parked at the buildings in view that have spaces, as [id, used] pairs (the building inspector). */
   | { type: 'parked'; parked: number[] }
+  /** With the edges: rides so far on every bus, tram and subway line, as [route id, rides] pairs. */
+  | { type: 'rides'; rides: number[] }
   /** Once a game hour: every home's income band and desirability, as [id, band, desirability] triples. */
   | { type: 'homes'; homes: number[] };
 

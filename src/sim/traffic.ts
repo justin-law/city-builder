@@ -293,9 +293,11 @@ export class TrafficSim {
     this.carry = this.transitSnapshot();
     // (bus lines first, then tram lines: their vehicles are numbered in that order, one fleet after the other)
     const lines = this.routesIn.map((r) => this.makeLine(r)).filter((l): l is Line => !!l);
+    this.lines.forEach((l, k) => this.rideTotals.set(l.id, this.lineRides[k] ?? 0));
     // (subway lines last: they have no vehicles on the road)
     this.lines = [...lines.filter((l) => !l.tram && !l.metro), ...lines.filter((l) => l.tram && !l.metro), ...lines.filter((l) => l.metro)];
-    this.lineRides = new Int32Array(this.lines.length);
+    // (rides so far, by line: kept when the world is re-sent, which happens whenever anything is built)
+    this.lineRides = Int32Array.from(this.lines, (l) => this.rideTotals.get(l.id) ?? 0);
     this.kindLists.clear();
     this.terminals = null;
     // The supply chain: rail lines run off the map where a station is near a rail link at the edge.
@@ -1832,6 +1834,9 @@ export class TrafficSim {
     // (cars on the road average a little faster than their trips do, door to door through the junctions)
     this.roadSpeed += (Math.max(2, Math.min(9, (v / n) * 0.75)) - this.roadSpeed) * 0.2;
   }
+
+  /** Rides so far on each line (by route id), carried over when the world is rebuilt. */
+  private rideTotals = new Map<number, number>();
 
   /** Subway riders on their way, as [time they get there, person]. */
   private metroDue: [number, number][] = [];
