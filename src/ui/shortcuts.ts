@@ -25,7 +25,7 @@ const GROUPS: { name: string; keys: Key[] }[] = [
     { keys: 'U', what: 'Next look for homes and shops (architecture theme)' },
   ] },
   { name: 'Tools', keys: [
-    { keys: 'Esc', what: 'Stop drawing, put the tool down, then the menu' },
+    { keys: 'Esc', what: 'Stop drawing; again, put the tool down; again, the menu' },
     { keys: 'Right-click', what: 'Stop drawing, or put the tool down' },
     { keys: 'Right-drag', what: 'Move the map with any tool in hand' },
     { keys: 'R', what: 'Roads' },

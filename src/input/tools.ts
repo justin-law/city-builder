@@ -758,8 +758,10 @@ export class Tools {
     const k = e.key.toLowerCase();
     this.keys.add(k);
     if (k === 'escape') {
+      // One step back at a time: stop drawing, then put the tool down, and only then the menu (see Hud.toggleMenu).
       if (this.pts.length) this.pts = [];
-      else { if (this.tool !== 'inspect') this.setTool('inspect'); this.ev.onEscape?.(); }
+      else if (this.tool !== 'inspect') this.setTool('inspect');
+      else this.ev.onEscape?.();
       this.refresh();
     }
     else if (k === 'n' && this.tool in KINDS) { this.nextStyle(); this.ev.onToolChange(); }
