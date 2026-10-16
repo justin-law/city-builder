@@ -82,6 +82,8 @@ interface State {
   ch?: Partial<Record<Period, Challenge>>;
   /** A town founded before tools were locked by tier: it keeps every tool (see World.loadState). */
   veteran?: true;
+  /** The highest tier whose reward has been paid (absent: the current tier). Set by an admin's jump, so tiers skipped over never pay out. */
+  paid?: number;
 }
 
 /** An objective as the card shows it. `have` is null while traffic has not been measured. */
@@ -148,6 +150,17 @@ export class Goals {
     return !!this.states.get(player)?.veteran;
   }
 
+  /**
+   * An admin's lever: put a town at any tier, up or down, at once (its tools follow). No reward is paid
+   * for the jump, and the tiers up to it count as paid, so they never pay out later; above the highest
+   * tier ever paid, climbing pays as usual. Nothing built is touched: tiers only lock new building.
+   */
+  setTier(player: string, tier: number): void {
+    const s = this.state(player);
+    s.paid = Math.max(s.paid ?? s.tier, s.tier, tier);
+    s.tier = Math.max(0, Math.min(TIERS.length - 1, Math.floor(tier)));
+  }
+
   town(player: string): Town {
     return this.world.stats.town(player);
   }
@@ -207,14 +220,19 @@ export class Goals {
     const ev = this.world.events;
     for (const p of players) {
       const s = this.state(p), t = this.town(p);
+      const paidTo = s.paid ?? s.tier;
       while (s.tier + 1 < TIERS.length) {
         const n = TIERS[s.tier + 1];
         if (t.households < n.households || t.jobs < n.jobs || t.desire < n.desire) break;
         s.tier++;
-        pay(p, n.cash, n.influence);
         ev.emit('tier', { player: p, tier: s.tier, name: n.name });
-        out.push({ player: p, text: `Your town is now a ${n.name}! The region sends $${Math.round(n.cash / 1000)}k and ${n.influence} influence.`, all: `${nameOf(p)}'s town is now a ${n.name}.` });
+        // (a tier paid for once, before an admin set the town lower, is not paid for again)
+        if (s.tier > paidTo) {
+          pay(p, n.cash, n.influence);
+          out.push({ player: p, text: `Your town is now a ${n.name}! The region sends $${Math.round(n.cash / 1000)}k and ${n.influence} influence.`, all: `${nameOf(p)}'s town is now a ${n.name}.` });
+        } else out.push({ player: p, text: `Your town is a ${n.name} again.` });
       }
+      s.paid = Math.max(paidTo, s.tier);
       for (const kind of OBJECTIVE_ORDER) {
         for (let o = this.rung(s, kind); o && t.plots && this.meets(kind, o, t); o = this.rung(s, kind)) {
           (s.obj ??= {})[kind] = (s.obj[kind] ?? 0) + 1;

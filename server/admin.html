@@ -29,6 +29,7 @@
   pre { margin: 0; font: 12px/1.4 ui-monospace, Consolas, monospace; white-space: pre-wrap; word-break: break-word; max-height: 340px; overflow: auto; }
   #note { position: fixed; right: 16px; bottom: 16px; max-width: 520px; background: var(--ink); color: #fff; padding: 10px 14px; border-radius: 10px; display: none; white-space: pre-wrap; user-select: all; }
   .acts { display: flex; gap: 6px; flex-wrap: wrap; }
+  .acts .tier { display: inline-flex; gap: 3px; } .acts select { font: inherit; }
   small { color: var(--muted); }
 </style>
 </head>
@@ -74,6 +75,8 @@ async function load() {
   $('growth').innerHTML = kv({ 'Demand R / C / O / I': [w.demand.r, w.demand.c, w.demand.o, w.demand.i].map((v) => v.toFixed(2)).join(' / '), 'Growth rate': w.growthRate.toFixed(2), 'Utilities': Object.entries(w.utilities).map(([k, u]) => `${k} ${Math.round(u.demand)}/${u.supply}`).join(', '), 'Money pace': '×' + w.moneyPace });
   $('zoned').innerHTML = '<tr><th>Zone</th><th class="n">Sides</th><th class="n">Metres</th><th class="n">Free</th></tr>' + Object.entries(w.zoned).map(([z, v]) => `<tr><td>${esc(z)}</td><td class="n">${v.sides}</td><td class="n">${v.metres}</td><td class="n">${v.free}</td></tr>`).join('');
   $('kinds').innerHTML = '<tr><th>Kind</th><th class="n">Count</th></tr>' + Object.entries(w.kinds).sort((a, b) => b[1] - a[1]).map(([k, n]) => `<tr><td>${esc(k)}</td><td class="n">${n}</td></tr>`).join('');
+  // (a tier picked but not yet set survives the refresh)
+  const picked = new Map([...document.querySelectorAll('select[data-tier-of][data-picked]')].map((x) => [x.dataset.tierOf, x.value]));
   $('players').innerHTML = '<tr><th>Player</th><th>Account</th><th>Seen</th><th>Town</th><th class="n">Plots</th><th class="n">Homes</th><th class="n">Treasury</th><th class="n">Net / hour</th><th class="n">Influence</th><th>Away</th><th></th></tr>' + s.players.map((p) => `<tr>
       <td><span class="dot${p.online ? ' on' : ''}"></span><b>${esc(p.name)}</b><br><small>${esc(p.id.slice(0, 8))}</small></td>
       <td>${p.account ? 'since ' + new Date(p.created).toLocaleDateString() + (p.sessions ? `<br><small>${p.sessions} session${p.sessions > 1 ? 's' : ''}</small>` : '') : '<small>browser player<br>(no account)</small>'}</td>
@@ -83,12 +86,14 @@ async function load() {
       <td><div class="acts">
         <button data-act="cash" data-id="${esc(p.id)}" data-ask="Set ${esc(p.name)}'s treasury to (dollars):" data-num>Money…</button>
         <button data-act="influence" data-id="${esc(p.id)}" data-ask="Set ${esc(p.name)}'s influence to:" data-num>Influence…</button>
+        <span class="tier"><select data-tier-of="${esc(p.id)}" title="Tier">${(s.tiers ?? []).map((t, k) => `<option value="${k}"${k === p.tierIndex ? ' selected' : ''}>${esc(t)}</option>`).join('')}</select><button data-act="tier" data-id="${esc(p.id)}" title="Put this town at the chosen tier (no reward for the jump; its tools follow)">Set tier</button></span>
         <button data-act="goto" data-id="${esc(p.id)}">Where?</button>
         ${p.online ? `<button data-act="kick" data-id="${esc(p.id)}">Kick</button>` : ''}
         ${p.account ? `<button data-act="reset" data-id="${esc(p.id)}" data-confirm="Give ${esc(p.name)} a new random password and sign them out everywhere?">Reset password</button>` : ''}
         ${p.plots ? `<button class="danger" data-act="release" data-id="${esc(p.id)}" data-confirm="Give all ${p.plots} of ${esc(p.name)}'s plots back to the map?">Free plots</button>` : ''}
         ${p.account ? `<button class="danger" data-act="delete" data-id="${esc(p.id)}" data-confirm="Delete ${esc(p.name)}'s account? They will not be able to sign in again.">Delete account</button>` : ''}
       </div></td></tr>`).join('');
+  for (const x of document.querySelectorAll('select[data-tier-of]')) if (picked.has(x.dataset.tierOf)) { x.value = picked.get(x.dataset.tierOf); x.dataset.picked = '1'; }
   $('backups').innerHTML = '<tr><th>When</th><th>Kind</th><th class="n">Size</th><th></th></tr>' + (s.backups.length ? s.backups.map((b) => `<tr><td>${new Date(b.at).toLocaleString()}</td><td>${esc(b.kind)}</td><td class="n">${(b.bytes / 1e6).toFixed(1)} MB</td><td><button class="danger" data-act="restore" data-name="${esc(b.name)}" data-confirm="Replace the live world with this backup and restart the server?">Restore</button></td></tr>`).join('') : '<tr><td colspan="4"><small>None yet.</small></td></tr>');
   const log = $('log'), atEnd = log.scrollTop + log.clientHeight >= log.scrollHeight - 8;
   log.textContent = s.log.join('\n');
@@ -100,11 +105,13 @@ document.addEventListener('click', async (e) => {
   if (!b) return;
   const a = { act: b.dataset.act, id: b.dataset.id, name: b.dataset.name };
   if (b.dataset.confirm && !confirm(b.dataset.confirm)) return;
+  if (a.act === 'tier') { const sel = [...document.querySelectorAll('select[data-tier-of]')].find((x) => x.dataset.tierOf === a.id); if (!sel) return; a.value = Number(sel.value); }
   if (b.dataset.ask) { const v = prompt(b.dataset.ask); if (v === null || v === '') return; a.value = 'num' in b.dataset ? Number(v.replace(/[, $]/g, '')) : v; if ('num' in b.dataset && !Number.isFinite(a.value)) return note('That is not a number.'); }
   const r = await (await fetch('/api/admin/do' + q, { method: 'POST', body: JSON.stringify(a) })).json();
   note(r.text, a.act === 'reset' || a.act === 'goto');
   load();
 });
+document.addEventListener('change', (e) => { if (e.target.matches('select[data-tier-of]')) e.target.dataset.picked = '1'; });
 load();
 setInterval(load, 5000);
 </script>
