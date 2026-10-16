@@ -25,19 +25,18 @@ describe('the road to Village', () => {
     expect(w.plots!.classOf(plot)).toBe('suburb');
     expect(run({ t: 'claim', plot }).ok).toBe(true);
     const street = (y: number) => run({ t: 'road', c: straight({ x: -3980, y }, { x: -3520, y }), type: 'street', level: 0, bridge: 'auto' });
-    // Three streets of houses, and a fourth zoned for shops: the only jobs before Village, besides schools and police.
+    // Three streets of houses, and a fourth for jobs: shops (industry would do as well: any zone works on a street).
     for (const y of [70, 190, 310]) { expect(street(y).ok).toBe(true); expect(run({ t: 'subdivide', p: { x: -3750, y } }).ok).toBe(true); }
     expect(street(430).ok).toBe(true);
     expect(run({ t: 'zone', p: { x: -3750, y: 430 }, zone: 'commercial' })).toMatchObject({ ok: true });
-    expect(run({ t: 'zone', p: { x: -3650, y: 430 }, zone: 'industrial' }).ok).toBe(false); // (industry waits for an avenue)
-    expect(run({ t: 'place', kind: 'burger', p: { x: -3600, y: 445 } }).text).toMatch(/only small shops/); // (fast food and big boxes need an avenue)
+    expect(run({ t: 'place', kind: 'burger', p: { x: -3600, y: 445 } }).ok).toBe(true); // (any business may face a street)
 
     // The jobs requirement says how to meet it, with the tools this town has.
     const jobsNeed = () => w.goals.view('ann').next!.needs.find((n) => n.label === 'Jobs');
     // Hamlet first (households only), then Village wants jobs.
     w.goals.hour(['ann'], () => {});
     expect(w.goals.tierOf('ann')).toBeGreaterThanOrEqual(1);
-    expect(jobsNeed()?.hint).toMatch(/zone shops along your streets/);
+    expect(jobsNeed()?.hint).toMatch(/zone shops or industry along your streets/);
 
     // The developers fill the shop street over a few game hours.
     let drivers = 0;
@@ -50,7 +49,18 @@ describe('the road to Village', () => {
     expect(t.jobs).toBeGreaterThanOrEqual(TIERS[VILLAGE].jobs);
     w.goals.hour(['ann'], () => {});
     expect(w.goals.tierOf('ann')).toBeGreaterThanOrEqual(VILLAGE);
-    // At Village avenues open, and the advice changes with them.
-    if (w.goals.tierOf('ann') === VILLAGE) expect(jobsNeed()?.hint).toMatch(/industry along an avenue/);
+  });
+
+  it("under 'classic' rules a suburban street takes only small shops, and no industry", () => {
+    const w = new World();
+    buildRegion(w);
+    w.zoningRules = 'classic';
+    const run = (cmd: Command) => { w.plots!.as('ann'); const r = applyCommand(w, cmd); if (r.ok) w.commit(); return r; };
+    run({ t: 'claim', plot: w.plots!.at({ x: -3750, y: 250 }) });
+    run({ t: 'road', c: straight({ x: -3980, y: 430 }, { x: -3520, y: 430 }), type: 'street', level: 0, bridge: 'auto' });
+    expect(run({ t: 'zone', p: { x: -3750, y: 430 }, zone: 'commercial' }).ok).toBe(true);
+    expect(run({ t: 'zone', p: { x: -3650, y: 430 }, zone: 'industrial' }).text).toMatch(/avenues and stroads/);
+    expect(run({ t: 'place', kind: 'burger', p: { x: -3600, y: 445 } }).text).toMatch(/only small shops/);
+    expect(w.goals.view('ann').next!.needs.find((n) => n.label === 'Households')).toBeTruthy();
   });
 });

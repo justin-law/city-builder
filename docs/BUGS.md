@@ -212,7 +212,7 @@ simulated commuters. Known limits:
 ## Gameplay
 
 - **Schools can land on a stroad.** `Growth.addSchool` asks `placeCommercial`
-  for avenue or stroad frontage within 700 m of a random house, so a school can
+  for any frontage within 700 m of a random house (busier roads score higher), so a school can
   end up next to a strip mall. Fix: score frontage by the number of houses within
   ~500 m, and prefer avenues.
 - **Gaps at street ends.** `World.subdivide` leaves the first and last 13 m of each

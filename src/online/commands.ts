@@ -205,14 +205,14 @@ export function applyCommand(w: World, cmd: Command): Result {
       const off = net.halfWidth(seg) + 15, fee = plots.influence;
       const checks = sides.map((s) => ({ x: hit.pt.x + tg.y * s * off, y: hit.pt.y - tg.x * s * off }));
       for (const q of checks) {
-        const err = plots.landError(q) ?? (cmd.zone ? plots.zoneError(q, cmd.zone, seg.type) : null) ?? plots.downtownFee(q, true);
+        const err = plots.landError(q) ?? (cmd.zone ? plots.zoneError(q, cmd.zone, seg.type, w.zoningRules) : null) ?? plots.downtownFee(q, true);
         if (err) return no(err);
       }
       for (const q of checks) plots.downtownFee(q);
       const paid = fee - plots.influence, was = { r: zoneOf(seg, 1) ?? null, l: zoneOf(seg, -1) ?? null };
       const part = zoneStretch(net, seg, hit.t); // (a long road is zoned a stretch at a time)
       setZone(part, side, cmd.zone);
-      return yes(cmd.zone ? zoneNote(cmd.zone, seg.type) : 'Zoning cleared.', () => {
+      return yes(cmd.zone ? zoneNote(cmd.zone, seg.type, w.zoningRules) : 'Zoning cleared.', () => {
         if (net.segs.get(part.id) !== part) return 'That road has been changed since.';
         setZone(part, 1, was.r); setZone(part, -1, was.l);
         plots.influence += paid;
@@ -226,10 +226,10 @@ export function applyCommand(w: World, cmd: Command): Result {
       if (!plan) return no('Must face a street, avenue or stroad');
       if (!plan.ok) return no(plan.why ?? 'Blocked by a road or another lot');
       const centre = centreOf(plan.b), road = net.segs.get(plan.b.access?.seg ?? -1)?.type ?? 'street', cost = placeCost(cmd.kind);
-      // (suburban streets take small shops only: big stores, fast food and gas need an avenue or stroad)
-      const small = zone !== 'commercial' || road !== 'street' || plots.classOf(plots.at(centre)) !== 'suburb' || cmd.kind === 'storefront' || cmd.kind === 'shops'
+      // ('classic' rules: suburban streets take small shops only; big stores, fast food and gas need an avenue or stroad)
+      const small = w.zoningRules !== 'classic' || zone !== 'commercial' || road !== 'street' || plots.classOf(plots.at(centre)) !== 'suburb' || cmd.kind === 'storefront' || cmd.kind === 'shops'
         ? null : 'In the suburbs, only small shops go on streets. Big stores, fast food and gas need avenues and stroads.';
-      const err = plots.landError(centre) ?? (zone ? plots.zoneError(centre, zone, road) : null) ?? small ?? short(cost) ?? plots.downtownFee(centre);
+      const err = plots.landError(centre) ?? (zone ? plots.zoneError(centre, zone, road, w.zoningRules) : null) ?? small ?? short(cost) ?? plots.downtownFee(centre);
       if (err) return no(err);
       w.place(plan.b);
       plots.cash -= cost;

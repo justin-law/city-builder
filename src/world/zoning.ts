@@ -1,3 +1,4 @@
+import { bigRoad, type ZoningRules } from './rules';
 import { cubicLength } from '../net/geometry';
 import type { RoadNetwork, RSeg } from '../net/network';
 import { ROAD_TYPES } from '../net/roadTypes';
@@ -17,7 +18,7 @@ export const ZONES: Record<ZoneId, { name: string; short: string; color: string;
   'res-high': { name: 'Residential: high', short: 'R3', color: '#2f8a4a', blurb: 'Apartment blocks.' },
   commercial: { name: 'Commercial', short: 'C', color: '#5a9fd8', blurb: 'All retail: strip malls, fast food and gas on stroads and avenues, shop rows on streets, big boxes by deal.' },
   office: { name: 'Office', short: 'O', color: '#eab54f', blurb: 'Office parks; towers once there is a downtown.' },
-  industrial: { name: 'Industrial', short: 'I', color: '#a58bc9', blurb: 'Warehouses and factories on avenues and stroads. Jobs, and trucks all day; nobody wants to live next door.' },
+  industrial: { name: 'Industrial', short: 'I', color: '#a58bc9', blurb: 'Warehouses and factories. Jobs, and trucks all day; nobody wants to live next door.' },
   farm: { name: 'Farmland', short: 'F', color: '#c9a94a', blurb: 'Farms out past the edge of town, on any road. Crops need water and clean soil: keep factories and landfills away.' },
 };
 export const ZONE_ORDER: ZoneId[] = ['res-low', 'res-med', 'res-high', 'commercial', 'office', 'industrial', 'farm'];
@@ -58,9 +59,9 @@ export function setZone(s: RSeg, side: 1 | -1 | 0, zone: ZoneId | null): void {
   if (z.l || z.r) s.zones = z; else delete s.zones;
 }
 
-/** What to tell a player who has just zoned frontage on this kind of road: what will build there, or why little will. */
-export function zoneNote(zone: ZoneId, road: RSeg['type']): string {
-  const big = road === 'avenue' || road === 'stroad';
+/** What to tell a player who has just zoned frontage on this kind of road: what will build there (under 'classic' rules, or why little will). */
+export function zoneNote(zone: ZoneId, road?: RSeg['type'], rules: ZoningRules = 'open'): string {
+  const big = rules === 'open' || bigRoad(road);
   switch (zone) {
     case 'commercial': return big
       ? 'Zoned commercial. Shops open as the city needs them.'

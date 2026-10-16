@@ -1,3 +1,4 @@
+import { bigRoad, type ZoningRules } from './rules';
 import { MAP_HALF } from '../config';
 import { bez, cubicLength, tangent, type Cubic, type V2 } from '../net/geometry';
 import type { RoadNetwork } from '../net/network';
@@ -24,8 +25,8 @@ export const SHARED = { ys: [0], xs: [DOWNTOWN.x, -2000] };
 export type PlotClass = 'core' | 'inner' | 'suburb';
 export const PLOT_CLASSES: Record<PlotClass, { name: string; blurb: string }> = {
   core: { name: 'Downtown', blurb: 'Any zone. Every change here costs influence.' },
-  inner: { name: 'Inner ring', blurb: 'Up to medium density: houses, rowhouses, shops, offices, industry.' },
-  suburb: { name: 'Suburb', blurb: 'Single-family homes and shops; industry on avenues and stroads only.' },
+  inner: { name: 'Inner ring', blurb: 'Any zone, on any road. Land here costs twice the influence of the suburbs.' },
+  suburb: { name: 'Suburb', blurb: 'Any zone, on any road. The cheapest land.' },
 };
 const CORE_R = 700, INNER_R = 2000;
 
@@ -316,16 +317,20 @@ export class Plots {
     return this.owns(p) ? null : this.owned.size ? 'That is not your land. Claim the plot first (Plots).' : 'You have no land yet. Claim a plot first (Plots).';
   }
 
-  /** Why this zone can't go on frontage at p, facing a road of this type, or null. */
-  zoneError(p: V2, zone: ZoneId, road: RoadTypeId): string | null {
+  /**
+   * Why this zone can't go on frontage at p, facing a road of this type, or null. Under the 'open' rules
+   * nothing is banned anywhere; under 'classic' the old limits by plot class and road come back (see
+   * rules.ts and docs/zoning-rules.md).
+   */
+  zoneError(p: V2, zone: ZoneId, road?: RoadTypeId, rules: ZoningRules = 'open'): string | null {
+    if (rules === 'open') return null;
     const cls = this.classOf(this.at(p));
     if (zone === 'farm') return cls === 'suburb' ? null : 'Farms belong out in the country, past the inner ring.';
     if (cls === 'core') return null;
-    const big = road === 'avenue' || road === 'stroad';
-    // (shops are allowed on suburban streets too, as small shop rows: a new town's first jobs, before it has an avenue)
+    // (classic: shops are allowed on suburban streets too, as small shop rows; industry needs an avenue or stroad)
     const ok = cls === 'inner'
       ? zone !== 'res-high'
-      : zone === 'res-low' || zone === 'commercial' || (zone === 'industrial' && big);
+      : zone === 'res-low' || zone === 'commercial' || (zone === 'industrial' && bigRoad(road));
     if (ok) return null;
     return cls === 'inner'
       ? 'The inner ring is zoned for medium density at most. Apartments belong downtown.'

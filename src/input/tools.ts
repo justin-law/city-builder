@@ -190,7 +190,7 @@ export class Tools {
       const net = this.world.net, tg = tangent(net.cubic(tgt.seg), tgt.hit.t), off = net.halfWidth(tgt.seg) + 15;
       for (const s of sides) {
         const q = { x: tgt.hit.pt.x + tg.y * s * off, y: tgt.hit.pt.y - tg.x * s * off };
-        const err = plots.landError(q) ?? (zone ? plots.zoneError(q, zone, tgt.seg.type) : null) ?? plots.downtownFee(q);
+        const err = plots.landError(q) ?? (zone ? plots.zoneError(q, zone, tgt.seg.type, this.world.zoningRules) : null) ?? plots.downtownFee(q);
         if (err) { this.zoneRefused = err; return; }
       }
     }
@@ -313,7 +313,7 @@ export class Tools {
       let old = 0, homes = 0;
       for (const b of this.world.buildings.values()) if (b.access && this.zoneStroke.has(`${b.access.seg}:${b.access.side}`) && g.misfit(b)) { old++; homes += b.households ? 1 : 0; }
       const zone = this.zoneType === 'none' ? null : this.zoneType;
-      const note = zone ? zoneNote(zone, this.zonedRoad) : 'Zoning cleared.';
+      const note = zone ? zoneNote(zone, this.zonedRoad, this.world.zoningRules) : 'Zoning cleared.';
       this.ev.onMessage(zone && old
         ? `${note} ${old} ${homes === old ? (old === 1 ? 'home' : 'homes') : old === 1 ? 'building' : 'buildings'} already stand${old === 1 ? 's' : ''} on it: developers buy them out as ${zoneWord(zone)} is wanted, or bulldoze them to start sooner.`
         : note);

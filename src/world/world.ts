@@ -1,3 +1,4 @@
+import { ZONING_RULES, type ZoningRules } from './rules';
 import { bez, curveIntersections, dist, offsetCubic, reverse, splitByTurn, tangent, right, type Cubic, type V2 } from '../net/geometry';
 import { RoadNetwork, type JunctionControl, type RNode, type RSeg } from '../net/network';
 import { ROAD_TYPES, highwaySpacing, type RoadTypeId } from '../net/roadTypes';
@@ -63,6 +64,8 @@ export class World {
   readonly stats = new CityStats(this);
   /** Tiers reached, objectives and requests met (see events.ts). */
   readonly events = new EventBus();
+  /** Which zoning rules this game plays by (rules.ts): solo games start with ZONING_RULES.solo; the server sets online's. */
+  zoningRules: ZoningRules = ZONING_RULES.solo;
   /** What each tier unlocks (see unlocks.ts). */
   unlocks: UnlockTable = UNLOCKS;
   /** Set in the Master Builder scenario. */

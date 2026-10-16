@@ -171,7 +171,7 @@ export class Growth {
       if (this.demand.r > 0.5 && !zoned((z) => z === 'res-low' || z === 'res-med' || z === 'res-high')) news.push('People want to move here, but no frontage is zoned residential.');
       if (this.demand.o > 0.5 && !zoned((z) => z === 'office')) news.push('Employers are looking for office space: zone some office frontage.');
       if (this.demand.c > 0.5 && !zoned((z) => z === 'commercial')) news.push('Shops want to open near the new rooftops: zone some commercial frontage.');
-      if (this.demand.i > 0.5 && !zoned((z) => z === 'industrial')) news.push('Warehouses and factories are looking for land: zone some industrial frontage on an avenue or stroad.');
+      if (this.demand.i > 0.5 && !zoned((z) => z === 'industrial')) news.push(`Warehouses and factories are looking for land: zone some industrial frontage${this.world.zoningRules === 'classic' ? ' on an avenue or stroad' : ''}.`);
       news.push(...this.noonNews(houses, workers - jobs));
     }
 
@@ -382,7 +382,7 @@ export class Growth {
   frontageReport(s: RSeg): { side: 1 | -1; zone: ZoneId | undefined; free: number; note: string }[] {
     const net = this.world.net, used = this.usedFrontage();
     const len = dist(net.cubic(s).p0, net.cubic(s).p3);
-    const big = s.type === 'avenue' || s.type === 'stroad';
+    const big = s.type === 'avenue' || s.type === 'stroad', classic = this.world.zoningRules === 'classic';
     const smallest: Record<ZoneId, number> = { 'res-low': 18, 'res-med': 18, 'res-high': 46, commercial: big ? 44 : 40, office: 40, industrial: 116, farm: KINDS.farm.w };
     // (buildings on this road from before it was rezoned, on each side)
     const misfits = (side: 1 | -1) => { let n = 0; for (const b of this.world.buildings.values()) if (b.access?.seg === s.id && b.access.side === side && this.misfit(b)) n++; return n; };
@@ -392,12 +392,12 @@ export class Growth {
       let note: string;
       if (!ROAD_TYPES[s.type].access) note = 'No frontage: this road has no driveways.';
       else if (!zone) note = 'Not zoned: nothing will build.';
-      else if (zone === 'industrial' && !big) note = 'Industry needs an avenue or stroad.';
+      else if (classic && zone === 'industrial' && !big) note = 'Industry needs an avenue or stroad.';
       else if (zone === 'farm' && this.world.living.groundAt(net.pointAt(s, 0.5)) > FARM_GROUND_MAX) note = 'The soil here is too polluted to farm.';
       else if (misfits(side) && free < smallest[zone] + 2 * EDGE) note = `Built up before it was rezoned: ${misfits(side)} older building${misfits(side) === 1 ? '' : 's'} still stand${misfits(side) === 1 ? 's' : ''} here. ${this.wants(zone) > 0.05 ? 'Developers are buying them out to build' : 'Developers will buy them out to build'} ${zoneWord(zone)} ${this.wants(zone) > 0.05 ? 'now' : 'once it is wanted'}, or bulldoze them yourself.`;
       else if (free < smallest[zone] + 2 * EDGE) note = 'Full: no room for another lot.';
-      else if (zone === 'commercial') note = d.c > 0.05 ? (big ? 'Shops are looking: one should open soon.' : 'Only small shop rows open on a street.') : 'The city has all the shops it needs for now.';
-      else if (zone === 'office') note = d.o > 0.05 ? (big ? 'Employers are looking.' : 'Small offices open on a street.') : 'No demand: there are more jobs than workers.';
+      else if (zone === 'commercial') note = d.c > 0.05 ? (big || !classic ? 'Shops are looking: one should open soon.' : 'Only small shop rows open on a street.') : 'The city has all the shops it needs for now.';
+      else if (zone === 'office') note = d.o > 0.05 ? (big || !classic ? 'Employers are looking.' : 'Small offices open on a street.') : 'No demand: there are more jobs than workers.';
       else if (zone === 'industrial') note = d.i > 0.05 ? 'Industry is looking for land.' : 'The city has the industry it needs for now.';
       else if (zone === 'farm') note = this.world.living.coverage('water') < FARM_WATER ? 'Farmers want water first: build a water works.' : 'Farmers are looking for land.';
       else if (zone === 'res-high') note = 'Apartments go up when housing is short.';
@@ -514,7 +514,9 @@ export class Growth {
   placeCommercial(kind: BuildingKind, near?: V2, radius = 500, seed?: number): Building | null {
     const w = this.world;
     const dense = kind === 'tower' || kind === 'apartments';
-    const types = dense || kind === 'shops' || kind === 'storefront' || kind === 'smalloffice' ? new Set(['avenue', 'stroad', 'street']) : kind === 'school' || kind === 'primary' ? new Set(['stroad', 'avenue', 'street']) : new Set(['stroad', 'avenue']);
+    // (any zoned frontage will do under 'open' rules, busier roads scoring higher below; 'classic' keeps the big employers off streets)
+    const classicStreet = dense || kind === 'shops' || kind === 'storefront' || kind === 'smalloffice' || kind === 'school' || kind === 'primary';
+    const types = this.world.zoningRules === 'open' || classicStreet ? new Set(['stroad', 'avenue', 'street']) : new Set(['stroad', 'avenue']);
     const ramps = this.rampNodes();
     let best: { b: Building; score: number } | null = null;
     const civic = kind === 'school' || kind === 'primary';

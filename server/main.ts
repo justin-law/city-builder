@@ -36,6 +36,7 @@ import { Backups } from './backups';
 import { terrainStamps } from '../src/world/water';
 import { hillStamps } from '../src/world/hills';
 import { World } from '../src/world/world';
+import { ZONING_RULES } from '../src/world/rules';
 
 const PORT = Number(process.env.PORT ?? 8787);
 const DATA = path.resolve(process.env.DATA_DIR ?? 'data');
@@ -46,6 +47,7 @@ const MAX_VIEW = 4500, MAX_VEHICLES = 4000;
 
 // ---------------------------------------------------------------- the world
 const world = new World();
+world.zoningRules = ZONING_RULES.online; // (see rules.ts and docs/zoning-rules.md)
 const sim = new TrafficSim();
 const names = new Map<string, string>();
 let startClock: number | null = null;

@@ -43,19 +43,26 @@ describe('plots', () => {
     expect(p.shared({ x: -3000, y: 200 })).toBe(false);
   });
 
-  it('limits zoning by distance: anything downtown, medium density in the inner ring, houses beyond', () => {
+  it("'open' zoning rules: any zone on any road, in any plot", () => {
     const p = new Plots();
     const core = { x: -250, y: 250 }, inner = { x: -1750, y: 250 }, suburb = { x: -3750, y: 2250 };
-    expect(p.zoneError(core, 'res-high', 'street')).toBeNull();
-    expect(p.zoneError(inner, 'res-med', 'street')).toBeNull();
-    expect(p.zoneError(inner, 'res-high', 'avenue')).toMatch(/medium density/);
-    expect(p.zoneError(suburb, 'res-low', 'street')).toBeNull();
-    expect(p.zoneError(suburb, 'res-med', 'street')).toMatch(/single-family/);
-    expect(p.zoneError(suburb, 'commercial', 'avenue')).toBeNull();
-    expect(p.zoneError(suburb, 'commercial', 'street')).toBeNull(); // (small shop rows: a new town's first jobs)
-    expect(p.zoneError(suburb, 'industrial', 'street')).toMatch(/avenues and stroads/);
-    expect(p.zoneError(suburb, 'industrial', 'avenue')).toBeNull();
-    expect(p.zoneError(suburb, 'office', 'avenue')).toMatch(/single-family/);
+    for (const at of [core, inner, suburb]) for (const zone of ['res-low', 'res-med', 'res-high', 'commercial', 'office', 'industrial', 'farm'] as const) for (const road of ['street', 'avenue', 'stroad'] as const) expect(p.zoneError(at, zone, road), `${zone} on a ${road}`).toBeNull();
+  });
+
+  it("'classic' zoning rules: anything downtown, medium density in the inner ring, houses, shops and industry beyond", () => {
+    const p = new Plots(), c = 'classic' as const;
+    const core = { x: -250, y: 250 }, inner = { x: -1750, y: 250 }, suburb = { x: -3750, y: 2250 };
+    expect(p.zoneError(core, 'res-high', 'street', c)).toBeNull();
+    expect(p.zoneError(inner, 'res-med', 'street', c)).toBeNull();
+    expect(p.zoneError(inner, 'res-high', 'avenue', c)).toMatch(/medium density/);
+    expect(p.zoneError(inner, 'farm', 'street', c)).toMatch(/out in the country/);
+    expect(p.zoneError(suburb, 'res-low', 'street', c)).toBeNull();
+    expect(p.zoneError(suburb, 'res-med', 'street', c)).toMatch(/single-family/);
+    expect(p.zoneError(suburb, 'commercial', 'avenue', c)).toBeNull();
+    expect(p.zoneError(suburb, 'commercial', 'street', c)).toBeNull(); // (small shop rows: a new town's first jobs)
+    expect(p.zoneError(suburb, 'industrial', 'street', c)).toMatch(/avenues and stroads/);
+    expect(p.zoneError(suburb, 'industrial', 'avenue', c)).toBeNull();
+    expect(p.zoneError(suburb, 'office', 'avenue', c)).toMatch(/single-family/);
   });
 
   it('charges influence for changes downtown only', () => {

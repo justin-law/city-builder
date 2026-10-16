@@ -1,4 +1,4 @@
-import { centreOf } from '../src/world/buildings';
+import { centreOf, isShop } from '../src/world/buildings';
 import { BUS_FLEET, N_FLEETS } from '../src/sim/fleets';
 import { zoneOf } from '../src/world/zoning';
 import { describe, expect, it } from 'vitest';
@@ -40,13 +40,16 @@ describe('online play', () => {
     expect(run(w, 'bob', { t: 'bulldoze', p: { x: -3750, y: 200 } }).text).toMatch(/not your land/);
     expect(run(w, 'bob', { t: 'zone', p: { x: -3735, y: 200 }, zone: 'res-low' }).text).toMatch(/not your land/);
     expect(run(w, 'ann', { t: 'zone', p: { x: -3750, y: 200 }, zone: 'res-low' }).ok).toBe(true);
-    expect(run(w, 'ann', { t: 'zone', p: { x: -3750, y: 200 }, zone: 'res-high' }).text).toMatch(/single-family/);
+    w.zoningRules = 'classic';
+    expect(run(w, 'ann', { t: 'zone', p: { x: -3750, y: 200 }, zone: 'res-high' }).text).toMatch(/single-family/); // (the old rules, kept as 'classic')
+    w.zoningRules = 'open';
+    expect(run(w, 'ann', { t: 'zone', p: { x: -3750, y: 200 }, zone: 'res-high' }).text).toMatch(/apartments/); // ('open' rules: any zone, any plot)
     expect(run(w, 'ann', { t: 'subdivide', p: { x: -3750, y: 200 } }).text).toMatch(/houses built/);
     // Nobody may remove the shared avenue, but anyone may widen it.
     expect(run(w, 'ann', { t: 'bulldoze', p: { x: -3300, y: 0 } }).text).toMatch(/shared/);
     expect(run(w, 'bob', { t: 'lanes', p: { x: -3300, y: 0 }, d: 1 }).ok).toBe(true);
-    // Only utilities can be placed by hand.
-    expect(run(w, 'ann', { t: 'place', kind: 'megamart', p: { x: -3750, y: 300 } }).ok).toBe(false);
+    // A big store may face her street (no road is too small for any zone); whether it fits is another matter.
+    expect(run(w, 'ann', { t: 'place', kind: 'megamart', p: { x: -3750, y: 300 } }).text).not.toMatch(/avenue|stroad|small shops/);
   });
 
   it('fills zoned land steadily, and says what a zone will get on that road', () => {
@@ -59,8 +62,8 @@ describe('online play', () => {
     run(w, 'ann', { t: 'road', c: straight({ x: -1700, y: 250 }, { x: -1540, y: 250 }), type: 'street', level: 0, bridge: 'auto' });
     expect(run(w, 'ann', { t: 'zone', p: { x: -1700, y: 120 }, zone: 'res-low' }).text).toMatch(/Homes go up/);
     expect(run(w, 'ann', { t: 'zone', p: { x: -1700, y: 350 }, zone: 'res-med' }).ok).toBe(true);
-    expect(run(w, 'ann', { t: 'zone', p: { x: -1620, y: 250 }, zone: 'commercial' }).text).toMatch(/only small shop rows/);
-    expect(run(w, 'ann', { t: 'zone', p: { x: -1620, y: 250 }, zone: 'industrial' }).text).toMatch(/nothing will build on a street/);
+    expect(run(w, 'ann', { t: 'zone', p: { x: -1620, y: 250 }, zone: 'commercial' }).text).toMatch(/Shops open/);
+    expect(run(w, 'ann', { t: 'zone', p: { x: -1620, y: 250 }, zone: 'industrial' }).text).toMatch(/Warehouses and factories come/);
     run(w, 'ann', { t: 'zone', p: { x: -1620, y: 250 }, zone: 'commercial' });
     expect(run(w, 'ann', { t: 'zone', p: { x: -1300, y: 20 }, zone: 'commercial' }).ok).toBe(false); // not her land
 
@@ -74,9 +77,9 @@ describe('online play', () => {
     expect(homes()).toBeGreaterThan(0); // something within the first pulse
     for (let k = 0; k < 11; k++) w.growth.pulse(inp, 1 / 6);
     expect(homes()).toBeGreaterThan(8);
-    expect([...w.buildings.values()].some((b) => b.kind === 'shops')).toBe(true);
+    expect([...w.buildings.values()].some((b) => !downtown.has(b.id) && isShop(b.kind))).toBe(true); // (a shop row, or since any zone works on a street, a strip mall or a gas station)
     // All of it on Ann's plot.
-    for (const b of w.buildings.values()) if (!downtown.has(b.id) && (b.kind === 'house' || b.kind === 'rowhouse' || b.kind === 'shops')) expect(w.plots!.as('ann').owns(centreOf(b))).toBe(true);
+    for (const b of w.buildings.values()) if (!downtown.has(b.id) && (b.kind === 'house' || b.kind === 'rowhouse' || isShop(b.kind))) expect(w.plots!.as('ann').owns(centreOf(b))).toBe(true);
   });
 
   it("leaves the streets to the plot's owner, finds the free frontage in a full town, and can say why a road is idle", () => {
