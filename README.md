@@ -19,6 +19,7 @@ npm run dev      # the game alone, at http://localhost:5181
 npm test
 npm run build
 npm start        # the online server (and the built game) at http://localhost:8787
+npm run compare  # Sprawlville and Model City side by side, after a game day each
 ```
 
 Online play, the server and deploying it: [docs/ONLINE.md](docs/ONLINE.md).
