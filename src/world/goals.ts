@@ -29,10 +29,10 @@ export const TIERS: Tier[] = [
   { name: 'Homestead', households: 0, jobs: 0, desire: 0, cash: 0, influence: 0 },
   { name: 'Hamlet', households: 25, jobs: 0, desire: 0, cash: 150_000, influence: 10 },
   { name: 'Village', households: 100, jobs: 20, desire: 0, cash: 300_000, influence: 20 },
-  { name: 'Suburb', households: 300, jobs: 100, desire: 50, cash: 600_000, influence: 40 },
-  { name: 'Town', households: 800, jobs: 400, desire: 55, cash: 1_200_000, influence: 80 },
-  { name: 'City', households: 2000, jobs: 1200, desire: 60, cash: 2_500_000, influence: 150 },
-  { name: 'Metropolis', households: 5000, jobs: 3000, desire: 62, cash: 5_000_000, influence: 300 },
+  { name: 'Suburb', households: 300, jobs: 100, desire: 45, cash: 600_000, influence: 40 },
+  { name: 'Town', households: 800, jobs: 400, desire: 50, cash: 1_200_000, influence: 80 },
+  { name: 'City', households: 2000, jobs: 1200, desire: 55, cash: 2_500_000, influence: 150 },
+  { name: 'Metropolis', households: 5000, jobs: 3000, desire: 58, cash: 5_000_000, influence: 300 },
 ];
 /** Extra influence per game hour of play, per tier reached. */
 export const TIER_INFLUENCE = 1;
@@ -157,8 +157,9 @@ export class Goals {
    */
   setTier(player: string, tier: number): void {
     const s = this.state(player);
-    s.paid = Math.max(s.paid ?? s.tier, s.tier, tier);
-    s.tier = Math.max(0, Math.min(TIERS.length - 1, Math.floor(tier)));
+    const t = Math.max(0, Math.min(TIERS.length - 1, Math.floor(tier)));
+    s.paid = Math.max(s.paid ?? s.tier, s.tier, t);
+    s.tier = t;
   }
 
   town(player: string): Town {
@@ -292,7 +293,7 @@ export class Goals {
         needs: [
           { label: 'Households', have: t.households, want: n.households, hint: 'zone your streets for homes, or line a street with houses (Build, Subdivision)' },
           { label: 'Jobs', have: t.jobs, want: n.jobs, hint: this.jobsHint(player) },
-          { label: 'Desirability', have: t.desire, want: n.desire, hint: 'less traffic past the door, cleaner air, and shops, schools and parks nearby (Views, Desirability shows where)' },
+          { label: 'Desirability', have: t.desire, want: n.desire, hint: 'shorter commutes (more lanes or a second way out to the avenue), less traffic past the door, cleaner air, and shops, schools and parks nearby (Views, Desirability shows where)' },
         ].filter((x) => x.want > 0).map((x) => (x.have >= x.want ? { label: x.label, have: x.have, want: x.want } : x)),
         opens: Object.keys(this.world.unlocks).filter((k) => this.world.unlocks[k].tier === s.tier + 1),
       } : null,

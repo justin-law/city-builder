@@ -126,6 +126,18 @@ export function fade(d: number, within: number): number {
 }
 /** Points rounded to a tenth (fading makes fractions; nobody needs more digits). */
 const tenth = (x: number) => Math.round(x * 10) / 10;
+/**
+ * Desirability points for an average trip of this many seconds: +10 up to 3 minutes, nothing at 400 s,
+ * at worst -15 (from about 12 minutes). (It used to bottom out at 500 s, which a town of a few hundred
+ * households 2 km from downtown reached with ordinary traffic, and then nothing a mayor did showed.)
+ */
+export const commutePoints = (trip: number) => Math.max(-15, Math.min(10, 10 - (trip - 180) / 22));
+/**
+ * Desirability points for the traffic past a home's door: 2 per car per 100 m of its street (both ways),
+ * at worst -14. (Counted per length, so a long street isn't marked down for carrying more cars in all.
+ * Streets shorter than 50 m count as 50, so a stub by a junction doesn't read as a jam.)
+ */
+export const streetTrafficPoints = (cars: number, len: number) => -Math.min(14, (cars / Math.max(50, len)) * 100 * 2);
 export const PERK_CAP: Record<Perk, number> = { services: 10, leisure: 12 };
 /** Amenities: how near a home a shop or school has to be (metres, as the crow flies), and the points it adds. */
 export const AMENITIES = { shop: { within: 600, points: 6 }, school: { within: 1200, points: 6 }, primary: { within: 700, points: 4 }, college: { within: 3000, points: 3 } } as const;
@@ -198,6 +210,14 @@ export class Living {
   /** Bumped whenever the pollution field is recomputed (the overlay redraws). */
   version = 0;
   private rng = 4242;
+  /**
+   * Each town's average household desirability and its parts, from the last hour (keyed by the player
+   * whose land the homes are on; '' outside the shared region, and for homes on land nobody holds).
+   */
+  towns = new Map<string, { households: number; desire: number; parts: DesireParts }>();
+  /** Segment lengths for the street-traffic part, kept while the network is unchanged. */
+  private segLen = new Map<number, number>();
+  private segLenOf = -1;
 
   constructor(private readonly world: World) {}
 
@@ -308,6 +328,17 @@ export class Living {
     this.version++;
   }
 
+  private lengthOf(id: number): number {
+    const net = this.world.net;
+    if (this.segLenOf !== net.version) { this.segLen.clear(); this.segLenOf = net.version; }
+    let len = this.segLen.get(id);
+    if (len === undefined) {
+      const s = net.segs.get(id);
+      this.segLen.set(id, (len = s ? cubicLength(net.cubic(s)) : 100));
+    }
+    return len;
+  }
+
   /** What a home's desirability is made of (each part is points added to the total). */
   parts(b: Building, inp: { segVolume: Map<number, number>; avgTrip: number }, near: Near): DesireParts {
     const p = centreOf(b), perks = perksAt(p, near);
@@ -318,8 +349,8 @@ export class Living {
       pollution: -55 * Math.min(1, this.pollutionAt(p)),
       ground: -20 * Math.min(1, this.groundAt(p)),
       noise: -14 * Math.min(1, this.noiseAt(p)),
-      traffic: -Math.min(14, (inp.segVolume.get(b.access?.seg ?? -1) ?? 0) * 2),
-      commute: Math.max(-15, Math.min(10, 10 - ((inp.avgTrip - 150) / 350) * 25)),
+      traffic: b.access ? streetTrafficPoints(inp.segVolume.get(b.access.seg) ?? 0, this.lengthOf(b.access.seg)) : 0,
+      commute: commutePoints(inp.avgTrip),
       amenities: tenth(within(near.shops, AMENITIES.shop.within) * AMENITIES.shop.points + within(near.schools, AMENITIES.school.within) * AMENITIES.school.points
         + within(near.primaries, AMENITIES.primary.within) * AMENITIES.primary.points + within(near.colleges, AMENITIES.college.within) * AMENITIES.college.points),
       services: perks.services,
@@ -328,23 +359,50 @@ export class Living {
     };
   }
 
+  /**
+   * In the shared region, each town's commute is its own residents' (from `homeTrips`, the sim's last trip
+   * per home), so a town isn't scored on downtown's traffic or a neighbour's. Towns with too few trips
+   * measured yet, and land nobody holds, use the region's average.
+   */
+  private townTrips(inp: { avgTrip: number; homeTrips?: Map<number, number> }): (b: Building) => number {
+    const plots = this.world.plots, trips = inp.homeTrips;
+    if (!plots || !trips) return () => inp.avgTrip;
+    const by = new Map<string, [number, number]>();
+    for (const b of this.world.buildings.values()) {
+      const t = trips.get(b.id);
+      if (t === undefined || !isHome(b.kind)) continue;
+      const who = plots.ownerAt(centreOf(b));
+      if (!who) continue;
+      const a = by.get(who) ?? by.set(who, [0, 0]).get(who)!;
+      a[0] += t; a[1]++;
+    }
+    const town = new Map([...by].filter(([, [, n]]) => n >= 10).map(([who, [t, n]]) => [who, t / n]));
+    return (b) => town.get(plots.ownerAt(centreOf(b)) ?? '') ?? inp.avgTrip;
+  }
+
   /** One game hour: survey the map, score every home, let some households move up or down a band, and see how the farms are doing. */
-  hour(inp: { segVolume: Map<number, number>; avgTrip: number }): void {
+  hour(inp: { segVolume: Map<number, number>; avgTrip: number; homeTrips?: Map<number, number> }): void {
     this.survey(inp.segVolume);
+    const tripOf = this.townTrips(inp);
     const all = [...this.world.buildings.values()];
     const near = nearOf(all);
     const bands = [0, 0, 0];
     let sum = 0, homes = 0, people = 0;
     const water = this.coverage('water');
     const avg: Record<string, number> = {};
+    const plots = this.world.plots, byTown = new Map<string, Record<string, number>>();
     for (const b of all) {
       if (b.kind === 'farm') { b.harvest = harvest(water, this.groundAt(centreOf(b))); continue; }
       if (!isHome(b.kind)) continue;
-      const parts = this.parts(b, inp, near);
+      const parts = this.parts(b, { segVolume: inp.segVolume, avgTrip: tripOf(b) }, near);
       const d = Math.max(0, Math.min(100, Object.values(parts).reduce((a, x) => a + x, 0)));
       b.desire = Math.round(d);
       for (const [k, v] of Object.entries(parts)) avg[k] = (avg[k] ?? 0) + v * b.households;
       avg.total = (avg.total ?? 0) + d * b.households;
+      const who = plots ? plots.ownerAt(centreOf(b)) ?? '' : '';
+      const t = byTown.get(who) ?? byTown.set(who, { households: 0, total: 0 }).get(who)!;
+      for (const [k, v] of Object.entries(parts)) t[k] = (t[k] ?? 0) + v * b.households;
+      t.total += d * b.households; t.households += b.households;
       people += b.households;
       let band = b.wealth ?? 1;
       // Households don't all move at once: a few homes change hands each hour, one band at a time.
@@ -357,6 +415,8 @@ export class Living {
       sum += d; homes++;
     }
     this.bands = bands;
+    this.towns = new Map([...byTown].filter(([, t]) => t.households > 0).map(([who, { households, total, ...parts }]) =>
+      [who, { households, desire: total / households, parts: Object.fromEntries(Object.entries(parts).map(([k, v]) => [k, v / households])) as unknown as DesireParts }]));
     this.desirability = homes ? sum / homes : 60;
     // What the average household's surroundings come to (the desirability the map views show), for approval.
     if (people) {

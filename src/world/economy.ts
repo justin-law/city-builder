@@ -1,9 +1,8 @@
 import { BRIDGES, TUNNEL_COST, approachLength, autoBridge, type BridgeChoice } from '../net/bridges';
 import { waterSpans } from './water';
-import { bez, cubicLength, dist, type Cubic, type V2 } from '../net/geometry';
+import { bez, clamp, cubicLength, dist, type Cubic, type V2 } from '../net/geometry';
 import type { RoadNetwork } from '../net/network';
-import { roadWidth } from '../net/roadTypes';
-import { ROAD_TYPES, type RoadTypeId } from '../net/roadTypes';
+import { ROAD_TYPES, roadWidth, type RoadTypeId } from '../net/roadTypes';
 import type { SimStats } from '../sim/traffic';
 import { type Building, type BuildingKind, centreOf, isHome, farmScale } from './buildings';
 import { BAND_TAX, type DesireParts } from './living';
@@ -24,9 +23,10 @@ export const RATES = {
   buyout: { house: 60_000, datacenter: 1_800_000, rowhouse: 90_000, apartments: 2_500_000, office: 1_200_000, tower: 2_000_000, megamart: 900_000, strip: 400_000, shops: 150_000, burger: 250_000, gas: 300_000, school: 4_000_000, warehouse: 700_000, factory: 1_500_000, power: 450_000, waterworks: 280_000, landfill: 160_000, smalloffice: 220_000, storefront: 110_000, walkup: 400_000, police: 400_000, fire: 400_000, hospital: 3_000_000, cemetery: 500_000, park: 200_000, sportsfield: 300_000, stadium: 4_000_000, cinema: 500_000, amusement: 1_500_000, parking: 120_000, parkinglarge: 250_000, garage: 900_000, sewage: 220_000, wind: 260_000, solar: 200_000, hydro: 520_000, recycling: 180_000, incinerator: 380_000, primary: 1_500_000, college: 5_000_000, farm: 300_000, mine: 900_000, forestry: 400_000, seaport: 9_000_000, railyard: 6_000_000, airport: 25_000_000 } as Record<BuildingKind, number>,
   signals: 25_000,
   fare: 2,
-  bus: 250_000,
+  // (a first route of three or four buses used to cost more than the Suburb reward, and earned back almost nothing)
+  bus: 150_000,
   /** Operating cost per bus per day (drivers, fuel, the works). */
-  busPerDay: 1_800,
+  busPerDay: 1_200,
   /** A two-car tram set (see world/trams.ts), what one costs a day to run, and track laid in the road per metre of line. */
   tram: 600_000,
   tramPerDay: 2_600,
@@ -328,9 +328,6 @@ export class Economy {
   }
 }
 
-function clamp(v: number, lo: number, hi: number) {
-  return v < lo ? lo : v > hi ? hi : v;
-}
 
 export function fmt(n: number): string {
   const a = Math.abs(n);

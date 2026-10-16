@@ -3,7 +3,7 @@ import { straight } from '../src/net/geometry';
 import { setZone, zoneOf, zoneStretch, ZONE_MAX } from '../src/world/zoning';
 import { World } from '../src/world/world';
 
-const hour = (w: World, h: number, drivers = 0) => w.growth.hour(h, { drivers, employed: 0, speed: 14, approval: 60, segVolume: new Map() });
+const hour = (w: World, h: number, drivers = 0) => w.growth.hour(h, { drivers, employed: 0, approval: 60, segVolume: new Map() });
 
 describe('frontage zoning', () => {
   it('keeps zones when a road is split by a new junction', () => {

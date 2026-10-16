@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { advise, Advisor, type Advice, type Readings } from '../src/ui/advisor';
 import { kindOf } from '../src/ui/notices';
+import { straight } from '../src/net/geometry';
 import { World } from '../src/world/world';
 
 const calm = (over: Partial<Readings> = {}): Readings => ({
@@ -41,6 +42,23 @@ describe('advisor', () => {
     adv.update([], 600);
     adv.update([a], 5000);
     expect(told).toEqual(['advice:broke', 'solved:broke', 'advice:broke']);
+  });
+});
+
+describe('advisor on desirability', () => {
+  it("names the biggest drag on the town's desirability, with its number", () => {
+    const w = new World();
+    w.addRoad(straight({ x: -4000, y: 3200 }, { x: -1500, y: 3200 }), 'avenue', 0);
+    for (let x = -3600; x < -2400; x += 30) { const plan = w.planAt('house', { x, y: 3230 }); if (plan?.ok) w.place(plan.b); }
+    w.commit();
+    const quiet = { segVolume: new Map<number, number>(), avgTrip: 150 };
+    w.living.hour(quiet);
+    expect(w.living.towns.get('')!.households).toBeGreaterThanOrEqual(40);
+    expect(advise(w, calm()).find((x) => x.id === 'desire')?.text).toContain('too few shops and schools nearby: it costs the average home 12 points');
+    w.living.hour({ ...quiet, avgTrip: 2000 }); // a quarter of an hour each way: -15 against a best of +10
+    const a = advise(w, calm()).find((x) => x.id === 'desire');
+    expect(a?.text).toContain('the commute');
+    expect(a?.text).toContain('25 points');
   });
 });
 
