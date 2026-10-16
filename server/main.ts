@@ -475,9 +475,12 @@ function tickBody(): void {
       who.push(total < 0.5 ? 255 : best);
     }
     const occ = occupancies(sim);
+    // (rides so far on every line, as [route id, rides] pairs: the transit inspector and the Transit view)
+    const rides = sim.lineIds().flatMap((id, k) => [id, sim.lineRides[k]]);
     for (const c of clients) {
       if (!c.view) continue;
       send(c, { type: 'parked', parked: parkedIn(sim, occ, c.view) });
+      send(c, { type: 'rides', rides });
       if (SEND_ALL) { send(c, { type: 'edges', netVersion: world.net.version, speed, cars, towns, who, load: load.map((n) => Math.round(n)) }); continue; }
       // The road directions in the chunks this player holds; the rest of the world's roads are none of their business.
       const idx: number[] = [];
