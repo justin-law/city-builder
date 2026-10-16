@@ -73,7 +73,11 @@ function until(t: number): string {
 function unlockLabel(key: string): string {
   const [kind, id] = key.split(':') as [string, string | undefined];
   if (kind === 'road' && id) return `${ROAD_TYPES[id as RoadTypeId]?.name.toLowerCase() ?? id}s`;
-  if (kind === 'zone' && id) { const n = ZONES[id as ZoneId]?.name ?? id, m = /^Residential: (\w+)/.exec(n); return m ? `${m[1]}-density housing` : `${n.toLowerCase()} zoning`; }
+  if (kind === 'zone' && id) {
+    if (id === 'com-high') return 'the CBD (high-density commercial) zoning';
+    const n = ZONES[id as ZoneId]?.name ?? id, m = /^(Residential|Commercial): (\w+)/.exec(n);
+    return m ? `${m[2]}-density ${m[1] === 'Residential' ? 'housing' : 'commercial zoning'}` : `${n.toLowerCase()} zoning`;
+  }
   if (kind === 'ix' && id) return `${INTERCHANGES[id as InterchangeKind]?.name.toLowerCase() ?? id} interchanges`;
   if (kind === 'place' && id) return `${KINDS[id as BuildingKind]?.name.toLowerCase() ?? id}s`;
   return ({ 'junction:signal': 'traffic lights', 'junction:bigRoundabout': 'large roundabouts', 'transit:bus': 'bus routes', 'transit:metro': 'the subway', connect: 'Connect (ramps worked out for you)', terrain: 'terraforming' } as Record<string, string>)[key] ?? key;
@@ -395,7 +399,8 @@ export class Hud {
     const jCost: Record<string, string> = { signal: `$${fmt(RATES.signals)}`, priority: 'free', stop: 'free', roundabout: `$${fmt(roundaboutCost(1))}`, bigRoundabout: `$${fmt(roundaboutCost(2))}` };
     for (const [id, t] of Object.entries(JUNCTION_TOOLS)) tile('junctionTools', 'tool', id, `<b>${t.label}</b><small>${jCost[id]}</small>`, t.title);
     // Zoning: paint road frontage; the city decides what gets built there.
-    for (const z of ZONE_ORDER) tile('zoneTools', 'zone', z, `<i class="sw" style="background:${ZONES[z].color}"></i><b>${/^Residential: /.test(ZONES[z].name) ? `${ZONES[z].name.slice(13, 14).toUpperCase()}${ZONES[z].name.slice(14)} density` : ZONES[z].name}</b>`, `${ZONES[z].blurb} Click or drag along a road; near the middle zones both sides.`);
+    const ZONE_TILE: Partial<Record<ZoneId, string>> = { 'com-low': 'Corner shops', 'com-med': 'Shops &amp; offices', 'com-high': 'CBD' };
+    for (const [k, z] of ZONE_ORDER.entries()) tile('zoneTools', 'zone', z, `<i class="sw" style="background:${ZONES[z].color}"></i><b>${ZONE_TILE[z] ?? (/^Residential: /.test(ZONES[z].name) ? `${ZONES[z].name.slice(13, 14).toUpperCase()}${ZONES[z].name.slice(14)} density` : ZONES[z].name)}</b>`, `${ZONES[z].name}. ${ZONES[z].blurb} Click or drag along a road; near the middle zones both sides. (${k + 1})`);
     tile('zoneTools', 'zone', 'none', '<i class="sw" style="background:#fff"></i><b>Unzone</b>', 'Clear zoning (existing buildings stay)');
     // The Build menu, laid out like a furniture catalogue: a row of sections, and in each a shelf of framed pictures.
     // Services come first (they are the ones only a mayor builds); the rest the city also builds by itself on zoned land.

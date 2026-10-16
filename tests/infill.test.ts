@@ -41,7 +41,7 @@ describe('infill', () => {
     expect(flat.w).toBeLessThan(30);
     expect(flat.households).toBeGreaterThan(1);
     const shops = street(170, 'shops', [34, 92]); // 18 m between the two
-    const front = fillGap(shops.w.net, shops.seg, 1, 'commercial', 5, [...shops.w.buildings.values()])!;
+    const front = fillGap(shops.w.net, shops.seg, 1, 'com-med', 5, [...shops.w.buildings.values()])!;
     expect(front.kind).toBe('storefront');
     expect(front.w).toBeLessThanOrEqual(18);
     expect(front.jobs).toBeGreaterThan(0);

@@ -14,7 +14,7 @@ import { commandKey } from '../world/unlocks';
 import { hillStamps, setHills } from '../world/hills';
 import { Districts, POLICIES, type PolicyId } from '../world/districts';
 import type { World } from '../world/world';
-import { setZone, zoneable, zoneNote, zoneOf, ZONES, zoneStretch, type ZoneId } from '../world/zoning';
+import { isCommercial, setZone, zoneable, zoneNote, zoneOf, ZONES, zoneStretch, type ZoneId } from '../world/zoning';
 
 /**
  * Online play: every edit a player makes travels to the server as one of these
@@ -64,7 +64,7 @@ const PLACE_ZONE: Partial<Record<BuildingKind, ZoneId | null>> = {
   power: null, waterworks: null, landfill: null, sewage: null, wind: null, solar: null, hydro: null, recycling: null, incinerator: null, primary: null, college: null,
   police: null, fire: null, hospital: null, cemetery: null, park: null, sportsfield: null, stadium: null, cinema: null, amusement: null, parking: null, parkinglarge: null, garage: null,
   house: 'res-low', rowhouse: 'res-med', walkup: 'res-med', apartments: 'res-high', tower: 'office', school: null,
-  megamart: 'commercial', strip: 'commercial', shops: 'commercial', storefront: 'commercial', burger: 'commercial', gas: 'commercial',
+  megamart: 'com-med', strip: 'com-med', shops: 'com-low', storefront: 'com-low', burger: 'com-low', gas: 'com-low',
   office: 'office', smalloffice: 'office', warehouse: 'industrial', factory: 'industrial',
 };
 /** What placing a building by hand costs: utilities their price, a business the incentive that brings it in ahead of demand. */
@@ -227,7 +227,7 @@ export function applyCommand(w: World, cmd: Command): Result {
       if (!plan.ok) return no(plan.why ?? 'Blocked by a road or another lot');
       const centre = centreOf(plan.b), road = net.segs.get(plan.b.access?.seg ?? -1)?.type ?? 'street', cost = placeCost(cmd.kind);
       // ('classic' rules: suburban streets take small shops only; big stores, fast food and gas need an avenue or stroad)
-      const small = w.zoningRules !== 'classic' || zone !== 'commercial' || road !== 'street' || plots.classOf(plots.at(centre)) !== 'suburb' || cmd.kind === 'storefront' || cmd.kind === 'shops'
+      const small = w.zoningRules !== 'classic' || !isCommercial(zone) || road !== 'street' || plots.classOf(plots.at(centre)) !== 'suburb' || cmd.kind === 'storefront' || cmd.kind === 'shops'
         ? null : 'In the suburbs, only small shops go on streets. Big stores, fast food and gas need avenues and stroads.';
       const err = plots.landError(centre) ?? (zone ? plots.zoneError(centre, zone, road, w.zoningRules) : null) ?? small ?? short(cost) ?? plots.downtownFee(centre);
       if (err) return no(err);

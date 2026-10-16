@@ -329,11 +329,11 @@ export class Plots {
     if (cls === 'core') return null;
     // (classic: shops are allowed on suburban streets too, as small shop rows; industry needs an avenue or stroad)
     const ok = cls === 'inner'
-      ? zone !== 'res-high'
-      : zone === 'res-low' || zone === 'commercial' || (zone === 'industrial' && bigRoad(road));
+      ? zone !== 'res-high' && zone !== 'com-high'
+      : zone === 'res-low' || zone === 'com-low' || zone === 'com-med' || (zone === 'industrial' && bigRoad(road));
     if (ok) return null;
     return cls === 'inner'
-      ? 'The inner ring is zoned for medium density at most. Apartments belong downtown.'
+      ? 'The inner ring is zoned for medium density at most. Apartments and the CBD belong downtown.'
       : zone === 'industrial'
         ? 'In the suburbs, industry goes on avenues and stroads.'
         : 'This far out it is single-family homes and shops only.';

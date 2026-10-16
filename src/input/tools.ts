@@ -1,6 +1,6 @@
 import { toolKey } from '../world/unlocks';
 import { zoneWord } from '../world/growth';
-import { setZone, zoneable, zoneNote, zoneOf, ZONE_MAX, ZONES, zoneSpan, zoneStretch, type ZoneId } from '../world/zoning';
+import { setZone, zoneable, zoneNote, zoneOf, ZONE_MAX, ZONE_ORDER, ZONES, zoneSpan, zoneStretch, type ZoneId } from '../world/zoning';
 import { buildRoadGeometry, markingMaterial } from '../render/roadMesh';
 import { toonMaterial } from '../render/toon';
 import { PLOT as PLOT_SIZE, PLOT_CLASSES } from '../world/plots';
@@ -803,6 +803,7 @@ export class Tools {
       else this.ev.onEscape?.();
       this.refresh();
     }
+    else if (/^[1-9]$/.test(k) && !e.ctrlKey && !e.metaKey && !e.altKey && ZONE_ORDER[+k - 1]) this.setZoneTool(ZONE_ORDER[+k - 1]); // (the zones, in the tray's order)
     else if (k === 'n' && this.tool in KINDS) { this.nextStyle(); this.ev.onToolChange(); }
     else if (k === 'c' && this.tool === 'road') { this.curve = !this.curve; this.pts = this.pts.slice(0, 1); this.ev.onToolChange(); this.refresh(); }
     else if ((k === ']' || k === '[') && (this.tool === 'interchange' || this.tool === 'connect')) this.sizeInterchange(k === ']' ? 0.1 : -0.1);

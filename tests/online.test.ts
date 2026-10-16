@@ -62,10 +62,10 @@ describe('online play', () => {
     run(w, 'ann', { t: 'road', c: straight({ x: -1700, y: 250 }, { x: -1540, y: 250 }), type: 'street', level: 0, bridge: 'auto' });
     expect(run(w, 'ann', { t: 'zone', p: { x: -1700, y: 120 }, zone: 'res-low' }).text).toMatch(/Homes go up/);
     expect(run(w, 'ann', { t: 'zone', p: { x: -1700, y: 350 }, zone: 'res-med' }).ok).toBe(true);
-    expect(run(w, 'ann', { t: 'zone', p: { x: -1620, y: 250 }, zone: 'commercial' }).text).toMatch(/Shops open/);
+    expect(run(w, 'ann', { t: 'zone', p: { x: -1620, y: 250 }, zone: 'com-med' }).text).toMatch(/Shops and small offices open/);
     expect(run(w, 'ann', { t: 'zone', p: { x: -1620, y: 250 }, zone: 'industrial' }).text).toMatch(/Warehouses and factories come/);
-    run(w, 'ann', { t: 'zone', p: { x: -1620, y: 250 }, zone: 'commercial' });
-    expect(run(w, 'ann', { t: 'zone', p: { x: -1300, y: 20 }, zone: 'commercial' }).ok).toBe(false); // not her land
+    run(w, 'ann', { t: 'zone', p: { x: -1620, y: 250 }, zone: 'com-med' });
+    expect(run(w, 'ann', { t: 'zone', p: { x: -1300, y: 20 }, zone: 'com-med' }).ok).toBe(false); // not her land
 
     // The server's rhythm: a pulse every ten game minutes. Two game hours (eight real minutes) of them.
     let drivers = 0;
