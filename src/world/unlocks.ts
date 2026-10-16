@@ -59,7 +59,7 @@ export function commandKey(cmd: Command): string | null {
  */
 export function toolKey(tool: string, o: { road?: string; ix?: string; zone?: string } = {}): string | null {
   switch (tool) {
-    case 'inspect': case 'bulldoze': case 'claim': case 'stopAdd': case 'stopRemove': case 'removeLane': return null;
+    case 'inspect': case 'bulldoze': case 'claim': case 'stopAdd': case 'stopRemove': case 'removeLane': case 'plant': return null;
     case 'road': return `road:${o.road}`;
     case 'interchange': return `ix:${o.ix}`;
     case 'connect': return 'connect';

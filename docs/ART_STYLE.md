@@ -46,6 +46,12 @@ style system they lived in, are in git at commit `36f08b9`.
   tiles on screen are drawn. Up close each tree is 30 to 70 triangles, further
   out a dozen, and from very far away (smaller than a pixel) none are drawn.
   Yard, street and median trees use the same leafy blob.
+- **Planted foliage** (the Terrain tray: Woods, Pines, Bushes, Flowers, Clear
+  trees): the player paints discs, kept in `world/foliage.ts` as a list of
+  stamps (saved, and sent online). Each 7 m cell takes the kind of the last
+  stamp over it; the plants keep off roads, lots and water, stand on hills,
+  and the wild trees give way under any stamp. Bushes and flower clumps are
+  only drawn up close.
 - **Vehicles** (`src/render/vehicle.ts`): one model with three body shapes
   (sedan, SUV, pickup) sharing the same triangles, so the car shader can give
   each car a shape as well as a colour. Sloped glass, wheels, head and tail

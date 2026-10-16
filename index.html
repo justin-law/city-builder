@@ -146,6 +146,11 @@
           <button data-tool="dig" title="Dig land out into water: a pond, a canal, a moat. Not under roads or buildings."><i class="sw" style="background:#3fa6dc"></i><b>Dig water</b><small>$35/m²</small></button>
           <button data-tool="raise" title="Raise the ground into a hill, a few metres at a click. Nothing is built on a hill: roads tunnel under it or bridge over it."><i class="sw" style="background:#7fa35a"></i><b>Raise hill</b><small>$2/m³</small></button>
           <button data-tool="lower" title="Lower a hill back towards the plain, a few metres at a click."><i class="sw" style="background:#b9c98f"></i><b>Lower hill</b><small>$2/m³</small></button>
+          <button data-foliage="woods" title="Plant broadleaf woods. Drag to keep going; trees only take where nothing is built. [ and ] change the brush."><i class="sw" style="background:#4a9a3b"></i><b>Woods</b><small>40¢/m²</small></button>
+          <button data-foliage="pines" title="Plant a stand of pines. Drag to keep going. [ and ] change the brush."><i class="sw" style="background:#2c7a40"></i><b>Pines</b><small>40¢/m²</small></button>
+          <button data-foliage="bushes" title="Plant bushes and shrubs. Drag to keep going. [ and ] change the brush."><i class="sw" style="background:#5b9a3a"></i><b>Bushes</b><small>40¢/m²</small></button>
+          <button data-foliage="flowers" title="Plant beds of wildflowers. Drag to keep going. [ and ] change the brush."><i class="sw" style="background:#e86a8f"></i><b>Flowers</b><small>40¢/m²</small></button>
+          <button data-foliage="clear" title="Clear trees and plants away, wild or planted. Drag to keep going."><i class="sw" style="background:#d9c58a"></i><b>Clear trees</b><small>25¢/m²</small></button>
         </div></div>
         <div class="sec" data-sec="place"><div id="placeCats"></div><div id="placeTools" class="tiles"></div></div>
         <!-- Options for the tool in hand (each one also has a key, for those with keyboards). -->
@@ -182,7 +187,7 @@
         <button data-cat="junctions" title="Traffic lights, priority, stops and roundabouts"><svg viewBox="0 0 20 20" class="line"><rect x="6.5" y="1.5" width="7" height="14" rx="3"/><circle cx="10" cy="5" r="1" fill="currentColor"/><circle cx="10" cy="8.5" r="1" fill="currentColor"/><circle cx="10" cy="12" r="1" fill="currentColor"/><path d="M10 15.5v3"/></svg><span>Junctions</span></button>
         <button data-cat="transit" title="Bus routes"><svg viewBox="0 0 20 20" class="line"><rect x="3" y="3" width="14" height="11.5" rx="2.5"/><path d="M3 9h14M6.5 14.5v2M13.5 14.5v2"/></svg><span>Transit</span></button>
         <button data-cat="services" id="utilityHead" class="hidden" title="Power, water and waste"><svg viewBox="0 0 20 20" class="line"><path d="M11 1.5 4 11.5h5l-1 7 7-10h-5z"/></svg><span>Services</span></button>
-        <button data-cat="terrain" title="Fill land in, dig water out, raise and lower hills"><svg viewBox="0 0 20 20" class="line"><path d="M1.5 13c2.5-5 4.5-7 6.5-7s3 3 5 3 3-2 5.5-2"/><path d="M1.5 17c2 0 2-1.3 4-1.3s2 1.3 4 1.3 2-1.3 4-1.3 2 1.3 4 1.3"/></svg><span>Terrain</span></button>
+        <button data-cat="terrain" title="Fill land in, dig water out, raise and lower hills, plant and clear trees"><svg viewBox="0 0 20 20" class="line"><path d="M1.5 13c2.5-5 4.5-7 6.5-7s3 3 5 3 3-2 5.5-2"/><path d="M1.5 17c2 0 2-1.3 4-1.3s2 1.3 4 1.3 2-1.3 4-1.3 2 1.3 4 1.3"/></svg><span>Terrain</span></button>
         <button data-cat="place" title="Bring in a business, or lay out houses"><svg viewBox="0 0 20 20" class="line"><path d="M3 18V8l5-3v13M8 18V3l9 4v11M1.5 18h17"/><path d="M11.5 9.5h2.5M11.5 13h2.5"/></svg><span>Build</span></button>
         <button data-cat="bulldoze" title="Bulldoze a road or a building (B)"><svg viewBox="0 0 20 20" class="line"><path d="M4 4l12 12M16 4 4 16"/></svg><span>Bulldoze</span></button>
       </nav>

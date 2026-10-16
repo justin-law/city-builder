@@ -12,6 +12,7 @@ import { openLine, transitRoad, vehiclePerDay, vehiclePrice, vehicleWord } from 
 import { setTerrain, terrainStamps } from '../world/water';
 import { commandKey } from '../world/unlocks';
 import { hillStamps, setHills } from '../world/hills';
+import { isFoliageKind, removeFoliage, type FoliageKind } from '../world/foliage';
 import { Districts, POLICIES, type PolicyId } from '../world/districts';
 import type { World } from '../world/world';
 import { setZone, zoneable, zoneNote, zoneOf, ZONES, zoneStretch, type ZoneId } from '../world/zoning';
@@ -44,6 +45,8 @@ export type Command =
   | { t: 'deal'; id: number; act: 'accept' | 'decline' }
   | { t: 'terrain'; p: V2; r: number; fill: boolean }
   | { t: 'hill'; p: V2; r: number; raise: boolean }
+  /** Plant foliage over a disc, or clear it. */
+  | { t: 'foliage'; p: V2; r: number; kind: FoliageKind | 'clear' }
   | { t: 'district'; act: 'new' }
   | { t: 'district'; act: 'paint'; id: number | null; p: V2; r: number }
   | { t: 'district'; act: 'policy'; id: number; policy: PolicyId }
@@ -55,7 +58,7 @@ export type Command =
  * What came of a command. `undo` takes it back and returns the money (or says
  * why it no longer can); it is called for the same player, a little later.
  */
-export type Result = { ok: true; text: string; undo?: () => string | null; terrain?: true; hills?: true } | { ok: false; text: string };
+export type Result = { ok: true; text: string; undo?: () => string | null; terrain?: true; hills?: true; foliage?: true } | { ok: false; text: string };
 const no = (text: string): Result => ({ ok: false, text });
 const yes = (text: string, undo?: () => string | null): Result => ({ ok: true, text, undo });
 
@@ -455,6 +458,23 @@ export function applyCommand(w: World, cmd: Command): Result {
       return { ok: true, terrain: true, hills: true, text: '', undo: () => {
         if (!hillStamps().includes(s)) return 'That has been changed since.';
         setHills(hillStamps().filter((x) => x !== s));
+        plots.cash += plan.cost;
+        return null;
+      } };
+    }
+    case 'foliage': {
+      const r = Number(cmd.r) || 0, kind = cmd.kind;
+      if (!finite(cmd.p)) return no('Click the ground.');
+      if (!isFoliageKind(kind)) return no('Pick what to plant.');
+      const plan = w.foliagePlan(cmd.p, r, kind);
+      if ('error' in plan) return no(plan.error);
+      const rim = [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1], [0.7, 0.7], [-0.7, 0.7], [0.7, -0.7], [-0.7, -0.7]].map(([a, b]) => ({ x: cmd.p.x + a * r, y: cmd.p.y + b * r }));
+      const err = rim.map((q) => plots.landError(q)).find((e) => e) ?? short(plan.cost);
+      if (err) return no(err);
+      const s = w.plantFoliage(cmd.p, r, kind);
+      plots.cash -= plan.cost;
+      return { ok: true, terrain: true, foliage: true, text: '', undo: () => {
+        if (!removeFoliage(s)) return 'That has been changed since.';
         plots.cash += plan.cost;
         return null;
       } };
