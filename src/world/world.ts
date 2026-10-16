@@ -27,7 +27,7 @@ import { addStamp, setTerrain, TERRAIN, terrainStamps, waterDepth, waterSpans, w
 import { MAP_HALF } from '../config';
 import { addHill, hillHeight, hillOnRoad, HILLS, hillStamps, peakIn, setHills, type HillStamp } from './hills';
 import { planBuildingFacing } from './buildings';
-import { KINDS, blocked, isParking, lotCorners, lotGap, padBetween, PARKING_REACH, planBuilding, reattach, siteError, type Building, type BuildingKind } from './buildings';
+import { KINDS, blocked, isParking, lotCorners, lotGap, padBetween, PARKING_REACH, planBuilding, reattach, ROADLESS, siteError, damSiteNear, type Building, type BuildingKind } from './buildings';
 
 export interface BusRoute {
   id: number;
@@ -774,7 +774,25 @@ export class World {
   planAt(kind: BuildingKind, p: V2, seed = this.seed): { b: Building; ok: boolean; why?: string } | null {
     const info = KINDS[kind];
     const hit = this.net.nearestSeg(p, Math.max(info.d, 40), (s) => ROAD_TYPES[s.type].access);
-    if (!hit) return null;
+    if (kind === 'hydro' && this.zoningRules === 'open') {
+      // ('open' rules: a dam on a road along the bank if one fits there; if not, the nearest bank within 200 m,
+      // turned to back onto the water, with no road needed)
+      let viaRoad: Building | null = null;
+      if (hit) {
+        const c = this.net.cubic(hit.seg), r = right(tangent(c, hit.t));
+        viaRoad = planBuilding(this.net, kind, hit.seg, hit.t, r.x * (p.x - hit.pt.x) + r.y * (p.y - hit.pt.y) >= 0 ? 1 : -1, seed);
+        if (!siteError(viaRoad, 'open') && !blocked(this.net, viaRoad, this.buildings.values())) return { b: viaRoad, ok: true };
+      }
+      const snap = damSiteNear(this.net, this.buildings.values(), p, seed);
+      if (snap) return { b: snap, ok: true };
+      return { b: viaRoad ?? planBuildingFacing(kind, { x: p.x, y: p.y - info.d / 2 }, { x: 0, y: 1 }, null, seed), ok: false, why: 'A hydro dam has to back onto a river or lake: there is no clear bank within 200 m of here.' };
+    }
+    if (!hit) {
+      // ('open' rules: a wind farm, a solar farm or a park may stand away from any road, centred where it is put)
+      if (this.zoningRules !== 'open' || !ROADLESS.includes(kind)) return null;
+      const b = planBuildingFacing(kind, { x: p.x, y: p.y - info.d / 2 }, { x: 0, y: 1 }, null, seed);
+      return { b, ok: !blocked(this.net, b, this.buildings.values()) };
+    }
     const c = this.net.cubic(hit.seg);
     const r = right(tangent(c, hit.t));
     const side: 1 | -1 = r.x * (p.x - hit.pt.x) + r.y * (p.y - hit.pt.y) >= 0 ? 1 : -1;

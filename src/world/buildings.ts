@@ -1979,7 +1979,7 @@ export function planBuilding(net: RoadNetwork, kind: BuildingKind, seg: RSeg, t:
  * Plan a building whose front faces `out` from point `front` (used for pie
  * lots around a cul-de-sac bulb). `w` overrides the lot width.
  */
-export function planBuildingFacing(kind: BuildingKind, front: V2, out: V2, access: Access, seed: number, w?: number): Building {
+export function planBuildingFacing(kind: BuildingKind, front: V2, out: V2, access: Access | null, seed: number, w?: number): Building {
   const info = KINDS[kind];
   const u = { x: out.y, y: -out.x }; // u runs left-to-right when facing the lot
   const b: Building = {
@@ -1992,6 +1992,13 @@ export function planBuildingFacing(kind: BuildingKind, front: V2, out: V2, acces
   return b;
 }
 
+/**
+ * Buildings that need no road under the 'open' zoning rules (rules.ts): nobody drives to them and no
+ * vehicle is based at them, so one may stand in open country. Placed away from roads they simply have no
+ * access: the simulation leaves buildings without a road out of its trips, jobs and deliveries.
+ */
+export const ROADLESS: BuildingKind[] = ['wind', 'solar', 'park'];
+
 /** The middle of a building's lot. */
 export const centreOf = (b: { ox: number; oy: number; vx: number; vy: number; d: number }): V2 => ({ x: b.ox + b.vx * b.d / 2, y: b.oy + b.vy * b.d / 2 });
 
@@ -2003,11 +2010,38 @@ export function lotCorners(b: Building): V2[] {
 export { localPoint };
 
 /** Why a building can't stand where it is planned, other than being in the way (see blocked): a dam needs a river behind it. */
-export function siteError(b: Building): string | null {
+export function siteError(b: Building, rules: 'open' | 'classic' = 'classic'): string | null {
   if (b.kind !== 'hydro') return null;
+  // 'classic': water within 40 m behind two of three points along its back; 'open' (more forgiving): one, within 60 m.
+  const reach = rules === 'open' ? [10, 25, 40, 60] : [10, 25, 40], need = rules === 'open' ? 1 : 2;
   let wet = 0;
-  for (const u of [-b.w / 3, 0, b.w / 3]) if ([10, 25, 40].some((dv) => { const p = localPoint(b, u, b.d + dv); return waterDepth(p.x, p.y) > 0; })) wet++; // (within 40 m behind it)
-  return wet >= 2 ? null : 'A hydro dam has to back onto a river or lake: put it on a road along the bank.';
+  for (const u of [-b.w / 3, 0, b.w / 3]) if (reach.some((dv) => { const p = localPoint(b, u, b.d + dv); return waterDepth(p.x, p.y) > 0; })) wet++;
+  return wet >= need ? null : 'A hydro dam has to back onto a river or lake: put it on a road along the bank.';
+}
+
+/**
+ * The nearest place within `within` metres of p where a dam can stand, its back to the water, turned to
+ * suit the bank ('open' zoning rules: it needs no road). Searches outward in rings, cheapest tests first.
+ */
+export function damSiteNear(net: RoadNetwork, others: Iterable<Building>, p: V2, seed: number, within = 200): Building | null {
+  const info = KINDS.hydro, dirs = 24, list = [...others];
+  const dry = (x: number, y: number) => waterDepth(x, y) <= -3;
+  for (let r = 0; r <= within; r += 10) {
+    const n = r === 0 ? 1 : Math.max(8, Math.round((2 * Math.PI * r) / 15));
+    for (let k = 0; k < n; k++) {
+      const a = (k / n) * 2 * Math.PI, q = { x: p.x + Math.cos(a) * r, y: p.y + Math.sin(a) * r };
+      if (!dry(q.x, q.y)) continue; // (the back wall's middle stands on the bank)
+      for (let j = 0; j < dirs; j++) {
+        const da = (j / dirs) * 2 * Math.PI, out = { x: Math.cos(da), y: Math.sin(da) };
+        if (!(waterDepth(q.x + out.x * 20, q.y + out.y * 20) > 0)) continue; // water just behind it
+        const front = { x: q.x - out.x * info.d, y: q.y - out.y * info.d }, u = { x: out.y, y: -out.x };
+        if (!dry(front.x + u.x * info.w / 2, front.y + u.y * info.w / 2) || !dry(front.x - u.x * info.w / 2, front.y - u.y * info.w / 2)) continue;
+        const b = planBuildingFacing('hydro', front, out, null, seed);
+        if (!siteError(b, 'open') && !blocked(net, b, list)) return b;
+      }
+    }
+  }
+  return null;
 }
 
 /** True if the building's lot overlaps a road or another lot. */
