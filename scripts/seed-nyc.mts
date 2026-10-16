@@ -74,7 +74,7 @@ const HOURS = Number(process.env.HOURS ?? 3);
 for (let h = 0; h < HOURS; h++) {
   for (let k = 0; k < 3600 / 15 / SIM_DT; k++) sim.step(SIM_DT); // (the day clock runs 15 times faster than the cars)
   const s = sim.stats(), before = w.buildings.size;
-  w.growth.hour(Math.floor(sim.gameTime / 3600) % 24, { drivers: s.drivers, employed: s.employed, approval: 0.6, segVolume: new Map() });
+  w.growth.hour(Math.floor(sim.gameTime / 3600), { drivers: s.drivers, employed: s.employed, approval: 60, segVolume: new Map() }); // (the absolute hour, and approval in %)
   if (w.buildings.size !== before) { w.commit(); sim.setWorld(w.simData()); }
   console.log(`hour ${h + 1}: ${w.buildings.size} buildings, ${s.drivers} drivers, ${sim.n} vehicles, step ${sim.lastStepMs.toFixed(1)} ms`);
 }

@@ -157,8 +157,9 @@ export class Goals {
    */
   setTier(player: string, tier: number): void {
     const s = this.state(player);
-    s.paid = Math.max(s.paid ?? s.tier, s.tier, tier);
-    s.tier = Math.max(0, Math.min(TIERS.length - 1, Math.floor(tier)));
+    const t = Math.max(0, Math.min(TIERS.length - 1, Math.floor(tier)));
+    s.paid = Math.max(s.paid ?? s.tier, s.tier, t);
+    s.tier = t;
   }
 
   town(player: string): Town {
