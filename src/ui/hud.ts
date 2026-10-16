@@ -42,7 +42,7 @@ const BUILD_SECTIONS: { name: string; blurb: string; icon: string; kinds: (Build
   { name: 'Homes', blurb: 'Houses and apartments', icon: '<path d="M3 9.500 10 3l7 6.500"/><path d="M5 8.500V17h10V8.500"/><path d="M8.500 17v-5h3v5"/>', kinds: ['subdivide', 'house', 'rowhouse', 'walkup', 'apartments'] },
   { name: 'Shops', blurb: 'Shops, food and fuel', icon: '<path d="M4 7h12l-1 10H5z"/><path d="M7 7V5.500a3 3 0 0 1 6 0V7"/>', kinds: ['storefront', 'shops', 'burger', 'gas', 'strip', 'megamart'] },
   { name: 'Offices', blurb: 'Offices and towers', icon: '<rect x="4.500" y="2.500" width="11" height="15" rx="1"/><path d="M7.500 6h1.500M11 6h1.500M7.500 9.500h1.500M11 9.500h1.500M7.500 13h1.500M11 13h1.500"/>', kinds: ['smalloffice', 'office', 'tower'] },
-  { name: 'Industry', blurb: 'Warehouses and factories', icon: '<path d="M2.500 17V9l5 3V9l5 3V4h4v13z"/>', kinds: ['warehouse', 'factory'] },
+  { name: 'Industry', blurb: 'Warehouses, factories and data centers', icon: '<path d="M2.500 17V9l5 3V9l5 3V4h4v13z"/>', kinds: ['warehouse', 'factory', 'datacenter'] },
 ];
 
 /** What each utility is like to live near (the Build menu's tooltip). */
@@ -50,6 +50,7 @@ const UTILITY_NOTE: Partial<Record<BuildingKind, string>> = {
   power: 'Pollutes: mind which way the wind blows.', wind: 'Clean, but the turbines hum.', solar: 'Clean and quiet.', hydro: 'Clean. It has to back onto a river or lake.',
   waterworks: 'Clean. Farms need water too.', sewage: 'Smells a little and soils the ground nearby; without one, sewage soaks into the ground round the homes.',
   landfill: 'Pollutes the air and the ground.', recycling: 'Clean, a little noisy.', incinerator: 'Burns rubbish and makes some power. Smoky.',
+  datacenter: 'Few jobs, and a huge draw on power and water. Its warm outflow turns nearby rivers and lakes murky, and its fans hum.',
 };
 /** What a plant supplies, in words: "power for 1,600 households". */
 const supplies = (kind: BuildingKind) => (Object.entries(SUPPLY[kind] ?? {}) as [Utility, number][]).map(([u, n]) => `${UTILITIES[u].name.toLowerCase()} for ${n.toLocaleString()} households`).join(' and ');
@@ -419,7 +420,7 @@ export class Hud {
         const good = perk ? ` Homes within ${metres(perk.within * FULL_SHARE)}: +${perk.points} desirability, fading to nothing at ${metres(perk.within)}${perk.beside ? ` (but ${perk.beside.points} within ${perk.beside.within} m)` : ''}.` : '';
         const title = !info ? 'Click a road to line both sides with houses (and zone it low-density residential)'
           : isUtility(kind as BuildingKind) ? `$${fmt(info.cost)} to build, $${fmt(RATES.utility[kind as BuildingKind] ?? 0)} a game day to run. Supplies ${supplies(kind as BuildingKind)}, wherever it stands: homes don't need to be near it. ${UTILITY_NOTE[kind as BuildingKind] ?? ''}`
-          : `${size}.${good}${isParking(kind as BuildingKind) ? ` Buildings within ${PARKING_REACH} m use it when their own spaces are full: tarmac is laid across to them.` : ''} Free in a sandbox; online, $${fmt(placeCost(kind as BuildingKind))}${perk ? '' : ' to bring it in ahead of demand'}.`;
+          : `${size}.${good}${UTILITY_NOTE[kind as BuildingKind] ? ` ${UTILITY_NOTE[kind as BuildingKind]}` : ''}${isParking(kind as BuildingKind) ? ` Buildings within ${PARKING_REACH} m use it when their own spaces are full: tarmac is laid across to them.` : ''} Free in a sandbox; online, $${fmt(placeCost(kind as BuildingKind))}${perk ? '' : ' to bring it in ahead of demand'}.`;
         tile('placeTools', 'tool', kind, `<span class="frame"><img alt="" data-pic="${kind === 'subdivide' ? 'house' : kind}"></span><b>${info ? info.name : 'Subdivision'}</b><small>${size}</small>`, title);
         ($('placeTools').lastElementChild as HTMLElement).dataset.shelf = String(k);
       }

@@ -179,6 +179,13 @@ export class Life {
           for (let j = 0; j < 9; j++) stacks.push(q.x, (k.y0 ?? 0) + k.h + 0.5, -q.y, (j + (b.id % 7) * 0.13) / 9);
         }
       }
+      if (b.kind === 'datacenter') { // steam off the cooling towers (see datacenterLayout)
+        for (const k of b.blocks) {
+          if (k.w !== 12 || k.h !== 13) continue;
+          const q = localPoint(b, k.u, k.v);
+          for (let j = 0; j < 6; j++) stacks.push(q.x, k.h + 1.8, -q.y, (j + k.u * 0.05) / 6);
+        }
+      }
     }
     const people: number[] = [];
     const idx = indexNet(net);

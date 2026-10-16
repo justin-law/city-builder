@@ -68,7 +68,7 @@ const PLACE_ZONE: Partial<Record<BuildingKind, ZoneId | null>> = {
   police: null, fire: null, hospital: null, cemetery: null, park: null, sportsfield: null, stadium: null, cinema: null, amusement: null, parking: null, parkinglarge: null, garage: null,
   house: 'res-low', rowhouse: 'res-med', walkup: 'res-med', apartments: 'res-high', tower: 'office', school: null,
   megamart: 'com-med', strip: 'com-med', shops: 'com-low', storefront: 'com-low', burger: 'com-low', gas: 'com-low',
-  office: 'office', smalloffice: 'office', warehouse: 'industrial', factory: 'industrial',
+  office: 'office', smalloffice: 'office', warehouse: 'industrial', factory: 'industrial', datacenter: 'industrial',
 };
 /** What placing a building by hand costs: utilities their price, a business the incentive that brings it in ahead of demand. */
 export const placeCost = (kind: BuildingKind) => (isUtility(kind) ? KINDS[kind].cost : Math.max(50_000, KINDS[kind].cost * 5));

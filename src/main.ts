@@ -28,6 +28,7 @@ import { terrainStamps, terrainVersion } from './world/water';
 import { hillStamps, hillVersion } from './world/hills';
 import { foliageVersion } from './world/foliage';
 import { HillMesh } from './render/hillMesh';
+import { MurkMesh } from './render/murkMesh';
 import { buildDistricts } from './render/districtMesh';
 import type { CitizenInfo } from './sim/citizens';
 import { buildZoneGeometry, markingMaterial, roadParts, segmentChunk, TrafficOverlay } from './render/roadMesh';
@@ -253,6 +254,8 @@ view.scene.add(shadows);
 const waterMesh = new WaterMesh(staticMat); // rivers, lakes and the sea: redrawn only where somebody digs or fills
 const water = waterMesh.group;
 view.scene.add(water);
+const murk = new MurkMesh(); // murky water round data centers (in the water's group: it is spread out with the bands from far away)
+water.add(murk.mesh);
 const hillMesh = new HillMesh(toonMaterial()); // raised ground: redrawn only where somebody raises or lowers it
 view.scene.add(hillMesh.group);
 let seenTerrain = terrainVersion, seenHills = hillVersion, seenFoliage = foliageVersion;
@@ -268,6 +271,7 @@ function terrainChanged(): void {
   waterMesh.update();
   hillMesh.update();
   if (shoreMoved) hillMesh.shoreMoved(); // (hills taper at the water's edge)
+  murk.update(world.buildings.values());
   trees.update(world.net, world.buildings, world.version, undefined, bareGround());
   life.updateWater();
   minimap.invalidate();
@@ -452,6 +456,7 @@ world.onChange = () => {
   seenFoliage = foliageVersion;
   waterMesh.update();
   hillMesh.update();
+  murk.update(world.buildings.values());
   trees.update(world.net, world.buildings, world.version, cells, bareGround());
   if (uturnsAt !== world.net.version) {
     if (uturns) { view.scene.remove(uturns); uturns.geometry.dispose(); }

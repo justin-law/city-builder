@@ -35,9 +35,9 @@ const DRIFT = 0.45;
 /** Pollution sources: strength at the source, and reach in metres. */
 const SOURCES: Partial<Record<BuildingKind, [number, number]>> = { factory: [1, 700], warehouse: [0.3, 380], power: [1.2, 900], landfill: [0.9, 600], incinerator: [0.8, 650], sewage: [0.25, 300] };
 /** Ground pollution sources, the same way (it doesn't drift). */
-const GROUND: Partial<Record<BuildingKind, [number, number]>> = { factory: [0.7, 420], warehouse: [0.25, 260], landfill: [1, 480], sewage: [0.35, 260], incinerator: [0.3, 320], power: [0.3, 300], gas: [0.35, 110] };
+const GROUND: Partial<Record<BuildingKind, [number, number]>> = { factory: [0.7, 420], datacenter: [0.15, 260], warehouse: [0.25, 260], landfill: [1, 480], sewage: [0.35, 260], incinerator: [0.3, 320], power: [0.3, 300], gas: [0.35, 110] };
 /** Noise sources. */
-const NOISE: Partial<Record<BuildingKind, [number, number]>> = { factory: [0.5, 260], warehouse: [0.35, 220], power: [0.4, 250], incinerator: [0.4, 250], recycling: [0.3, 200], wind: [0.3, 260], amusement: [0.3, 250] };
+const NOISE: Partial<Record<BuildingKind, [number, number]>> = { factory: [0.5, 260], datacenter: [0.35, 240], warehouse: [0.35, 220], power: [0.4, 250], incinerator: [0.4, 250], recycling: [0.3, 200], wind: [0.3, 260], amusement: [0.3, 250] };
 
 /**
  * Hills stand in the way of smoke and noise. How much of what spreads from (x, y) gets to (px, py): 1 with
@@ -76,6 +76,8 @@ export const SUPPLY: Partial<Record<BuildingKind, Partial<Record<Utility, number
 const ESSENTIAL: Utility[] = ['power', 'water', 'waste'];
 /** What a building draws on each utility: a household is one unit, four jobs are one. */
 const units = (b: Building) => (isUtility(b.kind) ? 0 : b.households + b.jobs / 4);
+/** Buildings that draw far more than their staff would: a data center's servers and cooling (in household units). */
+export const DRAW: Partial<Record<BuildingKind, Partial<Record<Utility, number>>>> = { datacenter: { power: 2500, water: 1200 } };
 
 export const BANDS = ['Low income', 'Middle income', 'High income'] as const;
 /** Property tax multiplier by income band. */
@@ -263,7 +265,7 @@ export class Living {
       if (no) this.noiseField.stamp(c, no[0], no[1], quiet(c));
       const n = units(b), supply = SUPPLY[b.kind];
       for (const k of Object.keys(this.utilities) as Utility[]) {
-        this.utilities[k].demand += n;
+        this.utilities[k].demand += n + (DRAW[b.kind]?.[k] ?? 0);
         this.utilities[k].supply += supply?.[k] ?? 0;
       }
       if (b.kind === 'primary' || b.kind === 'school' || b.kind === 'college') seats[b.kind] += SEATS[b.kind];
