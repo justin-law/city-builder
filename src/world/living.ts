@@ -132,6 +132,12 @@ const tenth = (x: number) => Math.round(x * 10) / 10;
  * households 2 km from downtown reached with ordinary traffic, and then nothing a mayor did showed.)
  */
 export const commutePoints = (trip: number) => Math.max(-15, Math.min(10, 10 - (trip - 180) / 22));
+/**
+ * Desirability points for the traffic past a home's door: 2 per car per 100 m of its street (both ways),
+ * at worst -14. (Counted per length, so a long street isn't marked down for carrying more cars in all.
+ * Streets shorter than 50 m count as 50, so a stub by a junction doesn't read as a jam.)
+ */
+export const streetTrafficPoints = (cars: number, len: number) => -Math.min(14, (cars / Math.max(50, len)) * 100 * 2);
 export const PERK_CAP: Record<Perk, number> = { services: 10, leisure: 12 };
 /** Amenities: how near a home a shop or school has to be (metres, as the crow flies), and the points it adds. */
 export const AMENITIES = { shop: { within: 600, points: 6 }, school: { within: 1200, points: 6 }, primary: { within: 700, points: 4 }, college: { within: 3000, points: 3 } } as const;
@@ -204,6 +210,9 @@ export class Living {
   /** Bumped whenever the pollution field is recomputed (the overlay redraws). */
   version = 0;
   private rng = 4242;
+  /** Segment lengths for the street-traffic part, kept while the network is unchanged. */
+  private segLen = new Map<number, number>();
+  private segLenOf = -1;
 
   constructor(private readonly world: World) {}
 
@@ -314,6 +323,17 @@ export class Living {
     this.version++;
   }
 
+  private lengthOf(id: number): number {
+    const net = this.world.net;
+    if (this.segLenOf !== net.version) { this.segLen.clear(); this.segLenOf = net.version; }
+    let len = this.segLen.get(id);
+    if (len === undefined) {
+      const s = net.segs.get(id);
+      this.segLen.set(id, (len = s ? cubicLength(net.cubic(s)) : 100));
+    }
+    return len;
+  }
+
   /** What a home's desirability is made of (each part is points added to the total). */
   parts(b: Building, inp: { segVolume: Map<number, number>; avgTrip: number }, near: Near): DesireParts {
     const p = centreOf(b), perks = perksAt(p, near);
@@ -324,7 +344,7 @@ export class Living {
       pollution: -55 * Math.min(1, this.pollutionAt(p)),
       ground: -20 * Math.min(1, this.groundAt(p)),
       noise: -14 * Math.min(1, this.noiseAt(p)),
-      traffic: -Math.min(14, (inp.segVolume.get(b.access?.seg ?? -1) ?? 0) * 2),
+      traffic: b.access ? streetTrafficPoints(inp.segVolume.get(b.access.seg) ?? 0, this.lengthOf(b.access.seg)) : 0,
       commute: commutePoints(inp.avgTrip),
       amenities: tenth(within(near.shops, AMENITIES.shop.within) * AMENITIES.shop.points + within(near.schools, AMENITIES.school.within) * AMENITIES.school.points
         + within(near.primaries, AMENITIES.primary.within) * AMENITIES.primary.points + within(near.colleges, AMENITIES.college.within) * AMENITIES.college.points),

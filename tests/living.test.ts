@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { straight } from '../src/net/geometry';
+import { cubicLength, straight } from '../src/net/geometry';
 import { Economy } from '../src/world/economy';
 import { BAND_TAX, UTILITIES } from '../src/world/living';
 import { buildRegion } from '../src/world/region';
@@ -58,7 +58,8 @@ describe('desirability and income', () => {
     const { w, homes } = town();
     w.living.hour(quiet);
     const calm = homes[0].desire!;
-    w.living.hour({ segVolume: new Map([[homes[0].access!.seg, 6]]), avgTrip: 450 });
+    const seg = homes[0].access!.seg, len = cubicLength(w.net.cubic(w.net.segs.get(seg)!));
+    w.living.hour({ segVolume: new Map([[seg, (6 * len) / 100]]), avgTrip: 450 }); // six cars per 100 m
     expect(homes[0].desire!).toBeLessThan(calm - 20);
   });
 });
