@@ -3,6 +3,7 @@ import { bez, cross, dist, segIntersect, type Cubic, type V2 } from './geometry'
 import type { NetSnapshot } from './network';
 import { ROAD_TYPES, dirLanes } from './roadTypes';
 import { indexNet, laneFade, sampleShape, segShape, type SegShape } from './shape';
+import { highwayUturns } from './uturns';
 
 /**
  * A drivable path: either a lane along a segment, or a connection through a
@@ -37,6 +38,8 @@ export interface Piece {
   merge: boolean;
   /** Connections: entering a roundabout from outside it. */
   ringEntry: boolean;
+  /** Connections: turning round at a highway's open end (see uturns.ts). */
+  uturn?: boolean;
 }
 
 /** How a junction resolves who goes first. */
@@ -335,6 +338,32 @@ export function buildLaneGraph(net: NetSnapshot): LaneGraph {
         }
       }
     }
+  }
+  // ---- U-turns where a highway stops in the middle of nowhere (see uturns.ts): each lane of the arriving carriageway
+  // swings round past the end into the same lane, counted from the median, of the carriageway beside it.
+  for (const u of highwayUturns(net)) {
+    const ein = edges[segEdges.get(u.arrive.id)?.[0] ?? -1], eo = edges[segEdges.get(u.depart.id)?.[0] ?? -1];
+    const J = junctions.find((j) => j.node === u.a.id);
+    if (!ein || !eo || !J || ein.out.length) continue;
+    const jid = junctions.indexOf(J), nOut = eo.lanes.length, made: Piece[] = [];
+    for (let i = 0; i < ein.lanes.length; i++) {
+      const src = ein.lanes[i], dst = eo.lanes[Math.min(i, nOut - 1)];
+      const e0 = laneEnd(src), s0 = laneStart(dst);
+      const c = connectionCurve(e0, s0, true), steps = Math.max(8, Math.ceil(dist(c.p0, c.p3) / 2));
+      const pts: Pt[] = [];
+      for (let k = 0; k <= steps; k++) { const q = bez(c, k / steps); pts.push({ x: q.x, y: q.y, h: e0.h + (s0.h - e0.h) * (k / steps) }); }
+      const r = resample(pts);
+      const conn = addPiece({
+        kind: 1, edge: -1, lane: -1, len: Math.max(0.5, r.len), x: r.x, y: r.y, h: r.h, speed: Math.min(pieces[src].speed, curveSpeed(r.x, r.y)), out: [], from: src, to: dst, conflicts: [],
+        junction: jid, prio: MOVE_BONUS.u, phase: 0, merge: false, ringEntry: false, uturn: true,
+      });
+      pieces[src].out.push(conn.id);
+      J.conns.push(conn.id);
+      // (more lanes arriving than leaving: the outer ones merge into the same lane, zip fashion)
+      for (const o of made) if (o.to === dst) { o.conflicts.push(conn.id); conn.conflicts.push(o.id); o.merge = conn.merge = true; }
+      made.push(conn);
+    }
+    ein.out.push(eo.id);
   }
   return { pieces, edges, segEdges, shapes, junctions };
 }

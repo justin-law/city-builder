@@ -1,3 +1,4 @@
+import { highwayUturns, uturnCurve } from '../net/uturns';
 import * as THREE from 'three';
 import { MAP_HALF } from '../config';
 import { bez } from '../net/geometry';
@@ -281,6 +282,11 @@ export class Trees {
         if (s.tunnel && k > n * 0.2 && k < n * 0.8 && n * 3 > 2 * TUNNEL_RAMP) continue; // woods grow over the bore
         const p = bez(c, k / n); mark(p.x, p.y, r);
       }
+    }
+    // (and none on the turnarounds at highways' open ends: see net/uturns.ts)
+    for (const u of highwayUturns(net.snapshot())) {
+      const c = uturnCurve(u);
+      for (let k = 0; k <= 12; k++) { const p = bez(c, k / 12); mark(p.x, p.y, u.arrive.lanes * 2 + 8); }
     }
     for (const b of buildings.values()) {
       const q = lotCorners(b);
