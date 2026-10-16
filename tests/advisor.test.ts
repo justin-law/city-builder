@@ -5,7 +5,7 @@ import { World } from '../src/world/world';
 
 const calm = (over: Partial<Readings> = {}): Readings => ({
   edgeRatio: null, edgeVol: null, edges: [], jNodes: null, jDelay: null, jQueue: null,
-  mood: { approval: 60, parts: { commuters: 60, neighbourhoods: 60, business: 60 }, speedKmh: 40, nearHighway: 0, grief: 0, shops: 0, shopsEmpty: 0, shopsFull: 0 },
+  mood: { approval: 60, parts: { commuters: 60, neighbourhoods: 60, business: 60, surroundings: 60 }, speedKmh: 40, nearHighway: 0, grief: 0, shops: 0, shopsEmpty: 0, shopsFull: 0 },
   cash: 1_000_000, rate: 100, ...over,
 });
 

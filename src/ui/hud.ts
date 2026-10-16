@@ -939,7 +939,7 @@ export class Hud {
       ${row('Property tax', 'property')}${this.world.career ? row('Highway tolls', 'tolls') : ''}${this.world.routes.length ? row('Bus fares', 'fares') : ''}${row('Sales tax', 'sales')}${row('Fuel tax', 'fuel')}${row('Corporate deals', 'deals')}
       ${row('Road upkeep', 'upkeep', true)}${this.world.routes.length ? row('Transit service', 'transit', true) : ''}${row('Construction', 'construction', true)}${row('Buyouts', 'buyouts', true)}
       <tr class="sum"><td>Net</td><td class="n">$${fmt(ledgerNet(e.today))}</td><td class="n">${e.yesterday ? `$${fmt(ledgerNet(e.yesterday))}` : '–'}</td></tr></table>
-      <p class="hint" style="margin-top:8px">Upkeep runs $${fmt(upkeep)} a day for every lane you've ever built. Approval: commuters ${Math.round(e.parts.commuters)}, neighbourhoods ${Math.round(e.parts.neighbourhoods)}, business ${Math.round(e.parts.business)}.</p>`;
+      <p class="hint" style="margin-top:8px">Upkeep runs $${fmt(upkeep)} a day for every lane you've ever built. Approval: commuters ${Math.round(e.parts.commuters)}, neighbourhoods ${Math.round(e.parts.neighbourhoods)}, business ${Math.round(e.parts.business)}, surroundings ${Math.round(e.parts.surroundings)}.</p>`;
   }
 
   /** Online: the region's approval and what is behind it (sent by the server). */
@@ -951,10 +951,11 @@ export class Hud {
     if ($('approval').classList.contains('hidden')) return;
     const m = this.mood ?? this.world.economy.mood(), W = APPROVAL_WEIGHTS, pct = (v: number) => Math.round(v * 100);
     // What each part takes off a perfect score: the biggest of these is the thing to fix first.
-    const lost = { commuters: W.commuters * (100 - m.parts.commuters), neighbourhoods: W.neighbourhoods * (100 - m.parts.neighbourhoods), business: W.business * (100 - m.parts.business) };
+    const sur = m.parts.surroundings ?? 60;
+    const lost = { commuters: W.commuters * (100 - m.parts.commuters), neighbourhoods: W.neighbourhoods * (100 - m.parts.neighbourhoods), business: W.business * (100 - m.parts.business), surroundings: W.surroundings * (100 - sur) };
     const worst = (Object.keys(lost) as (keyof typeof lost)[]).reduce((a, b) => (lost[b] > lost[a] ? b : a));
     const part = (k: keyof typeof lost, name: string, why: string, fix: string) => {
-      const v = Math.round(m.parts[k]);
+      const v = Math.round(k === 'surroundings' ? sur : m.parts[k]);
       return `<div class="part ${v < 40 ? 'bad' : v < 65 ? 'mid' : ''}">
         <div class="top"><span><b>${name}</b>${k === worst && lost[k] >= 5 ? '<span class="drag">Biggest drag</span>' : ''}</span><small><b>${v}</b> of 100</small></div>
         <div class="meter"><i style="width:${v}%"></i></div>
@@ -964,13 +965,22 @@ export class Hud {
     const speed = `Moving traffic averages <b>${Math.round(m.speedKmh)} km/h</b>. ${APPROVAL.fastKmh} km/h or more is full marks; ${APPROVAL.slowKmh} or less scores nothing.`;
     const homes = `<b>${pct(m.nearHighway)}%</b> of homes are within ${APPROVAL.highwayNear} m of a highway or ramp${hw ? ` (−${hw} points)` : ''}.${grief ? ` Homes demolished lately cost another <b>${grief}</b>; that fades by itself over a few days.` : ' No hard feelings over demolished homes.'}`;
     const one = (n: number, a: string, b: string) => (n === 1 ? a : b);
+    // Surroundings: the average home's desirability, and its biggest pluses and minuses (points on that home's score).
+    const DP: Record<string, string> = { pollution: 'smog', ground: 'dirty ground', noise: 'noise', traffic: 'traffic outside', commute: 'the commute', amenities: 'shops and schools', services: 'police, fire and health', leisure: 'parks and leisure', utilities: 'power, water and sewage' };
+    const hp = m.homes?.parts as Record<string, number> | undefined;
+    const minus = hp ? Object.entries(DP).filter(([k]) => (hp[k] ?? 0) <= -1).sort((a, b) => hp[a[0]] - hp[b[0]]).slice(0, 3).map(([k, n]) => `${n} <b>−${Math.abs(Math.round(hp[k]))}</b>`) : [];
+    const plus = hp ? Object.entries(DP).filter(([k]) => (hp[k] ?? 0) >= 1).sort((a, b) => hp[b[0]] - hp[a[0]]).slice(0, 3).map(([k, n]) => `${n} <b>+${Math.round(hp[k])}</b>`) : [];
+    const surroundings = m.homes
+      ? `The average home scores <b>${Math.round(m.homes.desire)}</b> for desirability (as in the Desirability view).${minus.length ? ` Costing it most: ${minus.join(', ')}.` : ''}${plus.length ? ` Helping: ${plus.join(', ')}.` : ''}`
+      : 'How desirable the average home is: clean air, quiet, and parks, shops and services nearby. Scored every game hour.';
     const shops = m.shops
       ? `Of ${m.shops} businesses with customer parking, <b>${m.shopsEmpty}</b> ${one(m.shopsEmpty, 'has nobody in it', 'have nobody in them')} and <b>${m.shopsFull}</b> ${one(m.shopsFull, 'has a full car park', 'have full car parks')} (counted between 9 am and 9 pm).`
       : 'Counted between 9 am and 9 pm: how many businesses have customers, and room for more.';
     const html = `<h3>Approval</h3>
-      <div class="row"><span class="big${m.approval < 35 ? ' low' : ''}">${Math.round(m.approval)}%</span><span class="hint" style="max-width:68%;text-align:right">${this.mood ? 'One figure for the whole region, shared by every mayor.' : 'How content your residents are.'} It follows the three scores below.</span></div>
+      <div class="row"><span class="big${m.approval < 35 ? ' low' : ''}">${Math.round(m.approval)}%</span><span class="hint" style="max-width:68%;text-align:right">${this.mood ? 'One figure for the whole region, shared by every mayor.' : 'How content your residents are.'} It follows the four scores below.</span></div>
       ${part('commuters', 'Commuters', speed, 'Open <b>Views</b> and pick Traffic to find the red roads. Give them another lane or a second way round, put lights or a roundabout on junctions where cars queue, join highways to the streets with ramps, and run a bus along the busiest roads.')}
       ${part('neighbourhoods', 'Neighbourhoods', homes, `Keep highways and ramps ${APPROVAL.highwayNear} m or more from housing: route them past homes, not through them, and do not zone homes beside one. Bulldozing a home with people in it costs most; build round them.`)}
+      ${part('surroundings', 'Surroundings', surroundings, 'Open <b>Views</b> and look at Desirability, Pollution and Noise. Keep smoke and heavy traffic away from homes (and upwind of them), and put parks, shops, schools and services within reach of every neighbourhood.')}
       ${part('business', 'Business', shops, m.shopsFull > m.shopsEmpty
         ? 'Customers cannot park. Zone more commercial land to spread them out, and run a bus route past the busy shops so fewer arrive by car.'
         : 'Shops are short of customers. Zone homes within a short drive, and make sure each shop is on a road that connects to them.')}
@@ -1029,7 +1039,7 @@ export class Hud {
     this.renderInsight();
     $('approvalStat').dataset.tip = this.money
       ? `Approval: how content the region's residents are, out of 100%. It follows traffic speed, homes beside highways or lost to bulldozers, and whether customers can reach the shops. The city grows faster when it is high. Click for what is behind it.`
-      : `Approval: how content residents are, out of 100%. Commuters ${Math.round(e.parts.commuters)} (traffic speed), neighbourhoods ${Math.round(e.parts.neighbourhoods)} (homes by highways, demolitions), business ${Math.round(e.parts.business)} (customers reaching shops). The city grows faster when it is high; below 25% the council blocks highways. Click for what is behind it.`;
+      : `Approval: how content residents are, out of 100%. Commuters ${Math.round(e.parts.commuters)} (traffic speed), neighbourhoods ${Math.round(e.parts.neighbourhoods)} (homes by highways, demolitions), business ${Math.round(e.parts.business)} (customers reaching shops), surroundings ${Math.round(e.parts.surroundings)} (how desirable homes are). The city grows faster when it is high; below 25% the council blocks highways. Click for what is behind it.`;
     $('influenceStat').dataset.tip = `Influence: your standing in the region. You earn ${INFLUENCE.perHour} an hour while playing (more as your town moves up tiers), and more from goals. It is spent on claiming plots (${INFLUENCE.plot} for the second, rising with each) and on any change downtown (${INFLUENCE.downtownChange} each).`;
     $('cashBtn').dataset.tip = this.money ? 'Your treasury, and what it gains or loses in an hour of real time. Click for the ledger.' : 'The city treasury, and yesterday\'s balance. Click for the ledger.';
     const c = this.world.career;

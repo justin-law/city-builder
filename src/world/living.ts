@@ -332,14 +332,18 @@ export class Living {
     const all = [...this.world.buildings.values()];
     const near = nearOf(all);
     const bands = [0, 0, 0];
-    let sum = 0, homes = 0;
+    let sum = 0, homes = 0, people = 0;
     const water = this.coverage('water');
+    const avg: Record<string, number> = {};
     for (const b of all) {
       if (b.kind === 'farm') { b.harvest = harvest(water, this.groundAt(centreOf(b))); continue; }
       if (!isHome(b.kind)) continue;
       const parts = this.parts(b, inp, near);
       const d = Math.max(0, Math.min(100, Object.values(parts).reduce((a, x) => a + x, 0)));
       b.desire = Math.round(d);
+      for (const [k, v] of Object.entries(parts)) avg[k] = (avg[k] ?? 0) + v * b.households;
+      avg.total = (avg.total ?? 0) + d * b.households;
+      people += b.households;
       let band = b.wealth ?? 1;
       // Households don't all move at once: a few homes change hands each hour, one band at a time.
       if (this.rnd() < 0.15) {
@@ -352,5 +356,10 @@ export class Living {
     }
     this.bands = bands;
     this.desirability = homes ? sum / homes : 60;
+    // What the average household's surroundings come to (the desirability the map views show), for approval.
+    if (people) {
+      const parts = Object.fromEntries(Object.entries(avg).filter(([k]) => k !== 'total').map(([k, v]) => [k, v / people])) as unknown as DesireParts;
+      this.world.economy.homes = { desire: avg.total / people, parts };
+    } else this.world.economy.homes = null;
   }
 }
