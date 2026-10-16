@@ -4,7 +4,7 @@ import { indexNet, sampleShape, segShape } from '../net/shape';
 import { APARTMENT_FORMS, blocked, centreOf, forceNextStyle, isHome, planBuilding, TOWER_FORMS, type BuildingKind } from './buildings';
 import type { World } from './world';
 import { SEATS, UTILITIES } from './living';
-import { frontageOf, GAP_EDGE, widestFit } from './infill';
+import { deepLot, frontageOf, GAP_EDGE, widestFit } from './infill';
 import { DOWNTOWN, Plots, splitAtPlotBorders } from './plots';
 import { setZone, zoneable } from './zoning';
 import { mapId } from './maps';
@@ -32,7 +32,7 @@ function locate(): void {
 }
 const atGate = (n: { x: number; y: number }) => GATES.some((g) => Math.hypot(g.x - n.x, g.y - n.y) < 2);
 /** Bump when the downtown's design changes: a saved region with an older one is rebuilt once (see rebuildDowntown). */
-export const DOWNTOWN_DESIGN = 4; // (4: as 3, with the gaps filled in by shopfronts, walk-ups and terraces) // (3: the same plan as 2, rebuilt with the wider range of towers and apartment blocks)
+export const DOWNTOWN_DESIGN = 5; // (5: lots reaching to the middle of each block, wall to wall, and built over: see lotfill.ts) // (4: as 3, with the gaps filled in by shopfronts, walk-ups and terraces) // (3: the same plan as 2, rebuilt with the wider range of towers and apartment blocks)
 
 /**
  * Downtown, as it stands on day one. It is built to work on its own and to
@@ -75,11 +75,16 @@ function buildDowntown(w: World): void {
         const tower = far < 170 || (far < 480 && slot % (far < 330 ? 2 : 3) === 0);
         slot++;
         // Three towers in four are real ones, until every kind has been built once; after that, one in two.
-        if (tower) forceNextStyle(towers < towerForms.length * 4 / 3 ? (towers % 4 === 3 ? 'filler' : pair(towerForms[(towers - Math.floor(towers / 4)) % towerForms.length])) : null);
-        else forceNextStyle(pair(blockForms[blocks % blockForms.length]));
-        const b = planBuilding(net, tower ? 'tower' : 'apartments', seg, t, side, 4000 + k++ * 7919);
+        const want = towers < towerForms.length * 4 / 3 ? (towers % 4 === 3 ? 'filler' : pair(towerForms[(towers - Math.floor(towers / 4)) % towerForms.length])) : null;
+        if (tower) forceNextStyle(want); else forceNextStyle(pair(blockForms[blocks % blockForms.length]));
+        // Inside the grid, a lot takes its whole 60 m of frontage and reaches the middle of the block (see deepLot);
+        // facing out from the ring, where the land beyond is the region's, it keeps the standard lot.
+        const kind = tower ? 'tower' : 'apartments', seed = 4000 + k++ * 7919, std = planBuilding(net, kind, seg, t, side, seed);
+        const c = centreOf(std), inGrid = c.x > XS[0] && c.x < XS[6] && c.y > YS[0] && c.y < YS[6];
+        if (tower) forceNextStyle(want); else forceNextStyle(pair(blockForms[blocks % blockForms.length]));
+        const b = inGrid ? deepLot(net, kind, seg, t, side, 58, seed, [...w.buildings.values()]) : blocked(net, std, w.buildings.values()) ? null : std;
         forceNextStyle(null);
-        if (blocked(net, b, w.buildings.values())) continue;
+        if (!b) continue;
         w.place(b);
         if (tower) towers++; else blocks++;
       }

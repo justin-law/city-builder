@@ -7,6 +7,7 @@ import { onHill } from './hills';
 import { add, bez, dist, mul, right, tangent, type Cubic, type V2 } from '../net/geometry';
 import type { RoadNetwork, RSeg } from '../net/network';
 import { ROAD_TYPES } from '../net/roadTypes';
+import { fillLot } from './lotfill';
 
 export type BuildingKind = 'house' | 'rowhouse' | 'apartments' | 'megamart' | 'office' | 'tower' | 'strip' | 'shops' | 'burger' | 'gas' | 'school' | 'warehouse' | 'factory' | 'power' | 'waterworks' | 'landfill' | 'smalloffice' | 'storefront' | 'walkup' | 'police' | 'fire' | 'hospital' | 'cemetery' | 'park' | 'sportsfield' | 'stadium' | 'cinema' | 'amusement' | 'parking' | 'parkinglarge' | 'garage'
   | 'sewage' | 'wind' | 'solar' | 'hydro' | 'recycling' | 'incinerator' | 'primary' | 'college' | 'farm' | 'datacenter'
@@ -38,6 +39,18 @@ export const FLEXIBLE: Partial<Record<BuildingKind, { minW: number; maxW: number
   storefront: { minW: 10, maxW: 40, minD: 13 }, walkup: { minW: 12, maxW: 40, minD: 19 },
   house: { minW: 12, maxW: 18, minD: 32 }, // (a house on a narrow lot is a smaller house: see houseLayout)
   farm: { minW: 140, maxW: 420, minD: 120, maxD: 360 }, // (from a smallholding to a big spread: see FARM_SIZES)
+};
+
+/**
+ * City kinds that growth may build on a bigger lot than their standard one, to fill a block (see deepLot in
+ * infill.ts): up to these sizes, wide enough to take the frontage between two neighbours and deep enough to
+ * meet the lots from the street behind. The layout is drawn at its usual size and the rest of the lot built on
+ * (see lotfill.ts).
+ */
+export const DEEP: Partial<Record<BuildingKind, { maxW: number; maxD: number }>> = {
+  tower: { maxW: 72, maxD: 72 }, apartments: { maxW: 66, maxD: 66 },
+  shops: { maxW: 52, maxD: 50 }, smalloffice: { maxW: 52, maxD: 56 },
+  storefront: { maxW: 40, maxD: 46 }, walkup: { maxW: 40, maxD: 46 },
 };
 
 /** The sizes a farm comes in (w x d, metres), biggest first: growth takes the biggest that fits the land. */
@@ -269,9 +282,9 @@ function downtownFiller(b: Building, rnd: () => number, force?: boolean): boolea
     b.jobs = 15;
     return true;
   }
-  if (r < 0.5) { // surface lot
-    const n = b.spaces.length;
-    stallRows(b, -b.w / 2 + 2, b.w / 2 - 2, 2, b.d - 2);
+  if (r < 0.5) { // surface lot (a standard lot's worth at most: on a deeper one, the back of the lot is built on, see lotfill.ts)
+    const n = b.spaces.length, pw = Math.min(b.w, KINDS.tower.w), pd = Math.min(b.d, KINDS.tower.d);
+    stallRows(b, -b.w / 2 + 2, -b.w / 2 + pw - 2, 2, pd - 2);
     parkCars(b, rnd, n, 0.7);
     b.blocks.push({ u: -b.w / 2 + 5, v: 3.5, w: 2.4, d: 2.4, h: 2.6, color: '#e8e2d4', roof: 'flat', plain: true }); // pay booth
     b.jobs = 4;
@@ -1606,8 +1619,11 @@ function storefrontLayout(b: Building, rnd: () => number): void {
     b.sign = { text: name, bg, fg };
   }
   b.jobs = Math.round(n * (sign ? 3 : 4.5));
+  // On a lot deeper than a shopfront needs, the stores run back in a lower wing (stock rooms, a workshop), leaving the yard behind.
+  const yard = deep && b.d > 34 ? b.d - 12 : 15;
+  if (yard > 15) b.blocks.push({ u: 0, v: (15 + yard) / 2, w: b.w - 1.6, d: yard - 15.4, h: 3.6 + ((rnd() * 2) | 0) * 3.2, color: pick(BRICK), roof: 'flat', plain: true });
   if (deep) {
-    b.paved.push({ u: 0, v: (15 + b.d) / 2, w: b.w - 2, d: b.d - 16, noApron: true });
+    b.paved.push({ u: 0, v: (yard + b.d) / 2, w: b.w - 2, d: b.d - yard - 1, noApron: true });
     for (let u = -b.w / 2 + 3; u <= b.w / 2 - 3; u += 3.2) b.spaces.push(localSpace(b, u, b.d - 4, 1));
   }
   underground(b, n * 2, 0, b.d - 2); // (and the lane behind takes the rest)
@@ -1634,9 +1650,16 @@ function walkupLayout(b: Building, rnd: () => number): void {
     if (rnd() < 0.4) b.blocks.push({ u: u - 1, v: vc + 1, w: 2.4, d: 2.4, h: 3.2, y0: h + 1, color: '#8a5a3c', plain: true }); // a roof tank
     homes += Math.max(2, Math.round((fw / 7) * floors * 0.7));
   }
+  // On a deep lot the house runs back in a rear wing (more flats), leaving a yard behind.
+  const back = vc + bd / 2, yard = b.d > 34 ? b.d - 12 : back;
+  if (yard > back + 6) {
+    const floors = 2 + ((rnd() * 2) | 0);
+    b.blocks.push({ u: 0, v: (back + yard) / 2, w: b.w - 1.6, d: yard - back - 0.4, h: floors * 3.2, color: pick(BRICK), roof: 'flat' });
+    homes += Math.max(1, Math.round(((b.w - 1.6) * (yard - back)) / 90 * floors * 0.5));
+  }
   b.households = homes;
   if (b.d >= 24) {
-    b.paved.push({ u: 0, v: (vc + bd / 2 + b.d) / 2 + 0.5, w: b.w - 2, d: b.d - vc - bd / 2 - 1, noApron: true });
+    b.paved.push({ u: 0, v: (yard + b.d) / 2 + 0.5, w: b.w - 2, d: b.d - yard - 1, noApron: true });
     for (let u = -b.w / 2 + 3; u <= b.w / 2 - 3; u += 3.2) b.spaces.push(localSpace(b, u, b.d - 4, 1));
   }
   underground(b, Math.ceil(homes * 0.6), 0, b.d - 2);
@@ -2151,9 +2174,16 @@ export function setNextBuildingId(n: number): void {
   nextBuildingId = Math.max(nextBuildingId, n);
 }
 
+/** The lot frame planBuilding would give a w x d lot at t on this side of seg, with no layout: enough for blocked(). */
+export function lotAt(net: RoadNetwork, kind: BuildingKind, seg: RSeg, t: number, side: 1 | -1, w: number, d: number): Building {
+  const tg = tangent(net.cubic(seg), t), p = net.pointAt(seg, t), n = mul(right(tg), side);
+  const o = add(p, mul(n, net.halfWidth(seg) + 2)), u = side === 1 ? { x: -tg.x, y: -tg.y } : tg;
+  return { id: 0, kind, ox: o.x, oy: o.y, ux: u.x, uy: u.y, vx: n.x, vy: n.y, w, d, access: null, spaces: [], blocks: [], paved: [], households: 0, jobs: 0 };
+}
+
 /** Plan a building facing road segment `seg` at parameter t, on the given side. */
 export function planBuilding(net: RoadNetwork, kind: BuildingKind, seg: RSeg, t: number, side: 1 | -1, seed: number, size?: { w: number; d: number }): Building {
-  const info = size && FLEXIBLE[kind] ? { ...KINDS[kind], ...size } : KINDS[kind]; // (only the flexible kinds can be built to a size)
+  const info = size && (FLEXIBLE[kind] || DEEP[kind]) ? { ...KINDS[kind], ...size } : KINDS[kind]; // (only the flexible and deep kinds can be built to a size)
   const c = net.cubic(seg);
   const tg = tangent(c, t);
   const p = net.pointAt(seg, t);
@@ -2168,6 +2198,7 @@ export function planBuilding(net: RoadNetwork, kind: BuildingKind, seg: RSeg, t:
   let s = mixSeed(seed);
   const rnd = () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296);
   info.layout(b, rnd, seed);
+  fillLot(b, rnd); // (city kinds: build on the open ground the layout leaves)
   if ((kind === 'shops' || kind === 'storefront' || kind === 'walkup' || kind === 'apartments' || kind === 'tower') && (seg.type === 'street' || seg.type === 'avenue')) kerbside(b);
   return b;
 }

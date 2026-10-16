@@ -4,7 +4,7 @@ import { centreOf, isSchool, isUtility } from '../src/world/buildings';
 import { mapId, seaEntries, setMap } from '../src/world/maps';
 import { fromLonLat, toLonLat } from '../src/world/nyc';
 import { PLOT, plotsOnSharedRoads } from '../src/world/plots';
-import { buildNYC, buildRegion, DOWNTOWN } from '../src/world/region';
+import { buildNYC, buildRegion, DOWNTOWN, DOWNTOWN_DESIGN } from '../src/world/region';
 import { fromSave, migrate, toSave, type SaveData } from '../src/world/save';
 import { coarseWater, waterDepth, waterTiles } from '../src/world/water';
 import { World } from '../src/world/world';
@@ -84,13 +84,14 @@ describe('the New York map', () => {
   it('starts with Midtown on Manhattan, regional avenues across the boroughs, and land to claim along them', () => {
     const w = new World();
     buildNYC(w);
-    expect(w.buildings.size).toBeGreaterThan(300);
+    expect(w.buildings.size).toBeGreaterThan(200);
+    expect(w.downtownDesign).toBe(DOWNTOWN_DESIGN); // (already the current design: the once-only rebuild of an older downtown never runs on it)
     for (const b of w.buildings.values()) {
       const c = centreOf(b);
       expect(waterDepth(c.x, c.y)).toBeLessThan(0);
       if (!isUtility(b.kind) && !isSchool(b.kind)) expect(Math.hypot(c.x - DOWNTOWN.x, c.y - DOWNTOWN.y)).toBeLessThan(800);
     }
-    expect(w.buildings.size - [...w.buildings.values()].filter((b) => isUtility(b.kind) || isSchool(b.kind)).length).toBeGreaterThan(300);
+    expect(w.buildings.size - [...w.buildings.values()].filter((b) => isUtility(b.kind) || isSchool(b.kind)).length).toBeGreaterThan(200);
     expect([...w.buildings.values()].filter((b) => isUtility(b.kind)).length).toBeGreaterThanOrEqual(4);
     const bridges = [...w.net.segs.values()].filter((s) => s.bridge);
     expect(bridges.length).toBeGreaterThan(5); // the Hudson, the East River, the Harlem, the Narrows, the Kill, the Hackensack...

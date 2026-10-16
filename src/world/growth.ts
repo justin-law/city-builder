@@ -2,12 +2,12 @@ import { dist, mul, right, tangent, type V2 } from '../net/geometry';
 import type { RSeg } from '../net/network';
 import { ROAD_TYPES } from '../net/roadTypes';
 import { MAP_HALF } from '../config';
-import { blocked, brandName, brandOf, type Building, type BuildingKind, centreOf, curveSamples, isHome, isIndustry, KINDS, planBuilding, setTowerScale, FARM_SIZES, farmScale } from './buildings';
+import { blocked, DEEP, brandName, lotAt, brandOf, type Building, type BuildingKind, centreOf, curveSamples, isHome, isIndustry, KINDS, planBuilding, setTowerScale, FARM_SIZES, farmScale } from './buildings';
 import { FARM_GROUND_MAX } from './living';
 import type { World } from './world';
 import { isCommercial, ZONE_ORDER, ZONES, zoneAllows, zoneOf, type ZoneId } from './zoning';
 import { layPod } from './suburb';
-import { fillGap, GAP_FILLER } from './infill';
+import { deepLot, fillGap, GAP_FILLER, slotFree } from './infill';
 import { indexNet } from '../net/shape';
 
 /** What the growth model needs from the simulation and the treasury each hour. */
@@ -303,9 +303,13 @@ export class Growth {
 
   // ------------------------------------------------------------ placement
 
-  /** Random frontage candidates on roads of the given types. */
-  /** Random frontage candidates on roads of the given types, on sides whose zone passes `zone` (if given). */
-  private *frontage(types: Set<string>, tries: number, near?: V2, radius = Infinity, zone?: (z: ZoneId | undefined) => boolean, need = 0, pitch?: (z: ZoneId | undefined) => number): Generator<{ seg: RSeg; t: number; side: 1 | -1; zone?: ZoneId }> {
+  /**
+   * Random frontage candidates on roads of the given types, on sides whose zone passes `zone` (if given).
+   * With `even`, the frontage is shared out in equal slots (as many lots of `pitch` as fit, and the leftover
+   * spread between them, not left at the end), and `slot` is each one's width: city lots that take the whole
+   * slot meet their neighbours wall to wall.
+   */
+  private *frontage(types: Set<string>, tries: number, near?: V2, radius = Infinity, zone?: (z: ZoneId | undefined) => boolean, need = 0, pitch?: (z: ZoneId | undefined) => number, even = false): Generator<{ seg: RSeg; t: number; side: 1 | -1; zone?: ZoneId; slot: number }> {
     const net = this.world.net;
     const sides: { seg: RSeg; side: 1 | -1; len: number }[] = [];
     // With `need` (the width of what is to be built), sides are picked by how much frontage is still free,
@@ -329,9 +333,9 @@ export class Growth {
       const z = zoneOf(seg, side), w = pitch?.(z) ?? 0, full = dist(net.cubic(seg).p0, net.cubic(seg).p3);
       // With a lot width, lots sit on a grid along the road, side by side: dropped at random they leave gaps
       // a little too small for anything, and a street is "full" at two thirds of what it could hold.
-      const slots = w > 0 ? Math.floor((full - 2 * EDGE) / w) : 0;
-      const t = slots > 0 ? (EDGE + (Math.floor(this.rnd() * slots) + 0.5) * w) / full : 0.08 + this.rnd() * 0.84;
-      yield { seg, t, side, zone: z };
+      const slots = w > 0 ? Math.floor((full - 2 * EDGE) / w) : 0, sw = even && slots > 0 ? (full - 2 * EDGE) / slots : w;
+      const t = slots > 0 ? (EDGE + (Math.floor(this.rnd() * slots) + 0.5) * sw) / full : 0.08 + this.rnd() * 0.84;
+      yield { seg, t, side, zone: z, slot: sw };
     }
   }
 
@@ -528,17 +532,25 @@ export class Growth {
     const classicStreet = dense || kind === 'shops' || kind === 'storefront' || kind === 'smalloffice' || kind === 'school' || kind === 'primary';
     const types = this.world.zoningRules === 'open' || classicStreet ? new Set(['stroad', 'avenue', 'street']) : new Set(['stroad', 'avenue']);
     const ramps = this.rampNodes();
-    let best: { b: Building; score: number } | null = null;
+    let best: { b: Building; score: number; lot?: { seg: RSeg; t: number; side: 1 | -1; slot: number; seed: number; nb: Building[] } } | null = null;
     const civic = kind === 'school' || kind === 'primary';
     const allowed = civic ? undefined : (z: ZoneId | undefined) => (!only || z === only) && zoneAllows(z, kind);
-    for (const { seg, t, side } of this.frontage(types, 40, near, radius, allowed, civic ? 0 : KINDS[kind].w * 0.9, civic ? undefined : () => KINDS[kind].w + 2)) {
+    // City kinds share the frontage out in equal lots, wall to wall, each as deep as the block allows (see deepLot);
+    // the rest keep their standard lot, a couple of metres from the next.
+    const city = !!DEEP[kind];
+    for (const { seg, t, side, slot } of this.frontage(types, 40, near, radius, allowed, civic ? 0 : KINDS[kind].w * 0.9, civic ? undefined : () => KINDS[kind].w + (city ? 0 : 2), city)) {
       if ((kind === 'shops' || kind === 'storefront') && seg.type === 'stroad') continue; // shop rows want a walkable street
-      const b = planBuilding(w.net, kind, seg, t, side, seed ?? (this.rnd() * 1e9) | 0);
+      const sd = seed ?? (this.rnd() * 1e9) | 0;
+      const front = planFront(w.net, seg, t, side);
+      if (!inMap(front) || (near && dist(front, near) > radius)) continue;
+      if (dense && w.districts.has(front.x, front.y, 'noHighrise')) continue; // (a district's high-rise ban)
+      const nb = this.nearby(front, 300);
+      // (a city lot is only sized, laid out and filled once the best site is chosen: here the quick test of whether one fits)
+      if (city && !slotFree(w.net, kind, seg, t, side, slot, nb)) continue;
+      const b = city ? lotAt(w.net, kind, seg, t, side, KINDS[kind].w, KINDS[kind].d) : planBuilding(w.net, kind, seg, t, side, sd);
+      if (!this.landOk(b)) continue;
       const c = { x: b.ox, y: b.oy };
-      if (!inMap(c) || (near && dist(c, near) > radius) || !this.landOk(b)) continue;
-      if (dense && w.districts.has(c.x, c.y, 'noHighrise')) continue; // (a district's high-rise ban)
-      const nb = this.nearby(c, 300);
-      if (blocked(w.net, b, nb)) continue;
+      if (!city && blocked(w.net, b, nb)) continue;
       let score = seg.type === 'stroad' ? 1 : 0.5;
       score += Math.min(1, (this.segVolume.get(seg.id) ?? 0) / 6);
       if (dense) score += Math.min(1.5, nb.filter((o) => o.kind === 'tower' || o.kind === 'apartments').length * 0.25); // downtowns cluster
@@ -550,11 +562,13 @@ export class Growth {
       } else if (nb.some((o) => o.kind === kind)) score -= 1.2;
       if (kind === 'office' && ramps.some((r) => dist(r, c) < 900)) score += 0.8;
       score += this.rnd() * 0.3;
-      if (!best || score > best.score) best = { b, score };
+      if (!best || score > best.score) best = { b, score, lot: city ? { seg, t, side, slot, seed: sd, nb } : undefined };
     }
     if (!best) return null;
-    w.place(best.b);
-    return best.b;
+    const l = best.lot, b = l ? deepLot(w.net, kind, l.seg, l.t, l.side, l.slot, l.seed, l.nb) : best.b;
+    if (!b) return null;
+    w.place(b);
+    return b;
   }
 
   /**
@@ -717,6 +731,12 @@ export class Growth {
   decline(id: number): void {
     this.deals = this.deals.filter((x) => x.id !== id);
   }
+}
+
+/** Where planBuilding puts the front of a lot at t on this side of seg (its ox, oy). */
+function planFront(net: World['net'], seg: RSeg, t: number, side: 1 | -1): V2 {
+  const tg = tangent(net.cubic(seg), t), p = net.pointAt(seg, t), n = mul(right(tg), side), e = net.halfWidth(seg) + 2;
+  return { x: p.x + n.x * e, y: p.y + n.y * e };
 }
 
 function inMap(p: V2): boolean {
