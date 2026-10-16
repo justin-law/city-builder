@@ -210,6 +210,11 @@ export class Living {
   /** Bumped whenever the pollution field is recomputed (the overlay redraws). */
   version = 0;
   private rng = 4242;
+  /**
+   * Each town's average household desirability and its parts, from the last hour (keyed by the player
+   * whose land the homes are on; '' outside the shared region, and for homes on land nobody holds).
+   */
+  towns = new Map<string, { households: number; desire: number; parts: DesireParts }>();
   /** Segment lengths for the street-traffic part, kept while the network is unchanged. */
   private segLen = new Map<number, number>();
   private segLenOf = -1;
@@ -385,6 +390,7 @@ export class Living {
     let sum = 0, homes = 0, people = 0;
     const water = this.coverage('water');
     const avg: Record<string, number> = {};
+    const plots = this.world.plots, byTown = new Map<string, Record<string, number>>();
     for (const b of all) {
       if (b.kind === 'farm') { b.harvest = harvest(water, this.groundAt(centreOf(b))); continue; }
       if (!isHome(b.kind)) continue;
@@ -393,6 +399,10 @@ export class Living {
       b.desire = Math.round(d);
       for (const [k, v] of Object.entries(parts)) avg[k] = (avg[k] ?? 0) + v * b.households;
       avg.total = (avg.total ?? 0) + d * b.households;
+      const who = plots ? plots.ownerAt(centreOf(b)) ?? '' : '';
+      const t = byTown.get(who) ?? byTown.set(who, { households: 0, total: 0 }).get(who)!;
+      for (const [k, v] of Object.entries(parts)) t[k] = (t[k] ?? 0) + v * b.households;
+      t.total += d * b.households; t.households += b.households;
       people += b.households;
       let band = b.wealth ?? 1;
       // Households don't all move at once: a few homes change hands each hour, one band at a time.
@@ -405,6 +415,8 @@ export class Living {
       sum += d; homes++;
     }
     this.bands = bands;
+    this.towns = new Map([...byTown].filter(([, t]) => t.households > 0).map(([who, { households, total, ...parts }]) =>
+      [who, { households, desire: total / households, parts: Object.fromEntries(Object.entries(parts).map(([k, v]) => [k, v / households])) as unknown as DesireParts }]));
     this.desirability = homes ? sum / homes : 60;
     // What the average household's surroundings come to (the desirability the map views show), for approval.
     if (people) {

@@ -205,17 +205,22 @@ export function happiness(world: World, segVolume: Map<number, number>, avgTrip:
 }
 
 /** Each part of desirability: how it is named, the best and worst it can be, and what to do about it. */
-const PARTS: { k: Exclude<keyof DesireParts, 'base'>; name: string; best: number; worst: number; fix: string }[] = [
-  { k: 'pollution', name: 'Clean air', best: 0, worst: -55, fix: 'Homes downwind (east) of factories, power plants, landfills or a highway breathe their smoke. Zone homes upwind, or put the industry further off. <b>Views, Pollution</b> shows where.' },
-  { k: 'ground', name: 'Clean ground', best: 0, worst: -20, fix: 'Landfills, industry and homes without a sewage works soil the ground nearby. Build a sewage works, and keep landfills away from homes. <b>Views, Ground</b> shows where.' },
-  { k: 'noise', name: 'Quiet', best: 0, worst: -14, fix: 'Highways, busy stroads, industry and wind turbines are loud. Keep homes back from them, or calm the traffic in a district. <b>Views, Noise</b> shows where.' },
-  { k: 'traffic', name: 'Quiet streets', best: 0, worst: -14, fix: 'Through traffic on residential streets. Give it a faster way round on an avenue or highway, so the homes\' own streets stay quiet.' },
-  { k: 'commute', name: 'Commute', best: 10, worst: -15, fix: 'Long trips. Fix the jams (<b>Views, Traffic</b>), and zone jobs nearer to homes.' },
-  { k: 'amenities', name: 'Shops and schools', best: 12, worst: 0, fix: `A shop within ${metres(AMENITIES.shop.within)} and a high school within ${metres(AMENITIES.school.within)} add up to ${AMENITIES.shop.points} each, a primary school within ${metres(AMENITIES.primary.within)} up to ${AMENITIES.primary.points}: the nearer, the more. Zone some commercial frontage near the homes, and build schools.` },
-  { k: 'services', name: 'Police, fire, health', best: PERK_CAP.services, worst: 0, fix: `Build police and fire stations (they reach ${metres(PERKS.police!.within)}) and a hospital (${metres(PERKS.hospital!.within)}) near the homes: the nearer, the more they count. <b>Views, Services</b> shows the gaps.` },
-  { k: 'leisure', name: 'Parks and fun', best: PERK_CAP.leisure, worst: -6, fix: `A park within ${metres(PERKS.park!.within)} does the most. Sports fields, a cinema and the bigger attractions reach further. <b>Views, Leisure</b> shows the gaps.` },
-  { k: 'utilities', name: 'Power, water, waste', best: 0, worst: -35, fix: 'Demand is running ahead of supply. Build another power plant, waterworks or landfill (Services, in the Build menu).' },
+const PARTS: { k: Exclude<keyof DesireParts, 'base'>; name: string; best: number; worst: number; fix: string; drag: string }[] = [
+  { k: 'pollution', name: 'Clean air', best: 0, worst: -55, fix: 'Homes downwind (east) of factories, power plants, landfills or a highway breathe their smoke. Zone homes upwind, or put the industry further off. <b>Views, Pollution</b> shows where.', drag: 'smog' },
+  { k: 'ground', name: 'Clean ground', best: 0, worst: -20, fix: 'Landfills, industry and homes without a sewage works soil the ground nearby. Build a sewage works, and keep landfills away from homes. <b>Views, Ground</b> shows where.', drag: 'dirty ground' },
+  { k: 'noise', name: 'Quiet', best: 0, worst: -14, fix: 'Highways, busy stroads, industry and wind turbines are loud. Keep homes back from them, or calm the traffic in a district. <b>Views, Noise</b> shows where.', drag: 'noise' },
+  { k: 'traffic', name: 'Quiet streets', best: 0, worst: -14, fix: 'Through traffic on residential streets. Give it a faster way round on an avenue or highway, so the homes\' own streets stay quiet.', drag: 'traffic in the streets' },
+  { k: 'commute', name: 'Commute', best: 10, worst: -15, fix: 'Long trips. Fix the jams (<b>Views, Traffic</b>), and zone jobs nearer to homes.', drag: 'the commute' },
+  { k: 'amenities', name: 'Shops and schools', best: 12, worst: 0, fix: `A shop within ${metres(AMENITIES.shop.within)} and a high school within ${metres(AMENITIES.school.within)} add up to ${AMENITIES.shop.points} each, a primary school within ${metres(AMENITIES.primary.within)} up to ${AMENITIES.primary.points}: the nearer, the more. Zone some commercial frontage near the homes, and build schools.`, drag: 'too few shops and schools nearby' },
+  { k: 'services', name: 'Police, fire, health', best: PERK_CAP.services, worst: 0, fix: `Build police and fire stations (they reach ${metres(PERKS.police!.within)}) and a hospital (${metres(PERKS.hospital!.within)}) near the homes: the nearer, the more they count. <b>Views, Services</b> shows the gaps.`, drag: 'too little police, fire and health care nearby' },
+  { k: 'leisure', name: 'Parks and fun', best: PERK_CAP.leisure, worst: -6, fix: `A park within ${metres(PERKS.park!.within)} does the most. Sports fields, a cinema and the bigger attractions reach further. <b>Views, Leisure</b> shows the gaps.`, drag: 'too few parks nearby' },
+  { k: 'utilities', name: 'Power, water, waste', best: 0, worst: -35, fix: 'Demand is running ahead of supply. Build another power plant, waterworks or landfill (Services, in the Build menu).', drag: 'power, water and waste running short' },
 ];
+
+/** The part of desirability that costs a town's homes the most against its best, and how many points (on average). */
+export function biggestDrag(parts: DesireParts): { k: keyof DesireParts; name: string; drag: string; fix: string; lost: number } {
+  return PARTS.map((p) => ({ ...p, lost: p.best - parts[p.k] })).reduce((a, b) => (b.lost > a.lost ? b : a));
+}
 
 /** The happiness card: the town's average desirability, each part of it, and the one to fix first. */
 export function happinessHtml(h: ReturnType<typeof happiness>, region: boolean): string {

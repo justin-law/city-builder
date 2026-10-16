@@ -5,7 +5,7 @@ import type { Mood } from '../world/economy';
 import { nearOf, perksAt, UTILITIES, type Utility } from '../world/living';
 import type { GameEvents } from '../world/events';
 import type { World } from '../world/world';
-import { townHomes } from './insight';
+import { biggestDrag, townHomes } from './insight';
 
 /**
  * The advisor: looks the town over every so often and says what is going wrong, one problem at a time,
@@ -76,6 +76,14 @@ export function advise(world: World, r: Readings): Advice[] {
     const m = bare.reduce((k, b) => k + b.households, 0);
     if (m / households > 0.3) out.push({ id: 'services', topic: 'services', title: 'Homes without police, fire or a hospital', worse: 1.5 + (m / households) * 3,
       text: `${share(m, households)} of households have no police, fire station or hospital within reach. Views, Services shows the gaps.`, at: centreOf(bare[Math.floor(bare.length / 2)]) });
+  }
+
+  // What costs the town's homes the most desirability, and by how much.
+  const mine = w.living.towns.get(w.plots ? w.plots.me : '');
+  if (mine && mine.households >= 40) {
+    const d = biggestDrag(mine.parts), n = Math.round(d.lost);
+    if (n >= 8) out.push({ id: 'desire', topic: 'desirability', title: 'What holds homes back', worse: 1 + n / 10,
+      text: `The biggest drag on ${w.plots ? 'your town' : 'the city'}'s desirability is ${d.drag}: it costs the average home ${n} points (the town averages ${Math.round(mine.desire)}). ${d.fix.replace(/<\/?b>/g, '')}` });
   }
 
   // Buildings nobody can drive to.
