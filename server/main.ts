@@ -409,11 +409,12 @@ const admin: AdminContext = {
         const v = world.goals.view(id), a = accts.get(id);
         return {
           id, name: names.get(id) ?? '(unnamed)', online: on.has(id), seen: seen.get(id) ?? 0, account: !!a, created: a?.created ?? 0, sessions: a?.sessions ?? 0,
-          plots: v.town.plots, households: v.town.households, tier: v.name, request: v.request?.kind ?? '',
+          plots: v.town.plots, households: v.town.households, tier: v.name, tierIndex: v.tier, request: v.request?.kind ?? '',
           cash: plots.cashOf(id), influence: plots.influenceOf(id), net: perRealHour(flowNet(treasury.flowOf(id))), awaySeconds: plots.away.get(id)?.seconds ?? 0,
         };
       }).sort((a, b) => Number(b.online) - Number(a.online) || b.plots - a.plots || b.seen - a.seen),
       backups: backups.list(),
+      tiers: TIERS.map((t) => t.name),
       log: serverLog,
     };
   },
@@ -428,6 +429,16 @@ const admin: AdminContext = {
       case 'cash': known(); if (!Number.isFinite(value)) throw new Error('Not a number.'); plots.pay(id, value - plots.cashOf(id)); return `${name}'s treasury is now $${fmt(value)}.`;
       case 'influence': known(); if (!Number.isFinite(value)) throw new Error('Not a number.'); plots.grant(id, value, true); return `${name}'s influence is now ${Math.floor(value)}.`;
       case 'kick': for (const c of clients) if (c.id === id) c.ws.close(); return `${name} disconnected (they can come straight back).`;
+      case 'tier': { // put a town at any tier, up or down: no reward for the jump (see Goals.setTier)
+        known();
+        if (!Number.isInteger(value) || value < 0 || value >= TIERS.length) throw new Error('No such tier.');
+        const was = world.goals.tierOf(id);
+        world.goals.setTier(id, value);
+        for (const c of clients) if (c.id === id) { send(c, { type: 'goals', goals: world.goals.view(id) }); if (value !== was) send(c, { type: 'news', text: `City Hall has made your town a ${TIERS[value].name}.` }); }
+        all({ type: 'players', players: playerList() });
+        clearTimeout(saveSoon); saveSoon = setTimeout(save, 10_000);
+        return value === was ? `${name}'s town is a ${TIERS[value].name} already.` : `${name}'s town is now a ${TIERS[value].name} (was a ${TIERS[was].name}); its tools follow, and no reward was paid for the jump.`;
+      }
       case 'goto': {
         known();
         const mine = [...plots.owner].filter(([, who]) => who === id).map(([k]) => plots.corner(k));

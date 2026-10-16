@@ -138,6 +138,36 @@ describe('unlocks', () => {
     expect([later.goals.isVeteran('ann'), later.goals.isVeteran('bob')]).toEqual([true, false]);
   });
 
+  it('City Hall can set a town to any tier: tools follow, the jump pays nothing, and nothing pays twice', () => {
+    const { w, run } = annsTown(), g = w.goals;
+    const paid: number[] = [];
+    const hour = () => g.hour(['ann'], (_p, cash) => paid.push(cash));
+    const SUBURB = TIERS.findIndex((t) => t.name === 'Suburb'), HAMLET = 1;
+    const avenue = (y: number) => run({ t: 'road', c: straight({ x: -3980, y }, { x: -3520, y }), type: 'avenue', level: 0, bridge: 'auto' });
+    expect(avenue(150).ok).toBe(false); // Homestead: no avenues yet
+    g.setTier('ann', SUBURB);
+    expect(g.view('ann')).toMatchObject({ tier: SUBURB, name: 'Suburb' });
+    expect(avenue(150).ok).toBe(true); // the tools follow at once
+    hour();
+    expect(paid.filter((c) => TIERS.some((t) => t.cash === c))).toEqual([]); // no reward for the jump, nor for the tiers skipped
+    // Down again: what was built stays, new avenues are locked, and climbing back to Suburb pays nothing.
+    const built = w.buildings.size, roads = w.net.segs.size;
+    g.setTier('ann', 0);
+    expect(w.buildings.size).toBe(built);
+    expect(w.net.segs.size).toBe(roads);
+    expect(avenue(300).ok).toBe(false);
+    run({ t: 'subdivide', p: { x: -3750, y: 150 } }); // homes along her avenue: enough for Hamlet at least
+    hour();
+    expect(g.tierOf('ann')).toBeGreaterThanOrEqual(HAMLET);
+    expect(paid.filter((c) => TIERS.some((t) => t.cash === c))).toEqual([]); // (Hamlet was paid for by the jump to Suburb)
+    // It survives a save; above the highest tier ever set, a town is paid as usual.
+    const again = new World();
+    fromSave(JSON.parse(JSON.stringify(toSave(w, 'region', 0))), again);
+    expect(again.goals.tierOf('ann')).toBe(g.tierOf('ann'));
+    g.setTier('ann', TIERS.length + 5);
+    expect(g.tierOf('ann')).toBe(TIERS.length - 1); // (clamped to the top)
+  });
+
   it('the server refuses a locked tool until the town reaches its tier', () => {
     const { w, run } = annsTown();
     w.unlocks = { 'road:street': { tier: 1 } };
