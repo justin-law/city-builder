@@ -47,8 +47,14 @@ export function alongRoads(net: RoadNetwork, c: Cubic, lv: number): [number, num
   const table = arcTable(c), L = table[table.length - 1], n = Math.max(2, Math.ceil(L / STEP));
   const near = nearby(net, c);
   if (!near.length) return [];
+  // (each nearby road's box, padded by its width: a point outside it can't be on that road)
+  const boxes = near.map((s) => box(net.cubic(s), net.halfWidth(s) + 2));
   const on: boolean[] = [];
-  for (let k = 0; k <= n; k++) { const t = tAtLength(table, (L * k) / n); on.push(!!roadUnder(net, bez(c, t), tangent(c, t), lv, near)); }
+  for (let k = 0; k <= n; k++) {
+    const t = tAtLength(table, (L * k) / n), p = bez(c, t);
+    const here = near.filter((_, i) => p.x >= boxes[i][0] && p.x <= boxes[i][2] && p.y >= boxes[i][1] && p.y <= boxes[i][3]);
+    on.push(here.length > 0 && !!roadUnder(net, p, tangent(c, t), lv, here));
+  }
   const runs: [number, number][] = [];
   for (let k = 0; k <= n; k++) {
     if (!on[k]) continue;

@@ -1,4 +1,4 @@
-import { bez, cubicLength, subCurve, type V2 } from '../net/geometry';
+import { bez, cubicLength, subCurve, tangent, type V2 } from '../net/geometry';
 import type { RoadNetwork, RSeg } from '../net/network';
 import { RATES } from './economy';
 
@@ -15,6 +15,29 @@ export const TRAM = {
 
 /** Roads a stop may stand on (and a tram or bus may run along): not highways or ramps. */
 export const transitRoad = (s: RSeg) => s.type !== 'highway' && s.type !== 'ramp';
+
+/** How far a station's middle stands from the edge of any road (its forecourt is 12 by 9 m, so it clears the kerb). */
+export const STATION_CLEAR = 8;
+
+/**
+ * Where a station put at p stands: at p if that is clear of every road, or else pushed out sideways from the
+ * road under it to the side p was on, onto the land beside the kerb. Null when no spot near p is clear (it
+ * would land on another road each way). Stations used to stand wherever they were clicked, so one clicked on
+ * a road stood in the middle of the carriageway; saved stations are drawn at this place too (render/transitMesh.ts).
+ */
+export function stationSite(net: RoadNetwork, p: V2): V2 | null {
+  let q = { x: p.x, y: p.y };
+  for (let tries = 0; tries < 4; tries++) {
+    const hit = net.nearestSeg(q, STATION_CLEAR - 0.6);
+    if (!hit) return { x: Math.round(q.x), y: Math.round(q.y) };
+    const t = tangent(net.cubic(hit.seg), hit.t), nx = t.y, ny = -t.x;
+    const side = (q.x - hit.pt.x) * nx + (q.y - hit.pt.y) * ny < 0 ? -1 : 1;
+    // (on the second try the other side of the road, in case the first side is another road too)
+    const s = tries === 1 ? -side : side, out = net.halfWidth(hit.seg) + STATION_CLEAR + 0.5;
+    q = { x: hit.pt.x + nx * s * out, y: hit.pt.y + ny * s * out };
+  }
+  return null;
+}
 
 /** Loop length through the stops, as the crow flies. */
 export function loopLength(stops: V2[]): number {

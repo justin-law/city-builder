@@ -8,7 +8,7 @@ import { planConnection } from '../world/autoInterchange';
 import { MAX_LEVEL } from '../config';
 import { INFLUENCE, PLOT_CLASSES } from '../world/plots';
 import { perRealHour } from '../world/treasury';
-import { MODES, modeOf, openLine, transitRoad, vehiclePerDay, vehiclePrice, vehicleWord } from '../world/trams';
+import { MODES, modeOf, openLine, stationSite, transitRoad, vehiclePerDay, vehiclePrice, vehicleWord } from '../world/trams';
 import { setTerrain, terrainStamps } from '../world/water';
 import { commandKey } from '../world/unlocks';
 import { hillStamps, setHills } from '../world/hills';
@@ -362,9 +362,11 @@ export function applyCommand(w: World, cmd: Command): Result {
       if (!plots.owned.size) return no('You have no land yet. Claim a plot first (Plots).');
       const stops: V2[] = [];
       for (const p of cmd.stops) {
-        if (metro) { // (stations need no road)
-          if (stops.some((q) => Math.hypot(q.x - p.x, q.y - p.y) < 150)) return no('Stations have to be 150 m apart or more.');
-          stops.push({ x: Math.round(p.x), y: Math.round(p.y) });
+        if (metro) { // (stations need no road, and stand beside one rather than on it)
+          const q = stationSite(net, p);
+          if (!q) return no('Stations go beside the road, not on it: there is no room there.');
+          if (stops.some((s) => Math.hypot(s.x - q.x, s.y - q.y) < 150)) return no('Stations have to be 150 m apart or more.');
+          stops.push(q);
           continue;
         }
         const hit = net.nearestSeg(p, 12, transitRoad);

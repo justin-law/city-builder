@@ -5,7 +5,7 @@ import { tangent, type V2 } from '../net/geometry';
 import type { RoadNetwork } from '../net/network';
 import { toonMaterial } from './toon';
 import type { BusRoute } from '../world/world';
-import { tramPath, transitRoad } from '../world/trams';
+import { stationSite, tramPath, transitRoad } from '../world/trams';
 import { railHeight } from './freight';
 
 /** Where a stop's shelter stands: on the kerb, to the right of a bus heading for the route's next stop. */
@@ -26,7 +26,7 @@ export function stopPlace(net: RoadNetwork, r: BusRoute, k: number): { x: number
  */
 export function buildTransit(routes: BusRoute[], net: RoadNetwork): THREE.Group {
   const g = new THREE.Group();
-  for (const r of routes) if (r.metro) g.add(r.rail ? railway(r) : subway(r));
+  for (const r of routes) if (r.metro) g.add(r.rail ? railway(r) : subway(r, net));
   const stops = routes.reduce((m, r) => m + (r.metro ? 0 : r.stops.length), 0);
   if (!stops) return g;
   // Local frame: x along the road, z away from it (the shelter opens towards the road).
@@ -66,19 +66,19 @@ export function buildTransit(routes: BusRoute[], net: RoadNetwork): THREE.Group 
 /**
  * A subway line: an entrance at every station (a paved forecourt, stairs going down under a glass canopy in the
  * line's colour, and a tall sign with a disc in that colour), and a dashed line between stations where the tunnel
- * runs. One mesh per line, and the line.
+ * runs. One mesh per line, and the line. The entrance stands beside the road: a station saved where a road now
+ * runs (or saved before stations kept off roads) is drawn on the land next to it, not on the carriageway.
  */
-function subway(r: BusRoute): THREE.Group {
+function subway(r: BusRoute, net: RoadNetwork): THREE.Group {
   const g = new THREE.Group(), m = new MeshBuilder();
   const color = new THREE.Color(r.color).getStyle();
-  for (const s of r.stops) {
-    m.box(s.x, s.y, 12, 9, 0, 0.18, 1, 0, '#c9c6bd'); // forecourt
-    m.box(s.x, s.y, 3.2, 6, 0.18, 0.04, 1, 0, '#2a2d33'); // the stairs going down
-    for (const side of [-1, 1]) m.box(s.x + side * 1.8, s.y, 0.4, 6.4, 0.18, 1.1, 1, 0, '#8e939b'); // side walls
-    m.box(s.x, s.y + 0.6, 4.4, 5, 2.6, 0.2, 1, 0, color); // canopy
-    for (const [dx, dy] of [[-2, -1.8], [2, -1.8], [-2, 3], [2, 3]]) m.box(s.x + dx, s.y + dy, 0.16, 0.16, 0.18, 2.5, 1, 0, '#3c4654');
-    m.box(s.x + 4.6, s.y - 3.2, 0.25, 0.25, 0.18, 5.2, 1, 0, '#3c4654'); // sign pole
-    m.box(s.x + 4.6, s.y - 3.2, 1.6, 0.3, 5.0, 1.6, 1, 0, color); // the sign
+  const seen = new Set<string>();
+  for (const at of r.stops) {
+    // (a line that runs out and back stops at each station twice: one entrance each)
+    const key = `${Math.round(at.x)},${Math.round(at.y)}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    entrance(m, stationSite(net, at) ?? at, color);
   }
   g.add(new THREE.Mesh(m.build(), toonMaterial()));
   const pts = r.stops.map((s) => new THREE.Vector3(s.x, 0.5, -s.y));
@@ -89,6 +89,17 @@ function subway(r: BusRoute): THREE.Group {
   return g;
 }
 
+/** A subway entrance at s: a paved forecourt, stairs going down under a canopy in the line's colour, and a sign. */
+function entrance(m: MeshBuilder, s: V2, color: string): void {
+  m.box(s.x, s.y, 12, 9, 0, 0.18, 1, 0, '#c9c6bd'); // forecourt
+  m.box(s.x, s.y, 3.2, 6, 0.18, 0.04, 1, 0, '#2a2d33'); // the stairs going down
+  for (const side of [-1, 1]) m.box(s.x + side * 1.8, s.y, 0.4, 6.4, 0.18, 1.1, 1, 0, '#8e939b'); // side walls
+  m.box(s.x, s.y + 0.6, 4.4, 5, 2.6, 0.2, 1, 0, color); // canopy
+  for (const [dx, dy] of [[-2, -1.8], [2, -1.8], [-2, 3], [2, 3]]) m.box(s.x + dx, s.y + dy, 0.16, 0.16, 0.18, 2.5, 1, 0, '#3c4654');
+  m.box(s.x + 4.6, s.y - 3.2, 0.25, 0.25, 0.18, 5.2, 1, 0, '#3c4654'); // sign pole
+  m.box(s.x + 4.6, s.y - 3.2, 1.6, 0.3, 5.0, 1.6, 1, 0, color); // the sign
+}
+
 /**
  * A railway: track on a ballast bed straight from each station to the next (on a causeway over water: see
  * render/freight.ts, which runs the trains along it), and at every station a platform with a canopy in the
@@ -97,8 +108,12 @@ function subway(r: BusRoute): THREE.Group {
 function railway(r: BusRoute): THREE.Group {
   const g = new THREE.Group(), m = new MeshBuilder();
   const color = new THREE.Color(r.color).getStyle();
+  const under = new Set(r.under ?? []), count = r.stops.length;
   r.stops.forEach((a, k) => {
     const b = r.stops[(k + 1) % r.stops.length], len = Math.hypot(b.x - a.x, b.y - a.y) || 1, ux = (b.x - a.x) / len, uy = (b.y - a.y) / len;
+    // A station between two legs in tunnel is underground: an entrance, as a subway's (and a leg in tunnel has no track).
+    if (under.has(k) && under.has((k - 1 + count) % count)) { entrance(m, a, color); return; }
+    if (under.has(k)) return;
     // In pieces, so the track can rise onto its causeway where it crosses water.
     const n = Math.max(1, Math.ceil(len / 40));
     for (let j = 0; j < n; j++) {

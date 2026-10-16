@@ -28,6 +28,7 @@ import { MAP_HALF } from '../config';
 import { addHill, hillHeight, hillOnRoad, HILLS, hillStamps, peakIn, setHills, type HillStamp } from './hills';
 import { addFoliage, FOLIAGE, foliageStamps, setFoliage, type FoliageKind, type FoliageStamp } from './foliage';
 import { planBuildingFacing } from './buildings';
+import { stationSite } from './trams';
 import { KINDS, blocked, isParking, lotCorners, lotGap, padBetween, PARKING_REACH, planBuilding, reattach, ROADLESS, siteError, damSiteNear, farmScale, portRoute, type Building, type BuildingKind } from './buildings';
 import { customOutsideLinks, outsideLinks, setOutsideLinks, type OutsideLink } from './outside';
 
@@ -44,6 +45,8 @@ export interface BusRoute {
   metro?: boolean;
   /** A railway: a metro line above ground on its own track (stations anywhere). Its trains carry freight too. */
   rail?: boolean;
+  /** A railway's legs that run in tunnel (leg k: stop k to the next), not drawn above ground (New York's: see nycTransit.ts). */
+  under?: number[];
   /** Online: the player who opened it (and pays for it). */
   owner?: string;
 }
@@ -86,6 +89,8 @@ export class World {
   plots: Plots | null = null;
   /** Which design of downtown this region has (the shared region only; see region.ts). */
   downtownDesign = 0;
+  /** Which design of Manhattan this New York world has (0: the first New York, a downtown in Midtown; see manhattan.ts). */
+  manhattanDesign = 0;
   routes: BusRoute[] = [];
   private nextRoute = 1;
   /** Named areas with their own policies (see districts.ts). */
@@ -314,7 +319,9 @@ export class World {
       const c = this.net.cubic(s), L = cubicLength(c);
       const spans: { ta: number; tb: number; style: BridgeStyle }[] = [];
       const gaps: { ta: number; tb: number; len: number; over: boolean }[] = waterSpans(c).map((w) => ({ ...w, over: false }));
-      for (const o of this.net.segs.values()) {
+      const xs = [c.p0.x, c.p1.x, c.p2.x, c.p3.x], ys = [c.p0.y, c.p1.y, c.p2.y, c.p3.y];
+      // (only the roads round it: see RoadNetwork.segsIn)
+      for (const o of this.net.segsIn(Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys))) {
         if (o.id === s.id || o.tunnel || o.a === s.a || o.a === s.b || o.b === s.a || o.b === s.b || !gradeSeparated(s.type, o.type)) continue;
         for (const [tn, to] of curveIntersections(c, this.net.cubic(o))) {
           if (Math.abs(this.net.levelAt(s, tn) - this.net.levelAt(o, to)) > 0.5) continue; // already passes over or under
@@ -468,7 +475,7 @@ export class World {
   }
 
   saveState() {
-    return { seed: this.seed, nextRoute: this.nextRoute, plots: this.plots?.save() ?? null, terrain: [...terrainStamps()] as Stamp[] | undefined, hills: [...hillStamps()] as HillStamp[] | undefined, foliage: [...foliageStamps()] as FoliageStamp[] | undefined, goals: this.goals.save() as ReturnType<Goals['save']> | undefined, downtown: this.downtownDesign as number | undefined, districts: this.districts.save() as ReturnType<Districts['save']> | undefined, unlocks: 1 as number | undefined, scenario: this.scenario ?? undefined,
+    return { seed: this.seed, nextRoute: this.nextRoute, plots: this.plots?.save() ?? null, terrain: [...terrainStamps()] as Stamp[] | undefined, hills: [...hillStamps()] as HillStamp[] | undefined, foliage: [...foliageStamps()] as FoliageStamp[] | undefined, goals: this.goals.save() as ReturnType<Goals['save']> | undefined, downtown: this.downtownDesign as number | undefined, manhattan: (this.manhattanDesign || undefined) as number | undefined, districts: this.districts.save() as ReturnType<Districts['save']> | undefined, unlocks: 1 as number | undefined, scenario: this.scenario ?? undefined,
       // (only a map that names its own ways off the map keeps them: the rest are worked out from the water again)
       outside: (customOutsideLinks() ?? undefined) as OutsideLink[] | undefined };
   }
@@ -486,6 +493,7 @@ export class World {
     // A save from before tools were locked by tier: every town already founded keeps every tool.
     if (this.plots && !o.unlocks) for (const who of new Set(this.plots.owner.values())) this.goals.grandfather(who);
     this.downtownDesign = o.downtown ?? (o.plots ? 1 : 0);
+    this.manhattanDesign = o.manhattan ?? 0;
     this.scenario = o.scenario ?? null;
   }
 
@@ -509,7 +517,9 @@ export class World {
    */
   editStop(r: BusRoute, p: V2, add: boolean): string | null {
     if (add) {
-      const hit = r.metro ? { pt: { x: Math.round(p.x), y: Math.round(p.y) } } : this.net.nearestSeg(p, 12, (s) => s.type !== 'highway' && s.type !== 'ramp');
+      const site = r.metro ? stationSite(this.net, p) : null;
+      if (r.metro && !site) return 'Stations go beside the road, not on it: there is no room here.';
+      const hit = site ? { pt: site } : this.net.nearestSeg(p, 12, (s) => s.type !== 'highway' && s.type !== 'ramp');
       if (!hit) return `${r.tram ? 'Tram' : 'Bus'} stops go on streets, avenues and stroads`;
       if (r.stops.length >= 24) return 'A route can have 24 stops at most.';
       if (r.stops.some((s) => dist(s, hit.pt) < (r.metro ? 150 : 20))) return r.metro ? 'There is already a station of this line here.' : 'There is already a stop of this route here.';

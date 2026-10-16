@@ -128,12 +128,13 @@ export class Freight {
     this.trainRuns = [];
     for (const r of routes) {
       if (!r.rail || r.stops.length < 2) continue;
-      const pts: { x: number; y: number; h: number }[] = [];
+      const pts: { x: number; y: number; h: number }[] = [], under = new Set(r.under ?? []);
       for (let k = 0; k <= r.stops.length; k++) {
         const a = r.stops[k % r.stops.length], b = r.stops[(k + 1) % r.stops.length];
         if (k === r.stops.length) { pts.push({ x: a.x, y: a.y, h: railHeight(a.x, a.y) }); break; }
         const n = Math.max(1, Math.ceil(Math.hypot(b.x - a.x, b.y - a.y) / 40)); // (so it climbs onto a causeway over water)
-        for (let j = 0; j < n; j++) { const x = a.x + ((b.x - a.x) * j) / n, y = a.y + ((b.y - a.y) * j) / n; pts.push({ x, y, h: railHeight(x, y) }); }
+        // (in tunnel, out of sight below the ground)
+        for (let j = 0; j < n; j++) { const x = a.x + ((b.x - a.x) * j) / n, y = a.y + ((b.y - a.y) * j) / n; pts.push({ x, y, h: under.has(k) && j > 0 ? -30 : railHeight(x, y) }); }
       }
       const loop = path(pts);
       for (let k = 0; k < r.buses; k++) this.trainRuns.push({ loop, phase: k / Math.max(1, r.buses) });

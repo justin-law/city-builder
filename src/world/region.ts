@@ -8,7 +8,8 @@ import { deepLot, frontageOf, GAP_EDGE, widestFit } from './infill';
 import { DOWNTOWN, Plots, splitAtPlotBorders } from './plots';
 import { setZone, zoneable } from './zoning';
 import { mapId } from './maps';
-import { fromLonLat, nycSharedRoads } from './nyc';
+import { fromLonLat, NYC_OLD_MANHATTAN_ROADS, nycSharedRoads } from './nyc';
+import { buildManhattan, MANHATTAN_DESIGN, onManhattan } from './manhattan';
 
 export { DOWNTOWN };
 
@@ -230,43 +231,87 @@ export function addMissingServices(w: World): number {
 
 
 /**
- * New York on day one (the online world's other map, see maps.ts and nyc.ts): the same downtown as the
- * region's, standing in Midtown, and the regional avenues nobody owns (NYC_SHARED_ROADS), each three lanes
- * each way, bridging the rivers and the Narrows on the way. The utilities and schools it needs stand out
- * in the Meadowlands along the crosstown avenue west, where the Jersey side keeps its power stations
- * and its landfill. Everything else is the players'.
+ * New York on day one (the online world's other map, see maps.ts and nyc.ts): Manhattan street by street, built
+ * up and with its subway and railways (manhattan.ts), and off the island the regional avenues nobody owns
+ * (NYC_SHARED_ROADS), each three lanes each way, bridging the rivers and the Narrows on the way. The utilities
+ * and schools it needs stand out in the Meadowlands along the crosstown avenue west, where the Jersey side keeps
+ * its power stations and its landfill. Everything else is the players'.
  */
 export function buildNYC(w: World): void {
-  buildDowntown(w);
   const net = w.net;
-  for (const raw of nycSharedRoads()) {
-    const line = raw.map((p) => GATES.find((g) => Math.hypot(g.x - p.x, g.y - p.y) < 30) ?? p); // (meeting the ring exactly at its gates)
+  for (const line of nycSharedRoads()) {
     for (let i = 0; i < line.length - 1; i++) {
       for (const id of w.addRoad(straight(line[i], line[i + 1]), 'avenue', 0)) if (net.segs.has(id)) net.setLanes(id, 3);
     }
   }
-  for (const n of net.nodes.values()) if (atGate(n)) n.control = 'priority';
+  buildManhattan(w);
   w.plots = new Plots();
-  // Utilities and schools, alternating sides of the Meadowlands stretch of the crosstown avenue, 170 m apart.
-  const a = fromLonLat(-74.07, 40.75), b = fromLonLat(-74.17, 40.735), len = Math.hypot(b.x - a.x, b.y - a.y);
-  const ux = (b.x - a.x) / len, uy = (b.y - a.y) / len;
-  let d = 400, side = 1;
-  const place = (kind: BuildingKind): boolean => {
-    for (; d < len - 200; d += 85, side = -side) {
-      const plan = w.planAt(kind, { x: a.x + ux * d - uy * side * 60, y: a.y + uy * d + ux * side * 60 });
-      if (plan?.ok) { w.place(plan.b); d += 85; side = -side; return true; }
-    }
-    return false;
-  };
-  const units = () => { let n = 0; for (const b of w.buildings.values()) n += b.households + b.jobs / 4; return n; };
-  const homes = () => { let n = 0; for (const b of w.buildings.values()) if (isHome(b.kind)) n += b.households; return n; };
-  for (const [kind, each] of [['power', UTILITIES.power.capacity], ['waterworks', UTILITIES.water.capacity], ['landfill', UTILITIES.waste.capacity], ['sewage', UTILITIES.sewage.capacity]] as const) {
-    for (let n = Math.ceil((units() * 1.15) / each); n > 0; n--) if (!place(kind)) break;
-  }
-  for (const [kind, each] of [['primary', SEATS.primary], ['school', SEATS.school]] as const) {
-    for (let n = Math.ceil(homes() / each); n > 0; n--) if (!place(kind)) break;
-  }
+  nycServices(w);
   splitAtPlotBorders(net);
   w.living.survey(new Map());
   w.commit();
+}
+
+/**
+ * Utilities and schools enough for New York as it stands, less what it has (anybody's): alternating sides of the
+ * Meadowlands stretch of the crosstown avenue west, 170 m apart, and on along it towards Newark when that is
+ * full, on land nobody holds. Returns how many were built.
+ */
+export function nycServices(w: World): number {
+  const stretches = [[fromLonLat(-74.07, 40.75), fromLonLat(-74.17, 40.735)], [fromLonLat(-74.17, 40.735), fromLonLat(-74.255, 40.73)]];
+  let k = 0, d = 400, side = 1, built = 0;
+  const place = (kind: BuildingKind): boolean => {
+    for (; k < stretches.length; k++, d = 200) {
+      const [a, b] = stretches[k], len = Math.hypot(b.x - a.x, b.y - a.y), ux = (b.x - a.x) / len, uy = (b.y - a.y) / len;
+      for (; d < len - 200; d += 85, side = -side) {
+        const plan = w.planAt(kind, { x: a.x + ux * d - uy * side * 60, y: a.y + uy * d + ux * side * 60 });
+        if (plan?.ok && !w.plots?.ownerAt(centreOf(plan.b))) { w.place(plan.b); built++; d += 85; side = -side; return true; }
+      }
+    }
+    return false;
+  };
+  let units = 0, homes = 0;
+  const have: Partial<Record<BuildingKind, number>> = {};
+  for (const b of w.buildings.values()) { units += b.households + b.jobs / 4; if (isHome(b.kind)) homes += b.households; have[b.kind] = (have[b.kind] ?? 0) + 1; }
+  for (const [kind, each] of [['power', UTILITIES.power.capacity], ['waterworks', UTILITIES.water.capacity], ['landfill', UTILITIES.waste.capacity], ['sewage', UTILITIES.sewage.capacity]] as const) {
+    for (let n = Math.ceil((units * 1.15) / each) - (have[kind] ?? 0); n > 0; n--) if (!place(kind)) break;
+  }
+  for (const [kind, each] of [['primary', SEATS.primary], ['school', SEATS.school]] as const) {
+    for (let n = Math.ceil(homes / each) - (have[kind] ?? 0); n > 0; n--) if (!place(kind)) break;
+  }
+  return built;
+}
+
+/**
+ * Bring a New York world saved with an older Manhattan (the first New York's: a downtown grid in Midtown and
+ * the regional avenues straight across the island) up to the current one: everything on the island, and the
+ * old shared roads' crossings from it, goes and is built again (manhattan.ts), and the utilities and schools it
+ * now needs are added. Land a player holds is left exactly as it is, and nothing new is built on it. Returns
+ * false (changing nothing) if the world is not on the New York map or has the current Manhattan already.
+ */
+export function rebuildManhattan(w: World): boolean {
+  if (mapId() !== 'nyc' || w.manhattanDesign >= MANHATTAN_DESIGN) return false;
+  const net = w.net, held = (p: { x: number; y: number }) => !!w.plots?.ownerAt(p);
+  const keep = (p: { x: number; y: number }) => !held(p);
+  const old = NYC_OLD_MANHATTAN_ROADS.map((line) => line.map(([lon, lat]) => fromLonLat(lon, lat)));
+  const onOld = (p: { x: number; y: number }) => old.some((line) => line.some((a, i) => {
+    const b = line[i + 1];
+    if (!b) return false;
+    const dx = b.x - a.x, dy = b.y - a.y, L = dx * dx + dy * dy, t = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / L));
+    return Math.hypot(p.x - a.x - t * dx, p.y - a.y - t * dy) < 12;
+  }));
+  // The island's buildings, its roads (and the old crossings from it), and the routes that stopped on it (but not a player's subway).
+  for (const b of [...w.buildings.values()]) { const c = centreOf(b); if (onManhattan(c) && keep(c)) w.buildings.delete(b.id); }
+  for (const s of [...net.segs.values()]) {
+    const a = net.nodes.get(s.a)!, b = net.nodes.get(s.b)!, m = net.pointAt(s, 0.5);
+    if (held(m)) continue;
+    if (onManhattan(a) || onManhattan(b) || onManhattan(m) || onOld(m)) net.removeSeg(s.id);
+  }
+  w.routes = w.routes.filter((r) => (r.owner && r.metro) || !r.stops.some((p) => onManhattan(p)));
+  buildManhattan(w, keep);
+  nycServices(w);
+  splitAtPlotBorders(net);
+  w.living.survey(new Map());
+  w.commit();
+  return true;
 }
