@@ -14,6 +14,7 @@
     "typecheck": "tsc --noEmit",
     "start": "node --import tsx server/main.ts",
     "measure": "node --import tsx scripts/measure-traffic.mts",
+    "metro": "node --import tsx scripts/measure-metro.mts",
     "lab": "node --import tsx scripts/interchange-lab.mts",
     "compare": "node --import tsx scripts/compare-cities.mts"
   },

@@ -37,6 +37,11 @@ export interface SimRoute {
   buses: number;
   /** A tram line: longer vehicles that carry more, board faster, and that people would rather ride. */
   tram?: boolean;
+  /**
+   * A subway line: stations anywhere (not on a road), trains in tunnels that never meet the traffic. Its trains are
+   * not vehicles on the road: a rider waits for the next one and arrives when the timetable says.
+   */
+  metro?: boolean;
 }
 
 export interface WorldData {
@@ -71,8 +76,9 @@ export interface SimStats {
   waiting: number;
   taxis: number;
   buses: number;
-  /** Trams running (absent from stats made before there were any). */
+  /** Trams running (absent from stats made before there were any), and subway trains. */
   trams?: number;
+  trains?: number;
   trucks: number;
 }
 
@@ -98,6 +104,8 @@ const BUS_SPEED = 7; // average, including stops
 const TRANSIT_BIAS = 1.3; // car culture: a bus trip must beat the car by this factor
 const TRAM_SPEED = 8; // a tram keeps its own lane through the stops and boards quickly
 const TRAM_BIAS = 1.1; // people who would never take the bus will take a tram
+/** Subway: average speed between stations including stops, the stop itself, how far people walk to a station, and how much they like it. */
+const METRO = { speed: 14, dwell: 30, walk: 800, bias: 1.0, cap: 900 };
 const FREE_FARE = 0.8; // a free ride: transit only has to come within this share of its usual margin over the car
 /** Seconds a haulage truck counts against each road in a heavy traffic ban (enough to send through traffic round). */
 const TRUCK_BAN = 240;
@@ -146,6 +154,7 @@ interface Line {
   length: number;
   buses: number;
   tram: boolean;
+  metro: boolean;
   /** People waiting at each stop. */
   waiting: number[][];
 }
@@ -429,10 +438,12 @@ export class TrafficSim {
     const noTrucks = new Set(w.net.segs.filter((s) => s.noTrucks).map((s) => s.id));
     this.banned = Uint8Array.from(g.edges, (e) => (noTrucks.has(e.seg) ? 1 : 0));
     this.routesIn = w.routes ?? [];
+    this.metroArrive(Infinity); // (anyone on a subway train gets there: the world is being rebuilt)
     this.carry = this.transitSnapshot();
     // (bus lines first, then tram lines: their vehicles are numbered in that order, one fleet after the other)
     const lines = this.routesIn.map((r) => this.makeLine(r)).filter((l): l is Line => !!l);
-    this.lines = [...lines.filter((l) => !l.tram), ...lines.filter((l) => l.tram)];
+    // (subway lines last: they have no vehicles on the road)
+    this.lines = [...lines.filter((l) => !l.tram && !l.metro), ...lines.filter((l) => l.tram && !l.metro), ...lines.filter((l) => l.metro)];
     this.lineRides = new Int32Array(this.lines.length);
     this.kindLists.clear();
     this.carryBudget = 3000; // fresh routes for cars whose old route broke
@@ -567,7 +578,7 @@ export class TrafficSim {
     }
     this.nCars = nCars;
     const nPeople = keys.length;
-    for (const l of this.lines) for (let k = 0; k < l.buses; k++) { keys.push(`${l.tram ? 'tram' : 'bus'}:${l.id}:${k}`); homes.push(-1); homeSpaces.push(-1); }
+    for (const l of this.lines) for (let k = 0; k < (l.metro ? 0 : l.buses); k++) { keys.push(`${l.tram ? 'tram' : 'bus'}:${l.id}:${k}`); homes.push(-1); homeSpaces.push(-1); }
     const n = keys.length;
     this.n = n;
     this.nPeople = nPeople;
@@ -682,6 +693,7 @@ export class TrafficSim {
     const g = this.g;
     const stops: Line['stops'] = [];
     for (const st of r.stops) {
+      if (r.metro) { stops.push({ x: st.x, y: st.y, goals: [] }); continue; } // (a station needs no road: the trains run underground)
       let bestD = Infinity;
       const cands: { goal: Goal; d: number }[] = [];
       for (const e of g.edges) {
@@ -701,7 +713,7 @@ export class TrafficSim {
     if (stops.length < 2) return null;
     const cum = [0];
     for (let k = 1; k <= stops.length; k++) cum.push(cum[k - 1] + Math.hypot(stops[k % stops.length].x - stops[k - 1].x, stops[k % stops.length].y - stops[k - 1].y) * 1.25);
-    return { id: r.id, stops, cum, length: cum[stops.length], buses: Math.max(1, r.buses), tram: !!r.tram, waiting: stops.map(() => []) };
+    return { id: r.id, stops, cum, length: cum[stops.length], buses: Math.max(1, r.buses), tram: !!r.tram, metro: !!r.metro, waiting: stops.map(() => []) };
   }
 
   /** Transit state keyed by stable ids, so buses and riders survive a world rebuild. */
@@ -718,6 +730,7 @@ export class TrafficSim {
     }
     for (let i = 0; i < this.nPeople; i++) {
       if (this.state[i] !== WAITING && this.state[i] !== RIDING) continue;
+      if (this.lines[this.rideLine[i]]?.metro) continue;
       const l = this.lines[this.rideLine[i]];
       if (!l) continue;
       riders.set(this.key[i], { line: l.id, stops: l.stops.length, from: this.rideFrom[i], to: this.rideTo[i], dest: ids[this.dest[i]] ?? -1, riding: this.state[i] === RIDING });
@@ -764,7 +777,7 @@ export class TrafficSim {
     this.busPax = Array.from({ length: nBus }, () => []);
     let b = 0;
     this.lines.forEach((l, li) => {
-      for (let k = 0; k < l.buses; k++, b++) {
+      for (let k = 0; k < (l.metro ? 0 : l.buses); k++, b++) {
         const i = this.nPeople + b;
         this.busLine[b] = li;
         this.busStop[b] = Math.floor((k * l.stops.length) / l.buses);
@@ -1322,6 +1335,7 @@ export class TrafficSim {
     this.buildLists();
     this.departures();
     this.busDepartures();
+    this.metroArrive(this.simTime);
     this.transitTimeouts();
     this.serveDriveThroughs(dt);
     const r = this.reqPrev; this.reqPrev = this.reqNow; this.reqNow = r; r.fill(Infinity);
@@ -1385,8 +1399,9 @@ export class TrafficSim {
         if (i < this.nCars && (this.lines.length || !carHere)) {
           const ride = this.lines.length ? this.transitOption(this.at[i], dest) : null;
           const free = !!(this.buildings[this.at[i]]?.freeFare || this.buildings[dest]?.freeFare);
-          const bias = (ride && this.lines[ride.line].tram ? TRAM_BIAS : TRANSIT_BIAS) * (free ? FREE_FARE : 1);
-          if (ride && (!carHere || ride.time * bias < this.carEstimate(i, this.at[i], dest))) { this.startRide(i, ride, dest); this.rideFree[i] = free ? 1 : 0; continue; }
+          const rl = ride ? this.lines[ride.line] : null;
+          const bias = (rl?.metro ? METRO.bias : rl?.tram ? TRAM_BIAS : TRANSIT_BIAS) * (free ? FREE_FARE : 1);
+          if (ride && (!carHere || ride.time * bias < this.carEstimate(i, this.at[i], dest))) { this.startRide(i, ride, dest, ride.time); this.rideFree[i] = free ? 1 : 0; continue; }
           if (!carHere) { this.taxi(i, dest); continue; }
         }
         if (budget-- <= 0) continue;
@@ -1799,7 +1814,8 @@ export class TrafficSim {
     if (!A || !Bd) return null;
     let best: { line: number; s1: number; s2: number; time: number } | null = null;
     this.lines.forEach((l, li) => {
-      let s1 = -1, d1 = WALK, s2 = -1, d2 = WALK;
+      const walk = l.metro ? METRO.walk : WALK;
+      let s1 = -1, d1 = walk, s2 = -1, d2 = walk;
       l.stops.forEach((st, k) => {
         const a = Math.hypot(st.x - A.x, st.y - A.y), b = Math.hypot(st.x - Bd.x, st.y - Bd.y);
         if (a < d1) { d1 = a; s1 = k; }
@@ -1808,8 +1824,8 @@ export class TrafficSim {
       if (s1 < 0 || s2 < 0 || s1 === s2) return;
       const ride = (l.cum[s2] - l.cum[s1] + l.length) % l.length;
       const between = (s2 - s1 + l.stops.length) % l.stops.length;
-      const speed = l.tram ? TRAM_SPEED : BUS_SPEED, headway = l.length / l.buses / speed;
-      const time = (d1 + d2) / WALK_SPEED + headway / 2 + ride / speed + between * (l.tram ? 7 : 10);
+      const speed = l.metro ? METRO.speed : l.tram ? TRAM_SPEED : BUS_SPEED, headway = l.length / l.buses / speed;
+      const time = (d1 + d2) / WALK_SPEED + headway / 2 + ride / speed + between * (l.metro ? METRO.dwell : l.tram ? 7 : 10);
       if (!best || time < best.time) best = { line: li, s1, s2, time };
     });
     return best;
@@ -1828,7 +1844,18 @@ export class TrafficSim {
     return t;
   }
 
-  private startRide(i: number, o: { line: number; s1: number; s2: number }, dest: number): void {
+  private startRide(i: number, o: { line: number; s1: number; s2: number }, dest: number, time = 0): void {
+    if (this.lines[o.line].metro) {
+      // The subway: walk to the station, wait for a train, ride; out of the traffic all the way, so the trip simply
+      // takes as long as that (a full line makes people wait for the train after next).
+      const l = this.lines[o.line], load = (this.metroLoad[o.line] ?? 0) / (l.buses * METRO.cap);
+      this.state[i] = RIDING;
+      this.rideLine[i] = o.line; this.rideFrom[i] = o.s1; this.rideTo[i] = o.s2; this.dest[i] = dest;
+      this.departT[i] = this.simTime;
+      this.metroDue.push([this.simTime + time + (load > 1 ? (l.length / l.buses / METRO.speed) * Math.min(3, load - 1) : 0), i]);
+      this.metroLoad[o.line] = (this.metroLoad[o.line] ?? 0) + 1;
+      return;
+    }
     this.state[i] = WAITING;
     this.rideLine[i] = o.line;
     this.rideFrom[i] = o.s1;
@@ -1837,6 +1864,24 @@ export class TrafficSim {
     this.departT[i] = this.simTime;
     this.waitStart[i] = this.simTime;
     this.lines[o.line].waiting[o.s1].push(i);
+  }
+
+  /** Subway riders on their way, as [time they get there, person]. */
+  private metroDue: [number, number][] = [];
+  /** People on each subway line now. */
+  private metroLoad: number[] = [];
+  /** Subway riders whose trip is over by `t` get out at their stop. */
+  private metroArrive(t: number): void {
+    if (!this.metroDue.length) return;
+    const left: [number, number][] = [];
+    for (const [due, p] of this.metroDue) {
+      if (due > t || this.state[p] !== RIDING) { if (this.state[p] === RIDING) left.push([due, p]); continue; }
+      const li = this.rideLine[p];
+      this.metroLoad[li] = Math.max(0, (this.metroLoad[li] ?? 1) - 1);
+      if (this.lines[li]) this.alight(p, li); else { this.state[p] = PARKED; this.at[p] = this.dest[p]; this.rideLine[p] = -1; this.advanceLeg(p); }
+    }
+    this.metroDue = left;
+    if (!left.length) this.metroLoad = [];
   }
 
   private alight(p: number, li: number): void {
@@ -2138,7 +2183,7 @@ export class TrafficSim {
       clock: this.gameTime, driving, parked: this.n - driving, drivers: this.nCars, tripsToday: this.tripsToday,
       metres: this.metres, hwMetres: this.hwMetres, employed: this.work.reduce((m, w) => m + (w >= 0 ? 1 : 0), 0), jobs: this.buildings.reduce((m, b) => m + b.jobs, 0),
       avgTrip: this.tripEma, avgSpeed: driving ? vs / driving : 0, induced: this.induced, failedParking: this.failedParking, stepMs: this.lastStepMs,
-      rides: this.rides, freeRides: this.freeRides, riding, waiting, taxis: this.taxis, buses: this.nBuses, trams: this.n - this.nPeople - this.nBuses, trucks: this.nPeople - this.nCars,
+      rides: this.rides, freeRides: this.freeRides, riding, waiting, taxis: this.taxis, buses: this.nBuses, trams: this.n - this.nPeople - this.nBuses, trains: this.lines.reduce((m, l) => m + (l.metro ? l.buses : 0), 0), trucks: this.nPeople - this.nCars,
     };
   }
 

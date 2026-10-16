@@ -8,7 +8,7 @@ import { planConnection } from '../world/autoInterchange';
 import { MAX_LEVEL } from '../config';
 import { INFLUENCE, PLOT_CLASSES } from '../world/plots';
 import { perRealHour } from '../world/treasury';
-import { openLine, transitRoad, vehiclePerDay, vehiclePrice, vehicleWord } from '../world/trams';
+import { MODES, modeOf, openLine, transitRoad, vehiclePerDay, vehiclePrice, vehicleWord } from '../world/trams';
 import { setTerrain, terrainStamps } from '../world/water';
 import { commandKey } from '../world/unlocks';
 import { hillStamps, setHills } from '../world/hills';
@@ -36,7 +36,7 @@ export type Command =
   | { t: 'interchange'; kind: InterchangeKind; p: V2; flip: boolean; scale: number; lanes?: 1 | 2 }
   /** Ramps worked out between the roads at these points (an experiment: world/autoInterchange.ts). */
   | { t: 'connect'; picks: V2[]; loops: boolean; scale: number; lanes?: 1 | 2 }
-  | { t: 'route'; stops: V2[]; tram?: boolean }
+  | { t: 'route'; stops: V2[]; tram?: boolean; metro?: boolean }
   | { t: 'bus'; route: number; act: 'add' | 'remove' | 'delete' }
   /** Add a stop to a route at p, or remove the stop there. */
   | { t: 'stop'; route: number; p: V2; add: boolean }
@@ -346,24 +346,29 @@ export function applyCommand(w: World, cmd: Command): Result {
       return yes(`${name} built for $${fmt(cost.build)}${influence ? ` and ${influence} influence` : ''}${gone ? `, ${gone} building${gone > 1 ? 's' : ''} bought out ($${fmt(cost.buyouts)})` : ''}.`);
     }
     case 'route': {
-      const tram = !!cmd.tram, what = tram ? 'tram line' : 'bus route';
+      const metro = !!cmd.metro, tram = !metro && !!cmd.tram, mode = metro ? 'metro' : tram ? 'tram' : 'bus', what = MODES[mode].line;
       if (!Array.isArray(cmd.stops) || cmd.stops.length < 2 || cmd.stops.length > 24 || !cmd.stops.every(finite)) return no(`A ${what} needs between 2 and 24 stops.`);
       if (w.routes.filter((r) => r.owner === plots.me).length >= MAX_ROUTES) return no(`You already run ${MAX_ROUTES} bus routes and tram lines.`);
       if (!plots.owned.size) return no('You have no land yet. Claim a plot first (Plots).');
       const stops: V2[] = [];
       for (const p of cmd.stops) {
+        if (metro) { // (stations need no road)
+          if (stops.some((q) => Math.hypot(q.x - p.x, q.y - p.y) < 150)) return no('Stations have to be 150 m apart or more.');
+          stops.push({ x: Math.round(p.x), y: Math.round(p.y) });
+          continue;
+        }
         const hit = net.nearestSeg(p, 12, transitRoad);
         if (!hit) return no(`${tram ? 'Tram' : 'Bus'} stops go on streets, avenues and stroads`);
         stops.push(hit.pt);
       }
       if (!stops.some((s) => plots.owns(s, 30))) return no(`A ${what} has to stop on your own land somewhere.`);
-      const { vehicles: buses, cost } = openLine(stops, tram, net);
+      const { vehicles: buses, cost } = openLine(stops, mode, net);
       const money = short(cost);
       if (money) return no(money);
-      const r = w.addRoute(stops, buses, tram);
+      const r = w.addRoute(stops, buses, tram, metro);
       r.owner = plots.me;
       plots.cash -= cost;
-      return yes(`${r.name} opened: ${stops.length} stops, ${buses} ${vehicleWord(tram, buses)} ($${fmt(cost)}${tram ? ' with the track' : ''}, then $${fmt(perRealHour(buses * vehiclePerDay(tram)))} an hour to run). ${tram ? 'The streetcar is back.' : "The car dealers' association is concerned."}`, () => {
+      return yes(`${r.name} opened: ${stops.length} ${MODES[mode].stop}s, ${buses} ${vehicleWord(mode, buses)} ($${fmt(cost)}${metro ? ' with the tunnels' : tram ? ' with the track' : ''}, then $${fmt(perRealHour(buses * vehiclePerDay(mode)))} an hour to run). ${metro ? 'Down it goes.' : tram ? 'The streetcar is back.' : "The car dealers' association is concerned."}`, () => {
         if (!w.routes.includes(r)) return 'That route is already gone.';
         w.removeRoute(r.id);
         plots.cash += cost;
@@ -387,13 +392,13 @@ export function applyCommand(w: World, cmd: Command): Result {
       const r = w.routes.find((x) => x.id === cmd.route);
       if (!r) return no('No such route.');
       if (r.owner !== plots.me) return no('That route belongs to another player.');
-      const price = vehiclePrice(r.tram);
+      const price = vehiclePrice(modeOf(r));
       if (cmd.act === 'add') {
         const money = short(price);
         if (money) return no(money);
         r.buses++;
         plots.cash -= price;
-        return yes(`${r.name}: ${r.buses} ${vehicleWord(r.tram, r.buses)} now ($${fmt(price)}).`, () => {
+        return yes(`${r.name}: ${r.buses} ${vehicleWord(modeOf(r), r.buses)} now ($${fmt(price)}).`, () => {
           if (!w.routes.includes(r) || r.buses <= 1) return 'That route has changed since.';
           r.buses--;
           plots.cash += price;
@@ -401,9 +406,9 @@ export function applyCommand(w: World, cmd: Command): Result {
         });
       }
       if (cmd.act === 'remove') {
-        if (r.buses <= 1) return no(`A ${r.tram ? 'line needs at least one tram' : 'route needs at least one bus'}.`);
+        if (r.buses <= 1) return no(`A ${MODES[modeOf(r)].line} needs at least one ${MODES[modeOf(r)].one}.`);
         r.buses--;
-        return yes(`${r.name}: ${r.buses} ${vehicleWord(r.tram, r.buses)} now.`);
+        return yes(`${r.name}: ${r.buses} ${vehicleWord(modeOf(r), r.buses)} now.`);
       }
       w.removeRoute(r.id);
       return yes(`${r.name} discontinued. The highway lobby sends its regards.`);

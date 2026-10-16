@@ -24,7 +24,7 @@ const BY_TIER: Record<string, string[]> = {
   Hamlet: ['junction:signal', 'transit:bus'],
   Village: ['road:avenue', 'zone:res-med', 'zone:farm'],
   Suburb: ['road:stroad', 'road:highway', 'road:ramp', 'ix:diamond', 'connect', 'zone:office'],
-  Town: ['zone:res-high', 'ix:parclo', 'ix:cloverleaf', 'ix:trumpet', 'ix:stack'],
+  Town: ['transit:metro', 'zone:res-high', 'ix:parclo', 'ix:cloverleaf', 'ix:trumpet', 'ix:stack'],
   City: ['place:stadium', 'place:amusement'],
 };
 
@@ -54,7 +54,7 @@ export function commandKey(cmd: Command): string | null {
     case 'subdivide': return 'place:subdivide';
     case 'control': return `junction:${cmd.control}`;
     case 'roundabout': return cmd.lanes === 2 ? 'junction:bigRoundabout' : 'junction:roundabout';
-    case 'route': return 'transit:bus';
+    case 'route': return cmd.metro ? 'transit:metro' : 'transit:bus';
     case 'terrain': return 'terrain';
     case 'lanes': return cmd.d > 0 ? 'lanes' : null;
     case 'oneway': return 'oneway';
@@ -75,6 +75,7 @@ export function toolKey(tool: string, o: { road?: string; ix?: string; zone?: st
     case 'zone': return o.zone && o.zone !== 'none' ? `zone:${o.zone}` : null;
     case 'signal': case 'priority': case 'stop': case 'roundabout': case 'bigRoundabout': return `junction:${tool}`;
     case 'busRoute': return 'transit:bus';
+    case 'metroLine': return 'transit:metro';
     case 'fill': case 'dig': return 'terrain';
     case 'addLane': return 'lanes';
     case 'oneWay': return 'oneway';

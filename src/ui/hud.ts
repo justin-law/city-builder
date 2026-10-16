@@ -1,6 +1,6 @@
 import { citizenName, residentKey, type CitizenInfo } from '../sim/citizens';
 import { POLICIES, POLICY_ORDER, type PolicyId } from '../world/districts';
-import { vehiclePerDay, vehiclePrice, vehicleWord } from '../world/trams';
+import { MODES, modeOf, vehiclePerDay, vehiclePrice, vehicleWord } from '../world/trams';
 import { ZONE_ORDER, ZONES, type ZoneId } from '../world/zoning';
 import { BRIDGES, type BridgeStyle } from '../net/bridges';
 import { bridgeCost } from '../world/economy';
@@ -76,7 +76,7 @@ function unlockLabel(key: string): string {
   if (kind === 'zone' && id) { const n = ZONES[id as ZoneId]?.name ?? id, m = /^Residential: (\w+)/.exec(n); return m ? `${m[1]}-density housing` : `${n.toLowerCase()} zoning`; }
   if (kind === 'ix' && id) return `${INTERCHANGES[id as InterchangeKind]?.name.toLowerCase() ?? id} interchanges`;
   if (kind === 'place' && id) return `${KINDS[id as BuildingKind]?.name.toLowerCase() ?? id}s`;
-  return ({ 'junction:signal': 'traffic lights', 'junction:bigRoundabout': 'large roundabouts', 'transit:bus': 'bus routes', connect: 'Connect (ramps worked out for you)', terrain: 'terraforming' } as Record<string, string>)[key] ?? key;
+  return ({ 'junction:signal': 'traffic lights', 'junction:bigRoundabout': 'large roundabouts', 'transit:bus': 'bus routes', 'transit:metro': 'the subway', connect: 'Connect (ramps worked out for you)', terrain: 'terraforming' } as Record<string, string>)[key] ?? key;
 }
 
 /** HTML overlay: top bar, tool palette, stats, inspector, performance panel. */
@@ -106,7 +106,7 @@ export class Hud {
     if (act === 'addStop' || act === 'removeStop') { this.tools.setStopTool(id, act === 'addStop'); return; }
     if (this.tools.remote) { this.tools.remote({ t: 'bus', route: id, act: act as 'add' | 'remove' | 'delete' }); return; }
     if (act === 'add') {
-      const err = w.economy.trySpend(vehiclePrice(r.tram), 'construction');
+      const err = w.economy.trySpend(vehiclePrice(modeOf(r)), 'construction');
       if (err) { this.onMessage(err, true); return; }
       r.buses++;
     } else if (act === 'remove') {
@@ -390,6 +390,7 @@ export class Hud {
     $('ixTools').lastElementChild!.classList.add('pick');
     for (const [id, t] of Object.entries(INTERCHANGES)) tile('ixTools', 'ix', id, `<b>${t.name}</b><small>interchange</small>`, `${t.blurb} (Or use Connect, and the ramps are worked out for you.)`);
     tile('transitTools', 'tool', 'busRoute', `<b>Bus route</b><small>$${fmt(RATES.bus)} a bus</small>`, 'Click stops along roads, then the first stop again to close the loop');
+    tile('transitTools', 'tool', 'metroLine', `<b>Subway</b><small>$${fmt(RATES.metroStation)} a station + tunnel</small>`, 'Click stations anywhere on land, then the first one again to close the loop. The trains run underground, out of the traffic, and people walk up to 800 m to a station: the way to take cars off the roads where homes and jobs are dense.');
     tile('transitTools', 'tool', 'tramRoute', `<b>Tram line</b><small>$${fmt(RATES.tram)} a tram + track</small>`, 'Click stops along roads, then the first stop again to close the loop. Rails are laid in the road between stops. A tram carries three busloads, and people who would not take the bus will ride it.');
     const jCost: Record<string, string> = { signal: `$${fmt(RATES.signals)}`, priority: 'free', stop: 'free', roundabout: `$${fmt(roundaboutCost(1))}`, bigRoundabout: `$${fmt(roundaboutCost(2))}` };
     for (const [id, t] of Object.entries(JUNCTION_TOOLS)) tile('junctionTools', 'tool', id, `<b>${t.label}</b><small>${jCost[id]}</small>`, t.title);
@@ -461,7 +462,7 @@ export class Hud {
       case 'road': case 'addLane': case 'removeLane': case 'oneWay': case 'interchange': case 'connect': return 'roads';
       case 'zone': case 'district': return 'zones';
       case 'signal': case 'priority': case 'stop': case 'roundabout': case 'bigRoundabout': return 'junctions';
-      case 'busRoute': case 'tramRoute': case 'stopAdd': case 'stopRemove': return 'transit';
+      case 'busRoute': case 'tramRoute': case 'metroLine': case 'stopAdd': case 'stopRemove': return 'transit';
       case 'fill': case 'dig': case 'raise': case 'lower': return 'terrain';
       case 'claim': return 'land';
       case 'bulldoze': return 'bulldoze';
@@ -495,7 +496,7 @@ export class Hud {
         b.dataset.route = String(r.id);
         b.title = 'Change this route: add or remove stops and buses, or discontinue it';
         b.classList.toggle('on', t.selected?.route === r.id);
-        b.innerHTML = `<i class="sw" style="background:${r.color}"></i><b>${r.name}</b><small>${r.stops.length} stops · ${r.buses} ${vehicleWord(r.tram, r.buses)}</small>`;
+        b.innerHTML = `<i class="sw" style="background:${r.color}"></i><b>${r.name}</b><small>${r.stops.length} ${MODES[modeOf(r)].stop}s · ${r.buses} ${vehicleWord(modeOf(r), r.buses)}</small>`;
         $('transitTools').appendChild(b);
       }
     }
@@ -1136,13 +1137,13 @@ export class Hud {
     } else if (sel.route !== undefined) {
       const r = w.routes.find((x) => x.id === sel.route);
       if (!r) { this.onInfo(null); return; }
-      const V = r.tram ? 'Tram' : 'Bus', perDay = r.buses * vehiclePerDay(r.tram);
-      this.onInfo(`<h3 style="color:${r.color}">${r.name}</h3><p class="hint">${r.tram ? 'Trams run the loop on rails in the road' : 'Buses run the loop in order'}, stopping at every stop. People within ${450} m walk to the nearest stop.</p>
+      const md = modeOf(r), M = MODES[md], V = M.one[0].toUpperCase() + M.one.slice(1), perDay = r.buses * vehiclePerDay(md);
+      this.onInfo(`<h3 style="color:${r.color}">${r.name}</h3><p class="hint">${md === 'metro' ? 'Trains run the loop underground, out of the traffic' : md === 'tram' ? 'Trams run the loop on rails in the road' : 'Buses run the loop in order'}, stopping at every ${M.stop}. People within ${M.walk} m walk to the nearest ${M.stop}.</p>
         <div class="row"><span>Stops</span><b>${r.stops.length}</b></div>
-        <div class="row"><span>${r.tram ? 'Trams' : 'Buses'}</span><b>${r.buses}</b></div>
+        <div class="row"><span>${M.many[0].toUpperCase() + M.many.slice(1)}</span><b>${r.buses}</b></div>
         <div class="row"><span>Rides so far</span><b>${(this.lineRides.get(r.id) ?? 0).toLocaleString()}</b></div>
         <div class="row"><span>Running cost</span><b>${this.money ? `$${fmt(perRealHour(perDay))}/hour` : `$${fmt(perDay)}/day`}</b></div>
-        ${r.owner && r.owner !== w.plots?.me ? '<p class="hint">Run by another player.</p>' : `<div class="ctl"><button data-bus="addStop">+ Stop</button><button data-bus="removeStop">− Stop</button></div><div class="ctl"><button data-bus="add">+ ${V} ($${fmt(vehiclePrice(r.tram))})</button><button data-bus="remove">− ${V}</button></div><div class="ctl" style="grid-template-columns:1fr"><button data-bus="delete">Discontinue the ${r.tram ? 'line' : 'route'}</button></div>`}`);
+        ${r.owner && r.owner !== w.plots?.me ? '<p class="hint">Run by another player.</p>' : `<div class="ctl"><button data-bus="addStop">+ ${M.stop[0].toUpperCase() + M.stop.slice(1)}</button><button data-bus="removeStop">− ${M.stop[0].toUpperCase() + M.stop.slice(1)}</button></div><div class="ctl"><button data-bus="add">+ ${V} ($${fmt(vehiclePrice(md))})</button><button data-bus="remove">− ${V}</button></div><div class="ctl" style="grid-template-columns:1fr"><button data-bus="delete">Discontinue the ${md === 'bus' ? 'route' : 'line'}</button></div>`}`);
     } else if (sel.node !== undefined) {
       const n = w.net.nodes.get(sel.node);
       if (!n) { this.onInfo(null); return; }

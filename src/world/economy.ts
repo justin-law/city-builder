@@ -31,6 +31,11 @@ export const RATES = {
   tram: 600_000,
   tramPerDay: 2_600,
   tramTrack: 900,
+  /** Subway (see world/trams.ts): a station, a metre of tunnel between stations, a train, and what a train costs a day to run. */
+  metroStation: 600_000,
+  metroTunnel: 700,
+  metroTrain: 1_400_000,
+  metroPerDay: 6_500,
   /** Below this the bond market stops lending: no more construction. */
   debtLimit: -1_000_000,
   /** Approval below this and the council blocks highways and interchanges. */
@@ -228,7 +233,7 @@ export class Economy {
       if (b) sales += d * RATES.sales[b.kind];
     }
     const upkeep = (this.upkeepPerDay(net) + this.utilitiesPerDay(buildings.values())) * frac;
-    const transit = (stats.buses * RATES.busPerDay + (stats.trams ?? 0) * RATES.tramPerDay) * frac;
+    const transit = (stats.buses * RATES.busPerDay + (stats.trams ?? 0) * RATES.tramPerDay + (stats.trains ?? 0) * RATES.metroPerDay) * frac;
     // (free rides, in districts with free transit, pay no fare)
     const paid = stats.rides - (stats.freeRides ?? 0);
     const fares = this.lastRides < 0 || paid < this.lastRides ? 0 : (paid - this.lastRides) * RATES.fare;

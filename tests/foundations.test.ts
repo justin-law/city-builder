@@ -109,7 +109,7 @@ describe('unlocks', () => {
     const exists = (k: string) => {
       const [kind, id = ''] = k.split(':');
       return kind === 'road' ? id in ROAD_TYPES : kind === 'ix' ? id in INTERCHANGES : kind === 'zone' ? id in ZONES : kind === 'place' ? id in KINDS
-        : ['junction:signal', 'junction:priority', 'junction:stop', 'junction:roundabout', 'junction:bigRoundabout', 'transit:bus', 'connect', 'terrain', 'lanes', 'oneway'].includes(k);
+        : ['junction:signal', 'junction:priority', 'junction:stop', 'junction:roundabout', 'junction:bigRoundabout', 'transit:bus', 'transit:metro', 'connect', 'terrain', 'lanes', 'oneway'].includes(k);
     };
     for (const [k, u] of Object.entries(UNLOCKS)) { expect(exists(k), k).toBe(true); expect(u.tier).toBeGreaterThan(0); expect(u.tier).toBeLessThan(TIERS.length); }
     expect(TIERS.at(-1)!.name).toBe('Metropolis');

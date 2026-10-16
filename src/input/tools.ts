@@ -24,12 +24,13 @@ import { HILLS } from '../world/hills';
 import { Districts } from '../world/districts';
 import { CAREER } from '../world/career';
 import { openLine, transitRoad, vehicleWord } from '../world/trams';
+import { isWater } from '../world/water';
 import { checkMovements } from '../net/movements';
 import { smoothstep } from '../net/geometry';
 import type { View } from '../render/view';
 
 export type JunctionTool = 'signal' | 'priority' | 'stop' | 'roundabout' | 'bigRoundabout';
-export type ToolId = 'inspect' | 'fill' | 'dig' | 'raise' | 'lower' | 'district' | 'road' | 'interchange' | 'connect' | 'busRoute' | 'tramRoute' | 'stopAdd' | 'stopRemove' | 'addLane' | 'removeLane' | 'oneWay' | 'bulldoze' | 'subdivide' | 'zone' | 'claim' | JunctionTool | BuildingKind;
+export type ToolId = 'inspect' | 'fill' | 'dig' | 'raise' | 'lower' | 'district' | 'road' | 'interchange' | 'connect' | 'busRoute' | 'tramRoute' | 'metroLine' | 'stopAdd' | 'stopRemove' | 'addLane' | 'removeLane' | 'oneWay' | 'bulldoze' | 'subdivide' | 'zone' | 'claim' | JunctionTool | BuildingKind;
 export const JUNCTION_TOOLS: Record<JunctionTool, { label: string; title: string }> = {
   signal: { label: 'Traffic lights', title: 'Click a junction: signals take turns by direction, timed to demand' },
   priority: { label: 'Priority road', title: 'Click a junction: the bigger road goes first, side streets wait for a gap' },
@@ -1184,6 +1185,24 @@ export class Tools {
         this.ev.onMessage(this.pts.length === 1 ? 'First stop placed. Add more stops, then click the first stop again to close the loop.' : `Stop ${this.pts.length} placed`);
         break;
       }
+      case 'metroLine': {
+        // A subway: stations anywhere on land, 150 m apart or more; click the first again to close the loop.
+        if (this.pts.length >= 2 && Math.hypot(p.x - this.pts[0].x, p.y - this.pts[0].y) < 40) {
+          const { vehicles, cost } = openLine(this.pts, 'metro');
+          const err = w.economy.trySpend(cost, 'construction');
+          if (err) { this.ev.onMessage(err, true); break; }
+          const r = w.addRoute(this.pts, vehicles, false, true);
+          this.pts = [];
+          w.commit();
+          this.ev.onMessage(`${r.name} opened: ${r.stops.length} stations, ${vehicles} trains ($${fmt(cost)} with the tunnels). People within 800 m of a station leave the car at home.`);
+          break;
+        }
+        const why = this.stationError(p);
+        if (why) { this.ev.onMessage(why, true); break; }
+        this.pts.push({ x: Math.round(p.x), y: Math.round(p.y) });
+        this.ev.onMessage(this.pts.length === 1 ? 'First station placed. Put stations where people live and work, then click the first one again to close the loop.' : `Station ${this.pts.length} placed`);
+        break;
+      }
       case 'interchange': {
         const fit = w.fitInterchange(this.ixKind, p, this.ixFlip, this.ixScale, this.rampLanes);
         if (!('plan' in fit)) { this.ev.onMessage(fit.error, true); break; }
@@ -1290,6 +1309,14 @@ export class Tools {
         send({ t: 'interchange', kind: this.ixKind, p, flip: this.ixFlip, scale: this.ixScale, lanes: this.rampLanes });
         return;
       }
+      case 'metroLine': {
+        if (this.pts.length >= 2 && Math.hypot(p.x - this.pts[0].x, p.y - this.pts[0].y) < 40) { send({ t: 'route', stops: this.pts, metro: true }); this.pts = []; return; }
+        const why = this.stationError(p);
+        if (why) { this.ev.onMessage(why, true); return; }
+        this.pts.push({ x: Math.round(p.x), y: Math.round(p.y) });
+        this.ev.onMessage(this.pts.length === 1 ? 'First station placed. Put stations where people live and work, then click the first one again to close the loop.' : `Station ${this.pts.length} placed`);
+        return;
+      }
       case 'busRoute': case 'tramRoute': {
         const tram = this.tool === 'tramRoute';
         const hit = this.world.net.nearestSeg(p, 12, transitRoad);
@@ -1301,6 +1328,13 @@ export class Tools {
       }
       default: send({ t: 'place', kind: this.tool as BuildingKind, p, seed: this.style++ });
     }
+  }
+
+  /** Why a subway station can't go at p (in the water, or too close to the last one), or null. */
+  private stationError(p: V2): string | null {
+    if (isWater(p.x, p.y)) return 'Stations go on land (the tunnels may run under water).';
+    if (this.pts.some((q) => Math.hypot(q.x - p.x, q.y - p.y) < 150)) return 'Too close to another station: put them 150 m apart or more.';
+    return null;
   }
 
   /**
@@ -1438,6 +1472,15 @@ export class Tools {
         const q = r.stops.reduce((b, s) => (Math.hypot(s.x - p.x, s.y - p.y) < Math.hypot(b.x - p.x, b.y - p.y) ? s : b));
         if (Math.hypot(q.x - p.x, q.y - p.y) < 25) this.marker(q, 0, BAD, 7);
       }
+      return;
+    }
+    if (this.tool === 'metroLine') {
+      for (const q of this.pts) this.marker(q, 0, HILITE, 6);
+      const chain = [...this.pts, p];
+      for (let k = 1; k < chain.length; k++) this.ribbonLevels(straight(chain[k - 1], chain[k]), 3, 0, 0, GOOD);
+      this.marker(p, 0, this.stationError(p) ? BAD : GOOD, 6);
+      // (the ring a station's riders walk from)
+      this.marker(p, 0, GOOD, 800);
       return;
     }
     if (this.tool === 'busRoute' || this.tool === 'tramRoute') {

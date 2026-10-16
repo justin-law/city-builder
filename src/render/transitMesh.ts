@@ -1,3 +1,4 @@
+import { MeshBuilder } from './meshBuilder';
 import * as THREE from 'three';
 import { LEVEL_H } from '../config';
 import { tangent, type V2 } from '../net/geometry';
@@ -24,7 +25,8 @@ export function stopPlace(net: RoadNetwork, r: BusRoute, k: number): { x: number
  */
 export function buildTransit(routes: BusRoute[], net: RoadNetwork): THREE.Group {
   const g = new THREE.Group();
-  const stops = routes.reduce((m, r) => m + r.stops.length, 0);
+  for (const r of routes) if (r.metro) g.add(subway(r));
+  const stops = routes.reduce((m, r) => m + (r.metro ? 0 : r.stops.length), 0);
   if (!stops) return g;
   // Local frame: x along the road, z away from it (the shelter opens towards the road).
   const box = (w: number, h: number, d: number, x: number, y: number, z: number) => new THREE.BoxGeometry(w, h, d).translate(x, y, z);
@@ -39,6 +41,7 @@ export function buildTransit(routes: BusRoute[], net: RoadNetwork): THREE.Group 
   const m = new THREE.Matrix4(), c = new THREE.Color(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), one = new THREE.Vector3(1, 1, 1);
   let k = 0;
   for (const r of routes) {
+    if (r.metro) continue;
     c.set(r.color);
     const pts: THREE.Vector3[] = [];
     r.stops.forEach((s, i) => {
@@ -56,6 +59,32 @@ export function buildTransit(routes: BusRoute[], net: RoadNetwork): THREE.Group 
     line.computeLineDistances();
     g.add(line);
   }
+  return g;
+}
+
+/**
+ * A subway line: an entrance at every station (a paved forecourt, stairs going down under a glass canopy in the
+ * line's colour, and a tall sign with a disc in that colour), and a dashed line between stations where the tunnel
+ * runs. One mesh per line, and the line.
+ */
+function subway(r: BusRoute): THREE.Group {
+  const g = new THREE.Group(), m = new MeshBuilder();
+  const color = new THREE.Color(r.color).getStyle();
+  for (const s of r.stops) {
+    m.box(s.x, s.y, 12, 9, 0, 0.18, 1, 0, '#c9c6bd'); // forecourt
+    m.box(s.x, s.y, 3.2, 6, 0.18, 0.04, 1, 0, '#2a2d33'); // the stairs going down
+    for (const side of [-1, 1]) m.box(s.x + side * 1.8, s.y, 0.4, 6.4, 0.18, 1.1, 1, 0, '#8e939b'); // side walls
+    m.box(s.x, s.y + 0.6, 4.4, 5, 2.6, 0.2, 1, 0, color); // canopy
+    for (const [dx, dy] of [[-2, -1.8], [2, -1.8], [-2, 3], [2, 3]]) m.box(s.x + dx, s.y + dy, 0.16, 0.16, 0.18, 2.5, 1, 0, '#3c4654');
+    m.box(s.x + 4.6, s.y - 3.2, 0.25, 0.25, 0.18, 5.2, 1, 0, '#3c4654'); // sign pole
+    m.box(s.x + 4.6, s.y - 3.2, 1.6, 0.3, 5.0, 1.6, 1, 0, color); // the sign
+  }
+  g.add(new THREE.Mesh(m.build(), toonMaterial()));
+  const pts = r.stops.map((s) => new THREE.Vector3(s.x, 0.5, -s.y));
+  pts.push(pts[0].clone());
+  const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineDashedMaterial({ color: r.color, dashSize: 14, gapSize: 10, transparent: true, opacity: 0.55 }));
+  line.computeLineDistances();
+  g.add(line);
   return g;
 }
 

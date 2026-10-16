@@ -38,6 +38,8 @@ export interface BusRoute {
   buses: number;
   /** A tram line (see trams.ts). */
   tram?: boolean;
+  /** A subway line (see trams.ts): stations anywhere, trains underground. `buses` is its trains. */
+  metro?: boolean;
   /** Online: the player who opened it (and pays for it). */
   owner?: string;
 }
@@ -149,7 +151,7 @@ export class World {
           ...(free && d.has(x, y, 'freeTransit') ? { freeFare: true } : {}),
         };
       }),
-      routes: this.routes.map((r) => ({ id: r.id, stops: r.stops, buses: r.buses, tram: r.tram })),
+      routes: this.routes.map((r) => ({ id: r.id, stops: r.stops, buses: r.buses, tram: r.tram, metro: r.metro })),
       netVersion: this.net.version,
     };
   }
@@ -447,9 +449,9 @@ export class World {
 
   // ------------------------------------------------------------ transit
 
-  addRoute(stops: V2[], buses: number, tram = false): BusRoute {
+  addRoute(stops: V2[], buses: number, tram = false, metro = false): BusRoute {
     const k = this.nextRoute++;
-    const r: BusRoute = { id: k, name: tram ? `Tram ${k}` : `Route ${k}`, color: ROUTE_COLORS[(k - 1) % ROUTE_COLORS.length], stops, buses, ...(tram ? { tram } : {}) };
+    const r: BusRoute = { id: k, name: metro ? `Subway ${k}` : tram ? `Tram ${k}` : `Route ${k}`, color: ROUTE_COLORS[(k - 1) % ROUTE_COLORS.length], stops, buses, ...(metro ? { metro } : tram ? { tram } : {}) };
     this.routes.push(r);
     return r;
   }
@@ -464,10 +466,10 @@ export class World {
    */
   editStop(r: BusRoute, p: V2, add: boolean): string | null {
     if (add) {
-      const hit = this.net.nearestSeg(p, 12, (s) => s.type !== 'highway' && s.type !== 'ramp');
+      const hit = r.metro ? { pt: { x: Math.round(p.x), y: Math.round(p.y) } } : this.net.nearestSeg(p, 12, (s) => s.type !== 'highway' && s.type !== 'ramp');
       if (!hit) return `${r.tram ? 'Tram' : 'Bus'} stops go on streets, avenues and stroads`;
       if (r.stops.length >= 24) return 'A route can have 24 stops at most.';
-      if (r.stops.some((s) => dist(s, hit.pt) < 20)) return 'There is already a stop of this route here.';
+      if (r.stops.some((s) => dist(s, hit.pt) < (r.metro ? 150 : 20))) return r.metro ? 'There is already a station of this line here.' : 'There is already a stop of this route here.';
       let best = 0, bd = Infinity;
       r.stops.forEach((a, k) => { const b = r.stops[(k + 1) % r.stops.length], d = dist(a, hit.pt) + dist(hit.pt, b) - dist(a, b); if (d < bd) { bd = d; best = k; } });
       r.stops = [...r.stops.slice(0, best + 1), hit.pt, ...r.stops.slice(best + 1)];
