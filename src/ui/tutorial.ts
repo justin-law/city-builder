@@ -29,7 +29,7 @@ const STEPS: Step[] = [
     touch: 'Drag the map with one finger to move it, and pinch to zoom. The <b>compass</b> button on the right holds the buttons that turn and zoom the view.',
     spots: ['phone:#camToggle'],
     done: (n, w) => Math.hypot(n.x - w.x, n.y - w.y) > 50 || Math.abs(n.zoom / w.zoom - 1) > 0.12 },
-  { title: 'Draw a street', text: 'Open <b>Roads</b> and pick <b>Street</b>. Press on the avenue, drag a couple of hundred metres away, and let go. Esc puts the tool down.',
+  { title: 'Draw a street', text: 'Open <b>Roads</b> and pick <b>Street</b>. Press on the avenue, drag a couple of hundred metres away, and let go. While drawing, drag with the right button (or use WASD) to move the map; a right-click or Esc puts the tool down.',
     touch: 'Open <b>Roads</b> and pick <b>Street</b>. Put a finger on the avenue, drag a couple of hundred metres away, and lift it. <b>Cancel</b> puts the tool down. (With a tool in hand, two fingers move the map.)',
     spots: [`${tray('roads')} [data-road="street"]`, '#dock [data-cat="roads"]'], done: (n, w) => n.streets > w.streets },
   { title: 'Zone it for homes', text: 'You do not place houses: you zone land and people build. Open <b>Zones</b>, pick <b>Low density</b>, and drag along your street.',
