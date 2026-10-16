@@ -296,6 +296,13 @@ body #boot .scene { filter: drop-shadow(0 8px 12px rgba(14, 30, 52, 0.3)); }
   #topbar .right { position: fixed; right: 6px; top: 58px; flex-direction: column; padding: 4px; gap: 4px; order: 3; }
   #topbar .right button { padding: 8px; }
   #topbar .right .lbl { display: none; }
+  /* Kept short: undo, views, the map, the news and the menu. (Redo is Ctrl+Y on a keyboard, and the menu has the rest.) */
+  #topbar #redoBtn { display: none; }
+  /* The top row has to fit four figures and the clock: the day goes, the time stays. */
+  .clock .day { display: none; }
+  #topbar .res { gap: 1px; }
+  #topbar .res .stat { padding: 3px 4px 3px 2px; gap: 2px; }
+  .ic { width: 15px; height: 15px; }
   /* (the camera's buttons and the Build / Move switch hang under that column, clear of the tray whatever its height) */
   #corner { top: 252px; bottom: auto; right: 6px; }
   #corner.big { flex-direction: column; }

@@ -986,7 +986,8 @@ export class Hud {
   update(perf: { fps: number; mainMs: number; simMs: number; calls: number; tris: number }): void {
     const s = this.stats;
     if (s) {
-      $('clock').textContent = clockLabel(s.clock);
+      const [day, time] = clockLabel(s.clock).split(' ');
+      $('clock').innerHTML = `<span class="day">${day} </span>${time}`; // (a phone shows only the time)
       $('statDriving').textContent = s.driving.toLocaleString();
       $('statDrivers').textContent = s.drivers.toLocaleString();
       $('statTrip').textContent = `${(s.avgTrip / 60).toFixed(1)} min`;
