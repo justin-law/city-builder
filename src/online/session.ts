@@ -136,6 +136,10 @@ export async function joinRegion(g: Game): Promise<void> {
         hud.edgeVol = Float32Array.from(m.cars, (v) => v / 10);
         hud.whose = { towns: m.towns, who: Uint8Array.from(m.who), load: m.load };
         g.trafficChanged();
+      } else if (m.type === 'parked') {
+        const parked = new Map<number, number>();
+        for (let k = 0; k < m.parked.length; k += 2) parked.set(m.parked[k], m.parked[k + 1]);
+        hud.parked = parked;
       } else if (m.type === 'homes') {
         const bands = [0, 0, 0];
         let sum = 0, n = 0;

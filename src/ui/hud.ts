@@ -89,7 +89,8 @@ function unlockLabel(key: string): string {
 export class Hud {
   private toastTimer = 0;
   stats: SimStats | null = null;
-  occupancy: Int32Array | null = null;
+  /** Cars parked at each building, by id: from the worker, or online from the server (buildings in view only). */
+  parked = new Map<number, number>();
   edgeRatio: Float32Array | null = null;
   edgeVol: Float32Array | null = null;
   jDelay: Float32Array | null = null;
@@ -1097,8 +1098,7 @@ export class Hud {
     if (sel.building !== undefined) {
       const b = w.buildings.get(sel.building);
       if (!b) { this.onInfo(null); return; }
-      const idx = [...w.buildings.keys()].indexOf(b.id);
-      const used = this.occupancy ? this.occupancy[idx * 2] : 0, total = this.occupancy ? this.occupancy[idx * 2 + 1] : b.spaces.length;
+      const used = this.parked.get(b.id) ?? '–', total = b.spaces.length; // (– : not counted yet)
       const name = KINDS[b.kind].name;
       const L = w.living, air = L.pollutionAt(centreOf(b));
       const home = b.households > 0 ? `<div class="row"><span>Households</span><b>${b.households} · ${BANDS[b.wealth ?? 1].toLowerCase()}</b></div>

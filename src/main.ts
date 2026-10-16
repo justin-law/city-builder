@@ -38,6 +38,7 @@ import { Daylight, type DaylightMode } from './render/daylight';
 import { forgetUnusedSamples, Streetlights } from './render/streetlights';
 import { Life } from './render/life';
 import { nextTheme } from './render/themes';
+import { parkedById } from './sim/report';
 import type { FromWorker, ToWorker } from './sim/worker';
 import { Hud } from './ui/hud';
 import { townColor, type MapView } from './ui/towns';
@@ -355,7 +356,7 @@ worker.onmessage = (e: MessageEvent<FromWorker>) => {
   } else if (m.type === 'stats') {
     hud.stats = m.stats;
     scenarioTick(false);
-    hud.occupancy = m.occupancy;
+    hud.parked = parkedById(m.buildingIds, m.occupancy);
     hud.edgeRatio = m.edgeRatio;
     hud.edgeVol = m.edgeVol;
     hud.lineRides = new Map(Array.from(m.lineIds, (id, k) => [id, m.lineRides[k]]));
