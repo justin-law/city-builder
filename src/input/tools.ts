@@ -1589,16 +1589,18 @@ export class Tools {
       const q = lotCorners(b);
       (f >= 1 ? full : part).push(...[q[0], q[1], q[2], q[0], q[2], q[3]].flatMap((v) => [v.x, 1, -v.y]));
     }
-    for (const [pos, opacity] of [[full, 0.55], [part, 0.25]] as const) {
-      if (!pos.length) continue;
-      const g = new THREE.BufferGeometry();
-      g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-      const m = new THREE.Mesh(g, this.ghostMat.clone());
-      (m.material as THREE.MeshBasicMaterial).color.set(HILITE);
-      (m.material as THREE.MeshBasicMaterial).opacity = opacity;
-      (m.material as THREE.MeshBasicMaterial).side = THREE.DoubleSide;
-      this.preview.add(m);
-    }
+    for (const [pos, opacity] of [[full, 0.55], [part, 0.25]] as const) if (pos.length) this.flat(pos, HILITE, opacity);
+  }
+
+  /** A flat see-through mesh of triangles (x, height, -y per corner) in one colour, added to the preview. */
+  private flat(pos: number[], color: number, opacity?: number): void {
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    const m = new THREE.Mesh(g, this.ghostMat.clone()), mat = m.material as THREE.MeshBasicMaterial;
+    mat.color.set(color);
+    if (opacity !== undefined) mat.opacity = opacity;
+    mat.side = THREE.DoubleSide;
+    this.preview.add(m);
   }
 
   private ghostOk = toonMaterial({ color: '#8fd6ff', opacity: 0.65 });
@@ -1631,44 +1633,31 @@ export class Tools {
     if (plain && ok && marks?.getAttribute('position')?.count) { const l = new THREE.Mesh(marks, markingMaterial); l.renderOrder = 6; l.position.y = 0.17; this.preview.add(l); }
   }
 
-  private ribbon(c: Cubic, width: number, height: number, color: number, seg?: RSeg, span: [number, number] = [0, 1]): void {
+  /** A flat band `width` wide along part of a curve (`span`), at the height `heightAt` gives for each t. */
+  private band(c: Cubic, width: number, color: number, span: [number, number], heightAt: (t: number) => number): void {
     const n = Math.max(8, Math.ceil((cubicLength(c) * (span[1] - span[0])) / 4));
     const pos: number[] = [];
-    const net = this.world.net;
     for (let i = 0; i < n; i++) {
       const pts = [i / n, (i + 1) / n].map((u) => {
         const t = span[0] + (span[1] - span[0]) * u;
-        const q = bez(c, t), tg = tangent(c, t);
-        const h = seg ? net.levelAt(seg, t) * LEVEL_H : height;
-        return { q, tg, h };
+        return { q: bez(c, t), tg: tangent(c, t), h: heightAt(t) };
       });
       const L = (o: { q: V2; tg: V2; h: number }, s: number) => [o.q.x + o.tg.y * s * width / 2, o.h + 0.6, -(o.q.y - o.tg.x * s * width / 2)];
       const a = L(pts[0], -1), b = L(pts[0], 1), cc = L(pts[1], 1), d = L(pts[1], -1);
       pos.push(...a, ...b, ...cc, ...a, ...cc, ...d);
     }
-    const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-    const m = new THREE.Mesh(g, this.ghostMat.clone());
-    (m.material as THREE.MeshBasicMaterial).color.set(color);
-    (m.material as THREE.MeshBasicMaterial).side = THREE.DoubleSide;
-    this.preview.add(m);
+    this.flat(pos, color);
   }
 
+  /** A band along a road or draft: at `height`, or along a segment's own levels. */
+  private ribbon(c: Cubic, width: number, height: number, color: number, seg?: RSeg, span: [number, number] = [0, 1]): void {
+    const net = this.world.net;
+    this.band(c, width, color, span, (t) => (seg ? net.levelAt(seg, t) * LEVEL_H : height));
+  }
+
+  /** A band climbing (or falling) from level l0 to l1 the way a road between them would. */
   private ribbonLevels(c: Cubic, width: number, l0: number, l1: number, color: number): void {
-    const n = Math.max(8, Math.ceil(cubicLength(c) / 4));
-    const pos: number[] = [];
-    for (let i = 0; i < n; i++) {
-      const pts = [i / n, (i + 1) / n].map((t) => ({ q: bez(c, t), tg: tangent(c, t), h: (l0 + (l1 - l0) * smoothstep(t)) * LEVEL_H }));
-      const L = (o: { q: V2; tg: V2; h: number }, s: number) => [o.q.x + o.tg.y * s * width / 2, o.h + 0.6, -(o.q.y - o.tg.x * s * width / 2)];
-      const a = L(pts[0], -1), b = L(pts[0], 1), cc = L(pts[1], 1), d = L(pts[1], -1);
-      pos.push(...a, ...b, ...cc, ...a, ...cc, ...d);
-    }
-    const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-    const m = new THREE.Mesh(g, this.ghostMat.clone());
-    (m.material as THREE.MeshBasicMaterial).color.set(color);
-    (m.material as THREE.MeshBasicMaterial).side = THREE.DoubleSide;
-    this.preview.add(m);
+    this.band(c, width, color, [0, 1], (t) => (l0 + (l1 - l0) * smoothstep(t)) * LEVEL_H);
   }
 
   /** Chevrons along a one-way draft, pointing the way traffic will flow. */
@@ -1680,13 +1669,7 @@ export class Tools {
       const tip = [q.x + tg.x * 3, h, -(q.y + tg.y * 3)], l = [q.x - tg.x * 2 + r.x * 2.2, h, -(q.y - tg.y * 2 + r.y * 2.2)], rr = [q.x - tg.x * 2 - r.x * 2.2, h, -(q.y - tg.y * 2 - r.y * 2.2)];
       pos.push(...tip, ...l, ...rr);
     }
-    const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-    const m = new THREE.Mesh(g, this.ghostMat.clone());
-    (m.material as THREE.MeshBasicMaterial).color.set(color);
-    (m.material as THREE.MeshBasicMaterial).opacity = 0.9;
-    (m.material as THREE.MeshBasicMaterial).side = THREE.DoubleSide;
-    this.preview.add(m);
+    this.flat(pos, color, 0.9);
   }
 
   private marker(p: V2, h: number, color: number, r = 2.5): void {
@@ -1714,13 +1697,7 @@ export class Tools {
 
   private lot(b: Building, color: number): void {
     const c = lotCorners(b);
-    const pos = [c[0], c[1], c[2], c[0], c[2], c[3]].flatMap((q) => [q.x, 1, -q.y]);
-    const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-    const m = new THREE.Mesh(g, this.ghostMat.clone());
-    (m.material as THREE.MeshBasicMaterial).color.set(color);
-    (m.material as THREE.MeshBasicMaterial).side = THREE.DoubleSide;
-    this.preview.add(m);
+    this.flat([c[0], c[1], c[2], c[0], c[2], c[3]].flatMap((q) => [q.x, 1, -q.y]), color);
   }
 
   /** Cost estimate shown while drawing roads or placing an interchange. */
