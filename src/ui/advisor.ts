@@ -1,6 +1,6 @@
 import { bez } from '../net/geometry';
 import { ROAD_TYPES } from '../net/roadTypes';
-import { centreOf, isHome, KINDS } from '../world/buildings';
+import { centreOf, isHome, KINDS, ROADLESS } from '../world/buildings';
 import type { Mood } from '../world/economy';
 import { nearOf, perksAt, UTILITIES, type Utility } from '../world/living';
 import type { GameEvents } from '../world/events';
@@ -79,7 +79,8 @@ export function advise(world: World, r: Readings): Advice[] {
   }
 
   // Buildings nobody can drive to.
-  const cut = [...w.buildings.values()].filter((b) => !b.access && (isHome(b.kind) || b.jobs > 0) && (!w.plots || w.plots.ownerAt(centreOf(b)) === w.plots.me));
+  // (wind farms, solar farms and parks may stand away from any road under the 'open' rules: buildings/ROADLESS)
+  const cut = [...w.buildings.values()].filter((b) => !b.access && (isHome(b.kind) || b.jobs > 0) && !(w.zoningRules === 'open' && ROADLESS.includes(b.kind)) && (!w.plots || w.plots.ownerAt(centreOf(b)) === w.plots.me));
   if (cut.length) out.push({ id: 'access', topic: 'roads', title: 'Buildings cut off from the roads', worse: 2.5,
     text: `${cut.length} ${cut.length === 1 ? 'building has' : 'buildings have'} no road access, so nobody can drive there. Reconnect the road in front.`, at: centreOf(cut[0]) });
 

@@ -146,6 +146,7 @@ export async function joinRegion(g: Game): Promise<void> {
         }
         world.living.bands = bands;
         if (n) world.living.desirability = sum / n;
+        world.living.version++; // (the Income and Desirability views redraw)
       } else if (m.type === 'terrain') {
         if (m.all) setTerrain(m.all);
         for (const s of m.add ?? []) addStamp(s);

@@ -16,8 +16,8 @@ import type { World } from '../world/world';
  * simulation uses (world/living.ts, world/growth.ts), so the explanations can't drift from the game.
  */
 
-export type FieldView = 'desire' | 'services' | 'leisure' | 'utilities';
-export const isFieldView = (v: string): v is FieldView => v === 'desire' || v === 'services' || v === 'leisure' || v === 'utilities';
+export type FieldView = 'desire' | 'income' | 'services' | 'leisure' | 'utilities';
+export const isFieldView = (v: string): v is FieldView => v === 'desire' || v === 'income' || v === 'services' || v === 'leisure' || v === 'utilities';
 
 /** From bad (red) through middling (amber) to good (green), for t from 0 to 1. */
 const RAMP = ['#d64541', '#f0a830', '#4cae4f'].map((c) => new THREE.Color(c));
@@ -26,6 +26,31 @@ function ramp(t: number, out = new THREE.Color()): THREE.Color {
   return t < 0.5 ? out.copy(RAMP[0]).lerp(RAMP[1], t * 2) : out.copy(RAMP[1]).lerp(RAMP[2], (t - 0.5) * 2);
 }
 const hex = (t: number) => `#${ramp(t).getHexString()}`;
+/**
+ * Income bands (low, middle, high), from the Okabe-Ito palette: told apart with any kind of colour
+ * blindness, and in order from warm to deep, so a blend between neighbouring bands reads as in between.
+ */
+export const BAND_COLORS = ['#e69f00', '#56b4e9', '#0072b2'] as const;
+const BAND_RGB = BAND_COLORS.map((c) => new THREE.Color(c));
+/** The colour for an average band from 0 (all low) to 2 (all high), blending between neighbours. */
+export function bandColor(t: number, out = new THREE.Color()): THREE.Color {
+  t = Math.max(0, Math.min(2, t));
+  return t <= 1 ? out.copy(BAND_RGB[0]).lerp(BAND_RGB[1], t) : out.copy(BAND_RGB[1]).lerp(BAND_RGB[2], t - 1);
+}
+
+/** Per 100 m cell: households in each income band (the Income view; cells with no homes are left out). */
+export function incomeCells(world: World): Map<number, [number, number, number]> {
+  const cells = new Map<number, [number, number, number]>();
+  for (const b of world.buildings.values()) {
+    if (!isHome(b.kind) || !b.households) continue;
+    const c = centreOf(b), i = Math.floor((c.x + MAP_HALF) / POLL_CELL), j = Math.floor((c.y + MAP_HALF) / POLL_CELL);
+    if (i < 0 || j < 0 || i >= GN || j >= GN) continue;
+    const k = j * GN + i, n = cells.get(k) ?? cells.set(k, [0, 0, 0]).get(k)!;
+    n[b.wealth ?? 1] += b.households;
+  }
+  return cells;
+}
+
 const UTILITY_COLOR: Record<Utility, string> = { power: '#f2c230', water: '#3d9be0', waste: '#9a7448', sewage: '#7a8f4e' };
 
 /** Desirability 25 or under shows as the worst red, 80 or over as the best green. */
@@ -78,13 +103,16 @@ export function buildFieldOverlay(world: World, view: FieldView, avgTrip: number
     if (u && i >= 0 && j >= 0 && i < GN && j < GN) plant.set(j * GN + i, u);
   }
   ramp(cov === 1 ? 1 : cov * 0.6, short);
+  // Income: only the cells where people live, each in the blend of its households' bands.
+  const income = view === 'income' ? incomeCells(world) : null;
   const mask = builtUp(world), pos: number[] = [], rgba: number[] = [];
   for (let j = 0; j < GN; j++) for (let i = 0; i < GN; i++) {
     const k = j * GN + i;
-    if (!mask[k]) continue;
+    if (!mask[k] || (income && !income.has(k))) continue;
     const p = { x: -MAP_HALF + (i + 0.5) * POLL_CELL, y: -MAP_HALF + (j + 0.5) * POLL_CELL };
     let a = 0.42;
-    if (view === 'desire') ramp(desireT(total(L.parts(siteAt(p), inp, near))), col);
+    if (income) { const [lo, mid, hi] = income.get(k)!; bandColor((mid + 2 * hi) / (lo + mid + hi), col); a = 0.55; }
+    else if (view === 'desire') ramp(desireT(total(L.parts(siteAt(p), inp, near))), col);
     else if (view === 'services') ramp(perksAt(p, near).services / PERK_CAP.services, col);
     else if (view === 'leisure') ramp(perksAt(p, near).leisure / PERK_CAP.leisure, col);
     else if (plant.has(k)) { col.set(UTILITY_COLOR[plant.get(k)!]); a = 0.85; }
@@ -119,6 +147,17 @@ export function fieldLegend(world: World, view: FieldView): Legend {
     ],
     note: `What a new home on each patch would score, out of 100. ${BANDS[2]} households need 68, ${BANDS[1].toLowerCase()} 42. Press H for what is behind it.`,
   };
+  if (view === 'income') {
+    // (your town's households; with none yet, the whole region's, which the map shows too)
+    const mine = town.some((b) => b.households > 0), list = mine ? town : [...world.buildings.values()].filter((b) => isHome(b.kind));
+    const n = [0, 1, 2].map((band) => list.filter((b) => (b.wealth ?? 1) === band).reduce((m, b) => m + b.households, 0)), all = n[0] + n[1] + n[2];
+    const share = (k: number) => (all ? `${Math.round((n[k] / all) * 100)}% · ` : '') + homes(n[k]);
+    return {
+      title: world.plots ? (mine ? 'Income: your town' : 'Income: the region') : 'Income',
+      rows: [2, 1, 0].map((k) => ({ color: BAND_COLORS[k], label: BANDS[k], figure: share(k) })),
+      note: `Each patch where people live, in the blend of its households' bands. A home moves up a band at desirability 68 (high) or 42 (middle), down if it falls below; ${BANDS[2].toLowerCase()} households pay the most tax. Click a home for its band.`,
+    };
+  }
   if (view === 'services' || view === 'leisure') {
     const cap = PERK_CAP[view], of = (b: Building) => perksAt(centreOf(b), near)[view];
     return {
