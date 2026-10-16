@@ -29,3 +29,13 @@ describe('street traffic', () => {
     expect(streetTrafficPoints(2, 10)).toBe(streetTrafficPoints(2, 50)); // stubs count as 50 m
   });
 });
+
+describe("a town's desirability", () => {
+  it('is the average household, not the average building', () => {
+    const { w, homes } = annsStreet();
+    expect(homes.length).toBeGreaterThanOrEqual(4);
+    for (const b of homes) { b!.desire = 40; b!.households = 1; }
+    homes[0]!.desire = 90; homes[0]!.households = homes.length - 1; // one big block of flats as full as all the rest together
+    expect(w.stats.town('ann').desire).toBe(65);
+  });
+});

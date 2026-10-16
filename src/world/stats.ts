@@ -99,7 +99,9 @@ export class CityStats {
       else if (isHome(b.kind)) {
         t.built.r++;
         const h = homes.get(who!) ?? homes.set(who!, [0, 0]).get(who!)!;
-        h[0] += b.desire ?? 60; h[1]++;
+        // (weighted by households, like approval's surroundings part: a tower block counts for more than a cottage)
+        const n = Math.max(b.households, 0.01);
+        h[0] += (b.desire ?? 60) * n; h[1] += n;
         if (b.wealth === 2) t.high += b.households;
       } else if (isIndustry(b.kind)) t.built.i++;
       else if (b.kind === 'office' || b.kind === 'smalloffice' || b.kind === 'tower') t.built.o++;
