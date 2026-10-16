@@ -7,6 +7,7 @@
  *   npm run metro -- 6 12          ...from 06:00 to 12:00
  *   CITY=dense npm run metro       a district of apartment blocks commuting to the region's downtown
  *   CITY=region npm run metro      the region's downtown alone
+ *   CITY=corridor npm run metro    a dense corridor to downtown, suburbs either side, a line along it (SUBURBS=big: twice the suburbs)
  */
 import { SIM_DT } from '../src/config';
 import { straight, type V2 } from '../src/net/geometry';
@@ -38,6 +39,40 @@ function denseDistrict(w: World): void {
   if (process.env.DBG) console.log(`dense district: ${placed} apartment blocks`);
 }
 
+/**
+ * CITY=corridor: one avenue running 5 km west from downtown, lined with apartment blocks for its whole length (the
+ * dense corridor), and suburbs of houses filling the land on either side of it.
+ */
+const CORRIDOR = { from: 900, to: 5000, y: 0 };
+function corridorCity(w: World): void {
+  const X = (d: number) => DOWNTOWN.x - d, cy = 450; // (the corridor runs 450 m north of the region's own east-west avenue)
+  w.addRoad(straight({ x: X(CORRIDOR.from - 200), y: cy }, { x: X(CORRIDOR.to), y: cy }), 'avenue', 0);
+  w.addRoad(straight({ x: X(CORRIDOR.from - 200), y: cy }, { x: X(CORRIDOR.from - 200), y: 0 }), 'avenue', 0);
+  w.commit();
+  for (let x = CORRIDOR.from; x < CORRIDOR.to; x += 50) for (const side of [-1, 1]) {
+    const plan = w.planAt('apartments', { x: X(x), y: cy + side * 30 });
+    if (plan?.ok) w.place(plan.b);
+  }
+  // Suburbs either side: collector avenues off the corridor every 500 m, with streets of houses across them.
+  for (let x = CORRIDOR.from + 300; x < CORRIDOR.to; x += 500) for (const side of [-1, 1]) {
+    const y0 = cy + side * 60, y1 = cy + side * 1100;
+    w.addRoad(straight({ x: X(x), y: y0 }, { x: X(x), y: y1 }), 'avenue', 0);
+    // (SUBURBS=big: twice the streets, so as many households live in houses as along the corridor)
+    const big = process.env.SUBURBS === 'big', n = big ? 8 : 4, gap = big ? 120 : 220;
+    for (let k = 0; k < n; k++) { const y = cy + side * (180 + k * gap); w.addRoad(straight({ x: X(x) - 230, y }, { x: X(x) + 230, y }), 'street', 0); }
+  }
+  w.commit();
+  for (const s of [...w.net.segs.values()]) { const p = w.net.pointAt(s, 0.5); if (s.type === 'street' && p.x < X(CORRIDOR.from)) w.subdivide(s); }
+  w.commit();
+  if (process.env.DBG) { const n = (k: string) => [...w.buildings.values()].filter((b) => b.kind === k && b.ox < X(CORRIDOR.from)).reduce((m, b) => m + b.households, 0); console.log(`corridor: ${n('apartments')} households in apartments, ${n('house')} in houses`); }
+}
+/** The corridor's line: stations every 600 m along it, and on into downtown. */
+function corridorStations(): V2[] {
+  const out: V2[] = [{ x: DOWNTOWN.x + 200, y: 150 }, { x: DOWNTOWN.x - 400, y: 300 }];
+  for (let d = CORRIDOR.from; d <= CORRIDOR.to - 200; d += 600) out.push({ x: DOWNTOWN.x - d, y: 450 });
+  return out;
+}
+
 /** Station sites: greedily where the most homes and jobs lie within a walk, at least 900 m apart, in a loop. */
 function stations(w: World, n: number, spacing: number): V2[] {
   const all = [...w.buildings.values()].filter((b) => CITY === 'sprawlville' || Math.hypot(b.ox - DOWNTOWN.x, b.oy - DOWNTOWN.y) < (CITY === 'dense' ? 4000 : 2500)).map((b) => ({ x: b.ox, y: b.oy, k: b.households + b.jobs })).filter((b) => b.k > 0);
@@ -56,12 +91,14 @@ function stations(w: World, n: number, spacing: number): V2[] {
   return picked.sort((a, b) => Math.atan2(a.y - cy, a.x - cx) - Math.atan2(b.y - cy, b.x - cx));
 }
 
-function run(metro: boolean | 'placebo', seed: number, n = 7, spacing = 900) {
+function run(metro: boolean | 'placebo' | 'done', seed: number, n = 7, spacing = 900) {
   const w = new World();
-  if (CITY === 'region' || CITY === 'dense') buildRegion(w); else buildDemoTown(w);
+  if (CITY === 'sprawlville') buildDemoTown(w); else buildRegion(w);
   if (CITY === 'dense') denseDistrict(w);
+  if (CITY === 'corridor') corridorCity(w);
+  if (metro && metro !== 'placebo' && CITY === 'corridor') { w.addRoute(corridorStations(), 8, false, true); metro = 'done'; }
   if (metro === 'placebo') w.addRoute([{ x: 4000, y: 4000 }, { x: 4200, y: 4000 }], 6, false, true); // (a line nobody lives near: the same simulation, no riders)
-  else if (metro) { const st = stations(w, n, spacing); w.addRoute(st, 6, false, true); }
+  else if (metro === true) { const st = stations(w, n, spacing); w.addRoute(st, 6, false, true); }
   const sim = new TrafficSim();
   (sim as unknown as { rngState: number }).rngState = seed; // (several mornings, each a little different)
   sim.setWorld(w.simData());
@@ -89,7 +126,7 @@ const avg = (f: (seed: number) => ReturnType<typeof run>) => {
 const n = Number(process.env.STATIONS ?? 12), spacing = Number(process.env.SPACING ?? 650);
 const a = avg((sd) => run('placebo', sd)), b = avg((sd) => run(true, sd, n, spacing));
 const pct = (x: number, y: number) => `${y >= x ? '+' : ''}${Math.round(((y - x) / x) * 100)}%`;
-console.log(`${CITY === 'region' ? 'The region downtown' : CITY === 'dense' ? 'A dense apartment district commuting downtown' : 'Sprawlville'}, ${from}:00 to ${to}:00, ${a.cars} cars, a ${n}-station subway (stations ${spacing} m apart or more), average of ${SEEDS.length} mornings`);
+console.log(`${CITY === 'corridor' ? 'A dense corridor to downtown with suburbs around it' : CITY === 'region' ? 'The region downtown' : CITY === 'dense' ? 'A dense apartment district commuting downtown' : 'Sprawlville'}, ${from}:00 to ${to}:00, ${a.cars} cars, ${CITY === 'corridor' ? 'a subway along the corridor' : `a ${n}-station subway (stations ${spacing} m apart or more)`}, average of ${SEEDS.length} mornings`);
 console.log(`                     no subway   subway`);
 console.log(`cars on the road     ${a.driving.toFixed(0).padStart(9)}  ${b.driving.toFixed(0).padStart(7)}  (${pct(a.driving, b.driving)})`);
 console.log(`peak on the road     ${a.peak.toFixed(0).padStart(9)}  ${b.peak.toFixed(0).padStart(7)}  (${pct(a.peak, b.peak)})`);
