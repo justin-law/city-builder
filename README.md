@@ -101,6 +101,7 @@ Online play, the server and deploying it: [docs/ONLINE.md](docs/ONLINE.md).
   into practices, a walk-in clinic), for streets as well as avenues.
 - Zoning: six zones painted on road frontage (three residential densities,
   commercial, office, industrial); the city decides what to build there.
+  Every zone works on any road, a quiet street included.
 - Industry and freight: warehouses and factories with loading docks, and
   trucks that run deliveries from them all day.
 - The Region: a 10 km map with a downtown already standing, divided into

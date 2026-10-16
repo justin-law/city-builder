@@ -169,10 +169,9 @@ export class Goals {
       : `Keep cars on your roads moving at ${r.want}% of the speed limit${by}.`;
   }
 
-  /** How this town can add jobs with the tools it has: shops on any street, services, and industry once it may build avenues. */
-  private jobsHint(player: string): string {
-    const avenues = !this.world.lockedFor(player, 'road:avenue');
-    return avenues ? 'zone shops, or industry along an avenue; a school or police station brings jobs too' : 'zone shops along your streets, or build a school or police station';
+  /** How a town adds jobs: shops and industry may face any road, its own streets included. */
+  private jobsHint(_player: string): string {
+    return 'zone shops or industry along your streets, or build a school or police station';
   }
 
   private have(kind: RequestKind, t: Town): number {

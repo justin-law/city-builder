@@ -17,7 +17,7 @@ export const ZONES: Record<ZoneId, { name: string; short: string; color: string;
   'res-high': { name: 'Residential: high', short: 'R3', color: '#2f8a4a', blurb: 'Apartment blocks.' },
   commercial: { name: 'Commercial', short: 'C', color: '#5a9fd8', blurb: 'All retail: strip malls, fast food and gas on stroads and avenues, shop rows on streets, big boxes by deal.' },
   office: { name: 'Office', short: 'O', color: '#eab54f', blurb: 'Office parks; towers once there is a downtown.' },
-  industrial: { name: 'Industrial', short: 'I', color: '#a58bc9', blurb: 'Warehouses and factories on avenues and stroads. Jobs, and trucks all day; nobody wants to live next door.' },
+  industrial: { name: 'Industrial', short: 'I', color: '#a58bc9', blurb: 'Warehouses and factories. Jobs, and trucks all day; nobody wants to live next door.' },
   farm: { name: 'Farmland', short: 'F', color: '#c9a94a', blurb: 'Farms out past the edge of town, on any road. Crops need water and clean soil: keep factories and landfills away.' },
 };
 export const ZONE_ORDER: ZoneId[] = ['res-low', 'res-med', 'res-high', 'commercial', 'office', 'industrial', 'farm'];
@@ -58,19 +58,12 @@ export function setZone(s: RSeg, side: 1 | -1 | 0, zone: ZoneId | null): void {
   if (z.l || z.r) s.zones = z; else delete s.zones;
 }
 
-/** What to tell a player who has just zoned frontage on this kind of road: what will build there, or why little will. */
-export function zoneNote(zone: ZoneId, road: RSeg['type']): string {
-  const big = road === 'avenue' || road === 'stroad';
+/** What to tell a player who has just zoned frontage: what will build there. (Any zone may face any road.) */
+export function zoneNote(zone: ZoneId, _road?: RSeg['type']): string {
   switch (zone) {
-    case 'commercial': return big
-      ? 'Zoned commercial. Shops open as the city needs them.'
-      : 'Zoned commercial. On a street only small shop rows open: strip malls, fast food and gas stations need an avenue or stroad.';
-    case 'industrial': return big
-      ? 'Zoned industrial. Warehouses and factories come as the city grows.'
-      : 'Zoned industrial, but nothing will build on a street: warehouses and factories need an avenue or stroad.';
-    case 'office': return big
-      ? 'Zoned office. Employers come when there are workers to hire.'
-      : 'Zoned office. Small offices open on a street; office parks need an avenue or stroad.';
+    case 'commercial': return 'Zoned commercial. Shops open as the city needs them.';
+    case 'industrial': return 'Zoned industrial. Warehouses and factories come as the city grows.';
+    case 'office': return 'Zoned office. Employers come when there are workers to hire.';
     case 'res-high': return 'Zoned for apartments. They go up when housing is short.';
     case 'farm': return 'Zoned for farms. Farmers come while the town has water and the soil is clean.';
     default: return `Zoned ${ZONES[zone].name.toLowerCase()}. Homes go up as people move in.`;

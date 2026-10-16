@@ -85,8 +85,8 @@ describe('money online', () => {
 
   it('lets a player place shops where the zoning rules would, open a bus route and build a roundabout', () => {
     const { w } = annsTown(), p = w.plots!;
-    // A megamart on a suburban street: no (only small shops go there). On the avenue frontage of her plot: yes, for a price.
-    expect(run(w, 'ann', { t: 'place', kind: 'megamart', p: { x: -3700, y: 300 } }).text).toMatch(/avenues and stroads/);
+    // Any business may face a suburban street now (only the distance from downtown limits zones). A burger bar on the avenue frontage of her plot: yes, for a price.
+    expect(p.zoneError({ x: -3700, y: 300 }, 'commercial', 'street')).toBeNull();
     const cash = p.cashOf('ann');
     const shop = run(w, 'ann', { t: 'place', kind: 'burger', p: { x: -3600, y: 30 } });
     expect(shop).toMatchObject({ ok: true });
