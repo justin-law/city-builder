@@ -373,6 +373,7 @@ worker.onmessage = (e: MessageEvent<FromWorker>) => {
     hud.stats = m.stats;
     scenarioTick(false);
     hud.supply = m.supply;
+    lastTrips = { ids: m.buildingIds, trips: m.homeTrips };
     hud.parked = parkedById(m.buildingIds, m.occupancy);
     hud.edgeRatio = m.edgeRatio;
     hud.edgeVol = m.edgeVol;
@@ -392,6 +393,13 @@ worker.onmessage = (e: MessageEvent<FromWorker>) => {
 // ---- economy & growth: the city builds itself between your projects
 world.growth.onBonus = (amount) => world.economy.earn(amount, 'deals');
 /** Cars on each road segment right now (both directions). */
+/** Each home's residents' last trips, by building (from the sim's latest stats): in the region, a town's commute is its own. */
+let lastTrips: { ids: Int32Array; trips: Float32Array } | null = null;
+function homeTrips(): Map<number, number> {
+  const out = new Map<number, number>();
+  lastTrips?.ids.forEach((id, k) => { if (lastTrips!.trips[k] > 0) out.set(id, lastTrips!.trips[k]); });
+  return out;
+}
 function segVolumes(): Map<number, number> {
   const segVolume = new Map<number, number>();
   if (hud.edgeVol) hud.edgeOrder().forEach((e, i) => segVolume.set(e.seg, (segVolume.get(e.seg) ?? 0) + (hud.edgeVol![i] ?? 0)));
@@ -401,7 +409,7 @@ world.economy.onHour = (h) => {
   const s = hud.stats;
   if (!s) return;
   const segVolume = segVolumes();
-  world.living.hour({ segVolume, avgTrip: s.avgTrip });
+  world.living.hour({ segVolume, avgTrip: s.avgTrip, homeTrips: homeTrips() });
   if (hud.edgeRatio && hud.edgeVol) { const r = hud.edgeRatio, v = hud.edgeVol; world.stats.measureFlow(hud.edgeOrder().map((e, i) => ({ seg: e.seg, ratio: r[i] ?? 1, cars: v[i] ?? 0 }))); }
   drawSmog();
   const before = world.buildings.size, nv = world.net.version;
