@@ -4,6 +4,8 @@ import { blocked, DEEP, KINDS, planBuilding, type Building } from '../src/world/
 import { deepLot, depthFor } from '../src/world/infill';
 import { coverage, FILL } from '../src/world/lotfill';
 import { World } from '../src/world/world';
+import { buildRegion, DOWNTOWN_DESIGN, rebuildDowntown } from '../src/world/region';
+import { fromSave, toSave, type SaveData } from '../src/world/save';
 import { setZone, zoneOf, type ZoneId } from '../src/world/zoning';
 
 /** A grid of avenues, n x n blocks 150 m apart, with its south-west corner at (x0, y0). */
@@ -125,4 +127,38 @@ describe('lot fill', () => {
     for (const b of all) expect(blocked(w.net, b, all.filter((o) => o !== b))).toBe(false);
     expect(coverage(w.net, all, blocks).lot).toBeGreaterThan(0.3);
   });
+
+  it('a region saved with the old downtown is rebuilt with the dense one, once: the same every time, and players keep their land', () => {
+    const w = new World();
+    buildRegion(w);
+    const p = w.plots!;
+    p.as('ann').claim(p.at({ x: -3750, y: 250 }));
+    w.addRoad(straight({ x: -3750, y: 0 }, { x: -3750, y: 400 }), 'street', 0);
+    w.commit();
+    w.subdivide(w.net.nearestSeg({ x: -3750, y: 200 }, 5)!.seg);
+    w.commit();
+    const save = JSON.parse(JSON.stringify(toSave(w, 'region', 0))) as SaveData;
+    save.world!.downtown = 4; // (saved before this design)
+    const theirs = (x: World) => [...x.buildings.values()].filter((b) => b.ox < -3000).map((b) => JSON.stringify(b)).sort();
+    const roads = (x: World) => [...x.net.segs.values()].filter((sg) => x.net.pointAt(sg, 0.5).x < -3000).map((sg) => JSON.stringify(x.net.cubic(sg))).sort();
+    const downtown = (x: World) => [...x.buildings.values()].filter((b) => b.ox > -1000 && b.ox < 0 && Math.abs(b.oy) < 500).map((b) => JSON.stringify({ ...b, id: 0 })).sort();
+    const load = () => { const x = new World(); fromSave(JSON.parse(JSON.stringify(save)) as SaveData, x); return x; };
+    const a = load(), b = load();
+    expect(a.downtownDesign).toBeLessThan(DOWNTOWN_DESIGN);
+    expect(rebuildDowntown(a)).toBe(true);
+    expect(rebuildDowntown(b)).toBe(true);
+    expect(a.downtownDesign).toBe(DOWNTOWN_DESIGN);
+    // The same downtown from the same save (whoever rebuilds it), and Ann's street and houses as they were.
+    expect(downtown(a)).toEqual(downtown(b));
+    expect(theirs(a)).toEqual(theirs(w));
+    expect(theirs(a).length).toBeGreaterThan(10);
+    expect(roads(a)).toEqual(roads(w));
+    // Denser than the old plan of standard lots: towers on lots that meet in the middle of the block.
+    const XS = [-950, -800, -650, -500, -350, -200, -50], YS = [-450, -300, -150, 0, 150, 300, 450];
+    const rects = XS.slice(0, 6).flatMap((x0, i) => YS.slice(0, 6).map((y0, j) => ({ x0, y0, x1: XS[i + 1], y1: YS[j + 1] })));
+    const all = [...a.buildings.values()];
+    expect(coverage(a.net, all, rects).roof).toBeGreaterThan(0.45);
+    expect(all.filter((o) => o.kind === 'tower' && o.d > KINDS.tower.d).length).toBeGreaterThan(10);
+    for (const o of all.filter((x) => x.ox > -1000 && x.ox < 0 && Math.abs(x.oy) < 500)) expect(blocked(a.net, o, all.filter((x) => x !== o))).toBe(false);
+  }, 30_000);
 });
