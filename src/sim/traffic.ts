@@ -128,6 +128,12 @@ const SERVICE = 18; // simulated seconds per car at a drive-through window
 const THRU_SHARE = 0.7; // Burger Barn customers who stay in the car
 const TANK_KM = 60; // a full tank, in (game-scaled) km
 const LOW_FUEL_KM = 10;
+/**
+ * Metres: nobody drives further than this for lunch, an errand or gas. (Without it, a region whose only burger
+ * bars and gas stations stood in one player's town sent downtown's workers 2 km out there at lunchtime, and the
+ * one avenue in locked up until 2 am.)
+ */
+const ERRAND_REACH = 1200;
 const HOLD_MAX = 40; // seconds a car will block the road waiting to join a full drive-through
 const HOME = -1, WORK = -2;
 /**
@@ -921,6 +927,7 @@ export class TrafficSim {
     let total = 0;
     for (const j of this.ofKind(kind)) {
       const b = B[j];
+      if (Math.hypot(b.x - h.x, b.y - h.y) > ERRAND_REACH) continue;
       const w = Math.exp(-Math.hypot(b.x - h.x, b.y - h.y) / (900 * this.induced));
       opts.push(j); wts.push(w); total += w;
     }
@@ -1166,7 +1173,7 @@ export class TrafficSim {
       const d = Math.hypot(B[j].x - w.x, B[j].y - w.y) * (0.7 + this.rnd() * 0.6);
       if (d < bd) { bd = d; best = j; }
     }
-    return best;
+    return bd > ERRAND_REACH ? -1 : best;
   }
 
   private resolveDest(i: number, d: number): number {
@@ -1494,7 +1501,12 @@ export class TrafficSim {
       let L = legs[this.leg[i]];
       // Running on fumes: stop for gas on the way.
       if (i < this.nCars && this.fuel[i] < LOW_FUEL_KM && !this.pending[i] && this.buildings[this.resolveDest(i, L.dest)]?.kind !== 'gas') {
-        const gas = this.nearestOfKind(this.at[i], 'gas');
+        let gas = this.nearestOfKind(this.at[i], 'gas');
+        const B = this.buildings, here = B[this.at[i]];
+        if (gas >= 0 && Math.hypot(B[gas].x - here.x, B[gas].y - here.y) > ERRAND_REACH) {
+          gas = -1;
+          if (this.at[i] === this.home[i]) this.fuel[i] = TANK_KM; // (no station near: filled up at home)
+        }
         if (gas >= 0 && gas !== this.at[i]) { legs.splice(this.leg[i], 0, { at: 0, dest: gas, dwell: 6 * 60 }); L = legs[this.leg[i]]; this.fuelStops++; }
       }
       const dest = this.resolveDest(i, L.dest);
