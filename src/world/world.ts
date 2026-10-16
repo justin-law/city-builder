@@ -84,6 +84,25 @@ export class World {
     return lockReason(key, this.goals.tierOf(player), this.unlocks);
   }
 
+  /**
+   * A nudge towards the Connect tool after a road is built: a highway that passes roads it has no ramps to, or a
+   * road that comes up to a highway without joining it. Empty when there is nothing to connect, or the player
+   * can't use Connect yet.
+   */
+  connectHint(c: Cubic, type: RoadTypeId, player = this.plots?.me ?? ''): string {
+    if (type === 'ramp' || this.lockedFor(player, 'connect')) return '';
+    const hw = type === 'highway', isHw = (s: RSeg) => s.type === 'highway';
+    const other = (s: RSeg) => (hw ? !isHw(s) && s.type !== 'ramp' : isHw(s));
+    const n = Math.max(2, Math.ceil(cubicLength(c) / 40));
+    const near = (p: V2, r: number) => this.net.nearestSeg(p, r, other);
+    // (a highway passing a road, or a road whose end stops short of a highway, or that crosses one)
+    const hit = hw ? Array.from({ length: n + 1 }, (_, k) => bez(c, k / n)).some((p) => near(p, 40))
+      : [c.p0, c.p3].some((p) => near(p, 400)) || Array.from({ length: n + 1 }, (_, k) => bez(c, k / n)).some((p) => near(p, 10));
+    if (!hit) return '';
+    return hw ? ' Give it ramps to the roads it meets with Connect (Roads, then Connect): click the highway, then the roads.'
+      : ' To join it to the highway, use Connect (Roads, then Connect): click the highway, then this road.';
+  }
+
   /** Call after any edit: re-attach buildings to roads and notify listeners. */
   commit(): void {
     reattach(this.net, this.buildings.values());

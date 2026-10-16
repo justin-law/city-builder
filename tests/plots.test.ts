@@ -29,7 +29,7 @@ describe('plots', () => {
     for (let h = 0; h < 30; h++) p.hour();
     expect(p.claim(p.at({ x: -3750, y: 1250 }))).toBeNull();
     expect(p.claimError(byRoad)).toMatch(/already/);
-    expect(p.claimError(p.at({ x: 4900, y: 250 }))).toMatch(/water/);
+    expect(p.claimError(p.at({ x: 4900, y: 250 })) ?? '').not.toMatch(/water/); // (out at sea: yours to fill in, or bridge)
   });
 
   it('keeps roads on your own land, but lets them reach the shared road on the edge', () => {

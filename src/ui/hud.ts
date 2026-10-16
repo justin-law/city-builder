@@ -266,6 +266,7 @@ export class Hud {
       const rb = (e.target as HTMLElement).closest<HTMLElement>('[data-bus]');
       const rid = this.tools.selected?.route;
       if (rb && rid !== undefined) { this.routeAction(rid, rb.dataset.bus!); return; }
+      if ((e.target as HTMLElement).closest('[data-connect]') && this.tools.selected?.seg !== undefined) { this.tools.connectFrom(this.tools.selected.seg); return; }
       const bs = (e.target as HTMLElement).closest<HTMLElement>('[data-bridge]');
       const sid = this.tools.selected?.seg;
       if (bs && sid !== undefined) { this.restyle(sid, bs.dataset.bridge as BridgeStyle); return; }
@@ -381,8 +382,10 @@ export class Hud {
       const perMetre = t.cost * t.lanes * (t.id === 'highway' ? 2 : t.oneWay ? 1 : 2);
       tile('roadTools', 'road', t.id, `<i class="sw road-${t.id}"></i><b>${t.name}</b><small>$${perMetre}/m</small>`, t.blurb);
     }
-    for (const [id, t] of Object.entries(INTERCHANGES)) tile('ixTools', 'ix', id, `<b>${t.name}</b><small>interchange</small>`, t.blurb);
-    tile('ixTools', 'tool', 'connect', '<b>Connect</b><small>pick the roads</small>', 'Experimental. Click a highway, then every road or highway that should connect to it: the ramps are worked out for you. Enter builds.');
+    // Connect first: the easy way to join roads to a highway (the templates below are for placing one exact design).
+    tile('ixTools', 'tool', 'connect', '<b>Connect</b><small>ramps worked out for you</small>', 'The easy way to join a highway to your roads. Click a highway, then every road or highway that should connect to it: the ramps are worked out for you, at any angle. Enter builds.');
+    $('ixTools').lastElementChild!.classList.add('pick');
+    for (const [id, t] of Object.entries(INTERCHANGES)) tile('ixTools', 'ix', id, `<b>${t.name}</b><small>interchange</small>`, `${t.blurb} (Or use Connect, and the ramps are worked out for you.)`);
     tile('transitTools', 'tool', 'busRoute', `<b>Bus route</b><small>$${fmt(RATES.bus)} a bus</small>`, 'Click stops along roads, then the first stop again to close the loop');
     tile('transitTools', 'tool', 'tramRoute', `<b>Tram line</b><small>$${fmt(RATES.tram)} a tram + track</small>`, 'Click stops along roads, then the first stop again to close the loop. Rails are laid in the road between stops. A tram carries three busloads, and people who would not take the bus will ride it.');
     const jCost: Record<string, string> = { signal: `$${fmt(RATES.signals)}`, priority: 'free', stop: 'free', roundabout: `$${fmt(roundaboutCost(1))}`, bigRoundabout: `$${fmt(roundaboutCost(2))}` };
@@ -1162,7 +1165,8 @@ export class Hud {
         <div class="row"><span>Speed limit</span><b>${Math.round(t.speed * 3.6)} km/h</b></div>
         <div class="row"><span>Traffic speed</span><b>${speeds.join(' / ')} km/h</b></div>
         <div class="row"><span>Cars on it now</span><b>${vol.toFixed(1)}</b></div>
-        ${t.oneWay ? this.movementHtml(s.id) : ''}`);
+        ${t.oneWay ? this.movementHtml(s.id) : ''}
+        ${s.type === 'highway' && !this.lockOf('connect') ? '<div class="ctl" style="grid-template-columns:1fr"><button data-connect title="Pick the roads to join to this highway: the ramps are worked out for you">Connect roads to this highway</button></div>' : ''}`);
     }
   }
 
