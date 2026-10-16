@@ -222,7 +222,7 @@ export function applyCommand(w: World, cmd: Command): Result {
     case 'place': {
       const zone = PLACE_ZONE[cmd.kind];
       if (zone === undefined) return no('Developers build that on zoned land; it cannot be placed by hand.');
-      const plan = w.planAt(cmd.kind, cmd.p, Number.isFinite(cmd.seed) ? Math.abs(cmd.seed! | 0) : undefined); // (the look the player was shown)
+      const plan = w.planAt(cmd.kind, cmd.p, Number.isFinite(cmd.seed) ? Math.abs(cmd.seed! | 0) : undefined, true); // (the look the player was shown, snapped as they were shown)
       if (!plan) return no('Must face a street, avenue or stroad');
       if (!plan.ok) return no(plan.why ?? 'Blocked by a road or another lot');
       const centre = centreOf(plan.b), road = net.segs.get(plan.b.access?.seg ?? -1)?.type ?? 'street', cost = placeCost(cmd.kind);
