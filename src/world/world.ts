@@ -42,6 +42,8 @@ export interface BusRoute {
   owner?: string;
 }
 
+/** Buildings placed by hand snap flush to a neighbour along the same road when an edge comes within this many metres. */
+const SNAP = 6;
 const ROUTE_COLORS = ['#2f63b8', '#2f9e5a', '#e8742a', '#8a63c9', '#d63a2f', '#1fa3a3'];
 
 /** Everything the player builds: roads and buildings (main thread). */
@@ -771,7 +773,7 @@ export class World {
 
   /** Plan a building near point p, facing the nearest road that allows access. */
   /** `why`: what is wrong with the site itself, beyond something being in the way. */
-  planAt(kind: BuildingKind, p: V2, seed = this.seed): { b: Building; ok: boolean; why?: string } | null {
+  planAt(kind: BuildingKind, p: V2, seed = this.seed, snap = false): { b: Building; ok: boolean; why?: string } | null {
     const info = KINDS[kind];
     const hit = this.net.nearestSeg(p, Math.max(info.d, 40), (s) => ROAD_TYPES[s.type].access);
     if (kind === 'hydro' && this.zoningRules === 'open') {
@@ -796,9 +798,32 @@ export class World {
     const c = this.net.cubic(hit.seg);
     const r = right(tangent(c, hit.t));
     const side: 1 | -1 = r.x * (p.x - hit.pt.x) + r.y * (p.y - hit.pt.y) >= 0 ? 1 : -1;
-    const b = planBuilding(this.net, kind, hit.seg, hit.t, side, seed);
-    const why = siteError(b) ?? undefined;
-    return { b, ok: !why && !blocked(this.net, b, this.buildings.values()), why };
+    const judge = (b: Building) => { const why = siteError(b) ?? undefined; return { b, ok: !why && !blocked(this.net, b, this.buildings.values()), why }; };
+    const free = judge(planBuilding(this.net, kind, hit.seg, hit.t, side, seed));
+    // Snap flush against a neighbour along the same side of the road, when it is close (and the snapped lot fits).
+    const shift = snap ? this.snapShift(free.b, hit.seg.id, side) : 0;
+    if (!snap || !shift) return free;
+    const t = hit.t + (shift * (side === 1 ? -1 : 1)) / Math.max(1, cubicLength(c));
+    if (t <= 0.001 || t >= 0.999) return free;
+    const snapped = judge(planBuilding(this.net, kind, hit.seg, t, side, seed));
+    return snapped.ok || !free.ok ? snapped : free;
+  }
+
+  /**
+   * How far (metres, along the lot's width) to slide a lot so its edge sits flush against the nearest
+   * neighbour on the same side of the same road, if one is within SNAP metres (either a gap or an overlap).
+   */
+  private snapShift(b: Building, seg: number, side: 1 | -1): number {
+    let best = 0;
+    for (const o of this.buildings.values()) {
+      if (o.access?.seg !== seg || o.access.side !== side) continue;
+      if (Math.hypot(o.ox - b.ox, o.oy - b.oy) > (o.w + b.w) / 2 + SNAP + 5) continue;
+      const us = lotCorners(o).map((q) => (q.x - b.ox) * b.ux + (q.y - b.oy) * b.uy);
+      const u0 = Math.min(...us), u1 = Math.max(...us);
+      const s = u0 > 0 ? u0 - b.w / 2 : u1 < 0 ? u1 + b.w / 2 : NaN; // to its right, or to its left
+      if (Number.isFinite(s) && Math.abs(s) < SNAP && Math.abs(s) > 0.05 && (!best || Math.abs(s) < Math.abs(best))) best = s;
+    }
+    return best;
   }
 
   place(b: Building): void {
