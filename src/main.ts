@@ -546,6 +546,19 @@ function loadGame(d: SaveData): void {
   hud.news(`Welcome back. It's ${new Date(d.savedAt).toLocaleDateString()} in the real world, and the traffic hasn't improved.`);
 }
 
+/** The save slot a refresh brings a single-player city back from, and where this tab notes what it was playing. */
+const RESUME = 'resume', RESUME_KEY = 'oml-resume';
+/** If this page load is a refresh, what the tab was playing before it (else null: a new visit shows the menu). */
+function refreshedInto(): { mode: string } | null {
+  try {
+    const nav = performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined;
+    if (nav?.type !== 'reload') return null;
+    const r = JSON.parse(sessionStorage.getItem(RESUME_KEY) ?? 'null') as { mode?: unknown } | null;
+    // (not the tutorial: it starts over, from its first step)
+    return r && typeof r.mode === 'string' && r.mode !== 'tutorial' ? { mode: r.mode } : null;
+  } catch { return null; }
+}
+
 // Boot: a main menu (unless the URL already says what to play), then a loading screen while the city is built.
 const boot = document.getElementById('boot')!, bootBody = document.getElementById('bootBody')!;
 const showLoading = (text: string) => {
@@ -553,6 +566,7 @@ const showLoading = (text: string) => {
   return new Promise((r) => setTimeout(r, 50)); // let the browser paint it before the heavy lifting
 };
 async function mainMenu(): Promise<{ slot?: string; mode?: string; scenario?: string }> {
+  try { sessionStorage.removeItem(RESUME_KEY); } catch { /* (no storage) */ } // (at the menu: a refresh shows the menu again)
   const saves = await listSaves().catch(() => []);
   const names: Record<string, string> = { sandbox: 'Sprawlville', model: 'Model City', moses: 'Master Builder', blank: 'Blank map', region: 'The Region', tutorial: 'Tutorial town' };
   const when = (t: number) => new Date(t).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
@@ -587,7 +601,12 @@ async function mainMenu(): Promise<{ slot?: string; mode?: string; scenario?: st
 let slot = params.get('load');
 /** A scenario to play on this map (the career always is one). */
 let scenario: string | null = params.get('scenario');
-if (!slot && !params.has('mode') && !params.has('blank')) {
+// A refresh (the page reloaded, not a new visit or a way back to the menu) goes straight back into the world this
+// tab was in: online, or the city saved for it as you played (the 'resume' slot), where the camera was.
+const resume = refreshedInto();
+if (resume?.mode === 'online') { mode = 'online'; slot = null; }
+else if (resume && await getSave(RESUME).catch(() => null)) slot = RESUME;
+if (!slot && !params.has('mode') && !params.has('blank') && mode !== 'online') {
   const choice = await mainMenu();
   if (choice.slot) slot = choice.slot; else { mode = choice.mode ?? 'sandbox'; scenario = choice.scenario ?? null; }
 }
@@ -621,8 +640,9 @@ const tut = tutorialAt as { x: number; y: number } | null; // (set by newGame)
 view.target = tut ? { x: tut.x + 100, y: tut.y } : mode === 'region' || mode === 'online' ? { ...DOWNTOWN } : mode === 'model' ? { ...(modelAt ?? MODEL_CITY) } : { x: 40, y: 0 };
 if (tut) new Tutorial(world, view);
 view.zoom = slot ? 600 : 330;
-// Back where you were looking: the camera is remembered in this browser for the online region and for each saved city.
-const camKey = mode === 'online' ? 'oml-camera:online' : slot ? `oml-camera:${slot}` : null;
+// Back where you were looking: the camera is remembered in this browser for the online region and for each saved city
+// (and, playing alone, for the city this tab goes back to on a refresh).
+const camKey = mode === 'online' ? 'oml-camera:online' : `oml-camera:${slot ?? RESUME}`;
 if (camKey) {
   try {
     const c = JSON.parse(localStorage.getItem(camKey) ?? 'null') as { x: number; y: number; zoom: number; yaw: number } | null;
@@ -633,10 +653,25 @@ if (camKey) {
     const now = JSON.stringify({ x: Math.round(view.target.x), y: Math.round(view.target.y), zoom: Math.round(view.zoom), yaw: view.yaw });
     if (now === last) return;
     last = now;
-    try { localStorage.setItem(camKey, now); } catch { /* private mode */ }
+    try { localStorage.setItem(camKey, now); if (!online && camKey !== `oml-camera:${RESUME}`) localStorage.setItem(`oml-camera:${RESUME}`, now); } catch { /* private mode */ }
   };
   setInterval(remember, 2000);
   window.addEventListener('pagehide', remember);
+}
+// What a refresh of this tab goes back to (see refreshedInto). Playing alone, the city itself is kept in the
+// 'resume' slot: every half minute it has changed, and as the page is hidden or closed.
+try { sessionStorage.setItem(RESUME_KEY, JSON.stringify({ mode })); } catch { /* storage off: a refresh shows the menu */ }
+if (!online) {
+  let kept = -1;
+  const keep = () => {
+    if (kept === world.version) return;
+    kept = world.version;
+    putSave(RESUME, toSave(world, mode, clockNow())).catch(() => {});
+  };
+  keep();
+  setInterval(keep, 30_000);
+  window.addEventListener('pagehide', keep);
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') keep(); });
 }
 view.updateCamera();
 booted = true;
