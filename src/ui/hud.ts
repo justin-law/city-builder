@@ -192,6 +192,8 @@ export class Hud {
     $('undoBtn').addEventListener('click', () => this.undo?.(false));
     $('rotL').addEventListener('click', () => this.tools.rotateView(1));
     $('rotR').addEventListener('click', () => this.tools.rotateView(-1));
+    $('tiltDown').addEventListener('click', () => this.tools.tiltView(-1));
+    $('tiltUp').addEventListener('click', () => this.tools.tiltView(1));
     $('redoBtn').addEventListener('click', () => this.undo?.(true));
     $('modal').addEventListener('change', (e) => {
       const input = e.target as HTMLInputElement;
@@ -987,7 +989,8 @@ export class Hud {
   update(perf: { fps: number; mainMs: number; simMs: number; calls: number; tris: number }): void {
     const s = this.stats;
     if (s) {
-      $('clock').textContent = clockLabel(s.clock);
+      const [day, time] = clockLabel(s.clock).split(' ');
+      $('clock').innerHTML = `<span class="day">${day} </span>${time}`; // (a phone shows only the time)
       $('statDriving').textContent = s.driving.toLocaleString();
       $('statDrivers').textContent = s.drivers.toLocaleString();
       $('statTrip').textContent = `${(s.avgTrip / 60).toFixed(1)} min`;
