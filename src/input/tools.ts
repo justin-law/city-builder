@@ -10,7 +10,7 @@ import { LEVEL_H, LEVEL_NAMES, MAX_LEVEL } from '../config';
 import { bez, closest, cubicLength, minRadius, offsetCubic, quadToCubic, split, straight, tangent, type Cubic, type V2 } from '../net/geometry';
 import type { RNode, RSeg } from '../net/network';
 import { ROAD_TYPES, roadWidth, highwaySpacing, type RoadTypeId } from '../net/roadTypes';
-import { type Building, type BuildingKind, centreOf, isUtility, KINDS, lotCorners } from '../world/buildings';
+import { type Building, type BuildingKind, centreOf, isTerminal, isUtility, KINDS, lotCorners } from '../world/buildings';
 import { buildingChunk } from '../render/buildingMesh';
 import { joinChunks } from '../render/meshBuilder';
 import type { World } from '../world/world';
@@ -1284,7 +1284,7 @@ export class Tools {
         const centre = centreOf(plan.b);
         const land = w.plots ? w.plots.landError(centre) ?? w.plots.downtownFee(centre) : null;
         if (land) { this.ev.onMessage(land, true); break; }
-        if (isUtility(plan.b.kind)) { // utilities are public works: the city pays to build them
+        if (isUtility(plan.b.kind) || isTerminal(plan.b.kind)) { // utilities and terminals are public works: the city pays to build them
           const pay = w.economy.trySpend(KINDS[plan.b.kind].cost, 'construction');
           if (pay) { this.ev.onMessage(pay, true); break; }
         }
@@ -1835,4 +1835,4 @@ export class Tools {
   }
 }
 
-const KIND_NAMES: Record<string, string> = { house: 'Home', rowhouse: 'Rowhouse block', apartments: 'Apartment block', megamart: 'Supercenter', office: 'Office park', tower: 'Office tower', strip: 'Strip mall', shops: 'Shop row', burger: 'Fast food', gas: 'Gas station', school: 'High school', warehouse: 'Warehouse', factory: 'Factory', datacenter: 'Data center', power: 'Power station', waterworks: 'Water works', landfill: 'Landfill', sewage: 'Sewage works', wind: 'Wind farm', solar: 'Solar farm', hydro: 'Hydro dam', recycling: 'Recycling centre', incinerator: 'Waste-to-energy plant', primary: 'Elementary school', college: 'Community college', farm: 'Farm', smalloffice: 'Small offices', storefront: 'Storefronts', walkup: 'Walk-up apartments', police: 'Police station', fire: 'Fire station', hospital: 'Hospital', cemetery: 'Cemetery', park: 'Park', sportsfield: 'Sports fields', stadium: 'Stadium', cinema: 'Cinema', amusement: 'Amusement park', parking: 'Parking lot', parkinglarge: 'Big parking lot', garage: 'Parking garage' };
+const KIND_NAMES: Record<string, string> = { house: 'Home', rowhouse: 'Rowhouse block', apartments: 'Apartment block', megamart: 'Supercenter', office: 'Office park', tower: 'Office tower', strip: 'Strip mall', shops: 'Shop row', burger: 'Fast food', gas: 'Gas station', school: 'High school', warehouse: 'Warehouse', factory: 'Factory', datacenter: 'Data center', mine: 'Mine', forestry: 'Logging camp', seaport: 'Cargo port', railyard: 'Freight rail yard', airport: 'Airport', power: 'Power station', waterworks: 'Water works', landfill: 'Landfill', sewage: 'Sewage works', wind: 'Wind farm', solar: 'Solar farm', hydro: 'Hydro dam', recycling: 'Recycling centre', incinerator: 'Waste-to-energy plant', primary: 'Elementary school', college: 'Community college', farm: 'Farm', smalloffice: 'Small offices', storefront: 'Storefronts', walkup: 'Walk-up apartments', police: 'Police station', fire: 'Fire station', hospital: 'Hospital', cemetery: 'Cemetery', park: 'Park', sportsfield: 'Sports fields', stadium: 'Stadium', cinema: 'Cinema', amusement: 'Amusement park', parking: 'Parking lot', parkinglarge: 'Big parking lot', garage: 'Parking garage' };

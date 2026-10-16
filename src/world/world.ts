@@ -28,7 +28,8 @@ import { MAP_HALF } from '../config';
 import { addHill, hillHeight, hillOnRoad, HILLS, hillStamps, peakIn, setHills, type HillStamp } from './hills';
 import { addFoliage, FOLIAGE, foliageStamps, setFoliage, type FoliageKind, type FoliageStamp } from './foliage';
 import { planBuildingFacing } from './buildings';
-import { KINDS, blocked, isParking, lotCorners, lotGap, padBetween, PARKING_REACH, planBuilding, reattach, ROADLESS, siteError, damSiteNear, type Building, type BuildingKind } from './buildings';
+import { KINDS, blocked, isParking, lotCorners, lotGap, padBetween, PARKING_REACH, planBuilding, reattach, ROADLESS, siteError, damSiteNear, farmScale, portRoute, type Building, type BuildingKind } from './buildings';
+import { customOutsideLinks, outsideLinks, setOutsideLinks, type OutsideLink } from './outside';
 
 export interface BusRoute {
   id: number;
@@ -41,6 +42,8 @@ export interface BusRoute {
   tram?: boolean;
   /** A subway line (see trams.ts): stations anywhere, trains underground. `buses` is its trains. */
   metro?: boolean;
+  /** A railway: a metro line above ground on its own track (stations anywhere). Its trains carry freight too. */
+  rail?: boolean;
   /** Online: the player who opened it (and pays for it). */
   owner?: string;
 }
@@ -150,9 +153,13 @@ export class World {
           id: b.id, kind: b.kind, x, y,
           households: b.households, jobs: b.jobs, spaces: b.spaces, access: b.access, queue: b.queue, cars: b.cars, shares: this.sharedParking(b),
           ...(free && d.has(x, y, 'freeTransit') ? { freeFare: true } : {}),
+          // (the supply chain: how much a farm grows, and whether ships can reach a port)
+          ...(b.kind === 'farm' ? { output: (b.harvest ?? 1) * farmScale(b) } : {}),
+          ...(b.kind === 'seaport' ? { linked: !!portRoute(b) } : {}),
         };
       }),
-      routes: this.routes.map((r) => ({ id: r.id, stops: r.stops, buses: r.buses, tram: r.tram, metro: r.metro })),
+      routes: this.routes.map((r) => ({ id: r.id, stops: r.stops, buses: r.buses, tram: r.tram, metro: r.metro, ...(r.rail ? { rail: true } : {}) })),
+      outside: outsideLinks().map((l) => ({ mode: l.mode, x: l.x, y: l.y })),
       netVersion: this.net.version,
     };
   }
@@ -451,7 +458,9 @@ export class World {
   }
 
   saveState() {
-    return { seed: this.seed, nextRoute: this.nextRoute, plots: this.plots?.save() ?? null, terrain: [...terrainStamps()] as Stamp[] | undefined, hills: [...hillStamps()] as HillStamp[] | undefined, foliage: [...foliageStamps()] as FoliageStamp[] | undefined, goals: this.goals.save() as ReturnType<Goals['save']> | undefined, downtown: this.downtownDesign as number | undefined, districts: this.districts.save() as ReturnType<Districts['save']> | undefined, unlocks: 1 as number | undefined, scenario: this.scenario ?? undefined };
+    return { seed: this.seed, nextRoute: this.nextRoute, plots: this.plots?.save() ?? null, terrain: [...terrainStamps()] as Stamp[] | undefined, hills: [...hillStamps()] as HillStamp[] | undefined, foliage: [...foliageStamps()] as FoliageStamp[] | undefined, goals: this.goals.save() as ReturnType<Goals['save']> | undefined, downtown: this.downtownDesign as number | undefined, districts: this.districts.save() as ReturnType<Districts['save']> | undefined, unlocks: 1 as number | undefined, scenario: this.scenario ?? undefined,
+      // (only a map that names its own ways off the map keeps them: the rest are worked out from the water again)
+      outside: (customOutsideLinks() ?? undefined) as OutsideLink[] | undefined };
   }
 
   loadState(o: ReturnType<World['saveState']>): void {
@@ -461,6 +470,7 @@ export class World {
     setTerrain(o.terrain ?? []);
     setHills(o.hills ?? []);
     setFoliage(o.foliage ?? []);
+    setOutsideLinks(o.outside ?? null);
     this.districts.load(o.districts);
     this.goals.load(o.goals);
     // A save from before tools were locked by tier: every town already founded keeps every tool.
@@ -471,9 +481,10 @@ export class World {
 
   // ------------------------------------------------------------ transit
 
-  addRoute(stops: V2[], buses: number, tram = false, metro = false): BusRoute {
+  addRoute(stops: V2[], buses: number, tram = false, metro = false, rail = false): BusRoute {
     const k = this.nextRoute++;
-    const r: BusRoute = { id: k, name: metro ? `Subway ${k}` : tram ? `Tram ${k}` : `Route ${k}`, color: ROUTE_COLORS[(k - 1) % ROUTE_COLORS.length], stops, buses, ...(metro ? { metro } : tram ? { tram } : {}) };
+    // (a railway is a metro line above ground: see trams.ts)
+    const r: BusRoute = { id: k, name: rail ? `Railway ${k}` : metro ? `Subway ${k}` : tram ? `Tram ${k}` : `Route ${k}`, color: ROUTE_COLORS[(k - 1) % ROUTE_COLORS.length], stops, buses, ...(rail ? { metro: true, rail } : metro ? { metro } : tram ? { tram } : {}) };
     this.routes.push(r);
     return r;
   }

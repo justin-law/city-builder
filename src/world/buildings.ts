@@ -2,13 +2,15 @@ import { SERVICE } from '../sim/fleets';
 import { cubicLength } from '../net/geometry';
 import { TUNNEL_RAMP } from '../net/bridges';
 import { waterDepth } from './water';
+import { seaRoute } from './outside';
 import { onHill } from './hills';
 import { add, bez, dist, mul, right, tangent, type Cubic, type V2 } from '../net/geometry';
 import type { RoadNetwork, RSeg } from '../net/network';
 import { ROAD_TYPES } from '../net/roadTypes';
 
 export type BuildingKind = 'house' | 'rowhouse' | 'apartments' | 'megamart' | 'office' | 'tower' | 'strip' | 'shops' | 'burger' | 'gas' | 'school' | 'warehouse' | 'factory' | 'power' | 'waterworks' | 'landfill' | 'smalloffice' | 'storefront' | 'walkup' | 'police' | 'fire' | 'hospital' | 'cemetery' | 'park' | 'sportsfield' | 'stadium' | 'cinema' | 'amusement' | 'parking' | 'parkinglarge' | 'garage'
-  | 'sewage' | 'wind' | 'solar' | 'hydro' | 'recycling' | 'incinerator' | 'primary' | 'college' | 'farm' | 'datacenter';
+  | 'sewage' | 'wind' | 'solar' | 'hydro' | 'recycling' | 'incinerator' | 'primary' | 'college' | 'farm' | 'datacenter'
+  | 'mine' | 'forestry' | 'seaport' | 'railyard' | 'airport';
 
 /** Utilities: power (from coal, wind, sun or a river), water, sewage and waste works. Built by players, not by developers. */
 const UTILITY_KINDS = new Set<BuildingKind>(['power', 'wind', 'solar', 'hydro', 'waterworks', 'sewage', 'landfill', 'recycling', 'incinerator']);
@@ -18,6 +20,10 @@ export const isSchool = (k: BuildingKind) => k === 'primary' || k === 'school' |
 
 /** Industry: where the trucks live. */
 export const isIndustry = (k: BuildingKind) => k === 'warehouse' || k === 'factory';
+/** Where raw materials come from: mines and logging camps (farms grow on farmland). Placed by hand. */
+export const isExtractor = (k: BuildingKind) => k === 'mine' || k === 'forestry';
+/** The ways in and out of the map, for people and freight: ports, rail yards and airports. Built by players. */
+export const isTerminal = (k: BuildingKind) => k === 'seaport' || k === 'railyard' || k === 'airport';
 
 /** Homes of any kind. */
 export const isHome = (k: BuildingKind) => k === 'house' || k === 'rowhouse' || k === 'apartments' || k === 'walkup';
@@ -1833,6 +1839,145 @@ function datacenterLayout(b: Building, rnd: () => number): void {
   b.sign = { text: pick(['NIMBUS CLOUD', 'DATAVAULT', 'CIRRUS COMPUTE', 'MEGAHASH'], rnd), bg: '#1e2a38', fg: '#7fd6ff' };
 }
 
+/** Shipping-container colours. */
+const CONTAINERS = ['#c8443a', '#2f63b8', '#2f8a5b', '#e3a02c', '#8a5aa8', '#e9ebec', '#1fa3a3', '#b86b4a', '#5b626b'];
+
+/**
+ * A mine: an open pit stepping down in terraces, spoil heaps behind it, a headframe over the shaft, a crusher
+ * shed and ore bins with a conveyor between them, and a truck yard out front. It digs ore for the factories.
+ */
+function mineLayout(b: Building, rnd: () => number): void {
+  const pit: [number, number, string][] = [[78, 64, '#9a8a74'], [62, 50, '#86776a'], [46, 36, '#71655a'], [30, 22, '#5c534b'], [14, 10, '#463f39']];
+  pit.forEach(([w, d, color], k) => b.blocks.push({ u: 22, v: 72, w, d, h: 0.1 + k * 0.03, color, plain: true }));
+  for (const [u, v, s, h] of [[-46, 100, 18, 9], [-28, 108, 14, 6], [52, 108, 16, 7]]) b.blocks.push({ u, v, w: s, d: s * 0.8, h, color: pick(['#a8957a', '#9c8a70', '#b3a184'], rnd), roof: 'hip', rise: h * 0.6, roofColor: '#a8957a', plain: true });
+  // The headframe: two legs, the cross head and its wheel, over the shaft.
+  for (const du of [-2.5, 2.5]) b.blocks.push({ u: -40 + du, v: 66, w: 1, d: 1, h: 24, color: '#7a2f22', plain: true });
+  b.blocks.push({ u: -40, v: 66, w: 7, d: 2, h: 2, y0: 24, color: '#7a2f22', plain: true });
+  b.blocks.push({ u: -40, v: 66, w: 0.6, d: 5, h: 5, y0: 25, color: '#3d4048', plain: true });
+  b.blocks.push({ u: -40, v: 72, w: 12, d: 8, h: 6, color: '#c9bfae', roof: 'gable', rise: 2, roofColor: '#5b5d63' }); // winding house
+  b.blocks.push({ u: -36, v: 40, w: 30, d: 16, h: 10, color: pick(['#b9bec4', '#c9bfae'], rnd), roof: 'gable', rise: 3, roofColor: '#7a7f87', windows: 'bands' }); // crusher
+  for (const u of [-8, 2]) b.blocks.push({ u, v: 42, w: 7, d: 7, h: 13, color: '#8d9198', plain: true }); // ore bins
+  b.blocks.push({ u: -20, v: 42, w: 18, d: 1.4, h: 1, y0: 9, color: '#5b626b', plain: true }); // conveyor
+  b.paved.push({ u: 12, v: 17, w: 64, d: 32 });
+  for (let k = 0; k < 6; k++) dock(b, -4 + k * 5.6, 27, k < 2 ? 2 : 1);
+  stallRows(b, -62, -24, 3, 22);
+  b.sign = { text: pick(['DEEP SEAM MINING', 'IRONRIDGE', 'RED HILL ORE CO.', 'BEDROCK MINERALS'], rnd), bg: '#3d342c', fg: '#f2b134' };
+}
+
+/**
+ * A logging camp and sawmill: log piles waiting to be cut, a long mill shed, stacks of sawn timber, a log loader,
+ * and a stand of trees left behind it. It sends timber to the factories.
+ */
+function forestryLayout(b: Building, rnd: () => number): void {
+  const bark = ['#7a4e2d', '#8a5a36', '#6b4428'], sawn = ['#d9b98a', '#e3c79a', '#cfae7c'];
+  for (let k = 0; k < 4; k++) for (let j = 0; j < 3; j++) b.blocks.push({ u: -46 + k * 9, v: 44 + j * 5.5, w: 8, d: 4.6, h: 1.4 + rnd() * 1.4, color: pick(bark, rnd), plain: true }); // log piles
+  b.blocks.push({ u: 22, v: 50, w: 52, d: 20, h: 8, color: pick(['#a8553f', '#8a6b4a', '#6f7a5a'], rnd), roof: 'gable', rise: 3, roofColor: '#5b5d63' }); // the mill
+  b.blocks.push({ u: -6, v: 50, w: 4, d: 1.2, h: 1, y0: 4, color: '#5b626b', plain: true }); // log deck into the mill
+  for (let k = 0; k < 5; k++) b.blocks.push({ u: 6 + k * 9, v: 72, w: 7.5, d: 6, h: 1.6 + (k % 3) * 0.7, color: pick(sawn, rnd), plain: true }); // sawn timber
+  b.blocks.push({ u: -20, v: 64, w: 3, d: 3, h: 9, color: '#e3a02c', plain: true }); // the log loader
+  b.blocks.push({ u: -20, v: 59, w: 1.2, d: 10, h: 1.2, y0: 8, color: '#e3a02c', plain: true });
+  b.paved.push({ u: 10, v: 16, w: 70, d: 30, color: '#b9a98a' });
+  for (let k = 0; k < 6; k++) dock(b, -2 + k * 5.6, 26, k < 2 ? 2 : 1);
+  for (const u of [-52, -49, -46, -43]) b.spaces.push(localSpace(b, u, 8, 1));
+  b.trees = [];
+  for (let u = -b.w / 2 + 5; u < b.w / 2 - 4; u += 7) b.trees.push({ u, v: b.d - 4 - rnd() * 6, s: 1 + rnd() * 0.4 });
+  b.sign = { text: pick(['TALL PINE LUMBER', 'NORTHWOODS TIMBER', 'SAWDUST & SONS'], rnd), bg: '#3f5a2e', fg: '#f4ead2' };
+}
+
+/**
+ * A cargo port on the water: a quay along the back where the ships tie up, three gantry cranes reaching out over
+ * the water, a yard of stacked containers, a transit shed, the ferry terminal for passengers with its car park,
+ * and a truck gate out front. Ships come in from the open sea (see world/outside.ts).
+ */
+function seaportLayout(b: Building, rnd: () => number): void {
+  b.blocks.push({ u: 0, v: b.d - 7, w: b.w, d: 14, h: 1.2, color: '#bdb8ad', plain: true }); // the quay
+  for (let k = 0; k < 9; k++) b.blocks.push({ u: -b.w / 2 + 10 + k * 20, v: b.d - 0.6, w: 1.6, d: 1.2, h: 1.8, color: '#3d4048', plain: true }); // bollards
+  for (const u of [-40, 10, 60]) { // gantry cranes: legs, a deck, and the boom out over the water
+    for (const du of [-7, 7]) for (const dv of [-8, 2]) b.blocks.push({ u: u + du, v: b.d - 10 + dv, w: 1.4, d: 1.4, h: 30, color: '#c8443a', plain: true });
+    b.blocks.push({ u, v: b.d - 13, w: 17, d: 14, h: 3, y0: 30, color: '#c8443a', plain: true });
+    b.blocks.push({ u, v: b.d + 6, w: 4, d: 46, h: 2, y0: 33, color: '#c8443a', plain: true });
+    b.blocks.push({ u, v: b.d - 16, w: 5, d: 5, h: 3, y0: 33, color: '#e9ebec', plain: true }); // the cab
+  }
+  // The container yard: rows of stacks, one to three high.
+  for (let row = 0; row < 5; row++) for (let k = 0; k < 9; k++) {
+    if (rnd() < 0.15) continue;
+    const high = 1 + ((rnd() * 3) | 0);
+    for (let h = 0; h < high; h++) b.blocks.push({ u: -50 + k * 13, v: 62 + row * 11, w: 12, d: 2.5, h: 2.5, y0: h * 2.6, color: pick(CONTAINERS, rnd), plain: true });
+  }
+  b.blocks.push({ u: 72, v: 70, w: 30, d: 40, h: 10, color: pick(['#9fb3c4', '#c9bfae', '#b9bec4'], rnd), roof: 'gable', rise: 2.5, roofColor: '#7a7f87', windows: 'bands' }); // transit shed
+  b.blocks.push({ u: -74, v: 52, w: 26, d: 18, h: 7, color: '#8fa7b8', roof: 'flat', windows: 'curtain', glass: '#3d5a73' }); // ferry terminal
+  b.blocks.push({ u: -74, v: 94, w: 4, d: 66, h: 4, y0: 3, color: '#d9d5cc', plain: true }); // its covered walkway to the quay
+  b.paved.push({ u: 30, v: 18, w: 110, d: 36 });
+  for (let k = 0; k < 10; k++) dock(b, -16 + k * 5.6, 28, k < 4 ? 2 : 1);
+  stallRows(b, -88, -40, 3, 40);
+  b.sign = { text: pick(['PORT AUTHORITY', 'HARBOR TERMINAL', 'BAYSIDE CONTAINER PORT'], rnd), bg: '#1f3a5f', fg: '#ffffff' };
+}
+
+/**
+ * A freight rail yard: sidings full of wagons, a locomotive or two, a gantry crane over the container tracks, a
+ * station building with a platform for passengers, and a truck gate. Freight comes and goes by the rail line
+ * that passes it (a railway or subway line with a station near the yard: see sim/supply.ts).
+ */
+function railyardLayout(b: Building, rnd: () => number): void {
+  const wagons = ['#7a3b2a', '#5b626b', '#2f5fa8', '#3f6f4a', '#8a5a36', '#c9bfae'];
+  for (let k = 0; k < 5; k++) {
+    const v = 52 + k * 11;
+    b.blocks.push({ u: 0, v, w: b.w - 10, d: 3.6, h: 0.12, color: '#8f877a', plain: true }); // ballast
+    for (const dv of [-0.72, 0.72]) b.blocks.push({ u: 0, v: v + dv, w: b.w - 10, d: 0.2, h: 0.24, color: '#55585f', plain: true });
+    // A train standing on it: a locomotive and a string of wagons.
+    let u = -b.w / 2 + 12 + rnd() * 30;
+    const end = b.w / 2 - 12 - rnd() * 40;
+    if (rnd() < 0.8) { b.blocks.push({ u: u + 9, v, w: 18, d: 3, h: 4.2, y0: 0.4, color: pick(['#c8443a', '#e3a02c', '#2f63b8'], rnd), roof: 'flat', plain: true }); u += 20; }
+    for (; u < end; u += 15) b.blocks.push({ u: u + 7, v, w: 14, d: 2.9, h: 3.4, y0: 0.6, color: k === 4 ? pick(CONTAINERS, rnd) : pick(wagons, rnd), plain: true });
+  }
+  for (const du of [-6, 6]) for (const v of [46, 102]) b.blocks.push({ u: 40 + du, v, w: 1.4, d: 1.4, h: 18, color: '#e3a02c', plain: true }); // gantry
+  b.blocks.push({ u: 40, v: 74, w: 14, d: 58, h: 2, y0: 18, color: '#e3a02c', plain: true });
+  b.blocks.push({ u: -82, v: 30, w: 30, d: 14, h: 8, color: pick(['#b86b4a', '#c9a77c', '#a8553f'], rnd), roof: 'hip', rise: 3, roofColor: '#4a4f58' }); // the station
+  b.blocks.push({ u: -60, v: 41, w: 60, d: 4, h: 0.9, color: '#c9c6bd', plain: true }); // platform
+  b.blocks.push({ u: -60, v: 41, w: 52, d: 3, h: 0.3, y0: 3.6, color: '#3f6f9f', plain: true }); // its canopy
+  for (let u = -84; u <= -36; u += 12) b.blocks.push({ u, v: 41, w: 0.3, d: 0.3, h: 3.6, color: '#3c4654', plain: true });
+  b.paved.push({ u: 30, v: 16, w: 100, d: 30 });
+  for (let k = 0; k < 8; k++) dock(b, -6 + k * 5.6, 25, k < 3 ? 2 : 1);
+  stallRows(b, -106, -56, 3, 22);
+  b.sign = { text: pick(['UNION FREIGHT YARD', 'CENTRAL RAIL TERMINAL', 'JUNCTION YARD'], rnd), bg: '#3a3f48', fg: '#f2b134' };
+}
+
+/**
+ * An airport: a runway along the length of the lot with a taxiway beside it, an apron where airliners stand at
+ * the terminal, a control tower, a cargo shed with docks for the trucks, and a long-stay car park. Planes come
+ * in over the edge of the map (see render/freight.ts), and people drive here to fly away.
+ */
+function airportLayout(b: Building, rnd: () => number): void {
+  const rv = b.d - 50;
+  b.blocks.push({ u: 0, v: rv, w: b.w - 40, d: 45, h: 0.1, color: '#3d4048', plain: true }); // the runway
+  for (let u = -b.w / 2 + 50; u < b.w / 2 - 50; u += 30) b.blocks.push({ u, v: rv, w: 15, d: 0.9, h: 0.13, color: '#f4f2ec', plain: true }); // centre line
+  for (const s of [-1, 1]) for (let k = 0; k < 6; k++) b.blocks.push({ u: s * (b.w / 2 - 34), v: rv - 15 + k * 6, w: 18, d: 2.4, h: 0.13, color: '#f4f2ec', plain: true }); // thresholds
+  b.blocks.push({ u: 0, v: rv - 52, w: b.w - 100, d: 20, h: 0.1, color: '#55585f', plain: true }); // taxiway
+  for (const u of [-b.w / 2 + 60, 0, b.w / 2 - 60]) b.blocks.push({ u, v: rv - 34, w: 20, d: 18, h: 0.1, color: '#55585f', plain: true });
+  b.blocks.push({ u: -20, v: 118, w: 260, d: 52, h: 0.09, color: '#8d9198', plain: true }); // the apron
+  b.blocks.push({ u: -20, v: 74, w: 180, d: 34, h: 12, color: '#d9dcdf', roof: 'flat', windows: 'curtain', glass: '#3d5a73' }); // terminal
+  b.blocks.push({ u: -20, v: 74, w: 186, d: 38, h: 1.2, y0: 12, color: '#f4f2ec', plain: true });
+  for (let k = 0; k < 5; k++) b.blocks.push({ u: -100 + k * 40, v: 98, w: 3.5, d: 14, h: 4, y0: 3, color: '#c9ccd0', plain: true }); // jet bridges
+  // Airliners at the gates, noses to the terminal: fuselage, wings, tailplane and fin in the airline's colour.
+  for (let k = 0; k < 5; k++) {
+    if (rnd() < 0.25) continue;
+    const u = -100 + k * 40, tail = pick(['#c8443a', '#2f63b8', '#2f8a5b', '#e3a02c', '#1fa3a3'], rnd);
+    b.blocks.push({ u, v: 124, w: 4, d: 38, h: 4, y0: 1.2, color: '#f4f2ec', roof: 'flat', plain: true });
+    b.blocks.push({ u, v: 126, w: 36, d: 6, h: 0.6, y0: 2.6, color: '#e3e5e8', plain: true });
+    b.blocks.push({ u, v: 140, w: 13, d: 3, h: 0.5, y0: 4.6, color: '#e3e5e8', plain: true });
+    b.blocks.push({ u, v: 140, w: 0.6, d: 5, h: 6, y0: 5.2, color: tail, plain: true });
+  }
+  b.blocks.push({ u: 110, v: 70, w: 7, d: 7, h: 32, color: '#e3e5e8', plain: true }); // the control tower
+  b.blocks.push({ u: 110, v: 70, w: 11, d: 11, h: 5, y0: 32, color: '#3d5a73', plain: true });
+  b.blocks.push({ u: 110, v: 70, w: 12, d: 12, h: 0.8, y0: 37, color: '#e3e5e8', plain: true });
+  b.blocks.push({ u: 190, v: 64, w: 76, d: 34, h: 11, color: pick(['#9fb3c4', '#b9bec4'], rnd), roof: 'flat', windows: 'bands' }); // cargo shed
+  b.paved.push({ u: 190, v: 23, w: 80, d: 46 });
+  for (let k = 0; k < 6; k++) dock(b, 172 + k * 5.6, 40, k < 2 ? 2 : 1);
+  b.paved.push({ u: -20, v: 26, w: 200, d: 12 }); // the drop-off road
+  stallRows(b, -255, -120, 3, 92);
+  b.sign = { text: pick(['INTERNATIONAL AIRPORT', 'REGIONAL AIRPORT', 'SKYPORT'], rnd), bg: '#1e2a38', fg: '#ffffff' };
+}
+
 /** An elementary school: one storey of brick round a courtyard, a playground and a small field. */
 function primaryLayout(b: Building, rnd: () => number): void {
   const brick = pick(['#b86b4a', '#c9a77c', '#a8553f', '#d4b896'], rnd);
@@ -1878,6 +2023,10 @@ function farmLayout(b: Building, rnd: () => number): void {
   b.blocks.push({ u: -b.w / 2 + 31, v: 44, w: 5.2, d: 5.2, h: 1.5, y0: 16, color: '#9aa0a6', plain: true });
   b.paved.push({ u: -b.w / 2 + 28, v: 18, w: 6, d: 36, color: '#b9a98a' });
   b.spaces.push(localSpace(b, -b.w / 2 + 28, 10, 1), localSpace(b, -b.w / 2 + 28, 16, 1));
+  // A farm truck takes the crops to market (see sim/supply.ts), from a gravel yard by the barn.
+  b.paved.push({ u: -b.w / 2 + 37, v: 11, w: 10, d: 22, color: '#b9a98a' });
+  dock(b, -b.w / 2 + 35, 12, 2);
+  dock(b, -b.w / 2 + 39, 12, 1);
   b.trees = [{ u: -b.w / 2 + 4, v: 8, s: 1.1 }, { u: -b.w / 2 + 5, v: 32, s: 1 }];
 }
 
@@ -1921,6 +2070,11 @@ export const KINDS: Record<BuildingKind, KindInfo> = {
     layout: warehouseLayout,
   },
   datacenter: { name: 'Data Center', w: 124, d: 100, jobs: 60, households: 0, cost: 90000, layout: datacenterLayout },
+  mine: { name: 'Mine', w: 130, d: 120, jobs: 60, households: 0, cost: 45000, layout: mineLayout },
+  forestry: { name: 'Logging Camp', w: 120, d: 100, jobs: 30, households: 0, cost: 25000, layout: forestryLayout },
+  seaport: { name: 'Cargo Port', w: 180, d: 140, jobs: 160, households: 0, cost: 900000, layout: seaportLayout },
+  railyard: { name: 'Freight Rail Yard', w: 220, d: 110, jobs: 90, households: 0, cost: 600000, layout: railyardLayout },
+  airport: { name: 'Airport', w: 520, d: 300, jobs: 450, households: 0, cost: 2500000, layout: airportLayout },
   factory: {
     name: 'Factory', w: 124, d: 104, jobs: 140, households: 0, cost: 40000,
     layout: factoryLayout,
@@ -2054,13 +2208,24 @@ export { localPoint };
 
 /** Why a building can't stand where it is planned, other than being in the way (see blocked): a dam needs a river behind it. */
 export function siteError(b: Building, rules: 'open' | 'classic' = 'classic'): string | null {
-  if (b.kind !== 'hydro') return null;
+  if (b.kind !== 'hydro' && b.kind !== 'seaport') return null;
   // 'classic': water within 40 m behind two of three points along its back; 'open' (more forgiving): one, within 60 m.
   const reach = rules === 'open' ? [10, 25, 40, 60] : [10, 25, 40], need = rules === 'open' ? 1 : 2;
   let wet = 0;
   for (const u of [-b.w / 3, 0, b.w / 3]) if (reach.some((dv) => { const p = localPoint(b, u, b.d + dv); return waterDepth(p.x, p.y) > 0; })) wet++;
+  if (b.kind === 'seaport') {
+    if (wet < need) return 'A port has to back onto the water: put it on a road along the shore.';
+    // (and the ships have to be able to get there from the open sea: not a lake)
+    return portRoute(b) ? null : 'Ships can\'t reach that water from the sea. A port needs the coast, or a river that runs out to it.';
+  }
   return wet >= need ? null : 'A hydro dam has to back onto a river or lake: put it on a road along the bank.';
 }
+
+/** Where a port's ships tie up (just behind its quay), and the way they come in from the sea; null if they can't. */
+export function portBerth(b: Building): V2 {
+  return localPoint(b, 0, b.d + 25);
+}
+export const portRoute = (b: Building) => seaRoute(portBerth(b));
 
 /**
  * The nearest place within `within` metres of p where a dam can stand, its back to the water, turned to
@@ -2090,8 +2255,9 @@ export function damSiteNear(net: RoadNetwork, others: Iterable<Building>, p: V2,
 /** True if the building's lot overlaps a road or another lot. */
 export function blocked(net: RoadNetwork, b: Building, others: Iterable<Building>): boolean {
   const corners = lotCorners(b);
-  // No building in the water (or right on the bank). A dam's back wall stands in the water: only the front half of its lot must be dry.
-  const dam = b.kind === 'hydro';
+  // No building in the water (or right on the bank). A dam's back wall stands in the water, and a port's quay on the
+  // water's edge: only the front half of their lots must be dry.
+  const dam = b.kind === 'hydro' || b.kind === 'seaport';
   for (let i = 0; i < 4; i++) {
     const p = corners[i], q = corners[(i + 1) % 4];
     if ((!dam || i < 2) && waterDepth(p.x, p.y) > -3) return true;
@@ -2102,9 +2268,9 @@ export function blocked(net: RoadNetwork, b: Building, others: Iterable<Building
   // Nor on a hill.
   if (onHill(mid.x, mid.y) || corners.some((p) => onHill(p.x, p.y))) return true;
   // A big lot (a large farm) could straddle a stream or a hill between those points: look across it every 50 m.
-  if (!dam && (b.w > 150 || b.d > 150)) {
+  if (b.kind !== 'hydro' && (b.w > 150 || b.d > 150)) {
     const nu = Math.ceil(b.w / 50), nv = Math.ceil(b.d / 50);
-    for (let i = 0; i <= nu; i++) for (let j = 0; j <= nv; j++) {
+    for (let i = 0; i <= nu; i++) for (let j = 0; j < (dam ? nv : nv + 1); j++) { // (a port's back row is its quay)
       const q = localPoint(b, -b.w / 2 + (b.w * i) / nu, (b.d * j) / nv);
       if (waterDepth(q.x, q.y) > -3 || onHill(q.x, q.y)) return true;
     }
