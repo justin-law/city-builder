@@ -2,7 +2,7 @@ import { dist, mul, right, tangent, type V2 } from '../net/geometry';
 import type { RSeg } from '../net/network';
 import { ROAD_TYPES } from '../net/roadTypes';
 import { MAP_HALF } from '../config';
-import { blocked, brandName, brandOf, type Building, type BuildingKind, centreOf, curveSamples, isHome, isIndustry, KINDS, planBuilding, setTowerScale } from './buildings';
+import { blocked, brandName, brandOf, type Building, type BuildingKind, centreOf, curveSamples, isHome, isIndustry, KINDS, planBuilding, setTowerScale, FARM_SIZES, farmScale } from './buildings';
 import { FARM_GROUND_MAX } from './living';
 import type { World } from './world';
 import { isCommercial, ZONE_ORDER, ZONES, zoneAllows, zoneOf, type ZoneId } from './zoning';
@@ -48,6 +48,8 @@ const SUBDIVISION_NAMES = [
 const BRAND: Record<BuildingKind, string> = { house: 'A developer', rowhouse: 'A developer', apartments: 'A developer', police: 'The city', fire: 'The city', hospital: 'The hospital board', cemetery: 'The parish', park: 'The parks board', sportsfield: 'The parks board', stadium: 'The team', cinema: 'A cinema chain', amusement: 'A showman', parking: 'A parking company', parkinglarge: 'A parking company', garage: 'A parking company', megamart: 'A supercenter chain', office: 'SYNERGY PARK', tower: 'A developer', strip: 'A mall developer', shops: 'Main Street', burger: 'A fast-food chain', gas: 'Gulp Gas', school: 'The school district', warehouse: 'A logistics firm', factory: 'A manufacturer', power: 'The power company', waterworks: 'The water board', landfill: 'The county', sewage: 'The water board', wind: 'The power company', solar: 'The power company', hydro: 'The power company', recycling: 'The county', incinerator: 'The county', primary: 'The school district', college: 'The college board', farm: 'A farmer', smalloffice: 'A local firm', storefront: 'Main Street', walkup: 'A developer' };
 
 /** Households per store before another one opens. */
+/** The news of a new farm: how big, and how many jobs. */
+const farmNews = (b: Building) => `A farmer bought ${Math.round((b.w * b.d) / 10000)} hectares and planted crops: ${b.jobs} jobs, and fresh food for the town.`;
 const RETAIL_PER: Partial<Record<BuildingKind, number>> = { gas: 90, burger: 120, shops: 110, storefront: 140, strip: 170, megamart: 450 };
 
 /** Lots keep this far from the ends of a road (the junction and its corner). */
@@ -194,7 +196,7 @@ export class Growth {
     if (hod === 10 && !w.plots && this.rnd() < 0.3 * m && this.addSchool(houses, 'primary')) news.push('A new elementary school opened. The drop-off line reaches the avenue.');
 
     // ---- farms on farmland, while there is water and the soil is clean
-    if (hod >= 6 && hod <= 18 && this.rnd() < 0.25 * m) { const b = this.addFarm(houses); if (b) news.push('A farmer bought land and planted crops: 8 jobs, and fresh food for the town.'); }
+    if (hod >= 6 && hod <= 18 && this.rnd() < 0.25 * m) { const b = this.addFarm(houses); if (b) news.push(farmNews(b)); }
 
     // ---- gaps in built-up streets fill in
     if (hod >= 8 && hod <= 18) this.infill();
@@ -287,7 +289,7 @@ export class Growth {
       const b = this.placeCommercial('smalloffice');
       if (b) news.push(`${b.sign?.text ?? KINDS.smalloffice.name} opened: ${b.jobs} jobs.`);
     }
-    if (this.rnd() < 0.25 * m * share * 2 && this.addFarm(houses)) news.push('A farmer bought land and planted crops: 8 jobs, and fresh food for the town.');
+    if (this.rnd() < 0.25 * m * share * 2) { const b = this.addFarm(houses); if (b) news.push(farmNews(b)); }
     // Gaps: where a street's standard lots have left a strip too narrow for another, something narrower goes in.
     if (this.rnd() < 0.7 * m) this.infill();
     // Apartments on high-density frontage, about one block a game hour while people are queueing to move in.
@@ -567,12 +569,18 @@ export class Growth {
     if (farms >= 2 + Math.floor(houses / 120) || w.living.coverage('water') < FARM_WATER) return null;
     let best: { b: Building; score: number } | null = null;
     for (const { seg, t, side } of this.frontage(new Set(['street', 'avenue', 'stroad']), 30, undefined, Infinity, (z) => z === 'farm', KINDS.farm.w * 0.9, () => KINDS.farm.w + 2)) {
-      const b = planBuilding(w.net, 'farm', seg, t, side, (this.rnd() * 1e9) | 0);
-      const c = centreOf(b);
-      if (!inMap(c) || !this.landOk(b) || w.living.groundAt(c) > FARM_GROUND_MAX) continue;
-      const nb = this.nearby(c, 300);
-      if (blocked(w.net, b, nb)) continue;
-      const score = 1 - w.living.groundAt(c) * 2 + Math.min(1, nb.filter((o) => o.kind === 'farm').length * 0.3) - Math.min(1, nb.filter((o) => isHome(o.kind) || isIndustry(o.kind)).length * 0.1) + this.rnd() * 0.3;
+      // The biggest farm the land takes here: open country gets a big spread, a tight corner a smallholding.
+      const seed = (this.rnd() * 1e9) | 0;
+      let b: Building | null = null;
+      for (const size of FARM_SIZES) {
+        const f = planBuilding(w.net, 'farm', seg, t, side, seed, size), fc = centreOf(f);
+        if (!inMap(fc) || !this.landOk(f) || w.living.groundAt(fc) > FARM_GROUND_MAX) continue;
+        if (!blocked(w.net, f, this.nearby(fc, 300 + Math.hypot(f.w, f.d) / 2))) { b = f; break; }
+      }
+      if (!b) continue;
+      b.jobs = Math.round(KINDS.farm.jobs * farmScale(b)); // (more land, more hands)
+      const c = centreOf(b), nb = this.nearby(c, 300);
+      const score = 0.3 * Math.min(3, farmScale(b)) + 1 - w.living.groundAt(c) * 2 + Math.min(1, nb.filter((o) => o.kind === 'farm').length * 0.3) - Math.min(1, nb.filter((o) => isHome(o.kind) || isIndustry(o.kind)).length * 0.1) + this.rnd() * 0.3;
       if (!best || score > best.score) best = { b, score };
     }
     if (!best) return null;

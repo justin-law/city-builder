@@ -5,7 +5,7 @@ import type { RoadNetwork } from '../net/network';
 import { roadWidth } from '../net/roadTypes';
 import { ROAD_TYPES, type RoadTypeId } from '../net/roadTypes';
 import type { SimStats } from '../sim/traffic';
-import { type Building, type BuildingKind, centreOf, isHome } from './buildings';
+import { type Building, type BuildingKind, centreOf, isHome, farmScale } from './buildings';
 import { BAND_TAX, type DesireParts } from './living';
 
 /** Money is per game day unless noted. Tuned so a kilometre of avenue is about ten days of a small town's income. */
@@ -44,7 +44,7 @@ export const RATES = {
 
 /** What a building pays each day: property tax on its households (richer ones pay more), tax on its jobs, and a farm's crops. */
 export function buildingTax(b: Building): number {
-  return b.households * RATES.houseTax * BAND_TAX[b.wealth ?? 1] + b.jobs * RATES.jobTax + (b.kind === 'farm' ? RATES.farm * (b.harvest ?? 1) : 0);
+  return b.households * RATES.houseTax * BAND_TAX[b.wealth ?? 1] + b.jobs * RATES.jobTax + (b.kind === 'farm' ? RATES.farm * (b.harvest ?? 1) * farmScale(b) : 0);
 }
 
 /** Extra cost of the bridges a road along c would need. */
