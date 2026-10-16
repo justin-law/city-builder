@@ -3,8 +3,10 @@ import { MAP_HALF } from '../config';
 import type { V2 } from '../net/geometry';
 import { grassMaterial, postMaterial, SKY } from './toon';
 
-/** 2:1 dimetric: the classic city-builder angle. */
+/** 2:1 dimetric: the classic city-builder angle, where the camera starts (see View.tilt). */
 const PITCH = THREE.MathUtils.degToRad(30);
+/** How low and how high the camera can be tilted: from nearly along the street to steeply overhead. */
+export const PITCH_MIN = THREE.MathUtils.degToRad(12), PITCH_MAX = THREE.MathUtils.degToRad(60);
 
 /**
  * Renderer, scene and an orthographic "SimCity" camera. Renders on demand:
@@ -18,6 +20,8 @@ export class View {
   /** Half the visible height, in metres. */
   zoom = 260;
   yaw = THREE.MathUtils.degToRad(45);
+  /** The camera's angle above the ground (radians): lower is closer to street level. */
+  pitch = PITCH;
   private needsRender = true;
   private raycaster = new THREE.Raycaster();
   /**
@@ -97,7 +101,8 @@ export class View {
     this.camera.bottom = -this.zoom;
     // The camera stands back far enough to see the whole view, and the depth range is kept as tight as the
     // view allows: depth precision is what keeps thin layers (water bands, road markings) apart from far away.
-    const reach = this.zoom * 1.75 + 1200, d = reach + 600;
+    // (a lower camera sees further along the ground: the view runs zoom / sin(pitch) back)
+    const reach = this.zoom * 0.875 / Math.sin(this.pitch) + 1200, d = reach + 600;
     this.camera.near = d - reach;
     this.camera.far = d + reach;
     this.camera.updateProjectionMatrix();
@@ -108,9 +113,9 @@ export class View {
     const { rx, ry, fx, fy } = this.axes();
     const along = Math.round((this.target.x * rx + this.target.y * ry) / mPxX) * mPxX;
     this.onPixel?.(mPx * Math.max(1, 0.8 / this.css)); // lane lines stay about a screen pixel wide when supersampling
-    const step = mPx / Math.sin(PITCH), up = Math.round((this.target.x * fx + this.target.y * fy) / step) * step;
+    const step = mPx / Math.sin(this.pitch), up = Math.round((this.target.x * fx + this.target.y * fy) / step) * step;
     const tx = rx * along + fx * up, tz = -(ry * along + fy * up);
-    this.camera.position.set(tx + Math.sin(this.yaw) * Math.cos(PITCH) * d, Math.sin(PITCH) * d, tz + Math.cos(this.yaw) * Math.cos(PITCH) * d);
+    this.camera.position.set(tx + Math.sin(this.yaw) * Math.cos(this.pitch) * d, Math.sin(this.pitch) * d, tz + Math.cos(this.yaw) * Math.cos(this.pitch) * d);
     this.camera.lookAt(tx, 0, tz);
     // The corner-shading threshold tracks how many metres one rendered pixel covers.
     this.post.uniforms.uRange.value = this.camera.far - this.camera.near;
@@ -129,7 +134,7 @@ export class View {
   groundBounds(): { x0: number; x1: number; y0: number; y1: number } {
     const aspect = (this.host.clientWidth || 1) / (this.host.clientHeight || 1);
     const { rx, ry, fx, fy } = this.axes();
-    const a = this.zoom * aspect, b = this.zoom / Math.sin(PITCH);
+    const a = this.zoom * aspect, b = this.zoom / Math.sin(this.pitch);
     const dx = Math.abs(rx) * a + Math.abs(fx) * b, dy = Math.abs(ry) * a + Math.abs(fy) * b;
     return { x0: this.target.x - dx, x1: this.target.x + dx, y0: this.target.y - dy, y1: this.target.y + dy };
   }
@@ -150,7 +155,7 @@ export class View {
     const h = this.host.clientHeight || 1;
     const mPerPx = (this.zoom * 2) / h;
     const { rx, ry, fx, fy } = this.axes();
-    const k = 1 / Math.sin(PITCH);
+    const k = 1 / Math.sin(this.pitch);
     this.target.x -= (rx * dx - fx * dy * k) * mPerPx;
     this.target.y -= (ry * dx - fy * dy * k) * mPerPx;
     this.clampTarget();
@@ -185,12 +190,28 @@ export class View {
     this.yawGoal = (this.yawGoal ?? this.yaw) + delta;
   }
 
-  /** Advance a rotation in progress; returns true while turning. */
+  /** Tilting eases to its new angle too. */
+  private pitchGoal: number | null = null;
+  /** Tilt the camera by delta radians: negative lowers it towards street level. Returns false at the limit. */
+  tilt(delta: number): boolean {
+    const goal = THREE.MathUtils.clamp((this.pitchGoal ?? this.pitch) + delta, PITCH_MIN, PITCH_MAX);
+    if (Math.abs(goal - (this.pitchGoal ?? this.pitch)) < 1e-4) return false;
+    this.pitchGoal = goal;
+    return true;
+  }
+
+  /** Advance a rotation or a tilt in progress; returns true while moving. */
   animate(dtMs: number): boolean {
-    if (this.yawGoal === null) return false;
-    const d = this.yawGoal - this.yaw;
-    if (Math.abs(d) < 0.002) { this.yaw = this.yawGoal; this.yawGoal = null; this.updateCamera(); return true; }
-    this.yaw += d * Math.min(1, dtMs / 90);
+    if (this.yawGoal === null && this.pitchGoal === null) return false;
+    const k = Math.min(1, dtMs / 90);
+    if (this.yawGoal !== null) {
+      const d = this.yawGoal - this.yaw;
+      if (Math.abs(d) < 0.002) { this.yaw = this.yawGoal; this.yawGoal = null; } else this.yaw += d * k;
+    }
+    if (this.pitchGoal !== null) {
+      const d = this.pitchGoal - this.pitch;
+      if (Math.abs(d) < 0.002) { this.pitch = this.pitchGoal; this.pitchGoal = null; } else this.pitch += d * k;
+    }
     this.updateCamera();
     return true;
   }

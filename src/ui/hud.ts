@@ -191,6 +191,8 @@ export class Hud {
     $('undoBtn').addEventListener('click', () => this.undo?.(false));
     $('rotL').addEventListener('click', () => this.tools.rotateView(1));
     $('rotR').addEventListener('click', () => this.tools.rotateView(-1));
+    $('tiltDown').addEventListener('click', () => this.tools.tiltView(-1));
+    $('tiltUp').addEventListener('click', () => this.tools.tiltView(1));
     $('redoBtn').addEventListener('click', () => this.undo?.(true));
     $('modal').addEventListener('change', (e) => {
       const input = e.target as HTMLInputElement;

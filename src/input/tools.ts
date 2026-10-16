@@ -36,6 +36,8 @@ export const JUNCTION_TOOLS: Record<JunctionTool, { label: string; title: string
   bigRoundabout: { label: 'Large roundabout', title: 'Click a junction: a wider ring with two lanes. Drivers going further round use the inner lane; it needs more room, and buys out what is in the way.' },
 };
 const isJunctionTool = (t: ToolId): t is JunctionTool => t in JUNCTION_TOOLS;
+/** One step of tilting the camera (T, Y, Alt and the wheel, the camera buttons). */
+const TILT_STEP = THREE.MathUtils.degToRad(6);
 /** Tools that draw or paint as the mouse is dragged (with any other, a drag moves the map). */
 const DRAG_DRAWS: ToolId[] = ['road', 'zone', 'fill', 'dig', 'raise', 'lower', 'district'];
 /** Tools that can take a box of things at once (see Tools.areaTool). */
@@ -124,7 +126,12 @@ export class Tools {
     window.addEventListener('pointermove', this.onMove);
     window.addEventListener('pointerup', this.onUp);
     window.addEventListener('pointercancel', (e) => { this.endHold(); this.touches.delete(e.pointerId); if (this.touches.size < 2) this.pinch = null; this.drag = null; });
-    el.addEventListener('wheel', (e) => { e.preventDefault(); view.zoomAt(e.deltaY > 0 ? 1.15 : 1 / 1.15, e.clientX, e.clientY); this.refresh(); }, { passive: false });
+    // The wheel zooms; with Alt held it tilts the camera (down lowers it towards street level).
+    el.addEventListener('wheel', (e) => {
+      e.preventDefault();
+      if (e.altKey) this.tiltView(e.deltaY > 0 ? -1 : 1);
+      else { view.zoomAt(e.deltaY > 0 ? 1.15 : 1 / 1.15, e.clientX, e.clientY); this.refresh(); }
+    }, { passive: false });
     el.addEventListener('contextmenu', (e) => e.preventDefault());
     window.addEventListener('keydown', this.onKey);
     window.addEventListener('keyup', (e) => this.keys.delete(e.key.toLowerCase()));
@@ -768,6 +775,8 @@ export class Tools {
     else if (k === 'g' && this.tool === 'road') { this.cycleBridge(); }
     else if (k === 'p') { this.view.setSharp(!this.view.sharp); this.ev.onMessage(this.view.sharp ? 'Picture: sharp (smooth edges)' : 'Picture: fast (for slower graphics cards)'); }
     else if (k === 'q') this.view.rotate(Math.PI / 2); // quarter turns, like RCT
+    else if (k === 't' && !e.ctrlKey && !e.metaKey) this.tiltView(-1);
+    else if (k === 'y' && !e.ctrlKey && !e.metaKey) this.tiltView(1);
     else if (k === 'e') this.view.rotate(-Math.PI / 2);
     else if (k === 'r') this.setRoadType(this.roadType);
     else if (k === 'b') this.setTool('bulldoze');
@@ -1652,6 +1661,12 @@ export class Tools {
   }
 
   /** Quarter-turn the camera (1 = like Q, -1 = like E). */
+  /** Tilt the camera a step: -1 lowers it towards the street, 1 raises it towards overhead. */
+  tiltView(dir: 1 | -1): void {
+    if (!this.view.tilt(dir * TILT_STEP)) this.ev.onMessage(dir < 0 ? 'The camera is as low as it goes. (Y raises it.)' : 'The camera is as high as it goes. (T lowers it.)');
+    this.view.invalidate();
+  }
+
   rotateView(dir: 1 | -1): void {
     this.view.rotate((dir * Math.PI) / 2);
   }
