@@ -4,7 +4,7 @@ import { applyCommand, type Command } from '../src/online/commands';
 import { EventBus } from '../src/world/events';
 import { Field } from '../src/world/field';
 import { buildRegion } from '../src/world/region';
-import { commandKey, lockReason, tileKey, toolKey, UNLOCKS } from '../src/world/unlocks';
+import { commandKey, isRoadKey, lockReason, ONLINE_UNLOCKS, tileKey, toolKey, UNLOCKS } from '../src/world/unlocks';
 import { ROAD_TYPES } from '../src/net/roadTypes';
 import { INTERCHANGES } from '../src/world/interchange';
 import { ZONES } from '../src/world/zoning';
@@ -136,6 +136,22 @@ describe('unlocks', () => {
     const later = new World();
     fromSave(JSON.parse(JSON.stringify(toSave(again, 'region', 0))), later);
     expect([later.goals.isVeteran('ann'), later.goals.isVeteran('bob')]).toEqual([true, false]);
+  });
+
+  it('online, every road is open from Homestead; zoning and buildings still open by tier', () => {
+    const { w, run } = annsTown();
+    w.unlocks = ONLINE_UNLOCKS; // (as the server sets it)
+    expect(Object.keys(ONLINE_UNLOCKS).some(isRoadKey)).toBe(false);
+    for (const k of ['road:avenue', 'road:stroad', 'road:highway', 'road:ramp', 'ix:diamond', 'ix:stack', 'connect', 'junction:signal']) expect(w.lockedFor('ann', k), k).toBeNull();
+    expect(run({ t: 'road', c: straight({ x: -3980, y: 150 }, { x: -3520, y: 150 }), type: 'avenue', level: 0, bridge: 'auto' }).ok).toBe(true);
+    expect(w.lockedFor('ann', 'zone:res-med')).toMatch(/Village/);
+    expect(w.lockedFor('ann', 'transit:bus')).toMatch(/Hamlet/);
+    // The next tier lists no roads, and every tier above Homestead still opens something.
+    expect(w.goals.view('ann').next!.opens).toEqual(['transit:bus']);
+    for (let tier = 1; tier < TIERS.length - 1; tier++) expect(Object.values(ONLINE_UNLOCKS).some((u) => u.tier === tier), TIERS[tier].name).toBe(true);
+    // Alone, The Region keeps its road unlocks.
+    w.unlocks = UNLOCKS;
+    expect(w.lockedFor('ann', 'road:highway')).toMatch(/Suburb/);
   });
 
   it('the server refuses a locked tool until the town reaches its tier', () => {

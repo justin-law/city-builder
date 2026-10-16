@@ -1,3 +1,4 @@
+import { ONLINE_UNLOCKS } from '../world/unlocks';
 import { setHills } from '../world/hills';
 import type { Tools } from '../input/tools';
 import { RoadNetwork } from '../net/network';
@@ -92,6 +93,7 @@ export async function joinRegion(g: Game): Promise<void> {
   const fleets = g.fleets.map(() => new Fleet());
   let players: PlayerInfo[] = [], wasOk = false, id = '', name = '';
   document.body.classList.add('online');
+  world.unlocks = ONLINE_UNLOCKS; // (as the server has it: every road open online)
 
   return new Promise((ready) => {
     const onMessage = (m: FromServer) => {
