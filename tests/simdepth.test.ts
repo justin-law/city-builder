@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { straight, type V2 } from '../src/net/geometry';
-import { centreOf, isUtility, type BuildingKind } from '../src/world/buildings';
+import { centreOf, isUtility, type BuildingKind, farmScale } from '../src/world/buildings';
 import { buildingTax, RATES } from '../src/world/economy';
 import { demandWhy } from '../src/world/growth';
 import { FARM_GROUND_MAX, harvest, SUPPLY } from '../src/world/living';
@@ -116,12 +116,12 @@ describe('farms', () => {
     expect(centreOf(farm!).y).toBeGreaterThan(P(0, 0).y);
     w.living.hour(quiet);
     expect(farm!.harvest).toBe(1);
-    expect(buildingTax(farm!)).toBeCloseTo(farm!.jobs * RATES.jobTax + RATES.farm, 5);
+    expect(buildingTax(farm!)).toBeCloseTo(farm!.jobs * RATES.jobTax + RATES.farm * farmScale(farm!), 5); // (crops scale with the farm's size)
     // A landfill across the road: the farm next to it does badly, and no farmer will take land beside it.
     put('landfill', centreOf(farm!).x - P(0, 0).x, -40);
     w.living.hour(quiet);
     expect(farm!.harvest!).toBeLessThan(0.6);
-    expect(buildingTax(farm!)).toBeLessThan(farm!.jobs * RATES.jobTax + RATES.farm * 0.6);
+    expect(buildingTax(farm!)).toBeLessThan(farm!.jobs * RATES.jobTax + RATES.farm * farmScale(farm!) * 0.6);
     for (let k = 0; k < 30; k++) {
       const b = w.growth.addFarm(1000);
       if (b) expect(w.living.groundAt(centreOf(b))).toBeLessThanOrEqual(FARM_GROUND_MAX);

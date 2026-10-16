@@ -28,10 +28,16 @@ export const isCityBlock = (k: BuildingKind) => k === 'tower' || k === 'apartmen
 /** The small ones that fill a city street between them. */
 export const isCityInfill = (k: BuildingKind) => k === 'rowhouse' || k === 'shops' || k === 'smalloffice' || k === 'storefront' || k === 'walkup';
 /** Kinds that take whatever lot size they are given (see planBuilding's `size`), and the range they come in. */
-export const FLEXIBLE: Partial<Record<BuildingKind, { minW: number; maxW: number; minD: number }>> = {
+export const FLEXIBLE: Partial<Record<BuildingKind, { minW: number; maxW: number; minD: number; maxD?: number }>> = {
   storefront: { minW: 10, maxW: 40, minD: 13 }, walkup: { minW: 12, maxW: 40, minD: 19 },
   house: { minW: 12, maxW: 18, minD: 32 }, // (a house on a narrow lot is a smaller house: see houseLayout)
+  farm: { minW: 140, maxW: 420, minD: 120, maxD: 360 }, // (from a smallholding to a big spread: see FARM_SIZES)
 };
+
+/** The sizes a farm comes in (w x d, metres), biggest first: growth takes the biggest that fits the land. */
+export const FARM_SIZES: { w: number; d: number }[] = [{ w: 420, d: 360 }, { w: 320, d: 280 }, { w: 230, d: 200 }, { w: 140, d: 120 }];
+/** How many times a smallholding's area a farm covers (its jobs and its income go with it). */
+export const farmScale = (b: { w: number; d: number }) => (b.w * b.d) / (KINDS.farm.w * KINDS.farm.d);
 
 export interface Space {
   x: number;
@@ -1828,7 +1834,7 @@ function collegeLayout(b: Building, rnd: () => number): void {
 /** A farm: strips of crops running back from the road, a farmhouse, a red barn and a silo. */
 function farmLayout(b: Building, rnd: () => number): void {
   const crops = pick([['#7fae3a', '#6e9c30'], ['#d9b84a', '#c9a63a'], ['#5f8f3a', '#8fb84a'], ['#b8955a', '#a0804a']], rnd);
-  const strips = 8, sw = (b.w - 46) / strips;
+  const strips = Math.max(8, Math.round((b.w - 46) / 14)), sw = (b.w - 46) / strips; // (a bigger farm has more strips, not wider ones)
   for (let k = 0; k < strips; k++) b.blocks.push({ u: -b.w / 2 + 44 + sw * (k + 0.5), v: b.d / 2 + 2, w: sw - 0.6, d: b.d - 10, h: 0.25, color: crops[k % 2], plain: true });
   b.blocks.push({ u: -b.w / 2 + 14, v: 18, w: 12, d: 10, h: 6, color: pick(HOUSE_COLORS, rnd), roof: 'gable', rise: 2.6, roofColor: pick(ROOF_COLORS, rnd) });
   b.blocks.push({ u: -b.w / 2 + 16, v: 52, w: 16, d: 24, h: 8, color: '#b23a2c', roof: 'gable', rise: 4, roofColor: '#5b5d63' });
@@ -2058,6 +2064,14 @@ export function blocked(net: RoadNetwork, b: Building, others: Iterable<Building
   if (waterDepth(mid.x, mid.y) > -3) return true;
   // Nor on a hill.
   if (onHill(mid.x, mid.y) || corners.some((p) => onHill(p.x, p.y))) return true;
+  // A big lot (a large farm) could straddle a stream or a hill between those points: look across it every 50 m.
+  if (!dam && (b.w > 150 || b.d > 150)) {
+    const nu = Math.ceil(b.w / 50), nv = Math.ceil(b.d / 50);
+    for (let i = 0; i <= nu; i++) for (let j = 0; j <= nv; j++) {
+      const q = localPoint(b, -b.w / 2 + (b.w * i) / nu, (b.d * j) / nv);
+      if (waterDepth(q.x, q.y) > -3 || onHill(q.x, q.y)) return true;
+    }
+  }
   const minX = Math.min(...corners.map((c) => c.x)), maxX = Math.max(...corners.map((c) => c.x));
   const minY = Math.min(...corners.map((c) => c.y)), maxY = Math.max(...corners.map((c) => c.y));
   for (const s of net.segs.values()) {
