@@ -405,7 +405,7 @@ world.economy.onHour = (h) => {
   if (hud.edgeRatio && hud.edgeVol) { const r = hud.edgeRatio, v = hud.edgeVol; world.stats.measureFlow(hud.edgeOrder().map((e, i) => ({ seg: e.seg, ratio: r[i] ?? 1, cars: v[i] ?? 0 }))); }
   drawSmog();
   const before = world.buildings.size, nv = world.net.version;
-  const news = world.growth.hour(h, { drivers: s.drivers, employed: s.employed, speed: world.economy.speedEma, approval: world.economy.approval, segVolume });
+  const news = world.growth.hour(h, { drivers: s.drivers, employed: s.employed, approval: world.economy.approval, segVolume });
   if (world.buildings.size !== before || world.net.version !== nv) { background = true; world.commit(); background = false; }
   for (const n of news) hud.news(n);
   world.plots?.hour();

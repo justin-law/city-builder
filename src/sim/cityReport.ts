@@ -65,7 +65,7 @@ export function measureCity(mode: string, hours = 30, growth = true): CityReport
     // Traffic flow this hour, weighted by the cars on each road (an empty road at night hardly counts).
     sim.g.edges.forEach((e, i) => { const cars = sim.edgeVol[i]; flowSum += Math.min(1, sim.edgeSpeed[i] / e.speed) * cars; flowWeight += cars; });
     if (s.driving > 20) { tripSum += s.avgTrip; tripN++; }
-    if (growth) w.growth.hour(h, { drivers: s.drivers, employed: s.employed, speed: w.economy.speedEma, approval: w.economy.approval, segVolume });
+    if (growth) w.growth.hour(h, { drivers: s.drivers, employed: s.employed, approval: w.economy.approval, segVolume });
   };
   const end = sim.gameTime + hours * 3600;
   let tick = 0;

@@ -31,7 +31,7 @@ describe('commercial zoning by density', () => {
       else setZone(s, 0, zones[Math.round(y / 200)]);
     }
     w.commit();
-    const inp = { drivers: 3000, employed: 1500, speed: 14, approval: 60, segVolume: new Map<number, number>() };
+    const inp = { drivers: 3000, employed: 1500, approval: 60, segVolume: new Map<number, number>() };
     for (let h = 8; h < 8 + 24 * 2; h++) { w.growth.hour(h % 24, inp); w.commit(); }
     const on = (z: ZoneId) => [...w.buildings.values()].filter((b) => b.access && zoneOf(w.net.segs.get(b.access.seg)!, b.access.side) === z && b.households === 0);
     for (const z of zones) for (const b of on(z)) expect(zoneAllows(z, b.kind), `${b.kind} on ${z}`).toBe(true);

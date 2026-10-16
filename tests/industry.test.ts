@@ -18,7 +18,7 @@ describe('industry', () => {
     w.addRoad(straight({ x: -1400, y: 700 }, { x: -1400, y: -700 }), 'avenue', 0);
     for (const s of w.net.segs.values()) setZone(s, 0, Math.abs(w.net.pointAt(s, 0.5).y - 300) < 1 ? 'industrial' : 'res-med');
     for (let k = 0; k < 600; k++) w.growth.placeHome(); // enough households for industry to follow
-    for (let h = 8; h < 8 + 24 * 4; h++) w.growth.hour(h, { drivers: 0, employed: 0, speed: 14, approval: 60, segVolume: new Map() });
+    for (let h = 8; h < 8 + 24 * 4; h++) w.growth.hour(h, { drivers: 0, employed: 0, approval: 60, segVolume: new Map() });
     const industry = [...w.buildings.values()].filter((b) => isIndustry(b.kind));
     expect(industry.some((b) => b.kind === 'warehouse')).toBe(true);
     expect(industry.some((b) => b.kind === 'factory')).toBe(true);

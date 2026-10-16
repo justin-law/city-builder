@@ -322,7 +322,7 @@ world.economy.onHour = (h) => {
   world.living.hour({ segVolume, avgTrip: s.avgTrip, homeTrips: sim.homeTrips() });
   world.stats.measureFlow(sim.g.edges.map((e, i) => ({ seg: e.seg, ratio: sim.edgeSpeed[i] / e.speed, cars: sim.edgeVol[i] })));
   const before = world.buildings.size, nv = world.net.version;
-  const news = world.growth.hour(h, { drivers: s.drivers, employed: s.employed, speed: world.economy.speedEma, approval: world.economy.approval, segVolume });
+  const news = world.growth.hour(h, { drivers: s.drivers, employed: s.employed, approval: world.economy.approval, segVolume });
   world.growth.deals = world.growth.deals.filter((d) => d.for); // (an offer for land nobody holds has nobody to take it)
   if (world.buildings.size !== before || world.net.version !== nv) world.commit();
   for (const text of news) if (!/offer for you/.test(text)) all({ type: 'news', text });
@@ -349,7 +349,7 @@ function pulse(): void {
   if (first) { world.growth.refreshDemand(sim.stats().drivers); return; } // the meters are right from the first second
   const segVolume = segVolumes(sim);
   const s = sim.stats(), before = world.buildings.size;
-  const news = world.growth.pulse({ drivers: s.drivers, employed: s.employed, speed: world.economy.speedEma, approval: world.economy.approval, segVolume }, PULSE / 3600);
+  const news = world.growth.pulse({ drivers: s.drivers, employed: s.employed, approval: world.economy.approval, segVolume }, PULSE / 3600);
   if (world.buildings.size !== before) world.commit();
   for (const text of news) all({ type: 'news', text });
 }
@@ -508,7 +508,7 @@ function debugReport() {
     }
   }
   const s = sim.stats();
-  const inp = { drivers: s.drivers, employed: s.employed, speed: world.economy.speedEma, approval: world.economy.approval, segVolume: new Map<number, number>() };
+  const inp = { drivers: s.drivers, employed: s.employed, approval: world.economy.approval, segVolume: new Map<number, number>() };
   return {
     clock: sim.gameTime, players: clients.size, plotsHeld: plots.owner.size, kinds, households, jobs, drivers: s.drivers,
     accounts: accounts.count, deals: world.growth.deals.length, routes: world.routes.length, moneyPace: MONEY.pace,

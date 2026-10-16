@@ -77,12 +77,12 @@ describe('utilities', () => {
     expect(L.coverage()).toBe(1);
     for (const u of ['power', 'water', 'waste'] as const) expect(L.utilities[u].supply).toBeGreaterThanOrEqual(UTILITIES[u].capacity);
     expect(w.economy.utilitiesPerDay(w.buildings.values())).toBeGreaterThan(10_000);
-    const rate = w.growth.rate({ drivers: 0, employed: 0, speed: 14, approval: 60, segVolume: new Map() });
+    const rate = w.growth.rate({ drivers: 0, employed: 0, approval: 60, segVolume: new Map() });
     // Double the city's needs without building any plants.
     for (const b of [...w.buildings.values()]) if (b.households) b.households *= 2.2;
     L.survey(new Map());
     expect(L.coverage()).toBeLessThan(0.75);
-    expect(w.growth.rate({ drivers: 0, employed: 0, speed: 14, approval: 60, segVolume: new Map() })).toBeLessThan(rate);
+    expect(w.growth.rate({ drivers: 0, employed: 0, approval: 60, segVolume: new Map() })).toBeLessThan(rate);
     // Homes notice.
     const home = [...w.buildings.values()].find((b) => b.kind === 'apartments')!;
     L.hour(quiet);

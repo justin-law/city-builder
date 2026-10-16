@@ -14,8 +14,6 @@ import { indexNet } from '../net/shape';
 export interface GrowthInput {
   drivers: number;
   employed: number;
-  /** Average speed of moving cars, m/s. */
-  speed: number;
   approval: number;
   /** Cars per segment (both directions), for retail site choice. */
   segVolume: Map<number, number>;
@@ -116,12 +114,14 @@ export class Growth {
     return this.rng / 4294967296;
   }
 
-  /** Growth speed: 1 is a healthy town; congestion and unhappy voters slow it down. */
+  /**
+   * Growth speed: 1 is a healthy town; unhappy voters slow it down. (Congestion counts once, through
+   * approval's commuters part: it used to be multiplied in again here.)
+   */
   rate(inp: GrowthInput): number {
-    const traffic = clamp((inp.speed * 3.6 - 10) / 25, 0.2, 1.2);
     const mood = clamp(inp.approval / 60, 0.3, 1.3);
     // Nobody builds where the lights go out: short utilities slow everything down.
-    return traffic * mood * (0.35 + 0.65 * this.world.living.coverage());
+    return mood * (0.35 + 0.65 * this.world.living.coverage());
   }
 
   /** One game hour. Returns news for the player. */
