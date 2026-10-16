@@ -40,15 +40,16 @@ const empty = (): Town => ({ plots: 0, households: 0, jobs: 0, shops: 0, desire:
 export class CityStats {
   /** Per town: traffic-weighted sum of speed ratios, and the weight (both fading with each measurement). */
   private flows = new Map<string, [number, number]>();
-  /** Whose land each road segment's middle is on, for the network version it was worked out for. */
+  /** Whose land each road segment's middle is on, for the network version and plot holdings it was worked out for. */
   private segOwner = new Map<number, string | undefined>();
-  private segOwnerFor = -1;
+  private segOwnerFor = '';
 
   constructor(private readonly world: World) {}
 
   private ownerOfSeg(seg: number): string | undefined {
     const w = this.world;
-    if (this.segOwnerFor !== w.net.version) { this.segOwner.clear(); this.segOwnerFor = w.net.version; }
+    const key = `${w.net.version}:${w.plots?.revision ?? 0}`;
+    if (this.segOwnerFor !== key) { this.segOwner.clear(); this.segOwnerFor = key; }
     if (this.segOwner.has(seg)) return this.segOwner.get(seg);
     const s = w.net.segs.get(seg), who = s && w.plots ? w.plots.ownerAt(bez(w.net.cubic(s), 0.5)) : undefined;
     this.segOwner.set(seg, who);
