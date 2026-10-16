@@ -148,10 +148,12 @@ export function fieldLegend(world: World, view: FieldView): Legend {
     note: `What a new home on each patch would score, out of 100. ${BANDS[2]} households need 68, ${BANDS[1].toLowerCase()} 42. Press H for what is behind it.`,
   };
   if (view === 'income') {
-    const n = [0, 1, 2].map((band) => count((b) => (b.wealth ?? 1) === band)), all = n[0] + n[1] + n[2];
+    // (your town's households; with none yet, the whole region's, which the map shows too)
+    const mine = town.some((b) => b.households > 0), list = mine ? town : [...world.buildings.values()].filter((b) => isHome(b.kind));
+    const n = [0, 1, 2].map((band) => list.filter((b) => (b.wealth ?? 1) === band).reduce((m, b) => m + b.households, 0)), all = n[0] + n[1] + n[2];
     const share = (k: number) => (all ? `${Math.round((n[k] / all) * 100)}% · ` : '') + homes(n[k]);
     return {
-      title: 'Income',
+      title: world.plots ? (mine ? 'Income: your town' : 'Income: the region') : 'Income',
       rows: [2, 1, 0].map((k) => ({ color: BAND_COLORS[k], label: BANDS[k], figure: share(k) })),
       note: `Each patch where people live, in the blend of its households' bands. A home moves up a band at desirability 68 (high) or 42 (middle), down if it falls below; ${BANDS[2].toLowerCase()} households pay the most tax. Click a home for its band.`,
     };
