@@ -195,6 +195,8 @@
         <button id="modeBtn" class="hidden" title="On a touchscreen: Draw means a finger uses the tool; Move means a finger moves the map and the tool aims at the crosshair">Draw</button>
         <button id="placeBtn" class="hidden on" title="Use the tool where the crosshair is">Place</button>
         <button id="rotL" class="icon" title="Rotate the view (Q)"><svg viewBox="0 0 16 16" class="line"><path d="M2.8 8a5.2 5.2 0 1 0 1.5-3.700"/><path d="M4.3 1.5v2.8h2.8"/></svg></button>
+        <button id="tiltDown" class="icon" title="Lower the camera, towards street level (J, or Alt and the wheel)"><svg viewBox="0 0 16 16" class="line"><path d="M2 12.5h12"/><path d="M3.5 12.5 12 7"/><path d="m9 6.2 3 .8-.8 3"/></svg></button>
+        <button id="tiltUp" class="icon" title="Raise the camera, towards overhead (K, or Alt and the wheel)"><svg viewBox="0 0 16 16" class="line"><path d="M2 12.5h12"/><path d="M4 12.5 9 3.5"/><path d="m6.5 4.5 2.5-1 1 2.6"/></svg></button>
         <button id="rotR" class="icon" title="Rotate the view (E)"><svg viewBox="0 0 16 16" class="line flip"><path d="M2.8 8a5.2 5.2 0 1 0 1.5-3.700"/><path d="M4.3 1.5v2.8h2.8"/></svg></button>
         <button id="zoomIn" class="icon" title="Zoom in (wheel, or pinch)">+</button>
         <button id="zoomOut" class="icon" title="Zoom out (wheel, or pinch)">−</button>
@@ -209,12 +211,12 @@
     <div id="help" class="panel">
       <h3>How to play</h3>
       <p>Every car is a resident driving from one parking space to another on a daily schedule. Watch the rush hours, find the jams, and fix them, usually with one more lane.</p>
-      <div class="row"><span>Pan</span><b>Drag (Inspect), right-drag, WASD</b></div>
-      <div class="row"><span>Zoom / rotate</span><b>Wheel · Q / E (quarter turns)</b></div>
+      <div class="row"><span>Pan</span><b>Drag (except while drawing or painting), right-drag, WASD</b></div>
+      <div class="row"><span>Zoom / rotate / tilt</span><b>Wheel · Q / E (quarter turns) · J / K or Alt and the wheel</b></div>
       <div class="row"><span>Draw road</span><b>Press, drag, let go (Curve: three clicks)</b></div>
       <div class="row"><span>Curved road</span><b>C, then start → bend → end</b></div>
       <div class="row"><span>Overpass height</span><b>[ and ] while drawing</b></div>
-      <div class="row"><span>Stop drawing</span><b>Right-click or Esc</b></div>
+      <div class="row"><span>Stop drawing</span><b>Right-click or Esc (again: put the tool down)</b></div>
       <div class="row"><span>Add / remove lane</span><b>+ / −, then click a road</b></div>
       <div class="row"><span>Tunnel</span><b>[ while drawing a road until Height says Tunnel</b></div>
       <div class="row"><span>Bridge style</span><b>G while drawing roads, or inspect a bridge to rebuild it</b></div>

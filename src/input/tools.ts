@@ -36,6 +36,10 @@ export const JUNCTION_TOOLS: Record<JunctionTool, { label: string; title: string
   bigRoundabout: { label: 'Large roundabout', title: 'Click a junction: a wider ring with two lanes. Drivers going further round use the inner lane; it needs more room, and buys out what is in the way.' },
 };
 const isJunctionTool = (t: ToolId): t is JunctionTool => t in JUNCTION_TOOLS;
+/** One step of tilting the camera (T, Y, Alt and the wheel, the camera buttons). */
+const TILT_STEP = THREE.MathUtils.degToRad(6);
+/** Tools that draw or paint as the mouse is dragged (with any other, a drag moves the map). */
+const DRAG_DRAWS: ToolId[] = ['road', 'zone', 'fill', 'dig', 'raise', 'lower', 'district'];
 /** Tools that can take a box of things at once (see Tools.areaTool). */
 const AREA_TOOLS: ToolId[] = ['bulldoze', 'zone', 'signal', 'priority', 'stop'];
 /** A box dragged on the screen, in pixels. */
@@ -122,7 +126,12 @@ export class Tools {
     window.addEventListener('pointermove', this.onMove);
     window.addEventListener('pointerup', this.onUp);
     window.addEventListener('pointercancel', (e) => { this.endHold(); this.touches.delete(e.pointerId); if (this.touches.size < 2) this.pinch = null; this.drag = null; });
-    el.addEventListener('wheel', (e) => { e.preventDefault(); view.zoomAt(e.deltaY > 0 ? 1.15 : 1 / 1.15, e.clientX, e.clientY); this.refresh(); }, { passive: false });
+    // The wheel zooms; with Alt held it tilts the camera (down lowers it towards street level).
+    el.addEventListener('wheel', (e) => {
+      e.preventDefault();
+      if (e.altKey) this.tiltView(e.deltaY > 0 ? -1 : 1);
+      else { view.zoomAt(e.deltaY > 0 ? 1.15 : 1 / 1.15, e.clientX, e.clientY); this.refresh(); }
+    }, { passive: false });
     el.addEventListener('contextmenu', (e) => e.preventDefault());
     window.addEventListener('keydown', this.onKey);
     window.addEventListener('keyup', (e) => this.keys.delete(e.key.toLowerCase()));
@@ -689,7 +698,9 @@ export class Tools {
       const dx = e.clientX - this.drag.x, dy = e.clientY - this.drag.y;
       // A mouse moves the map with the right button (or the left, while inspecting). A finger moves it while
       // inspecting or in Move mode; in Build mode it aims the tool instead (see touchMode).
-      const panning = this.drag.button === 1 || this.drag.button === 2 || (this.drag.button === 0 && (this.tool === 'inspect' || (!!this.drag.touch && this.touchMode === 'move')));
+      // (with a mouse, a tool that is used by clicking (a building, a junction control, the bulldozer...) moves the map when dragged too:
+      // only the tools that draw or paint as they are dragged keep the left button to themselves)
+      const panning = this.drag.button === 1 || this.drag.button === 2 || (this.drag.button === 0 && (this.tool === 'inspect' || (!!this.drag.touch && this.touchMode === 'move') || (!this.drag.touch && !DRAG_DRAWS.includes(this.tool))));
       if (panning && (this.drag.moved || Math.hypot(dx, dy) > (this.drag.touch ? 9 : 4))) {
         this.drag.moved = true;
         this.view.pan(dx, dy);
@@ -745,7 +756,7 @@ export class Tools {
     if (this.tool === 'zone' && d?.button === 0) { this.endZoneStroke(); return; }
     if (isBrush(this.tool) && d?.button === 0) { this.endTerrainStroke(); return; }
     if (!d || d.moved) return;
-    if (d.button === 2) { this.pts = []; this.refresh(); return; }
+    if (d.button === 2) { this.cancel(); return; } // a right-click: stop drawing, or with nothing drawn, put the tool down
     if (d.button !== 0) return;
     const p = this.pickWorld(e.clientX, e.clientY);
     if (p) this.click(p);
@@ -756,8 +767,10 @@ export class Tools {
     const k = e.key.toLowerCase();
     this.keys.add(k);
     if (k === 'escape') {
+      // One step back at a time: stop drawing, then put the tool down, and only then the menu (see Hud.toggleMenu).
       if (this.pts.length) this.pts = [];
-      else { if (this.tool !== 'inspect') this.setTool('inspect'); this.ev.onEscape?.(); }
+      else if (this.tool !== 'inspect') this.setTool('inspect');
+      else this.ev.onEscape?.();
       this.refresh();
     }
     else if (k === 'n' && this.tool in KINDS) { this.nextStyle(); this.ev.onToolChange(); }
@@ -773,6 +786,8 @@ export class Tools {
     else if (k === 'g' && this.tool === 'road') { this.cycleBridge(); }
     else if (k === 'p') { this.view.setSharp(!this.view.sharp); this.ev.onMessage(this.view.sharp ? 'Picture: sharp (smooth edges)' : 'Picture: fast (for slower graphics cards)'); }
     else if (k === 'q') this.view.rotate(Math.PI / 2); // quarter turns, like RCT
+    else if (k === 'j' && !e.ctrlKey && !e.metaKey) this.tiltView(-1);
+    else if (k === 'k' && !e.ctrlKey && !e.metaKey) this.tiltView(1);
     else if (k === 'e') this.view.rotate(-Math.PI / 2);
     else if (k === 'r') this.setRoadType(this.roadType);
     else if (k === 'b') this.setTool('bulldoze');
@@ -1659,6 +1674,12 @@ export class Tools {
   }
 
   /** Quarter-turn the camera (1 = like Q, -1 = like E). */
+  /** Tilt the camera a step: -1 lowers it towards the street, 1 raises it towards overhead. */
+  tiltView(dir: 1 | -1): void {
+    if (!this.view.tilt(dir * TILT_STEP)) this.ev.onMessage(dir < 0 ? 'The camera is as low as it goes. (K raises it.)' : 'The camera is as high as it goes. (J lowers it.)');
+    this.view.invalidate();
+  }
+
   rotateView(dir: 1 | -1): void {
     this.view.rotate((dir * Math.PI) / 2);
   }
