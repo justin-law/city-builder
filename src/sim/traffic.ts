@@ -105,7 +105,7 @@ const TRANSIT_BIAS = 1.3; // car culture: a bus trip must beat the car by this f
 const TRAM_SPEED = 8; // a tram keeps its own lane through the stops and boards quickly
 const TRAM_BIAS = 1.1; // people who would never take the bus will take a tram
 /** Subway: average speed between stations including stops, the stop itself, how far people walk to a station, and how much they like it. */
-const METRO = { speed: 14, dwell: 30, walk: 800, bias: 1.0, cap: 900 };
+const METRO = { speed: 14, dwell: 20, walk: 800, bias: 1.0, cap: 900 };
 const FREE_FARE = 0.8; // a free ride: transit only has to come within this share of its usual margin over the car
 /** Seconds a haulage truck counts against each road in a heavy traffic ban (enough to send through traffic round). */
 const TRUCK_BAN = 240;
@@ -712,7 +712,9 @@ export class TrafficSim {
     }
     if (stops.length < 2) return null;
     const cum = [0];
-    for (let k = 1; k <= stops.length; k++) cum.push(cum[k - 1] + Math.hypot(stops[k % stops.length].x - stops[k - 1].x, stops[k % stops.length].y - stops[k - 1].y) * 1.25);
+    // (buses and trams follow the streets, about a quarter further than the crow flies; a subway's tunnels run nearly straight)
+    const detour = r.metro ? 1.05 : 1.25;
+    for (let k = 1; k <= stops.length; k++) cum.push(cum[k - 1] + Math.hypot(stops[k % stops.length].x - stops[k - 1].x, stops[k % stops.length].y - stops[k - 1].y) * detour);
     return { id: r.id, stops, cum, length: cum[stops.length], buses: Math.max(1, r.buses), tram: !!r.tram, metro: !!r.metro, waiting: stops.map(() => []) };
   }
 
@@ -1336,6 +1338,7 @@ export class TrafficSim {
     this.departures();
     this.busDepartures();
     this.metroArrive(this.simTime);
+    if (this.tick % 50 === 0) this.measureRoads();
     this.transitTimeouts();
     this.serveDriveThroughs(dt);
     const r = this.reqPrev; this.reqPrev = this.reqNow; this.reqNow = r; r.fill(Infinity);
@@ -1822,9 +1825,11 @@ export class TrafficSim {
         if (b < d2) { d2 = b; s2 = k; }
       });
       if (s1 < 0 || s2 < 0 || s1 === s2) return;
-      const ride = (l.cum[s2] - l.cum[s1] + l.length) % l.length;
-      const between = (s2 - s1 + l.stops.length) % l.stops.length;
-      const speed = l.metro ? METRO.speed : l.tram ? TRAM_SPEED : BUS_SPEED, headway = l.length / l.buses / speed;
+      let ride = (l.cum[s2] - l.cum[s1] + l.length) % l.length;
+      let between = (s2 - s1 + l.stops.length) % l.stops.length;
+      // (a subway runs both ways round its line, half its trains each way: take whichever way is shorter)
+      if (l.metro && l.length - ride < ride) { ride = l.length - ride; between = l.stops.length - between; }
+      const speed = l.metro ? METRO.speed : l.tram ? TRAM_SPEED : BUS_SPEED, headway = l.length / (l.metro ? Math.max(1, l.buses / 2) : l.buses) / speed;
       const time = (d1 + d2) / WALK_SPEED + headway / 2 + ride / speed + between * (l.metro ? METRO.dwell : l.tram ? 7 : 10);
       if (!best || time < best.time) best = { line: li, s1, s2, time };
     });
@@ -1834,7 +1839,8 @@ export class TrafficSim {
   /** A rough door-to-door car time, including the hunt for parking. */
   private carEstimate(i: number, from: number, to: number): number {
     const A = this.buildings[from], Bd = this.buildings[to];
-    let t = (Math.hypot(Bd.x - A.x, Bd.y - A.y) * 1.3) / 9 + 30;
+    // (at the speed the traffic is actually moving: in a jam, the car is slow too, and transit has the better of it)
+    let t = (Math.hypot(Bd.x - A.x, Bd.y - A.y) * 1.3) / this.roadSpeed + 30;
     if (to === this.home[i]) return t; // the driveway is always free
     const n = this.bSpaceN[to] + (this.shares[to] ?? []).reduce((m, l) => m + this.bSpaceN[l], 0), B = this.buildings[to];
     t += 60; // finding the space and walking in
@@ -1864,6 +1870,19 @@ export class TrafficSim {
     this.departT[i] = this.simTime;
     this.waitStart[i] = this.simTime;
     this.lines[o.line].waiting[o.s1].push(i);
+  }
+
+  /**
+   * How fast a car gets about town just now (m/s, as the crow flies over 1.3): what people expect of the drive when
+   * they choose how to travel. Free-flowing streets give 9; a jam, much less.
+   */
+  private roadSpeed = 9;
+  private measureRoads(): void {
+    let n = 0, v = 0;
+    for (let i = 0; i < this.nCars; i++) if (this.state[i] === DRIVING) { n++; v += this.v[i]; }
+    if (n < 20) return;
+    // (cars on the road average a little faster than their trips do, door to door through the junctions)
+    this.roadSpeed += (Math.max(2, Math.min(9, (v / n) * 0.75)) - this.roadSpeed) * 0.2;
   }
 
   /** Subway riders on their way, as [time they get there, person]. */
