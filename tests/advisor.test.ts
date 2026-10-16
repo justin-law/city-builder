@@ -14,6 +14,16 @@ describe('advisor', () => {
     expect(advise(new World(), calm())).toEqual([]);
   });
 
+  it('does not call a wind farm, a solar farm or a park cut off for standing away from the roads', () => {
+    const w = new World();
+    w.place(w.planAt('wind', { x: -2600, y: -3000 })!.b);
+    w.place(w.planAt('park', { x: -2300, y: -3000 })!.b);
+    w.commit();
+    expect(advise(w, calm()).map((a) => a.id)).not.toContain('access');
+    w.zoningRules = 'classic'; // (where every building needs a road, one without is cut off)
+    expect(advise(w, calm()).map((a) => a.id)).toContain('access');
+  });
+
   it('notices an empty treasury and low approval, worst first', () => {
     const w = new World();
     const ids = advise(w, calm({ cash: -5, mood: { ...calm().mood, approval: 20 } })).map((a) => a.id);
