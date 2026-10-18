@@ -27,6 +27,7 @@ import { CAREER } from '../world/career';
 import { openLine, stationSite, transitRoad, vehicleWord } from '../world/trams';
 import { checkMovements } from '../net/movements';
 import type { View } from '../render/view';
+import { keyPan, PAN_KEYS, typingIn } from './keyPan';
 
 export type JunctionTool = 'signal' | 'priority' | 'stop' | 'roundabout' | 'bigRoundabout';
 export type ToolId = 'inspect' | 'fill' | 'dig' | 'raise' | 'lower' | 'plant' | 'district' | 'road' | 'interchange' | 'connect' | 'busRoute' | 'tramRoute' | 'metroLine' | 'railLine' | 'stopAdd' | 'stopRemove' | 'addLane' | 'removeLane' | 'oneWay' | 'bulldoze' | 'subdivide' | 'zone' | 'claim' | JunctionTool | BuildingKind;
@@ -156,6 +157,8 @@ export class Tools {
     window.addEventListener('keydown', this.onKey);
     window.addEventListener('keyup', (e) => this.keys.delete(e.key.toLowerCase()));
     window.addEventListener('blur', () => { this.keys.clear(); this.edge = null; });
+    // (a hidden tab may never hear the keyup: let go of everything rather than leave the map drifting)
+    document.addEventListener('visibilitychange', () => { if (document.hidden) this.keys.clear(); });
     // (the mouse leaving the window stops edge scrolling: relatedTarget is null when it goes off the page)
     document.addEventListener('mouseout', (e) => { if (!e.relatedTarget) this.edge = null; });
   }
@@ -301,12 +304,8 @@ export class Tools {
 
   /** Per-frame keyboard panning. */
   update(dtMs: number): void {
-    const k = this.keys, d = dtMs * 0.9;
-    let dx = 0, dy = 0;
-    if (k.has('a') || k.has('arrowleft')) dx += d;
-    if (k.has('d') || k.has('arrowright')) dx -= d;
-    if (k.has('w') || k.has('arrowup')) dy += d;
-    if (k.has('s') || k.has('arrowdown')) dy -= d;
+    const { dx, dy } = keyPan(this.keys, dtMs);
+    if (dx || dy) this.view.pan(dx, dy);
     // Edge scrolling: a mouse resting near the edge of the window moves the map that way, faster the closer it is.
     const m = this.edge;
     if (m && !this.drag && document.hasFocus()) {
@@ -816,9 +815,10 @@ export class Tools {
   };
 
   private onKey = (e: KeyboardEvent) => {
-    if (e.target instanceof HTMLInputElement) return;
+    if (typingIn(e.target)) return;
     const k = e.key.toLowerCase();
-    this.keys.add(k);
+    // (not the map keys with Ctrl, Cmd or Alt: Ctrl S and the like are the browser's, and a Mac never sends their keyup)
+    if (!(PAN_KEYS.has(k) && (e.ctrlKey || e.metaKey || e.altKey))) this.keys.add(k);
     if (k === 'escape') {
       // One step back at a time: stop drawing, then put the tool down, and only then the menu (see Hud.toggleMenu).
       if (this.pts.length) this.pts = [];

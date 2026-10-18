@@ -5,11 +5,24 @@ import * as THREE from 'three';
  * mesh each. An edit rebuilds only the chunks whose contents changed, and the
  * renderer skips the chunks that are off screen. That is what lets the map be
  * far bigger than one merged mesh could be.
+ *
+ * On a phone even that is too much for a 40 km map (every road in New York and
+ * every building in Midtown came to over 2 GB), so a layer can be given a range
+ * (see `frame`): only the chunks round the view are built, a few each frame,
+ * and those left well behind are let go.
  */
 export const CHUNK = 500;
 
 /** The chunk containing a point (2D, y north). */
 export const chunkOf = (x: number, y: number) => (Math.floor(y / CHUNK) + 512) * 1024 + Math.floor(x / CHUNK) + 512;
+
+/** The middle of a chunk (2D, y north). */
+export const chunkCentre = (key: number) => ({ x: ((key % 1024) - 512 + 0.5) * CHUNK, y: (Math.floor(key / 1024) - 512 + 0.5) * CHUNK });
+
+/** A patch of ground (2D, y north). */
+export interface Box { x0: number; x1: number; y0: number; y1: number }
+/** Does a chunk overlap the box? */
+const overlaps = (key: number, b: Box) => { const c = chunkCentre(key), h = CHUNK / 2; return c.x + h > b.x0 && c.x - h < b.x1 && c.y + h > b.y0 && c.y - h < b.y1; };
 
 /** Order-dependent hash of strings and numbers, for chunk signatures. */
 export function mix(h: number, v: string | number): number {
@@ -19,7 +32,12 @@ export function mix(h: number, v: string | number): number {
 }
 
 /** One chunk's content: a signature that changes when the content does, and how to build its geometry (one per slot). */
-export interface ChunkPart { sig: number; build(): THREE.BufferGeometry[] }
+export interface ChunkPart {
+  sig: number;
+  build(): THREE.BufferGeometry[];
+  /** The chunk has been let go (out of range): forget anything kept for building it again. */
+  forget?(): void;
+}
 
 interface Slot {
   material: THREE.Material;
@@ -36,6 +54,10 @@ export class ChunkLayer {
   private live = new Map<number, { sig: number; meshes: THREE.Mesh[] }>();
   /** Drawn from far away? Then the near-only slots and the shadows are left out (a 40 km map holds hundreds of chunks). */
   private isFar = false;
+  /** The latest contents, built or not. */
+  private parts = new Map<number, ChunkPart>();
+  /** Where chunks are built (`want`) and kept once built (`keep`); null: everywhere, all at once (see `frame`). */
+  private range: { want: Box; keep: Box } | null = null;
 
   constructor(private readonly slots: Slot[]) {}
 
@@ -51,42 +73,87 @@ export class ChunkLayer {
     m.visible = !(this.isFar && this.slots[m.userData.slot as number]?.nearOnly);
   }
 
-  /** Bring the meshes in line with `parts`; returns how many chunks were rebuilt. */
+  /**
+   * Bring the meshes in line with `parts`; returns how many chunks were rebuilt. With a range (see `frame`),
+   * only chunks already built are rebuilt here (an edit shows at once); the others are left for `frame`.
+   */
   update(parts: Map<number, ChunkPart>): number {
     let rebuilt = 0;
+    this.parts = parts;
     for (const [key, old] of this.live) if (!parts.has(key)) { this.drop(old.meshes); this.live.delete(key); }
     for (const [key, part] of parts) {
       const old = this.live.get(key);
       if (old && old.sig === part.sig) continue;
+      if (this.range && !old) continue;
       if (old) this.drop(old.meshes);
-      const meshes: THREE.Mesh[] = [];
-      part.build().forEach((geo, k) => {
-        const slot = this.slots[k];
-        if (!slot || !geo.getAttribute('position')?.count) return;
-        geo.computeBoundingSphere();
-        geo.boundingSphere!.radius += 20; // lane lines are widened in their shader
-        const mesh = new THREE.Mesh(geo, slot.material);
-        mesh.userData.slot = k;
-        this.show(mesh);
-        if (slot.renderOrder !== undefined) mesh.renderOrder = slot.renderOrder;
-        this.group.add(mesh);
-        meshes.push(mesh);
-        if (slot.shadow) {
-          // The twin shares the vertex data but is culled by a wider sphere: a tower's shadow reaches well past its chunk.
-          const g2 = new THREE.BufferGeometry();
-          for (const [name, attr] of Object.entries(geo.attributes)) g2.setAttribute(name, attr);
-          g2.boundingSphere = geo.boundingSphere!.clone();
-          g2.boundingSphere.radius += 400;
-          const twin = slot.shadow.make(new THREE.Mesh(g2));
-          twin.frustumCulled = true;
-          slot.shadow.group.add(twin);
-          mesh.userData.twin = twin;
-        }
-      });
-      this.live.set(key, { sig: part.sig, meshes });
+      if (this.range && !overlaps(key, this.range.want)) { this.live.delete(key); continue; }
+      this.build(key, part);
       rebuilt++;
     }
     return rebuilt;
+  }
+
+  /**
+   * Build only round the view (a phone): the chunks overlapping `want` that aren't built yet, nearest the
+   * middle first, until `budgetMs` has gone (at least one a call); let go of those no longer overlapping
+   * `keep`. Returns whether anything changed. (Without calls to this, every chunk is built in `update`.)
+   */
+  frame(want: Box, keep: Box, budgetMs: number): boolean {
+    this.range = { want, keep };
+    let changed = false;
+    for (const [key, old] of this.live) if (!overlaps(key, keep)) {
+      this.drop(old.meshes);
+      this.live.delete(key);
+      this.parts.get(key)?.forget?.();
+      changed = true;
+    }
+    const mx = (want.x0 + want.x1) / 2, my = (want.y0 + want.y1) / 2;
+    const todo = [...this.parts.keys()].filter((k) => !this.live.has(k) && overlaps(k, want))
+      .map((k) => { const c = chunkCentre(k); return { k, d: Math.hypot(c.x - mx, c.y - my) }; }).sort((a, b) => a.d - b.d);
+    const t0 = performance.now();
+    for (const { k } of todo) {
+      this.build(k, this.parts.get(k)!);
+      changed = true;
+      if (performance.now() - t0 > budgetMs) break;
+    }
+    return changed;
+  }
+
+  /** Chunks with contents not built (out of range, or not reached yet). */
+  get pending(): number {
+    let n = 0;
+    for (const k of this.parts.keys()) if (!this.live.has(k)) n++;
+    return n;
+  }
+
+  private build(key: number, part: ChunkPart): void {
+    const meshes: THREE.Mesh[] = [];
+    part.build().forEach((geo, k) => {
+      const slot = this.slots[k];
+      if (!slot || !geo.getAttribute('position')?.count) return;
+      geo.computeBoundingSphere();
+      geo.boundingSphere!.radius += 20; // lane lines are widened in their shader
+      const mesh = new THREE.Mesh(geo, slot.material);
+      mesh.userData.slot = k;
+      this.show(mesh);
+      if (slot.renderOrder !== undefined) mesh.renderOrder = slot.renderOrder;
+      this.group.add(mesh);
+      meshes.push(mesh);
+      if (slot.shadow) {
+        // The twin shares the vertex data but is culled by a wider sphere: a tower's shadow reaches well past its chunk.
+        const g2 = new THREE.BufferGeometry();
+        for (const [name, attr] of Object.entries(geo.attributes)) g2.setAttribute(name, attr);
+        g2.boundingSphere = geo.boundingSphere!.clone();
+        g2.boundingSphere.radius += 400;
+        const twin = slot.shadow.make(new THREE.Mesh(g2));
+        twin.frustumCulled = true;
+        slot.shadow.group.add(twin);
+        mesh.userData.twin = twin;
+      }
+    });
+    this.live.set(key, { sig: part.sig, meshes });
+    // With a range (a phone), the pieces it was joined from are not kept as well: they are as big again as the chunk.
+    if (this.range) part.forget?.();
   }
 
   private drop(meshes: THREE.Mesh[]): void {
