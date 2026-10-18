@@ -6,6 +6,7 @@ import '@fontsource/barlow-condensed/700.css';
 import '@fontsource/barlow-condensed/800.css';
 import './styles.css';
 import './theme.css';
+import './aqua.css';
 import * as THREE from 'three';
 import { Tools } from './input/tools';
 import { buildingChunk, buildingParts, buildSigns } from './render/buildingMesh';

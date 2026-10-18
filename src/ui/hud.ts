@@ -29,6 +29,7 @@ import { demandHtml, happiness, happinessHtml, metres, type Legend } from './ins
 import { shortcutsHtml } from './shortcuts';
 import { advise, Advisor } from './advisor';
 import { kindOf, NOTICE_KINDS, Notices, type NoticeKind } from './notices';
+import { aquaWindows } from './aqua';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 /** The cards that open on the right, one at a time (the inspector shares the spot). */
@@ -587,6 +588,20 @@ export class Hud {
       if (el && !was) el.classList.add('tip');
     });
     window.addEventListener('keydown', (e) => { if (e.key === 'F3') { e.preventDefault(); document.body.classList.toggle('perf'); } });
+    // Aqua window chrome (aqua.css): the red light closes a card the way its own button or key would.
+    const closeSheet = () => this.sheet(null);
+    aquaWindows([
+      ...SHEETS.map((id) => ({ el: $(id), close: closeSheet })),
+      { el: $('inspector'), close: () => { this.tools.selected = null; this.onInfo(null); } },
+      { el: $('help'), close: (el: HTMLElement) => el.classList.remove('open') },
+      { el: $('viewMenu'), title: 'Map views', close: (el: HTMLElement) => el.classList.add('hidden') },
+      { el: $('modalCard'), close: () => $('modal').classList.add('hidden') },
+      { el: $('goals'), title: 'Your town', close: null, minimise: (el: HTMLElement) => { el.classList.toggle('shut'); this.goalsTouched = true; } },
+      { el: $('scenario'), title: 'Scenario', close: null },
+      { el: $('tutorial'), close: null },
+      { el: $('deals'), title: 'Offers', close: null },
+      { el: $('legend'), close: () => this.pickView('none') },
+    ]);
   }
 
   /** Show one of the cards on the right (or close it if it is the one showing). */
@@ -843,16 +858,19 @@ export class Hud {
     const back = '<div class="acts" style="margin-top:12px"><button data-page="main">Back</button></div>';
     card.classList.toggle('slim', page === 'main');
     if (page === 'main') {
+      // Four plain choices; saving, loading and starting over live under Settings.
       card.innerHTML = `<h2>Menu</h2><div class="menu">
-        <button data-close class="go">Back to the game</button>
-        ${online ? '' : '<button data-save>Save</button><button data-page="load">Load</button><button data-page="new">New game</button>'}
-        <button data-page="options">Options</button>
-        <button data-help>How to play</button>
-        <button data-leave>${online ? 'Leave the region' : 'Quit to the main menu'}</button>
+        <button data-close class="go">Resume</button>
+        <button data-leave title="${online ? 'Leave the region' : 'Quit to the main menu'}">Quit</button>
+        <button data-page="options">Settings</button>
+        <button data-help title="How to play">Tutorial</button>
       </div>${online ? `<p class="foot">Your town carries on for ${MONEY.idleSeconds / 60} minutes after you leave, then waits for you. <a data-signout>Sign out</a></p>` : ''}`;
     } else if (page === 'options') {
-      card.innerHTML = `<h2>Options</h2><div class="modes">${picture}
-        ${online ? '' : `<button data-unlimited${this.world.economy.unlimited ? ' class="on"' : ''}><b>Unlimited money: ${this.world.economy.unlimited ? 'on' : 'off'}</b><span>Building and buyouts cost nothing. Saved with the city.</span></button>`}
+      card.innerHTML = `<h2>Settings</h2><div class="modes">${picture}
+        ${online ? '' : `<button data-unlimited${this.world.economy.unlimited ? ' class="on"' : ''}><b>Unlimited money: ${this.world.economy.unlimited ? 'on' : 'off'}</b><span>Building and buyouts cost nothing. Saved with the city.</span></button>
+        <button data-save><b>Save</b><span>Keep this city in this browser.</span></button>
+        <button data-page="load"><b>Load</b><span>A city saved in this browser, or from a file.</span></button>
+        <button data-page="new"><b>New game</b><span>Sandbox, Model City, the career or a blank map.</span></button>`}
       </div>${back}`;
     } else if (page === 'load') {
       const saves = (await this.listSaves?.().catch(() => [])) ?? [];
@@ -862,7 +880,7 @@ export class Hud {
         ${loads || '<p>Nothing saved in this browser yet.</p>'}
         <label class="file"><b>From a file</b><span>A city exported earlier as a .json file.</span><input type="file" id="importFile" accept=".json,application/json"></label>
         <button data-export><b>Export this city to a file</b><span>Download it as a .json file, to keep or to move to another browser.</span></button>
-      </div>${back}`;
+      </div>${back.replace('"main"', '"options"')}`;
     } else {
       card.innerHTML = `<h2>New game</h2><p>The city you are playing is lost unless you save it first.</p><div class="modes">
         <button data-mode="sandbox"><b>Sandbox: Sprawlville</b><span>A young car suburb to grow however you like.</span></button>
@@ -870,7 +888,7 @@ export class Hud {
         <button data-mode="moses"><b>Career: Master Builder</b><span>A dense old city, ${CAREER.days} days and a mandate to build expressways.</span></button>
         <button data-mode="region"><b>The Region</b><span>The map the shared world uses, to yourself.</span></button>
         <button data-mode="blank"><b>Blank map</b><span>Nothing but grass and a budget.</span></button>
-      </div>${back}`;
+      </div>${back.replace('"main"', '"options"')}`;
     }
     $('modal').classList.remove('hidden');
   }
