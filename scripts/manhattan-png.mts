@@ -13,7 +13,7 @@ const args = process.argv.slice(2);
 setMap('nyc');
 const w = new World();
 const t0 = performance.now();
-buildNYC(w);
+buildNYC(w, { fullManhattan: true });
 console.log(`built in ${Math.round(performance.now() - t0)} ms: ${w.net.segs.size} segments, ${w.buildings.size} buildings, ${w.routes.length} lines`);
 const crc = (b: Buffer) => { let c = ~0; for (const v of b) { c ^= v; for (let k = 0; k < 8; k++) c = (c >>> 1) ^ (0xedb88320 & -(c & 1)); } return ~c >>> 0; };
 const chunk = (t: string, d: Buffer) => { const l = Buffer.alloc(4); l.writeUInt32BE(d.length); const td = Buffer.concat([Buffer.from(t), d]); const c = Buffer.alloc(4); c.writeUInt32BE(crc(td)); return Buffer.concat([l, td, c]); };

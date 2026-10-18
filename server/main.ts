@@ -44,8 +44,7 @@ import { hillStamps } from '../src/world/hills';
 import { foliageStamps } from '../src/world/foliage';
 import { World } from '../src/world/world';
 import { isMapId, mapId, setMap } from '../src/world/maps';
-import { buildNYC, DOWNTOWN, rebuildManhattan } from '../src/world/region';
-import { MANHATTAN_DESIGN } from '../src/world/manhattan';
+import { buildNYC, DOWNTOWN, restoreFirstManhattan } from '../src/world/region';
 import { CHUNK, chunkOf, chunksIn, indexSnapshot, inRect, interest, netCheck, netDelta, VehicleGrid, type ChunkRect, type NetDelta, type NetIndex } from '../src/online/interest';
 import type { NetSnapshot } from '../src/net/network';
 import { centreOf, type Building } from '../src/world/buildings';
@@ -115,10 +114,10 @@ if (mapId() === 'region' && world.downtownDesign < DOWNTOWN_DESIGN) {
   if (rebuildDowntown(world)) console.log(`Rebuilt downtown to design ${DOWNTOWN_DESIGN}: ${before} buildings before, ${world.buildings.size} now`);
   else console.log('Downtown left as it is: a player holds land inside it.');
 }
-// A New York saved with an older Manhattan gets the current one, once (land players hold is left as it is).
-if (mapId() === 'nyc' && world.manhattanDesign < MANHATTAN_DESIGN) {
+// A New York saved with Manhattan street by street gets the first, lighter Manhattan back, once (land players hold is left as it is).
+{
   const before = world.buildings.size, t = performance.now();
-  if (rebuildManhattan(world)) console.log(`Rebuilt Manhattan to design ${MANHATTAN_DESIGN}: ${before} buildings before, ${world.buildings.size} now, ${world.routes.length} lines (${Math.round(performance.now() - t)} ms)`);
+  if (restoreFirstManhattan(world)) console.log(`Put the first Manhattan back: ${before} buildings before, ${world.buildings.size} now, ${world.routes.length} lines (${Math.round(performance.now() - t)} ms)`);
 }
 // A region saved before sewage works and elementary schools existed gets what a new one starts with, once.
 {
