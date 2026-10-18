@@ -3,6 +3,7 @@ import { MAP_HALF, onMapResize } from '../config';
 import { bez } from '../net/geometry';
 import { type Building, type BuildingKind, centreOf, isHome, KINDS } from '../world/buildings';
 import { demandWhy } from '../world/growth';
+import { DENSITY_BANDS, densityGrid, densityT, perHectare } from '../world/density';
 import { AMENITIES, BANDS, type DesireParts, nearOf, PERK_CAP, PERKS, perksAt, POLL_CELL, UTILITIES, type Utility } from '../world/living';
 
 /** A distance in words: 350 m, 1.8 km. */
@@ -16,8 +17,8 @@ import type { World } from '../world/world';
  * simulation uses (world/living.ts, world/growth.ts), so the explanations can't drift from the game.
  */
 
-export type FieldView = 'desire' | 'income' | 'services' | 'leisure' | 'utilities';
-export const isFieldView = (v: string): v is FieldView => v === 'desire' || v === 'income' || v === 'services' || v === 'leisure' || v === 'utilities';
+export type FieldView = 'desire' | 'income' | 'services' | 'leisure' | 'utilities' | 'density';
+export const isFieldView = (v: string): v is FieldView => v === 'desire' || v === 'income' || v === 'services' || v === 'leisure' || v === 'utilities' || v === 'density';
 
 /** From bad (red) through middling (amber) to good (green), for t from 0 to 1. */
 const RAMP = ['#d64541', '#f0a830', '#4cae4f'].map((c) => new THREE.Color(c));
@@ -94,6 +95,7 @@ function builtUp(world: World): Uint8Array {
  * (The pollution field should be fresh: survey it first.)
  */
 export function buildFieldOverlay(world: World, view: FieldView, avgTrip: number): THREE.Mesh {
+  if (view === 'density') return buildDensityOverlay(world);
   const L = world.living, near = nearOf(world.buildings.values()), inp = { segVolume: new Map<number, number>(), avgTrip };
   const cov = L.coverage(), short = new THREE.Color(), col = new THREE.Color();
   // Utilities: the cells a plant stands on, in its utility's colour (supply is shared by the whole region, not piped).
@@ -122,6 +124,53 @@ export function buildFieldOverlay(world: World, view: FieldView, avgTrip: number
     pos.push(x0, h, -y0, x1, h, -y0, x1, h, -y1, x0, h, -y0, x1, h, -y1, x0, h, -y1);
     for (let n = 0; n < 6; n++) rgba.push(col.r, col.g, col.b, a);
   }
+  return cellSheet(pos, rgba);
+}
+
+/** From pale (a few houses) through amber to deep plum (towers), for t from 0 to 1. */
+const DENSE = ['#fff3c4', '#f59a3c', '#a3245a', '#4a1050'].map((c) => new THREE.Color(c));
+function denseRamp(t: number, out = new THREE.Color()): THREE.Color {
+  t = Math.max(0, Math.min(1, t)) * (DENSE.length - 1);
+  const k = Math.min(DENSE.length - 2, Math.floor(t));
+  return out.copy(DENSE[k]).lerp(DENSE[k + 1], t - k);
+}
+
+/** The density view: each hectare with anyone living or working on it, from pale to deep. Empty land stays clear. */
+function buildDensityOverlay(world: World): THREE.Mesh {
+  const g = densityGrid(world.buildings.values(), MAP_HALF), col = new THREE.Color(), pos: number[] = [], rgba: number[] = [];
+  for (let j = 0; j < g.n; j++) for (let i = 0; i < g.n; i++) {
+    const k = j * g.n + i;
+    if (g.count[k] <= 0) continue;
+    const t = densityT(perHectare(g, k));
+    denseRamp(t, col);
+    const x0 = -g.half + i * g.cell, y0 = -g.half + j * g.cell, x1 = x0 + g.cell, y1 = y0 + g.cell, h = 0.7, a = 0.4 + 0.35 * t;
+    pos.push(x0, h, -y0, x1, h, -y0, x1, h, -y1, x0, h, -y0, x1, h, -y1, x0, h, -y1);
+    for (let n = 0; n < 6; n++) rgba.push(col.r, col.g, col.b, a);
+  }
+  return cellSheet(pos, rgba);
+}
+
+/** The key to the density view: each band's colour, and what share of the town's homes and jobs is in it. */
+function densityLegend(world: World): Legend {
+  const g = densityGrid(world.buildings.values(), MAP_HALF), people = new Array<number>(DENSITY_BANDS.length).fill(0);
+  let all = 0;
+  for (let k = 0; k < g.count.length; k++) {
+    if (g.count[k] <= 0) continue;
+    const d = perHectare(g, k);
+    people[DENSITY_BANDS.findIndex((band) => d >= band.min)] += g.count[k];
+    all += g.count[k];
+  }
+  // Each band's swatch is the colour of a hectare in the middle of it (the top one: just over its floor).
+  const mid = [300, 110, 30, 6];
+  return {
+    title: 'Homes and jobs per hectare',
+    rows: DENSITY_BANDS.map((band, n) => ({ color: `#${denseRamp(densityT(mid[n])).getHexString()}`, label: band.label, figure: `${all ? Math.round((people[n] / all) * 100) : 0}%` })),
+    note: `${Math.round(all).toLocaleString()} homes and jobs in all. A hectare is a 100 m square: a street of houses is about 10 to it, a block of flats or offices 100 or more. Land nobody lives or works on is left clear.`,
+  };
+}
+
+/** A sheet of coloured cells just above the ground, drawn over the city. */
+function cellSheet(pos: number[], rgba: number[]): THREE.Mesh {
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   g.setAttribute('color', new THREE.Float32BufferAttribute(rgba, 4));
@@ -137,6 +186,7 @@ const homes = (n: number) => `${n.toLocaleString()} ${n === 1 ? 'household' : 'h
 
 /** The key to a field view: what the colours mean, and how many of the town's households are in each. */
 export function fieldLegend(world: World, view: FieldView): Legend {
+  if (view === 'density') return densityLegend(world);
   const town = townHomes(world), near = nearOf(world.buildings.values());
   const count = (test: (b: Building) => boolean) => town.filter(test).reduce((n, b) => n + b.households, 0);
   if (view === 'desire') return {

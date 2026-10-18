@@ -170,7 +170,7 @@ function setMapView(v: MapView): void {
   hud.zoneView = v === 'zones';
   hud.legend = null;
   if (v === 'pollution' || v === 'pollutionBy' || v === 'ground' || v === 'noise') world.living.survey(segVolumes(), v === 'pollutionBy' ? blame() : undefined);
-  if (isFieldView(v)) world.living.survey(segVolumes()); // (online the server keeps the books: bring the air and the utilities up to date here)
+  if (isFieldView(v) && v !== 'density') world.living.survey(segVolumes()); // (online the server keeps the books: bring the air and the utilities up to date here)
   drawSmog();
   drawField(true);
   drawTraffic();
