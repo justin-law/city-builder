@@ -1,12 +1,11 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { straight } from '../src/net/geometry';
 import { TrafficSim } from '../src/sim/traffic';
 import { centreOf } from '../src/world/buildings';
-import { at, CROSSINGS, frameOf, MANHATTAN_DESIGN, onManhattan, PARKS } from '../src/world/manhattan';
+import { at, CROSSINGS, frameOf, MANHATTAN_FULL, onManhattan, PARKS } from '../src/world/manhattan';
 import { setMap } from '../src/world/maps';
-import { fromLonLat, NYC_OLD_MANHATTAN_ROADS } from '../src/world/nyc';
+import { fromLonLat } from '../src/world/nyc';
 import { nycLines } from '../src/world/nycTransit';
-import { buildNYC, rebuildManhattan } from '../src/world/region';
+import { buildNYC, restoreFirstManhattan } from '../src/world/region';
 import { fromSave, toSave } from '../src/world/save';
 import { STATION_CLEAR } from '../src/world/trams';
 import { waterDepth } from '../src/world/water';
@@ -15,7 +14,7 @@ import { World } from '../src/world/world';
 describe('Manhattan on the New York map', () => {
   // (built once: it takes a while)
   let w: World;
-  beforeAll(() => { setMap('nyc'); w = new World(); buildNYC(w); }, 180_000);
+  beforeAll(() => { setMap('nyc'); w = new World(); buildNYC(w, { fullManhattan: true }); }, 180_000);
   afterAll(() => { setMap('region'); });
 
   /** The road segments along street n (both ends on it), as [v0, v1] across, west to east. */
@@ -131,44 +130,10 @@ describe('Manhattan on the New York map', () => {
     const d = JSON.parse(JSON.stringify(toSave(w, 'region', 7 * 3600)));
     const back = new World();
     fromSave(d, back);
-    expect(back.manhattanDesign).toBe(MANHATTAN_DESIGN);
+    expect(back.manhattanDesign).toBe(MANHATTAN_FULL);
     expect(back.routes.length).toBe(w.routes.length);
     expect(back.routes.find((r) => r.name.startsWith('LIRR Main'))!.under!.length).toBeGreaterThan(0);
-    expect(rebuildManhattan(back)).toBe(false); // (already current)
+    expect(restoreFirstManhattan(back)).toBe(false); // (built with the full Manhattan on purpose: it keeps it)
+    expect(back.buildings.size).toBe(w.buildings.size);
   });
-});
-
-describe('a New York saved with the first Manhattan', () => {
-  afterAll(() => { setMap('region'); });
-
-  it('has its Manhattan rebuilt once, leaving a player\'s Staten Island town exactly as it was', () => {
-    setMap('nyc');
-    const w = new World();
-    buildNYC(w);
-    // A town on Staten Island: a plot held, with roads and zoning on it.
-    const plots = w.plots!, home = fromLonLat(-74.12, 40.598), k = plots.at(home);
-    plots.as('ann');
-    plots.claim(k);
-    const c = plots.corner(k);
-    for (const dx of [125, 250, 375]) w.addRoad(straight({ x: c.x + dx, y: c.y + 15 }, { x: c.x + dx, y: c.y + 485 }), 'street', 0);
-    for (const s of w.net.segs.values()) if (plots.ownerAt(w.net.pointAt(s, 0.5))) s.zones = { l: 'res-low' };
-    w.commit();
-    // ...in a world saved before this Manhattan: the old crossings still there, and no Manhattan design.
-    for (const line of NYC_OLD_MANHATTAN_ROADS) { const pts = line.map(([lon, lat]) => fromLonLat(lon, lat)); for (let i = 0; i < pts.length - 1; i++) w.addRoad(straight(pts[i], pts[i + 1]), 'avenue', 0); }
-    w.manhattanDesign = 0;
-    const d = JSON.parse(JSON.stringify(toSave(w, 'region', 7 * 3600)));
-    const old = new World();
-    fromSave(d, old);
-    const held = (wd: World) => JSON.stringify([...wd.net.segs.values()].filter((s) => wd.plots!.ownerAt(wd.net.pointAt(s, 0.5))).map((s) => { const m = wd.net.pointAt(s, 0.5); return [s.type, s.lanes, Math.round(m.x), Math.round(m.y), s.zones]; }).sort());
-    const before = held(old);
-    expect(rebuildManhattan(old)).toBe(true);
-    expect(held(old)).toBe(before);
-    expect(old.plots!.ownerAt(home)).toBe('ann');
-    expect(old.manhattanDesign).toBe(MANHATTAN_DESIGN);
-    // The old straight Broadway down the middle of the island is gone.
-    const oldBway = fromLonLat(-73.9848, 40.735);
-    expect([...old.net.segs.values()].some((s) => { const m = old.net.pointAt(s, 0.5), c2 = old.net.cubic(s); return Math.abs(m.x - oldBway.x) < 3 && Math.abs(c2.p3.x - c2.p0.x) < 3 && Math.abs(m.y - oldBway.y) < 300; })).toBe(false);
-    expect(old.buildings.size).toBeGreaterThan(5000);
-    expect(rebuildManhattan(old)).toBe(false); // (once)
-  }, 240_000);
 });
