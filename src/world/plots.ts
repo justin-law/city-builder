@@ -26,6 +26,10 @@ export const DOWNTOWN: V2 = { x: -500, y: 0 };
  * along plot edges, and the highway; in New York, the regional avenues (nyc.ts). Set by the map (maps.ts).
  */
 export const SHARED: { lines: V2[][] } = { lines: [] };
+/** What the shared roads are, for players: only these lines, never a road a player builds (even an avenue or a highway). */
+export const SHARED_ROADS_ARE = 'the long avenues (and, in the region, the highway) that the map starts with';
+/** Why a shared road can't be bulldozed. */
+export const SHARED_ROAD_LOCKED = `That is a shared road, one of ${SHARED_ROADS_ARE}: nobody owns it, so nobody may remove it. Anyone may still change its lanes, make it one-way or set its junctions.`;
 let sharedPlots: { key: string; plots: Set<number> } | null = null;
 /** The region's shared roads: lines right across the map. */
 export const regionSharedRoads = (): V2[][] => [
@@ -273,7 +277,7 @@ export class Plots {
     const n = cols(), i = k % n, j = Math.floor(k / n);
     const touches = [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([di, dj]) => i + di >= 0 && i + di < n && j + dj >= 0 && j + dj < n && this.owned.has((j + dj) * n + i + di));
     const onRoad = plotsOnSharedRoads().has(k);
-    if (!touches && !onRoad) return 'A new plot has to touch one you hold, or one of the shared roads.';
+    if (!touches && !onRoad) return `A new plot has to border one you hold, or lie along a shared road (${SHARED_ROADS_ARE}; roads players build do not count).`;
     const cost = this.claimCost(k);
     if (cost > this.influence) return `Claiming this plot takes ${cost} influence; you have ${Math.floor(this.influence)}.`;
     return null;

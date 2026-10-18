@@ -3,7 +3,7 @@ import { zoneWord } from '../world/growth';
 import { setZone, zoneable, zoneNote, zoneOf, ZONE_MAX, ZONE_ORDER, ZONES, zoneSpan, zoneStretch, type ZoneId } from '../world/zoning';
 import { buildRoadGeometry, markingMaterial } from '../render/roadMesh';
 import { toonMaterial } from '../render/toon';
-import { PLOT as PLOT_SIZE, PLOT_CLASSES } from '../world/plots';
+import { PLOT as PLOT_SIZE, PLOT_CLASSES, SHARED_ROAD_LOCKED } from '../world/plots';
 import { laneNote, roundaboutCost, type Command } from '../online/commands';
 import * as THREE from 'three';
 import { LEVEL_H, LEVEL_NAMES, MAX_LEVEL } from '../config';
@@ -510,7 +510,7 @@ export class Tools {
       for (const s of t.segs) this.remote({ t: 'bulldoze', p: net.pointAt(s, 0.5) });
       return;
     }
-    const plots = w.plots, why = (p: V2, road: boolean) => (plots ? (road && plots.shared(p) ? 'That road is shared: nobody owns it, and nobody may remove it.' : null) ?? plots.landError(p) ?? plots.downtownFee(p) : null);
+    const plots = w.plots, why = (p: V2, road: boolean) => (plots ? (road && plots.shared(p) ? SHARED_ROAD_LOCKED : null) ?? plots.landError(p) ?? plots.downtownFee(p) : null);
     const refused: string[] = [];
     const buildings = t.buildings.filter((x) => { const e = why(centreOf(x), false); if (e) refused.push(e); return !e; });
     const segs = t.segs.filter((s) => { const e = why(net.pointAt(s, 0.5), true); if (e) refused.push(e); return !e; });
@@ -1153,7 +1153,7 @@ export class Tools {
           const span = hitRoad ? w.bulldozeSpan(hitRoad.seg, hitRoad.t) : null;
           const at = b ? centreOf(b) : hitRoad && span ? w.net.pointAt(hitRoad.seg, (span[0] + span[1]) / 2) : null;
           if (!at) break;
-          const err = (hitRoad && w.plots.shared(at) ? 'That road is shared: nobody owns it, and nobody may remove it.' : null) ?? w.plots.landError(at) ?? w.plots.downtownFee(at);
+          const err = (hitRoad && w.plots.shared(at) ? SHARED_ROAD_LOCKED : null) ?? w.plots.landError(at) ?? w.plots.downtownFee(at);
           if (err) { this.ev.onMessage(err, true); break; }
         }
         if (b) {
