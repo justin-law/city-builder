@@ -1,5 +1,6 @@
 import { citizenName, residentKey, type CitizenInfo } from '../sim/citizens';
 import { POLICIES, POLICY_ORDER, type PolicyId } from '../world/districts';
+import { mapId } from '../world/maps';
 import { MODES, modeOf, vehiclePerDay, vehiclePrice, vehicleWord } from '../world/trams';
 import { GOOD_NAMES, GOODS, LOCAL_SUPPLY, PER_VISIT, RAW, REPORT, ROLES, WARES } from '../sim/supply';
 import { ZONE_ORDER, ZONES, type ZoneId } from '../world/zoning';
@@ -163,7 +164,7 @@ export class Hud {
       const t = e.target as HTMLElement;
       if (t.id === 'modal') { $('modal').classList.add('hidden'); return; }
       const b = t.closest<HTMLElement>('[data-mode]');
-      if (b) location.search = `?mode=${b.dataset.mode}${b.dataset.scenario ? `&scenario=${b.dataset.scenario}` : ''}`;
+      if (b) location.search = `?mode=${b.dataset.mode}${b.dataset.scenario ? `&scenario=${b.dataset.scenario}${mapId() === 'nyc' ? '&map=nyc' : ''}` : ''}`; // (a scenario tried again is on the same map)
       const ld = t.closest<HTMLElement>('[data-load]');
       if (ld) location.search = `?load=${ld.dataset.load}`;
       const pg = t.closest<HTMLElement>('[data-page]');
