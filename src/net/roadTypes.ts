@@ -1,4 +1,4 @@
-import { LANE_W } from '../config';
+import { LANE_W, LEVEL_NAMES, MAX_LEVEL } from '../config';
 
 export type RoadTypeId = 'street' | 'avenue' | 'stroad' | 'highway' | 'ramp' | 'ring';
 
@@ -43,6 +43,11 @@ export const ROAD_TYPES: Record<RoadTypeId, RoadType> = {
  * may be made one-way (RSeg.oneWay), and then every lane, both sides' worth, runs the same way.
  */
 export const isOneWay = (s: { type: RoadTypeId; oneWay?: 1 | -1 }) => ROAD_TYPES[s.type].oneWay || !!s.oneWay;
+/**
+ * Can buildings front onto this road (driveways, zoning, lots)? Only roads of a kind that allows it, and of a
+ * stacked road only the bottom deck: the ones above it are out of reach overhead.
+ */
+export const hasAccess = (s: { type: RoadTypeId; deck?: number }) => ROAD_TYPES[s.type].access && !s.deck;
 /** Lanes in each direction it carries traffic. */
 export const dirLanes = (s: { lanes: number; oneWay?: 1 | -1 }) => (s.oneWay ? s.lanes * 2 : s.lanes);
 
@@ -54,4 +59,16 @@ export function roadWidth(t: RoadType, lanes: number): number {
 /** Gap between the two carriageways of a highway (centreline to centreline). */
 export function highwaySpacing(lanes: number): number {
   return roadWidth(ROAD_TYPES.highway, lanes) + 4;
+}
+
+/** Most decks a stacked road can have. */
+export const MAX_DECKS = 3;
+
+/** Why a road can't be stacked `decks` high from `level` (null if it can). */
+export function stackError(level: number, decks: number): string | null {
+  if (decks <= 1) return null;
+  if (decks > MAX_DECKS) return `At most ${MAX_DECKS} decks`;
+  if (level < 0) return 'Tunnels can\'t be stacked: draw the decks at ground level or above';
+  if (level + decks - 1 > MAX_LEVEL) return `Too high to stack ${decks} decks: lower the road (the top deck would be above ${LEVEL_NAMES[MAX_LEVEL]})`;
+  return null;
 }

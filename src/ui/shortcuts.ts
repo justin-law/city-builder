@@ -41,6 +41,7 @@ const GROUPS: { name: string; keys: Key[] }[] = [
     { keys: '[ · ]', what: 'Lower or raise (overpass, tunnel)', tools: DRAWING },
     { keys: 'Page Up · Page Down', what: 'Raise or lower', tools: DRAWING },
     { keys: 'G', what: 'Bridge style', tools: DRAWING },
+    { keys: 'X', what: 'Single, double or triple decker', tools: DRAWING },
     { keys: 'O', what: 'Highway: one carriageway', tools: DRAWING },
   ] },
   { name: 'Interchanges', keys: [

@@ -397,15 +397,17 @@ function buildSegment(s: NetSnapshot['segs'][number], sh: ReturnType<typeof segS
     }
     m.quad(at(a, ha, -girder), at(a, Math.min(la, ha), -girder), at(b, Math.min(lb, hb), -girder), at(b, hb, -girder), '#7d7a72', [0, -1, 0]);
   }
-  if (s.bridge) buildBridge(m, s.bridge, pts, hw, at);
+  // (a stacked road's upper deck: the bridge under it is the bottom deck's, and it stands on bents astride that deck)
+  if (s.bridge && !s.deck) buildBridge(m, s.bridge, pts, hw, at);
   let since = 0;
-  for (let i = 1; i < pts.length && !s.bridge; i++) {
+  for (let i = 1; i < pts.length && (!s.bridge || s.deck); i++) {
     since += Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y);
     if (since < 32 || pts[i].h < 3) continue;
     if (cut && ctx?.clip && (cut.lo[i] > -hw || cut.hi[i] < hw)) continue; // (no pier of its own while it shares the highway's deck)
     since = 0;
     const p = pts[i];
-    m.box(p.x, p.y, 1.6, Math.min(hw * 1.4, 8), -0.1, p.h - 1.3, p.tx, p.ty, CONCRETE);
+    if (s.deck) stackBent(m, p, hw, girder, s.deck);
+    else m.box(p.x, p.y, 1.6, Math.min(hw * 1.4, 8), -0.1, p.h - 1.3, p.tx, p.ty, CONCRETE);
   }
   const mask = s.tunnel ? tunnelPortals(m, pts, hw) : undefined;
   const first = pts[0], last = pts[pts.length - 1];
@@ -415,6 +417,18 @@ function buildSegment(s: NetSnapshot['segs'][number], sh: ReturnType<typeof segS
   const walk = t.access && !elevated;
   const meta = { a: { p: first, d: { x: -first.tx, y: -first.ty }, hw, walk }, b: { p: last, d: { x: last.tx, y: last.ty }, hw, walk } };
   return { chunk: m.take(), a: [at(first, -hw), at(first, hw)], b: [at(last, -hw), at(last, hw)], mask, marks: mk.take(), meta };
+}
+
+/**
+ * A bent under a stacked road's upper deck: a column either side of the deck below and a crossbeam under this
+ * one. Each deck's columns stand a little further out and are a little thicker than the ones below, so the
+ * bents of a triple-decker nest rather than share faces (which would flicker).
+ */
+function stackBent(m: MeshBuilder, p: Sample, hw: number, girder: number, deck: number): void {
+  const off = hw + 0.8 + deck * 0.5, thick = 1.1 + deck * 0.2, top = p.h - Math.max(0.5, girder) - 0.9;
+  const ux = p.ty, uy = -p.tx; // across the road
+  for (const side of [-1, 1]) m.box(p.x + ux * side * off, p.y + uy * side * off, thick, thick, -0.1, top + 0.9, p.tx, p.ty, CONCRETE);
+  m.box(p.x, p.y, thick, (off + thick / 2) * 2, top, 0.9, p.tx, p.ty, CONCRETE);
 }
 
 const WALL = '#b9b3a7', MOUTH = '#1d1f26';
