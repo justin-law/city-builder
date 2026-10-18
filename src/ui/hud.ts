@@ -63,6 +63,12 @@ export function clockLabel(t: number): string {
   return `${DAYS[day % 7]} ${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
 }
 
+/** A line's rides on its last whole day, or today's so far until it has run one: "1,204", "312 (today so far)". */
+export function ridesPerDay(r: { day: number; today: number } | undefined): string {
+  if (!r) return '0 (today so far)';
+  return r.day >= 0 ? r.day.toLocaleString() : `${r.today.toLocaleString()} (today so far)`;
+}
+
 /** How long until a moment (ms since 1970), roughly: "5 h", "2 days". */
 function until(t: number): string {
   const h = Math.max(0, (t - Date.now()) / 3_600_000);
@@ -95,7 +101,8 @@ export class Hud {
   private junctions: JunctionInfo | null = null;
   private jIndex = new Map<number, number>();
 
-  lineRides = new Map<number, number>();
+  /** Rides per line by route id: on the last whole game day (-1 before one has passed) and so far today. */
+  lineRides = new Map<number, { day: number; today: number }>();
   /** The citizen being followed, as the simulation last told it (see sim/citizens.ts). */
   citizen: CitizenInfo | null = null;
   /** Follow a citizen by key, or stop (null). Set by main.ts. */
@@ -1145,7 +1152,7 @@ export class Hud {
       this.onInfo(`<h3 style="color:${r.color}">${r.name}</h3><p class="hint">${r.tram ? 'Trams run the loop on rails in the road' : 'Buses run the loop in order'}, stopping at every stop. People within ${450} m walk to the nearest stop.</p>
         <div class="row"><span>Stops</span><b>${r.stops.length}</b></div>
         <div class="row"><span>${r.tram ? 'Trams' : 'Buses'}</span><b>${r.buses}</b></div>
-        <div class="row"><span>Rides so far</span><b>${(this.lineRides.get(r.id) ?? 0).toLocaleString()}</b></div>
+        <div class="row"><span>Rides per day</span><b>${ridesPerDay(this.lineRides.get(r.id))}</b></div>
         <div class="row"><span>Running cost</span><b>${this.money ? `$${fmt(perRealHour(perDay))}/hour` : `$${fmt(perDay)}/day`}</b></div>
         ${r.owner && r.owner !== w.plots?.me ? '<p class="hint">Run by another player.</p>' : `<div class="ctl"><button data-bus="addStop">+ Stop</button><button data-bus="removeStop">− Stop</button></div><div class="ctl"><button data-bus="add">+ ${V} ($${fmt(vehiclePrice(r.tram))})</button><button data-bus="remove">− ${V}</button></div><div class="ctl" style="grid-template-columns:1fr"><button data-bus="delete">Discontinue the ${r.tram ? 'line' : 'route'}</button></div>`}`);
     } else if (sel.node !== undefined) {
