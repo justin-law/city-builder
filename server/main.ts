@@ -480,8 +480,8 @@ function tickBody(): void {
       who.push(total < 0.5 ? 255 : best);
     }
     const occ = occupancies(sim);
-    // (rides so far on every line, as [route id, rides] pairs: the transit inspector and the Transit view)
-    const rides = sim.lineIds().flatMap((id, k) => [id, sim.lineRides[k]]);
+    // (rides per day on every line, as [route id, last whole day, today] triples: the transit inspector and the Transit view)
+    const rides = sim.lineIds().flatMap((id, k) => [id, sim.lineRidesDay[k], sim.lineRidesToday[k]]);
     for (const c of clients) {
       if (!c.view) continue;
       send(c, { type: 'parked', parked: parkedIn(sim, occ, c.view) });

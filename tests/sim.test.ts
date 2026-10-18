@@ -4,6 +4,7 @@ import { CAR_LEN, CLOCK_SCALE, SIM_DT } from '../src/config';
 import { straight } from '../src/net/geometry';
 import { RoadNetwork } from '../src/net/network';
 import { TrafficSim } from '../src/sim/traffic';
+import { ridesPerDay } from '../src/ui/hudData';
 import { planBuilding, type Building, type BuildingKind } from '../src/world/buildings';
 
 /** A street with houses on both sides and an office park at the far end. */
@@ -138,6 +139,53 @@ describe('buses', () => {
     expect(busMoved).toBe(true);
     expect(sim.rides).toBeGreaterThan(0);
     expect(maxRiding).toBeGreaterThan(0);
+  });
+
+  it('counts rides per line per day, keeping the counts through a rebuild', () => {
+    const { net, buildings: all } = smallTown(24);
+    const buildings = all.filter((b) => b.kind !== 'office');
+    const hit = net.nearestSeg({ x: 520, y: 0 }, 5)!;
+    const tower = planBuilding(net, 'tower', hit.seg, hit.t, 1, 3);
+    tower.spaces = tower.spaces.filter((sp) => !sp.hidden).slice(0, 12);
+    buildings.push(tower);
+    const sim = drivingSim();
+    const w = toWorld(net, buildings);
+    const line = { id: 1, buses: 2, stops: [{ x: 303, y: 360 }, { x: 303, y: 180 }, { x: 330, y: 3 }, { x: 520, y: 3 }] };
+    w.routes = [line];
+    sim.setWorld(w);
+    sim.gameTime = 6.5 * 3600;
+    for (let k = 0; k < 4000; k++) sim.step();
+    // The first day was joined part way through: no whole day yet, only today's count.
+    expect(sim.lineRidesDay[0]).toBe(-1);
+    const today = sim.lineRidesToday[0];
+    expect(today).toBeGreaterThan(0);
+    expect(today).toBe(sim.lineRides[0]);
+
+    // A rebuild with a new line put in front keeps line 1's count, and the new line starts at nothing.
+    sim.setWorld({ ...w, routes: [{ ...line, id: 2 }, line] });
+    const k1 = sim.lineIds().indexOf(1), k2 = sim.lineIds().indexOf(2);
+    expect(sim.lineRidesToday[k1]).toBe(today);
+    expect(sim.lineRidesToday[k2]).toBe(0);
+    expect(sim.lineRides[k1]).toBe(today); // (the running total for fares is kept too)
+
+    // Past midnight the partial day is dropped; the next whole day becomes the figure.
+    sim.gameTime = 86400 - 1;
+    sim.step();
+    expect(sim.lineRidesDay[k1]).toBe(-1);
+    expect(sim.lineRidesToday[k1]).toBe(0);
+    sim.lineRidesToday[k1] = 77;
+    sim.gameTime = 2 * 86400 - 1;
+    sim.step();
+    expect(sim.lineRidesDay[k1]).toBe(77);
+    expect(sim.lineRidesToday[k1]).toBe(0);
+  });
+});
+
+describe('ridesPerDay', () => {
+  it('shows the last whole day, or today so far before there is one', () => {
+    expect(ridesPerDay({ day: 1204, today: 9 })).toBe((1204).toLocaleString());
+    expect(ridesPerDay({ day: -1, today: 312 })).toBe('312 (today so far)');
+    expect(ridesPerDay(undefined)).toBe('0 (today so far)');
   });
 });
 
