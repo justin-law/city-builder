@@ -13,7 +13,7 @@ const AREA: ToolId[] = ['bulldoze', 'zone', 'signal', 'priority', 'stop'];
 
 const GROUPS: { name: string; keys: Key[] }[] = [
   { name: 'Map', keys: [
-    { keys: 'W A S D · arrows', what: 'Move the map' },
+    { keys: 'W A S D · arrows', what: 'Move the map (Shift: faster)' },
     { keys: 'Wheel', what: 'Zoom' },
     { keys: 'Q · E', what: 'Turn the view a quarter' },
     { keys: 'J · K · Alt wheel', what: 'Lower or raise the camera' },

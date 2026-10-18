@@ -29,7 +29,7 @@ Online play, the server and deploying it: [docs/ONLINE.md](docs/ONLINE.md).
 
 | Action | Input |
 |---|---|
-| Pan | Drag with Inspect, right-drag, WASD |
+| Pan | Drag with Inspect, right-drag, WASD or arrows (Shift: faster) |
 | Zoom / rotate | Mouse wheel · Q / E (quarter turns) |
 | Picture quality | P switches between sharp (smooth edges) and fast (for slower graphics cards) |
 | Day and night | T: day and night follow the clock, always day, or always night |
