@@ -43,7 +43,7 @@ import { Freight } from './render/freight';
 import { nextTheme } from './render/themes';
 import { parkedById } from './sim/report';
 import type { FromWorker, ToWorker } from './sim/worker';
-import { Hud } from './ui/hud';
+import { Hud, saveRow } from './ui/hud';
 import { townColor, type MapView } from './ui/towns';
 import { buildFieldOverlay, fieldLegend, isFieldView } from './ui/insight';
 import type { Blame } from './world/living';
@@ -59,7 +59,7 @@ import { buildPollutionOverlay } from './render/pollutionMesh';
 import { joinRegion } from './online/session';
 import { Career } from './world/career';
 import { DAY_START, MAP_HALF } from './config';
-import { fromSave, getSave, listSaves, putSave, toSave, type SaveData } from './world/save';
+import { AUTO_SLOTS, deleteSave, fromSave, getSave, listSaves, newSlot, parseSave, putSave, toSave, worldName, type SaveData, type SaveInfo } from './world/save';
 import { World } from './world/world';
 import { buildModelCity, MODEL_CITY } from './world/modelCity';
 import { judge, playsOnNewYork, scenarioById, scenarioView, SCENARIOS, type CityFacts } from './world/scenarios';
@@ -578,6 +578,8 @@ let modelAt: { x: number; y: number } | null = null;
 
 /** Where the tutorial's town is (when a tutorial has just been started). */
 let tutorialAt: { x: number; y: number } | null = null;
+/** Where a tutorial town loaded from a save is (the tutorial itself is not saved: the town is a city like any other). */
+let tutorialTown: { x: number; y: number } | null = null;
 
 /** Play on New York with all of Manhattan built street by street (?map=nyc) instead of The Region, where the mode allows (scenarios.ts, playsOnNewYork). */
 let onNewYork = params.get('map') === 'nyc';
@@ -614,6 +616,10 @@ function loadGame(d: SaveData): void {
   // A New York saved with Manhattan street by street gets the first one back, as the server does.
   if (restoreFirstManhattan(world)) setTimeout(() => hud.news('Manhattan is back to how New York first stood: a downtown in Midtown, and room to build.'), 800);
   mode = d.mode;
+  if (mode === 'tutorial' && world.net.nodes.size) {
+    const ns = [...world.net.nodes.values()];
+    tutorialTown = { x: ns.reduce((a, n) => a + n.x, 0) / ns.length, y: ns.reduce((a, n) => a + n.y, 0) / ns.length };
+  }
   send({ type: 'clock', t: d.clock });
   world.commit();
   hud.news(`Welcome back. It's ${new Date(d.savedAt).toLocaleDateString()} in the real world, and the traffic hasn't improved.`);
@@ -640,8 +646,8 @@ const showLoading = (text: string) => {
 };
 async function mainMenu(): Promise<{ slot?: string; mode?: string; scenario?: string; map?: string }> {
   try { sessionStorage.removeItem(RESUME_KEY); } catch { /* (no storage) */ } // (at the menu: a refresh shows the menu again)
-  const saves = await listSaves().catch(() => []);
-  const names: Record<string, string> = { sandbox: 'Sprawlville', model: 'Model City', moses: 'Master Builder', blank: 'Blank map', region: 'The Region', nyc: 'New York', tutorial: 'Tutorial town' };
+  let saves: SaveInfo[] = await listSaves().catch(() => []);
+  const esc = (t: string) => t.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
   const when = (t: number) => new Date(t).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
   const btn = (attr: string, title: string, sub: string) => `<button ${attr}><b>${title}</b><span>${sub}</span></button>`;
   const best = (id: string) => { let n = -1; try { n = Number(localStorage.getItem(`oml-stars:${id}`) ?? -1); } catch { /* (no storage) */ } return n < 0 ? '' : `Best: ${'★'.repeat(n)}${'☆'.repeat(3 - n)}`; };
@@ -649,7 +655,8 @@ async function mainMenu(): Promise<{ slot?: string; mode?: string; scenario?: st
   const front = `<div class="menu">
     ${btn('data-mode="online" class="go"', 'Play online', 'One shared region, built by everyone who joins. Claim a plot and start your town.')}
     ${btn('data-mode="tutorial"', 'Learn to play', 'A ten-minute tutorial in a small town: roads, zoning, junctions, buses, a highway, and how online play works.')}
-    ${btn('data-more', 'Other game modes', `Play on your own: sandbox, career, blank map${saves.length ? ', and your saved cities' : ''}.`)}
+    ${btn('data-more', 'Other game modes', 'Play on your own: sandbox, career, New York, blank map.')}
+    ${btn('data-saves', 'Load a saved city', saves.length ? `${saves.length} saved in this browser. The latest: ${esc(saves[0].name)}, ${worldName(saves[0].mode, saves[0].map)}.` : 'From a file exported earlier.')}
   </div>
   <a class="ver" href="${location.port === '5181' ? `http://${location.hostname}:8787` : ''}/cityhall" title="Version">v0.20</a>`; // (the version number is also the way in to the server's back office: server/admin.ts)
   // Which map Blank map, The Region and their scenarios are played on (the other modes are the region's own towns).
@@ -661,7 +668,7 @@ async function mainMenu(): Promise<{ slot?: string; mode?: string; scenario?: st
       ${btn(`data-map="region" style="flex:1 1 0;min-width:0"${pick === 'region' ? ' class="go"' : ''}`, 'The Region', 'The 10 km map.')}
       ${btn(`data-map="nyc" style="flex:1 1 0;min-width:0"${pick === 'nyc' ? ' class="go"' : ''}`, 'New York', 'All of Manhattan. Slow to build.')}
     </div>
-    ${saves.map((sv) => btn(`data-slot="${sv.slot}"`, sv.slot === 'autosave' ? 'Continue' : 'Load saved city', `${names[sv.mode] ?? sv.mode} · saved ${when(sv.savedAt)}`)).join('')}
+    ${saves.length ? btn(`data-slot="${saves[0].slot.replace(/"/g, '&quot;')}"`, 'Continue', `${esc(saves[0].name)}: ${worldName(saves[0].mode, saves[0].map)} · saved ${when(saves[0].savedAt)}`) : ''}
     ${btn('data-mode="sandbox"', 'Sandbox: Sprawlville', 'A growing suburb with a highway, a downtown and a river. Keep traffic moving.')}
     ${btn('data-mode="model"', 'Model City', 'A town laid out to do well: a road hierarchy, shops and services within reach of every home, industry downwind, trams. Compare it with Sprawlville.')}
     ${btn('data-mode="moses"', 'Master Builder career', 'Push expressways through Old Harbor before your political capital runs out.')}
@@ -671,15 +678,42 @@ async function mainMenu(): Promise<{ slot?: string; mode?: string; scenario?: st
     ${SCENARIOS.filter((sc) => sc.id !== 'moses').map((sc) => btn(`data-mode="${sc.mode}" data-scenario="${sc.id}"`, `Scenario: ${sc.name}${onMap(sc.mode, sc.id)}`, `${sc.blurb} ${best(sc.id)}`)).join('')}
     ${btn('data-back class="back"', 'Back', 'To the main menu.')}
   </div>`;
+  // Every save in this browser, and a file from elsewhere.
+  const savesPage = (err = '') => `<div class="menu">
+    <div style="display:grid;gap:8px;max-height:min(52vh,420px);overflow:auto">${saves.map((sv) => saveRow(sv, `data-slot="${sv.slot.replace(/"/g, '&quot;')}"`, true)).join('') || '<span>Nothing saved in this browser yet.</span>'}</div>
+    <label class="file" style="display:block;background:#f2ecdf;border-radius:12px;padding:10px 14px;cursor:pointer;text-align:left"><b style="display:block">From a file</b><span style="color:#7d8696;font-size:12px">A city exported earlier as a .json file.</span><input type="file" id="bootImport" accept=".json,application/json" style="display:block;margin-top:6px;font:inherit;font-size:12px"></label>
+    ${err ? `<p class="err" style="margin:0;color:#b9483a;font-size:13px;font-weight:700">${err.replace(/</g, '&lt;')}</p>` : ''}
+    ${btn('data-back class="back"', 'Back', 'To the main menu.')}
+  </div>`;
   bootBody.innerHTML = front;
-  return new Promise((resolve) => bootBody.addEventListener('click', (e) => {
+  return new Promise((resolve) => {
+    bootBody.addEventListener('change', (e) => {
+      const input = e.target as HTMLInputElement;
+      if (input.id !== 'bootImport' || !input.files?.[0]) return;
+      importSave(input.files[0]).then((slot) => resolve({ slot }), (err: Error) => { bootBody.innerHTML = savesPage(err.message); });
+    });
+    bootBody.addEventListener('click', (e) => {
     const b = (e.target as HTMLElement).closest<HTMLElement>('button');
     if (!b) return;
-    if ('more' in b.dataset) bootBody.innerHTML = more();
+    if (b.dataset.delete) {
+      if (!confirm(`Delete "${b.dataset.name ?? b.dataset.delete}" from this browser? This cannot be undone.`)) return;
+      void deleteSave(b.dataset.delete).then(() => listSaves()).then((l) => { saves = l; bootBody.innerHTML = savesPage(); }, (err: Error) => { bootBody.innerHTML = savesPage(`Couldn't delete it: ${err.message}`); });
+    } else if ('saves' in b.dataset) bootBody.innerHTML = savesPage();
+    else if ('more' in b.dataset) bootBody.innerHTML = more();
     else if (b.dataset.map) { pick = b.dataset.map; bootBody.innerHTML = more(); }
     else if ('back' in b.dataset) bootBody.innerHTML = front;
     else resolve(b.dataset.slot ? { slot: b.dataset.slot } : { mode: b.dataset.mode, scenario: b.dataset.scenario, map: playsOnNewYork(b.dataset.mode ?? '', b.dataset.scenario) ? pick : 'region' });
-  }));
+    });
+  });
+}
+
+/** A save file picked by the player, checked (save.ts, parseSave) and kept in a slot of its own under its name. */
+async function importSave(f: File): Promise<string> {
+  const d = parseSave(await f.text());
+  d.name ||= f.name.replace(/\.json$/i, '');
+  const slot = newSlot();
+  await putSave(slot, d);
+  return slot;
 }
 let slot = params.get('load');
 /** A scenario to play on this map (the career always is one). */
@@ -709,8 +743,18 @@ if (mode === 'online') {
 }
 else if (slot) {
   const d = await getSave(slot).catch(() => null);
-  if (d) loadGame(d);
-  else { hud.onMessage('That save could not be found; starting a new game.', true); newGame(); }
+  if (!d) { hud.onMessage('That save could not be found; starting a new game.', true); newGame(); }
+  else {
+    try { loadGame(d); } catch (err) {
+      // (half loaded, the world is no use: say why, and go back to the menu from a fresh page)
+      try { sessionStorage.removeItem(RESUME_KEY); } catch { /* (no storage) */ }
+      console.error(err);
+      bootBody.innerHTML = `<div class="loading">That city could not be loaded.</div><p class="tag" style="margin:6px 0 14px">${String((err as Error)?.message ?? err).replace(/</g, '&lt;')}</p><div class="menu"><button data-menu class="go"><b>Back to the menu</b></button></div>`;
+      bootBody.querySelector('[data-menu]')!.addEventListener('click', () => { location.href = location.pathname; });
+      await new Promise(() => {}); // (stay here)
+    }
+    if (!(slot in AUTO_SLOTS)) hud.current = { slot, name: d.name ?? slot };
+  }
 } else {
   newGame();
   const sc = scenarioById(scenario ?? (mode === 'moses' ? 'moses' : null));
@@ -721,7 +765,8 @@ else if (slot) {
 }
 scenarioTick(false);
 const tut = tutorialAt as { x: number; y: number } | null; // (set by newGame)
-view.target = tut ? { x: tut.x + 100, y: tut.y } : mode === 'region' || mode === 'online' || mapId() === 'nyc' ? { ...DOWNTOWN } : mode === 'model' ? { ...(modelAt ?? MODEL_CITY) } : { x: 40, y: 0 };
+const loadedTown = tutorialTown as { x: number; y: number } | null; // (set by loadGame)
+view.target = tut ? { x: tut.x + 100, y: tut.y } : loadedTown ? { ...loadedTown } : mode === 'region' || mode === 'online' || mapId() === 'nyc' ? { ...DOWNTOWN } : mode === 'model' ? { ...(modelAt ?? MODEL_CITY) } : { x: 40, y: 0 };
 if (tut) new Tutorial(world, view);
 view.zoom = slot ? 600 : 330;
 // Back where you were looking: the camera is remembered in this browser for the online region and for each saved city
@@ -765,18 +810,29 @@ document.body.classList.remove('booting');
 boot.classList.add('gone');
 setTimeout(() => boot.remove(), 600);
 
-hud.saveGame = (s) => putSave(s, toSave(world, mode, clockNow()));
+/** Online, a copy of the region is kept to play alone, as The Region (on whichever map the server is). */
+const saveMode = () => (online ? 'region' : mode);
+hud.saveGame = async (s, name) => {
+  const slot = s ?? newSlot(), d = toSave(world, saveMode(), clockNow());
+  d.name = name;
+  await putSave(slot, d);
+  if (!online) hud.current = { slot, name };
+};
 hud.listSaves = listSaves;
+hud.deleteSave = deleteSave;
+hud.suggestName = () => `${(world.scenario && !online && scenarioById(world.scenario.id)?.name) || worldName(saveMode(), mapId())}, day ${Math.floor(clockNow() / 86400) + 1}`;
 hud.exportGame = () => {
-  const blob = new Blob([JSON.stringify(toSave(world, mode, clockNow()))], { type: 'application/json' });
+  const d = toSave(world, saveMode(), clockNow());
+  if (hud.current) d.name = hud.current.name;
+  const blob = new Blob([JSON.stringify(d)], { type: 'application/json' });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
-  a.download = `one-more-lane-${mode}-day${Math.floor(clockNow() / 86400) + 1}.json`;
+  a.download = `${(hud.current?.name ?? `one-more-lane-${saveMode()}-day${Math.floor(clockNow() / 86400) + 1}`).replace(/[\\/:*?"<>|]+/g, '-')}.json`;
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 };
 hud.importGame = (f) => {
-  f.text().then((txt) => putSave('import', JSON.parse(txt) as SaveData)).then(() => { location.search = '?load=import'; }, (err) => hud.onMessage(`Couldn't read that file: ${err}`, true));
+  importSave(f).then((slot) => { location.search = `?load=${encodeURIComponent(slot)}`; }, (err: Error) => hud.onMessage(`Couldn't load that file: ${err.message}`, true));
 };
 
 // ---- following a citizen: the worker says where they are; the camera keeps them in the middle
