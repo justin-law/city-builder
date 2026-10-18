@@ -35,7 +35,7 @@ export function highwayUturns(net: NetSnapshot): Uturn[] {
     if (degree.get(s.b) === 1) arrives.push(s);
     if (degree.get(s.a) === 1) departs.push(s);
   }
-  const reach = highwaySpacing(ROAD_TYPES.highway.lanes) * 2.2;
+  const gap = highwaySpacing(ROAD_TYPES.highway.lanes), reach = gap * 2.2 + 260; // (one side may end up to 260 m short of the other)
   const used = new Set<number>(), out: Uturn[] = [];
   for (const s of arrives) {
     const a = nodes.get(s.b)!, dir = unit(a.x - s.c2.x, a.y - s.c2.y);
@@ -45,9 +45,9 @@ export function highwayUturns(net: NetSnapshot): Uturn[] {
       const b = nodes.get(o.a)!, d = Math.hypot(b.x - a.x, b.y - a.y);
       const leave = unit(o.c1.x - b.x, o.c1.y - b.y);
       if (d < 1 || d >= bd || dir.x * leave.x + dir.y * leave.y > -0.7) continue; // (the other carriageway runs back the other way)
-      // Beside the end, not ahead of it or far behind.
-      const along = (b.x - a.x) * dir.x + (b.y - a.y) * dir.y;
-      if (Math.abs(along) > d * 0.6) continue;
+      // Beside the end, a carriageway apart across the road (one may stop short of the other).
+      const across = Math.abs((b.x - a.x) * dir.y - (b.y - a.y) * dir.x);
+      if (across < gap * 0.6 || across > gap * 1.5) continue;
       best = o; bd = d;
     }
     if (!best) continue;

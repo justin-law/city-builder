@@ -1,4 +1,4 @@
-import { bez, cubicLength, subCurve, type V2 } from '../net/geometry';
+import { bez, cubicLength, subCurve, tangent, type V2 } from '../net/geometry';
 import type { RoadNetwork, RSeg } from '../net/network';
 import { RATES } from './economy';
 
@@ -16,6 +16,29 @@ export const TRAM = {
 /** Roads a stop may stand on (and a tram or bus may run along): not highways or ramps. */
 export const transitRoad = (s: RSeg) => s.type !== 'highway' && s.type !== 'ramp';
 
+/** How far a station's middle stands from the edge of any road (its forecourt is 12 by 9 m, so it clears the kerb). */
+export const STATION_CLEAR = 8;
+
+/**
+ * Where a station put at p stands: at p if that is clear of every road, or else pushed out sideways from the
+ * road under it to the side p was on, onto the land beside the kerb. Null when no spot near p is clear (it
+ * would land on another road each way). Stations used to stand wherever they were clicked, so one clicked on
+ * a road stood in the middle of the carriageway; saved stations are drawn at this place too (render/transitMesh.ts).
+ */
+export function stationSite(net: RoadNetwork, p: V2): V2 | null {
+  let q = { x: p.x, y: p.y };
+  for (let tries = 0; tries < 4; tries++) {
+    const hit = net.nearestSeg(q, STATION_CLEAR - 0.6);
+    if (!hit) return { x: Math.round(q.x), y: Math.round(q.y) };
+    const t = tangent(net.cubic(hit.seg), hit.t), nx = t.y, ny = -t.x;
+    const side = (q.x - hit.pt.x) * nx + (q.y - hit.pt.y) * ny < 0 ? -1 : 1;
+    // (on the second try the other side of the road, in case the first side is another road too)
+    const s = tries === 1 ? -side : side, out = net.halfWidth(hit.seg) + STATION_CLEAR + 0.5;
+    q = { x: hit.pt.x + nx * s * out, y: hit.pt.y + ny * s * out };
+  }
+  return null;
+}
+
 /** Loop length through the stops, as the crow flies. */
 export function loopLength(stops: V2[]): number {
   let len = 0;
@@ -23,19 +46,46 @@ export function loopLength(stops: V2[]): number {
   return len;
 }
 
-/** How many vehicles a new line through these stops starts with, and what opening it costs (vehicles, plus track for a tram). */
-export function openLine(stops: V2[], tram: boolean, net?: RoadNetwork): { vehicles: number; cost: number; track: number } {
-  const len = loopLength(stops);
+/**
+ * The kinds of line: buses and trams in the traffic, and the subway under it. A subway's stations go anywhere (not
+ * on a road), its trains never meet a car, and people walk further to a station (see sim/traffic.ts).
+ *
+ * A railway is a subway line above ground: the same trains and timetable, on track laid between its stations
+ * (cheaper than tunnel, and it can be seen). The trains of either carry freight between the rail yards along the
+ * line, and to the rest of the country where the line runs off the edge of the map (see sim/supply.ts).
+ */
+export type Mode = 'bus' | 'tram' | 'metro' | 'rail';
+export const modeOf = (r: { tram?: boolean; metro?: boolean; rail?: boolean }): Mode => (r.rail ? 'rail' : r.metro ? 'metro' : r.tram ? 'tram' : 'bus');
+export const MODES: Record<Mode, { line: string; stop: string; one: string; many: string; walk: number }> = {
+  bus: { line: 'bus route', stop: 'stop', one: 'bus', many: 'buses', walk: 450 },
+  tram: { line: 'tram line', stop: 'stop', one: 'tram', many: 'trams', walk: 450 },
+  metro: { line: 'subway line', stop: 'station', one: 'train', many: 'trains', walk: 800 },
+  rail: { line: 'railway', stop: 'station', one: 'train', many: 'trains', walk: 800 },
+};
+
+/** How many vehicles a new line through these stops starts with, and what opening it costs (vehicles, plus track for a tram, stations and tunnel for a subway). */
+export function openLine(stops: V2[], mode: Mode | boolean, net?: RoadNetwork): { vehicles: number; cost: number; track: number } {
+  const m: Mode = mode === true ? 'tram' : mode === false ? 'bus' : mode, len = loopLength(stops);
+  if (m === 'rail') {
+    const vehicles = Math.max(2, Math.round(len / 2500)), track = Math.round(len * RATES.railTrack + stops.length * RATES.railStation);
+    return { vehicles, cost: vehicles * RATES.railTrain + track, track };
+  }
+  if (m === 'metro') {
+    const vehicles = Math.max(2, Math.round(len / 1800)), track = Math.round(len * RATES.metroTunnel + stops.length * RATES.metroStation);
+    return { vehicles, cost: vehicles * RATES.metroTrain + track, track };
+  }
+  const tram = m === 'tram';
   const vehicles = Math.max(2, Math.round(len / (tram ? TRAM.spacing : 700)));
   const track = tram ? Math.round((net ? pathLength(tramPath(net, stops)) : len * 1.25) * RATES.tramTrack) : 0;
   return { vehicles, cost: vehicles * (tram ? RATES.tram : RATES.bus) + track, track };
 }
 
+const asMode = (m: Mode | boolean | undefined): Mode => (m === true ? 'tram' : !m ? 'bus' : m);
 /** What one more vehicle on a line costs, and what each costs a day to run. */
-export const vehiclePrice = (tram?: boolean) => (tram ? RATES.tram : RATES.bus);
-export const vehiclePerDay = (tram?: boolean) => (tram ? RATES.tramPerDay : RATES.busPerDay);
-/** "bus"/"buses" or "tram"/"trams". */
-export const vehicleWord = (tram: boolean | undefined, n: number) => (tram ? (n === 1 ? 'tram' : 'trams') : n === 1 ? 'bus' : 'buses');
+export const vehiclePrice = (m?: Mode | boolean) => ({ bus: RATES.bus, tram: RATES.tram, metro: RATES.metroTrain, rail: RATES.railTrain })[asMode(m)];
+export const vehiclePerDay = (m?: Mode | boolean) => ({ bus: RATES.busPerDay, tram: RATES.tramPerDay, metro: RATES.metroPerDay, rail: RATES.railPerDay })[asMode(m)];
+/** "bus"/"buses", "tram"/"trams", "train"/"trains". */
+export const vehicleWord = (m: Mode | boolean | undefined, n: number) => (n === 1 ? MODES[asMode(m)].one : MODES[asMode(m)].many);
 
 const pathLength = (path: TramPiece[]) => path.reduce((m, p) => m + p.pts.reduce((a, q, k) => (k ? a + Math.hypot(q.x - p.pts[k - 1].x, q.y - p.pts[k - 1].y) : a), 0), 0);
 

@@ -152,7 +152,16 @@ frame at any zoom; 1.3 to 1.9 million triangles including ground shadows and
 
 ## 6. Coordinates
 
-- World units are **metres**. The map is 10 km × 10 km (`MAP_HALF`), centred on the origin.
+- World units are **metres**. The map is centred on the origin and spans ±`MAP_HALF`, which depends on
+  the map (`world/maps.ts`): the region is 10 km × 10 km, New York 40 km × 40 km (`world/nyc.ts`, 0.8
+  scale). `MAP_HALF` is set at run time, so nothing sized by the map is worked out at import: grids
+  over the map size themselves when first used, or follow `onMapResize` (config.ts).
+- Fields over the whole map (water, hills) are kept in 512 m tiles worked out on demand
+  (`world/tiles.ts`): a tile all one value (open sea, dry land, flat ground) is a single number. The
+  renderer builds water tiles as they come into view and draws one coarse (64 m) mesh of the whole
+  map from far away; road and lot chunks drop their lane markings and shadows from far away; the
+  trees' occupancy is kept in blocks made only where something is built. Road edits find the roads
+  near them through a grid index in `RoadNetwork` (`segsIn`), not by looking at every segment.
 - Simulation and network use 2D `(x, y)` with y pointing north. Three.js
   maps this to `(x, height, −y)`.
 - Elevation is in levels (0 = ground, 1 = 8 m, 2 = 16 m) and interpolated
@@ -172,16 +181,17 @@ src/
                        living (pollution, desirability, income, utilities), plots (land, influence
                        and each player's money), treasury (who earns and pays what online),
                        goals (town tiers and residents' requests), interchange, water (and
-                       terraforming), save (with migrations), undo, career, and the starting maps
+                       terraforming), outside (the ways off the map: sea lanes, the main line, air corridors, as data),
+                       save (with migrations), undo, career, and the starting maps
                        (demo = Sprawlville, oldCity = Old Harbor, region = The Region and its downtown)
-  sim/               traffic simulation: traffic.ts (the model), worker.ts (the browser's thread),
+  sim/               traffic simulation: traffic.ts (the model), supply.ts (stock, and the trucks' jobs: the supply chain), worker.ts (the browser's thread),
                        report.ts (what the sim reports to whoever draws it)
   online/            online play: commands (the rules, shared by browser and server), protocol
                        (messages, and the packed vehicle stream), client (connection, vehicle
                        slots), session (the browser's side: signing in, applying what arrives)
   render/            Three.js: view and camera, the look (toon.ts, shadows.ts), chunks, and a
                        mesh builder per thing (roads, bridges, buildings, vehicles, trees, water,
-                       signals, plots, pollution, demolition, urban paving)
+                       signals, plots, pollution, demolition, urban paving; freight: ships, planes and trains)
   input/             tools.ts: mouse, keyboard and touch, every building tool, live previews
   ui/                hud.ts: the HTML interface; minimap.ts
 server/              main.ts (the online server: one shared region, the built game, a WebSocket),

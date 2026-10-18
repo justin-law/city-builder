@@ -9,7 +9,8 @@ import type { V2 } from '../net/geometry';
  * net/lanes.ts) and growth (the high-rise ban, see growth.ts).
  */
 export const DISTRICT_CELL = 50;
-const COLS = Math.ceil((MAP_HALF * 2) / DISTRICT_CELL);
+/** Cells along each side (the map's size can change: see maps.ts). */
+const cols = () => Math.ceil((MAP_HALF * 2) / DISTRICT_CELL);
 
 export type PolicyId = 'freeTransit' | 'calming' | 'noTrucks' | 'noHighrise';
 export const POLICIES: Record<PolicyId, { name: string; blurb: string }> = {
@@ -41,12 +42,13 @@ export class Districts {
   version = 0;
 
   static cellOf(x: number, y: number): number {
-    const i = Math.floor((x + MAP_HALF) / DISTRICT_CELL), j = Math.floor((y + MAP_HALF) / DISTRICT_CELL);
-    return i < 0 || j < 0 || i >= COLS || j >= COLS ? -1 : j * COLS + i;
+    const i = Math.floor((x + MAP_HALF) / DISTRICT_CELL), j = Math.floor((y + MAP_HALF) / DISTRICT_CELL), n = cols();
+    return i < 0 || j < 0 || i >= n || j >= n ? -1 : j * n + i;
   }
   /** The middle of a cell. */
   static centre(cell: number): V2 {
-    return { x: -MAP_HALF + ((cell % COLS) + 0.5) * DISTRICT_CELL, y: -MAP_HALF + (Math.floor(cell / COLS) + 0.5) * DISTRICT_CELL };
+    const n = cols();
+    return { x: -MAP_HALF + ((cell % n) + 0.5) * DISTRICT_CELL, y: -MAP_HALF + (Math.floor(cell / n) + 0.5) * DISTRICT_CELL };
   }
 
   get(id: number): District | undefined {

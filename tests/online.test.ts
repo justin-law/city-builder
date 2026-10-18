@@ -1,4 +1,4 @@
-import { centreOf } from '../src/world/buildings';
+import { centreOf, isShop } from '../src/world/buildings';
 import { BUS_FLEET, N_FLEETS } from '../src/sim/fleets';
 import { zoneOf } from '../src/world/zoning';
 import { describe, expect, it } from 'vitest';
@@ -40,13 +40,16 @@ describe('online play', () => {
     expect(run(w, 'bob', { t: 'bulldoze', p: { x: -3750, y: 200 } }).text).toMatch(/not your land/);
     expect(run(w, 'bob', { t: 'zone', p: { x: -3735, y: 200 }, zone: 'res-low' }).text).toMatch(/not your land/);
     expect(run(w, 'ann', { t: 'zone', p: { x: -3750, y: 200 }, zone: 'res-low' }).ok).toBe(true);
-    expect(run(w, 'ann', { t: 'zone', p: { x: -3750, y: 200 }, zone: 'res-high' }).text).toMatch(/single-family/);
+    w.zoningRules = 'classic';
+    expect(run(w, 'ann', { t: 'zone', p: { x: -3750, y: 200 }, zone: 'res-high' }).text).toMatch(/single-family/); // (the old rules, kept as 'classic')
+    w.zoningRules = 'open';
+    expect(run(w, 'ann', { t: 'zone', p: { x: -3750, y: 200 }, zone: 'res-high' }).text).toMatch(/apartments/); // ('open' rules: any zone, any plot)
     expect(run(w, 'ann', { t: 'subdivide', p: { x: -3750, y: 200 } }).text).toMatch(/houses built/);
     // Nobody may remove the shared avenue, but anyone may widen it.
     expect(run(w, 'ann', { t: 'bulldoze', p: { x: -3300, y: 0 } }).text).toMatch(/shared/);
     expect(run(w, 'bob', { t: 'lanes', p: { x: -3300, y: 0 }, d: 1 }).ok).toBe(true);
-    // Only utilities can be placed by hand.
-    expect(run(w, 'ann', { t: 'place', kind: 'megamart', p: { x: -3750, y: 300 } }).ok).toBe(false);
+    // A big store may face her street (no road is too small for any zone); whether it fits is another matter.
+    expect(run(w, 'ann', { t: 'place', kind: 'megamart', p: { x: -3750, y: 300 } }).text).not.toMatch(/avenue|stroad|small shops/);
   });
 
   it('fills zoned land steadily, and says what a zone will get on that road', () => {
@@ -59,24 +62,24 @@ describe('online play', () => {
     run(w, 'ann', { t: 'road', c: straight({ x: -1700, y: 250 }, { x: -1540, y: 250 }), type: 'street', level: 0, bridge: 'auto' });
     expect(run(w, 'ann', { t: 'zone', p: { x: -1700, y: 120 }, zone: 'res-low' }).text).toMatch(/Homes go up/);
     expect(run(w, 'ann', { t: 'zone', p: { x: -1700, y: 350 }, zone: 'res-med' }).ok).toBe(true);
-    expect(run(w, 'ann', { t: 'zone', p: { x: -1620, y: 250 }, zone: 'commercial' }).text).toMatch(/only small shop rows/);
-    expect(run(w, 'ann', { t: 'zone', p: { x: -1620, y: 250 }, zone: 'industrial' }).text).toMatch(/nothing will build on a street/);
-    run(w, 'ann', { t: 'zone', p: { x: -1620, y: 250 }, zone: 'commercial' });
-    expect(run(w, 'ann', { t: 'zone', p: { x: -1300, y: 20 }, zone: 'commercial' }).ok).toBe(false); // not her land
+    expect(run(w, 'ann', { t: 'zone', p: { x: -1620, y: 250 }, zone: 'com-med' }).text).toMatch(/Shops and small offices open/);
+    expect(run(w, 'ann', { t: 'zone', p: { x: -1620, y: 250 }, zone: 'industrial' }).text).toMatch(/Warehouses and factories come/);
+    run(w, 'ann', { t: 'zone', p: { x: -1620, y: 250 }, zone: 'com-med' });
+    expect(run(w, 'ann', { t: 'zone', p: { x: -1300, y: 20 }, zone: 'com-med' }).ok).toBe(false); // not her land
 
     // The server's rhythm: a pulse every ten game minutes. Two game hours (eight real minutes) of them.
     let drivers = 0;
     for (const b of w.buildings.values()) drivers += b.households * 1.3;
-    const inp = { drivers, employed: drivers * 0.8, speed: 20 / 3.6, approval: 60, segVolume: new Map<number, number>() };
+    const inp = { drivers, employed: drivers * 0.8, approval: 60, segVolume: new Map<number, number>() };
     const homes = () => [...w.buildings.values()].filter((b) => b.kind === 'house' || b.kind === 'rowhouse').length;
     w.growth.hour(8, inp);
     w.growth.pulse(inp, 1 / 6);
     expect(homes()).toBeGreaterThan(0); // something within the first pulse
     for (let k = 0; k < 11; k++) w.growth.pulse(inp, 1 / 6);
     expect(homes()).toBeGreaterThan(8);
-    expect([...w.buildings.values()].some((b) => b.kind === 'shops')).toBe(true);
+    expect([...w.buildings.values()].some((b) => !downtown.has(b.id) && isShop(b.kind))).toBe(true); // (a shop row, or since any zone works on a street, a strip mall or a gas station)
     // All of it on Ann's plot.
-    for (const b of w.buildings.values()) if (!downtown.has(b.id) && (b.kind === 'house' || b.kind === 'rowhouse' || b.kind === 'shops')) expect(w.plots!.as('ann').owns(centreOf(b))).toBe(true);
+    for (const b of w.buildings.values()) if (!downtown.has(b.id) && (b.kind === 'house' || b.kind === 'rowhouse' || isShop(b.kind))) expect(w.plots!.as('ann').owns(centreOf(b))).toBe(true);
   });
 
   it("leaves the streets to the plot's owner, finds the free frontage in a full town, and can say why a road is idle", () => {
@@ -88,7 +91,7 @@ describe('online play', () => {
     expect(run(w, 'ann', { t: 'zone', p: { x: -3750, y: 20 }, zone: 'res-low' }).ok).toBe(true);
     let drivers = 0;
     for (const b of w.buildings.values()) drivers += b.households * 1.3;
-    const inp = { drivers, employed: drivers * 0.8, speed: 20 / 3.6, approval: 60, segVolume: new Map<number, number>() };
+    const inp = { drivers, employed: drivers * 0.8, approval: 60, segVolume: new Map<number, number>() };
     const segs = w.net.segs.size;
     const go = (pulses: number) => { for (let k = 0; k < pulses; k++) { if (k % 6 === 0) w.growth.hour(8 + ((k / 6) % 10), inp); w.growth.pulse(inp, 1 / 6); } };
     go(90);
@@ -104,7 +107,7 @@ describe('online play', () => {
     const street = w.net.nearestSeg({ x: -3750, y: 250 }, 5)!.seg;
     const homes = () => [...w.buildings.values()].filter((b) => b.access?.seg === street.id).length;
     go(6); // four real minutes
-    expect(homes()).toBeGreaterThan(5);
+    expect(homes()).toBeGreaterThanOrEqual(4); // (4 to 7, depending on the draw: measured over a dozen)
     expect(w.growth.frontageReport(street).some((f) => /Homes are going up|Full/.test(f.note))).toBe(true);
   });
 

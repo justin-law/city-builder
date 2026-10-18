@@ -1,0 +1,75 @@
+/**
+ * A number at every point of a square grid over the map (water depth, hill height), kept in square
+ * tiles of TILE x TILE points. A tile is only worked out the first time something asks about it, and a
+ * tile that is all one value (open sea, dry land, flat ground) is kept as that one number. Memory and
+ * set-up time grow with the coastline and with what has been built, not with the area of the map: the
+ * 40 km New York map has 6,000 tiles, and most of them are never more than a number.
+ */
+export const TILE = 64;
+const SHIFT = 6, MASK = TILE - 1;
+
+/** Work out one tile: its values row by row (TILE * TILE of them), or a single number when they are all alike. */
+export type TileSource = (tx: number, ty: number) => Float32Array | number;
+
+export class TiledField {
+  /** Tiles along each side. */
+  readonly across: number;
+  private readonly tiles: (Float32Array | number | undefined)[];
+  /** 1 where the tile's array belongs to this field (a copy it may write to), 0 where it may be shared. */
+  private readonly own: Uint8Array;
+
+  /** `n` grid points along each side; `source` works a tile out when it is first needed. */
+  constructor(readonly n: number, private readonly source: TileSource) {
+    this.across = Math.ceil(n / TILE);
+    this.tiles = new Array(this.across * this.across);
+    this.own = new Uint8Array(this.across * this.across);
+  }
+
+  /** A tile: its array, or the one value it has everywhere. */
+  tile(tx: number, ty: number): Float32Array | number {
+    const k = ty * this.across + tx;
+    let t = this.tiles[k];
+    if (t === undefined) t = this.tiles[k] = this.source(tx, ty);
+    return t;
+  }
+
+  /** Has this tile been worked out yet? */
+  ready(tx: number, ty: number): boolean {
+    return this.tiles[ty * this.across + tx] !== undefined;
+  }
+
+  /** The value at grid point (i, j); both must be on the grid. */
+  get(i: number, j: number): number {
+    const t = this.tile(i >> SHIFT, j >> SHIFT);
+    return typeof t === 'number' ? t : t[((j & MASK) << SHIFT) | (i & MASK)];
+  }
+
+  /** A tile this field may write to: on the first write it gets an array of its own. */
+  writable(tx: number, ty: number): Float32Array {
+    const k = ty * this.across + tx, t = this.tile(tx, ty);
+    if (this.own[k]) return t as Float32Array;
+    const a = typeof t === 'number' ? new Float32Array(TILE * TILE).fill(t) : t.slice();
+    this.tiles[k] = a;
+    this.own[k] = 1;
+    return a;
+  }
+
+  /** Set grid point (i, j). */
+  set(i: number, j: number, v: number): void {
+    this.writable(i >> SHIFT, j >> SHIFT)[((j & MASK) << SHIFT) | (i & MASK)] = v;
+  }
+
+  /** The tiles worked out so far that are not all one value, as [tx, ty]. */
+  varied(): [number, number][] {
+    const out: [number, number][] = [];
+    this.tiles.forEach((t, k) => { if (t !== undefined && typeof t !== 'number') out.push([k % this.across, Math.floor(k / this.across)]); });
+    return out;
+  }
+
+  /** How many tiles have been worked out, and how many of those needed an array (for the numbers on the admin page and in tests). */
+  get counts(): { ready: number; arrays: number; total: number } {
+    let ready = 0, arrays = 0;
+    for (const t of this.tiles) if (t !== undefined) { ready++; if (typeof t !== 'number') arrays++; }
+    return { ready, arrays, total: this.tiles.length };
+  }
+}

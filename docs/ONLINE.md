@@ -17,7 +17,15 @@ serves the game itself, so that one address is all players need.
 - `PORT` sets the port (default 8787).
 - `DATA_DIR` sets where the world is saved (default `./data`). The file is
   `region.json`; delete it to start a fresh region.
-- `GET /health` reports players online, buildings, vehicles and step time.
+- `WORLD_MAP` picks the map for a new world: `region` (the 10 km region, the
+  default) or `nyc` (New York, 40 km: see "New York, and one world for many
+  players" below). A saved world stays on the map it was made on: to switch
+  a server to New York, move its `region.json` away and start it with
+  `WORLD_MAP=nyc`.
+- `GET /health` reports players online, the map, buildings, vehicles, the
+  simulation step, and what a tick costs (`tickMs` smoothed, `tickMaxMs` the
+  worst in the last ten seconds, `sendMs` the part spent sending, `syncMs`
+  the rebuild after edits), memory, and bytes sent to each player.
 - `GET /debug` reports what the growth model sees: demand, how much frontage
   is zoned and free per zone, building counts, utilities. No player ids.
 
@@ -135,6 +143,96 @@ Serverless and static hosts will not: the simulation has to keep running.
 - **Goals** (`src/world/goals.ts`): tiers and requests are worked out on the
   server once a game hour for the players who are connected.
 
+## New York, and one world for many players
+
+One server, one persistent world, everybody in it. The New York map
+(`src/world/nyc.ts`) is 40 km a side: sixteen times the region, at 0.8 scale
+(a game metre is 1.25 m on the ground, so it covers about 50 x 50 km: Newark
+to the Nassau line, the Lower Bay and the Rockaways to Yonkers and New
+Rochelle). The land is traced from the real shorelines; the Harlem River,
+the Kills and the lower East River are cut through as channels so they are
+always navigable. A new New York world starts with Midtown built as
+downtown and ten regional avenues nobody owns (Broadway, crosstown to
+Newark and to Jamaica, Brooklyn and the Narrows to Staten Island and the
+Jersey shore, the Bronx, the Whitestone, the Jersey waterfront), bridging
+the rivers. New players start on a plot touching one of them; open water
+cannot be claimed. It plays alone too: Other game modes, New York, alone.
+
+**Ships from beyond the map**: `seaEntries()` in `src/world/maps.ts` lists
+where the open sea reaches the map's edge, with a heading into the map:
+for New York the Ambrose Channel (Lower Bay), the Atlantic off the
+Rockaways, Long Island Sound and Raritan Bay; for the region, the sea along
+its east edge. From every entry, water a ship can float in
+(`waterDepth > 20`) reaches the Upper Bay, Port Newark, the Hudson piers,
+the East River and Jamaica Bay (tested in `tests/nyc.test.ts`). The cargo
+ports' ships use them: they are the sea links of `src/world/outside.ts`, and
+on a map this big the way in is found on the coarse 64 m copy of the water.
+
+**What each player is sent** (`src/online/interest.ts`):
+
+- the map is cut into 1 km chunks; a player is sent the buildings and road
+  speeds of the chunks round their view (a margin of 1.5 km or half the
+  view), and forgets chunks once they are 3.5 km past it. Nobody is sent
+  more than 24 km a side at once;
+- vehicles are bucketed by 500 m cell once a tick, so finding the ones in a
+  player's view costs the vehicles there, not every vehicle in the world;
+- the road network is sent whole once, then as deltas (the segments and
+  junctions that changed), with a check so a browser that got out of step
+  asks for it whole again;
+- the same message to everyone is turned into text once; the list of
+  players is sent at most twice a second, and lists those here and those
+  who hold land, not every guest who ever looked in.
+
+**Edits**: rebuilding the simulation after an edit (the lane graph and the
+drivers) still costs in proportion to the whole world: about half a second
+on the busy test world below. So edits are gathered up: after a rebuild that
+took t ms the next waits up to 4t (three seconds at most), and one rebuild
+takes everybody's edits since. Finding the roads near an edit uses a grid
+index (`RoadNetwork.segsIn`), so the edit itself costs the same on any map.
+
+**Persistence** is as before: one `region.json`, saved ten seconds after a
+change, every five minutes, at the end of each game day and on shutdown; it
+records its map, so a restart comes back to the same world.
+
+### Measured
+
+`scripts/seed-nyc.mts` builds a New York world with 60 towns spread over the
+map (15,800 buildings, 23,000 drivers); `scripts/load-test.mts` connects
+guests that look about the map, half of them laying a street every 15
+seconds or so. `SYNC=all` runs the server the old way (everything to
+everyone, every vehicle checked for every player, every edit rebuilt at
+once) for comparison. One machine (the development laptop), server and
+players together:
+
+| Players (half building) | Sync | Tick, average | Tick, worst | Sending, per tick | Sent to each player | Server memory |
+|---|---|---|---|---|---|---|
+| 50 (25) | before: everything to everyone | 244 ms | 1,657 ms | 7 ms | 607 KB/s | 956 MB |
+| 50 (25) | interest | 67 ms | 1,378 ms | 6 ms | 16 KB/s | 786 MB |
+| 150 (75) | interest | 73 ms | 1,669 ms | 10 ms | 17 KB/s | 825 MB |
+
+Players only looking about (no edits, so no rebuilds):
+
+| Players | Sync | Tick, average | Tick, worst | Sending, per tick | Sent to each player | Server memory |
+|---|---|---|---|---|---|---|
+| 50 | interest | 14 ms | 259 ms | 5 ms | 9 KB/s | 425 MB |
+| 150 | interest | 19 ms | 362 ms | 10 ms | 8 KB/s | 494 MB |
+| 300 | interest | 29 ms | 571 ms | 18 ms | 9 KB/s | 604 MB |
+| 150 | everything to everyone | 48 ms | 542 ms | 38 ms | 655 KB/s | 668 MB |
+
+A tick has 100 ms. The simulation step itself is 4 to 7 ms for the 23,000
+drivers whatever the number of players; what a player costs is what they are
+sent, about 0.06 ms a tick each. The worst ticks are the rebuilds after edits
+(above). Before the player list was fixed, 300 players joining at once ran the
+server out of memory (every arrival sent every player the list of everyone who
+had ever played).
+
+In the browser (the same laptop), the new renderer on New York against the
+old one on a 40 km map: ready in 2.8 s (5.3 s before; the old one built all
+2,575 water tiles at the start), 400 MB of memory (568 MB), and zoomed right
+out over the whole map 458 draw calls and 2.5 ms a frame (2,360 calls and
+8.3 ms, 40 ms at the 90th percentile). Close up it is 1 to 2 ms a frame either
+way.
+
 ## To do
 
 The ordered plan is in `docs/ROADMAP.md` (milestones M4 to M8); bugs are in
@@ -144,7 +242,10 @@ The ordered plan is in `docs/ROADMAP.md` (milestones M4 to M8); bugs are in
 - Upzoning petitions.
 - Balancing the online economy and the goals with real players.
 - Chat, moderation and rate limits before opening it to strangers.
-- Rebuilding only the part of the lane graph an edit touches.
+- Rebuilding only the part of the lane graph an edit touches (and the drivers
+  only for the buildings that changed), or running the simulation in a worker
+  thread: the rebuild after an edit is the one cost that still grows with the
+  world (see "Edits" above).
 
 ## What this version does not do
 
@@ -153,7 +254,8 @@ The ordered plan is in `docs/ROADMAP.md` (milestones M4 to M8); bugs are in
 - **No chat, no moderation, no rate limits** beyond sign-in. Fine among
   friends; not ready for strangers.
 - Road edits pause traffic for a moment while the lane graph is rebuilt, and
-  that pause grows with the size of the region.
+  that pause grows with the size of the world (half a second on a busy New
+  York); edits made close together share one rebuild.
 
 ## Connector roads
 

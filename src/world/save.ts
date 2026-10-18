@@ -4,12 +4,13 @@ import { mergeOverlaps } from './overlaps';
 import { attachRamps } from '../net/auxLanes';
 import { Career } from './career';
 import type { World, BusRoute } from './world';
+import { isMapId, mapId, setMap, type MapId } from './maps';
 
 /**
  * Save games: the whole world as versioned JSON. Drivers are not saved; they
  * wake up at home and pick up their schedules at the saved time of day.
  */
-export const SAVE_VERSION = 7;
+export const SAVE_VERSION = 9;
 /**
  * How to bring an older save up to date, one version at a time: MIGRATIONS[n]
  * turns a version-n save into version n + 1. When the format changes, raise
@@ -17,6 +18,11 @@ export const SAVE_VERSION = 7;
  * file on the server) still load.
  */
 const MIGRATIONS: Record<number, (d: SaveData) => void> = {
+  // 8 -> 9: worlds are on a map (maps.ts): the 10 km region, or New York. Everything saved before was the region.
+  8: (d) => { d.map = 'region'; },
+  // 7 -> 8: commercial zoning split by density. The one commercial zone becomes 'com-med' (shops, strip malls
+  // and big boxes, as it was; small offices may come too); 'com-low' (corner shops) and 'com-high' (the CBD) are new.
+  7: (d) => { for (const s of d.net.segs) for (const k of ['l', 'r'] as const) if (s.zones?.[k] === 'commercial') s.zones[k] = 'com-med'; },
   // 6 -> 7: hills (world.hills), districts with policies (world.districts) and tram lines (routes[].tram) arrived.
   // All are optional when read: an older save simply has none.
   6: () => {},
@@ -49,6 +55,8 @@ export function migrate(d: SaveData): SaveData {
 
 export interface SaveData {
   version: number;
+  /** The map the world is on (maps.ts). */
+  map: MapId;
   mode: string;
   clock: number;
   savedAt: number;
@@ -63,7 +71,7 @@ export interface SaveData {
 
 export function toSave(w: World, mode: string, clock: number): SaveData {
   return {
-    version: SAVE_VERSION, mode, clock, savedAt: Date.now(),
+    version: SAVE_VERSION, map: mapId(), mode, clock, savedAt: Date.now(),
     net: w.net.snapshot(),
     buildings: [...w.buildings.values()],
     routes: w.routes,
@@ -77,6 +85,8 @@ export function toSave(w: World, mode: string, clock: number): SaveData {
 /** Load a save into a fresh world. */
 export function fromSave(d: SaveData, w: World): void {
   migrate(d);
+  if (!isMapId(d.map)) throw new Error(`This save is on a map this build does not know (${String(d.map)}).`);
+  setMap(d.map); // (before anything else: the world's grids and its terraforming are the map's)
   w.net = RoadNetwork.fromSnapshot(d.net);
   w.buildings = new Map(d.buildings.map((b) => [b.id, b]));
   setNextBuildingId(Math.max(0, ...d.buildings.map((b) => b.id)) + 1);

@@ -1,14 +1,23 @@
-import { SERVICE } from '../sim/fleets';
 import { cubicLength } from '../net/geometry';
 import { TUNNEL_RAMP } from '../net/bridges';
 import { waterDepth } from './water';
+import { seaRoute } from './outside';
 import { onHill } from './hills';
 import { add, bez, dist, mul, right, tangent, type Cubic, type V2 } from '../net/geometry';
 import type { RoadNetwork, RSeg } from '../net/network';
 import { ROAD_TYPES } from '../net/roadTypes';
+import { fillLot } from './lotfill';
+import { cemeteryLayout, fireLayout, hospitalLayout, policeLayout } from './layouts/civic';
+import { AWNINGS, BRICK, canopy, COPING, CORNICE, dock, FENCE, FRONT_DOORS, GARAGE_DOOR, HOUSE_COLORS, laneSpot, localPoint, localSpace, parkCars, POOL, REAL_ROOFS, REAL_WALLS, ROOF_COLORS, stallRows, turn, underground } from './layoutParts';
+import { amusementLayout, cinemaLayout, parkLayout, sportsLayout, stadiumLayout } from './layouts/leisure';
+import { shopsLayout, smallOfficeLayout, storefrontLayout, walkupLayout } from './layouts/mainStreet';
+import { airportLayout, collegeLayout, datacenterLayout, farmLayout, forestryLayout, hydroLayout, incineratorLayout, mineLayout, primaryLayout, railyardLayout, recyclingLayout, seaportLayout, sewageLayout, solarLayout, windLayout } from './layouts/outskirts';
+import { factoryLayout, landfillLayout, officeLayout, powerLayout, warehouseLayout, waterworksLayout } from './layouts/workplaces';
+export { bayLength, landfillDocks } from './layouts/civic';
 
 export type BuildingKind = 'house' | 'rowhouse' | 'apartments' | 'megamart' | 'office' | 'tower' | 'strip' | 'shops' | 'burger' | 'gas' | 'school' | 'warehouse' | 'factory' | 'power' | 'waterworks' | 'landfill' | 'smalloffice' | 'storefront' | 'walkup' | 'police' | 'fire' | 'hospital' | 'cemetery' | 'park' | 'sportsfield' | 'stadium' | 'cinema' | 'amusement' | 'parking' | 'parkinglarge' | 'garage'
-  | 'sewage' | 'wind' | 'solar' | 'hydro' | 'recycling' | 'incinerator' | 'primary' | 'college' | 'farm';
+  | 'sewage' | 'wind' | 'solar' | 'hydro' | 'recycling' | 'incinerator' | 'primary' | 'college' | 'farm' | 'datacenter'
+  | 'mine' | 'forestry' | 'seaport' | 'railyard' | 'airport';
 
 /** Utilities: power (from coal, wind, sun or a river), water, sewage and waste works. Built by players, not by developers. */
 const UTILITY_KINDS = new Set<BuildingKind>(['power', 'wind', 'solar', 'hydro', 'waterworks', 'sewage', 'landfill', 'recycling', 'incinerator']);
@@ -18,6 +27,8 @@ export const isSchool = (k: BuildingKind) => k === 'primary' || k === 'school' |
 
 /** Industry: where the trucks live. */
 export const isIndustry = (k: BuildingKind) => k === 'warehouse' || k === 'factory';
+/** The ways in and out of the map, for people and freight: ports, rail yards and airports. Built by players. */
+export const isTerminal = (k: BuildingKind) => k === 'seaport' || k === 'railyard' || k === 'airport';
 
 /** Homes of any kind. */
 export const isHome = (k: BuildingKind) => k === 'house' || k === 'rowhouse' || k === 'apartments' || k === 'walkup';
@@ -28,10 +39,28 @@ export const isCityBlock = (k: BuildingKind) => k === 'tower' || k === 'apartmen
 /** The small ones that fill a city street between them. */
 export const isCityInfill = (k: BuildingKind) => k === 'rowhouse' || k === 'shops' || k === 'smalloffice' || k === 'storefront' || k === 'walkup';
 /** Kinds that take whatever lot size they are given (see planBuilding's `size`), and the range they come in. */
-export const FLEXIBLE: Partial<Record<BuildingKind, { minW: number; maxW: number; minD: number }>> = {
+export const FLEXIBLE: Partial<Record<BuildingKind, { minW: number; maxW: number; minD: number; maxD?: number }>> = {
   storefront: { minW: 10, maxW: 40, minD: 13 }, walkup: { minW: 12, maxW: 40, minD: 19 },
   house: { minW: 12, maxW: 18, minD: 32 }, // (a house on a narrow lot is a smaller house: see houseLayout)
+  farm: { minW: 140, maxW: 420, minD: 120, maxD: 360 }, // (from a smallholding to a big spread: see FARM_SIZES)
 };
+
+/**
+ * City kinds that growth may build on a bigger lot than their standard one, to fill a block (see deepLot in
+ * infill.ts): up to these sizes, wide enough to take the frontage between two neighbours and deep enough to
+ * meet the lots from the street behind. The layout is drawn at its usual size and the rest of the lot built on
+ * (see lotfill.ts).
+ */
+export const DEEP: Partial<Record<BuildingKind, { maxW: number; maxD: number }>> = {
+  tower: { maxW: 72, maxD: 72 }, apartments: { maxW: 66, maxD: 66 },
+  shops: { maxW: 52, maxD: 50 }, smalloffice: { maxW: 52, maxD: 56 },
+  storefront: { maxW: 40, maxD: 46 }, walkup: { maxW: 40, maxD: 46 },
+};
+
+/** The sizes a farm comes in (w x d, metres), biggest first: growth takes the biggest that fits the land. */
+export const FARM_SIZES: { w: number; d: number }[] = [{ w: 420, d: 360 }, { w: 320, d: 280 }, { w: 230, d: 200 }, { w: 140, d: 120 }];
+/** How many times a smallholding's area a farm covers (its jobs and its income go with it). */
+export const farmScale = (b: { w: number; d: number }) => (b.w * b.d) / (KINDS.farm.w * KINDS.farm.d);
 
 export interface Space {
   x: number;
@@ -44,16 +73,7 @@ export interface Space {
   truck?: 1 | 2;
 }
 
-/** A loading dock at lot position (u, v): the truck backs in, nose towards the road. */
-function dock(b: Building, u: number, v: number, kind: 1 | 2): void {
-  b.spaces.push({ ...localSpace(b, u, v, -1), truck: kind });
-}
 
-/** n parking spaces underground (or inside a garage), entered at lot position (u, v). */
-function underground(b: Building, n: number, u: number, v: number): void {
-  const sp = localSpace(b, u, v, 1);
-  for (let k = 0; k < n; k++) b.spaces.push({ ...sp, hidden: true });
-}
 
 /**
  * Entrance to an underground garage at (u, v), cars driving in towards +v: a
@@ -163,9 +183,6 @@ interface KindInfo {
   layout(b: Building, rnd: () => number, seed: number): void;
 }
 
-// Suburban siding and shingles.
-const HOUSE_COLORS = ['#fff4dc', '#ffe39a', '#ffffff', '#bfe3ff', '#ffd2b8', '#cdf0b8', '#f7c8e0', '#9ed8e8', '#ffeec8', '#e8e0ff'];
-const ROOF_COLORS = ['#d8382c', '#2c6fd0', '#1f8a6a', '#7a3fb0', '#454b5a', '#c25a1c', '#2b4f8f'];
 const FLOWERS = ['#ff3b6b', '#ffd21a', '#ff8c1a', '#c84bff', '#ff5fd0', '#ffffff'];
 const DRIVEWAY = '#c9c3b6';
 
@@ -186,21 +203,7 @@ function rooftop(b: Building, rnd: () => number, u: number, v: number, w: number
   if (rnd() < 0.35) b.blocks.push({ u: u + w * 0.2, v: v - d * 0.2, w: 0.6, d: 0.6, h: 10 + rnd() * 12, y0: y, color: '#c8c8c0', plain: true }); // antenna
 }
 
-const BRICK = ['#a8553f', '#b86b4a', '#8e4a3a', '#c9a77c', '#d9cdb5', '#9a6b52', '#c4b49a'];
-const CORNICE = ['#e8e2d4', '#d9cdb5', '#5a5248', '#efe9dc'];
-const PARKED = ['#d8d8d8', '#2a2a2e', '#f4f4f0', '#8a8f96', '#b83a32', '#2f4f8f', '#5a6470', '#e0d6c0'];
 
-/** Static parked cars on a lot's stalls (or a garage deck at height y): pure scenery. */
-function parkCars(b: Building, rnd: () => number, from: number, fill: number, y = 0): void {
-  for (let i = from; i < b.spaces.length; i++) {
-    if (rnd() > fill) continue;
-    const s = b.spaces[i];
-    // Back into lot coordinates: spaces store world positions, blocks want (u, v).
-    const dx = s.x - b.ox, dy = s.y - b.oy;
-    const u = dx * b.ux + dy * b.uy, v = dx * b.vx + dy * b.vy;
-    b.blocks.push({ u, v, w: 1.9, d: 4.4, h: 1.4, y0: y, color: PARKED[(rnd() * PARKED.length) | 0], plain: true });
-  }
-}
 
 /**
  * Downtown filler between the towers, as in real American downtowns: old brick
@@ -257,9 +260,9 @@ function downtownFiller(b: Building, rnd: () => number, force?: boolean): boolea
     b.jobs = 15;
     return true;
   }
-  if (r < 0.5) { // surface lot
-    const n = b.spaces.length;
-    stallRows(b, -b.w / 2 + 2, b.w / 2 - 2, 2, b.d - 2);
+  if (r < 0.5) { // surface lot (a standard lot's worth at most: on a deeper one, the back of the lot is built on, see lotfill.ts)
+    const n = b.spaces.length, pw = Math.min(b.w, KINDS.tower.w), pd = Math.min(b.d, KINDS.tower.d);
+    stallRows(b, -b.w / 2 + 2, -b.w / 2 + pw - 2, 2, pd - 2);
     parkCars(b, rnd, n, 0.7);
     b.blocks.push({ u: -b.w / 2 + 5, v: 3.5, w: 2.4, d: 2.4, h: 2.6, color: '#e8e2d4', roof: 'flat', plain: true }); // pay booth
     b.jobs = 4;
@@ -677,13 +680,7 @@ function apartmentLayout(b: Building, rnd: () => number): void {
   garageRamp(b, -10, 1);
   underground(b, b.households, -10, 1);
 }
-const GARAGE_DOOR = '#ece8dd', FRONT_DOORS = ['#6b3f2a', '#2f4a6b', '#7a2a2a', '#2e5a3e'];
 
-// Real suburbs (satellite views of Plano, Frisco): grey and brown shingle hip roofs, a few colourful ones.
-const REAL_ROOFS = ['#5d5a57', '#6e655c', '#4f4c4a', '#7a6a5a', '#5b5f66', '#8a7560', '#45494f'];
-// Brick, stone and stucco: most Texas tract homes.
-const REAL_WALLS = ['#e6d2aa', '#c0674c', '#cf9468', '#f0e4c8', '#d4ccbd', '#f7f3ea', '#bccaa6', '#a8553f'];
-const FENCE = '#a9825a', POOL = '#3fb8ea', COPING = '#e8e2d4';
 
 /**
  * A suburban house, modelled on satellite views of Sun Belt suburbs: a big
@@ -749,45 +746,10 @@ function houseLayout(b: Building, rnd: () => number): void {
   if (rnd() < 0.55) b.trees.push({ u: -gs * (b.w / 2 - 3), v: 1.2, s: 0.7 + rnd() * 0.3 }); // street tree
 }
 
-/** Rows of parking stalls filling a rectangle, cars nose-in, aisles between double rows. */
-const ISLAND = '#5d9e3c';
 
-function stallRows(b: Building, u0: number, u1: number, v0: number, v1: number): void {
-  const stallW = 2.7, stallD = 5.5, aisle = 7;
-  b.paved.push({ u: (u0 + u1) / 2, v: (v0 + v1) / 2, w: u1 - u0, d: v1 - v0, stalls: true });
-  const big = u1 - u0 > 30; // big lots get planted islands every ten stalls, as city codes require
-  let v = v0 + 1;
-  let facing = 1;
-  while (v + stallD <= v1 - 0.5) {
-    let k = 0;
-    for (let u = u0 + 1 + stallW / 2; u <= u1 - 1 - stallW / 2; u += stallW, k++) {
-      if (big && k % 11 === 5) {
-        b.blocks.push({ u, v: v + stallD / 2, w: stallW - 0.3, d: stallD - 0.3, h: 0.25, color: ISLAND, plain: true });
-        (b.trees ??= []).push({ u, v: v + stallD / 2, s: 0.8 });
-        continue;
-      }
-      b.spaces.push(localSpace(b, u, v + stallD / 2, facing));
-    }
-    v += stallD;
-    if (facing === 1) { v += aisle; facing = -1; } else facing = 1;
-    if (facing === -1 && v + stallD > v1 - 0.5) break;
-  }
-}
 
-function localPoint(b: Building, u: number, v: number): V2 {
-  return { x: b.ox + b.ux * u + b.vx * v, y: b.oy + b.uy * u + b.vy * v };
-}
 
-/** A car position with an arbitrary heading (du, dv) in the lot frame. */
-function laneSpot(b: Building, u: number, v: number, du: number, dv: number): Space {
-  const p = localPoint(b, u, v);
-  return { x: p.x, y: p.y, a: Math.atan2(b.uy * du + b.vy * dv, b.ux * du + b.vx * dv) };
-}
 
-function localSpace(b: Building, u: number, v: number, facing: number): Space {
-  const p = localPoint(b, u, v);
-  return { x: p.x, y: p.y, a: Math.atan2(b.vy * facing, b.vx * facing) };
-}
 
 /**
  * A suburban high school, as seen from above anywhere in Texas: a sprawling
@@ -831,7 +793,6 @@ function schoolLayout(b: Building, rnd: () => number): void {
 // ---- commercial variety
 
 const STORE_FRONTS = ['#e05a47', '#f2b134', '#4a9b7f', '#8a63c9', '#e8e2d0', '#3f8fd0', '#d9c7a0', '#c46d5e', '#7a9c8e', '#f07ab0'];
-const AWNINGS = ['#c0392b', '#1f6fb2', '#2e8b57', '#f2b134', '#6b3fa0', '#ffffff'];
 const MALL_NAMES: [string, string, string][] = [
   ['STRIP-O-RAMA', '#e05a47', '#fff6e0'], ['PARKWAY CROSSING', '#2f4f8f', '#ffffff'], ['PLAZA DEL SPRAWL', '#c46d5e', '#fff3d6'],
   ['OAK HOLLOW CENTER', '#2e6b4f', '#f4efe0'], ['SIXLANE SQUARE', '#4a4e5c', '#ffd23f'],
@@ -916,8 +877,6 @@ function fastFoodLayout(b: Building, rnd: () => number, seed = 0): void {
 
 // ---- chains: supercenters and gas stations come in brands, each with its own building
 
-/** Which of n looks a building with this seed gets: they come round in turn, so a town gets all of them. */
-const turn = (seed: number, n: number) => (((seed | 0) % n) + n) % n;
 
 const SUPERCENTERS = ['MEGAMART', 'COSTLO WHOLESALE', 'BULLSEYE', 'HAMMER DEPOT'];
 const GAS_BRANDS = ['GULP GAS', 'SHALE', "PETRO PETE'S", 'QUIK-N-GO'];
@@ -934,11 +893,6 @@ export function brandName(kind: BuildingKind, seed: number): string | null {
   return b === 'MEGAMART' ? 'MegaMart' : b && b.toLowerCase().replace(/(^|[\s-])([a-z])/g, (_m, p: string, c: string) => p + c.toUpperCase());
 }
 
-/** A canopy on four posts (a fuel court, a garden centre's shade). */
-function canopy(b: Building, u: number, v: number, w: number, d: number, y: number, color: string): void {
-  b.blocks.push({ u, v, w, d, h: 1, y0: y, color, plain: true });
-  for (const su of [-1, 1]) for (const sv of [-1, 1]) b.blocks.push({ u: u + su * (w / 2 - 0.8), v: v + sv * (d / 2 - 0.8), w: 0.5, d: 0.5, h: y, color: '#d8d8d2', plain: true });
-}
 
 /**
  * Supercenters, by chain. All of them: a big box at the back of a big car
@@ -1037,248 +991,6 @@ function gasLayout(b: Building, _rnd: () => number, seed = 0): void {
   }
 }
 
-// ---- emergency and civic services: each has bays for its own vehicles (see sim/fleets.ts)
-
-/** Police, fire, hospital, cemetery: built by hand, staffed, and the home of a few vehicles that go out on calls. */
-export const isService = (k: BuildingKind) => k === 'police' || k === 'fire' || k === 'hospital' || k === 'cemetery';
-
-/** How long the painted bay at a home dock is: a truck's, or the service vehicle's that lives there. */
-export const bayLength = (kind: BuildingKind) => (SERVICE[kind] ? SERVICE[kind]!.len + 1.2 : 15);
-
-/** The landfill's garbage trucks park beside the weighbridge. (Also given to landfills from older saves.) */
-export function landfillDocks(b: Building): void {
-  for (const u of [-24.5, -20.5, -16.5]) dock(b, u, 17, 2);
-}
-
-const POLICE_NAMES = ['POLICE DEPT.', 'METRO POLICE', 'COUNTY SHERIFF'], FIRE_NAMES = ['FIRE STATION 1', 'ENGINE CO. 7', 'FIRE & RESCUE'];
-const HOSPITAL_NAMES = ['GENERAL HOSPITAL', 'ST. ELSEWHERE MEDICAL', 'MERCY REGIONAL'], CEMETERY_NAMES = ['EVERGREEN CEMETERY', 'ETERNAL REST', 'SHADY ACRES MEMORIAL'];
-
-/** A police station: a two-storey block with a blue band, a garage wing, and patrol cars lined up out front. */
-function policeLayout(b: Building, rnd: () => number): void {
-  const wall = ['#c9c2b2', '#b9a892', '#d5d8dc'][(rnd() * 3) | 0], flip = rnd() < 0.5 ? -1 : 1;
-  b.blocks.push({ u: -flip * 9, v: 38, w: 34, d: 20, h: 8, color: wall, roof: 'flat', windows: 'bands', glass: '#3f5f86' });
-  b.blocks.push({ u: -flip * 9, v: 38, w: 34.4, d: 20.4, h: 1, y0: 8, color: '#1f3f7a', plain: true });
-  b.blocks.push({ u: flip * 18, v: 38, w: 16, d: 16, h: 5, color: wall, roof: 'flat', plain: true }); // garage
-  for (const du of [-4, 4]) b.blocks.push({ u: flip * 18 + du, v: 29.9, w: 5.4, d: 0.2, h: 3.6, color: '#4a5260', plain: true });
-  b.blocks.push({ u: -flip * 9, v: 26.5, w: 9, d: 3, h: 0.5, y0: 3.4, color: '#1f3f7a', plain: true }); // porch
-  for (const du of [-3.8, 3.8]) b.blocks.push({ u: -flip * 9 + du, v: 25.4, w: 0.4, d: 0.4, h: 3.4, color: '#d8d8d2', plain: true });
-  b.blocks.push({ u: -flip * 24, v: 24, w: 0.3, d: 0.3, h: 11, color: '#d8d8d2', plain: true }); // flagpole
-  b.blocks.push({ u: -flip * 24 + 1.1, v: 24, w: 2, d: 0.1, h: 1.3, y0: 9.5, color: '#b8201c', plain: true });
-  b.paved.push({ u: 0, v: 13, w: 56, d: 26 });
-  for (let k = 0; k < 4; k++) dock(b, flip * (10 + k * 3.6), 15, 2);
-  for (let k = 0; k < 6; k++) b.spaces.push(localSpace(b, -flip * (4 + k * 3), 9, 1));
-  b.trees = [{ u: -flip * 26, v: 50, s: 1 }, { u: flip * 27, v: 50, s: 0.9 }];
-  b.sign = { text: POLICE_NAMES[(rnd() * POLICE_NAMES.length) | 0], bg: '#1f3f7a', fg: '#ffffff' };
-}
-
-/** A fire station: brick, two tall bay doors with the engines on the apron, a hose tower at the back. */
-function fireLayout(b: Building, rnd: () => number): void {
-  const brick = ['#a8402f', '#b5553c', '#8e3a2f'][(rnd() * 3) | 0], flip = rnd() < 0.5 ? -1 : 1;
-  b.blocks.push({ u: flip * 12, v: 36, w: 24, d: 22, h: 7, color: brick, roof: 'flat', plain: true }); // apparatus bay
-  for (const du of [-5.5, 5.5]) {
-    b.blocks.push({ u: flip * 12 + du, v: 24.9, w: 7, d: 0.2, h: 5, color: '#e9e4d8', plain: true });
-    for (const y of [1.2, 2.4, 3.6]) b.blocks.push({ u: flip * 12 + du, v: 24.85, w: 6.4, d: 0.2, h: 0.7, y0: y, color: '#40566e', plain: true }); // glazed panels
-  }
-  b.blocks.push({ u: -flip * 13, v: 37, w: 22, d: 18, h: 8.2, color: brick, roof: 'flat', windows: 'bands' }); // quarters
-  b.blocks.push({ u: -flip * 13, v: 37, w: 22.4, d: 18.4, h: 0.9, y0: 8.2, color: '#efe9da', plain: true });
-  b.blocks.push({ u: -flip * 21, v: 46, w: 5, d: 5, h: 17, color: brick, plain: true }); // hose tower
-  b.blocks.push({ u: -flip * 21, v: 46, w: 5.4, d: 5.4, h: 1, y0: 17, color: '#efe9da', plain: true });
-  b.paved.push({ u: flip * 12, v: 12.5, w: 28, d: 25 });
-  for (const du of [-5.5, 5.5]) dock(b, flip * 12 + du, 15, 2);
-  b.paved.push({ u: -flip * 14, v: 9, w: 22, d: 16 });
-  for (let k = 0; k < 6; k++) b.spaces.push(localSpace(b, -flip * (5 + k * 3), 8, 1));
-  b.sign = { text: FIRE_NAMES[(rnd() * FIRE_NAMES.length) | 0], bg: '#b8201c', fg: '#ffffff' };
-}
-
-/** A hospital: a ward tower with a helipad, a lower wing, and an emergency entrance under a red canopy where the ambulances wait. */
-function hospitalLayout(b: Building, rnd: () => number): void {
-  const wall = ['#e8ecef', '#e6dfd0', '#dfe6e2'][(rnd() * 3) | 0], glass = ['#5b8fb5', '#4f9c94', '#6f86b8'][(rnd() * 3) | 0], H = 26 + ((rnd() * 3) | 0) * 4;
-  b.blocks.push({ u: -18, v: 92, w: 60, d: 36, h: H, color: wall, roof: 'flat', windows: 'bands', glass });
-  b.blocks.push({ u: -18, v: 92, w: 14, d: 14, h: 0.4, y0: H, color: '#4a5260', plain: true }); // helipad
-  for (const [w, d] of [[1, 7], [5, 1]]) b.blocks.push({ u: -18, v: 92, w, d, h: 0.15, y0: H + 0.4, color: '#f4f4f0', plain: true });
-  for (const du of [-2.5, 2.5]) b.blocks.push({ u: -18 + du, v: 92, w: 1, d: 7, h: 0.15, y0: H + 0.4, color: '#f4f4f0', plain: true });
-  b.blocks.push({ u: -18, v: 73.8, w: 2.2, d: 0.3, h: 7, y0: H - 10, color: '#c8201c', plain: true }); // the cross on the front
-  b.blocks.push({ u: -18, v: 73.8, w: 7, d: 0.3, h: 2.2, y0: H - 7.6, color: '#c8201c', plain: true });
-  b.blocks.push({ u: 34, v: 90, w: 40, d: 32, h: 13, color: wall, roof: 'flat', windows: 'bands', glass });
-  b.blocks.push({ u: 38, v: 66, w: 30, d: 16, h: 6, color: '#d3d9de', roof: 'flat' }); // emergency department
-  b.blocks.push({ u: -18, v: 70, w: 22, d: 8, h: 5, color: '#d3d9de', roof: 'flat' }); // main entrance
-  canopy(b, 38, 53, 24, 10, 4.6, '#c8201c');
-  b.paved.push({ u: 38, v: 31, w: 40, d: 62 });
-  for (const du of [-6, 0, 6]) dock(b, 38 + du, 40, 2);
-  stallRows(b, -62, 14, 6, 62);
-  b.trees = [...(b.trees ?? [])];
-  for (let u = -56; u < 60; u += 16) b.trees.push({ u, v: 114, s: 0.9 + rnd() * 0.3 });
-  b.sign = { text: HOSPITAL_NAMES[(rnd() * HOSPITAL_NAMES.length) | 0], bg: '#ffffff', fg: '#c8201c' };
-}
-
-/** A cemetery: rows of headstones under trees, a small chapel by the gate, and the hearse waiting outside it. */
-function cemeteryLayout(b: Building, rnd: () => number): void {
-  const stones = ['#c9c9c4', '#b5b3ac', '#dedcd4', '#9c9a94', '#8d8f93'], stone = ['#cfc8b8', '#b9b2a4', '#d9d2c2'][(rnd() * 3) | 0], flip = rnd() < 0.5 ? -1 : 1;
-  b.blocks.push({ u: 0, v: 68, w: 104, d: 84, h: 0.06, color: '#6fae52', plain: true }); // lawn
-  b.blocks.push({ u: 0, v: 68, w: 3, d: 84, h: 0.08, color: '#d9d2c2', plain: true }); // paths
-  b.blocks.push({ u: 0, v: 68, w: 104, d: 3, h: 0.08, color: '#d9d2c2', plain: true });
-  for (let v = 31; v < 108; v += 6.5) for (let u = -48; u <= 48; u += 4.2) {
-    if (Math.abs(u) < 3 || Math.abs(v - 68) < 3.5 || rnd() < 0.14) continue;
-    const kind = rnd();
-    if (kind < 0.08) { // a cross
-      b.blocks.push({ u, v, w: 0.3, d: 0.3, h: 1.9, color: '#e6e4dc', plain: true }, { u, v, w: 1.1, d: 0.3, h: 0.3, y0: 1.2, color: '#e6e4dc', plain: true });
-    } else if (kind < 0.13) b.blocks.push({ u, v, w: 0.9, d: 0.9, h: 2.6 + rnd(), color: stones[(rnd() * stones.length) | 0], plain: true }); // an obelisk
-    else b.blocks.push({ u, v, w: 1.1, d: 0.35, h: 0.8 + rnd() * 0.5, color: stones[(rnd() * stones.length) | 0], plain: true });
-  }
-  b.blocks.push({ u: flip * 30, v: 14, w: 12, d: 18, h: 6.5, color: stone, roof: 'gable', rise: 4.5, roofColor: '#4a4f58' }); // chapel
-  b.blocks.push({ u: flip * 30, v: 6.5, w: 3.4, d: 3.4, h: 11, color: stone, roof: 'hip', rise: 4, roofColor: '#4a4f58', plain: true });
-  for (const su of [-1, 1]) b.blocks.push({ u: su * 5, v: 25.4, w: 1.4, d: 1.4, h: 3, color: stone, plain: true }); // gate posts
-  b.paved.push({ u: -flip * 4, v: 12, w: 46, d: 24 });
-  dock(b, flip * 16, 12, 2);
-  for (let k = 0; k < 8; k++) b.spaces.push(localSpace(b, -flip * (2 + k * 3), 9, 1));
-  b.trees = [];
-  for (let k = 0; k < 16; k++) b.trees.push({ u: -46 + rnd() * 92, v: 32 + rnd() * 74, s: 0.9 + rnd() * 0.5 });
-  b.sign = { text: CEMETERY_NAMES[(rnd() * CEMETERY_NAMES.length) | 0], bg: '#2f4a3a', fg: '#f4efe0' };
-}
-
-// ---- parks, sport and entertainment: places that make the homes around them nicer to live in (see living.ts)
-
-export const isLeisure = (k: BuildingKind) => k === 'park' || k === 'sportsfield' || k === 'stadium' || k === 'cinema' || k === 'amusement';
-
-const PARK_NAMES = ['CITY PARK', 'WILLOW GREEN', 'FOUNDERS PARK', 'MEADOW COMMON'], CINEMA_NAMES = ['CINEPLEX 12', 'STARLITE CINEMAS', 'THE ROXY', 'MEGAPLEX'];
-const STADIUM_NAMES = ['SPRAWLVILLE FIELD', 'MEGAMART ARENA', 'MUNICIPAL STADIUM'], FUN_NAMES = ['FUNLAND', 'WONDER PIER', 'THRILL CITY'];
-const BRIGHT = ['#e05a47', '#f2b134', '#3f8fd0', '#4a9b7f', '#8a63c9', '#f07ab0'];
-
-/** A neighbourhood park: lawn, paths, a pond, a playground, a bandstand, and a lot of trees. */
-function parkLayout(b: Building, rnd: () => number): void {
-  const flip = rnd() < 0.5 ? -1 : 1, hw = b.w / 2 - 2;
-  // Lawn everywhere but a small car park in one front corner.
-  b.blocks.push({ u: 0, v: b.d / 2 + 7, w: b.w - 4, d: b.d - 18, h: 0.06, color: '#74b558', plain: true });
-  b.blocks.push({ u: -flip * 13, v: 9, w: b.w - 30, d: 14, h: 0.06, color: '#74b558', plain: true });
-  b.paved.push({ u: flip * (hw - 13), v: 8, w: 26, d: 16 });
-  for (let k = 0; k < 8; k++) b.spaces.push(localSpace(b, flip * (hw - 2.5 - k * 3), 9, 1));
-  b.blocks.push({ u: 0, v: b.d / 2, w: 2.4, d: b.d - 4, h: 0.08, color: '#dcd3bd', plain: true }, { u: 0, v: b.d / 2, w: b.w - 4, d: 2.4, h: 0.08, color: '#dcd3bd', plain: true });
-  // Pond, with a paler shore.
-  b.blocks.push({ u: flip * hw * 0.52, v: b.d * 0.72, w: 19, d: 15, h: 0.09, color: '#d9d2b8', plain: true }, { u: flip * hw * 0.52, v: b.d * 0.72, w: 16, d: 12, h: 0.11, color: '#4fa9d6', plain: true });
-  // Playground: a rubber pad, a climbing frame, a slide and swings.
-  const pu = -flip * hw * 0.5, pv = b.d * 0.72;
-  b.blocks.push({ u: pu, v: pv, w: 16, d: 12, h: 0.1, color: '#d98f4a', plain: true });
-  b.blocks.push({ u: pu - 3, v: pv, w: 3, d: 3, h: 2.2, color: BRIGHT[(rnd() * BRIGHT.length) | 0], plain: true }, { u: pu - 3, v: pv, w: 3.4, d: 3.4, h: 0.3, y0: 2.2, color: '#f2b134', plain: true });
-  b.blocks.push({ u: pu + 0.4, v: pv, w: 4, d: 1, h: 1.1, color: '#3f8fd0', plain: true });
-  for (const du of [3.5, 6]) b.blocks.push({ u: pu + du, v: pv, w: 0.25, d: 3.4, h: 2.4, color: '#c8443a', plain: true });
-  b.blocks.push({ u: pu + 4.75, v: pv, w: 2.8, d: 0.25, h: 0.25, y0: 2.4, color: '#c8443a', plain: true });
-  // Bandstand where the paths cross the front lawn.
-  canopy(b, -flip * hw * 0.5, b.d * 0.28, 7, 7, 3.2, '#f4efe0');
-  b.blocks.push({ u: -flip * hw * 0.5, v: b.d * 0.28, w: 7.6, d: 7.6, h: 0.5, color: '#cfc8b8', plain: true });
-  // Flower beds along the main path, and benches.
-  for (let v = 8; v < b.d - 6; v += 9) for (const su of [-1, 1]) {
-    b.blocks.push({ u: su * 3.4, v, w: 2, d: 4, h: 0.35, color: BRIGHT[(rnd() * BRIGHT.length) | 0], plain: true });
-    b.blocks.push({ u: su * 5.6, v: v + 4.5, w: 0.6, d: 1.8, h: 0.5, color: '#7a5a3c', plain: true });
-  }
-  b.trees = [];
-  for (let k = 0; k < Math.round((b.w * b.d) / 130); k++) {
-    const u = -hw + rnd() * hw * 2, v = 4 + rnd() * (b.d - 8);
-    if (Math.abs(u) < 3 || Math.abs(v - b.d / 2) < 3 || Math.hypot(u - flip * hw * 0.52, v - b.d * 0.72) < 11 || Math.hypot(u - pu, v - pv) < 10 || (v < 18 && u * flip > hw - 28)) continue;
-    b.trees.push({ u, v, s: 0.9 + rnd() * 0.6 });
-  }
-  b.sign = { text: PARK_NAMES[(rnd() * PARK_NAMES.length) | 0], bg: '#2f6f4a', fg: '#f4efe0' };
-}
-
-/** A pitch with its lines, at (u, v), `w` across and `d` deep. */
-function pitch(b: Building, u: number, v: number, w: number, d: number, grass = '#3f9c32'): void {
-  b.blocks.push({ u, v, w, d, h: 0.07, color: grass, plain: true });
-  for (let k = 0; k < 6; k++) if (k % 2) b.blocks.push({ u, v: v - d / 2 + (k + 0.5) * (d / 6), w, d: d / 6, h: 0.08, color: '#4aa83c', plain: true }); // mown stripes
-  const L = '#f4f4f0';
-  for (const [du, dv, lw, ld] of [[0, -d / 2, w, 0.4], [0, d / 2, w, 0.4], [-w / 2, 0, 0.4, d], [w / 2, 0, 0.4, d], [0, 0, w, 0.4]]) b.blocks.push({ u: u + du, v: v + dv, w: lw, d: ld, h: 0.1, color: L, plain: true });
-  b.blocks.push({ u, v, w: 6, d: 6, h: 0.09, color: L, plain: true }, { u, v, w: 5.2, d: 5.2, h: 0.1, color: grass, plain: true }); // centre circle, near enough
-  for (const e of [-1, 1]) b.blocks.push({ u, v: v + e * (d / 2 - 0.3), w: 5, d: 0.25, h: 2.2, color: L, plain: true }); // goals
-}
-
-/** Community sports fields: a football pitch with bleachers, a ball diamond, tennis and basketball courts, a clubhouse. */
-function sportsLayout(b: Building, rnd: () => number): void {
-  const flip = rnd() < 0.5 ? -1 : 1;
-  b.blocks.push({ u: 0, v: b.d / 2 + 8, w: b.w - 4, d: b.d - 20, h: 0.05, color: '#74b558', plain: true });
-  pitch(b, flip * 22, 58, 44, 62);
-  for (let r = 0; r < 3; r++) b.blocks.push({ u: flip * (46.5 + r * 1.3), v: 58, w: 1.3, d: 34, h: 0.9 + r * 0.9, color: r % 2 ? '#a7abb2' : '#8d9198', plain: true }); // bleachers
-  // Ball diamond.
-  const du = -flip * 30, dv = 70;
-  b.blocks.push({ u: du, v: dv, w: 34, d: 34, h: 0.07, color: '#4fae3a', plain: true }, { u: du, v: dv - 6, w: 15, d: 15, h: 0.09, color: '#c49a6c', plain: true });
-  b.blocks.push({ u: du, v: dv - 17.5, w: 12, d: 0.3, h: 3.4, color: '#8d9198', plain: true }); // backstop
-  // Courts: two tennis, one basketball.
-  for (const k of [0, 1]) {
-    const cu = -flip * (20 + k * 18), cv = 36;
-    b.blocks.push({ u: cu, v: cv, w: 15, d: 28, h: 0.07, color: '#3a7f5f', plain: true }, { u: cu, v: cv, w: 11, d: 23.8, h: 0.09, color: '#2f6fa8', plain: true }, { u: cu, v: cv, w: 12, d: 0.15, h: 1, color: '#f4f4f0', plain: true });
-  }
-  b.blocks.push({ u: flip * 22, v: 16, w: 15, d: 9, h: 0.08, color: '#b5523b', plain: true });
-  for (const e of [-1, 1]) b.blocks.push({ u: flip * 22 + e * 7, v: 16, w: 0.2, d: 1.8, h: 3, color: '#f4f4f0', plain: true });
-  b.blocks.push({ u: 0, v: 26, w: 12, d: 8, h: 4, color: ['#e3dccb', '#c9b8a6', '#d9cdb5'][(rnd() * 3) | 0], roof: 'gable', rise: 2.2, roofColor: '#3f6f8f' }); // clubhouse
-  for (const [u, v] of [[flip * 2, 92], [flip * 44, 92], [flip * 2, 26], [flip * 44, 26]]) b.blocks.push({ u, v, w: 0.5, d: 0.5, h: 13, color: '#9aa0a6', plain: true }, { u, v, w: 2.6, d: 0.6, h: 1.2, y0: 13, color: '#f4f4e6', plain: true }); // floodlights
-  stallRows(b, -34, 34, 2, 14);
-  b.trees = [...(b.trees ?? [])];
-  for (let u = -b.w / 2 + 5; u < b.w / 2 - 3; u += 12) b.trees.push({ u, v: b.d - 3, s: 0.9 + rnd() * 0.4 });
-  b.sign = { text: ['COMMUNITY SPORTS PARK', 'RECREATION GROUND', 'ATHLETIC FIELDS'][(rnd() * 3) | 0], bg: '#2f6f4a', fg: '#ffffff' };
-}
-
-/** A stadium: stepped stands all round a pitch, a roof over the main one, floodlight towers, and a sea of parking. */
-function stadiumLayout(b: Building, rnd: () => number): void {
-  const team = BRIGHT[(rnd() * BRIGHT.length) | 0], su = 0, sv = 104;
-  pitch(b, su, sv, 46, 70);
-  b.blocks.push({ u: su, v: sv, w: 58, d: 82, h: 0.05, color: '#b5523b', plain: true }); // running track under the pitch's edge
-  for (let r = 0; r < 6; r++) {
-    const c = r % 2 ? team : '#d5d8dc', h = 2 + r * 2.2, o = 30.5 + r * 2.4;
-    for (const e of [-1, 1]) {
-      b.blocks.push({ u: su + e * o, v: sv, w: 2.4, d: 84 + r * 4.8, h, color: c, plain: true }); // long sides
-      b.blocks.push({ u: su, v: sv + e * (42.5 + r * 2.4), w: 58 + r * 4.8, d: 2.4, h, color: c, plain: true }); // ends
-    }
-  }
-  b.blocks.push({ u: su - 38, v: sv, w: 15, d: 96, h: 1, y0: 17, color: '#e9ebec', plain: true }, { u: su + 38, v: sv, w: 15, d: 96, h: 1, y0: 17, color: '#e9ebec', plain: true }); // roofs over the side stands
-  for (const eu of [-1, 1]) for (const ev of [-1, 1]) b.blocks.push({ u: su + eu * 47, v: sv + ev * 58, w: 1.6, d: 1.6, h: 34, color: '#9aa0a6', plain: true }, { u: su + eu * 47, v: sv + ev * 58, w: 7, d: 1.2, h: 4, y0: 33, color: '#f7f6e4', plain: true });
-  b.blocks.push({ u: su, v: 44.5, w: 30, d: 6, h: 9, color: '#d5d8dc', roof: 'flat' }); // the main entrance
-  b.blocks.push({ u: su, v: 41.4, w: 30.4, d: 0.3, h: 2.4, y0: 6, color: team, plain: true });
-  stallRows(b, -82, 82, 4, 38);
-  stallRows(b, -82, -52, 44, 160);
-  stallRows(b, 52, 82, 44, 160);
-  b.sign = { text: STADIUM_NAMES[(rnd() * STADIUM_NAMES.length) | 0], bg: team, fg: '#ffffff' };
-}
-
-/** A multiplex: a big dark box, a bright lobby with a marquee, and a tall fin sign. */
-function cinemaLayout(b: Building, rnd: () => number): void {
-  const box = ['#4a3f5c', '#3d4a63', '#5c3f47'][(rnd() * 3) | 0], neon = BRIGHT[(rnd() * BRIGHT.length) | 0], flip = rnd() < 0.5 ? -1 : 1;
-  b.blocks.push({ u: 0, v: 64, w: 62, d: 34, h: 13, color: box, roof: 'flat', plain: true });
-  b.blocks.push({ u: 0, v: 64, w: 62.4, d: 34.4, h: 0.8, y0: 11, color: neon, plain: true });
-  b.blocks.push({ u: 0, v: 44, w: 30, d: 8, h: 8, color: '#f4efe0', roof: 'flat', windows: 'curtain', glass: '#7fc3e0' }); // lobby
-  b.blocks.push({ u: 0, v: 38.5, w: 34, d: 4, h: 1.4, y0: 4.2, color: neon, plain: true }); // marquee
-  b.blocks.push({ u: 0, v: 36.4, w: 30, d: 0.3, h: 1, y0: 4.4, color: '#fff7d6', plain: true });
-  b.blocks.push({ u: flip * 19, v: 45, w: 1.4, d: 5, h: 19, color: neon, plain: true }); // the fin
-  for (let k = 0; k < 5; k++) b.blocks.push({ u: -24 + k * 12, v: 46.9, w: 4, d: 0.2, h: 5.5, y0: 1.5, color: BRIGHT[(k + 1) % BRIGHT.length], plain: true }); // posters
-  stallRows(b, -38, 38, 4, 34);
-  b.sign = { text: CINEMA_NAMES[(rnd() * CINEMA_NAMES.length) | 0], bg: neon, fg: '#ffffff' };
-}
-
-/** A fairground: a big wheel, a coaster's hills, a carousel, striped tents, and an arch over the gate. */
-function amusementLayout(b: Building, rnd: () => number): void {
-  const flip = rnd() < 0.5 ? -1 : 1;
-  b.blocks.push({ u: 0, v: 76, w: b.w - 6, d: 82, h: 0.06, color: '#d9cfb6', plain: true }); // the midway
-  // The wheel: two legs, a hub, and gondolas round the rim.
-  const wu = flip * 36, wv = 96, R = 15, top = R + 3.5;
-  for (const e of [-1, 1]) b.blocks.push({ u: wu + e * 4, v: wv, w: 0.9, d: 0.9, h: top, color: '#e9ebec', plain: true });
-  b.blocks.push({ u: wu, v: wv, w: 9, d: 1.6, h: 1.4, y0: top - 0.7, color: '#c8443a', plain: true });
-  for (let k = 0; k < 14; k++) {
-    const a = (k / 14) * Math.PI * 2, du = Math.cos(a) * R, y = top + Math.sin(a) * R;
-    b.blocks.push({ u: wu + du, v: wv, w: 2.2, d: 2, h: 1.8, y0: y - 0.9, color: BRIGHT[k % BRIGHT.length], plain: true });
-    b.blocks.push({ u: wu + du / 2, v: wv, w: Math.max(0.4, Math.abs(du)), d: 0.3, h: 0.3, y0: top + (Math.sin(a) * R) / 2, color: '#d5d8dc', plain: true });
-  }
-  // The coaster: a track of posts along the back, rising and falling.
-  for (let k = 0; k < 26; k++) {
-    const u = -flip * 56 + flip * k * 3.4, h = 5 + 9 * Math.abs(Math.sin(k * 0.42)) + (k < 6 ? k * 1.6 : 0);
-    b.blocks.push({ u, v: 112, w: 0.5, d: 0.5, h, color: '#f4f4f0', plain: true }, { u, v: 112, w: 3.6, d: 1.6, h: 0.5, y0: h, color: '#c8443a', plain: true });
-  }
-  // Carousel, tents and stalls.
-  b.blocks.push({ u: -flip * 30, v: 70, w: 12, d: 12, h: 3.4, color: '#f7e7b0', roof: 'hip', rise: 4, roofColor: '#e05a47', plain: true });
-  for (let k = 0; k < 4; k++) b.blocks.push({ u: -flip * (8 + k * 13), v: 92, w: 9, d: 8, h: 3, color: k % 2 ? '#f4f4f0' : BRIGHT[(k + 2) % BRIGHT.length], roof: 'hip', rise: 3.4, roofColor: k % 2 ? BRIGHT[k % BRIGHT.length] : '#f4f4f0', plain: true });
-  for (let k = 0; k < 6; k++) b.blocks.push({ u: -50 + k * 9, v: 52, w: 6, d: 4, h: 2.6, color: BRIGHT[k % BRIGHT.length], roof: 'flat', plain: true });
-  // The gate.
-  for (const e of [-1, 1]) b.blocks.push({ u: e * 7, v: 40, w: 2, d: 2, h: 8, color: '#f2b134', plain: true });
-  b.blocks.push({ u: 0, v: 40, w: 16, d: 2, h: 2.2, y0: 8, color: '#e05a47', plain: true });
-  stallRows(b, -62, 62, 4, 34);
-  b.sign = { text: FUN_NAMES[(rnd() * FUN_NAMES.length) | 0], bg: '#e05a47', fg: '#fff7d6' };
-}
-
 // ---- parking: lots and a garage that the buildings around them share
 
 export const isParking = (k: BuildingKind) => k === 'parking' || k === 'parkinglarge' || k === 'garage';
@@ -1316,7 +1028,7 @@ export function padBetween(b: Building, o: Building): Building['paved'][number] 
 }
 
 /** A surface car park: rows of stalls, lamp posts, a pay booth; the big one has planted islands and trees. */
-function parkingLayout(b: Building, rnd: () => number): void {
+function parkingLayout(b: Building, _rnd: () => number): void {
   const big = b.w > 60;
   stallRows(b, -b.w / 2 + 1.5, b.w / 2 - 1.5, 1.5, b.d - 1.5);
   // (no scenery cars: the stalls are real spaces, and the cars that use them are the ones you see)
@@ -1343,502 +1055,6 @@ function garageLayout(b: Building, rnd: () => number): void {
   b.paved.push({ u: cu - gw / 2 + 6, v: 2.5, w: 9, d: 5 });
   b.sign = { text: ['CITY PARKING', 'PARK HERE', 'GARAGE'][(rnd() * 3) | 0], bg: '#d9b23a', fg: '#20242c' };
 }
-
-const POWER_NAMES = ['SPRAWL POWER & LIGHT', 'TRI-COUNTY ELECTRIC', 'VALLEY GENERATING CO.'];
-const WATER_NAMES = ['REGIONAL WATER', 'CLEARWATER WORKS', 'MUNICIPAL WATER DISTRICT'];
-const LANDFILL_NAMES = ['COUNTY LANDFILL', 'MOUNT TRASHMORE', 'REGIONAL WASTE AUTHORITY'];
-
-const OFFICE_NAMES: [string, string, string][] = [
-  ['SYNERGY PARK', '#20303c', '#e8f2f8'], ['PARADIGM POINTE', '#2f4f8f', '#ffffff'], ['LEVERAGE CAMPUS', '#1f6a5a', '#eafff6'], ['CUBICLE COMMONS', '#4a4e5c', '#ffd23f'],
-];
-
-/** Office parks: twin mid-rise glass blocks, a low sprawling campus round a lawn, or one big glass box. */
-function officeLayout(b: Building, rnd: () => number): void {
-  const [name, bg, fg] = OFFICE_NAMES[(rnd() * OFFICE_NAMES.length) | 0];
-  const style = (rnd() * 3) | 0;
-  if (style === 0) {
-    b.blocks.push({ u: -30, v: 92, w: 40, d: 34, h: 26, color: '#8fb4c9', roof: 'flat', windows: 'bands', glass: '#4f7fa8' });
-    b.blocks.push({ u: 30, v: 92, w: 40, d: 34, h: 18, color: '#9fc3d6', roof: 'flat', windows: 'bands', glass: '#4f7fa8' });
-  } else if (style === 1) {
-    const c = ['#d9cdb5', '#c9b8a6', '#e3dccb'][(rnd() * 3) | 0];
-    b.blocks.push({ u: 0, v: 104, w: 110, d: 16, h: 9, color: c, roof: 'flat' });
-    b.blocks.push({ u: -47, v: 87, w: 16, d: 34, h: 9, color: c, roof: 'flat' });
-    b.blocks.push({ u: 47, v: 87, w: 16, d: 34, h: 9, color: c, roof: 'flat' });
-    b.blocks.push({ u: 0, v: 88, w: 70, d: 16, h: 0.06, color: '#5d9e3c', plain: true }); // courtyard lawn
-    b.trees = [{ u: -20, v: 88, s: 1.1 }, { u: 0, v: 86, s: 1.2 }, { u: 20, v: 89, s: 1 }];
-  } else {
-    b.blocks.push({ u: 0, v: 92, w: 64, d: 40, h: 22, color: '#2e4a63', roof: 'flat', windows: 'curtain', glass: '#6fb3d9' });
-    b.blocks.push({ u: 0, v: 92, w: 65, d: 41, h: 1.2, y0: 22, color: '#c8ccd2', plain: true });
-  }
-  stallRows(b, -62, 62, 8, 70);
-  b.sign = { text: name, bg, fg };
-}
-
-const WAREHOUSE_WALLS = ['#cfd6dc', '#d9d4c7', '#c3cbd1', '#dcd8cf'], WAREHOUSE_TRIM = ['#2f6fb0', '#d9822b', '#3f8f6b', '#b8443a'];
-const WAREHOUSE_NAMES: [string, string, string][] = [
-  ['BOXWORKS LOGISTICS', '#2f4f8f', '#ffffff'], ['SAME-DAY DEPOT', '#d9822b', '#20242c'], ['FULFILLMENT HUB 7', '#20303c', '#ffd23f'], ['PALLET PALACE', '#3f8f6b', '#f4efe0'],
-];
-const FACTORY_NAMES: [string, string, string][] = [
-  ['ACME WIDGETS', '#8e3a2f', '#f4efe0'], ['CONSOLIDATED SPROCKET', '#2e4a63', '#ffffff'], ['LONE STAR GASKET', '#20242c', '#ffd23f'], ['SPRAWLVILLE BOTTLING', '#1f6a5a', '#eafff6'],
-];
-const TRAILER = '#eef0f1';
-
-/**
- * A distribution warehouse: one big shed with a row of loading docks facing a
- * truck yard, a small office on the corner and staff parking beside it.
- */
-function warehouseLayout(b: Building, rnd: () => number): void {
-  const wall = WAREHOUSE_WALLS[(rnd() * WAREHOUSE_WALLS.length) | 0], trim = WAREHOUSE_TRIM[(rnd() * WAREHOUSE_TRIM.length) | 0];
-  const [name, bg, fg] = WAREHOUSE_NAMES[(rnd() * WAREHOUSE_NAMES.length) | 0];
-  b.blocks.push({ u: 6, v: 64, w: 92, d: 58, h: 10.5, color: wall, roof: 'flat' });
-  b.blocks.push({ u: 6, v: 34.9, w: 92, d: 0.3, h: 1.2, y0: 8.6, color: trim, plain: true }); // colour band over the dock doors
-  b.blocks.push({ u: -41, v: 29, w: 18, d: 10, h: 4.6, color: '#ece7dc', roof: 'flat', windows: 'bands' }); // office
-  b.paved.push({ u: 16, v: 17.5, w: 72, d: 35 }); // truck yard
-  // Docks along the front of the shed: the building's own trucks, bays for visiting ones, and a few parked trailers.
-  for (let k = 0; k < 10; k++) {
-    const u = -14 + k * 5.6;
-    if (k < 3) dock(b, u, 27, 2);
-    else if (k < 6) dock(b, u, 27, 1);
-    else if (rnd() < 0.7) b.blocks.push({ u, v: 28.5, w: 2.6, d: 12, h: 2.9, y0: 1.1, color: TRAILER, plain: true });
-  }
-  stallRows(b, -53, -22, 3, 22);
-  b.trees = [];
-  for (let u = -b.w / 2 + 6; u < b.w / 2 - 4; u += 14) b.trees.push({ u, v: b.d - 3, s: 0.9 + rnd() * 0.3 });
-  b.sign = { text: name, bg, fg };
-}
-
-/**
- * A factory: a production hall under a saw-tooth roof, a front office, two
- * tall stacks and a tank farm out the back, docks for the trucks.
- */
-function factoryLayout(b: Building, rnd: () => number): void {
-  const brick = ['#b86b4a', '#a8553f', '#c9a77c', '#9a6b52'][(rnd() * 4) | 0], roof = ['#8d9198', '#7a7f87', '#9aa0a6'][(rnd() * 3) | 0];
-  const [name, bg, fg] = FACTORY_NAMES[(rnd() * FACTORY_NAMES.length) | 0];
-  for (let k = 0; k < 4; k++) b.blocks.push({ u: 12, v: 42.5 + k * 13, w: 74, d: 13, h: 9, color: brick, roof: 'gable', rise: 3.2, roofColor: roof, windows: 'bands' });
-  b.blocks.push({ u: -41, v: 36, w: 24, d: 14, h: 7.4, color: '#e3dccb', roof: 'flat' }); // offices
-  for (const [u, h] of [[40, 30], [32, 25]]) {
-    b.blocks.push({ u, v: 96, w: 3.2, d: 3.2, h, color: '#a8553f', plain: true });
-    b.blocks.push({ u, v: 96, w: 3.5, d: 3.5, h: 2.2, y0: h - 4.5, color: '#efeae0', plain: true });
-  }
-  for (const [u, v, s, h] of [[-44, 62, 10, 12], [-44, 76, 10, 9], [-32, 69, 7, 14]]) b.blocks.push({ u, v, w: s, d: s, h, color: '#dfe3e6', plain: true }); // tanks
-  b.blocks.push({ u: -40, v: 69, w: 26, d: 28, h: 0.07, color: '#b9b3a7', plain: true }); // tank farm pad
-  b.paved.push({ u: 20, v: 18, w: 72, d: 36 });
-  for (let k = 0; k < 7; k++) {
-    const u = -8 + k * 5.6;
-    if (k < 2) dock(b, u, 27.5, 2);
-    else if (k < 5) dock(b, u, 27.5, 1);
-    else if (rnd() < 0.7) b.blocks.push({ u, v: 29, w: 2.6, d: 12, h: 2.9, y0: 1.1, color: TRAILER, plain: true });
-  }
-  stallRows(b, -58, -22, 3, 24);
-  b.trees = [];
-  for (let u = -b.w / 2 + 6; u < b.w / 2 - 4; u += 14) b.trees.push({ u, v: b.d - 3, s: 0.9 + rnd() * 0.3 });
-  b.sign = { text: name, bg, fg };
-}
-
-/** A power station: turbine hall, two tall banded stacks, a switchyard out front. */
-function powerLayout(b: Building, rnd: () => number): void {
-  const hall = ['#b9bec4', '#c9bfae', '#a9b4bd'][(rnd() * 3) | 0], band = ['#c8443a', '#2f6fa8', '#d9822b'][(rnd() * 3) | 0], power = POWER_NAMES[(rnd() * POWER_NAMES.length) | 0];
-  b.blocks.push({ u: 8, v: 62, w: 62, d: 34, h: 18, color: hall, roof: 'flat', windows: 'bands', glass: '#5b6b7d' });
-  b.blocks.push({ u: -36, v: 58, w: 22, d: 22, h: 9, color: '#cfd3d8', roof: 'flat', plain: true });
-  for (const u of [22, 36]) {
-    b.blocks.push({ u, v: 88, w: 4.6, d: 4.6, h: 46, color: '#d9d5cc', plain: true });
-    for (const y of [34, 40]) b.blocks.push({ u, v: 88, w: 4.9, d: 4.9, h: 3, y0: y, color: band, plain: true });
-  }
-  b.blocks.push({ u: 14, v: 24, w: 54, d: 20, h: 0.07, color: '#9a968c', plain: true }); // switchyard gravel
-  for (let k = 0; k < 6; k++) {
-    const u = -8 + k * 9;
-    b.blocks.push({ u, v: 24, w: 2.4, d: 2.4, h: 3.2, color: '#8d9198', plain: true });
-    b.blocks.push({ u, v: 24, w: 0.4, d: 15, h: 0.4, y0: 6.2, color: '#5b626b', plain: true });
-    b.blocks.push({ u, v: 24, w: 0.5, d: 0.5, h: 6.2, color: '#5b626b', plain: true });
-  }
-  stallRows(b, -52, -26, 3, 24);
-  b.trees = [];
-  for (let u = -b.w / 2 + 6; u < b.w / 2 - 4; u += 16) b.trees.push({ u, v: b.d - 3, s: 0.9 + rnd() * 0.3 });
-  b.sign = { text: power, bg: '#20303c', fg: '#ffd23f' };
-}
-
-/** A water works: settling basins, a pump house and a tank on legs. */
-function waterworksLayout(b: Building, rnd: () => number): void {
-  for (const [u, v] of [[-22, 34], [4, 34], [-22, 60], [4, 60]]) {
-    b.blocks.push({ u, v, w: 22, d: 22, h: 1.2, color: '#c9c3b6', plain: true });
-    b.blocks.push({ u, v, w: 19.5, d: 19.5, h: 0.2, y0: 1.2, color: '#4fa9d6', plain: true });
-  }
-  const tile = ['#5b7f9a', '#8e4a3a', '#4f6f58'][(rnd() * 3) | 0], water = WATER_NAMES[(rnd() * WATER_NAMES.length) | 0];
-  b.blocks.push({ u: 34, v: 36, w: 18, d: 14, h: 6.5, color: ['#e3dccb', '#d9c7a0', '#c9d3d8'][(rnd() * 3) | 0], roof: rnd() < 0.5 ? 'hip' : 'gable', rise: 2.2, roofColor: tile });
-  for (const [du, dv] of [[-3, -3], [3, -3], [3, 3], [-3, 3]]) b.blocks.push({ u: 36 + du, v: 64 + dv, w: 0.7, d: 0.7, h: 16, color: '#9aa0a6', plain: true });
-  b.blocks.push({ u: 36, v: 64, w: 11, d: 11, h: 6, y0: 16, color: '#dfe6ea', plain: true });
-  b.blocks.push({ u: 36, v: 64, w: 11.3, d: 11.3, h: 1.2, y0: 18, color: '#4f93c4', plain: true });
-  b.paved.push({ u: 34, v: 14, w: 20, d: 28 });
-  for (const u of [28, 31, 34, 37, 40]) b.spaces.push(localSpace(b, u, 12, 1));
-  b.trees = [];
-  for (let u = -b.w / 2 + 6; u < b.w / 2 - 4; u += 14) b.trees.push({ u, v: b.d - 3, s: 0.9 + rnd() * 0.3 });
-  b.sign = { text: water, bg: '#2f6fa8', fg: '#ffffff' };
-}
-
-/** A landfill: terraces of capped rubbish, an open working face, a gatehouse and a weighbridge. */
-function landfillLayout(b: Building, rnd: () => number): void {
-  const tiers: [number, number, number, string][] = [[96, 70, 3.5, '#8f9a6a'], [74, 52, 3.5, '#84905f'], [50, 34, 3.2, '#7d745f'], [26, 18, 2.4, '#6f6656']];
-  let y = 0;
-  for (const [w, d, h, color] of tiers) { b.blocks.push({ u: 4, v: 62, w, d, h, y0: y, color, plain: true }); y += h; }
-  for (let k = 0; k < 14; k++) b.blocks.push({ u: 4 + (rnd() - 0.5) * 20, v: 62 + (rnd() - 0.5) * 12, w: 1.5 + rnd() * 2, d: 1.5 + rnd() * 2, h: 0.6 + rnd(), y0: y, color: ['#c8443a', '#e9ebec', '#3b6cb8', '#eebf3f', '#34373d'][(rnd() * 5) | 0], plain: true });
-  b.blocks.push({ u: -44, v: 12, w: 9, d: 7, h: 3.4, color: '#e3dccb', roof: 'flat' });
-  b.blocks.push({ u: -30, v: 10, w: 4, d: 14, h: 0.12, color: '#8d9198', plain: true }); // weighbridge
-  b.paved.push({ u: -30, v: 13, w: 34, d: 26 });
-  for (const u of [-44, -41, -38]) b.spaces.push(localSpace(b, u, 22, 1));
-  landfillDocks(b);
-  b.sign = { text: LANDFILL_NAMES[(rnd() * LANDFILL_NAMES.length) | 0], bg: '#5a5248', fg: '#f4efe0' };
-}
-
-const SHOP_FRONTS = ['#d9c7a0', '#7a9c8e', '#c46d5e', '#e0b25a', '#6f7fa8', '#cdb9a0', '#8fa9c4', '#d98f6a'];
-const UPPER_WINDOW = '#46597a', PATIO = '#d9cdb5', UMBRELLAS = ['#c0392b', '#1f6fb2', '#2e8b57', '#f2b134'];
-const CORNER_NAMES: [string, string, string][] = [
-  ['DAILY GRIND', '#5a3a26', '#f4e6cf'], ['CORNER GROCER', '#2e6b4f', '#f4efe0'], ['LUCKY NOODLE', '#b8322c', '#ffe9a8'], ['SCOOPS', '#f07ab0', '#ffffff'],
-  ['THE HARDWARE STORE', '#c0392b', '#ffffff'], ['PAGE TURNER BOOKS', '#2f4f8f', '#f4efe0'], ['FRESH CUTS', '#20242c', '#ffd23f'],
-];
-
-/** Upper-floor windows on a block's street face (shops only get a shopfront band from the renderer). */
-function upperWindows(b: Building, u: number, w: number, vFront: number, y: number): void {
-  const n = Math.max(1, Math.floor(w / 3.2));
-  for (let k = 0; k < n; k++) b.blocks.push({ u: u - w / 2 + (w / n) * (k + 0.5), v: vFront - 0.07, w: 1.4, d: 0.1, h: 1.5, y0: y, color: UPPER_WINDOW, plain: true });
-}
-
-/**
- * Small shops for a street, in one of five forms: a row of little shopfronts, shops with flats above,
- * a corner cafe with a patio, a neighbourhood market with its own few stalls, or a pair of standalone stores.
- */
-function shopsLayout(b: Building, rnd: () => number): void {
-  const pick = <T,>(a: T[]) => a[(rnd() * a.length) | 0];
-  const awning = (u: number, w: number, v: number, y = 3) => b.blocks.push({ u, v: v - 0.9, w: w - 1, d: 1.8, h: 0.25, y0: y, color: pick(AWNINGS), plain: true });
-  const rearParking = (v: number, us: number[]) => { b.paved.push({ u: 0, v, w: 36, d: 9, noApron: true }); for (const u of us) b.spaces.push(localSpace(b, u, v, 1)); };
-  const style = (rnd() * 5) | 0;
-  if (style === 0) { // the classic row
-    for (let k = 0; k < 4; k++) b.blocks.push({ u: -15 + k * 10, v: 9, w: 9.6, d: 12, h: 6 + rnd() * 4, color: pick(SHOP_FRONTS), roof: 'flat' });
-    rearParking(22, [-15, -9, -3, 3, 9, 15]);
-  } else if (style === 1) { // shops with flats above: three taller fronts, cornices, windows upstairs
-    for (let k = 0; k < 3; k++) {
-      const u = -13 + k * 13, h = 9.5 + ((rnd() * 2) | 0) * 3.2, wall = pick(BRICK);
-      b.blocks.push({ u, v: 9, w: 12.6, d: 12, h, color: wall, roof: 'flat' });
-      b.blocks.push({ u, v: 9, w: 13, d: 12.4, h: 0.7, y0: h, color: pick(CORNICE), plain: true });
-      for (let y = 4.6; y + 1.8 < h; y += 3.2) upperWindows(b, u, 12.6, 3, y);
-      awning(u, 12.6, 3);
-    }
-    rearParking(22, [-15, -9, -3, 3, 9, 15]);
-    b.jobs = 24;
-  } else if (style === 2) { // corner cafe with a patio, and a neighbour
-    const [name, bg, fg] = pick(CORNER_NAMES);
-    b.blocks.push({ u: -10, v: 10, w: 17, d: 13, h: 5.2, color: pick(SHOP_FRONTS), roof: 'flat' });
-    b.blocks.push({ u: -10, v: 10, w: 17.4, d: 13.4, h: 0.6, y0: 5.2, color: bg, plain: true });
-    awning(-10, 17, 3.5);
-    b.blocks.push({ u: 10, v: 9, w: 17, d: 11, h: 0.06, color: PATIO, plain: true }); // patio
-    for (const [du, dv] of [[-5, -2.5], [0, -2.5], [5, -2.5], [-2.5, 2], [2.5, 2]]) {
-      b.blocks.push({ u: 10 + du, v: 9 + dv, w: 1.1, d: 1.1, h: 0.8, color: '#6b4a2e', plain: true }); // table
-      b.blocks.push({ u: 10 + du, v: 9 + dv, w: 0.14, d: 0.14, h: 1.6, y0: 0.8, color: '#c8c8c0', plain: true });
-      b.blocks.push({ u: 10 + du, v: 9 + dv, w: 2.6, d: 2.6, h: 0.22, y0: 2.4, color: pick(UMBRELLAS), plain: true }); // umbrella
-    }
-    for (const dv of [-5.3, 5.3]) b.blocks.push({ u: 10, v: 9 + dv, w: 17, d: 0.5, h: 0.7, color: ISLAND, plain: true }); // hedges
-    rearParking(22, [-15, -9, -3, 3, 9, 15]);
-    b.jobs = 12;
-    b.sign = { text: name, bg, fg };
-  } else if (style === 3) { // neighbourhood market: one wide store set back behind a few stalls
-    const [name, bg, fg] = pick(CORNER_NAMES);
-    b.blocks.push({ u: 0, v: 19.5, w: 32, d: 13, h: 5.6, color: pick(['#f4f1ea', '#e8e2d0', '#d9c7a0']), roof: 'flat' });
-    b.blocks.push({ u: 0, v: 19.5, w: 32.4, d: 13.4, h: 0.9, y0: 5.6, color: bg, plain: true });
-    awning(0, 30, 13);
-    for (const [u, c] of [[-11, '#e8842a'], [-8.5, '#c0392b'], [8.5, '#5b9a3a'], [11, '#f2c14e']] as const) b.blocks.push({ u, v: 11.8, w: 1.8, d: 1.1, h: 0.9, color: c, plain: true }); // produce bins
-    b.paved.push({ u: 0, v: 5.5, w: 36, d: 11 });
-    for (const u of [-13.5, -10.8, -8.1, -5.4, 5.4, 8.1, 10.8, 13.5]) b.spaces.push(localSpace(b, u, 5.6, 1));
-    b.jobs = 16;
-    b.sign = { text: name, bg, fg };
-  } else { // two standalone stores with a shared lot between
-    const [name, bg, fg] = pick(CORNER_NAMES);
-    b.blocks.push({ u: -12.5, v: 10, w: 13, d: 14, h: 4.8, color: pick(SHOP_FRONTS), roof: 'hip', rise: 1.8, roofColor: pick(REAL_ROOFS) });
-    b.blocks.push({ u: 12.5, v: 10, w: 13, d: 14, h: 5.4, color: pick(SHOP_FRONTS), roof: 'flat' });
-    b.blocks.push({ u: 12.5, v: 10, w: 13.4, d: 14.4, h: 0.7, y0: 5.4, color: bg, plain: true });
-    awning(12.5, 13, 3);
-    b.paved.push({ u: 0, v: 13, w: 11, d: 26 });
-    for (const v of [6, 11.4, 16.8, 22.2]) { b.spaces.push(localSpace(b, -2.8, v, 1)); b.spaces.push(localSpace(b, 2.8, v, 1)); }
-    b.jobs = 14;
-    b.sign = { text: name, bg, fg };
-  }
-}
-
-const PRACTICE_NAMES: [string, string, string][] = [
-  ['DEWEY & HOWE, ATTORNEYS', '#20303c', '#e8d9a8'], ['BRIGHT SMILE DENTAL', '#2f8fa8', '#ffffff'], ['LEDGER & SONS CPA', '#2e4a63', '#f4efe0'],
-  ['SPRAWL TITLE CO.', '#5a3a26', '#f4e6cf'], ['OAKMONT INSURANCE', '#2e6b4f', '#f4efe0'], ['PIXEL PUSHERS DESIGN', '#7a4a9a', '#ffffff'],
-];
-
-/**
- * Shopfronts for whatever frontage there is, from 10 m to 40 m: the building
- * that fills the gap between two bigger ones in a built-up street. It is as
- * many narrow fronts as fit (about one per 9 m), each its own height and
- * colour, shops below and flats above; a short one may be a single storey
- * under a tall sign. A deep lot has a yard behind for deliveries; a shallow
- * one is all building.
- */
-function storefrontLayout(b: Building, rnd: () => number): void {
-  const pick = <T,>(a: T[]) => a[(rnd() * a.length) | 0];
-  const n = Math.max(1, Math.round(b.w / 9.5)), fw = (b.w - 1.2) / n;
-  const deep = b.d >= 22, bd = deep ? 12 : Math.max(8, b.d - 4), vc = 3 + bd / 2;
-  const sign = n <= 2 && rnd() < 0.3;
-  for (let k = 0; k < n; k++) {
-    const u = -b.w / 2 + 0.6 + fw * (k + 0.5);
-    const h = sign ? 4.8 : 6.4 + ((rnd() * 4) | 0) * 3.2;
-    b.blocks.push({ u, v: vc, w: fw - 0.15, d: bd, h, color: pick(rnd() < 0.55 ? BRICK : SHOP_FRONTS), roof: 'flat' });
-    if (!sign && rnd() < 0.6) b.blocks.push({ u, v: vc, w: fw + 0.3, d: bd + 0.4, h: 0.6, y0: h - 0.8, color: pick(CORNICE), plain: true });
-    for (let y = 4.6; y + 1.8 < h; y += 3.2) upperWindows(b, u, fw - 0.15, 3, y);
-    b.blocks.push({ u, v: 2.2, w: fw - 1, d: 1.7, h: 0.25, y0: 3, color: pick(AWNINGS), plain: true });
-  }
-  if (sign) {
-    const [name, bg, fg] = pick(CORNER_NAMES);
-    b.blocks.push({ u: 0, v: 3.3, w: b.w - 1.4, d: 0.6, h: 2.2, y0: 4.6, color: bg, plain: true });
-    b.sign = { text: name, bg, fg };
-  }
-  b.jobs = Math.round(n * (sign ? 3 : 4.5));
-  if (deep) {
-    b.paved.push({ u: 0, v: (15 + b.d) / 2, w: b.w - 2, d: b.d - 16, noApron: true });
-    for (let u = -b.w / 2 + 3; u <= b.w / 2 - 3; u += 3.2) b.spaces.push(localSpace(b, u, b.d - 4, 1));
-  }
-  underground(b, n * 2, 0, b.d - 2); // (and the lane behind takes the rest)
-}
-
-/**
- * A walk-up apartment house for whatever frontage there is, from 12 m to 40 m:
- * three to six floors of brick, the other thing that fills a gap in a city
- * street. Three forms: a plain front with a cornice and a stoop, one with
- * bays, one with fire escapes. Wide ones are two or three houses in a row.
- */
-function walkupLayout(b: Building, rnd: () => number): void {
-  const pick = <T,>(a: T[]) => a[(rnd() * a.length) | 0];
-  const n = Math.max(1, Math.round(b.w / 14)), fw = (b.w - 1.2) / n;
-  const bd = Math.min(14, Math.max(9, b.d - 9)), vc = 3.5 + bd / 2;
-  let homes = 0;
-  for (let k = 0; k < n; k++) {
-    const u = -b.w / 2 + 0.6 + fw * (k + 0.5), floors = 3 + ((rnd() * 4) | 0), h = floors * 3.2, brick = pick(BRICK), form = (rnd() * 3) | 0;
-    b.blocks.push({ u, v: vc, w: fw - 0.15, d: bd, h, color: brick, roof: 'flat' });
-    b.blocks.push({ u, v: vc - bd / 2 - 0.3, w: fw + 0.2, d: 0.8, h: 1, y0: h - 0.7, color: pick(CORNICE), plain: true });
-    if (form === 1) for (const du of fw > 9 ? [-fw / 4, fw / 4] : [0]) b.blocks.push({ u: u + du, v: vc - bd / 2 - 0.7, w: Math.min(3.4, fw * 0.3), d: 1.4, h: h - 3.2, y0: 3.2, color: '#e9e2d3', roof: 'flat' }); // bays
-    if (form === 2) b.blocks.push({ u: u + fw * 0.2, v: vc - bd / 2 - 0.45, w: Math.min(3, fw * 0.3), d: 0.9, h: h - 6.4, y0: 3.4, color: '#33363b', plain: true }); // fire escape
-    b.blocks.push({ u: u - fw * 0.2, v: vc - bd / 2 - 1.1, w: 2, d: 2.2, h: 1, color: '#b9b2a4', plain: true }); // the stoop
-    if (rnd() < 0.4) b.blocks.push({ u: u - 1, v: vc + 1, w: 2.4, d: 2.4, h: 3.2, y0: h + 1, color: '#8a5a3c', plain: true }); // a roof tank
-    homes += Math.max(2, Math.round((fw / 7) * floors * 0.7));
-  }
-  b.households = homes;
-  if (b.d >= 24) {
-    b.paved.push({ u: 0, v: (vc + bd / 2 + b.d) / 2 + 0.5, w: b.w - 2, d: b.d - vc - bd / 2 - 1, noApron: true });
-    for (let u = -b.w / 2 + 3; u <= b.w / 2 - 3; u += 3.2) b.spaces.push(localSpace(b, u, b.d - 4, 1));
-  }
-  underground(b, Math.ceil(homes * 0.6), 0, b.d - 2);
-}
-
-/**
- * Small offices for a street or avenue, in one of four forms: a three-storey brick professional building,
- * a two-storey glass low-rise, a pair of houses turned into practices, or a walk-in clinic.
- */
-function smallOfficeLayout(b: Building, rnd: () => number): void {
-  const pick = <T,>(a: T[]) => a[(rnd() * a.length) | 0];
-  const lotBehind = () => { stallRows(b, -18, 18, 18, 37.5); b.paved.push({ u: 16, v: 9, w: 5, d: 18 }); }; // parking behind, a drive down the side
-  const style = (rnd() * 4) | 0;
-  if (style === 0) { // brick professional building
-    const [name, bg, fg] = pick(PRACTICE_NAMES);
-    b.blocks.push({ u: -3, v: 10, w: 26, d: 13, h: 10.6, color: pick(BRICK), roof: 'flat' });
-    b.blocks.push({ u: -3, v: 10, w: 26.4, d: 13.4, h: 0.8, y0: 10.6, color: pick(CORNICE), plain: true });
-    b.blocks.push({ u: -3, v: 2.9, w: 5, d: 1.6, h: 0.3, y0: 3, color: bg, plain: true }); // entrance canopy
-    lotBehind();
-    b.jobs = 48;
-    b.sign = { text: name, bg, fg };
-  } else if (style === 1) { // glass low-rise
-    const [name, bg, fg] = pick(OFFICE_NAMES);
-    b.blocks.push({ u: -3, v: 10, w: 28, d: 13, h: 7.6, color: pick(['#9fc3d6', '#8fb4c9', '#b9d2de']), roof: 'flat', windows: 'bands', glass: '#4f7fa8' });
-    b.blocks.push({ u: -3, v: 10, w: 28.5, d: 13.5, h: 0.5, y0: 7.6, color: '#c8ccd2', plain: true });
-    b.blocks.push({ u: -3, v: 3.2, w: 6, d: 0.2, h: 3.1, color: '#34425c', plain: true }); // glazed entrance
-    lotBehind();
-    b.jobs = 40;
-    b.sign = { text: name, bg, fg };
-  } else if (style === 2) { // two houses turned into practices, each with a shingle out front
-    for (const su of [-1, 1]) {
-      const [, bg] = pick(PRACTICE_NAMES);
-      b.blocks.push({ u: su * 10, v: 12, w: 13, d: 11, h: 6.2, color: pick(REAL_WALLS), roof: 'hip', rise: 2.4, roofColor: pick(REAL_ROOFS) });
-      b.blocks.push({ u: su * 10, v: 6.44, w: 1.2, d: 0.12, h: 2.1, color: pick(FRONT_DOORS), plain: true });
-      b.blocks.push({ u: su * 10, v: 3.2, w: 1.2, d: 6.4, h: 0.05, color: COPING, plain: true }); // front walk
-      b.blocks.push({ u: su * 10 + 3, v: 2.2, w: 0.2, d: 0.2, h: 1.6, color: '#f4f0e6', plain: true }); // shingle post
-      b.blocks.push({ u: su * 10 + 3, v: 2.2, w: 2, d: 0.14, h: 0.8, y0: 1.2, color: bg, plain: true });
-    }
-    b.paved.push({ u: 0, v: 12, w: 5, d: 24 });
-    stallRows(b, -18, 18, 24, 37.5);
-    b.trees = [{ u: -17, v: 3, s: 0.8 }, { u: 17, v: 3, s: 0.8 }];
-    b.jobs = 14;
-  } else { // walk-in clinic: one storey, a coloured band and a cross
-    const band = pick(['#2f8fa8', '#c0392b', '#2e8b57']);
-    b.blocks.push({ u: -2, v: 11, w: 30, d: 14, h: 4.8, color: '#f4f1ea', roof: 'flat' });
-    b.blocks.push({ u: -2, v: 11, w: 30.4, d: 14.4, h: 0.8, y0: 3.9, color: band, plain: true });
-    b.blocks.push({ u: -2, v: 2.6, w: 8, d: 3, h: 0.3, y0: 3.2, color: band, plain: true }); // drop-off canopy
-    for (const du of [-3.5, 3.5]) b.blocks.push({ u: -2 + du, v: 1.4, w: 0.3, d: 0.3, h: 3.2, color: '#d8d8d2', plain: true });
-    b.blocks.push({ u: 9, v: 3.9, w: 0.5, d: 0.12, h: 1.9, y0: 5.4, color: band, plain: true }); // a cross on the parapet
-    b.blocks.push({ u: 9, v: 3.9, w: 1.9, d: 0.12, h: 0.5, y0: 6.1, color: band, plain: true });
-    lotBehind();
-    b.jobs = 30;
-    b.sign = { text: pick(['URGENT-ISH CARE', 'WALK-IN CLINIC', 'FAMILY MEDICINE']), bg: band, fg: '#ffffff' };
-  }
-}
-
-// ---- utilities beyond the first three, schools beyond the high school, and farms (see living.ts)
-
-const pick = <T,>(a: readonly T[], rnd: () => number) => a[(rnd() * a.length) | 0];
-const SEWAGE_NAMES = ['WASTEWATER TREATMENT', 'CLEARWATER RECLAMATION', 'BACKSIDE CREEK WORKS', 'MUNICIPAL SANITATION'];
-
-/** A sewage works: settling tanks, aeration lanes, two digesters and an office. */
-function sewageLayout(b: Building, rnd: () => number): void {
-  for (const [u, v] of [[-26, 30], [-26, 60]]) {
-    b.blocks.push({ u, v, w: 24, d: 24, h: 1.6, color: '#bdb6a8', plain: true });
-    b.blocks.push({ u, v, w: 21.5, d: 21.5, h: 0.2, y0: 1.6, color: '#7d8a5c', plain: true });
-    b.blocks.push({ u, v, w: 21.5, d: 0.5, h: 0.6, y0: 1.8, color: '#8d9198', plain: true }); // the scraper bridge
-  }
-  for (let k = 0; k < 3; k++) {
-    b.blocks.push({ u: 8, v: 26 + k * 12, w: 30, d: 10, h: 1.2, color: '#c9c3b6', plain: true });
-    b.blocks.push({ u: 8, v: 26 + k * 12, w: 28, d: 8, h: 0.2, y0: 1.2, color: '#8a7a52', plain: true });
-  }
-  for (const u of [32, 40]) {
-    b.blocks.push({ u, v: 66, w: 7, d: 7, h: 9, color: '#c7ccd2', plain: true });
-    b.blocks.push({ u, v: 66, w: 5, d: 5, h: 3, y0: 9, color: '#c7ccd2', plain: true });
-  }
-  b.blocks.push({ u: 30, v: 14, w: 16, d: 10, h: 4.2, color: pick(['#e3dccb', '#c9d3d8'], rnd), roof: 'flat' });
-  b.paved.push({ u: 30, v: 5, w: 22, d: 8 });
-  for (const u of [24, 27, 30, 33]) b.spaces.push(localSpace(b, u, 5, 1));
-  b.trees = [];
-  for (let u = -b.w / 2 + 6; u < b.w / 2 - 4; u += 12) b.trees.push({ u, v: b.d - 3, s: 0.9 + rnd() * 0.3 });
-  b.sign = { text: pick(SEWAGE_NAMES, rnd), bg: '#3d5a4a', fg: '#f4efe0' };
-}
-
-/** One wind turbine at lot position (u, v): a tower, a nacelle, and three tapering blades facing the road. */
-function turbine(b: Building, u: number, v: number, turn: number): void {
-  const hub = 58;
-  b.blocks.push({ u, v, w: 7, d: 7, h: 0.08, color: '#a9a49a', plain: true }); // the gravel pad
-  b.blocks.push({ u, v, w: 2.2, d: 2.2, h: hub, color: '#eef0f2', plain: true });
-  b.blocks.push({ u, v: v + 1.5, w: 2.6, d: 7, h: 2.8, y0: hub - 1, color: '#e4e7ea', plain: true });
-  for (let k = 0; k < 3; k++) {
-    const a = Math.PI / 2 + turn + (k * 2 * Math.PI) / 3;
-    for (let r = 2; r < 24; r += 2.2) {
-      const t = 1.3 - r / 30;
-      b.blocks.push({ u: u + Math.cos(a) * r, v: v - 2.3, w: t, d: 0.4, h: t, y0: hub + 0.4 + Math.sin(a) * r, color: '#f4f6f8', plain: true });
-    }
-  }
-}
-
-/** A wind farm: three turbines on a grass lot, a track to each, a small substation by the gate. */
-function windLayout(b: Building, rnd: () => number): void {
-  [[-28, 36], [10, 70], [32, 30]].forEach(([u, v], k) => {
-    b.blocks.push({ u, v: v / 2, w: 3.2, d: v, h: 0.05, color: '#b9b2a4', plain: true });
-    turbine(b, u, v, rnd() * 2 + k);
-  });
-  b.blocks.push({ u: -36, v: 10, w: 12, d: 9, h: 0.07, color: '#9a968c', plain: true });
-  for (const du of [-3, 0, 3]) b.blocks.push({ u: -36 + du, v: 10, w: 1.6, d: 1.6, h: 2.6, color: '#8d9198', plain: true });
-  b.spaces.push(localSpace(b, -22, 6, 1), localSpace(b, -19, 6, 1));
-  b.sign = { text: pick(['BREEZY ACRES WIND', 'TALL GRASS WIND FARM', 'NORTHWIND ENERGY'], rnd), bg: '#2f6fa8', fg: '#ffffff' };
-}
-
-/** A solar farm: rows of dark panels on legs, an inverter shed, a fence. */
-function solarLayout(b: Building, rnd: () => number): void {
-  const rows = Math.floor((b.d - 22) / 7);
-  for (let k = 0; k < rows; k++) {
-    const v = 20 + k * 7;
-    b.blocks.push({ u: 6, v, w: b.w - 26, d: 3.6, h: 0.18, y0: 1.5, color: '#1f3a5c', plain: true });
-    b.blocks.push({ u: 6, v: v - 1.9, w: b.w - 26, d: 0.2, h: 0.2, y0: 1.5, color: '#c8ccd2', plain: true }); // the frame's edge
-    for (let u = -b.w / 2 + 16; u < b.w / 2 - 6; u += 12) b.blocks.push({ u, v, w: 0.3, d: 0.3, h: 1.5, color: '#8d9198', plain: true });
-  }
-  b.blocks.push({ u: -b.w / 2 + 8, v: 10, w: 8, d: 6, h: 2.4, color: '#dcdcd4', roof: 'flat', plain: true }); // the inverter shed (low, so the picture in the menu shows the panels)
-  for (const s of [-1, 1]) b.blocks.push({ u: s * (b.w / 2 - 1), v: b.d / 2, w: 0.15, d: b.d - 4, h: 2, color: '#9aa0a6', plain: true });
-  b.spaces.push(localSpace(b, -b.w / 2 + 8, 3, 1));
-  b.sign = { text: pick(['SUNNY SIDE SOLAR', 'BRIGHT ACRES SOLAR', 'HIGH NOON POWER'], rnd), bg: '#f2b134', fg: '#20242c' };
-}
-
-/** A hydro station: a concrete dam along the back of the lot, holding back the river, a powerhouse and a switchyard. */
-function hydroLayout(b: Building, rnd: () => number): void {
-  b.blocks.push({ u: 0, v: b.d - 6, w: b.w, d: 12, h: 16, color: '#c9c5bb', roof: 'flat', plain: true });
-  for (let k = -2; k <= 2; k++) b.blocks.push({ u: k * 14, v: b.d - 12.2, w: 8, d: 0.3, h: 12, color: '#b4afa4', plain: true }); // the gates
-  b.blocks.push({ u: 0, v: b.d - 17, w: 46, d: 10, h: 0.2, color: '#5fb1dc', plain: true }); // the tailrace
-  b.blocks.push({ u: -24, v: 26, w: 26, d: 16, h: 9, color: pick(['#e3dccb', '#c9bfae'], rnd), roof: 'gable', rise: 2.4, roofColor: '#4a4f58' });
-  b.blocks.push({ u: 18, v: 18, w: 28, d: 16, h: 0.07, color: '#9a968c', plain: true });
-  for (let k = 0; k < 4; k++) {
-    b.blocks.push({ u: 8 + k * 7, v: 18, w: 2.2, d: 2.2, h: 3, color: '#8d9198', plain: true });
-    b.blocks.push({ u: 8 + k * 7, v: 18, w: 0.4, d: 12, h: 0.4, y0: 6, color: '#5b626b', plain: true });
-    b.blocks.push({ u: 8 + k * 7, v: 18, w: 0.5, d: 0.5, h: 6, color: '#5b626b', plain: true });
-  }
-  b.paved.push({ u: -24, v: 8, w: 22, d: 14 });
-  for (const u of [-32, -29, -26]) b.spaces.push(localSpace(b, u, 6, 1));
-  b.sign = { text: pick(['FALLS HYDRO', 'RIVER BEND POWER', 'TAILWATER HYDRO'], rnd), bg: '#20303c', fg: '#7fd3ff' };
-}
-
-/** A recycling centre: a big shed, bales of paper, plastic and metal, and skips for each. */
-function recyclingLayout(b: Building, rnd: () => number): void {
-  b.blocks.push({ u: 10, v: 46, w: 54, d: 34, h: 11, color: pick(['#2e7d4f', '#3f6f9f', '#7a8b5a'], rnd), roof: 'gable', rise: 2.5, roofColor: '#c8ccd2', plain: true });
-  const bales = ['#4f8fd0', '#e9ebec', '#c8443a', '#eebf3f', '#8d9198', '#b88a5a'];
-  for (let k = 0; k < 18; k++) b.blocks.push({ u: -38 + (k % 6) * 3, v: 30 + Math.floor(k / 6) * 3, w: 2.4, d: 2.4, h: 1.6 + (k % 3) * 0.8, color: pick(bales, rnd), plain: true });
-  for (let k = 0; k < 4; k++) b.blocks.push({ u: -36 + k * 6, v: 56, w: 5, d: 9, h: 2.2, color: ['#2e8b57', '#1f6fb2', '#f2b134', '#c0392b'][k], plain: true });
-  b.paved.push({ u: 0, v: 14, w: b.w - 6, d: 24 });
-  for (const u of [-30, -27, -24, -21]) b.spaces.push(localSpace(b, u, 8, 1));
-  b.sign = { text: pick(['RE-CYCLE-O-RAMA', 'SECOND LIFE MATERIALS', 'ROUND AGAIN RECYCLING'], rnd), bg: '#2e8b57', fg: '#ffffff' };
-}
-
-/** A waste-to-energy plant: a tipping hall, a tall boiler house and one tall stack. Burns rubbish, makes a little power, and smoke. */
-function incineratorLayout(b: Building, rnd: () => number): void {
-  b.blocks.push({ u: -16, v: 40, w: 40, d: 30, h: 14, color: pick(['#b9bec4', '#c9bfae', '#9fb3c4'], rnd), roof: 'flat', windows: 'bands', glass: '#5b6b7d' });
-  b.blocks.push({ u: 18, v: 50, w: 26, d: 26, h: 30, color: '#d9d5cc', roof: 'flat', plain: true });
-  b.blocks.push({ u: 36, v: 74, w: 5, d: 5, h: 72, color: '#d9d5cc', plain: true });
-  b.blocks.push({ u: 36, v: 74, w: 5.3, d: 5.3, h: 3, y0: 62, color: '#c8443a', plain: true });
-  b.blocks.push({ u: -16, v: 24.9, w: 26, d: 0.4, h: 6, color: '#5b626b', plain: true }); // the tipping bays' doors
-  b.paved.push({ u: -16, v: 12, w: 40, d: 22 });
-  for (const u of [24, 27, 30]) b.spaces.push(localSpace(b, u, 8, 1));
-  b.sign = { text: pick(['BURNMORE ENERGY', 'ASHGROVE POWER', 'FURNACE HILL'], rnd), bg: '#4a4e5c', fg: '#ffb347' };
-}
-
-/** An elementary school: one storey of brick round a courtyard, a playground and a small field. */
-function primaryLayout(b: Building, rnd: () => number): void {
-  const brick = pick(['#b86b4a', '#c9a77c', '#a8553f', '#d4b896'], rnd);
-  b.blocks.push({ u: -10, v: 30, w: 46, d: 12, h: 4.6, color: brick, roof: 'flat' });
-  b.blocks.push({ u: -27, v: 48, w: 12, d: 24, h: 4.6, color: brick, roof: 'flat' });
-  b.blocks.push({ u: 8, v: 44, w: 14, d: 14, h: 7, color: '#e3dccb', roof: 'flat', plain: true }); // the gym
-  b.blocks.push({ u: -10, v: 23.4, w: 8, d: 1.6, h: 0.3, y0: 3, color: '#2c5aa0', plain: true });
-  b.blocks.push({ u: -6, v: 68, w: 26, d: 16, h: 0.06, color: '#3f9c32', plain: true }); // the field
-  b.blocks.push({ u: 26, v: 64, w: 16, d: 16, h: 0.06, color: '#c49a6c', plain: true }); // the playground
-  for (const [u, v, c] of [[22, 60, '#c0392b'], [30, 67, '#f2b134'], [24, 69, '#2c5aa0']] as const) b.blocks.push({ u, v, w: 2.5, d: 2.5, h: 2.4, color: c, plain: true });
-  const n = b.spaces.length;
-  stallRows(b, -36, 36, 3, 20);
-  parkCars(b, rnd, n, 0.5);
-  b.trees = [];
-  for (let u = -b.w / 2 + 5; u < b.w / 2 - 4; u += 12) b.trees.push({ u, v: b.d - 3, s: 0.9 + rnd() * 0.3 });
-  b.sign = { text: `${pick(['MAPLE', 'LINCOLN', 'WASHINGTON', 'PINE HILL', 'RIVERSIDE'], rnd)} ELEMENTARY`, bg: '#2c5aa0', fg: '#ffffff' };
-}
-
-/** A community college: three brick halls round a quad, a glass library, and a big car park. */
-function collegeLayout(b: Building, rnd: () => number): void {
-  const brick = pick(['#a8553f', '#9a6b52', '#c9a77c'], rnd);
-  b.blocks.push({ u: 20, v: 74, w: 70, d: 18, h: 13, color: brick, roof: 'flat' });
-  for (const s of [-1, 1]) b.blocks.push({ u: 20 + s * 30, v: 104, w: 16, d: 40, h: 10, color: brick, roof: 'flat' });
-  b.blocks.push({ u: 20, v: 124, w: 34, d: 18, h: 9, color: '#8fb4c9', roof: 'flat', windows: 'curtain', glass: '#4f7fa8' });
-  b.blocks.push({ u: 20, v: 102, w: 40, d: 24, h: 0.06, color: '#4fae3a', plain: true }); // the quad
-  b.blocks.push({ u: 20, v: 102, w: 2, d: 24, h: 0.08, color: '#d9cdb5', plain: true });
-  const n = b.spaces.length;
-  stallRows(b, -72, 70, 3, 60);
-  parkCars(b, rnd, n, 0.6);
-  b.trees = [];
-  for (let v = 74; v < b.d - 4; v += 12) b.trees.push({ u: -b.w / 2 + 4, v, s: 1 + rnd() * 0.3 });
-  b.sign = { text: `${pick(['VALLEY', 'COUNTY', 'LAKESIDE', 'TRI-CITY'], rnd)} COMMUNITY COLLEGE`, bg: '#5a2a3a', fg: '#f4e6cf' };
-}
-
-/** A farm: strips of crops running back from the road, a farmhouse, a red barn and a silo. */
-function farmLayout(b: Building, rnd: () => number): void {
-  const crops = pick([['#7fae3a', '#6e9c30'], ['#d9b84a', '#c9a63a'], ['#5f8f3a', '#8fb84a'], ['#b8955a', '#a0804a']], rnd);
-  const strips = 8, sw = (b.w - 46) / strips;
-  for (let k = 0; k < strips; k++) b.blocks.push({ u: -b.w / 2 + 44 + sw * (k + 0.5), v: b.d / 2 + 2, w: sw - 0.6, d: b.d - 10, h: 0.25, color: crops[k % 2], plain: true });
-  b.blocks.push({ u: -b.w / 2 + 14, v: 18, w: 12, d: 10, h: 6, color: pick(HOUSE_COLORS, rnd), roof: 'gable', rise: 2.6, roofColor: pick(ROOF_COLORS, rnd) });
-  b.blocks.push({ u: -b.w / 2 + 16, v: 52, w: 16, d: 24, h: 8, color: '#b23a2c', roof: 'gable', rise: 4, roofColor: '#5b5d63' });
-  b.blocks.push({ u: -b.w / 2 + 31, v: 44, w: 5, d: 5, h: 16, color: '#c8ccd2', plain: true });
-  b.blocks.push({ u: -b.w / 2 + 31, v: 44, w: 5.2, d: 5.2, h: 1.5, y0: 16, color: '#9aa0a6', plain: true });
-  b.paved.push({ u: -b.w / 2 + 28, v: 18, w: 6, d: 36, color: '#b9a98a' });
-  b.spaces.push(localSpace(b, -b.w / 2 + 28, 10, 1), localSpace(b, -b.w / 2 + 28, 16, 1));
-  b.trees = [{ u: -b.w / 2 + 4, v: 8, s: 1.1 }, { u: -b.w / 2 + 5, v: 32, s: 1 }];
-}
-
 
 export const KINDS: Record<BuildingKind, KindInfo> = {
   power: {
@@ -1878,6 +1094,12 @@ export const KINDS: Record<BuildingKind, KindInfo> = {
     name: 'Warehouse', w: 116, d: 98, jobs: 55, households: 0, cost: 30000,
     layout: warehouseLayout,
   },
+  datacenter: { name: 'Data Center', w: 124, d: 100, jobs: 60, households: 0, cost: 90000, layout: datacenterLayout },
+  mine: { name: 'Mine', w: 130, d: 120, jobs: 60, households: 0, cost: 45000, layout: mineLayout },
+  forestry: { name: 'Logging Camp', w: 120, d: 100, jobs: 30, households: 0, cost: 25000, layout: forestryLayout },
+  seaport: { name: 'Cargo Port', w: 180, d: 140, jobs: 160, households: 0, cost: 900000, layout: seaportLayout },
+  railyard: { name: 'Freight Rail Yard', w: 220, d: 110, jobs: 90, households: 0, cost: 600000, layout: railyardLayout },
+  airport: { name: 'Airport', w: 520, d: 300, jobs: 450, households: 0, cost: 2500000, layout: airportLayout },
   factory: {
     name: 'Factory', w: 124, d: 104, jobs: 140, households: 0, cost: 40000,
     layout: factoryLayout,
@@ -1954,9 +1176,16 @@ export function setNextBuildingId(n: number): void {
   nextBuildingId = Math.max(nextBuildingId, n);
 }
 
+/** The lot frame planBuilding would give a w x d lot at t on this side of seg, with no layout: enough for blocked(). */
+export function lotAt(net: RoadNetwork, kind: BuildingKind, seg: RSeg, t: number, side: 1 | -1, w: number, d: number): Building {
+  const tg = tangent(net.cubic(seg), t), p = net.pointAt(seg, t), n = mul(right(tg), side);
+  const o = add(p, mul(n, net.halfWidth(seg) + 2)), u = side === 1 ? { x: -tg.x, y: -tg.y } : tg;
+  return { id: 0, kind, ox: o.x, oy: o.y, ux: u.x, uy: u.y, vx: n.x, vy: n.y, w, d, access: null, spaces: [], blocks: [], paved: [], households: 0, jobs: 0 };
+}
+
 /** Plan a building facing road segment `seg` at parameter t, on the given side. */
 export function planBuilding(net: RoadNetwork, kind: BuildingKind, seg: RSeg, t: number, side: 1 | -1, seed: number, size?: { w: number; d: number }): Building {
-  const info = size && FLEXIBLE[kind] ? { ...KINDS[kind], ...size } : KINDS[kind]; // (only the flexible kinds can be built to a size)
+  const info = size && (FLEXIBLE[kind] || DEEP[kind]) ? { ...KINDS[kind], ...size } : KINDS[kind]; // (only the flexible and deep kinds can be built to a size)
   const c = net.cubic(seg);
   const tg = tangent(c, t);
   const p = net.pointAt(seg, t);
@@ -1971,6 +1200,7 @@ export function planBuilding(net: RoadNetwork, kind: BuildingKind, seg: RSeg, t:
   let s = mixSeed(seed);
   const rnd = () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296);
   info.layout(b, rnd, seed);
+  fillLot(b, rnd); // (city kinds: build on the open ground the layout leaves)
   if ((kind === 'shops' || kind === 'storefront' || kind === 'walkup' || kind === 'apartments' || kind === 'tower') && (seg.type === 'street' || seg.type === 'avenue')) kerbside(b);
   return b;
 }
@@ -1979,7 +1209,7 @@ export function planBuilding(net: RoadNetwork, kind: BuildingKind, seg: RSeg, t:
  * Plan a building whose front faces `out` from point `front` (used for pie
  * lots around a cul-de-sac bulb). `w` overrides the lot width.
  */
-export function planBuildingFacing(kind: BuildingKind, front: V2, out: V2, access: Access, seed: number, w?: number): Building {
+export function planBuildingFacing(kind: BuildingKind, front: V2, out: V2, access: Access | null, seed: number, w?: number): Building {
   const info = KINDS[kind];
   const u = { x: out.y, y: -out.x }; // u runs left-to-right when facing the lot
   const b: Building = {
@@ -1992,6 +1222,13 @@ export function planBuildingFacing(kind: BuildingKind, front: V2, out: V2, acces
   return b;
 }
 
+/**
+ * Buildings that need no road under the 'open' zoning rules (rules.ts): nobody drives to them and no
+ * vehicle is based at them, so one may stand in open country. Placed away from roads they simply have no
+ * access: the simulation leaves buildings without a road out of its trips, jobs and deliveries.
+ */
+export const ROADLESS: BuildingKind[] = ['wind', 'solar', 'park'];
+
 /** The middle of a building's lot. */
 export const centreOf = (b: { ox: number; oy: number; vx: number; vy: number; d: number }): V2 => ({ x: b.ox + b.vx * b.d / 2, y: b.oy + b.vy * b.d / 2 });
 
@@ -2003,18 +1240,57 @@ export function lotCorners(b: Building): V2[] {
 export { localPoint };
 
 /** Why a building can't stand where it is planned, other than being in the way (see blocked): a dam needs a river behind it. */
-export function siteError(b: Building): string | null {
-  if (b.kind !== 'hydro') return null;
+export function siteError(b: Building, rules: 'open' | 'classic' = 'classic'): string | null {
+  if (b.kind !== 'hydro' && b.kind !== 'seaport') return null;
+  // 'classic': water within 40 m behind two of three points along its back; 'open' (more forgiving): one, within 60 m.
+  const reach = rules === 'open' ? [10, 25, 40, 60] : [10, 25, 40], need = rules === 'open' ? 1 : 2;
   let wet = 0;
-  for (const u of [-b.w / 3, 0, b.w / 3]) if ([10, 25, 40].some((dv) => { const p = localPoint(b, u, b.d + dv); return waterDepth(p.x, p.y) > 0; })) wet++; // (within 40 m behind it)
-  return wet >= 2 ? null : 'A hydro dam has to back onto a river or lake: put it on a road along the bank.';
+  for (const u of [-b.w / 3, 0, b.w / 3]) if (reach.some((dv) => { const p = localPoint(b, u, b.d + dv); return waterDepth(p.x, p.y) > 0; })) wet++;
+  if (b.kind === 'seaport') {
+    if (wet < need) return 'A port has to back onto the water: put it on a road along the shore.';
+    // (and the ships have to be able to get there from the open sea: not a lake)
+    return portRoute(b) ? null : 'Ships can\'t reach that water from the sea. A port needs the coast, or a river that runs out to it.';
+  }
+  return wet >= need ? null : 'A hydro dam has to back onto a river or lake: put it on a road along the bank.';
+}
+
+/** Where a port's ships tie up (just behind its quay), and the way they come in from the sea; null if they can't. */
+export function portBerth(b: Building): V2 {
+  return localPoint(b, 0, b.d + 25);
+}
+export const portRoute = (b: Building) => seaRoute(portBerth(b));
+
+/**
+ * The nearest place within `within` metres of p where a dam can stand, its back to the water, turned to
+ * suit the bank ('open' zoning rules: it needs no road). Searches outward in rings, cheapest tests first.
+ */
+export function damSiteNear(net: RoadNetwork, others: Iterable<Building>, p: V2, seed: number, within = 200): Building | null {
+  const info = KINDS.hydro, dirs = 24, list = [...others];
+  const dry = (x: number, y: number) => waterDepth(x, y) <= -3;
+  for (let r = 0; r <= within; r += 10) {
+    const n = r === 0 ? 1 : Math.max(8, Math.round((2 * Math.PI * r) / 15));
+    for (let k = 0; k < n; k++) {
+      const a = (k / n) * 2 * Math.PI, q = { x: p.x + Math.cos(a) * r, y: p.y + Math.sin(a) * r };
+      if (!dry(q.x, q.y)) continue; // (the back wall's middle stands on the bank)
+      for (let j = 0; j < dirs; j++) {
+        const da = (j / dirs) * 2 * Math.PI, out = { x: Math.cos(da), y: Math.sin(da) };
+        if (!(waterDepth(q.x + out.x * 20, q.y + out.y * 20) > 0)) continue; // water just behind it
+        const front = { x: q.x - out.x * info.d, y: q.y - out.y * info.d }, u = { x: out.y, y: -out.x };
+        if (!dry(front.x + u.x * info.w / 2, front.y + u.y * info.w / 2) || !dry(front.x - u.x * info.w / 2, front.y - u.y * info.w / 2)) continue;
+        const b = planBuildingFacing('hydro', front, out, null, seed);
+        if (!siteError(b, 'open') && !blocked(net, b, list)) return b;
+      }
+    }
+  }
+  return null;
 }
 
 /** True if the building's lot overlaps a road or another lot. */
 export function blocked(net: RoadNetwork, b: Building, others: Iterable<Building>): boolean {
   const corners = lotCorners(b);
-  // No building in the water (or right on the bank). A dam's back wall stands in the water: only the front half of its lot must be dry.
-  const dam = b.kind === 'hydro';
+  // No building in the water (or right on the bank). A dam's back wall stands in the water, and a port's quay on the
+  // water's edge: only the front half of their lots must be dry.
+  const dam = b.kind === 'hydro' || b.kind === 'seaport';
   for (let i = 0; i < 4; i++) {
     const p = corners[i], q = corners[(i + 1) % 4];
     if ((!dam || i < 2) && waterDepth(p.x, p.y) > -3) return true;
@@ -2024,9 +1300,18 @@ export function blocked(net: RoadNetwork, b: Building, others: Iterable<Building
   if (waterDepth(mid.x, mid.y) > -3) return true;
   // Nor on a hill.
   if (onHill(mid.x, mid.y) || corners.some((p) => onHill(p.x, p.y))) return true;
+  // A big lot (a large farm) could straddle a stream or a hill between those points: look across it every 50 m.
+  if (b.kind !== 'hydro' && (b.w > 150 || b.d > 150)) {
+    const nu = Math.ceil(b.w / 50), nv = Math.ceil(b.d / 50);
+    for (let i = 0; i <= nu; i++) for (let j = 0; j < (dam ? nv : nv + 1); j++) { // (a port's back row is its quay)
+      const q = localPoint(b, -b.w / 2 + (b.w * i) / nu, (b.d * j) / nv);
+      if (waterDepth(q.x, q.y) > -3 || onHill(q.x, q.y)) return true;
+    }
+  }
   const minX = Math.min(...corners.map((c) => c.x)), maxX = Math.max(...corners.map((c) => c.x));
   const minY = Math.min(...corners.map((c) => c.y)), maxY = Math.max(...corners.map((c) => c.y));
-  for (const s of net.segs.values()) {
+  // (only the roads near the lot: see RoadNetwork.segsIn)
+  for (const s of net.segsIn(minX, minY, maxX, maxY)) {
     const c = net.cubic(s), hw = net.halfWidth(s);
     const xs = [c.p0.x, c.p1.x, c.p2.x, c.p3.x], ys = [c.p0.y, c.p1.y, c.p2.y, c.p3.y];
     if (Math.max(...xs) + hw < minX || Math.min(...xs) - hw > maxX || Math.max(...ys) + hw < minY || Math.min(...ys) - hw > maxY) continue;
@@ -2058,7 +1343,10 @@ export function curveSamples(c: Cubic): V2[] {
 /** Does a road (centreline samples, half width hw) cover part of a lot? A road just touching the lot front doesn't count. */
 export function roadOverLot(corners: V2[], pts: V2[], hw: number): boolean {
   const reach = Math.max(0, hw - 1);
+  const x0 = Math.min(corners[0].x, corners[1].x, corners[2].x, corners[3].x) - reach, x1 = Math.max(corners[0].x, corners[1].x, corners[2].x, corners[3].x) + reach;
+  const y0 = Math.min(corners[0].y, corners[1].y, corners[2].y, corners[3].y) - reach, y1 = Math.max(corners[0].y, corners[1].y, corners[2].y, corners[3].y) + reach;
   for (const p of pts) {
+    if (p.x < x0 || p.x > x1 || p.y < y0 || p.y > y1) continue; // (nowhere near the lot)
     if (insideQuad(p, corners)) return true;
     for (let i = 0; i < 4; i++) {
       const a = corners[i], e = corners[(i + 1) % 4];

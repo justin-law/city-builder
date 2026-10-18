@@ -30,7 +30,11 @@ export function buildingParts(buildings: Iterable<Building>, skip?: ReadonlySet<
   for (const id of cache.keys()) if (!used.has(id)) cache.delete(id);
   const out = new Map<number, ChunkPart>();
   for (const [k, c] of per) {
-    out.set(k, { sig: c.sig, build: () => [joinChunks(c.list.map((b) => { let ch = cache.get(b.id); if (!ch) { ch = buildOne(b); cache.set(b.id, ch); } return ch; }))] });
+    out.set(k, {
+      sig: c.sig,
+      build: () => [joinChunks(c.list.map((b) => { let ch = cache.get(b.id); if (!ch) { ch = buildOne(b); cache.set(b.id, ch); } return ch; }))],
+      forget: () => { for (const b of c.list) cache.delete(b.id); }, // (out of a phone's range: see ChunkLayer.frame)
+    });
   }
   return out;
 }
@@ -70,7 +74,8 @@ function plaza(m: MeshBuilder, b: Building): void {
   // Street trees in planters along the frontage, and a couple on the plaza, never on a driveway or garage ramp.
   const blocked = (u: number, v: number) =>
     b.paved.some((p) => Math.abs(u - p.u) < p.w / 2 + 1.6 && v > p.v - p.d / 2 - 3 && v < p.v + p.d / 2 + 1.6 && (p.v - p.d / 2 < 4 || v > 1)) ||
-    (b.clear ?? []).some((c) => Math.abs(u - c.u) < c.w / 2 + 1 && Math.abs(v - c.v) < c.d / 2 + 1);
+    (b.clear ?? []).some((c) => Math.abs(u - c.u) < c.w / 2 + 1 && Math.abs(v - c.v) < c.d / 2 + 1) ||
+    b.blocks.some((k) => (k.y0 ?? 0) === 0 && k.h >= 2.5 && Math.abs(u - k.u) < k.w / 2 + 1.8 && Math.abs(v - k.v) < k.d / 2 + 1.8); // (nor in a podium or a wing: see lotfill.ts)
   for (let u = -b.w / 2 + 4; u <= b.w / 2 - 4; u += 11) {
     if (blocked(u, -0.4)) continue;
     const p = localPoint(b, u, -0.4);

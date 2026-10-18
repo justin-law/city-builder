@@ -29,6 +29,10 @@ export interface CityReport {
   noiseAtHomes: number;
   /** Share of households in the high-income band, %. */
   highIncomePct: number;
+  /** The supply chain: shop customers served (the rest found bare shelves), %; shops bare at the end; truckloads delivered. */
+  servedPct: number;
+  bareShops: number;
+  loadsDelivered: number;
 }
 
 /** Build a starting map: 'sandbox' (Sprawlville) or 'model' (Model City). */
@@ -61,7 +65,10 @@ export function measureCity(mode: string, hours = 30, growth = true): CityReport
     // Traffic flow this hour, weighted by the cars on each road (an empty road at night hardly counts).
     sim.g.edges.forEach((e, i) => { const cars = sim.edgeVol[i]; flowSum += Math.min(1, sim.edgeSpeed[i] / e.speed) * cars; flowWeight += cars; });
     if (s.driving > 20) { tripSum += s.avgTrip; tripN++; }
-    if (growth) w.growth.hour(h, { drivers: s.drivers, employed: s.employed, speed: w.economy.speedEma, approval: w.economy.approval, segVolume });
+    if (!growth) return;
+    const before = w.buildingsKey(), nv = w.net.version;
+    w.growth.hour(h, { drivers: s.drivers, employed: s.employed, approval: w.economy.approval, segVolume });
+    if (w.buildingsKey() !== before || w.net.version !== nv) w.commit(); // (and the traffic picks up what was built)
   };
   const end = sim.gameTime + hours * 3600;
   let tick = 0;
@@ -81,7 +88,8 @@ export function measureCity(mode: string, hours = 30, growth = true): CityReport
     air += L.pollutionAt(p) * b.households; ground += L.groundAt(p) * b.households; noise += L.noiseAt(p) * b.households;
   }
   const day = w.economy.yesterday ?? w.economy.today;
-  const income = day.property + day.sales + day.fuel + day.tolls + day.fares;
+  const income = day.property + day.sales + day.fuel + day.tolls + day.fares + (day.trade ?? 0);
+  const fr = sim.stats().freight!;
   const bands = L.bands[0] + L.bands[1] + L.bands[2];
   return {
     households, jobs,
@@ -93,5 +101,6 @@ export function measureCity(mode: string, hours = 30, growth = true): CityReport
     perHousehold: r1(households ? income / households : 0),
     airAtHomes: r2(households ? air / households : 0), groundAtHomes: r2(households ? ground / households : 0), noiseAtHomes: r2(households ? noise / households : 0),
     highIncomePct: r1(bands ? (L.bands[2] / bands) * 100 : 0),
+    servedPct: r1(fr.sold + fr.missed ? (fr.sold / (fr.sold + fr.missed)) * 100 : 100), bareShops: fr.bare, loadsDelivered: Math.round(fr.delivered),
   };
 }

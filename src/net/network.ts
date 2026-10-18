@@ -116,6 +116,53 @@ export class RoadNetwork {
     return roadWidth(ROAD_TYPES[s.type], s.lanes) / 2;
   }
 
+  // ------------------------------------------------------------ where the segments are
+
+  /**
+   * Segments by place: a grid of square cells, each listing the segments whose bounding box (with room for
+   * the widest road) overlaps it. Finding the road under a click, or where a new road crosses old ones,
+   * then looks at the segments nearby rather than every segment on the map: on a big map with a big
+   * network an edit costs the same as on a small one. Built when first asked for, kept up to date as
+   * segments come and go (see segAdded, segGone), and built again if it ever falls out of step.
+   */
+  private grid: Map<number, number[]> | null = null;
+  private gridOf = new Map<number, number[]>();
+  private static readonly CELL = 128;
+  /** Room round a segment's control points for its width (wider than any road). */
+  private static readonly WIDE = 40;
+  private cellsOf(s: RSeg): number[] {
+    const [x0, y0, x1, y1] = bbox(this.cubic(s)), C = RoadNetwork.CELL, W = RoadNetwork.WIDE, out: number[] = [];
+    for (let j = Math.floor((y0 - W) / C); j <= Math.floor((y1 + W) / C); j++) for (let i = Math.floor((x0 - W) / C); i <= Math.floor((x1 + W) / C); i++) out.push(cellKey(i, j));
+    return out;
+  }
+  private segAdded(s: RSeg): void {
+    if (!this.grid) return;
+    const cells = this.cellsOf(s);
+    this.gridOf.set(s.id, cells);
+    for (const k of cells) (this.grid.get(k) ?? this.grid.set(k, []).get(k)!).push(s.id);
+  }
+  private segGone(id: number): void {
+    if (!this.grid) return;
+    for (const k of this.gridOf.get(id) ?? []) { const l = this.grid.get(k); if (l) { const i = l.indexOf(id); if (i >= 0) l.splice(i, 1); } }
+    this.gridOf.delete(id);
+  }
+  /** The segments that may be within the box [x0, y0, x1, y1], in the order of the segments map. */
+  segsIn(x0: number, y0: number, x1: number, y1: number): RSeg[] {
+    const C = RoadNetwork.CELL;
+    // (a box over much of the map: as quick to look at everything)
+    if ((x1 - x0) * (y1 - y0) > 4e6) return [...this.segs.values()];
+    if (!this.grid || this.gridOf.size !== this.segs.size) {
+      this.grid = new Map();
+      this.gridOf.clear();
+      for (const s of this.segs.values()) this.segAdded(s);
+    }
+    const ids = new Set<number>();
+    for (let j = Math.floor(y0 / C); j <= Math.floor(y1 / C); j++) for (let i = Math.floor(x0 / C); i <= Math.floor(x1 / C); i++) for (const id of this.grid.get(cellKey(i, j)) ?? NO_IDS) ids.add(id);
+    const out: RSeg[] = [];
+    for (const id of [...ids].sort((a, b) => a - b)) { const sg = this.segs.get(id); if (sg) out.push(sg); }
+    return out;
+  }
+
   // ------------------------------------------------------------ queries
 
   nearestNode(p: V2, r = SNAP, level?: number): RNode | null {
@@ -131,7 +178,7 @@ export class RoadNetwork {
   /** Nearest segment within r (plus its half width), optionally filtered. */
   nearestSeg(p: V2, r = SNAP, filter?: (s: RSeg) => boolean): { seg: RSeg; t: number; pt: V2; d: number } | null {
     let best: { seg: RSeg; t: number; pt: V2; d: number } | null = null;
-    for (const s of this.segs.values()) {
+    for (const s of this.segsIn(p.x - r, p.y - r, p.x + r, p.y + r)) {
       if (filter && !filter(s)) continue;
       const c = this.cubic(s);
       const minX = Math.min(c.p0.x, c.p1.x, c.p2.x, c.p3.x), maxX = Math.max(c.p0.x, c.p1.x, c.p2.x, c.p3.x);
@@ -163,6 +210,7 @@ export class RoadNetwork {
     if (zones) s.zones = { ...zones };
     this.segs.set(s.id, s);
     this.adj = null;
+    this.segAdded(s);
     return s;
   }
 
@@ -177,6 +225,7 @@ export class RoadNetwork {
     const mid = this.addNode(l.p3, this.levelAt(s, t, false));
     this.segs.delete(segId);
     this.adj = null;
+    this.segGone(segId);
     const L = this.addSeg(s.a, mid.id, l, s.type, s.lanes, s.bridge, s.tunnel, s.zones, s.owner, s.oneWay, s.aux);
     const Rg = this.addSeg(mid.id, s.b, r, s.type, s.lanes, s.bridge, s.tunnel, s.zones, s.owner, s.oneWay, s.aux);
     // (each half keeps the offset start or end it has; the new middle node is where the curve really is)
@@ -207,7 +256,9 @@ export class RoadNetwork {
     if (mine.length !== 1 || mine[0].id === segId || !this.segs.has(segId)) return false;
     const to = this.splitSeg(segId, t), s = mine[0];
     if (to.id === nodeId || s.a === to.id || s.b === to.id) return false;
+    this.segGone(s.id);
     if (s.a === nodeId) s.a = to.id; else s.b = to.id;
+    this.segAdded(s);
     this.nodes.delete(nodeId);
     this.adj = null;
     this.version++;
@@ -312,7 +363,7 @@ export class RoadNetwork {
     let best: { seg: number; tNew: number; tOld: number } | null = null;
     const levelNew = (t: number) => from.level + (to.level - from.level) * smoothstep(t);
     const box = bbox(c);
-    for (const s of this.segs.values()) {
+    for (const s of this.segsIn(box[0], box[1], box[2], box[3])) {
       if (s.a === from.id || s.b === from.id || s.a === to.id || s.b === to.id) continue;
       if (skip?.(s)) continue; // grade-separated: no junction here (it gets an overpass instead)
       const cs = this.cubic(s), b2 = bbox(cs);
@@ -334,11 +385,13 @@ export class RoadNetwork {
     const s = this.segs.get(id);
     if (!s || !this.nodes.has(to)) return;
     const from = s[end];
+    this.segGone(s.id);
     s[end] = to;
     if (ctrl) { if (end === 'a') s.c1 = ctrl; else s.c2 = ctrl; }
     const ports = { ...(s.port ?? {}) };
     if (port) ports[end] = port; else delete ports[end];
     if (ports.a || ports.b) s.port = ports; else delete s.port;
+    this.segAdded(s);
     this.adj = null;
     if (from !== to && !this.segsAt(from).length) this.nodes.delete(from);
     this.version++;
@@ -349,6 +402,7 @@ export class RoadNetwork {
     if (!s) return;
     this.segs.delete(id);
     this.adj = null;
+    this.segGone(id);
     for (const n of [s.a, s.b]) if (!this.segsAt(n).length) this.nodes.delete(n);
     this.version++;
     if (s.type === 'ramp') releaseAux(this); // (its speed-change lanes go with it)
@@ -369,6 +423,9 @@ export class RoadNetwork {
     return bez(this.cubic(s), t);
   }
 }
+
+const NO_IDS: readonly number[] = [];
+const cellKey = (i: number, j: number) => (j + 32768) * 65536 + (i + 32768);
 
 /** Bounding box of a cubic's control points [minX, minY, maxX, maxY] (contains the curve). */
 function bbox(c: Cubic): [number, number, number, number] {

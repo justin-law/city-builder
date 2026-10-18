@@ -38,10 +38,10 @@ describe('small shops and small offices', () => {
     w.addRoad(straight({ x: -1300, y: 0 }, { x: -700, y: 0 }), 'street', 0);
     for (const s of w.net.segs.values()) setZone(s, 0, w.net.pointAt(s, 0.5).y > 100 ? 'office' : 'res-med');
     for (let k = 0; k < 60; k++) w.growth.placeHome();
-    for (let h = 8; h < 8 + 24 * 3; h++) w.growth.hour(h, { drivers: 900, employed: 0, speed: 14, approval: 60, segVolume: new Map() });
+    for (let h = 8; h < 8 + 24 * 3; h++) w.growth.hour(h, { drivers: 900, employed: 0, approval: 60, segVolume: new Map() });
     const offices = [...w.buildings.values()].filter((b) => b.kind === 'smalloffice');
     expect(offices.length).toBeGreaterThan(0);
-    for (const b of offices) expect(zoneOf(w.net.segs.get(b.access!.seg)!, b.access!.side)).toBe('office');
-    expect([...w.buildings.values()].some((b) => b.kind === 'office')).toBe(false); // office parks still need an avenue or stroad
+    // Every employer is on office-zoned frontage (office parks may open on a street too now).
+    for (const b of w.buildings.values()) if (b.kind === 'smalloffice' || b.kind === 'office') expect(zoneOf(w.net.segs.get(b.access!.seg)!, b.access!.side)).toBe('office');
   });
 });

@@ -1,13 +1,15 @@
 import * as THREE from 'three';
 import { MAP_HALF } from '../config';
-import { hillGrid, takeHillDirty } from '../world/hills';
+import { hillGrid, hillStamps, shore, takeHillDirty } from '../world/hills';
+import { waterGrid } from '../world/water';
 import { MeshBuilder } from './meshBuilder';
 
 /**
  * Hills: the raised ground as faceted grass, a little darker and drier with
  * height and turning to bare earth and rock on the steep sides. Drawn in
  * square tiles like the water: raising or lowering redraws only the tiles it
- * touches, and flat tiles draw nothing at all.
+ * touches, and flat tiles draw nothing at all (nor are they ever looked at: only tiles that have
+ * been raised hold anything, see tiles.ts).
  */
 const TILE = 64;
 const GRASS: [number, number, number] = [0.47, 0.67, 0.34], HIGH: [number, number, number] = [0.42, 0.58, 0.3], EARTH: [number, number, number] = [0.6, 0.53, 0.38], ROCK: [number, number, number] = [0.55, 0.54, 0.5];
@@ -17,10 +19,11 @@ const mix = (a: [number, number, number], b: [number, number, number], t: number
 const BASE = -0.05;
 
 function buildPatch(i0: number, j0: number, i1: number, j1: number): THREE.BufferGeometry | null {
-  const { f, n, cell } = hillGrid();
+  const { f, cell } = hillGrid();
   if (!f) return null;
   const m = new MeshBuilder();
-  const h = (i: number, j: number) => f[j * n + i];
+  const wet = waterGrid(); // (the same grid: hills taper away to nothing at the shore, see hills.ts)
+  const h = (i: number, j: number) => f.get(i, j) * shore(wet.at(i, j));
   const X = (i: number) => -MAP_HALF + i * cell;
   const P = (i: number, j: number) => [X(i), BASE + h(i, j), -X(j)];
   for (let j = j0; j < j1; j++) for (let i = i0; i < i1; i++) {
@@ -45,12 +48,19 @@ function buildPatch(i0: number, j0: number, i1: number, j1: number): THREE.Buffe
 export class HillMesh {
   readonly group = new THREE.Group();
   private tiles = new Map<number, THREE.Mesh>();
-  private readonly across: number;
+  private across = 0;
 
   constructor(private readonly material: THREE.Material) {
+    this.reset();
+  }
+
+  /** Start again (another map, or a world loaded): draw the tiles that have hills on them. */
+  reset(): void {
+    for (const m of this.tiles.values()) { this.group.remove(m); m.geometry.dispose(); }
+    this.tiles.clear();
     this.across = Math.ceil((hillGrid().n - 1) / TILE);
     takeHillDirty();
-    for (let ty = 0; ty < this.across; ty++) for (let tx = 0; tx < this.across; tx++) this.build(tx, ty);
+    for (const [tx, ty] of hillGrid().f?.varied() ?? []) this.build(tx, ty);
   }
 
   private build(tx: number, ty: number): void {
@@ -62,6 +72,18 @@ export class HillMesh {
     const m = new THREE.Mesh(g, this.material);
     this.tiles.set(key, m);
     this.group.add(m);
+  }
+
+  /** The water moved (dug or filled): redraw every tile with a hill on it, since hills taper at the shore. */
+  shoreMoved(): void {
+    const todo = new Set<number>();
+    const T = TILE * hillGrid().cell;
+    for (const s of hillStamps()) {
+      for (let ty = Math.floor((s.y - s.r + MAP_HALF) / T); ty <= Math.floor((s.y + s.r + MAP_HALF) / T); ty++)
+        for (let tx = Math.floor((s.x - s.r + MAP_HALF) / T); tx <= Math.floor((s.x + s.r + MAP_HALF) / T); tx++)
+          if (tx >= 0 && ty >= 0 && tx < this.across && ty < this.across) todo.add(ty * this.across + tx);
+    }
+    for (const k of todo) this.build(k % this.across, Math.floor(k / this.across));
   }
 
   /** Redraw the tiles raising or lowering has touched. Returns true if anything changed. */

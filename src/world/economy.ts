@@ -1,12 +1,11 @@
 import { BRIDGES, TUNNEL_COST, approachLength, autoBridge, type BridgeChoice } from '../net/bridges';
 import { waterSpans } from './water';
-import { bez, cubicLength, dist, type Cubic, type V2 } from '../net/geometry';
+import { bez, clamp, cubicLength, dist, type Cubic, type V2 } from '../net/geometry';
 import type { RoadNetwork } from '../net/network';
-import { roadWidth } from '../net/roadTypes';
-import { ROAD_TYPES, type RoadTypeId } from '../net/roadTypes';
+import { ROAD_TYPES, roadWidth, type RoadTypeId } from '../net/roadTypes';
 import type { SimStats } from '../sim/traffic';
-import { type Building, type BuildingKind, centreOf, isHome } from './buildings';
-import { BAND_TAX } from './living';
+import { type Building, type BuildingKind, centreOf, isHome, farmScale } from './buildings';
+import { BAND_TAX, type DesireParts } from './living';
 
 /** Money is per game day unless noted. Tuned so a kilometre of avenue is about ten days of a small town's income. */
 export const RATES = {
@@ -15,22 +14,36 @@ export const RATES = {
   /** What a farm's crops sell for, per day at a full harvest. */
   farm: 2400,
   /** Sales tax per customer visit. */
-  sales: { house: 0, rowhouse: 0, apartments: 0, office: 0, tower: 0, megamart: 22, strip: 12, shops: 8, burger: 5, gas: 9, school: 0, warehouse: 0, factory: 0, power: 0, waterworks: 0, landfill: 0, smalloffice: 0, storefront: 6, walkup: 0, police: 0, fire: 0, hospital: 0, cemetery: 0, park: 0, sportsfield: 2, stadium: 10, cinema: 6, amusement: 12, parking: 2, parkinglarge: 2, garage: 3, sewage: 0, wind: 0, solar: 0, hydro: 0, recycling: 0, incinerator: 0, primary: 0, college: 0, farm: 0 } as Record<BuildingKind, number>,
+  sales: { house: 0, datacenter: 0, rowhouse: 0, apartments: 0, office: 0, tower: 0, megamart: 22, strip: 12, shops: 8, burger: 5, gas: 9, school: 0, warehouse: 0, factory: 0, power: 0, waterworks: 0, landfill: 0, smalloffice: 0, storefront: 6, walkup: 0, police: 0, fire: 0, hospital: 0, cemetery: 0, park: 0, sportsfield: 2, stadium: 10, cinema: 6, amusement: 12, parking: 2, parkinglarge: 2, garage: 3, sewage: 0, wind: 0, solar: 0, hydro: 0, recycling: 0, incinerator: 0, primary: 0, college: 0, farm: 0, mine: 0, forestry: 0, seaport: 0, railyard: 0, airport: 0 } as Record<BuildingKind, number>,
   /** Running cost of utilities, per day each. */
-  utility: { power: 6000, waterworks: 4000, landfill: 2500, sewage: 3500, wind: 1200, solar: 900, hydro: 3000, recycling: 2800, incinerator: 5000 } as Partial<Record<BuildingKind, number>>,
+  utility: { power: 6000, waterworks: 4000, landfill: 2500, sewage: 3500, wind: 1200, solar: 900, hydro: 3000, recycling: 2800, incinerator: 5000, seaport: 5000, railyard: 3000, airport: 12000 } as Partial<Record<BuildingKind, number>>,
   fuelPerKm: 0.5,
   /** Upkeep per lane-metre at ground level; elevated roads cost more. */
   upkeep: 0.12,
-  buyout: { house: 60_000, rowhouse: 90_000, apartments: 2_500_000, office: 1_200_000, tower: 2_000_000, megamart: 900_000, strip: 400_000, shops: 150_000, burger: 250_000, gas: 300_000, school: 4_000_000, warehouse: 700_000, factory: 1_500_000, power: 450_000, waterworks: 280_000, landfill: 160_000, smalloffice: 220_000, storefront: 110_000, walkup: 400_000, police: 400_000, fire: 400_000, hospital: 3_000_000, cemetery: 500_000, park: 200_000, sportsfield: 300_000, stadium: 4_000_000, cinema: 500_000, amusement: 1_500_000, parking: 120_000, parkinglarge: 250_000, garage: 900_000, sewage: 220_000, wind: 260_000, solar: 200_000, hydro: 520_000, recycling: 180_000, incinerator: 380_000, primary: 1_500_000, college: 5_000_000, farm: 300_000 } as Record<BuildingKind, number>,
+  buyout: { house: 60_000, datacenter: 1_800_000, rowhouse: 90_000, apartments: 2_500_000, office: 1_200_000, tower: 2_000_000, megamart: 900_000, strip: 400_000, shops: 150_000, burger: 250_000, gas: 300_000, school: 4_000_000, warehouse: 700_000, factory: 1_500_000, power: 450_000, waterworks: 280_000, landfill: 160_000, smalloffice: 220_000, storefront: 110_000, walkup: 400_000, police: 400_000, fire: 400_000, hospital: 3_000_000, cemetery: 500_000, park: 200_000, sportsfield: 300_000, stadium: 4_000_000, cinema: 500_000, amusement: 1_500_000, parking: 120_000, parkinglarge: 250_000, garage: 900_000, sewage: 220_000, wind: 260_000, solar: 200_000, hydro: 520_000, recycling: 180_000, incinerator: 380_000, primary: 1_500_000, college: 5_000_000, farm: 300_000, mine: 900_000, forestry: 400_000, seaport: 9_000_000, railyard: 6_000_000, airport: 25_000_000 } as Record<BuildingKind, number>,
   signals: 25_000,
   fare: 2,
-  bus: 250_000,
+  // (a first route of three or four buses used to cost more than the Suburb reward, and earned back almost nothing)
+  bus: 150_000,
   /** Operating cost per bus per day (drivers, fuel, the works). */
-  busPerDay: 1_800,
+  busPerDay: 1_200,
   /** A two-car tram set (see world/trams.ts), what one costs a day to run, and track laid in the road per metre of line. */
   tram: 600_000,
   tramPerDay: 2_600,
   tramTrack: 900,
+  /** Subway (see world/trams.ts): a station, a metre of tunnel between stations, a train, and what a train costs a day to run. */
+  metroStation: 600_000,
+  metroTunnel: 700,
+  metroTrain: 1_400_000,
+  metroPerDay: 6_500,
+  /** Railway (a subway line above ground): a station, a metre of track, a train, and what a train costs a day to run. */
+  railStation: 250_000,
+  railTrack: 250,
+  railTrain: 900_000,
+  railPerDay: 3_500,
+  /** What the city takes on each truckload through its terminals (duty and harbour dues): going out, and coming in. */
+  exportLoad: 700,
+  importLoad: 250,
   /** Below this the bond market stops lending: no more construction. */
   debtLimit: -1_000_000,
   /** Approval below this and the council blocks highways and interchanges. */
@@ -39,7 +52,7 @@ export const RATES = {
 
 /** What a building pays each day: property tax on its households (richer ones pay more), tax on its jobs, and a farm's crops. */
 export function buildingTax(b: Building): number {
-  return b.households * RATES.houseTax * BAND_TAX[b.wealth ?? 1] + b.jobs * RATES.jobTax + (b.kind === 'farm' ? RATES.farm * (b.harvest ?? 1) : 0);
+  return b.households * RATES.houseTax * BAND_TAX[b.wealth ?? 1] + b.jobs * RATES.jobTax + (b.kind === 'farm' ? RATES.farm * (b.harvest ?? 1) * farmScale(b) : 0);
 }
 
 /** Extra cost of the bridges a road along c would need. */
@@ -77,21 +90,25 @@ export interface Ledger {
   upkeep: number;
   construction: number;
   buyouts: number;
+  /** Duty on freight through the terminals (see sim/supply.ts). */
+  trade?: number;
 }
 
-const emptyLedger = (): Ledger => ({ property: 0, tolls: 0, fares: 0, transit: 0, sales: 0, fuel: 0, deals: 0, upkeep: 0, construction: 0, buyouts: 0 });
-export const net = (l: Ledger) => l.property + l.tolls + l.fares + l.sales + l.fuel + l.deals - l.upkeep - l.transit - l.construction - l.buyouts;
+const emptyLedger = (): Ledger => ({ property: 0, tolls: 0, fares: 0, transit: 0, sales: 0, fuel: 0, deals: 0, upkeep: 0, construction: 0, buyouts: 0, trade: 0 });
+export const net = (l: Ledger) => l.property + l.tolls + l.fares + l.sales + l.fuel + l.deals + (l.trade ?? 0) - l.upkeep - l.transit - l.construction - l.buyouts;
 
 /** How much each part of approval counts. */
-export const APPROVAL_WEIGHTS = { commuters: 0.45, neighbourhoods: 0.3, business: 0.25 } as const;
+export const APPROVAL_WEIGHTS = { commuters: 0.4, neighbourhoods: 0.25, business: 0.2, surroundings: 0.15 } as const;
 /** Approval: where a commuter's speed scores nothing and full marks (km/h), and how near a highway bothers a home (m). */
 export const APPROVAL = { slowKmh: 12, fastKmh: 40, highwayNear: 80, highwayWeight: 160 } as const;
 
 /** Approval and the figures behind each part of it (what the approval panel shows). */
 export interface Mood {
   approval: number;
-  parts: { commuters: number; neighbourhoods: number; business: number };
+  parts: { commuters: number; neighbourhoods: number; business: number; surroundings: number };
   speedKmh: number;
+  /** The average household's desirability, and what it is made of (living.ts): null before any homes are scored. */
+  homes?: { desire: number; parts: DesireParts } | null;
   /** Share of homes within APPROVAL.highwayNear of a highway or ramp, 0-1. */
   nearHighway: number;
   /** Points lost to homes demolished lately. */
@@ -107,7 +124,9 @@ export class Economy {
   unlimited = false;
   approval = 60;
   /** Approval parts, 0–100. */
-  parts = { commuters: 60, neighbourhoods: 70, business: 60 };
+  parts = { commuters: 60, neighbourhoods: 70, business: 60, surroundings: 60 };
+  /** Homes' surroundings on average (set each game hour by living.ts): what the surroundings part follows. */
+  homes: { desire: number; parts: DesireParts } | null = null;
   today = emptyLedger();
   yesterday: Ledger | null = null;
   /** Called once per game hour (growth hooks in here). */
@@ -118,6 +137,8 @@ export class Economy {
   private lastClock = -1;
   private lastMetres = 0;
   private lastRides = -1;
+  /** Freight counts at the last stats message (duty is paid on the difference). */
+  private lastTrade: { exports: number; imports: number } | null = null;
   private lastVisits = new Map<number, number>();
   /** Smoothed speed of moving cars (m/s). */
   speedEma = 30 / 3.6;
@@ -129,7 +150,7 @@ export class Economy {
 
   mood(): Mood {
     return { approval: this.approval, parts: { ...this.parts }, speedKmh: this.speedEma * 3.6, nearHighway: this.nearHighwayCache.share, grief: this.grief,
-      shops: this.shops.n, shopsEmpty: this.shops.empty, shopsFull: this.shops.full };
+      shops: this.shops.n, shopsEmpty: this.shops.empty, shopsFull: this.shops.full, homes: this.homes };
   }
 
   save() {
@@ -137,7 +158,7 @@ export class Economy {
   }
 
   load(o: ReturnType<Economy['save']>): void {
-    Object.assign(this, { cash: o.cash, unlimited: !!o.unlimited, approval: o.approval, parts: o.parts, today: o.today, yesterday: o.yesterday, speedEma: o.speedEma, grief: o.grief });
+    Object.assign(this, { cash: o.cash, unlimited: !!o.unlimited, approval: o.approval, parts: { ...o.parts, surroundings: o.parts.surroundings ?? 60 } /* (saved before surroundings counted) */, today: o.today, yesterday: o.yesterday, speedEma: o.speedEma, grief: o.grief });
   }
 
   /** Current game time (seconds). */
@@ -224,11 +245,17 @@ export class Economy {
       if (b) sales += d * RATES.sales[b.kind];
     }
     const upkeep = (this.upkeepPerDay(net) + this.utilitiesPerDay(buildings.values())) * frac;
-    const transit = (stats.buses * RATES.busPerDay + (stats.trams ?? 0) * RATES.tramPerDay) * frac;
+    const transit = (stats.buses * RATES.busPerDay + (stats.trams ?? 0) * RATES.tramPerDay + (stats.trains ?? 0) * RATES.metroPerDay) * frac;
     // (free rides, in districts with free transit, pay no fare)
     const paid = stats.rides - (stats.freeRides ?? 0);
     const fares = this.lastRides < 0 || paid < this.lastRides ? 0 : (paid - this.lastRides) * RATES.fare;
     this.lastRides = paid;
+    // Duty on freight through the terminals.
+    const fr = stats.freight, was = this.lastTrade;
+    const trade = fr && was && fr.exports >= was.exports && fr.imports >= was.imports ? (fr.exports - was.exports) * RATES.exportLoad + (fr.imports - was.imports) * RATES.importLoad : 0;
+    this.lastTrade = fr ? { exports: fr.exports, imports: fr.imports } : null;
+    this.today.trade = (this.today.trade ?? 0) + trade;
+    this.cash += trade;
     this.today.transit += transit;
     this.today.fares += fares;
     this.cash += fares - transit;
@@ -260,7 +287,9 @@ export class Economy {
       this.shops = { n, empty, full };
       if (n) this.parts.business += ((ok / n) * 100 - this.parts.business) * Math.min(1, hours * 0.5);
     }
-    const W = APPROVAL_WEIGHTS, target = W.commuters * this.parts.commuters + W.neighbourhoods * this.parts.neighbourhoods + W.business * this.parts.business;
+    // Surroundings: how desirable the average home is (pollution, noise, parks, services... as the map views show it).
+    if (this.homes) this.parts.surroundings += (clamp(this.homes.desire, 0, 100) - this.parts.surroundings) * Math.min(1, hours * 0.5);
+    const W = APPROVAL_WEIGHTS, target = W.commuters * this.parts.commuters + W.neighbourhoods * this.parts.neighbourhoods + W.business * this.parts.business + W.surroundings * this.parts.surroundings;
     this.approval += (target - this.approval) * Math.min(1, hours * 0.25);
 
     // ---- calendar
@@ -299,9 +328,6 @@ export class Economy {
   }
 }
 
-function clamp(v: number, lo: number, hi: number) {
-  return v < lo ? lo : v > hi ? hi : v;
-}
 
 export function fmt(n: number): string {
   const a = Math.abs(n);

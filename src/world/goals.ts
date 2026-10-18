@@ -29,10 +29,10 @@ export const TIERS: Tier[] = [
   { name: 'Homestead', households: 0, jobs: 0, desire: 0, cash: 0, influence: 0 },
   { name: 'Hamlet', households: 25, jobs: 0, desire: 0, cash: 150_000, influence: 10 },
   { name: 'Village', households: 100, jobs: 20, desire: 0, cash: 300_000, influence: 20 },
-  { name: 'Suburb', households: 300, jobs: 100, desire: 50, cash: 600_000, influence: 40 },
-  { name: 'Town', households: 800, jobs: 400, desire: 55, cash: 1_200_000, influence: 80 },
-  { name: 'City', households: 2000, jobs: 1200, desire: 60, cash: 2_500_000, influence: 150 },
-  { name: 'Metropolis', households: 5000, jobs: 3000, desire: 62, cash: 5_000_000, influence: 300 },
+  { name: 'Suburb', households: 300, jobs: 100, desire: 45, cash: 600_000, influence: 40 },
+  { name: 'Town', households: 800, jobs: 400, desire: 50, cash: 1_200_000, influence: 80 },
+  { name: 'City', households: 2000, jobs: 1200, desire: 55, cash: 2_500_000, influence: 150 },
+  { name: 'Metropolis', households: 5000, jobs: 3000, desire: 58, cash: 5_000_000, influence: 300 },
 ];
 /** Extra influence per game hour of play, per tier reached. */
 export const TIER_INFLUENCE = 1;
@@ -82,6 +82,8 @@ interface State {
   ch?: Partial<Record<Period, Challenge>>;
   /** A town founded before tools were locked by tier: it keeps every tool (see World.loadState). */
   veteran?: true;
+  /** The highest tier whose reward has been paid (absent: the current tier). Set by an admin's jump, so tiers skipped over never pay out. */
+  paid?: number;
 }
 
 /** An objective as the card shows it. `have` is null while traffic has not been measured. */
@@ -148,6 +150,18 @@ export class Goals {
     return !!this.states.get(player)?.veteran;
   }
 
+  /**
+   * An admin's lever: put a town at any tier, up or down, at once (its tools follow). No reward is paid
+   * for the jump, and the tiers up to it count as paid, so they never pay out later; above the highest
+   * tier ever paid, climbing pays as usual. Nothing built is touched: tiers only lock new building.
+   */
+  setTier(player: string, tier: number): void {
+    const s = this.state(player);
+    const t = Math.max(0, Math.min(TIERS.length - 1, Math.floor(tier)));
+    s.paid = Math.max(s.paid ?? s.tier, s.tier, t);
+    s.tier = t;
+  }
+
   town(player: string): Town {
     return this.world.stats.town(player);
   }
@@ -169,8 +183,9 @@ export class Goals {
       : `Keep cars on your roads moving at ${r.want}% of the speed limit${by}.`;
   }
 
-  /** How this town can add jobs with the tools it has: shops on any street, services, and industry once it may build avenues. */
+  /** How a town adds jobs with the rules and tools it has ('classic' rules keep industry to avenues). */
   private jobsHint(player: string): string {
+    if (this.world.zoningRules === 'open') return 'zone shops or industry along your streets, or build a school or police station';
     const avenues = !this.world.lockedFor(player, 'road:avenue');
     return avenues ? 'zone shops, or industry along an avenue; a school or police station brings jobs too' : 'zone shops along your streets, or build a school or police station';
   }
@@ -207,14 +222,19 @@ export class Goals {
     const ev = this.world.events;
     for (const p of players) {
       const s = this.state(p), t = this.town(p);
+      const paidTo = s.paid ?? s.tier;
       while (s.tier + 1 < TIERS.length) {
         const n = TIERS[s.tier + 1];
         if (t.households < n.households || t.jobs < n.jobs || t.desire < n.desire) break;
         s.tier++;
-        pay(p, n.cash, n.influence);
         ev.emit('tier', { player: p, tier: s.tier, name: n.name });
-        out.push({ player: p, text: `Your town is now a ${n.name}! The region sends $${Math.round(n.cash / 1000)}k and ${n.influence} influence.`, all: `${nameOf(p)}'s town is now a ${n.name}.` });
+        // (a tier paid for once, before an admin set the town lower, is not paid for again)
+        if (s.tier > paidTo) {
+          pay(p, n.cash, n.influence);
+          out.push({ player: p, text: `Your town is now a ${n.name}! The region sends $${Math.round(n.cash / 1000)}k and ${n.influence} influence.`, all: `${nameOf(p)}'s town is now a ${n.name}.` });
+        } else out.push({ player: p, text: `Your town is a ${n.name} again.` });
       }
+      s.paid = Math.max(paidTo, s.tier);
       for (const kind of OBJECTIVE_ORDER) {
         for (let o = this.rung(s, kind); o && t.plots && this.meets(kind, o, t); o = this.rung(s, kind)) {
           (s.obj ??= {})[kind] = (s.obj[kind] ?? 0) + 1;
@@ -273,7 +293,7 @@ export class Goals {
         needs: [
           { label: 'Households', have: t.households, want: n.households, hint: 'zone your streets for homes, or line a street with houses (Build, Subdivision)' },
           { label: 'Jobs', have: t.jobs, want: n.jobs, hint: this.jobsHint(player) },
-          { label: 'Desirability', have: t.desire, want: n.desire, hint: 'less traffic past the door, cleaner air, and shops, schools and parks nearby (Views, Desirability shows where)' },
+          { label: 'Desirability', have: t.desire, want: n.desire, hint: 'shorter commutes (more lanes or a second way out to the avenue), less traffic past the door, cleaner air, and shops, schools and parks nearby (Views, Desirability shows where)' },
         ].filter((x) => x.want > 0).map((x) => (x.have >= x.want ? { label: x.label, have: x.have, want: x.want } : x)),
         opens: Object.keys(this.world.unlocks).filter((k) => this.world.unlocks[k].tier === s.tier + 1),
       } : null,

@@ -3,19 +3,19 @@ import { straight } from '../src/net/geometry';
 import { setZone, zoneOf, zoneStretch, ZONE_MAX } from '../src/world/zoning';
 import { World } from '../src/world/world';
 
-const hour = (w: World, h: number, drivers = 0) => w.growth.hour(h, { drivers, employed: 0, speed: 14, approval: 60, segVolume: new Map() });
+const hour = (w: World, h: number, drivers = 0) => w.growth.hour(h, { drivers, employed: 0, approval: 60, segVolume: new Map() });
 
 describe('frontage zoning', () => {
   it('keeps zones when a road is split by a new junction', () => {
     const w = new World();
     w.addRoad(straight({ x: -1300, y: 300 }, { x: -300, y: 300 }), 'avenue', 0); // clear of the river
     const s = [...w.net.segs.values()][0];
-    setZone(s, 1, 'commercial');
+    setZone(s, 1, 'com-med');
     setZone(s, -1, 'res-low');
     w.addRoad(straight({ x: -800, y: 0 }, { x: -800, y: 600 }), 'street', 0); // crosses it
     const parts = [...w.net.segs.values()].filter((x) => x.type === 'avenue');
     expect(parts.length).toBe(2);
-    for (const p of parts) { expect(zoneOf(p, 1)).toBe('commercial'); expect(zoneOf(p, -1)).toBe('res-low'); }
+    for (const p of parts) { expect(zoneOf(p, 1)).toBe('com-med'); expect(zoneOf(p, -1)).toBe('res-low'); }
   });
 
   it('zones a long road a stretch at a time', () => {
@@ -23,7 +23,7 @@ describe('frontage zoning', () => {
     w.addRoad(straight({ x: -1300, y: 300 }, { x: -300, y: 300 }), 'avenue', 0);
     const s = [...w.net.segs.values()][0];
     const part = zoneStretch(w.net, s, 0.47);
-    setZone(part, 1, 'commercial');
+    setZone(part, 1, 'com-med');
     const len = (x: typeof s) => Math.abs(w.net.nodes.get(x.b)!.x - w.net.nodes.get(x.a)!.x);
     expect(len(part)).toBeLessThanOrEqual(ZONE_MAX * 1.25);
     const zoned = [...w.net.segs.values()].filter((x) => zoneOf(x, 1));
@@ -43,7 +43,7 @@ describe('frontage zoning', () => {
     w.addRoad(straight({ x: -1300, y: 0 }, { x: -200, y: 0 }), 'avenue', 0);
     for (const s of w.net.segs.values()) {
       const y = w.net.pointAt(s, 0.5).y;
-      setZone(s, 0, s.type === 'stroad' ? 'commercial' : Math.abs(y + 300) < 1 ? 'office' : 'res-med');
+      setZone(s, 0, s.type === 'stroad' ? 'com-med' : Math.abs(y + 300) < 1 ? 'office' : 'res-med');
     }
     for (let k = 0; k < 400; k++) w.growth.placeHome(); // rowhouses: enough households for shops to follow
     // Plenty of houses (for retail) and plenty of workers (for offices).
@@ -53,7 +53,7 @@ describe('frontage zoning', () => {
     expect(kinds.some((k) => ['strip', 'burger', 'gas', 'shops'].includes(k.kind))).toBe(true);
     for (const k of kinds) {
       if (k.kind === 'office' || k.kind === 'tower') expect(k.zone).toBe('office');
-      if (['strip', 'burger', 'gas'].includes(k.kind)) expect(k.zone).toBe('commercial');
+      if (['strip', 'burger', 'gas'].includes(k.kind)) expect(k.zone).toBe('com-med');
       if (k.kind === 'house' || k.kind === 'rowhouse') expect(k.zone).toBe('res-med');
     }
   });
@@ -67,9 +67,9 @@ describe('frontage zoning', () => {
     const onMain = () => [...w.buildings.values()].filter((b) => b.access?.seg === main.id && b.access.side === 1);
     const houses = onMain().length;
     expect(houses).toBeGreaterThan(5);
-    setZone(main, 1, 'commercial');
+    setZone(main, 1, 'com-med');
     w.commit();
-    expect(onMain().every((b) => w.growth.misfit(b) === 'commercial')).toBe(true);
+    expect(onMain().every((b) => w.growth.misfit(b) === 'com-med')).toBe(true);
     expect(w.growth.frontageReport(main).find((f) => f.side === 1)!.note).toMatch(/rezoned/);
     const news: string[] = [];
     for (let h = 8; h < 8 + 24 * 3; h++) news.push(...hour(w, h, 300));

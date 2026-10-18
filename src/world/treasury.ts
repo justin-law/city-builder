@@ -52,7 +52,7 @@ export class Treasury {
       const lvl = (w.net.nodes.get(s.a)!.level + w.net.nodes.get(s.b)!.level) / 2;
       of(who).upkeep += cubicLength(w.net.cubic(s)) * s.lanes * (ROAD_TYPES[s.type].oneWay ? 1 : 2) * RATES.upkeep * (1 + lvl * 1.5);
     }
-    for (const r of w.routes) if (r.owner) of(r.owner).transit += r.buses * (r.tram ? RATES.tramPerDay : RATES.busPerDay);
+    for (const r of w.routes) if (r.owner) of(r.owner).transit += r.buses * (r.metro ? RATES.metroPerDay : r.tram ? RATES.tramPerDay : RATES.busPerDay);
     // Sales and fares are measured as they happen: carry the running estimates over.
     for (const [who, f] of next) { const old = this.flows.get(who); if (old) { f.sales = old.sales; f.fares = old.fares; } }
     this.flows = next;

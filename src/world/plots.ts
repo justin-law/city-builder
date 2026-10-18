@@ -1,9 +1,10 @@
+import { bigRoad, type ZoningRules } from './rules';
 import { MAP_HALF } from '../config';
 import { bez, cubicLength, tangent, type Cubic, type V2 } from '../net/geometry';
 import type { RoadNetwork } from '../net/network';
 import { ROAD_TYPES, type RoadTypeId } from '../net/roadTypes';
-import { waterDepth } from './water';
 import { setZone, zoneOf, type ZoneId } from './zoning';
+import { waterDepth } from './water';
 
 /**
  * Land in the shared region. The map is a grid of square plots. A player may
@@ -16,19 +17,62 @@ import { setZone, zoneOf, type ZoneId } from './zoning';
  * the command being checked (see `as`).
  */
 export const PLOT = 500;
-const COLS = Math.round((MAP_HALF * 2) / PLOT);
-/** The middle of downtown. It sits on a corner where four plots meet. */
+/** Plots along each side of the map (it depends on the map: see maps.ts). */
+const cols = () => Math.round((MAP_HALF * 2) / PLOT);
+/** The middle of downtown. It sits on a corner where four plots meet. (Set by the map: see maps.ts.) */
 export const DOWNTOWN: V2 = { x: -500, y: 0 };
-/** Shared roads nobody owns run along these plot edges: avenues east-west and north-south through downtown, and the highway. */
-export const SHARED = { ys: [0], xs: [DOWNTOWN.x, -2000] };
+/**
+ * Shared roads nobody owns, as polylines: in the region, avenues east-west and north-south through downtown
+ * along plot edges, and the highway; in New York, the regional avenues (nyc.ts). Set by the map (maps.ts).
+ */
+export const SHARED: { lines: V2[][] } = { lines: [] };
+let sharedPlots: { key: string; plots: Set<number> } | null = null;
+/** The region's shared roads: lines right across the map. */
+export const regionSharedRoads = (): V2[][] => [
+  [{ x: -MAP_HALF, y: 0 }, { x: MAP_HALF, y: 0 }],
+  [{ x: DOWNTOWN.x, y: -MAP_HALF }, { x: DOWNTOWN.x, y: MAP_HALF }],
+  [{ x: -2000, y: -MAP_HALF }, { x: -2000, y: MAP_HALF }],
+];
+SHARED.lines = regionSharedRoads();
+/** Downtown and the inner ring reach this far from the middle of downtown (set by the map). */
+export const RINGS = { core: 700, inner: 2000 };
+
+/** How far p is from the nearest shared road. */
+function sharedDistance(p: V2): number {
+  let d = Infinity;
+  for (const line of SHARED.lines) for (let i = 0; i < line.length - 1; i++) {
+    const a = line[i], b = line[i + 1], dx = b.x - a.x, dy = b.y - a.y, L = dx * dx + dy * dy;
+    const t = L > 0 ? Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / L)) : 0;
+    d = Math.min(d, Math.hypot(p.x - a.x - t * dx, p.y - a.y - t * dy));
+  }
+  return d;
+}
+
+/** The plots a shared road touches (a road along a plot's edge touches the plots on both sides): where a new player may start. */
+export function plotsOnSharedRoads(): Set<number> {
+  const key = `${MAP_HALF}:${JSON.stringify(SHARED.lines)}`;
+  if (sharedPlots?.key === key) return sharedPlots.plots;
+  const n = cols(), plots = new Set<number>();
+  for (const line of SHARED.lines) for (let i = 0; i < line.length - 1; i++) {
+    const a = line[i], b = line[i + 1], steps = Math.max(1, Math.ceil(Math.hypot(b.x - a.x, b.y - a.y) / 20));
+    for (let k = 0; k <= steps; k++) {
+      const x = a.x + ((b.x - a.x) * k) / steps, y = a.y + ((b.y - a.y) * k) / steps;
+      for (const dx of [-1, 1]) for (const dy of [-1, 1]) {
+        const ci = Math.floor((x + dx + MAP_HALF) / PLOT), cj = Math.floor((y + dy + MAP_HALF) / PLOT);
+        if (ci >= 0 && cj >= 0 && ci < n && cj < n) plots.add(cj * n + ci);
+      }
+    }
+  }
+  sharedPlots = { key, plots };
+  return plots;
+}
 
 export type PlotClass = 'core' | 'inner' | 'suburb';
 export const PLOT_CLASSES: Record<PlotClass, { name: string; blurb: string }> = {
   core: { name: 'Downtown', blurb: 'Any zone. Every change here costs influence.' },
-  inner: { name: 'Inner ring', blurb: 'Up to medium density: houses, rowhouses, shops, offices, industry.' },
-  suburb: { name: 'Suburb', blurb: 'Single-family homes and shops; industry on avenues and stroads only.' },
+  inner: { name: 'Inner ring', blurb: 'Any zone, on any road. Land here costs twice the influence of the suburbs.' },
+  suburb: { name: 'Suburb', blurb: 'Any zone, on any road. The cheapest land.' },
 };
-const CORE_R = 700, INNER_R = 2000;
 
 /**
  * Cut every road with frontage where it crosses a plot border, so each piece
@@ -84,6 +128,8 @@ export class Plots {
   me = 'local';
   /** Who holds each plot, and each player's influence. */
   owner = new Map<number, string>();
+  /** Bumped whenever a plot changes hands (caches of who holds what key on it). */
+  revision = 0;
   private influences = new Map<string, number>();
   /** Each player's treasury (online only; alone, the city's money is in Economy). */
   private cashes = new Map<string, number>();
@@ -119,6 +165,7 @@ export class Plots {
   release(player: string): number {
     let n = 0;
     for (const [k, who] of [...this.owner]) if (who === player) { this.owner.delete(k); n++; }
+    this.revision++;
     this.as(this.me);
     return n;
   }
@@ -132,6 +179,7 @@ export class Plots {
   rename(from: string, to: string): void {
     if (from === to) return;
     for (const [k, who] of this.owner) if (who === from) this.owner.set(k, to);
+    this.revision++;
     for (const m of [this.influences, this.cashes, this.away] as Map<string, unknown>[]) {
       if (m.has(from)) { m.set(to, m.get(from)); m.delete(from); }
     }
@@ -156,11 +204,12 @@ export class Plots {
   }
 
   save() {
-    for (const k of this.owned) this.owner.set(k, this.me); // (plots added to `owned` directly)
+    for (const k of this.owned) if (this.owner.get(k) !== this.me) { this.owner.set(k, this.me); this.revision++; } // (plots added to `owned` directly)
     return { me: this.me, owner: [...this.owner], influences: [...this.influences], cashes: [...this.cashes], away: [...this.away] };
   }
 
   load(o: ReturnType<Plots['save']> | { owned: number[]; influence: number }): void {
+    this.revision++;
     if ('owned' in o) { // saves from before there were several players
       this.owner = new Map(o.owned.map((k) => [k, this.me]));
       this.influences = new Map([[this.me, o.influence]]);
@@ -176,18 +225,19 @@ export class Plots {
 
   /** The plot containing p, or -1 off the map. */
   at(p: V2): number {
-    const i = Math.floor((p.x + MAP_HALF) / PLOT), j = Math.floor((p.y + MAP_HALF) / PLOT);
-    return i < 0 || j < 0 || i >= COLS || j >= COLS ? -1 : j * COLS + i;
+    const i = Math.floor((p.x + MAP_HALF) / PLOT), j = Math.floor((p.y + MAP_HALF) / PLOT), n = cols();
+    return i < 0 || j < 0 || i >= n || j >= n ? -1 : j * n + i;
   }
 
   /** South-west corner of a plot. */
   corner(k: number): V2 {
-    return { x: -MAP_HALF + (k % COLS) * PLOT, y: -MAP_HALF + Math.floor(k / COLS) * PLOT };
+    const n = cols();
+    return { x: -MAP_HALF + (k % n) * PLOT, y: -MAP_HALF + Math.floor(k / n) * PLOT };
   }
 
   classOf(k: number): PlotClass {
     const c = this.corner(k), d = Math.hypot(c.x + PLOT / 2 - DOWNTOWN.x, c.y + PLOT / 2 - DOWNTOWN.y);
-    return d < CORE_R ? 'core' : d < INNER_R ? 'inner' : 'suburb';
+    return d < RINGS.core ? 'core' : d < RINGS.inner ? 'inner' : 'suburb';
   }
 
   /** Is p on land this player holds? `pad` lets roads reach the shared road on the plot's edge. */
@@ -199,7 +249,7 @@ export class Plots {
 
   /** Is p on one of the shared roads' corridors? */
   shared(p: V2, within = 30): boolean {
-    return SHARED.ys.some((y) => Math.abs(p.y - y) < within) || SHARED.xs.some((x) => Math.abs(p.x - x) < within);
+    return sharedDistance(p) < within;
   }
 
   // ------------------------------------------------------------ claiming
@@ -215,11 +265,14 @@ export class Plots {
     if (this.owned.has(k)) return 'You already hold this plot.';
     if (this.owner.has(k)) return 'Another player holds this plot.';
     const c = this.corner(k);
-    if (waterDepth(c.x + PLOT / 2, c.y + PLOT / 2) > 0) return 'That plot is under water.';
+    // Open water is no place for a town (fill some in from land you hold first).
+    let wet = 0;
+    for (let a = 0; a < 5; a++) for (let b = 0; b < 5; b++) if (waterDepth(c.x + (a + 0.5) * PLOT / 5, c.y + (b + 0.5) * PLOT / 5) > 0) wet++;
+    if (wet >= 23) return 'That plot is open water.';
     // New land must touch land you hold, or a shared road.
-    const i = k % COLS, j = Math.floor(k / COLS);
-    const touches = [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([di, dj]) => i + di >= 0 && i + di < COLS && j + dj >= 0 && j + dj < COLS && this.owned.has((j + dj) * COLS + i + di));
-    const onRoad = SHARED.ys.some((y) => y >= c.y - 1 && y <= c.y + PLOT + 1) || SHARED.xs.some((x) => x >= c.x - 1 && x <= c.x + PLOT + 1);
+    const n = cols(), i = k % n, j = Math.floor(k / n);
+    const touches = [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([di, dj]) => i + di >= 0 && i + di < n && j + dj >= 0 && j + dj < n && this.owned.has((j + dj) * n + i + di));
+    const onRoad = plotsOnSharedRoads().has(k);
     if (!touches && !onRoad) return 'A new plot has to touch one you hold, or one of the shared roads.';
     const cost = this.claimCost(k);
     if (cost > this.influence) return `Claiming this plot takes ${cost} influence; you have ${Math.floor(this.influence)}.`;
@@ -232,6 +285,7 @@ export class Plots {
     this.influence -= this.claimCost(k);
     this.owned.add(k);
     this.owner.set(k, this.me);
+    this.revision++;
     return null;
   }
 
@@ -252,6 +306,7 @@ export class Plots {
     this.influence += this.giveUpRefund(k);
     this.owned.delete(k);
     this.owner.delete(k);
+    this.revision++;
     return null;
   }
 
@@ -261,6 +316,7 @@ export class Plots {
     this.influence -= refund;
     this.owned.add(k);
     this.owner.set(k, this.me);
+    this.revision++;
     return null;
   }
 
@@ -318,19 +374,23 @@ export class Plots {
     return this.owns(p) ? null : this.owned.size ? 'That is not your land. Claim the plot first (Plots).' : 'You have no land yet. Claim a plot first (Plots).';
   }
 
-  /** Why this zone can't go on frontage at p, facing a road of this type, or null. */
-  zoneError(p: V2, zone: ZoneId, road: RoadTypeId): string | null {
+  /**
+   * Why this zone can't go on frontage at p, facing a road of this type, or null. Under the 'open' rules
+   * nothing is banned anywhere; under 'classic' the old limits by plot class and road come back (see
+   * rules.ts and docs/zoning-rules.md).
+   */
+  zoneError(p: V2, zone: ZoneId, road?: RoadTypeId, rules: ZoningRules = 'open'): string | null {
+    if (rules === 'open') return null;
     const cls = this.classOf(this.at(p));
     if (zone === 'farm') return cls === 'suburb' ? null : 'Farms belong out in the country, past the inner ring.';
     if (cls === 'core') return null;
-    const big = road === 'avenue' || road === 'stroad';
-    // (shops are allowed on suburban streets too, as small shop rows: a new town's first jobs, before it has an avenue)
+    // (classic: shops are allowed on suburban streets too, as small shop rows; industry needs an avenue or stroad)
     const ok = cls === 'inner'
-      ? zone !== 'res-high'
-      : zone === 'res-low' || zone === 'commercial' || (zone === 'industrial' && big);
+      ? zone !== 'res-high' && zone !== 'com-high'
+      : zone === 'res-low' || zone === 'com-low' || zone === 'com-med' || (zone === 'industrial' && bigRoad(road));
     if (ok) return null;
     return cls === 'inner'
-      ? 'The inner ring is zoned for medium density at most. Apartments belong downtown.'
+      ? 'The inner ring is zoned for medium density at most. Apartments and the CBD belong downtown.'
       : zone === 'industrial'
         ? 'In the suburbs, industry goes on avenues and stroads.'
         : 'This far out it is single-family homes and shops only.';
@@ -376,6 +436,6 @@ export class Plots {
 
   /** Every plot index (for drawing the grid). */
   get count(): number {
-    return COLS * COLS;
+    return cols() * cols();
   }
 }

@@ -1,21 +1,19 @@
-import { dist, mul, right, tangent, type V2 } from '../net/geometry';
+import { clamp, dist, mul, right, tangent, type V2 } from '../net/geometry';
 import type { RSeg } from '../net/network';
 import { ROAD_TYPES } from '../net/roadTypes';
 import { MAP_HALF } from '../config';
-import { blocked, brandName, brandOf, type Building, type BuildingKind, centreOf, curveSamples, isHome, isIndustry, KINDS, planBuilding, setTowerScale } from './buildings';
+import { blocked, DEEP, brandName, lotAt, brandOf, type Building, type BuildingKind, centreOf, curveSamples, isHome, isIndustry, KINDS, planBuilding, setTowerScale, FARM_SIZES, farmScale } from './buildings';
 import { FARM_GROUND_MAX } from './living';
 import type { World } from './world';
-import { ZONE_ORDER, ZONES, zoneAllows, zoneOf, type ZoneId } from './zoning';
+import { isCommercial, ZONE_ORDER, ZONES, zoneAllows, zoneOf, type ZoneId } from './zoning';
 import { layPod } from './suburb';
-import { fillGap, GAP_FILLER } from './infill';
+import { deepLot, fillGap, GAP_FILLER, slotFree } from './infill';
 import { indexNet } from '../net/shape';
 
 /** What the growth model needs from the simulation and the treasury each hour. */
 export interface GrowthInput {
   drivers: number;
   employed: number;
-  /** Average speed of moving cars, m/s. */
-  speed: number;
   approval: number;
   /** Cars per segment (both directions), for retail site choice. */
   segVolume: Map<number, number>;
@@ -45,8 +43,10 @@ const SUBDIVISION_NAMES = [
   'Whispering Pines Estates', 'Eagle Crest', 'Meadowbrook Commons', 'Fox Run', 'Willow Creek Reserve', 'Stonegate',
   'Heritage Oaks', 'Sunset Ridge', 'The Preserve at Quail Hollow', 'Brookfield Glen', 'Autumn Chase', 'Copper Canyon Villas',
 ];
-const BRAND: Record<BuildingKind, string> = { house: 'A developer', rowhouse: 'A developer', apartments: 'A developer', police: 'The city', fire: 'The city', hospital: 'The hospital board', cemetery: 'The parish', park: 'The parks board', sportsfield: 'The parks board', stadium: 'The team', cinema: 'A cinema chain', amusement: 'A showman', parking: 'A parking company', parkinglarge: 'A parking company', garage: 'A parking company', megamart: 'A supercenter chain', office: 'SYNERGY PARK', tower: 'A developer', strip: 'A mall developer', shops: 'Main Street', burger: 'A fast-food chain', gas: 'Gulp Gas', school: 'The school district', warehouse: 'A logistics firm', factory: 'A manufacturer', power: 'The power company', waterworks: 'The water board', landfill: 'The county', sewage: 'The water board', wind: 'The power company', solar: 'The power company', hydro: 'The power company', recycling: 'The county', incinerator: 'The county', primary: 'The school district', college: 'The college board', farm: 'A farmer', smalloffice: 'A local firm', storefront: 'Main Street', walkup: 'A developer' };
+const BRAND: Record<BuildingKind, string> = { house: 'A developer', rowhouse: 'A developer', apartments: 'A developer', police: 'The city', fire: 'The city', hospital: 'The hospital board', cemetery: 'The parish', park: 'The parks board', sportsfield: 'The parks board', stadium: 'The team', cinema: 'A cinema chain', amusement: 'A showman', parking: 'A parking company', parkinglarge: 'A parking company', garage: 'A parking company', megamart: 'A supercenter chain', office: 'SYNERGY PARK', tower: 'A developer', strip: 'A mall developer', shops: 'Main Street', burger: 'A fast-food chain', gas: 'Gulp Gas', school: 'The school district', warehouse: 'A logistics firm', factory: 'A manufacturer', datacenter: 'A tech company', power: 'The power company', waterworks: 'The water board', landfill: 'The county', sewage: 'The water board', wind: 'The power company', solar: 'The power company', hydro: 'The power company', recycling: 'The county', incinerator: 'The county', primary: 'The school district', college: 'The college board', farm: 'A farmer', mine: 'A mining company', forestry: 'A timber company', seaport: 'The port authority', railyard: 'The railroad', airport: 'The airport authority', smalloffice: 'A local firm', storefront: 'Main Street', walkup: 'A developer' };
 
+/** The news of a new farm: how big, and how many jobs. */
+const farmNews = (b: Building) => `A farmer bought ${Math.round((b.w * b.d) / 10000)} hectares and planted crops: ${b.jobs} jobs, and fresh food for the town.`;
 /** Households per store before another one opens. */
 const RETAIL_PER: Partial<Record<BuildingKind, number>> = { gas: 90, burger: 120, shops: 110, storefront: 140, strip: 170, megamart: 450 };
 
@@ -114,12 +114,14 @@ export class Growth {
     return this.rng / 4294967296;
   }
 
-  /** Growth speed: 1 is a healthy town; congestion and unhappy voters slow it down. */
+  /**
+   * Growth speed: 1 is a healthy town; unhappy voters slow it down. (Congestion counts once, through
+   * approval's commuters part: it used to be multiplied in again here.)
+   */
   rate(inp: GrowthInput): number {
-    const traffic = clamp((inp.speed * 3.6 - 10) / 25, 0.2, 1.2);
     const mood = clamp(inp.approval / 60, 0.3, 1.3);
     // Nobody builds where the lights go out: short utilities slow everything down.
-    return traffic * mood * (0.35 + 0.65 * this.world.living.coverage());
+    return mood * (0.35 + 0.65 * this.world.living.coverage());
   }
 
   /** One game hour. Returns news for the player. */
@@ -170,8 +172,8 @@ export class Growth {
       const zoned = (z: (x: ZoneId | undefined) => boolean) => !this.frontage(new Set(['street', 'avenue', 'stroad']), 1, undefined, Infinity, z).next().done;
       if (this.demand.r > 0.5 && !zoned((z) => z === 'res-low' || z === 'res-med' || z === 'res-high')) news.push('People want to move here, but no frontage is zoned residential.');
       if (this.demand.o > 0.5 && !zoned((z) => z === 'office')) news.push('Employers are looking for office space: zone some office frontage.');
-      if (this.demand.c > 0.5 && !zoned((z) => z === 'commercial')) news.push('Shops want to open near the new rooftops: zone some commercial frontage.');
-      if (this.demand.i > 0.5 && !zoned((z) => z === 'industrial')) news.push('Warehouses and factories are looking for land: zone some industrial frontage on an avenue or stroad.');
+      if (this.demand.c > 0.5 && !zoned((z) => isCommercial(z))) news.push('Shops want to open near the new rooftops: zone some commercial frontage.');
+      if (this.demand.i > 0.5 && !zoned((z) => z === 'industrial')) news.push(`Warehouses and factories are looking for land: zone some industrial frontage${this.world.zoningRules === 'classic' ? ' on an avenue or stroad' : ''}.`);
       news.push(...this.noonNews(houses, workers - jobs));
     }
 
@@ -194,7 +196,7 @@ export class Growth {
     if (hod === 10 && !w.plots && this.rnd() < 0.3 * m && this.addSchool(houses, 'primary')) news.push('A new elementary school opened. The drop-off line reaches the avenue.');
 
     // ---- farms on farmland, while there is water and the soil is clean
-    if (hod >= 6 && hod <= 18 && this.rnd() < 0.25 * m) { const b = this.addFarm(houses); if (b) news.push('A farmer bought land and planted crops: 8 jobs, and fresh food for the town.'); }
+    if (hod >= 6 && hod <= 18 && this.rnd() < 0.25 * m) { const b = this.addFarm(houses); if (b) news.push(farmNews(b)); }
 
     // ---- gaps in built-up streets fill in
     if (hod >= 8 && hod <= 18) this.infill();
@@ -207,6 +209,13 @@ export class Growth {
         if (kind === 'megamart') { this.offerDeal(h, 'megamart'); continue; } // big boxes negotiate
         const b = this.placeCommercial(kind);
         if (b) news.push(`${b.sign?.text ?? KINDS[kind].name} opened on ${ROAD_TYPES[w.net.segs.get(b.access?.seg ?? -1)?.type ?? 'avenue'].name.toLowerCase()} frontage.`);
+      }
+      // The CBD grows from the commercial meter too (as well as from the hunt for office space above): a tower
+      // or a big office building on frontage zoned commercial: high, while the city wants more commerce.
+      if (this.demand.c > 0.2 && this.rnd() < (0.15 + 0.35 * this.demand.c) * m) {
+        const b = this.placeCommercial(this.rnd() < 0.6 ? 'tower' : 'office', downtown ?? undefined, downtown ? 1500 : 500, undefined, 'com-high')
+          ?? this.placeCommercial('office', undefined, 500, undefined, 'com-high');
+        if (b) news.push(`${b.sign?.text ?? KINDS[b.kind].name} rose in the CBD: ${b.jobs} jobs.`);
       }
     }
 
@@ -280,7 +289,7 @@ export class Growth {
       const b = this.placeCommercial('smalloffice');
       if (b) news.push(`${b.sign?.text ?? KINDS.smalloffice.name} opened: ${b.jobs} jobs.`);
     }
-    if (this.rnd() < 0.25 * m * share * 2 && this.addFarm(houses)) news.push('A farmer bought land and planted crops: 8 jobs, and fresh food for the town.');
+    if (this.rnd() < 0.25 * m * share * 2) { const b = this.addFarm(houses); if (b) news.push(farmNews(b)); }
     // Gaps: where a street's standard lots have left a strip too narrow for another, something narrower goes in.
     if (this.rnd() < 0.7 * m) this.infill();
     // Apartments on high-density frontage, about one block a game hour while people are queueing to move in.
@@ -294,9 +303,13 @@ export class Growth {
 
   // ------------------------------------------------------------ placement
 
-  /** Random frontage candidates on roads of the given types. */
-  /** Random frontage candidates on roads of the given types, on sides whose zone passes `zone` (if given). */
-  private *frontage(types: Set<string>, tries: number, near?: V2, radius = Infinity, zone?: (z: ZoneId | undefined) => boolean, need = 0, pitch?: (z: ZoneId | undefined) => number): Generator<{ seg: RSeg; t: number; side: 1 | -1; zone?: ZoneId }> {
+  /**
+   * Random frontage candidates on roads of the given types, on sides whose zone passes `zone` (if given).
+   * With `even`, the frontage is shared out in equal slots (as many lots of `pitch` as fit, and the leftover
+   * spread between them, not left at the end), and `slot` is each one's width: city lots that take the whole
+   * slot meet their neighbours wall to wall.
+   */
+  private *frontage(types: Set<string>, tries: number, near?: V2, radius = Infinity, zone?: (z: ZoneId | undefined) => boolean, need = 0, pitch?: (z: ZoneId | undefined) => number, even = false): Generator<{ seg: RSeg; t: number; side: 1 | -1; zone?: ZoneId; slot: number }> {
     const net = this.world.net;
     const sides: { seg: RSeg; side: 1 | -1; len: number }[] = [];
     // With `need` (the width of what is to be built), sides are picked by how much frontage is still free,
@@ -320,9 +333,9 @@ export class Growth {
       const z = zoneOf(seg, side), w = pitch?.(z) ?? 0, full = dist(net.cubic(seg).p0, net.cubic(seg).p3);
       // With a lot width, lots sit on a grid along the road, side by side: dropped at random they leave gaps
       // a little too small for anything, and a street is "full" at two thirds of what it could hold.
-      const slots = w > 0 ? Math.floor((full - 2 * EDGE) / w) : 0;
-      const t = slots > 0 ? (EDGE + (Math.floor(this.rnd() * slots) + 0.5) * w) / full : 0.08 + this.rnd() * 0.84;
-      yield { seg, t, side, zone: z };
+      const slots = w > 0 ? Math.floor((full - 2 * EDGE) / w) : 0, sw = even && slots > 0 ? (full - 2 * EDGE) / slots : w;
+      const t = slots > 0 ? (EDGE + (Math.floor(this.rnd() * slots) + 0.5) * sw) / full : 0.08 + this.rnd() * 0.84;
+      yield { seg, t, side, zone: z, slot: sw };
     }
   }
 
@@ -343,8 +356,8 @@ export class Growth {
       for (const side of [1, -1] as const) {
         const zone = zoneOf(s, side);
         if (!zone || !GAP_FILLER[zone]) continue;
-        if ((zone === 'commercial' ? this.demand.c : this.demand.r) <= 0.05) continue;
-        if (zone === 'commercial' && s.type === 'stroad') continue; // shopfronts want a walkable street
+        if ((isCommercial(zone) ? this.demand.c : this.demand.r) <= 0.05) continue;
+        if (isCommercial(zone) && s.type === 'stroad') continue; // shopfronts want a walkable street
         const key = s.id * 2 + (side === 1 ? 1 : 0), built = used.get(key) ?? 0;
         if (built < 30) continue; // an empty street has no gaps yet, only room
         if (this.noGap.get(key) === built) continue; // looked already, and nothing has been built there since
@@ -382,8 +395,8 @@ export class Growth {
   frontageReport(s: RSeg): { side: 1 | -1; zone: ZoneId | undefined; free: number; note: string }[] {
     const net = this.world.net, used = this.usedFrontage();
     const len = dist(net.cubic(s).p0, net.cubic(s).p3);
-    const big = s.type === 'avenue' || s.type === 'stroad';
-    const smallest: Record<ZoneId, number> = { 'res-low': 18, 'res-med': 18, 'res-high': 46, commercial: big ? 44 : 40, office: 40, industrial: 116, farm: KINDS.farm.w };
+    const big = s.type === 'avenue' || s.type === 'stroad', classic = this.world.zoningRules === 'classic';
+    const smallest: Record<ZoneId, number> = { 'res-low': 18, 'res-med': 18, 'res-high': 46, 'com-low': 20, 'com-med': big ? 44 : 40, 'com-high': KINDS.office.w, office: 40, industrial: 116, farm: KINDS.farm.w };
     // (buildings on this road from before it was rezoned, on each side)
     const misfits = (side: 1 | -1) => { let n = 0; for (const b of this.world.buildings.values()) if (b.access?.seg === s.id && b.access.side === side && this.misfit(b)) n++; return n; };
     return ([1, -1] as const).map((side) => {
@@ -392,12 +405,13 @@ export class Growth {
       let note: string;
       if (!ROAD_TYPES[s.type].access) note = 'No frontage: this road has no driveways.';
       else if (!zone) note = 'Not zoned: nothing will build.';
-      else if (zone === 'industrial' && !big) note = 'Industry needs an avenue or stroad.';
+      else if (classic && zone === 'industrial' && !big) note = 'Industry needs an avenue or stroad.';
       else if (zone === 'farm' && this.world.living.groundAt(net.pointAt(s, 0.5)) > FARM_GROUND_MAX) note = 'The soil here is too polluted to farm.';
       else if (misfits(side) && free < smallest[zone] + 2 * EDGE) note = `Built up before it was rezoned: ${misfits(side)} older building${misfits(side) === 1 ? '' : 's'} still stand${misfits(side) === 1 ? 's' : ''} here. ${this.wants(zone) > 0.05 ? 'Developers are buying them out to build' : 'Developers will buy them out to build'} ${zoneWord(zone)} ${this.wants(zone) > 0.05 ? 'now' : 'once it is wanted'}, or bulldoze them yourself.`;
       else if (free < smallest[zone] + 2 * EDGE) note = 'Full: no room for another lot.';
-      else if (zone === 'commercial') note = d.c > 0.05 ? (big ? 'Shops are looking: one should open soon.' : 'Only small shop rows open on a street.') : 'The city has all the shops it needs for now.';
-      else if (zone === 'office') note = d.o > 0.05 ? (big ? 'Employers are looking.' : 'Small offices open on a street.') : 'No demand: there are more jobs than workers.';
+      else if (zone === 'com-high') note = d.c > 0.05 || d.o > 0.05 ? 'Developers are looking at it for a tower.' : 'No demand for offices or shops just now.';
+      else if (isCommercial(zone)) note = d.c > 0.05 ? (big || !classic ? 'Shops are looking: one should open soon.' : 'Only small shop rows open on a street.') : 'The city has all the shops it needs for now.';
+      else if (zone === 'office') note = d.o > 0.05 ? (big || !classic ? 'Employers are looking.' : 'Small offices open on a street.') : 'No demand: there are more jobs than workers.';
       else if (zone === 'industrial') note = d.i > 0.05 ? 'Industry is looking for land.' : 'The city has the industry it needs for now.';
       else if (zone === 'farm') note = this.world.living.coverage('water') < FARM_WATER ? 'Farmers want water first: build a water works.' : 'Farmers are looking for land.';
       else if (zone === 'res-high') note = 'Apartments go up when housing is short.';
@@ -422,7 +436,7 @@ export class Growth {
   /** How much the city wants what a zone builds (0–1). */
   private wants(zone: ZoneId): number {
     const d = this.demand;
-    return zone === 'commercial' ? d.c : zone === 'office' ? d.o : zone === 'industrial' ? d.i : zone === 'farm' ? 0.3 : d.r;
+    return zone === 'com-high' ? Math.max(d.c, d.o) : isCommercial(zone) ? d.c : zone === 'office' ? d.o : zone === 'industrial' ? d.i : zone === 'farm' ? 0.3 : d.r;
   }
 
   /**
@@ -497,7 +511,6 @@ export class Growth {
     return best.b;
   }
 
-  /** A store or office where traffic is heavy and competitors are far. */
   /** Build a school among the houses if the district is short of one (a high school every ~700 homes, an elementary school every ~1000). */
   addSchool(houses: number, kind: 'school' | 'primary' = 'school'): Building | null {
     const all = [...this.world.buildings.values()];
@@ -511,22 +524,32 @@ export class Growth {
     return null;
   }
 
-  placeCommercial(kind: BuildingKind, near?: V2, radius = 500, seed?: number): Building | null {
+  placeCommercial(kind: BuildingKind, near?: V2, radius = 500, seed?: number, only?: ZoneId): Building | null {
     const w = this.world;
     const dense = kind === 'tower' || kind === 'apartments';
-    const types = dense || kind === 'shops' || kind === 'storefront' || kind === 'smalloffice' ? new Set(['avenue', 'stroad', 'street']) : kind === 'school' || kind === 'primary' ? new Set(['stroad', 'avenue', 'street']) : new Set(['stroad', 'avenue']);
+    // (any zoned frontage will do under 'open' rules, busier roads scoring higher below; 'classic' keeps the big employers off streets)
+    const classicStreet = dense || kind === 'shops' || kind === 'storefront' || kind === 'smalloffice' || kind === 'school' || kind === 'primary';
+    const types = this.world.zoningRules === 'open' || classicStreet ? new Set(['stroad', 'avenue', 'street']) : new Set(['stroad', 'avenue']);
     const ramps = this.rampNodes();
-    let best: { b: Building; score: number } | null = null;
+    let best: { b: Building; score: number; lot?: { seg: RSeg; t: number; side: 1 | -1; slot: number; seed: number; nb: Building[] } } | null = null;
     const civic = kind === 'school' || kind === 'primary';
-    const allowed = civic ? undefined : (z: ZoneId | undefined) => zoneAllows(z, kind);
-    for (const { seg, t, side } of this.frontage(types, 40, near, radius, allowed, civic ? 0 : KINDS[kind].w * 0.9, civic ? undefined : () => KINDS[kind].w + 2)) {
+    const allowed = civic ? undefined : (z: ZoneId | undefined) => (!only || z === only) && zoneAllows(z, kind);
+    // City kinds share the frontage out in equal lots, wall to wall, each as deep as the block allows (see deepLot);
+    // the rest keep their standard lot, a couple of metres from the next.
+    const city = !!DEEP[kind];
+    for (const { seg, t, side, slot } of this.frontage(types, 40, near, radius, allowed, civic ? 0 : KINDS[kind].w * 0.9, civic ? undefined : () => KINDS[kind].w + (city ? 0 : 2), city)) {
       if ((kind === 'shops' || kind === 'storefront') && seg.type === 'stroad') continue; // shop rows want a walkable street
-      const b = planBuilding(w.net, kind, seg, t, side, seed ?? (this.rnd() * 1e9) | 0);
+      const sd = seed ?? (this.rnd() * 1e9) | 0;
+      const front = planFront(w.net, seg, t, side);
+      if (!inMap(front) || (near && dist(front, near) > radius)) continue;
+      if (dense && w.districts.has(front.x, front.y, 'noHighrise')) continue; // (a district's high-rise ban)
+      const nb = this.nearby(front, 300);
+      // (a city lot is only sized, laid out and filled once the best site is chosen: here the quick test of whether one fits)
+      if (city && !slotFree(w.net, kind, seg, t, side, slot, nb)) continue;
+      const b = city ? lotAt(w.net, kind, seg, t, side, KINDS[kind].w, KINDS[kind].d) : planBuilding(w.net, kind, seg, t, side, sd);
+      if (!this.landOk(b)) continue;
       const c = { x: b.ox, y: b.oy };
-      if (!inMap(c) || (near && dist(c, near) > radius) || !this.landOk(b)) continue;
-      if (dense && w.districts.has(c.x, c.y, 'noHighrise')) continue; // (a district's high-rise ban)
-      const nb = this.nearby(c, 300);
-      if (blocked(w.net, b, nb)) continue;
+      if (!city && blocked(w.net, b, nb)) continue;
       let score = seg.type === 'stroad' ? 1 : 0.5;
       score += Math.min(1, (this.segVolume.get(seg.id) ?? 0) / 6);
       if (dense) score += Math.min(1.5, nb.filter((o) => o.kind === 'tower' || o.kind === 'apartments').length * 0.25); // downtowns cluster
@@ -538,11 +561,13 @@ export class Growth {
       } else if (nb.some((o) => o.kind === kind)) score -= 1.2;
       if (kind === 'office' && ramps.some((r) => dist(r, c) < 900)) score += 0.8;
       score += this.rnd() * 0.3;
-      if (!best || score > best.score) best = { b, score };
+      if (!best || score > best.score) best = { b, score, lot: city ? { seg, t, side, slot, seed: sd, nb } : undefined };
     }
     if (!best) return null;
-    w.place(best.b);
-    return best.b;
+    const l = best.lot, b = l ? deepLot(w.net, kind, l.seg, l.t, l.side, l.slot, l.seed, l.nb) : best.b;
+    if (!b) return null;
+    w.place(b);
+    return b;
   }
 
   /**
@@ -557,12 +582,18 @@ export class Growth {
     if (farms >= 2 + Math.floor(houses / 120) || w.living.coverage('water') < FARM_WATER) return null;
     let best: { b: Building; score: number } | null = null;
     for (const { seg, t, side } of this.frontage(new Set(['street', 'avenue', 'stroad']), 30, undefined, Infinity, (z) => z === 'farm', KINDS.farm.w * 0.9, () => KINDS.farm.w + 2)) {
-      const b = planBuilding(w.net, 'farm', seg, t, side, (this.rnd() * 1e9) | 0);
-      const c = centreOf(b);
-      if (!inMap(c) || !this.landOk(b) || w.living.groundAt(c) > FARM_GROUND_MAX) continue;
-      const nb = this.nearby(c, 300);
-      if (blocked(w.net, b, nb)) continue;
-      const score = 1 - w.living.groundAt(c) * 2 + Math.min(1, nb.filter((o) => o.kind === 'farm').length * 0.3) - Math.min(1, nb.filter((o) => isHome(o.kind) || isIndustry(o.kind)).length * 0.1) + this.rnd() * 0.3;
+      // The biggest farm the land takes here: open country gets a big spread, a tight corner a smallholding.
+      const seed = (this.rnd() * 1e9) | 0;
+      let b: Building | null = null;
+      for (const size of FARM_SIZES) {
+        const f = planBuilding(w.net, 'farm', seg, t, side, seed, size), fc = centreOf(f);
+        if (!inMap(fc) || !this.landOk(f) || w.living.groundAt(fc) > FARM_GROUND_MAX) continue;
+        if (!blocked(w.net, f, this.nearby(fc, 300 + Math.hypot(f.w, f.d) / 2))) { b = f; break; }
+      }
+      if (!b) continue;
+      b.jobs = Math.round(KINDS.farm.jobs * farmScale(b)); // (more land, more hands)
+      const c = centreOf(b), nb = this.nearby(c, 300);
+      const score = 0.3 * Math.min(3, farmScale(b)) + 1 - w.living.groundAt(c) * 2 + Math.min(1, nb.filter((o) => o.kind === 'farm').length * 0.3) - Math.min(1, nb.filter((o) => isHome(o.kind) || isIndustry(o.kind)).length * 0.1) + this.rnd() * 0.3;
       if (!best || score > best.score) best = { b, score };
     }
     if (!best) return null;
@@ -618,7 +649,7 @@ export class Growth {
     const here = new Set([...w.buildings.values()].filter((o) => o.kind === 'megamart').map((o) => o.sign?.text));
     const fresh = [0, 1, 2, 3].filter((k) => !here.has(brandOf('megamart', k) ?? '')), pool = fresh.length ? fresh : [0, 1, 2, 3];
     const seed = kind === 'megamart' ? pool[(this.rnd() * pool.length) | 0] : undefined, chain = seed === undefined ? '' : brandName(kind, seed)!;
-    for (const { seg, t, side } of this.frontage(new Set(['stroad', 'avenue']), 40, undefined, Infinity, (z) => z === (kind === 'megamart' ? 'commercial' : 'office'))) {
+    for (const { seg, t, side } of this.frontage(new Set(['stroad', 'avenue']), 40, undefined, Infinity, (z) => (kind === 'megamart' ? z === 'com-med' : z === 'office' || z === 'com-high'))) {
       const b = planBuilding(w.net, kind, seg, t, side, seed ?? 1);
       const c = { x: b.ox, y: b.oy };
       if (!inMap(c)) continue;
@@ -701,10 +732,13 @@ export class Growth {
   }
 }
 
+/** Where planBuilding puts the front of a lot at t on this side of seg (its ox, oy). */
+function planFront(net: World['net'], seg: RSeg, t: number, side: 1 | -1): V2 {
+  const tg = tangent(net.cubic(seg), t), p = net.pointAt(seg, t), n = mul(right(tg), side), e = net.halfWidth(seg) + 2;
+  return { x: p.x + n.x * e, y: p.y + n.y * e };
+}
+
 function inMap(p: V2): boolean {
   return Math.abs(p.x) < MAP_HALF - 60 && Math.abs(p.y) < MAP_HALF - 60;
 }
 
-function clamp(v: number, lo: number, hi: number) {
-  return v < lo ? lo : v > hi ? hi : v;
-}

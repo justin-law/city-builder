@@ -1,20 +1,21 @@
 import { bez, closest, cubicLength, tangent, type Cubic, type V2 } from '../net/geometry';
 import { BRIDGES, type BridgeChoice, type BridgeStyle } from '../net/bridges';
 import { ROAD_TYPES, type RoadTypeId } from '../net/roadTypes';
-import { blocked, type BuildingKind, centreOf, isUtility, KINDS } from '../world/buildings';
+import { blocked, type BuildingKind, centreOf, isTerminal, isUtility, KINDS } from '../world/buildings';
 import { bridgeCost, fmt, RATES, roadCost, tunnelCost } from '../world/economy';
 import { INTERCHANGES, type InterchangeKind, type Plan } from '../world/interchange';
 import { planConnection } from '../world/autoInterchange';
 import { MAX_LEVEL } from '../config';
 import { INFLUENCE, PLOT_CLASSES } from '../world/plots';
 import { perRealHour } from '../world/treasury';
-import { openLine, transitRoad, vehiclePerDay, vehiclePrice, vehicleWord } from '../world/trams';
+import { MODES, modeOf, openLine, stationSite, transitRoad, vehiclePerDay, vehiclePrice, vehicleWord } from '../world/trams';
 import { setTerrain, terrainStamps } from '../world/water';
 import { commandKey } from '../world/unlocks';
 import { hillStamps, setHills } from '../world/hills';
+import { isFoliageKind, removeFoliage, type FoliageKind } from '../world/foliage';
 import { Districts, POLICIES, type PolicyId } from '../world/districts';
 import type { World } from '../world/world';
-import { setZone, zoneable, zoneNote, zoneOf, ZONES, zoneStretch, type ZoneId } from '../world/zoning';
+import { isCommercial, setZone, zoneable, zoneNote, zoneOf, ZONES, zoneStretch, type ZoneId } from '../world/zoning';
 
 /**
  * Online play: every edit a player makes travels to the server as one of these
@@ -24,7 +25,7 @@ import { setZone, zoneable, zoneNote, zoneOf, ZONES, zoneStretch, type ZoneId } 
 export type Command =
   | { t: 'claim'; plot: number }
   | { t: 'unclaim'; plot: number }
-  | { t: 'road'; c: Cubic; type: RoadTypeId; level: number; bridge: BridgeChoice; single?: boolean }
+  | { t: 'road'; c: Cubic; type: RoadTypeId; level: number; bridge: BridgeChoice; /** one-way: a highway's single carriageway, any other road all its lanes one way */ single?: boolean }
   | { t: 'bulldoze'; p: V2 }
   | { t: 'zone'; p: V2; zone: ZoneId | null }
   | { t: 'place'; kind: BuildingKind; p: V2; seed?: number }
@@ -36,7 +37,7 @@ export type Command =
   | { t: 'interchange'; kind: InterchangeKind; p: V2; flip: boolean; scale: number; lanes?: 1 | 2 }
   /** Ramps worked out between the roads at these points (an experiment: world/autoInterchange.ts). */
   | { t: 'connect'; picks: V2[]; loops: boolean; scale: number; lanes?: 1 | 2 }
-  | { t: 'route'; stops: V2[]; tram?: boolean }
+  | { t: 'route'; stops: V2[]; tram?: boolean; metro?: boolean; rail?: boolean }
   | { t: 'bus'; route: number; act: 'add' | 'remove' | 'delete' }
   /** Add a stop to a route at p, or remove the stop there. */
   | { t: 'stop'; route: number; p: V2; add: boolean }
@@ -44,6 +45,8 @@ export type Command =
   | { t: 'deal'; id: number; act: 'accept' | 'decline' }
   | { t: 'terrain'; p: V2; r: number; fill: boolean }
   | { t: 'hill'; p: V2; r: number; raise: boolean }
+  /** Plant foliage over a disc, or clear it. */
+  | { t: 'foliage'; p: V2; r: number; kind: FoliageKind | 'clear' }
   | { t: 'district'; act: 'new' }
   | { t: 'district'; act: 'paint'; id: number | null; p: V2; r: number }
   | { t: 'district'; act: 'policy'; id: number; policy: PolicyId }
@@ -55,7 +58,7 @@ export type Command =
  * What came of a command. `undo` takes it back and returns the money (or says
  * why it no longer can); it is called for the same player, a little later.
  */
-export type Result = { ok: true; text: string; undo?: () => string | null; terrain?: true; hills?: true } | { ok: false; text: string };
+export type Result = { ok: true; text: string; undo?: () => string | null; terrain?: true; hills?: true; foliage?: true } | { ok: false; text: string };
 const no = (text: string): Result => ({ ok: false, text });
 const yes = (text: string, undo?: () => string | null): Result => ({ ok: true, text, undo });
 
@@ -64,11 +67,12 @@ const PLACE_ZONE: Partial<Record<BuildingKind, ZoneId | null>> = {
   power: null, waterworks: null, landfill: null, sewage: null, wind: null, solar: null, hydro: null, recycling: null, incinerator: null, primary: null, college: null,
   police: null, fire: null, hospital: null, cemetery: null, park: null, sportsfield: null, stadium: null, cinema: null, amusement: null, parking: null, parkinglarge: null, garage: null,
   house: 'res-low', rowhouse: 'res-med', walkup: 'res-med', apartments: 'res-high', tower: 'office', school: null,
-  megamart: 'commercial', strip: 'commercial', shops: 'commercial', storefront: 'commercial', burger: 'commercial', gas: 'commercial',
-  office: 'office', smalloffice: 'office', warehouse: 'industrial', factory: 'industrial',
+  megamart: 'com-med', strip: 'com-med', shops: 'com-low', storefront: 'com-low', burger: 'com-low', gas: 'com-low',
+  office: 'office', smalloffice: 'office', warehouse: 'industrial', factory: 'industrial', datacenter: 'industrial', mine: 'industrial', forestry: 'industrial',
+  seaport: null, railyard: null, airport: null,
 };
 /** What placing a building by hand costs: utilities their price, a business the incentive that brings it in ahead of demand. */
-export const placeCost = (kind: BuildingKind) => (isUtility(kind) ? KINDS[kind].cost : Math.max(50_000, KINDS[kind].cost * 5));
+export const placeCost = (kind: BuildingKind) => (isUtility(kind) || isTerminal(kind) ? KINDS[kind].cost : Math.max(50_000, KINDS[kind].cost * 5));
 export const ROUNDABOUT_COST = 150_000;
 /** What + Lane / − Lane says it did. */
 export const laneNote = (type: RoadTypeId, lanes: number, adding: boolean, cost = '') =>
@@ -80,6 +84,8 @@ const MAX_ROUTES = 8;
 const MAX_DISTRICTS = 6;
 
 const finite = (p: V2 | undefined): p is V2 => !!p && Number.isFinite(p.x) && Number.isFinite(p.y);
+/** Is `k` one of the table's own keys? (Commands come from the wire: "constructor" is in every object's prototype.) */
+const known = <T extends object>(table: T, k: unknown): k is keyof T => typeof k === 'string' && Object.hasOwn(table, k);
 
 /**
  * Apply a command for the player the world's plots are currently speaking for
@@ -110,9 +116,9 @@ export function applyCommand(w: World, cmd: Command): Result {
       return yes(`Plot given up${refund ? `: ${refund} influence back` : ''}. What stands on it stays, but it is nobody's now.`, () => plots.takeBack(k, refund));
     }
     case 'road': {
-      const t = ROAD_TYPES[cmd.type];
+      const t = known(ROAD_TYPES, cmd.type) ? ROAD_TYPES[cmd.type] : undefined;
       if (!t || t.hidden) return no('No such road.');
-      if (cmd.bridge !== 'auto' && !BRIDGES[cmd.bridge]) return no('No such bridge.');
+      if (cmd.bridge !== 'auto' && !known(BRIDGES, cmd.bridge)) return no('No such bridge.');
       if (![cmd.c?.p0, cmd.c?.p1, cmd.c?.p2, cmd.c?.p3].every(finite)) return no('That road could not be built there.');
       const len = cubicLength(cmd.c);
       if (!(len >= 8 && len < 3000)) return no('That road is too short or too long.');
@@ -139,7 +145,7 @@ export function applyCommand(w: World, cmd: Command): Result {
         const k = net.cubic(sg), kx = [k.p0.x, k.p1.x, k.p2.x, k.p3.x], ky = [k.p0.y, k.p1.y, k.p2.y, k.p3.y];
         if (Math.max(...kx) >= Math.min(...xs) - M && Math.min(...kx) <= Math.max(...xs) + M && Math.max(...ky) >= Math.min(...ys) - M && Math.min(...ky) <= Math.max(...ys) + M) was.set(sg.id, k);
       }
-      const made = w.addRoad(cmd.c, cmd.type, level, cmd.bridge, single);
+      const made = w.addRoad(cmd.c, cmd.type, level, cmd.bridge, single || (cmd.type !== 'highway' && !!cmd.single)); // (any other road: one-way)
       if (!made.length && !w.lastMerged) { for (const b of victims) w.buildings.set(b.id, b); return no('That road could not be built there.'); }
       // What undo takes away again: the new road only. `made` also holds the halves of any road the new one
       // split where it joined or crossed it, and those were there before (undo used to take them too: a highway
@@ -158,7 +164,8 @@ export function applyCommand(w: World, cmd: Command): Result {
       if (land.influence) plots.influence -= land.influence; else plots.downtownFee(mid);
       const paid = fee - plots.influence;
       plots.cash -= cost;
-      return yes(`${t.name}${level < 0 ? ' tunnel' : ''} built: ${Math.round(len)} m${price(cost)}${victims.length ? `. ${victims.length} building${victims.length > 1 ? 's' : ''} bought out.` : '.'}${land.influence ? ` ${land.influence} influence spent crossing land you do not hold: it is a shared road now.` : ''}`, () => {
+      const over = level < 0 ? 0 : bridgeCost(cmd.c, cmd.type, undefined, cmd.bridge) * half;
+      return yes(`${t.name}${level < 0 ? ' tunnel' : ''} built: ${Math.round(len)} m${price(cost)}${over >= 1000 ? ` (a bridge over water: $${fmt(over)} of it)` : ''}${victims.length ? `. ${victims.length} building${victims.length > 1 ? 's' : ''} bought out.` : '.'}${land.influence ? ` ${land.influence} influence spent crossing land you do not hold: it is a shared road now.` : ''}${w.connectHint(cmd.c, cmd.type, plots.me)}`, () => {
         if (ids.some((id) => !net.segs.has(id))) return 'That road has been changed since. Bulldoze it instead.';
         const mine = new Set(ids);
         for (const b of w.buildings.values()) if (b.access && mine.has(b.access.seg)) return 'Buildings have gone up along that road. Bulldoze it instead.';
@@ -201,18 +208,18 @@ export function applyCommand(w: World, cmd: Command): Result {
       const side: 1 | -1 | 0 = Math.abs(d) < net.halfWidth(seg) ? 0 : d > 0 ? 1 : -1;
       const sides = side === 0 ? ([1, -1] as const) : ([side] as const);
       if (sides.every((s) => (zoneOf(seg, s) ?? null) === cmd.zone)) return yes('');
-      if (cmd.zone && !ZONES[cmd.zone]) return no('No such zone.');
+      if (cmd.zone && !known(ZONES, cmd.zone)) return no('No such zone.');
       const off = net.halfWidth(seg) + 15, fee = plots.influence;
       const checks = sides.map((s) => ({ x: hit.pt.x + tg.y * s * off, y: hit.pt.y - tg.x * s * off }));
       for (const q of checks) {
-        const err = plots.landError(q) ?? (cmd.zone ? plots.zoneError(q, cmd.zone, seg.type) : null) ?? plots.downtownFee(q, true);
+        const err = plots.landError(q) ?? (cmd.zone ? plots.zoneError(q, cmd.zone, seg.type, w.zoningRules) : null) ?? plots.downtownFee(q, true);
         if (err) return no(err);
       }
       for (const q of checks) plots.downtownFee(q);
       const paid = fee - plots.influence, was = { r: zoneOf(seg, 1) ?? null, l: zoneOf(seg, -1) ?? null };
       const part = zoneStretch(net, seg, hit.t); // (a long road is zoned a stretch at a time)
       setZone(part, side, cmd.zone);
-      return yes(cmd.zone ? zoneNote(cmd.zone, seg.type) : 'Zoning cleared.', () => {
+      return yes(cmd.zone ? zoneNote(cmd.zone, seg.type, w.zoningRules) : 'Zoning cleared.', () => {
         if (net.segs.get(part.id) !== part) return 'That road has been changed since.';
         setZone(part, 1, was.r); setZone(part, -1, was.l);
         plots.influence += paid;
@@ -220,16 +227,16 @@ export function applyCommand(w: World, cmd: Command): Result {
       });
     }
     case 'place': {
-      const zone = PLACE_ZONE[cmd.kind];
+      const zone = known(PLACE_ZONE, cmd.kind) ? PLACE_ZONE[cmd.kind] : undefined;
       if (zone === undefined) return no('Developers build that on zoned land; it cannot be placed by hand.');
-      const plan = w.planAt(cmd.kind, cmd.p, Number.isFinite(cmd.seed) ? Math.abs(cmd.seed! | 0) : undefined); // (the look the player was shown)
+      const plan = w.planAt(cmd.kind, cmd.p, Number.isFinite(cmd.seed) ? Math.abs(cmd.seed! | 0) : undefined, true); // (the look the player was shown, snapped as they were shown)
       if (!plan) return no('Must face a street, avenue or stroad');
       if (!plan.ok) return no(plan.why ?? 'Blocked by a road or another lot');
       const centre = centreOf(plan.b), road = net.segs.get(plan.b.access?.seg ?? -1)?.type ?? 'street', cost = placeCost(cmd.kind);
-      // (suburban streets take small shops only: big stores, fast food and gas need an avenue or stroad)
-      const small = zone !== 'commercial' || road !== 'street' || plots.classOf(plots.at(centre)) !== 'suburb' || cmd.kind === 'storefront' || cmd.kind === 'shops'
+      // ('classic' rules: suburban streets take small shops only; big stores, fast food and gas need an avenue or stroad)
+      const small = w.zoningRules !== 'classic' || !isCommercial(zone) || road !== 'street' || plots.classOf(plots.at(centre)) !== 'suburb' || cmd.kind === 'storefront' || cmd.kind === 'shops'
         ? null : 'In the suburbs, only small shops go on streets. Big stores, fast food and gas need avenues and stroads.';
-      const err = plots.landError(centre) ?? (zone ? plots.zoneError(centre, zone, road) : null) ?? small ?? short(cost) ?? plots.downtownFee(centre);
+      const err = plots.landError(centre) ?? (zone ? plots.zoneError(centre, zone, road, w.zoningRules) : null) ?? small ?? short(cost) ?? plots.downtownFee(centre);
       if (err) return no(err);
       w.place(plan.b);
       plots.cash -= cost;
@@ -245,12 +252,15 @@ export function applyCommand(w: World, cmd: Command): Result {
       const hit = net.nearestSeg(cmd.p, 6, (s) => ROAD_TYPES[s.type].access);
       if (!hit) return no('Click a street, avenue or stroad to line it with houses');
       const seg = hit.seg, tg = tangent(net.cubic(seg), hit.t), off = net.halfWidth(seg) + 15;
-      const err = [1, -1].map((s) => plots.landError({ x: hit.pt.x + tg.y * s * off, y: hit.pt.y - tg.x * s * off })).find((e) => e) ?? plots.downtownFee(hit.pt);
+      // A street along the edge of your land: houses on your side only (the other side is someone else's).
+      const errs = ([1, -1] as const).map((s) => plots.landError({ x: hit.pt.x + tg.y * s * off, y: hit.pt.y - tg.x * s * off }));
+      const sides = ([1, -1] as const).filter((_, k) => !errs[k]);
+      const err = (sides.length ? null : errs[0] ?? errs[1]) ?? plots.downtownFee(hit.pt);
       if (err) return no(err);
       const before = new Set(w.buildings.keys()), was = { r: zoneOf(seg, 1) ?? null, l: zoneOf(seg, -1) ?? null };
-      const n = w.subdivide(seg);
+      const n = w.subdivide(seg, sides);
       if (!n) return no('No room for houses here');
-      setZone(seg, 0, 'res-low');
+      for (const s of sides) setZone(seg, s, 'res-low');
       const built = [...w.buildings.keys()].filter((id) => !before.has(id));
       return yes(`${n} houses built. Every one comes with a two-car driveway.`, () => {
         for (const id of built) w.buildings.delete(id);
@@ -323,7 +333,7 @@ export function applyCommand(w: World, cmd: Command): Result {
         if (typeof c === 'string') return no(c);
         plan = c.plan; name = `${plan.ramps.length} ramps`;
       } else {
-        if (!INTERCHANGES[cmd.kind]) return no('No such interchange.');
+        if (!known(INTERCHANGES, cmd.kind)) return no('No such interchange.');
         const fit = w.fitInterchange(cmd.kind, cmd.p, !!cmd.flip, scale, cmd.lanes === 2 ? 2 : 1);
         if (!('plan' in fit)) return no(fit.error);
         plan = fit.plan; name = INTERCHANGES[cmd.kind].name;
@@ -346,24 +356,31 @@ export function applyCommand(w: World, cmd: Command): Result {
       return yes(`${name} built for $${fmt(cost.build)}${influence ? ` and ${influence} influence` : ''}${gone ? `, ${gone} building${gone > 1 ? 's' : ''} bought out ($${fmt(cost.buyouts)})` : ''}.`);
     }
     case 'route': {
-      const tram = !!cmd.tram, what = tram ? 'tram line' : 'bus route';
+      const rail = !!cmd.rail, metro = rail || !!cmd.metro, tram = !metro && !!cmd.tram, mode = rail ? 'rail' : metro ? 'metro' : tram ? 'tram' : 'bus', what = MODES[mode].line;
       if (!Array.isArray(cmd.stops) || cmd.stops.length < 2 || cmd.stops.length > 24 || !cmd.stops.every(finite)) return no(`A ${what} needs between 2 and 24 stops.`);
       if (w.routes.filter((r) => r.owner === plots.me).length >= MAX_ROUTES) return no(`You already run ${MAX_ROUTES} bus routes and tram lines.`);
       if (!plots.owned.size) return no('You have no land yet. Claim a plot first (Plots).');
       const stops: V2[] = [];
       for (const p of cmd.stops) {
+        if (metro) { // (stations need no road, and stand beside one rather than on it)
+          const q = stationSite(net, p);
+          if (!q) return no('Stations go beside the road, not on it: there is no room there.');
+          if (stops.some((s) => Math.hypot(s.x - q.x, s.y - q.y) < 150)) return no('Stations have to be 150 m apart or more.');
+          stops.push(q);
+          continue;
+        }
         const hit = net.nearestSeg(p, 12, transitRoad);
         if (!hit) return no(`${tram ? 'Tram' : 'Bus'} stops go on streets, avenues and stroads`);
         stops.push(hit.pt);
       }
       if (!stops.some((s) => plots.owns(s, 30))) return no(`A ${what} has to stop on your own land somewhere.`);
-      const { vehicles: buses, cost } = openLine(stops, tram, net);
+      const { vehicles: buses, cost } = openLine(stops, mode, net);
       const money = short(cost);
       if (money) return no(money);
-      const r = w.addRoute(stops, buses, tram);
+      const r = w.addRoute(stops, buses, tram, metro, rail);
       r.owner = plots.me;
       plots.cash -= cost;
-      return yes(`${r.name} opened: ${stops.length} stops, ${buses} ${vehicleWord(tram, buses)} ($${fmt(cost)}${tram ? ' with the track' : ''}, then $${fmt(perRealHour(buses * vehiclePerDay(tram)))} an hour to run). ${tram ? 'The streetcar is back.' : "The car dealers' association is concerned."}`, () => {
+      return yes(`${r.name} opened: ${stops.length} ${MODES[mode].stop}s, ${buses} ${vehicleWord(mode, buses)} ($${fmt(cost)}${rail ? ' with the track' : metro ? ' with the tunnels' : tram ? ' with the track' : ''}, then $${fmt(perRealHour(buses * vehiclePerDay(mode)))} an hour to run). ${rail ? 'All aboard.' : metro ? 'Down it goes.' : tram ? 'The streetcar is back.' : "The car dealers' association is concerned."}`, () => {
         if (!w.routes.includes(r)) return 'That route is already gone.';
         w.removeRoute(r.id);
         plots.cash += cost;
@@ -387,13 +404,13 @@ export function applyCommand(w: World, cmd: Command): Result {
       const r = w.routes.find((x) => x.id === cmd.route);
       if (!r) return no('No such route.');
       if (r.owner !== plots.me) return no('That route belongs to another player.');
-      const price = vehiclePrice(r.tram);
+      const price = vehiclePrice(modeOf(r));
       if (cmd.act === 'add') {
         const money = short(price);
         if (money) return no(money);
         r.buses++;
         plots.cash -= price;
-        return yes(`${r.name}: ${r.buses} ${vehicleWord(r.tram, r.buses)} now ($${fmt(price)}).`, () => {
+        return yes(`${r.name}: ${r.buses} ${vehicleWord(modeOf(r), r.buses)} now ($${fmt(price)}).`, () => {
           if (!w.routes.includes(r) || r.buses <= 1) return 'That route has changed since.';
           r.buses--;
           plots.cash += price;
@@ -401,16 +418,16 @@ export function applyCommand(w: World, cmd: Command): Result {
         });
       }
       if (cmd.act === 'remove') {
-        if (r.buses <= 1) return no(`A ${r.tram ? 'line needs at least one tram' : 'route needs at least one bus'}.`);
+        if (r.buses <= 1) return no(`A ${MODES[modeOf(r)].line} needs at least one ${MODES[modeOf(r)].one}.`);
         r.buses--;
-        return yes(`${r.name}: ${r.buses} ${vehicleWord(r.tram, r.buses)} now.`);
+        return yes(`${r.name}: ${r.buses} ${vehicleWord(modeOf(r), r.buses)} now.`);
       }
       w.removeRoute(r.id);
       return yes(`${r.name} discontinued. The highway lobby sends its regards.`);
     }
     case 'restyle': {
       const s = net.segs.get(cmd.seg);
-      if (!s || !s.bridge || !BRIDGES[cmd.style] || s.bridge === cmd.style) return no('No bridge to rebuild there.');
+      if (!s || !s.bridge || !known(BRIDGES, cmd.style) || s.bridge === cmd.style) return no('No bridge to rebuild there.');
       const at = net.pointAt(s, 0.5);
       const cost = bridgeCost(net.cubic(s), s.type, s.lanes, cmd.style) * (s.type === 'highway' ? 0.5 : 1);
       const err = (plots.shared(at) ? null : plots.owns(at, 40) ? null : plots.landError(at)) ?? short(cost);
@@ -459,6 +476,23 @@ export function applyCommand(w: World, cmd: Command): Result {
         return null;
       } };
     }
+    case 'foliage': {
+      const r = Number(cmd.r) || 0, kind = cmd.kind;
+      if (!finite(cmd.p)) return no('Click the ground.');
+      if (!isFoliageKind(kind)) return no('Pick what to plant.');
+      const plan = w.foliagePlan(cmd.p, r, kind);
+      if ('error' in plan) return no(plan.error);
+      const rim = [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1], [0.7, 0.7], [-0.7, 0.7], [0.7, -0.7], [-0.7, -0.7]].map(([a, b]) => ({ x: cmd.p.x + a * r, y: cmd.p.y + b * r }));
+      const err = rim.map((q) => plots.landError(q)).find((e) => e) ?? short(plan.cost);
+      if (err) return no(err);
+      const s = w.plantFoliage(cmd.p, r, kind);
+      plots.cash -= plan.cost;
+      return { ok: true, terrain: true, foliage: true, text: '', undo: () => {
+        if (!removeFoliage(s)) return 'That has been changed since.';
+        plots.cash += plan.cost;
+        return null;
+      } };
+    }
     case 'district': {
       const ds = w.districts;
       if (cmd.act === 'new') {
@@ -485,7 +519,7 @@ export function applyCommand(w: World, cmd: Command): Result {
       if (!d) return no('No such district.');
       if (d.owner !== plots.me) return no('That district belongs to another player.');
       if (cmd.act === 'policy') {
-        if (!POLICIES[cmd.policy]) return no('No such policy.');
+        if (!known(POLICIES, cmd.policy)) return no('No such policy.');
         const on = w.togglePolicy(d.id, cmd.policy);
         return yes(`${d.name}: ${POLICIES[cmd.policy].name.toLowerCase()} ${on ? 'on' : 'off'}.`);
       }

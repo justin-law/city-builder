@@ -1,5 +1,20 @@
-/** World is measured in metres; the map spans ±MAP_HALF on both axes. */
-export const MAP_HALF = 5000;
+/**
+ * World is measured in metres; the map spans ±MAP_HALF on both axes. It depends on which map is being
+ * played (see world/maps.ts: the 10 km region, or the 40 km New York map), so it is set at run time:
+ * read it where it is used, never copy it into a module-level constant.
+ */
+export let MAP_HALF = 5000;
+const resized: (() => void)[] = [];
+/** Call fn whenever the map changes size (grids sized by the map reallocate themselves). */
+export function onMapResize(fn: () => void): void {
+  resized.push(fn);
+}
+/** Change the size of the map (world/maps.ts does this when a map is chosen). */
+export function setMapHalf(half: number): void {
+  if (half === MAP_HALF) return;
+  MAP_HALF = half;
+  for (const fn of resized) fn();
+}
 /** Height of one elevation level (overpasses), in metres. */
 export const LEVEL_H = 8;
 /** The highest level a road can be drawn at (ground is 0). */

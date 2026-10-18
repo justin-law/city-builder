@@ -1,5 +1,6 @@
 import type { Districts } from '../world/districts';
 import type { HillStamp } from '../world/hills';
+import type { FoliageStamp } from '../world/foliage';
 import type { NetSnapshot } from '../net/network';
 import { N_FLEETS } from '../sim/fleets';
 import type { SimStats } from '../sim/traffic';
@@ -12,6 +13,8 @@ import type { Flow } from '../world/treasury';
 import type { Stamp } from '../world/water';
 import type { BusRoute } from '../world/world';
 import type { Command } from './commands';
+import type { MapId } from '../world/maps';
+import type { NetDelta } from './interest';
 
 /** Messages between a player's browser and the server (JSON, except car positions, which are binary). */
 export type ToServer =
@@ -24,14 +27,23 @@ export type ToServer =
    * The patch of ground this player is looking at: only vehicles there are sent.
    * A tab in the background sends a view with no numbers in it, and is sent next to nothing until it is looked at again.
    */
-  | { type: 'view'; x0: number; x1: number; y0: number; y1: number };
+  | { type: 'view'; x0: number; x1: number; y0: number; y1: number }
+  /** The road network did not come out as the server's after its changes were applied (netCheck): send it whole. */
+  | { type: 'resync' };
 
 export type FromServer =
-  | { type: 'welcome'; you: string; name: string; players: PlayerInfo[] }
+  /** `map`: the map the shared world is on (world/maps.ts); a server from before maps sends none (the region). */
+  | { type: 'welcome'; you: string; name: string; players: PlayerInfo[]; map?: MapId }
   /** The token wasn't accepted: sign in again. */
   | { type: 'denied' }
-  /** The road network and land, whole; buildings as changes since the last one this client was sent (`full` = start from nothing). */
+  /**
+   * The world as this player needs it. Buildings: those in the chunks round where they are looking (see
+   * interest.ts), as changes since the last message (`full` = start from nothing); `remove` includes those
+   * now too far away to keep. Roads: whole (`net`), or as the changes since the last network this client was
+   * sent (`netDelta`, in order); `netCheck` lets the browser make sure it ended up with the server's network.
+   */
   | { type: 'world'; full: boolean; netVersion: number; add: Building[]; remove: number[]; routes: BusRoute[];
+      netDelta?: NetDelta[]; netCheck?: number;
       /** Districts and their policies (small: sent whole every time). */
       districts?: ReturnType<Districts['save']>;
       /** The roads (with their zoning and junctions): only when they have changed since this client was last sent them. */
@@ -49,14 +61,22 @@ export type FromServer =
   /** Terraforming: discs just filled or dug (`add`), or the whole list (`all`, on arrival and after an undo). */
   | { type: 'terrain'; add?: Stamp[]; all?: Stamp[] }
   | { type: 'hills'; all: HillStamp[] }
+  /** Planted and cleared foliage: the whole list (on arrival, and whenever it changes). */
+  | { type: 'foliage'; all: FoliageStamp[] }
   /**
    * Every few seconds: how each road direction is flowing, in the order the lane graph lists them
    * (each segment forwards, then backwards if it is two-way). Speed as a share of the limit, 0-255;
    * cars on it now, in tenths. `netVersion` says which road network the list belongs to.
    */
   | { type: 'edges'; netVersion: number; speed: number[]; cars: number[];
+      /** When given, the lists above are for these road directions only (the ones near this player), out of `count`; the rest are flowing freely as far as this player knows. */
+      idx?: number[]; count?: number;
       /** Whose traffic: the towns (player ids; a road's `who` is an index into this plus one, 0 = downtown and nobody's), which town most of each road's cars live in (255 = no cars), and how many cars each has on the road now. */
       towns: string[]; who: number[]; load: number[] }
+  /** With the edges: cars parked at the buildings in view that have spaces, as [id, used] pairs (the building inspector). */
+  | { type: 'parked'; parked: number[] }
+  /** With the edges: rides so far on every bus, tram and subway line, as [route id, rides] pairs. */
+  | { type: 'rides'; rides: number[] }
   /** Once a game hour: every home's income band and desirability, as [id, band, desirability] triples. */
   | { type: 'homes'; homes: number[] };
 

@@ -8,10 +8,11 @@ const PALETTE = ['#e4572e', '#2e86de', '#f2a30f', '#8e5bd0', '#17a589', '#e84a9b
 export const townColor = (group: number): string => (group <= 0 ? NOBODY : PALETTE[(group - 1) % PALETTE.length]);
 
 /** The map views, in the order V steps through them. The "by town" ones need land to be held in plots. */
-export type MapView = 'none' | 'traffic' | 'trafficBy' | 'pollution' | 'pollutionBy' | 'ground' | 'noise' | 'zones' | 'desire' | 'services' | 'leisure' | 'utilities';
+export type MapView = 'none' | 'traffic' | 'trafficBy' | 'transit' | 'pollution' | 'pollutionBy' | 'ground' | 'noise' | 'zones' | 'desire' | 'income' | 'services' | 'leisure' | 'utilities';
 export const MAP_VIEWS: { id: MapView; name: string; blurb: string; plots?: boolean }[] = [
   { id: 'none', name: 'Off', blurb: 'The city as it is.' },
   { id: 'traffic', name: 'Traffic', blurb: 'Green flows, red crawls.' },
+  { id: 'transit', name: 'Transit', blurb: 'Every bus, tram and subway line and its stops, in the line\'s colour.' },
   { id: 'trafficBy', name: 'Whose traffic', blurb: 'Each road in the colour of the town most of its cars come from.', plots: true },
   { id: 'pollution', name: 'Pollution', blurb: 'Where the air is bad, and how bad.' },
   { id: 'pollutionBy', name: 'Whose smog', blurb: 'Bad air in the colour of the town it mostly comes from.', plots: true },
@@ -19,6 +20,7 @@ export const MAP_VIEWS: { id: MapView; name: string; blurb: string; plots?: bool
   { id: 'noise', name: 'Noise', blurb: 'Where it is loud: highways, busy stroads, industry and turbines.' },
   { id: 'zones', name: 'Zones', blurb: 'What each stretch of frontage is zoned for.' },
   { id: 'desire', name: 'Desirability', blurb: 'What a new home would score on each patch: green is sought after, red is poor.' },
+  { id: 'income', name: 'Income', blurb: 'Where each income band lives: orange low, sky blue middle, deep blue high. I toggles it.' },
   { id: 'services', name: 'Services', blurb: 'Where police, fire and a hospital are in reach, and where they are not.' },
   { id: 'leisure', name: 'Leisure', blurb: 'Where parks, sport and entertainment are in reach.' },
   { id: 'utilities', name: 'Utilities', blurb: 'Power, water and waste: supply against demand, and where the plants are.', plots: true },

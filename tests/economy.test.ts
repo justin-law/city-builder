@@ -78,11 +78,31 @@ describe('economy', () => {
     w.economy.update(stats(7 * 3600 + 4 * 3600 + 600), none, none, none, w.net, w.buildings, w.version + 1);
     expect(w.economy.parts.neighbourhoods).toBeLessThan(before - 8);
   });
+
+  it('follows how desirable homes are: their surroundings count for part of approval', () => {
+    const w = new World();
+    w.addRoad(straight({ x: 0, y: 0 }, { x: 1000, y: 0 }), 'avenue', 0);
+    w.subdivide([...w.net.segs.values()][0]);
+    w.living.hour({ segVolume: new Map(), avgTrip: 150 });
+    const homes = w.economy.homes!;
+    expect(homes.desire).toBeGreaterThan(0);
+    expect(homes.parts.pollution).toBeLessThanOrEqual(0);
+    const none = new Int32Array(0);
+    const run = (from: number) => { for (let t = 0; t < 12 * 3600; t += 600) w.economy.update(stats(from + t), none, none, none, w.net, w.buildings, w.version); };
+    run(7 * 3600);
+    expect(Math.abs(w.economy.parts.surroundings - homes.desire)).toBeLessThan(3);
+    // Homes in a foul place: the surroundings part, and approval with it, go down.
+    const approval = w.economy.approval;
+    w.economy.homes = { ...homes, desire: 10 };
+    run(19 * 3600);
+    expect(w.economy.parts.surroundings).toBeLessThan(20);
+    expect(w.economy.approval).toBeLessThan(approval);
+  });
 });
 
 describe('growth', () => {
-  it('builds homes when there are jobs, and slows down in traffic', () => {
-    const grow = (speed: number, zoned = true) => {
+  it('builds homes when there are jobs, and slows down when voters are unhappy (traffic counts through approval)', () => {
+    const grow = (approval: number, zoned = true) => {
       const w = new World();
       w.addRoad(straight({ x: -600, y: 0 }, { x: 600, y: 0 }), 'stroad', 0);
       w.addRoad(straight({ x: 0, y: -600 }, { x: 0, y: 600 }), 'avenue', 0);
@@ -90,13 +110,13 @@ describe('growth', () => {
       const plan = w.planAt('office', { x: 200, y: 60 });
       if (plan?.ok) w.place(plan.b);
       const n0 = w.buildings.size;
-      for (let h = 7; h < 15; h++) w.growth.hour(h, { drivers: 0, employed: 0, speed, approval: 60, segVolume: new Map() }); // before the zoned land fills up
+      for (let h = 7; h < 15; h++) w.growth.hour(h, { drivers: 0, employed: 0, approval, segVolume: new Map() }); // before the zoned land fills up
       return w.buildings.size - n0;
     };
-    const free = grow(14), jammed = grow(2);
+    const free = grow(60), jammed = grow(10);
     expect(free).toBeGreaterThan(20);
     expect(jammed).toBeLessThan(free);
-    expect(jammed).toBeGreaterThan(0); // congestion slows growth, never stops it
-    expect(grow(14, false)).toBe(0); // nothing grows on unzoned land
+    expect(jammed).toBeGreaterThan(0); // unhappy voters slow growth, never stop it
+    expect(grow(60, false)).toBe(0); // nothing grows on unzoned land
   });
 });

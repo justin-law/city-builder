@@ -1,4 +1,5 @@
-import { bez, curveIntersections, dist, offsetCubic, reverse, splitByTurn, tangent, right, type Cubic, type V2 } from '../net/geometry';
+import { ZONING_RULES, type ZoningRules } from './rules';
+import { bez, closest, curveIntersections, dist, offsetCubic, reverse, splitByTurn, tangent, right, type Cubic, type V2 } from '../net/geometry';
 import { RoadNetwork, type JunctionControl, type RNode, type RSeg } from '../net/network';
 import { ROAD_TYPES, highwaySpacing, type RoadTypeId } from '../net/roadTypes';
 import { indexNet, sampleShape, segShape } from '../net/shape';
@@ -22,11 +23,14 @@ import { roadWidth } from '../net/roadTypes';
 import { BULB_R, LEVEL_H } from '../config';
 import { TUNNEL_RAMP, approachLength, autoBridge, type BridgeChoice, type BridgeStyle } from '../net/bridges';
 import { arcTable, cubicLength, subCurve, tAtLength } from '../net/geometry';
-import { addStamp, setTerrain, TERRAIN, terrainStamps, waterSpans, wetShare, type Stamp } from './water';
+import { addStamp, setTerrain, TERRAIN, terrainStamps, waterDepth, waterSpans, wetShare, type Stamp } from './water';
 import { MAP_HALF } from '../config';
 import { addHill, hillHeight, hillOnRoad, HILLS, hillStamps, peakIn, setHills, type HillStamp } from './hills';
+import { addFoliage, FOLIAGE, foliageStamps, setFoliage, type FoliageKind, type FoliageStamp } from './foliage';
 import { planBuildingFacing } from './buildings';
-import { KINDS, blocked, isParking, lotCorners, lotGap, padBetween, PARKING_REACH, planBuilding, reattach, siteError, type Building, type BuildingKind } from './buildings';
+import { stationSite } from './trams';
+import { KINDS, blocked, isParking, lotCorners, lotGap, padBetween, PARKING_REACH, planBuilding, reattach, ROADLESS, siteError, damSiteNear, farmScale, portRoute, type Building, type BuildingKind } from './buildings';
+import { customOutsideLinks, outsideLinks, setOutsideLinks, type OutsideLink } from './outside';
 
 export interface BusRoute {
   id: number;
@@ -37,15 +41,25 @@ export interface BusRoute {
   buses: number;
   /** A tram line (see trams.ts). */
   tram?: boolean;
+  /** A subway line (see trams.ts): stations anywhere, trains underground. `buses` is its trains. */
+  metro?: boolean;
+  /** A railway: a metro line above ground on its own track (stations anywhere). Its trains carry freight too. */
+  rail?: boolean;
+  /** A railway's legs that run in tunnel (leg k: stop k to the next), not drawn above ground (the full Manhattan's: see nycTransit.ts). */
+  under?: number[];
   /** Online: the player who opened it (and pays for it). */
   owner?: string;
 }
 
+/** Buildings placed by hand snap flush to a neighbour along the same road when an edge comes within this many metres. */
+const SNAP = 6;
 const ROUTE_COLORS = ['#2f63b8', '#2f9e5a', '#e8742a', '#8a63c9', '#d63a2f', '#1fa3a3'];
 
 /** Everything the player builds: roads and buildings (main thread). */
 /** The most road (metres) one click of the bulldozer removes, and the shortest stub it will leave beside it. */
 export const BULLDOZE_MAX = 100, BULLDOZE_STUB = 25;
+/** How far one carriageway of a highway may end short of the other and still count as one open end (m). */
+export const HIGHWAY_STAGGER = 260;
 
 export class World {
   net = new RoadNetwork();
@@ -63,6 +77,8 @@ export class World {
   readonly stats = new CityStats(this);
   /** Tiers reached, objectives and requests met (see events.ts). */
   readonly events = new EventBus();
+  /** Which zoning rules this game plays by (rules.ts): solo games start with ZONING_RULES.solo; the server sets online's. */
+  zoningRules: ZoningRules = ZONING_RULES.solo;
   /** What each tier unlocks (see unlocks.ts). */
   unlocks: UnlockTable = UNLOCKS;
   /** Set in the Master Builder scenario. */
@@ -73,6 +89,8 @@ export class World {
   plots: Plots | null = null;
   /** Which design of downtown this region has (the shared region only; see region.ts). */
   downtownDesign = 0;
+  /** Which Manhattan this New York world has (see region.ts: 0 the first, 1 street by street, 2 the first again). */
+  manhattanDesign = 0;
   routes: BusRoute[] = [];
   private nextRoute = 1;
   /** Named areas with their own policies (see districts.ts). */
@@ -82,6 +100,35 @@ export class World {
   lockedFor(player: string, key: string | null): string | null {
     if (!this.plots || this.economy.unlimited || this.goals.isVeteran(player)) return null;
     return lockReason(key, this.goals.tierOf(player), this.unlocks);
+  }
+
+  /**
+   * A nudge towards the Connect tool after a road is built: a highway that passes roads it has no ramps to, or a
+   * road that comes up to a highway without joining it. Empty when there is nothing to connect, or the player
+   * can't use Connect yet.
+   */
+  connectHint(c: Cubic, type: RoadTypeId, player = this.plots?.me ?? ''): string {
+    if (type === 'ramp' || this.lockedFor(player, 'connect')) return '';
+    const hw = type === 'highway', isHw = (s: RSeg) => s.type === 'highway';
+    const other = (s: RSeg) => (hw ? !isHw(s) && s.type !== 'ramp' : isHw(s));
+    const n = Math.max(2, Math.ceil(cubicLength(c) / 40));
+    const near = (p: V2, r: number) => this.net.nearestSeg(p, r, other);
+    // (a highway passing a road, or a road whose end stops short of a highway, or that crosses one)
+    const hit = hw ? Array.from({ length: n + 1 }, (_, k) => bez(c, k / n)).some((p) => near(p, 40))
+      : [c.p0, c.p3].some((p) => near(p, 400)) || Array.from({ length: n + 1 }, (_, k) => bez(c, k / n)).some((p) => near(p, 10));
+    if (!hit) return '';
+    return hw ? ' Give it ramps to the roads it meets with Connect (Roads, then Connect): click the highway, then the roads.'
+      : ' To join it to the highway, use Connect (Roads, then Connect): click the highway, then this road.';
+  }
+
+  /**
+   * Which buildings stand, in brief: their count and the newest id (ids only ever grow). It changes when any
+   * are added or removed, even as many as were knocked down go up elsewhere in the same hour.
+   */
+  buildingsKey(): string {
+    let top = 0;
+    for (const id of this.buildings.keys()) if (id > top) top = id;
+    return `${this.buildings.size}:${top}`;
   }
 
   /** Call after any edit: re-attach buildings to roads and notify listeners. */
@@ -121,9 +168,13 @@ export class World {
           id: b.id, kind: b.kind, x, y,
           households: b.households, jobs: b.jobs, spaces: b.spaces, access: b.access, queue: b.queue, cars: b.cars, shares: this.sharedParking(b),
           ...(free && d.has(x, y, 'freeTransit') ? { freeFare: true } : {}),
+          // (the supply chain: how much a farm grows, and whether ships can reach a port)
+          ...(b.kind === 'farm' ? { output: (b.harvest ?? 1) * farmScale(b) } : {}),
+          ...(b.kind === 'seaport' ? { linked: !!portRoute(b) } : {}),
         };
       }),
-      routes: this.routes.map((r) => ({ id: r.id, stops: r.stops, buses: r.buses, tram: r.tram })),
+      routes: this.routes.map((r) => ({ id: r.id, stops: r.stops, buses: r.buses, tram: r.tram, metro: r.metro, ...(r.rail ? { rail: true } : {}) })),
+      outside: outsideLinks().map((l) => ({ mode: l.mode, x: l.x, y: l.y })),
       netVersion: this.net.version,
     };
   }
@@ -174,6 +225,17 @@ export class World {
     if (!tunnel) this.spanWater([...this.net.segs.keys()].filter((id) => !before.has(id)), bridge);
     // A ramp drawn by hand onto a highway: its ends there become a speed-change lane and a gore (net/auxLanes).
     if (type === 'ramp') attachRamps(this.net, [...this.net.segs.keys()].filter((id) => !before.has(id)));
+    // Any other road drawn one-way: its new pieces carry traffic the way it was drawn (not the halves of roads it cut).
+    if (single && type !== 'highway' && canOneWay(type)) {
+      for (const id of this.net.segs.keys()) {
+        if (before.has(id)) continue;
+        const s = this.net.segs.get(id)!, m = this.net.pointAt(s, 0.5), hit = closest(c, m);
+        if (hit.d > 3) continue;
+        const a = tangent(this.net.cubic(s), 0.5), b = tangent(c, hit.t);
+        s.oneWay = a.x * b.x + a.y * b.y >= 0 ? 1 : -1;
+      }
+      this.net.version++;
+    }
     return [...this.net.segs.keys()].filter((id) => !before.has(id));
   }
 
@@ -185,7 +247,7 @@ export class World {
     const gap = highwaySpacing(ROAD_TYPES.highway.lanes);
     const ends: { n: RNode; s: RSeg; arrive: boolean }[] = [];
     for (const n of this.net.nodes.values()) {
-      if (Math.hypot(n.x - p.x, n.y - p.y) > gap * 2.2) continue;
+      if (Math.hypot(n.x - p.x, n.y - p.y) > gap * 2.2 + HIGHWAY_STAGGER) continue;
       // (the end of a carriageway: one piece of highway, whatever ramps leave or join there)
       const at = this.net.segsAt(n.id), segs = at.filter((s) => s.type === 'highway');
       if (segs.length !== 1 || at.some((s) => s.type !== 'highway' && s.type !== 'ramp')) continue;
@@ -194,14 +256,20 @@ export class World {
     let best: { arrive: RNode; depart: RNode; mid: V2; dir: V2 } | null = null, bestD = Infinity;
     for (const a of ends) for (const d of ends) {
       if (!a.arrive || d.arrive) continue;
-      const sep = Math.hypot(a.n.x - d.n.x, a.n.y - d.n.y);
-      if (sep < gap * 0.6 || sep > gap * 1.5) continue;
-      const mid = { x: (a.n.x + d.n.x) / 2, y: (a.n.y + d.n.y) / 2 };
+      const t = tangent(this.net.cubic(a.s), 1), l = Math.hypot(t.x, t.y) || 1, dir = { x: t.x / l, y: t.y / l };
+      // The other carriageway runs back the other way, beside this one. Its end may stop short of this one's, or
+      // run on past it (one side cut back, or drawn on its own): across the road they are a carriageway apart.
+      const u = tangent(this.net.cubic(d.s), 0), ul = Math.hypot(u.x, u.y) || 1;
+      if ((u.x * dir.x + u.y * dir.y) / ul > -0.7) continue;
+      const vx = d.n.x - a.n.x, vy = d.n.y - a.n.y, along = vx * dir.x + vy * dir.y, across = Math.abs(vx * dir.y - vy * dir.x);
+      if (across < gap * 0.6 || across > gap * 1.5 || Math.abs(along) > HIGHWAY_STAGGER) continue;
+      // The end of the road is where its longer carriageway ends: the middle of the road there.
+      const lead = Math.max(0, along), lag = Math.max(0, -along);
+      const mid = { x: (a.n.x + dir.x * lead + d.n.x + dir.x * lag) / 2, y: (a.n.y + dir.y * lead + d.n.y + dir.y * lag) / 2 };
       const dd = Math.hypot(mid.x - p.x, mid.y - p.y);
-      if (dd >= bestD || dd > gap * 1.4) continue; // (anywhere on the end of the road will do: either carriageway, or the gap between)
-      const t = tangent(this.net.cubic(a.s), 1), l = Math.hypot(t.x, t.y) || 1;
+      if (dd >= bestD || dd > gap * 1.4 + Math.abs(along)) continue; // (anywhere on the end of the road will do: either carriageway, or the gap between)
       bestD = dd;
-      best = { arrive: a.n, depart: d.n, mid, dir: { x: t.x / l, y: t.y / l } };
+      best = { arrive: a.n, depart: d.n, mid, dir };
     }
     return best;
   }
@@ -251,7 +319,9 @@ export class World {
       const c = this.net.cubic(s), L = cubicLength(c);
       const spans: { ta: number; tb: number; style: BridgeStyle }[] = [];
       const gaps: { ta: number; tb: number; len: number; over: boolean }[] = waterSpans(c).map((w) => ({ ...w, over: false }));
-      for (const o of this.net.segs.values()) {
+      const xs = [c.p0.x, c.p1.x, c.p2.x, c.p3.x], ys = [c.p0.y, c.p1.y, c.p2.y, c.p3.y];
+      // (only the roads round it: see RoadNetwork.segsIn)
+      for (const o of this.net.segsIn(Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys))) {
         if (o.id === s.id || o.tunnel || o.a === s.a || o.a === s.b || o.b === s.a || o.b === s.b || !gradeSeparated(s.type, o.type)) continue;
         for (const [tn, to] of curveIntersections(c, this.net.cubic(o))) {
           if (Math.abs(this.net.levelAt(s, tn) - this.net.levelAt(o, to)) > 0.5) continue; // already passes over or under
@@ -331,7 +401,8 @@ export class World {
     if (hillStamps().length >= HILLS.maxStamps) return { error: 'The region has been shaped as much as it can be.' };
     const peak = peakIn(p.x, p.y, r);
     if (raise) {
-      if (wetShare(p.x, p.y, r) > 0.02) return { error: 'Hills go on dry land: fill the water in first.' };
+      // (near the water is fine: a hill slopes down to the beach, see hills.ts)
+      if (waterDepth(p.x, p.y) > -8) return { error: 'Hills go on dry land: fill the water in first.' };
       if (hillHeight(p.x, p.y) >= HILLS.maxH - 0.5) return { error: `That hill is as high as hills go (${HILLS.maxH} m).` };
       const err = this.inTheWay(p, r, (s) => !!s.tunnel);
       if (err) return { error: err };
@@ -351,6 +422,26 @@ export class World {
   shapeHill(p: V2, r: number, raise: boolean): HillStamp {
     const s: HillStamp = { x: Math.round(p.x), y: Math.round(p.y), r: Math.round(Math.max(HILLS.minR, Math.min(HILLS.maxR, r))), h: raise ? HILLS.step : -HILLS.step };
     addHill(s);
+    return s;
+  }
+
+  /**
+   * What planting `kind` over a disc (or clearing it, with 'clear') would cost, or why it can't be done.
+   * Trees only take where nothing is built: the brush may sweep over roads and lots, which stay bare.
+   */
+  foliagePlan(p: V2, rIn: number, kind: FoliageKind | 'clear'): { cost: number } | { error: string } {
+    const r = Math.max(FOLIAGE.minR, Math.min(FOLIAGE.maxR, rIn));
+    if (!(Math.abs(p.x) < MAP_HALF - r && Math.abs(p.y) < MAP_HALF - r)) return { error: 'That is off the map.' };
+    if (foliageStamps().length >= FOLIAGE.maxStamps) return { error: 'The region has been planted as much as it can be.' };
+    const wet = wetShare(p.x, p.y, r);
+    if (kind !== 'clear' && wet > 0.6) return { error: 'Trees grow on land: fill the water in first.' };
+    return { cost: Math.round(Math.PI * r * r * (1 - wet) * (kind === 'clear' ? FOLIAGE.clearCost : FOLIAGE.plantCost)) };
+  }
+
+  /** Plant (or clear) a disc (check `foliagePlan` first). Returns the stamp, for undoing. */
+  plantFoliage(p: V2, r: number, kind: FoliageKind | 'clear'): FoliageStamp {
+    const s: FoliageStamp = { x: Math.round(p.x), y: Math.round(p.y), r: Math.round(Math.max(FOLIAGE.minR, Math.min(FOLIAGE.maxR, r))), kind };
+    addFoliage(s);
     return s;
   }
 
@@ -384,7 +475,9 @@ export class World {
   }
 
   saveState() {
-    return { seed: this.seed, nextRoute: this.nextRoute, plots: this.plots?.save() ?? null, terrain: [...terrainStamps()] as Stamp[] | undefined, hills: [...hillStamps()] as HillStamp[] | undefined, goals: this.goals.save() as ReturnType<Goals['save']> | undefined, downtown: this.downtownDesign as number | undefined, districts: this.districts.save() as ReturnType<Districts['save']> | undefined, unlocks: 1 as number | undefined, scenario: this.scenario ?? undefined };
+    return { seed: this.seed, nextRoute: this.nextRoute, plots: this.plots?.save() ?? null, terrain: [...terrainStamps()] as Stamp[] | undefined, hills: [...hillStamps()] as HillStamp[] | undefined, foliage: [...foliageStamps()] as FoliageStamp[] | undefined, goals: this.goals.save() as ReturnType<Goals['save']> | undefined, downtown: this.downtownDesign as number | undefined, manhattan: (this.manhattanDesign || undefined) as number | undefined, districts: this.districts.save() as ReturnType<Districts['save']> | undefined, unlocks: 1 as number | undefined, scenario: this.scenario ?? undefined,
+      // (only a map that names its own ways off the map keeps them: the rest are worked out from the water again)
+      outside: (customOutsideLinks() ?? undefined) as OutsideLink[] | undefined };
   }
 
   loadState(o: ReturnType<World['saveState']>): void {
@@ -393,19 +486,23 @@ export class World {
     if (o.plots) (this.plots ??= new Plots()).load(o.plots);
     setTerrain(o.terrain ?? []);
     setHills(o.hills ?? []);
+    setFoliage(o.foliage ?? []);
+    setOutsideLinks(o.outside ?? null);
     this.districts.load(o.districts);
     this.goals.load(o.goals);
     // A save from before tools were locked by tier: every town already founded keeps every tool.
     if (this.plots && !o.unlocks) for (const who of new Set(this.plots.owner.values())) this.goals.grandfather(who);
     this.downtownDesign = o.downtown ?? (o.plots ? 1 : 0);
+    this.manhattanDesign = o.manhattan ?? 0;
     this.scenario = o.scenario ?? null;
   }
 
   // ------------------------------------------------------------ transit
 
-  addRoute(stops: V2[], buses: number, tram = false): BusRoute {
+  addRoute(stops: V2[], buses: number, tram = false, metro = false, rail = false): BusRoute {
     const k = this.nextRoute++;
-    const r: BusRoute = { id: k, name: tram ? `Tram ${k}` : `Route ${k}`, color: ROUTE_COLORS[(k - 1) % ROUTE_COLORS.length], stops, buses, ...(tram ? { tram } : {}) };
+    // (a railway is a metro line above ground: see trams.ts)
+    const r: BusRoute = { id: k, name: rail ? `Railway ${k}` : metro ? `Subway ${k}` : tram ? `Tram ${k}` : `Route ${k}`, color: ROUTE_COLORS[(k - 1) % ROUTE_COLORS.length], stops, buses, ...(rail ? { metro: true, rail } : metro ? { metro } : tram ? { tram } : {}) };
     this.routes.push(r);
     return r;
   }
@@ -420,10 +517,12 @@ export class World {
    */
   editStop(r: BusRoute, p: V2, add: boolean): string | null {
     if (add) {
-      const hit = this.net.nearestSeg(p, 12, (s) => s.type !== 'highway' && s.type !== 'ramp');
+      const site = r.metro ? stationSite(this.net, p) : null;
+      if (r.metro && !site) return 'Stations go beside the road, not on it: there is no room here.';
+      const hit = site ? { pt: site } : this.net.nearestSeg(p, 12, (s) => s.type !== 'highway' && s.type !== 'ramp');
       if (!hit) return `${r.tram ? 'Tram' : 'Bus'} stops go on streets, avenues and stroads`;
       if (r.stops.length >= 24) return 'A route can have 24 stops at most.';
-      if (r.stops.some((s) => dist(s, hit.pt) < 20)) return 'There is already a stop of this route here.';
+      if (r.stops.some((s) => dist(s, hit.pt) < (r.metro ? 150 : 20))) return r.metro ? 'There is already a station of this line here.' : 'There is already a stop of this route here.';
       let best = 0, bd = Infinity;
       r.stops.forEach((a, k) => { const b = r.stops[(k + 1) % r.stops.length], d = dist(a, hit.pt) + dist(hit.pt, b) - dist(a, b); if (d < bd) { bd = d; best = k; } });
       r.stops = [...r.stops.slice(0, best + 1), hit.pt, ...r.stops.slice(best + 1)];
@@ -748,16 +847,89 @@ export class World {
 
   /** Plan a building near point p, facing the nearest road that allows access. */
   /** `why`: what is wrong with the site itself, beyond something being in the way. */
-  planAt(kind: BuildingKind, p: V2, seed = this.seed): { b: Building; ok: boolean; why?: string } | null {
+  planAt(kind: BuildingKind, p: V2, seed = this.seed, snap = false): { b: Building; ok: boolean; why?: string } | null {
     const info = KINDS[kind];
     const hit = this.net.nearestSeg(p, Math.max(info.d, 40), (s) => ROAD_TYPES[s.type].access);
-    if (!hit) return null;
+    if (kind === 'hydro' && this.zoningRules === 'open') {
+      // ('open' rules: a dam on a road along the bank if one fits there; if not, the nearest bank within 200 m,
+      // turned to back onto the water, with no road needed)
+      let viaRoad: Building | null = null;
+      if (hit) {
+        const c = this.net.cubic(hit.seg), r = right(tangent(c, hit.t));
+        viaRoad = planBuilding(this.net, kind, hit.seg, hit.t, r.x * (p.x - hit.pt.x) + r.y * (p.y - hit.pt.y) >= 0 ? 1 : -1, seed);
+        if (!siteError(viaRoad, 'open') && !blocked(this.net, viaRoad, this.buildings.values())) return { b: viaRoad, ok: true };
+      }
+      const snap = damSiteNear(this.net, this.buildings.values(), p, seed);
+      if (snap) return { b: snap, ok: true };
+      return { b: viaRoad ?? planBuildingFacing(kind, { x: p.x, y: p.y - info.d / 2 }, { x: 0, y: 1 }, null, seed), ok: false, why: 'A hydro dam has to back onto a river or lake: there is no clear bank within 200 m of here.' };
+    }
+    if (!hit) {
+      // ('open' rules: a wind farm, a solar farm or a park may stand away from any road, centred where it is put)
+      if (this.zoningRules !== 'open' || !ROADLESS.includes(kind)) return null;
+      const b = planBuildingFacing(kind, { x: p.x, y: p.y - info.d / 2 }, { x: 0, y: 1 }, null, seed);
+      return { b, ok: !blocked(this.net, b, this.buildings.values()) };
+    }
     const c = this.net.cubic(hit.seg);
     const r = right(tangent(c, hit.t));
     const side: 1 | -1 = r.x * (p.x - hit.pt.x) + r.y * (p.y - hit.pt.y) >= 0 ? 1 : -1;
-    const b = planBuilding(this.net, kind, hit.seg, hit.t, side, seed);
-    const why = siteError(b) ?? undefined;
-    return { b, ok: !why && !blocked(this.net, b, this.buildings.values()), why };
+    const judge = (b: Building) => { const why = siteError(b) ?? undefined; return { b, ok: !why && !blocked(this.net, b, this.buildings.values()), why }; };
+    // Past the end of a dead-end road, or over its turning circle: the lots at the end, facing back down it.
+    for (const b of this.endCapLots(kind, hit.seg, p, seed)) { const j = judge(b); if (j.ok) return j; }
+    const free = judge(planBuilding(this.net, kind, hit.seg, hit.t, side, seed));
+    // Snap flush against a neighbour along the same side of the road, when it is close (and the snapped lot fits).
+    const shift = snap ? this.snapShift(free.b, hit.seg.id, side) : 0;
+    if (!snap || !shift) return free;
+    const t = hit.t + (shift * (side === 1 ? -1 : 1)) / Math.max(1, cubicLength(c));
+    if (t <= 0.001 || t >= 0.999) return free;
+    const snapped = judge(planBuilding(this.net, kind, hit.seg, t, side, seed));
+    return snapped.ok || !free.ok ? snapped : free;
+  }
+
+  /**
+   * The lots at the closed end of a dead-end road for a small building placed by hand near it (p past the
+   * road's last stretch or over its turning circle): straight on, facing back down the road, and on a
+   * street's turning circle the angled pie lots a subdivision lays there too. Nearest to p first; empty
+   * when p isn't at a dead end. The road end is the lot's frontage, as for a subdivision's pie lots.
+   */
+  private endCapLots(kind: BuildingKind, seg: RSeg, p: V2, seed: number): Building[] {
+    const info = KINDS[kind];
+    if (info.w > 24) return [];
+    const out: Building[] = [];
+    for (const end of [0, 1] as const) {
+      const nodeId = end === 0 ? seg.a : seg.b;
+      if (this.net.segsAt(nodeId).length !== 1) continue;
+      const node = this.net.nodes.get(nodeId)!, tg = tangent(this.net.cubic(seg), end);
+      const d = end === 1 ? tg : { x: -tg.x, y: -tg.y }; // (pointing out of the dead end)
+      const dx = p.x - node.x, dy = p.y - node.y, along = dx * d.x + dy * d.y;
+      if (Math.hypot(dx, dy) > BULB_R + info.d + 10 || (along < -4 && Math.hypot(dx, dy) > BULB_R + 4)) continue;
+      const bulb = seg.type === 'street' || seg.type === 'avenue', reach = bulb ? BULB_R + 3 : this.net.halfWidth(seg) + 2;
+      const angles = bulb && info.w <= 18 ? [0, -55, 55, -110, 110] : [0];
+      for (const deg of angles) {
+        const a = (deg * Math.PI) / 180;
+        const o = { x: d.x * Math.cos(a) - d.y * Math.sin(a), y: d.x * Math.sin(a) + d.y * Math.cos(a) };
+        const front = { x: node.x + o.x * reach, y: node.y + o.y * reach };
+        out.push(planBuildingFacing(kind, front, o, { seg: seg.id, t: end, side: 1, x: node.x, y: node.y }, seed, kind === 'house' ? 14 : undefined));
+      }
+    }
+    const far = (b: Building) => { const q = centreOf(b); return Math.hypot(q.x - p.x, q.y - p.y); };
+    return out.sort((a, b) => far(a) - far(b));
+  }
+
+  /**
+   * How far (metres, along the lot's width) to slide a lot so its edge sits flush against the nearest
+   * neighbour on the same side of the same road, if one is within SNAP metres (either a gap or an overlap).
+   */
+  private snapShift(b: Building, seg: number, side: 1 | -1): number {
+    let best = 0;
+    for (const o of this.buildings.values()) {
+      if (o.access?.seg !== seg || o.access.side !== side) continue;
+      if (Math.hypot(o.ox - b.ox, o.oy - b.oy) > (o.w + b.w) / 2 + SNAP + 5) continue;
+      const us = lotCorners(o).map((q) => (q.x - b.ox) * b.ux + (q.y - b.oy) * b.uy);
+      const u0 = Math.min(...us), u1 = Math.max(...us);
+      const s = u0 > 0 ? u0 - b.w / 2 : u1 < 0 ? u1 + b.w / 2 : NaN; // to its right, or to its left
+      if (Number.isFinite(s) && Math.abs(s) < SNAP && Math.abs(s) > 0.05 && (!best || Math.abs(s) < Math.abs(best))) best = s;
+    }
+    return best;
   }
 
   place(b: Building): void {
@@ -775,7 +947,7 @@ export class World {
   }
 
   /** Line both sides of an access road with houses. Returns how many were placed. */
-  subdivide(seg: RSeg): number {
+  subdivide(seg: RSeg, sides: readonly (1 | -1)[] = [1, -1]): number {
     if (!ROAD_TYPES[seg.type].access) return 0;
     const idx = indexNet(this.net.snapshot());
     const sh = segShape(idx, seg);
@@ -783,7 +955,7 @@ export class World {
     const len = total; // ~1 m samples
     let placed = 0;
     // Wall-to-wall lots: where one won't fit (the inside of a bend), slide along a little and try again.
-    for (const side of [1, -1] as const) {
+    for (const side of sides) {
       for (let s = 13; s < len - 13;) {
         const t = sh.t0 + (sh.t1 - sh.t0) * (s / len);
         const b = planBuilding(this.net, 'house', seg, t, side, this.seed++);
@@ -795,7 +967,7 @@ export class World {
       }
     }
     // Cul-de-sac bulbs: pie lots fanned around the turning circle.
-    if (seg.type === 'street') {
+    if (seg.type === 'street' && sides.length === 2) {
       for (const end of [0, 1] as const) {
         const nodeId = end === 0 ? seg.a : seg.b;
         if (this.net.segsAt(nodeId).length !== 1) continue;
@@ -846,6 +1018,9 @@ function pointInQuad(p: V2, q: V2[]): boolean {
   return inside;
 }
 
+
+/** Roads that can be made one-way, all their lanes the same way (the rest are one-way already: highways' carriageways, ramps, rings). */
+export const canOneWay = (t: RoadTypeId) => !ROAD_TYPES[t].oneWay;
 
 /**
  * Road types that never meet at grade where they cross: highways cross nothing

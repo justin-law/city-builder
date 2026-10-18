@@ -24,8 +24,9 @@ export interface Challenge {
 }
 
 export const REWARD: Record<Period, { cash: number; influence: number }> = {
-  daily: { cash: 200_000, influence: 10 },
-  weekly: { cash: 900_000, influence: 45 },
+  // (a week's challenge used to pay more than becoming a Suburb, so money stopped mattering by day 2)
+  daily: { cash: 120_000, influence: 8 },
+  weekly: { cash: 400_000, influence: 25 },
 };
 
 const DAY = 86_400_000;

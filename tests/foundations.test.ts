@@ -4,7 +4,7 @@ import { applyCommand, type Command } from '../src/online/commands';
 import { EventBus } from '../src/world/events';
 import { Field } from '../src/world/field';
 import { buildRegion } from '../src/world/region';
-import { commandKey, lockReason, tileKey, toolKey, UNLOCKS } from '../src/world/unlocks';
+import { commandKey, isRoadKey, lockReason, ONLINE_UNLOCKS, tileKey, toolKey, UNLOCKS } from '../src/world/unlocks';
 import { ROAD_TYPES } from '../src/net/roadTypes';
 import { INTERCHANGES } from '../src/world/interchange';
 import { ZONES } from '../src/world/zoning';
@@ -109,7 +109,7 @@ describe('unlocks', () => {
     const exists = (k: string) => {
       const [kind, id = ''] = k.split(':');
       return kind === 'road' ? id in ROAD_TYPES : kind === 'ix' ? id in INTERCHANGES : kind === 'zone' ? id in ZONES : kind === 'place' ? id in KINDS
-        : ['junction:signal', 'junction:priority', 'junction:stop', 'junction:roundabout', 'junction:bigRoundabout', 'transit:bus', 'connect', 'terrain', 'lanes', 'oneway'].includes(k);
+        : ['junction:signal', 'junction:priority', 'junction:stop', 'junction:roundabout', 'junction:bigRoundabout', 'transit:bus', 'transit:metro', 'connect', 'terrain', 'lanes', 'oneway'].includes(k);
     };
     for (const [k, u] of Object.entries(UNLOCKS)) { expect(exists(k), k).toBe(true); expect(u.tier).toBeGreaterThan(0); expect(u.tier).toBeLessThan(TIERS.length); }
     expect(TIERS.at(-1)!.name).toBe('Metropolis');
@@ -136,6 +136,52 @@ describe('unlocks', () => {
     const later = new World();
     fromSave(JSON.parse(JSON.stringify(toSave(again, 'region', 0))), later);
     expect([later.goals.isVeteran('ann'), later.goals.isVeteran('bob')]).toEqual([true, false]);
+  });
+
+  it('City Hall can set a town to any tier: tools follow, the jump pays nothing, and nothing pays twice', () => {
+    const { w, run } = annsTown(), g = w.goals;
+    const paid: number[] = [];
+    const hour = () => g.hour(['ann'], (_p, cash) => paid.push(cash));
+    const SUBURB = TIERS.findIndex((t) => t.name === 'Suburb'), HAMLET = 1;
+    const avenue = (y: number) => run({ t: 'road', c: straight({ x: -3980, y }, { x: -3520, y }), type: 'avenue', level: 0, bridge: 'auto' });
+    expect(avenue(150).ok).toBe(false); // Homestead: no avenues yet
+    g.setTier('ann', SUBURB);
+    expect(g.view('ann')).toMatchObject({ tier: SUBURB, name: 'Suburb' });
+    expect(avenue(150).ok).toBe(true); // the tools follow at once
+    hour();
+    expect(paid.filter((c) => TIERS.some((t) => t.cash === c))).toEqual([]); // no reward for the jump, nor for the tiers skipped
+    // Down again: what was built stays, new avenues are locked, and climbing back to Suburb pays nothing.
+    const built = w.buildings.size, roads = w.net.segs.size;
+    g.setTier('ann', 0);
+    expect(w.buildings.size).toBe(built);
+    expect(w.net.segs.size).toBe(roads);
+    expect(avenue(300).ok).toBe(false);
+    run({ t: 'subdivide', p: { x: -3750, y: 150 } }); // homes along her avenue: enough for Hamlet at least
+    hour();
+    expect(g.tierOf('ann')).toBeGreaterThanOrEqual(HAMLET);
+    expect(paid.filter((c) => TIERS.some((t) => t.cash === c))).toEqual([]); // (Hamlet was paid for by the jump to Suburb)
+    // It survives a save; above the highest tier ever set, a town is paid as usual.
+    const again = new World();
+    fromSave(JSON.parse(JSON.stringify(toSave(w, 'region', 0))), again);
+    expect(again.goals.tierOf('ann')).toBe(g.tierOf('ann'));
+    g.setTier('ann', TIERS.length + 5);
+    expect(g.tierOf('ann')).toBe(TIERS.length - 1); // (clamped to the top)
+  });
+
+  it('online, every road is open from Homestead; zoning and buildings still open by tier', () => {
+    const { w, run } = annsTown();
+    w.unlocks = ONLINE_UNLOCKS; // (as the server sets it)
+    expect(Object.keys(ONLINE_UNLOCKS).some(isRoadKey)).toBe(false);
+    for (const k of ['road:avenue', 'road:stroad', 'road:highway', 'road:ramp', 'ix:diamond', 'ix:stack', 'connect', 'junction:signal']) expect(w.lockedFor('ann', k), k).toBeNull();
+    expect(run({ t: 'road', c: straight({ x: -3980, y: 150 }, { x: -3520, y: 150 }), type: 'avenue', level: 0, bridge: 'auto' }).ok).toBe(true);
+    expect(w.lockedFor('ann', 'zone:res-med')).toMatch(/Village/);
+    expect(w.lockedFor('ann', 'transit:bus')).toMatch(/Hamlet/);
+    // The next tier lists no roads, and every tier above Homestead still opens something.
+    expect(w.goals.view('ann').next!.opens).toEqual(['transit:bus']);
+    for (let tier = 1; tier < TIERS.length - 1; tier++) expect(Object.values(ONLINE_UNLOCKS).some((u) => u.tier === tier), TIERS[tier].name).toBe(true);
+    // Alone, The Region keeps its road unlocks.
+    w.unlocks = UNLOCKS;
+    expect(w.lockedFor('ann', 'road:highway')).toMatch(/Suburb/);
   });
 
   it('the server refuses a locked tool until the town reaches its tier', () => {

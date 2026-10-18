@@ -1,17 +1,33 @@
-import { MAP_HALF } from '../config';
+import { MAP_HALF, onMapResize } from '../config';
 import { bez, cubicLength, type Cubic } from '../net/geometry';
+import { TILE, TiledField } from './tiles';
 
 /**
- * Rivers, lakes and the ocean. One static field over the map: metres inside the
- * nearest water body (negative on land, clamped at -60), sampled on an 8 m grid.
- * The map is fixed for now: an ocean along the east edge, a river winding down
- * from the north past the centre to an estuary in the south-east, and lakes
- * scattered across the region. Everything that cares about water (lots, trees, roads, the renderer)
- * reads it from here.
+ * Rivers, lakes and the sea. One field over the map: metres inside the nearest water body (negative on
+ * land, clamped at -60), sampled on an 8 m grid. Which map it is comes from a WaterSource (see maps.ts):
+ * the region's (an ocean along the east edge, a river winding down from the north past the centre to an
+ * estuary in the south-east, and lakes scattered across it, below) or New York's (nyc.ts).
+ *
+ * The grid is kept in 512 m tiles (tiles.ts), each worked out the first time anything asks about it, so a
+ * 40 km map costs memory only along its shores. Everything that cares about water (lots, trees, roads, the
+ * renderer) reads it from here. A coarse copy (64 m) serves the far view and the map in the corner.
  */
 export const WATER_CELL = 8;
-const N = Math.ceil((MAP_HALF * 2) / WATER_CELL) + 1;
 const FAR = -60;
+/** Grid points along each side of the map. */
+let N = Math.ceil((MAP_HALF * 2) / WATER_CELL) + 1;
+/** Spacing of the coarse copy, in metres. */
+export const COARSE = 64;
+
+/** Where a map's water comes from (see maps.ts). */
+export interface WaterSource {
+  /** Grid points (tx * TILE + a, ty * TILE + b) of the 8 m grid, row by row; or one number for a tile all alike. */
+  tile(tx: number, ty: number): Float32Array | number;
+  /** nx by ny values on a coarser grid: from (x0, y0), every `step` metres (the far view, the map in the corner). */
+  grid(x0: number, y0: number, step: number, nx: number, ny: number): Float32Array;
+  /** Is a shore here the sea's (a beach, no woods) rather than a river's or a lake's? */
+  beach(x: number, y: number): boolean;
+}
 
 /** River centreline control points: x, y, half width (it widens downstream). */
 const RIVER: [number, number, number][] = [
@@ -32,14 +48,14 @@ function hash(x: number, y: number): number {
   h = Math.imul(h ^ (h >>> 13), 1274126177);
   return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
 }
-function noise(x: number, y: number): number {
+export function noise(x: number, y: number): number {
   const xi = Math.floor(x), yi = Math.floor(y), xf = x - xi, yf = y - yi;
   const s = (t: number) => t * t * (3 - 2 * t);
   const a = hash(xi, yi), b = hash(xi + 1, yi), c = hash(xi, yi + 1), d = hash(xi + 1, yi + 1);
   return a + (b - a) * s(xf) + (c - a) * s(yf) + (a - b - c + d) * s(xf) * s(yf);
 }
 
-/** x of the coastline at latitude y. */
+/** x of the region's coastline at latitude y. */
 export const coastX = (y: number) => 4560 + 150 * Math.sin(y / 900 + 2) + 55 * Math.sin(y / 260 + 1) + 70 * (noise(y / 140, 3.5) - 0.5);
 
 /** The river as dense samples (Catmull-Rom through the control points). */
@@ -60,86 +76,8 @@ function riverSamples(): { x: number; y: number; hw: number }[] {
   return out;
 }
 
-let field: Float32Array | null = null;
-/** The map as it was made, before anybody dug or filled anything. */
-let natural: Float32Array | null = null;
-
-/**
- * Terraforming: a disc of land filled in, or of water dug out. The map's water
- * is the natural field with every stamp applied in order.
- */
-export interface Stamp { x: number; y: number; r: number; fill: boolean }
-export const TERRAIN = { minR: 12, maxR: 60, /** dollars per square metre */ fillCost: 55, digCost: 35, maxStamps: 6000 };
-let stamps: Stamp[] = [];
-/** Goes up whenever the water changes (the renderer and the trees watch it). */
-export let terrainVersion = 0;
-/** Grid cells [i0, j0, i1, j1] changed since the renderer last asked. */
-let dirty: [number, number, number, number][] = [];
-
-function press(f: Float32Array, s: Stamp): [number, number, number, number] {
-  // A filled disc leaves land rising to a bank a few metres past its edge; a dug one, water shelving from its rim.
-  const R = s.r + (s.fill ? 40 : 16);
-  const i0 = Math.max(0, Math.floor((s.x - R + MAP_HALF) / WATER_CELL)), i1 = Math.min(N - 1, Math.ceil((s.x + R + MAP_HALF) / WATER_CELL));
-  const j0 = Math.max(0, Math.floor((s.y - R + MAP_HALF) / WATER_CELL)), j1 = Math.min(N - 1, Math.ceil((s.y + R + MAP_HALF) / WATER_CELL));
-  for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
-    const d = Math.hypot(-MAP_HALF + i * WATER_CELL - s.x, -MAP_HALF + j * WATER_CELL - s.y);
-    const k = j * N + i;
-    if (s.fill) f[k] = Math.max(FAR, Math.min(f[k], d - s.r));
-    else f[k] = Math.max(f[k], Math.min(s.r - d, 12)); // (ponds stay shallow)
-  }
-  return [i0, j0, i1, j1];
-}
-
-/** Replace all terraforming (a world being loaded, or arriving from the server). */
-export function setTerrain(list: Stamp[]): void {
-  if (!list.length && !stamps.length) return;
-  natural ??= build();
-  // Only the ground under stamps that came or went needs redrawing.
-  const key = (s: Stamp) => `${s.x},${s.y},${s.r},${s.fill}`;
-  const had = new Set(stamps.map(key)), has = new Set(list.map(key));
-  const changed = [...stamps.filter((s) => !has.has(key(s))), ...list.filter((s) => !had.has(key(s)))];
-  if (!changed.length && list.length === stamps.length) return;
-  stamps = [...list];
-  field = natural.slice();
-  for (const s of stamps) press(field, s);
-  for (const s of changed) {
-    const R = s.r + 40, c = (v: number) => Math.max(0, Math.min(N - 1, Math.round((v + MAP_HALF) / WATER_CELL)));
-    dirty.push([c(s.x - R) - 1, c(s.y - R) - 1, c(s.x + R) + 1, c(s.y + R) + 1]);
-  }
-  terrainVersion++;
-}
-
-/** Fill or dig one more disc. */
-export function addStamp(s: Stamp): void {
-  natural ??= build();
-  field ??= natural.slice();
-  if (field === natural) field = natural.slice();
-  stamps.push(s);
-  dirty.push(press(field, s));
-  terrainVersion++;
-}
-
-export const terrainStamps = (): readonly Stamp[] => stamps;
-
-/** The grid cells changed since this was last called. */
-export function takeDirty(): [number, number, number, number][] {
-  const d = dirty;
-  dirty = [];
-  return d;
-}
-
-/** How much of a disc is water now: 0 (all land) to 1 (all water), from a handful of samples. */
-export function wetShare(x: number, y: number, r: number): number {
-  let wet = 0, n = 0;
-  for (let a = -2; a <= 2; a++) for (let b = -2; b <= 2; b++) {
-    if (a * a + b * b > 5) continue;
-    n++;
-    if (waterDepth(x + (a / 2) * r, y + (b / 2) * r) > 0) wet++;
-  }
-  return wet / n;
-}
-
-function build(): Float32Array {
+/** The region's water, worked out whole (it is a 10 km map: 1.5 million points) and handed out tile by tile. */
+function regionFull(): Float32Array {
   const f = new Float32Array(N * N).fill(FAR);
   const at = (i: number) => -MAP_HALF + i * WATER_CELL;
   // Ocean: closed-form, every grid point.
@@ -171,21 +109,187 @@ function build(): Float32Array {
   return f;
 }
 
-/** Metres inside water at (x, y): positive in water, negative on land (down to -60). */
+/** Cut a TILE x TILE patch out of a whole-map grid (n points a side), as one number if it is all alike. */
+export function cutTile(f: Float32Array, n: number, tx: number, ty: number): Float32Array | number {
+  const out = new Float32Array(TILE * TILE);
+  let same = true;
+  const first = f[Math.min(n - 1, ty * TILE) * n + Math.min(n - 1, tx * TILE)];
+  for (let b = 0; b < TILE; b++) {
+    const j = Math.min(n - 1, ty * TILE + b);
+    for (let a = 0; a < TILE; a++) {
+      const v = f[j * n + Math.min(n - 1, tx * TILE + a)];
+      out[b * TILE + a] = v;
+      if (v !== first) same = false;
+    }
+  }
+  return same ? first : out;
+}
+
+/** The 10 km region's water (the default map). */
+export function regionWater(): WaterSource {
+  let full: Float32Array | null = null;
+  const get = () => (full ??= regionFull());
+  return {
+    tile: (tx, ty) => cutTile(get(), N, tx, ty),
+    grid(x0, y0, step, nx, ny) {
+      const f = get(), out = new Float32Array(nx * ny);
+      for (let b = 0; b < ny; b++) for (let a = 0; a < nx; a++) {
+        const i = Math.max(0, Math.min(N - 1, Math.round((x0 + a * step + MAP_HALF) / WATER_CELL)));
+        const j = Math.max(0, Math.min(N - 1, Math.round((y0 + b * step + MAP_HALF) / WATER_CELL)));
+        out[b * nx + a] = f[j * N + i];
+      }
+      return out;
+    },
+    beach: (x, y) => x >= coastX(y) - 140,
+  };
+}
+
+let source: WaterSource = regionWater();
+/** The map as it was made, before anybody dug or filled anything. */
+let natural: TiledField | null = null;
+/** The map as it is: the natural tiles, shared until a stamp lands on one (then that tile is a copy). */
+let field: TiledField | null = null;
+/** A coarse copy of the water as it is, for the far view and the map in the corner (rebuilt when the shore moves). */
+let coarse: { f: Float32Array; n: number; version: number } | null = null;
+
+const naturalField = () => (natural ??= new TiledField(N, (tx, ty) => source.tile(tx, ty)));
+const theField = () => (field ??= new TiledField(N, (tx, ty) => naturalField().tile(tx, ty)));
+
+/**
+ * Terraforming: a disc of land filled in, or of water dug out. The map's water
+ * is the natural field with every stamp applied in order.
+ */
+export interface Stamp { x: number; y: number; r: number; fill: boolean }
+export const TERRAIN = { minR: 12, maxR: 60, /** dollars per square metre */ fillCost: 55, digCost: 35, maxStamps: 6000 };
+let stamps: Stamp[] = [];
+/** Goes up whenever the water changes (the renderer and the trees watch it). */
+export let terrainVersion = 0;
+/** Grid cells [i0, j0, i1, j1] changed since the renderer last asked. */
+let dirty: [number, number, number, number][] = [];
+
+/** One value of a stamp's disc: the new value at distance d from its middle, where it was v. */
+const pressed = (s: Stamp, d: number, v: number) => s.fill ? Math.max(FAR, Math.min(v, d - s.r)) : Math.max(v, Math.min(s.r - d, 12)); // (ponds stay shallow)
+
+function press(f: TiledField, s: Stamp): [number, number, number, number] {
+  // A filled disc leaves land rising to a bank a few metres past its edge; a dug one, water shelving from its rim.
+  const R = s.r + (s.fill ? 40 : 16);
+  const i0 = Math.max(0, Math.floor((s.x - R + MAP_HALF) / WATER_CELL)), i1 = Math.min(N - 1, Math.ceil((s.x + R + MAP_HALF) / WATER_CELL));
+  const j0 = Math.max(0, Math.floor((s.y - R + MAP_HALF) / WATER_CELL)), j1 = Math.min(N - 1, Math.ceil((s.y + R + MAP_HALF) / WATER_CELL));
+  for (let ty = Math.floor(j0 / TILE); ty <= Math.floor(j1 / TILE); ty++) for (let tx = Math.floor(i0 / TILE); tx <= Math.floor(i1 / TILE); tx++) {
+    const t = f.writable(tx, ty);
+    for (let j = Math.max(j0, ty * TILE); j <= Math.min(j1, ty * TILE + TILE - 1); j++) for (let i = Math.max(i0, tx * TILE); i <= Math.min(i1, tx * TILE + TILE - 1); i++) {
+      const k = (j - ty * TILE) * TILE + (i - tx * TILE);
+      t[k] = pressed(s, Math.hypot(-MAP_HALF + i * WATER_CELL - s.x, -MAP_HALF + j * WATER_CELL - s.y), t[k]);
+    }
+  }
+  return [i0, j0, i1, j1];
+}
+
+/** Replace all terraforming (a world being loaded, or arriving from the server). */
+export function setTerrain(list: Stamp[]): void {
+  if (!list.length && !stamps.length) return;
+  // Only the ground under stamps that came or went needs redrawing.
+  const key = (s: Stamp) => `${s.x},${s.y},${s.r},${s.fill}`;
+  const had = new Set(stamps.map(key)), has = new Set(list.map(key));
+  const changed = [...stamps.filter((s) => !has.has(key(s))), ...list.filter((s) => !had.has(key(s)))];
+  if (!changed.length && list.length === stamps.length) return;
+  stamps = [...list];
+  field = null;
+  const f = theField();
+  for (const s of stamps) press(f, s);
+  for (const s of changed) {
+    const R = s.r + 40, c = (v: number) => Math.max(0, Math.min(N - 1, Math.round((v + MAP_HALF) / WATER_CELL)));
+    dirty.push([c(s.x - R) - 1, c(s.y - R) - 1, c(s.x + R) + 1, c(s.y + R) + 1]);
+  }
+  terrainVersion++;
+}
+
+/** Fill or dig one more disc. */
+export function addStamp(s: Stamp): void {
+  stamps.push(s);
+  dirty.push(press(theField(), s));
+  terrainVersion++;
+}
+
+export const terrainStamps = (): readonly Stamp[] => stamps;
+
+/** The grid cells changed since this was last called. */
+export function takeDirty(): [number, number, number, number][] {
+  const d = dirty;
+  dirty = [];
+  return d;
+}
+
+/** How much of a disc is water now: 0 (all land) to 1 (all water), from a handful of samples. */
+export function wetShare(x: number, y: number, r: number): number {
+  let wet = 0, n = 0;
+  for (let a = -2; a <= 2; a++) for (let b = -2; b <= 2; b++) {
+    if (a * a + b * b > 5) continue;
+    n++;
+    if (waterDepth(x + (a / 2) * r, y + (b / 2) * r) > 0) wet++;
+  }
+  return wet / n;
+}
+
+/**
+ * Use another map's water (maps.ts, when the map changes). Terraforming is forgotten: the world being
+ * loaded brings its own.
+ */
+export function setWaterSource(s: WaterSource): void {
+  source = s;
+  N = Math.ceil((MAP_HALF * 2) / WATER_CELL) + 1;
+  natural = field = coarse = null;
+  stamps = [];
+  dirty = [];
+  terrainVersion++;
+}
+onMapResize(() => { N = Math.ceil((MAP_HALF * 2) / WATER_CELL) + 1; natural = field = coarse = null; });
+
+/** Metres inside water at (x, y): positive in water, negative on land (down to -60). Off the map: as at the nearest edge. */
 export function waterDepth(x: number, y: number): number {
-  const f = (field ??= natural ??= build());
-  const gx = (x + MAP_HALF) / WATER_CELL, gy = (y + MAP_HALF) / WATER_CELL;
-  if (gx < 0 || gy < 0 || gx >= N - 1 || gy >= N - 1) return x > 0 ? 60 : FAR; // off the map: the sea lies east
+  const f = theField();
+  const gx = Math.max(0, Math.min(N - 1.001, (x + MAP_HALF) / WATER_CELL)), gy = Math.max(0, Math.min(N - 1.001, (y + MAP_HALF) / WATER_CELL));
   const i = Math.floor(gx), j = Math.floor(gy), fx = gx - i, fy = gy - j;
-  const a = f[j * N + i], b = f[j * N + i + 1], c = f[(j + 1) * N + i], d = f[(j + 1) * N + i + 1];
+  const a = f.get(i, j), b = f.get(i + 1, j), c = f.get(i, j + 1), d = f.get(i + 1, j + 1);
   return (a * (1 - fx) + b * fx) * (1 - fy) + (c * (1 - fx) + d * fx) * fy;
 }
 
 export const isWater = (x: number, y: number) => waterDepth(x, y) > 0;
 
-/** Raw grid access for the renderer. */
-export function waterGrid(): { f: Float32Array; n: number; cell: number } {
-  return { f: (field ??= natural ??= build()), n: N, cell: WATER_CELL };
+/** Is the shore at (x, y) the sea's (a beach) rather than a riverbank or a lakeshore? */
+export const isBeach = (x: number, y: number) => source.beach(x, y);
+
+/** Grid access for the renderer: points along each side, their spacing, and the value at a point (or a whole tile). */
+export function waterGrid(): { n: number; cell: number; at: (i: number, j: number) => number; tile: (tx: number, ty: number) => Float32Array | number } {
+  const f = theField();
+  return { n: N, cell: WATER_CELL, at: (i, j) => f.get(i, j), tile: (tx, ty) => f.tile(tx, ty) };
+}
+
+/** How much of the water grid has been worked out (tiles) so far. */
+export const waterTiles = () => theField().counts;
+
+/** The coarse copy (COARSE metres apart, `n` a side, from the south-west corner), with terraforming pressed into it. */
+export function coarseWater(): { f: Float32Array; n: number; step: number } {
+  if (!coarse || coarse.version !== terrainVersion) {
+    const n = Math.ceil((MAP_HALF * 2) / COARSE) + 1;
+    const f = source.grid(-MAP_HALF, -MAP_HALF, COARSE, n, n);
+    for (const s of stamps) {
+      const R = s.r + (s.fill ? 40 : 16);
+      const i0 = Math.max(0, Math.floor((s.x - R + MAP_HALF) / COARSE)), i1 = Math.min(n - 1, Math.ceil((s.x + R + MAP_HALF) / COARSE));
+      const j0 = Math.max(0, Math.floor((s.y - R + MAP_HALF) / COARSE)), j1 = Math.min(n - 1, Math.ceil((s.y + R + MAP_HALF) / COARSE));
+      for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) f[j * n + i] = pressed(s, Math.hypot(-MAP_HALF + i * COARSE - s.x, -MAP_HALF + j * COARSE - s.y), f[j * n + i]);
+    }
+    coarse = { f, n, version: terrainVersion };
+  }
+  return { f: coarse.f, n: coarse.n, step: COARSE };
+}
+
+/** Water depth from the coarse copy: for looking over the whole map at once without working out every tile. */
+export function coarseDepth(x: number, y: number): number {
+  const { f, n, step } = coarseWater();
+  const gx = Math.max(0, Math.min(n - 1.001, (x + MAP_HALF) / step)), gy = Math.max(0, Math.min(n - 1.001, (y + MAP_HALF) / step));
+  const i = Math.floor(gx), j = Math.floor(gy), fx = gx - i, fy = gy - j;
+  return (f[j * n + i] * (1 - fx) + f[j * n + i + 1] * fx) * (1 - fy) + (f[(j + 1) * n + i] * (1 - fx) + f[(j + 1) * n + i + 1] * fx) * fy;
 }
 
 /** Stretches of a curve over water, as curve parameters, with their length in metres. */

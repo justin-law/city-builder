@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { fromSave, toSave } from '../src/world/save';
-import { judge, rate, scenarioById, scenarioView, SCENARIOS, type CityFacts } from '../src/world/scenarios';
+import { judge, playsOnNewYork, rate, scenarioById, scenarioView, SCENARIOS, type CityFacts } from '../src/world/scenarios';
 import { World } from '../src/world/world';
 
 const facts = (o: Partial<CityFacts> = {}): CityFacts => ({ households: 1000, jobs: 500, approval: 55, tripMin: 8, speedKmh: 40, cash: 0, desire: 60, tier: 0, highwayKm: 0, displaced: 0, ...o });
@@ -39,5 +39,15 @@ describe('scenarios', () => {
     const trip = blank.goals[1];
     expect(rate(trip, trip.figure(facts({ households: 0, tripMin: 0 }), facts()))).toBe(0);
     expect(rate(trip, trip.figure(facts({ households: 400, tripMin: 4 }), facts()))).toBe(3);
+  });
+
+  it('can be played on New York with all of Manhattan only where that makes sense', () => {
+    expect(playsOnNewYork('blank')).toBe(true);
+    expect(playsOnNewYork('region')).toBe(true);
+    expect(playsOnNewYork('region', 'region-race')).toBe(true);
+    // From nothing counts every household in the world: Manhattan's would win it on day one.
+    expect(playsOnNewYork('blank', 'blank-start')).toBe(false);
+    // Towns made for the region's map.
+    for (const m of ['sandbox', 'model', 'moses', 'tutorial', 'nyc', 'online']) expect(playsOnNewYork(m)).toBe(false);
   });
 });

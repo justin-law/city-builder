@@ -1,17 +1,20 @@
 import { bez, cubicLength, type V2 } from '../net/geometry';
 import { type Building, type BuildingKind, centreOf, isHome, isUtility } from './buildings';
 import { Field } from './field';
+import { hillHeight, hillStamps } from './hills';
 import type { World } from './world';
 
 /**
  * What makes a place good or bad to live in, worked out once a game hour:
  *
  * - pollution: a coarse field over the map, fed by industry, power plants,
- *   landfills and busy highways, and carried downwind (the wind blows east);
+ *   landfills and busy highways, and carried downwind (the wind blows east).
+ *   Hills are in its way: there is less of it in their lee;
  * - ground pollution: what soaks into the soil round factories, landfills,
  *   sewage works and gas stations, and round homes whose sewage has nowhere
  *   to go. It seeps a little way and doesn't blow about. Farms hate it;
- * - noise: highways and busy stroads, industry, plants and wind turbines;
+ * - noise: highways and busy stroads, industry, plants and wind turbines.
+ *   A hill in between muffles it;
  * - utilities: power, water, sewage and waste capacity against what the city
  *   needs (only in the shared region; elsewhere they are taken as given).
  *   Power comes from coal, wind, sun or a dammed river; waste goes to a
@@ -30,11 +33,30 @@ export const POLL_CELL = 100;
 /** How far the wind carries a plume east of its source, as a share of its radius. */
 const DRIFT = 0.45;
 /** Pollution sources: strength at the source, and reach in metres. */
-const SOURCES: Partial<Record<BuildingKind, [number, number]>> = { factory: [1, 700], warehouse: [0.3, 380], power: [1.2, 900], landfill: [0.9, 600], incinerator: [0.8, 650], sewage: [0.25, 300] };
+const SOURCES: Partial<Record<BuildingKind, [number, number]>> = { factory: [1, 700], warehouse: [0.3, 380], power: [1.2, 900], landfill: [0.9, 600], incinerator: [0.8, 650], sewage: [0.25, 300], mine: [0.6, 500], seaport: [0.3, 450], airport: [0.4, 700] };
 /** Ground pollution sources, the same way (it doesn't drift). */
-const GROUND: Partial<Record<BuildingKind, [number, number]>> = { factory: [0.7, 420], warehouse: [0.25, 260], landfill: [1, 480], sewage: [0.35, 260], incinerator: [0.3, 320], power: [0.3, 300], gas: [0.35, 110] };
+const GROUND: Partial<Record<BuildingKind, [number, number]>> = { factory: [0.7, 420], datacenter: [0.15, 260], warehouse: [0.25, 260], landfill: [1, 480], sewage: [0.35, 260], incinerator: [0.3, 320], power: [0.3, 300], gas: [0.35, 110], mine: [0.9, 420], railyard: [0.25, 260], seaport: [0.2, 260] };
 /** Noise sources. */
-const NOISE: Partial<Record<BuildingKind, [number, number]>> = { factory: [0.5, 260], warehouse: [0.35, 220], power: [0.4, 250], incinerator: [0.4, 250], recycling: [0.3, 200], wind: [0.3, 260], amusement: [0.3, 250] };
+const NOISE: Partial<Record<BuildingKind, [number, number]>> = { factory: [0.5, 260], datacenter: [0.35, 240], warehouse: [0.35, 220], power: [0.4, 250], incinerator: [0.4, 250], recycling: [0.3, 200], wind: [0.3, 260], amusement: [0.3, 250], mine: [0.55, 320], forestry: [0.35, 240], seaport: [0.4, 320], railyard: [0.5, 340], airport: [0.8, 1100] };
+
+/**
+ * Hills stand in the way of smoke and noise. How much of what spreads from (x, y) gets to (px, py): 1 with
+ * nothing in between, less the higher the ground rises above the straight line from the source (a few metres
+ * up) to the place (head height), down to `floor` behind a hill `full` metres above that line. Ground
+ * pollution soaks through the soil, so hills don't stop it.
+ */
+const AIR_SHADOW = { up: 8, full: 20, floor: 0.2 }, NOISE_SHADOW = { up: 3, full: 8, floor: 0.08 };
+function past(x: number, y: number, px: number, py: number, s: { up: number; full: number; floor: number }): number {
+  const d = Math.hypot(px - x, py - y);
+  if (d < 30) return 1;
+  const h0 = hillHeight(x, y) + s.up, h1 = hillHeight(px, py) + 2, n = Math.ceil(d / 20);
+  let over = 0;
+  for (let k = 1; k < n; k++) {
+    const t = k / n;
+    over = Math.max(over, hillHeight(x + (px - x) * t, y + (py - y) * t) - (h0 + (h1 - h0) * t));
+  }
+  return over <= 0 ? 1 : Math.max(s.floor, 1 - over / s.full);
+}
 
 export type Utility = 'power' | 'water' | 'sewage' | 'waste';
 /** Each utility, and the plant that first comes to mind for it (others supply it too: see SUPPLY). */
@@ -54,6 +76,8 @@ export const SUPPLY: Partial<Record<BuildingKind, Partial<Record<Utility, number
 const ESSENTIAL: Utility[] = ['power', 'water', 'waste'];
 /** What a building draws on each utility: a household is one unit, four jobs are one. */
 const units = (b: Building) => (isUtility(b.kind) ? 0 : b.households + b.jobs / 4);
+/** Buildings that draw far more than their staff would: a data center's servers and cooling (in household units). */
+export const DRAW: Partial<Record<BuildingKind, Partial<Record<Utility, number>>>> = { datacenter: { power: 2500, water: 1200 } };
 
 export const BANDS = ['Low income', 'Middle income', 'High income'] as const;
 /** Property tax multiplier by income band. */
@@ -102,6 +126,18 @@ export function fade(d: number, within: number): number {
 }
 /** Points rounded to a tenth (fading makes fractions; nobody needs more digits). */
 const tenth = (x: number) => Math.round(x * 10) / 10;
+/**
+ * Desirability points for an average trip of this many seconds: +10 up to 3 minutes, nothing at 400 s,
+ * at worst -15 (from about 12 minutes). (It used to bottom out at 500 s, which a town of a few hundred
+ * households 2 km from downtown reached with ordinary traffic, and then nothing a mayor did showed.)
+ */
+export const commutePoints = (trip: number) => Math.max(-15, Math.min(10, 10 - (trip - 180) / 22));
+/**
+ * Desirability points for the traffic past a home's door: 2 per car per 100 m of its street (both ways),
+ * at worst -14. (Counted per length, so a long street isn't marked down for carrying more cars in all.
+ * Streets shorter than 50 m count as 50, so a stub by a junction doesn't read as a jam.)
+ */
+export const streetTrafficPoints = (cars: number, len: number) => -Math.min(14, (cars / Math.max(50, len)) * 100 * 2);
 export const PERK_CAP: Record<Perk, number> = { services: 10, leisure: 12 };
 /** Amenities: how near a home a shop or school has to be (metres, as the crow flies), and the points it adds. */
 export const AMENITIES = { shop: { within: 600, points: 6 }, school: { within: 1200, points: 6 }, primary: { within: 700, points: 4 }, college: { within: 3000, points: 3 } } as const;
@@ -152,13 +188,13 @@ export const FARM_GROUND_MAX = 0.3;
 export class Living {
   readonly pollutionField = new Field(POLL_CELL);
   /** The pollution field's cells (for the overlay). */
-  readonly pollution = this.pollutionField.data;
+  get pollution(): Float32Array { return this.pollutionField.data; }
   /** Ground pollution: what has soaked into the soil. */
   readonly groundField = new Field(POLL_CELL);
-  readonly ground = this.groundField.data;
+  get ground(): Float32Array { return this.groundField.data; }
   /** Noise. */
   readonly noiseField = new Field(POLL_CELL);
-  readonly noise = this.noiseField.data;
+  get noise(): Float32Array { return this.noiseField.data; }
   /** Supply and demand per utility, in household units. */
   utilities: Record<Utility, { supply: number; demand: number }> = { power: { supply: 0, demand: 0 }, water: { supply: 0, demand: 0 }, sewage: { supply: 0, demand: 0 }, waste: { supply: 0, demand: 0 } };
   education: Education = { primary: 1, high: 1, college: 0, workforce: 1 };
@@ -174,6 +210,14 @@ export class Living {
   /** Bumped whenever the pollution field is recomputed (the overlay redraws). */
   version = 0;
   private rng = 4242;
+  /**
+   * Each town's average household desirability and its parts, from the last hour (keyed by the player
+   * whose land the homes are on; '' outside the shared region, and for homes on land nobody holds).
+   */
+  towns = new Map<string, { households: number; desire: number; parts: DesireParts }>();
+  /** Segment lengths for the street-traffic part, kept while the network is unchanged. */
+  private segLen = new Map<number, number>();
+  private segLenOf = -1;
 
   constructor(private readonly world: World) {}
 
@@ -204,15 +248,19 @@ export class Living {
     return u ? one(u) : Math.min(...ESSENTIAL.map(one));
   }
 
+  /** Hills on the map this survey (when there are none, nothing is in anything's way). */
+  private hilly = false;
+
   private stamp(x: number, y: number, strength: number, radius: number, group = 0): void {
     const part = this.shares?.[group];
+    const hilly = this.hilly;
     // The plume leans east: its centre sits downwind of the source.
     const cx = x + radius * DRIFT, r = radius * 1.15;
     this.pollutionField.forCells(cx, y, r, (k, px, py) => {
       // Distance to the nearer of the source and the plume centre, so the air is foul at the gate too.
       const d = Math.min(Math.hypot(px - x, py - y), Math.hypot(px - cx, py - y) * 0.85);
       if (d >= r) return;
-      const add = strength * (1 - d / r) ** 2;
+      const add = strength * (1 - d / r) ** 2 * (hilly ? past(x, y, px, py, AIR_SHADOW) : 1);
       this.pollution[k] += add;
       if (part) part[k] += add;
     });
@@ -221,6 +269,8 @@ export class Living {
   /** Recompute pollution, noise, utilities and schooling from what stands on the map. `segVolume`: cars on each road now. */
   survey(segVolume: Map<number, number>, who?: Blame): void {
     const w = this.world;
+    this.hilly = hillStamps().some((s) => s.h > 0);
+    const quiet = (p: V2) => (this.hilly ? (cx: number, cy: number) => past(p.x, p.y, cx, cy, NOISE_SHADOW) : undefined);
     this.pollution.fill(0);
     this.ground.fill(0);
     this.noise.fill(0);
@@ -232,10 +282,10 @@ export class Living {
       const c = centreOf(b), src = SOURCES[b.kind], gr = GROUND[b.kind], no = NOISE[b.kind];
       if (src) this.stamp(c.x, c.y, src[0], src[1], who?.ofPoint(c) ?? 0);
       if (gr) this.groundField.stamp(c, gr[0], gr[1]);
-      if (no) this.noiseField.stamp(c, no[0], no[1]);
+      if (no) this.noiseField.stamp(c, no[0], no[1], quiet(c));
       const n = units(b), supply = SUPPLY[b.kind];
       for (const k of Object.keys(this.utilities) as Utility[]) {
-        this.utilities[k].demand += n;
+        this.utilities[k].demand += n + (DRAW[b.kind]?.[k] ?? 0);
         this.utilities[k].supply += supply?.[k] ?? 0;
       }
       if (b.kind === 'primary' || b.kind === 'school' || b.kind === 'college') seats[b.kind] += SEATS[b.kind];
@@ -257,7 +307,7 @@ export class Living {
       for (let k = 0; k <= n; k++) {
         const p = bez(c, k / n);
         if (fast) this.stamp(p.x, p.y, strength / 2, 260, g);
-        this.noiseField.stamp(p, loud, fast ? 300 : 160);
+        this.noiseField.stamp(p, loud, fast ? 300 : 160, quiet(p));
       }
     }
     // Schooling: the share of households with a place at each level. Each level adds to the workforce on its own.
@@ -278,6 +328,17 @@ export class Living {
     this.version++;
   }
 
+  private lengthOf(id: number): number {
+    const net = this.world.net;
+    if (this.segLenOf !== net.version) { this.segLen.clear(); this.segLenOf = net.version; }
+    let len = this.segLen.get(id);
+    if (len === undefined) {
+      const s = net.segs.get(id);
+      this.segLen.set(id, (len = s ? cubicLength(net.cubic(s)) : 100));
+    }
+    return len;
+  }
+
   /** What a home's desirability is made of (each part is points added to the total). */
   parts(b: Building, inp: { segVolume: Map<number, number>; avgTrip: number }, near: Near): DesireParts {
     const p = centreOf(b), perks = perksAt(p, near);
@@ -288,8 +349,8 @@ export class Living {
       pollution: -55 * Math.min(1, this.pollutionAt(p)),
       ground: -20 * Math.min(1, this.groundAt(p)),
       noise: -14 * Math.min(1, this.noiseAt(p)),
-      traffic: -Math.min(14, (inp.segVolume.get(b.access?.seg ?? -1) ?? 0) * 2),
-      commute: Math.max(-15, Math.min(10, 10 - ((inp.avgTrip - 150) / 350) * 25)),
+      traffic: b.access ? streetTrafficPoints(inp.segVolume.get(b.access.seg) ?? 0, this.lengthOf(b.access.seg)) : 0,
+      commute: commutePoints(inp.avgTrip),
       amenities: tenth(within(near.shops, AMENITIES.shop.within) * AMENITIES.shop.points + within(near.schools, AMENITIES.school.within) * AMENITIES.school.points
         + within(near.primaries, AMENITIES.primary.within) * AMENITIES.primary.points + within(near.colleges, AMENITIES.college.within) * AMENITIES.college.points),
       services: perks.services,
@@ -298,20 +359,51 @@ export class Living {
     };
   }
 
+  /**
+   * In the shared region, each town's commute is its own residents' (from `homeTrips`, the sim's last trip
+   * per home), so a town isn't scored on downtown's traffic or a neighbour's. Towns with too few trips
+   * measured yet, and land nobody holds, use the region's average.
+   */
+  private townTrips(inp: { avgTrip: number; homeTrips?: Map<number, number> }): (b: Building) => number {
+    const plots = this.world.plots, trips = inp.homeTrips;
+    if (!plots || !trips) return () => inp.avgTrip;
+    const by = new Map<string, [number, number]>();
+    for (const b of this.world.buildings.values()) {
+      const t = trips.get(b.id);
+      if (t === undefined || !isHome(b.kind)) continue;
+      const who = plots.ownerAt(centreOf(b));
+      if (!who) continue;
+      const a = by.get(who) ?? by.set(who, [0, 0]).get(who)!;
+      a[0] += t; a[1]++;
+    }
+    const town = new Map([...by].filter(([, [, n]]) => n >= 10).map(([who, [t, n]]) => [who, t / n]));
+    return (b) => town.get(plots.ownerAt(centreOf(b)) ?? '') ?? inp.avgTrip;
+  }
+
   /** One game hour: survey the map, score every home, let some households move up or down a band, and see how the farms are doing. */
-  hour(inp: { segVolume: Map<number, number>; avgTrip: number }): void {
+  hour(inp: { segVolume: Map<number, number>; avgTrip: number; homeTrips?: Map<number, number> }): void {
     this.survey(inp.segVolume);
+    const tripOf = this.townTrips(inp);
     const all = [...this.world.buildings.values()];
     const near = nearOf(all);
     const bands = [0, 0, 0];
-    let sum = 0, homes = 0;
+    let sum = 0, homes = 0, people = 0;
     const water = this.coverage('water');
+    const avg: Record<string, number> = {};
+    const plots = this.world.plots, byTown = new Map<string, Record<string, number>>();
     for (const b of all) {
       if (b.kind === 'farm') { b.harvest = harvest(water, this.groundAt(centreOf(b))); continue; }
       if (!isHome(b.kind)) continue;
-      const parts = this.parts(b, inp, near);
+      const parts = this.parts(b, { segVolume: inp.segVolume, avgTrip: tripOf(b) }, near);
       const d = Math.max(0, Math.min(100, Object.values(parts).reduce((a, x) => a + x, 0)));
       b.desire = Math.round(d);
+      for (const [k, v] of Object.entries(parts)) avg[k] = (avg[k] ?? 0) + v * b.households;
+      avg.total = (avg.total ?? 0) + d * b.households;
+      const who = plots ? plots.ownerAt(centreOf(b)) ?? '' : '';
+      const t = byTown.get(who) ?? byTown.set(who, { households: 0, total: 0 }).get(who)!;
+      for (const [k, v] of Object.entries(parts)) t[k] = (t[k] ?? 0) + v * b.households;
+      t.total += d * b.households; t.households += b.households;
+      people += b.households;
       let band = b.wealth ?? 1;
       // Households don't all move at once: a few homes change hands each hour, one band at a time.
       if (this.rnd() < 0.15) {
@@ -323,6 +415,13 @@ export class Living {
       sum += d; homes++;
     }
     this.bands = bands;
+    this.towns = new Map([...byTown].filter(([, t]) => t.households > 0).map(([who, { households, total, ...parts }]) =>
+      [who, { households, desire: total / households, parts: Object.fromEntries(Object.entries(parts).map(([k, v]) => [k, v / households])) as unknown as DesireParts }]));
     this.desirability = homes ? sum / homes : 60;
+    // What the average household's surroundings come to (the desirability the map views show), for approval.
+    if (people) {
+      const parts = Object.fromEntries(Object.entries(avg).filter(([k]) => k !== 'total').map(([k, v]) => [k, v / people])) as unknown as DesireParts;
+      this.world.economy.homes = { desire: avg.total / people, parts };
+    } else this.world.economy.homes = null;
   }
 }

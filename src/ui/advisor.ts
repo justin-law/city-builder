@@ -1,11 +1,11 @@
 import { bez } from '../net/geometry';
 import { ROAD_TYPES } from '../net/roadTypes';
-import { centreOf, isHome, KINDS } from '../world/buildings';
+import { centreOf, isHome, KINDS, ROADLESS } from '../world/buildings';
 import type { Mood } from '../world/economy';
 import { nearOf, perksAt, UTILITIES, type Utility } from '../world/living';
 import type { GameEvents } from '../world/events';
 import type { World } from '../world/world';
-import { townHomes } from './insight';
+import { biggestDrag, townHomes } from './insight';
 
 /**
  * The advisor: looks the town over every so often and says what is going wrong, one problem at a time,
@@ -50,10 +50,10 @@ export function advise(world: World, r: Readings): Advice[] {
   // A busy road where traffic crawls.
   if (r.edgeRatio && r.edgeVol) {
     let worst = -1;
-    r.edges.forEach((e, i) => { if (r.edgeRatio![i] < 0.3 && r.edgeVol![i] >= 8 && (worst < 0 || r.edgeVol![i] > r.edgeVol![worst])) worst = i; });
+    r.edges.forEach((_, i) => { if (r.edgeRatio![i] < 0.3 && r.edgeVol![i] >= 8 && (worst < 0 || r.edgeVol![i] > r.edgeVol![worst])) worst = i; });
     const s = worst >= 0 ? w.net.segs.get(r.edges[worst].seg) : undefined;
     if (s) out.push({ id: 'road', topic: 'traffic', title: 'Traffic crawls on a busy road', worse: 2 + r.edgeVol[worst] / 30,
-      text: `${Math.round(r.edgeVol[worst])} cars are crawling along a ${ROAD_TYPES[s.type].name.toLowerCase()} at ${Math.round(r.edgeRatio[worst] * 100)}% of the limit. Another lane, a second way round, or a bus would help.`, at: bez(w.net.cubic(s), 0.5) });
+      text: `${Math.round(r.edgeVol[worst])} cars are crawling along ${/^[aeiou]/i.test(ROAD_TYPES[s.type].name) ? 'an' : 'a'} ${ROAD_TYPES[s.type].name.toLowerCase()} at ${Math.round(r.edgeRatio[worst] * 100)}% of the limit. Another lane, a second way round, or a bus would help.`, at: bez(w.net.cubic(s), 0.5) });
   }
 
   // Power, water or waste running short (the shared region only: elsewhere they are taken care of).
@@ -78,8 +78,17 @@ export function advise(world: World, r: Readings): Advice[] {
       text: `${share(m, households)} of households have no police, fire station or hospital within reach. Views, Services shows the gaps.`, at: centreOf(bare[Math.floor(bare.length / 2)]) });
   }
 
+  // What costs the town's homes the most desirability, and by how much.
+  const mine = w.living.towns.get(w.plots ? w.plots.me : '');
+  if (mine && mine.households >= 40) {
+    const d = biggestDrag(mine.parts), n = Math.round(d.lost);
+    if (n >= 8) out.push({ id: 'desire', topic: 'desirability', title: 'What holds homes back', worse: 1 + n / 10,
+      text: `The biggest drag on ${w.plots ? 'your town' : 'the city'}'s desirability is ${d.drag}: it costs the average home ${n} points (the town averages ${Math.round(mine.desire)}). ${d.fix.replace(/<\/?b>/g, '')}` });
+  }
+
   // Buildings nobody can drive to.
-  const cut = [...w.buildings.values()].filter((b) => !b.access && (isHome(b.kind) || b.jobs > 0) && (!w.plots || w.plots.ownerAt(centreOf(b)) === w.plots.me));
+  // (wind farms, solar farms and parks may stand away from any road under the 'open' rules: buildings/ROADLESS)
+  const cut = [...w.buildings.values()].filter((b) => !b.access && (isHome(b.kind) || b.jobs > 0) && !(w.zoningRules === 'open' && ROADLESS.includes(b.kind)) && (!w.plots || w.plots.ownerAt(centreOf(b)) === w.plots.me));
   if (cut.length) out.push({ id: 'access', topic: 'roads', title: 'Buildings cut off from the roads', worse: 2.5,
     text: `${cut.length} ${cut.length === 1 ? 'building has' : 'buildings have'} no road access, so nobody can drive there. Reconnect the road in front.`, at: centreOf(cut[0]) });
 

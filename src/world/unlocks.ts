@@ -23,8 +23,8 @@ export type UnlockTable = Readonly<Record<string, Unlock>>;
 const BY_TIER: Record<string, string[]> = {
   Hamlet: ['junction:signal', 'transit:bus'],
   Village: ['road:avenue', 'zone:res-med', 'zone:farm'],
-  Suburb: ['road:stroad', 'road:highway', 'road:ramp', 'ix:diamond', 'zone:office'],
-  Town: ['zone:res-high', 'ix:parclo', 'ix:cloverleaf', 'ix:trumpet', 'ix:stack', 'connect'],
+  Suburb: ['road:stroad', 'road:highway', 'road:ramp', 'ix:diamond', 'connect', 'zone:office'],
+  Town: ['transit:metro', 'zone:res-high', 'zone:com-high', 'ix:parclo', 'ix:cloverleaf', 'ix:trumpet', 'ix:stack'],
   City: ['place:stadium', 'place:amusement'],
 };
 
@@ -33,6 +33,15 @@ export const UNLOCKS: UnlockTable = Object.fromEntries(Object.entries(BY_TIER).f
   if (tier < 0) throw new Error(`Unlocks: no tier called ${name}`);
   return keys.map((k) => [k, { tier }]);
 }));
+
+/** Road building in all its forms: road types (ramps included), interchanges, Connect, and junction controls. */
+export const isRoadKey = (k: string) => k.startsWith('road:') || k.startsWith('ix:') || k === 'connect' || k.startsWith('junction:');
+/**
+ * Online, every kind of road is open from the start (a shared region needs its highways and interchanges
+ * from day one); zoning, buildings and bus routes still open by tier. The server uses this table, and so
+ * does the browser of anyone playing online.
+ */
+export const ONLINE_UNLOCKS: UnlockTable = Object.fromEntries(Object.entries(UNLOCKS).filter(([k]) => !isRoadKey(k)));
 
 /** The key for a command, or null for commands that are never locked (claiming land, bulldozing, deals...). */
 export function commandKey(cmd: Command): string | null {
@@ -45,7 +54,7 @@ export function commandKey(cmd: Command): string | null {
     case 'subdivide': return 'place:subdivide';
     case 'control': return `junction:${cmd.control}`;
     case 'roundabout': return cmd.lanes === 2 ? 'junction:bigRoundabout' : 'junction:roundabout';
-    case 'route': return 'transit:bus';
+    case 'route': return cmd.metro ? 'transit:metro' : 'transit:bus';
     case 'terrain': return 'terrain';
     case 'lanes': return cmd.d > 0 ? 'lanes' : null;
     case 'oneway': return 'oneway';
@@ -59,13 +68,14 @@ export function commandKey(cmd: Command): string | null {
  */
 export function toolKey(tool: string, o: { road?: string; ix?: string; zone?: string } = {}): string | null {
   switch (tool) {
-    case 'inspect': case 'bulldoze': case 'claim': case 'stopAdd': case 'stopRemove': case 'removeLane': return null;
+    case 'inspect': case 'bulldoze': case 'claim': case 'stopAdd': case 'stopRemove': case 'removeLane': case 'plant': return null;
     case 'road': return `road:${o.road}`;
     case 'interchange': return `ix:${o.ix}`;
     case 'connect': return 'connect';
     case 'zone': return o.zone && o.zone !== 'none' ? `zone:${o.zone}` : null;
     case 'signal': case 'priority': case 'stop': case 'roundabout': case 'bigRoundabout': return `junction:${tool}`;
     case 'busRoute': return 'transit:bus';
+    case 'metroLine': case 'railLine': return 'transit:metro';
     case 'fill': case 'dig': return 'terrain';
     case 'addLane': return 'lanes';
     case 'oneWay': return 'oneway';

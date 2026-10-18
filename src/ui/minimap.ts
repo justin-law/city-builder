@@ -1,7 +1,7 @@
 import { MAP_HALF } from '../config';
 import type { View } from '../render/view';
 import { PLOT } from '../world/plots';
-import { waterDepth } from '../world/water';
+import { coarseDepth } from '../world/water';
 import type { World } from '../world/world';
 
 /**
@@ -51,10 +51,10 @@ export class Minimap {
 
   private drawBase(): void {
     const S = this.size, g = this.base.getContext('2d')!, w = this.world;
-    // Land and water, from the same field the game uses (so terraforming shows).
+    // Land and water, from the coarse copy of the field the game uses (so terraforming shows, and no part of a big map is worked out just for this).
     const N = 176, img = g.createImageData(N, N);
     for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
-      const d = waterDepth(-MAP_HALF + ((i + 0.5) / N) * MAP_HALF * 2, MAP_HALF - ((j + 0.5) / N) * MAP_HALF * 2);
+      const d = coarseDepth(-MAP_HALF + ((i + 0.5) / N) * MAP_HALF * 2, MAP_HALF - ((j + 0.5) / N) * MAP_HALF * 2);
       const c = d > 9 ? [63, 150, 210] : d > 0 ? [108, 196, 228] : d > -7 ? [222, 208, 156] : [134, 186, 104];
       img.data.set([c[0], c[1], c[2], 255], (j * N + i) * 4);
     }

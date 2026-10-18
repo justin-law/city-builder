@@ -1,3 +1,4 @@
+import { bigRoad, type ZoningRules } from './rules';
 import { cubicLength } from '../net/geometry';
 import type { RoadNetwork, RSeg } from '../net/network';
 import { ROAD_TYPES } from '../net/roadTypes';
@@ -9,18 +10,23 @@ import type { BuildingKind } from './buildings';
  * the zone, the road and demand. Side 1 is the right of the segment (a→b),
  * side -1 the left, as for buildings.
  */
-export type ZoneId = 'res-low' | 'res-med' | 'res-high' | 'commercial' | 'office' | 'industrial' | 'farm';
+export type ZoneId = 'res-low' | 'res-med' | 'res-high' | 'com-low' | 'com-med' | 'com-high' | 'office' | 'industrial' | 'farm';
+
+/** The three commercial densities (low: corner shops; medium: shops and small offices; high: the CBD, towers). */
+export const isCommercial = (z: ZoneId | undefined | null): z is 'com-low' | 'com-med' | 'com-high' => z === 'com-low' || z === 'com-med' || z === 'com-high';
 
 export const ZONES: Record<ZoneId, { name: string; short: string; color: string; blurb: string }> = {
   'res-low': { name: 'Residential: low', short: 'R1', color: '#d6e98f', blurb: 'Houses, and developers lay new subdivisions off it.' },
   'res-med': { name: 'Residential: medium', short: 'R2', color: '#6dbb5e', blurb: 'Rowhouses and townhomes.' },
   'res-high': { name: 'Residential: high', short: 'R3', color: '#2f8a4a', blurb: 'Apartment blocks.' },
-  commercial: { name: 'Commercial', short: 'C', color: '#5a9fd8', blurb: 'All retail: strip malls, fast food and gas on stroads and avenues, shop rows on streets, big boxes by deal.' },
+  'com-low': { name: 'Commercial: low', short: 'C1', color: '#9fd0f2', blurb: 'Corner shops and small retail, kept low: shop rows, storefronts, fast food and gas.' },
+  'com-med': { name: 'Commercial: medium', short: 'C2', color: '#5a9fd8', blurb: 'Shops and mid-rise offices: everything the old Commercial zone built (shop rows, strip malls, fast food and gas, big boxes by deal), and small offices.' },
+  'com-high': { name: 'Commercial: high (CBD)', short: 'C3', color: '#2a5fa8', blurb: 'The central business district: towers and big offices only.' },
   office: { name: 'Office', short: 'O', color: '#eab54f', blurb: 'Office parks; towers once there is a downtown.' },
-  industrial: { name: 'Industrial', short: 'I', color: '#a58bc9', blurb: 'Warehouses and factories on avenues and stroads. Jobs, and trucks all day; nobody wants to live next door.' },
+  industrial: { name: 'Industrial', short: 'I', color: '#a58bc9', blurb: 'Warehouses and factories. Jobs, and trucks all day; nobody wants to live next door.' },
   farm: { name: 'Farmland', short: 'F', color: '#c9a94a', blurb: 'Farms out past the edge of town, on any road. Crops need water and clean soil: keep factories and landfills away.' },
 };
-export const ZONE_ORDER: ZoneId[] = ['res-low', 'res-med', 'res-high', 'commercial', 'office', 'industrial', 'farm'];
+export const ZONE_ORDER: ZoneId[] = ['res-low', 'res-med', 'res-high', 'com-low', 'com-med', 'com-high', 'office', 'industrial', 'farm'];
 
 /** Roads that can carry zoned frontage (they have driveways). */
 export const zoneable = (s: RSeg) => ROAD_TYPES[s.type].access;
@@ -58,13 +64,15 @@ export function setZone(s: RSeg, side: 1 | -1 | 0, zone: ZoneId | null): void {
   if (z.l || z.r) s.zones = z; else delete s.zones;
 }
 
-/** What to tell a player who has just zoned frontage on this kind of road: what will build there, or why little will. */
-export function zoneNote(zone: ZoneId, road: RSeg['type']): string {
-  const big = road === 'avenue' || road === 'stroad';
+/** What to tell a player who has just zoned frontage on this kind of road: what will build there (under 'classic' rules, or why little will). */
+export function zoneNote(zone: ZoneId, road?: RSeg['type'], rules: ZoningRules = 'open'): string {
+  const big = rules === 'open' || bigRoad(road);
   switch (zone) {
-    case 'commercial': return big
-      ? 'Zoned commercial. Shops open as the city needs them.'
+    case 'com-low': return 'Zoned for corner shops. Small shops open as the city needs them.';
+    case 'com-med': return big
+      ? 'Zoned commercial. Shops and small offices open as the city needs them.'
       : 'Zoned commercial. On a street only small shop rows open: strip malls, fast food and gas stations need an avenue or stroad.';
+    case 'com-high': return 'Zoned CBD. Towers and big offices rise when the city wants shops or jobs.';
     case 'industrial': return big
       ? 'Zoned industrial. Warehouses and factories come as the city grows.'
       : 'Zoned industrial, but nothing will build on a street: warehouses and factories need an avenue or stroad.';
@@ -83,7 +91,9 @@ export function zoneAllows(zone: ZoneId | undefined, kind: BuildingKind): boolea
     case 'res-low': return kind === 'house';
     case 'res-med': return kind === 'rowhouse' || kind === 'house' || kind === 'walkup';
     case 'res-high': return kind === 'apartments' || kind === 'walkup';
-    case 'commercial': return kind === 'strip' || kind === 'burger' || kind === 'gas' || kind === 'shops' || kind === 'storefront' || kind === 'megamart';
+    case 'com-low': return kind === 'storefront' || kind === 'shops' || kind === 'burger' || kind === 'gas';
+    case 'com-med': return kind === 'shops' || kind === 'storefront' || kind === 'strip' || kind === 'burger' || kind === 'gas' || kind === 'megamart' || kind === 'smalloffice';
+    case 'com-high': return kind === 'tower' || kind === 'office';
     case 'office': return kind === 'office' || kind === 'tower' || kind === 'smalloffice';
     case 'industrial': return kind === 'warehouse' || kind === 'factory';
     case 'farm': return kind === 'farm';

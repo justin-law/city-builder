@@ -13,21 +13,25 @@ const AREA: ToolId[] = ['bulldoze', 'zone', 'signal', 'priority', 'stop'];
 
 const GROUPS: { name: string; keys: Key[] }[] = [
   { name: 'Map', keys: [
-    { keys: 'W A S D · arrows', what: 'Move the map' },
+    { keys: 'W A S D · arrows', what: 'Move the map (Shift: faster)' },
     { keys: 'Wheel', what: 'Zoom' },
     { keys: 'Q · E', what: 'Turn the view a quarter' },
+    { keys: 'J · K · Alt wheel', what: 'Lower or raise the camera' },
     { keys: 'V', what: 'Next map view' },
     { keys: 'Z', what: 'Zoning view on or off' },
+    { keys: 'I', what: 'Income view on or off: where each income band lives' },
     { keys: 'M', what: 'Bigger or smaller region map' },
     { keys: 'P', what: 'Sharp or fast picture' },
     { keys: 'T', what: 'Day and night, always day, always night' },
     { keys: 'U', what: 'Next look for homes and shops (architecture theme)' },
   ] },
   { name: 'Tools', keys: [
-    { keys: 'Esc', what: 'Stop drawing, put the tool down, then the menu' },
-    { keys: 'Right-click', what: 'Stop drawing' },
+    { keys: 'Esc', what: 'Stop drawing; again, put the tool down; again, the menu' },
+    { keys: 'Right-click', what: 'Stop drawing, or put the tool down' },
+    { keys: 'Right-drag', what: 'Move the map with any tool in hand' },
     { keys: 'R', what: 'Roads' },
     { keys: 'B', what: 'Bulldoze' },
+    { keys: '1 – 9', what: 'Zones: homes low, medium, high (1–3); commercial low, medium, CBD (4–6); office 7, industry 8, farmland 9' },
     { keys: '+ · −', what: 'Add or remove a lane, then click a road' },
     { keys: 'Ctrl Z · Ctrl Y', what: 'Undo · redo' },
     { keys: 'Shift drag', what: 'A box of things at once (bulldoze, zoning, junctions)', tools: AREA },
