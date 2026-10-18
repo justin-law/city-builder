@@ -78,6 +78,24 @@ const roads = new ChunkLayer([
   { material: holeMaterial(), renderOrder: -1 }, // tunnel cuttings
 ]);
 const lots = new ChunkLayer([{ material: staticMat, shadow: { group: lotShadows, make: shadowOf } }]);
+/**
+ * A phone builds only the roads and buildings round where it is looking, a few chunks a frame (ChunkLayer.frame):
+ * every road in New York and every building in Midtown came to over 2 GB, and the browser closed the tab.
+ * ?lazy=1 or ?lazy=0 to choose.
+ */
+const LAZY = (() => { const p = new URLSearchParams(location.search).get('lazy'); return p ? p === '1' : matchMedia('(pointer: coarse)').matches; })();
+/** How far round the view chunks are built (each way, at most `cap`), and how much further they are kept once built. */
+const NEAR = { roads: { cap: 3000 }, lots: { cap: 1500 }, margin: 300, keep: 800, budgetMs: 8 };
+function nearView(): boolean {
+  const g = view.groundBounds(), cx = (g.x0 + g.x1) / 2, cy = (g.y0 + g.y1) / 2;
+  const box = (cap: number, more: number) => {
+    const hw = Math.min(cap, (g.x1 - g.x0) / 2 + NEAR.margin) + more, hh = Math.min(cap, (g.y1 - g.y0) / 2 + NEAR.margin) + more;
+    return { x0: cx - hw, x1: cx + hw, y0: cy - hh, y1: cy + hh };
+  };
+  const r = roads.frame(box(NEAR.roads.cap, 0), box(NEAR.roads.cap, NEAR.keep), NEAR.budgetMs);
+  return lots.frame(box(NEAR.lots.cap, 0), box(NEAR.lots.cap, NEAR.keep), NEAR.budgetMs) || r;
+}
+if (LAZY) nearView(); // (before anything is built: from now on only what is near the view)
 let signs = new THREE.Group();
 let overlay: TrafficOverlay | null = null;
 let overlayOn = false, overlayStale = true;
@@ -826,6 +844,7 @@ function frame(now: number) {
   if (waterMesh.frame(view)) view.invalidate(); // builds the water tiles coming into view, or shows the whole map's from far away
   const far = view.metresPerPixel > 5; // (lane lines and ground shadows are under a pixel: fewer draws over a big map)
   if (roads.far(far) || lots.far(far)) view.invalidate();
+  if (LAZY && nearView()) view.invalidate();
   if (trees.frame(view)) view.invalidate(); // plants the tiles coming into view and picks the detail for this zoom
   if (daylight.update(clockNow(), view.post.uniforms, view.renderer)) view.invalidate();
   streetlights.frame(view.zoom);
