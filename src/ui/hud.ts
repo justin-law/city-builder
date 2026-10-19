@@ -8,7 +8,7 @@ import type { FoliageKind } from '../world/foliage';
 import { BRIDGES, type BridgeStyle } from '../net/bridges';
 import { bridgeCost } from '../world/economy';
 import { JUNCTION_TOOLS, type JunctionTool, type Tools, type ToolId } from '../input/tools';
-import { ROAD_TYPES, dirLanes, isOneWay, type RoadTypeId } from '../net/roadTypes';
+import { canStack, ROAD_TYPES, dirLanes, isOneWay, type RoadTypeId } from '../net/roadTypes';
 import type { SimStats } from '../sim/traffic';
 import type { JunctionInfo } from '../sim/report';
 import { brandOf, type Building, type BuildingKind, centreOf, isParking, isTerminal, isUtility, KINDS, PARKING_REACH } from '../world/buildings';
@@ -575,6 +575,7 @@ export class Hud {
     $('bridgeLabel').textContent = t.bridge === 'auto' ? 'Auto' : BRIDGES[t.bridge].name;
     $('decksLabel').textContent = t.decks === 1 ? 'Single' : t.decks === 2 ? 'Double' : 'Triple';
     $('decksBtn').classList.toggle('on', t.decks > 1);
+    ($('decksBtn') as HTMLButtonElement).disabled = !canStack(t.roadType); // (stroads, ramps: single-deck only)
   };
 
   bindRoadOpts(): void {

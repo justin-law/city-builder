@@ -1,6 +1,7 @@
 import { bez, closest, cubicLength, tangent, type Cubic, type V2 } from '../net/geometry';
 import { BRIDGES, type BridgeChoice, type BridgeStyle } from '../net/bridges';
 import { hasAccess, ROAD_TYPES, stackError, type RoadTypeId } from '../net/roadTypes';
+import { stackBlocked } from '../world/stackLinks';
 import { blocked, type BuildingKind, centreOf, isTerminal, isUtility, KINDS } from '../world/buildings';
 import { bridgeCost, fmt, RATES, roadCost, tunnelCost } from '../world/economy';
 import { INTERCHANGES, type InterchangeKind, type Plan } from '../world/interchange';
@@ -127,7 +128,7 @@ export function applyCommand(w: World, cmd: Command): Result {
       if (hill) return no(hill);
       const decks = cmd.decks ?? 1;
       if (!Number.isInteger(decks) || decks < 1) return no('No such road.');
-      const stacked = stackError(level, decks);
+      const stacked = stackError(level, decks, cmd.type);
       if (stacked) return no(stacked);
       const mid = bez(cmd.c, 0.5);
       const land = plots.roadPlan(cmd.c, !!net.nearestSeg(cmd.c.p0, 2) || !!net.nearestSeg(cmd.c.p3, 2), cmd.type === 'highway' || cmd.type === 'ramp');
@@ -140,6 +141,9 @@ export function applyCommand(w: World, cmd: Command): Result {
       const half = (single ? 0.5 : 1) * shares.reduce((m, x) => m + x, 0);
       if (share <= 0) return no(`There's already ${t.name === 'Avenue' ? 'an avenue' : `a ${t.name.toLowerCase()}`} there.`);
       const victims = w.roadVictims(cmd.c, cmd.type, level < 0, single);
+      // (adding decks never knocks anything down)
+      const inWay = decks > 1 ? stackBlocked(victims.length) : null;
+      if (inWay) return no(inWay);
       if (victims.some((b) => !plots.owns(centreOf(b)))) return no('That road would knock down a building on land you do not hold.');
       const cost = (level < 0 ? roadCost(cmd.c, cmd.type, 0, undefined, single) * share + tunnelCost(cmd.c, cmd.type) * half : shares.reduce((m, x, k) => m + roadCost(cmd.c, cmd.type, level + k, undefined, single) * x, 0) + bridgeCost(cmd.c, cmd.type, undefined, cmd.bridge) * half) + w.buyoutCost(victims);
       const money = short(cost);
@@ -162,7 +166,7 @@ export function applyCommand(w: World, cmd: Command): Result {
       const split = [...was.keys()].filter((id) => !net.segs.has(id));
       const ids = made.filter((id) => {
         const sg = net.segs.get(id);
-        if (!sg || was.has(id) || sg.type !== cmd.type) return false;
+        if (!sg || was.has(id) || (sg.type !== cmd.type && !sg.link)) return false; // (a stacked road's links between decks are its own)
         const m = net.pointAt(sg, 0.5), lv = net.levelAt(sg, 0.5, false);
         // (a deck stacked over a road that was split is not one of its halves)
         return !split.some((old) => closest(was.get(old)!.k, m).d < 2 && Math.abs(was.get(old)!.lv - lv) < 0.5);

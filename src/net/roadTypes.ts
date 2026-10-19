@@ -64,9 +64,20 @@ export function highwaySpacing(lanes: number): number {
 /** Most decks a stacked road can have. */
 export const MAX_DECKS = 3;
 
-/** Why a road can't be stacked `decks` high from `level` (null if it can). */
-export function stackError(level: number, decks: number): string | null {
+/** The roads that can be built double- or triple-decker. */
+const STACKABLE = new Set<RoadTypeId>(['street', 'avenue', 'highway']);
+export const canStack = (t: RoadTypeId) => STACKABLE.has(t);
+
+/**
+ * A stacked road with more than this many lanes each way gets links between its decks (see world/stackLinks):
+ * an inner lane that climbs to the deck above, or drops to the one below, inside the road's own width.
+ */
+export const LINK_LANES = 2;
+
+/** Why a road (of this type, if given) can't be stacked `decks` high from `level` (null if it can). */
+export function stackError(level: number, decks: number, type?: RoadTypeId): string | null {
   if (decks <= 1) return null;
+  if (type && !canStack(type)) return `Only streets, avenues and highways can be stacked: a ${ROAD_TYPES[type].name.toLowerCase()} is built single-deck`;
   if (decks > MAX_DECKS) return `At most ${MAX_DECKS} decks`;
   if (level < 0) return 'Tunnels can\'t be stacked: draw the decks at ground level or above';
   if (level + decks - 1 > MAX_LEVEL) return `Too high to stack ${decks} decks: lower the road (the top deck would be above ${LEVEL_NAMES[MAX_LEVEL]})`;

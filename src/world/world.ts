@@ -1,7 +1,7 @@
 import { ZONING_RULES, type ZoningRules } from './rules';
 import { bez, closest, curveIntersections, dist, offsetCubic, reverse, splitByTurn, tangent, right, type Cubic, type V2 } from '../net/geometry';
 import { RoadNetwork, type JunctionControl, type RNode, type RSeg } from '../net/network';
-import { hasAccess, ROAD_TYPES, highwaySpacing, type RoadTypeId } from '../net/roadTypes';
+import { hasAccess, MAX_DECKS, ROAD_TYPES, highwaySpacing, type RoadTypeId } from '../net/roadTypes';
 import { indexNet, sampleShape, segShape } from '../net/shape';
 import type { WorldData } from '../sim/traffic';
 import { buildInterchange, fitInterchange, planInterchange, withRampLanes, type Fit, type InterchangeKind, type Plan } from './interchange';
@@ -18,6 +18,7 @@ import type { ScenarioState } from './scenarios';
 import { Districts, type PolicyId } from './districts';
 import { centreOf, curveSamples, roadOverLot } from './buildings';
 import { convertAlong, convertShare, offRoads, surface } from './overlaps';
+import { linkStacks, unlinkStale } from './stackLinks';
 import { attachRamps } from '../net/auxLanes';
 import { roadWidth } from '../net/roadTypes';
 import { BULB_R, LEVEL_H } from '../config';
@@ -251,18 +252,36 @@ export class World {
    * A stacked road: the same road on `decks` levels one above another from `level` up (2: a double-decker,
    * 3: a triple-decker). Each deck is a road of its own, at its own height: it joins only roads at that height,
    * at its ends and where it crosses them, so traffic on one deck stays on it until a ramp takes it to another
-   * (or to the ground). The decks above the bottom one are marked (RSeg.deck) so they stand on bents astride it.
+   * (or to the ground). The decks above the bottom one are marked (RSeg.deck) so they stand on bents within it.
+   * With more than two lanes each way, links between the decks let traffic change deck along the way (see
+   * stackLinks). Returns the ids of the segments it made (or split).
    */
   addStacked(c: Cubic, type: RoadTypeId, level: number, decks: number, bridge: BridgeChoice = 'auto', single = false): number[] {
     if (decks <= 1) return this.addRoad(c, type, level, bridge, single);
-    const siblings = new Set<number>(), ids: number[] = [];
+    const before = new Set(this.net.segs.keys()), siblings = new Set<number>();
     let merged = 0;
     for (let k = 0; k < decks; k++) {
-      for (const id of this.addRoad(c, type, level + k, bridge, single, { index: k, siblings })) { siblings.add(id); ids.push(id); }
+      for (const id of this.addRoad(c, type, level + k, bridge, single, { index: k, siblings })) siblings.add(id);
       merged += this.lastMerged;
     }
     this.lastMerged = merged;
-    return ids;
+    linkStacks(this.net, siblings);
+    return [...this.net.segs.keys()].filter((id) => !before.has(id));
+  }
+
+  /** The other decks of the stacked road piece s is part of (the pieces right above and below it, and so on up and down). */
+  stackOf(s: RSeg): RSeg[] {
+    const out: RSeg[] = [], m = this.net.pointAt(s, 0.5), lv0 = this.net.nodes.get(s.a)!.level;
+    for (const dir of [1, -1]) {
+      let prev = s;
+      for (let lv = lv0 + dir; lv >= 0 && Math.abs(lv - lv0) <= MAX_DECKS; lv += dir) {
+        // (a deck above is marked as one; going down, the deck we are on is)
+        const hit = this.net.nearestSeg(m, 0.5, (o) => o.id !== s.id && o.type === s.type && !o.link && this.net.nodes.get(o.a)!.level === lv && this.net.nodes.get(o.b)!.level === lv);
+        if (!hit || (dir > 0 ? !hit.seg.deck : !prev.deck)) break;
+        out.push((prev = hit.seg));
+      }
+    }
+    return out;
   }
 
   /**
@@ -786,15 +805,32 @@ export class World {
     if (s.type === 'ring') return { error: 'A roundabout keeps the lanes it was built with: build a large one for two lanes.' };
     const t = ROAD_TYPES[s.type], lanes = s.lanes + d;
     if (lanes > t.maxLanes || lanes < t.minLanes) return { error: `${t.name} already has ${s.lanes} lane${s.lanes > 1 ? 's' : ''} (limit ${d > 0 ? t.maxLanes : t.minLanes})` };
-    const segs = s.type === 'ramp' ? this.net.stretch(segId).map((x) => x.seg) : [s];
-    const before = segs.map((x) => x.lanes);
+    if (s.link) return { error: 'A link between decks keeps its one lane.' };
+    // (a stacked road is one road: every deck of it is widened together, and gets links between decks with
+    // more than two lanes each way, or loses them below that: see stackLinks)
+    const segs = s.type === 'ramp' ? this.net.stretch(segId).map((x) => x.seg) : [s, ...this.stackOf(s)];
+    const stacked = segs.length > 1 && s.type !== 'ramp';
+    const before = segs.map((x) => ({ lanes: x.lanes, lv: this.net.nodes.get(x.a)!.level, c: this.net.cubic(x) }));
     const cost = d > 0 ? segs.reduce((m, x) => m + cubicLength(this.net.cubic(x)) * (t.oneWay ? 1 : 2) * t.cost * Math.max(1, lanes - x.lanes), 0) : 0;
+    // The pieces the decks are in after the change (linking splits them).
+    let pieces: RSeg[] = segs;
+    const relink = () => {
+      const was = new Set(this.net.segs.keys());
+      unlinkStale(this.net);
+      linkStacks(this.net, pieces.map((x) => x.id));
+      pieces = [...pieces.filter((x) => this.net.segs.get(x.id) === x), ...[...this.net.segs.values()].filter((x) => !was.has(x.id) && !x.link)];
+    };
     return {
       segs, lanes, cost,
-      apply: () => { for (const x of segs) this.net.setLanes(x.id, lanes); },
+      apply: () => { for (const x of segs) this.net.setLanes(x.id, lanes); if (stacked) relink(); },
       undo: () => {
-        if (segs.some((x) => this.net.segs.get(x.id) !== x)) return 'That road has been changed since.';
-        segs.forEach((x, k) => this.net.setLanes(x.id, before[k]));
+        if (pieces.some((x) => this.net.segs.get(x.id) !== x)) return 'That road has been changed since.';
+        for (const x of pieces) {
+          const lv = this.net.nodes.get(x.a)!.level, m = this.net.pointAt(x, 0.5);
+          const was = before.find((b) => b.lv === lv && closest(b.c, m).d < 1);
+          if (was) this.net.setLanes(x.id, was.lanes);
+        }
+        if (stacked) relink();
         return null;
       },
     };

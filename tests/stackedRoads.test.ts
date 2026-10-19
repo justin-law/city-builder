@@ -2,7 +2,9 @@ import { describe, expect, it } from 'vitest';
 import { straight, type V2 } from '../src/net/geometry';
 import { buildLaneGraph } from '../src/net/lanes';
 import type { RSeg } from '../src/net/network';
-import { hasAccess, ROAD_TYPES, stackError, type RoadTypeId } from '../src/net/roadTypes';
+import { canStack, hasAccess, ROAD_TYPES, stackError, type RoadTypeId } from '../src/net/roadTypes';
+import { LINK_MIN, stackBlocked } from '../src/world/stackLinks';
+import { bez, closest } from '../src/net/geometry';
 import { applyCommand, type Command } from '../src/online/commands';
 import { buildRegion } from '../src/world/region';
 import { fromSave, toSave, type SaveData } from '../src/world/save';
@@ -12,13 +14,13 @@ import { drySite } from '../scripts/lab/scenarios';
 const levelsOf = (w: World, segs: RSeg[]) => [...new Set(segs.map((s) => w.net.nodes.get(s.a)!.level))].sort();
 
 describe('stacked roads', () => {
-  for (const type of Object.keys(ROAD_TYPES).filter((t) => !ROAD_TYPES[t as RoadTypeId].hidden) as RoadTypeId[]) {
+  for (const type of (Object.keys(ROAD_TYPES) as RoadTypeId[]).filter(canStack)) {
     for (const decks of [2, 3]) {
       it(`builds a ${decks}-deck ${type}, each deck on its own level and its own nodes`, () => {
         const w = new World();
         const base = type === 'highway' ? 1 : 0;
         const ids = w.addStacked(straight({ x: 0, y: 0 }, { x: 600, y: 0 }), type, base, decks);
-        const segs = ids.map((id) => w.net.segs.get(id)!);
+        const segs = ids.map((id) => w.net.segs.get(id)!).filter((s) => !s.link); // (links between decks: see below)
         expect(levelsOf(w, segs)).toEqual(Array.from({ length: decks }, (_, k) => base + k));
         for (const s of segs) {
           const a = w.net.nodes.get(s.a)!, b = w.net.nodes.get(s.b)!;
@@ -54,7 +56,7 @@ describe('stacked roads', () => {
 
   it('keeps the decks a level apart over water', () => {
     const w = new World();
-    w.addStacked(straight({ x: 0, y: 0 }, { x: 600, y: 0 }), 'stroad', 0, 2);
+    w.addStacked(straight({ x: 0, y: 0 }, { x: 600, y: 0 }), 'avenue', 0, 2);
     // (the default map has water across this line: each deck gets a bridge over it)
     const segs = [...w.net.segs.values()], lo = segs.find((s) => s.bridge && !s.deck), hi = segs.find((s) => s.bridge && s.deck === 1);
     if (!lo || !hi) throw new Error('no bridges');
@@ -115,7 +117,7 @@ describe('stacked roads in traffic', () => {
 
   it('survives a save and load', () => {
     const w = new World();
-    w.addStacked(straight(Q(0, 0), Q(400, 0)), 'stroad', 0, 3);
+    w.addStacked(straight(Q(0, 0), Q(400, 0)), 'avenue', 0, 3);
     const w2 = new World();
     fromSave(JSON.parse(JSON.stringify(toSave(w, 'sandbox', 0))) as SaveData, w2);
     const decks = (x: World) => [...x.net.segs.values()].map((s) => s.deck ?? 0).sort();
@@ -165,5 +167,136 @@ describe('stacked roads online', () => {
     expect(run(w, 'ann', { ...street(2), level: -1 } as Command).text).toMatch(/Tunnels/);
     expect(run(w, 'ann', { ...street(3), level: 3 } as Command).text).toMatch(/Too high/);
     expect(run(w, 'ann', street(1.5)).text).toMatch(/No such road/);
+  });
+});
+
+describe('which roads stack', () => {
+  it('stacks streets, avenues and highways only', () => {
+    expect((Object.keys(ROAD_TYPES) as RoadTypeId[]).filter(canStack).sort()).toEqual(['avenue', 'highway', 'street']);
+    expect(stackError(0, 2, 'stroad')).toMatch(/Only streets, avenues and highways/);
+    expect(stackError(0, 2, 'ramp')).toMatch(/Only streets, avenues and highways/);
+    expect(stackError(0, 1, 'stroad')).toBeNull(); // (one deck: any road)
+    expect(stackError(0, 3, 'avenue')).toBeNull();
+  });
+});
+
+describe('links between decks', () => {
+  const o = drySite(), Q = (x: number, y: number): V2 => ({ x: o.x + x, y: o.y + y });
+  const lvl = (w: World, s: RSeg) => w.net.nodes.get(s.a)!.level;
+  const links = (w: World) => [...w.net.segs.values()].filter((s) => s.link);
+  /** Every link lies within its road: each point of it is on a deck of the road, inside the deck's edges. */
+  const inside = (w: World) => {
+    for (const l of links(w)) {
+      const c = w.net.cubic(l);
+      for (let t = 0; t <= 1; t += 0.1) {
+        const p = bez(c, t);
+        const decks = [...w.net.segs.values()].filter((s) => !s.link && s.type !== 'ramp');
+        const d = Math.min(...decks.map((s) => closest(w.net.cubic(s), p).d - w.net.halfWidth(s)));
+        expect(d).toBeLessThan(0);
+      }
+    }
+  };
+
+  it('lets a highway\'s traffic change deck with no ramp beside it', () => {
+    const w = new World();
+    w.addStacked(straight(Q(0, 0), Q(800, 0)), 'highway', 1, 2);
+    expect(links(w)).toHaveLength(4); // (each carriageway: one up, one down)
+    expect(links(w).every((l) => l.lanes === 1 && l.type === 'ramp')).toBe(true);
+    inside(w);
+    const east = (k: number) => (s: RSeg) => s.type === 'highway' && lvl(w, s) === k && w.net.nodes.get(s.b)!.x > w.net.nodes.get(s.a)!.x;
+    const west = (k: number) => (s: RSeg) => s.type === 'highway' && lvl(w, s) === k && w.net.nodes.get(s.b)!.x < w.net.nodes.get(s.a)!.x;
+    for (const way of [east, west]) {
+      expect(reaches(w, way(1), way(2))).toBe(true);
+      expect(reaches(w, way(2), way(1))).toBe(true);
+    }
+    // No ramp of any other kind was built.
+    expect([...w.net.segs.values()].filter((s) => s.type === 'ramp' && !s.link)).toHaveLength(0);
+  });
+
+  it('gives a triple-decker links between each pair of decks', () => {
+    const w = new World();
+    w.addStacked(straight(Q(0, 0), Q(800, 0)), 'highway', 1, 3);
+    const pairs = new Set(links(w).map((l) => [lvl(w, l), w.net.nodes.get(l.b)!.level].sort().join('-')));
+    expect([...pairs].sort()).toEqual(['1-2', '2-3']);
+  });
+
+  it('links an avenue\'s decks once it has more than two lanes each way, and unlinks them when narrowed', () => {
+    const w = new World();
+    w.addStacked(straight(Q(0, 0), Q(700, 0)), 'avenue', 0, 2);
+    expect(links(w)).toHaveLength(0); // (two lanes each way: ramps join the decks)
+    const ground = [...w.net.segs.values()].find((s) => !s.deck)!;
+    const ch = w.laneChange(ground.id, 1);
+    if ('error' in ch) throw new Error(ch.error);
+    expect(ch.segs).toHaveLength(2); // (both decks of it)
+    ch.apply();
+    expect(links(w)).toHaveLength(4); // (each way: one up, one down)
+    inside(w);
+    expect([...w.net.segs.values()].filter((s) => s.type === 'avenue').every((s) => s.lanes === 3)).toBe(true);
+    const deck = (k: number) => (s: RSeg) => s.type === 'avenue' && lvl(w, s) === k;
+    expect(reaches(w, deck(0), deck(1))).toBe(true);
+    expect(reaches(w, deck(1), deck(0))).toBe(true);
+    expect(ch.undo()).toBeNull();
+    expect(links(w)).toHaveLength(0);
+    expect([...w.net.segs.values()].every((s) => s.lanes === 2)).toBe(true);
+    expect(reaches(w, deck(0), deck(1))).toBe(false);
+  });
+
+  it('keeps short stacks and single-lane streets plain', () => {
+    const w = new World();
+    w.addStacked(straight(Q(0, 0), Q(LINK_MIN - 20, 0)), 'highway', 1, 2);
+    w.addStacked(straight(Q(0, 600), Q(800, 600)), 'street', 0, 2);
+    expect(links(w)).toHaveLength(0);
+  });
+
+  it('survives a save and load', () => {
+    const w = new World();
+    w.addStacked(straight(Q(0, 0), Q(800, 0)), 'highway', 1, 2);
+    const w2 = new World();
+    fromSave(JSON.parse(JSON.stringify(toSave(w, 'sandbox', 0))) as SaveData, w2);
+    expect(links(w2)).toHaveLength(4);
+    expect(links(w2).every((l) => !!l.port?.a && !!l.port?.b)).toBe(true);
+  });
+});
+
+describe('adding decks knocks nothing down', () => {
+  function run(w: World, player: string, cmd: Command) {
+    w.plots!.as(player);
+    const r = applyCommand(w, cmd);
+    if (r.ok) w.commit();
+    return r;
+  }
+
+  it('stacks decks on a street lined with houses, and refuses one drawn through them', () => {
+    const w = new World();
+    buildRegion(w);
+    w.unlocks = {};
+    w.zoningRules = 'open';
+    const p = w.plots!;
+    expect(run(w, 'ann', { t: 'claim', plot: p.at({ x: -3750, y: 250 }) }).ok).toBe(true);
+    p.pay('ann', 50_000_000);
+    const street: Command = { t: 'road', c: straight({ x: -3750, y: 0 }, { x: -3750, y: 400 }), type: 'street', level: 0, bridge: 'auto' };
+    expect(run(w, 'ann', street).ok).toBe(true);
+    expect(run(w, 'ann', { t: 'zone', p: { x: -3750, y: 200 }, zone: 'res-low' }).ok).toBe(true);
+    expect(run(w, 'ann', { t: 'subdivide', p: { x: -3750, y: 200 } }).text).toMatch(/houses built/);
+    const houses = () => [...w.buildings.values()].filter((b) => b.kind === 'house').map((b) => b.id).sort().join();
+    const before = houses();
+    expect(before.length).toBeGreaterThan(0);
+    // A second and third deck on the street: every house stays.
+    const r = run(w, 'ann', { ...street, decks: 3 } as Command);
+    if (!r.ok) throw new Error(r.text);
+    expect(houses()).toBe(before);
+    expect(new Set([...w.net.segs.values()].filter((s) => Math.abs(w.net.nodes.get(s.a)!.x + 3750) < 1 && Math.abs(w.net.nodes.get(s.b)!.x + 3750) < 1).map((s) => w.net.nodes.get(s.a)!.level))).toEqual(new Set([0, 1, 2]));
+    // A double-decker drawn across the houses is turned down, not built over them.
+    const across = run(w, 'ann', { t: 'road', c: straight({ x: -3850, y: 120 }, { x: -3650, y: 120 }), type: 'street', level: 0, bridge: 'auto', decks: 2 });
+    expect(across.ok).toBe(false);
+    expect(across.text).toMatch(/knocks nothing down/);
+    expect(houses()).toBe(before);
+    // Stroads are single-deck.
+    expect(run(w, 'ann', { t: 'road', c: straight({ x: -3900, y: 50 }, { x: -3900, y: 450 }), type: 'stroad', level: 0, bridge: 'auto', decks: 2 }).text).toMatch(/Only streets, avenues and highways/);
+  });
+
+  it('says why', () => {
+    expect(stackBlocked(0)).toBeNull();
+    expect(stackBlocked(2)).toMatch(/2 buildings stand in its way/);
   });
 });

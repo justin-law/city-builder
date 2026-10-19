@@ -52,6 +52,11 @@ export interface RSeg {
    * stands on bents either side of the deck below rather than a pier through it, and rises with it over water.
    */
   deck?: number;
+  /**
+   * A link between two decks of a stacked road: a one-lane ramp inside the road's own width, from an inner lane
+   * of one deck up or down to the next (see world/stackLinks). It has no supports of its own.
+   */
+  link?: boolean;
   /** Only in what the simulation is sent: in a district with traffic calming (30 km/h), or with a heavy traffic ban. */
   calm?: boolean;
   noTrucks?: boolean;
@@ -408,6 +413,19 @@ export class RoadNetwork {
     this.adj = null;
     if (from !== to && !this.segsAt(from).length) this.nodes.delete(from);
     this.version++;
+  }
+
+  /**
+   * Add a stacked road's link from node a (on one deck) to node b (on the next): a ramp along c, whose ends are
+   * offset from the nodes onto the decks' inner lanes (port). It crosses nothing: it runs inside its decks.
+   */
+  addLink(a: number, b: number, c: Cubic, lanes = 1): RSeg {
+    const na = this.nodes.get(a)!, nb = this.nodes.get(b)!;
+    const s = this.addSeg(a, b, c, 'ramp', lanes);
+    s.link = true;
+    s.port = { a: { x: c.p0.x - na.x, y: c.p0.y - na.y }, b: { x: c.p3.x - nb.x, y: c.p3.y - nb.y } };
+    this.version++;
+    return s;
   }
 
   removeSeg(id: number): void {
