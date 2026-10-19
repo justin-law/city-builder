@@ -6,8 +6,8 @@ import type { Legend } from './insight';
 /**
  * The Parking view: every lot with visitor parking, green where drivers find a space and amber to red where
  * they have lately been arriving to a full car park (and circling, or giving up and going home). Car parks
- * themselves are blue. The figures come from the simulation (TrafficSim.parkingMisses), so only where it
- * runs in this browser: online the server drives the cars.
+ * themselves are blue. The figures come from the simulation (TrafficSim.parkingMisses): online, the server sends them
+ * every few seconds.
  */
 
 /** Cars an hour finding no space: under SOME a place counts as fine, from OFTEN it is drawn at its reddest. */
@@ -45,7 +45,7 @@ export function buildParkingOverlay(world: World, miss: Map<number, number>): TH
 }
 
 /** The key: how many places are fine, short now and then, or often full, and how many car parks there are. */
-export function parkingLegend(world: World, miss: Map<number, number>, online: boolean): Legend {
+export function parkingLegend(world: World, miss: Map<number, number>): Legend {
   let ok = 0, some = 0, often = 0, lots = 0, turned = 0;
   for (const b of world.buildings.values()) {
     if (isParking(b.kind)) { lots++; continue; }
@@ -63,8 +63,6 @@ export function parkingLegend(world: World, miss: Map<number, number>, online: b
       { color: `#${BAD.getHexString()}`, label: `Often full (${PARK_MISS.often}+ cars an hour)`, figure: places(often) },
       { color: `#${LOT.getHexString()}`, label: 'Car parks', figure: lots.toLocaleString() },
     ],
-    note: online
-      ? 'Only in a city of your own: online the server drives the cars, and does not send this.'
-      : `About ${Math.round(turned).toLocaleString()} cars an hour are arriving to a full car park, lately. They circle the block, and after three tries go home. A car park within ${PARKING_REACH} m takes a building's overflow.`,
+    note: `About ${Math.round(turned).toLocaleString()} cars an hour are arriving to a full car park, lately. They circle the block, and after three tries go home. A car park within ${PARKING_REACH} m takes a building's overflow.`,
   };
 }

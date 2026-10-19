@@ -73,6 +73,8 @@ export type FromServer =
       idx?: number[]; count?: number;
       /** Whose traffic: the towns (player ids; a road's `who` is an index into this plus one, 0 = downtown and nobody's), which town most of each road's cars live in (255 = no cars), and how many cars each has on the road now. */
       towns: string[]; who: number[]; load: number[] }
+  /** Every few seconds: the buildings where cars have lately been finding no space (the Parking view), as [id, cars an hour in tenths] pairs. */
+  | { type: 'parking'; miss: number[] }
   /** With the edges: cars parked at the buildings in view that have spaces, as [id, used] pairs (the building inspector). */
   | { type: 'parked'; parked: number[] }
   /** With the edges: rides on every bus, tram and subway line, as [route id, rides on the last whole day (-1: none yet), rides today] triples. */

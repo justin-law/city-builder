@@ -34,6 +34,8 @@ export interface Game {
   mapChanged(): void;
   /** New road speeds and volumes are in the HUD: recolour the traffic view if it is showing. */
   trafficChanged(): void;
+  /** Where cars have lately been finding no space (cars an hour, by building id): redraw the Parking view if it is showing. */
+  parkingChanged(miss: Map<number, number>): void;
   /** Has the game left the loading screen? */
   booted(): boolean;
   /** Apply a change to the world without demolition effects (the city appearing on arrival). */
@@ -154,6 +156,10 @@ export async function joinRegion(g: Game): Promise<void> {
           hud.whose = { towns: m.towns, who: Uint8Array.from(m.who), load: m.load };
         }
         g.trafficChanged();
+      } else if (m.type === 'parking') {
+        const miss = new Map<number, number>();
+        for (let k = 0; k < m.miss.length; k += 2) miss.set(m.miss[k], m.miss[k + 1] / 10);
+        g.parkingChanged(miss);
       } else if (m.type === 'rides') {
         const rides = new Map<number, { day: number; today: number }>();
         for (let k = 0; k + 2 < m.rides.length; k += 3) rides.set(m.rides[k], { day: m.rides[k + 1], today: m.rides[k + 2] });

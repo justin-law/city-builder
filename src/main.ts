@@ -158,13 +158,13 @@ function drawField(force = false): void {
 }
 // The Parking view: where drivers have lately been finding no space (see ui/parkingView.ts).
 let parking: THREE.Mesh | null = null, parkingAt = 0;
-/** Cars an hour finding no space, by building id (from the simulation's stats). */
+/** Cars an hour finding no space, by building id (from the simulation's stats, or online from the server). */
 let parkMiss = new Map<number, number>();
 function drawParking(force = false): void {
   const show = mapView === 'parking';
   if (show && parking && !force && performance.now() - parkingAt < 2000) return; // (redrawn every couple of seconds as the figures come in)
   if (parking) { view.scene.remove(parking); parking.geometry.dispose(); (parking.material as THREE.Material).dispose(); parking = null; }
-  if (show) { parking = buildParkingOverlay(world, parkMiss); parkingAt = performance.now(); view.scene.add(parking); hud.fieldLegend = parkingLegend(world, parkMiss, online); }
+  if (show) { parking = buildParkingOverlay(world, parkMiss); parkingAt = performance.now(); view.scene.add(parking); hud.fieldLegend = parkingLegend(world, parkMiss); }
   view.invalidate();
 }
 /** How washed out the city is drawn: while a map view is on, its colours are the thing to look at (see MUTE_GLSL). */
@@ -796,6 +796,10 @@ if (mode === 'online') {
     mapChanged,
     trafficChanged: () => {
       paintTraffic();
+    },
+    parkingChanged: (miss) => {
+      parkMiss = miss;
+      if (mapView === 'parking') drawParking();
     },
     quietly: (apply) => { restoring = true; apply(); restoring = false; }, // no demolition dust for the city appearing
   });
