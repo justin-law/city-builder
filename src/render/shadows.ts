@@ -43,8 +43,11 @@ const blend = {
   blendEquationAlpha: THREE.AddEquation, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.ZeroFactor, // alpha: 0
 } as const;
 
-/** For ordinary and instanced meshes. */
-export const shadowMaterial = new THREE.ShaderMaterial({
+/**
+ * For ordinary meshes, and (a twin of it) for instanced ones. One material drawn both ways makes three.js
+ * work out which shader to use afresh at every switch between the two, many times a frame.
+ */
+const shadowMaterialFor = () => new THREE.ShaderMaterial({
   uniforms: SHADOW,
   vertexShader: /* glsl */ `${project}
     void main() {
@@ -57,6 +60,7 @@ export const shadowMaterial = new THREE.ShaderMaterial({
   fragmentShader: fragment,
   ...blend,
 });
+export const shadowMaterial = shadowMaterialFor(), instancedShadowMaterial = shadowMaterialFor();
 
 /** For the car meshes, which place and turn each instance in their own vertex shader (`styles`: several body shapes, see carMesh.ts). */
 export function carShadowMaterial(uAlpha: { value: number }, styles = false): THREE.ShaderMaterial {
@@ -93,7 +97,7 @@ export function carShadowMaterial(uAlpha: { value: number }, styles = false): TH
 export function shadowOf(mesh: THREE.Mesh): THREE.Mesh {
   let s: THREE.Mesh;
   if ((mesh as THREE.InstancedMesh).isInstancedMesh) {
-    const im = mesh as THREE.InstancedMesh, twin = new THREE.InstancedMesh(im.geometry, shadowMaterial, im.count);
+    const im = mesh as THREE.InstancedMesh, twin = new THREE.InstancedMesh(im.geometry, instancedShadowMaterial, im.count);
     twin.instanceMatrix = im.instanceMatrix;
     twin.count = im.count;
     s = twin;

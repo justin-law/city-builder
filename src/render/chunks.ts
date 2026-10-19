@@ -59,7 +59,27 @@ export class ChunkLayer {
   /** Where chunks are built (`want`) and kept once built (`keep`); null: everywhere, all at once (see `frame`). */
   private range: { want: Box; keep: Box } | null = null;
 
+  /** Which way the sun's light travels (see shadows.ts): each shadow twin is culled by where its shadow falls. */
+  private light = new THREE.Vector3(0, -1, 0);
+
   constructor(private readonly slots: Slot[]) {}
+
+  /**
+   * The sun has moved: move each shadow's bounds with it. A shadow reaches from the foot of what casts it to
+   * as far as the light carries its top, so the twin is culled by a sphere round both (rather than one padded
+   * by a fixed 400 m, which drew most of the shadows off screen as well).
+   */
+  sun(light: THREE.Vector3): void {
+    this.light.copy(light);
+    for (const { meshes } of this.live.values()) for (const m of meshes) { const t = m.userData.twin as THREE.Mesh | undefined; if (t) this.fitShadow(t); }
+  }
+  private fitShadow(twin: THREE.Mesh): void {
+    const { centre, radius, height } = twin.userData.casts as { centre: THREE.Vector3; radius: number; height: number };
+    const k = height / Math.max(0.05, -this.light.y), dx = this.light.x * k, dz = this.light.z * k;
+    const s = twin.geometry.boundingSphere!;
+    s.center.set(centre.x + dx / 2, centre.y, centre.z + dz / 2);
+    s.radius = radius + Math.hypot(dx, dz) / 2 + 2;
+  }
 
   /** From far away (true) or close up: returns whether that changed anything. */
   far(far: boolean): boolean {
@@ -135,6 +155,7 @@ export class ChunkLayer {
       geo.boundingSphere!.radius += 20; // lane lines are widened in their shader
       const mesh = new THREE.Mesh(geo, slot.material);
       mesh.userData.slot = k;
+      mesh.matrixAutoUpdate = mesh.matrixWorldAutoUpdate = false; // (scenery never moves: three.js need not work out where it is every frame)
       this.show(mesh);
       if (slot.renderOrder !== undefined) mesh.renderOrder = slot.renderOrder;
       this.group.add(mesh);
@@ -143,10 +164,13 @@ export class ChunkLayer {
         // The twin shares the vertex data but is culled by a wider sphere: a tower's shadow reaches well past its chunk.
         const g2 = new THREE.BufferGeometry();
         for (const [name, attr] of Object.entries(geo.attributes)) g2.setAttribute(name, attr);
+        if (!geo.boundingBox) geo.computeBoundingBox();
         g2.boundingSphere = geo.boundingSphere!.clone();
-        g2.boundingSphere.radius += 400;
         const twin = slot.shadow.make(new THREE.Mesh(g2));
+        twin.userData.casts = { centre: g2.boundingSphere.center.clone(), radius: g2.boundingSphere.radius, height: Math.max(0, geo.boundingBox!.max.y) };
+        this.fitShadow(twin);
         twin.frustumCulled = true;
+        twin.matrixAutoUpdate = twin.matrixWorldAutoUpdate = false;
         slot.shadow.group.add(twin);
         mesh.userData.twin = twin;
       }

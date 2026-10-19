@@ -21,9 +21,9 @@ import { buildTransit } from './render/transitMesh';
 import { buildTransitOverlay } from './render/transitOverlay';
 import { SignalMesh } from './render/signalMesh';
 import { holeMaterial, LOOK, toonMaterial } from './render/toon';
-import { shadowOf } from './render/shadows';
+import { SHADOW, shadowOf } from './render/shadows';
 import { Trees } from './render/trees';
-import { buildUrbanGround, urbanCells } from './render/urban';
+import { buildUrbanGround, UrbanGround } from './render/urban';
 import { WaterMesh } from './render/water';
 import { terrainStamps, terrainVersion } from './world/water';
 import { hillStamps, hillVersion } from './world/hills';
@@ -284,6 +284,9 @@ water.add(murk.mesh);
 const hillMesh = new HillMesh(toonMaterial()); // raised ground: redrawn only where somebody raises or lowers it
 view.scene.add(hillMesh.group);
 let seenTerrain = terrainVersion, seenHills = hillVersion, seenFoliage = foliageVersion;
+/** What the scenery was last built from (see world.onChange). */
+let drawnNet: unknown = null, drawnRoads = '', drawnLots = '', drawnRoutes = '', urbanAt = -1;
+const urbanGround = new UrbanGround();
 /** The world is on another map now (see world/maps.ts): everything drawn from the map starts again. */
 function mapChanged(): void {
   waterMesh.reset();
@@ -307,7 +310,7 @@ function terrainChanged(): void {
   hillMesh.update();
   if (shoreMoved) hillMesh.shoreMoved(); // (hills taper at the water's edge)
   murk.update(world.buildings.values());
-  trees.update(world.net, world.buildings, world.version, undefined, bareGround());
+  trees.update(world.net, world.buildings, `${drawnLots}:${urbanGround.version}`, undefined, bareGround());
   life.updateWater();
   freight.update(world.buildings.values(), world.routes); // (ships find their way in again)
   minimap.invalidate();
@@ -483,6 +486,26 @@ function demolish(snap: NetSnapshot): void {
   prevNet = snap;
 }
 
+/** Changes when a building comes, goes, or takes in more households or jobs (whatever order the map holds them in). */
+function buildingsKey(): string {
+  let sum = 0, xor = 0;
+  for (const b of world.buildings.values()) {
+    const h = Math.imul(b.id ^ Math.imul(b.households + 1, 0x9e3779b1) ^ Math.imul(b.jobs + 7, 0x85ebca6b), 0xc2b2ae35);
+    sum = (sum + h) | 0;
+    xor ^= h ^ (h >>> 15);
+  }
+  return `${world.buildings.size}:${sum}:${xor}`;
+}
+/** Free the GPU memory of a group of meshes no longer drawn (their materials too, unless they are shared). */
+function disposeTree(o: THREE.Object3D, materials = true): void {
+  o.traverse((m) => {
+    const mesh = m as THREE.Mesh;
+    if (!mesh.geometry) return;
+    mesh.geometry.dispose();
+    if (materials) for (const mat of [mesh.material].flat()) mat.dispose();
+  });
+}
+
 world.onChange = () => {
   // Rebuild static meshes right away; send the world to the worker (debounced while drawing).
   const snap = world.net.snapshot();
@@ -490,33 +513,49 @@ world.onChange = () => {
   else demolish(snap);
   if (!restoring && !online) history.record(snapshot(world, snap), booted && !background);
   const t0 = performance.now();
-  rebuilt.roads = roads.update(roadParts(snap));
+  // Most changes are a building or two going up: what depends only on the roads (or only on the buildings) is
+  // rebuilt when those have changed (on Manhattan, rebuilding everything took most of a second every time).
+  const roadKey = `${world.net.version}:${terrainVersion}:${hillVersion}`, roadsMoved = world.net !== drawnNet || roadKey !== drawnRoads;
+  const lotKey = buildingsKey(), lotsMoved = lotKey !== drawnLots;
+  drawnNet = world.net; drawnRoads = roadKey; drawnLots = lotKey;
+  if (roadsMoved) rebuilt.roads = roads.update(roadParts(snap));
   rebuilt.lots = lots.update(buildingParts(world.buildings.values(), constructions.building));
   rebuildZones();
-  const cells = urbanCells(world.buildings.values());
-  urban.geometry.dispose();
-  urban.geometry = buildUrbanGround(cells);
+  const cells = urbanGround.update(world.buildings.values());
+  if (urbanAt !== urbanGround.version) {
+    urbanAt = urbanGround.version;
+    urban.geometry.dispose();
+    urban.geometry = buildUrbanGround(cells);
+  }
   seenTerrain = terrainVersion;
   seenHills = hillVersion;
   seenFoliage = foliageVersion;
   waterMesh.update();
   hillMesh.update();
   murk.update(world.buildings.values());
-  trees.update(world.net, world.buildings, world.version, cells, bareGround());
+  trees.update(world.net, world.buildings, `${lotKey}:${urbanGround.version}`, cells, bareGround());
   if (uturnsAt !== world.net.version) {
     if (uturns) { view.scene.remove(uturns); uturns.geometry.dispose(); }
     uturns = buildUturns(snap, uturnMat);
     if (uturns) view.scene.add(uturns);
     uturnsAt = world.net.version;
   }
-  view.scene.remove(transit);
-  transit = buildTransit(world.routes, world.net);
-  view.scene.add(transit);
-  view.scene.remove(signs);
-  signs = buildSigns(world.buildings.values());
-  view.scene.add(signs);
-  streetlights.update(snap);
-  life.update(snap, world.buildings.values());
+  const routesKey = `${roadKey}:${JSON.stringify(world.routes)}`;
+  if (roadsMoved || routesKey !== drawnRoutes) {
+    drawnRoutes = routesKey;
+    view.scene.remove(transit);
+    disposeTree(transit);
+    transit = buildTransit(world.routes, world.net);
+    view.scene.add(transit);
+  }
+  if (lotsMoved) {
+    view.scene.remove(signs);
+    disposeTree(signs, false);
+    signs = buildSigns(world.buildings.values());
+    view.scene.add(signs);
+  }
+  if (roadsMoved) streetlights.update(snap);
+  if (roadsMoved || lotsMoved) life.update(snap, world.buildings.values());
   freight.update(world.buildings.values(), world.routes);
   forgetUnusedSamples();
   drawDistricts();
@@ -846,6 +885,8 @@ function drawTransitLines(): void {
 
 // ---- frame loop: render only when the camera, scenery or cars changed
 let last = performance.now(), frames = 0, fpsT = last, fps = 0, mainMs = 0, hudT = 0;
+const sunAt = new THREE.Vector3();
+let carsAt = 0;
 function frame(now: number) {
   const t0 = performance.now();
   tools.update(now - last);
@@ -867,12 +908,16 @@ function frame(now: number) {
   if (LAZY && nearView()) view.invalidate();
   if (trees.frame(view)) view.invalidate(); // plants the tiles coming into view and picks the detail for this zoom
   if (daylight.update(clockNow(), view.post.uniforms, view.renderer)) view.invalidate();
+  if (SHADOW.uLight.value.distanceToSquared(sunAt) > 1e-5) { sunAt.copy(SHADOW.uLight.value); roads.sun(sunAt); lots.sun(sunAt); } // (the shadows' bounds follow the sun)
   streetlights.frame(view.zoom);
   life.frame(dt, moving, view.zoom);
   freight.frame(dt, moving, view.zoom);
   const wrecking = demolitions.tick(now);
   const building = constructions.tick(now);
-  if (view.frame(moving || wrecking || building || turning)) frames++;
+  // Cars moving on their own are drawn at most about 60 times a second (a 144 Hz screen drew every frame of the
+  // whole city for them); the camera moving, a turn, dust and scaffolding still draw every frame.
+  const carsDue = moving && now >= carsAt - 2;
+  if (view.frame(carsDue || wrecking || building || turning)) { frames++; if (carsDue) carsAt = Math.max(carsAt + 1000 / 60, now - 1000 / 60); }
   mainMs = mainMs * 0.95 + (performance.now() - t0) * 0.05;
   if (now - fpsT > 1000) { fps = (frames * 1000) / (now - fpsT); frames = 0; fpsT = now; }
   if (now - hudT > 250) {

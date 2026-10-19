@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { chunkOf, mix, type ChunkPart } from './chunks';
 import { crown } from './foliage';
 import { glowing, toonMaterial } from './toon';
@@ -351,9 +352,29 @@ function signTexture(text: string, bg: string, fg: string): THREE.Texture {
   return t;
 }
 
-/** Brand signs on rooftops (one small mesh per commercial building). */
+const signMaterials = new Map<string, THREE.MeshBasicMaterial>();
+const poleMaterial = toonMaterial({ color: '#c8c8c0' });
+
+/**
+ * Brand signs on rooftops, and pylons by the road for big boxes: one mesh for every sign of a brand, one for
+ * all the poles (a mesh a sign came to thousands in Manhattan, and three.js visits each one every frame).
+ * The materials are shared and kept: when the signs are rebuilt, only the old geometry needs freeing.
+ */
 export function buildSigns(buildings: Iterable<Building>): THREE.Group {
   const group = new THREE.Group();
+  const faces = new Map<string, THREE.BufferGeometry[]>(), poles: THREE.BufferGeometry[] = [];
+  const o = new THREE.Object3D();
+  /** A sign's two faces back to back, so the name reads the right way round from behind as well. */
+  const sign = (list: THREE.BufferGeometry[], w: number, h: number, x: number, y: number, z: number, tx: number, tz: number) => {
+    o.position.set(x, y, z);
+    o.rotation.set(0, 0, 0);
+    o.lookAt(tx, y, tz);
+    o.updateMatrix();
+    list.push(new THREE.PlaneGeometry(w, h).applyMatrix4(o.matrix));
+    o.rotateY(Math.PI);
+    o.updateMatrix();
+    list.push(new THREE.PlaneGeometry(w, h).applyMatrix4(o.matrix));
+  };
   for (const b of buildings) {
     if (!b.sign) continue;
     const solid = b.blocks.filter((k) => k.h >= 2 && !k.plain);
@@ -361,21 +382,24 @@ export function buildSigns(buildings: Iterable<Building>): THREE.Group {
     const w = Math.min(main.w * 0.7, b.sign.text.length * 4.2, b.kind === 'warehouse' || b.kind === 'factory' ? 34 : Infinity); // sheds are long; their signs needn't be
     const h = w / 4;
     const p = localPoint(b, main.u, main.v - main.d / 2 - 0.3);
-    // Two faces back to back, so the name reads the right way round from behind as well.
-    const mesh = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ map: signTexture(b.sign.text, b.sign.bg, b.sign.fg) }));
-    mesh.position.set(p.x, main.h + h / 2 + 0.5, -p.y);
-    mesh.lookAt(p.x - b.vx * 10, main.h + h / 2 + 0.5, -(p.y - b.vy * 10));
-    group.add(mesh, mesh.clone().rotateY(Math.PI));
+    const key = b.sign.text + b.sign.bg + b.sign.fg;
+    if (!signMaterials.has(key)) signMaterials.set(key, new THREE.MeshBasicMaterial({ map: signTexture(b.sign.text, b.sign.bg, b.sign.fg) }));
+    const list = faces.get(key) ?? faces.set(key, []).get(key)!;
+    sign(list, w, h, p.x, main.h + h / 2 + 0.5, -p.y, p.x - b.vx * 10, -(p.y - b.vy * 10));
     // A tall pylon sign by the road for big boxes
     if (b.kind === 'megamart' || b.kind === 'burger' || b.kind === 'gas') {
       const q = localPoint(b, -b.w / 2 + 6, 3);
-      const pole = new THREE.Mesh(new THREE.BoxGeometry(0.6, 12, 0.6), toonMaterial({ color: '#c8c8c0' }));
-      pole.position.set(q.x, 6, -q.y);
-      const board = new THREE.Mesh(new THREE.PlaneGeometry(9, 2.4), mesh.material);
-      board.position.set(q.x, 12.5, -q.y);
-      board.lookAt(q.x - b.vx * 10 + b.ux * 4, 12.5, -(q.y - b.vy * 10 + b.uy * 4));
-      group.add(pole, board, board.clone().rotateY(Math.PI));
+      poles.push(new THREE.BoxGeometry(0.6, 12, 0.6).translate(q.x, 6, -q.y));
+      sign(list, 9, 2.4, q.x, 12.5, -q.y, q.x - b.vx * 10 + b.ux * 4, -(q.y - b.vy * 10 + b.uy * 4));
     }
   }
+  const add = (geos: THREE.BufferGeometry[], material: THREE.Material) => {
+    const mesh = new THREE.Mesh(mergeGeometries(geos), material);
+    for (const g of geos) g.dispose();
+    mesh.matrixAutoUpdate = mesh.matrixWorldAutoUpdate = false;
+    group.add(mesh);
+  };
+  for (const [key, geos] of faces) add(geos, signMaterials.get(key)!);
+  if (poles.length) add(poles, poleMaterial);
   return group;
 }
