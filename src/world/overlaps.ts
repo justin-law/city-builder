@@ -27,7 +27,7 @@ function roadUnder(net: RoadNetwork, p: V2, tg: V2, lv: number, near: RSeg[], sk
     if (h.d > Math.max(2, net.halfWidth(s) - 1)) continue;
     const st = tangent(c, h.t), l = Math.hypot(st.x, st.y) * Math.hypot(tg.x, tg.y) || 1, dot = (st.x * tg.x + st.y * tg.y) / l;
     if (Math.abs(dot) < 0.97) continue; // (crossing it, not running along it)
-    if (Math.abs(net.levelAt(s, h.t) - lv) > 0.3) continue;
+    if (Math.abs(net.levelAt(s, h.t, false) - lv) > 0.3) continue; // (by its own height, not a bridge's climb: a deck stacked over a bridge is not on it)
     return { seg: s, t: h.t, same: dot > 0 };
   }
   return null;

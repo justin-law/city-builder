@@ -46,6 +46,12 @@ export interface RSeg {
   port?: { a?: V2; b?: V2 };
   /** Online: the player who built it (they may remove it again wherever it runs). */
   owner?: string;
+  /**
+   * A stacked road's upper deck: 1 for the second deck, 2 for the third (the bottom deck has none). Each deck
+   * is a road of its own at its own height; this only says another deck of the same road runs under it, so it
+   * stands on bents either side of the deck below rather than a pier through it, and rises with it over water.
+   */
+  deck?: number;
   /** Only in what the simulation is sent: in a district with traffic calming (30 km/h), or with a heavy traffic ban. */
   calm?: boolean;
   noTrucks?: boolean;
@@ -96,7 +102,8 @@ export class RoadNetwork {
     }
     if (!deck || (!s.bridge && !s.tunnel)) return base;
     const len = cubicLength(this.cubic(s));
-    return base + (s.tunnel ? tunnelDip(t, len, tunnelPortal(this.segsAt(s.a)), tunnelPortal(this.segsAt(s.b))) : bridgeLift(s.bridge!, base * LEVEL_H, t, len)) / LEVEL_H;
+    // (a stacked road's upper decks rise over water with the deck under them: lifted as much as the bottom one is)
+    return base + (s.tunnel ? tunnelDip(t, len, tunnelPortal(this.segsAt(s.a)), tunnelPortal(this.segsAt(s.b))) : bridgeLift(s.bridge!, (base - (s.deck ?? 0)) * LEVEL_H, t, len)) / LEVEL_H;
   }
 
   segsAt(nodeId: number): RSeg[] {
@@ -231,6 +238,7 @@ export class RoadNetwork {
     // (each half keeps the offset start or end it has; the new middle node is where the curve really is)
     if (s.port?.a) L.port = { a: s.port.a };
     if (s.port?.b) Rg.port = { b: s.port.b };
+    if (s.deck) L.deck = Rg.deck = s.deck;
     return mid;
   }
 
@@ -298,23 +306,26 @@ export class RoadNetwork {
     this.version++;
   }
 
-  /** Snap a point to an existing node, else split a segment there, else make a new node. */
-  resolve(p: V2, level: number, snap = SNAP): RNode {
-    const n = this.nearestNode(p, snap, level) ?? this.nearestNode(p, snap * 0.6);
+  /**
+   * Snap a point to an existing node, else split a segment there, else make a new node. `strict`: join only
+   * what is at this height (a stacked road's decks, each of which must not dive to meet the one under it).
+   */
+  resolve(p: V2, level: number, snap = SNAP, strict = false): RNode {
+    const n = this.nearestNode(p, snap, level) ?? (strict ? null : this.nearestNode(p, snap * 0.6));
     if (n) return n;
     // Prefer a road at the same height; otherwise join one at any height (ramps climb to meet it).
     const same = this.nearestSeg(p, 0, (s) => Math.abs(this.levelAt(s, closestT(this.cubic(s), p)) - level) < LEVEL_TOL);
-    const hit = same ?? this.nearestSeg(p, 0);
+    const hit = same ?? (strict ? null : this.nearestSeg(p, 0));
     if (hit && dist(hit.pt, p) < this.halfWidth(hit.seg) + 1) return this.splitSeg(hit.seg.id, hit.t);
     return this.addNode(p, level);
   }
 
   /** The height of whatever a new road ending at p would join (see resolve), or `level` if it would join nothing. */
-  levelNear(p: V2, level: number, snap = SNAP): number {
-    const n = this.nearestNode(p, snap, level) ?? this.nearestNode(p, snap * 0.6);
+  levelNear(p: V2, level: number, snap = SNAP, strict = false): number {
+    const n = this.nearestNode(p, snap, level) ?? (strict ? null : this.nearestNode(p, snap * 0.6));
     if (n) return n.level;
     const same = this.nearestSeg(p, 0, (s) => Math.abs(this.levelAt(s, closestT(this.cubic(s), p)) - level) < LEVEL_TOL);
-    const hit = same ?? this.nearestSeg(p, 0);
+    const hit = same ?? (strict ? null : this.nearestSeg(p, 0));
     return hit && dist(hit.pt, p) < this.halfWidth(hit.seg) + 1 ? this.levelAt(hit.seg, hit.t, false) : level;
   }
 
@@ -326,12 +337,13 @@ export class RoadNetwork {
   /**
    * Add a road along curve c. Crossings at the same height become junctions. Returns new segment ids.
    * Options: a different height at the end, and "free" ends that only join a node already at that exact
-   * spot (used for the inner points of ramps, which must not attach to roads they pass over).
+   * spot (used for the inner points of ramps, which must not attach to roads they pass over). `strict` ends
+   * join only roads at their own height, and `deck` marks a stacked road's upper deck (see RSeg.deck).
    */
-  addRoad(c: Cubic, type: RoadTypeId, level: number, lanes = ROAD_TYPES[type].lanes, opts: { levelEnd?: number; freeStart?: boolean; freeEnd?: boolean; tunnel?: boolean; noJunction?: (s: RSeg) => boolean } = {}): number[] {
+  addRoad(c: Cubic, type: RoadTypeId, level: number, lanes = ROAD_TYPES[type].lanes, opts: { levelEnd?: number; freeStart?: boolean; freeEnd?: boolean; tunnel?: boolean; noJunction?: (s: RSeg) => boolean; strict?: boolean; deck?: number } = {}): number[] {
     const levelEnd = opts.levelEnd ?? level;
-    const a = opts.freeStart ? this.resolveFree(c.p0, level) : this.resolve(c.p0, level);
-    const b = opts.freeEnd ? this.resolveFree(c.p3, levelEnd) : this.resolve(c.p3, levelEnd);
+    const a = opts.freeStart ? this.resolveFree(c.p0, level) : this.resolve(c.p0, level, SNAP, opts.strict);
+    const b = opts.freeEnd ? this.resolveFree(c.p3, levelEnd) : this.resolve(c.p3, levelEnd, SNAP, opts.strict);
     if (a.id === b.id) return [];
     let rest: Cubic = { p0: { x: a.x, y: a.y }, p1: c.p1, p2: c.p2, p3: { x: b.x, y: b.y } };
     let start = a;
@@ -349,6 +361,7 @@ export class RoadNetwork {
       rest = r;
     }
     out.push(this.addSeg(start.id, b.id, rest, type, lanes, undefined, opts.tunnel).id);
+    if (opts.deck) for (const id of out) this.segs.get(id)!.deck = opts.deck;
     this.version++;
     return out;
   }

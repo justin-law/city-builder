@@ -5,7 +5,7 @@ import { seaRoute } from './outside';
 import { onHill } from './hills';
 import { add, bez, dist, mul, right, tangent, type Cubic, type V2 } from '../net/geometry';
 import type { RoadNetwork, RSeg } from '../net/network';
-import { ROAD_TYPES } from '../net/roadTypes';
+import { hasAccess } from '../net/roadTypes';
 import { fillLot } from './lotfill';
 import { cemeteryLayout, fireLayout, hospitalLayout, policeLayout } from './layouts/civic';
 import { AWNINGS, BRICK, canopy, COPING, CORNICE, dock, FENCE, FRONT_DOORS, GARAGE_DOOR, HOUSE_COLORS, laneSpot, localPoint, localSpace, parkCars, POOL, REAL_ROOFS, REAL_WALLS, ROOF_COLORS, stallRows, turn, underground } from './layoutParts';
@@ -1386,7 +1386,7 @@ export function reattach(net: RoadNetwork, buildings: Iterable<Building>): void 
     const a = b.access;
     if (a && net.segs.has(a.seg)) continue; // still attached to an unchanged road
     const probe = a ? { x: a.x, y: a.y } : localPoint(b, 0, -2);
-    const hit = net.nearestSeg(probe, 3, (s) => ROAD_TYPES[s.type].access);
+    const hit = net.nearestSeg(probe, 3, (s) => hasAccess(s));
     if (!hit) { b.access = null; continue; }
     const c = net.cubic(hit.seg);
     const front = localPoint(b, 0, 5);

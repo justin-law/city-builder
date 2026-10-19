@@ -103,6 +103,14 @@ export class TrafficSim {
   taxis = 0;
   /** Rides per line since the world was set. */
   lineRides = new Int32Array(0);
+  /** Rides per line during the current game day. */
+  lineRidesToday = new Int32Array(0);
+  /** Rides per line during the last whole game day, or -1 before the line has run one. */
+  lineRidesDay = new Int32Array(0);
+  /** Whether each line has counted the current day from its start (a line added mid-day has not). */
+  private lineWholeDay = new Uint8Array(0);
+  /** Route ids of the lines the daily counts above belong to. */
+  private lineDayIds: number[] = [];
   private key: string[] = [];
   /** Where each fleet ends in the numbering of vehicles (see fleets.ts). */
   fleetEnds: number[] = new Array(N_FLEETS).fill(0);
@@ -298,6 +306,7 @@ export class TrafficSim {
     this.lines = [...lines.filter((l) => !l.tram && !l.metro), ...lines.filter((l) => l.tram && !l.metro), ...lines.filter((l) => l.metro)];
     // (rides so far, by line: kept when the world is re-sent, which happens whenever anything is built)
     this.lineRides = Int32Array.from(this.lines, (l) => this.rideTotals.get(l.id) ?? 0);
+    this.carryLineDays();
     this.kindLists.clear();
     this.terminals = null;
     // The supply chain: rail lines run off the map where a station is near a rail link at the edge.
@@ -1249,6 +1258,7 @@ export class TrafficSim {
     this.gameTime += dt * CLOCK_SCALE;
     const day = Math.floor(this.gameTime / 86400);
     if (day !== this.lastDay) {
+      this.rollLineDays(this.lastDay >= 0);
       this.lastDay = day;
       this.tripsToday = 0;
       this.myTrips.fill(0);
@@ -1703,6 +1713,32 @@ export class TrafficSim {
     return this.lines.map((l) => l.id);
   }
 
+  /** Keep each line's daily ride counts across a change of world, matched by route id. */
+  private carryLineDays(): void {
+    const old = new Map(this.lineDayIds.map((id, k) => [id, k]));
+    const today = this.lineRidesToday, day = this.lineRidesDay, whole = this.lineWholeDay, n = this.lines.length;
+    this.lineRidesToday = new Int32Array(n);
+    this.lineRidesDay = new Int32Array(n).fill(-1);
+    this.lineWholeDay = new Uint8Array(n);
+    this.lineDayIds = this.lineIds();
+    this.lineDayIds.forEach((id, k) => {
+      const o = old.get(id);
+      if (o === undefined) return;
+      this.lineRidesToday[k] = today[o];
+      this.lineRidesDay[k] = day[o];
+      this.lineWholeDay[k] = whole[o];
+    });
+  }
+
+  /** At midnight: the day just ended becomes each line's last whole day, if it counted all of it. */
+  private rollLineDays(wholeNext: boolean): void {
+    for (let li = 0; li < this.lines.length; li++) {
+      if (this.lineWholeDay[li]) this.lineRidesDay[li] = this.lineRidesToday[li];
+      this.lineRidesToday[li] = 0;
+      this.lineWholeDay[li] = wholeNext ? 1 : 0;
+    }
+  }
+
   private busGoals(i: number): Goal[] {
     const b = i - this.nPeople, l = this.lines[this.busLine[b]];
     return l.stops[this.busStop[b]].goals;
@@ -1864,6 +1900,7 @@ export class TrafficSim {
     this.rides++;
     if (this.rideFree[p]) { this.freeRides++; this.rideFree[p] = 0; }
     this.lineRides[li]++;
+    this.lineRidesToday[li]++;
     this.tripsToday++;
     if (b !== this.home[p] && b !== this.work[p]) this.visit(b);
     if (this.legs[p][this.leg[p]]?.away) this.supply.travel(b);

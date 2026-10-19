@@ -67,6 +67,8 @@ export interface SaveData {
   economy: ReturnType<World['economy']['save']>;
   career: ReturnType<Career['save']> | null;
   growth: ReturnType<World['growth']['save']>;
+  /** What the player called it (a save the game made by itself has none). */
+  name?: string;
 }
 
 export function toSave(w: World, mode: string, clock: number): SaveData {
@@ -97,47 +99,103 @@ export function fromSave(d: SaveData, w: World): void {
   if (d.career) { w.career = new Career(d.career.start); w.career.load(d.career); }
 }
 
+// ------------------------------------------------------------------ what a save is called
+
+/** What each mode is called on the menus. */
+export const MODE_NAMES: Record<string, string> = { sandbox: 'Sprawlville', model: 'Model City', moses: 'Master Builder', blank: 'Blank map', region: 'The Region', nyc: 'New York', tutorial: 'Tutorial town' };
+
+/** The slots the game fills by itself, and what they are called. Every other slot is one the player named. */
+export const AUTO_SLOTS: Record<string, string> = { resume: 'Last played', autosave: 'Autosave', manual: 'Saved game', import: 'Imported city' };
+
+/** A save without its world: enough to list it. */
+export interface SaveInfo { slot: string; name: string; savedAt: number; mode: string; map: MapId; clock: number }
+
+/** "Sprawlville", or "Blank map · New York" for a mode played on a map other than its own. */
+export function worldName(mode: string, map: MapId): string {
+  const name = MODE_NAMES[mode] ?? mode;
+  return map === 'nyc' && mode !== 'nyc' ? `${name} · New York` : name;
+}
+
+export function infoOf(slot: string, d: SaveData): SaveInfo {
+  // (saves from before maps, version 8 and older, were all on the region)
+  return { slot, name: d.name || AUTO_SLOTS[slot] || slot, savedAt: d.savedAt, mode: d.mode, map: isMapId(d.map) ? d.map : 'region', clock: d.clock };
+}
+
+/** A fresh slot for a city the player saves under a name of their own. */
+export const newSlot = (): string => `city-${Date.now().toString(36)}`;
+
+/**
+ * A save file read back (an export, or anything else someone picks): checked and brought up to date, or an
+ * error that says what is wrong with it, so a bad file never gets as far as the loading screen.
+ */
+export function parseSave(text: string): SaveData {
+  let o: unknown;
+  try { o = JSON.parse(text); } catch { throw new Error('This file is not a One More Lane save (it is not JSON).'); }
+  const d = o as Partial<SaveData> | null;
+  if (!d || typeof d !== 'object' || typeof d.version !== 'number' || typeof d.mode !== 'string' || !d.net || !Array.isArray(d.buildings) || !d.world || !d.economy || !d.growth) throw new Error('This file is not a One More Lane save.');
+  migrate(d as SaveData);
+  if (!isMapId(d.map)) throw new Error(`This save is on a map this build does not know (${String(d.map)}).`);
+  return d as SaveData;
+}
+
 // ------------------------------------------------------------------ browser storage (IndexedDB)
 
-const DB = 'one-more-lane', STORE = 'saves';
+/** Saves in one store; in the other, what each is called and when it was saved, so listing them never reads a whole city. */
+const DB = 'one-more-lane', STORE = 'saves', META = 'meta';
 
 function open(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
-    const r = indexedDB.open(DB, 1);
-    r.onupgradeneeded = () => r.result.createObjectStore(STORE);
+    const r = indexedDB.open(DB, 2);
+    r.onupgradeneeded = () => {
+      const db = r.result;
+      if (!db.objectStoreNames.contains(STORE)) db.createObjectStore(STORE);
+      if (!db.objectStoreNames.contains(META)) db.createObjectStore(META); // (version 2: saves made before are described the first time they are listed)
+    };
     r.onsuccess = () => resolve(r.result);
     r.onerror = () => reject(r.error);
   });
 }
 
-export async function putSave(slot: string, d: SaveData): Promise<void> {
+/** Run one transaction over both stores and wait for it to finish. */
+async function inTx<T>(mode: IDBTransactionMode, work: (saves: IDBObjectStore, meta: IDBObjectStore) => IDBRequest<T> | void): Promise<T | undefined> {
   const db = await open();
-  await new Promise<void>((resolve, reject) => {
-    const tx = db.transaction(STORE, 'readwrite');
-    tx.objectStore(STORE).put(d, slot);
-    tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error);
-  });
-  db.close();
+  try {
+    return await new Promise<T | undefined>((resolve, reject) => {
+      const tx = db.transaction([STORE, META], mode);
+      const r = work(tx.objectStore(STORE), tx.objectStore(META));
+      tx.oncomplete = () => resolve(r ? r.result : undefined);
+      tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(tx.error ?? new Error('The browser would not store the save (is it out of space?).'));
+    });
+  } finally { db.close(); }
+}
+
+export async function putSave(slot: string, d: SaveData): Promise<void> {
+  await inTx('readwrite', (saves, meta) => { saves.put(d, slot); meta.put(infoOf(slot, d), slot); });
 }
 
 export async function getSave(slot: string): Promise<SaveData | null> {
-  const db = await open();
-  const d = await new Promise<SaveData | null>((resolve, reject) => {
-    const r = db.transaction(STORE).objectStore(STORE).get(slot);
-    r.onsuccess = () => resolve((r.result as SaveData) ?? null);
-    r.onerror = () => reject(r.error);
-  });
-  db.close();
-  return d;
+  return ((await inTx('readonly', (saves) => saves.get(slot))) as SaveData | undefined) ?? null;
 }
 
-/** Saved slots with when they were saved. */
-export async function listSaves(): Promise<{ slot: string; savedAt: number; mode: string; clock: number }[]> {
-  const out: { slot: string; savedAt: number; mode: string; clock: number }[] = [];
-  for (const slot of ['autosave', 'manual']) {
+export async function deleteSave(slot: string): Promise<void> {
+  await inTx('readwrite', (saves, meta) => { saves.delete(slot); meta.delete(slot); });
+}
+
+/** Every save in this browser, the latest first. */
+export async function listSaves(): Promise<SaveInfo[]> {
+  const infos = ((await inTx('readonly', (_s, meta) => meta.getAll())) ?? []) as SaveInfo[];
+  const keys = ((await inTx('readonly', (saves) => saves.getAllKeys())) ?? []).map(String);
+  const known = new Set(infos.map((i) => i.slot));
+  for (const slot of keys) {
+    if (known.has(slot)) continue;
+    // (saved before the list was kept: read it once and describe it)
     const d = await getSave(slot).catch(() => null);
-    if (d) out.push({ slot, savedAt: d.savedAt, mode: d.mode, clock: d.clock });
+    if (!d) continue;
+    const info = infoOf(slot, d);
+    infos.push(info);
+    await inTx('readwrite', (_s, meta) => { meta.put(info, slot); }).catch(() => {});
   }
-  return out;
+  const live = new Set(keys);
+  return infos.filter((i) => live.has(i.slot)).sort((a, b) => b.savedAt - a.savedAt);
 }
