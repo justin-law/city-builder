@@ -205,7 +205,7 @@ export class Hud {
         this.onMessage(e.unlimited ? 'Unlimited money: build whatever you like.' : `Back on a budget: $${fmt(e.cash)} in the treasury.`);
         void this.newGameMenu(this.menuPage);
       }
-      if (t.closest('[data-picture]')) { this.sharp?.(true); void this.newGameMenu(this.menuPage); }
+      if (t.closest('[data-picture]')) { this.graphics?.(true); void this.newGameMenu(this.menuPage); }
       if (t.closest('[data-leave]')) location.search = '';
       if (t.closest('[data-signout]')) this.signOut?.();
       if (t.closest('[data-close]')) $('modal').classList.add('hidden');
@@ -336,8 +336,8 @@ export class Hud {
     el.classList.toggle('hidden', !html);
   }
 
-  /** Is the picture in sharp mode? Called with true, switches it first (set by main). */
-  sharp: ((toggle?: boolean) => boolean) | null = null;
+  /** The graphics level (see View.graphics). Called with true, steps to the next one first (set by main). */
+  graphics: ((next?: boolean) => 'high' | 'medium' | 'low') | null = null;
   /** Zoom the camera about the middle of the screen (set by main). */
   zoom: ((factor: number) => void) | null = null;
 
@@ -894,7 +894,8 @@ export class Hud {
   async newGameMenu(page: Hud['menuPage'] = 'main'): Promise<void> {
     this.menuPage = page;
     const card = $('modalCard'), online = !!this.money || !!this.tools.remote;
-    const picture = `<button data-picture><b>Graphics: ${this.sharp?.() ? 'sharp' : 'fast'}</b><span>Sharp smooths every edge. Fast is for phones and slower graphics cards.</span></button>`;
+    const g = this.graphics?.() ?? 'high';
+    const picture = `<button data-picture><b>Graphics: ${{ high: 'High', medium: 'Medium', low: 'Low' }[g]}</b><span>${{ high: 'Sharp: every edge smoothed. Click for Medium, then Low.', medium: 'Screen resolution, with shadows. Click for Low.', low: 'Fastest: lower resolution, no shadows or streetlights, plainer trees, no people, smoke, ships or trains. Click for High.' }[g]}</span></button>`;
     const back = '<div class="acts" style="margin-top:12px"><button data-page="main">Back</button></div>';
     card.classList.toggle('slim', page === 'main');
     if (page === 'main') {

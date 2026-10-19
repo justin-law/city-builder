@@ -12,6 +12,12 @@ export const PITCH_MIN = THREE.MathUtils.degToRad(12), PITCH_MAX = THREE.MathUti
  * Renderer, scene and an orthographic "SimCity" camera. Renders on demand:
  * call invalidate() when something changed; the loop skips idle frames.
  */
+/** How much the picture costs to draw (see View.graphics). */
+export type Graphics = 'high' | 'medium' | 'low';
+export const GRAPHICS: Graphics[] = ['high', 'medium', 'low'];
+/** Rendered pixels per screen pixel, each way, at Low. */
+const LOW_SCALE = 0.75;
+
 export class View {
   readonly renderer: THREE.WebGLRenderer;
   readonly scene = new THREE.Scene();
@@ -25,10 +31,15 @@ export class View {
   private needsRender = true;
   private raycaster = new THREE.Raycaster();
   /**
-   * Render at twice the screen's resolution (or more) and let the browser filter the picture down: smooth edges
-   * without MSAA. Off draws one rendered pixel per screen pixel, for slow graphics hardware.
+   * How much the picture costs to draw. High renders at twice the screen's resolution (or more) and lets the
+   * browser filter the picture down: smooth edges without MSAA. Medium draws one rendered pixel per screen pixel.
+   * Low draws three for every four, with a plainer final pass (and main.ts leaves out the shadows and the
+   * scenery that is only there for the look): for phones and slow graphics hardware.
    */
-  sharp = true;
+  graphics: Graphics = 'high';
+  /** The level has changed (main.ts shows or hides what each level draws). */
+  onGraphics?: (g: Graphics) => void;
+  get sharp(): boolean { return this.graphics === 'high'; }
   private target_ = new THREE.WebGLRenderTarget(1, 1, { depthBuffer: true, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter });
   /** The final pass (its uniforms are the colour grade, haze and shadow tint; daylight.ts sets them). */
   readonly post = postMaterial();
@@ -75,10 +86,12 @@ export class View {
 
   resize(): void {
     // Sharp: two rendered pixels per screen pixel each way (more on dense displays), capped at about 9 million pixels.
-    const px = Math.max(1, this.host.clientWidth * this.host.clientHeight);
-    const k = this.sharp ? Math.max(1, Math.min(Math.max(2, window.devicePixelRatio || 1), Math.sqrt(9e6 / px))) : 1;
+    // (the size is read here, as the page lays out, and kept: read every frame, it made the browser lay out the whole page again whenever the panels had changed)
+    this.hostW = this.host.clientWidth; this.hostH = this.host.clientHeight;
+    const px = Math.max(1, this.hostW * this.hostH);
+    const k = this.graphics === 'high' ? Math.max(1, Math.min(Math.max(2, window.devicePixelRatio || 1), Math.sqrt(9e6 / px))) : this.graphics === 'medium' ? 1 : LOW_SCALE;
     this.css = 1 / k;
-    const w = Math.max(1, Math.round(this.host.clientWidth * k)), h = Math.max(1, Math.round(this.host.clientHeight * k));
+    const w = Math.max(1, Math.round(this.hostW * k)), h = Math.max(1, Math.round(this.hostH * k));
     this.renderer.setSize(w, h, false);
     this.target_.setSize(w, h);
     this.post.uniforms.uTexel.value.set(1 / w, 1 / h);
@@ -86,16 +99,31 @@ export class View {
     this.updateCamera();
   }
 
+  /** The size of the view on the page (CSS pixels), as of the last resize. */
+  private hostW = 0;
+  private hostH = 0;
+
   /** Screen (CSS) pixels per rendered pixel right now. */
   private css = 0.5;
 
-  setSharp(on: boolean): void {
-    this.sharp = on;
+  setGraphics(g: Graphics): void {
+    this.graphics = g;
+    // (Low: no soft shadow edges or corner shading in the last pass, which reads the picture ten times a pixel)
+    if (g === 'low') this.post.defines.CHEAP = ''; else delete this.post.defines.CHEAP;
+    this.post.needsUpdate = true;
     this.resize();
+    this.onGraphics?.(g);
+    this.invalidate();
+  }
+
+  /** The next level down (P, or the button in Settings): High, Medium, Low, and back to High. */
+  nextGraphics(): Graphics {
+    this.setGraphics(GRAPHICS[(GRAPHICS.indexOf(this.graphics) + 1) % GRAPHICS.length]);
+    return this.graphics;
   }
 
   updateCamera(): void {
-    const w = this.host.clientWidth || 1, h = this.host.clientHeight || 1;
+    const w = this.hostW || 1, h = this.hostH || 1;
     const aspect = w / h;
     this.camera.left = -this.zoom * aspect;
     this.camera.right = this.zoom * aspect;
@@ -129,12 +157,12 @@ export class View {
 
   /** Metres of ground across one screen (CSS) pixel. */
   get metresPerPixel(): number {
-    return (this.zoom * 2) / (this.host.clientHeight || 1);
+    return (this.zoom * 2) / (this.hostH || 1);
   }
 
   /** The patch of ground on screen, as a bounding box (2D, y north). */
   groundBounds(): { x0: number; x1: number; y0: number; y1: number } {
-    const aspect = (this.host.clientWidth || 1) / (this.host.clientHeight || 1);
+    const aspect = (this.hostW || 1) / (this.hostH || 1);
     const { rx, ry, fx, fy } = this.axes();
     const a = this.zoom * aspect, b = this.zoom / Math.sin(this.pitch);
     const dx = Math.abs(rx) * a + Math.abs(fx) * b, dy = Math.abs(ry) * a + Math.abs(fy) * b;
@@ -154,7 +182,7 @@ export class View {
 
   /** Pan by a screen-space delta in pixels. */
   pan(dx: number, dy: number): void {
-    const h = this.host.clientHeight || 1;
+    const h = this.hostH || 1;
     const mPerPx = (this.zoom * 2) / h;
     const { rx, ry, fx, fy } = this.axes();
     const k = 1 / Math.sin(this.pitch);

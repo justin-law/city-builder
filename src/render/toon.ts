@@ -228,6 +228,8 @@ export function postMaterial(): THREE.ShaderMaterial {
       void main() {
         vec4 t = texture2D(tColor, vUv);
         vec3 c = t.rgb;
+        float z = d(vec2(0.0));
+      #ifndef CHEAP
         // Ground shadows: alpha is 0 where one falls. Soften the edge over about a screen pixel.
         vec2 s = uPx * uTexel;
         float lit = (t.a * 2.0 + texture2D(tColor, vUv + vec2(s.x, 0.0)).a + texture2D(tColor, vUv - vec2(s.x, 0.0)).a
@@ -235,9 +237,10 @@ export function postMaterial(): THREE.ShaderMaterial {
         c *= mix(uShadow, vec3(1.0), lit);
         // Contact shading: darken concave corners (where a wall meets the ground) and just behind silhouettes.
         // Second difference of depth: flat and sloped surfaces cancel out, corners don't.
-        float R = 3.0 * uPx, z = d(vec2(0.0));
+        float R = 3.0 * uPx;
         float cav = max(0.0, 2.0 * z - d(vec2(-R, 0.0)) - d(vec2(R, 0.0))) + max(0.0, 2.0 * z - d(vec2(0.0, -R)) - d(vec2(0.0, R)));
         c *= 1.0 - uAO * clamp(cav / (uEdge * R * 2.0), 0.0, 1.0);
+      #endif
 
         c = pow(max(c, vec3(0.0)), vec3(1.0 / 2.2)); // the scene renders in linear colour; the screen wants sRGB
         // Grade: saturation, contrast, brightness.

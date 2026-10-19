@@ -474,9 +474,12 @@ export class Trees {
    * that has come into view (a few per call, or all of them with `all`).
    * Returns true if the picture changed.
    */
+  /** Only ever the one-shape trees (Low graphics). */
+  cheap = false;
+
   frame(view: { metresPerPixel: number; groundBounds(): { x0: number; x1: number; y0: number; y1: number } }, all = false): boolean {
     const mpp = view.metresPerPixel;
-    const near = mpp < NEAR, shown = mpp < HIDE, shade = mpp < HIDE_SHADOWS;
+    const near = mpp < NEAR && !this.cheap, shown = mpp < HIDE, shade = mpp < HIDE_SHADOWS;
     let changed = this.near.visible !== near || this.far.visible !== (shown && !near) || this.farShadows.visible !== (shade && !near);
     this.near.visible = this.nearShadows.visible = near;
     this.far.visible = shown && !near;

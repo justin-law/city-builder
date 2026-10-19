@@ -21,7 +21,7 @@ const GROUPS: { name: string; keys: Key[] }[] = [
     { keys: 'Z', what: 'Zoning view on or off' },
     { keys: 'I', what: 'Income view on or off: where each income band lives' },
     { keys: 'M', what: 'Bigger or smaller region map' },
-    { keys: 'P', what: 'Sharp or fast picture' },
+    { keys: 'P', what: 'Graphics: high, medium or low' },
     { keys: 'T', what: 'Day and night, always day, always night' },
     { keys: 'U', what: 'Next look for homes and shops (architecture theme)' },
   ] },

@@ -336,7 +336,23 @@ const tools = new Tools(world, view, {
 const hud = new Hud(world, tools, (s) => send({ type: 'speed', speed: s }), (v) => setMapView(v));
 hud.bindRoadOpts();
 hud.zoom = (f) => { view.zoomAt(f, window.innerWidth / 2, window.innerHeight / 2); tools.refresh(); };
-hud.sharp = (toggle) => { if (toggle) view.setSharp(!view.sharp); return view.sharp; };
+hud.graphics = (next) => (next ? view.nextGraphics() : view.graphics);
+// Graphics (P, or Settings): High, Medium or Low (see View.graphics), remembered in this browser. Phones start on Low.
+// Low leaves out the ground shadows and what is only there for the look: streetlights, people on the sidewalks,
+// smoke, ships, planes and trains, rooftop signs and lane lines; trees are the one-shape kind, cars the plainest.
+let low = false;
+view.onGraphics = (g) => {
+  low = g === 'low';
+  shadows.visible = !low;
+  for (const o of [streetlights.group, life.group, freight.group, signs]) o.visible = !low;
+  trees.cheap = low;
+  try { localStorage.setItem('graphics', g); } catch { /* (no storage) */ }
+};
+{
+  let g: string | null = null;
+  try { g = localStorage.getItem('graphics'); } catch { /* (no storage) */ }
+  view.setGraphics(g === 'high' || g === 'medium' || g === 'low' ? g : matchMedia('(pointer: coarse)').matches ? 'low' : 'high');
+}
 const minimap = new Minimap(document.getElementById('minimap') as HTMLCanvasElement, world, view, () => tools.refresh());
 // The map of the region in three sizes (the button beside it, or M), remembered between visits.
 const MAP_SIZES = [176, 280, 420];
@@ -554,6 +570,7 @@ world.onChange = () => {
     view.scene.remove(signs);
     disposeTree(signs, false);
     signs = buildSigns(world.buildings.values());
+    signs.visible = !low;
     view.scene.add(signs);
   }
   if (roadsMoved) streetlights.update(snap);
@@ -958,19 +975,21 @@ function frame(now: number) {
   const moving = cars.tick(now);
   for (const f of fleets) if (f !== cars) f.tick(now);
   const detail = view.zoom > 1200 ? 2 : view.zoom > 450 ? 1 : 0; // from far away wheels, then cabins, are smaller than a pixel
-  for (const f of fleets) f.setDetail(detail);
+  for (const f of fleets) f.setDetail(low ? 2 : detail);
   water.scale.y = Math.max(1, view.zoom / 500); // the depth bands sit millimetres apart: spread them when seen from far away, or they flicker
   drawPlots();
   if (waterMesh.frame(view)) view.invalidate(); // builds the water tiles coming into view, or shows the whole map's from far away
   const far = view.metresPerPixel > 5; // (lane lines and ground shadows are under a pixel: fewer draws over a big map)
-  if (roads.far(far) || lots.far(far)) view.invalidate();
+  if (roads.far(far || low) || lots.far(far || low)) view.invalidate(); // (Low: no lane lines, as from far away)
   if (LAZY && nearView()) view.invalidate();
   if (trees.frame(view)) view.invalidate(); // plants the tiles coming into view and picks the detail for this zoom
   if (daylight.update(clockNow(), view.post.uniforms, view.renderer)) view.invalidate();
   if (SHADOW.uLight.value.distanceToSquared(sunAt) > 1e-5) { sunAt.copy(SHADOW.uLight.value); roads.sun(sunAt); lots.sun(sunAt); } // (the shadows' bounds follow the sun)
-  streetlights.frame(view.zoom);
-  life.frame(dt, moving, view.zoom);
-  freight.frame(dt, moving, view.zoom);
+  if (!low) {
+    streetlights.frame(view.zoom);
+    life.frame(dt, moving, view.zoom);
+    freight.frame(dt, moving, view.zoom);
+  }
   const wrecking = demolitions.tick(now);
   const building = constructions.tick(now);
   // Cars moving on their own are drawn at most about 60 times a second (a 144 Hz screen drew every frame of the

@@ -29,6 +29,9 @@ import { checkMovements } from '../net/movements';
 import type { View } from '../render/view';
 import { keyPan, PAN_KEYS, typingIn } from './keyPan';
 
+/** What P says as it steps through the graphics levels (see View.graphics). */
+const GRAPHICS_SAY = { high: 'Graphics: high (sharp, smooth edges)', medium: 'Graphics: medium (screen resolution)', low: 'Graphics: low (fastest: no shadows, plain scenery)' } as const;
+
 export type JunctionTool = 'signal' | 'priority' | 'stop' | 'roundabout' | 'bigRoundabout';
 export type ToolId = 'inspect' | 'fill' | 'dig' | 'raise' | 'lower' | 'plant' | 'district' | 'road' | 'interchange' | 'connect' | 'busRoute' | 'tramRoute' | 'metroLine' | 'railLine' | 'stopAdd' | 'stopRemove' | 'addLane' | 'removeLane' | 'oneWay' | 'bulldoze' | 'subdivide' | 'zone' | 'claim' | JunctionTool | BuildingKind;
 export const JUNCTION_TOOLS: Record<JunctionTool, { label: string; title: string }> = {
@@ -841,7 +844,7 @@ export class Tools {
     else if (k === 'o' && this.tool === 'road' && !ROAD_TYPES[this.roadType].oneWay) this.toggleOneSide();
     else if (k === 'g' && this.tool === 'road') { this.cycleBridge(); }
     else if (k === 'x' && this.tool === 'road') this.cycleDecks();
-    else if (k === 'p') { this.view.setSharp(!this.view.sharp); this.ev.onMessage(this.view.sharp ? 'Picture: sharp (smooth edges)' : 'Picture: fast (for slower graphics cards)'); }
+    else if (k === 'p') { const g = this.view.nextGraphics(); this.ev.onMessage(GRAPHICS_SAY[g]); }
     else if (k === 'q') this.view.rotate(Math.PI / 2); // quarter turns, like RCT
     else if (k === 'j' && !e.ctrlKey && !e.metaKey) this.tiltView(-1);
     else if (k === 'k' && !e.ctrlKey && !e.metaKey) this.tiltView(1);
