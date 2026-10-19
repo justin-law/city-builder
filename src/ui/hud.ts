@@ -573,6 +573,8 @@ export class Hud {
     $('brushSize').textContent = `${t.brush * 2} m`;
     $('levelLabel').textContent = t.level < 0 ? 'Tunnel' : LEVEL_NAMES[t.level];
     $('bridgeLabel').textContent = t.bridge === 'auto' ? 'Auto' : BRIDGES[t.bridge].name;
+    $('decksLabel').textContent = t.decks === 1 ? 'Single' : t.decks === 2 ? 'Double' : 'Triple';
+    $('decksBtn').classList.toggle('on', t.decks > 1);
   };
 
   bindRoadOpts(): void {
@@ -581,6 +583,7 @@ export class Hud {
     $('levelUp').addEventListener('click', () => { t.level = Math.min(MAX_LEVEL, t.level + 1); this.onToolChange(); });
     $('levelDown').addEventListener('click', () => { t.level = Math.max(-1, t.level - 1); this.onToolChange(); });
     $('bridgeBtn').addEventListener('click', () => t.cycleBridge());
+    $('decksBtn').addEventListener('click', () => t.cycleDecks());
     $('ixFlip').addEventListener('click', () => t.flipInterchange());
     $('rampBtn').addEventListener('click', () => t.setRampLanes(t.rampLanes === 1 ? 2 : 1));
     $('sideBtn').addEventListener('click', () => t.toggleOneSide());

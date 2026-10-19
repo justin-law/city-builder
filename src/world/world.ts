@@ -1,7 +1,7 @@
 import { ZONING_RULES, type ZoningRules } from './rules';
 import { bez, closest, curveIntersections, dist, offsetCubic, reverse, splitByTurn, tangent, right, type Cubic, type V2 } from '../net/geometry';
 import { RoadNetwork, type JunctionControl, type RNode, type RSeg } from '../net/network';
-import { ROAD_TYPES, highwaySpacing, type RoadTypeId } from '../net/roadTypes';
+import { hasAccess, ROAD_TYPES, highwaySpacing, type RoadTypeId } from '../net/roadTypes';
 import { indexNet, sampleShape, segShape } from '../net/shape';
 import type { WorldData } from '../sim/traffic';
 import { buildInterchange, fitInterchange, planInterchange, withRampLanes, type Fit, type InterchangeKind, type Plan } from './interchange';
@@ -31,6 +31,12 @@ import { planBuildingFacing } from './buildings';
 import { stationSite } from './trams';
 import { KINDS, blocked, isParking, lotCorners, lotGap, padBetween, PARKING_REACH, planBuilding, reattach, ROADLESS, siteError, damSiteNear, farmScale, portRoute, type Building, type BuildingKind } from './buildings';
 import { customOutsideLinks, outsideLinks, setOutsideLinks, type OutsideLink } from './outside';
+
+/** Building one deck of a stacked road (see World.addStacked): which deck, and the pieces of the decks built so far. */
+export interface StackDeck {
+  index: number;
+  siblings: Set<number>;
+}
 
 export interface BusRoute {
   id: number;
@@ -183,7 +189,7 @@ export class World {
 
   /** Add a road; highways become two one-way carriageways either side of the drawn line. */
   /** Add a road. Level -1 means a tunnel: a ground-level road that dips underground between portals. */
-  addRoad(c: Cubic, type: RoadTypeId, level: number, bridge: BridgeChoice = 'auto', single = false): number[] {
+  addRoad(c: Cubic, type: RoadTypeId, level: number, bridge: BridgeChoice = 'auto', single = false, deck?: StackDeck): number[] {
     // Drawn along a road that is already there: the two are merged. Where the road there is a smaller kind it
     // becomes the kind drawn; only the parts off it are built new, joined to it where they meet it (two roads in
     // one place looked like one and drove like two).
@@ -194,13 +200,15 @@ export class World {
         this.lastMerged = convertAlong(this.net, c, level, type);
         const ids: number[] = [];
         this.alongChecked = true;
-        try { for (const [a, b] of parts) ids.push(...this.addRoad(subCurve(c, a, b), type, level, bridge, single)); } finally { this.alongChecked = false; }
+        try { for (const [a, b] of parts) ids.push(...this.addRoad(subCurve(c, a, b), type, level, bridge, single, deck)); } finally { this.alongChecked = false; }
         return ids;
       }
     }
     const before = new Set(this.net.segs.keys());
     const tunnel = level < 0, lv = Math.max(0, level), lanes = ROAD_TYPES[type].lanes;
-    const noJunction = (o: RSeg) => gradeSeparated(type, o.type);
+    // (a stacked road's decks never meet each other, wherever a bridge's climb brings them close)
+    const strict = !!deck, noJunction = (o: RSeg) => gradeSeparated(type, o.type) || !!deck?.siblings.has(o.id);
+    const netOpts = { tunnel, noJunction, strict, deck: deck?.index || undefined };
     // Where the road joins something at another height it climbs (or drops) to its own over a fitting distance,
     // not over however long its first piece happens to be.
     const run = (type === 'highway' ? 160 : 100), total = cubicLength(c);
@@ -210,17 +218,17 @@ export class World {
       return { cuts: [dIn, total - dOut].filter((d) => d > 15 && d < total - 15), at: (d: number) => Math.round((dIn > 0 && d < dIn ? from + ((lv - from) * d) / dIn : dOut > 0 && d > total - dOut ? to + ((lv - to) * Math.max(0, total - d)) / dOut : lv) * 1000) / 1000 };
     };
     if (type !== 'highway' || single) { // (single: one carriageway of highway, the way it was drawn)
-      const p = tunnel ? profile(lv, lv) : profile(this.net.levelNear(c.p0, lv), this.net.levelNear(c.p3, lv));
+      const p = tunnel ? profile(lv, lv) : profile(this.net.levelNear(c.p0, lv, undefined, strict), this.net.levelNear(c.p3, lv, undefined, strict));
       const table = arcTable(c), ts = [0, ...p.cuts.map((d) => tAtLength(table, d)), 1], ds = [0, ...p.cuts, total];
-      for (let k = 0; k < ts.length - 1; k++) this.net.addRoad(subCurve(c, ts[k], ts[k + 1]), type, tunnel ? lv : p.at(ds[k]), lanes, { levelEnd: tunnel ? lv : p.at(ds[k + 1]), tunnel, noJunction });
+      for (let k = 0; k < ts.length - 1; k++) this.net.addRoad(subCurve(c, ts[k], ts[k + 1]), type, tunnel ? lv : p.at(ds[k]), lanes, { ...netOpts, levelEnd: tunnel ? lv : p.at(ds[k + 1]) });
     } else {
       // Each carriageway goes in as a chain of short pieces: offsetting one long bend in a single curve is inaccurate.
-      const s = this.highwayEnd(c.p0), e = this.highwayEnd(c.p3);
+      const s = this.highwayEnd(c.p0, deck && lv), e = this.highwayEnd(c.p3, deck && lv);
       const p = tunnel ? profile(lv, lv) : profile(s ? s.arrive.level : lv, e ? e.depart.level : lv);
-      const [fwd, back, cum] = this.highwayCarriageways(c, p.cuts), n = fwd.length;
+      const [fwd, back, cum] = this.highwayCarriageways(c, p.cuts, deck && lv), n = fwd.length;
       const scale = total / (cum[n] || 1); // (the centreline may have been bent to meet an open end: measure along what was built)
-      fwd.forEach((piece, i) => this.net.addRoad(piece, type, p.at(cum[i] * scale), lanes, { levelEnd: p.at(cum[i + 1] * scale), tunnel, noJunction }));
-      back.forEach((piece, j) => this.net.addRoad(piece, type, p.at(cum[n - j] * scale), lanes, { levelEnd: p.at(cum[n - 1 - j] * scale), tunnel, noJunction }));
+      fwd.forEach((piece, i) => this.net.addRoad(piece, type, p.at(cum[i] * scale), lanes, { ...netOpts, levelEnd: p.at(cum[i + 1] * scale) }));
+      back.forEach((piece, j) => this.net.addRoad(piece, type, p.at(cum[n - j] * scale), lanes, { ...netOpts, levelEnd: p.at(cum[n - 1 - j] * scale) }));
     }
     if (!tunnel) this.spanWater([...this.net.segs.keys()].filter((id) => !before.has(id)), bridge);
     // A ramp drawn by hand onto a highway: its ends there become a speed-change lane and a gore (net/auxLanes).
@@ -240,14 +248,33 @@ export class World {
   }
 
   /**
+   * A stacked road: the same road on `decks` levels one above another from `level` up (2: a double-decker,
+   * 3: a triple-decker). Each deck is a road of its own, at its own height: it joins only roads at that height,
+   * at its ends and where it crosses them, so traffic on one deck stays on it until a ramp takes it to another
+   * (or to the ground). The decks above the bottom one are marked (RSeg.deck) so they stand on bents astride it.
+   */
+  addStacked(c: Cubic, type: RoadTypeId, level: number, decks: number, bridge: BridgeChoice = 'auto', single = false): number[] {
+    if (decks <= 1) return this.addRoad(c, type, level, bridge, single);
+    const siblings = new Set<number>(), ids: number[] = [];
+    let merged = 0;
+    for (let k = 0; k < decks; k++) {
+      for (const id of this.addRoad(c, type, level + k, bridge, single, { index: k, siblings })) { siblings.add(id); ids.push(id); }
+      merged += this.lastMerged;
+    }
+    this.lastMerged = merged;
+    return ids;
+  }
+
+  /**
    * An open end of an existing highway near p: the node where one carriageway
    * arrives and the node where the other departs.
    */
-  highwayEnd(p: V2): { arrive: RNode; depart: RNode; mid: V2; dir: V2 } | null {
+  highwayEnd(p: V2, level?: number): { arrive: RNode; depart: RNode; mid: V2; dir: V2 } | null {
     const gap = highwaySpacing(ROAD_TYPES.highway.lanes);
     const ends: { n: RNode; s: RSeg; arrive: boolean }[] = [];
     for (const n of this.net.nodes.values()) {
       if (Math.hypot(n.x - p.x, n.y - p.y) > gap * 2.2 + HIGHWAY_STAGGER) continue;
+      if (level !== undefined && Math.abs(n.level - level) > 0.4) continue; // (only ends at this height: a stacked road's decks)
       // (the end of a carriageway: one piece of highway, whatever ramps leave or join there)
       const at = this.net.segsAt(n.id), segs = at.filter((s) => s.type === 'highway');
       if (segs.length !== 1 || at.some((s) => s.type !== 'highway' && s.type !== 'ramp')) continue;
@@ -279,10 +306,10 @@ export class World {
    * ends at an existing highway's open end, each carriageway joins its own
    * direction there and the road carries straight on.
    */
-  highwayCarriageways(c: Cubic, cuts: number[] = []): [Cubic[], Cubic[], number[]] {
+  highwayCarriageways(c: Cubic, cuts: number[] = [], level?: number): [Cubic[], Cubic[], number[]] {
     const gap = highwaySpacing(ROAD_TYPES.highway.lanes) / 2;
     const L = Math.max(10, Math.hypot(c.p3.x - c.p0.x, c.p3.y - c.p0.y) / 3);
-    const s = this.highwayEnd(c.p0), e = this.highwayEnd(c.p3);
+    const s = this.highwayEnd(c.p0, level), e = this.highwayEnd(c.p3, level);
     const k = { ...c };
     // Start at an end: carry on in the old road's direction (traffic arriving there continues into the new road).
     if (s) { k.p0 = s.mid; k.p1 = { x: s.mid.x + s.dir.x * L, y: s.mid.y + s.dir.y * L }; }
@@ -849,7 +876,7 @@ export class World {
   /** `why`: what is wrong with the site itself, beyond something being in the way. */
   planAt(kind: BuildingKind, p: V2, seed = this.seed, snap = false): { b: Building; ok: boolean; why?: string } | null {
     const info = KINDS[kind];
-    const hit = this.net.nearestSeg(p, Math.max(info.d, 40), (s) => ROAD_TYPES[s.type].access);
+    const hit = this.net.nearestSeg(p, Math.max(info.d, 40), (s) => hasAccess(s));
     if (kind === 'hydro' && this.zoningRules === 'open') {
       // ('open' rules: a dam on a road along the bank if one fits there; if not, the nearest bank within 200 m,
       // turned to back onto the water, with no road needed)
@@ -948,7 +975,7 @@ export class World {
 
   /** Line both sides of an access road with houses. Returns how many were placed. */
   subdivide(seg: RSeg, sides: readonly (1 | -1)[] = [1, -1]): number {
-    if (!ROAD_TYPES[seg.type].access) return 0;
+    if (!hasAccess(seg)) return 0;
     const idx = indexNet(this.net.snapshot());
     const sh = segShape(idx, seg);
     const total = sampleShape(sh, 1).length;

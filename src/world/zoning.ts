@@ -1,7 +1,7 @@
 import { bigRoad, type ZoningRules } from './rules';
 import { cubicLength } from '../net/geometry';
 import type { RoadNetwork, RSeg } from '../net/network';
-import { ROAD_TYPES } from '../net/roadTypes';
+import { hasAccess } from '../net/roadTypes';
 import type { BuildingKind } from './buildings';
 
 /**
@@ -29,7 +29,7 @@ export const ZONES: Record<ZoneId, { name: string; short: string; color: string;
 export const ZONE_ORDER: ZoneId[] = ['res-low', 'res-med', 'res-high', 'com-low', 'com-med', 'com-high', 'office', 'industrial', 'farm'];
 
 /** Roads that can carry zoned frontage (they have driveways). */
-export const zoneable = (s: RSeg) => ROAD_TYPES[s.type].access;
+export const zoneable = (s: RSeg) => hasAccess(s);
 
 export function zoneOf(s: RSeg, side: 1 | -1): ZoneId | undefined {
   return (side === 1 ? s.zones?.r : s.zones?.l) as ZoneId | undefined;
