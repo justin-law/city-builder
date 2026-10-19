@@ -165,6 +165,21 @@ button.stat:hover { border-color: #5f6a4c; }
 #placeTools .frame { border-radius: 4px; box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.45), inset 0 2px 4px rgba(0, 0, 0, 0.2); }
 #placeTools button.on .frame { box-shadow: inset 0 0 0 2px #fff, inset 0 0 0 3px var(--blue-edge); }
 #zoneTools .sw, #terrainTools .sw, .sw { border-radius: 3px; }
+/* Sizes: a tile's bottom edge is an Aqua pop-up button (white gel, the blue double-arrow capsule at its end), and it opens an Aqua menu. */
+#placeTools .size-strip { color: #333; background: var(--gel); border-top: 1px solid #a9a9a9; border-radius: 0 0 7px 7px; box-shadow: inset 0 1px 0 #fff; text-shadow: 0 1px 0 #fff; }
+#placeTools .size-strip::after { content: ''; position: absolute; right: 0; top: -1px; bottom: 0; width: 13px; border-left: 1px solid var(--blue-edge); border-top: 1px solid var(--blue-edge); border-radius: 0 0 7px 0;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 12'%3E%3Cpath d='M4 1 7 5H1zM4 11 1 7h6z' fill='%23fff'/%3E%3C/svg%3E") center / 5px 8px no-repeat, var(--blue); }
+#placeTools .size-strip:hover, #placeTools .size-strip.open { background: var(--gel-hover); color: #000; }
+#placeTools button.on .size-strip { border-top-color: var(--blue-edge); }
+#placeTools button.resized .size-strip { color: #0f3f86; }
+#sizeMenu { padding: 4px 0 5px; background: rgba(255, 255, 255, 0.96); border: 1px solid rgba(0, 0, 0, 0.28); border-radius: 6px; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.32), 0 2px 5px rgba(0, 0, 0, 0.18); }
+#sizeMenu .head { padding: 2px 14px 4px 24px; font: 400 11px/1.3 var(--font); color: #7a7a7a; }
+#sizeMenu button { margin: 0; padding: 4px 14px 5px 6px; border: 0; border-radius: 0; background: none; box-shadow: none; color: #000; }
+#sizeMenu button:hover, #sizeMenu button:focus-visible { background: linear-gradient(180deg, #6c9ae6 0%, #3875d7 100%); color: #fff; text-shadow: 0 -1px 0 rgba(0, 0, 0, 0.25); outline: none; box-shadow: none; }
+#sizeMenu button.on i::before { content: '\2713'; font: 700 12px/1.3 var(--font); }
+#sizeMenu b { font: 700 12.5px/1.3 var(--font); }
+#sizeMenu span { font: 400 11px/1.3 var(--font); color: #555; }
+#sizeMenu button:hover span, #sizeMenu button:focus-visible span { color: rgba(255, 255, 255, 0.88); }
 
 /* The two that end the job in hand: Build is the default button, and pulses as Aqua's did. */
 #act #ixBuild, #act #cancelBtn, #act #areaBtn { font: 700 14px/1 var(--font); border-radius: 999px; padding: 11px 26px; }

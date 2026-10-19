@@ -21,6 +21,7 @@ import { bridgeCost, fmt, RATES, roadCost, tunnelCost } from '../world/economy';
 import { BRIDGES, BRIDGE_ORDER, type BridgeChoice } from '../net/bridges';
 import { isWater, TERRAIN, waterSpans, wetShare } from '../world/water';
 import { fade, FULL_SHARE, reachOf } from '../world/living';
+import { sizeCost, SIZES, sizesOf, type SizeId } from '../world/sizes';
 import { HILLS } from '../world/hills';
 import { FOLIAGE, FOLIAGE_KINDS, type FoliageKind } from '../world/foliage';
 import { Districts } from '../world/districts';
@@ -106,6 +107,15 @@ export class Tools {
   /** Which look (or brand) the building in hand will have: the preview shows it, Next style moves on. */
   style = (Math.random() * 1000) | 0;
   nextStyle(): void { this.style++; this.refresh(); }
+  /** The size picked for each kind in the Build menu's drop-downs (medium unless one was picked). */
+  private sizes = new Map<BuildingKind, SizeId>();
+  sizeFor(kind: BuildingKind): SizeId { return this.sizes.get(kind) ?? 'medium'; }
+  /** Pick the size a kind is built at, and take it up. */
+  setSize(kind: BuildingKind, size: SizeId): void {
+    if (!sizesOf(kind).includes(size)) return;
+    this.sizes.set(kind, size);
+    if (this.tool === kind) { this.refresh(); this.ev.onToolChange(); } else this.setTool(kind);
+  }
   private zonePainted = 0;
   /** Radius of the Fill and Dig brushes, in metres ([ and ] change it). */
   brush = 24;
@@ -1306,20 +1316,20 @@ export class Tools {
         break;
       }
       default: {
-        const plan = w.planAt(this.tool as BuildingKind, p, this.style, true);
+        const plan = w.planAt(this.tool as BuildingKind, p, this.style, true, this.sizeFor(this.tool as BuildingKind));
         if (!plan) { this.ev.onMessage('Must face a street, avenue or stroad', true); break; }
         if (!plan.ok) { this.ev.onMessage(plan.why ?? 'Blocked by a road or another lot', true); break; }
         const centre = centreOf(plan.b);
         const land = w.plots ? w.plots.landError(centre) ?? w.plots.downtownFee(centre) : null;
         if (land) { this.ev.onMessage(land, true); break; }
         if (isUtility(plan.b.kind) || isTerminal(plan.b.kind)) { // utilities and terminals are public works: the city pays to build them
-          const pay = w.economy.trySpend(KINDS[plan.b.kind].cost, 'construction');
+          const pay = w.economy.trySpend(KINDS[plan.b.kind].cost * sizeCost(plan.b), 'construction');
           if (pay) { this.ev.onMessage(pay, true); break; }
         }
         w.place(plan.b);
         this.style++; // (the next one differs)
         w.commit();
-        this.ev.onMessage(`${plan.b.sign?.text ?? plan.b.kind} opened with ${plan.b.spaces.length} parking spaces`);
+        this.ev.onMessage(`${plan.b.sign?.text ?? plan.b.kind}${plan.b.size ? ` (${SIZES[plan.b.size].name.toLowerCase()})` : ''} opened with ${plan.b.spaces.length} parking spaces`);
       }
     }
     this.refresh();
@@ -1380,7 +1390,7 @@ export class Tools {
         this.ev.onMessage(this.pts.length === 1 ? 'First stop placed. Add more stops, then click the first stop again to close the loop.' : `Stop ${this.pts.length} placed`);
         return;
       }
-      default: send({ t: 'place', kind: this.tool as BuildingKind, p, seed: this.style++ });
+      default: { const size = this.sizeFor(this.tool as BuildingKind); send({ t: 'place', kind: this.tool as BuildingKind, p, seed: this.style++, ...(size === 'medium' ? {} : { size }) }); }
     }
   }
 
@@ -1458,7 +1468,7 @@ export class Tools {
     }
     // Inspecting a police station, a park, a school...: how far its good reaches, and the homes inside that.
     const sb = this.tool === 'inspect' && this.selected?.building !== undefined ? w.buildings.get(this.selected.building) : undefined;
-    if (sb) this.reach(sb.kind, centreOf(sb));
+    if (sb) this.reach(sb.kind, centreOf(sb), sb.size);
     if (this.tool === 'connect') {
       const c = this.connection();
       for (const q of this.pts) this.marker(q, 0, HILITE, 9);
@@ -1595,9 +1605,9 @@ export class Tools {
       return;
     }
     if (this.tool !== 'inspect' && this.tool !== 'claim') {
-      const plan = w.planAt(this.tool as BuildingKind, p, this.style, true);
+      const plan = w.planAt(this.tool as BuildingKind, p, this.style, true, this.sizeFor(this.tool as BuildingKind));
       if (plan) this.buildingGhost(plan.b, plan.ok);
-      if (plan?.ok) this.reach(this.tool as BuildingKind, centreOf(plan.b));
+      if (plan?.ok) this.reach(this.tool as BuildingKind, centreOf(plan.b), plan.b.size);
     }
   }
 
@@ -1606,8 +1616,8 @@ export class Tools {
    * gets all of it, between the two less and less, beyond the outer nothing. The homes it helps light up,
    * brighter where they get it all.
    */
-  private reach(kind: BuildingKind, at: V2): void {
-    const r = reachOf(kind);
+  private reach(kind: BuildingKind, at: V2, size?: SizeId): void {
+    const r = reachOf(kind, size);
     if (r === null) return;
     for (const [radius, opacity] of [[r, 0.9], [r * FULL_SHARE, 0.55]]) {
       const ring = new THREE.Mesh(new THREE.RingGeometry(radius - Math.max(4, r * 0.012), radius, 128), this.ghostMat.clone());

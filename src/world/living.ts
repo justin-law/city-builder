@@ -1,6 +1,7 @@
 import { bez, cubicLength, type V2 } from '../net/geometry';
 import { type Building, type BuildingKind, centreOf, isHome, isUtility } from './buildings';
 import { Field } from './field';
+import { sizeMult, sizeReach, type SizeId } from './sizes';
 import { hillHeight, hillStamps } from './hills';
 import type { World } from './world';
 
@@ -142,13 +143,13 @@ export const PERK_CAP: Record<Perk, number> = { services: 10, leisure: 12 };
 /** Amenities: how near a home a shop or school has to be (metres, as the crow flies), and the points it adds. */
 export const AMENITIES = { shop: { within: 600, points: 6 }, school: { within: 1200, points: 6 }, primary: { within: 700, points: 4 }, college: { within: 3000, points: 3 } } as const;
 const SHOP_KINDS: BuildingKind[] = ['megamart', 'strip', 'shops', 'storefront'];
-/** How far a building's good reaches homes (metres, straight-line), or null if homes don't count it. */
-export function reachOf(kind: BuildingKind): number | null {
-  if (PERKS[kind]) return PERKS[kind]!.within;
+/** How far a building's good reaches homes (metres, straight-line), or null if homes don't count it. A bigger park or hospital reaches further (sizes.ts). */
+export function reachOf(kind: BuildingKind, size?: SizeId): number | null {
+  if (PERKS[kind]) return PERKS[kind]!.within * sizeReach({ size });
   if (SHOP_KINDS.includes(kind)) return AMENITIES.shop.within;
   return kind === 'school' || kind === 'primary' || kind === 'college' ? AMENITIES[kind].within : null;
 }
-export type Near = { shops: V2[]; schools: V2[]; primaries?: V2[]; colleges?: V2[]; perks?: Map<BuildingKind, V2[]> };
+export type Near = { shops: V2[]; schools: V2[]; primaries?: V2[]; colleges?: V2[]; perks?: Map<BuildingKind, (V2 & { r?: number })[]> };
 
 /** Where the things homes care about are (for scoring many homes against the same map). */
 /** A list of places filed in squares r wide, kept for as long as the list is (a home looks only in the squares round it). */
@@ -171,7 +172,7 @@ export function nearOf(buildings: Iterable<Building>): Near {
     else if (b.kind === 'school') near.schools.push(centreOf(b));
     else if (b.kind === 'primary') near.primaries.push(centreOf(b));
     else if (b.kind === 'college') near.colleges.push(centreOf(b));
-    else if (PERKS[b.kind]) (near.perks.get(b.kind) ?? near.perks.set(b.kind, []).get(b.kind)!).push(centreOf(b));
+    else if (PERKS[b.kind]) (near.perks.get(b.kind) ?? near.perks.set(b.kind, []).get(b.kind)!).push(b.size ? { ...centreOf(b), r: sizeReach(b) } : centreOf(b));
   }
   return near;
 }
@@ -182,9 +183,9 @@ export function perksAt(p: V2, near: Near): { list: { label: string; points: num
   let beside = 0;
   for (const [kind, at] of near.perks ?? []) {
     const perk = PERKS[kind]!;
-    let d = Infinity;
-    for (const q of at) d = Math.min(d, Math.hypot(q.x - p.x, q.y - p.y));
-    const pts = tenth(perk.points * fade(d, perk.within));
+    let d = Infinity, f = 0;
+    for (const q of at) { const dq = Math.hypot(q.x - p.x, q.y - p.y); d = Math.min(d, dq); f = Math.max(f, fade(dq, perk.within * (q.r ?? 1))); }
+    const pts = tenth(perk.points * f);
     if (pts > 0) { sum[perk.group] += pts; list.push({ label: perk.label, points: pts }); }
     if (perk.beside && d < perk.beside.within) { beside += perk.beside.points; list.push({ label: `${perk.label} next door (noise, crowds)`, points: perk.beside.points }); }
   }
@@ -296,12 +297,12 @@ export class Living {
       if (src) this.stamp(c.x, c.y, src[0], src[1], who?.ofPoint(c) ?? 0);
       if (gr) this.groundField.stamp(c, gr[0], gr[1]);
       if (no) this.noiseField.stamp(c, no[0], no[1], quiet(c));
-      const n = units(b), supply = SUPPLY[b.kind];
+      const n = units(b), supply = SUPPLY[b.kind], m = sizeMult(b);
       for (const k of Object.keys(this.utilities) as Utility[]) {
-        this.utilities[k].demand += n + (DRAW[b.kind]?.[k] ?? 0);
-        this.utilities[k].supply += supply?.[k] ?? 0;
+        this.utilities[k].demand += n + (DRAW[b.kind]?.[k] ?? 0) * m;
+        this.utilities[k].supply += (supply?.[k] ?? 0) * m;
       }
-      if (b.kind === 'primary' || b.kind === 'school' || b.kind === 'college') seats[b.kind] += SEATS[b.kind];
+      if (b.kind === 'primary' || b.kind === 'school' || b.kind === 'college') seats[b.kind] += SEATS[b.kind] * m;
       if (isHome(b.kind)) households += b.households;
     }
     // Homes whose sewage has nowhere to go: septic tanks, overflowing into the soil round them.

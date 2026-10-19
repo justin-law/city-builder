@@ -13,6 +13,7 @@ import { amusementLayout, cinemaLayout, parkLayout, sportsLayout, stadiumLayout 
 import { shopsLayout, smallOfficeLayout, storefrontLayout, walkupLayout } from './layouts/mainStreet';
 import { airportLayout, collegeLayout, datacenterLayout, farmLayout, forestryLayout, hydroLayout, incineratorLayout, mineLayout, primaryLayout, railyardLayout, recyclingLayout, seaportLayout, sewageLayout, solarLayout, windLayout } from './layouts/outskirts';
 import { factoryLayout, landfillLayout, officeLayout, powerLayout, warehouseLayout, waterworksLayout } from './layouts/workplaces';
+import { RELAYOUT, resize, sizedLot, type SizeId } from './sizes';
 export { bayLength, landfillDocks } from './layouts/civic';
 
 export type BuildingKind = 'house' | 'rowhouse' | 'apartments' | 'megamart' | 'office' | 'tower' | 'strip' | 'shops' | 'burger' | 'gas' | 'school' | 'warehouse' | 'factory' | 'power' | 'waterworks' | 'landfill' | 'smalloffice' | 'storefront' | 'walkup' | 'police' | 'fire' | 'hospital' | 'cemetery' | 'park' | 'sportsfield' | 'stadium' | 'cinema' | 'amusement' | 'parking' | 'parkinglarge' | 'garage'
@@ -165,6 +166,8 @@ export interface Building {
   households: number;
   jobs: number;
   sign?: { text: string; bg: string; fg: string };
+  /** Placed by hand smaller or bigger than the standard one (see sizes.ts); absent: the standard size. */
+  size?: SizeId;
   /** Homes only (see living.ts): income band (0 low, 1 middle, 2 high) and desirability 0-100 as last scored. */
   wealth?: 0 | 1 | 2;
   desire?: number;
@@ -1183,9 +1186,15 @@ export function lotAt(net: RoadNetwork, kind: BuildingKind, seg: RSeg, t: number
   return { id: 0, kind, ox: o.x, oy: o.y, ux: u.x, uy: u.y, vx: n.x, vy: n.y, w, d, access: null, spaces: [], blocks: [], paved: [], households: 0, jobs: 0 };
 }
 
-/** Plan a building facing road segment `seg` at parameter t, on the given side. */
-export function planBuilding(net: RoadNetwork, kind: BuildingKind, seg: RSeg, t: number, side: 1 | -1, seed: number, size?: { w: number; d: number }): Building {
-  const info = size && (FLEXIBLE[kind] || DEEP[kind]) ? { ...KINDS[kind], ...size } : KINDS[kind]; // (only the flexible and deep kinds can be built to a size)
+/** A kind's standard lot, or the lot it is laid out on at a size (the car parks: see RELAYOUT). */
+function lotFor(kind: BuildingKind, info: { w: number; d: number }, variant?: SizeId): { w: number; d: number } {
+  return variant && RELAYOUT.has(kind) ? sizedLot(info.w, info.d, variant) : info;
+}
+
+/** Plan a building facing road segment `seg` at parameter t, on the given side; `variant`: placed by hand smaller or bigger (sizes.ts). */
+export function planBuilding(net: RoadNetwork, kind: BuildingKind, seg: RSeg, t: number, side: 1 | -1, seed: number, size?: { w: number; d: number }, variant?: SizeId): Building {
+  const std = size && (FLEXIBLE[kind] || DEEP[kind]) ? { ...KINDS[kind], ...size } : KINDS[kind]; // (only the flexible and deep kinds can be built to a size)
+  const info = { ...std, ...lotFor(kind, std, variant) };
   const c = net.cubic(seg);
   const tg = tangent(c, t);
   const p = net.pointAt(seg, t);
@@ -1200,6 +1209,7 @@ export function planBuilding(net: RoadNetwork, kind: BuildingKind, seg: RSeg, t:
   let s = mixSeed(seed);
   const rnd = () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296);
   info.layout(b, rnd, seed);
+  if (variant) resize(b, variant, !RELAYOUT.has(kind));
   fillLot(b, rnd); // (city kinds: build on the open ground the layout leaves)
   if ((kind === 'shops' || kind === 'storefront' || kind === 'walkup' || kind === 'apartments' || kind === 'tower') && (seg.type === 'street' || seg.type === 'avenue')) kerbside(b);
   return b;
@@ -1207,20 +1217,24 @@ export function planBuilding(net: RoadNetwork, kind: BuildingKind, seg: RSeg, t:
 
 /**
  * Plan a building whose front faces `out` from point `front` (used for pie
- * lots around a cul-de-sac bulb). `w` overrides the lot width.
+ * lots around a cul-de-sac bulb). `w` overrides the lot width; `variant` as for planBuilding.
  */
-export function planBuildingFacing(kind: BuildingKind, front: V2, out: V2, access: Access | null, seed: number, w?: number): Building {
-  const info = KINDS[kind];
+export function planBuildingFacing(kind: BuildingKind, front: V2, out: V2, access: Access | null, seed: number, w?: number, variant?: SizeId): Building {
+  const info = KINDS[kind], lot = lotFor(kind, { w: w ?? info.w, d: info.d }, variant);
   const u = { x: out.y, y: -out.x }; // u runs left-to-right when facing the lot
   const b: Building = {
-    id: nextBuildingId++, kind, ox: front.x, oy: front.y, ux: u.x, uy: u.y, vx: out.x, vy: out.y, w: w ?? info.w, d: info.d,
+    id: nextBuildingId++, kind, ox: front.x, oy: front.y, ux: u.x, uy: u.y, vx: out.x, vy: out.y, w: lot.w, d: lot.d,
     access, spaces: [], blocks: [], paved: [], households: info.households, jobs: info.jobs,
   };
   let s = mixSeed(seed);
   const rnd = () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296);
   info.layout(b, rnd, seed);
+  if (variant) resize(b, variant, !RELAYOUT.has(kind));
   return b;
 }
+
+/** The lot a kind takes at a size (what planBuilding gives it, before any growth widens it). */
+export const lotOf = (kind: BuildingKind, variant: SizeId = 'medium') => sizedLot(KINDS[kind].w, KINDS[kind].d, variant);
 
 /**
  * Buildings that need no road under the 'open' zoning rules (rules.ts): nobody drives to them and no
@@ -1264,8 +1278,8 @@ export const portRoute = (b: Building) => seaRoute(portBerth(b));
  * The nearest place within `within` metres of p where a dam can stand, its back to the water, turned to
  * suit the bank ('open' zoning rules: it needs no road). Searches outward in rings, cheapest tests first.
  */
-export function damSiteNear(net: RoadNetwork, others: Iterable<Building>, p: V2, seed: number, within = 200): Building | null {
-  const info = KINDS.hydro, dirs = 24, list = [...others];
+export function damSiteNear(net: RoadNetwork, others: Iterable<Building>, p: V2, seed: number, within = 200, variant?: SizeId): Building | null {
+  const info = lotOf('hydro', variant), dirs = 24, list = [...others];
   const dry = (x: number, y: number) => waterDepth(x, y) <= -3;
   for (let r = 0; r <= within; r += 10) {
     const n = r === 0 ? 1 : Math.max(8, Math.round((2 * Math.PI * r) / 15));
@@ -1277,7 +1291,7 @@ export function damSiteNear(net: RoadNetwork, others: Iterable<Building>, p: V2,
         if (!(waterDepth(q.x + out.x * 20, q.y + out.y * 20) > 0)) continue; // water just behind it
         const front = { x: q.x - out.x * info.d, y: q.y - out.y * info.d }, u = { x: out.y, y: -out.x };
         if (!dry(front.x + u.x * info.w / 2, front.y + u.y * info.w / 2) || !dry(front.x - u.x * info.w / 2, front.y - u.y * info.w / 2)) continue;
-        const b = planBuildingFacing('hydro', front, out, null, seed);
+        const b = planBuildingFacing('hydro', front, out, null, seed, undefined, variant);
         if (!siteError(b, 'open') && !blocked(net, b, list)) return b;
       }
     }

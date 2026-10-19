@@ -8,6 +8,7 @@ import { coarseDepth, terrainVersion } from '../world/water';
 import { MeshBuilder } from './meshBuilder';
 import { roadSamples } from './streetlights';
 import { LOOK, TONE_GLSL } from './toon';
+import { SIZES, sizeOf } from '../world/sizes';
 
 /**
  * Life about town, all cosmetic and all moved on the graphics card: people
@@ -179,9 +180,10 @@ export class Life {
           for (let j = 0; j < 9; j++) stacks.push(q.x, (k.y0 ?? 0) + k.h + 0.5, -q.y, (j + (b.id % 7) * 0.13) / 9);
         }
       }
-      if (b.kind === 'datacenter') { // steam off the cooling towers (see datacenterLayout)
+      if (b.kind === 'datacenter') { // steam off the cooling towers (see datacenterLayout; drawn smaller or bigger at other sizes)
+        const s = SIZES[sizeOf(b)].span, near = (a: number, z: number) => Math.abs(a - z) < 1e-6;
         for (const k of b.blocks) {
-          if (k.w !== 12 || k.h !== 13) continue;
+          if (!near(k.w, 12 * s) || !near(k.h, 13 * Math.sqrt(s))) continue;
           const q = localPoint(b, k.u, k.v);
           for (let j = 0; j < 6; j++) stacks.push(q.x, k.h + 1.8, -q.y, (j + k.u * 0.05) / 6);
         }

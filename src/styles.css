@@ -174,6 +174,13 @@ button.stat:active { transform: none; box-shadow: none; }
 .tiles button.pick::after { content: 'easy'; position: absolute; top: -6px; right: -4px; padding: 0 5px; border-radius: 6px; background: var(--accent, #2f9e5a); color: #fff; font-size: 9.5px; font-weight: 800; line-height: 14px; }
 .tiles button .lock { font-style: normal; font-size: 10px; font-weight: 800; color: var(--muted); text-transform: uppercase; letter-spacing: 0.05em; }
 .tiles .sw { margin: 0 0 1px; }
+/* The strip along the bottom of a building's tile: it opens the sizes it comes in (ui/sizeMenu.ts). */
+#placeTools button.sized { padding-bottom: 0; }
+.size-strip { position: relative; align-self: stretch; display: flex; align-items: center; justify-content: center; height: 15px; margin: 2px -4px 0; padding: 0 14px 0 4px; font-size: 9.5px; font-weight: 700; line-height: 1; cursor: pointer; }
+#sizeMenu { position: fixed; z-index: 8; min-width: 200px; max-width: calc(100vw - 16px); display: grid; }
+#sizeMenu button { display: grid; grid-template-columns: 16px auto; column-gap: 2px; text-align: left; }
+#sizeMenu button i { grid-row: span 2; font-style: normal; }
+#sizeMenu button span { grid-column: 2; }
 #zoneTools .sw, #terrainTools .sw { width: 22px; height: 9px; border-radius: 4px; box-shadow: 0 0 0 1.5px rgba(47, 58, 76, 0.18); }
 #zoneTools .sw::after, #terrainTools .sw::after { display: none; }
 #opts { display: flex; gap: 8px; align-items: center; justify-content: center; flex-wrap: wrap; }

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { localPoint, portBerth, portRoute, type Building } from '../world/buildings';
+import { SIZES, sizeOf } from '../world/sizes';
 import { waterDepth } from '../world/water';
 import type { BusRoute } from '../world/world';
 import { MeshBuilder } from './meshBuilder';
@@ -119,7 +120,8 @@ export class Freight {
         pts.push({ x: quay.x, y: quay.y, h: 0 }, { x: side.x, y: side.y, h: 0 });
         for (let k = 0; k < 2; k++) this.shipRuns.push({ route: path(dedupe(pts)), phase: ((b.id * 0.37) % 1) + k * 0.5 });
       } else if (b.kind === 'airport') {
-        const mid = localPoint(b, 0, b.d - 50), u = { x: b.ux, y: b.uy }, at = (d: number, h: number) => ({ x: mid.x + u.x * d, y: mid.y + u.y * d, h });
+        const s = SIZES[sizeOf(b)].span; // (the runway is drawn shorter or longer at other sizes)
+        const mid = localPoint(b, 0, b.d - 50 * s), u = { x: b.ux, y: b.uy }, at = (d: number, h: number) => ({ x: mid.x + u.x * d * s, y: mid.y + u.y * d * s, h });
         const land = path([at(-220 - PLANE.approach, PLANE.high), at(-220, 0.5), at(180, 0.5)]);
         const leave = path([at(-200, 0.5), at(120, 0.5), at(120 + PLANE.approach, PLANE.high * 1.4)]);
         for (let k = 0; k < 2; k++) this.planeRuns.push({ land, leave, phase: ((b.id * 0.23) % 1) + k * 0.5 });

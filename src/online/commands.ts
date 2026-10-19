@@ -16,6 +16,7 @@ import { hillStamps, setHills } from '../world/hills';
 import { isFoliageKind, removeFoliage, type FoliageKind } from '../world/foliage';
 import { Districts, POLICIES, type PolicyId } from '../world/districts';
 import type { World } from '../world/world';
+import { SIZES, sizesOf, type SizeId } from '../world/sizes';
 import { isCommercial, setZone, zoneable, zoneNote, zoneOf, ZONES, zoneStretch, type ZoneId } from '../world/zoning';
 
 /**
@@ -29,7 +30,7 @@ export type Command =
   | { t: 'road'; c: Cubic; type: RoadTypeId; level: number; bridge: BridgeChoice; /** one-way: a highway's single carriageway, any other road all its lanes one way */ single?: boolean; /** a stacked road: 2 or 3 decks (see World.addStacked) */ decks?: number }
   | { t: 'bulldoze'; p: V2 }
   | { t: 'zone'; p: V2; zone: ZoneId | null }
-  | { t: 'place'; kind: BuildingKind; p: V2; seed?: number }
+  | { t: 'place'; kind: BuildingKind; p: V2; seed?: number; size?: SizeId }
   | { t: 'subdivide'; p: V2 }
   | { t: 'lanes'; p: V2; d: 1 | -1 }
   | { t: 'oneway'; p: V2 }
@@ -72,8 +73,8 @@ const PLACE_ZONE: Partial<Record<BuildingKind, ZoneId | null>> = {
   office: 'office', smalloffice: 'office', warehouse: 'industrial', factory: 'industrial', datacenter: 'industrial', mine: 'industrial', forestry: 'industrial',
   seaport: null, railyard: null, airport: null,
 };
-/** What placing a building by hand costs: utilities their price, a business the incentive that brings it in ahead of demand. */
-export const placeCost = (kind: BuildingKind) => (isUtility(kind) || isTerminal(kind) ? KINDS[kind].cost : Math.max(50_000, KINDS[kind].cost * 5));
+/** What placing a building by hand costs: utilities their price, a business the incentive that brings it in ahead of demand (either scaled by its size). */
+export const placeCost = (kind: BuildingKind, size: SizeId = 'medium') => Math.round((isUtility(kind) || isTerminal(kind) ? KINDS[kind].cost : Math.max(50_000, KINDS[kind].cost * 5)) * SIZES[size].cost);
 export const ROUNDABOUT_COST = 150_000;
 /** What + Lane / − Lane says it did. */
 export const laneNote = (type: RoadTypeId, lanes: number, adding: boolean, cost = '') =>
@@ -241,10 +242,12 @@ export function applyCommand(w: World, cmd: Command): Result {
     case 'place': {
       const zone = known(PLACE_ZONE, cmd.kind) ? PLACE_ZONE[cmd.kind] : undefined;
       if (zone === undefined) return no('Developers build that on zoned land; it cannot be placed by hand.');
-      const plan = w.planAt(cmd.kind, cmd.p, Number.isFinite(cmd.seed) ? Math.abs(cmd.seed! | 0) : undefined, true); // (the look the player was shown, snapped as they were shown)
+      const size = cmd.size === undefined ? 'medium' : known(SIZES, cmd.size) && sizesOf(cmd.kind).includes(cmd.size) ? cmd.size : null;
+      if (!size) return no(`${KINDS[cmd.kind].name} does not come in that size.`);
+      const plan = w.planAt(cmd.kind, cmd.p, Number.isFinite(cmd.seed) ? Math.abs(cmd.seed! | 0) : undefined, true, size); // (the look the player was shown, snapped as they were shown)
       if (!plan) return no('Must face a street, avenue or stroad');
       if (!plan.ok) return no(plan.why ?? 'Blocked by a road or another lot');
-      const centre = centreOf(plan.b), road = net.segs.get(plan.b.access?.seg ?? -1)?.type ?? 'street', cost = placeCost(cmd.kind);
+      const centre = centreOf(plan.b), road = net.segs.get(plan.b.access?.seg ?? -1)?.type ?? 'street', cost = placeCost(cmd.kind, size);
       // ('classic' rules: suburban streets take small shops only; big stores, fast food and gas need an avenue or stroad)
       const small = w.zoningRules !== 'classic' || !isCommercial(zone) || road !== 'street' || plots.classOf(plots.at(centre)) !== 'suburb' || cmd.kind === 'storefront' || cmd.kind === 'shops'
         ? null : 'In the suburbs, only small shops go on streets. Big stores, fast food and gas need avenues and stroads.';
@@ -253,7 +256,7 @@ export function applyCommand(w: World, cmd: Command): Result {
       w.place(plan.b);
       plots.cash -= cost;
       const b = plan.b;
-      return yes(`${b.sign?.text ?? KINDS[cmd.kind].name} built${price(cost)}.`, () => {
+      return yes(`${b.sign?.text ?? KINDS[cmd.kind].name}${size === 'medium' ? '' : ` (${SIZES[size].name.toLowerCase()})`} built${price(cost)}.`, () => {
         if (!w.buildings.has(b.id)) return 'It is already gone.';
         w.buildings.delete(b.id);
         plots.cash += cost;

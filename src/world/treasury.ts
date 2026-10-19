@@ -1,7 +1,7 @@
 import { centreOf } from './buildings';
 import { cubicLength } from '../net/geometry';
 import { ROAD_TYPES } from '../net/roadTypes';
-import { buildingTax, RATES } from './economy';
+import { buildingTax, RATES, upkeep } from './economy';
 import { MONEY } from './plots';
 import type { World } from './world';
 
@@ -43,7 +43,7 @@ export class Treasury {
       if (!who) continue;
       const f = of(who);
       f.property += buildingTax(b);
-      f.utilities += RATES.utility[b.kind] ?? 0;
+      f.utilities += upkeep(b);
     }
     for (const s of w.net.segs.values()) {
       const mid = w.net.pointAt(s, 0.5);

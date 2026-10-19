@@ -167,7 +167,7 @@ export class Supply {
         this.stock[k] = Math.min(r.cap, this.stock[k] + (r.rate ?? 0) * (b.output ?? 1) * hours);
       } else if (r.factory) {
         const goods = i * G + WARES;
-        let room = Math.max(0, r.cap - this.stock[goods]), want = Math.min(room, (r.rate ?? 0) * hours), made = 0;
+        let room = Math.max(0, r.cap - this.stock[goods]), want = Math.min(room, (r.rate ?? 0) * (b.output ?? 1) * hours), made = 0;
         const raw = RAW.reduce((m, g) => m + this.stock[i * G + g], 0);
         if (raw > 0) for (const g of RAW) { const take = Math.min(this.stock[i * G + g], (want * this.stock[i * G + g]) / raw); this.stock[i * G + g] -= take; made += take; }
         // (with nothing coming in, it gets by on what local suppliers have)

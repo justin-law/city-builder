@@ -35,6 +35,8 @@ import { approvalHtml, ledgerHtml } from './cards';
 import { advise, Advisor } from './advisor';
 import { kindOf, NOTICE_KINDS, Notices, type NoticeKind } from './notices';
 import { aquaWindows } from './aqua';
+import { sizeCaption, SizeMenu } from './sizeMenu';
+import { SIZES, sizeMult, sizeReach } from '../world/sizes';
 import { AUTO_SLOTS, worldName, type SaveInfo } from '../world/save';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -138,6 +140,7 @@ export class Hud {
   }
 
   constructor(private readonly world: World, private readonly tools: Tools, private readonly setSpeed: (s: number) => void, private readonly setView: (v: MapView) => void) {
+    this.sizeMenu = new SizeMenu(tools);
     this.buildPalette();
     this.listen();
     tools.locked = (key) => this.lockOf(key);
@@ -351,6 +354,8 @@ export class Hud {
     document.querySelectorAll<HTMLButtonElement>('[data-speed]').forEach((b) => b.classList.toggle('on', +b.dataset.speed! === s));
   }
 
+  /** The drop-down of sizes under each building in the Build menu. */
+  private readonly sizeMenu: SizeMenu;
   private routeTiles = '';
   private districtTiles = '';
   /** The dock category whose tray is open (null: none). */
@@ -399,16 +404,19 @@ export class Hud {
       t.innerHTML = `<svg viewBox="0 0 20 20" class="line">${c.icon}</svg><span>${c.name}</span>`;
       cats.appendChild(t);
       for (const kind of c.kinds) {
-        const info = kind === 'subdivide' ? null : KINDS[kind], n = info?.households ?? 0;
-        const size = !info ? 'houses on a road' : isUtility(kind as BuildingKind) || isTerminal(kind as BuildingKind) ? `$${fmt(info.cost)}` : n ? `${n} ${n === 1 ? 'home' : 'homes'}` : `${info.jobs} jobs`;
+        const info = kind === 'subdivide' ? null : KINDS[kind];
+        const size = !info ? 'houses on a road' : sizeCaption(kind as BuildingKind, 'medium');
         const perk = info ? PERKS[kind as BuildingKind] : undefined;
         const good = perk ? ` Homes within ${metres(perk.within * FULL_SHARE)}: +${perk.points} desirability, fading to nothing at ${metres(perk.within)}${perk.beside ? ` (but ${perk.beside.points} within ${perk.beside.within} m)` : ''}.` : '';
         const title = !info ? 'Click a road to line both sides with houses (and zone it low-density residential)'
           : isUtility(kind as BuildingKind) ? `$${fmt(info.cost)} to build, $${fmt(RATES.utility[kind as BuildingKind] ?? 0)} a game day to run. Supplies ${supplies(kind as BuildingKind)}, wherever it stands: homes don't need to be near it. ${UTILITY_NOTE[kind as BuildingKind] ?? ''}`
           : isTerminal(kind as BuildingKind) ? `$${fmt(info.cost)} to build; ${info.jobs} jobs. ${UTILITY_NOTE[kind as BuildingKind] ?? ''}`
           : `${size}.${good}${UTILITY_NOTE[kind as BuildingKind] ? ` ${UTILITY_NOTE[kind as BuildingKind]}` : ''}${isParking(kind as BuildingKind) ? ` Buildings within ${PARKING_REACH} m use it when their own spaces are full: tarmac is laid across to them.` : ''} Free in a sandbox; online, $${fmt(placeCost(kind as BuildingKind))}${perk ? '' : ' to bring it in ahead of demand'}.`;
-        tile('placeTools', 'tool', kind, `<span class="frame"><img alt="" data-pic="${kind === 'subdivide' ? 'house' : kind}"></span><b>${info ? info.name : 'Subdivision'}</b><small>${size}</small>`, title);
+        // (along the bottom of each building's tile, a strip that opens its sizes: see sizeMenu)
+        const strip = info ? `<span class="size-strip" title="Pick a size"><span>${SIZES[this.tools.sizeFor(kind as BuildingKind)].name}</span></span>` : '';
+        tile('placeTools', 'tool', kind, `<span class="frame"><img alt="" data-pic="${kind === 'subdivide' ? 'house' : kind}"></span><b>${info ? info.name : 'Subdivision'}</b><small>${size}</small>${strip}`, info ? `${title} Pick small, medium or large on the strip along the bottom.` : title);
         ($('placeTools').lastElementChild as HTMLElement).dataset.shelf = String(k);
+        if (info) ($('placeTools').lastElementChild as HTMLElement).classList.add('sized');
       }
     }
     cats.addEventListener('click', (e) => { const t = (e.target as HTMLElement).closest<HTMLElement>('[data-shelf]'); if (t) this.shelf(+t.dataset.shelf!); });
@@ -420,6 +428,7 @@ export class Hud {
       const b = (e.target as HTMLElement).closest<HTMLElement>('.tiles button');
       if (!b) return;
       const d = b.dataset, t = this.tools;
+      if ((e.target as HTMLElement).closest('.size-strip') && d.tool && d.tool in KINDS) { this.sizeMenu.toggle(d.tool as BuildingKind, b.querySelector<HTMLElement>('.size-strip')!); return; }
       if (d.road) t.setRoadType(d.road as RoadTypeId);
       else if (d.ix) t.setInterchange(d.ix as InterchangeKind);
       else if (d.zone) t.setZoneTool(d.zone as ZoneId | 'none');
@@ -1152,16 +1161,16 @@ export class Hud {
       const b = w.buildings.get(sel.building);
       if (!b) { this.onInfo(null); return; }
       const used = this.parked.get(b.id) ?? '–', total = b.spaces.length; // (spaces taken; – : not counted yet)
-      const name = KINDS[b.kind].name;
+      const name = `${b.size ? `${SIZES[b.size].name} ` : ''}${b.size ? KINDS[b.kind].name.toLowerCase() : KINDS[b.kind].name}`, m = sizeMult(b), within = (perk: { within: number }) => perk.within * sizeReach(b);
       const L = w.living, air = L.pollutionAt(centreOf(b));
       const home = b.households > 0 ? `<div class="row"><span>Households</span><b>${b.households} · ${BANDS[b.wealth ?? 1].toLowerCase()}</b></div>
         <div class="row"><span>Desirability</span><b>${b.desire ?? '–'}${b.desire === undefined ? '' : ' / 100'}</b></div>${this.perkRows(b)}` : '';
       const perk = PERKS[b.kind];
-      const gives = perk ? `<div class="row"><span>Homes within ${metres(perk.within * FULL_SHARE)}</span><b>+${perk.points} desirability</b></div><div class="row"><span>Fading to nothing at</span><b>${metres(perk.within)}</b></div>${perk.beside ? `<div class="row"><span>Homes within ${perk.beside.within} m</span><b>${perk.beside.points} (noise)</b></div>` : ''}<p class="hint">Measured as the crow flies. Homes inside the inner ring on the map get all of it; between the rings, less the further out they are; beyond the outer ring, nothing.</p>` : '';
-      const serves = (Object.entries(SUPPLY[b.kind] ?? {}) as [Utility, number][]).map(([u, n]) => `<div class="row"><span>${UTILITIES[u].name}</span><b>${n.toLocaleString()} households</b></div>
+      const gives = perk ? `<div class="row"><span>Homes within ${metres(within(perk) * FULL_SHARE)}</span><b>+${perk.points} desirability</b></div><div class="row"><span>Fading to nothing at</span><b>${metres(within(perk))}</b></div>${perk.beside ? `<div class="row"><span>Homes within ${perk.beside.within} m</span><b>${perk.beside.points} (noise)</b></div>` : ''}<p class="hint">Measured as the crow flies. Homes inside the inner ring on the map get all of it; between the rings, less the further out they are; beyond the outer ring, nothing.</p>` : '';
+      const serves = (Object.entries(SUPPLY[b.kind] ?? {}) as [Utility, number][]).map(([u, n]) => `<div class="row"><span>${UTILITIES[u].name}</span><b>${Math.round(n * m).toLocaleString()} households</b></div>
         <div class="row"><span>${UTILITIES[u].name} across the region</span><b>${Math.round(L.coverage(u) * 100)}% of demand</b></div>`).join('')
         + (SUPPLY[b.kind] ? '<p class="hint">It serves the whole region through the grid, so how far homes are from it makes no difference. Only a shortfall does.</p>' : '')
-        + (b.kind === 'primary' || b.kind === 'school' || b.kind === 'college' ? `<div class="row"><span>School places</span><b>${SEATS[b.kind].toLocaleString()} households</b></div>
+        + (b.kind === 'primary' || b.kind === 'school' || b.kind === 'college' ? `<div class="row"><span>School places</span><b>${Math.round(SEATS[b.kind] * m).toLocaleString()} households</b></div>
         <div class="row"><span>Households with a place</span><b>${Math.round(L.education[b.kind === 'school' ? 'high' : b.kind] * 100)}%</b></div>` : '')
         + (b.kind === 'farm' ? `<div class="row"><span>Harvest</span><b>${Math.round(harvest(L.coverage('water'), L.groundAt(centreOf(b))) * 100)}%</b></div>` : '');
       const soil = L.groundAt(centreOf(b)), noise = L.noiseAt(centreOf(b));

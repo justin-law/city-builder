@@ -25,7 +25,7 @@ export interface SimBuilding {
   shares?: number[];
   /** In a district with free transit: rides to and from here cost nothing. */
   freeFare?: boolean;
-  /** Farms, mines and logging camps: how much they produce against the usual (a big farm more, a failing harvest less). */
+  /** Farms, mines, logging camps and factories: how much they produce against the usual (a big farm or a large mine more, a failing harvest less). */
   output?: number;
   /** A port: whether ships can reach it from the open sea (see world/outside.ts). */
   linked?: boolean;

@@ -29,8 +29,9 @@ import { MAP_HALF } from '../config';
 import { addHill, hillHeight, hillOnRoad, HILLS, hillStamps, peakIn, setHills, type HillStamp } from './hills';
 import { addFoliage, FOLIAGE, foliageStamps, setFoliage, type FoliageKind, type FoliageStamp } from './foliage';
 import { planBuildingFacing } from './buildings';
+import { sizeMult, type SizeId } from './sizes';
 import { stationSite } from './trams';
-import { KINDS, blocked, isParking, lotCorners, lotGap, padBetween, PARKING_REACH, planBuilding, reattach, ROADLESS, siteError, damSiteNear, farmScale, portRoute, type Building, type BuildingKind } from './buildings';
+import { KINDS, blocked, isParking, lotCorners, lotGap, lotOf, padBetween, PARKING_REACH, planBuilding, reattach, ROADLESS, siteError, damSiteNear, farmScale, portRoute, type Building, type BuildingKind } from './buildings';
 import { customOutsideLinks, outsideLinks, setOutsideLinks, type OutsideLink } from './outside';
 
 /** Building one deck of a stacked road (see World.addStacked): which deck, and the pieces of the decks built so far. */
@@ -176,7 +177,7 @@ export class World {
           households: b.households, jobs: b.jobs, spaces: b.spaces, access: b.access, queue: b.queue, cars: b.cars, shares: this.sharedParking(b),
           ...(free && d.has(x, y, 'freeTransit') ? { freeFare: true } : {}),
           // (the supply chain: how much a farm grows, and whether ships can reach a port)
-          ...(b.kind === 'farm' ? { output: (b.harvest ?? 1) * farmScale(b) } : {}),
+          ...(b.kind === 'farm' ? { output: (b.harvest ?? 1) * farmScale(b) } : b.size ? { output: sizeMult(b) } : {}),
           ...(b.kind === 'seaport' ? { linked: !!portRoute(b) } : {}),
         };
       }),
@@ -911,9 +912,9 @@ export class World {
   // ------------------------------------------------------------ buildings
 
   /** Plan a building near point p, facing the nearest road that allows access. */
-  /** `why`: what is wrong with the site itself, beyond something being in the way. */
-  planAt(kind: BuildingKind, p: V2, seed = this.seed, snap = false): { b: Building; ok: boolean; why?: string } | null {
-    const info = KINDS[kind];
+  /** `why`: what is wrong with the site itself, beyond something being in the way. `size`: placed smaller or bigger than the standard one (sizes.ts). */
+  planAt(kind: BuildingKind, p: V2, seed = this.seed, snap = false, size?: SizeId): { b: Building; ok: boolean; why?: string } | null {
+    const variant = size === 'medium' ? undefined : size, info = { ...KINDS[kind], ...lotOf(kind, size) };
     const hit = this.net.nearestSeg(p, Math.max(info.d, 40), (s) => hasAccess(s));
     if (kind === 'hydro' && this.zoningRules === 'open') {
       // ('open' rules: a dam on a road along the bank if one fits there; if not, the nearest bank within 200 m,
@@ -921,17 +922,17 @@ export class World {
       let viaRoad: Building | null = null;
       if (hit) {
         const c = this.net.cubic(hit.seg), r = right(tangent(c, hit.t));
-        viaRoad = planBuilding(this.net, kind, hit.seg, hit.t, r.x * (p.x - hit.pt.x) + r.y * (p.y - hit.pt.y) >= 0 ? 1 : -1, seed);
+        viaRoad = planBuilding(this.net, kind, hit.seg, hit.t, r.x * (p.x - hit.pt.x) + r.y * (p.y - hit.pt.y) >= 0 ? 1 : -1, seed, undefined, variant);
         if (!siteError(viaRoad, 'open') && !blocked(this.net, viaRoad, this.buildings.values())) return { b: viaRoad, ok: true };
       }
-      const snap = damSiteNear(this.net, this.buildings.values(), p, seed);
+      const snap = damSiteNear(this.net, this.buildings.values(), p, seed, undefined, variant);
       if (snap) return { b: snap, ok: true };
-      return { b: viaRoad ?? planBuildingFacing(kind, { x: p.x, y: p.y - info.d / 2 }, { x: 0, y: 1 }, null, seed), ok: false, why: 'A hydro dam has to back onto a river or lake: there is no clear bank within 200 m of here.' };
+      return { b: viaRoad ?? planBuildingFacing(kind, { x: p.x, y: p.y - info.d / 2 }, { x: 0, y: 1 }, null, seed, undefined, variant), ok: false, why: 'A hydro dam has to back onto a river or lake: there is no clear bank within 200 m of here.' };
     }
     if (!hit) {
       // ('open' rules: a wind farm, a solar farm or a park may stand away from any road, centred where it is put)
       if (this.zoningRules !== 'open' || !ROADLESS.includes(kind)) return null;
-      const b = planBuildingFacing(kind, { x: p.x, y: p.y - info.d / 2 }, { x: 0, y: 1 }, null, seed);
+      const b = planBuildingFacing(kind, { x: p.x, y: p.y - info.d / 2 }, { x: 0, y: 1 }, null, seed, undefined, variant);
       return { b, ok: !blocked(this.net, b, this.buildings.values()) };
     }
     const c = this.net.cubic(hit.seg);
@@ -939,14 +940,14 @@ export class World {
     const side: 1 | -1 = r.x * (p.x - hit.pt.x) + r.y * (p.y - hit.pt.y) >= 0 ? 1 : -1;
     const judge = (b: Building) => { const why = siteError(b) ?? undefined; return { b, ok: !why && !blocked(this.net, b, this.buildings.values()), why }; };
     // Past the end of a dead-end road, or over its turning circle: the lots at the end, facing back down it.
-    for (const b of this.endCapLots(kind, hit.seg, p, seed)) { const j = judge(b); if (j.ok) return j; }
-    const free = judge(planBuilding(this.net, kind, hit.seg, hit.t, side, seed));
+    for (const b of this.endCapLots(kind, hit.seg, p, seed, variant)) { const j = judge(b); if (j.ok) return j; }
+    const free = judge(planBuilding(this.net, kind, hit.seg, hit.t, side, seed, undefined, variant));
     // Snap flush against a neighbour along the same side of the road, when it is close (and the snapped lot fits).
     const shift = snap ? this.snapShift(free.b, hit.seg.id, side) : 0;
     if (!snap || !shift) return free;
     const t = hit.t + (shift * (side === 1 ? -1 : 1)) / Math.max(1, cubicLength(c));
     if (t <= 0.001 || t >= 0.999) return free;
-    const snapped = judge(planBuilding(this.net, kind, hit.seg, t, side, seed));
+    const snapped = judge(planBuilding(this.net, kind, hit.seg, t, side, seed, undefined, variant));
     return snapped.ok || !free.ok ? snapped : free;
   }
 
@@ -956,8 +957,8 @@ export class World {
    * street's turning circle the angled pie lots a subdivision lays there too. Nearest to p first; empty
    * when p isn't at a dead end. The road end is the lot's frontage, as for a subdivision's pie lots.
    */
-  private endCapLots(kind: BuildingKind, seg: RSeg, p: V2, seed: number): Building[] {
-    const info = KINDS[kind];
+  private endCapLots(kind: BuildingKind, seg: RSeg, p: V2, seed: number, variant?: SizeId): Building[] {
+    const info = lotOf(kind, variant);
     if (info.w > 24) return [];
     const out: Building[] = [];
     for (const end of [0, 1] as const) {
@@ -973,7 +974,7 @@ export class World {
         const a = (deg * Math.PI) / 180;
         const o = { x: d.x * Math.cos(a) - d.y * Math.sin(a), y: d.x * Math.sin(a) + d.y * Math.cos(a) };
         const front = { x: node.x + o.x * reach, y: node.y + o.y * reach };
-        out.push(planBuildingFacing(kind, front, o, { seg: seg.id, t: end, side: 1, x: node.x, y: node.y }, seed, kind === 'house' ? 14 : undefined));
+        out.push(planBuildingFacing(kind, front, o, { seg: seg.id, t: end, side: 1, x: node.x, y: node.y }, seed, kind === 'house' ? 14 : undefined, variant));
       }
     }
     const far = (b: Building) => { const q = centreOf(b); return Math.hypot(q.x - p.x, q.y - p.y); };

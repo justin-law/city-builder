@@ -6,6 +6,7 @@ import { ROAD_TYPES, roadWidth, type RoadTypeId } from '../net/roadTypes';
 import type { SimStats } from '../sim/traffic';
 import { type Building, type BuildingKind, centreOf, isHome, farmScale } from './buildings';
 import { BAND_TAX, type DesireParts } from './living';
+import { sizeCost } from './sizes';
 
 /** Money is per game day unless noted. Tuned so a kilometre of avenue is about ten days of a small town's income. */
 export const RATES = {
@@ -49,6 +50,9 @@ export const RATES = {
   /** Approval below this and the council blocks highways and interchanges. */
   vetoApproval: 25,
 };
+
+/** What a utility costs the city to run each day (a small plant less, a large one more: see sizes.ts). */
+export const upkeep = (b: Building) => (RATES.utility[b.kind] ?? 0) * sizeCost(b);
 
 /** What a building pays each day: property tax on its households (richer ones pay more), tax on its jobs, and a farm's crops. */
 export function buildingTax(b: Building): number {
@@ -213,7 +217,7 @@ export class Economy {
 
   utilitiesPerDay(buildings: Iterable<Building>): number {
     let t = 0;
-    for (const b of buildings) t += RATES.utility[b.kind] ?? 0;
+    for (const b of buildings) t += upkeep(b);
     return t;
   }
 
