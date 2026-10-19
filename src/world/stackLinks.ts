@@ -90,6 +90,7 @@ function linkColumn(net: RoadNetwork, p: RSeg): number[] {
   // (from here on the decks are in pieces, with a node at each of the four points on each)
   const nodes: number[][] = [];
   for (const q of column) {
+    q.whole ??= { c: net.cubic(q), t0: 0, t1: 1 }; // (to join it up again when the links go: RoadNetwork.join)
     const k = net.cubic(q), n = splitMany(net, q.id, q === p ? at : at.map((t) => closest(k, bez(c, t)).t));
     if (!n) return [];
     nodes.push(n);
@@ -131,7 +132,8 @@ export function linkStacks(net: RoadNetwork, ids: Iterable<number>): number[] {
 
 /**
  * Take out links that no longer have decks to join: a deck gone, or narrowed to LINK_LANES lanes or fewer each
- * way. Returns how many went.
+ * way. The pieces of deck they were cut into are joined up again where nothing else meets them. Returns how
+ * many links went.
  */
 export function unlinkStale(net: RoadNetwork): number {
   let gone = 0;
@@ -139,6 +141,12 @@ export function unlinkStale(net: RoadNetwork): number {
     if (!s.link) continue;
     const ok = [s.a, s.b].every((n) => net.segsAt(n).some((o) => !o.link && linkable(net, o)));
     if (!ok) { net.removeSeg(s.id); gone++; }
+  }
+  // (every point a deck was cut at for links: those a link still joins stay, as do any other road's junctions)
+  if (gone) {
+    const cuts = new Set<number>();
+    for (const s of net.segs.values()) if (s.whole) cuts.add(s.a).add(s.b);
+    for (const n of cuts) if (net.nodes.has(n) && !net.segsAt(n).some((o) => o.link)) net.join(n);
   }
   return gone;
 }

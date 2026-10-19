@@ -3,7 +3,7 @@ import {
 } from './geometry';
 import { ROAD_TYPES, roadWidth, type RoadTypeId } from './roadTypes';
 import { bridgeLift, tunnelDip, tunnelPortal, type BridgeStyle } from './bridges';
-import { cubicLength } from './geometry';
+import { cubicLength, subCurve } from './geometry';
 import { LEVEL_H } from '../config';
 import { endSlopes, hermite } from './grade';
 import { releaseAux } from './auxLanes';
@@ -57,6 +57,11 @@ export interface RSeg {
    * of one deck up or down to the next (see world/stackLinks). It has no supports of its own.
    */
   link?: boolean;
+  /**
+   * A deck cut into pieces for links (see world/stackLinks): the curve it was cut from and the part of it this
+   * piece is, so that when the links go the pieces can be joined back into one, exactly (see join).
+   */
+  whole?: { c: Cubic; t0: number; t1: number };
   /** Only in what the simulation is sent: in a district with traffic calming (30 km/h), or with a heavy traffic ban. */
   calm?: boolean;
   noTrucks?: boolean;
@@ -244,6 +249,11 @@ export class RoadNetwork {
     if (s.port?.a) L.port = { a: s.port.a };
     if (s.port?.b) Rg.port = { b: s.port.b };
     if (s.deck) L.deck = Rg.deck = s.deck;
+    if (s.whole) {
+      const { c: w, t0, t1 } = s.whole, tm = t0 + (t1 - t0) * t;
+      L.whole = { c: w, t0, t1: tm };
+      Rg.whole = { c: w, t0: tm, t1 };
+    }
     return mid;
   }
 
@@ -426,6 +436,35 @@ export class RoadNetwork {
     s.port = { a: { x: c.p0.x - na.x, y: c.p0.y - na.y }, b: { x: c.p3.x - nb.x, y: c.p3.y - nb.y } };
     this.version++;
     return s;
+  }
+
+  /**
+   * Join the two pieces of road at node n back into one, where they were cut from one curve (RSeg.whole) and are
+   * alike in every other way: the node goes. Returns the joined segment, or null if they can't be joined.
+   */
+  join(n: number): RSeg | null {
+    const at = this.segsAt(n);
+    if (at.length !== 2) return null;
+    const L = at.find((s) => s.b === n), R = at.find((s) => s.a === n);
+    if (!L || !R || L === R || !L.whole || !R.whole || L.whole.c !== R.whole.c && JSON.stringify(L.whole.c) !== JSON.stringify(R.whole.c)) return null;
+    if (Math.abs(L.whole.t1 - R.whole.t0) > 1e-6 || L.port || R.port) return null;
+    const same = (k: keyof RSeg) => JSON.stringify(L[k] ?? null) === JSON.stringify(R[k] ?? null);
+    if (!(['type', 'lanes', 'oneWay', 'deck', 'bridge', 'tunnel', 'zones', 'owner', 'aux'] as const).every(same)) return null;
+    const w = L.whole.c, t0 = L.whole.t0, t1 = R.whole.t1, c = subCurve(w, t0, t1);
+    const a = this.nodes.get(L.a)!, b = this.nodes.get(R.b)!;
+    if (dist(a, c.p0) > 0.5 || dist(b, c.p3) > 0.5) return null; // (an end has moved since: leave them be)
+    this.segs.delete(R.id);
+    this.segGone(R.id);
+    this.segGone(L.id);
+    L.b = R.b;
+    L.c1 = c.p1;
+    L.c2 = c.p2;
+    if (t0 < 1e-6 && t1 > 1 - 1e-6) delete L.whole; else L.whole = { c: w, t0, t1 };
+    this.segAdded(L);
+    this.nodes.delete(n);
+    this.adj = null;
+    this.version++;
+    return L;
   }
 
   removeSeg(id: number): void {

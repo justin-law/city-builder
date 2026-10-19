@@ -9,6 +9,7 @@ import { applyCommand, type Command } from '../src/online/commands';
 import { buildRegion } from '../src/world/region';
 import { fromSave, toSave, type SaveData } from '../src/world/save';
 import { World } from '../src/world/world';
+import { buildRoadGeometry } from '../src/render/roadMesh';
 import { drySite } from '../scripts/lab/scenarios';
 
 const levelsOf = (w: World, segs: RSeg[]) => [...new Set(segs.map((s) => w.net.nodes.get(s.a)!.level))].sort();
@@ -298,5 +299,55 @@ describe('adding decks knocks nothing down', () => {
   it('says why', () => {
     expect(stackBlocked(0)).toBeNull();
     expect(stackBlocked(2)).toMatch(/2 buildings stand in its way/);
+  });
+});
+
+describe('stacked avenues: lanes and links (regressions)', () => {
+  const o = drySite(), Q = (x: number, y: number): V2 => ({ x: o.x + x, y: o.y + y });
+  const links = (w: World) => [...w.net.segs.values()].filter((s) => s.link);
+  const decks = (w: World) => [...w.net.segs.values()].filter((s) => !s.link);
+  const change = (w: World, d: 1 | -1, pick = 0) => {
+    const s = decks(w).filter((x) => !x.deck)[pick] ?? decks(w)[0];
+    const ch = w.laneChange(s.id, d);
+    if ('error' in ch) throw new Error(ch.error);
+    ch.apply();
+    return ch;
+  };
+
+  it('keeps the road surface on the road through + Lane and - Lane (it used to run off the map at the links)', () => {
+    const w = new World();
+    w.addStacked(straight(Q(0, 0), Q(700, 0)), 'avenue', 0, 2);
+    for (const d of [1, -1, -1, 1, 1] as const) {
+      change(w, d);
+      const g = buildRoadGeometry(w.net.snapshot());
+      g.computeBoundingBox();
+      const b = g.boundingBox!;
+      expect(b.min.x).toBeGreaterThan(o.x - 50);
+      expect(b.max.x).toBeLessThan(o.x + 750);
+      expect(Math.max(Math.abs(-b.min.z - o.y), Math.abs(-b.max.z - o.y))).toBeLessThan(50);
+    }
+  });
+
+  it('changes lanes on every deck, all along the road, whichever piece is clicked', () => {
+    const w = new World();
+    w.addStacked(straight(Q(0, 0), Q(700, 0)), 'avenue', 0, 3);
+    change(w, 1);
+    expect(links(w).length).toBe(8);
+    expect(new Set(decks(w).map((s) => s.lanes))).toEqual(new Set([3]));
+    change(w, -1, 2); // (a piece in the middle, between links)
+    expect(new Set(decks(w).map((s) => s.lanes))).toEqual(new Set([2]));
+    expect(links(w)).toHaveLength(0);
+    expect(decks(w)).toHaveLength(3); // (the pieces the links cut the decks into are one road again)
+    change(w, 1, 0);
+    expect(links(w).length).toBe(8); // (and it links again when widened again)
+  });
+
+  it('gives decks added along a widened avenue its lanes', () => {
+    const w = new World();
+    w.addRoad(straight(Q(0, 0), Q(700, 0)), 'avenue', 0);
+    change(w, 1);
+    w.addStacked(straight(Q(0, 0), Q(700, 0)), 'avenue', 0, 2);
+    expect(new Set(decks(w).map((s) => s.lanes))).toEqual(new Set([3]));
+    expect(links(w)).toHaveLength(4);
   });
 });
