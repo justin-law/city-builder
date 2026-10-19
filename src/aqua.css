@@ -344,3 +344,14 @@ body.aqua-dragging, body.aqua-dragging * { cursor: grabbing !important; user-sel
   #corner.aqua-shade > #camera:not(#_) { display: grid !important; }
   body.map #corner.aqua-shade > #minimap:not(#_) { display: block !important; }
 }
+
+/* ——— The Map window's size grip (ui/mapWindow.ts): bottom-left, the corner away from the screen's, ridged like Aqua's ——— */
+.aqua-grip { display: none; }
+body.aqua-sizing, body.aqua-sizing * { cursor: nesw-resize !important; user-select: none !important; }
+@media (min-width: 721px) {
+  #corner.aqua-window { padding-bottom: 13px !important; }
+  /* (the ridges fill the lower-left half; the whole square takes the pointer, a bigger target than the ridges) */
+  #corner .aqua-grip { display: block; position: absolute; left: 0; bottom: 0; width: 16px; height: 16px; z-index: 2; cursor: nesw-resize; touch-action: none;
+    background: repeating-linear-gradient(45deg, transparent 0 2px, rgba(0, 0, 0, 0.38) 2px 3px, rgba(255, 255, 255, 0.85) 3px 4px);
+    -webkit-mask-image: linear-gradient(225deg, transparent 52%, #000 52%); mask-image: linear-gradient(225deg, transparent 52%, #000 52%); }
+}

@@ -49,6 +49,7 @@ import { townColor, type MapView } from './ui/towns';
 import { buildFieldOverlay, fieldLegend, isFieldView } from './ui/insight';
 import type { Blame } from './world/living';
 import { Minimap } from './ui/minimap';
+import { mapWindow } from './ui/mapWindow';
 import { buildDemoTown } from './world/demo';
 import { buildTutorialTown } from './world/tutorialTown';
 import { Tutorial } from './ui/tutorial';
@@ -338,22 +339,8 @@ hud.bindRoadOpts();
 hud.zoom = (f) => { view.zoomAt(f, window.innerWidth / 2, window.innerHeight / 2); tools.refresh(); };
 hud.sharp = (toggle) => { if (toggle) view.setSharp(!view.sharp); return view.sharp; };
 const minimap = new Minimap(document.getElementById('minimap') as HTMLCanvasElement, world, view, () => tools.refresh());
-// The map of the region in three sizes (the button beside it, or M), remembered between visits.
-const MAP_SIZES = [176, 280, 420];
-let mapSize = 0;
-try { mapSize = Math.max(0, MAP_SIZES.indexOf(Number(localStorage.getItem('mapSize')))); } catch { /* (no storage: small) */ }
-const sizeMap = (k: number) => {
-  mapSize = (k + MAP_SIZES.length) % MAP_SIZES.length;
-  const px = Math.min(MAP_SIZES[mapSize], Math.floor(Math.min(innerWidth, innerHeight) * 0.6));
-  document.documentElement.style.setProperty('--map', `${px}px`);
-  document.getElementById('corner')!.classList.toggle('big', mapSize > 0);
-  minimap.setSize(px);
-  try { localStorage.setItem('mapSize', String(MAP_SIZES[mapSize])); } catch { /* (no storage) */ }
-};
-sizeMap(mapSize);
-window.addEventListener('resize', () => sizeMap(mapSize)); // (a window opened hidden starts at no size at all)
-document.getElementById('mapSize')!.addEventListener('click', () => sizeMap(mapSize + 1));
-window.addEventListener('keydown', (e: KeyboardEvent) => { if ((e.key === 'm' || e.key === 'M') && !(e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) && !e.ctrlKey && !e.metaKey) sizeMap(mapSize + 1); });
+// The map of the region: any size, by its window's grip, or flipped between small and big by M (ui/mapWindow.ts).
+mapWindow(document.getElementById('corner')!, minimap);
 /** The city in figures, for a scenario to judge (world/scenarios.ts). */
 function cityFacts(): CityFacts {
   const c = world.census(), s = hud.stats;

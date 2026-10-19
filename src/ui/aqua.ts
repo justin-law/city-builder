@@ -116,6 +116,15 @@ function movable(el: HTMLElement, b: HTMLElement): void {
   if (typeof ResizeObserver === 'function') new ResizeObserver(() => { if (el.classList.contains('aqua-free') && !drag) put(); }).observe(el);
 }
 
+/** Move a window that has a place of its own (one still in its usual place stays there), and remember it there if `remember`. */
+export function moveWindow(el: HTMLElement, p: Pos, remember: boolean): void {
+  const b = el.querySelector<HTMLElement>(':scope > .aqua-titlebar');
+  if (!b || !el.classList.contains('aqua-free')) return;
+  place(el, b, p);
+  saved[el.id] = { x: parseFloat(el.style.left), y: parseFloat(el.style.top) };
+  if (remember) savePosition(el.id, saved[el.id]);
+}
+
 if (typeof window !== 'undefined') {
   window.addEventListener('resize', () => movers.forEach((f) => f()));
   phone?.addEventListener('change', () => movers.forEach((f) => f()));
