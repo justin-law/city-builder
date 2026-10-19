@@ -18,7 +18,7 @@ export type InterchangeKind = 'diamond' | 'parclo' | 'cloverleaf' | 'trumpet' | 
 
 export const INTERCHANGES: Record<InterchangeKind, { name: string; blurb: string }> = {
   diamond: { name: 'Diamond', blurb: 'Four ramps meeting the road at two junctions. Cheap and compact; the junctions back up.' },
-  parclo: { name: 'Parclo', blurb: 'Partial cloverleaf: loops replace the left turns onto the highway. F flips the loops to the exits.' },
+  parclo: { name: 'Parclo', blurb: 'Partial cloverleaf: loops replace the left turns onto the highway. X flips the loops to the exits.' },
   cloverleaf: { name: 'Cloverleaf', blurb: 'No junctions at all: four loops and four ramps. Cars weave between loops.' },
   trumpet: { name: 'Trumpet', blurb: 'For a road that ends at the highway: one loop, one flyover and a bridge.' },
   stack: { name: 'Stack', blurb: 'Highway meets highway: free-flowing flyovers on four levels. Ruinously expensive.' },
