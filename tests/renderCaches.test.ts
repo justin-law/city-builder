@@ -84,3 +84,34 @@ describe('scenery kept up to date edit by edit', () => {
     expect(twin.geometry.boundingSphere!.radius).toBeLessThan(200);
   });
 });
+
+describe('trees keep off the roads, kept up to date road by road', () => {
+  it('after roads come and go, the cells marked are those a fresh start marks', async () => {
+    const { Trees } = await import('../src/render/trees');
+    const { straight } = await import('../src/net/geometry');
+    const w = new World();
+    buildRegion(w);
+    const kept = new Trees();
+    const marked = (t: InstanceType<typeof Trees>) => {
+      const m = (t as unknown as { roadMask: { at(c: number): boolean } }).roadMask, out: number[] = [];
+      // (every cell of a strip across the new road and along the old ones near it)
+      const N = Math.ceil((5000 * 2) / 7);
+      for (let j = Math.floor((-200 + 5000) / 7); j < Math.floor((400 + 5000) / 7); j++) for (let i = Math.floor((1800 + 5000) / 7); i < Math.floor((2600 + 5000) / 7); i++) if (m.at(j * N + i)) out.push(j * N + i);
+      return out;
+    };
+    kept.update(w.net, w.buildings, 'a');
+    w.addRoad(straight({ x: 2000, y: 100 }, { x: 2400, y: 100 }), 'avenue', 0);
+    kept.update(w.net, w.buildings, 'b');
+    const fresh = new Trees();
+    fresh.update(w.net, w.buildings, 'b');
+    expect(marked(kept).length).toBeGreaterThan(50);
+    expect(marked(kept)).toEqual(marked(fresh));
+    // Knocked down again: its cells are free once more.
+    const seg = [...w.net.segs.values()].find((s) => s.type === 'avenue' && Math.abs(w.net.nodes.get(s.a)!.y - 100) < 1)!;
+    w.net.removeSeg(seg.id);
+    kept.update(w.net, w.buildings, 'c');
+    const again = new Trees();
+    again.update(w.net, w.buildings, 'c');
+    expect(marked(kept)).toEqual(marked(again));
+  });
+});

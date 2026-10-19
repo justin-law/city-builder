@@ -6,7 +6,7 @@ import { N_FLEETS } from '../sim/fleets';
 import type { SimStats } from '../sim/traffic';
 import type { Building } from '../world/buildings';
 import type { Mood } from '../world/economy';
-import type { RegionBooks } from '../world/living';
+import type { RegionBooks, RegionSummary } from '../world/living';
 import type { GoalsView } from '../world/goals';
 import type { Deal } from '../world/growth';
 import type { Plots } from '../world/plots';
@@ -44,6 +44,11 @@ export type FromServer =
    * sent (`netDelta`, in order); `netCheck` lets the browser make sure it ended up with the server's network.
    */
   | { type: 'world'; full: boolean; netVersion: number; add: Building[]; remove: number[]; routes: BusRoute[];
+      /**
+       * The highest building id in the world as this was sent, and which of `remove` were knocked down (the rest only
+       * left this player's view): buildings that only came into view or left it go up or down without scaffolding or dust.
+       */
+      top?: number; razed?: number[];
       netDelta?: NetDelta[]; netCheck?: number;
       /** Districts and their policies (small: sent whole every time). */
       districts?: ReturnType<Districts['save']>;
@@ -54,16 +59,17 @@ export type FromServer =
   | { type: 'result'; ok: boolean; text: string }
   | { type: 'news'; text: string }
   | { type: 'players'; players: PlayerInfo[] }
-  | { type: 'tick'; stats: SimStats; approval: number; mood: Mood; demand: { r: number; c: number; o: number; i: number }; influence: number; lights: number[]; money: Money; books: RegionBooks }
+  | { type: 'tick'; stats: SimStats; approval: number; mood: Mood; demand: { r: number; c: number; o: number; i: number }; influence: number; lights: number[]; money: Money; /** (only when they have changed) */ books?: RegionBooks }
   /** The corporate offers open to this player (sent when they change). */
   | { type: 'deals'; deals: Deal[] }
   /** This player's town: its tier, what the next one needs, and the residents' request (hourly, and when it changes). */
   | { type: 'goals'; goals: GoalsView }
   /** Terraforming: discs just filled or dug (`add`), or the whole list (`all`, on arrival and after an undo). */
   | { type: 'terrain'; add?: Stamp[]; all?: Stamp[] }
-  | { type: 'hills'; all: HillStamp[] }
+  /** All the hills (on joining, or after an undo), or the ones a brush has just added. */
+  | { type: 'hills'; all?: HillStamp[]; add?: HillStamp[] }
   /** Planted and cleared foliage: the whole list (on arrival, and whenever it changes). */
-  | { type: 'foliage'; all: FoliageStamp[] }
+  | { type: 'foliage'; all?: FoliageStamp[]; add?: FoliageStamp[] }
   /**
    * Every few seconds: how each road direction is flowing, in the order the lane graph lists them
    * (each segment forwards, then backwards if it is two-way). Speed as a share of the limit, 0-255;
@@ -81,7 +87,8 @@ export type FromServer =
   /** With the edges: rides on every bus, tram and subway line, as [route id, rides on the last whole day (-1: none yet), rides today] triples. */
   | { type: 'rides'; rides: number[] }
   /** Once a game hour: every home's income band and desirability, as [id, band, desirability] triples. */
-  | { type: 'homes'; homes: number[] };
+  | { type: 'homes'; homes: number[] }
+  | ({ type: 'region' } & RegionSummary);
 
 /** A player's treasury: what is in it, and what comes in and goes out in a real hour. */
 export interface Money { cash: number; hour: Flow }

@@ -80,6 +80,24 @@ class Mask {
   /** By the cell's index on the map-wide grid (j * N + i). */
   at(c: number): boolean { return this.get(c % N, Math.floor(c / N)); }
 }
+/**
+ * The same, counting: how many roads cover each cell, so that one road can be taken off again without marking all the
+ * others afresh (on New York, marking every road anew came to 70 ms of every road built).
+ */
+class CountMask {
+  private blocks = new Map<number, Uint16Array>();
+  clear(): void { this.blocks.clear(); }
+  add(i: number, j: number, d: number): void {
+    const k = (j >> 6) * 4096 + (i >> 6);
+    let b = this.blocks.get(k);
+    if (!b) this.blocks.set(k, (b = new Uint16Array(4096)));
+    b[((j & 63) << 6) | (i & 63)] += d;
+  }
+  at(c: number): boolean {
+    const i = c % N, j = Math.floor(c / N), b = this.blocks.get((j >> 6) * 4096 + (i >> 6));
+    return !!b && b[((j & 63) << 6) | (i & 63)] > 0;
+  }
+}
 const KINDS = 3; // 0 = spreading broadleaf, 1 = conifer, 2 = tall broadleaf
 
 const BARK = new THREE.Color('#7d5c3e');
@@ -192,7 +210,9 @@ export class Trees {
    */
   private planted: { near: THREE.InstancedMesh[]; nearShadows: THREE.Mesh[]; far: THREE.InstancedMesh[]; farShadows: THREE.Mesh[] } = { near: [], nearShadows: [], far: [], farShadows: [] };
   /** Where a road, lot or paving is (planted foliage keeps off it; the wild trees keep off bare ground as well). Roads and lots are marked apart, each when it changes. */
-  private roadMask = new Mask();
+  private roadMask = new CountMask();
+  /** The discs each road (and the highways' turnarounds, together) marked in roadMask, by a key that changes with its shape. */
+  private roadDiscs = new Map<string, number[]>();
   private lotMask = new Mask();
   private builtAt(c: number): boolean { return this.roadMask.at(c) || this.lotMask.at(c); }
   private keys = { roads: '', lots: '', cleared: '' };
@@ -222,7 +242,7 @@ export class Trees {
       if (t.water) { this.creeks.remove(t.water); t.water.geometry.dispose(); }
     }
     this.tiles = new Array(TN * TN);
-    this.roadMask.clear(); this.lotMask.clear(); this.cleared.clear();
+    this.roadMask.clear(); this.roadDiscs.clear(); this.lotMask.clear(); this.cleared.clear();
     this.key = '';
     this.keys = { roads: '', lots: '', cleared: '' };
     this.net = null;
@@ -345,16 +365,15 @@ export class Trees {
     if (key === this.key && net === this.net) return;
     this.key = key;
     urban ??= this.urban;
-    let into = this.roadMask;
+    let into: Mask = this.lotMask;
     const mark = (x: number, y: number, r: number) => {
       const i0 = Math.floor((x - r + MAP_HALF) / CELL), i1 = Math.floor((x + r + MAP_HALF) / CELL);
       const j0 = Math.floor((y - r + MAP_HALF) / CELL), j1 = Math.floor((y + r + MAP_HALF) / CELL);
       for (let j = Math.max(0, j0); j <= Math.min(N - 1, j1); j++) for (let i = Math.max(0, i0); i <= Math.min(N - 1, i1); i++) into.set(i, j);
     };
     const keys = { roads: `${net.version}`, lots: `${buildingVersion}:${buildings.size}`, cleared: `${terrain.length}:${foliageVersion}` };
-    if (keys.roads !== this.keys.roads || net !== this.net) { this.roadMask.clear(); this.markRoads(net, mark); }
+    if (keys.roads !== this.keys.roads || net !== this.net) this.markRoads(net);
     this.net = net;
-    into = this.lotMask;
     if (keys.lots !== this.keys.lots) { this.lotMask.clear(); this.markLots(buildings, mark); }
     into = this.cleared;
     if (keys.cleared !== this.keys.cleared) {
@@ -370,20 +389,37 @@ export class Trees {
     this.plant();
   }
 
-  private markRoads(net: RoadNetwork, mark: (x: number, y: number, r: number) => void): void {
+  /** Bring roadMask in line with the roads: take off the roads that are gone or have changed, mark the new ones. */
+  private markRoads(net: RoadNetwork): void {
+    const stamp = (discs: number[], d: number) => {
+      for (let q = 0; q < discs.length; q += 3) {
+        const x = discs[q], y = discs[q + 1], r = discs[q + 2];
+        const i0 = Math.floor((x - r + MAP_HALF) / CELL), i1 = Math.floor((x + r + MAP_HALF) / CELL);
+        const j0 = Math.floor((y - r + MAP_HALF) / CELL), j1 = Math.floor((y + r + MAP_HALF) / CELL);
+        for (let j = Math.max(0, j0); j <= Math.min(N - 1, j1); j++) for (let i = Math.max(0, i0); i <= Math.min(N - 1, i1); i++) this.roadMask.add(i, j, d);
+      }
+    };
+    const now = new Map<string, () => number[]>();
     for (const s of net.segs.values()) {
       const c = net.cubic(s), r = net.halfWidth(s) + 4;
-      const n = Math.max(2, Math.ceil(Math.hypot(c.p3.x - c.p0.x, c.p3.y - c.p0.y) / 3));
-      for (let k = 0; k <= n; k++) {
-        if (s.tunnel && k > n * 0.2 && k < n * 0.8 && n * 3 > 2 * TUNNEL_RAMP) continue; // woods grow over the bore
-        const p = bez(c, k / n); mark(p.x, p.y, r);
-      }
+      now.set(`${s.id}|${c.p0.x},${c.p0.y},${c.p1.x},${c.p1.y},${c.p2.x},${c.p2.y},${c.p3.x},${c.p3.y}|${r}|${s.tunnel ? 1 : 0}`, () => {
+        const discs: number[] = [], n = Math.max(2, Math.ceil(Math.hypot(c.p3.x - c.p0.x, c.p3.y - c.p0.y) / 3));
+        for (let k = 0; k <= n; k++) {
+          if (s.tunnel && k > n * 0.2 && k < n * 0.8 && n * 3 > 2 * TUNNEL_RAMP) continue; // woods grow over the bore
+          const p = bez(c, k / n); discs.push(p.x, p.y, r);
+        }
+        return discs;
+      });
     }
     // (and none on the turnarounds at highways' open ends: see net/uturns.ts)
+    const uturns: number[] = [];
     for (const u of highwayUturns(net.snapshot())) {
       const c = uturnCurve(u);
-      for (let k = 0; k <= 12; k++) { const p = bez(c, k / 12); mark(p.x, p.y, u.arrive.lanes * 2 + 8); }
+      for (let k = 0; k <= 12; k++) { const p = bez(c, k / 12); uturns.push(p.x, p.y, u.arrive.lanes * 2 + 8); }
     }
+    now.set(`uturns|${uturns.join()}`, () => uturns);
+    for (const [key, discs] of this.roadDiscs) if (!now.has(key)) { stamp(discs, -1); this.roadDiscs.delete(key); }
+    for (const [key, make] of now) if (!this.roadDiscs.has(key)) { const discs = make(); stamp(discs, 1); this.roadDiscs.set(key, discs); }
   }
 
   private markLots(buildings: Map<number, Building>, mark: (x: number, y: number, r: number) => void): void {

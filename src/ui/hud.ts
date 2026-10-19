@@ -37,6 +37,7 @@ import { kindOf, NOTICE_KINDS, Notices, type NoticeKind } from './notices';
 import { aquaWindows } from './aqua';
 import { sizeCaption, SizeMenu } from './sizeMenu';
 import { SIZES, sizeMult, sizeReach } from '../world/sizes';
+import { ToolViews, viewForTool } from './toolView';
 import { AUTO_SLOTS, worldName, type SaveInfo } from '../world/save';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -209,6 +210,7 @@ export class Hud {
         void this.newGameMenu(this.menuPage);
       }
       if (t.closest('[data-picture]')) { this.graphics?.(true); void this.newGameMenu(this.menuPage); }
+      if (t.closest('[data-fps]')) { this.showFps(!this.fpsOn); void this.newGameMenu(this.menuPage); }
       if (t.closest('[data-leave]')) location.search = '';
       if (t.closest('[data-signout]')) this.signOut?.();
       if (t.closest('[data-close]')) $('modal').classList.add('hidden');
@@ -301,10 +303,21 @@ export class Hud {
     this.pickView(vs[(vs.findIndex((v) => v.id === this.view) + 1) % vs.length].id);
   }
   private pickView(v: MapView): void {
+    this.toolViews.picked();
+    this.showView(v);
+    $('viewMenu').classList.add('hidden');
+  }
+  private showView(v: MapView): void {
     this.view = v;
     this.setView(v);
     this.viewLabel();
-    $('viewMenu').classList.add('hidden');
+  }
+  /** The view that goes with the tool in hand, and back to the one before when it is put down (see toolView.ts). */
+  private toolViews = new ToolViews();
+  private toolView(): void {
+    const t = this.tools, want = viewForTool(t.tool, this.cat === 'transit' && t.selected?.route !== undefined);
+    const v = this.toolViews.tool(want && this.views().some((x) => x.id === want) ? want : null, this.view);
+    if (v) this.showView(v);
   }
   private viewLabel(): void {
     const v = MAP_VIEWS.find((x) => x.id === this.view)!, on = this.view !== 'none';
@@ -432,7 +445,7 @@ export class Hud {
       if (d.road) t.setRoadType(d.road as RoadTypeId);
       else if (d.ix) t.setInterchange(d.ix as InterchangeKind);
       else if (d.zone) t.setZoneTool(d.zone as ZoneId | 'none');
-      else if (d.route) { t.setTool('inspect'); this.cat = 'transit'; t.selected = { route: +d.route }; this.onToolChange(); t.refresh(); }
+      else if (d.route) { t.selected = { route: +d.route }; t.setTool('inspect'); this.cat = 'transit'; this.onToolChange(); t.refresh(); }
       else if (d.foliage) t.setPlantTool(d.foliage as FoliageKind | 'clear');
       else if (d.district) this.districtAction(d.district === 'new' ? 'new' : d.district === 'none' ? 'erase' : 'pick', +d.district);
       else if (d.tool) t.setTool(d.tool as ToolId);
@@ -445,6 +458,10 @@ export class Hud {
 
   /** A phone: the tray is folded away (not closed: the tool stays in hand) while a card is open over it. */
   private trayFolded = false;
+  /** The tool in hand the last time it changed. */
+  private lastTool: ToolId = 'inspect';
+  /** The Transit tray is open on one of the lines (a line's tile was clicked): it closes when that line is let go. */
+  private lineOpen = false;
 
   /**
    * On a phone the panels share a small screen, so the one just opened comes first and the others that would
@@ -504,10 +521,16 @@ export class Hud {
     const t = this.tools;
     // The tray follows the tool (so the keyboard shortcuts open the right one); a tray opened by hand stays until closed.
     const own = Hud.catOf(t.tool);
+    // (the Transit tray goes with its tool, as Roads does: put the tool down and it closes, unless a line is open in it)
+    const putDown = Hud.catOf(this.lastTool) === 'transit' && t.tool === 'inspect' && t.selected?.route === undefined;
+    this.lastTool = t.tool;
     if (own && own !== this.cat) this.trayFolded = false;
     if (own) this.cat = own;
+    else if (this.cat === 'transit' && putDown) this.cat = null;
     else if (this.cat && !['junctions', 'services', 'place', 'transit'].includes(this.cat)) this.cat = null;
     const cat = this.cat;
+    this.lineOpen = cat === 'transit' && t.tool === 'inspect' && t.selected?.route !== undefined;
+    this.toolView();
     document.querySelectorAll<HTMLElement>('#dock [data-cat]').forEach((b) => b.classList.toggle('on', b.dataset.cat === (cat ?? 'inspect')));
     let open = false;
     document.querySelectorAll<HTMLElement>('#tray .sec').forEach((sec) => { const on = sec.dataset.sec === cat; sec.classList.toggle('on', on); open ||= on; });
@@ -630,7 +653,8 @@ export class Hud {
       document.querySelectorAll('.tip').forEach((x) => x.classList.remove('tip'));
       if (el && !was) el.classList.add('tip');
     });
-    window.addEventListener('keydown', (e) => { if (e.key === 'F3') { e.preventDefault(); document.body.classList.toggle('perf'); } });
+    window.addEventListener('keydown', (e) => { if (e.key === 'F3') { e.preventDefault(); this.showFps(!this.fpsOn); } });
+    try { if (localStorage.getItem('fps') === '1') this.showFps(true); } catch { /* (no storage) */ }
     // Aqua window chrome (aqua.css): the red light closes a card the way its own button or key would.
     const closeSheet = () => this.sheet(null);
     aquaWindows([
@@ -908,6 +932,7 @@ export class Hud {
     const card = $('modalCard'), online = !!this.money || !!this.tools.remote;
     const g = this.graphics?.() ?? 'high';
     const picture = `<button data-picture><b>Graphics: ${{ high: 'High', medium: 'Medium', low: 'Low' }[g]}</b><span>${{ high: 'Sharp: every edge smoothed. Click for Medium, then Low.', medium: 'Screen resolution, with shadows. Click for Low.', low: 'Fastest: lower resolution, no shadows or streetlights, plainer trees, no people, smoke, ships or trains. Click for High.' }[g]}</span></button>`;
+    const fpsButton = `<button data-fps><b>Frame rate counter: ${this.fpsOn ? 'on' : 'off'}</b><span>Pictures drawn a second, and how long the slowest 1% of frames took (stutter shows there). F3 too.</span></button>`;
     const back = '<div class="acts" style="margin-top:12px"><button data-page="main">Back</button></div>';
     card.classList.toggle('slim', page === 'main');
     if (page === 'main') {
@@ -919,7 +944,7 @@ export class Hud {
         <button data-help title="How to play">Tutorial</button>
       </div>${online ? `<p class="foot">Your town carries on for ${MONEY.idleSeconds / 60} minutes after you leave, then waits for you. <a data-signout>Sign out</a></p>` : ''}`;
     } else if (page === 'options') {
-      card.innerHTML = `<h2>Settings</h2><div class="modes">${picture}
+      card.innerHTML = `<h2>Settings</h2><div class="modes">${picture}${fpsButton}
         ${online ? '' : `<button data-unlimited${this.world.economy.unlimited ? ' class="on"' : ''}><b>Unlimited money: ${this.world.economy.unlimited ? 'on' : 'off'}</b><span>Building and buyouts cost nothing. Saved with the city.</span></button>
         <button data-page="save"><b>Save</b><span>Keep this city in this browser, under a name.</span></button>
         <button data-page="load"><b>Load</b><span>A city saved in this browser, or from a file.</span></button>
@@ -1022,10 +1047,22 @@ export class Hud {
     if (opening) this.focus('sheet');
     if (html && html !== this.lastInfo) $('inspector').innerHTML = html;
     this.lastInfo = html ?? '';
+    // (the line open in the Transit tray was let go: the inspector closed, or something else was picked)
+    if (this.lineOpen && this.tools.selected?.route === undefined) {
+      this.lineOpen = false;
+      if (this.cat === 'transit' && this.tools.tool === 'inspect') { this.cat = null; this.onToolChange(); }
+    }
   };
 
   /** Called ~4×/s. */
-  update(perf: { fps: number; mainMs: number; simMs: number; calls: number; tris: number }): void {
+  /** Is the frame rate counter showing (F3, or Settings)? Remembered in this browser. */
+  get fpsOn(): boolean { return document.body.classList.contains('perf'); }
+  showFps(on: boolean): void {
+    document.body.classList.toggle('perf', on);
+    try { localStorage.setItem('fps', on ? '1' : '0'); } catch { /* (no storage) */ }
+  }
+
+  update(perf: { fps: number; slowMs: number; mainMs: number; simMs: number; calls: number; tris: number }): void {
     const s = this.stats;
     if (s) {
       const [day, time] = clockLabel(s.clock).split(' ');
@@ -1104,7 +1141,7 @@ export class Hud {
     }
     this.renderLedger();
     this.renderDeals();
-    $('perf').innerHTML = `${Math.round(perf.fps)} fps · main ${perf.mainMs.toFixed(1)} ms · sim ${perf.simMs.toFixed(1)} ms · ${perf.calls} draws · ${(perf.tris / 1000).toFixed(0)}k tris`;
+    if (this.fpsOn) $('perf').innerHTML = `<b>${Math.round(perf.fps)} fps</b> · slowest 1%: ${Math.round(perf.slowMs)} ms<span class="more"> · main ${perf.mainMs.toFixed(1)} ms · sim ${perf.simMs.toFixed(1)} ms · ${perf.calls} draws · ${(perf.tris / 1000).toFixed(0)}k tris</span>`;
     $('draft').textContent = this.tools.draftInfo() ?? '';
     this.inspect();
   }

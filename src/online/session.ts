@@ -1,7 +1,7 @@
 import { ZONING_RULES } from '../world/rules';
 import { ONLINE_UNLOCKS } from '../world/unlocks';
-import { setHills } from '../world/hills';
-import { setFoliage } from '../world/foliage';
+import { addHill, setHills } from '../world/hills';
+import { addFoliage, setFoliage } from '../world/foliage';
 import type { Tools } from '../input/tools';
 import { RoadNetwork } from '../net/network';
 import type { CarMesh } from '../render/carMesh';
@@ -40,6 +40,8 @@ export interface Game {
   booted(): boolean;
   /** Apply a change to the world without demolition effects (the city appearing on arrival). */
   quietly(apply: () => void): void;
+  /** These buildings only came into view, or left it, with the next change: no scaffolding or dust for them. */
+  streamed(arrived: Set<number>, left: Set<number>): void;
 }
 
 const stored = (k: string) => { try { return localStorage.getItem(k); } catch { return null; } };
@@ -100,6 +102,8 @@ export async function joinRegion(g: Game): Promise<void> {
   g.bootBody.innerHTML = '<div class="loading">Joining the region…</div><div class="bar"><i></i></div>';
   const fleets = g.fleets.map(() => new Fleet());
   let players: PlayerInfo[] = [], wasOk = false, id = '', name = '';
+  /** The highest building id in the world when the server last sent it (see the 'world' message's `top`). */
+  let top = -1;
   document.body.classList.add('online');
   world.zoningRules = ZONING_RULES.online; // (as the server plays: rules.ts)
   world.unlocks = ONLINE_UNLOCKS; // (as the server has it: every road open online)
@@ -111,6 +115,12 @@ export async function joinRegion(g: Game): Promise<void> {
         forget(TOKEN);
         location.reload();
       } else if (m.type === 'world') {
+        if (m.top !== undefined) {
+          // Built since the last message: anything newer than the world's newest building then. The rest only came into view.
+          const razed = new Set(m.razed ?? []);
+          g.streamed(new Set(m.add.filter((b) => b.id <= top).map((b) => b.id)), new Set(m.remove.filter((r) => !razed.has(r))));
+          top = m.top;
+        }
         const arrive = () => {
           if (m.full) world.buildings.clear();
           if (m.net) { world.net = RoadNetwork.fromSnapshot(m.net); world.net.version = m.netVersion; }
@@ -140,7 +150,7 @@ export async function joinRegion(g: Game): Promise<void> {
         world.economy.approval = m.approval;
         hud.mood = m.mood;
         world.growth.demand = m.demand;
-        world.living.hold(m.books);
+        if (m.books) world.living.hold(m.books);
         if (world.plots) { world.plots.influence = m.influence; world.plots.cash = m.money.cash; }
         if (signals.setLights(Uint8Array.from(m.lights))) view.invalidate();
       } else if (m.type === 'edges') {
@@ -170,26 +180,30 @@ export async function joinRegion(g: Game): Promise<void> {
         for (let k = 0; k < m.parked.length; k += 2) parked.set(m.parked[k], m.parked[k + 1]);
         hud.parked = parked;
       } else if (m.type === 'homes') {
-        const bands = [0, 0, 0];
-        let sum = 0, n = 0;
         for (let k = 0; k < m.homes.length; k += 3) {
           const b = world.buildings.get(m.homes[k]);
           if (!b) continue;
           b.wealth = m.homes[k + 1] as 0 | 1 | 2; b.desire = m.homes[k + 2];
-          bands[b.wealth] += b.households; sum += b.desire; n++;
         }
-        world.living.bands = bands;
-        if (n) world.living.desirability = sum / n;
         world.living.version++; // (the Income and Desirability views redraw)
+      } else if (m.type === 'region') {
+        // The whole region's figures: this browser has only the buildings near its view to count.
+        const { type: _, ...summary } = m;
+        world.living.summary = summary;
+        world.living.bands = summary.bands;
+        world.living.desirability = summary.desirability;
+        world.living.version++;
       } else if (m.type === 'terrain') {
         if (m.all) setTerrain(m.all);
         for (const s of m.add ?? []) addStamp(s);
         g.terrainChanged();
       } else if (m.type === 'hills') {
-        setHills(m.all);
+        if (m.all) setHills(m.all);
+        for (const s of m.add ?? []) addHill(s);
         g.terrainChanged();
       } else if (m.type === 'foliage') {
-        setFoliage(m.all);
+        if (m.all) setFoliage(m.all);
+        for (const s of m.add ?? []) addFoliage(s);
         g.terrainChanged();
       } else if (m.type === 'goals') {
         hud.goals = m.goals;

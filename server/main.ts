@@ -20,7 +20,7 @@ import http from 'node:http';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import { WebSocketServer, type WebSocket } from 'ws';
-import { SIM_DT, TICK_MS } from '../src/config';
+import { MAP_HALF, SIM_DT, TICK_MS } from '../src/config';
 import { applyCommand } from '../src/online/commands';
 import { ROAD_TYPES } from '../src/net/roadTypes';
 import { randomBytes } from 'node:crypto';
@@ -29,7 +29,10 @@ import { packVehicles, type FromServer, type PlayerInfo, type ToServer } from '.
 import { junctionInfo, occupancies, parkedIn, segVolumes, signalLights, type HeadRefs } from '../src/sim/report';
 import { fleetOf, N_FLEETS } from '../src/sim/fleets';
 import { TrafficSim } from '../src/sim/traffic';
-import { MONEY, splitAtPlotBorders } from '../src/world/plots';
+import { MONEY, PLOT, splitAtPlotBorders } from '../src/world/plots';
+import { AMENITIES, PERKS, type RegionBooks } from '../src/world/living';
+import { densityGrid, densityPeople } from '../src/world/density';
+import { census } from '../src/world/growth';
 import { flowNet, perRealHour, Treasury, type Flow } from '../src/world/treasury';
 import { fmt } from '../src/world/economy';
 import { Accounts } from './accounts';
@@ -45,9 +48,9 @@ import { foliageStamps } from '../src/world/foliage';
 import { World } from '../src/world/world';
 import { isMapId, mapId, setMap } from '../src/world/maps';
 import { buildNYC, DOWNTOWN, restoreFirstManhattan } from '../src/world/region';
-import { CHUNK, chunkOf, chunksIn, indexSnapshot, inRect, interest, netCheck, netDelta, VehicleGrid, type ChunkRect, type NetDelta, type NetIndex } from '../src/online/interest';
+import { boxDist, boxOf, CHUNK, chunkOf, chunksIn, chunksNear, indexSnapshot, INTEREST, inRect, interest, netCheck, netDelta, VehicleGrid, type ChunkRect, type NetDelta, type NetIndex } from '../src/online/interest';
 import type { NetSnapshot } from '../src/net/network';
-import { centreOf, type Building } from '../src/world/buildings';
+import { centreOf, type Building, type BuildingKind } from '../src/world/buildings';
 import { ZONING_RULES } from '../src/world/rules';
 import { ONLINE_UNLOCKS } from '../src/world/unlocks';
 
@@ -202,15 +205,23 @@ let vehicleIds = new Int32Array(0);
 
 /** Buildings by chunk (see interest.ts), kept up to date as the world changes. */
 const byChunk = new Map<number, Set<number>>(), chunkOfBuilding = new Map<number, number>();
+/** What draws people from further off than the margin round a view (a stadium, a hospital, a college), and how far. */
+const reaches: [BuildingKind, number][] = [...(Object.entries(PERKS) as [BuildingKind, { within: number }][]).map(([k, p]): [BuildingKind, number] => [k, p.within]), ['college', AMENITIES.college.within], ['school', AMENITIES.school.within]];
+const FAR_REACH = new Map(reaches.filter(([, r]) => r > INTEREST.margin));
+/** The buildings of those kinds (a few in the whole region). */
+const farOnes = new Set<number>();
 function indexBuildings(): void {
-  for (const [id, k] of chunkOfBuilding) if (!world.buildings.has(id)) { chunkOfBuilding.delete(id); byChunk.get(k)?.delete(id); }
+  for (const [id, k] of chunkOfBuilding) if (!world.buildings.has(id)) { chunkOfBuilding.delete(id); byChunk.get(k)?.delete(id); farOnes.delete(id); }
   for (const b of world.buildings.values()) {
     if (chunkOfBuilding.has(b.id)) continue;
     const p = centreOf(b), k = chunkOf(p.x, p.y);
     chunkOfBuilding.set(b.id, k);
     (byChunk.get(k) ?? byChunk.set(k, new Set()).get(k)!).add(b.id);
+    if (FAR_REACH.has(b.kind)) farOnes.add(b.id);
   }
 }
+/** A player's plots, as boxes. */
+const landOf = (id: string) => [...plots.owner].filter(([, who]) => who === id).map(([k]) => { const p = plots.corner(k); return { x0: p.x, x1: p.x + PLOT, y0: p.y, y1: p.y + PLOT }; });
 /** Where a player is looking, or (before they have said) round their land, or downtown. */
 function areaOf(c: Client): { want: ChunkRect; keep: ChunkRect } {
   if (c.view) return interest(c.view);
@@ -232,6 +243,19 @@ function sendWorld(c: Client): void {
     for (const k of chunksIn(area.want)) c.chunks.add(k);
     const want = new Set<number>();
     for (const k of c.chunks) for (const id of byChunk.get(k) ?? []) want.add(id);
+    // Their own land and what is round it, wherever they are looking: their town's figures (its homes, its happiness) count all of it.
+    // (The buildings only: the road speeds and the vehicles stay those of the view.)
+    const land = landOf(c.id), own = new Set<number>();
+    for (const b of land) for (const k of chunksIn(chunksNear(b, INTEREST.margin))) if (!c.chunks.has(k)) own.add(k);
+    for (const k of own) for (const id of byChunk.get(k) ?? []) want.add(id);
+    // And what reaches further than that margin, from wherever it is in reach of what they see or of their land.
+    const near = [boxOf(area.want), ...land];
+    for (const id of farOnes) {
+      const b = world.buildings.get(id), r = b && FAR_REACH.get(b.kind);
+      if (!b || !r || want.has(id)) continue;
+      const p = centreOf(b);
+      if (near.some((v) => boxDist(v, p.x, p.y) <= r)) want.add(id);
+    }
     add = [...want].filter((id) => !c.known.has(id)).map((id) => world.buildings.get(id)!);
     remove = [...c.known].filter((id) => !want.has(id));
   }
@@ -247,7 +271,10 @@ function sendWorld(c: Client): void {
     roads = steps.length && steps.length === netRev - c.netRev ? { netDelta: steps, netCheck: netCheckNow, junctions } : { net: world.net.snapshot(), junctions };
   }
   c.netRev = netRev; c.plotsKey = key; c.stale = false;
-  send(c, { type: 'world', full, netVersion: world.net.version, add, remove, routes: world.routes, districts: world.districts.save(), ...roads, ...(land ? { plots: plots.save() } : {}) });
+  let top = 0;
+  for (const id of world.buildings.keys()) if (id > top) top = id;
+  const razed = remove.filter((id) => !world.buildings.has(id));
+  send(c, { type: 'world', full, netVersion: world.net.version, add, remove, top, razed, routes: world.routes, districts: world.districts.save(), ...roads, ...(land ? { plots: plots.save() } : {}) });
 }
 /** Goes up whenever the roads, their zoning or their junctions change; the changes that made each revision are kept a while. */
 let netRev = 0, netIndex: NetIndex = { nodes: new Map(), segs: new Map() }, netCheckNow = 0;
@@ -344,7 +371,16 @@ world.economy.onHour = (h) => {
     for (const id of c.known) { const b = world.buildings.get(id); if (b && b.households > 0) homes.push(b.id, b.wealth ?? 1, b.desire ?? 60); }
     send(c, { type: 'homes', homes });
   }
+  region = null;
+  for (const c of clients) sendRegion(c);
 };
+/** The whole region's income bands, desirability, density and census, worked out once an hour: each player has only the buildings near them to count. */
+let region: FromServer | null = null;
+function sendRegion(c: Client): void {
+  const L = world.living;
+  region ??= { type: 'region', bands: L.bands, desirability: L.desirability, density: densityPeople(densityGrid(world.buildings.values(), MAP_HALF)).map(Math.round), census: census(world.buildings.values()) };
+  send(c, region);
+}
 world.economy.onDay = () => save();
 
 /** Between the hourly rounds, zoned land fills a little every ten game minutes (40 real seconds). */
@@ -498,10 +534,22 @@ function tickBody(): void {
     sim.buildings.forEach((b, k) => { if (misses[k] >= 0.1) miss.push(b.id, Math.round(misses[k] * 10)); });
     for (const c of clients) if (c.view) send(c, { type: 'parking', miss });
   }
-  // The utilities and schooling of the whole region: each player has only the buildings near them to count.
-  const books = { utilities: world.living.utilities, education: world.living.education };
-  for (const c of clients) if (c.view) send(c, { type: 'tick', stats, approval: world.economy.approval, mood: world.economy.mood(), demand: world.growth.demand, influence: plots.as(c.id).influence, lights, money: { cash: plots.cash, hour: hourly(treasury.flowOf(c.id)) }, books });
+  // The utilities and schooling of the whole region (each player has only the buildings near them to count), when they have changed.
+  const L = world.living, round = (v: number) => Math.round(v * 1000) / 1000;
+  const books: RegionBooks = {
+    utilities: Object.fromEntries(Object.entries(L.utilities).map(([k, u]) => [k, { supply: Math.round(u.supply), demand: Math.round(u.demand) }])) as RegionBooks['utilities'],
+    education: { primary: round(L.education.primary), high: round(L.education.high), college: round(L.education.college), workforce: round(L.education.workforce) },
+  };
+  const booksKey = JSON.stringify(books);
+  for (const c of clients) {
+    if (!c.view) continue;
+    const fresh = booksSent.get(c) !== booksKey;
+    if (fresh) booksSent.set(c, booksKey);
+    send(c, { type: 'tick', stats, approval: world.economy.approval, mood: world.economy.mood(), demand: world.growth.demand, influence: plots.as(c.id).influence, lights, money: { cash: plots.cash, hour: hourly(treasury.flowOf(c.id)) }, ...(fresh ? { books } : {}) });
+  }
 }
+/** The region's books as each player was last sent them. */
+const booksSent = new WeakMap<Client, string>();
 let booksAt = { clock: -1, real: 0 };
 /** Cars on each road by the town they live in (edges x groups, decaying), and each building's group. */
 let origins = new Float32Array(0), originKey = '', homeGroup = new Uint8Array(0);
@@ -725,6 +773,7 @@ wss.on('connection', (ws) => {
       clients.add(c);
       send(c, { type: 'welcome', you: who.id, name: who.name, players: playerList(), map: mapId() });
       sendWorld(c);
+      sendRegion(c);
       if (terrainStamps().length) send(c, { type: 'terrain', all: [...terrainStamps()] });
       if (hillStamps().length) send(c, { type: 'hills', all: [...hillStamps()] });
       if (foliageStamps().length) send(c, { type: 'foliage', all: [...foliageStamps()] });
@@ -753,7 +802,8 @@ wss.on('connection', (ws) => {
       let r: ReturnType<typeof applyCommand>;
       try { r = applyCommand(world, m.cmd); } catch (e) { r = { ok: false, text: 'That did not work.' }; console.error('command failed', m.cmd, e); }
       if (r.ok && r.terrain) { // the shoreline, the hills or the woods changed: nothing for the traffic to hear about, so no full update
-        all(r.foliage ? { type: 'foliage', all: [...foliageStamps()] } : r.hills ? { type: 'hills', all: [...hillStamps()] } : { type: 'terrain', add: [terrainStamps()[terrainStamps().length - 1]] });
+        // (only the stamp just made: sending them all at every dab of a brush grew with every stroke, and made each player rebuild every hill)
+        all(r.foliage ? { type: 'foliage', add: [foliageStamps()[foliageStamps().length - 1]] } : r.hills ? { type: 'hills', add: [hillStamps()[hillStamps().length - 1]] } : { type: 'terrain', add: [terrainStamps()[terrainStamps().length - 1]] });
         clearTimeout(saveSoon);
         saveSoon = setTimeout(save, 10_000);
         const mine = undos.get(c.id) ?? undos.set(c.id, []).get(c.id)!;
