@@ -87,6 +87,8 @@ const BAND_AT = [42, 68];
 
 /** Households each school serves: an elementary school its neighbourhood, a high school a district, a college a town. */
 export const SEATS: Record<'primary' | 'school' | 'college', number> = { primary: 1500, school: 2500, college: 8000 };
+/** The utilities and schooling of the whole map, as the server sends them to each player. */
+export interface RegionBooks { utilities: Record<Utility, { supply: number; demand: number }>; education: Education }
 export interface Education {
   /** Share of households with a place at each level, 0 to 1. */
   primary: number; high: number; college: number;
@@ -211,6 +213,17 @@ export class Living {
   /** Supply and demand per utility, in household units. */
   utilities: Record<Utility, { supply: number; demand: number }> = { power: { supply: 0, demand: 0 }, water: { supply: 0, demand: 0 }, sewage: { supply: 0, demand: 0 }, waste: { supply: 0, demand: 0 } };
   education: Education = { primary: 1, high: 1, college: 0, workforce: 1 };
+  /**
+   * Online, the region's utilities and schooling as the server counts them: a browser only has the buildings
+   * near its view (see sendWorld), so its own count would change as the player zooms or pans. A survey keeps these.
+   */
+  held: RegionBooks | null = null;
+  /** Take the server's books (see held). */
+  hold(books: RegionBooks): void {
+    this.held = books;
+    for (const k of Object.keys(this.utilities) as Utility[]) Object.assign(this.utilities[k], books.utilities[k]);
+    this.education = { ...books.education };
+  }
   /** Households in each income band, and the average desirability of homes. */
   bands = [0, 0, 0];
   desirability = 60;
@@ -304,6 +317,7 @@ export class Living {
       if (b.kind === 'primary' || b.kind === 'school' || b.kind === 'college') seats[b.kind] += SEATS[b.kind];
       if (isHome(b.kind)) households += b.households;
     }
+    if (this.held) for (const k of Object.keys(this.utilities) as Utility[]) Object.assign(this.utilities[k], this.held.utilities[k]);
     // Homes whose sewage has nowhere to go: septic tanks, overflowing into the soil round them.
     const sewer = this.coverage('sewage');
     if (sewer < 1) for (const b of w.buildings.values()) if (isHome(b.kind)) this.groundField.stamp(centreOf(b), 0.05 * Math.sqrt(b.households) * (1 - sewer), 160);
@@ -327,7 +341,7 @@ export class Living {
     // Like utilities, it only holds a town back in the shared region, where the mayor builds the schools.
     const share = (n: number) => (households > 0 ? Math.min(1, n / households) : 1);
     const primary = share(seats.primary), high = share(seats.school), college = households > 0 ? share(seats.college) : 0;
-    this.education = { primary, high, college, workforce: w.plots ? 0.3 + 0.15 * primary + 0.35 * high + 0.2 * college : 1 };
+    this.education = this.held ? { ...this.held.education } : { primary, high, college, workforce: w.plots ? 0.3 + 0.15 * primary + 0.35 * high + 0.2 * college : 1 };
     // Whose it is: the group most of each cell's pollution comes from.
     if (this.shares) {
       const whose = (this.whose = new Uint8Array(this.pollution.length));

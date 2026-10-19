@@ -91,6 +91,30 @@ describe('utilities', () => {
   });
 });
 
+describe('online, the utilities and schooling', () => {
+  it("stay the region's as the server counts them, whichever buildings are near the view", () => {
+    const w = new World();
+    buildRegion(w);
+    const L = w.living;
+    for (const b of [...w.buildings.values()]) if (b.households) b.households *= 1.6;
+    L.survey(new Map());
+    const books = JSON.parse(JSON.stringify({ utilities: L.utilities, education: L.education }));
+    const region = L.coverage();
+    expect(region).toBeLessThan(1);
+    // A player zoomed in far from the plants: the server sends only the buildings near them.
+    const [x, y] = [...w.buildings.values()].filter((b) => b.households > 0).map((b) => [b.ox, b.oy])[0];
+    for (const b of [...w.buildings.values()]) if (Math.hypot(b.ox - x, b.oy - y) > 1500) w.buildings.delete(b.id);
+    L.survey(new Map());
+    expect(L.coverage()).not.toBeCloseTo(region, 3); // (counting only those, as it used to)
+    L.hold(books);
+    expect(L.coverage()).toBeCloseTo(region, 6);
+    L.survey(new Map());
+    expect(L.coverage()).toBeCloseTo(region, 6);
+    expect(L.utilities.power).toEqual(books.utilities.power);
+    expect(L.education).toEqual(books.education);
+  });
+});
+
 describe('whose smog and whose traffic', () => {
   it('says whose pollution each patch of air mostly is', async () => {
     const { World } = await import('../src/world/world');

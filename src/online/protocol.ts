@@ -6,6 +6,7 @@ import { N_FLEETS } from '../sim/fleets';
 import type { SimStats } from '../sim/traffic';
 import type { Building } from '../world/buildings';
 import type { Mood } from '../world/economy';
+import type { RegionBooks } from '../world/living';
 import type { GoalsView } from '../world/goals';
 import type { Deal } from '../world/growth';
 import type { Plots } from '../world/plots';
@@ -53,7 +54,7 @@ export type FromServer =
   | { type: 'result'; ok: boolean; text: string }
   | { type: 'news'; text: string }
   | { type: 'players'; players: PlayerInfo[] }
-  | { type: 'tick'; stats: SimStats; approval: number; mood: Mood; demand: { r: number; c: number; o: number; i: number }; influence: number; lights: number[]; money: Money }
+  | { type: 'tick'; stats: SimStats; approval: number; mood: Mood; demand: { r: number; c: number; o: number; i: number }; influence: number; lights: number[]; money: Money; books: RegionBooks }
   /** The corporate offers open to this player (sent when they change). */
   | { type: 'deals'; deals: Deal[] }
   /** This player's town: its tier, what the next one needs, and the residents' request (hourly, and when it changes). */
@@ -73,6 +74,8 @@ export type FromServer =
       idx?: number[]; count?: number;
       /** Whose traffic: the towns (player ids; a road's `who` is an index into this plus one, 0 = downtown and nobody's), which town most of each road's cars live in (255 = no cars), and how many cars each has on the road now. */
       towns: string[]; who: number[]; load: number[] }
+  /** Every few seconds: the buildings where cars have lately been finding no space (the Parking view), as [id, cars an hour in tenths] pairs. */
+  | { type: 'parking'; miss: number[] }
   /** With the edges: cars parked at the buildings in view that have spaces, as [id, used] pairs (the building inspector). */
   | { type: 'parked'; parked: number[] }
   /** With the edges: rides on every bus, tram and subway line, as [route id, rides on the last whole day (-1: none yet), rides today] triples. */

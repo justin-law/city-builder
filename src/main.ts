@@ -47,6 +47,7 @@ import { Hud, saveRow } from './ui/hud';
 import { ridesPerDay } from './ui/hudData';
 import { townColor, type MapView } from './ui/towns';
 import { buildFieldOverlay, fieldLegend, isFieldView } from './ui/insight';
+import { buildParkingOverlay, parkingLegend } from './ui/parkingView';
 import type { Blame } from './world/living';
 import { Minimap } from './ui/minimap';
 import { mapWindow } from './ui/mapWindow';
@@ -155,6 +156,17 @@ function drawField(force = false): void {
   hud.fieldLegend = isFieldView(mapView) ? fieldLegend(world, mapView) : null;
   view.invalidate();
 }
+// The Parking view: where drivers have lately been finding no space (see ui/parkingView.ts).
+let parking: THREE.Mesh | null = null, parkingAt = 0;
+/** Cars an hour finding no space, by building id (from the simulation's stats, or online from the server). */
+let parkMiss = new Map<number, number>();
+function drawParking(force = false): void {
+  const show = mapView === 'parking';
+  if (show && parking && !force && performance.now() - parkingAt < 2000) return; // (redrawn every couple of seconds as the figures come in)
+  if (parking) { view.scene.remove(parking); parking.geometry.dispose(); (parking.material as THREE.Material).dispose(); parking = null; }
+  if (show) { parking = buildParkingOverlay(world, parkMiss); parkingAt = performance.now(); view.scene.add(parking); hud.fieldLegend = parkingLegend(world, parkMiss); }
+  view.invalidate();
+}
 /** How washed out the city is drawn: while a map view is on, its colours are the thing to look at (see MUTE_GLSL). */
 const MUTED = 0.72;
 let muteGoal = 0;
@@ -176,6 +188,7 @@ function setMapView(v: MapView): void {
   if (isFieldView(v) && v !== 'density') world.living.survey(segVolumes()); // (online the server keeps the books: bring the air and the utilities up to date here)
   drawSmog();
   drawField(true);
+  drawParking(true);
   drawTraffic();
   paintTraffic();
   view.invalidate();
@@ -409,6 +422,8 @@ worker.onmessage = (e: MessageEvent<FromWorker>) => {
     hud.jQueue = m.jQueue;
     if (world.career) world.economy.earn(world.career.collectTolls(m.stats.hwMetres), 'tolls');
     world.economy.update(m.stats, m.visits, m.buildingIds, m.occupancy, world.net, world.buildings, world.version);
+    parkMiss = new Map(Array.from(m.buildingIds, (id, k) => [id, m.parkMiss[k]]));
+    if (mapView === 'parking') drawParking();
     paintTraffic();
   } else if (m.type === 'junctions') {
     hud.setJunctions(m.info);
@@ -781,6 +796,10 @@ if (mode === 'online') {
     mapChanged,
     trafficChanged: () => {
       paintTraffic();
+    },
+    parkingChanged: (miss) => {
+      parkMiss = miss;
+      if (mapView === 'parking') drawParking();
     },
     quietly: (apply) => { restoring = true; apply(); restoring = false; }, // no demolition dust for the city appearing
   });

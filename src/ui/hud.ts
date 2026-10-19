@@ -1151,7 +1151,7 @@ export class Hud {
     if (sel.building !== undefined) {
       const b = w.buildings.get(sel.building);
       if (!b) { this.onInfo(null); return; }
-      const used = this.parked.get(b.id) ?? '–', total = b.spaces.length; // (– : not counted yet)
+      const used = this.parked.get(b.id) ?? '–', total = b.spaces.length; // (spaces taken; – : not counted yet)
       const name = KINDS[b.kind].name;
       const L = w.living, air = L.pollutionAt(centreOf(b));
       const home = b.households > 0 ? `<div class="row"><span>Households</span><b>${b.households} · ${BANDS[b.wealth ?? 1].toLowerCase()}</b></div>
@@ -1169,7 +1169,7 @@ export class Hud {
         <div class="row"><span>Air</span><b>${air < 0.05 ? 'Clean' : air < 0.25 ? 'Hazy' : air < 0.6 ? 'Polluted' : 'Foul'}</b></div>
         <div class="row"><span>Ground</span><b>${soil < 0.05 ? 'Clean' : soil < 0.3 ? 'Tainted' : soil < 0.6 ? 'Polluted' : 'Poisoned'}</b></div>
         <div class="row"><span>Noise</span><b>${noise < 0.05 ? 'Quiet' : noise < 0.3 ? 'Some' : noise < 0.6 ? 'Loud' : 'Deafening'}</b></div>
-        <div class="row"><span>Parking</span><b>${used} / ${total} spaces</b></div>
+        <div class="row"><span>Parking spots available</span><b>${typeof used === 'number' ? Math.max(0, total - used) : used} of ${total}</b></div>
         ${b.jobs ? `<div class="row"><span>Jobs</span><b>${b.jobs}</b></div>` : ''}
         <div class="row"><span>Road access</span><b>${b.access ? 'Yes' : 'None, so nobody can drive here'}</b></div>
         ${b.households > 0 && !this.tools.remote ? `<p class="hint" style="margin-top:6px">Who lives here (click to follow):</p>${Array.from({ length: Math.min(4, b.households) }, (_, h) => residentKey(b.id, h)).map((k) => `<div class="row"><span>${citizenName(k)}</span><button data-follow="${k}">Follow</button></div>`).join('')}` : ''}`);

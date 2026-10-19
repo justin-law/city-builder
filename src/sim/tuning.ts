@@ -17,6 +17,8 @@ export const WALK = 450; // metres people will walk to a stop
 export const WALK_SPEED = 1.4;
 /** Apartment households with a car, out of ten. */
 export const APARTMENT_CARS = 5;
+/** How quickly the Parking view forgets cars that found no space (game seconds for the tally to halve). */
+export const PARK_MISS_HALF_LIFE = 2 * 3600;
 /** Trips between the rush hours (chances per person per day): lunch out, an errand in work time, and people at home going out once, or again. */
 export const MIDDAY = { lunch: 0.2, errand: 0.25, home: 0.85, again: 0.5 };
 /** Lunch is taken any time from 11:00 to 14:00 (hours), so the midday peak is real but not one crush. */

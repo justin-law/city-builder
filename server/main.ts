@@ -493,8 +493,14 @@ function tickBody(): void {
       idx.sort((a, b) => a - b);
       send(c, { type: 'edges', netVersion: world.net.version, idx, count: E, speed: idx.map((e) => speed[e]), cars: idx.map((e) => cars[e]), towns, who: idx.map((e) => who[e]), load: load.map((n) => Math.round(n)) });
     }
+    // Where drivers are finding no space (the Parking view): only the buildings with any, to keep it small.
+    const misses = sim.parkingMisses(), miss: number[] = [];
+    sim.buildings.forEach((b, k) => { if (misses[k] >= 0.1) miss.push(b.id, Math.round(misses[k] * 10)); });
+    for (const c of clients) if (c.view) send(c, { type: 'parking', miss });
   }
-  for (const c of clients) if (c.view) send(c, { type: 'tick', stats, approval: world.economy.approval, mood: world.economy.mood(), demand: world.growth.demand, influence: plots.as(c.id).influence, lights, money: { cash: plots.cash, hour: hourly(treasury.flowOf(c.id)) } });
+  // The utilities and schooling of the whole region: each player has only the buildings near them to count.
+  const books = { utilities: world.living.utilities, education: world.living.education };
+  for (const c of clients) if (c.view) send(c, { type: 'tick', stats, approval: world.economy.approval, mood: world.economy.mood(), demand: world.growth.demand, influence: plots.as(c.id).influence, lights, money: { cash: plots.cash, hour: hourly(treasury.flowOf(c.id)) }, books });
 }
 let booksAt = { clock: -1, real: 0 };
 /** Cars on each road by the town they live in (edges x groups, decaying), and each building's group. */
