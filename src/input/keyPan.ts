@@ -21,8 +21,17 @@ export function keyPan(keys: ReadonlySet<string>, dtMs: number): { dx: number; d
   return { dx: x * d, dy: y * d };
 }
 
-/** The keys that move the map. */
-export const PAN_KEYS = new Set(['w', 'a', 's', 'd', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright']);
+/** Tilting with the keys held: radians per millisecond (45 degrees a second, about the whole range; View.tilt keeps the limits), Shift faster as for panning. */
+export const KEY_TILT = { speed: Math.PI / 4 / 1000 };
+
+/** How far the held keys tilt the camera this frame (radians): F or J flattens it towards the horizon, R or K raises it towards overhead. */
+export function keyTilt(keys: ReadonlySet<string>, dtMs: number): number {
+  const dir = (keys.has('r') || keys.has('k') ? 1 : 0) - (keys.has('f') || keys.has('j') ? 1 : 0);
+  return dir * Math.min(Math.max(dtMs, 0), MAX_DT) * KEY_TILT.speed * (keys.has('shift') ? KEY_PAN.fast : 1);
+}
+
+/** The keys that move or tilt the camera while held. */
+export const PAN_KEYS = new Set(['w', 'a', 's', 'd', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright', 'f', 'r', 'j', 'k']);
 
 /** Is a key press meant for a text field (or other form control) rather than the map? */
 export function typingIn(target: EventTarget | null): boolean {

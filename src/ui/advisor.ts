@@ -58,9 +58,10 @@ export function advise(world: World, r: Readings): Advice[] {
 
   // Power, water or waste running short (the shared region only: elsewhere they are taken care of).
   if (w.plots) for (const u of Object.keys(UTILITIES) as Utility[]) {
-    const c = w.living.coverage(u);
+    // (in your own town: a plant you build serves your town first)
+    const c = w.living.coverage(u, w.plots.me);
     if (c < 0.95) out.push({ id: `utility:${u}`, topic: 'utilities', title: `${UTILITIES[u].name} is running short`, worse: 4 + (1 - c) * 10,
-      text: `${UTILITIES[u].name} covers only ${Math.round(c * 100)}% of demand, and every home is less desirable for it. Build another ${KINDS[UTILITIES[u].kind].name.toLowerCase()} (Build, Services).` });
+      text: `${UTILITIES[u].name} covers only ${Math.round(c * 100)}% of your town's demand, and every home is less desirable for it. Build another ${KINDS[UTILITIES[u].kind].name.toLowerCase()} (Build, Services): it serves your town first.` });
   }
 
   if (households >= 40) {
