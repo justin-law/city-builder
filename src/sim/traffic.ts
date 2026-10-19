@@ -46,6 +46,9 @@ interface Goal {
   penalty: number;
 }
 
+/** Where a bus on the road was, kept across a rebuild of the world (see TrafficSim.driveOn). */
+type BusDrive = { piece: number; s: number; v: number; route: Int32Array | null; ri: number; destLane: number; destS: number; want: number; dwell: number };
+
 export class TrafficSim {
   g!: LaneGraph;
   buildings: SimBuilding[] = [];
@@ -601,19 +604,21 @@ export class TrafficSim {
 
   private transitSnapshot() {
     const ids = this.prevBuildingIds;
-    const bus = new Map<string, { stop: number; stops: number; pax: string[] }>();
-    const riders = new Map<string, { line: number; stops: number; from: number; to: number; dest: number; riding: boolean }>();
+    const bus = new Map<string, { stop: number; stops: number; pax: string[]; drive: BusDrive | null }>();
+    const riders = new Map<string, { line: number; stops: number; from: number; to: number; dest: number; riding: boolean; departT: number; waitStart: number }>();
     for (let b = 0; b < this.n - this.nPeople; b++) {
-      const l = this.lines[this.busLine[b]];
+      const l = this.lines[this.busLine[b]], i = this.nPeople + b;
       if (!l) continue;
-      bus.set(this.key[this.nPeople + b], { stop: this.busStop[b], stops: l.stops.length, pax: this.busPax[b].map((p) => this.key[p]) });
+      // (where a bus on the road is, so it drives on rather than going back to the stop it last left)
+      const drive = this.state[i] === DRIVING ? { piece: this.piece[i], s: this.s[i], v: this.v[i], route: this.route[i], ri: this.ri[i], destLane: this.destLane[i], destS: this.destS[i], want: this.want[i], dwell: this.busDwell[b] } : null;
+      bus.set(this.key[i], { stop: this.busStop[b], stops: l.stops.length, pax: this.busPax[b].map((p) => this.key[p]), drive });
     }
     for (let i = 0; i < this.nPeople; i++) {
       if (this.state[i] !== WAITING && this.state[i] !== RIDING) continue;
       if (this.lines[this.rideLine[i]]?.metro) continue;
       const l = this.lines[this.rideLine[i]];
       if (!l) continue;
-      riders.set(this.key[i], { line: l.id, stops: l.stops.length, from: this.rideFrom[i], to: this.rideTo[i], dest: ids[this.dest[i]] ?? -1, riding: this.state[i] === RIDING });
+      riders.set(this.key[i], { line: l.id, stops: l.stops.length, from: this.rideFrom[i], to: this.rideTo[i], dest: ids[this.dest[i]] ?? -1, riding: this.state[i] === RIDING, departT: this.departT[i], waitStart: this.waitStart[i] });
     }
     return { bus, riders };
   }
@@ -628,13 +633,15 @@ export class TrafficSim {
       const was = c.bus.get(this.key[this.nPeople + b]);
       const l = this.lines[this.busLine[b]];
       if (!was || was.stops !== l.stops.length) continue;
-      this.busStop[b] = (was.stop - 1 + l.stops.length) % l.stops.length; // resume from the stop it last left
+      // A bus on the road drives on from where it is (the world is re-sent every few seconds online: sent back to
+      // the stop it last left each time, it might never reach the next one). Else it resumes from the stop it last left.
+      if (!this.driveOn(this.nPeople + b, was)) this.busStop[b] = (was.stop - 1 + l.stops.length) % l.stops.length;
       for (const pk of was.pax) {
         const p = keyIndex.get(pk), r = c.riders.get(pk);
         const dest = r ? idToIndex.get(r.dest) : undefined;
         if (p === undefined || !r || dest === undefined) continue;
         this.state[p] = RIDING; this.rideLine[p] = this.busLine[b]; this.rideFrom[p] = r.from; this.rideTo[p] = r.to; this.dest[p] = dest;
-        this.departT[p] = this.simTime;
+        this.departT[p] = r.departT;
         this.busPax[b].push(p);
       }
     }
@@ -643,9 +650,40 @@ export class TrafficSim {
       const p = keyIndex.get(pk), li = lineIndex.get(r.line), dest = idToIndex.get(r.dest);
       if (p === undefined || li === undefined || dest === undefined || this.lines[li].stops.length !== r.stops) continue;
       this.state[p] = WAITING; this.rideLine[p] = li; this.rideFrom[p] = r.from; this.rideTo[p] = r.to; this.dest[p] = dest;
-      this.departT[p] = this.simTime; this.waitStart[p] = this.simTime;
+      // (still waiting since they came to the stop: so they give up in time if no bus comes)
+      this.departT[p] = r.departT; this.waitStart[p] = r.waitStart;
       this.lines[li].waiting[r.from].push(p);
     }
+  }
+
+  /** Put a bus back on the road where it was, bound for the same stop: false if it wasn't driving or its lane has gone. */
+  private driveOn(i: number, was: { stop: number; drive: BusDrive | null }): boolean {
+    const d = was.drive, b = i - this.nPeople;
+    if (!d || !d.route) return false;
+    this.busStop[b] = was.stop;
+    if (this.keepTraffic) {
+      // Same roads: exactly where it was.
+      this.piece[i] = d.piece; this.s[i] = d.s; this.v[i] = d.v;
+      this.route[i] = d.route; this.ri[i] = d.ri; this.destLane[i] = d.destLane; this.destS[i] = d.destS; this.want[i] = d.want;
+    } else {
+      if (d.dwell >= 0) return true; // (at a stop when the roads changed: it pulls out from there)
+      // Roads changed: the same lane on the new roads, and a fresh route to its stop (a limited number per edit).
+      const oldG = this.oldG, op = oldG?.pieces[d.piece];
+      if (!oldG || !op || this.carryBudget-- <= 0) return false;
+      const np = this.mapLane(oldG, op.kind === 1 ? op.to : d.piece);
+      if (np < 0) return false;
+      const pt = { x: 0, y: 0, h: 0, a: 0 };
+      pieceAt(oldG.pieces[op.kind === 1 ? op.to : d.piece], op.kind === 1 ? 0 : d.s, pt);
+      const P = this.g.pieces[np], ns = clamp(projectOnPiece(P, pt.x, pt.y), 0, Math.max(0, P.len - 0.5));
+      const r = this.findRoute([{ lane: np, s: ns, penalty: 0 }], this.busGoals(i));
+      if (!r) return false;
+      this.piece[i] = np; this.s[i] = ns; this.v[i] = d.v;
+      this.route[i] = r.route; this.ri[i] = 0; this.destLane[i] = r.goal.lane; this.destS[i] = r.goal.s; this.want[i] = np;
+      this.carried.push(i); // (picks its lane once the new occupancy arrays exist)
+    }
+    this.state[i] = DRIVING;
+    this.busDwell[b] = d.dwell;
+    return true;
   }
 
   /** Buses start spread around their line, waiting to pull out. */
