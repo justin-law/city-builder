@@ -6,7 +6,7 @@ import { N_FLEETS } from '../sim/fleets';
 import type { SimStats } from '../sim/traffic';
 import type { Building } from '../world/buildings';
 import type { Mood } from '../world/economy';
-import type { RegionBooks } from '../world/living';
+import type { RegionBooks, RegionSummary } from '../world/living';
 import type { GoalsView } from '../world/goals';
 import type { Deal } from '../world/growth';
 import type { Plots } from '../world/plots';
@@ -54,7 +54,7 @@ export type FromServer =
   | { type: 'result'; ok: boolean; text: string }
   | { type: 'news'; text: string }
   | { type: 'players'; players: PlayerInfo[] }
-  | { type: 'tick'; stats: SimStats; approval: number; mood: Mood; demand: { r: number; c: number; o: number; i: number }; influence: number; lights: number[]; money: Money; books: RegionBooks }
+  | { type: 'tick'; stats: SimStats; approval: number; mood: Mood; demand: { r: number; c: number; o: number; i: number }; influence: number; lights: number[]; money: Money; /** (only when they have changed) */ books?: RegionBooks }
   /** The corporate offers open to this player (sent when they change). */
   | { type: 'deals'; deals: Deal[] }
   /** This player's town: its tier, what the next one needs, and the residents' request (hourly, and when it changes). */
@@ -81,7 +81,8 @@ export type FromServer =
   /** With the edges: rides on every bus, tram and subway line, as [route id, rides on the last whole day (-1: none yet), rides today] triples. */
   | { type: 'rides'; rides: number[] }
   /** Once a game hour: every home's income band and desirability, as [id, band, desirability] triples. */
-  | { type: 'homes'; homes: number[] };
+  | { type: 'homes'; homes: number[] }
+  | ({ type: 'region' } & RegionSummary);
 
 /** A player's treasury: what is in it, and what comes in and goes out in a real hour. */
 export interface Money { cash: number; hour: Flow }

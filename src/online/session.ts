@@ -140,7 +140,7 @@ export async function joinRegion(g: Game): Promise<void> {
         world.economy.approval = m.approval;
         hud.mood = m.mood;
         world.growth.demand = m.demand;
-        world.living.hold(m.books);
+        if (m.books) world.living.hold(m.books);
         if (world.plots) { world.plots.influence = m.influence; world.plots.cash = m.money.cash; }
         if (signals.setLights(Uint8Array.from(m.lights))) view.invalidate();
       } else if (m.type === 'edges') {
@@ -170,17 +170,19 @@ export async function joinRegion(g: Game): Promise<void> {
         for (let k = 0; k < m.parked.length; k += 2) parked.set(m.parked[k], m.parked[k + 1]);
         hud.parked = parked;
       } else if (m.type === 'homes') {
-        const bands = [0, 0, 0];
-        let sum = 0, n = 0;
         for (let k = 0; k < m.homes.length; k += 3) {
           const b = world.buildings.get(m.homes[k]);
           if (!b) continue;
           b.wealth = m.homes[k + 1] as 0 | 1 | 2; b.desire = m.homes[k + 2];
-          bands[b.wealth] += b.households; sum += b.desire; n++;
         }
-        world.living.bands = bands;
-        if (n) world.living.desirability = sum / n;
         world.living.version++; // (the Income and Desirability views redraw)
+      } else if (m.type === 'region') {
+        // The whole region's figures: this browser has only the buildings near its view to count.
+        const { type: _, ...summary } = m;
+        world.living.summary = summary;
+        world.living.bands = summary.bands;
+        world.living.desirability = summary.desirability;
+        world.living.version++;
       } else if (m.type === 'terrain') {
         if (m.all) setTerrain(m.all);
         for (const s of m.add ?? []) addStamp(s);

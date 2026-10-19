@@ -1,6 +1,7 @@
 import { bez, cubicLength, type V2 } from '../net/geometry';
 import { type Building, type BuildingKind, centreOf, isHome, isUtility } from './buildings';
 import { Field } from './field';
+import type { Census } from './growth';
 import { hillHeight, hillStamps } from './hills';
 import type { World } from './world';
 
@@ -87,6 +88,8 @@ const BAND_AT = [42, 68];
 
 /** Households each school serves: an elementary school its neighbourhood, a high school a district, a college a town. */
 export const SEATS: Record<'primary' | 'school' | 'college', number> = { primary: 1500, school: 2500, college: 8000 };
+/** The rest of the whole map's figures a player's browser can't count from the buildings near its view (sent hourly; see sendRegion). */
+export interface RegionSummary { bands: number[]; desirability: number; density: number[]; census: Census }
 /** The utilities and schooling of the whole map, as the server sends them to each player. */
 export interface RegionBooks { utilities: Record<Utility, { supply: number; demand: number }>; education: Education }
 export interface Education {
@@ -218,6 +221,8 @@ export class Living {
    * near its view (see sendWorld), so its own count would change as the player zooms or pans. A survey keeps these.
    */
   held: RegionBooks | null = null;
+  /** Online, the region's other figures (see RegionSummary). */
+  summary: RegionSummary | null = null;
   /** Take the server's books (see held). */
   hold(books: RegionBooks): void {
     this.held = books;

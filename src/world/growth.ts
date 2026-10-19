@@ -73,12 +73,18 @@ const wantHomes = (jobs: number, workers: number, region: boolean) => {
  * the number of households calls for but that are not there yet. `educated`: how well schooled the
  * workforce is (Living.education.workforce): employers only open offices for workers they can hire.
  */
-export function demandWhy(buildings: Iterable<Building>, drivers: number, region: boolean, educated = 1) {
-  const kinds = new Map<BuildingKind, number>();
-  let houses = 0, jobs = 0;
-  for (const b of buildings) { houses += b.households; jobs += b.jobs; kinds.set(b.kind, (kinds.get(b.kind) ?? 0) + 1); }
+/** What demand is worked out from: the homes, the jobs and how many there are of each kind (online, the server sends the region's). */
+export interface Census { houses: number; jobs: number; kinds: Partial<Record<BuildingKind, number>> }
+export function census(buildings: Iterable<Building>): Census {
+  const t: Census = { houses: 0, jobs: 0, kinds: {} };
+  for (const b of buildings) { t.houses += b.households; t.jobs += b.jobs; t.kinds[b.kind] = (t.kinds[b.kind] ?? 0) + 1; }
+  return t;
+}
+
+export function demandWhy(from: Iterable<Building> | Census, drivers: number, region: boolean, educated = 1) {
+  const { houses, jobs, kinds } = 'kinds' in from ? from : census(from);
   const short = (per: Partial<Record<BuildingKind, number>>) => (Object.entries(per) as [BuildingKind, number][])
-    .map(([kind, each]) => ({ kind, short: Math.max(0, Math.floor(houses / each) - (kinds.get(kind) ?? 0)), each })).filter((x) => x.short > 0);
+    .map(([kind, each]) => ({ kind, short: Math.max(0, Math.floor(houses / each) - (kinds[kind] ?? 0)), each })).filter((x) => x.short > 0);
   const workers = drivers * 0.85, want = wantHomes(jobs, workers, region), retail = short(RETAIL_PER), industry = short(INDUSTRY_PER);
   const sum = (l: { short: number }[]) => l.reduce((n, x) => n + x.short, 0);
   const demand = { r: Math.min(1, 0.2 + (want - 2) / 8), c: Math.min(1, sum(retail) / 4), o: Math.min(1, Math.max(0, workers - jobs) / 300) * educated, i: Math.min(1, sum(industry) / 3) };

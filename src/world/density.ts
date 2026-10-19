@@ -52,3 +52,14 @@ export function densityGrid(buildings: Iterable<Lot>, half: number, cell = DENSI
 
 /** Per hectare, whatever the cell size. */
 export const perHectare = (g: DensityGrid, k: number) => g.count[k] / ((g.cell * g.cell) / 10000);
+
+/** Homes and jobs in each band (in DENSITY_BANDS' order): what the key to the density view shares out. */
+export function densityPeople(g: DensityGrid): number[] {
+  const people = new Array<number>(DENSITY_BANDS.length).fill(0);
+  for (let k = 0; k < g.count.length; k++) {
+    if (g.count[k] <= 0) continue;
+    const d = perHectare(g, k);
+    people[DENSITY_BANDS.findIndex((band) => d >= band.min)] += g.count[k];
+  }
+  return people;
+}

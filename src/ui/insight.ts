@@ -3,7 +3,7 @@ import { MAP_HALF, onMapResize } from '../config';
 import { bez } from '../net/geometry';
 import { type Building, type BuildingKind, centreOf, isHome, KINDS } from '../world/buildings';
 import { demandWhy } from '../world/growth';
-import { DENSITY_BANDS, densityGrid, densityT, perHectare } from '../world/density';
+import { DENSITY_BANDS, densityGrid, densityPeople, densityT, perHectare } from '../world/density';
 import { AMENITIES, BANDS, type DesireParts, nearOf, PERK_CAP, PERKS, perksAt, POLL_CELL, UTILITIES, type Utility } from '../world/living';
 
 /** A distance in words: 350 m, 1.8 km. */
@@ -152,14 +152,8 @@ function buildDensityOverlay(world: World): THREE.Mesh {
 
 /** The key to the density view: each band's colour, and what share of the town's homes and jobs is in it. */
 function densityLegend(world: World): Legend {
-  const g = densityGrid(world.buildings.values(), MAP_HALF), people = new Array<number>(DENSITY_BANDS.length).fill(0);
-  let all = 0;
-  for (let k = 0; k < g.count.length; k++) {
-    if (g.count[k] <= 0) continue;
-    const d = perHectare(g, k);
-    people[DENSITY_BANDS.findIndex((band) => d >= band.min)] += g.count[k];
-    all += g.count[k];
-  }
+  // (online, the region's as the server counts them: this browser only has the buildings near the view)
+  const people = world.living.summary?.density ?? densityPeople(densityGrid(world.buildings.values(), MAP_HALF)), all = people.reduce((a, b) => a + b, 0);
   // Each band's swatch is the colour of a hectare in the middle of it (the top one: just over its floor).
   const mid = [300, 110, 30, 6];
   return {
@@ -200,8 +194,8 @@ export function fieldLegend(world: World, view: FieldView): Legend {
   };
   if (view === 'income') {
     // (your town's households; with none yet, the whole region's, which the map shows too)
-    const mine = town.some((b) => b.households > 0), list = mine ? town : [...world.buildings.values()].filter((b) => isHome(b.kind));
-    const n = [0, 1, 2].map((band) => list.filter((b) => (b.wealth ?? 1) === band).reduce((m, b) => m + b.households, 0)), all = n[0] + n[1] + n[2];
+    const mine = town.some((b) => b.households > 0);
+    const n = mine ? [0, 1, 2].map((band) => town.filter((b) => (b.wealth ?? 1) === band).reduce((m, b) => m + b.households, 0)) : world.living.bands, all = n[0] + n[1] + n[2];
     const share = (k: number) => (all ? `${Math.round((n[k] / all) * 100)}% · ` : '') + homes(n[k]);
     return {
       title: world.plots ? (mine ? 'Income: your town' : 'Income: the region') : 'Income',
@@ -298,7 +292,7 @@ const CODE = { r: 'Residential', c: 'Commercial', o: 'Office', i: 'Industrial' }
 
 /** The demand card: each meter, and in plain words what is pushing it up or holding it down. */
 export function demandHtml(world: World, drivers: number, shown: { r: number; c: number; o: number; i: number }): string {
-  const w = demandWhy(world.buildings.values(), drivers, !!world.plots);
+  const w = demandWhy(world.living.summary?.census ?? world.buildings.values(), drivers, !!world.plots);
   const pc = (v: number) => `${Math.round(Math.max(0, Math.min(1, v)) * 100)}%`;
   // (the three furthest behind: "gas station, 28 more (one per 90 households)")
   const list = (l: { kind: BuildingKind; short: number; each: number }[]) => [...l].sort((a, b) => b.short - a.short).slice(0, 3)

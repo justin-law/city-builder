@@ -48,6 +48,13 @@ export function interest(view: Box): { want: ChunkRect; keep: ChunkRect } {
   return { want: rect(cx, cy, Math.min(INTEREST.cap / 2, hw + m), Math.min(INTEREST.cap / 2, hh + m)), keep: rect(cx, cy, Math.min(INTEREST.cap / 2 + INTEREST.keep, hw + m + INTEREST.keep), Math.min(INTEREST.cap / 2 + INTEREST.keep, hh + m + INTEREST.keep)) };
 }
 
+/** The chunks within `margin` of a box. */
+export const chunksNear = (b: Box, margin: number): ChunkRect => rect((b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2, (b.x1 - b.x0) / 2 + margin, (b.y1 - b.y0) / 2 + margin);
+/** The ground a rectangle of chunks covers. */
+export const boxOf = (r: ChunkRect): Box => ({ x0: r.i0 * CHUNK - MAP_HALF, x1: (r.i1 + 1) * CHUNK - MAP_HALF, y0: r.j0 * CHUNK - MAP_HALF, y1: (r.j1 + 1) * CHUNK - MAP_HALF });
+/** How far a point is from a box (0 inside it). */
+export const boxDist = (b: Box, x: number, y: number) => Math.hypot(Math.max(b.x0 - x, 0, x - b.x1), Math.max(b.y0 - y, 0, y - b.y1));
+
 export const inRect = (r: ChunkRect, chunk: number) => { const n = chunkCols(), i = chunk % n, j = Math.floor(chunk / n); return i >= r.i0 && i <= r.i1 && j >= r.j0 && j <= r.j1; };
 export function* chunksIn(r: ChunkRect): Iterable<number> {
   const n = chunkCols();
