@@ -59,6 +59,15 @@ export class ChunkLayer {
   /** Where chunks are built (`want`) and kept once built (`keep`); null: everywhere, all at once (see `frame`). */
   private range: { want: Box; keep: Box } | null = null;
 
+  /**
+   * Milliseconds an update may spend building chunks that were not drawn before (Infinity: all at once). Beyond it they
+   * are left for `pump`, a few a frame: online, the buildings of a dozen chunks can arrive together as the view moves.
+   * Chunks already drawn are always rebuilt at once, so an edit shows straight away.
+   */
+  budgetMs = Infinity;
+  /** New chunks still to build (see budgetMs). */
+  private later = new Set<number>();
+
   /** Which way the sun's light travels (see shadows.ts): each shadow twin is culled by where its shadow falls. */
   private light = new THREE.Vector3(0, -1, 0);
 
@@ -100,6 +109,7 @@ export class ChunkLayer {
   update(parts: Map<number, ChunkPart>): number {
     let rebuilt = 0;
     this.parts = parts;
+    const t0 = performance.now();
     for (const [key, old] of this.live) if (!parts.has(key)) { this.drop(old.meshes); this.live.delete(key); }
     for (const [key, part] of parts) {
       const old = this.live.get(key);
@@ -107,6 +117,7 @@ export class ChunkLayer {
       if (this.range && !old) continue;
       if (old) this.drop(old.meshes);
       if (this.range && !overlaps(key, this.range.want)) { this.live.delete(key); continue; }
+      if (!old && performance.now() - t0 > this.budgetMs) { this.later.add(key); continue; }
       this.build(key, part);
       rebuilt++;
     }
@@ -137,6 +148,22 @@ export class ChunkLayer {
       if (performance.now() - t0 > budgetMs) break;
     }
     return changed;
+  }
+
+  /** Build some of the new chunks an update left (see budgetMs), for up to `budgetMs`; true if any were. */
+  pump(budgetMs: number): boolean {
+    if (!this.later.size) return false;
+    const t0 = performance.now();
+    for (const key of this.later) {
+      this.later.delete(key);
+      const part = this.parts.get(key);
+      if (!part || this.live.get(key)?.sig === part.sig) continue;
+      const old = this.live.get(key);
+      if (old) this.drop(old.meshes);
+      this.build(key, part);
+      if (performance.now() - t0 > budgetMs) break;
+    }
+    return true;
   }
 
   /** Chunks with contents not built (out of range, or not reached yet). */

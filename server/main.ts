@@ -271,7 +271,10 @@ function sendWorld(c: Client): void {
     roads = steps.length && steps.length === netRev - c.netRev ? { netDelta: steps, netCheck: netCheckNow, junctions } : { net: world.net.snapshot(), junctions };
   }
   c.netRev = netRev; c.plotsKey = key; c.stale = false;
-  send(c, { type: 'world', full, netVersion: world.net.version, add, remove, routes: world.routes, districts: world.districts.save(), ...roads, ...(land ? { plots: plots.save() } : {}) });
+  let top = 0;
+  for (const id of world.buildings.keys()) if (id > top) top = id;
+  const razed = remove.filter((id) => !world.buildings.has(id));
+  send(c, { type: 'world', full, netVersion: world.net.version, add, remove, top, razed, routes: world.routes, districts: world.districts.save(), ...roads, ...(land ? { plots: plots.save() } : {}) });
 }
 /** Goes up whenever the roads, their zoning or their junctions change; the changes that made each revision are kept a while. */
 let netRev = 0, netIndex: NetIndex = { nodes: new Map(), segs: new Map() }, netCheckNow = 0;
@@ -799,7 +802,8 @@ wss.on('connection', (ws) => {
       let r: ReturnType<typeof applyCommand>;
       try { r = applyCommand(world, m.cmd); } catch (e) { r = { ok: false, text: 'That did not work.' }; console.error('command failed', m.cmd, e); }
       if (r.ok && r.terrain) { // the shoreline, the hills or the woods changed: nothing for the traffic to hear about, so no full update
-        all(r.foliage ? { type: 'foliage', all: [...foliageStamps()] } : r.hills ? { type: 'hills', all: [...hillStamps()] } : { type: 'terrain', add: [terrainStamps()[terrainStamps().length - 1]] });
+        // (only the stamp just made: sending them all at every dab of a brush grew with every stroke, and made each player rebuild every hill)
+        all(r.foliage ? { type: 'foliage', add: [foliageStamps()[foliageStamps().length - 1]] } : r.hills ? { type: 'hills', add: [hillStamps()[hillStamps().length - 1]] } : { type: 'terrain', add: [terrainStamps()[terrainStamps().length - 1]] });
         clearTimeout(saveSoon);
         saveSoon = setTimeout(save, 10_000);
         const mine = undos.get(c.id) ?? undos.set(c.id, []).get(c.id)!;

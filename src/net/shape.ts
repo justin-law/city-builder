@@ -84,8 +84,9 @@ function outDir(idx: NetIndex, s: RSeg, n: number) {
  * road the ramps meet, and the ramps stop at its edge.
  */
 export function throughRoad(idx: NetIndex, n: number): [RSeg, RSeg] | null {
-  const segs = idx.segsAt.get(n) ?? [];
-  if (segs.length < 3) return null;
+  // (links between a stacked road's decks join it along the way: the road carries straight on through them)
+  const all = idx.segsAt.get(n) ?? [], segs = all.filter((s) => !s.link);
+  if (segs.length < (segs.length < all.length ? 2 : 3)) return null;
   const road = segs.filter((s) => s.type === 'street' || s.type === 'avenue' || s.type === 'stroad');
   if (road.length !== 2 || segs.some((s) => !road.includes(s) && s.type !== 'ramp')) return null;
   const [p, q] = road;

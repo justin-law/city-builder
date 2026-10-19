@@ -265,8 +265,36 @@ export class World {
       merged += this.lastMerged;
     }
     this.lastMerged = merged;
+    // Each deck has the lanes of the one under it: decks added along a road widened to three lanes each way
+    // are three lanes each way too (bottom up, so the top deck follows the middle one).
+    const levelOf = (s: RSeg) => this.net.nodes.get(s.a)!.level;
+    for (const s of [...siblings].map((id) => this.net.segs.get(id)).filter((s): s is RSeg => !!s?.deck).sort((p, q) => levelOf(p) - levelOf(q))) {
+      const lv = levelOf(s), under = this.net.nearestSeg(this.net.pointAt(s, 0.5), 0.5, (o) => o.type === s.type && !o.link && levelOf(o) === lv - 1 && this.net.nodes.get(o.b)!.level === lv - 1);
+      if (under && under.d === 0) this.net.setLanes(s.id, under.seg.lanes);
+    }
     linkStacks(this.net, siblings);
     return [...this.net.segs.keys()].filter((id) => !before.has(id));
+  }
+
+  /**
+   * The road piece s is part of, from junction to junction, at its height: through the nodes where only it carries
+   * on, and through the nodes where links between decks join it (they are not junctions of the road).
+   */
+  deckStretch(s: RSeg): RSeg[] {
+    const out = [s], seen = new Set([s.id]), lv = this.net.nodes.get(s.a)!.level;
+    for (const start of [s.a, s.b]) {
+      let node = start;
+      for (let guard = 0; guard < 500; guard++) {
+        const on = this.net.segsAt(node).filter((o) => !o.link);
+        if (on.length !== 2) break;
+        const next = on.find((o) => !seen.has(o.id));
+        if (!next || next.type !== s.type || this.net.nodes.get(next.a)!.level !== lv || this.net.nodes.get(next.b)!.level !== lv) break;
+        seen.add(next.id);
+        out.push(next);
+        node = next.a === node ? next.b : next.a;
+      }
+    }
+    return out;
   }
 
   /** The other decks of the stacked road piece s is part of (the pieces right above and below it, and so on up and down). */
@@ -810,8 +838,10 @@ export class World {
     if (s.link) return { error: 'A link between decks keeps its one lane.' };
     // (a stacked road is one road: every deck of it is widened together, and gets links between decks with
     // more than two lanes each way, or loses them below that: see stackLinks)
-    const segs = s.type === 'ramp' ? this.net.stretch(segId).map((x) => x.seg) : [s, ...this.stackOf(s)];
-    const stacked = segs.length > 1 && s.type !== 'ramp';
+    // (a stacked road: every deck, all along the road between junctions, so the decks always match)
+    const stack = s.type !== 'ramp' && (!!s.deck || this.stackOf(s).length > 0);
+    const segs = s.type === 'ramp' ? this.net.stretch(segId).map((x) => x.seg) : stack ? [...new Map(this.deckStretch(s).flatMap((p) => [p, ...this.stackOf(p)]).map((p) => [p.id, p])).values()] : [s];
+    const stacked = stack;
     const before = segs.map((x) => ({ lanes: x.lanes, lv: this.net.nodes.get(x.a)!.level, c: this.net.cubic(x) }));
     const cost = d > 0 ? segs.reduce((m, x) => m + cubicLength(this.net.cubic(x)) * (t.oneWay ? 1 : 2) * t.cost * Math.max(1, lanes - x.lanes), 0) : 0;
     // The pieces the decks are in after the change (linking splits them).
