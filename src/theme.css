@@ -313,8 +313,10 @@ body #boot .scene { filter: drop-shadow(0 8px 12px rgba(14, 30, 52, 0.3)); }
   #camera.open #camToggle { background: #dfe9f3; }
   #camera button { padding: 8px; }
   #leftcol { top: 58px; right: 56px; }
-  /* Messages come up in the middle of the map, clear of the cards at the top and the buttons at the bottom. */
-  #toast { top: 46%; bottom: auto; max-width: calc(100vw - 80px); }
+  /* Messages: a slim strip just under the top row, clear of the right-hand column, gone in a few seconds. */
+  #toast { top: 56px; bottom: auto; left: 8px; right: 60px; width: fit-content; max-width: none; margin: 0 auto; transform: translateY(-6px); padding: 5px 10px 5px 8px; border-radius: 6px; font-size: 12px; line-height: 1.3; background: rgba(32, 52, 75, 0.9); box-shadow: 0 3px 10px rgba(14, 30, 52, 0.3); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+  #toast.show { transform: translateY(0); }
+  #toast::before { width: 6px; height: 6px; margin-right: 6px; vertical-align: 1px; }
   #topbar [data-tip]::after { top: 58px; }
   #viewMenu { top: 58px; right: 56px; }
   /* The dock: smaller buttons, so most of them are in view at once. */
