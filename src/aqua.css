@@ -319,3 +319,28 @@ body #boot .ver { color: #777; }
   #modalCard { --px: 16px; }
 }
 .aqua-titlebar + :is(h2, h3) + h4 { margin-top: -9px !important; border-top: 0 !important; }
+
+/* ——— Windows moved by their title bars (aqua.ts): out of their column or corner, wherever they were left ——— */
+.aqua-free:not(#_) { position: fixed; right: auto; bottom: auto; margin: 0; }
+#leftcol > .aqua-free { width: inherit; max-height: calc(100dvh - 120px); }
+.aqua-grab { touch-action: none; user-select: none; -webkit-user-select: none; }
+body.aqua-dragging, body.aqua-dragging * { cursor: grabbing !important; user-select: none !important; }
+
+/* ——— The map of the region and the camera's buttons: one brushed-metal window. Small, the buttons run down beside
+ * the map; bigger, along under it. (Phones keep them apart, as before: the buttons fold away down the right edge.) ——— */
+@media (min-width: 721px) {
+  #corner.aqua-window { --px: 7px; display: grid; grid-template-columns: auto auto; align-items: end; gap: 0 6px; padding-bottom: 7px !important; pointer-events: auto;
+    background: var(--metal); border: 1px solid #7d7d7d; border-radius: 7px; box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.75), 0 4px 14px rgba(0, 0, 0, 0.3); }
+  #corner.aqua-window > .aqua-titlebar { grid-column: 1 / -1; margin-bottom: 6px; }
+  #corner.aqua-window #camera { background: none; border: 0; box-shadow: none; padding: 0; }
+  #corner.aqua-window #minimap { box-shadow: 0 0 0 1px #6f6f6f; }
+  #corner.aqua-window.big { grid-template-columns: auto; }
+  #corner.aqua-window.big #camera { order: 2; justify-content: center; margin-top: 6px; }
+  #corner.aqua-window.aqua-shade { display: block; }
+}
+@media (max-width: 720px) {
+  #corner.aqua-window:not(#_) { padding: 0 !important; background: none; border: 0; box-shadow: none; }
+  #corner > .aqua-titlebar { display: none; }
+  #corner.aqua-shade > #camera:not(#_) { display: grid !important; }
+  body.map #corner.aqua-shade > #minimap:not(#_) { display: block !important; }
+}
