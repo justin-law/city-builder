@@ -544,7 +544,7 @@ function tickBody(): void {
     if (!c.view) continue;
     // (and what reaches this player's own town: their plants serve them first)
     const town = L.townUtilities.get(c.id);
-    const own: RegionBooks = town ? { ...books, mine: Object.fromEntries(Object.entries(town).map(([k, t]) => [k, { demand: Math.round(t.demand), served: Math.round(t.served) }])) as RegionBooks['mine'] } : books;
+    const own: RegionBooks = town ? { ...books, mine: Object.fromEntries(Object.entries(town).map(([k, t]) => [k, { supply: Math.round(t.supply), demand: Math.round(t.demand), served: Math.round(t.served), own: Math.round(t.own) }])) as RegionBooks['mine'] } : books;
     const booksKey = JSON.stringify(own);
     const fresh = booksSent.get(c) !== booksKey;
     if (fresh) booksSent.set(c, booksKey);

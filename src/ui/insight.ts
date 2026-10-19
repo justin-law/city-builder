@@ -222,13 +222,22 @@ export function fieldLegend(world: World, view: FieldView): Legend {
     rows: (Object.keys(UTILITIES) as Utility[]).map((u) => ({
       color: UTILITY_COLOR[u],
       label: UTILITIES[u].name,
-      figure: (world.plots ? `yours ${Math.round(L.coverage(u, world.plots.me) * 100)}% · region ` : '')
-        + `${Math.round(L.coverage(u) * 100)}% · ${Math.round(L.utilities[u].supply).toLocaleString()} for ${Math.round(L.utilities[u].demand).toLocaleString()}`,
+      figure: legendFigure(world, u),
     })),
     note: world.plots
-      ? 'A plant serves the town whose land it stands on first; only what that town doesn\'t need goes to the rest of the region (plants on land nobody holds serve everyone alike). Where in a town it stands doesn\'t matter (except for the smoke). The ground is tinted by how well its town is served; a shortfall costs every home up to 35 desirability.'
+      ? 'In households. "You": what your town needs, what your own plants make, and what goes to or comes from the region. A plant serves the town whose land it stands on first; only what that town doesn\'t need goes to the rest of the region (plants on land nobody holds serve everyone alike). Where in a town it stands doesn\'t matter (except for the smoke). The ground is tinted by how well its town is served; a shortfall costs every home up to 35 desirability.'
       : 'Outside the shared region, power, water, waste and sewage are taken care of.',
   };
+}
+
+/** One utility's line in the Utilities key: your town's own figures (in the shared region), then the region's. */
+function legendFigure(world: World, u: Utility): string {
+  const L = world.living, n = (v: number) => Math.round(v).toLocaleString();
+  const region = `${Math.round(L.coverage(u) * 100)}% · ${n(L.utilities[u].supply)} for ${n(L.utilities[u].demand)}`;
+  if (!world.plots) return region;
+  const me = world.plots.me, t = L.townUtilities.get(me)?.[u];
+  const mine = t ? [`needs ${n(t.demand)}`, `makes ${n(t.supply)}`, t.supply - t.own >= 1 ? `${n(t.supply - t.own)} to region` : '', t.served - t.own >= 1 ? `${n(t.served - t.own)} from region` : ''].filter(Boolean).join(', ') : '';
+  return `You ${Math.round(L.coverage(u, me) * 100)}%${mine ? ` <small>(${mine})</small>` : ''}<br>Region ${region}`;
 }
 
 /** The town's happiness: the average of each part of its homes' desirability, weighted by households. */

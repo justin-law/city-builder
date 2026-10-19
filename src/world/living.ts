@@ -80,8 +80,20 @@ const units = (b: Building) => (isUtility(b.kind) ? 0 : b.households + b.jobs / 
 /** Buildings that draw far more than their staff would: a data center's servers and cooling (in household units). */
 export const DRAW: Partial<Record<BuildingKind, Partial<Record<Utility, number>>>> = { datacenter: { power: 2500, water: 1200 } };
 
-/** One town's share of a utility: what its buildings need, and how much of that reaches them. */
-export interface TownUtility { demand: number; served: number }
+/**
+ * One town's share of a utility: what its own plants make (`supply`), what its buildings need, how much of
+ * that reaches them, and how much of it came from its own plants (`own`). The rest of what it was served came
+ * from the region's pool; the rest of what its plants make (supply - own) went into it.
+ */
+export interface TownUtility { supply: number; demand: number; served: number; own: number }
+
+/** In words, for the player: what their plants make, what their town needs, and what goes to or comes from the region. */
+export function townUtilityText(t: TownUtility): string {
+  const n = (v: number) => Math.round(v).toLocaleString(), spare = t.supply - t.own, pooled = t.served - t.own, short = t.demand - t.served;
+  const plants = t.supply > 0 ? `your plants make ${n(t.supply)}, your town uses ${n(t.own)} of it` : 'you have no plants';
+  const rest = [spare >= 1 ? `${n(spare)} spare goes to the region` : '', pooled >= 1 ? `${n(pooled)} comes from the region's pool` : '', short >= 1 ? `${n(short)} short` : ''].filter(Boolean);
+  return `your town needs ${n(t.demand)}; ${plants}${rest.length ? '; ' + rest.join(', ') : ''}`;
+}
 /**
  * Who gets a utility in the shared region. A plant serves the town of whoever holds the land it stands on
  * first; only what that town doesn't need goes into the region's pool, and the towns still short share the
@@ -102,7 +114,7 @@ export function allocate(towns: Map<string, { supply: number; demand: number }>)
   const share = short > 0 ? Math.min(1, pool / short) : 0;
   return new Map([...towns].map(([who, t]) => {
     const mine = own.get(who)!;
-    return [who, { demand: t.demand, served: mine + (t.demand - mine) * share }];
+    return [who, { supply: t.supply, demand: t.demand, served: mine + (t.demand - mine) * share, own: mine }];
   }));
 }
 

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { centreOf, isHome } from '../src/world/buildings';
-import { allocate, type Utility } from '../src/world/living';
+import { allocate, townUtilityText, type Utility } from '../src/world/living';
 import { buildRegion } from '../src/world/region';
 import { World } from '../src/world/world';
 
@@ -9,7 +9,7 @@ const towns = (o: Record<string, [number, number]>) => new Map(Object.entries(o)
 describe('allocate: a plant serves its owner first', () => {
   it('in a shortage, serves the owner in full and shares only the surplus', () => {
     const got = allocate(towns({ a: [6000, 4000], b: [0, 5000], '': [0, 2000] }));
-    expect(got.get('a')).toEqual({ demand: 4000, served: 4000 });
+    expect(got.get('a')).toEqual({ supply: 6000, demand: 4000, served: 4000, own: 4000 });
     // The 2000 a doesn't need is shared by the rest in proportion to what they are short.
     expect(got.get('b')!.served).toBeCloseTo(2000 * 5 / 7, 6);
     expect(got.get('')!.served).toBeCloseTo(2000 * 2 / 7, 6);
@@ -97,5 +97,27 @@ describe('in the shared region', () => {
     L.survey(new Map());
     expect(L.coverage('power', 'p2')).toBeCloseTo(p2, 6);
     expect(L.coverage('power', w.plots!.me)).toBeCloseTo(p2, 6);
+  });
+});
+
+describe('what is yours and what is the region\'s', () => {
+  it("says what a town's plants make, what it keeps and what it gives to or takes from the region", () => {
+    const got = allocate(towns({ a: [6000, 4000], b: [1000, 3000], '': [0, 0] }));
+    expect(got.get('a')).toEqual({ supply: 6000, demand: 4000, served: 4000, own: 4000 });
+    expect(townUtilityText(got.get('a')!)).toBe('your town needs 4,000; your plants make 6,000, your town uses 4,000 of it; 2,000 spare goes to the region');
+    expect(townUtilityText(got.get('b')!)).toBe("your town needs 3,000; your plants make 1,000, your town uses 1,000 of it; 2,000 comes from the region's pool");
+    expect(townUtilityText(allocate(towns({ c: [0, 3000], d: [4000, 2000] })).get('c')!)).toBe("your town needs 3,000; you have no plants; 2,000 comes from the region's pool, 1,000 short");
+  });
+
+  it('shows your own figures and the region\'s in the Utilities key', async () => {
+    const { fieldLegend } = await import('../src/ui/insight');
+    const w = new World();
+    buildRegion(w);
+    const plots = w.plots!, plant = [...w.buildings.values()].find((b) => b.kind === 'power')!;
+    plots.owner.set(plots.at(centreOf(plant)), 'p1');
+    plots.as('p1');
+    w.living.survey(new Map());
+    const power = fieldLegend(w, 'utilities').rows.find((r) => r.label === 'Power')!.figure;
+    expect(power).toMatch(/^You 100% <small>\(needs [\d,]+, makes [\d,]+, [\d,]+ to region\)<\/small><br>Region \d+% · [\d,]+ for [\d,]+$/);
   });
 });
