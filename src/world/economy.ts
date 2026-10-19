@@ -308,19 +308,26 @@ export class Economy {
   /** Share of houses within earshot of a highway or ramp. */
   private nearHighwayShare(net: RoadNetwork, buildings: Map<number, Building>, version: number): number {
     if (this.nearHighwayCache.version === version) return this.nearHighwayCache.share;
-    const samples: V2[][] = [];
+    // The points along every highway and ramp, filed in squares as wide as "near": a home need only look in the
+    // squares round its own (every home against every point took over a second on Manhattan, at every change).
+    const R = APPROVAL.highwayNear, cells = new Map<number, V2[]>();
+    const cellOf = (i: number, j: number) => (i + 32768) * 65536 + (j + 32768);
     for (const s of net.segs.values()) {
       if (s.type !== 'highway' && s.type !== 'ramp') continue;
-      const c = net.cubic(s), pts: V2[] = [];
-      for (let i = 0; i <= 16; i++) pts.push(bez(c, i / 16));
-      samples.push(pts);
+      const c = net.cubic(s);
+      for (let i = 0; i <= 16; i++) {
+        const q = bez(c, i / 16), k = cellOf(Math.floor(q.x / R), Math.floor(q.y / R));
+        (cells.get(k) ?? cells.set(k, []).get(k)!).push(q);
+      }
     }
     let houses = 0, near = 0;
     for (const b of buildings.values()) {
       if (!isHome(b.kind)) continue;
       houses++;
-      const p = centreOf(b);
-      if (samples.some((pts) => pts.some((q) => dist(q, p) < APPROVAL.highwayNear))) near++;
+      const p = centreOf(b), ci = Math.floor(p.x / R), cj = Math.floor(p.y / R);
+      search: for (let di = -1; di <= 1; di++) for (let dj = -1; dj <= 1; dj++) {
+        for (const q of cells.get(cellOf(ci + di, cj + dj)) ?? []) if (dist(q, p) < R) { near++; break search; }
+      }
     }
     const share = houses ? near / houses : 0;
     this.nearHighwayCache = { version, share };

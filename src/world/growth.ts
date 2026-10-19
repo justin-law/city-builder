@@ -465,7 +465,11 @@ export class Growth {
 
   private nearby(p: V2, r: number): Building[] {
     const out: Building[] = [];
-    for (const b of this.world.buildings.values()) if (Math.hypot(b.ox - p.x, b.oy - p.y) < r) out.push(b);
+    // (the square round p first: most of a big city is nowhere near, and this is asked many times an hour)
+    for (const b of this.world.buildings.values()) {
+      const dx = b.ox - p.x, dy = b.oy - p.y;
+      if (dx < r && dx > -r && dy < r && dy > -r && Math.hypot(dx, dy) < r) out.push(b);
+    }
     return out;
   }
 

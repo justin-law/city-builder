@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { isCityBlock, isCityInfill, type Building } from '../world/buildings';
 import { MeshBuilder } from './meshBuilder';
-import { waterDepth } from '../world/water';
+import { terrainVersion, waterDepth } from '../world/water';
 
 /**
  * Downtown ground. Wherever three or more dense lots (towers, apartments, shop
@@ -22,39 +22,84 @@ const key = (i: number, j: number) => (i + 4096) * 8192 + (j + 4096);
 
 /** Paved cells (keys of i, j on the 8 m grid). */
 export function urbanCells(buildings: Iterable<Building>): Set<number> {
-  const count = new Map<number, number>();
-  const r = Math.ceil(REACH / URBAN_CELL);
-  const list = [...buildings];
-  // Small city buildings (terraces, shop rows, offices over shops) count for half, and only beside something big:
-  // a street of rowhouses in a suburb keeps its grass.
-  const big = new Map<number, number>();
-  for (const b of list) {
-    const small = isCityInfill(b.kind);
-    if (!isUrban(b) && !small) continue;
-    const cx = b.ox + b.vx * b.d / 2, cy = b.oy + b.vy * b.d / 2;
-    const ci = Math.floor(cx / URBAN_CELL), cj = Math.floor(cy / URBAN_CELL);
-    for (let dj = -r; dj <= r; dj++) for (let di = -r; di <= r; di++) {
-      if (di * di + dj * dj > r * r) continue;
-      const k = key(ci + di, cj + dj);
-      count.set(k, (count.get(k) ?? 0) + (small ? 0.5 : 1));
-      if (!small) big.set(k, (big.get(k) ?? 0) + 1);
+  return new UrbanGround().update(buildings);
+}
+
+/** What one building does to the paving: city lots count towards it round about, house lots keep it off their own ground. */
+interface Stamp { sig: string; ci: number; cj: number; weight: number; big: boolean; yard: [number, number, number, number] | null }
+
+/**
+ * The paved cells, kept up to date as the city changes: each edit stamps only the buildings that came or went,
+ * and looks again only at the cells those touch (on Manhattan, working the whole thing out again took 300 ms
+ * of every change to the world). Moving the shoreline looks at every cell again.
+ */
+export class UrbanGround {
+  private count = new Map<number, number>();
+  private big = new Map<number, number>();
+  private yard = new Map<number, number>();
+  private stamps = new Map<number, Stamp>();
+  private terrain = -1;
+  /** The paved cells: the same set, changed in place. */
+  readonly cells = new Set<number>();
+  /** Goes up whenever `cells` changes. */
+  version = 0;
+
+  update(buildings: Iterable<Building>): Set<number> {
+    const r = Math.ceil(REACH / URBAN_CELL), dirty = new Set<number>();
+    const add = (m: Map<number, number>, k: number, v: number) => { const n = (m.get(k) ?? 0) + v; if (Math.abs(n) < 1e-9) m.delete(k); else m.set(k, n); dirty.add(k); };
+    const apply = (s: Stamp, sign: number) => {
+      if (s.weight) for (let dj = -r; dj <= r; dj++) for (let di = -r; di <= r; di++) {
+        if (di * di + dj * dj > r * r) continue;
+        const k = key(s.ci + di, s.cj + dj);
+        add(this.count, k, sign * s.weight);
+        if (s.big) add(this.big, k, sign);
+      }
+      if (s.yard) for (let j = s.yard[2]; j <= s.yard[3]; j++) for (let i = s.yard[0]; i <= s.yard[1]; i++) add(this.yard, key(i, j), sign);
+    };
+    const seen = new Set<number>();
+    for (const b of buildings) {
+      seen.add(b.id);
+      const sig = `${b.kind}:${b.ox}:${b.oy}:${b.vx}:${b.vy}:${b.w}:${b.d}`, old = this.stamps.get(b.id);
+      if (old?.sig === sig) continue;
+      if (old) apply(old, -1);
+      const s = stampOf(b, sig);
+      this.stamps.set(b.id, s);
+      apply(s, 1);
     }
+    for (const [id, s] of this.stamps) if (!seen.has(id)) { apply(s, -1); this.stamps.delete(id); }
+    // (the shoreline moved: every cell is looked at again)
+    const look = terrainVersion !== this.terrain ? new Set([...this.cells, ...this.count.keys()]) : dirty;
+    this.terrain = terrainVersion;
+    let changed = false;
+    for (const k of look) {
+      const paved = this.paved(k);
+      if (paved === this.cells.has(k)) continue;
+      if (paved) this.cells.add(k); else this.cells.delete(k);
+      changed = true;
+    }
+    if (changed) this.version++;
+    return this.cells;
   }
-  const out = new Set<number>();
-  for (const [k, n] of count) {
-    if (n < MIN_LOTS || !big.has(k)) continue;
+
+  private paved(k: number): boolean {
+    // Small city buildings (terraces, shop rows, offices over shops) count for half, and only beside something big:
+    // a street of rowhouses in a suburb keeps its grass. Homes keep their gardens: no paving over house lots.
+    if ((this.count.get(k) ?? 0) < MIN_LOTS - 1e-9 || !this.big.has(k) || this.yard.has(k)) return false;
     const i = Math.floor(k / 8192) - 4096, j = (k % 8192) - 4096;
-    if (waterDepth((i + 0.5) * URBAN_CELL, (j + 0.5) * URBAN_CELL) > -4) continue; // the waterfront stops at the bank
-    out.add(k);
+    return waterDepth((i + 0.5) * URBAN_CELL, (j + 0.5) * URBAN_CELL) <= -4; // the waterfront stops at the bank
   }
-  // Homes keep their gardens: no paving over house and rowhouse lots.
-  if (out.size) for (const b of list) {
-    if (!isYard(b)) continue;
+}
+
+function stampOf(b: Building, sig: string): Stamp {
+  const small = isCityInfill(b.kind), city = isUrban(b) || small;
+  const cx = b.ox + b.vx * b.d / 2, cy = b.oy + b.vy * b.d / 2;
+  let yard: Stamp['yard'] = null;
+  if (isYard(b)) {
     const x0 = Math.min(b.ox, b.ox + b.vx * b.d) - b.w / 2, x1 = Math.max(b.ox, b.ox + b.vx * b.d) + b.w / 2;
     const y0 = Math.min(b.oy, b.oy + b.vy * b.d) - b.w / 2, y1 = Math.max(b.oy, b.oy + b.vy * b.d) + b.w / 2;
-    for (let j = Math.floor(y0 / URBAN_CELL); j <= Math.floor(y1 / URBAN_CELL); j++) for (let i = Math.floor(x0 / URBAN_CELL); i <= Math.floor(x1 / URBAN_CELL); i++) out.delete(key(i, j));
+    yard = [Math.floor(x0 / URBAN_CELL), Math.floor(x1 / URBAN_CELL), Math.floor(y0 / URBAN_CELL), Math.floor(y1 / URBAN_CELL)];
   }
-  return out;
+  return { sig, ci: Math.floor(cx / URBAN_CELL), cj: Math.floor(cy / URBAN_CELL), weight: city ? (small ? 0.5 : 1) : 0, big: city && !small, yard };
 }
 
 export function isUrbanCell(cells: Set<number>, x: number, y: number): boolean {

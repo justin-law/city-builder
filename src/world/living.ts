@@ -151,6 +151,19 @@ export function reachOf(kind: BuildingKind): number | null {
 export type Near = { shops: V2[]; schools: V2[]; primaries?: V2[]; colleges?: V2[]; perks?: Map<BuildingKind, V2[]> };
 
 /** Where the things homes care about are (for scoring many homes against the same map). */
+/** A list of places filed in squares r wide, kept for as long as the list is (a home looks only in the squares round it). */
+const filed = new WeakMap<V2[], Map<number, Map<number, V2[]>>>();
+const squareKey = (i: number, j: number) => (i + 32768) * 65536 + (j + 32768);
+function squares(list: V2[], r: number): Map<number, V2[]> {
+  const byR = filed.get(list) ?? filed.set(list, new Map()).get(list)!;
+  let sq = byR.get(r);
+  if (!sq) {
+    byR.set(r, (sq = new Map()));
+    for (const q of list) { const k = squareKey(Math.floor(q.x / r), Math.floor(q.y / r)); (sq.get(k) ?? sq.set(k, []).get(k)!).push(q); }
+  }
+  return sq;
+}
+
 export function nearOf(buildings: Iterable<Building>): Near {
   const near: Required<Near> = { shops: [], schools: [], primaries: [], colleges: [], perks: new Map() };
   for (const b of buildings) {
@@ -343,7 +356,16 @@ export class Living {
   parts(b: Building, inp: { segVolume: Map<number, number>; avgTrip: number }, near: Near): DesireParts {
     const p = centreOf(b), perks = perksAt(p, near);
     // (the nearest of each kind, faded by its distance)
-    const within = (list: V2[] | undefined, r: number) => { let best = 0; for (const q of list ?? []) if (Math.abs(q.x - p.x) < r && Math.abs(q.y - p.y) < r) best = Math.max(best, fade(Math.hypot(q.x - p.x, q.y - p.y), r)); return best; };
+    const within = (list: V2[] | undefined, r: number) => {
+      let best = 0;
+      if (!list?.length) return best;
+      // (only the squares round the home: every home against every shop took half a second an hour on Manhattan)
+      const sq = squares(list, r), i = Math.floor(p.x / r), j = Math.floor(p.y / r);
+      for (let di = -1; di <= 1; di++) for (let dj = -1; dj <= 1; dj++) {
+        for (const q of sq.get(squareKey(i + di, j + dj)) ?? []) if (Math.abs(q.x - p.x) < r && Math.abs(q.y - p.y) < r) best = Math.max(best, fade(Math.hypot(q.x - p.x, q.y - p.y), r));
+      }
+      return best;
+    };
     return {
       base: b.kind === 'house' ? 62 : 58,
       pollution: -55 * Math.min(1, this.pollutionAt(p)),
