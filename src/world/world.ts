@@ -24,7 +24,7 @@ import { roadWidth } from '../net/roadTypes';
 import { BULB_R, LEVEL_H } from '../config';
 import { TUNNEL_RAMP, approachLength, autoBridge, type BridgeChoice, type BridgeStyle } from '../net/bridges';
 import { arcTable, cubicLength, subCurve, tAtLength } from '../net/geometry';
-import { addStamp, setTerrain, TERRAIN, terrainStamps, waterDepth, waterSpans, wetShare, type Stamp } from './water';
+import { addStamp, brushShare, setTerrain, TERRAIN, terrainStamps, waterDepth, waterSpans, wetShare, type Stamp } from './water';
 import { MAP_HALF } from '../config';
 import { addHill, hillHeight, hillOnRoad, HILLS, hillStamps, peakIn, setHills, type HillStamp } from './hills';
 import { addFoliage, FOLIAGE, foliageStamps, setFoliage, type FoliageKind, type FoliageStamp } from './foliage';
@@ -410,8 +410,10 @@ export class World {
     const r = Math.max(TERRAIN.minR, Math.min(TERRAIN.maxR, rIn));
     if (!(Math.abs(p.x) < MAP_HALF - r && Math.abs(p.y) < MAP_HALF - r)) return { error: 'That is off the map.' };
     if (terrainStamps().length >= TERRAIN.maxStamps) return { error: 'The region has been dug and filled as much as it can be.' };
-    const wet = wetShare(p.x, p.y, r), share = fill ? wet : 1 - wet;
-    if (share < 0.02) return { error: fill ? 'That is dry land already.' : 'That is water already.' };
+    // Every cell under the brush is worked: a sandy bank filled turns to grass, water dug goes deeper.
+    if (brushShare(p.x, p.y, r, fill) < 0.02) return { error: fill ? 'That is dry land already.' : 'That is as deep as water goes.' };
+    // (water filled in, or land dug out, at the full price; water dug deeper at half)
+    const wet = wetShare(p.x, p.y, r), share = fill ? wet : 1 - wet * 0.5;
     if (!fill) {
       // Nothing may be flooded: lots, and roads that aren't already bridges or tunnels.
       const err = this.inTheWay(p, r, (s) => !!(s.bridge || s.tunnel));

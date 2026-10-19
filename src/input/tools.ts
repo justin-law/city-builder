@@ -264,10 +264,24 @@ export class Tools {
     if (n) { note.n += n; this.ev.onZones?.(); } else if (w.plots) note.refused = 'Districts go on your own land.';
   }
 
-  /** Fill in or dig out the disc under p (drag to keep going). */
+  /**
+   * Fill in or dig out the disc under p (drag to keep going). A drag stamps evenly along the way from the
+   * last stamp, half a brush apart, however far the pointer jumped between two moves, so the stroke has no gaps.
+   */
   private paintTerrain(p: V2): void {
-    if (this.lastStamp && Math.hypot(p.x - this.lastStamp.x, p.y - this.lastStamp.y) < this.brush * 0.6) return;
-    this.lastStamp = p;
+    const from = this.lastStamp;
+    if (!from) { this.lastStamp = p; this.stampBrush(p); return; }
+    const step = this.brush * 0.5, len = Math.hypot(p.x - from.x, p.y - from.y);
+    if (len < step) return;
+    const n = Math.min(200, Math.floor(len / step)), ux = (p.x - from.x) / len, uy = (p.y - from.y) / len;
+    for (let k = 1; k <= n; k++) {
+      const q = { x: from.x + ux * step * k, y: from.y + uy * step * k };
+      this.lastStamp = q;
+      this.stampBrush(q);
+    }
+  }
+
+  private stampBrush(p: V2): void {
     if (this.tool === 'district') { this.paintDistrict(p); return; }
     if (this.tool === 'plant') { this.paintFoliage(p); return; }
     const w = this.world, fill = this.tool === 'fill', note = this.terrainNote, hill = isHillTool(this.tool), raise = this.tool === 'raise';
