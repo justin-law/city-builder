@@ -16,7 +16,7 @@ import { hillStamps, setHills } from '../world/hills';
 import { isFoliageKind, removeFoliage, type FoliageKind } from '../world/foliage';
 import { Districts, POLICIES, type PolicyId } from '../world/districts';
 import type { World } from '../world/world';
-import { sizeCost, SIZES, sizesOf, type SizeId } from '../world/sizes';
+import { modelName, sizeCost, SIZES, sizesOf, type SizeId } from '../world/sizes';
 import { isCommercial, setZone, zoneable, zoneNote, zoneOf, ZONES, zoneStretch, type ZoneId } from '../world/zoning';
 
 /**
@@ -256,7 +256,7 @@ export function applyCommand(w: World, cmd: Command): Result {
       w.place(plan.b);
       plots.cash -= cost;
       const b = plan.b;
-      return yes(`${b.sign?.text ?? KINDS[cmd.kind].name}${size === 'medium' ? '' : ` (${SIZES[size].name.toLowerCase()})`} built${price(cost)}.`, () => {
+      return yes(`${b.sign?.text ?? KINDS[cmd.kind].name}${size === 'medium' ? '' : ` (${modelName(cmd.kind, size).toLowerCase()})`} built${price(cost)}.`, () => {
         if (!w.buildings.has(b.id)) return 'It is already gone.';
         w.buildings.delete(b.id);
         plots.cash += cost;

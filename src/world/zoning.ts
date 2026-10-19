@@ -3,6 +3,7 @@ import { cubicLength } from '../net/geometry';
 import type { RoadNetwork, RSeg } from '../net/network';
 import { hasAccess } from '../net/roadTypes';
 import type { BuildingKind } from './buildings';
+import { densityOf, sizesOf, type Density, type SizeId } from './sizes';
 
 /**
  * Frontage zoning. Each side of a street, avenue or stroad can carry a zone;
@@ -85,18 +86,36 @@ export function zoneNote(zone: ZoneId, road?: RSeg['type'], rules: ZoningRules =
   }
 }
 
-/** Which buildings a zone allows (growth picks among them). */
-export function zoneAllows(zone: ZoneId | undefined, kind: BuildingKind): boolean {
-  switch (zone) {
-    case 'res-low': return kind === 'house';
-    case 'res-med': return kind === 'rowhouse' || kind === 'house' || kind === 'walkup';
-    case 'res-high': return kind === 'apartments' || kind === 'walkup';
-    case 'com-low': return kind === 'storefront' || kind === 'shops' || kind === 'burger' || kind === 'gas';
-    case 'com-med': return kind === 'shops' || kind === 'storefront' || kind === 'strip' || kind === 'burger' || kind === 'gas' || kind === 'megamart' || kind === 'smalloffice';
-    case 'com-high': return kind === 'tower' || kind === 'office';
-    case 'office': return kind === 'office' || kind === 'tower' || kind === 'smalloffice';
-    case 'industrial': return kind === 'warehouse' || kind === 'factory';
-    case 'farm': return kind === 'farm';
-    default: return kind === 'school'; // civic buildings can go on unzoned land
-  }
+/** The kinds of building each family of zones builds (which of them a zone builds is then down to density: see zoneAllows). */
+const FAMILY: Record<'res' | 'com' | 'office' | 'industrial' | 'farm', BuildingKind[]> = {
+  res: ['house', 'rowhouse', 'walkup', 'apartments'],
+  com: ['storefront', 'shops', 'burger', 'gas', 'strip', 'megamart', 'smalloffice', 'office', 'tower'],
+  office: ['office', 'tower', 'smalloffice'],
+  industrial: ['warehouse', 'factory'],
+  farm: ['farm'],
+};
+const familyOf = (zone: ZoneId) => (zone.startsWith('res-') ? FAMILY.res : isCommercial(zone) ? FAMILY.com : FAMILY[zone as 'office' | 'industrial' | 'farm']);
+/** The densities of model a zone builds (null: any, where density means nothing, as in industry). Office land takes medium and high. */
+export function zoneDensities(zone: ZoneId): Density[] | null {
+  if (zone === 'office') return ['medium', 'high'];
+  if (zone.endsWith('-low')) return ['low'];
+  if (zone.endsWith('-med')) return ['medium'];
+  return zone.endsWith('-high') ? ['high'] : null;
 }
+
+/**
+ * Which buildings a zone allows (growth picks among them): the kinds of its family, in models of its density
+ * (sizes.ts). With a size, whether that model is allowed; without, whether any model of the kind is: so
+ * medium-density residential builds rowhouses, walk-ups and the low walk-up apartment block, and not houses,
+ * and the CBD builds downtown towers, skyscrapers and the office campus.
+ */
+export function zoneAllows(zone: ZoneId | undefined, kind: BuildingKind, size?: SizeId): boolean {
+  if (!zone) return kind === 'school'; // civic buildings can go on unzoned land
+  if (!familyOf(zone).includes(kind)) return false;
+  const want = zoneDensities(zone);
+  if (!want) return true;
+  return (size ? [size] : sizesOf(kind)).some((s) => { const d = densityOf(kind, s); return !d || want.includes(d); });
+}
+
+/** Whether a building stands on land whose zone builds its kind of thing at all (houses on commercial frontage do not; a house on medium-density residential still does). */
+export const zoneFits = (zone: ZoneId, kind: BuildingKind) => familyOf(zone).includes(kind);

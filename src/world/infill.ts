@@ -1,6 +1,7 @@
 import type { RoadNetwork, RSeg } from '../net/network';
 import { indexNet, sampleShape, segShape } from '../net/shape';
-import { blocked, curveSamples, DEEP, FLEXIBLE, KINDS, localPoint, lotAt, planBuilding, type Building, type BuildingKind } from './buildings';
+import { blocked, curveSamples, DEEP, FLEXIBLE, KINDS, localPoint, lotAt, lotOf, planBuilding, type Building, type BuildingKind } from './buildings';
+import { SIZE_ORDER, type SizeId } from './sizes';
 import { dist } from '../net/geometry';
 import type { ZoneId } from './zoning';
 
@@ -104,6 +105,7 @@ export function depthFor(net: RoadNetwork, seg: RSeg, side: 1 | -1, t: number, w
     const q = localPoint(probe, u, v);
     return roads.some((r) => q.x > r.x0 && q.x < r.x1 && q.y > r.y0 && q.y < r.y1 && r.pts.some((p) => dist(p, q) < r.hw));
   };
+  if (!roads.length) return null; // (open country)
   let hit = Infinity;
   for (const u of [-w / 2 + 2, 0, w / 2 - 2]) {
     for (let v = 4; v <= Math.min(reach, hit); v += 2) {
@@ -168,4 +170,37 @@ export function slotFree(net: RoadNetwork, kind: BuildingKind, seg: RSeg, t: num
 function cubicLen(net: RoadNetwork, seg: RSeg): number {
   const c = net.cubic(seg);
   return dist(c.p0, c.p3);
+}
+
+/** Deepest a house lot's back garden reaches (m): past that a block's middle is left as it is. */
+export const HOUSE_DEPTH_MAX = 80;
+
+/** How far behind a site fitSize looks for the road at the back of its block (m): past that it is open country. */
+const BLOCK_REACH = 320;
+
+/**
+ * The model of a building that best fits the land at t on this side of seg, for zoned growth (see sizes.ts), of
+ * the sizes the zone builds (`sizes`). Where there is a road behind, the block is shared with the lots coming
+ * the other way (see depthFor): the deepest model that fits the half of it that is this lot's, so a deep block
+ * is built on rather than left empty behind a standard lot; in a block too shallow for any model to share, the
+ * deepest that fits it whole, and the small one where only it fits. Not the large one with `byDepth` false, as for houses, whose gardens
+ * fill a block instead. In open country, the standard one (or the smallest the zone builds). Lot frames only,
+ * no layouts: cheap enough to ask at every site. Null when none fits.
+ */
+export function fitSize(net: RoadNetwork, kind: BuildingKind, seg: RSeg, t: number, side: 1 | -1, near: Building[], sizes: SizeId[] = SIZE_ORDER, byDepth = true): { size: SizeId; w: number; d: number } | null {
+  const free = (l: { w: number; d: number }) => !blocked(net, lotAt(net, kind, seg, t, side, l.w, l.d), near);
+  const models = (['small', 'medium', 'large'] as SizeId[]).filter((z) => sizes.includes(z) && (byDepth || z !== 'large' || sizes.length === 1)).map((z) => ({ size: z, ...lotOf(kind, z) }));
+  // (most sites on a built-up street take nothing at all: ask that of the smallest, which any other model's lot
+  // covers, before measuring the block, the dear question; with one model there is nothing to choose)
+  if (!models.length || !free(models[0])) return null;
+  if (models.length === 1) return models[0];
+  // (without the large model, open country and a block deep enough for the standard one come to the same: look no further)
+  const top = models[models.length - 1];
+  const depth = depthFor(net, seg, side, t, KINDS[kind].w, top.size === 'large' ? BLOCK_REACH : Math.min(BLOCK_REACH, 2 * top.d + 4));
+  // (deepest first, of those that fit the block's half; then the rest, deepest first too: a block too shallow for
+  // two lots back to back is one lot deep, and the deeper that one is the more of it is built on)
+  const order = depth === null
+    ? [...models.filter((m) => m.size === 'medium'), ...models.filter((m) => m.size !== 'medium')]
+    : [...models.filter((m) => m.d <= depth + 2).reverse(), ...models.filter((m) => m.d > depth + 2).reverse()];
+  return order.find(free) ?? null;
 }

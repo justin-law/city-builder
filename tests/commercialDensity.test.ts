@@ -10,12 +10,17 @@ import { setZone, zoneAllows, zoneOf, ZONE_ORDER, type ZoneId } from '../src/wor
 const SHOPS = ['storefront', 'shops', 'burger', 'gas', 'strip', 'megamart'] as const;
 
 describe('commercial zoning by density', () => {
-  it('each density allows its own kinds: corner shops low, shops and small offices medium, towers in the CBD', () => {
+  it('each density allows its own models: corner shops low, shops and offices medium, towers in the CBD', () => {
     expect(ZONE_ORDER.slice(3, 6)).toEqual(['com-low', 'com-med', 'com-high']);
-    const allowed = (z: ZoneId) => (['storefront', 'shops', 'burger', 'gas', 'strip', 'megamart', 'smalloffice', 'office', 'tower'] as const).filter((k) => zoneAllows(z, k));
-    expect(allowed('com-low')).toEqual(['storefront', 'shops', 'burger', 'gas']);
-    expect(allowed('com-med')).toEqual(['storefront', 'shops', 'burger', 'gas', 'strip', 'megamart', 'smalloffice']); // (what the one commercial zone built, and small offices)
-    expect(allowed('com-high')).toEqual(['office', 'tower']);
+    const KINDS_ = ['storefront', 'shops', 'burger', 'gas', 'strip', 'megamart', 'smalloffice', 'office', 'tower'] as const;
+    const allowed = (z: ZoneId) => KINDS_.flatMap((k) => (['small', 'medium', 'large'] as const).filter((s) => zoneAllows(z, k, s)).map((s) => `${k}:${s}`));
+    expect(allowed('com-low')).toEqual(['storefront:small', 'storefront:medium', 'shops:small', 'burger:small', 'burger:medium', 'gas:small', 'gas:medium', 'smalloffice:small']);
+    expect(allowed('com-med')).toEqual(['storefront:large', 'shops:medium', 'shops:large', 'burger:large', 'gas:large', 'strip:small', 'strip:medium', 'strip:large', 'megamart:small', 'megamart:medium', 'megamart:large', 'smalloffice:medium', 'smalloffice:large', 'office:small', 'office:medium', 'tower:small']);
+    expect(allowed('com-high')).toEqual(['office:large', 'tower:medium', 'tower:large']);
+    // Every standard building still goes where it always went, bar the house (low density) on medium-density residential.
+    expect(zoneAllows('com-high', 'tower', 'medium') && zoneAllows('com-low', 'shops', 'small') && zoneAllows('res-high', 'apartments', 'medium')).toBe(true);
+    expect(zoneAllows('res-med', 'house')).toBe(false);
+    expect(zoneAllows('res-med', 'apartments', 'small')).toBe(true);
   });
 
   it('developers build the right kinds on each, and the CBD grows from the commercial meter', () => {

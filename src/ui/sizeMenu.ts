@@ -1,7 +1,7 @@
 import { type Building, type BuildingKind, isTerminal, isUtility, KINDS, previewSize } from '../world/buildings';
 import { fmt } from '../world/economy';
 import { PERKS, SUPPLY, UTILITIES, type Utility } from '../world/living';
-import { floorArea, measureOf, sizeCost, sizeMult, sizeReach, SIZES, sizesOf, type SizeId } from '../world/sizes';
+import { DENSITY_NAMES, densityOf, floorArea, measureOf, modelName, sizeCost, sizeMult, sizeReach, sizesOf, type SizeId } from '../world/sizes';
 import type { Tools } from '../input/tools';
 
 /** A kind at a size with this look, laid out aside (kept: the drop-down asks for the same ones over and over). */
@@ -21,7 +21,7 @@ export function sizeCaption(kind: BuildingKind, size: SizeId, seed: number): str
   return isUtility(kind) || isTerminal(kind) ? price(kind, b) : n ? `${n} ${n === 1 ? 'home' : 'homes'}` : `${b.jobs} jobs`;
 }
 
-/** One line on a size for the drop-down: its lot, its floor space, and what it holds, supplies or reaches. */
+/** One line on a model for the drop-down: its footprint, its floor space, and what it holds, supplies or reaches. */
 export function sizeDetail(kind: BuildingKind, size: SizeId, seed: number): string {
   const b = preview(kind, size, seed), perk = PERKS[kind], m = sizeMult(b);
   const parts = [`${Math.round(b.w)} × ${Math.round(b.d)} m`];
@@ -86,9 +86,12 @@ export class SizeMenu {
     this.anchor?.classList.remove('open');
     this.anchor = anchor;
     anchor.classList.add('open');
-    const now = this.tools.sizeFor(kind);
-    this.el.innerHTML = `<div class="head">${KINDS[kind].name}</div>` + sizesOf(kind).map((s) =>
-      `<button data-size="${s}" role="menuitemradio" aria-checked="${s === now}" class="${s === now ? 'on' : ''}"><i></i><b>${SIZES[s].name}</b><span>${sizeDetail(kind, s, this.tools.style)}</span></button>`).join('');
+    const now = this.tools.sizeFor(kind), seed = this.tools.style;
+    // Grouped by density (for the kinds zones build), each group's models smallest footprint first.
+    const item = (s: SizeId) => `<button data-size="${s}" role="menuitemradio" aria-checked="${s === now}" class="${s === now ? 'on' : ''}"><i></i><b>${modelName(kind, s)}${s === 'medium' ? ' <em>standard</em>' : ''}</b><span>${sizeDetail(kind, s, seed)}</span></button>`;
+    const groups = new Map<string, SizeId[]>();
+    for (const s of sizesOf(kind)) { const d = densityOf(kind, s), key = d ? DENSITY_NAMES[d] : 'Footprint'; (groups.get(key) ?? groups.set(key, []).get(key)!).push(s); }
+    this.el.innerHTML = `<div class="head">${KINDS[kind].name}</div>` + [...groups].map(([name, list]) => `<div class="group">${name}</div>${list.map(item).join('')}`).join('');
     this.el.classList.remove('hidden');
     // Over the strip, centred on it, kept on screen; under it if there is no room above.
     const r = anchor.getBoundingClientRect(), w = this.el.offsetWidth, h = this.el.offsetHeight;
@@ -114,12 +117,12 @@ export class SizeMenu {
     SizeMenu.label(kind, this.tools.sizeFor(kind), this.tools.style);
   }
 
-  /** A tile shows the size in hand on its strip, and what that size holds under its name. */
+  /** A tile shows the model in hand on its strip, and what it holds under its name. */
   static label(kind: BuildingKind, size: SizeId, seed: number): void {
     const tile = document.querySelector<HTMLElement>(`#placeTools button[data-tool="${kind}"]`);
     if (!tile) return;
     const strip = tile.querySelector('.size-strip > span'), small = tile.querySelector('small');
-    if (strip) strip.textContent = SIZES[size].name;
+    if (strip) strip.textContent = modelName(kind, size);
     if (small) small.textContent = sizeCaption(kind, size, seed);
     tile.classList.toggle('resized', size !== 'medium');
   }

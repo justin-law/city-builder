@@ -19,6 +19,46 @@ const SIZE_SETS: Partial<Record<BuildingKind, SizeId[]>> = {};
 /** The sizes the Build menu offers for a kind. */
 export const sizesOf = (kind: BuildingKind): SizeId[] => SIZE_SETS[kind] ?? SIZE_ORDER;
 
+/**
+ * Each kind's three models: [small, standard, large]. Two things tell them apart: their footprint (the lot:
+ * SIZES' span) and, for the kinds a zone builds, their density, which is what decides which zone builds them
+ * (a residential or commercial zone of a density builds only models of that density: see zoning.ts). The
+ * standard building keeps the density its zone always had.
+ */
+export type Density = 'low' | 'medium' | 'high';
+export const DENSITY_NAMES: Record<Density, string> = { low: 'Low density', medium: 'Medium density', high: 'High density' };
+const DENSITY: Partial<Record<BuildingKind, [Density, Density, Density]>> = {
+  house: ['low', 'low', 'low'], rowhouse: ['medium', 'medium', 'medium'], walkup: ['medium', 'medium', 'high'], apartments: ['medium', 'high', 'high'],
+  storefront: ['low', 'low', 'medium'], shops: ['low', 'medium', 'medium'], burger: ['low', 'low', 'medium'], gas: ['low', 'low', 'medium'],
+  strip: ['medium', 'medium', 'medium'], megamart: ['medium', 'medium', 'medium'], smalloffice: ['low', 'medium', 'medium'],
+  office: ['medium', 'medium', 'high'], tower: ['medium', 'high', 'high'],
+};
+/** A model's density, for the kinds zones build (null for the rest: services, utilities, industry...). */
+export const densityOf = (kind: BuildingKind, size: SizeId): Density | null => DENSITY[kind]?.[SIZE_ORDER.indexOf(size)] ?? null;
+
+/** What each model is called in the Build menu: [small, standard, large]. */
+const MODEL_NAMES: Partial<Record<BuildingKind, [string, string, string]>> = {
+  police: ['Substation', 'Police station', 'Police HQ'], fire: ['One-bay station', 'Fire station', 'Fire HQ'], hospital: ['Community hospital', 'Hospital', 'Medical centre'],
+  primary: ['Village school', 'Elementary school', 'Big elementary'], school: ['Small high school', 'High school', 'High school campus'], college: ['Branch campus', 'College', 'Big campus'],
+  cemetery: ['Churchyard', 'Cemetery', 'Memorial park'],
+  power: ['One-unit plant', 'Power station', 'Big power station'], wind: ['Two turbines', 'Wind farm', 'Big wind farm'], solar: ['Small array', 'Solar farm', 'Two fields'],
+  hydro: ['Low dam', 'Hydro dam', 'High dam'], waterworks: ['Small works', 'Water works', 'Big works'], sewage: ['Small works', 'Sewage works', 'Big works'],
+  landfill: ['Small tip', 'Landfill', 'Big landfill'], recycling: ['Depot', 'Recycling centre', 'Sorting centre'], incinerator: ['One line', 'Waste-to-energy', 'Two lines'],
+  park: ['Pocket park', 'Park', 'Big park'], sportsfield: ['One pitch', 'Sports fields', 'Sports park'], cinema: ['Picture house', 'Cinema', 'Megaplex'],
+  amusement: ['Funfair', 'Amusement park', 'Theme park'], stadium: ['Town ground', 'Stadium', 'Big bowl'],
+  parking: ['Small lot', 'Parking lot', 'Big lot'], parkinglarge: ['Lot', 'Big lot', 'Huge lot'], garage: ['Low garage', 'Parking garage', 'Tall garage'],
+  house: ['Cottage', 'House', 'Big house'], rowhouse: ['Pair', 'Rowhouses', 'Terrace of five'], walkup: ['Narrow walk-up', 'Walk-ups', 'Tall walk-ups'],
+  apartments: ['Walk-up block', 'Apartment block', 'High-rise'],
+  storefront: ['Two shops', 'Storefronts', 'Tall storefronts'], shops: ['Corner shops', 'Main Street shops', 'Shop row'], burger: ['Small drive-in', 'Fast food', 'Flagship'],
+  gas: ['Corner pumps', 'Gas station', 'Travel centre'], strip: ['Small strip', 'Strip mall', 'Power centre'], megamart: ['Small box', 'Supercenter', 'Big box'],
+  smalloffice: ['Practice', 'Small offices', 'Office building'], office: ['Office block', 'Office park', 'Office campus'], tower: ['Mid-rise', 'Downtown tower', 'Skyscraper'],
+  mine: ['Quarry', 'Mine', 'Deep mine'], forestry: ['Camp', 'Logging camp', 'Big mill'], factory: ['Small works', 'Factory', 'Big factory'],
+  warehouse: ['Depot', 'Warehouse', 'Distribution centre'], datacenter: ['One hall', 'Data center', 'Three halls'],
+  seaport: ['Small port', 'Cargo port', 'Big port'], railyard: ['Small yard', 'Rail yard', 'Big yard'], airport: ['Regional', 'Airport', 'International'],
+};
+/** What a model is called (Small / Medium / Large where a kind has no names of its own). */
+export const modelName = (kind: BuildingKind, size: SizeId): string => MODEL_NAMES[kind]?.[SIZE_ORDER.indexOf(size)] ?? SIZES[size].name;
+
 export const sizeOf = (b: { size?: SizeId }): SizeId => b.size ?? 'medium';
 /** Lot width and depth at a size, from the standard ones. */
 export const sizedLot = (w: number, d: number, size: SizeId) => ({ w: w * SIZES[size].span, d: d * SIZES[size].span });

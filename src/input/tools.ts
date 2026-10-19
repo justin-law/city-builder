@@ -21,7 +21,7 @@ import { bridgeCost, fmt, RATES, roadCost, tunnelCost } from '../world/economy';
 import { BRIDGES, BRIDGE_ORDER, type BridgeChoice } from '../net/bridges';
 import { isWater, TERRAIN, waterSpans, wetShare } from '../world/water';
 import { fade, FULL_SHARE, reachOf } from '../world/living';
-import { sizeCost, SIZES, sizesOf, type SizeId } from '../world/sizes';
+import { modelName, sizeCost, sizesOf, type SizeId } from '../world/sizes';
 import { HILLS } from '../world/hills';
 import { FOLIAGE, FOLIAGE_KINDS, type FoliageKind } from '../world/foliage';
 import { Districts } from '../world/districts';
@@ -1361,7 +1361,7 @@ export class Tools {
         w.place(plan.b);
         this.style++; // (the next one differs)
         w.commit();
-        this.ev.onMessage(`${plan.b.sign?.text ?? plan.b.kind}${plan.b.size ? ` (${SIZES[plan.b.size].name.toLowerCase()})` : ''} opened with ${plan.b.spaces.length} parking spaces`);
+        this.ev.onMessage(`${plan.b.sign?.text ?? plan.b.kind}${plan.b.size ? ` (${modelName(plan.b.kind, plan.b.size).toLowerCase()})` : ''} opened with ${plan.b.spaces.length} parking spaces`);
       }
     }
     this.refresh();

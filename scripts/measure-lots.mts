@@ -42,7 +42,7 @@ saturate(() => g.placeCommercial(['smalloffice', 'shops', 'storefront'][w.buildi
 saturate(() => g.placeCommercial('apartments'));
 saturate(() => g.placeHome());
 g.demand = { r: 1, c: 1, o: 1, i: 1 };
-saturate(() => g.infill());
+saturate(() => g.infill() ?? (g.deepenGardens() || null));
 
 const zoneOfB = (b: Building) => (b.access ? zoneOf(w.net.segs.get(b.access.seg)!, b.access.side) : undefined);
 console.log(`Built-out downtown: ${w.buildings.size} buildings`);
@@ -55,7 +55,7 @@ for (const z of ['com-high', 'res-high', 'com-med', 'res-low'] as ZoneId[]) {
   }
   const list = [...w.buildings.values()].filter((b) => zoneOfB(b) === z);
   const cv = coverage(w.net, list, blocks.map((b) => ({ x0: b.x0, y0: b.y0, x1: b.x0 + B, y1: b.y0 + B })));
-  const kinds = new Map<string, number>(); for (const b of list) kinds.set(b.kind, (kinds.get(b.kind) ?? 0) + 1);
+  const kinds = new Map<string, number>(); for (const b of list) { const k = `${b.kind}${b.size ? `:${b.size}` : ''}`; kinds.set(k, (kinds.get(k) ?? 0) + 1); } // (kind:size for models other than the standard one)
   const jobs = list.reduce((a, b) => a + b.jobs, 0), homes = list.reduce((a, b) => a + b.households, 0);
   console.log(`  ${z.padEnd(9)} ${String(blocks.length).padStart(2)} blocks  roof ${(cv.roof * 100).toFixed(0).padStart(3)}%  lot ${(cv.lot * 100).toFixed(0).padStart(3)}%  jobs ${String(jobs).padStart(5)}  homes ${String(homes).padStart(5)}   ${[...kinds].map(([k, n]) => `${k} ${n}`).join(', ')}`);
 }

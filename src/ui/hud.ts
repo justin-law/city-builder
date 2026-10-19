@@ -36,7 +36,7 @@ import { advise, Advisor } from './advisor';
 import { kindOf, NOTICE_KINDS, Notices, type NoticeKind } from './notices';
 import { aquaWindows } from './aqua';
 import { sizeCaption, SizeMenu } from './sizeMenu';
-import { SIZES, sizeMult, sizeReach } from '../world/sizes';
+import { modelName, sizeMult, sizeReach } from '../world/sizes';
 import { ToolViews, viewForTool } from './toolView';
 import { AUTO_SLOTS, worldName, type SaveInfo } from '../world/save';
 
@@ -426,8 +426,8 @@ export class Hud {
           : isTerminal(kind as BuildingKind) ? `$${fmt(info.cost)} to build; ${info.jobs} jobs. ${UTILITY_NOTE[kind as BuildingKind] ?? ''}`
           : `${size}.${good}${UTILITY_NOTE[kind as BuildingKind] ? ` ${UTILITY_NOTE[kind as BuildingKind]}` : ''}${isParking(kind as BuildingKind) ? ` Buildings within ${PARKING_REACH} m use it when their own spaces are full: tarmac is laid across to them.` : ''} Free in a sandbox; online, $${fmt(placeCost(kind as BuildingKind))}${perk ? '' : ' to bring it in ahead of demand'}.`;
         // (along the bottom of each building's tile, a strip that opens its sizes: see sizeMenu)
-        const strip = info ? `<span class="size-strip" title="Pick a size"><span>${SIZES[this.tools.sizeFor(kind as BuildingKind)].name}</span></span>` : '';
-        tile('placeTools', 'tool', kind, `<span class="frame"><img alt="" data-pic="${kind === 'subdivide' ? 'house' : kind}"></span><b>${info ? info.name : 'Subdivision'}</b><small>${size}</small>${strip}`, info ? `${title} Pick small, medium or large on the strip along the bottom.` : title);
+        const strip = info ? `<span class="size-strip" title="Pick a size"><span>${modelName(kind as BuildingKind, this.tools.sizeFor(kind as BuildingKind))}</span></span>` : '';
+        tile('placeTools', 'tool', kind, `<span class="frame"><img alt="" data-pic="${kind === 'subdivide' ? 'house' : kind}"></span><b>${info ? info.name : 'Subdivision'}</b><small>${size}</small>${strip}`, info ? `${title} Pick another model (by density and footprint) on the strip along the bottom.` : title);
         ($('placeTools').lastElementChild as HTMLElement).dataset.shelf = String(k);
         if (info) ($('placeTools').lastElementChild as HTMLElement).classList.add('sized');
       }
@@ -1198,7 +1198,7 @@ export class Hud {
       const b = w.buildings.get(sel.building);
       if (!b) { this.onInfo(null); return; }
       const used = this.parked.get(b.id) ?? '–', total = b.spaces.length; // (spaces taken; – : not counted yet)
-      const name = `${b.size ? `${SIZES[b.size].name} ` : ''}${b.size ? KINDS[b.kind].name.toLowerCase() : KINDS[b.kind].name}`, m = sizeMult(b), within = (perk: { within: number }) => perk.within * sizeReach(b);
+      const name = b.size ? modelName(b.kind, b.size) : KINDS[b.kind].name, m = sizeMult(b), within = (perk: { within: number }) => perk.within * sizeReach(b);
       const L = w.living, air = L.pollutionAt(centreOf(b));
       const home = b.households > 0 ? `<div class="row"><span>Households</span><b>${b.households} · ${BANDS[b.wealth ?? 1].toLowerCase()}</b></div>
         <div class="row"><span>Desirability</span><b>${b.desire ?? '–'}${b.desire === undefined ? '' : ' / 100'}</b></div>${this.perkRows(b)}` : '';

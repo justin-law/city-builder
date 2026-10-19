@@ -2,13 +2,19 @@ import { clamp, dist, mul, right, tangent, type V2 } from '../net/geometry';
 import type { RSeg } from '../net/network';
 import { hasAccess, ROAD_TYPES } from '../net/roadTypes';
 import { MAP_HALF } from '../config';
-import { blocked, DEEP, brandName, lotAt, brandOf, type Building, type BuildingKind, centreOf, curveSamples, isHome, isIndustry, KINDS, planBuilding, setTowerScale, FARM_SIZES, farmScale } from './buildings';
+import { blocked, DEEP, brandName, deepenYard, lotAt, lotOf, brandOf, type Building, type BuildingKind, centreOf, curveSamples, isHome, isIndustry, KINDS, planBuilding, setTowerScale, FARM_SIZES, farmScale } from './buildings';
 import { FARM_GROUND_MAX } from './living';
 import type { World } from './world';
-import { isCommercial, ZONE_ORDER, ZONES, zoneAllows, zoneOf, type ZoneId } from './zoning';
+import { isCommercial, ZONE_ORDER, ZONES, zoneAllows, zoneFits, zoneOf, type ZoneId } from './zoning';
 import { layPod } from './suburb';
-import { deepLot, fillGap, GAP_FILLER, slotFree } from './infill';
+import { deepLot, depthFor, fillGap, fitSize, GAP_FILLER, HOUSE_DEPTH_MAX, slotFree } from './infill';
+import { sizesOf, type SizeId } from './sizes';
 import { indexNet } from '../net/shape';
+
+/** The size of building that fits a site (see fitSize). */
+type Fit = NonNullable<ReturnType<typeof fitSize>>;
+/** A site growth has chosen, and the size of building that fits it. */
+interface Site { kind: BuildingKind; seg: RSeg; t: number; side: 1 | -1; seed: number; fit: Fit; near: Building[] }
 
 /** What the growth model needs from the simulation and the treasury each hour. */
 export interface GrowthInput {
@@ -204,8 +210,8 @@ export class Growth {
     // ---- farms on farmland, while there is water and the soil is clean
     if (hod >= 6 && hod <= 18 && this.rnd() < 0.25 * m) { const b = this.addFarm(houses); if (b) news.push(farmNews(b)); }
 
-    // ---- gaps in built-up streets fill in
-    if (hod >= 8 && hod <= 18) this.infill();
+    // ---- gaps in built-up streets fill in, and gardens reach back into the blocks
+    if (hod >= 8 && hod <= 18) { this.infill(); this.deepenGardens(); }
 
     // ---- retail follows rooftops (sooner when the city is short of shops)
     if (hod >= 8 && hod <= 18) {
@@ -297,7 +303,7 @@ export class Growth {
     }
     if (this.rnd() < 0.25 * m * share * 2) { const b = this.addFarm(houses); if (b) news.push(farmNews(b)); }
     // Gaps: where a street's standard lots have left a strip too narrow for another, something narrower goes in.
-    if (this.rnd() < 0.7 * m) this.infill();
+    if (this.rnd() < 0.7 * m) { this.infill(); this.deepenGardens(); }
     // Apartments on high-density frontage, about one block a game hour while people are queueing to move in.
     if (this.rnd() < m * share * 2) {
       const b = this.placeCommercial('apartments');
@@ -315,7 +321,7 @@ export class Growth {
    * spread between them, not left at the end), and `slot` is each one's width: city lots that take the whole
    * slot meet their neighbours wall to wall.
    */
-  private *frontage(types: Set<string>, tries: number, near?: V2, radius = Infinity, zone?: (z: ZoneId | undefined) => boolean, need = 0, pitch?: (z: ZoneId | undefined) => number, even = false): Generator<{ seg: RSeg; t: number; side: 1 | -1; zone?: ZoneId; slot: number }> {
+  private *frontage(types: Set<string>, tries: number, near?: V2, radius = Infinity, zone?: (z: ZoneId | undefined) => boolean, need = 0, pitch?: (z: ZoneId | undefined, seg: RSeg, side: 1 | -1) => number, even = false): Generator<{ seg: RSeg; t: number; side: 1 | -1; zone?: ZoneId; slot: number }> {
     const net = this.world.net;
     const sides: { seg: RSeg; side: 1 | -1; len: number }[] = [];
     // With `need` (the width of what is to be built), sides are picked by how much frontage is still free,
@@ -336,7 +342,7 @@ export class Growth {
       let r = this.rnd() * total, i = 0;
       while (r > sides[i].len && i < sides.length - 1) r -= sides[i++].len;
       const { seg, side } = sides[i];
-      const z = zoneOf(seg, side), w = pitch?.(z) ?? 0, full = dist(net.cubic(seg).p0, net.cubic(seg).p3);
+      const z = zoneOf(seg, side), w = pitch?.(z, seg, side) ?? 0, full = dist(net.cubic(seg).p0, net.cubic(seg).p3);
       // With a lot width, lots sit on a grid along the road, side by side: dropped at random they leave gaps
       // a little too small for anything, and a street is "full" at two thirds of what it could hold.
       const slots = w > 0 ? Math.floor((full - 2 * EDGE) / w) : 0, sw = even && slots > 0 ? (full - 2 * EDGE) / slots : w;
@@ -435,7 +441,7 @@ export class Growth {
    */
   misfit(b: Building): ZoneId | null {
     const s = b.access ? this.world.net.segs.get(b.access.seg) : undefined, zone = s ? zoneOf(s, b.access!.side) : undefined;
-    if (!zone || zoneAllows(zone, b.kind) || !ZONE_ORDER.some((z) => zoneAllows(z, b.kind))) return null;
+    if (!zone || zoneFits(zone, b.kind) || !ZONE_ORDER.some((z) => zoneFits(z, b.kind))) return null;
     return zone;
   }
 
@@ -496,29 +502,77 @@ export class Growth {
     return 0;
   }
 
-  /** A house on the best of a handful of random lots. */
+  /**
+   * A home on the best of a handful of random lots: on low-density land a house, on medium rowhouses, walk-ups
+   * and now and then a low apartment block, each in the model of its density that fits the land (see fitSize).
+   * (A house's garden reaches back into the block later: see deepenGardens.)
+   */
   placeHome(): Building | null {
     const w = this.world;
     const ramps = this.rampNodes();
-    let best: { b: Building; score: number } | null = null;
-    for (const { seg, t, side, zone } of this.frontage(new Set(['street', 'avenue', 'stroad']), 24, undefined, Infinity, (z) => z === 'res-low' || z === 'res-med', 16, (z) => KINDS[z === 'res-med' ? 'rowhouse' : 'house'].w)) {
-      const kind = zone === 'res-med' ? (this.rnd() < 0.3 ? 'walkup' : 'rowhouse') : 'house'; // (medium density: terraces, and now and then a walk-up)
-      const b = planBuilding(w.net, kind, seg, t, side, (this.rnd() * 1e9) | 0);
-      const c = { x: b.ox, y: b.oy };
-      if (!inMap(c) || !this.landOk(b)) continue;
-      const near = this.nearby(c, 160);
-      if (blocked(w.net, b, near)) continue;
+    let best: { site: Site; score: number } | null = null;
+    for (const { seg, t, side, zone } of this.frontage(new Set(['street', 'avenue', 'stroad']), 24, undefined, Infinity, (z) => z === 'res-low' || z === 'res-med', 12, (z) => KINDS[z === 'res-med' ? 'rowhouse' : 'house'].w)) {
+      const r = zone === 'res-med' ? this.rnd() : 1, kind: BuildingKind = r < 0.3 ? 'walkup' : r < 0.42 ? 'apartments' : zone === 'res-med' ? 'rowhouse' : 'house'; // (medium density: terraces, now and then a walk-up or a low block)
+      const seed = (this.rnd() * 1e9) | 0, c = planFront(w.net, seg, t, side);
+      if (!inMap(c)) continue;
+      const near = this.nearby(c, 160), fit = fitSize(w.net, kind, seg, t, side, near, this.modelsFor(zone, kind), kind !== 'house');
+      if (!fit || !this.landOk(lotAt(w.net, kind, seg, t, side, fit.w, fit.d))) continue;
       let score = seg.type === 'street' ? 1 : seg.type === 'avenue' ? 0.5 : 0.3;
       score += Math.min(1, near.filter((o) => o.households > 0).length * 0.1);
       if (ramps.some((r) => dist(r, c) < 1500)) score += 0.6; // sprawl follows the fast road
       score -= this.loudness(c) * 0.4; // highway noise lowers the price, it doesn't stop the builder
       if (near.some((o) => isIndustry(o.kind))) score -= 0.8; // nobody pays extra to live beside the truck yard
       score += this.rnd() * 0.3;
-      if (!best || score > best.score) best = { b, score };
+      if (!best || score > best.score) best = { site: { kind, seg, t, side, seed, fit, near }, score };
     }
-    if (!best) return null;
-    w.place(best.b);
-    return best.b;
+    const b = best && this.planFitted(best.site);
+    if (!b) return null;
+    w.place(b);
+    return b;
+  }
+
+  /** The building chosen for a site (see fitSize), laid out. */
+  private planFitted({ kind, seg, t, side, seed, fit, near }: Site): Building | null {
+    const b = planBuilding(this.world.net, kind, seg, t, side, seed, undefined, fit.size === 'medium' ? undefined : fit.size);
+    return blocked(this.world.net, b, near) ? null : b;
+  }
+
+  /** The models of a kind a zone builds (its density's: see zoneAllows). */
+  private modelsFor(zone: ZoneId | undefined, kind: BuildingKind): SizeId[] {
+    return sizesOf(kind).filter((z) => zoneAllows(zone, kind, z));
+  }
+
+  /** Houses whose garden has been looked at, and how deep it was then. */
+  private gardens = new Map<number, number>();
+
+  /**
+   * A few houses' back gardens reach back to meet the lots behind (half way to the road behind, as city lots
+   * do) where nothing stands in the way, so a low-density block is gardens to its middle rather than a ring of
+   * houses round an empty field. Not near a corner: the cross street's lots go there. Returns how many grew.
+   */
+  deepenGardens(): number {
+    const w = this.world, net = w.net, edge = KINDS.house.d + 2;
+    const houses = [...w.buildings.values()].filter((b) => b.kind === 'house' && b.access && this.gardens.get(b.id) !== b.d);
+    let n = 0;
+    for (let k = 0; k < 6 && houses.length; k++) {
+      const b = houses.splice((this.rnd() * houses.length) | 0, 1)[0], a = b.access!, seg = net.segs.get(a.seg);
+      this.gardens.set(b.id, b.d);
+      if (!seg) continue;
+      const depth = depthFor(net, seg, a.side, a.t, b.w, 2 * HOUSE_DEPTH_MAX + 4);
+      if (depth === null || depth < b.d + 4) continue;
+      const near = this.nearby(centreOf(b), 120 + HOUSE_DEPTH_MAX).filter((o) => o.id !== b.id);
+      // (free of the neighbours, and of any other road by a house lot's depth to either side: a cross street's lots)
+      const free = (d: number) => !blocked(net, { ...b, d }, near) && !blocked(net, { ...b, w: b.w + 2 * edge, d }, []);
+      let d = b.d;
+      const most = Math.min(depth, HOUSE_DEPTH_MAX);
+      if (free(most)) d = most;
+      else for (let lo = b.d, hi = most, i = 0; i < 5 && hi - lo > 2; i++) { const mid = (lo + hi) / 2; if (free(mid)) d = lo = mid; else hi = mid; }
+      if (d < b.d + 4) continue;
+      deepenYard(b, Math.floor(d));
+      this.gardens.set(b.id, b.d);
+      n++;
+    }
+    return n;
   }
 
   /** Build a school among the houses if the district is short of one (a high school every ~700 homes, an elementary school every ~1000). */
@@ -541,25 +595,35 @@ export class Growth {
     const classicStreet = dense || kind === 'shops' || kind === 'storefront' || kind === 'smalloffice' || kind === 'school' || kind === 'primary';
     const types = this.world.zoningRules === 'open' || classicStreet ? new Set(['stroad', 'avenue', 'street']) : new Set(['stroad', 'avenue']);
     const ramps = this.rampNodes();
-    let best: { b: Building; score: number; lot?: { seg: RSeg; t: number; side: 1 | -1; slot: number; seed: number; nb: Building[] } } | null = null;
+    let best: { score: number; lot: { seg: RSeg; t: number; side: 1 | -1; slot: number; seed: number; nb: Building[]; fit: Fit | null } } | null = null;
     const civic = kind === 'school' || kind === 'primary';
     const allowed = civic ? undefined : (z: ZoneId | undefined) => (!only || z === only) && zoneAllows(z, kind);
     // City kinds share the frontage out in equal lots, wall to wall, each as deep as the block allows (see deepLot);
-    // the rest keep their standard lot, a couple of metres from the next.
+    // the rest come in the size that best fits the land (see fitSize), a couple of metres from the next.
     const city = !!DEEP[kind];
-    for (const { seg, t, side, slot } of this.frontage(types, 40, near, radius, allowed, civic ? 0 : KINDS[kind].w * 0.9, civic ? undefined : () => KINDS[kind].w + (city ? 0 : 2), city)) {
+    for (const { seg, t, side, slot, zone } of this.frontage(types, 40, near, radius, allowed, civic ? 0 : (city ? KINDS[kind].w : lotOf(kind, 'small').w) * 0.9, civic ? undefined : () => KINDS[kind].w + (city ? 0 : 2), city)) {
       if ((kind === 'shops' || kind === 'storefront') && seg.type === 'stroad') continue; // shop rows want a walkable street
       const sd = seed ?? (this.rnd() * 1e9) | 0;
       const front = planFront(w.net, seg, t, side);
       if (!inMap(front) || (near && dist(front, near) > radius)) continue;
       if (dense && w.districts.has(front.x, front.y, 'noHighrise')) continue; // (a district's high-rise ban)
       const nb = this.nearby(front, 300);
-      // (a city lot is only sized, laid out and filled once the best site is chosen: here the quick test of whether one fits)
-      if (city && !slotFree(w.net, kind, seg, t, side, slot, nb)) continue;
-      const b = city ? lotAt(w.net, kind, seg, t, side, KINDS[kind].w, KINDS[kind].d) : planBuilding(w.net, kind, seg, t, side, sd);
+      // (a lot is only laid out once the best site is chosen: here the quick test of whether one fits, and of which
+      // model: a city building's standard lot is shared out wall to wall and as deep as the block, see deepLot)
+      const sizes = civic ? (['small', 'medium'] as SizeId[]) : this.modelsFor(zone, kind);
+      const standardCity = city && sizes.includes('medium') && slotFree(w.net, kind, seg, t, side, slot, nb);
+      let fit = standardCity ? null : fitSize(w.net, kind, seg, t, side, nb, sizes);
+      // (the large model only where it covers more of the land than the standard one stretched to the slot and the
+      // block would: a high-rise in its plaza is no better fit for a block an apartment block already fills)
+      const L = lotOf(kind, 'large');
+      if (standardCity && sizes.includes('large') && slot >= L.w - 0.5 && L.w * L.d > Math.min(slot - 0.2, DEEP[kind]!.maxW) * Math.min(DEEP[kind]!.maxD, depthFor(w.net, seg, side, t, L.w, 2 * L.d) ?? DEEP[kind]!.maxD)) {
+        const big = fitSize(w.net, kind, seg, t, side, nb, ['large', 'medium']);
+        if (big?.size === 'large') fit = big;
+      }
+      if (!standardCity && !fit) continue;
+      const b = lotAt(w.net, kind, seg, t, side, fit?.w ?? KINDS[kind].w, fit?.d ?? KINDS[kind].d);
       if (!this.landOk(b)) continue;
       const c = { x: b.ox, y: b.oy };
-      if (!city && blocked(w.net, b, nb)) continue;
       let score = seg.type === 'stroad' ? 1 : 0.5;
       score += Math.min(1, (this.segVolume.get(seg.id) ?? 0) / 6);
       if (dense) score += Math.min(1.5, nb.filter((o) => o.kind === 'tower' || o.kind === 'apartments').length * 0.25); // downtowns cluster
@@ -571,10 +635,10 @@ export class Growth {
       } else if (nb.some((o) => o.kind === kind)) score -= 1.2;
       if (kind === 'office' && ramps.some((r) => dist(r, c) < 900)) score += 0.8;
       score += this.rnd() * 0.3;
-      if (!best || score > best.score) best = { b, score, lot: city ? { seg, t, side, slot, seed: sd, nb } : undefined };
+      if (!best || score > best.score) best = { score, lot: { seg, t, side, slot, seed: sd, nb, fit } };
     }
     if (!best) return null;
-    const l = best.lot, b = l ? deepLot(w.net, kind, l.seg, l.t, l.side, l.slot, l.seed, l.nb) : best.b;
+    const l = best.lot, b = l.fit ? this.planFitted({ kind, seg: l.seg, t: l.t, side: l.side, seed: l.seed, fit: l.fit, near: l.nb }) : deepLot(w.net, kind, l.seg, l.t, l.side, l.slot, l.seed, l.nb);
     if (!b) return null;
     w.place(b);
     return b;

@@ -180,6 +180,12 @@ button.stat:hover { border-color: #5f6a4c; }
 #sizeMenu b { font: 700 12.5px/1.3 var(--font); }
 #sizeMenu span { font: 400 11px/1.3 var(--font); color: #555; }
 #sizeMenu button:hover span, #sizeMenu button:focus-visible span { color: rgba(255, 255, 255, 0.88); }
+/* Its models under density headings, as Tiger's menus group their items under a grey caption with a rule above. */
+#sizeMenu .group { padding: 5px 14px 2px 24px; font: 700 10.5px/1.3 var(--font); color: #6d6d6d; }
+#sizeMenu .group:not(.head + .group) { margin-top: 3px; border-top: 1px solid #e2e2e2; padding-top: 6px; }
+#sizeMenu b em { font: 400 10px/1 var(--font); font-style: normal; color: #7a7a7a; margin-left: 4px; padding: 1px 5px; border: 1px solid #c8c8c8; border-radius: 999px; background: #f6f6f6; }
+#sizeMenu button:hover b em, #sizeMenu button:focus-visible b em { color: #fff; border-color: rgba(255, 255, 255, 0.6); background: transparent; }
+#placeTools .size-strip > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* The two that end the job in hand: Build is the default button, and pulses as Aqua's did. */
 #act #ixBuild, #act #cancelBtn, #act #areaBtn { font: 700 14px/1 var(--font); border-radius: 999px; padding: 11px 26px; }

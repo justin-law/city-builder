@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { straight } from '../src/net/geometry';
-import { setZone, zoneOf, zoneStretch, ZONE_MAX } from '../src/world/zoning';
+import { setZone, zoneAllows, zoneOf, zoneStretch, ZONE_MAX } from '../src/world/zoning';
+import { sizeOf } from '../src/world/sizes';
 import { World } from '../src/world/world';
 
 const hour = (w: World, h: number, drivers = 0) => w.growth.hour(h, { drivers, employed: 0, approval: 60, segVolume: new Map() });
@@ -48,11 +49,12 @@ describe('frontage zoning', () => {
     for (let k = 0; k < 400; k++) w.growth.placeHome(); // rowhouses: enough households for shops to follow
     // Plenty of houses (for retail) and plenty of workers (for offices).
     for (let h = 8; h < 8 + 24 * 6; h++) hour(w, h, 4000);
-    const kinds = [...w.buildings.values()].map((b) => ({ kind: b.kind, zone: b.access ? zoneOf(w.net.segs.get(b.access.seg)!, b.access.side) : undefined }));
+    const kinds = [...w.buildings.values()].map((b) => ({ kind: b.kind, size: sizeOf(b), zone: b.access ? zoneOf(w.net.segs.get(b.access.seg)!, b.access.side) : undefined }));
     expect(kinds.some((k) => k.kind === 'office' || k.kind === 'tower')).toBe(true);
     expect(kinds.some((k) => ['strip', 'burger', 'gas', 'shops'].includes(k.kind))).toBe(true);
     for (const k of kinds) {
-      if (k.kind === 'office' || k.kind === 'tower') expect(k.zone).toBe('office');
+      // (offices on office land, or in their medium-density models on medium-density commercial: see sizes.ts)
+      if (k.kind === 'office' || k.kind === 'tower') { expect(['office', 'com-med']).toContain(k.zone); expect(zoneAllows(k.zone, k.kind, k.size)).toBe(true); }
       if (['strip', 'burger', 'gas'].includes(k.kind)) expect(k.zone).toBe('com-med');
       if (k.kind === 'house' || k.kind === 'rowhouse') expect(k.zone).toBe('res-med');
     }

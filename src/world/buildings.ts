@@ -933,6 +933,22 @@ function sizedHouse(b: Building, rnd: () => number, large: boolean): void {
   else if (rnd() < 0.6) b.trees.push({ u: -gs * (b.w / 2 - 2.5), v: 1.2, s: 0.65 + rnd() * 0.25 }); // street tree
 }
 
+/**
+ * Take a house's back garden back to depth d, fence and all: the house itself stays as it is (growth does this
+ * once a street is built up, so a low-density block is gardens to its middle: see Growth.deepenGardens).
+ */
+export function deepenYard(b: Building, d: number): void {
+  const grow = d - b.d;
+  if (b.kind !== 'house' || grow <= 0) return;
+  for (const k of b.blocks) {
+    if (k.color !== FENCE || !k.plain) continue;
+    if (k.d < 1 && Math.abs(k.v - (b.d - 0.3)) < 0.01) k.v += grow; // the back fence
+    else if (Math.abs(Math.abs(k.u) - (b.w / 2 - 0.15)) < 0.01) { k.d += grow; k.v += grow / 2; } // the side fences
+  }
+  (b.trees ??= []).push({ u: ((b.id % 7) - 3) * (b.w / 9), v: b.d + grow / 2, s: 1 + (b.id % 3) * 0.15 }); // a tree at the bottom of the garden
+  b.d = d;
+}
+
 const ROW_BRICKS = ['#a4553f', '#b86a4b', '#8e4a3a', '#c07a5a', '#9c5d4a'];
 const ROW_ROOFS = ['#4a4f58', '#5d4a42', '#3f4a52'];
 
@@ -1717,8 +1733,9 @@ export function previewSize(kind: BuildingKind, variant: SizeId, seed: number): 
 
 /** Plan a building facing road segment `seg` at parameter t, on the given side; `variant`: placed by hand at another size (sizes.ts). */
 export function planBuilding(net: RoadNetwork, kind: BuildingKind, seg: RSeg, t: number, side: 1 | -1, seed: number, size?: { w: number; d: number }, variant?: SizeId): Building {
-  const std = size && (FLEXIBLE[kind] || DEEP[kind]) ? { ...KINDS[kind], ...size } : KINDS[kind]; // (only the flexible and deep kinds can be built to a size)
-  const info = { ...std, ...lotFor(std, variant) };
+  // (only the flexible and deep kinds can be built to a lot size; given with a variant, it is that size's lot exactly: a house's deep garden)
+  const sized = !!size && !!(FLEXIBLE[kind] || DEEP[kind]), std = sized ? { ...KINDS[kind], ...size } : KINDS[kind];
+  const info = { ...std, ...(sized ? {} : lotFor(std, variant)) };
   const c = net.cubic(seg);
   const tg = tangent(c, t);
   const p = net.pointAt(seg, t);
