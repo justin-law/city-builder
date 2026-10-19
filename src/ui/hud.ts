@@ -35,6 +35,7 @@ import { approvalHtml, ledgerHtml } from './cards';
 import { advise, Advisor } from './advisor';
 import { kindOf, NOTICE_KINDS, Notices, type NoticeKind } from './notices';
 import { aquaWindows } from './aqua';
+import { ToolViews, viewForTool } from './toolView';
 import { AUTO_SLOTS, worldName, type SaveInfo } from '../world/save';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -298,10 +299,21 @@ export class Hud {
     this.pickView(vs[(vs.findIndex((v) => v.id === this.view) + 1) % vs.length].id);
   }
   private pickView(v: MapView): void {
+    this.toolViews.picked();
+    this.showView(v);
+    $('viewMenu').classList.add('hidden');
+  }
+  private showView(v: MapView): void {
     this.view = v;
     this.setView(v);
     this.viewLabel();
-    $('viewMenu').classList.add('hidden');
+  }
+  /** The view that goes with the tool in hand, and back to the one before when it is put down (see toolView.ts). */
+  private toolViews = new ToolViews();
+  private toolView(): void {
+    const t = this.tools, want = viewForTool(t.tool, this.cat === 'transit' && t.selected?.route !== undefined);
+    const v = this.toolViews.tool(want && this.views().some((x) => x.id === want) ? want : null, this.view);
+    if (v) this.showView(v);
   }
   private viewLabel(): void {
     const v = MAP_VIEWS.find((x) => x.id === this.view)!, on = this.view !== 'none';
@@ -423,7 +435,7 @@ export class Hud {
       if (d.road) t.setRoadType(d.road as RoadTypeId);
       else if (d.ix) t.setInterchange(d.ix as InterchangeKind);
       else if (d.zone) t.setZoneTool(d.zone as ZoneId | 'none');
-      else if (d.route) { t.setTool('inspect'); this.cat = 'transit'; t.selected = { route: +d.route }; this.onToolChange(); t.refresh(); }
+      else if (d.route) { t.selected = { route: +d.route }; t.setTool('inspect'); this.cat = 'transit'; this.onToolChange(); t.refresh(); }
       else if (d.foliage) t.setPlantTool(d.foliage as FoliageKind | 'clear');
       else if (d.district) this.districtAction(d.district === 'new' ? 'new' : d.district === 'none' ? 'erase' : 'pick', +d.district);
       else if (d.tool) t.setTool(d.tool as ToolId);
@@ -436,6 +448,10 @@ export class Hud {
 
   /** A phone: the tray is folded away (not closed: the tool stays in hand) while a card is open over it. */
   private trayFolded = false;
+  /** The tool in hand the last time it changed. */
+  private lastTool: ToolId = 'inspect';
+  /** The Transit tray is open on one of the lines (a line's tile was clicked): it closes when that line is let go. */
+  private lineOpen = false;
 
   /**
    * On a phone the panels share a small screen, so the one just opened comes first and the others that would
@@ -495,10 +511,16 @@ export class Hud {
     const t = this.tools;
     // The tray follows the tool (so the keyboard shortcuts open the right one); a tray opened by hand stays until closed.
     const own = Hud.catOf(t.tool);
+    // (the Transit tray goes with its tool, as Roads does: put the tool down and it closes, unless a line is open in it)
+    const putDown = Hud.catOf(this.lastTool) === 'transit' && t.tool === 'inspect' && t.selected?.route === undefined;
+    this.lastTool = t.tool;
     if (own && own !== this.cat) this.trayFolded = false;
     if (own) this.cat = own;
+    else if (this.cat === 'transit' && putDown) this.cat = null;
     else if (this.cat && !['junctions', 'services', 'place', 'transit'].includes(this.cat)) this.cat = null;
     const cat = this.cat;
+    this.lineOpen = cat === 'transit' && t.tool === 'inspect' && t.selected?.route !== undefined;
+    this.toolView();
     document.querySelectorAll<HTMLElement>('#dock [data-cat]').forEach((b) => b.classList.toggle('on', b.dataset.cat === (cat ?? 'inspect')));
     let open = false;
     document.querySelectorAll<HTMLElement>('#tray .sec').forEach((sec) => { const on = sec.dataset.sec === cat; sec.classList.toggle('on', on); open ||= on; });
@@ -1013,6 +1035,11 @@ export class Hud {
     if (opening) this.focus('sheet');
     if (html && html !== this.lastInfo) $('inspector').innerHTML = html;
     this.lastInfo = html ?? '';
+    // (the line open in the Transit tray was let go: the inspector closed, or something else was picked)
+    if (this.lineOpen && this.tools.selected?.route === undefined) {
+      this.lineOpen = false;
+      if (this.cat === 'transit' && this.tools.tool === 'inspect') { this.cat = null; this.onToolChange(); }
+    }
   };
 
   /** Called ~4×/s. */

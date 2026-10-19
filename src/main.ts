@@ -184,6 +184,8 @@ function setMapView(v: MapView): void {
   overlayOn = v === 'traffic' || v === 'trafficBy';
   hud.zoneView = v === 'zones';
   hud.legend = null;
+  // (the Transit and Parking views' keys are set as they draw, and drawField sets the others' only when its view changes: the last view's key goes with it)
+  if (!isFieldView(v)) hud.fieldLegend = null;
   if (v === 'pollution' || v === 'pollutionBy' || v === 'ground' || v === 'noise') world.living.survey(segVolumes(), v === 'pollutionBy' ? blame() : undefined);
   if (isFieldView(v) && v !== 'density') world.living.survey(segVolumes()); // (online the server keeps the books: bring the air and the utilities up to date here)
   drawSmog();
