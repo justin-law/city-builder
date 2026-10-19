@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { BULB_R, LANE_W } from '../config';
+import { BULB_R, LANE_W, LEVEL_H } from '../config';
 import type { NetSnapshot } from '../net/network';
 import { ROAD_TYPES, dirLanes } from '../net/roadTypes';
 import { fullCubic, indexNet, laneFade, nextHighway, rampSide, sampleShape, segShape, taperNode, throughHighway, throughRoad, widthOf } from '../net/shape';
@@ -11,6 +11,8 @@ import { crown } from './foliage';
 import { PORTAL_H } from '../net/bridges';
 import { LOOK, MUTE_GLSL } from './toon';
 
+/** A link between decks: a warm surface and pale rails, to tell it from the decks round it. */
+const LINK = '#8c5a3c', RAIL = '#e8e2d2';
 const ASPHALT = '#4a4e5c', HIGHWAY = '#424655', WHITE = '#f4f2ea', YELLOW = '#f0dc3a', SIDEWALK = '#d6d0c2', CONCRETE = '#b8b2a6';
 const LIFT = 0.06;
 
@@ -302,7 +304,7 @@ function buildSegment(s: NetSnapshot['segs'][number], sh: ReturnType<typeof segS
     }
   }
   const cut = lo && hi ? { lo, hi } : null;
-  const surface = s.type === 'highway' || s.type === 'ramp' ? HIGHWAY : ASPHALT;
+  const surface = s.link ? LINK : s.type === 'highway' || s.type === 'ramp' ? HIGHWAY : ASPHALT;
   if (!cut) ribbon(m, pts, -hw, hw, surface);
   else {
     for (let i = 0; i < pts.length - 1; i++) {
@@ -314,6 +316,7 @@ function buildSegment(s: NetSnapshot['segs'][number], sh: ReturnType<typeof segS
     }
   }
   /** The stretch along which a strip at offset o can be seen (all of it, except on a ramp still under its highway). */
+  if (s.link) linkDressing(m, pts, hw);
   const seen = (all: Sample[], o: number) => (cut && all === pts ? pts.filter((_, i) => o > cut.lo[i] + 0.3 && o < cut.hi[i] - 0.3) : all);
 
   // Markings (quiet residential streets have none); they stop at cul-de-sac bulbs too.
@@ -431,6 +434,37 @@ function stackBent(m: MeshBuilder, p: Sample, hw: number, girder: number, deck: 
   const ux = p.ty, uy = -p.tx; // across the road
   for (const side of [-1, 1]) m.box(p.x + ux * side * off, p.y + uy * side * off, thick, thick, -0.1, top + 0.9, p.tx, p.ty, CONCRETE);
   m.box(p.x, p.y, thick, (off + thick / 2) * 2, top, 0.9, p.tx, p.ty, CONCRETE);
+}
+
+/**
+ * A link between a stacked road's decks, dressed to stand out from the decks it runs along: a guard rail down
+ * each side, and chevrons on it pointing the way it goes (a link is one-way, a to b).
+ */
+function linkDressing(m: MeshBuilder, pts: Sample[], hw: number): void {
+  for (let i = 0; i < pts.length - 1; i++) {
+    const a = pts[i], b = pts[i + 1];
+    for (const side of [-1, 1]) {
+      const o = side * (hw - 0.15), a0 = at(a, o), b0 = at(b, o), a1 = at(a, o, 1), b1 = at(b, o, 1);
+      m.quad(a0, b0, b1, a1, RAIL);
+      m.quad(a1, b1, b0, a0, RAIL); // (both faces: seen from the deck and from beside it)
+    }
+  }
+  // The lane it takes over on the deck above is painted to match, so it shows from above too (the link itself is
+  // mostly under that deck).
+  const top = Math.round(Math.max(...pts.map((p) => p.h)) / LEVEL_H) * LEVEL_H + 0.06, above = pts.map((p) => ({ ...p, h: top })); // (its top end is trimmed short of that deck: at the deck's own height)
+  ribbon(m, above, -hw + 0.3, hw - 0.3, LINK, 0.03);
+  const shift = (p: Sample, d: number): Sample => ({ ...p, x: p.x + p.tx * d, y: p.y + p.ty * d });
+  for (const line of [pts, above]) {
+    let since = 0;
+    for (let i = 1; i < line.length - 1; i++) {
+      since += Math.hypot(line[i].x - line[i - 1].x, line[i].y - line[i - 1].y);
+      if (since < 9) continue;
+      since = 0;
+      const p = line[i], tip = at(shift(p, 1.8), 0, 0.12), l = at(shift(p, -0.8), -hw * 0.6, 0.12), r = at(shift(p, -0.8), hw * 0.6, 0.12);
+      m.tri(tip, l, r, YELLOW, [0, 1, 0]);
+      m.tri(tip, r, l, YELLOW, [0, 1, 0]);
+    }
+  }
 }
 
 /** (the thickest bent's deck: every deck's columns share a centre, inside the edge by half the thickest) */
