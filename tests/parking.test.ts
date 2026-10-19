@@ -45,12 +45,15 @@ describe('parking lots', () => {
       for (let k = 0; k < (5 * 3600) / 15 / SIM_DT; k++) sim.step(SIM_DT);
       const S = sim as unknown as { buildings: { id: number }[] };
       const index = (id: number) => S.buildings.findIndex((b) => b.id === id);
-      return { failed: sim.stats().failedParking, inLot: lot ? sim.visits[index(lot.id)] : 0, spaces: office.spaces.length, jobs: office.jobs };
+      return { failed: sim.stats().failedParking, inLot: lot ? sim.visits[index(lot.id)] : 0, spaces: office.spaces.length, jobs: office.jobs, miss: sim.parkingMisses()[index(office.id)] };
     };
     const without = run(false), withLot = run(true);
     expect(without.jobs).toBeGreaterThan(without.spaces); // more staff than spaces
     expect(withLot.inLot).toBeGreaterThan(0);
     expect(withLot.failed).toBeLessThan(without.failed);
+    // The Parking view shows the office short of spaces, and less so with the car park beside it.
+    expect(without.miss).toBeGreaterThan(0);
+    expect(withLot.miss).toBeLessThan(without.miss);
   }, 200000);
 });
 

@@ -5,7 +5,7 @@ import { BUS_FLEET, N_FLEETS, SERVICE as SERVICES, TRUCK_FLEET } from './fleets'
 import { citizenAge, citizenName, type CitizenInfo } from './citizens';
 import { EDGE_REACH, isTerminalKind, Supply, TRUCK_HOURS, type Job } from './supply';
 import type { SimBuilding, SimKind, SimRoute, SimStats, WorldData } from './types';
-import { APARTMENT_CARS, AWAY, BUS_CAP, BUS_LEN, BUS_SPEED, ERRAND_REACH, FREE_FARE, GAP, HOLD_MAX, isWeekend, LOW_FUEL_KM, LUNCH, MERGE_GAP, METRO, MIDDAY, REF_TRIP, RING_GAP, SERVICE, SIG, TANK_KM, THRU_SHARE, TRAM_BIAS, TRAM_CAP, TRAM_LEN, TRAM_SPEED, TRANSIT_BIAS, TRAVEL, TRUCK_BAN, TRUCK_DWELL, TRUCK_IDLE, TRUCK_LEN, WAIT_MAX, WALK, WALK_SPEED, WALK_TRIP_MAX, WALK_TRIP_MIN, WEEKEND, WEEKEND_WORK } from './tuning';
+import { APARTMENT_CARS, AWAY, BUS_CAP, BUS_LEN, BUS_SPEED, ERRAND_REACH, FREE_FARE, GAP, HOLD_MAX, isWeekend, LOW_FUEL_KM, LUNCH, MERGE_GAP, METRO, MIDDAY, PARK_MISS_HALF_LIFE, REF_TRIP, RING_GAP, SERVICE, SIG, TANK_KM, THRU_SHARE, TRAM_BIAS, TRAM_CAP, TRAM_LEN, TRAM_SPEED, TRANSIT_BIAS, TRAVEL, TRUCK_BAN, TRUCK_DWELL, TRUCK_IDLE, TRUCK_LEN, WAIT_MAX, WALK, WALK_SPEED, WALK_TRIP_MAX, WALK_TRIP_MIN, WEEKEND, WEEKEND_WORK } from './tuning';
 import { Heap } from './heap';
 export type { SimBuilding, SimKind, SimRoute, SimStats, WorldData } from './types';
 export { isWeekend, TRUCK_LEN } from './tuning';
@@ -210,6 +210,11 @@ export class TrafficSim {
   spills = 0;
   /** Customer visits per building since the world was last set (sales tax): a shop with bare shelves sells nothing. */
   visits = new Int32Array(0);
+  /**
+   * Cars that arrived to find no space, per building (by id): a tally that halves every PARK_MISS_HALF_LIFE
+   * game seconds, and when it was last added to. Kept by id, so edits elsewhere in the city don't wipe it.
+   */
+  private parkMiss = new Map<number, { n: number; at: number }>();
   /** What is in stock where, and what the trucks are doing about it (see supply.ts). */
   readonly supply = new Supply();
   /** Per vehicle: the haulage job it is on, and the load on board (truckloads). */
@@ -2035,6 +2040,7 @@ export class TrafficSim {
     }
     // Lot full: circle the block and try again, then give up and go home.
     this.failedParking++;
+    if (i < this.nCars) this.missedParking(b);
     this.attempts[i]++;
     const P = this.g.pieces, pid = this.piece[i];
     this.occ[pid]++;
@@ -2183,6 +2189,23 @@ export class TrafficSim {
   }
   /** What each vehicle was last drawn doing, and the manoeuvre it is in the middle of (see writePositions). */
   private pose = { at: 0, of: [] as string[], mode: new Int16Array(0), x: new Float32Array(0), y: new Float32Array(0), a: new Float32Array(0), t0: new Float64Array(0), dur: new Float32Array(0), x0: new Float32Array(0), y0: new Float32Array(0), a0: new Float32Array(0) };
+
+  private missedParking(b: number): void {
+    const id = this.buildings[b].id, m = this.parkMiss.get(id);
+    if (m) { m.n = m.n * Math.pow(0.5, (this.gameTime - m.at) / PARK_MISS_HALF_LIFE) + 1; m.at = this.gameTime; } else this.parkMiss.set(id, { n: 1, at: this.gameTime });
+  }
+
+  /** Per building (in order), how many cars an hour have lately been finding no space there (the Parking view). */
+  parkingMisses(): Float32Array {
+    const out = new Float32Array(this.buildings.length), live = new Set<number>(), perHour = (Math.LN2 / PARK_MISS_HALF_LIFE) * 3600;
+    this.buildings.forEach((bd, b) => {
+      live.add(bd.id);
+      const m = this.parkMiss.get(bd.id);
+      if (m) out[b] = m.n * Math.pow(0.5, (this.gameTime - m.at) / PARK_MISS_HALF_LIFE) * perHour;
+    });
+    for (const id of this.parkMiss.keys()) if (!live.has(id)) this.parkMiss.delete(id); // (bulldozed)
+    return out;
+  }
 
   stats(): SimStats {
     let driving = 0, vs = 0, riding = 0, waiting = 0;
