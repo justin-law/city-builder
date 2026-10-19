@@ -1,28 +1,36 @@
-import { type BuildingKind, isTerminal, isUtility, KINDS } from '../world/buildings';
+import { type Building, type BuildingKind, isTerminal, isUtility, KINDS, previewSize } from '../world/buildings';
 import { fmt } from '../world/economy';
 import { PERKS, SUPPLY, UTILITIES, type Utility } from '../world/living';
-import { SIZES, sizesOf, type SizeId } from '../world/sizes';
+import { floorArea, measureOf, sizeCost, sizeMult, sizeReach, SIZES, sizesOf, type SizeId } from '../world/sizes';
 import type { Tools } from '../input/tools';
 
-const scaled = (n: number, size: SizeId) => (n ? Math.max(1, Math.round(n * SIZES[size].mult)) : 0);
+/** A kind at a size with this look, laid out aside (kept: the drop-down asks for the same ones over and over). */
+const previews = new Map<string, Building>();
+function preview(kind: BuildingKind, size: SizeId, seed: number): Building {
+  const key = `${kind}:${size}:${seed}`;
+  let b = previews.get(key);
+  if (!b) { if (previews.size > 300) previews.clear(); previews.set(key, (b = previewSize(kind, size, seed))); }
+  return b;
+}
 const distance = (m: number) => (m >= 1000 ? `${(m / 1000).toFixed(1)} km` : `${Math.round(m / 10) * 10} m`);
+const price = (kind: BuildingKind, b: Building) => `$${fmt(Math.round(KINDS[kind].cost * sizeCost(b)))}`;
 
 /** What a Build menu tile says under its name at a size: the price of a utility or terminal, otherwise its homes or jobs. */
-export function sizeCaption(kind: BuildingKind, size: SizeId): string {
-  const info = KINDS[kind], n = scaled(info.households, size);
-  return isUtility(kind) || isTerminal(kind) ? `$${fmt(Math.round(info.cost * SIZES[size].cost))}` : n ? `${n} ${n === 1 ? 'home' : 'homes'}` : `${scaled(info.jobs, size)} jobs`;
+export function sizeCaption(kind: BuildingKind, size: SizeId, seed: number): string {
+  const b = preview(kind, size, seed), n = b.households;
+  return isUtility(kind) || isTerminal(kind) ? price(kind, b) : n ? `${n} ${n === 1 ? 'home' : 'homes'}` : `${b.jobs} jobs`;
 }
 
-/** One line on a size for the drop-down: its lot, and what it holds, supplies or reaches. */
-export function sizeDetail(kind: BuildingKind, size: SizeId): string {
-  const info = KINDS[kind], z = SIZES[size], perk = PERKS[kind];
-  const parts = [`${Math.round(info.w * z.span)} × ${Math.round(info.d * z.span)} m`];
-  const supply = (Object.entries(SUPPLY[kind] ?? {}) as [Utility, number][]).map(([u, n]) => `${UTILITIES[u].name.toLowerCase()} for ${fmt(Math.round(n * z.mult))}`);
+/** One line on a size for the drop-down: its lot, its floor space, and what it holds, supplies or reaches. */
+export function sizeDetail(kind: BuildingKind, size: SizeId, seed: number): string {
+  const b = preview(kind, size, seed), perk = PERKS[kind], m = sizeMult(b);
+  const parts = [`${Math.round(b.w)} × ${Math.round(b.d)} m`];
+  if (measureOf(kind) !== 'land') parts.push(`${fmt(Math.round(floorArea(b) / 10) * 10)} m² of floors`);
+  const supply = (Object.entries(SUPPLY[kind] ?? {}) as [Utility, number][]).map(([u, n]) => `${UTILITIES[u].name.toLowerCase()} for ${fmt(Math.round(n * m))}`);
   if (supply.length) parts.push(...supply);
-  else if (isTerminal(kind)) parts.push(`${scaled(info.jobs, size)} jobs`);
-  if (isUtility(kind) || isTerminal(kind)) parts.push(`$${fmt(Math.round(info.cost * z.cost))}`);
-  else parts.push(sizeCaption(kind, size));
-  if (perk) parts.push(`reaches ${distance(perk.within * z.reach)}`);
+  else if (isTerminal(kind)) parts.push(`${b.jobs} jobs`);
+  parts.push(isUtility(kind) || isTerminal(kind) ? price(kind, b) : sizeCaption(kind, size, seed));
+  if (perk) parts.push(`reaches ${distance(perk.within * sizeReach(b))}`);
   return parts.join(' · ');
 }
 
@@ -80,7 +88,7 @@ export class SizeMenu {
     anchor.classList.add('open');
     const now = this.tools.sizeFor(kind);
     this.el.innerHTML = `<div class="head">${KINDS[kind].name}</div>` + sizesOf(kind).map((s) =>
-      `<button data-size="${s}" role="menuitemradio" aria-checked="${s === now}" class="${s === now ? 'on' : ''}"><i></i><b>${SIZES[s].name}</b><span>${sizeDetail(kind, s)}</span></button>`).join('');
+      `<button data-size="${s}" role="menuitemradio" aria-checked="${s === now}" class="${s === now ? 'on' : ''}"><i></i><b>${SIZES[s].name}</b><span>${sizeDetail(kind, s, this.tools.style)}</span></button>`).join('');
     this.el.classList.remove('hidden');
     // Over the strip, centred on it, kept on screen; under it if there is no room above.
     const r = anchor.getBoundingClientRect(), w = this.el.offsetWidth, h = this.el.offsetHeight;
@@ -103,16 +111,16 @@ export class SizeMenu {
     this.close();
     if (!kind) return;
     this.tools.setSize(kind, size);
-    SizeMenu.label(kind, this.tools.sizeFor(kind));
+    SizeMenu.label(kind, this.tools.sizeFor(kind), this.tools.style);
   }
 
   /** A tile shows the size in hand on its strip, and what that size holds under its name. */
-  static label(kind: BuildingKind, size: SizeId): void {
+  static label(kind: BuildingKind, size: SizeId, seed: number): void {
     const tile = document.querySelector<HTMLElement>(`#placeTools button[data-tool="${kind}"]`);
     if (!tile) return;
     const strip = tile.querySelector('.size-strip > span'), small = tile.querySelector('small');
     if (strip) strip.textContent = SIZES[size].name;
-    if (small) small.textContent = sizeCaption(kind, size);
+    if (small) small.textContent = sizeCaption(kind, size, seed);
     tile.classList.toggle('resized', size !== 'medium');
   }
 }

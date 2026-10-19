@@ -405,7 +405,7 @@ export class Hud {
       cats.appendChild(t);
       for (const kind of c.kinds) {
         const info = kind === 'subdivide' ? null : KINDS[kind];
-        const size = !info ? 'houses on a road' : sizeCaption(kind as BuildingKind, 'medium');
+        const size = !info ? 'houses on a road' : sizeCaption(kind as BuildingKind, 'medium', this.tools.style);
         const perk = info ? PERKS[kind as BuildingKind] : undefined;
         const good = perk ? ` Homes within ${metres(perk.within * FULL_SHARE)}: +${perk.points} desirability, fading to nothing at ${metres(perk.within)}${perk.beside ? ` (but ${perk.beside.points} within ${perk.beside.within} m)` : ''}.` : '';
         const title = !info ? 'Click a road to line both sides with houses (and zone it low-density residential)'

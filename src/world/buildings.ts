@@ -13,7 +13,7 @@ import { amusementLayout, cinemaLayout, parkLayout, sportsLayout, stadiumLayout 
 import { shopsLayout, smallOfficeLayout, storefrontLayout, walkupLayout } from './layouts/mainStreet';
 import { airportLayout, collegeLayout, datacenterLayout, farmLayout, forestryLayout, hydroLayout, incineratorLayout, mineLayout, primaryLayout, railyardLayout, recyclingLayout, seaportLayout, sewageLayout, solarLayout, windLayout } from './layouts/outskirts';
 import { factoryLayout, landfillLayout, officeLayout, powerLayout, warehouseLayout, waterworksLayout } from './layouts/workplaces';
-import { RELAYOUT, resize, sizedLot, type SizeId } from './sizes';
+import { applyCapacity, sizedLot, type SizeId } from './sizes';
 export { bayLength, landfillDocks } from './layouts/civic';
 
 export type BuildingKind = 'house' | 'rowhouse' | 'apartments' | 'megamart' | 'office' | 'tower' | 'strip' | 'shops' | 'burger' | 'gas' | 'school' | 'warehouse' | 'factory' | 'power' | 'waterworks' | 'landfill' | 'smalloffice' | 'storefront' | 'walkup' | 'police' | 'fire' | 'hospital' | 'cemetery' | 'park' | 'sportsfield' | 'stadium' | 'cinema' | 'amusement' | 'parking' | 'parkinglarge' | 'garage'
@@ -168,6 +168,8 @@ export interface Building {
   sign?: { text: string; bg: string; fg: string };
   /** Placed by hand smaller or bigger than the standard one (see sizes.ts); absent: the standard size. */
   size?: SizeId;
+  /** Placed at another size: how much it holds and supplies against the standard one, measured from its model (sizes.ts). */
+  scale?: number;
   /** Homes only (see living.ts): income band (0 low, 1 middle, 2 high) and desirability 0-100 as last scored. */
   wealth?: 0 | 1 | 2;
   desire?: number;
@@ -1186,15 +1188,53 @@ export function lotAt(net: RoadNetwork, kind: BuildingKind, seg: RSeg, t: number
   return { id: 0, kind, ox: o.x, oy: o.y, ux: u.x, uy: u.y, vx: n.x, vy: n.y, w, d, access: null, spaces: [], blocks: [], paved: [], households: 0, jobs: 0 };
 }
 
-/** A kind's standard lot, or the lot it is laid out on at a size (the car parks: see RELAYOUT). */
-function lotFor(kind: BuildingKind, info: { w: number; d: number }, variant?: SizeId): { w: number; d: number } {
-  return variant && RELAYOUT.has(kind) ? sizedLot(info.w, info.d, variant) : info;
+/** A kind's standard lot, or its lot at a size (sizes.ts). */
+function lotFor(info: { w: number; d: number }, variant?: SizeId): { w: number; d: number } {
+  return variant ? sizedLot(info.w, info.d, variant) : info;
 }
 
-/** Plan a building facing road segment `seg` at parameter t, on the given side; `variant`: placed by hand smaller or bigger (sizes.ts). */
+/**
+ * Lay a building out from its seed. At a size other than medium the layout draws that size's own building
+ * for the lot (it reads b.size), and what it holds is then measured against the standard building with the
+ * same look, laid out aside (see applyCapacity). Returns the random stream, to carry on with.
+ */
+function layOut(b: Building, kind: BuildingKind, seed: number, variant?: SizeId): () => number {
+  let s = mixSeed(seed);
+  const rnd = () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296);
+  if (!variant) { KINDS[kind].layout(b, rnd, seed); return rnd; }
+  b.size = variant;
+  const before = forced;
+  KINDS[kind].layout(b, rnd, seed);
+  const after = forced;
+  forced = before; // (the standard one is drawn as this one was: the same forced style, if any)
+  applyCapacity(b, standardOf(kind, seed));
+  forced = after;
+  return rnd;
+}
+
+/** The standard building of a kind with this seed's look, on a lot at the origin facing +y (to measure against: see layOut). */
+function standardOf(kind: BuildingKind, seed: number): Building {
+  const info = KINDS[kind];
+  const b: Building = { id: 0, kind, ox: 0, oy: 0, ux: 1, uy: 0, vx: 0, vy: 1, w: info.w, d: info.d, access: null, spaces: [], blocks: [], paved: [], households: info.households, jobs: info.jobs };
+  let s = mixSeed(seed);
+  info.layout(b, () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296), seed);
+  return b;
+}
+
+/** What a kind is like at a size with this seed's look, laid out aside: its lot, what it holds, its scale (for the Build menu's drop-down). */
+export function previewSize(kind: BuildingKind, variant: SizeId, seed: number): Building {
+  if (variant === 'medium') return standardOf(kind, seed);
+  const info = KINDS[kind], lot = lotFor(info, variant), was = forced;
+  const b: Building = { id: 0, kind, ox: 0, oy: 0, ux: 1, uy: 0, vx: 0, vy: 1, w: lot.w, d: lot.d, access: null, spaces: [], blocks: [], paved: [], households: info.households, jobs: info.jobs };
+  layOut(b, kind, seed, variant);
+  forced = was;
+  return b;
+}
+
+/** Plan a building facing road segment `seg` at parameter t, on the given side; `variant`: placed by hand at another size (sizes.ts). */
 export function planBuilding(net: RoadNetwork, kind: BuildingKind, seg: RSeg, t: number, side: 1 | -1, seed: number, size?: { w: number; d: number }, variant?: SizeId): Building {
   const std = size && (FLEXIBLE[kind] || DEEP[kind]) ? { ...KINDS[kind], ...size } : KINDS[kind]; // (only the flexible and deep kinds can be built to a size)
-  const info = { ...std, ...lotFor(kind, std, variant) };
+  const info = { ...std, ...lotFor(std, variant) };
   const c = net.cubic(seg);
   const tg = tangent(c, t);
   const p = net.pointAt(seg, t);
@@ -1206,10 +1246,7 @@ export function planBuilding(net: RoadNetwork, kind: BuildingKind, seg: RSeg, t:
     id: nextBuildingId++, kind, ox: o.x, oy: o.y, ux: u.x, uy: u.y, vx: n.x, vy: n.y, w: info.w, d: info.d,
     access: { seg: seg.id, t, side, x: p.x, y: p.y }, spaces: [], blocks: [], paved: [], households: info.households, jobs: info.jobs,
   };
-  let s = mixSeed(seed);
-  const rnd = () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296);
-  info.layout(b, rnd, seed);
-  if (variant) resize(b, variant, !RELAYOUT.has(kind));
+  const rnd = layOut(b, kind, seed, variant);
   fillLot(b, rnd); // (city kinds: build on the open ground the layout leaves)
   if ((kind === 'shops' || kind === 'storefront' || kind === 'walkup' || kind === 'apartments' || kind === 'tower') && (seg.type === 'street' || seg.type === 'avenue')) kerbside(b);
   return b;
@@ -1220,16 +1257,13 @@ export function planBuilding(net: RoadNetwork, kind: BuildingKind, seg: RSeg, t:
  * lots around a cul-de-sac bulb). `w` overrides the lot width; `variant` as for planBuilding.
  */
 export function planBuildingFacing(kind: BuildingKind, front: V2, out: V2, access: Access | null, seed: number, w?: number, variant?: SizeId): Building {
-  const info = KINDS[kind], lot = lotFor(kind, { w: w ?? info.w, d: info.d }, variant);
+  const info = KINDS[kind], lot = lotFor({ w: w ?? info.w, d: info.d }, variant);
   const u = { x: out.y, y: -out.x }; // u runs left-to-right when facing the lot
   const b: Building = {
     id: nextBuildingId++, kind, ox: front.x, oy: front.y, ux: u.x, uy: u.y, vx: out.x, vy: out.y, w: lot.w, d: lot.d,
     access, spaces: [], blocks: [], paved: [], households: info.households, jobs: info.jobs,
   };
-  let s = mixSeed(seed);
-  const rnd = () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296);
-  info.layout(b, rnd, seed);
-  if (variant) resize(b, variant, !RELAYOUT.has(kind));
+  layOut(b, kind, seed, variant);
   return b;
 }
 

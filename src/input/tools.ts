@@ -1500,7 +1500,7 @@ export class Tools {
     }
     // Inspecting a police station, a park, a school...: how far its good reaches, and the homes inside that.
     const sb = this.tool === 'inspect' && this.selected?.building !== undefined ? w.buildings.get(this.selected.building) : undefined;
-    if (sb) this.reach(sb.kind, centreOf(sb), sb.size);
+    if (sb) this.reach(sb.kind, centreOf(sb), sb.scale);
     if (this.tool === 'connect') {
       const c = this.connection();
       for (const q of this.pts) this.marker(q, 0, HILITE, 9);
@@ -1644,7 +1644,7 @@ export class Tools {
     if (this.tool !== 'inspect' && this.tool !== 'claim') {
       const plan = w.planAt(this.tool as BuildingKind, p, this.style, true, this.sizeFor(this.tool as BuildingKind));
       if (plan) this.buildingGhost(plan.b, plan.ok);
-      if (plan?.ok) this.reach(this.tool as BuildingKind, centreOf(plan.b), plan.b.size);
+      if (plan?.ok) this.reach(this.tool as BuildingKind, centreOf(plan.b), plan.b.scale);
     }
   }
 
@@ -1653,8 +1653,8 @@ export class Tools {
    * gets all of it, between the two less and less, beyond the outer nothing. The homes it helps light up,
    * brighter where they get it all.
    */
-  private reach(kind: BuildingKind, at: V2, size?: SizeId): void {
-    const r = reachOf(kind, size);
+  private reach(kind: BuildingKind, at: V2, scale?: number): void {
+    const r = reachOf(kind, scale);
     if (r === null) return;
     for (const [radius, opacity] of [[r, 0.9], [r * FULL_SHARE, 0.55]]) {
       const ring = new THREE.Mesh(new THREE.RingGeometry(radius - Math.max(4, r * 0.012), radius, 128), this.ghostMat.clone());

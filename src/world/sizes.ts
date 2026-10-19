@@ -1,19 +1,17 @@
-import type { Building, BuildingKind } from './buildings';
-import { localPoint } from './layoutParts';
+import type { Block, Building, BuildingKind } from './buildings';
 
 /**
  * Sizes a building placed by hand comes in (the Build menu's drop-down under each picture). Medium is the
- * standard building, as growth builds it; the others are the same building drawn smaller or bigger:
- * - span: how much wider and deeper the lot is (heights grow by its square root, so a big one is a little taller);
- * - mult: how much more of what it holds (jobs, homes, the power or school places it supplies);
- * - cost: what it costs to build and to run, against the standard one (a big one is a little cheaper for what it does);
- * - reach: how much further its good reaches homes (parks, police, hospitals and the like).
+ * standard building, as growth builds it. Small and large are other buildings of the same kind, drawn for
+ * their own lot (each layout reads sizeOf(b): a clinic instead of a hospital, a campus instead of one block,
+ * a tower instead of a slab), and what they hold is measured from what was drawn (see capacityScale).
+ * - span: how much narrower or wider, and shallower or deeper, the lot is than the standard one.
  */
 export type SizeId = 'small' | 'medium' | 'large';
-export const SIZES: Record<SizeId, { name: string; span: number; mult: number; cost: number; reach: number }> = {
-  small: { name: 'Small', span: 0.75, mult: 0.6, cost: 0.6, reach: 0.8 },
-  medium: { name: 'Medium', span: 1, mult: 1, cost: 1, reach: 1 },
-  large: { name: 'Large', span: 1.35, mult: 1.8, cost: 1.7, reach: 1.25 },
+export const SIZES: Record<SizeId, { name: string; span: number }> = {
+  small: { name: 'Small', span: 0.75 },
+  medium: { name: 'Medium', span: 1 },
+  large: { name: 'Large', span: 1.35 },
 };
 export const SIZE_ORDER: SizeId[] = ['small', 'medium', 'large'];
 /** Kinds that come in other sizes than the usual three (none yet: the table is here for the ones that will). */
@@ -21,50 +19,70 @@ const SIZE_SETS: Partial<Record<BuildingKind, SizeId[]>> = {};
 /** The sizes the Build menu offers for a kind. */
 export const sizesOf = (kind: BuildingKind): SizeId[] => SIZE_SETS[kind] ?? SIZE_ORDER;
 
-/** Kinds whose layout is worked out from the lot it is given (car parks: as many stalls as fit), so they are laid out afresh at the new size instead of drawn bigger. */
-export const RELAYOUT = new Set<BuildingKind>(['parking', 'parkinglarge', 'garage']);
-
 export const sizeOf = (b: { size?: SizeId }): SizeId => b.size ?? 'medium';
-/** How much more a building holds or supplies than the standard one of its kind. */
-export const sizeMult = (b: { size?: SizeId }) => SIZES[sizeOf(b)].mult;
-/** What a building costs to build and run, against the standard one of its kind. */
-export const sizeCost = (b: { size?: SizeId }) => SIZES[sizeOf(b)].cost;
-/** How far a building's good reaches, against the standard one of its kind. */
-export const sizeReach = (b: { size?: SizeId }) => SIZES[sizeOf(b)].reach;
 /** Lot width and depth at a size, from the standard ones. */
 export const sizedLot = (w: number, d: number, size: SizeId) => ({ w: w * SIZES[size].span, d: d * SIZES[size].span });
 
 /**
- * Turn a freshly laid-out standard building into the given size. `drawn`: the layout was drawn at the standard
- * size, so everything on the lot is scaled about the middle of its frontage; otherwise it was laid out at the
- * new size already (RELAYOUT) and only what it holds changes. Underground spaces go with what it holds; its
- * jobs and homes too.
+ * How a kind's capacity is measured from its model:
+ * - 'floors' (the default): usable floor area, each building's footprint times its storeys (height / STOREY);
+ * - 'shed': the same, but a shed, a hall or a plant is one storey however tall it is (a warehouse's height is
+ *   racking, not floors);
+ * - 'land': the land itself (a park, a cemetery, a solar farm, a car park: what they hold is ground, not floors).
  */
-export function resize(b: Building, size: SizeId, drawn: boolean): void {
-  if (size === 'medium') return;
-  const z = SIZES[size];
-  if (drawn) {
-    const s = z.span, hs = Math.sqrt(s);
-    for (const k of b.blocks) {
-      k.u *= s; k.v *= s; k.w *= s; k.d *= s; k.h *= hs;
-      if (k.y0 !== undefined) k.y0 *= hs;
-      if (k.rise !== undefined) k.rise *= hs;
-    }
-    for (const t of b.trees ?? []) { t.u *= s; t.v *= s; t.s *= hs; }
-    for (const r of [...b.paved, ...(b.clear ?? [])]) { r.u *= s; r.v *= s; r.w *= s; r.d *= s; }
-    for (const sp of [...b.spaces, ...(b.queue ?? [])]) {
-      const dx = sp.x - b.ox, dy = sp.y - b.oy, p = localPoint(b, (dx * b.ux + dy * b.uy) * s, (dx * b.vx + dy * b.vy) * s);
-      sp.x = p.x; sp.y = p.y;
-    }
-    b.w *= s; b.d *= s;
-  }
-  const hidden = b.spaces.filter((sp) => sp.hidden && !sp.truck);
-  if (hidden.length) {
-    const want = Math.round(hidden.length * z.mult);
-    if (want < hidden.length) { const drop = new Set(hidden.slice(want)); b.spaces = b.spaces.filter((sp) => !drop.has(sp)); }
-    else for (let k = hidden.length; k < want; k++) b.spaces.push({ ...hidden[0] });
-  }
-  b.jobs = b.jobs && Math.max(1, Math.round(b.jobs * z.mult));
-  b.households = b.households && Math.max(1, Math.round(b.households * z.mult));
-  b.size = size;
+const MEASURE: Partial<Record<BuildingKind, 'shed' | 'land'>> = {
+  park: 'land', cemetery: 'land', sportsfield: 'land', wind: 'land', solar: 'land', parking: 'land', parkinglarge: 'land', farm: 'land', landfill: 'land', amusement: 'land',
+  warehouse: 'shed', factory: 'shed', megamart: 'shed', strip: 'shed', datacenter: 'shed', cinema: 'shed', gas: 'shed', burger: 'shed', mine: 'shed', forestry: 'shed',
+  railyard: 'shed', seaport: 'shed', airport: 'shed', power: 'shed', waterworks: 'shed', sewage: 'shed', recycling: 'shed', incinerator: 'shed', hydro: 'shed',
+};
+export const measureOf = (kind: BuildingKind) => MEASURE[kind] ?? 'floors';
+/** Height of a storey, metres. */
+export const STOREY = 3.5;
+
+/**
+ * Whether a block is a mass people work or live in: at least a storey tall, bigger than a shed in a yard, and
+ * not a fitting on a roof (plain blocks standing on something: plant rooms, tanks, signs, garage decks).
+ */
+export const isMass = (k: Block) => k.h >= 2.5 && k.w * k.d >= 30 && !(k.plain && (k.y0 ?? 0) > 0);
+/** Storeys in a mass. */
+export const storeys = (k: Block) => Math.max(1, Math.round(k.h / STOREY));
+
+/** Usable floor area of a building (m²): each mass's footprint times its storeys (one storey for a shed). */
+export function floorArea(b: Building): number {
+  const shed = measureOf(b.kind) === 'shed';
+  let a = 0;
+  for (const k of b.blocks) if (isMass(k)) a += k.w * k.d * (shed ? 1 : storeys(k));
+  return a;
 }
+
+/** What a kind's capacity is measured in, for a building: floor area, or for the land kinds the lot. */
+export function capacityMeasure(b: Building): number {
+  return measureOf(b.kind) === 'land' ? b.w * b.d : floorArea(b);
+}
+
+/**
+ * How much a building holds against the standard building of its kind with the same look (`ref`, laid out
+ * at medium from the same seed): its measure over the standard one's. Each kind's density (floor area per
+ * job or home, per household of power or school place) is the standard building's, so the standard building
+ * holds exactly what it always has and a bigger one holds what its floors hold: a sprawling low complex can
+ * hold less than a compact tall one on a smaller lot.
+ */
+export function capacityScale(b: Building, ref: Building): number {
+  const m = capacityMeasure(ref);
+  return m > 0 ? capacityMeasure(b) / m : (b.w * b.d) / (ref.w * ref.d);
+}
+
+/** Give a sized building what its floors hold (see capacityScale), and remember the scale for what it supplies. */
+export function applyCapacity(b: Building, ref: Building): void {
+  const s = capacityScale(b, ref);
+  b.jobs = ref.jobs && Math.max(1, Math.round(ref.jobs * s));
+  b.households = ref.households && Math.max(1, Math.round(ref.households * s));
+  b.scale = Math.round(s * 1000) / 1000;
+}
+
+/** How much more a building holds or supplies than the standard one of its kind (power, school places, goods). */
+export const sizeMult = (b: { scale?: number }) => b.scale ?? 1;
+/** What a building costs to build and run against the standard one: with its capacity, a little cheaper per unit when bigger. */
+export const sizeCost = (b: { scale?: number }) => (b.scale ?? 1) ** 0.9;
+/** How far a building's good reaches against the standard one: with the square root of its capacity, within reason. */
+export const sizeReach = (b: { scale?: number }) => Math.max(0.7, Math.min(1.5, Math.sqrt(b.scale ?? 1)));

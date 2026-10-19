@@ -1,7 +1,7 @@
 import { bez, cubicLength, type V2 } from '../net/geometry';
 import { type Building, type BuildingKind, centreOf, isHome, isUtility } from './buildings';
 import { Field } from './field';
-import { sizeMult, sizeReach, type SizeId } from './sizes';
+import { sizeMult, sizeReach } from './sizes';
 import { hillHeight, hillStamps } from './hills';
 import type { World } from './world';
 
@@ -146,8 +146,8 @@ export const PERK_CAP: Record<Perk, number> = { services: 10, leisure: 12 };
 export const AMENITIES = { shop: { within: 600, points: 6 }, school: { within: 1200, points: 6 }, primary: { within: 700, points: 4 }, college: { within: 3000, points: 3 } } as const;
 const SHOP_KINDS: BuildingKind[] = ['megamart', 'strip', 'shops', 'storefront'];
 /** How far a building's good reaches homes (metres, straight-line), or null if homes don't count it. A bigger park or hospital reaches further (sizes.ts). */
-export function reachOf(kind: BuildingKind, size?: SizeId): number | null {
-  if (PERKS[kind]) return PERKS[kind]!.within * sizeReach({ size });
+export function reachOf(kind: BuildingKind, scale?: number): number | null {
+  if (PERKS[kind]) return PERKS[kind]!.within * sizeReach({ scale });
   if (SHOP_KINDS.includes(kind)) return AMENITIES.shop.within;
   return kind === 'school' || kind === 'primary' || kind === 'college' ? AMENITIES[kind].within : null;
 }
@@ -174,7 +174,7 @@ export function nearOf(buildings: Iterable<Building>): Near {
     else if (b.kind === 'school') near.schools.push(centreOf(b));
     else if (b.kind === 'primary') near.primaries.push(centreOf(b));
     else if (b.kind === 'college') near.colleges.push(centreOf(b));
-    else if (PERKS[b.kind]) (near.perks.get(b.kind) ?? near.perks.set(b.kind, []).get(b.kind)!).push(b.size ? { ...centreOf(b), r: sizeReach(b) } : centreOf(b));
+    else if (PERKS[b.kind]) (near.perks.get(b.kind) ?? near.perks.set(b.kind, []).get(b.kind)!).push(b.scale ? { ...centreOf(b), r: sizeReach(b) } : centreOf(b));
   }
   return near;
 }
