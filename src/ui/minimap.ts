@@ -32,9 +32,11 @@ export class Minimap {
     canvas.addEventListener('pointermove', (e) => { if (e.buttons || e.pointerType === 'touch') go(e); });
   }
 
-  /** Draw at this many screen pixels across (twice that many canvas pixels, so it stays sharp at any size). */
+  /** Draw at this many screen pixels across (in device pixels, and at least twice as many, so it stays sharp at any size). */
   setSize(css: number): void {
-    this.size = Math.round(css * 2);
+    const size = Math.round(css * Math.max(2, Math.min(3, globalThis.devicePixelRatio || 1)));
+    if (size === this.size && this.canvas.width === size) { this.draw(); return; }
+    this.size = size;
     this.canvas.width = this.canvas.height = this.size;
     this.base.width = this.base.height = this.size;
     this.stale = true;
