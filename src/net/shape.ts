@@ -209,7 +209,7 @@ export function segShape(idx: NetIndex, s: RSeg): SegShape {
     seg: s,
     taper,
     grow,
-    sig: `${ma.toFixed(5)},${mb.toFixed(5)},${taper[0]},${taper[1]},${grow[0]},${grow[1]}${s.tunnel ? `,${+pa}${+pb}` : ''}`,
+    sig: `${ma.toFixed(5)},${mb.toFixed(5)},${taper[0]},${taper[1]},${grow[0]},${grow[1]}${s.tunnel ? `,${+pa}${+pb}` : ''}${s.deck ? `,d${s.deck}` : ''}`,
     full,
     t0,
     t1,
@@ -219,7 +219,7 @@ export function segShape(idx: NetIndex, s: RSeg): SegShape {
     heightAt: s.tunnel
       ? (t) => base(t) + tunnelDip(t, total, pa, pb)
       : style
-      ? (t) => { const h = base(t); return h + bridgeLift(style, h, t, total); }
+      ? (t) => { const h = base(t); return h + bridgeLift(style, h - (s.deck ?? 0) * LEVEL_H, t, total); } // (a stacked road's upper decks rise with the one under them)
       : base,
   };
 }

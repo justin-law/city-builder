@@ -34,11 +34,24 @@ import { BUILD_SECTIONS, clockLabel, ridesPerDay, supplies, unlockLabel, until, 
 import { approvalHtml, ledgerHtml } from './cards';
 import { advise, Advisor } from './advisor';
 import { kindOf, NOTICE_KINDS, Notices, type NoticeKind } from './notices';
+import { aquaWindows } from './aqua';
+import { AUTO_SLOTS, worldName, type SaveInfo } from '../world/save';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 /** The cards that open on the right, one at a time (the inspector shares the spot). */
 const SHEETS = ['cityStats', 'players', 'ledger', 'approval', 'happiness', 'demandCard', 'keys', 'log'] as const;
 /** HTML overlay: top bar, tool palette, stats, inspector, performance panel. */
+/** Text for HTML, and for an attribute in double quotes. */
+const html = (t: string) => t.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
+const attr = html;
+
+/** One save in a list: its name, the world, the game time and when it was saved; with a button to delete it. */
+export function saveRow(s: SaveInfo, act: string, deletable: boolean, prefix = ''): string {
+  const what = `${worldName(s.mode, s.map)} · ${clockLabel(s.clock)} · saved ${new Date(s.savedAt).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}`;
+  const btn = `<button ${act} style="flex:1 1 auto;min-width:0"><b>${prefix}${html(s.name)}</b><span>${html(what)}</span></button>`;
+  return deletable ? `<div style="display:flex;gap:6px">${btn}<button data-delete="${attr(s.slot)}" data-name="${attr(s.name)}" title="Delete this save" aria-label="Delete ${attr(s.name)}" style="flex:0 0 auto;text-align:center">✕</button></div>` : btn;
+}
+
 export class Hud {
   private toastTimer = 0;
   stats: SimStats | null = null;
@@ -166,12 +179,25 @@ export class Hud {
       if (t.id === 'modal') { $('modal').classList.add('hidden'); return; }
       const b = t.closest<HTMLElement>('[data-mode]');
       if (b) location.search = `?mode=${b.dataset.mode}${b.dataset.scenario ? `&scenario=${b.dataset.scenario}${mapId() === 'nyc' ? '&map=nyc' : ''}` : ''}`; // (a scenario tried again is on the same map)
+      const del = t.closest<HTMLElement>('[data-delete]');
+      if (del) {
+        const slot = del.dataset.delete!;
+        if (confirm(`Delete "${del.dataset.name ?? slot}" from this browser? This cannot be undone.`)) this.deleteSave?.(slot).then(() => this.newGameMenu(this.menuPage), (err) => this.onMessage(`Couldn't delete it: ${err}`, true));
+        return;
+      }
       const ld = t.closest<HTMLElement>('[data-load]');
-      if (ld) location.search = `?load=${ld.dataset.load}`;
+      if (ld) location.search = `?load=${encodeURIComponent(ld.dataset.load!)}`;
       const pg = t.closest<HTMLElement>('[data-page]');
       if (pg) void this.newGameMenu(pg.dataset.page as Hud['menuPage']);
       if (t.closest('[data-help]')) { $('modal').classList.add('hidden'); this.sheet(null); $('help').classList.add('open'); }
-      if (t.closest('[data-save]')) this.saveGame?.('manual').then(() => { this.onMessage('Game saved in this browser.'); $('modal').classList.add('hidden'); }, (err) => this.onMessage(`Save failed: ${err}`, true));
+      const sv = t.closest<HTMLElement>('[data-save]');
+      if (sv) {
+        // A new save takes the name typed in; overwriting one keeps its name.
+        const typed = ($('modalCard').querySelector<HTMLInputElement>('#saveName')?.value ?? '').trim();
+        const name = sv.dataset.save ? sv.dataset.name ?? '' : typed;
+        if (!name) { this.onMessage('Give the city a name to save it under.', true); return; }
+        this.saveGame?.(sv.dataset.save || null, name).then(() => { this.onMessage(`Saved as "${name}" in this browser.`); $('modal').classList.add('hidden'); }, (err) => this.onMessage(`Save failed: ${err}`, true));
+      }
       if (t.closest('[data-export]')) this.exportGame?.();
       if (t.closest('[data-unlimited]')) {
         const e = this.world.economy;
@@ -547,6 +573,8 @@ export class Hud {
     $('brushSize').textContent = `${t.brush * 2} m`;
     $('levelLabel').textContent = t.level < 0 ? 'Tunnel' : LEVEL_NAMES[t.level];
     $('bridgeLabel').textContent = t.bridge === 'auto' ? 'Auto' : BRIDGES[t.bridge].name;
+    $('decksLabel').textContent = t.decks === 1 ? 'Single' : t.decks === 2 ? 'Double' : 'Triple';
+    $('decksBtn').classList.toggle('on', t.decks > 1);
   };
 
   bindRoadOpts(): void {
@@ -555,6 +583,7 @@ export class Hud {
     $('levelUp').addEventListener('click', () => { t.level = Math.min(MAX_LEVEL, t.level + 1); this.onToolChange(); });
     $('levelDown').addEventListener('click', () => { t.level = Math.max(-1, t.level - 1); this.onToolChange(); });
     $('bridgeBtn').addEventListener('click', () => t.cycleBridge());
+    $('decksBtn').addEventListener('click', () => t.cycleDecks());
     $('ixFlip').addEventListener('click', () => t.flipInterchange());
     $('rampBtn').addEventListener('click', () => t.setRampLanes(t.rampLanes === 1 ? 2 : 1));
     $('sideBtn').addEventListener('click', () => t.toggleOneSide());
@@ -592,6 +621,20 @@ export class Hud {
       if (el && !was) el.classList.add('tip');
     });
     window.addEventListener('keydown', (e) => { if (e.key === 'F3') { e.preventDefault(); document.body.classList.toggle('perf'); } });
+    // Aqua window chrome (aqua.css): the red light closes a card the way its own button or key would.
+    const closeSheet = () => this.sheet(null);
+    aquaWindows([
+      ...SHEETS.map((id) => ({ el: $(id), close: closeSheet })),
+      { el: $('inspector'), close: () => { this.tools.selected = null; this.onInfo(null); } },
+      { el: $('help'), close: (el: HTMLElement) => el.classList.remove('open') },
+      { el: $('viewMenu'), title: 'Map views', close: (el: HTMLElement) => el.classList.add('hidden') },
+      { el: $('modalCard'), close: () => $('modal').classList.add('hidden') },
+      { el: $('goals'), title: 'Your town', close: null, minimise: (el: HTMLElement) => { el.classList.toggle('shut'); this.goalsTouched = true; } },
+      { el: $('scenario'), title: 'Scenario', close: null },
+      { el: $('tutorial'), close: null },
+      { el: $('deals'), title: 'Offers', close: null },
+      { el: $('legend'), close: () => this.pickView('none') },
+    ]);
   }
 
   /** Show one of the cards on the right (or close it if it is the one showing). */
@@ -817,10 +860,16 @@ export class Hud {
   private lastDeals: string | null = null;
 
   /** Set by main: persistence hooks. */
-  saveGame: ((slot: string) => Promise<void>) | null = null;
+  /** Save under a name: into a slot of its own (slot null), or over the slot given. */
+  saveGame: ((slot: string | null, name: string) => Promise<void>) | null = null;
   exportGame: (() => void) | null = null;
   importGame: ((f: File) => void) | null = null;
-  listSaves: (() => Promise<{ slot: string; savedAt: number; mode: string; clock: number }[]>) | null = null;
+  listSaves: (() => Promise<SaveInfo[]>) | null = null;
+  deleteSave: ((slot: string) => Promise<void>) | null = null;
+  /** The slot this city was loaded from (or last saved to), and what it is called: Save offers to overwrite it. */
+  current: { slot: string; name: string } | null = null;
+  /** A name for a new save of this city. */
+  suggestName: (() => string) | null = null;
 
   /** Show the zoning overlay even when the Zone tool isn't active (Z). */
   zoneView = false;
@@ -835,12 +884,12 @@ export class Hud {
     else void this.newGameMenu();
   }
 
-  private menuPage: 'main' | 'load' | 'new' | 'options' = 'main';
+  private menuPage: 'main' | 'load' | 'save' | 'new' | 'options' = 'main';
 
   /**
    * The menu (Esc). One short list; saving, loading, starting over and the
    * options each have a page of their own behind it. Online the world is the
-   * server's, so there is nothing to save, load or start over.
+   * server's: it is not saved here, and loading a city leaves the region.
    */
   async newGameMenu(page: Hud['menuPage'] = 'main'): Promise<void> {
     this.menuPage = page;
@@ -849,34 +898,52 @@ export class Hud {
     const back = '<div class="acts" style="margin-top:12px"><button data-page="main">Back</button></div>';
     card.classList.toggle('slim', page === 'main');
     if (page === 'main') {
+      // Four plain choices; saving, loading and starting over live under Settings.
       card.innerHTML = `<h2>Menu</h2><div class="menu">
-        <button data-close class="go">Back to the game</button>
-        ${online ? '' : '<button data-save>Save</button><button data-page="load">Load</button><button data-page="new">New game</button>'}
-        <button data-page="options">Options</button>
-        <button data-help>How to play</button>
-        <button data-leave>${online ? 'Leave the region' : 'Quit to the main menu'}</button>
+        <button data-close class="go">Resume</button>
+        <button data-leave title="${online ? 'Leave the region' : 'Quit to the main menu'}">Quit</button>
+        <button data-page="options">Settings</button>
+        <button data-help title="How to play">Tutorial</button>
       </div>${online ? `<p class="foot">Your town carries on for ${MONEY.idleSeconds / 60} minutes after you leave, then waits for you. <a data-signout>Sign out</a></p>` : ''}`;
     } else if (page === 'options') {
-      card.innerHTML = `<h2>Options</h2><div class="modes">${picture}
-        ${online ? '' : `<button data-unlimited${this.world.economy.unlimited ? ' class="on"' : ''}><b>Unlimited money: ${this.world.economy.unlimited ? 'on' : 'off'}</b><span>Building and buyouts cost nothing. Saved with the city.</span></button>`}
+      card.innerHTML = `<h2>Settings</h2><div class="modes">${picture}
+        ${online ? '' : `<button data-unlimited${this.world.economy.unlimited ? ' class="on"' : ''}><b>Unlimited money: ${this.world.economy.unlimited ? 'on' : 'off'}</b><span>Building and buyouts cost nothing. Saved with the city.</span></button>
+        <button data-page="save"><b>Save</b><span>Keep this city in this browser, under a name.</span></button>
+        <button data-page="load"><b>Load</b><span>A city saved in this browser, or from a file.</span></button>
+        <button data-page="new"><b>New game</b><span>Sandbox, Model City, the career, New York or a blank map.</span></button>`}
+        ${online ? `<button data-page="load"><b>Load</b><span>A city saved in this browser, or from a file. You leave the region.</span></button>` : ''}
       </div>${back}`;
     } else if (page === 'load') {
       const saves = (await this.listSaves?.().catch(() => [])) ?? [];
-      const label: Record<string, string> = { sandbox: 'Sprawlville', moses: 'Master Builder', blank: 'Blank map', region: 'The Region' };
-      const loads = saves.map((s) => `<button data-load="${s.slot}"><b>${s.slot === 'autosave' ? 'Autosave' : 'Saved game'}</b><span>${label[s.mode] ?? s.mode} · ${clockLabel(s.clock)} · saved ${new Date(s.savedAt).toLocaleString()}</span></button>`).join('');
-      card.innerHTML = `<h2>Load</h2><p>The city you are playing is lost unless you save it first.</p><div class="modes">
+      const loads = saves.map((s) => saveRow(s, `data-load="${attr(s.slot)}"`, true)).join('');
+      card.innerHTML = `<h2>Load</h2><p>${online ? 'Loading a city leaves the region; your town there carries on.' : 'The city you are playing is lost unless you save it first.'}</p><div class="modes">
         ${loads || '<p>Nothing saved in this browser yet.</p>'}
         <label class="file"><b>From a file</b><span>A city exported earlier as a .json file.</span><input type="file" id="importFile" accept=".json,application/json"></label>
-        <button data-export><b>Export this city to a file</b><span>Download it as a .json file, to keep or to move to another browser.</span></button>
-      </div>${back}`;
+        ${online ? '' : '<button data-export><b>Export this city to a file</b><span>Download it as a .json file, to keep or to move to another browser.</span></button>'}
+      </div>${back.replace('"main"', '"options"')}`;
+    } else if (page === 'save' && !online) {
+      // A name for a new save, or one of the cities saved under a name to save over.
+      const named = ((await this.listSaves?.().catch(() => [])) ?? []).filter((s) => !(s.slot in AUTO_SLOTS));
+      const cur = this.current && named.some((s) => s.slot === this.current!.slot) ? this.current : null;
+      card.innerHTML = `<h2>Save</h2><div class="modes">
+        ${cur ? `<button data-save="${attr(cur.slot)}" data-name="${attr(cur.name)}" class="on"><b>Save "${html(cur.name)}"</b><span>Over its last save in this browser.</span></button>` : ''}
+        <label class="file"><b>Save as a new city</b><span>Its name:</span>
+          <input type="text" id="saveName" maxlength="60" value="${attr(this.suggestName?.() ?? '')}" style="display:block;width:100%;box-sizing:border-box;margin:6px 0;font:inherit;padding:4px 6px">
+          <button data-save="">Save</button></label>
+        ${named.filter((s) => s.slot !== cur?.slot).map((s) => saveRow(s, `data-save="${attr(s.slot)}" data-name="${attr(s.name)}"`, false, 'Save over: ')).join('')}
+      </div>${back.replace('"main"', '"options"')}`;
+      const input = card.querySelector<HTMLInputElement>('#saveName')!;
+      input.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Enter') card.querySelector<HTMLElement>('[data-save=""]')!.click(); });
+      setTimeout(() => input.select(), 0);
     } else {
       card.innerHTML = `<h2>New game</h2><p>The city you are playing is lost unless you save it first.</p><div class="modes">
         <button data-mode="sandbox"><b>Sandbox: Sprawlville</b><span>A young car suburb to grow however you like.</span></button>
         <button data-mode="model"><b>Model City</b><span>A town laid out to do well by the simulation's rules, to compare with Sprawlville.</span></button>
         <button data-mode="moses"><b>Career: Master Builder</b><span>A dense old city, ${CAREER.days} days and a mandate to build expressways.</span></button>
         <button data-mode="region"><b>The Region</b><span>The map the shared world uses, to yourself.</span></button>
+        <button data-mode="nyc"><b>New York</b><span>The harbour and the five boroughs. Midtown is built; the rest is yours.</span></button>
         <button data-mode="blank"><b>Blank map</b><span>Nothing but grass and a budget.</span></button>
-      </div>${back}`;
+      </div>${back.replace('"main"', '"options"')}`;
     }
     $('modal').classList.remove('hidden');
   }

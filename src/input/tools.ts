@@ -9,7 +9,7 @@ import * as THREE from 'three';
 import { LEVEL_H, LEVEL_NAMES, MAX_LEVEL } from '../config';
 import { bez, closest, cubicLength, minRadius, offsetCubic, quadToCubic, smoothstep, split, straight, tangent, type Cubic, type V2 } from '../net/geometry';
 import type { RNode, RSeg } from '../net/network';
-import { ROAD_TYPES, roadWidth, highwaySpacing, type RoadTypeId } from '../net/roadTypes';
+import { hasAccess, MAX_DECKS, ROAD_TYPES, roadWidth, highwaySpacing, stackError, type RoadTypeId } from '../net/roadTypes';
 import { type Building, type BuildingKind, centreOf, isTerminal, isUtility, KINDS, lotCorners } from '../world/buildings';
 import { buildingChunk } from '../render/buildingMesh';
 import { joinChunks } from '../render/meshBuilder';
@@ -87,6 +87,8 @@ export class Tools {
   roadType: RoadTypeId = 'avenue';
   curve = false;
   level = 0;
+  /** Decks (X): 1 for an ordinary road, 2 or 3 for the same road stacked that many levels high from `level` up. */
+  decks = 1;
   ixKind: InterchangeKind = 'diamond';
   ixFlip = false;
   /** Interchange template size ([ and ] while placing). */
@@ -838,6 +840,7 @@ export class Tools {
     else if (k === 'l' && (this.tool === 'interchange' || this.tool === 'connect')) this.setRampLanes(this.rampLanes === 1 ? 2 : 1);
     else if (k === 'o' && this.tool === 'road' && !ROAD_TYPES[this.roadType].oneWay) this.toggleOneSide();
     else if (k === 'g' && this.tool === 'road') { this.cycleBridge(); }
+    else if (k === 'x' && this.tool === 'road') this.cycleDecks();
     else if (k === 'p') { this.view.setSharp(!this.view.sharp); this.ev.onMessage(this.view.sharp ? 'Picture: sharp (smooth edges)' : 'Picture: fast (for slower graphics cards)'); }
     else if (k === 'q') this.view.rotate(Math.PI / 2); // quarter turns, like RCT
     else if (k === 'j' && !e.ctrlKey && !e.metaKey) this.tiltView(-1);
@@ -968,6 +971,7 @@ export class Tools {
       if (minRadius(c) < need && !this.draftErr) this.draftErr = `Too tight for a highway: bends need a radius of at least ${Math.round(need)} m`;
     }
     if (c && !this.draftErr) this.draftErr = this.world.hillError(c, this.level);
+    if (c && !this.draftErr) this.draftErr = stackError(this.level, this.decks);
     return c;
   }
 
@@ -1100,13 +1104,13 @@ export class Tools {
         const plan = w.plots?.roadPlan(c, !!w.net.nearestSeg(c.p0, 2) || !!w.net.nearestSeg(c.p3, 2), this.roadType === 'highway' || this.roadType === 'ramp');
         const land = plan && 'error' in plan ? plan.error : plan?.influence ? null : w.plots?.downtownFee(bez(c, 0.5), true) ?? null;
         if (land) { this.ev.onMessage(land, true); break; }
-        const share = w.newRoadShare(c, this.roadType, this.level);
+        const share = this.newShare(c);
         if (share <= 0) { this.ev.onMessage(`There's already ${ROAD_TYPES[this.roadType].name === 'Avenue' ? 'an avenue' : `a ${ROAD_TYPES[this.roadType].name.toLowerCase()}`} there`, true); this.pts = [{ x: c.p3.x, y: c.p3.y }]; break; }
-        const cost = this.buildCost(c) * w.constructionShare(this.roadType) * share;
+        const cost = this.stackCost(c) * w.constructionShare(this.roadType);
         const victims = w.roadVictims(c, this.roadType, this.level < 0, this.single);
         const err = this.condemnAndPay(victims, cost, this.roadType === 'highway');
         if (err) { this.ev.onMessage(err, true); break; }
-        const ids = w.addRoad(c, this.roadType, this.level, this.bridge, this.single || this.oneWayRoad);
+        const ids = w.addStacked(c, this.roadType, this.level, this.decks, this.bridge, this.single || this.oneWayRoad);
         if (ids.length || w.lastMerged) {
           if (w.plots && plan && 'influence' in plan && plan.influence) w.plots.influence -= plan.influence; else w.plots?.downtownFee(bez(c, 0.5));
           let note = plan && 'influence' in plan && plan.influence ? ` ${plan.influence} influence spent crossing land you do not hold.` : '';
@@ -1115,7 +1119,7 @@ export class Tools {
           const merged = w.lastMerged ? ` ${Math.round(w.lastMerged)} m of the road there made ${ROAD_TYPES[this.roadType].name.toLowerCase()}.` : '';
           // (a one-way road left open at either end: traffic driving into it can't get out)
           if (this.oneWayRoad && [c.p0, c.p3].some((q) => { const n = w.net.nearestNode(q, 2); return !!n && w.net.segsAt(n.id).length < 2; })) note += ' One-way roads need a way in and a way out: join both ends to other roads.';
-          this.ev.onMessage(`${ROAD_TYPES[this.roadType].name}${this.level < 0 ? ' tunnel' : ''} built (${Math.round(cubicLength(c))} m, $${fmt(cost)})${victims.length ? `. ${victims.length} building${victims.length > 1 ? 's' : ''} condemned.` : '.'}${merged}${note}${w.connectHint(c, this.roadType)}`);
+          this.ev.onMessage(`${ROAD_TYPES[this.roadType].name}${this.level < 0 ? ' tunnel' : ''}${this.decks > 1 ? `, ${this.decks} decks,` : ''} built (${Math.round(cubicLength(c))} m, $${fmt(cost)})${victims.length ? `. ${victims.length} building${victims.length > 1 ? 's' : ''} condemned.` : '.'}${merged}${note}${w.connectHint(c, this.roadType)}`);
         }
         this.pts = [{ x: c.p3.x, y: c.p3.y }]; // keep drawing from the end
         break;
@@ -1175,7 +1179,7 @@ export class Tools {
         break;
       }
       case 'subdivide': {
-        const hit = w.net.nearestSeg(p, 6, (s) => ROAD_TYPES[s.type].access);
+        const hit = w.net.nearestSeg(p, 6, (s) => hasAccess(s));
         if (!hit) { this.ev.onMessage('Click a street, avenue or stroad to line it with houses', true); break; }
         if (w.plots) {
           const tg = tangent(w.net.cubic(hit.seg), hit.t), off = w.net.halfWidth(hit.seg) + 15;
@@ -1307,7 +1311,7 @@ export class Tools {
         const c = this.draftCurve(sp)!;
         if (cubicLength(c) < 8) return;
         if (this.draftErr) { this.ev.onMessage(this.draftErr, true); return; }
-        send({ t: 'road', c, type: this.roadType, level: this.level, bridge: this.bridge, single: this.single || this.oneWayRoad });
+        send({ t: 'road', c, type: this.roadType, level: this.level, bridge: this.bridge, single: this.single || this.oneWayRoad, ...(this.decks > 1 ? { decks: this.decks } : {}) });
         this.pts = [{ x: c.p3.x, y: c.p3.y }]; // keep drawing from the end
         return;
       }
@@ -1463,7 +1467,9 @@ export class Tools {
           const curves = this.roadType === 'highway' && !this.single ? (() => { const [fwd, back] = w.highwayCarriageways(c); return [...fwd, ...back]; })() : [c];
           // (at its ends, the height of what it joins there: it climbs or drops from that to the height chosen)
           const L0 = w.net.levelNear(c.p0, lv), L1 = w.net.levelNear(c.p3, lv), lvAt = (q: V2) => (Math.hypot(q.x - c.p0.x, q.y - c.p0.y) < 30 ? L0 : Math.hypot(q.x - c.p3.x, q.y - c.p3.y) < 30 ? L1 : lv);
-          this.ghost([{ type: this.roadType, lanes, pieces: curves.map((k) => ({ c: k, l0: lvAt(k.p0), l1: lvAt(k.p3), free0: true, free1: true })) }], !this.draftErr, true);
+          // (a stacked road's upper decks stay at their own heights, end to end)
+          const decks = Array.from({ length: this.decks - 1 }, (_, d) => ({ type: this.roadType, lanes, pieces: curves.map((k) => ({ c: k, l0: lv + d + 1, l1: lv + d + 1, free0: true, free1: true })) }));
+          this.ghost([{ type: this.roadType, lanes, pieces: curves.map((k) => ({ c: k, l0: lvAt(k.p0), l1: lvAt(k.p3), free0: true, free1: true })) }, ...decks], !this.draftErr, true);
         }
         if (ROAD_TYPES[this.roadType].oneWay || this.single || this.oneWayRoad) this.arrows(c, Math.max(0, this.level) * LEVEL_H + 0.8, this.draftErr ? BAD : 0xffffff);
         if (this.curve && this.pts.length === 2) this.marker(this.pts[1], Math.max(0, this.level) * LEVEL_H, HILITE);
@@ -1475,7 +1481,7 @@ export class Tools {
         const b = w.buildingAt(p);
         if (b) { this.lot(b, BAD); return; }
       }
-      const hit = this.hoverSeg(this.tool === 'subdivide' ? (s) => ROAD_TYPES[s.type].access : this.tool === 'oneWay' ? (s) => !ROAD_TYPES[s.type].oneWay : undefined);
+      const hit = this.hoverSeg(this.tool === 'subdivide' ? (s) => hasAccess(s) : this.tool === 'oneWay' ? (s) => !ROAD_TYPES[s.type].oneWay : undefined);
       if (hit && this.tool === 'oneWay') {
         // The whole road changes, so light it all up, with the way traffic would go after this click.
         const next = !hit.seg.oneWay ? 1 : hit.seg.oneWay === 1 ? -1 : 0;
@@ -1776,11 +1782,12 @@ export class Tools {
     const wet = this.level < 0 ? 0 : waterSpans(c).reduce((m, s) => m + s.len, 0);
     const bridge = this.level < 0 ? ' · tunnel' : wet ? ` · ${Math.round(wet)} m bridge, $${fmt(bridgeCost(c, this.roadType, undefined, this.bridge) * (this.single ? 0.5 : 1) * share)} of the price (${this.bridge === 'auto' ? 'auto' : BRIDGES[this.bridge].name}, G)` : '';
     // Along a road already there: that part is not built (or paid for) again.
-    const fresh = this.world.newRoadShare(c, this.roadType, this.level);
+    const fresh = this.newShare(c);
     if (fresh <= 0) return `There's already ${t.name === 'Avenue' ? 'an avenue' : `a ${t.name.toLowerCase()}`} there`;
     const swap = this.world.mergeShare(c, this.roadType, this.level);
     const along = (fresh < 1 ? ` · ${Math.round(len * (1 - fresh))} m along the road already there` : '') + (swap > 0.02 ? ` (${Math.round(len * swap)} m of it becomes ${t.name.toLowerCase()})` : '');
-    return `${Math.round(len)} m${snapNote} · ${lanes} lanes${bridge}${along} · $${fmt(this.buildCost(c) * share * fresh)}${share < 1 ? ' (after federal aid)' : ''}${condemn}${fee}`;
+    const stack = this.decks > 1 ? ` × ${this.decks} decks` : '';
+    return `${Math.round(len)} m${snapNote} · ${lanes} lanes${stack}${bridge}${along} · $${fmt(this.stackCost(c) * share)}${share < 1 ? ' (after federal aid)' : ''}${condemn}${fee}`;
   }
 
   /** Quarter-turn the camera (1 = like Q, -1 = like E). */
@@ -1801,11 +1808,32 @@ export class Tools {
     this.refresh();
   }
 
-  /** Road, bridge or tunnel construction cost before federal aid. */
-  private buildCost(c: Cubic): number {
+  cycleDecks(): void {
+    this.decks = (this.decks % MAX_DECKS) + 1;
+    this.ev.onToolChange();
+    this.ev.onMessage(this.decks === 1 ? 'One deck: an ordinary road' : `${this.decks === 2 ? 'Double' : 'Triple'}-decker: the road is built ${this.decks} levels high, each deck its own road. Ramps take traffic from one deck to another.`);
+    this.refresh();
+  }
+
+  /** Road, bridge or tunnel construction cost before federal aid (of one deck, at `level`). */
+  private buildCost(c: Cubic, level = this.level): number {
     const half = this.single ? 0.5 : 1;
-    if (this.level < 0) return roadCost(c, this.roadType, 0, undefined, this.single) + tunnelCost(c, this.roadType) * half;
-    return roadCost(c, this.roadType, this.level, undefined, this.single) + bridgeCost(c, this.roadType, undefined, this.bridge) * half;
+    if (level < 0) return roadCost(c, this.roadType, 0, undefined, this.single) + tunnelCost(c, this.roadType) * half;
+    return roadCost(c, this.roadType, level, undefined, this.single) + bridgeCost(c, this.roadType, undefined, this.bridge) * half;
+  }
+
+  /** What a road drawn along c costs before federal aid: each of its decks, less what is already there on each. */
+  private stackCost(c: Cubic): number {
+    let sum = 0;
+    for (let k = 0; k < this.decks; k++) sum += this.buildCost(c, this.level + k) * this.world.newRoadShare(c, this.roadType, this.level + k);
+    return sum;
+  }
+
+  /** How much of a road drawn along c is new (0 to 1), on whichever of its decks has most. */
+  private newShare(c: Cubic): number {
+    let most = 0;
+    for (let k = 0; k < this.decks; k++) most = Math.max(most, this.world.newRoadShare(c, this.roadType, this.level + k));
+    return most;
   }
 
   /** Drawing a single carriageway of highway (see oneSide). */

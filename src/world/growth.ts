@@ -1,6 +1,6 @@
 import { clamp, dist, mul, right, tangent, type V2 } from '../net/geometry';
 import type { RSeg } from '../net/network';
-import { ROAD_TYPES } from '../net/roadTypes';
+import { hasAccess, ROAD_TYPES } from '../net/roadTypes';
 import { MAP_HALF } from '../config';
 import { blocked, DEEP, brandName, lotAt, brandOf, type Building, type BuildingKind, centreOf, curveSamples, isHome, isIndustry, KINDS, planBuilding, setTowerScale, FARM_SIZES, farmScale } from './buildings';
 import { FARM_GROUND_MAX } from './living';
@@ -352,7 +352,7 @@ export class Growth {
     const w = this.world, net = w.net, used = this.usedFrontage();
     const sides: { seg: RSeg; side: 1 | -1; zone: ZoneId; key: number; built: number }[] = [];
     for (const s of net.segs.values()) {
-      if (!s.zones || !ROAD_TYPES[s.type].access) continue;
+      if (!s.zones || !hasAccess(s)) continue;
       for (const side of [1, -1] as const) {
         const zone = zoneOf(s, side);
         if (!zone || !GAP_FILLER[zone]) continue;
@@ -403,7 +403,7 @@ export class Growth {
       const zone = zoneOf(s, side), free = Math.max(0, len - (used.get(s.id * 2 + (side === 1 ? 1 : 0)) ?? 0));
       const d = this.demand;
       let note: string;
-      if (!ROAD_TYPES[s.type].access) note = 'No frontage: this road has no driveways.';
+      if (!hasAccess(s)) note = 'No frontage: this road has no driveways.';
       else if (!zone) note = 'Not zoned: nothing will build.';
       else if (classic && zone === 'industrial' && !big) note = 'Industry needs an avenue or stroad.';
       else if (zone === 'farm' && this.world.living.groundAt(net.pointAt(s, 0.5)) > FARM_GROUND_MAX) note = 'The soil here is too polluted to farm.';
@@ -680,7 +680,7 @@ export class Growth {
    */
   dealRoad(d: Deal): RSeg[] {
     const net = this.world.net;
-    const hit = net.nearestSeg(d.at, 30, (s) => ROAD_TYPES[s.type].access);
+    const hit = net.nearestSeg(d.at, 30, (s) => hasAccess(s));
     if (!hit) return [];
     const road = [hit.seg], seen = new Set([hit.seg.id]);
     for (let k = 0; k < road.length && road.length < 40; k++) {

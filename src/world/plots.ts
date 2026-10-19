@@ -2,7 +2,7 @@ import { bigRoad, type ZoningRules } from './rules';
 import { MAP_HALF } from '../config';
 import { bez, cubicLength, tangent, type Cubic, type V2 } from '../net/geometry';
 import type { RoadNetwork } from '../net/network';
-import { ROAD_TYPES, type RoadTypeId } from '../net/roadTypes';
+import { hasAccess, type RoadTypeId } from '../net/roadTypes';
 import { setZone, zoneOf, type ZoneId } from './zoning';
 import { waterDepth } from './water';
 
@@ -92,7 +92,7 @@ export function splitAtPlotBorders(net: RoadNetwork): number {
   // (rounded to the centimetre: a road running exactly along a border must not flicker from one side to the other)
   const cell = (v: number) => Math.floor((Math.round(v * 100) / 100 + MAP_HALF) / PLOT);
   for (const s of [...net.segs.values()]) {
-    if (!ROAD_TYPES[s.type].access || s.bridge || s.tunnel) continue;
+    if (!hasAccess(s) || s.bridge || s.tunnel) continue;
     const c = net.cubic(s), len = cubicLength(c), n = Math.max(2, Math.ceil(len / 4));
     const ts: number[] = [];
     let prev = bez(c, 0);

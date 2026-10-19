@@ -1,6 +1,6 @@
 import { bez, closest, cubicLength, tangent, type Cubic, type V2 } from '../net/geometry';
 import { BRIDGES, type BridgeChoice, type BridgeStyle } from '../net/bridges';
-import { ROAD_TYPES, type RoadTypeId } from '../net/roadTypes';
+import { hasAccess, ROAD_TYPES, stackError, type RoadTypeId } from '../net/roadTypes';
 import { blocked, type BuildingKind, centreOf, isTerminal, isUtility, KINDS } from '../world/buildings';
 import { bridgeCost, fmt, RATES, roadCost, tunnelCost } from '../world/economy';
 import { INTERCHANGES, type InterchangeKind, type Plan } from '../world/interchange';
@@ -25,7 +25,7 @@ import { isCommercial, setZone, zoneable, zoneNote, zoneOf, ZONES, zoneStretch, 
 export type Command =
   | { t: 'claim'; plot: number }
   | { t: 'unclaim'; plot: number }
-  | { t: 'road'; c: Cubic; type: RoadTypeId; level: number; bridge: BridgeChoice; /** one-way: a highway's single carriageway, any other road all its lanes one way */ single?: boolean }
+  | { t: 'road'; c: Cubic; type: RoadTypeId; level: number; bridge: BridgeChoice; /** one-way: a highway's single carriageway, any other road all its lanes one way */ single?: boolean; /** a stacked road: 2 or 3 decks (see World.addStacked) */ decks?: number }
   | { t: 'bulldoze'; p: V2 }
   | { t: 'zone'; p: V2; zone: ZoneId | null }
   | { t: 'place'; kind: BuildingKind; p: V2; seed?: number }
@@ -125,27 +125,34 @@ export function applyCommand(w: World, cmd: Command): Result {
       const level = Math.max(-1, Math.min(MAX_LEVEL, cmd.level | 0));
       const hill = w.hillError(cmd.c, level);
       if (hill) return no(hill);
+      const decks = cmd.decks ?? 1;
+      if (!Number.isInteger(decks) || decks < 1) return no('No such road.');
+      const stacked = stackError(level, decks);
+      if (stacked) return no(stacked);
       const mid = bez(cmd.c, 0.5);
       const land = plots.roadPlan(cmd.c, !!net.nearestSeg(cmd.c.p0, 2) || !!net.nearestSeg(cmd.c.p3, 2), cmd.type === 'highway' || cmd.type === 'ramp');
       if ('error' in land) return no(land.error);
       const err = land.influence ? null : plots.downtownFee(mid, true);
       if (err) return no(err);
-      const single = cmd.type === 'highway' && !!cmd.single, share = w.newRoadShare(cmd.c, cmd.type, level), half = (single ? 0.5 : 1) * share;
+      const single = cmd.type === 'highway' && !!cmd.single;
+      // (each deck of a stacked road is paid for as a road of its own at its height, less what is already there)
+      const shares = Array.from({ length: decks }, (_, k) => w.newRoadShare(cmd.c, cmd.type, level + k)), share = Math.max(...shares);
+      const half = (single ? 0.5 : 1) * shares.reduce((m, x) => m + x, 0);
       if (share <= 0) return no(`There's already ${t.name === 'Avenue' ? 'an avenue' : `a ${t.name.toLowerCase()}`} there.`);
       const victims = w.roadVictims(cmd.c, cmd.type, level < 0, single);
       if (victims.some((b) => !plots.owns(centreOf(b)))) return no('That road would knock down a building on land you do not hold.');
-      const cost = (level < 0 ? roadCost(cmd.c, cmd.type, 0, undefined, single) * share + tunnelCost(cmd.c, cmd.type) * half : roadCost(cmd.c, cmd.type, level, undefined, single) * share + bridgeCost(cmd.c, cmd.type, undefined, cmd.bridge) * half) + w.buyoutCost(victims);
+      const cost = (level < 0 ? roadCost(cmd.c, cmd.type, 0, undefined, single) * share + tunnelCost(cmd.c, cmd.type) * half : shares.reduce((m, x, k) => m + roadCost(cmd.c, cmd.type, level + k, undefined, single) * x, 0) + bridgeCost(cmd.c, cmd.type, undefined, cmd.bridge) * half) + w.buyoutCost(victims);
       const money = short(cost);
       if (money) return no(money);
       for (const b of victims) w.removeBuilding(b.id);
       // The roads near the new one as they were, to tell its own pieces from the halves of roads it splits.
       const xs = [cmd.c.p0.x, cmd.c.p1.x, cmd.c.p2.x, cmd.c.p3.x], ys = [cmd.c.p0.y, cmd.c.p1.y, cmd.c.p2.y, cmd.c.p3.y], M = 80;
-      const was = new Map<number, Cubic>();
+      const was = new Map<number, { k: Cubic; lv: number }>();
       for (const sg of net.segs.values()) {
         const k = net.cubic(sg), kx = [k.p0.x, k.p1.x, k.p2.x, k.p3.x], ky = [k.p0.y, k.p1.y, k.p2.y, k.p3.y];
-        if (Math.max(...kx) >= Math.min(...xs) - M && Math.min(...kx) <= Math.max(...xs) + M && Math.max(...ky) >= Math.min(...ys) - M && Math.min(...ky) <= Math.max(...ys) + M) was.set(sg.id, k);
+        if (Math.max(...kx) >= Math.min(...xs) - M && Math.min(...kx) <= Math.max(...xs) + M && Math.max(...ky) >= Math.min(...ys) - M && Math.min(...ky) <= Math.max(...ys) + M) was.set(sg.id, { k, lv: net.levelAt(sg, 0.5, false) });
       }
-      const made = w.addRoad(cmd.c, cmd.type, level, cmd.bridge, single || (cmd.type !== 'highway' && !!cmd.single)); // (any other road: one-way)
+      const made = w.addStacked(cmd.c, cmd.type, level, decks, cmd.bridge, single || (cmd.type !== 'highway' && !!cmd.single)); // (any other road: one-way)
       if (!made.length && !w.lastMerged) { for (const b of victims) w.buildings.set(b.id, b); return no('That road could not be built there.'); }
       // What undo takes away again: the new road only. `made` also holds the halves of any road the new one
       // split where it joined or crossed it, and those were there before (undo used to take them too: a highway
@@ -156,8 +163,9 @@ export function applyCommand(w: World, cmd: Command): Result {
       const ids = made.filter((id) => {
         const sg = net.segs.get(id);
         if (!sg || was.has(id) || sg.type !== cmd.type) return false;
-        const m = net.pointAt(sg, 0.5);
-        return !split.some((old) => closest(was.get(old)!, m).d < 2);
+        const m = net.pointAt(sg, 0.5), lv = net.levelAt(sg, 0.5, false);
+        // (a deck stacked over a road that was split is not one of its halves)
+        return !split.some((old) => closest(was.get(old)!.k, m).d < 2 && Math.abs(was.get(old)!.lv - lv) < 0.5);
       });
       for (const id of ids) net.segs.get(id)!.owner = plots.me; // (theirs to remove again, wherever it runs)
       const fee = plots.influence;
@@ -165,7 +173,7 @@ export function applyCommand(w: World, cmd: Command): Result {
       const paid = fee - plots.influence;
       plots.cash -= cost;
       const over = level < 0 ? 0 : bridgeCost(cmd.c, cmd.type, undefined, cmd.bridge) * half;
-      return yes(`${t.name}${level < 0 ? ' tunnel' : ''} built: ${Math.round(len)} m${price(cost)}${over >= 1000 ? ` (a bridge over water: $${fmt(over)} of it)` : ''}${victims.length ? `. ${victims.length} building${victims.length > 1 ? 's' : ''} bought out.` : '.'}${land.influence ? ` ${land.influence} influence spent crossing land you do not hold. That stretch is on nobody's land (no upkeep), but it is not a shared road: whoever claims the land may remove it.` : ''}${w.connectHint(cmd.c, cmd.type, plots.me)}`, () => {
+      return yes(`${t.name}${level < 0 ? ' tunnel' : ''}${decks > 1 ? `, ${decks} decks,` : ''} built: ${Math.round(len)} m${price(cost)}${over >= 1000 ? ` (a bridge over water: $${fmt(over)} of it)` : ''}${victims.length ? `. ${victims.length} building${victims.length > 1 ? 's' : ''} bought out.` : '.'}${land.influence ? ` ${land.influence} influence spent crossing land you do not hold. That stretch is on nobody's land (no upkeep), but it is not a shared road: whoever claims the land may remove it.` : ''}${w.connectHint(cmd.c, cmd.type, plots.me)}`, () => {
         if (ids.some((id) => !net.segs.has(id))) return 'That road has been changed since. Bulldoze it instead.';
         const mine = new Set(ids);
         for (const b of w.buildings.values()) if (b.access && mine.has(b.access.seg)) return 'Buildings have gone up along that road. Bulldoze it instead.';
@@ -249,7 +257,7 @@ export function applyCommand(w: World, cmd: Command): Result {
       });
     }
     case 'subdivide': {
-      const hit = net.nearestSeg(cmd.p, 6, (s) => ROAD_TYPES[s.type].access);
+      const hit = net.nearestSeg(cmd.p, 6, (s) => hasAccess(s));
       if (!hit) return no('Click a street, avenue or stroad to line it with houses');
       const seg = hit.seg, tg = tangent(net.cubic(seg), hit.t), off = net.halfWidth(seg) + 15;
       // A street along the edge of your land: houses on your side only (the other side is someone else's).
