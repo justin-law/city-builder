@@ -167,8 +167,21 @@ export let terrainVersion = 0;
 /** Grid cells [i0, j0, i1, j1] changed since the renderer last asked. */
 let dirty: [number, number, number, number][] = [];
 
+/**
+ * The depth bands the brushes work towards: land under a filled disc is grass (below the sand of a bank,
+ * see render/water.ts), and digging over water already there takes it deeper, a step at a time, down to the
+ * deep channel's blue.
+ */
+export const BRUSH = { grass: -7, deep: 40, step: 12 };
+
 /** One value of a stamp's disc: the new value at distance d from its middle, where it was v. */
-const pressed = (s: Stamp, d: number, v: number) => s.fill ? Math.max(FAR, Math.min(v, d - s.r)) : Math.max(v, Math.min(s.r - d, 12)); // (ponds stay shallow)
+function pressed(s: Stamp, d: number, v: number): number {
+  // Filled: grass to the rim, then a sandy bank down to the water's edge a few metres out.
+  if (s.fill) return Math.max(FAR, Math.min(v, (d < s.r ? d - s.r : 2 * (d - s.r)) - 8));
+  // Dug: a new pond is shallow; water already there goes a step deeper (less towards the rim).
+  const dig = Math.min(s.r - d, BRUSH.step);
+  return v > 0 ? Math.max(v, Math.min(BRUSH.deep, v + Math.max(0, dig))) : Math.max(v, dig);
+}
 
 function press(f: TiledField, s: Stamp): [number, number, number, number] {
   // A filled disc leaves land rising to a bank a few metres past its edge; a dug one, water shelving from its rim.
@@ -229,6 +242,23 @@ export function wetShare(x: number, y: number, r: number): number {
     if (waterDepth(x + (a / 2) * r, y + (b / 2) * r) > 0) wet++;
   }
   return wet / n;
+}
+
+/**
+ * How much of a disc a brush would still change, 0 to 1, from samples inside it: filling, the share that
+ * isn't grass yet (water, or a sandy bank); digging, the share of its middle that isn't deep water yet
+ * (the water always shelves up to the rim).
+ */
+export function brushShare(x: number, y: number, r: number, fill: boolean): number {
+  const k = (fill ? 0.9 : 0.6) * r / 4;
+  let left = 0, n = 0;
+  for (let a = -4; a <= 4; a++) for (let b = -4; b <= 4; b++) {
+    if (a * a + b * b > 16) continue;
+    n++;
+    const v = waterDepth(x + a * k, y + b * k);
+    if (fill ? v > BRUSH.grass : v < BRUSH.deep - 0.5) left++;
+  }
+  return left / n;
 }
 
 /**
