@@ -8,7 +8,7 @@ import type { FoliageKind } from '../world/foliage';
 import { BRIDGES, type BridgeStyle } from '../net/bridges';
 import { bridgeCost } from '../world/economy';
 import { JUNCTION_TOOLS, type JunctionTool, type Tools, type ToolId } from '../input/tools';
-import { ROAD_TYPES, dirLanes, isOneWay, type RoadTypeId } from '../net/roadTypes';
+import { canStack, ROAD_TYPES, dirLanes, isOneWay, type RoadTypeId } from '../net/roadTypes';
 import type { SimStats } from '../sim/traffic';
 import type { JunctionInfo } from '../sim/report';
 import { brandOf, type Building, type BuildingKind, centreOf, isParking, isTerminal, isUtility, KINDS, PARKING_REACH } from '../world/buildings';
@@ -575,6 +575,7 @@ export class Hud {
     $('bridgeLabel').textContent = t.bridge === 'auto' ? 'Auto' : BRIDGES[t.bridge].name;
     $('decksLabel').textContent = t.decks === 1 ? 'Single' : t.decks === 2 ? 'Double' : 'Triple';
     $('decksBtn').classList.toggle('on', t.decks > 1);
+    ($('decksBtn') as HTMLButtonElement).disabled = !canStack(t.roadType); // (stroads, ramps: single-deck only)
   };
 
   bindRoadOpts(): void {
@@ -628,12 +629,14 @@ export class Hud {
       { el: $('inspector'), close: () => { this.tools.selected = null; this.onInfo(null); } },
       { el: $('help'), close: (el: HTMLElement) => el.classList.remove('open') },
       { el: $('viewMenu'), title: 'Map views', close: (el: HTMLElement) => el.classList.add('hidden') },
-      { el: $('modalCard'), close: () => $('modal').classList.add('hidden') },
+      { el: $('modalCard'), close: () => $('modal').classList.add('hidden'), movable: false },
       { el: $('goals'), title: 'Your town', close: null, minimise: (el: HTMLElement) => { el.classList.toggle('shut'); this.goalsTouched = true; } },
       { el: $('scenario'), title: 'Scenario', close: null },
       { el: $('tutorial'), close: null },
       { el: $('deals'), title: 'Offers', close: null },
       { el: $('legend'), close: () => this.pickView('none') },
+      // The map of the region and the camera's buttons, in one window: the green light makes the map bigger, as M does.
+      { el: $('corner'), title: 'Map', flavour: 'metal' as const, close: null, zoom: () => $('mapSize').click() },
     ]);
   }
 

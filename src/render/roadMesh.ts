@@ -377,7 +377,8 @@ function buildSegment(s: NetSnapshot['segs'][number], sh: ReturnType<typeof segS
     if (wl2.length > 1) ribbon(m, wl2, -hw - 1.8, -hw, SIDEWALK, 0.12);
   }
   // Viaduct: deck sides, underside and pillars where the road is in the air (bridges draw their own supports).
-  const girder = s.bridge ? girderDepth(s.bridge) : 1.4;
+  // (a link between decks runs inside its stacked road: no sides or supports of its own)
+  const girder = s.link ? 0 : s.bridge ? girderDepth(s.bridge) : 1.4;
   // Along a merge or diverge, a ramp's deck runs flush beside the highway's, a hair lower where the two overlap:
   // there the highway's side starts just below the ramp's surface, or its top edge shows through as a thin line.
   const nm = Math.min(Math.floor(pts.length / 2), 27);
@@ -400,7 +401,7 @@ function buildSegment(s: NetSnapshot['segs'][number], sh: ReturnType<typeof segS
   // (a stacked road's upper deck: the bridge under it is the bottom deck's, and it stands on bents astride that deck)
   if (s.bridge && !s.deck) buildBridge(m, s.bridge, pts, hw, at);
   let since = 0;
-  for (let i = 1; i < pts.length && (!s.bridge || s.deck); i++) {
+  for (let i = 1; i < pts.length && (!s.bridge || s.deck) && !s.link; i++) {
     since += Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y);
     if (since < 32 || pts[i].h < 3) continue;
     if (cut && ctx?.clip && (cut.lo[i] > -hw || cut.hi[i] < hw)) continue; // (no pier of its own while it shares the highway's deck)
@@ -420,16 +421,20 @@ function buildSegment(s: NetSnapshot['segs'][number], sh: ReturnType<typeof segS
 }
 
 /**
- * A bent under a stacked road's upper deck: a column either side of the deck below and a crossbeam under this
- * one. Each deck's columns stand a little further out and are a little thicker than the ones below, so the
- * bents of a triple-decker nest rather than share faces (which would flicker).
+ * A bent under a stacked road's upper deck: a column in each shoulder of the deck below and a crossbeam under
+ * this one, all within the road's own width (adding decks takes no land beside it). Each deck's columns are a
+ * little thicker than the ones below, so the bents of a triple-decker nest rather than share faces (which would
+ * flicker).
  */
 function stackBent(m: MeshBuilder, p: Sample, hw: number, girder: number, deck: number): void {
-  const off = hw + 0.8 + deck * 0.5, thick = 1.1 + deck * 0.2, top = p.h - Math.max(0.5, girder) - 0.9;
+  const thick = 0.8 + deck * 0.2, off = hw - 0.2 - (0.8 + MAX_DECK_BENT * 0.2) / 2, top = p.h - Math.max(0.5, girder) - 0.9;
   const ux = p.ty, uy = -p.tx; // across the road
   for (const side of [-1, 1]) m.box(p.x + ux * side * off, p.y + uy * side * off, thick, thick, -0.1, top + 0.9, p.tx, p.ty, CONCRETE);
   m.box(p.x, p.y, thick, (off + thick / 2) * 2, top, 0.9, p.tx, p.ty, CONCRETE);
 }
+
+/** (the thickest bent's deck: every deck's columns share a centre, inside the edge by half the thickest) */
+const MAX_DECK_BENT = 2;
 
 const WALL = '#b9b3a7', MOUTH = '#1d1f26';
 

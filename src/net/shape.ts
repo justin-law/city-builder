@@ -220,6 +220,8 @@ export function segShape(idx: NetIndex, s: RSeg): SegShape {
       ? (t) => base(t) + tunnelDip(t, total, pa, pb)
       : style
       ? (t) => { const h = base(t); return h + bridgeLift(style, h - (s.deck ?? 0) * LEVEL_H, t, total); } // (a stacked road's upper decks rise with the one under them)
+      : s.link
+      ? (t) => base(t) + 0.06 // (a hair above the decks it leaves and joins, where it lies on them)
       : base,
   };
 }

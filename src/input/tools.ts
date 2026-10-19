@@ -9,7 +9,8 @@ import * as THREE from 'three';
 import { LEVEL_H, LEVEL_NAMES, MAX_LEVEL } from '../config';
 import { bez, closest, cubicLength, minRadius, offsetCubic, quadToCubic, smoothstep, split, straight, tangent, type Cubic, type V2 } from '../net/geometry';
 import type { RNode, RSeg } from '../net/network';
-import { hasAccess, MAX_DECKS, ROAD_TYPES, roadWidth, highwaySpacing, stackError, type RoadTypeId } from '../net/roadTypes';
+import { canStack, hasAccess, MAX_DECKS, ROAD_TYPES, roadWidth, highwaySpacing, stackError, type RoadTypeId } from '../net/roadTypes';
+import { stackBlocked } from '../world/stackLinks';
 import { type Building, type BuildingKind, centreOf, isTerminal, isUtility, KINDS, lotCorners } from '../world/buildings';
 import { buildingChunk } from '../render/buildingMesh';
 import { joinChunks } from '../render/meshBuilder';
@@ -91,7 +92,11 @@ export class Tools {
   curve = false;
   level = 0;
   /** Decks (X): 1 for an ordinary road, 2 or 3 for the same road stacked that many levels high from `level` up. */
-  decks = 1;
+  deckChoice = 1;
+  /** Decks the road in hand is built with: the choice, for the kinds that can be stacked (see canStack). */
+  get decks(): number {
+    return canStack(this.roadType) ? this.deckChoice : 1;
+  }
   ixKind: InterchangeKind = 'diamond';
   ixFlip = false;
   /** Interchange template size ([ and ] while placing). */
@@ -974,7 +979,9 @@ export class Tools {
       if (minRadius(c) < need && !this.draftErr) this.draftErr = `Too tight for a highway: bends need a radius of at least ${Math.round(need)} m`;
     }
     if (c && !this.draftErr) this.draftErr = this.world.hillError(c, this.level);
-    if (c && !this.draftErr) this.draftErr = stackError(this.level, this.decks);
+    if (c && !this.draftErr) this.draftErr = stackError(this.level, this.decks, this.roadType);
+    // (adding decks never knocks anything down: a stacked road with buildings in its way is not built)
+    if (c && !this.draftErr && this.decks > 1) this.draftErr = stackBlocked(this.world.roadVictims(c, this.roadType, false, this.single).length);
     return c;
   }
 
@@ -1812,9 +1819,10 @@ export class Tools {
   }
 
   cycleDecks(): void {
-    this.decks = (this.decks % MAX_DECKS) + 1;
+    if (!canStack(this.roadType)) { this.ev.onMessage(stackError(0, 2, this.roadType)!, true); return; }
+    this.deckChoice = (this.deckChoice % MAX_DECKS) + 1;
     this.ev.onToolChange();
-    this.ev.onMessage(this.decks === 1 ? 'One deck: an ordinary road' : `${this.decks === 2 ? 'Double' : 'Triple'}-decker: the road is built ${this.decks} levels high, each deck its own road. Ramps take traffic from one deck to another.`);
+    this.ev.onMessage(this.decks === 1 ? 'One deck: an ordinary road' : `${this.decks === 2 ? 'Double' : 'Triple'}-decker: the road is built ${this.decks} levels high, each deck its own road. With more than two lanes each way, inner lanes link the decks; otherwise ramps take traffic from one to another.`);
     this.refresh();
   }
 
