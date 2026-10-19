@@ -80,6 +80,32 @@ const units = (b: Building) => (isUtility(b.kind) ? 0 : b.households + b.jobs / 
 /** Buildings that draw far more than their staff would: a data center's servers and cooling (in household units). */
 export const DRAW: Partial<Record<BuildingKind, Partial<Record<Utility, number>>>> = { datacenter: { power: 2500, water: 1200 } };
 
+/** One town's share of a utility: what its buildings need, and how much of that reaches them. */
+export interface TownUtility { demand: number; served: number }
+/**
+ * Who gets a utility in the shared region. A plant serves the town of whoever holds the land it stands on
+ * first; only what that town doesn't need goes into the region's pool, and the towns still short share the
+ * pool in proportion to their shortfall. Plants on land nobody holds feed the pool directly, and buildings on
+ * land nobody holds draw on it like any town that is short. So with plenty to go round everyone is served, and
+ * in a shortage the player who built a plant isn't left in the dark by it.
+ * `towns`: one utility's supply and demand by owner ('' = land nobody holds).
+ */
+export function allocate(towns: Map<string, { supply: number; demand: number }>): Map<string, TownUtility> {
+  let pool = 0, short = 0;
+  const own = new Map<string, number>();
+  for (const [who, t] of towns) {
+    const mine = who ? Math.min(t.supply, t.demand) : 0;
+    own.set(who, mine);
+    pool += t.supply - mine;
+    short += t.demand - mine;
+  }
+  const share = short > 0 ? Math.min(1, pool / short) : 0;
+  return new Map([...towns].map(([who, t]) => {
+    const mine = own.get(who)!;
+    return [who, { demand: t.demand, served: mine + (t.demand - mine) * share }];
+  }));
+}
+
 export const BANDS = ['Low income', 'Middle income', 'High income'] as const;
 /** Property tax multiplier by income band. */
 export const BAND_TAX = [0.6, 1, 1.9];
@@ -90,8 +116,8 @@ const BAND_AT = [42, 68];
 export const SEATS: Record<'primary' | 'school' | 'college', number> = { primary: 1500, school: 2500, college: 8000 };
 /** The rest of the whole map's figures a player's browser can't count from the buildings near its view (sent hourly; see sendRegion). */
 export interface RegionSummary { bands: number[]; desirability: number; density: number[]; census: Census }
-/** The utilities and schooling of the whole map, as the server sends them to each player. */
-export interface RegionBooks { utilities: Record<Utility, { supply: number; demand: number }>; education: Education }
+/** The utilities and schooling of the whole map, as the server sends them to each player, and the utilities that reach the player's own town (see allocate). */
+export interface RegionBooks { utilities: Record<Utility, { supply: number; demand: number }>; education: Education; mine?: Record<Utility, TownUtility> }
 export interface Education {
   /** Share of households with a place at each level, 0 to 1. */
   primary: number; high: number; college: number;
@@ -215,6 +241,11 @@ export class Living {
   get noise(): Float32Array { return this.noiseField.data; }
   /** Supply and demand per utility, in household units. */
   utilities: Record<Utility, { supply: number; demand: number }> = { power: { supply: 0, demand: 0 }, water: { supply: 0, demand: 0 }, sewage: { supply: 0, demand: 0 }, waste: { supply: 0, demand: 0 } };
+  /**
+   * In the shared region, what reaches each town (keyed by owner; '' = land nobody holds), each plant serving
+   * its owner's town first (see allocate). A browser online has only its own player's, from the server.
+   */
+  townUtilities = new Map<string, Record<Utility, TownUtility>>();
   education: Education = { primary: 1, high: 1, college: 0, workforce: 1 };
   /**
    * Online, the region's utilities and schooling as the server counts them: a browser only has the buildings
@@ -228,6 +259,7 @@ export class Living {
     this.held = books;
     for (const k of Object.keys(this.utilities) as Utility[]) Object.assign(this.utilities[k], books.utilities[k]);
     this.education = { ...books.education };
+    this.townUtilities = books.mine && this.world.plots ? new Map([[this.world.plots.me, books.mine]]) : new Map();
   }
   /** Households in each income band, and the average desirability of homes. */
   bands = [0, 0, 0];
@@ -272,11 +304,26 @@ export class Living {
     return this.noiseField.at(p);
   }
 
-  /** Share of demand met, 0 to 1, for one utility or the worst of the essential ones. Outside the shared region utilities are taken as given. */
-  coverage(u?: Utility): number {
+  /**
+   * Share of demand met, 0 to 1, for one utility or the worst of the essential ones: across the region, or in
+   * `who`'s town ('' = land nobody holds; the region's figure when that town isn't known here). Outside the
+   * shared region utilities are taken as given.
+   */
+  coverage(u?: Utility, who?: string): number {
     if (!this.world.plots) return 1;
-    const one = (k: Utility) => (this.utilities[k].demand > 0 ? Math.min(1, this.utilities[k].supply / this.utilities[k].demand) : 1);
+    const town = who === undefined ? undefined : this.townUtilities.get(who);
+    const one = (k: Utility) => {
+      const t = town?.[k];
+      if (t) return t.demand > 0 ? Math.min(1, t.served / t.demand) : 1;
+      return this.utilities[k].demand > 0 ? Math.min(1, this.utilities[k].supply / this.utilities[k].demand) : 1;
+    };
     return u ? one(u) : Math.min(...ESSENTIAL.map(one));
+  }
+
+  /** coverage() for the town whose land p is on. */
+  coverageAt(p: V2, u?: Utility): number {
+    const plots = this.world.plots;
+    return plots ? this.coverage(u, plots.ownerAt(p) ?? '') : 1;
   }
 
   /** Hills on the map this survey (when there are none, nothing is in anything's way). */
@@ -309,23 +356,46 @@ export class Living {
     for (const u of Object.values(this.utilities)) { u.supply = 0; u.demand = 0; }
     const seats = { primary: 0, school: 0, college: 0 };
     let households = 0;
+    const kinds = Object.keys(this.utilities) as Utility[];
+    // Each town's own supply and demand (in the shared region), to share out below.
+    const byTown = new Map<string, Record<Utility, { supply: number; demand: number }>>();
     for (const b of w.buildings.values()) {
       const c = centreOf(b), src = SOURCES[b.kind], gr = GROUND[b.kind], no = NOISE[b.kind];
       if (src) this.stamp(c.x, c.y, src[0], src[1], who?.ofPoint(c) ?? 0);
       if (gr) this.groundField.stamp(c, gr[0], gr[1]);
       if (no) this.noiseField.stamp(c, no[0], no[1], quiet(c));
       const n = units(b), supply = SUPPLY[b.kind];
-      for (const k of Object.keys(this.utilities) as Utility[]) {
-        this.utilities[k].demand += n + (DRAW[b.kind]?.[k] ?? 0);
-        this.utilities[k].supply += supply?.[k] ?? 0;
+      const owner = w.plots ? w.plots.ownerAt(c) ?? '' : undefined;
+      const town = owner === undefined ? undefined
+        : byTown.get(owner) ?? byTown.set(owner, Object.fromEntries(kinds.map((k) => [k, { supply: 0, demand: 0 }])) as Record<Utility, { supply: number; demand: number }>).get(owner)!;
+      for (const k of kinds) {
+        const need = n + (DRAW[b.kind]?.[k] ?? 0), give = supply?.[k] ?? 0;
+        this.utilities[k].demand += need;
+        this.utilities[k].supply += give;
+        if (town) { town[k].demand += need; town[k].supply += give; }
       }
       if (b.kind === 'primary' || b.kind === 'school' || b.kind === 'college') seats[b.kind] += SEATS[b.kind];
       if (isHome(b.kind)) households += b.households;
     }
-    if (this.held) for (const k of Object.keys(this.utilities) as Utility[]) Object.assign(this.utilities[k], this.held.utilities[k]);
+    if (this.held) {
+      for (const k of kinds) Object.assign(this.utilities[k], this.held.utilities[k]);
+      this.townUtilities = this.held.mine && w.plots ? new Map([[w.plots.me, this.held.mine]]) : new Map();
+    } else {
+      // Each plant serves its owner's town first; the rest is shared (see allocate).
+      const towns = new Map<string, Record<Utility, TownUtility>>();
+      for (const k of kinds) {
+        for (const [owner, t] of allocate(new Map([...byTown].map(([o, r]) => [o, r[k]])))) {
+          (towns.get(owner) ?? towns.set(owner, {} as Record<Utility, TownUtility>).get(owner)!)[k] = t;
+        }
+      }
+      this.townUtilities = towns;
+    }
     // Homes whose sewage has nowhere to go: septic tanks, overflowing into the soil round them.
-    const sewer = this.coverage('sewage');
-    if (sewer < 1) for (const b of w.buildings.values()) if (isHome(b.kind)) this.groundField.stamp(centreOf(b), 0.05 * Math.sqrt(b.households) * (1 - sewer), 160);
+    for (const b of w.buildings.values()) {
+      if (!isHome(b.kind)) continue;
+      const c = centreOf(b), sewer = this.coverageAt(c, 'sewage');
+      if (sewer < 1) this.groundField.stamp(c, 0.05 * Math.sqrt(b.households) * (1 - sewer), 160);
+    }
     this.groundField.spread(2, 0.6);
     // Highways and ramps: exhaust and noise along the road, worse with traffic. Busy stroads are loud too.
     for (const s of w.net.segs.values()) {
@@ -396,7 +466,7 @@ export class Living {
         + within(near.primaries, AMENITIES.primary.within) * AMENITIES.primary.points + within(near.colleges, AMENITIES.college.within) * AMENITIES.college.points),
       services: perks.services,
       leisure: perks.leisure,
-      utilities: -35 * (1 - this.coverage()) - 12 * (1 - this.coverage('sewage')),
+      utilities: -35 * (1 - this.coverageAt(p)) - 12 * (1 - this.coverageAt(p, 'sewage')),
     };
   }
 
@@ -429,11 +499,10 @@ export class Living {
     const near = nearOf(all);
     const bands = [0, 0, 0];
     let sum = 0, homes = 0, people = 0;
-    const water = this.coverage('water');
     const avg: Record<string, number> = {};
     const plots = this.world.plots, byTown = new Map<string, Record<string, number>>();
     for (const b of all) {
-      if (b.kind === 'farm') { b.harvest = harvest(water, this.groundAt(centreOf(b))); continue; }
+      if (b.kind === 'farm') { const c = centreOf(b); b.harvest = harvest(this.coverageAt(c, 'water'), this.groundAt(c)); continue; }
       if (!isHome(b.kind)) continue;
       const parts = this.parts(b, { segVolume: inp.segVolume, avgTrip: tripOf(b) }, near);
       const d = Math.max(0, Math.min(100, Object.values(parts).reduce((a, x) => a + x, 0)));

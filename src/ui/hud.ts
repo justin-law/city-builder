@@ -1116,10 +1116,13 @@ export class Hud {
     $('wealthStat').title = `Households by income: ${L.bands[2].toLocaleString()} high, ${L.bands[1].toLocaleString()} middle, ${L.bands[0].toLocaleString()} low. Average desirability ${Math.round(L.desirability)}. Richer households pay more tax, and leave if the place gets worse. Click for what makes people happy here (H).`;
     $('servicesStat').classList.toggle('hidden', !this.world.plots);
     if (this.world.plots) {
-      const cov = L.coverage();
+      // (your own town's: your plants serve you first, and what you don't need goes to the region)
+      const me = this.world.plots.me, cov = L.coverage(undefined, me);
       $('statServices').textContent = `${Math.round(cov * 100)}%`;
       $('statServices').classList.toggle('low', cov < 0.9);
-      $('servicesStat').title = (Object.keys(UTILITIES) as Utility[]).map((u) => `${UTILITIES[u].name} ${Math.round(L.coverage(u) * 100)}% (${Math.round(L.utilities[u].demand).toLocaleString()} needed, ${L.utilities[u].supply.toLocaleString()} supplied)`).join(' · ') + '. Shortages make homes less desirable and slow growth.';
+      $('servicesStat').title = 'Your town: ' + (Object.keys(UTILITIES) as Utility[]).map((u) => `${UTILITIES[u].name} ${Math.round(L.coverage(u, me) * 100)}%`).join(' · ')
+        + '. The region: ' + (Object.keys(UTILITIES) as Utility[]).map((u) => `${UTILITIES[u].name} ${Math.round(L.coverage(u) * 100)}% (${Math.round(L.utilities[u].demand).toLocaleString()} needed, ${L.utilities[u].supply.toLocaleString()} supplied)`).join(' · ')
+        + '. Your plants serve your town first; only what it doesn\'t need goes to the rest of the region. Shortages make homes less desirable and slow growth.';
     }
     const plots = this.world.plots;
     $('influenceStat').classList.toggle('hidden', !plots);
@@ -1197,10 +1200,10 @@ export class Hud {
       const gives = perk ? `<div class="row"><span>Homes within ${metres(perk.within * FULL_SHARE)}</span><b>+${perk.points} desirability</b></div><div class="row"><span>Fading to nothing at</span><b>${metres(perk.within)}</b></div>${perk.beside ? `<div class="row"><span>Homes within ${perk.beside.within} m</span><b>${perk.beside.points} (noise)</b></div>` : ''}<p class="hint">Measured as the crow flies. Homes inside the inner ring on the map get all of it; between the rings, less the further out they are; beyond the outer ring, nothing.</p>` : '';
       const serves = (Object.entries(SUPPLY[b.kind] ?? {}) as [Utility, number][]).map(([u, n]) => `<div class="row"><span>${UTILITIES[u].name}</span><b>${n.toLocaleString()} households</b></div>
         <div class="row"><span>${UTILITIES[u].name} across the region</span><b>${Math.round(L.coverage(u) * 100)}% of demand</b></div>`).join('')
-        + (SUPPLY[b.kind] ? '<p class="hint">It serves the whole region through the grid, so how far homes are from it makes no difference. Only a shortfall does.</p>' : '')
+        + (SUPPLY[b.kind] ? (w.plots ? '<p class="hint">It serves the town whose land it stands on first, and what that town doesn\'t need goes to the rest of the region through the grid (a plant on land nobody holds serves everyone alike). How far homes are from it makes no difference.</p>' : '<p class="hint">It serves the whole region through the grid, so how far homes are from it makes no difference. Only a shortfall does.</p>') : '')
         + (b.kind === 'primary' || b.kind === 'school' || b.kind === 'college' ? `<div class="row"><span>School places</span><b>${SEATS[b.kind].toLocaleString()} households</b></div>
         <div class="row"><span>Households with a place</span><b>${Math.round(L.education[b.kind === 'school' ? 'high' : b.kind] * 100)}%</b></div>` : '')
-        + (b.kind === 'farm' ? `<div class="row"><span>Harvest</span><b>${Math.round(harvest(L.coverage('water'), L.groundAt(centreOf(b))) * 100)}%</b></div>` : '');
+        + (b.kind === 'farm' ? `<div class="row"><span>Harvest</span><b>${Math.round(harvest(L.coverageAt(centreOf(b), 'water'), L.groundAt(centreOf(b))) * 100)}%</b></div>` : '');
       const soil = L.groundAt(centreOf(b)), noise = L.noiseAt(centreOf(b));
       this.onInfo(`<h3>${name}</h3>${home}${serves}${this.supplyRows(b)}${gives}
         <div class="row"><span>Air</span><b>${air < 0.05 ? 'Clean' : air < 0.25 ? 'Hazy' : air < 0.6 ? 'Polluted' : 'Foul'}</b></div>

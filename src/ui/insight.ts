@@ -97,15 +97,15 @@ function builtUp(world: World): Uint8Array {
 export function buildFieldOverlay(world: World, view: FieldView, avgTrip: number): THREE.Mesh {
   if (view === 'density') return buildDensityOverlay(world);
   const L = world.living, near = nearOf(world.buildings.values()), inp = { segVolume: new Map<number, number>(), avgTrip };
-  const cov = L.coverage(), short = new THREE.Color(), col = new THREE.Color();
-  // Utilities: the cells a plant stands on, in its utility's colour (supply is shared by the whole region, not piped).
+  const col = new THREE.Color();
+  // Utilities: the cells a plant stands on, in its utility's colour (supply goes round the region by grid, not by pipe;
+  // each plant serves its owner's town first, so the rest of the ground is tinted by how well its own town is served).
   const plant = new Map<number, Utility>();
   if (view === 'utilities') for (const b of world.buildings.values()) {
     const u = (Object.keys(UTILITIES) as Utility[]).find((k) => UTILITIES[k].kind === b.kind);
     const c = centreOf(b), i = Math.floor((c.x + MAP_HALF) / POLL_CELL), j = Math.floor((c.y + MAP_HALF) / POLL_CELL);
     if (u && i >= 0 && j >= 0 && i < GN && j < GN) plant.set(j * GN + i, u);
   }
-  ramp(cov === 1 ? 1 : cov * 0.6, short);
   // Income: only the cells where people live, each in the blend of its households' bands.
   const income = view === 'income' ? incomeCells(world) : null;
   const mask = builtUp(world), pos: number[] = [], rgba: number[] = [];
@@ -119,7 +119,7 @@ export function buildFieldOverlay(world: World, view: FieldView, avgTrip: number
     else if (view === 'services') ramp(perksAt(p, near).services / PERK_CAP.services, col);
     else if (view === 'leisure') ramp(perksAt(p, near).leisure / PERK_CAP.leisure, col);
     else if (plant.has(k)) { col.set(UTILITY_COLOR[plant.get(k)!]); a = 0.85; }
-    else { col.copy(short); a = 0.3; }
+    else { const cov = L.coverageAt(p); ramp(cov === 1 ? 1 : cov * 0.6, col); a = 0.3; }
     const x0 = p.x - POLL_CELL / 2, y0 = p.y - POLL_CELL / 2, x1 = x0 + POLL_CELL, y1 = y0 + POLL_CELL, h = 0.7;
     pos.push(x0, h, -y0, x1, h, -y0, x1, h, -y1, x0, h, -y0, x1, h, -y1, x0, h, -y1);
     for (let n = 0; n < 6; n++) rgba.push(col.r, col.g, col.b, a);
@@ -222,10 +222,11 @@ export function fieldLegend(world: World, view: FieldView): Legend {
     rows: (Object.keys(UTILITIES) as Utility[]).map((u) => ({
       color: UTILITY_COLOR[u],
       label: UTILITIES[u].name,
-      figure: `${Math.round(L.coverage(u) * 100)}% · ${Math.round(L.utilities[u].supply).toLocaleString()} for ${Math.round(L.utilities[u].demand).toLocaleString()}`,
+      figure: (world.plots ? `yours ${Math.round(L.coverage(u, world.plots.me) * 100)}% · region ` : '')
+        + `${Math.round(L.coverage(u) * 100)}% · ${Math.round(L.utilities[u].supply).toLocaleString()} for ${Math.round(L.utilities[u].demand).toLocaleString()}`,
     })),
     note: world.plots
-      ? 'Plants serve the whole region, so where they stand doesn\'t matter (except for the smoke). The ground is tinted by how well demand is met; a shortfall costs every home up to 35 desirability.'
+      ? 'A plant serves the town whose land it stands on first; only what that town doesn\'t need goes to the rest of the region (plants on land nobody holds serve everyone alike). Where in a town it stands doesn\'t matter (except for the smoke). The ground is tinted by how well its town is served; a shortfall costs every home up to 35 desirability.'
       : 'Outside the shared region, power, water, waste and sewage are taken care of.',
   };
 }

@@ -540,12 +540,15 @@ function tickBody(): void {
     utilities: Object.fromEntries(Object.entries(L.utilities).map(([k, u]) => [k, { supply: Math.round(u.supply), demand: Math.round(u.demand) }])) as RegionBooks['utilities'],
     education: { primary: round(L.education.primary), high: round(L.education.high), college: round(L.education.college), workforce: round(L.education.workforce) },
   };
-  const booksKey = JSON.stringify(books);
   for (const c of clients) {
     if (!c.view) continue;
+    // (and what reaches this player's own town: their plants serve them first)
+    const town = L.townUtilities.get(c.id);
+    const own: RegionBooks = town ? { ...books, mine: Object.fromEntries(Object.entries(town).map(([k, t]) => [k, { demand: Math.round(t.demand), served: Math.round(t.served) }])) as RegionBooks['mine'] } : books;
+    const booksKey = JSON.stringify(own);
     const fresh = booksSent.get(c) !== booksKey;
     if (fresh) booksSent.set(c, booksKey);
-    send(c, { type: 'tick', stats, approval: world.economy.approval, mood: world.economy.mood(), demand: world.growth.demand, influence: plots.as(c.id).influence, lights, money: { cash: plots.cash, hour: hourly(treasury.flowOf(c.id)) }, ...(fresh ? { books } : {}) });
+    send(c, { type: 'tick', stats, approval: world.economy.approval, mood: world.economy.mood(), demand: world.growth.demand, influence: plots.as(c.id).influence, lights, money: { cash: plots.cash, hour: hourly(treasury.flowOf(c.id)) }, ...(fresh ? { books: own } : {}) });
   }
 }
 /** The region's books as each player was last sent them. */
