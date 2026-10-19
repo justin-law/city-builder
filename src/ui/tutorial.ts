@@ -47,7 +47,7 @@ const STEPS: Step[] = [
     spots: ['#ixBuild:not(.hidden)', `${tray('roads')} [data-tool="connect"]`, '#dock [data-cat="roads"]'], done: (n, w) => n.ramps > w.ramps },
   { title: 'Online: your land', text: 'Online, everyone builds in one shared region around a downtown. You start by claiming a <b>plot</b> (500 m square) with the <b>Land</b> button; your first is free. You may only build on plots you hold. Click a plot of your own twice with the same button to give it up.' },
   { title: 'Online: money and influence', text: 'Each mayor has a treasury: taxes come in from the buildings on your plots, and roads and buses cost upkeep. <b>Influence</b> trickles in while you are online; it buys more plots, and lets you draw a road across land nobody holds (3 per 100 m) to link towns up.' },
-  { title: 'Online: sharing the region', text: 'The big avenues and downtown are shared: nobody can remove them, and your traffic uses them like everyone else\'s. Your town keeps earning for 15 minutes after you leave, then waits for you. Residents send requests, and growing through the town tiers pays rewards.' },
+  { title: 'Online: sharing the region', text: 'Downtown and the <b>shared roads</b> (the long avenues, and in the region the highway, that the map starts with) belong to nobody: nobody can remove them, their upkeep is free, and your traffic uses them like everyone else\'s. Any plot a shared road runs along may be claimed, even far from your land, and your first plot has to be one of them. Roads players build, avenues and highways included, are never shared. Your town keeps earning for 15 minutes after you leave, then waits for you. Residents send requests, and growing through the town tiers pays rewards.' },
 ];
 
 export class Tutorial {

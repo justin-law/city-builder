@@ -7,7 +7,7 @@ import { bridgeCost, fmt, RATES, roadCost, tunnelCost } from '../world/economy';
 import { INTERCHANGES, type InterchangeKind, type Plan } from '../world/interchange';
 import { planConnection } from '../world/autoInterchange';
 import { MAX_LEVEL } from '../config';
-import { INFLUENCE, PLOT_CLASSES } from '../world/plots';
+import { INFLUENCE, PLOT_CLASSES, SHARED_ROAD_LOCKED } from '../world/plots';
 import { perRealHour } from '../world/treasury';
 import { MODES, modeOf, openLine, stationSite, transitRoad, vehiclePerDay, vehiclePrice, vehicleWord } from '../world/trams';
 import { setTerrain, terrainStamps } from '../world/water';
@@ -177,7 +177,7 @@ export function applyCommand(w: World, cmd: Command): Result {
       const paid = fee - plots.influence;
       plots.cash -= cost;
       const over = level < 0 ? 0 : bridgeCost(cmd.c, cmd.type, undefined, cmd.bridge) * half;
-      return yes(`${t.name}${level < 0 ? ' tunnel' : ''}${decks > 1 ? `, ${decks} decks,` : ''} built: ${Math.round(len)} m${price(cost)}${over >= 1000 ? ` (a bridge over water: $${fmt(over)} of it)` : ''}${victims.length ? `. ${victims.length} building${victims.length > 1 ? 's' : ''} bought out.` : '.'}${land.influence ? ` ${land.influence} influence spent crossing land you do not hold: it is a shared road now.` : ''}${w.connectHint(cmd.c, cmd.type, plots.me)}`, () => {
+      return yes(`${t.name}${level < 0 ? ' tunnel' : ''}${decks > 1 ? `, ${decks} decks,` : ''} built: ${Math.round(len)} m${price(cost)}${over >= 1000 ? ` (a bridge over water: $${fmt(over)} of it)` : ''}${victims.length ? `. ${victims.length} building${victims.length > 1 ? 's' : ''} bought out.` : '.'}${land.influence ? ` ${land.influence} influence spent crossing land you do not hold. That stretch is on nobody's land (no upkeep), but it is not a shared road: whoever claims the land may remove it.` : ''}${w.connectHint(cmd.c, cmd.type, plots.me)}`, () => {
         if (ids.some((id) => !net.segs.has(id))) return 'That road has been changed since. Bulldoze it instead.';
         const mine = new Set(ids);
         for (const b of w.buildings.values()) if (b.access && mine.has(b.access.seg)) return 'Buildings have gone up along that road. Bulldoze it instead.';
@@ -196,7 +196,7 @@ export function applyCommand(w: World, cmd: Command): Result {
       const cost = b ? w.buyoutCost([b]) : 0;
       // A highway or ramp you built is yours to remove wherever it runs (it may cross land you do not hold).
       const mine = !!hit && hit.seg.owner === plots.me && (hit.seg.type === 'highway' || hit.seg.type === 'ramp');
-      const err = mine ? null : (hit && plots.shared(at) ? 'That road is shared: nobody owns it, and nobody may remove it.' : null) ?? plots.landError(at) ?? short(cost) ?? plots.downtownFee(at);
+      const err = mine ? null : (hit && plots.shared(at) ? SHARED_ROAD_LOCKED : null) ?? plots.landError(at) ?? short(cost) ?? plots.downtownFee(at);
       if (err) return no(err);
       if (!b) {
         const piece = w.bulldozePiece(hit!.seg, hit!.t), len = cubicLength(net.cubic(piece));

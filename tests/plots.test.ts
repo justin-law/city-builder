@@ -18,7 +18,7 @@ describe('plots', () => {
   it('gives the first plot free, charges more for each one after, and wants new land to touch old land or a shared road', () => {
     const p = new Plots();
     const far = p.at({ x: -3750, y: 2250 }), byRoad = p.at({ x: -3750, y: 250 }), next = p.at({ x: -3750, y: 750 });
-    expect(p.claimError(far)).toMatch(/touch/);
+    expect(p.claimError(far)).toMatch(/border one you hold, or lie along a shared road \(the long avenues .*orange on the map while claiming; roads players build do not count/);
     expect(p.claimCost(byRoad)).toBe(0);
     expect(p.claim(byRoad)).toBeNull();
     expect(p.influence).toBe(INFLUENCE.start);

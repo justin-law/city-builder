@@ -3,7 +3,7 @@ import { zoneWord } from '../world/growth';
 import { setZone, zoneable, zoneNote, zoneOf, ZONE_MAX, ZONE_ORDER, ZONES, zoneSpan, zoneStretch, type ZoneId } from '../world/zoning';
 import { buildRoadGeometry, markingMaterial } from '../render/roadMesh';
 import { toonMaterial } from '../render/toon';
-import { PLOT as PLOT_SIZE, PLOT_CLASSES } from '../world/plots';
+import { PLOT as PLOT_SIZE, PLOT_CLASSES, plotsOnSharedRoads, SHARED_ROAD_LOCKED } from '../world/plots';
 import { laneNote, roundaboutCost, type Command } from '../online/commands';
 import * as THREE from 'three';
 import { LEVEL_H, LEVEL_NAMES, MAX_LEVEL } from '../config';
@@ -517,7 +517,7 @@ export class Tools {
       for (const s of t.segs) this.remote({ t: 'bulldoze', p: net.pointAt(s, 0.5) });
       return;
     }
-    const plots = w.plots, why = (p: V2, road: boolean) => (plots ? (road && plots.shared(p) ? 'That road is shared: nobody owns it, and nobody may remove it.' : null) ?? plots.landError(p) ?? plots.downtownFee(p) : null);
+    const plots = w.plots, why = (p: V2, road: boolean) => (plots ? (road && plots.shared(p) ? SHARED_ROAD_LOCKED : null) ?? plots.landError(p) ?? plots.downtownFee(p) : null);
     const refused: string[] = [];
     const buildings = t.buildings.filter((x) => { const e = why(centreOf(x), false); if (e) refused.push(e); return !e; });
     const segs = t.segs.filter((s) => { const e = why(net.pointAt(s, 0.5), true); if (e) refused.push(e); return !e; });
@@ -1164,7 +1164,7 @@ export class Tools {
           const span = hitRoad ? w.bulldozeSpan(hitRoad.seg, hitRoad.t) : null;
           const at = b ? centreOf(b) : hitRoad && span ? w.net.pointAt(hitRoad.seg, (span[0] + span[1]) / 2) : null;
           if (!at) break;
-          const err = (hitRoad && w.plots.shared(at) ? 'That road is shared: nobody owns it, and nobody may remove it.' : null) ?? w.plots.landError(at) ?? w.plots.downtownFee(at);
+          const err = (hitRoad && w.plots.shared(at) ? SHARED_ROAD_LOCKED : null) ?? w.plots.landError(at) ?? w.plots.downtownFee(at);
           if (err) { this.ev.onMessage(err, true); break; }
         }
         if (b) {
@@ -1724,7 +1724,7 @@ export class Tools {
     const plots = this.world.plots;
     this.hoverPlot = this.tool === 'claim' && plots && this.mouse ? plots.at(this.mouse) : -1;
     if (this.tool === 'claim' && plots) {
-      if (this.hoverPlot < 0) return 'Click a plot to claim it';
+      if (this.hoverPlot < 0) return 'Click a plot to claim it (orange: the shared roads)';
       if (plots.owned.has(this.hoverPlot)) {
         const back = plots.giveUpRefund(this.hoverPlot), gets = back ? `${back} influence back` : 'nothing back for your only plot';
         if (this.givingUp !== this.hoverPlot) { this.givingUp = -1; return `Your land · click to give it up (${gets})`; }
@@ -1733,7 +1733,8 @@ export class Tools {
       const cls = PLOT_CLASSES[plots.classOf(this.hoverPlot)], err = plots.claimError(this.hoverPlot), cost = plots.claimCost(this.hoverPlot);
       const c = plots.corner(this.hoverPlot), PS = PLOT_SIZE, wet = wetShare(c.x + PS / 2, c.y + PS / 2, PS / 2);
       const water = wet > 0.5 ? ' · mostly water: fill it in to build on it, or bridge across' : '';
-      return err ?? `${cls.name} plot · ${cost ? `${cost} influence` : 'free (your first)'} · ${cls.blurb}${water}`;
+      const road = plotsOnSharedRoads().has(this.hoverPlot) ? ' · on a shared road (orange)' : '';
+      return err ?? `${cls.name} plot${road} · ${cost ? `${cost} influence` : 'free (your first)'} · ${cls.blurb}${water}`;
     }
     if (this.tool === 'district') {
       const d = this.districtId === null ? null : this.world.districts.get(this.districtId);
