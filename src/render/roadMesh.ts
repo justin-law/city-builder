@@ -617,6 +617,14 @@ function junctionPlate(m: MeshBuilder, idx: ReturnType<typeof indexNet>, n: NetS
     return;
   }
   const plate = segs.every((o) => o.type === 'highway' || o.type === 'ramp') ? HIGHWAY : ASPHALT;
+  const star = cornerPlate(idx, n, segs);
+  if (star) {
+    for (let k = 0; k < star.length; k++) {
+      const p = star[k], q = star[(k + 1) % star.length];
+      m.tri([n.x, y + 0.01, -n.y], [p[0], y + 0.01, p[1]], [q[0], y + 0.01, q[1]], plate, [0, 1, 0]); // (clockwise in x, -y: the hull's winding)
+    }
+    return;
+  }
   for (let k = 1; k < hull.length - 1; k++) {
     m.tri([hull[0][0], y + 0.01, hull[0][1]], [hull[k + 1][0], y + 0.01, hull[k + 1][1]], [hull[k][0], y + 0.01, hull[k][1]], plate, [0, 1, 0]);
   }
@@ -764,6 +772,41 @@ function disk(m: MeshBuilder, x: number, y2d: number, h: number, r: number, colo
     const a0 = (k / n) * Math.PI * 2, a1 = ((k + 1) / n) * Math.PI * 2;
     m.tri([x, h, -y2d], [x + Math.cos(a0) * r, h, -y2d - Math.sin(a0) * r], [x + Math.cos(a1) * r, h, -y2d - Math.sin(a1) * r], color, [0, 1, 0]);
   }
+}
+
+/**
+ * The plate where ordinary roads meet, as the road ends' corners in order round the node, with the true corner
+ * (where two neighbouring roads' edges cross) put in across a wide gap between them. A convex hull spans that gap
+ * with a straight edge, which paves a wedge of the verge once a road is cut back a long way (as it is where it
+ * leaves another at a narrow angle). Null where the hull will do: other kinds of road, or a gap of half a turn or
+ * more between two roads' corners (the node has to be inside the plate). Points are (x, -y), in order round the node.
+ */
+function cornerPlate(idx: ReturnType<typeof indexNet>, n: NetSnapshot['nodes'][number], segs: NetSnapshot['segs']): number[][] | null {
+  if (segs.length < 3 || !segs.every((s) => s.type === 'street' || s.type === 'avenue' || s.type === 'stroad')) return null;
+  const arms = segs.map((s) => {
+    const sh = segShape(idx, s), atA = s.a === n.id, t = atA ? sh.t0 : sh.t1;
+    const e = bez(sh.full, t), tg = tangent(sh.full, t), d = atA ? tg : { x: -tg.x, y: -tg.y }; // (away from the node)
+    const hw = sh.width / 2, len = Math.hypot(e.x - n.x, e.y - n.y);
+    // left and right of d (anticlockwise, then clockwise)
+    return { e, d, hw, len, ang: Math.atan2(d.y, d.x), l: { x: e.x - d.y * hw, y: e.y + d.x * hw }, r: { x: e.x + d.y * hw, y: e.y - d.x * hw } };
+  }).sort((a, b) => a.ang - b.ang);
+  const out: number[][] = [];
+  for (let k = 0; k < arms.length; k++) {
+    const a = arms[k], b = arms[(k + 1) % arms.length];
+    let gap = b.ang - a.ang;
+    if (gap <= 0) gap += Math.PI * 2;
+    if (gap - Math.atan2(a.hw, a.len) - Math.atan2(b.hw, b.len) >= Math.PI - 0.01) return null; // (between their corners)
+    out.push([a.r.x, -a.r.y], [a.l.x, -a.l.y]);
+    if (gap < (100 * Math.PI) / 180) continue;
+    // a's left edge, b's right edge: n + d·u ± normal·hw; where they cross
+    const pa = { x: n.x - a.d.y * a.hw, y: n.y + a.d.x * a.hw }, pb = { x: n.x + b.d.y * b.hw, y: n.y - b.d.x * b.hw };
+    const den = a.d.x * b.d.y - a.d.y * b.d.x;
+    if (Math.abs(den) < 1e-6) continue;
+    const u = ((pb.x - pa.x) * b.d.y - (pb.y - pa.y) * b.d.x) / den, v = ((pb.x - pa.x) * a.d.y - (pb.y - pa.y) * a.d.x) / den;
+    if (u < 0 || v < 0 || u > a.len || v > b.len) continue;
+    out.push([pa.x + a.d.x * u, -(pa.y + a.d.y * u)]);
+  }
+  return out;
 }
 
 function convexHull(points: number[][]): number[][] {
