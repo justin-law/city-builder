@@ -43,6 +43,11 @@ export type FromServer =
    * sent (`netDelta`, in order); `netCheck` lets the browser make sure it ended up with the server's network.
    */
   | { type: 'world'; full: boolean; netVersion: number; add: Building[]; remove: number[]; routes: BusRoute[];
+      /**
+       * The highest building id in the world as this was sent, and which of `remove` were knocked down (the rest only
+       * left this player's view): buildings that only came into view or left it go up or down without scaffolding or dust.
+       */
+      top?: number; razed?: number[];
       netDelta?: NetDelta[]; netCheck?: number;
       /** Districts and their policies (small: sent whole every time). */
       districts?: ReturnType<Districts['save']>;
@@ -60,9 +65,10 @@ export type FromServer =
   | { type: 'goals'; goals: GoalsView }
   /** Terraforming: discs just filled or dug (`add`), or the whole list (`all`, on arrival and after an undo). */
   | { type: 'terrain'; add?: Stamp[]; all?: Stamp[] }
-  | { type: 'hills'; all: HillStamp[] }
+  /** All the hills (on joining, or after an undo), or the ones a brush has just added. */
+  | { type: 'hills'; all?: HillStamp[]; add?: HillStamp[] }
   /** Planted and cleared foliage: the whole list (on arrival, and whenever it changes). */
-  | { type: 'foliage'; all: FoliageStamp[] }
+  | { type: 'foliage'; all?: FoliageStamp[]; add?: FoliageStamp[] }
   /**
    * Every few seconds: how each road direction is flowing, in the order the lane graph lists them
    * (each segment forwards, then backwards if it is two-way). Speed as a share of the limit, 0-255;

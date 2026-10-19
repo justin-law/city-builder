@@ -327,11 +327,16 @@ function terrainChanged(): void {
   if (shoreMoved) hillMesh.shoreMoved(); // (hills taper at the water's edge)
   murk.update(world.buildings.values());
   trees.update(world.net, world.buildings, `${drawnLots}:${urbanGround.version}`, undefined, bareGround());
-  life.updateWater();
-  freight.update(world.buildings.values(), world.routes); // (ships find their way in again)
+  // Boats and ships find their way round the new shoreline once the brush stops for a moment: working out the
+  // whole map's waterways took 35 ms on New York, at every stamp of a stroke (and hills and woods don't move the shore).
+  if (shoreMoved) {
+    clearTimeout(shoreTimer);
+    shoreTimer = window.setTimeout(() => { life.updateWater(); freight.update(world.buildings.values(), world.routes); view.invalidate(); }, 400);
+  }
   minimap.invalidate();
   view.invalidate();
 }
+let shoreTimer = 0;
 
 // ---- simulation worker
 const worker = new Worker(new URL('./sim/worker.ts', import.meta.url), { type: 'module' });
@@ -483,10 +488,13 @@ let prevBuildings = new Map<number, Building>();
 let prevNet: NetSnapshot | null = null;
 
 /** Play demolition effects for whatever disappeared since the last change (not for loads or new games). */
+/** Online: buildings that only came into view or left it with this change (see Game.streamed): not built, not knocked down. */
+let streamedIn = new Set<number>(), streamedOut = new Set<number>();
 function demolish(snap: NetSnapshot): void {
-  const gone = [...prevBuildings.values()].filter((b) => !world.buildings.has(b.id));
-  constructions.cancel(gone.map((b) => b.id));
-  if (booted) constructions.add([...world.buildings.values()].filter((b) => !prevBuildings.has(b.id)), buildingChunk);
+  const left = [...prevBuildings.values()].filter((b) => !world.buildings.has(b.id)), gone = left.filter((b) => !streamedOut.has(b.id));
+  constructions.cancel(left.map((b) => b.id));
+  if (booted) constructions.add([...world.buildings.values()].filter((b) => !prevBuildings.has(b.id) && !streamedIn.has(b.id)), buildingChunk);
+  streamedIn = new Set(); streamedOut = new Set();
   if (gone.length && gone.length < 300) for (const b of gone) demolitions.add(buildingChunk(b), 'building');
   if (prevNet) {
     const ids = new Set(snap.segs.map((s) => s.id));
@@ -516,6 +524,18 @@ function buildingsKey(): string {
   }
   return `${world.buildings.size}:${sum}:${xor}`;
 }
+/** Rooftop signs, and people on the sidewalks, for the city as it stands (see world.onChange). */
+let sceneryTimer = 0;
+function dressScenery(): void {
+  clearTimeout(sceneryTimer);
+  sceneryTimer = 0;
+  view.scene.remove(signs);
+  disposeTree(signs, false);
+  signs = buildSigns(world.buildings.values());
+  signs.visible = !low;
+  view.scene.add(signs);
+  life.update(world.net.snapshot(), world.buildings.values());
+}
 /** Free the GPU memory of a group of meshes no longer drawn (their materials too, unless they are shared). */
 function disposeTree(o: THREE.Object3D, materials = true): void {
   o.traverse((m) => {
@@ -529,7 +549,7 @@ function disposeTree(o: THREE.Object3D, materials = true): void {
 world.onChange = () => {
   // Rebuild static meshes right away; send the world to the worker (debounced while drawing).
   const snap = world.net.snapshot();
-  if (restoring) { prevBuildings = new Map(world.buildings); prevNet = snap; } // undo: no demolition dust
+  if (restoring) { prevBuildings = new Map(world.buildings); prevNet = snap; streamedIn = new Set(); streamedOut = new Set(); } // undo: no demolition dust
   else demolish(snap);
   if (!restoring && !online) history.record(snapshot(world, snap), booted && !background);
   const t0 = performance.now();
@@ -568,17 +588,16 @@ world.onChange = () => {
     transit = buildTransit(world.routes, world.net);
     view.scene.add(transit);
   }
-  if (lotsMoved) {
-    view.scene.remove(signs);
-    disposeTree(signs, false);
-    signs = buildSigns(world.buildings.values());
-    signs.visible = !low;
-    view.scene.add(signs);
+  if (roadsMoved) {
+    streetlights.update(snap);
+    dressScenery();
+    forgetUnusedSamples(); // (after a pass over every road: the samples of roads that are gone)
+  } else if (lotsMoved && !sceneryTimer) {
+    // Only buildings changed (online, as the view moves, they come in every few hundred milliseconds): the signs and
+    // the people on the sidewalks follow at most twice a second, not with every batch.
+    sceneryTimer = window.setTimeout(() => { sceneryTimer = 0; dressScenery(); view.invalidate(); }, 500);
   }
-  if (roadsMoved) streetlights.update(snap);
-  if (roadsMoved || lotsMoved) life.update(snap, world.buildings.values());
   freight.update(world.buildings.values(), world.routes);
-  forgetUnusedSamples();
   drawDistricts();
   overlayStale = true;
   drawTraffic();
@@ -802,6 +821,7 @@ if (mode === 'online') {
       if (mapView === 'parking') drawParking();
     },
     quietly: (apply) => { restoring = true; apply(); restoring = false; }, // no demolition dust for the city appearing
+    streamed: (arrived, left) => { streamedIn = arrived; streamedOut = left; },
   });
 }
 else if (slot) {
@@ -867,6 +887,8 @@ if (!online) {
 }
 view.updateCamera();
 booted = true;
+// From now on new chunks of scenery are built a few a frame (see ChunkLayer.budgetMs), not all in one long frame.
+roads.budgetMs = lots.budgetMs = 6;
 soloGoals(false);
 history.reset(snapshot(world));
 document.body.classList.remove('booting');
@@ -967,12 +989,26 @@ function drawTransitLines(): void {
 
 // ---- frame loop: render only when the camera, scenery or cars changed
 let last = performance.now(), frames = 0, fpsT = last, fps = 0, mainMs = 0, hudT = 0;
+/**
+ * The time between one turn of the frame loop and the next, over the last few hundred: for the frame rate counter, the
+ * slowest 1% of them. The loop turns at the screen's rate whether or not there is anything to draw, so a long gap is
+ * the page held up (a stutter), not the city standing still.
+ */
+const frameTimes = new Float32Array(400);
+let frameAt = 0;
+function slowFrameMs(): number {
+  const n = Math.min(frameAt, frameTimes.length);
+  if (!n) return 0;
+  const list = Array.from(frameTimes.subarray(0, n)).sort((a, b) => a - b);
+  return list[Math.min(n - 1, Math.floor(n * 0.99))];
+}
 const sunAt = new THREE.Vector3();
 let carsAt = 0;
 function frame(now: number) {
   const t0 = performance.now();
   tools.update(now - last);
   const fading = fadeMute(now - last), turning = view.animate(now - last) || fading, dt = now - last;
+  frameTimes[frameAt++ % frameTimes.length] = dt;
   drawZones(tools.tool === 'zone' || hud.zoneView);
   drawTransitLines();
   drawDistricts();
@@ -988,6 +1024,7 @@ function frame(now: number) {
   const far = view.metresPerPixel > 5; // (lane lines and ground shadows are under a pixel: fewer draws over a big map)
   if (roads.far(far || low) || lots.far(far || low)) view.invalidate(); // (Low: no lane lines, as from far away)
   if (LAZY && nearView()) view.invalidate();
+  if (roads.pump(4) || lots.pump(4)) view.invalidate();
   if (trees.frame(view)) view.invalidate(); // plants the tiles coming into view and picks the detail for this zoom
   if (daylight.update(clockNow(), view.post.uniforms, view.renderer)) view.invalidate();
   if (SHADOW.uLight.value.distanceToSquared(sunAt) > 1e-5) { sunAt.copy(SHADOW.uLight.value); roads.sun(sunAt); lots.sun(sunAt); } // (the shadows' bounds follow the sun)
@@ -1001,13 +1038,16 @@ function frame(now: number) {
   // Cars moving on their own are drawn at most about 60 times a second (a 144 Hz screen drew every frame of the
   // whole city for them); the camera moving, a turn, dust and scaffolding still draw every frame.
   const carsDue = moving && now >= carsAt - 2;
-  if (view.frame(carsDue || wrecking || building || turning)) { frames++; if (carsDue) carsAt = Math.max(carsAt + 1000 / 60, now - 1000 / 60); }
+  if (view.frame(carsDue || wrecking || building || turning)) {
+    frames++;
+    if (carsDue) carsAt = Math.max(carsAt + 1000 / 60, now - 1000 / 60);
+  }
   mainMs = mainMs * 0.95 + (performance.now() - t0) * 0.05;
   if (now - fpsT > 1000) { fps = (frames * 1000) / (now - fpsT); frames = 0; fpsT = now; }
   if (now - hudT > 250) {
     hudT = now;
     const info = view.renderer.info.render;
-    hud.update({ fps, mainMs, simMs, calls: info.calls, tris: info.triangles });
+    hud.update({ fps, slowMs: slowFrameMs(), mainMs, simMs, calls: info.calls, tris: info.triangles });
     drawField();
     minimap.draw();
   }
@@ -1015,4 +1055,4 @@ function frame(now: number) {
 }
 requestAnimationFrame(frame);
 
-Object.assign(window, { game: { world, view, tools, cars, buses, trucks, water, waterMesh, hillMesh, drawPlots, drawZones, rebuilt, roads, lots, worker, hud, signals, trees, demolitions, constructions, minimap, daylight, streetlights, life, freight } });
+Object.assign(window, { game: { world, view, terrainChanged, tools, cars, buses, trucks, water, waterMesh, hillMesh, drawPlots, drawZones, rebuilt, roads, lots, worker, hud, signals, trees, demolitions, constructions, minimap, daylight, streetlights, life, freight } });

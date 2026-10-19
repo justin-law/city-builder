@@ -238,6 +238,10 @@ button.on .sw { box-shadow: 0 0 0 1.5px rgba(255, 255, 255, 0.85); }
 /* Small things */
 #perf { left: 10px; bottom: 10px; padding: 5px 11px; font: 600 11px ui-monospace, monospace; color: var(--muted); border-radius: 12px; background: rgba(251, 248, 241, 0.82); box-shadow: 0 2px 8px rgba(54, 66, 112, 0.14); display: none; z-index: 6; }
 body.perf #perf { display: block; }
+#perf b { color: inherit; }
+body.perf #perf { bottom: 104px; z-index: 30; } /* (above the dock) */
+/* (a phone: the frame rate alone, just above the dock) */
+@media (max-width: 700px) { body.perf #perf { bottom: calc(80px + env(safe-area-inset-bottom)); left: 6px; padding: 3px 8px; font-size: 10px; } #perf .more { display: none; } }
 #toast { position: fixed; left: 50%; top: 64px; transform: translate(-50%, -6px); background: var(--paper); padding: 9px 16px 9px 14px; border-radius: 14px; opacity: 0;
   transition: opacity 0.2s, transform 0.2s; pointer-events: none; box-shadow: var(--shadow); max-width: min(520px, calc(100vw - 24px)); font-weight: 700; z-index: 7; }
 #toast::before { content: ''; display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: var(--leaf); margin-right: 9px; }

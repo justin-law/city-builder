@@ -303,18 +303,10 @@ export function buildLaneGraph(net: NetSnapshot): LaneGraph {
       for (const { ex, pairs, ringEntry } of plan) {
         for (const [i, j] of pairs) {
           const src = ein.lanes[i], dst = ex.eo.lanes[j];
-          const c = connectionCurve(laneEnd(src), laneStart(dst), ex.kind === 'u');
-          const pts: Pt[] = [];
-          const steps = Math.max(4, Math.ceil(dist(c.p0, c.p3) / 2));
-          const he = laneEnd(src).h, hs = laneStart(dst).h;
-          for (let k = 0; k <= steps; k++) {
-            const q = bez(c, k / steps);
-            pts.push({ x: q.x, y: q.y, h: he + (hs - he) * (k / steps) });
-          }
-          const r = resample(pts);
+          const r = connection(pieces[src], pieces[dst], ex.kind === 'u', 4);
           const speedLimit = Math.min(pieces[src].speed, pieces[dst].speed);
           const conn = addPiece({
-            kind: 1, edge: -1, lane: -1, len: Math.max(0.5, r.len), x: r.x, y: r.y, h: r.h, speed: Math.min(speedLimit, curveSpeed(r.x, r.y)), out: [], from: src, to: dst, conflicts: [],
+            kind: 1, edge: -1, lane: -1, len: Math.max(0.5, r.len), x: r.x, y: r.y, h: r.h, speed: Math.min(speedLimit, r.speed), out: [], from: src, to: dst, conflicts: [],
             junction: jid, prio: rank * 4 + MOVE_BONUS[ex.kind], phase, merge: false,
             ringEntry,
           });
@@ -330,7 +322,7 @@ export function buildLaneGraph(net: NetSnapshot): LaneGraph {
         const pa = pieces[nodeConns[a]], pb = pieces[nodeConns[b]];
         if (pa.from === pb.from) continue; // diverging from one lane never conflicts
         const same = pa.to === pb.to;
-        if (same || pathsCross(pa, pb)) {
+        if (same || crosses(pa, pb)) {
           pa.conflicts.push(pb.id);
           pb.conflicts.push(pa.id);
           // Zip merges accept short gaps; roundabout entries yield properly.
@@ -348,13 +340,9 @@ export function buildLaneGraph(net: NetSnapshot): LaneGraph {
     const jid = junctions.indexOf(J), nOut = eo.lanes.length, made: Piece[] = [];
     for (let i = 0; i < ein.lanes.length; i++) {
       const src = ein.lanes[i], dst = eo.lanes[Math.min(i, nOut - 1)];
-      const e0 = laneEnd(src), s0 = laneStart(dst);
-      const c = connectionCurve(e0, s0, true), steps = Math.max(8, Math.ceil(dist(c.p0, c.p3) / 2));
-      const pts: Pt[] = [];
-      for (let k = 0; k <= steps; k++) { const q = bez(c, k / steps); pts.push({ x: q.x, y: q.y, h: e0.h + (s0.h - e0.h) * (k / steps) }); }
-      const r = resample(pts);
+      const r = connection(pieces[src], pieces[dst], true, 8);
       const conn = addPiece({
-        kind: 1, edge: -1, lane: -1, len: Math.max(0.5, r.len), x: r.x, y: r.y, h: r.h, speed: Math.min(pieces[src].speed, curveSpeed(r.x, r.y)), out: [], from: src, to: dst, conflicts: [],
+        kind: 1, edge: -1, lane: -1, len: Math.max(0.5, r.len), x: r.x, y: r.y, h: r.h, speed: Math.min(pieces[src].speed, r.speed), out: [], from: src, to: dst, conflicts: [],
         junction: jid, prio: MOVE_BONUS.u, phase: 0, merge: false, ringEntry: false, uturn: true,
       });
       pieces[src].out.push(conn.id);
@@ -366,6 +354,40 @@ export function buildLaneGraph(net: NetSnapshot): LaneGraph {
     ein.out.push(eo.id);
   }
   return { pieces, edges, segEdges, shapes, junctions };
+}
+
+/**
+ * The paths through junctions, kept from one build of the lane graph to the next (as the lanes along roads are, in
+ * laneCache): a path depends only on the lane it leaves and the lane it joins, and an unchanged road keeps its very
+ * lanes (the same arrays of points) from one build to the next, so after an edit only the junctions the edit reached
+ * are worked out again. (Rebuilding every junction's paths, and checking every pair of them for crossings, was most
+ * of the time a server took to take in one new road on New York.) Kept by the lanes themselves: forgotten with them.
+ */
+type Path = { x: Float32Array; y: Float32Array; h: Float32Array; len: number; speed: number };
+const connCache = new WeakMap<Float32Array, WeakMap<Float32Array, Map<number, Path>>>();
+function connection(from: Piece, to: Piece, uTurn: boolean, minSteps: number): Path {
+  const byTo = connCache.get(from.x) ?? connCache.set(from.x, new WeakMap()).get(from.x)!;
+  const kinds = byTo.get(to.x) ?? byTo.set(to.x, new Map()).get(to.x)!, kind = (uTurn ? 1000 : 0) + minSteps;
+  let r = kinds.get(kind);
+  if (!r) {
+    const n = from.x.length - 1;
+    const e = { x: from.x[n], y: from.y[n], h: from.h[n], dx: from.x[n] - from.x[n - 1], dy: from.y[n] - from.y[n - 1] };
+    const s = { x: to.x[0], y: to.y[0], h: to.h[0], dx: to.x[1] - to.x[0], dy: to.y[1] - to.y[0] };
+    const c = connectionCurve(e, s, uTurn), steps = Math.max(minSteps, Math.ceil(dist(c.p0, c.p3) / 2));
+    const pts: Pt[] = [];
+    for (let k = 0; k <= steps; k++) { const q = bez(c, k / steps); pts.push({ x: q.x, y: q.y, h: e.h + (s.h - e.h) * (k / steps) }); }
+    const q = resample(pts);
+    kinds.set(kind, (r = { ...q, speed: curveSpeed(q.x, q.y) }));
+  }
+  return r;
+}
+/** Do two paths cross? Kept by the paths' own points, which are the same arrays from one build to the next (see connection). */
+const crossCache = new WeakMap<Float32Array, WeakMap<Float32Array, boolean>>();
+function crosses(a: Piece, b: Piece): boolean {
+  const byB = crossCache.get(a.x) ?? crossCache.set(a.x, new WeakMap()).get(a.x)!;
+  let hit = byB.get(b.x);
+  if (hit === undefined) byB.set(b.x, (hit = pathsCross(a, b)));
+  return hit;
 }
 
 /** Segment types of the network being built (a lookup by id, set at the start of buildLaneGraph). */
