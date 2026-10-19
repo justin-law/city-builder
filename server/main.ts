@@ -20,7 +20,7 @@ import http from 'node:http';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import { WebSocketServer, type WebSocket } from 'ws';
-import { MAP_HALF, SIM_DT, TICK_MS } from '../src/config';
+import { GROWTH_PULSE, MAP_HALF, ONLINE_GROWTH, SIM_DT, TICK_MS } from '../src/config';
 import { applyCommand } from '../src/online/commands';
 import { ROAD_TYPES } from '../src/net/roadTypes';
 import { randomBytes } from 'node:crypto';
@@ -383,8 +383,8 @@ function sendRegion(c: Client): void {
 }
 world.economy.onDay = () => save();
 
-/** Between the hourly rounds, zoned land fills a little every ten game minutes (40 real seconds). */
-const PULSE = 600;
+/** Between the hourly rounds, zoned land fills a little every few game minutes (config.ts GROWTH_PULSE). */
+const PULSE = GROWTH_PULSE;
 let lastPulse = -1;
 function pulse(): void {
   const k = Math.floor(sim.gameTime / PULSE);
@@ -394,7 +394,7 @@ function pulse(): void {
   if (first) { world.growth.refreshDemand(sim.stats().drivers); return; } // the meters are right from the first second
   const segVolume = segVolumes(sim);
   const s = sim.stats(), before = world.buildingsKey();
-  const news = world.growth.pulse({ drivers: s.drivers, employed: s.employed, approval: world.economy.approval, segVolume }, PULSE / 3600);
+  const news = world.growth.pulse({ drivers: s.drivers, employed: s.employed, approval: world.economy.approval, segVolume }, (ONLINE_GROWTH * PULSE) / 3600);
   if (world.buildingsKey() !== before) world.commit();
   for (const text of news) all({ type: 'news', text });
 }

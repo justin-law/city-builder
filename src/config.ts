@@ -32,6 +32,12 @@ export const SIM_DT = 0.1; // simulated seconds per step
 export const TICK_MS = 100; // real ms between worker ticks at 1× speed
 /** The day clock runs this many times faster than the cars drive. */
 export const CLOCK_SCALE = 15;
+/**
+ * Online, zoned land fills in a pulse every this many game seconds (200: every 13 real seconds), and each pulse
+ * builds ONLINE_GROWTH times its share of an hour's homes, offices and industry: a player who zones a street sees
+ * it start to fill within seconds, and fill about three times faster than it did with a pulse every ten game minutes.
+ */
+export const GROWTH_PULSE = 200, ONLINE_GROWTH = 3;
 export const DAY_START = 6 * 3600; // a new game starts at 06:00
 
 // Vehicles
