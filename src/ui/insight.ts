@@ -216,7 +216,6 @@ export function fieldLegend(world: World, view: FieldView): Legend {
         + ' Homes in the nearer half of the reach get all the points, and fewer from there out. Green is fully covered.',
     };
   }
-  const L = world.living;
   return {
     title: 'Power, water, waste and sewage',
     rows: (Object.keys(UTILITIES) as Utility[]).map((u) => ({
