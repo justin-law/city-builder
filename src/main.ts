@@ -44,6 +44,7 @@ import { nextTheme } from './render/themes';
 import { parkedById } from './sim/report';
 import type { FromWorker, ToWorker } from './sim/worker';
 import { Hud, saveRow } from './ui/hud';
+import { ridesPerDay } from './ui/hudData';
 import { townColor, type MapView } from './ui/towns';
 import { buildFieldOverlay, fieldLegend, isFieldView } from './ui/insight';
 import type { Blame } from './world/living';
@@ -171,7 +172,7 @@ function setMapView(v: MapView): void {
   hud.zoneView = v === 'zones';
   hud.legend = null;
   if (v === 'pollution' || v === 'pollutionBy' || v === 'ground' || v === 'noise') world.living.survey(segVolumes(), v === 'pollutionBy' ? blame() : undefined);
-  if (isFieldView(v)) world.living.survey(segVolumes()); // (online the server keeps the books: bring the air and the utilities up to date here)
+  if (isFieldView(v) && v !== 'density') world.living.survey(segVolumes()); // (online the server keeps the books: bring the air and the utilities up to date here)
   drawSmog();
   drawField(true);
   drawTraffic();
@@ -397,7 +398,7 @@ worker.onmessage = (e: MessageEvent<FromWorker>) => {
     hud.parked = parkedById(m.buildingIds, m.occupancy);
     hud.edgeRatio = m.edgeRatio;
     hud.edgeVol = m.edgeVol;
-    hud.lineRides = new Map(Array.from(m.lineIds, (id, k) => [id, m.lineRides[k]]));
+    hud.lineRides = new Map(Array.from(m.lineIds, (id, k) => [id, { day: m.lineRidesDay[k], today: m.lineRidesToday[k] }]));
     hud.jDelay = m.jDelay;
     hud.jQueue = m.jQueue;
     if (world.career) world.economy.earn(world.career.collectTolls(m.stats.hwMetres), 'tolls');
@@ -892,7 +893,7 @@ function drawTransitLines(): void {
   if (all) {
     const MD = (r: { tram?: boolean; metro?: boolean }) => (r.metro ? 'subway' : r.tram ? 'tram' : 'bus');
     hud.fieldLegend = world.routes.length
-      ? { title: 'Transit lines', rows: world.routes.map((r) => ({ color: r.color, label: `${r.name} (${MD(r)})`, figure: `${(hud.lineRides.get(r.id) ?? 0).toLocaleString()} rides` })), note: 'Click a line\'s stop to pick it out.' }
+      ? { title: 'Transit lines', rows: world.routes.map((r) => ({ color: r.color, label: `${r.name} (${MD(r)})`, figure: `${ridesPerDay(hud.lineRides.get(r.id))} rides/day` })), note: 'Click a line\'s stop to pick it out.' }
       : { title: 'Transit lines', rows: [], note: 'No lines yet: open Transit in the dock to start a bus route, a tram line or a subway.' };
   }
   if (key === transitKey) return;
