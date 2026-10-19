@@ -9,6 +9,7 @@ import { buildBridge, girderDepth } from './bridgeMesh';
 import { chunkOf, mix, type ChunkPart } from './chunks';
 import { crown } from './foliage';
 import { PORTAL_H } from '../net/bridges';
+import { ZONE_DEPTH } from '../world/zoning';
 import { LOOK, MUTE_GLSL } from './toon';
 
 /** A link between decks: a warm surface and pale rails, to tell it from the decks round it. */
@@ -902,8 +903,8 @@ export class TrafficOverlay {
 }
 
 /**
- * Zoning overlay: a coloured strip along each zoned side of a road, just past
- * the sidewalk (where the lots start), drawn translucent over everything.
+ * Zoning overlay: a coloured band along each zoned side of a road, from just
+ * past the sidewalk back about a lot's depth, drawn translucent over everything.
  */
 export function buildZoneGeometry(net: NetSnapshot, colors: Record<string, string>): THREE.BufferGeometry {
   const idx = indexNet(net);
@@ -914,7 +915,7 @@ export function buildZoneGeometry(net: NetSnapshot, colors: Record<string, strin
     const pts = sampleShape(sh, 4), hw = sh.width / 2;
     for (const [side, z] of [[1, s.zones.r], [-1, s.zones.l]] as const) {
       if (!z || !colors[z]) continue;
-      const o0 = side * (hw + 2.2), o1 = side * (hw + 9), o2 = side * (hw + 9.8);
+      const o0 = side * (hw + 2.2), o1 = side * (hw + 2.2 + ZONE_DEPTH), o2 = side * (hw + 3 + ZONE_DEPTH);
       ribbon(m, pts, Math.min(o0, o1), Math.max(o0, o1), colors[z], 0.3);
       // A dark edge so the strip reads even on grass of a similar colour.
       const dark = '#' + new THREE.Color(colors[z]).multiplyScalar(0.35).getHexString();

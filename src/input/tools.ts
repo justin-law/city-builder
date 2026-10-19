@@ -1,6 +1,6 @@
 import { toolKey } from '../world/unlocks';
 import { zoneWord } from '../world/growth';
-import { setZone, zoneable, zoneNote, zoneOf, ZONE_MAX, ZONE_ORDER, ZONES, zoneSpan, zoneStretch, type ZoneId } from '../world/zoning';
+import { setZone, zoneable, zoneNote, zoneOf, ZONE_DEPTH, ZONE_MAX, ZONE_ORDER, ZONES, zoneSpan, zoneStretch, type ZoneId } from '../world/zoning';
 import { buildRoadGeometry, markingMaterial } from '../render/roadMesh';
 import { toonMaterial } from '../render/toon';
 import { PLOT as PLOT_SIZE, PLOT_CLASSES, plotsOnSharedRoads, SHARED_ROAD_LOCKED } from '../world/plots';
@@ -505,7 +505,7 @@ export class Tools {
     const t = this.areaTargets(b), net = this.world.net;
     const color = this.tool === 'bulldoze' ? BAD : this.tool === 'zone' ? (this.zoneType === 'none' ? BAD : parseInt(ZONES[this.zoneType].color.slice(1), 16)) : HILITE;
     for (const x of t.buildings) this.lot(x, color);
-    for (const s of t.segs) this.ribbon(net.cubic(s), net.halfWidth(s) * 2 + (this.tool === 'zone' ? 30 : 2), 0, color, s);
+    for (const s of t.segs) this.ribbon(net.cubic(s), net.halfWidth(s) * 2 + (this.tool === 'zone' ? 2 * (ZONE_DEPTH + 2.2) : 2), 0, color, s);
     for (const n of t.nodes) this.marker(n, Math.max(0, n.level) * LEVEL_H, color, 12);
   }
 
@@ -1629,7 +1629,7 @@ export class Tools {
         const [t0, t1] = zoneSpan(w.net, tgt.seg, tgt.hit.t), whole = w.net.cubic(tgt.seg), upTo = t1 < 1 ? split(whole, t1)[0] : whole;
         const c = t0 > 0 ? split(upTo, t0 / t1)[1] : upTo, hw = w.net.halfWidth(tgt.seg);
         const color = this.zoneType === 'none' ? BAD : parseInt(ZONES[this.zoneType].color.slice(1), 16);
-        for (const side of tgt.side === 0 ? [1, -1] : [tgt.side]) this.ribbon(offsetCubic(c, side * (hw + 9)), 14, 0, color);
+        for (const side of tgt.side === 0 ? [1, -1] : [tgt.side]) this.ribbon(offsetCubic(c, side * (hw + 2.2 + ZONE_DEPTH / 2)), ZONE_DEPTH, 0, color);
       }
       return;
     }

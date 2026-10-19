@@ -36,6 +36,9 @@ export function zoneOf(s: RSeg, side: 1 | -1): ZoneId | undefined {
   return (side === 1 ? s.zones?.r : s.zones?.l) as ZoneId | undefined;
 }
 
+/** How deep the zone colour reaches back from the sidewalk (m): about a lot's depth (a house lot is 32 m), so it reads as the land that will be built on. */
+export const ZONE_DEPTH = 30;
+
 /** About the most frontage one stroke of zoning covers (m): a longer road is zoned a stretch at a time. */
 export const ZONE_MAX = 200;
 
