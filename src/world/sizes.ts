@@ -28,12 +28,13 @@ export const sizedLot = (w: number, d: number, size: SizeId) => ({ w: w * SIZES[
  * - 'floors' (the default): usable floor area, each building's footprint times its storeys (height / STOREY);
  * - 'shed': the same, but a shed, a hall or a plant is one storey however tall it is (a warehouse's height is
  *   racking, not floors);
- * - 'land': the land itself (a park, a cemetery, a solar farm, a car park: what they hold is ground, not floors).
+ * - 'land': the land itself (a park, a cemetery, a solar farm, a car park, the basins of a water works: what they hold is ground, not floors).
  */
 const MEASURE: Partial<Record<BuildingKind, 'shed' | 'land'>> = {
   park: 'land', cemetery: 'land', sportsfield: 'land', wind: 'land', solar: 'land', parking: 'land', parkinglarge: 'land', farm: 'land', landfill: 'land', amusement: 'land',
+  waterworks: 'land', sewage: 'land', railyard: 'land', seaport: 'land', // (their work is done in the open: basins, sidings, container yards)
   warehouse: 'shed', factory: 'shed', megamart: 'shed', strip: 'shed', datacenter: 'shed', cinema: 'shed', gas: 'shed', burger: 'shed', mine: 'shed', forestry: 'shed',
-  railyard: 'shed', seaport: 'shed', airport: 'shed', power: 'shed', waterworks: 'shed', sewage: 'shed', recycling: 'shed', incinerator: 'shed', hydro: 'shed',
+  airport: 'shed', power: 'shed', recycling: 'shed', incinerator: 'shed', hydro: 'shed',
 };
 export const measureOf = (kind: BuildingKind) => MEASURE[kind] ?? 'floors';
 /** Height of a storey, metres. */
@@ -60,23 +61,31 @@ export function capacityMeasure(b: Building): number {
   return measureOf(b.kind) === 'land' ? b.w * b.d : floorArea(b);
 }
 
+/** A kind's standard building on average (over many looks): its measure, and the jobs and homes it holds. */
+export interface Standard { measure: number; jobs: number; households: number; w: number; d: number }
+
+/** Average a kind's standard buildings (laid out at medium, one per look) into its Standard. */
+export function averageOf(list: Building[]): Standard {
+  const n = list.length, sum = (f: (b: Building) => number) => list.reduce((m, b) => m + f(b), 0) / n;
+  return { measure: sum(capacityMeasure), jobs: sum((b) => b.jobs), households: sum((b) => b.households), w: list[0].w, d: list[0].d };
+}
+
 /**
- * How much a building holds against the standard building of its kind with the same look (`ref`, laid out
- * at medium from the same seed): its measure over the standard one's. Each kind's density (floor area per
- * job or home, per household of power or school place) is the standard building's, so the standard building
- * holds exactly what it always has and a bigger one holds what its floors hold: a sprawling low complex can
- * hold less than a compact tall one on a smaller lot.
+ * How much a building holds against its kind's standard building on average (`std`): its measure over the
+ * standard one's. So each kind has one density (floor area per job or home, per household of power, per
+ * school place), the standard buildings' own: a bigger building holds what its floors hold, and a sprawling
+ * low complex can hold less than a compact tall one on a smaller lot. (On average, not against the standard
+ * building with the same look: some looks of a downtown lot are a parking garage, with 15 jobs.)
  */
-export function capacityScale(b: Building, ref: Building): number {
-  const m = capacityMeasure(ref);
-  return m > 0 ? capacityMeasure(b) / m : (b.w * b.d) / (ref.w * ref.d);
+export function capacityScale(b: Building, std: Standard): number {
+  return std.measure > 0 ? capacityMeasure(b) / std.measure : (b.w * b.d) / (std.w * std.d);
 }
 
 /** Give a sized building what its floors hold (see capacityScale), and remember the scale for what it supplies. */
-export function applyCapacity(b: Building, ref: Building): void {
-  const s = capacityScale(b, ref);
-  b.jobs = ref.jobs && Math.max(1, Math.round(ref.jobs * s));
-  b.households = ref.households && Math.max(1, Math.round(ref.households * s));
+export function applyCapacity(b: Building, std: Standard): void {
+  const s = capacityScale(b, std);
+  b.jobs = std.jobs && Math.max(1, Math.round(std.jobs * s));
+  b.households = std.households && Math.max(1, Math.round(std.households * s));
   b.scale = Math.round(s * 1000) / 1000;
 }
 
