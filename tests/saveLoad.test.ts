@@ -69,7 +69,7 @@ describe('save and load, for every kind of world', () => {
     }, 120_000);
   }
 
-  it("keeps a copy of an online player's region to play alone: their plots stay theirs", () => {
+  it("keeps a region's plots with whoever holds them", () => {
     const w = new World();
     buildRegion(w);
     const plots = w.plots!;

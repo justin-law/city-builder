@@ -885,7 +885,7 @@ export class Hud {
   /**
    * The menu (Esc). One short list; saving, loading, starting over and the
    * options each have a page of their own behind it. Online the world is the
-   * server's: a copy of it can be saved here to play alone, and loading a city leaves the region.
+   * server's: it is not saved here, and loading a city leaves the region.
    */
   async newGameMenu(page: Hud['menuPage'] = 'main'): Promise<void> {
     this.menuPage = page;
@@ -907,8 +907,7 @@ export class Hud {
         <button data-page="save"><b>Save</b><span>Keep this city in this browser, under a name.</span></button>
         <button data-page="load"><b>Load</b><span>A city saved in this browser, or from a file.</span></button>
         <button data-page="new"><b>New game</b><span>Sandbox, Model City, the career, New York or a blank map.</span></button>`}
-        ${online ? `<button data-page="save"><b>Save a copy</b><span>The region as it stands, kept in this browser to play alone. Your town online carries on as it is.</span></button>
-        <button data-page="load"><b>Load</b><span>A city saved in this browser, or from a file. You leave the region.</span></button>` : ''}
+        ${online ? `<button data-page="load"><b>Load</b><span>A city saved in this browser, or from a file. You leave the region.</span></button>` : ''}
       </div>${back}`;
     } else if (page === 'load') {
       const saves = (await this.listSaves?.().catch(() => [])) ?? [];
@@ -916,13 +915,13 @@ export class Hud {
       card.innerHTML = `<h2>Load</h2><p>${online ? 'Loading a city leaves the region; your town there carries on.' : 'The city you are playing is lost unless you save it first.'}</p><div class="modes">
         ${loads || '<p>Nothing saved in this browser yet.</p>'}
         <label class="file"><b>From a file</b><span>A city exported earlier as a .json file.</span><input type="file" id="importFile" accept=".json,application/json"></label>
-        <button data-export><b>Export this city to a file</b><span>Download it as a .json file, to keep or to move to another browser.</span></button>
+        ${online ? '' : '<button data-export><b>Export this city to a file</b><span>Download it as a .json file, to keep or to move to another browser.</span></button>'}
       </div>${back.replace('"main"', '"options"')}`;
-    } else if (page === 'save') {
+    } else if (page === 'save' && !online) {
       // A name for a new save, or one of the cities saved under a name to save over.
       const named = ((await this.listSaves?.().catch(() => [])) ?? []).filter((s) => !(s.slot in AUTO_SLOTS));
       const cur = this.current && named.some((s) => s.slot === this.current!.slot) ? this.current : null;
-      card.innerHTML = `<h2>${online ? 'Save a copy' : 'Save'}</h2><div class="modes">
+      card.innerHTML = `<h2>Save</h2><div class="modes">
         ${cur ? `<button data-save="${attr(cur.slot)}" data-name="${attr(cur.name)}" class="on"><b>Save "${html(cur.name)}"</b><span>Over its last save in this browser.</span></button>` : ''}
         <label class="file"><b>Save as a new city</b><span>Its name:</span>
           <input type="text" id="saveName" maxlength="60" value="${attr(this.suggestName?.() ?? '')}" style="display:block;width:100%;box-sizing:border-box;margin:6px 0;font:inherit;padding:4px 6px">

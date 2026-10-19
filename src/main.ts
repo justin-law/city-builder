@@ -447,7 +447,7 @@ world.economy.onHour = (h) => {
   scenarioTick(true);
 };
 world.economy.onDay = (l) => {
-  putSave('autosave', toSave(world, mode, clockNow())).catch(() => {});
+  if (!online) putSave('autosave', toSave(world, mode, clockNow())).catch(() => {}); // (online the world is the server's, and is not saved here)
   const n = l.property + l.sales + l.fuel + l.deals - l.upkeep - l.construction - l.buyouts;
   hud.news(`Day closed: ${n >= 0 ? 'surplus' : 'deficit'} of $${Math.abs(Math.round(n)).toLocaleString()}. Upkeep alone was $${Math.round(l.upkeep).toLocaleString()}.`);
 };
@@ -810,24 +810,25 @@ document.body.classList.remove('booting');
 boot.classList.add('gone');
 setTimeout(() => boot.remove(), 600);
 
-/** Online, a copy of the region is kept to play alone, as The Region (on whichever map the server is). */
-const saveMode = () => (online ? 'region' : mode);
+// Online the world is the server's: it is not saved, or exported, in a player's browser.
 hud.saveGame = async (s, name) => {
-  const slot = s ?? newSlot(), d = toSave(world, saveMode(), clockNow());
+  if (online) throw new Error('the online region is saved on the server, not in this browser');
+  const slot = s ?? newSlot(), d = toSave(world, mode, clockNow());
   d.name = name;
   await putSave(slot, d);
-  if (!online) hud.current = { slot, name };
+  hud.current = { slot, name };
 };
 hud.listSaves = listSaves;
 hud.deleteSave = deleteSave;
-hud.suggestName = () => `${(world.scenario && !online && scenarioById(world.scenario.id)?.name) || worldName(saveMode(), mapId())}, day ${Math.floor(clockNow() / 86400) + 1}`;
+hud.suggestName = () => `${(world.scenario && scenarioById(world.scenario.id)?.name) || worldName(mode, mapId())}, day ${Math.floor(clockNow() / 86400) + 1}`;
 hud.exportGame = () => {
-  const d = toSave(world, saveMode(), clockNow());
+  if (online) return;
+  const d = toSave(world, mode, clockNow());
   if (hud.current) d.name = hud.current.name;
   const blob = new Blob([JSON.stringify(d)], { type: 'application/json' });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
-  a.download = `${(hud.current?.name ?? `one-more-lane-${saveMode()}-day${Math.floor(clockNow() / 86400) + 1}`).replace(/[\\/:*?"<>|]+/g, '-')}.json`;
+  a.download = `${(hud.current?.name ?? `one-more-lane-${mode}-day${Math.floor(clockNow() / 86400) + 1}`).replace(/[\\/:*?"<>|]+/g, '-')}.json`;
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 };
