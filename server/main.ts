@@ -501,7 +501,9 @@ function tickBody(): void {
     sim.buildings.forEach((b, k) => { if (misses[k] >= 0.1) miss.push(b.id, Math.round(misses[k] * 10)); });
     for (const c of clients) if (c.view) send(c, { type: 'parking', miss });
   }
-  for (const c of clients) if (c.view) send(c, { type: 'tick', stats, approval: world.economy.approval, mood: world.economy.mood(), demand: world.growth.demand, influence: plots.as(c.id).influence, lights, money: { cash: plots.cash, hour: hourly(treasury.flowOf(c.id)) } });
+  // The utilities and schooling of the whole region: each player has only the buildings near them to count.
+  const books = { utilities: world.living.utilities, education: world.living.education };
+  for (const c of clients) if (c.view) send(c, { type: 'tick', stats, approval: world.economy.approval, mood: world.economy.mood(), demand: world.growth.demand, influence: plots.as(c.id).influence, lights, money: { cash: plots.cash, hour: hourly(treasury.flowOf(c.id)) }, books });
 }
 let booksAt = { clock: -1, real: 0 };
 /** Cars on each road by the town they live in (edges x groups, decaying), and each building's group. */

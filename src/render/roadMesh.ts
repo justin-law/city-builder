@@ -210,7 +210,7 @@ function rampContext(net: NetSnapshot, idx: ReturnType<typeof indexNet>, s: NetS
       if (!throughRoad(idx, n)?.includes(s)) continue;
       const q = idx.nodes.get(n)!, tg = tangent(c, n === s.a ? 0 : 1);
       for (const r of idx.segsAt.get(n) ?? []) {
-        if (r.type !== 'ramp') continue;
+        if (r.type !== 'ramp' || r.link) continue; // (a link between decks leaves from inside the road, not its side)
         const rc = fullCubic(idx, r), rt = tangent(rc, r.a === n ? 0 : 1), out = r.a === n ? rt : { x: -rt.x, y: -rt.y };
         const sin = tg.x * out.y - tg.y * out.x; // > 0: the ramp is on the left of this road's a→b
         mouths.push({ x: Math.round(q.x * 10) / 10, y: Math.round(q.y * 10) / 10, r: Math.round((widthOf(r) / 2 / Math.max(0.35, Math.abs(sin)) + 6) * 10) / 10, side: sin > 0 ? -1 : 1 });
@@ -546,7 +546,9 @@ function junctionPlate(m: MeshBuilder, idx: ReturnType<typeof indexNet>, n: NetS
     const tg = (() => { const t = tangent(fullCubic(idx, road[0]), road[0].a === n.id ? 0 : 1); return road[0].a === n.id ? t : { x: -t.x, y: -t.y }; })();
     const H = widthOf(road[0]) / 2, P = (x: number, z: number) => [x, y + 0.01, -z];
     for (const r of segs) {
-      if (r.type !== 'ramp') continue;
+      // (a link between decks runs along the road, inside it: it has no mouth to pave, and one along the road
+      // would never meet the road's edge, so the paving ran off the map)
+      if (r.type !== 'ramp' || r.link) continue;
       const sh = segShape(idx, r), atA = r.a === n.id, t = atA ? sh.t0 : sh.t1;
       const e = bez(sh.full, t), rt = tangent(sh.full, t), l = Math.hypot(rt.x, rt.y) || 1;
       const out = atA ? { x: rt.x / l, y: rt.y / l } : { x: -rt.x / l, y: -rt.y / l }; // (away from the node)

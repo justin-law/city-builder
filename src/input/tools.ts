@@ -29,6 +29,7 @@ import { openLine, stationSite, transitRoad, vehicleWord } from '../world/trams'
 import { checkMovements } from '../net/movements';
 import type { View } from '../render/view';
 import { keyPan, PAN_KEYS, typingIn } from './keyPan';
+import { snapToRef } from './parallelSnap';
 
 /** What P says as it steps through the graphics levels (see View.graphics). */
 const GRAPHICS_SAY = { high: 'Graphics: high (sharp, smooth edges)', medium: 'Graphics: medium (screen resolution)', low: 'Graphics: low (fastest: no shadows, plain scenery)' } as const;
@@ -182,7 +183,7 @@ export class Tools {
 
   setTool(t: ToolId): void {
     if (this.refused(toolKey(t, { road: this.roadType, ix: this.ixKind, zone: this.zoneType }))) return;
-    if (t !== this.tool) this.areaMode = false;
+    if (t !== this.tool) { this.areaMode = false; this.parallelRef = null; }
     this.tool = t;
     this.givingUp = -1;
     this.pts = [];
@@ -616,6 +617,7 @@ export class Tools {
 
   /** Stop what is in hand: the road being drawn, or else the tool (what Esc and right-click do). */
   cancel(): void {
+    this.parallelRef = null;
     if (this.pts.length) this.pts = [];
     else if (this.tool !== 'inspect') this.setTool('inspect');
     this.refresh();
@@ -844,6 +846,7 @@ export class Tools {
     // (not the map keys with Ctrl, Cmd or Alt: Ctrl S and the like are the browser's, and a Mac never sends their keyup)
     if (!(PAN_KEYS.has(k) && (e.ctrlKey || e.metaKey || e.altKey))) this.keys.add(k);
     if (k === 'escape') {
+      this.parallelRef = null;
       // One step back at a time: stop drawing, then put the tool down, and only then the menu (see Hud.toggleMenu).
       if (this.pts.length) this.pts = [];
       else if (this.tool !== 'inspect') this.setTool('inspect');
@@ -1028,6 +1031,24 @@ export class Tools {
 
   /** Last angle snap applied to the draft (shown in the tooltip). */
   private angleNote = '';
+  /** The last road pointed at with the road tool: drawing near its angle (or square to it) snaps onto it. */
+  private parallelRef: { seg: number; dir: V2 } | null = null;
+  /** Whether the draft is snapped to parallelRef (that road is then lit up). */
+  private parallelOn = false;
+
+  /**
+   * Pointing at a road takes its direction as the one to draw parallel to. Not the road being drawn from (that
+   * one squares up on its own), and not a road the draft only crosses or ends on while it is lined up already.
+   */
+  private pickParallelRef(p: V2): void {
+    const net = this.world.net, a = this.pts[0];
+    if (a && Math.hypot(p.x - a.x, p.y - a.y) < 15) return;
+    const hit = net.nearestSeg(p, 30);
+    if (!hit || hit.d > net.halfWidth(hit.seg) + 2 || hit.seg.id === this.parallelRef?.seg) return;
+    if (a && net.nearestSeg(a, 5, (s) => s === hit.seg)) return;
+    if (a && this.parallelRef && !this.curve && !this.keys.has('shift') && net.segs.has(this.parallelRef.seg) && snapToRef(a, this.snap(p), this.parallelRef.dir)) return;
+    this.parallelRef = { seg: hit.seg.id, dir: tangent(net.cubic(hit.seg), hit.t) };
+  }
 
   /** Direction of the road at point p (a node or a point on a road), or null. */
   private roadDirAt(p: V2): V2 | null {
@@ -1049,6 +1070,7 @@ export class Tools {
    */
   private snapAngle(a: V2, end: V2): V2 {
     this.angleNote = '';
+    this.parallelOn = false;
     if (this.keys.has('shift')) return end;
     const net = this.world.net, TOL = (7 * Math.PI) / 180;
     const d = { x: end.x - a.x, y: end.y - a.y }, L = Math.hypot(d.x, d.y);
@@ -1064,6 +1086,16 @@ export class Tools {
         out = { x: a.x + Math.cos(ang) * L, y: a.y + Math.sin(ang) * L };
         this.angleNote = ['straight on', '90°', 'U-turn', '90°'][((q % 4) + 4) % 4];
       } else if (Math.abs(wrapped) <= 1e-4) this.angleNote = ['straight on', '90°', 'U-turn', '90°'][((q % 4) + 4) % 4];
+    }
+    // Failing that, the road last pointed at: run parallel to it, or square to it.
+    const pr = this.parallelRef;
+    if (!this.angleNote && pr && net.segs.has(pr.seg)) {
+      const s = snapToRef(a, end, pr.dir);
+      if (s) {
+        out = s.pt;
+        this.parallelOn = true;
+        this.angleNote = s.kind === 'parallel' ? 'parallel to the lit road' : '90° to the lit road';
+      }
     }
     // Nothing to square up against (or not close to it): the map's own grid, north-south and east-west, which is
     // how the plots lie.
@@ -1479,8 +1511,13 @@ export class Tools {
     if (!p) return;
     if (this.tool === 'road') {
       const sp = this.snap(p);
+      this.pickParallelRef(p);
       this.marker(sp, Math.max(0, this.level) * LEVEL_H, GOOD);
       const c = this.draftCurve(this.curve && this.pts.length === 1 ? sp : sp);
+      if (c && this.parallelOn) {
+        const rs = w.net.segs.get(this.parallelRef!.seg);
+        if (rs) this.ribbon(w.net.cubic(rs), w.net.halfWidth(rs) * 2 + 2, 0, HILITE, rs);
+      }
       if (c) {
         for (const b of w.roadVictims(c, this.roadType, false, this.single)) this.lot(b, BAD);
         const width = this.roadType === 'highway' && !this.single ? highwaySpacing(ROAD_TYPES.highway.lanes) + roadWidth(ROAD_TYPES.highway, 3) : roadWidth(ROAD_TYPES[this.roadType], ROAD_TYPES[this.roadType].lanes);

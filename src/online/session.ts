@@ -150,6 +150,7 @@ export async function joinRegion(g: Game): Promise<void> {
         world.economy.approval = m.approval;
         hud.mood = m.mood;
         world.growth.demand = m.demand;
+        world.living.hold(m.books);
         if (world.plots) { world.plots.influence = m.influence; world.plots.cash = m.money.cash; }
         if (signals.setLights(Uint8Array.from(m.lights))) view.invalidate();
       } else if (m.type === 'edges') {
