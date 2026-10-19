@@ -124,7 +124,28 @@ export function junctionRadius(idx: NetIndex, n: number, s?: RSeg): number {
   for (const s of segs) w = Math.max(w, widthOf(s));
   // Roundabout entries: keep the ring mostly lanes, so its capacity is visible to the sim.
   if (segs.some((s) => s.type === 'ring')) return w / 4 + 4;
-  return w / 2 + 3;
+  return Math.max(w / 2 + 3, s ? narrowTrim(idx, n, s) : 0);
+}
+
+const surface = (s: RSeg) => s.type === 'street' || s.type === 'avenue' || s.type === 'stroad';
+
+/**
+ * Two ordinary roads leaving a node at a narrow angle overlap well past the usual cut-back: s is cut back to where
+ * its edge meets the edge of the nearest such road beside it (plus a little), so its lines don't run across the
+ * other's asphalt.
+ */
+function narrowTrim(idx: NetIndex, n: number, s: RSeg): number {
+  if (!surface(s)) return 0;
+  const d = outDir(idx, s, n), a = widthOf(s) / 2;
+  let r = 0;
+  for (const o of idx.segsAt.get(n) ?? []) {
+    if (o.id === s.id || !surface(o)) continue;
+    const cos = dot(d, outDir(idx, o, n));
+    if (cos <= 0) continue;
+    const sin = Math.max(0.2, Math.sqrt(Math.max(0, 1 - cos * cos)));
+    r = Math.max(r, (widthOf(o) / 2 + a * cos) / sin + 1.5);
+  }
+  return r;
 }
 
 /** Each road is cut back this far from a node where a highway narrows into a ramp (the taper is drawn between). */

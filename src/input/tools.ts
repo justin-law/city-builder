@@ -29,7 +29,7 @@ import { CAREER } from '../world/career';
 import { openLine, stationSite, transitRoad, vehicleWord } from '../world/trams';
 import { checkMovements } from '../net/movements';
 import type { View } from '../render/view';
-import { keyPan, PAN_KEYS, typingIn } from './keyPan';
+import { keyPan, keyTilt, PAN_KEYS, typingIn } from './keyPan';
 import { snapToRef } from './parallelSnap';
 
 /** What P says as it steps through the graphics levels (see View.graphics). */
@@ -337,10 +337,15 @@ export class Tools {
     this.setTool('road');
   }
 
-  /** Per-frame keyboard panning. */
+  /** Per-frame keyboard panning and tilting. */
   update(dtMs: number): void {
     const { dx, dy } = keyPan(this.keys, dtMs);
     if (dx || dy) this.view.pan(dx, dy);
+    // (held F / R, J / K: the same eased tilt as the buttons and Alt wheel, within the same limits; at a limit, say so once per hold)
+    const tilt = keyTilt(this.keys, dtMs);
+    if (!tilt) this.tiltStuck = false;
+    else if (this.view.tilt(tilt)) this.tiltStuck = false;
+    else if (!this.tiltStuck) { this.tiltStuck = true; this.tiltLimit(tilt < 0 ? -1 : 1); }
     // Edge scrolling: a mouse resting near the edge of the window moves the map that way, faster the closer it is.
     const m = this.edge;
     if (m && !this.drag && document.hasFocus()) {
@@ -350,6 +355,9 @@ export class Tools {
       if (ex || ey) this.view.pan(Math.max(-1, Math.min(1, ex)) * dtMs * EDGE.speed, Math.max(-1, Math.min(1, ey)) * dtMs * EDGE.speed);
     }
   }
+
+  /** Has the held tilt key already been told the camera is at its limit? */
+  private tiltStuck = false;
 
   /** Where a mouse is resting over the map (for edge scrolling), or null: off the window, over a panel, or not a mouse. */
   private edge: { x: number; y: number } | null = null;
@@ -871,17 +879,15 @@ export class Tools {
     else if ((k === ']' || k === '[') && (isBrush(this.tool))) this.setBrush(this.brush + (k === ']' ? 4 : -4));
     else if ((k === 'pageup' || k === ']') && this.tool === 'road') { this.level = Math.min(MAX_LEVEL, this.level + 1); this.ev.onToolChange(); this.refresh(); }
     else if ((k === 'pagedown' || k === '[') && this.tool === 'road') { this.level = Math.max(-1, this.level - 1); this.ev.onToolChange(); this.refresh(); }
-    else if (k === 'f' && (this.tool === 'interchange' || this.tool === 'connect')) this.flipInterchange();
+    else if (k === 'x' && !e.ctrlKey && !e.metaKey && (this.tool === 'interchange' || this.tool === 'connect')) this.flipInterchange();
     else if (k === 'l' && (this.tool === 'interchange' || this.tool === 'connect')) this.setRampLanes(this.rampLanes === 1 ? 2 : 1);
     else if (k === 'o' && this.tool === 'road' && !ROAD_TYPES[this.roadType].oneWay) this.toggleOneSide();
     else if (k === 'g' && this.tool === 'road') { this.cycleBridge(); }
     else if (k === 'x' && this.tool === 'road') this.cycleDecks();
     else if (k === 'p') { const g = this.view.nextGraphics(); this.ev.onMessage(GRAPHICS_SAY[g]); }
     else if (k === 'q') this.view.rotate(Math.PI / 2); // quarter turns, like RCT
-    else if (k === 'j' && !e.ctrlKey && !e.metaKey) this.tiltView(-1);
-    else if (k === 'k' && !e.ctrlKey && !e.metaKey) this.tiltView(1);
     else if (k === 'e') this.view.rotate(-Math.PI / 2);
-    else if (k === 'r') this.setRoadType(this.roadType);
+    else if (k === 'y' && !e.ctrlKey && !e.metaKey) this.setRoadType(this.roadType); // (Ctrl Y is redo: main.ts)
     else if (k === 'b') this.setTool('bulldoze');
     else if (k === '=' || k === '+') this.setTool('addLane');
     else if (k === '-') this.setTool('removeLane');
@@ -1823,7 +1829,7 @@ export class Tools {
       if (typeof c === 'string') return c;
       const price = this.world.interchangePrice(c.plan);
       const inf = this.world.plots?.offLandInfluence(c.plan.ramps.flatMap((r) => r.pieces.map((pc) => pc.c))) ?? 0;
-      return `${c.plan.ramps.length} ramps · $${fmt(price.build)}${inf ? ` + ${inf} influence (off your land)` : ''}${price.victims.length ? ` + $${fmt(price.buyouts)} to buy out ${price.victims.length}` : ''}${c.note ? ` · ${c.note}` : ''}${c.skipped.length ? ` · left out: ${c.skipped[0]}` : ''} · Enter builds · F: ${this.ixFlip ? 'loops' : 'flyovers'} · L: ${this.rampLanes}-lane ramps · size ${Math.round(this.ixScale * 100)}% ([ ])`;
+      return `${c.plan.ramps.length} ramps · $${fmt(price.build)}${inf ? ` + ${inf} influence (off your land)` : ''}${price.victims.length ? ` + $${fmt(price.buyouts)} to buy out ${price.victims.length}` : ''}${c.note ? ` · ${c.note}` : ''}${c.skipped.length ? ` · left out: ${c.skipped[0]}` : ''} · Enter builds · X: ${this.ixFlip ? 'loops' : 'flyovers'} · L: ${this.rampLanes}-lane ramps · size ${Math.round(this.ixScale * 100)}% ([ ])`;
     }
     if (this.tool === 'interchange' && this.mouse) {
       const fit = this.world.fitInterchange(this.ixKind, this.mouse, this.ixFlip, this.ixScale, this.rampLanes);
@@ -1832,7 +1838,7 @@ export class Tools {
       const price = this.world.interchangePrice(plan);
       const inf = this.world.plots?.offLandInfluence(plan.ramps.flatMap((r) => r.pieces.map((pc) => pc.c))) ?? 0;
       const note = (inf ? ` · ${inf} influence (off your land)` : '') + (fit.adjusted ? ` (fitted: ${Math.round(fit.scale * 100)}%${fit.flip !== this.ixFlip ? ', flipped' : ''})` : '');
-      return `${INTERCHANGES[this.ixKind].name}${note} · $${fmt(price.build)}${price.victims.length ? ` + $${fmt(price.buyouts)} to buy out ${price.victims.length} building${price.victims.length > 1 ? 's' : ''}` : ''} · L: ${this.rampLanes}-lane ramps · size ${Math.round(this.ixScale * 100)}% ([ ]) · F flips`;
+      return `${INTERCHANGES[this.ixKind].name}${note} · $${fmt(price.build)}${price.victims.length ? ` + $${fmt(price.buyouts)} to buy out ${price.victims.length} building${price.victims.length > 1 ? 's' : ''}` : ''} · L: ${this.rampLanes}-lane ramps · size ${Math.round(this.ixScale * 100)}% ([ ]) · X flips`;
     }
     if (this.tool !== 'road' || !this.pts.length || !this.mouse) return null;
     const c = this.draftCurve(this.snap(this.mouse));
@@ -1864,7 +1870,11 @@ export class Tools {
   /** Quarter-turn the camera (1 = like Q, -1 = like E). */
   /** Tilt the camera a step: -1 lowers it towards the street, 1 raises it towards overhead. */
   tiltView(dir: 1 | -1): void {
-    if (!this.view.tilt(dir * TILT_STEP)) this.ev.onMessage(dir < 0 ? 'The camera is as low as it goes. (K raises it.)' : 'The camera is as high as it goes. (J lowers it.)');
+    if (!this.view.tilt(dir * TILT_STEP)) this.tiltLimit(dir);
+  }
+
+  private tiltLimit(dir: 1 | -1): void {
+    this.ev.onMessage(dir < 0 ? 'The camera is as low as it goes. (R or K raises it.)' : 'The camera is as high as it goes. (F or J flattens it.)');
     this.view.invalidate();
   }
 

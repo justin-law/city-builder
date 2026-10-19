@@ -62,6 +62,8 @@ export interface RSeg {
    * piece is, so that when the links go the pieces can be joined back into one, exactly (see join).
    */
   whole?: { c: Cubic; t0: number; t1: number };
+  /** A stacked road's upper deck coming down onto its bottom deck where the stack ends (see world/stackEnds). */
+  merge?: boolean;
   /** Only in what the simulation is sent: in a district with traffic calming (30 km/h), or with a heavy traffic ban. */
   calm?: boolean;
   noTrucks?: boolean;
@@ -449,7 +451,7 @@ export class RoadNetwork {
     if (!L || !R || L === R || !L.whole || !R.whole || L.whole.c !== R.whole.c && JSON.stringify(L.whole.c) !== JSON.stringify(R.whole.c)) return null;
     if (Math.abs(L.whole.t1 - R.whole.t0) > 1e-6 || L.port || R.port) return null;
     const same = (k: keyof RSeg) => JSON.stringify(L[k] ?? null) === JSON.stringify(R[k] ?? null);
-    if (!(['type', 'lanes', 'oneWay', 'deck', 'bridge', 'tunnel', 'zones', 'owner', 'aux'] as const).every(same)) return null;
+    if (!(['type', 'lanes', 'oneWay', 'deck', 'bridge', 'tunnel', 'zones', 'owner', 'aux', 'merge'] as const).every(same)) return null;
     const w = L.whole.c, t0 = L.whole.t0, t1 = R.whole.t1, c = subCurve(w, t0, t1);
     const a = this.nodes.get(L.a)!, b = this.nodes.get(R.b)!;
     if (dist(a, c.p0) > 0.5 || dist(b, c.p3) > 0.5) return null; // (an end has moved since: leave them be)

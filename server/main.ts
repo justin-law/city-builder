@@ -20,7 +20,7 @@ import http from 'node:http';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import { WebSocketServer, type WebSocket } from 'ws';
-import { MAP_HALF, SIM_DT, TICK_MS } from '../src/config';
+import { GROWTH_PULSE, MAP_HALF, ONLINE_GROWTH, SIM_DT, TICK_MS } from '../src/config';
 import { applyCommand } from '../src/online/commands';
 import { ROAD_TYPES } from '../src/net/roadTypes';
 import { randomBytes } from 'node:crypto';
@@ -383,8 +383,8 @@ function sendRegion(c: Client): void {
 }
 world.economy.onDay = () => save();
 
-/** Between the hourly rounds, zoned land fills a little every ten game minutes (40 real seconds). */
-const PULSE = 600;
+/** Between the hourly rounds, zoned land fills a little every few game minutes (config.ts GROWTH_PULSE). */
+const PULSE = GROWTH_PULSE;
 let lastPulse = -1;
 function pulse(): void {
   const k = Math.floor(sim.gameTime / PULSE);
@@ -394,7 +394,7 @@ function pulse(): void {
   if (first) { world.growth.refreshDemand(sim.stats().drivers); return; } // the meters are right from the first second
   const segVolume = segVolumes(sim);
   const s = sim.stats(), before = world.buildingsKey();
-  const news = world.growth.pulse({ drivers: s.drivers, employed: s.employed, approval: world.economy.approval, segVolume }, PULSE / 3600);
+  const news = world.growth.pulse({ drivers: s.drivers, employed: s.employed, approval: world.economy.approval, segVolume }, (ONLINE_GROWTH * PULSE) / 3600);
   if (world.buildingsKey() !== before) world.commit();
   for (const text of news) all({ type: 'news', text });
 }
@@ -540,12 +540,15 @@ function tickBody(): void {
     utilities: Object.fromEntries(Object.entries(L.utilities).map(([k, u]) => [k, { supply: Math.round(u.supply), demand: Math.round(u.demand) }])) as RegionBooks['utilities'],
     education: { primary: round(L.education.primary), high: round(L.education.high), college: round(L.education.college), workforce: round(L.education.workforce) },
   };
-  const booksKey = JSON.stringify(books);
   for (const c of clients) {
     if (!c.view) continue;
+    // (and what reaches this player's own town: their plants serve them first)
+    const town = L.townUtilities.get(c.id);
+    const own: RegionBooks = town ? { ...books, mine: Object.fromEntries(Object.entries(town).map(([k, t]) => [k, { supply: Math.round(t.supply), demand: Math.round(t.demand), served: Math.round(t.served), own: Math.round(t.own) }])) as RegionBooks['mine'] } : books;
+    const booksKey = JSON.stringify(own);
     const fresh = booksSent.get(c) !== booksKey;
     if (fresh) booksSent.set(c, booksKey);
-    send(c, { type: 'tick', stats, approval: world.economy.approval, mood: world.economy.mood(), demand: world.growth.demand, influence: plots.as(c.id).influence, lights, money: { cash: plots.cash, hour: hourly(treasury.flowOf(c.id)) }, ...(fresh ? { books } : {}) });
+    send(c, { type: 'tick', stats, approval: world.economy.approval, mood: world.economy.mood(), demand: world.growth.demand, influence: plots.as(c.id).influence, lights, money: { cash: plots.cash, hour: hourly(treasury.flowOf(c.id)) }, ...(fresh ? { books: own } : {}) });
   }
 }
 /** The region's books as each player was last sent them. */

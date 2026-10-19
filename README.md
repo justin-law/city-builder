@@ -30,7 +30,7 @@ Online play, the server and deploying it: [docs/ONLINE.md](docs/ONLINE.md).
 | Action | Input |
 |---|---|
 | Pan | Drag with Inspect, right-drag, WASD or arrows (Shift: faster) |
-| Zoom / rotate | Mouse wheel · Q / E (quarter turns) |
+| Zoom / rotate / tilt | Mouse wheel · Q / E (quarter turns) · hold F / R (or J / K) to flatten or raise the camera |
 | Picture quality | P switches between sharp (smooth edges) and fast (for slower graphics cards) |
 | Day and night | T: day and night follow the clock, always day, or always night |
 | Building look | U steps through architecture themes for homes and shops (only on your screen) |
@@ -45,7 +45,7 @@ Online play, the server and deploying it: [docs/ONLINE.md](docs/ONLINE.md).
 | Undo / redo | Ctrl+Z / Ctrl+Y |
 | Line a road with houses | Subdivision, then click a road |
 | Place a MegaMart etc. | Pick it, click near a road |
-| Interchange | Pick Diamond, Parclo, Cloverleaf, Trumpet or Stack; click where a highway crosses a road (F flips, `[` `]` resize) |
+| Interchange | Pick Diamond, Parclo, Cloverleaf, Trumpet or Stack; click where a highway crosses a road (X flips, `[` `]` resize) |
 | Custom ramps | Ramp tool: click on (or near) a highway, then the road. Ramps leave and join in the direction of traffic, on the right carriageway, with arrows in the preview |
 | Check an interchange | Inspect a highway or ramp, then "Check interchange here": which movements work and which are missing |
 | Plots (The Region and online) | Plots tool: click a plot to claim it. You can only build on land you hold; what may be zoned depends on the distance from downtown |

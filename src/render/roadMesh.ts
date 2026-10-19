@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { BULB_R, LANE_W } from '../config';
+import { BULB_R, LANE_W, LEVEL_H } from '../config';
 import type { NetSnapshot } from '../net/network';
 import { ROAD_TYPES, dirLanes } from '../net/roadTypes';
 import { fullCubic, indexNet, laneFade, nextHighway, rampSide, sampleShape, segShape, taperNode, throughHighway, throughRoad, widthOf } from '../net/shape';
@@ -11,6 +11,8 @@ import { crown } from './foliage';
 import { PORTAL_H } from '../net/bridges';
 import { LOOK, MUTE_GLSL } from './toon';
 
+/** A link between decks: a warm surface and pale rails, to tell it from the decks round it. */
+const LINK = '#8c5a3c', RAIL = '#e8e2d2';
 const ASPHALT = '#4a4e5c', HIGHWAY = '#424655', WHITE = '#f4f2ea', YELLOW = '#f0dc3a', SIDEWALK = '#d6d0c2', CONCRETE = '#b8b2a6';
 const LIFT = 0.06;
 
@@ -302,7 +304,7 @@ function buildSegment(s: NetSnapshot['segs'][number], sh: ReturnType<typeof segS
     }
   }
   const cut = lo && hi ? { lo, hi } : null;
-  const surface = s.type === 'highway' || s.type === 'ramp' ? HIGHWAY : ASPHALT;
+  const surface = s.link ? LINK : s.type === 'highway' || s.type === 'ramp' ? HIGHWAY : ASPHALT;
   if (!cut) ribbon(m, pts, -hw, hw, surface);
   else {
     for (let i = 0; i < pts.length - 1; i++) {
@@ -314,6 +316,7 @@ function buildSegment(s: NetSnapshot['segs'][number], sh: ReturnType<typeof segS
     }
   }
   /** The stretch along which a strip at offset o can be seen (all of it, except on a ramp still under its highway). */
+  if (s.link) linkDressing(m, pts, hw);
   const seen = (all: Sample[], o: number) => (cut && all === pts ? pts.filter((_, i) => o > cut.lo[i] + 0.3 && o < cut.hi[i] - 0.3) : all);
 
   // Markings (quiet residential streets have none); they stop at cul-de-sac bulbs too.
@@ -431,6 +434,37 @@ function stackBent(m: MeshBuilder, p: Sample, hw: number, girder: number, deck: 
   const ux = p.ty, uy = -p.tx; // across the road
   for (const side of [-1, 1]) m.box(p.x + ux * side * off, p.y + uy * side * off, thick, thick, -0.1, top + 0.9, p.tx, p.ty, CONCRETE);
   m.box(p.x, p.y, thick, (off + thick / 2) * 2, top, 0.9, p.tx, p.ty, CONCRETE);
+}
+
+/**
+ * A link between a stacked road's decks, dressed to stand out from the decks it runs along: a guard rail down
+ * each side, and chevrons on it pointing the way it goes (a link is one-way, a to b).
+ */
+function linkDressing(m: MeshBuilder, pts: Sample[], hw: number): void {
+  for (let i = 0; i < pts.length - 1; i++) {
+    const a = pts[i], b = pts[i + 1];
+    for (const side of [-1, 1]) {
+      const o = side * (hw - 0.15), a0 = at(a, o), b0 = at(b, o), a1 = at(a, o, 1), b1 = at(b, o, 1);
+      m.quad(a0, b0, b1, a1, RAIL);
+      m.quad(a1, b1, b0, a0, RAIL); // (both faces: seen from the deck and from beside it)
+    }
+  }
+  // The lane it takes over on the deck above is painted to match, so it shows from above too (the link itself is
+  // mostly under that deck).
+  const top = Math.round(Math.max(...pts.map((p) => p.h)) / LEVEL_H) * LEVEL_H + 0.06, above = pts.map((p) => ({ ...p, h: top })); // (its top end is trimmed short of that deck: at the deck's own height)
+  ribbon(m, above, -hw + 0.3, hw - 0.3, LINK, 0.03);
+  const shift = (p: Sample, d: number): Sample => ({ ...p, x: p.x + p.tx * d, y: p.y + p.ty * d });
+  for (const line of [pts, above]) {
+    let since = 0;
+    for (let i = 1; i < line.length - 1; i++) {
+      since += Math.hypot(line[i].x - line[i - 1].x, line[i].y - line[i - 1].y);
+      if (since < 9) continue;
+      since = 0;
+      const p = line[i], tip = at(shift(p, 1.8), 0, 0.12), l = at(shift(p, -0.8), -hw * 0.6, 0.12), r = at(shift(p, -0.8), hw * 0.6, 0.12);
+      m.tri(tip, l, r, YELLOW, [0, 1, 0]);
+      m.tri(tip, r, l, YELLOW, [0, 1, 0]);
+    }
+  }
 }
 
 /** (the thickest bent's deck: every deck's columns share a centre, inside the edge by half the thickest) */
@@ -583,6 +617,14 @@ function junctionPlate(m: MeshBuilder, idx: ReturnType<typeof indexNet>, n: NetS
     return;
   }
   const plate = segs.every((o) => o.type === 'highway' || o.type === 'ramp') ? HIGHWAY : ASPHALT;
+  const star = cornerPlate(idx, n, segs);
+  if (star) {
+    for (let k = 0; k < star.length; k++) {
+      const p = star[k], q = star[(k + 1) % star.length];
+      m.tri([n.x, y + 0.01, -n.y], [p[0], y + 0.01, p[1]], [q[0], y + 0.01, q[1]], plate, [0, 1, 0]); // (clockwise in x, -y: the hull's winding)
+    }
+    return;
+  }
   for (let k = 1; k < hull.length - 1; k++) {
     m.tri([hull[0][0], y + 0.01, hull[0][1]], [hull[k + 1][0], y + 0.01, hull[k + 1][1]], [hull[k][0], y + 0.01, hull[k][1]], plate, [0, 1, 0]);
   }
@@ -730,6 +772,41 @@ function disk(m: MeshBuilder, x: number, y2d: number, h: number, r: number, colo
     const a0 = (k / n) * Math.PI * 2, a1 = ((k + 1) / n) * Math.PI * 2;
     m.tri([x, h, -y2d], [x + Math.cos(a0) * r, h, -y2d - Math.sin(a0) * r], [x + Math.cos(a1) * r, h, -y2d - Math.sin(a1) * r], color, [0, 1, 0]);
   }
+}
+
+/**
+ * The plate where ordinary roads meet, as the road ends' corners in order round the node, with the true corner
+ * (where two neighbouring roads' edges cross) put in across a wide gap between them. A convex hull spans that gap
+ * with a straight edge, which paves a wedge of the verge once a road is cut back a long way (as it is where it
+ * leaves another at a narrow angle). Null where the hull will do: other kinds of road, or a gap of half a turn or
+ * more between two roads' corners (the node has to be inside the plate). Points are (x, -y), in order round the node.
+ */
+function cornerPlate(idx: ReturnType<typeof indexNet>, n: NetSnapshot['nodes'][number], segs: NetSnapshot['segs']): number[][] | null {
+  if (segs.length < 3 || !segs.every((s) => s.type === 'street' || s.type === 'avenue' || s.type === 'stroad')) return null;
+  const arms = segs.map((s) => {
+    const sh = segShape(idx, s), atA = s.a === n.id, t = atA ? sh.t0 : sh.t1;
+    const e = bez(sh.full, t), tg = tangent(sh.full, t), d = atA ? tg : { x: -tg.x, y: -tg.y }; // (away from the node)
+    const hw = sh.width / 2, len = Math.hypot(e.x - n.x, e.y - n.y);
+    // left and right of d (anticlockwise, then clockwise)
+    return { e, d, hw, len, ang: Math.atan2(d.y, d.x), l: { x: e.x - d.y * hw, y: e.y + d.x * hw }, r: { x: e.x + d.y * hw, y: e.y - d.x * hw } };
+  }).sort((a, b) => a.ang - b.ang);
+  const out: number[][] = [];
+  for (let k = 0; k < arms.length; k++) {
+    const a = arms[k], b = arms[(k + 1) % arms.length];
+    let gap = b.ang - a.ang;
+    if (gap <= 0) gap += Math.PI * 2;
+    if (gap - Math.atan2(a.hw, a.len) - Math.atan2(b.hw, b.len) >= Math.PI - 0.01) return null; // (between their corners)
+    out.push([a.r.x, -a.r.y], [a.l.x, -a.l.y]);
+    if (gap < (100 * Math.PI) / 180) continue;
+    // a's left edge, b's right edge: n + d·u ± normal·hw; where they cross
+    const pa = { x: n.x - a.d.y * a.hw, y: n.y + a.d.x * a.hw }, pb = { x: n.x + b.d.y * b.hw, y: n.y - b.d.x * b.hw };
+    const den = a.d.x * b.d.y - a.d.y * b.d.x;
+    if (Math.abs(den) < 1e-6) continue;
+    const u = ((pb.x - pa.x) * b.d.y - (pb.y - pa.y) * b.d.x) / den, v = ((pb.x - pa.x) * a.d.y - (pb.y - pa.y) * a.d.x) / den;
+    if (u < 0 || v < 0 || u > a.len || v > b.len) continue;
+    out.push([pa.x + a.d.x * u, -(pa.y + a.d.y * u)]);
+  }
+  return out;
 }
 
 function convexHull(points: number[][]): number[][] {

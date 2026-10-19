@@ -19,6 +19,7 @@ import { Districts, type PolicyId } from './districts';
 import { centreOf, curveSamples, roadOverLot } from './buildings';
 import { convertAlong, convertShare, offRoads, surface } from './overlaps';
 import { linkStacks, unlinkStale } from './stackLinks';
+import { mergeEnds, unmergeAt } from './stackEnds';
 import { attachRamps } from '../net/auxLanes';
 import { roadWidth } from '../net/roadTypes';
 import { BULB_R, LEVEL_H } from '../config';
@@ -259,6 +260,9 @@ export class World {
    */
   addStacked(c: Cubic, type: RoadTypeId, level: number, decks: number, bridge: BridgeChoice = 'auto', single = false): number[] {
     if (decks <= 1) return this.addRoad(c, type, level, bridge, single);
+    // (drawn on from the end of a stack: its decks go back up to carry straight on into this one's)
+    unmergeAt(this.net, c.p0, type);
+    unmergeAt(this.net, c.p3, type);
     const before = new Set(this.net.segs.keys()), siblings = new Set<number>();
     let merged = 0;
     for (let k = 0; k < decks; k++) {
@@ -273,7 +277,9 @@ export class World {
       const lv = levelOf(s), under = this.net.nearestSeg(this.net.pointAt(s, 0.5), 0.5, (o) => o.type === s.type && !o.link && levelOf(o) === lv - 1 && this.net.nodes.get(o.b)!.level === lv - 1);
       if (under && under.d === 0) this.net.setLanes(s.id, under.seg.lanes);
     }
-    linkStacks(this.net, siblings);
+    // Where the stack ends, its upper decks come down onto the bottom one (stackEnds); then links between decks.
+    mergeEnds(this.net, [...this.net.segs.keys()].filter((id) => !before.has(id)));
+    linkStacks(this.net, [...this.net.segs.keys()].filter((id) => !before.has(id)));
     return [...this.net.segs.keys()].filter((id) => !before.has(id));
   }
 
@@ -282,13 +288,16 @@ export class World {
    * on, and through the nodes where links between decks join it (they are not junctions of the road).
    */
   deckStretch(s: RSeg): RSeg[] {
-    const out = [s], seen = new Set([s.id]), lv = this.net.nodes.get(s.a)!.level;
-    for (const start of [s.a, s.b]) {
+    const lvA = this.net.nodes.get(s.a)!.level, lvB = this.net.nodes.get(s.b)!.level, lv = Math.max(lvA, lvB);
+    const out = [s], seen = new Set([s.id]);
+    // (out of a merge piece only from its top: its foot is on the bottom deck)
+    for (const start of s.merge ? [lvA > lvB ? s.a : s.b] : [s.a, s.b]) {
       let node = start;
       for (let guard = 0; guard < 500; guard++) {
         const on = this.net.segsAt(node).filter((o) => !o.link);
         if (on.length !== 2) break;
         const next = on.find((o) => !seen.has(o.id));
+        if (next?.merge && next.type === s.type) { seen.add(next.id); out.push(next); break; } // (and down onto the bottom deck at an end)
         if (!next || next.type !== s.type || this.net.nodes.get(next.a)!.level !== lv || this.net.nodes.get(next.b)!.level !== lv) break;
         seen.add(next.id);
         out.push(next);
@@ -324,7 +333,8 @@ export class World {
       if (Math.hypot(n.x - p.x, n.y - p.y) > gap * 2.2 + HIGHWAY_STAGGER) continue;
       if (level !== undefined && Math.abs(n.level - level) > 0.4) continue; // (only ends at this height: a stacked road's decks)
       // (the end of a carriageway: one piece of highway, whatever ramps leave or join there)
-      const at = this.net.segsAt(n.id), segs = at.filter((s) => s.type === 'highway');
+      // (a stack's upper decks coming down onto it there don't count: it is still the end of the road)
+      const at = this.net.segsAt(n.id), segs = at.filter((s) => s.type === 'highway' && !s.merge);
       if (segs.length !== 1 || at.some((s) => s.type !== 'highway' && s.type !== 'ramp')) continue;
       ends.push({ n, s: segs[0], arrive: segs[0].b === n.id });
     }
@@ -841,7 +851,7 @@ export class World {
     // more than two lanes each way, or loses them below that: see stackLinks)
     // (a stacked road: every deck, all along the road between junctions, so the decks always match)
     const stack = s.type !== 'ramp' && (!!s.deck || this.stackOf(s).length > 0);
-    const segs = s.type === 'ramp' ? this.net.stretch(segId).map((x) => x.seg) : stack ? [...new Map(this.deckStretch(s).flatMap((p) => [p, ...this.stackOf(p)]).map((p) => [p.id, p])).values()] : [s];
+    const segs = s.type === 'ramp' ? this.net.stretch(segId).map((x) => x.seg) : stack ? [...new Map(this.deckStretch(s).flatMap((p) => [p, ...this.stackOf(p)]).flatMap((p) => this.deckStretch(p)).map((p) => [p.id, p])).values()] : [s];
     const stacked = stack;
     const before = segs.map((x) => ({ lanes: x.lanes, lv: this.net.nodes.get(x.a)!.level, c: this.net.cubic(x) }));
     const cost = d > 0 ? segs.reduce((m, x) => m + cubicLength(this.net.cubic(x)) * (t.oneWay ? 1 : 2) * t.cost * Math.max(1, lanes - x.lanes), 0) : 0;
