@@ -43,6 +43,7 @@ import { nextTheme } from './render/themes';
 import { parkedById } from './sim/report';
 import type { FromWorker, ToWorker } from './sim/worker';
 import { Hud } from './ui/hud';
+import { ridesPerDay } from './ui/hudData';
 import { townColor, type MapView } from './ui/towns';
 import { buildFieldOverlay, fieldLegend, isFieldView } from './ui/insight';
 import type { Blame } from './world/living';
@@ -51,7 +52,7 @@ import { buildDemoTown } from './world/demo';
 import { buildTutorialTown } from './world/tutorialTown';
 import { Tutorial } from './ui/tutorial';
 import { buildOldCity } from './world/oldCity';
-import { addMissingServices, buildNYC, buildRegion, DOWNTOWN, DOWNTOWN_DESIGN, rebuildDowntown, rebuildManhattan } from './world/region';
+import { addMissingServices, buildNYC, buildRegion, DOWNTOWN, DOWNTOWN_DESIGN, rebuildDowntown, restoreFirstManhattan } from './world/region';
 import { mapId, setMap } from './world/maps';
 import { buildPlotOverlay } from './render/plotMesh';
 import { buildPollutionOverlay } from './render/pollutionMesh';
@@ -61,7 +62,7 @@ import { DAY_START, MAP_HALF } from './config';
 import { fromSave, getSave, listSaves, putSave, toSave, type SaveData } from './world/save';
 import { World } from './world/world';
 import { buildModelCity, MODEL_CITY } from './world/modelCity';
-import { judge, scenarioById, scenarioView, SCENARIOS, type CityFacts } from './world/scenarios';
+import { judge, playsOnNewYork, scenarioById, scenarioView, SCENARIOS, type CityFacts } from './world/scenarios';
 import { restore, snapshot, UndoHistory } from './world/undo';
 
 const view = new View(document.getElementById('game')!);
@@ -78,6 +79,24 @@ const roads = new ChunkLayer([
   { material: holeMaterial(), renderOrder: -1 }, // tunnel cuttings
 ]);
 const lots = new ChunkLayer([{ material: staticMat, shadow: { group: lotShadows, make: shadowOf } }]);
+/**
+ * A phone builds only the roads and buildings round where it is looking, a few chunks a frame (ChunkLayer.frame):
+ * every road in New York and every building in Midtown came to over 2 GB, and the browser closed the tab.
+ * ?lazy=1 or ?lazy=0 to choose.
+ */
+const LAZY = (() => { const p = new URLSearchParams(location.search).get('lazy'); return p ? p === '1' : matchMedia('(pointer: coarse)').matches; })();
+/** How far round the view chunks are built (each way, at most `cap`), and how much further they are kept once built. */
+const NEAR = { roads: { cap: 3000 }, lots: { cap: 1500 }, margin: 300, keep: 800, budgetMs: 8 };
+function nearView(): boolean {
+  const g = view.groundBounds(), cx = (g.x0 + g.x1) / 2, cy = (g.y0 + g.y1) / 2;
+  const box = (cap: number, more: number) => {
+    const hw = Math.min(cap, (g.x1 - g.x0) / 2 + NEAR.margin) + more, hh = Math.min(cap, (g.y1 - g.y0) / 2 + NEAR.margin) + more;
+    return { x0: cx - hw, x1: cx + hw, y0: cy - hh, y1: cy + hh };
+  };
+  const r = roads.frame(box(NEAR.roads.cap, 0), box(NEAR.roads.cap, NEAR.keep), NEAR.budgetMs);
+  return lots.frame(box(NEAR.lots.cap, 0), box(NEAR.lots.cap, NEAR.keep), NEAR.budgetMs) || r;
+}
+if (LAZY) nearView(); // (before anything is built: from now on only what is near the view)
 let signs = new THREE.Group();
 let overlay: TrafficOverlay | null = null;
 let overlayOn = false, overlayStale = true;
@@ -152,7 +171,7 @@ function setMapView(v: MapView): void {
   hud.zoneView = v === 'zones';
   hud.legend = null;
   if (v === 'pollution' || v === 'pollutionBy' || v === 'ground' || v === 'noise') world.living.survey(segVolumes(), v === 'pollutionBy' ? blame() : undefined);
-  if (isFieldView(v)) world.living.survey(segVolumes()); // (online the server keeps the books: bring the air and the utilities up to date here)
+  if (isFieldView(v) && v !== 'density') world.living.survey(segVolumes()); // (online the server keeps the books: bring the air and the utilities up to date here)
   drawSmog();
   drawField(true);
   drawTraffic();
@@ -378,7 +397,7 @@ worker.onmessage = (e: MessageEvent<FromWorker>) => {
     hud.parked = parkedById(m.buildingIds, m.occupancy);
     hud.edgeRatio = m.edgeRatio;
     hud.edgeVol = m.edgeVol;
-    hud.lineRides = new Map(Array.from(m.lineIds, (id, k) => [id, m.lineRides[k]]));
+    hud.lineRides = new Map(Array.from(m.lineIds, (id, k) => [id, { day: m.lineRidesDay[k], today: m.lineRidesToday[k] }]));
     hud.jDelay = m.jDelay;
     hud.jQueue = m.jQueue;
     if (world.career) world.economy.earn(world.career.collectTolls(m.stats.hwMetres), 'tolls');
@@ -560,7 +579,18 @@ let modelAt: { x: number; y: number } | null = null;
 /** Where the tutorial's town is (when a tutorial has just been started). */
 let tutorialAt: { x: number; y: number } | null = null;
 
+/** Play on New York with all of Manhattan built street by street (?map=nyc) instead of The Region, where the mode allows (scenarios.ts, playsOnNewYork). */
+let onNewYork = params.get('map') === 'nyc';
+
 function newGame(): void {
+  if (onNewYork && playsOnNewYork(mode, scenario)) {
+    // New York with Manhattan street by street (region.ts, buildNYC): a blank map's freedom to build anywhere, or the region's plots and tiers.
+    setMap('nyc');
+    mapChanged();
+    buildNYC(world, { fullManhattan: true });
+    if (mode === 'blank') { world.plots = null; world.commit(); }
+    return;
+  }
   if (mode === 'blank') world.commit();
   else if (mode === 'tutorial') tutorialAt = buildTutorialTown(world);
   else if (mode === 'model') modelAt = buildModelCity(world);
@@ -581,8 +611,8 @@ function loadGame(d: SaveData): void {
   // A region saved with an older downtown gets the current one, once, as the server does (unless a player holds land in it).
   if (d.mode === 'region' && mapId() === 'region' && world.downtownDesign < DOWNTOWN_DESIGN && rebuildDowntown(world)) setTimeout(() => hud.news('Downtown has been rebuilt since you were last here: denser blocks, built out to the lot lines.'), 800);
   addMissingServices(world); // (a region saved before sewage works and elementary schools existed)
-  // A New York saved with an older Manhattan gets the current one, as the server does.
-  if (rebuildManhattan(world)) setTimeout(() => hud.news('Manhattan has been rebuilt street by street since you were last here, with its subway and railways.'), 800);
+  // A New York saved with Manhattan street by street gets the first one back, as the server does.
+  if (restoreFirstManhattan(world)) setTimeout(() => hud.news('Manhattan is back to how New York first stood: a downtown in Midtown, and room to build.'), 800);
   mode = d.mode;
   send({ type: 'clock', t: d.clock });
   world.commit();
@@ -608,7 +638,7 @@ const showLoading = (text: string) => {
   bootBody.innerHTML = `<div class="loading">${text}</div><div class="bar"><i></i></div>`;
   return new Promise((r) => setTimeout(r, 50)); // let the browser paint it before the heavy lifting
 };
-async function mainMenu(): Promise<{ slot?: string; mode?: string; scenario?: string }> {
+async function mainMenu(): Promise<{ slot?: string; mode?: string; scenario?: string; map?: string }> {
   try { sessionStorage.removeItem(RESUME_KEY); } catch { /* (no storage) */ } // (at the menu: a refresh shows the menu again)
   const saves = await listSaves().catch(() => []);
   const names: Record<string, string> = { sandbox: 'Sprawlville', model: 'Model City', moses: 'Master Builder', blank: 'Blank map', region: 'The Region', nyc: 'New York', tutorial: 'Tutorial town' };
@@ -622,24 +652,33 @@ async function mainMenu(): Promise<{ slot?: string; mode?: string; scenario?: st
     ${btn('data-more', 'Other game modes', `Play on your own: sandbox, career, blank map${saves.length ? ', and your saved cities' : ''}.`)}
   </div>
   <a class="ver" href="${location.port === '5181' ? `http://${location.hostname}:8787` : ''}/cityhall" title="Version">v0.20</a>`; // (the version number is also the way in to the server's back office: server/admin.ts)
-  const more = `<div class="menu">
+  // Which map Blank map, The Region and their scenarios are played on (the other modes are the region's own towns).
+  let pick = 'region';
+  const onMap = (m: string, sc?: string) => (playsOnNewYork(m, sc) && pick === 'nyc' ? ' · New York' : '');
+  const more = () => `<div class="menu">
+    <p class="tag" style="margin:0 0 4px;font-size:12px">Blank map, The Region and the race to Town can be played on (the other modes are made for The Region):</p>
+    <div class="mapPick" style="display:flex;gap:8px">
+      ${btn(`data-map="region" style="flex:1 1 0;min-width:0"${pick === 'region' ? ' class="go"' : ''}`, 'The Region', 'The 10 km map.')}
+      ${btn(`data-map="nyc" style="flex:1 1 0;min-width:0"${pick === 'nyc' ? ' class="go"' : ''}`, 'New York', 'All of Manhattan. Slow to build.')}
+    </div>
     ${saves.map((sv) => btn(`data-slot="${sv.slot}"`, sv.slot === 'autosave' ? 'Continue' : 'Load saved city', `${names[sv.mode] ?? sv.mode} · saved ${when(sv.savedAt)}`)).join('')}
     ${btn('data-mode="sandbox"', 'Sandbox: Sprawlville', 'A growing suburb with a highway, a downtown and a river. Keep traffic moving.')}
     ${btn('data-mode="model"', 'Model City', 'A town laid out to do well: a road hierarchy, shops and services within reach of every home, industry downwind, trams. Compare it with Sprawlville.')}
     ${btn('data-mode="moses"', 'Master Builder career', 'Push expressways through Old Harbor before your political capital runs out.')}
-    ${btn('data-mode="region"', 'The Region, alone', 'The online map with nobody else on it: a quiet place to try plots, zoning and utilities.')}
+    ${btn('data-mode="region"', pick === 'nyc' ? 'Full Manhattan, alone' : 'The Region, alone', pick === 'nyc' ? 'New York with Manhattan built, and nobody else on it: claim plots beside it and grow a town up the tiers.' : 'The online map with nobody else on it: a quiet place to try plots, zoning and utilities.')}
     ${btn('data-mode="nyc"', 'New York, alone', 'The harbour, the five boroughs, the Jersey side and the Sound, on a map sixteen times the size of the region. Midtown is built; the rest is yours.')}
-    ${btn('data-mode="blank"', 'Blank map', 'Empty land, a river and the sea. Build from scratch.')}
-    ${SCENARIOS.filter((sc) => sc.id !== 'moses').map((sc) => btn(`data-mode="${sc.mode}" data-scenario="${sc.id}"`, `Scenario: ${sc.name}`, `${sc.blurb} ${best(sc.id)}`)).join('')}
+    ${btn('data-mode="blank"', `Blank map${onMap('blank')}`, pick === 'nyc' ? 'Manhattan built, the rest of New York empty: build anywhere, no plots.' : 'Empty land, a river and the sea. Build from scratch.')}
+    ${SCENARIOS.filter((sc) => sc.id !== 'moses').map((sc) => btn(`data-mode="${sc.mode}" data-scenario="${sc.id}"`, `Scenario: ${sc.name}${onMap(sc.mode, sc.id)}`, `${sc.blurb} ${best(sc.id)}`)).join('')}
     ${btn('data-back class="back"', 'Back', 'To the main menu.')}
   </div>`;
   bootBody.innerHTML = front;
   return new Promise((resolve) => bootBody.addEventListener('click', (e) => {
     const b = (e.target as HTMLElement).closest<HTMLElement>('button');
     if (!b) return;
-    if ('more' in b.dataset) bootBody.innerHTML = more;
+    if ('more' in b.dataset) bootBody.innerHTML = more();
+    else if (b.dataset.map) { pick = b.dataset.map; bootBody.innerHTML = more(); }
     else if ('back' in b.dataset) bootBody.innerHTML = front;
-    else resolve(b.dataset.slot ? { slot: b.dataset.slot } : { mode: b.dataset.mode, scenario: b.dataset.scenario });
+    else resolve(b.dataset.slot ? { slot: b.dataset.slot } : { mode: b.dataset.mode, scenario: b.dataset.scenario, map: playsOnNewYork(b.dataset.mode ?? '', b.dataset.scenario) ? pick : 'region' });
   }));
 }
 let slot = params.get('load');
@@ -652,9 +691,9 @@ if (resume?.mode === 'online') { mode = 'online'; slot = null; }
 else if (resume && await getSave(RESUME).catch(() => null)) slot = RESUME;
 if (!slot && !params.has('mode') && !params.has('blank') && mode !== 'online') {
   const choice = await mainMenu();
-  if (choice.slot) slot = choice.slot; else { mode = choice.mode ?? 'sandbox'; scenario = choice.scenario ?? null; }
+  if (choice.slot) slot = choice.slot; else { mode = choice.mode ?? 'sandbox'; scenario = choice.scenario ?? null; onNewYork = choice.map === 'nyc'; }
 }
-await showLoading(mode === 'online' ? 'Joining the region…' : slot ? 'Loading your city…' : mode === 'blank' ? 'Clearing the land…' : 'Building the city…');
+await showLoading(mode === 'online' ? 'Joining the region…' : slot ? 'Loading your city…' : onNewYork && playsOnNewYork(mode, scenario) ? 'Building Manhattan street by street… (half a minute or more)' : mode === 'blank' ? 'Clearing the land…' : 'Building the city…');
 if (mode === 'online') {
   online = true;
   await joinRegion({
@@ -682,7 +721,7 @@ else if (slot) {
 }
 scenarioTick(false);
 const tut = tutorialAt as { x: number; y: number } | null; // (set by newGame)
-view.target = tut ? { x: tut.x + 100, y: tut.y } : mode === 'region' || mode === 'online' || mode === 'nyc' ? { ...DOWNTOWN } : mode === 'model' ? { ...(modelAt ?? MODEL_CITY) } : { x: 40, y: 0 };
+view.target = tut ? { x: tut.x + 100, y: tut.y } : mode === 'region' || mode === 'online' || mapId() === 'nyc' ? { ...DOWNTOWN } : mode === 'model' ? { ...(modelAt ?? MODEL_CITY) } : { x: 40, y: 0 };
 if (tut) new Tutorial(world, view);
 view.zoom = slot ? 600 : 330;
 // Back where you were looking: the camera is remembered in this browser for the online region and for each saved city
@@ -796,7 +835,7 @@ function drawTransitLines(): void {
   if (all) {
     const MD = (r: { tram?: boolean; metro?: boolean }) => (r.metro ? 'subway' : r.tram ? 'tram' : 'bus');
     hud.fieldLegend = world.routes.length
-      ? { title: 'Transit lines', rows: world.routes.map((r) => ({ color: r.color, label: `${r.name} (${MD(r)})`, figure: `${(hud.lineRides.get(r.id) ?? 0).toLocaleString()} rides` })), note: 'Click a line\'s stop to pick it out.' }
+      ? { title: 'Transit lines', rows: world.routes.map((r) => ({ color: r.color, label: `${r.name} (${MD(r)})`, figure: `${ridesPerDay(hud.lineRides.get(r.id))} rides/day` })), note: 'Click a line\'s stop to pick it out.' }
       : { title: 'Transit lines', rows: [], note: 'No lines yet: open Transit in the dock to start a bus route, a tram line or a subway.' };
   }
   if (key === transitKey) return;
@@ -826,6 +865,7 @@ function frame(now: number) {
   if (waterMesh.frame(view)) view.invalidate(); // builds the water tiles coming into view, or shows the whole map's from far away
   const far = view.metresPerPixel > 5; // (lane lines and ground shadows are under a pixel: fewer draws over a big map)
   if (roads.far(far) || lots.far(far)) view.invalidate();
+  if (LAZY && nearView()) view.invalidate();
   if (trees.frame(view)) view.invalidate(); // plants the tiles coming into view and picks the detail for this zoom
   if (daylight.update(clockNow(), view.post.uniforms, view.renderer)) view.invalidate();
   streetlights.frame(view.zoom);

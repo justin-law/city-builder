@@ -587,40 +587,35 @@ function junctionPlate(m: MeshBuilder, idx: ReturnType<typeof indexNet>, n: NetS
  * changes only when one of those does, so an edit rebuilds a chunk or two.
  * Each chunk builds three geometries: the road surface, the lane markings and
  * the tunnel-cutting mask.
+ *
+ * Segments are only built when a chunk that needs them is (their own, or one
+ * with a junction at their end): a phone builds the chunks round its view, not
+ * every road on a 40 km map (see ChunkLayer.frame).
  */
 export function roadParts(net: NetSnapshot): Map<number, ChunkPart> {
   const idx = indexNet(net);
   type Built = NonNullable<ReturnType<typeof segCache.get>>;
-  const per = new Map<number, { sig: number; segs: Built[]; nodes: NetSnapshot['nodes'] }>();
+  type Seg = { s: NetSnapshot['segs'][number]; sh: ReturnType<typeof segShape>; ctx: ReturnType<typeof segContext>; ckey: string };
+  const get = (r: Seg): Built => { let b = segCache.get(r.ckey); if (!b) { b = buildSegment(r.s, r.sh, r.ctx); segCache.set(r.ckey, b); } return b; };
+  const per = new Map<number, { sig: number; segs: Seg[]; nodes: NetSnapshot['nodes'] }>();
   const slot = (k: number) => per.get(k) ?? per.set(k, { sig: 17, segs: [], nodes: [] }).get(k)!;
-  const ends = new Map<number, number[][]>(), joinEnds = new Map<number, EndMeta[]>(), nodeSig = new Map<number, number>();
-  const taperEnds = new Map<number, TaperEnd[]>();
+  // The segment ends at each node, in the order of the network's segments (the order the junction plates are built from).
+  const atNode = new Map<number, { r: Seg; end: 'a' | 'b' }[]>(), nodeSig = new Map<number, number>();
   const used = new Set<string>();
   for (const s of net.segs) {
     const sh = segShape(idx, s);
     const key = segKey(s, sh);
     const ctx = segContext(net, idx, s);
     const ckey = ctx ? `${key}|${JSON.stringify(ctx)}` : key;
-    let built = segCache.get(ckey);
-    if (!built) { built = buildSegment(s, sh, ctx); segCache.set(ckey, built); }
+    const r: Seg = { s, sh, ctx, ckey };
     used.add(ckey);
     const a = idx.nodes.get(s.a)!, b = idx.nodes.get(s.b)!;
     const c = slot(chunkOf((a.x + s.c1.x + s.c2.x + b.x) / 4, (a.y + s.c1.y + s.c2.y + b.y) / 4));
-    c.segs.push(built);
+    c.segs.push(r);
     c.sig = mix(c.sig, ckey);
-    for (const n of [s.a, s.b]) { if (!ends.has(n)) ends.set(n, []); nodeSig.set(n, mix(nodeSig.get(n) ?? 17, ckey)); }
-    // A ramp peeling off a highway that carries on doesn't make a junction plate (its start lies on the highway).
-    // Where the highway ends and ramps take over, the plate is the taper between them.
-    const onHighway = (n: number) => s.type === 'ramp' && !!throughHighway(idx, n);
-    if (!onHighway(s.a)) ends.get(s.a)!.push(...built.a);
-    if (!onHighway(s.b)) ends.get(s.b)!.push(...built.b);
-    if (built.meta && ctx?.join) {
-      if (ctx.join[0]) (joinEnds.get(s.a) ?? joinEnds.set(s.a, []).get(s.a)!).push(built.meta.a);
-      if (ctx.join[1]) (joinEnds.get(s.b) ?? joinEnds.set(s.b, []).get(s.b)!).push(built.meta.b);
-    }
-    if (built.meta && (s.type === 'highway' || s.type === 'ramp')) for (const [n, end] of [[s.a, built.meta.a], [s.b, built.meta.b]] as const) {
-      if (taperNode(idx, n)) (taperEnds.get(n) ?? taperEnds.set(n, []).get(n)!).push({ end, lanes: s.lanes, arrives: s.b === n });
-    }
+    for (const n of [s.a, s.b]) nodeSig.set(n, mix(nodeSig.get(n) ?? 17, ckey));
+    (atNode.get(s.a) ?? atNode.set(s.a, []).get(s.a)!).push({ r, end: 'a' });
+    (atNode.get(s.b) ?? atNode.set(s.b, []).get(s.b)!).push({ r, end: 'b' });
   }
   for (const k of segCache.keys()) if (!used.has(k)) segCache.delete(k);
   for (const n of net.nodes) {
@@ -635,20 +630,38 @@ export function roadParts(net: NetSnapshot): Map<number, ChunkPart> {
     out.set(k, {
       sig: c.sig,
       build: () => {
+        const segs = c.segs.map(get);
+        // What each junction here is built from: the trimmed ends of the roads meeting at it (built first: building a
+        // segment uses the markings builder that the plates below share).
+        const plates = c.nodes.map((n) => {
+          const ends: number[][] = [], joins: EndMeta[] = [], tapers: TaperEnd[] = [];
+          for (const { r, end } of atNode.get(n.id) ?? []) {
+            const b = get(r), s = r.s;
+            // A ramp peeling off a highway that carries on doesn't make a junction plate (its start lies on the highway).
+            // Where the highway ends and ramps take over, the plate is the taper between them.
+            if (!(s.type === 'ramp' && throughHighway(idx, n.id))) ends.push(...b[end]);
+            if (b.meta && r.ctx?.join?.[end === 'a' ? 0 : 1]) joins.push(b.meta[end]);
+            if (b.meta && (s.type === 'highway' || s.type === 'ramp') && taperNode(idx, n.id)) tapers.push({ end: b.meta[end], lanes: s.lanes, arrives: s.b === n.id });
+          }
+          return { n, ends, joins, tapers };
+        });
         const m = new MeshBuilder(), lines = (marks = new Marks());
-        for (const n of c.nodes) {
-          const pair = joinEnds.get(n.id);
+        for (const { n, ends, joins, tapers } of plates) {
           // Bends where a road carries on into its next piece: fill the outside corner (asphalt and sidewalk), mitred.
-          if (pair?.length === 2) mitre(m, pair[0], pair[1]);
-          const tp = taperEnds.get(n.id);
-          if (tp?.length === 2) taper(m, tp[0], tp[1]); else junctionPlate(m, idx, n, ends.get(n.id));
+          if (joins.length === 2) mitre(m, joins[0], joins[1]);
+          if (tapers.length === 2) taper(m, tapers[0], tapers[1]); else junctionPlate(m, idx, n, ends);
         }
         marks = null;
         return [
-          joinChunks([...c.segs.map((b) => b.chunk), m.take()]),
-          joinChunks([...c.segs.flatMap((b) => (b.marks ? [b.marks] : [])), lines.take()]),
-          joinChunks(c.segs.flatMap((b) => (b.mask ? [b.mask] : []))),
+          joinChunks([...segs.map((b) => b.chunk), m.take()]),
+          joinChunks([...segs.flatMap((b) => (b.marks ? [b.marks] : [])), lines.take()]),
+          joinChunks(segs.flatMap((b) => (b.mask ? [b.mask] : []))),
         ];
+      },
+      // Out of range (a phone's view moved on): let go of the segments' meshes too, not only the chunk's.
+      forget: () => {
+        for (const r of c.segs) segCache.delete(r.ckey);
+        for (const n of c.nodes) for (const { r } of atNode.get(n.id) ?? []) segCache.delete(r.ckey);
       },
     });
   }

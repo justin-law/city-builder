@@ -30,7 +30,11 @@ export function buildingParts(buildings: Iterable<Building>, skip?: ReadonlySet<
   for (const id of cache.keys()) if (!used.has(id)) cache.delete(id);
   const out = new Map<number, ChunkPart>();
   for (const [k, c] of per) {
-    out.set(k, { sig: c.sig, build: () => [joinChunks(c.list.map((b) => { let ch = cache.get(b.id); if (!ch) { ch = buildOne(b); cache.set(b.id, ch); } return ch; }))] });
+    out.set(k, {
+      sig: c.sig,
+      build: () => [joinChunks(c.list.map((b) => { let ch = cache.get(b.id); if (!ch) { ch = buildOne(b); cache.set(b.id, ch); } return ch; }))],
+      forget: () => { for (const b of c.list) cache.delete(b.id); }, // (out of a phone's range: see ChunkLayer.frame)
+    });
   }
   return out;
 }

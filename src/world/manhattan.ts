@@ -29,8 +29,12 @@ import { setZone, zoneable, type ZoneId } from './zoning';
  * fills 59th to 110th Street between Fifth Avenue and Central Park West, crossed by its four transverse roads.
  */
 
-/** Bump when the island's design changes: a New York world saved with an older one has its Manhattan rebuilt (rebuildManhattan). */
-export const MANHATTAN_DESIGN = 1;
+/**
+ * World.manhattanDesign of a New York built with this Manhattan (buildNYC with fullManhattan, see region.ts). Not
+ * 1: that was this Manhattan when it was every New York's (2026-10-16 to 10-18), and a world saved with it then
+ * gets the first Manhattan back (restoreFirstManhattan); one built with it on purpose keeps it.
+ */
+export const MANHATTAN_FULL = 3;
 
 // ------------------------------------------------------------------ the grid's frame
 
@@ -778,7 +782,7 @@ export function buildManhattan(w: World, keep: (p: V2) => boolean = () => true):
   buildNycTransit(w, keep);
   const buildings = buildManhattanBuildings(w, keep);
   plantParks(keep);
-  w.manhattanDesign = MANHATTAN_DESIGN;
+  w.manhattanDesign = MANHATTAN_FULL;
   w.commit();
   return { segments: w.net.segs.size, buildings, ms: Math.round(performance.now() - t) };
 }

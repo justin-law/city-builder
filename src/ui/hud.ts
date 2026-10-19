@@ -1,5 +1,6 @@
 import { citizenName, residentKey, type CitizenInfo } from '../sim/citizens';
 import { POLICIES, POLICY_ORDER, type PolicyId } from '../world/districts';
+import { mapId } from '../world/maps';
 import { MODES, modeOf, vehiclePerDay, vehiclePrice, vehicleWord } from '../world/trams';
 import { GOOD_NAMES, GOODS, LOCAL_SUPPLY, PER_VISIT, RAW, REPORT, ROLES, WARES } from '../sim/supply';
 import { ZONE_ORDER, ZONES, type ZoneId } from '../world/zoning';
@@ -29,7 +30,7 @@ import { scenarioById, type ScenarioView } from '../world/scenarios';
 import { MAP_VIEWS, type MapView } from './towns';
 import { demandHtml, happiness, happinessHtml, metres, type Legend } from './insight';
 import { shortcutsHtml } from './shortcuts';
-import { BUILD_SECTIONS, clockLabel, supplies, unlockLabel, until, UTILITY_NOTE } from './hudData';
+import { BUILD_SECTIONS, clockLabel, ridesPerDay, supplies, unlockLabel, until, UTILITY_NOTE } from './hudData';
 import { approvalHtml, ledgerHtml } from './cards';
 import { advise, Advisor } from './advisor';
 import { kindOf, NOTICE_KINDS, Notices, type NoticeKind } from './notices';
@@ -52,7 +53,8 @@ export class Hud {
   private junctions: JunctionInfo | null = null;
   private jIndex = new Map<number, number>();
 
-  lineRides = new Map<number, number>();
+  /** Rides per line by route id: on the last whole game day (-1 before one has passed) and so far today. */
+  lineRides = new Map<number, { day: number; today: number }>();
   /** The citizen being followed, as the simulation last told it (see sim/citizens.ts). */
   citizen: CitizenInfo | null = null;
   /** Follow a citizen by key, or stop (null). Set by main.ts. */
@@ -135,10 +137,10 @@ export class Hud {
     }));
     $('clock').addEventListener('click', () => { if (phone()) time.classList.toggle('open'); });
     document.addEventListener('pointerdown', (e) => { if (!time.contains(e.target as Node)) time.classList.remove('open'); }); // (a tap anywhere else closes it)
-    $('camToggle').addEventListener('click', () => $('camera').classList.toggle('open'));
+    $('camToggle').addEventListener('click', () => { if ($('camera').classList.toggle('open')) this.focus('camera'); });
     $('overlayBtn').addEventListener('click', () => this.viewMenu());
     $('viewMenu').addEventListener('click', (e) => { const b = (e.target as HTMLElement).closest<HTMLElement>('[data-view]'); if (b) this.pickView(b.dataset.view as MapView); });
-    $('helpBtn').addEventListener('click', () => { this.sheet(null); $('help').classList.toggle('open'); });
+    $('helpBtn').addEventListener('click', () => { this.sheet(null); if ($('help').classList.toggle('open')) this.focus('sheet'); });
     $('cashBtn').addEventListener('click', () => this.sheet('ledger'));
     $('approvalStat').addEventListener('click', () => this.sheet('approval'));
     $('wealthStat').addEventListener('click', () => this.sheet('happiness'));
@@ -163,7 +165,7 @@ export class Hud {
       const t = e.target as HTMLElement;
       if (t.id === 'modal') { $('modal').classList.add('hidden'); return; }
       const b = t.closest<HTMLElement>('[data-mode]');
-      if (b) location.search = `?mode=${b.dataset.mode}${b.dataset.scenario ? `&scenario=${b.dataset.scenario}` : ''}`;
+      if (b) location.search = `?mode=${b.dataset.mode}${b.dataset.scenario ? `&scenario=${b.dataset.scenario}${mapId() === 'nyc' ? '&map=nyc' : ''}` : ''}`; // (a scenario tried again is on the same map)
       const ld = t.closest<HTMLElement>('[data-load]');
       if (ld) location.search = `?load=${ld.dataset.load}`;
       const pg = t.closest<HTMLElement>('[data-page]');
@@ -284,7 +286,8 @@ export class Hud {
   /** The list of map views, under the Views button. */
   private viewMenu(): void {
     const el = $('viewMenu');
-    if (!el.classList.toggle('hidden')) el.innerHTML = this.views().map((v) => `<button data-view="${v.id}"${v.id === this.view ? ' class="on"' : ''}><b>${v.name}</b><span>${v.blurb}</span></button>`).join('');
+    if (!el.classList.toggle('hidden')) this.focus('views');
+    if (!el.classList.contains('hidden')) el.innerHTML = this.views().map((v) => `<button data-view="${v.id}"${v.id === this.view ? ' class="on"' : ''}><b>${v.name}</b><span>${v.blurb}</span></button>`).join('');
   }
 
   /** The key to a "by town" map view (set by main while one is showing): a colour, whose it is, and a figure. */
@@ -405,11 +408,38 @@ export class Hud {
     });
   }
 
+  /** A phone: the tray is folded away (not closed: the tool stays in hand) while a card is open over it. */
+  private trayFolded = false;
+
+  /**
+   * On a phone the panels share a small screen, so the one just opened comes first and the others that would
+   * overlap it fold away until they are opened again: a card (the inspector, the news, a figures card, help)
+   * folds the tray and the town card; a tray closes the cards; the views list and the camera's buttons are
+   * short-lived and close when anything else opens. (The town card, opened, also hides the offers and the
+   * map key under it, in CSS.) On a bigger screen everything stays where it is.
+   */
+  private focus(on: 'tray' | 'sheet' | 'camera' | 'goals' | 'views'): void {
+    if (!window.matchMedia('(max-width: 720px)').matches) return;
+    if (on !== 'sheet') {
+      if (!$('inspector').classList.contains('hidden')) { this.tools.selected = null; this.onInfo(null); }
+      for (const k of SHEETS) $(k).classList.add('hidden');
+      $('help').classList.remove('open');
+    }
+    if ((on === 'sheet' || on === 'views') && this.cat && !this.trayFolded) { this.trayFolded = true; $('tray').classList.add('hidden'); }
+    if (on !== 'camera') $('camera').classList.remove('open');
+    if (on !== 'views') $('viewMenu').classList.add('hidden');
+    if (on === 'sheet' || on === 'tray' || on === 'views') $('goals').classList.add('shut');
+  }
+
   /** A dock button: open that category's tray (and take up its usual tool), or close it if it is open. */
   private pickCat(cat: string): void {
     const t = this.tools;
+    // (a tray folded away on a phone while something else was open comes back with its own button)
+    if (cat !== 'inspect' && this.cat === cat && this.trayFolded) { this.trayFolded = false; this.focus('tray'); this.onToolChange(); return; }
     if (cat === 'inspect' || this.cat === cat) { this.cat = null; t.setTool('inspect'); return; }
     this.cat = cat;
+    this.trayFolded = false;
+    this.focus('tray');
     // (each tray's usual tool, or one this town has unlocked; if none is, the tray opens with nothing in hand)
     const open = (key: string | null) => !this.lockOf(key);
     if (cat === 'land') t.setTool('claim');
@@ -439,13 +469,15 @@ export class Hud {
     const t = this.tools;
     // The tray follows the tool (so the keyboard shortcuts open the right one); a tray opened by hand stays until closed.
     const own = Hud.catOf(t.tool);
+    if (own && own !== this.cat) this.trayFolded = false;
     if (own) this.cat = own;
     else if (this.cat && !['junctions', 'services', 'place', 'transit'].includes(this.cat)) this.cat = null;
     const cat = this.cat;
     document.querySelectorAll<HTMLElement>('#dock [data-cat]').forEach((b) => b.classList.toggle('on', b.dataset.cat === (cat ?? 'inspect')));
     let open = false;
     document.querySelectorAll<HTMLElement>('#tray .sec').forEach((sec) => { const on = sec.dataset.sec === cat; sec.classList.toggle('on', on); open ||= on; });
-    $('tray').classList.toggle('hidden', !open);
+    if (!cat) this.trayFolded = false;
+    $('tray').classList.toggle('hidden', !open || this.trayFolded);
     document.querySelectorAll<HTMLButtonElement>('[data-tool]').forEach((b) => b.classList.toggle('on', b.dataset.tool === t.tool));
     document.querySelectorAll<HTMLButtonElement>('[data-road]').forEach((b) => b.classList.toggle('on', t.tool === 'road' && b.dataset.road === t.roadType));
     document.querySelectorAll<HTMLButtonElement>('[data-ix]').forEach((b) => b.classList.toggle('on', t.tool === 'interchange' && b.dataset.ix === t.ixKind));
@@ -460,7 +492,7 @@ export class Hud {
       for (const r of mine) {
         const b = document.createElement('button');
         b.dataset.route = String(r.id);
-        b.title = 'Change this route: add or remove stops and buses, or discontinue it';
+        b.title = `${r.name}. Change this route: add or remove stops and buses, or discontinue it`;
         b.classList.toggle('on', t.selected?.route === r.id);
         b.innerHTML = `<i class="sw" style="background:${r.color}"></i><b>${r.name}</b><small>${r.stops.length} ${MODES[modeOf(r)].stop}s · ${r.buses} ${vehicleWord(modeOf(r), r.buses)}</small>`;
         $('transitTools').appendChild(b);
@@ -552,7 +584,7 @@ export class Hud {
     $('goals').addEventListener('click', (e) => {
       const el = e.target as HTMLElement;
       if (el.closest('[data-skip]')) { if (t.remote) t.remote({ t: 'skip' }); else { this.world.goals.skip(this.world.plots?.me ?? 'local'); this.goals = this.world.goals.view(this.world.plots?.me ?? 'local'); } }
-      else if (el.closest('.head')) { $('goals').classList.toggle('shut'); this.goalsTouched = true; }
+      else if (el.closest('.head')) { if (!$('goals').classList.toggle('shut')) this.focus('goals'); this.goalsTouched = true; }
       else if (el.closest<HTMLElement>('[data-tab]')) { this.goalsTab = el.closest<HTMLElement>('[data-tab]')!.dataset.tab!; this.goalsTouched = true; try { localStorage.setItem('goalsTab', this.goalsTab); } catch { /* (no storage) */ } this.renderGoals(); }
     });
     // Explanations: hovering shows them; so does a tap (phones have no hover), until the next tap anywhere.
@@ -572,6 +604,7 @@ export class Hud {
     if (id && !was) {
       $(id).classList.remove('hidden');
       $('help').classList.remove('open');
+      this.focus('sheet');
       this.tools.selected = null;
       this.onInfo(null);
     }
@@ -906,8 +939,10 @@ export class Hud {
 
   private lastInfo = '';
   onInfo = (html: string | null) => {
-    if (html && $('inspector').classList.contains('hidden')) { for (const k of SHEETS) $(k).classList.add('hidden'); $('help').classList.remove('open'); }
+    const opening = !!html && $('inspector').classList.contains('hidden');
+    if (opening) { for (const k of SHEETS) $(k).classList.add('hidden'); $('help').classList.remove('open'); }
     $('inspector').classList.toggle('hidden', !html);
+    if (opening) this.focus('sheet');
     if (html && html !== this.lastInfo) $('inspector').innerHTML = html;
     this.lastInfo = html ?? '';
   };
@@ -1100,7 +1135,7 @@ export class Hud {
       this.onInfo(`<h3 style="color:${r.color}">${r.name}</h3><p class="hint">${md === 'rail' ? 'Trains run the loop on their own track, carrying people and the freight of any rail yard by a station' : md === 'metro' ? 'Trains run the loop underground, out of the traffic (and the freight of any rail yard by a station)' : md === 'tram' ? 'Trams run the loop on rails in the road' : 'Buses run the loop in order'}, stopping at every ${M.stop}. People within ${M.walk} m walk to the nearest ${M.stop}.</p>
         <div class="row"><span>Stops</span><b>${r.stops.length}</b></div>
         <div class="row"><span>${M.many[0].toUpperCase() + M.many.slice(1)}</span><b>${r.buses}</b></div>
-        <div class="row"><span>Rides so far</span><b>${(this.lineRides.get(r.id) ?? 0).toLocaleString()}</b></div>
+        <div class="row"><span>Rides per day</span><b>${ridesPerDay(this.lineRides.get(r.id))}</b></div>
         <div class="row"><span>Running cost</span><b>${this.money ? `$${fmt(perRealHour(perDay))}/hour` : `$${fmt(perDay)}/day`}</b></div>
         ${r.owner && r.owner !== w.plots?.me ? '<p class="hint">Run by another player.</p>' : `<div class="ctl"><button data-bus="addStop">+ ${M.stop[0].toUpperCase() + M.stop.slice(1)}</button><button data-bus="removeStop">− ${M.stop[0].toUpperCase() + M.stop.slice(1)}</button></div><div class="ctl"><button data-bus="add">+ ${V} ($${fmt(vehiclePrice(md))})</button><button data-bus="remove">− ${V}</button></div><div class="ctl" style="grid-template-columns:1fr"><button data-bus="delete">Discontinue the ${md === 'bus' ? 'route' : 'line'}</button></div>`}`);
     } else if (sel.node !== undefined) {

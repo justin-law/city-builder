@@ -51,7 +51,7 @@ export interface BusRoute {
   metro?: boolean;
   /** A railway: a metro line above ground on its own track (stations anywhere). Its trains carry freight too. */
   rail?: boolean;
-  /** A railway's legs that run in tunnel (leg k: stop k to the next), not drawn above ground (New York's: see nycTransit.ts). */
+  /** A railway's legs that run in tunnel (leg k: stop k to the next), not drawn above ground (the full Manhattan's: see nycTransit.ts). */
   under?: number[];
   /** Online: the player who opened it (and pays for it). */
   owner?: string;
@@ -95,7 +95,7 @@ export class World {
   plots: Plots | null = null;
   /** Which design of downtown this region has (the shared region only; see region.ts). */
   downtownDesign = 0;
-  /** Which design of Manhattan this New York world has (0: the first New York, a downtown in Midtown; see manhattan.ts). */
+  /** Which Manhattan this New York world has (see region.ts: 0 the first, 1 street by street, 2 the first again). */
   manhattanDesign = 0;
   routes: BusRoute[] = [];
   private nextRoute = 1;

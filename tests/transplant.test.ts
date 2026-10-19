@@ -89,5 +89,5 @@ describe('moving towns onto Staten Island', () => {
     expect(new Set(plots.owner.values())).toEqual(new Set(['ann', 'bob']));
     // Whatever had road to downtown before still does, to Midtown now (and the pieces' new avenues may join more).
     for (const id of ['ann', 'bob'] as const) expect(joinedUp(w, id)).toBeGreaterThanOrEqual(wasJoined[id]);
-  }, 180_000); // (it builds a region and a New York world, Manhattan and all)
+  }, 30_000); // (it builds a region and a New York world)
 });

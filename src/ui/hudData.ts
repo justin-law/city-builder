@@ -47,6 +47,12 @@ export function clockLabel(t: number): string {
   return `${DAYS[day % 7]} ${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
 }
 
+/** A line's rides on its last whole day, or today's so far until it has run one: "1,204", "312 (today so far)". */
+export function ridesPerDay(r: { day: number; today: number } | undefined): string {
+  if (!r) return '0 (today so far)';
+  return r.day >= 0 ? r.day.toLocaleString() : `${r.today.toLocaleString()} (today so far)`;
+}
+
 /** How long until a moment (ms since 1970), roughly: "5 h", "2 days". */
 export function until(t: number): string {
   const h = Math.max(0, (t - Date.now()) / 3_600_000);

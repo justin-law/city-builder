@@ -1,7 +1,8 @@
+import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import { straight } from '../src/net/geometry';
 import { buildingParts } from '../src/render/buildingMesh';
-import { chunkOf } from '../src/render/chunks';
+import { CHUNK, chunkCentre, chunkOf, ChunkLayer } from '../src/render/chunks';
 import { roadParts } from '../src/render/roadMesh';
 import { buildRegion } from '../src/world/region';
 import { World } from '../src/world/world';
@@ -40,5 +41,49 @@ describe('chunked scenery', () => {
     for (const p of parts.values()) { const [g, m] = p.build(); surface += g.getAttribute('position').count; marks += m.getAttribute('position')?.count ?? 0; }
     expect(surface).toBeGreaterThan(100);
     expect(marks).toBeGreaterThan(10);
+  });
+
+  it('with a range (a phone), builds only round the view, nearest first, and lets go of what it leaves behind', () => {
+    const w = new World();
+    buildRegion(w);
+    const parts = roadParts(w.net.snapshot());
+    const all = new ChunkLayer([{ material: new THREE.MeshBasicMaterial() }]);
+    all.update(parts);
+    expect(all.chunks).toBe(parts.size); // (no range: every chunk, at once, as before)
+
+    const near = new ChunkLayer([{ material: new THREE.MeshBasicMaterial() }]);
+    const box = (x: number, y: number, r: number) => ({ x0: x - r, x1: x + r, y0: y - r, y1: y + r });
+    const forgotten: number[] = [];
+    const watched = new Map([...parts].map(([k, p]) => [k, { ...p, forget: () => { forgotten.push(k); p.forget?.(); } }]));
+    near.frame(box(-500, 0, 600), box(-500, 0, 1200), 0); // (before the world arrives: nothing is built yet)
+    expect(near.update(watched)).toBe(0);
+    // A frame with no time to spare still builds one chunk: the one nearest the middle.
+    near.frame(box(-500, 0, 600), box(-500, 0, 1200), -1);
+    expect(near.chunks).toBe(1);
+    const inView = [...parts.keys()].filter((k) => { const c = chunkCentre(k); return Math.abs(c.x + 500) < 600 + CHUNK / 2 && Math.abs(c.y) < 600 + CHUNK / 2; });
+    while (near.frame(box(-500, 0, 600), box(-500, 0, 1200), 1000) && near.chunks < inView.length);
+    expect(near.chunks).toBe(inView.length);
+    expect(near.chunks).toBeLessThan(parts.size / 3);
+    // Each chunk is built from the same triangles as without a range.
+    const count = (l: ChunkLayer) => { let n = 0; l.group.traverse((o) => { if ((o as THREE.Mesh).isMesh) n += (o as THREE.Mesh).geometry.getAttribute('position').count; }); return n; };
+    const ref = new ChunkLayer([{ material: new THREE.MeshBasicMaterial() }]);
+    ref.update(new Map(inView.map((k) => [k, parts.get(k)!])));
+    expect(count(near)).toBe(count(ref));
+    // Look 4 km away: the chunks left behind are let go (and their pieces forgotten), the new ones built.
+    near.frame(box(3500, 0, 600), box(3500, 0, 1200), 1000);
+    expect(forgotten.length).toBeGreaterThanOrEqual(inView.length);
+    for (const k of inView) expect(forgotten).toContain(k);
+    expect(near.pending).toBe(parts.size - near.chunks);
+  });
+
+  it('a road chunk built again after its pieces were forgotten comes out the same', () => {
+    const w = new World();
+    buildRegion(w);
+    for (const p of [...roadParts(w.net.snapshot()).values()].slice(0, 40)) {
+      const before = p.build().map((g) => Array.from(g.getAttribute('position')?.array ?? []));
+      p.forget!();
+      const after = p.build().map((g) => Array.from(g.getAttribute('position')?.array ?? []));
+      expect(after).toEqual(before);
+    }
   });
 });

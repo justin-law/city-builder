@@ -150,23 +150,20 @@ export const NYC_SEA_ENTRIES: { name: string; lon: number; lat: number; heading:
   { name: 'Raritan Bay', lon: -74.2, lat: 40.478, heading: Math.PI / 2 },
 ];
 
-/**
- * The roads nobody owns that a new world starts with, off Manhattan (see region.ts, buildNYC): [lon, lat]
- * polylines. Each begins where a bridge or tunnel from Manhattan comes ashore (manhattan.ts lays the island's
- * own streets, and the crossings to these).
- */
+/** The roads nobody owns that a new world starts with (see region.ts, buildNYC): [lon, lat] polylines. */
 export const NYC_SHARED_ROADS: { name: string; pts: LL[] }[] = [
-  // Broadway, on from the Broadway Bridge up through the Bronx.
-  { name: 'Broadway north', pts: [[-73.905, 40.885], [-73.899, 40.92]] },
-  // From the Lincoln Tunnel's Weehawken end across the Meadowlands to Newark.
-  { name: 'Crosstown west', pts: [[-74.04, 40.7563], [-74.07, 40.75], [-74.17, 40.735], [-74.255, 40.73]] },
-  // From Queens Plaza (the Queensboro Bridge) out along Queens Boulevard to Jamaica and the Nassau line.
-  { name: 'Crosstown east', pts: [[-73.93, 40.748], [-73.87, 40.735], [-73.8, 40.715], [-73.7, 40.71], [-73.68, 40.71]] },
-  // From the Brooklyn Bridge out along Atlantic Avenue, and down through Bay Ridge, over the Narrows and across Staten Island to the Jersey shore.
-  { name: 'Brooklyn', pts: [[-73.99, 40.698], [-73.975, 40.685], [-73.9, 40.675], [-73.835, 40.685]] },
+  // Broadway: the Battery up through Midtown (downtown's south and north gates) to Inwood and on up the Bronx.
+  { name: 'Broadway south', pts: [[-74.013, 40.704], [-73.995, 40.71], [-73.9848, 40.714], [-73.9848, 40.7513]] },
+  { name: 'Broadway north', pts: [[-73.9848, 40.7614], [-73.9848, 40.768], [-73.97, 40.79], [-73.955, 40.81], [-73.942, 40.835], [-73.933, 40.855], [-73.922, 40.87], [-73.912, 40.8745], [-73.905, 40.885], [-73.899, 40.92]] },
+  // West from downtown under (well, over) the Hudson to the Jersey shore, across the Meadowlands to Newark.
+  { name: 'Crosstown west', pts: [[-73.9915, 40.7563], [-74.04, 40.7563], [-74.07, 40.75], [-74.17, 40.735], [-74.255, 40.73]] },
+  // East from downtown over the East River and out along Queens Boulevard to Jamaica and the Nassau line.
+  { name: 'Crosstown east', pts: [[-73.9781, 40.7563], [-73.93, 40.748], [-73.87, 40.735], [-73.8, 40.715], [-73.7, 40.71], [-73.68, 40.71]] },
+  // Over the East River from lower Manhattan, out along Atlantic Avenue, and down through Bay Ridge, over the Narrows and across Staten Island to the Jersey shore.
+  { name: 'Brooklyn', pts: [[-73.995, 40.71], [-73.99, 40.698], [-73.975, 40.685], [-73.9, 40.675], [-73.835, 40.685]] },
   { name: 'Narrows', pts: [[-73.975, 40.685], [-74.0, 40.65], [-74.03, 40.615], [-74.06, 40.6], [-74.1, 40.605], [-74.15, 40.59], [-74.2, 40.56], [-74.245, 40.525], [-74.263, 40.53]] },
-  // The Bronx: from the Macombs Dam Bridge east to Pelham and up to New Rochelle.
-  { name: 'Bronx', pts: [[-73.925, 40.835], [-73.88, 40.845], [-73.83, 40.85], [-73.8, 40.875], [-73.78, 40.9], [-73.75, 40.92]] },
+  // The Bronx: from Washington Heights over the Harlem River, east to Pelham and up to New Rochelle.
+  { name: 'Bronx', pts: [[-73.942, 40.835], [-73.925, 40.835], [-73.88, 40.845], [-73.83, 40.85], [-73.8, 40.875], [-73.78, 40.9], [-73.75, 40.92]] },
   // Queens to the Bronx over the Whitestone.
   { name: 'Whitestone', pts: [[-73.87, 40.735], [-73.83, 40.765], [-73.83, 40.85]] },
   // The Jersey side: up the Palisades, and down through Jersey City and Bayonne and over the Kill to Staten Island.
@@ -175,12 +172,30 @@ export const NYC_SHARED_ROADS: { name: string; pts: LL[] }[] = [
 ];
 
 /**
- * The shared roads a world made before Manhattan was built street by street started with, where they differ:
- * Broadway down the middle of the island, and the crosstown avenues and the Brooklyn and Bronx roads from
- * Midtown, Chinatown and Washington Heights to the waypoints above. A world saved with them has them taken
- * up and Manhattan's own laid instead (see manhattan.ts, rebuildManhattan).
+ * The NYC shared roads in game metres. With offManhattan, without the pieces over the island and its crossings
+ * (NYC_MANHATTAN_PIECES): a New York with the full Manhattan lays its own there (manhattan.ts).
  */
-export const NYC_OLD_MANHATTAN_ROADS: LL[][] = [
+export function nycSharedRoads(offManhattan = false): V2[][] {
+  const out: V2[][] = [];
+  const piece = (a: LL, b: LL) => NYC_MANHATTAN_PIECES.some((line) => line.some((p, i) => i + 1 < line.length && p[0] === a[0] && p[1] === a[1] && line[i + 1][0] === b[0] && line[i + 1][1] === b[1]));
+  for (const r of NYC_SHARED_ROADS) {
+    let run: LL[] = [r.pts[0]];
+    for (let i = 1; i < r.pts.length; i++) {
+      if (offManhattan && piece(r.pts[i - 1], r.pts[i])) { if (run.length > 1) out.push(run.map(([lon, lat]) => fromLonLat(lon, lat))); run = [r.pts[i]]; } else run.push(r.pts[i]);
+    }
+    if (run.length > 1) out.push(run.map(([lon, lat]) => fromLonLat(lon, lat)));
+  }
+  return out;
+}
+
+/**
+ * The pieces of the shared roads above that the street-by-street Manhattan (2026-10-16 to 10-18) took up and
+ * laid its own streets and crossings in place of: Broadway down the middle of the island, and the crosstown
+ * avenues and the Brooklyn and Bronx roads from Midtown, Chinatown and Washington Heights to the first waypoint
+ * off the island. A world saved with that Manhattan as its New York gets them back (see region.ts,
+ * restoreFirstManhattan); a New York built with the full Manhattan goes without them (nycSharedRoads).
+ */
+export const NYC_MANHATTAN_PIECES: LL[][] = [
   [[-74.013, 40.704], [-73.995, 40.71], [-73.9848, 40.714], [-73.9848, 40.7513]],
   [[-73.9848, 40.7614], [-73.9848, 40.768], [-73.97, 40.79], [-73.955, 40.81], [-73.942, 40.835], [-73.933, 40.855], [-73.922, 40.87], [-73.912, 40.8745], [-73.905, 40.885]],
   [[-73.9915, 40.7563], [-74.04, 40.7563]],
@@ -189,8 +204,27 @@ export const NYC_OLD_MANHATTAN_ROADS: LL[][] = [
   [[-73.942, 40.835], [-73.925, 40.835]],
 ];
 
-/** The NYC shared roads in game metres. */
-export const nycSharedRoads = (): V2[][] => NYC_SHARED_ROADS.map((r) => r.pts.map(([lon, lat]) => fromLonLat(lon, lat)));
+/**
+ * The bridges and tunnels that Manhattan had to the other boroughs and New Jersey, from the island's shore to
+ * where each met the shared roads (or ended): taken up with it (see region.ts, restoreFirstManhattan).
+ */
+export const NYC_MANHATTAN_CROSSINGS: LL[][] = [
+  [[-73.99234, 40.70583], [-73.99, 40.698]], // Brooklyn Bridge
+  [[-73.97962, 40.71028], [-73.984, 40.6928]], // Manhattan Bridge
+  [[-73.97666, 40.71341], [-73.958, 40.7105], [-73.95, 40.708]], // Williamsburg Bridge
+  [[-73.95775, 40.75795], [-73.9535, 40.7575], [-73.9405, 40.7505], [-73.93, 40.748]], // Queensboro Bridge
+  [[-73.97531, 40.74631], [-73.9505, 40.7445], [-73.93, 40.748]], // Queens-Midtown Tunnel
+  [[-73.92938, 40.8006], [-73.925, 40.797], [-73.915, 40.772]], // Triborough Bridge
+  [[-73.925, 40.797], [-73.918, 40.807]],
+  [[-73.93505, 40.80547], [-73.926, 40.808]], // Third Avenue Bridge
+  [[-73.93441, 40.82754], [-73.928, 40.829], [-73.925, 40.835]], // Macombs Dam Bridge
+  [[-73.94604, 40.85396], [-73.9889, 40.8535]], // George Washington Bridge
+  [[-73.92739, 40.8461], [-73.9255, 40.8465]], // Washington Bridge
+  [[-73.99652, 40.75774], [-74.022, 40.7655], [-74.04, 40.7563]], // Lincoln Tunnel
+  [[-74.01278, 40.72426], [-74.034, 40.7275], [-74.0479, 40.7275]], // Holland Tunnel
+  [[-74.01372, 40.70624], [-74.008, 40.683], [-73.975, 40.685]], // Brooklyn-Battery Tunnel
+  [[-73.9151, 40.86988], [-73.91121, 40.87378], [-73.905, 40.885]], // Broadway, over the Broadway Bridge to the Bronx
+];
 
 // ------------------------------------------------------------------ the water field
 
