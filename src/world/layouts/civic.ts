@@ -1,5 +1,5 @@
 import type { Building, BuildingKind } from '../buildings';
-import { canopy, dock, localSpace, pick, stallRows } from '../layoutParts';
+import { canopy, dock, localSpace, pick, stallRows, underground } from '../layoutParts';
 import { sizeOf } from '../sizes';
 import { SERVICE } from '../../sim/fleets';
 
@@ -18,6 +18,7 @@ const HOSPITAL_NAMES = ['GENERAL HOSPITAL', 'ST. ELSEWHERE MEDICAL', 'MERCY REGI
 
 /** A police station: a two-storey block with a blue band, a garage wing, and patrol cars lined up out front. */
 export function policeLayout(b: Building, rnd: () => number): void {
+  if (sizeOf(b) === 'tall') return policeTall(b, rnd);
   if (sizeOf(b) !== 'medium') return policeSized(b, rnd, sizeOf(b) === 'large');
   const wall = ['#c9c2b2', '#b9a892', '#d5d8dc'][(rnd() * 3) | 0], flip = rnd() < 0.5 ? -1 : 1;
   b.blocks.push({ u: -flip * 9, v: 38, w: 34, d: 20, h: 8, color: wall, roof: 'flat', windows: 'bands', glass: '#3f5f86' });
@@ -64,8 +65,34 @@ function policeSized(b: Building, rnd: () => number, big: boolean): void {
   b.sign = { text: pick(POLICE_NAMES, rnd), bg: '#1f3f7a', fg: '#ffffff' };
 }
 
+/**
+ * A downtown police headquarters (tall): six storeys of offices and cells on a small lot, a blue band under the
+ * roof and a radio mast on it, a one-storey motor pool beside, three patrol cars at the kerb and the rest of
+ * the fleet underground.
+ */
+function policeTall(b: Building, rnd: () => number): void {
+  const wall = pick(['#c9c2b2', '#b9a892', '#d5d8dc'], rnd), flip = rnd() < 0.5 ? -1 : 1, H = 21;
+  const tu = -flip * 7, tv = 26, tw = 22, td = 16;
+  b.blocks.push({ u: tu, v: tv, w: tw, d: td, h: H, color: wall, roof: 'flat', windows: 'bands', glass: '#3f5f86' });
+  b.blocks.push({ u: tu, v: tv, w: tw + 0.4, d: td + 0.4, h: 1.2, y0: H, color: '#1f3f7a', plain: true });
+  b.blocks.push({ u: tu, v: tv - td / 2 - 0.2, w: tw + 0.4, d: 0.4, h: 1, y0: 3.6, color: '#1f3f7a', plain: true }); // the band over the door
+  b.blocks.push({ u: tu + flip * 5, v: tv + 3, w: 6, d: 5, h: 2.5, y0: H, color: '#9aa0a6', plain: true }); // plant room
+  b.blocks.push({ u: tu - flip * 6, v: tv + 4, w: 0.4, d: 0.4, h: 12, y0: H, color: '#9aa0a6', plain: true }); // radio mast
+  b.blocks.push({ u: flip * 13.5, v: 28, w: 12, d: 14, h: 5, color: wall, roof: 'flat', plain: true }); // motor pool
+  b.blocks.push({ u: flip * 13.5, v: 20.9, w: 5.4, d: 0.2, h: 3.6, color: '#4a5260', plain: true });
+  b.blocks.push({ u: -flip * 19, v: 12, w: 0.3, d: 0.3, h: 10, color: '#d8d8d2', plain: true }); // flagpole
+  b.blocks.push({ u: -flip * 19 + 1.1, v: 12, w: 2, d: 0.1, h: 1.3, y0: 8.5, color: '#b8201c', plain: true });
+  b.paved.push({ u: 0, v: 8, w: b.w - 2, d: 15 });
+  for (let k = 0; k < 3; k++) dock(b, flip * (10 + k * 3.6), 12, 2);
+  for (let k = 0; k < 3; k++) b.spaces.push(localSpace(b, -flip * (4 + k * 3), 7, 1));
+  underground(b, 8, flip * 13.5, 20); // (the motor pool's ramp)
+  b.trees = [{ u: flip * 14, v: 37.5, s: 0.9 }];
+  b.sign = { text: pick(POLICE_NAMES, rnd), bg: '#1f3f7a', fg: '#ffffff' };
+}
+
 /** A fire station: brick, two tall bay doors with the engines on the apron, a hose tower at the back. */
 export function fireLayout(b: Building, rnd: () => number): void {
+  if (sizeOf(b) === 'tall') return fireTall(b, rnd);
   if (sizeOf(b) !== 'medium') return fireSized(b, rnd, sizeOf(b) === 'large');
   const brick = ['#a8402f', '#b5553c', '#8e3a2f'][(rnd() * 3) | 0], flip = rnd() < 0.5 ? -1 : 1;
   b.blocks.push({ u: flip * 12, v: 36, w: 24, d: 22, h: 7, color: brick, roof: 'flat', plain: true }); // apparatus bay
@@ -112,8 +139,34 @@ function fireSized(b: Building, rnd: () => number, big: boolean): void {
   b.sign = { text: pick(FIRE_NAMES, rnd), bg: '#b8201c', fg: '#ffffff' };
 }
 
+/**
+ * A city firehouse (tall): two engine bays and the watch room at street level, four storeys of offices,
+ * quarters and the training floor over them, and the hose tower up the back corner.
+ */
+function fireTall(b: Building, rnd: () => number): void {
+  const brick = pick(['#a8402f', '#b5553c', '#8e3a2f'], rnd), flip = rnd() < 0.5 ? -1 : 1;
+  const bu = flip * 7, front = 13;
+  b.blocks.push({ u: bu, v: 22, w: 22, d: 18, h: 7, color: brick, roof: 'flat', plain: true }); // apparatus bay
+  for (const du of [-5.5, 5.5]) {
+    b.blocks.push({ u: bu + du, v: front - 0.1, w: 7, d: 0.2, h: 5, color: '#e9e4d8', plain: true });
+    for (const y of [1.2, 2.4, 3.6]) b.blocks.push({ u: bu + du, v: front - 0.15, w: 6.4, d: 0.2, h: 0.7, y0: y, color: '#40566e', plain: true }); // glazed panels
+  }
+  b.blocks.push({ u: -flip * 9, v: 22, w: 10, d: 18, h: 7, color: brick, roof: 'flat', windows: 'bands' }); // watch room and stairs
+  b.blocks.push({ u: -flip * 1, v: 23, w: 26, d: 16, h: 14, y0: 7, color: brick, roof: 'flat', windows: 'bands' }); // the floors over them
+  b.blocks.push({ u: -flip * 1, v: 23, w: 26.4, d: 16.4, h: 0.9, y0: 21, color: '#efe9da', plain: true });
+  b.blocks.push({ u: bu, v: front - 0.3, w: 22.4, d: 0.6, h: 0.8, y0: 7, color: '#efe9da', plain: true }); // the cornice over the bays
+  b.blocks.push({ u: -flip * 16, v: 34, w: 4.5, d: 4.5, h: 28, color: brick, plain: true }); // hose tower
+  b.blocks.push({ u: -flip * 16, v: 34, w: 4.9, d: 4.9, h: 1, y0: 28, color: '#efe9da', plain: true });
+  b.paved.push({ u: bu, v: front / 2, w: 26, d: front - 1 });
+  for (const du of [-5.5, 5.5]) dock(b, bu + du, 8, 2);
+  b.paved.push({ u: -flip * 13, v: 6, w: 12, d: 10 });
+  for (let k = 0; k < 3; k++) b.spaces.push(localSpace(b, -flip * (9 + k * 3.2), 6, 1));
+  b.sign = { text: pick(FIRE_NAMES, rnd), bg: '#b8201c', fg: '#ffffff' };
+}
+
 /** A hospital: a ward tower with a helipad, a lower wing, and an emergency entrance under a red canopy where the ambulances wait. */
 export function hospitalLayout(b: Building, rnd: () => number): void {
+  if (sizeOf(b) === 'tall') return hospitalTall(b, rnd);
   if (sizeOf(b) !== 'medium') return hospitalSized(b, rnd, sizeOf(b) === 'large');
   const wall = ['#e8ecef', '#e6dfd0', '#dfe6e2'][(rnd() * 3) | 0], glass = ['#5b8fb5', '#4f9c94', '#6f86b8'][(rnd() * 3) | 0], H = 26 + ((rnd() * 3) | 0) * 4;
   b.blocks.push({ u: -18, v: 92, w: 60, d: 36, h: H, color: wall, roof: 'flat', windows: 'bands', glass });
@@ -181,6 +234,34 @@ function hospitalSized(b: Building, rnd: () => number, big: boolean): void {
     for (let k = 0; k < 8; k++) b.trees.push({ u: -82 + rnd() * 108, v: 137 + rnd() * 18, s: 0.9 + rnd() * 0.4 }); // the garden behind the podium
     for (let u = -84; u < 86; u += 16) b.trees.push({ u, v: 158, s: 0.9 + rnd() * 0.3 });
   }
+  b.sign = { text: pick(HOSPITAL_NAMES, rnd), bg: '#ffffff', fg: '#c8201c' };
+}
+
+/**
+ * A city hospital (tall): a three-storey podium of theatres and clinics filling most of a small lot, a sixteen-
+ * storey ward tower on it with the helipad on top, the emergency department and its ambulance bays under a red
+ * canopy at the front, and the car park under the podium.
+ */
+function hospitalTall(b: Building, rnd: () => number): void {
+  const wall = pick(['#e8ecef', '#e6dfd0', '#dfe6e2'], rnd), glass = pick(['#5b8fb5', '#4f9c94', '#6f86b8'], rnd);
+  const ward = { color: wall, roof: 'flat' as const, windows: 'bands' as const, glass }, flip = rnd() < 0.5 ? -1 : 1;
+  const P = 10.5, H = 56, top = P + H, tu = -flip * 10, tv = 44;
+  b.blocks.push({ u: 0, v: 41, w: 76, d: 38, h: P, ...ward }); // podium
+  b.blocks.push({ u: tu, v: tv, w: 44, d: 28, h: H, y0: P, ...ward }); // ward tower
+  b.blocks.push({ u: tu + flip * 14, v: tv + 4, w: 8, d: 7, h: 3, y0: top, color: '#9aa0a6', plain: true }); // lift and plant room
+  b.blocks.push({ u: tu - flip * 8, v: tv, w: 14, d: 14, h: 0.4, y0: top, color: '#4a5260', plain: true }); // helipad
+  for (const [w, d] of [[1, 7], [5, 1]]) b.blocks.push({ u: tu - flip * 8, v: tv, w, d, h: 0.15, y0: top + 0.4, color: '#f4f4f0', plain: true });
+  for (const du of [-2.5, 2.5]) b.blocks.push({ u: tu - flip * 8 + du, v: tv, w: 1, d: 7, h: 0.15, y0: top + 0.4, color: '#f4f4f0', plain: true });
+  redCross(b, tu, tv - 14.2, top - 6, 7);
+  b.blocks.push({ u: flip * 26, v: 17, w: 22, d: 10, h: 4.5, color: '#d3d9de', roof: 'flat' }); // emergency department
+  canopy(b, flip * 26, 7, 18, 8, 4.2, '#c8201c');
+  for (const du of [-5.5, 0, 5.5]) dock(b, flip * 26 + du, 7, 2);
+  b.blocks.push({ u: tu, v: 20, w: 18, d: 4, h: 0.5, y0: 4, color: '#c8201c', plain: true }); // main entrance canopy
+  b.paved.push({ u: 0, v: 10.5, w: b.w - 2, d: 20 });
+  for (let k = 0; k < 6; k++) b.spaces.push(localSpace(b, -flip * (6 + k * 3), 7, 1));
+  underground(b, 120, -flip * 40, 12); // (the car park under the podium)
+  b.trees = [];
+  for (let u = -b.w / 2 + 5; u < b.w / 2 - 4; u += 11) b.trees.push({ u, v: b.d - 2.5, s: 0.9 + rnd() * 0.3 });
   b.sign = { text: pick(HOSPITAL_NAMES, rnd), bg: '#ffffff', fg: '#c8201c' };
 }
 

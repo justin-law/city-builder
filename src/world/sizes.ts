@@ -5,17 +5,23 @@ import type { Block, Building, BuildingKind } from './buildings';
  * standard building, as growth builds it. Small and large are other buildings of the same kind, drawn for
  * their own lot (each layout reads sizeOf(b): a clinic instead of a hospital, a campus instead of one block,
  * a tower instead of a slab), and what they hold is measured from what was drawn (see capacityScale).
+ * Tall is a fourth, for the services that reach a neighbourhood: the standard building's floors stacked on a lot
+ * smaller than the small one's, for downtown (a ward tower, a multi-storey police HQ, a vertical school).
  * - span: how much narrower or wider, and shallower or deeper, the lot is than the standard one.
  */
-export type SizeId = 'small' | 'medium' | 'large';
+export type SizeId = 'small' | 'medium' | 'large' | 'tall';
 export const SIZES: Record<SizeId, { name: string; span: number }> = {
   small: { name: 'Small', span: 0.75 },
   medium: { name: 'Medium', span: 1 },
   large: { name: 'Large', span: 1.35 },
+  tall: { name: 'Tall', span: 0.7 },
 };
+/** The usual three, by footprint. */
 export const SIZE_ORDER: SizeId[] = ['small', 'medium', 'large'];
-/** Kinds that come in other sizes than the usual three (none yet: the table is here for the ones that will). */
-const SIZE_SETS: Partial<Record<BuildingKind, SizeId[]>> = {};
+/** The kinds that also come tall (see SIZES): services whose reach would otherwise want a suburban lot. */
+export const TALL_KINDS: BuildingKind[] = ['police', 'fire', 'hospital', 'primary', 'school', 'college'];
+/** Kinds that come in other sizes than the usual three. */
+const SIZE_SETS: Partial<Record<BuildingKind, SizeId[]>> = Object.fromEntries(TALL_KINDS.map((k) => [k, [...SIZE_ORDER, 'tall']]));
 /** The sizes the Build menu offers for a kind. */
 export const sizesOf = (kind: BuildingKind): SizeId[] => SIZE_SETS[kind] ?? SIZE_ORDER;
 
@@ -33,8 +39,8 @@ const DENSITY: Partial<Record<BuildingKind, [Density, Density, Density]>> = {
   strip: ['medium', 'medium', 'medium'], megamart: ['medium', 'medium', 'medium'], smalloffice: ['low', 'medium', 'medium'],
   office: ['medium', 'medium', 'high'], tower: ['medium', 'high', 'high'],
 };
-/** A model's density, for the kinds zones build (null for the rest: services, utilities, industry...). */
-export const densityOf = (kind: BuildingKind, size: SizeId): Density | null => DENSITY[kind]?.[SIZE_ORDER.indexOf(size)] ?? null;
+/** A model's density, for the kinds zones build, and the tall services (high); null for the rest (services' other models, utilities, industry...). */
+export const densityOf = (kind: BuildingKind, size: SizeId): Density | null => (size === 'tall' ? 'high' : DENSITY[kind]?.[SIZE_ORDER.indexOf(size)] ?? null);
 
 /** What each model is called in the Build menu: [small, standard, large]. */
 const MODEL_NAMES: Partial<Record<BuildingKind, [string, string, string]>> = {
@@ -56,8 +62,11 @@ const MODEL_NAMES: Partial<Record<BuildingKind, [string, string, string]>> = {
   warehouse: ['Depot', 'Warehouse', 'Distribution centre'], datacenter: ['One hall', 'Data center', 'Three halls'],
   seaport: ['Small port', 'Cargo port', 'Big port'], railyard: ['Small yard', 'Rail yard', 'Big yard'], airport: ['Regional', 'Airport', 'International'],
 };
-/** What a model is called (Small / Medium / Large where a kind has no names of its own). */
-export const modelName = (kind: BuildingKind, size: SizeId): string => MODEL_NAMES[kind]?.[SIZE_ORDER.indexOf(size)] ?? SIZES[size].name;
+const TALL_NAMES: Partial<Record<BuildingKind, string>> = {
+  police: 'Police tower', fire: 'Firehouse tower', hospital: 'Hospital tower', primary: 'School tower', school: 'High school tower', college: 'College tower',
+};
+/** What a model is called (Small / Medium / Large / Tall where a kind has no names of its own). */
+export const modelName = (kind: BuildingKind, size: SizeId): string => (size === 'tall' ? TALL_NAMES[kind] : MODEL_NAMES[kind]?.[SIZE_ORDER.indexOf(size)]) ?? SIZES[size].name;
 
 export const sizeOf = (b: { size?: SizeId }): SizeId => b.size ?? 'medium';
 /** Lot width and depth at a size, from the standard ones. */

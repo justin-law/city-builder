@@ -1,5 +1,5 @@
 import type { Building } from '../buildings';
-import { dock, HOUSE_COLORS, localSpace, parkCars, pick, ROOF_COLORS, stallRows, turbine } from '../layoutParts';
+import { dock, HOUSE_COLORS, localSpace, parkCars, pick, ROOF_COLORS, stallRows, turbine, underground } from '../layoutParts';
 import { sizeOf } from '../sizes';
 
 // ---- utilities beyond the first three, schools beyond the high school, and farms (see living.ts)
@@ -583,6 +583,24 @@ const PLAY = ['#c0392b', '#f2b134', '#2c5aa0', '#2e8b57'];
 export function primaryLayout(b: Building, rnd: () => number): void {
   const brick = pick(['#b86b4a', '#c9a77c', '#a8553f', '#d4b896'], rnd);
   const z = sizeOf(b);
+  if (z === 'tall') {
+    // A city school: three storeys of classrooms with the playground on the roof, a gym beside, a yard behind.
+    const f = rnd() < 0.5 ? -1 : 1, H = 10.5;
+    b.blocks.push({ u: -f * 6, v: 20, w: 36, d: 14, h: H, color: brick, roof: 'flat', windows: 'bands' });
+    b.blocks.push({ u: -f * 6, v: 20, w: 30, d: 10, h: 0.08, y0: H, color: '#c49a6c', plain: true }); // the roof playground
+    for (const su of [-1, 1]) b.blocks.push({ u: -f * 6 + su * 17.8, v: 20, w: 0.2, d: 14, h: 1.6, y0: H, color: '#8a8f96', plain: true }); // its railings
+    PLAY.slice(0, 3).forEach((c, k) => b.blocks.push({ u: -f * 6 + (k - 1) * 8, v: 21, w: 2.5, d: 2.5, h: 2.4, y0: H, color: c, plain: true }));
+    b.blocks.push({ u: f * 20, v: 22, w: 14, d: 12, h: 7, color: '#e3dccb', roof: 'flat', plain: true }); // the gym
+    b.blocks.push({ u: -f * 6, v: 12.4, w: 8, d: 1.6, h: 0.3, y0: 3, color: '#2c5aa0', plain: true });
+    b.blocks.push({ u: 0, v: 43, w: 44, d: 20, h: 0.06, color: '#3f9c32', plain: true }); // the yard
+    const n = b.spaces.length;
+    stallRows(b, -26, 26, 1, 8);
+    parkCars(b, rnd, n, 0.5);
+    b.trees = [];
+    for (let u = -b.w / 2 + 4; u < b.w / 2 - 3; u += 12) b.trees.push({ u, v: b.d - 2.5, s: 0.9 + rnd() * 0.3 });
+    b.sign = { text: `${pick(['MAPLE', 'LINCOLN', 'WASHINGTON', 'PINE HILL', 'RIVERSIDE'], rnd)} ELEMENTARY`, bg: '#2c5aa0', fg: '#ffffff' };
+    return;
+  }
   if (z !== 'medium') {
     const big = z === 'large', wu = big ? -12 : -6, wv = big ? 36 : 24, wd = big ? 12 : 11;
     b.blocks.push({ u: wu, v: wv, w: big ? 64 : 34, d: wd, h: big ? 8 : 4.6, color: brick, roof: 'flat' });
@@ -630,6 +648,23 @@ function quad(b: Building, u: number, v: number, w: number, d: number): void {
 export function collegeLayout(b: Building, rnd: () => number): void {
   const brick = pick(['#a8553f', '#9a6b52', '#c9a77c'], rnd);
   const z = sizeOf(b);
+  if (z === 'tall') {
+    // A city campus: a twelve-storey teaching tower on a two-storey podium, a glass library beside, a quad behind.
+    const f = rnd() < 0.5 ? -1 : 1, P = 8;
+    b.blocks.push({ u: -f * 14, v: 40, w: 60, d: 30, h: P, color: brick, roof: 'flat', windows: 'bands' }); // podium
+    b.blocks.push({ u: -f * 20, v: 42, w: 34, d: 24, h: 42, y0: P, color: brick, roof: 'flat', windows: 'bands' }); // the tower
+    b.blocks.push({ u: -f * 20, v: 42, w: 34.4, d: 24.4, h: 1.2, y0: P + 42, color: '#e8e2d4', plain: true });
+    b.blocks.push({ u: f * 34, v: 44, w: 24, d: 16, h: 7, color: '#8fb4c9', roof: 'flat', windows: 'curtain', glass: '#4f7fa8' }); // the library
+    quad(b, 0, 78, 60, 28);
+    const n = b.spaces.length;
+    stallRows(b, -50, 50, 1, 22);
+    parkCars(b, rnd, n, 0.6);
+    underground(b, 150, f * 34, 24); // (under the podium, the ramp by the library)
+    b.trees = [];
+    for (let v = 62; v < b.d - 4; v += 11) for (const s of [-1, 1]) b.trees.push({ u: s * (b.w / 2 - 6), v, s: 1 + rnd() * 0.3 });
+    b.sign = { text: `${pick(['VALLEY', 'COUNTY', 'LAKESIDE', 'TRI-CITY'], rnd)} COMMUNITY COLLEGE`, bg: '#5a2a3a', fg: '#f4e6cf' };
+    return;
+  }
   if (z !== 'medium') {
     const big = z === 'large';
     if (big) {

@@ -6,7 +6,7 @@ import { RATES, upkeep } from '../src/world/economy';
 import { nearOf, perksAt, reachOf, SUPPLY } from '../src/world/living';
 import { buildRegion } from '../src/world/region';
 import { fromSave, toSave } from '../src/world/save';
-import { applyCapacity, capacityMeasure, floorArea, isMass, measureOf, SIZES, sizeCost, sizesOf, storeys, type SizeId } from '../src/world/sizes';
+import { applyCapacity, capacityMeasure, floorArea, isMass, measureOf, SIZES, sizeCost, sizesOf, storeys, TALL_KINDS, type SizeId } from '../src/world/sizes';
 import { BUILD_SECTIONS } from '../src/ui/hudData';
 import { World } from '../src/world/world';
 
@@ -24,10 +24,10 @@ const overhang = (b: Building) => Math.max(0, ...b.blocks.map((k) => Math.max(Ma
 const shape = (b: Building) => b.blocks.filter(isMass).map((k) => `${(k.w / k.d).toFixed(2)}:${storeys(k)}`).sort().join(' ');
 
 describe('building sizes', () => {
-  it('every building in the Build menu comes in small, medium and large, each on its own lot and within it', () => {
+  it('every building in the Build menu comes in small, medium and large (and the services tall), each on its own lot and within it', () => {
     const w = avenue();
     for (const kind of MENU) {
-      expect(sizesOf(kind), kind).toEqual(['small', 'medium', 'large']);
+      expect(sizesOf(kind), kind).toEqual(TALL_KINDS.includes(kind) ? ['small', 'medium', 'large', 'tall'] : ['small', 'medium', 'large']);
       const std = plan(w, kind).b;
       for (const size of sizesOf(kind)) {
         const b = plan(w, kind, size).b, s = SIZES[size].span;
@@ -48,12 +48,12 @@ describe('building sizes', () => {
     }
   });
 
-  it('small and large are buildings of their own, not the standard one scaled', () => {
+  it('small, large and tall are buildings of their own, not the standard one scaled', () => {
     for (const kind of MENU) {
       if (measureOf(kind) === 'land') continue; // (a park is the same kind of thing on more ground)
       for (const seed of [1, 7]) {
         const m = previewSize(kind, 'medium', seed);
-        for (const size of ['small', 'large'] as SizeId[]) expect(shape(previewSize(kind, size, seed)), `${kind} ${size} seed ${seed}`).not.toBe(shape(m));
+        for (const size of sizesOf(kind).filter((z) => z !== 'medium')) expect(shape(previewSize(kind, size, seed)), `${kind} ${size} seed ${seed}`).not.toBe(shape(m));
       }
     }
   });
@@ -75,7 +75,7 @@ describe('building sizes', () => {
     expect(sprawl.jobs).toBeLessThan(standard.jobs);
     expect(tower.jobs).toBeGreaterThan(standard.jobs);
     // And so it is for the real models: each holds its kind's density (its standard buildings' on average) times its own floors.
-    for (const kind of MENU) for (const size of ['small', 'large'] as SizeId[]) {
+    for (const kind of MENU) for (const size of sizesOf(kind).filter((z) => z !== 'medium')) {
       const b = previewSize(kind, size, 7), m = standardFor(kind), s = capacityMeasure(b) / m.measure;
       expect(b.scale, `${kind} ${size}`).toBeCloseTo(s, 2);
       if (m.jobs) expect(b.jobs, `${kind} ${size}`).toBe(Math.max(1, Math.round(m.jobs * s)));
