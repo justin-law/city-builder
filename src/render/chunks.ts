@@ -37,6 +37,11 @@ export interface ChunkPart {
   build(): THREE.BufferGeometry[];
   /** The chunk has been let go (out of range): forget anything kept for building it again. */
   forget?(): void;
+  /**
+   * A plainer stand-in for the `lod` slot's mesh, drawn from further away (level 1 and up; see `lod`). Built only once
+   * that level is wanted, a few chunks a frame; until then the full mesh stays up.
+   */
+  lod?(level: number): THREE.BufferGeometry;
 }
 
 interface Slot {
@@ -46,6 +51,8 @@ interface Slot {
   shadow?: { group: THREE.Group; make(mesh: THREE.Mesh): THREE.Mesh };
   /** Only drawn close up (see `far`): lane markings, a pixel wide or less from far away. */
   nearOnly?: boolean;
+  /** The slot a part's `lod` stands in for from further away (its shadow twin too). */
+  lod?: boolean;
 }
 
 /** A set of chunk meshes, one per slot (e.g. road surface, lane markings, tunnel mask) per chunk. */
@@ -71,6 +78,11 @@ export class ChunkLayer {
   /** Which way the sun's light travels (see shadows.ts): each shadow twin is culled by where its shadow falls. */
   private light = new THREE.Vector3(0, -1, 0);
 
+  /** The level of detail wanted (see ChunkPart.lod): 0 the full meshes. */
+  private level = 0;
+  /** Every built chunk has its stand-in for `level` (nothing for `pumpLod` to do). */
+  private lodDone = true;
+
   constructor(private readonly slots: Slot[]) {}
 
   /**
@@ -94,12 +106,54 @@ export class ChunkLayer {
   far(far: boolean): boolean {
     if (far === this.isFar) return false;
     this.isFar = far;
-    for (const { meshes } of this.live.values()) for (const m of meshes) this.show(m);
+    for (const { meshes } of this.live.values()) { for (const m of meshes) this.show(m); this.showLod(meshes); }
     for (const slot of this.slots) if (slot.shadow) slot.shadow.group.visible = !far;
     return true;
   }
   private show(m: THREE.Mesh): void {
     m.visible = !(this.isFar && this.slots[m.userData.slot as number]?.nearOnly);
+  }
+
+  /**
+   * The level of detail to draw (see ChunkPart.lod): returns whether that changed anything. The stand-ins are built by
+   * `pumpLod`; a chunk keeps its full mesh up until its stand-in is ready.
+   */
+  lod(level: number): boolean {
+    if (level === this.level) return false;
+    this.level = level;
+    this.lodDone = level === 0;
+    for (const { meshes } of this.live.values()) this.showLod(meshes);
+    return true;
+  }
+  /** Show either a chunk's full `lod`-slot mesh or its stand-in for the level, whichever is due (and the matching shadow). */
+  private showLod(meshes: THREE.Mesh[]): void {
+    const alt = this.level ? meshes.find((m) => m.userData.lod === this.level) : undefined;
+    for (const m of meshes) {
+      const lod = m.userData.lod as number | undefined;
+      if (lod === undefined && !this.slots[m.userData.slot as number]?.lod) continue;
+      m.visible = lod === undefined ? !alt : m === alt;
+      const twin = m.userData.twin as THREE.Mesh | undefined;
+      if (twin) twin.visible = m.visible;
+    }
+  }
+
+  /** Build stand-ins for the level of detail wanted, for up to `budgetMs`; true if any were. */
+  pumpLod(budgetMs: number): boolean {
+    if (this.lodDone) return false;
+    const t0 = performance.now();
+    let built = false;
+    for (const [key, entry] of this.live) {
+      if (entry.meshes.some((m) => m.userData.lod === this.level)) continue;
+      const part = this.parts.get(key);
+      const slot = this.slots.findIndex((s) => s.lod);
+      if (!part?.lod || part.sig !== entry.sig || slot < 0) continue;
+      const mesh = this.addMesh(part.lod(this.level), slot);
+      if (mesh) { mesh.userData.lod = this.level; entry.meshes.push(mesh); this.showLod(entry.meshes); }
+      built = true;
+      if (performance.now() - t0 > budgetMs) return true;
+    }
+    this.lodDone = true;
+    return built;
   }
 
   /**
@@ -175,36 +229,40 @@ export class ChunkLayer {
 
   private build(key: number, part: ChunkPart): void {
     const meshes: THREE.Mesh[] = [];
-    part.build().forEach((geo, k) => {
-      const slot = this.slots[k];
-      if (!slot || !geo.getAttribute('position')?.count) return;
-      geo.computeBoundingSphere();
-      geo.boundingSphere!.radius += 20; // lane lines are widened in their shader
-      const mesh = new THREE.Mesh(geo, slot.material);
-      mesh.userData.slot = k;
-      mesh.matrixAutoUpdate = mesh.matrixWorldAutoUpdate = false; // (scenery never moves: three.js need not work out where it is every frame)
-      this.show(mesh);
-      if (slot.renderOrder !== undefined) mesh.renderOrder = slot.renderOrder;
-      this.group.add(mesh);
-      meshes.push(mesh);
-      if (slot.shadow) {
-        // The twin shares the vertex data but is culled by a wider sphere: a tower's shadow reaches well past its chunk.
-        const g2 = new THREE.BufferGeometry();
-        for (const [name, attr] of Object.entries(geo.attributes)) g2.setAttribute(name, attr);
-        if (!geo.boundingBox) geo.computeBoundingBox();
-        g2.boundingSphere = geo.boundingSphere!.clone();
-        const twin = slot.shadow.make(new THREE.Mesh(g2));
-        twin.userData.casts = { centre: g2.boundingSphere.center.clone(), radius: g2.boundingSphere.radius, height: Math.max(0, geo.boundingBox!.max.y) };
-        this.fitShadow(twin);
-        twin.frustumCulled = true;
-        twin.matrixAutoUpdate = twin.matrixWorldAutoUpdate = false;
-        slot.shadow.group.add(twin);
-        mesh.userData.twin = twin;
-      }
-    });
+    part.build().forEach((geo, k) => { const m = this.addMesh(geo, k); if (m) meshes.push(m); });
     this.live.set(key, { sig: part.sig, meshes });
+    if (this.level) { this.lodDone = false; this.showLod(meshes); }
     // With a range (a phone), the pieces it was joined from are not kept as well: they are as big again as the chunk.
     if (this.range) part.forget?.();
+  }
+
+  /** A mesh (and its shadow twin) for slot `k`, added to the layer; null for an empty geometry. */
+  private addMesh(geo: THREE.BufferGeometry, k: number): THREE.Mesh | null {
+    const slot = this.slots[k];
+    if (!slot || !geo.getAttribute('position')?.count) { geo.dispose(); return null; }
+    geo.computeBoundingSphere();
+    geo.boundingSphere!.radius += 20; // lane lines are widened in their shader
+    const mesh = new THREE.Mesh(geo, slot.material);
+    mesh.userData.slot = k;
+    mesh.matrixAutoUpdate = mesh.matrixWorldAutoUpdate = false; // (scenery never moves: three.js need not work out where it is every frame)
+    this.show(mesh);
+    if (slot.renderOrder !== undefined) mesh.renderOrder = slot.renderOrder;
+    this.group.add(mesh);
+    if (slot.shadow) {
+      // The twin shares the vertex data but is culled by a wider sphere: a tower's shadow reaches well past its chunk.
+      const g2 = new THREE.BufferGeometry();
+      for (const [name, attr] of Object.entries(geo.attributes)) g2.setAttribute(name, attr);
+      if (!geo.boundingBox) geo.computeBoundingBox();
+      g2.boundingSphere = geo.boundingSphere!.clone();
+      const twin = slot.shadow.make(new THREE.Mesh(g2));
+      twin.userData.casts = { centre: g2.boundingSphere.center.clone(), radius: g2.boundingSphere.radius, height: Math.max(0, geo.boundingBox!.max.y) };
+      this.fitShadow(twin);
+      twin.frustumCulled = true;
+      twin.matrixAutoUpdate = twin.matrixWorldAutoUpdate = false;
+      slot.shadow.group.add(twin);
+      mesh.userData.twin = twin;
+    }
+    return mesh;
   }
 
   private drop(meshes: THREE.Mesh[]): void {

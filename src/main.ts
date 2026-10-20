@@ -36,6 +36,7 @@ import type { CitizenInfo } from './sim/citizens';
 import { buildZoneGeometry, markingMaterial, roadParts, segmentChunk, TrafficOverlay } from './render/roadMesh';
 import { ZONES } from './world/zoning';
 import { View } from './render/view';
+import { buildingLevel, DETAIL_DEFAULT, detailFactor, resolutionLevel, vehicleLevel } from './render/detail';
 import { Daylight, type DaylightMode } from './render/daylight';
 import { forgetUnusedSamples, Streetlights } from './render/streetlights';
 import { Life } from './render/life';
@@ -81,7 +82,7 @@ const roads = new ChunkLayer([
   { material: markingMaterial, nearOnly: true },
   { material: holeMaterial(), renderOrder: -1 }, // tunnel cuttings
 ]);
-const lots = new ChunkLayer([{ material: staticMat, shadow: { group: lotShadows, make: shadowOf } }]);
+const lots = new ChunkLayer([{ material: staticMat, shadow: { group: lotShadows, make: shadowOf }, lod: true }]); // (plainer buildings further out: see render/detail.ts)
 /**
  * A phone builds only the roads and buildings round where it is looking, a few chunks a frame (ChunkLayer.frame):
  * every road in New York and every building in Midtown came to over 2 GB, and the browser closed the tab.
@@ -358,6 +359,21 @@ const hud = new Hud(world, tools, (s) => send({ type: 'speed', speed: s }), (v) 
 hud.bindRoadOpts();
 hud.zoom = (f) => { view.zoomAt(f, window.innerWidth / 2, window.innerHeight / 2); tools.refresh(); };
 hud.graphics = (next) => (next ? view.nextGraphics() : view.graphics);
+// Zoomed-out detail (the slider in Settings, remembered in this browser): how far out each thing is still drawn.
+// The frame loop thins the picture out by `view.zoom / detailK`, so a lower setting thins it sooner (see render/detail.ts).
+let detail = DETAIL_DEFAULT, detailK = detailFactor(detail);
+try { const d = localStorage.getItem('detail'); if (d !== null && Number.isFinite(+d)) { detail = Math.max(0, Math.min(100, +d)); detailK = detailFactor(detail); } } catch { /* (no storage) */ }
+hud.detail = (v) => {
+  if (v !== undefined && Number.isFinite(v)) {
+    detail = Math.max(0, Math.min(100, v));
+    detailK = detailFactor(detail);
+    try { localStorage.setItem('detail', String(detail)); } catch { /* (no storage) */ }
+    view.invalidate();
+  }
+  return detail;
+};
+/** The levels of detail showing now (see render/detail.ts): buildings, vehicles. */
+let buildingLod = 0, vehicleLod = 0;
 // Graphics (P, or Settings): High, Medium or Low (see View.graphics), remembered in this browser. Phones start on Low.
 // Low leaves out the ground shadows and what is only there for the look: streetlights, people on the sidewalks,
 // smoke, ships, planes and trains, rooftop signs and lane lines; trees are the one-shape kind, cars the plainest.
@@ -1016,30 +1032,40 @@ function frame(now: number) {
   drawDistricts();
   followCamera(now - last);
   last = now;
+  // Less and less is drawn the further out the camera is; the Settings slider moves every line in or out together.
+  const ez = view.zoom / detailK;
   const moving = cars.tick(now);
   for (const f of fleets) if (f !== cars) f.tick(now);
-  const detail = view.zoom > 1200 ? 2 : view.zoom > 450 ? 1 : 0; // from far away wheels, then cabins, are smaller than a pixel
-  for (const f of fleets) f.setDetail(low ? 2 : detail);
+  vehicleLod = vehicleLevel(ez, vehicleLod); // from far away wheels, then cabins, then whole cars are smaller than a pixel
+  const carsShown = vehicleLod < 3;
+  for (const f of fleets) {
+    f.setDetail(low ? 2 : Math.min(2, vehicleLod));
+    if (f.mesh.visible !== carsShown) { f.mesh.visible = f.shadow.visible = carsShown; view.invalidate(); }
+  }
+  buildingLod = buildingLevel(ez, buildingLod);
+  if (lots.lod(buildingLod)) view.invalidate();
+  if (lots.pumpLod(3)) view.invalidate();
+  view.setResolutionLevel(resolutionLevel(ez, view.resLevel));
   water.scale.y = Math.max(1, view.zoom / 500); // the depth bands sit millimetres apart: spread them when seen from far away, or they flicker
   drawPlots();
   if (waterMesh.frame(view)) view.invalidate(); // builds the water tiles coming into view, or shows the whole map's from far away
-  const far = view.metresPerPixel > 5; // (lane lines and ground shadows are under a pixel: fewer draws over a big map)
+  const far = view.metresPerPixel / detailK > 5; // (lane lines and ground shadows are under a pixel: fewer draws over a big map)
   if (roads.far(far || low) || lots.far(far || low)) view.invalidate(); // (Low: no lane lines, as from far away)
   if (LAZY && nearView()) view.invalidate();
   if (roads.pump(4) || lots.pump(4)) view.invalidate();
-  if (trees.frame(view)) view.invalidate(); // plants the tiles coming into view and picks the detail for this zoom
+  if (trees.frame({ metresPerPixel: view.metresPerPixel / detailK, groundBounds: () => view.groundBounds() })) view.invalidate(); // plants the tiles coming into view and picks the detail for this zoom
   if (daylight.update(clockNow(), view.post.uniforms, view.renderer)) view.invalidate();
   if (SHADOW.uLight.value.distanceToSquared(sunAt) > 1e-5) { sunAt.copy(SHADOW.uLight.value); roads.sun(sunAt); lots.sun(sunAt); } // (the shadows' bounds follow the sun)
   if (!low) {
-    streetlights.frame(view.zoom);
-    life.frame(dt, moving, view.zoom);
-    freight.frame(dt, moving, view.zoom);
+    streetlights.frame(ez);
+    life.frame(dt, moving, ez);
+    freight.frame(dt, moving, ez);
   }
   const wrecking = demolitions.tick(now);
   const building = constructions.tick(now);
   // Cars moving on their own are drawn at most about 60 times a second (a 144 Hz screen drew every frame of the
   // whole city for them); the camera moving, a turn, dust and scaffolding still draw every frame.
-  const carsDue = moving && now >= carsAt - 2;
+  const carsDue = moving && carsShown && now >= carsAt - 2; // (cars too far out to draw don't call for a picture at all)
   if (view.frame(carsDue || wrecking || building || turning)) {
     frames++;
     if (carsDue) carsAt = Math.max(carsAt + 1000 / 60, now - 1000 / 60);

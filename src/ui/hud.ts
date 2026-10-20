@@ -28,6 +28,7 @@ import { TIERS, type GoalsView } from '../world/goals';
 import { lockReason, tileKey } from '../world/unlocks';
 import { scenarioById, type ScenarioView } from '../world/scenarios';
 import { MAP_VIEWS, type MapView } from './towns';
+import { DETAIL_DEFAULT, detailName } from '../render/detail';
 import { demandHtml, happiness, happinessHtml, metres, type Legend } from './insight';
 import { shortcutsHtml } from './shortcuts';
 import { BUILD_SECTIONS, clockLabel, ridesPerDay, supplies, unlockLabel, until, UTILITY_NOTE } from './hudData';
@@ -354,6 +355,8 @@ export class Hud {
 
   /** The graphics level (see View.graphics). Called with true, steps to the next one first (set by main). */
   graphics: ((next?: boolean) => 'high' | 'medium' | 'low') | null = null;
+  /** Zoomed-out detail, 0 to 100 (see render/detail.ts). Called with a value, sets it first (set by main). */
+  detail: ((value?: number) => number) | null = null;
   /** Zoom the camera about the middle of the screen (set by main). */
   zoom: ((factor: number) => void) | null = null;
 
@@ -932,6 +935,8 @@ export class Hud {
     const card = $('modalCard'), online = !!this.money || !!this.tools.remote;
     const g = this.graphics?.() ?? 'high';
     const picture = `<button data-picture><b>Graphics: ${{ high: 'High', medium: 'Medium', low: 'Low' }[g]}</b><span>${{ high: 'Sharp: every edge smoothed. Click for Medium, then Low.', medium: 'Screen resolution, with shadows. Click for Low.', low: 'Fastest: lower resolution, no shadows or streetlights, plainer trees, no people, smoke, ships or trains. Click for High.' }[g]}</span></button>`;
+    const d = this.detail?.() ?? DETAIL_DEFAULT;
+    const detailSlider = `<label class="file range"><b>Zoomed-out detail: <i id="detailName">${detailName(d)}</i></b><input type="range" id="detailRange" min="0" max="100" step="5" value="${d}"><span>How much is still drawn as you zoom out. Low keeps the frame rate up on a big map: buildings turn into plain boxes and then flat shapes, and cars, people, trees and shadows go sooner.</span></label>`;
     const fpsButton = `<button data-fps><b>Frame rate counter: ${this.fpsOn ? 'on' : 'off'}</b><span>Pictures drawn a second, and how long the slowest 1% of frames took (stutter shows there). F3 too.</span></button>`;
     const back = '<div class="acts" style="margin-top:12px"><button data-page="main">Back</button></div>';
     card.classList.toggle('slim', page === 'main');
@@ -944,13 +949,16 @@ export class Hud {
         <button data-help title="How to play">Tutorial</button>
       </div>${online ? `<p class="foot">Your town carries on for ${MONEY.idleSeconds / 60} minutes after you leave, then waits for you. <a data-signout>Sign out</a></p>` : ''}`;
     } else if (page === 'options') {
-      card.innerHTML = `<h2>Settings</h2><div class="modes">${picture}${fpsButton}
+      card.innerHTML = `<h2>Settings</h2><div class="modes">${picture}${detailSlider}${fpsButton}
         ${online ? '' : `<button data-unlimited${this.world.economy.unlimited ? ' class="on"' : ''}><b>Unlimited money: ${this.world.economy.unlimited ? 'on' : 'off'}</b><span>Building and buyouts cost nothing. Saved with the city.</span></button>
         <button data-page="save"><b>Save</b><span>Keep this city in this browser, under a name.</span></button>
         <button data-page="load"><b>Load</b><span>A city saved in this browser, or from a file.</span></button>
         <button data-page="new"><b>New game</b><span>Sandbox, Model City, the career, New York or a blank map.</span></button>`}
         ${online ? `<button data-page="load"><b>Load</b><span>A city saved in this browser, or from a file. You leave the region.</span></button>` : ''}
       </div>${back}`;
+      // (the picture follows the slider as it moves; the setting is remembered in this browser)
+      const range = card.querySelector<HTMLInputElement>('#detailRange');
+      range?.addEventListener('input', () => { const v = this.detail?.(+range.value) ?? +range.value; card.querySelector('#detailName')!.textContent = detailName(v); });
     } else if (page === 'load') {
       const saves = (await this.listSaves?.().catch(() => [])) ?? [];
       const loads = saves.map((s) => saveRow(s, `data-load="${attr(s.slot)}"`, true)).join('');

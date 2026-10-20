@@ -35,6 +35,7 @@ export function buildingParts(buildings: Iterable<Building>, skip?: ReadonlySet<
       sig: c.sig,
       build: () => [joinChunks(c.list.map((b) => { let ch = cache.get(b.id); if (!ch) { ch = buildOne(b); cache.set(b.id, ch); } return ch; }))],
       forget: () => { for (const b of c.list) cache.delete(b.id); }, // (out of a phone's range: see ChunkLayer.frame)
+      lod: (level) => { const m = new MeshBuilder(); for (const b of c.list) plainOne(m, themed(b), level); return m.build(); },
     });
   }
   return out;
@@ -165,6 +166,30 @@ function buildOne(original: Building): Chunk {
     }
   }
   return m.take();
+}
+
+/** Below this a building is a flat footprint from furthest away (level 2 of plainOne); above it, still a box. */
+const TALL = 12;
+
+/**
+ * A building from further away (see detail.ts): level 1 is its lot paving and each block as a plain box, roofs as
+ * the roof's colour on top; level 2 also flattens everything lower than TALL into its footprint at roof height.
+ * No windows, roof clutter, plazas' furniture, yard trees, stall lines or parked cars: a few triangles a block.
+ */
+function plainOne(m: MeshBuilder, b: Building, level: number): void {
+  if (URBAN.has(b.kind)) { const c = localPoint(b, 0, (b.d + 4.8) / 2 - 1.1); m.box(c.x, c.y, b.w + 14, b.d + 9.2, 0, 0.03, b.ux, b.uy, PLAZA); }
+  for (const p of b.paved) { const c = localPoint(b, p.u, p.v); m.box(c.x, c.y, p.w, p.d, 0, 0.04, b.ux, b.uy, p.color ?? LOT); }
+  for (const [i, k] of b.blocks.entries()) {
+    if (k.h < 0.05 || (k.plain && k.w === 1.9 && k.d === 4.4 && k.h === 1.4)) continue; // (roof colour markers, parked cars)
+    const c = localPoint(b, k.u, k.v);
+    const y0 = b.kind === 'gas' && k.h < 1 ? 4.6 : k.y0 ?? 0;
+    const pitched = k.roof === 'gable' || k.roof === 'hip';
+    const h = k.h + (pitched ? (k.rise ?? 2.5) / 2 : 0);
+    const top = pitched ? k.roofColor ?? b.blocks.find((r) => r.h < 0.05)?.color ?? '#7a4a3a'
+      : k.roof === 'flat' && !k.plain && k.h >= 3 ? ROOF_DECKS[(b.id + i) % ROOF_DECKS.length] : undefined;
+    if (level >= 2 && y0 + h < TALL) m.box(c.x, c.y, k.w, k.d, y0 + h, 0, b.ux, b.uy, top ?? k.color);
+    else m.box(c.x, c.y, k.w, k.d, y0, h, b.ux, b.uy, k.color, top);
+  }
 }
 
 const GLASS = '#46597a', SHOPFRONT = '#5f7aa0', FRAME = '#f4f0e6', LOBBY = '#34425c';

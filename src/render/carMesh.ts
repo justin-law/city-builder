@@ -170,6 +170,9 @@ export class CarMesh {
     if (n !== this.count) prev.set(data.subarray(0, n * 4)); // first frame / size change: no interpolation
     else prev.set(curr.subarray(0, n * 4));
     curr.set(data.subarray(0, n * 4));
+    // (the same range each time: replaced rather than added to, or they pile up while the cars are hidden and not drawn)
+    this.prev.clearUpdateRanges();
+    this.curr.clearUpdateRanges();
     this.prev.addUpdateRange(0, n * 4);
     this.curr.addUpdateRange(0, n * 4);
     this.prev.needsUpdate = true;

@@ -89,7 +89,8 @@ export class View {
     // (the size is read here, as the page lays out, and kept: read every frame, it made the browser lay out the whole page again whenever the panels had changed)
     this.hostW = this.host.clientWidth; this.hostH = this.host.clientHeight;
     const px = Math.max(1, this.hostW * this.hostH);
-    const k = this.graphics === 'high' ? Math.max(1, Math.min(Math.max(2, window.devicePixelRatio || 1), Math.sqrt(9e6 / px))) : this.graphics === 'medium' ? 1 : LOW_SCALE;
+    const full = this.graphics === 'high' ? Math.max(1, Math.min(Math.max(2, window.devicePixelRatio || 1), Math.sqrt(9e6 / px))) : this.graphics === 'medium' ? 1 : LOW_SCALE;
+    const k = Math.min(full, [Infinity, 1, LOW_SCALE][this.resLevel]); // (fewer pixels from further out: see setResolutionLevel)
     this.css = 1 / k;
     const w = Math.max(1, Math.round(this.hostW * k)), h = Math.max(1, Math.round(this.hostH * k));
     this.renderer.setSize(w, h, false);
@@ -105,6 +106,15 @@ export class View {
 
   /** Screen (CSS) pixels per rendered pixel right now. */
   private css = 0.5;
+
+  /** How far the resolution is stepped down for the zoom (see detail.ts resolutionLevel): 0 none, 1 to one rendered pixel per screen pixel, 2 to three for every four. */
+  resLevel = 0;
+  /** Step the resolution down (or back up) as the camera moves out (or in); a resize only when the level changes. */
+  setResolutionLevel(level: number): void {
+    if (level === this.resLevel) return;
+    this.resLevel = level;
+    this.resize();
+  }
 
   setGraphics(g: Graphics): void {
     this.graphics = g;

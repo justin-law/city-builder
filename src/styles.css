@@ -238,6 +238,9 @@ button.on .sw { box-shadow: 0 0 0 1.5px rgba(255, 255, 255, 0.85); }
 #modal .file b { display: block; font-size: 14px; font-weight: 800; }
 #modal .file span { color: var(--muted); font-size: 12px; }
 #modal .file input { display: block; margin-top: 6px; font: inherit; font-size: 12px; }
+#modal .file.range { cursor: default; }
+#modal .file.range i { font-style: normal; }
+#modal .file input[type=range] { width: 100%; margin: 8px 0 4px; cursor: pointer; }
 #modal .score { display: grid; grid-template-columns: 1fr 1fr; gap: 0 18px; margin: 8px 0 16px; }
 #modal .score .row + .row { border-top: 0; }
 #modal .acts { display: flex; gap: 8px; justify-content: flex-end; }
