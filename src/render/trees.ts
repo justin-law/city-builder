@@ -166,7 +166,7 @@ function smallPlants(): THREE.BufferGeometry[] {
 function simpleTree(): THREE.BufferGeometry {
   return treeGeometry((leaf, bark) => {
     trunk(0, 0, 0.42, 0.3, 2.4, 3, bark);
-    const g = new THREE.OctahedronGeometry(1, 0).scale(2.7, 3.1, 2.7).translate(0, 5, 0).toNonIndexed().attributes.position;
+    const g = new THREE.OctahedronGeometry(1, 0).scale(2.7, 3.1, 2.7).translate(0, 5, 0).attributes.position; // (a polyhedron is already one triangle per three vertices)
     for (let i = 0; i < g.count; i += 3) {
       const v = [0, 1, 2].map((k) => [g.getX(i + k), g.getY(i + k), g.getZ(i + k)]);
       leaf(v[0], v[1], v[2], 0.95 + 0.1 * Math.sign((v[0][1] + v[1][1] + v[2][1]) / 3 - 5));

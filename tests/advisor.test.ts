@@ -55,7 +55,7 @@ describe('advisor on desirability', () => {
     w.living.hour(quiet);
     expect(w.living.towns.get('')!.households).toBeGreaterThanOrEqual(40);
     expect(advise(w, calm()).find((x) => x.id === 'desire')?.text).toContain('too few shops and schools nearby: it costs the average home 12 points');
-    w.living.hour({ ...quiet, avgTrip: 2000 }); // a quarter of an hour each way: -15 against a best of +10
+    for (let h = 0; h < 12; h++) w.living.hour({ ...quiet, avgTrip: 2000 }); // a quarter of an hour each way: -15 against a best of +10 (the commute is smoothed over the hours)
     const a = advise(w, calm()).find((x) => x.id === 'desire');
     expect(a?.text).toContain('the commute');
     expect(a?.text).toContain('25 points');

@@ -198,7 +198,8 @@ export function applyCommand(w: World, cmd: Command): Result {
       const span = hit ? w.bulldozeSpan(hit.seg, hit.t) : null;
       const at = b ? centreOf(b) : hit && span ? net.pointAt(hit.seg, (span[0] + span[1]) / 2) : null;
       if (!at) return no('Nothing to bulldoze there.');
-      const cost = b ? w.buyoutCost([b]) : 0;
+      // (what may be placed by hand never costs more to clear than to build: a park you put down is not bought back at a developer's price)
+      const cost = !b ? 0 : known(PLACE_ZONE, b.kind) ? Math.min(w.buyoutCost([b]), placeCost(b.kind, b.scale)) : w.buyoutCost([b]);
       // A highway or ramp you built is yours to remove wherever it runs (it may cross land you do not hold).
       const mine = !!hit && hit.seg.owner === plots.me && (hit.seg.type === 'highway' || hit.seg.type === 'ramp');
       const err = mine ? null : (hit && plots.shared(at) ? SHARED_ROAD_LOCKED : null) ?? plots.landError(at) ?? short(cost) ?? plots.downtownFee(at);

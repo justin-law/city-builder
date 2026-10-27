@@ -59,8 +59,21 @@ describe('desirability and income', () => {
     w.living.hour(quiet);
     const calm = homes[0].desire!;
     const seg = homes[0].access!.seg, len = cubicLength(w.net.cubic(w.net.segs.get(seg)!));
-    w.living.hour({ segVolume: new Map([[seg, (6 * len) / 100]]), avgTrip: 450 }); // six cars per 100 m
+    const busy = { segVolume: new Map([[seg, (6 * len) / 100]]), avgTrip: 450 }; // six cars per 100 m
+    w.living.hour(busy);
+    const first = homes[0].desire!;
+    expect(first).toBeLessThan(calm - 10); // the street's traffic at once; the commute is smoothed over the hours
+    for (let h = 0; h < 12; h++) w.living.hour(busy);
     expect(homes[0].desire!).toBeLessThan(calm - 20);
+    expect(homes[0].desire!).toBeLessThan(first);
+  });
+
+  it("doesn't swing with one hour's trips", () => {
+    const { w, homes } = town();
+    for (let h = 0; h < 12; h++) w.living.hour({ ...quiet, avgTrip: 300 });
+    const steady = homes[0].desire!;
+    w.living.hour({ ...quiet, avgTrip: 700 }); // (a late-evening hour of long trips)
+    expect(steady - homes[0].desire!).toBeLessThan(6);
   });
 });
 

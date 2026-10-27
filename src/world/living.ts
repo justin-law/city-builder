@@ -175,6 +175,8 @@ const tenth = (x: number) => Math.round(x * 10) / 10;
  * at worst -15 (from about 12 minutes). (It used to bottom out at 500 s, which a town of a few hundred
  * households 2 km from downtown reached with ordinary traffic, and then nothing a mayor did showed.)
  */
+/** How much of each hour's average trip goes into the smoothed one a town's commute is scored on. */
+const TRIP_EMA = 0.25;
 export const commutePoints = (trip: number) => Math.max(-15, Math.min(10, 10 - (trip - 180) / 22));
 /**
  * Desirability points for the traffic past a home's door: 2 per car per 100 m of its street (both ways),
@@ -490,7 +492,11 @@ export class Living {
    */
   private townTrips(inp: { avgTrip: number; homeTrips?: Map<number, number> }): (b: Building) => number {
     const plots = this.world.plots, trips = inp.homeTrips;
-    if (!plots || !trips) return () => inp.avgTrip;
+    // (smoothed over the hours: the last trip from each home is the evening's errand at night and the commute in
+    // the morning, and a town's desirability shouldn't swing ten points between the two)
+    const smooth = (key: string, v: number) => { const was = this.tripEma.get(key), now = was === undefined ? v : was + TRIP_EMA * (v - was); this.tripEma.set(key, now); return now; };
+    const region = smooth('', inp.avgTrip);
+    if (!plots || !trips) return () => region;
     const by = new Map<string, [number, number]>();
     for (const b of this.world.buildings.values()) {
       const t = trips.get(b.id);
@@ -500,9 +506,12 @@ export class Living {
       const a = by.get(who) ?? by.set(who, [0, 0]).get(who)!;
       a[0] += t; a[1]++;
     }
-    const town = new Map([...by].filter(([, [, n]]) => n >= 10).map(([who, [t, n]]) => [who, t / n]));
-    return (b) => town.get(plots.ownerAt(centreOf(b)) ?? '') ?? inp.avgTrip;
+    const town = new Map([...by].filter(([, [, n]]) => n >= 10).map(([who, [t, n]]) => [who, smooth(`town:${who}`, t / n)]));
+    return (b) => town.get(plots.ownerAt(centreOf(b)) ?? '') ?? region;
   }
+
+  /** Each town's average trip (and the region's, under ''), smoothed from hour to hour (see townTrips). */
+  private tripEma = new Map<string, number>();
 
   /** One game hour: survey the map, score every home, let some households move up or down a band, and see how the farms are doing. */
   hour(inp: { segVolume: Map<number, number>; avgTrip: number; homeTrips?: Map<number, number> }): void {

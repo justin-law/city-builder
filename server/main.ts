@@ -361,7 +361,7 @@ world.economy.onHour = (h) => {
   const news = world.growth.hour(h, { drivers: s.drivers, employed: s.employed, approval: world.economy.approval, segVolume });
   world.growth.deals = world.growth.deals.filter((d) => d.for); // (an offer for land nobody holds has nobody to take it)
   if (world.buildingsKey() !== before || world.net.version !== nv) world.commit();
-  for (const text of news) if (!/offer for you/.test(text)) all({ type: 'news', text });
+  for (const text of news) if (!/offer for you/.test(text)) growthNews(text);
   sendDeals();
   plots.hour(online());
   goalsHour();
@@ -396,7 +396,19 @@ function pulse(): void {
   const s = sim.stats(), before = world.buildingsKey();
   const news = world.growth.pulse({ drivers: s.drivers, employed: s.employed, approval: world.economy.approval, segVolume }, (ONLINE_GROWTH * PULSE) / 3600);
   if (world.buildingsKey() !== before) world.commit();
-  for (const text of news) all({ type: 'news', text });
+  for (const text of news) growthNews(text);
+}
+
+/**
+ * News from growth: what happened on someone's land goes to them alone, and what happened on land nobody holds
+ * (downtown's new apartments, say) to nobody, so a player's feed is about their own town. The rest is for everyone.
+ */
+function growthNews(text: string): void {
+  const at = world.growth.newsAt.get(text);
+  if (!at) { all({ type: 'news', text }); return; }
+  const who = plots.ownerAt(at);
+  if (who === undefined) return;
+  for (const c of clients) if (c.id === who) send(c, { type: 'news', text });
 }
 
 let positions = new Float32Array(0), before = new Float32Array(0);
@@ -764,9 +776,12 @@ const wss = new WebSocketServer({ server, maxPayload: 1 << 20, perMessageDeflate
 setInterval(() => { for (const c of clients) if (c.ws.readyState === c.ws.OPEN) c.ws.ping(); }, 25_000);
 wss.on('connection', (ws) => {
   let c: Client | null = null;
+  // (a socket error, such as a message over the size limit, is that player's problem: unhandled, it ends the server)
+  ws.on('error', (e) => { console.warn(`socket error: ${e.message}`); ws.terminate(); });
   ws.on('message', (raw) => {
     let m: ToServer;
     try { m = JSON.parse(String(raw)) as ToServer; } catch { return; }
+    if (!m || typeof m !== 'object' || typeof m.type !== 'string') return; // ('null' parses too)
     if (m.type === 'hello') {
       if (c) return;
       const who = accounts.check(m.token);

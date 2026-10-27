@@ -82,7 +82,8 @@ button.stat:active { transform: none; box-shadow: var(--inset); }
 [data-tip]::after { content: attr(data-tip); position: absolute; left: 0; top: calc(100% + 9px); width: max-content; max-width: min(300px, calc(100vw - 24px)); padding: 8px 10px; white-space: normal; text-align: left;
   font: 500 12.5px/1.4 var(--font); letter-spacing: 0; text-transform: none; text-shadow: none; color: #f3f7fb; background: #20344b; border-radius: 6px;
   box-shadow: 0 8px 20px rgba(14, 30, 52, 0.4); opacity: 0; pointer-events: none; z-index: 20; }
-[data-tip]:hover::after, [data-tip].tip::after { opacity: 1; }
+@media (hover: hover) { [data-tip]:hover::after { opacity: 1; } }
+[data-tip].tip::after { opacity: 1; }
 [data-tip].up::after { top: auto; bottom: calc(100% + 9px); }
 [data-tip].right::after { left: auto; right: 0; }
 

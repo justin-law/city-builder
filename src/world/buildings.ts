@@ -1881,8 +1881,8 @@ export function blocked(net: RoadNetwork, b: Building, others: Iterable<Building
       if (waterDepth(q.x, q.y) > -3 || onHill(q.x, q.y)) return true;
     }
   }
-  const minX = Math.min(...corners.map((c) => c.x)), maxX = Math.max(...corners.map((c) => c.x));
-  const minY = Math.min(...corners.map((c) => c.y)), maxY = Math.max(...corners.map((c) => c.y));
+  const minX = span(corners, 1, 0, false), maxX = span(corners, 1, 0, true);
+  const minY = span(corners, 0, 1, false), maxY = span(corners, 0, 1, true);
   // (only the roads near the lot: see RoadNetwork.segsIn)
   for (const s of net.segsIn(minX, minY, maxX, maxY)) {
     const c = net.cubic(s), hw = net.halfWidth(s);
@@ -1939,18 +1939,22 @@ function insideQuad(p: V2, q: V2[]): boolean {
   return inside;
 }
 
-/** Separating-axis test for two convex quads. */
+/** Separating-axis test for two convex quads (no allocation: growth's lot search runs it millions of times an hour). */
 function rectsOverlap(a: V2[], b: V2[]): boolean {
-  for (const poly of [a, b]) {
+  for (let k = 0; k < 2; k++) {
+    const poly = k ? b : a;
     for (let i = 0; i < 4; i++) {
-      const p = poly[i], q = poly[(i + 1) % 4];
-      const ax = { x: q.y - p.y, y: p.x - q.x };
-      const proj = (pts: V2[]) => pts.map((v) => v.x * ax.x + v.y * ax.y);
-      const pa = proj(a), pb = proj(b);
-      if (Math.max(...pa) <= Math.min(...pb) + 0.01 || Math.max(...pb) <= Math.min(...pa) + 0.01) return false;
+      const p = poly[i], q = poly[(i + 1) % 4], ax = q.y - p.y, ay = p.x - q.x;
+      if (span(a, ax, ay, true) <= span(b, ax, ay, false) + 0.01 || span(b, ax, ay, true) <= span(a, ax, ay, false) + 0.01) return false;
     }
   }
   return true;
+}
+/** The largest (or smallest) projection of a quad's corners on the axis (ax, ay). */
+function span(pts: V2[], ax: number, ay: number, max: boolean): number {
+  let m = max ? -Infinity : Infinity;
+  for (let i = 0; i < 4; i++) { const v = pts[i].x * ax + pts[i].y * ay; if (max ? v > m : v < m) m = v; }
+  return m;
 }
 
 /** Re-attach buildings to the road network after edits (segments may have been split or removed). */

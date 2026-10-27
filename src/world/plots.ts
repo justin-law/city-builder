@@ -267,7 +267,7 @@ export class Plots {
 
   /** Why plot k can't be claimed, or null. */
   claimError(k: number): string | null {
-    if (k < 0) return 'That is off the map.';
+    if (!Number.isInteger(k) || k < 0 || k >= cols() * cols()) return 'That is off the map.';
     if (this.owned.has(k)) return 'You already hold this plot.';
     if (this.owner.has(k)) return 'Another player holds this plot.';
     const c = this.corner(k);
@@ -280,6 +280,8 @@ export class Plots {
     const touches = [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([di, dj]) => i + di >= 0 && i + di < n && j + dj >= 0 && j + dj < n && this.owned.has((j + dj) * n + i + di));
     const onRoad = plotsOnSharedRoads().has(k);
     if (!touches && !onRoad) return `A new plot has to border one you hold, or lie along a shared road (${SHARED_ROADS_ARE}; orange on the map while claiming; roads players build do not count).`;
+    // (downtown comes built, taxes and all: a first plot there would be a fortune for nothing)
+    if (!this.owned.size && this.classOf(k) === 'core') return 'Your first plot can\'t be downtown: found your town in the inner ring or the suburbs, and grow towards downtown from there.';
     const cost = this.claimCost(k);
     if (cost > this.influence) return `Claiming this plot takes ${cost} influence; you have ${Math.floor(this.influence)}.`;
     return null;
@@ -345,9 +347,9 @@ export class Plots {
     const len = cubicLength(c), n = Math.max(2, Math.ceil(len / 10));
     let off = 0;
     for (let k = 0; k <= n; k++) {
-      const p = bez(c, k / n);
-      if (this.owns(p, 15)) continue;
-      const who = this.ownerAt(p);
+      const p = bez(c, k / n), who = this.ownerAt(p);
+      // (a road may reach a little past the edge of your land onto a shared road or open land, never into a neighbour's)
+      if (this.owns(p, 15) && (!who || who === this.me)) continue;
       // A highway (or its ramp) may pass over another player's plot, at a price; ordinary roads may not.
       if (who && who !== this.me && !trunk) return { error: 'That road would cross land another player holds. (A highway may, for influence.)' };
       off += who && who !== this.me ? INFLUENCE.through / INFLUENCE.connector : 1;

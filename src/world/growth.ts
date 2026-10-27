@@ -10,6 +10,7 @@ import { layPod } from './suburb';
 import { deepLot, depthFor, fillGap, fitSize, GAP_FILLER, HOUSE_DEPTH_MAX, slotFree } from './infill';
 import { sizesOf, type SizeId } from './sizes';
 import { indexNet } from '../net/shape';
+import { PLOT } from './plots';
 
 /** The size of building that fits a site (see fitSize). */
 type Fit = NonNullable<ReturnType<typeof fitSize>>;
@@ -111,6 +112,16 @@ export class Growth {
   /** No corporate offers (the tutorial: one thing at a time). */
   noDeals = false;
 
+  /**
+   * Where the news from the last hour() or pulse() happened, by its text, for news about one building: online,
+   * the server tells only the player whose land it is on (another town's new apartments are not your news).
+   */
+  newsAt = new Map<string, V2>();
+  private told(b: Building, text: string): string {
+    this.newsAt.set(text, centreOf(b));
+    return text;
+  }
+
   constructor(private readonly world: World) {}
 
   save() {
@@ -139,6 +150,7 @@ export class Growth {
   /** One game hour. Returns news for the player. */
   hour(h: number, inp: GrowthInput): string[] {
     const w = this.world, news: string[] = [];
+    this.newsAt.clear();
     this.segVolume = inp.segVolume;
     let houses = 0;
     for (const b of w.buildings.values()) houses += b.households;
@@ -169,13 +181,13 @@ export class Growth {
       // Small practices and low-rises open anywhere that is zoned for it; the big employers follow below.
       const b = (this.rnd() < 0.4 ? this.placeCommercial('smalloffice') : null)
         ?? (downtown && this.rnd() < 0.7 ? this.placeCommercial('tower', downtown, 600) : null) ?? this.placeCommercial('office') ?? this.placeCommercial('tower') ?? this.placeCommercial('smalloffice');
-      if (b) news.push(b.kind === 'tower' && b.jobs < 50 ? 'A downtown lot becomes parking.' : b.kind === 'tower' ? `A ${Math.round(Math.max(...b.blocks.map((k) => (k.y0 ?? 0) + k.h)))} m tower rises downtown: ${b.jobs} jobs.` : `${b.sign?.text ?? KINDS[b.kind].name} opened: ${b.jobs} jobs, ${b.spaces.length} parking spaces.`);
+      if (b) news.push(b.kind === 'tower' && b.jobs < 50 ? 'A downtown lot becomes parking.' : b.kind === 'tower' ? `A ${Math.round(Math.max(...b.blocks.map((k) => (k.y0 ?? 0) + k.h)))} m tower rises downtown: ${b.jobs} jobs.` : this.told(b, `${b.sign?.text ?? KINDS[b.kind].name} opened: ${b.jobs} jobs, ${b.spaces.length} parking spaces.`));
     }
     // ---- apartments on high-density residential frontage when housing is short (clustering near downtown)
     for (let k = 0; k < (want > 10 ? 3 : 1); k++) {
       if (this.rnd() > (want > 3 ? 0.4 : 0.1) * m) continue;
       const b = this.placeCommercial('apartments');
-      if (b) news.push(`New apartments: ${b.households} households.`);
+      if (b) news.push(this.told(b, `New apartments: ${b.households} households.`));
     }
 
     // ---- demand meters, and a nudge when demand has nowhere to go
@@ -199,7 +211,7 @@ export class Growth {
         const have = [...w.buildings.values()].filter((b) => b.kind === kind).length;
         if (have >= Math.floor(houses / per) || this.rnd() > 0.3 * m) continue;
         const b = this.placeCommercial(kind);
-        if (b) news.push(`${b.sign?.text ?? KINDS[kind].name} opened: ${b.jobs} jobs, and trucks at all hours.`);
+        if (b) news.push(this.told(b, `${b.sign?.text ?? KINDS[kind].name} opened: ${b.jobs} jobs, and trucks at all hours.`));
       }
     }
 
@@ -208,7 +220,7 @@ export class Growth {
     if (hod === 10 && !w.plots && this.rnd() < 0.3 * m && this.addSchool(houses, 'primary')) news.push('A new elementary school opened. The drop-off line reaches the avenue.');
 
     // ---- farms on farmland, while there is water and the soil is clean
-    if (hod >= 6 && hod <= 18 && this.rnd() < 0.25 * m) { const b = this.addFarm(houses); if (b) news.push(farmNews(b)); }
+    if (hod >= 6 && hod <= 18 && this.rnd() < 0.25 * m) { const b = this.addFarm(houses); if (b) news.push(this.told(b, farmNews(b))); }
 
     // ---- gaps in built-up streets fill in, and gardens reach back into the blocks
     if (hod >= 8 && hod <= 18) { this.infill(); this.deepenGardens(); }
@@ -220,7 +232,7 @@ export class Growth {
         if (have >= Math.floor(houses / per) || this.rnd() > (0.3 + 0.4 * this.demand.c) * m) continue;
         if (kind === 'megamart') { this.offerDeal(h, 'megamart'); continue; } // big boxes negotiate
         const b = this.placeCommercial(kind);
-        if (b) news.push(`${b.sign?.text ?? KINDS[kind].name} opened on ${ROAD_TYPES[w.net.segs.get(b.access?.seg ?? -1)?.type ?? 'avenue'].name.toLowerCase()} frontage.`);
+        if (b) news.push(this.told(b, `${b.sign?.text ?? KINDS[kind].name} opened on ${ROAD_TYPES[w.net.segs.get(b.access?.seg ?? -1)?.type ?? 'avenue'].name.toLowerCase()} frontage.`));
       }
       // The CBD grows from the commercial meter too (as well as from the hunt for office space above): a tower
       // or a big office building on frontage zoned commercial: high, while the city wants more commerce.
@@ -268,6 +280,7 @@ export class Growth {
    */
   pulse(inp: GrowthInput, share: number): string[] {
     const w = this.world, news: string[] = [];
+    this.newsAt.clear();
     let houses = 0, jobs = 0;
     for (const b of w.buildings.values()) { houses += b.households; jobs += b.jobs; }
     const m = Math.max(0.5, this.rate(inp));
@@ -287,30 +300,51 @@ export class Growth {
       for (const kind of short) {
         const b = this.placeCommercial(kind);
         if (!b) continue;
-        news.push(`${b.sign?.text ?? KINDS[kind].name} opened on ${ROAD_TYPES[w.net.segs.get(b.access?.seg ?? -1)?.type ?? 'avenue'].name.toLowerCase()} frontage.`);
+        news.push(this.told(b, `${b.sign?.text ?? KINDS[kind].name} opened on ${ROAD_TYPES[w.net.segs.get(b.access?.seg ?? -1)?.type ?? 'avenue'].name.toLowerCase()} frontage.`));
         break;
       }
     }
     for (const [kind, per] of Object.entries(INDUSTRY_PER) as [BuildingKind, number][]) {
       if (count(kind) >= Math.floor(houses / per) || this.rnd() > (0.3 + 0.6 * this.demand.i) * m * share * 2) continue;
       const b = this.placeCommercial(kind);
-      if (b) news.push(`${b.sign?.text ?? KINDS[kind].name} opened: ${b.jobs} jobs, and trucks at all hours.`);
+      if (b) news.push(this.told(b, `${b.sign?.text ?? KINDS[kind].name} opened: ${b.jobs} jobs, and trucks at all hours.`));
     }
     // Small offices while there are more workers than jobs.
     if (this.demand.o > 0.05 && this.rnd() < (0.3 + 0.6 * this.demand.o) * m * share * 3) {
       const b = this.placeCommercial('smalloffice');
-      if (b) news.push(`${b.sign?.text ?? KINDS.smalloffice.name} opened: ${b.jobs} jobs.`);
+      if (b) news.push(this.told(b, `${b.sign?.text ?? KINDS.smalloffice.name} opened: ${b.jobs} jobs.`));
     }
-    if (this.rnd() < 0.25 * m * share * 2) { const b = this.addFarm(houses); if (b) news.push(farmNews(b)); }
+    // In the shared region downtown's jobs keep the region's office meter at nothing, yet each town's goals ask for
+    // jobs on its own land: a town with many more homes than jobs draws small offices to its own zoned frontage.
+    if (w.plots) for (const b of this.townOffices(m * share)) news.push(this.told(b, `${b.sign?.text ?? KINDS.smalloffice.name} opened: ${b.jobs} jobs, for the people next door.`));
+    if (this.rnd() < 0.25 * m * share * 2) { const b = this.addFarm(houses); if (b) news.push(this.told(b, farmNews(b))); }
     // Gaps: where a street's standard lots have left a strip too narrow for another, something narrower goes in.
     if (this.rnd() < 0.7 * m) { this.infill(); this.deepenGardens(); }
     // Apartments on high-density frontage, about one block a game hour while people are queueing to move in.
     if (this.rnd() < m * share * 2) {
       const b = this.placeCommercial('apartments');
-      if (b) news.push(`New apartments: ${b.households} households.`);
+      if (b) news.push(this.told(b, `New apartments: ${b.households} households.`));
     }
     this.lastPulse = { homes: w.buildings.size, news: news.length };
     return news;
+  }
+
+  /** Small offices for the towns (shared region) with fewer than half as many jobs as homes, on their own land. */
+  private townOffices(share: number): Building[] {
+    const w = this.world, plots = w.plots!, out: Building[] = [];
+    const land = new Map<string, number[]>();
+    for (const [k, who] of plots.owner) (land.get(who) ?? land.set(who, []).get(who)!).push(k);
+    for (const [who, t] of w.stats.towns(land.keys())) {
+      if (t.households < 50 || t.jobs >= t.households * 0.5) continue;
+      const lack = Math.min(1, (t.households * 0.5 - t.jobs) / 150);
+      if (this.rnd() > (0.3 + 0.6 * lack) * share * 3 * w.living.education.workforce) continue;
+      const mine = land.get(who)!, c = plots.corner(mine[Math.floor(this.rnd() * mine.length)]);
+      const b = this.placeCommercial('smalloffice', { x: c.x + PLOT / 2, y: c.y + PLOT / 2 }, PLOT * 0.71);
+      if (!b) continue;
+      if (plots.ownerAt(centreOf(b)) !== who) { w.buildings.delete(b.id); continue; } // (it went next door)
+      out.push(b);
+    }
+    return out;
   }
 
   // ------------------------------------------------------------ placement
@@ -459,7 +493,7 @@ export class Growth {
   private redevelop(m: number): string | null {
     const by = new Map<ZoneId, Building[]>();
     for (const b of this.world.buildings.values()) { const z = this.misfit(b); if (z) (by.get(z) ?? by.set(z, []).get(z)!).push(b); }
-    let homes = 0, others = 0, to: ZoneId | null = null;
+    let homes = 0, others = 0, to: ZoneId | null = null, at: V2 | null = null;
     for (const [zone, list] of by) {
       const want = this.wants(zone);
       if (want <= 0.05) continue;
@@ -467,12 +501,14 @@ export class Growth {
         const b = list[n - 1];
         if (b.households) homes += b.households; else others++;
         this.world.buildings.delete(b.id);
-        to = zone;
+        to = zone; at = centreOf(b);
       }
     }
     if (!to) return null;
     const what = homes ? `${homes} household${homes === 1 ? '' : 's'}` : `${others} building${others === 1 ? '' : 's'}`;
-    return `Developers bought out ${what} on land rezoned ${zoneWord(to)}, to build what it is zoned for now.`;
+    const text = `Developers bought out ${what} on land rezoned ${zoneWord(to)}, to build what it is zoned for now.`;
+    if (at) this.newsAt.set(text, at);
+    return text;
   }
 
   private nearby(p: V2, r: number): Building[] {
@@ -783,11 +819,13 @@ export class Growth {
         this.setVolumes(inp.segVolume);
         const b = this.placeCommercial(d.kind, d.at, 500, d.seed);
         this.deals.splice(this.deals.indexOf(d), 1);
-        if (b) { this.onBonus?.(d.bonus, d); news.push(`${dealBrand(d)} kept its promise: a ${KINDS[d.kind].name.toLowerCase()} with ${b.spaces.length} parking spaces. Signing bonus $${Math.round(d.bonus / 1000)}k.`); }
-        else news.push(`${dealBrand(d)} couldn't find room for its store after all.`);
+        if (b) { this.onBonus?.(d.bonus, d); news.push(this.told(b, `${dealBrand(d)} kept its promise: a ${KINDS[d.kind].name.toLowerCase()} with ${b.spaces.length} parking spaces. Signing bonus $${Math.round(d.bonus / 1000)}k.`)); }
+        else { const t = `${dealBrand(d)} couldn't find room for its store after all.`; this.newsAt.set(t, d.at); news.push(t); }
       } else if (now > d.expires) {
         this.deals.splice(this.deals.indexOf(d), 1);
-        news.push(`${dealBrand(d)} took its business to the next town over.`);
+        const t = `${dealBrand(d)} took its business to the next town over.`;
+        this.newsAt.set(t, d.at);
+        news.push(t);
       }
     }
     return news;

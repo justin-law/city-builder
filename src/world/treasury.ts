@@ -47,8 +47,10 @@ export class Treasury {
     }
     for (const s of w.net.segs.values()) {
       const mid = w.net.pointAt(s, 0.5);
-      const who = plots.shared(mid) ? undefined : plots.ownerAt(mid);
-      if (!who) continue;
+      const holder = plots.shared(mid) ? undefined : plots.ownerAt(mid);
+      if (!holder) continue;
+      // (a highway another mayor ran across this land is theirs to keep up, not the holder's)
+      const who = s.owner && s.owner !== holder && (s.type === 'highway' || s.type === 'ramp') ? s.owner : holder;
       const lvl = (w.net.nodes.get(s.a)!.level + w.net.nodes.get(s.b)!.level) / 2;
       of(who).upkeep += cubicLength(w.net.cubic(s)) * s.lanes * (ROAD_TYPES[s.type].oneWay ? 1 : 2) * RATES.upkeep * (1 + lvl * 1.5);
     }

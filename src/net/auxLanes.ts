@@ -164,7 +164,10 @@ function clearRun(net: RoadNetwork, s: RSeg, exit: boolean, lanes: number, own =
   const c = net.cubic(s), L = cubicLength(c), N = Math.max(2, Math.ceil(L / 4));
   // (across the strip it would add: from the present outer lane to the new edge, its shoulder and a little more)
   const was = (s.lanes - 1.5) * W, edge = (lanes - 1.5) * W + 3.5 + 0.5, across = [was + 1, (was + edge) / 2, edge];
-  const near = [...net.segs.values()].filter((o) => o.id !== s.id && o.id !== own && o.type !== 'highway'); // (not the ramp the lane is for)
+  // (only the roads round the piece: the control points bound the curve, and the strip reaches `edge` beyond it)
+  const xs = [c.p0.x, c.p1.x, c.p2.x, c.p3.x], ys = [c.p0.y, c.p1.y, c.p2.y, c.p3.y], pad = edge + 1;
+  const near = net.segsIn(Math.min(...xs) - pad, Math.min(...ys) - pad, Math.max(...xs) + pad, Math.max(...ys) + pad)
+    .filter((o) => o.id !== s.id && o.id !== own && o.type !== 'highway'); // (not the ramp the lane is for)
   for (let i = 0; i <= N; i++) {
     const t = exit ? 1 - i / N : i / N, p = bez(c, t), tg = tangent(c, t), l = Math.hypot(tg.x, tg.y) || 1;
     const lv = net.levelAt(s, t);

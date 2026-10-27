@@ -91,7 +91,7 @@ export function fromSave(d: SaveData, w: World): void {
   setMap(d.map); // (before anything else: the world's grids and its terraforming are the map's)
   w.net = RoadNetwork.fromSnapshot(d.net);
   w.buildings = new Map(d.buildings.map((b) => [b.id, b]));
-  setNextBuildingId(Math.max(0, ...d.buildings.map((b) => b.id)) + 1);
+  setNextBuildingId(d.buildings.reduce((m, b) => Math.max(m, b.id), 0) + 1); // (not a spread: a big city has more ids than a call takes arguments)
   w.routes = d.routes;
   w.loadState(d.world);
   w.economy.load(d.economy);

@@ -49,6 +49,8 @@ export class View {
 
   constructor(readonly host: HTMLElement) {
     this.renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' });
+    // (three reads back every shader's compile log to report errors, which stalls the frame it compiles in: development only)
+    this.renderer.debug.checkShaderErrors = import.meta.env.DEV;
     this.renderer.setPixelRatio(1);
     this.renderer.info.autoReset = false; // count both passes in the perf readout
     this.renderer.setClearColor(SKY);
