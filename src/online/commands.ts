@@ -73,13 +73,17 @@ const PLACE_ZONE: Partial<Record<BuildingKind, ZoneId | null>> = {
   office: 'office', smalloffice: 'office', warehouse: 'industrial', factory: 'industrial', datacenter: 'industrial', mine: 'industrial', forestry: 'industrial',
   seaport: null, railyard: null, airport: null,
 };
+/** A kind only ever placed by hand (services, utilities, leisure, parking...), never grown on zoned land. */
+export const handPlacedOnly = (kind: BuildingKind) => PLACE_ZONE[kind] === null;
 /** What placing a building by hand costs: utilities their price, a business the incentive that brings it in ahead of demand (either with its size: `scale` from sizes.ts). */
 export const placeCost = (kind: BuildingKind, scale = 1) => Math.round((isUtility(kind) || isTerminal(kind) ? KINDS[kind].cost : Math.max(50_000, KINDS[kind].cost * 5)) * sizeCost({ scale }));
 export const ROUNDABOUT_COST = 150_000;
 /** What + Lane / − Lane says it did. */
 export const laneNote = (type: RoadTypeId, lanes: number, adding: boolean, cost = '') =>
   type === 'ramp' ? `Ramp ${adding ? 'widened' : 'narrowed'} to ${lanes} lane${lanes > 1 ? 's' : ''}, all along${cost}.`
-    : adding ? `One more lane${cost}! ${lanes} lanes ${ROAD_TYPES[type].oneWay ? 'one way' : 'each way'} now. Traffic is fixed (for now).` : `Lane removed: ${lanes} lanes ${ROAD_TYPES[type].oneWay ? 'one way' : 'each way'}.`;
+    : adding ? `One more lane${cost}! ${lanes} lane${lanes > 1 ? 's' : ''} ${ROAD_TYPES[type].oneWay ? 'one way' : 'each way'} now. Traffic is fixed (for now).` : `Lane removed: ${lanes} lane${lanes > 1 ? 's' : ''} ${ROAD_TYPES[type].oneWay ? 'one way' : 'each way'}.`;
+/** The shortest road that can be built, in metres. */
+export const MIN_ROAD = 8;
 /** A large (two-lane) roundabout costs more, before buying out what is in its way. */
 export const roundaboutCost = (lanes: 1 | 2) => (lanes === 2 ? 2.5 * ROUNDABOUT_COST : ROUNDABOUT_COST);
 const MAX_ROUTES = 8;
@@ -123,7 +127,7 @@ export function applyCommand(w: World, cmd: Command): Result {
       if (cmd.bridge !== 'auto' && !known(BRIDGES, cmd.bridge)) return no('No such bridge.');
       if (![cmd.c?.p0, cmd.c?.p1, cmd.c?.p2, cmd.c?.p3].every(finite)) return no('That road could not be built there.');
       const len = cubicLength(cmd.c);
-      if (!(len >= 8 && len < 3000)) return no('That road is too short or too long.');
+      if (!(len >= MIN_ROAD && len < 3000)) return no(len < MIN_ROAD ? `Too short: a road has to be at least ${MIN_ROAD} m long` : 'Too long: build it in pieces of under 3 km');
       const level = Math.max(-1, Math.min(MAX_LEVEL, cmd.level | 0));
       const hill = w.hillError(cmd.c, level);
       if (hill) return no(hill);
@@ -355,7 +359,7 @@ export function applyCommand(w: World, cmd: Command): Result {
       }
       const X = plan.site.X;
       // Ramps may run off your land: over land nobody holds, or another player's plot, for influence (as a highway may).
-      if (!plots.owned.size) return no('You have no land yet. Claim a plot first (Plots).');
+      if (!plots.owned.size) return no('You have no land yet. Claim a plot first (Land).');
       const influence = plots.offLandInfluence(plan.ramps.flatMap((r) => r.pieces.map((pc) => pc.c)));
       if (influence > plots.influence) return no(`Ramps on land you do not hold take influence: ${influence} for these (${INFLUENCE.connector} per 100 m, ${INFLUENCE.through} over another player's plot); you have ${Math.floor(plots.influence)}.`);
       const cost = w.interchangePrice(plan);
@@ -374,7 +378,7 @@ export function applyCommand(w: World, cmd: Command): Result {
       const rail = !!cmd.rail, metro = rail || !!cmd.metro, tram = !metro && !!cmd.tram, mode = rail ? 'rail' : metro ? 'metro' : tram ? 'tram' : 'bus', what = MODES[mode].line;
       if (!Array.isArray(cmd.stops) || cmd.stops.length < 2 || cmd.stops.length > 24 || !cmd.stops.every(finite)) return no(`A ${what} needs between 2 and 24 stops.`);
       if (w.routes.filter((r) => r.owner === plots.me).length >= MAX_ROUTES) return no(`You already run ${MAX_ROUTES} bus routes and tram lines.`);
-      if (!plots.owned.size) return no('You have no land yet. Claim a plot first (Plots).');
+      if (!plots.owned.size) return no('You have no land yet. Claim a plot first (Land).');
       const stops: V2[] = [];
       for (const p of cmd.stops) {
         if (metro) { // (stations need no road, and stand beside one rather than on it)
@@ -511,7 +515,7 @@ export function applyCommand(w: World, cmd: Command): Result {
     case 'district': {
       const ds = w.districts;
       if (cmd.act === 'new') {
-        if (!plots.owned.size) return no('You have no land yet. Claim a plot first (Plots).');
+        if (!plots.owned.size) return no('You have no land yet. Claim a plot first (Land).');
         if (ds.list.filter((d) => d.owner === plots.me).length >= MAX_DISTRICTS) return no(`You already have ${MAX_DISTRICTS} districts.`);
         const d = ds.create(plots.me);
         return yes(`${d.name} founded. Paint it over your land, then pick its policies.`);

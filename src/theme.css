@@ -434,3 +434,12 @@ body #boot .scene { filter: drop-shadow(0 8px 12px rgba(14, 30, 52, 0.3)); }
   #transitTools button[data-route] { max-width: 128px; }
   #transitTools button[data-route] b, #transitTools button[data-route] small { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 }
+
+/* Desktop: the tray keeps its rows where they are while tools are picked, so buttons don't slide away under the
+   pointer. Room for the options row is kept in the Roads and Build trays (even when the tool in hand has none),
+   and the Build shelf tabs sit under the cards, next to that row, instead of above cards that change in number. */
+@media (min-width: 721px) {
+  #tray:has(.sec.on[data-sec="roads"]) #opts, #tray:has(.sec.on[data-sec="place"]) #opts { display: flex; min-height: 28px; }
+  #tray .sec.on[data-sec="place"] { display: flex; flex-direction: column-reverse; }
+  #tray .sec.on[data-sec="place"] #placeCats { margin: 8px auto 0; }
+}

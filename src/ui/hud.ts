@@ -14,7 +14,7 @@ import type { JunctionInfo } from '../sim/report';
 import { brandOf, type Building, type BuildingKind, centreOf, isParking, isTerminal, isUtility, KINDS, PARKING_REACH } from '../world/buildings';
 import { buildingThumbs } from './thumbs';
 import { INTERCHANGES, type InterchangeKind } from '../world/interchange';
-import { CLOCK_SCALE, LEVEL_NAMES, MAX_LEVEL } from '../config';
+import { CLOCK_SCALE, LEVEL_H, LEVEL_NAMES, MAX_LEVEL } from '../config';
 import type { World } from '../world/world';
 import { fmt, net as ledgerNet, RATES, type Mood } from '../world/economy';
 import { CAREER } from '../world/career';
@@ -40,9 +40,12 @@ import { sizeCaption, SizeMenu } from './sizeMenu';
 import { modelName, sizeMult, sizeReach } from '../world/sizes';
 import { ToolViews, viewForTool } from './toolView';
 import { AUTO_SLOTS, worldName, type SaveInfo } from '../world/save';
+import { demandWhy } from '../world/growth';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 /** The cards that open on the right, one at a time (the inspector shares the spot). */
+/** Is the menu (or another dialog) up? Then the map's keys wait. */
+export const modalOpen = () => document.getElementById('modal')?.classList.contains('hidden') === false;
 const SHEETS = ['cityStats', 'players', 'ledger', 'approval', 'happiness', 'demandCard', 'keys', 'log'] as const;
 /** HTML overlay: top bar, tool palette, stats, inspector, performance panel. */
 /** Text for HTML, and for an attribute in double quotes. */
@@ -74,6 +77,8 @@ export class Hud {
   lineRides = new Map<number, { day: number; today: number }>();
   /** The citizen being followed, as the simulation last told it (see sim/citizens.ts). */
   citizen: CitizenInfo | null = null;
+  /** Whether the camera follows the citizen picked (a click on a car only shows who it is: Follow moves the camera). */
+  cameraFollows = false;
   /** Follow a citizen by key, or stop (null). Set by main.ts. */
   follow: (key: string | null) => void = () => {};
   /** Result of the last "check interchange" (shown while that road stays selected). */
@@ -85,13 +90,16 @@ export class Hud {
     if (!r) return;
     if (act === 'addStop' || act === 'removeStop') { this.tools.setStopTool(id, act === 'addStop'); return; }
     if (this.tools.remote) { this.tools.remote({ t: 'bus', route: id, act: act as 'add' | 'remove' | 'delete' }); return; }
+    const md = modeOf(r);
     if (act === 'add') {
-      const err = w.economy.trySpend(vehiclePrice(modeOf(r)), 'construction');
+      const err = w.economy.trySpend(vehiclePrice(md), 'construction');
       if (err) { this.onMessage(err, true); return; }
       r.buses++;
+      this.onMessage(`${r.name}: ${r.buses} ${vehicleWord(md, r.buses)} now ($${fmt(vehiclePrice(md))}). Shorter waits at every ${MODES[md].stop}.`);
     } else if (act === 'remove') {
-      if (r.buses <= 1) return;
+      if (r.buses <= 1) { this.onMessage(`${r.name} is down to its last ${vehicleWord(md, 1)}: discontinue the ${md === 'bus' ? 'route' : 'line'} to take it off the road.`, true); return; }
       r.buses--;
+      this.onMessage(`${r.name}: ${r.buses} ${vehicleWord(md, r.buses)} now. It saves the running cost; there is no money back for the ${vehicleWord(md, 1)}.`);
     } else if (act === 'delete') {
       w.removeRoute(id);
       this.tools.selected = null;
@@ -99,6 +107,7 @@ export class Hud {
       this.onMessage(`${r.name} discontinued. The highway lobby sends its regards.`);
     }
     w.commit();
+    this.onToolChange(); // (the route's tile in the Transit tray shows its stops and vehicles)
   }
 
   /** The district tiles and card: found a new district, paint one, rub out, switch a policy, or dissolve it. */
@@ -241,6 +250,7 @@ export class Hud {
       this.lastDeals = null;
     });
     window.addEventListener('keydown', (e) => {
+      if (modalOpen()) return; // (behind the menu, keys do nothing but Esc)
       if (e.key === ' ') { e.preventDefault(); this.speed(this.currentSpeed ? 0 : this.lastSpeed); }
       if (e.key.toLowerCase() === 'v') this.nextView();
       if (e.key.toLowerCase() === 'z' && !e.ctrlKey && !e.metaKey) this.pickView(this.view === 'zones' ? 'none' : 'zones');
@@ -381,6 +391,9 @@ export class Hud {
   private shelf(k: number): void {
     document.querySelectorAll<HTMLElement>('#placeCats [data-shelf]').forEach((t) => t.classList.toggle('on', +t.dataset.shelf! === k));
     document.querySelectorAll<HTMLElement>('#placeTools [data-shelf]').forEach((t) => t.classList.toggle('hidden', +t.dataset.shelf! !== k));
+    // (a building picked on another shelf is put down: its ghost would follow the pointer with no tile lit to say what it is)
+    const held = document.querySelector<HTMLElement>(`#placeTools [data-tool="${this.tools.tool}"]`);
+    if (held && +held.dataset.shelf! !== k) this.tools.setTool('inspect');
   }
 
   private buildPalette(): void {
@@ -606,7 +619,7 @@ export class Hud {
     $('sideBtn').textContent = t.oneSide ? 'One-way' : t.roadType === 'highway' ? 'Both sides' : 'Two-way';
     $('sideBtn').classList.toggle('on', t.oneSide);
     $('brushSize').textContent = `${t.brush * 2} m`;
-    $('levelLabel').textContent = t.level < 0 ? 'Tunnel' : LEVEL_NAMES[t.level];
+    $('levelLabel').textContent = t.level < 0 ? 'Tunnel' : t.level ? `${LEVEL_NAMES[t.level]} (${Math.round(t.level * LEVEL_H)} m)` : LEVEL_NAMES[0]; // (how high, in metres: "Higher" alone says little)
     $('bridgeLabel').textContent = t.bridge === 'auto' ? 'Auto' : BRIDGES[t.bridge].name;
     $('decksLabel').textContent = t.decks === 1 ? 'Single' : t.decks === 2 ? 'Double' : 'Triple';
     $('decksBtn').classList.toggle('on', t.decks > 1);
@@ -693,6 +706,18 @@ export class Hud {
     this.renderLog();
   }
 
+  private demandMemo: { at: number; d: { r: number; c: number; o: number; i: number } } | null = null;
+  /**
+   * The demand meters: the growth model's, worked out each game hour. Until its first hour (just after a load or a
+   * new game) that is all zeros while the reasons beside it say otherwise, so until then they are worked out here.
+   */
+  private shownDemand(): { r: number; c: number; o: number; i: number } {
+    const g = this.world.growth.demand;
+    if (g.r || g.c || g.o || g.i || !this.world.buildings.size) return g;
+    if (!this.demandMemo || performance.now() - this.demandMemo.at > 2000) this.demandMemo = { at: performance.now(), d: demandWhy(this.world.buildings.values(), this.stats?.drivers ?? 0, !!this.world.plots, this.world.living.education.workforce).demand };
+    return this.demandMemo.d;
+  }
+
   private lastInsight = '';
   private insightAt = 0;
   /** The happiness, demand and shortcut cards, whichever is open (they follow the city as it changes, every second or two). */
@@ -702,7 +727,7 @@ export class Hud {
     this.insightAt = performance.now();
     let html = '', id = '';
     if (open('happiness')) { id = 'happiness'; html = happinessHtml(happiness(this.world, this.segVolumes(), this.stats?.avgTrip ?? 300), !!this.world.plots); }
-    else if (open('demandCard')) { id = 'demandCard'; html = demandHtml(this.world, this.stats?.drivers ?? 0, this.world.growth.demand); }
+    else if (open('demandCard')) { id = 'demandCard'; html = demandHtml(this.world, this.stats?.drivers ?? 0, this.shownDemand()); }
     else if (open('keys')) { id = 'keys'; html = shortcutsHtml(this.tools.tool, window.matchMedia('(pointer: coarse)').matches); }
     if (!id || id + html === this.lastInsight) return;
     this.lastInsight = id + html;
@@ -919,6 +944,9 @@ export class Hud {
   /** Esc: open the menu, or close it if it's open. */
   toggleMenu(): void {
     if (!$('modal').classList.contains('hidden')) $('modal').classList.add('hidden');
+    // (a card or the help panel is closed first: Esc steps back one thing at a time)
+    else if (SHEETS.some((k) => !$(k).classList.contains('hidden'))) this.sheet(null);
+    else if ($('help').classList.contains('open')) $('help').classList.remove('open');
     else if (this.cat) { this.cat = null; this.onToolChange(); } // Esc closes an open tray first
     else void this.newGameMenu();
   }
@@ -1114,7 +1142,7 @@ export class Hud {
     $('statCash').textContent = e.unlimited && !this.money ? 'Unlimited' : `$${fmt(cash)}`;
     $('statCash').classList.toggle('neg', (!e.unlimited || !!this.money) && cash < 0);
     $('statApproval').textContent = `${Math.round(e.approval)}%`;
-    const dm = this.world.growth.demand;
+    const dm = this.shownDemand();
     for (const [id, v] of [['demR', dm.r], ['demC', dm.c], ['demO', dm.o], ['demI', dm.i]] as const) ($(id) as HTMLElement).style.height = `${3 + Math.max(0, Math.min(1, v)) * 97}%`;
     const pc = (v: number) => `${Math.round(Math.max(0, v) * 100)}%`;
     $('demand').dataset.tip = `Demand: how much the region wants more of each kind of building. Residential ${pc(dm.r)}, Commercial ${pc(dm.c)}, Office ${pc(dm.o)}, Industrial ${pc(dm.i)}. Zone frontage for whatever is high and it gets built. Click for why.`;
@@ -1246,12 +1274,12 @@ export class Hud {
       if (!c || c.key !== sel.citizen) { this.onInfo(`<h3>${citizenName(sel.citizen) ?? 'Somebody'}</h3><p class="hint">Finding them…</p>`); return; }
       const where = (id: number) => { const b = w.buildings.get(id); return b ? (b.sign?.text ?? KINDS[b.kind].name) : 'nowhere yet'; };
       const line = c.line >= 0 ? w.routes.find((r) => r.id === c.line) : undefined;
-      this.onInfo(`<h3>${c.name}</h3><p class="hint">${c.age}, followed by the camera. ${c.doing}${line ? ` (${line.name})` : ''}.</p>
+      this.onInfo(`<h3>${c.name}</h3><p class="hint">${c.age}${this.cameraFollows ? ', followed by the camera' : ''}. ${c.doing}${line ? ` (${line.name})` : ''}.</p>
         <div class="row"><span>Lives at</span><b>${where(c.home)}</b></div>
         <div class="row"><span>Works at</span><b>${c.work >= 0 ? where(c.work) : 'No job'}</b></div>
         <div class="row"><span>Trips today</span><b>${c.trips}</b></div>
         ${c.trips ? `<div class="row"><span>Last trip</span><b>${Math.max(1, Math.round((c.lastTrip * CLOCK_SCALE) / 60))} min</b></div>` : ''}
-        <div class="ctl" style="grid-template-columns:1fr"><button data-follow="">Stop following</button></div>`);
+        <div class="ctl" style="grid-template-columns:1fr">${this.cameraFollows ? '<button data-follow="">Stop following</button>' : `<button data-follow="${c.key}">Follow with the camera</button>`}</div>`);
     } else if (sel.district !== undefined) {
       const d = w.districts.get(sel.district);
       if (!d) { this.onInfo(null); return; }

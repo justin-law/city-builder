@@ -4,7 +4,7 @@ import { setZone, zoneable, zoneNote, zoneOf, ZONE_DEPTH, ZONE_MAX, ZONE_ORDER, 
 import { buildRoadGeometry, markingMaterial } from '../render/roadMesh';
 import { toonMaterial } from '../render/toon';
 import { PLOT as PLOT_SIZE, PLOT_CLASSES, plotsOnSharedRoads, SHARED_ROAD_LOCKED } from '../world/plots';
-import { laneNote, roundaboutCost, type Command } from '../online/commands';
+import { handPlacedOnly, laneNote, MIN_ROAD, roundaboutCost, type Command } from '../online/commands';
 import * as THREE from 'three';
 import { LEVEL_H, LEVEL_NAMES, MAX_LEVEL } from '../config';
 import { bez, closest, cubicLength, minRadius, offsetCubic, quadToCubic, smoothstep, split, straight, tangent, type Cubic, type V2 } from '../net/geometry';
@@ -26,7 +26,7 @@ import { HILLS } from '../world/hills';
 import { FOLIAGE, FOLIAGE_KINDS, type FoliageKind } from '../world/foliage';
 import { Districts } from '../world/districts';
 import { CAREER } from '../world/career';
-import { openLine, stationSite, transitRoad, vehicleWord } from '../world/trams';
+import { MODES, openLine, stationSite, transitRoad, vehicleWord } from '../world/trams';
 import { checkMovements } from '../net/movements';
 import type { View } from '../render/view';
 import { keyPan, keyTilt, PAN_KEYS, typingIn } from './keyPan';
@@ -198,6 +198,10 @@ export class Tools {
     this.givingUp = -1;
     this.pts = [];
     if (t !== 'road') this.curve = false;
+    // (each brush has sizes of its own: a hill is wider than the smallest fill, so the tray never shows a size the tool won't use)
+    if (isBrush(t)) { const lim = t === 'district' ? DISTRICT_BRUSH : isHillTool(t) ? HILLS : t === 'plant' ? FOLIAGE : TERRAIN; this.brush = Math.max(lim.minR, Math.min(lim.maxR, this.brush)); }
+    // (an inspector card left open would show a road or building the new tool is not about)
+    if (t !== 'inspect' && t !== 'stopAdd' && t !== 'stopRemove' && this.selected) { this.selected = null; this.ev.onInfo(null); }
     this.refresh();
     this.ev.onToolChange();
   }
@@ -333,8 +337,11 @@ export class Tools {
   setRoadType(t: RoadTypeId): void {
     if (this.refused(toolKey('road', { road: t }))) return;
     this.roadType = t;
+    const was = this.level;
     this.level = ROAD_TYPES[t].level;
     this.setTool('road');
+    // (highways start up on a viaduct: say so, or the price and the pillars come as a surprise)
+    if (this.level !== was && this.level > 0) this.ev.onMessage(`${ROAD_TYPES[t].name}s are drawn ${LEVEL_NAMES[this.level].toLowerCase()} to start with, over the roads below. [ and ] change the height.`);
   }
 
   /** Per-frame keyboard panning and tilting. */
@@ -558,13 +565,13 @@ export class Tools {
     const buildings = t.buildings.filter((x) => { const e = why(centreOf(x), false); if (e) refused.push(e); return !e; });
     const segs = t.segs.filter((s) => { const e = why(net.pointAt(s, 0.5), true); if (e) refused.push(e); return !e; });
     if (!buildings.length && !segs.length) { this.ev.onMessage(refused[0] ?? 'Nothing in the box to bulldoze.', true); return; }
-    const price = w.buyoutCost(buildings);
-    const err = buildings.length ? this.condemnAndPay(buildings, 0, false) : null;
+    const price = this.clearCost(buildings);
+    const err = buildings.length ? this.clearAndPay(buildings) : null;
     if (err) { this.ev.onMessage(err, true); return; }
     let metres = 0;
     for (const s of segs) { metres += cubicLength(net.cubic(s)); net.removeSeg(s.id); }
     w.commit();
-    const parts = [buildings.length ? `${buildings.length} building${buildings.length === 1 ? '' : 's'} bought out for $${fmt(price)}` : '', segs.length ? `${Math.round(metres).toLocaleString()} m of road` : ''].filter(Boolean);
+    const parts = [buildings.length ? `${buildings.length} building${buildings.length === 1 ? '' : 's'} ${price ? `cleared for $${fmt(price)}` : 'cleared (free: the city built them)'}` : '', segs.length ? `${Math.round(metres).toLocaleString()} m of road` : ''].filter(Boolean);
     this.ev.onMessage(`Bulldozed: ${parts.join(' and ')}.${refused.length ? ` Some was left: ${refused[0]}` : ''}`);
   }
 
@@ -730,6 +737,7 @@ export class Tools {
     const err = w.editStop(r, p, add);
     if (err) { this.ev.onMessage(err, true); return; }
     w.commit();
+    this.ev.onToolChange(); // (its tile in the tray counts the stops)
     this.ev.onMessage(`${r.name}: ${r.stops.length} stops now.`);
   }
 
@@ -753,7 +761,8 @@ export class Tools {
   private onDown = (e: PointerEvent) => {
     if (this.twoFingers(e, 'down')) return;
     // A box of things at once: Shift and drag, or any drag with the Area switch on.
-    if (e.button === 0 && e.target === this.view.renderer.domElement && this.areaTool && (e.shiftKey || this.areaMode)) {
+    // (the bulldozer boxes on any drag with a mouse: dragging it across the map to clear things is what people try)
+    if (e.button === 0 && e.target === this.view.renderer.domElement && this.areaTool && (e.shiftKey || this.areaMode || (this.tool === 'bulldoze' && e.pointerType === 'mouse'))) {
       this.box = { x0: e.clientX, y0: e.clientY, x1: e.clientX, y1: e.clientY };
       this.drag = null;
       try { (e.target as Element).setPointerCapture?.(e.pointerId); } catch { /* (gone) */ }
@@ -825,6 +834,7 @@ export class Tools {
       this.box = null;
       this.drawBox();
       if (Math.abs(b.x1 - b.x0) > 6 || Math.abs(b.y1 - b.y0) > 6) this.applyArea(b);
+      else if (this.tool === 'bulldoze' && !e.shiftKey && !this.areaMode) { const p = this.pickWorld(e.clientX, e.clientY); if (p) this.click(p); } // (no drag: a click)
       this.refresh();
       return;
     }
@@ -861,6 +871,8 @@ export class Tools {
   private onKey = (e: KeyboardEvent) => {
     if (typingIn(e.target)) return;
     const k = e.key.toLowerCase();
+    // (behind the menu, only Esc: it closes the menu)
+    if (k !== 'escape' && document.getElementById('modal')?.classList.contains('hidden') === false) return;
     // (not the map keys with Ctrl, Cmd or Alt: Ctrl S and the like are the browser's, and a Mac never sends their keyup)
     if (!(PAN_KEYS.has(k) && (e.ctrlKey || e.metaKey || e.altKey))) this.keys.add(k);
     if (k === 'escape') {
@@ -889,6 +901,8 @@ export class Tools {
     else if (k === 'e') this.view.rotate(-Math.PI / 2);
     else if (k === 'y' && !e.ctrlKey && !e.metaKey) this.setRoadType(this.roadType); // (Ctrl Y is redo: main.ts)
     else if (k === 'b') this.setTool('bulldoze');
+    // (with a brush in hand, + and − size it, as its tray's buttons do; otherwise they pick the lane tools)
+    else if ((k === '=' || k === '+' || k === '-') && isBrush(this.tool)) this.setBrush(this.brush + (k === '-' ? -4 : 4));
     else if (k === '=' || k === '+') this.setTool('addLane');
     else if (k === '-') this.setTool('removeLane');
   };
@@ -1011,6 +1025,8 @@ export class Tools {
       const need = highwaySpacing(ROAD_TYPES.highway.lanes) * 2.2;
       if (minRadius(c) < need && !this.draftErr) this.draftErr = `Too tight for a highway: bends need a radius of at least ${Math.round(need)} m`;
     }
+    // (a click or two in the same place is no road at all: say so only once it is something you can see)
+    if (c && !this.draftErr && cubicLength(c) >= 1 && cubicLength(c) < MIN_ROAD) this.draftErr = `Too short: a road has to be at least ${MIN_ROAD} m long`;
     if (c && !this.draftErr) this.draftErr = this.world.hillError(c, this.level);
     if (c && !this.draftErr) this.draftErr = stackError(this.level, this.decks, this.roadType);
     // (adding decks never knocks anything down: a stacked road with buildings in its way is not built)
@@ -1171,7 +1187,7 @@ export class Tools {
         if (!this.pts.length) { this.pts = [sp]; this.matchLevel(sp); break; }
         if (this.curve && this.pts.length === 1) { this.pts.push(p); break; }
         const c = this.draftCurve(sp)!;
-        if (cubicLength(c) < 8) break;
+        if (cubicLength(c) < 1) break;
         if (this.draftErr) { this.ev.onMessage(this.draftErr, true); break; }
         const plan = w.plots?.roadPlan(c, !!w.net.nearestSeg(c.p0, 2) || !!w.net.nearestSeg(c.p3, 2), this.roadType === 'highway' || this.roadType === 'ramp');
         const land = plan && 'error' in plan ? plan.error : plan?.influence ? null : w.plots?.downtownFee(bez(c, 0.5), true) ?? null;
@@ -1233,11 +1249,11 @@ export class Tools {
           if (err) { this.ev.onMessage(err, true); break; }
         }
         if (b) {
-          const price = w.buyoutCost([b]);
-          const err = this.condemnAndPay([b], 0, false);
+          const price = this.clearCost([b]);
+          const err = this.clearAndPay([b]);
           if (err) { this.ev.onMessage(err, true); break; }
           w.commit();
-          this.ev.onMessage(`${KIND_NAMES[b.kind] ?? 'Home'} bought out for $${fmt(price)} and bulldozed. The neighbours noticed.`);
+          this.ev.onMessage(handPlacedOnly(b.kind) ? `${KIND_NAMES[b.kind] ?? 'Building'} bulldozed${price ? ` ($${fmt(price)} to clear)` : ''}.` : `${KIND_NAMES[b.kind] ?? 'Home'} bought out for $${fmt(price)} and bulldozed. The neighbours noticed.`);
           break;
         }
         const hit = w.net.nearestSeg(p, 4);
@@ -1246,7 +1262,7 @@ export class Tools {
           const [t0, t1] = w.bulldozeSpan(hit.seg, hit.t), piece = w.bulldozePiece(hit.seg, hit.t), len = cubicLength(w.net.cubic(piece));
           w.net.removeSeg(piece.id);
           w.commit();
-          if (t0 > 0 || t1 < 1) this.ev.onMessage(`${Math.round(len)} m of road removed. Click again for more.`);
+          this.ev.onMessage(`${Math.round(len)} m of road removed${t0 > 0 || t1 < 1 ? '. Click again for more, or drag a box over all of it' : ''}.`);
         }
         break;
       }
@@ -1278,6 +1294,7 @@ export class Tools {
           const r = w.addRoute(this.pts, buses, tram);
           this.pts = [];
           w.commit();
+          this.ev.onToolChange();
           this.ev.onMessage(`${r.name} opened: ${r.stops.length} stops, ${buses} ${vehicleWord(tram, buses)} ($${fmt(cost)}${tram ? ' with the track' : ''}). ${tram ? 'The streetcar is back.' : "The car dealers' association is concerned."}`);
           break;
         }
@@ -1381,7 +1398,7 @@ export class Tools {
         if (!this.pts.length) { this.pts = [sp]; return; }
         if (this.curve && this.pts.length === 1) { this.pts.push(p); return; }
         const c = this.draftCurve(sp)!;
-        if (cubicLength(c) < 8) return;
+        if (cubicLength(c) < 1) return;
         if (this.draftErr) { this.ev.onMessage(this.draftErr, true); return; }
         send({ t: 'road', c, type: this.roadType, level: this.level, bridge: this.bridge, single: this.single || this.oneWayRoad, ...(this.decks > 1 ? { decks: this.decks } : {}) });
         this.pts = [{ x: c.p3.x, y: c.p3.y }]; // keep drawing from the end
@@ -1460,6 +1477,27 @@ export class Tools {
     return null;
   }
 
+  /**
+   * What bulldozing these buildings costs: a buyout for what developers built, but what the city placed itself
+   * (a police station, a power plant, a park) never costs more to clear than it cost to build.
+   */
+  private clearCost(bs: Building[]): number {
+    const w = this.world;
+    return bs.reduce((m, b) => m + (handPlacedOnly(b.kind) ? Math.min(w.buyoutCost([b]), isUtility(b.kind) || isTerminal(b.kind) ? KINDS[b.kind].cost * sizeCost(b) : 0) : w.buyoutCost([b])), 0);
+  }
+
+  /** Bulldoze buildings, paying clearCost (and, in a career, the political price of homes): why not, or null. */
+  private clearAndPay(bs: Building[]): string | null {
+    const w = this.world, e = w.economy, cost = this.clearCost(bs);
+    const money = e.canSpend(cost, false);
+    if (money) return money;
+    const homes = bs.filter((b) => !handPlacedOnly(b.kind));
+    if (w.career && homes.length) { const pc = w.career.condemn(homes, e.clock); if (pc) return pc; }
+    if (cost) e.trySpend(cost, 'buyouts');
+    for (const b of bs) w.removeBuilding(b.id);
+    return null;
+  }
+
   /** Set a junction's control, or rebuild it as a roundabout. */
   applyJunction(j: RNode, kind: JunctionTool): void {
     const w = this.world;
@@ -1475,7 +1513,7 @@ export class Tools {
       if (this.selected?.node === j.id) this.selected = null;
       this.ev.onInfo(null);
       w.commit();
-      this.ev.onMessage(`${lanes === 2 ? 'Large roundabout' : 'Roundabout'} built${victims.length ? `, ${victims.length} building${victims.length > 1 ? 's' : ''} bought out` : ''}. Yield to traffic already on the ring.`);
+      this.ev.onMessage(`${lanes === 2 ? 'Large roundabout' : 'Roundabout'} built ($${fmt(cost)}${victims.length ? ` with ${victims.length} building${victims.length > 1 ? 's' : ''} bought out` : ''}). Yield to traffic already on the ring.`);
       return;
     }
     if (w.net.segsAt(j.id).some((s) => s.type === 'ring')) { this.ev.onMessage('Roundabouts run themselves: entering traffic yields', true); return; }
@@ -1629,7 +1667,14 @@ export class Tools {
         const [t0, t1] = zoneSpan(w.net, tgt.seg, tgt.hit.t), whole = w.net.cubic(tgt.seg), upTo = t1 < 1 ? split(whole, t1)[0] : whole;
         const c = t0 > 0 ? split(upTo, t0 / t1)[1] : upTo, hw = w.net.halfWidth(tgt.seg);
         const color = this.zoneType === 'none' ? BAD : parseInt(ZONES[this.zoneType].color.slice(1), 16);
-        for (const side of tgt.side === 0 ? [1, -1] : [tgt.side]) this.ribbon(offsetCubic(c, side * (hw + 2.2 + ZONE_DEPTH / 2)), ZONE_DEPTH, 0, color);
+        // (red on a side that is not your land, or where that zone is not allowed: the click would only refuse)
+        const plots = w.plots, tg = tangent(whole, tgt.hit.t), off = hw + 15, zone = this.zoneType === 'none' ? null : this.zoneType;
+        const refused = (side: number) => {
+          if (!plots) return false;
+          const q = { x: tgt.hit.pt.x + tg.y * side * off, y: tgt.hit.pt.y - tg.x * side * off };
+          return !!(plots.landError(q) ?? (zone ? plots.zoneError(q, zone, tgt.seg.type, w.zoningRules) : null));
+        };
+        for (const side of tgt.side === 0 ? [1, -1] : [tgt.side]) this.ribbon(offsetCubic(c, side * (hw + 2.2 + ZONE_DEPTH / 2)), ZONE_DEPTH, 0, refused(side) ? BAD : color);
       }
       return;
     }
@@ -1645,11 +1690,14 @@ export class Tools {
     if (isJunctionTool(this.tool)) {
       const j = w.junctionAt(p);
       if (j) this.marker(j, j.level * LEVEL_H, HILITE, 12);
+      // (a roundabout buys out what is in the way of its ring: show that before the click, as roads do)
+      if (j && (this.tool === 'roundabout' || this.tool === 'bigRoundabout')) for (const b of w.roundaboutVictims(j.id, this.tool === 'bigRoundabout' ? 2 : 1)) this.lot(b, BAD);
       return;
     }
     if (this.tool !== 'inspect' && this.tool !== 'claim') {
       const plan = w.planAt(this.tool as BuildingKind, p, this.style, true, this.sizeFor(this.tool as BuildingKind));
-      if (plan) this.buildingGhost(plan.b, plan.ok);
+      // (red off your land too: the click would only refuse)
+      if (plan) this.buildingGhost(plan.b, plan.ok && !(w.plots && w.plots.landError(centreOf(plan.b))));
       if (plan?.ok) this.reach(this.tool as BuildingKind, centreOf(plan.b), plan.b.scale);
     }
   }
@@ -1797,7 +1845,7 @@ export class Tools {
       if (this.hoverPlot < 0) return 'Click a plot to claim it (orange: the shared roads)';
       if (plots.owned.has(this.hoverPlot)) {
         const back = plots.giveUpRefund(this.hoverPlot), gets = back ? `${back} influence back` : 'nothing back for your only plot';
-        if (this.givingUp !== this.hoverPlot) { this.givingUp = -1; return `Your land · click to give it up (${gets})`; }
+        if (this.givingUp !== this.hoverPlot) { this.givingUp = -1; return `Your land · click twice to give it up (${gets})`; }
         return `Give this plot up? Click again to confirm · ${gets} · its buildings and roads stay, but stop paying you tax, and anyone may claim it`;
       }
       const cls = PLOT_CLASSES[plots.classOf(this.hoverPlot)], err = plots.claimError(this.hoverPlot), cost = plots.claimCost(this.hoverPlot);
@@ -1805,6 +1853,35 @@ export class Tools {
       const water = wet > 0.5 ? ' · mostly water: fill it in to build on it, or bridge across' : '';
       const road = plotsOnSharedRoads().has(this.hoverPlot) ? ' · on a shared road (orange)' : '';
       return err ?? `${cls.name} plot${road} · ${cost ? `${cost} influence` : 'free (your first)'} · ${cls.blurb}${water}`;
+    }
+    if (this.tool === 'busRoute' || this.tool === 'tramRoute' || this.tool === 'metroLine' || this.tool === 'railLine') {
+      // What closing the loop will buy (vehicles to run every few minutes, and for anything but a bus the track), before the click spends it.
+      const mode = this.tool === 'busRoute' ? 'bus' : this.tool === 'tramRoute' ? 'tram' : this.tool === 'metroLine' ? 'metro' : 'rail';
+      const stop = MODES[mode].stop;
+      if (!this.pts.length) return `Click the first ${stop}`;
+      if (this.pts.length < 2) return `Click the next ${stop}`;
+      const line = openLine(this.pts, mode, this.world.net);
+      return `${this.pts.length} ${stop}s · click the first ${stop} again to open it: ${line.vehicles} ${vehicleWord(mode, line.vehicles)}${line.track ? ` and the ${mode === 'metro' ? 'tunnels' : 'track'}` : ''}, $${fmt(line.cost)}`;
+    }
+    if ((this.tool === 'roundabout' || this.tool === 'bigRoundabout') && this.mouse) {
+      const j = this.world.junctionAt(this.mouse);
+      if (!j) return 'Click a junction where three or more roads meet';
+      const lanes = this.tool === 'bigRoundabout' ? 2 : 1, victims = this.world.roundaboutVictims(j.id, lanes);
+      const homes = victims.reduce((m, b) => m + b.households, 0);
+      return `${lanes === 2 ? 'Large roundabout' : 'Roundabout'} · $${fmt(roundaboutCost(lanes))}${victims.length ? ` + $${fmt(this.world.buyoutCost(victims))} to buy out ${victims.length} building${victims.length > 1 ? 's' : ''}${homes ? ` (${homes} household${homes > 1 ? 's' : ''})` : ''}` : ''}`;
+    }
+    if (this.tool === 'bulldoze' && this.mouse) {
+      const b = this.world.buildingAt(this.mouse);
+      if (b) {
+        const cost = this.clearCost([b]), name = KIND_NAMES[b.kind] ?? 'Building';
+        return handPlacedOnly(b.kind) ? `Bulldoze the ${name.toLowerCase()} · ${cost ? `$${fmt(cost)} to clear` : 'free (the city built it)'}` : `Buy out and bulldoze the ${name.toLowerCase()} · $${fmt(cost)}${b.households ? ` · ${b.households} household${b.households > 1 ? 's' : ''} move out` : ''}`;
+      }
+      const hit = this.world.net.nearestSeg(this.mouse, 4);
+      if (hit) {
+        const [t0, t1] = this.world.bulldozeSpan(hit.seg, hit.t), len = cubicLength(this.world.net.cubic(this.world.net.segs.get(hit.seg.id)!)) * (t1 - t0);
+        return `Remove ${Math.round(len)} m of ${ROAD_TYPES[hit.seg.type].name.toLowerCase()} · free${t0 > 0 || t1 < 1 ? ' · a long road goes a stretch at a time' : ''} · drag a box to clear more`;
+      }
+      return null;
     }
     if (this.tool === 'district') {
       const d = this.districtId === null ? null : this.world.districts.get(this.districtId);
@@ -1847,7 +1924,9 @@ export class Tools {
     const t = ROAD_TYPES[this.roadType];
     const snapNote = this.angleNote ? ` · ${this.angleNote} (Shift: free)` : '';
     const len = cubicLength(c);
-    const lanes = t.lanes * (this.roadType === 'highway' ? 2 : t.oneWay ? 1 : 2);
+    // (counted the way the lane tools count them: each way, or one way)
+    const oneWay = (t.oneWay && this.roadType !== 'highway') || this.single || this.oneWayRoad;
+    const lanes = `${t.lanes} lane${t.lanes > 1 ? 's' : ''} ${oneWay ? 'one way' : 'each way'}`;
     const victims = this.world.roadVictims(c, this.roadType, this.level < 0);
     const homes = victims.reduce((m, b) => m + b.households, 0);
     const condemn = victims.length ? ` + $${fmt(this.world.buyoutCost(victims))} buyouts (${victims.length} building${victims.length > 1 ? 's' : ''}${homes ? `, ${homes} household${homes > 1 ? 's' : ''}` : ''}${this.world.career && homes ? `, ${Math.ceil(homes * CAREER.perHousehold)} capital` : ''})` : '';
@@ -1864,7 +1943,7 @@ export class Tools {
     const swap = this.world.mergeShare(c, this.roadType, this.level);
     const along = (fresh < 1 ? ` · ${Math.round(len * (1 - fresh))} m along the road already there` : '') + (swap > 0.02 ? ` (${Math.round(len * swap)} m of it becomes ${t.name.toLowerCase()})` : '');
     const stack = this.decks > 1 ? ` × ${this.decks} decks` : '';
-    return `${Math.round(len)} m${snapNote} · ${lanes} lanes${stack}${bridge}${along} · $${fmt(this.stackCost(c) * share)}${share < 1 ? ' (after federal aid)' : ''}${condemn}${fee}`;
+    return `${Math.round(len)} m${snapNote} · ${lanes}${stack}${bridge}${along} · $${fmt(this.stackCost(c) * share)}${share < 1 ? ' (after federal aid)' : ''}${condemn}${fee}`;
   }
 
   /** Quarter-turn the camera (1 = like Q, -1 = like E). */

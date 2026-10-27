@@ -23,7 +23,7 @@ export function mapWindow(corner: HTMLElement, minimap: Minimap): void {
   window.addEventListener('resize', apply); // (a window opened hidden starts at no size at all)
   const toggle = () => { sizes = toggleMap(sizes, view()); saveMap(sizes); apply(); };
   document.getElementById('mapSize')!.addEventListener('click', toggle);
-  window.addEventListener('keydown', (e: KeyboardEvent) => { if ((e.key === 'm' || e.key === 'M') && !(e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) && !e.ctrlKey && !e.metaKey) toggle(); });
+  window.addEventListener('keydown', (e: KeyboardEvent) => { if ((e.key === 'm' || e.key === 'M') && !(e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) && !e.ctrlKey && !e.metaKey && document.getElementById('modal')?.classList.contains('hidden') !== false) toggle(); });
 
   // The grip. A window still in its corner grows up and to the left from there; one moved somewhere of its own
   // keeps its top-right corner where it is (as far as the screen allows), so the grip stays under the pointer.

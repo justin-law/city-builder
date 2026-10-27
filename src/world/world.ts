@@ -5,6 +5,7 @@ import { hasAccess, MAX_DECKS, ROAD_TYPES, highwaySpacing, type RoadTypeId } fro
 import { indexNet, sampleShape, segShape } from '../net/shape';
 import type { WorldData } from '../sim/traffic';
 import { buildInterchange, fitInterchange, planInterchange, withRampLanes, type Fit, type InterchangeKind, type Plan } from './interchange';
+import { planConnection } from './autoInterchange';
 import { Economy, RATES } from './economy';
 import { CAREER, type Career } from './career';
 import { Growth } from './growth';
@@ -126,6 +127,11 @@ export class World {
     const hit = hw ? Array.from({ length: n + 1 }, (_, k) => bez(c, k / n)).some((p) => near(p, 40))
       : [c.p0, c.p3].some((p) => near(p, 400)) || Array.from({ length: n + 1 }, (_, k) => bez(c, k / n)).some((p) => near(p, 10));
     if (!hit) return '';
+    // (a road: only if Connect would find ramps that fit, or the hint sends the player to a tool that says no)
+    if (!hw) {
+      const mid = bez(c, 0.5), h = [c.p0, c.p3, mid].map((p) => near(p, 400)).filter((x) => !!x).sort((a, b) => a!.d - b!.d)[0];
+      try { if (!h || typeof planConnection(this.net, [h.pt, mid]) === 'string') return ''; } catch { return ''; }
+    }
     return hw ? ' Give it ramps to the roads it meets with Connect (Roads, then Connect): click the highway, then the roads.'
       : ' To join it to the highway, use Connect (Roads, then Connect): click the highway, then this road.';
   }
@@ -751,7 +757,10 @@ export class World {
         const on = net.segsAt(far.id).filter((o) => o.id !== s.id);
         const carries = on.length === 1 && on[0].type !== 'highway' && on[0].type !== 'ramp' && on[0].type !== 'ring' && !inside.has(on[0].a === far.id ? on[0].b : on[0].a);
         if (dist(far, node) < R + (carries ? 2 : 10)) {
-          if (!carries || guard > 20) return short;
+          // (say which road is too short, and by how much: the junction may look roomy from above)
+          const name = ROAD_TYPES[s.type].name.toLowerCase(), d = Math.round(dist(far, node));
+          if (!carries) return `${short}, but the ${name} ${on.length ? `meets another road ${d} m out` : `ends ${d} m out`}`;
+          if (guard > 20) return short;
           inside.add(far.id);
           s = on[0];
           from = far.id;
@@ -845,7 +854,11 @@ export class World {
     if (!s) return { error: 'Click a road.' };
     if (s.type === 'ring') return { error: 'A roundabout keeps the lanes it was built with: build a large one for two lanes.' };
     const t = ROAD_TYPES[s.type], lanes = s.lanes + d;
-    if (lanes > t.maxLanes || lanes < t.minLanes) return { error: `${t.name} already has ${s.lanes} lane${s.lanes > 1 ? 's' : ''} (limit ${d > 0 ? t.maxLanes : t.minLanes})` };
+    if (lanes > t.maxLanes || lanes < t.minLanes) {
+      const have = `${s.lanes} lane${s.lanes > 1 ? 's' : ''}${t.oneWay ? '' : ' each way'}`;
+      const wider = s.type === 'street' ? ': draw an avenue or a stroad over it for more' : s.type === 'avenue' ? ': draw a stroad over it for more' : '';
+      return { error: d > 0 ? `${t.name} already has ${have}, the most it can take${wider}` : `${t.name} already has ${have}, the fewest it can have` };
+    }
     if (s.link) return { error: 'A link between decks keeps its one lane.' };
     // (a stacked road is one road: every deck of it is widened together, and gets links between decks with
     // more than two lanes each way, or loses them below that: see stackLinks)

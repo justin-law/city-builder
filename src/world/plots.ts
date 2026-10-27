@@ -331,7 +331,7 @@ export class Plots {
   /** Why a road along c can't be built by this player, or null. */
   roadError(c: Cubic): string | null {
     const n = Math.max(2, Math.ceil(cubicLength(c) / 10));
-    for (let k = 0; k <= n; k++) if (!this.owns(bez(c, k / n), 15)) return this.owned.size ? 'That road leaves your land. Claim the plot first (Plots).' : 'You have no land yet. Claim a plot first (Plots).';
+    for (let k = 0; k <= n; k++) if (!this.owns(bez(c, k / n), 15)) return this.owned.size ? 'That road leaves your land. Claim the plot first (Land).' : 'You have no land yet. Claim a plot first (Land).';
     return null;
   }
 
@@ -353,7 +353,7 @@ export class Plots {
       off += who && who !== this.me ? INFLUENCE.through / INFLUENCE.connector : 1;
     }
     if (!off) return { influence: 0 };
-    if (!this.owned.size) return { error: 'You have no land yet. Claim a plot first (Plots).' };
+    if (!this.owned.size) return { error: 'You have no land yet. Claim a plot first (Land).' };
     if (!joined && !this.owns(c.p0, 15) && !this.owns(c.p3, 15)) return { error: 'A road across land you do not hold has to start from your land or from another road.' };
     const influence = Math.max(1, Math.ceil(((off / (n + 1)) * len / 100) * INFLUENCE.connector));
     if (influence > this.influence) return { error: `A road across land you do not hold takes influence: ${influence} for this one (${INFLUENCE.connector} per 100 m, ${INFLUENCE.through} over another player's plot); you have ${Math.floor(this.influence)}.` };
@@ -377,7 +377,7 @@ export class Plots {
 
   /** Why something at p (a lot, a zone's frontage, a thing to bulldoze) is off limits, or null. */
   landError(p: V2): string | null {
-    return this.owns(p) ? null : this.owned.size ? 'That is not your land. Claim the plot first (Plots).' : 'You have no land yet. Claim a plot first (Plots).';
+    return this.owns(p) ? null : this.owned.size ? 'That is not your land. Claim the plot first (Land).' : 'You have no land yet. Claim a plot first (Land).';
   }
 
   /**

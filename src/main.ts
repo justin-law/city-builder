@@ -44,7 +44,7 @@ import { Freight } from './render/freight';
 import { nextTheme } from './render/themes';
 import { parkedById } from './sim/report';
 import type { FromWorker, ToWorker } from './sim/worker';
-import { Hud, saveRow } from './ui/hud';
+import { Hud, modalOpen, saveRow } from './ui/hud';
 import { ridesPerDay } from './ui/hudData';
 import { townColor, type MapView } from './ui/towns';
 import { buildFieldOverlay, fieldLegend, isFieldView } from './ui/insight';
@@ -68,6 +68,7 @@ import { World } from './world/world';
 import { buildModelCity, MODEL_CITY } from './world/modelCity';
 import { judge, playsOnNewYork, scenarioById, scenarioView, SCENARIOS, type CityFacts } from './world/scenarios';
 import { restore, snapshot, UndoHistory } from './world/undo';
+import { fmt } from './world/economy';
 
 const view = new View(document.getElementById('game')!);
 const world = new World();
@@ -279,14 +280,14 @@ view.scene.add(freight.group);
 const LIGHT_MODES: DaylightMode[] = ['cycle', 'day', 'night'];
 try { const m = localStorage.getItem('daylight') as DaylightMode | null; if (m && LIGHT_MODES.includes(m)) daylight.mode = m; } catch { /* (no storage) */ }
 window.addEventListener('keydown', (e: KeyboardEvent) => {
-  if ((e.key !== 't' && e.key !== 'T') || e.ctrlKey || e.metaKey || e.altKey || e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+  if ((e.key !== 't' && e.key !== 'T') || e.ctrlKey || e.metaKey || e.altKey || e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement || modalOpen()) return;
   daylight.mode = LIGHT_MODES[(LIGHT_MODES.indexOf(daylight.mode) + 1) % LIGHT_MODES.length];
   try { localStorage.setItem('daylight', daylight.mode); } catch { /* (no storage) */ }
   hud.onMessage(daylight.mode === 'cycle' ? 'Day and night follow the clock.' : daylight.mode === 'day' ? 'Always daytime.' : 'Always night.');
 });
 // U: the next architecture theme for homes and shops (how this screen paints them; nothing is saved). (H opens the happiness card.)
 window.addEventListener('keydown', (e: KeyboardEvent) => {
-  if ((e.key !== 'u' && e.key !== 'U') || e.ctrlKey || e.metaKey || e.altKey || e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+  if ((e.key !== 'u' && e.key !== 'U') || e.ctrlKey || e.metaKey || e.altKey || e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement || modalOpen()) return;
   const t = nextTheme();
   rebuilt.lots = lots.update(buildingParts(world.buildings.values(), constructions.building));
   view.invalidate();
@@ -645,13 +646,17 @@ function undoEdit(redo = false): void {
   }
   const s = redo ? history.redo() : history.undo();
   if (!s) { hud.onMessage(redo ? 'Nothing to redo.' : 'Nothing to undo.', true); return; }
+  const before = world.economy.cash;
   restoring = true;
   restore(world, s.to, s.from);
   tools.selected = null;
   hud.onInfo(null);
   world.commit();
   restoring = false;
-  hud.onMessage(redo ? 'Redone.' : 'Undone. The money is back in the treasury.');
+  hud.onToolChange(); // (trays list routes and districts, which an undo may bring back or take away)
+  // (only say money moved when it did: zoning, policies and most bulldozing cost nothing)
+  const moved = world.economy.cash - before;
+  hud.onMessage(`${redo ? 'Redone' : 'Undone'}.${moved >= 1 ? ` $${fmt(moved)} back in the treasury.` : moved <= -1 ? ` $${fmt(-moved)} spent again.` : ''}`);
 }
 hud.undo = undoEdit;
 window.addEventListener('keydown', (e) => {
@@ -949,7 +954,7 @@ function citizenNews(info: CitizenInfo | null, all: Float32Array): void {
     picking = false;
     return;
   }
-  if (picking) { tools.selected = { citizen: info.key }; picking = false; }
+  if (picking) { tools.selected = { citizen: info.key }; picking = false; hud.cameraFollows = false; } // (a click on a car: who it is; Follow moves the camera)
   if (tools.selected?.citizen !== info.key) { send({ type: 'follow', key: null }); hud.citizen = null; followAt = null; return; }
   hud.citizen = info;
   const o = info.index * 4, b = world.buildings.get(info.at) ?? world.buildings.get(info.home);
@@ -959,11 +964,13 @@ hud.follow = (key) => {
   if (online) return;
   send({ type: 'follow', key });
   tools.selected = key ? { citizen: key } : null;
+  hud.cameraFollows = !!key;
   if (!key) { hud.citizen = null; followAt = null; hud.onInfo(null); } else { view.zoom = Math.min(view.zoom, 120); view.updateCamera(); view.invalidate(); }
 };
 /** Ease the camera towards the citizen being followed. */
 function followCamera(dt: number): boolean {
   if (!followAt || !tools.selected?.citizen) { followAt = null; return false; }
+  if (!hud.cameraFollows) return false;
   const k = 1 - Math.exp(-dt / 250), t = view.target;
   if (Math.hypot(followAt.x - t.x, followAt.y - t.y) < 0.05) return false;
   view.target = { x: t.x + (followAt.x - t.x) * k, y: t.y + (followAt.y - t.y) * k };
