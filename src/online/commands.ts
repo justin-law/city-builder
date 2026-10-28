@@ -17,6 +17,7 @@ import { isFoliageKind, removeFoliage, type FoliageKind } from '../world/foliage
 import { Districts, POLICIES, type PolicyId } from '../world/districts';
 import type { World } from '../world/world';
 import { modelName, sizeCost, SIZES, sizesOf, type SizeId } from '../world/sizes';
+import { applyShared } from './shared';
 import { isCommercial, setZone, zoneable, zoneNote, zoneOf, ZONES, zoneStretch, type ZoneId } from '../world/zoning';
 
 /**
@@ -100,6 +101,7 @@ const known = <T extends object>(table: T, k: unknown): k is keyof T => typeof k
 export function applyCommand(w: World, cmd: Command): Result {
   const plots = w.plots;
   if (!plots) return no('This world has no plots.');
+  if (plots.sharedWorld) return applyShared(w, cmd, plots.me); // (the shared world has rules of its own: shared.ts)
   const net = w.net;
   /** Why this can't be paid for, or null. */
   const short = (amount: number) => (amount > plots.cash ? `That costs $${fmt(amount)}; you have $${fmt(Math.max(0, plots.cash))} in the treasury.` : null);

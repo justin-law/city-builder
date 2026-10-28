@@ -132,6 +132,11 @@ export const MONEY = { start: 2_000_000, pace: 40, idleSeconds: 15 * 60 };
 export class Plots {
   /** The player the rules are being asked for. */
   me = 'local';
+  /**
+   * The shared world (online/shared.ts): nobody holds land any more. Commands follow the shared rules, and the city
+   * grows on any zoned land. Who held which plot is kept as it was (it is not lost, and nothing asks it).
+   */
+  sharedWorld = false;
   /** Who holds each plot, and each player's influence. */
   owner = new Map<number, string>();
   /** Bumped whenever a plot changes hands (caches of who holds what key on it). */
@@ -415,6 +420,7 @@ export class Plots {
   /** May the city build by itself at p? On land somebody holds, and downtown (which fills itself in). */
   growOk(p: V2): boolean {
     const k = this.at(p);
+    if (this.sharedWorld) return k >= 0;
     return k >= 0 && (this.owned.has(k) || this.owner.has(k) || this.classOf(k) === 'core');
   }
 

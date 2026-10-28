@@ -3,22 +3,38 @@
  * the password, never the password; a browser that has signed in holds a
  * random session token, of which the server keeps only a hash.
  *
+ * Guests are accounts too, made on the spot with no password at all (nothing
+ * to hash, so making one is cheap): the browser's session token is the only
+ * key. A guest nobody has used for GUEST_DAYS is forgotten; what it built stays
+ * on the map under its id.
+ *
  * There is no e-mail and so no password reset: whoever runs the server can
- * delete an account's line from accounts.json, which frees the name (the
- * player's land stays under the old id until somebody adopts it).
+ * reset a password from City Hall, or delete an account's line from
+ * accounts.json, which frees the name.
  */
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import { badName } from '../src/online/moderation';
 
-interface Account { id: string; name: string; salt: string; hash: string; created: number }
+interface Account {
+  id: string; name: string; salt: string; hash: string; created: number;
+  /** A guest: no password (hash is empty), forgotten after GUEST_DAYS unused. */
+  guest?: boolean;
+  /** When it last connected (guests are forgotten from this). */
+  seen?: number;
+  /** Banned from the shared world: when, and why (City Hall). */
+  banned?: { at: number; why: string };
+}
 interface Stored { accounts: Account[]; sessions: [tokenHash: string, id: string, expires: number][] }
 
 const SESSION_MS = 90 * 86400 * 1000;
+/** A guest unused for this long is forgotten (its builds stay). */
+export const GUEST_DAYS = 30;
 const sha = (s: string) => crypto.createHash('sha256').update(s).digest('hex');
 const scrypt = (password: string, salt: string) => crypto.scryptSync(password, salt, 32).toString('hex');
 const same = (a: string, b: string) => a.length === b.length && crypto.timingSafeEqual(Buffer.from(a), Buffer.from(b));
 
-export type Signed = { ok: true; token: string; id: string; name: string } | { ok: false; error: string };
+export type Signed = { ok: true; token: string; id: string; name: string; guest?: boolean } | { ok: false; error: string };
 
 export class Accounts {
   private byName = new Map<string, Account>();
@@ -26,12 +42,14 @@ export class Accounts {
   private sessions = new Map<string, { id: string; expires: number }>();
   /** Recent tries per address, to slow down password guessing. */
   private tries = new Map<string, { n: number; since: number }>();
+  private dirty: ReturnType<typeof setTimeout> | undefined;
 
   constructor(private readonly file: string) {
     if (!fs.existsSync(file)) return;
     const d = JSON.parse(fs.readFileSync(file, 'utf8')) as Stored;
     for (const a of d.accounts) { this.byName.set(a.name.toLowerCase(), a); this.byId.set(a.id, a); }
     for (const [h, id, expires] of d.sessions) if (expires > Date.now()) this.sessions.set(h, { id, expires });
+    this.forgetGuests();
   }
 
   get count(): number {
@@ -43,9 +61,16 @@ export class Accounts {
   }
 
   private save(): void {
+    clearTimeout(this.dirty);
+    this.dirty = undefined;
     const d: Stored = { accounts: [...this.byId.values()], sessions: [...this.sessions].map(([h, s]) => [h, s.id, s.expires]) };
     fs.writeFileSync(this.file + '.tmp', JSON.stringify(d));
     fs.renameSync(this.file + '.tmp', this.file);
+  }
+
+  /** Save within a few seconds (guests arriving in a rush write the file once, not once each). */
+  private saveSoon(): void {
+    this.dirty ??= setTimeout(() => this.save(), 3000);
   }
 
   /** Too many tries from this address lately? (Ten a minute.) */
@@ -55,24 +80,33 @@ export class Accounts {
     return ++t.n > 10;
   }
 
-  private session(a: Account): Signed {
+  private session(a: Account, soon = false): Signed {
     const token = crypto.randomBytes(32).toString('hex');
     this.sessions.set(sha(token), { id: a.id, expires: Date.now() + SESSION_MS });
-    this.save();
-    return { ok: true, token, id: a.id, name: a.name };
+    if (soon) this.saveSoon(); else this.save();
+    return { ok: true, token, id: a.id, name: a.name, ...(a.guest ? { guest: true } : {}) };
+  }
+
+  /** Why a name can't be used, or null. */
+  nameError(nameIn: unknown): string | null {
+    const name = String(nameIn ?? '').trim().replace(/\s+/g, ' ');
+    if (!/^[\p{L}\p{N} _.'-]{3,20}$/u.test(name)) return 'Names are 3 to 20 letters, digits or spaces.';
+    if (badName(name)) return 'Pick another name.';
+    if (this.byName.has(name.toLowerCase())) return 'That name is taken.';
+    return null;
   }
 
   /**
    * Create an account. `adopt` is the id of a player from before there were
    * accounts (kept in their browser): if `canAdopt` agrees, the account takes
-   * that id over, and with it the land and influence.
+   * that id over, and with it what they built.
    */
   signUp(nameIn: unknown, password: unknown, from: string, adopt?: unknown, canAdopt?: (id: string) => boolean): Signed {
     if (this.throttled(from)) return { ok: false, error: 'Too many tries. Wait a minute.' };
     const name = String(nameIn ?? '').trim().replace(/\s+/g, ' ');
-    if (!/^[\p{L}\p{N} _.'-]{3,20}$/u.test(name)) return { ok: false, error: 'Names are 3 to 20 letters, digits or spaces.' };
+    const bad = this.nameError(name);
+    if (bad) return { ok: false, error: bad };
     if (typeof password !== 'string' || password.length < 8 || password.length > 200) return { ok: false, error: 'The password needs at least 8 characters.' };
-    if (this.byName.has(name.toLowerCase())) return { ok: false, error: 'That name is taken.' };
     const id = typeof adopt === 'string' && !this.byId.has(adopt) && canAdopt?.(adopt) ? adopt : crypto.randomUUID();
     const salt = crypto.randomBytes(16).toString('hex');
     const a: Account = { id, name, salt, hash: scrypt(password, salt), created: Date.now() };
@@ -81,29 +115,77 @@ export class Accounts {
     return this.session(a);
   }
 
+  /** A guest: a name like "Guest 4821", no password, nothing slow to work out. */
+  guest(from: string): Signed {
+    if (this.throttled(from)) return { ok: false, error: 'Too many tries. Wait a minute.' };
+    for (let k = 0; k < 20; k++) {
+      const name = `Guest ${1000 + Math.floor(Math.random() * 9000)}${k > 10 ? String.fromCharCode(97 + k) : ''}`;
+      if (this.byName.has(name.toLowerCase())) continue;
+      const a: Account = { id: crypto.randomUUID(), name, salt: '', hash: '', created: Date.now(), guest: true, seen: Date.now() };
+      this.byName.set(name.toLowerCase(), a);
+      this.byId.set(a.id, a);
+      return this.session(a, true);
+    }
+    return { ok: false, error: 'Could not make a guest just now. Try again.' };
+  }
+
   signIn(nameIn: unknown, password: unknown, from: string): Signed {
     if (this.throttled(from)) return { ok: false, error: 'Too many tries. Wait a minute.' };
     const a = this.byName.get(String(nameIn ?? '').trim().replace(/\s+/g, ' ').toLowerCase());
     // (hash something either way, so a wrong name takes as long as a wrong password)
-    const hash = scrypt(typeof password === 'string' ? password.slice(0, 200) : '', a?.salt ?? '00');
-    if (!a || !same(hash, a.hash)) return { ok: false, error: 'Wrong name or password.' };
+    const hash = scrypt(typeof password === 'string' ? password.slice(0, 200) : '', a?.salt || '00');
+    if (!a || a.guest || !same(hash, a.hash)) return { ok: false, error: 'Wrong name or password.' };
     return this.session(a);
   }
 
   /** Who a session token belongs to, or null. */
-  check(token: unknown): { id: string; name: string } | null {
+  check(token: unknown): { id: string; name: string; guest: boolean; banned?: { at: number; why: string } } | null {
     if (typeof token !== 'string' || token.length !== 64) return null;
     const s = this.sessions.get(sha(token));
     if (!s || s.expires < Date.now()) return null;
     const a = this.byId.get(s.id);
-    return a ? { id: a.id, name: a.name } : null;
+    if (!a) return null;
+    a.seen = Date.now();
+    this.saveSoon();
+    return { id: a.id, name: a.name, guest: !!a.guest, banned: a.banned };
+  }
+
+  nameOf(id: string): string | undefined {
+    return this.byId.get(id)?.name;
+  }
+
+  isGuest(id: string): boolean {
+    return !!this.byId.get(id)?.guest;
+  }
+
+  /** Forget guests nobody has used for GUEST_DAYS (and their sessions). Returns how many. */
+  forgetGuests(now = Date.now()): number {
+    let n = 0;
+    for (const a of [...this.byId.values()]) {
+      if (!a.guest || a.banned || now - (a.seen ?? a.created) < GUEST_DAYS * 86400_000) continue;
+      this.byId.delete(a.id); this.byName.delete(a.name.toLowerCase()); n++;
+    }
+    if (n) {
+      for (const [h, s] of this.sessions) if (!this.byId.has(s.id)) this.sessions.delete(h);
+      this.save();
+    }
+    return n;
   }
 
   /** Every account, without its secrets (for the admin page). */
-  list(): { id: string; name: string; created: number; sessions: number }[] {
+  list(): { id: string; name: string; created: number; sessions: number; guest: boolean; banned?: { at: number; why: string } }[] {
     const n = new Map<string, number>();
     for (const s of this.sessions.values()) n.set(s.id, (n.get(s.id) ?? 0) + 1);
-    return [...this.byId.values()].map((a) => ({ id: a.id, name: a.name, created: a.created, sessions: n.get(a.id) ?? 0 }));
+    return [...this.byId.values()].map((a) => ({ id: a.id, name: a.name, created: a.created, sessions: n.get(a.id) ?? 0, guest: !!a.guest, banned: a.banned }));
+  }
+
+  /** Ban an account (or lift the ban, with why = null). */
+  ban(id: string, why: string | null): boolean {
+    const a = this.byId.get(id);
+    if (!a) return false;
+    if (why === null) delete a.banned; else a.banned = { at: Date.now(), why };
+    this.save();
+    return true;
   }
 
   /** Give an account a new random password and sign it out everywhere. Returns the password, to pass on to its owner. */
@@ -113,12 +195,13 @@ export class Accounts {
     const password = crypto.randomBytes(9).toString('base64url');
     a.salt = crypto.randomBytes(16).toString('hex');
     a.hash = scrypt(password, a.salt);
+    delete a.guest; // (a guest given a password becomes an account its player can sign in to)
     for (const [h, s] of this.sessions) if (s.id === id) this.sessions.delete(h);
     this.save();
     return password;
   }
 
-  /** Delete an account (its land stays under its id until somebody is given it). */
+  /** Delete an account (what it built stays under its id). */
   remove(id: string): boolean {
     const a = this.byId.get(id);
     if (!a) return false;
@@ -131,5 +214,10 @@ export class Accounts {
 
   signOut(token: unknown): void {
     if (typeof token === 'string' && this.sessions.delete(sha(token))) this.save();
+  }
+
+  /** Write anything waiting (on exit). */
+  flush(): void {
+    if (this.dirty) this.save();
   }
 }

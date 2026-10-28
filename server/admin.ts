@@ -2,11 +2,14 @@
  * The admin page (GET /cityhall) and its API (/api/admin/...): a look inside
  * the running server, and the levers for sorting out a world or an account.
  *
- * It is open to anyone who has the address, on purpose: the server is run
- * among friends, and the page is linked, quietly, from the main menu. To lock
- * it, set ADMIN_KEY in the server's environment; the page then needs
- * /cityhall?key=... and every API call the same key.
+ * It is locked. With ADMIN_KEY set in the server's environment, the page needs
+ * /cityhall?key=... and every API call the same key (as ?key= or an X-Admin-Key
+ * header). Without ADMIN_KEY it opens only to a browser on the server's own
+ * machine (npm start at home), never through a host's proxy: a shared world is
+ * only as safe as its moderator's tools, and anyone who reached them could
+ * reset passwords and take accounts over.
  */
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import type http from 'node:http';
 import path from 'node:path';
@@ -32,11 +35,22 @@ for (const k of ['log', 'error', 'warn'] as const) {
   };
 }
 
+/** May this request use City Hall? */
+export function allowed(req: http.IncomingMessage, url: URL, key = KEY): boolean {
+  if (key) {
+    const given = url.searchParams.get('key') ?? String(req.headers['x-admin-key'] ?? '');
+    return given.length === key.length && crypto.timingSafeEqual(Buffer.from(given), Buffer.from(key));
+  }
+  // (no key: only from this machine, and not passed on by a proxy, which would say who it was really from)
+  const ip = req.socket.remoteAddress ?? '';
+  return (ip === '127.0.0.1' || ip === '::1' || ip === '::ffff:127.0.0.1') && !req.headers['x-forwarded-for'] && !req.headers['x-real-ip'];
+}
+
 /** Handle an admin request. Returns false if the address isn't one of ours. */
 export function handleAdmin(req: http.IncomingMessage, res: http.ServerResponse, url: URL, ctx: AdminContext): boolean {
   const p = url.pathname;
   if (p !== '/cityhall' && !p.startsWith('/api/admin/')) return false;
-  if (KEY && url.searchParams.get('key') !== KEY) { res.statusCode = 403; res.end('Locked: add ?key=... (the server has ADMIN_KEY set).'); return true; }
+  if (!allowed(req, url)) { res.statusCode = 403; res.setHeader('Content-Type', 'text/plain; charset=utf-8'); res.end(KEY ? 'Locked: add ?key=... (the server has ADMIN_KEY set).' : "Locked: set ADMIN_KEY in the server's environment, then open /cityhall?key=... (without it, City Hall opens only on the server's own machine)."); return true; }
   res.setHeader('Cache-Control', 'no-store');
   if (p === '/cityhall') {
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
@@ -50,7 +64,7 @@ export function handleAdmin(req: http.IncomingMessage, res: http.ServerResponse,
     res.end(ctx.saveFile());
   } else if (p === '/api/admin/do' && req.method === 'POST') {
     let body = '';
-    req.on('data', (d) => { body += d; if (body.length > 8192) req.destroy(); });
+    req.on('data', (d) => { body += d; if (body.length > 65536) req.destroy(); });
     req.on('end', () => {
       res.setHeader('Content-Type', 'application/json');
       try {

@@ -23,7 +23,6 @@ import { WebSocketServer, type WebSocket } from 'ws';
 import { GROWTH_PULSE, MAP_HALF, ONLINE_GROWTH, SIM_DT, TICK_MS } from '../src/config';
 import { applyCommand } from '../src/online/commands';
 import { ROAD_TYPES } from '../src/net/roadTypes';
-import { randomBytes } from 'node:crypto';
 import { closeGaps, layPieces, type RoadPiece } from '../src/world/repair';
 import { packVehicles, type FromServer, type PlayerInfo, type ToServer } from '../src/online/protocol';
 import { junctionInfo, occupancies, parkedIn, segVolumes, signalLights, type HeadRefs } from '../src/sim/report';
@@ -53,8 +52,19 @@ import type { NetSnapshot } from '../src/net/network';
 import { centreOf, type Building, type BuildingKind } from '../src/world/buildings';
 import { ZONING_RULES } from '../src/world/rules';
 import { ONLINE_UNLOCKS } from '../src/world/unlocks';
+import { ENERGY, energyCost, ownsBuilding } from '../src/online/shared';
+import { madeBy, rollbackArea, undoPlayer, type Cleanup } from '../src/online/rollback';
+import { drawingSuspect } from '../src/online/moderation';
+import { Moderation } from './moderation';
+import { KINDS } from '../src/world/buildings';
+import type { PlaceInfo } from '../src/online/protocol';
 
 const PORT = Number(process.env.PORT ?? 8787);
+/**
+ * The shared world (src/online/shared.ts, docs/SHARED_WORLD.md): one map for everyone, no plots, an energy bar.
+ * WORLD_RULES=plots runs the old plot-based region instead (the world file is the same either way).
+ */
+const SHARED = process.env.WORLD_RULES !== 'plots';
 const DATA = path.resolve(process.env.DATA_DIR ?? 'data');
 const FILE = path.join(DATA, 'region.json');
 const DIST = path.resolve('dist');
@@ -128,12 +138,16 @@ if (mapId() === 'region' && world.downtownDesign < DOWNTOWN_DESIGN) {
   if (n) console.log(`Added ${n} sewage works and schools the region was saved without`);
 }
 const plots = world.plots!;
+plots.sharedWorld = SHARED;
 const treasury = new Treasury(world);
 fs.mkdirSync(DATA, { recursive: true });
 const accounts = new Accounts(path.join(DATA, 'accounts.json'));
+const moderation = new Moderation(DATA);
+setInterval(() => accounts.forgetGuests(), 6 * 3600_000);
 // Worlds saved before roads were cut at plot borders: cut them now, and clear zoning that had spilled
-// onto frontage nobody holds (a long shared avenue used to be zoned as one piece).
-{
+// onto frontage nobody holds (a long shared avenue used to be zoned as one piece). Not in the shared world,
+// where nobody holds land and all zoning is wanted.
+if (!SHARED) {
   const cuts = splitAtPlotBorders(world.net), cleared = plots.clearUnheldZones(world.net);
   if (cuts || cleared) console.log(`Tidied the road network: ${cuts} cuts at plot borders, ${cleared} unheld zoned sides cleared`);
 }
@@ -167,9 +181,34 @@ interface Client {
   chunks: Set<number>; areaKey: string;
   /** Bytes sent to this player (text counted before compression). */
   bytes: number;
+  /** A guest (a smaller energy bar), and where they connect from (for bans). */
+  guest: boolean; ip: string; device: string;
+  /** The energy bar as last sent (to send it again only when it changes). */
+  energySent: string;
+}
+/** Each player's energy bar: points, as of when (real time). It fills by a point every ENERGY.refillMs, up to its size. */
+const energies = new Map<string, { pts: number; at: number }>();
+function energyOf(id: string, guest: boolean, now = Date.now()): { now: number; max: number; next: number } {
+  const max = guest ? ENERGY.guest : ENERGY.account;
+  const e = energies.get(id) ?? energies.set(id, { pts: max, at: now }).get(id)!;
+  const gained = Math.floor((now - e.at) / ENERGY.refillMs);
+  if (gained > 0) { e.pts = Math.min(max, e.pts + gained); e.at += gained * ENERGY.refillMs; }
+  if (e.pts >= max) { e.pts = Math.min(e.pts, max); e.at = now; }
+  return { now: Math.floor(e.pts), max, next: e.pts >= max ? 0 : ENERGY.refillMs - (now - e.at) };
+}
+function spendEnergy(id: string, n: number): void {
+  const e = energies.get(id);
+  if (e) e.pts = Math.max(0, e.pts - n);
+}
+function sendEnergy(c: Client): void {
+  if (!SHARED) return;
+  const e = energyOf(c.id, c.guest), key = `${e.now}/${e.max}`;
+  if (key === c.energySent && e.next > 0) return;
+  c.energySent = key;
+  send(c, { type: 'energy', ...e });
 }
 /** Each player's last few edits that can still be taken back (kept until the server restarts). */
-const undos = new Map<string, { at: number; undo: () => string | null; terrain?: boolean; hills?: boolean; foliage?: boolean }[]>();
+const undos = new Map<string, { at: number; undo: () => string | null; terrain?: boolean; hills?: boolean; foliage?: boolean; energy?: number }[]>();
 const UNDO_KEEP = 20, UNDO_MS = 10 * 60 * 1000;
 const clients = new Set<Client>();
 /** Bytes sent since the server started, by kind (text is counted before it is compressed on the wire): for the admin page. */
@@ -185,6 +224,7 @@ const online = () => new Set([...clients].map((c) => c.id));
 /** The mayors worth listing: those here now, and those who hold land (not every guest who ever looked in). */
 function playerList(): PlayerInfo[] {
   const on = online(), count = new Map<string, number>();
+  if (SHARED) return [...on].map((id) => ({ id, name: names.get(id) ?? 'A mayor', online: true, plots: 0, tier: '' }));
   for (const who of plots.owner.values()) count.set(who, (count.get(who) ?? 0) + 1);
   return [...names].filter(([id]) => on.has(id) || count.has(id)).map(([id, name]) => ({ id, name, online: on.has(id), plots: count.get(id) ?? 0, tier: TIERS[world.goals.tierOf(id)].name }));
 }
@@ -221,7 +261,7 @@ function indexBuildings(): void {
   }
 }
 /** A player's plots, as boxes. */
-const landOf = (id: string) => [...plots.owner].filter(([, who]) => who === id).map(([k]) => { const p = plots.corner(k); return { x0: p.x, x1: p.x + PLOT, y0: p.y, y1: p.y + PLOT }; });
+const landOf = (id: string) => (SHARED ? [] : [...plots.owner].filter(([, who]) => who === id).map(([k]) => { const p = plots.corner(k); return { x0: p.x, x1: p.x + PLOT, y0: p.y, y1: p.y + PLOT }; }));
 /** Where a player is looking, or (before they have said) round their land, or downtown. */
 function areaOf(c: Client): { want: ChunkRect; keep: ChunkRect } {
   if (c.view) return interest(c.view);
@@ -263,7 +303,7 @@ function sendWorld(c: Client): void {
   for (const id of remove) c.known.delete(id);
   // The roads and the land are sent only when they have changed: most updates are a building or two going up.
   // Roads go as the changes since the network this player has (while those are still kept), else whole.
-  const key = [...plots.owner].join(), land = c.plotsKey !== key;
+  const key = SHARED ? '' : [...plots.owner].join(), land = !SHARED && c.plotsKey !== key;
   let roads: { net: NetSnapshot; junctions: typeof junctions } | { netDelta: NetDelta[]; netCheck: number; junctions: typeof junctions } | object = {};
   if (c.netRev !== netRev) {
     const steps: NetDelta[] = [];
@@ -505,7 +545,8 @@ function tickBody(): void {
     treasury.step(sim.gameTime - booksAt.clock, (now - booksAt.real) / 1000, online(), sim.buildings.map((b, k) => [b.id, sim.visits[k]] as [number, number]), lineIds.map((id, k) => [id, sim.lineRides[k]] as [number, number]));
   }
   booksAt = { clock: sim.gameTime, real: now };
-  if (clients.size && ticks % 300 === 151) refreshGoals(); // (every 30 s, off the beat of the other periodic messages)
+  if (clients.size && ticks % 300 === 151 && !SHARED) refreshGoals(); // (every 30 s, off the beat of the other periodic messages)
+  if (SHARED) for (const c of clients) sendEnergy(c);
   const lights = [...signalLights(sim, headRefs)];
   // Every three seconds: how the roads are flowing (the traffic view, and the road inspector).
   if (clients.size && ticks % 30 === 1) {
@@ -571,7 +612,7 @@ let origins = new Float32Array(0), originKey = '', homeGroup = new Uint8Array(0)
 const hourly = (f: Flow): Flow => ({ property: perRealHour(f.property), sales: perRealHour(f.sales), fares: perRealHour(f.fares), upkeep: perRealHour(f.upkeep), utilities: perRealHour(f.utilities), transit: perRealHour(f.transit) });
 setInterval(tick, TICK_MS);
 setInterval(save, 5 * 60 * 1000);
-for (const sig of ['SIGINT', 'SIGTERM'] as const) process.on(sig, () => { save(); process.exit(0); });
+for (const sig of ['SIGINT', 'SIGTERM'] as const) process.on(sig, () => { save(); accounts.flush(); process.exit(0); });
 
 /** GET /debug: what the growth model sees, for working out why something isn't building. No player ids. */
 function debugReport() {
@@ -623,13 +664,10 @@ function api(req: http.IncomingMessage, res: http.ServerResponse, what: string):
     const from = String(req.headers['x-forwarded-for'] ?? req.socket.remoteAddress ?? '').split(',')[0].trim();
     if (what === 'signout') { accounts.signOut(m.token); res.end('{"ok":true}'); return; }
     // A player from before accounts (an id kept in their browser) can be taken over, once, by the account made in that browser.
-    // A guest: an account made on the spot with a name and a password nobody has to know. It lives as long as the
-    // browser keeps its session (the town stays on the map either way).
-    const guest = () => {
-      for (let k = 0; k < 6; k++) { const g = accounts.signUp(`Guest ${1000 + Math.floor(Math.random() * 9000)}`, randomBytes(18).toString('hex'), from); if (g.ok || !/taken/.test(g.error)) return g; }
-      return { ok: false as const, error: 'Could not make a guest just now. Try again.' };
-    };
-    const r = what === 'guest' ? guest() : what === 'signup'
+    // A guest: an account made on the spot with no password (accounts.ts). It lives as long as the browser keeps its
+    // session, and is forgotten after a month unused (what it built stays on the map either way).
+    if (moderation.bannedFrom(from)) { res.end(JSON.stringify({ ok: false, error: 'This network is banned from the shared world.' })); return; }
+    const r = what === 'guest' ? accounts.guest(from) : what === 'signup'
       ? accounts.signUp(m.name, m.password, from, m.adopt, (id) => names.has(id))
       : accounts.signIn(m.name, m.password, from);
     if (r.ok) { names.set(r.id, r.name); if (what === 'guest') console.log(`New guest: ${r.name}`); if (what === 'signup') console.log(`New account: ${r.name}${r.id === m.adopt ? ' (took over a browser player)' : ''}`); }
@@ -638,17 +676,30 @@ function api(req: http.IncomingMessage, res: http.ServerResponse, what: string):
 }
 
 // ---------------------------------------------------------------- the admin page (see admin.ts)
+/** Rebuild everyone's view after a moderator has cleaned something up (backed up first). */
+function cleaned(what: string, r: Cleanup): string {
+  world.commit();
+  clearTimeout(saveSoon); saveSoon = setTimeout(save, 2000);
+  return `${what}: ${r.roads} road piece${r.roads === 1 ? '' : 's'}, ${r.buildings} building${r.buildings === 1 ? '' : 's'}, ${r.zones} zoned side${r.zones === 1 ? '' : 's'} and ${r.routes} bus route${r.routes === 1 ? '' : 's'} taken away.`;
+}
+const nameOf = (id: string) => names.get(id) ?? accounts.nameOf(id) ?? id.slice(0, 8);
+
 const admin: AdminContext = {
   state() {
     const on = online(), accts = new Map(accounts.list().map((a) => [a.id, a]));
-    const ids = new Set([...names.keys(), ...plots.owner.values()]);
+    const ids = new Set([...names.keys(), ...(SHARED ? [] : plots.owner.values())]);
+    const open = moderation.reports.filter((r) => !r.done);
     return {
+      shared: SHARED,
+      reports: [...open].reverse().slice(0, 100).map((r) => ({ ...r, suspects: r.suspects.map((s) => ({ ...s, made: madeBy(world, s.who), banned: !!accts.get(s.who)?.banned })) })),
+      reportsDone: moderation.reports.filter((r) => r.done).slice(-20).reverse(),
+      bans: { ...moderation.bans, accounts: accounts.list().filter((a) => a.banned).map((a) => ({ id: a.id, name: a.name, ...a.banned! })) },
       server: { uptime: process.uptime(), memoryMb: Math.round(process.memoryUsage().rss / 1e6), stepMs: sim.lastStepMs, savedAt, saveVersion: SAVE_VERSION, online: clients.size, sent, locked: !!process.env.ADMIN_KEY },
       world: { ...debugReport(), vehicles: sim.n, segments: world.net.segs.size, terrain: terrainStamps().length },
       players: [...ids].map((id) => {
         const v = world.goals.view(id), a = accts.get(id);
         return {
-          id, name: names.get(id) ?? '(unnamed)', online: on.has(id), seen: seen.get(id) ?? 0, account: !!a, created: a?.created ?? 0, sessions: a?.sessions ?? 0,
+          id, name: names.get(id) ?? '(unnamed)', online: on.has(id), seen: seen.get(id) ?? 0, account: !!a, created: a?.created ?? 0, sessions: a?.sessions ?? 0, guest: !!a?.guest, banned: !!a?.banned,
           plots: v.town.plots, households: v.town.households, tier: v.name, tierIndex: v.tier, request: v.request?.kind ?? '',
           cash: plots.cashOf(id), influence: plots.influenceOf(id), net: perRealHour(flowNet(treasury.flowOf(id))), awaySeconds: plots.away.get(id)?.seconds ?? 0,
         };
@@ -686,7 +737,31 @@ const admin: AdminContext = {
       }
       case 'reset': { const pw = accounts.resetPassword(id); if (!pw) throw new Error('No such account.'); for (const c of clients) if (c.id === id) c.ws.close(); return `${name}'s new password: ${pw}`; }
       case 'release': { known(); const n = plots.release(id); world.commit(); announcePlayers(); return `${n} plot${n === 1 ? '' : 's'} of ${name}'s given back to the map.`; }
-      case 'delete': if (!accounts.remove(id)) throw new Error('No such account.'); for (const c of clients) if (c.id === id) c.ws.close(); return `${name}'s account deleted. Their land is still held under the id; free the plots to release it.`;
+      case 'delete': if (!accounts.remove(id)) throw new Error('No such account.'); for (const c of clients) if (c.id === id) c.ws.close(); return `${name}'s account deleted. What they built is still on the map under their id.`;
+      // ---- the shared world's moderation (see server/moderation.ts and src/online/rollback.ts)
+      case 'undo-player': { // everything one account ever made goes
+        save();
+        const made = backups.take('before-undo');
+        return cleaned(`Undid everything ${nameOf(id)} made (backed up first as ${made})`, undoPlayer(world, id));
+      }
+      case 'rollback': { // everything made round a spot since a time goes, by anyone
+        const x = Number(a.x), y = Number(a.y), r = Math.max(20, Math.min(2000, Number(a.r) || 200)), since = Number(a.since);
+        if (![x, y, since].every(Number.isFinite)) throw new Error('Say where and since when.');
+        save();
+        const made = backups.take('before-rollback');
+        return cleaned(`Rolled back ${r} m round ${Math.round(x)}, ${Math.round(y)} to ${new Date(since).toISOString().slice(0, 16).replace('T', ' ')} UTC (backed up first as ${made})`, rollbackArea(world, { x0: x - r, x1: x + r, y0: y - r, y1: y + r }, since));
+      }
+      case 'ban': case 'unban': {
+        const on = a.act === 'ban';
+        if (!accounts.ban(id, on ? String(a.why ?? 'Broke the rules of the shared world.').slice(0, 200) : null)) throw new Error('No such account.');
+        moderation.banPlaces(id, on);
+        if (on) for (const c of clients) if (c.id === id) { send(c, { type: 'banned', why: String(a.why ?? 'Broke the rules of the shared world.') }); c.ws.close(); }
+        return on ? `${nameOf(id)} is banned, with the addresses and devices they played from.` : `${nameOf(id)} may play again.`;
+      }
+      case 'resolve': {
+        if (!moderation.resolve(Number(a.report), String(a.what ?? 'Looked at: nothing to do.').slice(0, 200))) throw new Error('No such report.');
+        return 'Report closed.';
+      }
       case 'gaps': { // join up roads that stop just short of each other (see world/repair.ts)
         save();
         const made = backups.take('manual');
@@ -751,7 +826,9 @@ const server = http.createServer((req, res) => {
   if (url.pathname.startsWith('/api/')) { api(req, res, url.pathname.slice(5)); return; }
   if (url.pathname === '/debug') { res.setHeader('Content-Type', 'application/json'); res.end(JSON.stringify(debugReport(), null, 1)); return; }
   if (url.pathname === '/health') { res.end(JSON.stringify({ players: clients.size, map: mapId(), buildings: world.buildings.size, vehicles: sim.n, stepMs: sim.lastStepMs, ...healthTimes() })); return; }
-  const file = path.join(DIST, path.normalize(url.pathname === '/' ? 'index.html' : url.pathname));
+  // The page's own addresses (/advanced, a shared spot like /@1200,-340,16z) are the game too.
+  const page = url.pathname === '/' || url.pathname === '/advanced' || url.pathname.startsWith('/@');
+  const file = path.join(DIST, path.normalize(page ? 'index.html' : url.pathname));
   if (!file.startsWith(DIST) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) { res.statusCode = 404; res.end('Not found'); return; }
   const ext = path.extname(file);
   res.setHeader('Content-Type', MIME[ext] ?? 'application/octet-stream');
@@ -774,8 +851,33 @@ const server = http.createServer((req, res) => {
 const wss = new WebSocketServer({ server, maxPayload: 1 << 20, perMessageDeflate: { threshold: 512, serverNoContextTakeover: true, clientNoContextTakeover: true } });
 // A quiet connection (a tab in the background) is kept open with a ping, or the host's proxy would drop it.
 setInterval(() => { for (const c of clients) if (c.ws.readyState === c.ws.OPEN) c.ws.ping(); }, 25_000);
-wss.on('connection', (ws) => {
+/** Where a command acts (for the action log). */
+function whereOf(cmd: import('../src/online/commands').Command): { x: number; y: number } | null {
+  if ('p' in cmd && cmd.p) return cmd.p;
+  if (cmd.t === 'road') return { x: (cmd.c.p0.x + cmd.c.p3.x) / 2, y: (cmd.c.p0.y + cmd.c.p3.y) / 2 };
+  if (cmd.t === 'route') return cmd.stops[0] ?? null;
+  return null;
+}
+
+/** A place card: what is at (x, y), who made it and when, and the last edits round it. */
+function placeInfo(x: number, y: number, me: string): PlaceInfo {
+  const p = { x, y }, history = moderation.history(p, 60, 6).map((a) => ({ name: nameOf(a.who), t: a.t, at: a.at }));
+  const b = world.buildingAt(p);
+  if (b) {
+    const road = b.access ? world.net.segs.get(b.access.seg) : undefined, by = b.owner ?? road?.owner;
+    return { what: b.sign?.text ?? KINDS[b.kind].name, kind: 'building', by: by ? nameOf(by) : undefined, made: b.made, mine: ownsBuilding(world, b, me), detail: b.households ? `${b.households} household${b.households === 1 ? '' : 's'}` : b.jobs ? `${b.jobs} jobs` : undefined, history };
+  }
+  const hit = world.net.nearestSeg(p, 8);
+  if (hit) {
+    const s = hit.seg, t = ROAD_TYPES[s.type];
+    return { what: t.name, kind: 'road', by: s.owner ? nameOf(s.owner) : undefined, made: s.made, mine: s.owner === me, detail: `${s.lanes} lane${s.lanes === 1 ? '' : 's'}${t.oneWay || s.oneWay ? ' one way' : ' each way'}`, history };
+  }
+  return { what: 'Empty land', kind: 'ground', history };
+}
+
+wss.on('connection', (ws, req) => {
   let c: Client | null = null;
+  const ip = String(req.headers['x-forwarded-for'] ?? req.socket.remoteAddress ?? '').split(',')[0].trim();
   // (a socket error, such as a message over the size limit, is that player's problem: unhandled, it ends the server)
   ws.on('error', (e) => { console.warn(`socket error: ${e.message}`); ws.terminate(); });
   ws.on('message', (raw) => {
@@ -786,20 +888,23 @@ wss.on('connection', (ws) => {
       if (c) return;
       const who = accounts.check(m.token);
       if (!who) { ws.send(JSON.stringify({ type: 'denied' } satisfies FromServer)); ws.close(); return; }
+      const device = typeof m.device === 'string' ? m.device.slice(0, 64) : '';
+      moderation.saw(who.id, ip, device);
+      if (who.banned || moderation.bannedFrom(ip, device)) { ws.send(JSON.stringify({ type: 'banned', why: who.banned?.why ?? 'This device or network is banned from the shared world.' } satisfies FromServer)); ws.close(); return; }
       names.set(who.id, who.name);
-      c = { ws, id: who.id, known: new Set(), view: null, deals: '[]', streaming: false, standing: new Map(), netRev: -1, plotsKey: '\u0000', stale: false, chunks: new Set(), areaKey: '', bytes: 0 };
+      c = { ws, id: who.id, known: new Set(), view: null, deals: '[]', streaming: false, standing: new Map(), netRev: -1, plotsKey: '\u0000', stale: false, chunks: new Set(), areaKey: '', bytes: 0, guest: who.guest, ip, device, energySent: '' };
       clients.add(c);
-      send(c, { type: 'welcome', you: who.id, name: who.name, players: playerList(), map: mapId() });
+      send(c, { type: 'welcome', you: who.id, name: who.name, players: playerList(), map: mapId(), ...(SHARED ? { rules: 'shared' as const, guest: who.guest } : {}) });
+      sendEnergy(c);
       sendWorld(c);
       sendRegion(c);
       if (terrainStamps().length) send(c, { type: 'terrain', all: [...terrainStamps()] });
       if (hillStamps().length) send(c, { type: 'hills', all: [...hillStamps()] });
       if (foliageStamps().length) send(c, { type: 'foliage', all: [...foliageStamps()] });
-      sendDeals();
-      send(c, { type: 'goals', goals: world.goals.view(who.id) });
+      if (!SHARED) { sendDeals(); send(c, { type: 'goals', goals: world.goals.view(who.id) }); }
       seen.set(who.id, Date.now());
       announcePlayers();
-      const earned = treasury.returned(who.id);
+      const earned = SHARED ? 0 : treasury.returned(who.id);
       if (Math.abs(earned) >= 1) send(c, { type: 'news', text: `While you were away your town ${earned >= 0 ? 'brought in' : 'cost you'} $${fmt(Math.abs(earned))}. (It keeps its books for ${MONEY.idleSeconds / 60} minutes after you leave.)` });
       console.log(`${who.name} joined (${clients.size} online)`);
       return;
@@ -815,10 +920,41 @@ wss.on('connection', (ws) => {
     } else if (m.type === 'resync') {
       c.netRev = -1;
       sendWorld(c);
+    } else if (m.type === 'report') {
+      if (!SHARED || ![m.x, m.y].every(Number.isFinite)) return;
+      const r = moderation.report({ x: m.x, y: m.y, note: String(m.note ?? ''), by: c.id, byName: nameOf(c.id) }, nameOf);
+      send(c, { type: 'result', ok: typeof r !== 'string', text: typeof r === 'string' ? r : 'Thanks. City Hall will take a look.' });
+      if (typeof r !== 'string') console.log(`Report ${r.id} from ${nameOf(c.id)} at ${Math.round(m.x)}, ${Math.round(m.y)}: ${r.note}`);
+    } else if (m.type === 'place') {
+      if (![m.x, m.y].every(Number.isFinite)) return;
+      send(c, { type: 'place', x: m.x, y: m.y, info: placeInfo(m.x, m.y, c.id) });
     } else if (m.type === 'cmd') {
       plots.as(c.id);
+      // The shared world: each edit takes energy (shared.ts, energyCost), and the shared world does only so much.
+      const cost = SHARED && m.cmd && typeof m.cmd === 'object' ? energyCost(m.cmd) : 0;
+      if (cost === null) { send(c, { type: 'result', ok: false, text: 'The shared world does not do that. Advanced mode (single player) has every tool.' }); return; }
+      if (cost > 0) {
+        const e = energyOf(c.id, c.guest);
+        if (e.now < cost) { send(c, { type: 'result', ok: false, text: `That takes ${cost} energy; you have ${e.now}. One comes back every minute${c.guest ? ' (sign in for a bigger bar)' : ''}.` }); sendEnergy(c); return; }
+      }
       let r: ReturnType<typeof applyCommand>;
       try { r = applyCommand(world, m.cmd); } catch (e) { r = { ok: false, text: 'That did not work.' }; console.error('command failed', m.cmd, e); }
+      if (SHARED && r.ok) {
+        spendEnergy(c.id, cost);
+        sendEnergy(c);
+        const at = whereOf(m.cmd);
+        if (at) {
+          moderation.log({ at: Date.now(), who: c.id, t: m.cmd.t, x: Math.round(at.x), y: Math.round(at.y) });
+          // The automatic check: many short roads with loose ends, close together, laid quickly, look like a drawing.
+          if (m.cmd.t === 'road' && !moderation.alreadyFlagged(c.id, at)) {
+            const d = drawingSuspect(world.net, c.id, { x0: at.x - 250, x1: at.x + 250, y0: at.y - 250, y1: at.y + 250 }, Date.now() - 30 * 60_000);
+            if (d.suspect) {
+              const rep = moderation.report({ x: at.x, y: at.y, note: `Automatic check: ${d.pieces} road pieces with ${d.deadEnds} loose ends laid close together in half an hour. Could be a drawing.`, by: '', byName: 'Automatic check', auto: true }, nameOf);
+              if (typeof rep !== 'string') console.log(`Automatic report ${rep.id}: ${nameOf(c.id)} at ${Math.round(at.x)}, ${Math.round(at.y)}`);
+            }
+          }
+        }
+      }
       if (r.ok && r.terrain) { // the shoreline, the hills or the woods changed: nothing for the traffic to hear about, so no full update
         // (only the stamp just made: sending them all at every dab of a brush grew with every stroke, and made each player rebuild every hill)
         all(r.foliage ? { type: 'foliage', add: [foliageStamps()[foliageStamps().length - 1]] } : r.hills ? { type: 'hills', add: [hillStamps()[hillStamps().length - 1]] } : { type: 'terrain', add: [terrainStamps()[terrainStamps().length - 1]] });
@@ -834,7 +970,7 @@ wss.on('connection', (ws) => {
         if (m.cmd.t === 'skip' || m.cmd.t === 'claim') send(c, { type: 'goals', goals: world.goals.view(c.id) });
         if (r.undo) {
           const mine = undos.get(c.id) ?? undos.set(c.id, []).get(c.id)!;
-          mine.push({ at: Date.now(), undo: r.undo });
+          mine.push({ at: Date.now(), undo: r.undo, energy: SHARED ? cost : 0 });
           if (mine.length > UNDO_KEEP) mine.shift();
         }
       }
@@ -847,7 +983,8 @@ wss.on('connection', (ws) => {
       try { err = last.undo(); } catch (e) { err = 'That could not be undone.'; console.error('undo failed', e); }
       if (!err && last.terrain) all(last.foliage ? { type: 'foliage', all: [...foliageStamps()] } : last.hills ? { type: 'hills', all: [...hillStamps()] } : { type: 'terrain', all: [...terrainStamps()] });
       else if (!err) world.commit();
-      send(c, { type: 'result', ok: !err, text: err ?? 'Undone. The money is back in your treasury.' });
+      if (!err && last.energy) { spendEnergy(c.id, -last.energy); sendEnergy(c); }
+      send(c, { type: 'result', ok: !err, text: err ?? (SHARED ? 'Undone. The energy is back.' : 'Undone. The money is back in your treasury.') });
     }
   });
   ws.on('close', () => {

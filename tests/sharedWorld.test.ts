@@ -1,0 +1,164 @@
+import { describe, expect, it } from 'vitest';
+import { straight } from '../src/net/geometry';
+import { applyCommand, type Command } from '../src/online/commands';
+import { badName, drawingSuspect } from '../src/online/moderation';
+import { rollbackArea, undoPlayer } from '../src/online/rollback';
+import { ENERGY, energyCost, ownsBuilding } from '../src/online/shared';
+import { buildRegion } from '../src/world/region';
+import { World } from '../src/world/world';
+import { zoneOf } from '../src/world/zoning';
+
+/** What the server does with a command from a player, at a given time. */
+function run(w: World, player: string, cmd: Command) {
+  w.plots!.as(player);
+  const r = applyCommand(w, cmd);
+  if (r.ok) w.commit();
+  return r;
+}
+const road = (x0: number, y0: number, x1: number, y1: number, type: 'street' | 'avenue' = 'street'): Command => ({ t: 'road', c: straight({ x: x0, y: y0 }, { x: x1, y: y1 }), type, level: 0, bridge: 'auto' });
+
+function sharedWorld(): World {
+  const w = new World();
+  buildRegion(w);
+  w.plots!.sharedWorld = true;
+  return w;
+}
+
+describe('the shared world', () => {
+  it('lets anyone build on empty land, and only the builder take it away', () => {
+    const w = sharedWorld();
+    // Out in the country, where nothing stands: no plot needed, no money spent.
+    const cash = w.plots!.cashOf('ann');
+    expect(run(w, 'ann', road(-3750, 0, -3750, 300)).ok).toBe(true);
+    expect(w.plots!.cashOf('ann')).toBe(cash);
+    const mine = w.net.nearestSeg({ x: -3750, y: 150 }, 4)!.seg;
+    expect(mine.owner).toBe('ann');
+    expect(mine.made).toBeGreaterThan(0);
+    // Bob can't bulldoze it, can join it, and can't draw an avenue along it (that would change it).
+    expect(run(w, 'bob', { t: 'bulldoze', p: { x: -3750, y: 150 } }).text).toMatch(/Someone else built/);
+    expect(run(w, 'bob', road(-3750, 300, -3750, 0, 'avenue')).text).toMatch(/runs along a road someone else built/);
+    expect(run(w, 'bob', road(-3750, 200, -3550, 200)).ok).toBe(true);
+    // Nobody may remove a road from before the shared world began (the long avenues), nor widen someone else's.
+    expect(run(w, 'ann', { t: 'bulldoze', p: { x: -3300, y: 0 } }).ok).toBe(false);
+    expect(run(w, 'bob', { t: 'lanes', p: { x: -3750, y: 100 }, d: 1 }).text).toMatch(/Only the player who built/);
+    expect(run(w, 'ann', { t: 'lanes', p: { x: -3750, y: 100 }, d: 1 }).ok).toBe(true);
+  });
+
+  it('lets anyone zone an empty side, and only that player (or the road\'s builder) change it', () => {
+    const w = sharedWorld();
+    run(w, 'ann', road(-3750, 0, -3750, 300));
+    // Bob zones the east side of Ann's street: it was empty, so he may.
+    expect(run(w, 'bob', { t: 'zone', p: { x: -3735, y: 150 }, zone: 'res-low' }).ok).toBe(true);
+    const s = w.net.nearestSeg({ x: -3750, y: 150 }, 4)!.seg;
+    const east = zoneOf(s, 1) ? 1 : -1;
+    expect(zoneOf(s, east)).toBe('res-low');
+    // Carol may not rezone it; Ann (the street is hers) may.
+    expect(run(w, 'carol', { t: 'zone', p: { x: -3735, y: 150 }, zone: 'com-low' }).text).toMatch(/Someone else zoned/);
+    expect(run(w, 'carol', { t: 'zone', p: { x: -3735, y: 150 }, zone: null }).ok).toBe(false);
+    expect(run(w, 'ann', { t: 'zone', p: { x: -3735, y: 150 }, zone: 'com-low' }).ok).toBe(true);
+  });
+
+  it('keeps hand-placed buildings and the buildings along a road to their makers', () => {
+    const w = sharedWorld();
+    run(w, 'ann', road(-3750, 0, -3750, 300));
+    expect(run(w, 'ann', { t: 'place', kind: 'megamart', p: { x: -3725, y: 150 } }).text).toMatch(/parks/);
+    const before = new Set(w.buildings.keys());
+    expect(run(w, 'bob', { t: 'place', kind: 'park', p: { x: -3725, y: 150 } }).ok).toBe(true);
+    const park = [...w.buildings.values()].find((b) => !before.has(b.id))!;
+    expect(park.owner).toBe('bob');
+    expect(ownsBuilding(w, park, 'ann')).toBe(false);
+    expect(run(w, 'ann', { t: 'bulldoze', p: { x: park.ox + park.vx * park.d / 2, y: park.oy + park.vy * park.d / 2 } }).text).toMatch(/Someone else made that/);
+    // Ann's street now has Bob's park on it: she can't take the street away from under it.
+    expect(run(w, 'ann', { t: 'bulldoze', p: { x: -3750, y: 150 } }).text).toMatch(/built along that road/);
+    // A road through somebody else's building is refused.
+    expect(run(w, 'carol', road(-3800, 150, -3650, 150)).text).toMatch(/through a building someone else made/);
+  });
+
+  it('does only the eight-tool things, and charges energy for them', () => {
+    const w = sharedWorld();
+    expect(run(w, 'ann', { t: 'claim', plot: 1 }).ok).toBe(false);
+    expect(run(w, 'ann', { ...road(-3750, 0, -3750, 300), type: 'highway' } as Command).text).toMatch(/streets and avenues/);
+    expect(run(w, 'ann', road(-3750, 0, -3750, 900)).text).toMatch(/Too long/);
+    expect(energyCost(road(0, 0, 0, 250))).toBe(3);
+    expect(energyCost({ t: 'bulldoze', p: { x: 0, y: 0 } })).toBe(0);
+    expect(energyCost({ t: 'claim', plot: 1 })).toBeNull();
+    expect(energyCost({ t: 'terrain', p: { x: 0, y: 0 }, r: 10, fill: true })).toBeNull();
+    expect(ENERGY.guest).toBeLessThan(ENERGY.account);
+  });
+
+  it('grows on any zoned land, not only on held plots', () => {
+    const w = sharedWorld();
+    expect(w.plots!.growOk({ x: 3500, y: 3500 })).toBe(true);
+    w.plots!.sharedWorld = false;
+    expect(w.plots!.growOk({ x: 3500, y: 3500 })).toBe(false);
+  });
+
+  it('undoes everything one account made, and rolls an area back to a time', () => {
+    const w = sharedWorld();
+    run(w, 'ann', road(-3750, 0, -3750, 300));
+    run(w, 'ann', { t: 'zone', p: { x: -3735, y: 150 }, zone: 'res-low' });
+    run(w, 'vandal', road(-3750, 200, -3550, 200));
+    run(w, 'vandal', road(-3550, 200, -3550, 380));
+    run(w, 'vandal', { t: 'zone', p: { x: -3765, y: 100 }, zone: 'industrial' });
+    run(w, 'vandal', { t: 'place', kind: 'park', p: { x: -3535, y: 300 } });
+    const r = undoPlayer(w, 'vandal');
+    w.commit();
+    expect(r.roads).toBeGreaterThanOrEqual(2);
+    expect(r.buildings).toBe(1);
+    expect(r.zones).toBe(1);
+    expect([...w.net.segs.values()].some((s) => s.owner === 'vandal')).toBe(false);
+    // Ann's street is still there, and still zoned on her side.
+    const s = w.net.nearestSeg({ x: -3750, y: 50 }, 4)!.seg;
+    expect(s.owner).toBe('ann');
+    expect(zoneOf(s, 1) ?? zoneOf(s, -1)).toBe('res-low');
+
+    // An area rollback takes what anyone made there since the time, and leaves older work.
+    const t = Date.now() + 1;
+    run(w, 'ann', road(-3750, 300, -3600, 300));
+    for (const sg of w.net.segs.values()) if (sg.owner === 'ann' && sg.made && sg.made >= Date.now() - 1000) sg.made = t + 10; // (made after t)
+    const segs = [...w.net.segs.values()].filter((sg) => sg.owner === 'ann').length;
+    const back = rollbackArea(w, { x0: -3700, x1: -3550, y0: 250, y1: 350 }, t);
+    expect(back.roads).toBeGreaterThan(0);
+    expect([...w.net.segs.values()].filter((sg) => sg.owner === 'ann').length).toBeLessThan(segs);
+    expect(w.net.nearestSeg({ x: -3750, y: 50 }, 4)?.seg.owner).toBe('ann');
+  });
+
+  it('flags a drawing: many short roads with loose ends, close together', () => {
+    const w = sharedWorld();
+    // A cross with hooked arms, the way a symbol is drawn in roads.
+    const X = 3000, Y = 3000, L = 60;
+    const lines = [[0, -L, 0, L], [-L, 0, L, 0], [0, L, L, L], [L, 0, L, -L], [0, -L, -L, -L], [-L, 0, -L, L]];
+    for (const [a, b, c, d] of lines) run(w, 'vandal', road(X + a, Y + b, X + c, Y + d));
+    const box = { x0: X - 250, x1: X + 250, y0: Y - 250, y1: Y + 250 };
+    const d = drawingSuspect(w.net, 'vandal', box, Date.now() - 60_000);
+    expect(d.deadEnds).toBeGreaterThanOrEqual(4);
+    expect(d.suspect).toBe(d.pieces >= 8);
+    // An ordinary street with a couple of side streets is not.
+    run(w, 'ann', road(-3750, 0, -3750, 300));
+    run(w, 'ann', road(-3750, 150, -3600, 150));
+    expect(drawingSuspect(w.net, 'ann', { x0: -4000, x1: -3400, y0: -200, y1: 500 }, 0).suspect).toBe(false);
+  });
+
+  it('refuses names with slurs, however they are spelled, and lets ordinary names through', () => {
+    expect(badName('Guest 4821')).toBe(false);
+    expect(badName('Scunthorpe Spice')).toBe(false);
+    expect(badName('Mayor Heil')).toBe(true);
+    expect(badName('h1tl3r fan')).toBe(true);
+    expect(badName('N A Z I')).toBe(true);
+    expect(badName('cool1488')).toBe(true);
+  });
+});
+
+describe('City Hall', () => {
+  it('is locked: the key when one is set, else only from the server itself', async () => {
+    const { allowed } = await import('../server/admin');
+    const req = (ip: string, headers: Record<string, string> = {}) => ({ socket: { remoteAddress: ip }, headers }) as unknown as import('node:http').IncomingMessage;
+    const url = (q = '') => new URL(`http://x/cityhall${q}`);
+    expect(allowed(req('127.0.0.1'), url(), '')).toBe(true);
+    expect(allowed(req('127.0.0.1', { 'x-forwarded-for': '1.2.3.4' }), url(), '')).toBe(false); // (through a host's proxy)
+    expect(allowed(req('10.0.0.5'), url(), '')).toBe(false);
+    expect(allowed(req('10.0.0.5'), url('?key=secret'), 'secret')).toBe(true);
+    expect(allowed(req('10.0.0.5', { 'x-admin-key': 'secret' }), url(), 'secret')).toBe(true);
+    expect(allowed(req('127.0.0.1'), url('?key=wrong'), 'secret')).toBe(false);
+  });
+});

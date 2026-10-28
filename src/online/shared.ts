@@ -1,0 +1,261 @@
+import { bez, closest, cubicLength, tangent, type Cubic, type V2 } from '../net/geometry';
+import { BRIDGES } from '../net/bridges';
+import { ROAD_TYPES, type RoadTypeId } from '../net/roadTypes';
+import type { RSeg } from '../net/network';
+import { blocked, KINDS, type Building, type BuildingKind } from '../world/buildings';
+import { alongRoads } from '../world/overlaps';
+import { MODES, transitRoad, vehicleWord } from '../world/trams';
+import type { World } from '../world/world';
+import { setZone, zoneable, zoneNote, zoneOf, ZONES, zoneStretch, type ZoneId } from '../world/zoning';
+import type { Command, Result } from './commands';
+
+/**
+ * The shared world: one map, built by everyone, with nobody holding land.
+ *
+ * Until moderation has been tried for a while, nobody may change what someone else has made: you build on
+ * empty land and bulldoze only your own work (docs/SHARED_WORLD.md). Nothing costs money; each player has an
+ * energy bar that fills up again over time (see ENERGY), so nobody can draw anything large quickly.
+ *
+ * Everything a player makes is marked with who made it and when (RSeg.owner and made, Building.owner and made,
+ * RSeg.zoneBy), which is what lets a moderator undo an account's work or roll an area back (rollback.ts).
+ */
+
+/** The energy bar: its size for a guest and for a signed-in account, and how fast it fills (one point a minute). */
+export const ENERGY = { guest: 10, account: 20, refillMs: 60_000 };
+
+/** The roads the shared world builds (the eight-tool palette: Road, Avenue, Homes, Shops, Jobs, Park, Bus stop, Bulldoze). */
+export const SHARED_ROADS: RoadTypeId[] = ['street', 'avenue'];
+/** What may be placed by hand. */
+export const SHARED_PLACE: BuildingKind[] = ['park'];
+/** The longest road one action builds: a big drawing takes many actions, and many energy points. */
+export const SHARED_MAX_ROAD = 400;
+/** Bus routes one player may run. */
+export const SHARED_MAX_ROUTES = 4;
+
+const no = (text: string): Result => ({ ok: false, text });
+const yes = (text: string, undo?: () => string | null): Result => ({ ok: true, text, undo });
+const finite = (p: V2 | undefined): p is V2 => !!p && Number.isFinite(p.x) && Number.isFinite(p.y);
+const known = <T extends object>(table: T, k: unknown): k is keyof T => typeof k === 'string' && Object.hasOwn(table, k);
+
+/** What a command costs in energy (0: free; null: not something the shared world does). */
+export function energyCost(cmd: Command): number | null {
+  switch (cmd.t) {
+    case 'road': return Math.max(1, Math.ceil((finite(cmd.c?.p0) && finite(cmd.c?.p3) ? cubicLength(cmd.c) : 100) / 100));
+    case 'zone': return cmd.zone ? 1 : 0;
+    case 'place': return 2;
+    case 'route': return 3;
+    case 'stop': return cmd.add ? 1 : 0;
+    case 'bus': return cmd.act === 'add' ? 1 : 0;
+    case 'lanes': case 'oneway': case 'control': return 1;
+    case 'bulldoze': return 0;
+    default: return null;
+  }
+}
+
+/** Is this building `who`'s to bulldoze? Placed by them, or grown on their own road's frontage. */
+export function ownsBuilding(w: World, b: Building, who: string): boolean {
+  if (b.owner) return b.owner === who;
+  const s = b.access ? w.net.segs.get(b.access.seg) : undefined;
+  return !!s && s.owner === who;
+}
+
+/** The side key (l / r) of a zoning side (1 = right of a→b, -1 = left). */
+const sideKey = (side: 1 | -1) => (side === 1 ? 'r' : 'l');
+
+/** May `who` change the zoning on this side of this road? Their own road, or a side they zoned, or (to zone it) a side nobody has zoned. */
+function mayZone(s: RSeg, side: 1 | -1, who: string, zone: ZoneId | null): boolean {
+  if (s.owner === who) return true;
+  const by = s.zoneBy?.[sideKey(side)];
+  if (by && by[0] === who) return true;
+  return !zoneOf(s, side) && zone !== null;
+}
+
+/**
+ * Apply a command in the shared world for player `who`, at real time `now`. Does not commit: the caller does.
+ */
+export function applyShared(w: World, cmd: Command, who: string, now = Date.now()): Result {
+  const net = w.net;
+  if ('p' in cmd && !finite(cmd.p)) return no('Nowhere to do that.');
+  switch (cmd.t) {
+    case 'road': {
+      if (!SHARED_ROADS.includes(cmd.type)) return no('The shared world builds streets and avenues.');
+      if (cmd.bridge !== 'auto' && !known(BRIDGES, cmd.bridge)) return no('No such bridge.');
+      if (![cmd.c?.p0, cmd.c?.p1, cmd.c?.p2, cmd.c?.p3].every(finite)) return no('That road could not be built there.');
+      if ((cmd.level | 0) !== 0 || (cmd.decks ?? 1) !== 1) return no('Roads in the shared world go on the ground.');
+      const len = cubicLength(cmd.c), t = ROAD_TYPES[cmd.type];
+      if (len < 8) return no('Too short: a road has to be at least 8 m long.');
+      if (len > SHARED_MAX_ROAD) return no(`Too long: build it in pieces of up to ${SHARED_MAX_ROAD} m.`);
+      const hill = w.hillError(cmd.c, 0);
+      if (hill) return no(hill);
+      if (w.newRoadShare(cmd.c, cmd.type, 0) <= 0) return no(`There's already ${t.name === 'Avenue' ? 'an avenue' : `a ${t.name.toLowerCase()}`} there.`);
+      // Running along someone else's road would turn it into this one (a street drawn over with an avenue): only your own.
+      for (const [a, b] of alongRoads(net, cmd.c, 0)) {
+        const hit = net.nearestSeg(bez(cmd.c, (a + b) / 2), 8);
+        if (hit && hit.seg.owner !== who) return no('That runs along a road someone else built. Cross it or join it, but leave it as it is.');
+      }
+      const victims = w.roadVictims(cmd.c, cmd.type, false, !!cmd.single);
+      if (victims.some((b) => !ownsBuilding(w, b, who))) return no('That road would go through a building someone else made. Build round it.');
+      for (const b of victims) w.removeBuilding(b.id);
+      const xs = [cmd.c.p0.x, cmd.c.p1.x, cmd.c.p2.x, cmd.c.p3.x], ys = [cmd.c.p0.y, cmd.c.p1.y, cmd.c.p2.y, cmd.c.p3.y], M = 80;
+      const was = new Map<number, Cubic>();
+      for (const sg of net.segs.values()) {
+        const k = net.cubic(sg), kx = [k.p0.x, k.p1.x, k.p2.x, k.p3.x], ky = [k.p0.y, k.p1.y, k.p2.y, k.p3.y];
+        if (Math.max(...kx) >= Math.min(...xs) - M && Math.min(...kx) <= Math.max(...xs) + M && Math.max(...ky) >= Math.min(...ys) - M && Math.min(...ky) <= Math.max(...ys) + M) was.set(sg.id, k);
+      }
+      const made = w.addStacked(cmd.c, cmd.type, 0, 1, cmd.bridge, !!cmd.single);
+      if (!made.length && !w.lastMerged) { for (const b of victims) w.buildings.set(b.id, b); return no('That road could not be built there.'); }
+      // Its own pieces, not the halves of the roads it split where it joined or crossed them (see commands.ts).
+      const split = [...was.keys()].filter((id) => !net.segs.has(id));
+      const ids = made.filter((id) => {
+        const sg = net.segs.get(id);
+        if (!sg || was.has(id) || sg.type !== cmd.type) return false;
+        const m = net.pointAt(sg, 0.5);
+        return !split.some((old) => closest(was.get(old)!, m).d < 2);
+      });
+      for (const id of ids) { const sg = net.segs.get(id)!; sg.owner = who; sg.made = now; }
+      return yes(`${t.name} built: ${Math.round(len)} m.${victims.length ? ` ${victims.length} of your buildings made way.` : ''}`, () => {
+        if (ids.some((id) => !net.segs.has(id))) return 'That road has been changed since. Bulldoze it instead.';
+        const mine = new Set(ids);
+        for (const b of w.buildings.values()) if (b.access && mine.has(b.access.seg)) return 'Buildings have gone up along that road. Bulldoze it instead.';
+        for (const id of ids) net.removeSeg(id);
+        for (const b of victims) if (!blocked(net, b, w.buildings.values())) w.buildings.set(b.id, b);
+        return null;
+      });
+    }
+    case 'bulldoze': {
+      const b = w.buildingAt(cmd.p);
+      if (b) {
+        if (!ownsBuilding(w, b, who)) return no('Someone else made that. In the shared world you bulldoze only your own work. (See something that breaks the rules? Report it.)');
+        w.removeBuilding(b.id);
+        return yes(`${KINDS[b.kind].name} bulldozed.`, () => {
+          if (blocked(net, b, w.buildings.values())) return 'Something else stands there now.';
+          w.buildings.set(b.id, b);
+          return null;
+        });
+      }
+      const hit = net.nearestSeg(cmd.p, 4);
+      if (!hit) return no('Nothing to bulldoze there.');
+      if (hit.seg.owner !== who) return no(hit.seg.owner ? 'Someone else built that road. In the shared world you bulldoze only your own work.' : 'That road was here from the start: nobody may remove it.');
+      // (a road with somebody else's buildings along it stays: taking it away would cut them off)
+      const theirs = [...w.buildings.values()].find((o) => o.access?.seg === hit.seg.id && !ownsBuilding(w, o, who));
+      if (theirs) return no('Someone else has built along that road, so it stays.');
+      const span = w.bulldozeSpan(hit.seg, hit.t), piece = w.bulldozePiece(hit.seg, hit.t), len = cubicLength(net.cubic(piece));
+      net.removeSeg(piece.id);
+      return yes(span[0] > 0 || span[1] < 1 ? `${Math.round(len)} m of road removed. Tap again for more.` : 'Road removed.');
+    }
+    case 'zone': {
+      const hit = net.nearestSeg(cmd.p, 30, zoneable);
+      if (!hit) return no('Zones go along streets, avenues and stroads.');
+      if (cmd.zone && !known(ZONES, cmd.zone)) return no('No such zone.');
+      const seg = hit.seg, tg = tangent(net.cubic(seg), hit.t);
+      const d = (cmd.p.x - hit.pt.x) * tg.y - (cmd.p.y - hit.pt.y) * tg.x;
+      const side: 1 | -1 | 0 = Math.abs(d) < net.halfWidth(seg) ? 0 : d > 0 ? 1 : -1;
+      // (on the road itself: both sides, or those this player may zone)
+      const sides = (side === 0 ? ([1, -1] as const) : ([side] as const)).filter((s) => (zoneOf(seg, s) ?? null) !== cmd.zone);
+      if (!sides.length) return yes('');
+      const ok = sides.filter((s) => mayZone(seg, s, who, cmd.zone));
+      if (!ok.length) return no('Someone else zoned that side of the road. Find an empty one, or ask them.');
+      const part = zoneStretch(net, seg, hit.t);
+      const was = { r: zoneOf(part, 1) ?? null, l: zoneOf(part, -1) ?? null, by: part.zoneBy ? { ...part.zoneBy } : undefined };
+      for (const s of ok) {
+        setZone(part, s, cmd.zone);
+        const by = (part.zoneBy ??= {});
+        if (cmd.zone) by[sideKey(s)] = [who, now]; else delete by[sideKey(s)];
+      }
+      return yes(cmd.zone ? zoneNote(cmd.zone, seg.type, w.zoningRules) : 'Zoning cleared.', () => {
+        if (net.segs.get(part.id) !== part) return 'That road has been changed since.';
+        setZone(part, 1, was.r); setZone(part, -1, was.l);
+        if (was.by) part.zoneBy = was.by; else delete part.zoneBy;
+        return null;
+      });
+    }
+    case 'place': {
+      if (!SHARED_PLACE.includes(cmd.kind)) return no('In the shared world you can place parks. Zone streets for homes, shops and jobs, and the city builds them.');
+      const plan = w.planAt(cmd.kind, cmd.p, Number.isFinite(cmd.seed) ? Math.abs(cmd.seed! | 0) : undefined, true, 'medium');
+      if (!plan) return no('Must face a street, avenue or stroad');
+      if (!plan.ok) return no(plan.why ?? 'Blocked by a road or another lot');
+      plan.b.owner = who;
+      plan.b.made = now;
+      w.place(plan.b);
+      const b = plan.b;
+      return yes(`${KINDS[cmd.kind].name} made.`, () => {
+        if (!w.buildings.has(b.id)) return 'It is already gone.';
+        w.buildings.delete(b.id);
+        return null;
+      });
+    }
+    case 'route': {
+      if (cmd.tram || cmd.metro || cmd.rail) return no('The shared world runs buses.');
+      if (!Array.isArray(cmd.stops) || cmd.stops.length < 2 || cmd.stops.length > 24 || !cmd.stops.every(finite)) return no('A bus route needs between 2 and 24 stops.');
+      if (w.routes.filter((r) => r.owner === who).length >= SHARED_MAX_ROUTES) return no(`You already run ${SHARED_MAX_ROUTES} bus routes.`);
+      const stops: V2[] = [];
+      for (const p of cmd.stops) {
+        const hit = net.nearestSeg(p, 12, transitRoad);
+        if (!hit) return no('Bus stops go on streets, avenues and stroads');
+        stops.push(hit.pt);
+      }
+      const buses = Math.max(1, Math.min(6, Math.round(stops.length / 2)));
+      const r = w.addRoute(stops, buses);
+      r.owner = who;
+      return yes(`${r.name} opened: ${stops.length} ${MODES.bus.stop}s, ${buses} ${vehicleWord('bus', buses)}.`, () => {
+        if (!w.routes.includes(r)) return 'That route is already gone.';
+        w.removeRoute(r.id);
+        return null;
+      });
+    }
+    case 'stop': case 'bus': {
+      const r = w.routes.find((x) => x.id === cmd.route);
+      if (!r) return no('No such route.');
+      if (r.owner !== who) return no('That route belongs to another player.');
+      if (cmd.t === 'stop') {
+        if (!finite(cmd.p)) return no('Tap a road.');
+        const was = r.stops, err = w.editStop(r, cmd.p, !!cmd.add);
+        if (err) return no(err);
+        return yes(`${r.name}: ${r.stops.length} stops now.`, () => { if (!w.routes.includes(r)) return 'That route is already gone.'; r.stops = was; return null; });
+      }
+      if (cmd.act === 'add') {
+        if (r.buses >= 8) return no(`${r.name} has 8 buses, the most a route runs here.`);
+        r.buses++;
+        return yes(`${r.name}: ${r.buses} buses now.`, () => { if (!w.routes.includes(r) || r.buses <= 1) return 'That route has changed since.'; r.buses--; return null; });
+      }
+      if (cmd.act === 'remove') {
+        if (r.buses <= 1) return no('A route needs at least one bus.');
+        r.buses--;
+        return yes(`${r.name}: ${r.buses} buses now.`);
+      }
+      w.removeRoute(r.id);
+      return yes(`${r.name} discontinued.`);
+    }
+    case 'lanes': case 'oneway': {
+      const hit = net.nearestSeg(cmd.p, 6);
+      if (!hit) return no('Tap a road.');
+      if (hit.seg.owner !== who) return no('Only the player who built a road can change it.');
+      if (cmd.t === 'oneway') {
+        if (net.stretch(hit.seg.id).some(({ seg }) => seg.owner !== who)) return no('Part of that road is someone else\'s, so it stays as it is.');
+        const r = w.cycleOneWay(hit.seg.id);
+        return 'error' in r ? no(r.error) : yes(r.text, r.undo);
+      }
+      const ch = w.laneChange(hit.seg.id, cmd.d > 0 ? 1 : -1);
+      if ('error' in ch) return no(ch.error);
+      if (ch.segs.some((s) => s.owner !== who)) return no('Part of that road is someone else\'s, so it stays as it is.');
+      ch.apply();
+      return yes(`${ch.lanes} lane${ch.lanes > 1 ? 's' : ''} ${ROAD_TYPES[hit.seg.type].oneWay ? 'one way' : 'each way'} now.`, () => ch.undo());
+    }
+    case 'control': {
+      const j = w.junctionAt(cmd.p);
+      if (!j) return no('Tap a junction where three or more roads meet');
+      if (net.segsAt(j.id).some((s) => s.owner !== who)) return no('Only a junction where every road is yours can be changed.');
+      if (net.segsAt(j.id).some((s) => s.type === 'ring')) return no('Roundabouts run themselves: entering traffic yields');
+      const was = j.control;
+      w.setControl(j.id, cmd.control === 'stop' ? 'yield' : cmd.control);
+      return yes(cmd.control === 'signal' ? 'Traffic lights installed.' : cmd.control === 'priority' ? 'Priority set: the bigger road goes first.' : 'All-way stop: everyone stops, then takes turns.', () => {
+        if (net.nodes.get(j.id) !== j) return 'That junction has been changed since.';
+        j.control = was;
+        net.version++;
+        return null;
+      });
+    }
+  }
+  return no('The shared world does not do that. Advanced mode (single player, on your own map) has every tool.');
+}
+

@@ -175,6 +175,9 @@ export interface Building {
   desire?: number;
   /** Farms only (see living.ts): this season's harvest, 0 to 1 (water, and clean soil). */
   harvest?: number;
+  /** The shared world: the player who placed it by hand (theirs to bulldoze), and when (ms since 1970: see online/rollback.ts). */
+  owner?: string;
+  made?: number;
 }
 
 interface KindInfo {

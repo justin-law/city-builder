@@ -20,7 +20,7 @@ import type { NetDelta } from './interest';
 /** Messages between a player's browser and the server (JSON, except car positions, which are binary). */
 export type ToServer =
   /** First message: the session token from signing in (POST /api/signin or /api/signup). */
-  | { type: 'hello'; token: string }
+  | { type: 'hello'; token: string; /** A random id this browser keeps (bans cover the device as well as the account). */ device?: string }
   | { type: 'cmd'; cmd: Command }
   /** Take back my last edit (see Result.undo in commands.ts). */
   | { type: 'undo' }
@@ -30,11 +30,22 @@ export type ToServer =
    */
   | { type: 'view'; x0: number; x1: number; y0: number; y1: number }
   /** The road network did not come out as the server's after its changes were applied (netCheck): send it whole. */
-  | { type: 'resync' };
+  | { type: 'resync' }
+  /** The shared world: report what is at a spot to City Hall (the Report button on a place card). */
+  | { type: 'report'; x: number; y: number; note: string }
+  /** The shared world: who made what is at a spot, and when (a place card). */
+  | { type: 'place'; x: number; y: number };
 
 export type FromServer =
   /** `map`: the map the shared world is on (world/maps.ts); a server from before maps sends none (the region). */
-  | { type: 'welcome'; you: string; name: string; players: PlayerInfo[]; map?: MapId }
+  | { type: 'welcome'; you: string; name: string; players: PlayerInfo[]; map?: MapId;
+      /** 'shared': the shared world's rules (online/shared.ts): no plots, no money, an energy bar. */ rules?: 'shared'; guest?: boolean }
+  /** Banned from the shared world by City Hall. */
+  | { type: 'banned'; why: string }
+  /** The energy bar: points now, the most it holds, and milliseconds until the next point (sent when it changes). */
+  | { type: 'energy'; now: number; max: number; next: number }
+  /** What is at a spot, for a place card. */
+  | { type: 'place'; x: number; y: number; info: PlaceInfo }
   /** The token wasn't accepted: sign in again. */
   | { type: 'denied' }
   /**
@@ -89,6 +100,15 @@ export type FromServer =
   /** Once a game hour: every home's income band and desirability, as [id, band, desirability] triples. */
   | { type: 'homes'; homes: number[] }
   | ({ type: 'region' } & RegionSummary);
+
+/** A place card: what stands at a spot in the shared world, who made it and when (ms since 1970), and the last edits near it. */
+export interface PlaceInfo {
+  what: string; kind: 'building' | 'road' | 'ground';
+  by?: string; made?: number; mine?: boolean;
+  /** The road's name or type, its lanes, and how busy it is (cars on it now). */
+  detail?: string;
+  history: { name: string; t: string; at: number }[];
+}
 
 /** A player's treasury: what is in it, and what comes in and goes out in a real hour. */
 export interface Money { cash: number; hour: Flow }

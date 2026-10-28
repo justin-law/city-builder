@@ -174,7 +174,7 @@ describe('accounts', () => {
     const bob = a.signUp('Bob', 'battery staple', 'ip', 'old-browser-id', () => true);
     if (!bob.ok) throw new Error(bob.error);
     expect(bob.id).not.toBe('old-browser-id'); // already taken over
-    expect(a.check(ann.token)).toEqual({ id: 'old-browser-id', name: 'Ann' });
+    expect(a.check(ann.token)).toMatchObject({ id: 'old-browser-id', name: 'Ann' });
     expect(a.check('nonsense')).toBeNull();
     expect(a.signIn('ANN', 'wrong password', 'ip')).toMatchObject({ ok: false });
     expect(fs.readFileSync(file, 'utf8')).not.toMatch(/correct horse/); // no passwords on disk
@@ -193,6 +193,28 @@ describe('accounts', () => {
     let refused = 0;
     for (let k = 0; k < 15; k++) if (/Too many/.test((b.signIn('ann', 'guess' + k, 'ip3') as { error: string }).error)) refused++;
     expect(refused).toBeGreaterThan(0);
+  });
+
+  it('makes guests without a password, forgets unused ones, and bans', () => {
+    const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'oml-')), 'accounts.json');
+    const a = new Accounts(file);
+    const g = a.guest('ip');
+    if (!g.ok) throw new Error(g.error);
+    expect(g.guest).toBe(true);
+    expect(a.check(g.token)).toMatchObject({ id: g.id, guest: true });
+    expect(a.signIn(g.name, '', 'ip')).toMatchObject({ ok: false }); // (no password to sign in with: the token is the key)
+    expect(a.signUp('Nazi Mayor', 'long enough', 'ip')).toMatchObject({ ok: false, error: 'Pick another name.' });
+    // Banned: the session still says who it is, and that they are banned.
+    a.ban(g.id, 'Drew a symbol');
+    expect(a.check(g.token)?.banned?.why).toBe('Drew a symbol');
+    a.ban(g.id, null);
+    expect(a.check(g.token)?.banned).toBeUndefined();
+    // A month unused, and the guest is forgotten; an account is not.
+    const ann = a.signUp('Ann', 'correct horse', 'ip2');
+    expect(a.forgetGuests(Date.now() + 31 * 86400_000)).toBe(1);
+    expect(a.check(g.token)).toBeNull();
+    if (ann.ok) expect(a.check(ann.token)?.name).toBe('Ann');
+    a.flush();
   });
 });
 

@@ -46,6 +46,10 @@ export interface RSeg {
   port?: { a?: V2; b?: V2 };
   /** Online: the player who built it (they may remove it again wherever it runs). */
   owner?: string;
+  /** The shared world: when it was built (ms since 1970), for rolling an area back to how it was (see online/rollback.ts). */
+  made?: number;
+  /** The shared world: who zoned each side, and when (see online/shared.ts). */
+  zoneBy?: { l?: [string, number]; r?: [string, number] };
   /**
    * A stacked road's upper deck: 1 for the second deck, 2 for the third (the bottom deck has none). Each deck
    * is a road of its own at its own height; this only says another deck of the same road runs under it, so it
@@ -251,6 +255,8 @@ export class RoadNetwork {
     if (s.port?.a) L.port = { a: s.port.a };
     if (s.port?.b) Rg.port = { b: s.port.b };
     if (s.deck) L.deck = Rg.deck = s.deck;
+    if (s.made) L.made = Rg.made = s.made;
+    if (s.zoneBy) { L.zoneBy = { ...s.zoneBy }; Rg.zoneBy = { ...s.zoneBy }; }
     if (s.whole) {
       const { c: w, t0, t1 } = s.whole, tm = t0 + (t1 - t0) * t;
       L.whole = { c: w, t0, t1: tm };
