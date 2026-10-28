@@ -151,7 +151,7 @@ export class Tools {
   bridge: BridgeChoice = 'auto';
   private pts: V2[] = []; // clicked points of the road being drawn
   private mouse: V2 | null = null;
-  private drag: { x: number; y: number; moved: boolean; button: number; touch?: boolean } | null = null;
+  private drag: { x: number; y: number; moved: boolean; button: number; touch?: boolean; /** turning and tilting the camera (freeCamera) */ orbit?: boolean } | null = null;
   private readonly preview = new THREE.Group();
   private readonly ghostMat = new THREE.MeshBasicMaterial({ color: GOOD, transparent: true, opacity: 0.45, depthTest: false });
   private keys = new Set<string>();
@@ -578,6 +578,14 @@ export class Tools {
   /** Fingers on the map (touchscreens): one moves or acts, two move and zoom. */
   private touches = new Map<number, { x: number; y: number }>();
   private pinch: { d: number; cx: number; cy: number; a: number } | null = null;
+  /**
+   * The shared world's map-app camera: two fingers twist the view round freely and, dragged up or down
+   * together, tilt it; a right-drag (or Ctrl and drag) turns and tilts it with a mouse. Elsewhere twisting turns
+   * a quarter at a time and a right-drag moves the map.
+   */
+  freeCamera = false;
+  /** Two fingers on the map: not yet known whether they tilt or pinch, twist and move (see twoFingers). */
+  private gesture: { mode: 'new' | 'tilt' | 'free'; cx: number; cy: number; d: number; a: number } | null = null;
   /** How far two fingers have twisted since the view last turned (radians): a quarter turn once it passes TWIST. */
   private twist = 0;
   /** A finger held still on the map: after HOLD_MS it shows what is there, whatever tool is in hand. */
@@ -593,7 +601,7 @@ export class Tools {
     if (e.pointerType !== 'touch') return false;
     if (phase === 'up') {
       this.touches.delete(e.pointerId);
-      if (this.pinch && this.touches.size < 2) { this.pinch = null; this.drag = null; return true; } // the finger left behind doesn't click
+      if (this.pinch && this.touches.size < 2) { this.pinch = null; this.gesture = null; this.drag = null; return true; } // the finger left behind doesn't click
       return false;
     }
     if (phase === 'down' && e.target !== this.view.renderer.domElement) return false;
@@ -602,7 +610,24 @@ export class Tools {
     if (this.touches.size < 2) return false;
     const [a, b] = [...this.touches.values()];
     const d = Math.hypot(a.x - b.x, a.y - b.y) || 1, cx = (a.x + b.x) / 2, cy = (a.y + b.y) / 2, ang = Math.atan2(b.y - a.y, b.x - a.x);
-    if (this.pinch) {
+    if (this.pinch && this.freeCamera) {
+      // Which gesture: both fingers going up or down together, the same distance apart, tilt; anything else moves, zooms and turns.
+      const g = (this.gesture ??= { mode: 'new', cx, cy, d, a: ang });
+      if (g.mode === 'new') {
+        const dx = cx - g.cx, dy = cy - g.cy, dd = Math.abs(d - g.d);
+        let da = Math.abs(ang - g.a); if (da > Math.PI) da = 2 * Math.PI - da;
+        if (Math.hypot(dx, dy) > 10 || dd > 10 || da > 0.08) g.mode = Math.abs(dy) > 2 * Math.abs(dx) && dd < Math.abs(dy) * 0.5 && da < 0.1 ? 'tilt' : 'free';
+      }
+      if (g.mode === 'tilt') this.view.tiltNow((cy - this.pinch.cy) * 0.006);
+      else if (g.mode === 'free') {
+        this.view.pan(cx - this.pinch.cx, cy - this.pinch.cy);
+        this.view.zoomAt(this.pinch.d / d, cx, cy);
+        let da = ang - this.pinch.a;
+        if (da > Math.PI) da -= 2 * Math.PI; else if (da < -Math.PI) da += 2 * Math.PI;
+        this.view.turnNow(da);
+      }
+      this.refresh();
+    } else if (this.pinch) {
       this.view.pan(cx - this.pinch.cx, cy - this.pinch.cy);
       this.view.zoomAt(this.pinch.d / d, cx, cy);
       // Twisting turns the view a quarter at a time (the city is drawn for four angles), the way the fingers turn.
@@ -616,6 +641,7 @@ export class Tools {
       if (this.drag) this.drag.moved = true;
       this.zonePainted = 0;
       this.twist = 0;
+      this.gesture = null;
       this.endHold();
     }
     this.pinch = { d, cx, cy, a: ang };
@@ -769,7 +795,7 @@ export class Tools {
       this.drawBox();
       return;
     }
-    this.drag = { x: e.clientX, y: e.clientY, moved: false, button: e.button, touch: e.pointerType === 'touch' };
+    this.drag = { x: e.clientX, y: e.clientY, moved: false, button: e.button, touch: e.pointerType === 'touch', orbit: this.freeCamera && e.pointerType === 'mouse' && (e.button === 2 || (e.button === 0 && (e.ctrlKey || e.metaKey))) };
     if (e.pointerType === 'touch' && !this.touched) { this.touched = true; this.ev.onToolChange(); }
     try { (e.target as Element).setPointerCapture?.(e.pointerId); } catch { /* (a pointer the browser no longer knows: nothing to capture) */ }
     if (e.pointerType === 'touch' && e.target === this.view.renderer.domElement) this.mouse = this.pickWorld(e.clientX, e.clientY);
@@ -799,6 +825,17 @@ export class Tools {
     if (this.twoFingers(e, 'move')) return;
     if (this.box) { this.box.x1 = e.clientX; this.box.y1 = e.clientY; this.drawBox(); this.refresh(); return; }
     if (this.hold && Math.hypot(e.clientX - this.hold.x, e.clientY - this.hold.y) > 9) this.endHold();
+    if (this.drag?.orbit) { // (a right-drag, or Ctrl and drag: across turns the view, up and down tilts it)
+      const dx = e.clientX - this.drag.x, dy = e.clientY - this.drag.y;
+      if (this.drag.moved || Math.hypot(dx, dy) > 4) {
+        this.drag.moved = true;
+        this.view.turnNow(-dx * 0.006);
+        this.view.tiltNow(dy * 0.005);
+        this.drag.x = e.clientX;
+        this.drag.y = e.clientY;
+      }
+      return;
+    }
     if (this.drag) {
       const dx = e.clientX - this.drag.x, dy = e.clientY - this.drag.y;
       // A mouse moves the map with the right button (or the left, while inspecting). A finger moves it while
@@ -840,6 +877,7 @@ export class Tools {
     }
     const d = this.drag;
     this.drag = null;
+    if (d?.orbit && (d.moved || d.button === 0)) return; // (turning the camera, or a Ctrl-click: nothing to build)
     if (d?.touch && this.touchMode === 'move' && this.tool !== 'inspect') { // Move mode: a finger never builds
       if (!d.moved) this.ev.onMessage('Move mode: line the crosshair up, then press Place. (Or switch to Draw and tap.)');
       this.zonePainted = 0;

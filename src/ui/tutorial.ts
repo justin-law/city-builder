@@ -62,7 +62,7 @@ export class Tutorial {
     this.el.addEventListener('click', (e) => {
       const t = e.target as HTMLElement;
       if (t.closest('[data-next]')) this.next();
-      if (t.closest('[data-online]')) location.search = '?mode=online';
+      if (t.closest('[data-online]')) location.href = '/';
       if (t.closest('[data-end]')) this.finish();
     });
     this.draw();

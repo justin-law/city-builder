@@ -667,6 +667,17 @@ function api(req: http.IncomingMessage, res: http.ServerResponse, what: string):
     // A guest: an account made on the spot with no password (accounts.ts). It lives as long as the browser keeps its
     // session, and is forgotten after a month unused (what it built stays on the map either way).
     if (moderation.bannedFrom(from)) { res.end(JSON.stringify({ ok: false, error: 'This network is banned from the shared world.' })); return; }
+    if (what === 'upgrade') {
+      const u = accounts.upgrade(m.token, m.name, m.password, from);
+      if (u.ok) {
+        names.set(u.id, u.name);
+        for (const c of clients) if (c.id === u.id) { c.guest = false; c.energySent = ''; sendEnergy(c); send(c, { type: 'welcome', you: u.id, name: u.name, players: playerList(), map: mapId(), rules: 'shared', guest: false }); }
+        announcePlayers();
+        console.log(`A guest became ${u.name}`);
+      }
+      res.end(JSON.stringify(u));
+      return;
+    }
     const r = what === 'guest' ? accounts.guest(from) : what === 'signup'
       ? accounts.signUp(m.name, m.password, from, m.adopt, (id) => names.has(id))
       : accounts.signIn(m.name, m.password, from);

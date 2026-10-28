@@ -129,6 +129,26 @@ export class Accounts {
     return { ok: false, error: 'Could not make a guest just now. Try again.' };
   }
 
+  /** A guest picks a name and a password and becomes an account, keeping its id (and so all it built) and its session. */
+  upgrade(token: unknown, nameIn: unknown, password: unknown, from: string): Signed {
+    if (this.throttled(from)) return { ok: false, error: 'Too many tries. Wait a minute.' };
+    const s = typeof token === 'string' ? this.sessions.get(sha(token)) : undefined;
+    const a = s && s.expires > Date.now() ? this.byId.get(s.id) : undefined;
+    if (!a || !a.guest) return { ok: false, error: 'Only a guest can do that.' };
+    const name = String(nameIn ?? '').trim().replace(/\s+/g, ' ');
+    const bad = this.nameError(name);
+    if (bad) return { ok: false, error: bad };
+    if (typeof password !== 'string' || password.length < 8 || password.length > 200) return { ok: false, error: 'The password needs at least 8 characters.' };
+    this.byName.delete(a.name.toLowerCase());
+    a.name = name;
+    a.salt = crypto.randomBytes(16).toString('hex');
+    a.hash = scrypt(password, a.salt);
+    delete a.guest;
+    this.byName.set(name.toLowerCase(), a);
+    this.save();
+    return { ok: true, token: token as string, id: a.id, name };
+  }
+
   signIn(nameIn: unknown, password: unknown, from: string): Signed {
     if (this.throttled(from)) return { ok: false, error: 'Too many tries. Wait a minute.' };
     const a = this.byName.get(String(nameIn ?? '').trim().replace(/\s+/g, ' ').toLowerCase());

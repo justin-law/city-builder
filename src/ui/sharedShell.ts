@@ -1,0 +1,408 @@
+import type { V2 } from '../net/geometry';
+import type { FromServer, PlaceInfo, ToServer } from '../online/protocol';
+import type { Tools, ToolId } from '../input/tools';
+import { PITCH_MIN, type View } from '../render/view';
+import { KINDS, centreOf } from '../world/buildings';
+import { DOWNTOWN } from '../world/plots';
+import type { World } from '../world/world';
+import { ZONES, type ZoneId } from '../world/zoning';
+
+/**
+ * The shared world's screen, laid out like a map app: the map fills it, with a search bar on top, an energy
+ * bar, a compass and a 2D / 3D button, one Build button, and a card that comes up when you tap something
+ * (a bottom sheet on a phone, a panel on a desktop). The single-player HUD is hidden (body.shared, shared.css).
+ *
+ * The address bar holds the spot (/@x,y,zz, and the heading and tilt once turned: see spotFromUrl), so a
+ * place can be shared as a link.
+ */
+
+/** The eight tools of the shared world (docs/SHARED_WORLD.md). */
+const TOOLS: { id: string; label: string; hint: string; zone?: ZoneId; road?: 'street' | 'avenue'; tool?: ToolId; icon: string }[] = [
+  { id: 'street', label: 'Road', road: 'street', hint: 'Drag along the map to draw a street. Up to 400 m at a time.', icon: '<path d="M7 3 4 21M17 3l3 18"/><path d="M12 4v3M12 10v4M12 17v3"/>' },
+  { id: 'avenue', label: 'Avenue', road: 'avenue', hint: 'Drag along the map to draw an avenue: more lanes, more traffic.', icon: '<path d="M5 3 2 21M19 3l3 18"/><path d="M9.5 4v3M9.5 10v4M9.5 17v3M14.5 4v3M14.5 10v4M14.5 17v3"/>' },
+  { id: 'homes', label: 'Homes', zone: 'res-low', hint: 'Paint along a street, either side: houses grow there.', icon: '' },
+  { id: 'shops', label: 'Shops', zone: 'com-low', hint: 'Paint along a street: shops open there.', icon: '' },
+  { id: 'jobs', label: 'Jobs', zone: 'office', hint: 'Paint along a street: offices and their jobs come.', icon: '' },
+  { id: 'park', label: 'Park', tool: 'park', hint: 'Tap beside a street to make a park.', icon: '<path d="M12 3c3 0 5 2.5 5 5.5S14.5 14 12 14 7 11.5 7 8.5 9 3 12 3z"/><path d="M12 14v7M8 21h8"/>' },
+  { id: 'bus', label: 'Bus stop', tool: 'busRoute', hint: 'Tap stops along the streets, then the first one again to start the buses.', icon: '<rect x="4" y="3" width="16" height="14" rx="3"/><path d="M4 10h16M8 17v3M16 17v3"/>' },
+  { id: 'bulldoze', label: 'Bulldoze', tool: 'bulldoze', hint: 'Tap something you made to take it away. You can only bulldoze your own work.', icon: '<path d="M5 5l14 14M19 5 5 19"/>' },
+];
+
+/** Map-app zoom (bigger is closer) from the view's half-height in metres, and back. */
+export const zoomLevel = (zoom: number) => Math.round((26 - Math.log2(zoom)) * 100) / 100;
+const zoomFromLevel = (z: number) => 2 ** (26 - z);
+
+/** The spot in the address bar: /@x,y,zz (and ,Nh for the heading in degrees, ,Nt for the tilt). Also #@... */
+export function spotFromUrl(loc: { pathname: string; hash: string } = location): { x: number; y: number; zoom: number; yaw?: number; pitch?: number } | null {
+  const s = decodeURIComponent(loc.pathname.startsWith('/@') ? loc.pathname.slice(2) : loc.hash.startsWith('#@') ? loc.hash.slice(2) : '');
+  if (!s) return null;
+  const parts = s.split(',');
+  const x = Number(parts[0]), y = Number(parts[1]);
+  if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
+  const out: { x: number; y: number; zoom: number; yaw?: number; pitch?: number } = { x, y, zoom: 260 };
+  for (const p of parts.slice(2)) {
+    const n = Number(p.slice(0, -1));
+    if (!Number.isFinite(n)) continue;
+    if (p.endsWith('z')) out.zoom = Math.max(25, Math.min(20000, zoomFromLevel(n)));
+    else if (p.endsWith('h')) out.yaw = (n * Math.PI) / 180;
+    else if (p.endsWith('t')) out.pitch = (n * Math.PI) / 180;
+  }
+  return out;
+}
+
+/** The address of what the view shows now. */
+export function spotUrl(view: View): string {
+  const deg = (r: number) => Math.round(((r * 180) / Math.PI % 360 + 360) % 360);
+  const h = deg(view.yaw), t = Math.round((view.pitch * 180) / Math.PI);
+  return `/@${Math.round(view.target.x)},${Math.round(view.target.y)},${zoomLevel(view.zoom)}z${h ? `,${h}h` : ''}${t !== 45 ? `,${t}t` : ''}`;
+}
+
+/** Looking straight down (2D) and the usual 3D tilt. */
+const FLAT = (89 * Math.PI) / 180, TILTED = Math.PI / 4;
+
+const esc = (s: string) => s.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
+const ago = (t?: number) => {
+  if (!t) return '';
+  const s = (Date.now() - t) / 1000;
+  return s < 90 ? 'just now' : s < 5400 ? `${Math.round(s / 60)} min ago` : s < 129600 ? `${Math.round(s / 3600)} h ago` : `${Math.round(s / 86400)} days ago`;
+};
+const VERBS: Record<string, string> = { road: 'built a road', zone: 'zoned', place: 'made a park', bulldoze: 'bulldozed', route: 'opened a bus route', stop: 'changed a bus stop', bus: 'changed a bus route', lanes: 'changed the lanes', oneway: 'made a road one-way', control: 'changed a junction' };
+
+export interface ShellDeps {
+  world: World;
+  view: View;
+  tools: Tools;
+  send(m: ToServer): void;
+  message(text: string, bad?: boolean): void;
+  signOut(): void;
+  /** A guest becomes an account, keeping what it built: resolves with an error, or null. */
+  upgrade(name: string, password: string): Promise<string | null>;
+  /** Open the map views menu (Layers). */
+  layers(): void;
+}
+
+export class SharedShell {
+  private root = document.createElement('div');
+  private card: HTMLElement;
+  private energyEl: HTMLElement;
+  private toolbar: HTMLElement;
+  private sheet: HTMLElement;
+  private results: HTMLElement;
+  private input: HTMLInputElement;
+  private compass: HTMLElement;
+  private dim: HTMLButtonElement;
+  private me = { name: '', guest: true, players: 0 };
+  private energy = { now: 0, max: 0, next: 0, at: 0 };
+  /** The spot the card is about. */
+  private cardAt: V2 | null = null;
+  private activeTool: string | null = null;
+
+  constructor(private readonly d: ShellDeps) {
+    document.body.classList.add('shared');
+    d.tools.freeCamera = true;
+    d.view.pitchMax = FLAT;
+    const r = this.root;
+    r.id = 'sw';
+    r.innerHTML = `
+      <div class="sw-top">
+        <form class="sw-search" autocomplete="off">
+          <svg viewBox="0 0 24 24" class="line"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m15.5 15.5 5 5"/></svg>
+          <input type="search" placeholder="Search places, or x, y" aria-label="Search">
+          <button type="button" class="sw-me" title="You">?</button>
+        </form>
+        <div class="sw-results hidden"></div>
+      </div>
+      <button class="sw-energy" type="button" title="Energy: each edit uses some, and it fills up again by itself"><svg viewBox="0 0 24 24"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg><span class="bar"><i></i></span><b>–</b><small></small></button>
+      <div class="sw-controls">
+        <button type="button" class="sw-dim" title="2D or 3D">2D</button>
+        <button type="button" class="sw-compass" title="Face north"><svg viewBox="0 0 24 24"><path d="M12 3 15.5 12h-7z" fill="#d9483b"/><path d="M12 21 8.5 12h7z" fill="#9aa3b1"/></svg></button>
+        <button type="button" class="sw-zoom nomobile" data-z="in" title="Zoom in">+</button>
+        <button type="button" class="sw-zoom nomobile" data-z="out" title="Zoom out">−</button>
+        <button type="button" class="sw-layers" title="Layers: traffic, zones, and more"><svg viewBox="0 0 24 24" class="line"><path d="M12 3 3 7.5 12 12l9-4.5z"/><path d="m3 12 9 4.5 9-4.5"/><path d="m3 16.5 9 4.5 9-4.5"/></svg></button>
+      </div>
+      <div class="sw-toolbar hidden"><span class="sw-hint"></span><button type="button" class="sw-undo" title="Undo your last edit">Undo</button><button type="button" class="sw-done">Done</button></div>
+      <button type="button" class="sw-build"><svg viewBox="0 0 24 24" class="line"><path d="M12 5v14M5 12h14"/></svg><span>Build</span></button>
+      <div class="sw-sheet hidden" role="dialog" aria-label="Build">
+        <div class="sw-grab"></div>
+        <div class="sw-tools">${TOOLS.map((t) => `<button type="button" data-t="${t.id}">${t.zone ? `<i class="sw-swatch" style="background:${ZONES[t.zone].color}"></i>` : `<svg viewBox="0 0 24 24" class="line">${t.icon}</svg>`}<b>${t.label}</b></button>`).join('')}</div>
+        <p class="sw-rules">Build on empty land; you can bulldoze only your own work. No hate, no slurs, no harassment.</p>
+      </div>
+      <div class="sw-card hidden" role="dialog"></div>
+      <div class="sw-menu hidden"></div>`;
+    document.body.appendChild(r);
+    const $ = <T extends HTMLElement>(s: string) => r.querySelector<T>(s)!;
+    this.card = $('.sw-card');
+    this.energyEl = $('.sw-energy');
+    this.toolbar = $('.sw-toolbar');
+    this.sheet = $('.sw-sheet');
+    this.results = $('.sw-results');
+    this.input = $<HTMLInputElement>('.sw-search input');
+    this.compass = $('.sw-compass');
+    this.dim = $<HTMLButtonElement>('.sw-dim');
+
+    $('.sw-build').addEventListener('click', () => this.toggleSheet());
+    this.sheet.addEventListener('click', (e) => {
+      const b = (e.target as HTMLElement).closest<HTMLElement>('[data-t]');
+      if (b) this.pick(b.dataset.t!);
+    });
+    $('.sw-done').addEventListener('click', () => this.putDown());
+    $('.sw-undo').addEventListener('click', () => d.tools.remoteUndo?.());
+    $('.sw-compass').addEventListener('click', () => d.view.turnTo(0));
+    this.dim.addEventListener('click', () => d.view.tiltTo(d.view.pitch > (TILTED + FLAT) / 2 ? TILTED : FLAT));
+    r.querySelectorAll<HTMLElement>('.sw-zoom').forEach((b) => b.addEventListener('click', () => {
+      const c = d.view.renderer.domElement.getBoundingClientRect();
+      d.view.zoomAt(b.dataset.z === 'in' ? 1 / 1.5 : 1.5, c.left + c.width / 2, c.top + c.height / 2);
+    }));
+    $('.sw-layers').addEventListener('click', () => d.layers());
+    this.energyEl.addEventListener('click', () => d.message(`Energy: ${this.energy.now} of ${this.energy.max}. Each edit uses some (a road 1 for every 100 m, zoning 1, a park 2, a bus route 3; bulldozing your own work is free), and one comes back every minute.${this.me.guest ? ' Sign in for a bigger bar.' : ''}`));
+    $('.sw-me').addEventListener('click', (e) => { e.stopPropagation(); this.toggleMenu(); });
+    document.addEventListener('click', (e) => {
+      const t = e.target as HTMLElement;
+      if (!t.closest('.sw-menu') && !t.closest('.sw-me')) $('.sw-menu').classList.add('hidden');
+      if (!t.closest('.sw-top')) this.results.classList.add('hidden');
+    });
+
+    // Search: as you type, places to go.
+    const form = $<HTMLFormElement>('.sw-search');
+    this.input.addEventListener('input', () => this.search());
+    this.input.addEventListener('focus', () => this.search());
+    form.addEventListener('submit', (e) => { e.preventDefault(); this.results.querySelector<HTMLElement>('[data-x]')?.click(); });
+    this.results.addEventListener('click', (e) => {
+      const b = (e.target as HTMLElement).closest<HTMLElement>('[data-x]');
+      if (!b) return;
+      this.fly({ x: Number(b.dataset.x), y: Number(b.dataset.y) });
+      this.results.classList.add('hidden');
+      this.input.blur();
+    });
+
+    // A tap on the map with no tool in hand: the place card for what is there.
+    const el = d.view.renderer.domElement;
+    let down: { x: number; y: number; t: number; id: number } | null = null, fingers = 0;
+    el.addEventListener('pointerdown', (e) => { fingers++; down = fingers === 1 && e.button === 0 && !e.ctrlKey && !e.metaKey ? { x: e.clientX, y: e.clientY, t: performance.now(), id: e.pointerId } : null; });
+    window.addEventListener('pointerup', (e) => {
+      fingers = Math.max(0, fingers - 1);
+      const dn = down;
+      down = null;
+      if (!dn || dn.id !== e.pointerId || d.tools.tool !== 'inspect') return;
+      if (Math.hypot(e.clientX - dn.x, e.clientY - dn.y) > 8 || performance.now() - dn.t > 600) return;
+      const p = d.view.pick(e.clientX, e.clientY);
+      if (p) this.ask(p);
+    });
+    window.addEventListener('pointercancel', () => { fingers = 0; down = null; });
+    this.card.addEventListener('click', (e) => this.cardClick(e));
+    window.addEventListener('keydown', (e) => {
+      if (e.key !== 'Escape') return;
+      if (!this.card.classList.contains('hidden')) this.hideCard();
+      else if (!this.sheet.classList.contains('hidden')) this.sheet.classList.add('hidden');
+    });
+
+    // The compass turns with the view, the 2D / 3D button says where it goes, the energy bar counts down, and the address bar follows the map.
+    let lastUrl = '';
+    const tick = () => {
+      this.compass.querySelector('svg')!.style.transform = `rotate(${(-d.view.yaw * 180) / Math.PI}deg)`;
+      this.dim.textContent = d.view.pitch > (TILTED + FLAT) / 2 ? '3D' : '2D';
+      this.drawEnergy();
+      if (d.tools.tool === 'inspect' && this.activeTool) { this.activeTool = null; this.toolbar.classList.add('hidden'); this.markTool(); }
+    };
+    setInterval(tick, 250);
+    setInterval(() => {
+      const u = spotUrl(d.view);
+      if (u === lastUrl) return;
+      lastUrl = u;
+      try { history.replaceState(null, '', u + location.search); } catch { /* (a sandboxed page) */ }
+    }, 1000);
+    // The view starts north up, tilted, like a map (unless the link said otherwise: main.ts).
+    tick();
+  }
+
+  /** The server has said who this is. */
+  welcome(name: string, guest: boolean): void {
+    this.me.name = name;
+    this.me.guest = guest;
+    const b = this.root.querySelector<HTMLElement>('.sw-me')!;
+    b.textContent = guest ? 'G' : (name.trim()[0] ?? '?').toUpperCase();
+    b.classList.toggle('guest', guest);
+    b.title = guest ? `${name} (a guest)` : name;
+  }
+
+  players(n: number): void {
+    this.me.players = n;
+  }
+
+  /** A message from the server for the shell: the energy bar, a place card, a ban. */
+  handle(m: FromServer): boolean {
+    if (m.type === 'energy') { this.energy = { now: m.now, max: m.max, next: m.next, at: performance.now() }; this.drawEnergy(); return true; }
+    if (m.type === 'place') { if (this.cardAt && Math.hypot(this.cardAt.x - m.x, this.cardAt.y - m.y) < 1) this.showCard(m.info); return true; }
+    return false;
+  }
+
+  private drawEnergy(): void {
+    const e = this.energy;
+    if (!e.max) return;
+    const next = e.next ? Math.max(0, e.next - (performance.now() - e.at)) : 0;
+    this.energyEl.querySelector('b')!.textContent = String(e.now);
+    this.energyEl.querySelector<HTMLElement>('.bar i')!.style.width = `${(100 * e.now) / e.max}%`;
+    const s = Math.ceil(next / 1000);
+    this.energyEl.querySelector('small')!.textContent = e.now >= e.max ? `/${e.max}` : `+1 in ${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+    this.energyEl.classList.toggle('low', e.now < 3);
+  }
+
+  // ------------------------------------------------------------ building
+
+  private toggleSheet(): void {
+    const open = this.sheet.classList.toggle('hidden') === false;
+    if (open) this.hideCard();
+  }
+
+  private pick(id: string): void {
+    const t = TOOLS.find((x) => x.id === id)!, tools = this.d.tools;
+    if (t.road) { tools.roadType = t.road; tools.setTool('road'); }
+    else if (t.zone) tools.setZoneTool(t.zone);
+    else if (t.tool) tools.setTool(t.tool);
+    this.activeTool = id;
+    this.sheet.classList.add('hidden');
+    this.toolbar.classList.remove('hidden');
+    this.toolbar.querySelector('.sw-hint')!.textContent = `${t.label}: ${t.hint}`;
+    this.markTool();
+    this.hideCard();
+  }
+
+  private markTool(): void {
+    this.sheet.querySelectorAll<HTMLElement>('[data-t]').forEach((b) => b.classList.toggle('on', b.dataset.t === this.activeTool));
+    this.root.querySelector('.sw-build')!.classList.toggle('busy', !!this.activeTool);
+  }
+
+  private putDown(): void {
+    this.d.tools.setTool('inspect');
+    this.activeTool = null;
+    this.toolbar.classList.add('hidden');
+    this.markTool();
+  }
+
+  // ------------------------------------------------------------ search
+
+  /** Places matching what is typed: a spot (x, y), downtown, businesses and landmarks the browser has loaded. */
+  private search(): void {
+    const q = this.input.value.trim().toLowerCase(), out: { name: string; sub: string; p: V2 }[] = [];
+    const xy = /^(-?\d+(?:\.\d+)?)\s*[, ]\s*(-?\d+(?:\.\d+)?)$/.exec(q);
+    if (xy) out.push({ name: `${xy[1]}, ${xy[2]}`, sub: 'Go to this spot', p: { x: Number(xy[1]), y: Number(xy[2]) } });
+    if (!q || 'downtown'.includes(q)) out.push({ name: 'Downtown', sub: 'Where the city began', p: DOWNTOWN });
+    if (q.length >= 2) {
+      const seen = new Set<string>(), t = this.d.view.target, found: { name: string; sub: string; p: V2; d: number }[] = [];
+      for (const b of this.d.world.buildings.values()) {
+        const kind = KINDS[b.kind].name, name = b.sign?.text ?? kind;
+        if (!name.toLowerCase().includes(q) && !kind.toLowerCase().includes(q)) continue;
+        const p = centreOf(b), key = `${name}:${Math.round(p.x / 300)}:${Math.round(p.y / 300)}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        found.push({ name, sub: name === kind ? `${Math.round(Math.hypot(p.x - t.x, p.y - t.y))} m away` : `${kind} · ${Math.round(Math.hypot(p.x - t.x, p.y - t.y))} m away`, p, d: Math.hypot(p.x - t.x, p.y - t.y) });
+      }
+      out.push(...found.sort((a, b) => a.d - b.d).slice(0, 7));
+    }
+    this.results.innerHTML = out.length ? out.map((o) => `<button type="button" data-x="${o.p.x}" data-y="${o.p.y}"><b>${esc(o.name)}</b><small>${esc(o.sub)}</small></button>`).join('') : q ? '<p>Nothing by that name nearby. Try a business, a landmark (hospital, stadium), or x, y.</p>' : '';
+    this.results.classList.toggle('hidden', !this.results.innerHTML);
+  }
+
+  /** Go to a spot, close in. */
+  fly(p: V2, zoom = 180): void {
+    const v = this.d.view;
+    v.target = { x: p.x, y: p.y };
+    v.zoom = zoom;
+    if (v.pitch < PITCH_MIN + 0.01) v.tiltTo(TILTED);
+    v.updateCamera();
+    this.d.tools.refresh();
+  }
+
+  // ------------------------------------------------------------ the place card
+
+  private ask(p: V2): void {
+    this.cardAt = p;
+    this.sheet.classList.add('hidden');
+    this.card.innerHTML = '<div class="sw-grab"></div><p class="sw-loading">Looking…</p>';
+    this.card.classList.remove('hidden');
+    this.root.classList.add('card-open');
+    this.d.send({ type: 'place', x: p.x, y: p.y });
+  }
+
+  private showCard(info: PlaceInfo): void {
+    const by = info.kind === 'ground' ? '' : info.mine ? `Built by you${info.made ? `, ${ago(info.made)}` : ''}` : info.by ? `Built by <b>${esc(info.by)}</b>${info.made ? `, ${ago(info.made)}` : ''}` : 'Here from the start';
+    this.card.innerHTML = `<div class="sw-grab"></div>
+      <button type="button" class="sw-x" data-act="close" title="Close">×</button>
+      <h3>${esc(info.what)}</h3>
+      <p class="sw-by">${by}${info.detail ? `<span> · ${esc(info.detail)}</span>` : ''}</p>
+      <div class="sw-acts">
+        <button type="button" data-act="share"><svg viewBox="0 0 24 24" class="line"><path d="M12 15V3M7 8l5-5 5 5"/><path d="M5 13v7h14v-7"/></svg>Share</button>
+        ${info.mine ? '<button type="button" data-act="bulldoze"><svg viewBox="0 0 24 24" class="line"><path d="M5 5l14 14M19 5 5 19"/></svg>Bulldoze</button>' : ''}
+        ${info.kind !== 'ground' && !info.mine ? '<button type="button" data-act="report" class="sw-report"><svg viewBox="0 0 24 24" class="line"><path d="M5 21V4h11l-2 4 2 4H5"/></svg>Report</button>' : ''}
+      </div>
+      ${info.history.length ? `<h4>Lately, round here</h4><ul class="sw-history">${info.history.map((h) => `<li><b>${esc(h.name)}</b> ${VERBS[h.t] ?? h.t} <small>${ago(h.at)}</small></li>`).join('')}</ul>` : ''}`;
+  }
+
+  private cardClick(e: MouseEvent): void {
+    const b = (e.target as HTMLElement).closest<HTMLElement>('[data-act]');
+    if (!b || !this.cardAt) return;
+    const p = this.cardAt;
+    switch (b.dataset.act) {
+      case 'close': this.hideCard(); break;
+      case 'share': {
+        const url = `${location.origin}/@${Math.round(p.x)},${Math.round(p.y)},${zoomLevel(Math.min(this.d.view.zoom, 200))}z`;
+        const done = () => this.d.message('Link copied: paste it anywhere to show people this spot.');
+        if (navigator.share && matchMedia('(pointer: coarse)').matches) navigator.share({ title: 'One More Lane', url }).catch(() => {});
+        else navigator.clipboard?.writeText(url).then(done, () => prompt('Copy this link:', url));
+        break;
+      }
+      case 'bulldoze': this.d.tools.remote?.({ t: 'bulldoze', p }); this.hideCard(); break;
+      case 'report': {
+        this.card.querySelector('.sw-acts')!.insertAdjacentHTML('afterend', `<form class="sw-reportform">
+          <p>What's wrong here? City Hall will look, and can undo it.</p>
+          <div class="sw-chips">${['A hate symbol or a slur', 'Harassing someone', 'Something else'].map((c, k) => `<label><input type="radio" name="why" value="${esc(c)}"${k ? '' : ' checked'}>${esc(c)}</label>`).join('')}</div>
+          <input name="note" maxlength="200" placeholder="Anything else? (optional)">
+          <button type="submit">Send report</button></form>`);
+        b.remove();
+        const f = this.card.querySelector<HTMLFormElement>('.sw-reportform')!;
+        f.addEventListener('submit', (ev) => {
+          ev.preventDefault();
+          const fd = new FormData(f), note = `${fd.get('why')}${fd.get('note') ? `: ${fd.get('note')}` : ''}`;
+          this.d.send({ type: 'report', x: p.x, y: p.y, note });
+          this.hideCard();
+        });
+        break;
+      }
+    }
+  }
+
+  private hideCard(): void {
+    this.card.classList.add('hidden');
+    this.root.classList.remove('card-open');
+    this.cardAt = null;
+  }
+
+  // ------------------------------------------------------------ you
+
+  private toggleMenu(): void {
+    const m = this.root.querySelector<HTMLElement>('.sw-menu')!;
+    if (!m.classList.contains('hidden')) { m.classList.add('hidden'); return; }
+    m.innerHTML = `<p><b>${esc(this.me.name)}</b>${this.me.guest ? '<br><small>Playing as a guest, with a smaller energy bar. Sign in or make an account for a bigger one.</small>' : ''}</p>
+      <p><small>${this.me.players} player${this.me.players === 1 ? '' : 's'} here now.</small></p>
+      ${this.me.guest ? `<form class="sw-up"><p><b>Keep what you build:</b> pick a name and a password.</p>
+        <input name="name" placeholder="Name" maxlength="20" autocomplete="username"><input name="password" type="password" placeholder="Password (8 or more)" maxlength="200" autocomplete="new-password">
+        <p class="sw-err" hidden></p><button type="submit">Make my account</button></form>` : ''}
+      <button type="button" data-m="signout" class="${this.me.guest ? 'sw-quiet' : ''}">${this.me.guest ? 'Sign in to another account' : 'Sign out'}</button>
+      <a href="/advanced" class="sw-adv"><b>Advanced mode</b><small>Single player, every tool, your own map. Saves to a file.</small></a>
+      <p class="sw-rules">The rules: build anything, but no hate, no slurs, no harassment. You build on empty land and can bulldoze only your own work. Tap anything to see who made it, and report what breaks the rules.</p>`;
+    m.classList.remove('hidden');
+    const up = m.querySelector<HTMLFormElement>('.sw-up');
+    up?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const f = new FormData(up), err = up.querySelector<HTMLElement>('.sw-err')!;
+      const why = await this.d.upgrade(String(f.get('name') ?? ''), String(f.get('password') ?? ''));
+      if (why) { err.textContent = why; err.hidden = false; return; }
+      m.classList.add('hidden');
+      this.d.message('Your account is made: everything you built is yours under your new name, with a bigger energy bar.');
+    });
+    m.querySelector('[data-m="signout"]')!.addEventListener('click', () => {
+      if (this.me.guest && !confirm('Leave this guest? What you built stays on the map, but a guest can\'t be signed back into.')) return;
+      this.d.signOut();
+    });
+  }
+}

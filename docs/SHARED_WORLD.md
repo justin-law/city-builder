@@ -1,0 +1,60 @@
+# The shared world
+
+The online game is one city on one map, built by everyone, never reset. It replaced the plot-based region
+on 2026-10-28 and runs on the same world file and accounts (`WORLD_RULES=plots` brings the plot rules back).
+Single-player with every tool lives at **/advanced**.
+
+## The rules
+
+- **No land ownership.** Anyone, guests included, builds on empty land.
+- **Your own work only.** You bulldoze, rezone, widen or re-junction only what you made. You can join or cross
+  someone else's road, and zone an empty side of it. Roads from the start of the map can't be removed.
+  Wrecking other people's builds waits until moderation has been tried for a while.
+- **Eight tools:** Road (street), Avenue, Homes, Shops, Jobs (zones), Park, Bus stop (routes), Bulldoze.
+  The server refuses everything else (`src/online/shared.ts`). Roads go on the ground, up to 400 m an action.
+- **Energy, not money.** A bar of 20 points for an account and 10 for a guest, one point back a minute.
+  A road costs 1 per 100 m, zoning 1, a park 2, a bus route 3; bulldozing your own work is free; undo gives
+  the energy back. The bar is kept in the server's memory (a restart fills everyone's).
+- Old plot-era towns: roads keep their builder (`RSeg.owner`), so their players can still bulldoze them and the
+  buildings the city grew along them. Who held which plot is kept in the save, unused.
+
+## The screen (`src/ui/sharedShell.ts`, `src/shared.css`)
+
+A map app: search (a spot as `x, y`, Downtown, businesses and landmarks), the energy bar, a compass (tap: north up),
+a 2D / 3D button, Layers (the map views), zoom buttons on a desktop, one Build button with the eight tools, and a
+place card when you tap something: what it is, who built it and when, the last edits nearby, Share, Bulldoze
+(yours) and Report (anyone else's). A phone gets the card as a bottom sheet.
+
+- **Touch:** one finger pans, pinch zooms, twist turns freely, two fingers dragged up or down tilt.
+- **Mouse:** wheel zooms, right-drag or Ctrl-drag turns (across) and tilts (up and down), Alt-wheel tilts.
+- **Links:** the address bar follows the map, `/@x,y,17.5z` plus `,40h` (heading) and `,60t` (tilt) when turned.
+- Guests can make an account from the round button and keep everything they built (`POST /api/upgrade`).
+- Street view is a stretch goal, not built.
+
+## Moderation (Justin alone at launch)
+
+Everything is in **City Hall** (`/cityhall?key=...`). It is locked: with `ADMIN_KEY` set in the server's
+environment it needs the key; without one it opens only on the server's own machine, never through a host's proxy.
+**Set ADMIN_KEY on Railway** (Variables), then open `https://<server>/cityhall?key=<it>`.
+
+- **Action log:** every accepted edit (who, what, where, when) in `DATA_DIR/actions.log`, the last week in memory.
+- **Reports** (`DATA_DIR/moderation.json`): from the Report button and from the automatic drawing check. Each lists
+  who built within 200 m in the two days before. One tap: **Undo all by X** (everything that account ever made),
+  **Roll back here** (everything anyone made within 200 m since just before the first suspect's first edit),
+  **Ban** (the account plus the addresses and devices it played from), **Close**. Undo and rollback back the world
+  up first (Backups on City Hall restores one).
+- **Automatic checks** (`src/online/moderation.ts`): names (sign-up, guest upgrade) with slurs or hate slogans are
+  refused, however they are spelled; and when one player lays 8 or more road pieces with 4 or more loose ends within
+  250 m in half an hour (the shape of a symbol or letters), a report is filed for City Hall. Nothing is hidden
+  automatically.
+- Since nobody can change what someone else made, a vandal's damage is all their own work: undoing it puts the
+  place back.
+- An address ban can catch other people behind the same network (a school, a phone carrier): prefer the account
+  and device, and unban from City Hall if it hits the wrong people.
+
+## Not done yet (from the plan)
+
+- Server-drawn far-zoom map tiles, and an image check of them for hate symbols (the drawing check above stands in).
+- Hiding flagged work from the public map until reviewed.
+- Heritage costs for wrecking, chunks with two levels of traffic, the timelapse, crews, events, naming roads and
+  cities, wardens.

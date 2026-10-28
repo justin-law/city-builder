@@ -209,6 +209,13 @@ describe('accounts', () => {
     expect(a.check(g.token)?.banned?.why).toBe('Drew a symbol');
     a.ban(g.id, null);
     expect(a.check(g.token)?.banned).toBeUndefined();
+    // A guest who becomes an account keeps its id (what it built) and its session.
+    const h = a.guest('ip4');
+    if (!h.ok) throw new Error(h.error);
+    expect(a.upgrade(h.token, 'Hana', 'short', 'ip4')).toMatchObject({ ok: false });
+    expect(a.upgrade(h.token, 'Hana', 'long enough', 'ip4')).toMatchObject({ ok: true, id: h.id, name: 'Hana' });
+    expect(a.check(h.token)).toMatchObject({ id: h.id, name: 'Hana', guest: false });
+    expect(a.signIn('hana', 'long enough', 'ip4')).toMatchObject({ ok: true, id: h.id });
     // A month unused, and the guest is forgotten; an account is not.
     const ann = a.signUp('Ann', 'correct horse', 'ip2');
     expect(a.forgetGuests(Date.now() + 31 * 86400_000)).toBe(1);

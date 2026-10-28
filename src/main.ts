@@ -61,6 +61,8 @@ import { mapId, setMap } from './world/maps';
 import { buildPlotOverlay } from './render/plotMesh';
 import { buildPollutionOverlay } from './render/pollutionMesh';
 import { joinRegion } from './online/session';
+import { spotFromUrl } from './ui/sharedShell';
+import './shared.css';
 import { Career } from './world/career';
 import { DAY_START, MAP_HALF } from './config';
 import { AUTO_SLOTS, deleteSave, fromSave, getSave, listSaves, newSlot, parseSave, putSave, toSave, worldName, type SaveData, type SaveInfo } from './world/save';
@@ -668,7 +670,18 @@ window.addEventListener('keydown', (e) => {
 
 // ---- start: a saved game, or a new one
 const params = new URLSearchParams(location.search);
-let mode = params.get('mode') ?? (params.has('blank') ? 'blank' : 'sandbox');
+/**
+ * Two front doors. The page itself (/, or a shared spot like /@1200,-340,16z) is the shared world: online,
+ * one map for everyone (online/shared.ts). /advanced is everything else, played alone with every tool on your
+ * own map, saved in the browser and to files. A single-player address on the front door (?mode=..., ?load=...)
+ * is moved to /advanced, so leaving it goes back to the advanced menu.
+ */
+let ADVANCED = location.pathname.replace(/\/+$/, '') === '/advanced';
+if (!ADVANCED && params.get('mode') !== 'online' && (params.has('mode') || params.has('blank') || params.has('load'))) {
+  ADVANCED = true;
+  try { window.history.replaceState(null, '', `/advanced${location.search}${location.hash}`); } catch { /* (a sandboxed page) */ }
+}
+let mode = params.get('mode') ?? (params.has('blank') ? 'blank' : ADVANCED ? 'sandbox' : 'online');
 const clockNow = () => hud.stats?.clock ?? DAY_START;
 
 // ---- online play: the world lives on a server; this browser draws it and sends commands (see online/session.ts)
@@ -752,12 +765,15 @@ async function mainMenu(): Promise<{ slot?: string; mode?: string; scenario?: st
   const when = (t: number) => new Date(t).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
   const btn = (attr: string, title: string, sub: string) => `<button ${attr}><b>${title}</b><span>${sub}</span></button>`;
   const best = (id: string) => { let n = -1; try { n = Number(localStorage.getItem(`oml-stars:${id}`) ?? -1); } catch { /* (no storage) */ } return n < 0 ? '' : `Best: ${'★'.repeat(n)}${'☆'.repeat(3 - n)}`; };
-  // Online play is the game; playing alone (a sandbox, and a place to learn the tools) is one step behind it.
+  // Advanced mode: playing alone with every tool (the shared world is the front page, /).
   const front = `<div class="menu">
-    ${btn('data-mode="online" class="go"', 'Play online', 'One shared region, built by everyone who joins. Claim a plot and start your town.')}
-    ${btn('data-mode="tutorial"', 'Learn to play', 'A ten-minute tutorial in a small town: roads, zoning, junctions, buses, a highway, and how online play works.')}
-    ${btn('data-more', 'Other game modes', 'Play on your own: sandbox, career, New York, blank map.')}
-    ${btn('data-saves', 'Load a saved city', saves.length ? `${saves.length} saved in this browser. The latest: ${esc(saves[0].name)}, ${worldName(saves[0].mode, saves[0].map)}.` : 'From a file exported earlier.')}
+    <p class="tag" style="margin:0 0 2px;font-size:13px"><b>Advanced mode</b>: single player, every tool, your own map. Save in this browser, or to a file you can load anywhere.</p>
+    ${saves.length ? btn(`data-slot="${saves[0].slot.replace(/"/g, '&quot;')}" class="go"`, 'Continue', `${esc(saves[0].name)}: ${worldName(saves[0].mode, saves[0].map)} · saved ${when(saves[0].savedAt)}`) : ''}
+    ${btn(`data-mode="sandbox"${saves.length ? '' : ' class="go"'}`, 'Sandbox: Sprawlville', 'A growing suburb with a highway, a downtown and a river. Keep traffic moving.')}
+    ${btn('data-mode="tutorial"', 'Learn to play', 'A ten-minute tutorial in a small town: roads, zoning, junctions, buses and a highway.')}
+    ${btn('data-more', 'Other game modes', 'Career, New York, blank map, scenarios.')}
+    ${btn('data-saves', 'Load a saved city', saves.length ? `${saves.length} saved in this browser, or from a file.` : 'From a file exported earlier.')}
+    ${btn('data-shared class="back"', 'The shared world', 'Back to the one city everyone builds together.')}
   </div>
   <a class="ver" href="${location.port === '5181' ? `http://${location.hostname}:8787` : ''}/cityhall" title="Version">v0.20</a>`; // (the version number is also the way in to the server's back office: server/admin.ts)
   // Which map Blank map, The Region and their scenarios are played on (the other modes are the region's own towns).
@@ -799,7 +815,8 @@ async function mainMenu(): Promise<{ slot?: string; mode?: string; scenario?: st
     if (b.dataset.delete) {
       if (!confirm(`Delete "${b.dataset.name ?? b.dataset.delete}" from this browser? This cannot be undone.`)) return;
       void deleteSave(b.dataset.delete).then(() => listSaves()).then((l) => { saves = l; bootBody.innerHTML = savesPage(); }, (err: Error) => { bootBody.innerHTML = savesPage(`Couldn't delete it: ${err.message}`); });
-    } else if ('saves' in b.dataset) bootBody.innerHTML = savesPage();
+    } else if ('shared' in b.dataset) location.href = '/';
+    else if ('saves' in b.dataset) bootBody.innerHTML = savesPage();
     else if ('more' in b.dataset) bootBody.innerHTML = more();
     else if (b.dataset.map) { pick = b.dataset.map; bootBody.innerHTML = more(); }
     else if ('back' in b.dataset) bootBody.innerHTML = front;
@@ -822,9 +839,9 @@ let scenario: string | null = params.get('scenario');
 // A refresh (the page reloaded, not a new visit or a way back to the menu) goes straight back into the world this
 // tab was in: online, or the city saved for it as you played (the 'resume' slot), where the camera was.
 const resume = refreshedInto();
-if (resume?.mode === 'online') { mode = 'online'; slot = null; }
-else if (resume && await getSave(RESUME).catch(() => null)) slot = RESUME;
-if (!slot && !params.has('mode') && !params.has('blank') && mode !== 'online') {
+if (resume?.mode === 'online') { if (!ADVANCED) { mode = 'online'; slot = null; } }
+else if (resume && ADVANCED && await getSave(RESUME).catch(() => null)) slot = RESUME;
+if (ADVANCED && !slot && !params.has('mode') && !params.has('blank')) {
   const choice = await mainMenu();
   if (choice.slot) slot = choice.slot; else { mode = choice.mode ?? 'sandbox'; scenario = choice.scenario ?? null; onNewYork = choice.map === 'nyc'; }
 }
@@ -877,15 +894,26 @@ if (tut) new Tutorial(world, view);
 view.zoom = slot ? 600 : 330;
 // Back where you were looking: the camera is remembered in this browser for the online region and for each saved city
 // (and, playing alone, for the city this tab goes back to on a refresh).
-const camKey = mode === 'online' ? `oml-camera:online${mapId() === 'region' ? '' : `:${mapId()}`}` : `oml-camera:${slot ?? RESUME}`;
+/** The shared world (the server said so on joining: online/session.ts made its screen). */
+const sharedWorld = document.body.classList.contains('shared');
+const camKey = mode === 'online' ? `oml-camera:${sharedWorld ? 'shared' : 'online'}${mapId() === 'region' ? '' : `:${mapId()}`}` : `oml-camera:${slot ?? RESUME}`;
 if (camKey) {
   try {
-    const c = JSON.parse(localStorage.getItem(camKey) ?? 'null') as { x: number; y: number; zoom: number; yaw: number } | null;
-    if (c && [c.x, c.y, c.zoom, c.yaw].every(Number.isFinite)) { view.target = { x: c.x, y: c.y }; view.zoom = Math.max(25, Math.min(MAP_HALF * 1.05, c.zoom)); view.yaw = Math.round((c.yaw - Math.PI / 4) / (Math.PI / 2)) * (Math.PI / 2) + Math.PI / 4; } // (a whole quarter turn, in case it was saved mid-turn)
+    const c = JSON.parse(localStorage.getItem(camKey) ?? 'null') as { x: number; y: number; zoom: number; yaw: number; pitch?: number } | null;
+    if (c && [c.x, c.y, c.zoom, c.yaw].every(Number.isFinite)) { view.target = { x: c.x, y: c.y }; view.zoom = Math.max(25, Math.min(MAP_HALF * 1.05, c.zoom)); view.yaw = sharedWorld ? c.yaw : Math.round((c.yaw - Math.PI / 4) / (Math.PI / 2)) * (Math.PI / 2) + Math.PI / 4; } // (a whole quarter turn, in case it was saved mid-turn; the shared world turns freely)
+    else if (sharedWorld) { view.yaw = 0; view.pitch = Math.PI / 4; } // (a first visit: north up and tilted, like a map)
+    if (sharedWorld && c && Number.isFinite(c.pitch)) view.pitch = Math.max(0.2, Math.min(view.pitchMax, c.pitch!));
+    // A shared link (/@x,y,zz) goes where it says, whatever was remembered.
+    const spot = sharedWorld ? spotFromUrl() : null;
+    if (spot) {
+      view.target = { x: spot.x, y: spot.y }; view.zoom = Math.max(25, Math.min(MAP_HALF * 1.05, spot.zoom));
+      if (spot.yaw !== undefined) view.yaw = spot.yaw;
+      if (spot.pitch !== undefined) view.pitch = Math.max(0.2, Math.min(view.pitchMax, spot.pitch));
+    }
   } catch { /* nothing remembered, or storage is off */ }
   let last = '';
   const remember = () => {
-    const now = JSON.stringify({ x: Math.round(view.target.x), y: Math.round(view.target.y), zoom: Math.round(view.zoom), yaw: view.yaw });
+    const now = JSON.stringify({ x: Math.round(view.target.x), y: Math.round(view.target.y), zoom: Math.round(view.zoom), yaw: view.yaw, ...(sharedWorld ? { pitch: view.pitch } : {}) });
     if (now === last) return;
     last = now;
     try { localStorage.setItem(camKey, now); if (!online && camKey !== `oml-camera:${RESUME}`) localStorage.setItem(`oml-camera:${RESUME}`, now); } catch { /* private mode */ }
@@ -941,7 +969,7 @@ hud.exportGame = () => {
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 };
 hud.importGame = (f) => {
-  importSave(f).then((slot) => { location.search = `?load=${encodeURIComponent(slot)}`; }, (err: Error) => hud.onMessage(`Couldn't load that file: ${err.message}`, true));
+  importSave(f).then((slot) => { location.href = `/advanced?load=${encodeURIComponent(slot)}`; }, (err: Error) => hud.onMessage(`Couldn't load that file: ${err.message}`, true));
 };
 
 // ---- following a citizen: the worker says where they are; the camera keeps them in the middle

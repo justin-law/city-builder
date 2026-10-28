@@ -15,6 +15,7 @@ import { addStamp, setTerrain } from '../world/water';
 import type { World } from '../world/world';
 import { Connection, Fleet } from './client';
 import type { FromServer, PlayerInfo } from './protocol';
+import { SharedShell } from '../ui/sharedShell';
 
 /** What the game hands over when it joins a shared region. */
 export interface Game {
@@ -57,14 +58,17 @@ function signIn(g: Game, api: string): Promise<string> {
   // A player from before there were accounts lives on as an id in this browser: a new account takes their land over.
   const old = stored('oml-id');
   g.bootBody.innerHTML = `<form class="signin" autocomplete="on">
-      <div class="loading">Sign in to play online</div>
-      <p class="tag" style="margin:4px 0 10px">One shared region, built by everyone who joins. Your land and money stay with your account.</p>
-      <input name="name" placeholder="Mayor's name" maxlength="20" autocomplete="username" required>
-      <input name="password" type="password" placeholder="Password (8 characters or more)" maxlength="200" autocomplete="current-password" required>
+      <div class="loading">One city, built by everyone</div>
+      <p class="tag" style="margin:4px 0 12px">A shared map that never resets. Draw a street, zone it, and watch the city grow and the traffic come.</p>
+      <div class="acts"><button type="submit" data-act="guest" class="go" formnovalidate>Play now</button></div>
+      <p class="tag" style="margin:6px 0 12px;font-size:12px">As a guest: no name or password, a smaller energy bar.</p>
+      <details${old ? ' open' : ''}><summary>Sign in, or make an account</summary>
+      <input name="name" placeholder="Your name" maxlength="20" autocomplete="username">
+      <input name="password" type="password" placeholder="Password (8 characters or more)" maxlength="200" autocomplete="current-password">
+      <div class="acts"><button type="submit" data-act="signin">Sign in</button><button type="submit" data-act="signup">Create account</button></div>
+      </details>
       <p class="err" hidden></p>
-      <div class="acts"><button type="submit" data-act="signin" class="go">Sign in</button><button type="submit" data-act="signup">Create account</button></div>
-      <div class="acts" style="margin-top:8px"><button type="submit" data-act="guest" formnovalidate>Play as a guest</button></div>
-      <p class="tag" style="margin:10px 0 0;font-size:12px">${old ? 'Played before there were accounts? Create one in this browser and the plots you already hold move to it. ' : ''}A guest needs no name or password, but is tied to this browser: clear its data and the town is out of reach. With an account, pick a password you will remember. <a href="?">Back to the menu</a></p>
+      <p class="tag" style="margin:10px 0 0;font-size:12px">${old ? 'Played before there were accounts? Create one in this browser and what you built moves to it. ' : ''}The rules: build anything, but no hate, no slurs, no harassment. <a href="/advanced">Advanced mode</a>: single player, every tool, your own map.</p>
     </form>`;
   const form = g.bootBody.querySelector('form')!, err = form.querySelector<HTMLElement>('.err')!;
   return new Promise((resolve) => {
@@ -73,6 +77,7 @@ function signIn(g: Game, api: string): Promise<string> {
       const which = (e.submitter as HTMLElement | null)?.dataset.act;
       const act = which === 'signup' ? 'signup' : which === 'guest' ? 'guest' : 'signin';
       const d = new FormData(form);
+      if (act !== 'guest' && (!d.get('name') || !d.get('password'))) { err.textContent = 'Type a name and a password.'; err.hidden = false; return; }
       err.hidden = true;
       form.querySelectorAll('button').forEach((b) => { b.disabled = true; });
       let r: { ok: boolean; token?: string; error?: string };
@@ -102,6 +107,8 @@ export async function joinRegion(g: Game): Promise<void> {
   g.bootBody.innerHTML = '<div class="loading">Joining the region…</div><div class="bar"><i></i></div>';
   const fleets = g.fleets.map(() => new Fleet());
   let players: PlayerInfo[] = [], wasOk = false, id = '', name = '';
+  /** The shared world's map-app screen (made when the server says it plays by the shared rules). */
+  let shell: SharedShell | null = null;
   /** The highest building id in the world when the server last sent it (see the 'world' message's `top`). */
   let top = -1;
   document.body.classList.add('online');
@@ -110,10 +117,14 @@ export async function joinRegion(g: Game): Promise<void> {
 
   return new Promise((ready) => {
     const onMessage = (m: FromServer) => {
+      if (shell?.handle(m)) return;
       if (m.type === 'denied') { // the session has run out, or the account is gone
         conn.close();
         forget(TOKEN);
         location.reload();
+      } else if (m.type === 'banned') {
+        conn.close();
+        document.body.innerHTML = `<div style="position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:#e9eef2;font:16px/1.5 system-ui,sans-serif;color:#2f3a4c;padding:24px"><div style="max-width:420px;background:#fbf8f1;border-radius:16px;padding:22px 24px"><h2 style="margin:0 0 8px">Banned from the shared world</h2><p style="margin:0 0 12px">${m.why.replace(/[<>&]/g, '')}</p><p style="margin:0"><a href="/advanced">Advanced mode</a> (single player, on your own map) is still yours to play.</p></div></div>`;
       } else if (m.type === 'world') {
         if (m.top !== undefined) {
           // Built since the last message: anything newer than the world's newest building then. The rest only came into view.
@@ -217,11 +228,25 @@ export async function joinRegion(g: Game): Promise<void> {
           id = m.you; name = m.name; world.plots?.as(id);
           // (before the world arrives: its grids and its plots are the map's. A server from before maps is the region.)
           if (setMap(m.map ?? 'region')) g.mapChanged();
+          if (m.rules === 'shared') {
+            shell ??= new SharedShell({
+              world, view, tools, send: (x) => conn.send(x), message: (t, bad) => hud.onMessage(t, bad), signOut: () => hud.signOut?.(),
+              layers: () => document.getElementById('overlayBtn')?.click(),
+              upgrade: async (n, pw) => {
+                try {
+                  const r = await (await fetch(`${api}/api/upgrade`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token, name: n, password: pw }) })).json() as { ok: boolean; error?: string };
+                  return r.ok ? null : r.error ?? 'That did not work.';
+                } catch { return 'Can\'t reach the server just now.'; }
+              },
+            });
+            shell.welcome(m.name, !!m.guest);
+          }
         }
         const before = new Set(players.filter((p) => p.online).map((p) => p.id));
         players = m.players;
-        if (m.type === 'players') for (const p of players) if (p.online && !before.has(p.id) && p.id !== id) hud.news(`${p.name} is here.`);
+        if (m.type === 'players' && !shell) for (const p of players) if (p.online && !before.has(p.id) && p.id !== id) hud.news(`${p.name} is here.`);
         hud.setPlayers(players, id);
+        shell?.players(players.filter((p) => p.online).length);
       }
     };
     const conn = new Connection(url, token, {
@@ -241,7 +266,7 @@ export async function joinRegion(g: Game): Promise<void> {
         // Still on the loading screen: say what is wrong instead of waiting in silence.
         if (!ok) g.bootBody.innerHTML = `<div class="loading">Can't reach the game server</div>
           <p class="tag" style="margin:8px 0 12px">Tried <b>${url.replace(/[<>&]/g, '')}</b>. Still trying every two seconds.<br>If you are running the game yourself, start the server with <b>npm start</b> in the project folder.</p>
-          <div class="menu"><button onclick="location.search=''"><b>Back to the menu</b><span>Play on your own instead.</span></button></div>`;
+          <div class="menu"><button onclick="location.href='/advanced'"><b>Advanced mode</b><span>Play on your own instead.</span></button></div>`;
         else g.bootBody.innerHTML = '<div class="loading">Joining the region…</div><div class="bar"><i></i></div>';
       },
     });
@@ -250,7 +275,8 @@ export async function joinRegion(g: Game): Promise<void> {
     hud.signOut = () => {
       conn.close();
       forget(TOKEN);
-      fetch(`${api}/api/signout`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token }) }).catch(() => {}).finally(() => { location.search = ''; });
+      // (the shared world is the page itself: back to its sign-in; the plot region went back to the menu)
+      fetch(`${api}/api/signout`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token }) }).catch(() => {}).finally(() => { if (shell) location.reload(); else location.search = ''; });
     };
     // Tell the server what we are looking at, so it only sends the vehicles here. A tab in the background is
     // looking at nothing: it says so, and the server stops streaming to it (bytes sent are what the server costs).

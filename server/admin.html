@@ -31,12 +31,23 @@
   .acts { display: flex; gap: 6px; flex-wrap: wrap; }
   .acts .tier { display: inline-flex; gap: 3px; } .acts select { font: inherit; }
   small { color: var(--muted); }
+  .report { border-top: 1px solid var(--edge); padding: 10px 0; }
+  .report:first-child { border-top: 0; padding-top: 0; }
+  .report .note { margin: 4px 0 6px; white-space: pre-wrap; }
+  .report.auto .head b { color: #a06a12; }
+  .big { font-size: 13px; padding: 5px 10px; }
+  .big.danger { border-color: #e7b9b2; }
+  .count { display: inline-block; min-width: 20px; padding: 0 6px; border-radius: 10px; background: var(--brick); color: #fff; font-size: 12px; text-align: center; margin-left: 6px; }
+  .count.zero { background: #c9c3b5; }
 </style>
 </head>
 <body>
 <h1>City Hall</h1>
 <p class="sub">The server's back office: the world, the players and the save files. Refreshes every five seconds. <a href="/">Back to the game</a></p>
 <div class="grid">
+  <section class="wide" id="reportsBox"><h2>Reports<span class="count zero" id="reportCount">0</span></h2><div id="reports"></div>
+    <p class="sub" style="margin:8px 0 0"><small>From the Report button on place cards, and from the automatic check for roads that look like a drawing. Nobody in the shared world can change what someone else made, so taking away a vandal's work puts the place back: <b>Undo all</b> takes everything that account ever made, <b>Roll back here</b> takes everything anyone made within 200 m since just before the first suspect's first edit there. Both back the world up first. <b>Ban</b> also bans the addresses and devices they played from.</small></p></section>
+  <section><h2>Bans</h2><div id="bans"></div></section>
   <section><h2>Server</h2><div class="kv" id="server"></div>
     <div class="acts" style="margin-top:10px">
       <button data-act="save">Save now</button><button data-act="backup">Back up now</button><a href="" id="dl"><button>Download region.json</button></a>
@@ -69,7 +80,8 @@ $('dl').href = '/api/admin/save.json' + q;
 async function load() {
   let s;
   try { s = await (await fetch('/api/admin/state' + q)).json(); } catch { $('server').innerHTML = kv({ Status: 'Not answering' }); return; }
-  $('server').innerHTML = kv({ 'Up for': Math.round(s.server.uptime / 60) + ' min', 'Memory': s.server.memoryMb + ' MB', 'Traffic step': s.server.stepMs.toFixed(2) + ' ms', 'Last saved': ago(s.server.savedAt), 'Save format': 'v' + s.server.saveVersion, 'Players online': s.server.online, 'Sent since start': `vehicles ${(s.server.sent.vehicles / 1e6).toFixed(1)} MB · text ${(s.server.sent.text / 1e6).toFixed(1)} MB (before compression) · files ${(s.server.sent.files / 1e6).toFixed(1)} MB`, 'Admin page': s.server.locked ? 'locked with ADMIN_KEY' : 'open to anyone with the address' });
+  renderReports(s);
+  $('server').innerHTML = kv({ 'Up for': Math.round(s.server.uptime / 60) + ' min', 'Memory': s.server.memoryMb + ' MB', 'Traffic step': s.server.stepMs.toFixed(2) + ' ms', 'Last saved': ago(s.server.savedAt), 'Save format': 'v' + s.server.saveVersion, 'Players online': s.server.online, 'Sent since start': `vehicles ${(s.server.sent.vehicles / 1e6).toFixed(1)} MB · text ${(s.server.sent.text / 1e6).toFixed(1)} MB (before compression) · files ${(s.server.sent.files / 1e6).toFixed(1)} MB`, 'Admin page': s.server.locked ? 'locked with ADMIN_KEY' : 'no ADMIN_KEY: opens only on the server\'s own machine', 'Rules': s.shared ? 'the shared world' : 'plots (WORLD_RULES=plots)' });
   const w = s.world;
   $('world').innerHTML = kv({ 'Game clock': clock(w.clock), 'Households': w.households.toLocaleString(), 'Jobs': w.jobs.toLocaleString(), 'Drivers': w.drivers.toLocaleString(), 'Vehicles': w.vehicles.toLocaleString(), 'Road segments': w.segments.toLocaleString(), 'Plots held': w.plotsHeld, 'Bus routes': w.routes, 'Corporate offers': w.deals, 'Terraforming stamps': w.terrain, 'Traffic speed': w.speedKmh.toFixed(0) + ' km/h', 'Approval': Math.round(w.approval) + '%' });
   $('growth').innerHTML = kv({ 'Demand R / C / O / I': [w.demand.r, w.demand.c, w.demand.o, w.demand.i].map((v) => v.toFixed(2)).join(' / '), 'Growth rate': w.growthRate.toFixed(2), 'Utilities': Object.entries(w.utilities).map(([k, u]) => `${k} ${Math.round(u.demand)}/${u.supply}`).join(', '), 'Money pace': '×' + w.moneyPace });
@@ -79,7 +91,7 @@ async function load() {
   const picked = new Map([...document.querySelectorAll('select[data-tier-of][data-picked]')].map((x) => [x.dataset.tierOf, x.value]));
   $('players').innerHTML = '<tr><th>Player</th><th>Account</th><th>Seen</th><th>Town</th><th class="n">Plots</th><th class="n">Homes</th><th class="n">Treasury</th><th class="n">Net / hour</th><th class="n">Influence</th><th>Away</th><th></th></tr>' + s.players.map((p) => `<tr>
       <td><span class="dot${p.online ? ' on' : ''}"></span><b>${esc(p.name)}</b><br><small>${esc(p.id.slice(0, 8))}</small></td>
-      <td>${p.account ? 'since ' + new Date(p.created).toLocaleDateString() + (p.sessions ? `<br><small>${p.sessions} session${p.sessions > 1 ? 's' : ''}</small>` : '') : '<small>browser player<br>(no account)</small>'}</td>
+      <td>${p.account ? (p.guest ? 'guest, ' : '') + 'since ' + new Date(p.created).toLocaleDateString() + (p.sessions ? `<br><small>${p.sessions} session${p.sessions > 1 ? 's' : ''}</small>` : '') + (p.banned ? '<br><b style="color:var(--brick)">banned</b>' : '') : '<small>browser player<br>(no account)</small>'}</td>
       <td>${p.online ? 'now' : ago(p.seen)}</td><td>${esc(p.tier)}${p.request ? `<br><small>asked for: ${esc(p.request)}</small>` : ''}</td>
       <td class="n">${p.plots}</td><td class="n">${p.households}</td><td class="n">${money(p.cash)}</td><td class="n">${money(p.net)}</td><td class="n">${Math.floor(p.influence)}</td>
       <td>${p.online ? '' : p.awaySeconds >= 900 ? 'books frozen' : Math.round(p.awaySeconds / 60) + ' min'}</td>
@@ -91,6 +103,8 @@ async function load() {
         ${p.online ? `<button data-act="kick" data-id="${esc(p.id)}">Kick</button>` : ''}
         ${p.account ? `<button data-act="reset" data-id="${esc(p.id)}" data-confirm="Give ${esc(p.name)} a new random password and sign them out everywhere?">Reset password</button>` : ''}
         ${p.plots ? `<button class="danger" data-act="release" data-id="${esc(p.id)}" data-confirm="Give all ${p.plots} of ${esc(p.name)}'s plots back to the map?">Free plots</button>` : ''}
+        ${p.account ? (p.banned ? `<button data-act="unban" data-id="${esc(p.id)}">Unban</button>` : `<button class="danger" data-act="ban" data-id="${esc(p.id)}" data-ask="Ban ${esc(p.name)}: the reason (they are told it):" data-default="Broke the rules of the shared world.">Ban…</button>`) : ''}
+        ${s.shared ? `<button class="danger" data-act="undo-player" data-id="${esc(p.id)}" data-confirm="Take away everything ${esc(p.name)} ever made (roads, buildings, zoning, bus routes)? The world is backed up first.">Undo all</button>` : ''}
         ${p.account ? `<button class="danger" data-act="delete" data-id="${esc(p.id)}" data-confirm="Delete ${esc(p.name)}'s account? They will not be able to sign in again.">Delete account</button>` : ''}
       </div></td></tr>`).join('');
   for (const x of document.querySelectorAll('select[data-tier-of]')) if (picked.has(x.dataset.tierOf)) { x.value = picked.get(x.dataset.tierOf); x.dataset.picked = '1'; }
@@ -100,15 +114,56 @@ async function load() {
   if (atEnd) log.scrollTop = log.scrollHeight;
 }
 
+/** The report queue: each report with who built round the spot lately, and the one-tap fixes. */
+function renderReports(s) {
+  const reports = s.reports ?? [];
+  $('reportCount').textContent = reports.length;
+  $('reportCount').className = 'count' + (reports.length ? '' : ' zero');
+  const game = (r) => `/@${Math.round(r.x)},${Math.round(r.y)},17z`;
+  $('reports').innerHTML = reports.length ? reports.map((r) => {
+    const first = r.suspects.length ? Math.min(...r.suspects.map((x) => x.first)) - 1000 : r.at - 3600_000;
+    return `<div class="report${r.auto ? ' auto' : ''}">
+      <div class="head"><b>${r.auto ? 'Automatic check' : 'Report from ' + esc(r.byName)}</b> · ${ago(r.at)} · <a href="${game(r)}" target="_blank">see it in the game (${Math.round(r.x)}, ${Math.round(r.y)})</a></div>
+      <div class="note">${esc(r.note) || '<small>(no note)</small>'}</div>
+      ${r.suspects.length ? `<table><tr><th>Built near here lately</th><th class="n">Edits here</th><th>When</th><th class="n">Made in all</th><th></th></tr>${r.suspects.map((x) => `<tr>
+        <td><b>${esc(x.name)}</b>${x.banned ? ' <small style="color:var(--brick)">banned</small>' : ''}<br><small>${esc(x.who.slice(0, 8))}</small></td>
+        <td class="n">${x.actions}</td><td>${ago(x.first)} to ${ago(x.last)}</td><td class="n">${x.made.roads} roads, ${x.made.buildings} buildings</td>
+        <td><div class="acts">
+          <button class="big danger" data-act="undo-player" data-id="${esc(x.who)}" data-report="${r.id}" data-confirm="Take away everything ${esc(x.name)} ever made (${x.made.roads} road pieces, ${x.made.buildings} buildings, their zoning and bus routes)? The world is backed up first.">Undo all by ${esc(x.name)}</button>
+          ${x.banned ? '' : `<button class="big danger" data-act="ban" data-id="${esc(x.who)}" data-report="${r.id}" data-ask="Ban ${esc(x.name)}: the reason (they are told it):" data-default="Broke the rules of the shared world.">Ban</button>`}
+        </div></td></tr>`).join('')}</table>` : '<small>Nobody has built within 200 m of the spot in the two days before the report.</small>'}
+      <div class="acts" style="margin-top:8px">
+        <button class="big danger" data-act="rollback" data-x="${r.x}" data-y="${r.y}" data-since="${first}" data-report="${r.id}" data-confirm="Take away everything anyone made within 200 m of this spot since ${esc(new Date(first).toLocaleString())}? The world is backed up first.">Roll back here (200 m, since ${esc(new Date(first).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }))} ${esc(new Date(first).toLocaleDateString())})</button>
+        <button class="big" data-act="resolve" data-report="${r.id}" data-ask="Close this report. What was done?" data-default="Looked at: nothing to do.">Close…</button>
+      </div></div>`;
+  }).join('') : '<small>No reports waiting.</small>';
+  const b = s.bans ?? { ips: 0, devices: 0, accounts: [] };
+  $('bans').innerHTML = (b.accounts.length ? '<table><tr><th>Account</th><th>When</th><th>Why</th><th></th></tr>' + b.accounts.map((a) => `<tr><td>${esc(a.name)}</td><td>${ago(a.at)}</td><td style="white-space:normal">${esc(a.why)}</td><td><button data-act="unban" data-id="${esc(a.id)}">Unban</button></td></tr>`).join('') + '</table>' : '<small>Nobody is banned.</small>') + `<p class="sub" style="margin:6px 0 0"><small>${b.ips} address${b.ips === 1 ? '' : 'es'} and ${b.devices} device${b.devices === 1 ? '' : 's'} banned with them.</small></p>`;
+}
+
 document.addEventListener('click', async (e) => {
   const b = e.target.closest('button[data-act]');
   if (!b) return;
   const a = { act: b.dataset.act, id: b.dataset.id, name: b.dataset.name };
   if (b.dataset.confirm && !confirm(b.dataset.confirm)) return;
+  if (a.act === 'rollback') { a.x = Number(b.dataset.x); a.y = Number(b.dataset.y); a.since = Number(b.dataset.since); a.r = 200; }
+  if (a.act === 'resolve') a.report = Number(b.dataset.report);
+  if (a.act === 'ban' || a.act === 'resolve') {
+    const v = prompt(b.dataset.ask, b.dataset.default ?? '');
+    if (v === null) return;
+    if (a.act === 'ban') a.why = v; else a.what = v;
+    const r = await (await fetch('/api/admin/do' + q, { method: 'POST', body: JSON.stringify(a) })).json();
+    note(r.text);
+    if (r.ok && a.act === 'ban' && b.dataset.report) await fetch('/api/admin/do' + q, { method: 'POST', body: JSON.stringify({ act: 'resolve', report: Number(b.dataset.report), what: `Banned ${b.closest('tr')?.querySelector('b')?.textContent ?? ''}: ${v}` }) });
+    load();
+    return;
+  }
   if (a.act === 'tier') { const sel = [...document.querySelectorAll('select[data-tier-of]')].find((x) => x.dataset.tierOf === a.id); if (!sel) return; a.value = Number(sel.value); }
   if (b.dataset.ask) { const v = prompt(b.dataset.ask); if (v === null || v === '') return; a.value = 'num' in b.dataset ? Number(v.replace(/[, $]/g, '')) : v; if ('num' in b.dataset && !Number.isFinite(a.value)) return note('That is not a number.'); }
   const r = await (await fetch('/api/admin/do' + q, { method: 'POST', body: JSON.stringify(a) })).json();
   note(r.text, a.act === 'reset' || a.act === 'goto');
+  // (a fix made from a report closes it, saying what was done)
+  if (r.ok && b.dataset.report && a.act === 'rollback') await fetch('/api/admin/do' + q, { method: 'POST', body: JSON.stringify({ act: 'resolve', report: Number(b.dataset.report), what: r.text }) });
   load();
 });
 document.addEventListener('change', (e) => { if (e.target.matches('select[data-tier-of]')) e.target.dataset.picked = '1'; });

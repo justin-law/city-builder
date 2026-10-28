@@ -1,5 +1,7 @@
 # Online play: the shared region
 
+> Since 2026-10-28 the online game is **the shared world** (docs/SHARED_WORLD.md): no plots, no money, an energy bar, and moderation in City Hall. The plot rules below still run with WORLD_RULES=plots.
+
 One server holds one region and simulates it: traffic, growth, pollution,
 income. Players' browsers draw it and send commands. First version.
 

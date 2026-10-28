@@ -28,6 +28,8 @@ export class View {
   yaw = THREE.MathUtils.degToRad(45);
   /** The camera's angle above the ground (radians): lower is closer to street level. */
   pitch = PITCH;
+  /** How steep the camera may go: the shared world goes all the way to looking straight down (its 2D view). */
+  pitchMax = PITCH_MAX;
   private needsRender = true;
   private raycaster = new THREE.Raycaster();
   /**
@@ -236,10 +238,36 @@ export class View {
   private pitchGoal: number | null = null;
   /** Tilt the camera by delta radians: negative lowers it towards street level. Returns false at the limit. */
   tilt(delta: number): boolean {
-    const goal = THREE.MathUtils.clamp((this.pitchGoal ?? this.pitch) + delta, PITCH_MIN, PITCH_MAX);
+    const goal = THREE.MathUtils.clamp((this.pitchGoal ?? this.pitch) + delta, PITCH_MIN, this.pitchMax);
     if (Math.abs(goal - (this.pitchGoal ?? this.pitch)) < 1e-4) return false;
     this.pitchGoal = goal;
     return true;
+  }
+
+  /** Turn by delta radians at once (two fingers twisting, a right-drag: the view follows the hand, not a quarter at a time). */
+  turnNow(delta: number): void {
+    this.yawGoal = null;
+    this.yaw += delta;
+    this.updateCamera();
+  }
+
+  /** Tilt by delta radians at once, within the limits (two fingers dragged up or down, a right-drag). */
+  tiltNow(delta: number): void {
+    this.pitchGoal = null;
+    this.pitch = THREE.MathUtils.clamp(this.pitch + delta, PITCH_MIN, this.pitchMax);
+    this.updateCamera();
+  }
+
+  /** Ease round to face this way (yaw 0 is north up: the compass), the shortest way round. */
+  turnTo(yaw: number): void {
+    let d = (yaw - this.yaw) % (Math.PI * 2);
+    if (d > Math.PI) d -= Math.PI * 2; else if (d < -Math.PI) d += Math.PI * 2;
+    this.yawGoal = this.yaw + d;
+  }
+
+  /** Ease to this tilt (the 2D / 3D button). */
+  tiltTo(pitch: number): void {
+    this.pitchGoal = THREE.MathUtils.clamp(pitch, PITCH_MIN, this.pitchMax);
   }
 
   /** Advance a rotation or a tilt in progress; returns true while moving. */

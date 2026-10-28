@@ -59,6 +59,15 @@ export class Fleet {
   }
 }
 
+/** A random id this browser keeps, sent with every hello: a ban covers the device as well as the account. */
+function deviceId(): string {
+  try {
+    let d = localStorage.getItem('oml-device');
+    if (!d) { d = Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => b.toString(16).padStart(2, '0')).join(''); localStorage.setItem('oml-device', d); }
+    return d;
+  } catch { return ''; }
+}
+
 /** The connection to the game server. It reconnects by itself if the line drops. */
 export class Connection {
   private ws: WebSocket | null = null;
@@ -77,7 +86,7 @@ export class Connection {
     ws.binaryType = 'arraybuffer';
     ws.onopen = () => {
       this.connected = true;
-      ws.send(JSON.stringify({ type: 'hello', token: this.token } satisfies ToServer));
+      ws.send(JSON.stringify({ type: 'hello', token: this.token, device: deviceId() } satisfies ToServer));
       for (const m of this.queue.splice(0)) ws.send(m);
       this.on.status(true);
     };
