@@ -256,6 +256,8 @@ body.perf #perf { bottom: 104px; z-index: 30; } /* (above the dock) */
   transition: opacity 0.2s, transform 0.2s; pointer-events: none; box-shadow: var(--shadow); max-width: min(520px, calc(100vw - 24px)); font-weight: 700; z-index: 7; }
 #toast::before { content: ''; display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: var(--leaf); margin-right: 9px; }
 #toast.show { opacity: 1; transform: translate(-50%, 0); }
+/* (while it shows, a tap or an upward swipe puts it away) */
+#toast.show { pointer-events: auto; cursor: pointer; touch-action: none; user-select: none; -webkit-user-select: none; }
 #toast.error::before { background: var(--brick); }
 body.online .speed, body.online #redoBtn { display: none; }
 .onlymobile { display: none !important; }

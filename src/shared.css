@@ -104,8 +104,8 @@ body.shared #viewMenu { top: 128px; right: 68px; left: auto; }
 #sw .sw-adv { display: block; padding: 10px 12px; border-radius: 10px; background: #f3f5f8; color: inherit; text-decoration: none; margin-bottom: 8px; }
 #sw .sw-adv b { display: block; }
 
-/* Toasts sit above the Build button. */
-body.shared #toast { bottom: calc(96px + env(safe-area-inset-bottom)); }
+/* Toasts sit above the Build button. (top: auto, or with the top of the HUD's toast still set it stretched from the top of the screen to here.) */
+body.shared #toast { top: auto; bottom: calc(96px + env(safe-area-inset-bottom)); }
 body.shared #bottom { pointer-events: none; }
 body.shared #bottom > * { pointer-events: auto; }
 

@@ -35,6 +35,7 @@ import { BUILD_SECTIONS, clockLabel, ridesPerDay, supplies, unlockLabel, until, 
 import { approvalHtml, ledgerHtml } from './cards';
 import { advise, Advisor } from './advisor';
 import { kindOf, NOTICE_KINDS, Notices, type NoticeKind } from './notices';
+import { ToastQueue, toastMs } from './toastQueue';
 import { aquaWindows } from './aqua';
 import { sizeCaption, SizeMenu } from './sizeMenu';
 import { modelName, sizeMult, sizeReach } from '../world/sizes';
@@ -837,15 +838,30 @@ export class Hud {
   onMessage = (text: string, error = false) => {
     const t = $('toast');
     // (on a touchscreen, without the keyboard shortcuts: "Build (Enter)" is just "Build")
-    if (window.matchMedia('(pointer: coarse), (max-width: 720px)').matches) text = text.replace(/\s*\((?:Enter|Esc|Space|Shift[^)]*|Ctrl[^)]*|[A-Z]|\[ \])\)/g, '').replace(/ · [A-Z] (flips|toggles)/g, '');
+    const phone = window.matchMedia('(pointer: coarse), (max-width: 720px)').matches;
+    if (phone) text = text.replace(/\s*\((?:Enter|Esc|Space|Shift[^)]*|Ctrl[^)]*|[A-Z]|\[ \])\)/g, '').replace(/ · [A-Z] (flips|toggles)/g, '');
+    this.wireToast(t);
     t.textContent = text;
     t.className = `show${error ? ' error' : ''}`;
     clearTimeout(this.toastTimer);
-    this.toastTimer = window.setTimeout(() => { t.className = ''; this.nextNews(); }, error ? 2600 : 3200);
+    this.toastTimer = window.setTimeout(() => { t.className = ''; this.nextNews(); }, toastMs(error, this.newsQueue.length, phone));
   };
 
+  private toastWired = false;
+  /** A tap or a swipe on the toast puts it away, with anything waiting behind it (it's all in the news log). */
+  private wireToast(t: HTMLElement): void {
+    if (this.toastWired) return;
+    this.toastWired = true;
+    let y0: number | null = null;
+    const dismiss = () => { clearTimeout(this.toastTimer); this.newsQueue.clear(); t.className = ''; t.style.translate = ''; };
+    t.addEventListener('pointerdown', (e) => { y0 = e.clientY; t.setPointerCapture(e.pointerId); });
+    t.addEventListener('pointermove', (e) => { if (y0 !== null && e.clientY < y0) t.style.translate = `0 ${e.clientY - y0}px`; });
+    t.addEventListener('pointerup', () => { y0 = null; dismiss(); });
+    t.addEventListener('pointercancel', () => { y0 = null; t.style.translate = ''; });
+  }
+
   /** City news (growth, deals) queue up instead of overwriting each other. */
-  private newsQueue: string[] = [];
+  private newsQueue = new ToastQueue();
   /** City news: shown in turn, and kept in the log under its kind (a guess from the words, if not given). */
   news(text: string, kind: NoticeKind = kindOf(text)): void {
     this.notices.add(kind, text, this.clock());
@@ -915,7 +931,7 @@ export class Hud {
     $('log').innerHTML = `<h3>News</h3><h4>The advisor says</h4>${now}<div class="chips">${chips}</div>${items}`;
   }
   private nextNews(): void {
-    const n = this.newsQueue.shift();
+    const n = this.newsQueue.next();
     if (n) this.onMessage(n);
   }
 
