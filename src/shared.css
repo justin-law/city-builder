@@ -4,8 +4,7 @@
  * (a bottom sheet on a phone, a panel on a desktop). The single-player HUD is hidden.
  */
 body.shared #topbar, body.shared #dock, body.shared #tray, body.shared #leftcol, body.shared #corner,
-body.shared #inspector, body.shared #claimBtn, body.shared #help, body.shared #act #areaBtn { display: none !important; }
-body.shared #viewMenu { top: 128px; right: 68px; left: auto; }
+body.shared #inspector, body.shared #claimBtn, body.shared #help, body.shared #act #areaBtn, body.shared #viewMenu { display: none !important; }
 
 #sw { --sw-ink: #1f2733; --sw-muted: #6b7484; --sw-card: #ffffff; --sw-blue: #1a73e8; --sw-edge: rgba(31, 39, 51, 0.1);
   --sw-shadow: 0 2px 6px rgba(31, 39, 51, 0.18), 0 1px 2px rgba(31, 39, 51, 0.12);
@@ -46,6 +45,24 @@ body.shared #viewMenu { top: 128px; right: 68px; left: auto; }
 #sw .sw-compass { border-radius: 50% !important; }
 #sw .sw-compass svg { width: 26px; height: 26px; transition: transform 0.1s linear; }
 #sw .sw-zoom { font-size: 22px !important; font-weight: 500 !important; }
+#sw .sw-controls .sw-layers.on { color: var(--sw-blue); background: #e8f0fe; }
+
+/* Layers, like a map app's: a tile with a picture for each view, in sections. A popover beside the controls on a desktop. */
+#sw .sw-layerpop { position: fixed; right: 72px; top: calc(68px + env(safe-area-inset-top)); z-index: 32; width: 352px; max-height: calc(100dvh - 100px); overflow: hidden auto; padding: 12px 14px 14px; background: var(--sw-card); border-radius: 12px; box-shadow: 0 6px 24px rgba(31, 39, 51, 0.25); }
+#sw .sw-lhead { display: flex; align-items: center; justify-content: space-between; margin: 0 0 8px; }
+#sw .sw-lhead h3 { margin: 0; font-size: 16px; font-weight: 600; }
+#sw .sw-layerpop .sw-x { width: 32px; height: 32px; border: 0; border-radius: 50%; background: none; box-shadow: none; color: var(--sw-muted); font-size: 22px; line-height: 1; }
+#sw .sw-layerpop .sw-x:hover { background: #f1f3f6; }
+#sw .sw-layerpop section + section { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--sw-edge); }
+#sw .sw-layerpop h4 { margin: 0 0 8px; font-size: 13px; font-weight: 600; color: var(--sw-muted); }
+#sw .sw-tiles { display: grid; grid-template-columns: repeat(5, 1fr); gap: 10px 2px; }
+#sw .sw-tile { display: flex; flex-direction: column; align-items: center; gap: 5px; min-width: 0; min-height: 0; padding: 0; border: 0; border-radius: 0; background: none; box-shadow: none; text-shadow: none; }
+#sw .sw-thumb { display: block; width: 46px; height: 46px; border-radius: 10px; overflow: hidden; box-shadow: 0 0 0 1px var(--sw-edge); transition: box-shadow 0.12s; }
+#sw .sw-thumb svg { display: block; width: 100%; height: 100%; }
+#sw .sw-tile:hover .sw-thumb { box-shadow: 0 0 0 2px #c3d3ee; }
+#sw .sw-tile.on .sw-thumb { box-shadow: 0 0 0 2px var(--sw-card), 0 0 0 4px var(--sw-blue); }
+#sw .sw-tile b { max-width: 100%; font-size: 12px; font-weight: 500; line-height: 1.2; text-align: center; white-space: nowrap; }
+#sw .sw-tile.on b { color: var(--sw-blue); font-weight: 600; }
 
 /* Build: one button, bottom right; its tools in a sheet. */
 #sw .sw-build { position: fixed; right: 16px; bottom: calc(24px + env(safe-area-inset-bottom)); z-index: 30; display: flex; align-items: center; gap: 6px; height: 56px; padding: 0 22px 0 16px; border: 0; border-radius: 28px; background: var(--sw-blue); color: #fff; font-size: 17px; font-weight: 600; box-shadow: 0 4px 12px rgba(26, 115, 232, 0.4); }
@@ -115,10 +132,16 @@ body.shared #bottom > * { pointer-events: auto; }
   #sw .sw-card .sw-grab { display: block; }
   #sw .sw-card .sw-x { top: 14px; }
   #sw .sw-sheet { left: 16px; right: 16px; width: auto; }
-  #sw.card-open .sw-build, #sw.card-open .sw-energy, #sw.card-open .sw-toolbar { display: none; }
+  #sw.card-open .sw-build, #sw.card-open .sw-energy, #sw.card-open .sw-toolbar,
+  #sw.layers-open .sw-build, #sw.layers-open .sw-energy, #sw.layers-open .sw-toolbar { display: none; }
+  #sw .sw-layerpop { left: 0; right: 0; top: auto; bottom: 0; width: auto; max-height: 70dvh; border-radius: 18px 18px 0 0; padding: 8px 18px calc(18px + env(safe-area-inset-bottom)); animation: sw-rise 0.18s ease-out; }
+  #sw .sw-layerpop .sw-grab { display: block; }
+  #sw .sw-tiles { grid-template-columns: repeat(4, 1fr); }
+  #sw .sw-thumb { width: 56px; height: 56px; border-radius: 12px; }
+  #sw .sw-tile b { font-size: 12.5px; }
   #sw .sw-toolbar { left: 16px; right: 16px; transform: none; max-width: none; bottom: calc(92px + env(safe-area-inset-bottom)); }
   #sw .sw-energy { top: auto; bottom: calc(32px + env(safe-area-inset-bottom)); left: 16px; right: auto; }
   #sw .sw-controls { top: calc(72px + env(safe-area-inset-top)); }
   #sw .nomobile { display: none !important; }
-  body.shared #viewMenu { top: 72px; right: 68px; left: 16px; }
 }
+@keyframes sw-rise { from { transform: translateY(40px); opacity: 0; } }

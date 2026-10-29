@@ -6,6 +6,7 @@ import { KINDS, centreOf } from '../world/buildings';
 import { DOWNTOWN } from '../world/plots';
 import type { World } from '../world/world';
 import { ZONES, type ZoneId } from '../world/zoning';
+import { layerThumb } from './layerThumbs';
 
 /**
  * The shared world's screen, laid out like a map app: the map fills it, with a search bar on top, an energy
@@ -77,9 +78,16 @@ export interface ShellDeps {
   signOut(): void;
   /** A guest becomes an account, keeping what it built: resolves with an error, or null. */
   upgrade(name: string, password: string): Promise<string | null>;
-  /** Open the map views menu (Layers). */
-  layers(): void;
+  /** The map views, for the Layers menu: the ones there are, the one showing, and showing another ('none' for none). */
+  layers: { list(): { id: string; name: string; blurb: string }[]; now(): string; pick(id: string): void };
 }
+
+/** The Layers menu's sections, like a map app's "map details"; a view not listed here goes in the last. */
+const LAYER_GROUPS: { title: string; ids: string[] }[] = [
+  { title: 'Getting around', ids: ['traffic', 'trafficBy', 'transit', 'parking'] },
+  { title: 'The city', ids: ['zones', 'density', 'income', 'desire'] },
+  { title: 'Living here', ids: ['services', 'leisure', 'utilities', 'pollution', 'pollutionBy', 'ground', 'noise'] },
+];
 
 export class SharedShell {
   private root = document.createElement('div');
@@ -91,6 +99,7 @@ export class SharedShell {
   private input: HTMLInputElement;
   private compass: HTMLElement;
   private dim: HTMLButtonElement;
+  private layerPop: HTMLElement;
   private me = { name: '', guest: true, players: 0 };
   private energy = { now: 0, max: 0, next: 0, at: 0 };
   /** The spot the card is about. */
@@ -128,6 +137,7 @@ export class SharedShell {
         <p class="sw-rules">Build on empty land; you can bulldoze only your own work. No hate, no slurs, no harassment.</p>
       </div>
       <div class="sw-card hidden" role="dialog"></div>
+      <div class="sw-layerpop hidden" role="dialog" aria-label="Layers"></div>
       <div class="sw-menu hidden"></div>`;
     document.body.appendChild(r);
     const $ = <T extends HTMLElement>(s: string) => r.querySelector<T>(s)!;
@@ -139,6 +149,7 @@ export class SharedShell {
     this.input = $<HTMLInputElement>('.sw-search input');
     this.compass = $('.sw-compass');
     this.dim = $<HTMLButtonElement>('.sw-dim');
+    this.layerPop = $('.sw-layerpop');
 
     $('.sw-build').addEventListener('click', () => this.toggleSheet());
     this.sheet.addEventListener('click', (e) => {
@@ -153,13 +164,18 @@ export class SharedShell {
       const c = d.view.renderer.domElement.getBoundingClientRect();
       d.view.zoomAt(b.dataset.z === 'in' ? 1 / 1.5 : 1.5, c.left + c.width / 2, c.top + c.height / 2);
     }));
-    $('.sw-layers').addEventListener('click', () => d.layers());
+    $('.sw-layers').addEventListener('click', () => this.toggleLayers());
+    this.layerPop.addEventListener('click', (e) => this.layerClick(e));
     this.energyEl.addEventListener('click', () => d.message(`Energy: ${this.energy.now} of ${this.energy.max}. Each edit uses some (a road 1 for every 100 m, zoning 1, a park 2, a bus route 3; bulldozing your own work is free), and one comes back every minute.${this.me.guest ? ' Sign in for a bigger bar.' : ''}`));
     $('.sw-me').addEventListener('click', (e) => { e.stopPropagation(); this.toggleMenu(); });
     document.addEventListener('click', (e) => {
       const t = e.target as HTMLElement;
       if (!t.closest('.sw-menu') && !t.closest('.sw-me')) $('.sw-menu').classList.add('hidden');
       if (!t.closest('.sw-top')) this.results.classList.add('hidden');
+      // (a tap on the map closes Layers in the pointerup below, so that dragging the map leaves it open)
+      // (the path, not closest(): a tile's click redraws the menu, so the tile is no longer in it by now)
+      const path = e.composedPath();
+      if (!path.includes(this.layerPop) && !t.closest('.sw-layers') && t !== d.view.renderer.domElement) this.hideLayers();
     });
 
     // Search: as you type, places to go.
@@ -185,6 +201,7 @@ export class SharedShell {
       down = null;
       if (!dn || dn.id !== e.pointerId || d.tools.tool !== 'inspect') return;
       if (Math.hypot(e.clientX - dn.x, e.clientY - dn.y) > 8 || performance.now() - dn.t > 600) return;
+      if (!this.layerPop.classList.contains('hidden')) { this.hideLayers(); return; }
       const p = d.view.pick(e.clientX, e.clientY);
       if (p) this.ask(p);
     });
@@ -192,16 +209,19 @@ export class SharedShell {
     this.card.addEventListener('click', (e) => this.cardClick(e));
     window.addEventListener('keydown', (e) => {
       if (e.key !== 'Escape') return;
-      if (!this.card.classList.contains('hidden')) this.hideCard();
+      if (!this.layerPop.classList.contains('hidden')) this.hideLayers();
+      else if (!this.card.classList.contains('hidden')) this.hideCard();
       else if (!this.sheet.classList.contains('hidden')) this.sheet.classList.add('hidden');
     });
 
     // The compass turns with the view, the 2D / 3D button says where it goes, the energy bar counts down, and the address bar follows the map.
     let lastUrl = '';
+    const layersBtn = $('.sw-layers');
     const tick = () => {
       this.compass.querySelector('svg')!.style.transform = `rotate(${(-d.view.yaw * 180) / Math.PI}deg)`;
       this.dim.textContent = d.view.pitch > (TILTED + FLAT) / 2 ? '3D' : '2D';
       this.drawEnergy();
+      layersBtn.classList.toggle('on', d.layers.now() !== 'none');
       if (d.tools.tool === 'inspect' && this.activeTool) { this.activeTool = null; this.toolbar.classList.add('hidden'); this.markTool(); }
     };
     setInterval(tick, 250);
@@ -247,11 +267,50 @@ export class SharedShell {
     this.energyEl.classList.toggle('low', e.now < 3);
   }
 
+  // ------------------------------------------------------------ layers
+
+  /** The Layers menu, like a map app's: a tile with a picture for each map view, and the map type (2D or 3D). A popover beside the button on a desktop, a bottom sheet on a phone. */
+  private toggleLayers(): void {
+    if (!this.layerPop.classList.contains('hidden')) { this.hideLayers(); return; }
+    this.hideCard();
+    this.sheet.classList.add('hidden');
+    this.drawLayers();
+    this.layerPop.classList.remove('hidden');
+    this.root.classList.add('layers-open');
+  }
+
+  private hideLayers(): void {
+    this.layerPop.classList.add('hidden');
+    this.root.classList.remove('layers-open');
+  }
+
+  /** `flat`: the map type being turned to (the tilt takes a moment). */
+  private drawLayers(flat = this.d.view.pitch > (TILTED + FLAT) / 2): void {
+    const views = this.d.layers.list().filter((v) => v.id !== 'none'), now = this.d.layers.now();
+    const groups = LAYER_GROUPS.map((g) => ({ title: g.title, views: g.ids.flatMap((id) => views.filter((v) => v.id === id)) }));
+    groups[groups.length - 1].views.push(...views.filter((v) => !LAYER_GROUPS.some((g) => g.ids.includes(v.id))));
+    const tile = (attr: string, id: string, name: string, on: boolean, blurb: string) =>
+      `<button type="button" ${attr} class="sw-tile${on ? ' on' : ''}" title="${esc(blurb)}" aria-pressed="${on}"><span class="sw-thumb">${layerThumb(id)}</span><b>${esc(name)}</b></button>`;
+    this.layerPop.innerHTML = `<div class="sw-grab"></div>
+      <div class="sw-lhead"><h3>Layers</h3><button type="button" class="sw-x" data-l="close" title="Close">×</button></div>
+      ${groups.filter((g) => g.views.length).map((g) => `<section><h4>${g.title}</h4><div class="sw-tiles">${g.views.map((v) => tile(`data-view="${v.id}"`, v.id, v.name, v.id === now, v.blurb)).join('')}</div></section>`).join('')}
+      <section><h4>Map type</h4><div class="sw-tiles">${tile('data-type="flat"', 'flat', '2D', flat, 'Straight down, like a paper map')}${tile('data-type="tilted"', 'tilted', '3D', !flat, 'Tilted, so the buildings stand up')}</div></section>`;
+  }
+
+  private layerClick(e: MouseEvent): void {
+    const b = (e.target as HTMLElement).closest<HTMLElement>('button');
+    if (!b) return;
+    if (b.dataset.l === 'close') { this.hideLayers(); return; }
+    // (a view's tile again turns it off, as on a map app)
+    if (b.dataset.view) { this.d.layers.pick(b.dataset.view === this.d.layers.now() ? 'none' : b.dataset.view); this.drawLayers(); }
+    else if (b.dataset.type) { this.d.view.tiltTo(b.dataset.type === 'flat' ? FLAT : TILTED); this.drawLayers(b.dataset.type === 'flat'); }
+  }
+
   // ------------------------------------------------------------ building
 
   private toggleSheet(): void {
     const open = this.sheet.classList.toggle('hidden') === false;
-    if (open) this.hideCard();
+    if (open) { this.hideCard(); this.hideLayers(); }
   }
 
   private pick(id: string): void {

@@ -310,6 +310,10 @@ export class Hud {
   private views(): typeof MAP_VIEWS {
     return MAP_VIEWS.filter((v) => !v.plots || !!this.world.plots);
   }
+  /** For the shared world's Layers menu (sharedShell.ts): the views there are, the one showing, and picking one. */
+  mapViews(): typeof MAP_VIEWS { return this.views(); }
+  get mapView(): MapView { return this.view; }
+  chooseView(v: MapView): void { this.pickView(v); }
   private nextView(): void {
     const vs = this.views();
     this.pickView(vs[(vs.findIndex((v) => v.id === this.view) + 1) % vs.length].id);

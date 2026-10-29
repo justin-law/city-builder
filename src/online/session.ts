@@ -16,6 +16,7 @@ import type { World } from '../world/world';
 import { Connection, Fleet } from './client';
 import type { FromServer, PlayerInfo } from './protocol';
 import { SharedShell } from '../ui/sharedShell';
+import type { MapView } from '../ui/towns';
 
 /** What the game hands over when it joins a shared region. */
 export interface Game {
@@ -231,7 +232,7 @@ export async function joinRegion(g: Game): Promise<void> {
           if (m.rules === 'shared') {
             shell ??= new SharedShell({
               world, view, tools, send: (x) => conn.send(x), message: (t, bad) => hud.onMessage(t, bad), signOut: () => hud.signOut?.(),
-              layers: () => document.getElementById('overlayBtn')?.click(),
+              layers: { list: () => hud.mapViews(), now: () => hud.mapView, pick: (v) => hud.chooseView(v as MapView) },
               upgrade: async (n, pw) => {
                 try {
                   const r = await (await fetch(`${api}/api/upgrade`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token, name: n, password: pw }) })).json() as { ok: boolean; error?: string };
