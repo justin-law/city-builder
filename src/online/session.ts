@@ -72,6 +72,9 @@ function signIn(g: Game, api: string): Promise<string> {
       <p class="tag" style="margin:10px 0 0;font-size:12px">${old ? 'Played before there were accounts? Create one in this browser and what you built moves to it. ' : ''}The rules: build anything, but no hate, no slurs, no harassment. <a href="/advanced">Advanced mode</a>: single player, every tool, your own map.</p>
     </form>`;
   const form = g.bootBody.querySelector('form')!, err = form.querySelector<HTMLElement>('.err')!;
+  // A link with ?name= (an invitation, say) fills in the name and opens the sign-in.
+  const named = g.params.get('name')?.trim().slice(0, 20);
+  if (named) { form.querySelector<HTMLInputElement>('input[name="name"]')!.value = named; form.querySelector('details')!.open = true; }
   return new Promise((resolve) => {
     form.addEventListener('submit', async (e) => {
       e.preventDefault();

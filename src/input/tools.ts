@@ -31,6 +31,7 @@ import { checkMovements } from '../net/movements';
 import type { View } from '../render/view';
 import { keyPan, keyTilt, PAN_KEYS, typingIn } from './keyPan';
 import { snapToRef } from './parallelSnap';
+import { FINGER_PX, fingerTarget, type TapAim } from './fingerTap';
 
 /** What P says as it steps through the graphics levels (see View.graphics). */
 const GRAPHICS_SAY = { high: 'Graphics: high (sharp, smooth edges)', medium: 'Graphics: medium (screen resolution)', low: 'Graphics: low (fastest: no shadows, plain scenery)' } as const;
@@ -53,6 +54,13 @@ const TILT_STEP = THREE.MathUtils.degToRad(6);
 const DRAG_DRAWS: ToolId[] = ['road', 'zone', 'fill', 'dig', 'raise', 'lower', 'district'];
 /** Tools that can take a box of things at once (see Tools.areaTool). */
 const AREA_TOOLS: ToolId[] = ['bulldoze', 'zone', 'signal', 'priority', 'stop'];
+/** What each tool that is tapped on something is aimed at, for a finger that lands just beside it (fingerPoint). */
+const TAP_AIM: Partial<Record<ToolId, TapAim>> = {
+  inspect: 'thing', bulldoze: 'thing',
+  signal: 'junction', priority: 'junction', stop: 'junction', roundabout: 'junction', bigRoundabout: 'junction',
+  addLane: 'road', removeLane: 'road', oneWay: 'road', subdivide: 'road', busRoute: 'road', tramRoute: 'road', stopAdd: 'road', stopRemove: 'road',
+};
+
 /** A box dragged on the screen, in pixels. */
 type Box = { x0: number; y0: number; x1: number; y1: number };
 /** The tools painted with a round brush: land and water, hills, trees and districts. */
@@ -903,7 +911,7 @@ export class Tools {
     if (d.button === 2) { this.cancel(); return; } // a right-click: stop drawing, or with nothing drawn, put the tool down
     if (d.button !== 0) return;
     const p = this.pickWorld(e.clientX, e.clientY);
-    if (p) this.click(p);
+    if (p) this.click(d.touch ? this.fingerPoint(p, e.clientX, e.clientY) : p);
   };
 
   private onKey = (e: KeyboardEvent) => {
@@ -946,6 +954,17 @@ export class Tools {
   };
 
   // ------------------------------------------------------------ picking
+
+  /**
+   * A finger's tap at screen (sx, sy), which picked p: the point on the junction, road or building just beside
+   * it that the tool in hand works on, if p itself missed (fingerTap.ts). Tools that place or draw keep p.
+   */
+  fingerPoint(p: V2, sx: number, sy: number): V2 {
+    const aim: TapAim | undefined = TAP_AIM[this.tool];
+    if (!aim) return p;
+    const a = this.view.pick(sx, sy, 0), b = this.view.pick(sx + FINGER_PX, sy, 0);
+    return a && b ? fingerTarget(this.world, p, Math.min(60, Math.hypot(b.x - a.x, b.y - a.y)), aim) : p;
+  }
 
   /**
    * The point on the map under a screen position. Roads run at several

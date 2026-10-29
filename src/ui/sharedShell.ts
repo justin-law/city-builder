@@ -203,7 +203,8 @@ export class SharedShell {
       if (Math.hypot(e.clientX - dn.x, e.clientY - dn.y) > 8 || performance.now() - dn.t > 600) return;
       if (!this.layerPop.classList.contains('hidden')) { this.hideLayers(); return; }
       const p = d.view.pick(e.clientX, e.clientY);
-      if (p) this.ask(p);
+      // (a finger just beside a road or a building means it: see fingerTap.ts)
+      if (p) this.ask(e.pointerType === 'touch' ? d.tools.fingerPoint(p, e.clientX, e.clientY) : p);
     });
     window.addEventListener('pointercancel', () => { fingers = 0; down = null; });
     this.card.addEventListener('click', (e) => this.cardClick(e));

@@ -1,6 +1,7 @@
 import { citizenName, residentKey, type CitizenInfo } from '../sim/citizens';
 import { POLICIES, POLICY_ORDER, type PolicyId } from '../world/districts';
 import { mapId } from '../world/maps';
+import { tapWords } from './touchWords';
 import { MODES, modeOf, vehiclePerDay, vehiclePrice, vehicleWord } from '../world/trams';
 import { GOOD_NAMES, GOODS, LOCAL_SUPPLY, PER_VISIT, RAW, REPORT, ROLES, WARES } from '../sim/supply';
 import { ZONE_ORDER, ZONES, type ZoneId } from '../world/zoning';
@@ -844,6 +845,7 @@ export class Hud {
     // (on a touchscreen, without the keyboard shortcuts: "Build (Enter)" is just "Build")
     const phone = window.matchMedia('(pointer: coarse), (max-width: 720px)').matches;
     if (phone) text = text.replace(/\s*\((?:Enter|Esc|Space|Shift[^)]*|Ctrl[^)]*|[A-Z]|\[ \])\)/g, '').replace(/ · [A-Z] (flips|toggles)/g, '');
+    if (window.matchMedia('(pointer: coarse)').matches) text = tapWords(text);
     this.wireToast(t);
     t.textContent = text;
     t.className = `show${error ? ' error' : ''}`;
@@ -1203,7 +1205,8 @@ export class Hud {
     this.renderLedger();
     this.renderDeals();
     if (this.fpsOn) $('perf').innerHTML = `<b>${Math.round(perf.fps)} fps</b> · slowest 1%: ${Math.round(perf.slowMs)} ms<span class="more"> · main ${perf.mainMs.toFixed(1)} ms · sim ${perf.simMs.toFixed(1)} ms · ${perf.calls} draws · ${(perf.tris / 1000).toFixed(0)}k tris</span>`;
-    $('draft').textContent = this.tools.draftInfo() ?? '';
+    const draft = this.tools.draftInfo() ?? '';
+    $('draft').textContent = window.matchMedia('(pointer: coarse)').matches ? tapWords(draft) : draft;
     this.inspect();
   }
 
