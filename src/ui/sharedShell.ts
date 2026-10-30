@@ -76,6 +76,9 @@ const ago = (t?: number) => {
   const s = (Date.now() - t) / 1000;
   return s < 90 ? 'just now' : s < 5400 ? `${Math.round(s / 60)} min ago` : s < 129600 ? `${Math.round(s / 3600)} h ago` : `${Math.round(s / 86400)} days ago`;
 };
+/** Offer blueprints (draft a plan, place it all at once: blueprint.ts) in the Build menu? Put away for now. */
+const BLUEPRINTS = false;
+
 const VERBS: Record<string, string> = { blueprint: 'built a blueprint', road: 'built a road', zone: 'zoned', place: 'made a park', bulldoze: 'bulldozed', route: 'opened a bus route', stop: 'changed a bus stop', bus: 'changed a bus route', lanes: 'changed the lanes', oneway: 'made a road one-way', control: 'changed a junction', rename: 'renamed a building' };
 
 export interface ShellDeps {
@@ -175,7 +178,7 @@ export class SharedShell {
         <p class="sw-bphead hidden"><b>Drafting a blueprint.</b> Draw roads, zones and buildings: nothing is built or spent until you place it.</p>
         <div class="sw-sbody"></div>
         <div class="sw-sfoot">
-        <button type="button" class="sw-row" data-t="bulldoze" data-nodraft><span class="sw-pic"><span class="sw-dot" style="background:#5f6b7d"><svg viewBox="0 0 24 24" class="line"><rect x="1.5" y="15" width="15" height="6" rx="3"/><path d="M3 15v-4.5h7.5L13 15"/><path d="M5 10.5V5h4.5l1 5.5"/><path d="M16.5 13.5H19"/><path d="M19 8.5l3.5 1v11.5H18"/></svg></span></span><span class="sw-itext"><b>Bulldoze</b><small>Take away something you made</small></span></button>
+        <button type="button" class="sw-row" data-t="bulldoze" data-nodraft><span class="sw-pic"><span class="sw-dot" style="background:#5f6b7d"><svg viewBox="0 0 24 24" class="line"><rect x="1.5" y="15" width="15" height="6" rx="3"/><path d="M3 15v-4.5h7.5L13 15"/><path d="M5 10.5V5h4.5l1 5.5"/><path d="M16.5 13.5H19"/><path d="M19 8.5l3.5 1v11.5H18"/></svg></span></span><span class="sw-itext"><b>Bulldoze</b></span></button>
         <button type="button" class="sw-bpopen"><svg viewBox="0 0 24 24" class="line"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M9 3v18M15 9v12"/></svg><span><b>Blueprint</b><small>Plan it first, then build it all at once</small></span></button>
         <p class="sw-rules">Build on empty land; you can bulldoze only your own work. No hate, no slurs, no harassment.</p>
         </div>
@@ -321,6 +324,8 @@ export class SharedShell {
       else if (!this.card.classList.contains('hidden')) this.hideCard();
       else if (!this.sheet.classList.contains('hidden') && !this.docked) this.hideSheet();
     });
+    // Blueprints are put away for now (Justin, 2026-10-30): the Build menu doesn't offer them. BLUEPRINTS brings them back.
+    r.classList.toggle('no-blueprints', !BLUEPRINTS);
     // A desktop: the Build menu docked open from the start (and as the window crosses into or out of desktop size).
     this.applyDock();
     this.dockMedia.addEventListener('change', () => this.applyDock());

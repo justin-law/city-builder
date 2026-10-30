@@ -151,6 +151,7 @@ body.shared #inspector, body.shared #claimBtn, body.shared #help, body.shared #a
  */
 #sw.docked .sw-sheet { left: var(--sw-l); right: auto; top: calc(128px + env(safe-area-inset-top)); bottom: auto; width: 360px; max-height: calc(100dvh - 144px - env(safe-area-inset-top) - env(safe-area-inset-bottom)); z-index: 27; }
 #sw.docked .sw-build { display: none; }
+#sw.no-blueprints .sw-bpopen, #sw.no-blueprints .sw-bp, #sw.no-blueprints .sw-bphead { display: none !important; }
 #sw.docked .sw-card { left: auto; right: calc(var(--sw-r) + 56px); top: calc(68px + env(safe-area-inset-top)); }
 #sw.docked .sw-toolbar, #sw.docked .sw-bopts { left: calc(var(--sw-l) + 376px + (100vw - var(--sw-l) - 376px - var(--sw-r) - 56px) / 2); max-width: calc(100vw - 376px - 120px); }
 #sw.docked .sw-energy { right: var(--sw-r); }
