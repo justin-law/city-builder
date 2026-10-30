@@ -4,7 +4,7 @@ import { hasAccess, ROAD_TYPES, stackError, type RoadTypeId } from '../net/roadT
 import { joinsRoads } from '../net/tieEnds';
 import { stackBlocked } from '../world/stackLinks';
 import { blocked, type BuildingKind, centreOf, handPlacedInWay, isTerminal, isUtility, KINDS } from '../world/buildings';
-import { bridgeCost, fmt, RATES, roadCost, tunnelCost } from '../world/economy';
+import { bridgeCost, fmt, roadCost, tunnelCost } from '../world/economy';
 import { INTERCHANGES, type InterchangeKind, type Plan } from '../world/interchange';
 import { planConnection } from '../world/autoInterchange';
 import { MAX_LEVEL } from '../config';
@@ -37,7 +37,6 @@ export type Command =
   | { t: 'subdivide'; p: V2 }
   | { t: 'lanes'; p: V2; d: 1 | -1 }
   | { t: 'oneway'; p: V2 }
-  | { t: 'control'; p: V2; control: 'signal' | 'priority' | 'stop' }
   | { t: 'roundabout'; p: V2; lanes?: 1 | 2 }
   | { t: 'interchange'; kind: InterchangeKind; p: V2; flip: boolean; scale: number; lanes?: 1 | 2 }
   /** Ramps worked out between the roads at these points (an experiment: world/autoInterchange.ts). */
@@ -326,24 +325,6 @@ export function applyCommand(w: World, cmd: Command): Result {
       const r = w.cycleOneWay(hit.seg.id);
       if ('error' in r) return no(r.error);
       return yes(r.text, r.undo);
-    }
-    case 'control': {
-      const j = w.junctionAt(cmd.p);
-      if (!j) return no('Click a junction where three or more roads meet');
-      if (net.segsAt(j.id).some((s) => s.type === 'ring')) return no('Roundabouts run themselves: entering traffic yields');
-      const cost = cmd.control === 'signal' && j.control !== 'signal' ? RATES.signals : 0;
-      const err = (plots.shared(j) ? null : plots.landError(j)) ?? short(cost);
-      if (err) return no(err);
-      const was = j.control;
-      w.setControl(j.id, cmd.control === 'stop' ? 'yield' : cmd.control);
-      plots.cash -= cost;
-      return yes(cmd.control === 'signal' ? `Traffic lights installed${price(cost)}.` : cmd.control === 'priority' ? 'Priority set: the bigger road goes first.' : 'All-way stop: everyone stops, then takes turns.', () => {
-        if (net.nodes.get(j.id) !== j) return 'That junction has been changed since.';
-        j.control = was;
-        net.version++;
-        plots.cash += cost;
-        return null;
-      });
     }
     case 'roundabout': {
       const j = w.junctionAt(cmd.p);

@@ -8,16 +8,12 @@ import { LEVEL_H } from '../config';
 import { endSlopes, hermite } from './grade';
 import { releaseAux } from './auxLanes';
 
-export type JunctionControl = 'auto' | 'yield' | 'priority' | 'signal';
-
 export interface RNode {
   id: number;
   x: number;
   y: number;
   /** Elevation level (0 = ground). */
   level: number;
-  /** Junction control chosen by the player (default auto). */
-  control?: JunctionControl;
 }
 
 /** A road segment: a cubic Bézier from node a to node b. One-way roads run a→b. */
@@ -91,7 +87,8 @@ export class RoadNetwork {
 
   static fromSnapshot(s: NetSnapshot): RoadNetwork {
     const n = new RoadNetwork();
-    for (const node of s.nodes) n.nodes.set(node.id, { ...node });
+    // (older saves kept a junction control a player had picked: control now follows the roads, see net/lanes)
+    for (const { control: _, ...node } of s.nodes as (RNode & { control?: unknown })[]) n.nodes.set(node.id, node);
     for (const seg of s.segs) n.segs.set(seg.id, { ...seg, c1: { ...seg.c1 }, c2: { ...seg.c2 } });
     n.nextId = Math.max(0, ...s.nodes.map((x) => x.id), ...s.segs.map((x) => x.id)) + 1;
     return n;

@@ -1,6 +1,6 @@
 import { ZONING_RULES, type ZoningRules } from './rules';
 import { bez, closest, curveIntersections, dist, offsetCubic, reverse, splitByTurn, tangent, right, type Cubic, type V2 } from '../net/geometry';
-import { RoadNetwork, type JunctionControl, type RNode, type RSeg } from '../net/network';
+import { RoadNetwork, type RNode, type RSeg } from '../net/network';
 import { hasAccess, MAX_DECKS, ROAD_TYPES, highwaySpacing, type RoadTypeId } from '../net/roadTypes';
 import { indexNet, sampleShape, segShape } from '../net/shape';
 import type { WorldData } from '../sim/traffic';
@@ -649,13 +649,6 @@ export class World {
       best = n; bd = d;
     }
     return best;
-  }
-
-  setControl(node: number, control: JunctionControl): void {
-    const n = this.net.nodes.get(node);
-    if (!n) return;
-    n.control = control;
-    this.net.version++;
   }
 
   /**

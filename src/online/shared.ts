@@ -115,7 +115,7 @@ export function energyCost(cmd: Command): number | null {
     case 'subdivide': return SHARED_SUBDIVIDE_COST;
     case 'stop': return cmd.add ? 1 : 0;
     case 'bus': return cmd.act === 'add' ? 1 : 0;
-    case 'lanes': case 'oneway': case 'control': return 1;
+    case 'lanes': case 'oneway': return 1;
     case 'bulldoze': case 'rename': return 0;
     default: return null;
   }
@@ -439,20 +439,6 @@ export function applyShared(w: World, cmd: Command, who: string, now = Date.now(
       return yes(name ? `Named ${name}.` : `${KINDS[b.kind].name}: its usual name again.`, () => {
         if (w.buildings.get(b.id) !== b) return 'It is already gone.';
         if (was) b.name = was; else delete b.name;
-        return null;
-      });
-    }
-    case 'control': {
-      const j = w.junctionAt(cmd.p);
-      if (!j) return no('Tap a junction where three or more roads meet');
-      if (net.segsAt(j.id).some((s) => !mayClear(w, s.owner, who))) return no('Only a junction where every road is yours can be changed.');
-      if (net.segsAt(j.id).some((s) => s.type === 'ring')) return no('Roundabouts run themselves: entering traffic yields');
-      const was = j.control;
-      w.setControl(j.id, cmd.control === 'stop' ? 'yield' : cmd.control);
-      return yes(cmd.control === 'signal' ? 'Traffic lights installed.' : cmd.control === 'priority' ? 'Priority set: the bigger road goes first.' : 'All-way stop: everyone stops, then takes turns.', () => {
-        if (net.nodes.get(j.id) !== j) return 'That junction has been changed since.';
-        j.control = was;
-        net.version++;
         return null;
       });
     }

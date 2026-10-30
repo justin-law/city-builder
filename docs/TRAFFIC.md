@@ -86,19 +86,32 @@ dead end cannot be made one-way. Homes on either side keep their driveways.
 
 ## 2. Junction control
 
-Every junction has a control, chosen automatically or by the player
-(Junctions tools, or the junction inspector).
+Every junction's control is automatic: it follows the roads that meet
+there (net/lanes.ts `junctionControl`), so building, upgrading or
+demolishing a road decides it again. Players don't pick it; to change a
+junction, rebuild it as a roundabout.
 
 | Control | Rule |
 |---|---|
-| Priority (default) | Each movement has a priority: road rank × 4 plus a turn bonus (right/straight 2, left 1, U-turn 0). A movement waits while a higher-priority conflicting car will arrive within 4 s (2 s for zip merges, 3 s for roundabout entries). Ranks: street 0, ramp 1, avenue 2, stroad 3, highway 5, ring 6 |
+| Priority | Each movement has a priority: approach rank × 4 plus a turn bonus (right/straight 2, left 1, U-turn 0). A movement waits while a higher-priority conflicting car will arrive within 4 s (2 s for zip merges, 3 s for roundabout entries). Road ranks: street 0, ramp 1, avenue 2, stroad 3, highway 5, ring 6; a street with 2+ lanes each way ranks above a narrower one, and of the top-ranked approaches the straightest pair ranks above the rest (a T of equal streets: the stem gives way) |
 | Traffic signals | Opposite approaches share a phase. Actuated: at least 7 s green, extended while cars keep arriving (2.5 s gap-out), at most 35 s when another phase is waiting; 3 s amber, 1.5 s all-red. Left turns on green yield to oncoming traffic |
 | All-way stop | Every car stops at the line, then first come, first served |
 | Roundabout | A one-lane, one-way ring (counter-clockwise). Ring traffic has the highest rank, so entries yield |
 
-Auto picks signals where three or more stroad approaches meet, and
-priority everywhere else; highway, ramp and ring junctions always use
-priority. Every control also keeps these rules:
+The rule ("arterial": an avenue, a stroad, or any road with 2+ lanes each way):
+
+| Roads meeting | Control |
+|---|---|
+| A dead end, or two roads joining | None |
+| Any highway or roundabout ring (merges, diverges, ring entries) | Priority |
+| Five or more | Signals |
+| Three or more arterial legs (two arterials crossing or meeting) | Signals |
+| A ramp ending on an arterial | Signals |
+| An arterial meeting smaller roads, or a ramp meeting streets | Priority |
+| Streets only, four legs | All-way stop |
+| Streets only, a T | Priority along the straight pair |
+
+Every control also keeps these rules:
 
 - **Conflicts:** a car never enters a connection that crosses one in use.
   For two paths merging into the same lane, only the last car on the other

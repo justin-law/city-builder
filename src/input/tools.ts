@@ -18,7 +18,7 @@ import { joinChunks } from '../render/meshBuilder';
 import type { World } from '../world/world';
 import { INTERCHANGES, type InterchangeKind, type PlannedRamp } from '../world/interchange';
 import { planConnection, type Connection } from '../world/autoInterchange'; // (connect: an experiment)
-import { bridgeCost, fmt, RATES, roadCost, tunnelCost } from '../world/economy';
+import { bridgeCost, fmt, roadCost, tunnelCost } from '../world/economy';
 import { BRIDGES, BRIDGE_ORDER, type BridgeChoice } from '../net/bridges';
 import { isWater, TERRAIN, waterSpans, wetShare } from '../world/water';
 import { fade, FULL_SHARE, reachOf } from '../world/living';
@@ -44,7 +44,8 @@ const ONLINE_MAX_ROAD = 2900;
 /** What P says as it steps through the graphics levels (see View.graphics). */
 const GRAPHICS_SAY = { high: 'Graphics: high (sharp, smooth edges)', medium: 'Graphics: medium (screen resolution)', low: 'Graphics: low (fastest: no shadows, plain scenery)' } as const;
 
-export type JunctionTool = 'signal' | 'priority' | 'stop' | 'roundabout' | 'bigRoundabout';
+/** Junction tools: rebuilding one as a roundabout. (Lights, priority and stops are not a tool: see net/lanes junctionControl.) */
+export type JunctionTool = 'roundabout' | 'bigRoundabout';
 /**
  * A draft line with its prices taken out, for a world without money: "151 m · 1 lane each way · $12k" becomes
  * "151 m · 1 lane each way"; "+ $40k to buy out 2 buildings" and "(after federal aid)" go with them.
@@ -62,9 +63,6 @@ export function noMoney(text: string): string {
 
 export type ToolId = 'inspect' | 'fill' | 'dig' | 'raise' | 'lower' | 'plant' | 'district' | 'road' | 'interchange' | 'connect' | 'busRoute' | 'tramRoute' | 'metroLine' | 'railLine' | 'stopAdd' | 'stopRemove' | 'addLane' | 'removeLane' | 'oneWay' | 'bulldoze' | 'subdivide' | 'zone' | 'claim' | JunctionTool | BuildingKind;
 export const JUNCTION_TOOLS: Record<JunctionTool, { label: string; title: string }> = {
-  signal: { label: 'Traffic lights', title: 'Click a junction: signals take turns by direction, timed to demand' },
-  priority: { label: 'Priority road', title: 'Click a junction: the bigger road goes first, side streets wait for a gap' },
-  stop: { label: 'All-way stop', title: 'Click a junction: everyone stops, then goes in turn' },
   roundabout: { label: 'Roundabout', title: 'Click a junction: replace it with a one-way ring. Entering traffic yields.' },
   bigRoundabout: { label: 'Large roundabout', title: 'Click a junction: a wider ring with two lanes. Drivers going further round use the inner lane; it needs more room, and buys out what is in the way.' },
 };
@@ -76,11 +74,11 @@ const TILT_STEP = THREE.MathUtils.degToRad(6);
 /** Tools that draw or paint as the mouse is dragged (with any other, a drag moves the map). */
 const DRAG_DRAWS: ToolId[] = ['road', 'zone', 'fill', 'dig', 'raise', 'lower', 'district'];
 /** Tools that can take a box of things at once (see Tools.areaTool). */
-const AREA_TOOLS: ToolId[] = ['bulldoze', 'zone', 'signal', 'priority', 'stop'];
+const AREA_TOOLS: ToolId[] = ['bulldoze', 'zone'];
 /** What each tool that is tapped on something is aimed at, for a finger that lands just beside it (fingerPoint). */
 const TAP_AIM: Partial<Record<ToolId, TapAim>> = {
   inspect: 'thing', bulldoze: 'thing',
-  signal: 'junction', priority: 'junction', stop: 'junction', roundabout: 'junction', bigRoundabout: 'junction',
+  roundabout: 'junction', bigRoundabout: 'junction',
   addLane: 'road', removeLane: 'road', oneWay: 'road', subdivide: 'road', busRoute: 'road', tramRoute: 'road', stopAdd: 'road', stopRemove: 'road',
 };
 
@@ -552,23 +550,6 @@ export class Tools {
     for (const n of t.nodes) this.marker(n, Math.max(0, n.level) * LEVEL_H, color, 12);
   }
 
-  /**
-   * Run fn as one edit: the world commits once at the end (one undo step), and the messages each piece
-   * would have shown are held back; returns the refusals.
-   */
-  private asOne(fn: () => void): string[] {
-    const w = this.world, ev = this.ev, say = ev.onMessage, refused: string[] = [];
-    let commits = 0;
-    w.commit = () => { commits++; };
-    ev.onMessage = (text, error) => { if (error) refused.push(text); };
-    try { fn(); } finally {
-      delete (w as { commit?: unknown }).commit; // (back to World's own)
-      ev.onMessage = say;
-    }
-    if (commits) w.commit();
-    return refused;
-  }
-
   private applyArea(b: Box): void {
     const t = this.areaTargets(b), w = this.world, net = w.net;
     if (this.tool === 'zone') {
@@ -580,14 +561,6 @@ export class Tools {
         for (const p of pts) this.paintZone(p);
       }
       this.endZoneStroke();
-      return;
-    }
-    if (isJunctionTool(this.tool)) {
-      if (!t.nodes.length) { this.ev.onMessage('No junctions in the box.', true); return; }
-      const before = t.nodes.map((n) => n.control);
-      const refused = this.asOne(() => { for (const n of t.nodes) this.applyJunction(n, this.tool as JunctionTool); });
-      const done = this.remote ? t.nodes.length : t.nodes.filter((n, k) => net.nodes.get(n.id)?.control !== before[k]).length;
-      this.ev.onMessage(done ? `${JUNCTION_TOOLS[this.tool as JunctionTool].label} at ${done} junction${done === 1 ? '' : 's'}.${refused.length ? ` ${refused[0]}` : ''}` : refused[0] ?? 'Those junctions already work that way.', !done);
       return;
     }
     // Bulldoze: everything in the box. Online, the server takes each piece in turn (and checks each).
@@ -1455,9 +1428,6 @@ export class Tools {
         this.ev.onMessage(`${INTERCHANGES[this.ixKind].name} built for $${fmt(price.build)}${gone ? `, ${gone} building${gone > 1 ? 's' : ''} taken ($${fmt(price.buyouts)})` : ''}. Connects ${mv.possible} of ${mv.total} movements${mv.missing.length ? `; missing ${mv.missing[0]}${mv.missing.length > 1 ? ` and ${mv.missing.length - 1} more` : ''}` : ''}.`);
         break;
       }
-      case 'signal':
-      case 'priority':
-      case 'stop':
       case 'roundabout':
       case 'bigRoundabout': {
         const j = w.junctionAt(p);
@@ -1541,7 +1511,6 @@ export class Tools {
         else { this.givingUp = -1; send({ t: 'unclaim', plot: k }); }
         return;
       }
-      case 'signal': case 'priority': case 'stop': send({ t: 'control', p, control: this.tool }); return;
       case 'inspect': case 'zone': case 'fill': case 'dig': case 'raise': case 'lower': case 'plant': case 'district': return; // painting happens on pointer down/move
       case 'roundabout': case 'bigRoundabout': send({ t: 'roundabout', p, lanes: this.tool === 'bigRoundabout' ? 2 : 1 }); return;
       case 'interchange': {
@@ -1623,32 +1592,21 @@ export class Tools {
     return null;
   }
 
-  /** Set a junction's control, or rebuild it as a roundabout. */
+  /** Rebuild a junction as a roundabout. */
   applyJunction(j: RNode, kind: JunctionTool): void {
     const w = this.world;
-    const ring = kind === 'roundabout' || kind === 'bigRoundabout', lanes = kind === 'bigRoundabout' ? 2 : 1;
-    if (this.remote) { this.remote(ring ? { t: 'roundabout', p: { x: j.x, y: j.y }, lanes } : { t: 'control', p: { x: j.x, y: j.y }, control: kind as 'signal' | 'priority' | 'stop' }); return; }
-    if (ring) {
-      const victims = w.roundaboutVictims(j.id, lanes), cost = roundaboutCost(lanes) + w.buyoutCost(victims);
-      const pay = w.economy.trySpend(cost, 'construction');
-      if (pay) { this.ev.onMessage(pay, true); return; }
-      const err = w.makeRoundabout(j.id, lanes);
-      if (err) { w.economy.cash += cost; w.economy.today.construction -= cost; } // refund
-      if (err) { this.ev.onMessage(err, true); return; }
-      if (this.selected?.node === j.id) this.selected = null;
-      this.ev.onInfo(null);
-      w.commit();
-      this.ev.onMessage(`${lanes === 2 ? 'Large roundabout' : 'Roundabout'} built ($${fmt(cost)}${victims.length ? ` with ${victims.length} building${victims.length > 1 ? 's' : ''} bought out` : ''}). Yield to traffic already on the ring.`);
-      return;
-    }
-    if (w.net.segsAt(j.id).some((s) => s.type === 'ring')) { this.ev.onMessage('Roundabouts run themselves: entering traffic yields', true); return; }
-    if (kind === 'signal' && j.control !== 'signal') {
-      const pay = w.economy.trySpend(RATES.signals, 'construction');
-      if (pay) { this.ev.onMessage(pay, true); return; }
-    }
-    w.setControl(j.id, kind === 'stop' ? 'yield' : kind);
+    const lanes = kind === 'bigRoundabout' ? 2 : 1;
+    if (this.remote) { this.remote({ t: 'roundabout', p: { x: j.x, y: j.y }, lanes }); return; }
+    const victims = w.roundaboutVictims(j.id, lanes), cost = roundaboutCost(lanes) + w.buyoutCost(victims);
+    const pay = w.economy.trySpend(cost, 'construction');
+    if (pay) { this.ev.onMessage(pay, true); return; }
+    const err = w.makeRoundabout(j.id, lanes);
+    if (err) { w.economy.cash += cost; w.economy.today.construction -= cost; } // refund
+    if (err) { this.ev.onMessage(err, true); return; }
+    if (this.selected?.node === j.id) this.selected = null;
+    this.ev.onInfo(null);
     w.commit();
-    this.ev.onMessage(kind === 'signal' ? 'Traffic lights installed. Red means wait, green means floor it.' : kind === 'priority' ? 'Priority set: the bigger road goes first.' : 'All-way stop: everyone stops, then takes turns.');
+    this.ev.onMessage(`${lanes === 2 ? 'Large roundabout' : 'Roundabout'} built ($${fmt(cost)}${victims.length ? ` with ${victims.length} building${victims.length > 1 ? 's' : ''} bought out` : ''}). Yield to traffic already on the ring.`);
   }
 
   // ------------------------------------------------------------ previews

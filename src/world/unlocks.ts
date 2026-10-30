@@ -4,7 +4,7 @@ import { TIERS } from './goals';
 /**
  * What a town has to grow into before it may use a tool. Every tool and every
  * command has a key ("road:highway", "ix:stack", "zone:res-high",
- * "place:megamart", "junction:signal"...); a key in the table opens at that
+ * "place:megamart", "junction:roundabout"...); a key in the table opens at that
  * tier. Keys not in the table are always open. Only new building is locked:
  * nothing a town already has is taken away.
  *
@@ -18,10 +18,10 @@ export type UnlockTable = Readonly<Record<string, Unlock>>;
 /**
  * What each tier opens, by tier name: the one place to change the pacing.
  * A town starts with streets, low-density homes, shops and industry,
- * priority junctions, stops and roundabouts, and terraforming.
+ * roundabouts, and terraforming. (Lights, priority and stops are not built: see net/lanes junctionControl.)
  */
 const BY_TIER: Record<string, string[]> = {
-  Hamlet: ['junction:signal', 'transit:bus'],
+  Hamlet: ['transit:bus'],
   Village: ['road:avenue', 'zone:res-med', 'zone:farm'],
   Suburb: ['road:stroad', 'road:highway', 'road:ramp', 'ix:diamond', 'connect', 'zone:office'],
   Town: ['transit:metro', 'zone:res-high', 'zone:com-high', 'ix:parclo', 'ix:cloverleaf', 'ix:trumpet', 'ix:stack'],
@@ -34,7 +34,7 @@ export const UNLOCKS: UnlockTable = Object.fromEntries(Object.entries(BY_TIER).f
   return keys.map((k) => [k, { tier }]);
 }));
 
-/** Road building in all its forms: road types (ramps included), interchanges, Connect, and junction controls. */
+/** Road building in all its forms: road types (ramps included), interchanges, Connect, and roundabouts. */
 export const isRoadKey = (k: string) => k.startsWith('road:') || k.startsWith('ix:') || k === 'connect' || k.startsWith('junction:');
 /**
  * Online, every kind of road is open from the start (a shared region needs its highways and interchanges
@@ -52,7 +52,6 @@ export function commandKey(cmd: Command): string | null {
     case 'zone': return cmd.zone ? `zone:${cmd.zone}` : null;
     case 'place': return `place:${cmd.kind}`;
     case 'subdivide': return 'place:subdivide';
-    case 'control': return `junction:${cmd.control}`;
     case 'roundabout': return cmd.lanes === 2 ? 'junction:bigRoundabout' : 'junction:roundabout';
     case 'route': return cmd.metro ? 'transit:metro' : 'transit:bus';
     case 'terrain': return 'terrain';
@@ -73,7 +72,7 @@ export function toolKey(tool: string, o: { road?: string; ix?: string; zone?: st
     case 'interchange': return `ix:${o.ix}`;
     case 'connect': return 'connect';
     case 'zone': return o.zone && o.zone !== 'none' ? `zone:${o.zone}` : null;
-    case 'signal': case 'priority': case 'stop': case 'roundabout': case 'bigRoundabout': return `junction:${tool}`;
+    case 'roundabout': case 'bigRoundabout': return `junction:${tool}`;
     case 'busRoute': return 'transit:bus';
     case 'metroLine': case 'railLine': return 'transit:metro';
     case 'fill': case 'dig': return 'terrain';

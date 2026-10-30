@@ -39,8 +39,8 @@ const STEPS: Step[] = [
     spots: ['[data-speed="32"]:not(.on)', 'phone:#topbar .time:not(.open) [data-speed].on:not([data-speed="32"])', '#demand'], done: (n, w) => n.homes >= w.homes + 3 },
   { title: 'Zone some shops', text: 'Put the clock back to normal speed if you like. Residents want somewhere to spend money: pick <b>Corner shops</b> (low-density commercial) in Zones and drag along the avenue. (One stroke zones about 200 m; keep dragging for more.) Empty frontage is best: if you rezone where homes already stand, they stay until developers buy them out for shops.',
     spots: [`${tray('zones')} [data-zone="com-low"]`, '#dock [data-cat="zones"]'], done: (n) => n.zones.has('com-low') || n.zones.has('com-med') || n.zones.has('com-high') },
-  { title: 'Control a junction', text: 'Where your street meets the avenue, cars take turns as best they can. Open <b>Junctions</b>, pick <b>Traffic lights</b>, and click that crossing.',
-    spots: [`${tray('junctions')} [data-tool="signal"]`, '#dock [data-cat="junctions"]'], done: (n, w) => n.signals > w.signals },
+  { title: 'Build a roundabout', text: 'Junctions run themselves: lights, priority or an all-way stop, decided by the roads that meet there. To change one, rebuild it: open <b>Junctions</b>, pick <b>Roundabout</b>, and click where your street meets the avenue.',
+    spots: [`${tray('junctions')} [data-tool="roundabout"]`, '#dock [data-cat="junctions"]'], done: (n, w) => n.signals > w.signals },
   { title: 'Run a bus', text: 'Open <b>Transit</b> and pick <b>Bus route</b>. Click three or four stops along your roads, then the first stop again to close the loop.',
     spots: [`${tray('transit')} [data-tool="busRoute"]`, '#dock [data-cat="transit"]'], done: (n, w) => n.routes > w.routes },
   { title: 'Connect the highway', text: 'The highway passes over the avenue without touching it. In <b>Roads</b> pick <b>Connect</b>, click the highway, click the avenue, then press <b>Build</b>.',
@@ -80,7 +80,6 @@ export class Tutorial {
       if (s.zones?.l) zones.add(s.zones.l);
       if (s.zones?.r) zones.add(s.zones.r);
     }
-    for (const n of w.net.nodes.values()) if (n.control === 'signal' || n.control === 'priority' || n.control === 'yield') signals++;
     for (const b of w.buildings.values()) if (b.households > 0) homes++;
     return { streets, homes, zones, signals, routes: w.routes.length, ramps, x: this.view.target.x, y: this.view.target.y, zoom: this.view.zoom };
   }

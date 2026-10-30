@@ -429,7 +429,7 @@ export class Hud {
     tile('transitTools', 'tool', 'metroLine', `<b>Subway</b><small>$${fmt(RATES.metroStation)} a station + tunnel</small>`, 'Click stations anywhere on land, then the first one again to close the loop. The trains run underground, out of the traffic, and people walk up to 800 m to a station: the way to take cars off the roads where homes and jobs are dense.');
     tile('transitTools', 'tool', 'railLine', `<b>Railway</b><small>$${fmt(RATES.railStation)} a station + track</small>`, 'Click stations anywhere, then the first one again to close the loop. Trains run on their own track above ground, carrying people (who walk up to 800 m to a station) and freight: a freight rail yard within 400 m of a station sends goods along the line, to the other yards on it, and off the map if a station stands near the edge (the main line).');
     tile('transitTools', 'tool', 'tramRoute', `<b>Tram line</b><small>$${fmt(RATES.tram)} a tram + track</small>`, 'Click stops along roads, then the first stop again to close the loop. Rails are laid in the road between stops. A tram carries three busloads, and people who would not take the bus will ride it.');
-    const jCost: Record<string, string> = { signal: `$${fmt(RATES.signals)}`, priority: 'free', stop: 'free', roundabout: `$${fmt(roundaboutCost(1))}`, bigRoundabout: `$${fmt(roundaboutCost(2))}` };
+    const jCost: Record<string, string> = { roundabout: `$${fmt(roundaboutCost(1))}`, bigRoundabout: `$${fmt(roundaboutCost(2))}` };
     for (const [id, t] of Object.entries(JUNCTION_TOOLS)) tile('junctionTools', 'tool', id, `<b>${t.label}</b><small>${jCost[id]}</small>`, t.title);
     // Zoning: paint road frontage; the city decides what gets built there.
     const ZONE_TILE: Partial<Record<ZoneId, string>> = { 'com-low': 'Corner shops', 'com-med': 'Shops &amp; offices', 'com-high': 'CBD' };
@@ -536,7 +536,7 @@ export class Hud {
       case 'inspect': return null;
       case 'road': case 'addLane': case 'removeLane': case 'oneWay': case 'interchange': case 'connect': return 'roads';
       case 'zone': case 'district': return 'zones';
-      case 'signal': case 'priority': case 'stop': case 'roundabout': case 'bigRoundabout': return 'junctions';
+      case 'roundabout': case 'bigRoundabout': return 'junctions';
       case 'busRoute': case 'tramRoute': case 'metroLine': case 'railLine': case 'stopAdd': case 'stopRemove': return 'transit';
       case 'fill': case 'dig': case 'raise': case 'lower': case 'plant': return 'terrain';
       case 'claim': return 'land';
@@ -1352,13 +1352,12 @@ export class Hud {
       const delay = ji !== undefined && this.jDelay ? this.jDelay[ji] : 0;
       const queue = ji !== undefined && this.jQueue ? this.jQueue[ji] : 0;
       const roads = segs.map((s) => ROAD_TYPES[s.type].name);
-      const want = n.control ?? 'auto';
       const btn = (id: string, text: string, on: boolean) => `<button data-control="${id}" class="${on ? 'on' : ''}">${text}</button>`;
       this.onInfo(`<h3>Junction</h3><p class="hint">${[...new Set(roads)].join(' × ')}</p>
-        <div class="row"><span>Control</span><b>${label}${want === 'auto' && !ring ? ' (auto)' : ''}</b></div>
+        <div class="row"><span>Control</span><b>${label}${ring ? '' : ' (automatic)'}</b></div>
         <div class="row"><span>Avg wait per car</span><b>${delay.toFixed(1)} s</b></div>
         <div class="row"><span>Cars waiting now</span><b>${Math.round(queue)}</b></div>
-        ${ring ? '' : `<div class="ctl">${btn('signal', 'Lights', want === 'signal')}${btn('priority', 'Priority', want === 'priority')}${btn('stop', 'Stop', want === 'yield')}${btn('roundabout', 'Roundabout', false)}${btn('bigRoundabout', 'Large', false)}</div>`}`);
+        ${ring ? '' : `<div class="ctl">${btn('roundabout', 'Roundabout', false)}${btn('bigRoundabout', 'Large', false)}</div>`}`);
     } else if (sel.seg !== undefined) {
       const s = w.net.segs.get(sel.seg);
       if (!s) { this.onInfo(null); return; }

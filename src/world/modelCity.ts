@@ -141,11 +141,7 @@ export function buildModelCity(w: World): V2 {
     const p = net.pointAt(s, 0.5), z = zoneOfAvenue(p.x - o.x, p.y - o.y);
     if (z) setZone(s, 0, z);
   }
-  // Signals where avenues cross: they carry the town's traffic, and lights share the junction fairly.
-  for (const n of net.nodes.values()) {
-    const avenues = [...net.segs.values()].filter((s) => (s.a === n.id || s.b === n.id) && s.type === 'avenue').length;
-    if (avenues >= 3 && Math.abs(n.x - o.x) <= HALF + 1 && Math.abs(n.y - o.y) <= HALF + 1) n.control = 'signal';
-  }
+  // (where avenues cross, lights come by themselves: see net/lanes junctionControl)
 
   // Trams along the two central avenues, buses round the outer ones and out to the industrial park.
   w.addRoute([P(-900, 0), P(-450, 0), P(0, 0), P(450, 0), P(900, 0)], 4, true);

@@ -95,7 +95,6 @@ describe('unlocks', () => {
     expect(commandKey({ t: 'subdivide', p: { x: 0, y: 0 } })).toBe(toolKey('subdivide'));
     expect(commandKey({ t: 'zone', p: { x: 0, y: 0 }, zone: 'res-high' })).toBe(tileKey({ zone: 'res-high' }));
     expect(commandKey({ t: 'roundabout', p: { x: 0, y: 0 }, lanes: 2 })).toBe(toolKey('bigRoundabout'));
-    expect(commandKey({ t: 'control', p: { x: 0, y: 0 }, control: 'signal' })).toBe(toolKey('signal'));
     expect(commandKey({ t: 'route', stops: [] })).toBe(toolKey('busRoute'));
     // Never locked: land, bulldozing, unzoning, inspecting.
     expect(commandKey({ t: 'claim', plot: 0 })).toBeNull();
@@ -109,7 +108,7 @@ describe('unlocks', () => {
     const exists = (k: string) => {
       const [kind, id = ''] = k.split(':');
       return kind === 'road' ? id in ROAD_TYPES : kind === 'ix' ? id in INTERCHANGES : kind === 'zone' ? id in ZONES : kind === 'place' ? id in KINDS
-        : ['junction:signal', 'junction:priority', 'junction:stop', 'junction:roundabout', 'junction:bigRoundabout', 'transit:bus', 'transit:metro', 'connect', 'terrain', 'lanes', 'oneway'].includes(k);
+        : ['junction:roundabout', 'junction:bigRoundabout', 'transit:bus', 'transit:metro', 'connect', 'terrain', 'lanes', 'oneway'].includes(k);
     };
     for (const [k, u] of Object.entries(UNLOCKS)) { expect(exists(k), k).toBe(true); expect(u.tier).toBeGreaterThan(0); expect(u.tier).toBeLessThan(TIERS.length); }
     expect(TIERS.at(-1)!.name).toBe('Metropolis');
@@ -172,7 +171,7 @@ describe('unlocks', () => {
     const { w, run } = annsTown();
     w.unlocks = ONLINE_UNLOCKS; // (as the server sets it)
     expect(Object.keys(ONLINE_UNLOCKS).some(isRoadKey)).toBe(false);
-    for (const k of ['road:avenue', 'road:stroad', 'road:highway', 'road:ramp', 'ix:diamond', 'ix:stack', 'connect', 'junction:signal']) expect(w.lockedFor('ann', k), k).toBeNull();
+    for (const k of ['road:avenue', 'road:stroad', 'road:highway', 'road:ramp', 'ix:diamond', 'ix:stack', 'connect', 'junction:roundabout']) expect(w.lockedFor('ann', k), k).toBeNull();
     expect(run({ t: 'road', c: straight({ x: -3980, y: 150 }, { x: -3520, y: 150 }), type: 'avenue', level: 0, bridge: 'auto' }).ok).toBe(true);
     expect(w.lockedFor('ann', 'zone:res-med')).toMatch(/Village/);
     expect(w.lockedFor('ann', 'transit:bus')).toMatch(/Hamlet/);

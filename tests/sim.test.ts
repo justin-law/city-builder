@@ -220,9 +220,12 @@ describe('world rebuilds', () => {
     sim.gameTime = 7 * 3600;
     for (let k = 0; k < 6000 && sim.stats().driving < 4; k++) sim.step();
     const before = sim.stats().driving;
+    // (upgrading the roads that meet there to avenues brings the lights: see net/lanes junctionControl)
     const j = [...net.nodes.values()].find((n) => net.segsAt(n.id).length >= 3)!;
-    j.control = 'signal';
+    expect(sim.g.junctions.find((x) => x.node === j.id)!.control).not.toBe('signal');
+    for (const s of net.segsAt(j.id)) { s.type = 'avenue'; s.lanes = 2; }
     sim.setWorld({ ...toWorld(net, buildings), netVersion: 2 });
+    expect(sim.g.junctions.find((x) => x.node === j.id)!.control).toBe('signal');
     expect(sim.stats().driving).toBe(before);
     for (let k = 0; k < 600; k++) sim.step();
     for (let i = 0; i < sim.n; i++) expect(Number.isFinite(sim.s[i])).toBe(true);

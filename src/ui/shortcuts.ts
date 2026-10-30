@@ -9,7 +9,7 @@ type Key = { keys: string; what: string; tools?: ToolId[] };
 const DRAWING: ToolId[] = ['road'];
 const IX: ToolId[] = ['interchange', 'connect'];
 const TERRAIN: ToolId[] = ['fill', 'dig'];
-const AREA: ToolId[] = ['bulldoze', 'zone', 'signal', 'priority', 'stop'];
+const AREA: ToolId[] = ['bulldoze', 'zone'];
 
 const GROUPS: { name: string; keys: Key[] }[] = [
   { name: 'Map', keys: [
