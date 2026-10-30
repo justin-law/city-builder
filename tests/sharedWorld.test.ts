@@ -64,7 +64,7 @@ describe('the shared world', () => {
   it('keeps hand-placed buildings and the buildings along a road to their makers', () => {
     const w = sharedWorld();
     run(w, 'ann', road(-3750, 0, -3750, 300));
-    expect(run(w, 'ann', { t: 'place', kind: 'megamart', p: { x: -3725, y: 150 } }).text).toMatch(/parks/);
+    expect(run(w, 'ann', { t: 'place', kind: 'airport', p: { x: -3725, y: 150 } }).text).toMatch(/does not place that/);
     const before = new Set(w.buildings.keys());
     expect(run(w, 'bob', { t: 'place', kind: 'park', p: { x: -3725, y: 150 } }).ok).toBe(true);
     const park = [...w.buildings.values()].find((b) => !before.has(b.id))!;

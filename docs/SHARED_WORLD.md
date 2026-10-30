@@ -13,14 +13,18 @@ Single-player with every tool lives at **/advanced**.
 - **What you can build** (`SHARED_ROADS`, `SHARED_ZONES` and `SHARED_PLACE_COST` in `src/online/shared.ts`, which
   the Build menu reads too): streets and avenues; every zone (homes, shops and offices at low, medium and high
   density, industry, farms), with no tiers to grow through; services (police, fire, hospitals, schools, a college,
-  a cemetery), utilities (power, wind, solar, hydro, water, sewage, landfill, recycling, incinerator), parks and
-  sports fields; bus routes; Bulldoze. The server refuses everything else. Roads go on the ground, up to 400 m an action.
+  a cemetery), utilities (power, wind, solar, hydro, water, sewage, landfill, recycling, incinerator), leisure
+  (parks, sports fields, cinemas, amusement parks, stadiums) and parking; single homes, shops, offices and industry
+  placed by hand, on empty land beside a street (they also grow by themselves on zoned streets); bus routes;
+  Bulldoze. Not ports, rail yards or airports. The server refuses everything else. Roads go on the ground, up to 400 m an action.
 - **Energy, not money.** A bar of 100 points for an account and 50 for a guest, full to start with, one point back a
   minute (`ENERGY` in `src/online/shared.ts`: the size and the starting amount are set separately).
-  A road costs 1 per 100 m, zoning 1, a bus route 3; a place by its size, from a park (2) and a sports field (3)
-  through a police or fire station, primary school, cemetery or wind farm (4), a school, solar farm, waterworks, sewage
-  plant, landfill or recycling centre (6), a hospital, dam or incinerator (8) to a college or power plant (10);
-  bulldozing your own work is free; undo gives the energy back. The bar is kept in the server's memory (a restart fills everyone's).
+  A road costs 1 per 100 m, zoning 1, a bus route 3; a building by its size (`SHARED_PLACE_COST`): a house,
+  corner store, park or car park 2; rowhouses, shops, fast food, a gas station, a small office or a sports field 3;
+  a walk-up, police or fire station, primary school, cemetery or wind farm 4; a strip mall, cinema, parking garage,
+  mine or logging camp 5; apartments, an office block, factory, warehouse, school, solar farm, waterworks, sewage
+  plant, landfill or recycling centre 6; a tower, big-box store, data center, hospital, dam or incinerator 8;
+  a college or power plant 10; an amusement park 12; a stadium 15. Bulldozing your own work is free; undo gives the energy back. The bar is kept in the server's memory (a restart fills everyone's).
 - Old plot-era towns: roads keep their builder (`RSeg.owner`), so their players can still bulldoze them and the
   buildings the city grew along them. Who held which plot is kept in the save, unused.
 

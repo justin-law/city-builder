@@ -36,14 +36,20 @@ export const SHARED_ROADS: RoadTypeId[] = ['street', 'avenue'];
 /** The zones it paints: every density of homes, shops and offices, industry and farms. */
 export const SHARED_ZONES: ZoneId[] = [...ZONE_ORDER];
 /**
- * What may be placed by hand, and the energy each takes: the bigger the place, the more. The services and
- * utilities a growing city needs, and parks; homes, shops and jobs grow on zoned streets instead. One list for
- * the Build menu (ui/buildMenu.ts) and the server.
+ * What may be placed by hand, and the energy each takes: the bigger the place, the more. Services, utilities,
+ * leisure and parking, and single homes, shops, offices and industry (which also grow by themselves on zoned
+ * streets). Not ports, rail yards or airports: transit stays as it is. One list for the Build menu
+ * (ui/buildMenu.ts) and the server.
  */
 export const SHARED_PLACE_COST: Partial<Record<BuildingKind, number>> = {
-  park: 2, sportsfield: 3,
   police: 4, fire: 4, primary: 4, cemetery: 4, school: 6, hospital: 8, college: 10,
   wind: 4, solar: 6, waterworks: 6, sewage: 6, landfill: 6, recycling: 6, hydro: 8, incinerator: 8, power: 10,
+  park: 2, sportsfield: 3, cinema: 5, amusement: 12, stadium: 15,
+  parking: 2, parkinglarge: 3, garage: 5,
+  house: 2, rowhouse: 3, walkup: 4, apartments: 6,
+  storefront: 2, shops: 3, burger: 3, gas: 3, strip: 5, megamart: 8,
+  smalloffice: 3, office: 6, tower: 8,
+  mine: 5, forestry: 5, factory: 6, warehouse: 6, datacenter: 8,
 };
 /** What may be placed by hand (SHARED_PLACE_COST's kinds). */
 export const SHARED_PLACE = Object.keys(SHARED_PLACE_COST) as BuildingKind[];
@@ -213,7 +219,7 @@ export function applyShared(w: World, cmd: Command, who: string, now = Date.now(
       });
     }
     case 'place': {
-      if (!SHARED_PLACE.includes(cmd.kind)) return no('In the shared world you place services, utilities and parks. Zone streets for homes, shops and jobs, and the city builds them.');
+      if (!SHARED_PLACE.includes(cmd.kind)) return no('The shared world does not place that by hand.');
       const plan = w.planAt(cmd.kind, cmd.p, Number.isFinite(cmd.seed) ? Math.abs(cmd.seed! | 0) : undefined, true, 'medium');
       if (!plan) return no('Must face a street, avenue or stroad');
       if (!plan.ok) return no(plan.why ?? 'Blocked by a road or another lot');

@@ -58,10 +58,29 @@ describe('building in the shared world', () => {
     expect(run(w, 'ann', { t: 'bulldoze', p: at }).ok).toBe(true);
   });
 
-  it('still refuses what grows by itself, or is too big', () => {
+  it('places single homes, shops, offices, industry and attractions by hand, on empty land', () => {
+    const w = sharedWorld();
+    const kinds: BuildingKind[] = ['house', 'apartments', 'storefront', 'megamart', 'smalloffice', 'tower', 'factory', 'cinema', 'garage'];
+    kinds.forEach((kind, k) => {
+      const x = -3750 + k * 200;
+      expect(run(w, 'ann', road(x, -100, x, 300)).ok).toBe(true);
+      const r = run(w, 'ann', { t: 'place', kind, p: { x: x + 40, y: 100 } });
+      expect(r.ok, `${kind}: ${r.text}`).toBe(true);
+      expect([...w.buildings.values()].some((o) => o.kind === kind && o.owner === 'ann')).toBe(true);
+    });
+    // A stadium, out on its own (its lot is deep: the tap goes further back from the street).
+    const v = sharedWorld();
+    expect(run(v, 'ann', road(-3750, -200, -3750, 180)).ok).toBe(true);
+    expect(run(v, 'ann', { t: 'place', kind: 'stadium', p: { x: -3650, y: 0 } }).ok).toBe(true);
+    // (not on top of something already there)
+    const tower = [...w.buildings.values()].find((o) => o.kind === 'tower' && o.owner === 'ann')!;
+    expect(run(w, 'bob', { t: 'place', kind: 'house', p: centreOf(tower) }).ok).toBe(false);
+  });
+
+  it('still refuses the transit terminals', () => {
     const w = sharedWorld();
     run(w, 'ann', road(-3750, 0, -3750, 300));
-    for (const kind of ['house', 'tower', 'airport', 'stadium'] as BuildingKind[]) {
+    for (const kind of ['airport', 'seaport', 'railyard'] as BuildingKind[]) {
       expect(SHARED_PLACE).not.toContain(kind);
       expect(energyCost({ t: 'place', kind, p: { x: -3710, y: 150 } })).toBeNull();
       expect(run(w, 'ann', { t: 'place', kind, p: { x: -3710, y: 150 } }).ok).toBe(false);
@@ -74,6 +93,9 @@ describe('building in the shared world', () => {
     expect(cost('fire')!).toBeLessThan(cost('hospital')!);
     expect(cost('wind')!).toBeLessThan(cost('power')!);
     expect(cost('primary')!).toBeLessThan(cost('college')!);
+    expect(cost('house')!).toBeLessThan(cost('apartments')!);
+    expect(cost('smalloffice')!).toBeLessThan(cost('tower')!);
+    expect(cost('cinema')!).toBeLessThan(cost('stadium')!);
     for (const kind of SHARED_PLACE) expect(SHARED_PLACE_COST[kind]).toBeGreaterThan(0);
   });
 });
