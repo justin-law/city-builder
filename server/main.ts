@@ -899,13 +899,14 @@ function whereInfo(x: number, y: number): { label: string; by: string } {
 }
 
 /**
- * Who is building now: the edits of the last ten minutes, from the action log. The busiest 300 m square, and
- * per player how many builders are within 1.5 km of where they are looking.
+ * Who is building now: the edits of the last ten minutes by everyone but this player, from the action log. The
+ * busiest 300 m square, and how many builders are within 1.5 km of where they are looking.
  */
 function activityFor(c: Client): Extract<FromServer, { type: 'activity' }> {
   const since = Date.now() - 10 * 60_000, A = moderation.actions, who = new Set<string>(), cells = new Map<string, { x: number; y: number; n: number; by: Map<string, number> }>();
   for (let i = A.length - 1; i >= 0 && A[i].at >= since; i--) {
     const a = A[i];
+    if (a.who === c.id) continue; // (other people building: your own work is no news to you)
     who.add(a.who);
     const k = `${Math.floor(a.x / 300)},${Math.floor(a.y / 300)}`;
     const cell = cells.get(k) ?? cells.set(k, { x: Math.floor(a.x / 300) * 300 + 150, y: Math.floor(a.y / 300) * 300 + 150, n: 0, by: new Map() }).get(k)!;
@@ -914,7 +915,7 @@ function activityFor(c: Client): Extract<FromServer, { type: 'activity' }> {
   }
   const hot = [...cells.values()].sort((a, b) => b.n - a.n)[0];
   const v = c.view, cx = v ? (v.x0 + v.x1) / 2 : DOWNTOWN.x, cy = v ? (v.y0 + v.y1) / 2 : DOWNTOWN.y, near = new Set<string>();
-  for (let i = A.length - 1; i >= 0 && A[i].at >= since; i--) if (Math.hypot(A[i].x - cx, A[i].y - cy) < 1500) near.add(A[i].who);
+  for (let i = A.length - 1; i >= 0 && A[i].at >= since; i--) if (A[i].who !== c.id && Math.hypot(A[i].x - cx, A[i].y - cy) < 1500) near.add(A[i].who);
   const top = hot ? [...hot.by].sort((a, b) => b[1] - a[1])[0][0] : '';
   return { type: 'activity', builders: who.size, near: near.size, ...(hot ? { hot: { x: hot.x, y: hot.y, n: hot.n, name: nameOf(top) } } : {}) };
 }
