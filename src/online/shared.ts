@@ -5,8 +5,9 @@ import type { RSeg } from '../net/network';
 import { joinsRoads } from '../net/tieEnds';
 import { blocked, centreOf, handPlacedInWay, KINDS, type Building, type BuildingKind } from '../world/buildings';
 import { alongRoads } from '../world/overlaps';
-import { MODES, modeOf, openLine, stationSite, transitRoad, vehicleWord } from '../world/trams';
-import type { World } from '../world/world';
+import { MODES, modeOf, openLine, stationSite, transitRoad, vehicleWord, type Mode } from '../world/trams';
+import type { RoadNetwork } from '../net/network';
+import type { BusRoute, World } from '../world/world';
 import { setZone, zoneable, zoneNote, zoneOf, ZONE_ORDER, ZONES, zoneStretch, type ZoneId } from '../world/zoning';
 import { SIZES, sizesOf, type SizeId } from '../world/sizes';
 import { applyBlueprint } from './blueprint';
@@ -64,6 +65,10 @@ export const SHARED_PLACE = Object.keys(SHARED_PLACE_COST) as BuildingKind[];
 export const SHARED_MAX_ROAD = 400;
 /** Lines (bus, tram, subway and railway) one player may run. */
 export const SHARED_MAX_ROUTES = 6;
+/** The most vehicles a line runs in the shared world. */
+export const SHARED_MAX_VEHICLES = 8;
+/** The vehicles a new line through these stops starts with: what the draft says, and what the server opens it with. */
+export const lineVehicles = (stops: V2[], mode: Mode, net?: RoadNetwork) => Math.min(SHARED_MAX_VEHICLES, openLine(stops, mode, net).vehicles);
 
 const no = (text: string): Result => ({ ok: false, text });
 const yes = (text: string, undo?: () => string | null): Result => ({ ok: true, text, undo });
@@ -148,6 +153,35 @@ export function ownsBuilding(w: World, b: Building, who: string): boolean {
   if (b.owner) return b.owner === who;
   const s = b.access ? w.net.segs.get(b.access.seg) : undefined;
   return !!s && s.owner === who;
+}
+
+/**
+ * Why `who` can't change this line (stops, vehicles, discontinuing it), or null if they may: as for bulldozing
+ * (mayClear), their own, and signed in, a guest's.
+ */
+export function lineLock(w: World, r: BusRoute, who: string): string | null {
+  if (mayClear(w, r.owner, who)) return null;
+  if (!r.owner) return 'This line was here from the start: nobody may change it.';
+  return w.plots?.isGuest(r.owner) ? "A guest opened this line. Sign in to change a guest's line." : 'Only the player who opened this line can change it.';
+}
+
+/**
+ * The line a tap at p is about: one with a stop within 20 m (a finger's width), or else a railway whose track (a
+ * straight leg from station to station, above ground) runs within 12 m.
+ */
+export function lineAt(w: World, p: V2): BusRoute | undefined {
+  const near = (a: V2, b: V2) => {
+    const dx = b.x - a.x, dy = b.y - a.y, t = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / (dx * dx + dy * dy || 1)));
+    return Math.hypot(a.x + dx * t - p.x, a.y + dy * t - p.y);
+  };
+  return w.routes.find((r) => r.stops.some((s) => Math.hypot(s.x - p.x, s.y - p.y) < 20))
+    ?? w.routes.find((r) => r.rail && r.stops.some((s, k) => !r.under?.includes(k) && near(s, r.stops[(k + 1) % r.stops.length]) < 12));
+}
+
+/** A line as its place card shows it (protocol.ts LineInfo). */
+export function lineInfo(w: World, r: BusRoute, who: string) {
+  const why = lineLock(w, r, who);
+  return { id: r.id, name: r.name, color: r.color, mode: modeOf(r), stops: r.stops.length, vehicles: r.buses, max: SHARED_MAX_VEHICLES, edit: !why, ...(why ? { why } : {}) };
 }
 
 /** The side key (l / r) of a zoning side (1 = right of a→b, -1 = left). */
@@ -379,7 +413,7 @@ export function applyShared(w: World, cmd: Command, who: string, now = Date.now(
         if (!hit) return no(`${mode === 'tram' ? 'Tram' : 'Bus'} stops go on streets, avenues and stroads`);
         stops.push(hit.pt);
       }
-      const buses = mode === 'bus' ? Math.max(1, Math.min(6, Math.round(stops.length / 2))) : openLine(stops, mode, net).vehicles;
+      const buses = lineVehicles(stops, mode, net);
       const r = w.addRoute(stops, buses, mode === 'tram', metro, rail);
       r.owner = who;
       return yes(`${r.name} opened: ${stops.length} ${MODES[mode].stop}s, ${buses} ${vehicleWord(mode, buses)}.`, () => {
@@ -391,25 +425,33 @@ export function applyShared(w: World, cmd: Command, who: string, now = Date.now(
     case 'stop': case 'bus': {
       const r = w.routes.find((x) => x.id === cmd.route);
       if (!r) return no('No such route.');
-      if (!mayClear(w, r.owner, who)) return no('That route belongs to another player.');
+      const lock = lineLock(w, r, who);
+      if (lock) return no(lock);
+      const mode = modeOf(r), m = MODES[mode];
       if (cmd.t === 'stop') {
         if (!finite(cmd.p)) return no('Tap a road.');
         const was = r.stops, err = w.editStop(r, cmd.p, !!cmd.add);
         if (err) return no(err);
-        return yes(`${r.name}: ${r.stops.length} stops now.`, () => { if (!w.routes.includes(r)) return 'That route is already gone.'; r.stops = was; return null; });
+        return yes(`${r.name}: ${r.stops.length} ${m.stop}s now.`, () => { if (!w.routes.includes(r)) return 'That route is already gone.'; r.stops = was; return null; });
       }
       if (cmd.act === 'add') {
-        if (r.buses >= 8) return no(`${r.name} has 8 buses, the most a route runs here.`);
+        if (r.buses >= SHARED_MAX_VEHICLES) return no(`${r.name} has ${SHARED_MAX_VEHICLES} ${m.many}, the most a line runs here.`);
         r.buses++;
-        return yes(`${r.name}: ${r.buses} buses now.`, () => { if (!w.routes.includes(r) || r.buses <= 1) return 'That route has changed since.'; r.buses--; return null; });
+        return yes(`${r.name}: ${r.buses} ${vehicleWord(mode, r.buses)} now.`, () => { if (!w.routes.includes(r) || r.buses <= 1) return 'That route has changed since.'; r.buses--; return null; });
       }
       if (cmd.act === 'remove') {
-        if (r.buses <= 1) return no('A route needs at least one bus.');
+        if (r.buses <= 1) return no(`A ${m.line} needs at least one ${m.one}. Discontinue it instead.`);
         r.buses--;
-        return yes(`${r.name}: ${r.buses} buses now.`);
+        return yes(`${r.name}: ${r.buses} ${vehicleWord(mode, r.buses)} now.`, () => { if (!w.routes.includes(r) || r.buses >= SHARED_MAX_VEHICLES) return 'That route has changed since.'; r.buses++; return null; });
       }
+      if (cmd.act !== 'delete') return no('No such change.');
+      const k = w.routes.indexOf(r);
       w.removeRoute(r.id);
-      return yes(`${r.name} discontinued.`);
+      return yes(`${r.name} discontinued.`, () => {
+        if (w.routes.includes(r)) return null;
+        w.routes.splice(Math.min(k, w.routes.length), 0, r);
+        return null;
+      });
     }
     case 'lanes': case 'oneway': {
       const hit = net.nearestSeg(cmd.p, 6);

@@ -199,6 +199,20 @@ body:has(#sw.docked) #act #cancelBtn { display: none !important; } /* (the tool 
 #sw .sw-renameform input { flex: 1; min-width: 0; height: 36px; padding: 0 10px; border: 1px solid #d6dbe2; border-radius: 8px; font: inherit; }
 #sw .sw-renameform button { height: 36px; padding: 0 16px; border: 0; border-radius: 18px; background: var(--sw-blue); color: #fff; font-weight: 600; }
 #sw .sw-renameform p { margin: 6px 0 0; font-size: 13px; color: var(--sw-muted); }
+/* A transit line's card: its vehicles (− and + either side of the count), its stops, and Discontinue (asks first). Finger-sized everywhere. */
+#sw .sw-card .sw-swatch { display: inline-block; width: 14px; height: 14px; margin-right: 8px; border-radius: 4px; vertical-align: 1px; }
+#sw .sw-stepper { display: flex; align-items: center; gap: 12px; margin-top: 14px; }
+#sw .sw-stepper button { flex: none; width: 44px; height: 44px; padding: 0; border: 1px solid #d6dbe2; border-radius: 50%; background: #fff; font-size: 24px; line-height: 1; color: var(--sw-blue); }
+#sw .sw-stepper span { flex: 1; text-align: center; font-size: 15px; }
+#sw .sw-stepper b { font-size: 22px; font-weight: 600; }
+#sw .sw-line .sw-acts button { height: 44px; border-radius: 22px; }
+#sw .sw-stepper button:disabled, #sw .sw-acts button:disabled { color: #b4bac4; border-color: #e4e7ec; }
+#sw .sw-acts .sw-danger { color: #c5432f; }
+#sw .sw-confirm { margin-top: 12px; padding: 12px; border-radius: 12px; background: #fdf1ef; }
+#sw .sw-confirm p { margin: 0 0 10px; font-size: 14px; }
+#sw .sw-confirm .sw-acts { margin-top: 0; }
+#sw .sw-confirm .sw-yes { border-color: #c5432f; background: #c5432f; color: #fff; }
+#sw .sw-why { margin: 12px 0 0; font-size: 14px; color: var(--sw-muted); }
 #sw .sw-reportform { margin-top: 12px; padding: 12px; border-radius: 12px; background: #fbf3f1; }
 #sw .sw-reportform p { margin: 0 0 8px; font-size: 14px; }
 #sw .sw-chips { display: grid; gap: 4px; margin-bottom: 8px; font-size: 14px; }

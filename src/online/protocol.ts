@@ -10,6 +10,7 @@ import type { RegionBooks, RegionSummary } from '../world/living';
 import type { GoalsView } from '../world/goals';
 import type { Deal } from '../world/growth';
 import type { Plots } from '../world/plots';
+import type { Mode } from '../world/trams';
 import type { Flow } from '../world/treasury';
 import type { Stamp } from '../world/water';
 import type { BusRoute } from '../world/world';
@@ -33,8 +34,8 @@ export type ToServer =
   | { type: 'resync' }
   /** The shared world: report what is at a spot to City Hall (the Report button on a place card). */
   | { type: 'report'; x: number; y: number; note: string }
-  /** The shared world: who made what is at a spot, and when (a place card). */
-  | { type: 'place'; x: number; y: number }
+  /** The shared world: who made what is at a spot, and when (a place card); `line`: that line's card, wherever it is. */
+  | { type: 'place'; x: number; y: number; line?: number }
   /** The shared world: players whose names hold this text, and where they built (search). */
   | { type: 'find'; q: string }
   /** The shared world: what the middle of the map is (the search bar, while not searching). */
@@ -116,7 +117,7 @@ export type FromServer =
 
 /** A place card: what stands at a spot in the shared world, who made it and when (ms since 1970), and the last edits near it. */
 export interface PlaceInfo {
-  what: string; kind: 'building' | 'road' | 'ground';
+  what: string; kind: 'building' | 'road' | 'line' | 'ground';
   by?: string; made?: number; mine?: boolean;
   /** May this player bulldoze it? Their own, or (signed in) a guest's. */
   bulldoze?: boolean;
@@ -127,7 +128,12 @@ export interface PlaceInfo {
   /** The road's name or type, its lanes, and how busy it is (cars on it now). */
   detail?: string;
   history: { name: string; t: string; at: number }[];
+  /** A transit line (a stop or a vehicle of it was tapped): its card's numbers, and whether this player may change it. */
+  line?: LineInfo;
 }
+
+/** A line's place card: what it is, how many stops and vehicles, and (`edit`) whether this player may change it, or why not. */
+export interface LineInfo { id: number; name: string; color: string; mode: Mode; stops: number; vehicles: number; max: number; edit: boolean; why?: string }
 
 /**
  * A player found by name: how much they made, and where, as the squares of the map (FOUND_CELL metres a side,

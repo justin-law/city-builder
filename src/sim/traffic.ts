@@ -1714,6 +1714,20 @@ export class TrafficSim {
     return best >= 0 ? this.key[best] : null;
   }
 
+  /** The route id of the bus or tram nearest (x, y), within r metres, as last drawn (writePositions); null if none. */
+  pickLine(x: number, y: number, r = 12): number | null {
+    const M = this.pose;
+    if (M.of !== this.key) return null;
+    let best = -1, bd = r;
+    for (let b = 0; b < this.busLine.length; b++) {
+      const i = this.nPeople + b;
+      if (i >= M.x.length) break;
+      const d = Math.hypot(M.x[i] - x, M.y[i] - y);
+      if (d < bd) { bd = d; best = b; }
+    }
+    return best >= 0 ? this.lines[this.busLine[best]]?.id ?? null : null;
+  }
+
   /** Where a citizen is and what they are doing, or null if nobody has that key now. */
   citizen(key: string): CitizenInfo | null {
     const i = this.citizenIndex(key), name = citizenName(key);

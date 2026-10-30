@@ -1,6 +1,6 @@
 import type { V2 } from '../net/geometry';
 import type { Command } from '../online/commands';
-import { FOUND_CELL, type FoundPlayer, type FromServer, type PlaceInfo, type ToServer } from '../online/protocol';
+import { FOUND_CELL, type FoundPlayer, type FromServer, type LineInfo, type PlaceInfo, type ToServer } from '../online/protocol';
 import { Highlight } from '../render/highlight';
 import type { Tools } from '../input/tools';
 import { PITCH_MIN, type View } from '../render/view';
@@ -13,6 +13,7 @@ import { BULLDOZE, buildCategories, categoryGrid, fillPictures, itemList, type B
 import type { Blueprint } from './blueprint';
 import { FirstSteps } from './firstSteps';
 import { NAME_MAX, SHARED_MAX_ROAD, blueprintPiece } from '../online/shared';
+import { MODES } from '../world/trams';
 import { SIZES, sizesOf } from '../world/sizes';
 import { sizeCaption } from './sizeMenu';
 import type { BuildingKind } from '../world/buildings';
@@ -79,7 +80,7 @@ const ago = (t?: number) => {
 /** Offer blueprints (draft a plan, place it all at once: blueprint.ts) in the Build menu? Put away for now. */
 const BLUEPRINTS = false;
 
-const VERBS: Record<string, string> = { blueprint: 'built a blueprint', road: 'built a road', zone: 'zoned', place: 'made a park', bulldoze: 'bulldozed', route: 'opened a bus route', stop: 'changed a bus stop', bus: 'changed a bus route', lanes: 'changed the lanes', oneway: 'made a road one-way', control: 'changed a junction', rename: 'renamed a building' };
+const VERBS: Record<string, string> = { blueprint: 'built a blueprint', road: 'built a road', zone: 'zoned', place: 'made a park', bulldoze: 'bulldozed', route: 'opened a transit line', stop: 'changed a stop', bus: 'changed a transit line', lanes: 'changed the lanes', oneway: 'made a road one-way', control: 'changed a junction', rename: 'renamed a building' };
 
 export interface ShellDeps {
   world: World;
@@ -122,6 +123,8 @@ export class SharedShell {
   private cardAt: V2 | null = null;
   /** What the open place card shows (once the server has said). */
   private cardInfo: PlaceInfo | null = null;
+  /** Adding or removing stops (the tap-on-map mode a line's card starts): the line, and where its card was. */
+  private stopEdit: { line: number; at: V2 } | null = null;
   private activeTool: string | null = null;
   /** Who is building now, as last heard (the "happening now" chip under the search bar). */
   private activity: Extract<FromServer, { type: 'activity' }> | null = null;
@@ -727,6 +730,15 @@ barMessage(text: string, bad: boolean, ms = bad ? 5000 : 4000): boolean {
 
   /** The tool has been put down (by Done, or by the tools themselves): the bar goes. */
   private putAway(): void {
+    // (done adding or removing stops: back to the line's card, with its new count)
+    const back = this.stopEdit;
+    this.stopEdit = null;
+    if (back) {
+      this.card.innerHTML = '<div class="sw-grab"></div><p class="sw-loading">Looking…</p>';
+      this.card.classList.remove('hidden');
+      this.root.classList.add('card-open');
+      this.askLine(back.line, back.at);
+    }
     this.activeTool = null;
     this.toolbar.classList.add('hidden');
     this.buildingOptions(null);
@@ -837,6 +849,7 @@ barMessage(text: string, bad: boolean, ms = bad ? 5000 : 4000): boolean {
 
   private showCard(info: PlaceInfo): void {
     this.cardInfo = info;
+    if (info.line) { this.showLine(info, info.line); return; }
     const by = info.kind === 'ground' ? '' : info.mine ? `Built by you${info.made ? `, ${ago(info.made)}` : ''}` : info.by ? `Built by <b>${esc(info.by)}</b>${info.guest ? ' (a guest)' : ''}${info.made ? `, ${ago(info.made)}` : ''}` : 'Here from the start';
     this.card.innerHTML = `<div class="sw-grab"></div>
       <button type="button" class="sw-x" data-act="close" title="Close">×</button>
@@ -851,11 +864,81 @@ barMessage(text: string, bad: boolean, ms = bad ? 5000 : 4000): boolean {
       ${info.history.length ? `<h4>Lately, round here</h4><ul class="sw-history">${info.history.map((h) => `<li><b>${esc(h.name)}</b> ${VERBS[h.t] ?? h.t} <small>${ago(h.at)}</small></li>`).join('')}</ul>` : ''}`;
   }
 
+  /**
+   * A transit line's card: its vehicles with − and + either side, Add stop and Remove stop (a tap-on-map mode with a
+   * Done button), and Discontinue (which asks first). Only for a line this player may change (the server says:
+   * their own, or signed in, a guest's); for anyone else's, why not.
+   */
+  private showLine(info: PlaceInfo, l: LineInfo): void {
+    const m = MODES[l.mode], n = l.vehicles, word = n === 1 ? m.one : m.many;
+    const by = info.mine ? 'Opened by you' : info.by ? `Opened by <b>${esc(info.by)}</b>${info.guest ? ' (a guest)' : ''}` : 'Here from the start';
+    this.card.innerHTML = `<div class="sw-grab"></div>
+      <button type="button" class="sw-x" data-act="close" title="Close">×</button>
+      <h3><i class="sw-swatch" style="background:${esc(l.color)}"></i>${esc(l.name)}</h3>
+      <p class="sw-by">${m.line[0].toUpperCase()}${m.line.slice(1)} · ${l.stops} ${m.stop}s · ${by}</p>
+      ${l.edit ? `<div class="sw-line">
+        <div class="sw-stepper">
+          <button type="button" data-act="fewer" aria-label="One ${m.one} fewer" title="One ${m.one} fewer"${n <= 1 ? ' disabled' : ''}>−</button>
+          <span aria-live="polite"><b>${n}</b> ${word}</span>
+          <button type="button" data-act="more" aria-label="One more ${m.one}" title="One more ${m.one}"${n >= l.max ? ' disabled' : ''}>+</button>
+        </div>
+        <div class="sw-acts">
+          <button type="button" data-act="addstop"><svg viewBox="0 0 24 24" class="line"><path d="M12 5v14M5 12h14"/></svg>Add ${m.stop}</button>
+          <button type="button" data-act="removestop"${l.stops <= 2 ? ` disabled title="A line needs two ${m.stop}s"` : ''}><svg viewBox="0 0 24 24" class="line"><path d="M5 12h14"/></svg>Remove ${m.stop}</button>
+          <button type="button" data-act="discontinue" class="sw-danger"><svg viewBox="0 0 24 24" class="line"><path d="M6 6l12 12M18 6 6 18"/></svg>Discontinue</button>
+        </div></div>`
+      : `<p class="sw-why">${n} ${word}. ${esc(l.why ?? '')}</p>`}
+      <div class="sw-acts">
+        <button type="button" data-act="share"><svg viewBox="0 0 24 24" class="line"><path d="M12 15V3M7 8l5-5 5 5"/><path d="M5 13v7h14v-7"/></svg>Share</button>
+        ${info.by && !info.mine ? '<button type="button" data-act="report" class="sw-report"><svg viewBox="0 0 24 24" class="line"><path d="M5 21V4h11l-2 4 2 4H5"/></svg>Report</button>' : ''}
+      </div>
+      ${info.history.length ? `<h4>Lately, round here</h4><ul class="sw-history">${info.history.map((h) => `<li><b>${esc(h.name)}</b> ${VERBS[h.t] ?? h.t} <small>${ago(h.at)}</small></li>`).join('')}</ul>` : ''}`;
+  }
+
+  /** Ask again for the line's card (the server answers in order: after the change just sent). */
+  private askLine(line: number, p: V2): void {
+    this.cardAt = p;
+    this.d.send({ type: 'place', x: p.x, y: p.y, line });
+  }
+
+  /** Add or remove stops by tapping the map, with the tool bar's Done to go back to the line's card. */
+  private editStops(l: LineInfo, add: boolean, at: V2): void {
+    const tools = this.d.tools, m = MODES[l.mode];
+    tools.setStopTool(l.id, add, false);
+    if (tools.tool !== (add ? 'stopAdd' : 'stopRemove')) return;
+    this.hideCard();
+    this.stopEdit = { line: l.id, at };
+    this.activeTool = add ? 'stopAdd' : 'stopRemove';
+    this.toolbar.classList.remove('hidden');
+    this.toolbar.querySelector('.sw-bend')!.classList.add('hidden');
+    this.toolHeld(true);
+    this.bar.full = add ? `${l.name}: tap a street to add a ${m.stop} there (it joins the line where it adds least to the trip). Tap Done when you have finished.` : `${l.name}: tap one of its ${m.stop}s to take it away. Tap Done when you have finished.`;
+    this.bar.hint = add ? `${l.name}: tap to add a ${m.stop}` : `${l.name}: tap a ${m.stop} to remove it`;
+    this.clearBarMessage();
+    this.markTool();
+  }
+
   private cardClick(e: MouseEvent): void {
     const b = (e.target as HTMLElement).closest<HTMLElement>('[data-act]');
     if (!b || !this.cardAt) return;
-    const p = this.cardAt;
+    const p = this.cardAt, l = this.cardInfo?.line;
     switch (b.dataset.act) {
+      case 'more': case 'fewer':
+        if (!l) break;
+        this.d.tools.remote?.({ t: 'bus', route: l.id, act: b.dataset.act === 'more' ? 'add' : 'remove' });
+        this.askLine(l.id, p);
+        break;
+      case 'addstop': case 'removestop': if (l) this.editStops(l, b.dataset.act === 'addstop', p); break;
+      case 'discontinue': {
+        if (!l || this.card.querySelector('.sw-confirm')) break;
+        const m = MODES[l.mode], one = l.vehicles === 1;
+        this.card.querySelector('.sw-line')!.insertAdjacentHTML('beforeend', `<div class="sw-confirm">
+          <p><b>Discontinue ${esc(l.name)}?</b> ${one ? `Its ${m.one} comes` : `Its ${l.vehicles} ${m.many} come`} off the road and its ${m.stop}s go. Undo brings it back.</p>
+          <div class="sw-acts"><button type="button" data-act="keep">Keep it</button><button type="button" data-act="discontinued" class="sw-yes">Discontinue</button></div></div>`);
+        break;
+      }
+      case 'keep': this.card.querySelector('.sw-confirm')?.remove(); break;
+      case 'discontinued': if (l) this.d.tools.remote?.({ t: 'bus', route: l.id, act: 'delete' }); this.hideCard(); break;
       case 'close': this.hideCard(); break;
       case 'share': {
         const url = `${location.origin}/@${Math.round(p.x)},${Math.round(p.y)},${zoomLevel(Math.min(this.d.view.zoom, 200))}z`;

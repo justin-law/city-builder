@@ -5,6 +5,7 @@ import { buildRoadGeometry, markingMaterial } from '../render/roadMesh';
 import { toonMaterial } from '../render/toon';
 import { PLOT as PLOT_SIZE, PLOT_CLASSES, plotsOnSharedRoads, SHARED_ROAD_LOCKED } from '../world/plots';
 import { handPlacedOnly, laneNote, MIN_ROAD, roundaboutCost, type Command } from '../online/commands';
+import { lineVehicles } from '../online/shared';
 import * as THREE from 'three';
 import { LEVEL_H, LEVEL_NAMES, MAX_LEVEL } from '../config';
 import { bendRoad, carryOnAt, type BendMode } from './roadBend';
@@ -763,10 +764,11 @@ export class Tools {
 
   /** The route whose stops the Add stop and Remove stop tools change. */
   editRoute = -1;
-  setStopTool(route: number, add: boolean): void {
+  /** `say`: tell the player how (the shared world's tool bar says it itself). */
+  setStopTool(route: number, add: boolean, say = true): void {
     this.editRoute = route;
     this.setTool(add ? 'stopAdd' : 'stopRemove');
-    this.ev.onMessage(add ? 'Click a road to add a stop there. Esc when done.' : 'Click a stop to remove it. Esc when done.');
+    if (say) this.ev.onMessage(add ? 'Click a road to add a stop there. Esc when done.' : 'Click a stop to remove it. Esc when done.');
   }
 
   private editStop(p: V2): void {
@@ -1953,6 +1955,8 @@ export class Tools {
       if (!this.pts.length) return `Click the first ${stop}`;
       if (this.pts.length < 2) return `Click the next ${stop}`;
       const line = openLine(this.pts, mode, this.world.net);
+      // (the shared world: the vehicles its server opens the line with, nothing to pay)
+      if (!this.money) { const n = lineVehicles(this.pts, mode, this.world.net); return `${this.pts.length} ${stop}s · tap the first ${stop} again to open it with ${n} ${vehicleWord(mode, n)}`; }
       return `${this.pts.length} ${stop}s · click the first ${stop} again to open it: ${line.vehicles} ${vehicleWord(mode, line.vehicles)}${line.track ? ` and the ${mode === 'metro' ? 'tunnels' : 'track'}` : ''}, $${fmt(line.cost)}`;
     }
     if ((this.tool === 'roundabout' || this.tool === 'bigRoundabout') && this.mouse) {

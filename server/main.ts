@@ -52,7 +52,7 @@ import type { NetSnapshot } from '../src/net/network';
 import { centreOf, type Building, type BuildingKind } from '../src/world/buildings';
 import { ZONING_RULES } from '../src/world/rules';
 import { ONLINE_UNLOCKS } from '../src/world/unlocks';
-import { buildingOwner, ENERGY, energyCost, energyMax, energyStart, mayClear, ownsBuilding } from '../src/online/shared';
+import { buildingOwner, ENERGY, energyCost, energyMax, energyStart, lineAt, lineInfo, mayClear, ownsBuilding } from '../src/online/shared';
 import { madeBy, madeWhere, rollbackArea, undoPlayer, type Cleanup } from '../src/online/rollback';
 import { drawingSuspect } from '../src/online/moderation';
 import { Moderation } from './moderation';
@@ -877,6 +877,7 @@ function whereOf(cmd: import('../src/online/commands').Command): { x: number; y:
   if ('p' in cmd && cmd.p) return cmd.p;
   if (cmd.t === 'road') return { x: (cmd.c.p0.x + cmd.c.p3.x) / 2, y: (cmd.c.p0.y + cmd.c.p3.y) / 2 };
   if (cmd.t === 'route') return cmd.stops[0] ?? null;
+  if (cmd.t === 'bus') return world.routes.find((r) => r.id === cmd.route)?.stops[0] ?? null;
   if (cmd.t === 'blueprint') return cmd.items[0] ? whereOf(cmd.items[0]) : null;
   return null;
 }
@@ -951,11 +952,15 @@ function findPlayers(q: string): FoundPlayer[] {
   }).sort((a, b) => Number(b.cells.length > 0) - Number(a.cells.length > 0) || Number(b.online) - Number(a.online) || b.roads + b.buildings - a.roads - a.buildings).slice(0, 6);
 }
 
-/** A place card: what is at (x, y), who made it and when, and the last edits round it. */
-function placeInfo(x: number, y: number, me: string, meGuest: boolean): PlaceInfo {
+/** A place card: what is at (x, y), who made it and when, and the last edits round it. `line`: that line's card instead. */
+function placeInfo(x: number, y: number, me: string, meGuest: boolean, line?: number): PlaceInfo {
   const p = { x, y }, history = moderation.history(p, 60, 6).map((a) => ({ name: nameOf(a.who), t: a.t, at: a.at }));
   plots.actorGuest = meGuest;
-  const b = world.buildingAt(p);
+  // A line: asked for by id, or else (past a building) a stop or a railway's track under the tap, or one of its buses or trams.
+  const byId = (id: number | null) => (id === null ? undefined : world.routes.find((o) => o.id === id));
+  const b = line !== undefined ? undefined : world.buildingAt(p);
+  const rt = byId(line ?? null) ?? (b ? undefined : lineAt(world, p) ?? byId(sim.pickLine(x, y)));
+  if (rt) return { what: rt.name, kind: 'line', by: rt.owner ? nameOf(rt.owner) : undefined, mine: rt.owner === me, guest: !!rt.owner && accounts.isGuest(rt.owner), line: lineInfo(world, rt, me), history };
   if (b) {
     const by = buildingOwner(world, b), usual = b.sign?.text ?? KINDS[b.kind].name;
     return { what: b.name ?? usual, ...(b.name ? { usual } : {}), kind: 'building', by: by ? nameOf(by) : undefined, made: b.made, mine: ownsBuilding(world, b, me), bulldoze: mayClear(world, by, me), guest: !!by && accounts.isGuest(by), detail: b.households ? `${b.households} household${b.households === 1 ? '' : 's'}` : b.jobs ? `${b.jobs} jobs` : undefined, history };
@@ -1020,7 +1025,7 @@ wss.on('connection', (ws, req) => {
       if (typeof r !== 'string') console.log(`Report ${r.id} from ${nameOf(c.id)} at ${Math.round(m.x)}, ${Math.round(m.y)}: ${r.note}`);
     } else if (m.type === 'place') {
       if (![m.x, m.y].every(Number.isFinite)) return;
-      send(c, { type: 'place', x: m.x, y: m.y, info: placeInfo(m.x, m.y, c.id, c.guest) });
+      send(c, { type: 'place', x: m.x, y: m.y, info: placeInfo(m.x, m.y, c.id, c.guest, Number.isInteger(m.line) ? m.line : undefined) });
     } else if (m.type === 'where') {
       if (![m.x, m.y].every(Number.isFinite)) return;
       send(c, { type: 'where', x: m.x, y: m.y, ...whereInfo(m.x, m.y) });
@@ -1041,11 +1046,11 @@ wss.on('connection', (ws, req) => {
         if (e.now < cost) { send(c, { type: 'result', ok: false, text: `That takes ${cost} energy; you have ${e.now}. One comes back every minute${c.guest ? ' (sign in for a bigger bar)' : ''}.` }); sendEnergy(c); return; }
       }
       let r: ReturnType<typeof applyCommand>;
-      try { r = applyCommand(world, m.cmd); } catch (e) { r = { ok: false, text: 'That did not work.' }; console.error('command failed', m.cmd, e); }
+      let at: { x: number; y: number } | null = null; // (where it was: found first, as a discontinued line is gone after)
+      try { at = SHARED ? whereOf(m.cmd) : null; r = applyCommand(world, m.cmd); } catch (e) { r = { ok: false, text: 'That did not work.' }; console.error('command failed', m.cmd, e); }
       if (SHARED && r.ok) {
         spendEnergy(c.id, cost);
         sendEnergy(c);
-        const at = whereOf(m.cmd);
         if (at) {
           moderation.log({ at: Date.now(), who: c.id, t: m.cmd.t, x: Math.round(at.x), y: Math.round(at.y) });
           // The automatic check: many short roads with loose ends, close together, laid quickly, look like a drawing.
