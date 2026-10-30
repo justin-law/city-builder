@@ -55,7 +55,9 @@ export type Command =
   | { t: 'district'; act: 'policy'; id: number; policy: PolicyId }
   | { t: 'district'; act: 'delete'; id: number }
   /** Pass on the residents' current request. */
-  | { t: 'skip' };
+  | { t: 'skip' }
+  /** The shared world: a blueprint of roads, zoning and parks, built all at once over what stands there (blueprint.ts). */
+  | { t: 'blueprint'; items: Command[] };
 
 /**
  * What came of a command. `undo` takes it back and returns the money (or says

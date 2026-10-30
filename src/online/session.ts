@@ -16,6 +16,7 @@ import type { World } from '../world/world';
 import { Connection, Fleet } from './client';
 import type { FromServer, PlayerInfo } from './protocol';
 import { SharedShell } from '../ui/sharedShell';
+import { Blueprint } from '../ui/blueprint';
 import type { MapView } from '../ui/towns';
 
 /** What the game hands over when it joins a shared region. */
@@ -113,6 +114,8 @@ export async function joinRegion(g: Game): Promise<void> {
   let players: PlayerInfo[] = [], wasOk = false, id = '', name = '';
   /** The shared world's map-app screen (made when the server says it plays by the shared rules). */
   let shell: SharedShell | null = null;
+  /** The blueprint being drafted there (made with the shell). */
+  let blueprint: Blueprint | null = null;
   /** The highest building id in the world when the server last sent it (see the 'world' message's `top`). */
   let top = -1;
   document.body.classList.add('online');
@@ -138,12 +141,13 @@ export async function joinRegion(g: Game): Promise<void> {
         }
         const arrive = () => {
           if (m.full) world.buildings.clear();
-          if (m.net) { world.net = RoadNetwork.fromSnapshot(m.net); world.net.version = m.netVersion; }
+          // (the server's roads: with a blueprint open, the map shows them with the plan built on a copy)
+          const setNet = (n: RoadNetwork) => { n.version = m.netVersion; if (blueprint) blueprint.setBase(n); else world.net = n; };
+          if (m.net) setNet(RoadNetwork.fromSnapshot(m.net));
           else if (m.netDelta) {
-            const snap = applyNetDelta(world.net.snapshot(), m.netDelta);
+            const snap = applyNetDelta((blueprint?.base ?? world.net).snapshot(), m.netDelta);
             if (m.netCheck !== undefined && netCheck(snap) !== m.netCheck) conn.send({ type: 'resync' }); // (out of step: the whole network comes next)
-            world.net = RoadNetwork.fromSnapshot(snap);
-            world.net.version = m.netVersion;
+            setNet(RoadNetwork.fromSnapshot(snap));
           }
           for (const gone of m.remove) world.buildings.delete(gone);
           for (const b of m.add) world.buildings.set(b.id, b);
@@ -169,7 +173,7 @@ export async function joinRegion(g: Game): Promise<void> {
         if (world.plots) { world.plots.influence = m.influence; world.plots.cash = m.money.cash; }
         if (signals.setLights(Uint8Array.from(m.lights))) view.invalidate();
       } else if (m.type === 'edges') {
-        if (m.netVersion !== world.net.version) return; // for a road network we don't have (yet, or any more)
+        if (m.netVersion !== world.net.version || blueprint?.showing) return; // for a road network we don't have (yet, or any more), or not the one on the map
         if (m.idx && m.count !== undefined) {
           // Only the roads near this player: the rest flow freely, empty and nobody's, as far as this browser is concerned.
           const ratio = new Float32Array(m.count).fill(1), vol = new Float32Array(m.count), who = new Uint8Array(m.count).fill(255);
@@ -233,8 +237,9 @@ export async function joinRegion(g: Game): Promise<void> {
           // (before the world arrives: its grids and its plots are the map's. A server from before maps is the region.)
           if (setMap(m.map ?? 'region')) g.mapChanged();
           if (m.rules === 'shared') {
+            blueprint ??= new Blueprint(world, view, () => id);
             shell ??= new SharedShell({
-              world, view, tools, send: (x) => conn.send(x), message: (t, bad) => hud.onMessage(t, bad), signOut: () => hud.signOut?.(),
+              world, view, tools, blueprint, send: (x) => conn.send(x), message: (t, bad) => hud.onMessage(t, bad), signOut: () => hud.signOut?.(),
               layers: { list: () => hud.mapViews(), now: () => hud.mapView, pick: (v) => hud.chooseView(v as MapView) },
               upgrade: async (n, pw) => {
                 try {

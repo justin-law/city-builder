@@ -1,4 +1,5 @@
 import type { V2 } from '../net/geometry';
+import type { Command } from '../online/commands';
 import type { FromServer, PlaceInfo, ToServer } from '../online/protocol';
 import type { Tools, ToolId } from '../input/tools';
 import { PITCH_MIN, type View } from '../render/view';
@@ -7,6 +8,8 @@ import { DOWNTOWN } from '../world/plots';
 import type { World } from '../world/world';
 import { ZONES, type ZoneId } from '../world/zoning';
 import { layerThumb } from './layerThumbs';
+import type { Blueprint } from './blueprint';
+import { blueprintPiece } from '../online/shared';
 
 /**
  * The shared world's screen, laid out like a map app: the map fills it, with a search bar on top, an energy
@@ -18,15 +21,15 @@ import { layerThumb } from './layerThumbs';
  */
 
 /** The eight tools of the shared world (docs/SHARED_WORLD.md). */
-const TOOLS: { id: string; label: string; hint: string; zone?: ZoneId; road?: 'street' | 'avenue'; tool?: ToolId; icon: string }[] = [
+const TOOLS: { id: string; label: string; hint: string; zone?: ZoneId; road?: 'street' | 'avenue'; tool?: ToolId; icon: string; /** not something a blueprint holds */ noDraft?: true }[] = [
   { id: 'street', label: 'Road', road: 'street', hint: 'Drag along the map to draw a street. Up to 400 m at a time.', icon: '<path d="M7 3 4 21M17 3l3 18"/><path d="M12 4v3M12 10v4M12 17v3"/>' },
   { id: 'avenue', label: 'Avenue', road: 'avenue', hint: 'Drag along the map to draw an avenue: more lanes, more traffic.', icon: '<path d="M5 3 2 21M19 3l3 18"/><path d="M9.5 4v3M9.5 10v4M9.5 17v3M14.5 4v3M14.5 10v4M14.5 17v3"/>' },
   { id: 'homes', label: 'Homes', zone: 'res-low', hint: 'Paint along a street, either side: houses grow there.', icon: '' },
   { id: 'shops', label: 'Shops', zone: 'com-low', hint: 'Paint along a street: shops open there.', icon: '' },
   { id: 'jobs', label: 'Jobs', zone: 'office', hint: 'Paint along a street: offices and their jobs come.', icon: '' },
   { id: 'park', label: 'Park', tool: 'park', hint: 'Tap beside a street to make a park.', icon: '<path d="M12 3c3 0 5 2.5 5 5.5S14.5 14 12 14 7 11.5 7 8.5 9 3 12 3z"/><path d="M12 14v7M8 21h8"/>' },
-  { id: 'bus', label: 'Bus stop', tool: 'busRoute', hint: 'Tap stops along the streets, then the first one again to start the buses.', icon: '<rect x="4" y="3" width="16" height="14" rx="3"/><path d="M4 10h16M8 17v3M16 17v3"/>' },
-  { id: 'bulldoze', label: 'Bulldoze', tool: 'bulldoze', hint: 'Tap something you made to take it away. You can only bulldoze your own work.', icon: '<path d="M5 5l14 14M19 5 5 19"/>' },
+  { id: 'bus', label: 'Bus stop', tool: 'busRoute', hint: 'Tap stops along the streets, then the first one again to start the buses.', noDraft: true, icon: '<rect x="4" y="3" width="16" height="14" rx="3"/><path d="M4 10h16M8 17v3M16 17v3"/>' },
+  { id: 'bulldoze', label: 'Bulldoze', tool: 'bulldoze', hint: 'Tap something you made to take it away. You can only bulldoze your own work.', noDraft: true, icon: '<path d="M5 5l14 14M19 5 5 19"/>' },
 ];
 
 /** Map-app zoom (bigger is closer) from the view's half-height in metres, and back. */
@@ -67,12 +70,14 @@ const ago = (t?: number) => {
   const s = (Date.now() - t) / 1000;
   return s < 90 ? 'just now' : s < 5400 ? `${Math.round(s / 60)} min ago` : s < 129600 ? `${Math.round(s / 3600)} h ago` : `${Math.round(s / 86400)} days ago`;
 };
-const VERBS: Record<string, string> = { road: 'built a road', zone: 'zoned', place: 'made a park', bulldoze: 'bulldozed', route: 'opened a bus route', stop: 'changed a bus stop', bus: 'changed a bus route', lanes: 'changed the lanes', oneway: 'made a road one-way', control: 'changed a junction' };
+const VERBS: Record<string, string> = { blueprint: 'built a blueprint', road: 'built a road', zone: 'zoned', place: 'made a park', bulldoze: 'bulldozed', route: 'opened a bus route', stop: 'changed a bus stop', bus: 'changed a bus route', lanes: 'changed the lanes', oneway: 'made a road one-way', control: 'changed a junction' };
 
 export interface ShellDeps {
   world: World;
   view: View;
   tools: Tools;
+  /** The blueprint being drafted (blueprint.ts). */
+  blueprint: Blueprint;
   send(m: ToServer): void;
   message(text: string, bad?: boolean): void;
   signOut(): void;
@@ -105,6 +110,11 @@ export class SharedShell {
   /** The spot the card is about. */
   private cardAt: V2 | null = null;
   private activeTool: string | null = null;
+  private bpBar: HTMLElement;
+  /** A blueprint sent to be built, waiting for the server's answer. */
+  private placing = false;
+  /** The energy was short of the blueprint's cost when last looked at (to say so once it is enough). */
+  private bpShort = false;
 
   constructor(private readonly d: ShellDeps) {
     document.body.classList.add('shared');
@@ -133,8 +143,17 @@ export class SharedShell {
       <button type="button" class="sw-build"><svg viewBox="0 0 24 24" class="line"><path d="M12 5v14M5 12h14"/></svg><span>Build</span></button>
       <div class="sw-sheet hidden" role="dialog" aria-label="Build">
         <div class="sw-grab"></div>
-        <div class="sw-tools">${TOOLS.map((t) => `<button type="button" data-t="${t.id}">${t.zone ? `<i class="sw-swatch" style="background:${ZONES[t.zone].color}"></i>` : `<svg viewBox="0 0 24 24" class="line">${t.icon}</svg>`}<b>${t.label}</b></button>`).join('')}</div>
+        <p class="sw-bphead hidden"><b>Drafting a blueprint.</b> Draw roads, zones and parks: nothing is built or spent until you place it.</p>
+        <div class="sw-tools">${TOOLS.map((t) => `<button type="button" data-t="${t.id}"${t.noDraft ? ' data-nodraft' : ''}>${t.zone ? `<i class="sw-swatch" style="background:${ZONES[t.zone].color}"></i>` : `<svg viewBox="0 0 24 24" class="line">${t.icon}</svg>`}<b>${t.label}</b></button>`).join('')}</div>
+        <button type="button" class="sw-bpopen"><svg viewBox="0 0 24 24" class="line"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M9 3v18M15 9v12"/></svg><span><b>Blueprint</b><small>Plan it first, then build it all at once when you have the energy</small></span></button>
         <p class="sw-rules">Build on empty land; you can bulldoze only your own work. No hate, no slurs, no harassment.</p>
+      </div>
+      <div class="sw-bp hidden" role="group" aria-label="Blueprint">
+        <svg viewBox="0 0 24 24" class="line"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M9 3v18M15 9v12"/></svg>
+        <span class="sw-bpsum"></span>
+        <button type="button" class="sw-bpplace">Place</button>
+        <button type="button" class="sw-bpclear" title="Throw the blueprint away">Clear</button>
+        <button type="button" class="sw-x sw-bpclose" title="Close the blueprint (it is kept for later)">×</button>
       </div>
       <div class="sw-card hidden" role="dialog"></div>
       <div class="sw-layerpop hidden" role="dialog" aria-label="Layers"></div>
@@ -150,6 +169,24 @@ export class SharedShell {
     this.compass = $('.sw-compass');
     this.dim = $<HTMLButtonElement>('.sw-dim');
     this.layerPop = $('.sw-layerpop');
+    this.bpBar = $('.sw-bp');
+
+    // Drafting a blueprint: what the building tools make goes into it instead of to the server.
+    const send = d.tools.remote;
+    d.tools.remote = (cmd) => {
+      if (!d.blueprint.drafting || !blueprintPiece(cmd)) { send?.(cmd); return; }
+      const why = d.blueprint.add(cmd);
+      if (why) d.message(why, true);
+      this.drawBlueprint();
+    };
+    $('.sw-bpopen').addEventListener('click', () => this.draftBlueprint(true));
+    $('.sw-bpclose').addEventListener('click', () => this.draftBlueprint(false));
+    $('.sw-bpclear').addEventListener('click', () => {
+      if (d.blueprint.items.length && !confirm('Throw this blueprint away?')) return;
+      d.blueprint.clear();
+      this.drawBlueprint();
+    });
+    $('.sw-bpplace').addEventListener('click', () => this.placeBlueprint());
 
     $('.sw-build').addEventListener('click', () => this.toggleSheet());
     this.sheet.addEventListener('click', (e) => {
@@ -157,7 +194,10 @@ export class SharedShell {
       if (b) this.pick(b.dataset.t!);
     });
     $('.sw-done').addEventListener('click', () => this.putDown());
-    $('.sw-undo').addEventListener('click', () => d.tools.remoteUndo?.());
+    $('.sw-undo').addEventListener('click', () => {
+      if (!d.blueprint.drafting) { d.tools.remoteUndo?.(); return; }
+      if (d.blueprint.removeLast()) this.drawBlueprint(); else d.message('The blueprint is empty.');
+    });
     $('.sw-compass').addEventListener('click', () => d.view.turnTo(0));
     this.dim.addEventListener('click', () => d.view.tiltTo(d.view.pitch > (TILTED + FLAT) / 2 ? TILTED : FLAT));
     r.querySelectorAll<HTMLElement>('.sw-zoom').forEach((b) => b.addEventListener('click', () => {
@@ -222,6 +262,7 @@ export class SharedShell {
       this.compass.querySelector('svg')!.style.transform = `rotate(${(-d.view.yaw * 180) / Math.PI}deg)`;
       this.dim.textContent = d.view.pitch > (TILTED + FLAT) / 2 ? '3D' : '2D';
       this.drawEnergy();
+      if (d.blueprint.drafting) this.drawBlueprint();
       layersBtn.classList.toggle('on', d.layers.now() !== 'none');
       if (d.tools.tool === 'inspect' && this.activeTool) { this.activeTool = null; this.toolbar.classList.add('hidden'); this.markTool(); }
     };
@@ -254,6 +295,11 @@ export class SharedShell {
   handle(m: FromServer): boolean {
     if (m.type === 'energy') { this.energy = { now: m.now, max: m.max, next: m.next, at: performance.now() }; this.drawEnergy(); return true; }
     if (m.type === 'place') { if (this.cardAt && Math.hypot(this.cardAt.x - m.x, this.cardAt.y - m.y) < 1) this.showCard(m.info); return true; }
+    if (m.type === 'result' && this.placing) {
+      // (the blueprint's answer: built, so it is done with; or not, and it stays to be changed)
+      this.placing = false;
+      if (m.ok) { this.d.blueprint.clear(); this.draftBlueprint(false); }
+    }
     return false;
   }
 
@@ -316,6 +362,7 @@ export class SharedShell {
 
   private pick(id: string): void {
     const t = TOOLS.find((x) => x.id === id)!, tools = this.d.tools;
+    if (t.noDraft && this.d.blueprint.drafting) { this.d.message(`${t.label} isn't part of a blueprint. Close the blueprint (×) to use it.`, true); return; }
     if (t.road) { tools.roadType = t.road; tools.setTool('road'); }
     else if (t.zone) tools.setZoneTool(t.zone);
     else if (t.tool) tools.setTool(t.tool);
@@ -325,6 +372,65 @@ export class SharedShell {
     this.toolbar.querySelector('.sw-hint')!.textContent = `${t.label}: ${t.hint}`;
     this.markTool();
     this.hideCard();
+  }
+
+  // ------------------------------------------------------------ blueprints
+
+  /** Open the blueprint (the building tools draft into it) or close it (it is kept, for later). */
+  private draftBlueprint(on: boolean): void {
+    const bp = this.d.blueprint;
+    bp.setOpen(on);
+    this.root.classList.toggle('drafting', on);
+    this.sheet.querySelector('.sw-bphead')!.classList.toggle('hidden', !on);
+    this.sheet.querySelector('.sw-bpopen')!.classList.toggle('hidden', on);
+    if (on) {
+      if (this.activeTool && TOOLS.find((t) => t.id === this.activeTool)?.noDraft) this.putDown();
+      this.sheet.classList.remove('hidden');
+      this.d.message(bp.items.length ? 'Your blueprint is back on the map. Pick a tool to add to it.' : 'Pick a tool and draw: it goes into the blueprint, and nothing is built until you place it.');
+    } else this.putDown();
+    this.bpShort = false;
+    this.drawBlueprint();
+  }
+
+  /** The blueprint bar: how many pieces, what it costs, and whether the energy is there yet. */
+  private drawBlueprint(): void {
+    const bp = this.d.blueprint, on = bp.drafting;
+    this.bpBar.classList.toggle('hidden', !on);
+    const b = this.root.querySelector<HTMLElement>('.sw-bpopen b')!;
+    b.textContent = bp.items.length ? `Blueprint (${bp.items.length} piece${bp.items.length === 1 ? '' : 's'})` : 'Blueprint';
+    if (!on) return;
+    const n = bp.items.length, cost = bp.cost, e = this.energy, bad = bp.outcome?.failed.length ?? 0;
+    const short = n > 0 && cost > e.now, tooBig = n > 0 && e.max > 0 && cost > e.max;
+    const wait = short && !tooBig ? Math.max(0, (cost - e.now - 1) * 60 + Math.ceil(Math.max(0, e.next - (performance.now() - e.at)) / 1000)) : 0;
+    this.bpBar.querySelector('.sw-bpsum')!.innerHTML = !n ? 'Blueprint: empty. Pick a tool and draw.'
+      : `Blueprint: ${n} piece${n === 1 ? '' : 's'} · <b>${cost}</b> energy${bad ? ` · <em>${bad} can't go</em>` : ''}${tooBig ? ` · <em>more than your bar holds (${e.max})</em>` : short ? ` · ready in ${Math.floor(wait / 60)}:${String(wait % 60).padStart(2, '0')}` : ''}`;
+    const place = this.bpBar.querySelector<HTMLButtonElement>('.sw-bpplace')!;
+    place.classList.toggle('ready', n > 0 && !short && !bad);
+    place.textContent = this.placing ? 'Placing…' : 'Place';
+    this.bpBar.querySelector<HTMLElement>('.sw-bpclear')!.classList.toggle('hidden', !n);
+    // (the moment there is enough to place it)
+    if (this.bpShort && n && !short && !bad) this.d.message(`You have the energy for your blueprint now: ${cost}. Place it when you're ready.`);
+    this.bpShort = short;
+  }
+
+  private placeBlueprint(): void {
+    const bp = this.d.blueprint, cost = bp.cost, e = this.energy;
+    if (this.placing) return;
+    if (!bp.items.length) { this.d.message('Draw something first: pick a tool from Build.', true); return; }
+    const bad = bp.outcome?.failed[0];
+    if (bad) { this.d.message(`Piece ${bad.k + 1} can't go there any more: ${bad.why} Undo it, or clear the blueprint.`, true); return; }
+    if (e.max && cost > e.max) { this.d.message(`This blueprint takes ${cost} energy, more than your bar holds (${e.max}). Take some pieces off and place it in parts.`, true); return; }
+    if (cost > e.now) { this.d.message(`This blueprint takes ${cost} energy; you have ${e.now}. One comes back every minute.`, true); return; }
+    const doomed = bp.outcome?.doomed.length ?? 0;
+    if (doomed && !confirm(`Placing this blueprint bulldozes ${doomed === 1 ? 'one of your buildings' : `${doomed} of your buildings`} (in red). Go ahead?`)) return;
+    this.placing = true;
+    this.send({ t: 'blueprint', items: bp.items });
+    this.drawBlueprint();
+  }
+
+  /** Straight to the server, past the drafting. */
+  private send(cmd: Command): void {
+    this.d.send({ type: 'cmd', cmd });
   }
 
   private markTool(): void {

@@ -867,6 +867,7 @@ function whereOf(cmd: import('../src/online/commands').Command): { x: number; y:
   if ('p' in cmd && cmd.p) return cmd.p;
   if (cmd.t === 'road') return { x: (cmd.c.p0.x + cmd.c.p3.x) / 2, y: (cmd.c.p0.y + cmd.c.p3.y) / 2 };
   if (cmd.t === 'route') return cmd.stops[0] ?? null;
+  if (cmd.t === 'blueprint') return cmd.items[0] ? whereOf(cmd.items[0]) : null;
   return null;
 }
 
@@ -946,6 +947,7 @@ wss.on('connection', (ws, req) => {
       if (cost === null) { send(c, { type: 'result', ok: false, text: 'The shared world does not do that. Advanced mode (single player) has every tool.' }); return; }
       if (cost > 0) {
         const e = energyOf(c.id, c.guest);
+        if (cost > e.max) { send(c, { type: 'result', ok: false, text: `That takes ${cost} energy, more than your bar holds (${e.max}). Build it in parts${c.guest ? ', or sign in for a bigger bar' : ''}.` }); return; }
         if (e.now < cost) { send(c, { type: 'result', ok: false, text: `That takes ${cost} energy; you have ${e.now}. One comes back every minute${c.guest ? ' (sign in for a bigger bar)' : ''}.` }); sendEnergy(c); return; }
       }
       let r: ReturnType<typeof applyCommand>;
@@ -957,7 +959,7 @@ wss.on('connection', (ws, req) => {
         if (at) {
           moderation.log({ at: Date.now(), who: c.id, t: m.cmd.t, x: Math.round(at.x), y: Math.round(at.y) });
           // The automatic check: many short roads with loose ends, close together, laid quickly, look like a drawing.
-          if (m.cmd.t === 'road' && !moderation.alreadyFlagged(c.id, at)) {
+          if ((m.cmd.t === 'road' || m.cmd.t === 'blueprint') && !moderation.alreadyFlagged(c.id, at)) {
             const d = drawingSuspect(world.net, c.id, { x0: at.x - 250, x1: at.x + 250, y0: at.y - 250, y1: at.y + 250 }, Date.now() - 30 * 60_000);
             if (d.suspect) {
               const rep = moderation.report({ x: at.x, y: at.y, note: `Automatic check: ${d.pieces} road pieces with ${d.deadEnds} loose ends laid close together in half an hour. Could be a drawing.`, by: '', byName: 'Automatic check', auto: true }, nameOf);

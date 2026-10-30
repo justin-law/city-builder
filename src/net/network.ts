@@ -101,6 +101,18 @@ export class RoadNetwork {
     return { nodes: [...this.nodes.values()].map((n) => ({ ...n })), segs: [...this.segs.values()].map((s) => ({ ...s, c1: { ...s.c1 }, c2: { ...s.c2 } })) };
   }
 
+  /** Put the network back as it was in a snapshot (edits that turned out not to work, all taken back at once). */
+  restore(s: NetSnapshot): void {
+    const n = RoadNetwork.fromSnapshot(s);
+    this.nodes = n.nodes;
+    this.segs = n.segs;
+    this.nextId = Math.max(this.nextId, n.nextId); // (ids keep moving on: none is used twice)
+    this.adj = null;
+    this.grid = null;
+    this.gridOf.clear();
+    this.version++;
+  }
+
   cubic(s: RSeg): Cubic {
     const a = this.nodes.get(s.a)!, b = this.nodes.get(s.b)!, pa = s.port?.a, pb = s.port?.b;
     return { p0: { x: a.x + (pa?.x ?? 0), y: a.y + (pa?.y ?? 0) }, p1: s.c1, p2: s.c2, p3: { x: b.x + (pb?.x ?? 0), y: b.y + (pb?.y ?? 0) } };

@@ -7,6 +7,7 @@ import { alongRoads } from '../world/overlaps';
 import { MODES, transitRoad, vehicleWord } from '../world/trams';
 import type { World } from '../world/world';
 import { setZone, zoneable, zoneNote, zoneOf, ZONES, zoneStretch, type ZoneId } from '../world/zoning';
+import { applyBlueprint } from './blueprint';
 import type { Command, Result } from './commands';
 
 /**
@@ -37,9 +38,27 @@ const yes = (text: string, undo?: () => string | null): Result => ({ ok: true, t
 const finite = (p: V2 | undefined): p is V2 => !!p && Number.isFinite(p.x) && Number.isFinite(p.y);
 const known = <T extends object>(table: T, k: unknown): k is keyof T => typeof k === 'string' && Object.hasOwn(table, k);
 
+/** The most pieces (roads, zoning, parks) one blueprint holds. */
+export const BLUEPRINT_MAX = 100;
+/** What may go in a blueprint: the building tools, not bus routes or bulldozing (placing it clears the ground itself). */
+export const blueprintPiece = (cmd: Command): boolean => cmd.t === 'road' || (cmd.t === 'zone' && !!cmd.zone) || cmd.t === 'place';
+
+/** What a blueprint costs: its pieces added up (clearing the ground is free, as bulldozing your own work is). Null if it can't be built. */
+export function blueprintCost(items: unknown): number | null {
+  if (!Array.isArray(items) || !items.length || items.length > BLUEPRINT_MAX) return null;
+  let sum = 0;
+  for (const it of items) {
+    const c = it && typeof it === 'object' && blueprintPiece(it as Command) ? energyCost(it as Command) : null;
+    if (c === null) return null;
+    sum += c;
+  }
+  return sum;
+}
+
 /** What a command costs in energy (0: free; null: not something the shared world does). */
 export function energyCost(cmd: Command): number | null {
   switch (cmd.t) {
+    case 'blueprint': return blueprintCost(cmd.items);
     case 'road': return Math.max(1, Math.ceil((finite(cmd.c?.p0) && finite(cmd.c?.p3) ? cubicLength(cmd.c) : 100) / 100));
     case 'zone': return cmd.zone ? 1 : 0;
     case 'place': return 2;
@@ -77,6 +96,7 @@ export function applyShared(w: World, cmd: Command, who: string, now = Date.now(
   const net = w.net;
   if ('p' in cmd && !finite(cmd.p)) return no('Nowhere to do that.');
   switch (cmd.t) {
+    case 'blueprint': return blueprintCost(cmd.items) === null ? no(`A blueprint holds roads, zoning and parks: up to ${BLUEPRINT_MAX} pieces.`) : applyBlueprint(w, cmd.items, who, { now }).result;
     case 'road': {
       if (!SHARED_ROADS.includes(cmd.type)) return no('The shared world builds streets and avenues.');
       if (cmd.bridge !== 'auto' && !known(BRIDGES, cmd.bridge)) return no('No such bridge.');
