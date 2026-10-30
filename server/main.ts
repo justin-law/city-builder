@@ -54,6 +54,7 @@ import { ZONING_RULES } from '../src/world/rules';
 import { ONLINE_UNLOCKS } from '../src/world/unlocks';
 import { buildingOwner, DabBudget, ENERGY, energyCost, energyMax, energyStart, lineAt, lineInfo, mayClear, ownsBuilding } from '../src/online/shared';
 import { madeBy, madeWhere, rollbackArea, undoPlayer, type Cleanup } from '../src/online/rollback';
+import { playerStats, topStats, type PlayerStat } from '../src/online/playerStats';
 import { drawingSuspect } from '../src/online/moderation';
 import { Moderation } from './moderation';
 import { KINDS } from '../src/world/buildings';
@@ -187,8 +188,9 @@ interface Client {
   guest: boolean; ip: string; device: string;
   /** The energy bar as last sent (to send it again only when it changes). */
   energySent: string;
-  /** When this player last searched for players (a limit). */
+  /** When this player last searched for players (a limit), and last asked for the player stats. */
   foundAt: number;
+  statsAt?: number;
 }
 /** Each player's energy bar: points, as of when (real time). It fills by a point every ENERGY.refillMs, up to its size. */
 const energies = new Map<string, { pts: number; at: number }>();
@@ -941,6 +943,20 @@ setInterval(() => {
 }, 5000);
 
 /**
+ * Every player's figures (the side menu's Player stats): counted at most every two seconds, however many are
+ * looking, since it walks the whole map. Players online and the asker are listed whatever their place.
+ */
+let statsMemo: { at: number; on: string; rows: PlayerStat[] } = { at: 0, on: '', rows: [] };
+function statsFor(me: string): PlayerStat[] {
+  const on = online(), key = [...on].sort().join(',');
+  if (Date.now() - statsMemo.at > 2000 || statsMemo.on !== key) {
+    const banned = new Set(accounts.list().filter((a) => a.banned).map((a) => a.id));
+    statsMemo = { at: Date.now(), on: key, rows: playerStats(world, { nameOf, online: on, isGuest: (id) => accounts.isGuest(id), skip: (id) => banned.has(id) }) };
+  }
+  return topStats(statsMemo.rows, 100, me);
+}
+
+/**
  * Players whose names hold q (accounts, guests, and players from before accounts), with where they built:
  * those who built anything first, the busiest builders first. At most six.
  */
@@ -1037,6 +1053,10 @@ wss.on('connection', (ws, req) => {
       if (q.length < 2 || Date.now() - c.foundAt < 250) return; // (a search as you type: at most four a second)
       c.foundAt = Date.now();
       send(c, { type: 'found', q, players: findPlayers(q) });
+    } else if (m.type === 'stats') {
+      if (!SHARED || Date.now() - (c.statsAt ?? 0) < 1000) return; // (the menu asks every few seconds: at most one a second)
+      c.statsAt = Date.now();
+      send(c, { type: 'stats', you: c.id, rows: statsFor(c.id) });
     } else if (m.type === 'cmd') {
       plots.as(c.id);
       plots.actorGuest = c.guest; // (a guest may bulldoze only their own; signed in, a guest's too: shared.ts mayClear)

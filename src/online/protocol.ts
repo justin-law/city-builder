@@ -17,6 +17,7 @@ import type { BusRoute } from '../world/world';
 import type { Command } from './commands';
 import type { MapId } from '../world/maps';
 import type { NetDelta } from './interest';
+import type { PlayerStat } from './playerStats';
 
 /** Messages between a player's browser and the server (JSON, except car positions, which are binary). */
 export type ToServer =
@@ -39,7 +40,9 @@ export type ToServer =
   /** The shared world: players whose names hold this text, and where they built (search). */
   | { type: 'find'; q: string }
   /** The shared world: what the middle of the map is (the search bar, while not searching). */
-  | { type: 'where'; x: number; y: number };
+  | { type: 'where'; x: number; y: number }
+  /** The shared world: every player's figures (the side menu's Player stats, asked for every few seconds while it is open). */
+  | { type: 'stats' };
 
 export type FromServer =
   /** `map`: the map the shared world is on (world/maps.ts); a server from before maps sends none (the region). */
@@ -55,6 +58,8 @@ export type FromServer =
   | { type: 'found'; q: string; players: FoundPlayer[] }
   /** What is at (x, y), for the search bar: the area's name, and who built most of it ('' for the map's own). */
   | { type: 'where'; x: number; y: number; label: string; by: string }
+  /** What each player has made (playerStats.ts), and which of them is this player. */
+  | { type: 'stats'; you: string; rows: PlayerStat[] }
   /**
    * Who is building now (the last ten minutes): how many players, how many of them near this player's view, and
    * the busiest spot with its busiest builder (sent when it changes).

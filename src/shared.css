@@ -41,9 +41,9 @@ body.shared #inspector, body.shared #claimBtn, body.shared #help, body.shared #a
 #sw .sw-now { display: inline-flex; align-items: center; gap: 6px; margin-top: 8px; height: 32px; padding: 0 12px; border: 0; border-radius: 16px; background: var(--sw-card); box-shadow: var(--sw-shadow); font-size: 13px; max-width: 100%; overflow: hidden; white-space: nowrap; }
 #sw .sw-now b { font-weight: 600; }
 #sw .sw-now small { color: var(--sw-muted); font-size: 13px; }
-/* ...but only over the bare map: searching, or with a panel open (the Build menu, a place card, Layers, the You menu), it would cover it. */
+/* ...but only over the bare map: searching, or with a panel open (the Build menu, a place card, Layers, the You menu, the side menu), it would cover it. */
 #sw.searching .sw-now,
-#sw:has(.sw-sheet:not(.hidden), .sw-card:not(.hidden), .sw-layerpop:not(.hidden), .sw-menu:not(.hidden)) .sw-now { display: none; }
+#sw:has(.sw-sheet:not(.hidden), .sw-card:not(.hidden), .sw-layerpop:not(.hidden), .sw-menu:not(.hidden), .sw-side:not(.hidden)) .sw-now { display: none; }
 #sw .sw-pulse { flex: none; width: 8px; height: 8px; border-radius: 50%; background: #34a853; box-shadow: 0 0 0 0 rgba(52, 168, 83, 0.6); animation: sw-pulse 1.8s infinite; }
 @keyframes sw-pulse { 70% { box-shadow: 0 0 0 7px rgba(52, 168, 83, 0); } 100% { box-shadow: 0 0 0 0 rgba(52, 168, 83, 0); } }
 /* A phone: the bar shrinks to what it says, and opens to full width to search. */
@@ -391,4 +391,55 @@ body.touring #sw .sw-now, body:has(#sw.searching) .tour { display: none; }
   .tour.shared { left: calc(16px + env(safe-area-inset-left)); right: calc(68px + env(safe-area-inset-right)); top: calc(68px + env(safe-area-inset-top)); bottom: auto; }
   body:has(#sw.tool-on) .tour.shared { bottom: auto; }
   .tour.solo { left: 6px; right: 6px; top: 58px; }
+}
+
+/* The side menu (ui/sideMenu.ts): the ☰ at the left of the search bar opens a panel from the left, over a dimmed map.
+   Its front page lists the sections (Player stats first); each opens one level deeper. */
+#sw .sw-burger { flex: none; display: flex; align-items: center; justify-content: center; width: 36px; height: 36px; margin-left: -8px; padding: 0; border: 0; border-radius: 50%; background: none; }
+#sw .sw-burger:hover { background: #f1f4f8; }
+#sw .sw-burger, #sw .sw-side button { box-shadow: none; text-shadow: none; transform: none; }
+#sw .sw-search .sw-burger svg { width: 22px; height: 22px; color: var(--sw-ink); }
+#sw .sw-sideback { position: fixed; inset: 0; z-index: 44; background: rgba(31, 39, 51, 0.32); animation: sw-fade 0.18s ease-out; }
+#sw .sw-side { position: fixed; top: 0; bottom: 0; left: 0; z-index: 45; width: min(580px, calc(100vw - 48px)); box-sizing: border-box; display: flex; flex-direction: column; padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom) env(safe-area-inset-left); background: var(--sw-card); box-shadow: 4px 0 24px rgba(31, 39, 51, 0.25); animation: sw-slide 0.2s ease-out; }
+@keyframes sw-slide { from { transform: translateX(-100%); } }
+@keyframes sw-fade { from { opacity: 0; } }
+#sw .sw-sidehead { flex: none; display: flex; align-items: center; gap: 4px; padding: 10px 8px 8px 16px; border-bottom: 1px solid var(--sw-edge); }
+#sw .sw-sidehead:has(> .sw-sidex:first-child) { padding-left: 6px; }
+#sw .sw-sidehead h3 { flex: 1; margin: 0; font-size: 18px; font-weight: 600; }
+#sw .sw-sidex { flex: none; display: flex; align-items: center; justify-content: center; width: 40px; height: 40px; padding: 0; border: 0; border-radius: 50%; background: none; color: var(--sw-ink); }
+#sw .sw-sidex:hover { background: #f1f3f6; }
+#sw .sw-sidex svg { width: 22px; height: 22px; }
+#sw .sw-sidelist button { display: flex; align-items: center; gap: 14px; width: 100%; box-sizing: border-box; min-height: 64px; padding: 8px 16px; border: 0; border-bottom: 1px solid var(--sw-edge); border-radius: 0; background: none; text-align: left; }
+#sw .sw-sidelist button:hover { background: #f1f4f8; }
+#sw .sw-sidelist b { display: block; font-size: 15px; font-weight: 600; }
+#sw .sw-sidelist small { display: block; font-size: 13px; color: var(--sw-muted); line-height: 1.3; }
+#sw .sw-sideicon { flex: none; display: flex; align-items: center; justify-content: center; width: 40px; height: 40px; border-radius: 50%; background: #e8f0fe; color: var(--sw-blue); }
+#sw .sw-sideicon svg { width: 22px; height: 22px; }
+#sw .sw-sidebody { flex: 1 1 auto; min-height: 0; overflow: hidden auto; overscroll-behavior: contain; padding-bottom: 16px; }
+/* Player stats (ui/playerStatsView.ts): a table that scrolls sideways when it is wider than the menu, names staying put. */
+#sw .sw-statnote { margin: 10px 16px; font-size: 13px; color: var(--sw-muted); line-height: 1.35; }
+#sw .sw-statnote b { color: var(--sw-ink); }
+#sw .sw-statwrap { overflow-x: auto; overscroll-behavior-x: contain; }
+#sw .sw-stats { border-collapse: separate; border-spacing: 0; min-width: 100%; font-size: 13.5px; font-variant-numeric: tabular-nums; }
+#sw .sw-stats th, #sw .sw-stats td { height: 38px; padding: 0 7px; text-align: right; white-space: nowrap; border-bottom: 1px solid var(--sw-edge); }
+#sw .sw-stats tr > :first-child { position: sticky; left: 0; z-index: 1; max-width: 132px; overflow: hidden; text-overflow: ellipsis; padding-left: 16px; text-align: left; background: var(--sw-card); box-shadow: 1px 0 0 var(--sw-edge); }
+#sw .sw-stats tr > :last-child { padding-right: 16px; }
+#sw .sw-stats tbody th { font-weight: 500; }
+#sw .sw-stats tbody th small { color: var(--sw-muted); font-size: 12px; font-weight: 400; }
+#sw .sw-stats thead th { height: 40px; }
+#sw .sw-stats thead button { display: inline-flex; align-items: center; gap: 2px; height: 100%; padding: 0; border: 0; background: none; font-size: 12px; font-weight: 600; color: var(--sw-muted); white-space: nowrap; }
+#sw .sw-stats thead button:hover { color: var(--sw-ink); }
+#sw .sw-stats thead th.on button { color: var(--sw-blue); }
+#sw .sw-stats thead i { font-style: normal; font-size: 9px; }
+#sw .sw-stats tr.me > * { background: #e8f0fe; }
+#sw .sw-stats tr.me th { font-weight: 700; }
+@media (pointer: coarse) {
+  #sw .sw-burger, #sw .sw-sidex { width: 44px; height: 44px; }
+  #sw .sw-stats th, #sw .sw-stats td { height: 44px; }
+}
+/* A phone, not searching: the ☰ is enough at the left of the bar (the magnifier goes, to leave room for where you are). */
+@media (max-width: 720px) {
+  #sw:not(.searching) .sw-search .sw-glass { display: none; }
+  #sw:not(.searching) .sw-search { padding-left: 10px; }
+  #sw .sw-burger { margin-left: -4px; }
 }

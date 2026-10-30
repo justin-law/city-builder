@@ -43,6 +43,7 @@ place card when you tap something: what it is, who built it and when, the last e
 - **Touch:** one finger pans, pinch zooms, twist turns freely, two fingers dragged up or down tilt.
 - **Mouse:** wheel zooms, right-drag or Ctrl-drag turns (across) and tilts (up and down), Alt-wheel tilts.
 - **Links:** the address bar follows the map, `/@x,y,17.5z` plus `,40h` (heading) and `,60t` (tilt) when turned.
+- **Side menu** (the ☰ at the left of the search bar, `src/ui/sideMenu.ts`): a panel from the left for the smaller things, a list of sections ({ id, title, render }). First, **Player stats** (`src/ui/playerStatsView.ts`): every player side by side (people, jobs, buildings, zoned frontage, road, lines, stops, last built), sortable by any column, yours lit up. The server counts it (`src/online/playerStats.ts`, the `stats` message): a grown building counts for whoever zoned its side of the street, else whoever built the street.
 - **No city news:** the toast says only what happened to your own actions (built, refused, not enough energy).
 - Guests can make an account from the round button and keep everything they built (`POST /api/upgrade`).
 - Street view is a stretch goal, not built.

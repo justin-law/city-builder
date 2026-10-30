@@ -19,6 +19,8 @@ import { heightLabel, MIN_LEVEL } from '../input/roadHeight';
 import { MAX_LEVEL } from '../config';
 import { sizeCaption } from './sizeMenu';
 import type { BuildingKind } from '../world/buildings';
+import { SideMenu } from './sideMenu';
+import { PlayerStatsPage } from './playerStatsView';
 
 /**
  * The shared world's screen, laid out like a map app: the map fills it, with a search bar on top, an energy
@@ -146,6 +148,9 @@ export class SharedShell {
   private bpShort = false;
   /** The tool bar's line: the tool's hint, the live draft (a phone), and a message for a few seconds (a phone). */
   private bar = { hint: '', full: '', draft: '', msg: '', bad: false, timer: 0 };
+  /** The side menu (the ☰ in the search bar): player stats, and room for more (sideMenu.ts). */
+  private side: SideMenu;
+  private stats: PlayerStatsPage;
 
   constructor(private readonly d: ShellDeps) {
     document.body.classList.add('shared');
@@ -161,7 +166,8 @@ export class SharedShell {
     r.innerHTML = `
       <div class="sw-top">
         <form class="sw-search" autocomplete="off">
-          <svg viewBox="0 0 24 24" class="line"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m15.5 15.5 5 5"/></svg>
+          <button type="button" class="sw-burger" title="Menu: player stats and more" aria-label="Menu"><svg viewBox="0 0 24 24" class="line"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+          <svg viewBox="0 0 24 24" class="line sw-glass"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m15.5 15.5 5 5"/></svg>
           <span class="sw-where" title="Where you are. Tap to search places and players."><b>Search places and players</b></span>
           <input type="search" placeholder="Search places, players, or x, y" aria-label="Search">
           <button type="button" class="sw-clear" title="Clear the search, and what it showed on the map" aria-label="Clear the search"><svg viewBox="0 0 24 24" class="line"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
@@ -219,6 +225,9 @@ export class SharedShell {
     this.dim = $<HTMLButtonElement>('.sw-dim');
     this.layerPop = $('.sw-layerpop');
     this.bpBar = $('.sw-bp');
+    this.stats = new PlayerStatsPage(() => d.send({ type: 'stats' }));
+    this.side = new SideMenu(r, [this.stats]);
+    $('.sw-burger').addEventListener('click', (e) => { e.stopPropagation(); if (this.side.isOpen) this.side.close(); else { this.closePanels(); this.side.open(); } });
 
     // Drafting a blueprint: what the building tools make goes into it instead of to the server.
     const send = d.tools.remote;
@@ -293,7 +302,7 @@ export class SharedShell {
     this.input.addEventListener('input', () => { this.search(); this.searching(); });
     this.input.addEventListener('focus', () => { this.root.classList.add('searching'); this.search(); });
     this.input.addEventListener('blur', () => setTimeout(() => this.searching(), 150));
-    form.addEventListener('click', (e) => { if (!(e.target as HTMLElement).closest('.sw-me, .sw-clear') && !this.root.classList.contains('searching')) { this.root.classList.add('searching'); this.input.focus(); } });
+    form.addEventListener('click', (e) => { if (!(e.target as HTMLElement).closest('.sw-me, .sw-clear, .sw-burger') && !this.root.classList.contains('searching')) { this.root.classList.add('searching'); this.input.focus(); } });
     $('.sw-clear').addEventListener('click', (e) => { e.stopPropagation(); this.clearSearch(); });
     $('.sw-now').addEventListener('click', () => {
       const h = this.activity?.hot;
@@ -340,7 +349,8 @@ export class SharedShell {
     this.card.addEventListener('click', (e) => this.cardClick(e));
     window.addEventListener('keydown', (e) => {
       if (e.key !== 'Escape') return;
-      if (!this.layerPop.classList.contains('hidden')) this.hideLayers();
+      if (this.side.isOpen) this.side.close();
+      else if (!this.layerPop.classList.contains('hidden')) this.hideLayers();
       else if (!this.card.classList.contains('hidden')) this.hideCard();
       else if (!this.sheet.classList.contains('hidden') && !this.docked) this.hideSheet();
     });
@@ -414,6 +424,7 @@ export class SharedShell {
       b.innerHTML = `<i class="sw-pulse"></i><b>${m.builders} building now</b>${m.near ? `<small> · ${m.near === m.builders ? (m.builders === 1 ? '' : 'all ') : `${m.near} `}near you</small>` : ''}`;
       return true;
     }
+    if (m.type === 'stats') { this.stats.update(m.you, m.rows); return true; }
     if (m.type === 'found') {
       if (m.q.toLowerCase() !== this.input.value.trim().toLowerCase()) return true; // (typed on since)
       this.found = { q: m.q.toLowerCase(), players: m.players };
@@ -563,8 +574,9 @@ barMessage(text: string, bad: boolean, ms = bad ? 5000 : 4000): boolean {
 
   // ------------------------------------------------------------ building
 
-  /** Is the Build menu, Layers, the place card or the You menu open? */
+  /** Is the Build menu, Layers, the place card, the You menu or the side menu open? */
   private panelOpen(): boolean {
+    if (this.side.isOpen) return true;
     // (the Build menu docked on a desktop is part of the screen, not a panel to close: a tap on the map still opens a place card)
     return [this.sheet, this.layerPop, this.card, this.root.querySelector('.sw-menu')!].some((p) => !p.classList.contains('hidden') && !(p === this.sheet && this.docked));
   }
@@ -575,6 +587,7 @@ barMessage(text: string, bad: boolean, ms = bad ? 5000 : 4000): boolean {
     this.hideLayers();
     this.hideCard();
     this.root.querySelector('.sw-menu')!.classList.add('hidden');
+    this.side.close();
   }
 
   /**
