@@ -12,7 +12,7 @@ import { phoneText } from './hud';
 import { BULLDOZE, buildCategories, categoryGrid, fillPictures, itemList, type BuildItem } from './buildMenu';
 import type { Blueprint } from './blueprint';
 import { FirstSteps } from './firstSteps';
-import { SHARED_MAX_ROAD, blueprintPiece } from '../online/shared';
+import { NAME_MAX, SHARED_MAX_ROAD, blueprintPiece } from '../online/shared';
 import { SIZES, sizesOf } from '../world/sizes';
 import { sizeCaption } from './sizeMenu';
 import type { BuildingKind } from '../world/buildings';
@@ -76,7 +76,7 @@ const ago = (t?: number) => {
   const s = (Date.now() - t) / 1000;
   return s < 90 ? 'just now' : s < 5400 ? `${Math.round(s / 60)} min ago` : s < 129600 ? `${Math.round(s / 3600)} h ago` : `${Math.round(s / 86400)} days ago`;
 };
-const VERBS: Record<string, string> = { blueprint: 'built a blueprint', road: 'built a road', zone: 'zoned', place: 'made a park', bulldoze: 'bulldozed', route: 'opened a bus route', stop: 'changed a bus stop', bus: 'changed a bus route', lanes: 'changed the lanes', oneway: 'made a road one-way', control: 'changed a junction' };
+const VERBS: Record<string, string> = { blueprint: 'built a blueprint', road: 'built a road', zone: 'zoned', place: 'made a park', bulldoze: 'bulldozed', route: 'opened a bus route', stop: 'changed a bus stop', bus: 'changed a bus route', lanes: 'changed the lanes', oneway: 'made a road one-way', control: 'changed a junction', rename: 'renamed a building' };
 
 export interface ShellDeps {
   world: World;
@@ -117,6 +117,8 @@ export class SharedShell {
   private unlimited = false;
   /** The spot the card is about. */
   private cardAt: V2 | null = null;
+  /** What the open place card shows (once the server has said). */
+  private cardInfo: PlaceInfo | null = null;
   private activeTool: string | null = null;
   /** Who is building now, as last heard (the "happening now" chip under the search bar). */
   private activity: Extract<FromServer, { type: 'activity' }> | null = null;
@@ -828,13 +830,15 @@ barMessage(text: string, bad: boolean, ms = bad ? 5000 : 4000): boolean {
   }
 
   private showCard(info: PlaceInfo): void {
+    this.cardInfo = info;
     const by = info.kind === 'ground' ? '' : info.mine ? `Built by you${info.made ? `, ${ago(info.made)}` : ''}` : info.by ? `Built by <b>${esc(info.by)}</b>${info.guest ? ' (a guest)' : ''}${info.made ? `, ${ago(info.made)}` : ''}` : 'Here from the start';
     this.card.innerHTML = `<div class="sw-grab"></div>
       <button type="button" class="sw-x" data-act="close" title="Close">×</button>
       <h3>${esc(info.what)}</h3>
-      <p class="sw-by">${by}${info.detail ? `<span> · ${esc(info.detail)}</span>` : ''}</p>
+      <p class="sw-by">${info.usual ? `${esc(info.usual)} · ` : ''}${by}${info.detail ? `<span> · ${esc(info.detail)}</span>` : ''}</p>
       <div class="sw-acts">
         <button type="button" data-act="share"><svg viewBox="0 0 24 24" class="line"><path d="M12 15V3M7 8l5-5 5 5"/><path d="M5 13v7h14v-7"/></svg>Share</button>
+        ${info.mine && info.kind === 'building' ? '<button type="button" data-act="rename"><svg viewBox="0 0 24 24" class="line"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13 7l4 4"/></svg>Rename</button>' : ''}
         ${info.bulldoze ?? info.mine ? '<button type="button" data-act="bulldoze"><svg viewBox="0 0 24 24" class="line"><path d="M5 5l14 14M19 5 5 19"/></svg>Bulldoze</button>' : ''}
         ${info.kind !== 'ground' && !info.mine ? '<button type="button" data-act="report" class="sw-report"><svg viewBox="0 0 24 24" class="line"><path d="M5 21V4h11l-2 4 2 4H5"/></svg>Report</button>' : ''}
       </div>
@@ -855,6 +859,24 @@ barMessage(text: string, bad: boolean, ms = bad ? 5000 : 4000): boolean {
         break;
       }
       case 'bulldoze': this.d.tools.remote?.({ t: 'bulldoze', p }); this.hideCard(); break;
+      case 'rename': {
+        const info = this.cardInfo;
+        if (!info) break;
+        this.card.querySelector('.sw-acts')!.insertAdjacentHTML('afterend', `<form class="sw-renameform">
+          <div><input name="name" maxlength="${NAME_MAX}" value="${esc(info.usual ? info.what : '')}" placeholder="${esc(info.usual ?? info.what)}" autocomplete="off" enterkeyhint="done" aria-label="Name"><button type="submit">Save</button></div>
+          <p>Everyone sees the name you give it. Leave it empty for its usual name.</p></form>`);
+        b.remove();
+        const f = this.card.querySelector<HTMLFormElement>('.sw-renameform')!, input = f.querySelector('input')!;
+        input.addEventListener('keydown', (ev) => ev.stopPropagation()); // (typing a name isn't a keyboard shortcut)
+        input.focus();
+        input.select();
+        f.addEventListener('submit', (ev) => {
+          ev.preventDefault();
+          this.d.tools.remote?.({ t: 'rename', p, name: input.value });
+          this.ask(p); // (the server answers in order: the card comes back with the new name)
+        });
+        break;
+      }
       case 'report': {
         this.card.querySelector('.sw-acts')!.insertAdjacentHTML('afterend', `<form class="sw-reportform">
           <p>What's wrong here? City Hall will look, and can undo it.</p>

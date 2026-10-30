@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { straight } from '../src/net/geometry';
 import { applyCommand, type Command } from '../src/online/commands';
-import { ENERGY, energyCost, energyMax, energyStart, SHARED_PLACE, SHARED_PLACE_COST, SHARED_ZONES } from '../src/online/shared';
+import { cleanName, ENERGY, energyCost, energyMax, energyStart, NAME_MAX, SHARED_PLACE, SHARED_PLACE_COST, SHARED_ZONES } from '../src/online/shared';
 import { buildRegion } from '../src/world/region';
 import { World } from '../src/world/world';
+import { fromSave, toSave } from '../src/world/save';
 import { ZONE_ORDER, zoneOf, type ZoneId } from '../src/world/zoning';
 import { centreOf, type BuildingKind } from '../src/world/buildings';
 
@@ -195,5 +196,53 @@ describe('the energy bar', () => {
 
   it('has room for the biggest single thing a guest may place', () => {
     for (const kind of SHARED_PLACE) expect(SHARED_PLACE_COST[kind]!).toBeLessThanOrEqual(energyMax(true));
+  });
+});
+
+describe('naming what you made', () => {
+  /** A fire station of ann's beside a street of hers, and the spot to tap it. */
+  function station() {
+    const w = sharedWorld();
+    expect(run(w, 'ann', road(-3750, -100, -3750, 300)).ok).toBe(true);
+    expect(run(w, 'ann', { t: 'place', kind: 'fire', p: { x: -3710, y: 100 } }).ok).toBe(true);
+    const b = [...w.buildings.values()].find((o) => o.kind === 'fire' && o.owner === 'ann')!;
+    return { w, b, at: centreOf(b) };
+  }
+
+  it('lets the owner rename it, and nobody else', () => {
+    const { w, b, at } = station();
+    expect(energyCost({ t: 'rename', p: at, name: 'x' })).toBe(0);
+    const r = run(w, 'bob', { t: 'rename', p: at, name: 'Bob was here' });
+    expect(r.ok).toBe(false);
+    expect(r.text).toMatch(/Someone else made that/);
+    expect(b.name).toBeUndefined();
+    expect(run(w, 'ann', { t: 'rename', p: at, name: '  Station   No. 9 ' }).ok).toBe(true);
+    expect(b.name).toBe('Station No. 9');
+  });
+
+  it('checks the name: text, not too long, no slurs; empty gives the usual name back', () => {
+    const { w, b, at } = station();
+    expect(cleanName('a\u0000b\nc')).toBe('a b c');
+    expect(cleanName(42)).toBeNull();
+    expect(run(w, 'ann', { t: 'rename', p: at, name: 42 as unknown as string }).ok).toBe(false);
+    expect(run(w, 'ann', { t: 'rename', p: at, name: 'x'.repeat(NAME_MAX + 1) }).text).toMatch(/Too long/);
+    expect(run(w, 'ann', { t: 'rename', p: at, name: '🚒'.repeat(NAME_MAX) }).ok).toBe(true); // (letters, not UTF-16 units)
+    expect(run(w, 'ann', { t: 'rename', p: at, name: 'heil hitler' }).ok).toBe(false);
+    expect(run(w, 'ann', { t: 'rename', p: at, name: '   ' }).ok).toBe(true);
+    expect(b.name).toBeUndefined();
+    expect(run(w, 'ann', { t: 'rename', p: { x: -3000, y: 2000 }, name: 'Nothing' }).text).toMatch(/Nothing to name/);
+  });
+
+  it('can be undone, and is kept with the world and sent as part of the building', () => {
+    const { w, b, at } = station();
+    const r = run(w, 'ann', { t: 'rename', p: at, name: 'Old Number Nine' });
+    expect(r.ok && r.undo).toBeTruthy();
+    if (r.ok) expect(r.undo!()).toBeNull();
+    expect(b.name).toBeUndefined();
+    expect(run(w, 'ann', { t: 'rename', p: at, name: 'Old Number Nine' }).ok).toBe(true);
+    // (the server saves and sends buildings whole, as JSON)
+    const again = new World();
+    fromSave(JSON.parse(JSON.stringify(toSave(w, 'region', 0))), again);
+    expect(again.buildings.get(b.id)!.name).toBe('Old Number Nine');
   });
 });

@@ -183,6 +183,8 @@ export interface Building {
    * player bulldozes it. Developers don't buy it out, rezoning doesn't clear it, and no road is built through it.
    */
   handPlaced?: true;
+  /** The shared world: what its owner has named it (see online/shared.ts, rename); absent: its sign, or its kind's name. */
+  name?: string;
 }
 
 /** Why a road, roundabout or interchange can't go through these lots: one of them was placed by hand (see Building.handPlaced). */

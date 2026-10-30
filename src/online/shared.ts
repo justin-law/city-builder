@@ -10,6 +10,7 @@ import type { World } from '../world/world';
 import { setZone, zoneable, zoneNote, zoneOf, ZONE_ORDER, ZONES, zoneStretch, type ZoneId } from '../world/zoning';
 import { SIZES, sizesOf, type SizeId } from '../world/sizes';
 import { applyBlueprint } from './blueprint';
+import { badName } from './moderation';
 import type { Command, Result } from './commands';
 
 /**
@@ -69,6 +70,13 @@ const yes = (text: string, undo?: () => string | null): Result => ({ ok: true, t
 const finite = (p: V2 | undefined): p is V2 => !!p && Number.isFinite(p.x) && Number.isFinite(p.y);
 const known = <T extends object>(table: T, k: unknown): k is keyof T => typeof k === 'string' && Object.hasOwn(table, k);
 
+/** The longest name a player may give what they made (in letters). */
+export const NAME_MAX = 32;
+/** A name as typed, fit to keep: no control characters, spaces squeezed, trimmed ('' for none). Null if it isn't text. */
+export function cleanName(name: unknown): string | null {
+  return typeof name === 'string' ? name.replace(/[\p{Cc}\p{Zl}\p{Zp}]+/gu, ' ').replace(/\s+/g, ' ').trim() : null;
+}
+
 /** The most pieces one stroke of road is sent as (a road command's `then`, and its first piece): 12 km of road. */
 export const STROKE_MAX = 32;
 
@@ -108,7 +116,7 @@ export function energyCost(cmd: Command): number | null {
     case 'stop': return cmd.add ? 1 : 0;
     case 'bus': return cmd.act === 'add' ? 1 : 0;
     case 'lanes': case 'oneway': case 'control': return 1;
-    case 'bulldoze': return 0;
+    case 'bulldoze': case 'rename': return 0;
     default: return null;
   }
 }
@@ -417,6 +425,22 @@ export function applyShared(w: World, cmd: Command, who: string, now = Date.now(
       if (ch.segs.some((s) => !mayClear(w, s.owner, who))) return no('Part of that road is someone else\'s, so it stays as it is.');
       ch.apply();
       return yes(`${ch.lanes} lane${ch.lanes > 1 ? 's' : ''} ${ROAD_TYPES[hit.seg.type].oneWay ? 'one way' : 'each way'} now.`, () => ch.undo());
+    }
+    case 'rename': {
+      const b = w.buildingAt(cmd.p);
+      if (!b) return no('Nothing to name there.');
+      if (!ownsBuilding(w, b, who)) return no('Someone else made that, so naming it is up to them.');
+      const name = cleanName(cmd.name), was = b.name;
+      if (name === null) return no('A name has to be text.');
+      if ([...name].length > NAME_MAX) return no(`Too long: a name has up to ${NAME_MAX} letters.`);
+      if (badName(name)) return no('Pick another name.');
+      if (name === (was ?? '')) return yes('');
+      if (name) b.name = name; else delete b.name;
+      return yes(name ? `Named ${name}.` : `${KINDS[b.kind].name}: its usual name again.`, () => {
+        if (w.buildings.get(b.id) !== b) return 'It is already gone.';
+        if (was) b.name = was; else delete b.name;
+        return null;
+      });
     }
     case 'control': {
       const j = w.junctionAt(cmd.p);

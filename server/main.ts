@@ -215,7 +215,7 @@ function sendEnergy(c: Client): void {
   send(c, { type: 'energy', ...e, ...(UNLIMITED ? { unlimited: true } : {}) });
 }
 /** Each player's last few edits that can still be taken back (kept until the server restarts). */
-const undos = new Map<string, { at: number; undo: () => string | null; terrain?: boolean; hills?: boolean; foliage?: boolean; energy?: number }[]>();
+const undos = new Map<string, { at: number; undo: () => string | null; terrain?: boolean; hills?: boolean; foliage?: boolean; energy?: number; /** a building renamed (see resend) */ resend?: number }[]>();
 const UNDO_KEEP = 20, UNDO_MS = 10 * 60 * 1000;
 const clients = new Set<Client>();
 /** Bytes sent since the server started, by kind (text is counted before it is compressed on the wire): for the admin page. */
@@ -323,6 +323,8 @@ function sendWorld(c: Client): void {
   const razed = remove.filter((id) => !world.buildings.has(id));
   send(c, { type: 'world', full, netVersion: world.net.version, add, remove, top, razed, routes: world.routes, districts: world.districts.save(), ...roads, ...(land ? { plots: plots.save() } : {}) });
 }
+/** A building changed in a way its id doesn't show (renamed): send it again to everyone who has it. */
+function resend(id: number): void { for (const c of clients) c.known.delete(id); }
 /** Goes up whenever the roads, their zoning or their junctions change; the changes that made each revision are kept a while. */
 let netRev = 0, netIndex: NetIndex = { nodes: new Map(), segs: new Map() }, netCheckNow = 0;
 const netDeltas = new Map<number, NetDelta>();
@@ -954,8 +956,8 @@ function placeInfo(x: number, y: number, me: string, meGuest: boolean): PlaceInf
   plots.actorGuest = meGuest;
   const b = world.buildingAt(p);
   if (b) {
-    const by = buildingOwner(world, b);
-    return { what: b.sign?.text ?? KINDS[b.kind].name, kind: 'building', by: by ? nameOf(by) : undefined, made: b.made, mine: ownsBuilding(world, b, me), bulldoze: mayClear(world, by, me), guest: !!by && accounts.isGuest(by), detail: b.households ? `${b.households} household${b.households === 1 ? '' : 's'}` : b.jobs ? `${b.jobs} jobs` : undefined, history };
+    const by = buildingOwner(world, b), usual = b.sign?.text ?? KINDS[b.kind].name;
+    return { what: b.name ?? usual, ...(b.name ? { usual } : {}), kind: 'building', by: by ? nameOf(by) : undefined, made: b.made, mine: ownsBuilding(world, b, me), bulldoze: mayClear(world, by, me), guest: !!by && accounts.isGuest(by), detail: b.households ? `${b.households} household${b.households === 1 ? '' : 's'}` : b.jobs ? `${b.jobs} jobs` : undefined, history };
   }
   const hit = world.net.nearestSeg(p, 8);
   if (hit) {
@@ -1065,12 +1067,14 @@ wss.on('connection', (ws, req) => {
         if (mine.length > UNDO_KEEP) mine.shift();
       } else if (r.ok) {
         world.commit();
+        const renamed = m.cmd.t === 'rename' ? world.buildingAt(m.cmd.p)?.id : undefined;
+        if (renamed !== undefined) resend(renamed);
         if (m.cmd.t === 'claim') announcePlayers();
         if (m.cmd.t === 'deal') sendDeals();
         if (m.cmd.t === 'skip' || m.cmd.t === 'claim') send(c, { type: 'goals', goals: world.goals.view(c.id) });
         if (r.undo) {
           const mine = undos.get(c.id) ?? undos.set(c.id, []).get(c.id)!;
-          mine.push({ at: Date.now(), undo: r.undo, energy: SHARED ? cost : 0 });
+          mine.push({ at: Date.now(), undo: r.undo, energy: SHARED ? cost : 0, resend: renamed });
           if (mine.length > UNDO_KEEP) mine.shift();
         }
       }
@@ -1084,6 +1088,7 @@ wss.on('connection', (ws, req) => {
       if (!err && last.terrain) all(last.foliage ? { type: 'foliage', all: [...foliageStamps()] } : last.hills ? { type: 'hills', all: [...hillStamps()] } : { type: 'terrain', all: [...terrainStamps()] });
       // (also on an error: a long stroke's later pieces may have gone before an earlier one couldn't)
       else if (!last.terrain) world.commit();
+      if (!err && last.resend !== undefined) resend(last.resend);
       // A player waiting to see their edit go: out on the next tick, not after the edits gathered up (see tickBody).
       syncAt = 0;
       if (!err && last.energy) { spendEnergy(c.id, -last.energy); sendEnergy(c); }

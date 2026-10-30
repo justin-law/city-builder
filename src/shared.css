@@ -193,6 +193,11 @@ body:has(#sw.docked) #act #cancelBtn { display: none !important; } /* (the tool 
 #sw .sw-history li { padding: 4px 0; border-top: 1px solid var(--sw-edge); }
 #sw .sw-history li:first-child { border-top: 0; }
 #sw .sw-history small { color: var(--sw-muted); }
+#sw .sw-renameform { margin-top: 12px; }
+#sw .sw-renameform div { display: flex; gap: 8px; }
+#sw .sw-renameform input { flex: 1; min-width: 0; height: 36px; padding: 0 10px; border: 1px solid #d6dbe2; border-radius: 8px; font: inherit; }
+#sw .sw-renameform button { height: 36px; padding: 0 16px; border: 0; border-radius: 18px; background: var(--sw-blue); color: #fff; font-weight: 600; }
+#sw .sw-renameform p { margin: 6px 0 0; font-size: 13px; color: var(--sw-muted); }
 #sw .sw-reportform { margin-top: 12px; padding: 12px; border-radius: 12px; background: #fbf3f1; }
 #sw .sw-reportform p { margin: 0 0 8px; font-size: 14px; }
 #sw .sw-chips { display: grid; gap: 4px; margin-bottom: 8px; font-size: 14px; }
@@ -294,7 +299,7 @@ body.shared #bottom > * { pointer-events: auto; }
 
 /* Touch: buttons a finger can hit (44 px, the mobile playtest found most under 32) and no text under 13 px. */
 @media (pointer: coarse) {
-  #sw .sw-acts button, #sw .sw-toolbar button, #sw .sw-bp button, #sw .sw-reportform button, #sw .sw-menu button { height: 44px; border-radius: 22px; }
+  #sw .sw-acts button, #sw .sw-toolbar button, #sw .sw-bp button, #sw .sw-reportform button, #sw .sw-renameform button, #sw .sw-menu button { height: 44px; border-radius: 22px; }
   #sw .sw-toolbar { border-radius: 28px; }
   #sw .sw-bp { min-height: 56px; border-radius: 28px; }
   #sw .sw-bp .sw-bpclose { width: 44px; }
@@ -303,7 +308,7 @@ body.shared #bottom > * { pointer-events: auto; }
   #sw .sw-card h3 { margin-right: 44px; }
   #sw .sw-me { width: 40px; height: 40px; }
   #sw .sw-results button { padding: 13px 16px; }
-  #sw .sw-reportform input[name="note"], #sw .sw-up input { height: 44px; font-size: 16px; }
+  #sw .sw-reportform input[name="note"], #sw .sw-renameform input, #sw .sw-up input { height: 44px; font-size: 16px; }
   #sw .sw-chips label { min-height: 40px; }
   #sw .sw-shead button { width: 44px; height: 44px; }
   #sw .sw-rules, #sw .sw-tile b, #sw .sw-energy small, #sw .sw-bpopen small { font-size: 13px; }

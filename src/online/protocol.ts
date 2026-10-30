@@ -122,6 +122,8 @@ export interface PlaceInfo {
   bulldoze?: boolean;
   /** It was made by a guest. */
   guest?: boolean;
+  /** A building its owner has named (`what` is that name): what it would be called otherwise. */
+  usual?: string;
   /** The road's name or type, its lanes, and how busy it is (cars on it now). */
   detail?: string;
   history: { name: string; t: string; at: number }[];

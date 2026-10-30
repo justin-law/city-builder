@@ -59,7 +59,9 @@ export type Command =
   /** Pass on the residents' current request. */
   | { t: 'skip' }
   /** The shared world: a blueprint of roads, zoning and parks, built all at once over what stands there (blueprint.ts). */
-  | { t: 'blueprint'; items: Command[] };
+  | { t: 'blueprint'; items: Command[] }
+  /** The shared world: give the building you made at p a name of your own ('' for its usual name again). */
+  | { t: 'rename'; p: V2; name: string };
 
 /**
  * What came of a command. `undo` takes it back and returns the money (or says
