@@ -34,7 +34,7 @@ import { addFoliage, FOLIAGE, foliageStamps, setFoliage, type FoliageKind, type 
 import { planBuildingFacing } from './buildings';
 import { sizeMult, type SizeId } from './sizes';
 import { stationSite } from './trams';
-import { KINDS, blocked, isParking, lotCorners, lotGap, lotOf, padBetween, PARKING_REACH, planBuilding, reattach, ROADLESS, siteError, damSiteNear, farmScale, portRoute, type Building, type BuildingKind } from './buildings';
+import { KINDS, blocked, handPlacedInWay, isParking, lotCorners, lotGap, lotOf, padBetween, PARKING_REACH, planBuilding, reattach, ROADLESS, siteError, damSiteNear, farmScale, portRoute, type Building, type BuildingKind } from './buildings';
 import { customOutsideLinks, outsideLinks, setOutsideLinks, type OutsideLink } from './outside';
 
 /** Building one deck of a stacked road (see World.addStacked): which deck, and the pieces of the decks built so far. */
@@ -745,6 +745,8 @@ export class World {
     const segs = net.segsAt(nodeId);
     if (segs.length < 3) return 'A roundabout needs three or more roads meeting';
     if (segs.some((s) => s.type === 'highway' || s.type === 'ramp' || s.type === 'ring')) return 'Highways and ramps need interchanges, not roundabouts';
+    const kept = handPlacedInWay(this.roundaboutVictims(nodeId, lanes));
+    if (kept) return kept;
     const R = this.roundaboutRadius(nodeId, lanes);
     // Where each road crosses the ring.
     const cuts: { seg: RSeg; t: number }[] = [];

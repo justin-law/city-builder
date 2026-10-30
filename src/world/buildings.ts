@@ -178,6 +178,17 @@ export interface Building {
   /** The shared world: the player who placed it by hand (theirs to bulldoze), and when (ms since 1970: see online/rollback.ts). */
   owner?: string;
   made?: number;
+  /**
+   * Placed by hand from the Build menu (not grown on zoned land, laid by a subdivision or the map): it stands until a
+   * player bulldozes it. Developers don't buy it out, rezoning doesn't clear it, and no road is built through it.
+   */
+  handPlaced?: true;
+}
+
+/** Why a road, roundabout or interchange can't go through these lots: one of them was placed by hand (see Building.handPlaced). */
+export function handPlacedInWay(victims: Iterable<Building>): string | null {
+  for (const b of victims) if (b.handPlaced) return `That would go through the ${KINDS[b.kind].name.toLowerCase()} placed there by hand. Bulldoze it first, or build round it.`;
+  return null;
 }
 
 interface KindInfo {

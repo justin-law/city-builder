@@ -3,7 +3,7 @@ import { BRIDGES, type BridgeChoice, type BridgeStyle } from '../net/bridges';
 import { hasAccess, ROAD_TYPES, stackError, type RoadTypeId } from '../net/roadTypes';
 import { joinsRoads } from '../net/tieEnds';
 import { stackBlocked } from '../world/stackLinks';
-import { blocked, type BuildingKind, centreOf, isTerminal, isUtility, KINDS } from '../world/buildings';
+import { blocked, type BuildingKind, centreOf, handPlacedInWay, isTerminal, isUtility, KINDS } from '../world/buildings';
 import { bridgeCost, fmt, RATES, roadCost, tunnelCost } from '../world/economy';
 import { INTERCHANGES, type InterchangeKind, type Plan } from '../world/interchange';
 import { planConnection } from '../world/autoInterchange';
@@ -158,6 +158,8 @@ export function applyCommand(w: World, cmd: Command): Result {
       const inWay = decks > 1 ? stackBlocked(victims.length) : null;
       if (inWay) return no(inWay);
       if (victims.some((b) => !plots.owns(centreOf(b)))) return no('That road would knock down a building on land you do not hold.');
+      const kept = handPlacedInWay(victims);
+      if (kept) return no(kept);
       const cost = (level < 0 ? roadCost(cmd.c, cmd.type, 0, undefined, single) * share + tunnelCost(cmd.c, cmd.type) * half : shares.reduce((m, x, k) => m + roadCost(cmd.c, cmd.type, level + k, undefined, single) * x, 0) + bridgeCost(cmd.c, cmd.type, undefined, cmd.bridge) * half) + w.buyoutCost(victims);
       const money = short(cost);
       if (money) return no(money);
@@ -266,6 +268,7 @@ export function applyCommand(w: World, cmd: Command): Result {
         ? null : 'In the suburbs, only small shops go on streets. Big stores, fast food and gas need avenues and stroads.';
       const err = plots.landError(centre) ?? (zone ? plots.zoneError(centre, zone, road, w.zoningRules) : null) ?? small ?? short(cost) ?? plots.downtownFee(centre);
       if (err) return no(err);
+      plan.b.handPlaced = true;
       w.place(plan.b);
       plots.cash -= cost;
       const b = plan.b;
@@ -373,7 +376,7 @@ export function applyCommand(w: World, cmd: Command): Result {
       if (influence > plots.influence) return no(`Ramps on land you do not hold take influence: ${influence} for these (${INFLUENCE.connector} per 100 m, ${INFLUENCE.through} over another player's plot); you have ${Math.floor(plots.influence)}.`);
       const cost = w.interchangePrice(plan);
       if (cost.victims.some((b) => !plots.owns(centreOf(b)))) return no('That would knock down a building on land you do not hold.');
-      const err = short(cost.build + cost.buyouts) ?? plots.downtownFee(X);
+      const err = handPlacedInWay(cost.victims) ?? short(cost.build + cost.buyouts) ?? plots.downtownFee(X);
       if (err) return no(err);
       const before = new Set(net.segs.keys());
       // (a template replaces the ramps already at its crossing, but only on your own land: elsewhere they may be somebody else's)

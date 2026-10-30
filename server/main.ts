@@ -125,7 +125,7 @@ if (saved) {
 if (mapId() === 'region' && world.downtownDesign < DOWNTOWN_DESIGN) {
   const before = world.buildings.size;
   if (rebuildDowntown(world)) console.log(`Rebuilt downtown to design ${DOWNTOWN_DESIGN}: ${before} buildings before, ${world.buildings.size} now`);
-  else console.log('Downtown left as it is: a player holds land inside it.');
+  else console.log('Downtown left as it is: a player holds land inside it, or placed a building there by hand.');
 }
 // A New York saved with Manhattan street by street gets the first, lighter Manhattan back, once (land players hold is left as it is).
 {

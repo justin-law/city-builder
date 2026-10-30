@@ -471,9 +471,11 @@ export class Growth {
 
   /**
    * The zone a building's frontage has been rezoned to, if that zone doesn't allow it (houses on what is now
-   * commercial frontage, say); null if it fits, or isn't the kind of building zones decide.
+   * commercial frontage, say); null if it fits, or isn't the kind of building zones decide (nor one placed by hand,
+   * which stays until a player bulldozes it).
    */
   misfit(b: Building): ZoneId | null {
+    if (b.handPlaced) return null;
     const s = b.access ? this.world.net.segs.get(b.access.seg) : undefined, zone = s ? zoneOf(s, b.access!.side) : undefined;
     if (!zone || zoneFits(zone, b.kind) || !ZONE_ORDER.some((z) => zoneFits(z, b.kind))) return null;
     return zone;

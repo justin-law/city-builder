@@ -11,7 +11,7 @@ import { bez, closest, cubicLength, minRadius, offsetCubic, quadToCubic, smooths
 import type { RNode, RSeg } from '../net/network';
 import { canStack, hasAccess, MAX_DECKS, ROAD_TYPES, roadWidth, highwaySpacing, stackError, type RoadTypeId } from '../net/roadTypes';
 import { stackBlocked } from '../world/stackLinks';
-import { type Building, type BuildingKind, centreOf, isTerminal, isUtility, KINDS, lotCorners } from '../world/buildings';
+import { type Building, type BuildingKind, centreOf, handPlacedInWay, isTerminal, isUtility, KINDS, lotCorners } from '../world/buildings';
 import { buildingChunk } from '../render/buildingMesh';
 import { joinChunks } from '../render/meshBuilder';
 import type { World } from '../world/world';
@@ -1540,6 +1540,7 @@ export class Tools {
           const pay = w.economy.trySpend(KINDS[plan.b.kind].cost * sizeCost(plan.b), 'construction');
           if (pay) { this.ev.onMessage(pay, true); break; }
         }
+        plan.b.handPlaced = true;
         w.place(plan.b);
         this.style++; // (the next one differs)
         w.commit();
@@ -1631,6 +1632,8 @@ export class Tools {
    */
   private condemnAndPay(victims: Building[], build: number, highway: boolean, remove = true): string | null {
     const w = this.world, e = w.economy;
+    const kept = handPlacedInWay(victims); // (what was placed by hand goes only when bulldozed)
+    if (kept) return kept;
     const buyouts = w.buyoutCost(victims);
     const money = e.canSpend(build + buyouts, highway);
     if (money) return money;

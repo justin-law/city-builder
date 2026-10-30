@@ -3,7 +3,7 @@ import { BRIDGES } from '../net/bridges';
 import { hasAccess, ROAD_TYPES, type RoadTypeId } from '../net/roadTypes';
 import type { RSeg } from '../net/network';
 import { joinsRoads } from '../net/tieEnds';
-import { blocked, centreOf, KINDS, type Building, type BuildingKind } from '../world/buildings';
+import { blocked, centreOf, handPlacedInWay, KINDS, type Building, type BuildingKind } from '../world/buildings';
 import { alongRoads } from '../world/overlaps';
 import { MODES, modeOf, openLine, stationSite, transitRoad, vehicleWord } from '../world/trams';
 import type { World } from '../world/world';
@@ -127,6 +127,14 @@ export function mayClear(w: World, owner: string | undefined, who: string): bool
   return !!p && !p.actorGuest && p.isGuest(owner);
 }
 
+/**
+ * Why `who` can't build through these lots: one of them was placed by hand (it stands until bulldozed). A guest's,
+ * for a signed-in player, gives way as it would to their bulldozer (see mayClear); their own does not.
+ */
+export function keptInWay(w: World, bs: Building[], who: string): string | null {
+  return handPlacedInWay(bs.filter((b) => { const o = buildingOwner(w, b); return o === who || !mayClear(w, o, who); }));
+}
+
 /** Is this building `who`'s to bulldoze? Placed by them, or grown on their own road's frontage. */
 export function ownsBuilding(w: World, b: Building, who: string): boolean {
   if (b.owner) return b.owner === who;
@@ -219,6 +227,8 @@ export function applyShared(w: World, cmd: Command, who: string, now = Date.now(
       }
       const victims = w.roadVictims(cmd.c, cmd.type, false, !!cmd.single);
       if (victims.some((b) => !mayClear(w, buildingOwner(w, b), who))) return no('That road would go through a building someone else made. Build round it.');
+      const kept = keptInWay(w, victims, who);
+      if (kept) return no(kept);
       for (const b of victims) w.removeBuilding(b.id);
       const xs = [cmd.c.p0.x, cmd.c.p1.x, cmd.c.p2.x, cmd.c.p3.x], ys = [cmd.c.p0.y, cmd.c.p1.y, cmd.c.p2.y, cmd.c.p3.y], M = 80;
       const was = new Map<number, Cubic>();
@@ -300,11 +310,13 @@ export function applyShared(w: World, cmd: Command, who: string, now = Date.now(
       const seed = Number.isFinite(cmd.seed) ? Math.abs(cmd.seed! | 0) : undefined;
       let plan = planNear(w, cmd.kind, cmd.p, seed, size);
       // Only buildings in the way, and all of them yours (or, signed in, a guest's): they make way, as a road through them would.
-      let cleared: Building[] = [];
+      // (but not one placed by hand: that goes only when bulldozed)
+      let cleared: Building[] = [], kept: string | null = null;
       if (plan && !plan.ok && !blocked(w.net, plan.b, [])) {
         const c = centreOf(plan.b), reach = Math.hypot(plan.b.w, plan.b.d);
         const inWay = [...w.buildings.values()].filter((o) => Math.hypot(o.ox - c.x, o.oy - c.y) < reach + Math.hypot(o.w, o.d) && blocked(w.net, plan!.b, [o]));
-        if (inWay.length && inWay.every((o) => mayClear(w, buildingOwner(w, o), who))) {
+        kept = keptInWay(w, inWay, who);
+        if (inWay.length && !kept && inWay.every((o) => mayClear(w, buildingOwner(w, o), who))) {
           for (const o of inWay) w.removeBuilding(o.id);
           cleared = inWay;
           plan = planNear(w, cmd.kind, cmd.p, seed, size);
@@ -312,9 +324,10 @@ export function applyShared(w: World, cmd: Command, who: string, now = Date.now(
       }
       const giveBack = () => { for (const o of cleared) if (!blocked(net, o, w.buildings.values())) w.buildings.set(o.id, o); };
       if (!plan) { giveBack(); return no('Must face a street, avenue or stroad'); }
-      if (!plan.ok) { giveBack(); return no(plan.why ?? 'Blocked by a road or another lot'); }
+      if (!plan.ok) { giveBack(); return no(plan.why ?? kept ?? 'Blocked by a road or another lot'); }
       plan.b.owner = who;
       plan.b.made = now;
+      plan.b.handPlaced = true;
       w.place(plan.b);
       const b = plan.b;
       return yes(`${KINDS[cmd.kind].name} made.${cleared.length ? ` ${cleared.length} building${cleared.length > 1 ? 's' : ''} made way.` : ''}`, () => {

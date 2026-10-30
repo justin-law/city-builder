@@ -53,16 +53,25 @@ describe('blueprints in the shared world', () => {
     expect([...w.buildings.values()].some((b) => b.kind === 'park' && b.owner === 'ann')).toBe(true);
   });
 
-  it('bulldozes your own work where it goes', () => {
+  it('bulldozes your own work where it goes, but not what you placed by hand', () => {
     const w = sharedWorld();
     run(w, 'ann', road(-3750, 0, -3750, 300));
-    run(w, 'ann', { t: 'place', kind: 'park', p: { x: -3725, y: 150 } });
-    const park = [...w.buildings.values()].find((b) => b.kind === 'park' && b.owner === 'ann')!;
-    // A street right through the park: the park makes way.
-    const r = run(w, 'ann', { t: 'blueprint', items: [road(-3800, centreOf(park).y, -3600, centreOf(park).y)] });
+    run(w, 'ann', { t: 'subdivide', p: { x: -3750, y: 150 } });
+    const house = [...w.buildings.values()].find((b) => b.kind === 'house' && b.owner === 'ann' && b.ox > -3750 && Math.abs(centreOf(b).y - 150) < 40)!;
+    // A street right through a house of the subdivision: it makes way.
+    const r = run(w, 'ann', { t: 'blueprint', items: [road(-3740, centreOf(house).y, -3600, centreOf(house).y)] });
     expect(r.ok).toBe(true);
-    expect(r.text).toMatch(/1 building made way/);
-    expect(w.buildings.has(park.id)).toBe(false);
+    expect(r.text).toMatch(/building.? made way/);
+    expect(w.buildings.has(house.id)).toBe(false);
+    // A park placed by hand stays: the street is refused.
+    const w2 = sharedWorld();
+    run(w2, 'ann', road(-3750, 0, -3750, 300));
+    run(w2, 'ann', { t: 'place', kind: 'park', p: { x: -3725, y: 150 } });
+    const park = [...w2.buildings.values()].find((b) => b.kind === 'park' && b.owner === 'ann')!;
+    const r2 = run(w2, 'ann', { t: 'blueprint', items: [road(-3800, centreOf(park).y, -3600, centreOf(park).y)] });
+    expect(r2.ok).toBe(false);
+    expect(r2.text).toMatch(/placed there by hand/);
+    expect(w2.buildings.has(park.id)).toBe(true);
   });
 
   it('clears homes off frontage it zones for something else', () => {

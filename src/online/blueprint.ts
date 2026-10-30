@@ -2,7 +2,7 @@ import { blocked, centreOf, reattach, type Building } from '../world/buildings';
 import type { World } from '../world/world';
 import { zoneable } from '../world/zoning';
 import type { Command, Result } from './commands';
-import { applyShared, blueprintPiece, buildingOwner, mayClear, placeSize } from './shared';
+import { applyShared, blueprintPiece, buildingOwner, keptInWay, mayClear, placeSize } from './shared';
 
 /**
  * Blueprints in the shared world: a plan of roads, zoning and parks drafted without spending anything, then
@@ -79,6 +79,8 @@ function placeClearing(w: World, cmd: Extract<Command, { t: 'place' }>, who: str
     const c = centreOf(plan.b), reach = Math.hypot(plan.b.w, plan.b.d);
     const inWay = [...w.buildings.values()].filter((o) => Math.hypot(o.ox - c.x, o.oy - c.y) < reach + Math.hypot(o.w, o.d) && blocked(w.net, plan.b, [o]));
     if (inWay.some((o) => !mayClear(w, buildingOwner(w, o), who))) return { ok: false, text: 'That park would go over a building someone else made.' };
+    const kept = keptInWay(w, inWay, who);
+    if (kept) return { ok: false, text: kept };
     for (const o of inWay) w.removeBuilding(o.id);
   }
   return applyShared(w, cmd, who, now);
