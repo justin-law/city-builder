@@ -377,6 +377,8 @@ hud.detail = (v) => {
 };
 /** The levels of detail showing now (see render/detail.ts): buildings, vehicles. */
 let buildingLod = 0, vehicleLod = 0;
+/** Phones keep the buildings' detail (windows, roofs) twice as far out as the slider alone would (Justin's call). */
+const PHONE_BUILDING_REACH = matchMedia('(pointer: coarse)').matches ? 2 : 1;
 // Graphics (P, or Settings): High, Medium or Low (see View.graphics), remembered in this browser. Phones start on Low.
 // Low leaves out the ground shadows and what is only there for the look: streetlights, people on the sidewalks,
 // smoke, ships, planes and trains, rooftop signs and lane lines; trees are the one-shape kind, cars the plainest.
@@ -1077,7 +1079,7 @@ function frame(now: number) {
     f.setDetail(low ? 2 : Math.min(2, vehicleLod));
     if (f.mesh.visible !== carsShown) { f.mesh.visible = f.shadow.visible = carsShown; view.invalidate(); }
   }
-  buildingLod = buildingLevel(ez, buildingLod);
+  buildingLod = buildingLevel(ez / PHONE_BUILDING_REACH, buildingLod);
   if (lots.lod(buildingLod)) view.invalidate();
   if (lots.pumpLod(3)) view.invalidate();
   view.setResolutionLevel(resolutionLevel(ez, view.resLevel));
