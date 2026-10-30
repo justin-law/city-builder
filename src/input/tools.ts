@@ -36,6 +36,7 @@ import { joinsRoads } from '../net/tieEnds';
 import { snapToRoad, squareUp } from './squareUp';
 import { FINGER_PX, fingerTarget, type TapAim } from './fingerTap';
 import { edgeVelocity, mapFrame, roadPieces, type Frame } from './roadEdge';
+import { FINGER_START, fingerPress, keepDot, tapDot } from './fingerRoad';
 
 /** The longest road an online server builds in one go (online/commands.ts takes under 3 km): longer ones are sent in pieces. */
 const ONLINE_MAX_ROAD = 2900;
@@ -228,10 +229,10 @@ export class Tools {
   setTool(t: ToolId): void {
     if (this.refused(toolKey(t, { road: this.roadType, ix: this.ixKind, zone: this.zoneType }))) return;
     if (t !== this.tool) { this.areaMode = false; this.parallelRef = null; }
+    if (!keepDot(this.tool, t)) this.roadTail = null; // (another road type carries on from the same blue dot)
     this.tool = t;
     this.givingUp = -1;
     this.pts = [];
-    this.roadTail = null;
     if (t !== 'road') this.curve = false;
     // (each brush has sizes of its own: a hill is wider than the smallest fill, so the tray never shows a size the tool won't use)
     if (isBrush(t)) { const lim = t === 'district' ? DISTRICT_BRUSH : isHillTool(t) ? HILLS : t === 'plant' ? FOLIAGE : TERRAIN; this.brush = Math.max(lim.minR, Math.min(lim.maxR, this.brush)); }
@@ -825,7 +826,8 @@ export class Tools {
   /**
    * Fingers draw a road per drag, so where the last one ended (or a tapped start) stays marked: a drag that
    * starts on the mark carries the road on from there, a drag anywhere else moves the map (to bring the next
-   * stretch into view), and a tap moves the mark, to start a new road there. Before the first road, a drag draws.
+   * stretch into view), and a tap moves the mark, to start a new road there. Before the first road, a tap puts the
+   * mark down and a drag moves the map (fingerRoad.ts).
    * (A mouse chains roads by clicking instead.)
    */
   private roadTail: V2 | null = null;
@@ -919,10 +921,9 @@ export class Tools {
     this.roadDrag = false;
     this.stopEdge();
     if (this.roadFrom && e.pointerType === 'touch') {
-      // (a finger on the end of the last road carries it on; with a road under way, a finger anywhere else moves
-      // the map, so the next stretch can be brought into view without drawing a stray road: a tap starts a new one)
-      if (this.onTail(e.clientX, e.clientY)) this.roadFrom = { ...this.roadTail! };
-      else if (this.roadTail) this.roadFrom = null;
+      // (a finger on the blue dot draws from it; anywhere else it moves the map, so the next stretch can be brought
+      // into view without drawing a stray road: a tap puts the dot down)
+      this.roadFrom = fingerPress(!!this.roadTail, this.onTail(e.clientX, e.clientY)) === 'draw' ? { ...this.roadTail! } : null;
       if (!this.curve) this.pts = [];
     }
     if (this.tool === 'zone' && e.button === 0 && e.target === this.view.renderer.domElement) {
@@ -961,7 +962,7 @@ export class Tools {
       // (with a mouse, a tool that is used by clicking (a building, a junction control, the bulldozer...) moves the map when dragged too:
       // only the tools that draw or paint as they are dragged keep the left button to themselves)
       const panning = this.drag.button === 1 || this.drag.button === 2 || (this.drag.button === 0 && (this.tool === 'inspect' || (!!this.drag.touch && this.touchMode === 'move') || (!this.drag.touch && !DRAG_DRAWS.includes(this.tool))
-        || (!!this.drag.touch && this.tool === 'road' && !this.roadFrom && !!this.roadTail && !this.curve))); // (a finger off the blue dot, with a road under way: see onDown)
+        || (!!this.drag.touch && this.tool === 'road' && !this.roadFrom && !this.curve))); // (a finger off the blue dot, or with none yet: see onDown)
       if (panning && (this.drag.moved || Math.hypot(dx, dy) > (this.drag.touch ? 9 : 4))) {
         this.drag.moved = true;
         this.view.pan(dx, dy);
@@ -1027,7 +1028,7 @@ export class Tools {
     if (d.button !== 0) return;
     const p = this.pickWorld(e.clientX, e.clientY);
     if (p && d.touch && this.tool === 'road' && !this.curve) { // (a finger's tap: where the next road starts, marked, rather than an unseen first point)
-      if (!this.onTail(e.clientX, e.clientY)) this.roadTail = this.snap(p);
+      this.roadTail = tapDot(this.roadTail, this.onTail(e.clientX, e.clientY), this.snap(p));
       this.refresh();
       return;
     }
@@ -2050,6 +2051,7 @@ export class Tools {
       const note = (inf ? ` · ${inf} influence (off your land)` : '') + (fit.adjusted ? ` (fitted: ${Math.round(fit.scale * 100)}%${fit.flip !== this.ixFlip ? ', flipped' : ''})` : '');
       return `${INTERCHANGES[this.ixKind].name}${note} · $${fmt(price.build)}${price.victims.length ? ` + $${fmt(price.buyouts)} to buy out ${price.victims.length} building${price.victims.length > 1 ? 's' : ''}` : ''} · L: ${this.rampLanes}-lane ramps · size ${Math.round(this.ixScale * 100)}% ([ ]) · X flips`;
     }
+    if (this.tool === 'road' && !this.curve && !this.pts.length && !this.roadTail && globalThis.matchMedia?.('(pointer: coarse)').matches) return FINGER_START;
     if (this.tool !== 'road' || !this.pts.length || !this.mouse) return null;
     const c = this.draftCurve(this.snap(this.mouse));
     if (!c) return null;

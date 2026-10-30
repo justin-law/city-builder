@@ -28,11 +28,12 @@ import type { BuildingKind } from '../world/buildings';
 
 /**
  * A road drawn with a finger (Tools.roadTail, input/roadEdge.ts): it scrolls the map near an edge, builds a long
- * stroke in pieces, and carries on from the blue dot where the last one ended; between roads a finger moves the map.
+ * stroke in pieces, and carries on from the blue dot where the last one ended; a tap puts the dot down, and a drag
+ * anywhere else moves the map (input/fingerRoad.ts).
  */
-const FINGER_ROAD_HINT = 'Drag to draw. Drag the blue dot to carry on, elsewhere to move. Tap to start anew.';
-/** The same in the one line of a phone's tool bar (a tap on it shows the whole of it). */
-const FINGER_ROAD_SHORT = 'drag to draw, the blue dot to carry on';
+const FINGER_ROAD_HINT = 'Tap where the road starts, then drag from the blue dot. Drag elsewhere to move the map.';
+/** The same in the one line of a phone's tool bar (a tap on it shows the whole of it); with no dot yet, the draft line says to tap one. */
+const FINGER_ROAD_SHORT = 'tap the start, drag from the blue dot';
 
 /** A phone, or anything with a finger: the tool bar is the one thing at the bottom, and says it all (see drawBar). */
 const phone = () => matchMedia('(pointer: coarse), (max-width: 720px)').matches;

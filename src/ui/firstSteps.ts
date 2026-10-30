@@ -46,7 +46,7 @@ export const SHARED_TOUR: TourStep[] = [
     touch: 'Everyone builds this one city together. Drag the map to look around and pinch to zoom. Three things get you going: <b>roads</b>, <b>zones</b> and <b>buildings</b>.' },
   { title: 'Draw a road',
     text: 'Press <b>Build</b>, open <b>Roads</b> and pick <b>Street</b>. Then press on the map, drag, and let go. End on another road to join it. <b>Done</b> puts the tool down.',
-    touch: 'Tap <b>Build</b>, open <b>Roads</b> and pick <b>Street</b>. Then drag a finger along the map; drag the blue dot to carry on. <b>Done</b> puts the tool down.',
+    touch: 'Tap <b>Build</b>, open <b>Roads</b> and pick <b>Street</b>. Then tap where the road starts and drag from the blue dot; drag the dot again to carry on. <b>Done</b> puts the tool down.',
     spots: [`${sheet} [data-t="road:street"]`, `${sheet} [data-cat="roads"]`, build, `${sheet} [data-back]`] },
   { title: 'Zone beside it',
     text: 'You don\'t place every house: zone the land along a road and the city builds there. In <b>Build</b>, open <b>Zones</b>, pick homes, shops or offices, and drag along your street.',
