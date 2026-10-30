@@ -190,7 +190,10 @@ interface Client {
 }
 /** Each player's energy bar: points, as of when (real time). It fills by a point every ENERGY.refillMs, up to its size. */
 const energies = new Map<string, { pts: number; at: number }>();
+/** Energy is off for now (Justin, 2026-10-30): nothing costs any, and the bar is hidden. ENERGY=on brings it back. */
+const UNLIMITED = process.env.ENERGY !== 'on';
 function energyOf(id: string, guest: boolean, now = Date.now()): { now: number; max: number; next: number } {
+  if (UNLIMITED) return { now: 1e9, max: 1e9, next: 0 };
   const max = energyMax(guest);
   const e = energies.get(id) ?? energies.set(id, { pts: energyStart(guest), at: now }).get(id)!;
   const gained = Math.floor((now - e.at) / ENERGY.refillMs);
@@ -199,6 +202,7 @@ function energyOf(id: string, guest: boolean, now = Date.now()): { now: number; 
   return { now: Math.floor(e.pts), max, next: e.pts >= max ? 0 : ENERGY.refillMs - (now - e.at) };
 }
 function spendEnergy(id: string, n: number): void {
+  if (UNLIMITED) return;
   const e = energies.get(id);
   if (e) e.pts = Math.max(0, e.pts - n);
 }
@@ -207,7 +211,7 @@ function sendEnergy(c: Client): void {
   const e = energyOf(c.id, c.guest), key = `${e.now}/${e.max}`;
   if (key === c.energySent && e.next > 0) return;
   c.energySent = key;
-  send(c, { type: 'energy', ...e });
+  send(c, { type: 'energy', ...e, ...(UNLIMITED ? { unlimited: true } : {}) });
 }
 /** Each player's last few edits that can still be taken back (kept until the server restarts). */
 const undos = new Map<string, { at: number; undo: () => string | null; terrain?: boolean; hills?: boolean; foliage?: boolean; energy?: number }[]>();

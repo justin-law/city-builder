@@ -47,7 +47,7 @@ export type FromServer =
   /** Banned from the shared world by City Hall. */
   | { type: 'banned'; why: string }
   /** The energy bar: points now, the most it holds, and milliseconds until the next point (sent when it changes). */
-  | { type: 'energy'; now: number; max: number; next: number }
+  | { type: 'energy'; now: number; max: number; next: number; /** energy is off: nothing costs any (the bar is hidden) */ unlimited?: boolean }
   /** What is at a spot, for a place card. */
   | { type: 'place'; x: number; y: number; info: PlaceInfo }
   /** Players whose names hold `q` (the search bar), each with where they built. */
