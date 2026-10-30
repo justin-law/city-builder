@@ -12,6 +12,9 @@ import { phoneText } from './hud';
 import { BULLDOZE, buildCategories, categoryGrid, fillPictures, itemList, type BuildItem } from './buildMenu';
 import type { Blueprint } from './blueprint';
 import { SHARED_MAX_ROAD, blueprintPiece } from '../online/shared';
+import { SIZES, sizesOf } from '../world/sizes';
+import { sizeCaption } from './sizeMenu';
+import type { BuildingKind } from '../world/buildings';
 
 /**
  * The shared world's screen, laid out like a map app: the map fills it, with a search bar on top, an energy
@@ -158,6 +161,7 @@ export class SharedShell {
         <button type="button" class="sw-zoom nomobile" data-z="out" title="Zoom out">−</button>
         <button type="button" class="sw-layers" title="Layers: traffic, zones, and more"><svg viewBox="0 0 24 24" class="line"><path d="M12 3 3 7.5 12 12l9-4.5z"/><path d="m3 12 9 4.5 9-4.5"/><path d="m3 16.5 9 4.5 9-4.5"/></svg></button>
       </div>
+      <div class="sw-bopts hidden" role="group" aria-label="Size and look"></div>
       <div class="sw-toolbar hidden"><span class="sw-tenergy hidden" title="Energy"><svg viewBox="0 0 24 24"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg><b>–</b></span><span class="sw-hint"></span><button type="button" class="sw-undo" title="Undo your last edit" aria-label="Undo"><svg viewBox="0 0 24 24" class="line"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg><span>Undo</span></button><button type="button" class="sw-done">Done</button></div>
       <button type="button" class="sw-build"><svg viewBox="0 0 24 24" class="line"><path d="M12 5v14M5 12h14"/></svg><span>Build</span></button>
       <div class="sw-sheet hidden" role="dialog" aria-label="Build">
@@ -558,6 +562,31 @@ export class SharedShell {
     this.clearBarMessage();
     this.markTool();
     this.hideCard();
+    this.buildingOptions(t.kind ?? null);
+  }
+
+  /**
+   * A building in hand: its sizes (each with what it holds) and another look, over the tool bar. The ghost on the
+   * map follows; what is placed is the size and look shown.
+   */
+  private buildingOptions(kind: BuildingKind | null): void {
+    const el = this.root.querySelector<HTMLElement>('.sw-bopts')!, tools = this.d.tools;
+    this.root.classList.toggle('bopts-on', !!kind);
+    el.classList.toggle('hidden', !kind);
+    if (!kind) return;
+    const draw = () => {
+      const sizes = sizesOf(kind), now = tools.sizeFor(kind);
+      el.innerHTML = `${sizes.length > 1 ? `<span class="sw-sizes">${sizes.map((s) => `<button type="button" data-size="${s}"${s === now ? ' class="on" aria-pressed="true"' : ''} title="${esc(sizeCaption(kind, s, tools.style))}"><b>${SIZES[s].name}</b><small>${esc(sizeCaption(kind, s, tools.style))}</small></button>`).join('')}</span>` : ''}
+        <button type="button" class="sw-look" title="Another look for it (N)"><svg viewBox="0 0 24 24" class="line"><path d="M4 12a8 8 0 0 1 13.7-5.6L20 9"/><path d="M20 4v5h-5"/><path d="M20 12a8 8 0 0 1-13.7 5.6L4 15"/><path d="M4 20v-5h5"/></svg><span>Another look</span></button>`;
+    };
+    draw();
+    el.onclick = (e) => {
+      const b = (e.target as HTMLElement).closest<HTMLElement>('button');
+      if (!b) return;
+      if (b.dataset.size) tools.setSize(kind, b.dataset.size as Parameters<Tools['setSize']>[1]);
+      else { tools.nextStyle(); this.d.view.invalidate(); }
+      draw();
+    };
   }
 
   // ------------------------------------------------------------ blueprints
@@ -634,6 +663,7 @@ export class SharedShell {
   private putAway(): void {
     this.activeTool = null;
     this.toolbar.classList.add('hidden');
+    this.buildingOptions(null);
     this.toolHeld(false);
     this.bar.draft = '';
     this.clearBarMessage();

@@ -2,7 +2,7 @@ import { blocked, centreOf, reattach, type Building } from '../world/buildings';
 import type { World } from '../world/world';
 import { zoneable } from '../world/zoning';
 import type { Command, Result } from './commands';
-import { applyShared, blueprintPiece, ownsBuilding } from './shared';
+import { applyShared, blueprintPiece, ownsBuilding, placeSize } from './shared';
 
 /**
  * Blueprints in the shared world: a plan of roads, zoning and parks drafted without spending anything, then
@@ -74,7 +74,7 @@ export function applyBlueprint(w: World, items: Command[], who: string, opts: { 
 /** A park, after bulldozing what of yours stands on its lot (anything else in the way, a road or water, still stops it). */
 function placeClearing(w: World, cmd: Extract<Command, { t: 'place' }>, who: string, now: number): Result {
   if (cmd.kind !== 'park') return applyShared(w, cmd, who, now);
-  const plan = w.planAt(cmd.kind, cmd.p, Number.isFinite(cmd.seed) ? Math.abs(cmd.seed! | 0) : undefined, true, 'medium');
+  const plan = w.planAt(cmd.kind, cmd.p, Number.isFinite(cmd.seed) ? Math.abs(cmd.seed! | 0) : undefined, true, placeSize(cmd) ?? 'medium');
   if (plan && !plan.ok && !blocked(w.net, plan.b, [])) {
     const c = centreOf(plan.b), reach = Math.hypot(plan.b.w, plan.b.d);
     const inWay = [...w.buildings.values()].filter((o) => Math.hypot(o.ox - c.x, o.oy - c.y) < reach + Math.hypot(o.w, o.d) && blocked(w.net, plan.b, [o]));

@@ -8,6 +8,7 @@ import { alongRoads } from '../world/overlaps';
 import { MODES, modeOf, openLine, stationSite, transitRoad, vehicleWord } from '../world/trams';
 import type { World } from '../world/world';
 import { setZone, zoneable, zoneNote, zoneOf, ZONE_ORDER, ZONES, zoneStretch, type ZoneId } from '../world/zoning';
+import { SIZES, sizesOf, type SizeId } from '../world/sizes';
 import { applyBlueprint } from './blueprint';
 import type { Command, Result } from './commands';
 
@@ -98,7 +99,7 @@ export function energyCost(cmd: Command): number | null {
       return piece(cmd.c) + (Array.isArray(cmd.then) ? cmd.then.reduce((m, c) => m + piece(c), 0) : 0);
     }
     case 'zone': return cmd.zone ? 1 : 0;
-    case 'place': return known(SHARED_PLACE_COST, cmd.kind) ? SHARED_PLACE_COST[cmd.kind]! : null;
+    case 'place': return known(SHARED_PLACE_COST, cmd.kind) ? Math.max(1, Math.round(SHARED_PLACE_COST[cmd.kind]! * SIZE_ENERGY[placeSize(cmd) ?? 'medium'])) : null;
     case 'route': {
       const mode = modeOf(cmd), n = Array.isArray(cmd.stops) ? cmd.stops.length : 0;
       return mode === 'bus' || mode === 'tram' ? SHARED_LINE_COST[mode] : Math.max(2, n) * SHARED_LINE_COST.perStation;
@@ -152,15 +153,21 @@ function mayZone(s: RSeg, side: 1 | -1, who: string, zone: ZoneId | null): boole
  * A building's lot for a tap at p: as World.planAt has it, or, when that lot runs into a road or another lot
  * (a big lot near a junction: a stadium's is 170 m across), the nearest spot along the same street where it fits.
  */
-function planNear(w: World, kind: BuildingKind, p: V2, seed?: number): ReturnType<World['planAt']> {
-  const plan = w.planAt(kind, p, seed, true, 'medium');
+/** A bigger building takes more energy, a smaller one less. */
+const SIZE_ENERGY: Record<SizeId, number> = { small: 0.6, medium: 1, large: 1.6, tall: 1.6 };
+/** The size a place command asks for, if that building comes in it (absent: the standard one); null if it doesn't. */
+export const placeSize = (cmd: Extract<Command, { t: 'place' }>): SizeId | null =>
+  cmd.size === undefined ? 'medium' : known(SIZES, cmd.size) && sizesOf(cmd.kind).includes(cmd.size) ? cmd.size : null;
+
+function planNear(w: World, kind: BuildingKind, p: V2, seed?: number, size: SizeId = 'medium'): ReturnType<World['planAt']> {
+  const plan = w.planAt(kind, p, seed, true, size);
   if (!plan || plan.ok || plan.why) return plan;
   const hit = w.net.nearestSeg(p, Math.max(plan.b.d, 40), hasAccess);
   if (!hit) return plan;
   const tg = tangent(w.net.cubic(hit.seg), hit.t), step = Math.max(8, plan.b.w / 6);
   for (let k = 1; k <= 6; k++) {
     for (const s of [1, -1]) {
-      const q = { x: p.x + tg.x * s * k * step, y: p.y + tg.y * s * k * step }, next = w.planAt(kind, q, seed, true, 'medium');
+      const q = { x: p.x + tg.x * s * k * step, y: p.y + tg.y * s * k * step }, next = w.planAt(kind, q, seed, true, size);
       if (next?.ok && next.b.access?.seg === plan.b.access?.seg) return next;
     }
   }
@@ -288,7 +295,9 @@ export function applyShared(w: World, cmd: Command, who: string, now = Date.now(
     }
     case 'place': {
       if (!SHARED_PLACE.includes(cmd.kind)) return no('The shared world does not place that by hand.');
-      const plan = planNear(w, cmd.kind, cmd.p, Number.isFinite(cmd.seed) ? Math.abs(cmd.seed! | 0) : undefined);
+      const size = placeSize(cmd);
+      if (!size) return no(`${KINDS[cmd.kind].name} does not come in that size.`);
+      const plan = planNear(w, cmd.kind, cmd.p, Number.isFinite(cmd.seed) ? Math.abs(cmd.seed! | 0) : undefined, size);
       if (!plan) return no('Must face a street, avenue or stroad');
       if (!plan.ok) return no(plan.why ?? 'Blocked by a road or another lot');
       plan.b.owner = who;

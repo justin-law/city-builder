@@ -81,6 +81,25 @@ describe('building in the shared world', () => {
     expect(w.buildings.get(tower.id)).toBe(tower);
   });
 
+  it('places a building at the size picked, with its look, and refuses a size it does not come in', () => {
+    const w = sharedWorld();
+    expect(run(w, 'ann', road(-3750, -100, -3750, 300)).ok).toBe(true);
+    expect(run(w, 'ann', road(-3350, -100, -3350, 300)).ok).toBe(true);
+    const placed = (x: number, size?: string, seed?: number) => {
+      const before = new Set(w.buildings.keys());
+      const r = run(w, 'ann', { t: 'place', kind: 'apartments', p: { x, y: 100 }, ...(size ? { size } : {}), ...(seed !== undefined ? { seed } : {}) } as Command);
+      return { r, b: [...w.buildings.values()].find((o) => !before.has(o.id)) };
+    };
+    const small = placed(-3725, 'small', 1), large = placed(-3325, 'large', 1);
+    expect(small.r.ok, small.r.text).toBe(true);
+    expect(large.r.ok, large.r.text).toBe(true);
+    expect(small.b!.size).toBe('small');
+    expect(large.b!.size).toBe('large');
+    expect(large.b!.w * large.b!.d).toBeGreaterThan(small.b!.w * small.b!.d);
+    expect(run(w, 'ann', { t: 'place', kind: 'apartments', p: { x: -3725, y: 260 }, size: 'tall' } as Command).text).toMatch(/does not come in that size/);
+    expect(energyCost({ t: 'place', kind: 'apartments', p: { x: 0, y: 0 }, size: 'large' } as Command)!).toBeGreaterThan(energyCost({ t: 'place', kind: 'apartments', p: { x: 0, y: 0 }, size: 'small' } as Command)!);
+  });
+
   it('slides a big lot along the street when a tap by a junction would run it into the cross street', () => {
     const w = sharedWorld();
     expect(run(w, 'ann', road(-3750, -200, -3750, 180)).ok).toBe(true);
