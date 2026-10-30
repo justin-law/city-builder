@@ -518,7 +518,8 @@ barMessage(text: string, bad: boolean, ms = bad ? 5000 : 4000): boolean {
 
   /** Is the Build menu, Layers, the place card or the You menu open? */
   private panelOpen(): boolean {
-    return [this.sheet, this.layerPop, this.card, this.root.querySelector('.sw-menu')!].some((p) => !p.classList.contains('hidden'));
+    // (the Build menu docked on a desktop is part of the screen, not a panel to close: a tap on the map still opens a place card)
+    return [this.sheet, this.layerPop, this.card, this.root.querySelector('.sw-menu')!].some((p) => !p.classList.contains('hidden') && !(p === this.sheet && this.docked));
   }
 
   /** Close them all: one opening closes the others, and a tap on the map closes whichever is open. */
