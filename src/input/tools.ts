@@ -32,7 +32,7 @@ import type { View } from '../render/view';
 import { keyPan, keyTilt, PAN_KEYS, typingIn } from './keyPan';
 import { snapToRef } from './parallelSnap';
 import { FINGER_PX, fingerTarget, type TapAim } from './fingerTap';
-import { edgeVelocity, mapFrame, pieceEnd, roadPieces, type Frame } from './roadEdge';
+import { edgeVelocity, mapFrame, roadPieces, type Frame } from './roadEdge';
 
 /** The longest road an online server builds in one go (online/commands.ts takes under 3 km): longer ones are sent in pieces. */
 const ONLINE_MAX_ROAD = 2900;
@@ -808,12 +808,10 @@ export class Tools {
    */
   private roadTail: V2 | null = null;
   /**
-   * The longest road built at a time (the shared world's limit), or null for no limit. A finger's stroke longer
-   * than this is built in pieces as it goes (roadEdge.ts).
+   * The longest road piece the server builds (the shared world's limit), or null for no limit. A longer road is
+   * sent, once the finger lifts, as one command of pieces end to end (roadEdge.ts roadPieces): one undo step.
    */
   roadPieceMax: number | null = null;
-  /** A piece of the stroke couldn't be built: stop trying until the finger lifts. */
-  private pieceStuck = false;
   /** Online: where the last road sent to the server began (the server's answer comes later: see roadRefused). */
   private sentFrom: V2 | null = null;
 
@@ -823,7 +821,7 @@ export class Tools {
    */
   roadRefused(): void {
     if (this.tool !== 'road' || !this.sentFrom) return;
-    if (this.roadDrag) { this.pieceStuck = true; if (this.pts.length === 1) this.pts = [{ ...this.sentFrom }]; }
+    if (this.roadDrag) { if (this.pts.length === 1) this.pts = [{ ...this.sentFrom }]; }
     else if (this.roadTail) this.roadTail = { ...this.sentFrom };
     this.sentFrom = null;
     this.refresh();
@@ -865,7 +863,6 @@ export class Tools {
     e.last = now;
     this.view.pan(-v.vx * dt, -v.vy * dt);
     this.mouse = this.pickWorld(e.x, e.y);
-    this.buildPieces();
     this.refresh();
     e.raf = requestAnimationFrame(this.fingerEdgeTick);
   };
@@ -873,17 +870,6 @@ export class Tools {
   private stopEdge(): void {
     if (this.fingerEdge?.raf) cancelAnimationFrame(this.fingerEdge.raf);
     this.fingerEdge = null;
-  }
-
-  /** A finger's stroke has run as long as a road may be: build that much, and carry on drawing from its end. */
-  private buildPieces(): void {
-    if (!this.roadPieceMax || this.pieceStuck || this.curve || !this.mouse) return;
-    for (let i = 0; i < 4 && this.pts.length === 1; i++) {
-      const from = this.pts[0], end = pieceEnd(from, this.mouse, this.roadPieceMax);
-      if (!end) return;
-      this.click(end);
-      if (this.pts.length !== 1 || (this.pts[0].x === from.x && this.pts[0].y === from.y)) { this.pieceStuck = true; return; } // (refused: the message says why)
-    }
   }
 
   private onDown = (e: PointerEvent) => {
@@ -909,7 +895,6 @@ export class Tools {
     // Roads are drawn by pressing where they start, dragging, and letting go where they end.
     this.roadFrom = this.tool === 'road' && !this.curve && e.button === 0 && e.target === this.view.renderer.domElement && !(e.pointerType === 'touch' && this.touchMode === 'move') ? this.pickWorld(e.clientX, e.clientY) : null;
     this.roadDrag = false;
-    this.pieceStuck = false;
     this.stopEdge();
     if (this.roadFrom && e.pointerType === 'touch') {
       // (a finger on the end of the last road carries it on; with a road under way, a finger anywhere else moves
@@ -969,7 +954,7 @@ export class Tools {
     }
     if (e.target !== this.view.renderer.domElement && !this.drag) return;
     this.mouse = this.pickWorld(e.clientX, e.clientY);
-    if (this.roadDrag && this.drag?.touch) { this.buildPieces(); this.edgeScroll(e.clientX, e.clientY); }
+    if (this.roadDrag && this.drag?.touch) this.edgeScroll(e.clientX, e.clientY); // (nothing is built until the finger lifts)
     const painting = this.drag && this.drag.button === 0 && this.mouse && !(this.drag.touch && this.touchMode === 'move');
     if (painting && this.tool === 'zone') { this.drag!.moved = true; this.paintZone(this.mouse!); }
     if (painting && (isBrush(this.tool))) { this.drag!.moved = true; this.paintTerrain(this.mouse!); }
@@ -1570,8 +1555,11 @@ export class Tools {
         const c = this.draftCurve(sp)!;
         if (cubicLength(c) < 1) return;
         if (this.draftErr) { this.ev.onMessage(this.draftErr, true); return; }
-        // (a road longer than the server builds at once goes as pieces, end to end, rather than an error)
-        for (const piece of roadPieces(c, this.roadPieceMax ?? ONLINE_MAX_ROAD)) send({ t: 'road', c: piece, type: this.roadType, level: this.level, bridge: this.bridge, single: this.single || this.oneWayRoad, ...(this.decks > 1 ? { decks: this.decks } : {}) });
+        // (a road longer than the server builds at once goes as pieces, end to end, rather than an error: in the
+        // shared world as one command, built and undone all together; elsewhere as a command each)
+        const pieces = roadPieces(c, this.roadPieceMax ?? ONLINE_MAX_ROAD), road = { t: 'road' as const, type: this.roadType, level: this.level, bridge: this.bridge, single: this.single || this.oneWayRoad, ...(this.decks > 1 ? { decks: this.decks } : {}) };
+        if (this.roadPieceMax) send({ ...road, c: pieces[0], ...(pieces.length > 1 ? { then: pieces.slice(1) } : {}) });
+        else for (const piece of pieces) send({ ...road, c: piece });
         this.sentFrom = { x: c.p0.x, y: c.p0.y };
         this.pts = [{ x: c.p3.x, y: c.p3.y }]; // keep drawing from the end
         return;

@@ -89,6 +89,24 @@ describe('the shared world', () => {
     expect(ENERGY.guest).toBeLessThan(ENERGY.account);
   });
 
+  it('builds a long stroke sent in pieces as one edit, and undoes it in one step', () => {
+    const w = sharedWorld();
+    // 1 km down the empty country, as three pieces end to end (each under the 400 m a road may be).
+    const stroke: Command = { ...road(-3750, 0, -3750, 340), then: [straight({ x: -3750, y: 340 }, { x: -3750, y: 680 }), straight({ x: -3750, y: 680 }, { x: -3750, y: 1000 })] } as Command;
+    expect(energyCost(stroke)).toBe(4 + 4 + 4);
+    const r = run(w, 'ann', stroke);
+    expect(r.ok).toBe(true);
+    expect(r.text).toMatch(/1000 m/);
+    for (const y of [100, 500, 900]) expect(w.net.nearestSeg({ x: -3750, y }, 4)?.seg.owner).toBe('ann');
+    expect(r.ok && r.undo!()).toBeNull();
+    w.commit();
+    for (const y of [100, 500, 900]) expect(w.net.nearestSeg({ x: -3750, y }, 4)).toBeNull();
+    expect([...w.net.segs.values()].filter((s) => s.owner === 'ann')).toHaveLength(0);
+    // Still no piece over 400 m; and when one piece can't go, none of them is built.
+    expect(run(w, 'ann', { ...stroke, then: [straight({ x: -3750, y: 340 }, { x: -3750, y: 1000 })] } as Command).text).toMatch(/Too long/);
+    expect([...w.net.segs.values()].filter((s) => s.owner === 'ann')).toHaveLength(0);
+  });
+
   it('grows on any zoned land, not only on held plots', () => {
     const w = sharedWorld();
     expect(w.plots!.growOk({ x: 3500, y: 3500 })).toBe(true);

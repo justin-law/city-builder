@@ -63,6 +63,9 @@ const yes = (text: string, undo?: () => string | null): Result => ({ ok: true, t
 const finite = (p: V2 | undefined): p is V2 => !!p && Number.isFinite(p.x) && Number.isFinite(p.y);
 const known = <T extends object>(table: T, k: unknown): k is keyof T => typeof k === 'string' && Object.hasOwn(table, k);
 
+/** The most pieces one stroke of road is sent as (a road command's `then`, and its first piece): 12 km of road. */
+export const STROKE_MAX = 32;
+
 /** The most pieces (roads, zoning, buildings) one blueprint holds. */
 export const BLUEPRINT_MAX = 100;
 /** What may go in a blueprint: the building tools, not bus routes or bulldozing (placing it clears the ground itself). */
@@ -84,7 +87,11 @@ export function blueprintCost(items: unknown): number | null {
 export function energyCost(cmd: Command): number | null {
   switch (cmd.t) {
     case 'blueprint': return blueprintCost(cmd.items);
-    case 'road': return Math.max(1, Math.ceil((finite(cmd.c?.p0) && finite(cmd.c?.p3) ? cubicLength(cmd.c) : 100) / 100));
+    case 'road': {
+      // (a long stroke: what its pieces would cost one at a time)
+      const piece = (c: Cubic | undefined) => Math.max(1, Math.ceil((finite(c?.p0) && finite(c?.p3) ? cubicLength(c!) : 100) / 100));
+      return piece(cmd.c) + (Array.isArray(cmd.then) ? cmd.then.reduce((m, c) => m + piece(c), 0) : 0);
+    }
     case 'zone': return cmd.zone ? 1 : 0;
     case 'place': return known(SHARED_PLACE_COST, cmd.kind) ? SHARED_PLACE_COST[cmd.kind]! : null;
     case 'route': return 3;
@@ -127,6 +134,24 @@ export function applyShared(w: World, cmd: Command, who: string, now = Date.now(
   switch (cmd.t) {
     case 'blueprint': return blueprintCost(cmd.items) === null ? no(`A blueprint holds roads, zoning and buildings: up to ${BLUEPRINT_MAX} pieces.`) : applyBlueprint(w, cmd.items, who, { now }).result;
     case 'road': {
+      // A long stroke: its pieces end to end, each a road as below (up to SHARED_MAX_ROAD), all built or none, and
+      // taken back together by one undo.
+      if (cmd.then !== undefined) {
+        if (!Array.isArray(cmd.then) || cmd.then.length >= STROKE_MAX) return no(`Too long: draw it in strokes of up to ${STROKE_MAX} pieces.`);
+        const undos: (() => string | null)[] = [];
+        let len = 0;
+        for (const c of [cmd.c, ...cmd.then]) {
+          const r = applyShared(w, { ...cmd, c, then: undefined }, who, now);
+          if (!r.ok) { for (const u of undos.reverse()) u(); return r; }
+          undos.push(r.undo!);
+          len += cubicLength(c);
+        }
+        return yes(`${ROAD_TYPES[cmd.type].name} built: ${Math.round(len)} m.`, () => {
+          // (the last piece first; if one can't go, the ones before it stay, to be bulldozed)
+          for (const u of [...undos].reverse()) { const err = u(); if (err) return err; }
+          return null;
+        });
+      }
       if (!SHARED_ROADS.includes(cmd.type)) return no('The shared world builds streets and avenues.');
       if (cmd.bridge !== 'auto' && !known(BRIDGES, cmd.bridge)) return no('No such bridge.');
       if (![cmd.c?.p0, cmd.c?.p1, cmd.c?.p2, cmd.c?.p3].every(finite)) return no('That road could not be built there.');

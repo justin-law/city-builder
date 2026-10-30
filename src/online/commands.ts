@@ -28,7 +28,8 @@ import { isCommercial, setZone, zoneable, zoneNote, zoneOf, ZONES, zoneStretch, 
 export type Command =
   | { t: 'claim'; plot: number }
   | { t: 'unclaim'; plot: number }
-  | { t: 'road'; c: Cubic; type: RoadTypeId; level: number; bridge: BridgeChoice; /** one-way: a highway's single carriageway, any other road all its lanes one way */ single?: boolean; /** a stacked road: 2 or 3 decks (see World.addStacked) */ decks?: number }
+  | { t: 'road'; c: Cubic; type: RoadTypeId; level: number; bridge: BridgeChoice; /** one-way: a highway's single carriageway, any other road all its lanes one way */ single?: boolean; /** a stacked road: 2 or 3 decks (see World.addStacked) */ decks?: number;
+    /** The shared world: the rest of a long stroke, end to end after `c`, built with it as one edit (one undo step: shared.ts) */ then?: Cubic[] }
   | { t: 'bulldoze'; p: V2 }
   | { t: 'zone'; p: V2; zone: ZoneId | null }
   | { t: 'place'; kind: BuildingKind; p: V2; seed?: number; size?: SizeId }
@@ -128,6 +129,7 @@ export function applyCommand(w: World, cmd: Command): Result {
     case 'road': {
       const t = known(ROAD_TYPES, cmd.type) ? ROAD_TYPES[cmd.type] : undefined;
       if (!t || t.hidden) return no('No such road.');
+      if (cmd.then !== undefined) return no('Send a long road as a road for each piece.'); // (a stroke of pieces is the shared world's: shared.ts)
       if (cmd.bridge !== 'auto' && !known(BRIDGES, cmd.bridge)) return no('No such bridge.');
       if (![cmd.c?.p0, cmd.c?.p1, cmd.c?.p2, cmd.c?.p3].every(finite)) return no('That road could not be built there.');
       const len = cubicLength(cmd.c);

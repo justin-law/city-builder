@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { EDGE_PX, EDGE_RAMP, EDGE_SPEED, edgeVelocity, mapFrame, pieceEnd, roadPieces, type Frame } from '../src/input/roadEdge';
+import { EDGE_PX, EDGE_RAMP, EDGE_SPEED, edgeVelocity, mapFrame, roadPieces, type Frame } from '../src/input/roadEdge';
 import { cubicLength, straight } from '../src/net/geometry';
 
 /** Drawing a road with a finger past the edge of a phone's screen (input/roadEdge.ts). */
@@ -55,19 +55,6 @@ describe('the map the interface leaves showing', () => {
   it('falls back to the whole canvas when a sheet covers most of it', () => {
     const fr = mapFrame(canvas, (_, y) => (y < 300 || y > 340 ? bar : (canvas as unknown as Element)));
     expect(fr).toEqual({ left: 0, top: 0, right: 390, bottom: 664 });
-  });
-});
-
-describe('a long stroke in the shared world', () => {
-  it('is one road while it is short enough', () => {
-    expect(pieceEnd({ x: 0, y: 0 }, { x: 300, y: 0 }, 400)).toBeNull();
-    expect(pieceEnd({ x: 0, y: 0 }, { x: 0, y: 379 }, 400)).toBeNull();
-  });
-
-  it('ends a piece a little short of the limit, along the way the finger went', () => {
-    const e = pieceEnd({ x: 100, y: 100 }, { x: 100 + 300, y: 100 + 400 }, 400)!;
-    expect(Math.hypot(e.x - 100, e.y - 100)).toBeCloseTo(360);
-    expect((e.x - 100) / (e.y - 100)).toBeCloseTo(300 / 400);
   });
 });
 

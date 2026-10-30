@@ -1074,7 +1074,10 @@ wss.on('connection', (ws, req) => {
       let err: string | null;
       try { err = last.undo(); } catch (e) { err = 'That could not be undone.'; console.error('undo failed', e); }
       if (!err && last.terrain) all(last.foliage ? { type: 'foliage', all: [...foliageStamps()] } : last.hills ? { type: 'hills', all: [...hillStamps()] } : { type: 'terrain', all: [...terrainStamps()] });
-      else if (!err) world.commit();
+      // (also on an error: a long stroke's later pieces may have gone before an earlier one couldn't)
+      else if (!last.terrain) world.commit();
+      // A player waiting to see their edit go: out on the next tick, not after the edits gathered up (see tickBody).
+      syncAt = 0;
       if (!err && last.energy) { spendEnergy(c.id, -last.energy); sendEnergy(c); }
       send(c, { type: 'result', ok: !err, text: err ?? (SHARED ? 'Undone. The energy is back.' : 'Undone. The money is back in your treasury.') });
     }

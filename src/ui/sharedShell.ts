@@ -195,8 +195,12 @@ export class SharedShell {
     const send = d.tools.remote;
     d.tools.remote = (cmd) => {
       if (!d.blueprint.drafting || !blueprintPiece(cmd)) { send?.(cmd); return; }
-      const why = d.blueprint.add(cmd);
-      if (why) d.message(why, true);
+      // (a long stroke goes into the blueprint a piece at a time, as the blueprint draws and counts them)
+      const pieces: Command[] = cmd.t === 'road' && cmd.then ? [cmd.c, ...cmd.then].map((c) => ({ ...cmd, c, then: undefined })) : [cmd];
+      for (const p of pieces) {
+        const why = d.blueprint.add(p);
+        if (why) { d.message(why, true); break; }
+      }
       this.drawBlueprint();
     };
     $('.sw-bpopen').addEventListener('click', () => this.draftBlueprint(true));
