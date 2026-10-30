@@ -34,6 +34,8 @@ export interface BuildItem {
   allowed: boolean;
   /** Not something a blueprint holds. */
   noDraft?: true;
+  /** Its own picture (svg paths, 20 x 20), in place of its category's. */
+  icon?: string;
 }
 
 export interface BuildCategory { id: string; name: string; color: string; icon: string; items: BuildItem[] }
@@ -50,10 +52,19 @@ const COLORS: Record<string, string> = {
   Parking: '#3c6fd6', Homes: '#e0703a', Shops: '#c2408f', Offices: '#7a5bd0', Industry: '#795c45', Terminals: '#12839b',
 };
 
-const roads = (): BuildItem[] => Object.values(ROAD_TYPES).filter((t) => !t.hidden && t.id !== 'ramp').map((t) => ({
-  id: `road:${t.id}`, label: t.name, sub: t.blurb, road: t.id, cost: '1 per 100 m', allowed: SHARED_ROADS.includes(t.id),
-  hint: `Drag along the map to draw ${t.id === 'avenue' ? 'an avenue' : `a ${t.name.toLowerCase()}`}.`,
-}));
+const roads = (): BuildItem[] => [
+  ...Object.values(ROAD_TYPES).filter((t) => !t.hidden && t.id !== 'ramp').map((t) => ({
+    id: `road:${t.id}`, label: t.name, sub: t.blurb, road: t.id, cost: '1 per 100 m', allowed: SHARED_ROADS.includes(t.id),
+    hint: `Drag along the map to draw ${t.id === 'avenue' ? 'an avenue' : `a ${t.name.toLowerCase()}`}.`,
+  })),
+  // Changing a road already there: yours (and, signed in, a guest's).
+  { id: 'addLane', label: 'Widen a road', sub: 'One more lane on a road you built.', tool: 'addLane' as ToolId, cost: '1', allowed: true, noDraft: true as const,
+    hint: 'Tap a road you built to give it one more lane.', icon: '<path d="M5 2 2 18M15 2l3 16"/><path d="M10 6v8M6 10h8"/>' },
+  { id: 'removeLane', label: 'Narrow a road', sub: 'One lane fewer on a road you built.', tool: 'removeLane' as ToolId, cost: '1', allowed: true, noDraft: true as const,
+    hint: 'Tap a road you built to take a lane away.', icon: '<path d="M5 2 2 18M15 2l3 16"/><path d="M6 10h8"/>' },
+  { id: 'oneWay', label: 'One-way', sub: 'Every lane the same way; tap again to turn it round, again for two-way.', tool: 'oneWay' as ToolId, cost: '1', allowed: true, noDraft: true as const,
+    hint: 'Tap a road you built: one-way, then turned round, then two-way again.', icon: '<path d="M3 10h13"/><path d="m12 6 4 4-4 4"/>' },
+];
 
 const zones = (): BuildItem[] => [
   ...ZONE_ORDER.map((z) => ({ id: `zone:${z}`, label: ZONES[z].name.replace(/^(\w+): (\w)/, (_, a: string, b: string) => `${a}, ${b}`), sub: ZONES[z].blurb, zone: z, cost: '1', allowed: SHARED_ZONES.includes(z),
@@ -104,7 +115,7 @@ export function itemList(c: BuildCategory, active: string | null): string {
   const pic = (i: BuildItem) => i.kind
     ? `<span class="sw-pic">${pics.has(i.kind) ? `<img alt="" src="${pics.get(i.kind)}">` : ''}</span>`
     : i.zone ? `<span class="sw-pic"><i class="sw-swatch" style="background:${i.zone === 'none' ? '#fff' : ZONES[i.zone].color}"></i></span>`
-    : `<span class="sw-pic"><span class="sw-dot" style="background:${c.color}"><svg viewBox="0 0 20 20" class="line">${c.icon}</svg></span></span>`;
+    : `<span class="sw-pic"><span class="sw-dot" style="background:${c.color}"><svg viewBox="0 0 20 20" class="line">${i.icon ?? c.icon}</svg></span></span>`;
   const rows = [...c.items].sort((a, b) => Number(b.allowed) - Number(a.allowed));
   return `<div class="sw-items">${rows.map((i) => `<button type="button" data-t="${i.id}" class="${i.allowed ? '' : 'soon'}${i.id === active ? ' on' : ''}"${i.noDraft ? ' data-nodraft' : ''}${i.kind ? ` data-pic="${i.kind}"` : ''}${i.allowed ? '' : ' aria-disabled="true"'}>
     ${pic(i)}<span class="sw-itext"><b>${esc(i.label)}</b><small>${i.allowed ? esc(i.sub) : 'Not in the shared world yet'}</small></span>${i.allowed && i.cost ? `<span class="sw-cost">${i.cost === 'free' ? 'Free' : `<svg viewBox="0 0 24 24"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg>${esc(i.cost)}`}</span>` : ''}</button>`).join('')}</div>`;
