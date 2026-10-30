@@ -217,6 +217,17 @@ body:has(#sw.docked) #act #cancelBtn { display: none !important; } /* (the tool 
 body.shared #toast { top: auto; bottom: calc(96px + env(safe-area-inset-bottom)); }
 body.shared #bottom { pointer-events: none; }
 body.shared #bottom > * { pointer-events: auto; }
+/*
+ * The draft box (what the road being drawn is: its length, its kind) sits over the tool bar while a tool is in
+ * hand, and over the size strip when there is one, centred like them: on the whole map, or beside the docked
+ * Build menu on a desktop. (On a phone the tool bar carries the draft itself.)
+ */
+@media (pointer: fine) and (min-width: 721px) {
+  body.shared #bottom { padding: 0 72px; }
+  body.shared.sw-tool #bottom { bottom: calc(84px + env(safe-area-inset-bottom)); }
+  body.shared.sw-tool:has(#sw.bopts-on) #bottom { bottom: calc(140px + env(safe-area-inset-bottom)); }
+  body.shared:has(#sw.docked) #bottom { padding: 0 calc(var(--sw-r, 16px) + 56px) 0 calc(var(--sw-l, 16px) + 376px); }
+}
 
 /* A phone, upright or held sideways (a short touchscreen: the mobile playtest found landscape got the desktop layout):
    the card is a bottom sheet, the toolbar sits above the Build button, the zoom buttons go (pinch). */
