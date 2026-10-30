@@ -1,13 +1,13 @@
 import type { V2 } from '../net/geometry';
 import type { Command } from '../online/commands';
 import type { FromServer, PlaceInfo, ToServer } from '../online/protocol';
-import type { Tools, ToolId } from '../input/tools';
+import type { Tools } from '../input/tools';
 import { PITCH_MIN, type View } from '../render/view';
 import { KINDS, centreOf } from '../world/buildings';
 import { DOWNTOWN } from '../world/plots';
 import type { World } from '../world/world';
-import { ZONES, type ZoneId } from '../world/zoning';
 import { layerThumb } from './layerThumbs';
+import { BULLDOZE, buildCategories, categoryGrid, fillPictures, itemList, type BuildItem } from './buildMenu';
 import type { Blueprint } from './blueprint';
 import { blueprintPiece } from '../online/shared';
 
@@ -19,18 +19,6 @@ import { blueprintPiece } from '../online/shared';
  * The address bar holds the spot (/@x,y,zz, and the heading and tilt once turned: see spotFromUrl), so a
  * place can be shared as a link.
  */
-
-/** The eight tools of the shared world (docs/SHARED_WORLD.md). */
-const TOOLS: { id: string; label: string; hint: string; zone?: ZoneId; road?: 'street' | 'avenue'; tool?: ToolId; icon: string; /** not something a blueprint holds */ noDraft?: true }[] = [
-  { id: 'street', label: 'Road', road: 'street', hint: 'Drag along the map to draw a street. Up to 400 m at a time.', icon: '<path d="M7 3 4 21M17 3l3 18"/><path d="M12 4v3M12 10v4M12 17v3"/>' },
-  { id: 'avenue', label: 'Avenue', road: 'avenue', hint: 'Drag along the map to draw an avenue: more lanes, more traffic.', icon: '<path d="M5 3 2 21M19 3l3 18"/><path d="M9.5 4v3M9.5 10v4M9.5 17v3M14.5 4v3M14.5 10v4M14.5 17v3"/>' },
-  { id: 'homes', label: 'Homes', zone: 'res-low', hint: 'Paint along a street, either side: houses grow there.', icon: '' },
-  { id: 'shops', label: 'Shops', zone: 'com-low', hint: 'Paint along a street: shops open there.', icon: '' },
-  { id: 'jobs', label: 'Jobs', zone: 'office', hint: 'Paint along a street: offices and their jobs come.', icon: '' },
-  { id: 'park', label: 'Park', tool: 'park', hint: 'Tap beside a street to make a park.', icon: '<path d="M12 3c3 0 5 2.5 5 5.5S14.5 14 12 14 7 11.5 7 8.5 9 3 12 3z"/><path d="M12 14v7M8 21h8"/>' },
-  { id: 'bus', label: 'Bus stop', tool: 'busRoute', hint: 'Tap stops along the streets, then the first one again to start the buses.', noDraft: true, icon: '<rect x="4" y="3" width="16" height="14" rx="3"/><path d="M4 10h16M8 17v3M16 17v3"/>' },
-  { id: 'bulldoze', label: 'Bulldoze', tool: 'bulldoze', hint: 'Tap something you made to take it away. You can only bulldoze your own work.', noDraft: true, icon: '<path d="M5 5l14 14M19 5 5 19"/>' },
-];
 
 /** Map-app zoom (bigger is closer) from the view's half-height in metres, and back. */
 export const zoomLevel = (zoom: number) => Math.round((26 - Math.log2(zoom)) * 100) / 100;
@@ -110,6 +98,9 @@ export class SharedShell {
   /** The spot the card is about. */
   private cardAt: V2 | null = null;
   private activeTool: string | null = null;
+  /** The Build menu's categories, and the one open in it (null: the front page). */
+  private cats = buildCategories();
+  private buildCat: string | null = null;
   private bpBar: HTMLElement;
   /** A blueprint sent to be built, waiting for the server's answer. */
   private placing = false;
@@ -143,10 +134,14 @@ export class SharedShell {
       <button type="button" class="sw-build"><svg viewBox="0 0 24 24" class="line"><path d="M12 5v14M5 12h14"/></svg><span>Build</span></button>
       <div class="sw-sheet hidden" role="dialog" aria-label="Build">
         <div class="sw-grab"></div>
-        <p class="sw-bphead hidden"><b>Drafting a blueprint.</b> Draw roads, zones and parks: nothing is built or spent until you place it.</p>
-        <div class="sw-tools">${TOOLS.map((t) => `<button type="button" data-t="${t.id}"${t.noDraft ? ' data-nodraft' : ''}>${t.zone ? `<i class="sw-swatch" style="background:${ZONES[t.zone].color}"></i>` : `<svg viewBox="0 0 24 24" class="line">${t.icon}</svg>`}<b>${t.label}</b></button>`).join('')}</div>
+        <div class="sw-shead"></div>
+        <p class="sw-bphead hidden"><b>Drafting a blueprint.</b> Draw roads, zones and buildings: nothing is built or spent until you place it.</p>
+        <div class="sw-sbody"></div>
+        <div class="sw-sfoot">
+        <button type="button" class="sw-row" data-t="bulldoze" data-nodraft><span class="sw-pic"><span class="sw-dot" style="background:#5f6b7d"><svg viewBox="0 0 24 24" class="line"><path d="M5 5l14 14M19 5 5 19"/></svg></span></span><span class="sw-itext"><b>Bulldoze</b><small>Take away something you made</small></span></button>
         <button type="button" class="sw-bpopen"><svg viewBox="0 0 24 24" class="line"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M9 3v18M15 9v12"/></svg><span><b>Blueprint</b><small>Plan it first, then build it all at once when you have the energy</small></span></button>
         <p class="sw-rules">Build on empty land; you can bulldoze only your own work. No hate, no slurs, no harassment.</p>
+        </div>
       </div>
       <div class="sw-bp hidden" role="group" aria-label="Blueprint">
         <svg viewBox="0 0 24 24" class="line"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M9 3v18M15 9v12"/></svg>
@@ -189,10 +184,7 @@ export class SharedShell {
     $('.sw-bpplace').addEventListener('click', () => this.placeBlueprint());
 
     $('.sw-build').addEventListener('click', () => this.toggleSheet());
-    this.sheet.addEventListener('click', (e) => {
-      const b = (e.target as HTMLElement).closest<HTMLElement>('[data-t]');
-      if (b) this.pick(b.dataset.t!);
-    });
+    this.sheet.addEventListener('click', (e) => this.sheetClick(e));
     $('.sw-done').addEventListener('click', () => this.putDown());
     $('.sw-undo').addEventListener('click', () => {
       if (!d.blueprint.drafting) { d.tools.remoteUndo?.(); return; }
@@ -215,7 +207,9 @@ export class SharedShell {
       // (a tap on the map closes Layers in the pointerup below, so that dragging the map leaves it open)
       // (the path, not closest(): a tile's click redraws the menu, so the tile is no longer in it by now)
       const path = e.composedPath();
-      if (!path.includes(this.layerPop) && !t.closest('.sw-layers') && t !== d.view.renderer.domElement) this.hideLayers();
+      if (t === d.view.renderer.domElement) return;
+      if (!path.includes(this.layerPop) && !t.closest('.sw-layers')) this.hideLayers();
+      if (!path.includes(this.sheet) && !t.closest('.sw-build') && !t.closest('.sw-bp')) this.hideSheet();
     });
 
     // Search: as you type, places to go.
@@ -241,7 +235,7 @@ export class SharedShell {
       down = null;
       if (!dn || dn.id !== e.pointerId || d.tools.tool !== 'inspect') return;
       if (Math.hypot(e.clientX - dn.x, e.clientY - dn.y) > 8 || performance.now() - dn.t > 600) return;
-      if (!this.layerPop.classList.contains('hidden')) { this.hideLayers(); return; }
+      if (this.panelOpen()) { this.closePanels(); return; }
       const p = d.view.pick(e.clientX, e.clientY);
       // (a finger just beside a road or a building means it: see fingerTap.ts)
       if (p) this.ask(e.pointerType === 'touch' ? d.tools.fingerPoint(p, e.clientX, e.clientY) : p);
@@ -252,7 +246,7 @@ export class SharedShell {
       if (e.key !== 'Escape') return;
       if (!this.layerPop.classList.contains('hidden')) this.hideLayers();
       else if (!this.card.classList.contains('hidden')) this.hideCard();
-      else if (!this.sheet.classList.contains('hidden')) this.sheet.classList.add('hidden');
+      else if (!this.sheet.classList.contains('hidden')) this.hideSheet();
     });
 
     // The compass turns with the view, the 2D / 3D button says where it goes, the energy bar counts down, and the address bar follows the map.
@@ -319,8 +313,7 @@ export class SharedShell {
   /** The Layers menu, like a map app's: a tile with a picture for each map view, and the map type (2D or 3D). A popover beside the button on a desktop, a bottom sheet on a phone. */
   private toggleLayers(): void {
     if (!this.layerPop.classList.contains('hidden')) { this.hideLayers(); return; }
-    this.hideCard();
-    this.sheet.classList.add('hidden');
+    this.closePanels();
     this.drawLayers();
     this.layerPop.classList.remove('hidden');
     this.root.classList.add('layers-open');
@@ -355,19 +348,75 @@ export class SharedShell {
 
   // ------------------------------------------------------------ building
 
+  /** Is the Build menu, Layers, the place card or the You menu open? */
+  private panelOpen(): boolean {
+    return [this.sheet, this.layerPop, this.card, this.root.querySelector('.sw-menu')!].some((p) => !p.classList.contains('hidden'));
+  }
+
+  /** Close them all: one opening closes the others, and a tap on the map closes whichever is open. */
+  private closePanels(): void {
+    this.hideSheet();
+    this.hideLayers();
+    this.hideCard();
+    this.root.querySelector('.sw-menu')!.classList.add('hidden');
+  }
+
   private toggleSheet(): void {
-    const open = this.sheet.classList.toggle('hidden') === false;
-    if (open) { this.hideCard(); this.hideLayers(); }
+    if (!this.sheet.classList.contains('hidden')) { this.hideSheet(); return; }
+    this.openSheet();
+  }
+
+  private openSheet(): void {
+    this.closePanels();
+    this.drawSheet();
+    this.sheet.classList.remove('hidden');
+    this.root.classList.add('sheet-open');
+  }
+
+  private hideSheet(): void {
+    this.sheet.classList.add('hidden');
+    this.root.classList.remove('sheet-open');
+  }
+
+  /** The Build menu: the category circles, or one category's list (with a back arrow). */
+  private drawSheet(): void {
+    const c = this.cats.find((x) => x.id === this.buildCat) ?? null;
+    this.sheet.querySelector('.sw-shead')!.innerHTML = c
+      ? `<button type="button" class="sw-back" data-back title="Back"><svg viewBox="0 0 24 24" class="line"><path d="M19 12H5M11 6l-6 6 6 6"/></svg></button><h3>${c.name}</h3><button type="button" class="sw-x" data-close title="Close">×</button>`
+      : '<h3>Build</h3><button type="button" class="sw-x" data-close title="Close">×</button>';
+    const body = this.sheet.querySelector<HTMLElement>('.sw-sbody')!;
+    body.innerHTML = c ? itemList(c, this.activeTool) : categoryGrid(this.cats);
+    body.scrollTop = 0;
+    this.sheet.classList.toggle('in-cat', !!c);
+    if (c) fillPictures(body, c);
+    this.markTool();
+  }
+
+  private sheetClick(e: MouseEvent): void {
+    const b = (e.target as HTMLElement).closest<HTMLElement>('button');
+    if (!b || !this.sheet.contains(b)) return;
+    if (b.dataset.close !== undefined) this.hideSheet();
+    else if (b.dataset.back !== undefined) { this.buildCat = null; this.drawSheet(); }
+    else if (b.dataset.cat) { this.buildCat = b.dataset.cat; this.drawSheet(); }
+    else if (b.dataset.t) this.pick(b.dataset.t);
+  }
+
+  private item(id: string | null): BuildItem | undefined {
+    return id === BULLDOZE.id ? BULLDOZE : this.cats.flatMap((c) => c.items).find((i) => i.id === id);
   }
 
   private pick(id: string): void {
-    const t = TOOLS.find((x) => x.id === id)!, tools = this.d.tools;
+    const t = this.item(id), tools = this.d.tools;
+    if (!t) return;
+    if (!t.allowed) { this.d.message(`${t.label} isn't in the shared world yet.`, true); return; }
     if (t.noDraft && this.d.blueprint.drafting) { this.d.message(`${t.label} isn't part of a blueprint. Close the blueprint (×) to use it.`, true); return; }
     if (t.road) { tools.roadType = t.road; tools.setTool('road'); }
     else if (t.zone) tools.setZoneTool(t.zone);
     else if (t.tool) tools.setTool(t.tool);
+    // (refused, by a lock: the tool has said why, and the menu stays open)
+    if (tools.tool !== (t.road ? 'road' : t.zone ? 'zone' : t.tool)) return;
     this.activeTool = id;
-    this.sheet.classList.add('hidden');
+    this.hideSheet();
     this.toolbar.classList.remove('hidden');
     this.toolbar.querySelector('.sw-hint')!.textContent = `${t.label}: ${t.hint}`;
     this.markTool();
@@ -384,8 +433,8 @@ export class SharedShell {
     this.sheet.querySelector('.sw-bphead')!.classList.toggle('hidden', !on);
     this.sheet.querySelector('.sw-bpopen')!.classList.toggle('hidden', on);
     if (on) {
-      if (this.activeTool && TOOLS.find((t) => t.id === this.activeTool)?.noDraft) this.putDown();
-      this.sheet.classList.remove('hidden');
+      if (this.activeTool && this.item(this.activeTool)?.noDraft) this.putDown();
+      this.openSheet();
       this.d.message(bp.items.length ? 'Your blueprint is back on the map. Pick a tool to add to it.' : 'Pick a tool and draw: it goes into the blueprint, and nothing is built until you place it.');
     } else this.putDown();
     this.bpShort = false;
@@ -482,8 +531,8 @@ export class SharedShell {
   // ------------------------------------------------------------ the place card
 
   private ask(p: V2): void {
+    this.closePanels();
     this.cardAt = p;
-    this.sheet.classList.add('hidden');
     this.card.innerHTML = '<div class="sw-grab"></div><p class="sw-loading">Looking…</p>';
     this.card.classList.remove('hidden');
     this.root.classList.add('card-open');
@@ -548,6 +597,7 @@ export class SharedShell {
   private toggleMenu(): void {
     const m = this.root.querySelector<HTMLElement>('.sw-menu')!;
     if (!m.classList.contains('hidden')) { m.classList.add('hidden'); return; }
+    this.closePanels();
     m.innerHTML = `<p><b>${esc(this.me.name)}</b>${this.me.guest ? '<br><small>Playing as a guest, with a smaller energy bar. Sign in or make an account for a bigger one.</small>' : ''}</p>
       <p><small>${this.me.players} player${this.me.players === 1 ? '' : 's'} here now.</small></p>
       ${this.me.guest ? `<form class="sw-up"><p><b>Keep what you build:</b> pick a name and a password.</p>

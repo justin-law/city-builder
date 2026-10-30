@@ -1,0 +1,125 @@
+import type { ToolId } from '../input/tools';
+import { ROAD_TYPES, type RoadTypeId } from '../net/roadTypes';
+import { energyCost, SHARED_PLACE, SHARED_ROADS } from '../online/shared';
+import { KINDS, type BuildingKind } from '../world/buildings';
+import { ZONE_ORDER, ZONES, type ZoneId } from '../world/zoning';
+import { BUILD_SECTIONS } from './hudData';
+import { buildingThumbs } from './thumbs';
+
+/**
+ * The shared world's Build menu (sharedShell.ts), laid out like a map app's: a grid of round category icons,
+ * and under each a list of what it holds, a picture, a name and a line about it. Every kind of thing the
+ * single-player game builds is listed; what the shared world's server doesn't take yet (SHARED_ROADS,
+ * SHARED_PLACE and SHARED_TRANSIT) is shown greyed, so widening those lists is all it takes to offer it.
+ */
+
+/** The transit tools the shared world runs. */
+export const SHARED_TRANSIT: ToolId[] = ['busRoute'];
+
+export interface BuildItem {
+  id: string;
+  label: string;
+  /** The line under the name. */
+  sub: string;
+  /** What the bar at the bottom says while it is in hand. */
+  hint: string;
+  road?: RoadTypeId;
+  zone?: ZoneId | 'none';
+  tool?: ToolId;
+  /** A building: its picture is drawn (thumbs.ts). */
+  kind?: BuildingKind;
+  /** The energy it takes ('' when that depends on the length). */
+  cost: string;
+  /** The server takes it. */
+  allowed: boolean;
+  /** Not something a blueprint holds. */
+  noDraft?: true;
+}
+
+export interface BuildCategory { id: string; name: string; color: string; icon: string; items: BuildItem[] }
+
+const PLACE_COST = energyCost({ t: 'place' } as never) ?? 2;
+
+const ROAD_ICON = '<path d="M6 2 3 18M14 2l3 16"/><path d="M10 3v2.5M10 8.5v3M10 14.5v3"/>';
+const ZONE_ICON = '<rect x="2.5" y="2.5" width="6.5" height="6.5" rx="1.5"/><rect x="11" y="2.5" width="6.5" height="6.5" rx="1.5"/><rect x="2.5" y="11" width="6.5" height="6.5" rx="1.5"/><rect x="11" y="11" width="6.5" height="6.5" rx="1.5"/>';
+const TRANSIT_ICON = '<rect x="3" y="3" width="14" height="11.5" rx="2.5"/><path d="M3 9h14M6.5 14.5v2M13.5 14.5v2"/>';
+/** Each section's colour, like the map app's category circles. */
+const COLORS: Record<string, string> = {
+  Roads: '#5f6b7d', Zones: '#2e9d4f', Transit: '#1a73e8', Services: '#d93f35', Utilities: '#e8a213', Leisure: '#1e8e5a',
+  Parking: '#3c6fd6', Homes: '#e0703a', Shops: '#c2408f', Offices: '#7a5bd0', Industry: '#795c45', Terminals: '#12839b',
+};
+
+const roads = (): BuildItem[] => Object.values(ROAD_TYPES).filter((t) => !t.hidden && t.id !== 'ramp').map((t) => ({
+  id: `road:${t.id}`, label: t.name, sub: t.blurb, road: t.id, cost: '1 per 100 m', allowed: SHARED_ROADS.includes(t.id),
+  hint: `Drag along the map to draw ${t.id === 'avenue' ? 'an avenue' : `a ${t.name.toLowerCase()}`}. Up to 400 m at a time.`,
+}));
+
+const zones = (): BuildItem[] => [
+  ...ZONE_ORDER.map((z) => ({ id: `zone:${z}`, label: ZONES[z].name.replace(/^(\w+): (\w)/, (_, a: string, b: string) => `${a}, ${b}`), sub: ZONES[z].blurb, zone: z, cost: '1', allowed: true,
+    hint: 'Paint along a street, either side, and the city builds there.' })),
+  { id: 'zone:none', label: 'Unzone', sub: 'Clear zoning you painted. What is built stays.', zone: 'none' as const, cost: 'free', allowed: true, hint: 'Paint along a street to clear zoning you painted.' },
+];
+
+const TRANSIT: { tool: ToolId; label: string; sub: string; hint: string }[] = [
+  { tool: 'busRoute', label: 'Bus route', sub: 'Stops along the streets; the buses go round them.', hint: 'Tap stops along the streets, then the first one again to start the buses.' },
+  { tool: 'tramRoute', label: 'Tram line', sub: 'Rails in the road. Carries three busloads.', hint: 'Tap stops along the streets, then the first one again to close the loop.' },
+  { tool: 'metroLine', label: 'Subway', sub: 'Underground, out of the traffic.', hint: 'Tap stations, then the first one again to close the loop.' },
+  { tool: 'railLine', label: 'Railway', sub: 'People and freight on their own track.', hint: 'Tap stations, then the first one again to close the loop.' },
+];
+
+/** Every category, in the menu's order. */
+export function buildCategories(): BuildCategory[] {
+  const sections = BUILD_SECTIONS.map((s) => ({
+    id: s.name.toLowerCase(), name: s.name, color: COLORS[s.name] ?? '#5f6b7d', icon: s.icon,
+    items: s.kinds.map((k): BuildItem => k === 'subdivide'
+      ? { id: 'subdivide', label: 'Subdivision', sub: 'Lines a street with houses, both sides.', tool: 'subdivide', cost: String(PLACE_COST), allowed: (SHARED_PLACE as string[]).includes('subdivide'), hint: 'Tap a street to line it with houses.' }
+      : { id: k, label: KINDS[k].name, sub: KINDS[k].jobs ? `${KINDS[k].jobs} jobs` : KINDS[k].households ? `${KINDS[k].households} homes` : 'Makes the homes round it nicer', tool: k, kind: k, cost: String(PLACE_COST), allowed: SHARED_PLACE.includes(k), hint: `Tap beside a street to place ${/^[aeiou]/i.test(KINDS[k].name) ? 'an' : 'a'} ${KINDS[k].name.toLowerCase()}.` }),
+  }));
+  return [
+    { id: 'roads', name: 'Roads', color: COLORS.Roads, icon: ROAD_ICON, items: roads() },
+    { id: 'zones', name: 'Zones', color: COLORS.Zones, icon: ZONE_ICON, items: zones() },
+    { id: 'transit', name: 'Transit', color: COLORS.Transit, icon: TRANSIT_ICON, items: TRANSIT.map((t) => ({ id: t.tool, label: t.label, sub: t.sub, hint: t.hint, tool: t.tool, cost: t.tool === 'busRoute' ? '3' : '', allowed: SHARED_TRANSIT.includes(t.tool), noDraft: true as const })) },
+    ...sections,
+  ];
+}
+
+/** The tools that aren't in any category: at the foot of the menu. */
+export const BULLDOZE: BuildItem = { id: 'bulldoze', label: 'Bulldoze', sub: 'Take away something you made. You can only bulldoze your own work.', tool: 'bulldoze', cost: 'free', allowed: true, noDraft: true, hint: 'Tap something you made to take it away. You can only bulldoze your own work.' };
+
+const esc = (s: string) => s.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
+const pics = new Map<BuildingKind, string>();
+let drawing = false;
+
+/** The menu's front page: the category circles. */
+export function categoryGrid(cats: BuildCategory[]): string {
+  return `<div class="sw-cats">${cats.map((c) => {
+    const n = c.items.filter((i) => i.allowed).length;
+    return `<button type="button" data-cat="${c.id}"${n ? '' : ' class="soon"'}><span class="sw-dot" style="background:${c.color}"><svg viewBox="0 0 20 20" class="line">${c.icon}</svg></span><b>${c.name}</b></button>`;
+  }).join('')}</div>`;
+}
+
+/** One category's list. */
+export function itemList(c: BuildCategory, active: string | null): string {
+  const pic = (i: BuildItem) => i.kind
+    ? `<span class="sw-pic">${pics.has(i.kind) ? `<img alt="" src="${pics.get(i.kind)}">` : ''}</span>`
+    : i.zone ? `<span class="sw-pic"><i class="sw-swatch" style="background:${i.zone === 'none' ? '#fff' : ZONES[i.zone].color}"></i></span>`
+    : `<span class="sw-pic"><span class="sw-dot" style="background:${c.color}"><svg viewBox="0 0 20 20" class="line">${c.icon}</svg></span></span>`;
+  const rows = [...c.items].sort((a, b) => Number(b.allowed) - Number(a.allowed));
+  return `<div class="sw-items">${rows.map((i) => `<button type="button" data-t="${i.id}" class="${i.allowed ? '' : 'soon'}${i.id === active ? ' on' : ''}"${i.noDraft ? ' data-nodraft' : ''}${i.kind ? ` data-pic="${i.kind}"` : ''}${i.allowed ? '' : ' aria-disabled="true"'}>
+    ${pic(i)}<span class="sw-itext"><b>${esc(i.label)}</b><small>${i.allowed ? esc(i.sub) : 'Not in the shared world yet'}</small></span>${i.allowed && i.cost ? `<span class="sw-cost">${i.cost === 'free' ? 'Free' : `<svg viewBox="0 0 24 24"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg>${esc(i.cost)}`}</span>` : ''}</button>`).join('')}</div>`;
+}
+
+/** Draw the buildings' pictures into a list (once each: they are kept). */
+export function fillPictures(root: HTMLElement, c: BuildCategory): void {
+  const want = c.items.flatMap((i) => (i.kind && !pics.has(i.kind) ? [i.kind] : []));
+  if (!want.length || drawing) return;
+  drawing = true;
+  let left = want.length;
+  buildingThumbs(want, (kind, url) => {
+    pics.set(kind, url);
+    root.querySelectorAll<HTMLElement>(`[data-pic="${kind}"] .sw-pic`).forEach((p) => { p.innerHTML = `<img alt="" src="${url}">`; });
+    if (--left === 0) drawing = false;
+  });
+  // (no WebGL for the pictures, or one failed: let a later opening try again)
+  setTimeout(() => { drawing = false; }, 400 + 60 * want.length + 2000);
+}
