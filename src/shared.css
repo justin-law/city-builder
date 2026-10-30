@@ -33,6 +33,11 @@ body.shared #inspector, body.shared #claimBtn, body.shared #help, body.shared #a
 #sw .sw-where small { color: var(--sw-muted); font-size: 14px; }
 #sw:not(.searching) .sw-where { display: block; }
 #sw:not(.searching) .sw-search input { display: none; }
+#sw .sw-search input::-webkit-search-cancel-button { display: none; }
+#sw .sw-clear { display: none; flex: none; align-items: center; justify-content: center; width: 36px; height: 36px; padding: 0; border: 0; border-radius: 50%; background: none; color: var(--sw-muted); }
+#sw .sw-clear:hover { background: #f1f4f8; color: var(--sw-ink); }
+#sw .sw-clear svg { width: 18px; height: 18px; }
+#sw.has-search .sw-clear { display: flex; }
 #sw .sw-now { display: inline-flex; align-items: center; gap: 6px; margin-top: 8px; height: 32px; padding: 0 12px; border: 0; border-radius: 16px; background: var(--sw-card); box-shadow: var(--sw-shadow); font-size: 13px; max-width: 100%; overflow: hidden; white-space: nowrap; }
 #sw .sw-now b { font-weight: 600; }
 #sw .sw-now small { color: var(--sw-muted); font-size: 13px; }

@@ -142,6 +142,7 @@ export class SharedShell {
           <svg viewBox="0 0 24 24" class="line"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m15.5 15.5 5 5"/></svg>
           <span class="sw-where" title="Where you are. Tap to search places and players."><b>Search places and players</b></span>
           <input type="search" placeholder="Search places, players, or x, y" aria-label="Search">
+          <button type="button" class="sw-clear" title="Clear the search, and what it showed on the map" aria-label="Clear the search"><svg viewBox="0 0 24 24" class="line"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
           <button type="button" class="sw-me" title="You">?</button>
         </form>
         <div class="sw-results hidden"></div>
@@ -252,12 +253,14 @@ export class SharedShell {
     this.input.addEventListener('input', () => { this.search(); this.searching(); });
     this.input.addEventListener('focus', () => { this.root.classList.add('searching'); this.search(); });
     this.input.addEventListener('blur', () => setTimeout(() => this.searching(), 150));
-    form.addEventListener('click', (e) => { if (!(e.target as HTMLElement).closest('.sw-me') && !this.root.classList.contains('searching')) { this.root.classList.add('searching'); this.input.focus(); } });
+    form.addEventListener('click', (e) => { if (!(e.target as HTMLElement).closest('.sw-me, .sw-clear') && !this.root.classList.contains('searching')) { this.root.classList.add('searching'); this.input.focus(); } });
+    $('.sw-clear').addEventListener('click', (e) => { e.stopPropagation(); this.clearSearch(); });
     $('.sw-now').addEventListener('click', () => {
       const h = this.activity?.hot;
       if (!h) return;
       this.highlight.ring(h, 150);
       d.view.invalidate();
+      this.cleared();
       this.fly(h, 260);
       d.message(`${h.n} edit${h.n === 1 ? '' : 's'} here in the last ten minutes, most of them by ${h.name}.`);
     });
@@ -269,6 +272,7 @@ export class SharedShell {
       else {
         const p = { x: Number(b.dataset.x), y: Number(b.dataset.y) };
         this.highlight.ring(p, 45);
+        this.cleared();
         d.view.invalidate();
         this.fly(p);
         this.input.value = b.querySelector('b')?.textContent ?? this.input.value;
@@ -646,6 +650,7 @@ export class SharedShell {
   private search(ask = true): void {
     const q = this.input.value.trim().toLowerCase(), out: { name: string; sub: string; p: V2 }[] = [];
     if (!q) { this.highlight.clear(); this.d.view.invalidate(); }
+    this.cleared();
     if (ask && q.length >= 2 && q !== this.found.q) this.d.send({ type: 'find', q });
     const players = q.length >= 2 && this.found.q === q ? this.found.players : [];
     const people = players.map((p) => {
@@ -671,6 +676,22 @@ export class SharedShell {
     this.results.classList.toggle('hidden', !this.results.innerHTML);
   }
 
+  /** The X: shown while there is a search, or anything it put on the map (a player's builds, a ring). */
+  private cleared(): void {
+    this.root.classList.toggle('has-search', !!this.input.value || this.highlight.shown);
+  }
+
+  /** The X pressed: the search gone, and with it the highlights and rings it drew; back to saying where you are. */
+  private clearSearch(): void {
+    this.input.value = '';
+    this.highlight.clear();
+    this.d.view.invalidate();
+    this.results.classList.add('hidden');
+    this.input.blur();
+    this.root.classList.remove('searching');
+    this.cleared();
+  }
+
   /** Searching while the search box has focus or holds something (a highlight on the map); else the bar says where you are. */
   private searching(): void {
     this.root.classList.toggle('searching', document.activeElement === this.input || !!this.input.value);
@@ -682,13 +703,14 @@ export class SharedShell {
     if (!p || !p.cells.length) return;
     this.highlight.cells(p.cells, FOUND_CELL);
     this.input.value = p.name;
+    this.cleared();
     // (into view: every square, unless they are spread over the map; then the busiest stretch of it)
     const box = (cs: V2[]) => cs.reduce((b, c) => ({ x0: Math.min(b.x0, c.x), y0: Math.min(b.y0, c.y), x1: Math.max(b.x1, c.x + FOUND_CELL), y1: Math.max(b.y1, c.y + FOUND_CELL) }), { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity });
     let b = box(p.cells);
     if (Math.max(b.x1 - b.x0, b.y1 - b.y0) > 6000) { const top = p.cells[0]; b = box(p.cells.filter((c) => Math.hypot(c.x - top.x, c.y - top.y) < 2500)); }
     const el = this.d.view.renderer.domElement, aspect = el.clientWidth && el.clientHeight ? el.clientWidth / el.clientHeight : 1.5;
     this.fly({ x: (b.x0 + b.x1) / 2, y: (b.y0 + b.y1) / 2 }, Math.min(6000, Math.max(180, 0.6 * Math.max(b.y1 - b.y0, (b.x1 - b.x0) / aspect))));
-    this.d.message(`What ${p.name} built: ${p.roads} road${p.roads === 1 ? '' : 's'}${p.buildings ? ` and ${p.buildings} building${p.buildings === 1 ? '' : 's'}` : ''}, in blue. Clear the search to hide it.`);
+    this.d.message(`What ${p.name} built: ${p.roads} road${p.roads === 1 ? '' : 's'}${p.buildings ? ` and ${p.buildings} building${p.buildings === 1 ? '' : 's'}` : ''}, in blue. Tap × in the search bar to clear it.`);
   }
 
   /** Go to a spot, close in. */
