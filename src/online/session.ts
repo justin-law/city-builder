@@ -237,6 +237,10 @@ export async function joinRegion(g: Game): Promise<void> {
           // (before the world arrives: its grids and its plots are the map's. A server from before maps is the region.)
           if (setMap(m.map ?? 'region')) g.mapChanged();
           if (m.rules === 'shared') {
+            // (no tiers in the shared world: every zone and building it takes is open from the start, as the server
+            // has it; and no city news, only the answers to the player's own actions)
+            world.unlocks = {};
+            hud.quiet = true;
             blueprint ??= new Blueprint(world, view, () => id);
             shell ??= new SharedShell({
               world, view, tools, blueprint, send: (x) => conn.send(x), message: (t, bad) => hud.onMessage(t, bad), signOut: () => hud.signOut?.(),

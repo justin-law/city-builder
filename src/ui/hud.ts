@@ -869,7 +869,10 @@ export class Hud {
   /** City news (growth, deals) queue up instead of overwriting each other. */
   private newsQueue = new ToastQueue();
   /** City news: shown in turn, and kept in the log under its kind (a guess from the words, if not given). */
+  /** No city news (the shared world: only the answers to the player's own actions, by onMessage). */
+  quiet = false;
   news(text: string, kind: NoticeKind = kindOf(text)): void {
+    if (this.quiet) return;
     this.notices.add(kind, text, this.clock());
     this.toast(text);
   }
@@ -892,7 +895,7 @@ export class Hud {
   /** Listen to the event bus: the advisor's problems go into the log, and the new ones are shown. */
   private listen(): void {
     const ev = this.world.events;
-    ev.on('advice', (a) => { this.notices.add('advisor', `${a.title}. ${a.text}`, this.clock(), a.at, a.id); this.toast(`Advisor: ${a.title}. Open the news (bell) for more.`); });
+    ev.on('advice', (a) => { this.notices.add('advisor', `${a.title}. ${a.text}`, this.clock(), a.at, a.id); if (!this.quiet) this.toast(`Advisor: ${a.title}. Open the news (bell) for more.`); });
     ev.on('solved', (a) => this.notices.solve(a.id));
     $('logBtn').addEventListener('click', () => this.sheet('log'));
     $('log').addEventListener('click', (e) => {

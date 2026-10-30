@@ -52,7 +52,7 @@ import type { NetSnapshot } from '../src/net/network';
 import { centreOf, type Building, type BuildingKind } from '../src/world/buildings';
 import { ZONING_RULES } from '../src/world/rules';
 import { ONLINE_UNLOCKS } from '../src/world/unlocks';
-import { ENERGY, energyCost, ownsBuilding } from '../src/online/shared';
+import { ENERGY, energyCost, energyMax, energyStart, ownsBuilding } from '../src/online/shared';
 import { madeBy, madeWhere, rollbackArea, undoPlayer, type Cleanup } from '../src/online/rollback';
 import { drawingSuspect } from '../src/online/moderation';
 import { Moderation } from './moderation';
@@ -191,8 +191,8 @@ interface Client {
 /** Each player's energy bar: points, as of when (real time). It fills by a point every ENERGY.refillMs, up to its size. */
 const energies = new Map<string, { pts: number; at: number }>();
 function energyOf(id: string, guest: boolean, now = Date.now()): { now: number; max: number; next: number } {
-  const max = guest ? ENERGY.guest : ENERGY.account;
-  const e = energies.get(id) ?? energies.set(id, { pts: max, at: now }).get(id)!;
+  const max = energyMax(guest);
+  const e = energies.get(id) ?? energies.set(id, { pts: energyStart(guest), at: now }).get(id)!;
   const gained = Math.floor((now - e.at) / ENERGY.refillMs);
   if (gained > 0) { e.pts = Math.min(max, e.pts + gained); e.at += gained * ENERGY.refillMs; }
   if (e.pts >= max) { e.pts = Math.min(e.pts, max); e.at = now; }

@@ -10,24 +10,31 @@ Single-player with every tool lives at **/advanced**.
 - **Your own work only.** You bulldoze, rezone, widen or re-junction only what you made. You can join or cross
   someone else's road, and zone an empty side of it. Roads from the start of the map can't be removed.
   Wrecking other people's builds waits until moderation has been tried for a while.
-- **Eight tools:** Road (street), Avenue, Homes, Shops, Jobs (zones), Park, Bus stop (routes), Bulldoze.
-  The server refuses everything else (`src/online/shared.ts`). Roads go on the ground, up to 400 m an action.
-- **Energy, not money.** A bar of 20 points for an account and 10 for a guest, one point back a minute.
-  A road costs 1 per 100 m, zoning 1, a park 2, a bus route 3; bulldozing your own work is free; undo gives
-  the energy back. The bar is kept in the server's memory (a restart fills everyone's).
+- **What you can build** (`SHARED_ROADS`, `SHARED_ZONES` and `SHARED_PLACE_COST` in `src/online/shared.ts`, which
+  the Build menu reads too): streets and avenues; every zone (homes, shops and offices at low, medium and high
+  density, industry, farms), with no tiers to grow through; services (police, fire, hospitals, schools, a college,
+  a cemetery), utilities (power, wind, solar, hydro, water, sewage, landfill, recycling, incinerator), parks and
+  sports fields; bus routes; Bulldoze. The server refuses everything else. Roads go on the ground, up to 400 m an action.
+- **Energy, not money.** A bar of 100 points for an account and 50 for a guest, full to start with, one point back a
+  minute (`ENERGY` in `src/online/shared.ts`: the size and the starting amount are set separately).
+  A road costs 1 per 100 m, zoning 1, a bus route 3; a place by its size, from a park (2) and a sports field (3)
+  through a police or fire station, primary school, cemetery or wind farm (4), a school, solar farm, waterworks, sewage
+  plant, landfill or recycling centre (6), a hospital, dam or incinerator (8) to a college or power plant (10);
+  bulldozing your own work is free; undo gives the energy back. The bar is kept in the server's memory (a restart fills everyone's).
 - Old plot-era towns: roads keep their builder (`RSeg.owner`), so their players can still bulldoze them and the
   buildings the city grew along them. Who held which plot is kept in the save, unused.
 
 ## The screen (`src/ui/sharedShell.ts`, `src/shared.css`)
 
 A map app: search (a spot as `x, y`, Downtown, businesses and landmarks), the energy bar, a compass (tap: north up),
-a 2D / 3D button, Layers (the map views), zoom buttons on a desktop, one Build button with the eight tools, and a
+a 2D / 3D button, Layers (the map views), zoom buttons on a desktop, one Build button (its menu: `src/ui/buildMenu.ts`), and a
 place card when you tap something: what it is, who built it and when, the last edits nearby, Share, Bulldoze
 (yours) and Report (anyone else's). A phone gets the card as a bottom sheet.
 
 - **Touch:** one finger pans, pinch zooms, twist turns freely, two fingers dragged up or down tilt.
 - **Mouse:** wheel zooms, right-drag or Ctrl-drag turns (across) and tilts (up and down), Alt-wheel tilts.
 - **Links:** the address bar follows the map, `/@x,y,17.5z` plus `,40h` (heading) and `,60t` (tilt) when turned.
+- **No city news:** the toast says only what happened to your own actions (built, refused, not enough energy).
 - Guests can make an account from the round button and keep everything they built (`POST /api/upgrade`).
 - Street view is a stretch goal, not built.
 

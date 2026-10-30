@@ -6,7 +6,7 @@ import { blocked, KINDS, type Building, type BuildingKind } from '../world/build
 import { alongRoads } from '../world/overlaps';
 import { MODES, transitRoad, vehicleWord } from '../world/trams';
 import type { World } from '../world/world';
-import { setZone, zoneable, zoneNote, zoneOf, ZONES, zoneStretch, type ZoneId } from '../world/zoning';
+import { setZone, zoneable, zoneNote, zoneOf, ZONE_ORDER, ZONES, zoneStretch, type ZoneId } from '../world/zoning';
 import { applyBlueprint } from './blueprint';
 import type { Command, Result } from './commands';
 
@@ -21,13 +21,32 @@ import type { Command, Result } from './commands';
  * RSeg.zoneBy), which is what lets a moderator undo an account's work or roll an area back (rollback.ts).
  */
 
-/** The energy bar: its size for a guest and for a signed-in account, and how fast it fills (one point a minute). */
-export const ENERGY = { guest: 10, account: 20, refillMs: 60_000 };
+/**
+ * The energy bar: its size for a guest and for a signed-in account, what a player starts with (and has again after
+ * the server restarts: the bars live in its memory), and how fast it fills (one point a minute).
+ */
+export const ENERGY = { guest: 50, account: 100, start: { guest: 50, account: 100 }, refillMs: 60_000 };
+/** The most a player's bar holds. */
+export const energyMax = (guest: boolean) => (guest ? ENERGY.guest : ENERGY.account);
+/** What a player's bar holds when the server first sees them. */
+export const energyStart = (guest: boolean) => Math.min(energyMax(guest), guest ? ENERGY.start.guest : ENERGY.start.account);
 
-/** The roads the shared world builds (the eight-tool palette: Road, Avenue, Homes, Shops, Jobs, Park, Bus stop, Bulldoze). */
+/** The roads the shared world builds. */
 export const SHARED_ROADS: RoadTypeId[] = ['street', 'avenue'];
-/** What may be placed by hand. */
-export const SHARED_PLACE: BuildingKind[] = ['park'];
+/** The zones it paints: every density of homes, shops and offices, industry and farms. */
+export const SHARED_ZONES: ZoneId[] = [...ZONE_ORDER];
+/**
+ * What may be placed by hand, and the energy each takes: the bigger the place, the more. The services and
+ * utilities a growing city needs, and parks; homes, shops and jobs grow on zoned streets instead. One list for
+ * the Build menu (ui/buildMenu.ts) and the server.
+ */
+export const SHARED_PLACE_COST: Partial<Record<BuildingKind, number>> = {
+  park: 2, sportsfield: 3,
+  police: 4, fire: 4, primary: 4, cemetery: 4, school: 6, hospital: 8, college: 10,
+  wind: 4, solar: 6, waterworks: 6, sewage: 6, landfill: 6, recycling: 6, hydro: 8, incinerator: 8, power: 10,
+};
+/** What may be placed by hand (SHARED_PLACE_COST's kinds). */
+export const SHARED_PLACE = Object.keys(SHARED_PLACE_COST) as BuildingKind[];
 /** The longest road one action builds: a big drawing takes many actions, and many energy points. */
 export const SHARED_MAX_ROAD = 400;
 /** Bus routes one player may run. */
@@ -38,7 +57,7 @@ const yes = (text: string, undo?: () => string | null): Result => ({ ok: true, t
 const finite = (p: V2 | undefined): p is V2 => !!p && Number.isFinite(p.x) && Number.isFinite(p.y);
 const known = <T extends object>(table: T, k: unknown): k is keyof T => typeof k === 'string' && Object.hasOwn(table, k);
 
-/** The most pieces (roads, zoning, parks) one blueprint holds. */
+/** The most pieces (roads, zoning, buildings) one blueprint holds. */
 export const BLUEPRINT_MAX = 100;
 /** What may go in a blueprint: the building tools, not bus routes or bulldozing (placing it clears the ground itself). */
 export const blueprintPiece = (cmd: Command): boolean => cmd.t === 'road' || (cmd.t === 'zone' && !!cmd.zone) || cmd.t === 'place';
@@ -61,7 +80,7 @@ export function energyCost(cmd: Command): number | null {
     case 'blueprint': return blueprintCost(cmd.items);
     case 'road': return Math.max(1, Math.ceil((finite(cmd.c?.p0) && finite(cmd.c?.p3) ? cubicLength(cmd.c) : 100) / 100));
     case 'zone': return cmd.zone ? 1 : 0;
-    case 'place': return 2;
+    case 'place': return known(SHARED_PLACE_COST, cmd.kind) ? SHARED_PLACE_COST[cmd.kind]! : null;
     case 'route': return 3;
     case 'stop': return cmd.add ? 1 : 0;
     case 'bus': return cmd.act === 'add' ? 1 : 0;
@@ -96,7 +115,7 @@ export function applyShared(w: World, cmd: Command, who: string, now = Date.now(
   const net = w.net;
   if ('p' in cmd && !finite(cmd.p)) return no('Nowhere to do that.');
   switch (cmd.t) {
-    case 'blueprint': return blueprintCost(cmd.items) === null ? no(`A blueprint holds roads, zoning and parks: up to ${BLUEPRINT_MAX} pieces.`) : applyBlueprint(w, cmd.items, who, { now }).result;
+    case 'blueprint': return blueprintCost(cmd.items) === null ? no(`A blueprint holds roads, zoning and buildings: up to ${BLUEPRINT_MAX} pieces.`) : applyBlueprint(w, cmd.items, who, { now }).result;
     case 'road': {
       if (!SHARED_ROADS.includes(cmd.type)) return no('The shared world builds streets and avenues.');
       if (cmd.bridge !== 'auto' && !known(BRIDGES, cmd.bridge)) return no('No such bridge.');
@@ -166,7 +185,7 @@ export function applyShared(w: World, cmd: Command, who: string, now = Date.now(
     case 'zone': {
       const hit = net.nearestSeg(cmd.p, 30, zoneable);
       if (!hit) return no('Zones go along streets, avenues and stroads.');
-      if (cmd.zone && !known(ZONES, cmd.zone)) return no('No such zone.');
+      if (cmd.zone && !(known(ZONES, cmd.zone) && SHARED_ZONES.includes(cmd.zone))) return no('No such zone.');
       const seg = hit.seg, tg = tangent(net.cubic(seg), hit.t);
       const d = (cmd.p.x - hit.pt.x) * tg.y - (cmd.p.y - hit.pt.y) * tg.x;
       const side: 1 | -1 | 0 = Math.abs(d) < net.halfWidth(seg) ? 0 : d > 0 ? 1 : -1;
@@ -190,7 +209,7 @@ export function applyShared(w: World, cmd: Command, who: string, now = Date.now(
       });
     }
     case 'place': {
-      if (!SHARED_PLACE.includes(cmd.kind)) return no('In the shared world you can place parks. Zone streets for homes, shops and jobs, and the city builds them.');
+      if (!SHARED_PLACE.includes(cmd.kind)) return no('In the shared world you place services, utilities and parks. Zone streets for homes, shops and jobs, and the city builds them.');
       const plan = w.planAt(cmd.kind, cmd.p, Number.isFinite(cmd.seed) ? Math.abs(cmd.seed! | 0) : undefined, true, 'medium');
       if (!plan) return no('Must face a street, avenue or stroad');
       if (!plan.ok) return no(plan.why ?? 'Blocked by a road or another lot');
