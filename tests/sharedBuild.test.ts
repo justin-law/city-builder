@@ -7,6 +7,7 @@ import { World } from '../src/world/world';
 import { fromSave, toSave } from '../src/world/save';
 import { ZONE_ORDER, zoneOf, type ZoneId } from '../src/world/zoning';
 import { centreOf, type BuildingKind } from '../src/world/buildings';
+import { MAX_LEVEL } from '../src/config';
 
 /** The shared world's full build options: every zone density, and the services and utilities a city needs. */
 function run(w: World, player: string, cmd: Command) {
@@ -125,13 +126,14 @@ describe('building in the shared world', () => {
     expect(energyCost({ t: 'place', kind: 'seaport', p: { x: 0, y: 0 } })).toBe(15);
   });
 
-  it('builds stroads and highways, a highway on the ground or a level up', () => {
+  it('builds stroads and highways, on the ground or raised, up to the highest level', () => {
     const w = sharedWorld();
     const hw = (x: number, level: number): Command => ({ t: 'road', c: straight({ x, y: -200 }, { x, y: 180 }), type: 'highway', level, bridge: 'auto' });
     expect(run(w, 'ann', { ...road(-3750, -200, -3750, 180), type: 'stroad' } as Command).ok).toBe(true);
     expect(run(w, 'ann', hw(-3550, 1)).ok).toBe(true);
     expect(run(w, 'ann', hw(-3400, 0)).ok).toBe(true);
-    expect(run(w, 'ann', hw(-3250, 2)).ok).toBe(false);
+    expect(run(w, 'ann', hw(-3250, 2)).ok).toBe(true);
+    expect(run(w, 'ann', hw(-3100, MAX_LEVEL + 1)).ok).toBe(false);
   });
 
   it('opens tram, subway and railway lines; only their owner changes them', () => {

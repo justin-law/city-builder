@@ -15,6 +15,8 @@ import { FirstSteps } from './firstSteps';
 import { NAME_MAX, SHARED_MAX_ROAD, blueprintPiece } from '../online/shared';
 import { MODES } from '../world/trams';
 import { SIZES, sizesOf } from '../world/sizes';
+import { heightLabel, MIN_LEVEL } from '../input/roadHeight';
+import { MAX_LEVEL } from '../config';
 import { sizeCaption } from './sizeMenu';
 import type { BuildingKind } from '../world/buildings';
 
@@ -148,6 +150,7 @@ export class SharedShell {
     d.tools.freeCamera = true;
     d.tools.money = false; // (the shared world has no money: no prices in the draft)
     d.tools.roadPieceMax = SHARED_MAX_ROAD;
+    d.tools.oneDeck = true; // (raised and tunnel roads, one deck at a time: the server builds no stacked roads)
     d.view.pitchMax = FLAT;
     this.highlight = new Highlight(d.view.scene);
     const r = this.root;
@@ -173,6 +176,11 @@ export class SharedShell {
         <button type="button" class="sw-layers" title="Layers: traffic, zones, and more"><svg viewBox="0 0 24 24" class="line"><path d="M12 3 3 7.5 12 12l9-4.5z"/><path d="m3 12 9 4.5 9-4.5"/><path d="m3 16.5 9 4.5 9-4.5"/></svg></button>
       </div>
       <div class="sw-bopts hidden" role="group" aria-label="Size and look"></div>
+      <div class="sw-bopts sw-heights hidden" role="group" aria-label="Road height">
+        <button type="button" class="sw-look" data-h="-1" title="Lower the road a level: down to the ground, then into a tunnel ([)" aria-label="Lower"><svg viewBox="0 0 24 24" class="line"><path d="M12 5v14M6 13l6 6 6-6"/></svg><span>Lower</span></button>
+        <b class="sw-level" aria-live="polite">Ground</b>
+        <button type="button" class="sw-look" data-h="1" title="Raise the road a level: an overpass, over the roads below (])" aria-label="Raise"><svg viewBox="0 0 24 24" class="line"><path d="M12 19V5M6 11l6-6 6 6"/></svg><span>Raise</span></button>
+      </div>
       <div class="sw-toolbar hidden"><span class="sw-tenergy hidden" title="Energy"><svg viewBox="0 0 24 24"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg><b>–</b></span><span class="sw-hint"></span><button type="button" class="sw-bend hidden"></button><button type="button" class="sw-undo" title="Undo your last edit" aria-label="Undo"><svg viewBox="0 0 24 24" class="line"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg><span>Undo</span></button><button type="button" class="sw-done">Done</button></div>
       <button type="button" class="sw-build"><svg viewBox="0 0 24 24" class="line"><path d="M12 5v14M5 12h14"/></svg><span>Build</span></button>
       <div class="sw-sheet hidden" role="dialog" aria-label="Build">
@@ -245,6 +253,12 @@ export class SharedShell {
       if (this.bar.msg) this.clearBarMessage(); else if (this.bar.full) this.barMessage(this.bar.full, false);
     });
     $('.sw-tenergy').addEventListener('click', () => this.energyEl.click());
+    $('.sw-heights').addEventListener('click', (e) => {
+      const b = (e.target as HTMLElement).closest<HTMLElement>('button[data-h]');
+      if (!b) return;
+      d.tools.stepLevel(b.dataset.h === '1' ? 1 : -1);
+      this.drawHeight();
+    });
     $('.sw-undo').addEventListener('click', () => {
       if (!d.blueprint.drafting) { d.tools.remoteUndo?.(); return; }
       if (d.blueprint.removeLast()) this.drawBlueprint(); else d.message('The blueprint is empty.');
@@ -343,6 +357,7 @@ export class SharedShell {
       if (d.blueprint.drafting) this.drawBlueprint();
       layersBtn.classList.toggle('on', d.layers.now() !== 'none');
       if (d.tools.tool === 'inspect' && this.activeTool) this.putAway();
+      this.drawHeight(); // (the [ and ] keys change it too, and so does starting a road on another)
     };
     setInterval(tick, 250);
     // The bar's "where you are": asked for once the map has stopped moving somewhere new.
@@ -472,6 +487,27 @@ barMessage(text: string, bad: boolean, ms = bad ? 5000 : 4000): boolean {
     b.title = curve ? 'Curved roads: they bend smoothly out of the road you carry on from. Tap for straight ones.' : 'Straight roads. Tap for curved ones, which bend smoothly out of the road you carry on from.';
     b.setAttribute('aria-label', label);
     b.innerHTML = `<svg viewBox="0 0 24 24" class="line">${curve ? '<path d="M5 20C5 11 11 5 20 5"/>' : '<path d="M5 19 19 5"/>'}<circle cx="5" cy="${curve ? 20 : 19}" r="1.6" fill="currentColor"/></svg><span>${curve ? 'Curve' : 'Straight'}</span>`;
+  }
+
+  /** The Raise / Lower buttons over the bar while a road is in hand, and the height between them. */
+  private drawHeight(): void {
+    const el = this.root.querySelector<HTMLElement>('.sw-heights')!, t = this.d.tools;
+    const on = !!this.activeTool && !!this.item(this.activeTool)?.road && t.tool === 'road';
+    el.classList.toggle('hidden', !on);
+    this.root.classList.toggle('heights-on', on);
+    if (!on) return;
+    // (just over the bar, however tall its hint has made it)
+    const top = this.toolbar.getBoundingClientRect().top, bottom = `${Math.round(innerHeight - top + 8)}px`;
+    if (top > 0 && el.style.bottom !== bottom) {
+      el.style.bottom = bottom;
+      document.body.style.setProperty('--sw-over', `${Math.round(innerHeight - top + 64)}px`); // (the draft box, over it: shared.css)
+    }
+    const label = el.querySelector<HTMLElement>('.sw-level')!, text = heightLabel(t.level);
+    if (label.textContent !== text) label.textContent = text;
+    el.classList.toggle('below', t.level < 0);
+    el.classList.toggle('above', t.level > 0);
+    el.querySelector<HTMLButtonElement>('[data-h="-1"]')!.disabled = t.level <= MIN_LEVEL;
+    el.querySelector<HTMLButtonElement>('[data-h="1"]')!.disabled = t.level >= MAX_LEVEL;
   }
 
   /** The bar's line: a message, else (on a phone) the live draft, else the tool's hint. */
@@ -614,7 +650,7 @@ barMessage(text: string, bad: boolean, ms = bad ? 5000 : 4000): boolean {
     if (!t) return;
     if (!t.allowed) { this.d.message(`${t.label} isn't in the shared world yet.`, true); return; }
     if (t.noDraft && this.d.blueprint.drafting) { this.d.message(`${t.label} isn't part of a blueprint. Close the blueprint (×) to use it.`, true); return; }
-    if (t.road) { tools.roadType = t.road; tools.bendMode = 'straight'; tools.setTool('road'); } // (every road tool starts out straight)
+    if (t.road) { tools.roadType = t.road; tools.bendMode = 'straight'; tools.level = 0; tools.setTool('road'); } // (every road tool starts out straight, on the ground)
     else if (t.zone) tools.setZoneTool(t.zone);
     else if (t.tool) tools.setTool(t.tool);
     // (refused, by a lock: the tool has said why, and the menu stays open)
@@ -632,6 +668,7 @@ barMessage(text: string, bad: boolean, ms = bad ? 5000 : 4000): boolean {
     this.markTool();
     this.hideCard();
     this.buildingOptions(t.kind ?? null);
+    this.drawHeight();
   }
 
   /**
@@ -742,6 +779,7 @@ barMessage(text: string, bad: boolean, ms = bad ? 5000 : 4000): boolean {
     this.activeTool = null;
     this.toolbar.classList.add('hidden');
     this.buildingOptions(null);
+    this.drawHeight();
     this.toolHeld(false);
     this.bar.draft = '';
     this.clearBarMessage();

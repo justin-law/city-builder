@@ -13,6 +13,7 @@ import { SIZES, sizesOf, type SizeId } from '../world/sizes';
 import { applyBlueprint } from './blueprint';
 import { badName } from './moderation';
 import type { Command, Result } from './commands';
+import { LEVEL_NAMES, MAX_LEVEL } from '../config';
 
 /**
  * The shared world: one map, built by everyone, with nobody holding land.
@@ -35,7 +36,7 @@ export const energyMax = (guest: boolean) => (guest ? ENERGY.guest : ENERGY.acco
 /** What a player's bar holds when the server first sees them. */
 export const energyStart = (guest: boolean) => Math.min(energyMax(guest), guest ? ENERGY.start.guest : ENERGY.start.account);
 
-/** The roads the shared world builds (a highway may also go up a level, as it starts in single player). */
+/** The roads the shared world builds, on the ground, raised (overpasses, up to MAX_LEVEL) or in a tunnel (-1). */
 export const SHARED_ROADS: RoadTypeId[] = ['street', 'avenue', 'stroad', 'highway'];
 /** The zones it paints: every density of homes, shops and offices, industry and farms. */
 export const SHARED_ZONES: ZoneId[] = [...ZONE_ORDER];
@@ -107,8 +108,10 @@ export function energyCost(cmd: Command): number | null {
   switch (cmd.t) {
     case 'blueprint': return blueprintCost(cmd.items);
     case 'road': {
-      // (a long stroke: what its pieces would cost one at a time)
-      const piece = (c: Cubic | undefined) => Math.max(1, Math.ceil((finite(c?.p0) && finite(c?.p3) ? cubicLength(c!) : 100) / 100));
+      // (a long stroke: what its pieces would cost one at a time; raised or in a tunnel, twice as much, as an
+      // overpass or a tunnel costs more than a road on the ground in single player)
+      const off = (cmd.level | 0) !== 0 ? 2 : 1;
+      const piece = (c: Cubic | undefined) => off * Math.max(1, Math.ceil((finite(c?.p0) && finite(c?.p3) ? cubicLength(c!) : 100) / 100));
       return piece(cmd.c) + (Array.isArray(cmd.then) ? cmd.then.reduce((m, c) => m + piece(c), 0) : 0);
     }
     case 'zone': return cmd.zone ? 1 : 0;
@@ -254,8 +257,10 @@ export function applyShared(w: World, cmd: Command, who: string, now = Date.now(
       if (!SHARED_ROADS.includes(cmd.type)) return no('The shared world does not build that kind of road.');
       if (cmd.bridge !== 'auto' && !known(BRIDGES, cmd.bridge)) return no('No such bridge.');
       if (![cmd.c?.p0, cmd.c?.p1, cmd.c?.p2, cmd.c?.p3].every(finite)) return no('That road could not be built there.');
+      // Any height a road takes in single player: a tunnel (-1), the ground, or raised up to MAX_LEVEL. One deck.
       const lv = cmd.level | 0;
-      if (lv < 0 || lv > (cmd.type === 'highway' ? 1 : 0) || (cmd.decks ?? 1) !== 1) return no(cmd.type === 'highway' ? 'Highways in the shared world go on the ground or one level up.' : 'Roads in the shared world go on the ground.');
+      if (lv < -1 || lv > MAX_LEVEL) return no(`Roads go from a tunnel up to ${LEVEL_NAMES[MAX_LEVEL].toLowerCase()}.`);
+      if ((cmd.decks ?? 1) !== 1) return no('Stacked roads are for single player: draw one deck at a time.');
       const len = cubicLength(cmd.c), t = ROAD_TYPES[cmd.type];
       if (len < 8 && !joinsRoads(w.net, cmd.c)) return no('Too short: a road has to be at least 8 m long.');
       if (len > SHARED_MAX_ROAD) return no(`Too long: build it in pieces of up to ${SHARED_MAX_ROAD} m.`);
@@ -263,20 +268,21 @@ export function applyShared(w: World, cmd: Command, who: string, now = Date.now(
       if (hill) return no(hill);
       if (w.newRoadShare(cmd.c, cmd.type, lv) <= 0) return no(`There's already ${t.name === 'Avenue' ? 'an avenue' : `a ${t.name.toLowerCase()}`} there.`);
       // Running along someone else's road would turn it into this one (a street drawn over with an avenue): only your own.
-      for (const [a, b] of alongRoads(net, cmd.c, lv)) {
+      // (a tunnel runs under everything and turns nothing into itself)
+      if (lv >= 0) for (const [a, b] of alongRoads(net, cmd.c, lv)) {
         const hit = net.nearestSeg(bez(cmd.c, (a + b) / 2), 8);
         if (hit && !mayClear(w, hit.seg.owner, who)) return no('That runs along a road someone else built. Cross it or join it, but leave it as it is.');
       }
-      const victims = w.roadVictims(cmd.c, cmd.type, false, !!cmd.single);
+      const victims = w.roadVictims(cmd.c, cmd.type, lv < 0, !!cmd.single);
       if (victims.some((b) => !mayClear(w, buildingOwner(w, b), who))) return no('That road would go through a building someone else made. Build round it.');
       const kept = keptInWay(w, victims, who);
       if (kept) return no(kept);
       for (const b of victims) w.removeBuilding(b.id);
       const xs = [cmd.c.p0.x, cmd.c.p1.x, cmd.c.p2.x, cmd.c.p3.x], ys = [cmd.c.p0.y, cmd.c.p1.y, cmd.c.p2.y, cmd.c.p3.y], M = 80;
-      const was = new Map<number, Cubic>();
+      const was = new Map<number, { k: Cubic; lv: number }>();
       for (const sg of net.segs.values()) {
         const k = net.cubic(sg), kx = [k.p0.x, k.p1.x, k.p2.x, k.p3.x], ky = [k.p0.y, k.p1.y, k.p2.y, k.p3.y];
-        if (Math.max(...kx) >= Math.min(...xs) - M && Math.min(...kx) <= Math.max(...xs) + M && Math.max(...ky) >= Math.min(...ys) - M && Math.min(...ky) <= Math.max(...ys) + M) was.set(sg.id, k);
+        if (Math.max(...kx) >= Math.min(...xs) - M && Math.min(...kx) <= Math.max(...xs) + M && Math.max(...ky) >= Math.min(...ys) - M && Math.min(...ky) <= Math.max(...ys) + M) was.set(sg.id, { k, lv: net.levelAt(sg, 0.5, false) });
       }
       const made = w.addStacked(cmd.c, cmd.type, lv, 1, cmd.bridge, !!cmd.single);
       if (!made.length && !w.lastMerged) { for (const b of victims) w.buildings.set(b.id, b); return no('That road could not be built there.'); }
@@ -285,11 +291,12 @@ export function applyShared(w: World, cmd: Command, who: string, now = Date.now(
       const ids = made.filter((id) => {
         const sg = net.segs.get(id);
         if (!sg || was.has(id) || sg.type !== cmd.type) return false;
-        const m = net.pointAt(sg, 0.5);
-        return !split.some((old) => closest(was.get(old)!, m).d < 2);
+        // (by height too: an overpass right over a road it split is not one of that road's halves)
+        const m = net.pointAt(sg, 0.5), h = net.levelAt(sg, 0.5, false);
+        return !split.some((old) => closest(was.get(old)!.k, m).d < 2 && Math.abs(was.get(old)!.lv - h) < 0.5);
       });
       for (const id of ids) { const sg = net.segs.get(id)!; sg.owner = who; sg.made = now; }
-      return yes(`${t.name} built: ${Math.round(len)} m.${victims.length ? ` ${victims.length} of your buildings made way.` : ''}`, () => {
+      return yes(`${t.name}${lv < 0 ? ' tunnel' : lv > 0 ? ' overpass' : ''} built: ${Math.round(len)} m.${victims.length ? ` ${victims.length} of your buildings made way.` : ''}`, () => {
         if (ids.some((id) => !net.segs.has(id))) return 'That road has been changed since. Bulldoze it instead.';
         const mine = new Set(ids);
         for (const b of w.buildings.values()) if (b.access && mine.has(b.access.seg)) return 'Buildings have gone up along that road. Bulldoze it instead.';

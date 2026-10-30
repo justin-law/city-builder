@@ -38,6 +38,7 @@ import { snapToRoad, squareUp } from './squareUp';
 import { FINGER_PX, fingerTarget, type TapAim } from './fingerTap';
 import { edgeVelocity, mapFrame, roadPieces, type Frame } from './roadEdge';
 import { FINGER_START, fingerPress, keepDot, tapDot } from './fingerRoad';
+import { roadLevelAt, stepLevel } from './roadHeight';
 
 /** The longest road an online server builds in one go (online/commands.ts takes under 3 km): longer ones are sent in pieces. */
 const ONLINE_MAX_ROAD = 2900;
@@ -123,11 +124,13 @@ export class Tools {
   roadType: RoadTypeId = 'avenue';
   curve = false;
   level = 0;
+  /** Only ordinary roads, one deck (the shared world: sharedShell.ts sets this). */
+  oneDeck = false;
   /** Decks (X): 1 for an ordinary road, 2 or 3 for the same road stacked that many levels high from `level` up. */
   deckChoice = 1;
   /** Decks the road in hand is built with: the choice, for the kinds that can be stacked (see canStack). */
   get decks(): number {
-    return canStack(this.roadType) ? this.deckChoice : 1;
+    return canStack(this.roadType) && !this.oneDeck ? this.deckChoice : 1;
   }
   ixKind: InterchangeKind = 'diamond';
   ixFlip = false;
@@ -1003,7 +1006,9 @@ export class Tools {
     if (d.button !== 0) return;
     const p = this.pickWorld(e.clientX, e.clientY);
     if (p && d.touch && this.tool === 'road' && !this.curve) { // (a finger's tap: where the next road starts, marked, rather than an unseen first point)
+      const was = this.roadTail;
       this.roadTail = tapDot(this.roadTail, this.onTail(e.clientX, e.clientY), this.snap(p));
+      if (this.roadTail !== was) this.matchLevel(this.roadTail); // (a tap on a road: carry on at its height)
       this.refresh();
       return;
     }
@@ -1031,8 +1036,8 @@ export class Tools {
     else if ((k === ']' || k === '[') && (this.tool === 'interchange' || this.tool === 'connect')) this.sizeInterchange(k === ']' ? 0.1 : -0.1);
     else if (k === 'enter' && this.tool === 'connect') this.buildConnection();
     else if ((k === ']' || k === '[') && (isBrush(this.tool))) this.setBrush(this.brush + (k === ']' ? 4 : -4));
-    else if ((k === 'pageup' || k === ']') && this.tool === 'road') { this.level = Math.min(MAX_LEVEL, this.level + 1); this.ev.onToolChange(); this.refresh(); }
-    else if ((k === 'pagedown' || k === '[') && this.tool === 'road') { this.level = Math.max(-1, this.level - 1); this.ev.onToolChange(); this.refresh(); }
+    else if ((k === 'pageup' || k === ']') && this.tool === 'road') this.stepLevel(1);
+    else if ((k === 'pagedown' || k === '[') && this.tool === 'road') this.stepLevel(-1);
     else if (k === 'x' && !e.ctrlKey && !e.metaKey && (this.tool === 'interchange' || this.tool === 'connect')) this.flipInterchange();
     else if (k === 'l' && (this.tool === 'interchange' || this.tool === 'connect')) this.setRampLanes(this.rampLanes === 1 ? 2 : 1);
     else if (k === 'o' && this.tool === 'road' && !ROAD_TYPES[this.roadType].oneWay) this.toggleOneSide();
@@ -1111,15 +1116,28 @@ export class Tools {
    * the new road carries on level with it. It climbs or drops only if the height is changed after that.
    */
   private matchLevel(p: V2): void {
-    if (this.level < 0) return; // (a tunnel is drawn on purpose)
-    const w = this.world, end = this.roadType === 'highway' && !this.single ? w.highwayEnd(p) : null;
-    const on = end ? end.arrive.level : w.net.nearestNode(p, 14) || w.net.nearestSeg(p, 5) ? w.net.levelNear(p, this.level) : null;
-    if (on === null || Math.abs(on - Math.round(on)) > 0.05) return; // (nothing there, or partway up a slope)
-    const lv = Math.max(0, Math.min(MAX_LEVEL, Math.round(on)));
-    if (lv === this.level) return;
+    const lv = roadLevelAt(this.world, p, this.roadType === 'highway' && !this.single, this.level);
+    if (lv === null || lv === this.level) return; // (nothing there, or partway up a slope)
+    if (this.level < 0 && lv === 0) return; // (a tunnel is drawn on purpose, and its portal starts from a road on the ground)
     this.level = lv;
     this.ev.onToolChange();
-    this.ev.onMessage(`Height set to ${LEVEL_NAMES[lv]}, level with the road you started on (change it to climb or drop)`);
+    this.ev.onMessage(`Height set to ${lv < 0 ? 'a tunnel' : LEVEL_NAMES[lv]}, level with the road you started on (change it to climb or drop)`);
+  }
+
+  /**
+   * A road's first point: take the height of the road it starts on, unless it starts from the blue dot, which took
+   * it when it was put down (a height changed since, to climb from there, stands).
+   */
+  private startLevel(p: V2): void {
+    const dot = this.roadTail;
+    if (!dot || Math.hypot(p.x - dot.x, p.y - dot.y) > 1) this.matchLevel(p);
+  }
+
+  /** Raise (+1) or lower (-1) the road in hand: the [ and ] keys, and the shared world's buttons. */
+  stepLevel(d: 1 | -1): void {
+    this.level = stepLevel(this.level, d);
+    this.ev.onToolChange();
+    this.refresh();
   }
 
   /** Why the current draft can't be built (e.g. a wrong-way merge), shown in red. */
@@ -1276,7 +1294,7 @@ export class Tools {
       case 'inspect': this.inspectAt(p); break;
       case 'road': {
         const sp = this.snap(p);
-        if (!this.pts.length) { this.pts = [sp]; this.matchLevel(sp); break; }
+        if (!this.pts.length) { this.pts = [sp]; this.startLevel(sp); break; }
         if (this.curve && this.pts.length === 1) { this.pts.push(p); break; }
         const c = this.draftCurve(sp)!;
         if (cubicLength(c) < 1) break;
@@ -1485,7 +1503,7 @@ export class Tools {
     switch (this.tool) {
       case 'road': {
         const sp = this.snap(p);
-        if (!this.pts.length) { this.pts = [sp]; return; }
+        if (!this.pts.length) { this.pts = [sp]; this.startLevel(sp); return; }
         if (this.curve && this.pts.length === 1) { this.pts.push(p); return; }
         const c = this.draftCurve(sp)!;
         if (cubicLength(c) < 1) return;
@@ -2066,6 +2084,7 @@ export class Tools {
   }
 
   cycleDecks(): void {
+    if (this.oneDeck) { this.ev.onMessage('Stacked roads are for single player. Raise or lower the road to build over or under another.', true); return; }
     if (!canStack(this.roadType)) { this.ev.onMessage(stackError(0, 2, this.roadType)!, true); return; }
     this.deckChoice = (this.deckChoice % MAX_DECKS) + 1;
     this.ev.onToolChange();

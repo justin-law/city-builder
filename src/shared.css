@@ -168,6 +168,11 @@ body:has(#sw.docked) #act #cancelBtn { display: none !important; } /* (the tool 
 #sw .sw-look svg { width: 18px; height: 18px; }
 #sw .sw-look:hover, #sw .sw-sizes button:hover:not(.on) { background: #f1f4f8; }
 #sw.sheet-open .sw-bopts, #sw.card-open .sw-bopts, #sw.layers-open .sw-bopts { display: none; }
+/* Raise / Lower (a road in hand): the height between the buttons, blue raised and brown in a tunnel. */
+#sw .sw-heights .sw-level { min-width: 84px; text-align: center; font-size: 14px; font-weight: 700; white-space: nowrap; }
+#sw .sw-heights.above .sw-level { color: var(--sw-blue); }
+#sw .sw-heights.below .sw-level { color: #8a5a2b; }
+#sw .sw-heights .sw-look:disabled { opacity: 0.35; background: none; cursor: default; }
 @media (max-width: 720px) {
   #sw .sw-bopts { left: var(--sw-l); right: var(--sw-r); transform: none; justify-content: space-between; bottom: calc(148px + env(safe-area-inset-bottom)); }
   #sw.tool-on .sw-bopts { bottom: calc(72px + env(safe-area-inset-bottom)); }
@@ -245,6 +250,7 @@ body.shared #bottom > * { pointer-events: auto; }
 @media (pointer: fine) and (min-width: 721px) {
   body.shared #bottom { padding: 0 72px; }
   body.shared.sw-tool #bottom { bottom: calc(84px + env(safe-area-inset-bottom)); }
+  body.shared.sw-tool:has(#sw.heights-on) #bottom { bottom: var(--sw-over, 140px); }
   body.shared.sw-tool:has(#sw.bopts-on) #bottom { bottom: calc(140px + env(safe-area-inset-bottom)); }
   body.shared:has(#sw.docked) #bottom { padding: 0 calc(var(--sw-r, 16px) + 56px) 0 calc(var(--sw-l, 16px) + 376px); }
 }
@@ -314,6 +320,8 @@ body.shared #bottom > * { pointer-events: auto; }
 
 /* Touch: buttons a finger can hit (44 px, the mobile playtest found most under 32) and no text under 13 px. */
 @media (pointer: coarse) {
+  #sw .sw-heights .sw-look { min-width: 56px; height: 44px; justify-content: center; border-radius: 22px; background: #eef1f5; }
+  #sw .sw-heights .sw-look svg { width: 22px; height: 22px; }
   #sw .sw-acts button, #sw .sw-toolbar button, #sw .sw-bp button, #sw .sw-reportform button, #sw .sw-renameform button, #sw .sw-menu button { height: 44px; border-radius: 22px; }
   #sw .sw-toolbar { border-radius: 28px; }
   #sw .sw-bp { min-height: 56px; border-radius: 28px; }
