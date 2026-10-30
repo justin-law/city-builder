@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { MAP_HALF, onMapResize } from '../config';
 import type { V2 } from '../net/geometry';
-import { grassMaterial, postMaterial, SKY } from './toon';
+import { grassMaterial, LOOK, postMaterial, SKY } from './toon';
 
 /** 2:1 dimetric: the classic city-builder angle, where the camera starts (see View.tilt). */
 const PITCH = THREE.MathUtils.degToRad(30);
@@ -125,6 +125,7 @@ export class View {
     // (Low: no soft shadow edges or corner shading in the last pass, which reads the picture ten times a pixel)
     if (g === 'low') this.post.defines.CHEAP = ''; else delete this.post.defines.CHEAP;
     this.post.needsUpdate = true;
+    LOOK.uWallShade.value = g === 'low' ? 1 : 0; // (so the walls shade themselves instead, for a few sums a pixel)
     this.resize();
     this.onGraphics?.(g);
     this.invalidate();

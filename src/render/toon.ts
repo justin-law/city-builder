@@ -34,6 +34,11 @@ export const LOOK = {
   uWindows: { value: 0 },
   /** 0 normally; towards 1 the city fades to pale greys, so a map view's colours stand out (see MUTE_GLSL). */
   uMute: { value: 0 },
+  /**
+   * 1 at Low graphics (see View.setGraphics), 0 otherwise: walls shade themselves, darker at the foot and lighter
+   * towards the top, in place of the final pass's corner shading and the ground shadows that Low leaves out.
+   */
+  uWallShade: { value: 0 },
 };
 
 /** GLSL: wash a colour out towards a pale grey of the same lightness, by uMute (linear colour). */
@@ -72,6 +77,7 @@ const vertex = /* glsl */ `
     uniform float uPaveMaxY;
   #endif
   varying vec3 vC;
+  varying vec2 vWall; // (how much of a wall this is, its height above the ground)
   #ifdef CLIP
     varying float vY;
   #endif
@@ -111,6 +117,7 @@ const vertex = /* glsl */ `
       vC = mix(vC, light, on * smoothstep(0.25, 0.9, uNight));
     }
     vC = mute(vC);
+    vWall = vec2(1.0 - smoothstep(0.3, 0.8, n.y), wp.y);
     #ifdef CLIP
       vY = wp.y;
     #endif
@@ -118,9 +125,18 @@ const vertex = /* glsl */ `
   }
 `;
 
+// (per pixel, not per vertex: a box's wall has corners only at its foot and its top)
 const fragment = /* glsl */ `
+  uniform float uWallShade;
+  varying vec2 vWall;
   varying vec3 vC;
-  void main() { gl_FragColor = vec4(vC, 1.0); }
+  void main() {
+    // Low graphics: a darker foot where a wall meets the ground (as the corner shading draws it) and a little light
+    // gathering up the wall, so no wall is one flat colour.
+    float k = mix(0.84, 1.05, smoothstep(0.0, 60.0, vWall.y)) * (1.0 - 0.28 * (1.0 - smoothstep(0.0, 5.0, vWall.y)));
+    vec3 c = vC * mix(1.0, k, uWallShade * vWall.x);
+    gl_FragColor = vec4(c, 1.0);
+  }
 `;
 
 /**
@@ -130,7 +146,7 @@ const fragment = /* glsl */ `
  */
 export function toonMaterial(opts: { color?: THREE.ColorRepresentation; opacity?: number; paving?: 'ground' | 'all'; clip?: { value: number } } = {}): THREE.ShaderMaterial {
   const tinted = opts.color !== undefined, alpha = opts.opacity ?? 1;
-  let frag = tinted ? `uniform vec3 uTint;\n${fragment.replace('vec4(vC, 1.0)', 'vec4(vC * uTint, 1.0)')}` : fragment;
+  let frag = tinted ? `uniform vec3 uTint;\n${fragment.replace('vec4(c, 1.0)', 'vec4(c * uTint, 1.0)')}` : fragment;
   if (alpha < 1) frag = frag.replace(', 1.0)', `, ${alpha.toFixed(3)})`);
   if (opts.clip) frag = `uniform float uClip;\nvarying float vY;\n${frag.replace('void main() {', 'void main() {\n  if (vY > uClip) discard;')}`;
   const defines: Record<string, string> = {};
