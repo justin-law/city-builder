@@ -175,7 +175,7 @@ export class SharedShell {
         <p class="sw-bphead hidden"><b>Drafting a blueprint.</b> Draw roads, zones and buildings: nothing is built or spent until you place it.</p>
         <div class="sw-sbody"></div>
         <div class="sw-sfoot">
-        <button type="button" class="sw-row" data-t="bulldoze" data-nodraft><span class="sw-pic"><span class="sw-dot" style="background:#5f6b7d"><svg viewBox="0 0 24 24" class="line"><path d="M5 5l14 14M19 5 5 19"/></svg></span></span><span class="sw-itext"><b>Bulldoze</b><small>Take away something you made</small></span></button>
+        <button type="button" class="sw-row" data-t="bulldoze" data-nodraft><span class="sw-pic"><span class="sw-dot" style="background:#5f6b7d"><svg viewBox="0 0 24 24" class="line"><rect x="1.5" y="15" width="15" height="6" rx="3"/><path d="M3 15v-4.5h7.5L13 15"/><path d="M5 10.5V5h4.5l1 5.5"/><path d="M16.5 13.5H19"/><path d="M19 8.5l3.5 1v11.5H18"/></svg></span></span><span class="sw-itext"><b>Bulldoze</b><small>Take away something you made</small></span></button>
         <button type="button" class="sw-bpopen"><svg viewBox="0 0 24 24" class="line"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M9 3v18M15 9v12"/></svg><span><b>Blueprint</b><small>Plan it first, then build it all at once</small></span></button>
         <p class="sw-rules">Build on empty land; you can bulldoze only your own work. No hate, no slurs, no harassment.</p>
         </div>
@@ -840,7 +840,7 @@ barMessage(text: string, bad: boolean, ms = bad ? 5000 : 4000): boolean {
       <div class="sw-acts">
         <button type="button" data-act="share"><svg viewBox="0 0 24 24" class="line"><path d="M12 15V3M7 8l5-5 5 5"/><path d="M5 13v7h14v-7"/></svg>Share</button>
         ${info.mine && info.kind === 'building' ? '<button type="button" data-act="rename"><svg viewBox="0 0 24 24" class="line"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13 7l4 4"/></svg>Rename</button>' : ''}
-        ${info.bulldoze ?? info.mine ? '<button type="button" data-act="bulldoze"><svg viewBox="0 0 24 24" class="line"><path d="M5 5l14 14M19 5 5 19"/></svg>Bulldoze</button>' : ''}
+        ${info.bulldoze ?? info.mine ? '<button type="button" data-act="bulldoze"><svg viewBox="0 0 24 24" class="line"><rect x="1.5" y="15" width="15" height="6" rx="3"/><path d="M3 15v-4.5h7.5L13 15"/><path d="M5 10.5V5h4.5l1 5.5"/><path d="M16.5 13.5H19"/><path d="M19 8.5l3.5 1v11.5H18"/></svg>Bulldoze</button>' : ''}
         ${info.kind !== 'ground' && !info.mine ? '<button type="button" data-act="report" class="sw-report"><svg viewBox="0 0 24 24" class="line"><path d="M5 21V4h11l-2 4 2 4H5"/></svg>Report</button>' : ''}
       </div>
       ${info.history.length ? `<h4>Lately, round here</h4><ul class="sw-history">${info.history.map((h) => `<li><b>${esc(h.name)}</b> ${VERBS[h.t] ?? h.t} <small>${ago(h.at)}</small></li>`).join('')}</ul>` : ''}`;
