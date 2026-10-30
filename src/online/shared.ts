@@ -2,6 +2,7 @@ import { bez, closest, cubicLength, tangent, type Cubic, type V2 } from '../net/
 import { BRIDGES } from '../net/bridges';
 import { hasAccess, ROAD_TYPES, type RoadTypeId } from '../net/roadTypes';
 import type { RSeg } from '../net/network';
+import { joinsRoads } from '../net/tieEnds';
 import { blocked, KINDS, type Building, type BuildingKind } from '../world/buildings';
 import { alongRoads } from '../world/overlaps';
 import { MODES, modeOf, openLine, stationSite, transitRoad, vehicleWord } from '../world/trams';
@@ -199,7 +200,7 @@ export function applyShared(w: World, cmd: Command, who: string, now = Date.now(
       const lv = cmd.level | 0;
       if (lv < 0 || lv > (cmd.type === 'highway' ? 1 : 0) || (cmd.decks ?? 1) !== 1) return no(cmd.type === 'highway' ? 'Highways in the shared world go on the ground or one level up.' : 'Roads in the shared world go on the ground.');
       const len = cubicLength(cmd.c), t = ROAD_TYPES[cmd.type];
-      if (len < 8) return no('Too short: a road has to be at least 8 m long.');
+      if (len < 8 && !joinsRoads(w.net, cmd.c)) return no('Too short: a road has to be at least 8 m long.');
       if (len > SHARED_MAX_ROAD) return no(`Too long: build it in pieces of up to ${SHARED_MAX_ROAD} m.`);
       const hill = w.hillError(cmd.c, lv);
       if (hill) return no(hill);

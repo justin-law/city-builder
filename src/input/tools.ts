@@ -31,6 +31,7 @@ import { checkMovements } from '../net/movements';
 import type { View } from '../render/view';
 import { keyPan, keyTilt, PAN_KEYS, typingIn } from './keyPan';
 import { snapToRef } from './parallelSnap';
+import { joinsRoads } from '../net/tieEnds';
 import { FINGER_PX, fingerTarget, type TapAim } from './fingerTap';
 import { edgeVelocity, mapFrame, roadPieces, type Frame } from './roadEdge';
 
@@ -1181,7 +1182,7 @@ export class Tools {
       if (minRadius(c) < need && !this.draftErr) this.draftErr = `Too tight for a highway: bends need a radius of at least ${Math.round(need)} m`;
     }
     // (a click or two in the same place is no road at all: say so only once it is something you can see)
-    if (c && !this.draftErr && cubicLength(c) >= 1 && cubicLength(c) < MIN_ROAD) this.draftErr = `Too short: a road has to be at least ${MIN_ROAD} m long`;
+    if (c && !this.draftErr && cubicLength(c) >= 1 && cubicLength(c) < MIN_ROAD && !joinsRoads(this.world.net, c)) this.draftErr = `Too short: a road has to be at least ${MIN_ROAD} m long`;
     if (c && !this.draftErr) this.draftErr = this.world.hillError(c, this.level);
     if (c && !this.draftErr) this.draftErr = stackError(this.level, this.decks, this.roadType);
     // (adding decks never knocks anything down: a stacked road with buildings in its way is not built)
@@ -1200,7 +1201,10 @@ export class Tools {
       if (pts.length === 1) return straight(a, end);
       return quadToCubic(a, pts[1], end);
     }
-    const e = this.snapAngle(a, end);
+    // (an end snapped onto a road's end stays there: joining it matters more than squaring up)
+    const onEnd = !!this.world.net.nearestNode(end, 0.5);
+    if (onEnd) { this.angleNote = ''; this.parallelOn = false; }
+    const e = onEnd ? end : this.snapAngle(a, end);
     // Carrying on from the end of a road at a gentle angle: curve smoothly out of it instead of kinking.
     const net = this.world.net, n = net.nearestNode(a, 0.5);
     if (n && !this.keys.has('shift')) {

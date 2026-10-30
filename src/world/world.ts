@@ -22,6 +22,7 @@ import { convertAlong, convertShare, offRoads, surface } from './overlaps';
 import { linkStacks, unlinkStale } from './stackLinks';
 import { mergeEnds, unmergeAt } from './stackEnds';
 import { attachRamps } from '../net/auxLanes';
+import { tieEnds } from '../net/tieEnds';
 import { roadWidth } from '../net/roadTypes';
 import { BULB_R, LEVEL_H } from '../config';
 import { TUNNEL_RAMP, approachLength, autoBridge, type BridgeChoice, type BridgeStyle } from '../net/bridges';
@@ -213,7 +214,7 @@ export class World {
         return ids;
       }
     }
-    const before = new Set(this.net.segs.keys());
+    const before = new Set(this.net.segs.keys()), nodesBefore = new Set(this.net.nodes.keys());
     const tunnel = level < 0, lv = Math.max(0, level), lanes = ROAD_TYPES[type].lanes;
     // (a stacked road's decks never meet each other, wherever a bridge's climb brings them close)
     const strict = !!deck, noJunction = (o: RSeg) => gradeSeparated(type, o.type) || !!deck?.siblings.has(o.id);
@@ -230,6 +231,8 @@ export class World {
       const p = tunnel ? profile(lv, lv) : profile(this.net.levelNear(c.p0, lv, undefined, strict), this.net.levelNear(c.p3, lv, undefined, strict));
       const table = arcTable(c), ts = [0, ...p.cuts.map((d) => tAtLength(table, d)), 1], ds = [0, ...p.cuts, total];
       for (let k = 0; k < ts.length - 1; k++) this.net.addRoad(subCurve(c, ts[k], ts[k + 1]), type, tunnel ? lv : p.at(ds[k]), lanes, { ...netOpts, levelEnd: tunnel ? lv : p.at(ds[k + 1]) });
+      // (ending, or crossing another, a few metres off a road's end: one T junction, not a gap or a stub)
+      if (!tunnel && !deck) tieEnds(this.net, type, before, nodesBefore);
     } else {
       // Each carriageway goes in as a chain of short pieces: offsetting one long bend in a single curve is inaccurate.
       const s = this.highwayEnd(c.p0, deck && lv), e = this.highwayEnd(c.p3, deck && lv);

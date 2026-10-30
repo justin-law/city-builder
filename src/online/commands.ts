@@ -1,6 +1,7 @@
 import { bez, closest, cubicLength, tangent, type Cubic, type V2 } from '../net/geometry';
 import { BRIDGES, type BridgeChoice, type BridgeStyle } from '../net/bridges';
 import { hasAccess, ROAD_TYPES, stackError, type RoadTypeId } from '../net/roadTypes';
+import { joinsRoads } from '../net/tieEnds';
 import { stackBlocked } from '../world/stackLinks';
 import { blocked, type BuildingKind, centreOf, isTerminal, isUtility, KINDS } from '../world/buildings';
 import { bridgeCost, fmt, RATES, roadCost, tunnelCost } from '../world/economy';
@@ -133,7 +134,8 @@ export function applyCommand(w: World, cmd: Command): Result {
       if (cmd.bridge !== 'auto' && !known(BRIDGES, cmd.bridge)) return no('No such bridge.');
       if (![cmd.c?.p0, cmd.c?.p1, cmd.c?.p2, cmd.c?.p3].every(finite)) return no('That road could not be built there.');
       const len = cubicLength(cmd.c);
-      if (!(len >= MIN_ROAD && len < 3000)) return no(len < MIN_ROAD ? `Too short: a road has to be at least ${MIN_ROAD} m long` : 'Too long: build it in pieces of under 3 km');
+      // (shorter only to close a gap between two roads)
+      if (!((len >= MIN_ROAD || joinsRoads(net, cmd.c)) && len < 3000)) return no(len < MIN_ROAD ? `Too short: a road has to be at least ${MIN_ROAD} m long` : 'Too long: build it in pieces of under 3 km');
       const level = Math.max(-1, Math.min(MAX_LEVEL, cmd.level | 0));
       const hill = w.hillError(cmd.c, level);
       if (hill) return no(hill);
