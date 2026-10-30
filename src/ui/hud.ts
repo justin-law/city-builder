@@ -538,7 +538,7 @@ export class Hud {
       case 'zone': case 'district': return 'zones';
       case 'roundabout': case 'bigRoundabout': return 'junctions';
       case 'busRoute': case 'tramRoute': case 'metroLine': case 'railLine': case 'stopAdd': case 'stopRemove': return 'transit';
-      case 'fill': case 'dig': case 'raise': case 'lower': case 'plant': return 'terrain';
+      case 'fill': case 'dig': case 'raise': case 'lower': case 'flatten': case 'smooth': case 'plant': return 'terrain';
       case 'claim': return 'land';
       case 'bulldoze': return 'bulldoze';
       default: return 'place';

@@ -60,7 +60,15 @@ export type Command =
   /** The shared world: a blueprint of roads, zoning and parks, built all at once over what stands there (blueprint.ts). */
   | { t: 'blueprint'; items: Command[] }
   /** The shared world: give the building you made at p a name of your own ('' for its usual name again). */
-  | { t: 'rename'; p: V2; name: string };
+  | { t: 'rename'; p: V2; name: string }
+  /**
+   * The shared world: a run of terrain-brush dabs, one stroke (or part of one) sent together (shared.ts SCULPT).
+   * `h` is the height Flatten levels to, taken where the stroke began.
+   */
+  | { t: 'sculpt'; mode: SculptMode; r: number; pts: V2[]; h?: number };
+
+/** The shared world's terrain brushes: hills raised, lowered, flattened and smoothed, and land filled or dug into water. */
+export type SculptMode = 'raise' | 'lower' | 'flatten' | 'smooth' | 'fill' | 'dig';
 
 /**
  * What came of a command. `undo` takes it back and returns the money (or says

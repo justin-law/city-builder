@@ -52,7 +52,7 @@ import type { NetSnapshot } from '../src/net/network';
 import { centreOf, type Building, type BuildingKind } from '../src/world/buildings';
 import { ZONING_RULES } from '../src/world/rules';
 import { ONLINE_UNLOCKS } from '../src/world/unlocks';
-import { buildingOwner, ENERGY, energyCost, energyMax, energyStart, lineAt, lineInfo, mayClear, ownsBuilding } from '../src/online/shared';
+import { buildingOwner, DabBudget, ENERGY, energyCost, energyMax, energyStart, lineAt, lineInfo, mayClear, ownsBuilding } from '../src/online/shared';
 import { madeBy, madeWhere, rollbackArea, undoPlayer, type Cleanup } from '../src/online/rollback';
 import { drawingSuspect } from '../src/online/moderation';
 import { Moderation } from './moderation';
@@ -194,6 +194,8 @@ interface Client {
 const energies = new Map<string, { pts: number; at: number }>();
 /** Energy is off for now (Justin, 2026-10-30): nothing costs any, and the bar is hidden. ENERGY=on brings it back. */
 const UNLIMITED = process.env.ENERGY !== 'on';
+/** The terrain brushes' allowance, per player (shared.ts SCULPT.perMinute). */
+const dabs = new DabBudget();
 function energyOf(id: string, guest: boolean, now = Date.now()): { now: number; max: number; next: number } {
   if (UNLIMITED) return { now: 1e9, max: 1e9, next: 0 };
   const max = energyMax(guest);
@@ -879,6 +881,7 @@ function whereOf(cmd: import('../src/online/commands').Command): { x: number; y:
   if (cmd.t === 'route') return cmd.stops[0] ?? null;
   if (cmd.t === 'bus') return world.routes.find((r) => r.id === cmd.route)?.stops[0] ?? null;
   if (cmd.t === 'blueprint') return cmd.items[0] ? whereOf(cmd.items[0]) : null;
+  if (cmd.t === 'sculpt') return cmd.pts[0] ?? null;
   return null;
 }
 
@@ -1045,6 +1048,9 @@ wss.on('connection', (ws, req) => {
         if (cost > e.max) { send(c, { type: 'result', ok: false, text: `That takes ${cost} energy, more than your bar holds (${e.max}). Build it in parts${c.guest ? ', or sign in for a bigger bar' : ''}.` }); return; }
         if (e.now < cost) { send(c, { type: 'result', ok: false, text: `That takes ${cost} energy; you have ${e.now}. One comes back every minute${c.guest ? ' (sign in for a bigger bar)' : ''}.` }); sendEnergy(c); return; }
       }
+      // (the terrain brushes: so many dabs a minute each, however the strokes are sent)
+      if (SHARED && m.cmd?.t === 'sculpt' && !dabs.take(c.id, Array.isArray(m.cmd.pts) ? m.cmd.pts.length : 1)) { send(c, { type: 'result', ok: false, text: 'Shaping the ground that fast is more than the shared world takes: wait a moment, then carry on.' }); return; }
+      const stampsWere = [terrainStamps().length, hillStamps().length, foliageStamps().length];
       let r: ReturnType<typeof applyCommand>;
       let at: { x: number; y: number } | null = null; // (where it was: found first, as a discontinued line is gone after)
       try { at = SHARED ? whereOf(m.cmd) : null; r = applyCommand(world, m.cmd); } catch (e) { r = { ok: false, text: 'That did not work.' }; console.error('command failed', m.cmd, e); }
@@ -1064,8 +1070,8 @@ wss.on('connection', (ws, req) => {
         }
       }
       if (r.ok && r.terrain) { // the shoreline, the hills or the woods changed: nothing for the traffic to hear about, so no full update
-        // (only the stamp just made: sending them all at every dab of a brush grew with every stroke, and made each player rebuild every hill)
-        all(r.foliage ? { type: 'foliage', add: [foliageStamps()[foliageStamps().length - 1]] } : r.hills ? { type: 'hills', add: [hillStamps()[hillStamps().length - 1]] } : { type: 'terrain', add: [terrainStamps()[terrainStamps().length - 1]] });
+        // (only the stamps just made, one or a stroke's worth: sending them all at every dab of a brush grew with every stroke, and made each player rebuild every hill)
+        all(r.foliage ? { type: 'foliage', add: foliageStamps().slice(stampsWere[2]) } : r.hills ? { type: 'hills', add: hillStamps().slice(stampsWere[1]) } : { type: 'terrain', add: terrainStamps().slice(stampsWere[0]) });
         clearTimeout(saveSoon);
         saveSoon = setTimeout(save, 10_000);
         const mine = undos.get(c.id) ?? undos.set(c.id, []).get(c.id)!;

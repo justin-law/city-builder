@@ -164,6 +164,9 @@ body:has(#sw.docked) #act #cancelBtn { display: none !important; } /* (the tool 
 #sw .sw-sizes button small { font-size: 11px; color: var(--sw-muted); white-space: nowrap; }
 #sw .sw-sizes button.on { background: #fff; box-shadow: 0 1px 3px rgba(31, 39, 51, 0.2); }
 #sw .sw-sizes button.on b { color: var(--sw-blue); }
+/* The terrain brush sizes: thumb-sized, as the brush is used with one finger on the map. */
+#sw .sw-brush button { min-width: 72px; height: 48px; }
+#sw .sw-brush button b { font-size: 16px; }
 #sw .sw-look { display: flex; align-items: center; gap: 6px; height: 40px; padding: 0 12px; border: 0; border-radius: 18px; background: none; font-size: 13px; font-weight: 600; color: var(--sw-blue); white-space: nowrap; }
 #sw .sw-look svg { width: 18px; height: 18px; }
 #sw .sw-look:hover, #sw .sw-sizes button:hover:not(.on) { background: #f1f4f8; }

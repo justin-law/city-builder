@@ -472,17 +472,26 @@ export class World {
 
   /** Why the ground in a disc can't be changed: a building or a road (other than the ones `spared`) on it. */
   private inTheWay(p: V2, r: number, spared: (s: RSeg) => boolean): string | null {
+    const hit = this.firstUnder(p, r, () => true, (s) => !spared(s));
+    return hit === 'building' ? 'A building is in the way.' : hit === 'road' ? 'A road is in the way.' : null;
+  }
+
+  /**
+   * The first building (that `building` picks out) or road (that `road` does) a brush of radius r at p would
+   * touch, or null for none: the same reach the terrain brushes keep from what is built.
+   */
+  firstUnder(p: V2, r: number, building: (b: Building) => boolean, road: (s: RSeg) => boolean): 'building' | 'road' | null {
     for (const b of this.buildings.values()) {
       const c = lotCorners(b), reach = r + 4 + Math.hypot(b.w, b.d) / 2;
       if (Math.hypot(b.ox + b.vx * b.d / 2 - p.x, b.oy + b.vy * b.d / 2 - p.y) > reach) continue;
-      if (c.some((q) => dist(q, p) < r + 4) || dist(centreOf(b), p) < r + 4) return 'A building is in the way.';
+      if ((c.some((q) => dist(q, p) < r + 4) || dist(centreOf(b), p) < r + 4) && building(b)) return 'building';
     }
     for (const s of this.net.segs.values()) {
-      if (spared(s)) continue;
       const c = this.net.cubic(s);
       if (Math.min(c.p0.x, c.p1.x, c.p2.x, c.p3.x) > p.x + r + 30 || Math.max(c.p0.x, c.p1.x, c.p2.x, c.p3.x) < p.x - r - 30 || Math.min(c.p0.y, c.p1.y, c.p2.y, c.p3.y) > p.y + r + 30 || Math.max(c.p0.y, c.p1.y, c.p2.y, c.p3.y) < p.y - r - 30) continue;
+      if (!road(s)) continue;
       const n = Math.max(2, Math.ceil(cubicLength(c) / 4)), reach = r + this.net.halfWidth(s) + 4;
-      for (let k = 0; k <= n; k++) if (dist(bez(c, k / n), p) < reach) return 'A road is in the way.';
+      for (let k = 0; k <= n; k++) if (dist(bez(c, k / n), p) < reach) return 'road';
     }
     return null;
   }
@@ -506,6 +515,33 @@ export class World {
     // (a dome's volume is about a third of its cylinder; lowering moves only what is there)
     const h = raise ? Math.min(HILLS.step, HILLS.maxH - hillHeight(p.x, p.y)) : Math.min(HILLS.step, peak);
     return { cost: Math.round((Math.PI * r * r * h) / 3 * HILLS.cost) };
+  }
+
+  /**
+   * What flattening (towards height `to`) or smoothing the ground under a disc would cost, or why it can't be done.
+   * Either may raise some of the ground (a hollow filled, the foot of a slope eased out), so what raising keeps
+   * off has to be clear of the disc too; flattening right down only takes hill away, as lowering does.
+   */
+  levelPlan(p: V2, rIn: number, op: 'flat' | 'smooth', to = 0): { cost: number } | { error: string } {
+    const r = Math.max(HILLS.minR, Math.min(HILLS.maxR, rIn)), h = Math.max(0, Math.min(HILLS.maxH, to));
+    if (!(Math.abs(p.x) < MAP_HALF - r && Math.abs(p.y) < MAP_HALF - r)) return { error: 'That is off the map.' };
+    if (hillStamps().length >= HILLS.maxStamps) return { error: 'The region has been shaped as much as it can be.' };
+    const peak = peakIn(p.x, p.y, r);
+    if (peak < 0.3 && (op === 'smooth' || h < 0.3)) return { error: 'That is flat already.' };
+    if (op === 'smooth' || h >= HILLS.flat) {
+      if (op === 'flat' && waterDepth(p.x, p.y) > -8) return { error: 'Hills go on dry land: fill the water in first.' };
+      const err = this.inTheWay(p, r, (s) => !!s.tunnel);
+      if (err) return { error: err };
+    }
+    const moved = op === 'flat' ? Math.abs(hillHeight(p.x, p.y) - h) : peak * 0.25;
+    return { cost: Math.round((Math.PI * r * r * Math.max(0.5, moved * HILLS.blend)) / 3 * HILLS.cost) };
+  }
+
+  /** Flatten or smooth the ground under a disc (check `levelPlan` first). Returns the stamp, for undoing. */
+  levelHill(p: V2, r: number, op: 'flat' | 'smooth', to = 0): HillStamp {
+    const s: HillStamp = { x: Math.round(p.x), y: Math.round(p.y), r: Math.round(Math.max(HILLS.minR, Math.min(HILLS.maxR, r))), h: op === 'flat' ? Math.round(Math.max(0, Math.min(HILLS.maxH, to)) * 10) / 10 : 0, op };
+    addHill(s);
+    return s;
   }
 
   /** Why a road along c at this level can't be built for a hill in the way (tunnels go under, bridges high enough over), or null. */

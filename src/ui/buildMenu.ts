@@ -1,6 +1,7 @@
 import type { ToolId } from '../input/tools';
 import { ROAD_TYPES, type RoadTypeId } from '../net/roadTypes';
-import { SHARED_LINE_COST, SHARED_PLACE, SHARED_PLACE_COST, SHARED_ROADS, SHARED_SUBDIVIDE_COST, SHARED_ZONES } from '../online/shared';
+import type { SculptMode } from '../online/commands';
+import { SCULPT_MODES, SHARED_LINE_COST, SHARED_PLACE, SHARED_PLACE_COST, SHARED_ROADS, SHARED_SUBDIVIDE_COST, SHARED_ZONES } from '../online/shared';
 import { KINDS, type BuildingKind } from '../world/buildings';
 import { ZONE_ORDER, ZONES, type ZoneId } from '../world/zoning';
 import { BUILD_SECTIONS } from './hudData';
@@ -45,11 +46,12 @@ const placeCost = (k: string) => String((SHARED_PLACE_COST as Record<string, num
 
 const ROAD_ICON = '<path d="M6 2 3 18M14 2l3 16"/><path d="M10 3v2.5M10 8.5v3M10 14.5v3"/>';
 const ZONE_ICON = '<rect x="2.5" y="2.5" width="6.5" height="6.5" rx="1.5"/><rect x="11" y="2.5" width="6.5" height="6.5" rx="1.5"/><rect x="2.5" y="11" width="6.5" height="6.5" rx="1.5"/><rect x="11" y="11" width="6.5" height="6.5" rx="1.5"/>';
+const TERRAIN_ICON = '<path d="M1.5 17 7.5 6l4 7 2-3 5 7z"/>';
 const TRANSIT_ICON = '<rect x="3" y="3" width="14" height="11.5" rx="2.5"/><path d="M3 9h14M6.5 14.5v2M13.5 14.5v2"/>';
 /** Each section's colour, like the map app's category circles. */
 const COLORS: Record<string, string> = {
   Roads: '#5f6b7d', Zones: '#2e9d4f', Transit: '#1a73e8', Services: '#d93f35', Utilities: '#e8a213', Leisure: '#1e8e5a',
-  Parking: '#3c6fd6', Homes: '#e0703a', Shops: '#c2408f', Offices: '#7a5bd0', Industry: '#795c45', Terminals: '#12839b',
+  Parking: '#3c6fd6', Terrain: '#9a7442', Homes: '#e0703a', Shops: '#c2408f', Offices: '#7a5bd0', Industry: '#795c45', Terminals: '#12839b',
 };
 
 const roads = (): BuildItem[] => [
@@ -79,6 +81,18 @@ const TRANSIT: { tool: ToolId; label: string; sub: string; hint: string }[] = [
   { tool: 'railLine', label: 'Railway', sub: 'People and freight on their own track.', hint: 'Tap stations, then the first one again to close the loop.' },
 ];
 
+/** The terrain brushes: drag to paint (one finger on a phone; two move the map), in the size picked over the tool bar. */
+const TERRAIN: { mode: SculptMode; label: string; sub: string; icon: string }[] = [
+  { mode: 'raise', label: 'Raise', sub: 'Build the ground up into hills. Go over it again to go higher.', icon: '<path d="M2 17 8 9l3.5 4.5L13.5 11 18 17z"/><path d="M15 2v5.5M12.5 4.5 15 2l2.5 2.5"/>' },
+  { mode: 'lower', label: 'Lower', sub: 'Take hills down, back to the plain.', icon: '<path d="M2 17 8 11l3.5 3 2-1.5L18 17z"/><path d="M15 2v5.5M12.5 5 15 7.5 17.5 5"/>' },
+  { mode: 'flatten', label: 'Flatten', sub: 'Level the ground to the height where you start.', icon: '<path d="M2 14.5h16"/><path d="M2 10c2.5-3.5 4-3.5 6 0"/><path d="M12 10c2-3.5 3.5-3.5 6 0"/><path d="M10 3v4"/>' },
+  { mode: 'smooth', label: 'Smooth', sub: 'Ease out bumps and steep slopes.', icon: '<path d="M2 13c3-6 5-6 8 0s5 6 8 0"/>' },
+  { mode: 'fill', label: 'Fill in land', sub: 'Turn water into dry land.', icon: '<path d="M2 15.5c2-1.5 4-1.5 6 0s4 1.5 6 0 3-1 4-.5"/><path d="M10 2.5v8M7 7.5l3 3 3-3"/>' },
+  { mode: 'dig', label: 'Dig water', sub: 'Dig out ponds, lakes and canals.', icon: '<path d="M2 15.5c2-1.5 4-1.5 6 0s4 1.5 6 0 3-1 4-.5"/><path d="M14.5 2 9 8.5"/><path d="M6 7l4.5 4.5"/>' },
+];
+/** Is this tool one of the terrain brushes (which come in S, M and L)? */
+export const isSculpt = (tool: ToolId | undefined): tool is SculptMode => !!tool && (SCULPT_MODES as readonly string[]).includes(tool);
+
 /** Every category, in the menu's order. */
 export function buildCategories(): BuildCategory[] {
   const sections = BUILD_SECTIONS.map((s) => ({
@@ -91,6 +105,8 @@ export function buildCategories(): BuildCategory[] {
     { id: 'roads', name: 'Roads', color: COLORS.Roads, icon: ROAD_ICON, items: roads() },
     { id: 'zones', name: 'Zones', color: COLORS.Zones, icon: ZONE_ICON, items: zones() },
     { id: 'transit', name: 'Transit', color: COLORS.Transit, icon: TRANSIT_ICON, items: TRANSIT.map((t) => ({ id: t.tool, label: t.label, sub: t.sub, hint: t.hint, tool: t.tool, cost: t.tool === 'busRoute' ? String(SHARED_LINE_COST.bus) : t.tool === 'tramRoute' ? String(SHARED_LINE_COST.tram) : `${SHARED_LINE_COST.perStation} a station`, allowed: SHARED_TRANSIT.includes(t.tool), noDraft: true as const })) },
+    { id: 'terrain', name: 'Terrain', color: COLORS.Terrain, icon: TERRAIN_ICON, items: TERRAIN.map((t) => ({ id: t.mode, label: t.label, sub: t.sub, tool: t.mode, icon: t.icon, cost: '1', allowed: true, noDraft: true as const,
+      hint: `Drag to ${t.label.toLowerCase()}. Someone else's roads and buildings, and the ground under them, are left as they are.` })) },
     ...sections,
   ];
 }

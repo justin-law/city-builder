@@ -1,5 +1,5 @@
 import type { V2 } from '../net/geometry';
-import type { Command } from '../online/commands';
+import type { Command, SculptMode } from '../online/commands';
 import { FOUND_CELL, type FoundPlayer, type FromServer, type LineInfo, type PlaceInfo, type ToServer } from '../online/protocol';
 import { Highlight } from '../render/highlight';
 import type { Tools } from '../input/tools';
@@ -9,10 +9,10 @@ import { DOWNTOWN } from '../world/plots';
 import type { World } from '../world/world';
 import { layerThumb } from './layerThumbs';
 import { phoneText } from './hud';
-import { BULLDOZE, buildCategories, categoryGrid, fillPictures, itemList, type BuildItem } from './buildMenu';
+import { BULLDOZE, buildCategories, categoryGrid, fillPictures, isSculpt, itemList, type BuildItem } from './buildMenu';
 import type { Blueprint } from './blueprint';
 import { FirstSteps } from './firstSteps';
-import { NAME_MAX, SHARED_MAX_ROAD, blueprintPiece } from '../online/shared';
+import { NAME_MAX, SHARED_MAX_ROAD, blueprintPiece, sculptSizes } from '../online/shared';
 import { MODES } from '../world/trams';
 import { SIZES, sizesOf } from '../world/sizes';
 import { heightLabel, MIN_LEVEL } from '../input/roadHeight';
@@ -37,6 +37,8 @@ import type { BuildingKind } from '../world/buildings';
 const FINGER_ROAD_HINT = 'Tap where the road starts, then drag from the blue dot. Drag elsewhere to move the map.';
 /** The same in the one line of a phone's tool bar (a tap on it shows the whole of it); with no dot yet, the draft line says to tap one. */
 const FINGER_ROAD_SHORT = 'tap the start, drag from the blue dot';
+/** What a terrain brush in hand says on a touchscreen: one finger paints, so moving the map takes two. */
+const FINGER_BRUSH_HINT = 'drag one finger to paint; two fingers move the map.';
 
 /** A phone, or anything with a finger: the tool bar is the one thing at the bottom, and says it all (see drawBar). */
 const phone = () => matchMedia('(pointer: coarse), (max-width: 720px)').matches;
@@ -151,6 +153,7 @@ export class SharedShell {
     d.tools.money = false; // (the shared world has no money: no prices in the draft)
     d.tools.roadPieceMax = SHARED_MAX_ROAD;
     d.tools.oneDeck = true; // (raised and tunnel roads, one deck at a time: the server builds no stacked roads)
+    d.tools.sculptBatch = true; // (terrain strokes go as runs of dabs: shared.ts SCULPT)
     d.view.pitchMax = FLAT;
     this.highlight = new Highlight(d.view.scene);
     const r = this.root;
@@ -661,14 +664,35 @@ barMessage(text: string, bad: boolean, ms = bad ? 5000 : 4000): boolean {
     this.toolbar.querySelector('.sw-bend')!.classList.toggle('hidden', !t.road);
     if (t.road) this.drawBend();
     this.toolHeld(true);
-    const finger = !!t.road && matchMedia('(pointer: coarse)').matches;
-    this.bar.full = `${t.label}: ${finger ? FINGER_ROAD_HINT : phoneText(t.hint)}`;
-    this.bar.hint = finger ? `${t.label}: ${FINGER_ROAD_SHORT}` : this.bar.full;
+    const coarse = matchMedia('(pointer: coarse)').matches, finger = !!t.road && coarse, brush = isSculpt(t.tool);
+    this.bar.full = `${t.label}: ${finger ? FINGER_ROAD_HINT : brush && coarse ? `${FINGER_BRUSH_HINT} ${phoneText(t.hint).replace(/^Drag to [^.]*\. /, '')}` : phoneText(t.hint)}`;
+    this.bar.hint = finger ? `${t.label}: ${FINGER_ROAD_SHORT}` : brush && coarse ? `${t.label}: ${FINGER_BRUSH_HINT}` : this.bar.full;
     this.clearBarMessage();
     this.markTool();
     this.hideCard();
     this.buildingOptions(t.kind ?? null);
     this.drawHeight();
+    if (isSculpt(t.tool)) this.brushOptions(t.tool);
+  }
+
+  /** A terrain brush in hand: its three sizes, big enough for a thumb, over the tool bar (where a building's sizes go). */
+  private brushOptions(mode: SculptMode): void {
+    const el = this.root.querySelector<HTMLElement>('.sw-bopts')!, tools = this.d.tools, sizes = sculptSizes(mode);
+    const steps = ['S', 'M', 'L'] as const;
+    if (!steps.some((k) => sizes[k] === tools.brush)) tools.setBrush(sizes.M);
+    this.root.classList.add('bopts-on');
+    el.classList.remove('hidden');
+    const name = { S: 'Small', M: 'Medium', L: 'Large' };
+    const draw = () => {
+      el.innerHTML = `<span class="sw-sizes sw-brush" role="group" aria-label="Brush size">${steps.map((k) => `<button type="button" data-r="${sizes[k]}"${sizes[k] === tools.brush ? ' class="on" aria-pressed="true"' : ''} title="${name[k]} brush: ${sizes[k] * 2} m across"><b>${k}</b><small>${sizes[k] * 2} m</small></button>`).join('')}</span>`;
+    };
+    draw();
+    el.onclick = (e) => {
+      const b = (e.target as HTMLElement).closest<HTMLElement>('button[data-r]');
+      if (!b) return;
+      tools.setBrush(Number(b.dataset.r));
+      draw();
+    };
   }
 
   /**
