@@ -36,7 +36,9 @@ export type ToServer =
   /** The shared world: who made what is at a spot, and when (a place card). */
   | { type: 'place'; x: number; y: number }
   /** The shared world: players whose names hold this text, and where they built (search). */
-  | { type: 'find'; q: string };
+  | { type: 'find'; q: string }
+  /** The shared world: what the middle of the map is (the search bar, while not searching). */
+  | { type: 'where'; x: number; y: number };
 
 export type FromServer =
   /** `map`: the map the shared world is on (world/maps.ts); a server from before maps sends none (the region). */
@@ -50,6 +52,13 @@ export type FromServer =
   | { type: 'place'; x: number; y: number; info: PlaceInfo }
   /** Players whose names hold `q` (the search bar), each with where they built. */
   | { type: 'found'; q: string; players: FoundPlayer[] }
+  /** What is at (x, y), for the search bar: the area's name, and who built most of it ('' for the map's own). */
+  | { type: 'where'; x: number; y: number; label: string; by: string }
+  /**
+   * Who is building now (the last ten minutes): how many players, how many of them near this player's view, and
+   * the busiest spot with its busiest builder (sent when it changes).
+   */
+  | { type: 'activity'; builders: number; near: number; hot?: { x: number; y: number; n: number; name: string } }
   /** The token wasn't accepted: sign in again. */
   | { type: 'denied' }
   /**

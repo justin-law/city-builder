@@ -105,6 +105,8 @@ export class SharedShell {
   /** The spot the card is about. */
   private cardAt: V2 | null = null;
   private activeTool: string | null = null;
+  /** Who is building now, as last heard (the "happening now" chip under the search bar). */
+  private activity: Extract<FromServer, { type: 'activity' }> | null = null;
   /** Players the server found for what is in the search bar (and the text it was found for). */
   private found: { q: string; players: FoundPlayer[] } = { q: '', players: [] };
   /** The search result shown on the map: a player's builds, or a ring round a place. */
@@ -130,10 +132,12 @@ export class SharedShell {
       <div class="sw-top">
         <form class="sw-search" autocomplete="off">
           <svg viewBox="0 0 24 24" class="line"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m15.5 15.5 5 5"/></svg>
-          <input type="search" placeholder="Search places, or x, y" aria-label="Search">
+          <span class="sw-where" title="Where you are. Tap to search places and players."><b>Search places and players</b></span>
+          <input type="search" placeholder="Search places, players, or x, y" aria-label="Search">
           <button type="button" class="sw-me" title="You">?</button>
         </form>
         <div class="sw-results hidden"></div>
+        <button type="button" class="sw-now hidden" title="Go to where people are building"></button>
       </div>
       <button class="sw-energy" type="button" title="Energy: each edit uses some, and it fills up again by itself"><svg viewBox="0 0 24 24"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg><span class="bar"><i></i></span><b>–</b><small></small></button>
       <div class="sw-controls">
@@ -225,10 +229,20 @@ export class SharedShell {
       if (!path.includes(this.sheet) && !t.closest('.sw-build') && !t.closest('.sw-bp')) this.hideSheet();
     });
 
-    // Search: as you type, places to go.
+    // Search: as you type, places to go. Until then the bar says where you are (and on a phone it shrinks to fit that).
     const form = $<HTMLFormElement>('.sw-search');
-    this.input.addEventListener('input', () => this.search());
-    this.input.addEventListener('focus', () => this.search());
+    this.input.addEventListener('input', () => { this.search(); this.searching(); });
+    this.input.addEventListener('focus', () => { this.root.classList.add('searching'); this.search(); });
+    this.input.addEventListener('blur', () => setTimeout(() => this.searching(), 150));
+    form.addEventListener('click', (e) => { if (!(e.target as HTMLElement).closest('.sw-me') && !this.root.classList.contains('searching')) { this.root.classList.add('searching'); this.input.focus(); } });
+    $('.sw-now').addEventListener('click', () => {
+      const h = this.activity?.hot;
+      if (!h) return;
+      this.highlight.ring(h, 150);
+      d.view.invalidate();
+      this.fly(h, 260);
+      d.message(`${h.n} edit${h.n === 1 ? '' : 's'} here in the last ten minutes, most of them by ${h.name}.`);
+    });
     form.addEventListener('submit', (e) => { e.preventDefault(); this.results.querySelector<HTMLElement>('[data-x], [data-player]')?.click(); });
     this.results.addEventListener('click', (e) => {
       const b = (e.target as HTMLElement).closest<HTMLElement>('[data-x], [data-player]');
@@ -281,6 +295,15 @@ export class SharedShell {
       if (d.tools.tool === 'inspect' && this.activeTool) { this.activeTool = null; this.toolbar.classList.add('hidden'); this.markTool(); }
     };
     setInterval(tick, 250);
+    // The bar's "where you are": asked for once the map has stopped moving somewhere new.
+    let whereAt = { x: NaN, y: NaN }, stillSince = 0, lastT = { x: NaN, y: NaN };
+    setInterval(() => {
+      const t = d.view.target;
+      if (t.x !== lastT.x || t.y !== lastT.y) { lastT = { x: t.x, y: t.y }; stillSince = performance.now(); return; }
+      if (performance.now() - stillSince < 400 || Math.hypot(t.x - whereAt.x, t.y - whereAt.y) < 40) return;
+      whereAt = { x: t.x, y: t.y };
+      d.send({ type: 'where', x: Math.round(t.x), y: Math.round(t.y) });
+    }, 250);
     setInterval(() => {
       const u = spotUrl(d.view);
       if (u === lastUrl) return;
@@ -309,6 +332,18 @@ export class SharedShell {
   handle(m: FromServer): boolean {
     if (m.type === 'energy') { this.energy = { now: m.now, max: m.max, next: m.next, at: performance.now() }; this.drawEnergy(); return true; }
     if (m.type === 'place') { if (this.cardAt && Math.hypot(this.cardAt.x - m.x, this.cardAt.y - m.y) < 1) this.showCard(m.info); return true; }
+    if (m.type === 'where') {
+      const el = this.root.querySelector<HTMLElement>('.sw-where')!;
+      el.innerHTML = `<b>${esc(m.label)}</b>${m.by ? `<small> · built by ${esc(m.by)}</small>` : ''}`;
+      return true;
+    }
+    if (m.type === 'activity') {
+      this.activity = m;
+      const b = this.root.querySelector<HTMLElement>('.sw-now')!;
+      b.classList.toggle('hidden', !m.builders || !m.hot);
+      b.innerHTML = `<i class="sw-pulse"></i><b>${m.builders} building now</b>${m.near ? `<small> · ${m.near === m.builders ? (m.builders === 1 ? '' : 'all ') : `${m.near} `}near you</small>` : ''}`;
+      return true;
+    }
     if (m.type === 'found') {
       if (m.q.toLowerCase() !== this.input.value.trim().toLowerCase()) return true; // (typed on since)
       this.found = { q: m.q.toLowerCase(), players: m.players };
@@ -552,6 +587,11 @@ export class SharedShell {
     }
     this.results.innerHTML = out.length || people ? people + out.map((o) => `<button type="button" data-x="${o.p.x}" data-y="${o.p.y}"><b>${esc(o.name)}</b><small>${esc(o.sub)}</small></button>`).join('') : q ? '<p>Nothing by that name nearby. Try a player, a business, a landmark (hospital, stadium), or x, y.</p>' : '';
     this.results.classList.toggle('hidden', !this.results.innerHTML);
+  }
+
+  /** Searching while the search box has focus or holds something (a highlight on the map); else the bar says where you are. */
+  private searching(): void {
+    this.root.classList.toggle('searching', document.activeElement === this.input || !!this.input.value);
   }
 
   /** A player picked in search: light up the squares they built in, and bring them all into view. */

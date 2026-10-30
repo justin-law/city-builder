@@ -873,6 +873,60 @@ function whereOf(cmd: import('../src/online/commands').Command): { x: number; y:
   return null;
 }
 
+/** What the middle of someone's map is: a district's name, downtown, the kind of road there, or open country; and who built most round it. */
+function whereInfo(x: number, y: number): { label: string; by: string } {
+  const p = { x, y }, R = 150, count = new Map<string, number>();
+  let any = 0;
+  for (const s of world.net.segs.values()) {
+    const m = world.net.pointAt(s, 0.5);
+    if (Math.abs(m.x - x) > R || Math.abs(m.y - y) > R) continue;
+    any++;
+    if (s.owner) count.set(s.owner, (count.get(s.owner) ?? 0) + 1);
+  }
+  for (const b of world.buildings.values()) {
+    if (!b.owner || Math.abs(b.ox - x) > R || Math.abs(b.oy - y) > R) continue;
+    count.set(b.owner, (count.get(b.owner) ?? 0) + 1);
+  }
+  const top = [...count].sort((a, b) => b[1] - a[1])[0];
+  const district = world.districts.at(x, y)?.name;
+  const near = world.net.nearestSeg(p, 60);
+  const label = district ?? (Math.hypot(x - DOWNTOWN.x, y - DOWNTOWN.y) < 700 ? 'Downtown' : near ? `On ${ROAD_TYPES[near.seg.type].name === 'Avenue' ? 'an avenue' : `a ${ROAD_TYPES[near.seg.type].name.toLowerCase()}`}` : any ? 'Off the road' : 'Open country');
+  return { label, by: top ? nameOf(top[0]) : '' };
+}
+
+/**
+ * Who is building now: the edits of the last ten minutes, from the action log. The busiest 300 m square, and
+ * per player how many builders are within 1.5 km of where they are looking.
+ */
+function activityFor(c: Client): Extract<FromServer, { type: 'activity' }> {
+  const since = Date.now() - 10 * 60_000, A = moderation.actions, who = new Set<string>(), cells = new Map<string, { x: number; y: number; n: number; by: Map<string, number> }>();
+  for (let i = A.length - 1; i >= 0 && A[i].at >= since; i--) {
+    const a = A[i];
+    who.add(a.who);
+    const k = `${Math.floor(a.x / 300)},${Math.floor(a.y / 300)}`;
+    const cell = cells.get(k) ?? cells.set(k, { x: Math.floor(a.x / 300) * 300 + 150, y: Math.floor(a.y / 300) * 300 + 150, n: 0, by: new Map() }).get(k)!;
+    cell.n++;
+    cell.by.set(a.who, (cell.by.get(a.who) ?? 0) + 1);
+  }
+  const hot = [...cells.values()].sort((a, b) => b.n - a.n)[0];
+  const v = c.view, cx = v ? (v.x0 + v.x1) / 2 : DOWNTOWN.x, cy = v ? (v.y0 + v.y1) / 2 : DOWNTOWN.y, near = new Set<string>();
+  for (let i = A.length - 1; i >= 0 && A[i].at >= since; i--) if (Math.hypot(A[i].x - cx, A[i].y - cy) < 1500) near.add(A[i].who);
+  const top = hot ? [...hot.by].sort((a, b) => b[1] - a[1])[0][0] : '';
+  return { type: 'activity', builders: who.size, near: near.size, ...(hot ? { hot: { x: hot.x, y: hot.y, n: hot.n, name: nameOf(top) } } : {}) };
+}
+/** What each player was last told of who is building. */
+const activitySent = new WeakMap<Client, string>();
+setInterval(() => {
+  if (!SHARED) return;
+  for (const c of clients) {
+    if (!c.view) continue;
+    const a = activityFor(c), key = JSON.stringify(a);
+    if (activitySent.get(c) === key) continue;
+    activitySent.set(c, key);
+    send(c, a);
+  }
+}, 5000);
+
 /**
  * Players whose names hold q (accounts, guests, and players from before accounts), with where they built:
  * those who built anything first, the busiest builders first. At most six.
@@ -957,6 +1011,9 @@ wss.on('connection', (ws, req) => {
     } else if (m.type === 'place') {
       if (![m.x, m.y].every(Number.isFinite)) return;
       send(c, { type: 'place', x: m.x, y: m.y, info: placeInfo(m.x, m.y, c.id) });
+    } else if (m.type === 'where') {
+      if (![m.x, m.y].every(Number.isFinite)) return;
+      send(c, { type: 'where', x: m.x, y: m.y, ...whereInfo(m.x, m.y) });
     } else if (m.type === 'find') {
       const q = String(m.q ?? '').trim().slice(0, 40);
       if (q.length < 2 || Date.now() - c.foundAt < 250) return; // (a search as you type: at most four a second)
