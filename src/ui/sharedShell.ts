@@ -137,6 +137,7 @@ export class SharedShell {
   constructor(private readonly d: ShellDeps) {
     document.body.classList.add('shared');
     d.tools.freeCamera = true;
+    d.tools.money = false; // (the shared world has no money: no prices in the draft)
     d.tools.roadPieceMax = SHARED_MAX_ROAD;
     d.view.pitchMax = FLAT;
     this.highlight = new Highlight(d.view.scene);

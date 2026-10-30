@@ -44,6 +44,21 @@ const ONLINE_MAX_ROAD = 2900;
 const GRAPHICS_SAY = { high: 'Graphics: high (sharp, smooth edges)', medium: 'Graphics: medium (screen resolution)', low: 'Graphics: low (fastest: no shadows, plain scenery)' } as const;
 
 export type JunctionTool = 'signal' | 'priority' | 'stop' | 'roundabout' | 'bigRoundabout';
+/**
+ * A draft line with its prices taken out, for a world without money: "151 m · 1 lane each way · $12k" becomes
+ * "151 m · 1 lane each way"; "+ $40k to buy out 2 buildings" and "(after federal aid)" go with them.
+ */
+export function noMoney(text: string): string {
+  const $ = String.raw`\$-?[\d.,]+[kM]?`;
+  return text
+    .replace(new RegExp(String.raw`\s\+\s${$}[^·]*`, 'g'), '') // " + $40k to buy out 2 buildings (...)"
+    .replace(new RegExp(String.raw`,\s${$} of the price \([^)]*\)`, 'g'), '') // a bridge's share of the price
+    .replace(new RegExp(String.raw`\s·\s${$}(\s\(after federal aid\))?(\sto clear)?`, 'g'), '') // " · $12k"
+    .replace(new RegExp(String.raw`(,|:)\s${$}`, 'g'), '') // ", $3M" / ": ... , $80k"
+    .replace(new RegExp(String.raw`\s?\(?${$}\)?`, 'g'), '') // anything left
+    .replace(/\s+·\s*$/, '').trim();
+}
+
 export type ToolId = 'inspect' | 'fill' | 'dig' | 'raise' | 'lower' | 'plant' | 'district' | 'road' | 'interchange' | 'connect' | 'busRoute' | 'tramRoute' | 'metroLine' | 'railLine' | 'stopAdd' | 'stopRemove' | 'addLane' | 'removeLane' | 'oneWay' | 'bulldoze' | 'subdivide' | 'zone' | 'claim' | JunctionTool | BuildingKind;
 export const JUNCTION_TOOLS: Record<JunctionTool, { label: string; title: string }> = {
   signal: { label: 'Traffic lights', title: 'Click a junction: signals take turns by direction, timed to demand' },
@@ -1947,8 +1962,16 @@ export class Tools {
     this.flat([c[0], c[1], c[2], c[0], c[2], c[3]].flatMap((q) => [q.x, 1, -q.y]), color);
   }
 
-  /** Cost estimate shown while drawing roads or placing an interchange. */
+  /** Is there money in this world? The shared world has none (sharedShell.ts sets this): the draft then leaves the prices out. */
+  money = true;
+
+  /** Cost estimate shown while drawing roads or placing an interchange (without the prices where there is no money). */
   draftInfo(): string | null {
+    const t = this.draftText();
+    return t && !this.money ? noMoney(t) : t;
+  }
+
+  private draftText(): string | null {
     const plots = this.world.plots;
     this.hoverPlot = this.tool === 'claim' && plots && this.mouse ? plots.at(this.mouse) : -1;
     if (this.tool === 'claim' && plots) {
