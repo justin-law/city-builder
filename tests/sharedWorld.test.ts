@@ -134,6 +134,51 @@ describe('the shared world', () => {
     expect(run(w, 'bob', { t: 'bulldoze', p: { x: -3500, y: 150 } }).ok).toBe(false);
   });
 
+  it('lets a signed-in player change anything on guest land, and a guest nothing of anyone else\'s', () => {
+    const w = sharedWorld();
+    w.plots!.isGuest = (id) => id.startsWith('guest-');
+    run(w, 'guest-gus', road(-3750, 0, -3750, 300));
+    run(w, 'guest-gus', { t: 'zone', p: { x: -3735, y: 150 }, zone: 'res-low' });
+    run(w, 'guest-gus', { t: 'place', kind: 'park', p: { x: -3765, y: 100 } });
+    run(w, 'ann', road(-3500, 0, -3500, 300));
+    run(w, 'ann', { t: 'zone', p: { x: -3485, y: 150 }, zone: 'res-low' });
+    // Bob, signed in: rezones the guest's side, zones the other, widens the street, makes it one-way, and draws an avenue along it.
+    expect(run(w, 'bob', { t: 'zone', p: { x: -3735, y: 150 }, zone: 'com-low' }).ok).toBe(true);
+    expect(run(w, 'bob', { t: 'zone', p: { x: -3765, y: 220 }, zone: 'office' }).ok).toBe(true);
+    expect(run(w, 'bob', { t: 'lanes', p: { x: -3750, y: 150 }, d: 1 }).ok).toBe(true);
+    expect(run(w, 'bob', road(-3750, 300, -3750, 0, 'avenue')).ok).toBe(true);
+    // A road through the guest's park, and a building over where it stood: both his to do.
+    const park = [...w.buildings.values()].find((b) => b.owner === 'guest-gus');
+    if (park) expect(run(w, 'bob', road(park.ox - 60, park.oy + park.vy * park.d / 2, park.ox + 60, park.oy + park.vy * park.d / 2)).text).not.toMatch(/someone else made/);
+    // The signed-in player's street stays hers: no guest and no other account may change it.
+    for (const who of ['guest-gus', 'bob']) {
+      expect(run(w, who, { t: 'zone', p: { x: -3485, y: 150 }, zone: 'com-low' }).ok).toBe(false);
+      expect(run(w, who, { t: 'lanes', p: { x: -3500, y: 150 }, d: 1 }).ok).toBe(false);
+      expect(run(w, who, road(-3500, 300, -3500, 0, 'avenue')).ok).toBe(false);
+    }
+    // And one guest may not change another's.
+    run(w, 'guest-gil', road(-3200, 0, -3200, 300));
+    expect(run(w, 'guest-gus', { t: 'zone', p: { x: -3185, y: 150 }, zone: 'res-low' }).ok).toBe(false);
+  });
+
+  it('places a building over a guest\'s for a signed-in player (they make way), not over another account\'s', () => {
+    const w = sharedWorld();
+    w.plots!.isGuest = (id) => id.startsWith('guest-');
+    // (a stub of a street, about one lot long: nowhere to slide along to)
+    run(w, 'guest-gus', road(-3750, 0, -3750, 50));
+    run(w, 'guest-gus', { t: 'place', kind: 'park', p: { x: -3725, y: 25 } });
+    const park = [...w.buildings.values()].find((b) => b.owner === 'guest-gus')!;
+    const at = { x: park.ox + park.vx * park.d / 2, y: park.oy + park.vy * park.d / 2 };
+    run(w, 'guest-gil', { t: 'place', kind: 'park', p: at }); // (refused, or slid along the street to an empty lot)
+    expect(w.buildings.has(park.id)).toBe(true);
+    const r = run(w, 'bob', { t: 'place', kind: 'park', p: at });
+    expect(r.ok, r.text).toBe(true);
+    expect(w.buildings.has(park.id)).toBe(false);
+    const mine = [...w.buildings.values()].find((b) => b.owner === 'bob')!;
+    run(w, 'carol', { t: 'place', kind: 'park', p: { x: mine.ox + mine.vx * mine.d / 2, y: mine.oy + mine.vy * mine.d / 2 } });
+    expect(w.buildings.has(mine.id)).toBe(true);
+  });
+
   it('undoes everything one account made, and rolls an area back to a time', () => {
     const w = sharedWorld();
     run(w, 'ann', road(-3750, 0, -3750, 300));

@@ -3,7 +3,7 @@ import { BRIDGES } from '../net/bridges';
 import { hasAccess, ROAD_TYPES, type RoadTypeId } from '../net/roadTypes';
 import type { RSeg } from '../net/network';
 import { joinsRoads } from '../net/tieEnds';
-import { blocked, KINDS, type Building, type BuildingKind } from '../world/buildings';
+import { blocked, centreOf, KINDS, type Building, type BuildingKind } from '../world/buildings';
 import { alongRoads } from '../world/overlaps';
 import { MODES, modeOf, openLine, stationSite, transitRoad, vehicleWord } from '../world/trams';
 import type { World } from '../world/world';
@@ -138,14 +138,14 @@ export function ownsBuilding(w: World, b: Building, who: string): boolean {
 const sideKey = (side: 1 | -1) => (side === 1 ? 'r' : 'l');
 
 /**
- * May `who` change the zoning on this side of this road? Their own road, or a side they zoned, or (to zone it) an
- * empty side of a road the map started with. A road somebody else built is theirs to zone, guest or account: zoning
- * it would decide what grows along their street.
+ * May `who` change the zoning on this side of this road? Their own road (or, signed in, a guest's), or a side they
+ * zoned (or a guest did), or (to zone it) an empty side of a road the map started with. A road a signed-in player
+ * built is theirs to zone: zoning it would decide what grows along their street.
  */
-function mayZone(s: RSeg, side: 1 | -1, who: string, zone: ZoneId | null): boolean {
-  if (s.owner === who) return true;
+function mayZone(w: World, s: RSeg, side: 1 | -1, who: string, zone: ZoneId | null): boolean {
+  if (mayClear(w, s.owner, who)) return true;
   const by = s.zoneBy?.[sideKey(side)];
-  if (by && by[0] === who) return true;
+  if (by && mayClear(w, by[0], who)) return true;
   return !s.owner && !zoneOf(s, side) && zone !== null;
 }
 
@@ -215,10 +215,10 @@ export function applyShared(w: World, cmd: Command, who: string, now = Date.now(
       // Running along someone else's road would turn it into this one (a street drawn over with an avenue): only your own.
       for (const [a, b] of alongRoads(net, cmd.c, lv)) {
         const hit = net.nearestSeg(bez(cmd.c, (a + b) / 2), 8);
-        if (hit && hit.seg.owner !== who) return no('That runs along a road someone else built. Cross it or join it, but leave it as it is.');
+        if (hit && !mayClear(w, hit.seg.owner, who)) return no('That runs along a road someone else built. Cross it or join it, but leave it as it is.');
       }
       const victims = w.roadVictims(cmd.c, cmd.type, false, !!cmd.single);
-      if (victims.some((b) => !ownsBuilding(w, b, who))) return no('That road would go through a building someone else made. Build round it.');
+      if (victims.some((b) => !mayClear(w, buildingOwner(w, b), who))) return no('That road would go through a building someone else made. Build round it.');
       for (const b of victims) w.removeBuilding(b.id);
       const xs = [cmd.c.p0.x, cmd.c.p1.x, cmd.c.p2.x, cmd.c.p3.x], ys = [cmd.c.p0.y, cmd.c.p1.y, cmd.c.p2.y, cmd.c.p3.y], M = 80;
       const was = new Map<number, Cubic>();
@@ -277,7 +277,7 @@ export function applyShared(w: World, cmd: Command, who: string, now = Date.now(
       // (on the road itself: both sides, or those this player may zone)
       const sides = (side === 0 ? ([1, -1] as const) : ([side] as const)).filter((s) => (zoneOf(seg, s) ?? null) !== cmd.zone);
       if (!sides.length) return yes('');
-      const ok = sides.filter((s) => mayZone(seg, s, who, cmd.zone));
+      const ok = sides.filter((s) => mayZone(w, seg, s, who, cmd.zone));
       if (!ok.length) return no(seg.owner ? 'Someone else built that road, so zoning it is up to them. Zone your own streets, or an empty side of the roads the map started with.' : 'Someone else zoned that side of the road. Find an empty one.');
       const part = zoneStretch(net, seg, hit.t);
       const was = { r: zoneOf(part, 1) ?? null, l: zoneOf(part, -1) ?? null, by: part.zoneBy ? { ...part.zoneBy } : undefined };
@@ -297,23 +297,37 @@ export function applyShared(w: World, cmd: Command, who: string, now = Date.now(
       if (!SHARED_PLACE.includes(cmd.kind)) return no('The shared world does not place that by hand.');
       const size = placeSize(cmd);
       if (!size) return no(`${KINDS[cmd.kind].name} does not come in that size.`);
-      const plan = planNear(w, cmd.kind, cmd.p, Number.isFinite(cmd.seed) ? Math.abs(cmd.seed! | 0) : undefined, size);
-      if (!plan) return no('Must face a street, avenue or stroad');
-      if (!plan.ok) return no(plan.why ?? 'Blocked by a road or another lot');
+      const seed = Number.isFinite(cmd.seed) ? Math.abs(cmd.seed! | 0) : undefined;
+      let plan = planNear(w, cmd.kind, cmd.p, seed, size);
+      // Only buildings in the way, and all of them yours (or, signed in, a guest's): they make way, as a road through them would.
+      let cleared: Building[] = [];
+      if (plan && !plan.ok && !blocked(w.net, plan.b, [])) {
+        const c = centreOf(plan.b), reach = Math.hypot(plan.b.w, plan.b.d);
+        const inWay = [...w.buildings.values()].filter((o) => Math.hypot(o.ox - c.x, o.oy - c.y) < reach + Math.hypot(o.w, o.d) && blocked(w.net, plan!.b, [o]));
+        if (inWay.length && inWay.every((o) => mayClear(w, buildingOwner(w, o), who))) {
+          for (const o of inWay) w.removeBuilding(o.id);
+          cleared = inWay;
+          plan = planNear(w, cmd.kind, cmd.p, seed, size);
+        }
+      }
+      const giveBack = () => { for (const o of cleared) if (!blocked(net, o, w.buildings.values())) w.buildings.set(o.id, o); };
+      if (!plan) { giveBack(); return no('Must face a street, avenue or stroad'); }
+      if (!plan.ok) { giveBack(); return no(plan.why ?? 'Blocked by a road or another lot'); }
       plan.b.owner = who;
       plan.b.made = now;
       w.place(plan.b);
       const b = plan.b;
-      return yes(`${KINDS[cmd.kind].name} made.`, () => {
+      return yes(`${KINDS[cmd.kind].name} made.${cleared.length ? ` ${cleared.length} building${cleared.length > 1 ? 's' : ''} made way.` : ''}`, () => {
         if (!w.buildings.has(b.id)) return 'It is already gone.';
         w.buildings.delete(b.id);
+        giveBack();
         return null;
       });
     }
     case 'subdivide': {
       const hit = net.nearestSeg(cmd.p, 6, hasAccess);
       if (!hit) return no('Tap a street, avenue or stroad to line it with houses.');
-      const seg = hit.seg, sides = ([1, -1] as const).filter((s) => mayZone(seg, s, who, 'res-low'));
+      const seg = hit.seg, sides = ([1, -1] as const).filter((s) => mayZone(w, seg, s, who, 'res-low'));
       if (!sides.length) return no('Someone else zoned both sides of that road. Find an empty one.');
       const before = new Set(w.buildings.keys()), was = { r: zoneOf(seg, 1) ?? null, l: zoneOf(seg, -1) ?? null, by: seg.zoneBy ? { ...seg.zoneBy } : undefined };
       const n = w.subdivide(seg, sides);
@@ -356,7 +370,7 @@ export function applyShared(w: World, cmd: Command, who: string, now = Date.now(
     case 'stop': case 'bus': {
       const r = w.routes.find((x) => x.id === cmd.route);
       if (!r) return no('No such route.');
-      if (r.owner !== who) return no('That route belongs to another player.');
+      if (!mayClear(w, r.owner, who)) return no('That route belongs to another player.');
       if (cmd.t === 'stop') {
         if (!finite(cmd.p)) return no('Tap a road.');
         const was = r.stops, err = w.editStop(r, cmd.p, !!cmd.add);
@@ -379,22 +393,22 @@ export function applyShared(w: World, cmd: Command, who: string, now = Date.now(
     case 'lanes': case 'oneway': {
       const hit = net.nearestSeg(cmd.p, 6);
       if (!hit) return no('Tap a road.');
-      if (hit.seg.owner !== who) return no('Only the player who built a road can change it.');
+      if (!mayClear(w, hit.seg.owner, who)) return no('Only the player who built a road can change it.');
       if (cmd.t === 'oneway') {
-        if (net.stretch(hit.seg.id).some(({ seg }) => seg.owner !== who)) return no('Part of that road is someone else\'s, so it stays as it is.');
+        if (net.stretch(hit.seg.id).some(({ seg }) => !mayClear(w, seg.owner, who))) return no('Part of that road is someone else\'s, so it stays as it is.');
         const r = w.cycleOneWay(hit.seg.id);
         return 'error' in r ? no(r.error) : yes(r.text, r.undo);
       }
       const ch = w.laneChange(hit.seg.id, cmd.d > 0 ? 1 : -1);
       if ('error' in ch) return no(ch.error);
-      if (ch.segs.some((s) => s.owner !== who)) return no('Part of that road is someone else\'s, so it stays as it is.');
+      if (ch.segs.some((s) => !mayClear(w, s.owner, who))) return no('Part of that road is someone else\'s, so it stays as it is.');
       ch.apply();
       return yes(`${ch.lanes} lane${ch.lanes > 1 ? 's' : ''} ${ROAD_TYPES[hit.seg.type].oneWay ? 'one way' : 'each way'} now.`, () => ch.undo());
     }
     case 'control': {
       const j = w.junctionAt(cmd.p);
       if (!j) return no('Tap a junction where three or more roads meet');
-      if (net.segsAt(j.id).some((s) => s.owner !== who)) return no('Only a junction where every road is yours can be changed.');
+      if (net.segsAt(j.id).some((s) => !mayClear(w, s.owner, who))) return no('Only a junction where every road is yours can be changed.');
       if (net.segsAt(j.id).some((s) => s.type === 'ring')) return no('Roundabouts run themselves: entering traffic yields');
       const was = j.control;
       w.setControl(j.id, cmd.control === 'stop' ? 'yield' : cmd.control);

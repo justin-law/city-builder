@@ -7,7 +7,7 @@ Single-player with every tool lives at **/advanced**.
 ## The rules
 
 - **No land ownership.** Anyone, guests included, builds on empty land.
-- **Your own work only.** You bulldoze, rezone, widen or re-junction only what you made; signed in, you may also bulldoze a guest's builds (guests can't touch anyone else's). You can join or cross
+- **Your own work only.** You bulldoze, rezone, widen or re-junction only what you made; signed in, you may change anything a guest made (bulldoze, rezone, widen, build over or through it), while guests can't touch anyone else's work. You can join or cross
   someone else's road, and zone an empty side of it. Roads from the start of the map can't be removed.
   Wrecking other people's builds waits until moderation has been tried for a while.
 - **What you can build** (`SHARED_ROADS`, `SHARED_ZONES` and `SHARED_PLACE_COST` in `src/online/shared.ts`, which
