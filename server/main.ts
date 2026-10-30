@@ -139,6 +139,7 @@ if (mapId() === 'region' && world.downtownDesign < DOWNTOWN_DESIGN) {
 }
 const plots = world.plots!;
 plots.sharedWorld = SHARED;
+world.growth.boom = SHARED; // the shared world is a sandbox: every zone is wanted, all the time
 plots.isGuest = (id) => accounts.isGuest(id);
 const treasury = new Treasury(world);
 fs.mkdirSync(DATA, { recursive: true });

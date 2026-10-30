@@ -69,6 +69,13 @@ const INDUSTRY_PER: Partial<Record<BuildingKind, number>> = { warehouse: 260, fa
 /** A zone in a few words: "commercial", "residential". */
 export const zoneWord = (z: ZoneId) => (z.startsWith('res-') ? 'residential' : ZONES[z].name.toLowerCase());
 
+/**
+ * The shared world (Growth.boom) is a sandbox: every zone is wanted all the time, and each pulse builds this
+ * much faster than its share. The caps keep a pulse's work bounded (each lot searched for scans the city's
+ * buildings), so the server stays light however much is zoned.
+ */
+export const BOOM = { speed: 2, homes: 10, shops: 2 };
+
 const wantHomes = (jobs: number, workers: number, region: boolean) => {
   const want = Math.max(0, (jobs - workers) / 1.6) + 2;
   return region ? Math.max(want, 16) : want;
@@ -113,6 +120,12 @@ export class Growth {
   noDeals = false;
 
   /**
+   * The shared world (set by the server): every zone is wanted all the time, so zoned lots fill as fast as
+   * players zone them, whatever the city's books say (see BOOM). Single player works demand out from the city.
+   */
+  boom = false;
+
+  /**
    * Where the news from the last hour() or pulse() happened, by its text, for news about one building: online,
    * the server tells only the player whose land it is on (another town's new apartments are not your news).
    */
@@ -144,7 +157,13 @@ export class Growth {
   rate(inp: GrowthInput): number {
     const mood = clamp(inp.approval / 60, 0.3, 1.3);
     // Nobody builds where the lights go out: short utilities slow everything down.
-    return mood * (0.35 + 0.65 * this.world.living.coverage());
+    const m = mood * (0.35 + 0.65 * this.world.living.coverage());
+    return this.boom ? Math.max(1, m) : m;
+  }
+
+  /** Whether the city wants another of a shop or industry kind (one per `per` households; always, in a boom, but big boxes still negotiate). */
+  private lacks(kind: BuildingKind, per: number, houses: number, have: number): boolean {
+    return (this.boom && kind !== 'megamart') || have < Math.floor(houses / per);
   }
 
   /** One game hour. Returns news for the player. */
@@ -176,7 +195,7 @@ export class Growth {
     const towers = [...w.buildings.values()].filter((b) => b.kind === 'tower');
     const downtown = towers.length ? { x: towers.reduce((m2, b) => m2 + b.ox, 0) / towers.length, y: towers.reduce((m2, b) => m2 + b.oy, 0) / towers.length } : null;
     setTowerScale(0.8 + houses / 2500);
-    if (workers - jobs > 40 && this.rnd() < 0.3 * m * this.world.living.education.workforce) {
+    if ((this.boom || workers - jobs > 40) && this.rnd() < 0.3 * m * this.world.living.education.workforce) {
       // Office zoning decides where: towers near downtown, office parks out by the highway, a new downtown on office-zoned streets.
       // Small practices and low-rises open anywhere that is zoned for it; the big employers follow below.
       const b = (this.rnd() < 0.4 ? this.placeCommercial('smalloffice') : null)
@@ -209,7 +228,7 @@ export class Growth {
     if (hod >= 7 && hod <= 18) {
       for (const [kind, per] of Object.entries(INDUSTRY_PER) as [BuildingKind, number][]) {
         const have = [...w.buildings.values()].filter((b) => b.kind === kind).length;
-        if (have >= Math.floor(houses / per) || this.rnd() > 0.3 * m) continue;
+        if (!this.lacks(kind, per, houses, have) || this.rnd() > 0.3 * m) continue;
         const b = this.placeCommercial(kind);
         if (b) news.push(this.told(b, `${b.sign?.text ?? KINDS[kind].name} opened: ${b.jobs} jobs, and trucks at all hours.`));
       }
@@ -229,7 +248,7 @@ export class Growth {
     if (hod >= 8 && hod <= 18) {
       for (const [kind, per] of Object.entries(RETAIL_PER) as [BuildingKind, number][]) {
         const have = [...w.buildings.values()].filter((b) => b.kind === kind).length;
-        if (have >= Math.floor(houses / per) || this.rnd() > (0.3 + 0.4 * this.demand.c) * m) continue;
+        if (!this.lacks(kind, per, houses, have) || this.rnd() > (0.3 + 0.4 * this.demand.c) * m) continue;
         if (kind === 'megamart') { this.offerDeal(h, 'megamart'); continue; } // big boxes negotiate
         const b = this.placeCommercial(kind);
         if (b) news.push(this.told(b, `${b.sign?.text ?? KINDS[kind].name} opened on ${ROAD_TYPES[w.net.segs.get(b.access?.seg ?? -1)?.type ?? 'avenue'].name.toLowerCase()} frontage.`));
@@ -261,11 +280,12 @@ export class Growth {
    * say (and offices then follow the new workers).
    */
   private wantHomes(jobs: number, workers: number): number {
-    return wantHomes(jobs, workers, !!this.world.plots);
+    return this.boom ? 40 : wantHomes(jobs, workers, !!this.world.plots);
   }
 
-  /** Work out the demand meters from what stands in the city now (also done every hour and every pulse). */
+  /** Work out the demand meters from what stands in the city now (also done every hour and every pulse); in a boom, every meter is full. */
   refreshDemand(drivers: number): void {
+    if (this.boom) { this.demand = { r: 1, c: 1, o: 1, i: 1 }; return; }
     this.demand = demandWhy(this.world.buildings.values(), drivers, !!this.world.plots, this.world.living.education.workforce).demand;
   }
 
@@ -281,31 +301,38 @@ export class Growth {
   pulse(inp: GrowthInput, share: number): string[] {
     const w = this.world, news: string[] = [];
     this.newsAt.clear();
+    if (this.boom) share *= BOOM.speed;
     let houses = 0, jobs = 0;
     for (const b of w.buildings.values()) { houses += b.households; jobs += b.jobs; }
     const m = Math.max(0.5, this.rate(inp));
     this.segVolume = inp.segVolume;
     this.refreshDemand(inp.drivers);
-    this.homeCarry = Math.min(12, this.homeCarry + Math.min(this.wantHomes(jobs, inp.drivers * 0.85), 40) * 0.6 * m * share * 2);
+    this.homeCarry = Math.min(this.boom ? BOOM.homes : 12, this.homeCarry + Math.min(this.wantHomes(jobs, inp.drivers * 0.85), 40) * 0.6 * m * share * 2);
     while (this.homeCarry >= 1) {
       this.homeCarry--;
       if (!this.placeHome()) { this.homeCarry = 0; break; } // nowhere zoned for them
     }
     const count = (kind: BuildingKind) => { let n = 0; for (const b of w.buildings.values()) if (b.kind === kind) n++; return n; };
-    // At most one shop a pulse: about one every minute or two while the city is short of them. Try the kinds the
-    // city lacks in a random order, and take the first that finds a site (most kinds need an avenue or stroad).
+    // At most one shop a pulse (BOOM.shops in a boom): about one every minute or two while the city is short of them. Try
+    // the kinds the city lacks in a random order, and take the first that finds a site (most kinds need an avenue or stroad).
     if (this.rnd() < (0.3 + 0.6 * this.demand.c) * m) {
-      const short = (Object.entries(RETAIL_PER) as [BuildingKind, number][]).filter(([kind, per]) => kind !== 'megamart' && count(kind) < Math.floor(houses / per)).map(([kind]) => kind);
+      const short = (Object.entries(RETAIL_PER) as [BuildingKind, number][]).filter(([kind, per]) => kind !== 'megamart' && this.lacks(kind, per, houses, count(kind))).map(([kind]) => kind);
       for (let k = short.length - 1; k > 0; k--) { const j = Math.floor(this.rnd() * (k + 1)); [short[k], short[j]] = [short[j], short[k]]; }
+      let opened = 0;
       for (const kind of short) {
         const b = this.placeCommercial(kind);
         if (!b) continue;
         news.push(this.told(b, `${b.sign?.text ?? KINDS[kind].name} opened on ${ROAD_TYPES[w.net.segs.get(b.access?.seg ?? -1)?.type ?? 'avenue'].name.toLowerCase()} frontage.`));
-        break;
+        if (++opened >= (this.boom ? BOOM.shops : 1)) break;
       }
     }
+    // In a boom the bigger employers come every pulse too, not only on the hour: offices on office frontage, towers on commercial: high.
+    if (this.boom && this.rnd() < 0.5 * m * share * 3) {
+      const b = this.placeCommercial('office') ?? this.placeCommercial(this.rnd() < 0.6 ? 'tower' : 'office', undefined, 500, undefined, 'com-high');
+      if (b) news.push(this.told(b, `${b.sign?.text ?? KINDS[b.kind].name} opened: ${b.jobs} jobs.`));
+    }
     for (const [kind, per] of Object.entries(INDUSTRY_PER) as [BuildingKind, number][]) {
-      if (count(kind) >= Math.floor(houses / per) || this.rnd() > (0.3 + 0.6 * this.demand.i) * m * share * 2) continue;
+      if (!this.lacks(kind, per, houses, count(kind)) || this.rnd() > (0.3 + 0.6 * this.demand.i) * m * share * 2) continue;
       const b = this.placeCommercial(kind);
       if (b) news.push(this.told(b, `${b.sign?.text ?? KINDS[kind].name} opened: ${b.jobs} jobs, and trucks at all hours.`));
     }
