@@ -6,6 +6,7 @@ import { glowing, toonMaterial } from './toon';
 import { theme, themed } from './themes';
 import { bayLength, localPoint, type Block, type Building } from '../world/buildings';
 import { MeshBuilder, joinChunks, type Chunk } from './meshBuilder';
+import { sizeOf } from '../world/sizes';
 import { CAR_STYLES, carTris, type VTri } from './vehicle';
 
 const LOT = '#555a66', LINE = '#f2efe6';
@@ -48,6 +49,8 @@ export function buildingChunk(b: Building): Chunk {
 
 const PLAZA = '#d4ccbb', PLAZA_EDGE = '#a9a091', PLAZA_TILE = '#c4bba9', PLANTER = '#8f8577', BENCH = '#6b4a2e';
 const URBAN = new Set(['tower', 'apartments', 'shops']);
+/** Lots that stand on downtown paving: the city kinds, and the tall services (built for downtown: no lawn round them). */
+const onPlaza = (b: Building) => URBAN.has(b.kind) || sizeOf(b) === 'tall';
 
 /** Seeded per-building randomness (stable, so cached meshes don't change). */
 const rng = (seed: number) => { let s = seed >>> 0; return () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296); };
@@ -100,7 +103,7 @@ function plaza(m: MeshBuilder, b: Building): void {
 function buildOne(original: Building): Chunk {
   const b = themed(original);
   const m = new MeshBuilder();
-  if (URBAN.has(b.kind)) plaza(m, b);
+  if (onPlaza(b)) plaza(m, b);
   {
     // Paved areas
     for (const p of b.paved) {
@@ -177,7 +180,7 @@ const TALL = 12;
  * No windows, roof clutter, plazas' furniture, yard trees, stall lines or parked cars: a few triangles a block.
  */
 function plainOne(m: MeshBuilder, b: Building, level: number): void {
-  if (URBAN.has(b.kind)) { const c = localPoint(b, 0, (b.d + 4.8) / 2 - 1.1); m.box(c.x, c.y, b.w + 14, b.d + 9.2, 0, 0.03, b.ux, b.uy, PLAZA); }
+  if (onPlaza(b)) { const c = localPoint(b, 0, (b.d + 4.8) / 2 - 1.1); m.box(c.x, c.y, b.w + 14, b.d + 9.2, 0, 0.03, b.ux, b.uy, PLAZA); }
   for (const p of b.paved) { const c = localPoint(b, p.u, p.v); m.box(c.x, c.y, p.w, p.d, 0, 0.04, b.ux, b.uy, p.color ?? LOT); }
   for (const [i, k] of b.blocks.entries()) {
     if (k.h < 0.05 || (k.plain && k.w === 1.9 && k.d === 4.4 && k.h === 1.4)) continue; // (roof colour markers, parked cars)

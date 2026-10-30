@@ -1041,25 +1041,23 @@ function schoolLayout(b: Building, rnd: () => number): void {
 
 /**
  * A city high school (tall): five storeys of classrooms and a three-storey gym on a lot smaller than the small
- * school's, a drop-off and staff car park in front, a practice field and two tennis courts behind.
+ * school's, a drop-off and staff car park in front, a sports hall and two hard tennis courts behind (downtown: no
+ * playing field, no lawn, no trees on the lot).
  */
 function tallSchool(b: Building, rnd: () => number): void {
   const brick = ['#b86b4a', '#c9a77c', '#a8553f', '#d4b896'][(rnd() * 4) | 0], f = rnd() < 0.5 ? -1 : 1;
-  b.blocks.push({ u: -f * 14, v: 30, w: 46, d: 20, h: 17.5, color: brick, roof: 'flat', windows: 'bands' });
-  b.blocks.push({ u: -f * 14, v: 30, w: 46.4, d: 20.4, h: 0.8, y0: 17.5, color: '#e3dccb', plain: true });
-  b.blocks.push({ u: f * 24, v: 32, w: 24, d: 20, h: 9, color: '#e3dccb', roof: 'flat', plain: true }); // the gym
+  b.blocks.push({ u: -f * 14, v: 33, w: 46, d: 26, h: 17.5, color: brick, roof: 'flat', windows: 'bands' });
+  b.blocks.push({ u: -f * 14, v: 33, w: 46.4, d: 26.4, h: 0.8, y0: 17.5, color: '#e3dccb', plain: true });
+  b.blocks.push({ u: f * 24, v: 35, w: 24, d: 26, h: 9, color: '#e3dccb', roof: 'flat', plain: true }); // the gym
   b.blocks.push({ u: -f * 14, v: 19, w: 14, d: 2.5, h: 4, color: '#2c5aa0', plain: true }); // entrance canopy
-  b.blocks.push({ u: -f * 12, v: 72, w: 34, d: 40, h: 0.06, color: '#3f9c32', plain: true }); // practice field
-  for (let k = -2; k <= 2; k++) b.blocks.push({ u: -f * 12, v: 72 + k * 7, w: 34, d: 0.3, h: 0.08, color: '#f4f4f0', plain: true });
-  for (const dv of [-9, 9]) { // tennis courts
-    b.blocks.push({ u: f * 24, v: 68 + dv, w: 22, d: 14, h: 0.06, color: '#3d7a5a', plain: true });
-    b.blocks.push({ u: f * 24, v: 68 + dv, w: 0.2, d: 12, h: 1, color: '#f4f4f0', plain: true });
+  b.blocks.push({ u: -f * 14, v: 70, w: 46, d: 30, h: 5, color: brick, roof: 'flat', windows: 'bands' }); // sports hall and auditorium (one tall storey)
+  for (const dv of [-8, 8]) { // tennis courts, hard
+    b.blocks.push({ u: f * 24, v: 70 + dv, w: 22, d: 14, h: 0.06, color: '#4a6a8a', plain: true });
+    b.blocks.push({ u: f * 24, v: 70 + dv, w: 0.2, d: 12, h: 1, color: '#f4f4f0', plain: true });
   }
   const n = b.spaces.length;
   stallRows(b, -38, 38, 1, 18);
   parkCars(b, rnd, n, 0.55);
-  b.trees = [];
-  for (let u = -b.w / 2 + 5; u < b.w / 2 - 4; u += 13) b.trees.push({ u, v: b.d - 3, s: 0.9 + rnd() * 0.3 });
 }
 
 /** A football field ringed by a running track at (su, sv), with `rows` of bleachers on the sides in `sides` (and a press box). */
