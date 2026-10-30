@@ -1091,7 +1091,7 @@ function frame(now: number) {
   drawPlots();
   if (waterMesh.frame(view)) view.invalidate(); // builds the water tiles coming into view, or shows the whole map's from far away
   const far = view.metresPerPixel / detailK > 5; // (lane lines and ground shadows are under a pixel: fewer draws over a big map)
-  if (roads.far(far || low) || lots.far(far || low)) view.invalidate(); // (Low: no lane lines, as from far away)
+  if (roads.far(far, far || low) || lots.far(far, far || low)) view.invalidate(); // (Low: no ground shadows, but the lane lines stay close up)
   if (LAZY && nearView()) view.invalidate();
   if (roads.pump(4) || lots.pump(4)) view.invalidate();
   if (trees.frame({ metresPerPixel: view.metresPerPixel / detailK, groundBounds: () => view.groundBounds() })) view.invalidate(); // plants the tiles coming into view and picks the detail for this zoom

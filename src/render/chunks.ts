@@ -61,6 +61,8 @@ export class ChunkLayer {
   private live = new Map<number, { sig: number; meshes: THREE.Mesh[] }>();
   /** Drawn from far away? Then the near-only slots and the shadows are left out (a 40 km map holds hundreds of chunks). */
   private isFar = false;
+  /** The shadows are left out (from far away, or on Low graphics). */
+  private noShadows = false;
   /** The latest contents, built or not. */
   private parts = new Map<number, ChunkPart>();
   /** Where chunks are built (`want`) and kept once built (`keep`); null: everywhere, all at once (see `frame`). */
@@ -102,12 +104,16 @@ export class ChunkLayer {
     s.radius = radius + Math.hypot(dx, dz) / 2 + 2;
   }
 
-  /** From far away (true) or close up: returns whether that changed anything. */
-  far(far: boolean): boolean {
-    if (far === this.isFar) return false;
-    this.isFar = far;
-    for (const { meshes } of this.live.values()) { for (const m of meshes) this.show(m); this.showLod(meshes); }
-    for (const slot of this.slots) if (slot.shadow) slot.shadow.group.visible = !far;
+  /**
+   * From far away (true) or close up: returns whether that changed anything. `noShadows` leaves the shadows out
+   * close up as well (Low graphics: the lane lines stay, a phone's avenues looked just like streets without them).
+   */
+  far(far: boolean, noShadows = far): boolean {
+    if (far === this.isFar && noShadows === this.noShadows) return false;
+    const was = this.isFar;
+    this.isFar = far; this.noShadows = noShadows;
+    if (far !== was) for (const { meshes } of this.live.values()) { for (const m of meshes) this.show(m); this.showLod(meshes); }
+    for (const slot of this.slots) if (slot.shadow) slot.shadow.group.visible = !noShadows;
     return true;
   }
   private show(m: THREE.Mesh): void {
