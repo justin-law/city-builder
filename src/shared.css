@@ -27,6 +27,9 @@ body.shared #inspector, body.shared #claimBtn, body.shared #help, body.shared #a
 #sw .sw-results b { display: block; font-weight: 600; }
 #sw .sw-results small, #sw .sw-results p { color: var(--sw-muted); font-size: 13px; }
 #sw .sw-results p { margin: 0; padding: 10px 16px; }
+#sw .sw-results button:disabled { cursor: default; opacity: 0.6; }
+#sw .sw-online { display: inline-block; width: 8px; height: 8px; margin-right: 7px; border-radius: 50%; background: #c3c9d2; vertical-align: 1px; }
+#sw .sw-online.on { background: #34a853; }
 
 /* Energy, top right. */
 #sw .sw-energy { position: fixed; top: calc(16px + env(safe-area-inset-top)); right: var(--sw-r); z-index: 30; display: flex; align-items: center; gap: 6px; height: 40px; padding: 0 12px 0 10px; border: 0; border-radius: 20px; background: var(--sw-card); box-shadow: var(--sw-shadow); }

@@ -34,7 +34,9 @@ export type ToServer =
   /** The shared world: report what is at a spot to City Hall (the Report button on a place card). */
   | { type: 'report'; x: number; y: number; note: string }
   /** The shared world: who made what is at a spot, and when (a place card). */
-  | { type: 'place'; x: number; y: number };
+  | { type: 'place'; x: number; y: number }
+  /** The shared world: players whose names hold this text, and where they built (search). */
+  | { type: 'find'; q: string };
 
 export type FromServer =
   /** `map`: the map the shared world is on (world/maps.ts); a server from before maps sends none (the region). */
@@ -46,6 +48,8 @@ export type FromServer =
   | { type: 'energy'; now: number; max: number; next: number }
   /** What is at a spot, for a place card. */
   | { type: 'place'; x: number; y: number; info: PlaceInfo }
+  /** Players whose names hold `q` (the search bar), each with where they built. */
+  | { type: 'found'; q: string; players: FoundPlayer[] }
   /** The token wasn't accepted: sign in again. */
   | { type: 'denied' }
   /**
@@ -109,6 +113,13 @@ export interface PlaceInfo {
   detail?: string;
   history: { name: string; t: string; at: number }[];
 }
+
+/**
+ * A player found by name: how much they made, and where, as the squares of the map (FOUND_CELL metres a side,
+ * by their south-west corner) that hold their work, busiest first.
+ */
+export interface FoundPlayer { id: string; name: string; online: boolean; roads: number; buildings: number; last: number; cells: { x: number; y: number; n: number }[] }
+export const FOUND_CELL = 200;
 
 /** A player's treasury: what is in it, and what comes in and goes out in a real hour. */
 export interface Money { cash: number; hour: Flow }

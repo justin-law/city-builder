@@ -1,4 +1,5 @@
-import type { V2 } from '../net/geometry';
+import { cubicLength, type V2 } from '../net/geometry';
+import type { RSeg } from '../net/network';
 import { centreOf } from '../world/buildings';
 import type { World } from '../world/world';
 import { setZone } from '../world/zoning';
@@ -66,6 +67,31 @@ export function rollbackArea(w: World, box: Box, since: number): Cleanup {
     (by, at) => by[1] >= since && inBox(box, at),
     () => false,
     box);
+}
+
+/**
+ * Where each of these players built: the squares of the map (`cell` metres a side, by their south-west corner)
+ * holding their roads and the buildings they placed, busiest first, with how much of their work is in each.
+ */
+export function madeWhere(w: World, who: Set<string>, cell: number): Map<string, { roads: number; buildings: number; last: number; cells: { x: number; y: number; n: number }[] }> {
+  const acc = new Map<string, { roads: number; buildings: number; last: number; cells: Map<string, { x: number; y: number; n: number }> }>();
+  // (a road counts in every square it runs through, once each)
+  const add = (id: string, ps: V2[], road: boolean, made = 0) => {
+    const a = acc.get(id) ?? acc.set(id, { roads: 0, buildings: 0, last: 0, cells: new Map() }).get(id)!;
+    if (road) a.roads++; else a.buildings++;
+    a.last = Math.max(a.last, made);
+    const seen = new Set<string>();
+    for (const p of ps) {
+      const x = Math.floor(p.x / cell) * cell, y = Math.floor(p.y / cell) * cell, k = `${x},${y}`;
+      if (seen.has(k)) continue;
+      seen.add(k);
+      (a.cells.get(k) ?? a.cells.set(k, { x, y, n: 0 }).get(k)!).n++;
+    }
+  };
+  const along = (s: RSeg) => { const n = Math.max(2, Math.ceil(cubicLength(w.net.cubic(s)) / (cell / 4))); return Array.from({ length: n + 1 }, (_, k) => w.net.pointAt(s, k / n)); };
+  for (const s of w.net.segs.values()) if (s.owner && who.has(s.owner)) add(s.owner, along(s), true, s.made);
+  for (const b of w.buildings.values()) if (b.owner && who.has(b.owner)) add(b.owner, [centreOf(b)], false, b.made);
+  return new Map([...acc].map(([id, a]) => [id, { roads: a.roads, buildings: a.buildings, last: a.last, cells: [...a.cells.values()].sort((p, q) => q.n - p.n) }]));
 }
 
 /** What one player has made, for the moderator: how much, where it starts and when. */

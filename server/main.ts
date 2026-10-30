@@ -53,11 +53,11 @@ import { centreOf, type Building, type BuildingKind } from '../src/world/buildin
 import { ZONING_RULES } from '../src/world/rules';
 import { ONLINE_UNLOCKS } from '../src/world/unlocks';
 import { ENERGY, energyCost, ownsBuilding } from '../src/online/shared';
-import { madeBy, rollbackArea, undoPlayer, type Cleanup } from '../src/online/rollback';
+import { madeBy, madeWhere, rollbackArea, undoPlayer, type Cleanup } from '../src/online/rollback';
 import { drawingSuspect } from '../src/online/moderation';
 import { Moderation } from './moderation';
 import { KINDS } from '../src/world/buildings';
-import type { PlaceInfo } from '../src/online/protocol';
+import { FOUND_CELL, type FoundPlayer, type PlaceInfo } from '../src/online/protocol';
 
 const PORT = Number(process.env.PORT ?? 8787);
 /**
@@ -185,6 +185,8 @@ interface Client {
   guest: boolean; ip: string; device: string;
   /** The energy bar as last sent (to send it again only when it changes). */
   energySent: string;
+  /** When this player last searched for players (a limit). */
+  foundAt: number;
 }
 /** Each player's energy bar: points, as of when (real time). It fills by a point every ENERGY.refillMs, up to its size. */
 const energies = new Map<string, { pts: number; at: number }>();
@@ -871,6 +873,21 @@ function whereOf(cmd: import('../src/online/commands').Command): { x: number; y:
   return null;
 }
 
+/**
+ * Players whose names hold q (accounts, guests, and players from before accounts), with where they built:
+ * those who built anything first, the busiest builders first. At most six.
+ */
+function findPlayers(q: string): FoundPlayer[] {
+  const lq = q.toLowerCase(), on = online(), hits = new Map<string, string>();
+  for (const a of accounts.list()) if (!a.banned && a.name.toLowerCase().includes(lq)) hits.set(a.id, a.name);
+  for (const [id, n] of names) if (!hits.has(id) && n.toLowerCase().includes(lq)) hits.set(id, n);
+  const where = madeWhere(world, new Set(hits.keys()), FOUND_CELL);
+  return [...hits].map(([id, name]) => {
+    const w = where.get(id);
+    return { id, name, online: on.has(id), roads: w?.roads ?? 0, buildings: w?.buildings ?? 0, last: w?.last ?? 0, cells: (w?.cells ?? []).slice(0, 300) };
+  }).sort((a, b) => Number(b.cells.length > 0) - Number(a.cells.length > 0) || Number(b.online) - Number(a.online) || b.roads + b.buildings - a.roads - a.buildings).slice(0, 6);
+}
+
 /** A place card: what is at (x, y), who made it and when, and the last edits round it. */
 function placeInfo(x: number, y: number, me: string): PlaceInfo {
   const p = { x, y }, history = moderation.history(p, 60, 6).map((a) => ({ name: nameOf(a.who), t: a.t, at: a.at }));
@@ -904,7 +921,7 @@ wss.on('connection', (ws, req) => {
       moderation.saw(who.id, ip, device);
       if (who.banned || moderation.bannedFrom(ip, device)) { ws.send(JSON.stringify({ type: 'banned', why: who.banned?.why ?? 'This device or network is banned from the shared world.' } satisfies FromServer)); ws.close(); return; }
       names.set(who.id, who.name);
-      c = { ws, id: who.id, known: new Set(), view: null, deals: '[]', streaming: false, standing: new Map(), netRev: -1, plotsKey: '\u0000', stale: false, chunks: new Set(), areaKey: '', bytes: 0, guest: who.guest, ip, device, energySent: '' };
+      c = { ws, id: who.id, known: new Set(), view: null, deals: '[]', streaming: false, standing: new Map(), netRev: -1, plotsKey: '\u0000', stale: false, chunks: new Set(), areaKey: '', bytes: 0, guest: who.guest, ip, device, energySent: '', foundAt: 0 };
       clients.add(c);
       send(c, { type: 'welcome', you: who.id, name: who.name, players: playerList(), map: mapId(), ...(SHARED ? { rules: 'shared' as const, guest: who.guest } : {}) });
       sendEnergy(c);
@@ -940,6 +957,11 @@ wss.on('connection', (ws, req) => {
     } else if (m.type === 'place') {
       if (![m.x, m.y].every(Number.isFinite)) return;
       send(c, { type: 'place', x: m.x, y: m.y, info: placeInfo(m.x, m.y, c.id) });
+    } else if (m.type === 'find') {
+      const q = String(m.q ?? '').trim().slice(0, 40);
+      if (q.length < 2 || Date.now() - c.foundAt < 250) return; // (a search as you type: at most four a second)
+      c.foundAt = Date.now();
+      send(c, { type: 'found', q, players: findPlayers(q) });
     } else if (m.type === 'cmd') {
       plots.as(c.id);
       // The shared world: each edit takes energy (shared.ts, energyCost), and the shared world does only so much.

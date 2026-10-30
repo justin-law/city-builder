@@ -1,6 +1,7 @@
 import type { V2 } from '../net/geometry';
 import type { Command } from '../online/commands';
-import type { FromServer, PlaceInfo, ToServer } from '../online/protocol';
+import { FOUND_CELL, type FoundPlayer, type FromServer, type PlaceInfo, type ToServer } from '../online/protocol';
+import { Highlight } from '../render/highlight';
 import type { Tools } from '../input/tools';
 import { PITCH_MIN, type View } from '../render/view';
 import { KINDS, centreOf } from '../world/buildings';
@@ -98,6 +99,10 @@ export class SharedShell {
   /** The spot the card is about. */
   private cardAt: V2 | null = null;
   private activeTool: string | null = null;
+  /** Players the server found for what is in the search bar (and the text it was found for). */
+  private found: { q: string; players: FoundPlayer[] } = { q: '', players: [] };
+  /** The search result shown on the map: a player's builds, or a ring round a place. */
+  private readonly highlight: Highlight;
   /** The Build menu's categories, and the one open in it (null: the front page). */
   private cats = buildCategories();
   private buildCat: string | null = null;
@@ -111,6 +116,7 @@ export class SharedShell {
     document.body.classList.add('shared');
     d.tools.freeCamera = true;
     d.view.pitchMax = FLAT;
+    this.highlight = new Highlight(d.view.scene);
     const r = this.root;
     r.id = 'sw';
     r.innerHTML = `
@@ -216,11 +222,18 @@ export class SharedShell {
     const form = $<HTMLFormElement>('.sw-search');
     this.input.addEventListener('input', () => this.search());
     this.input.addEventListener('focus', () => this.search());
-    form.addEventListener('submit', (e) => { e.preventDefault(); this.results.querySelector<HTMLElement>('[data-x]')?.click(); });
+    form.addEventListener('submit', (e) => { e.preventDefault(); this.results.querySelector<HTMLElement>('[data-x], [data-player]')?.click(); });
     this.results.addEventListener('click', (e) => {
-      const b = (e.target as HTMLElement).closest<HTMLElement>('[data-x]');
+      const b = (e.target as HTMLElement).closest<HTMLElement>('[data-x], [data-player]');
       if (!b) return;
-      this.fly({ x: Number(b.dataset.x), y: Number(b.dataset.y) });
+      if (b.dataset.player) this.showPlayer(b.dataset.player);
+      else {
+        const p = { x: Number(b.dataset.x), y: Number(b.dataset.y) };
+        this.highlight.ring(p, 45);
+        d.view.invalidate();
+        this.fly(p);
+        this.input.value = b.querySelector('b')?.textContent ?? this.input.value;
+      }
       this.results.classList.add('hidden');
       this.input.blur();
     });
@@ -289,6 +302,12 @@ export class SharedShell {
   handle(m: FromServer): boolean {
     if (m.type === 'energy') { this.energy = { now: m.now, max: m.max, next: m.next, at: performance.now() }; this.drawEnergy(); return true; }
     if (m.type === 'place') { if (this.cardAt && Math.hypot(this.cardAt.x - m.x, this.cardAt.y - m.y) < 1) this.showCard(m.info); return true; }
+    if (m.type === 'found') {
+      if (m.q.toLowerCase() !== this.input.value.trim().toLowerCase()) return true; // (typed on since)
+      this.found = { q: m.q.toLowerCase(), players: m.players };
+      if (document.activeElement === this.input) this.search(false);
+      return true;
+    }
     if (m.type === 'result' && this.placing) {
       // (the blueprint's answer: built, so it is done with; or not, and it stays to be changed)
       this.placing = false;
@@ -496,9 +515,19 @@ export class SharedShell {
 
   // ------------------------------------------------------------ search
 
-  /** Places matching what is typed: a spot (x, y), downtown, businesses and landmarks the browser has loaded. */
-  private search(): void {
+  /**
+   * What matches what is typed: players by name (the server looks them up: picking one shows what they built), a
+   * spot (x, y), downtown, and businesses and landmarks the browser has loaded. `ask`: ask the server about players.
+   */
+  private search(ask = true): void {
     const q = this.input.value.trim().toLowerCase(), out: { name: string; sub: string; p: V2 }[] = [];
+    if (!q) { this.highlight.clear(); this.d.view.invalidate(); }
+    if (ask && q.length >= 2 && q !== this.found.q) this.d.send({ type: 'find', q });
+    const players = q.length >= 2 && this.found.q === q ? this.found.players : [];
+    const people = players.map((p) => {
+      const made = p.roads + p.buildings ? `${p.roads} road${p.roads === 1 ? '' : 's'}${p.buildings ? `, ${p.buildings} building${p.buildings === 1 ? '' : 's'}` : ''}` : 'Nothing built yet';
+      return `<button type="button" data-player="${esc(p.id)}"${p.cells.length ? '' : ' disabled'}><b><i class="sw-online${p.online ? ' on' : ''}"></i>${esc(p.name)}</b><small>Player · ${made}${p.last ? ` · last built ${ago(p.last)}` : ''}</small></button>`;
+    }).join('');
     const xy = /^(-?\d+(?:\.\d+)?)\s*[, ]\s*(-?\d+(?:\.\d+)?)$/.exec(q);
     if (xy) out.push({ name: `${xy[1]}, ${xy[2]}`, sub: 'Go to this spot', p: { x: Number(xy[1]), y: Number(xy[2]) } });
     if (!q || 'downtown'.includes(q)) out.push({ name: 'Downtown', sub: 'Where the city began', p: DOWNTOWN });
@@ -514,8 +543,23 @@ export class SharedShell {
       }
       out.push(...found.sort((a, b) => a.d - b.d).slice(0, 7));
     }
-    this.results.innerHTML = out.length ? out.map((o) => `<button type="button" data-x="${o.p.x}" data-y="${o.p.y}"><b>${esc(o.name)}</b><small>${esc(o.sub)}</small></button>`).join('') : q ? '<p>Nothing by that name nearby. Try a business, a landmark (hospital, stadium), or x, y.</p>' : '';
+    this.results.innerHTML = out.length || people ? people + out.map((o) => `<button type="button" data-x="${o.p.x}" data-y="${o.p.y}"><b>${esc(o.name)}</b><small>${esc(o.sub)}</small></button>`).join('') : q ? '<p>Nothing by that name nearby. Try a player, a business, a landmark (hospital, stadium), or x, y.</p>' : '';
     this.results.classList.toggle('hidden', !this.results.innerHTML);
+  }
+
+  /** A player picked in search: light up the squares they built in, and bring them all into view. */
+  private showPlayer(id: string): void {
+    const p = this.found.players.find((x) => x.id === id);
+    if (!p || !p.cells.length) return;
+    this.highlight.cells(p.cells, FOUND_CELL);
+    this.input.value = p.name;
+    // (into view: every square, unless they are spread over the map; then the busiest stretch of it)
+    const box = (cs: V2[]) => cs.reduce((b, c) => ({ x0: Math.min(b.x0, c.x), y0: Math.min(b.y0, c.y), x1: Math.max(b.x1, c.x + FOUND_CELL), y1: Math.max(b.y1, c.y + FOUND_CELL) }), { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity });
+    let b = box(p.cells);
+    if (Math.max(b.x1 - b.x0, b.y1 - b.y0) > 6000) { const top = p.cells[0]; b = box(p.cells.filter((c) => Math.hypot(c.x - top.x, c.y - top.y) < 2500)); }
+    const el = this.d.view.renderer.domElement, aspect = el.clientWidth && el.clientHeight ? el.clientWidth / el.clientHeight : 1.5;
+    this.fly({ x: (b.x0 + b.x1) / 2, y: (b.y0 + b.y1) / 2 }, Math.min(6000, Math.max(180, 0.6 * Math.max(b.y1 - b.y0, (b.x1 - b.x0) / aspect))));
+    this.d.message(`What ${p.name} built: ${p.roads} road${p.roads === 1 ? '' : 's'}${p.buildings ? ` and ${p.buildings} building${p.buildings === 1 ? '' : 's'}` : ''}, in blue. Clear the search to hide it.`);
   }
 
   /** Go to a spot, close in. */

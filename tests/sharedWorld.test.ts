@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { straight } from '../src/net/geometry';
 import { applyCommand, type Command } from '../src/online/commands';
 import { badName, drawingSuspect } from '../src/online/moderation';
-import { rollbackArea, undoPlayer } from '../src/online/rollback';
+import { madeWhere, rollbackArea, undoPlayer } from '../src/online/rollback';
 import { ENERGY, energyCost, ownsBuilding } from '../src/online/shared';
 import { buildRegion } from '../src/world/region';
 import { World } from '../src/world/world';
@@ -121,6 +121,22 @@ describe('the shared world', () => {
     expect(back.roads).toBeGreaterThan(0);
     expect([...w.net.segs.values()].filter((sg) => sg.owner === 'ann').length).toBeLessThan(segs);
     expect(w.net.nearestSeg({ x: -3750, y: 50 }, 4)?.seg.owner).toBe('ann');
+  });
+
+  it('says where a player built, square by square, busiest first (search)', () => {
+    const w = sharedWorld();
+    run(w, 'ann', road(-3750, 0, -3750, 300));
+    run(w, 'ann', road(-3750, 300, -3450, 300));
+    run(w, 'ann', { t: 'place', kind: 'park', p: { x: -3725, y: 150 } });
+    run(w, 'bob', road(3000, 3000, 3200, 3000));
+    const where = madeWhere(w, new Set(['ann', 'carol']), 200);
+    expect(where.has('carol')).toBe(false); // (built nothing)
+    const ann = where.get('ann')!;
+    expect(ann.roads).toBeGreaterThanOrEqual(2);
+    expect(ann.buildings).toBe(1);
+    expect(ann.cells.every((c) => c.x % 200 === 0 && c.y % 200 === 0)).toBe(true);
+    expect(ann.cells.every((c) => c.x < -3000)).toBe(true); // (none of Bob's)
+    expect(ann.cells[0].n).toBeGreaterThanOrEqual(ann.cells[ann.cells.length - 1].n);
   });
 
   it('flags a drawing: many short roads with loose ends, close together', () => {
