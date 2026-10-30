@@ -229,7 +229,7 @@ export async function joinRegion(g: Game): Promise<void> {
       } else if (m.type === 'deals') {
         if (m.deals.length > world.growth.deals.length) hud.news('A corporation has an offer for you.');
         world.growth.deals = m.deals;
-      } else if (m.type === 'result') hud.onMessage(m.text, !m.ok);
+      } else if (m.type === 'result') { hud.onMessage(m.text, !m.ok); if (!m.ok) tools.roadRefused(); }
       else if (m.type === 'news') hud.news(m.text);
       else if (m.type === 'players' || m.type === 'welcome') {
         if (m.type === 'welcome') {

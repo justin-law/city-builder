@@ -194,6 +194,13 @@ export class View {
     return { x: hit.x, y: -hit.z };
   }
 
+  /** Screen position (client pixels) of the point p at `height`: the inverse of pick. */
+  toScreen(p: V2, height = 0): { x: number; y: number } {
+    const r = this.renderer.domElement.getBoundingClientRect();
+    const v = new THREE.Vector3(p.x, height, -p.y).project(this.camera);
+    return { x: r.left + ((v.x + 1) / 2) * r.width, y: r.top + ((1 - v.y) / 2) * r.height };
+  }
+
   /** Pan by a screen-space delta in pixels. */
   pan(dx: number, dy: number): void {
     const h = this.hostH || 1;

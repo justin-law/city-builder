@@ -32,6 +32,7 @@ import type { View } from '../render/view';
 import { keyPan, keyTilt, PAN_KEYS, typingIn } from './keyPan';
 import { snapToRef } from './parallelSnap';
 import { FINGER_PX, fingerTarget, type TapAim } from './fingerTap';
+import { edgeVelocity, mapFrame, pieceEnd, type Frame } from './roadEdge';
 
 /** What P says as it steps through the graphics levels (see View.graphics). */
 const GRAPHICS_SAY = { high: 'Graphics: high (sharp, smooth edges)', medium: 'Graphics: medium (screen resolution)', low: 'Graphics: low (fastest: no shadows, plain scenery)' } as const;
@@ -205,6 +206,7 @@ export class Tools {
     this.tool = t;
     this.givingUp = -1;
     this.pts = [];
+    this.roadTail = null;
     if (t !== 'road') this.curve = false;
     // (each brush has sizes of its own: a hill is wider than the smallest fill, so the tray never shows a size the tool won't use)
     if (isBrush(t)) { const lim = t === 'district' ? DISTRICT_BRUSH : isHillTool(t) ? HILLS : t === 'plant' ? FOLIAGE : TERRAIN; this.brush = Math.max(lim.minR, Math.min(lim.maxR, this.brush)); }
@@ -646,6 +648,10 @@ export class Tools {
       this.refresh();
     } else { // a second finger arrived: whatever the first was doing (a stroke of zoning, a road point, a press and hold, a box) is off
       if (this.box) { this.box = null; this.drawBox(); }
+      // (a road the first finger had begun: not drawn, but its start stays marked to carry on from once the map has moved)
+      if (this.roadDrag && this.pts.length) this.roadTail = { ...this.pts[0] };
+      if (this.roadFrom || this.roadDrag) { this.roadFrom = null; this.roadDrag = false; if (!this.curve) this.pts = []; }
+      this.stopEdge();
       if (this.drag) this.drag.moved = true;
       this.zonePainted = 0;
       this.twist = 0;
@@ -791,6 +797,91 @@ export class Tools {
   /** Where the press that may become a dragged road began, and whether it has become one. */
   private roadFrom: V2 | null = null;
   private roadDrag = false;
+  /**
+   * Fingers draw a road per drag, so where the last one ended (or a tapped start) stays marked: a drag that
+   * starts on the mark carries the road on from there, a drag anywhere else moves the map (to bring the next
+   * stretch into view), and a tap moves the mark, to start a new road there. Before the first road, a drag draws.
+   * (A mouse chains roads by clicking instead.)
+   */
+  private roadTail: V2 | null = null;
+  /**
+   * The longest road built at a time (the shared world's limit), or null for no limit. A finger's stroke longer
+   * than this is built in pieces as it goes (roadEdge.ts).
+   */
+  roadPieceMax: number | null = null;
+  /** A piece of the stroke couldn't be built: stop trying until the finger lifts. */
+  private pieceStuck = false;
+  /** Online: where the last road sent to the server began (the server's answer comes later: see roadRefused). */
+  private sentFrom: V2 | null = null;
+
+  /**
+   * Online, the server turned down a command. If it was the road just drawn, it ends where it began: a finger
+   * still drawing carries on from there, and after a lift the blue dot goes back there.
+   */
+  roadRefused(): void {
+    if (this.tool !== 'road' || !this.sentFrom) return;
+    if (this.roadDrag) { this.pieceStuck = true; if (this.pts.length === 1) this.pts = [{ ...this.sentFrom }]; }
+    else if (this.roadTail) this.roadTail = { ...this.sentFrom };
+    this.sentFrom = null;
+    this.refresh();
+  }
+  /** A finger drawing a road near the edge of the map scrolls it (roadEdge.ts): where it is, and since when. */
+  private fingerEdge: { x: number; y: number; frame: Frame; since: number; last: number; raf: number } | null = null;
+
+  /** How many metres `px` screen pixels span, around the middle of the map. */
+  private metresPerPx(px: number): number {
+    const r = this.view.renderer.domElement.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2;
+    const a = this.view.pick(x, y, 0), b = this.view.pick(x + px, y, 0);
+    return a && b ? Math.hypot(b.x - a.x, b.y - a.y) : px;
+  }
+
+  /** Is the finger at (x, y) on the end of the road last drawn? (Half again a fingertip of slack: it is a target to aim for.) */
+  private onTail(x: number, y: number): boolean {
+    if (!this.roadTail) return false;
+    const s = this.view.toScreen(this.roadTail, Math.max(0, this.level) * LEVEL_H);
+    return Math.hypot(s.x - x, s.y - y) <= FINGER_PX * 1.6;
+  }
+
+  /** A finger drawing a road is at (x, y): near an edge of the map, keep it moving that way. */
+  private edgeScroll(x: number, y: number): void {
+    const e = (this.fingerEdge ??= { x, y, frame: mapFrame(this.view.renderer.domElement), since: 0, last: 0, raf: 0 });
+    e.x = x; e.y = y;
+    if (!e.raf) e.raf = requestAnimationFrame(this.fingerEdgeTick);
+  }
+
+  private fingerEdgeTick = (now: number): void => {
+    const e = this.fingerEdge;
+    if (!e) return;
+    e.raf = 0;
+    if (!this.roadDrag) { this.fingerEdge = null; return; }
+    const near = edgeVelocity(e.x, e.y, e.frame, 1);
+    if (!near.vx && !near.vy) { e.since = 0; e.last = 0; return; } // (away from the edges: the next move of the finger looks again)
+    if (!e.since) e.since = now;
+    const v = edgeVelocity(e.x, e.y, e.frame, (now - e.since) / 1000);
+    const dt = e.last ? Math.min(0.05, (now - e.last) / 1000) : 1 / 60;
+    e.last = now;
+    this.view.pan(-v.vx * dt, -v.vy * dt);
+    this.mouse = this.pickWorld(e.x, e.y);
+    this.buildPieces();
+    this.refresh();
+    e.raf = requestAnimationFrame(this.fingerEdgeTick);
+  };
+
+  private stopEdge(): void {
+    if (this.fingerEdge?.raf) cancelAnimationFrame(this.fingerEdge.raf);
+    this.fingerEdge = null;
+  }
+
+  /** A finger's stroke has run as long as a road may be: build that much, and carry on drawing from its end. */
+  private buildPieces(): void {
+    if (!this.roadPieceMax || this.pieceStuck || this.curve || !this.mouse) return;
+    for (let i = 0; i < 4 && this.pts.length === 1; i++) {
+      const from = this.pts[0], end = pieceEnd(from, this.mouse, this.roadPieceMax);
+      if (!end) return;
+      this.click(end);
+      if (this.pts.length !== 1 || (this.pts[0].x === from.x && this.pts[0].y === from.y)) { this.pieceStuck = true; return; } // (refused: the message says why)
+    }
+  }
 
   private onDown = (e: PointerEvent) => {
     if (this.twoFingers(e, 'down')) return;
@@ -815,6 +906,15 @@ export class Tools {
     // Roads are drawn by pressing where they start, dragging, and letting go where they end.
     this.roadFrom = this.tool === 'road' && !this.curve && e.button === 0 && e.target === this.view.renderer.domElement && !(e.pointerType === 'touch' && this.touchMode === 'move') ? this.pickWorld(e.clientX, e.clientY) : null;
     this.roadDrag = false;
+    this.pieceStuck = false;
+    this.stopEdge();
+    if (this.roadFrom && e.pointerType === 'touch') {
+      // (a finger on the end of the last road carries it on; with a road under way, a finger anywhere else moves
+      // the map, so the next stretch can be brought into view without drawing a stray road: a tap starts a new one)
+      if (this.onTail(e.clientX, e.clientY)) this.roadFrom = { ...this.roadTail! };
+      else if (this.roadTail) this.roadFrom = null;
+      if (!this.curve) this.pts = [];
+    }
     if (this.tool === 'zone' && e.button === 0 && e.target === this.view.renderer.domElement) {
       this.zonePainted = 0;
       const p = this.view.pick(e.clientX, e.clientY, 0);
@@ -850,7 +950,8 @@ export class Tools {
       // inspecting or in Move mode; in Build mode it aims the tool instead (see touchMode).
       // (with a mouse, a tool that is used by clicking (a building, a junction control, the bulldozer...) moves the map when dragged too:
       // only the tools that draw or paint as they are dragged keep the left button to themselves)
-      const panning = this.drag.button === 1 || this.drag.button === 2 || (this.drag.button === 0 && (this.tool === 'inspect' || (!!this.drag.touch && this.touchMode === 'move') || (!this.drag.touch && !DRAG_DRAWS.includes(this.tool))));
+      const panning = this.drag.button === 1 || this.drag.button === 2 || (this.drag.button === 0 && (this.tool === 'inspect' || (!!this.drag.touch && this.touchMode === 'move') || (!this.drag.touch && !DRAG_DRAWS.includes(this.tool))
+        || (!!this.drag.touch && this.tool === 'road' && !this.roadFrom && !!this.roadTail && !this.curve))); // (a finger off the blue dot, with a road under way: see onDown)
       if (panning && (this.drag.moved || Math.hypot(dx, dy) > (this.drag.touch ? 9 : 4))) {
         this.drag.moved = true;
         this.view.pan(dx, dy);
@@ -865,6 +966,7 @@ export class Tools {
     }
     if (e.target !== this.view.renderer.domElement && !this.drag) return;
     this.mouse = this.pickWorld(e.clientX, e.clientY);
+    if (this.roadDrag && this.drag?.touch) { this.buildPieces(); this.edgeScroll(e.clientX, e.clientY); }
     const painting = this.drag && this.drag.button === 0 && this.mouse && !(this.drag.touch && this.touchMode === 'move');
     if (painting && this.tool === 'zone') { this.drag!.moved = true; this.paintZone(this.mouse!); }
     if (painting && (isBrush(this.tool))) { this.drag!.moved = true; this.paintTerrain(this.mouse!); }
@@ -899,8 +1001,11 @@ export class Tools {
     }
     if (this.roadDrag) { // letting go finishes the road (each drag is a road of its own)
       this.roadDrag = false;
+      this.stopEdge();
       const p = this.pickWorld(e.clientX, e.clientY);
       if (p && this.pts.length) this.click(p);
+      // (a finger's road ends here, marked, for the next drag to carry on from; if it couldn't be built, its start is)
+      if (d?.touch && this.pts.length) this.roadTail = { ...this.pts[0] };
       this.pts = [];
       this.refresh();
       return;
@@ -911,6 +1016,11 @@ export class Tools {
     if (d.button === 2) { this.cancel(); return; } // a right-click: stop drawing, or with nothing drawn, put the tool down
     if (d.button !== 0) return;
     const p = this.pickWorld(e.clientX, e.clientY);
+    if (p && d.touch && this.tool === 'road' && !this.curve) { // (a finger's tap: where the next road starts, marked, rather than an unseen first point)
+      if (!this.onTail(e.clientX, e.clientY)) this.roadTail = this.snap(p);
+      this.refresh();
+      return;
+    }
     if (p) this.click(d.touch ? this.fingerPoint(p, e.clientX, e.clientY) : p);
   };
 
@@ -1458,6 +1568,7 @@ export class Tools {
         if (cubicLength(c) < 1) return;
         if (this.draftErr) { this.ev.onMessage(this.draftErr, true); return; }
         send({ t: 'road', c, type: this.roadType, level: this.level, bridge: this.bridge, single: this.single || this.oneWayRoad, ...(this.decks > 1 ? { decks: this.decks } : {}) });
+        this.sentFrom = { x: c.p0.x, y: c.p0.y };
         this.pts = [{ x: c.p3.x, y: c.p3.y }]; // keep drawing from the end
         return;
       }
@@ -1618,6 +1729,7 @@ export class Tools {
       if (hit) this.ribbon(w.net.cubic(hit.seg), w.net.halfWidth(hit.seg) * 2 + 2, 0, HILITE, hit.seg);
       return;
     }
+    if (this.tool === 'road' && this.roadTail && !this.pts.length) this.marker(this.roadTail, Math.max(0, this.level) * LEVEL_H, GOOD, Math.max(3, this.metresPerPx(FINGER_PX * 0.6)));
     const p = this.mouse;
     if (!p) return;
     if (this.tool === 'road') {

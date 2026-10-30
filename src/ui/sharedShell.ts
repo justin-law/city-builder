@@ -10,7 +10,7 @@ import type { World } from '../world/world';
 import { layerThumb } from './layerThumbs';
 import { BULLDOZE, buildCategories, categoryGrid, fillPictures, itemList, type BuildItem } from './buildMenu';
 import type { Blueprint } from './blueprint';
-import { blueprintPiece } from '../online/shared';
+import { SHARED_MAX_ROAD, blueprintPiece } from '../online/shared';
 
 /**
  * The shared world's screen, laid out like a map app: the map fills it, with a search bar on top, an energy
@@ -20,6 +20,12 @@ import { blueprintPiece } from '../online/shared';
  * The address bar holds the spot (/@x,y,zz, and the heading and tilt once turned: see spotFromUrl), so a
  * place can be shared as a link.
  */
+
+/**
+ * A road drawn with a finger (Tools.roadTail, input/roadEdge.ts): it scrolls the map near an edge, builds a long
+ * stroke in pieces, and carries on from the blue dot where the last one ended; between roads a finger moves the map.
+ */
+const FINGER_ROAD_HINT = 'Drag to draw. Drag the blue dot to carry on, elsewhere to move. Tap to start anew.';
 
 /** Map-app zoom (bigger is closer) from the view's half-height in metres, and back. */
 export const zoomLevel = (zoom: number) => Math.round((26 - Math.log2(zoom)) * 100) / 100;
@@ -115,6 +121,7 @@ export class SharedShell {
   constructor(private readonly d: ShellDeps) {
     document.body.classList.add('shared');
     d.tools.freeCamera = true;
+    d.tools.roadPieceMax = SHARED_MAX_ROAD;
     d.view.pitchMax = FLAT;
     this.highlight = new Highlight(d.view.scene);
     const r = this.root;
@@ -437,7 +444,7 @@ export class SharedShell {
     this.activeTool = id;
     this.hideSheet();
     this.toolbar.classList.remove('hidden');
-    this.toolbar.querySelector('.sw-hint')!.textContent = `${t.label}: ${t.hint}`;
+    this.toolbar.querySelector('.sw-hint')!.textContent = `${t.label}: ${t.road && matchMedia('(pointer: coarse)').matches ? FINGER_ROAD_HINT : t.hint}`;
     this.markTool();
     this.hideCard();
   }
