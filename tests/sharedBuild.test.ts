@@ -72,19 +72,82 @@ describe('building in the shared world', () => {
     const v = sharedWorld();
     expect(run(v, 'ann', road(-3750, -200, -3750, 180)).ok).toBe(true);
     expect(run(v, 'ann', { t: 'place', kind: 'stadium', p: { x: -3650, y: 0 } }).ok).toBe(true);
-    // (not on top of something already there)
+    // (not on top of something already there: a house tapped onto the tower stands beside it, and the tower stays)
     const tower = [...w.buildings.values()].find((o) => o.kind === 'tower' && o.owner === 'ann')!;
-    expect(run(w, 'bob', { t: 'place', kind: 'house', p: centreOf(tower) }).ok).toBe(false);
+    if (run(w, 'bob', { t: 'place', kind: 'house', p: centreOf(tower) }).ok) {
+      const house = [...w.buildings.values()].find((o) => o.kind === 'house' && o.owner === 'bob')!;
+      expect(Math.hypot(centreOf(house).x - centreOf(tower).x, centreOf(house).y - centreOf(tower).y)).toBeGreaterThan(tower.w / 2);
+    }
+    expect(w.buildings.get(tower.id)).toBe(tower);
   });
 
-  it('still refuses the transit terminals', () => {
+  it('slides a big lot along the street when a tap by a junction would run it into the cross street', () => {
+    const w = sharedWorld();
+    expect(run(w, 'ann', road(-3750, -200, -3750, 180)).ok).toBe(true);
+    // (there is an old road along y = 0: a stadium centred on a tap at x + 60 used to overlap this street)
+    const r = run(w, 'ann', { t: 'place', kind: 'stadium', p: { x: -3690, y: 0 } });
+    expect(r.ok, r.text).toBe(true);
+  });
+
+  it('places the terminals: a rail yard and an airport', () => {
+    for (const kind of ['railyard', 'airport'] as BuildingKind[]) {
+      const w = sharedWorld();
+      // (out in open country: an airport is 520 m by 300)
+      expect(run(w, 'ann', road(-3950, -1500, -3550, -1500)).ok).toBe(true);
+      const r = run(w, 'ann', { t: 'place', kind, p: { x: -3750, y: kind === 'airport' ? -1300 : -1440 } });
+      expect(r.ok, `${kind}: ${r.text}`).toBe(true);
+      const b = [...w.buildings.values()].find((o) => o.kind === kind && o.owner === 'ann')!;
+      expect(run(w, 'bob', { t: 'bulldoze', p: centreOf(b) }).ok).toBe(false);
+    }
+    expect(energyCost({ t: 'place', kind: 'airport', p: { x: 0, y: 0 } })).toBe(20);
+    expect(energyCost({ t: 'place', kind: 'seaport', p: { x: 0, y: 0 } })).toBe(15);
+  });
+
+  it('builds stroads and highways, a highway on the ground or a level up', () => {
+    const w = sharedWorld();
+    const hw = (x: number, level: number): Command => ({ t: 'road', c: straight({ x, y: -200 }, { x, y: 180 }), type: 'highway', level, bridge: 'auto' });
+    expect(run(w, 'ann', { ...road(-3750, -200, -3750, 180), type: 'stroad' } as Command).ok).toBe(true);
+    expect(run(w, 'ann', hw(-3550, 1)).ok).toBe(true);
+    expect(run(w, 'ann', hw(-3400, 0)).ok).toBe(true);
+    expect(run(w, 'ann', hw(-3250, 2)).ok).toBe(false);
+  });
+
+  it('opens tram, subway and railway lines; only their owner changes them', () => {
+    const w = sharedWorld();
+    run(w, 'ann', road(-3750, -200, -3750, 180));
+    const stops = [{ x: -3750, y: -150 }, { x: -3750, y: 150 }];
+    const tram = run(w, 'ann', { t: 'route', stops, tram: true });
+    expect(tram.ok, tram.text).toBe(true);
+    const sub = run(w, 'ann', { t: 'route', stops: [{ x: -3720, y: -150 }, { x: -3720, y: 150 }], metro: true });
+    expect(sub.ok, sub.text).toBe(true);
+    const rail = run(w, 'ann', { t: 'route', stops: [{ x: -3700, y: -170 }, { x: -3700, y: 170 }], rail: true });
+    expect(rail.ok, rail.text).toBe(true);
+    expect(w.routes.filter((r) => r.owner === 'ann').map((r) => [!!r.tram, !!r.metro, !!r.rail])).toEqual([[true, false, false], [false, true, false], [false, true, true]]);
+    const line = w.routes.find((r) => r.owner === 'ann' && r.rail)!;
+    expect(run(w, 'bob', { t: 'bus', route: line.id, act: 'delete' }).ok).toBe(false);
+    expect(run(w, 'ann', { t: 'bus', route: line.id, act: 'delete' }).ok).toBe(true);
+    expect(energyCost({ t: 'route', stops, tram: true })).toBe(3);
+    expect(energyCost({ t: 'route', stops: [...stops, ...stops], metro: true })).toBe(8);
+  });
+
+  it('subdivides a street: the houses are the player\'s, and only theirs to bulldoze', () => {
     const w = sharedWorld();
     run(w, 'ann', road(-3750, 0, -3750, 300));
-    for (const kind of ['airport', 'seaport', 'railyard'] as BuildingKind[]) {
-      expect(SHARED_PLACE).not.toContain(kind);
-      expect(energyCost({ t: 'place', kind, p: { x: -3710, y: 150 } })).toBeNull();
-      expect(run(w, 'ann', { t: 'place', kind, p: { x: -3710, y: 150 } }).ok).toBe(false);
-    }
+    const r = run(w, 'ann', { t: 'subdivide', p: { x: -3750, y: 150 } });
+    expect(r.ok, r.text).toBe(true);
+    const houses = [...w.buildings.values()].filter((b) => b.kind === 'house' && b.owner === 'ann');
+    expect(houses.length).toBeGreaterThan(4);
+    expect(energyCost({ t: 'subdivide', p: { x: 0, y: 0 } })).toBe(3);
+    expect(run(w, 'bob', { t: 'bulldoze', p: centreOf(houses[0]) }).ok).toBe(false);
+    expect(run(w, 'ann', { t: 'bulldoze', p: centreOf(houses[0]) }).ok).toBe(true);
+    // Bob's street beside it: he may not subdivide sides Ann zoned.
+    expect(run(w, 'bob', { t: 'subdivide', p: { x: -3750, y: 150 } }).ok).toBe(false);
+  });
+
+  it('greys out nothing in the Build menu', async () => {
+    const { buildCategories } = await import('../src/ui/buildMenu');
+    const dimmed = buildCategories().flatMap((c) => c.items.filter((i) => !i.allowed).map((i) => i.id));
+    expect(dimmed).toEqual([]);
   });
 
   it('charges more energy for bigger places', () => {

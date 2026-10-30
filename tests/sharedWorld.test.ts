@@ -64,7 +64,7 @@ describe('the shared world', () => {
   it('keeps hand-placed buildings and the buildings along a road to their makers', () => {
     const w = sharedWorld();
     run(w, 'ann', road(-3750, 0, -3750, 300));
-    expect(run(w, 'ann', { t: 'place', kind: 'airport', p: { x: -3725, y: 150 } }).text).toMatch(/does not place that/);
+    expect(run(w, 'ann', { t: 'place', kind: 'castle' as never, p: { x: -3725, y: 150 } }).text).toMatch(/does not place that/);
     const before = new Set(w.buildings.keys());
     expect(run(w, 'bob', { t: 'place', kind: 'park', p: { x: -3725, y: 150 } }).ok).toBe(true);
     const park = [...w.buildings.values()].find((b) => !before.has(b.id))!;
@@ -80,7 +80,7 @@ describe('the shared world', () => {
   it('does only the eight-tool things, and charges energy for them', () => {
     const w = sharedWorld();
     expect(run(w, 'ann', { t: 'claim', plot: 1 }).ok).toBe(false);
-    expect(run(w, 'ann', { ...road(-3750, 0, -3750, 300), type: 'highway' } as Command).text).toMatch(/streets and avenues/);
+    expect(run(w, 'ann', { ...road(-3750, 0, -3750, 300), type: 'ramp' } as Command).text).toMatch(/does not build that kind of road/);
     expect(run(w, 'ann', road(-3750, 0, -3750, 900)).text).toMatch(/Too long/);
     expect(energyCost(road(0, 0, 0, 250))).toBe(3);
     expect(energyCost({ t: 'bulldoze', p: { x: 0, y: 0 } })).toBe(0);

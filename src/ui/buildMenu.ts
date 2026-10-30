@@ -1,6 +1,6 @@
 import type { ToolId } from '../input/tools';
 import { ROAD_TYPES, type RoadTypeId } from '../net/roadTypes';
-import { SHARED_PLACE, SHARED_PLACE_COST, SHARED_ROADS, SHARED_ZONES } from '../online/shared';
+import { SHARED_LINE_COST, SHARED_PLACE, SHARED_PLACE_COST, SHARED_ROADS, SHARED_SUBDIVIDE_COST, SHARED_ZONES } from '../online/shared';
 import { KINDS, type BuildingKind } from '../world/buildings';
 import { ZONE_ORDER, ZONES, type ZoneId } from '../world/zoning';
 import { BUILD_SECTIONS } from './hudData';
@@ -14,7 +14,7 @@ import { buildingThumbs } from './thumbs';
  */
 
 /** The transit tools the shared world runs. */
-export const SHARED_TRANSIT: ToolId[] = ['busRoute'];
+export const SHARED_TRANSIT: ToolId[] = ['busRoute', 'tramRoute', 'metroLine', 'railLine'];
 
 export interface BuildItem {
   id: string;
@@ -73,13 +73,13 @@ export function buildCategories(): BuildCategory[] {
   const sections = BUILD_SECTIONS.map((s) => ({
     id: s.name.toLowerCase(), name: s.name, color: COLORS[s.name] ?? '#5f6b7d', icon: s.icon,
     items: s.kinds.map((k): BuildItem => k === 'subdivide'
-      ? { id: 'subdivide', label: 'Subdivision', sub: 'Lines a street with houses, both sides.', tool: 'subdivide', cost: placeCost('subdivide'), allowed: (SHARED_PLACE as string[]).includes('subdivide'), hint: 'Tap a street to line it with houses.' }
+      ? { id: 'subdivide', label: 'Subdivision', sub: 'Lines a street with houses, both sides.', tool: 'subdivide', cost: String(SHARED_SUBDIVIDE_COST), allowed: true, hint: 'Tap a street to line it with houses.' }
       : { id: k, label: KINDS[k].name, sub: KINDS[k].jobs ? `${KINDS[k].jobs} jobs` : KINDS[k].households ? `${KINDS[k].households} homes` : 'Makes the homes round it nicer', tool: k, kind: k, cost: placeCost(k), allowed: SHARED_PLACE.includes(k), hint: `Tap beside a street to place ${/^[aeiou]/i.test(KINDS[k].name) ? 'an' : 'a'} ${KINDS[k].name.toLowerCase()}.` }),
   }));
   return [
     { id: 'roads', name: 'Roads', color: COLORS.Roads, icon: ROAD_ICON, items: roads() },
     { id: 'zones', name: 'Zones', color: COLORS.Zones, icon: ZONE_ICON, items: zones() },
-    { id: 'transit', name: 'Transit', color: COLORS.Transit, icon: TRANSIT_ICON, items: TRANSIT.map((t) => ({ id: t.tool, label: t.label, sub: t.sub, hint: t.hint, tool: t.tool, cost: t.tool === 'busRoute' ? '3' : '', allowed: SHARED_TRANSIT.includes(t.tool), noDraft: true as const })) },
+    { id: 'transit', name: 'Transit', color: COLORS.Transit, icon: TRANSIT_ICON, items: TRANSIT.map((t) => ({ id: t.tool, label: t.label, sub: t.sub, hint: t.hint, tool: t.tool, cost: t.tool === 'busRoute' ? String(SHARED_LINE_COST.bus) : t.tool === 'tramRoute' ? String(SHARED_LINE_COST.tram) : `${SHARED_LINE_COST.perStation} a station`, allowed: SHARED_TRANSIT.includes(t.tool), noDraft: true as const })) },
     ...sections,
   ];
 }
