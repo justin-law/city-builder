@@ -348,7 +348,7 @@ export class SharedShell {
 
   /** A message from the server for the shell: the energy bar, a place card, a ban. */
   handle(m: FromServer): boolean {
-    if (m.type === 'energy') { this.energy = { now: m.now, max: m.max, next: m.next, at: performance.now() }; this.drawEnergy(); return true; }
+    if (m.type === 'energy') { this.energy = { now: m.now, max: m.max, next: m.next, at: performance.now() }; this.root.classList.toggle('no-energy', !!m.unlimited); this.drawEnergy(); return true; }
     if (m.type === 'place') { if (this.cardAt && Math.hypot(this.cardAt.x - m.x, this.cardAt.y - m.y) < 1) this.showCard(m.info); return true; }
     if (m.type === 'where') {
       const el = this.root.querySelector<HTMLElement>('.sw-where')!;
