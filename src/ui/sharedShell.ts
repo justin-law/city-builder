@@ -11,6 +11,7 @@ import { layerThumb } from './layerThumbs';
 import { phoneText } from './hud';
 import { BULLDOZE, buildCategories, categoryGrid, fillPictures, itemList, type BuildItem } from './buildMenu';
 import type { Blueprint } from './blueprint';
+import { FirstSteps } from './firstSteps';
 import { SHARED_MAX_ROAD, blueprintPiece } from '../online/shared';
 import { SIZES, sizesOf } from '../world/sizes';
 import { sizeCaption } from './sizeMenu';
@@ -350,6 +351,8 @@ export class SharedShell {
     b.textContent = guest ? 'G' : (name.trim()[0] ?? '?').toUpperCase();
     b.classList.toggle('guest', guest);
     b.title = guest ? `${name} (a guest)` : name;
+    // (the first visit from this browser: a quick tour of the Build menu)
+    FirstSteps.once('shared', 1500);
   }
 
   players(n: number): void {
@@ -834,6 +837,7 @@ export class SharedShell {
         <input name="name" placeholder="Name" maxlength="20" autocomplete="username"><input name="password" type="password" placeholder="Password (8 or more)" maxlength="200" autocomplete="new-password">
         <p class="sw-err" hidden></p><button type="submit">Make my account</button></form>` : ''}
       <button type="button" data-m="signout" class="${this.me.guest ? 'sw-quiet' : ''}">${this.me.guest ? 'Sign in to another account' : 'Sign out'}</button>
+      <button type="button" data-m="tour" class="sw-quiet">Quick tour: roads, zones, buildings</button>
       <a href="/advanced" class="sw-adv"><b>Advanced mode</b><small>Single player, every tool, your own map. Saves to a file.</small></a>
       <p class="sw-rules">The rules: build anything, but no hate, no slurs, no harassment. You build on empty land and can bulldoze only your own work. Tap anything to see who made it, and report what breaks the rules.</p>`;
     m.classList.remove('hidden');
@@ -850,5 +854,6 @@ export class SharedShell {
       if (this.me.guest && !confirm('Leave this guest? What you built stays on the map, but a guest can\'t be signed back into.')) return;
       this.d.signOut();
     });
+    m.querySelector('[data-m="tour"]')!.addEventListener('click', () => { m.classList.add('hidden'); new FirstSteps('shared'); });
   }
 }

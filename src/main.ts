@@ -55,6 +55,7 @@ import { mapWindow } from './ui/mapWindow';
 import { buildDemoTown } from './world/demo';
 import { buildTutorialTown } from './world/tutorialTown';
 import { Tutorial } from './ui/tutorial';
+import { FirstSteps } from './ui/firstSteps';
 import { buildOldCity } from './world/oldCity';
 import { addMissingServices, buildNYC, buildRegion, DOWNTOWN, DOWNTOWN_DESIGN, rebuildDowntown, restoreFirstManhattan } from './world/region';
 import { mapId, setMap } from './world/maps';
@@ -893,6 +894,9 @@ const tut = tutorialAt as { x: number; y: number } | null; // (set by newGame)
 const loadedTown = tutorialTown as { x: number; y: number } | null; // (set by loadGame)
 view.target = tut ? { x: tut.x + 100, y: tut.y } : loadedTown ? { ...loadedTown } : mode === 'region' || mode === 'online' || mapId() === 'nyc' ? { ...DOWNTOWN } : mode === 'model' ? { ...(modelAt ?? MODEL_CITY) } : { x: 40, y: 0 };
 if (tut) new Tutorial(world, view);
+// (playing alone for the first time in this browser: the quick tour of roads, zones and buildings; How to play has it again)
+else if (mode !== 'online') FirstSteps.once('solo', 1500);
+document.getElementById('tourBtn')?.addEventListener('click', () => { document.getElementById('help')?.classList.remove('open'); new FirstSteps('solo'); });
 view.zoom = slot ? 600 : 330;
 // Back where you were looking: the camera is remembered in this browser for the online region and for each saved city
 // (and, playing alone, for the city this tab goes back to on a refresh).
