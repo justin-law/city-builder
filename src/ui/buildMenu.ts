@@ -1,6 +1,6 @@
 import type { ToolId } from '../input/tools';
 import { ROAD_TYPES, type RoadTypeId } from '../net/roadTypes';
-import { energyCost, SHARED_PLACE, SHARED_ROADS } from '../online/shared';
+import { SHARED_PLACE, SHARED_PLACE_COST, SHARED_ROADS, SHARED_ZONES } from '../online/shared';
 import { KINDS, type BuildingKind } from '../world/buildings';
 import { ZONE_ORDER, ZONES, type ZoneId } from '../world/zoning';
 import { BUILD_SECTIONS } from './hudData';
@@ -38,7 +38,8 @@ export interface BuildItem {
 
 export interface BuildCategory { id: string; name: string; color: string; icon: string; items: BuildItem[] }
 
-const PLACE_COST = energyCost({ t: 'place' } as never) ?? 2;
+/** What placing one costs ('' for what the shared world doesn't place). */
+const placeCost = (k: string) => String((SHARED_PLACE_COST as Record<string, number>)[k] ?? '');
 
 const ROAD_ICON = '<path d="M6 2 3 18M14 2l3 16"/><path d="M10 3v2.5M10 8.5v3M10 14.5v3"/>';
 const ZONE_ICON = '<rect x="2.5" y="2.5" width="6.5" height="6.5" rx="1.5"/><rect x="11" y="2.5" width="6.5" height="6.5" rx="1.5"/><rect x="2.5" y="11" width="6.5" height="6.5" rx="1.5"/><rect x="11" y="11" width="6.5" height="6.5" rx="1.5"/>';
@@ -55,7 +56,7 @@ const roads = (): BuildItem[] => Object.values(ROAD_TYPES).filter((t) => !t.hidd
 }));
 
 const zones = (): BuildItem[] => [
-  ...ZONE_ORDER.map((z) => ({ id: `zone:${z}`, label: ZONES[z].name.replace(/^(\w+): (\w)/, (_, a: string, b: string) => `${a}, ${b}`), sub: ZONES[z].blurb, zone: z, cost: '1', allowed: true,
+  ...ZONE_ORDER.map((z) => ({ id: `zone:${z}`, label: ZONES[z].name.replace(/^(\w+): (\w)/, (_, a: string, b: string) => `${a}, ${b}`), sub: ZONES[z].blurb, zone: z, cost: '1', allowed: SHARED_ZONES.includes(z),
     hint: 'Paint along a street, either side, and the city builds there.' })),
   { id: 'zone:none', label: 'Unzone', sub: 'Clear zoning you painted. What is built stays.', zone: 'none' as const, cost: 'free', allowed: true, hint: 'Paint along a street to clear zoning you painted.' },
 ];
@@ -72,8 +73,8 @@ export function buildCategories(): BuildCategory[] {
   const sections = BUILD_SECTIONS.map((s) => ({
     id: s.name.toLowerCase(), name: s.name, color: COLORS[s.name] ?? '#5f6b7d', icon: s.icon,
     items: s.kinds.map((k): BuildItem => k === 'subdivide'
-      ? { id: 'subdivide', label: 'Subdivision', sub: 'Lines a street with houses, both sides.', tool: 'subdivide', cost: String(PLACE_COST), allowed: (SHARED_PLACE as string[]).includes('subdivide'), hint: 'Tap a street to line it with houses.' }
-      : { id: k, label: KINDS[k].name, sub: KINDS[k].jobs ? `${KINDS[k].jobs} jobs` : KINDS[k].households ? `${KINDS[k].households} homes` : 'Makes the homes round it nicer', tool: k, kind: k, cost: String(PLACE_COST), allowed: SHARED_PLACE.includes(k), hint: `Tap beside a street to place ${/^[aeiou]/i.test(KINDS[k].name) ? 'an' : 'a'} ${KINDS[k].name.toLowerCase()}.` }),
+      ? { id: 'subdivide', label: 'Subdivision', sub: 'Lines a street with houses, both sides.', tool: 'subdivide', cost: placeCost('subdivide'), allowed: (SHARED_PLACE as string[]).includes('subdivide'), hint: 'Tap a street to line it with houses.' }
+      : { id: k, label: KINDS[k].name, sub: KINDS[k].jobs ? `${KINDS[k].jobs} jobs` : KINDS[k].households ? `${KINDS[k].households} homes` : 'Makes the homes round it nicer', tool: k, kind: k, cost: placeCost(k), allowed: SHARED_PLACE.includes(k), hint: `Tap beside a street to place ${/^[aeiou]/i.test(KINDS[k].name) ? 'an' : 'a'} ${KINDS[k].name.toLowerCase()}.` }),
   }));
   return [
     { id: 'roads', name: 'Roads', color: COLORS.Roads, icon: ROAD_ICON, items: roads() },
