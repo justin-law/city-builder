@@ -52,7 +52,7 @@ const COLORS: Record<string, string> = {
 
 const roads = (): BuildItem[] => Object.values(ROAD_TYPES).filter((t) => !t.hidden && t.id !== 'ramp').map((t) => ({
   id: `road:${t.id}`, label: t.name, sub: t.blurb, road: t.id, cost: '1 per 100 m', allowed: SHARED_ROADS.includes(t.id),
-  hint: `Drag along the map to draw ${t.id === 'avenue' ? 'an avenue' : `a ${t.name.toLowerCase()}`}. Up to 400 m at a time.`,
+  hint: `Drag along the map to draw ${t.id === 'avenue' ? 'an avenue' : `a ${t.name.toLowerCase()}`}.`,
 }));
 
 const zones = (): BuildItem[] => [

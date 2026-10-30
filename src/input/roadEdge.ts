@@ -1,4 +1,4 @@
-import type { V2 } from '../net/geometry';
+import { arcTable, cubicLength, subCurve, tAtLength, type Cubic, type V2 } from '../net/geometry';
 
 /**
  * Drawing a road with a finger past the edge of a phone's screen. Lifting the finger ends a road, and a phone
@@ -64,4 +64,16 @@ export function pieceEnd(a: V2, b: V2, max: number): V2 | null {
   if (d <= max * 0.95) return null;
   const k = (max * 0.9) / d;
   return { x: a.x + (b.x - a.x) * k, y: a.y + (b.y - a.y) * k };
+}
+
+/**
+ * A road longer than the server builds at a time (`max` metres), as the pieces to send instead: equal lengths,
+ * each comfortably under the limit, end to end along the same curve. A road short enough is one piece.
+ */
+export function roadPieces(c: Cubic, max: number): Cubic[] {
+  const len = cubicLength(c), n = Math.ceil(len / (max * 0.9));
+  if (n <= 1) return [c];
+  const table = arcTable(c, 128);
+  const ts = Array.from({ length: n + 1 }, (_, i) => (i === 0 ? 0 : i === n ? 1 : tAtLength(table, (len * i) / n)));
+  return ts.slice(1).map((t, i) => subCurve(c, ts[i], t));
 }

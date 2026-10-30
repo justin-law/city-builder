@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { EDGE_PX, EDGE_RAMP, EDGE_SPEED, edgeVelocity, mapFrame, pieceEnd, type Frame } from '../src/input/roadEdge';
+import { EDGE_PX, EDGE_RAMP, EDGE_SPEED, edgeVelocity, mapFrame, pieceEnd, roadPieces, type Frame } from '../src/input/roadEdge';
+import { cubicLength, straight } from '../src/net/geometry';
 
 /** Drawing a road with a finger past the edge of a phone's screen (input/roadEdge.ts). */
 describe('a finger near the edge of the map', () => {
@@ -67,5 +68,23 @@ describe('a long stroke in the shared world', () => {
     const e = pieceEnd({ x: 100, y: 100 }, { x: 100 + 300, y: 100 + 400 }, 400)!;
     expect(Math.hypot(e.x - 100, e.y - 100)).toBeCloseTo(360);
     expect((e.x - 100) / (e.y - 100)).toBeCloseTo(300 / 400);
+  });
+});
+
+describe('a road longer than the server builds at once', () => {
+  it('goes as one piece when it is short enough', () => {
+    expect(roadPieces(straight({ x: 0, y: 0 }, { x: 350, y: 0 }), 400)).toHaveLength(1);
+  });
+
+  it('goes as pieces under the limit, end to end, for a long straight or curved road', () => {
+    for (const c of [straight({ x: 0, y: 0 }, { x: 1700, y: 300 }), { p0: { x: 0, y: 0 }, p1: { x: 800, y: 0 }, p2: { x: 1200, y: 400 }, p3: { x: 1200, y: 1200 } }]) {
+      const ps = roadPieces(c, 400), total = cubicLength(c);
+      expect(ps.length).toBeGreaterThan(1);
+      for (const q of ps) expect(cubicLength(q)).toBeLessThan(400);
+      expect(ps[0].p0).toEqual(c.p0);
+      expect(ps.at(-1)!.p3).toEqual(c.p3);
+      for (let i = 1; i < ps.length; i++) expect(Math.hypot(ps[i].p0.x - ps[i - 1].p3.x, ps[i].p0.y - ps[i - 1].p3.y)).toBeLessThan(1e-6);
+      expect(ps.reduce((s, q) => s + cubicLength(q), 0)).toBeCloseTo(total, 0);
+    }
   });
 });

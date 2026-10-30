@@ -32,7 +32,10 @@ import type { View } from '../render/view';
 import { keyPan, keyTilt, PAN_KEYS, typingIn } from './keyPan';
 import { snapToRef } from './parallelSnap';
 import { FINGER_PX, fingerTarget, type TapAim } from './fingerTap';
-import { edgeVelocity, mapFrame, pieceEnd, type Frame } from './roadEdge';
+import { edgeVelocity, mapFrame, pieceEnd, roadPieces, type Frame } from './roadEdge';
+
+/** The longest road an online server builds in one go (online/commands.ts takes under 3 km): longer ones are sent in pieces. */
+const ONLINE_MAX_ROAD = 2900;
 
 /** What P says as it steps through the graphics levels (see View.graphics). */
 const GRAPHICS_SAY = { high: 'Graphics: high (sharp, smooth edges)', medium: 'Graphics: medium (screen resolution)', low: 'Graphics: low (fastest: no shadows, plain scenery)' } as const;
@@ -1567,7 +1570,8 @@ export class Tools {
         const c = this.draftCurve(sp)!;
         if (cubicLength(c) < 1) return;
         if (this.draftErr) { this.ev.onMessage(this.draftErr, true); return; }
-        send({ t: 'road', c, type: this.roadType, level: this.level, bridge: this.bridge, single: this.single || this.oneWayRoad, ...(this.decks > 1 ? { decks: this.decks } : {}) });
+        // (a road longer than the server builds at once goes as pieces, end to end, rather than an error)
+        for (const piece of roadPieces(c, this.roadPieceMax ?? ONLINE_MAX_ROAD)) send({ t: 'road', c: piece, type: this.roadType, level: this.level, bridge: this.bridge, single: this.single || this.oneWayRoad, ...(this.decks > 1 ? { decks: this.decks } : {}) });
         this.sentFrom = { x: c.p0.x, y: c.p0.y };
         this.pts = [{ x: c.p3.x, y: c.p3.y }]; // keep drawing from the end
         return;
