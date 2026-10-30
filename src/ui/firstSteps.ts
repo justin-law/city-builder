@@ -9,7 +9,7 @@ import type { Store } from './windowPos';
  * Next, Back, Skip and Done; finishing or skipping is remembered in this browser (localStorage), and the You
  * menu (shared) or How to play (alone) brings it back.
  *
- * Not the tutorial (tutorial.ts): that is a town of its own with a dozen steps to do, ticked off as they are done.
+ * (It replaced the step-by-step tutorial in a town of its own, now gone.)
  */
 
 export type TourWhere = 'shared' | 'solo';

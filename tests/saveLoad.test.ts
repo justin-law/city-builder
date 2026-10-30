@@ -6,7 +6,6 @@ import { buildModelCity } from '../src/world/modelCity';
 import { buildOldCity } from '../src/world/oldCity';
 import { buildNYC, buildRegion } from '../src/world/region';
 import { fromSave, infoOf, parseSave, SAVE_VERSION, toSave, worldName, type SaveData } from '../src/world/save';
-import { buildTutorialTown } from '../src/world/tutorialTown';
 import { World } from '../src/world/world';
 
 /**
@@ -35,7 +34,6 @@ describe('save and load, for every kind of world', () => {
   const cases: [string, MapId, (w: World) => void][] = [
     ['sandbox', 'region', (w) => buildDemoTown(w)],
     ['model', 'region', (w) => { buildModelCity(w); }],
-    ['tutorial', 'region', (w) => { buildTutorialTown(w); }],
     ['blank', 'region', (w) => w.commit()],
     ['moses', 'region', (w) => { buildOldCity(w); w.career = new Career(6 * 3600); w.career.ribbon(1.5); w.economy.cash = 2_500_000; }],
     ['region', 'region', (w) => buildRegion(w)],
@@ -48,7 +46,7 @@ describe('save and load, for every kind of world', () => {
       build(w);
       // Something of the player's own: a bus line, money, and (where there are plots) a scenario under way.
       const stops = [...w.net.segs.values()].filter((s) => s.type !== 'highway' && s.type !== 'ramp').slice(0, 3).map((s) => { const n = w.net.nodes.get(s.a)!; return { x: n.x, y: n.y }; });
-      if (!['blank', 'tutorial'].includes(mode) || map === 'nyc') expect(stops.length).toBeGreaterThanOrEqual(2);
+      if (mode !== 'blank' || map === 'nyc') expect(stops.length).toBeGreaterThanOrEqual(2);
       if (stops.length >= 2) w.addRoute(stops, 2);
       w.economy.cash = 777_777;
       w.scenario = { id: 'test', start: 6 * 3600, base: { households: 1, jobs: 2, approval: 50, tripMin: 10, speedKmh: 30, cash: 1, desire: 0, tier: 0, highwayKm: 0, displaced: 0 } };

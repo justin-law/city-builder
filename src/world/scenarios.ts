@@ -97,7 +97,7 @@ export const scenarioById = (id: string | null | undefined) => SCENARIOS.find((s
 
 /**
  * Can this mode (and scenario) be played on New York with all of Manhattan built, instead of The Region? Blank
- * map and The Region can, and the race to Town; Sprawlville, Model City, the career and the tutorial are towns
+ * map and The Region can, and the race to Town; Sprawlville, Model City and the career are towns
  * made for the region's map, and "From nothing" counts every household (Manhattan's would win it at once).
  */
 export function playsOnNewYork(mode: string, scenario?: string | null): boolean {

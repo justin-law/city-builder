@@ -53,8 +53,6 @@ import type { Blame } from './world/living';
 import { Minimap } from './ui/minimap';
 import { mapWindow } from './ui/mapWindow';
 import { buildDemoTown } from './world/demo';
-import { buildTutorialTown } from './world/tutorialTown';
-import { Tutorial } from './ui/tutorial';
 import { FirstSteps } from './ui/firstSteps';
 import { buildOldCity } from './world/oldCity';
 import { addMissingServices, buildNYC, buildRegion, DOWNTOWN, DOWNTOWN_DESIGN, rebuildDowntown, restoreFirstManhattan } from './world/region';
@@ -693,9 +691,7 @@ let online = false;
 /** Where Model City is (when one has just been built; a saved one is found the same way). */
 let modelAt: { x: number; y: number } | null = null;
 
-/** Where the tutorial's town is (when a tutorial has just been started). */
-let tutorialAt: { x: number; y: number } | null = null;
-/** Where a tutorial town loaded from a save is (the tutorial itself is not saved: the town is a city like any other). */
+/** Where a tutorial town loaded from a save is (the tutorial is gone, but a town saved from it is a city like any other). */
 let tutorialTown: { x: number; y: number } | null = null;
 
 /** Play on New York with all of Manhattan built street by street (?map=nyc) instead of The Region, where the mode allows (scenarios.ts, playsOnNewYork). */
@@ -711,7 +707,6 @@ function newGame(): void {
     return;
   }
   if (mode === 'blank') world.commit();
-  else if (mode === 'tutorial') tutorialAt = buildTutorialTown(world);
   else if (mode === 'model') modelAt = buildModelCity(world);
   else if (mode === 'region') buildRegion(world);
   else if (mode === 'nyc') { setMap('nyc'); mapChanged(); buildNYC(world); }
@@ -750,8 +745,7 @@ function refreshedInto(): { mode: string } | null {
     const nav = performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined;
     if (nav?.type !== 'reload') return null;
     const r = JSON.parse(sessionStorage.getItem(RESUME_KEY) ?? 'null') as { mode?: unknown } | null;
-    // (not the tutorial: it starts over, from its first step)
-    return r && typeof r.mode === 'string' && r.mode !== 'tutorial' ? { mode: r.mode } : null;
+    return r && typeof r.mode === 'string' ? { mode: r.mode } : null;
   } catch { return null; }
 }
 
@@ -773,7 +767,6 @@ async function mainMenu(): Promise<{ slot?: string; mode?: string; scenario?: st
     <p class="tag" style="margin:0 0 2px;font-size:13px"><b>Advanced mode</b>: single player, every tool, your own map. Save in this browser, or to a file you can load anywhere.</p>
     ${saves.length ? btn(`data-slot="${saves[0].slot.replace(/"/g, '&quot;')}" class="go"`, 'Continue', `${esc(saves[0].name)}: ${worldName(saves[0].mode, saves[0].map)} · saved ${when(saves[0].savedAt)}`) : ''}
     ${btn(`data-mode="sandbox"${saves.length ? '' : ' class="go"'}`, 'Sandbox: Sprawlville', 'A growing suburb with a highway, a downtown and a river. Keep traffic moving.')}
-    ${btn('data-mode="tutorial"', 'Learn to play', 'A ten-minute tutorial in a small town: roads, zoning, junctions, buses and a highway.')}
     ${btn('data-more', 'Other game modes', 'Career, New York, blank map, scenarios.')}
     ${btn('data-saves', 'Load a saved city', saves.length ? `${saves.length} saved in this browser, or from a file.` : 'From a file exported earlier.')}
     ${btn('data-shared class="back"', 'The shared world', 'Back to the one city everyone builds together.')}
@@ -890,12 +883,10 @@ else if (slot) {
   }
 }
 scenarioTick(false);
-const tut = tutorialAt as { x: number; y: number } | null; // (set by newGame)
 const loadedTown = tutorialTown as { x: number; y: number } | null; // (set by loadGame)
-view.target = tut ? { x: tut.x + 100, y: tut.y } : loadedTown ? { ...loadedTown } : mode === 'region' || mode === 'online' || mapId() === 'nyc' ? { ...DOWNTOWN } : mode === 'model' ? { ...(modelAt ?? MODEL_CITY) } : { x: 40, y: 0 };
-if (tut) new Tutorial(world, view);
+view.target = loadedTown ? { ...loadedTown } : mode === 'region' || mode === 'online' || mapId() === 'nyc' ? { ...DOWNTOWN } : mode === 'model' ? { ...(modelAt ?? MODEL_CITY) } : { x: 40, y: 0 };
 // (playing alone for the first time in this browser: the quick tour of roads, zones and buildings; How to play has it again)
-else if (mode !== 'online') FirstSteps.once('solo', 1500);
+if (mode !== 'online') FirstSteps.once('solo', 1500);
 document.getElementById('tourBtn')?.addEventListener('click', () => { document.getElementById('help')?.classList.remove('open'); new FirstSteps('solo'); });
 view.zoom = slot ? 600 : 330;
 // Back where you were looking: the camera is remembered in this browser for the online region and for each saved city

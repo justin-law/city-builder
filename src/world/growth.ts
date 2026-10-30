@@ -116,7 +116,7 @@ export class Growth {
   private namesUsed = 0;
   private lastSubdivision = -99;
 
-  /** No corporate offers (the tutorial: one thing at a time). */
+  /** No corporate offers (towns saved from the old tutorial: one thing at a time). */
   noDeals = false;
 
   /**

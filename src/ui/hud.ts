@@ -265,7 +265,8 @@ export class Hud {
       const typing = e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement;
       if (!typing && e.key.toLowerCase() === 'h' && !e.ctrlKey && !e.metaKey) this.sheet('happiness');
       if (!typing && e.key.toLowerCase() === 'i' && !e.ctrlKey && !e.metaKey) this.pickView(this.view === 'income' ? 'none' : 'income');
-      if (!typing && (e.key === '?' || (e.key === '/' && !e.ctrlKey && !e.metaKey))) { e.preventDefault(); $('help').classList.remove('open'); this.sheet('keys'); }
+      // (not in the shared world: most of the keys on the list are single player's)
+      if (!typing && !document.body.classList.contains('shared') && (e.key === '?' || (e.key === '/' && !e.ctrlKey && !e.metaKey))) { e.preventDefault(); $('help').classList.remove('open'); this.sheet('keys'); }
     });
     // Junction control buttons in the inspector (pointerdown: the panel re-renders while the sim runs).
     $('inspector').addEventListener('pointerdown', (e) => {
@@ -693,7 +694,6 @@ export class Hud {
       { el: $('modalCard'), close: () => $('modal').classList.add('hidden'), movable: false },
       { el: $('goals'), title: 'Your town', close: null, minimise: (el: HTMLElement) => { el.classList.toggle('shut'); this.goalsTouched = true; } },
       { el: $('scenario'), title: 'Scenario', close: null },
-      { el: $('tutorial'), close: null },
       { el: $('deals'), title: 'Offers', close: null },
       { el: $('legend'), close: () => this.pickView('none') },
       // The map of the region and the camera's buttons, in one window: the green light makes the map bigger, as M does.
@@ -998,6 +998,8 @@ export class Hud {
   async newGameMenu(page: Hud['menuPage'] = 'main'): Promise<void> {
     this.menuPage = page;
     const card = $('modalCard'), online = !!this.money || !!this.tools.remote;
+    // The shared world (sharedShell.ts): nothing to quit to or load, and no tutorial; its You menu has the account and Advanced mode.
+    const shared = document.body.classList.contains('shared');
     const g = this.graphics?.() ?? 'high';
     const picture = `<button data-picture><b>Graphics: ${{ high: 'High', medium: 'Medium', low: 'Low' }[g]}</b><span>${{ high: 'Sharp: every edge smoothed. Click for Medium, then Low.', medium: 'Screen resolution, with shadows. Click for Low.', low: 'Fastest: lower resolution, no shadows or streetlights, plainer trees, no people, smoke, ships or trains. Click for High.' }[g]}</span></button>`;
     const d = this.detail?.() ?? DETAIL_DEFAULT;
@@ -1007,11 +1009,14 @@ export class Hud {
     card.classList.toggle('slim', page === 'main');
     if (page === 'main') {
       // Four plain choices; saving, loading and starting over live under Settings.
-      card.innerHTML = `<h2>Menu</h2><div class="menu">
+      card.innerHTML = shared ? `<h2>Menu</h2><div class="menu">
+        <button data-close class="go">Resume</button>
+        <button data-page="options">Settings</button>
+      </div>` : `<h2>Menu</h2><div class="menu">
         <button data-close class="go">Resume</button>
         <button data-leave title="${online ? 'Leave the region' : 'Quit to the main menu'}">Quit</button>
         <button data-page="options">Settings</button>
-        <button data-help title="How to play">Tutorial</button>
+        <button data-help title="How to play">How to play</button>
       </div>${online ? `<p class="foot">Your town carries on for ${MONEY.idleSeconds / 60} minutes after you leave, then waits for you. <a data-signout>Sign out</a></p>` : ''}`;
     } else if (page === 'options') {
       card.innerHTML = `<h2>Settings</h2><div class="modes">${picture}${detailSlider}${fpsButton}
@@ -1019,7 +1024,7 @@ export class Hud {
         <button data-page="save"><b>Save</b><span>Keep this city in this browser, under a name.</span></button>
         <button data-page="load"><b>Load</b><span>A city saved in this browser, or from a file.</span></button>
         <button data-page="new"><b>New game</b><span>Sandbox, Model City, the career, New York or a blank map.</span></button>`}
-        ${online ? `<button data-page="load"><b>Load</b><span>A city saved in this browser, or from a file. You leave the region.</span></button>` : ''}
+        ${online && !shared ? `<button data-page="load"><b>Load</b><span>A city saved in this browser, or from a file. You leave the region.</span></button>` : ''}
       </div>${back}`;
       // (the picture follows the slider as it moves; the setting is remembered in this browser)
       const range = card.querySelector<HTMLInputElement>('#detailRange');

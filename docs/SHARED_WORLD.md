@@ -74,3 +74,20 @@ environment it needs the key; without one it opens only on the server's own mach
 - Hiding flagged work from the public map until reviewed.
 - Heritage costs for wrecking, chunks with two levels of traffic, the timelapse, crews, events, naming roads and
   cities, wardens.
+
+## To do: review the page routes and menus
+
+The game's structure has changed (the shared world is the front page, single player is /advanced, the plot rules
+are off), and the routes and menus have not all caught up. Go through each and make sure it fits:
+
+- **Routes:** `/`, `/@x,y,zz`, `/advanced` and its `?mode=` / `?load=` / `?scenario=` / `?map=` links, `?blank`,
+  `/cityhall`; and what a refresh brings back (main.ts, `refreshedInto`).
+- **The landing page** (Play now, sign in, Advanced mode) and the shared world's You menu.
+- **The Advanced main menu** (main.ts, `mainMenu`): "The Region, alone" still says "try plots" and "claim plots beside
+  it and grow a town up the tiers"; "Other game modes" and its map picker.
+- **The Esc menu** (hud.ts, `newGameMenu`). In the shared world it is now Resume and Settings (graphics, detail,
+  frame rate) only; a phone has no way to open it, so its settings may belong in the You menu. In Advanced mode:
+  New game still lists "The Region: the map the shared world uses", and the online foot ("Your town carries on
+  for 15 minutes after you leave") is plot-era.
+- **Keys the shared world still answers** that belong to single player: Space (pause), H (happiness), M (region
+  map), and the road keys for levels and decks, which the server then refuses.
