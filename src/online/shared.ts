@@ -100,12 +100,16 @@ export function ownsBuilding(w: World, b: Building, who: string): boolean {
 /** The side key (l / r) of a zoning side (1 = right of a→b, -1 = left). */
 const sideKey = (side: 1 | -1) => (side === 1 ? 'r' : 'l');
 
-/** May `who` change the zoning on this side of this road? Their own road, or a side they zoned, or (to zone it) a side nobody has zoned. */
+/**
+ * May `who` change the zoning on this side of this road? Their own road, or a side they zoned, or (to zone it) an
+ * empty side of a road the map started with. A road somebody else built is theirs to zone, guest or account: zoning
+ * it would decide what grows along their street.
+ */
 function mayZone(s: RSeg, side: 1 | -1, who: string, zone: ZoneId | null): boolean {
   if (s.owner === who) return true;
   const by = s.zoneBy?.[sideKey(side)];
   if (by && by[0] === who) return true;
-  return !zoneOf(s, side) && zone !== null;
+  return !s.owner && !zoneOf(s, side) && zone !== null;
 }
 
 /**
@@ -193,7 +197,7 @@ export function applyShared(w: World, cmd: Command, who: string, now = Date.now(
       const sides = (side === 0 ? ([1, -1] as const) : ([side] as const)).filter((s) => (zoneOf(seg, s) ?? null) !== cmd.zone);
       if (!sides.length) return yes('');
       const ok = sides.filter((s) => mayZone(seg, s, who, cmd.zone));
-      if (!ok.length) return no('Someone else zoned that side of the road. Find an empty one, or ask them.');
+      if (!ok.length) return no(seg.owner ? 'Someone else built that road, so zoning it is up to them. Zone your own streets, or an empty side of the roads the map started with.' : 'Someone else zoned that side of the road. Find an empty one.');
       const part = zoneStretch(net, seg, hit.t);
       const was = { r: zoneOf(part, 1) ?? null, l: zoneOf(part, -1) ?? null, by: part.zoneBy ? { ...part.zoneBy } : undefined };
       for (const s of ok) {

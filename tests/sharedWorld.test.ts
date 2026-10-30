@@ -44,18 +44,21 @@ describe('the shared world', () => {
     expect(run(w, 'ann', { t: 'lanes', p: { x: -3750, y: 100 }, d: 1 }).ok).toBe(true);
   });
 
-  it('lets anyone zone an empty side, and only that player (or the road\'s builder) change it', () => {
+  it('keeps a street\'s zoning to its builder (guests too), and lets anyone zone an empty side of the map\'s own roads', () => {
     const w = sharedWorld();
-    run(w, 'ann', road(-3750, 0, -3750, 300));
-    // Bob zones the east side of Ann's street: it was empty, so he may.
-    expect(run(w, 'bob', { t: 'zone', p: { x: -3735, y: 150 }, zone: 'res-low' }).ok).toBe(true);
-    const s = w.net.nearestSeg({ x: -3750, y: 150 }, 4)!.seg;
-    const east = zoneOf(s, 1) ? 1 : -1;
-    expect(zoneOf(s, east)).toBe('res-low');
-    // Carol may not rezone it; Ann (the street is hers) may.
-    expect(run(w, 'carol', { t: 'zone', p: { x: -3735, y: 150 }, zone: 'com-low' }).text).toMatch(/Someone else zoned/);
-    expect(run(w, 'carol', { t: 'zone', p: { x: -3735, y: 150 }, zone: null }).ok).toBe(false);
-    expect(run(w, 'ann', { t: 'zone', p: { x: -3735, y: 150 }, zone: 'com-low' }).ok).toBe(true);
+    run(w, 'guest-ann', road(-3750, 0, -3750, 300));
+    // Nobody else may zone Ann's street, either side, empty or not: what grows along it is hers to decide.
+    expect(run(w, 'bob', { t: 'zone', p: { x: -3735, y: 150 }, zone: 'res-low' }).text).toMatch(/Someone else built that road/);
+    expect(run(w, 'bob', { t: 'zone', p: { x: -3765, y: 150 }, zone: 'industrial' }).ok).toBe(false);
+    expect(run(w, 'guest-ann', { t: 'zone', p: { x: -3735, y: 150 }, zone: 'res-low' }).ok).toBe(true);
+    expect(run(w, 'bob', { t: 'zone', p: { x: -3735, y: 150 }, zone: null }).ok).toBe(false);
+    // The map's own avenue: anyone may zone an empty side, and then only they (nobody else) may change it.
+    expect(run(w, 'bob', { t: 'zone', p: { x: -3300, y: 20 }, zone: 'res-low' }).ok).toBe(true);
+    const s = w.net.nearestSeg({ x: -3300, y: 0 }, 6)!.seg;
+    expect(zoneOf(s, 1) ?? zoneOf(s, -1)).toBe('res-low');
+    expect(run(w, 'carol', { t: 'zone', p: { x: -3300, y: 20 }, zone: 'com-low' }).text).toMatch(/Someone else zoned/);
+    expect(run(w, 'carol', { t: 'zone', p: { x: -3300, y: 20 }, zone: null }).ok).toBe(false);
+    expect(run(w, 'bob', { t: 'zone', p: { x: -3300, y: 20 }, zone: 'com-low' }).ok).toBe(true);
   });
 
   it('keeps hand-placed buildings and the buildings along a road to their makers', () => {
@@ -99,7 +102,7 @@ describe('the shared world', () => {
     run(w, 'ann', { t: 'zone', p: { x: -3735, y: 150 }, zone: 'res-low' });
     run(w, 'vandal', road(-3750, 200, -3550, 200));
     run(w, 'vandal', road(-3550, 200, -3550, 380));
-    run(w, 'vandal', { t: 'zone', p: { x: -3765, y: 100 }, zone: 'industrial' });
+    run(w, 'vandal', { t: 'zone', p: { x: -3300, y: 20 }, zone: 'industrial' }); // (an empty side of the map's own avenue)
     run(w, 'vandal', { t: 'place', kind: 'park', p: { x: -3535, y: 300 } });
     const r = undoPlayer(w, 'vandal');
     w.commit();
