@@ -8,6 +8,7 @@ import { KINDS, centreOf } from '../world/buildings';
 import { DOWNTOWN } from '../world/plots';
 import type { World } from '../world/world';
 import { layerThumb } from './layerThumbs';
+import { phoneText } from './hud';
 import { BULLDOZE, buildCategories, categoryGrid, fillPictures, itemList, type BuildItem } from './buildMenu';
 import type { Blueprint } from './blueprint';
 import { SHARED_MAX_ROAD, blueprintPiece } from '../online/shared';
@@ -26,6 +27,11 @@ import { SHARED_MAX_ROAD, blueprintPiece } from '../online/shared';
  * stroke in pieces, and carries on from the blue dot where the last one ended; between roads a finger moves the map.
  */
 const FINGER_ROAD_HINT = 'Drag to draw. Drag the blue dot to carry on, elsewhere to move. Tap to start anew.';
+/** The same in the one line of a phone's tool bar (a tap on it shows the whole of it). */
+const FINGER_ROAD_SHORT = 'drag to draw, the blue dot to carry on';
+
+/** A phone, or anything with a finger: the tool bar is the one thing at the bottom, and says it all (see drawBar). */
+const phone = () => matchMedia('(pointer: coarse), (max-width: 720px)').matches;
 
 /** Map-app zoom (bigger is closer) from the view's half-height in metres, and back. */
 export const zoomLevel = (zoom: number) => Math.round((26 - Math.log2(zoom)) * 100) / 100;
@@ -119,6 +125,8 @@ export class SharedShell {
   private placing = false;
   /** The energy was short of the blueprint's cost when last looked at (to say so once it is enough). */
   private bpShort = false;
+  /** The tool bar's line: the tool's hint, the live draft (a phone), and a message for a few seconds (a phone). */
+  private bar = { hint: '', full: '', draft: '', msg: '', bad: false, timer: 0 };
 
   constructor(private readonly d: ShellDeps) {
     document.body.classList.add('shared');
@@ -147,7 +155,7 @@ export class SharedShell {
         <button type="button" class="sw-zoom nomobile" data-z="out" title="Zoom out">−</button>
         <button type="button" class="sw-layers" title="Layers: traffic, zones, and more"><svg viewBox="0 0 24 24" class="line"><path d="M12 3 3 7.5 12 12l9-4.5z"/><path d="m3 12 9 4.5 9-4.5"/><path d="m3 16.5 9 4.5 9-4.5"/></svg></button>
       </div>
-      <div class="sw-toolbar hidden"><span class="sw-hint"></span><button type="button" class="sw-undo" title="Undo your last edit">Undo</button><button type="button" class="sw-done">Done</button></div>
+      <div class="sw-toolbar hidden"><span class="sw-tenergy hidden" title="Energy"><svg viewBox="0 0 24 24"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg><b>–</b></span><span class="sw-hint"></span><button type="button" class="sw-undo" title="Undo your last edit" aria-label="Undo"><svg viewBox="0 0 24 24" class="line"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg><span>Undo</span></button><button type="button" class="sw-done">Done</button></div>
       <button type="button" class="sw-build"><svg viewBox="0 0 24 24" class="line"><path d="M12 5v14M5 12h14"/></svg><span>Build</span></button>
       <div class="sw-sheet hidden" role="dialog" aria-label="Build">
         <div class="sw-grab"></div>
@@ -203,6 +211,12 @@ export class SharedShell {
     $('.sw-build').addEventListener('click', () => this.toggleSheet());
     this.sheet.addEventListener('click', (e) => this.sheetClick(e));
     $('.sw-done').addEventListener('click', () => this.putDown());
+    // (a phone's one line cuts the hint short: a tap shows all of it, and a tap on a message puts it away)
+    $('.sw-hint').addEventListener('click', () => {
+      if (!phone()) return;
+      if (this.bar.msg) this.clearBarMessage(); else if (this.bar.full) this.barMessage(this.bar.full, false);
+    });
+    $('.sw-tenergy').addEventListener('click', () => this.energyEl.click());
     $('.sw-undo').addEventListener('click', () => {
       if (!d.blueprint.drafting) { d.tools.remoteUndo?.(); return; }
       if (d.blueprint.removeLast()) this.drawBlueprint(); else d.message('The blueprint is empty.');
@@ -292,7 +306,7 @@ export class SharedShell {
       this.drawEnergy();
       if (d.blueprint.drafting) this.drawBlueprint();
       layersBtn.classList.toggle('on', d.layers.now() !== 'none');
-      if (d.tools.tool === 'inspect' && this.activeTool) { this.activeTool = null; this.toolbar.classList.add('hidden'); this.markTool(); }
+      if (d.tools.tool === 'inspect' && this.activeTool) this.putAway();
     };
     setInterval(tick, 250);
     // The bar's "where you are": asked for once the map has stopped moving somewhere new.
@@ -367,6 +381,52 @@ export class SharedShell {
     const s = Math.ceil(next / 1000);
     this.energyEl.querySelector('small')!.textContent = e.now >= e.max ? `/${e.max}` : `+1 in ${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
     this.energyEl.classList.toggle('low', e.now < 3);
+    const chip = this.toolbar.querySelector<HTMLElement>('.sw-tenergy')!;
+    chip.classList.remove('hidden');
+    chip.querySelector('b')!.textContent = String(e.now);
+    chip.classList.toggle('low', e.now < 3);
+  }
+
+  // ------------------------------------------------------------ the tool bar
+
+  /** The live draft's line (Hud.onDraft). On a phone it is the bar's line, in place of the separate box. */
+  draft(text: string): void {
+    // (shorter, for one line: the lit road is there to see, and "2 lanes" is each way unless it says one way)
+    const t = text.replace(/ to the lit road/, '').replace(/ each way/, '');
+    if (t === this.bar.draft) return;
+    this.bar.draft = t;
+    this.drawBar();
+  }
+
+  /**
+   * A message while the bar is up on a phone (Hud.messageSink): it shows in the bar's line for a few seconds, red
+   * for an error, rather than in a toast that would sit behind the bar. False (a toast, as ever) otherwise.
+   */
+  barMessage(text: string, bad: boolean): boolean {
+    if (!phone() || !this.activeTool || this.panelOpen()) return false;
+    clearTimeout(this.bar.timer);
+    this.bar.msg = text;
+    this.bar.bad = bad;
+    this.bar.timer = window.setTimeout(() => this.clearBarMessage(), bad ? 5000 : 4000);
+    this.drawBar();
+    return true;
+  }
+
+  private clearBarMessage(): void {
+    clearTimeout(this.bar.timer);
+    this.bar.msg = '';
+    this.bar.bad = false;
+    this.drawBar();
+  }
+
+  /** The bar's line: a message, else (on a phone) the live draft, else the tool's hint. */
+  private drawBar(): void {
+    const b = this.bar, line = this.toolbar.querySelector<HTMLElement>('.sw-hint')!, p = phone();
+    const text = b.msg || (p && b.draft) || b.hint;
+    if (line.textContent !== text) line.textContent = text;
+    line.title = p && !b.msg ? b.full : '';
+    line.classList.toggle('msg', !!b.msg);
+    this.toolbar.classList.toggle('bad', !!b.msg && b.bad);
   }
 
   // ------------------------------------------------------------ layers
@@ -479,7 +539,11 @@ export class SharedShell {
     this.activeTool = id;
     this.hideSheet();
     this.toolbar.classList.remove('hidden');
-    this.toolbar.querySelector('.sw-hint')!.textContent = `${t.label}: ${t.road && matchMedia('(pointer: coarse)').matches ? FINGER_ROAD_HINT : t.hint}`;
+    this.toolHeld(true);
+    const finger = !!t.road && matchMedia('(pointer: coarse)').matches;
+    this.bar.full = `${t.label}: ${finger ? FINGER_ROAD_HINT : phoneText(t.hint)}`;
+    this.bar.hint = finger ? `${t.label}: ${FINGER_ROAD_SHORT}` : this.bar.full;
+    this.clearBarMessage();
     this.markTool();
     this.hideCard();
   }
@@ -550,9 +614,23 @@ export class SharedShell {
 
   private putDown(): void {
     this.d.tools.setTool('inspect');
+    this.putAway();
+  }
+
+  /** The tool has been put down (by Done, or by the tools themselves): the bar goes. */
+  private putAway(): void {
     this.activeTool = null;
     this.toolbar.classList.add('hidden');
+    this.toolHeld(false);
+    this.bar.draft = '';
+    this.clearBarMessage();
     this.markTool();
+  }
+
+  /** A tool in hand: on a phone the bar is then the only thing at the bottom (no Build, energy pill, Cancel or draft box: shared.css). */
+  private toolHeld(on: boolean): void {
+    this.root.classList.toggle('tool-on', on);
+    document.body.classList.toggle('sw-tool', on);
   }
 
   // ------------------------------------------------------------ search

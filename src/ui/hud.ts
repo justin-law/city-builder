@@ -61,6 +61,12 @@ export function saveRow(s: SaveInfo, act: string, deletable: boolean, prefix = '
   return deletable ? `<div style="display:flex;gap:6px">${btn}<button data-delete="${attr(s.slot)}" data-name="${attr(s.name)}" title="Delete this save" aria-label="Delete ${attr(s.name)}" style="flex:0 0 auto;text-align:center">✕</button></div>` : btn;
 }
 
+/** Words for a phone: no keyboard shortcuts ("Build (Enter)" is just "Build", no "(Shift: free)"), and tap for click on a touchscreen. */
+export function phoneText(text: string): string {
+  if (window.matchMedia('(pointer: coarse), (max-width: 720px)').matches) text = text.replace(/\s*\((?:Enter|Esc|Space|Shift[^)]*|Ctrl[^)]*|[A-Z]|\[ \])\)/g, '').replace(/ · [A-Z] (flips|toggles)/g, '');
+  return window.matchMedia('(pointer: coarse)').matches ? tapWords(text) : text;
+}
+
 export class Hud {
   private toastTimer = 0;
   stats: SimStats | null = null;
@@ -840,12 +846,16 @@ export class Hud {
     });
   }
 
+  /** Somewhere else to show a message instead of the toast (the shared world's tool bar on a phone): true if it took it. */
+  messageSink?: (text: string, error: boolean) => boolean;
+  /** The live draft's line as it changes (what the draft box shows, in phone words). */
+  onDraft?: (text: string) => void;
+
   onMessage = (text: string, error = false) => {
     const t = $('toast');
-    // (on a touchscreen, without the keyboard shortcuts: "Build (Enter)" is just "Build")
     const phone = window.matchMedia('(pointer: coarse), (max-width: 720px)').matches;
-    if (phone) text = text.replace(/\s*\((?:Enter|Esc|Space|Shift[^)]*|Ctrl[^)]*|[A-Z]|\[ \])\)/g, '').replace(/ · [A-Z] (flips|toggles)/g, '');
-    if (window.matchMedia('(pointer: coarse)').matches) text = tapWords(text);
+    text = phoneText(text);
+    if (this.messageSink?.(text, error)) return;
     this.wireToast(t);
     t.textContent = text;
     t.className = `show${error ? ' error' : ''}`;
@@ -1210,6 +1220,7 @@ export class Hud {
     if (this.fpsOn) $('perf').innerHTML = `<b>${Math.round(perf.fps)} fps</b> · slowest 1%: ${Math.round(perf.slowMs)} ms<span class="more"> · main ${perf.mainMs.toFixed(1)} ms · sim ${perf.simMs.toFixed(1)} ms · ${perf.calls} draws · ${(perf.tris / 1000).toFixed(0)}k tris</span>`;
     const draft = this.tools.draftInfo() ?? '';
     $('draft').textContent = window.matchMedia('(pointer: coarse)').matches ? tapWords(draft) : draft;
+    this.onDraft?.(phoneText(draft));
     this.inspect();
   }
 

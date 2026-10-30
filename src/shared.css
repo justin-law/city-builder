@@ -136,6 +136,7 @@ body.shared #inspector, body.shared #claimBtn, body.shared #help, body.shared #a
 #sw .sw-toolbar .sw-hint { flex: 1; line-height: 1.3; }
 #sw .sw-toolbar button { flex: none; height: 36px; padding: 0 14px; border: 0; border-radius: 18px; background: rgba(255, 255, 255, 0.14); color: #fff; font-weight: 600; }
 #sw .sw-toolbar .sw-done { background: #fff; color: var(--sw-ink); }
+#sw .sw-tenergy, #sw .sw-undo svg { display: none; }
 
 /* The place card: a panel under the search bar on a desktop. */
 #sw .sw-card { position: fixed; left: var(--sw-l); top: calc(72px + env(safe-area-inset-top)); z-index: 28; width: min(400px, calc(100vw - 32px)); max-height: calc(100dvh - 180px); overflow-y: auto; padding: 16px 18px; background: var(--sw-card); border-radius: 16px; box-shadow: 0 6px 24px rgba(31, 39, 51, 0.22); }
@@ -208,6 +209,33 @@ body.shared #bottom > * { pointer-events: auto; }
   #sw .sw-sheet { left: auto; right: var(--sw-r); bottom: calc(92px + env(safe-area-inset-bottom)); width: min(420px, 55vw); max-height: calc(100dvh - 104px); border-radius: 16px; }
   #sw .sw-sheet .sw-grab { display: none; }
   #sw .sw-toolbar { left: calc(var(--sw-l) + 170px); right: calc(var(--sw-r) + 150px); bottom: calc(24px + env(safe-area-inset-bottom)); }
+}
+
+/* A phone (or a finger) with a tool in hand: the tool bar is the one thing at the bottom, by the bottom edge. It
+   holds the energy (a chip), one line (the hint, the live draft, or a message for a few seconds: sharedShell.ts
+   drawBar), and Undo and Done. Build, the energy pill, the HUD's Cancel (Done does it) and the draft box go. */
+@media (pointer: coarse), (max-width: 720px) {
+  #sw.tool-on .sw-build, #sw.tool-on .sw-energy, body.shared.sw-tool #cancelBtn, body.shared.sw-tool #draft { display: none !important; }
+  #sw.tool-on .sw-toolbar { bottom: calc(12px + env(safe-area-inset-bottom)); }
+  #sw .sw-toolbar { gap: 6px; padding-left: 6px; }
+  #sw .sw-tenergy { flex: none; display: inline-flex; align-items: center; gap: 2px; height: 32px; padding: 0 9px 0 6px; border-radius: 16px; background: rgba(255, 255, 255, 0.14); font-size: 14px; font-variant-numeric: tabular-nums; cursor: pointer; }
+  #sw .sw-tenergy svg { width: 16px; height: 16px; fill: #f2b51d; }
+  #sw .sw-tenergy.low svg { fill: #ff8a73; }
+  #sw .sw-toolbar .sw-hint { min-width: 0; padding-left: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
+  /* (a message may take three lines: it is only there for a moment, and has to be read) */
+  #sw .sw-toolbar .sw-hint.msg { white-space: normal; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; line-height: 1.25; }
+  #sw .sw-toolbar:has(.msg) .sw-tenergy { display: none; }
+  #sw .sw-toolbar:has(.msg) { padding-left: 14px; }
+  /* (Undo is an arrow, to leave the line room) */
+  #sw .sw-toolbar .sw-undo { width: 44px; padding: 0; display: flex; align-items: center; justify-content: center; }
+  #sw .sw-undo svg { display: block; width: 22px; height: 22px; }
+  #sw .sw-undo span { display: none; }
+  #sw .sw-toolbar.bad { background: #a8321f; }
+  #sw .sw-toolbar.bad button { background: rgba(255, 255, 255, 0.2); }
+  #sw .sw-toolbar.bad .sw-done { background: #fff; color: #a8321f; }
+}
+@media (max-height: 500px) and (pointer: coarse) and (min-width: 721px) {
+  #sw.tool-on .sw-toolbar { left: var(--sw-l); right: var(--sw-r); }
 }
 
 /* Touch: buttons a finger can hit (44 px, the mobile playtest found most under 32) and no text under 13 px. */

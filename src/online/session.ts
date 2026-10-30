@@ -252,6 +252,10 @@ export async function joinRegion(g: Game): Promise<void> {
                 } catch { return 'Can\'t reach the server just now.'; }
               },
             });
+            // (on a phone, with a tool in hand, the messages and the live draft go in the shell's tool bar)
+            const sh = shell;
+            hud.messageSink = (t, bad) => sh.barMessage(t, bad);
+            hud.onDraft = (t) => sh.draft(t);
             shell.welcome(m.name, !!m.guest);
           }
         }
