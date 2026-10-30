@@ -11,6 +11,7 @@ import { zoneOf } from '../src/world/zoning';
 /** What the server does with a command from a player, at a given time. */
 function run(w: World, player: string, cmd: Command) {
   w.plots!.as(player);
+  w.plots!.actorGuest = w.plots!.isGuest(player); // (as the server says, from the accounts)
   const r = applyCommand(w, cmd);
   if (r.ok) w.commit();
   return r;
@@ -112,6 +113,25 @@ describe('the shared world', () => {
     expect(w.plots!.growOk({ x: 3500, y: 3500 })).toBe(true);
     w.plots!.sharedWorld = false;
     expect(w.plots!.growOk({ x: 3500, y: 3500 })).toBe(false);
+  });
+
+  it('lets a signed-in player bulldoze a guest\'s builds, and nobody else\'s', () => {
+    const w = sharedWorld();
+    w.plots!.isGuest = (id) => id.startsWith('guest-');
+    run(w, 'guest-gus', road(-3750, 0, -3750, 300));
+    run(w, 'guest-gus', { t: 'place', kind: 'park', p: { x: -3725, y: 150 } });
+    run(w, 'ann', road(-3500, 0, -3500, 300));
+    const park = [...w.buildings.values()].find((b) => b.owner === 'guest-gus')!;
+    const at = { x: park.ox + park.vx * park.d / 2, y: park.oy + park.vy * park.d / 2 };
+    // Another guest can't touch it; a signed-in player can.
+    expect(run(w, 'guest-gil', { t: 'bulldoze', p: at }).ok).toBe(false);
+    expect(run(w, 'bob', { t: 'bulldoze', p: at }).ok).toBe(true);
+    expect(w.buildings.has(park.id)).toBe(false);
+    expect(run(w, 'guest-gil', { t: 'bulldoze', p: { x: -3750, y: 150 } }).ok).toBe(false);
+    expect(run(w, 'bob', { t: 'bulldoze', p: { x: -3750, y: 150 } }).ok).toBe(true);
+    // A signed-in player's work stays theirs, against guests and other accounts alike.
+    expect(run(w, 'guest-gus', { t: 'bulldoze', p: { x: -3500, y: 150 } }).ok).toBe(false);
+    expect(run(w, 'bob', { t: 'bulldoze', p: { x: -3500, y: 150 } }).ok).toBe(false);
   });
 
   it('undoes everything one account made, and rolls an area back to a time', () => {

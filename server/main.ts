@@ -52,7 +52,7 @@ import type { NetSnapshot } from '../src/net/network';
 import { centreOf, type Building, type BuildingKind } from '../src/world/buildings';
 import { ZONING_RULES } from '../src/world/rules';
 import { ONLINE_UNLOCKS } from '../src/world/unlocks';
-import { ENERGY, energyCost, energyMax, energyStart, ownsBuilding } from '../src/online/shared';
+import { buildingOwner, ENERGY, energyCost, energyMax, energyStart, mayClear, ownsBuilding } from '../src/online/shared';
 import { madeBy, madeWhere, rollbackArea, undoPlayer, type Cleanup } from '../src/online/rollback';
 import { drawingSuspect } from '../src/online/moderation';
 import { Moderation } from './moderation';
@@ -139,6 +139,7 @@ if (mapId() === 'region' && world.downtownDesign < DOWNTOWN_DESIGN) {
 }
 const plots = world.plots!;
 plots.sharedWorld = SHARED;
+plots.isGuest = (id) => accounts.isGuest(id);
 const treasury = new Treasury(world);
 fs.mkdirSync(DATA, { recursive: true });
 const accounts = new Accounts(path.join(DATA, 'accounts.json'));
@@ -948,17 +949,18 @@ function findPlayers(q: string): FoundPlayer[] {
 }
 
 /** A place card: what is at (x, y), who made it and when, and the last edits round it. */
-function placeInfo(x: number, y: number, me: string): PlaceInfo {
+function placeInfo(x: number, y: number, me: string, meGuest: boolean): PlaceInfo {
   const p = { x, y }, history = moderation.history(p, 60, 6).map((a) => ({ name: nameOf(a.who), t: a.t, at: a.at }));
+  plots.actorGuest = meGuest;
   const b = world.buildingAt(p);
   if (b) {
-    const road = b.access ? world.net.segs.get(b.access.seg) : undefined, by = b.owner ?? road?.owner;
-    return { what: b.sign?.text ?? KINDS[b.kind].name, kind: 'building', by: by ? nameOf(by) : undefined, made: b.made, mine: ownsBuilding(world, b, me), detail: b.households ? `${b.households} household${b.households === 1 ? '' : 's'}` : b.jobs ? `${b.jobs} jobs` : undefined, history };
+    const by = buildingOwner(world, b);
+    return { what: b.sign?.text ?? KINDS[b.kind].name, kind: 'building', by: by ? nameOf(by) : undefined, made: b.made, mine: ownsBuilding(world, b, me), bulldoze: mayClear(world, by, me), guest: !!by && accounts.isGuest(by), detail: b.households ? `${b.households} household${b.households === 1 ? '' : 's'}` : b.jobs ? `${b.jobs} jobs` : undefined, history };
   }
   const hit = world.net.nearestSeg(p, 8);
   if (hit) {
     const s = hit.seg, t = ROAD_TYPES[s.type];
-    return { what: t.name, kind: 'road', by: s.owner ? nameOf(s.owner) : undefined, made: s.made, mine: s.owner === me, detail: `${s.lanes} lane${s.lanes === 1 ? '' : 's'}${t.oneWay || s.oneWay ? ' one way' : ' each way'}`, history };
+    return { what: t.name, kind: 'road', by: s.owner ? nameOf(s.owner) : undefined, made: s.made, mine: s.owner === me, bulldoze: mayClear(world, s.owner, me), guest: !!s.owner && accounts.isGuest(s.owner), detail: `${s.lanes} lane${s.lanes === 1 ? '' : 's'}${t.oneWay || s.oneWay ? ' one way' : ' each way'}`, history };
   }
   return { what: 'Empty land', kind: 'ground', history };
 }
@@ -1015,7 +1017,7 @@ wss.on('connection', (ws, req) => {
       if (typeof r !== 'string') console.log(`Report ${r.id} from ${nameOf(c.id)} at ${Math.round(m.x)}, ${Math.round(m.y)}: ${r.note}`);
     } else if (m.type === 'place') {
       if (![m.x, m.y].every(Number.isFinite)) return;
-      send(c, { type: 'place', x: m.x, y: m.y, info: placeInfo(m.x, m.y, c.id) });
+      send(c, { type: 'place', x: m.x, y: m.y, info: placeInfo(m.x, m.y, c.id, c.guest) });
     } else if (m.type === 'where') {
       if (![m.x, m.y].every(Number.isFinite)) return;
       send(c, { type: 'where', x: m.x, y: m.y, ...whereInfo(m.x, m.y) });
@@ -1026,6 +1028,7 @@ wss.on('connection', (ws, req) => {
       send(c, { type: 'found', q, players: findPlayers(q) });
     } else if (m.type === 'cmd') {
       plots.as(c.id);
+      plots.actorGuest = c.guest; // (a guest may bulldoze only their own; signed in, a guest's too: shared.ts mayClear)
       // The shared world: each edit takes energy (shared.ts, energyCost), and the shared world does only so much.
       const cost = SHARED && m.cmd && typeof m.cmd === 'object' ? energyCost(m.cmd) : 0;
       if (cost === null) { send(c, { type: 'result', ok: false, text: 'The shared world does not do that. Advanced mode (single player) has every tool.' }); return; }

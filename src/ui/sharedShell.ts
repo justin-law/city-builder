@@ -740,14 +740,14 @@ export class SharedShell {
   }
 
   private showCard(info: PlaceInfo): void {
-    const by = info.kind === 'ground' ? '' : info.mine ? `Built by you${info.made ? `, ${ago(info.made)}` : ''}` : info.by ? `Built by <b>${esc(info.by)}</b>${info.made ? `, ${ago(info.made)}` : ''}` : 'Here from the start';
+    const by = info.kind === 'ground' ? '' : info.mine ? `Built by you${info.made ? `, ${ago(info.made)}` : ''}` : info.by ? `Built by <b>${esc(info.by)}</b>${info.guest ? ' (a guest)' : ''}${info.made ? `, ${ago(info.made)}` : ''}` : 'Here from the start';
     this.card.innerHTML = `<div class="sw-grab"></div>
       <button type="button" class="sw-x" data-act="close" title="Close">×</button>
       <h3>${esc(info.what)}</h3>
       <p class="sw-by">${by}${info.detail ? `<span> · ${esc(info.detail)}</span>` : ''}</p>
       <div class="sw-acts">
         <button type="button" data-act="share"><svg viewBox="0 0 24 24" class="line"><path d="M12 15V3M7 8l5-5 5 5"/><path d="M5 13v7h14v-7"/></svg>Share</button>
-        ${info.mine ? '<button type="button" data-act="bulldoze"><svg viewBox="0 0 24 24" class="line"><path d="M5 5l14 14M19 5 5 19"/></svg>Bulldoze</button>' : ''}
+        ${info.bulldoze ?? info.mine ? '<button type="button" data-act="bulldoze"><svg viewBox="0 0 24 24" class="line"><path d="M5 5l14 14M19 5 5 19"/></svg>Bulldoze</button>' : ''}
         ${info.kind !== 'ground' && !info.mine ? '<button type="button" data-act="report" class="sw-report"><svg viewBox="0 0 24 24" class="line"><path d="M5 21V4h11l-2 4 2 4H5"/></svg>Report</button>' : ''}
       </div>
       ${info.history.length ? `<h4>Lately, round here</h4><ul class="sw-history">${info.history.map((h) => `<li><b>${esc(h.name)}</b> ${VERBS[h.t] ?? h.t} <small>${ago(h.at)}</small></li>`).join('')}</ul>` : ''}`;

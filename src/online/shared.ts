@@ -111,6 +111,20 @@ export function energyCost(cmd: Command): number | null {
   }
 }
 
+/** Who a building is: whoever placed it, or else whoever built the road it grew along (undefined: the map's own). */
+export const buildingOwner = (w: World, b: Building): string | undefined => b.owner ?? (b.access ? w.net.segs.get(b.access.seg)?.owner : undefined);
+
+/**
+ * May `who` bulldoze what `owner` made? Their own work; and a signed-in player may clear away a guest's (guests
+ * come and go, and nobody can sign back in as one). A guest may clear only their own. The map's own, never.
+ */
+export function mayClear(w: World, owner: string | undefined, who: string): boolean {
+  if (!owner) return false;
+  if (owner === who) return true;
+  const p = w.plots;
+  return !!p && !p.actorGuest && p.isGuest(owner);
+}
+
 /** Is this building `who`'s to bulldoze? Placed by them, or grown on their own road's frontage. */
 export function ownsBuilding(w: World, b: Building, who: string): boolean {
   if (b.owner) return b.owner === who;
@@ -227,7 +241,7 @@ export function applyShared(w: World, cmd: Command, who: string, now = Date.now(
     case 'bulldoze': {
       const b = w.buildingAt(cmd.p);
       if (b) {
-        if (!ownsBuilding(w, b, who)) return no('Someone else made that. In the shared world you bulldoze only your own work. (See something that breaks the rules? Report it.)');
+        if (!mayClear(w, buildingOwner(w, b), who)) return no('Someone else made that. In the shared world you bulldoze only your own work (and, signed in, a guest\'s). See something that breaks the rules? Report it.');
         w.removeBuilding(b.id);
         return yes(`${KINDS[b.kind].name} bulldozed.`, () => {
           if (blocked(net, b, w.buildings.values())) return 'Something else stands there now.';
@@ -237,9 +251,9 @@ export function applyShared(w: World, cmd: Command, who: string, now = Date.now(
       }
       const hit = net.nearestSeg(cmd.p, 4);
       if (!hit) return no('Nothing to bulldoze there.');
-      if (hit.seg.owner !== who) return no(hit.seg.owner ? 'Someone else built that road. In the shared world you bulldoze only your own work.' : 'That road was here from the start: nobody may remove it.');
+      if (!mayClear(w, hit.seg.owner, who)) return no(hit.seg.owner ? 'Someone else built that road. In the shared world you bulldoze only your own work (and, signed in, a guest\'s).' : 'That road was here from the start: nobody may remove it.');
       // (a road with somebody else's buildings along it stays: taking it away would cut them off)
-      const theirs = [...w.buildings.values()].find((o) => o.access?.seg === hit.seg.id && !ownsBuilding(w, o, who));
+      const theirs = [...w.buildings.values()].find((o) => o.access?.seg === hit.seg.id && !mayClear(w, buildingOwner(w, o), who));
       if (theirs) return no('Someone else has built along that road, so it stays.');
       const span = w.bulldozeSpan(hit.seg, hit.t), piece = w.bulldozePiece(hit.seg, hit.t), len = cubicLength(net.cubic(piece));
       net.removeSeg(piece.id);

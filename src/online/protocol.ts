@@ -118,6 +118,10 @@ export type FromServer =
 export interface PlaceInfo {
   what: string; kind: 'building' | 'road' | 'ground';
   by?: string; made?: number; mine?: boolean;
+  /** May this player bulldoze it? Their own, or (signed in) a guest's. */
+  bulldoze?: boolean;
+  /** It was made by a guest. */
+  guest?: boolean;
   /** The road's name or type, its lanes, and how busy it is (cars on it now). */
   detail?: string;
   history: { name: string; t: string; at: number }[];
