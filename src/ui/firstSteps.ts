@@ -47,13 +47,13 @@ export const SHARED_TOUR: TourStep[] = [
   { title: 'Draw a road',
     text: 'Press <b>Build</b>, open <b>Roads</b> and pick <b>Street</b>. Then press on the map, drag, and let go. End on another road to join it. <b>Done</b> puts the tool down.',
     touch: 'Tap <b>Build</b>, open <b>Roads</b> and pick <b>Street</b>. Then drag a finger along the map; drag the blue dot to carry on. <b>Done</b> puts the tool down.',
-    spots: [`${sheet} [data-t="road:street"]`, `${sheet} [data-cat="roads"]`, build] },
+    spots: [`${sheet} [data-t="road:street"]`, `${sheet} [data-cat="roads"]`, build, `${sheet} [data-back]`] },
   { title: 'Zone beside it',
     text: 'You don\'t place every house: zone the land along a road and the city builds there. In <b>Build</b>, open <b>Zones</b>, pick homes, shops or offices, and drag along your street.',
-    spots: [`${sheet} [data-t^="zone:res"]`, `${sheet} [data-cat="zones"]`, build] },
+    spots: [`${sheet} [data-t^="zone:res"]`, `${sheet} [data-cat="zones"]`, build, `${sheet} [data-back]`] },
   { title: 'Place a building',
     text: 'For one building of your own, open a category such as <b>Leisure</b>, pick a park, and click beside a street. <b>Bulldoze</b> (at the foot of Build) takes back anything you made.',
-    spots: [`${sheet} .sw-items [data-pic="park"]`, `${sheet} [data-cat="leisure"]`, build] },
+    spots: [`${sheet} .sw-items [data-pic="park"]`, `${sheet} [data-cat="leisure"]`, build, `${sheet} [data-back]`] },
 ];
 
 /** Playing alone (/advanced): the dock along the bottom and the tray of tools above it (index.html). */

@@ -309,8 +309,11 @@ export class SharedShell {
       if (e.key !== 'Escape') return;
       if (!this.layerPop.classList.contains('hidden')) this.hideLayers();
       else if (!this.card.classList.contains('hidden')) this.hideCard();
-      else if (!this.sheet.classList.contains('hidden')) this.hideSheet();
+      else if (!this.sheet.classList.contains('hidden') && !this.docked) this.hideSheet();
     });
+    // A desktop: the Build menu docked open from the start (and as the window crosses into or out of desktop size).
+    this.applyDock();
+    this.dockMedia.addEventListener('change', () => this.applyDock());
 
     // The compass turns with the view, the 2D / 3D button says where it goes, the energy bar counts down, and the address bar follows the map.
     let lastUrl = '';
@@ -501,19 +504,46 @@ export class SharedShell {
     this.root.querySelector('.sw-menu')!.classList.add('hidden');
   }
 
+  /**
+   * On a desktop the Build menu stays open, docked down the left under the search bar (shared.css #sw.docked):
+   * picking a tool, opening Layers or a place card, or clicking the map leaves it there. Its × folds it away
+   * into the Build button, and the Build button docks it again (the choice is remembered in this browser).
+   */
+  private readonly dockMedia = matchMedia('(min-width: 900px) and (min-height: 560px) and (hover: hover) and (pointer: fine)');
+  private folded = (() => { try { return localStorage.getItem('oml-build-folded') === '1'; } catch { return false; } })();
+  private get docked(): boolean { return this.dockMedia.matches && !this.folded; }
+
+  /** Dock the Build menu, or not, as the screen and the fold say. */
+  private applyDock(): void {
+    const on = this.docked;
+    this.root.classList.toggle('docked', on);
+    if (on) { this.drawSheet(); this.sheet.classList.remove('hidden'); this.root.classList.remove('sheet-open'); }
+    else if (this.dockMedia.matches) this.sheet.classList.add('hidden');
+  }
+
+  private fold(folded: boolean): void {
+    this.folded = folded;
+    try { localStorage.setItem('oml-build-folded', folded ? '1' : '0'); } catch { /* (private browsing) */ }
+    this.applyDock();
+  }
+
   private toggleSheet(): void {
+    if (this.dockMedia.matches) { this.fold(!this.folded); return; }
     if (!this.sheet.classList.contains('hidden')) { this.hideSheet(); return; }
     this.openSheet();
   }
 
   private openSheet(): void {
+    if (this.dockMedia.matches) { if (this.folded) this.fold(false); return; }
     this.closePanels();
     this.drawSheet();
     this.sheet.classList.remove('hidden');
     this.root.classList.add('sheet-open');
   }
 
+  /** Close the Build menu (when it floats: docked, it stays). */
   private hideSheet(): void {
+    if (this.docked) return;
     this.sheet.classList.add('hidden');
     this.root.classList.remove('sheet-open');
   }
@@ -535,7 +565,7 @@ export class SharedShell {
   private sheetClick(e: MouseEvent): void {
     const b = (e.target as HTMLElement).closest<HTMLElement>('button');
     if (!b || !this.sheet.contains(b)) return;
-    if (b.dataset.close !== undefined) this.hideSheet();
+    if (b.dataset.close !== undefined) { if (this.docked) this.fold(true); else this.hideSheet(); }
     else if (b.dataset.back !== undefined) { this.buildCat = null; this.drawSheet(); }
     else if (b.dataset.cat) { this.buildCat = b.dataset.cat; this.drawSheet(); }
     else if (b.dataset.t) this.pick(b.dataset.t);

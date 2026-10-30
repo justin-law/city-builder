@@ -144,6 +144,17 @@ body.shared #inspector, body.shared #claimBtn, body.shared #help, body.shared #a
 #sw .sw-toolbar .sw-hint { flex: 1; line-height: 1.3; }
 #sw .sw-toolbar button { flex: none; height: 36px; padding: 0 14px; border: 0; border-radius: 18px; background: rgba(255, 255, 255, 0.14); color: #fff; font-weight: 600; }
 #sw .sw-toolbar .sw-done { background: #fff; color: var(--sw-ink); }
+/*
+ * A desktop: the Build menu docked open down the left, under the search bar (and the building-now chip). The
+ * Build button goes (the menu's × folds it back into it); the place card moves to the right, beside the map
+ * buttons; the tool bar and the size strip centre on the map that is left.
+ */
+#sw.docked .sw-sheet { left: var(--sw-l); right: auto; top: calc(128px + env(safe-area-inset-top)); bottom: auto; width: 360px; max-height: calc(100dvh - 144px - env(safe-area-inset-top) - env(safe-area-inset-bottom)); z-index: 27; }
+#sw.docked .sw-build { display: none; }
+#sw.docked .sw-card { left: auto; right: calc(var(--sw-r) + 56px); top: calc(68px + env(safe-area-inset-top)); }
+#sw.docked .sw-toolbar, #sw.docked .sw-bopts { left: calc(var(--sw-l) + 376px + (100vw - var(--sw-l) - 376px - var(--sw-r) - 56px) / 2); max-width: calc(100vw - 376px - 120px); }
+#sw.docked .sw-energy { right: var(--sw-r); }
+body:has(#sw.docked) #act #cancelBtn { display: none !important; } /* (the tool bar's Done puts the tool down) */
 /* A building in hand: its sizes and another look, just over the tool bar. */
 #sw .sw-bopts { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(80px + env(safe-area-inset-bottom)); z-index: 29; display: flex; align-items: center; gap: 6px; max-width: calc(100vw - 32px); padding: 5px; background: var(--sw-card); border-radius: 22px; box-shadow: var(--sw-shadow); }
 #sw .sw-sizes { display: flex; gap: 2px; padding: 2px; border-radius: 18px; background: #eef1f5; }
