@@ -108,6 +108,8 @@ export class SharedShell {
   private layerPop: HTMLElement;
   private me = { name: '', guest: true, players: 0 };
   private energy = { now: 0, max: 0, next: 0, at: 0 };
+  /** Energy is off on the server: nothing costs any, so no bar, chip, costs or waits are shown. */
+  private unlimited = false;
   /** The spot the card is about. */
   private cardAt: V2 | null = null;
   private activeTool: string | null = null;
@@ -165,7 +167,7 @@ export class SharedShell {
         <div class="sw-sbody"></div>
         <div class="sw-sfoot">
         <button type="button" class="sw-row" data-t="bulldoze" data-nodraft><span class="sw-pic"><span class="sw-dot" style="background:#5f6b7d"><svg viewBox="0 0 24 24" class="line"><path d="M5 5l14 14M19 5 5 19"/></svg></span></span><span class="sw-itext"><b>Bulldoze</b><small>Take away something you made</small></span></button>
-        <button type="button" class="sw-bpopen"><svg viewBox="0 0 24 24" class="line"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M9 3v18M15 9v12"/></svg><span><b>Blueprint</b><small>Plan it first, then build it all at once when you have the energy</small></span></button>
+        <button type="button" class="sw-bpopen"><svg viewBox="0 0 24 24" class="line"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M9 3v18M15 9v12"/></svg><span><b>Blueprint</b><small>Plan it first, then build it all at once</small></span></button>
         <p class="sw-rules">Build on empty land; you can bulldoze only your own work. No hate, no slurs, no harassment.</p>
         </div>
       </div>
@@ -352,7 +354,7 @@ export class SharedShell {
 
   /** A message from the server for the shell: the energy bar, a place card, a ban. */
   handle(m: FromServer): boolean {
-    if (m.type === 'energy') { this.energy = { now: m.now, max: m.max, next: m.next, at: performance.now() }; this.root.classList.toggle('no-energy', !!m.unlimited); this.drawEnergy(); return true; }
+    if (m.type === 'energy') { this.energy = { now: m.now, max: m.max, next: m.next, at: performance.now() }; this.unlimited = !!m.unlimited; this.root.classList.toggle('no-energy', this.unlimited); this.drawEnergy(); return true; }
     if (m.type === 'place') { if (this.cardAt && Math.hypot(this.cardAt.x - m.x, this.cardAt.y - m.y) < 1) this.showCard(m.info); return true; }
     if (m.type === 'where') {
       const el = this.root.querySelector<HTMLElement>('.sw-where')!;
@@ -383,6 +385,8 @@ export class SharedShell {
   private drawEnergy(): void {
     const e = this.energy;
     if (!e.max) return;
+    // (energy off: no number anywhere; the pill and the drawing bar's chip stay hidden)
+    if (this.unlimited) { this.toolbar.querySelector('.sw-tenergy')!.classList.add('hidden'); return; }
     const next = e.next ? Math.max(0, e.next - (performance.now() - e.at)) : 0;
     this.energyEl.querySelector('b')!.textContent = String(e.now);
     this.energyEl.querySelector<HTMLElement>('.bar i')!.style.width = `${(100 * e.now) / e.max}%`;
@@ -585,6 +589,7 @@ export class SharedShell {
     const short = n > 0 && cost > e.now, tooBig = n > 0 && e.max > 0 && cost > e.max;
     const wait = short && !tooBig ? Math.max(0, (cost - e.now - 1) * 60 + Math.ceil(Math.max(0, e.next - (performance.now() - e.at)) / 1000)) : 0;
     this.bpBar.querySelector('.sw-bpsum')!.innerHTML = !n ? 'Blueprint: empty. Pick a tool and draw.'
+      : this.unlimited ? `Blueprint: ${n} piece${n === 1 ? '' : 's'}${bad ? ` · <em>${bad} can't go</em>` : ''}`
       : `Blueprint: ${n} piece${n === 1 ? '' : 's'} · <b>${cost}</b> energy${bad ? ` · <em>${bad} can't go</em>` : ''}${tooBig ? ` · <em>more than your bar holds (${e.max})</em>` : short ? ` · ready in ${Math.floor(wait / 60)}:${String(wait % 60).padStart(2, '0')}` : ''}`;
     const place = this.bpBar.querySelector<HTMLButtonElement>('.sw-bpplace')!;
     place.classList.toggle('ready', n > 0 && !short && !bad);
@@ -793,7 +798,7 @@ export class SharedShell {
     const m = this.root.querySelector<HTMLElement>('.sw-menu')!;
     if (!m.classList.contains('hidden')) { m.classList.add('hidden'); return; }
     this.closePanels();
-    m.innerHTML = `<p><b>${esc(this.me.name)}</b>${this.me.guest ? '<br><small>Playing as a guest, with a smaller energy bar. Sign in or make an account for a bigger one.</small>' : ''}</p>
+    m.innerHTML = `<p><b>${esc(this.me.name)}</b>${this.me.guest ? `<br><small>${this.unlimited ? 'Playing as a guest. Make an account to keep your name and what you build.' : 'Playing as a guest, with a smaller energy bar. Sign in or make an account for a bigger one.'}</small>` : ''}</p>
       <p><small>${this.me.players} player${this.me.players === 1 ? '' : 's'} here now.</small></p>
       ${this.me.guest ? `<form class="sw-up"><p><b>Keep what you build:</b> pick a name and a password.</p>
         <input name="name" placeholder="Name" maxlength="20" autocomplete="username"><input name="password" type="password" placeholder="Password (8 or more)" maxlength="200" autocomplete="new-password">
@@ -809,7 +814,7 @@ export class SharedShell {
       const why = await this.d.upgrade(String(f.get('name') ?? ''), String(f.get('password') ?? ''));
       if (why) { err.textContent = why; err.hidden = false; return; }
       m.classList.add('hidden');
-      this.d.message('Your account is made: everything you built is yours under your new name, with a bigger energy bar.');
+      this.d.message(`Your account is made: everything you built is yours under your new name${this.unlimited ? '' : ', with a bigger energy bar'}.`);
     });
     m.querySelector('[data-m="signout"]')!.addEventListener('click', () => {
       if (this.me.guest && !confirm('Leave this guest? What you built stays on the map, but a guest can\'t be signed back into.')) return;

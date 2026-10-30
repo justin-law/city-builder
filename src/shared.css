@@ -60,7 +60,7 @@ body.shared #inspector, body.shared #claimBtn, body.shared #help, body.shared #a
 #sw .sw-energy .bar { width: 56px; height: 6px; border-radius: 3px; background: #e8ebf0; overflow: hidden; }
 #sw .sw-energy .bar i { display: block; height: 100%; background: #f2b51d; transition: width 0.3s; }
 #sw .sw-energy.low .bar i { background: #e2583f; }
-#sw.no-energy .sw-energy { display: none; }
+#sw.no-energy .sw-energy, #sw.no-energy .sw-tenergy, #sw.no-energy .sw-cost { display: none !important; }
 #sw .sw-energy b { font-size: 15px; font-variant-numeric: tabular-nums; }
 #sw .sw-energy small { white-space: nowrap; color: var(--sw-muted); font-size: 12px; font-variant-numeric: tabular-nums; }
 

@@ -63,7 +63,7 @@ function signIn(g: Game, api: string): Promise<string> {
       <div class="loading">One city, built by everyone</div>
       <p class="tag" style="margin:4px 0 12px">A shared map that never resets. Draw a street, zone it, and watch the city grow and the traffic come.</p>
       <div class="acts"><button type="submit" data-act="guest" class="go" formnovalidate>Play now</button></div>
-      <p class="tag" style="margin:6px 0 12px;font-size:12px">As a guest: no name or password, a smaller energy bar.</p>
+      <p class="tag" style="margin:6px 0 12px;font-size:12px">As a guest: no name or password needed.</p>
       <details${old ? ' open' : ''}><summary>Sign in, or make an account</summary>
       <input name="name" placeholder="Your name" maxlength="20" autocomplete="username">
       <input name="password" type="password" placeholder="Password (8 characters or more)" maxlength="200" autocomplete="current-password">

@@ -1084,7 +1084,7 @@ wss.on('connection', (ws, req) => {
       // A player waiting to see their edit go: out on the next tick, not after the edits gathered up (see tickBody).
       syncAt = 0;
       if (!err && last.energy) { spendEnergy(c.id, -last.energy); sendEnergy(c); }
-      send(c, { type: 'result', ok: !err, text: err ?? (SHARED ? 'Undone. The energy is back.' : 'Undone. The money is back in your treasury.') });
+      send(c, { type: 'result', ok: !err, text: err ?? (SHARED ? (UNLIMITED ? 'Undone.' : 'Undone. The energy is back.') : 'Undone. The money is back in your treasury.') });
     }
   });
   ws.on('close', () => {
