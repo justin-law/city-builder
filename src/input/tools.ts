@@ -7,6 +7,7 @@ import { PLOT as PLOT_SIZE, PLOT_CLASSES, plotsOnSharedRoads, SHARED_ROAD_LOCKED
 import { handPlacedOnly, laneNote, MIN_ROAD, roundaboutCost, type Command } from '../online/commands';
 import * as THREE from 'three';
 import { LEVEL_H, LEVEL_NAMES, MAX_LEVEL } from '../config';
+import { bendRoad, carryOnAt, type BendMode } from './roadBend';
 import { bez, closest, cubicLength, minRadius, offsetCubic, quadToCubic, smoothstep, split, straight, tangent, type Cubic, type V2 } from '../net/geometry';
 import type { RNode, RSeg } from '../net/network';
 import { canStack, hasAccess, MAX_DECKS, ROAD_TYPES, roadWidth, highwaySpacing, stackError, type RoadTypeId } from '../net/roadTypes';
@@ -32,6 +33,7 @@ import type { View } from '../render/view';
 import { keyPan, keyTilt, PAN_KEYS, typingIn } from './keyPan';
 import { snapToRef } from './parallelSnap';
 import { joinsRoads } from '../net/tieEnds';
+import { snapToRoad, squareUp } from './squareUp';
 import { FINGER_PX, fingerTarget, type TapAim } from './fingerTap';
 import { edgeVelocity, mapFrame, roadPieces, type Frame } from './roadEdge';
 
@@ -163,6 +165,10 @@ export class Tools {
   /** Bridge style for new roads over water. */
   bridge: BridgeChoice = 'auto';
   private pts: V2[] = []; // clicked points of the road being drawn
+  /** A road under way with the road tool (not the C curve tool, which has its own words). */
+  get drawingRoad(): boolean {
+    return this.tool === 'road' && !this.curve && this.pts.length > 0;
+  }
   private mouse: V2 | null = null;
   private drag: { x: number; y: number; moved: boolean; button: number; touch?: boolean; /** turning and tilting the camera (freeCamera) */ orbit?: boolean } | null = null;
   private readonly preview = new THREE.Group();
@@ -1106,12 +1112,7 @@ export class Tools {
 
   /** Snap a road point to an existing node or onto a road centreline. */
   private snap(p: V2): V2 {
-    // (generously: a click on the kerb beside a road, or on the edge of a cul-de-sac's bulb, means that road)
-    const n = this.world.net.nearestNode(p, 14);
-    if (n) return { x: n.x, y: n.y };
-    const hit = this.world.net.nearestSeg(p, 5);
-    if (hit) return hit.pt;
-    return p;
+    return snapToRoad(this.world.net, p);
   }
 
   /**
@@ -1201,23 +1202,25 @@ export class Tools {
       if (pts.length === 1) return straight(a, end);
       return quadToCubic(a, pts[1], end);
     }
-    // (an end snapped onto a road's end stays there: joining it matters more than squaring up)
-    const onEnd = !!this.world.net.nearestNode(end, 0.5);
-    if (onEnd) { this.angleNote = ''; this.parallelOn = false; }
-    const e = onEnd ? end : this.snapAngle(a, end);
-    // Carrying on from the end of a road at a gentle angle: curve smoothly out of it instead of kinking.
-    const net = this.world.net, n = net.nearestNode(a, 0.5);
-    if (n && !this.keys.has('shift')) {
-      const at = net.segsAt(n.id);
-      if (at.length === 1 && at[0].type === this.roadType) {
-        const s = at[0], t = tangent(net.cubic(s), s.a === n.id ? 0 : 1);
-        const dir = s.a === n.id ? { x: -t.x, y: -t.y } : t; // the way the old road was heading
-        const d = { x: e.x - a.x, y: e.y - a.y }, L = Math.hypot(d.x, d.y) || 1;
-        const cos = (d.x * dir.x + d.y * dir.y) / L;
-        if (cos > 0.75 && cos < 0.9995) return quadToCubic(a, { x: a.x + dir.x * L * 0.45, y: a.y + dir.y * L * 0.45 }, e);
-      }
-    }
-    return straight(a, e);
+    // Curve (and not Shift): carrying on from the end of a road, bend smoothly out of it. Straight: a straight road.
+    const curve = this.bendNow === 'curve';
+    this.angleNote = '';
+    this.parallelOn = false;
+    // (an end snapped onto an open road end stays there: joining it matters more than squaring up)
+    const n = this.world.net.nearestNode(end, 0.5), onEnd = !!n && this.world.net.segsAt(n.id).length === 1;
+    return bendRoad(curve ? 'curve' : 'straight', a, end, curve ? carryOnAt(this.world.net, a) : null, (e) => (onEnd ? e : this.snapAngle(a, e)));
+  }
+
+  /** The Straight / Curve switch for new roads (roadBend.ts). Straight unless the player picks Curve. */
+  bendMode: BendMode = 'straight';
+  /** How the road being drawn goes: Shift (with a mouse) makes a Curve road straight, the old Shift-means-plain habit. */
+  get bendNow(): BendMode {
+    return this.bendMode === 'curve' && !this.keys.has('shift') ? 'curve' : 'straight';
+  }
+  setBendMode(m: BendMode): void {
+    this.bendMode = m;
+    this.refresh();
+    this.ev.onToolChange();
   }
 
   /** Last angle snap applied to the draft (shown in the tooltip). */
@@ -1241,76 +1244,15 @@ export class Tools {
     this.parallelRef = { seg: hit.seg.id, dir: tangent(net.cubic(hit.seg), hit.t) };
   }
 
-  /** Direction of the road at point p (a node or a point on a road), or null. */
-  private roadDirAt(p: V2): V2 | null {
-    const net = this.world.net;
-    const n = net.nearestNode(p, 0.5);
-    if (n) {
-      const s = net.segsAt(n.id)[0];
-      return s ? tangent(net.cubic(s), s.a === n.id ? 0 : 1) : null;
-    }
-    const hit = net.nearestSeg(p, 1);
-    return hit ? tangent(net.cubic(hit.seg), hit.t) : null;
-  }
-
-  /**
-   * Square up a straight road: if it leaves an existing road at nearly 0, 90 or
-   * 180 degrees, make it exact; failing that, if it runs nearly north-south or
-   * east-west, put it on the map's grid; if it ends on a road at nearly a right angle,
-   * slide the end along that road until it meets it square. Shift turns this off.
-   */
+  /** Square up a straight road (squareUp.ts). Shift turns this off. */
   private snapAngle(a: V2, end: V2): V2 {
     this.angleNote = '';
     this.parallelOn = false;
     if (this.keys.has('shift')) return end;
-    const net = this.world.net, TOL = (7 * Math.PI) / 180;
-    const d = { x: end.x - a.x, y: end.y - a.y }, L = Math.hypot(d.x, d.y);
-    if (L < 5) return end;
-    let out = end;
-    const ref = this.roadDirAt(a);
-    if (ref) {
-      const rel = Math.atan2(d.y, d.x) - Math.atan2(ref.y, ref.x);
-      const q = Math.round(rel / (Math.PI / 2)), off = rel - q * (Math.PI / 2);
-      const wrapped = Math.atan2(Math.sin(off), Math.cos(off));
-      if (Math.abs(wrapped) < TOL && Math.abs(wrapped) > 1e-4) {
-        const ang = Math.atan2(d.y, d.x) - wrapped;
-        out = { x: a.x + Math.cos(ang) * L, y: a.y + Math.sin(ang) * L };
-        this.angleNote = ['straight on', '90°', 'U-turn', '90°'][((q % 4) + 4) % 4];
-      } else if (Math.abs(wrapped) <= 1e-4) this.angleNote = ['straight on', '90°', 'U-turn', '90°'][((q % 4) + 4) % 4];
-    }
-    // Failing that, the road last pointed at: run parallel to it, or square to it.
-    const pr = this.parallelRef;
-    if (!this.angleNote && pr && net.segs.has(pr.seg)) {
-      const s = snapToRef(a, end, pr.dir);
-      if (s) {
-        out = s.pt;
-        this.parallelOn = true;
-        this.angleNote = s.kind === 'parallel' ? 'parallel to the lit road' : '90° to the lit road';
-      }
-    }
-    // Nothing to square up against (or not close to it): the map's own grid, north-south and east-west, which is
-    // how the plots lie.
-    if (!this.angleNote) {
-      const ang = Math.atan2(d.y, d.x), q = Math.round(ang / (Math.PI / 2)), off = ang - q * (Math.PI / 2);
-      if (Math.abs(off) < TOL) {
-        out = q % 2 ? { x: a.x, y: a.y + Math.sign(d.y) * L } : { x: a.x + Math.sign(d.x) * L, y: a.y };
-        this.angleNote = q % 2 ? 'north-south, on the grid' : 'east-west, on the grid';
-      }
-    }
-    // Meeting a road: slide along it to the square crossing point if close.
-    const hit = net.nearestSeg(out, 3);
-    if (hit && (!this.angleNote || /grid/.test(this.angleNote))) {
-      const t = tangent(net.cubic(hit.seg), hit.t);
-      const u = { x: out.x - a.x, y: out.y - a.y }, ul = Math.hypot(u.x, u.y) || 1;
-      const cos = Math.abs((u.x * t.x + u.y * t.y) / ul);
-      if (cos < Math.sin(TOL * 1.5)) {
-        // Foot of the perpendicular from a onto the road's tangent line at the hit point.
-        const k = (a.x - hit.pt.x) * t.x + (a.y - hit.pt.y) * t.y;
-        const foot = { x: hit.pt.x + t.x * k, y: hit.pt.y + t.y * k };
-        if (Math.hypot(foot.x - hit.pt.x, foot.y - hit.pt.y) < 25) { out = foot; this.angleNote = '90° to the road'; }
-      }
-    }
-    return out;
+    const s = squareUp(this.world.net, a, end, this.parallelRef);
+    this.angleNote = s.note;
+    this.parallelOn = s.parallel;
+    return s.pt;
   }
 
   private hoverSeg(filter?: (s: RSeg) => boolean) {

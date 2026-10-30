@@ -3,7 +3,7 @@ import {
 } from './geometry';
 import { ROAD_TYPES, roadWidth, type RoadTypeId } from './roadTypes';
 import { bridgeLift, tunnelDip, tunnelPortal, type BridgeStyle } from './bridges';
-import { cubicLength, subCurve } from './geometry';
+import { cubicLength, isStraight, subCurve } from './geometry';
 import { LEVEL_H } from '../config';
 import { endSlopes, hermite } from './grade';
 import { releaseAux } from './auxLanes';
@@ -380,7 +380,8 @@ export class RoadNetwork {
     const a = opts.freeStart ? this.resolveFree(c.p0, level) : this.resolve(c.p0, level, SNAP, opts.strict);
     const b = opts.freeEnd ? this.resolveFree(c.p3, levelEnd) : this.resolve(c.p3, levelEnd, SNAP, opts.strict);
     if (a.id === b.id) return [];
-    let rest: Cubic = { p0: { x: a.x, y: a.y }, p1: c.p1, p2: c.p2, p3: { x: b.x, y: b.y } };
+    // (a straight road stays straight when its ends snap onto a junction or a road nearby: no kink from the old middle)
+    let rest: Cubic = isStraight(c) ? straight(a, b) : { p0: { x: a.x, y: a.y }, p1: c.p1, p2: c.p2, p3: { x: b.x, y: b.y } };
     let start = a;
     const out: number[] = [];
     for (let guard = 0; guard < 64 && !opts.tunnel; guard++) { // tunnels pass under everything

@@ -30,6 +30,12 @@ export function straight(a: V2, b: V2): Cubic {
   return { p0: a, p1: lerp(a, b, 1 / 3), p2: lerp(a, b, 2 / 3), p3: b };
 }
 
+/** Whether c is a straight line drawn as one (its control points a third and two thirds of the way along, as straight() makes them). */
+export function isStraight(c: Cubic): boolean {
+  const tol = 0.01;
+  return dist(c.p1, lerp(c.p0, c.p3, 1 / 3)) < tol && dist(c.p2, lerp(c.p0, c.p3, 2 / 3)) < tol;
+}
+
 /** A quadratic curve (one control point) expressed as a cubic. */
 export function quadToCubic(a: V2, c: V2, b: V2): Cubic {
   return { p0: a, p1: lerp(a, c, 2 / 3), p2: lerp(b, c, 2 / 3), p3: b };

@@ -256,6 +256,7 @@ export async function joinRegion(g: Game): Promise<void> {
             const sh = shell;
             hud.messageSink = (t, bad) => sh.barMessage(t, bad);
             hud.onDraft = (t) => sh.draft(t);
+            hud.draftPrefix = () => sh.draftPrefix();
             shell.welcome(m.name, !!m.guest);
           }
         }

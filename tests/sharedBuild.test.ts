@@ -33,8 +33,10 @@ describe('building in the shared world', () => {
       expect(run(w, 'ann', road(x, 0, x, 300)).ok).toBe(true);
       const r = run(w, 'ann', { t: 'zone', p: { x: x + 15, y: 150 }, zone: z });
       expect(r.ok, r.text).toBe(true);
-      const s = w.net.nearestSeg({ x, y: 150 }, 4)!.seg;
-      expect([zoneOf(s, 1), zoneOf(s, -1)]).toContain(z);
+      // (the office street starts 11 m from a junction on the avenue and snaps onto it: one straight line, a little aslant;
+      // the zone splits it where it was zoned, so look at both pieces)
+      const near = [...w.net.segs.values()].filter((s) => w.net.nearestSeg({ x, y: 150 }, 8, (o) => o === s));
+      expect(near.flatMap((s) => [zoneOf(s, 1), zoneOf(s, -1)])).toContain(z);
     });
     expect(SHARED_ZONES).toEqual(ZONE_ORDER);
   });

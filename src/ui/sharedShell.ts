@@ -163,7 +163,7 @@ export class SharedShell {
         <button type="button" class="sw-layers" title="Layers: traffic, zones, and more"><svg viewBox="0 0 24 24" class="line"><path d="M12 3 3 7.5 12 12l9-4.5z"/><path d="m3 12 9 4.5 9-4.5"/><path d="m3 16.5 9 4.5 9-4.5"/></svg></button>
       </div>
       <div class="sw-bopts hidden" role="group" aria-label="Size and look"></div>
-      <div class="sw-toolbar hidden"><span class="sw-tenergy hidden" title="Energy"><svg viewBox="0 0 24 24"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg><b>–</b></span><span class="sw-hint"></span><button type="button" class="sw-undo" title="Undo your last edit" aria-label="Undo"><svg viewBox="0 0 24 24" class="line"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg><span>Undo</span></button><button type="button" class="sw-done">Done</button></div>
+      <div class="sw-toolbar hidden"><span class="sw-tenergy hidden" title="Energy"><svg viewBox="0 0 24 24"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg><b>–</b></span><span class="sw-hint"></span><button type="button" class="sw-bend hidden"></button><button type="button" class="sw-undo" title="Undo your last edit" aria-label="Undo"><svg viewBox="0 0 24 24" class="line"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg><span>Undo</span></button><button type="button" class="sw-done">Done</button></div>
       <button type="button" class="sw-build"><svg viewBox="0 0 24 24" class="line"><path d="M12 5v14M5 12h14"/></svg><span>Build</span></button>
       <div class="sw-sheet hidden" role="dialog" aria-label="Build">
         <div class="sw-grab"></div>
@@ -223,6 +223,12 @@ export class SharedShell {
     $('.sw-build').addEventListener('click', () => this.toggleSheet());
     this.sheet.addEventListener('click', (e) => this.sheetClick(e));
     $('.sw-done').addEventListener('click', () => this.putDown());
+    $('.sw-bend').addEventListener('click', () => {
+      const curve = d.tools.bendMode !== 'curve';
+      d.tools.setBendMode(curve ? 'curve' : 'straight');
+      this.drawBend();
+      if (!this.barMessage(curve ? 'Curved: roads bend smoothly out of the road you carry on from' : 'Straight: roads go in a straight line', false, 2000)) d.message(curve ? 'Curved roads: they bend smoothly out of the road you carry on from (hold Shift for a straight one)' : 'Straight roads');
+    });
     // (a phone's one line cuts the hint short: a tap shows all of it, and a tap on a message puts it away)
     $('.sw-hint').addEventListener('click', () => {
       if (!phone()) return;
@@ -424,12 +430,12 @@ export class SharedShell {
    * A message while the bar is up on a phone (Hud.messageSink): it shows in the bar's line for a few seconds, red
    * for an error, rather than in a toast that would sit behind the bar. False (a toast, as ever) otherwise.
    */
-  barMessage(text: string, bad: boolean): boolean {
+barMessage(text: string, bad: boolean, ms = bad ? 5000 : 4000): boolean {
     if (!phone() || !this.activeTool || this.panelOpen()) return false;
     clearTimeout(this.bar.timer);
     this.bar.msg = text;
     this.bar.bad = bad;
-    this.bar.timer = window.setTimeout(() => this.clearBarMessage(), bad ? 5000 : 4000);
+    this.bar.timer = window.setTimeout(() => this.clearBarMessage(), ms);
     this.drawBar();
     return true;
   }
@@ -439,6 +445,21 @@ export class SharedShell {
     this.bar.msg = '';
     this.bar.bad = false;
     this.drawBar();
+  }
+
+  /** What the live draft starts with while a road is under way (Hud.draftPrefix), so the words match the Straight / Curve switch. */
+  draftPrefix(): string {
+    const t = this.d.tools;
+    return t.drawingRoad ? (t.bendNow === 'curve' ? 'Curve · ' : 'Straight · ') : '';
+  }
+
+  /** The Straight / Curve switch in the bar: its picture is the way roads go now. */
+  private drawBend(): void {
+    const curve = this.d.tools.bendMode === 'curve', b = this.toolbar.querySelector<HTMLElement>('.sw-bend')!;
+    const label = curve ? 'Curved roads' : 'Straight roads';
+    b.title = curve ? 'Curved roads: they bend smoothly out of the road you carry on from. Tap for straight ones.' : 'Straight roads. Tap for curved ones, which bend smoothly out of the road you carry on from.';
+    b.setAttribute('aria-label', label);
+    b.innerHTML = `<svg viewBox="0 0 24 24" class="line">${curve ? '<path d="M5 20C5 11 11 5 20 5"/>' : '<path d="M5 19 19 5"/>'}<circle cx="5" cy="${curve ? 20 : 19}" r="1.6" fill="currentColor"/></svg><span>${curve ? 'Curve' : 'Straight'}</span>`;
   }
 
   /** The bar's line: a message, else (on a phone) the live draft, else the tool's hint. */
@@ -580,7 +601,7 @@ export class SharedShell {
     if (!t) return;
     if (!t.allowed) { this.d.message(`${t.label} isn't in the shared world yet.`, true); return; }
     if (t.noDraft && this.d.blueprint.drafting) { this.d.message(`${t.label} isn't part of a blueprint. Close the blueprint (×) to use it.`, true); return; }
-    if (t.road) { tools.roadType = t.road; tools.setTool('road'); }
+    if (t.road) { tools.roadType = t.road; tools.bendMode = 'straight'; tools.setTool('road'); } // (every road tool starts out straight)
     else if (t.zone) tools.setZoneTool(t.zone);
     else if (t.tool) tools.setTool(t.tool);
     // (refused, by a lock: the tool has said why, and the menu stays open)
@@ -588,6 +609,8 @@ export class SharedShell {
     this.activeTool = id;
     this.hideSheet();
     this.toolbar.classList.remove('hidden');
+    this.toolbar.querySelector('.sw-bend')!.classList.toggle('hidden', !t.road);
+    if (t.road) this.drawBend();
     this.toolHeld(true);
     const finger = !!t.road && matchMedia('(pointer: coarse)').matches;
     this.bar.full = `${t.label}: ${finger ? FINGER_ROAD_HINT : phoneText(t.hint)}`;

@@ -850,6 +850,8 @@ export class Hud {
   messageSink?: (text: string, error: boolean) => boolean;
   /** The live draft's line as it changes (what the draft box shows, in phone words). */
   onDraft?: (text: string) => void;
+  /** Put before the live draft (the shared world's Straight / Curve: "Straight · "). */
+  draftPrefix?: () => string;
 
   onMessage = (text: string, error = false) => {
     const t = $('toast');
@@ -1218,7 +1220,7 @@ export class Hud {
     this.renderLedger();
     this.renderDeals();
     if (this.fpsOn) $('perf').innerHTML = `<b>${Math.round(perf.fps)} fps</b> · slowest 1%: ${Math.round(perf.slowMs)} ms<span class="more"> · main ${perf.mainMs.toFixed(1)} ms · sim ${perf.simMs.toFixed(1)} ms · ${perf.calls} draws · ${(perf.tris / 1000).toFixed(0)}k tris</span>`;
-    const draft = this.tools.draftInfo() ?? '';
+    const info = this.tools.draftInfo(), draft = info ? (this.draftPrefix?.() ?? '') + info : '';
     $('draft').textContent = window.matchMedia('(pointer: coarse)').matches ? tapWords(draft) : draft;
     this.onDraft?.(phoneText(draft));
     this.inspect();
