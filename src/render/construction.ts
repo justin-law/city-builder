@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { localPoint, type Building } from '../world/buildings';
+import { footprint } from '../world/wedge';
 import { joinChunks, MeshBuilder, type Chunk } from './meshBuilder';
 import { toonMaterial } from './toon';
 
@@ -31,7 +32,8 @@ export function siteGhost(b: Building, chunk: Chunk): Chunk {
   for (const k of solid) {
     const y0 = k.y0 ?? 0, h = k.h + (k.roof === 'gable' || k.roof === 'hip' ? k.rise ?? 2.6 : 0);
     const c = localPoint(b, k.u, k.v);
-    m.box(c.x, c.y, k.w, k.d, y0, h, b.ux, b.uy, NET, SCAFFOLD);
+    if (k.taper) m.prism(footprint(k.u, k.v, k.w, k.d, k.taper).map(([u, v]) => localPoint(b, u, v)), y0, h, NET, SCAFFOLD); // (on a wedge lot)
+    else m.box(c.x, c.y, k.w, k.d, y0, h, b.ux, b.uy, NET, SCAFFOLD);
     u0 = Math.min(u0, k.u - k.w / 2); u1 = Math.max(u1, k.u + k.w / 2);
     v0 = Math.min(v0, k.v - k.d / 2); v1 = Math.max(v1, k.v + k.d / 2);
     top = Math.max(top, y0 + h);

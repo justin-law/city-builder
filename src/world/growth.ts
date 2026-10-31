@@ -7,13 +7,14 @@ import { FARM_GROUND_MAX } from './living';
 import type { World } from './world';
 import { isCommercial, ZONE_ORDER, ZONES, zoneAllows, zoneFits, zoneOf, type ZoneId } from './zoning';
 import { layPod } from './suburb';
-import { deepLot, depthFor, fillGap, fitSize, GAP_FILLER, HOUSE_DEPTH_MAX, slotFree } from './infill';
+import { deepLot, depthFor, fillGap, fitSize, GAP_FILLER, HOUSE_DEPTH_MAX, slotFree, wedgeFit } from './infill';
+import type { Wedge } from './wedge';
 import { sizesOf, type SizeId } from './sizes';
 import { indexNet } from '../net/shape';
 import { PLOT } from './plots';
 
-/** The size of building that fits a site (see fitSize). */
-type Fit = NonNullable<ReturnType<typeof fitSize>>;
+/** The size of building that fits a site (see fitSize), and on a wedge lot its wedge (see wedgeFit). */
+type Fit = NonNullable<ReturnType<typeof fitSize>> & { wedge?: Wedge };
 /** A site growth has chosen, and the size of building that fits it. */
 interface Site { kind: BuildingKind; seg: RSeg; t: number; side: 1 | -1; seed: number; fit: Fit; near: Building[] }
 
@@ -582,8 +583,8 @@ export class Growth {
       const r = zone === 'res-med' ? this.rnd() : 1, kind: BuildingKind = r < 0.3 ? 'walkup' : r < 0.42 ? 'apartments' : zone === 'res-med' ? 'rowhouse' : 'house'; // (medium density: terraces, now and then a walk-up or a low block)
       const seed = (this.rnd() * 1e9) | 0, c = planFront(w.net, seg, t, side);
       if (!inMap(c)) continue;
-      const near = this.nearby(c, 160), fit = fitSize(w.net, kind, seg, t, side, near, this.modelsFor(zone, kind), kind !== 'house');
-      if (!fit || !this.landOk(lotAt(w.net, kind, seg, t, side, fit.w, fit.d))) continue;
+      const near = this.nearby(c, 160), models = this.modelsFor(zone, kind), fit: Fit | null = fitSize(w.net, kind, seg, t, side, near, models, kind !== 'house') ?? this.wedgeSite(kind, seg, t, side, near, models);
+      if (!fit || !this.landOk(lotAt(w.net, kind, seg, t, side, fit.w, fit.wedge?.d ?? fit.d))) continue;
       let score = seg.type === 'street' ? 1 : seg.type === 'avenue' ? 0.5 : 0.3;
       score += Math.min(1, near.filter((o) => o.households > 0).length * 0.1);
       if (ramps.some((r) => dist(r, c) < 1500)) score += 0.6; // sprawl follows the fast road
@@ -600,8 +601,19 @@ export class Growth {
 
   /** The building chosen for a site (see fitSize), laid out. */
   private planFitted({ kind, seg, t, side, seed, fit, near }: Site): Building | null {
-    const b = planBuilding(this.world.net, kind, seg, t, side, seed, undefined, fit.size === 'medium' ? undefined : fit.size);
+    const b = planBuilding(this.world.net, kind, seg, t, side, seed, undefined, fit.size === 'medium' ? undefined : fit.size, fit.wedge);
     return blocked(this.world.net, b, near) ? null : b;
+  }
+
+  /**
+   * Where no rectangular lot fits a site because another road runs beside it (two roads meeting at a sharp
+   * angle), a wedge lot of the standard model (or the zone's smallest) narrowing to clear it: see wedgeFit.
+   */
+  private wedgeSite(kind: BuildingKind, seg: RSeg, t: number, side: 1 | -1, near: Building[], models: SizeId[]): Fit | null {
+    const size = models.includes('medium') ? 'medium' : models.find((z) => z !== 'tall');
+    if (!size) return null;
+    const lot = lotOf(kind, size), wedge = wedgeFit(this.world.net, kind, seg, t, side, near, lot.w, lot.d);
+    return wedge ? { size, ...lot, wedge } : null;
   }
 
   /** The models of a kind a zone builds (its density's: see zoneAllows). */
@@ -619,7 +631,7 @@ export class Growth {
    */
   deepenGardens(): number {
     const w = this.world, net = w.net, edge = KINDS.house.d + 2;
-    const houses = [...w.buildings.values()].filter((b) => b.kind === 'house' && b.access && this.gardens.get(b.id) !== b.d);
+    const houses = [...w.buildings.values()].filter((b) => b.kind === 'house' && b.access && !b.taper && this.gardens.get(b.id) !== b.d); // (not on a wedge lot: its garden is the wedge)
     let n = 0;
     for (let k = 0; k < 6 && houses.length; k++) {
       const b = houses.splice((this.rnd() * houses.length) | 0, 1)[0], a = b.access!, seg = net.segs.get(a.seg);
@@ -679,7 +691,7 @@ export class Growth {
       // model: a city building's standard lot is shared out wall to wall and as deep as the block, see deepLot)
       const models = civic ? (['small', 'medium'] as SizeId[]) : this.modelsFor(zone, kind), sizes = models.filter((z) => z !== 'tall');
       const standardCity = city && sizes.includes('medium') && slotFree(w.net, kind, seg, t, side, slot, nb);
-      let fit = standardCity ? null : fitSize(w.net, kind, seg, t, side, nb, sizes);
+      let fit: Fit | null = standardCity ? null : fitSize(w.net, kind, seg, t, side, nb, sizes);
       // (the large model only where it covers more of the land than the standard one stretched to the slot and the
       // block would: a high-rise in its plaza is no better fit for a block an apartment block already fills)
       const L = lotOf(kind, 'large');
@@ -693,8 +705,9 @@ export class Growth {
         const tall = fitSize(w.net, kind, seg, t, side, nb, ['tall']);
         if (tall) fit = tall;
       }
+      if (!standardCity && !fit && !civic) fit = this.wedgeSite(kind, seg, t, side, nb, sizes);
       if (!standardCity && !fit) continue;
-      const b = lotAt(w.net, kind, seg, t, side, fit?.w ?? KINDS[kind].w, fit?.d ?? KINDS[kind].d);
+      const b = lotAt(w.net, kind, seg, t, side, fit?.w ?? KINDS[kind].w, fit?.wedge?.d ?? fit?.d ?? KINDS[kind].d);
       if (!this.landOk(b)) continue;
       const c = { x: b.ox, y: b.oy };
       let score = seg.type === 'stroad' ? 1 : 0.5;

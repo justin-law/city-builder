@@ -13,7 +13,8 @@ import { amusementLayout, cinemaLayout, parkLayout, sportsLayout, stadiumLayout 
 import { shopsLayout, smallOfficeLayout, storefrontLayout, walkupLayout } from './layouts/mainStreet';
 import { airportLayout, collegeLayout, datacenterLayout, farmLayout, forestryLayout, hydroLayout, incineratorLayout, mineLayout, primaryLayout, railyardLayout, recyclingLayout, seaportLayout, sewageLayout, solarLayout, windLayout } from './layouts/outskirts';
 import { factoryLayout, landfillLayout, officeLayout, powerLayout, warehouseLayout, waterworksLayout } from './layouts/workplaces';
-import { applyCapacity, averageOf, floorArea, sizedLot, sizeOf, type SizeId, type Standard } from './sizes';
+import { applyCapacity, averageOf, capacityMeasure, floorArea, sizedLot, sizeOf, type SizeId, type Standard } from './sizes';
+import { clipToWedge, FLATIRON_KINDS, flatironLayout, type Taper, type Wedge } from './wedge';
 export { bayLength, landfillDocks } from './layouts/civic';
 
 export type BuildingKind = 'house' | 'rowhouse' | 'apartments' | 'megamart' | 'office' | 'tower' | 'strip' | 'shops' | 'burger' | 'gas' | 'school' | 'warehouse' | 'factory' | 'power' | 'waterworks' | 'landfill' | 'smalloffice' | 'storefront' | 'walkup' | 'police' | 'fire' | 'hospital' | 'cemetery' | 'park' | 'sportsfield' | 'stadium' | 'cinema' | 'amusement' | 'parking' | 'parkinglarge' | 'garage'
@@ -124,6 +125,8 @@ export interface Block {
   windows?: 'grid' | 'bands' | 'curtain';
   /** Window glass colour override. */
   glass?: string;
+  /** Narrower at the back than at the front, with slanted walls (on a wedge lot: see wedge.ts); u, w are its front's. */
+  taper?: Taper;
 }
 
 export interface Access {
@@ -185,6 +188,8 @@ export interface Building {
   handPlaced?: true;
   /** The shared world: what its owner has named it (see online/shared.ts, rename); absent: its sign, or its kind's name. */
   name?: string;
+  /** A wedge lot, narrower at the back (between roads that meet at a sharp angle: see wedge.ts); absent: a rectangle. */
+  taper?: Taper;
 }
 
 /** Why a road, roundabout or interchange can't go through these lots: one of them was placed by hand (see Building.handPlaced). */
@@ -1815,8 +1820,12 @@ export function previewSize(kind: BuildingKind, variant: SizeId, seed: number): 
   return b;
 }
 
-/** Plan a building facing road segment `seg` at parameter t, on the given side; `variant`: placed by hand at another size (sizes.ts). */
-export function planBuilding(net: RoadNetwork, kind: BuildingKind, seg: RSeg, t: number, side: 1 | -1, seed: number, size?: { w: number; d: number }, variant?: SizeId): Building {
+/**
+ * Plan a building facing road segment `seg` at parameter t, on the given side; `variant`: placed by hand at another
+ * size (sizes.ts); `wedge`: on a wedge lot of that taper and depth (see wedge.ts and wedgeFit in infill.ts).
+ */
+export function planBuilding(net: RoadNetwork, kind: BuildingKind, seg: RSeg, t: number, side: 1 | -1, seed: number, size?: { w: number; d: number }, variant?: SizeId, wedge?: Wedge): Building {
+  if (wedge) return wedgeOf(planBuilding(net, kind, seg, t, side, seed, size, variant), wedge, seed);
   // (only the flexible and deep kinds can be built to a lot size; given with a variant, it is that size's lot exactly: a house's deep garden)
   const sized = !!size && !!(FLEXIBLE[kind] || DEEP[kind]), std = sized ? { ...KINDS[kind], ...size } : KINDS[kind];
   const info = { ...std, ...(sized ? {} : lotFor(std, variant)) };
@@ -1834,6 +1843,25 @@ export function planBuilding(net: RoadNetwork, kind: BuildingKind, seg: RSeg, t:
   const rnd = layOut(b, kind, seed, variant);
   if (!variant) fillLot(b, rnd); // (city kinds: build on the open ground the layout leaves; a size is drawn for its whole lot)
   if ((kind === 'shops' || kind === 'storefront' || kind === 'walkup' || kind === 'apartments' || kind === 'tower') && (seg.type === 'street' || seg.type === 'avenue')) kerbside(b);
+  return b;
+}
+
+/**
+ * A building planned for a rectangular lot, made over for a wedge lot in its place (see wedge.ts): a city kind is
+ * built anew to the lot lines, the rest are cut back to it. What it holds (homes, jobs) goes with what is left of
+ * its floor space, or its land.
+ */
+function wedgeOf(b: Building, wedge: Wedge, seed: number): Building {
+  const before = capacityMeasure(b);
+  b.d = wedge.d;
+  b.taper = { l: wedge.l, r: wedge.r };
+  if (FLATIRON_KINDS.has(b.kind)) {
+    let s = mixSeed(seed ^ 0x5bd1e995);
+    flatironLayout(b, () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296), towerScale);
+  } else clipToWedge(b);
+  const ratio = before > 0 ? Math.max(0.2, Math.min(1.5, capacityMeasure(b) / before)) : 1;
+  if (b.households) b.households = Math.max(1, Math.round(b.households * ratio));
+  if (b.jobs) b.jobs = Math.max(1, Math.round(b.jobs * ratio));
   return b;
 }
 
@@ -1867,7 +1895,8 @@ export const centreOf = (b: { ox: number; oy: number; vx: number; vy: number; d:
 
 /** Lot corners in world space. */
 export function lotCorners(b: Building): V2[] {
-  return [localPoint(b, -b.w / 2, 0), localPoint(b, b.w / 2, 0), localPoint(b, b.w / 2, b.d), localPoint(b, -b.w / 2, b.d)];
+  const l = b.taper?.l ?? 0, r = b.taper?.r ?? 0; // (a wedge lot: narrower at the back, see wedge.ts)
+  return [localPoint(b, -b.w / 2, 0), localPoint(b, b.w / 2, 0), localPoint(b, b.w / 2 - r, b.d), localPoint(b, -b.w / 2 + l, b.d)];
 }
 
 export { localPoint };
@@ -1950,6 +1979,11 @@ export function blocked(net: RoadNetwork, b: Building, others: Iterable<Building
     if (Math.max(...xs) + hw < minX || Math.min(...xs) - hw > maxX || Math.max(...ys) + hw < minY || Math.min(...ys) - hw > maxY) continue;
     if (roadOverLot(corners, s.tunnel ? portalSamples(c) : curveSamples(c), hw)) return true;
   }
+  return lotsOverlap(b, others, corners);
+}
+
+/** Does the building's lot overlap one of these others' (and nothing else asked: not roads, water or hills)? */
+export function lotsOverlap(b: Building, others: Iterable<Building>, corners = lotCorners(b)): boolean {
   for (const o of others) {
     if (dist({ x: o.ox + o.vx * o.d / 2, y: o.oy + o.vy * o.d / 2 }, { x: b.ox + b.vx * b.d / 2, y: b.oy + b.vy * b.d / 2 }) > (Math.hypot(o.w, o.d) + Math.hypot(b.w, b.d)) / 2) continue;
     if (rectsOverlap(corners, lotCorners(o))) return true;
@@ -2005,6 +2039,7 @@ function rectsOverlap(a: V2[], b: V2[]): boolean {
     const poly = k ? b : a;
     for (let i = 0; i < 4; i++) {
       const p = poly[i], q = poly[(i + 1) % 4], ax = q.y - p.y, ay = p.x - q.x;
+      if (ax * ax + ay * ay < 1e-6) continue; // (the point of a triangular wedge lot: two corners in one place)
       if (span(a, ax, ay, true) <= span(b, ax, ay, false) + 0.01 || span(b, ax, ay, true) <= span(a, ax, ay, false) + 0.01) return false;
     }
   }

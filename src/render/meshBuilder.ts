@@ -96,6 +96,21 @@ export class MeshBuilder {
     }
   }
 
+  /** Upright prism on a convex quad (corners in 2D world, y north, either way round), as box draws its box. */
+  prism(pts: { x: number; y: number }[], y0: number, h: number, color: string, top?: string): void {
+    let area = 0;
+    for (let i = 0; i < pts.length; i++) { const a = pts[i], b = pts[(i + 1) % pts.length]; area += a.x * b.y - b.x * a.y; }
+    const ring = area >= 0 ? pts : [...pts].reverse(), y1 = y0 + h;
+    const p = ring.map((c) => [c.x, y0, -c.y]), q = ring.map((c) => [c.x, y1, -c.y]);
+    const base = rgb(color);
+    this.quad(q[0], q[1], q[2], q[3], top ? rgb(top) : base, [0, 1, 0]);
+    if (h < 0.1) return;
+    for (let i = 0; i < 4; i++) {
+      const j = (i + 1) % 4;
+      if (Math.hypot(p[j][0] - p[i][0], p[j][2] - p[i][2]) > 0.01) this.quad(p[i], p[j], q[j], q[i], base);
+    }
+  }
+
   /** The triangles written so far, as compact arrays (for caching). */
   take(): Chunk {
     return { P: this.P.slice(0, this.n), C: this.C.slice(0, this.n), N: this.N.slice(0, this.n) };

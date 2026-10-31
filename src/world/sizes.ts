@@ -1,4 +1,5 @@
 import type { Block, Building, BuildingKind } from './buildings';
+import { blockArea } from './wedge';
 
 /**
  * Sizes a building placed by hand comes in (the Build menu's drop-down under each picture). Medium is the
@@ -106,7 +107,7 @@ export const storeys = (k: Block) => Math.max(1, Math.round(k.h / STOREY));
 export function floorArea(b: Building): number {
   const shed = measureOf(b.kind) === 'shed';
   let a = 0;
-  for (const k of b.blocks) if (isMass(k)) a += k.w * k.d * (shed ? 1 : storeys(k));
+  for (const k of b.blocks) if (isMass(k)) a += blockArea(k) * (shed ? 1 : storeys(k));
   return a;
 }
 

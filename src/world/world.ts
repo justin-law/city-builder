@@ -33,6 +33,7 @@ import { addHill, hillHeight, hillOnRoad, HILLS, hillStamps, peakIn, setHills, t
 import { addFoliage, FOLIAGE, foliageStamps, setFoliage, type FoliageKind, type FoliageStamp } from './foliage';
 import { planBuildingFacing } from './buildings';
 import { sizeMult, type SizeId } from './sizes';
+import { wedgeFit } from './infill';
 import { stationSite } from './trams';
 import { KINDS, blocked, handPlacedInWay, isParking, lotCorners, lotGap, lotOf, padBetween, PARKING_REACH, planBuilding, reattach, ROADLESS, siteError, damSiteNear, farmScale, portRoute, type Building, type BuildingKind } from './buildings';
 import { customOutsideLinks, outsideLinks, setOutsideLinks, type OutsideLink } from './outside';
@@ -1029,14 +1030,30 @@ export class World {
     const judge = (b: Building) => { const why = siteError(b) ?? undefined; return { b, ok: !why && !blocked(this.net, b, this.buildings.values()), why }; };
     // Past the end of a dead-end road, or over its turning circle: the lots at the end, facing back down it.
     for (const b of this.endCapLots(kind, hit.seg, p, seed, variant)) { const j = judge(b); if (j.ok) return j; }
-    const free = judge(planBuilding(this.net, kind, hit.seg, hit.t, side, seed, undefined, variant));
+    const free = this.wedgeIfNeeded(judge, kind, hit.seg, hit.t, side, seed, variant);
     // Snap flush against a neighbour along the same side of the road, when it is close (and the snapped lot fits).
     const shift = snap ? this.snapShift(free.b, hit.seg.id, side) : 0;
     if (!snap || !shift) return free;
     const t = hit.t + (shift * (side === 1 ? -1 : 1)) / Math.max(1, cubicLength(c));
     if (t <= 0.001 || t >= 0.999) return free;
-    const snapped = judge(planBuilding(this.net, kind, hit.seg, t, side, seed, undefined, variant));
+    const snapped = this.wedgeIfNeeded(judge, kind, hit.seg, t, side, seed, variant);
     return snapped.ok || !free.ok ? snapped : free;
+  }
+
+  /**
+   * The building at t on this side of seg, on its usual rectangular lot, or where that runs into another road
+   * beside it (two roads meeting at a sharp angle) on a wedge lot narrowing to clear it, as growth builds them
+   * (see wedgeFit in infill.ts and wedge.ts).
+   */
+  private wedgeIfNeeded(judge: (b: Building) => { b: Building; ok: boolean; why?: string }, kind: BuildingKind, seg: RSeg, t: number, side: 1 | -1, seed: number, variant?: SizeId): { b: Building; ok: boolean; why?: string } {
+    const plain = judge(planBuilding(this.net, kind, seg, t, side, seed, undefined, variant));
+    if (plain.ok || plain.why) return plain;
+    const b = plain.b, R = Math.hypot(b.w, b.d) + 150, cx = b.ox + b.vx * b.d / 2, cy = b.oy + b.vy * b.d / 2;
+    const near = [...this.buildings.values()].filter((o) => Math.abs(o.ox - cx) < R && Math.abs(o.oy - cy) < R);
+    const wedge = wedgeFit(this.net, kind, seg, t, side, near, b.w, b.d);
+    if (!wedge) return plain;
+    const wedged = judge(planBuilding(this.net, kind, seg, t, side, seed, undefined, variant, wedge));
+    return wedged.ok ? wedged : plain;
   }
 
   /**
