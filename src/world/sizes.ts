@@ -7,6 +7,7 @@ import type { Block, Building, BuildingKind } from './buildings';
  * a tower instead of a slab), and what they hold is measured from what was drawn (see capacityScale).
  * Tall is a fourth, for the services that reach a neighbourhood: the standard building's floors stacked on a lot
  * smaller than the small one's, for downtown (a ward tower, a multi-storey police HQ, a vertical school).
+ * Apartments come tall as well: a residential skyscraper on that small lot, as high as the office skyscraper.
  * - span: how much narrower or wider, and shallower or deeper, the lot is than the standard one.
  */
 export type SizeId = 'small' | 'medium' | 'large' | 'tall';
@@ -21,7 +22,9 @@ export const SIZE_ORDER: SizeId[] = ['small', 'medium', 'large'];
 /** The kinds that also come tall (see SIZES): services whose reach would otherwise want a suburban lot. */
 export const TALL_KINDS: BuildingKind[] = ['police', 'fire', 'hospital', 'primary', 'school', 'college'];
 /** Kinds that come in other sizes than the usual three. */
-const SIZE_SETS: Partial<Record<BuildingKind, SizeId[]>> = Object.fromEntries(TALL_KINDS.map((k) => [k, [...SIZE_ORDER, 'tall']]));
+/** Apartments come tall too: a residential skyscraper, as high as the office one (see residentialTower). */
+export const TALL_HOMES: BuildingKind[] = ['apartments'];
+const SIZE_SETS: Partial<Record<BuildingKind, SizeId[]>> = Object.fromEntries([...TALL_KINDS, ...TALL_HOMES].map((k) => [k, [...SIZE_ORDER, 'tall']]));
 /** The sizes the Build menu offers for a kind. */
 export const sizesOf = (kind: BuildingKind): SizeId[] => SIZE_SETS[kind] ?? SIZE_ORDER;
 
@@ -63,7 +66,7 @@ const MODEL_NAMES: Partial<Record<BuildingKind, [string, string, string]>> = {
   seaport: ['Small port', 'Cargo port', 'Big port'], railyard: ['Small yard', 'Rail yard', 'Big yard'], airport: ['Regional', 'Airport', 'International'],
 };
 const TALL_NAMES: Partial<Record<BuildingKind, string>> = {
-  police: 'Police tower', fire: 'Firehouse tower', hospital: 'Hospital tower', primary: 'School tower', school: 'High school tower', college: 'College tower',
+  apartments: 'Residential tower', police: 'Police tower', fire: 'Firehouse tower', hospital: 'Hospital tower', primary: 'School tower', school: 'High school tower', college: 'College tower',
 };
 /** What a model is called (Small / Medium / Large / Tall where a kind has no names of its own). */
 export const modelName = (kind: BuildingKind, size: SizeId): string => (size === 'tall' ? TALL_NAMES[kind] : MODEL_NAMES[kind]?.[SIZE_ORDER.indexOf(size)]) ?? SIZES[size].name;

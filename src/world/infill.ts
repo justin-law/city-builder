@@ -189,7 +189,7 @@ const BLOCK_REACH = 320;
  */
 export function fitSize(net: RoadNetwork, kind: BuildingKind, seg: RSeg, t: number, side: 1 | -1, near: Building[], sizes: SizeId[] = SIZE_ORDER, byDepth = true): { size: SizeId; w: number; d: number } | null {
   const free = (l: { w: number; d: number }) => !blocked(net, lotAt(net, kind, seg, t, side, l.w, l.d), near);
-  const models = (['small', 'medium', 'large'] as SizeId[]).filter((z) => sizes.includes(z) && (byDepth || z !== 'large' || sizes.length === 1)).map((z) => ({ size: z, ...lotOf(kind, z) }));
+  const models = (['small', 'medium', 'large', 'tall'] as SizeId[]).filter((z) => sizes.includes(z) && ((z !== 'tall' && (byDepth || z !== 'large')) || sizes.length === 1)).map((z) => ({ size: z, ...lotOf(kind, z) }));
   // (most sites on a built-up street take nothing at all: ask that of the smallest, which any other model's lot
   // covers, before measuring the block, the dear question; with one model there is nothing to choose)
   if (!models.length || !free(models[0])) return null;

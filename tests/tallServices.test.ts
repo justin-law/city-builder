@@ -48,7 +48,7 @@ describe('tall services', () => {
       if (!PERKS[kind]) continue;
       for (const size of ['small', 'large'] as const) expect(reachOf(kind, previewSize(kind, size, 7).scale), `${kind} ${size}`).toBeCloseTo(PERKS[kind]!.within * Math.max(0.7, Math.min(1.5, Math.sqrt(previewSize(kind, size, 7).scale!))), 6);
     }
-    for (const kind of ['park', 'cinema', 'cemetery', 'power', 'apartments'] as BuildingKind[]) expect(sizesOf(kind), kind).not.toContain('tall');
+    for (const kind of ['park', 'cinema', 'cemetery', 'power', 'tower'] as BuildingKind[]) expect(sizesOf(kind), kind).not.toContain('tall');
   });
 
   it('the Build menu lists it as the high-density model, a tower by name', () => {

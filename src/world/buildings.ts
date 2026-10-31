@@ -212,6 +212,8 @@ let towerScale = 1;
 export function setTowerScale(s: number): void {
   towerScale = Math.max(0.7, Math.min(2.2, s));
 }
+/** How tall downtown has grown (see setTowerScale). */
+export const towerScaleNow = () => towerScale;
 
 const GLASS_TONES = ['#4f8fbf', '#3aa1a8', '#6fb3d9', '#2f6f9f', '#5a9e7c', '#2e4a63'];
 const STONE = ['#d9c7a3', '#c7a77a', '#e8e4dc', '#b08968', '#cdbfae', '#9c8a78'];
@@ -584,6 +586,7 @@ function sizedTower(b: Building, rnd: () => number, large: boolean): void {
  * behind and below.
  */
 function apartmentLayout(b: Building, rnd: () => number): void {
+  if (sizeOf(b) === 'tall') { forced = null; residentialTower(b, rnd); return; }
   if (sizeOf(b) !== 'medium') { forced = null; sizedApartments(b, rnd, sizeOf(b) === 'large'); return; }
   const want = forced !== 'filler' ? forced : null;
   forced = null;
@@ -825,6 +828,46 @@ function sizedApartments(b: Building, rnd: () => number, large: boolean): void {
   underground(b, b.households, ru, b.d - 13);
 }
 
+
+/**
+ * A residential skyscraper (apartments placed tall): a slender tower of flats as high as the office skyscraper
+ * (see sizedTower), on a small lot it fills to the sidewalk, as the pencil towers of a downtown do. Punched
+ * windows a flat at a time (lit one by one after dark), a balcony on every floor front and back, a two-storey
+ * lobby base, and a crown of plant rooms. In one of three looks:
+ *  0 glass: pale glass and white slab edges, stepping in near the top;
+ *  1 stone: limestone with setbacks to a lantern, as the pre-war towers on the park were built;
+ *  2 stacked: the shaft in offset blocks of eight floors, the balconies on the overhangs.
+ * Residents park underground; the lot is paved (no lawn or plaza garden).
+ */
+function residentialTower(b: Building, rnd: () => number): void {
+  const one = <T,>(a: readonly T[]) => a[(rnd() * a.length) | 0];
+  const add = (k: Block) => b.blocks.push(k);
+  const look = (rnd() * 3) | 0, H = (140 + rnd() * 80) * towerScale, F = 3.2, floors = Math.floor(H / F);
+  const fw = b.w - 3, fd = b.d - 6, cv = 3 + fd / 2, base = 2 * F + 1; // (footprint: a 3 m sidewalk strip in front, 1.5 m off the other lines)
+  const wall = look === 1 ? one(STONE) : look === 0 ? one(['#e8eef2', '#dfe7ec', '#cfdde6']) : one(['#efe9de', '#d9d2c4', '#c9c1b2']);
+  const glass = look === 0 ? one(['#a8dcf5', '#b9e0ea', '#9cc7dd']) : one(['#4a5f78', '#3f5466', '#56657a']);
+  add({ u: 0, v: cv, w: fw, d: fd, h: base, color: look === 1 ? '#c9bba0' : one(STONE), roof: 'flat', windows: 'bands', glass: '#3f4f5c' }); // the lobby
+  add({ u: 0, v: 2.4, w: 10, d: 1.6, h: 0.35, y0: 4, color: one(ACCENTS), plain: true }); // canopy over the door
+  // The shaft, as [u offset, inset, from floor, to floor] pieces.
+  const sw = fw - 2, sd = fd - 2, top = base + floors * F;
+  const parts: [number, number, number, number][] = [];
+  if (look === 2) for (let f = 0, k = 0; f < floors; f += 8, k++) parts.push([(k % 2 ? 1 : -1) * 1.2, 1.2, f, Math.min(floors, f + 8)]);
+  else if (look === 1) { const a = Math.floor(floors * 0.8), c = Math.floor(floors * 0.92); parts.push([0, 0, 0, a], [0, 4, a, c], [0, 8, c, floors]); }
+  else { const a = Math.floor(floors * 0.9); parts.push([0, 0, 0, a], [0, 3, a, floors]); }
+  for (const [du, inset, f0, f1] of parts) {
+    const w = sw - inset, d = sd - inset, y0 = base + f0 * F, h = (f1 - f0) * F;
+    add({ u: du, v: cv, w, d, h, y0, color: wall, roof: 'flat', glass });
+    // Balconies on every floor, front and back (flat slabs: not counted as floor area).
+    for (let f = f0; f < f1 && f < 150; f++) for (const s of [-1, 1]) add({ u: du, v: cv + s * (d / 2 + 0.6), w: w * 0.62, d: 1.2, h: 0.22, y0: base + f * F + 0.05, color: '#f2f2ee', plain: true });
+  }
+  const cw = sw - parts[parts.length - 1][1];
+  add({ u: 0, v: cv, w: cw * 0.6, d: cw * 0.5, h: 5, y0: top, color: look === 1 ? wall : '#59626b', roof: 'flat', plain: true }); // plant rooms
+  if (look === 1) add({ u: 0, v: cv, w: cw * 0.3, d: cw * 0.3, h: 9, y0: top + 5, color: wall, roof: 'hip', rise: 5, roofColor: '#5f8a7a', plain: true }); // the lantern
+  else add({ u: 0, v: cv, w: 0.8, d: 0.8, h: 14, y0: top + 5, color: '#d8d8d2', plain: true });
+  b.paved.push({ u: 0, v: 1.5, w: b.w - 2, d: 3, noApron: true }); // (the sidewalk strip in front)
+  b.households = Math.round(floorArea(b) / 86);
+  underground(b, Math.round(b.households * 0.5), b.w / 2 - 2, 1); // (the garage, entered from the street)
+}
 
 /**
  * A suburban house, modelled on satellite views of Sun Belt suburbs: a big

@@ -2,7 +2,7 @@ import { clamp, dist, mul, right, tangent, type V2 } from '../net/geometry';
 import type { RSeg } from '../net/network';
 import { hasAccess, ROAD_TYPES } from '../net/roadTypes';
 import { MAP_HALF } from '../config';
-import { blocked, DEEP, brandName, deepenYard, lotAt, lotOf, brandOf, type Building, type BuildingKind, centreOf, curveSamples, isHome, isIndustry, KINDS, planBuilding, setTowerScale, FARM_SIZES, farmScale } from './buildings';
+import { blocked, DEEP, towerScaleNow, brandName, deepenYard, lotAt, lotOf, brandOf, type Building, type BuildingKind, centreOf, curveSamples, isHome, isIndustry, KINDS, planBuilding, setTowerScale, FARM_SIZES, farmScale } from './buildings';
 import { FARM_GROUND_MAX } from './living';
 import type { World } from './world';
 import { isCommercial, ZONE_ORDER, ZONES, zoneAllows, zoneFits, zoneOf, type ZoneId } from './zoning';
@@ -59,6 +59,8 @@ const RETAIL_PER: Partial<Record<BuildingKind, number>> = { gas: 90, burger: 120
 
 /** Lots keep this far from the ends of a road (the junction and its corner). */
 const EDGE = 10;
+/** Of the apartment sites on high-density land, once downtown has grown, the share (%) that go up as a residential skyscraper. */
+const TALL_HOME_SHARE = 30;
 
 /** Water coverage a farmer needs before settling. */
 const FARM_WATER = 0.8;
@@ -675,7 +677,7 @@ export class Growth {
       const nb = this.nearby(front, 300);
       // (a lot is only laid out once the best site is chosen: here the quick test of whether one fits, and of which
       // model: a city building's standard lot is shared out wall to wall and as deep as the block, see deepLot)
-      const sizes = civic ? (['small', 'medium'] as SizeId[]) : this.modelsFor(zone, kind);
+      const models = civic ? (['small', 'medium'] as SizeId[]) : this.modelsFor(zone, kind), sizes = models.filter((z) => z !== 'tall');
       const standardCity = city && sizes.includes('medium') && slotFree(w.net, kind, seg, t, side, slot, nb);
       let fit = standardCity ? null : fitSize(w.net, kind, seg, t, side, nb, sizes);
       // (the large model only where it covers more of the land than the standard one stretched to the slot and the
@@ -684,6 +686,12 @@ export class Growth {
       if (standardCity && sizes.includes('large') && slot >= L.w - 0.5 && L.w * L.d > Math.min(slot - 0.2, DEEP[kind]!.maxW) * Math.min(DEEP[kind]!.maxD, depthFor(w.net, seg, side, t, L.w, 2 * L.d) ?? DEEP[kind]!.maxD)) {
         const big = fitSize(w.net, kind, seg, t, side, nb, ['large', 'medium']);
         if (big?.size === 'large') fit = big;
+      }
+      // Once downtown has grown (see setTowerScale), some apartment sites go up as a residential skyscraper on a lot
+      // of its own, so the skyline isn't all offices. (Drawn from the site's seed: the same city grows the same.)
+      if (kind === 'apartments' && models.includes('tall') && towerScaleNow() >= 1 && sd % 100 < TALL_HOME_SHARE) {
+        const tall = fitSize(w.net, kind, seg, t, side, nb, ['tall']);
+        if (tall) fit = tall;
       }
       if (!standardCity && !fit) continue;
       const b = lotAt(w.net, kind, seg, t, side, fit?.w ?? KINDS[kind].w, fit?.d ?? KINDS[kind].d);
