@@ -316,7 +316,7 @@ export class Hud {
   /** The map view showing, and V to step to the next. */
   private view: MapView = 'none';
   private views(): typeof MAP_VIEWS {
-    return MAP_VIEWS.filter((v) => !v.plots || !!this.world.plots);
+    return MAP_VIEWS.filter((v) => (!v.plots || !!this.world.plots) && (!v.shared || document.body.classList.contains('shared')));
   }
   /** For the shared world's Layers menu (sharedShell.ts): the views there are, the one showing, and picking one. */
   mapViews(): typeof MAP_VIEWS { return this.views(); }

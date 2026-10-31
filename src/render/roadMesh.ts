@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { BULB_R, LANE_W, LEVEL_H } from '../config';
-import type { NetSnapshot } from '../net/network';
+import type { NetSnapshot, RSeg } from '../net/network';
 import { ROAD_TYPES, dirLanes } from '../net/roadTypes';
 import { fullCubic, indexNet, laneFade, nextHighway, rampSide, sampleShape, segShape, taperNode, throughHighway, throughRoad, widthOf } from '../net/shape';
 import { bez, closest, cubicLength, smoothstep, tangent, type Cubic } from '../net/geometry';
@@ -920,6 +920,28 @@ export function buildZoneGeometry(net: NetSnapshot, colors: Record<string, strin
       // A dark edge so the strip reads even on grass of a similar colour.
       const dark = '#' + new THREE.Color(colors[z]).multiplyScalar(0.35).getHexString();
       ribbon(m, pts, Math.min(o1, o2), Math.max(o1, o2), dark, 0.3);
+    }
+  }
+  return m.build();
+}
+
+/**
+ * The "Player builds" view (online/builders.ts): each road painted over in its builder's colour, and each zoned
+ * side of a street, a lot's depth back, in the colour of whoever zoned it. A colour of null leaves it out.
+ */
+export function buildOwnerGeometry(net: NetSnapshot, road: (s: RSeg) => string | null, zone: (s: RSeg, side: 'l' | 'r') => string | null): THREE.BufferGeometry {
+  const idx = indexNet(net);
+  const m = new MeshBuilder();
+  for (const s of net.segs) {
+    const c = road(s), l = s.zones?.l ? zone(s, 'l') : null, r = s.zones?.r ? zone(s, 'r') : null;
+    if (!c && !l && !r) continue;
+    const sh = segShape(idx, s);
+    const pts = sampleShape(sh, 4), hw = sh.width / 2;
+    if (c) ribbon(m, pts, -hw, hw, c, 0.12);
+    for (const [side, z] of [[1, r], [-1, l]] as const) {
+      if (!z) continue;
+      const o0 = side * (hw + 2.2), o1 = side * (hw + 2.2 + ZONE_DEPTH);
+      ribbon(m, pts, Math.min(o0, o1), Math.max(o0, o1), z, 0.3);
     }
   }
   return m.build();

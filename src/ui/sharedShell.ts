@@ -22,6 +22,7 @@ import { sizeCaption } from './sizeMenu';
 import type { BuildingKind } from '../world/buildings';
 import { SideMenu } from './sideMenu';
 import { PlayerStatsPage } from './playerStatsView';
+import { builders } from './buildersView';
 
 /**
  * The shared world's screen, laid out like a map app: the map fills it, with a search bar on top, an energy
@@ -109,7 +110,7 @@ export interface ShellDeps {
 /** The Layers menu's sections, like a map app's "map details"; a view not listed here goes in the last. */
 const LAYER_GROUPS: { title: string; ids: string[] }[] = [
   { title: 'Getting around', ids: ['traffic', 'trafficBy', 'transit', 'parking'] },
-  { title: 'The city', ids: ['zones', 'density', 'income', 'desire'] },
+  { title: 'The city', ids: ['builders', 'zones', 'density', 'income', 'desire'] },
   { title: 'Living here', ids: ['services', 'leisure', 'utilities', 'pollution', 'pollutionBy', 'ground', 'noise'] },
 ];
 
@@ -156,6 +157,10 @@ export class SharedShell {
   /** The side menu (the ☰ in the search bar): player stats, and room for more (sideMenu.ts). */
   private side: SideMenu;
   private stats: PlayerStatsPage;
+  /** The Player builds view's key on the map (buildersView.ts), and the timer that keeps its names fresh while it shows. */
+  private bkey: HTMLElement;
+  private bkeyTimer = 0;
+  private bkeyHtml = '';
 
   constructor(private readonly d: ShellDeps) {
     document.body.classList.add('shared');
@@ -217,7 +222,8 @@ export class SharedShell {
       </div>
       <div class="sw-card hidden" role="dialog"></div>
       <div class="sw-layerpop hidden" role="dialog" aria-label="Layers"></div>
-      <div class="sw-menu hidden"></div>`;
+      <div class="sw-menu hidden"></div>
+      <div class="sw-bkey hidden" role="group" aria-label="Player builds"></div>`;
     document.body.appendChild(r);
     const $ = <T extends HTMLElement>(s: string) => r.querySelector<T>(s)!;
     this.card = $('.sw-card');
@@ -231,7 +237,21 @@ export class SharedShell {
     this.layerPop = $('.sw-layerpop');
     this.bpBar = $('.sw-bp');
     this.stats = new PlayerStatsPage(() => d.send({ type: 'stats' }));
-    this.side = new SideMenu(r, [this.stats]);
+    this.bkey = $('.sw-bkey');
+    this.side = new SideMenu(r, [this.stats, {
+      id: 'builds', title: 'Player builds map', blurb: 'Colour the map by who built what: yours in blue',
+      icon: '<svg viewBox="0 0 24 24" class="line"><path d="M9 4 3 6v14l6-2 6 2 6-2V4l-6 2z"/><path d="M9 4v14M15 6v14"/></svg>',
+      toggle: { on: () => d.layers.now() === 'builders', set: (on) => d.layers.pick(on ? 'builders' : 'none') },
+    }]);
+    builders.onKey = () => this.drawBuildersKey();
+    this.bkey.addEventListener('click', (e) => {
+      const b = (e.target as HTMLElement).closest<HTMLElement>('[data-bk]');
+      if (!b) return;
+      if (b.dataset.bk === 'off') { d.layers.pick('none'); if (!this.layerPop.classList.contains('hidden')) this.drawLayers(); return; }
+      // (a player's name picks out just their builds; again, or another's, changes that)
+      builders.focus = builders.focus === b.dataset.bk ? null : b.dataset.bk!;
+      builders.changed();
+    });
     $('.sw-burger').addEventListener('click', (e) => { e.stopPropagation(); if (this.side.isOpen) this.side.close(); else { this.closePanels(); this.side.open(); } });
 
     // Drafting a blueprint: what the building tools make goes into it instead of to the server.
@@ -446,7 +466,14 @@ export class SharedShell {
       b.innerHTML = `<i class="sw-pulse"></i><b>${m.builders} building now</b>${m.near ? `<small> · ${m.near === m.builders ? (m.builders === 1 ? '' : 'all ') : `${m.near} `}near you</small>` : ''}`;
       return true;
     }
-    if (m.type === 'stats') { this.stats.update(m.you, m.rows); return true; }
+    if (m.type === 'stats') {
+      this.stats.update(m.you, m.rows);
+      // (the Player builds key's names and order: redrawn only if they changed)
+      const was = builders.stats?.map((r) => `${r.id}:${r.name}`).join(), now = m.rows.map((r) => `${r.id}:${r.name}`).join();
+      builders.stats = m.rows;
+      if (builders.me !== m.you || was !== now) { builders.me = m.you; builders.changed(); }
+      return true;
+    }
     if (m.type === 'found') {
       if (m.q.toLowerCase() !== this.input.value.trim().toLowerCase()) return true; // (typed on since)
       this.found = { q: m.q.toLowerCase(), players: m.players };
@@ -569,6 +596,31 @@ barMessage(text: string, bad: boolean, ms = bad ? 5000 : 4000): boolean {
   }
 
   // ------------------------------------------------------------ layers
+
+  /** The Player builds view's key: each player's colour (tap one to see only theirs), and an × to turn the view off. */
+  private drawBuildersKey(): void {
+    const key = builders.key;
+    if (!key) {
+      clearInterval(this.bkeyTimer); this.bkeyTimer = 0;
+      builders.focus = null;
+      this.bkey.classList.add('hidden');
+      this.bkeyHtml = '';
+      return;
+    }
+    if (!this.bkeyTimer) {
+      // (the names come from the stats list: asked for now, and now and then while the view is on)
+      if (!builders.me) builders.me = this.d.me();
+      this.d.send({ type: 'stats' });
+      this.bkeyTimer = window.setInterval(() => this.d.send({ type: 'stats' }), 15000);
+    }
+    const f = builders.focus;
+    const html = `<div class="sw-bkhead"><b>Player builds</b><button type="button" class="sw-bkx" data-bk="off" title="Turn the Player builds map off" aria-label="Turn the Player builds map off"><svg viewBox="0 0 24 24" class="line"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div>
+      <div class="sw-bkrows">${key.rows.map((r) => `<button type="button" data-bk="${esc(r.id)}" class="${r.id === f ? 'on' : f ? 'dim' : ''}" aria-pressed="${r.id === f}" title="${r.id === f ? "Show everyone's again" : `Show only ${r.mine ? 'yours' : `${esc(r.name)}'s`}`}"><i style="background:${r.colour}"></i>${r.mine ? 'You' : esc(r.name)}</button>`).join('')}${key.others ? `<span class="sw-bkmore">+${key.others} other${key.others === 1 ? '' : 's'}</span>` : ''}<span class="sw-bknone"><i></i>Nobody's</span></div>`;
+    if (html === this.bkeyHtml) return;
+    this.bkeyHtml = html;
+    this.bkey.innerHTML = html;
+    this.bkey.classList.remove('hidden');
+  }
 
   /** The Layers menu, like a map app's: a tile with a picture for each map view, and the map type (2D or 3D). A popover beside the button on a desktop, a bottom sheet on a phone. */
   private toggleLayers(): void {

@@ -48,6 +48,7 @@ import { Hud, modalOpen, saveRow } from './ui/hud';
 import { ridesPerDay } from './ui/hudData';
 import { townColor, type MapView } from './ui/towns';
 import { buildFieldOverlay, fieldLegend, isFieldView } from './ui/insight';
+import { builders, buildBuildersOverlay, disposeGroup } from './ui/buildersView';
 import { buildParkingOverlay, parkingLegend } from './ui/parkingView';
 import type { Blame } from './world/living';
 import { Minimap } from './ui/minimap';
@@ -170,6 +171,26 @@ function drawParking(force = false): void {
   if (show) { parking = buildParkingOverlay(world, parkMiss); parkingAt = performance.now(); view.scene.add(parking); hud.fieldLegend = parkingLegend(world, parkMiss); }
   view.invalidate();
 }
+// The Player builds view (the shared world): everything in its maker's colour (see ui/buildersView.ts).
+let builderGroup: THREE.Group | null = null, builderKeyStr = '', builderVer = -1, builderAt = 0;
+function drawBuilders(force = false): void {
+  const show = mapView === 'builders', key = show ? `${world.version}:${world.net.version}:${world.buildings.size}` : '';
+  if (key === builderKeyStr && builders.version === builderVer) return;
+  // (while the city changes, redrawn at most once a second; a new list of names or a player picked out, at once)
+  if (show && builderGroup && !force && builders.version === builderVer && performance.now() - builderAt < 1000) return;
+  builderVer = builders.version;
+  builderKeyStr = key;
+  if (builderGroup) { view.scene.remove(builderGroup); disposeGroup(builderGroup); builderGroup = null; }
+  if (show) {
+    const o = buildBuildersOverlay(world);
+    builderGroup = o.group;
+    builderAt = performance.now();
+    view.scene.add(builderGroup);
+    builders.key = o.key;
+  } else builders.key = null;
+  builders.onKey?.();
+  view.invalidate();
+}
 /** How washed out the city is drawn: while a map view is on, its colours are the thing to look at (see MUTE_GLSL). */
 const MUTED = 0.72;
 let muteGoal = 0;
@@ -194,6 +215,7 @@ function setMapView(v: MapView): void {
   drawSmog();
   drawField(true);
   drawParking(true);
+  drawBuilders(true);
   drawTraffic();
   paintTraffic();
   view.invalidate();
@@ -1060,6 +1082,7 @@ function frame(now: number) {
   const fading = fadeMute(now - last), turning = view.animate(now - last) || fading, dt = now - last;
   frameTimes[frameAt++ % frameTimes.length] = dt;
   drawZones(tools.tool === 'zone' || hud.zoneView);
+  drawBuilders();
   drawTransitLines();
   drawDistricts();
   followCamera(now - last);
