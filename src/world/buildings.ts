@@ -186,6 +186,8 @@ export interface Building {
    * player bulldozes it. Developers don't buy it out, rezoning doesn't clear it, and no road is built through it.
    */
   handPlaced?: true;
+  /** Grown on zoned land and cut off from the roads: game hours without one so far (growth.ts tearDownCutOff). */
+  cutOff?: number;
   /** The shared world: what its owner has named it (see online/shared.ts, rename); absent: its sign, or its kind's name. */
   name?: string;
   /** A wedge lot, narrower at the back (between roads that meet at a sharp angle: see wedge.ts); absent: a rectangle. */

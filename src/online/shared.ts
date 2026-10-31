@@ -236,6 +236,22 @@ export function keptInWay(w: World, bs: Building[], who: string): string | null 
   return handPlacedInWay(bs.filter((b) => { const o = buildingOwner(w, b); return o === who || !mayClear(w, o, who); }));
 }
 
+/**
+ * Buildings placed by hand before they were marked so (Building.handPlaced): those with a player and a time of
+ * their own. A subdivision's houses also have both, but went up together, many with the same time. Returns how many.
+ */
+export function markHandPlaced(w: World): number {
+  const batch = new Map<string, number>();
+  for (const b of w.buildings.values()) if (b.owner && b.made) batch.set(`${b.owner}@${b.made}`, (batch.get(`${b.owner}@${b.made}`) ?? 0) + 1);
+  let n = 0;
+  for (const b of w.buildings.values()) {
+    if (b.handPlaced || !b.owner || !b.made || (b.kind === 'house' && batch.get(`${b.owner}@${b.made}`)! > 1)) continue;
+    b.handPlaced = true;
+    n++;
+  }
+  return n;
+}
+
 /** Is this building `who`'s to bulldoze? Placed by them, or grown on frontage they zoned (or on their own road). */
 export function ownsBuilding(w: World, b: Building, who: string): boolean {
   return buildingOwner(w, b) === who;

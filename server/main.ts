@@ -52,7 +52,7 @@ import type { NetSnapshot } from '../src/net/network';
 import { centreOf, type Building, type BuildingKind } from '../src/world/buildings';
 import { ZONING_RULES } from '../src/world/rules';
 import { ONLINE_UNLOCKS } from '../src/world/unlocks';
-import { buildingOwner, DabBudget, ENERGY, energyCost, energyMax, energyStart, lineAt, lineInfo, mayClear, ownsBuilding } from '../src/online/shared';
+import { buildingOwner, DabBudget, markHandPlaced, ENERGY, energyCost, energyMax, energyStart, lineAt, lineInfo, mayClear, ownsBuilding } from '../src/online/shared';
 import { madeBy, madeWhere, rollbackArea, undoPlayer, type Cleanup } from '../src/online/rollback';
 import { playerStats, topStats, type PlayerStat } from '../src/online/playerStats';
 import { drawingSuspect } from '../src/online/moderation';
@@ -137,6 +137,11 @@ if (mapId() === 'region' && world.downtownDesign < DOWNTOWN_DESIGN) {
 {
   const n = addMissingServices(world);
   if (n) console.log(`Added ${n} sewage works and schools the region was saved without`);
+}
+// A world saved before buildings placed by hand were marked so: mark them (they stand until bulldozed).
+{
+  const n = markHandPlaced(world);
+  if (n) console.log(`Marked ${n} buildings placed by hand before they were marked so`);
 }
 const plots = world.plots!;
 plots.sharedWorld = SHARED;

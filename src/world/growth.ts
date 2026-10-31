@@ -78,6 +78,11 @@ export const zoneWord = (z: ZoneId) => (z.startsWith('res-') ? 'residential' : Z
  * buildings), so the server stays light however much is zoned.
  */
 export const BOOM = { speed: 2, homes: 10, shops: 2 };
+/**
+ * A building that grew on zoned land and has had no road for this many game hours (a day) is torn down; one placed
+ * by hand stands until bulldozed. The zoning stays with its road, so the lot fills again if that road comes back.
+ */
+export const CUT_OFF_HOURS = 24;
 
 const wantHomes = (jobs: number, workers: number, region: boolean) => {
   const want = Math.max(0, (jobs - workers) / 1.6) + 2;
@@ -226,6 +231,9 @@ export class Growth {
     // ---- rezoned land changes hands: developers buy out what stood there before, when the new zone is wanted
     const redone = this.redevelop(m);
     if (redone) news.push(redone);
+    // ---- and what grew there and has been cut off from the roads for a day comes down
+    const torn = this.tearDownCutOff();
+    if (torn) news.push(torn);
 
     // ---- industry follows the city too: warehouses to stock its shops, factories for the jobs
     if (hod >= 7 && hod <= 18) {
@@ -539,6 +547,27 @@ export class Growth {
     if (!to) return null;
     const what = homes ? `${homes} household${homes === 1 ? '' : 's'}` : `${others} building${others === 1 ? '' : 's'}`;
     const text = `Developers bought out ${what} on land rezoned ${zoneWord(to)}, to build what it is zoned for now.`;
+    if (at) this.newsAt.set(text, at);
+    return text;
+  }
+
+  /**
+   * An hour on for every building with no road: one that grew on zoned land (not placed by hand) and has gone
+   * CUT_OFF_HOURS without one is torn down; one whose road is back starts again from nothing. Returns the news.
+   */
+  private tearDownCutOff(): string | null {
+    const w = this.world;
+    let n = 0, at: V2 | null = null;
+    for (const b of [...w.buildings.values()]) {
+      const grew = !b.handPlaced && ZONE_ORDER.some((z) => zoneFits(z, b.kind));
+      if (!grew || (b.access && w.net.segs.has(b.access.seg))) { if (b.cutOff) delete b.cutOff; continue; }
+      b.cutOff = (b.cutOff ?? 0) + 1;
+      if (b.cutOff < CUT_OFF_HOURS) continue;
+      w.buildings.delete(b.id);
+      n++; at = centreOf(b);
+    }
+    if (!n) return null;
+    const text = `${n} building${n === 1 ? '' : 's'} with no road for a day ${n === 1 ? 'was' : 'were'} torn down.`;
     if (at) this.newsAt.set(text, at);
     return text;
   }
