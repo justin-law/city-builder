@@ -18,6 +18,7 @@ import type { FromServer, PlayerInfo } from './protocol';
 import { SharedShell } from '../ui/sharedShell';
 import { Blueprint } from '../ui/blueprint';
 import type { MapView } from '../ui/towns';
+import type { LineRides } from '../ui/lineStats';
 
 /** What the game hands over when it joins a shared region. */
 export interface Game {
@@ -191,8 +192,10 @@ export async function joinRegion(g: Game): Promise<void> {
         for (let k = 0; k < m.miss.length; k += 2) miss.set(m.miss[k], m.miss[k + 1] / 10);
         g.parkingChanged(miss);
       } else if (m.type === 'rides') {
-        const rides = new Map<number, { day: number; today: number }>();
-        for (let k = 0; k + 2 < m.rides.length; k += 3) rides.set(m.rides[k], { day: m.rides[k + 1], today: m.rides[k + 2] });
+        const rides = new Map<number, LineRides>(), more = m.more;
+        for (let k = 0; k + 2 < m.rides.length; k += 3) {
+          rides.set(m.rides[k], more && k + 2 < more.length ? { day: m.rides[k + 1], today: m.rides[k + 2], prev: more[k], onBoard: more[k + 1], waiting: more[k + 2] } : { day: m.rides[k + 1], today: m.rides[k + 2] });
+        }
         hud.lineRides = rides;
       } else if (m.type === 'parked') {
         const parked = new Map<number, number>();
@@ -257,6 +260,7 @@ export async function joinRegion(g: Game): Promise<void> {
             hud.messageSink = (t, bad) => sh.barMessage(t, bad);
             hud.onDraft = (t) => sh.draft(t);
             hud.draftPrefix = () => sh.draftPrefix();
+            hud.lineCard = (line, at) => sh.openLine(line, at);
             shell.welcome(m.name, !!m.guest);
           }
         }

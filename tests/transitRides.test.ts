@@ -24,6 +24,10 @@ describe('rides on a line', () => {
     for (let k = 0; k < 6000; k++) sim.step();
     const before = sim.lineRides[0];
     expect(before).toBeGreaterThan(0);
+    // Everyone riding is on board one of the line's buses, and everyone waiting at one of its stops.
+    const loads = sim.lineLoads(), st = sim.stats();
+    expect(loads.onBoard[0]).toBe(st.riding);
+    expect(loads.waiting[0]).toBe(st.waiting);
     // A house goes up: the simulation is given the world again.
     bs.push(planBuilding(net, 'house', net.nearestSeg({ x: 100, y: 0 }, 5)!.seg, 0.2, 1, 77));
     sim.setWorld(world());

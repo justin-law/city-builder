@@ -178,6 +178,16 @@ describe('buses', () => {
     sim.step();
     expect(sim.lineRidesDay[k1]).toBe(77);
     expect(sim.lineRidesToday[k1]).toBe(0);
+    expect(sim.lineRidesPrev[k1]).toBe(-1);
+    // A day later, the day before is kept too (how the line is trending: the Transit view's list).
+    sim.lineRidesToday[k1] = 100;
+    sim.gameTime = 3 * 86400 - 1;
+    sim.step();
+    expect(sim.lineRidesDay[k1]).toBe(100);
+    expect(sim.lineRidesPrev[k1]).toBe(77);
+    // and carried over a rebuild
+    sim.setWorld({ ...w, routes: [line] });
+    expect(sim.lineRidesPrev[0]).toBe(77);
   });
 });
 

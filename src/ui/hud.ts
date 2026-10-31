@@ -34,6 +34,7 @@ import { demandHtml, happiness, happinessHtml, metres, type Legend } from './ins
 import { shortcutsHtml } from './shortcuts';
 import { BUILD_SECTIONS, clockLabel, ridesPerDay, supplies, unlockLabel, until, UTILITY_NOTE } from './hudData';
 import { approvalHtml, ledgerHtml } from './cards';
+import type { LineRides } from './lineStats';
 import { advise, Advisor } from './advisor';
 import { kindOf, NOTICE_KINDS, Notices, type NoticeKind } from './notices';
 import { ToastQueue, toastMs } from './toastQueue';
@@ -82,7 +83,9 @@ export class Hud {
   private jIndex = new Map<number, number>();
 
   /** Rides per line by route id: on the last whole game day (-1 before one has passed) and so far today. */
-  lineRides = new Map<number, { day: number; today: number }>();
+  lineRides = new Map<number, LineRides>();
+  /** The shared world: open a transit line's place card, the line's first stop being at `at` (set by online/session.ts). */
+  lineCard: ((id: number, at: { x: number; y: number }) => void) | null = null;
   /** The citizen being followed, as the simulation last told it (see sim/citizens.ts). */
   citizen: CitizenInfo | null = null;
   /** Whether the camera follows the citizen picked (a click on a car only shows who it is: Follow moves the camera). */

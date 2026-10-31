@@ -1059,6 +1059,15 @@ barMessage(text: string, bad: boolean, ms = bad ? 5000 : 4000): boolean {
       ${info.history.length ? `<h4>Lately, round here</h4><ul class="sw-history">${info.history.map((h) => `<li><b>${esc(h.name)}</b> ${VERBS[h.t] ?? h.t} <small>${ago(h.at)}</small></li>`).join('')}</ul>` : ''}`;
   }
 
+  /** Open a transit line's card (a line picked in the Transit view's list): `at` is its first stop. */
+  openLine(line: number, at: V2): void {
+    this.closePanels();
+    this.card.innerHTML = '<div class="sw-grab"></div><p class="sw-loading">Looking…</p>';
+    this.card.classList.remove('hidden');
+    this.root.classList.add('card-open');
+    this.askLine(line, at);
+  }
+
   /** Ask again for the line's card (the server answers in order: after the change just sent). */
   private askLine(line: number, p: V2): void {
     this.cardAt = p;

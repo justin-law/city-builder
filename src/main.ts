@@ -45,7 +45,8 @@ import { nextTheme } from './render/themes';
 import { parkedById } from './sim/report';
 import type { FromWorker, ToWorker } from './sim/worker';
 import { Hud, modalOpen, saveRow } from './ui/hud';
-import { ridesPerDay } from './ui/hudData';
+import { LinePanel } from './ui/linePanel';
+import { lineStats } from './ui/lineStats';
 import { townColor, type MapView } from './ui/towns';
 import { buildFieldOverlay, fieldLegend, isFieldView } from './ui/insight';
 import { builders, buildBuildersOverlay, disposeGroup } from './ui/buildersView';
@@ -466,7 +467,7 @@ worker.onmessage = (e: MessageEvent<FromWorker>) => {
     hud.parked = parkedById(m.buildingIds, m.occupancy);
     hud.edgeRatio = m.edgeRatio;
     hud.edgeVol = m.edgeVol;
-    hud.lineRides = new Map(Array.from(m.lineIds, (id, k) => [id, { day: m.lineRidesDay[k], today: m.lineRidesToday[k] }]));
+    hud.lineRides = new Map(Array.from(m.lineIds, (id, k) => [id, { day: m.lineRidesDay[k], today: m.lineRidesToday[k], prev: m.lineRidesPrev[k], onBoard: m.lineOnBoard[k], waiting: m.lineWaiting[k] }]));
     hud.jDelay = m.jDelay;
     hud.jQueue = m.jQueue;
     if (world.career) world.economy.earn(world.career.collectTolls(m.stats.hwMetres), 'tolls');
@@ -1042,15 +1043,36 @@ function drawDistricts(): void {
 
 // ---- transit lines on the map: all of them in the Transit view, and the one picked (in the inspector or the tray) at any time
 let transitLines: THREE.Group | null = null, transitKey = '';
+let linesAt = 0, linesPicked: number | undefined;
+const phoneWidth = matchMedia('(max-width: 720px)');
+/** A line tapped in the list: framed on the map and picked out, with its card (the inspector, or the shared world's place card). */
+const linePanel = new LinePanel((id) => {
+  const r = world.routes.find((x) => x.id === id);
+  if (!r || !r.stops.length) return;
+  const xs = r.stops.map((s) => s.x), ys = r.stops.map((s) => s.y), el = view.renderer.domElement;
+  const aspect = el.clientWidth && el.clientHeight ? el.clientWidth / el.clientHeight : 1.5;
+  const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+  view.target = { x: (x0 + x1) / 2, y: (y0 + y1) / 2 };
+  view.zoom = Math.min(6000, Math.max(180, 0.75 * Math.max(y1 - y0, (x1 - x0) / aspect)));
+  view.updateCamera();
+  view.invalidate();
+  tools.selected = { route: id };
+  tools.selectedAt = r.stops[0];
+  if (hud.lineCard) hud.lineCard(id, r.stops[0]);
+  else { tools.setTool('inspect'); tools.refresh(); }
+  linesAt = 0;
+});
 function drawTransitLines(): void {
   const all = mapView === 'transit', only = tools.selected?.route;
   const width = Math.max(8, view.zoom / 70);
   const key = all || only !== undefined ? `${all}:${only ?? ''}:${world.net.version}:${world.routes.map((r) => `${r.id}/${r.stops.length}/${r.color}`).join()}:${Math.round(width)}` : '';
-  if (all) {
-    const MD = (r: { tram?: boolean; metro?: boolean }) => (r.metro ? 'subway' : r.tram ? 'tram' : 'bus');
-    hud.fieldLegend = world.routes.length
-      ? { title: 'Transit lines', rows: world.routes.map((r) => ({ color: r.color, label: `${r.name} (${MD(r)})`, figure: `${ridesPerDay(hud.lineRides.get(r.id))} rides/day` })), note: 'Click a line\'s stop to pick it out.' }
-      : { title: 'Transit lines', rows: [], note: 'No lines yet: open Transit in the dock to start a bus route, a tram line or a subway.' };
+  // (the list of lines, every half second: its figures change no faster than the sim sends them)
+  const now = performance.now();
+  // (on a phone, a tool in hand has the bottom of the screen for its own buttons)
+  if (!all || (tools.tool !== 'inspect' && phoneWidth.matches)) linePanel.update(null);
+  else if (now - linesAt > 500 || only !== linesPicked) {
+    linesAt = now; linesPicked = only;
+    linePanel.update(lineStats(world.routes, hud.lineRides, !online && !world.economy.unlimited), only);
   }
   if (key === transitKey) return;
   transitKey = key;

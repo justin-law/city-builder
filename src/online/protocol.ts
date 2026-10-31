@@ -115,7 +115,9 @@ export type FromServer =
   /** With the edges: cars parked at the buildings in view that have spaces, as [id, used] pairs (the building inspector). */
   | { type: 'parked'; parked: number[] }
   /** With the edges: rides on every bus, tram and subway line, as [route id, rides on the last whole day (-1: none yet), rides today] triples. */
-  | { type: 'rides'; rides: number[] }
+  | { type: 'rides'; rides: number[];
+      /** And for the same lines in the same order, [rides the whole day before the last (-1: none), people on board now, waiting at its stops now] triples (absent from an older server). */
+      more?: number[] }
   /** Once a game hour: every home's income band and desirability, as [id, band, desirability] triples. */
   | { type: 'homes'; homes: number[] }
   | ({ type: 'region' } & RegionSummary);
