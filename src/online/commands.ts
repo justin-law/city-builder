@@ -19,6 +19,7 @@ import { Districts, POLICIES, type PolicyId } from '../world/districts';
 import type { World } from '../world/world';
 import { modelName, sizeCost, SIZES, sizesOf, type SizeId } from '../world/sizes';
 import { applyShared } from './shared';
+import type { JunctionStyle, RampChoice } from './junctions';
 import { isCommercial, setZone, zoneable, zoneNote, zoneOf, ZONES, zoneStretch, type ZoneId } from '../world/zoning';
 
 /**
@@ -30,7 +31,8 @@ export type Command =
   | { t: 'claim'; plot: number }
   | { t: 'unclaim'; plot: number }
   | { t: 'road'; c: Cubic; type: RoadTypeId; level: number; bridge: BridgeChoice; /** one-way: a highway's single carriageway, any other road all its lanes one way */ single?: boolean; /** a stacked road: 2 or 3 decks (see World.addStacked) */ decks?: number;
-    /** The shared world: the rest of a long stroke, end to end after `c`, built with it as one edit (one undo step: shared.ts) */ then?: Cubic[] }
+    /** The shared world: the rest of a long stroke, end to end after `c`, built with it as one edit (one undo step: shared.ts) */ then?: Cubic[];
+    /** The shared world, a highway: ramps where it crosses roads and highways, or bridge only (online/junctions.ts) */ ramps?: RampChoice }
   | { t: 'bulldoze'; p: V2 }
   | { t: 'zone'; p: V2; zone: ZoneId | null }
   | { t: 'place'; kind: BuildingKind; p: V2; seed?: number; size?: SizeId }
@@ -59,6 +61,8 @@ export type Command =
   | { t: 'skip' }
   /** The shared world: a blueprint of roads, zoning and parks, built all at once over what stands there (blueprint.ts). */
   | { t: 'blueprint'; items: Command[] }
+  /** The shared world: ramps at the highway junction nearest p, of this style, or none (online/junctions.ts). */
+  | { t: 'junction'; p: V2; style: JunctionStyle; lanes?: 1 | 2 }
   /** The shared world: give the building you made at p a name of your own ('' for its usual name again). */
   | { t: 'rename'; p: V2; name: string }
   /**

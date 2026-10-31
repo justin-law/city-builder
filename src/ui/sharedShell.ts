@@ -6,7 +6,8 @@ import type { Tools } from '../input/tools';
 import { PITCH_MIN, type View } from '../render/view';
 import { KINDS, centreOf } from '../world/buildings';
 import { DOWNTOWN } from '../world/plots';
-import type { World } from '../world/world';
+import { World } from '../world/world';
+import { JunctionPins } from './junctionPins';
 import { layerThumb } from './layerThumbs';
 import { phoneText } from './hud';
 import { BULLDOZE, buildCategories, categoryGrid, fillPictures, isSculpt, itemList, type BuildItem } from './buildMenu';
@@ -95,6 +96,8 @@ export interface ShellDeps {
   /** The blueprint being drafted (blueprint.ts). */
   blueprint: Blueprint;
   send(m: ToServer): void;
+  /** Who is playing (their id). */
+  me(): string;
   message(text: string, bad?: boolean): void;
   signOut(): void;
   /** A guest becomes an account, keeping what it built: resolves with an error, or null. */
@@ -146,6 +149,8 @@ export class SharedShell {
   private placing = false;
   /** The energy was short of the blueprint's cost when last looked at (to say so once it is enough). */
   private bpShort = false;
+  /** With the Highway tool: a pin at each junction, and the sheet of ramps for one (junctionPins.ts). */
+  private pins: JunctionPins;
   /** The tool bar's line: the tool's hint, the live draft (a phone), and a message for a few seconds (a phone). */
   private bar = { hint: '', full: '', draft: '', msg: '', bad: false, timer: 0 };
   /** The side menu (the ☰ in the search bar): player stats, and room for more (sideMenu.ts). */
@@ -190,7 +195,7 @@ export class SharedShell {
         <b class="sw-level" aria-live="polite">Ground</b>
         <button type="button" class="sw-look" data-h="1" title="Raise the road a level: an overpass, over the roads below (])" aria-label="Raise"><svg viewBox="0 0 24 24" class="line"><path d="M12 19V5M6 11l6-6 6 6"/></svg><span>Raise</span></button>
       </div>
-      <div class="sw-toolbar hidden"><span class="sw-tenergy hidden" title="Energy"><svg viewBox="0 0 24 24"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg><b>–</b></span><span class="sw-hint"></span><button type="button" class="sw-bend hidden"></button><button type="button" class="sw-undo" title="Undo your last edit" aria-label="Undo"><svg viewBox="0 0 24 24" class="line"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg><span>Undo</span></button><button type="button" class="sw-done">Done</button></div>
+      <div class="sw-toolbar hidden"><span class="sw-tenergy hidden" title="Energy"><svg viewBox="0 0 24 24"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg><b>–</b></span><span class="sw-hint"></span><button type="button" class="sw-bend hidden"></button><button type="button" class="sw-ramps hidden"></button><button type="button" class="sw-undo" title="Undo your last edit" aria-label="Undo"><svg viewBox="0 0 24 24" class="line"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg><span>Undo</span></button><button type="button" class="sw-done">Done</button></div>
       <button type="button" class="sw-build"><svg viewBox="0 0 24 24" class="line"><path d="M12 5v14M5 12h14"/></svg><span>Build</span></button>
       <div class="sw-sheet hidden" role="dialog" aria-label="Build">
         <div class="sw-grab"></div>
@@ -253,6 +258,18 @@ export class SharedShell {
     $('.sw-build').addEventListener('click', () => this.toggleSheet());
     this.sheet.addEventListener('click', (e) => this.sheetClick(e));
     $('.sw-done').addEventListener('click', () => this.putDown());
+    // (ramps or bridge only, where a highway being drawn crosses roads: tools.ts rampChoice, junctions.ts)
+    d.tools.scratchWorld = () => new World();
+    d.tools.player = () => d.me();
+    this.pins = new JunctionPins(r, { world: d.world, view: d.view, tools: d.tools, send: (cmd) => this.send(cmd), message: (t, bad) => d.message(t, bad) });
+    $('.sw-ramps').addEventListener('click', () => {
+      const ramps = d.tools.rampChoice !== 'ramps';
+      d.tools.rampChoice = ramps ? 'ramps' : 'bridge';
+      d.tools.refresh();
+      this.drawRamps();
+      const text = ramps ? 'Ramps: where the highway crosses a road it goes over it, with a diamond of ramps; across a highway, flyovers' : 'Bridge only: the highway passes over the roads it crosses, with no ramps';
+      if (!this.barMessage(text, false, 2500)) d.message(text);
+    });
     $('.sw-bend').addEventListener('click', () => {
       const curve = d.tools.bendMode !== 'curve';
       d.tools.setBendMode(curve ? 'curve' : 'straight');
@@ -528,6 +545,16 @@ barMessage(text: string, bad: boolean, ms = bad ? 5000 : 4000): boolean {
     el.querySelector<HTMLButtonElement>('[data-h="1"]')!.disabled = t.level >= MAX_LEVEL;
   }
 
+  /** The Ramps / Bridge only switch in the bar (a highway in hand): what it gets where it crosses roads. */
+  private drawRamps(): void {
+    const ramps = this.d.tools.rampChoice === 'ramps', b = this.toolbar.querySelector<HTMLElement>('.sw-ramps')!;
+    b.title = ramps ? 'Ramps where the highway crosses roads and highways (in amber as you draw). Tap for bridge only.' : 'Bridge only: no ramps where the highway crosses roads. Tap for ramps.';
+    b.setAttribute('aria-label', ramps ? 'Ramps at crossings' : 'Bridge only at crossings');
+    b.setAttribute('aria-pressed', String(ramps));
+    b.classList.toggle('on', ramps);
+    b.innerHTML = `<svg viewBox="0 0 24 24" class="line"><path d="M2 12h20" stroke-width="3"/><path d="M12 3v6M12 15v6"/>${ramps ? '<path d="M5 10 12 6.5 19 10M5 14l7 3.5 7-3.5" stroke-width="1.6"/>' : ''}</svg><span>${ramps ? 'Ramps' : 'Bridge only'}</span>`;
+  }
+
   /** The bar's line: a message, else (on a phone) the live draft, else the tool's hint. */
   private drawBar(): void {
     const b = this.bar, line = this.toolbar.querySelector<HTMLElement>('.sw-hint')!, p = phone();
@@ -680,6 +707,8 @@ barMessage(text: string, bad: boolean, ms = bad ? 5000 : 4000): boolean {
     this.toolbar.classList.remove('hidden');
     this.toolbar.querySelector('.sw-bend')!.classList.toggle('hidden', !t.road);
     if (t.road) this.drawBend();
+    this.toolbar.querySelector('.sw-ramps')!.classList.toggle('hidden', t.road !== 'highway');
+    if (t.road === 'highway') this.drawRamps();
     this.toolHeld(true);
     const coarse = matchMedia('(pointer: coarse)').matches, finger = !!t.road && coarse, brush = isSculpt(t.tool);
     this.bar.full = `${t.label}: ${finger ? FINGER_ROAD_HINT : brush && coarse ? `${FINGER_BRUSH_HINT} ${phoneText(t.hint).replace(/^Drag to [^.]*\. /, '')}` : phoneText(t.hint)}`;
@@ -818,6 +847,7 @@ barMessage(text: string, bad: boolean, ms = bad ? 5000 : 4000): boolean {
       this.askLine(back.line, back.at);
     }
     this.activeTool = null;
+    this.pins.close();
     this.toolbar.classList.add('hidden');
     this.buildingOptions(null);
     this.drawHeight();

@@ -13,6 +13,7 @@ import { SIZES, sizesOf, type SizeId } from '../world/sizes';
 import { hillStamps, setHills, type HillStamp } from '../world/hills';
 import { setTerrain, terrainStamps, type Stamp } from '../world/water';
 import { applyBlueprint } from './blueprint';
+import { applyJunction, highwayWithRamps } from './junctions';
 import { badName } from './moderation';
 import type { Command, Result, SculptMode } from './commands';
 import { LEVEL_NAMES, MAX_LEVEL } from '../config';
@@ -199,6 +200,7 @@ export function energyCost(cmd: Command): number | null {
     case 'stop': return cmd.add ? 1 : 0;
     case 'bus': return cmd.act === 'add' ? 1 : 0;
     case 'lanes': case 'oneway': return 1;
+    case 'junction': return cmd.style === 'bridge' ? 0 : 2;
     case 'bulldoze': case 'rename': return 0;
     case 'sculpt': return Math.max(1, Math.ceil((Array.isArray(cmd.pts) ? cmd.pts.length : 0) / 8));
     default: return null;
@@ -313,6 +315,8 @@ export function applyShared(w: World, cmd: Command, who: string, now = Date.now(
     case 'blueprint': return blueprintCost(cmd.items) === null ? no(`A blueprint holds roads, zoning and buildings: up to ${BLUEPRINT_MAX} pieces.`) : applyBlueprint(w, cmd.items, who, { now }).result;
     case 'sculpt': return sculpt(w, cmd, who);
     case 'road': {
+      // (a highway with its at-crossings choice: built, and then its ramps, as one edit)
+      if (cmd.ramps !== undefined && cmd.type === 'highway') return highwayWithRamps(w, cmd, who, now);
       // A long stroke: its pieces end to end, each a road as below (up to SHARED_MAX_ROAD), all built or none, and
       // taken back together by one undo.
       if (cmd.then !== undefined) {
@@ -552,6 +556,7 @@ export function applyShared(w: World, cmd: Command, who: string, now = Date.now(
       ch.apply();
       return yes(`${ch.lanes} lane${ch.lanes > 1 ? 's' : ''} ${ROAD_TYPES[hit.seg.type].oneWay ? 'one way' : 'each way'} now.`, () => ch.undo());
     }
+    case 'junction': return applyJunction(w, cmd, who, now);
     case 'rename': {
       const b = w.buildingAt(cmd.p);
       if (!b) return no('Nothing to name there.');

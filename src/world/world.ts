@@ -767,13 +767,14 @@ export class World {
    * traffic yields to the ring. Two lanes make a bigger ring: the inner lane goes
    * round, and drivers move out to the outer one to leave. Anything in the way is
    * bought out (see roundaboutVictims). Returns an error message, or null on success.
+   * `ramps`: a diamond's junction on the road, where two ramps meet it, may have one too (a roundabout interchange).
    */
-  makeRoundabout(nodeId: number, lanes: 1 | 2 = 1): string | null {
+  makeRoundabout(nodeId: number, lanes: 1 | 2 = 1, ramps = false): string | null {
     const net = this.net, node = net.nodes.get(nodeId);
     if (!node) return 'No junction there';
     const segs = net.segsAt(nodeId);
     if (segs.length < 3) return 'A roundabout needs three or more roads meeting';
-    if (segs.some((s) => s.type === 'highway' || s.type === 'ramp' || s.type === 'ring')) return 'Highways and ramps need interchanges, not roundabouts';
+    if (segs.some((s) => s.type === 'highway' || (s.type === 'ramp' && !ramps) || s.type === 'ring')) return 'Highways and ramps need interchanges, not roundabouts';
     const kept = handPlacedInWay(this.roundaboutVictims(nodeId, lanes));
     if (kept) return kept;
     const R = this.roundaboutRadius(nodeId, lanes);
@@ -789,7 +790,7 @@ export class World {
       for (let guard = 0; ; guard++) {
         const atA = s.a === from, far = net.nodes.get(atA ? s.b : s.a)!;
         const on = net.segsAt(far.id).filter((o) => o.id !== s.id);
-        const carries = on.length === 1 && on[0].type !== 'highway' && on[0].type !== 'ramp' && on[0].type !== 'ring' && !inside.has(on[0].a === far.id ? on[0].b : on[0].a);
+        const carries = on.length === 1 && on[0].type !== 'highway' && (on[0].type !== 'ramp' || ramps) && on[0].type !== 'ring' && !inside.has(on[0].a === far.id ? on[0].b : on[0].a);
         if (dist(far, node) < R + (carries ? 2 : 10)) {
           // (say which road is too short, and by how much: the junction may look roomy from above)
           const name = ROAD_TYPES[s.type].name.toLowerCase(), d = Math.round(dist(far, node));

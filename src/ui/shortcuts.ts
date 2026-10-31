@@ -62,6 +62,14 @@ const GROUPS: { name: string; keys: Key[] }[] = [
   ] },
 ];
 
+/** The shared world's junction sheet (ui/junctionPins.ts), open from a pin with the Highway tool. */
+const SHARED_JUNCTIONS: { name: string; keys: Key[] } = { name: "Highway junctions (a pin's sheet open)", keys: [
+  { keys: 'X', what: 'Flyovers or loops (two highways)', tools: DRAWING },
+  { keys: 'L', what: 'One or two ramp lanes', tools: DRAWING },
+  { keys: 'Enter', what: 'Build the junction picked', tools: DRAWING },
+  { keys: 'Esc', what: 'Close the sheet', tools: DRAWING },
+] };
+
 /** What a finger does, for touchscreens. */
 const TOUCH: Key[] = [
   { keys: 'Drag', what: 'Move the map (or use the tool in hand, in Draw)' },
@@ -71,10 +79,12 @@ const TOUCH: Key[] = [
 ];
 
 /** The shortcut card: the keys for the tool in hand first, then the rest by group. */
-export function shortcutsHtml(tool: ToolId, touch: boolean): string {
+export function shortcutsHtml(tool: ToolId, touch: boolean, shared = false): string {
   const row = (k: Key, on = false) => `<div class="row${on ? ' on' : ''}"><span>${k.what}</span><kbd>${k.keys}</kbd></div>`;
-  const now = GROUPS.flatMap((g) => g.keys).filter((k) => k.tools?.includes(tool));
-  const groups = GROUPS.map((g) => ({ ...g, keys: g.keys.filter((k) => !k.tools?.includes(tool)) })).filter((g) => g.keys.length);
+  // (the shared world has no Interchange or Connect tools: its ramps come with the Highway tool, from a junction's pin)
+  const list = shared ? GROUPS.flatMap((g) => (g.name === 'Interchanges' ? [SHARED_JUNCTIONS] : [g])) : GROUPS;
+  const now = list.flatMap((g) => g.keys).filter((k) => k.tools?.includes(tool));
+  const groups = list.map((g) => ({ ...g, keys: g.keys.filter((k) => !k.tools?.includes(tool)) })).filter((g) => g.keys.length);
   return `<h3>Shortcuts</h3>
     ${touch ? `<h4>Fingers</h4>${TOUCH.map((k) => row(k)).join('')}` : ''}
     ${now.length ? `<h4>With this tool</h4>${now.map((k) => row(k, true)).join('')}` : ''}

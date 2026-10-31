@@ -44,6 +44,8 @@ export interface BuildCategory { id: string; name: string; color: string; icon: 
 /** What placing one costs ('' for what the shared world doesn't place). */
 const placeCost = (k: string) => String((SHARED_PLACE_COST as Record<string, number>)[k] ?? '');
 
+/** The Highway row: the shared world's highways get their ramps as they are drawn (online/junctions.ts). */
+const HIGHWAY_SUB = "Divided highway, no driveways. It goes over the roads it crosses, with ramps at each (or bridge only); tap a junction's pin to change it.";
 const ROAD_ICON = '<path d="M6 2 3 18M14 2l3 16"/><path d="M10 3v2.5M10 8.5v3M10 14.5v3"/>';
 const ZONE_ICON = '<rect x="2.5" y="2.5" width="6.5" height="6.5" rx="1.5"/><rect x="11" y="2.5" width="6.5" height="6.5" rx="1.5"/><rect x="2.5" y="11" width="6.5" height="6.5" rx="1.5"/><rect x="11" y="11" width="6.5" height="6.5" rx="1.5"/>';
 const TERRAIN_ICON = '<path d="M1.5 17 7.5 6l4 7 2-3 5 7z"/>';
@@ -56,8 +58,8 @@ const COLORS: Record<string, string> = {
 
 const roads = (): BuildItem[] => [
   ...Object.values(ROAD_TYPES).filter((t) => !t.hidden && t.id !== 'ramp').map((t) => ({
-    id: `road:${t.id}`, label: t.name, sub: t.blurb, road: t.id, cost: '1 per 100 m', allowed: SHARED_ROADS.includes(t.id),
-    hint: `Drag along the map to draw ${t.id === 'avenue' ? 'an avenue' : `a ${t.name.toLowerCase()}`}.`,
+    id: `road:${t.id}`, label: t.name, sub: t.id === 'highway' ? HIGHWAY_SUB : t.blurb, road: t.id, cost: '1 per 100 m', allowed: SHARED_ROADS.includes(t.id),
+    hint: t.id === 'highway' ? 'Drag along the map to draw a highway. Tap a pin to change a junction.' : `Drag along the map to draw ${t.id === 'avenue' ? 'an avenue' : `a ${t.name.toLowerCase()}`}.`,
   })),
   // Changing a road already there: yours (and, signed in, a guest's).
   { id: 'addLane', label: 'Widen a road', sub: 'One more lane on a road you built.', tool: 'addLane' as ToolId, cost: '1', allowed: true, noDraft: true as const,

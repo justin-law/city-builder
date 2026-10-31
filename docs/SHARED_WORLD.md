@@ -30,6 +30,17 @@ Single-player with every tool lives at **/advanced**.
   mine or logging camp 5; apartments, an office block, factory, warehouse, school, solar farm, waterworks, sewage
   plant, landfill or recycling centre 6; a tower, big-box store, data center, hospital, dam or incinerator 8;
   a college or power plant 10; an amusement park 12; a stadium, port or rail yard 15; an airport 20. Bulldozing your own work is free; undo gives the energy back. The bar is kept in the server's memory (a restart fills everyone's).
+- **Highway junctions** (`src/online/junctions.ts`, `src/ui/junctionPins.ts`). A highway drawn with Ramps (the
+  default; the bar's chip switches to Bridge only) goes over the streets, avenues and stroads it crosses with a
+  diamond of ramps at each, gets flyovers (or loops) where it crosses another highway (a level above or below it
+  there), and joins a road it stops on by ramps if they fit; elsewhere it keeps the height it was drawn at, but is
+  never on the ground over a road. Highway and ramps are one undo step. With the Highway tool in hand, each
+  crossing has a pin: Bridge only / Diamond / Roundabout (two highways: Bridge only /
+  Flyovers / Loops), built by the `junction` command. Ramps come from the solo planners (the Interchange tool's
+  diamond, the Connect tool's planner). Whatever is in their way (buildings, and roads they cross at their own
+  height) shows red in the preview and is knocked down on Build, but only if it is the player's to bulldoze
+  (`mayClear`, Justin's call 2026-10-30): ramps that would knock down someone else's work or the map's own are left
+  out of a highway (and named in the result), or refused at a pin.
 - Old plot-era towns: roads keep their builder (`RSeg.owner`), so their players can still bulldoze them and the
   buildings the city grew along them. Who held which plot is kept in the save, unused.
 

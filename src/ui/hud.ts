@@ -740,7 +740,7 @@ export class Hud {
     let html = '', id = '';
     if (open('happiness')) { id = 'happiness'; html = happinessHtml(happiness(this.world, this.segVolumes(), this.stats?.avgTrip ?? 300), !!this.world.plots); }
     else if (open('demandCard')) { id = 'demandCard'; html = demandHtml(this.world, this.stats?.drivers ?? 0, this.shownDemand()); }
-    else if (open('keys')) { id = 'keys'; html = shortcutsHtml(this.tools.tool, window.matchMedia('(pointer: coarse)').matches); }
+    else if (open('keys')) { id = 'keys'; html = shortcutsHtml(this.tools.tool, window.matchMedia('(pointer: coarse)').matches, document.body.classList.contains('shared')); }
     if (!id || id + html === this.lastInsight) return;
     this.lastInsight = id + html;
     $(id).innerHTML = html;

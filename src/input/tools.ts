@@ -39,6 +39,7 @@ import { FINGER_PX, fingerTarget, type TapAim } from './fingerTap';
 import { edgeVelocity, mapFrame, roadPieces, type Frame } from './roadEdge';
 import { FINGER_START, fingerPress, keepDot, tapDot } from './fingerRoad';
 import { roadLevelAt, stepLevel } from './roadHeight';
+import { inWay, junctionName, planRamps, previewRamps, type AlongResult, type Junction, type JunctionPlan, type JunctionStyle, type RampChoice } from '../online/junctions';
 
 /** The longest road an online server builds in one go (online/commands.ts takes under 3 km): longer ones are sent in pieces. */
 const ONLINE_MAX_ROAD = 2900;
@@ -848,6 +849,54 @@ export class Tools {
    * sent, once the finger lifts, as one command of pieces end to end (roadEdge.ts roadPieces): one undo step.
    */
   roadPieceMax: number | null = null;
+  /** The shared world: what a highway being drawn gets where it crosses roads and highways (the Ramps chip in the bar). */
+  rampChoice: RampChoice = 'ramps';
+  /** The shared world: makes the scratch world ramps are worked out in for a preview (sharedShell.ts sets it). */
+  scratchWorld: (() => World) | null = null;
+  /** Who is playing (the shared world has no Plots on the client to say so): whose work ramps may knock down. */
+  player: (() => string) | null = null;
+  /** A junction's sheet (its pin, with the Highway tool): the choice being looked at, worked out, drawn on the map. */
+  junctionPreview: { j: Junction; style: JunctionStyle; plan: JunctionPlan | string } | null = null;
+  private rampMemo: { key: string; value: ReturnType<typeof previewRamps> | null } | null = null;
+
+  /** The ramps a highway drawn along c would get (the shared world, with Ramps on), worked out as the server will. */
+  rampsPreview(c: Cubic): ReturnType<typeof previewRamps> | null {
+    if (!this.scratchWorld || this.tool !== 'road' || this.roadType !== 'highway' || this.rampChoice !== 'ramps' || !this.roadPieceMax) return null;
+    const pieces = roadPieces(c, this.roadPieceMax), w = this.world;
+    const key = `${w.net.version}:${w.buildingsKey()}:${this.single}:${this.level}:${pieces.map((p) => [p.p0, p.p1, p.p2, p.p3].map((q) => `${Math.round(q.x)},${Math.round(q.y)}`).join(' ')).join(';')}`;
+    if (this.rampMemo?.key !== key) {
+      let value: ReturnType<typeof previewRamps> | null = null;
+      try { value = previewRamps(w, pieces, this.level, this.single, this.player?.() ?? w.plots?.me ?? '', this.scratchWorld); } catch (e) { console.warn('ramp preview failed', e); }
+      this.rampMemo = { key, value };
+    }
+    return this.rampMemo.value;
+  }
+
+  /** Junction plans on the map: the ramps in amber (in red where they can't be built), and in red what makes way for them. */
+  private drawJunctions(plans: JunctionPlan[], refused: (jp: JunctionPlan) => boolean): void {
+    for (const jp of plans) {
+      const bad = refused(jp);
+      this.ghost(planRamps(jp), !bad, false, true);
+      for (const b of jp.victims) this.lot(b, BAD);
+      for (const cut of jp.cuts) this.ribbon(cut.c, 12, cut.level * LEVEL_H, BAD);
+      for (const c of jp.removed) this.ribbon(c, 9, 0, BAD);
+      for (const p of jp.rings) this.marker(p, 0, bad ? BAD : 0xffb52e, 16); // (a roundabout interchange: where its two rings go)
+    }
+  }
+
+  /** The draft's words about its junctions: "Crosses a street: overpass + 4 ramps". */
+  private rampsLine(r: AlongResult): string {
+    const what = (j: Junction) => (j.kind === 'end' ? `ends on ${junctionName(j)}` : `crosses ${junctionName(j)}`);
+    // (one crossing in words; several counted, as a long highway over a grid crosses a dozen)
+    const n = (k: number) => `${k} crossing${k > 1 ? 's' : ''}`;
+    const parts = [
+      ...(r.built.length > 2 ? [`${n(r.built.length)}: ${r.built.reduce((m, b) => m + b.ramps, 0)} ramps`] : r.built.map((b) => `${what(b.j)}: ${b.j.kind === 'road' ? 'overpass + ' : ''}${b.ramps} ramps`)),
+      ...(r.left.length > 2 ? [`${n(r.left.length)} without ramps (${r.left[0].why.replace(/\.$/, '')}, ...)`] : r.left.map((l) => `${what(l.j)}: no ramps (${l.why.replace(/\.$/, '')})`)),
+    ];
+    const victims = r.plans.reduce((m, jp) => m + jp.victims.length, 0), cuts = r.plans.reduce((m, jp) => m + jp.cuts.length, 0);
+    const inway = victims || cuts ? ` · ${inWay(victims, cuts)} in the way (red)` : '';
+    return parts.length ? ` · ${parts.join(' · ').replace(/^./, (x) => x.toUpperCase())}${inway}` : '';
+  }
   /** Online: where the last road sent to the server began (the server's answer comes later: see roadRefused). */
   private sentFrom: V2 | null = null;
 
@@ -1544,7 +1593,7 @@ export class Tools {
         if (this.draftErr) { this.ev.onMessage(this.draftErr, true); return; }
         // (a road longer than the server builds at once goes as pieces, end to end, rather than an error: in the
         // shared world as one command, built and undone all together; elsewhere as a command each)
-        const pieces = roadPieces(c, this.roadPieceMax ?? ONLINE_MAX_ROAD), road = { t: 'road' as const, type: this.roadType, level: this.level, bridge: this.bridge, single: this.single || this.oneWayRoad, ...(this.decks > 1 ? { decks: this.decks } : {}) };
+        const pieces = roadPieces(c, this.roadPieceMax ?? ONLINE_MAX_ROAD), road = { t: 'road' as const, type: this.roadType, level: this.level, bridge: this.bridge, single: this.single || this.oneWayRoad, ...(this.decks > 1 ? { decks: this.decks } : {}), ...(this.roadType === 'highway' && this.roadPieceMax ? { ramps: this.rampChoice } : {}) };
         if (this.roadPieceMax) send({ ...road, c: pieces[0], ...(pieces.length > 1 ? { then: pieces.slice(1) } : {}) });
         else for (const piece of pieces) send({ ...road, c: piece });
         this.sentFrom = { x: c.p0.x, y: c.p0.y };
@@ -1698,6 +1747,11 @@ export class Tools {
       if (hit) this.ribbon(w.net.cubic(hit.seg), w.net.halfWidth(hit.seg) * 2 + 2, 0, HILITE, hit.seg);
       return;
     }
+    if (this.tool === 'road' && this.junctionPreview && typeof this.junctionPreview.plan !== 'string') {
+      const jp = this.junctionPreview.plan;
+      this.drawJunctions([jp], () => jp.theirs.buildings.length + jp.theirs.cuts.length > 0);
+      return;
+    }
     if (this.tool === 'road' && this.roadTail && !this.pts.length) this.marker(this.roadTail, Math.max(0, this.level) * LEVEL_H, GOOD, Math.max(3, this.metresPerPx(FINGER_PX * 0.6)));
     const p = this.mouse;
     if (!p) return;
@@ -1724,6 +1778,8 @@ export class Tools {
           const decks = Array.from({ length: this.decks - 1 }, (_, d) => ({ type: this.roadType, lanes, pieces: curves.map((k) => ({ c: k, l0: lv + d + 1, l1: lv + d + 1, free0: true, free1: true })) }));
           this.ghost([{ type: this.roadType, lanes, pieces: curves.map((k) => ({ c: k, l0: lvAt(k.p0), l1: lvAt(k.p3), free0: true, free1: true })) }, ...decks], !this.draftErr, true);
         }
+        const ramps = this.draftErr ? null : this.rampsPreview(c);
+        if (ramps) this.drawJunctions(ramps.result.plans, (jp) => ramps.result.left.some((l) => l.j === jp.j));
         if (ROAD_TYPES[this.roadType].oneWay || this.single || this.oneWayRoad) this.arrows(c, Math.max(0, this.level) * LEVEL_H + 0.8, this.draftErr ? BAD : 0xffffff);
         if (this.curve && this.pts.length === 2) this.marker(this.pts[1], Math.max(0, this.level) * LEVEL_H, HILITE);
       }
@@ -1883,11 +1939,13 @@ export class Tools {
 
   private ghostOk = toonMaterial({ color: '#8fd6ff', opacity: 0.65 });
   private ghostBad = toonMaterial({ color: '#ff6a5a', opacity: 0.55 });
+  /** Ramps that will be built with a highway, or at a junction (the shared world). */
+  private ghostAmber = toonMaterial({ color: '#ffb52e', opacity: 0.7 });
   /** A road being drawn: its own colours, see-through. */
   private ghostRoad = toonMaterial({ opacity: 0.72, paving: 'all' });
 
   /** Translucent ramps, built with the real road mesh code (decks, lanes, pillars). */
-  private ghost(ramps: PlannedRamp[], ok: boolean, plain = false): void {
+  private ghost(ramps: PlannedRamp[], ok: boolean, plain = false, amber = false): void {
     const nodes: RNode[] = [], segs: RSeg[] = [];
     let id = 1;
     const node = (p: V2, level: number) => {
@@ -1902,7 +1960,7 @@ export class Tools {
     }
     if (!segs.length) return;
     const g = buildRoadGeometry({ nodes, segs }, { cache: false, plates: false });
-    const m = new THREE.Mesh(g, !ok ? this.ghostBad : plain ? this.ghostRoad : this.ghostOk);
+    const m = new THREE.Mesh(g, !ok ? this.ghostBad : plain ? this.ghostRoad : amber ? this.ghostAmber : this.ghostOk);
     m.renderOrder = 5;
     m.position.y = 0.15;
     this.preview.add(m);
@@ -1983,9 +2041,13 @@ export class Tools {
 
   /** Cost estimate shown while drawing roads or placing an interchange (without the prices where there is no money). */
   draftInfo(): string | null {
-    const t = this.draftText();
-    return t && !this.money ? noMoney(t) : t;
+    this.draftHw = '';
+    const t = this.draftText(), out = t && !this.money ? noMoney(t) : t;
+    return out && this.draftHw ? out + this.draftHw : out;
   }
+
+  /** What the draft says about a highway's junctions (draftText sets it; it goes after the prices are taken out). */
+  private draftHw = '';
 
   private draftText(): string | null {
     const plots = this.world.plots;
@@ -2095,6 +2157,8 @@ export class Tools {
     const swap = this.world.mergeShare(c, this.roadType, this.level);
     const along = (fresh < 1 ? ` · ${Math.round(len * (1 - fresh))} m along the road already there` : '') + (swap > 0.02 ? ` (${Math.round(len * swap)} m of it becomes ${t.name.toLowerCase()})` : '');
     const stack = this.decks > 1 ? ` × ${this.decks} decks` : '';
+    // (a highway in the shared world: what it gets where it crosses roads)
+    this.draftHw = this.roadType === 'highway' && this.roadPieceMax ? (this.rampChoice === 'bridge' ? ' · Bridge only: no ramps' : ((r) => (r ? this.rampsLine(r.result) : ''))(this.rampsPreview(c))) : '';
     return `${Math.round(len)} m${snapNote} · ${lanes}${stack}${bridge}${along} · $${fmt(this.stackCost(c) * share)}${share < 1 ? ' (after federal aid)' : ''}${condemn}${fee}`;
   }
 

@@ -443,3 +443,48 @@ body.touring #sw .sw-now, body:has(#sw.searching) .tour { display: none; }
   #sw:not(.searching) .sw-search { padding-left: 10px; }
   #sw .sw-burger { margin-left: -4px; }
 }
+/* Highway junctions (junctionPins.ts): a pin at each crossing while the Highway tool is in hand, and a sheet of
+   picture cards for one (a bottom sheet on a phone). The Ramps / Bridge only switch sits in the tool bar. */
+#sw .sw-pins { position: fixed; inset: 0; z-index: 20; pointer-events: none; }
+#sw .sw-pin { position: absolute; left: -22px; top: -22px; width: 44px; height: 44px; padding: 0; border: 0; background: none; pointer-events: auto; display: grid; place-items: center; touch-action: manipulation; }
+#sw .sw-pin span { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 50%; background: var(--sw-card); color: var(--sw-ink); border: 2px solid #f0a020; box-shadow: var(--sw-shadow); transition: transform 0.12s; }
+#sw .sw-pin svg { width: 18px; height: 18px; }
+#sw .sw-pin.has span { background: #ffb52e; border-color: #fff; }
+#sw .sw-pin:hover span, #sw .sw-pin:focus-visible span, #sw .sw-pin.on span { transform: scale(1.18); border-color: var(--sw-blue); box-shadow: 0 0 0 4px rgba(26, 115, 232, 0.25), var(--sw-shadow); }
+#sw .sw-jsheet { position: fixed; right: var(--sw-r); bottom: calc(92px + env(safe-area-inset-bottom)); z-index: 31; width: min(440px, calc(100vw - 32px)); box-sizing: border-box; padding: 14px 16px 16px; background: var(--sw-card); border-radius: 16px; box-shadow: 0 6px 24px rgba(31, 39, 51, 0.25); }
+#sw .sw-jsheet .sw-grab { display: none; }
+#sw .sw-jhead { position: relative; padding-right: 40px; margin-bottom: 10px; }
+#sw .sw-jhead b { display: block; font-size: 17px; }
+#sw .sw-jhead span { color: var(--sw-muted); font-size: 14px; }
+#sw .sw-jhead .sw-x { position: absolute; right: -6px; top: -6px; width: 44px; height: 44px; border: 0; border-radius: 22px; background: none; font-size: 24px; color: var(--sw-muted); }
+#sw .sw-jcards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+#sw .sw-jcard { display: flex; flex-direction: column; align-items: center; gap: 4px; min-height: 120px; padding: 10px 8px; border: 2px solid var(--sw-edge); border-radius: 12px; background: #f6f8fb; text-align: center; }
+#sw .sw-jcard svg { width: 48px; height: 48px; color: var(--sw-ink); }
+#sw .sw-jcard b { font-size: 14px; }
+#sw .sw-jcard small { color: var(--sw-muted); font-size: 12px; line-height: 1.25; }
+#sw .sw-jcard.on { border-color: var(--sw-blue); background: #eaf2fe; }
+#sw .sw-jcard.bad { opacity: 0.6; }
+#sw .sw-jcard.bad svg { color: #b8402c; }
+#sw .sw-jstatus { margin: 10px 2px; font-size: 14px; line-height: 1.35; }
+#sw .sw-jstatus.bad { color: #b8402c; }
+#sw .sw-jfoot { display: flex; gap: 8px; }
+#sw .sw-jfoot button { min-height: 44px; padding: 0 16px; border: 0; border-radius: 22px; font-weight: 600; }
+#sw .sw-jlanes { background: #eef1f5; }
+#sw .sw-jbuild { flex: 1; background: var(--sw-blue); color: #fff !important; }
+#sw .sw-jbuild:disabled { background: #c3c9d2; cursor: default; }
+#sw .sw-toolbar .sw-ramps { display: flex; align-items: center; gap: 6px; padding: 0 14px 0 10px; }
+#sw .sw-ramps svg { width: 20px; height: 20px; }
+#sw .sw-toolbar .sw-ramps.on { background: rgba(255, 181, 46, 0.3); }
+@media (max-width: 720px), (max-height: 500px) and (pointer: coarse) {
+  #sw .sw-jsheet { left: 0; right: 0; bottom: 0; width: auto; border-radius: 18px 18px 0 0; padding: 8px 16px calc(16px + env(safe-area-inset-bottom)); animation: sw-rise 0.18s ease-out; }
+  #sw .sw-jsheet .sw-grab { display: block; margin: 0 auto 8px; }
+  #sw .sw-jhead .sw-x { top: -4px; }
+  #sw.jsheet-open .sw-toolbar { display: none; }
+  #sw .sw-jcard { min-height: 112px; padding: 8px 4px; }
+  #sw .sw-jcard small { font-size: 11.5px; }
+}
+@media (pointer: coarse), (max-width: 720px) {
+  #sw .sw-toolbar .sw-ramps { width: 44px; padding: 0; justify-content: center; }
+  #sw .sw-ramps svg { width: 22px; height: 22px; }
+  #sw .sw-ramps span { display: none; }
+}

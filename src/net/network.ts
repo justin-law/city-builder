@@ -98,6 +98,31 @@ export class RoadNetwork {
     return { nodes: [...this.nodes.values()].map((n) => ({ ...n })), segs: [...this.segs.values()].map((s) => ({ ...s, c1: { ...s.c1 }, c2: { ...s.c2 } })) };
   }
 
+  /**
+   * A copy of the roads in the box [x0, y0, x1, y1] (and the nodes they use), with their own ids, whose new ids
+   * carry on from this network's: for trying an edit out (a preview) without touching the real roads.
+   */
+  excerpt(x0: number, y0: number, x1: number, y1: number): RoadNetwork {
+    const segs = this.segsIn(x0, y0, x1, y1), ids = new Set(segs.flatMap((s) => [s.a, s.b]));
+    const n = RoadNetwork.fromSnapshot({ nodes: [...ids].map((id) => this.nodes.get(id)!).filter(Boolean), segs });
+    n.nextId = this.nextId;
+    return n;
+  }
+
+  /** Put back segments (and the nodes they need) that were taken away, as they were, with their own ids. */
+  putBack(nodes: RNode[], segs: RSeg[]): void {
+    for (const n of nodes) if (!this.nodes.has(n.id)) this.nodes.set(n.id, n);
+    for (const s of segs) {
+      if (this.segs.has(s.id)) continue;
+      this.segs.set(s.id, s);
+      this.segAdded(s);
+    }
+    this.adj = null;
+    this.grid = null;
+    this.gridOf.clear();
+    this.version++;
+  }
+
   /** Put the network back as it was in a snapshot (edits that turned out not to work, all taken back at once). */
   restore(s: NetSnapshot): void {
     const n = RoadNetwork.fromSnapshot(s);
