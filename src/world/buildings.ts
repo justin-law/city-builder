@@ -513,8 +513,8 @@ function towerLayout(b: Building, rnd: () => number): void {
 /**
  * A tower placed small or large (never a filler or a car park: a real building of that size). Small: a mid-rise
  * office of six to ten storeys built out over its lot, in brick, 1960s ribbon windows or glass. Large: a
- * skyscraper, a slender shaft about twice the usual height on a podium of lobbies and shops. Both keep the
- * drop-off lane, visitor spaces and garage ramp down the right side.
+ * skyscraper, a slender shaft from where the tallest downtown towers stop up to about twice their usual height,
+ * on a podium of lobbies and shops. Both keep the drop-off lane, visitor spaces and garage ramp down the right side.
  */
 function sizedTower(b: Building, rnd: () => number, large: boolean): void {
   const one = <T,>(a: readonly T[]) => a[(rnd() * a.length) | 0];
@@ -541,7 +541,7 @@ function sizedTower(b: Building, rnd: () => number, large: boolean): void {
     rooftop(b, rnd, cu, cv, fw, fd, H);
   } else {
     // The podium: four storeys of lobbies and shops, built out to the lot, with a canopy over the way in.
-    const H = (140 + rnd() * 80) * towerScale, ph = 14, tw = 26, td = 24, tv = cv + 4;
+    const H = (115 + rnd() * 105) * towerScale, ph = 14, tw = 26, td = 24, tv = cv + 4;
     add({ u: cu, v: cv, w: fw, d: fd, h: ph, color: stone, roof: 'flat', windows: 'bands', glass: '#3f4f5c' });
     add({ u: cu, v: 2.2, w: 12, d: 1.6, h: 0.4, y0: 4, color: accent, plain: true });
     if (look === 0) { // glass that tapers in four stages to a spire
@@ -830,8 +830,9 @@ function sizedApartments(b: Building, rnd: () => number, large: boolean): void {
 
 
 /**
- * A residential skyscraper (apartments placed tall): a slender tower of flats as high as the office skyscraper
- * (see sizedTower), on a small lot it fills to the sidewalk, as the pencil towers of a downtown do. Punched
+ * A residential skyscraper (apartments placed tall): a slender tower of flats from about 55 m (17 floors) up to as
+ * high as the office skyscraper (see sizedTower), more of them mid-height than very tall, so a residential skyline
+ * steps down from its tallest towers to the apartment blocks instead of dropping off a cliff; on a small lot it fills to the sidewalk, as the pencil towers of a downtown do. Punched
  * windows a flat at a time (lit one by one after dark), a balcony on every floor front and back, a two-storey
  * lobby base, and a crown of plant rooms. In one of three looks:
  *  0 glass: pale glass and white slab edges, stepping in near the top;
@@ -842,7 +843,7 @@ function sizedApartments(b: Building, rnd: () => number, large: boolean): void {
 function residentialTower(b: Building, rnd: () => number): void {
   const one = <T,>(a: readonly T[]) => a[(rnd() * a.length) | 0];
   const add = (k: Block) => b.blocks.push(k);
-  const look = (rnd() * 3) | 0, H = (140 + rnd() * 80) * towerScale, F = 3.2, floors = Math.floor(H / F);
+  const look = (rnd() * 3) | 0, H = (55 + rnd() ** 1.5 * 165) * towerScale, F = 3.2, floors = Math.floor(H / F);
   const fw = b.w - 3, fd = b.d - 6, cv = 3 + fd / 2, base = 2 * F + 1; // (footprint: a 3 m sidewalk strip in front, 1.5 m off the other lines)
   const wall = look === 1 ? one(STONE) : look === 0 ? one(['#e8eef2', '#dfe7ec', '#cfdde6']) : one(['#efe9de', '#d9d2c4', '#c9c1b2']);
   const glass = look === 0 ? one(['#a8dcf5', '#b9e0ea', '#9cc7dd']) : one(['#4a5f78', '#3f5466', '#56657a']);

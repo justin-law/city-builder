@@ -21,16 +21,17 @@ describe('residential skyscrapers', () => {
     const seeds = [1, 2, 3, 4, 5, 6, 7, 8];
     const homes = seeds.map((s) => previewSize('apartments', 'tall', s)), offices = seeds.map((s) => previewSize('tower', 'large', s));
     const avg = (bs: Building[], f: (b: Building) => number) => bs.reduce((a, b) => a + f(b), 0) / bs.length;
-    expect(avg(homes, height)).toBeGreaterThan(avg(offices, height) * 0.9);
-    expect(Math.min(...homes.map(height))).toBeGreaterThan(130);
+    // (from mid-height up to as high as the office skyscraper: see the skyline test below)
+    expect(Math.max(...homes.map(height))).toBeGreaterThan(avg(offices, height));
+    expect(Math.min(...homes.map(height))).toBeGreaterThan(50);
     // Far taller than the high-rise, and it houses far more (residents follow floor area: see applyCapacity).
     const highRise = seeds.map((s) => previewSize('apartments', 'large', s));
     expect(avg(homes, height)).toBeGreaterThan(2 * avg(highRise, height));
     for (const b of homes) {
-      expect(b.households).toBeGreaterThan(200);
+      expect(b.households).toBeGreaterThan(80);
       expect(b.jobs).toBe(0);
       // A balcony on the floors (flats, not offices), and the tower inside its lot, tight to it: no lawn, no garden.
-      expect(b.blocks.filter((k) => k.plain && k.d === 1.2 && k.h < 0.3).length).toBeGreaterThan(40);
+      expect(b.blocks.filter((k) => k.plain && k.d === 1.2 && k.h < 0.3).length).toBeGreaterThan(24);
       expect(b.trees ?? []).toEqual([]);
       for (const k of b.blocks) {
         expect(Math.abs(k.u) + k.w / 2).toBeLessThanOrEqual(b.w / 2);
@@ -64,6 +65,22 @@ describe('residential skyscrapers', () => {
     setTowerScale(1);
   }, 30_000);
 
+  it('the skyline steps down: zoned high-density buildings come in every height, with no big gap between tiers', () => {
+    // What res-high and com-high grow (see placeCommercial): apartment blocks, residential towers, downtown towers.
+    setTowerScale(1.3);
+    const seeds = Array.from({ length: 120 }, (_, k) => k * 7919 + 3);
+    const homes = [...seeds.map((s) => height(previewSize('apartments', 'medium', s))), ...seeds.map((s) => height(previewSize('apartments', 'tall', s)))];
+    const offices = seeds.map((s) => height(previewSize('tower', 'medium', s))).filter((h) => h > 0);
+    for (const [what, hs] of [['homes', homes], ['offices', offices]] as const) {
+      const sorted = [...hs].sort((a, b) => a - b), top = sorted[Math.floor(sorted.length * 0.97)];
+      let gap = 0;
+      for (let k = 1; k < sorted.length && sorted[k] <= top; k++) if (sorted[k - 1] >= 20) gap = Math.max(gap, sorted[k] - sorted[k - 1]);
+      expect(gap, `${what}: biggest step between heights`).toBeLessThan(20);
+      expect(top, what).toBeGreaterThan(150);
+    }
+    setTowerScale(1);
+  });
+
   it('online: a residential tower can be placed from the Build menu', () => {
     const w = new World();
     buildRegion(w);
@@ -75,6 +92,6 @@ describe('residential skyscrapers', () => {
     expect(r, r.text).toMatchObject({ ok: true });
     const b = [...w.buildings.values()].filter((o) => o.kind === 'apartments' && Math.hypot(o.ox + 3750, o.oy - 160) < 40)[0];
     expect(sizeOf(b)).toBe('tall');
-    expect(height(b)).toBeGreaterThan(130);
+    expect(height(b)).toBeGreaterThan(50);
   });
 });
