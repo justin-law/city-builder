@@ -1951,7 +1951,7 @@ export class TrafficSim {
       const w = l.waiting[k];
       while (w.length && stay.length < (l.tram ? TRAM_CAP : BUS_CAP)) { const p = w.shift()!; this.state[p] = RIDING; stay.push(p); moved++; }
       this.busPax[b] = stay;
-      this.busDwell[b] = l.tram ? 5 + moved * 0.2 : 6 + moved * 0.6;
+      this.busDwell[b] = l.tram ? 5 + moved * 0.2 : 6 + moved * 0.5;
     }
     this.busDwell[b] -= dt;
     if (this.busDwell[b] > 0) return;
