@@ -901,9 +901,11 @@ function whereInfo(x: number, y: number): { label: string; by: string } {
     if (!b.owner || Math.abs(b.ox - x) > R || Math.abs(b.oy - y) > R) continue;
     count.set(b.owner, (count.get(b.owner) ?? 0) + 1);
   }
-  const top = [...count].sort((a, b) => b[1] - a[1])[0];
-  const district = world.districts.at(x, y)?.name;
   const near = world.net.nearestSeg(p, 60);
+  // (who made what is right there, a building or the street, says it best; else whoever built most round about)
+  const b = world.buildingAt(p), exact = b ? buildingOwner(world, b) : near && near.pt && Math.hypot(near.pt.x - x, near.pt.y - y) < 30 ? near.seg.owner : undefined;
+  const top = exact ? [exact, 1] as const : [...count].sort((a, b) => b[1] - a[1])[0];
+  const district = world.districts.at(x, y)?.name;
   const label = district ?? (Math.hypot(x - DOWNTOWN.x, y - DOWNTOWN.y) < 700 ? 'Downtown' : near ? `On ${ROAD_TYPES[near.seg.type].name === 'Avenue' ? 'an avenue' : `a ${ROAD_TYPES[near.seg.type].name.toLowerCase()}`}` : any ? 'Off the road' : 'Open country');
   return { label, by: top ? nameOf(top[0]) : '' };
 }

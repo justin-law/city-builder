@@ -373,12 +373,16 @@ export class SharedShell {
       this.drawHeight(); // (the [ and ] keys change it too, and so does starting a road on another)
     };
     setInterval(tick, 250);
-    // The bar's "where you are": asked for once the map has stopped moving somewhere new.
-    let whereAt = { x: NaN, y: NaN }, stillSince = 0, lastT = { x: NaN, y: NaN };
+    // The bar's "where you are": what is under the mouse, with one over the map (a desktop), else the middle of
+    // the map (a phone, or the mouse away); asked for once that spot has settled somewhere new.
+    let whereAt = { x: NaN, y: NaN }, stillSince = 0, lastT = { x: NaN, y: NaN }, mouse: { x: number; y: number } | null = null;
+    const canvas = d.view.renderer.domElement;
+    canvas.addEventListener('pointermove', (e) => { mouse = e.pointerType === 'mouse' ? { x: e.clientX, y: e.clientY } : null; });
+    canvas.addEventListener('pointerleave', () => { mouse = null; });
     setInterval(() => {
-      const t = d.view.target;
-      if (t.x !== lastT.x || t.y !== lastT.y) { lastT = { x: t.x, y: t.y }; stillSince = performance.now(); return; }
-      if (performance.now() - stillSince < 400 || Math.hypot(t.x - whereAt.x, t.y - whereAt.y) < 40) return;
+      const t = (mouse && d.view.pick(mouse.x, mouse.y)) || d.view.target;
+      if (Math.hypot(t.x - lastT.x, t.y - lastT.y) > 1) { lastT = { x: t.x, y: t.y }; stillSince = performance.now(); return; }
+      if (performance.now() - stillSince < (mouse ? 200 : 400) || Math.hypot(t.x - whereAt.x, t.y - whereAt.y) < (mouse ? 15 : 40)) return;
       whereAt = { x: t.x, y: t.y };
       d.send({ type: 'where', x: Math.round(t.x), y: Math.round(t.y) });
     }, 250);
