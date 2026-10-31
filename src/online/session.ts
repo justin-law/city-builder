@@ -9,6 +9,7 @@ import type { SignalMesh } from '../render/signalMesh';
 import type { View } from '../render/view';
 import type { Hud } from '../ui/hud';
 import { Plots } from '../world/plots';
+import { setTowerScale } from '../world/buildings';
 import { setMap } from '../world/maps';
 import { applyNetDelta, netCheck } from './interest';
 import { addStamp, setTerrain } from '../world/water';
@@ -170,6 +171,7 @@ export async function joinRegion(g: Game): Promise<void> {
         world.economy.approval = m.approval;
         hud.mood = m.mood;
         world.growth.demand = m.demand;
+        if (m.towerScale !== undefined) setTowerScale(m.towerScale); // (so the building in hand is drawn as the server will build it)
         if (m.books) world.living.hold(m.books);
         if (world.plots) { world.plots.influence = m.influence; world.plots.cash = m.money.cash; }
         if (signals.setLights(Uint8Array.from(m.lights))) view.invalidate();

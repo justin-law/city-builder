@@ -1,13 +1,13 @@
-import { type Building, type BuildingKind, isTerminal, isUtility, KINDS, previewSize } from '../world/buildings';
+import { type Building, type BuildingKind, isTerminal, isUtility, KINDS, previewSize, towerScaleNow } from '../world/buildings';
 import { fmt } from '../world/economy';
 import { PERKS, SUPPLY, UTILITIES, type Utility } from '../world/living';
-import { DENSITY_NAMES, densityOf, floorArea, measureOf, modelName, sizeCost, sizeMult, sizeReach, sizesOf, type SizeId } from '../world/sizes';
+import { DENSITY_NAMES, densityOf, floorArea, heightOf, measureOf, modelName, sizeCost, sizeMult, sizeReach, sizesOf, type SizeId } from '../world/sizes';
 import type { Tools } from '../input/tools';
 
 /** A kind at a size with this look, laid out aside (kept: the drop-down asks for the same ones over and over). */
 const previews = new Map<string, Building>();
 function preview(kind: BuildingKind, size: SizeId, seed: number): Building {
-  const key = `${kind}:${size}:${seed}`;
+  const key = `${kind}:${size}:${seed}:${towerScaleNow()}`; // (downtown builds taller as it grows: see setTowerScale)
   let b = previews.get(key);
   if (!b) { if (previews.size > 300) previews.clear(); previews.set(key, (b = previewSize(kind, size, seed))); }
   return b;
@@ -15,10 +15,14 @@ function preview(kind: BuildingKind, size: SizeId, seed: number): Building {
 const distance = (m: number) => (m >= 1000 ? `${(m / 1000).toFixed(1)} km` : `${Math.round(m / 10) * 10} m`);
 const price = (kind: BuildingKind, b: Building) => `$${fmt(Math.round(KINDS[kind].cost * sizeCost(b)))}`;
 
-/** What a Build menu tile says under its name at a size: the price of a utility or terminal, otherwise its homes or jobs. */
+/**
+ * What a Build menu tile says under its name at a size: the price of a utility or terminal, otherwise its homes
+ * (and how tall that one stands: the homes go with the height) or jobs. Laid out at the look in hand and the
+ * height downtown builds to now, so it is the building that will be placed.
+ */
 export function sizeCaption(kind: BuildingKind, size: SizeId, seed: number): string {
   const b = preview(kind, size, seed), n = b.households;
-  return isUtility(kind) || isTerminal(kind) ? price(kind, b) : n ? `${n} ${n === 1 ? 'home' : 'homes'}` : `${b.jobs} jobs`;
+  return isUtility(kind) || isTerminal(kind) ? price(kind, b) : n ? `${n} ${n === 1 ? 'home' : 'homes'} · ${Math.round(heightOf(b))} m tall` : `${b.jobs} jobs`;
 }
 
 /** One line on a model for the drop-down: its footprint, its floor space, and what it holds, supplies or reaches. */

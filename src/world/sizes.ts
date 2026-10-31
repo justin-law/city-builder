@@ -97,6 +97,8 @@ export const STOREY = 3.5;
  * not a fitting on a roof (plain blocks standing on something: plant rooms, tanks, signs, garage decks).
  */
 export const isMass = (k: Block) => k.h >= 2.5 && k.w * k.d >= 30 && !(k.plain && (k.y0 ?? 0) > 0);
+/** How tall a building stands (m): the top of its highest mass, not counting masts and plant on the roof. */
+export const heightOf = (b: Building) => b.blocks.reduce((m, k) => (isMass(k) ? Math.max(m, (k.y0 ?? 0) + k.h) : m), 0);
 /** Storeys in a mass. */
 export const storeys = (k: Block) => Math.max(1, Math.round(k.h / STOREY));
 

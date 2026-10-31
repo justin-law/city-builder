@@ -40,7 +40,7 @@ import { kindOf, NOTICE_KINDS, Notices, type NoticeKind } from './notices';
 import { ToastQueue, toastMs } from './toastQueue';
 import { aquaWindows } from './aqua';
 import { sizeCaption, SizeMenu } from './sizeMenu';
-import { modelName, sizeMult, sizeReach } from '../world/sizes';
+import { heightOf, modelName, sizeMult, sizeReach } from '../world/sizes';
 import { ToolViews, viewForTool } from './toolView';
 import { AUTO_SLOTS, worldName, type SaveInfo } from '../world/save';
 import { demandWhy } from '../world/growth';
@@ -1291,6 +1291,7 @@ export class Hud {
       const name = b.size ? modelName(b.kind, b.size) : KINDS[b.kind].name, m = sizeMult(b), within = (perk: { within: number }) => perk.within * sizeReach(b);
       const L = w.living, air = L.pollutionAt(centreOf(b));
       const home = b.households > 0 ? `<div class="row"><span>Households</span><b>${b.households} · ${BANDS[b.wealth ?? 1].toLowerCase()}</b></div>
+        <div class="row"><span>Height</span><b>${Math.round(heightOf(b))} m</b></div>
         <div class="row"><span>Desirability</span><b>${b.desire ?? '–'}${b.desire === undefined ? '' : ' / 100'}</b></div>${this.perkRows(b)}` : '';
       const perk = PERKS[b.kind];
       const gives = perk ? `<div class="row"><span>Homes within ${metres(within(perk) * FULL_SHARE)}</span><b>+${perk.points} desirability</b></div><div class="row"><span>Fading to nothing at</span><b>${metres(within(perk))}</b></div>${perk.beside ? `<div class="row"><span>Homes within ${perk.beside.within} m</span><b>${perk.beside.points} (noise)</b></div>` : ''}<p class="hint">Measured as the crow flies. Homes inside the inner ring on the map get all of it; between the rings, less the further out they are; beyond the outer ring, nothing.</p>` : '';

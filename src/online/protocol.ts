@@ -89,7 +89,7 @@ export type FromServer =
   | { type: 'result'; ok: boolean; text: string }
   | { type: 'news'; text: string }
   | { type: 'players'; players: PlayerInfo[] }
-  | { type: 'tick'; stats: SimStats; approval: number; mood: Mood; demand: { r: number; c: number; o: number; i: number }; influence: number; lights: number[]; money: Money; /** (only when they have changed) */ books?: RegionBooks }
+  | { type: 'tick'; stats: SimStats; approval: number; mood: Mood; demand: { r: number; c: number; o: number; i: number }; /** How tall downtown builds (see setTowerScale): the Build menu's previews are drawn at it. */ towerScale?: number; influence: number; lights: number[]; money: Money; /** (only when they have changed) */ books?: RegionBooks }
   /** The corporate offers open to this player (sent when they change). */
   | { type: 'deals'; deals: Deal[] }
   /** This player's town: its tier, what the next one needs, and the residents' request (hourly, and when it changes). */

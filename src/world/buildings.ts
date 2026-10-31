@@ -593,7 +593,7 @@ function apartmentLayout(b: Building, rnd: () => number): void {
   let floors = 5 + ((rnd() * 7) | 0);
   // (asked for a low kind or a tall one: build it at a height that kind was built at)
   if (want) floors = [0, 2, 8].includes(want.style) ? Math.min(floors, 7) : [3, 4, 7].includes(want.style) ? Math.max(floors, 8) : floors;
-  const h = floors * 3.2 * Math.min(1.5, towerScale);
+  const h = floors * 3.2;
   const wall = ['#e8d9c0', '#d6e2e9', '#f1e7d0', '#c9b8a6', '#e3c9b8', '#cfd8c4'][(rnd() * 6) | 0];
   const trim = ['#c0392b', '#2c6fd0', '#1f8a6a', '#7a3fb0', '#d9b23a'][(rnd() * 5) | 0];
   const pick = <T,>(a: T[]) => a[(rnd() * a.length) | 0];
@@ -759,7 +759,9 @@ function apartmentLayout(b: Building, rnd: () => number): void {
     }
   }
   stallRows(b, -21, 4, 22, 44);
-  b.households = Math.round(floors * 6);
+  // Six flats a storey (the other sizes are measured against this one: see applyCapacity). Homes are built to
+  // the height their floors give, whatever the size of the city: as tall as it looks, as many homes as it shows.
+  b.households = Math.round((h / 3.2) * 6);
   garageRamp(b, -10, 1);
   underground(b, b.households, -10, 1);
 }
@@ -798,7 +800,7 @@ function sizedApartments(b: Building, rnd: () => number, large: boolean): void {
     underground(b, Math.max(0, b.households - (b.spaces.length - n)), 0, 17.5); // (the rest park tucked under the block, from the back)
     return;
   }
-  const floors = 14 + ((rnd() * 7) | 0), h = floors * 3.2 * Math.min(1.5, towerScale);
+  const floors = 14 + ((rnd() * 7) | 0), h = floors * 3.2;
   const ru = b.w / 2 - 6, x0 = -b.w / 2 + 2, x1 = ru - 6, fw = x1 - x0, cu = (x0 + x1) / 2; // (the garage drive runs down the right side, at ru)
   if (look === 1) { // a brick slab standing back on a lawn, trees between it and the street
     const brick = one(['#a8553f', '#9a6b52', '#b86b4a', '#8e4a3a']);
@@ -843,7 +845,7 @@ function sizedApartments(b: Building, rnd: () => number, large: boolean): void {
 function residentialTower(b: Building, rnd: () => number): void {
   const one = <T,>(a: readonly T[]) => a[(rnd() * a.length) | 0];
   const add = (k: Block) => b.blocks.push(k);
-  const look = (rnd() * 3) | 0, H = (55 + rnd() ** 1.5 * 165) * towerScale, F = 3.2, floors = Math.floor(H / F);
+  const look = (rnd() * 3) | 0, H = 55 + rnd() ** 1.5 * 165 * towerScale, F = 3.2, floors = Math.floor(H / F);
   const fw = b.w - 3, fd = b.d - 6, cv = 3 + fd / 2, base = 2 * F + 1; // (footprint: a 3 m sidewalk strip in front, 1.5 m off the other lines)
   const wall = look === 1 ? one(STONE) : look === 0 ? one(['#e8eef2', '#dfe7ec', '#cfdde6']) : one(['#efe9de', '#d9d2c4', '#c9c1b2']);
   const glass = look === 0 ? one(['#a8dcf5', '#b9e0ea', '#9cc7dd']) : one(['#4a5f78', '#3f5466', '#56657a']);

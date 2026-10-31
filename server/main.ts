@@ -57,7 +57,7 @@ import { madeBy, madeWhere, rollbackArea, undoPlayer, type Cleanup } from '../sr
 import { playerStats, topStats, type PlayerStat } from '../src/online/playerStats';
 import { drawingSuspect } from '../src/online/moderation';
 import { Moderation } from './moderation';
-import { KINDS } from '../src/world/buildings';
+import { KINDS, towerScaleNow } from '../src/world/buildings';
 import { FOUND_CELL, type FoundPlayer, type PlaceInfo } from '../src/online/protocol';
 
 const PORT = Number(process.env.PORT ?? 8787);
@@ -617,7 +617,7 @@ function tickBody(): void {
     const booksKey = JSON.stringify(own);
     const fresh = booksSent.get(c) !== booksKey;
     if (fresh) booksSent.set(c, booksKey);
-    send(c, { type: 'tick', stats, approval: world.economy.approval, mood: world.economy.mood(), demand: world.growth.demand, influence: plots.as(c.id).influence, lights, money: { cash: plots.cash, hour: hourly(treasury.flowOf(c.id)) }, ...(fresh ? { books: own } : {}) });
+    send(c, { type: 'tick', stats, approval: world.economy.approval, mood: world.economy.mood(), demand: world.growth.demand, towerScale: towerScaleNow(), influence: plots.as(c.id).influence, lights, money: { cash: plots.cash, hour: hourly(treasury.flowOf(c.id)) }, ...(fresh ? { books: own } : {}) });
   }
 }
 /** The region's books as each player was last sent them. */
