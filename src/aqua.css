@@ -188,9 +188,9 @@ button.stat:hover { border-color: #5f6a4c; }
 #placeTools .size-strip > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* The two that end the job in hand: Build is the default button, and pulses as Aqua's did. */
-#act #ixBuild, #act #cancelBtn, #act #areaBtn { font: 700 14px/1 var(--font); border-radius: 999px; padding: 11px 26px; }
-#act #ixBuild { padding: 12px 44px; font-size: 15px; color: #000; background: var(--blue); border: 1px solid var(--blue-edge); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.7), 0 3px 10px rgba(0, 0, 0, 0.35); animation: aqua-pulse 1.6s ease-in-out infinite; }
-#act #ixBuild:hover { background: var(--blue); }
+#act #ixBuild, #act #finishBtn, #act #cancelBtn, #act #areaBtn { font: 700 14px/1 var(--font); border-radius: 999px; padding: 11px 26px; }
+#act #ixBuild, #act #finishBtn { padding: 12px 44px; font-size: 15px; color: #000; background: var(--blue); border: 1px solid var(--blue-edge); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.7), 0 3px 10px rgba(0, 0, 0, 0.35); animation: aqua-pulse 1.6s ease-in-out infinite; }
+#act #ixBuild:hover, #act #finishBtn:hover { background: var(--blue); }
 #act #cancelBtn { background: var(--gel); color: #a3180e; border: 1px solid #8e8e8e; box-shadow: inset 0 1px 0 #fff, 0 3px 10px rgba(0, 0, 0, 0.3); }
 #act #cancelBtn:hover { background: var(--red); color: #000; border-color: #8e2015; }
 #areaBtn.on { background: var(--blue); color: #000; }
@@ -207,7 +207,7 @@ button.stat:hover { border-color: #5f6a4c; }
 #approval .part.bad .meter i, .breakdown .part.bad .meter i { background: linear-gradient(-45deg, rgba(255, 255, 255, 0.3) 25%, transparent 25% 50%, rgba(255, 255, 255, 0.3) 50% 75%, transparent 75%) 0 0 / 14px 14px, linear-gradient(180deg, #ffd9d2 0%, #f59a8a 40%, #d93a2b 52%, #e85a48 80%, #f79181 100%); box-shadow: inset 0 0 0 1px rgba(140, 20, 10, 0.45); }
 body #boot .bar i { width: 100%; animation: aqua-pole 0.8s linear infinite; }
 @keyframes aqua-pole { to { background-position: 14px 0, 0 0; } }
-@media (prefers-reduced-motion: reduce) { .meter i, body #boot .bar i, #demand .bars i, #act #ixBuild { animation: none !important; } }
+@media (prefers-reduced-motion: reduce) { .meter i, body #boot .bar i, #demand .bars i, #act #ixBuild, #act #finishBtn { animation: none !important; } }
 
 /* ——— Lists and tables: iChat's stripes, grey column headers, blue selection ——— */
 .aqua-window .row { margin: 0 calc(-1 * var(--px)); padding: 3px var(--px); border-top: 0 !important; }

@@ -656,6 +656,7 @@ export class Hud {
     $('brushSmaller').addEventListener('click', () => t.setBrush(t.brush - 4));
     $('brushBigger').addEventListener('click', () => t.setBrush(t.brush + 4));
     $('cancelBtn').addEventListener('click', () => t.cancel());
+    $('finishBtn').addEventListener('click', () => t.finishLine());
     $('areaBtn').addEventListener('click', () => {
       t.setAreaMode(!t.areaMode);
       if (t.areaMode) this.onMessage('Area: drag a box over the map to use the tool on everything in it. (Shift and drag does the same.)');
@@ -1228,6 +1229,7 @@ export class Hud {
     const info = this.tools.draftInfo(), draft = info ? (this.draftPrefix?.() ?? '') + info : '';
     $('draft').textContent = window.matchMedia('(pointer: coarse)').matches ? tapWords(draft) : draft;
     this.onDraft?.(phoneText(draft));
+    $('finishBtn').classList.toggle('hidden', !this.tools.lineReady);
     this.inspect();
   }
 

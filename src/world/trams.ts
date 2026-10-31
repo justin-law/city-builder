@@ -63,6 +63,20 @@ export const MODES: Record<Mode, { line: string; stop: string; one: string; many
   rail: { line: 'railway', stop: 'station', one: 'train', many: 'trains', walk: 800 },
 };
 
+/** A subway's (or a railway's) stations stand this far apart or more. */
+export const STATION_GAP = 150;
+
+/**
+ * Is a tap at p on the first stop of the line being drawn through these stops again (which opens the line)?
+ * Within `reach` of it (a fingertip on the screen, in metres; never less than 20 m for a stop, 40 m for a
+ * station), or for a station anywhere too close to the first for another to go.
+ */
+export function closesLoop(stops: V2[], p: V2, reach: number, station: boolean): boolean {
+  if (stops.length < 2) return false;
+  const d = Math.hypot(p.x - stops[0].x, p.y - stops[0].y);
+  return d < Math.max(reach, station ? 40 : 20) || (station && d < STATION_GAP);
+}
+
 /** How many vehicles a new line through these stops starts with, and what opening it costs (vehicles, plus track for a tram, stations and tunnel for a subway). */
 export function openLine(stops: V2[], mode: Mode | boolean, net?: RoadNetwork): { vehicles: number; cost: number; track: number } {
   const m: Mode = mode === true ? 'tram' : mode === false ? 'bus' : mode, len = loopLength(stops);

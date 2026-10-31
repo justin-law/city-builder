@@ -145,9 +145,9 @@ button.stat:active { transform: none; box-shadow: var(--inset); }
 #act { display: flex; gap: 12px; justify-content: center; }
 #act:not(:has(> :not(.hidden))) { display: none; }
 #act button { pointer-events: auto; }
-#act #ixBuild, #act #cancelBtn { font: 700 15px/1 var(--cond); letter-spacing: 0.08em; text-transform: uppercase; padding: 13px 26px; border-radius: 9px; box-shadow: var(--shadow); }
-#act #ixBuild { padding: 13px 44px; font-size: 17px; background: linear-gradient(180deg, #37c274, #1c9450); color: #fff; border-color: #167a41; box-shadow: 0 3px 0 #116234, 0 0 0 3px rgba(55, 194, 116, 0.28); }
-#act #ixBuild:hover { background: linear-gradient(180deg, #45d083, #20a258); }
+#act #ixBuild, #act #finishBtn, #act #cancelBtn { font: 700 15px/1 var(--cond); letter-spacing: 0.08em; text-transform: uppercase; padding: 13px 26px; border-radius: 9px; box-shadow: var(--shadow); }
+#act #ixBuild, #act #finishBtn { padding: 13px 44px; font-size: 17px; background: linear-gradient(180deg, #37c274, #1c9450); color: #fff; border-color: #167a41; box-shadow: 0 3px 0 #116234, 0 0 0 3px rgba(55, 194, 116, 0.28); }
+#act #ixBuild:hover, #act #finishBtn:hover { background: linear-gradient(180deg, #45d083, #20a258); }
 #act #cancelBtn { background: linear-gradient(180deg, #fff, #fbe9e4); color: var(--brick-deep); border: 1.5px solid var(--brick); box-shadow: 0 2px 0 rgba(140, 50, 35, 0.35); }
 #act #cancelBtn:hover { background: var(--brick); color: #fff; }
 #modeBtn, #placeBtn { font: 700 11px/1 var(--cond); letter-spacing: 0.08em; text-transform: uppercase; padding: 9px 4px; }

@@ -28,7 +28,7 @@ import { hillHeight, HILLS } from '../world/hills';
 import { FOLIAGE, FOLIAGE_KINDS, type FoliageKind } from '../world/foliage';
 import { Districts } from '../world/districts';
 import { CAREER } from '../world/career';
-import { MODES, openLine, stationSite, transitRoad, vehicleWord } from '../world/trams';
+import { closesLoop, MODES, openLine, STATION_GAP, stationSite, transitRoad, vehicleWord } from '../world/trams';
 import { checkMovements } from '../net/movements';
 import type { View } from '../render/view';
 import { keyPan, keyTilt, PAN_KEYS, typingIn } from './keyPan';
@@ -715,6 +715,22 @@ export class Tools {
     this.inspectAt(p);
     if (!this.selected) this.ev.onMessage('Nothing here to inspect.');
     navigator.vibrate?.(15);
+    this.refresh();
+  }
+
+  /** A bus, tram, subway or railway tool in hand. */
+  private get lineTool(): boolean {
+    return this.tool === 'busRoute' || this.tool === 'tramRoute' || this.tool === 'metroLine' || this.tool === 'railLine';
+  }
+
+  /** A transit line under way with two stops or more, which Finish (or a tap on its first stop again) opens. */
+  get lineReady(): boolean {
+    return this.lineTool && this.pts.length >= 2;
+  }
+
+  /** Open the line under way, as a tap on its first stop again does, without having to find that stop on the map. */
+  finishLine(): void {
+    if (this.lineReady) this.click(this.pts[0]);
     this.refresh();
   }
 
@@ -1476,10 +1492,7 @@ export class Tools {
       }
       case 'busRoute': case 'tramRoute': {
         const tram = this.tool === 'tramRoute';
-        const hit = w.net.nearestSeg(p, 12, transitRoad);
-        if (!hit) { this.ev.onMessage(`${tram ? 'Tram' : 'Bus'} stops go on streets, avenues and stroads`, true); break; }
-        const stop = hit.pt;
-        if (this.pts.length >= 2 && Math.hypot(stop.x - this.pts[0].x, stop.y - this.pts[0].y) < 20) {
+        if (closesLoop(this.pts, p, this.loopReach(), false)) {
           // Closing the loop: buy enough vehicles for one every few minutes (and, for a tram, the track).
           const { vehicles: buses, cost } = openLine(this.pts, tram, w.net);
           const err = w.economy.trySpend(cost, 'construction');
@@ -1491,15 +1504,17 @@ export class Tools {
           this.ev.onMessage(`${r.name} opened: ${r.stops.length} stops, ${buses} ${vehicleWord(tram, buses)} ($${fmt(cost)}${tram ? ' with the track' : ''}). ${tram ? 'The streetcar is back.' : "The car dealers' association is concerned."}`);
           break;
         }
-        this.pts.push(stop);
-        this.ev.onMessage(this.pts.length === 1 ? 'First stop placed. Add more stops, then click the first stop again to close the loop.' : `Stop ${this.pts.length} placed`);
+        const hit = w.net.nearestSeg(p, 12, transitRoad);
+        if (!hit) { this.ev.onMessage(`${tram ? 'Tram' : 'Bus'} stops go on streets, avenues and stroads`, true); break; }
+        this.pts.push(hit.pt);
+        this.ev.onMessage(this.pts.length === 1 ? 'First stop placed. Add more stops, then click the first stop again (ringed in white), or Finish, to close the loop.' : `Stop ${this.pts.length} placed`);
         break;
       }
       case 'metroLine': case 'railLine': {
         // A subway (or a railway, the same above ground): stations anywhere on land, 150 m apart or more; click the
         // first again to close the loop.
         const rail = this.tool === 'railLine';
-        if (this.pts.length >= 2 && Math.hypot(p.x - this.pts[0].x, p.y - this.pts[0].y) < 40) {
+        if (closesLoop(this.pts, p, this.loopReach(), true)) {
           const { vehicles, cost } = openLine(this.pts, rail ? 'rail' : 'metro');
           const err = w.economy.trySpend(cost, 'construction');
           if (err) { this.ev.onMessage(err, true); break; }
@@ -1512,7 +1527,7 @@ export class Tools {
         const site = this.stationAt(p);
         if (typeof site === 'string') { this.ev.onMessage(site, true); break; }
         this.pts.push(site);
-        this.ev.onMessage(this.pts.length === 1 ? 'First station placed. Put stations where people live and work, then click the first one again to close the loop.' : `Station ${this.pts.length} placed`);
+        this.ev.onMessage(this.pts.length === 1 ? 'First station placed. Put stations where people live and work, then click the first one again (ringed in white), or Finish, to close the loop.' : `Station ${this.pts.length} placed`);
         break;
       }
       case 'interchange': {
@@ -1624,20 +1639,20 @@ export class Tools {
         return;
       }
       case 'metroLine': case 'railLine': {
-        if (this.pts.length >= 2 && Math.hypot(p.x - this.pts[0].x, p.y - this.pts[0].y) < 40) { send({ t: 'route', stops: this.pts, metro: true, ...(this.tool === 'railLine' ? { rail: true } : {}) }); this.pts = []; return; }
+        if (closesLoop(this.pts, p, this.loopReach(), true)) { send({ t: 'route', stops: this.pts, metro: true, ...(this.tool === 'railLine' ? { rail: true } : {}) }); this.pts = []; return; }
         const site = this.stationAt(p);
         if (typeof site === 'string') { this.ev.onMessage(site, true); return; }
         this.pts.push(site);
-        this.ev.onMessage(this.pts.length === 1 ? 'First station placed. Put stations where people live and work, then click the first one again to close the loop.' : `Station ${this.pts.length} placed`);
+        this.ev.onMessage(this.pts.length === 1 ? 'First station placed. Put stations where people live and work, then click the first one again (ringed in white), or Finish, to close the loop.' : `Station ${this.pts.length} placed`);
         return;
       }
       case 'busRoute': case 'tramRoute': {
         const tram = this.tool === 'tramRoute';
+        if (closesLoop(this.pts, p, this.loopReach(), false)) { send({ t: 'route', stops: this.pts, ...(tram ? { tram } : {}) }); this.pts = []; return; }
         const hit = this.world.net.nearestSeg(p, 12, transitRoad);
         if (!hit) { this.ev.onMessage(`${tram ? 'Tram' : 'Bus'} stops go on streets, avenues and stroads`, true); return; }
-        if (this.pts.length >= 2 && Math.hypot(hit.pt.x - this.pts[0].x, hit.pt.y - this.pts[0].y) < 20) { send({ t: 'route', stops: this.pts, ...(tram ? { tram } : {}) }); this.pts = []; return; }
         this.pts.push(hit.pt);
-        this.ev.onMessage(this.pts.length === 1 ? 'First stop placed. Add more stops, then click the first stop again to close the loop.' : `Stop ${this.pts.length} placed`);
+        this.ev.onMessage(this.pts.length === 1 ? 'First stop placed. Add more stops, then click the first stop again (ringed in white), or Finish, to close the loop.' : `Stop ${this.pts.length} placed`);
         return;
       }
       default: { const size = this.sizeFor(this.tool as BuildingKind); send({ t: 'place', kind: this.tool as BuildingKind, p, seed: this.style++, ...(size === 'medium' ? {} : { size }) }); }
@@ -1652,8 +1667,41 @@ export class Tools {
     const q = stationSite(this.world.net, p);
     if (!q) return 'Stations go beside the road, not on it: there is no room here.';
     if (isWater(q.x, q.y)) return 'Stations go on land (the tunnels may run under water).';
-    if (this.pts.some((s) => Math.hypot(s.x - q.x, s.y - q.y) < 150)) return 'Too close to another station: put them 150 m apart or more.';
+    if (this.pts.some((s) => Math.hypot(s.x - q.x, s.y - q.y) < STATION_GAP)) return `Too close to another station: put them ${STATION_GAP} m apart or more.`;
     return q;
+  }
+
+  /** How far from a line's first stop a tap still lands on it: a fingertip on the screen, in metres (closesLoop). */
+  private loopReach(): number {
+    return this.metresPerPx(FINGER_PX);
+  }
+
+  /**
+   * The stops of the line being drawn, the size of a fingertip whatever the zoom (a subway's stations are under
+   * the ground, out of sight), the first in white with a ring round it: a tap inside the ring (or Finish) opens the
+   * line, and the ring goes blue when the tap would. With them, the stops of the lines already running (in their
+   * colours: a subway's or railway's stations with those tools, bus and tram stops with theirs).
+   */
+  private lineStops(station: boolean, closing: boolean): void {
+    const px = this.metresPerPx(1), dot = Math.max(station ? 8 : 5, 9 * px);
+    // (solid, with a dark edge, to stand out on any ground)
+    const stop = (q: V2, color: number, r: number, order: number) => { this.marker(q, 0, 0x1d2733, r + Math.max(1.5, 2.5 * px), order, 0.9); this.marker(q, 0, color, r, order + 1, 0.95); };
+    for (const r of this.world.routes) if (!!r.metro === station) for (const q of r.stops) stop(q, parseInt(r.color.slice(1), 16), dot * 0.8, 12);
+    this.pts.forEach((q, k) => stop(q, k ? HILITE : 0xffffff, k ? dot : dot * 1.3, 14));
+    if (this.pts.length < 2) return;
+    const reach = Math.max(this.loopReach(), station ? 40 : 20);
+    this.ring(this.pts[0], reach, closing ? GOOD : 0xffffff, Math.max(2, 4 * px), closing ? 0.95 : 0.85);
+  }
+
+  private ring(p: V2, r: number, color: number, width: number, opacity: number): void {
+    const mat = this.ghostMat.clone();
+    Object.assign(mat, { opacity, side: THREE.DoubleSide });
+    mat.color.set(color);
+    const m = new THREE.Mesh(new THREE.RingGeometry(Math.max(0, r - width), r, 48), mat);
+    m.rotation.x = -Math.PI / 2;
+    m.position.set(p.x, 1.2, -p.y);
+    m.renderOrder = 16;
+    this.preview.add(m);
   }
 
   /**
@@ -1754,7 +1802,7 @@ export class Tools {
     }
     if (this.tool === 'road' && this.roadTail && !this.pts.length) this.marker(this.roadTail, Math.max(0, this.level) * LEVEL_H, GOOD, Math.max(3, this.metresPerPx(FINGER_PX * 0.6)));
     const p = this.mouse;
-    if (!p) return;
+    if (!p) { if (this.lineTool) this.lineStops(this.tool === 'metroLine' || this.tool === 'railLine', false); return; }
     if (this.tool === 'road') {
       const sp = this.snap(p);
       this.pickParallelRef(p);
@@ -1821,22 +1869,27 @@ export class Tools {
       return;
     }
     if (this.tool === 'metroLine' || this.tool === 'railLine') {
-      for (const q of this.pts) this.marker(q, 0, HILITE, 6);
-      const chain = [...this.pts, p];
+      // (on the first station again: the line drawn closed, and no new station)
+      const closing = closesLoop(this.pts, p, this.loopReach(), true);
+      const chain = [...this.pts, closing ? this.pts[0] : p];
       for (let k = 1; k < chain.length; k++) this.ribbonLevels(straight(chain[k - 1], chain[k]), 3, 0, 0, GOOD);
-      const site = this.stationAt(p);
-      this.marker(typeof site === 'string' ? p : site, 0, typeof site === 'string' ? BAD : GOOD, 6);
-      // (the ring a station's riders walk from)
-      this.marker(p, 0, GOOD, 800);
+      if (!closing) {
+        const site = this.stationAt(p);
+        this.marker(typeof site === 'string' ? p : site, 0, typeof site === 'string' ? BAD : GOOD, 6);
+        // (the ring a station's riders walk from)
+        this.marker(p, 0, GOOD, 800);
+      }
+      this.lineStops(true, closing);
       return;
     }
     if (this.tool === 'busRoute' || this.tool === 'tramRoute') {
-      const hit = w.net.nearestSeg(p, 12, transitRoad);
-      const stop = hit ? hit.pt : p;
-      for (const q of this.pts) this.marker(q, 0, HILITE, 4);
+      const closing = closesLoop(this.pts, p, this.loopReach(), false);
+      const hit = closing ? null : w.net.nearestSeg(p, 12, transitRoad);
+      const stop = closing ? this.pts[0] : hit ? hit.pt : p;
       const chain = [...this.pts, stop];
       for (let k = 1; k < chain.length; k++) this.ribbonLevels(straight(chain[k - 1], chain[k]), 2, 0, 0, GOOD);
-      this.marker(stop, 0, hit ? GOOD : BAD, 4);
+      if (!closing) this.marker(stop, 0, hit ? GOOD : BAD, 4);
+      this.lineStops(false, closing);
       return;
     }
     if (this.tool === 'district') {
@@ -2008,10 +2061,12 @@ export class Tools {
     this.flat(pos, color, 0.9);
   }
 
-  private marker(p: V2, h: number, color: number, r = 2.5): void {
+  private marker(p: V2, h: number, color: number, r = 2.5, order = 0, opacity?: number): void {
     const m = new THREE.Mesh(new THREE.CylinderGeometry(r, r, 0.6, 28), this.ghostMat.clone());
     (m.material as THREE.MeshBasicMaterial).color.set(color);
+    if (opacity !== undefined) (m.material as THREE.MeshBasicMaterial).opacity = opacity;
     m.position.set(p.x, h + 0.8, -p.y);
+    m.renderOrder = order;
     this.preview.add(m);
   }
 
@@ -2073,8 +2128,8 @@ export class Tools {
       if (this.pts.length < 2) return `Click the next ${stop}`;
       const line = openLine(this.pts, mode, this.world.net);
       // (the shared world: the vehicles its server opens the line with, nothing to pay)
-      if (!this.money) { const n = lineVehicles(this.pts, mode, this.world.net); return `${this.pts.length} ${stop}s · tap the first ${stop} again to open it with ${n} ${vehicleWord(mode, n)}`; }
-      return `${this.pts.length} ${stop}s · click the first ${stop} again to open it: ${line.vehicles} ${vehicleWord(mode, line.vehicles)}${line.track ? ` and the ${mode === 'metro' ? 'tunnels' : 'track'}` : ''}, $${fmt(line.cost)}`;
+      if (!this.money) { const n = lineVehicles(this.pts, mode, this.world.net); return `${this.pts.length} ${stop}s · Finish, or tap the ringed first ${stop}, to open it with ${n} ${vehicleWord(mode, n)}`; }
+      return `${this.pts.length} ${stop}s · Finish, or click the ringed first ${stop}, to open it: ${line.vehicles} ${vehicleWord(mode, line.vehicles)}${line.track ? ` and the ${mode === 'metro' ? 'tunnels' : 'track'}` : ''}, $${fmt(line.cost)}`;
     }
     if ((this.tool === 'roundabout' || this.tool === 'bigRoundabout') && this.mouse) {
       const j = this.world.junctionAt(this.mouse);

@@ -195,7 +195,7 @@ export class SharedShell {
         <b class="sw-level" aria-live="polite">Ground</b>
         <button type="button" class="sw-look" data-h="1" title="Raise the road a level: an overpass, over the roads below (])" aria-label="Raise"><svg viewBox="0 0 24 24" class="line"><path d="M12 19V5M6 11l6-6 6 6"/></svg><span>Raise</span></button>
       </div>
-      <div class="sw-toolbar hidden"><span class="sw-tenergy hidden" title="Energy"><svg viewBox="0 0 24 24"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg><b>–</b></span><span class="sw-hint"></span><button type="button" class="sw-bend hidden"></button><button type="button" class="sw-ramps hidden"></button><button type="button" class="sw-undo" title="Undo your last edit" aria-label="Undo"><svg viewBox="0 0 24 24" class="line"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg><span>Undo</span></button><button type="button" class="sw-done">Done</button></div>
+      <div class="sw-toolbar hidden"><span class="sw-tenergy hidden" title="Energy"><svg viewBox="0 0 24 24"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg><b>–</b></span><span class="sw-hint"></span><button type="button" class="sw-bend hidden"></button><button type="button" class="sw-ramps hidden"></button><button type="button" class="sw-finish hidden" title="Open the line through the stops placed so far (or tap its first stop again)">Finish</button><button type="button" class="sw-undo" title="Undo your last edit" aria-label="Undo"><svg viewBox="0 0 24 24" class="line"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg><span>Undo</span></button><button type="button" class="sw-done">Done</button></div>
       <button type="button" class="sw-build"><svg viewBox="0 0 24 24" class="line"><path d="M12 5v14M5 12h14"/></svg><span>Build</span></button>
       <div class="sw-sheet hidden" role="dialog" aria-label="Build">
         <div class="sw-grab"></div>
@@ -258,6 +258,7 @@ export class SharedShell {
     $('.sw-build').addEventListener('click', () => this.toggleSheet());
     this.sheet.addEventListener('click', (e) => this.sheetClick(e));
     $('.sw-done').addEventListener('click', () => this.putDown());
+    $('.sw-finish').addEventListener('click', () => d.tools.finishLine());
     // (ramps or bridge only, where a highway being drawn crosses roads: tools.ts rampChoice, junctions.ts)
     d.tools.scratchWorld = () => new World();
     d.tools.player = () => d.me();
@@ -562,6 +563,8 @@ barMessage(text: string, bad: boolean, ms = bad ? 5000 : 4000): boolean {
     if (line.textContent !== text) line.textContent = text;
     line.title = p && !b.msg ? b.full : '';
     line.classList.toggle('msg', !!b.msg);
+    // (a transit line with two stops or more: Finish opens it, with no need to find its first stop on the map)
+    this.toolbar.querySelector('.sw-finish')!.classList.toggle('hidden', !this.d.tools.lineReady);
     this.toolbar.classList.toggle('bad', !!b.msg && b.bad);
   }
 
