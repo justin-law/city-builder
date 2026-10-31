@@ -468,7 +468,7 @@ worker.onmessage = (e: MessageEvent<FromWorker>) => {
     hud.edgeRatio = m.edgeRatio;
     hud.edgeVol = m.edgeVol;
     lineDays = m.lineDays;
-    hud.lineRides = new Map(Array.from(m.lineIds, (id, k) => [id, { day: m.lineRidesDay[k], today: m.lineRidesToday[k], prev: m.lineRidesPrev[k], onBoard: m.lineOnBoard[k], waiting: m.lineWaiting[k] }]));
+    hud.lineRides = new Map(Array.from(m.lineIds, (id, k) => [id, { day: m.lineRidesDay[k], today: m.lineRidesToday[k], prev: m.lineRidesPrev[k], onBoard: m.lineOnBoard[k], waiting: m.lineWaiting[k], busy: m.lineBusy[k] }]));
     hud.jDelay = m.jDelay;
     hud.jQueue = m.jQueue;
     if (world.career) world.economy.earn(world.career.collectTolls(m.stats.hwMetres), 'tolls');

@@ -594,10 +594,11 @@ function tickBody(): void {
     const rides = sim.lineIds().flatMap((id, k) => [id, sim.lineRidesDay[k], sim.lineRidesToday[k]]);
     // (and how each is doing: the day before, people on board and waiting now: the Transit view's list of lines)
     const loads = sim.lineLoads(), more = sim.lineIds().flatMap((_, k) => [sim.lineRidesPrev[k], loads.onBoard[k], loads.waiting[k]]);
+    const busy = Array.from(sim.lineBusiest(), (n) => Math.round(n)); // (and on board in each one's busiest hour)
     for (const c of clients) {
       if (!c.view) continue;
       send(c, { type: 'parked', parked: parkedIn(sim, occ, c.view) });
-      send(c, { type: 'rides', rides, more });
+      send(c, { type: 'rides', rides, more, busy });
       if (SEND_ALL) { send(c, { type: 'edges', netVersion: world.net.version, speed, cars, towns, who, load: load.map((n) => Math.round(n)) }); continue; }
       // The road directions in the chunks this player holds; the rest of the world's roads are none of their business.
       const idx: number[] = [];

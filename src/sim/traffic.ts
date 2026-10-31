@@ -77,6 +77,10 @@ export class TrafficSim {
   nBuses = 0;
   /** Residents' cars alone: vehicles from here up to nPeople are trucks. */
   nCars = 0;
+  /** People with a car: the first nDrivers of the nCars people (the rest have none, and go by transit). */
+  nDrivers = 0;
+  /** Whether each person has no car (see nDrivers). */
+  private noCar = new Uint8Array(0);
   /** Vehicle length (cars 4.5 m, buses 12 m). */
   private vlen = new Float32Array(0);
   /** Building where each person's car is parked (-1 while it is moving). */
@@ -116,6 +120,16 @@ export class TrafficSim {
   private lineWholeDay = new Uint8Array(0);
   /** Route ids of the lines the daily counts above belong to. */
   private lineDayIds: number[] = [];
+  /**
+   * People on board each line in its busiest hour (the average over the hour): of the last game day (-1: none yet),
+   * and of today so far. A line's vehicles are as full as that at the rush, not at whatever moment one looks.
+   */
+  lineBusyDay = new Float32Array(0);
+  lineBusyToday = new Float32Array(0);
+  /** This hour so far: people on board each line, summed over the samples taken (see sampleLineHour). */
+  private lineHourSum = new Float64Array(0);
+  private lineHourN = 0;
+  private lineHour = -1;
   private key: string[] = [];
   /** Where each fleet ends in the numbering of vehicles (see fleets.ts). */
   fleetEnds: number[] = new Array(N_FLEETS).fill(0);
@@ -428,7 +442,7 @@ export class TrafficSim {
     const idToIndex = new Map(B.map((b, i) => [b.id, i]));
     const oldBuildingIds = this.prevBuildingIds;
 
-    const keys: string[] = [], homes: number[] = [], homeSpaces: number[] = [];
+    const keys: string[] = [], homes: number[] = [], homeSpaces: number[] = [], carless: [number, number][] = [];
     B.forEach((b, bi) => {
       if (b.households <= 0) return;
       for (let h = 0; h < b.households; h++) {
@@ -436,6 +450,7 @@ export class TrafficSim {
         const roll = hashInt(b.id * 7 + h) % 10;
         // Terraces come between: one car, mostly.
         const drivers = b.cars !== undefined ? (roll < b.cars * 10 ? 1 : 0) : b.kind === 'apartments' || b.kind === 'walkup' ? (roll < APARTMENT_CARS ? 1 : 0) : b.kind === 'rowhouse' ? (roll < 7 ? 1 : 0) : 1 + (roll < 3 ? 1 : 0);
+        if (!drivers) carless.push([bi, h]);
         for (let k = 0; k < drivers; k++) {
           keys.push(`${b.id}:${h}:${k}`);
           homes.push(bi);
@@ -444,6 +459,15 @@ export class TrafficSim {
         }
       }
     });
+    // A household with no car living within a walk of a stop or station goes about by transit (one person: the
+    // one a household with a car would send out in it). Further from a line they aren't simulated: they would only
+    // ever get lifts, and a lift doesn't touch the roads.
+    const nDrivers = keys.length, near = new Uint8Array(B.length);
+    for (const l of this.lines) {
+      const reach = l.metro ? METRO.walk : WALK;
+      for (const [bi] of carless) if (!near[bi] && l.stops.some((st) => Math.hypot(st.x - B[bi].x, st.y - B[bi].y) < reach)) near[bi] = 1;
+    }
+    for (const [bi, h] of carless) if (near[bi]) { keys.push(`${B[bi].id}:${h}:0`); homes.push(bi); homeSpaces.push(-1); }
     // Trucks: one for each home dock, parked there overnight.
     const nCars = keys.length;
     // (haulage trucks, then each service's vehicles: one fleet after another, see fleets.ts)
@@ -456,6 +480,7 @@ export class TrafficSim {
       ends.push(keys.length);
     }
     this.nCars = nCars;
+    this.nDrivers = nDrivers;
     const nPeople = keys.length;
     for (const l of this.lines) for (let k = 0; k < (l.metro ? 0 : l.buses); k++) { keys.push(`${l.tram ? 'tram' : 'bus'}:${l.id}:${k}`); homes.push(-1); homeSpaces.push(-1); }
     const n = keys.length;
@@ -498,6 +523,7 @@ export class TrafficSim {
     this.holdT = new Float32Array(n);
     this.vlen = new Float32Array(n).fill(CAR_LEN);
     this.carAt = new Int32Array(n).fill(-1);
+    this.noCar = new Uint8Array(n).fill(1, nDrivers, nCars);
     this.rideLine = new Int32Array(n).fill(-1);
     this.rideFree = new Uint8Array(n);
     this.myTrips = new Uint16Array(n);
@@ -550,6 +576,7 @@ export class TrafficSim {
       // Roads changed: cars keep driving if their lane and route still exist (or a new route is found).
       if (this.oldG && o !== undefined && old.state[o] === DRIVING && this.carryOver(i, o, old, mapB(old.dest[o]))) continue;
       this.state[i] = PARKED;
+      if (this.noCar[i]) continue;
       // The car stays where it was parked (bus riders left theirs behind).
       const car = o !== undefined && old.carAt[o] !== undefined ? mapB(old.carAt[o]) : -1;
       const carLoc = car >= 0 ? car : this.at[i];
@@ -1304,7 +1331,7 @@ export class TrafficSim {
     const day = Math.floor(this.gameTime / 86400);
     if (day !== this.lastDay) {
       // (the first step only learns what day it is: a line's counts so far, carried over or restored, are today's)
-      if (this.lastDay >= 0) this.rollLineDays();
+      if (this.lastDay >= 0) { this.sampleLineHour(true); this.rollLineDays(); }
       this.lastDay = day;
       this.tripsToday = 0;
       this.myTrips.fill(0);
@@ -1318,6 +1345,7 @@ export class TrafficSim {
     this.busDepartures();
     this.metroArrive(this.simTime);
     if (this.tick % 50 === 0) this.measureRoads();
+    if (this.tick % 20 === 0) this.sampleLineHour(false);
     this.transitTimeouts();
     this.serveDriveThroughs(dt);
     const r = this.reqPrev; this.reqPrev = this.reqNow; this.reqNow = r; r.fill(Infinity);
@@ -1376,7 +1404,7 @@ export class TrafficSim {
       }
       let L = legs[this.leg[i]];
       // Running on fumes: stop for gas on the way.
-      if (i < this.nCars && this.fuel[i] < LOW_FUEL_KM && !this.pending[i] && this.buildings[this.resolveDest(i, L.dest)]?.kind !== 'gas') {
+      if (i < this.nDrivers && this.fuel[i] < LOW_FUEL_KM && !this.pending[i] && this.buildings[this.resolveDest(i, L.dest)]?.kind !== 'gas') {
         let gas = this.nearestOfKind(this.at[i], 'gas');
         const B = this.buildings, here = B[this.at[i]];
         if (gas >= 0 && Math.hypot(B[gas].x - here.x, B[gas].y - here.y) > ERRAND_REACH) {
@@ -1788,6 +1816,10 @@ export class TrafficSim {
   private carryLineDays(): void {
     const old = new Map(this.lineDayIds.map((id, k) => [id, k]));
     const today = this.lineRidesToday, day = this.lineRidesDay, prev = this.lineRidesPrev, whole = this.lineWholeDay, n = this.lines.length;
+    const busyDay = this.lineBusyDay, busyToday = this.lineBusyToday, hourSum = this.lineHourSum;
+    this.lineBusyDay = new Float32Array(n).fill(-1);
+    this.lineBusyToday = new Float32Array(n);
+    this.lineHourSum = new Float64Array(n);
     this.lineRidesToday = new Int32Array(n);
     this.lineRidesDay = new Int32Array(n).fill(-1);
     this.lineRidesPrev = new Int32Array(n).fill(-1);
@@ -1800,6 +1832,39 @@ export class TrafficSim {
       this.lineRidesDay[k] = day[o];
       this.lineRidesPrev[k] = prev[o] ?? -1;
       this.lineWholeDay[k] = whole[o];
+      this.lineBusyDay[k] = busyDay[o] ?? -1;
+      this.lineBusyToday[k] = busyToday[o] ?? 0;
+      this.lineHourSum[k] = hourSum[o] ?? 0;
+    });
+  }
+
+  /**
+   * Add how many are on board each line now to this hour's tally; at the turn of the hour (or `close`, at midnight
+   * before the day is rolled over), the hour's average counts towards the busiest hour of the day.
+   */
+  private sampleLineHour(close: boolean): void {
+    const hour = Math.floor(this.gameTime / 3600);
+    if (close || (hour !== this.lineHour && this.lineHour >= 0)) {
+      if (this.lineHourN) for (let li = 0; li < this.lines.length; li++) this.lineBusyToday[li] = Math.max(this.lineBusyToday[li], this.lineHourSum[li] / this.lineHourN);
+      this.lineHourSum.fill(0);
+      this.lineHourN = 0;
+    }
+    this.lineHour = hour;
+    if (close || !this.lines.length) return;
+    const { onBoard } = this.lineLoads();
+    for (let li = 0; li < this.lines.length; li++) this.lineHourSum[li] += onBoard[li];
+    this.lineHourN++;
+  }
+
+  /**
+   * Each line's busiest hour (people on board on average, see lineBusyDay): yesterday's or today's so far, whichever
+   * was busier, counting this hour as it stands (in the morning, yesterday's evening rush; and a line that opened
+   * late yesterday has its first rush today).
+   */
+  lineBusiest(): Float32Array {
+    return Float32Array.from(this.lines, (_, li) => {
+      const now = this.lineHourN ? this.lineHourSum[li] / this.lineHourN : 0;
+      return Math.max(this.lineBusyDay[li], this.lineBusyToday[li], now);
     });
   }
 
@@ -1808,6 +1873,8 @@ export class TrafficSim {
     for (let li = 0; li < this.lines.length; li++) {
       if (this.lineWholeDay[li]) { this.lineRidesPrev[li] = this.lineRidesDay[li]; this.lineRidesDay[li] = this.lineRidesToday[li]; }
       this.lineRidesToday[li] = 0;
+      this.lineBusyDay[li] = this.lineBusyToday[li];
+      this.lineBusyToday[li] = 0;
       this.lineWholeDay[li] = 1;
     }
   }
@@ -1830,6 +1897,8 @@ export class TrafficSim {
     this.lineRidesToday = Int32Array.from(today);
     this.lineRidesPrev = Int32Array.from(prev);
     this.lineWholeDay = Uint8Array.from(whole);
+    // (busiest hours aren't saved: each line's starts again from today)
+    this.lineBusyDay = new Float32Array(0); this.lineBusyToday = new Float32Array(0); this.lineHourSum = new Float64Array(0);
     if (this.lines.length) this.carryLineDays();
     // (the clock may have been set since the last step: its next step takes up the day from there, not a new one)
     this.lastDay = -1;
@@ -2001,8 +2070,10 @@ export class TrafficSim {
     if (b !== this.home[p] && b !== this.work[p]) this.visit(b);
     if (this.legs[p][this.leg[p]]?.away) this.supply.travel(b);
     const tt = this.simTime - this.departT[p];
-    this.tripEma += (tt - this.tripEma) * 0.02;
-    this.myTrips[p]++; this.myLast[p] = tt;
+    this.myTrips[p]++;
+    // (the average trip, and a home's, are of people who could have driven: people with no car, who walk to the stop
+    // and wait for the bus because they must, aren't held against the town's traffic)
+    if (!this.noCar[p]) { this.tripEma += (tt - this.tripEma) * 0.02; this.myLast[p] = tt; }
     this.advanceLeg(p);
   }
 
@@ -2034,6 +2105,7 @@ export class TrafficSim {
   private taxi(i: number, dest: number): void {
     this.taxis++;
     if (this.legs[i][this.leg[i]]?.away) this.supply.travel(dest);
+    if (this.noCar[i]) { this.at[i] = dest; this.state[i] = PARKED; this.advanceLeg(i); return; } // (and no car comes along)
     this.freeSpace(i);
     this.at[i] = dest;
     this.state[i] = PARKED;
@@ -2305,7 +2377,7 @@ export class TrafficSim {
       if (st === DRIVING) { driving++; vs += this.v[i]; } else if (st === RIDING) riding++; else if (st === WAITING) waiting++;
     }
     return {
-      clock: this.gameTime, driving, parked: this.n - driving, drivers: this.nCars, tripsToday: this.tripsToday,
+      clock: this.gameTime, driving, parked: this.n - driving, drivers: this.nDrivers, carless: this.nCars - this.nDrivers, tripsToday: this.tripsToday,
       metres: this.metres, hwMetres: this.hwMetres, employed: this.work.reduce((m, w) => m + (w >= 0 ? 1 : 0), 0), jobs: this.buildings.reduce((m, b) => m + b.jobs, 0),
       avgTrip: this.tripEma, avgSpeed: driving ? vs / driving : 0, induced: this.induced, failedParking: this.failedParking, stepMs: this.lastStepMs,
       rides: this.rides, freeRides: this.freeRides, riding, waiting, taxis: this.taxis, buses: this.nBuses, trams: this.n - this.nPeople - this.nBuses, trains: this.lines.reduce((m, l) => m + (l.metro ? l.buses : 0), 0), trucks: this.nPeople - this.nCars,

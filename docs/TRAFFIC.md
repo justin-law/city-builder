@@ -256,6 +256,13 @@ distance) and a daily schedule:
   person arrives after the walk and the car stays parked. A shop visited on
   foot still counts as a customer.
 - **Half of apartment households keep no car.** Houses have one or two.
+- **A household with no car within a walk of a line goes by transit** (450 m
+  to a stop, 800 m to a station): one person each, who walks, rides or gets a
+  lift (which touches no road), and never drives or parks. Further from a
+  line they aren't simulated. They aren't counted as drivers (growth's
+  workforce) or in the average trip. With them, the region's downtown went
+  from 2,808 people to 5,921, and a railway and a bus loop through it from 2%
+  and 7% full in their busiest hour to 18% and 87%.
 - Together these are what let a dense downtown work. Measured on the shared
   region's downtown with nothing else on the map, 06:00 to 10:00:
 

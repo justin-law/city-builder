@@ -196,7 +196,9 @@ export async function joinRegion(g: Game): Promise<void> {
       } else if (m.type === 'rides') {
         const rides = new Map<number, LineRides>(), more = m.more;
         for (let k = 0; k + 2 < m.rides.length; k += 3) {
-          rides.set(m.rides[k], more && k + 2 < more.length ? { day: m.rides[k + 1], today: m.rides[k + 2], prev: more[k], onBoard: more[k + 1], waiting: more[k + 2] } : { day: m.rides[k + 1], today: m.rides[k + 2] });
+          const r: LineRides = more && k + 2 < more.length ? { day: m.rides[k + 1], today: m.rides[k + 2], prev: more[k], onBoard: more[k + 1], waiting: more[k + 2] } : { day: m.rides[k + 1], today: m.rides[k + 2] };
+          if (m.busy && k / 3 < m.busy.length) r.busy = m.busy[k / 3];
+          rides.set(m.rides[k], r);
         }
         hud.lineRides = rides;
       } else if (m.type === 'parked') {

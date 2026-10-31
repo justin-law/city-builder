@@ -63,6 +63,8 @@ export interface SimStats {
   driving: number;
   parked: number;
   drivers: number;
+  /** People with no car who live within a walk of a line, and go by transit (not counted in drivers). */
+  carless?: number;
   tripsToday: number;
   /** Metres driven by every car since the game started (fuel tax). */
   metres: number;

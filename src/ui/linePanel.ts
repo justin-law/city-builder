@@ -61,7 +61,7 @@ export class LinePanel {
     this.el.classList.toggle('shut', this.shut);
     const t = lineTotals(rows);
     const head = `<span class="ln-title">Transit lines <small>${rows.length}</small></span>
-      <span class="ln-sum">${rows.length ? `${fmt(t.riders)} rides/day${t.load !== null ? ` · ${Math.round(t.load * 100)}% full` : ''}` : ''}</span>
+      <span class="ln-sum">${rows.length ? `${fmt(t.riders)} rides/day${t.load !== null ? ` · ${Math.round(t.load * 100)}% full at the busiest` : ''}` : ''}</span>
       <svg viewBox="0 0 24 24" class="ln-chev" aria-hidden="true"><path d="M6 15l6-6 6 6"/></svg>`;
     if (head !== this.headHtml) { this.head.innerHTML = head; this.headHtml = head; }
     // (the same lines in a new order are put in it no more than every few seconds: two lines neck and neck would
@@ -94,7 +94,7 @@ export class LinePanel {
 function rowHtml(r: LineRow): string {
   const m = MODES[r.mode], v = r.vehicles === 1 ? m.one : m.many;
   const trend = r.trend === null ? '' : `<span class="ln-trend ${Math.abs(r.trend) < 0.02 ? '' : r.trend > 0 ? 'up' : 'down'}" title="Against the day before">${trendLabel(r.trend)}</span>`;
-  const load = r.load === null ? '' : `<span class="ln-load${r.load > 0.9 ? ' full' : ''}" title="How full its ${m.many} are now"><i style="width:${Math.min(100, Math.round(r.load * 100))}%"></i></span><span>${Math.round(r.load * 100)}% full</span>`;
+  const load = r.load === null ? '' : `<span class="ln-load${r.load > 0.9 ? ' full' : ''}" title="How full its ${m.many} are ${r.busiest ? 'in the busiest hour' : 'now'}"><i style="width:${Math.min(100, Math.round(r.load * 100))}%"></i></span><span>${Math.round(r.load * 100)}% full${r.busiest ? ' at the busiest' : ''} · ${fmt(r.aboard ?? 0)} aboard</span>`;
   const facts = [`${r.vehicles} ${v}`, `${r.stops} ${m.stop}s`, ...(r.waiting ? [`${fmt(r.waiting)} waiting`] : [])].join(' · ');
   const money = r.fares !== undefined && r.upkeep !== undefined ? `<span class="ln-money"><b class="${r.fares >= r.upkeep ? 'up' : 'down'}">${r.fares >= r.upkeep ? '+' : '−'}$${fmt(Math.abs(r.fares - r.upkeep))}/day</b> · $${fmt(r.fares)} fares, $${fmt(r.upkeep)} to run</span>` : '';
   return `<i class="ln-swatch" style="background:${esc(r.color)}"></i>
