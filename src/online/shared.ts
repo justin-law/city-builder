@@ -207,8 +207,15 @@ export function energyCost(cmd: Command): number | null {
   }
 }
 
-/** Who a building is: whoever placed it, or else whoever built the road it grew along (undefined: the map's own). */
-export const buildingOwner = (w: World, b: Building): string | undefined => b.owner ?? (b.access ? w.net.segs.get(b.access.seg)?.owner : undefined);
+/**
+ * Whose a building is: whoever placed it, or else whoever zoned its side of the street (RSeg.zoneBy: a map road a
+ * player zoned grows their buildings), or else whoever built the street (undefined: the map's own).
+ */
+export function buildingOwner(w: World, b: Building): string | undefined {
+  if (b.owner) return b.owner;
+  const s = b.access ? w.net.segs.get(b.access.seg) : undefined;
+  return s ? s.zoneBy?.[sideKey(b.access!.side)]?.[0] ?? s.owner : undefined;
+}
 
 /**
  * May `who` bulldoze what `owner` made? Their own work; and a signed-in player may clear away a guest's (guests
@@ -229,11 +236,9 @@ export function keptInWay(w: World, bs: Building[], who: string): string | null 
   return handPlacedInWay(bs.filter((b) => { const o = buildingOwner(w, b); return o === who || !mayClear(w, o, who); }));
 }
 
-/** Is this building `who`'s to bulldoze? Placed by them, or grown on their own road's frontage. */
+/** Is this building `who`'s to bulldoze? Placed by them, or grown on frontage they zoned (or on their own road). */
 export function ownsBuilding(w: World, b: Building, who: string): boolean {
-  if (b.owner) return b.owner === who;
-  const s = b.access ? w.net.segs.get(b.access.seg) : undefined;
-  return !!s && s.owner === who;
+  return buildingOwner(w, b) === who;
 }
 
 /**
