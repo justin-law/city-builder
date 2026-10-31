@@ -158,6 +158,8 @@ let changed = true; // the world differs from what the simulation and the player
 world.onChange = () => { changed = true; };
 world.commit();
 if (startClock !== null) sim.gameTime = startClock;
+// (each line's rides a day, as they stood: the Transit view's figures carry on across a restart instead of starting from 0)
+if (saved?.save.lineDays) sim.restoreLineDays(saved.save.lineDays);
 
 /** The world on disk is no longer this one (see the admin action move-to-nyc): stop the clock and never save over it. */
 let frozen = false;
@@ -165,7 +167,7 @@ function save(): void {
   if (frozen) return;
   fs.mkdirSync(DATA, { recursive: true });
   const tmp = FILE + '.tmp';
-  fs.writeFileSync(tmp, JSON.stringify({ save: toSave(world, 'region', sim.gameTime), players: [...names], seen: [...seen] }));
+  fs.writeFileSync(tmp, JSON.stringify({ save: toSave(world, 'region', sim.gameTime, sim.lineDays()), players: [...names], seen: [...seen] }));
   fs.renameSync(tmp, FILE);
   savedAt = Date.now();
 }

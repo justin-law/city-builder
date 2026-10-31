@@ -467,6 +467,7 @@ worker.onmessage = (e: MessageEvent<FromWorker>) => {
     hud.parked = parkedById(m.buildingIds, m.occupancy);
     hud.edgeRatio = m.edgeRatio;
     hud.edgeVol = m.edgeVol;
+    lineDays = m.lineDays;
     hud.lineRides = new Map(Array.from(m.lineIds, (id, k) => [id, { day: m.lineRidesDay[k], today: m.lineRidesToday[k], prev: m.lineRidesPrev[k], onBoard: m.lineOnBoard[k], waiting: m.lineWaiting[k] }]));
     hud.jDelay = m.jDelay;
     hud.jQueue = m.jQueue;
@@ -519,7 +520,7 @@ world.economy.onHour = (h) => {
   scenarioTick(true);
 };
 world.economy.onDay = (l) => {
-  if (!online) putSave('autosave', toSave(world, mode, clockNow())).catch(() => {}); // (online the world is the server's, and is not saved here)
+  if (!online) putSave('autosave', toSave(world, mode, clockNow(), lineDays)).catch(() => {}); // (online the world is the server's, and is not saved here)
   const n = l.property + l.sales + l.fuel + l.deals - l.upkeep - l.construction - l.buyouts;
   hud.news(`Day closed: ${n >= 0 ? 'surplus' : 'deficit'} of $${Math.abs(Math.round(n)).toLocaleString()}. Upkeep alone was $${Math.round(l.upkeep).toLocaleString()}.`);
 };
@@ -707,6 +708,8 @@ if (!ADVANCED && params.get('mode') !== 'online' && (params.has('mode') || param
 }
 let mode = params.get('mode') ?? (params.has('blank') ? 'blank' : ADVANCED ? 'sandbox' : 'online');
 const clockNow = () => hud.stats?.clock ?? DAY_START;
+/** Each line's rides a day as the simulation last told them (TrafficSim.lineDays), saved with the game. */
+let lineDays: number[] = [];
 
 // ---- online play: the world lives on a server; this browser draws it and sends commands (see online/session.ts)
 let online = false;
@@ -755,7 +758,7 @@ function loadGame(d: SaveData): void {
     const ns = [...world.net.nodes.values()];
     tutorialTown = { x: ns.reduce((a, n) => a + n.x, 0) / ns.length, y: ns.reduce((a, n) => a + n.y, 0) / ns.length };
   }
-  send({ type: 'clock', t: d.clock });
+  send({ type: 'clock', t: d.clock, lineDays: d.lineDays ?? [] });
   world.commit();
   hud.news(`Welcome back. It's ${new Date(d.savedAt).toLocaleDateString()} in the real world, and the traffic hasn't improved.`);
 }
@@ -949,7 +952,7 @@ if (!online) {
   const keep = () => {
     if (kept === world.version) return;
     kept = world.version;
-    putSave(RESUME, toSave(world, mode, clockNow())).catch(() => {});
+    putSave(RESUME, toSave(world, mode, clockNow(), lineDays)).catch(() => {});
   };
   keep();
   setInterval(keep, 30_000);
@@ -969,7 +972,7 @@ setTimeout(() => boot.remove(), 600);
 // Online the world is the server's: it is not saved, or exported, in a player's browser.
 hud.saveGame = async (s, name) => {
   if (online) throw new Error('the online region is saved on the server, not in this browser');
-  const slot = s ?? newSlot(), d = toSave(world, mode, clockNow());
+  const slot = s ?? newSlot(), d = toSave(world, mode, clockNow(), lineDays);
   d.name = name;
   await putSave(slot, d);
   hud.current = { slot, name };
@@ -979,7 +982,7 @@ hud.deleteSave = deleteSave;
 hud.suggestName = () => `${(world.scenario && scenarioById(world.scenario.id)?.name) || worldName(mode, mapId())}, day ${Math.floor(clockNow() / 86400) + 1}`;
 hud.exportGame = () => {
   if (online) return;
-  const d = toSave(world, mode, clockNow());
+  const d = toSave(world, mode, clockNow(), lineDays);
   if (hud.current) d.name = hud.current.name;
   const blob = new Blob([JSON.stringify(d)], { type: 'application/json' });
   const a = document.createElement('a');

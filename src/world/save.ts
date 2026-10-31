@@ -67,11 +67,13 @@ export interface SaveData {
   economy: ReturnType<World['economy']['save']>;
   career: ReturnType<Career['save']> | null;
   growth: ReturnType<World['growth']['save']>;
+  /** Each transit line's rides a day so far (see TrafficSim.lineDays); absent from older saves. */
+  lineDays?: number[];
   /** What the player called it (a save the game made by itself has none). */
   name?: string;
 }
 
-export function toSave(w: World, mode: string, clock: number): SaveData {
+export function toSave(w: World, mode: string, clock: number, lineDays?: number[]): SaveData {
   return {
     version: SAVE_VERSION, map: mapId(), mode, clock, savedAt: Date.now(),
     net: w.net.snapshot(),
@@ -81,6 +83,7 @@ export function toSave(w: World, mode: string, clock: number): SaveData {
     economy: w.economy.save(),
     career: w.career?.save() ?? null,
     growth: w.growth.save(),
+    ...(lineDays ? { lineDays } : {}),
   };
 }
 

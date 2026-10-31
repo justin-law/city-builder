@@ -8,7 +8,8 @@ export type ToWorker =
   | { type: 'world'; world: WorldData }
   | { type: 'speed'; speed: number }
   | { type: 'return'; buf: ArrayBuffer }
-  | { type: 'clock'; t: number }
+  /** A loaded game's clock, and its lines' rides a day (TrafficSim.lineDays: put back with the world that follows). */
+  | { type: 'clock'; t: number; lineDays?: number[] }
   /** Follow a citizen (by key), pick the one whose car is nearest a point, or stop following (null). */
   | { type: 'follow'; key: string | null }
   | { type: 'pick'; x: number; y: number };
@@ -17,7 +18,7 @@ export type FromWorker =
   | { type: 'cars'; buf: ArrayBuffer; n: number; nCars: number; nPeople: number; /** where each fleet ends (see fleets.ts) */ ends: number[]; simMs: number; lights: Uint8Array;
       /** The citizen being followed, if any (null: they are gone, or there was nobody there to pick). */
       follow?: CitizenInfo | null }
-  | { type: 'stats'; stats: ReturnType<TrafficSim['stats']>; edgeRatio: Float32Array; edgeVol: Float32Array; occupancy: Int32Array; jDelay: Float32Array; jQueue: Float32Array; visits: Int32Array; buildingIds: Int32Array; /** cars an hour finding no space, per building (see TrafficSim.parkingMisses) */ parkMiss: Float32Array; lineRides: Int32Array; lineRidesDay: Int32Array; lineRidesToday: Int32Array; /** the whole day before lineRidesDay, then people on board and waiting now, per line */ lineRidesPrev: Int32Array; lineOnBoard: Int32Array; lineWaiting: Int32Array; lineIds: Int32Array;
+  | { type: 'stats'; stats: ReturnType<TrafficSim['stats']>; edgeRatio: Float32Array; edgeVol: Float32Array; occupancy: Int32Array; jDelay: Float32Array; jQueue: Float32Array; visits: Int32Array; buildingIds: Int32Array; /** cars an hour finding no space, per building (see TrafficSim.parkingMisses) */ parkMiss: Float32Array; lineRides: Int32Array; lineRidesDay: Int32Array; lineRidesToday: Int32Array; /** the whole day before lineRidesDay, then people on board and waiting now, per line */ lineRidesPrev: Int32Array; lineOnBoard: Int32Array; lineWaiting: Int32Array; lineIds: Int32Array; /** TrafficSim.lineDays, for a save */ lineDays: number[];
       /** What each building has in stock (see sim/supply.ts: Supply.report). */
       supply: Float32Array;
       /** Each building's residents' mean last trip, s (0: nobody living there has made one yet), in `buildingIds` order. */
@@ -32,16 +33,19 @@ const pool: ArrayBuffer[] = [];
 let ticks = 0;
 /** The citizen being followed (their key), and whether the page has to hear that they could not be found. */
 let follow: string | null = null, lost = false;
+/** A loaded game's rides a day on each line, for the world on its way. */
+let lineDays: number[] | null = null;
 
 self.onmessage = (e: MessageEvent<ToWorker>) => {
   const m = e.data;
   if (m.type === 'world') {
     sim.setWorld(m.world);
+    if (lineDays) { sim.restoreLineDays(lineDays); lineDays = null; }
     ready = true;
     dirty = true;
     sendJunctions();
   } else if (m.type === 'speed') speed = m.speed;
-  else if (m.type === 'clock') sim.gameTime = m.t; // loaded game: drivers pick up their schedules at this time
+  else if (m.type === 'clock') { sim.gameTime = m.t; lineDays = m.lineDays ?? null; } // loaded game: drivers pick up their schedules at this time
   else if (m.type === 'return') pool.push(m.buf);
   else if (m.type === 'follow') { follow = m.key; lost = !!m.key; dirty = true; }
   else if (m.type === 'pick') { follow = sim.pickCitizen(m.x, m.y); lost = true; dirty = true; }
@@ -86,7 +90,7 @@ function sendStats() {
   const { onBoard: lineOnBoard, waiting: lineWaiting } = sim.lineLoads();
   const supply = sim.supply.report();
   const trips = sim.homeTrips(), homeTrips = Float32Array.from(buildingIds, (id) => trips.get(id) ?? 0);
-  const msg: FromWorker = { type: 'stats', stats: sim.stats(), edgeRatio: ratio, edgeVol: vol, occupancy: occ, jDelay, jQueue, visits, buildingIds, parkMiss, lineRides, lineRidesDay, lineRidesToday, lineRidesPrev, lineOnBoard, lineWaiting, lineIds, supply, homeTrips };
+  const msg: FromWorker = { type: 'stats', stats: sim.stats(), edgeRatio: ratio, edgeVol: vol, occupancy: occ, jDelay, jQueue, visits, buildingIds, parkMiss, lineRides, lineRidesDay, lineRidesToday, lineRidesPrev, lineOnBoard, lineWaiting, lineIds, lineDays: sim.lineDays(), supply, homeTrips };
   (self as DedicatedWorkerGlobalScope).postMessage(msg, [ratio.buffer, vol.buffer, occ.buffer, jDelay.buffer, jQueue.buffer, visits.buffer, buildingIds.buffer, parkMiss.buffer, lineRides.buffer, lineRidesDay.buffer, lineRidesToday.buffer, lineRidesPrev.buffer, lineOnBoard.buffer, lineWaiting.buffer, lineIds.buffer, supply.buffer, homeTrips.buffer]);
 }
 

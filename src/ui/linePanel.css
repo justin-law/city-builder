@@ -54,6 +54,9 @@
 
 /* (the shared world: beside the map buttons down the right, under the search bar's line) */
 @media (min-width: 721px) { body.shared #lines { right: 64px; top: 12px; max-height: calc(100dvh - 110px); } }
+/* (the Layers menu opens in that same corner, or as a sheet from the bottom: while it is open, it wins, as do the
+   Build sheet when it is not docked on the left, and the side menu) */
+body.shared:has(#sw .sw-layerpop:not(.hidden), #sw:not(.docked) .sw-sheet:not(.hidden), #sw .sw-side:not(.hidden)) #lines { display: none; }
 
 /* A phone: a bottom sheet across the screen, above the dock, that folds down to its title. */
 @media (max-width: 720px) {

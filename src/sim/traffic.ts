@@ -1303,7 +1303,8 @@ export class TrafficSim {
     this.gameTime += dt * CLOCK_SCALE;
     const day = Math.floor(this.gameTime / 86400);
     if (day !== this.lastDay) {
-      this.rollLineDays(this.lastDay >= 0);
+      // (the first step only learns what day it is: a line's counts so far, carried over or restored, are today's)
+      if (this.lastDay >= 0) this.rollLineDays();
       this.lastDay = day;
       this.tripsToday = 0;
       this.myTrips.fill(0);
@@ -1803,12 +1804,35 @@ export class TrafficSim {
   }
 
   /** At midnight: the day just ended becomes each line's last whole day, if it counted all of it. */
-  private rollLineDays(wholeNext: boolean): void {
+  private rollLineDays(): void {
     for (let li = 0; li < this.lines.length; li++) {
       if (this.lineWholeDay[li]) { this.lineRidesPrev[li] = this.lineRidesDay[li]; this.lineRidesDay[li] = this.lineRidesToday[li]; }
       this.lineRidesToday[li] = 0;
-      this.lineWholeDay[li] = wholeNext ? 1 : 0;
+      this.lineWholeDay[li] = 1;
     }
+  }
+
+  /**
+   * Each line's daily ride counts, to be saved with the game: [route id, last whole day, today, the day before,
+   * counted today from its start (1/0)] for each. Kept only in the simulation, they would start again from nothing
+   * whenever it does (a loaded game, or the server coming back up after an update).
+   */
+  lineDays(): number[] {
+    return this.lineDayIds.flatMap((id, k) => [id, this.lineRidesDay[k], this.lineRidesToday[k], this.lineRidesPrev[k], this.lineWholeDay[k]]);
+  }
+
+  /** Put back daily ride counts from lineDays(), set with the game's clock (lines not running yet take theirs when they are). */
+  restoreLineDays(saved: number[]): void {
+    const ids: number[] = [], day: number[] = [], today: number[] = [], prev: number[] = [], whole: number[] = [];
+    for (let k = 0; k + 4 < saved.length; k += 5) { ids.push(saved[k]); day.push(saved[k + 1]); today.push(saved[k + 2]); prev.push(saved[k + 3]); whole.push(saved[k + 4] ? 1 : 0); }
+    this.lineDayIds = ids;
+    this.lineRidesDay = Int32Array.from(day);
+    this.lineRidesToday = Int32Array.from(today);
+    this.lineRidesPrev = Int32Array.from(prev);
+    this.lineWholeDay = Uint8Array.from(whole);
+    if (this.lines.length) this.carryLineDays();
+    // (the clock may have been set since the last step: its next step takes up the day from there, not a new one)
+    this.lastDay = -1;
   }
 
   private busGoals(i: number): Goal[] {
