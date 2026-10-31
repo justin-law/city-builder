@@ -533,3 +533,8 @@ body.touring #sw .sw-now, body:has(#sw.searching) .tour { display: none; }
   #sw .sw-bkrows button { height: 36px; border-radius: 18px; }
   #sw .sw-bkx { width: 40px; height: 40px; }
 }
+/* The zoning box (Box, or Shift and drag): the map app's blue. */
+body.shared #areaBox { border: 2px solid #1a73e8; background: rgba(26, 115, 232, 0.12); border-radius: 4px; }
+body.shared #areaBox.bad { border-color: #d93025; background: rgba(217, 48, 37, 0.12); }
+/* A message while a strip of options (sizes, brushes, Paint / Box) sits over the tool bar: above the strip, not on it. */
+body.shared.sw-tool:has(#sw.bopts-on) #toast { bottom: calc(158px + env(safe-area-inset-bottom)); }

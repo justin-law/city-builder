@@ -294,7 +294,7 @@ const sideKey = (side: 1 | -1) => (side === 1 ? 'r' : 'l');
  * zoned (or a guest did), or (to zone it) an empty side of a road the map started with. A road a signed-in player
  * built is theirs to zone: zoning it would decide what grows along their street.
  */
-function mayZone(w: World, s: RSeg, side: 1 | -1, who: string, zone: ZoneId | null): boolean {
+export function mayZone(w: World, s: RSeg, side: 1 | -1, who: string, zone: ZoneId | null): boolean {
   if (mayClear(w, s.owner, who)) return true;
   const by = s.zoneBy?.[sideKey(side)];
   if (by && mayClear(w, by[0], who)) return true;

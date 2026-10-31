@@ -5,7 +5,7 @@ import { buildRoadGeometry, markingMaterial } from '../render/roadMesh';
 import { toonMaterial } from '../render/toon';
 import { PLOT as PLOT_SIZE, PLOT_CLASSES, plotsOnSharedRoads, SHARED_ROAD_LOCKED } from '../world/plots';
 import { handPlacedOnly, laneNote, MIN_ROAD, roundaboutCost, type Command, type SculptMode } from '../online/commands';
-import { lineVehicles, SCULPT, sculptBlocked } from '../online/shared';
+import { lineVehicles, mayZone, SCULPT, sculptBlocked } from '../online/shared';
 import * as THREE from 'three';
 import { LEVEL_H, LEVEL_NAMES, MAX_LEVEL } from '../config';
 import { bendRoad, carryOnAt, type BendMode } from './roadBend';
@@ -568,6 +568,27 @@ export class Tools {
     return x >= Math.min(b.x0, b.x1) && x <= Math.max(b.x0, b.x1) && y >= Math.min(b.y0, b.y1) && y <= Math.max(b.y0, b.y1);
   }
 
+  /**
+   * The zoning a box would paint: every stretch of road (a short road whole, a long one ZONE_MAX at a time, as a
+   * stroke zones it) whose middle is in the box, with the sides that would change. Online, only the sides this
+   * player may zone (shared.ts mayZone): the rest would only be refused.
+   */
+  private zoneBoxTargets(b: Box): { seg: RSeg; span: [number, number]; p: V2; sides: (1 | -1)[] }[] {
+    const net = this.world.net, zone = this.zoneType === 'none' ? null : this.zoneType, out: ReturnType<Tools['zoneBoxTargets']> = [];
+    const who = this.remote && this.sculptBatch ? this.player?.() ?? this.world.plots?.me ?? null : null; // (the shared world's rules)
+    for (const s of net.segs.values()) {
+      if (!zoneable(s)) continue;
+      const n = Math.max(1, Math.round(cubicLength(net.cubic(s)) / ZONE_MAX));
+      for (let k = 0; k < n; k++) {
+        const t = (k + 0.5) / n, span = zoneSpan(net, s, t), mid = (span[0] + span[1]) / 2, p = net.pointAt(s, mid);
+        if (!this.inBox(b, p, net.levelAt(s, mid) * LEVEL_H)) continue;
+        const sides = ([1, -1] as const).filter((side) => (zoneOf(s, side) ?? null) !== zone && (who === null || mayZone(this.world, s, side, who, zone)));
+        if (sides.length) out.push({ seg: s, span, p, sides });
+      }
+    }
+    return out;
+  }
+
   /** What the tool in hand would take in the box: buildings (by their middle), roads (whole, both ends inside), junctions. */
   private areaTargets(b: Box): { buildings: Building[]; segs: RSeg[]; nodes: RNode[] } {
     const w = this.world, net = w.net, at = (n: RNode) => this.inBox(b, n, Math.max(0, n.level) * LEVEL_H);
@@ -577,31 +598,45 @@ export class Tools {
       segs: [...net.segs.values()].filter((s) => at(net.nodes.get(s.a)!) && at(net.nodes.get(s.b)!)),
       nodes: [],
     };
-    if (this.tool === 'zone') return { buildings: [], nodes: [], segs: [...net.segs.values()].filter((s) => zoneable(s) && this.inBox(b, net.pointAt(s, 0.5))) };
     return { buildings: [], segs: [], nodes: [...net.nodes.values()].filter((n) => net.segsAt(n.id).length >= 3 && !net.segsAt(n.id).some((s) => s.type === 'ring') && at(n)) };
   }
 
   private previewArea(b: Box): void {
-    const t = this.areaTargets(b), net = this.world.net;
-    const color = this.tool === 'bulldoze' ? BAD : this.tool === 'zone' ? (this.zoneType === 'none' ? BAD : parseInt(ZONES[this.zoneType].color.slice(1), 16)) : HILITE;
+    const net = this.world.net;
+    if (this.tool === 'zone') { // (each side that would change, as far back as a lot goes)
+      this.view.camera.updateMatrixWorld();
+      const color = this.zoneType === 'none' ? BAD : parseInt(ZONES[this.zoneType].color.slice(1), 16);
+      for (const z of this.zoneBoxTargets(b)) {
+        const c = net.cubic(z.seg), hw = net.halfWidth(z.seg);
+        for (const side of z.sides) this.ribbon(offsetCubic(c, side * (hw + 2.2 + ZONE_DEPTH / 2)), ZONE_DEPTH, 0, color, z.seg, z.span);
+      }
+      return;
+    }
+    const t = this.areaTargets(b);
+    const color = this.tool === 'bulldoze' ? BAD : HILITE;
     for (const x of t.buildings) this.lot(x, color);
-    for (const s of t.segs) this.ribbon(net.cubic(s), net.halfWidth(s) * 2 + (this.tool === 'zone' ? 2 * (ZONE_DEPTH + 2.2) : 2), 0, color, s);
+    for (const s of t.segs) this.ribbon(net.cubic(s), net.halfWidth(s) * 2 + 2, 0, color, s);
     for (const n of t.nodes) this.marker(n, Math.max(0, n.level) * LEVEL_H, color, 12);
   }
 
   private applyArea(b: Box): void {
-    const t = this.areaTargets(b), w = this.world, net = w.net;
     if (this.tool === 'zone') {
-      // Every stretch of every road in the box, as if painted along (each one checked like a stroke would be).
+      // Every stretch of every road in the box, as if painted along (each one checked like a stroke would be):
+      // on the road for both sides, or just off it for one.
+      this.view.camera.updateMatrixWorld();
+      const net = this.world.net, targets = this.zoneBoxTargets(b);
       this.zonePainted = 0; this.zoneRefused = null; this.lastZoneSent = '';
-      for (const s of t.segs) {
-        const n = Math.max(1, Math.round(cubicLength(net.cubic(s)) / (ZONE_MAX / 2)));
-        const pts = Array.from({ length: n }, (_, k) => net.pointAt(s, (k + 0.5) / n)).filter((p) => this.inBox(b, p));
-        for (const p of pts) this.paintZone(p);
+      for (const z of targets) {
+        if (z.sides.length === 2) { this.paintZone(z.p); continue; }
+        const tg = tangent(net.cubic(z.seg), (z.span[0] + z.span[1]) / 2), off = (net.halfWidth(z.seg) + 3) * z.sides[0];
+        this.paintZone({ x: z.p.x + tg.y * off, y: z.p.y - tg.x * off });
       }
+      if (this.remote) this.ev.onMessage(targets.length ? `Zoning ${targets.length} stretch${targets.length === 1 ? '' : 'es'} of road.` : 'Nothing in the box you can zone: drag it over your own streets, or empty sides of the roads the map started with.', !targets.length);
+      else if (!targets.length) this.ev.onMessage('No roads in the box to zone (or they are zoned that way already).', true);
       this.endZoneStroke();
       return;
     }
+    const t = this.areaTargets(b), w = this.world, net = w.net;
     // Bulldoze: everything in the box. Online, the server takes each piece in turn (and checks each).
     if (this.remote) {
       for (const x of t.buildings) this.remote({ t: 'bulldoze', p: centreOf(x) });

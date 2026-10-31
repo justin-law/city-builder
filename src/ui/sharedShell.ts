@@ -774,6 +774,36 @@ barMessage(text: string, bad: boolean, ms = bad ? 5000 : 4000): boolean {
     this.buildingOptions(t.kind ?? null);
     this.drawHeight();
     if (isSculpt(t.tool)) this.brushOptions(t.tool);
+    if (t.zone) this.zoneOptions(t.hint);
+  }
+
+  /**
+   * A zone in hand: Paint (along the streets, as dragged) or Box (drag a box: every street in it zoned at once), over
+   * the tool bar. With a finger, Box is the only way a one-finger drag draws a box; with a mouse, Shift and drag
+   * does it too.
+   */
+  private zoneOptions(paintHint: string): void {
+    const el = this.root.querySelector<HTMLElement>('.sw-bopts')!, tools = this.d.tools, coarse = matchMedia('(pointer: coarse)').matches;
+    this.root.classList.add('bopts-on');
+    el.classList.remove('hidden');
+    const label = this.item(this.activeTool)?.label ?? 'Zone';
+    const draw = () => {
+      const box = tools.areaMode;
+      el.innerHTML = `<span class="sw-sizes sw-brush" role="group" aria-label="How to zone">${[
+        [false, 'Paint', 'Along streets', 'Paint along a street, as you drag'],
+        [true, 'Box', 'Every street in it', `Drag a box over the map: every street in it is zoned at once${coarse ? '' : ' (or hold Shift and drag)'}`],
+      ].map(([on, name, sub, title]) => `<button type="button" data-box="${on ? 1 : 0}"${on === box ? ' class="on" aria-pressed="true"' : ''} title="${title}"><b>${name}</b><small>${sub}</small></button>`).join('')}</span>`;
+      this.bar.full = `${label}: ${box ? `Drag a box over the map: every street in it is zoned at once.${coarse ? ' Two fingers move the map.' : ''}` : phoneText(paintHint)}${box || coarse ? '' : ' Shift and drag: a box of streets at once.'}`;
+      this.bar.hint = this.bar.full;
+      this.clearBarMessage();
+    };
+    draw();
+    el.onclick = (e) => {
+      const b = (e.target as HTMLElement).closest<HTMLElement>('button[data-box]');
+      if (!b) return;
+      tools.setAreaMode(b.dataset.box === '1');
+      draw();
+    };
   }
 
   /** A terrain brush in hand: its three sizes, big enough for a thumb, over the tool bar (where a building's sizes go). */
