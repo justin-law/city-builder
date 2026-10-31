@@ -18,6 +18,43 @@ const SCAFFOLD = '#e0a238', NET = '#8fa7b8', CRANE = '#f2c230', CRANE_DARK = '#3
 /** More new buildings at once than this (a town loading, a big paste) appear without the show. */
 const MAX_AT_ONCE = 60;
 
+/**
+ * The building in hand, before it is placed, as the site it will be: each of its blocks as a plain netted
+ * volume of its true footprint and height (so its size and how it sits by its neighbours are exact, but not
+ * its finished look), scaffold poles at the corners and a tower crane beside it. `chunk` is the finished
+ * mesh, for the very top (roof plant, spires).
+ */
+export function siteGhost(b: Building, chunk: Chunk): Chunk {
+  const m = new MeshBuilder();
+  const solid = b.blocks.filter((k) => k.h >= 0.05 && !(k.plain && k.w === 1.9 && k.d === 4.4)); // not the parked cars
+  let u0 = Infinity, u1 = -Infinity, v0 = Infinity, v1 = -Infinity, top = 0;
+  for (const k of solid) {
+    const y0 = k.y0 ?? 0, h = k.h + (k.roof === 'gable' || k.roof === 'hip' ? k.rise ?? 2.6 : 0);
+    const c = localPoint(b, k.u, k.v);
+    m.box(c.x, c.y, k.w, k.d, y0, h, b.ux, b.uy, NET, SCAFFOLD);
+    u0 = Math.min(u0, k.u - k.w / 2); u1 = Math.max(u1, k.u + k.w / 2);
+    v0 = Math.min(v0, k.v - k.d / 2); v1 = Math.max(v1, k.v + k.d / 2);
+    top = Math.max(top, y0 + h);
+  }
+  if (!solid.length) { u0 = -b.w / 2; u1 = b.w / 2; v0 = 0; v1 = b.d; } // (a park, a car park: just the crane by the lot)
+  for (let i = 1; i < chunk.P.length; i += 3) top = Math.max(top, chunk.P[i]);
+  const P = (u: number, v: number) => localPoint(b, u, v);
+  const pad = 1.1, U0 = u0 - pad, U1 = u1 + pad, V0 = v0 - pad, V1 = v1 + pad;
+  if (solid.length) for (const [u, v] of [[U0, V0], [U0, V1], [U1, V0], [U1, V1]]) { const p = P(u, v); m.box(p.x, p.y, 0.4, 0.4, 0, top + 1.5, b.ux, b.uy, SCAFFOLD); }
+  // The crane: its mast a storey or two above the top, its jib reaching back over the site.
+  const H = Math.max(top, 6) + 10, reach = Math.max(14, Math.hypot(U1 - U0, V1 - V0) * 0.7), vm = (V0 + V1) / 2;
+  const at = P(U1 + 3, vm), jib = P(U1 + 3 - (reach / 2 - 4), vm), weight = P(U1 + 3 + 6, vm);
+  m.box(at.x, at.y, 3.4, 3.4, 0, 0.6, b.ux, b.uy, CRANE_DARK);
+  m.box(at.x, at.y, 1.6, 1.6, 0, H, b.ux, b.uy, CRANE);
+  m.box(jib.x, jib.y, reach + 8, 1.2, H, 1.3, b.ux, b.uy, CRANE); // jib and counter-jib
+  m.box(weight.x, weight.y, 4, 2.2, H - 0.6, 1.6, b.ux, b.uy, CRANE_DARK); // counterweight
+  m.box(at.x, at.y, 2.4, 2.4, H, 2.6, b.ux, b.uy, CRANE_DARK); // cab
+  m.box(at.x, at.y, 0.6, 0.6, H + 2.6, 4, b.ux, b.uy, CRANE); // apex
+  const hook = P(U1 + 3 - reach * 0.6, vm);
+  m.box(hook.x, hook.y, 0.12, 0.12, Math.max(top, 2) + 2, H - Math.max(top, 2) - 2, b.ux, b.uy, CRANE_DARK); // the hook's cable
+  return m.take();
+}
+
 interface Site {
   id: number;
   t0: number;

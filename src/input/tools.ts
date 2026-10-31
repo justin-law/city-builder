@@ -15,6 +15,7 @@ import { canStack, hasAccess, MAX_DECKS, ROAD_TYPES, roadWidth, highwaySpacing, 
 import { stackBlocked } from '../world/stackLinks';
 import { type Building, type BuildingKind, centreOf, handPlacedInWay, isTerminal, isUtility, KINDS, lotCorners } from '../world/buildings';
 import { buildingChunk } from '../render/buildingMesh';
+import { siteGhost } from '../render/construction';
 import { joinChunks } from '../render/meshBuilder';
 import type { World } from '../world/world';
 import { INTERCHANGES, type InterchangeKind, type PlannedRamp } from '../world/interchange';
@@ -2070,14 +2071,14 @@ export class Tools {
     this.preview.add(m);
   }
 
-  /** See-through materials for the building in hand: as it will look, or red where it can't go. Neither touches the shadow mask (alpha). */
-  private readonly houseGhost = keepAlpha(toonMaterial({ paving: 'ground', opacity: 0.85 }));
+  /** See-through materials for the building in hand: as its building site, or red where it can't go. Neither touches the shadow mask (alpha). */
+  private readonly houseGhost = keepAlpha(toonMaterial({ paving: 'ground', opacity: 0.72 }));
   private readonly houseGhostBad = keepAlpha(toonMaterial({ color: '#ff5a48', opacity: 0.55 }));
   private readonly lotLine = [new THREE.LineBasicMaterial({ color: BAD, transparent: true, opacity: 0.9 }), new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.7 })].map(keepAlpha);
 
-  /** The building in hand, drawn as itself at the cursor (red if it can't go there), with its lot's outline. */
+  /** The building in hand at the cursor, as its building site: its true footprint and height under netting, with a crane (red if it can't go there), and its lot's outline. */
   private buildingGhost(b: Building, ok: boolean): void {
-    const m = new THREE.Mesh(joinChunks([buildingChunk(b)]), ok ? this.houseGhost : this.houseGhostBad);
+    const m = new THREE.Mesh(joinChunks([siteGhost(b, buildingChunk(b))]), ok ? this.houseGhost : this.houseGhostBad);
     m.position.y = 0.06;
     m.renderOrder = 11;
     this.preview.add(m);

@@ -20,7 +20,7 @@ let cachedTheme = '';
 export function buildingParts(buildings: Iterable<Building>, skip?: ReadonlySet<number>): Map<number, ChunkPart> {
   const per = new Map<number, { sig: number; list: Building[] }>();
   const used = new Set<number>();
-  if (cachedTheme !== theme().id) { cache.clear(); cachedTheme = theme().id; }
+  if (cachedTheme !== theme().id) { cache.clear(); cachedAt.clear(); cachedTheme = theme().id; }
   for (const b of buildings) {
     if (skip?.has(b.id)) { used.add(b.id); continue; }
     const k = chunkOf(b.ox + b.vx * b.d / 2, b.oy + b.vy * b.d / 2);
@@ -29,22 +29,31 @@ export function buildingParts(buildings: Iterable<Building>, skip?: ReadonlySet<
     c.sig = mix(c.sig, b.id);
     used.add(b.id);
   }
-  for (const id of cache.keys()) if (!used.has(id)) cache.delete(id);
+  for (const id of cache.keys()) if (!used.has(id)) { cache.delete(id); cachedAt.delete(id); }
   const out = new Map<number, ChunkPart>();
   for (const [k, c] of per) {
     out.set(k, {
       sig: c.sig,
-      build: () => [joinChunks(c.list.map((b) => { let ch = cache.get(b.id); if (!ch) { ch = buildOne(b); cache.set(b.id, ch); } return ch; }))],
-      forget: () => { for (const b of c.list) cache.delete(b.id); }, // (out of a phone's range: see ChunkLayer.frame)
+      build: () => [joinChunks(c.list.map((b) => { let ch = cache.get(b.id); if (!ch) { ch = buildOne(b); cache.set(b.id, ch); cachedAt.set(b.id, spot(b)); } return ch; }))],
+      forget: () => { for (const b of c.list) { cache.delete(b.id); cachedAt.delete(b.id); } }, // (out of a phone's range: see ChunkLayer.frame)
       lod: (level) => { const m = new MeshBuilder(); for (const b of c.list) plainOne(m, themed(b), level); return m.build(); },
     });
   }
   return out;
 }
 
-/** One building's mesh (for the demolition effect, before the cache forgets it). */
+/** Where each cached mesh stands (see buildingChunk). */
+const cachedAt = new Map<number, string>();
+const spot = (b: Building) => `${b.kind} ${b.ox} ${b.oy} ${b.w} ${b.d} ${b.size ?? ''}`;
+
+/**
+ * One building's mesh (for the demolition effect, before the cache forgets it, and for previews). A planned
+ * building that is not in the world yet can share its id with one that is (an online client numbers its plans
+ * apart from the server's ids): the cached mesh is only used when it is of this very building.
+ */
 export function buildingChunk(b: Building): Chunk {
-  return cache.get(b.id) ?? buildOne(b);
+  const ch = cache.get(b.id);
+  return ch && cachedAt.get(b.id) === spot(b) ? ch : buildOne(b);
 }
 
 const PLAZA = '#d4ccbb', PLAZA_EDGE = '#a9a091', PLAZA_TILE = '#c4bba9', PLANTER = '#8f8577', BENCH = '#6b4a2e';
