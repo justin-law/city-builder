@@ -538,3 +538,35 @@ body.shared #areaBox { border: 2px solid #1a73e8; background: rgba(26, 115, 232,
 body.shared #areaBox.bad { border-color: #d93025; background: rgba(217, 48, 37, 0.12); }
 /* A message while a strip of options (sizes, brushes, Paint / Box) sits over the tool bar: above the strip, not on it. */
 body.shared.sw-tool:has(#sw.bopts-on) #toast { bottom: calc(158px + env(safe-area-inset-bottom)); }
+
+/* Street View (src/ui/streetView.ts): the Pegman button, its ghost while dragged, and the street's own controls. */
+#sw .sw-peg svg { fill: #f2a516; stroke: #b5770a; stroke-width: 0.8; }
+#sw .sw-pegghost { position: fixed; left: 0; top: 0; z-index: 60; width: 40px; height: 40px; margin: -36px 0 0 -20px; pointer-events: none; opacity: 0.6; filter: drop-shadow(0 3px 4px rgba(0, 0, 0, 0.35)); }
+#sw .sw-pegghost.ok { opacity: 1; }
+#sw .sw-pegghost svg { width: 40px; height: 40px; fill: #f2a516; stroke: #b5770a; stroke-width: 0.8; }
+body.street-pick #game canvas { cursor: crosshair; }
+body.street-pick #sw .sw-peg { background: #fff4dc; box-shadow: 0 0 0 2px #f2a516, var(--sw-shadow); }
+
+/* In the street the picture has the screen: the map's interface goes (messages stay). */
+body.street > :not(#game):not(#street):not(#toast) { display: none !important; }
+body.street #game canvas { cursor: grab; touch-action: none; }
+body.street #game canvas:active { cursor: grabbing; }
+#street { --st-l: calc(16px + env(safe-area-inset-left)); --st-r: calc(16px + env(safe-area-inset-right)); font-family: 'Barlow', 'Segoe UI', system-ui, sans-serif; color: #fff; }
+#street.hidden { display: none; }
+#street button { font: inherit; color: inherit; cursor: pointer; }
+#street svg.line { fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
+#street .st-back { position: fixed; z-index: 40; top: calc(12px + env(safe-area-inset-top)); left: var(--st-l); display: flex; align-items: center; gap: 6px; height: 44px; padding: 0 16px 0 10px; border: 0; border-radius: 22px; background: rgba(20, 24, 32, 0.72); font-size: 15px; font-weight: 600; backdrop-filter: blur(6px); }
+#street .st-back svg { width: 22px; height: 22px; }
+#street .st-compass { position: fixed; z-index: 40; top: calc(12px + env(safe-area-inset-top)); right: var(--st-r); width: 44px; height: 44px; border-radius: 50%; background: rgba(255, 255, 255, 0.92); box-shadow: 0 2px 6px rgba(0, 0, 0, 0.25); display: flex; align-items: center; justify-content: center; }
+#street .st-compass svg { width: 26px; height: 26px; }
+#street .st-walk { position: fixed; z-index: 40; right: var(--st-r); bottom: calc(24px + env(safe-area-inset-bottom)); display: flex; flex-direction: column; gap: 8px; }
+#street .st-go { width: 56px; height: 56px; border: 0; border-radius: 50%; background: rgba(20, 24, 32, 0.72); display: flex; align-items: center; justify-content: center; touch-action: none; user-select: none; -webkit-user-select: none; backdrop-filter: blur(6px); }
+#street .st-go:active { background: rgba(26, 115, 232, 0.9); }
+#street .st-go svg { width: 30px; height: 30px; }
+#street .st-hint { position: fixed; z-index: 39; left: 50%; transform: translateX(-50%); bottom: calc(24px + env(safe-area-inset-bottom)); margin: 0; max-width: calc(100vw - 120px); padding: 8px 14px; border-radius: 18px; background: rgba(20, 24, 32, 0.6); font-size: 13px; text-align: center; pointer-events: none; }
+#street .st-hint .coarse { display: none; }
+@media (pointer: coarse) {
+  #street .st-hint .coarse { display: inline; }
+  #street .st-hint .nocoarse { display: none; }
+  #street .st-hint { left: var(--st-l); transform: none; max-width: calc(100vw - 120px); }
+}

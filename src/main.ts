@@ -936,6 +936,7 @@ if (camKey) {
   } catch { /* nothing remembered, or storage is off */ }
   let last = '';
   const remember = () => {
+    if (view.street) return; // (Street View: the map is remembered as it was)
     const now = JSON.stringify({ x: Math.round(view.target.x), y: Math.round(view.target.y), zoom: Math.round(view.zoom), yaw: view.yaw, ...(sharedWorld ? { pitch: view.pitch } : {}) });
     if (now === last) return;
     last = now;

@@ -23,6 +23,7 @@ import type { BuildingKind } from '../world/buildings';
 import { SideMenu } from './sideMenu';
 import { PlayerStatsPage } from './playerStatsView';
 import { builders } from './buildersView';
+import { StreetView } from './streetView';
 
 /**
  * The shared world's screen, laid out like a map app: the map fills it, with a search bar on top, an energy
@@ -161,6 +162,8 @@ export class SharedShell {
   private bkey: HTMLElement;
   private bkeyTimer = 0;
   private bkeyHtml = '';
+  /** Street View: the Pegman button drops you into the street (streetView.ts). */
+  readonly street: StreetView;
 
   constructor(private readonly d: ShellDeps) {
     document.body.classList.add('shared');
@@ -192,6 +195,7 @@ export class SharedShell {
         <button type="button" class="sw-compass" title="Face north"><svg viewBox="0 0 24 24"><path d="M12 3 15.5 12h-7z" fill="#d9483b"/><path d="M12 21 8.5 12h7z" fill="#9aa3b1"/></svg></button>
         <button type="button" class="sw-zoom nomobile" data-z="in" title="Zoom in">+</button>
         <button type="button" class="sw-zoom nomobile" data-z="out" title="Zoom out">−</button>
+        <button type="button" class="sw-peg" title="Street View: drag the little person onto a road, or tap here and then tap a road" aria-label="Street View"><svg viewBox="0 0 24 24"><circle cx="12" cy="5" r="3"/><path d="M8.5 9.5h7a1.5 1.5 0 0 1 1.5 1.5v4.5h-2.2V22H9.2v-6.5H7V11a1.5 1.5 0 0 1 1.5-1.5z"/></svg></button>
         <button type="button" class="sw-layers" title="Layers: traffic, zones, and more"><svg viewBox="0 0 24 24" class="line"><path d="M12 3 3 7.5 12 12l9-4.5z"/><path d="m3 12 9 4.5 9-4.5"/><path d="m3 16.5 9 4.5 9-4.5"/></svg></button>
       </div>
       <div class="sw-bopts hidden" role="group" aria-label="Size and look"></div>
@@ -320,6 +324,8 @@ export class SharedShell {
       d.view.zoomAt(b.dataset.z === 'in' ? 1 / 1.5 : 1.5, c.left + c.width / 2, c.top + c.height / 2);
     }));
     $('.sw-layers').addEventListener('click', () => this.toggleLayers());
+    this.street = new StreetView({ world: d.world, view: d.view, message: d.message, onChange: (on) => { if (on) { this.closePanels(); if (d.tools.tool !== 'inspect') this.putDown(); } } });
+    this.pegman($('.sw-peg'));
     this.layerPop.addEventListener('click', (e) => this.layerClick(e));
     this.energyEl.addEventListener('click', () => d.message(`Energy: ${this.energy.now} of ${this.energy.max}. Each edit uses some (a road 1 for every 100 m, zoning 1, a park 2, a bus route 3; bulldozing your own work is free), and one comes back every minute.${this.me.guest ? ' Sign in for a bigger bar.' : ''}`));
     $('.sw-me').addEventListener('click', (e) => { e.stopPropagation(); this.toggleMenu(); });
@@ -668,6 +674,45 @@ barMessage(text: string, bad: boolean, ms = bad ? 5000 : 4000): boolean {
   }
 
   /** Close them all: one opening closes the others, and a tap on the map closes whichever is open. */
+  /**
+   * The Pegman button: drag it onto a road to drop into Street View there (a ghost of it follows the pointer), or tap
+   * it and then tap a road.
+   */
+  private pegman(btn: HTMLElement): void {
+    const ghost = document.createElement('div');
+    ghost.className = 'sw-pegghost hidden';
+    ghost.innerHTML = btn.innerHTML;
+    this.root.appendChild(ghost);
+    let down: { id: number; x: number; y: number; moved: boolean } | null = null;
+    btn.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      try { btn.setPointerCapture(e.pointerId); } catch { /* (a pointer already gone) */ }
+      down = { id: e.pointerId, x: e.clientX, y: e.clientY, moved: false };
+    });
+    btn.addEventListener('pointermove', (e) => {
+      if (!down || down.id !== e.pointerId) return;
+      if (!down.moved && Math.hypot(e.clientX - down.x, e.clientY - down.y) < 8) return;
+      down.moved = true;
+      ghost.classList.remove('hidden');
+      ghost.style.transform = `translate(${e.clientX}px, ${e.clientY}px)`;
+      // (over a road it shows it will land; elsewhere, not)
+      const p = this.d.view.pick(e.clientX, e.clientY);
+      ghost.classList.toggle('ok', !!p && !!this.d.world.net.nearestSeg(p, 25, (s) => !s.tunnel));
+    });
+    const up = (e: PointerEvent) => {
+      if (!down || down.id !== e.pointerId) return;
+      const was = down;
+      down = null;
+      ghost.classList.add('hidden');
+      if (e.type !== 'pointerup') return;
+      if (!was.moved) { this.street.pick(); return; }
+      // (let go over the map, not over a button or a panel)
+      if (document.elementFromPoint(e.clientX, e.clientY) === this.d.view.renderer.domElement) this.street.dropAtScreen(e.clientX, e.clientY);
+    };
+    btn.addEventListener('pointerup', up);
+    btn.addEventListener('pointercancel', up);
+  }
+
   private closePanels(): void {
     this.hideSheet();
     this.hideLayers();
