@@ -2,15 +2,17 @@
  * The cities this server runs: DATA_DIR/shards.json. Each is a shard: one world on one map, simulated in its own
  * thread (shardPool.ts), with its files in DATA_DIR/shards/<id>.
  *
- * Cities may sit edge to edge. Each map is a square in its own flat frame round its own origin (world/geo.ts), and those
- * frames are turned against each other by the convergence of the meridians, so two squares side by side do not tile:
- * along a seam they overlap a little at one end and leave a wedge at the other. That much overlap is allowed (seamTolerance);
- * any more is refused. Only borders in latitude and longitude would close the seam. Each city stays a world of its own:
- * nothing crosses from one to the next. Maps not on the globe have no place to clash in.
+ * A city on the globe fills one cell of a fixed grid (world/grid.ts), so neighbours sit edge to edge. Each map is a square
+ * in its own flat frame round its own origin (world/geo.ts), and those frames are turned against each other by the
+ * convergence of the meridians, so two squares side by side do not tile: along a seam they overlap a little at one end and
+ * leave a wedge at the other. That much overlap is allowed (seamTolerance); any more is refused. Only borders in latitude
+ * and longitude would close the seam. Each city stays a world of its own: nothing crosses from one to the next.
+ * Maps not on the globe have no place to clash in.
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import { fromLocal, greatCircle, toLocal, type LatLon } from '../src/world/geo';
+import { EARTH_RADIUS, fromLocal, greatCircle, toLocal } from '../src/world/geo';
+import { CELL, nearestCell } from '../src/world/grid';
 import { isMapId, isMapRecord, MAPS, type MapRecord } from '../src/world/maps';
 import type { V2 } from '../src/net/geometry';
 
@@ -89,22 +91,14 @@ export function squareOverlap(a: MapRecord, b: MapRecord): number {
 }
 
 /**
- * The overlap that two neighbours flush along a seam can't avoid, in metres: the larger half width (on the ground) times
- * how far their frames are turned, and a metre for what the flat frames round them are out by.
+ * The overlap that neighbours on the grid can't avoid, in metres: how far their frames are turned, over the larger half
+ * width; how far a row of latitude curves away from a straight line across a cell; how far a row's columns are from exactly
+ * a cell wide (a whole number of them must go round the Earth); and a metre for what the flat frames are out by.
  */
 export function seamTolerance(a: MapRecord, b: MapRecord): number {
-  const B = square(b, a), turn = Math.atan2(B[2].x - B[1].x, B[2].y - B[1].y);
-  return Math.max(a.half / a.scale, b.half / b.scale) * Math.abs(Math.sin(turn)) + 1;
-}
-
-export type Side = 'north' | 'south' | 'east' | 'west';
-/**
- * Where to put the middle of a city so that it sits flush against this side of `a`. `half` and `scale` are the new city's
- * (the same size as `a` on the ground, by default).
- */
-export function neighbourOrigin(a: MapRecord, side: Side, half = a.half / a.scale, scale = 1): LatLon {
-  const d = a.half / a.scale + half / scale;
-  return fromLocal(a.origin, { north: { x: 0, y: d }, south: { x: 0, y: -d }, east: { x: d, y: 0 }, west: { x: -d, y: 0 } }[side]);
+  const B = square(b, a), turn = Math.atan2(B[2].x - B[1].x, B[2].y - B[1].y), lat = (Math.max(Math.abs(a.origin.lat), Math.abs(b.origin.lat)) * Math.PI) / 180;
+  const curve = (CELL * CELL * Math.tan(lat)) / (2 * EARTH_RADIUS), column = (CELL * CELL) / (4 * Math.PI * EARTH_RADIUS * Math.cos(lat));
+  return (Math.max(a.half / a.scale, b.half / b.scale) * Math.abs(Math.sin(turn))) + curve + column + 1;
 }
 
 export class Registry {
@@ -136,6 +130,9 @@ export class Registry {
     // (Water from an outlines file is registered only in the shard's own thread: here there is only the rest to check.)
     if (!isMapRecord(e.outlines ? { ...e.map, water: 'region' } : e.map)) return `The map of ${e.id} is not one this build can play.`;
     if (!e.map.onGlobe) return null;
+    if (Math.abs((2 * e.map.half) / e.map.scale - CELL) > 1) return `${e.name} must be ${CELL / 1000} km across on the ground, to fill a cell of the grid (twice its half width, over its scale).`;
+    const c = nearestCell(e.map.origin);
+    if (greatCircle(e.map.origin, c) > 1) return `${e.name} is not on the grid: the nearest cell's middle is lat ${c.lat}, lon ${c.lon} (row ${c.row}, column ${c.col}).`;
     for (const o of this.entries) {
       if (!o.map.onGlobe) continue;
       const over = squareOverlap(e.map, o.map);

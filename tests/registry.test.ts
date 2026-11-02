@@ -2,17 +2,73 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { neighbourOrigin, Registry, savePath, seamTolerance, seedRegistry, squareGap, squareOverlap, type ShardEntry } from '../server/registry';
-import { fromLocal } from '../src/world/geo';
+import { Registry, savePath, seamTolerance, seedRegistry, squareGap, squareOverlap, type ShardEntry } from '../server/registry';
+import { EARTH_RADIUS, fromLocal, greatCircle } from '../src/world/geo';
+import { cell, CELL, columns, MAX_LAT, nearestCell, ROW_MAX, ROW_MIN } from '../src/world/grid';
 import { MAPS, type MapRecord } from '../src/world/maps';
 
 const dirs: string[] = [];
 const temp = () => { const d = fs.mkdtempSync(path.join(os.tmpdir(), 'registry-')); dirs.push(d); return d; };
 afterEach(() => { for (const d of dirs.splice(0)) fs.rmSync(d, { recursive: true, force: true }); });
 
-/** A 40 km city at a place on Earth. */
-const map = (id: string, lat: number, lon: number, half = 20000): MapRecord => ({ id, name: id.toUpperCase(), origin: { lat, lon }, onGlobe: true, scale: 1, half, downtown: { x: 0, y: 0 }, rings: { core: 700, inner: 2000 }, water: id, shared: 'none', sea: 'none' });
+/** A map at exactly this place, on the grid or not. */
+const raw = (id: string, lat: number, lon: number, half = 25000): MapRecord => ({ id, name: id.toUpperCase(), origin: { lat, lon }, onGlobe: true, scale: 1, half, downtown: { x: 0, y: 0 }, rings: { core: 700, inner: 2000 }, water: id, shared: 'none', sea: 'none' });
+/** A city in the cell this place falls in. */
+const map = (id: string, lat: number, lon: number): MapRecord => { const c = nearestCell({ lat, lon }); return raw(id, c.lat, c.lon); };
+const inCell = (id: string, row: number, col: number): MapRecord => { const c = cell(row, col); return raw(id, c.lat, c.lon); };
 const entry = (m: MapRecord): ShardEntry => ({ id: m.id, name: m.name, map: m, save: savePath(m.id), outlines: `shards/${m.id}/outlines.json` });
+/** Rows across the whole grid, north and south. */
+const ROWS = [0, 1, -1, 30, -30, 60, ROW_MAX, -90, -150, -250, ROW_MIN];
+
+describe('the grid', () => {
+  it('has New York at its anchor, exactly, and at the size it is', () => {
+    expect(nearestCell(MAPS.nyc.origin)).toEqual({ row: 0, col: 0, lat: MAPS.nyc.origin.lat, lon: MAPS.nyc.origin.lon });
+    expect((2 * MAPS.nyc.half) / MAPS.nyc.scale).toBe(CELL);
+  });
+
+  it('snaps a place to the cell it falls in, within half a cell or so', () => {
+    for (const [lat, lon] of [[48.8566, 2.3522], [35.68, 139.69], [-33.87, 151.21], [-23.55, -46.63], [51.5, -0.12], [64.1, -21.9], [0.1, 179.99], [0.1, -179.99]]) {
+      const c = nearestCell({ lat, lon });
+      expect(greatCircle(c, { lat, lon })).toBeLessThan(CELL * 0.75);
+    }
+  });
+
+  it('gives a cell back as itself', () => {
+    for (const row of ROWS) for (const col of [0, 1, 7, columns(row) >> 1, columns(row) - 1]) {
+      const c = cell(row, col), again = nearestCell(c);
+      expect([again.row, again.col]).toEqual([row, col]);
+      expect(greatCircle(again, c)).toBeLessThan(0.01);
+    }
+  });
+
+  it('spaces rows and columns a cell apart on the ground', () => {
+    for (const row of ROWS) {
+      const c = cell(row, 3), n = columns(row);
+      expect(Math.abs(greatCircle(c, cell(row, 4)) - CELL)).toBeLessThan(CELL / (2 * n) + 5);
+      if (row < ROW_MAX) expect(Math.abs(greatCircle(cell(row, 0), { lat: cell(row + 1, 0).lat, lon: cell(row, 0).lon }) - CELL)).toBeLessThan(1);
+    }
+  });
+
+  it('goes all the way round: the last column meets the first', () => {
+    for (const row of ROWS) {
+      const n = columns(row);
+      expect(cell(row, n).col).toBe(0);
+      expect(cell(row, -1).col).toBe(n - 1);
+      expect(Math.abs(greatCircle(cell(row, n - 1), cell(row, 0)) - greatCircle(cell(row, 0), cell(row, 1)))).toBeLessThan(0.01);
+    }
+  });
+
+  it('has no cells near the poles', () => {
+    expect(nearestCell({ lat: 89.9, lon: 0 }).lat).toBeLessThanOrEqual(MAX_LAT);
+    expect(nearestCell({ lat: -89.9, lon: 0 }).lat).toBeGreaterThanOrEqual(-MAX_LAT);
+    expect(() => cell(5000, 0)).toThrow();
+    expect(() => cell(0.5, 0)).toThrow();
+  });
+
+  it('knows how far rows are apart', () => {
+    expect(greatCircle(cell(0, 0), cell(1, 0))).toBeCloseTo((CELL / EARTH_RADIUS) * EARTH_RADIUS, 0);
+  });
+});
 
 describe('the registry', () => {
   it('keeps its cities in a file', () => {
@@ -24,10 +80,10 @@ describe('the registry', () => {
   });
 
   it('lists the cities on the globe, and only those', () => {
-    const r = new Registry(temp());
-    r.add(entry(map('tokyo', 35.68, 139.69)));
+    const r = new Registry(temp()), tokyo = map('tokyo', 35.68, 139.69);
+    r.add(entry(tokyo));
     r.add({ id: 'region', name: 'The Region', map: MAPS.region, save: savePath('region') });
-    expect(r.cities()).toEqual([{ id: 'tokyo', name: 'TOKYO', lon: 139.69, lat: 35.68 }]);
+    expect(r.cities()).toEqual([{ id: 'tokyo', name: 'TOKYO', ...tokyo.origin }]);
   });
 
   it('refuses ids that would not make a safe folder name, and ids it has', () => {
@@ -40,89 +96,98 @@ describe('the registry', () => {
 
   it('refuses a map this build could not play', () => {
     const r = new Registry(temp());
-    expect(() => r.add({ id: 'bad', name: 'Bad', map: { ...map('bad', 0, 0), half: 1e7 }, save: savePath('bad') })).toThrow(/cannot|not one/);
+    expect(() => r.add({ id: 'bad', name: 'Bad', map: { ...map('bad', 0, 0), half: 1e7 }, save: savePath('bad') })).toThrow(/not one/);
     expect(() => r.add({ id: 'nowater', name: 'No water', map: map('nowater', 0, 0), save: savePath('nowater') })).toThrow(/not one/); // (a water name with no outlines to go with it)
   });
 
-  describe('spacing', () => {
-    it('allows a city a long way off, and a made-up one anywhere', () => {
+  describe('on the grid', () => {
+    it('takes New York where it is', () => {
       const r = new Registry(temp());
-      r.add(entry(map('tokyo', 35.68, 139.69)));
-      expect(() => r.add(entry(map('sydney', -33.87, 151.21)))).not.toThrow();
-      expect(() => r.add({ ...entry(map('fantasy', 35.68, 139.69)), map: { ...map('fantasy', 35.68, 139.69), onGlobe: false } })).not.toThrow();
+      expect(() => r.add({ id: 'nyc', name: 'New York', map: MAPS.nyc, save: savePath('nyc') })).not.toThrow();
     });
 
-    it('refuses a square on top of another', () => {
-      const r = new Registry(temp());
-      r.add(entry(map('tokyo', 35.68, 139.69)));
-      expect(() => r.add(entry(map('yokohama', 35.45, 139.64)))).toThrow(/too close.*overlap/);
+    it('refuses a city off the grid, and says where to put it', () => {
+      const r = new Registry(temp()), c = nearestCell({ lat: 48.8566, lon: 2.3522 });
+      expect(r.problem(entry(raw('paris', 48.8566, 2.3522)))).toContain(`lat ${c.lat}, lon ${c.lon}`);
+      expect(() => r.add(entry(raw('paris', c.lat, c.lon)))).not.toThrow();
     });
 
-    it('measures the true gap between neighbours, at the map limit', () => {
-      const a = map('a', 40.7, -74);
+    it('refuses a city that would not fill its cell', () => {
+      const r = new Registry(temp()), c = nearestCell({ lat: 48.8566, lon: 2.3522 });
+      expect(r.problem(entry(raw('small', c.lat, c.lon, 6000)))).toMatch(/50 km across/);
+      expect(r.problem(entry({ ...raw('scaled', c.lat, c.lon, 20000), scale: 0.8 }))).toBeNull();
+    });
+
+    it('lets a made-up map go anywhere', () => {
+      const r = new Registry(temp());
+      r.add(entry(map('tokyo', 35.68, 139.69)));
+      expect(() => r.add({ ...entry(raw('fantasy', 35.68, 139.69, 6000)), map: { ...raw('fantasy', 35.68, 139.69, 6000), onGlobe: false } })).not.toThrow();
+    });
+
+    it('refuses a second city in a cell', () => {
+      const r = new Registry(temp());
+      r.add(entry(map('tokyo', 35.68, 139.69)));
+      expect(() => r.add(entry(map('shinjuku', 35.69, 139.7)))).toThrow(/too close.*overlap/);
+    });
+
+    it('takes neighbours on every side, all over the grid: edge to edge, no gap asked for', () => {
+      for (const row of ROWS) {
+        const r = new Registry(temp()), n = 3;
+        r.add(entry(inCell('middle', row, n)));
+        r.add(entry(inCell('east', row, n + 1)));
+        r.add(entry(inCell('west', row, n - 1)));
+        // The row to the north and to the south have other columns: every one that touches this one.
+        for (const dr of [1, -1]) {
+          if (row + dr > ROW_MAX || row + dr < ROW_MIN) continue;
+          const c = nearestCell({ lat: cell(row + dr, 0).lat, lon: cell(row, n).lon });
+          for (const k of [-1, 0, 1]) r.add(entry(inCell(`r${dr < 0 ? 'm' : 'p'}${k + 1}`, row + dr, c.col + k)));
+        }
+        expect(r.list().length).toBeGreaterThanOrEqual(5);
+      }
+    });
+
+    it('sits neighbours nearly flush: the overlap and the wedge are small', () => {
+      const a = inCell('a', 0, 0), b = inCell('b', 0, 1), north = inCell('n', 1, 0);
+      expect(squareOverlap(a, b)).toBeLessThan(400);
+      expect(squareOverlap(a, b)).toBeLessThan(seamTolerance(a, b));
+      expect(squareGap(a, b)).toBe(0); // (overlapping at one end, so not apart)
+      expect(squareOverlap(a, north)).toBeLessThan(seamTolerance(a, north));
+    });
+
+    it('still refuses a real overlap, even when it is only a little more than a seam needs', () => {
+      const a = inCell('a', 0, 0), tol = seamTolerance(a, inCell('b', 0, 1));
+      const p = fromLocal(a.origin, { x: CELL - tol - 1000, y: 0 }), over = raw('c', p.lat, p.lon);
+      expect(squareOverlap(a, over)).toBeGreaterThan(seamTolerance(a, over));
+    });
+
+    it('allows no more than a sliver at New York\'s latitude', () => {
+      expect(seamTolerance(inCell('a', 0, 0), inCell('b', 0, 1))).toBeLessThan(500);
+      expect(seamTolerance(inCell('a', 0, 0), inCell('b', 1, 0))).toBeLessThan(500);
+    });
+  });
+
+  describe('measuring squares', () => {
+    it('measures the true gap between neighbours', () => {
+      const a = raw('a', 40.7, -74, 20000);
       // b's middle due east of a's, by a's own frame: two half widths and the gap.
-      const at = (gap: number) => { const p = fromLocal(a.origin, { x: 40000 + gap, y: 0 }); return map('b', p.lat, p.lon); };
+      const at = (gap: number) => { const p = fromLocal(a.origin, { x: 40000 + gap, y: 0 }); return raw('b', p.lat, p.lon, 20000); };
       for (const gap of [500, 5000, 30000]) expect(squareGap(a, at(gap))).toBeGreaterThan(gap - 200); // (a little less: b is turned, and its corner reaches out)
       for (const gap of [500, 5000, 30000]) expect(squareGap(a, at(gap))).toBeLessThan(gap + 1);
       expect(squareGap(a, at(-500))).toBe(0);
     });
 
-    it('takes a city flush against any side of another, at any latitude', () => {
-      for (const lat of [0, 20, 40.7, 60, 75, -40.7]) for (const side of ['north', 'south', 'east', 'west'] as const) {
-        const a = map('a', lat, 10), r = new Registry(temp());
-        r.add(entry(a));
-        const p = neighbourOrigin(a, side);
-        expect(() => r.add(entry(map('b', p.lat, p.lon)))).not.toThrow();
-      }
-    });
-
-    it('fills a row and a column round one city', () => {
-      const a = map('a', 40.7, -74), r = new Registry(temp());
-      r.add(entry(a));
-      for (const side of ['north', 'south', 'east', 'west'] as const) {
-        const p = neighbourOrigin(a, side);
-        r.add(entry(map(side, p.lat, p.lon)));
-      }
-      expect(r.list().length).toBe(5);
-    });
-
-    it('fits a neighbour of another size and scale', () => {
-      const r = new Registry(temp());
-      r.add({ id: 'nyc', name: 'New York', map: MAPS.nyc, save: savePath('nyc') });
-      const p = neighbourOrigin(MAPS.nyc, 'east', 6000);
-      expect(() => r.add(entry(map('small', p.lat, p.lon, 6000)))).not.toThrow();
-    });
-
-    it('refuses anything deeper than the seam needs', () => {
-      const a = map('a', 40.7, -74), r = new Registry(temp());
-      r.add(entry(a));
-      const p = neighbourOrigin(a, 'east'), flush = map('b', p.lat, p.lon), allowed = seamTolerance(a, flush);
-      // (the seam's overlap at New York's latitude: about a hundred metres at one end of a 40 km side)
-      expect(squareOverlap(a, flush)).toBeGreaterThan(90);
-      expect(squareOverlap(a, flush)).toBeLessThan(allowed);
-      expect(allowed).toBeLessThan(120);
-      const into = fromLocal(a.origin, { x: 40000 - 100, y: 0 });
-      expect(() => r.add(entry(map('c', into.lat, into.lon)))).toThrow(/too close.*overlap/);
-    });
-
-    it('needs no tolerance due north, where the frames are not turned', () => {
-      const a = map('a', 40.7, -74), p = neighbourOrigin(a, 'north'), b = map('b', p.lat, p.lon);
-      expect(squareOverlap(a, b)).toBeLessThan(1);
-      expect(seamTolerance(a, b)).toBeLessThan(2);
-    });
-
     it('measures nothing between squares that are apart', () => {
-      expect(squareOverlap(map('a', 35, 139), map('b', -33, 151))).toBe(0);
+      expect(squareOverlap(raw('a', 35, 139), raw('b', -33, 151))).toBe(0);
     });
 
     it('sees the turn of the frames at high latitude', () => {
       // At 75 N a's flat square and b's are turned by some degrees: side by side with a small gap, b's corner reaches over.
-      const a = map('a', 75, 20), p = fromLocal(a.origin, { x: 40100, y: 0 }), b = map('b', p.lat, p.lon);
+      const a = raw('a', 75, 20, 20000), p = fromLocal(a.origin, { x: 40100, y: 0 }), b = raw('b', p.lat, p.lon, 20000);
       expect(squareGap(a, b)).toBeLessThan(100);
     });
 
     it('gives the same answer either way round, and near the far side of the Earth', () => {
-      const a = map('a', 10, 20), b = map('b', 10.3, 20.5), c = map('c', -10, -160);
+      const a = raw('a', 10, 20, 20000), b = raw('b', 10.3, 20.5, 20000), c = raw('c', -10, -160, 20000);
       expect(squareGap(a, b)).toBeCloseTo(squareGap(b, a), -1);
       expect(squareGap(a, c)).toBeGreaterThan(1e7);
     });
@@ -130,7 +195,7 @@ describe('the registry', () => {
     it('takes a map\'s scale into account', () => {
       // New York: 40 km of map at 0.8 is a 50 km square on the ground.
       const nyc = MAPS.nyc, p = fromLocal(nyc.origin, { x: 25000 + 20000 + 500, y: 0 });
-      expect(squareGap(nyc, map('n', p.lat, p.lon))).toBeLessThan(600);
+      expect(squareGap(nyc, raw('n', p.lat, p.lon, 20000))).toBeLessThan(600);
     });
   });
 });

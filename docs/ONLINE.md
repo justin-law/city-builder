@@ -44,13 +44,17 @@ a **shard**: a `worker_threads` thread (`server/shardWorker.ts`, managed by
 thread each because the map, the water and the terraforming are module globals.
 
 - **The registry**, `DATA_DIR/shards.json` (`server/registry.ts`): id, name, map
-  record, save path, and the file of water outlines for a generated map. Cities may sit
-  edge to edge (`neighbourOrigin` gives the middle for a flush neighbour). Square maps in
-  their own flat frames don't quite tile, so a seam between east-west neighbours overlaps
-  a little at one end and leaves a wedge at the other: about 108 m each at New York's
-  latitude for 40 km squares, none due north or south. That much overlap is allowed
-  (`seamTolerance`); more is refused. Each city stays a separate world: a player is in
-  one at a time, and roads, traffic and water don't cross a seam.
+  record, save path, and the file of water outlines for a generated map. Square maps in
+  their own flat frames don't quite tile, so a seam overlaps a little at one end and leaves
+  a wedge at the other. That much overlap is allowed (`seamTolerance`); more is refused.
+  There is no no-build strip: players can build on those slivers, and sorting that out is
+  left for a continuous world. Each city stays a separate world: a player is in one at a
+  time, and roads, traffic and water don't cross a seam.
+- **The grid** (`src/world/grid.ts`): a city on the globe fills one cell, 50 km across on
+  the ground (`half / scale` must be 25000). Rows are bands of latitude 50 km tall, and
+  each is cut into as many equal columns of longitude as fit round the Earth at that
+  latitude, up to 80 degrees. New York's middle is row 0, column 0. `nearestCell` gives the
+  cell for a place; a city off the grid is refused, with the middle to use instead.
 - **Adding a city:** `node --import tsx scripts/add-city.mts city.json`, then restart.
   A new city starts empty unless its map's `shared` names a start (`buildStart` in
   `world/region.ts`).

@@ -7,14 +7,15 @@ import { Energy } from '../server/energy';
 import { startFront, type Front } from '../server/front';
 import { Registry, savePath, type ShardEntry } from '../server/registry';
 import type { FromServer } from '../src/online/protocol';
+import { nearestCell } from '../src/world/grid';
 import type { MapRecord } from '../src/world/maps';
 import type { OutlinesData } from '../src/world/outlines';
 
-/** Two small empty cities, each in its own thread, behind one real front on a real port. */
-const map = (id: string, lat: number, lon: number): MapRecord => ({ id, name: id.toUpperCase(), origin: { lat, lon }, onGlobe: true, scale: 1, half: 2000, downtown: { x: 0, y: 0 }, rings: { core: 300, inner: 800 }, water: `${id}-water`, shared: 'none', sea: 'none' });
+/** Two small empty cities, each in its own thread, behind one real front on a real port. (Small on the map: a cell of the grid on the ground, at a scale.) */
+const map = (id: string, lat: number, lon: number): MapRecord => ({ id, name: id.toUpperCase(), origin: (({ lat: la, lon: lo }) => ({ lat: la, lon: lo }))(nearestCell({ lat, lon })), onGlobe: true, scale: 0.08, half: 2000, downtown: { x: 0, y: 0 }, rings: { core: 300, inner: 800 }, water: `${id}-water`, shared: 'none', sea: 'none' });
 /** Land all over, with a lake in the middle. */
 const land = (m: MapRecord): OutlinesData => {
-  const d = 0.1;
+  const d = 0.4;
   return { land: [[[m.origin.lon - d, m.origin.lat - d], [m.origin.lon + d, m.origin.lat - d], [m.origin.lon + d, m.origin.lat + d], [m.origin.lon - d, m.origin.lat + d]]], lakes: [[m.origin.lon, m.origin.lat, 100]] };
 };
 const A = map('aville', 10, 10), B = map('bburg', -20, 40);
@@ -94,7 +95,7 @@ describe('the shard host', () => {
   it('GET /api/cities lists the cities in the registry', async () => {
     const r = await fetch(`${api}/api/cities`);
     expect(r.headers.get('access-control-allow-origin')).toBe('*');
-    expect(await r.json()).toEqual([{ id: 'aville', name: 'AVILLE', lon: 10, lat: 10 }, { id: 'bburg', name: 'BBURG', lon: 40, lat: -20 }]);
+    expect(await r.json()).toEqual([{ id: 'aville', name: 'AVILLE', ...A.origin }, { id: 'bburg', name: 'BBURG', ...B.origin }]);
   });
 
   it('sends a player to the city they ask for, and to the first if they name none', async () => {
