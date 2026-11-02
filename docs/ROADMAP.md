@@ -202,6 +202,20 @@ needs `ENERGY=on`.
 - Towers stay allowed everywhere, but are cheap only near subways and good avenues.
 - Phase 2: give each city food and green-space needs, so farms and parks are worth building.
 
+### Not yet checked against the code
+
+These docs may still hold unbuilt ideas; they have not been gone through item by item.
+
+- [One More Lane on Phones](https://claude.ai/artifact/8ukB1Jg1arjNM9jumNMiZo) (doc): 13 proposals.
+- [Playtest findings: combined report](https://claude.ai/artifact/XH6z3hGn7JhqDdmzHp3r6E) (doc).
+- [One More Lane Playtest Review](https://claude.ai/artifact/MHMnN3UycehHh4GL8aCBhT) (doc).
+- [One World: shared online mode ideas](https://claude.ai/artifact/9nLQFx66Y9Wg51Sue6kUai) (doc); see also "Not done yet"
+  in `docs/SHARED_WORLD.md`.
+- [Highway Building on Mobile](https://claude.ai/artifact/FWnnRLuqkH1Zuu8BC7qrLT) (doc): its recommended options are in
+  (679a8fc), its smaller notes not checked.
+- [Casual Online Mode Plan](https://claude.ai/artifact/2VXxV9fQK22S1QTqttgbQE) (doc).
+- [Approval and desirability review](https://claude.ai/artifact/TjqKqvVPhxUxhEzVWTmYYW) (doc).
+
 ## Findings from earlier milestones
 
 
