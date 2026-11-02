@@ -17,7 +17,7 @@ Single-player with every tool lives at **/advanced**.
   (parks, sports fields, cinemas, amusement parks, stadiums) and parking; single homes, shops, offices and industry
   placed by hand, on empty land beside a street (they also grow by themselves on zoned streets); ports, rail yards
   and airports; Subdivision (a street lined with houses, on the sides you may zone); bus routes, tram lines, subways
-  and railways (up to 6 lines a player, 1 to 8 vehicles each; tap a stop, a bus or a railway's track for the line's card: + / − vehicle, Add stop, Remove stop, Discontinue. Changed only by whoever opened them, or, signed in, a guest's); Bulldoze. A big lot tapped near a
+  and railways (up to 12 lines a player, 1 to 8 vehicles each; tap a stop, a bus or a railway's track for the line's card: + / − vehicle, Add stop, Remove stop, Discontinue. Changed only by whoever opened them, or, signed in, a guest's); Bulldoze. A big lot tapped near a
   junction slides along the street to where it fits. The server refuses everything else. Roads go on the ground,
   raised as overpasses (up to four levels) or in a tunnel, one deck at a time, up to 400 m an action. Raise and Lower
   buttons over the tool bar (or [ and ]) set the height; starting a road on another takes that road's height.

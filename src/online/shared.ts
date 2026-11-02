@@ -68,7 +68,7 @@ export const SHARED_PLACE = Object.keys(SHARED_PLACE_COST) as BuildingKind[];
 /** The longest road one action builds: a big drawing takes many actions, and many energy points. */
 export const SHARED_MAX_ROAD = 400;
 /** Lines (bus, tram, subway and railway) one player may run. */
-export const SHARED_MAX_ROUTES = 6;
+export const SHARED_MAX_ROUTES = 12;
 /** The most vehicles a line runs in the shared world. */
 export const SHARED_MAX_VEHICLES = 8;
 /** The vehicles a new line through these stops starts with: what the draft says, and what the server opens it with. */
