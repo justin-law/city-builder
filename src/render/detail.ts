@@ -33,6 +33,31 @@ export function vehicleLevel(zoom: number, was = 0): number {
   return stepped(zoom, [450, 1200, 4000], was);
 }
 
+/** Close enough for the vehicles' close-up models (see CarMesh.setDetail): 0 yes, 1 no. Street View's zoom is always inside this line. */
+export function closeUpLevel(zoom: number, was = 0): number {
+  return stepped(zoom, [300], was);
+}
+
+/**
+ * Street View on a phone: rendered pixels per screen pixel, each way. The screen's own resolution up to `cap`, and no
+ * more than about two million pixels on the whole (a tablet has many more screen pixels to fill than a phone).
+ */
+export function streetScale(devicePixelRatio: number, cssPixels: number, cap: number): number {
+  return Math.min(cap, devicePixelRatio || 1, Math.sqrt(2e6 / Math.max(1, cssPixels)));
+}
+
+/** Watches how long frames take: true when the middle of the last 45 took longer than a steady 25 a second (a hitch or two doesn't count). */
+export class FramePace {
+  private gaps: number[] = [];
+  add(ms: number): boolean {
+    this.gaps.push(ms);
+    if (this.gaps.length < 45) return false;
+    const middle = [...this.gaps].sort((a, b) => a - b)[22];
+    this.gaps.length = 0;
+    return middle > 40;
+  }
+}
+
 /** The picture's resolution: 0 full, 1 one step down, 2 two (see View.resize). */
 export function resolutionLevel(zoom: number, was = 0): number {
   return stepped(zoom, [900, 2600], was);

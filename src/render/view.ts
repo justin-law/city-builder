@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { MAP_HALF, onMapResize } from '../config';
 import type { V2 } from '../net/geometry';
+import { FramePace, streetScale } from './detail';
 import { grassMaterial, LOOK, postMaterial, SKY } from './toon';
 
 /** 2:1 dimetric: the classic city-builder angle, where the camera starts (see View.tilt). */
@@ -17,6 +18,8 @@ export type Graphics = 'high' | 'medium' | 'low';
 export const GRAPHICS: Graphics[] = ['high', 'medium', 'low'];
 /** Rendered pixels per screen pixel, each way, at Low. */
 const LOW_SCALE = 0.75;
+/** A phone or a tablet. */
+const TOUCH = () => matchMedia('(pointer: coarse)').matches;
 
 /** Street View: the eye's field of view (degrees, up and down) and how far it sees (metres). */
 const STREET_FOV = 70, STREET_FAR = 1400;
@@ -122,7 +125,8 @@ export class View {
     // (the size is read here, as the page lays out, and kept: read every frame, it made the browser lay out the whole page again whenever the panels had changed)
     this.hostW = this.host.clientWidth; this.hostH = this.host.clientHeight;
     const px = Math.max(1, this.hostW * this.hostH);
-    const full = this.graphics === 'high' ? Math.max(1, Math.min(Math.max(2, window.devicePixelRatio || 1), Math.sqrt(9e6 / px))) : this.graphics === 'medium' ? 1 : LOW_SCALE;
+    let full = this.graphics === 'high' ? Math.max(1, Math.min(Math.max(2, window.devicePixelRatio || 1), Math.sqrt(9e6 / px))) : this.graphics === 'medium' ? 1 : LOW_SCALE;
+    if (this.street && TOUCH()) full = Math.max(full, streetScale(window.devicePixelRatio, px, this.streetCap)); // (at street level the picture is all close up: never below the level's own)
     const k = Math.min(full, [Infinity, 1, LOW_SCALE][this.resLevel]); // (fewer pixels from further out: see setResolutionLevel)
     this.css = 1 / k;
     const w = Math.max(1, Math.round(this.hostW * k)), h = Math.max(1, Math.round(this.hostH * k));
@@ -131,6 +135,16 @@ export class View {
     this.post.uniforms.uTexel.value.set(1 / w, 1 / h);
     this.post.uniforms.uPx.value = k;
     this.updateCamera();
+  }
+
+  /** Street View on a phone: the most rendered pixels per screen pixel. A phone that can't keep up steps it down for the rest of the visit to the page (see streetPace). */
+  private streetCap = 2;
+  private pace = new FramePace();
+  /** A frame was drawn, `ms` after the last one came round: in Street View on a phone, step the resolution down if the frames are coming too slowly. */
+  streetPace(ms: number): void {
+    if (!this.street || !TOUCH() || this.streetCap <= 1 || !this.pace.add(ms)) return;
+    this.streetCap = this.streetCap > 1.5 ? 1.5 : 1;
+    this.resize();
   }
 
   /** The size of the view on the page (CSS pixels), as of the last resize. */
@@ -238,7 +252,7 @@ export class View {
     this.street = { ...s };
     this.zoom = 25;
     this.target = { x: s.x, y: s.y };
-    this.updateCamera();
+    this.resize(); // (the camera, and on a phone more pixels: see streetScale)
   }
 
   /** Move or turn the eye in Street View. */
@@ -258,7 +272,7 @@ export class View {
     this.zoom = Math.min(this.mapZoom, 300);
     this.yaw = -s.heading; // (the map's screen-up is (-sin yaw, cos yaw) on the ground: the way the eye faced)
     this.clampTarget();
-    this.updateCamera();
+    this.resize(); // (the camera, and on a phone back to the map's pixels)
   }
 
   /** Metres of ground across one screen (CSS) pixel. (In Street View, close by: everything is drawn in full detail.) */

@@ -8,7 +8,7 @@ import { bayLength, localPoint, type Block, type Building } from '../world/build
 import { footprint } from '../world/wedge';
 import { MeshBuilder, joinChunks, type Chunk } from './meshBuilder';
 import { sizeOf } from '../world/sizes';
-import { CAR_STYLES, carTris, type VTri } from './vehicle';
+import { CAR_STYLES, parkedCarTris, type VTri } from './vehicle';
 
 const LOT = '#555a66', LINE = '#f2efe6';
 
@@ -286,7 +286,7 @@ function parkedCar(m: MeshBuilder, b: Building, k: Block): void {
   const flip = seed & 1 ? 1 : -1; // nose in, or backed in
   const fx = b.vx * flip, fy = b.vy * flip;
   const style = seed % 5 < 3 ? 0 : seed % 5 === 3 ? 1 : 2;
-  const model = (carModels[style] ??= carTris(style % CAR_STYLES));
+  const model = (carModels[style] ??= parkedCarTris(style % CAR_STYLES));
   const paint = new THREE.Color(k.color), col: [number, number, number] = [paint.r, paint.g, paint.b];
   for (const t of model) {
     const [p, q, s] = t.p.map(([x, y, z]) => [c.x + x * fx + z * fy, y0 + y, -c.y - x * fy + z * fx]);

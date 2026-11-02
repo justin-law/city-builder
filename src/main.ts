@@ -36,7 +36,7 @@ import type { CitizenInfo } from './sim/citizens';
 import { buildZoneGeometry, markingMaterial, roadParts, segmentChunk, TrafficOverlay } from './render/roadMesh';
 import { ZONES } from './world/zoning';
 import { View } from './render/view';
-import { buildingLevel, DETAIL_DEFAULT, detailFactor, resolutionLevel, vehicleLevel } from './render/detail';
+import { buildingLevel, closeUpLevel, DETAIL_DEFAULT, detailFactor, resolutionLevel, vehicleLevel } from './render/detail';
 import { Daylight, type DaylightMode } from './render/daylight';
 import { forgetUnusedSamples, Streetlights } from './render/streetlights';
 import { Life } from './render/life';
@@ -398,7 +398,7 @@ hud.detail = (v) => {
   return detail;
 };
 /** The levels of detail showing now (see render/detail.ts): buildings, vehicles. */
-let buildingLod = 0, vehicleLod = 0;
+let buildingLod = 0, vehicleLod = 0, closeLod = 0;
 /** Phones keep the buildings' detail (windows, roofs) twice as far out as the slider alone would (Justin's call). */
 const PHONE_BUILDING_REACH = matchMedia('(pointer: coarse)').matches ? 2 : 1;
 // Graphics (P, or Settings): High, Medium or Low (see View.graphics), remembered in this browser. Phones start on Low.
@@ -1118,9 +1118,10 @@ function frame(now: number) {
   const moving = cars.tick(now);
   for (const f of fleets) if (f !== cars) f.tick(now);
   vehicleLod = vehicleLevel(ez, vehicleLod); // from far away wheels, then cabins, then whole cars are smaller than a pixel
+  closeLod = closeUpLevel(ez, closeLod); // (close up, cars are cars at every graphics level: Low's plain boxes are for the map)
   const carsShown = vehicleLod < 3;
   for (const f of fleets) {
-    f.setDetail(low ? 2 : Math.min(2, vehicleLod));
+    f.setDetail(closeLod === 0 ? 0 : low ? 3 : Math.min(2, vehicleLod) + 1);
     if (f.mesh.visible !== carsShown) { f.mesh.visible = f.shadow.visible = carsShown; view.invalidate(); }
   }
   buildingLod = buildingLevel(ez / PHONE_BUILDING_REACH, buildingLod);
@@ -1134,6 +1135,7 @@ function frame(now: number) {
   if (roads.far(far, far || low) || lots.far(far, far || low)) view.invalidate(); // (Low: no ground shadows, but the lane lines stay close up)
   if (LAZY && nearView()) view.invalidate();
   if (roads.pump(4) || lots.pump(4)) view.invalidate();
+  trees.cheap = low && !view.street; // (Low's one-shape trees are for the map: in the street they stand right beside you)
   if (trees.frame({ metresPerPixel: view.metresPerPixel / detailK, groundBounds: () => view.groundBounds() })) view.invalidate(); // plants the tiles coming into view and picks the detail for this zoom
   if (daylight.update(clockNow(), view.post.uniforms, view.renderer)) view.invalidate();
   if (SHADOW.uLight.value.distanceToSquared(sunAt) > 1e-5) { sunAt.copy(SHADOW.uLight.value); roads.sun(sunAt); lots.sun(sunAt); } // (the shadows' bounds follow the sun)
@@ -1149,6 +1151,7 @@ function frame(now: number) {
   const carsDue = moving && carsShown && now >= carsAt - 2; // (cars too far out to draw don't call for a picture at all)
   if (view.frame(carsDue || wrecking || building || turning)) {
     frames++;
+    view.streetPace(dt);
     if (carsDue) carsAt = Math.max(carsAt + 1000 / 60, now - 1000 / 60);
   }
   mainMs = mainMs * 0.95 + (performance.now() - t0) * 0.05;
