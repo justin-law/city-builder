@@ -18,6 +18,7 @@ import type { Command } from './commands';
 import type { MapId } from '../world/maps';
 import type { NetDelta } from './interest';
 import type { PlayerStat } from './playerStats';
+import type { PhotoCamera, PhotoMeta } from './photos';
 
 /** Messages between a player's browser and the server (JSON, except car positions, which are binary). */
 export type ToServer =
@@ -34,7 +35,11 @@ export type ToServer =
   /** The road network did not come out as the server's after its changes were applied (netCheck): send it whole. */
   | { type: 'resync' }
   /** The shared world: report what is at a spot to City Hall (the Report button on a place card). */
-  | { type: 'report'; x: number; y: number; note: string }
+  | { type: 'report'; x: number; y: number; note: string; /** a photo (photos.ts) being reported */ photo?: string }
+  /** The shared world: post a photo (photos.ts): the picture as base64 JPEG, its size, where the camera was, a caption. */
+  | { type: 'photo'; jpg: string; w: number; h: number; cam: PhotoCamera; caption?: string }
+  /** Take down one of my photos. */
+  | { type: 'photoDelete'; id: string }
   /** The shared world: who made what is at a spot, and when (a place card); `line`: that line's card, wherever it is. */
   | { type: 'place'; x: number; y: number; line?: number }
   /** The shared world: players whose names hold this text, and where they built (search). */
@@ -58,6 +63,8 @@ export type FromServer =
   | { type: 'found'; q: string; players: FoundPlayer[] }
   /** What is at (x, y), for the search bar: the area's name, and who built most of it ('' for the map's own). */
   | { type: 'where'; x: number; y: number; label: string; by: string }
+  /** The Photos layer's pins (photos.ts): all of them on joining, then the ones posted (`add`) and taken down (`remove`). */
+  | { type: 'photos'; all?: PhotoMeta[]; add?: PhotoMeta[]; remove?: string[] }
   /** What each player has made (playerStats.ts), and which of them is this player. */
   | { type: 'stats'; you: string; rows: PlayerStat[] }
   /**

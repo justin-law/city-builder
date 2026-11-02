@@ -1,4 +1,5 @@
 import type { V2 } from '../net/geometry';
+import { CAMERA_ICON } from './photoLayer';
 import type { View } from '../render/view';
 import type { World } from '../world/world';
 import { alongRoad, dropAt, spotPose, towardsB, turnBetween, walk, type RoadSpot } from '../input/streetWalk';
@@ -19,6 +20,8 @@ export interface StreetDeps {
   message(text: string, bad?: boolean): void;
   /** Street View came on or went off. */
   onChange?(on: boolean): void;
+  /** The camera button: take a photo of what the eye sees (photoLayer.ts). */
+  photo?(): void;
 }
 
 /** Walking speed (metres a second; Shift runs). */
@@ -57,6 +60,7 @@ export class StreetView {
     r.innerHTML = `
       <button type="button" class="st-back" title="Back to the map (Esc)"><svg viewBox="0 0 24 24" class="line"><path d="M15 5l-7 7 7 7"/></svg><span>Back to map</span></button>
       <div class="st-compass" title="The way you face"><svg viewBox="0 0 24 24"><path d="M12 3 15.5 12h-7z" fill="#d9483b"/><path d="M12 21 8.5 12h7z" fill="#9aa3b1"/></svg></div>
+      <button type="button" class="st-cam" title="Take a photo of this view, to pin on the map or keep" aria-label="Take a photo">${CAMERA_ICON}</button>
       <div class="st-walk">
         <button type="button" class="st-go" data-go="1" title="Walk forwards (W or Up)" aria-label="Forwards"><svg viewBox="0 0 24 24" class="line"><path d="M6 15l6-6 6 6"/></svg></button>
         <button type="button" class="st-go" data-go="-1" title="Walk backwards (S or Down)" aria-label="Backwards"><svg viewBox="0 0 24 24" class="line"><path d="M6 9l6 6 6-6"/></svg></button>
@@ -65,6 +69,7 @@ export class StreetView {
     document.body.appendChild(r);
     this.compass = r.querySelector('.st-compass svg')!;
     r.querySelector('.st-back')!.addEventListener('click', () => this.exit());
+    r.querySelector('.st-cam')!.addEventListener('click', () => this.d.photo?.());
     r.querySelectorAll<HTMLElement>('.st-go').forEach((b) => {
       const go = Number(b.dataset.go);
       b.addEventListener('pointerdown', (e) => { e.preventDefault(); try { b.setPointerCapture(e.pointerId); } catch { /* (a pointer already gone) */ } this.held = go; this.wake(); });

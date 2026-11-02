@@ -24,6 +24,7 @@ import { SideMenu } from './sideMenu';
 import { PlayerStatsPage } from './playerStatsView';
 import { builders } from './buildersView';
 import { StreetView } from './streetView';
+import { CAMERA_ICON, PhotoLayer } from './photoLayer';
 
 /**
  * The shared world's screen, laid out like a map app: the map fills it, with a search bar on top, an energy
@@ -158,6 +159,8 @@ export class SharedShell {
   /** The side menu (the ☰ in the search bar): player stats, and room for more (sideMenu.ts). */
   private side: SideMenu;
   private stats: PlayerStatsPage;
+  /** The Photos layer and the camera button (photoLayer.ts). */
+  readonly photos: PhotoLayer;
   /** The Player builds view's key on the map (buildersView.ts), and the timer that keeps its names fresh while it shows. */
   private bkey: HTMLElement;
   private bkeyTimer = 0;
@@ -196,7 +199,8 @@ export class SharedShell {
         <button type="button" class="sw-zoom nomobile" data-z="in" title="Zoom in">+</button>
         <button type="button" class="sw-zoom nomobile" data-z="out" title="Zoom out">−</button>
         <button type="button" class="sw-peg" title="Street View: drag the little person onto a road, or tap here and then tap a road" aria-label="Street View"><svg viewBox="0 0 24 24"><circle cx="12" cy="5" r="3"/><path d="M8.5 9.5h7a1.5 1.5 0 0 1 1.5 1.5v4.5h-2.2V22H9.2v-6.5H7V11a1.5 1.5 0 0 1 1.5-1.5z"/></svg></button>
-        <button type="button" class="sw-layers" title="Layers: traffic, zones, and more"><svg viewBox="0 0 24 24" class="line"><path d="M12 3 3 7.5 12 12l9-4.5z"/><path d="m3 12 9 4.5 9-4.5"/><path d="m3 16.5 9 4.5 9-4.5"/></svg></button>
+        <button type="button" class="sw-layers" title="Layers: traffic, zones, photos, and more"><svg viewBox="0 0 24 24" class="line"><path d="M12 3 3 7.5 12 12l9-4.5z"/><path d="m3 12 9 4.5 9-4.5"/><path d="m3 16.5 9 4.5 9-4.5"/></svg></button>
+        <button type="button" class="sw-cam" title="Take a photo of this view, to pin on the map or keep" aria-label="Take a photo">${CAMERA_ICON}</button>
       </div>
       <div class="sw-bopts hidden" role="group" aria-label="Size and look"></div>
       <div class="sw-bopts sw-heights hidden" role="group" aria-label="Road height">
@@ -246,7 +250,22 @@ export class SharedShell {
       id: 'builds', title: 'Player builds map', blurb: 'Colour the map by who built what: yours in blue',
       icon: '<svg viewBox="0 0 24 24" class="line"><path d="M9 4 3 6v14l6-2 6 2 6-2V4l-6 2z"/><path d="M9 4v14M15 6v14"/></svg>',
       toggle: { on: () => d.layers.now() === 'builders', set: (on) => d.layers.pick(on ? 'builders' : 'none') },
+    }, {
+      id: 'photos', title: 'Photos', blurb: 'Pictures players took, pinned where they took them',
+      icon: '<svg viewBox="0 0 24 24" class="line"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 16 5-5 4 4 3-3 6 6"/><circle cx="16" cy="9" r="1.5"/></svg>',
+      toggle: { on: () => this.photos.on, set: (on) => this.photos.set(on) },
     }]);
+    this.photos = new PhotoLayer(r, {
+      view: d.view, tools: d.tools, send: d.send, me: d.me, message: d.message,
+      closePanels: () => this.closePanels(),
+      link: (cam) => spotUrl({ target: { x: cam.x, y: cam.y }, zoom: cam.zoom, yaw: cam.yaw, pitch: cam.pitch } as View),
+      changed: () => { if (!this.layerPop.classList.contains('hidden')) this.drawLayers(); },
+      street: {
+        pose: () => { const e = d.view.street; return e ? { x: e.x, y: e.y, h: e.heading, pitch: e.look } : null; },
+        enter: (s) => { if (!this.street.enter(s, s.h)) return false; d.view.setStreet({ heading: s.h, look: s.pitch }); return true; },
+        exit: () => this.street.exit(),
+      },
+    });
     builders.onKey = () => this.drawBuildersKey();
     this.bkey.addEventListener('click', (e) => {
       const b = (e.target as HTMLElement).closest<HTMLElement>('[data-bk]');
@@ -324,8 +343,9 @@ export class SharedShell {
       d.view.zoomAt(b.dataset.z === 'in' ? 1 / 1.5 : 1.5, c.left + c.width / 2, c.top + c.height / 2);
     }));
     $('.sw-layers').addEventListener('click', () => this.toggleLayers());
-    this.street = new StreetView({ world: d.world, view: d.view, message: d.message, onChange: (on) => { if (on) { this.closePanels(); if (d.tools.tool !== 'inspect') this.putDown(); } } });
+    this.street = new StreetView({ world: d.world, view: d.view, message: d.message, photo: () => void this.photos.take(), onChange: (on) => { if (on) { this.closePanels(); if (d.tools.tool !== 'inspect') this.putDown(); } } });
     this.pegman($('.sw-peg'));
+    $('.sw-cam').addEventListener('click', () => void this.photos.take());
     this.layerPop.addEventListener('click', (e) => this.layerClick(e));
     this.energyEl.addEventListener('click', () => d.message(`Energy: ${this.energy.now} of ${this.energy.max}. Each edit uses some (a road 1 for every 100 m, zoning 1, a park 2, a bus route 3; bulldozing your own work is free), and one comes back every minute.${this.me.guest ? ' Sign in for a bigger bar.' : ''}`));
     $('.sw-me').addEventListener('click', (e) => { e.stopPropagation(); this.toggleMenu(); });
@@ -458,6 +478,7 @@ export class SharedShell {
 
   /** A message from the server for the shell: the energy bar, a place card, a ban. */
   handle(m: FromServer): boolean {
+    if (m.type === 'photos') { this.photos.update(m); if (!this.layerPop.classList.contains('hidden')) this.drawLayers(); return true; }
     if (m.type === 'energy') { this.energy = { now: m.now, max: m.max, next: m.next, at: performance.now() }; this.unlimited = !!m.unlimited; this.root.classList.toggle('no-energy', this.unlimited); this.drawEnergy(); return true; }
     if (m.type === 'place') { if (this.cardAt && Math.hypot(this.cardAt.x - m.x, this.cardAt.y - m.y) < 1) this.showCard(m.info); return true; }
     if (m.type === 'where') {
@@ -652,6 +673,7 @@ barMessage(text: string, bad: boolean, ms = bad ? 5000 : 4000): boolean {
     this.layerPop.innerHTML = `<div class="sw-grab"></div>
       <div class="sw-lhead"><h3>Layers</h3><button type="button" class="sw-x" data-l="close" title="Close">×</button></div>
       ${groups.filter((g) => g.views.length).map((g) => `<section><h4>${g.title}</h4><div class="sw-tiles">${g.views.map((v) => tile(`data-view="${v.id}"`, v.id, v.name, v.id === now, v.blurb)).join('')}</div></section>`).join('')}
+      <section><h4>Map details</h4><div class="sw-tiles">${tile('data-detail="photos"', 'photos', 'Photos', this.photos.on, `Pictures players took, pinned where they took them (${this.photos.count}). Take one with the camera button.`)}</div></section>
       <section><h4>Map type</h4><div class="sw-tiles">${tile('data-type="flat"', 'flat', '2D', flat, 'Straight down, like a paper map')}${tile('data-type="tilted"', 'tilted', '3D', !flat, 'Tilted, so the buildings stand up')}</div></section>`;
   }
 
@@ -662,13 +684,15 @@ barMessage(text: string, bad: boolean, ms = bad ? 5000 : 4000): boolean {
     // (a view's tile again turns it off, as on a map app)
     if (b.dataset.view) { this.d.layers.pick(b.dataset.view === this.d.layers.now() ? 'none' : b.dataset.view); this.drawLayers(); }
     else if (b.dataset.type) { this.d.view.tiltTo(b.dataset.type === 'flat' ? FLAT : TILTED); this.drawLayers(b.dataset.type === 'flat'); }
+    // (a map detail is on or off by itself, over whichever view is showing)
+    else if (b.dataset.detail === 'photos') this.photos.set(!this.photos.on);
   }
 
   // ------------------------------------------------------------ building
 
   /** Is the Build menu, Layers, the place card, the You menu or the side menu open? */
   private panelOpen(): boolean {
-    if (this.side.isOpen) return true;
+    if (this.side.isOpen || this.photos.isOpen) return true;
     // (the Build menu docked on a desktop is part of the screen, not a panel to close: a tap on the map still opens a place card)
     return [this.sheet, this.layerPop, this.card, this.root.querySelector('.sw-menu')!].some((p) => !p.classList.contains('hidden') && !(p === this.sheet && this.docked));
   }
@@ -719,6 +743,7 @@ barMessage(text: string, bad: boolean, ms = bad ? 5000 : 4000): boolean {
     this.hideCard();
     this.root.querySelector('.sw-menu')!.classList.add('hidden');
     this.side.close();
+    if (this.photos.isOpen) this.photos.close();
   }
 
   /**

@@ -57,6 +57,7 @@ import { madeBy, madeWhere, rollbackArea, undoPlayer, type Cleanup } from '../sr
 import { playerStats, topStats, type PlayerStat } from '../src/online/playerStats';
 import { drawingSuspect } from '../src/online/moderation';
 import { Moderation } from './moderation';
+import { Photos } from './photos';
 import { KINDS, towerScaleNow } from '../src/world/buildings';
 import { FOUND_CELL, type FoundPlayer, type PlaceInfo } from '../src/online/protocol';
 
@@ -151,6 +152,8 @@ const treasury = new Treasury(world);
 fs.mkdirSync(DATA, { recursive: true });
 const accounts = new Accounts(path.join(DATA, 'accounts.json'));
 const moderation = new Moderation(DATA);
+/** The shared world's photos (photos.ts): pinned where they were taken, on everyone's Photos layer. */
+const photos = new Photos(DATA);
 setInterval(() => accounts.forgetGuests(), 6 * 3600_000);
 // Worlds saved before roads were cut at plot borders: cut them now, and clear zoning that had spilled
 // onto frontage nobody holds (a long shared avenue used to be zoned as one piece). Not in the shared world,
@@ -718,6 +721,10 @@ function cleaned(what: string, r: Cleanup): string {
   return `${what}: ${r.roads} road piece${r.roads === 1 ? '' : 's'}, ${r.buildings} building${r.buildings === 1 ? '' : 's'}, ${r.zones} zoned side${r.zones === 1 ? '' : 's'} and ${r.routes} bus route${r.routes === 1 ? '' : 's'} taken away.`;
 }
 const nameOf = (id: string) => names.get(id) ?? accounts.nameOf(id) ?? id.slice(0, 8);
+/** Photos taken down: off everyone's Photos layer. */
+function photosGone(ids: string[]): void {
+  if (ids.length) for (const c of clients) send(c, { type: 'photos', remove: ids });
+}
 
 const admin: AdminContext = {
   state() {
@@ -726,7 +733,8 @@ const admin: AdminContext = {
     const open = moderation.reports.filter((r) => !r.done);
     return {
       shared: SHARED,
-      reports: [...open].reverse().slice(0, 100).map((r) => ({ ...r, suspects: r.suspects.map((s) => ({ ...s, made: madeBy(world, s.who), banned: !!accts.get(s.who)?.banned })) })),
+      photos: photos.all().slice(-40).reverse(),
+      reports: [...open].reverse().slice(0, 100).map((r) => ({ ...r, ...(r.photo ? { photoGone: !photos.get(r.photo) } : {}), suspects: r.suspects.map((s) => ({ ...s, made: madeBy(world, s.who), banned: !!accts.get(s.who)?.banned })) })),
       reportsDone: moderation.reports.filter((r) => r.done).slice(-20).reverse(),
       bans: { ...moderation.bans, accounts: accounts.list().filter((a) => a.banned).map((a) => ({ id: a.id, name: a.name, ...a.banned! })) },
       server: { uptime: process.uptime(), memoryMb: Math.round(process.memoryUsage().rss / 1e6), stepMs: sim.lastStepMs, savedAt, saveVersion: SAVE_VERSION, online: clients.size, sent, locked: !!process.env.ADMIN_KEY },
@@ -777,7 +785,15 @@ const admin: AdminContext = {
       case 'undo-player': { // everything one account ever made goes
         save();
         const made = backups.take('before-undo');
-        return cleaned(`Undid everything ${nameOf(id)} made (backed up first as ${made})`, undoPlayer(world, id));
+        const pics = photos.removeBy(id);
+        if (pics.length) photosGone(pics);
+        return cleaned(`Undid everything ${nameOf(id)} made (backed up first as ${made})${pics.length ? `, and took down their ${pics.length} photo${pics.length === 1 ? '' : 's'}` : ''}`, undoPlayer(world, id));
+      }
+      case 'photo-delete': { // a photo taken down by City Hall
+        const p = photos.get(String(a.photo ?? ''));
+        if (!p || !photos.remove(p.id)) throw new Error('No such photo.');
+        photosGone([p.id]);
+        return `Took down ${p.name}'s photo${p.caption ? ` "${p.caption}"` : ''}.`;
       }
       case 'rollback': { // everything made round a spot since a time goes, by anyone
         const x = Number(a.x), y = Number(a.y), r = Math.max(20, Math.min(2000, Number(a.r) || 200)), since = Number(a.since);
@@ -859,6 +875,17 @@ const server = http.createServer((req, res) => {
   const url = new URL(req.url ?? '/', 'http://x');
   if (handleAdmin(req, res, url, admin)) return;
   if (url.pathname.startsWith('/api/')) { api(req, res, url.pathname.slice(5)); return; }
+  // A photo's picture (photos.ts): never changes once posted, so browsers keep it.
+  const pic = /^\/photos\/([a-z0-9]+)\.jpg$/.exec(url.pathname);
+  if (pic) {
+    const f = photos.picture(pic[1]);
+    if (!f) { res.statusCode = 404; res.end('Not found'); return; }
+    res.setHeader('Content-Type', 'image/jpeg');
+    res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+    sent.files += fs.statSync(f).size;
+    fs.createReadStream(f).pipe(res);
+    return;
+  }
   if (url.pathname === '/debug') { res.setHeader('Content-Type', 'application/json'); res.end(JSON.stringify(debugReport(), null, 1)); return; }
   if (url.pathname === '/health') { res.end(JSON.stringify({ players: clients.size, map: mapId(), buildings: world.buildings.size, vehicles: sim.n, stepMs: sim.lastStepMs, ...healthTimes() })); return; }
   // The page's own addresses (/advanced, a shared spot like /@1200,-340,16z) are the game too.
@@ -1030,6 +1057,7 @@ wss.on('connection', (ws, req) => {
       if (terrainStamps().length) send(c, { type: 'terrain', all: [...terrainStamps()] });
       if (hillStamps().length) send(c, { type: 'hills', all: [...hillStamps()] });
       if (foliageStamps().length) send(c, { type: 'foliage', all: [...foliageStamps()] });
+      if (SHARED) send(c, { type: 'photos', all: photos.all() });
       if (!SHARED) { sendDeals(); send(c, { type: 'goals', goals: world.goals.view(who.id) }); }
       seen.set(who.id, Date.now());
       announcePlayers();
@@ -1051,9 +1079,22 @@ wss.on('connection', (ws, req) => {
       sendWorld(c);
     } else if (m.type === 'report') {
       if (!SHARED || ![m.x, m.y].every(Number.isFinite)) return;
-      const r = moderation.report({ x: m.x, y: m.y, note: String(m.note ?? ''), by: c.id, byName: nameOf(c.id) }, nameOf);
+      // (a photo: reported where its pin stands, with who took it in the note)
+      const pic = typeof m.photo === 'string' ? photos.get(m.photo) : undefined;
+      const note = pic ? `Photo by ${pic.name}${pic.caption ? `: "${pic.caption}"` : ''}. ${String(m.note ?? '')}`.trim() : String(m.note ?? '');
+      const r = moderation.report({ x: pic?.x ?? m.x, y: pic?.y ?? m.y, note, by: c.id, byName: nameOf(c.id), ...(pic ? { photo: pic.id } : {}) }, nameOf);
       send(c, { type: 'result', ok: typeof r !== 'string', text: typeof r === 'string' ? r : 'Thanks. City Hall will take a look.' });
-      if (typeof r !== 'string') console.log(`Report ${r.id} from ${nameOf(c.id)} at ${Math.round(m.x)}, ${Math.round(m.y)}: ${r.note}`);
+      if (typeof r !== 'string') console.log(`Report ${r.id} from ${nameOf(c.id)} at ${Math.round(r.x)}, ${Math.round(r.y)}: ${r.note}`);
+    } else if (m.type === 'photo') {
+      if (!SHARED) return;
+      const r = photos.add({ id: c.id, name: nameOf(c.id), guest: c.guest }, m);
+      if (typeof r === 'string') { send(c, { type: 'result', ok: false, text: r }); return; }
+      for (const o of clients) send(o, { type: 'photos', add: [r.photo], ...(r.dropped.length ? { remove: r.dropped } : {}) });
+      send(c, { type: 'result', ok: true, text: 'Photo posted: everyone can see it on the Photos layer.' });
+      console.log(`Photo ${r.photo.id} from ${r.photo.name} at ${r.photo.x}, ${r.photo.y}${r.photo.caption ? `: ${r.photo.caption}` : ''}`);
+    } else if (m.type === 'photoDelete') {
+      if (!SHARED || typeof m.id !== 'string') return;
+      if (photos.remove(m.id, c.id)) { photosGone([m.id]); send(c, { type: 'result', ok: true, text: 'Photo taken down.' }); }
     } else if (m.type === 'place') {
       if (![m.x, m.y].every(Number.isFinite)) return;
       send(c, { type: 'place', x: m.x, y: m.y, info: placeInfo(m.x, m.y, c.id, c.guest, Number.isInteger(m.line) ? m.line : undefined) });
