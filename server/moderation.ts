@@ -17,6 +17,8 @@ export interface Action { at: number; who: string; t: string; x: number; y: numb
 export interface Suspect { who: string; name: string; actions: number; first: number; last: number }
 export interface Report {
   id: number; at: number; x: number; y: number; note: string;
+  /** A photo reported (photos.ts), not what is built at the spot. */
+  photo?: string;
   /** Who reported it ('' for the automatic checks). */
   by: string; byName: string;
   /** Who built within REPORT_REACH of the spot in the REPORT_HOURS before it was reported, most active first. */
