@@ -1,0 +1,33 @@
+import type { FromServer } from '../src/online/protocol';
+import type { MapRecord } from '../src/world/maps';
+import type { ShardEntry } from './registry';
+import type { Player, ToHost } from './worldHost';
+
+/** What a shard's thread is started with. */
+export interface WorkerStart { entry: ShardEntry; dataDir: string }
+
+/** What the front asks of a world and gets an answer to (see shardWorker.ts). */
+export type Call = 'state' | 'act' | 'saveFile' | 'debug' | 'health';
+
+/** From the front to a shard's thread. A `conn` is the front's number for a player's socket. */
+export type ToWorker =
+  | { t: 'connect'; conn: number; who: Player; then?: FromServer }
+  | { t: 'msg'; conn: number; m: ToHost }
+  | { t: 'gone'; conn: number }
+  /** This player's line is backed up (or no longer is): hold their vehicles back. */
+  | { t: 'slow'; conn: number; slow: boolean }
+  | { t: 'upgraded'; id: string; name: string }
+  | { t: 'call'; call: number; what: Call; arg?: unknown }
+  /** The server is stopping: save, and say so. */
+  | { t: 'stop' };
+
+/** From a shard's thread to the front. */
+export type FromWorker =
+  /** The world is up, on this map; these are the players it has ever known. */
+  | { t: 'ready'; map: MapRecord; players: string[] }
+  | { t: 'send'; conn: number; data: string | ArrayBuffer }
+  | { t: 'close'; conn: number }
+  /** Energy taken for a command that failed, or an edit since undone. */
+  | { t: 'refund'; id: string; n: number }
+  | { t: 'reply'; call: number; ok: boolean; value: unknown }
+  | { t: 'saved'; ok: boolean };

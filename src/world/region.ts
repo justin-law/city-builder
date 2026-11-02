@@ -7,7 +7,7 @@ import { SEATS, UTILITIES } from './living';
 import { deepLot, frontageOf, GAP_EDGE, widestFit } from './infill';
 import { DOWNTOWN, PLOT, Plots, splitAtPlotBorders } from './plots';
 import { setZone, zoneable } from './zoning';
-import { mapId } from './maps';
+import { currentMap, mapId } from './maps';
 import { fromLonLat, LAND, NYC_MANHATTAN_CROSSINGS, NYC_MANHATTAN_PIECES, nycSharedRoads } from './nyc';
 import { foliageStamps, setFoliage } from './foliage';
 import { buildManhattan, MANHATTAN_FULL } from './manhattan';
@@ -158,6 +158,16 @@ export function rebuildDowntown(w: World): boolean {
   splitAtPlotBorders(w.net);
   w.commit();
   return true;
+}
+
+/** What a new world starts with, by what its map's record names as shared roads; a map with none of those starts empty. */
+const STARTS: Record<string, (w: World) => void> = { region: (w) => buildRegion(w), nyc: (w) => buildNYC(w) };
+export function buildStart(w: World): void {
+  const start = STARTS[currentMap().shared];
+  if (start) { start(w); return; }
+  w.plots = new Plots();
+  w.living.survey(new Map());
+  w.commit();
 }
 
 export function buildRegion(w: World): void {

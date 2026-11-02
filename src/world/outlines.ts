@@ -52,6 +52,9 @@ interface Geometry {
 }
 interface Bucket { land: number[]; water: number[]; islands: number[]; ch: number[] }
 
+/** Outlines as plain data, as a generated map's are kept in a file and sent to the browser. */
+export type OutlinesData = Omit<Outlines, 'beach' | 'project'>;
+
 type Project = NonNullable<Outlines['project']>;
 
 function edges(src: LonLatRing[], seams: boolean, project: Project): Edges {

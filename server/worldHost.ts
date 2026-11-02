@@ -30,7 +30,7 @@ import { densityGrid, densityPeople } from '../src/world/density';
 import { census } from '../src/world/growth';
 import { flowNet, perRealHour, Treasury, type Flow } from '../src/world/treasury';
 import { fmt } from '../src/world/economy';
-import { addMissingServices, buildRegion, DOWNTOWN_DESIGN, rebuildDowntown } from '../src/world/region';
+import { addMissingServices, buildStart, DOWNTOWN_DESIGN, rebuildDowntown } from '../src/world/region';
 import { fromSave, SAVE_VERSION, toSave, type SaveData } from '../src/world/save';
 import { transplantToNYC } from '../src/world/transplant';
 import { TIER_INFLUENCE, TIERS } from '../src/world/goals';
@@ -39,8 +39,8 @@ import { terrainStamps } from '../src/world/water';
 import { hillStamps } from '../src/world/hills';
 import { foliageStamps } from '../src/world/foliage';
 import { World } from '../src/world/world';
-import { currentMap, isMapId, mapId, setMap } from '../src/world/maps';
-import { buildNYC, DOWNTOWN, restoreFirstManhattan } from '../src/world/region';
+import { currentMap, mapId, setMap, type MapRecord } from '../src/world/maps';
+import { DOWNTOWN, restoreFirstManhattan } from '../src/world/region';
 import { boxDist, boxOf, CHUNK, chunkOf, chunksIn, chunksNear, indexSnapshot, INTEREST, inRect, interest, netCheck, netDelta, VehicleGrid, type ChunkRect, type NetDelta, type NetIndex } from '../src/online/interest';
 import type { NetSnapshot } from '../src/net/network';
 import { centreOf, type Building, type BuildingKind } from '../src/world/buildings';
@@ -85,6 +85,10 @@ export type ToHost = Exclude<ToServer, { type: 'hello' } | { type: 'cmd' }> | { 
 export interface HostOptions {
   /** Where this world's files are: region.json, backups. */
   dataDir: string;
+  /** The map of a new world (a saved world stays on the map it was made on). */
+  map: MapRecord;
+  /** Sent to each player before the welcome: what their browser must know to play this map at all (see 'outlines' in protocol.ts). */
+  first?: FromServer;
   /** The action log and reports of this world. */
   moderation: Moderation;
   /** Energy taken for a command that failed, or for an edit since undone: give it back. */
@@ -114,7 +118,7 @@ export function createWorldHost(o: HostOptions) {
   const FILE = path.join(DATA, 'region.json');
 
   // ---------------------------------------------------------------- the world
-  // Which map: the saved world's (it stays on the map it was made on), or WORLD_MAP for a new one.
+  // Which map: the saved world's (it stays on the map it was made on), or the given one for a new one.
   const backups = new Backups(DATA);
   type Saved = { save: SaveData; players: [string, string][]; seen?: [string, number][] };
   function readSaved(): Saved | null {
@@ -129,10 +133,8 @@ export function createWorldHost(o: HostOptions) {
     }
   }
   const saved = readSaved();
-  const wanted = process.env.WORLD_MAP ?? 'region';
-  if (!isMapId(wanted)) { console.error(`WORLD_MAP=${wanted}: there is no such map (region, nyc).`); process.exit(1); }
-  if (saved && (saved.save.map ?? 'region') !== wanted && process.env.WORLD_MAP) console.warn(`WORLD_MAP=${wanted}, but the saved world is on the ${saved.save.map ?? 'region'} map: carrying on with the saved world. (Move ${FILE} away to start a new one.)`);
-  if (!saved) setMap(wanted);
+  if (saved && (saved.save.map ?? 'region') !== o.map.id) console.warn(`The registry says ${o.map.id}, but the saved world is on the ${saved.save.map ?? 'region'} map: carrying on with the saved world. (Move ${FILE} away to start a new one.)`);
+  if (!saved) setMap(o.map);
   const world = new World();
   world.zoningRules = ZONING_RULES.online; // (see rules.ts and docs/zoning-rules.md)
   world.unlocks = ONLINE_UNLOCKS; // (every road open online; zoning and buildings still open by tier)
@@ -154,12 +156,9 @@ export function createWorldHost(o: HostOptions) {
     for (const [id, t] of d.seen ?? []) seen.set(id, t);
     startClock = d.save.clock;
     console.log(`Loaded ${FILE}: the ${mapId()} map, ${world.buildings.size} buildings, ${world.net.segs.size} road segments, ${names.size} players`);
-  } else if (mapId() === 'nyc') {
-    buildNYC(world);
-    console.log('New world built: New York');
   } else {
-    buildRegion(world);
-    console.log('New region built');
+    buildStart(world);
+    console.log(`New world built: ${currentMap().name}`);
   }
   // A region saved with an older downtown gets the current one, once (the rest of the map is left as it is).
   if (mapId() === 'region' && world.downtownDesign < DOWNTOWN_DESIGN) {
@@ -879,6 +878,7 @@ export function createWorldHost(o: HostOptions) {
     names.set(who.id, who.name);
     const c: Client = { ws, id: who.id, known: new Set(), view: null, deals: '[]', streaming: false, standing: new Map(), netRev: -1, plotsKey: '\u0000', stale: false, chunks: new Set(), areaKey: '', bytes: 0, guest: who.guest, foundAt: 0 };
     clients.add(c);
+    if (o.first) send(c, o.first);
     send(c, { type: 'welcome', you: who.id, name: who.name, players: playerList(), map: mapId(), mapRecord: currentMap(), ...(SHARED ? { rules: 'shared' as const, guest: who.guest } : {}) });
     if (then) send(c, then);
     sendWorld(c);
@@ -986,6 +986,7 @@ export function createWorldHost(o: HostOptions) {
 
   /** A guest has become an account: their name changes, here and on their screen. */
   function upgraded(id: string, name: string): void {
+    if (!names.has(id)) return;
     names.set(id, name);
     for (const c of clients) if (c.id === id) { c.guest = false; send(c, { type: 'welcome', you: id, name, players: playerList(), map: mapId(), mapRecord: currentMap(), rules: 'shared', guest: false }); }
     announcePlayers();
@@ -993,8 +994,10 @@ export function createWorldHost(o: HostOptions) {
 
   return {
     connect, message, disconnect, upgraded, save, saveFile: admin.saveFile, state: admin.state, act: admin.act, debug: debugReport,
+    /** The map this world is on (a saved world's own). */
+    map: () => currentMap(),
     /** The players this world has ever known (a browser player from before accounts can be taken over by an account). */
-    knows: (id: string) => names.has(id),
+    players: () => [...names.keys()],
     health: () => ({ players: clients.size, map: mapId(), mapRecord: currentMap(), buildings: world.buildings.size, vehicles: sim.n, stepMs: sim.lastStepMs, ...healthTimes() }),
   };
 }

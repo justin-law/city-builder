@@ -9,7 +9,8 @@ import type { SignalMesh } from '../render/signalMesh';
 import type { View } from '../render/view';
 import type { Hud } from '../ui/hud';
 import { Plots } from '../world/plots';
-import { setMap } from '../world/maps';
+import { registerWater, setMap } from '../world/maps';
+import { waterFromOutlines } from '../world/outlines';
 import { applyNetDelta, netCheck } from './interest';
 import { addStamp, setTerrain } from '../world/water';
 import type { World } from '../world/world';
@@ -125,7 +126,12 @@ export async function joinRegion(g: Game): Promise<void> {
   return new Promise((ready) => {
     const onMessage = (m: FromServer) => {
       if (shell?.handle(m)) return;
-      if (m.type === 'denied') { // the session has run out, or the account is gone
+      if (m.type === 'outlines') {
+        registerWater(m.water, () => waterFromOutlines(m.map, m.outlines));
+      } else if (m.type === 'nocity') {
+        conn.close();
+        g.bootBody.innerHTML = '<div class="loading">There is no such city on this server.</div><p class="tag"><a href="/">Back to the first city</a></p>';
+      } else if (m.type === 'denied') { // the session has run out, or the account is gone
         conn.close();
         forget(TOKEN);
         location.reload();
@@ -235,7 +241,14 @@ export async function joinRegion(g: Game): Promise<void> {
         if (m.type === 'welcome') {
           id = m.you; name = m.name; world.plots?.as(id);
           // (before the world arrives: its grids and its plots are the map's. A server from before maps is the region.)
-          if (setMap(m.mapRecord ?? m.map ?? 'region')) g.mapChanged();
+          try {
+            if (setMap(m.mapRecord ?? m.map ?? 'region')) g.mapChanged();
+          } catch (e) {
+            console.error(e);
+            conn.close();
+            g.bootBody.innerHTML = '<div class="loading">This page cannot play that map. Try reloading.</div>';
+            return;
+          }
           if (m.rules === 'shared') {
             // (no tiers in the shared world: every zone and building it takes is open from the start, as the server
             // has it; and no city news, only the answers to the player's own actions)
@@ -262,7 +275,9 @@ export async function joinRegion(g: Game): Promise<void> {
         shell?.players(players.filter((p) => p.online).length);
       }
     };
-    const conn = new Connection(url, token, {
+    // Which city: ?shard= on the page's address (the server's first city if none).
+    const shard = g.params.get('shard');
+    const conn = new Connection(shard ? `${url.replace(/\/$/, '')}/?shard=${encodeURIComponent(shard)}` : url, token, {
       message: onMessage,
       vehicles: (m) => {
         fleets.forEach((f, k) => {

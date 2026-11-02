@@ -15,6 +15,7 @@ import type { Stamp } from '../world/water';
 import type { BusRoute } from '../world/world';
 import type { Command } from './commands';
 import type { MapId, MapRecord } from '../world/maps';
+import type { OutlinesData } from '../world/outlines';
 import type { NetDelta } from './interest';
 
 /** Messages between a player's browser and the server (JSON, except car positions, which are binary). */
@@ -47,6 +48,13 @@ export type FromServer =
    */
   | { type: 'welcome'; you: string; name: string; players: PlayerInfo[]; map?: MapId; mapRecord?: MapRecord;
       /** 'shared': the shared world's rules (online/shared.ts): no plots, no money, an energy bar. */ rules?: 'shared'; guest?: boolean }
+  /**
+   * A generated map's water, before the welcome: a record naming water this build has no name for can't be played
+   * until the browser has it (world/maps.ts). Not sent for the maps every build carries.
+   */
+  | { type: 'outlines'; water: string; map: Pick<MapRecord, 'half' | 'origin' | 'scale'>; outlines: OutlinesData }
+  /** The city asked for (?shard=) isn't on this server. */
+  | { type: 'nocity' }
   /** Banned from the shared world by City Hall. */
   | { type: 'banned'; why: string }
   /** The energy bar: points now, the most it holds, and milliseconds until the next point (sent when it changes). */

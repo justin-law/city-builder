@@ -1,0 +1,316 @@
+/**
+ * The front of the server: the one process a browser talks to. It listens (HTTP and WebSocket, on one port), serves the
+ * built game, and keeps what belongs to a player rather than a city: accounts, energy bars and bans. The cities are in
+ * the registry (registry.ts), each a world in a thread of its own (shardPool.ts, shardWorker.ts).
+ *
+ * A browser picks its city with ?shard=<id> on the WebSocket (no shard: the first city). The front checks who it is,
+ * then relays between the socket and the city's thread. Commands stop here first, to pay for them.
+ */
+import fs from 'node:fs';
+import http from 'node:http';
+import path from 'node:path';
+import zlib from 'node:zlib';
+import type { AddressInfo } from 'node:net';
+import { WebSocketServer, type WebSocket } from 'ws';
+import type { FromServer, ToServer } from '../src/online/protocol';
+import { energyCost } from '../src/online/shared';
+import { Accounts } from './accounts';
+import { handleAdmin, serverLog, type AdminContext } from './admin';
+import { Backups } from './backups';
+import { Energy } from './energy';
+import { Moderation } from './moderation';
+import { Registry, seedRegistry } from './registry';
+import { Shard } from './shardPool';
+import type { Call, ToWorker } from './shardProtocol';
+import type { ToHost, WorldHost } from './worldHost';
+
+const SHARED = process.env.WORLD_RULES !== 'plots';
+const DIST = path.resolve('dist');
+/** Over this many bytes waiting on a player's socket, their vehicles wait. */
+const SLOW_BYTES = 2e6;
+/** How long the cities get to save when the server is stopped. */
+const SHUTDOWN_MS = 25_000;
+
+interface Conn { num: number; ws: WebSocket; shard: Shard; id: string; guest: boolean; energySent: string; slow: boolean }
+
+export interface FrontOptions {
+  /** 0: any free port. */
+  port: number;
+  dataDir: string;
+  energy?: Energy;
+  shutdownMs?: number;
+}
+export interface Front {
+  port: number;
+  registry: Registry;
+  shards: Map<string, Shard>;
+  /** Have every city save, and stop. Resolves with those that did not say they had saved. */
+  shutdown(): Promise<string[]>;
+}
+
+export async function startFront(o: FrontOptions): Promise<Front> {
+  const DATA = path.resolve(o.dataDir);
+  fs.mkdirSync(DATA, { recursive: true });
+  const registry = new Registry(DATA);
+  seedRegistry(registry, DATA);
+  const accounts = new Accounts(path.join(DATA, 'accounts.json'));
+  const energy = o.energy ?? new Energy();
+  /** The bans (the actions and reports are each city's own: see worldHost.ts). */
+  const moderation = new Moderation(DATA);
+  const backups = new Backups(DATA, { files: ['accounts.json'], dir: 'accounts-backups' });
+  backups.take('start');
+
+  const conns = new Map<number, Conn>();
+  let nextConn = 1, stopping = false;
+  /** Players the cities have known, whose ids a new account may take over (see Accounts.signUp). */
+  const known = new Set<string>();
+  const raw = (ws: WebSocket, m: FromServer) => { if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(m)); };
+
+  function sendEnergy(c: Conn, first = false): FromServer | undefined {
+    if (!SHARED) return undefined;
+    const e = energy.of(c.id, c.guest), key = `${e.now}/${e.max}`;
+    if (key === c.energySent && e.next > 0) return undefined;
+    c.energySent = key;
+    const m: FromServer = { type: 'energy', ...e, ...(energy.unlimited ? { unlimited: true } : {}) };
+    if (!first) raw(c.ws, m);
+    return m;
+  }
+
+  const shards = new Map(registry.list().map((entry) => [entry.id, new Shard(entry, DATA, {
+    ready(s, map, players) {
+      registry.setMap(s.id, map);
+      for (const id of players) known.add(id);
+      console.log(`City ${s.id} is up: ${map.name}`);
+    },
+    send(conn, data) {
+      const c = conns.get(conn);
+      if (!c || c.ws.readyState !== c.ws.OPEN) return;
+      if (typeof data === 'string') c.ws.send(data); else c.ws.send(data, { binary: true, compress: false });
+      if (!c.slow && c.ws.bufferedAmount > SLOW_BYTES) { c.slow = true; c.shard.post({ t: 'slow', conn, slow: true }); }
+    },
+    close(conn) { conns.get(conn)?.ws.close(); },
+    refund(id, n) {
+      energy.spend(id, -n);
+      for (const c of conns.values()) if (c.id === id) sendEnergy(c);
+    },
+    lost(s) { for (const c of conns.values()) if (c.shard === s) c.ws.close(); },
+  })] as const));
+  /** The city an address names by ?shard=, or the first. */
+  const shardOf = (url: URL) => shards.get(url.searchParams.get('shard') ?? registry.first!.id);
+  const toAll = (m: ToWorker) => { for (const s of shards.values()) s.post(m); };
+
+  const timers = [
+    setInterval(() => accounts.forgetGuests(), 6 * 3600_000),
+    setInterval(() => backups.take('daily'), 24 * 3600 * 1000),
+    setInterval(() => { for (const c of conns.values()) sendEnergy(c); }, 1000),
+    // A quiet connection (a tab in the background) is kept open with a ping, or the host's proxy would drop it.
+    setInterval(() => { for (const c of conns.values()) if (c.ws.readyState === c.ws.OPEN) c.ws.ping(); }, 25_000),
+    // A player's line has caught up: their vehicles can go again.
+    setInterval(() => { for (const c of conns.values()) if (c.slow && c.ws.bufferedAmount <= SLOW_BYTES) { c.slow = false; c.shard.post({ t: 'slow', conn: c.num, slow: false }); } }, 250),
+  ];
+
+  let filesSent = 0;
+  const zipped = new Map<string, Buffer>();
+  const MIME: Record<string, string> = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.woff2': 'font/woff2', '.svg': 'image/svg+xml', '.png': 'image/png', '.json': 'application/json' };
+  /** POST /api/signup, /api/signin, /api/signout: JSON in, JSON out. (Open to other origins: no cookies are involved.) */
+  function api(req: http.IncomingMessage, res: http.ServerResponse, what: string): void {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+    res.setHeader('Content-Type', 'application/json');
+    if (req.method === 'OPTIONS') { res.end(); return; }
+    if (what === 'cities') { res.end(JSON.stringify(req.method === 'GET' ? registry.cities() : [])); return; }
+    if (req.method !== 'POST') { res.statusCode = 405; res.end('{}'); return; }
+    let body = '';
+    req.on('data', (d) => { body += d; if (body.length > 4096) req.destroy(); });
+    req.on('end', () => {
+      let m: Record<string, unknown>;
+      try { m = JSON.parse(body) as Record<string, unknown>; } catch { res.statusCode = 400; res.end('{}'); return; }
+      const from = String(req.headers['x-forwarded-for'] ?? req.socket.remoteAddress ?? '').split(',')[0].trim();
+      if (what === 'signout') { accounts.signOut(m.token); res.end('{"ok":true}'); return; }
+      // A player from before accounts (an id kept in their browser) can be taken over, once, by the account made in that browser.
+      // A guest: an account made on the spot with no password (accounts.ts). It lives as long as the browser keeps its
+      // session, and is forgotten after a month unused (what it built stays on the map either way).
+      if (moderation.bannedFrom(from)) { res.end(JSON.stringify({ ok: false, error: 'This network is banned from the shared world.' })); return; }
+      if (what === 'upgrade') {
+        const u = accounts.upgrade(m.token, m.name, m.password, from);
+        if (u.ok) {
+          for (const c of conns.values()) if (c.id === u.id) { c.guest = false; c.energySent = ''; sendEnergy(c); }
+          toAll({ t: 'upgraded', id: u.id, name: u.name });
+          console.log(`A guest became ${u.name}`);
+        }
+        res.end(JSON.stringify(u));
+        return;
+      }
+      const r = what === 'guest' ? accounts.guest(from) : what === 'signup'
+        ? accounts.signUp(m.name, m.password, from, m.adopt, (id) => known.has(id))
+        : accounts.signIn(m.name, m.password, from);
+      if (r.ok) { if (what === 'guest') console.log(`New guest: ${r.name}`); if (what === 'signup') console.log(`New account: ${r.name}${r.id === m.adopt ? ' (took over a browser player)' : ''}`); }
+      res.end(JSON.stringify(r));
+    });
+  }
+
+  // ---------------------------------------------------------------- the admin page (see admin.ts): one city at a time, by ?shard=
+  const ask = <T>(url: URL, what: Call, arg?: unknown): Promise<T> => {
+    const s = shardOf(url);
+    return s ? s.call<T>(what, arg) : Promise.reject(new Error('No such city.'));
+  };
+  const nameOf = (id: string) => accounts.nameOf(id) ?? id.slice(0, 8);
+  const admin: AdminContext = {
+    async state(url) {
+      const s = await ask<ReturnType<WorldHost['state']>>(url, 'state', accounts.list());
+      s.server.sent.files = filesSent;
+      return {
+        ...s, world: { ...s.world, accounts: accounts.count }, log: [...serverLog, ...s.log].sort().slice(-300), // (lines start with the time)
+        bans: { ...moderation.bans, accounts: accounts.list().filter((a) => a.banned).map((a) => ({ id: a.id, name: a.name, ...a.banned! })) },
+        cities: [...shards.values()].map((c) => ({ id: c.id, name: c.entry.name, state: c.state })), city: shardOf(url)?.id,
+      };
+    },
+    saveFile: (url) => ask<string>(url, 'saveFile'),
+    /** What is about an account is done here, for every city; what is about a world, by that world. */
+    act(a, url) {
+      const id = String(a.id ?? ''), name = nameOf(id);
+      const close = () => { for (const c of conns.values()) if (c.id === id) c.ws.close(); };
+      switch (a.act) {
+        case 'kick': close(); return `${name} disconnected (they can come straight back).`;
+        case 'reset': { const pw = accounts.resetPassword(id); if (!pw) throw new Error('No such account.'); close(); return `${name}'s new password: ${pw}`; }
+        case 'delete': if (!accounts.remove(id)) throw new Error('No such account.'); close(); return `${name}'s account deleted. What they built is still on the map under their id.`;
+        case 'ban': case 'unban': {
+          const on = a.act === 'ban';
+          if (!accounts.ban(id, on ? String(a.why ?? 'Broke the rules of the shared world.').slice(0, 200) : null)) throw new Error('No such account.');
+          moderation.banPlaces(id, on);
+          if (on) for (const c of conns.values()) if (c.id === id) { raw(c.ws, { type: 'banned', why: String(a.why ?? 'Broke the rules of the shared world.') }); c.ws.close(); }
+          return on ? `${name} is banned, with the addresses and devices they played from.` : `${name} may play again.`;
+        }
+      }
+      return ask<string>(url, 'act', a);
+    },
+  };
+
+  /**
+   * GET /health: 503 until every city has come up or given up, as a server used to be silent until its world had loaded
+   * (a host's health check waits for this), and when none is up. The figures are one city's: ?shard=, or the first.
+   */
+  async function health(url: URL, res: http.ServerResponse): Promise<void> {
+    const list = [...shards.values()], count = (s: Shard) => { let n = 0; for (const c of conns.values()) if (c.shard === s) n++; return n; };
+    const s = shardOf(url);
+    if (!s) { res.statusCode = 404; res.end('{}'); return; }
+    res.statusCode = list.some((c) => c.state === 'loading') || !list.some((c) => c.state === 'ready') ? 503 : 200;
+    const figures = s.state === 'ready' ? await s.call<object>('health', undefined, 5000).catch(() => ({})) : {};
+    res.end(JSON.stringify({ ...figures, players: conns.size, shards: list.map((c) => ({ id: c.id, name: c.entry.name, state: c.state, players: count(c) })) }));
+  }
+
+  const server = http.createServer((req, res) => {
+    const url = new URL(req.url ?? '/', 'http://x');
+    if (handleAdmin(req, res, url, admin)) return;
+    if (url.pathname.startsWith('/api/')) { api(req, res, url.pathname.slice(5)); return; }
+    if (url.pathname === '/debug') {
+      res.setHeader('Content-Type', 'application/json');
+      ask<object>(url, 'debug').then((d) => res.end(JSON.stringify({ ...d, accounts: accounts.count }, null, 1)), (e: unknown) => { res.statusCode = 503; res.end(JSON.stringify({ error: String(e) })); });
+      return;
+    }
+    if (url.pathname === '/health') { void health(url, res); return; }
+    // The page's own addresses (/advanced, a shared spot like /@1200,-340,16z) are the game too.
+    const page = url.pathname === '/' || url.pathname === '/advanced' || url.pathname.startsWith('/@');
+    const file = path.join(DIST, path.normalize(page ? 'index.html' : url.pathname));
+    if (!file.startsWith(DIST) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) { res.statusCode = 404; res.end('Not found'); return; }
+    const ext = path.extname(file);
+    res.setHeader('Content-Type', MIME[ext] ?? 'application/octet-stream');
+    // Files with a fingerprint in their name never change: browsers keep them. The page itself is always asked for again.
+    res.setHeader('Cache-Control', url.pathname.startsWith('/assets/') ? 'public, max-age=31536000, immutable' : 'no-cache');
+    // Text is sent compressed (each file is compressed once, then kept).
+    if (/^\.(html|js|css|svg|json)$/.test(ext) && /\bgzip\b/.test(String(req.headers['accept-encoding'] ?? ''))) {
+      const st = fs.statSync(file), key = `${file}:${st.mtimeMs}`;
+      const z = zipped.get(key) ?? zipped.set(key, zlib.gzipSync(fs.readFileSync(file), { level: 9 })).get(key)!;
+      res.setHeader('Content-Encoding', 'gzip');
+      res.setHeader('Vary', 'Accept-Encoding');
+      filesSent += z.length;
+      res.end(z);
+      return;
+    }
+    filesSent += fs.statSync(file).size;
+    fs.createReadStream(file).pipe(res);
+  });
+  // Text messages (the world, road speeds) are compressed on the wire; the vehicle stream is already as small as it gets.
+  const wss = new WebSocketServer({ server, maxPayload: 1 << 20, perMessageDeflate: { threshold: 512, serverNoContextTakeover: true, clientNoContextTakeover: true } });
+
+  /**
+   * May this command go ahead? Each edit in the shared world takes energy (shared.ts, energyCost), and the shared world
+   * does only so much. Takes the energy if so, and returns how much (the city gives it back if the command fails, so two
+   * commands in a row can't both spend the same points); if not, tells the player why and returns null.
+   */
+  function pay(c: Conn, cmd: unknown): number | null {
+    const cost = SHARED && cmd && typeof cmd === 'object' ? energyCost(cmd as Parameters<typeof energyCost>[0]) : 0;
+    const no = (text: string) => { raw(c.ws, { type: 'result', ok: false, text }); return null; };
+    if (cost === null) return no('The shared world does not do that. Advanced mode (single player) has every tool.');
+    if (cost > 0) {
+      const e = energy.of(c.id, c.guest);
+      if (cost > e.max) return no(`That takes ${cost} energy, more than your bar holds (${e.max}). Build it in parts${c.guest ? ', or sign in for a bigger bar' : ''}.`);
+      if (e.now < cost) { no(`That takes ${cost} energy; you have ${e.now}. One comes back every minute${c.guest ? ' (sign in for a bigger bar)' : ''}.`); sendEnergy(c); return null; }
+      energy.spend(c.id, cost);
+      sendEnergy(c);
+    }
+    return cost;
+  }
+
+  wss.on('connection', (ws, req) => {
+    let c: Conn | null = null;
+    const ip = String(req.headers['x-forwarded-for'] ?? req.socket.remoteAddress ?? '').split(',')[0].trim();
+    // (a socket error, such as a message over the size limit, is that player's problem: unhandled, it ends the server)
+    ws.on('error', (e) => { console.warn(`socket error: ${e.message}`); ws.terminate(); });
+    const shard = shardOf(new URL(req.url ?? '/', 'http://x'));
+    if (!shard) { raw(ws, { type: 'nocity' }); ws.close(); return; }
+    // (down, or the server is stopping: the browser tries again by itself)
+    if (stopping || shard.state === 'down' || shard.state === 'stopped') { ws.close(); return; }
+    ws.on('message', (data) => {
+      let m: ToServer;
+      try { m = JSON.parse(String(data)) as ToServer; } catch { return; }
+      if (!m || typeof m !== 'object' || typeof m.type !== 'string') return; // ('null' parses too)
+      if (m.type === 'hello') {
+        if (c) return;
+        const who = accounts.check(m.token);
+        if (!who) { raw(ws, { type: 'denied' }); ws.close(); return; }
+        const device = typeof m.device === 'string' ? m.device.slice(0, 64) : '';
+        moderation.saw(who.id, ip, device);
+        if (who.banned || moderation.bannedFrom(ip, device)) { raw(ws, { type: 'banned', why: who.banned?.why ?? 'This device or network is banned from the shared world.' }); ws.close(); return; }
+        // (the city may have gone down since this socket opened: nothing would ever answer)
+        if (shard.state !== 'loading' && shard.state !== 'ready') { ws.close(); return; }
+        known.add(who.id);
+        c = { num: nextConn++, ws, shard, id: who.id, guest: who.guest, energySent: '', slow: false };
+        conns.set(c.num, c);
+        shard.post({ t: 'connect', conn: c.num, who: { id: who.id, name: who.name, guest: who.guest }, then: sendEnergy(c, true) });
+        return;
+      }
+      if (!c) return;
+      if (m.type === 'cmd') {
+        const cost = pay(c, m.cmd);
+        if (cost !== null) shard.post({ t: 'msg', conn: c.num, m: { ...m, cost } });
+      } else shard.post({ t: 'msg', conn: c.num, m: m as ToHost });
+    });
+    ws.on('close', () => {
+      if (!c) return;
+      conns.delete(c.num);
+      shard.post({ t: 'gone', conn: c.num });
+    });
+  });
+
+  await new Promise<void>((resolve) => server.listen(o.port, resolve));
+  const port = (server.address() as AddressInfo).port;
+  console.log(`One More Lane server on http://localhost:${port}: ${registry.list().map((e) => e.name).join(', ')}`);
+
+  return {
+    port, registry, shards,
+    async shutdown() {
+      stopping = true;
+      for (const t of timers) clearInterval(t);
+      const list = [...shards.values()];
+      const saved = await Promise.all(list.map((s) => s.stop(o.shutdownMs ?? SHUTDOWN_MS)));
+      const failed = list.filter((_, k) => !saved[k]).map((s) => s.id);
+      if (failed.length) console.error(`Stopped without a save from: ${failed.join(', ')}`);
+      accounts.flush();
+      moderation.save();
+      for (const ws of wss.clients) ws.terminate();
+      await new Promise((resolve) => server.close(resolve));
+      return failed;
+    },
+  };
+}

@@ -17,20 +17,59 @@ Then open `http://localhost:8787` and pick **Play online**. The server also
 serves the game itself, so that one address is all players need.
 
 - `PORT` sets the port (default 8787).
-- `DATA_DIR` sets where the world is saved (default `./data`). The file is
-  `region.json`; delete it to start a fresh region.
-- `WORLD_MAP` picks the map for a new world: `region` (the 10 km region, the
-  default) or `nyc` (New York, 40 km: see "New York, and one world for many
-  players" below). A saved world stays on the map it was made on: to switch
-  a server to New York, move its `region.json` away and start it with
-  `WORLD_MAP=nyc`.
-- `GET /health` reports players online, the map (`map`, its id, and `mapRecord`, the
+- `DATA_DIR` sets where everything is saved (default `./data`): the accounts and
+  bans there, and each city's files in `shards/<id>/` (see "Cities" below).
+- `WORLD_MAP` picks the first city's map on an empty `DATA_DIR`: `nyc` (New York,
+  40 km: see "New York, and one world for many players" below, the default) or
+  `region` (the 10 km region). A saved world stays on the map it was made on.
+- `GET /health` reports players online and every city's state (`shards`), and for
+  one city (`?shard=<id>`, or the first) the map (`map`, its id, and `mapRecord`, the
   whole record: see `src/world/maps.ts`), buildings, vehicles, the
   simulation step, and what a tick costs (`tickMs` smoothed, `tickMaxMs` the
   worst in the last ten seconds, `sendMs` the part spent sending, `syncMs`
-  the rebuild after edits), memory, and bytes sent to each player.
-- `GET /debug` reports what the growth model sees: demand, how much frontage
-  is zoned and free per zone, building counts, utilities. No player ids.
+  the rebuild after edits), memory, and bytes sent to each player. It answers 503
+  until every city has come up or given up.
+- `GET /debug` reports what the growth model sees in one city (`?shard=<id>`, or the
+  first): demand, how much frontage is zoned and free per zone, building counts,
+  utilities. No player ids.
+- `GET /api/cities` lists the cities on the globe: `[{id, name, lon, lat}]`.
+
+## Cities
+
+One server, one port, any number of cities, each with its own map, world and
+simulation. `server/main.ts` starts the **front** (`server/front.ts`), which owns
+the port, the built game, the accounts, the energy bars and the bans; each city is
+a **shard**: a `worker_threads` thread (`server/shardWorker.ts`, managed by
+`server/shardPool.ts`) running one `createWorldHost` (`server/worldHost.ts`). A
+thread each because the map, the water and the terraforming are module globals.
+
+- **The registry**, `DATA_DIR/shards.json` (`server/registry.ts`): id, name, map
+  record, save path, and the file of water outlines for a generated map. A city
+  whose square would overlap another's, or come within 2 km of it on the ground, is
+  refused: square maps in their own flat frames don't tile.
+- **Adding a city:** `node --import tsx scripts/add-city.mts city.json`, then restart.
+  A new city starts empty unless its map's `shared` names a start (`buildStart` in
+  `world/region.ts`).
+- **Files:** `shards/<id>/region.json` (the world), `backups/`, `moderation.json`
+  and `actions.log`. Reports and the action log are the city's; the bans (top-level
+  `moderation.json`) and accounts (`accounts.json`, with its own `accounts-backups/`)
+  are everyone's.
+- **Joining:** the page's `?shard=<id>` goes on the WebSocket (none: the first city).
+  The front checks the token, then relays. A generated map's water comes first, as an
+  `outlines` message, because the browser can't play a map whose water it can't name.
+- **Commands** are paid for at the front (`pay`): it takes the energy, and the city
+  gives it back if the command fails or is undone.
+- **City Hall** is one city at a time (`/cityhall?shard=<id>`, with links between
+  them). Kicks, bans, password resets and deleting an account are the front's, and
+  cover every city. A restore puts back that city's world only, not the accounts.
+- **A thread that stops** takes only its own city down: its players' browsers
+  reconnect, and it is started again (at once after a restore; after a crash with a
+  growing pause). One whose world won't load stays down until the server restarts,
+  and the file is left for a person to look at.
+- **Stopping** (SIGTERM, SIGINT): every city is told to save, and the front waits up to
+  25 seconds for them all before it exits.
+- **From before cities:** a `DATA_DIR/region.json` becomes the first city on the first
+  start, from a copy; the old file and old `backups/` stay where they are, unused.
 
 While developing, run `npm run dev` as well: the game on port 5181 connects to
 a server on port 8787. `?mode=online&name=Ann&server=ws://host:port` skips the
@@ -126,10 +165,11 @@ Serverless and static hosts will not: the simulation has to keep running.
 
 ## Running the server: backups, the admin page, old saves
 
-- **Backups** (`server/backups.ts`): `DATA_DIR/backups/` gets a copy of
-  `region.json` and `accounts.json` every time the server starts (before it
-  touches anything), once a day while it runs, and whenever asked from the
-  admin page. The newest 5 start, 14 daily and 10 manual copies are kept.
+- **Backups** (`server/backups.ts`): each city's `backups/` gets a copy of its
+  `region.json` every time it starts (before it touches anything), once a day
+  while it runs, and whenever asked from the admin page; `accounts-backups/` gets
+  `accounts.json`, on start and once a day. The newest 5 start, 14 daily and 10
+  manual copies are kept.
 - **Old saves** (`migrate` in `src/world/save.ts`): the save file carries a
   format number. An older file is brought up to date step by step when it is
   loaded. A file that cannot be loaded stops the server with a message and is

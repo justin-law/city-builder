@@ -1,0 +1,109 @@
+/**
+ * A shard's thread: one world (worldHost.ts), and a stand-in for each player's socket. The map, the water, the hills and
+ * the terraforming are module globals (world/maps.ts), which is why a world needs a thread of its own.
+ *
+ * It talks only to the front (shardPool.ts), which holds the real sockets. Messages from the front that arrive while the
+ * world is loading simply wait in the port, so a player who joins early is welcomed once it is up.
+ */
+import fs from 'node:fs';
+import path from 'node:path';
+import { parentPort, workerData } from 'node:worker_threads';
+import type { FromServer } from '../src/online/protocol';
+import { registerWater } from '../src/world/maps';
+import { waterFromOutlines, type OutlinesData } from '../src/world/outlines';
+import { Moderation } from './moderation';
+import type { FromWorker, ToWorker, WorkerStart } from './shardProtocol';
+import { createWorldHost, type PlayerSocket } from './worldHost';
+
+const { entry, dataDir } = workerData as WorkerStart;
+const port = parentPort!;
+const post = (m: FromWorker, transfer: ArrayBuffer[] = []) => port.postMessage(m, transfer);
+
+// (in the logs and City Hall, which city said it)
+for (const k of ['log', 'warn', 'error'] as const) {
+  const say = console[k].bind(console);
+  console[k] = (...a: unknown[]) => say(`[${entry.id}]`, ...a);
+}
+
+const dir = path.dirname(path.resolve(dataDir, entry.save));
+fs.mkdirSync(dir, { recursive: true });
+// Before the save is read: a world can't load on a map whose water has no name yet.
+let first: FromServer | undefined;
+if (entry.outlines) {
+  const outlines = JSON.parse(fs.readFileSync(path.resolve(dataDir, entry.outlines), 'utf8')) as OutlinesData;
+  registerWater(entry.map.water, () => waterFromOutlines(entry.map, outlines));
+  first = { type: 'outlines', water: entry.map.water, map: { half: entry.map.half, origin: entry.map.origin, scale: entry.map.scale }, outlines };
+}
+
+const host = createWorldHost({
+  dataDir: dir, map: entry.map, first, moderation: new Moderation(dir),
+  refund: (id, n) => post({ t: 'refund', id, n }),
+});
+
+class Socket implements PlayerSocket {
+  readonly OPEN = 1;
+  readyState = 1;
+  /** The front says when this player's line is backed up. */
+  bufferedAmount = 0;
+  constructor(private readonly conn: number) {}
+  send(data: string | ArrayBuffer): void {
+    if (this.readyState !== 1) return;
+    if (typeof data === 'string') post({ t: 'send', conn: this.conn, data });
+    else post({ t: 'send', conn: this.conn, data }, [data]);
+  }
+  close(): void {
+    post({ t: 'close', conn: this.conn });
+  }
+}
+
+const players = new Map<number, { sock: Socket; c: ReturnType<typeof host.connect> }>();
+
+function answer(what: string, arg: unknown): unknown {
+  switch (what) {
+    case 'state': return host.state(arg as Parameters<typeof host.state>[0]);
+    case 'act': return host.act(arg as Record<string, unknown>);
+    case 'saveFile': return host.saveFile();
+    case 'debug': return host.debug();
+    case 'health': return host.health();
+  }
+  throw new Error(`No such call: ${what}`);
+}
+
+port.on('message', (m: ToWorker) => {
+  switch (m.t) {
+    case 'connect': {
+      const sock = new Socket(m.conn);
+      players.set(m.conn, { sock, c: host.connect(sock, m.who, m.then) });
+      break;
+    }
+    case 'msg': {
+      const p = players.get(m.conn);
+      if (p) host.message(p.c, m.m);
+      break;
+    }
+    case 'gone': {
+      const p = players.get(m.conn);
+      if (!p) break;
+      p.sock.readyState = 3;
+      players.delete(m.conn);
+      host.disconnect(p.c);
+      break;
+    }
+    case 'slow': {
+      const p = players.get(m.conn);
+      if (p) p.sock.bufferedAmount = m.slow ? Infinity : 0;
+      break;
+    }
+    case 'upgraded': host.upgraded(m.id, m.name); break;
+    case 'call':
+      try { post({ t: 'reply', call: m.call, ok: true, value: answer(m.what, m.arg) }); }
+      catch (e) { post({ t: 'reply', call: m.call, ok: false, value: e instanceof Error ? e.message : String(e) }); }
+      break;
+    case 'stop':
+      try { host.save(); post({ t: 'saved', ok: true }); }
+      catch (e) { console.error('Could not save on the way out', e); post({ t: 'saved', ok: false }); }
+      break;
+  }
+});
+
+post({ t: 'ready', map: host.map(), players: host.players() });

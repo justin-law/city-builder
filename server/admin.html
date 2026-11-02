@@ -61,10 +61,13 @@
   <section><h2>Buildings</h2><table id="kinds"></table></section>
   <section class="wide"><h2>Server log</h2><pre id="log"></pre></section>
 </div>
+<div id="cities" style="position:fixed;right:12px;top:8px"></div>
 <div id="note"></div>
 <script>
 const key = new URLSearchParams(location.search).get('key');
-const q = key ? '?key=' + encodeURIComponent(key) : '';
+// (one city at a time: ?shard= picks it, the first by default)
+const shard = new URLSearchParams(location.search).get('shard');
+const q = '?' + new URLSearchParams({ ...(key ? { key } : {}), ...(shard ? { shard } : {}) });
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const money = (n) => (n < 0 ? '-' : '') + '$' + (Math.abs(n) >= 1e6 ? (Math.abs(n) / 1e6).toFixed(2) + 'M' : Math.abs(n) >= 1e4 ? Math.round(Math.abs(n) / 1000) + 'k' : Math.round(Math.abs(n)));
@@ -80,6 +83,8 @@ $('dl').href = '/api/admin/save.json' + q;
 async function load() {
   let s;
   try { s = await (await fetch('/api/admin/state' + q)).json(); } catch { $('server').innerHTML = kv({ Status: 'Not answering' }); return; }
+  if (!s.server) { $('server').innerHTML = kv({ Status: s.error ?? 'Not answering' }); return; }
+  if (s.cities?.length > 1) $('cities').innerHTML = 'City: ' + s.cities.map((c) => c.id === s.city ? `<b>${esc(c.name)}</b>` : `<a href="/cityhall?${new URLSearchParams({ ...(key ? { key } : {}), shard: c.id })}">${esc(c.name)}</a> ${c.state === 'ready' ? '' : `(${esc(c.state)})`}`).join(' · ');
   renderReports(s);
   $('server').innerHTML = kv({ 'Up for': Math.round(s.server.uptime / 60) + ' min', 'Memory': s.server.memoryMb + ' MB', 'Traffic step': s.server.stepMs.toFixed(2) + ' ms', 'Last saved': ago(s.server.savedAt), 'Save format': 'v' + s.server.saveVersion, 'Players online': s.server.online, 'Sent since start': `vehicles ${(s.server.sent.vehicles / 1e6).toFixed(1)} MB · text ${(s.server.sent.text / 1e6).toFixed(1)} MB (before compression) · files ${(s.server.sent.files / 1e6).toFixed(1)} MB`, 'Admin page': s.server.locked ? 'locked with ADMIN_KEY' : 'no ADMIN_KEY: opens only on the server\'s own machine', 'Rules': s.shared ? 'the shared world' : 'plots (WORLD_RULES=plots)' });
   const w = s.world;

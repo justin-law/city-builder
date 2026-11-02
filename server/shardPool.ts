@@ -1,0 +1,123 @@
+/**
+ * The front's side of the shards: one worker thread per city, started from the registry. A thread that dies takes only
+ * its own city down: its players are hung up on (their browsers try again by themselves) and the thread is started again
+ * after a pause, unless its world never came up at all, which a restart would not mend (a save file that won't load is
+ * left for a person to look at, and the other cities carry on).
+ */
+import { Worker } from 'node:worker_threads';
+import type { MapRecord } from '../src/world/maps';
+import type { ShardEntry } from './registry';
+import type { Call, FromWorker, ToWorker, WorkerStart } from './shardProtocol';
+
+export type ShardState = 'loading' | 'ready' | 'down' | 'stopped';
+
+export interface ShardEvents {
+  ready(s: Shard, map: MapRecord, players: string[]): void;
+  send(conn: number, data: string | ArrayBuffer): void;
+  close(conn: number): void;
+  refund(id: string, n: number): void;
+  /** The thread has gone (it may come back): hang up on everyone in this city. */
+  lost(s: Shard): void;
+}
+
+const CALL_MS = 30_000;
+/** How long a city stays down before its thread is started again: doubled for each crash in a row, up to a minute. */
+const RESTART_MS = 1000, RESTART_MAX = 60_000;
+/** A thread up for this long has mended whatever it was: the next crash starts the count again. */
+const STABLE_MS = 10 * 60_000;
+
+export class Shard {
+  state: ShardState = 'loading';
+  private worker!: Worker;
+  private nextCall = 1;
+  private calls = new Map<number, { resolve(v: unknown): void; reject(e: Error): void; timer: ReturnType<typeof setTimeout> }>();
+  private crashes = 0;
+  private readyAt = 0;
+  private restart?: ReturnType<typeof setTimeout>;
+  private onSaved?: (ok: boolean) => void;
+
+  constructor(public entry: ShardEntry, private readonly dataDir: string, private readonly events: ShardEvents) {
+    this.start();
+  }
+
+  get id(): string {
+    return this.entry.id;
+  }
+
+  private start(): void {
+    this.state = 'loading';
+    this.readyAt = 0;
+    // (tsx again for the thread: under `node --import tsx` it would inherit that, but under anything else it would not)
+    this.worker = new Worker(new URL('./shardWorker.ts', import.meta.url), { execArgv: ['--import', 'tsx'], workerData: { entry: this.entry, dataDir: this.dataDir } satisfies WorkerStart });
+    this.worker.on('message', (m: FromWorker) => this.onMessage(m));
+    this.worker.on('error', (e) => console.error(`City ${this.id} failed:`, e));
+    this.worker.on('exit', (code) => this.onExit(code));
+  }
+
+  private onMessage(m: FromWorker): void {
+    switch (m.t) {
+      case 'ready':
+        this.state = 'ready';
+        this.readyAt = Date.now();
+        this.events.ready(this, m.map, m.players);
+        break;
+      case 'send': this.events.send(m.conn, m.data); break;
+      case 'close': this.events.close(m.conn); break;
+      case 'refund': this.events.refund(m.id, m.n); break;
+      case 'reply': {
+        const c = this.calls.get(m.call);
+        if (!c) break;
+        this.calls.delete(m.call);
+        clearTimeout(c.timer);
+        if (m.ok) c.resolve(m.value); else c.reject(new Error(String(m.value)));
+        break;
+      }
+      case 'saved': this.onSaved?.(m.ok); break;
+    }
+  }
+
+  private onExit(code: number): void {
+    for (const c of this.calls.values()) { clearTimeout(c.timer); c.reject(new Error(`City ${this.id} has stopped.`)); }
+    this.calls.clear();
+    if (this.state === 'stopped') return;
+    const cameUp = this.readyAt > 0, upFor = cameUp ? Date.now() - this.readyAt : 0;
+    this.state = 'down';
+    this.events.lost(this);
+    if (!cameUp) { console.error(`City ${this.id} did not come up (exit code ${code}), and stays down until the server is restarted. The other cities carry on.`); return; }
+    if (upFor > STABLE_MS) this.crashes = 0;
+    const wait = Math.min(RESTART_MAX, RESTART_MS * 2 ** this.crashes++);
+    if (code !== 0) console.error(`City ${this.id} stopped (exit code ${code}). Starting it again in ${wait / 1000} s.`);
+    this.restart = setTimeout(() => this.start(), code === 0 ? 0 : wait); // (exit code 0: it meant to, after a restore)
+  }
+
+  post(m: ToWorker): void {
+    if (this.state === 'loading' || this.state === 'ready') this.worker.postMessage(m);
+  }
+
+  /** Ask the world something. */
+  call<T>(what: Call, arg?: unknown, ms = CALL_MS): Promise<T> {
+    if (this.state !== 'loading' && this.state !== 'ready') return Promise.reject(new Error(`City ${this.id} is down.`));
+    return new Promise((resolve, reject) => {
+      const call = this.nextCall++;
+      const timer = setTimeout(() => { this.calls.delete(call); reject(new Error(`City ${this.id} did not answer in time.`)); }, ms);
+      this.calls.set(call, { resolve: resolve as (v: unknown) => void, reject, timer });
+      this.worker.postMessage({ t: 'call', call, what, arg } satisfies ToWorker);
+    });
+  }
+
+  /** Save and stop. Resolves with whether the world said it had saved (false: not within `ms`). */
+  async stop(ms: number): Promise<boolean> {
+    clearTimeout(this.restart);
+    if (this.state !== 'loading' && this.state !== 'ready') { this.state = 'stopped'; return true; } // (down: nothing in memory to save)
+    const wasReady = this.state === 'ready';
+    this.state = 'stopped';
+    // (still loading: the stop waits behind the load, and nothing has changed yet that a save would keep)
+    const saved = await new Promise<boolean>((resolve) => {
+      const timer = setTimeout(() => resolve(!wasReady), ms);
+      this.onSaved = (ok) => { clearTimeout(timer); resolve(ok); };
+      this.worker.postMessage({ t: 'stop' } satisfies ToWorker);
+    });
+    await this.worker.terminate();
+    return saved;
+  }
+}
