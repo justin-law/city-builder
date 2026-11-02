@@ -89,6 +89,7 @@ environment it needs the key; without one it opens only on the server's own mach
 - Hiding flagged work from the public map until reviewed.
 - Heritage costs for wrecking, chunks with two levels of traffic, the timelapse, crews, events, naming roads and
   cities, wardens.
+- World resets (parts of the map going back to default, open to anyone): a future feature, see `docs/WORLD_RESETS.md`.
 
 ## To do: review the page routes and menus
 
