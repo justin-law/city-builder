@@ -111,7 +111,7 @@ export async function startFront(o: FrontOptions): Promise<Front> {
 
   let filesSent = 0;
   const zipped = new Map<string, Buffer>();
-  const MIME: Record<string, string> = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.woff2': 'font/woff2', '.svg': 'image/svg+xml', '.png': 'image/png', '.json': 'application/json' };
+  const MIME: Record<string, string> = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.woff2': 'font/woff2', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.json': 'application/json' };
   /** POST /api/signup, /api/signin, /api/signout: JSON in, JSON out. (Open to other origins: no cookies are involved.) */
   function api(req: http.IncomingMessage, res: http.ServerResponse, what: string): void {
     res.setHeader('Access-Control-Allow-Origin', '*');

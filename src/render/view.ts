@@ -17,6 +17,8 @@ export type Graphics = 'high' | 'medium' | 'low';
 export const GRAPHICS: Graphics[] = ['high', 'medium', 'low'];
 /** Rendered pixels per screen pixel, each way, at Low. */
 const LOW_SCALE = 0.75;
+/** How much further out than the furthest zoom a player must push, without stopping, to leave the map (log of the factor: about seven wheel clicks). */
+const PULL_OUT = Math.log(2.5);
 
 export class View {
   readonly renderer: THREE.WebGLRenderer;
@@ -220,7 +222,17 @@ export class View {
     return { rx: Math.cos(this.yaw), ry: Math.sin(this.yaw), fx: -Math.sin(this.yaw), fy: Math.cos(this.yaw) };
   }
 
+  /** Set to be told when the player keeps zooming out at the furthest zoom there is (see PULL_OUT). */
+  onPullOut?: () => void;
+  private pulled = 0;
+  private pulledAt = 0;
   zoomAt(factor: number, sx: number, sy: number): void {
+    if (this.onPullOut) {
+      const now = performance.now();
+      this.pulled = factor > 1 && this.zoom >= MAP_HALF * 1.05 && now - this.pulledAt < 700 ? this.pulled + Math.log(factor) : 0;
+      this.pulledAt = now;
+      if (this.pulled > PULL_OUT) { this.pulled = 0; this.onPullOut(); return; }
+    }
     const before = this.pick(sx, sy);
     this.zoom = THREE.MathUtils.clamp(this.zoom * factor, 25, MAP_HALF * 1.05);
     this.updateCamera();

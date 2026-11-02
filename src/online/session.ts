@@ -46,6 +46,8 @@ export interface Game {
   quietly(apply: () => void): void;
   /** These buildings only came into view, or left it, with the next change: no scaffolding or dust for them. */
   streamed(arrived: Set<number>, left: Set<number>): void;
+  /** Is the player looking at something else (the globe), so that the city need not be sent? */
+  away?(): boolean;
 }
 
 const stored = (k: string) => { try { return localStorage.getItem(k); } catch { return null; } };
@@ -309,7 +311,7 @@ export async function joinRegion(g: Game): Promise<void> {
     // Tell the server what we are looking at, so it only sends the vehicles here. A tab in the background is
     // looking at nothing: it says so, and the server stops streaming to it (bytes sent are what the server costs).
     const nowhere = { x0: NaN, x1: NaN, y0: NaN, y1: NaN };
-    const look = () => conn.send({ type: 'view', ...(document.hidden ? nowhere : view.groundBounds()) });
+    const look = () => conn.send({ type: 'view', ...(document.hidden || g.away?.() ? nowhere : view.groundBounds()) });
     setInterval(look, 400);
     document.addEventListener('visibilitychange', look);
   });
