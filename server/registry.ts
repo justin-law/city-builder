@@ -2,14 +2,15 @@
  * The cities this server runs: DATA_DIR/shards.json. Each is a shard: one world on one map, simulated in its own
  * thread (shardPool.ts), with its files in DATA_DIR/shards/<id>.
  *
- * Cities must stand apart. Each map is a square in its own flat frame round its own origin (world/geo.ts), and those
+ * Cities may sit edge to edge. Each map is a square in its own flat frame round its own origin (world/geo.ts), and those
  * frames are turned against each other by the convergence of the meridians, so two squares side by side do not tile:
- * corners miss by 65 m at 20 N, 153 m at 40.7 N, 308 m at 60 N and 663 m at 75 N for 40 km squares. A city whose square
- * would overlap another's, or come within MIN_GAP of it, is refused. Maps not on the globe have no place to clash in.
+ * along a seam they overlap a little at one end and leave a wedge at the other. That much overlap is allowed (seamTolerance);
+ * any more is refused. Only borders in latitude and longitude would close the seam. Each city stays a world of its own:
+ * nothing crosses from one to the next. Maps not on the globe have no place to clash in.
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import { fromLocal, greatCircle, toLocal } from '../src/world/geo';
+import { fromLocal, greatCircle, toLocal, type LatLon } from '../src/world/geo';
 import { isMapId, isMapRecord, MAPS, type MapRecord } from '../src/world/maps';
 import type { V2 } from '../src/net/geometry';
 
@@ -24,8 +25,6 @@ export interface ShardEntry {
 }
 
 export const REGISTRY_FILE = 'shards.json';
-/** The closest two cities' squares may come, on the ground, in metres: well over the worst corner mismatch above. */
-export const MIN_GAP = 2000;
 /** (Ids become folder names and URL parameters.) */
 const ID = /^[a-z0-9][a-z0-9-]{0,31}$/;
 
@@ -75,6 +74,39 @@ export function squareGap(a: MapRecord, b: MapRecord): number {
   return gap;
 }
 
+/** How far one square reaches into the other, in metres: 0 if they are apart. */
+export function squareOverlap(a: MapRecord, b: MapRecord): number {
+  if (squareGap(a, b) > 0) return 0;
+  const A = square(a, a), B = square(b, a);
+  let depth = Infinity;
+  // (two convex outlines: the least overlap along any side's normal is how far one must move to clear the other)
+  for (const q of [A, B]) for (let i = 0; i < 4; i++) {
+    const p0 = q[i], p1 = q[(i + 1) % 4], nx = p1.y - p0.y, ny = p0.x - p1.x, L = Math.hypot(nx, ny);
+    const along = (s: V2[]) => s.map((p) => (p.x * nx + p.y * ny) / L);
+    depth = Math.min(depth, Math.min(Math.max(...along(A)), Math.max(...along(B))) - Math.max(Math.min(...along(A)), Math.min(...along(B))));
+  }
+  return Math.max(0, depth);
+}
+
+/**
+ * The overlap that two neighbours flush along a seam can't avoid, in metres: the larger half width (on the ground) times
+ * how far their frames are turned, and a metre for what the flat frames round them are out by.
+ */
+export function seamTolerance(a: MapRecord, b: MapRecord): number {
+  const B = square(b, a), turn = Math.atan2(B[2].x - B[1].x, B[2].y - B[1].y);
+  return Math.max(a.half / a.scale, b.half / b.scale) * Math.abs(Math.sin(turn)) + 1;
+}
+
+export type Side = 'north' | 'south' | 'east' | 'west';
+/**
+ * Where to put the middle of a city so that it sits flush against this side of `a`. `half` and `scale` are the new city's
+ * (the same size as `a` on the ground, by default).
+ */
+export function neighbourOrigin(a: MapRecord, side: Side, half = a.half / a.scale, scale = 1): LatLon {
+  const d = a.half / a.scale + half / scale;
+  return fromLocal(a.origin, { north: { x: 0, y: d }, south: { x: 0, y: -d }, east: { x: d, y: 0 }, west: { x: -d, y: 0 } }[side]);
+}
+
 export class Registry {
   private entries: ShardEntry[] = [];
   private readonly file: string;
@@ -106,8 +138,8 @@ export class Registry {
     if (!e.map.onGlobe) return null;
     for (const o of this.entries) {
       if (!o.map.onGlobe) continue;
-      const gap = squareGap(e.map, o.map);
-      if (gap < MIN_GAP) return `${e.name} is too close to ${o.name}: their squares ${gap === 0 ? 'overlap' : `are only ${Math.round(gap)} m apart`} (they must be at least ${MIN_GAP} m apart).`;
+      const over = squareOverlap(e.map, o.map);
+      if (over > seamTolerance(e.map, o.map)) return `${e.name} is too close to ${o.name}: their squares overlap by ${Math.round(over)} m.`;
     }
     return null;
   }

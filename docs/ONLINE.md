@@ -44,9 +44,13 @@ a **shard**: a `worker_threads` thread (`server/shardWorker.ts`, managed by
 thread each because the map, the water and the terraforming are module globals.
 
 - **The registry**, `DATA_DIR/shards.json` (`server/registry.ts`): id, name, map
-  record, save path, and the file of water outlines for a generated map. A city
-  whose square would overlap another's, or come within 2 km of it on the ground, is
-  refused: square maps in their own flat frames don't tile.
+  record, save path, and the file of water outlines for a generated map. Cities may sit
+  edge to edge (`neighbourOrigin` gives the middle for a flush neighbour). Square maps in
+  their own flat frames don't quite tile, so a seam between east-west neighbours overlaps
+  a little at one end and leaves a wedge at the other: about 108 m each at New York's
+  latitude for 40 km squares, none due north or south. That much overlap is allowed
+  (`seamTolerance`); more is refused. Each city stays a separate world: a player is in
+  one at a time, and roads, traffic and water don't cross a seam.
 - **Adding a city:** `node --import tsx scripts/add-city.mts city.json`, then restart.
   A new city starts empty unless its map's `shared` names a start (`buildStart` in
   `world/region.ts`).

@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { MIN_GAP, Registry, savePath, seedRegistry, squareGap, type ShardEntry } from '../server/registry';
+import { neighbourOrigin, Registry, savePath, seamTolerance, seedRegistry, squareGap, squareOverlap, type ShardEntry } from '../server/registry';
 import { fromLocal } from '../src/world/geo';
 import { MAPS, type MapRecord } from '../src/world/maps';
 
@@ -65,10 +65,54 @@ describe('the registry', () => {
       for (const gap of [500, 5000, 30000]) expect(squareGap(a, at(gap))).toBeGreaterThan(gap - 200); // (a little less: b is turned, and its corner reaches out)
       for (const gap of [500, 5000, 30000]) expect(squareGap(a, at(gap))).toBeLessThan(gap + 1);
       expect(squareGap(a, at(-500))).toBe(0);
-      const r = new Registry(temp());
+    });
+
+    it('takes a city flush against any side of another, at any latitude', () => {
+      for (const lat of [0, 20, 40.7, 60, 75, -40.7]) for (const side of ['north', 'south', 'east', 'west'] as const) {
+        const a = map('a', lat, 10), r = new Registry(temp());
+        r.add(entry(a));
+        const p = neighbourOrigin(a, side);
+        expect(() => r.add(entry(map('b', p.lat, p.lon)))).not.toThrow();
+      }
+    });
+
+    it('fills a row and a column round one city', () => {
+      const a = map('a', 40.7, -74), r = new Registry(temp());
       r.add(entry(a));
-      expect(() => r.add(entry(at(MIN_GAP / 2)))).toThrow(/too close.*apart/);
-      expect(() => r.add(entry(at(MIN_GAP + 500)))).not.toThrow();
+      for (const side of ['north', 'south', 'east', 'west'] as const) {
+        const p = neighbourOrigin(a, side);
+        r.add(entry(map(side, p.lat, p.lon)));
+      }
+      expect(r.list().length).toBe(5);
+    });
+
+    it('fits a neighbour of another size and scale', () => {
+      const r = new Registry(temp());
+      r.add({ id: 'nyc', name: 'New York', map: MAPS.nyc, save: savePath('nyc') });
+      const p = neighbourOrigin(MAPS.nyc, 'east', 6000);
+      expect(() => r.add(entry(map('small', p.lat, p.lon, 6000)))).not.toThrow();
+    });
+
+    it('refuses anything deeper than the seam needs', () => {
+      const a = map('a', 40.7, -74), r = new Registry(temp());
+      r.add(entry(a));
+      const p = neighbourOrigin(a, 'east'), flush = map('b', p.lat, p.lon), allowed = seamTolerance(a, flush);
+      // (the seam's overlap at New York's latitude: about a hundred metres at one end of a 40 km side)
+      expect(squareOverlap(a, flush)).toBeGreaterThan(90);
+      expect(squareOverlap(a, flush)).toBeLessThan(allowed);
+      expect(allowed).toBeLessThan(120);
+      const into = fromLocal(a.origin, { x: 40000 - 100, y: 0 });
+      expect(() => r.add(entry(map('c', into.lat, into.lon)))).toThrow(/too close.*overlap/);
+    });
+
+    it('needs no tolerance due north, where the frames are not turned', () => {
+      const a = map('a', 40.7, -74), p = neighbourOrigin(a, 'north'), b = map('b', p.lat, p.lon);
+      expect(squareOverlap(a, b)).toBeLessThan(1);
+      expect(seamTolerance(a, b)).toBeLessThan(2);
+    });
+
+    it('measures nothing between squares that are apart', () => {
+      expect(squareOverlap(map('a', 35, 139), map('b', -33, 151))).toBe(0);
     });
 
     it('sees the turn of the frames at high latitude', () => {
