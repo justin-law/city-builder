@@ -20,6 +20,7 @@ import { noise, WATER_CELL, type WaterSource } from './water';
 export const NYC_HALF = 20000;
 /** Where the middle of the map is, and how a degree of longitude and latitude maps to the game's metres. */
 const LON0 = -73.97, LAT0 = 40.7, SCALE = 0.8;
+export const NYC_ORIGIN = { lat: LAT0, lon: LON0 }, NYC_SCALE = SCALE;
 const MX = 111320 * Math.cos((LAT0 * Math.PI) / 180) * SCALE, MY = 110950 * SCALE;
 
 /** A point given in longitude and latitude, in the game's metres (x east, y north). */

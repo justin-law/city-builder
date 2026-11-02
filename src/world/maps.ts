@@ -1,8 +1,9 @@
 import { MAP_HALF, setMapHalf } from '../config';
 import type { V2 } from '../net/geometry';
 import { setFoliage } from './foliage';
+import type { LatLon } from './geo';
 import { setHills } from './hills';
-import { fromLonLat, NYC_HALF, NYC_SEA_ENTRIES, nycSharedRoads, nycWater } from './nyc';
+import { fromLonLat, NYC_HALF, NYC_ORIGIN, NYC_SCALE, NYC_SEA_ENTRIES, nycSharedRoads, nycWater } from './nyc';
 import { DOWNTOWN, regionSharedRoads, RINGS, SHARED } from './plots';
 import { regionWater, setWaterSource, type WaterSource } from './water';
 
@@ -14,8 +15,11 @@ import { regionWater, setWaterSource, type WaterSource } from './water';
  *
  *  - **region**: the 10 km region the game started with: a river, lakes and the sea along the east edge.
  *  - **nyc**: New York, 40 km a side (nyc.ts): sixteen times the region, at 0.8 scale.
+ *
+ * A map is a record, plain data that can be saved and sent (MapRecord): any map whose water, shared roads and sea
+ * entries this build has can be played, whether or not its id is listed in MAPS.
  */
-export type MapId = 'region' | 'nyc';
+export type MapId = string;
 
 /**
  * Where ships come in from beyond the map: a point in open water just inside the edge, and the heading
@@ -25,54 +29,87 @@ export type MapId = 'region' | 'nyc';
  */
 export interface SeaEntry { name: string; x: number; y: number; heading: number }
 
-export interface MapInfo {
+/** What a map's record can name: the parts that are code or big data, which every build carries. */
+const WATER: Record<string, () => WaterSource> = { region: regionWater, nyc: nycWater };
+const SHARED_ROADS: Record<string, () => V2[][]> = { region: regionSharedRoads, nyc: nycSharedRoads };
+const SEA: Record<string, () => SeaEntry[]> = {
+  region: () => [-3000, 0, 3000].map((y) => ({ name: 'The open sea', x: MAP_HALF - 40, y, heading: Math.PI })),
+  nyc: () => NYC_SEA_ENTRIES.map((e) => ({ name: e.name, ...fromLonLat(e.lon, e.lat), heading: e.heading })),
+};
+
+export interface MapRecord {
   id: MapId;
   name: string;
+  /** Where the middle of the map is on Earth. */
+  origin: LatLon;
+  /** False for a made-up place: its origin means nothing, and it has no place on the globe. */
+  onGlobe: boolean;
+  /** The map's metres to a real metre. */
+  scale: number;
   /** Half the width of the map, in metres. */
   half: number;
   downtown: V2;
   /** How far from downtown's middle the core and the inner ring reach. */
   rings: { core: number; inner: number };
-  shared: () => V2[][];
-  water: () => WaterSource;
-  seaEntries: () => SeaEntry[];
+  /** Its water, shared roads and sea entries: names in WATER, SHARED_ROADS and SEA above. */
+  water: string;
+  shared: string;
+  sea: string;
 }
 
-export const MAPS: Record<MapId, MapInfo> = {
+export const MAPS: Record<MapId, MapRecord> = {
   region: {
-    id: 'region', name: 'The Region', half: 5000, downtown: { x: -500, y: 0 }, rings: { core: 700, inner: 2000 },
-    shared: regionSharedRoads, water: regionWater,
-    seaEntries: () => [-3000, 0, 3000].map((y) => ({ name: 'The open sea', x: MAP_HALF - 40, y, heading: Math.PI })),
+    id: 'region', name: 'The Region', origin: { lat: 0, lon: 0 }, onGlobe: false, scale: 1,
+    half: 5000, downtown: { x: -500, y: 0 }, rings: { core: 700, inner: 2000 },
+    water: 'region', shared: 'region', sea: 'region',
   },
   nyc: {
     // Downtown is Midtown: the corner of plots nearest Times Square (45th Street and Sixth Avenue).
-    id: 'nyc', name: 'New York', half: NYC_HALF, downtown: { x: -1000, y: 5000 }, rings: { core: 700, inner: 6000 },
-    shared: nycSharedRoads, water: nycWater,
-    seaEntries: () => NYC_SEA_ENTRIES.map((e) => ({ name: e.name, ...fromLonLat(e.lon, e.lat), heading: e.heading })),
+    id: 'nyc', name: 'New York', origin: { ...NYC_ORIGIN }, onGlobe: true, scale: NYC_SCALE,
+    half: NYC_HALF, downtown: { x: -1000, y: 5000 }, rings: { core: 700, inner: 6000 },
+    water: 'nyc', shared: 'nyc', sea: 'nyc',
   },
 };
 
-export const isMapId = (v: unknown): v is MapId => v === 'region' || v === 'nyc';
+export const isMapId = (v: unknown): v is MapId => typeof v === 'string' && Object.hasOwn(MAPS, v);
 
-let current: MapId = 'region';
+/** The biggest map a record may ask for, in metres (grids size themselves by it, and a record can come from a file). */
+const MAX_HALF = 50000;
+const finite = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
+const known = (table: object, v: unknown) => typeof v === 'string' && Object.hasOwn(table, v);
+
+/** Is this a map this build can play? (A record can come from a save file or a server.) */
+export function isMapRecord(v: unknown): v is MapRecord {
+  const m = v as Partial<MapRecord> | null;
+  return !!m && typeof m === 'object' && typeof m.id === 'string' && typeof m.name === 'string' && typeof m.onGlobe === 'boolean'
+    && finite(m.origin?.lat) && finite(m.origin?.lon) && Math.abs(m.origin.lat) <= 90 && Math.abs(m.origin.lon) <= 180
+    && finite(m.scale) && m.scale > 0 && finite(m.half) && m.half > 0 && m.half <= MAX_HALF
+    && finite(m.downtown?.x) && finite(m.downtown?.y) && finite(m.rings?.core) && finite(m.rings?.inner)
+    && known(WATER, m.water) && known(SHARED_ROADS, m.shared) && known(SEA, m.sea);
+}
+
+let current: MapRecord = MAPS.region;
 /** The map being played. */
-export const mapId = (): MapId => current;
+export const mapId = (): MapId => current.id;
+/** The whole record of the map being played. */
+export const currentMap = (): MapRecord => current;
 /** Where ships enter the current map from the open sea (see SeaEntry). */
-export const seaEntries = (): SeaEntry[] => MAPS[current].seaEntries();
+export const seaEntries = (): SeaEntry[] => SEA[current.sea]();
 
 /**
- * Play on another map. Everything sized or shaped by the map follows; terraforming, hills and planting are
- * cleared (a world loaded next brings its own). Returns false if it was the map already.
+ * Play on another map: one listed in MAPS by its id, or any record. Everything sized or shaped by the map follows;
+ * terraforming, hills and planting are cleared (a world loaded next brings its own). Returns false if it was the map already.
  */
-export function setMap(id: MapId): boolean {
-  if (id === current) return false;
-  current = id;
-  const m = MAPS[id];
+export function setMap(map: MapId | MapRecord): boolean {
+  const m = typeof map === 'string' ? MAPS[map] : map;
+  if (!isMapRecord(m)) throw new Error(`This build cannot play that map (${typeof map === 'string' ? map : map?.id}).`);
+  if (m === current || JSON.stringify(m) === JSON.stringify(current)) return false;
+  current = m;
   setMapHalf(m.half);
   Object.assign(DOWNTOWN, m.downtown);
   Object.assign(RINGS, m.rings);
-  SHARED.lines = m.shared();
-  setWaterSource(m.water());
+  SHARED.lines = SHARED_ROADS[m.shared]();
+  setWaterSource(WATER[m.water]());
   setHills([]);
   setFoliage([]);
   return true;
