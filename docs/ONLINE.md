@@ -51,7 +51,10 @@ thread each because the map, the water and the terraforming are module globals.
   left for a continuous world. Each city stays a separate world: a player is in one at a
   time, and roads, traffic and water don't cross a seam.
 - **The grid** (`src/world/grid.ts`): a city on the globe fills one cell, 50 km across on
-  the ground (`half / scale` must be 25000). Rows are bands of latitude 50 km tall, and
+  the ground, at the Earth's own scale (half width 25000, scale 1: land at two scales could
+  never be joined up). New York alone is still 40 km of map at 0.8 until it is migrated
+  (`docs/NYC_SCALE_MIGRATION.md`). A cell is a tile, not a place: a real city falls wherever it falls,
+  and a big one takes as many cells as it covers. Rows are bands of latitude 50 km tall, and
   each is cut into as many equal columns of longitude as fit round the Earth at that
   latitude, up to 80 degrees. New York's middle is row 0, column 0. `nearestCell` gives the
   cell for a place; a city off the grid is refused, with the middle to use instead.

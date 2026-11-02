@@ -5,7 +5,7 @@
  *
  * city.json: { "map": MapRecord, "outlines": { land: [...], water: [...], ... } }. `map.water` is a name of your own for
  * the outlines (world/outlines.ts); leave out `outlines` if the map's water is one every build carries.
- * A city on the globe must fill a cell of the grid (world/grid.ts): off the grid it is refused, with the nearest cell's
+ * A city on the globe must fill a cell of the grid (world/grid.ts), at scale 1 with half width 25000: off the grid it is refused, with the nearest cell's
  * middle to use instead. It isn't moved for you, as its downtown and outlines were made for where it says it is.
  */
 import fs from 'node:fs';

@@ -12,7 +12,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { EARTH_RADIUS, fromLocal, greatCircle, toLocal } from '../src/world/geo';
-import { CELL, nearestCell } from '../src/world/grid';
+import { CELL, CELL_HALF, CELL_SCALE, nearestCell } from '../src/world/grid';
 import { isMapId, isMapRecord, MAPS, type MapRecord } from '../src/world/maps';
 import type { V2 } from '../src/net/geometry';
 
@@ -130,7 +130,9 @@ export class Registry {
     // (Water from an outlines file is registered only in the shard's own thread: here there is only the rest to check.)
     if (!isMapRecord(e.outlines ? { ...e.map, water: 'region' } : e.map)) return `The map of ${e.id} is not one this build can play.`;
     if (!e.map.onGlobe) return null;
-    if (Math.abs((2 * e.map.half) / e.map.scale - CELL) > 1) return `${e.name} must be ${CELL / 1000} km across on the ground, to fill a cell of the grid (twice its half width, over its scale).`;
+    // (New York's world is still 40 km of map at 0.8 until it is moved to the Earth's own scale: see docs/NYC_SCALE_MIGRATION.md)
+    const sized = (e.map.scale === CELL_SCALE && e.map.half === CELL_HALF) || (e.map.id === 'nyc' && e.map.scale === MAPS.nyc.scale && e.map.half === MAPS.nyc.half);
+    if (!sized) return `${e.name} must fill a cell of the grid, ${CELL / 1000} km across on the ground, as every city does: half width ${CELL_HALF}, scale ${CELL_SCALE}.`;
     const c = nearestCell(e.map.origin);
     if (greatCircle(e.map.origin, c) > 1) return `${e.name} is not on the grid: the nearest cell's middle is lat ${c.lat}, lon ${c.lon} (row ${c.row}, column ${c.col}).`;
     for (const o of this.entries) {

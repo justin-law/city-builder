@@ -11,8 +11,8 @@ import { nearestCell } from '../src/world/grid';
 import type { MapRecord } from '../src/world/maps';
 import type { OutlinesData } from '../src/world/outlines';
 
-/** Two small empty cities, each in its own thread, behind one real front on a real port. (Small on the map: a cell of the grid on the ground, at a scale.) */
-const map = (id: string, lat: number, lon: number): MapRecord => ({ id, name: id.toUpperCase(), origin: (({ lat: la, lon: lo }) => ({ lat: la, lon: lo }))(nearestCell({ lat, lon })), onGlobe: true, scale: 0.08, half: 2000, downtown: { x: 0, y: 0 }, rings: { core: 300, inner: 800 }, water: `${id}-water`, shared: 'none', sea: 'none' });
+/** Two empty cities, each in its own thread, behind one real front on a real port. */
+const map = (id: string, lat: number, lon: number): MapRecord => ({ id, name: id.toUpperCase(), origin: (({ lat: la, lon: lo }) => ({ lat: la, lon: lo }))(nearestCell({ lat, lon })), onGlobe: true, scale: 1, half: 25000, downtown: { x: 0, y: 0 }, rings: { core: 300, inner: 800 }, water: `${id}-water`, shared: 'none', sea: 'none' });
 /** Land all over, with a lake in the middle. */
 const land = (m: MapRecord): OutlinesData => {
   const d = 0.4;

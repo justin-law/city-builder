@@ -12,7 +12,7 @@ const temp = () => { const d = fs.mkdtempSync(path.join(os.tmpdir(), 'registry-'
 afterEach(() => { for (const d of dirs.splice(0)) fs.rmSync(d, { recursive: true, force: true }); });
 
 /** A map at exactly this place, on the grid or not. */
-const raw = (id: string, lat: number, lon: number, half = 25000): MapRecord => ({ id, name: id.toUpperCase(), origin: { lat, lon }, onGlobe: true, scale: 1, half, downtown: { x: 0, y: 0 }, rings: { core: 700, inner: 2000 }, water: id, shared: 'none', sea: 'none' });
+const raw = (id: string, lat: number, lon: number, half = 25000, scale = 1): MapRecord => ({ id, name: id.toUpperCase(), origin: { lat, lon }, onGlobe: true, scale, half, downtown: { x: 0, y: 0 }, rings: { core: 700, inner: 2000 }, water: id, shared: 'none', sea: 'none' });
 /** A city in the cell this place falls in. */
 const map = (id: string, lat: number, lon: number): MapRecord => { const c = nearestCell({ lat, lon }); return raw(id, c.lat, c.lon); };
 const inCell = (id: string, row: number, col: number): MapRecord => { const c = cell(row, col); return raw(id, c.lat, c.lon); };
@@ -115,7 +115,12 @@ describe('the registry', () => {
     it('refuses a city that would not fill its cell', () => {
       const r = new Registry(temp()), c = nearestCell({ lat: 48.8566, lon: 2.3522 });
       expect(r.problem(entry(raw('small', c.lat, c.lon, 6000)))).toMatch(/50 km across/);
-      expect(r.problem(entry({ ...raw('scaled', c.lat, c.lon, 20000), scale: 0.8 }))).toBeNull();
+      expect(r.problem(entry(raw('right', c.lat, c.lon)))).toBeNull();
+    });
+
+    it('refuses a city at another scale, even one the right size on the ground', () => {
+      const r = new Registry(temp()), c = nearestCell({ lat: 48.8566, lon: 2.3522 });
+      expect(r.problem(entry(raw('stretched', c.lat, c.lon, 20000, 0.8)))).toMatch(/scale 1/);
     });
 
     it('lets a made-up map go anywhere', () => {
@@ -168,9 +173,9 @@ describe('the registry', () => {
 
   describe('measuring squares', () => {
     it('measures the true gap between neighbours', () => {
-      const a = raw('a', 40.7, -74, 20000);
+      const a = raw('a', 40.7, -74, 20000, 1);
       // b's middle due east of a's, by a's own frame: two half widths and the gap.
-      const at = (gap: number) => { const p = fromLocal(a.origin, { x: 40000 + gap, y: 0 }); return raw('b', p.lat, p.lon, 20000); };
+      const at = (gap: number) => { const p = fromLocal(a.origin, { x: 40000 + gap, y: 0 }); return raw('b', p.lat, p.lon, 20000, 1); };
       for (const gap of [500, 5000, 30000]) expect(squareGap(a, at(gap))).toBeGreaterThan(gap - 200); // (a little less: b is turned, and its corner reaches out)
       for (const gap of [500, 5000, 30000]) expect(squareGap(a, at(gap))).toBeLessThan(gap + 1);
       expect(squareGap(a, at(-500))).toBe(0);
@@ -182,12 +187,12 @@ describe('the registry', () => {
 
     it('sees the turn of the frames at high latitude', () => {
       // At 75 N a's flat square and b's are turned by some degrees: side by side with a small gap, b's corner reaches over.
-      const a = raw('a', 75, 20, 20000), p = fromLocal(a.origin, { x: 40100, y: 0 }), b = raw('b', p.lat, p.lon, 20000);
+      const a = raw('a', 75, 20, 20000, 1), p = fromLocal(a.origin, { x: 40100, y: 0 }), b = raw('b', p.lat, p.lon, 20000, 1);
       expect(squareGap(a, b)).toBeLessThan(100);
     });
 
     it('gives the same answer either way round, and near the far side of the Earth', () => {
-      const a = raw('a', 10, 20, 20000), b = raw('b', 10.3, 20.5, 20000), c = raw('c', -10, -160, 20000);
+      const a = raw('a', 10, 20, 20000, 1), b = raw('b', 10.3, 20.5, 20000, 1), c = raw('c', -10, -160, 20000, 1);
       expect(squareGap(a, b)).toBeCloseTo(squareGap(b, a), -1);
       expect(squareGap(a, c)).toBeGreaterThan(1e7);
     });
@@ -195,7 +200,7 @@ describe('the registry', () => {
     it('takes a map\'s scale into account', () => {
       // New York: 40 km of map at 0.8 is a 50 km square on the ground.
       const nyc = MAPS.nyc, p = fromLocal(nyc.origin, { x: 25000 + 20000 + 500, y: 0 });
-      expect(squareGap(nyc, raw('n', p.lat, p.lon, 20000))).toBeLessThan(600);
+      expect(squareGap(nyc, raw('n', p.lat, p.lon, 20000, 1))).toBeLessThan(600);
     });
   });
 });
