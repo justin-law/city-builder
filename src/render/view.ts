@@ -20,6 +20,8 @@ export const GRAPHICS: Graphics[] = ['high', 'medium', 'low'];
 const LOW_SCALE = 0.75;
 /** A phone or a tablet. */
 const TOUCH = () => matchMedia('(pointer: coarse)').matches;
+/** Street View on a phone: rendered pixels per screen pixel, each way, at most (see View.streetPace). */
+const STREET_STEPS = [1, 1.5, 2];
 
 /** Street View: the eye's field of view (degrees, up and down) and how far it sees (metres). */
 const STREET_FOV = 70, STREET_FAR = 1400;
@@ -126,7 +128,7 @@ export class View {
     this.hostW = this.host.clientWidth; this.hostH = this.host.clientHeight;
     const px = Math.max(1, this.hostW * this.hostH);
     let full = this.graphics === 'high' ? Math.max(1, Math.min(Math.max(2, window.devicePixelRatio || 1), Math.sqrt(9e6 / px))) : this.graphics === 'medium' ? 1 : LOW_SCALE;
-    if (this.street && TOUCH()) full = Math.max(full, streetScale(window.devicePixelRatio, px, this.streetCap)); // (at street level the picture is all close up: never below the level's own)
+    if (this.street && TOUCH()) full = Math.max(full, streetScale(window.devicePixelRatio, px, STREET_STEPS[this.streetStep])); // (at street level the picture is all close up: never below the level's own)
     const k = Math.min(full, [Infinity, 1, LOW_SCALE][this.resLevel]); // (fewer pixels from further out: see setResolutionLevel)
     this.css = 1 / k;
     const w = Math.max(1, Math.round(this.hostW * k)), h = Math.max(1, Math.round(this.hostH * k));
@@ -137,13 +139,23 @@ export class View {
     this.updateCamera();
   }
 
-  /** Street View on a phone: the most rendered pixels per screen pixel. A phone that can't keep up steps it down for the rest of the visit to the page (see streetPace). */
-  private streetCap = 2;
+  /** Street View on a phone: which of STREET_STEPS it is on. It starts on the middle one, and goes on from there as the phone proves itself or falls behind (see FramePace). */
+  private streetStep = 1;
   private pace = new FramePace();
-  /** A frame was drawn, `ms` after the last one came round: in Street View on a phone, step the resolution down if the frames are coming too slowly. */
-  streetPace(ms: number): void {
-    if (!this.street || !TOUCH() || this.streetCap <= 1 || !this.pace.add(ms)) return;
-    this.streetCap = this.streetCap > 1.5 ? 1.5 : 1;
+  private drewAt = 0;
+  private paceFrom = 0;
+  /** In the street on a phone that has shown it has power to spare: main.ts draws the full trees too. */
+  get streetSpare(): boolean { return !!this.street && this.streetStep === STREET_STEPS.length - 1 && TOUCH(); }
+  /** A picture was drawn, `frameMs` after the last frame came round: in Street View on a phone, step the resolution if the frames call for it. */
+  streetPace(frameMs: number): void {
+    const now = performance.now(), drawMs = now - this.drewAt;
+    this.drewAt = now;
+    if (!this.street || now < this.paceFrom || !TOUCH()) return;
+    const step = Math.max(0, Math.min(STREET_STEPS.length - 1, this.streetStep + this.pace.add(frameMs, drawMs)));
+    if (step === this.streetStep) return;
+    this.streetStep = step;
+    this.paceFrom = now + 1000;
+    this.pace.restart();
     this.resize();
   }
 
@@ -252,6 +264,8 @@ export class View {
     this.street = { ...s };
     this.zoom = 25;
     this.target = { x: s.x, y: s.y };
+    this.paceFrom = performance.now() + 1500; // (the first moments build what is round the eye: no measure of the phone)
+    this.pace.restart();
     this.resize(); // (the camera, and on a phone more pixels: see streetScale)
   }
 

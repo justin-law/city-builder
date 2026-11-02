@@ -46,15 +46,37 @@ export function streetScale(devicePixelRatio: number, cssPixels: number, cap: nu
   return Math.min(cap, devicePixelRatio || 1, Math.sqrt(2e6 / Math.max(1, cssPixels)));
 }
 
-/** Watches how long frames take: true when the middle of the last 45 took longer than a steady 25 a second (a hitch or two doesn't count). */
+/**
+ * Watches how long frames take, to say when to draw fewer pixels (-1) or more (1). Down quickly: the middle of the last
+ * 20 frames slower than about 28 a second (so a hitch or two doesn't count, nor a phone holding a steady 30 to save its
+ * battery). Up slowly: 9 in 10 of the last 180 frames drawn at 50 a second or better, and never again after a step down
+ * (so it doesn't flip between the two).
+ */
 export class FramePace {
-  private gaps: number[] = [];
-  add(ms: number): boolean {
-    this.gaps.push(ms);
-    if (this.gaps.length < 45) return false;
-    const middle = [...this.gaps].sort((a, b) => a - b)[22];
-    this.gaps.length = 0;
-    return middle > 40;
+  private frames: number[] = [];
+  private drawn = 0;
+  private quick = 0;
+  private settled = false;
+  /** `frameMs`: since the last frame came round. `drawMs`: since the last picture was drawn (much longer if nothing has been moving: then the fast frames between were empty, and say nothing about speed). */
+  add(frameMs: number, drawMs: number): -1 | 0 | 1 {
+    this.frames.push(frameMs);
+    if (this.frames.length >= 20) {
+      const middle = [...this.frames].sort((a, b) => a - b)[10];
+      this.frames.length = 0;
+      if (middle > 36) { this.settled = true; this.restart(); return -1; }
+    }
+    if (this.settled || drawMs > frameMs + 20) return 0;
+    this.drawn++;
+    if (frameMs <= 20.5) this.quick++;
+    if (this.drawn < 180) return 0;
+    const up = this.quick >= 162;
+    this.drawn = this.quick = 0;
+    return up ? 1 : 0;
+  }
+  /** Start counting afresh (a step taken, or just into the street: what is being built there is no measure of the phone). */
+  restart(): void {
+    this.frames.length = 0;
+    this.drawn = this.quick = 0;
   }
 }
 

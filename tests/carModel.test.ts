@@ -51,8 +51,8 @@ describe('the close-up car', () => {
     expect(tints).toContain([0.78, 0.13, 0.1].join());
   });
 
-  it('is lighter still parked, baked into a lot', () => {
-    expect(parkedCarTris(0).length).toBeLessThan(fineCarTris(0).length * 0.7);
+  it('parked, baked into every lot, costs the map no more than the old model did', () => {
+    for (const k of STYLES) expect(parkedCarTris(k).length).toBeLessThanOrEqual(carTris(k).length);
   });
 });
 
@@ -70,10 +70,30 @@ describe('Street View on a phone', () => {
     expect(closeUpLevel(1000)).toBe(1);
   });
 
-  it('steps down for steadily slow frames, not for a hitch', () => {
-    const fed = (ms: (i: number) => number) => { const p = new FramePace(); let fired = false; for (let i = 0; i < 45; i++) fired = p.add(ms(i)) || fired; return fired; };
-    expect(fed(() => 16)).toBe(false);
-    expect(fed((i) => (i % 5 ? 16 : 400))).toBe(false);
-    expect(fed(() => 60)).toBe(true);
+  /** The steps a pace calls for over `n` frames. */
+  const steps = (p: FramePace, n: number, frame: (i: number) => number, draw = frame) => { const out: number[] = []; for (let i = 0; i < n; i++) { const s = p.add(frame(i), draw(i)); if (s) out.push(s); } return out; };
+
+  it('steps down within 20 frames when they run below about 28 a second, not for a hitch or a steady 30', () => {
+    expect(steps(new FramePace(), 20, () => 45)).toEqual([-1]);
+    expect(steps(new FramePace(), 20, (i) => (i % 5 ? 16 : 400))).toEqual([]);
+    expect(steps(new FramePace(), 200, () => 33.4)).toEqual([]);
+  });
+
+  it('steps up only after 180 frames drawn at 50 a second or better', () => {
+    expect(steps(new FramePace(), 179, () => 16)).toEqual([]);
+    expect(steps(new FramePace(), 180, () => 16)).toEqual([1]);
+    expect(steps(new FramePace(), 400, () => 25)).toEqual([]);
+  });
+
+  it('takes frames with nothing to draw for no measure of speed', () => {
+    expect(steps(new FramePace(), 400, () => 16, () => 300)).toEqual([]);
+    expect(steps(new FramePace(), 180, () => 7, () => 21)).toEqual([1]); // (a 144 Hz screen, drawing about 60 pictures a second)
+  });
+
+  it('never steps back up after a step down', () => {
+    const p = new FramePace();
+    expect(steps(p, 20, () => 45)).toEqual([-1]);
+    expect(steps(p, 2000, () => 16)).toEqual([]);
+    expect(steps(p, 20, () => 45)).toEqual([-1]);
   });
 });
