@@ -110,6 +110,98 @@ Left over from town figures and boundaries (docs/SEAMLESS.md, "Towns"):
 - Commuting across cell borders: each cell runs its own traffic, so a metro stops at the border.
 - Splitting twin towns by distance along roads, not in a straight line.
 
+## To do from recent plans
+
+What the plans of late October and early November have left to build, checked against the code on 2026-11-02
+(`origin/main` a8940ab, and the `global-map` and `globe-view` branches). Nothing here is started unless it says so.
+The plans marked "doc" are private Claude Docs on claude.ai, not files in this repo.
+
+### Directions
+
+- Google Maps-style directions from location A to location B, with a choice of transit modes (walk, car, bus, subway,
+  etc.), showing route and time per mode.
+
+### Global map
+
+Plan: [Global shared world map](https://claude.ai/artifact/PgZfi6ykKz9j2EUUgBrCsX) (doc), with its
+[review](https://claude.ai/artifact/Nf8KxZQb5UD2pztQGDA8id) (doc), whose five-step proof of concept this follows.
+
+- **Started, not on main:** finish the globe (step 3). `globe-view` holds a work-in-progress commit (392525d); the
+  sphere, city dots, fly-to and the cut to a city still need finishing and merging.
+- **Done but not on main:** merge the data-driven map (step 1, 916143c and d547308 on `global-map`). Check that the
+  one-off migrations do nothing on a generated map: `rebuildDowntown` is limited to the region, but
+  `restoreFirstManhattan` and `addMissingServices` run on every start.
+- Shard registry and front process (step 2): `shards.json`, one worker per shard, the front process owning accounts,
+  bans and sockets, every worker saving before a deploy stops it. Check Railway's memory limit first.
+- `/@lat,lon,zoom` links, and zooming out past the map edge to reach the globe (part of step 3).
+- Found a city anywhere (step 4): a button on the globe, an overlap and spacing check, a default city size, water from
+  a coarse coastline dataset (Natural Earth).
+- Move New York to its real place at 1:1 (step 5, last): an offline job over the save file, with a backup.
+- Later, after the proof of concept: elevation data, pre-generated terrain, parking idle cities, panning and edits
+  across borders, tiles on a CDN, Postgres, a real directory.
+
+### Desktop banner ads
+
+Plan: [Desktop banner ad monetization plan](https://claude.ai/artifact/VWoDjbfLQHrgz9rpKmvgx5) (doc). None of it is
+built. Under $1 a month at today's traffic, so only the groundwork is for now; phones get no ads.
+
+- Groundwork: a custom domain on Railway; a `public/` folder with About and How to play pages, a privacy policy and a
+  placeholder `ads.txt`; `.txt` in the server's `MIME` table; an `ADS=off|start|all` switch, off by default; a count of
+  daily players.
+- At about 100 daily players: apply to AdSense with the tag on the start screen only, and set up its consent message.
+- Start-screen ad on desktop, watched for two weeks.
+- At about 1,000 daily players: the in-game 300×250 rectangle for half of players, then everyone if it costs no more
+  than 1 ms of main thread and return rates hold.
+
+### World resets and saved views
+
+Plans: [`docs/WORLD_RESETS.md`](WORLD_RESETS.md) and
+[World resets and saved views](https://claude.ai/artifact/5RF3fTBKnt9ZUuMeTxY4pJ) (doc). The camera button, photo pins
+and going back to a photo's view are in (dcf3a64). The reset rule and its other open questions are still Justin's to
+decide.
+
+- Manual resets from City Hall: "Reset this square" with a preview and a `before-reset` backup; cut roads at the edge,
+  take out transit stops, put the terrain back.
+- Automatic resets: the chosen rule, the warning outline and messages, the Fresh land mark, protected squares.
+- Time capsules: a read-only copy of a 1 km square, with Then / Now and Street View inside, kept at each reset.
+- Saved views with numbers: area stats at the moment of saving and a then/now card (photos have no stats).
+- Photo extras: a caption strip with the place, date and builder; a 2x size for desktop.
+
+### Manhattan gridlock
+
+Source: project thread "Diagnose Manhattan gridlock online" (2026-11-02), no plan file. Already in: changing between
+lines (a8940ab) and 12 lines a player (ec531b6).
+
+- Make riders prefer the subway more. `METRO.bias` is still 1.0. In a sandbox test, treating a subway trip as costing
+  half the drive took rush-hour cars from 5,285 to 2,302 and speed from 27 to 36 km/h, with 42 subway lines.
+- Bus lanes, or a jam bonus, so buses don't sit in car traffic and block lanes at stops; reconsider the 450 m walk
+  (`WALK`) at each end of a bus trip.
+- Find out why the Traffic layer showed downtown green while `/debug` said 12 km/h (live server, 2026-11-02).
+- Low priority, likely won't do, since demand stays at 1 on purpose: count carless households as workers in residential
+  demand; let a city-wide jam stop growth (no new homes below 15 km/h).
+
+### Transit seats
+
+Source: transit line findings in the project thread (2026-11-02), no plan file. Already in: carless riders and the
+busiest-hour figure (a8aa51b), transfers (a8940ab).
+
+- Too many seats for the people simulated: Manhattan has about 544,000 train seats (604 trains of 900) for about
+  45,700 people, and the middle line peaks at 3.5%. Run fewer trains on the map, or count each person as several
+  riders. Lowering `METRO.cap` alone mostly changes the percentage.
+- Find out why five of Manhattan's lines carry nobody.
+- Profile the rebuild and the slowdown at high line counts (`makeLine` is the likely cause), and add a world-wide limit,
+  ideally on vehicles: 120 added lines did not finish a test run, and nothing limits the world's total.
+- Decide whether a trip with a change should pay both line owners in the shared world; the town's own books charge one fare.
+
+### Online build costs
+
+Plan: [Online build costs](https://claude.ai/artifact/B3Ux95aczatmbj7gfHJZt7) (doc). Energy is off for now, so this
+needs `ENERGY=on`.
+
+- Price zoning in energy, based on how many people a zone adds and how much road and transit capacity is left nearby.
+- Towers stay allowed everywhere, but are cheap only near subways and good avenues.
+- Phase 2: give each city food and green-space needs, so farms and parks are worth building.
+
 ## Findings from earlier milestones
 
 
