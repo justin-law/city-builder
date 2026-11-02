@@ -3,7 +3,7 @@ import type { LatLon } from '../world/geo';
 import type { GlobeCity } from './cityIndex';
 import earth2048 from './earth-2048.jpg';
 import earth4096 from './earth-4096.jpg';
-import { dotPx, fitAlt, flyMs, flyPose, fromSphere, onNearSide, pickTarget, radPerPixel, toSphere, type Pose, type Target, type Vec3 } from './globeMath';
+import { DOT_PX, fitAlt, flyMs, flyPose, fromSphere, onNearSide, pickTarget, radPerPixel, toSphere, type Pose, type Target, type Vec3 } from './globeMath';
 
 const FOV = 40;
 /** The lowest the player can take the camera, in Earth radii (the picture is too soft below this). */
@@ -144,7 +144,7 @@ export class GlobeView {
     const gold = new THREE.Color().setRGB(1, 0.77, 0.24, THREE.LinearSRGBColorSpace), here = new THREE.Color().setRGB(0.25, 0.61, 1, THREE.LinearSRGBColorSpace), c = new THREE.Color();
     o.cities.forEach((city, i) => {
       pos.set(toSphere(city.origin, 1.003), i * 3);
-      size[i] = dotPx(city.population);
+      size[i] = DOT_PX;
       (city.id === o.current ? here : gold).toArray(color, i * 3);
       rim[i] = 1;
     });
@@ -168,8 +168,8 @@ export class GlobeView {
     this.scene.add(dots);
     this.disposables.push(sphere, mat, airGeo, air, dotGeo, dotMat);
 
-    // Names: the biggest places, as buttons the keyboard can reach (a pointer goes through them to the canvas: see onUp).
-    [...o.cities].sort((a, b) => b.population - a.population).slice(0, MAX_LABELS).forEach((city) => {
+    // Names: the first places on the list, as buttons the keyboard can reach (a pointer goes through them to the canvas: see onUp).
+    o.cities.slice(0, MAX_LABELS).forEach((city) => {
       const el = document.createElement('button');
       el.type = 'button';
       el.className = `gl-label${city.id === o.current ? ' here' : ''}`;

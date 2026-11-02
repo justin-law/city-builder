@@ -1,30 +1,50 @@
-import { MAPS, type MapRecord } from '../world/maps';
+import type { MapRecord } from '../world/maps';
 
-/**
- * A dot on the globe: a map's id, name and place on Earth (as in its MapRecord), how big it is, and who serves it.
- * `half` and `scale` are the record's, when known. No `url`: the server this page is already talking to.
- */
-export interface GlobeCity extends Pick<MapRecord, 'id' | 'name' | 'origin'>, Partial<Pick<MapRecord, 'half' | 'scale'>> {
-  population: number;
-  /** The WebSocket address of the server that holds this city (the same as ?server=). */
-  url?: string;
+/** A dot on the globe: a city on this server (its id is the shard's, as in ?shard=), and its place on Earth. */
+export type GlobeCity = Pick<MapRecord, 'id' | 'name' | 'origin'>;
+
+/** The cities on the globe; `problem` is what to tell the player if that's none, or none could be had. */
+export interface CityList {
+  cities: GlobeCity[];
+  problem?: string;
 }
 
-/** How many people live in the maps this build has (not in a map's record yet). */
-const POPULATION: Record<string, number> = { nyc: 8_800_000 };
+/** How long the list may take before the globe opens without it. */
+const LIST_MS = 8000;
 
-/** Places with no map or server yet, to show what the globe will hold. */
-const STUB: GlobeCity[] = [
-  { id: 'london', name: 'London', origin: { lat: 51.507, lon: -0.128 }, population: 8_900_000 },
-  { id: 'tokyo', name: 'Tokyo', origin: { lat: 35.68, lon: 139.77 }, population: 14_000_000 },
-  { id: 'sao-paulo', name: 'São Paulo', origin: { lat: -23.55, lon: -46.63 }, population: 11_400_000 },
-  { id: 'sydney', name: 'Sydney', origin: { lat: -33.87, lon: 151.21 }, population: 5_300_000 },
-];
+/** GET /api/cities as dots: [{id, name, lon, lat}] (the server leaves out maps with no place on Earth). Anything else is skipped. */
+export function parseCities(data: unknown): GlobeCity[] {
+  if (!Array.isArray(data)) return [];
+  const cities: GlobeCity[] = [];
+  for (const c of data as Record<string, unknown>[]) {
+    if (typeof c?.id !== 'string' || typeof c.name !== 'string' || typeof c.lat !== 'number' || typeof c.lon !== 'number') continue;
+    if (Math.abs(c.lat) > 90 || Math.abs(c.lon) > 180) continue;
+    cities.push({ id: c.id, name: c.name, origin: { lat: c.lat, lon: c.lon } });
+  }
+  return cities;
+}
 
-/** The cities on the globe. */
-export async function loadCities(): Promise<GlobeCity[]> {
-  // TODO(multi-city server): fetch the real list here, e.g. (await fetch('/api/cities')).json(). Until then every city is this server's world.
-  // (a made-up map, like The Region, has no place on the globe)
-  const maps = Object.values(MAPS).filter((m) => m.onGlobe).map((m): GlobeCity => ({ id: m.id, name: m.name, origin: m.origin, half: m.half, scale: m.scale, population: POPULATION[m.id] ?? 100_000 }));
-  return [...maps, ...STUB];
+/** The cities on the server at `api` ('': the one that served this page). Never rejects: the globe works without them. */
+export async function loadCities(api = '', get: typeof fetch = fetch): Promise<CityList> {
+  const stop = new AbortController(), timer = setTimeout(() => stop.abort(), LIST_MS);
+  try {
+    const res = await get(`${api}/api/cities`, { signal: stop.signal });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const cities = parseCities(await res.json());
+    return cities.length ? { cities } : { cities, problem: 'No cities on the globe yet.' };
+  } catch (err) {
+    console.warn('No list of cities:', err);
+    return { cities: [], problem: "Can't get the list of cities just now." };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** The address of a city, from the page's own (keeping ?server= and ?name=): `globe=land` asks for the arrival over it. */
+export function cityHref(href: string, id: string): string {
+  const u = new URL(href);
+  u.pathname = u.pathname.startsWith('/@') ? '/' : u.pathname; // (a shared spot is a place in the city being left)
+  u.searchParams.set('shard', id);
+  u.searchParams.set('globe', 'land');
+  return u.href;
 }

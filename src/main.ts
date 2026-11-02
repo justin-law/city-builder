@@ -59,11 +59,11 @@ import { buildOldCity } from './world/oldCity';
 import { addMissingServices, buildNYC, buildRegion, DOWNTOWN, DOWNTOWN_DESIGN, rebuildDowntown, restoreFirstManhattan } from './world/region';
 import { currentMap, mapId, setMap } from './world/maps';
 import { fromLocal } from './world/geo';
-import type { GlobeCity } from './globe/cityIndex';
+import { cityHref, type GlobeCity } from './globe/cityIndex';
 import type { GlobeHooks, GlobeScreen } from './globe/globeScreen';
 import { buildPlotOverlay } from './render/plotMesh';
 import { buildPollutionOverlay } from './render/pollutionMesh';
-import { joinRegion } from './online/session';
+import { apiOf, joinRegion, serverUrl } from './online/session';
 import { spotFromUrl } from './ui/sharedShell';
 import './shared.css';
 import { Career } from './world/career';
@@ -849,27 +849,36 @@ if (ADVANCED && !slot && !params.has('mode') && !params.has('blank')) {
   if (choice.slot) slot = choice.slot; else { mode = choice.mode ?? 'sandbox'; scenario = choice.scenario ?? null; onNewYork = choice.map === 'nyc'; }
 }
 // ---- the globe (src/globe): loaded only when it is asked for. ?globe opens the page on the Earth: pick a city, and the
-// camera flies there, then the existing way in below connects (to the city's server, if the list names one).
+// camera flies there, then the existing way in below connects to it. The map, the water and the world are this page's
+// for good (a city per page), so from the street the way to another city is to reload: ?shard=<id>&globe=land goes on
+// from the same flight. Once the page is in a city ?globe no longer opens the Earth, so a refresh stays where it is.
 let globe: GlobeScreen | null = null;
 const globeHooks = (): GlobeHooks => ({
   street: { get zoom() { return view.zoom; }, set zoom(z) { view.zoom = z; }, updateCamera: () => view.updateCamera(), invalidate: () => view.invalidate() },
-  whereAmI: () => { const m = currentMap(); return m.onGlobe ? { at: fromLocal(m.origin, view.target, m.scale), id: m.id } : null; },
+  whereAmI: () => { const m = currentMap(); return m.onGlobe ? { at: fromLocal(m.origin, view.target, m.scale), id: params.get('shard') ?? m.id } : null; },
   goTo: (city) => {
-    if (city.url) { location.assign(`/?server=${encodeURIComponent(city.url)}`); return; }
-    view.target = { ...DOWNTOWN };
-    view.zoom = 330;
-    if (city.id !== mapId()) hud.onMessage(`${city.name} has no server of its own yet: this is ${currentMap().name}.`);
+    window.addEventListener('pageshow', (e) => { if (e.persisted) location.reload(); }); // (the browser's Back, to a page left hovering over a city)
+    location.assign(cityHref(location.href, city.id));
   },
+  api: apiOf(serverUrl(params)),
 });
 const openGlobe = async () => {
   globe ??= new (await import('./globe/globeScreen')).GlobeScreen(globeHooks());
   await globe.open();
 };
 let landing: GlobeCity | null = null;
-if (mode === 'online' && params.has('globe')) {
+const arriving = params.get('globe') === 'land' ? params.get('shard') : null;
+if (mode === 'online' && params.has('globe') && (arriving || !params.has('shard'))) {
   globe = new (await import('./globe/globeScreen')).GlobeScreen(globeHooks());
-  landing = await globe.chooseAtBoot();
-  if (landing?.url) params.set('server', landing.url);
+  landing = arriving ? await globe.arriveAtBoot(arriving) : await globe.chooseAtBoot();
+  if (landing) params.set('shard', landing.id);
+}
+if (params.has('globe') && (arriving || landing)) {
+  // (what a refresh comes back to: this city, with no flight)
+  const u = new URL(location.href);
+  u.searchParams.set('shard', params.get('shard')!);
+  u.searchParams.set('globe', '');
+  try { window.history.replaceState(null, '', u); } catch { /* (a sandboxed page) */ }
 }
 await showLoading(mode === 'online' ? 'Joining the region…' : slot ? 'Loading your city…' : onNewYork && playsOnNewYork(mode, scenario) ? 'Building Manhattan street by street… (half a minute or more)' : mode === 'blank' ? 'Clearing the land…' : 'Building the city…');
 if (mode === 'online') {
@@ -1154,9 +1163,6 @@ if (sharedWorld) {
   document.querySelector('#sw .sw-globe')?.addEventListener('click', () => void openGlobe());
   if (params.has('globe')) view.onPullOut = () => void openGlobe();
 }
-if (landing && globe) {
-  if (landing.id !== mapId() && !landing.url) hud.onMessage(`${landing.name} has no server of its own yet: this is ${currentMap().name}.`);
-  void globe.land();
-}
+if (landing && globe) void globe.land();
 
 Object.assign(window, { game: { world, view, terrainChanged, tools, cars, buses, trucks, water, waterMesh, hillMesh, drawPlots, drawZones, rebuilt, roads, lots, worker, hud, signals, trees, demolitions, constructions, minimap, daylight, streetlights, life, freight, globe: () => globe } });

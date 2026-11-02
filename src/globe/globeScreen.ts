@@ -1,6 +1,6 @@
 import './globe.css';
 import type { LatLon } from '../world/geo';
-import { loadCities, type GlobeCity } from './cityIndex';
+import { loadCities, type CityList, type GlobeCity } from './cityIndex';
 import { GlobeView } from './globeView';
 
 /** How high above a city the flight ends and the picture hands over to the street, in Earth radii. */
@@ -16,8 +16,10 @@ export interface GlobeHooks {
   whereAmI(): { at: LatLon; id: string } | null;
   /** The camera's distance from the ground, for easing the street in (View.zoom). */
   street: { zoom: number; updateCamera(): void; invalidate(): void };
-  /** Tapped a city while playing: go there (no city's own server yet: says so). */
+  /** Tapped another city while playing: leave for it (the page reloads, and arrives by arriveAtBoot). */
   goTo(city: GlobeCity): void;
+  /** Where the server's /api is ('': this page's). */
+  api: string;
 }
 
 const frame = () => new Promise<number>((r) => requestAnimationFrame(r));
@@ -44,26 +46,35 @@ export class GlobeScreen {
 
   constructor(private hooks: GlobeHooks) {}
 
-  private async build(center: LatLon, alt: number | undefined, current: string | undefined): Promise<GlobeView> {
+  private build(list: CityList, center: LatLon, alt: number | undefined, current: string | undefined): GlobeView {
     const host = document.createElement('div');
     host.id = 'globe';
     document.body.appendChild(host);
     this.host = host;
-    const cities = await loadCities();
-    this.view = new GlobeView(host, { cities, current, center, alt, onPick: (c) => this.pick?.(c) });
+    this.view = new GlobeView(host, { cities: list.cities, current, center, alt, onPick: (c) => this.pick?.(c) });
     window.addEventListener('keydown', this.keys, true);
     return this.view;
+  }
+
+  /** "Pick a city", or why there is nothing to pick. */
+  private prompt(list: CityList): void {
+    if (!list.problem) { this.host!.classList.add('hint'); return; }
+    const note = document.createElement('div');
+    note.className = 'gl-note';
+    note.textContent = list.problem;
+    this.host!.appendChild(note);
   }
 
   /**
    * ?globe: the page opens on the Earth, over the loading screen. Resolves with the city chosen, once the camera is
    * hovering over it and the loading screen (Joining, or the sign-in form) has come up over the globe. Null: no
-   * WebGL for a second context, so no globe.
+   * WebGL for a second context, so no globe; or no cities to pick, and the player went on in.
    */
   async chooseAtBoot(): Promise<GlobeCity | null> {
     let view: GlobeView;
+    const list = await loadCities(this.hooks.api);
     try {
-      view = await this.build({ lat: 30, lon: -40 }, undefined, undefined);
+      view = this.build(list, { lat: 30, lon: -40 }, undefined, undefined);
       await view.ready;
     } catch (err) {
       console.warn('No globe:', err);
@@ -71,15 +82,51 @@ export class GlobeScreen {
       return null;
     }
     this.covering = true;
-    this.host!.classList.add('hint');
-    const city = await new Promise<GlobeCity>((r) => { this.pick = r; });
+    this.prompt(list);
+    const city = await new Promise<GlobeCity | null>((r) => {
+      this.pick = r;
+      if (!list.problem) return;
+      // (nothing to tap: the server's first city is still there to go to)
+      const on = document.createElement('button');
+      on.type = 'button';
+      on.className = 'gl-back';
+      on.textContent = 'Go to the city ›';
+      on.addEventListener('click', () => r(null));
+      this.host!.appendChild(on);
+    });
+    if (!city) { this.destroy(); return null; }
     this.pick = null;
     this.host!.classList.remove('hint');
     view.locked = true;
     await view.flyTo(city.origin, HOVER);
+    this.underBoot();
+    return city;
+  }
+
+  /**
+   * ?shard=<id>&globe=land: this page was opened by tapping that city on the globe, on the page before. Goes on from
+   * there: hovering over the city, with the loading screen over it. Null: no such place to hover over, so no globe.
+   */
+  async arriveAtBoot(id: string): Promise<GlobeCity | null> {
+    const list = await loadCities(this.hooks.api), city = list.cities.find((c) => c.id === id);
+    if (!city) return null;
+    try {
+      const view = this.build(list, city.origin, HOVER, id);
+      view.locked = true;
+      await view.ready;
+    } catch (err) {
+      console.warn('No globe:', err);
+      this.destroy();
+      return null;
+    }
+    this.covering = true;
+    this.underBoot();
+    return city;
+  }
+
+  private underBoot(): void {
     this.host!.classList.add('under-boot');
     document.getElementById('boot')?.classList.add('over-globe');
-    return city;
   }
 
   /** The city is ready under the globe: hand over to it. (The street has to have drawn before the globe starts to go.) */
@@ -96,8 +143,9 @@ export class GlobeScreen {
     this.busy = true;
     const was = this.hooks.whereAmI(), center = was?.at ?? { lat: 30, lon: -40 };
     let view: GlobeView;
+    const list = await loadCities(this.hooks.api);
     try {
-      view = await this.build(center, HOVER, was?.id);
+      view = this.build(list, center, HOVER, was?.id);
       await view.ready;
     } catch (err) {
       console.warn('No globe:', err);
@@ -122,7 +170,7 @@ export class GlobeScreen {
     close.className = 'gl-back';
     close.textContent = '‹ Back to the city';
     host.appendChild(close);
-    host.classList.add('hint');
+    this.prompt(list);
     this.busy = false;
 
     const leave = async (to: LatLon) => {
@@ -130,6 +178,7 @@ export class GlobeScreen {
       this.busy = true;
       view.locked = true;
       close.remove();
+      host.querySelector('.gl-note')?.remove();
       host.classList.remove('hint');
       await view.flyTo(to, HOVER);
     };
@@ -140,11 +189,8 @@ export class GlobeScreen {
     this.back = () => void backHome();
     close.addEventListener('click', this.back);
     this.pick = (city) => {
-      if (city.id === was?.id && !city.url) { this.back?.(); return; }
-      void leave(city.origin).then(async () => {
-        this.hooks.goTo(city);
-        await this.land();
-      });
+      if (city.id === was?.id) { this.back?.(); return; } // (already here: no reload)
+      void leave(city.origin).then(() => this.hooks.goTo(city));
     };
   }
 

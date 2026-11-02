@@ -1,8 +1,7 @@
-import { describe, expect, it } from 'vitest';
-import { dot, dotPx, ease, fitAlt, flyMs, flyPose, fromSphere, onNearSide, pickTarget, radPerPixel, slerp, toSphere, type Pose, type Vec3 } from '../src/globe/globeMath';
-import { loadCities } from '../src/globe/cityIndex';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { dot, ease, fitAlt, flyMs, flyPose, fromSphere, onNearSide, pickTarget, radPerPixel, slerp, toSphere, type Pose, type Vec3 } from '../src/globe/globeMath';
+import { cityHref, loadCities, parseCities } from '../src/globe/cityIndex';
 import { greatCircle, EARTH_RADIUS } from '../src/world/geo';
-import { MAPS } from '../src/world/maps';
 
 const NY = { lat: 40.7, lon: -73.97 }, TOKYO = { lat: 35.68, lon: 139.77 }, LONDON = { lat: 51.507, lon: -0.128 };
 const len = (v: Vec3) => Math.hypot(v[0], v[1], v[2]);
@@ -148,12 +147,6 @@ describe('the screen', () => {
     expect(radPerPixel(1, 40, 800) * 800).toBeCloseTo(2 * Math.tan((20 * Math.PI) / 180), 9);
   });
 
-  it('sizes dots by population, within limits', () => {
-    expect(dotPx(14_000_000)).toBeGreaterThan(dotPx(1_000_000));
-    expect(dotPx(10)).toBe(6);
-    expect(dotPx(1e12)).toBe(14);
-  });
-
   it('picks the nearest dot in reach, ignores the far side, and counts a tap on a name', () => {
     const dots = [{ x: 100, y: 100, labelW: 60 }, null, { x: 130, y: 100 }];
     expect(pickTarget(dots, 104, 100, 30)).toBe(0);
@@ -164,19 +157,48 @@ describe('the screen', () => {
   });
 });
 
-describe('the stub city list', () => {
-  it('has New York, from its map record, and every city has a place and a size', async () => {
-    const list = await loadCities();
-    expect(list.length).toBeGreaterThanOrEqual(4);
-    const ny = list.find((c) => c.id === 'nyc')!;
-    expect(ny.origin).toEqual(MAPS.nyc.origin);
-    expect(ny.half).toBe(MAPS.nyc.half);
-    for (const c of list) {
-      expect(Math.abs(c.origin.lat)).toBeLessThanOrEqual(90);
-      expect(Math.abs(c.origin.lon)).toBeLessThanOrEqual(180);
-      expect(c.population).toBeGreaterThan(0);
+describe('the list of cities', () => {
+  const reply = (body: unknown, status = 200) => (async () => new Response(JSON.stringify(body), { status })) as typeof fetch;
+  const quiet = vi.spyOn(console, 'warn');
+  beforeEach(() => { quiet.mockImplementation(() => {}); });
+
+  it('turns /api/cities into dots', async () => {
+    const list = await loadCities('', reply([{ id: 'nyc', name: 'New York', lon: -73.97, lat: 40.7 }, { id: 'london', name: 'London', lon: -0.128, lat: 51.507 }]));
+    expect(list.problem).toBeUndefined();
+    expect(list.cities).toEqual([{ id: 'nyc', name: 'New York', origin: { lat: 40.7, lon: -73.97 } }, { id: 'london', name: 'London', origin: { lat: 51.507, lon: -0.128 } }]);
+  });
+
+  it('asks the server it is given, or this page', async () => {
+    const asked: string[] = [];
+    const get = (async (u: string) => { asked.push(u); return new Response('[]'); }) as typeof fetch;
+    await loadCities('', get);
+    await loadCities('http://localhost:8787', get);
+    expect(asked).toEqual(['/api/cities', 'http://localhost:8787/api/cities']);
+  });
+
+  it('says so when there are none', async () => {
+    const list = await loadCities('', reply([]));
+    expect(list.cities).toEqual([]);
+    expect(list.problem).toBeTruthy();
+  });
+
+  it('says so when the list cannot be had, and does not throw', async () => {
+    for (const get of [reply({}, 500), (async () => new Response('<html>')) as typeof fetch, (async () => { throw new TypeError('Failed to fetch'); }) as typeof fetch]) {
+      const list = await loadCities('', get);
+      expect(list.cities).toEqual([]);
+      expect(list.problem).toBeTruthy();
     }
-    expect(new Set(list.map((c) => c.id)).size).toBe(list.length);
-    expect(list.some((c) => c.id === 'region')).toBe(false); // (a made-up place: MAPS.region.onGlobe is false)
+  });
+
+  it('skips what is not a city', () => {
+    expect(parseCities({ error: 'no' })).toEqual([]);
+    expect(parseCities([null, 3, { id: 'a' }, { id: 'b', name: 'B', lat: 95, lon: 0 }, { id: 'c', name: 'C', lat: '1', lon: 0 }, { id: 'd', name: 'D', lat: 1, lon: 2 }])).toEqual([{ id: 'd', name: 'D', origin: { lat: 1, lon: 2 } }]);
+  });
+
+  it('makes a city\'s address from the page\'s, keeping how the page connects', () => {
+    expect(new URL(cityHref('https://x.io/?shard=nyc&globe', 'london')).search).toBe('?shard=london&globe=land');
+    expect(cityHref('https://x.io/', 'sao')).toBe('https://x.io/?shard=sao&globe=land');
+    expect(new URL(cityHref('http://h/?server=ws%3A%2F%2Fh%3A8787&name=Ann', 'a')).searchParams.get('server')).toBe('ws://h:8787');
+    expect(new URL(cityHref('https://x.io/@1200,-340,16z', 'a')).pathname).toBe('/'); // (that spot is in the city being left)
   });
 });

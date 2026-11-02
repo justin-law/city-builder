@@ -101,6 +101,11 @@ function signIn(g: Game, api: string): Promise<string> {
   });
 }
 
+/** The server also serves the game, so by default it is wherever this page came from (in development: port 8787). */
+export const serverUrl = (params: URLSearchParams): string => params.get('server') ?? (location.port === '5181' ? `ws://${location.hostname}:8787` : `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}`);
+/** Where that server answers HTTP. */
+export const apiOf = (url: string): string => url.replace(/^ws/, 'http').replace(/\/$/, '');
+
 /**
  * Online play: the world lives on a server. This browser draws what the server
  * sends and turns the player's clicks into commands for it; it runs no
@@ -108,9 +113,8 @@ function signIn(g: Game, api: string): Promise<string> {
  */
 export async function joinRegion(g: Game): Promise<void> {
   const { world, view, hud, tools, signals } = g;
-  // The server also serves the game, so by default it is wherever this page came from (in development: port 8787).
-  const url = g.params.get('server') ?? (location.port === '5181' ? `ws://${location.hostname}:8787` : `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}`);
-  const api = url.replace(/^ws/, 'http').replace(/\/$/, '');
+  const url = serverUrl(g.params);
+  const api = apiOf(url);
   const token = stored(TOKEN) ?? await signIn(g, api);
   g.bootBody.innerHTML = '<div class="loading">Joining the region…</div><div class="bar"><i></i></div>';
   const fleets = g.fleets.map(() => new Fleet());

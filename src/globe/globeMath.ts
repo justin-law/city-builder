@@ -82,8 +82,8 @@ export function fitAlt(fovDeg: number, aspect: number, fill = 0.8): number {
   return Math.sqrt(1 + 1 / (k * k)) - 1;
 }
 
-/** How big a dot is on screen (CSS pixels) for a place this many people live in. */
-export const dotPx = (population: number) => Math.max(6, Math.min(14, 6 + 3 * Math.log10(Math.max(1, population) / 1e5)));
+/** How big a city's dot is on screen (CSS pixels). */
+export const DOT_PX = 10;
 
 /** A dot on screen: its position, and how far right its name runs (a tap on the name counts). */
 export interface Target { x: number; y: number; labelW?: number }
