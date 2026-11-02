@@ -3,6 +3,7 @@ import { CAMERA_ICON } from './photoLayer';
 import type { View } from '../render/view';
 import type { World } from '../world/world';
 import { alongRoad, dropAt, spotPose, towardsB, turnBetween, walk, type RoadSpot } from '../input/streetWalk';
+import { StreetMap } from './streetMap';
 
 /**
  * Street View: drop the little person (the Pegman button) onto a road and see the city from the street, as a person
@@ -32,6 +33,8 @@ const TURN = 1.8;
 const LOOK_MAX = 1.2;
 /** A click or tap on the road goes at most this far (metres): further than that, it walks there in a few hops. */
 const HOP_MAX = 120;
+/** A tap on the road in the picture finds a road this near it (metres beyond its edge); a tap on the little map, a blunter thing, this near. */
+const TAP_REACH = 12, MAP_REACH = 45;
 
 export class StreetView {
   private root = document.createElement('div');
@@ -52,6 +55,8 @@ export class StreetView {
   /** Waiting for a tap on the map to drop in (the Pegman button tapped, not dragged). */
   private picking = false;
   private compass: HTMLElement;
+  /** The little map of the streets round you. */
+  private map: StreetMap;
 
   constructor(private readonly d: StreetDeps) {
     const r = this.root;
@@ -67,6 +72,7 @@ export class StreetView {
       </div>
       <p class="st-hint"><span class="nocoarse">Drag to look round · W / S or the arrow keys to walk · click the road to go there · Esc to leave</span><span class="coarse">Drag to look round · tap the road to go there</span></p>`;
     document.body.appendChild(r);
+    this.map = new StreetMap(r, { world: d.world, view: d.view, goTo: (p) => { if (!this.goTo(p, MAP_REACH)) d.message('No road near there.', true); } });
     this.compass = r.querySelector('.st-compass svg')!;
     r.querySelector('.st-back')!.addEventListener('click', () => this.exit());
     r.querySelector('.st-cam')!.addEventListener('click', () => this.d.photo?.());
@@ -180,6 +186,7 @@ export class StreetView {
     this.d.view.enterStreet({ x: pose.p.x, y: pose.p.y, h: pose.h, heading: alongRoad(net, at, heading), look: -0.05 });
     document.body.classList.add('street');
     this.root.classList.remove('hidden');
+    this.map.show();
     this.showCompass();
     this.d.view.invalidate();
     this.d.onChange?.(true);
@@ -197,6 +204,7 @@ export class StreetView {
     this.keys.clear();
     document.body.classList.remove('street');
     this.root.classList.add('hidden');
+    this.map.hide();
     this.d.view.invalidate();
     this.d.onChange?.(false);
   }
@@ -208,14 +216,22 @@ export class StreetView {
     if (!p) return;
     const dx = p.x - s.x, dy = p.y - s.y, far = Math.hypot(dx, dy);
     if (far < 1) return;
-    const k = Math.min(1, HOP_MAX / far), q = { x: s.x + dx * k, y: s.y + dy * k };
-    const net = this.d.world.net, to = dropAt(net, q, 12);
-    if (!to) return;
+    const k = Math.min(1, HOP_MAX / far);
+    this.goTo({ x: s.x + dx * k, y: s.y + dy * k }, TAP_REACH);
+  }
+
+  /** Glide to the road nearest q (within `reach` of its edge), facing on the way; false with no road that near. */
+  private goTo(q: V2, reach: number): boolean {
+    const s = this.d.view.street;
+    if (!s) return false;
+    const net = this.d.world.net, to = dropAt(net, q, reach);
+    if (!to) return false;
     // (keep looking the way you look, unless the spot is behind or beside you: then turn to face along the road, going there)
-    const toward = Math.atan2(dx, dy);
+    const toward = Math.atan2(q.x - s.x, q.y - s.y);
     const heading = Math.abs(turnBetween(s.heading, toward)) < Math.PI / 3 ? s.heading : alongRoad(net, to, toward);
     this.glide = { from: { x: s.x, y: s.y, h: s.h }, to, heading, k: 0 };
     this.wake();
+    return true;
   }
 
   private showCompass(): void {
