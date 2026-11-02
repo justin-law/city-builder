@@ -5,8 +5,8 @@ import type { View } from '../render/view';
 
 /**
  * The shared world's Photos layer (online/photos.ts): the camera button takes a picture of the map as it is now
- * (or of the street, in Street View), and once posted it is pinned where it was taken, for everyone. With the
- * layer on (Layers, or the ☰ menu), each photo is a round picture pin; pins close together on screen stand as
+ * (or of the street, in Street View), and once posted it is pinned where it was taken, for everyone. The layer
+ * starts off; with it on (Layers, or the ☰ menu), each photo is a round picture pin; pins close together on screen stand as
  * one with a count. Tapping one opens it: who took it and when, and "Go to this view", which puts the camera
  * back where it was, with the photo kept small in a corner so then and now can be compared.
  */
@@ -32,7 +32,8 @@ export interface PhotoDeps {
 const CELL = 52;
 /** At most this many pins on screen. */
 const MAX_PINS = 120;
-const STORE = 'oml-photos';
+/** The player's own choice of on or off. (Not 'oml-photos': that was also saved as "on" by posting a photo or opening a link to one, so the layer stayed on for good.) */
+export const STORE = 'oml-photos-choice';
 
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
 const when = (t: number) => {
@@ -101,11 +102,18 @@ export class PhotoLayer {
     this.raf = requestAnimationFrame(loop);
   }
 
-  /** Turn the layer on or off (remembered in this browser). */
+  /** The player turned the layer on or off (remembered in this browser; it starts off until they choose). */
   set(on: boolean): void {
     this.on = on;
     try { localStorage.setItem(STORE, on ? 'on' : 'off'); } catch { /* storage off */ }
     if (!on) this.then.classList.add('hidden');
+    this.d.changed();
+  }
+
+  /** Turn the layer on for this visit, to show a photo the player did not choose the layer for (not remembered). */
+  private reveal(): void {
+    if (this.on) return;
+    this.on = true;
     this.d.changed();
   }
 
@@ -129,11 +137,11 @@ export class PhotoLayer {
       const ids = this.open.ids.filter((id) => this.photos.has(id));
       if (!ids.length) this.close(); else if (ids.length !== this.open.ids.length) this.show(ids, Math.min(this.open.k, ids.length - 1));
     }
-    // (a shared link to a photo: open it, with the layer on)
+    // (a shared link to a photo: open it, with the layer on for this visit)
     if (this.wanted && this.photos.has(this.wanted)) {
       const p = this.photos.get(this.wanted)!;
       this.wanted = null;
-      if (!this.on) this.set(true);
+      this.reveal();
       this.show([p.id], 0);
     }
   }
@@ -332,7 +340,8 @@ export class PhotoLayer {
     r.onload = () => {
       const jpg = String(r.result).replace(/^data:[^,]*,/, '');
       this.d.send({ type: 'photo', jpg, w: dr.w, h: dr.h, cam: dr.cam, ...(caption ? { caption } : {}) });
-      if (!this.on) this.set(true);
+      // (the layer on for this visit, so the player sees their pin go up)
+      this.reveal();
     };
     r.readAsDataURL(dr.blob);
     this.close();
