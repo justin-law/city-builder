@@ -16,11 +16,11 @@ import path from 'node:path';
 
 export interface AdminContext {
   /** Everything the page shows. */
-  state(): unknown;
+  state(url: URL): unknown;
   /** Carry out an action; returns a line to show, or throws with a reason. */
-  act(a: Record<string, unknown>): string;
+  act(a: Record<string, unknown>, url: URL): string | Promise<string>;
   /** The save file, for downloading. */
-  saveFile(): string;
+  saveFile(url: URL): string | Promise<string>;
 }
 
 const KEY = process.env.ADMIN_KEY ?? '';
@@ -57,19 +57,19 @@ export function handleAdmin(req: http.IncomingMessage, res: http.ServerResponse,
     res.end(fs.readFileSync(path.resolve('server/admin.html'), 'utf8'));
   } else if (p === '/api/admin/state') {
     res.setHeader('Content-Type', 'application/json');
-    res.end(JSON.stringify(ctx.state()));
+    void (async () => ctx.state(url))().then((s) => res.end(JSON.stringify(s)), (e: unknown) => { res.statusCode = 503; res.end(JSON.stringify({ error: String(e) })); });
   } else if (p === '/api/admin/save.json') {
     res.setHeader('Content-Type', 'application/json');
     res.setHeader('Content-Disposition', 'attachment; filename="region.json"');
-    res.end(ctx.saveFile());
+    void (async () => ctx.saveFile(url))().then((s) => res.end(s), (e: unknown) => { res.statusCode = 503; res.end(JSON.stringify({ error: String(e) })); });
   } else if (p === '/api/admin/do' && req.method === 'POST') {
     let body = '';
     req.on('data', (d) => { body += d; if (body.length > 65536) req.destroy(); });
-    req.on('end', () => {
+    req.on('end', async () => {
       res.setHeader('Content-Type', 'application/json');
       try {
         const a = JSON.parse(body) as Record<string, unknown>;
-        const text = ctx.act(a);
+        const text = await ctx.act(a, url);
         console.log(`admin: ${String(a.act)}${a.id ? ' ' + String(a.id).slice(0, 8) : ''} -> ${text.replace(/password: .*/, 'password: (shown on the page)')}`);
         res.end(JSON.stringify({ ok: true, text }));
       } catch (e) { res.end(JSON.stringify({ ok: false, text: e instanceof Error ? e.message : String(e) })); }
