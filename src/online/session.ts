@@ -235,7 +235,7 @@ export async function joinRegion(g: Game): Promise<void> {
         if (m.type === 'welcome') {
           id = m.you; name = m.name; world.plots?.as(id);
           // (before the world arrives: its grids and its plots are the map's. A server from before maps is the region.)
-          if (setMap(m.map ?? 'region')) g.mapChanged();
+          if (setMap(m.mapRecord ?? m.map ?? 'region')) g.mapChanged();
           if (m.rules === 'shared') {
             // (no tiers in the shared world: every zone and building it takes is open from the start, as the server
             // has it; and no city news, only the answers to the player's own actions)

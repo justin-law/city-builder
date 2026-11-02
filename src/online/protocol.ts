@@ -14,7 +14,7 @@ import type { Flow } from '../world/treasury';
 import type { Stamp } from '../world/water';
 import type { BusRoute } from '../world/world';
 import type { Command } from './commands';
-import type { MapId } from '../world/maps';
+import type { MapId, MapRecord } from '../world/maps';
 import type { NetDelta } from './interest';
 
 /** Messages between a player's browser and the server (JSON, except car positions, which are binary). */
@@ -41,8 +41,11 @@ export type ToServer =
   | { type: 'where'; x: number; y: number };
 
 export type FromServer =
-  /** `map`: the map the shared world is on (world/maps.ts); a server from before maps sends none (the region). */
-  | { type: 'welcome'; you: string; name: string; players: PlayerInfo[]; map?: MapId;
+  /**
+   * `mapRecord`: the map the world is on, whole (world/maps.ts), which is all the browser goes by. `map`: its id alone, for
+   * a tab still open from an older build, which knows no records. A server from before maps sends neither (the region).
+   */
+  | { type: 'welcome'; you: string; name: string; players: PlayerInfo[]; map?: MapId; mapRecord?: MapRecord;
       /** 'shared': the shared world's rules (online/shared.ts): no plots, no money, an energy bar. */ rules?: 'shared'; guest?: boolean }
   /** Banned from the shared world by City Hall. */
   | { type: 'banned'; why: string }

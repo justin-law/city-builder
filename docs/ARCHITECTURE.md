@@ -156,6 +156,14 @@ frame at any zoom; 1.3 to 1.9 million triangles including ground shadows and
   the map (`world/maps.ts`): the region is 10 km × 10 km, New York 40 km × 40 km (`world/nyc.ts`, 0.8
   scale). `MAP_HALF` is set at run time, so nothing sized by the map is worked out at import: grids
   over the map size themselves when first used, or follow `onMapResize` (config.ts).
+- A map is a record of plain data (`MapRecord`, `world/maps.ts`): id, name, origin latitude and longitude, scale,
+  half size, downtown, rings, and names for its water, shared roads and sea entries. Saves hold the whole record
+  (`mapRecord`), and the server sends it in `welcome`, so a map need not be listed in `MAPS` to be played. The
+  region is made up (`onGlobe: false`, its origin a placeholder).
+- `world/geo.ts` turns latitude and longitude into a map's flat metres and back (azimuthal equidistant on a sphere).
+  `world/outlines.ts` makes a map's water from outlines in longitude and latitude (`waterFromOutlines`, projected by
+  `geo.ts`). New York goes through it too, but still places everything with its own `fromLonLat` (`world/nyc.ts`), so
+  its coastline stays where it was.
 - Fields over the whole map (water, hills) are kept in 512 m tiles worked out on demand
   (`world/tiles.ts`): a tile all one value (open sea, dry land, flat ground) is a single number. The
   renderer builds water tiles as they come into view and draws one coarse (64 m) mesh of the whole

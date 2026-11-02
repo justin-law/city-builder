@@ -45,7 +45,7 @@ import { terrainStamps } from '../src/world/water';
 import { hillStamps } from '../src/world/hills';
 import { foliageStamps } from '../src/world/foliage';
 import { World } from '../src/world/world';
-import { isMapId, mapId, setMap } from '../src/world/maps';
+import { currentMap, isMapId, mapId, setMap } from '../src/world/maps';
 import { buildNYC, DOWNTOWN, restoreFirstManhattan } from '../src/world/region';
 import { boxDist, boxOf, CHUNK, chunkOf, chunksIn, chunksNear, indexSnapshot, INTEREST, inRect, interest, netCheck, netDelta, VehicleGrid, type ChunkRect, type NetDelta, type NetIndex } from '../src/online/interest';
 import type { NetSnapshot } from '../src/net/network';
@@ -677,7 +677,7 @@ function api(req: http.IncomingMessage, res: http.ServerResponse, what: string):
       const u = accounts.upgrade(m.token, m.name, m.password, from);
       if (u.ok) {
         names.set(u.id, u.name);
-        for (const c of clients) if (c.id === u.id) { c.guest = false; c.energySent = ''; sendEnergy(c); send(c, { type: 'welcome', you: u.id, name: u.name, players: playerList(), map: mapId(), rules: 'shared', guest: false }); }
+        for (const c of clients) if (c.id === u.id) { c.guest = false; c.energySent = ''; sendEnergy(c); send(c, { type: 'welcome', you: u.id, name: u.name, players: playerList(), map: mapId(), mapRecord: currentMap(), rules: 'shared', guest: false }); }
         announcePlayers();
         console.log(`A guest became ${u.name}`);
       }
@@ -842,7 +842,7 @@ const server = http.createServer((req, res) => {
   if (handleAdmin(req, res, url, admin)) return;
   if (url.pathname.startsWith('/api/')) { api(req, res, url.pathname.slice(5)); return; }
   if (url.pathname === '/debug') { res.setHeader('Content-Type', 'application/json'); res.end(JSON.stringify(debugReport(), null, 1)); return; }
-  if (url.pathname === '/health') { res.end(JSON.stringify({ players: clients.size, map: mapId(), buildings: world.buildings.size, vehicles: sim.n, stepMs: sim.lastStepMs, ...healthTimes() })); return; }
+  if (url.pathname === '/health') { res.end(JSON.stringify({ players: clients.size, map: mapId(), mapRecord: currentMap(), buildings: world.buildings.size, vehicles: sim.n, stepMs: sim.lastStepMs, ...healthTimes() })); return; }
   // The page's own addresses (/advanced, a shared spot like /@1200,-340,16z) are the game too.
   const page = url.pathname === '/' || url.pathname === '/advanced' || url.pathname.startsWith('/@');
   const file = path.join(DIST, path.normalize(page ? 'index.html' : url.pathname));
@@ -982,7 +982,7 @@ wss.on('connection', (ws, req) => {
       names.set(who.id, who.name);
       c = { ws, id: who.id, known: new Set(), view: null, deals: '[]', streaming: false, standing: new Map(), netRev: -1, plotsKey: '\u0000', stale: false, chunks: new Set(), areaKey: '', bytes: 0, guest: who.guest, ip, device, energySent: '', foundAt: 0 };
       clients.add(c);
-      send(c, { type: 'welcome', you: who.id, name: who.name, players: playerList(), map: mapId(), ...(SHARED ? { rules: 'shared' as const, guest: who.guest } : {}) });
+      send(c, { type: 'welcome', you: who.id, name: who.name, players: playerList(), map: mapId(), mapRecord: currentMap(), ...(SHARED ? { rules: 'shared' as const, guest: who.guest } : {}) });
       sendEnergy(c);
       sendWorld(c);
       sendRegion(c);

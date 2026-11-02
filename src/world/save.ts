@@ -4,13 +4,13 @@ import { mergeOverlaps } from './overlaps';
 import { attachRamps } from '../net/auxLanes';
 import { Career } from './career';
 import type { World, BusRoute } from './world';
-import { isMapId, mapId, setMap, type MapId } from './maps';
+import { currentMap, isMapId, isMapRecord, MAPS, mapId, setMap, type MapId, type MapRecord } from './maps';
 
 /**
  * Save games: the whole world as versioned JSON. Drivers are not saved; they
  * wake up at home and pick up their schedules at the saved time of day.
  */
-export const SAVE_VERSION = 9;
+export const SAVE_VERSION = 10;
 /**
  * How to bring an older save up to date, one version at a time: MIGRATIONS[n]
  * turns a version-n save into version n + 1. When the format changes, raise
@@ -18,6 +18,8 @@ export const SAVE_VERSION = 9;
  * file on the server) still load.
  */
 const MIGRATIONS: Record<number, (d: SaveData) => void> = {
+  // 9 -> 10: a save holds its map's whole record (maps.ts), with its place on Earth and its scale.
+  9: (d) => { if (isMapId(d.map)) d.mapRecord = structuredClone(MAPS[d.map]); },
   // 8 -> 9: worlds are on a map (maps.ts): the 10 km region, or New York. Everything saved before was the region.
   8: (d) => { d.map = 'region'; },
   // 7 -> 8: commercial zoning split by density. The one commercial zone becomes 'com-med' (shops, strip malls
@@ -57,6 +59,8 @@ export interface SaveData {
   version: number;
   /** The map the world is on (maps.ts). */
   map: MapId;
+  /** That map: where it is on Earth, its scale, its size. A world stays as its save says, even if MAPS moves on. */
+  mapRecord: MapRecord;
   mode: string;
   clock: number;
   savedAt: number;
@@ -73,7 +77,7 @@ export interface SaveData {
 
 export function toSave(w: World, mode: string, clock: number): SaveData {
   return {
-    version: SAVE_VERSION, map: mapId(), mode, clock, savedAt: Date.now(),
+    version: SAVE_VERSION, map: mapId(), mapRecord: currentMap(), mode, clock, savedAt: Date.now(),
     net: w.net.snapshot(),
     buildings: [...w.buildings.values()],
     routes: w.routes,
@@ -84,11 +88,17 @@ export function toSave(w: World, mode: string, clock: number): SaveData {
   };
 }
 
+/** The map a save (brought up to date) is on: its own record, or an error if this build could not play it. */
+function mapOfSave(d: Partial<SaveData>): MapRecord {
+  if (isMapRecord(d.mapRecord) && d.mapRecord.id === d.map) return d.mapRecord;
+  if (isMapId(d.map)) return MAPS[d.map];
+  throw new Error(`This save is on a map this build does not know (${String(d.map)}).`);
+}
+
 /** Load a save into a fresh world. */
 export function fromSave(d: SaveData, w: World): void {
   migrate(d);
-  if (!isMapId(d.map)) throw new Error(`This save is on a map this build does not know (${String(d.map)}).`);
-  setMap(d.map); // (before anything else: the world's grids and its terraforming are the map's)
+  setMap(mapOfSave(d)); // (before anything else: the world's grids and its terraforming are the map's)
   w.net = RoadNetwork.fromSnapshot(d.net);
   w.buildings = new Map(d.buildings.map((b) => [b.id, b]));
   setNextBuildingId(d.buildings.reduce((m, b) => Math.max(m, b.id), 0) + 1); // (not a spread: a big city has more ids than a call takes arguments)
@@ -118,7 +128,7 @@ export function worldName(mode: string, map: MapId): string {
 
 export function infoOf(slot: string, d: SaveData): SaveInfo {
   // (saves from before maps, version 8 and older, were all on the region)
-  return { slot, name: d.name || AUTO_SLOTS[slot] || slot, savedAt: d.savedAt, mode: d.mode, map: isMapId(d.map) ? d.map : 'region', clock: d.clock };
+  return { slot, name: d.name || AUTO_SLOTS[slot] || slot, savedAt: d.savedAt, mode: d.mode, map: typeof d.map === 'string' ? d.map : 'region', clock: d.clock };
 }
 
 /** A fresh slot for a city the player saves under a name of their own. */
@@ -134,7 +144,7 @@ export function parseSave(text: string): SaveData {
   const d = o as Partial<SaveData> | null;
   if (!d || typeof d !== 'object' || typeof d.version !== 'number' || typeof d.mode !== 'string' || !d.net || !Array.isArray(d.buildings) || !d.world || !d.economy || !d.growth) throw new Error('This file is not a One More Lane save.');
   migrate(d as SaveData);
-  if (!isMapId(d.map)) throw new Error(`This save is on a map this build does not know (${String(d.map)}).`);
+  mapOfSave(d);
   return d as SaveData;
 }
 

@@ -57,7 +57,7 @@ import { buildTutorialTown } from './world/tutorialTown';
 import { Tutorial } from './ui/tutorial';
 import { buildOldCity } from './world/oldCity';
 import { addMissingServices, buildNYC, buildRegion, DOWNTOWN, DOWNTOWN_DESIGN, rebuildDowntown, restoreFirstManhattan } from './world/region';
-import { mapId, setMap } from './world/maps';
+import { currentMap, mapId, setMap } from './world/maps';
 import { buildPlotOverlay } from './render/plotMesh';
 import { buildPollutionOverlay } from './render/pollutionMesh';
 import { joinRegion } from './online/session';
@@ -721,9 +721,9 @@ function newGame(): void {
 }
 
 function loadGame(d: SaveData): void {
-  const was = mapId();
+  const was = currentMap();
   fromSave(d, world); // (puts the world on its map: world/maps.ts)
-  if (mapId() !== was) mapChanged();
+  if (currentMap() !== was) mapChanged();
   // A region saved with an older downtown gets the current one, once, as the server does (unless a player holds land in it).
   if (d.mode === 'region' && mapId() === 'region' && world.downtownDesign < DOWNTOWN_DESIGN && rebuildDowntown(world)) setTimeout(() => hud.news('Downtown has been rebuilt since you were last here: denser blocks, built out to the lot lines.'), 800);
   addMissingServices(world); // (a region saved before sewage works and elementary schools existed)

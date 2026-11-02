@@ -63,7 +63,7 @@ function groupsOf(player: string, owned: number[], n: number): Group[] {
  * Leaves the current map as New York.
  */
 export function transplantToNYC(src: SaveData, players: string[]): { save: SaveData; report: TransplantReport } {
-  const srcHalf = MAPS[src.map ?? 'region'].half, sn = Math.round((srcHalf * 2) / PLOT);
+  const srcHalf = (src.mapRecord ?? MAPS[src.map ?? 'region']).half, sn = Math.round((srcHalf * 2) / PLOT);
   const srcCorner = (k: number): V2 => ({ x: -srcHalf + (k % sn) * PLOT, y: -srcHalf + Math.floor(k / sn) * PLOT });
   const srcPlot = (p: V2) => { const i = Math.floor((p.x + srcHalf) / PLOT), j = Math.floor((p.y + srcHalf) / PLOT); return i < 0 || j < 0 || i >= sn || j >= sn ? -1 : j * sn + i; };
   const owners = new Map((src.world.plots?.owner ?? []) as [number, string][]);

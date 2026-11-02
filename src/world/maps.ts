@@ -31,11 +31,15 @@ export interface SeaEntry { name: string; x: number; y: number; heading: number 
 
 /** What a map's record can name: the parts that are code or big data, which every build carries. */
 const WATER: Record<string, () => WaterSource> = { region: regionWater, nyc: nycWater };
-const SHARED_ROADS: Record<string, () => V2[][]> = { region: regionSharedRoads, nyc: nycSharedRoads };
+const SHARED_ROADS: Record<string, () => V2[][]> = { none: () => [], region: regionSharedRoads, nyc: nycSharedRoads };
 const SEA: Record<string, () => SeaEntry[]> = {
+  none: () => [],
   region: () => [-3000, 0, 3000].map((y) => ({ name: 'The open sea', x: MAP_HALF - 40, y, heading: Math.PI })),
   nyc: () => NYC_SEA_ENTRIES.map((e) => ({ name: e.name, ...fromLonLat(e.lon, e.lat), heading: e.heading })),
 };
+
+/** Give a map's water a name its record can use (a map whose water is made from its own outlines: see outlines.ts). */
+export const registerWater = (name: string, make: () => WaterSource): void => { WATER[name] = make; };
 
 export interface MapRecord {
   id: MapId;

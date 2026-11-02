@@ -24,7 +24,8 @@ serves the game itself, so that one address is all players need.
   players" below). A saved world stays on the map it was made on: to switch
   a server to New York, move its `region.json` away and start it with
   `WORLD_MAP=nyc`.
-- `GET /health` reports players online, the map, buildings, vehicles, the
+- `GET /health` reports players online, the map (`map`, its id, and `mapRecord`, the
+  whole record: see `src/world/maps.ts`), buildings, vehicles, the
   simulation step, and what a tick costs (`tickMs` smoothed, `tickMaxMs` the
   worst in the last ten seconds, `sendMs` the part spent sending, `syncMs`
   the rebuild after edits), memory, and bytes sent to each player.
