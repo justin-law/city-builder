@@ -202,19 +202,76 @@ needs `ENERGY=on`.
 - Towers stay allowed everywhere, but are cheap only near subways and good avenues.
 - Phase 2: give each city food and green-space needs, so farms and parks are worth building.
 
-### Not yet checked against the code
+### Phones
 
-These docs may still hold unbuilt ideas; they have not been gone through item by item.
+Review: [One More Lane on Phones](https://claude.ai/artifact/8ukB1Jg1arjNM9jumNMiZo) (doc, Oct 27). Already in: the
+start screen scrolls, finger-sized taps (`src/input/fingerTap.ts`), and in the shared world touch-sized buttons, a
+sideways layout, place cards as bottom sheets and the new Build menu (5ea9f65, 6a456f1). What is left is mostly
+Advanced mode, and was found by reading the code, not by playing it again on a phone.
 
-- [One More Lane on Phones](https://claude.ai/artifact/8ukB1Jg1arjNM9jumNMiZo) (doc): 13 proposals.
-- [Playtest findings: combined report](https://claude.ai/artifact/XH6z3hGn7JhqDdmzHp3r6E) (doc).
-- [One More Lane Playtest Review](https://claude.ai/artifact/MHMnN3UycehHh4GL8aCBhT) (doc).
-- [One World: shared online mode ideas](https://claude.ai/artifact/9nLQFx66Y9Wg51Sue6kUai) (doc); see also "Not done yet"
-  in `docs/SHARED_WORLD.md`.
-- [Highway Building on Mobile](https://claude.ai/artifact/FWnnRLuqkH1Zuu8BC7qrLT) (doc): its recommended options are in
-  (679a8fc), its smaller notes not checked.
+- Advanced mode: 44 px hit areas and 12 px text on touch, and a landscape layout (the touch and short-screen rules are
+  only in `src/shared.css`).
+- Advanced mode: inspect card as a bottom sheet beside what you picked; buildings first in the Build tray; the dock
+  fitting one screen (five tools plus More).
+- Say "tap" instead of "click" on touch screens (`src/input/tools.ts`: the junction hints and errors).
+- Tutorial as a one-line strip on phones, with the camera framing each step's target.
+- Keep the blocked ghost readable over red coverage maps: an outline with hatching, a small legend chip.
+- Preview then confirm for tools you tap, a two-part Pan / Draw switch, and a loupe above the finger when drawing roads.
+- An undo message after each build, and a second tap to confirm costly builds.
+
+### Playtests
+
+Reviews: [Playtest findings](https://claude.ai/artifact/XH6z3hGn7JhqDdmzHp3r6E) and
+[One More Lane Playtest Review](https://claude.ai/artifact/MHMnN3UycehHh4GL8aCBhT) (docs, Oct 27 to 28). Already in: the
+admin lock (`server/admin.ts`), guests with no hashing that expire after 30 days (`server/accounts.ts`), riders per line
+(0edb414), map legends, first steps for solo modes (d5a7c69). Left out because the plot rules are off: downtown plots,
+a veto on highways through your plot, per-town demand online, and the plot grid on first join. Money items are for
+Advanced mode; the shared world has no money.
+
+- Make money matter: halve request, objective and challenge cash (a weekly challenge still pays $400k); running costs
+  for services, utilities and roads by lane; debt with consequences; make sales tax worth zoning for; charge for
+  subdividing.
+- Show the full price and its breakdown before you commit, including buildings bought out, bridges, tunnels and elevated
+  roads.
+- Break the Suburb wall: solo towns sit at desirability 45 to 50 against Town's 55. Score commute per town, soften its
+  curve, and lower the bar to 50 only if that isn't enough.
+- Upzoning: keep the old homes until the new ones start.
+- One growth unlock per tier with a "now try this", and explain influence prices up front.
+- Show what a change did: this hour against the same hour yesterday, and a before/after card on the changed road.
+- Make induced demand visible ("trips on this corridor +18% since you added a lane").
+- Tie the Transit champion badge to riders (`src/world/achievements.ts`: it is awarded for running three routes).
+- Make the jam advisor name the jammed street and fly to it (check first: `src/ui/advisor.ts` may already do part).
+- Sign-in: the address check takes the first `x-forwarded-for` entry, which a client can set (`server/main.ts`); hash
+  passwords off the main thread (`scryptSync` in `server/accounts.ts`).
+- Check whether undo still fails once a road is zoned ("That road has been changed since", `src/online/commands.ts`).
+- Server CPU: sample about 40 sites in the growth lot search and cache "no lot"; despawn cars stuck for an hour. (Rebuilds
+  after an edit are in M8.)
+- Browser: precompile the day and night shaders; cache a built Manhattan in IndexedDB; smaller saves (round coordinates,
+  store hidden parking spaces as a count); move the hourly rounds to the worker.
+- Advanced mode tablets and phones: the top bar running off between 820 and 907 px, the notch at the top and sides, window
+  close and fold buttons of 13 to 16 px. (Not re-tested.)
+- Tools: a trumpet interchange building away from the click; bridge "Auto" picking a dearer style; bus routes on the map
+  window; district policy tooltips and renaming districts; Sandbox's starting camera. (Not re-tested.)
+
+### One World extras
+
+Plan: [One World](https://claude.ai/artifact/9nLQFx66Y9Wg51Sue6kUai) (doc, Oct 28). Only what "Not done yet" in
+`docs/SHARED_WORLD.md` and the Directions item above don't already list.
+
+- Sign-in with Google, Apple, Discord or email.
+- New or low-trust accounts build only near where they started, with a smaller bar.
+- Map layers for age (old places glow gold) and recent changes, and an activity glow at the far zoom that flies you there.
+- Place pins with short, filtered notes, in place of free-text chat.
+- Add land to the world in steps as the player count rises.
+
+### Older plans, not audited
+
 - [Casual Online Mode Plan](https://claude.ai/artifact/2VXxV9fQK22S1QTqttgbQE) (doc).
 - [Approval and desirability review](https://claude.ai/artifact/TjqKqvVPhxUxhEzVWTmYYW) (doc).
+
+[Highway Building on Mobile](https://claude.ai/artifact/FWnnRLuqkH1Zuu8BC7qrLT) (doc) has nothing left: ramps as you draw
+and junction pins (679a8fc), pins hidden when zoomed out (`PIN_ZOOM`), the X and L keys, the Highway row's text, and the
+shortcuts list gone (603bc5a).
 
 ## Findings from earlier milestones
 
