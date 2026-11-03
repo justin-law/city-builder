@@ -10,7 +10,7 @@ import { currentMap, isMapId, isMapRecord, MAPS, mapId, setMap, type MapId, type
  * Save games: the whole world as versioned JSON. Drivers are not saved; they
  * wake up at home and pick up their schedules at the saved time of day.
  */
-export const SAVE_VERSION = 10;
+export const SAVE_VERSION = 11;
 /**
  * How to bring an older save up to date, one version at a time: MIGRATIONS[n]
  * turns a version-n save into version n + 1. When the format changes, raise
@@ -18,6 +18,8 @@ export const SAVE_VERSION = 10;
  * file on the server) still load.
  */
 const MIGRATIONS: Record<number, (d: SaveData) => void> = {
+  // 10 -> 11: on main, tower zones (and it took 9 -> 10 as a step that does nothing): a live save can be at 11 with no record.
+  10: () => {},
   // 9 -> 10: a save holds its map's whole record (maps.ts), with its place on Earth and its scale.
   9: (d) => { if (isMapId(d.map)) d.mapRecord = structuredClone(MAPS[d.map]); },
   // 8 -> 9: worlds are on a map (maps.ts): the 10 km region, or New York. Everything saved before was the region.
@@ -61,6 +63,8 @@ export interface SaveData {
   map: MapId;
   /** That map: where it is on Earth, its scale, its size. A world stays as its save says, even if MAPS moves on. */
   mapRecord: MapRecord;
+  /** Set by main's tower zones: kept, as this branch doesn't touch them (a later merge brings the rest). */
+  towerZones?: 1;
   mode: string;
   clock: number;
   savedAt: number;

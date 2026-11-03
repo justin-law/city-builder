@@ -3,7 +3,7 @@ import type { V2 } from '../net/geometry';
 import { setFoliage } from './foliage';
 import type { LatLon } from './geo';
 import { setHills } from './hills';
-import { fromLonLat, NYC_HALF, NYC_ORIGIN, NYC_SCALE, NYC_SEA_ENTRIES, nycSharedRoads, nycWater } from './nyc';
+import { fromLonLat, NYC_HALF, NYC_ORIGIN, NYC_SCALE, NYC_SEA_ENTRIES, nycSharedRoads, nycTrueSeaEntries, nycTrueWater, nycWater } from './nyc';
 import { DOWNTOWN, regionSharedRoads, RINGS, SHARED } from './plots';
 import { regionWater, setWaterSource, type WaterSource } from './water';
 
@@ -30,12 +30,13 @@ export type MapId = string;
 export interface SeaEntry { name: string; x: number; y: number; heading: number }
 
 /** What a map's record can name: the parts that are code or big data, which every build carries. */
-const WATER: Record<string, () => WaterSource> = { region: regionWater, nyc: nycWater };
+const WATER: Record<string, () => WaterSource> = { region: regionWater, nyc: nycWater, 'nyc-true': nycTrueWater };
 const SHARED_ROADS: Record<string, () => V2[][]> = { none: () => [], region: regionSharedRoads, nyc: nycSharedRoads };
 const SEA: Record<string, () => SeaEntry[]> = {
   none: () => [],
   region: () => [-3000, 0, 3000].map((y) => ({ name: 'The open sea', x: MAP_HALF - 40, y, heading: Math.PI })),
   nyc: () => NYC_SEA_ENTRIES.map((e) => ({ name: e.name, ...fromLonLat(e.lon, e.lat), heading: e.heading })),
+  'nyc-true': nycTrueSeaEntries,
 };
 
 /** Give a map's water a name its record can use (a map whose water is made from its own outlines: see outlines.ts). */
