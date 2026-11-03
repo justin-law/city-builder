@@ -1,6 +1,6 @@
 import { MAP_HALF } from '../config';
 import type { V2 } from '../net/geometry';
-import { coarseWater, terrainVersion, waterDepth } from './water';
+import { coarseWater, fieldDepth, terrainVersion, waterDepth } from './water';
 import { seaEntries } from './maps';
 
 /**
@@ -93,7 +93,7 @@ function grid(): Uint8Array {
     if (MAP_HALF <= 6000) {
       cell = 25; n = Math.ceil((MAP_HALF * 2) / cell); first = -MAP_HALF + cell / 2;
       cells = new Uint8Array(n * n);
-      for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) cells[j * n + i] = waterDepth(first + i * cell, first + j * cell) > SHIP_DEPTH ? 1 : 0;
+      for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) cells[j * n + i] = fieldDepth(first + i * cell, first + j * cell) > SHIP_DEPTH ? 1 : 0;
     } else {
       const c = coarseWater();
       cell = c.step; n = c.n; first = -MAP_HALF;

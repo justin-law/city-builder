@@ -13,8 +13,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { EARTH_RADIUS, fromLocal, greatCircle, toLocal } from '../src/world/geo';
 import { CELL, nearestCell } from '../src/world/grid';
-import { isMapId, isMapRecord, MAPS, type MapRecord } from '../src/world/maps';
-import { trueRecord } from '../src/world/nycScale';
+import { isMapId, isMapRecord, MAPS, setMap, type MapRecord } from '../src/world/maps';
+import { moveToTrueScale, trueRecord } from '../src/world/nycScale';
+import { migrate, type SaveData } from '../src/world/save';
+import { moveRecordsTo } from './moveRecords';
 import type { V2 } from '../src/net/geometry';
 
 export interface ShardEntry {
@@ -180,26 +182,40 @@ export class Registry {
 }
 
 /**
- * The first start with a registry: the first city. A world already in DATA_DIR/region.json (the one world from before
- * there were shards) carries on, on its own map, from a copy in its shard's folder; the old file stays where it was, so
- * that going back to an older build finds it. Otherwise it is a new New York (WORLD_MAP can name another listed map).
+ * The first start with a registry: the first city. A world already in DATA_DIR/region.json (the one world from before there
+ * were shards) carries on, on its own map, from a copy in its shard's folder. A New York still at 0.8 is moved to the Earth's
+ * scale on the way, with its action log, reports and photos (world/nycScale.ts). Everything it read is left where it was, so
+ * going back to an older build finds it, and the registry is written last: stopped half way, the next start does it all again.
+ * With no world, it is a new New York (WORLD_MAP can name another listed map).
  */
 export function seedRegistry(reg: Registry, dataDir: string, wanted = process.env.WORLD_MAP ?? 'nyc'): void {
   if (reg.first) return;
   const old = path.join(dataDir, 'region.json');
-  let map: MapRecord;
-  if (fs.existsSync(old)) {
-    const { save } = JSON.parse(fs.readFileSync(old, 'utf8')) as { save: { map?: string; mapRecord?: MapRecord } };
-    map = save.mapRecord ?? MAPS[save.map ?? 'region'];
-    if (!map) throw new Error(`${old} is on a map this build does not know (${save.map}).`);
-  } else {
+  if (!fs.existsSync(old)) {
     if (!isMapId(wanted)) throw new Error(`WORLD_MAP=${wanted}: there is no such map (${Object.keys(MAPS).join(', ')}).`);
-    map = wanted === 'nyc' ? trueRecord() : MAPS[wanted]; // (a new New York is at the Earth's scale, as every new city is)
+    const map = wanted === 'nyc' ? trueRecord() : MAPS[wanted]; // (a new New York is at the Earth's scale, as every new city is)
+    reg.add({ id: map.id, name: map.name, map, save: savePath(map.id) });
+    return;
   }
-  const e: ShardEntry = { id: map.id, name: map.name, map, save: savePath(map.id) };
-  if (fs.existsSync(old)) {
-    const dir = path.dirname(path.join(dataDir, e.save));
-    fs.mkdirSync(dir, { recursive: true });
+  const file = JSON.parse(fs.readFileSync(old, 'utf8')) as { save: SaveData };
+  migrate(file.save);
+  let map = file.save.mapRecord ?? MAPS[file.save.map ?? 'region'];
+  if (!map) throw new Error(`${old} is on a map this build does not know (${file.save.map}).`);
+  const e: ShardEntry = { id: map.id, name: map.name, map, save: savePath(map.id) }, dir = path.dirname(path.join(dataDir, e.save));
+  fs.mkdirSync(dir, { recursive: true });
+  const save = path.join(dataDir, e.save);
+  if (map.id === 'nyc' && map.scale !== 1) {
+    console.log(`Moving New York to the Earth's scale, from ${old}...`);
+    const t0 = Date.now();
+    setMap(MAPS.nyc); // (the old map's water: lots across water from each other don't belong together)
+    const report = moveToTrueScale(file.save);
+    for (const w of report.warnings) console.warn(w);
+    e.map = map = file.save.mapRecord;
+    const r = moveRecordsTo(dataDir, dir, report.place);
+    fs.writeFileSync(save + '.tmp', JSON.stringify(file));
+    fs.renameSync(save + '.tmp', save);
+    console.log(`Moved New York in ${Math.round((Date.now() - t0) / 1000)} s: ${file.save.buildings.length} buildings, ${file.save.net.segs.length} road pieces, ${report.pieces.length} neighbourhoods, and ${r.actions} logged edits, ${r.reports} reports and ${r.photos} photos. The old files are left in ${dataDir}.`);
+  } else {
     for (const f of ['region.json', 'moderation.json', 'actions.log', 'photos.json']) if (fs.existsSync(path.join(dataDir, f))) fs.copyFileSync(path.join(dataDir, f), path.join(dir, f));
     if (fs.existsSync(path.join(dataDir, 'photos'))) fs.cpSync(path.join(dataDir, 'photos'), path.join(dir, 'photos'), { recursive: true });
     console.log(`Moved the world in ${old} to ${dir} (the old file is left in place, no longer used).`);

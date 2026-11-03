@@ -434,6 +434,8 @@ export function applyShared(w: World, cmd: Command, who: string, now = Date.now(
         });
       }
       if (!SHARED_ROADS.includes(cmd.type)) return no('The shared world does not build that kind of road.');
+      const lanes = cmd.lanes ?? ROAD_TYPES[cmd.type].lanes;
+      if (!Number.isInteger(lanes) || lanes < ROAD_TYPES[cmd.type].minLanes || lanes > ROAD_TYPES[cmd.type].maxLanes) return no('No such road.');
       if (cmd.bridge !== 'auto' && !known(BRIDGES, cmd.bridge)) return no('No such bridge.');
       if (![cmd.c?.p0, cmd.c?.p1, cmd.c?.p2, cmd.c?.p3].every(finite)) return no('That road could not be built there.');
       // Any height a road takes in single player: a tunnel (-1), the ground, or raised up to MAX_LEVEL. One deck.
@@ -463,7 +465,7 @@ export function applyShared(w: World, cmd: Command, who: string, now = Date.now(
         const k = net.cubic(sg), kx = [k.p0.x, k.p1.x, k.p2.x, k.p3.x], ky = [k.p0.y, k.p1.y, k.p2.y, k.p3.y];
         if (Math.max(...kx) >= Math.min(...xs) - M && Math.min(...kx) <= Math.max(...xs) + M && Math.max(...ky) >= Math.min(...ys) - M && Math.min(...ky) <= Math.max(...ys) + M) was.set(sg.id, { k, lv: net.levelAt(sg, 0.5, false) });
       }
-      const made = w.addStacked(cmd.c, cmd.type, lv, 1, cmd.bridge, !!cmd.single);
+      const made = w.addStacked(cmd.c, cmd.type, lv, 1, cmd.bridge, !!cmd.single, lanes);
       if (!made.length && !w.lastMerged) { for (const b of victims) w.buildings.set(b.id, b); return no('That road could not be built there.'); }
       // Its own pieces, not the halves of the roads it split where it joined or crossed them (see commands.ts).
       const split = [...was.keys()].filter((id) => !net.segs.has(id));
@@ -564,7 +566,7 @@ export function applyShared(w: World, cmd: Command, who: string, now = Date.now(
       plan.b.owner = who;
       plan.b.made = now;
       plan.b.handPlaced = true;
-      w.place(plan.b);
+      w.place(plan.b, plan.fill); // (a port on a road along the shore fills in its ground: the server sends it on)
       const b = plan.b;
       return yes(`${KINDS[cmd.kind].name} made.${cleared.length ? ` ${cleared.length} building${cleared.length > 1 ? 's' : ''} made way.` : ''}`, () => {
         if (!w.buildings.has(b.id)) return 'It is already gone.';

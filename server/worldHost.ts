@@ -1054,6 +1054,8 @@ export function createWorldHost(o: HostOptions) {
         mine.push({ at: Date.now(), undo: r.undo!, terrain: true, hills: r.hills, foliage: r.foliage });
         if (mine.length > UNDO_KEEP) mine.shift();
       } else if (r.ok) {
+        // (a cargo port on a road along the shore fills in the ground under its yard: everyone gets the new land too)
+        if (terrainStamps().length > stampsWere[0]) all({ type: 'terrain', add: terrainStamps().slice(stampsWere[0]) });
         world.commit();
         const renamed = m.cmd.t === 'rename' ? world.buildingAt(m.cmd.p)?.id : undefined;
         const changed = renamed !== undefined ? [renamed] : r.resend;

@@ -217,6 +217,25 @@ export function setTerrain(list: Stamp[]): void {
   terrainVersion++;
 }
 
+/** A fill being tried on (asIfFilled): the depth at (x, y) as it would be, from the depth as it is. */
+let overlay: ((x: number, y: number, v: number) => number) | null = null;
+
+/**
+ * Run `fn` as if these discs had been filled in, without filling them (a cargo port trying a shore road, see
+ * World.planAt): waterDepth answers as it would after addStamp of each, near enough.
+ */
+export function asIfFilled<T>(list: readonly Stamp[], fn: () => T): T {
+  const was = overlay;
+  overlay = (x, y, v) => {
+    for (const s of list) {
+      const d = Math.hypot(x - s.x, y - s.y);
+      if (d < s.r + 40) v = pressed(s, d, v);
+    }
+    return v;
+  };
+  try { return fn(); } finally { overlay = was; }
+}
+
 /** Fill or dig one more disc. */
 export function addStamp(s: Stamp): void {
   stamps.push(s);
@@ -277,6 +296,12 @@ onMapResize(() => { N = Math.ceil((MAP_HALF * 2) / WATER_CELL) + 1; natural = fi
 
 /** Metres inside water at (x, y): positive in water, negative on land (down to -60). Off the map: as at the nearest edge. */
 export function waterDepth(x: number, y: number): number {
+  const v = fieldDepth(x, y);
+  return overlay ? overlay(x, y, v) : v;
+}
+
+/** The water as it stands, without a fill being tried (see asIfFilled): what the sea-route grid is worked out from. */
+export function fieldDepth(x: number, y: number): number {
   const f = theField();
   const gx = Math.max(0, Math.min(N - 1.001, (x + MAP_HALF) / WATER_CELL)), gy = Math.max(0, Math.min(N - 1.001, (y + MAP_HALF) / WATER_CELL));
   const i = Math.floor(gx), j = Math.floor(gy), fx = gx - i, fy = gy - j;

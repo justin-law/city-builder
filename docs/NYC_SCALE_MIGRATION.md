@@ -240,6 +240,9 @@ the live server at format 11, and tower zones came through. What changed from th
 same offsets, into another folder. Nothing else in `moderation.json` has a place. A photo's picture is unchanged, so it may show
 surroundings that have since opened up.
 
+**The first start** on a server with no registry does all this by itself (`seedRegistry`): it reads `DATA_DIR/region.json`, writes the moved
+world and records to `shards/nyc`, and writes the registry last, so a start that stops half way does it again. The old files stay.
+
 **A new New York** on the shard host starts at 1:1: `buildStart` builds it as ever and moves it the same way (`nyc-true` in
 `region.ts`), so new and migrated worlds match. A New York saved at 0.8 stays that way until moved, which the registry allows.
 

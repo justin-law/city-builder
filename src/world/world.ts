@@ -27,7 +27,7 @@ import { roadWidth } from '../net/roadTypes';
 import { BULB_R, LEVEL_H } from '../config';
 import { TUNNEL_RAMP, approachLength, autoBridge, type BridgeChoice, type BridgeStyle } from '../net/bridges';
 import { arcTable, cubicLength, subCurve, tAtLength } from '../net/geometry';
-import { addStamp, brushShare, setTerrain, TERRAIN, terrainStamps, waterDepth, waterSpans, wetShare, type Stamp } from './water';
+import { addStamp, asIfFilled, brushShare, setTerrain, TERRAIN, terrainStamps, waterDepth, waterSpans, wetShare, type Stamp } from './water';
 import { MAP_HALF } from '../config';
 import { addHill, hillHeight, hillOnRoad, HILLS, hillStamps, peakIn, setHills, type HillStamp } from './hills';
 import { addFoliage, FOLIAGE, foliageStamps, setFoliage, type FoliageKind, type FoliageStamp } from './foliage';
@@ -36,7 +36,7 @@ import { planBuildingFacing } from './buildings';
 import { sizeMult, type SizeId } from './sizes';
 import { wedgeFit } from './infill';
 import { stationSite } from './trams';
-import { KINDS, blocked, handPlacedInWay, isParking, lotCorners, lotGap, lotOf, padBetween, PARKING_REACH, planBuilding, reattach, ROADLESS, siteError, damSiteNear, farmScale, portRoute, type Building, type BuildingKind } from './buildings';
+import { KINDS, blocked, handPlacedInWay, isParking, lotCorners, lotGap, lotOf, padBetween, PARKING_REACH, planBuilding, reattach, ROADLESS, siteError, damSiteNear, farmScale, portFill, portRoute, type Building, type BuildingKind } from './buildings';
 import { customOutsideLinks, outsideLinks, setOutsideLinks, type OutsideLink } from './outside';
 
 /** Building one deck of a stacked road (see World.addStacked): which deck, and the pieces of the decks built so far. */
@@ -201,7 +201,7 @@ export class World {
 
   /** Add a road; highways become two one-way carriageways either side of the drawn line. */
   /** Add a road. Level -1 means a tunnel: a ground-level road that dips underground between portals. */
-  addRoad(c: Cubic, type: RoadTypeId, level: number, bridge: BridgeChoice = 'auto', single = false, deck?: StackDeck): number[] {
+  addRoad(c: Cubic, type: RoadTypeId, level: number, bridge: BridgeChoice = 'auto', single = false, deck?: StackDeck, lanes = ROAD_TYPES[type].lanes): number[] {
     // Drawn along a road that is already there: the two are merged. Where the road there is a smaller kind it
     // becomes the kind drawn; only the parts off it are built new, joined to it where they meet it (two roads in
     // one place looked like one and drove like two).
@@ -212,12 +212,12 @@ export class World {
         this.lastMerged = convertAlong(this.net, c, level, type);
         const ids: number[] = [];
         this.alongChecked = true;
-        try { for (const [a, b] of parts) ids.push(...this.addRoad(subCurve(c, a, b), type, level, bridge, single, deck)); } finally { this.alongChecked = false; }
+        try { for (const [a, b] of parts) ids.push(...this.addRoad(subCurve(c, a, b), type, level, bridge, single, deck, lanes)); } finally { this.alongChecked = false; }
         return ids;
       }
     }
     const before = new Set(this.net.segs.keys()), nodesBefore = new Set(this.net.nodes.keys());
-    const tunnel = level < 0, lv = Math.max(0, level), lanes = ROAD_TYPES[type].lanes;
+    const tunnel = level < 0, lv = Math.max(0, level);
     // (a stacked road's decks never meet each other, wherever a bridge's climb brings them close)
     const strict = !!deck, noJunction = (o: RSeg) => gradeSeparated(type, o.type) || !!deck?.siblings.has(o.id);
     const netOpts = { tunnel, noJunction, strict, deck: deck?.index || undefined };
@@ -269,15 +269,15 @@ export class World {
    * With more than two lanes each way, links between the decks let traffic change deck along the way (see
    * stackLinks). Returns the ids of the segments it made (or split).
    */
-  addStacked(c: Cubic, type: RoadTypeId, level: number, decks: number, bridge: BridgeChoice = 'auto', single = false): number[] {
-    if (decks <= 1) return this.addRoad(c, type, level, bridge, single);
+  addStacked(c: Cubic, type: RoadTypeId, level: number, decks: number, bridge: BridgeChoice = 'auto', single = false, lanes = ROAD_TYPES[type].lanes): number[] {
+    if (decks <= 1) return this.addRoad(c, type, level, bridge, single, undefined, lanes);
     // (drawn on from the end of a stack: its decks go back up to carry straight on into this one's)
     unmergeAt(this.net, c.p0, type);
     unmergeAt(this.net, c.p3, type);
     const before = new Set(this.net.segs.keys()), siblings = new Set<number>();
     let merged = 0;
     for (let k = 0; k < decks; k++) {
-      for (const id of this.addRoad(c, type, level + k, bridge, single, { index: k, siblings })) siblings.add(id);
+      for (const id of this.addRoad(c, type, level + k, bridge, single, { index: k, siblings }, lanes)) siblings.add(id);
       merged += this.lastMerged;
     }
     this.lastMerged = merged;
@@ -1017,7 +1017,19 @@ export class World {
 
   /** Plan a building near point p, facing the nearest road that allows access. */
   /** `why`: what is wrong with the site itself, beyond something being in the way. `size`: placed smaller or bigger than the standard one (sizes.ts). */
-  planAt(kind: BuildingKind, p: V2, seed = this.seed, snap = false, size?: SizeId): { b: Building; ok: boolean; why?: string } | null {
+  /** `fill`: a cargo port on a road along the shore, standing on ground it fills in (portFill): place() fills it. */
+  planAt(kind: BuildingKind, p: V2, seed = this.seed, snap = false, size?: SizeId): { b: Building; ok: boolean; why?: string; fill?: { stamps: Stamp[]; cost: number } } | null {
+    const plan = this.planPlain(kind, p, seed, snap, size);
+    if (kind !== 'seaport' || !plan || plan.ok) return plan;
+    // A port on a road right along the shore: its yard would be in the water, so it fills it in, as real ones are
+    // built out over the water. (Not where the water doesn't reach the sea, nor onto a hill or another lot.)
+    const fill = portFill(plan.b);
+    if (!fill.stamps.length || terrainStamps().length + fill.stamps.length > TERRAIN.maxStamps) return plan;
+    const ok = asIfFilled(fill.stamps, () => !siteError(plan.b) && !blocked(this.net, plan.b, this.buildings.values()));
+    return ok ? { b: plan.b, ok: true, fill } : plan;
+  }
+
+  private planPlain(kind: BuildingKind, p: V2, seed = this.seed, snap = false, size?: SizeId): { b: Building; ok: boolean; why?: string } | null {
     const variant = size === 'medium' ? undefined : size, info = { ...KINDS[kind], ...lotOf(kind, size) };
     const hit = this.net.nearestSeg(p, Math.max(info.d, 40), (s) => hasAccess(s));
     if (kind === 'hydro' && this.zoningRules === 'open') {
@@ -1118,7 +1130,8 @@ export class World {
     return best;
   }
 
-  place(b: Building): void {
+  place(b: Building, fill?: { stamps: readonly Stamp[] }): void {
+    for (const s of fill?.stamps ?? []) addStamp({ ...s }); // (a port's ground, filled in first: see planAt)
     // Tarmac across to the neighbours, where a car park is on one side or the other, so cars can get to it.
     if (isParking(b.kind) || [...this.buildings.values()].some((o) => isParking(o.kind))) {
       for (const o of this.buildings.values()) {

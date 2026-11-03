@@ -5,7 +5,10 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { Registry, savePath, seamTolerance, seedRegistry, squareGap, squareOverlap, type ShardEntry } from '../server/registry';
 import { EARTH_RADIUS, fromLocal, greatCircle, toLocal } from '../src/world/geo';
 import { cell, CELL, columns, MAX_LAT, nearestCell, ROW_MAX, ROW_MIN } from '../src/world/grid';
-import { MAPS, type MapRecord } from '../src/world/maps';
+import { MAPS, setMap, type MapRecord } from '../src/world/maps';
+import { buildNYC } from '../src/world/region';
+import { toSave, type SaveData } from '../src/world/save';
+import { World } from '../src/world/world';
 
 const dirs: string[] = [];
 const temp = () => { const d = fs.mkdtempSync(path.join(os.tmpdir(), 'registry-')); dirs.push(d); return d; };
@@ -227,15 +230,56 @@ describe('the first start', () => {
     expect(r.first!.map.half).toBe(25000);
   });
 
-  it('carries on an existing world, on its own map, and leaves the old file', () => {
-    const d = temp(), r = new Registry(d), text = JSON.stringify({ save: { map: 'nyc', mapRecord: MAPS.nyc }, players: [] });
-    fs.writeFileSync(path.join(d, 'region.json'), text);
-    fs.writeFileSync(path.join(d, 'actions.log'), '{}\n');
+  it('moves an existing New York to the Earth\'s scale with its records, and leaves the old files', () => {
+    const d = temp(), r = new Registry(d);
+    setMap(MAPS.nyc);
+    const w = new World();
+    buildNYC(w);
+    const save = JSON.parse(JSON.stringify(toSave(w, 'region', 77))) as SaveData & { towerZones?: number };
+    // (as the live server has it: format 11, tower zones, no record)
+    save.version = 11; save.towerZones = 1;
+    delete (save as Partial<SaveData>).mapRecord;
+    const text = JSON.stringify({ save, players: [['p1', 'Pat']], seen: [['p1', 5]] }), log = JSON.stringify({ at: 1, who: 'p1', t: 'road', x: -1000, y: 5000 }) + '\n';
+    const mod = JSON.stringify({ reports: [{ id: 1, at: 1, x: -1000, y: 5000, note: '', by: '', byName: '', suspects: [] }], nextId: 2, ips: [], devices: [], seen: [] });
+    for (const [f, c] of [['region.json', text], ['actions.log', log], ['moderation.json', mod]]) fs.writeFileSync(path.join(d, f), c);
     seedRegistry(r, d, 'region');
-    expect(r.first?.id).toBe('nyc');
-    expect(fs.readFileSync(path.join(d, 'shards/nyc/region.json'), 'utf8')).toBe(text);
-    expect(fs.existsSync(path.join(d, 'shards/nyc/actions.log'))).toBe(true);
+
+    expect(r.first?.map.scale).toBe(1);
+    const moved = JSON.parse(fs.readFileSync(path.join(d, 'shards/nyc/region.json'), 'utf8')) as { save: SaveData & { towerZones?: number }; players: string[][]; seen: unknown[] };
+    expect(moved.save.mapRecord.half).toBe(25000);
+    expect(moved.save.buildings.length).toBe(save.buildings.length);
+    expect(moved.save.towerZones).toBe(1);
+    expect(moved.save.clock).toBe(77);
+    expect(moved.players).toEqual([['p1', 'Pat']]);
+    expect(moved.seen).toEqual([['p1', 5]]);
+    expect((JSON.parse(fs.readFileSync(path.join(d, 'shards/nyc/actions.log'), 'utf8')) as { y: number }).y).toBeGreaterThan(6000);
+    expect((JSON.parse(fs.readFileSync(path.join(d, 'shards/nyc/moderation.json'), 'utf8')) as { reports: { y: number }[] }).reports[0].y).toBeGreaterThan(6000);
+    // The originals, untouched.
     expect(fs.readFileSync(path.join(d, 'region.json'), 'utf8')).toBe(text);
+    expect(fs.readFileSync(path.join(d, 'actions.log'), 'utf8')).toBe(log);
+    expect(fs.readFileSync(path.join(d, 'moderation.json'), 'utf8')).toBe(mod);
+    // And it happens once.
+    const again = new Registry(d);
+    fs.writeFileSync(path.join(d, 'region.json'), '{not read}');
+    seedRegistry(again, d);
+    expect(again.first?.map.scale).toBe(1);
+  }, 60000);
+
+  it('carries on a world on another map as it is', () => {
+    const d = temp(), r = new Registry(d), text = JSON.stringify({ save: { version: 11, map: 'region', mapRecord: MAPS.region, net: { nodes: [], segs: [] }, buildings: [] }, players: [] });
+    fs.writeFileSync(path.join(d, 'region.json'), text);
+    seedRegistry(r, d, 'nyc');
+    expect(r.first?.id).toBe('region');
+    expect(fs.readFileSync(path.join(d, 'shards/region/region.json'), 'utf8')).toBe(text);
+  });
+
+  it('starts again if it stopped half way: nothing is written down until it is all done', () => {
+    const d = temp();
+    fs.mkdirSync(path.join(d, 'shards/nyc'), { recursive: true });
+    fs.writeFileSync(path.join(d, 'shards/nyc/region.json'), 'half a file');
+    expect(fs.existsSync(path.join(d, 'shards.json'))).toBe(false);
+    const r = new Registry(d);
+    expect(r.first).toBeUndefined();
   });
 
   it('touches nothing when the registry has cities', () => {
