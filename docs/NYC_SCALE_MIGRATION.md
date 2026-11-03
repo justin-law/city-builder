@@ -156,6 +156,42 @@ The same before and after numbers as the stretch, and the same picture, plus: ev
 setbacks unchanged, how far each lot is from its true place, gap sizes, sharpest junction change, and transit stops still
 on roads. A real run needs the live save.
 
+### Prototype results
+
+A throwaway script, on a copy of the seeded fixture, with a test bus line and some hill and foliage stamps added.
+Not in the code. `nyc-tight-before-after.svg` is the picture.
+
+| | Before | After |
+| --- | --- | --- |
+| Buildings | 2548 | 2548 |
+| Households / jobs | 8765 / 11282 | 8765 / 11282 |
+| Road segments / nodes | 878 / 776 | 878 / 776 |
+| Road length | 212.5 km | 255.1 km |
+| Zoned frontage still free | 36.3 km | 38.8 km (a stretch gave 57.3) |
+| Buildings touching water or off the map | 0 | 0 |
+| Overlapping building pairs | 9 | 9 (the same as before: spacing is kept) |
+| Road centrelines through a lot | 0 | 0 |
+| Roads over water without a bridge, or bridges over no water | 0 | 0 |
+| Bus stops over 60 m from a road | 0 | 0 |
+| Drivers, after 5 simulated minutes | 6056 | 6056 |
+| Average trip figure | 93 | 108 |
+
+- 19 neighbourhoods, the widest 1164 m. None was cut. The same input gives the same pieces.
+- Inside a piece, distances change by under a nanometre, and setbacks by nothing.
+- Lots are on average 53 m from their true place, and 161 m at worst.
+- 337 road pieces moved whole and 541 were reshaped. Direction changed under 1 degree on 770 of 878, and over 10 degrees on
+  3 (the worst 19.7). Those are short pieces of avenue beside a neighbourhood. An avenue passing one gets a visible bend.
+- The first version of the taper flipped short roads, by 175 degrees, where two pieces are close. The nearest piece now
+  dominates, which fixed it. Any real version needs that check as a test.
+
+**Cutting is not sound yet.** Nothing on this fixture needed cutting, so it was forced with a 300 m limit. Inside each piece
+all stayed exact, but cuts through the middle of a road broke the rest: setbacks changed by up to 85 m, roads ran through
+lots (69 samples), and roads turned up to 64 degrees. Cuts need to follow existing cross streets, and lots on a cut road
+need to stay attached to it. Whether the live world needs cuts at all depends on how far its built-up areas join up, which
+the live save will show.
+
+Not covered yet: ramps with `port`, stacked roads, terraforming, rail and subway legs, waterfront work, and phones.
+
 ## Testing
 
 1. Download the live world from City Hall (`/api/admin/save.json`), which needs `ADMIN_KEY`, and work on a copy.
