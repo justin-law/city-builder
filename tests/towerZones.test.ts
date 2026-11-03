@@ -4,7 +4,7 @@ import { applyCommand, type Command } from '../src/online/commands';
 import { SHARED_ZONES } from '../src/online/shared';
 import { planBuilding, previewSize, setTowerScale, type Block, type Building, type BuildingKind } from '../src/world/buildings';
 import { buildRegion } from '../src/world/region';
-import { fromSave, parseSave, SAVE_VERSION, toSave, type SaveData } from '../src/world/save';
+import { fromSave, migrate, parseSave, SAVE_VERSION, toSave, type SaveData } from '../src/world/save';
 import { densityOf, heightOf, modelName, sizeOf, sizesOf, TOWER_CAP } from '../src/world/sizes';
 import { World } from '../src/world/world';
 import { setZone, ZONE_KEYS, ZONE_ORDER, zoneAllows, zoneOf, zoneNote, ZONES, type ZoneId } from '../src/world/zoning';
@@ -33,7 +33,7 @@ function saturate(w: World, kinds: BuildingKind[], scale: number): Building[] {
 }
 
 const SEEDS = Array.from({ length: 300 }, (_, k) => k * 7919 + 3);
-const asOld = (w: World, version = 9) => { const d = JSON.parse(JSON.stringify(toSave(w, 'sandbox', 0))) as SaveData; d.version = version; return d; };
+const asOld = (w: World, version = 9) => { const d = JSON.parse(JSON.stringify(toSave(w, 'sandbox', 0))) as SaveData; d.version = version; delete d.towerZones; return d; };
 
 /** A building as an old save has it: on this side of this road, with its roof at height `h`. */
 function standing(w: World, kind: BuildingKind, segId: number, side: 1 | -1, h: number, more: Partial<Building> = {}): Building {
@@ -170,6 +170,43 @@ describe('tower zones', () => {
 });
 
 describe('saves from before tower zones', () => {
+  it('go by the mark, not the version: a version 10 save from another branch migrates, and keeps what that branch wrote', () => {
+    const { w, a } = twoRoads(['com-high', 'res-high', 'res-low', 'res-low']);
+    standing(w, 'tower', a, 1, 300);
+    standing(w, 'apartments', a, -1, 200, { size: 'tall' });
+    const d = asOld(w, 10) as SaveData & { mapRecord: { id: string } };
+    d.mapRecord = { id: 'region' }; // (the global-map branch's version 10)
+    const again = new World();
+    fromSave(d, again);
+    expect(d.version).toBe(SAVE_VERSION);
+    expect(d.towerZones).toBe(1);
+    expect(d.mapRecord).toEqual({ id: 'region' });
+    expect([zoneOf(again.net.segs.get(a)!, 1), zoneOf(again.net.segs.get(a)!, -1)]).toEqual(['com-tower', 'res-tower']);
+  });
+
+  it('a save with the mark is left alone, at any version', () => {
+    const { w, a } = twoRoads(['com-high', 'res-high', 'res-low', 'res-low']);
+    standing(w, 'tower', a, 1, 300);
+    standing(w, 'apartments', a, -1, 200, { size: 'tall' });
+    for (const version of [10, SAVE_VERSION]) {
+      const d = asOld(w, version);
+      d.towerZones = 1;
+      const zones = JSON.stringify(d.net.segs.map((s) => s.zones));
+      migrate(d);
+      expect(JSON.stringify(d.net.segs.map((s) => s.zones)), `version ${version}`).toBe(zones);
+    }
+  });
+
+  it('migrating twice changes nothing, even with the mark lost in between', () => {
+    const { w, a } = twoRoads(['com-high', 'res-high', 'res-low', 'res-low']);
+    standing(w, 'tower', a, 1, 300);
+    standing(w, 'apartments', a, -1, 200, { size: 'tall' });
+    const d = migrate(asOld(w)), once = JSON.stringify(d);
+    expect(JSON.stringify(migrate(d))).toBe(once);
+    delete d.towerZones;
+    expect(JSON.stringify(migrate(d))).toBe(once);
+  });
+
   it('a side of a road with a skyscraper on it becomes the matching tower zone; everything else stays', () => {
     const { w, a, b } = twoRoads(['res-high', 'com-high', 'res-high', 'com-high']);
     standing(w, 'apartments', a, 1, 200, { size: 'tall' }); // residential tower, as growth built them
@@ -215,7 +252,7 @@ describe('saves from before tower zones', () => {
     const read = parseSave(JSON.stringify(asOld(w)));
     expect(read.version).toBe(SAVE_VERSION);
     expect(read.net.segs.find((s) => s.id === a)!.zones).toEqual({ r: 'com-high', l: 'com-tower' });
-    expect(SAVE_VERSION).toBe(10);
+    expect(SAVE_VERSION).toBe(11);
   });
 
   it('a migrated save saves and loads again unchanged, and a new save is not migrated', () => {

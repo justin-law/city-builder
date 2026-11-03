@@ -8,9 +8,9 @@ the new default, **'open'**.
 
 High-density land stops at `TOWER_CAP` (150 m, `src/world/sizes.ts`, measured by `heightOf`: roofs, not masts). The
 tallest models (`size: 'tall'`) grow only on the two zones made for them, `res-tower` (residential towers) and
-`com-tower` (CBD towers), and those two zones grow nothing else. Saves from before version 10 had skyscrapers
-standing on `res-high` and `com-high`: the side of the road each stands on becomes the matching tower zone
-(`towerZoneFor`, `src/world/zoning.ts`). Office land is capped too, but what stands on it was left as it is.
+`com-tower` (CBD towers), and those two zones grow nothing else. Saves without the `towerZones` mark had skyscrapers
+standing on `res-high` and `com-high`: the side of the road each stands on becomes the matching tower zone, whatever
+the save's version (`moveToTowerZones`, `src/world/save.ts`). Office land is capped too, but what stands on it was left as it is.
 
 ## Choosing the rules
 
