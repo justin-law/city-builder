@@ -476,6 +476,45 @@ export function applyJunction(w: World, cmd: Extract<Command, { t: 'junction' }>
   };
 }
 
+/**
+ * The Connect tool: the ramps worked out for the roads picked, as in single player (world/autoInterchange.ts). They
+ * join other people's roads, as a road drawn to meet one may, but go through nobody else's buildings. One undo step.
+ */
+export function applyConnect(w: World, cmd: Extract<Command, { t: 'connect' }>, who: string, now: number): Result {
+  if (!Array.isArray(cmd.picks) || cmd.picks.length < 2 || cmd.picks.length > 8 || !cmd.picks.every(finite)) return no('Pick a highway, then the roads to connect to it.');
+  const net = w.net, scale = Math.max(0.7, Math.min(1.6, Number(cmd.scale) || 1));
+  const c = planConnection(net, cmd.picks, !!cmd.loops, scale, cmd.lanes === 2 ? 2 : 1);
+  if (typeof c === 'string') return no(c);
+  if (!c.plan.ramps.length) return no(c.skipped[0] ?? 'No ramps fit here.');
+  const victims = w.interchangePrice(c.plan).victims;
+  if (victims.some((b) => !mayClear(w, buildingOwner(w, b), who))) return no('Those ramps would go through a building someone else made. Pick other roads, or a different spot along them.');
+  const xs = cmd.picks.map((p) => p.x), ys = cmd.picks.map((p) => p.y);
+  const box: [number, number, number, number] = [Math.min(...xs) - 1200, Math.min(...ys) - 1200, Math.max(...xs) + 1200, Math.max(...ys) + 1200];
+  const was = new Map(net.segsIn(...box).map((s) => [s, net.cubic(s)]));
+  const watch = new NetWatch(net, box), b0 = new Map(w.buildings);
+  w.buildInterchange(c.plan, false);
+  const edit = watch.done(), gone = [...b0.values()].filter((b) => !w.buildings.has(b.id)), top = Math.max(0, ...w.buildings.keys());
+  // Its own pieces (the ramps, and a road carried across the highway), not the halves of the roads it split where it joined them.
+  for (const s of edit.added) {
+    const m = net.pointAt(s, 0.5);
+    if (s.type !== 'ramp' && edit.gone.some((old) => was.has(old) && closest(was.get(old)!, m).d < 2)) continue;
+    s.owner = who; s.made = now;
+  }
+  const n = c.plan.ramps.length, left = c.skipped.length ? ` Left out: ${c.skipped.join('; ')}.` : '';
+  return {
+    ok: true,
+    text: `${n} ramp${n === 1 ? '' : 's'} built${c.note ? `, ${c.note}` : ''}.${victims.length ? ` ${inWay(victims.length, 0)} made way.` : ''}${left}`,
+    undo: () => {
+      const ids = new Set(edit.added.map((s) => s.id));
+      for (const b of w.buildings.values()) if (b.id > top && b.access && ids.has(b.access.seg)) return 'Buildings have gone up along it since.';
+      const err = undoNet(net, edit);
+      if (err) return err;
+      for (const b of gone) if (!blocked(net, b, w.buildings.values())) w.buildings.set(b.id, b);
+      return null;
+    },
+  };
+}
+
 // ------------------------------------------------------------------ previews (the client)
 
 let scratch: World | null = null;

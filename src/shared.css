@@ -145,7 +145,10 @@ body.shared #inspector, body.shared #claimBtn, body.shared #help, body.shared #a
 #sw .sw-toolbar button { flex: none; height: 36px; padding: 0 14px; border: 0; border-radius: 18px; background: rgba(255, 255, 255, 0.14); color: #fff; font-weight: 600; }
 #sw .sw-toolbar .sw-done { background: #fff; color: var(--sw-ink); }
 #sw .sw-toolbar .sw-finish { background: #2f9e5a; }
+#sw .sw-toolbar .sw-connect { opacity: 0.5; }
+#sw .sw-toolbar .sw-connect.ready { opacity: 1; background: #1a73e8; }
 body.shared #act #finishBtn { display: none !important; } /* (the tool bar has its own Finish) */
+body.shared #act #ixBuild { display: none !important; } /* (and its own Build ramps) */
 /*
  * A desktop: the Build menu docked open down the left, under the search bar (and the building-now chip). The
  * Build button goes (the menu's × folds it back into it); the place card moves to the right, beside the map

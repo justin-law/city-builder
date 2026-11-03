@@ -2,7 +2,7 @@ import type { ToolId } from '../input/tools';
 import { ROAD_TYPES, type RoadTypeId } from '../net/roadTypes';
 import type { SculptMode } from '../online/commands';
 import type { FoliageKind } from '../world/foliage';
-import { SCULPT_MODES, SHARED_LINE_COST, SHARED_PLACE, SHARED_PLACE_COST, SHARED_ROADS, SHARED_SUBDIVIDE_COST, SHARED_ZONES } from '../online/shared';
+import { SCULPT_MODES, SHARED_CONNECT_COST, SHARED_LINE_COST, SHARED_PLACE, SHARED_PLACE_COST, SHARED_ROADS, SHARED_SUBDIVIDE_COST, SHARED_ZONES } from '../online/shared';
 import { KINDS, type BuildingKind } from '../world/buildings';
 import { ZONE_ORDER, ZONES, type ZoneId } from '../world/zoning';
 import { BUILD_SECTIONS } from './hudData';
@@ -64,6 +64,9 @@ const roads = (): BuildItem[] => [
     id: `road:${t.id}`, label: t.name, sub: t.id === 'highway' ? HIGHWAY_SUB : t.blurb, road: t.id, cost: '1 per 100 m', allowed: SHARED_ROADS.includes(t.id),
     hint: t.id === 'highway' ? 'Drag along the map to draw a highway. Tap a pin to change a junction.' : `Drag along the map to draw ${t.id === 'avenue' ? 'an avenue' : `a ${t.name.toLowerCase()}`}.`,
   })),
+  // Ramps between a highway and the roads beside or across it, worked out for you (world/autoInterchange.ts).
+  { id: 'connect', label: 'Connect to a highway', sub: 'Ramps worked out for you: roads across a highway, or running beside it.', tool: 'connect' as ToolId, cost: String(SHARED_CONNECT_COST), allowed: true, noDraft: true as const,
+    hint: 'Tap a highway, then each road to join to it. The ramps show in blue; Build ramps builds them.', icon: '<path d="M6 2v16"/><path d="M15 2C15 8 6 9 6 15"/>' },
   // Changing a road already there: yours (and, signed in, a guest's).
   { id: 'addLane', label: 'Widen a road', sub: 'One more lane on a road you built (or, signed in, a guest built).', tool: 'addLane' as ToolId, cost: '1', allowed: true, noDraft: true as const,
     hint: 'Tap a road you built (or, signed in, a guest built) to give it one more lane.', icon: '<path d="M5 2 2 18M15 2l3 16"/><path d="M10 6v8M6 10h8"/>' },
