@@ -78,11 +78,12 @@ const OVERPASS = {
     way({ waterway: 'river' }, wavy(10000, 40000, -13000)),
     { type: 'relation', tags: { natural: 'water', type: 'multipolygon' }, members: [{ type: 'way', role: 'outer', geometry: ringAround(25000, -8000, 1200) }, { type: 'way', role: 'inner', geometry: ringAround(25000, -8000, 400) }] },
     way({ natural: 'water' }, ringAround(-10000, -5000, 500)),
+    way({ natural: 'water', name: 'a tarn near the top of the mountain' }, ringAround(25000, 5000, 300)),
     way({ natural: 'water', intermittent: 'yes' }, ringAround(-8000, -2000, 500)),
   ],
 };
 
-function fakeNet(opts: { overpass?: () => Response } = {}) {
+function fakeNet(opts: { overpass?: () => Response; ne?: () => Response } = {}) {
   const calls: string[] = [];
   const f = (async (input: RequestInfo | URL) => {
     const url = String(input);
@@ -90,6 +91,7 @@ function fakeNet(opts: { overpass?: () => Response } = {}) {
     const tile = /terrarium\/(\d+)\/(\d+)\/(\d+)\.png$/.exec(url);
     if (tile) return new Response(tilePng(+tile[1], +tile[2], +tile[3]) as BodyInit);
     if (OVERPASS_URLS.includes(url)) return opts.overpass ? opts.overpass() : new Response(JSON.stringify(OVERPASS));
+    if (url.includes('ne_10m') && opts.ne) return opts.ne();
     if (url.endsWith('ne_10m_land.geojson')) {
       const lonlat = (x: number, y: number): LonLat => { const p = at(x, y); return [p.lon, p.lat]; };
       return new Response(JSON.stringify({ features: [{ geometry: { type: 'Polygon', coordinates: [[lonlat(-90000, -17000), lonlat(90000, -17000), lonlat(90000, 90000), lonlat(-90000, 90000), lonlat(-90000, -17000)]] } }] }));
@@ -103,7 +105,7 @@ function fakeNet(opts: { overpass?: () => Response } = {}) {
 // One made-up place shared by the tests that read it, since making one takes a moment.
 const cacheDir = tmp();
 const net = fakeNet();
-const make = (lat: number, lon: number) => generateTerrain({ lat, lon }, { cacheDir, ...net });
+const make = (lat: number, lon: number, hills = true) => generateTerrain({ lat, lon, hills }, { cacheDir, ...net });
 
 describe('PNG and Terrarium', () => {
   it('reads what it writes, and a Terrarium pixel is metres', () => {
@@ -190,8 +192,8 @@ describe('the grid', () => {
   }, 300000);
 
   it('makes the scale one parameter: any scale still fills the whole cell, edge to edge', async () => {
-    const dir = tmp(), c = await generateTerrain({ lat: A.lat, lon: A.lon }, { cacheDir: dir, ...fakeNet() });
-    const d = await generateTerrain({ lat: A.lat, lon: A.lon, scale: 0.8 }, { cacheDir: dir, ...fakeNet() });
+    const dir = tmp(), c = await generateTerrain({ lat: A.lat, lon: A.lon, hills: true }, { cacheDir: dir, ...fakeNet() });
+    const d = await generateTerrain({ lat: A.lat, lon: A.lon, scale: 0.8, hills: true }, { cacheDir: dir, ...fakeNet() });
     expect(c.map.half).toBe(25000); // (a game metre to a metre, unless told otherwise)
     expect(c.map.scale).toBe(1);
     expect(d.map.half).toBe(20000);
@@ -323,7 +325,7 @@ describe('OpenStreetMap', () => {
     const r = parseOverpass(OVERPASS);
     expect(r.coast).toHaveLength(5);
     expect(r.rivers).toHaveLength(1);
-    expect(r.polygons).toHaveLength(2); // (the lake with its island, the pond; not the intermittent one)
+    expect(r.polygons).toHaveLength(3); // (the lake with its island, the pond, the tarn; not the intermittent one)
     expect(r.polygons[0].inner).toHaveLength(1);
     expect(r.brokenRings).toBe(0);
     expect(parseOverpass({ elements: [{ type: 'relation', tags: { natural: 'water' } }] }).brokenRings).toBe(1); // (no members: say so)
@@ -523,26 +525,121 @@ describe('neighbours', () => {
   }, 300000);
 });
 
+describe('water only, the default', () => {
+  const tileCalls = (n: ReturnType<typeof fakeNet>) => n.calls.filter((u) => u.includes('terrarium'));
+  const EMPTY = () => new Response('{"elements":[]}');
+
+  it('has no hills and fetches no elevation, in the shape add-city takes', async () => {
+    const dir = tmp(), n = fakeNet(), t = await generateTerrain({ lat: A.lat, lon: A.lon }, { cacheDir: dir, ...n });
+    expect(t.stamps).toEqual([]);
+    expect(tileCalls(n)).toEqual([]);
+    expect(fs.existsSync(path.join(dir, 'tiles'))).toBe(false);
+    expect(t.report).toMatchObject({ hillTriangles: 0, peak: 0, buildable: 1, source: { elevation: 'none', zoom: 0, water: 'overpass' } });
+    expect(t.map.half).toBe(25000);
+    expect(t.map.scale).toBe(1);
+    expect(t.map.shared).toBe('none');
+    expect(t.sea).toBe(true);
+    expect(JSON.parse(JSON.stringify({ map: t.map, outlines: t.outlines }))).toEqual({ map: t.map, outlines: t.outlines });
+
+    registerTerrain(t);
+    expect(isMapRecord(t.map)).toBe(true);
+    setMap(t.map);
+    setHills(t.stamps);
+    const wet = (x: number, y: number) => { const p = mapAt(t, x, y); return waterDepth(p.x, p.y); };
+    expect(wet(0, -22000)).toBeGreaterThan(30); // (the sea)
+    expect(wet(-10000, -5000)).toBeGreaterThan(0); // (the pond)
+    expect(wet(20000, -13000 + wiggle(20000))).toBeGreaterThan(0); // (the river)
+    for (const [x, y] of [[0, 0], [24000, 5000], [-2000, 24000]]) { const p = mapAt(t, x, y); expect(hillHeight(p.x, p.y)).toBe(0); } // (flat, even under the mountains)
+    expect(wet(t.map.downtown.x, t.map.downtown.y)).toBeLessThan(0);
+  }, 300000);
+
+  it('keeps its rivers and lakes whatever the ground: hills only leave out what would sit in a pit', async () => {
+    const flat = await make(A.lat, A.lon, false), hilly = await make(A.lat, A.lon, true);
+    const sf = terrainWater(flat), sh = terrainWater(hilly), near = (t: GeneratedTerrain, s: typeof sf, x: number, y: number) => depthAt(s, t, at(x, y));
+    expect(near(flat, sf, 25000, 5000)).toBeGreaterThan(0); // (the tarn near the top of the mountain)
+    expect(near(hilly, sh, 25000, 5000)).toBeLessThan(0);
+    // Everything else is the same water, to the centimetre.
+    for (const [x, y] of [[0, -22000], [0, -17000 + wiggle(0)], [20000, -13000 + wiggle(20000)], [24000, -8000], [24900, -8000], [-10000, -5000], [0, 0]]) {
+      expect(Math.abs(near(flat, sf, x, y) - near(hilly, sh, x, y))).toBeLessThan(0.01);
+    }
+    expect(flat.map.water).not.toBe(hilly.map.water);
+    expect(flat.map.id).toBe(hilly.map.id); // (the same city, either way)
+  }, 300000);
+
+  it('still meets its neighbour', async () => {
+    const a = await make(A.lat, A.lon, false), b = await make(EAST.lat, EAST.lon, false), wa = terrainWater(a), wb = terrainWater(b);
+    for (const [x, y, water] of [[25000, -17000 + wiggle(25000) - 60, true], [25000, -13000 + wiggle(25000), true], [25000, -8800, true], [25000, 5000, true], [25000, -15000, false]] as const) {
+      const p = at(x, y), da = depthAt(wa, a, p), db = depthAt(wb, b, p);
+      expect(Math.abs(da - db)).toBeLessThan(0.5);
+      expect(da > 0).toBe(water);
+    }
+  }, 300000);
+
+  it('tells land from the open sea by Natural Earth when no coast is near, and only fetches it once', async () => {
+    const dir = tmp(), n = fakeNet({ overpass: EMPTY });
+    const inland = await generateTerrain({ lat: A.lat, lon: A.lon }, { cacheDir: dir, ...n });
+    expect(inland.sea).toBe(false);
+    expect(inland.outlines.land).toHaveLength(1);
+    expect(inland.report.source.water).toBe('overpass');
+    const off = at(0, -300000), ocean = await generateTerrain({ lat: off.lat, lon: off.lon }, { cacheDir: dir, ...n });
+    expect(ocean.sea).toBe(true);
+    expect(ocean.outlines.land).toEqual([]);
+    expect(terrainWater(ocean).grid(0, 0, 1, 1, 1)[0]).toBeGreaterThan(30);
+    expect(n.calls.filter((u) => u.endsWith('ne_10m_land.geojson'))).toHaveLength(1);
+    expect(tileCalls(n)).toEqual([]);
+  }, 300000);
+
+  it('counts a cell as land, and says so, when nothing can tell it otherwise', async () => {
+    const n = fakeNet({ overpass: EMPTY, ne: () => new Response('', { status: 404 }) });
+    const t = await generateTerrain({ lat: A.lat, lon: A.lon }, { cacheDir: tmp(), ...n });
+    expect(t.sea).toBe(false);
+    expect(t.outlines.land).toHaveLength(1);
+    expect(t.report.warnings.join(' ')).toMatch(/Natural Earth could not be had/);
+  }, 300000);
+
+  it('turns away a coast drawn backwards, without the elevation to check it by', async () => {
+    const backwards = { elements: OVERPASS.elements.filter((e) => e.tags.natural === 'coastline').map((e) => ({ ...e, geometry: [...((e as { geometry?: LatLon[] }).geometry ?? [])].reverse() })) };
+    const n = fakeNet({ overpass: () => new Response(JSON.stringify(backwards)) });
+    const t = await generateTerrain({ lat: A.lat, lon: A.lon }, { cacheDir: tmp(), ...n });
+    expect(t.report.source.water).toBe('natural-earth');
+    expect(t.report.warnings.join(' ')).toMatch(/disagrees with Natural Earth/);
+    const land = mapAt(t, 0, 0);
+    expect(terrainWater(t).grid(land.x, land.y, 1, 1, 1)[0]).toBeLessThan(0);
+    expect(tileCalls(n)).toEqual([]);
+  }, 300000);
+
+  it('keeps water and hills apart in the cache, and a repeat touches no network', async () => {
+    const dir = tmp(), n = fakeNet(), water = await generateTerrain({ lat: A.lat, lon: A.lon }, { cacheDir: dir, ...n });
+    const again = fakeNet();
+    expect(await generateTerrain({ row: A.row, col: A.col }, { cacheDir: dir, ...again })).toEqual(water);
+    expect(again.calls).toEqual([]);
+    const hills = await generateTerrain({ lat: A.lat, lon: A.lon, hills: true }, { cacheDir: dir, ...again });
+    expect(hills.stamps.length).toBeGreaterThan(0);
+    expect(again.calls.filter((u) => OVERPASS_URLS.includes(u))).toEqual([]); // (the same water data, already fetched)
+    expect(tileCalls(again).length).toBeGreaterThan(0);
+  }, 300000);
+});
+
 describe('the cache', () => {
   it('touches no network the second time, and any place in a cell is the same entry', async () => {
     const dir = tmp(), n1 = fakeNet();
-    const first = await generateTerrain({ lat: A.lat, lon: A.lon }, { cacheDir: dir, ...n1 });
+    const first = await generateTerrain({ lat: A.lat, lon: A.lon, hills: true }, { cacheDir: dir, ...n1 });
     expect(n1.calls.length).toBeGreaterThan(0);
     expect(n1.calls.filter((u) => OVERPASS_URLS.includes(u))).toHaveLength(1);
     for (const sub of ['tiles', 'osm', 'terrain']) expect(fs.existsSync(path.join(dir, sub))).toBe(true);
     const n2 = fakeNet();
     const inCell = fromLocal(A, { x: 12000, y: 12000 });
-    expect(await generateTerrain({ lat: inCell.lat, lon: inCell.lon }, { cacheDir: dir, ...n2 })).toEqual(first);
-    expect(await generateTerrain({ row: A.row, col: A.col }, { cacheDir: dir, ...n2 })).toEqual(first);
+    expect(await generateTerrain({ lat: inCell.lat, lon: inCell.lon, hills: true }, { cacheDir: dir, ...n2 })).toEqual(first);
+    expect(await generateTerrain({ row: A.row, col: A.col, hills: true }, { cacheDir: dir, ...n2 })).toEqual(first);
     expect(n2.calls).toEqual([]);
     // Made again, from what was fetched: still no network, and the same.
-    const again = await generateTerrain({ lat: A.lat, lon: A.lon }, { cacheDir: dir, refresh: true, ...n2 });
+    const again = await generateTerrain({ lat: A.lat, lon: A.lon, hills: true }, { cacheDir: dir, refresh: true, ...n2 });
     expect(n2.calls).toEqual([]);
     expect(again).toEqual(first);
   }, 120000);
 
   it('shares one set of downloads between two asking at once', async () => {
-    const dir = tmp(), n = fakeNet(), req = { lat: A.lat, lon: A.lon };
+    const dir = tmp(), n = fakeNet(), req = { lat: A.lat, lon: A.lon, hills: true };
     const [x, y] = await Promise.all([generateTerrain(req, { cacheDir: dir, ...n }), generateTerrain(req, { cacheDir: dir, ...n })]);
     expect(x).toBe(y);
     expect(n.calls.filter((u) => OVERPASS_URLS.includes(u))).toHaveLength(1);
