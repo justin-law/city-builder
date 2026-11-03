@@ -27,6 +27,8 @@ export interface SimBuilding {
   freeFare?: boolean;
   /** Farms, mines, logging camps and factories: how much they produce against the usual (a big farm or a large mine more, a failing harvest less). */
   output?: number;
+  /** Where a road leaves this cell (world/gates.ts): nobody who lives here works here. */
+  gate?: boolean;
   /** A port: whether ships can reach it from the open sea (see world/outside.ts). */
   linked?: boolean;
 }

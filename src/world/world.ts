@@ -23,6 +23,7 @@ import { linkStacks, unlinkStale } from './stackLinks';
 import { mergeEnds, unmergeAt } from './stackEnds';
 import { attachRamps } from '../net/auxLanes';
 import { tieEnds } from '../net/tieEnds';
+import { gateBuildings } from './gates';
 import { roadWidth } from '../net/roadTypes';
 import { BULB_R, LEVEL_H } from '../config';
 import { TUNNEL_RAMP, approachLength, autoBridge, type BridgeChoice, type BridgeStyle } from '../net/bridges';
@@ -180,7 +181,7 @@ export class World {
     const free = d.list.some((x) => x.policies.includes('freeTransit'));
     return {
       net,
-      buildings: [...this.buildings.values()].map((b) => {
+      buildings: [...[...this.buildings.values()].map((b) => {
         const x = b.ox + b.vx * b.d / 2, y = b.oy + b.vy * b.d / 2;
         return {
           id: b.id, kind: b.kind, x, y,
@@ -190,7 +191,7 @@ export class World {
           ...(b.kind === 'farm' ? { output: (b.harvest ?? 1) * farmScale(b) } : b.size ? { output: sizeMult(b) } : {}),
           ...(b.kind === 'seaport' ? { linked: !!portRoute(b) } : {}),
         };
-      }),
+      }), ...gateBuildings(this.net)],
       routes: this.routes.map((r) => ({ id: r.id, stops: r.stops, buses: r.buses, tram: r.tram, metro: r.metro, ...(r.rail ? { rail: true } : {}) })),
       outside: outsideLinks().map((l) => ({ mode: l.mode, x: l.x, y: l.y })),
       netVersion: this.net.version,

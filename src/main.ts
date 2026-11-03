@@ -1244,4 +1244,4 @@ if (sharedWorld) {
 }
 if (landing && globe) void globe.land();
 
-Object.assign(window, { game: { world, view, terrainChanged, tools, cars, buses, trucks, water, waterMesh, hillMesh, drawPlots, drawZones, rebuilt, roads, lots, worker, hud, signals, trees, demolitions, constructions, minimap, daylight, streetlights, life, freight, globe: () => globe } });
+Object.assign(window, { game: { world, view, terrainChanged, tools, cars, buses, trucks, water, waterMesh, hillMesh, drawPlots, drawZones, rebuilt, roads, lots, worker, hud, signals, trees, demolitions, constructions, minimap, daylight, streetlights, life, freight, globe: () => globe, plane: () => plane } });

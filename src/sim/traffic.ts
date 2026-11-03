@@ -780,7 +780,7 @@ export class TrafficSim {
       const h = B[this.home[i]];
       let total = 0;
       const w = workplaces.map((j) => {
-        const x = Math.max(0, free[j]) * Math.exp(-Math.hypot(B[j].x - h.x, B[j].y - h.y) / 900); // most people work fairly close to home
+        const x = h.gate && B[j] === h ? 0 : Math.max(0, free[j]) * Math.exp(-Math.hypot(B[j].x - h.x, B[j].y - h.y) / 900); // most people work fairly close to home
         total += x;
         return x;
       });
