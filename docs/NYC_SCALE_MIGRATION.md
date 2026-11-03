@@ -246,7 +246,12 @@ world and records to `shards/nyc`, and writes the registry last, so a start that
 **A new New York** on the shard host starts at 1:1: `buildStart` builds it as ever and moves it the same way (`nyc-true` in
 `region.ts`), so new and migrated worlds match. A New York saved at 0.8 stays that way until moved, which the registry allows.
 
-**Not done:** single-player New York (`?mode=nyc`, and scenarios played on it, including the full Manhattan) is still 0.8; old shared links.
+**Single player:** a new New York (`?mode=nyc`) is built and moved the same way (`buildTrueNYC`). The full Manhattan (the modes played on New
+York) is stretched evenly instead: it is so dense that it would be one piece 15.5 km wide, up to 2 km from its true place, with 49 bridges no longer
+over water and 378 patches of river filled in. It has no player work to keep tight, so its buildings stand further apart instead, with growth to fill
+in. A city already saved in a browser stays on the map it was made on, at 0.8.
+
+**Not done:** old shared links.
 
 ## Testing
 

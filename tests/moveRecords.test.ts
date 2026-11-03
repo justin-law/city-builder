@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { moveActions, moveLogFile, movePhotos, moveRecordsTo, moveReports } from '../server/moveRecords';
 import type { V2 } from '../src/net/geometry';
 import type { PhotoMeta } from '../src/online/photos';
-import { buildStart } from '../src/world/region';
+import { buildStart, buildTrueNYC } from '../src/world/region';
 import { currentMap, MAPS, setMap } from '../src/world/maps';
 import { moveToTrueScale, trueRecord } from '../src/world/nycScale';
 import { buildNYC } from '../src/world/region';
@@ -91,6 +91,40 @@ describe('moving what a world keeps about places', () => {
     const wasAt = { ...at }, report = moveToTrueScale(d);
     const q = report.place(wasAt), now = d.buildings[0];
     expect(Math.hypot(q.x - now.ox, q.y - now.oy)).toBeLessThan(2);
+  }, 60000);
+});
+
+describe('single-player New York', () => {
+  it('with the full Manhattan comes out at the Earth\'s scale too, with nothing lost', () => {
+    setMap(MAPS.nyc);
+    const old = new World();
+    buildNYC(old, { fullManhattan: true });
+    const counts = [old.buildings.size, old.net.segs.size, old.routes.length];
+    const w = new World();
+    buildTrueNYC(w, { fullManhattan: true });
+    expect(currentMap().scale).toBe(1);
+    expect(currentMap().half).toBe(25000);
+    expect([w.buildings.size, w.net.segs.size, w.routes.length]).toEqual(counts);
+    for (const b of w.buildings.values()) expect(waterDepth(b.ox, b.oy)).toBeLessThanOrEqual(0);
+    // Saved in a browser and loaded again, it is the same world on the same map.
+    const d = JSON.parse(JSON.stringify(toSave(w, 'blank', 0))) as SaveData;
+    setMap(MAPS.region);
+    const again = new World();
+    fromSave(d, again);
+    expect(again.buildings.size).toBe(w.buildings.size);
+    expect(currentMap().water).toBe('nyc-true');
+  }, 300000);
+
+  it('saved at 0.8 still loads as it was', () => {
+    setMap(MAPS.nyc);
+    const w = new World();
+    buildNYC(w);
+    const d = JSON.parse(JSON.stringify(toSave(w, 'blank', 0))) as SaveData;
+    setMap(MAPS.region);
+    const again = new World();
+    fromSave(d, again);
+    expect(currentMap().scale).toBe(MAPS.nyc.scale);
+    expect(again.buildings.size).toBe(w.buildings.size);
   }, 60000);
 });
 

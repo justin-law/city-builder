@@ -14,6 +14,8 @@ import { addStamp, setTerrain, TERRAIN, waterDepth, waterSpans, type Stamp } fro
  * the roads between are laid across that ground as curves, with no joint sharper than it was. Same save, same answer.
  * It checks its own work and tries again: whatever a move would twist or run together is kept in one piece. Then the shore: the
  * water is where it truly is, and a lot or a road the shore has reached gets ground under it.
+ * `even` stretches instead, every road to its true place and each lot along with its road, for a new world so dense it would be one
+ * piece (the full Manhattan, with nobody's work in it to keep tight): its bridges and shores stay right, and its buildings sit further apart.
  * It is run by hand (scripts/migrate-nyc-scale.mts), never on loading a world.
  */
 
@@ -24,6 +26,8 @@ export interface ScaleOptions {
   cap: number;
   /** Roads leave a piece's offset for their true place over at least this far, in metres: the longer, the gentler the curves. */
   taper: number;
+  /** Stretch evenly, with no pieces to keep whole (see above). */
+  even?: boolean;
 }
 export const SCALE_DEFAULTS: ScaleOptions = { gap: 120, cap: 3000, taper: 2500 };
 
@@ -97,6 +101,12 @@ function cutToCap(lots: number[], nodes: number[], ctx: { lotAt: V2[]; nodeAt: M
 
 function findPieces(d: SaveData, o: ScaleOptions, report: ScaleReport, together: Together[]): { pieces: Piece[]; lotPiece: number[]; nodePiece: Map<number, number> } {
   const lots = d.buildings, lotAt = lots.map(lotMiddle), nodeAt = new Map(d.net.nodes.map((n) => [n.id, { x: n.x, y: n.y }]));
+  if (o.even) {
+    // (each lot its own piece, and every node free: the lot slides along its road, and nothing leans towards anything)
+    const pieces = lots.map((_, i): Piece => { const mid = lotAt[i], t = truePlace(mid); return { lots: [i], nodes: [], mid, off: { x: t.x - mid.x, y: t.y - mid.y }, width: 0, pts: [mid] }; });
+    report.pieces = [];
+    return { pieces, lotPiece: lots.map((_, i) => i), nodePiece: new Map() };
+  }
   const nodeIndex = new Map(d.net.nodes.map((n, k) => [n.id, lots.length + k]));
   const parent = Array.from({ length: lots.length + d.net.nodes.length }, (_, i) => i);
   const find = (i: number): number => { while (parent[i] !== i) i = parent[i] = parent[parent[i]]; return i; };
@@ -254,7 +264,7 @@ export function moveToTrueScale(d: SaveData, options: Partial<ScaleOptions> = {}
   for (; tries < 20; tries++) {
     moved = structuredClone(d);
     report = applyMove(moved, o, together);
-    const wrong = whatWentWrong(d, moved);
+    const wrong = o.even ? [] : whatWentWrong(d, moved);
     if (!wrong.length) break;
     if (tries === 19) report.warnings.push(`${wrong.length} things still twisted or running together after ${tries + 1} tries.`);
     together.push(...wrong);
@@ -274,6 +284,7 @@ function applyMove(d: SaveData, o: ScaleOptions, together: Together[]): ScaleRep
   const offsetAt = (p: V2): V2 => {
     const tp = truePlace(p), own = { x: tp.x - p.x, y: tp.y - p.y };
     let sum = 0, wx = 0, wy = 0, a = 0;
+    if (o.even) return own;
     for (const c of pieces) {
       const R = Math.max(o.taper, c.width);
       if (Math.hypot(p.x - c.mid.x, p.y - c.mid.y) > R + c.width) continue;

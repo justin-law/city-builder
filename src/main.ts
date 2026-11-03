@@ -57,7 +57,7 @@ import { mapWindow } from './ui/mapWindow';
 import { buildDemoTown } from './world/demo';
 import { FirstSteps } from './ui/firstSteps';
 import { buildOldCity } from './world/oldCity';
-import { addMissingServices, buildNYC, buildRegion, DOWNTOWN, DOWNTOWN_DESIGN, rebuildDowntown, restoreFirstManhattan } from './world/region';
+import { addMissingServices, buildRegion, buildTrueNYC, DOWNTOWN, DOWNTOWN_DESIGN, rebuildDowntown, restoreFirstManhattan } from './world/region';
 import { currentMap, mapId, setMap } from './world/maps';
 import { fromLocal } from './world/geo';
 import { cityHref, type GlobeCity } from './globe/cityIndex';
@@ -73,6 +73,7 @@ import { AUTO_SLOTS, deleteSave, fromSave, getSave, listSaves, newSlot, parseSav
 import { World } from './world/world';
 import { buildModelCity, MODEL_CITY } from './world/modelCity';
 import { judge, playsOnNewYork, scenarioById, scenarioView, SCENARIOS, type CityFacts } from './world/scenarios';
+import { trueRecord } from './world/nycScale';
 import { restore, snapshot, UndoHistory } from './world/undo';
 import { fmt } from './world/economy';
 
@@ -729,16 +730,16 @@ let onNewYork = params.get('map') === 'nyc';
 function newGame(): void {
   if (onNewYork && playsOnNewYork(mode, scenario)) {
     // New York with Manhattan street by street (region.ts, buildNYC): a blank map's freedom to build anywhere, or the region's plots and tiers.
-    setMap('nyc');
+    setMap(trueRecord());
     mapChanged();
-    buildNYC(world, { fullManhattan: true });
+    buildTrueNYC(world, { fullManhattan: true });
     if (mode === 'blank') { world.plots = null; world.commit(); }
     return;
   }
   if (mode === 'blank') world.commit();
   else if (mode === 'model') modelAt = buildModelCity(world);
   else if (mode === 'region') buildRegion(world);
-  else if (mode === 'nyc') { setMap('nyc'); mapChanged(); buildNYC(world); }
+  else if (mode === 'nyc') { setMap(trueRecord()); mapChanged(); buildTrueNYC(world); }
   else if (mode === 'moses') {
     buildOldCity(world);
     world.career = new Career(DAY_START);

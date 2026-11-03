@@ -168,16 +168,18 @@ export function rebuildDowntown(w: World): boolean {
 const STARTS: Record<string, (w: World) => void> = {
   region: (w) => buildRegion(w),
   nyc: (w) => buildNYC(w),
-  'nyc-true': (w) => {
-    setMap(MAPS.nyc);
-    buildNYC(w);
-    const d = JSON.parse(JSON.stringify(toSave(w, 'region', 0))) as SaveData;
-    const report = moveToTrueScale(d);
-    for (const warning of report.warnings) console.warn(warning);
-    fromSave(d, w);
-    w.commit();
-  },
+  'nyc-true': (w) => buildTrueNYC(w),
 };
+/** A new New York at the Earth's scale, and leaves the map on it. */
+export function buildTrueNYC(w: World, opts: { fullManhattan?: boolean } = {}): void {
+  setMap(MAPS.nyc);
+  buildNYC(w, opts);
+  const d = JSON.parse(JSON.stringify(toSave(w, 'region', 0))) as SaveData;
+  const report = moveToTrueScale(d, { even: !!opts.fullManhattan });
+  for (const warning of report.warnings) console.warn(warning);
+  fromSave(d, w);
+  w.commit();
+}
 export function buildStart(w: World): void {
   const start = STARTS[currentMap().water];
   if (start) { start(w); return; }
