@@ -201,7 +201,7 @@ export class World {
 
   /** Add a road; highways become two one-way carriageways either side of the drawn line. */
   /** Add a road. Level -1 means a tunnel: a ground-level road that dips underground between portals. */
-  addRoad(c: Cubic, type: RoadTypeId, level: number, bridge: BridgeChoice = 'auto', single = false, deck?: StackDeck): number[] {
+  addRoad(c: Cubic, type: RoadTypeId, level: number, bridge: BridgeChoice = 'auto', single = false, deck?: StackDeck, lanes = ROAD_TYPES[type].lanes): number[] {
     // Drawn along a road that is already there: the two are merged. Where the road there is a smaller kind it
     // becomes the kind drawn; only the parts off it are built new, joined to it where they meet it (two roads in
     // one place looked like one and drove like two).
@@ -212,12 +212,12 @@ export class World {
         this.lastMerged = convertAlong(this.net, c, level, type);
         const ids: number[] = [];
         this.alongChecked = true;
-        try { for (const [a, b] of parts) ids.push(...this.addRoad(subCurve(c, a, b), type, level, bridge, single, deck)); } finally { this.alongChecked = false; }
+        try { for (const [a, b] of parts) ids.push(...this.addRoad(subCurve(c, a, b), type, level, bridge, single, deck, lanes)); } finally { this.alongChecked = false; }
         return ids;
       }
     }
     const before = new Set(this.net.segs.keys()), nodesBefore = new Set(this.net.nodes.keys());
-    const tunnel = level < 0, lv = Math.max(0, level), lanes = ROAD_TYPES[type].lanes;
+    const tunnel = level < 0, lv = Math.max(0, level);
     // (a stacked road's decks never meet each other, wherever a bridge's climb brings them close)
     const strict = !!deck, noJunction = (o: RSeg) => gradeSeparated(type, o.type) || !!deck?.siblings.has(o.id);
     const netOpts = { tunnel, noJunction, strict, deck: deck?.index || undefined };
@@ -269,15 +269,15 @@ export class World {
    * With more than two lanes each way, links between the decks let traffic change deck along the way (see
    * stackLinks). Returns the ids of the segments it made (or split).
    */
-  addStacked(c: Cubic, type: RoadTypeId, level: number, decks: number, bridge: BridgeChoice = 'auto', single = false): number[] {
-    if (decks <= 1) return this.addRoad(c, type, level, bridge, single);
+  addStacked(c: Cubic, type: RoadTypeId, level: number, decks: number, bridge: BridgeChoice = 'auto', single = false, lanes = ROAD_TYPES[type].lanes): number[] {
+    if (decks <= 1) return this.addRoad(c, type, level, bridge, single, undefined, lanes);
     // (drawn on from the end of a stack: its decks go back up to carry straight on into this one's)
     unmergeAt(this.net, c.p0, type);
     unmergeAt(this.net, c.p3, type);
     const before = new Set(this.net.segs.keys()), siblings = new Set<number>();
     let merged = 0;
     for (let k = 0; k < decks; k++) {
-      for (const id of this.addRoad(c, type, level + k, bridge, single, { index: k, siblings })) siblings.add(id);
+      for (const id of this.addRoad(c, type, level + k, bridge, single, { index: k, siblings }, lanes)) siblings.add(id);
       merged += this.lastMerged;
     }
     this.lastMerged = merged;

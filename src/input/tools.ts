@@ -40,6 +40,7 @@ import { joinsRoads } from '../net/tieEnds';
 import { snapToRoad, squareUp } from './squareUp';
 import { FINGER_PX, fingerTarget, type TapAim } from './fingerTap';
 import { edgeVelocity, mapFrame, roadPieces, type Frame } from './roadEdge';
+import { roadToExtend } from './extendRoad';
 import { FINGER_START, fingerPress, keepDot, tapDot } from './fingerRoad';
 import { roadLevelAt, stepLevel } from './roadHeight';
 import { inWay, junctionName, planRamps, previewRamps, type AlongResult, type Junction, type JunctionPlan, type JunctionStyle, type RampChoice } from '../online/junctions';
@@ -129,7 +130,14 @@ const HOLD_MS = 550, TWIST = 0.5;
 /** Mouse & keyboard: camera control and every building tool, with live previews. */
 export class Tools {
   tool: ToolId = 'inspect';
-  roadType: RoadTypeId = 'avenue';
+  /** The road in hand: the one picked, or the one being carried on from its open end. */
+  get roadType(): RoadTypeId { return this.carried?.type ?? this.pickedRoad; }
+  set roadType(t: RoadTypeId) { this.pickedRoad = t; this.carried = null; }
+  private pickedRoad: RoadTypeId = 'avenue';
+  /** A road carried on from its open end, and the height in hand before it took that road's (see carryOn). */
+  private carried: { type: RoadTypeId; lanes: number; level: number } | null = null;
+  /** Lanes the road in hand is built with. */
+  private get roadLanes(): number { return this.carried?.lanes ?? ROAD_TYPES[this.roadType].lanes; }
   curve = false;
   level = 0;
   /** Only ordinary roads, one deck (the shared world: sharedShell.ts sets this). */
@@ -259,6 +267,7 @@ export class Tools {
     if (this.refused(toolKey(t, { road: this.roadType, ix: this.ixKind, zone: this.zoneType }))) return;
     if (t !== this.tool) { this.areaMode = false; this.parallelRef = null; }
     if (!keepDot(this.tool, t)) this.roadTail = null; // (another road type carries on from the same blue dot)
+    this.dropCarried();
     this.tool = t;
     this.givingUp = -1;
     this.pts = [];
@@ -807,6 +816,7 @@ export class Tools {
   /** Stop what is in hand: the road being drawn, or else the tool (what Esc and right-click do). */
   cancel(): void {
     this.parallelRef = null;
+    this.dropCarried();
     if (this.pts.length) this.pts = [];
     else if (this.tool !== 'inspect') this.setTool('inspect');
     this.refresh();
@@ -1164,6 +1174,7 @@ export class Tools {
       if (p && this.pts.length) this.click(p);
       // (a finger's road ends here, marked, for the next drag to carry on from; if it couldn't be built, its start is)
       if (d?.touch && this.pts.length) this.roadTail = { ...this.pts[0] };
+      else this.dropCarried();
       this.pts = [];
       this.refresh();
       return;
@@ -1177,7 +1188,7 @@ export class Tools {
     if (p && d.touch && this.tool === 'road' && !this.curve) { // (a finger's tap: where the next road starts, marked, rather than an unseen first point)
       const was = this.roadTail;
       this.roadTail = tapDot(this.roadTail, this.onTail(e.clientX, e.clientY), this.snap(p));
-      if (this.roadTail !== was) this.matchLevel(this.roadTail); // (a tap on a road: carry on at its height)
+      if (this.roadTail !== was) this.startOn(this.roadTail); // (a tap on a road: carry on at its height)
       this.refresh();
       return;
     }
@@ -1294,12 +1305,44 @@ export class Tools {
   }
 
   /**
-   * A road's first point: take the height of the road it starts on, unless it starts from the blue dot, which took
-   * it when it was put down (a height changed since, to climb from there, stands).
+   * A road's first point: take the kind and height of the road it starts on, unless it starts from the blue dot,
+   * which took them when it was put down (a height or road type changed since, to carry on differently, stands).
    */
   private startLevel(p: V2): void {
     const dot = this.roadTail;
-    if (!dot || Math.hypot(p.x - dot.x, p.y - dot.y) > 1) this.matchLevel(p);
+    if (!dot || Math.hypot(p.x - dot.x, p.y - dot.y) > 1) this.startOn(p);
+  }
+
+  /** A road starts at p: carry on the road whose open end is there, at its height. */
+  private startOn(p: V2): void {
+    const note = this.carryOn(p);
+    this.matchLevel(p);
+    if (note) this.ev.onMessage(note);
+  }
+
+  /**
+   * Starting from a road's open end: the new road is that road, with the lanes it has, whichever road is picked.
+   * Anywhere else: back to the road picked. Returns what to tell the player, if it isn't the road they had in hand.
+   */
+  private carryOn(p: V2): string | null {
+    const had = this.roadType, hadLanes = this.roadLanes;
+    this.dropCarried();
+    const on = roadToExtend(this.world, p);
+    if (!on || this.locked?.(toolKey('road', { road: on.type }))) return null;
+    this.carried = { ...on, level: this.level };
+    this.ev.onToolChange();
+    if (on.type === had && on.lanes === hadLanes) return null;
+    const t = ROAD_TYPES[on.type];
+    return `Carrying on the ${t.name.toLowerCase()}: ${on.lanes} lane${on.lanes > 1 ? 's' : ''}${on.type === 'highway' || !t.oneWay ? ' each way' : ''}. To change road here, draw towards this end from elsewhere.`;
+  }
+
+  /** Done carrying a road on: the road picked is in hand again, at its own height if the other road changed that. */
+  private dropCarried(): void {
+    const c = this.carried;
+    if (!c) return;
+    this.carried = null;
+    if (c.type !== this.pickedRoad) this.level = c.level;
+    this.ev.onToolChange();
   }
 
   /** Raise (+1) or lower (-1) the road in hand: the [ and ] keys, and the shared world's buttons. */
@@ -1496,7 +1539,7 @@ export class Tools {
         const victims = w.roadVictims(c, this.roadType, this.level < 0, this.single);
         const err = this.condemnAndPay(victims, cost, this.roadType === 'highway');
         if (err) { this.ev.onMessage(err, true); break; }
-        const ids = w.addStacked(c, this.roadType, this.level, this.decks, this.bridge, this.single || this.oneWayRoad);
+        const ids = w.addStacked(c, this.roadType, this.level, this.decks, this.bridge, this.single || this.oneWayRoad, this.roadLanes);
         if (ids.length || w.lastMerged) {
           if (w.plots && plan && 'influence' in plan && plan.influence) w.plots.influence -= plan.influence; else w.plots?.downtownFee(bez(c, 0.5));
           let note = plan && 'influence' in plan && plan.influence ? ` ${plan.influence} influence spent crossing land you do not hold.` : '';
@@ -1697,7 +1740,7 @@ export class Tools {
         if (this.draftErr) { this.ev.onMessage(this.draftErr, true); return; }
         // (a road longer than the server builds at once goes as pieces, end to end, rather than an error: in the
         // shared world as one command, built and undone all together; elsewhere as a command each)
-        const pieces = roadPieces(c, this.roadPieceMax ?? ONLINE_MAX_ROAD), road = { t: 'road' as const, type: this.roadType, level: this.level, bridge: this.bridge, single: this.single || this.oneWayRoad, ...(this.decks > 1 ? { decks: this.decks } : {}), ...(this.roadType === 'highway' && this.roadPieceMax ? { ramps: this.rampChoice } : {}) };
+        const pieces = roadPieces(c, this.roadPieceMax ?? ONLINE_MAX_ROAD), road = { t: 'road' as const, type: this.roadType, level: this.level, bridge: this.bridge, single: this.single || this.oneWayRoad, ...(this.roadLanes !== ROAD_TYPES[this.roadType].lanes ? { lanes: this.roadLanes } : {}), ...(this.decks > 1 ? { decks: this.decks } : {}), ...(this.roadType === 'highway' && this.roadPieceMax ? { ramps: this.rampChoice } : {}) };
         if (this.roadPieceMax) send({ ...road, c: pieces[0], ...(pieces.length > 1 ? { then: pieces.slice(1) } : {}) });
         else for (const piece of pieces) send({ ...road, c: piece });
         this.sentFrom = { x: c.p0.x, y: c.p0.y };
@@ -1903,11 +1946,11 @@ export class Tools {
       }
       if (c) {
         for (const b of w.roadVictims(c, this.roadType, false, this.single)) this.lot(b, BAD);
-        const width = this.roadType === 'highway' && !this.single ? highwaySpacing(ROAD_TYPES.highway.lanes) + roadWidth(ROAD_TYPES.highway, 3) : roadWidth(ROAD_TYPES[this.roadType], ROAD_TYPES[this.roadType].lanes);
+        const width = this.roadType === 'highway' && !this.single ? highwaySpacing(ROAD_TYPES.highway.lanes) + roadWidth(ROAD_TYPES.highway, 3) : roadWidth(ROAD_TYPES[this.roadType], this.roadLanes);
         if (this.level < 0) this.ribbon(c, width, 0, this.draftErr ? BAD : TUNNEL); // (a tunnel is out of sight: its line on the ground)
         else {
           // A ghost of the road itself: its surface, lanes, deck and pillars, see-through (red if it cannot be built).
-          const lv = this.level, lanes = ROAD_TYPES[this.roadType].lanes;
+          const lv = this.level, lanes = this.roadLanes;
           const curves = this.roadType === 'highway' && !this.single ? (() => { const [fwd, back] = w.highwayCarriageways(c); return [...fwd, ...back]; })() : [c];
           // (at its ends, the height of what it joins there: it climbs or drops from that to the height chosen)
           const L0 = w.net.levelNear(c.p0, lv), L1 = w.net.levelNear(c.p3, lv), lvAt = (q: V2) => (Math.hypot(q.x - c.p0.x, q.y - c.p0.y) < 30 ? L0 : Math.hypot(q.x - c.p3.x, q.y - c.p3.y) < 30 ? L1 : lv);
@@ -2290,7 +2333,7 @@ export class Tools {
     const len = cubicLength(c);
     // (counted the way the lane tools count them: each way, or one way)
     const oneWay = (t.oneWay && this.roadType !== 'highway') || this.single || this.oneWayRoad;
-    const lanes = `${t.lanes} lane${t.lanes > 1 ? 's' : ''} ${oneWay ? 'one way' : 'each way'}`;
+    const lanes = `${this.roadLanes} lane${this.roadLanes > 1 ? 's' : ''} ${oneWay ? 'one way' : 'each way'}`;
     const victims = this.world.roadVictims(c, this.roadType, this.level < 0);
     const homes = victims.reduce((m, b) => m + b.households, 0);
     const condemn = victims.length ? ` + $${fmt(this.world.buyoutCost(victims))} buyouts (${victims.length} building${victims.length > 1 ? 's' : ''}${homes ? `, ${homes} household${homes > 1 ? 's' : ''}` : ''}${this.world.career && homes ? `, ${Math.ceil(homes * CAREER.perHousehold)} capital` : ''})` : '';
@@ -2300,7 +2343,7 @@ export class Tools {
     if (land && 'error' in land) return land.error;
     const fee = land?.influence ? ` · ${land.influence} influence (off your land)` : '';
     const wet = this.level < 0 ? 0 : waterSpans(c).reduce((m, s) => m + s.len, 0);
-    const bridge = this.level < 0 ? ' · tunnel' : wet ? ` · ${Math.round(wet)} m bridge, $${fmt(bridgeCost(c, this.roadType, undefined, this.bridge) * (this.single ? 0.5 : 1) * share)} of the price (${this.bridge === 'auto' ? 'auto' : BRIDGES[this.bridge].name}, G)` : '';
+    const bridge = this.level < 0 ? ' · tunnel' : wet ? ` · ${Math.round(wet)} m bridge, $${fmt(bridgeCost(c, this.roadType, this.roadLanes, this.bridge) * (this.single ? 0.5 : 1) * share)} of the price (${this.bridge === 'auto' ? 'auto' : BRIDGES[this.bridge].name}, G)` : '';
     // Along a road already there: that part is not built (or paid for) again.
     const fresh = this.newShare(c);
     if (fresh <= 0) return `There's already ${t.name === 'Avenue' ? 'an avenue' : `a ${t.name.toLowerCase()}`} there`;
@@ -2346,8 +2389,8 @@ export class Tools {
   /** Road, bridge or tunnel construction cost before federal aid (of one deck, at `level`). */
   private buildCost(c: Cubic, level = this.level): number {
     const half = this.single ? 0.5 : 1;
-    if (level < 0) return roadCost(c, this.roadType, 0, undefined, this.single) + tunnelCost(c, this.roadType) * half;
-    return roadCost(c, this.roadType, level, undefined, this.single) + bridgeCost(c, this.roadType, undefined, this.bridge) * half;
+    if (level < 0) return roadCost(c, this.roadType, 0, this.roadLanes, this.single) + tunnelCost(c, this.roadType, this.roadLanes) * half;
+    return roadCost(c, this.roadType, level, this.roadLanes, this.single) + bridgeCost(c, this.roadType, this.roadLanes, this.bridge) * half;
   }
 
   /** What a road drawn along c costs before federal aid: each of its decks, less what is already there on each. */
