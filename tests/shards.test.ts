@@ -267,7 +267,7 @@ describe('stopping and starting again', () => {
     const made = await act({ act: 'backup' });
     expect(made.ok).toBe(true);
     const name = /as (\S+)\./.exec(made.text)![1];
-    expect(fs.existsSync(path.join(dir, 'shards/aville/backups', name, 'region.json'))).toBe(true);
+    expect(fs.existsSync(path.join(dir, 'shards/aville/backups', name, 'region.json.gz'))).toBe(true);
     expect((await act({ act: 'restore', name })).ok).toBe(true);
     await a.closed;
     expect(b.ws.readyState).toBe(WebSocket.OPEN);
