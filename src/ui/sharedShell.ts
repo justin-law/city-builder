@@ -219,7 +219,7 @@ export class SharedShell {
         <div class="sw-sfoot">
         <button type="button" class="sw-row" data-t="bulldoze" data-nodraft><span class="sw-pic"><span class="sw-dot" style="background:#5f6b7d"><svg viewBox="0 0 24 24" class="line"><rect x="1.5" y="15" width="15" height="6" rx="3"/><path d="M3 15v-4.5h7.5L13 15"/><path d="M5 10.5V5h4.5l1 5.5"/><path d="M16.5 13.5H19"/><path d="M19 8.5l3.5 1v11.5H18"/></svg></span></span><span class="sw-itext"><b>Bulldoze</b></span></button>
         <button type="button" class="sw-bpopen"><svg viewBox="0 0 24 24" class="line"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M9 3v18M15 9v12"/></svg><span><b>Blueprint</b><small>Plan it first, then build it all at once</small></span></button>
-        <p class="sw-rules">Build on empty land; you can bulldoze only your own work. No hate, no slurs, no harassment.</p>
+        <p class="sw-rules">Build on empty land; you can bulldoze only your own work and, signed in, a guest's. No hate, no slurs, no harassment.</p>
         </div>
       </div>
       <div class="sw-bp hidden" role="group" aria-label="Blueprint">
@@ -348,7 +348,7 @@ export class SharedShell {
     this.pegman($('.sw-peg'));
     $('.sw-cam').addEventListener('click', () => void this.photos.take());
     this.layerPop.addEventListener('click', (e) => this.layerClick(e));
-    this.energyEl.addEventListener('click', () => d.message(`Energy: ${this.energy.now} of ${this.energy.max}. Each edit uses some (a road 1 for every 100 m, zoning 1, a park 2, a bus route 3; bulldozing your own work is free), and one comes back every minute.${this.me.guest ? ' Sign in for a bigger bar.' : ''}`));
+    this.energyEl.addEventListener('click', () => d.message(`Energy: ${this.energy.now} of ${this.energy.max}. Each edit uses some (a road 1 for every 100 m, zoning 1, a park 2, a bus route 3; bulldozing is free), and one comes back every minute.${this.me.guest ? ' Sign in for a bigger bar.' : ''}`));
     $('.sw-me').addEventListener('click', (e) => { e.stopPropagation(); this.toggleMenu(); });
     document.addEventListener('click', (e) => {
       const t = e.target as HTMLElement;
@@ -972,7 +972,7 @@ barMessage(text: string, bad: boolean, ms = bad ? 5000 : 4000): boolean {
     if (e.max && cost > e.max) { this.d.message(`This blueprint takes ${cost} energy, more than your bar holds (${e.max}). Take some pieces off and place it in parts.`, true); return; }
     if (cost > e.now) { this.d.message(`This blueprint takes ${cost} energy; you have ${e.now}. One comes back every minute.`, true); return; }
     const doomed = bp.outcome?.doomed.length ?? 0;
-    if (doomed && !confirm(`Placing this blueprint bulldozes ${doomed === 1 ? 'one of your buildings' : `${doomed} of your buildings`} (in red). Go ahead?`)) return;
+    if (doomed && !confirm(`Placing this blueprint bulldozes ${doomed === 1 ? 'a building' : `${doomed} buildings`} (in red). Go ahead?`)) return;
     this.placing = true;
     this.send({ t: 'blueprint', items: bp.items });
     this.drawBlueprint();
@@ -1281,7 +1281,7 @@ barMessage(text: string, bad: boolean, ms = bad ? 5000 : 4000): boolean {
       <button type="button" data-m="signout" class="${this.me.guest ? 'sw-quiet' : ''}">${this.me.guest ? 'Sign in to another account' : 'Sign out'}</button>
       <button type="button" data-m="tour" class="sw-quiet">Quick tour: roads, zones, buildings</button>
       <a href="/advanced" class="sw-adv"><b>Advanced mode</b><small>Single player, every tool, your own map. Saves to a file.</small></a>
-      <p class="sw-rules">The rules: build anything, but no hate, no slurs, no harassment. You build on empty land and can bulldoze only your own work. Tap anything to see who made it, and report what breaks the rules.</p>`;
+      <p class="sw-rules">The rules: build anything, but no hate, no slurs, no harassment. You build on empty land and can bulldoze only your own work and, signed in, a guest's. Tap anything to see who made it, and report what breaks the rules.</p>`;
     m.classList.remove('hidden');
     const up = m.querySelector<HTMLFormElement>('.sw-up');
     up?.addEventListener('submit', async (e) => {

@@ -286,9 +286,20 @@ export function buildingOwner(w: World, b: Building): string | undefined {
 export function mayClear(w: World, owner: string | undefined, who: string): boolean {
   if (!owner) return false;
   if (owner === who) return true;
-  const p = w.plots;
-  return !!p && !p.actorGuest && p.isGuest(owner);
+  const p = w.plots ?? clientRules;
+  return !p.actorGuest && p.isGuest(owner);
 }
+
+/**
+ * The same two answers for the browser, which has no Plots in the shared world (and draws its previews on scratch
+ * worlds): filled in from the server's welcome and 'guests' messages, so a preview shows what the server will allow.
+ * Empty, as in single player, nobody is a guest. The server still decides.
+ */
+export const clientRules = {
+  actorGuest: false,
+  guests: new Set<string>(),
+  isGuest(id: string): boolean { return this.guests.has(id); },
+};
 
 /**
  * Why `who` can't build through these lots: one of them was placed by hand (it stands until bulldozed). A guest's,
@@ -461,7 +472,7 @@ export function applyShared(w: World, cmd: Command, who: string, now = Date.now(
         return !split.some((old) => closest(was.get(old)!.k, m).d < 2 && Math.abs(was.get(old)!.lv - h) < 0.5);
       });
       for (const id of ids) { const sg = net.segs.get(id)!; sg.owner = who; sg.made = now; }
-      return yes(`${t.name}${lv < 0 ? ' tunnel' : lv > 0 ? ' overpass' : ''} built: ${Math.round(len)} m.${victims.length ? ` ${victims.length} of your buildings made way.` : ''}`, () => {
+      return yes(`${t.name}${lv < 0 ? ' tunnel' : lv > 0 ? ' overpass' : ''} built: ${Math.round(len)} m.${victims.length ? ` ${victims.length} building${victims.length > 1 ? 's' : ''} made way.` : ''}`, () => {
         if (ids.some((id) => !net.segs.has(id))) return 'That road has been changed since. Bulldoze it instead.';
         const mine = new Set(ids);
         for (const b of w.buildings.values()) if (b.access && mine.has(b.access.seg)) return 'Buildings have gone up along that road. Bulldoze it instead.';

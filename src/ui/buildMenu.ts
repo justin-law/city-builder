@@ -65,18 +65,18 @@ const roads = (): BuildItem[] => [
     hint: t.id === 'highway' ? 'Drag along the map to draw a highway. Tap a pin to change a junction.' : `Drag along the map to draw ${t.id === 'avenue' ? 'an avenue' : `a ${t.name.toLowerCase()}`}.`,
   })),
   // Changing a road already there: yours (and, signed in, a guest's).
-  { id: 'addLane', label: 'Widen a road', sub: 'One more lane on a road you built.', tool: 'addLane' as ToolId, cost: '1', allowed: true, noDraft: true as const,
-    hint: 'Tap a road you built to give it one more lane.', icon: '<path d="M5 2 2 18M15 2l3 16"/><path d="M10 6v8M6 10h8"/>' },
-  { id: 'removeLane', label: 'Narrow a road', sub: 'One lane fewer on a road you built.', tool: 'removeLane' as ToolId, cost: '1', allowed: true, noDraft: true as const,
-    hint: 'Tap a road you built to take a lane away.', icon: '<path d="M5 2 2 18M15 2l3 16"/><path d="M6 10h8"/>' },
+  { id: 'addLane', label: 'Widen a road', sub: 'One more lane on a road you built (or, signed in, a guest built).', tool: 'addLane' as ToolId, cost: '1', allowed: true, noDraft: true as const,
+    hint: 'Tap a road you built (or, signed in, a guest built) to give it one more lane.', icon: '<path d="M5 2 2 18M15 2l3 16"/><path d="M10 6v8M6 10h8"/>' },
+  { id: 'removeLane', label: 'Narrow a road', sub: 'One lane fewer on a road you built (or, signed in, a guest built).', tool: 'removeLane' as ToolId, cost: '1', allowed: true, noDraft: true as const,
+    hint: 'Tap a road you built (or, signed in, a guest built) to take a lane away.', icon: '<path d="M5 2 2 18M15 2l3 16"/><path d="M6 10h8"/>' },
   { id: 'oneWay', label: 'One-way', sub: 'Every lane the same way; tap again to turn it round, again for two-way.', tool: 'oneWay' as ToolId, cost: '1', allowed: true, noDraft: true as const,
-    hint: 'Tap a road you built: one-way, then turned round, then two-way again.', icon: '<path d="M3 10h13"/><path d="m12 6 4 4-4 4"/>' },
+    hint: 'Tap a road you built (or, signed in, a guest built): one-way, then turned round, then two-way again.', icon: '<path d="M3 10h13"/><path d="m12 6 4 4-4 4"/>' },
 ];
 
 const zones = (): BuildItem[] => [
   ...ZONE_ORDER.map((z) => ({ id: `zone:${z}`, label: ZONES[z].name.replace(/^(\w+): (\w)/, (_, a: string, b: string) => `${a}, ${b}`), sub: ZONES[z].blurb, zone: z, cost: '1', allowed: SHARED_ZONES.includes(z),
     hint: 'Paint along a street, either side, and the city builds there.' })),
-  { id: 'zone:none', label: 'Unzone', sub: 'Clear zoning you painted. What is built stays.', zone: 'none' as const, cost: 'free', allowed: true, hint: 'Paint along a street to clear zoning you painted.' },
+  { id: 'zone:none', label: 'Unzone', sub: 'Clear zoning you painted (or, signed in, a guest painted). What is built stays.', zone: 'none' as const, cost: 'free', allowed: true, hint: 'Paint along a street to clear zoning you painted (or, signed in, a guest painted).' },
 ];
 
 const TRANSIT: { tool: ToolId; label: string; sub: string; hint: string }[] = [
@@ -126,7 +126,7 @@ export function buildCategories(): BuildCategory[] {
 }
 
 /** The tools that aren't in any category: at the foot of the menu. */
-export const BULLDOZE: BuildItem = { id: 'bulldoze', label: 'Bulldoze', sub: 'Take away something you made. You can only bulldoze your own work.', tool: 'bulldoze', cost: 'free', allowed: true, noDraft: true, hint: 'Tap something you made to take it away. You can only bulldoze your own work.' };
+export const BULLDOZE: BuildItem = { id: 'bulldoze', label: 'Bulldoze', sub: 'Take away something you made. You can bulldoze only your own work and, signed in, a guest\'s.', tool: 'bulldoze', cost: 'free', allowed: true, noDraft: true, hint: 'Tap something you made to take it away. You can bulldoze only your own work and, signed in, a guest\'s.' };
 
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
 const pics = new Map<BuildingKind, string>();
