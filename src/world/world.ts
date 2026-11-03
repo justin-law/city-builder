@@ -445,6 +445,32 @@ export class World {
     }
   }
 
+  /**
+   * Bridges for roads already built, where water has come to them (a new New York, moved to its true place). Those
+   * roads and the bridges they run into are one crossing, in one style: the longest bridge's there, or else what suits
+   * all the water it spans. Lots on the pieces that were split find their roads again.
+   */
+  bridgeCrossings(ids: number[]): void {
+    const wanted = new Set(ids), seen = new Set<number>();
+    for (const id of ids) {
+      if (seen.has(id) || !this.net.segs.has(id)) continue;
+      seen.add(id);
+      const crossing = [id];
+      for (let i = 0; i < crossing.length; i++) {
+        const s = this.net.segs.get(crossing[i])!;
+        for (const n of [s.a, s.b]) for (const o of this.net.segsAt(n)) if (!seen.has(o.id) && (wanted.has(o.id) || o.bridge)) { seen.add(o.id); crossing.push(o.id); }
+      }
+      const segs = crossing.map((k) => this.net.segs.get(k)!), length = (s: RSeg) => cubicLength(this.net.cubic(s));
+      const old = segs.filter((s) => s.bridge), built = segs.filter((s) => !s.bridge);
+      const longest = old.reduce<RSeg | null>((m, s) => (!m || length(s) > length(m) ? s : m), null);
+      const span = built.reduce((m, s) => m + waterSpans(this.net.cubic(s)).reduce((n, w) => n + w.len, 0), 0);
+      const style = longest?.bridge ?? autoBridge(built[0].type, span);
+      this.spanWater(built.map((s) => s.id), style);
+      for (const s of old) this.net.setBridge(s.id, style);
+    }
+    reattach(this.net, this.buildings.values());
+  }
+
   /** Rebuild a bridge in another style. */
   restyleBridge(segId: number, style: BridgeStyle): void {
     this.net.setBridge(segId, style);

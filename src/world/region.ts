@@ -175,9 +175,10 @@ export function buildTrueNYC(w: World, opts: { fullManhattan?: boolean } = {}): 
   setMap(MAPS.nyc);
   buildNYC(w, opts);
   const d = JSON.parse(JSON.stringify(toSave(w, 'region', 0))) as SaveData;
-  const report = moveToTrueScale(d, { even: !!opts.fullManhattan });
+  const report = moveToTrueScale(d, { even: !!opts.fullManhattan, bridges: true });
   for (const warning of report.warnings) console.warn(warning);
   fromSave(d, w);
+  w.bridgeCrossings(report.toBridge);
   w.commit();
 }
 export function buildStart(w: World): void {

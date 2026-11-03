@@ -251,6 +251,10 @@ York) is stretched evenly instead: it is so dense that it would be one piece 15.
 over water and 378 patches of river filled in. It has no player work to keep tight, so its buildings stand further apart instead, with growth to fill
 in. A city already saved in a browser stays on the map it was made on, at 0.8.
 
+**New worlds get bridges, not fill:** where the water reaches a road, `buildTrueNYC` (`bridges`, then `World.bridgeCrossings`) puts in a bridge, in one
+style across the crossing, if the water is at least 5 m deep and no lot's door is within 60 m of it. Shallower water, ramps and those roads still get
+ground. Moving a saved world (the server's first start, `scripts/migrate-nyc-scale.mts`) still fills, as the live world's move did.
+
 **Not done:** old shared links.
 
 ## Testing

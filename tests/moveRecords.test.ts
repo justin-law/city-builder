@@ -11,7 +11,7 @@ import { moveToTrueScale, trueRecord } from '../src/world/nycScale';
 import { buildNYC } from '../src/world/region';
 import { hillStamps } from '../src/world/hills';
 import { fromSave, toSave, type SaveData } from '../src/world/save';
-import { waterDepth } from '../src/world/water';
+import { setTerrain, waterDepth, waterSpans } from '../src/world/water';
 import { World } from '../src/world/world';
 import type { Report } from '../server/moderation';
 
@@ -94,18 +94,68 @@ describe('moving what a world keeps about places', () => {
   }, 60000);
 });
 
+/** No road on water without a bridge, and each new bridge in one style with those it runs into. (The old map's own crossings may mix, approach and span.) */
+function crossingsAreWhole(w: World, old: World): void {
+  let added = 0;
+  for (const s of w.net.segs.values()) {
+    if (s.tunnel) continue;
+    if (!s.bridge) { expect(waterSpans(w.net.cubic(s)).length).toBe(0); continue; }
+    if (old.net.segs.get(s.id)?.bridge) continue;
+    added++;
+    for (const n of [s.a, s.b]) for (const o of w.net.segsAt(n)) if (o.bridge) expect(o.bridge).toBe(s.bridge);
+  }
+  expect(added).toBeGreaterThan(0);
+  // Splitting roads for bridges joins and cuts nothing.
+  const parts = (x: World) => {
+    const seen = new Set<number>();
+    let n = 0;
+    for (const start of x.net.nodes.keys()) {
+      if (seen.has(start)) continue;
+      n++; seen.add(start);
+      for (const q = [start]; q.length;) for (const o of x.net.segsAt(q.pop()!)) for (const m of [o.a, o.b]) if (!seen.has(m)) { seen.add(m); q.push(m); }
+    }
+    return n;
+  };
+  expect(parts(w)).toBe(parts(old));
+}
+
 describe('single-player New York', () => {
+  it('has bridges where the water reached its roads, not strips of land', () => {
+    setMap(MAPS.nyc);
+    const old = new World();
+    buildNYC(old);
+    const counts = [old.buildings.size, old.routes.length];
+    const d = JSON.parse(JSON.stringify(toSave(old, 'region', 0))) as SaveData, filled = structuredClone(d);
+    const had = (d.world.terrain ?? []).length;
+    const report = moveToTrueScale(d, { bridges: true }), before = moveToTrueScale(filled);
+    expect(before.toBridge).toEqual([]);
+    expect(report.toBridge.length).toBeGreaterThan(0);
+    expect(report.groundAdded).toBeLessThan(before.groundAdded);
+    // Ground only where it is shallow, or a lot's door or a ramp needs it.
+    setTerrain((d.world.terrain ?? []).slice(0, had));
+    const deep = (d.world.terrain ?? []).slice(had).filter((s) => s.r === 30 && waterDepth(s.x, s.y) >= 5);
+    const w = new World();
+    buildTrueNYC(w);
+    expect([w.buildings.size, w.routes.length]).toEqual(counts);
+    crossingsAreWhole(w, old);
+    expect(deep.length).toBeLessThan(report.toBridge.length);
+  }, 120000);
+
+
   it('with the full Manhattan comes out at the Earth\'s scale too, with nothing lost', () => {
     setMap(MAPS.nyc);
     const old = new World();
     buildNYC(old, { fullManhattan: true });
-    const counts = [old.buildings.size, old.net.segs.size, old.routes.length];
+    const counts = [old.buildings.size, old.routes.length], doors = [...old.buildings.values()].filter((b) => b.access).length;
     const w = new World();
     buildTrueNYC(w, { fullManhattan: true });
     expect(currentMap().scale).toBe(1);
     expect(currentMap().half).toBe(25000);
-    expect([w.buildings.size, w.net.segs.size, w.routes.length]).toEqual(counts);
+    expect([w.buildings.size, w.routes.length]).toEqual(counts);
+    expect(w.net.segs.size).toBeGreaterThanOrEqual(old.net.segs.size);
     for (const b of w.buildings.values()) expect(waterDepth(b.ox, b.oy)).toBeLessThanOrEqual(0);
+    expect([...w.buildings.values()].filter((b) => b.access).length).toBe(doors);
+    crossingsAreWhole(w, old);
     // Saved in a browser and loaded again, it is the same world on the same map.
     const d = JSON.parse(JSON.stringify(toSave(w, 'blank', 0))) as SaveData;
     setMap(MAPS.region);
@@ -145,9 +195,9 @@ describe('a new New York', () => {
     setMap(MAPS.nyc);
     const old = new World();
     buildNYC(old);
-    const counts = [old.buildings.size, old.net.segs.size];
     const w = fresh();
-    expect([w.buildings.size, w.net.segs.size]).toEqual(counts);
+    expect(w.buildings.size).toBe(old.buildings.size);
+    expect(w.net.segs.size).toBeGreaterThanOrEqual(old.net.segs.size);
     for (const b of w.buildings.values()) expect(waterDepth(b.ox, b.oy)).toBeLessThanOrEqual(0);
     for (const s of w.net.segs.values()) {
       if (s.bridge || s.tunnel) continue;

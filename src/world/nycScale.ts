@@ -1,4 +1,4 @@
-import type { V2 } from '../net/geometry';
+import { cubicLength, type V2 } from '../net/geometry';
 import type { RNode, RSeg } from '../net/network';
 import type { Building } from './buildings';
 import { toLocal } from './geo';
@@ -28,6 +28,8 @@ export interface ScaleOptions {
   taper: number;
   /** Stretch evenly, with no pieces to keep whole (see above). */
   even?: boolean;
+  /** A new world: no fill under roads the water reached where a bridge can go instead, and they are named in the report for World.bridgeCrossings. */
+  bridges?: boolean;
 }
 export const SCALE_DEFAULTS: ScaleOptions = { gap: 120, cap: 3000, taper: 2500 };
 
@@ -53,6 +55,8 @@ export interface ScaleReport {
   tries: number; keptTogether: number; overCap: number;
   /** Ground added under lots and roads the shore reached, and bridges now over no water, which are roads again. */
   groundAdded: number; bridgesDropped: number;
+  /** With `bridges`: the roads that want one. */
+  toBridge: number[];
   /** Where any other point goes: with the piece it stands in, or else to its true place. (For what is kept outside the save: server/moveRecords.ts.) */
   place: (p: V2) => V2;
   /** Roads moved whole, and laid afresh between pieces. */
@@ -62,6 +66,10 @@ export interface ScaleReport {
 
 const lotMiddle = (b: Building): V2 => ({ x: b.ox + (b.vx * b.d) / 2, y: b.oy + (b.vy * b.d) / 2 });
 const isRigid = (s: RSeg) => s.type === 'ramp' || !!s.aux || !!s.port || !!s.deck || !!s.link;
+/** Water shallower than this under a road just looks like shore: fill it, bridge or no bridge. */
+const BRIDGE_DEPTH = 5;
+/** The longest climb to a bridge's deck, plus a little: a lot's door has to be this far from the water to stay on the road. */
+const BRIDGE_CLEAR = 60;
 const bezier = (p0: V2, p1: V2, p2: V2, p3: V2, t: number): V2 => {
   const u = 1 - t, a = u * u * u, b = 3 * u * u * t, c = 3 * u * t * t, d = t * t * t;
   return { x: a * p0.x + b * p1.x + c * p2.x + d * p3.x, y: a * p0.y + b * p1.y + c * p2.y + d * p3.y };
@@ -232,7 +240,7 @@ function whatWentWrong(was: SaveData, now: SaveData): Together[] {
 }
 
 /** The water is where it truly is now: ground under whatever the shore reached, and roads again where a bridge crosses nothing. */
-function settleOnShore(d: SaveData, report: ScaleReport): void {
+function settleOnShore(d: SaveData, report: ScaleReport, bridges: boolean): void {
   setMap(d.mapRecord);
   const terrain = (d.world.terrain ??= []) as Stamp[], fill = (p: V2, r: number) => { const st: Stamp = { x: p.x, y: p.y, r, fill: true }; terrain.push(st); addStamp(st); report.groundAdded++; };
   setTerrain(terrain);
@@ -240,6 +248,8 @@ function settleOnShore(d: SaveData, report: ScaleReport): void {
   for (const b of d.buildings) {
     for (const p of [lotMiddle(b), ...corners(b)]) if (waterDepth(p.x, p.y) > 0) fill(p, 24);
   }
+  const doors = new Map<number, number[]>();
+  for (const b of d.buildings) if (b.access) doors.set(b.access.seg, [...(doors.get(b.access.seg) ?? []), b.access.t]);
   for (const s of d.net.segs) {
     const a = nodes.get(s.a)!, b = nodes.get(s.b)!, c = { p0: { x: a.x, y: a.y }, p1: s.c1, p2: s.c2, p3: { x: b.x, y: b.y } };
     if (s.bridge) {
@@ -247,6 +257,12 @@ function settleOnShore(d: SaveData, report: ScaleReport): void {
       continue;
     }
     if (s.tunnel) continue;
+    if (bridges && !isRigid(s) && s.type !== 'ring') {
+      const spans = waterSpans(c), clear = BRIDGE_CLEAR / cubicLength(c);
+      let deep = false;
+      for (let k = 0; k <= 24 && !deep; k++) { const p = bezier(a, s.c1, s.c2, b, k / 24); deep = waterDepth(p.x, p.y) >= BRIDGE_DEPTH; }
+      if (deep && !(doors.get(s.id) ?? []).some((t) => spans.some((w) => t > w.ta - clear && t < w.tb + clear))) { report.toBridge.push(s.id); continue; }
+    }
     for (let k = 0; k <= 24; k++) { const p = bezier(a, s.c1, s.c2, b, k / 24); if (waterDepth(p.x, p.y) > 0) fill(p, 30); }
   }
   if (terrain.length > TERRAIN.maxStamps) report.warnings.push(`${terrain.length} ground stamps: over the ${TERRAIN.maxStamps} players can make, so no one could terraform.`);
@@ -272,12 +288,12 @@ export function moveToTrueScale(d: SaveData, options: Partial<ScaleOptions> = {}
   report.tries = tries + 1;
   report.keptTogether = together.length;
   Object.assign(d, moved);
-  settleOnShore(d, report);
+  settleOnShore(d, report, !!o.bridges);
   return report;
 }
 
 function applyMove(d: SaveData, o: ScaleOptions, together: Together[]): ScaleReport {
-  const report: ScaleReport = { pieces: [], cuts: 0, cutRoads: 0, cutLots: 0, tries: 0, keptTogether: 0, overCap: 0, groundAdded: 0, bridgesDropped: 0, place: (p) => p, whole: 0, links: 0, warnings: [] };
+  const report: ScaleReport = { pieces: [], cuts: 0, cutRoads: 0, cutLots: 0, tries: 0, keptTogether: 0, overCap: 0, groundAdded: 0, bridgesDropped: 0, toBridge: [], place: (p) => p, whole: 0, links: 0, warnings: [] };
   const { pieces, lotPiece, nodePiece } = findPieces(d, o, report, together);
 
   /** How far a point not in a piece moves: to its true place, leaning near a piece to that piece's offset, with no kink where it starts. */
