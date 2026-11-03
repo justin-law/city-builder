@@ -229,6 +229,7 @@ export function postMaterial(): THREE.ShaderMaterial {
       uSat: { value: 1.08 }, uContrast: { value: 1.04 }, uBright: { value: 0.02 },
       uHaze: { value: 0.2 }, uHazeColor: { value: new THREE.Color('#d6e8f4').convertLinearToSRGB() }, // applied in screen colour
       uVignette: { value: 0.14 },
+      uPersp: { value: 0 }, uNear: { value: 0.5 }, uFar: { value: 1400 }, // (Street View draws in perspective: see View.updateEye)
     },
     vertexShader: /* glsl */ `
       varying vec2 vUv;
@@ -238,9 +239,14 @@ export function postMaterial(): THREE.ShaderMaterial {
       uniform vec2 uTexel;
       uniform float uRange, uEdge, uPx, uZoom, uDist;
       uniform vec3 uShadow, uHazeColor;
-      uniform float uAO, uSat, uContrast, uBright, uHaze, uVignette;
+      uniform float uAO, uSat, uContrast, uBright, uHaze, uVignette, uPersp, uNear, uFar;
       varying vec2 vUv;
-      float d(vec2 o) { return texture2D(tDepth, vUv + o * uTexel).x * uRange; }
+      // Depth in metres from the camera: straight from the depth buffer for the map's orthographic camera, and undone
+      // from a perspective one's 1/z (Street View).
+      float d(vec2 o) {
+        float r = texture2D(tDepth, vUv + o * uTexel).x;
+        return uPersp > 0.5 ? uNear * uFar / (uFar - r * (uFar - uNear)) : r * uRange;
+      }
       void main() {
         vec4 t = texture2D(tColor, vUv);
         vec3 c = t.rgb;
@@ -255,7 +261,8 @@ export function postMaterial(): THREE.ShaderMaterial {
         // Second difference of depth: flat and sloped surfaces cancel out, corners don't.
         float R = 3.0 * uPx;
         float cav = max(0.0, 2.0 * z - d(vec2(-R, 0.0)) - d(vec2(R, 0.0))) + max(0.0, 2.0 * z - d(vec2(0.0, -R)) - d(vec2(0.0, R)));
-        c *= 1.0 - uAO * clamp(cav / (uEdge * R * 2.0), 0.0, 1.0);
+        // (in perspective one rendered pixel spans more metres further off: uEdge is per metre of depth there)
+        c *= 1.0 - uAO * clamp(cav / ((uPersp > 0.5 ? uEdge * z : uEdge) * R * 2.0), 0.0, 1.0);
       #endif
 
         c = pow(max(c, vec3(0.0)), vec3(1.0 / 2.2)); // the scene renders in linear colour; the screen wants sRGB

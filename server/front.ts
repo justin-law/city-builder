@@ -77,6 +77,7 @@ export async function startFront(o: FrontOptions): Promise<Front> {
   }
 
   const shards = new Map(registry.list().map((entry) => [entry.id, new Shard(entry, DATA, {
+    people() { const all = accounts.list(); return { guests: all.filter((a) => a.guest).map((a) => a.id), banned: all.filter((a) => a.banned).map((a) => a.id) }; },
     ready(s, map, players) {
       registry.setMap(s.id, map);
       for (const id of players) known.add(id);
@@ -145,7 +146,7 @@ export async function startFront(o: FrontOptions): Promise<Front> {
       const r = what === 'guest' ? accounts.guest(from) : what === 'signup'
         ? accounts.signUp(m.name, m.password, from, m.adopt, (id) => known.has(id))
         : accounts.signIn(m.name, m.password, from);
-      if (r.ok) { if (what === 'guest') console.log(`New guest: ${r.name}`); if (what === 'signup') console.log(`New account: ${r.name}${r.id === m.adopt ? ' (took over a browser player)' : ''}`); }
+      if (r.ok) { if (what === 'guest') { toAll({ t: 'person', id: r.id, guest: true }); console.log(`New guest: ${r.name}`); } if (what === 'signup') console.log(`New account: ${r.name}${r.id === m.adopt ? ' (took over a browser player)' : ''}`); }
       res.end(JSON.stringify(r));
     });
   }
@@ -179,6 +180,7 @@ export async function startFront(o: FrontOptions): Promise<Front> {
           const on = a.act === 'ban';
           if (!accounts.ban(id, on ? String(a.why ?? 'Broke the rules of the shared world.').slice(0, 200) : null)) throw new Error('No such account.');
           moderation.banPlaces(id, on);
+          toAll({ t: 'person', id, banned: on });
           if (on) for (const c of conns.values()) if (c.id === id) { raw(c.ws, { type: 'banned', why: String(a.why ?? 'Broke the rules of the shared world.') }); c.ws.close(); }
           return on ? `${name} is banned, with the addresses and devices they played from.` : `${name} may play again.`;
         }
@@ -204,6 +206,17 @@ export async function startFront(o: FrontOptions): Promise<Front> {
     const url = new URL(req.url ?? '/', 'http://x');
     if (handleAdmin(req, res, url, admin)) return;
     if (url.pathname.startsWith('/api/')) { api(req, res, url.pathname.slice(5)); return; }
+    // A photo's picture (photos.ts): each city keeps its own, and a picture never changes once posted, so browsers keep it.
+    const pic = /^\/photos\/([a-z0-9]+)\.jpg$/.exec(url.pathname);
+    if (pic) {
+      const f = registry.list().map((e) => path.join(path.dirname(path.resolve(DATA, e.save)), 'photos', `${pic[1]}.jpg`)).find((p) => fs.existsSync(p));
+      if (!f) { res.statusCode = 404; res.end('Not found'); return; }
+      res.setHeader('Content-Type', 'image/jpeg');
+      res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+      filesSent += fs.statSync(f).size;
+      fs.createReadStream(f).pipe(res);
+      return;
+    }
     if (url.pathname === '/debug') {
       res.setHeader('Content-Type', 'application/json');
       ask<object>(url, 'debug').then((d) => res.end(JSON.stringify({ ...d, accounts: accounts.count }, null, 1)), (e: unknown) => { res.statusCode = 503; res.end(JSON.stringify({ error: String(e) })); });

@@ -1,4 +1,4 @@
-import { arcTable, cubicLength, subCurve, tAtLength, type Cubic, type V2 } from '../net/geometry';
+import { arcTable, cubicLength, subCurve, tAtLength, type Cubic } from '../net/geometry';
 
 /**
  * Drawing a road with a finger past the edge of a phone's screen. Lifting the finger ends a road, and a phone
@@ -52,18 +52,6 @@ export function edgeVelocity(x: number, y: number, f: Frame, held = EDGE_RAMP): 
   const vx = speed(push(f.right - x)) - speed(push(x - f.left));
   const vy = speed(push(f.bottom - y)) - speed(push(y - f.top));
   return { vx, vy };
-}
-
-/**
- * Where to end a piece of road drawn from `a` toward the finger at `b`, once the stroke nears `max` metres
- * (the longest road the shared world builds at a time): a little short of it along the way, or null while
- * the stroke is still short enough to be one road.
- */
-export function pieceEnd(a: V2, b: V2, max: number): V2 | null {
-  const d = Math.hypot(b.x - a.x, b.y - a.y);
-  if (d <= max * 0.95) return null;
-  const k = (max * 0.9) / d;
-  return { x: a.x + (b.x - a.x) * k, y: a.y + (b.y - a.y) * k };
 }
 
 /**

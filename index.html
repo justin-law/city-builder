@@ -90,7 +90,6 @@
 
     <!-- Left: what you are working towards, and offers waiting for an answer. -->
     <div id="leftcol">
-      <aside id="tutorial" class="panel hidden"></aside>
       <aside id="goals" class="panel hidden"></aside>
       <aside id="scenario" class="panel hidden"></aside>
       <aside id="deals" class="panel hidden"></aside>
@@ -130,6 +129,7 @@
       <div id="act">
         <button id="ixBuild" class="hidden" title="Build the planned ramps (Enter)">Build</button>
         <button id="areaBtn" class="hidden" title="Area: drag a box to use the tool on everything in it at once (or hold Shift and drag)">Area</button>
+        <button id="finishBtn" class="hidden" title="Open the line through the stops placed so far (or click its first stop again)">Finish line</button>
         <button id="cancelBtn" class="hidden" title="Stop what you are doing (Esc, or right-click)">Cancel</button>
       </div>
       <div id="tray" class="panel hidden">
@@ -149,6 +149,8 @@
           <button data-tool="dig" title="Dig land out into water: a pond, a canal, a moat. Not under roads or buildings."><i class="sw" style="background:#3fa6dc"></i><b>Dig water</b><small>$35/m²</small></button>
           <button data-tool="raise" title="Raise the ground into a hill, a few metres at a click. Nothing is built on a hill: roads tunnel under it or bridge over it."><i class="sw" style="background:#7fa35a"></i><b>Raise hill</b><small>$2/m³</small></button>
           <button data-tool="lower" title="Lower a hill back towards the plain, a few metres at a click."><i class="sw" style="background:#b9c98f"></i><b>Lower hill</b><small>$2/m³</small></button>
+          <button data-tool="flatten" title="Level the ground to the height where you start. Drag to keep going."><i class="sw" style="background:#c9b98a"></i><b>Flatten</b><small>$2/m³</small></button>
+          <button data-tool="smooth" title="Ease out bumps and steep slopes. Drag to keep going."><i class="sw" style="background:#a8bc84"></i><b>Smooth</b><small>$2/m³</small></button>
           <button data-foliage="woods" title="Plant broadleaf woods. Drag to keep going; trees only take where nothing is built. [ and ] change the brush."><i class="sw" style="background:#4a9a3b"></i><b>Woods</b><small>40¢/m²</small></button>
           <button data-foliage="pines" title="Plant a stand of pines. Drag to keep going. [ and ] change the brush."><i class="sw" style="background:#2c7a40"></i><b>Pines</b><small>40¢/m²</small></button>
           <button data-foliage="bushes" title="Plant bushes and shrubs. Drag to keep going. [ and ] change the brush."><i class="sw" style="background:#5b9a3a"></i><b>Bushes</b><small>40¢/m²</small></button>
@@ -175,6 +177,7 @@
           </span>
           <span id="brushOpts" class="optset hidden">
             <span class="level"><button id="brushSmaller" title="Smaller brush ([)">−</button><b id="brushSize">48 m</b><button id="brushBigger" title="Bigger brush (])">+</button></span>
+            <button id="brushStrength" title="How hard the brush works (planting: how thickly)">Strong</button>
           </span>
         </div>
       </div>
@@ -193,7 +196,7 @@
         <button data-cat="services" id="utilityHead" class="hidden" title="Power, water and waste"><svg viewBox="0 0 20 20" class="line"><path d="M11 1.5 4 11.5h5l-1 7 7-10h-5z"/></svg><span>Services</span></button>
         <button data-cat="terrain" title="Fill land in, dig water out, raise and lower hills, plant and clear trees"><svg viewBox="0 0 20 20" class="line"><path d="M1.5 13c2.5-5 4.5-7 6.5-7s3 3 5 3 3-2 5.5-2"/><path d="M1.5 17c2 0 2-1.3 4-1.3s2 1.3 4 1.3 2-1.3 4-1.3 2 1.3 4 1.3"/></svg><span>Terrain</span></button>
         <button data-cat="place" title="Bring in a business, or lay out houses"><svg viewBox="0 0 20 20" class="line"><path d="M3 18V8l5-3v13M8 18V3l9 4v11M1.5 18h17"/><path d="M11.5 9.5h2.5M11.5 13h2.5"/></svg><span>Build</span></button>
-        <button data-cat="bulldoze" title="Bulldoze a road or a building (B)"><svg viewBox="0 0 20 20" class="line"><path d="M4 4l12 12M16 4 4 16"/></svg><span>Bulldoze</span></button>
+        <button data-cat="bulldoze" title="Bulldoze a road or a building (B)"><svg viewBox="0 0 24 24" class="line"><rect x="1.5" y="15" width="15" height="6" rx="3"/><path d="M3 15v-4.5h7.5L13 15"/><path d="M5 10.5V5h4.5l1 5.5"/><path d="M16.5 13.5H19"/><path d="M19 8.5l3.5 1v11.5H18"/></svg><span>Bulldoze</span></button>
       </nav>
     </div>
 
@@ -239,7 +242,7 @@
       <div class="row"><span>On a touchscreen</span><b>Drag to move, pinch to zoom, twist to turn, tap to build; press and hold for what is there</b></div>
       <div class="row"><span>Performance figures</span><b>F3</b></div>
       <div class="row"><span>Pause</span><b>Space</b></div>
-      <p style="margin:8px 0 0"><button id="keysBtn">Every shortcut (?)</button></p>
+      <p style="margin:8px 0 0"><button id="keysBtn">Every shortcut (?)</button> <button id="tourBtn">Quick tour</button></p>
     </div>
     <script type="module" src="/src/main.ts"></script>
   </body>

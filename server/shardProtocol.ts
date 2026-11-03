@@ -4,7 +4,10 @@ import type { ShardEntry } from './registry';
 import type { Player, ToHost } from './worldHost';
 
 /** What a shard's thread is started with. */
-export interface WorkerStart { entry: ShardEntry; dataDir: string }
+export interface WorkerStart { entry: ShardEntry; dataDir: string; people: People }
+
+/** Which accounts are guests or banned, for a world that needs to know (who may bulldoze what, who is listed). */
+export interface People { guests: string[]; banned: string[] }
 
 /** What the front asks of a world and gets an answer to (see shardWorker.ts). */
 export type Call = 'state' | 'act' | 'saveFile' | 'debug' | 'health';
@@ -17,6 +20,8 @@ export type ToWorker =
   /** This player's line is backed up (or no longer is): hold their vehicles back. */
   | { t: 'slow'; conn: number; slow: boolean }
   | { t: 'upgraded'; id: string; name: string }
+  /** An account has become a guest, or been banned, or the ban lifted. */
+  | { t: 'person'; id: string; guest?: boolean; banned?: boolean }
   | { t: 'call'; call: number; what: Call; arg?: unknown }
   /** The server is stopping: save, and say so. */
   | { t: 'stop' };

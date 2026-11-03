@@ -43,6 +43,29 @@ describe('chunked scenery', () => {
     expect(marks).toBeGreaterThan(10);
   });
 
+  it('Low graphics keeps the lane lines close up but leaves the shadows out; from far away both go', () => {
+    const w = new World();
+    w.addRoad(straight({ x: -3900, y: 3100 }, { x: -2100, y: 3100 }), 'avenue', 0);
+    const shadows = new THREE.Group();
+    const layer = new ChunkLayer([
+      { material: new THREE.MeshBasicMaterial(), shadow: { group: shadows, make: (m) => new THREE.Mesh(m.geometry) } },
+      { material: new THREE.MeshBasicMaterial(), nearOnly: true },
+      { material: new THREE.MeshBasicMaterial() },
+    ]);
+    layer.update(roadParts(w.net.snapshot()));
+    const markings = () => layer.group.children.filter((m) => m.userData.slot === 1 && (m as THREE.Mesh).geometry.getAttribute('position')?.count);
+    expect(markings().length).toBeGreaterThan(0);
+    expect(layer.far(false, true)).toBe(true); // Low, close up
+    expect(markings().every((m) => m.visible)).toBe(true);
+    expect(shadows.visible).toBe(false);
+    expect(layer.far(true, true)).toBe(true); // far away
+    expect(markings().some((m) => m.visible)).toBe(false);
+    expect(layer.far(false)).toBe(true); // High, close up
+    expect(markings().every((m) => m.visible)).toBe(true);
+    expect(shadows.visible).toBe(true);
+    expect(layer.far(false)).toBe(false);
+  });
+
   it('with a range (a phone), builds only round the view, nearest first, and lets go of what it leaves behind', () => {
     const w = new World();
     buildRegion(w);

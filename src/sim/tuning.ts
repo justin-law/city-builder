@@ -30,6 +30,8 @@ export const TRAM_SPEED = 8; // a tram keeps its own lane through the stops and 
 export const TRAM_BIAS = 1.1; // people who would never take the bus will take a tram
 /** Subway: average speed between stations including stops, the stop itself, how far people walk to a station, and how much they like it. */
 export const METRO = { speed: 14, dwell: 20, walk: 800, bias: 1.0, cap: 900 };
+/** Changing lines: how far people will walk between two stops or stations, and what the change feels like on top of the walk and the wait (seconds). */
+export const TRANSFER = { walk: 200, penalty: 120 };
 export const FREE_FARE = 0.8; // a free ride: transit only has to come within this share of its usual margin over the car
 /** Seconds a haulage truck counts against each road in a heavy traffic ban (enough to send through traffic round). */
 export const TRUCK_BAN = 240;

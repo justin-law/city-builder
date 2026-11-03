@@ -3,12 +3,10 @@ import {
 } from './geometry';
 import { ROAD_TYPES, roadWidth, type RoadTypeId } from './roadTypes';
 import { bridgeLift, tunnelDip, tunnelPortal, type BridgeStyle } from './bridges';
-import { cubicLength, subCurve } from './geometry';
+import { cubicLength, isStraight, subCurve } from './geometry';
 import { LEVEL_H } from '../config';
 import { endSlopes, hermite } from './grade';
 import { releaseAux } from './auxLanes';
-
-export type JunctionControl = 'auto' | 'yield' | 'priority' | 'signal';
 
 export interface RNode {
   id: number;
@@ -16,8 +14,6 @@ export interface RNode {
   y: number;
   /** Elevation level (0 = ground). */
   level: number;
-  /** Junction control chosen by the player (default auto). */
-  control?: JunctionControl;
 }
 
 /** A road segment: a cubic Bézier from node a to node b. One-way roads run a→b. */
@@ -91,7 +87,8 @@ export class RoadNetwork {
 
   static fromSnapshot(s: NetSnapshot): RoadNetwork {
     const n = new RoadNetwork();
-    for (const node of s.nodes) n.nodes.set(node.id, { ...node });
+    // (older saves kept a junction control a player had picked: control now follows the roads, see net/lanes)
+    for (const { control: _, ...node } of s.nodes as (RNode & { control?: unknown })[]) n.nodes.set(node.id, node);
     for (const seg of s.segs) n.segs.set(seg.id, { ...seg, c1: { ...seg.c1 }, c2: { ...seg.c2 } });
     n.nextId = Math.max(0, ...s.nodes.map((x) => x.id), ...s.segs.map((x) => x.id)) + 1;
     return n;
@@ -99,6 +96,31 @@ export class RoadNetwork {
 
   snapshot(): NetSnapshot {
     return { nodes: [...this.nodes.values()].map((n) => ({ ...n })), segs: [...this.segs.values()].map((s) => ({ ...s, c1: { ...s.c1 }, c2: { ...s.c2 } })) };
+  }
+
+  /**
+   * A copy of the roads in the box [x0, y0, x1, y1] (and the nodes they use), with their own ids, whose new ids
+   * carry on from this network's: for trying an edit out (a preview) without touching the real roads.
+   */
+  excerpt(x0: number, y0: number, x1: number, y1: number): RoadNetwork {
+    const segs = this.segsIn(x0, y0, x1, y1), ids = new Set(segs.flatMap((s) => [s.a, s.b]));
+    const n = RoadNetwork.fromSnapshot({ nodes: [...ids].map((id) => this.nodes.get(id)!).filter(Boolean), segs });
+    n.nextId = this.nextId;
+    return n;
+  }
+
+  /** Put back segments (and the nodes they need) that were taken away, as they were, with their own ids. */
+  putBack(nodes: RNode[], segs: RSeg[]): void {
+    for (const n of nodes) if (!this.nodes.has(n.id)) this.nodes.set(n.id, n);
+    for (const s of segs) {
+      if (this.segs.has(s.id)) continue;
+      this.segs.set(s.id, s);
+      this.segAdded(s);
+    }
+    this.adj = null;
+    this.grid = null;
+    this.gridOf.clear();
+    this.version++;
   }
 
   /** Put the network back as it was in a snapshot (edits that turned out not to work, all taken back at once). */
@@ -380,7 +402,8 @@ export class RoadNetwork {
     const a = opts.freeStart ? this.resolveFree(c.p0, level) : this.resolve(c.p0, level, SNAP, opts.strict);
     const b = opts.freeEnd ? this.resolveFree(c.p3, levelEnd) : this.resolve(c.p3, levelEnd, SNAP, opts.strict);
     if (a.id === b.id) return [];
-    let rest: Cubic = { p0: { x: a.x, y: a.y }, p1: c.p1, p2: c.p2, p3: { x: b.x, y: b.y } };
+    // (a straight road stays straight when its ends snap onto a junction or a road nearby: no kink from the old middle)
+    let rest: Cubic = isStraight(c) ? straight(a, b) : { p0: { x: a.x, y: a.y }, p1: c.p1, p2: c.p2, p3: { x: b.x, y: b.y } };
     let start = a;
     const out: number[] = [];
     for (let guard = 0; guard < 64 && !opts.tunnel; guard++) { // tunnels pass under everything

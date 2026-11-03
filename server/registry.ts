@@ -196,7 +196,8 @@ export function seedRegistry(reg: Registry, dataDir: string, wanted = process.en
   if (fs.existsSync(old)) {
     const dir = path.dirname(path.join(dataDir, e.save));
     fs.mkdirSync(dir, { recursive: true });
-    for (const f of ['region.json', 'moderation.json', 'actions.log']) if (fs.existsSync(path.join(dataDir, f))) fs.copyFileSync(path.join(dataDir, f), path.join(dir, f));
+    for (const f of ['region.json', 'moderation.json', 'actions.log', 'photos.json']) if (fs.existsSync(path.join(dataDir, f))) fs.copyFileSync(path.join(dataDir, f), path.join(dir, f));
+    if (fs.existsSync(path.join(dataDir, 'photos'))) fs.cpSync(path.join(dataDir, 'photos'), path.join(dir, 'photos'), { recursive: true });
     console.log(`Moved the world in ${old} to ${dir} (the old file is left in place, no longer used).`);
   }
   reg.add(e);

@@ -108,7 +108,9 @@ describe('the shard host', () => {
   it('sends the water before the welcome, and the energy straight after', async () => {
     const b = join('bburg');
     await b.wait('world');
-    expect(b.got.slice(0, 3).map((m) => m.type)).toEqual(['outlines', 'welcome', 'energy']);
+    const order = b.got.map((m) => m.type);
+    expect(order.slice(0, 2)).toEqual(['outlines', 'welcome']);
+    expect(order.indexOf('energy')).toBeLessThan(order.indexOf('world')); // (after who the guests are: nothing before the welcome)
     const o = b.got[0] as Extract<FromServer, { type: 'outlines' }>;
     expect(o.water).toBe('bburg-water');
     expect(o.outlines).toEqual(land(B));

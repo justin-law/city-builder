@@ -1,7 +1,7 @@
 import { straight, type V2 } from '../net/geometry';
 import type { RoadTypeId } from '../net/roadTypes';
 import { indexNet, sampleShape, segShape } from '../net/shape';
-import { APARTMENT_FORMS, blocked, centreOf, forceNextStyle, isHome, isSchool, isUtility, planBuilding, TOWER_FORMS, type BuildingKind } from './buildings';
+import { APARTMENT_FORMS, blocked, centreOf, forceNextStyle, isHome, isSchool, isUtility, planBuilding, TOWER_FORMS, type Building, type BuildingKind } from './buildings';
 import type { World } from './world';
 import { SEATS, UTILITIES } from './living';
 import { deepLot, frontageOf, GAP_EDGE, widestFit } from './infill';
@@ -33,7 +33,6 @@ function locate(): void {
   XS = GRID.map((o) => DOWNTOWN.x + o); YS = GRID.map((o) => DOWNTOWN.y + o);
   GATES = [{ x: XS[0], y: DOWNTOWN.y }, { x: XS[6], y: DOWNTOWN.y }, { x: DOWNTOWN.x, y: YS[0] }, { x: DOWNTOWN.x, y: YS[6] }];
 }
-const atGate = (n: { x: number; y: number }) => GATES.some((g) => Math.hypot(g.x - n.x, g.y - n.y) < 2);
 /** Bump when the downtown's design changes: a saved region with an older one is rebuilt once (see rebuildDowntown). */
 export const DOWNTOWN_DESIGN = 5; // (5: lots reaching to the middle of each block, wall to wall, and built over: see lotfill.ts) // (4: as 3, with the gaps filled in by shopfronts, walk-ups and terraces) // (3: the same plan as 2, rebuilt with the wider range of towers and apartment blocks)
 
@@ -115,8 +114,6 @@ function buildDowntown(w: World): void {
       }
     }
   }
-  // Every crossing gives way by road rank, no lights: measured, a grid of signals this tight loses a third of its speed.
-  for (const n of net.nodes.values()) if (n.x >= XS[0] - 1 && n.x <= XS[6] + 1 && n.y >= YS[0] - 1 && n.y <= YS[6] + 1 && net.segsAt(n.id).length >= 3) n.control = 'priority';
   net.version++;
   w.downtownDesign = DOWNTOWN_DESIGN;
 }
@@ -135,12 +132,14 @@ function widenRegionalAvenues(w: World): void {
  * Replace the downtown of a saved region with the current design: everything
  * inside the grid goes (roads, buildings) and is built again. The rest of the
  * region, and everybody's land, is untouched. Returns false (and changes
- * nothing) if a player holds land inside it.
+ * nothing) if a player holds land inside it, or placed a building there by hand.
  */
 export function rebuildDowntown(w: World): boolean {
   locate();
   const inside = (x: number, y: number, pad = 0) => x > XS[0] - pad && x < XS[6] + pad && y > YS[0] - pad && y < YS[6] + pad;
   if (w.plots) for (const k of w.plots.owner.keys()) { const c = w.plots.corner(k); if (inside(c.x + 250, c.y + 250, -1)) return false; }
+  // (nor if anyone has placed a building there by hand: it stands until they bulldoze it)
+  for (const b of w.buildings.values()) if (b.handPlaced && inside(b.ox + b.vx * b.d / 2, b.oy + b.vy * b.d / 2, 60)) return false;
   for (const b of [...w.buildings.values()]) if (inside(b.ox + b.vx * b.d / 2, b.oy + b.vy * b.d / 2, 60)) w.buildings.delete(b.id);
   for (const s of [...w.net.segs.values()]) { const p = w.net.pointAt(s, 0.5); if (inside(p.x, p.y, 1)) w.net.removeSeg(s.id); }
   w.routes = w.routes.filter((r) => !r.stops.some((p) => inside(p.x, p.y, 1)));
@@ -154,7 +153,6 @@ export function rebuildDowntown(w: World): boolean {
   }
   buildDowntown(w);
   for (const st of stubs) for (const id of w.addRoad(st.c, st.type, 0)) w.net.setLanes(id, st.lanes);
-  for (const n of w.net.nodes.values()) if (atGate(n)) n.control = 'priority';
   widenRegionalAvenues(w);
   splitAtPlotBorders(w.net);
   w.commit();
@@ -184,7 +182,6 @@ export function buildRegion(w: World): void {
   w.addRoad(straight(P(DOWNTOWN.x, ys[6]), P(DOWNTOWN.x, 4300)), 'avenue', 0);
   w.addRoad(straight(P(DOWNTOWN.x, ys[0]), P(DOWNTOWN.x, -4700)), 'avenue', 0);
   widenRegionalAvenues(w);
-  for (const n of net.nodes.values()) if (atGate(n)) n.control = 'priority';
   w.addRoad(straight(P(-2000, -4700), P(-2000, 4700)), 'highway', 1);
   const plan = w.planInterchange('diamond', P(-2000, 0), false);
   if (typeof plan !== 'string') w.buildInterchange(plan);
@@ -264,7 +261,6 @@ export function buildNYC(w: World, opts: { fullManhattan?: boolean } = {}): void
       for (const id of w.addRoad(straight(line[i], line[i + 1]), 'avenue', 0)) if (net.segs.has(id)) net.setLanes(id, 3);
     }
   }
-  for (const n of net.nodes.values()) if (atGate(n)) n.control = 'priority';
   w.plots = new Plots();
   nycServices(w);
   w.manhattanDesign = MANHATTAN_FIRST_AGAIN;
@@ -358,7 +354,8 @@ export { MANHATTAN_FULL };
  * built again in Midtown, the shared roads laid across the island again, and the utilities and schools that
  * serve downtown put back in the Meadowlands. Land a player holds is left exactly as it is, and so is every
  * road off the island that was not Manhattan's (the shared roads, and those players laid between their
- * plots). Returns false, changing nothing, on any other world (a first New York, design 0, included).
+ * plots). Returns false, changing nothing, on any other world (a first New York, design 0, included), or when
+ * a building somebody placed by hand stands among what would go.
  */
 export function restoreFirstManhattan(w: World): boolean {
   if (mapId() !== 'nyc' || w.manhattanDesign !== MANHATTAN_STREET_BY_STREET) return false;
@@ -371,11 +368,10 @@ export function restoreFirstManhattan(w: World): boolean {
   const near = (lines: V2[][], p: V2, tol: number) => lines.some((line) => line.some((a, i) => i + 1 < line.length && distToLine(p, a, line[i + 1]) < tol));
   // (the utilities and schools New York had nobody held stood along the crosstown avenue west, in the Meadowlands and on towards Newark)
   const meadowlands = toXY([[[-74.07, 40.75], [-74.17, 40.735], [-74.255, 40.73]]]);
-  for (const b of [...w.buildings.values()]) {
-    const c = centreOf(b);
-    if (held(c) || held({ x: b.ox, y: b.oy })) continue;
-    if (onIsland(c) || ((isUtility(b.kind) || isSchool(b.kind)) && near(meadowlands, c, 200))) w.buildings.delete(b.id);
-  }
+  const goes = (b: Building) => { const c = centreOf(b); return !held(c) && !held({ x: b.ox, y: b.oy }) && (onIsland(c) || ((isUtility(b.kind) || isSchool(b.kind)) && near(meadowlands, c, 200))); };
+  // (a building placed there by hand stands until somebody bulldozes it: Manhattan is left as it is)
+  if ([...w.buildings.values()].some((b) => b.handPlaced && goes(b))) return false;
+  for (const b of [...w.buildings.values()]) if (goes(b)) w.buildings.delete(b.id);
   for (const s of [...net.segs.values()]) {
     const a = net.nodes.get(s.a)!, b = net.nodes.get(s.b)!, m = net.pointAt(s, 0.5);
     if (held(m)) continue;
@@ -397,7 +393,6 @@ export function restoreFirstManhattan(w: World): boolean {
       for (const id of w.addRoad(straight(line[i], line[i + 1]), 'avenue', 0)) if (net.segs.has(id)) net.setLanes(id, 3);
     }
   }
-  for (const n of net.nodes.values()) if (atGate(n)) n.control = 'priority';
   // A player's bus or tram route with a stop on a street that has gone goes too (their subway and railway lines stay).
   w.routes = w.routes.filter((r) => r.metro || r.stops.every((p) => net.nearestSeg(p, 20)));
   nycServices(w);

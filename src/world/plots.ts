@@ -137,6 +137,12 @@ export class Plots {
    * grows on any zoned land. Who held which plot is kept as it was (it is not lost, and nothing asks it).
    */
   sharedWorld = false;
+  /**
+   * The shared world: is the player the rules are asked for a guest, and is this player id a guest's? (The server
+   * says, from the accounts.) A signed-in player may bulldoze a guest's builds; a guest only their own.
+   */
+  actorGuest = false;
+  isGuest: (id: string) => boolean = () => false;
   /** Who holds each plot, and each player's influence. */
   owner = new Map<number, string>();
   /** Bumped whenever a plot changes hands (caches of who holds what key on it). */
@@ -399,7 +405,7 @@ export class Plots {
     if (cls === 'core') return null;
     // (classic: shops are allowed on suburban streets too, as small shop rows; industry needs an avenue or stroad)
     const ok = cls === 'inner'
-      ? zone !== 'res-high' && zone !== 'com-high'
+      ? zone !== 'res-high' && zone !== 'com-high' && zone !== 'res-tower' && zone !== 'com-tower'
       : zone === 'res-low' || zone === 'com-low' || zone === 'com-med' || (zone === 'industrial' && bigRoad(road));
     if (ok) return null;
     return cls === 'inner'

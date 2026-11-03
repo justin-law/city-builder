@@ -1,0 +1,77 @@
+/* The Transit view's list of lines (linePanel.ts): a side panel on a desktop, a bottom sheet on a phone. */
+#lines {
+  --ln-ink: #1a304e; --ln-muted: #5d6f86; --ln-line: rgba(26, 48, 78, 0.12); --ln-bg: rgba(255, 255, 255, 0.97);
+  --ln-up: #1f8a4c; --ln-down: #c2452d;
+  position: fixed; z-index: 40; right: 12px; top: 84px; width: 330px; max-height: calc(100dvh - 300px);
+  display: flex; flex-direction: column; background: var(--ln-bg); color: var(--ln-ink); border-radius: 14px;
+  box-shadow: 0 6px 24px rgba(16, 32, 56, 0.22), 0 0 0 1px rgba(26, 48, 78, 0.08); overflow: hidden;
+  font: 14px/1.3 system-ui, -apple-system, 'Segoe UI', sans-serif;
+}
+#lines.hidden { display: none; }
+/* (playing alone: one more card in the left column, which scrolls its list when the column runs out of room) */
+#leftcol > #lines { position: static; width: auto; max-height: none; min-height: 0; flex: 0 1 auto; pointer-events: auto; border-radius: 10px; }
+#leftcol > #lines .ln-list { min-height: 0; }
+#lines button { font: inherit; color: inherit; margin: 0; border: 0; text-align: left; cursor: pointer; }
+#lines .ln-head {
+  display: grid; grid-template-columns: 1fr auto; grid-template-rows: auto auto; align-items: center; column-gap: 8px;
+  min-height: 52px; padding: 8px 14px; background: none; box-shadow: none; border-radius: 0; border-bottom: 1px solid var(--ln-line); flex: none; width: 100%;
+}
+#lines .ln-head > * { pointer-events: none; }
+#lines .ln-title { font-weight: 700; font-size: 15px; }
+#lines .ln-title small { font-weight: 600; color: var(--ln-muted); margin-left: 4px; }
+#lines .ln-sum { grid-row: 2; font-size: 12.5px; color: var(--ln-muted); }
+#lines .ln-chev { grid-row: 1 / 3; grid-column: 2; width: 22px; height: 22px; fill: none; stroke: var(--ln-muted); stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; transform: rotate(180deg); transition: transform 0.15s; }
+#lines.shut .ln-chev { transform: none; }
+#lines.shut .ln-list { display: none; }
+#lines.shut .ln-head { border-bottom: 0; }
+#lines .ln-list { overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
+#lines .ln-row {
+  display: grid; grid-template-columns: 6px 1fr auto; column-gap: 10px; row-gap: 3px; align-items: start; width: 100%; min-height: 56px;
+  padding: 9px 14px 9px 10px; background: none; box-shadow: none; border-bottom: 1px solid var(--ln-line); border-radius: 0;
+}
+/* (the row is the one thing under a finger: its figures are redrawn every second, which must not swallow a tap) */
+#lines .ln-row > * { pointer-events: none; }
+#lines .ln-row:last-child { border-bottom: 0; }
+#lines .ln-row.on { background: rgba(43, 108, 196, 0.1); box-shadow: inset 3px 0 0 #2b6cc4; }
+@media (hover: hover) { #lines .ln-row:hover { background: rgba(26, 48, 78, 0.05); } #lines .ln-row.on:hover { background: rgba(43, 108, 196, 0.14); } }
+#lines .ln-row:focus-visible, #lines .ln-head:focus-visible { outline: 2px solid #2b6cc4; outline-offset: -2px; }
+#lines .ln-swatch { grid-row: 1 / 3; align-self: stretch; border-radius: 3px; box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.18); }
+#lines .ln-main { grid-column: 2 / 4; display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+#lines .ln-name { display: flex; align-items: baseline; gap: 6px; min-width: 0; padding-top: 2px; }
+#lines .ln-name b { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#lines .ln-name small, #lines .ln-rides small { font-size: 11px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--ln-muted); white-space: nowrap; }
+#lines .ln-facts, #lines .ln-money, #lines .ln-meter { font-size: 12.5px; color: var(--ln-muted); }
+#lines .ln-meter { display: flex; align-items: center; gap: 6px; }
+#lines .ln-load { flex: 0 0 64px; height: 6px; border-radius: 3px; background: rgba(26, 48, 78, 0.12); overflow: hidden; }
+#lines .ln-load i { display: block; height: 100%; background: #2b6cc4; border-radius: 3px; }
+#lines .ln-load.full i { background: var(--ln-down); }
+#lines .ln-money b.up, #lines .ln-trend.up { color: var(--ln-up); }
+#lines .ln-money b.down, #lines .ln-trend.down { color: var(--ln-down); }
+#lines .ln-rides { display: flex; align-items: baseline; justify-content: flex-end; flex-wrap: wrap; column-gap: 5px; text-align: right; max-width: 150px; }
+#lines .ln-rides b { font-size: 18px; font-variant-numeric: tabular-nums; }
+#lines .ln-trend { font-size: 12px; font-weight: 600; color: var(--ln-muted); white-space: nowrap; }
+#lines .ln-empty { margin: 0; padding: 14px; color: var(--ln-muted); }
+
+/* (the shared world: beside the map buttons down the right, under the search bar's line) */
+@media (min-width: 721px) { body.shared #lines { right: 64px; top: 12px; max-height: calc(100dvh - 110px); } }
+/* (the Layers menu opens in that same corner, or as a sheet from the bottom: while it is open, it wins, as do the
+   Build sheet when it is not docked on the left, and the side menu) */
+body.shared:has(#sw .sw-layerpop:not(.hidden), #sw:not(.docked) .sw-sheet:not(.hidden), #sw .sw-side:not(.hidden)) #lines { display: none; }
+
+/* A phone: a bottom sheet across the screen, above the dock, that folds down to its title. */
+@media (max-width: 720px) {
+  #lines, #leftcol > #lines {
+    position: fixed; left: 0; right: 0; top: auto; width: auto; bottom: calc(112px + env(safe-area-inset-bottom));
+    max-height: 44dvh; border-radius: 16px 16px 0 0; margin: 0 8px;
+  }
+  #lines .ln-head { padding-top: 14px; position: relative; }
+  #lines .ln-head::before { content: ''; position: absolute; top: 5px; left: 50%; width: 36px; height: 4px; margin-left: -18px; border-radius: 2px; background: rgba(26, 48, 78, 0.2); }
+  #lines .ln-row { min-height: 60px; }
+  /* (the shared world has no dock: the sheet sits on the bottom edge) */
+  body.shared #lines { bottom: 0; margin: 0; padding-bottom: env(safe-area-inset-bottom); }
+  /* (the shared world's place card comes up from the bottom too: while it is open, it wins) */
+  body.shared:has(.card-open) #lines { display: none; }
+  /* (and the Build button: out of the way of the open sheet, above the folded one) */
+  body.shared:has(#lines:not(.hidden):not(.shut)) #sw .sw-build { display: none; }
+  body.shared:has(#lines.shut:not(.hidden)) #sw .sw-build { bottom: calc(80px + env(safe-area-inset-bottom)); }
+}

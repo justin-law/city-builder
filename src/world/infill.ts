@@ -1,9 +1,10 @@
 import type { RoadNetwork, RSeg } from '../net/network';
 import { indexNet, sampleShape, segShape } from '../net/shape';
-import { blocked, curveSamples, DEEP, FLEXIBLE, KINDS, localPoint, lotAt, lotOf, planBuilding, type Building, type BuildingKind } from './buildings';
+import { blocked, curveSamples, DEEP, FLEXIBLE, KINDS, localPoint, lotAt, lotOf, lotsOverlap, planBuilding, type Building, type BuildingKind } from './buildings';
 import { SIZE_ORDER, type SizeId } from './sizes';
 import { dist } from '../net/geometry';
 import type { ZoneId } from './zoning';
+import { WEDGE_KINDS, type Wedge } from './wedge';
 
 /**
  * Infill: building on the frontage that standard lots leave over. A few kinds
@@ -54,9 +55,11 @@ export const GAP_FILLER: Record<ZoneId, { standard: BuildingKind; filler: Buildi
   'res-low': { standard: 'house', filler: 'house' }, // (a narrower house)
   'res-med': { standard: 'rowhouse', filler: 'walkup' },
   'res-high': { standard: 'apartments', filler: 'walkup' },
+  'res-tower': null, // (a tower's own lot is narrower than the gaps a filler would take)
   'com-low': { standard: 'shops', filler: 'storefront' },
   'com-med': { standard: 'shops', filler: 'storefront' },
   'com-high': null,
+  'com-tower': null,
   office: null,
   farm: null,
   industrial: null,
@@ -172,6 +175,71 @@ function cubicLen(net: RoadNetwork, seg: RSeg): number {
   return dist(c.p0, c.p3);
 }
 
+/** How far a wedge lot narrows on one side at most, as shares of its width (a triangle at 1), tried least first. */
+const TAPERS = [0.3, 0.55, 0.8, 1];
+/** And how much shallower than its standard depth it may be, where even a triangle runs into the road beside it. */
+const WEDGE_DEPTHS = [1, 0.8, 0.62];
+
+/**
+ * A wedge lot (see wedge.ts) for a building of this kind with a w x d lot at t on this side of seg, where a
+ * rectangular one runs into a road (or the water's edge, or a hill) beside or behind it: between two roads that
+ * meet at a sharp angle, narrowing on the side of the other road as little as it needs to clear it, to a
+ * triangle if it must, and a little shallower if even that is not enough. Null where a rectangle fits (nothing
+ * to do), where something else is in the way (a neighbour: a wedge is for the lie of the land, not for
+ * squeezing in), or where no wedge fits either. Lot frames only, no layouts.
+ */
+export function wedgeFit(net: RoadNetwork, kind: BuildingKind, seg: RSeg, t: number, side: 1 | -1, near: Iterable<Building>, w: number, d: number): Wedge | null {
+  if (!WEDGE_KINDS.has(kind) || t <= 0 || t >= 1) return null;
+  const lot = lotAt(net, kind, seg, t, side, w, d), list = [...near];
+  // Every wedge narrowing on one side holds the shallowest triangle there is on that side: where that one is in
+  // the way of something, so are they all. Neighbours first (the cheap question: on a built-up street that is
+  // nearly always the answer), then roads.
+  const least = (l: number, r: number) => ({ ...lot, d: Math.max(10, 0.4 * d), taper: { l, r } });
+  let sides = ([[w, 0], [0, w]] as const).filter(([l, r]) => !lotsOverlap(least(l, r), list));
+  if (!sides.length) return null;
+  if (!blocked(net, lot, [])) return null; // (no road in the way: a rectangle fits, or a neighbour stands there)
+  // (its front strip must be clear: a wedge narrows towards the back, so a road across the front is a junction, not a wedge)
+  if (blocked(net, { ...lot, d: Math.min(4, d) }, [])) return null;
+  sides = sides.filter(([l, r]) => !blocked(net, least(l, r), []));
+  const fits = (g: Wedge) => sides.some(([l]) => (l > 0) === (g.l > 0)) && !lotsOverlap({ ...lot, d: g.d, taper: g }, list) && !blocked(net, { ...lot, d: g.d, taper: g }, []);
+  // Best, a lot whose slanted side runs parallel to the road beside it (a trapezoid, or where that narrows to a point
+  // before the back, a shallower triangle): the building's wall then follows that road too.
+  if (sides.length) for (const g of parallelWedges(net, seg, lot)) if (fits(g)) return g;
+  for (const k of WEDGE_DEPTHS) {
+    const dd = Math.round(d * k * 10) / 10;
+    if (dd < 10) break;
+    for (const f of TAPERS) for (const [l, r] of sides) { const g = { l: l && f * w, r: r && f * w, d: dd }; if (fits(g)) return g; }
+  }
+  return null;
+}
+
+/**
+ * Wedges for a lot (a rectangle, w x d) whose sides run parallel to each road near it that closes in on it from
+ * one side towards its back: that road's slope across the lot, from its nearest point to the lot's back.
+ */
+function parallelWedges(net: RoadNetwork, seg: RSeg, lot: Building): Wedge[] {
+  const { w, d } = lot, back = localPoint(lot, 0, d), R = Math.hypot(w, d) + 30, out: Wedge[] = [];
+  for (const s of net.segsIn(back.x - R, back.y - R, back.x + R, back.y + R)) {
+    if (s.id === seg.id || s.tunnel) continue;
+    const pts = curveSamples(net.cubic(s));
+    let i = 0;
+    for (let k = 1; k < pts.length; k++) if (dist(pts[k], back) < dist(pts[i], back)) i = k;
+    if (dist(pts[i], back) > R) continue;
+    const a = pts[Math.max(0, i - 1)], b = pts[Math.min(pts.length - 1, i + 1)], tx = b.x - a.x, ty = b.y - a.y;
+    const tu = tx * lot.ux + ty * lot.uy, tv = tx * lot.vx + ty * lot.vy, len = Math.hypot(tu, tv);
+    if (len < 1e-6 || Math.abs(tv) / len < 0.15) continue; // (a road behind the lot, along it: not a wedge)
+    const slope = tu / tv, u = (pts[i].x - lot.ox) * lot.ux + (pts[i].y - lot.oy) * lot.uy, v = (pts[i].x - lot.ox) * lot.vx + (pts[i].y - lot.oy) * lot.vy;
+    // (which side it comes from: where its line meets the lot's front; it closes in from the left if, going back,
+    // it moves right, and from the right if it moves left)
+    const left = u - slope * v < 0;
+    if ((left ? slope : -slope) < 0.15) continue;
+    const cut = Math.abs(slope) * d, dd = Math.floor((w / Math.abs(slope)) * 10) / 10;
+    if (cut <= w) out.push(left ? { l: cut, r: 0, d } : { l: 0, r: cut, d });
+    else if (dd >= Math.max(10, 0.4 * d)) out.push(left ? { l: w, r: 0, d: dd } : { l: 0, r: w, d: dd });
+  }
+  return out;
+}
+
 /** Deepest a house lot's back garden reaches (m): past that a block's middle is left as it is. */
 export const HOUSE_DEPTH_MAX = 80;
 
@@ -189,7 +257,7 @@ const BLOCK_REACH = 320;
  */
 export function fitSize(net: RoadNetwork, kind: BuildingKind, seg: RSeg, t: number, side: 1 | -1, near: Building[], sizes: SizeId[] = SIZE_ORDER, byDepth = true): { size: SizeId; w: number; d: number } | null {
   const free = (l: { w: number; d: number }) => !blocked(net, lotAt(net, kind, seg, t, side, l.w, l.d), near);
-  const models = (['small', 'medium', 'large'] as SizeId[]).filter((z) => sizes.includes(z) && (byDepth || z !== 'large' || sizes.length === 1)).map((z) => ({ size: z, ...lotOf(kind, z) }));
+  const models = (['small', 'medium', 'large', 'tall'] as SizeId[]).filter((z) => sizes.includes(z) && ((z !== 'tall' && (byDepth || z !== 'large')) || sizes.length === 1)).map((z) => ({ size: z, ...lotOf(kind, z) }));
   // (most sites on a built-up street take nothing at all: ask that of the smallest, which any other model's lot
   // covers, before measuring the block, the dear question; with one model there is nothing to choose)
   if (!models.length || !free(models[0])) return null;

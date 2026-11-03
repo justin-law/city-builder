@@ -11,14 +11,17 @@ import type { Hud } from '../ui/hud';
 import { Plots } from '../world/plots';
 import { registerWater, setMap } from '../world/maps';
 import { terrainWater } from '../world/terrainMap';
+import { setTowerScale } from '../world/buildings';
 import { applyNetDelta, netCheck } from './interest';
 import { addStamp, setTerrain } from '../world/water';
 import type { World } from '../world/world';
 import { Connection, Fleet } from './client';
 import type { FromServer, PlayerInfo } from './protocol';
+import { clientRules } from './shared';
 import { SharedShell } from '../ui/sharedShell';
 import { Blueprint } from '../ui/blueprint';
 import type { MapView } from '../ui/towns';
+import type { LineRides } from '../ui/lineStats';
 
 /** What the game hands over when it joins a shared region. */
 export interface Game {
@@ -64,7 +67,7 @@ function signIn(g: Game, api: string): Promise<string> {
       <div class="loading">One city, built by everyone</div>
       <p class="tag" style="margin:4px 0 12px">A shared map that never resets. Draw a street, zone it, and watch the city grow and the traffic come.</p>
       <div class="acts"><button type="submit" data-act="guest" class="go" formnovalidate>Play now</button></div>
-      <p class="tag" style="margin:6px 0 12px;font-size:12px">As a guest: no name or password, a smaller energy bar.</p>
+      <p class="tag" style="margin:6px 0 12px;font-size:12px">As a guest: no name or password needed.</p>
       <details${old ? ' open' : ''}><summary>Sign in, or make an account</summary>
       <input name="name" placeholder="Your name" maxlength="20" autocomplete="username">
       <input name="password" type="password" placeholder="Password (8 characters or more)" maxlength="200" autocomplete="current-password">
@@ -175,6 +178,7 @@ export async function joinRegion(g: Game): Promise<void> {
         world.economy.approval = m.approval;
         hud.mood = m.mood;
         world.growth.demand = m.demand;
+        if (m.towerScale !== undefined) setTowerScale(m.towerScale); // (so the building in hand is drawn as the server will build it)
         if (m.books) world.living.hold(m.books);
         if (world.plots) { world.plots.influence = m.influence; world.plots.cash = m.money.cash; }
         if (signals.setLights(Uint8Array.from(m.lights))) view.invalidate();
@@ -197,8 +201,12 @@ export async function joinRegion(g: Game): Promise<void> {
         for (let k = 0; k < m.miss.length; k += 2) miss.set(m.miss[k], m.miss[k + 1] / 10);
         g.parkingChanged(miss);
       } else if (m.type === 'rides') {
-        const rides = new Map<number, { day: number; today: number }>();
-        for (let k = 0; k + 2 < m.rides.length; k += 3) rides.set(m.rides[k], { day: m.rides[k + 1], today: m.rides[k + 2] });
+        const rides = new Map<number, LineRides>(), more = m.more;
+        for (let k = 0; k + 2 < m.rides.length; k += 3) {
+          const r: LineRides = more && k + 2 < more.length ? { day: m.rides[k + 1], today: m.rides[k + 2], prev: more[k], onBoard: more[k + 1], waiting: more[k + 2] } : { day: m.rides[k + 1], today: m.rides[k + 2] };
+          if (m.busy && k / 3 < m.busy.length) r.busy = m.busy[k / 3];
+          rides.set(m.rides[k], r);
+        }
         hud.lineRides = rides;
       } else if (m.type === 'parked') {
         const parked = new Map<number, number>();
@@ -237,7 +245,11 @@ export async function joinRegion(g: Game): Promise<void> {
         world.growth.deals = m.deals;
       } else if (m.type === 'result') { hud.onMessage(m.text, !m.ok); if (!m.ok) tools.roadRefused(); }
       else if (m.type === 'news') hud.news(m.text);
-      else if (m.type === 'players' || m.type === 'welcome') {
+      else if (m.type === 'guests') {
+        if (m.all) clientRules.guests = new Set(m.all);
+        for (const g of m.add ?? []) clientRules.guests.add(g);
+        for (const g of m.remove ?? []) clientRules.guests.delete(g);
+      } else if (m.type === 'players' || m.type === 'welcome') {
         if (m.type === 'welcome') {
           id = m.you; name = m.name; world.plots?.as(id);
           // (before the world arrives: its grids and its plots are the map's. A server from before maps is the region.)
@@ -254,9 +266,10 @@ export async function joinRegion(g: Game): Promise<void> {
             // has it; and no city news, only the answers to the player's own actions)
             world.unlocks = {};
             hud.quiet = true;
+            clientRules.actorGuest = !!m.guest;
             blueprint ??= new Blueprint(world, view, () => id);
             shell ??= new SharedShell({
-              world, view, tools, blueprint, send: (x) => conn.send(x), message: (t, bad) => hud.onMessage(t, bad), signOut: () => hud.signOut?.(),
+              world, view, tools, blueprint, me: () => id, send: (x) => conn.send(x), message: (t, bad) => hud.onMessage(t, bad), signOut: () => hud.signOut?.(),
               layers: { list: () => hud.mapViews(), now: () => hud.mapView, pick: (v) => hud.chooseView(v as MapView) },
               upgrade: async (n, pw) => {
                 try {
@@ -265,6 +278,12 @@ export async function joinRegion(g: Game): Promise<void> {
                 } catch { return 'Can\'t reach the server just now.'; }
               },
             });
+            // (on a phone, with a tool in hand, the messages and the live draft go in the shell's tool bar)
+            const sh = shell;
+            hud.messageSink = (t, bad) => sh.barMessage(t, bad);
+            hud.onDraft = (t) => sh.draft(t);
+            hud.draftPrefix = () => sh.draftPrefix();
+            hud.lineCard = (line, at) => sh.openLine(line, at);
             shell.welcome(m.name, !!m.guest);
           }
         }

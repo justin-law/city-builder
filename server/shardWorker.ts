@@ -16,7 +16,7 @@ import { Moderation } from './moderation';
 import type { FromWorker, ToWorker, WorkerStart } from './shardProtocol';
 import { createWorldHost, type PlayerSocket } from './worldHost';
 
-const { entry, dataDir } = workerData as WorkerStart;
+const { entry, dataDir, people } = workerData as WorkerStart;
 const port = parentPort!;
 const post = (m: FromWorker, transfer: ArrayBuffer[] = []) => port.postMessage(m, transfer);
 
@@ -37,7 +37,10 @@ if (entry.terrain) {
   first = { type: 'outlines', water: entry.map.water, ...water };
 }
 
+/** What the accounts say about players: from the front, which tells us when it changes. */
+const guests = new Set(people.guests), banned = new Set(people.banned);
 const host = createWorldHost({
+  isGuest: (id) => guests.has(id), isBanned: (id) => banned.has(id),
   dataDir: dir, map: entry.map, first, moderation: new Moderation(dir),
   refund: (id, n) => post({ t: 'refund', id, n }),
 });
@@ -96,7 +99,11 @@ port.on('message', (m: ToWorker) => {
       if (p) p.sock.bufferedAmount = m.slow ? Infinity : 0;
       break;
     }
-    case 'upgraded': host.upgraded(m.id, m.name); break;
+    case 'upgraded': guests.delete(m.id); host.upgraded(m.id, m.name); break;
+    case 'person':
+      if (m.guest !== undefined) { if (m.guest) guests.add(m.id); else guests.delete(m.id); }
+      if (m.banned !== undefined) { if (m.banned) banned.add(m.id); else banned.delete(m.id); }
+      break;
     case 'call':
       try { post({ t: 'reply', call: m.call, ok: true, value: answer(m.what, m.arg) }); }
       catch (e) { post({ t: 'reply', call: m.call, ok: false, value: e instanceof Error ? e.message : String(e) }); }

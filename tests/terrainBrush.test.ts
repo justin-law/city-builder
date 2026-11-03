@@ -47,7 +47,7 @@ describe('the water and land brushes', () => {
 
   it('a drag stamps evenly all along the way, however far the pointer jumps between moves', () => {
     const stamps: V2[] = [];
-    const fake = { brush: 20, lastStamp: null as V2 | null, stampBrush: (q: V2) => stamps.push(q) };
+    const fake = { brush: 20, lastStamp: null as V2 | null, stampBrush: (q: V2) => stamps.push(q), spendDab: () => true };
     const paint = (p: V2) => (Tools.prototype as unknown as { paintTerrain(p: V2): void }).paintTerrain.call(fake, p);
     paint({ x: 0, y: 0 });
     paint({ x: 4, y: 0 }); // too close: nothing yet

@@ -6,7 +6,7 @@ import { RATES, upkeep } from '../src/world/economy';
 import { nearOf, perksAt, reachOf, SUPPLY } from '../src/world/living';
 import { buildRegion } from '../src/world/region';
 import { fromSave, toSave } from '../src/world/save';
-import { applyCapacity, capacityMeasure, floorArea, isMass, measureOf, SIZES, sizeCost, sizesOf, storeys, TALL_KINDS, type SizeId } from '../src/world/sizes';
+import { applyCapacity, capacityMeasure, floorArea, isMass, measureOf, SIZES, sizeCost, sizesOf, SKYSCRAPER_KINDS, storeys, TALL_KINDS, type SizeId } from '../src/world/sizes';
 import { BUILD_SECTIONS } from '../src/ui/hudData';
 import { World } from '../src/world/world';
 
@@ -27,7 +27,7 @@ describe('building sizes', () => {
   it('every building in the Build menu comes in small, medium and large (and the services tall), each on its own lot and within it', () => {
     const w = avenue();
     for (const kind of MENU) {
-      expect(sizesOf(kind), kind).toEqual(TALL_KINDS.includes(kind) ? ['small', 'medium', 'large', 'tall'] : ['small', 'medium', 'large']);
+      expect(sizesOf(kind), kind).toEqual(TALL_KINDS.includes(kind) || SKYSCRAPER_KINDS.includes(kind) ? ['small', 'medium', 'large', 'tall'] : ['small', 'medium', 'large']);
       const std = plan(w, kind).b;
       for (const size of sizesOf(kind)) {
         const b = plan(w, kind, size).b, s = SIZES[size].span;

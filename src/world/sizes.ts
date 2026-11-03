@@ -1,4 +1,5 @@
 import type { Block, Building, BuildingKind } from './buildings';
+import { blockArea } from './wedge';
 
 /**
  * Sizes a building placed by hand comes in (the Build menu's drop-down under each picture). Medium is the
@@ -7,6 +8,7 @@ import type { Block, Building, BuildingKind } from './buildings';
  * a tower instead of a slab), and what they hold is measured from what was drawn (see capacityScale).
  * Tall is a fourth, for the services that reach a neighbourhood: the standard building's floors stacked on a lot
  * smaller than the small one's, for downtown (a ward tower, a multi-storey police HQ, a vertical school).
+ * Apartments and downtown towers come tall as well: a skyscraper on that small lot, what the tower zones build.
  * - span: how much narrower or wider, and shallower or deeper, the lot is than the standard one.
  */
 export type SizeId = 'small' | 'medium' | 'large' | 'tall';
@@ -21,7 +23,11 @@ export const SIZE_ORDER: SizeId[] = ['small', 'medium', 'large'];
 /** The kinds that also come tall (see SIZES): services whose reach would otherwise want a suburban lot. */
 export const TALL_KINDS: BuildingKind[] = ['police', 'fire', 'hospital', 'primary', 'school', 'college'];
 /** Kinds that come in other sizes than the usual three. */
-const SIZE_SETS: Partial<Record<BuildingKind, SizeId[]>> = Object.fromEntries(TALL_KINDS.map((k) => [k, [...SIZE_ORDER, 'tall']]));
+/** Apartments and downtown towers come tall too: skyscrapers, what the tower zones build (see residentialTower, sizedTower). */
+export const SKYSCRAPER_KINDS: BuildingKind[] = ['apartments', 'tower'];
+/** How tall any building may stand on land that is not a tower zone (m, by heightOf): a little past forty storeys. */
+export const TOWER_CAP = 150;
+const SIZE_SETS: Partial<Record<BuildingKind, SizeId[]>> = Object.fromEntries([...TALL_KINDS, ...SKYSCRAPER_KINDS].map((k) => [k, [...SIZE_ORDER, 'tall']]));
 /** The sizes the Build menu offers for a kind. */
 export const sizesOf = (kind: BuildingKind): SizeId[] => SIZE_SETS[kind] ?? SIZE_ORDER;
 
@@ -31,16 +37,16 @@ export const sizesOf = (kind: BuildingKind): SizeId[] => SIZE_SETS[kind] ?? SIZE
  * (a residential or commercial zone of a density builds only models of that density: see zoning.ts). The
  * standard building keeps the density its zone always had.
  */
-export type Density = 'low' | 'medium' | 'high';
-export const DENSITY_NAMES: Record<Density, string> = { low: 'Low density', medium: 'Medium density', high: 'High density' };
+export type Density = 'low' | 'medium' | 'high' | 'tower';
+export const DENSITY_NAMES: Record<Density, string> = { low: 'Low density', medium: 'Medium density', high: 'High density', tower: 'Towers' };
 const DENSITY: Partial<Record<BuildingKind, [Density, Density, Density]>> = {
   house: ['low', 'low', 'low'], rowhouse: ['medium', 'medium', 'medium'], walkup: ['medium', 'medium', 'high'], apartments: ['medium', 'high', 'high'],
   storefront: ['low', 'low', 'medium'], shops: ['low', 'medium', 'medium'], burger: ['low', 'low', 'medium'], gas: ['low', 'low', 'medium'],
   strip: ['medium', 'medium', 'medium'], megamart: ['medium', 'medium', 'medium'], smalloffice: ['low', 'medium', 'medium'],
   office: ['medium', 'medium', 'high'], tower: ['medium', 'high', 'high'],
 };
-/** A model's density, for the kinds zones build, and the tall services (high); null for the rest (services' other models, utilities, industry...). */
-export const densityOf = (kind: BuildingKind, size: SizeId): Density | null => (size === 'tall' ? 'high' : DENSITY[kind]?.[SIZE_ORDER.indexOf(size)] ?? null);
+/** A model's density, for the kinds zones build, the tall services (high) and the skyscrapers (tower); null for the rest (services' other models, utilities, industry...). */
+export const densityOf = (kind: BuildingKind, size: SizeId): Density | null => (size === 'tall' ? (SKYSCRAPER_KINDS.includes(kind) ? 'tower' : 'high') : DENSITY[kind]?.[SIZE_ORDER.indexOf(size)] ?? null);
 
 /** What each model is called in the Build menu: [small, standard, large]. */
 const MODEL_NAMES: Partial<Record<BuildingKind, [string, string, string]>> = {
@@ -57,13 +63,13 @@ const MODEL_NAMES: Partial<Record<BuildingKind, [string, string, string]>> = {
   apartments: ['Walk-up block', 'Apartment block', 'High-rise'],
   storefront: ['Two shops', 'Storefronts', 'Tall storefronts'], shops: ['Corner shops', 'Main Street shops', 'Shop row'], burger: ['Small drive-in', 'Fast food', 'Flagship'],
   gas: ['Corner pumps', 'Gas station', 'Travel centre'], strip: ['Small strip', 'Strip mall', 'Power centre'], megamart: ['Small box', 'Supercenter', 'Big box'],
-  smalloffice: ['Practice', 'Small offices', 'Office building'], office: ['Office block', 'Office park', 'Office campus'], tower: ['Mid-rise', 'Downtown tower', 'Skyscraper'],
+  smalloffice: ['Practice', 'Small offices', 'Office building'], office: ['Office block', 'Office park', 'Office campus'], tower: ['Mid-rise', 'Downtown tower', 'High-rise'],
   mine: ['Quarry', 'Mine', 'Deep mine'], forestry: ['Camp', 'Logging camp', 'Big mill'], factory: ['Small works', 'Factory', 'Big factory'],
   warehouse: ['Depot', 'Warehouse', 'Distribution centre'], datacenter: ['One hall', 'Data center', 'Three halls'],
   seaport: ['Small port', 'Cargo port', 'Big port'], railyard: ['Small yard', 'Rail yard', 'Big yard'], airport: ['Regional', 'Airport', 'International'],
 };
 const TALL_NAMES: Partial<Record<BuildingKind, string>> = {
-  police: 'Police tower', fire: 'Firehouse tower', hospital: 'Hospital tower', primary: 'School tower', school: 'High school tower', college: 'College tower',
+  apartments: 'Residential tower', tower: 'Supertall', police: 'Police tower', fire: 'Firehouse tower', hospital: 'Hospital tower', primary: 'School tower', school: 'High school tower', college: 'College tower',
 };
 /** What a model is called (Small / Medium / Large / Tall where a kind has no names of its own). */
 export const modelName = (kind: BuildingKind, size: SizeId): string => (size === 'tall' ? TALL_NAMES[kind] : MODEL_NAMES[kind]?.[SIZE_ORDER.indexOf(size)]) ?? SIZES[size].name;
@@ -94,6 +100,8 @@ export const STOREY = 3.5;
  * not a fitting on a roof (plain blocks standing on something: plant rooms, tanks, signs, garage decks).
  */
 export const isMass = (k: Block) => k.h >= 2.5 && k.w * k.d >= 30 && !(k.plain && (k.y0 ?? 0) > 0);
+/** How tall a building stands (m): the top of its highest mass, not counting masts and plant on the roof. */
+export const heightOf = (b: Pick<Building, 'blocks'>) => b.blocks.reduce((m, k) => (isMass(k) ? Math.max(m, (k.y0 ?? 0) + k.h) : m), 0);
 /** Storeys in a mass. */
 export const storeys = (k: Block) => Math.max(1, Math.round(k.h / STOREY));
 
@@ -101,7 +109,7 @@ export const storeys = (k: Block) => Math.max(1, Math.round(k.h / STOREY));
 export function floorArea(b: Building): number {
   const shed = measureOf(b.kind) === 'shed';
   let a = 0;
-  for (const k of b.blocks) if (isMass(k)) a += k.w * k.d * (shed ? 1 : storeys(k));
+  for (const k of b.blocks) if (isMass(k)) a += blockArea(k) * (shed ? 1 : storeys(k));
   return a;
 }
 

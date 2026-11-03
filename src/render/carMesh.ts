@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { TICK_MS } from '../config';
 import { carShadowMaterial } from './shadows';
 import { LOOK, TONE_GLSL } from './toon';
-import { ambulanceTris, BUS_LOD, busTris, TRAM_LOD, tramTris, CAR_LOD, CAR_STYLES, carTris, fireEngineTris, garbageTruckTris, hearseTris, policeCarTris, SERVICE_LOD, TRUCK_LOD, truckTris, type VTri } from './vehicle';
+import { ambulanceTris, BUS_LOD, busTris, TRAM_LOD, tramTris, CAR_LOD, CAR_STYLES, carTris, fineCarTris, fineHearseTris, finePoliceCarTris, fireEngineTris, garbageTruckTris, hearseTris, policeCarTris, SERVICE_LOD, TRUCK_LOD, truckTris, type VTri } from './vehicle';
 
 // Mostly white, silver and grey, as on any real road, with some colour.
 const COLORS = ['#d2473b', '#f4f2ec', '#34373d', '#c3c7cb', '#3b6cb8', '#eebf3f', '#3f9163', '#3a8f9a', '#e3803a', '#66788a', '#f4f2ec', '#c3c7cb', '#d9cdb5', '#8a2f3a'];
@@ -29,9 +29,15 @@ function vehicleGeometry(shapes: VTri[][], lod: number[]): THREE.BufferGeometry 
   return geo;
 }
 
+/** A vehicle with a close-up model as well: it follows the map's model in the same buffers, and only one or the other is drawn (see setDetail). */
+function withCloseUp(far: VTri[][], near: VTri[][], lod: number[]): THREE.BufferGeometry {
+  return vehicleGeometry(far.map((tris, k) => [...tris, ...near[k]]), [...lod, far[0].length, far[0].length + near[0].length]);
+}
+
 /** Cars: a sedan, an SUV and a pickup in one geometry (each car picks one). */
 function carGeometry(): THREE.BufferGeometry {
-  return vehicleGeometry(Array.from({ length: CAR_STYLES }, (_, k) => carTris(k)), CAR_LOD);
+  const styles = Array.from({ length: CAR_STYLES }, (_, k) => k);
+  return withCloseUp(styles.map(carTris), styles.map(fineCarTris), CAR_LOD);
 }
 
 /** A 12 m city bus. */
@@ -51,10 +57,10 @@ export function truckGeometry(): THREE.BufferGeometry {
 /** The services' vehicles, in fleet order (see sim/fleets.ts): what each looks like, and the paint it comes in. */
 export const SERVICE_VEHICLES: { geometry(): THREE.BufferGeometry; colors: string[] }[] = [
   { geometry: () => vehicleGeometry([garbageTruckTris()], SERVICE_LOD), colors: ['#2f7d4f', '#3b8a5c', '#2f6f8f'] },
-  { geometry: () => vehicleGeometry([policeCarTris()], SERVICE_LOD), colors: ['#f4f4f2'] },
+  { geometry: () => withCloseUp([policeCarTris()], [finePoliceCarTris()], SERVICE_LOD), colors: ['#f4f4f2'] },
   { geometry: () => vehicleGeometry([fireEngineTris()], SERVICE_LOD), colors: ['#c8201c'] },
   { geometry: () => vehicleGeometry([ambulanceTris()], SERVICE_LOD), colors: ['#f4f4f2'] },
-  { geometry: () => vehicleGeometry([hearseTris()], SERVICE_LOD), colors: ['#17181c'] },
+  { geometry: () => withCloseUp([hearseTris()], [fineHearseTris()], SERVICE_LOD), colors: ['#17181c'] },
 ];
 export const TRUCK_COLORS = ['#c8443a', '#2f5fa8', '#e9ebec', '#2f8a5b', '#e3a02c', '#3a3f48', '#e9ebec', '#7a4a9a'];
 
@@ -183,12 +189,17 @@ export class CarMesh {
     this.received = performance.now();
   }
 
-  /** Level of detail: 0 = everything, 1 = body and cabin (wheels and lights are too small to see), 2 = the body alone. */
-  private detail = 0;
+  /**
+   * Level of detail: 0 = close up (the close-up model, for vehicles that have one), 1 = everything on the map's model,
+   * 2 = body and cabin (wheels and lights are too small to see), 3 = the body alone.
+   */
+  private detail = -1;
   setDetail(level: number): void {
     if (level === this.detail) return;
     this.detail = level;
-    this.geo.setDrawRange(0, level === 0 ? Infinity : this.lod[2 - level]);
+    const [, , whole, fine] = this.lod;
+    if (level === 0 && fine) this.geo.setDrawRange(whole, fine - whole);
+    else this.geo.setDrawRange(0, level <= 1 ? whole ?? Infinity : this.lod[3 - level]);
   }
 
   /** Advance the interpolation factor; returns true while cars are still moving between ticks. */

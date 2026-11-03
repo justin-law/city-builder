@@ -33,6 +33,53 @@ export function vehicleLevel(zoom: number, was = 0): number {
   return stepped(zoom, [450, 1200, 4000], was);
 }
 
+/** Close enough for the vehicles' close-up models (see CarMesh.setDetail): 0 yes, 1 no. Street View's zoom is always inside this line. */
+export function closeUpLevel(zoom: number, was = 0): number {
+  return stepped(zoom, [300], was);
+}
+
+/**
+ * Street View on a phone: rendered pixels per screen pixel, each way. The screen's own resolution up to `cap`, and no
+ * more than about two million pixels on the whole (a tablet has many more screen pixels to fill than a phone).
+ */
+export function streetScale(devicePixelRatio: number, cssPixels: number, cap: number): number {
+  return Math.min(cap, devicePixelRatio || 1, Math.sqrt(2e6 / Math.max(1, cssPixels)));
+}
+
+/**
+ * Watches how long frames take, to say when to draw fewer pixels (-1) or more (1). Down quickly: the middle of the last
+ * 20 frames slower than about 28 a second (so a hitch or two doesn't count, nor a phone holding a steady 30 to save its
+ * battery). Up slowly: 9 in 10 of the last 180 frames drawn at 50 a second or better, and never again after a step down
+ * (so it doesn't flip between the two).
+ */
+export class FramePace {
+  private frames: number[] = [];
+  private drawn = 0;
+  private quick = 0;
+  private settled = false;
+  /** `frameMs`: since the last frame came round. `drawMs`: since the last picture was drawn (much longer if nothing has been moving: then the fast frames between were empty, and say nothing about speed). */
+  add(frameMs: number, drawMs: number): -1 | 0 | 1 {
+    this.frames.push(frameMs);
+    if (this.frames.length >= 20) {
+      const middle = [...this.frames].sort((a, b) => a - b)[10];
+      this.frames.length = 0;
+      if (middle > 36) { this.settled = true; this.restart(); return -1; }
+    }
+    if (this.settled || drawMs > frameMs + 20) return 0;
+    this.drawn++;
+    if (frameMs <= 20.5) this.quick++;
+    if (this.drawn < 180) return 0;
+    const up = this.quick >= 162;
+    this.drawn = this.quick = 0;
+    return up ? 1 : 0;
+  }
+  /** Start counting afresh (a step taken, or just into the street: what is being built there is no measure of the phone). */
+  restart(): void {
+    this.frames.length = 0;
+    this.drawn = this.quick = 0;
+  }
+}
+
 /** The picture's resolution: 0 full, 1 one step down, 2 two (see View.resize). */
 export function resolutionLevel(zoom: number, was = 0): number {
   return stepped(zoom, [900, 2600], was);

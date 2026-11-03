@@ -66,6 +66,15 @@ export const SCENARIOS: Scenario[] = [
   { name: 'terminus-skew', about: 'A ground-level highway ending at a stroad it meets at an angle.',
     roads: (o) => [hw(line(o, -500, -1100, -70, -150), 0), road(line(o, -800, 0, 800, 0), 0, 'stroad')], picks: (o) => [at(o, -300, -660), at(o, 300, 0)], allow: /Stroad (east|west)bound → Stroad/ },
 
+  { name: 'alongside', about: 'An avenue running parallel to an elevated highway, 150 m off it: slip ramps to it from both sides, the far side\'s passing under the highway.',
+    roads: (o) => [hw(through(o, 0, 1500), 1), road(line(o, -1500, 150, 1500, 150))], picks: (o) => [along(o, 0, -300), at(o, 100, 150)], radius: 900 },
+  { name: 'alongside-close', about: 'An avenue only 70 m from an elevated highway (a frontage road).',
+    roads: (o) => [hw(through(o, 0, 1500), 1), road(line(o, -1500, -70, 1500, -70))], picks: (o) => [along(o, 0, 300), at(o, 0, -70)], radius: 900 },
+  { name: 'alongside-ground', about: 'A stroad 250 m from a ground-level highway: the far side\'s ramps climb over the highway.',
+    roads: (o) => [hw(through(o, 0, 1500), 0), road(line(o, -1500, 250, 1500, 250), 0, 'stroad')], picks: (o) => [along(o, 0, -300), at(o, 0, 250)], radius: 1000 },
+  { name: 'alongside-converging', about: 'An avenue at 12 degrees to an elevated highway, picked where it is 160 m away (it crosses far off, too shallow for a diamond).',
+    roads: (o) => [hw(through(o, 0, 1600), 1), road(through(o, 12, 1600, -1600))].map((r, i) => (i ? { ...r, c: line(o, -1500, 160 - 1500 * Math.tan((12 * Math.PI) / 180) + 0, 1500, 160 + 1500 * Math.tan((12 * Math.PI) / 180)) } : r)), picks: (o) => [along(o, 0, -300), at(o, 0, 160)], radius: 900 },
+
   // ------------------------------------------------------------ two highways crossing
   { name: 'stack', about: 'Four-level stack: two highways crossing square, every left turn on a flyover.',
     roads: (o) => [hw(through(o, 0, 1300), 1), hw(through(o, 90, 1300), 0)], picks: (o) => [along(o, 0, -500), along(o, 90, -500)] },

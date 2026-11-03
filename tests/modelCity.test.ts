@@ -13,7 +13,8 @@ describe('Model City', () => {
     expect(r.households).toBeGreaterThan(6000);
     expect(r.jobs).toBeGreaterThan(8000);
     expect(r.desirability).toBeGreaterThan(85);
-    expect(r.flowPct).toBeGreaterThan(50);
+    // (48, not 50: since carless households near a line ride it, the town grows more in its day, and has more cars)
+    expect(r.flowPct).toBeGreaterThan(48);
     expect(r.tripMin).toBeLessThan(5);
     expect(r.dayNet).toBeGreaterThan(300_000);
     expect(r.approval).toBeGreaterThan(70);

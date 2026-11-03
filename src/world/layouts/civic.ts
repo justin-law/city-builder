@@ -68,25 +68,24 @@ function policeSized(b: Building, rnd: () => number, big: boolean): void {
 /**
  * A downtown police headquarters (tall): six storeys of offices and cells on a small lot, a blue band under the
  * roof and a radio mast on it, a one-storey motor pool beside, three patrol cars at the kerb and the rest of
- * the fleet underground.
+ * the fleet underground. Downtown: built back to the rear lot line, paved round (no lawn).
  */
 function policeTall(b: Building, rnd: () => number): void {
   const wall = pick(['#c9c2b2', '#b9a892', '#d5d8dc'], rnd), flip = rnd() < 0.5 ? -1 : 1, H = 21;
-  const tu = -flip * 7, tv = 26, tw = 22, td = 16;
+  const tu = -flip * 7, tv = 25.5, tw = 22, td = 21;
   b.blocks.push({ u: tu, v: tv, w: tw, d: td, h: H, color: wall, roof: 'flat', windows: 'bands', glass: '#3f5f86' });
   b.blocks.push({ u: tu, v: tv, w: tw + 0.4, d: td + 0.4, h: 1.2, y0: H, color: '#1f3f7a', plain: true });
   b.blocks.push({ u: tu, v: tv - td / 2 - 0.2, w: tw + 0.4, d: 0.4, h: 1, y0: 3.6, color: '#1f3f7a', plain: true }); // the band over the door
   b.blocks.push({ u: tu + flip * 5, v: tv + 3, w: 6, d: 5, h: 2.5, y0: H, color: '#9aa0a6', plain: true }); // plant room
   b.blocks.push({ u: tu - flip * 6, v: tv + 4, w: 0.4, d: 0.4, h: 12, y0: H, color: '#9aa0a6', plain: true }); // radio mast
-  b.blocks.push({ u: flip * 13.5, v: 28, w: 12, d: 14, h: 5, color: wall, roof: 'flat', plain: true }); // motor pool
-  b.blocks.push({ u: flip * 13.5, v: 20.9, w: 5.4, d: 0.2, h: 3.6, color: '#4a5260', plain: true });
+  b.blocks.push({ u: flip * 13.5, v: 28.5, w: 12, d: 16, h: 5, color: wall, roof: 'flat', plain: true }); // motor pool
+  b.blocks.push({ u: flip * 13.5, v: 20.4, w: 5.4, d: 0.2, h: 3.6, color: '#4a5260', plain: true });
   b.blocks.push({ u: -flip * 19, v: 12, w: 0.3, d: 0.3, h: 10, color: '#d8d8d2', plain: true }); // flagpole
   b.blocks.push({ u: -flip * 19 + 1.1, v: 12, w: 2, d: 0.1, h: 1.3, y0: 8.5, color: '#b8201c', plain: true });
-  b.paved.push({ u: 0, v: 8, w: b.w - 2, d: 15 });
+  b.paved.push({ u: 0, v: 7.5, w: b.w - 2, d: 14 });
   for (let k = 0; k < 3; k++) dock(b, flip * (10 + k * 3.6), 12, 2);
   for (let k = 0; k < 3; k++) b.spaces.push(localSpace(b, -flip * (4 + k * 3), 7, 1));
   underground(b, 8, flip * 13.5, 20); // (the motor pool's ramp)
-  b.trees = [{ u: flip * 14, v: 37.5, s: 0.9 }];
   b.sign = { text: pick(POLICE_NAMES, rnd), bg: '#1f3f7a', fg: '#ffffff' };
 }
 
@@ -240,13 +239,14 @@ function hospitalSized(b: Building, rnd: () => number, big: boolean): void {
 /**
  * A city hospital (tall): a three-storey podium of theatres and clinics filling most of a small lot, a sixteen-
  * storey ward tower on it with the helipad on top, the emergency department and its ambulance bays under a red
- * canopy at the front, and the car park under the podium.
+ * canopy at the front, and the car park under the podium. The podium runs back to the rear lot line: downtown,
+ * no lawn behind it.
  */
 function hospitalTall(b: Building, rnd: () => number): void {
   const wall = pick(['#e8ecef', '#e6dfd0', '#dfe6e2'], rnd), glass = pick(['#5b8fb5', '#4f9c94', '#6f86b8'], rnd);
   const ward = { color: wall, roof: 'flat' as const, windows: 'bands' as const, glass }, flip = rnd() < 0.5 ? -1 : 1;
   const P = 10.5, H = 56, top = P + H, tu = -flip * 10, tv = 44;
-  b.blocks.push({ u: 0, v: 41, w: 76, d: 38, h: P, ...ward }); // podium
+  b.blocks.push({ u: 0, v: 51.5, w: 84, d: 59, h: P, ...ward }); // podium
   b.blocks.push({ u: tu, v: tv, w: 44, d: 28, h: H, y0: P, ...ward }); // ward tower
   b.blocks.push({ u: tu + flip * 14, v: tv + 4, w: 8, d: 7, h: 3, y0: top, color: '#9aa0a6', plain: true }); // lift and plant room
   b.blocks.push({ u: tu - flip * 8, v: tv, w: 14, d: 14, h: 0.4, y0: top, color: '#4a5260', plain: true }); // helipad
@@ -260,8 +260,6 @@ function hospitalTall(b: Building, rnd: () => number): void {
   b.paved.push({ u: 0, v: 10.5, w: b.w - 2, d: 20 });
   for (let k = 0; k < 6; k++) b.spaces.push(localSpace(b, -flip * (6 + k * 3), 7, 1));
   underground(b, 120, -flip * 40, 12); // (the car park under the podium)
-  b.trees = [];
-  for (let u = -b.w / 2 + 5; u < b.w / 2 - 4; u += 11) b.trees.push({ u, v: b.d - 2.5, s: 0.9 + rnd() * 0.3 });
   b.sign = { text: pick(HOSPITAL_NAMES, rnd), bg: '#ffffff', fg: '#c8201c' };
 }
 

@@ -17,10 +17,10 @@ export function viewForTool(tool: ToolId, editingRoute = false): MapView | null 
   switch (tool) {
     case 'inspect': return editingRoute ? 'transit' : null;
     case 'road': case 'addLane': case 'removeLane': case 'oneWay': case 'interchange': case 'connect':
-    case 'signal': case 'priority': case 'stop': case 'roundabout': case 'bigRoundabout': return 'traffic';
+    case 'roundabout': case 'bigRoundabout': return 'traffic';
     case 'zone': case 'district': return 'zones';
     case 'busRoute': case 'tramRoute': case 'metroLine': case 'railLine': case 'stopAdd': case 'stopRemove': return 'transit';
-    case 'fill': case 'dig': case 'raise': case 'lower': case 'plant': case 'claim': case 'bulldoze': return null;
+    case 'fill': case 'dig': case 'raise': case 'lower': case 'flatten': case 'smooth': case 'plant': case 'claim': case 'bulldoze': return null;
   }
   if (SERVICES.has(tool)) return 'services';
   if (LEISURE.has(tool)) return 'leisure';

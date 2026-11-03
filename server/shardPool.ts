@@ -7,11 +7,13 @@
 import { Worker } from 'node:worker_threads';
 import type { MapRecord } from '../src/world/maps';
 import type { ShardEntry } from './registry';
-import type { Call, FromWorker, ToWorker, WorkerStart } from './shardProtocol';
+import type { Call, FromWorker, People, ToWorker, WorkerStart } from './shardProtocol';
 
 export type ShardState = 'loading' | 'ready' | 'down' | 'stopped';
 
 export interface ShardEvents {
+  /** The accounts as they stand, for a thread starting. */
+  people(): People;
   ready(s: Shard, map: MapRecord, players: string[]): void;
   send(conn: number, data: string | ArrayBuffer): void;
   close(conn: number): void;
@@ -48,7 +50,7 @@ export class Shard {
     this.state = 'loading';
     this.readyAt = 0;
     // (tsx again for the thread: under `node --import tsx` it would inherit that, but under anything else it would not)
-    this.worker = new Worker(new URL('./shardWorker.ts', import.meta.url), { execArgv: ['--import', 'tsx'], workerData: { entry: this.entry, dataDir: this.dataDir } satisfies WorkerStart });
+    this.worker = new Worker(new URL('./shardWorker.ts', import.meta.url), { execArgv: ['--import', 'tsx'], workerData: { entry: this.entry, dataDir: this.dataDir, people: this.events.people() } satisfies WorkerStart });
     this.worker.on('message', (m: FromWorker) => this.onMessage(m));
     this.worker.on('error', (e) => console.error(`City ${this.id} failed:`, e));
     this.worker.on('exit', (code) => this.onExit(code));

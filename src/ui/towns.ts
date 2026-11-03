@@ -8,8 +8,9 @@ const PALETTE = ['#e4572e', '#2e86de', '#f2a30f', '#8e5bd0', '#17a589', '#e84a9b
 export const townColor = (group: number): string => (group <= 0 ? NOBODY : PALETTE[(group - 1) % PALETTE.length]);
 
 /** The map views, in the order V steps through them. The "by town" ones need land to be held in plots. */
-export type MapView = 'none' | 'traffic' | 'trafficBy' | 'transit' | 'pollution' | 'pollutionBy' | 'ground' | 'noise' | 'parking' | 'zones' | 'density' | 'desire' | 'income' | 'services' | 'leisure' | 'utilities';
-export const MAP_VIEWS: { id: MapView; name: string; blurb: string; plots?: boolean }[] = [
+export type MapView = 'none' | 'traffic' | 'trafficBy' | 'transit' | 'pollution' | 'pollutionBy' | 'ground' | 'noise' | 'parking' | 'zones' | 'density' | 'desire' | 'income' | 'services' | 'leisure' | 'utilities' | 'builders';
+/** (`shared`: only in the shared world, where everything is marked with who made it) */
+export const MAP_VIEWS: { id: MapView; name: string; blurb: string; plots?: boolean; shared?: boolean }[] = [
   { id: 'none', name: 'Off', blurb: 'The city as it is.' },
   { id: 'traffic', name: 'Traffic', blurb: 'Green flows, red crawls.' },
   { id: 'transit', name: 'Transit', blurb: 'Every bus, tram and subway line and its stops, in the line\'s colour.' },
@@ -25,5 +26,6 @@ export const MAP_VIEWS: { id: MapView; name: string; blurb: string; plots?: bool
   { id: 'income', name: 'Income', blurb: 'Where each income band lives: orange low, sky blue middle, deep blue high. I toggles it.' },
   { id: 'services', name: 'Services', blurb: 'Where police, fire and a hospital are in reach, and where they are not.' },
   { id: 'leisure', name: 'Leisure', blurb: 'Where parks, sport and entertainment are in reach.' },
+  { id: 'builders', name: 'Player builds', blurb: 'Everything in the colour of the player who built it: yours in blue.', shared: true },
   { id: 'utilities', name: 'Utilities', blurb: 'Power, water and waste: supply against demand, and where the plants are.', plots: true },
 ];

@@ -5,8 +5,10 @@ import { crown } from './foliage';
 import { glowing, toonMaterial } from './toon';
 import { theme, themed } from './themes';
 import { bayLength, localPoint, type Block, type Building } from '../world/buildings';
+import { footprint } from '../world/wedge';
 import { MeshBuilder, joinChunks, type Chunk } from './meshBuilder';
-import { CAR_STYLES, carTris, type VTri } from './vehicle';
+import { sizeOf } from '../world/sizes';
+import { CAR_STYLES, parkedCarTris, type VTri } from './vehicle';
 
 const LOT = '#555a66', LINE = '#f2efe6';
 
@@ -19,7 +21,7 @@ let cachedTheme = '';
 export function buildingParts(buildings: Iterable<Building>, skip?: ReadonlySet<number>): Map<number, ChunkPart> {
   const per = new Map<number, { sig: number; list: Building[] }>();
   const used = new Set<number>();
-  if (cachedTheme !== theme().id) { cache.clear(); cachedTheme = theme().id; }
+  if (cachedTheme !== theme().id) { cache.clear(); cachedAt.clear(); cachedTheme = theme().id; }
   for (const b of buildings) {
     if (skip?.has(b.id)) { used.add(b.id); continue; }
     const k = chunkOf(b.ox + b.vx * b.d / 2, b.oy + b.vy * b.d / 2);
@@ -28,26 +30,37 @@ export function buildingParts(buildings: Iterable<Building>, skip?: ReadonlySet<
     c.sig = mix(c.sig, b.id);
     used.add(b.id);
   }
-  for (const id of cache.keys()) if (!used.has(id)) cache.delete(id);
+  for (const id of cache.keys()) if (!used.has(id)) { cache.delete(id); cachedAt.delete(id); }
   const out = new Map<number, ChunkPart>();
   for (const [k, c] of per) {
     out.set(k, {
       sig: c.sig,
-      build: () => [joinChunks(c.list.map((b) => { let ch = cache.get(b.id); if (!ch) { ch = buildOne(b); cache.set(b.id, ch); } return ch; }))],
-      forget: () => { for (const b of c.list) cache.delete(b.id); }, // (out of a phone's range: see ChunkLayer.frame)
+      build: () => [joinChunks(c.list.map((b) => { let ch = cache.get(b.id); if (!ch) { ch = buildOne(b); cache.set(b.id, ch); cachedAt.set(b.id, spot(b)); } return ch; }))],
+      forget: () => { for (const b of c.list) { cache.delete(b.id); cachedAt.delete(b.id); } }, // (out of a phone's range: see ChunkLayer.frame)
       lod: (level) => { const m = new MeshBuilder(); for (const b of c.list) plainOne(m, themed(b), level); return m.build(); },
     });
   }
   return out;
 }
 
-/** One building's mesh (for the demolition effect, before the cache forgets it). */
+/** Where each cached mesh stands (see buildingChunk). */
+const cachedAt = new Map<number, string>();
+const spot = (b: Building) => `${b.kind} ${b.ox} ${b.oy} ${b.w} ${b.d} ${b.size ?? ''}`;
+
+/**
+ * One building's mesh (for the demolition effect, before the cache forgets it, and for previews). A planned
+ * building that is not in the world yet can share its id with one that is (an online client numbers its plans
+ * apart from the server's ids): the cached mesh is only used when it is of this very building.
+ */
 export function buildingChunk(b: Building): Chunk {
-  return cache.get(b.id) ?? buildOne(b);
+  const ch = cache.get(b.id);
+  return ch && cachedAt.get(b.id) === spot(b) ? ch : buildOne(b);
 }
 
 const PLAZA = '#d4ccbb', PLAZA_EDGE = '#a9a091', PLAZA_TILE = '#c4bba9', PLANTER = '#8f8577', BENCH = '#6b4a2e';
 const URBAN = new Set(['tower', 'apartments', 'shops']);
+/** Lots that stand on downtown paving: the city kinds, and the tall services (built for downtown: no lawn round them). */
+const onPlaza = (b: Building) => URBAN.has(b.kind) || sizeOf(b) === 'tall';
 
 /** Seeded per-building randomness (stable, so cached meshes don't change). */
 const rng = (seed: number) => { let s = seed >>> 0; return () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296); };
@@ -70,6 +83,7 @@ function plaza(m: MeshBuilder, b: Building): void {
   // Granite base around each ground-level building block.
   for (const k of b.blocks) {
     if ((k.y0 ?? 0) > 0 || k.h < 3) continue;
+    if (k.taper) { blockBox(m, b, { ...k, w: k.w + 2.4, d: k.d + 2.4 }, 0, 0.06, PLAZA_EDGE); continue; }
     const q = localPoint(b, k.u, k.v);
     m.box(q.x, q.y, k.w + 2.4, k.d + 2.4, 0, 0.06, b.ux, b.uy, PLAZA_EDGE);
   }
@@ -100,7 +114,7 @@ function plaza(m: MeshBuilder, b: Building): void {
 function buildOne(original: Building): Chunk {
   const b = themed(original);
   const m = new MeshBuilder();
-  if (URBAN.has(b.kind)) plaza(m, b);
+  if (onPlaza(b)) plaza(m, b);
   {
     // Paved areas
     for (const p of b.paved) {
@@ -144,7 +158,7 @@ function buildOne(original: Building): Chunk {
       const cap = !!k.plain && y0 > 3 && k.h <= 2.6 && k.w >= 10 && k.d >= 10;
       const flat = cap || (k.roof === 'flat' && !k.plain && k.h >= 3 && Math.min(k.w, k.d) >= 6);
       const taken = flat && roofTaken(b, k);
-      m.box(c.x, c.y, k.w, k.d, y0, k.h, b.ux, b.uy, k.color, flat && (cap || !taken) ? ROOF_DECKS[(b.id + i) % ROOF_DECKS.length] : undefined);
+      blockBox(m, b, k, y0, k.h, k.color, flat && (cap || !taken) ? ROOF_DECKS[(b.id + i) % ROOF_DECKS.length] : undefined);
       if (flat) flatRoof(m, b, k, i, taken);
       if (!k.plain) windows(m, b, k);
       if (k.roof === 'gable' || k.roof === 'hip') {
@@ -177,19 +191,43 @@ const TALL = 12;
  * No windows, roof clutter, plazas' furniture, yard trees, stall lines or parked cars: a few triangles a block.
  */
 function plainOne(m: MeshBuilder, b: Building, level: number): void {
-  if (URBAN.has(b.kind)) { const c = localPoint(b, 0, (b.d + 4.8) / 2 - 1.1); m.box(c.x, c.y, b.w + 14, b.d + 9.2, 0, 0.03, b.ux, b.uy, PLAZA); }
+  if (onPlaza(b)) { const c = localPoint(b, 0, (b.d + 4.8) / 2 - 1.1); m.box(c.x, c.y, b.w + 14, b.d + 9.2, 0, 0.03, b.ux, b.uy, PLAZA); }
   for (const p of b.paved) { const c = localPoint(b, p.u, p.v); m.box(c.x, c.y, p.w, p.d, 0, 0.04, b.ux, b.uy, p.color ?? LOT); }
   for (const [i, k] of b.blocks.entries()) {
     if (k.h < 0.05 || (k.plain && k.w === 1.9 && k.d === 4.4 && k.h === 1.4)) continue; // (roof colour markers, parked cars)
-    const c = localPoint(b, k.u, k.v);
     const y0 = b.kind === 'gas' && k.h < 1 ? 4.6 : k.y0 ?? 0;
     const pitched = k.roof === 'gable' || k.roof === 'hip';
     const h = k.h + (pitched ? (k.rise ?? 2.5) / 2 : 0);
     const top = pitched ? k.roofColor ?? b.blocks.find((r) => r.h < 0.05)?.color ?? '#7a4a3a'
       : k.roof === 'flat' && !k.plain && k.h >= 3 ? ROOF_DECKS[(b.id + i) % ROOF_DECKS.length] : undefined;
-    if (level >= 2 && y0 + h < TALL) m.box(c.x, c.y, k.w, k.d, y0 + h, 0, b.ux, b.uy, top ?? k.color);
-    else m.box(c.x, c.y, k.w, k.d, y0, h, b.ux, b.uy, k.color, top);
+    if (level >= 2 && y0 + h < TALL) blockBox(m, b, k, y0 + h, 0, top ?? k.color);
+    else blockBox(m, b, k, y0, h, k.color, top);
   }
+}
+
+/** A block as a box, or on a wedge lot (see wedge.ts) as the prism of its tapered footprint. */
+function blockBox(m: MeshBuilder, b: Building, k: Block, y0: number, h: number, color: string, top?: string): void {
+  if (!k.taper) { const c = localPoint(b, k.u, k.v); m.box(c.x, c.y, k.w, k.d, y0, h, b.ux, b.uy, color, top); return; }
+  m.prism(footprint(k.u, k.v, k.w, k.d, k.taper).map(([u, v]) => localPoint(b, u, v)), y0, h, color, top);
+}
+
+/** A block's walls in lot coordinates: a point on each, the way along it, its length and the way out of it. */
+function wallsOf(k: Block): { u: number; v: number; tu: number; tv: number; len: number; nu: number; nv: number }[] {
+  if (!k.taper) return [
+    { u: k.u, v: k.v - k.d / 2, tu: 1, tv: 0, len: k.w, nu: 0, nv: -1 },
+    { u: k.u, v: k.v + k.d / 2, tu: 1, tv: 0, len: k.w, nu: 0, nv: 1 },
+    { u: k.u - k.w / 2, v: k.v, tu: 0, tv: 1, len: k.d, nu: -1, nv: 0 },
+    { u: k.u + k.w / 2, v: k.v, tu: 0, tv: 1, len: k.d, nu: 1, nv: 0 },
+  ];
+  const c = footprint(k.u, k.v, k.w, k.d, k.taper), out: ReturnType<typeof wallsOf> = [];
+  for (let i = 0; i < 4; i++) {
+    const [u0, v0] = c[i], [u1, v1] = c[(i + 1) % 4], len = Math.hypot(u1 - u0, v1 - v0);
+    if (len < 1) continue; // (the point of a wedge)
+    const tu = (u1 - u0) / len, tv = (v1 - v0) / len;
+    // (the corners go anticlockwise in (u, v) from the front left: the outside is to the right of each wall)
+    out.push({ u: (u0 + u1) / 2, v: (v0 + v1) / 2, tu, tv, len, nu: tv, nv: -tu });
+  }
+  return out;
 }
 
 const GLASS = '#46597a', SHOPFRONT = '#5f7aa0', FRAME = '#f4f0e6', LOBBY = '#34425c';
@@ -208,6 +246,14 @@ function roofTaken(b: Building, k: Block): boolean {
 /** A parapet round a flat roof, and (on a clear roof) air-conditioning units, plus skylights on the really big ones. */
 function flatRoof(m: MeshBuilder, b: Building, k: Block, i: number, taken: boolean): void {
   const top = (k.y0 ?? 0) + k.h, area = k.w * k.d, t = 0.4, rh = area > 2000 ? 0.9 : 0.55;
+  if (k.taper) { // (a wedge's: a parapet along each wall, and its plant on the roof where there is room)
+    for (const s of wallsOf(k)) {
+      const p = localPoint(b, s.u - s.nu * t / 2, s.v - s.nv * t / 2);
+      m.box(p.x, p.y, s.len, t, top, rh, b.ux * s.tu + b.vx * s.tv, b.uy * s.tu + b.vy * s.tv, k.color);
+    }
+    if (!taken && k.w > 12 && k.d > 12) { const p = localPoint(b, k.u + (k.taper.l - k.taper.r) / 6, k.v - k.d / 4); m.box(p.x, p.y, 2, 1.5, top, 1, b.ux, b.uy, AC_UNIT); }
+    return;
+  }
   for (const s of [-1, 1]) {
     const f = localPoint(b, k.u, k.v + s * (k.d / 2 - t / 2)), e = localPoint(b, k.u + s * (k.w / 2 - t / 2), k.v);
     m.box(f.x, f.y, k.w, t, top, rh, b.ux, b.uy, k.color);
@@ -240,7 +286,7 @@ function parkedCar(m: MeshBuilder, b: Building, k: Block): void {
   const flip = seed & 1 ? 1 : -1; // nose in, or backed in
   const fx = b.vx * flip, fy = b.vy * flip;
   const style = seed % 5 < 3 ? 0 : seed % 5 === 3 ? 1 : 2;
-  const model = (carModels[style] ??= carTris(style % CAR_STYLES));
+  const model = (carModels[style] ??= parkedCarTris(style % CAR_STYLES));
   const paint = new THREE.Color(k.color), col: [number, number, number] = [paint.r, paint.g, paint.b];
   for (const t of model) {
     const [p, q, s] = t.p.map(([x, y, z]) => [c.x + x * fx + z * fy, y0 + y, -c.y - x * fy + z * fx]);
@@ -254,12 +300,7 @@ function windows(m: MeshBuilder, b: Building, k: Building['blocks'][number]): vo
   const retail = b.kind === 'strip' || b.kind === 'shops' || b.kind === 'storefront' || b.kind === 'burger';
   const home = b.kind === 'house' || b.kind === 'rowhouse';
   // Local (u, v) -> three.js position at height y, pushed `off` metres out from the wall.
-  const sides: { u: number; v: number; tu: number; tv: number; len: number; nu: number; nv: number }[] = [
-    { u: k.u, v: k.v - k.d / 2, tu: 1, tv: 0, len: k.w, nu: 0, nv: -1 },
-    { u: k.u, v: k.v + k.d / 2, tu: 1, tv: 0, len: k.w, nu: 0, nv: 1 },
-    { u: k.u - k.w / 2, v: k.v, tu: 0, tv: 1, len: k.d, nu: -1, nv: 0 },
-    { u: k.u + k.w / 2, v: k.v, tu: 0, tv: 1, len: k.d, nu: 1, nv: 0 },
-  ];
+  const sides = wallsOf(k);
   // Which windows light up when, after dark (see glowing): stable per window, so a block of flats lights up a few at a time.
   let lights = b.id * 2654435761 + Math.round(k.u * 31 + k.v * 17 + (k.y0 ?? 0) * 7);
   const lit = (color: string, always = false) => glowing(color, always ? 0 : 1 + ((lights = Math.imul(lights ^ (lights >>> 15), 2246822519) >>> 0) % 15));

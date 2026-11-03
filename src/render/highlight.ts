@@ -15,6 +15,11 @@ export class Highlight {
     scene.add(this.group);
   }
 
+  /** Is anything highlighted? */
+  get shown(): boolean {
+    return this.group.children.length > 0;
+  }
+
   clear(): void {
     for (const o of [...this.group.children]) { this.group.remove(o); (o as THREE.Mesh).geometry.dispose(); }
   }

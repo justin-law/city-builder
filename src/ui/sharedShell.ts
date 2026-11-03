@@ -1,16 +1,31 @@
 import type { V2 } from '../net/geometry';
 import type { Command } from '../online/commands';
-import { FOUND_CELL, type FoundPlayer, type FromServer, type PlaceInfo, type ToServer } from '../online/protocol';
+import { FOUND_CELL, type FoundPlayer, type FromServer, type LineInfo, type PlaceInfo, type ToServer } from '../online/protocol';
 import { Highlight } from '../render/highlight';
 import type { Tools } from '../input/tools';
 import { PITCH_MIN, type View } from '../render/view';
 import { KINDS, centreOf } from '../world/buildings';
 import { DOWNTOWN } from '../world/plots';
-import type { World } from '../world/world';
+import { World } from '../world/world';
+import { JunctionPins } from './junctionPins';
 import { layerThumb } from './layerThumbs';
-import { BULLDOZE, buildCategories, categoryGrid, fillPictures, itemList, type BuildItem } from './buildMenu';
+import { phoneText } from './hud';
+import { BULLDOZE, buildCategories, categoryGrid, fillPictures, isSculpt, itemList, type BuildItem } from './buildMenu';
 import type { Blueprint } from './blueprint';
-import { SHARED_MAX_ROAD, blueprintPiece } from '../online/shared';
+import { FirstSteps } from './firstSteps';
+import { NAME_MAX, SCULPT, SHARED_MAX_ROAD, blueprintPiece, sculptSizes } from '../online/shared';
+import { BRUSH_STRENGTHS } from '../world/brush';
+import { MODES } from '../world/trams';
+import { SIZES, sizesOf } from '../world/sizes';
+import { heightLabel, MIN_LEVEL } from '../input/roadHeight';
+import { MAX_LEVEL } from '../config';
+import { sizeCaption } from './sizeMenu';
+import type { BuildingKind } from '../world/buildings';
+import { SideMenu } from './sideMenu';
+import { PlayerStatsPage } from './playerStatsView';
+import { builders } from './buildersView';
+import { StreetView } from './streetView';
+import { CAMERA_ICON, PhotoLayer } from './photoLayer';
 
 /**
  * The shared world's screen, laid out like a map app: the map fills it, with a search bar on top, an energy
@@ -23,9 +38,17 @@ import { SHARED_MAX_ROAD, blueprintPiece } from '../online/shared';
 
 /**
  * A road drawn with a finger (Tools.roadTail, input/roadEdge.ts): it scrolls the map near an edge, builds a long
- * stroke in pieces, and carries on from the blue dot where the last one ended; between roads a finger moves the map.
+ * stroke in pieces, and carries on from the blue dot where the last one ended; a tap puts the dot down, and a drag
+ * anywhere else moves the map (input/fingerRoad.ts).
  */
-const FINGER_ROAD_HINT = 'Drag to draw. Drag the blue dot to carry on, elsewhere to move. Tap to start anew.';
+const FINGER_ROAD_HINT = 'Tap where the road starts, then drag from the blue dot. Drag elsewhere to move the map.';
+/** The same in the one line of a phone's tool bar (a tap on it shows the whole of it); with no dot yet, the draft line says to tap one. */
+const FINGER_ROAD_SHORT = 'tap the start, drag from the blue dot';
+/** What a terrain brush in hand says on a touchscreen: one finger paints, so moving the map takes two. */
+const FINGER_BRUSH_HINT = 'drag one finger to paint; two fingers move the map.';
+
+/** A phone, or anything with a finger: the tool bar is the one thing at the bottom, and says it all (see drawBar). */
+const phone = () => matchMedia('(pointer: coarse), (max-width: 720px)').matches;
 
 /** Map-app zoom (bigger is closer) from the view's half-height in metres, and back. */
 export const zoomLevel = (zoom: number) => Math.round((26 - Math.log2(zoom)) * 100) / 100;
@@ -65,7 +88,10 @@ const ago = (t?: number) => {
   const s = (Date.now() - t) / 1000;
   return s < 90 ? 'just now' : s < 5400 ? `${Math.round(s / 60)} min ago` : s < 129600 ? `${Math.round(s / 3600)} h ago` : `${Math.round(s / 86400)} days ago`;
 };
-const VERBS: Record<string, string> = { blueprint: 'built a blueprint', road: 'built a road', zone: 'zoned', place: 'made a park', bulldoze: 'bulldozed', route: 'opened a bus route', stop: 'changed a bus stop', bus: 'changed a bus route', lanes: 'changed the lanes', oneway: 'made a road one-way', control: 'changed a junction' };
+/** Offer blueprints (draft a plan, place it all at once: blueprint.ts) in the Build menu? Put away for now. */
+const BLUEPRINTS = false;
+
+const VERBS: Record<string, string> = { blueprint: 'built a blueprint', road: 'built a road', zone: 'zoned', place: 'placed a building', subdivide: 'lined a street with houses', bulldoze: 'bulldozed', route: 'opened a transit line', stop: 'changed a stop', bus: 'changed a transit line', lanes: 'changed the lanes', oneway: 'made a road one-way', control: 'changed a junction', rename: 'renamed a building' };
 
 export interface ShellDeps {
   world: World;
@@ -74,6 +100,8 @@ export interface ShellDeps {
   /** The blueprint being drafted (blueprint.ts). */
   blueprint: Blueprint;
   send(m: ToServer): void;
+  /** Who is playing (their id). */
+  me(): string;
   message(text: string, bad?: boolean): void;
   signOut(): void;
   /** A guest becomes an account, keeping what it built: resolves with an error, or null. */
@@ -85,7 +113,7 @@ export interface ShellDeps {
 /** The Layers menu's sections, like a map app's "map details"; a view not listed here goes in the last. */
 const LAYER_GROUPS: { title: string; ids: string[] }[] = [
   { title: 'Getting around', ids: ['traffic', 'trafficBy', 'transit', 'parking'] },
-  { title: 'The city', ids: ['zones', 'density', 'income', 'desire'] },
+  { title: 'The city', ids: ['builders', 'zones', 'density', 'income', 'desire'] },
   { title: 'Living here', ids: ['services', 'leisure', 'utilities', 'pollution', 'pollutionBy', 'ground', 'noise'] },
 ];
 
@@ -102,8 +130,14 @@ export class SharedShell {
   private layerPop: HTMLElement;
   private me = { name: '', guest: true, players: 0 };
   private energy = { now: 0, max: 0, next: 0, at: 0 };
+  /** Energy is off on the server: nothing costs any, so no bar, chip, costs or waits are shown. */
+  private unlimited = false;
   /** The spot the card is about. */
   private cardAt: V2 | null = null;
+  /** What the open place card shows (once the server has said). */
+  private cardInfo: PlaceInfo | null = null;
+  /** Adding or removing stops (the tap-on-map mode a line's card starts): the line, and where its card was. */
+  private stopEdit: { line: number; at: V2 } | null = null;
   private activeTool: string | null = null;
   /** Who is building now, as last heard (the "happening now" chip under the search bar). */
   private activity: Extract<FromServer, { type: 'activity' }> | null = null;
@@ -119,11 +153,29 @@ export class SharedShell {
   private placing = false;
   /** The energy was short of the blueprint's cost when last looked at (to say so once it is enough). */
   private bpShort = false;
+  /** With the Highway tool: a pin at each junction, and the sheet of ramps for one (junctionPins.ts). */
+  private pins: JunctionPins;
+  /** The tool bar's line: the tool's hint, the live draft (a phone), and a message for a few seconds (a phone). */
+  private bar = { hint: '', full: '', draft: '', msg: '', bad: false, timer: 0 };
+  /** The side menu (the ☰ in the search bar): player stats, and room for more (sideMenu.ts). */
+  private side: SideMenu;
+  private stats: PlayerStatsPage;
+  /** The Photos layer and the camera button (photoLayer.ts). */
+  readonly photos: PhotoLayer;
+  /** The Player builds view's key on the map (buildersView.ts), and the timer that keeps its names fresh while it shows. */
+  private bkey: HTMLElement;
+  private bkeyTimer = 0;
+  private bkeyHtml = '';
+  /** Street View: the Pegman button drops you into the street (streetView.ts). */
+  readonly street: StreetView;
 
   constructor(private readonly d: ShellDeps) {
     document.body.classList.add('shared');
     d.tools.freeCamera = true;
+    d.tools.money = false; // (the shared world has no money: no prices in the draft)
     d.tools.roadPieceMax = SHARED_MAX_ROAD;
+    d.tools.oneDeck = true; // (raised and tunnel roads, one deck at a time: the server builds no stacked roads)
+    d.tools.sculptBatch = true; // (terrain strokes go as runs of dabs: shared.ts SCULPT)
     d.view.pitchMax = FLAT;
     this.highlight = new Highlight(d.view.scene);
     const r = this.root;
@@ -131,9 +183,11 @@ export class SharedShell {
     r.innerHTML = `
       <div class="sw-top">
         <form class="sw-search" autocomplete="off">
-          <svg viewBox="0 0 24 24" class="line"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m15.5 15.5 5 5"/></svg>
+          <button type="button" class="sw-burger" title="Menu: player stats and more" aria-label="Menu"><svg viewBox="0 0 24 24" class="line"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+          <svg viewBox="0 0 24 24" class="line sw-glass"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m15.5 15.5 5 5"/></svg>
           <span class="sw-where" title="Where you are. Tap to search places and players."><b>Search places and players</b></span>
           <input type="search" placeholder="Search places, players, or x, y" aria-label="Search">
+          <button type="button" class="sw-clear" title="Clear the search, and what it showed on the map" aria-label="Clear the search"><svg viewBox="0 0 24 24" class="line"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
           <button type="button" class="sw-me" title="You">?</button>
         </form>
         <div class="sw-results hidden"></div>
@@ -145,9 +199,17 @@ export class SharedShell {
         <button type="button" class="sw-compass" title="Face north"><svg viewBox="0 0 24 24"><path d="M12 3 15.5 12h-7z" fill="#d9483b"/><path d="M12 21 8.5 12h7z" fill="#9aa3b1"/></svg></button>
         <button type="button" class="sw-zoom nomobile" data-z="in" title="Zoom in">+</button>
         <button type="button" class="sw-zoom nomobile" data-z="out" title="Zoom out">−</button>
-        <button type="button" class="sw-layers" title="Layers: traffic, zones, and more"><svg viewBox="0 0 24 24" class="line"><path d="M12 3 3 7.5 12 12l9-4.5z"/><path d="m3 12 9 4.5 9-4.5"/><path d="m3 16.5 9 4.5 9-4.5"/></svg></button>
+        <button type="button" class="sw-peg" title="Street View: drag the little person onto a road, or tap here and then tap a road" aria-label="Street View"><svg viewBox="0 0 24 24"><circle cx="12" cy="5" r="3"/><path d="M8.5 9.5h7a1.5 1.5 0 0 1 1.5 1.5v4.5h-2.2V22H9.2v-6.5H7V11a1.5 1.5 0 0 1 1.5-1.5z"/></svg></button>
+        <button type="button" class="sw-layers" title="Layers: traffic, zones, photos, and more"><svg viewBox="0 0 24 24" class="line"><path d="M12 3 3 7.5 12 12l9-4.5z"/><path d="m3 12 9 4.5 9-4.5"/><path d="m3 16.5 9 4.5 9-4.5"/></svg></button>
+        <button type="button" class="sw-cam" title="Take a photo of this view, to pin on the map or keep" aria-label="Take a photo">${CAMERA_ICON}</button>
       </div>
-      <div class="sw-toolbar hidden"><span class="sw-hint"></span><button type="button" class="sw-undo" title="Undo your last edit">Undo</button><button type="button" class="sw-done">Done</button></div>
+      <div class="sw-bopts hidden" role="group" aria-label="Size and look"></div>
+      <div class="sw-bopts sw-heights hidden" role="group" aria-label="Road height">
+        <button type="button" class="sw-look" data-h="-1" title="Lower the road a level: down to the ground, then into a tunnel ([)" aria-label="Lower"><svg viewBox="0 0 24 24" class="line"><path d="M12 5v14M6 13l6 6 6-6"/></svg><span>Lower</span></button>
+        <b class="sw-level" aria-live="polite">Ground</b>
+        <button type="button" class="sw-look" data-h="1" title="Raise the road a level: an overpass, over the roads below (])" aria-label="Raise"><svg viewBox="0 0 24 24" class="line"><path d="M12 19V5M6 11l6-6 6 6"/></svg><span>Raise</span></button>
+      </div>
+      <div class="sw-toolbar hidden"><span class="sw-tenergy hidden" title="Energy"><svg viewBox="0 0 24 24"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg><b>–</b></span><span class="sw-hint"></span><button type="button" class="sw-bend hidden"></button><button type="button" class="sw-ramps hidden"></button><button type="button" class="sw-connect hidden" title="Build the ramps shown in blue">Build ramps</button><button type="button" class="sw-finish hidden" title="Open the line through the stops placed so far (or tap its first stop again)">Finish</button><button type="button" class="sw-undo" title="Undo your last edit" aria-label="Undo"><svg viewBox="0 0 24 24" class="line"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg><span>Undo</span></button><button type="button" class="sw-done">Done</button></div>
       <button type="button" class="sw-build"><svg viewBox="0 0 24 24" class="line"><path d="M12 5v14M5 12h14"/></svg><span>Build</span></button>
       <div class="sw-sheet hidden" role="dialog" aria-label="Build">
         <div class="sw-grab"></div>
@@ -155,9 +217,9 @@ export class SharedShell {
         <p class="sw-bphead hidden"><b>Drafting a blueprint.</b> Draw roads, zones and buildings: nothing is built or spent until you place it.</p>
         <div class="sw-sbody"></div>
         <div class="sw-sfoot">
-        <button type="button" class="sw-row" data-t="bulldoze" data-nodraft><span class="sw-pic"><span class="sw-dot" style="background:#5f6b7d"><svg viewBox="0 0 24 24" class="line"><path d="M5 5l14 14M19 5 5 19"/></svg></span></span><span class="sw-itext"><b>Bulldoze</b><small>Take away something you made</small></span></button>
-        <button type="button" class="sw-bpopen"><svg viewBox="0 0 24 24" class="line"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M9 3v18M15 9v12"/></svg><span><b>Blueprint</b><small>Plan it first, then build it all at once when you have the energy</small></span></button>
-        <p class="sw-rules">Build on empty land; you can bulldoze only your own work. No hate, no slurs, no harassment.</p>
+        <button type="button" class="sw-row" data-t="bulldoze" data-nodraft><span class="sw-pic"><span class="sw-dot" style="background:#5f6b7d"><svg viewBox="0 0 24 24" class="line"><rect x="1.5" y="15" width="15" height="6" rx="3"/><path d="M3 15v-4.5h7.5L13 15"/><path d="M5 10.5V5h4.5l1 5.5"/><path d="M16.5 13.5H19"/><path d="M19 8.5l3.5 1v11.5H18"/></svg></span></span><span class="sw-itext"><b>Bulldoze</b></span></button>
+        <button type="button" class="sw-bpopen"><svg viewBox="0 0 24 24" class="line"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M9 3v18M15 9v12"/></svg><span><b>Blueprint</b><small>Plan it first, then build it all at once</small></span></button>
+        <p class="sw-rules">Build on empty land; you can bulldoze only your own work and, signed in, a guest's. No hate, no slurs, no harassment.</p>
         </div>
       </div>
       <div class="sw-bp hidden" role="group" aria-label="Blueprint">
@@ -169,7 +231,8 @@ export class SharedShell {
       </div>
       <div class="sw-card hidden" role="dialog"></div>
       <div class="sw-layerpop hidden" role="dialog" aria-label="Layers"></div>
-      <div class="sw-menu hidden"></div>`;
+      <div class="sw-menu hidden"></div>
+      <div class="sw-bkey hidden" role="group" aria-label="Player builds"></div>`;
     document.body.appendChild(r);
     const $ = <T extends HTMLElement>(s: string) => r.querySelector<T>(s)!;
     this.card = $('.sw-card');
@@ -182,13 +245,49 @@ export class SharedShell {
     this.dim = $<HTMLButtonElement>('.sw-dim');
     this.layerPop = $('.sw-layerpop');
     this.bpBar = $('.sw-bp');
+    this.stats = new PlayerStatsPage(() => d.send({ type: 'stats' }));
+    this.bkey = $('.sw-bkey');
+    this.side = new SideMenu(r, [this.stats, {
+      id: 'builds', title: 'Player builds map', blurb: 'Colour the map by who built what: yours in blue',
+      icon: '<svg viewBox="0 0 24 24" class="line"><path d="M9 4 3 6v14l6-2 6 2 6-2V4l-6 2z"/><path d="M9 4v14M15 6v14"/></svg>',
+      toggle: { on: () => d.layers.now() === 'builders', set: (on) => d.layers.pick(on ? 'builders' : 'none') },
+    }, {
+      id: 'photos', title: 'Photos', blurb: 'Pictures players took, pinned where they took them',
+      icon: '<svg viewBox="0 0 24 24" class="line"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 16 5-5 4 4 3-3 6 6"/><circle cx="16" cy="9" r="1.5"/></svg>',
+      toggle: { on: () => this.photos.on, set: (on) => this.photos.set(on) },
+    }]);
+    this.photos = new PhotoLayer(r, {
+      view: d.view, tools: d.tools, send: d.send, me: d.me, message: d.message,
+      closePanels: () => this.closePanels(),
+      link: (cam) => spotUrl({ target: { x: cam.x, y: cam.y }, zoom: cam.zoom, yaw: cam.yaw, pitch: cam.pitch } as View),
+      changed: () => { if (!this.layerPop.classList.contains('hidden')) this.drawLayers(); },
+      street: {
+        pose: () => { const e = d.view.street; return e ? { x: e.x, y: e.y, h: e.heading, pitch: e.look } : null; },
+        enter: (s) => { if (!this.street.enter(s, s.h)) return false; d.view.setStreet({ heading: s.h, look: s.pitch }); return true; },
+        exit: () => this.street.exit(),
+      },
+    });
+    builders.onKey = () => this.drawBuildersKey();
+    this.bkey.addEventListener('click', (e) => {
+      const b = (e.target as HTMLElement).closest<HTMLElement>('[data-bk]');
+      if (!b) return;
+      if (b.dataset.bk === 'off') { d.layers.pick('none'); if (!this.layerPop.classList.contains('hidden')) this.drawLayers(); return; }
+      // (a player's name picks out just their builds; again, or another's, changes that)
+      builders.focus = builders.focus === b.dataset.bk ? null : b.dataset.bk!;
+      builders.changed();
+    });
+    $('.sw-burger').addEventListener('click', (e) => { e.stopPropagation(); if (this.side.isOpen) this.side.close(); else { this.closePanels(); this.side.open(); } });
 
     // Drafting a blueprint: what the building tools make goes into it instead of to the server.
     const send = d.tools.remote;
     d.tools.remote = (cmd) => {
       if (!d.blueprint.drafting || !blueprintPiece(cmd)) { send?.(cmd); return; }
-      const why = d.blueprint.add(cmd);
-      if (why) d.message(why, true);
+      // (a long stroke goes into the blueprint a piece at a time, as the blueprint draws and counts them)
+      const pieces: Command[] = cmd.t === 'road' && cmd.then ? [cmd.c, ...cmd.then].map((c) => ({ ...cmd, c, then: undefined })) : [cmd];
+      for (const p of pieces) {
+        const why = d.blueprint.add(p);
+        if (why) { d.message(why, true); break; }
+      }
       this.drawBlueprint();
     };
     $('.sw-bpopen').addEventListener('click', () => this.draftBlueprint(true));
@@ -203,6 +302,40 @@ export class SharedShell {
     $('.sw-build').addEventListener('click', () => this.toggleSheet());
     this.sheet.addEventListener('click', (e) => this.sheetClick(e));
     $('.sw-done').addEventListener('click', () => this.putDown());
+    $('.sw-finish').addEventListener('click', () => d.tools.finishLine());
+    // (the Connect tool builds when asked: there is no Enter key on a phone)
+    const connectBtn = $<HTMLButtonElement>('.sw-connect');
+    connectBtn.addEventListener('click', () => d.tools.buildConnection());
+    // (ramps or bridge only, where a highway being drawn crosses roads: tools.ts rampChoice, junctions.ts)
+    d.tools.scratchWorld = () => new World();
+    d.tools.player = () => d.me();
+    this.pins = new JunctionPins(r, { world: d.world, view: d.view, tools: d.tools, send: (cmd) => this.send(cmd), message: (t, bad) => d.message(t, bad) });
+    $('.sw-ramps').addEventListener('click', () => {
+      const ramps = d.tools.rampChoice !== 'ramps';
+      d.tools.rampChoice = ramps ? 'ramps' : 'bridge';
+      d.tools.refresh();
+      this.drawRamps();
+      const text = ramps ? 'Ramps: where the highway crosses a road it goes over it, with a diamond of ramps; across a highway, flyovers' : 'Bridge only: the highway passes over the roads it crosses, with no ramps';
+      if (!this.barMessage(text, false, 2500)) d.message(text);
+    });
+    $('.sw-bend').addEventListener('click', () => {
+      const curve = d.tools.bendMode !== 'curve';
+      d.tools.setBendMode(curve ? 'curve' : 'straight');
+      this.drawBend();
+      if (!this.barMessage(curve ? 'Curved: roads bend smoothly out of the road you carry on from' : 'Straight: roads go in a straight line', false, 2000)) d.message(curve ? 'Curved roads: they bend smoothly out of the road you carry on from (hold Shift for a straight one)' : 'Straight roads');
+    });
+    // (a phone's one line cuts the hint short: a tap shows all of it, and a tap on a message puts it away)
+    $('.sw-hint').addEventListener('click', () => {
+      if (!phone()) return;
+      if (this.bar.msg) this.clearBarMessage(); else if (this.bar.full) this.barMessage(this.bar.full, false);
+    });
+    $('.sw-tenergy').addEventListener('click', () => this.energyEl.click());
+    $('.sw-heights').addEventListener('click', (e) => {
+      const b = (e.target as HTMLElement).closest<HTMLElement>('button[data-h]');
+      if (!b) return;
+      d.tools.stepLevel(b.dataset.h === '1' ? 1 : -1);
+      this.drawHeight();
+    });
     $('.sw-undo').addEventListener('click', () => {
       if (!d.blueprint.drafting) { d.tools.remoteUndo?.(); return; }
       if (d.blueprint.removeLast()) this.drawBlueprint(); else d.message('The blueprint is empty.');
@@ -214,8 +347,11 @@ export class SharedShell {
       d.view.zoomAt(b.dataset.z === 'in' ? 1 / 1.5 : 1.5, c.left + c.width / 2, c.top + c.height / 2);
     }));
     $('.sw-layers').addEventListener('click', () => this.toggleLayers());
+    this.street = new StreetView({ world: d.world, view: d.view, message: d.message, photo: () => void this.photos.take(), onChange: (on) => { if (on) { this.closePanels(); if (d.tools.tool !== 'inspect') this.putDown(); } } });
+    this.pegman($('.sw-peg'));
+    $('.sw-cam').addEventListener('click', () => void this.photos.take());
     this.layerPop.addEventListener('click', (e) => this.layerClick(e));
-    this.energyEl.addEventListener('click', () => d.message(`Energy: ${this.energy.now} of ${this.energy.max}. Each edit uses some (a road 1 for every 100 m, zoning 1, a park 2, a bus route 3; bulldozing your own work is free), and one comes back every minute.${this.me.guest ? ' Sign in for a bigger bar.' : ''}`));
+    this.energyEl.addEventListener('click', () => d.message(`Energy: ${this.energy.now} of ${this.energy.max}. Each edit uses some (a road 1 for every 100 m, zoning 1, a park 2, a bus route 3; bulldozing is free), and one comes back every minute.${this.me.guest ? ' Sign in for a bigger bar.' : ''}`));
     $('.sw-me').addEventListener('click', (e) => { e.stopPropagation(); this.toggleMenu(); });
     document.addEventListener('click', (e) => {
       const t = e.target as HTMLElement;
@@ -234,12 +370,14 @@ export class SharedShell {
     this.input.addEventListener('input', () => { this.search(); this.searching(); });
     this.input.addEventListener('focus', () => { this.root.classList.add('searching'); this.search(); });
     this.input.addEventListener('blur', () => setTimeout(() => this.searching(), 150));
-    form.addEventListener('click', (e) => { if (!(e.target as HTMLElement).closest('.sw-me') && !this.root.classList.contains('searching')) { this.root.classList.add('searching'); this.input.focus(); } });
+    form.addEventListener('click', (e) => { if (!(e.target as HTMLElement).closest('.sw-me, .sw-clear, .sw-burger') && !this.root.classList.contains('searching')) { this.root.classList.add('searching'); this.input.focus(); } });
+    $('.sw-clear').addEventListener('click', (e) => { e.stopPropagation(); this.clearSearch(); });
     $('.sw-now').addEventListener('click', () => {
       const h = this.activity?.hot;
       if (!h) return;
       this.highlight.ring(h, 150);
       d.view.invalidate();
+      this.cleared();
       this.fly(h, 260);
       d.message(`${h.n} edit${h.n === 1 ? '' : 's'} here in the last ten minutes, most of them by ${h.name}.`);
     });
@@ -251,6 +389,7 @@ export class SharedShell {
       else {
         const p = { x: Number(b.dataset.x), y: Number(b.dataset.y) };
         this.highlight.ring(p, 45);
+        this.cleared();
         d.view.invalidate();
         this.fly(p);
         this.input.value = b.querySelector('b')?.textContent ?? this.input.value;
@@ -278,10 +417,16 @@ export class SharedShell {
     this.card.addEventListener('click', (e) => this.cardClick(e));
     window.addEventListener('keydown', (e) => {
       if (e.key !== 'Escape') return;
-      if (!this.layerPop.classList.contains('hidden')) this.hideLayers();
+      if (this.side.isOpen) this.side.close();
+      else if (!this.layerPop.classList.contains('hidden')) this.hideLayers();
       else if (!this.card.classList.contains('hidden')) this.hideCard();
-      else if (!this.sheet.classList.contains('hidden')) this.hideSheet();
+      else if (!this.sheet.classList.contains('hidden') && !this.docked) this.hideSheet();
     });
+    // Blueprints are put away for now (Justin, 2026-10-30): the Build menu doesn't offer them. BLUEPRINTS brings them back.
+    r.classList.toggle('no-blueprints', !BLUEPRINTS);
+    // A desktop: the Build menu docked open from the start (and as the window crosses into or out of desktop size).
+    this.applyDock();
+    this.dockMedia.addEventListener('change', () => this.applyDock());
 
     // The compass turns with the view, the 2D / 3D button says where it goes, the energy bar counts down, and the address bar follows the map.
     let lastUrl = '';
@@ -292,15 +437,23 @@ export class SharedShell {
       this.drawEnergy();
       if (d.blueprint.drafting) this.drawBlueprint();
       layersBtn.classList.toggle('on', d.layers.now() !== 'none');
-      if (d.tools.tool === 'inspect' && this.activeTool) { this.activeTool = null; this.toolbar.classList.add('hidden'); this.markTool(); }
+      if (d.tools.tool === 'inspect' && this.activeTool) this.putAway();
+      const connecting = d.tools.tool === 'connect';
+      connectBtn.classList.toggle('hidden', !connecting);
+      connectBtn.classList.toggle('ready', connecting && typeof d.tools.connection() !== 'string');
+      this.drawHeight(); // (the [ and ] keys change it too, and so does starting a road on another)
     };
     setInterval(tick, 250);
-    // The bar's "where you are": asked for once the map has stopped moving somewhere new.
-    let whereAt = { x: NaN, y: NaN }, stillSince = 0, lastT = { x: NaN, y: NaN };
+    // The bar's "where you are": what is under the mouse, with one over the map (a desktop), else the middle of
+    // the map (a phone, or the mouse away); asked for once that spot has settled somewhere new.
+    let whereAt = { x: NaN, y: NaN }, stillSince = 0, lastT = { x: NaN, y: NaN }, mouse: { x: number; y: number } | null = null;
+    const canvas = d.view.renderer.domElement;
+    canvas.addEventListener('pointermove', (e) => { mouse = e.pointerType === 'mouse' ? { x: e.clientX, y: e.clientY } : null; });
+    canvas.addEventListener('pointerleave', () => { mouse = null; });
     setInterval(() => {
-      const t = d.view.target;
-      if (t.x !== lastT.x || t.y !== lastT.y) { lastT = { x: t.x, y: t.y }; stillSince = performance.now(); return; }
-      if (performance.now() - stillSince < 400 || Math.hypot(t.x - whereAt.x, t.y - whereAt.y) < 40) return;
+      const t = (mouse && d.view.pick(mouse.x, mouse.y)) || d.view.target;
+      if (Math.hypot(t.x - lastT.x, t.y - lastT.y) > 1) { lastT = { x: t.x, y: t.y }; stillSince = performance.now(); return; }
+      if (performance.now() - stillSince < (mouse ? 200 : 400) || Math.hypot(t.x - whereAt.x, t.y - whereAt.y) < (mouse ? 15 : 40)) return;
       whereAt = { x: t.x, y: t.y };
       d.send({ type: 'where', x: Math.round(t.x), y: Math.round(t.y) });
     }, 250);
@@ -322,6 +475,8 @@ export class SharedShell {
     b.textContent = guest ? 'G' : (name.trim()[0] ?? '?').toUpperCase();
     b.classList.toggle('guest', guest);
     b.title = guest ? `${name} (a guest)` : name;
+    // (the first visit from this browser: a quick tour of the Build menu)
+    FirstSteps.once('shared', 1500);
   }
 
   players(n: number): void {
@@ -330,7 +485,8 @@ export class SharedShell {
 
   /** A message from the server for the shell: the energy bar, a place card, a ban. */
   handle(m: FromServer): boolean {
-    if (m.type === 'energy') { this.energy = { now: m.now, max: m.max, next: m.next, at: performance.now() }; this.root.classList.toggle('no-energy', !!m.unlimited); this.drawEnergy(); return true; }
+    if (m.type === 'photos') { this.photos.update(m); if (!this.layerPop.classList.contains('hidden')) this.drawLayers(); return true; }
+    if (m.type === 'energy') { this.energy = { now: m.now, max: m.max, next: m.next, at: performance.now() }; this.unlimited = !!m.unlimited; this.root.classList.toggle('no-energy', this.unlimited); this.drawEnergy(); return true; }
     if (m.type === 'place') { if (this.cardAt && Math.hypot(this.cardAt.x - m.x, this.cardAt.y - m.y) < 1) this.showCard(m.info); return true; }
     if (m.type === 'where') {
       const el = this.root.querySelector<HTMLElement>('.sw-where')!;
@@ -342,6 +498,14 @@ export class SharedShell {
       const b = this.root.querySelector<HTMLElement>('.sw-now')!;
       b.classList.toggle('hidden', !m.builders || !m.hot);
       b.innerHTML = `<i class="sw-pulse"></i><b>${m.builders} building now</b>${m.near ? `<small> · ${m.near === m.builders ? (m.builders === 1 ? '' : 'all ') : `${m.near} `}near you</small>` : ''}`;
+      return true;
+    }
+    if (m.type === 'stats') {
+      this.stats.update(m.you, m.rows);
+      // (the Player builds key's names and order: redrawn only if they changed)
+      const was = builders.stats?.map((r) => `${r.id}:${r.name}`).join(), now = m.rows.map((r) => `${r.id}:${r.name}`).join();
+      builders.stats = m.rows;
+      if (builders.me !== m.you || was !== now) { builders.me = m.you; builders.changed(); }
       return true;
     }
     if (m.type === 'found') {
@@ -361,15 +525,136 @@ export class SharedShell {
   private drawEnergy(): void {
     const e = this.energy;
     if (!e.max) return;
+    // (energy off: no number anywhere; the pill and the drawing bar's chip stay hidden)
+    if (this.unlimited) { this.toolbar.querySelector('.sw-tenergy')!.classList.add('hidden'); return; }
     const next = e.next ? Math.max(0, e.next - (performance.now() - e.at)) : 0;
     this.energyEl.querySelector('b')!.textContent = String(e.now);
     this.energyEl.querySelector<HTMLElement>('.bar i')!.style.width = `${(100 * e.now) / e.max}%`;
     const s = Math.ceil(next / 1000);
     this.energyEl.querySelector('small')!.textContent = e.now >= e.max ? `/${e.max}` : `+1 in ${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
     this.energyEl.classList.toggle('low', e.now < 3);
+    const chip = this.toolbar.querySelector<HTMLElement>('.sw-tenergy')!;
+    chip.classList.remove('hidden');
+    chip.querySelector('b')!.textContent = String(e.now);
+    chip.classList.toggle('low', e.now < 3);
+  }
+
+  // ------------------------------------------------------------ the tool bar
+
+  /** The live draft's line (Hud.onDraft). On a phone it is the bar's line, in place of the separate box. */
+  draft(text: string): void {
+    // (shorter, for one line: the lit road is there to see, and "2 lanes" is each way unless it says one way)
+    const t = text.replace(/ to the lit road/, '').replace(/ each way/, '');
+    if (t === this.bar.draft) return;
+    this.bar.draft = t;
+    this.drawBar();
+  }
+
+  /**
+   * A message while the bar is up on a phone (Hud.messageSink): it shows in the bar's line for a few seconds, red
+   * for an error, rather than in a toast that would sit behind the bar. False (a toast, as ever) otherwise.
+   */
+barMessage(text: string, bad: boolean, ms = bad ? 5000 : 4000): boolean {
+    if (!phone() || !this.activeTool || this.panelOpen()) return false;
+    clearTimeout(this.bar.timer);
+    this.bar.msg = text;
+    this.bar.bad = bad;
+    this.bar.timer = window.setTimeout(() => this.clearBarMessage(), ms);
+    this.drawBar();
+    return true;
+  }
+
+  private clearBarMessage(): void {
+    clearTimeout(this.bar.timer);
+    this.bar.msg = '';
+    this.bar.bad = false;
+    this.drawBar();
+  }
+
+  /** What the live draft starts with while a road is under way (Hud.draftPrefix), so the words match the Straight / Curve switch. */
+  draftPrefix(): string {
+    const t = this.d.tools;
+    return t.drawingRoad ? (t.bendNow === 'curve' ? 'Curve · ' : 'Straight · ') : '';
+  }
+
+  /** The Straight / Curve switch in the bar: its picture is the way roads go now. */
+  private drawBend(): void {
+    const curve = this.d.tools.bendMode === 'curve', b = this.toolbar.querySelector<HTMLElement>('.sw-bend')!;
+    const label = curve ? 'Curved roads' : 'Straight roads';
+    b.title = curve ? 'Curved roads: they bend smoothly out of the road you carry on from. Tap for straight ones.' : 'Straight roads. Tap for curved ones, which bend smoothly out of the road you carry on from.';
+    b.setAttribute('aria-label', label);
+    b.innerHTML = `<svg viewBox="0 0 24 24" class="line">${curve ? '<path d="M5 20C5 11 11 5 20 5"/>' : '<path d="M5 19 19 5"/>'}<circle cx="5" cy="${curve ? 20 : 19}" r="1.6" fill="currentColor"/></svg><span>${curve ? 'Curve' : 'Straight'}</span>`;
+  }
+
+  /** The Raise / Lower buttons over the bar while a road is in hand, and the height between them. */
+  private drawHeight(): void {
+    const el = this.root.querySelector<HTMLElement>('.sw-heights')!, t = this.d.tools;
+    const on = !!this.activeTool && !!this.item(this.activeTool)?.road && t.tool === 'road';
+    el.classList.toggle('hidden', !on);
+    this.root.classList.toggle('heights-on', on);
+    if (!on) return;
+    // (just over the bar, however tall its hint has made it)
+    const top = this.toolbar.getBoundingClientRect().top, bottom = `${Math.round(innerHeight - top + 8)}px`;
+    if (top > 0 && el.style.bottom !== bottom) {
+      el.style.bottom = bottom;
+      document.body.style.setProperty('--sw-over', `${Math.round(innerHeight - top + 64)}px`); // (the draft box, over it: shared.css)
+    }
+    const label = el.querySelector<HTMLElement>('.sw-level')!, text = heightLabel(t.level);
+    if (label.textContent !== text) label.textContent = text;
+    el.classList.toggle('below', t.level < 0);
+    el.classList.toggle('above', t.level > 0);
+    el.querySelector<HTMLButtonElement>('[data-h="-1"]')!.disabled = t.level <= MIN_LEVEL;
+    el.querySelector<HTMLButtonElement>('[data-h="1"]')!.disabled = t.level >= MAX_LEVEL;
+  }
+
+  /** The Ramps / Bridge only switch in the bar (a highway in hand): what it gets where it crosses roads. */
+  private drawRamps(): void {
+    const ramps = this.d.tools.rampChoice === 'ramps', b = this.toolbar.querySelector<HTMLElement>('.sw-ramps')!;
+    b.title = ramps ? 'Ramps where the highway crosses roads and highways (in amber as you draw). Tap for bridge only.' : 'Bridge only: no ramps where the highway crosses roads. Tap for ramps.';
+    b.setAttribute('aria-label', ramps ? 'Ramps at crossings' : 'Bridge only at crossings');
+    b.setAttribute('aria-pressed', String(ramps));
+    b.classList.toggle('on', ramps);
+    b.innerHTML = `<svg viewBox="0 0 24 24" class="line"><path d="M2 12h20" stroke-width="3"/><path d="M12 3v6M12 15v6"/>${ramps ? '<path d="M5 10 12 6.5 19 10M5 14l7 3.5 7-3.5" stroke-width="1.6"/>' : ''}</svg><span>${ramps ? 'Ramps' : 'Bridge only'}</span>`;
+  }
+
+  /** The bar's line: a message, else (on a phone) the live draft, else the tool's hint. */
+  private drawBar(): void {
+    const b = this.bar, line = this.toolbar.querySelector<HTMLElement>('.sw-hint')!, p = phone();
+    const text = b.msg || (p && b.draft) || b.hint;
+    if (line.textContent !== text) line.textContent = text;
+    line.title = p && !b.msg ? b.full : '';
+    line.classList.toggle('msg', !!b.msg);
+    // (a transit line with two stops or more: Finish opens it, with no need to find its first stop on the map)
+    this.toolbar.querySelector('.sw-finish')!.classList.toggle('hidden', !this.d.tools.lineReady);
+    this.toolbar.classList.toggle('bad', !!b.msg && b.bad);
   }
 
   // ------------------------------------------------------------ layers
+
+  /** The Player builds view's key: each player's colour (tap one to see only theirs), and an × to turn the view off. */
+  private drawBuildersKey(): void {
+    const key = builders.key;
+    if (!key) {
+      clearInterval(this.bkeyTimer); this.bkeyTimer = 0;
+      builders.focus = null;
+      this.bkey.classList.add('hidden');
+      this.bkeyHtml = '';
+      return;
+    }
+    if (!this.bkeyTimer) {
+      // (the names come from the stats list: asked for now, and now and then while the view is on)
+      if (!builders.me) builders.me = this.d.me();
+      this.d.send({ type: 'stats' });
+      this.bkeyTimer = window.setInterval(() => this.d.send({ type: 'stats' }), 15000);
+    }
+    const f = builders.focus;
+    const html = `<div class="sw-bkhead"><b>Player builds</b><button type="button" class="sw-bkx" data-bk="off" title="Turn the Player builds map off" aria-label="Turn the Player builds map off"><svg viewBox="0 0 24 24" class="line"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div>
+      <div class="sw-bkrows">${key.rows.map((r) => `<button type="button" data-bk="${esc(r.id)}" class="${r.id === f ? 'on' : f ? 'dim' : ''}" aria-pressed="${r.id === f}" title="${r.id === f ? "Show everyone's again" : `Show only ${r.mine ? 'yours' : `${esc(r.name)}'s`}`}"><i style="background:${r.colour}"></i>${r.mine ? 'You' : esc(r.name)}</button>`).join('')}${key.others ? `<span class="sw-bkmore">+${key.others} other${key.others === 1 ? '' : 's'}</span>` : ''}<span class="sw-bknone"><i></i>Nobody's</span></div>`;
+    if (html === this.bkeyHtml) return;
+    this.bkeyHtml = html;
+    this.bkey.innerHTML = html;
+    this.bkey.classList.remove('hidden');
+  }
 
   /** The Layers menu, like a map app's: a tile with a picture for each map view, and the map type (2D or 3D). A popover beside the button on a desktop, a bottom sheet on a phone. */
   private toggleLayers(): void {
@@ -395,6 +680,7 @@ export class SharedShell {
     this.layerPop.innerHTML = `<div class="sw-grab"></div>
       <div class="sw-lhead"><h3>Layers</h3><button type="button" class="sw-x" data-l="close" title="Close">×</button></div>
       ${groups.filter((g) => g.views.length).map((g) => `<section><h4>${g.title}</h4><div class="sw-tiles">${g.views.map((v) => tile(`data-view="${v.id}"`, v.id, v.name, v.id === now, v.blurb)).join('')}</div></section>`).join('')}
+      <section><h4>Map details</h4><div class="sw-tiles">${tile('data-detail="photos"', 'photos', 'Photos', this.photos.on, `Pictures players took, pinned where they took them (${this.photos.count}). Take one with the camera button.`)}</div></section>
       <section><h4>Map type</h4><div class="sw-tiles">${tile('data-type="flat"', 'flat', '2D', flat, 'Straight down, like a paper map')}${tile('data-type="tilted"', 'tilted', '3D', !flat, 'Tilted, so the buildings stand up')}</div></section>`;
   }
 
@@ -405,36 +691,108 @@ export class SharedShell {
     // (a view's tile again turns it off, as on a map app)
     if (b.dataset.view) { this.d.layers.pick(b.dataset.view === this.d.layers.now() ? 'none' : b.dataset.view); this.drawLayers(); }
     else if (b.dataset.type) { this.d.view.tiltTo(b.dataset.type === 'flat' ? FLAT : TILTED); this.drawLayers(b.dataset.type === 'flat'); }
+    // (a map detail is on or off by itself, over whichever view is showing)
+    else if (b.dataset.detail === 'photos') this.photos.set(!this.photos.on);
   }
 
   // ------------------------------------------------------------ building
 
-  /** Is the Build menu, Layers, the place card or the You menu open? */
+  /** Is the Build menu, Layers, the place card, the You menu or the side menu open? */
   private panelOpen(): boolean {
-    return [this.sheet, this.layerPop, this.card, this.root.querySelector('.sw-menu')!].some((p) => !p.classList.contains('hidden'));
+    if (this.side.isOpen || this.photos.isOpen) return true;
+    // (the Build menu docked on a desktop is part of the screen, not a panel to close: a tap on the map still opens a place card)
+    return [this.sheet, this.layerPop, this.card, this.root.querySelector('.sw-menu')!].some((p) => !p.classList.contains('hidden') && !(p === this.sheet && this.docked));
   }
 
   /** Close them all: one opening closes the others, and a tap on the map closes whichever is open. */
+  /**
+   * The Pegman button: drag it onto a road to drop into Street View there (a ghost of it follows the pointer), or tap
+   * it and then tap a road.
+   */
+  private pegman(btn: HTMLElement): void {
+    const ghost = document.createElement('div');
+    ghost.className = 'sw-pegghost hidden';
+    ghost.innerHTML = btn.innerHTML;
+    this.root.appendChild(ghost);
+    let down: { id: number; x: number; y: number; moved: boolean } | null = null;
+    btn.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      try { btn.setPointerCapture(e.pointerId); } catch { /* (a pointer already gone) */ }
+      down = { id: e.pointerId, x: e.clientX, y: e.clientY, moved: false };
+    });
+    btn.addEventListener('pointermove', (e) => {
+      if (!down || down.id !== e.pointerId) return;
+      if (!down.moved && Math.hypot(e.clientX - down.x, e.clientY - down.y) < 8) return;
+      down.moved = true;
+      ghost.classList.remove('hidden');
+      ghost.style.transform = `translate(${e.clientX}px, ${e.clientY}px)`;
+      // (over a road it shows it will land; elsewhere, not)
+      const p = this.d.view.pick(e.clientX, e.clientY);
+      ghost.classList.toggle('ok', !!p && !!this.d.world.net.nearestSeg(p, 25, (s) => !s.tunnel));
+    });
+    const up = (e: PointerEvent) => {
+      if (!down || down.id !== e.pointerId) return;
+      const was = down;
+      down = null;
+      ghost.classList.add('hidden');
+      if (e.type !== 'pointerup') return;
+      if (!was.moved) { this.street.pick(); return; }
+      // (let go over the map, not over a button or a panel)
+      if (document.elementFromPoint(e.clientX, e.clientY) === this.d.view.renderer.domElement) this.street.dropAtScreen(e.clientX, e.clientY);
+    };
+    btn.addEventListener('pointerup', up);
+    btn.addEventListener('pointercancel', up);
+  }
+
   private closePanels(): void {
     this.hideSheet();
     this.hideLayers();
     this.hideCard();
     this.root.querySelector('.sw-menu')!.classList.add('hidden');
+    this.side.close();
+    if (this.photos.isOpen) this.photos.close();
+  }
+
+  /**
+   * On a desktop the Build menu stays open, docked down the left under the search bar (shared.css #sw.docked):
+   * picking a tool, opening Layers or a place card, or clicking the map leaves it there. Its × folds it away
+   * into the Build button, and the Build button docks it again (the choice is remembered in this browser).
+   */
+  private readonly dockMedia = matchMedia('(min-width: 900px) and (min-height: 560px) and (hover: hover) and (pointer: fine)');
+  private folded = (() => { try { return localStorage.getItem('oml-build-folded') === '1'; } catch { return false; } })();
+  private get docked(): boolean { return this.dockMedia.matches && !this.folded; }
+
+  /** Dock the Build menu, or not, as the screen and the fold say. */
+  private applyDock(): void {
+    const on = this.docked;
+    this.root.classList.toggle('docked', on);
+    if (on) { this.drawSheet(); this.sheet.classList.remove('hidden'); this.root.classList.remove('sheet-open'); }
+    else if (this.dockMedia.matches) this.sheet.classList.add('hidden');
+  }
+
+  private fold(folded: boolean): void {
+    this.folded = folded;
+    try { localStorage.setItem('oml-build-folded', folded ? '1' : '0'); } catch { /* (private browsing) */ }
+    this.applyDock();
   }
 
   private toggleSheet(): void {
+    if (this.dockMedia.matches) { this.fold(!this.folded); return; }
     if (!this.sheet.classList.contains('hidden')) { this.hideSheet(); return; }
     this.openSheet();
   }
 
   private openSheet(): void {
+    if (this.dockMedia.matches) { if (this.folded) this.fold(false); return; }
     this.closePanels();
     this.drawSheet();
     this.sheet.classList.remove('hidden');
     this.root.classList.add('sheet-open');
   }
 
+  /** Close the Build menu (when it floats: docked, it stays). */
   private hideSheet(): void {
+    if (this.docked) return;
     this.sheet.classList.add('hidden');
     this.root.classList.remove('sheet-open');
   }
@@ -456,7 +814,7 @@ export class SharedShell {
   private sheetClick(e: MouseEvent): void {
     const b = (e.target as HTMLElement).closest<HTMLElement>('button');
     if (!b || !this.sheet.contains(b)) return;
-    if (b.dataset.close !== undefined) this.hideSheet();
+    if (b.dataset.close !== undefined) { if (this.docked) this.fold(true); else this.hideSheet(); }
     else if (b.dataset.back !== undefined) { this.buildCat = null; this.drawSheet(); }
     else if (b.dataset.cat) { this.buildCat = b.dataset.cat; this.drawSheet(); }
     else if (b.dataset.t) this.pick(b.dataset.t);
@@ -471,17 +829,104 @@ export class SharedShell {
     if (!t) return;
     if (!t.allowed) { this.d.message(`${t.label} isn't in the shared world yet.`, true); return; }
     if (t.noDraft && this.d.blueprint.drafting) { this.d.message(`${t.label} isn't part of a blueprint. Close the blueprint (×) to use it.`, true); return; }
-    if (t.road) { tools.roadType = t.road; tools.setTool('road'); }
+    if (t.road) { tools.roadType = t.road; tools.bendMode = 'straight'; tools.level = 0; tools.setTool('road'); } // (every road tool starts out straight, on the ground)
     else if (t.zone) tools.setZoneTool(t.zone);
+    else if (t.foliage) tools.setPlantTool(t.foliage);
     else if (t.tool) tools.setTool(t.tool);
     // (refused, by a lock: the tool has said why, and the menu stays open)
     if (tools.tool !== (t.road ? 'road' : t.zone ? 'zone' : t.tool)) return;
     this.activeTool = id;
     this.hideSheet();
     this.toolbar.classList.remove('hidden');
-    this.toolbar.querySelector('.sw-hint')!.textContent = `${t.label}: ${t.road && matchMedia('(pointer: coarse)').matches ? FINGER_ROAD_HINT : t.hint}`;
+    this.toolbar.querySelector('.sw-bend')!.classList.toggle('hidden', !t.road);
+    if (t.road) this.drawBend();
+    this.toolbar.querySelector('.sw-ramps')!.classList.toggle('hidden', t.road !== 'highway');
+    if (t.road === 'highway') this.drawRamps();
+    this.toolHeld(true);
+    const coarse = matchMedia('(pointer: coarse)').matches, finger = !!t.road && coarse, brush = isSculpt(t.tool) || t.tool === 'plant';
+    this.bar.full = `${t.label}: ${finger ? FINGER_ROAD_HINT : brush && coarse ? `${FINGER_BRUSH_HINT} ${phoneText(t.hint).replace(/^Drag to [^.]*\. /, '')}` : phoneText(t.hint)}`;
+    this.bar.hint = finger ? `${t.label}: ${FINGER_ROAD_SHORT}` : brush && coarse ? `${t.label}: ${FINGER_BRUSH_HINT}` : this.bar.full;
+    this.clearBarMessage();
     this.markTool();
     this.hideCard();
+    this.buildingOptions(t.kind ?? null);
+    this.drawHeight();
+    if (isSculpt(t.tool)) this.brushOptions(sculptSizes(t.tool));
+    else if (t.tool === 'plant') this.brushOptions(SCULPT.plant);
+    if (t.zone) this.zoneOptions(t.hint);
+  }
+
+  /**
+   * A zone in hand: Paint (along the streets, as dragged) or Box (drag a box: every street in it zoned at once), over
+   * the tool bar. With a finger, Box is the only way a one-finger drag draws a box; with a mouse, Shift and drag
+   * does it too.
+   */
+  private zoneOptions(paintHint: string): void {
+    const el = this.root.querySelector<HTMLElement>('.sw-bopts')!, tools = this.d.tools, coarse = matchMedia('(pointer: coarse)').matches;
+    this.root.classList.add('bopts-on');
+    el.classList.remove('hidden');
+    const label = this.item(this.activeTool)?.label ?? 'Zone';
+    const draw = () => {
+      const box = tools.areaMode;
+      el.innerHTML = `<span class="sw-sizes sw-brush" role="group" aria-label="How to zone">${[
+        [false, 'Paint', 'Along streets', 'Paint along a street, as you drag'],
+        [true, 'Box', 'Every street in it', `Drag a box over the map: every street in it is zoned at once${coarse ? '' : ' (or hold Shift and drag)'}`],
+      ].map(([on, name, sub, title]) => `<button type="button" data-box="${on ? 1 : 0}"${on === box ? ' class="on" aria-pressed="true"' : ''} title="${title}"><b>${name}</b><small>${sub}</small></button>`).join('')}</span>`;
+      this.bar.full = `${label}: ${box ? `Drag a box over the map: every street in it is zoned at once.${coarse ? ' Two fingers move the map.' : ''}` : phoneText(paintHint)}${box || coarse ? '' : ' Shift and drag: a box of streets at once.'}`;
+      this.bar.hint = this.bar.full;
+      this.clearBarMessage();
+    };
+    draw();
+    el.onclick = (e) => {
+      const b = (e.target as HTMLElement).closest<HTMLElement>('button[data-box]');
+      if (!b) return;
+      tools.setAreaMode(b.dataset.box === '1');
+      draw();
+    };
+  }
+
+  /** A terrain or planting brush in hand: its three sizes and how hard it works, big enough for a thumb, over the tool bar (where a building's sizes go). */
+  private brushOptions(sizes: { S: number; M: number; L: number }): void {
+    const el = this.root.querySelector<HTMLElement>('.sw-bopts')!, tools = this.d.tools;
+    const steps = ['S', 'M', 'L'] as const;
+    if (!steps.some((k) => sizes[k] === tools.brush)) tools.setBrush(sizes.M);
+    this.root.classList.add('bopts-on');
+    el.classList.remove('hidden');
+    const name = { S: 'Small', M: 'Medium', L: 'Large' };
+    const draw = () => {
+      el.innerHTML = `<span class="sw-sizes sw-brush" role="group" aria-label="Brush size">${steps.map((k) => `<button type="button" data-r="${sizes[k]}"${sizes[k] === tools.brush ? ' class="on" aria-pressed="true"' : ''} title="${name[k]} brush: ${sizes[k] * 2} m across"><b>${k}</b><small>${sizes[k] * 2} m</small></button>`).join('')}</span>${tools.hasStrength ? `<span class="sw-sizes sw-brush sw-strength" role="group" aria-label="${tools.tool === 'plant' ? 'How thickly' : 'Strength'}">${BRUSH_STRENGTHS.map((s) => `<button type="button" data-k="${s.k}"${s.k === tools.strength ? ' class="on" aria-pressed="true"' : ''} title="${tools.tool === 'plant' ? `Plant: ${s.plant.toLowerCase()}` : `Strength: ${s.name.toLowerCase()}`}"><b>${tools.tool === 'plant' ? s.plant : s.name}</b></button>`).join('')}</span>` : ''}`;
+    };
+    draw();
+    el.onclick = (e) => {
+      const b = (e.target as HTMLElement).closest<HTMLElement>('button[data-r], button[data-k]');
+      if (!b) return;
+      if (b.dataset.k) tools.setStrength(Number(b.dataset.k)); else tools.setBrush(Number(b.dataset.r));
+      draw();
+    };
+  }
+
+  /**
+   * A building in hand: its sizes (each with what it holds) and another look, over the tool bar. The ghost on the
+   * map follows; what is placed is the size and look shown.
+   */
+  private buildingOptions(kind: BuildingKind | null): void {
+    const el = this.root.querySelector<HTMLElement>('.sw-bopts')!, tools = this.d.tools;
+    this.root.classList.toggle('bopts-on', !!kind);
+    el.classList.toggle('hidden', !kind);
+    if (!kind) return;
+    const draw = () => {
+      const sizes = sizesOf(kind), now = tools.sizeFor(kind);
+      el.innerHTML = `${sizes.length > 1 ? `<span class="sw-sizes">${sizes.map((s) => `<button type="button" data-size="${s}"${s === now ? ' class="on" aria-pressed="true"' : ''} title="${esc(sizeCaption(kind, s, tools.style))}"><b>${SIZES[s].name}</b><small>${esc(sizeCaption(kind, s, tools.style))}</small></button>`).join('')}</span>` : ''}
+        <button type="button" class="sw-look" title="Another look for it (N)"><svg viewBox="0 0 24 24" class="line"><path d="M4 12a8 8 0 0 1 13.7-5.6L20 9"/><path d="M20 4v5h-5"/><path d="M20 12a8 8 0 0 1-13.7 5.6L4 15"/><path d="M4 20v-5h5"/></svg><span>Another look</span></button>`;
+    };
+    draw();
+    el.onclick = (e) => {
+      const b = (e.target as HTMLElement).closest<HTMLElement>('button');
+      if (!b) return;
+      if (b.dataset.size) tools.setSize(kind, b.dataset.size as Parameters<Tools['setSize']>[1]);
+      else { tools.nextStyle(); this.d.view.invalidate(); }
+      draw();
+    };
   }
 
   // ------------------------------------------------------------ blueprints
@@ -513,6 +958,7 @@ export class SharedShell {
     const short = n > 0 && cost > e.now, tooBig = n > 0 && e.max > 0 && cost > e.max;
     const wait = short && !tooBig ? Math.max(0, (cost - e.now - 1) * 60 + Math.ceil(Math.max(0, e.next - (performance.now() - e.at)) / 1000)) : 0;
     this.bpBar.querySelector('.sw-bpsum')!.innerHTML = !n ? 'Blueprint: empty. Pick a tool and draw.'
+      : this.unlimited ? `Blueprint: ${n} piece${n === 1 ? '' : 's'}${bad ? ` · <em>${bad} can't go</em>` : ''}`
       : `Blueprint: ${n} piece${n === 1 ? '' : 's'} · <b>${cost}</b> energy${bad ? ` · <em>${bad} can't go</em>` : ''}${tooBig ? ` · <em>more than your bar holds (${e.max})</em>` : short ? ` · ready in ${Math.floor(wait / 60)}:${String(wait % 60).padStart(2, '0')}` : ''}`;
     const place = this.bpBar.querySelector<HTMLButtonElement>('.sw-bpplace')!;
     place.classList.toggle('ready', n > 0 && !short && !bad);
@@ -532,7 +978,7 @@ export class SharedShell {
     if (e.max && cost > e.max) { this.d.message(`This blueprint takes ${cost} energy, more than your bar holds (${e.max}). Take some pieces off and place it in parts.`, true); return; }
     if (cost > e.now) { this.d.message(`This blueprint takes ${cost} energy; you have ${e.now}. One comes back every minute.`, true); return; }
     const doomed = bp.outcome?.doomed.length ?? 0;
-    if (doomed && !confirm(`Placing this blueprint bulldozes ${doomed === 1 ? 'one of your buildings' : `${doomed} of your buildings`} (in red). Go ahead?`)) return;
+    if (doomed && !confirm(`Placing this blueprint bulldozes ${doomed === 1 ? 'a building' : `${doomed} buildings`} (in red). Go ahead?`)) return;
     this.placing = true;
     this.send({ t: 'blueprint', items: bp.items });
     this.drawBlueprint();
@@ -550,9 +996,35 @@ export class SharedShell {
 
   private putDown(): void {
     this.d.tools.setTool('inspect');
+    this.putAway();
+  }
+
+  /** The tool has been put down (by Done, or by the tools themselves): the bar goes. */
+  private putAway(): void {
+    // (done adding or removing stops: back to the line's card, with its new count)
+    const back = this.stopEdit;
+    this.stopEdit = null;
+    if (back) {
+      this.card.innerHTML = '<div class="sw-grab"></div><p class="sw-loading">Looking…</p>';
+      this.card.classList.remove('hidden');
+      this.root.classList.add('card-open');
+      this.askLine(back.line, back.at);
+    }
     this.activeTool = null;
+    this.pins.close();
     this.toolbar.classList.add('hidden');
+    this.buildingOptions(null);
+    this.drawHeight();
+    this.toolHeld(false);
+    this.bar.draft = '';
+    this.clearBarMessage();
     this.markTool();
+  }
+
+  /** A tool in hand: on a phone the bar is then the only thing at the bottom (no Build, energy pill, Cancel or draft box: shared.css). */
+  private toolHeld(on: boolean): void {
+    this.root.classList.toggle('tool-on', on);
+    document.body.classList.toggle('sw-tool', on);
   }
 
   // ------------------------------------------------------------ search
@@ -564,6 +1036,7 @@ export class SharedShell {
   private search(ask = true): void {
     const q = this.input.value.trim().toLowerCase(), out: { name: string; sub: string; p: V2 }[] = [];
     if (!q) { this.highlight.clear(); this.d.view.invalidate(); }
+    this.cleared();
     if (ask && q.length >= 2 && q !== this.found.q) this.d.send({ type: 'find', q });
     const players = q.length >= 2 && this.found.q === q ? this.found.players : [];
     const people = players.map((p) => {
@@ -589,6 +1062,22 @@ export class SharedShell {
     this.results.classList.toggle('hidden', !this.results.innerHTML);
   }
 
+  /** The X: shown while there is a search, or anything it put on the map (a player's builds, a ring). */
+  private cleared(): void {
+    this.root.classList.toggle('has-search', !!this.input.value || this.highlight.shown);
+  }
+
+  /** The X pressed: the search gone, and with it the highlights and rings it drew; back to saying where you are. */
+  private clearSearch(): void {
+    this.input.value = '';
+    this.highlight.clear();
+    this.d.view.invalidate();
+    this.results.classList.add('hidden');
+    this.input.blur();
+    this.root.classList.remove('searching');
+    this.cleared();
+  }
+
   /** Searching while the search box has focus or holds something (a highlight on the map); else the bar says where you are. */
   private searching(): void {
     this.root.classList.toggle('searching', document.activeElement === this.input || !!this.input.value);
@@ -600,13 +1089,14 @@ export class SharedShell {
     if (!p || !p.cells.length) return;
     this.highlight.cells(p.cells, FOUND_CELL);
     this.input.value = p.name;
+    this.cleared();
     // (into view: every square, unless they are spread over the map; then the busiest stretch of it)
     const box = (cs: V2[]) => cs.reduce((b, c) => ({ x0: Math.min(b.x0, c.x), y0: Math.min(b.y0, c.y), x1: Math.max(b.x1, c.x + FOUND_CELL), y1: Math.max(b.y1, c.y + FOUND_CELL) }), { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity });
     let b = box(p.cells);
     if (Math.max(b.x1 - b.x0, b.y1 - b.y0) > 6000) { const top = p.cells[0]; b = box(p.cells.filter((c) => Math.hypot(c.x - top.x, c.y - top.y) < 2500)); }
     const el = this.d.view.renderer.domElement, aspect = el.clientWidth && el.clientHeight ? el.clientWidth / el.clientHeight : 1.5;
     this.fly({ x: (b.x0 + b.x1) / 2, y: (b.y0 + b.y1) / 2 }, Math.min(6000, Math.max(180, 0.6 * Math.max(b.y1 - b.y0, (b.x1 - b.x0) / aspect))));
-    this.d.message(`What ${p.name} built: ${p.roads} road${p.roads === 1 ? '' : 's'}${p.buildings ? ` and ${p.buildings} building${p.buildings === 1 ? '' : 's'}` : ''}, in blue. Clear the search to hide it.`);
+    this.d.message(`What ${p.name} built: ${p.roads} road${p.roads === 1 ? '' : 's'}${p.buildings ? ` and ${p.buildings} building${p.buildings === 1 ? '' : 's'}` : ''}, in blue. Tap × in the search bar to clear it.`);
   }
 
   /** Go to a spot, close in. */
@@ -631,24 +1121,106 @@ export class SharedShell {
   }
 
   private showCard(info: PlaceInfo): void {
-    const by = info.kind === 'ground' ? '' : info.mine ? `Built by you${info.made ? `, ${ago(info.made)}` : ''}` : info.by ? `Built by <b>${esc(info.by)}</b>${info.made ? `, ${ago(info.made)}` : ''}` : 'Here from the start';
+    this.cardInfo = info;
+    if (info.line) { this.showLine(info, info.line); return; }
+    const by = info.kind === 'ground' ? '' : info.mine ? `Built by you${info.made ? `, ${ago(info.made)}` : ''}` : info.by ? `Built by <b>${esc(info.by)}</b>${info.guest ? ' (a guest)' : ''}${info.made ? `, ${ago(info.made)}` : ''}` : 'Here from the start';
     this.card.innerHTML = `<div class="sw-grab"></div>
       <button type="button" class="sw-x" data-act="close" title="Close">×</button>
       <h3>${esc(info.what)}</h3>
-      <p class="sw-by">${by}${info.detail ? `<span> · ${esc(info.detail)}</span>` : ''}</p>
+      <p class="sw-by">${info.usual ? `${esc(info.usual)} · ` : ''}${by}${info.detail ? `<span> · ${esc(info.detail)}</span>` : ''}</p>
       <div class="sw-acts">
         <button type="button" data-act="share"><svg viewBox="0 0 24 24" class="line"><path d="M12 15V3M7 8l5-5 5 5"/><path d="M5 13v7h14v-7"/></svg>Share</button>
-        ${info.mine ? '<button type="button" data-act="bulldoze"><svg viewBox="0 0 24 24" class="line"><path d="M5 5l14 14M19 5 5 19"/></svg>Bulldoze</button>' : ''}
+        ${info.mine && info.kind === 'building' ? '<button type="button" data-act="rename"><svg viewBox="0 0 24 24" class="line"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13 7l4 4"/></svg>Rename</button>' : ''}
+        ${info.bulldoze ?? info.mine ? '<button type="button" data-act="bulldoze"><svg viewBox="0 0 24 24" class="line"><rect x="1.5" y="15" width="15" height="6" rx="3"/><path d="M3 15v-4.5h7.5L13 15"/><path d="M5 10.5V5h4.5l1 5.5"/><path d="M16.5 13.5H19"/><path d="M19 8.5l3.5 1v11.5H18"/></svg>Bulldoze</button>' : ''}
         ${info.kind !== 'ground' && !info.mine ? '<button type="button" data-act="report" class="sw-report"><svg viewBox="0 0 24 24" class="line"><path d="M5 21V4h11l-2 4 2 4H5"/></svg>Report</button>' : ''}
       </div>
       ${info.history.length ? `<h4>Lately, round here</h4><ul class="sw-history">${info.history.map((h) => `<li><b>${esc(h.name)}</b> ${VERBS[h.t] ?? h.t} <small>${ago(h.at)}</small></li>`).join('')}</ul>` : ''}`;
   }
 
+  /**
+   * A transit line's card: its vehicles with − and + either side, Add stop and Remove stop (a tap-on-map mode with a
+   * Done button), and Discontinue (which asks first). Only for a line this player may change (the server says:
+   * their own, or signed in, a guest's); for anyone else's, why not.
+   */
+  private showLine(info: PlaceInfo, l: LineInfo): void {
+    const m = MODES[l.mode], n = l.vehicles, word = n === 1 ? m.one : m.many;
+    const by = info.mine ? 'Opened by you' : info.by ? `Opened by <b>${esc(info.by)}</b>${info.guest ? ' (a guest)' : ''}` : 'Here from the start';
+    this.card.innerHTML = `<div class="sw-grab"></div>
+      <button type="button" class="sw-x" data-act="close" title="Close">×</button>
+      <h3><i class="sw-swatch" style="background:${esc(l.color)}"></i>${esc(l.name)}</h3>
+      <p class="sw-by">${m.line[0].toUpperCase()}${m.line.slice(1)} · ${l.stops} ${m.stop}s · ${by}</p>
+      ${l.edit ? `<div class="sw-line">
+        <div class="sw-stepper">
+          <button type="button" data-act="fewer" aria-label="One ${m.one} fewer" title="One ${m.one} fewer"${n <= 1 ? ' disabled' : ''}>−</button>
+          <span aria-live="polite"><b>${n}</b> ${word}</span>
+          <button type="button" data-act="more" aria-label="One more ${m.one}" title="One more ${m.one}"${n >= l.max ? ' disabled' : ''}>+</button>
+        </div>
+        <div class="sw-acts">
+          <button type="button" data-act="addstop"><svg viewBox="0 0 24 24" class="line"><path d="M12 5v14M5 12h14"/></svg>Add ${m.stop}</button>
+          <button type="button" data-act="removestop"${l.stops <= 2 ? ` disabled title="A line needs two ${m.stop}s"` : ''}><svg viewBox="0 0 24 24" class="line"><path d="M5 12h14"/></svg>Remove ${m.stop}</button>
+          <button type="button" data-act="discontinue" class="sw-danger"><svg viewBox="0 0 24 24" class="line"><path d="M6 6l12 12M18 6 6 18"/></svg>Discontinue</button>
+        </div></div>`
+      : `<p class="sw-why">${n} ${word}. ${esc(l.why ?? '')}</p>`}
+      <div class="sw-acts">
+        <button type="button" data-act="share"><svg viewBox="0 0 24 24" class="line"><path d="M12 15V3M7 8l5-5 5 5"/><path d="M5 13v7h14v-7"/></svg>Share</button>
+        ${info.by && !info.mine ? '<button type="button" data-act="report" class="sw-report"><svg viewBox="0 0 24 24" class="line"><path d="M5 21V4h11l-2 4 2 4H5"/></svg>Report</button>' : ''}
+      </div>
+      ${info.history.length ? `<h4>Lately, round here</h4><ul class="sw-history">${info.history.map((h) => `<li><b>${esc(h.name)}</b> ${VERBS[h.t] ?? h.t} <small>${ago(h.at)}</small></li>`).join('')}</ul>` : ''}`;
+  }
+
+  /** Open a transit line's card (a line picked in the Transit view's list): `at` is its first stop. */
+  openLine(line: number, at: V2): void {
+    this.closePanels();
+    this.card.innerHTML = '<div class="sw-grab"></div><p class="sw-loading">Looking…</p>';
+    this.card.classList.remove('hidden');
+    this.root.classList.add('card-open');
+    this.askLine(line, at);
+  }
+
+  /** Ask again for the line's card (the server answers in order: after the change just sent). */
+  private askLine(line: number, p: V2): void {
+    this.cardAt = p;
+    this.d.send({ type: 'place', x: p.x, y: p.y, line });
+  }
+
+  /** Add or remove stops by tapping the map, with the tool bar's Done to go back to the line's card. */
+  private editStops(l: LineInfo, add: boolean, at: V2): void {
+    const tools = this.d.tools, m = MODES[l.mode];
+    tools.setStopTool(l.id, add, false);
+    if (tools.tool !== (add ? 'stopAdd' : 'stopRemove')) return;
+    this.hideCard();
+    this.stopEdit = { line: l.id, at };
+    this.activeTool = add ? 'stopAdd' : 'stopRemove';
+    this.toolbar.classList.remove('hidden');
+    this.toolbar.querySelector('.sw-bend')!.classList.add('hidden');
+    this.toolHeld(true);
+    this.bar.full = add ? `${l.name}: tap a street to add a ${m.stop} there (it joins the line where it adds least to the trip). Tap Done when you have finished.` : `${l.name}: tap one of its ${m.stop}s to take it away. Tap Done when you have finished.`;
+    this.bar.hint = add ? `${l.name}: tap to add a ${m.stop}` : `${l.name}: tap a ${m.stop} to remove it`;
+    this.clearBarMessage();
+    this.markTool();
+  }
+
   private cardClick(e: MouseEvent): void {
     const b = (e.target as HTMLElement).closest<HTMLElement>('[data-act]');
     if (!b || !this.cardAt) return;
-    const p = this.cardAt;
+    const p = this.cardAt, l = this.cardInfo?.line;
     switch (b.dataset.act) {
+      case 'more': case 'fewer':
+        if (!l) break;
+        this.d.tools.remote?.({ t: 'bus', route: l.id, act: b.dataset.act === 'more' ? 'add' : 'remove' });
+        this.askLine(l.id, p);
+        break;
+      case 'addstop': case 'removestop': if (l) this.editStops(l, b.dataset.act === 'addstop', p); break;
+      case 'discontinue': {
+        if (!l || this.card.querySelector('.sw-confirm')) break;
+        const m = MODES[l.mode], one = l.vehicles === 1;
+        this.card.querySelector('.sw-line')!.insertAdjacentHTML('beforeend', `<div class="sw-confirm">
+          <p><b>Discontinue ${esc(l.name)}?</b> ${one ? `Its ${m.one} comes` : `Its ${l.vehicles} ${m.many} come`} off the road and its ${m.stop}s go. Undo brings it back.</p>
+          <div class="sw-acts"><button type="button" data-act="keep">Keep it</button><button type="button" data-act="discontinued" class="sw-yes">Discontinue</button></div></div>`);
+        break;
+      }
+      case 'keep': this.card.querySelector('.sw-confirm')?.remove(); break;
+      case 'discontinued': if (l) this.d.tools.remote?.({ t: 'bus', route: l.id, act: 'delete' }); this.hideCard(); break;
       case 'close': this.hideCard(); break;
       case 'share': {
         const url = `${location.origin}/@${Math.round(p.x)},${Math.round(p.y)},${zoomLevel(Math.min(this.d.view.zoom, 200))}z`;
@@ -658,6 +1230,24 @@ export class SharedShell {
         break;
       }
       case 'bulldoze': this.d.tools.remote?.({ t: 'bulldoze', p }); this.hideCard(); break;
+      case 'rename': {
+        const info = this.cardInfo;
+        if (!info) break;
+        this.card.querySelector('.sw-acts')!.insertAdjacentHTML('afterend', `<form class="sw-renameform">
+          <div><input name="name" maxlength="${NAME_MAX}" value="${esc(info.usual ? info.what : '')}" placeholder="${esc(info.usual ?? info.what)}" autocomplete="off" enterkeyhint="done" aria-label="Name"><button type="submit">Save</button></div>
+          <p>Everyone sees the name you give it. Leave it empty for its usual name.</p></form>`);
+        b.remove();
+        const f = this.card.querySelector<HTMLFormElement>('.sw-renameform')!, input = f.querySelector('input')!;
+        input.addEventListener('keydown', (ev) => ev.stopPropagation()); // (typing a name isn't a keyboard shortcut)
+        input.focus();
+        input.select();
+        f.addEventListener('submit', (ev) => {
+          ev.preventDefault();
+          this.d.tools.remote?.({ t: 'rename', p, name: input.value });
+          this.ask(p); // (the server answers in order: the card comes back with the new name)
+        });
+        break;
+      }
       case 'report': {
         this.card.querySelector('.sw-acts')!.insertAdjacentHTML('afterend', `<form class="sw-reportform">
           <p>What's wrong here? City Hall will look, and can undo it.</p>
@@ -689,14 +1279,15 @@ export class SharedShell {
     const m = this.root.querySelector<HTMLElement>('.sw-menu')!;
     if (!m.classList.contains('hidden')) { m.classList.add('hidden'); return; }
     this.closePanels();
-    m.innerHTML = `<p><b>${esc(this.me.name)}</b>${this.me.guest ? '<br><small>Playing as a guest, with a smaller energy bar. Sign in or make an account for a bigger one.</small>' : ''}</p>
+    m.innerHTML = `<p><b>${esc(this.me.name)}</b>${this.me.guest ? `<br><small>${this.unlimited ? 'Playing as a guest. Make an account to keep your name and what you build.' : 'Playing as a guest, with a smaller energy bar. Sign in or make an account for a bigger one.'}</small>` : ''}</p>
       <p><small>${this.me.players} player${this.me.players === 1 ? '' : 's'} here now.</small></p>
       ${this.me.guest ? `<form class="sw-up"><p><b>Keep what you build:</b> pick a name and a password.</p>
         <input name="name" placeholder="Name" maxlength="20" autocomplete="username"><input name="password" type="password" placeholder="Password (8 or more)" maxlength="200" autocomplete="new-password">
         <p class="sw-err" hidden></p><button type="submit">Make my account</button></form>` : ''}
       <button type="button" data-m="signout" class="${this.me.guest ? 'sw-quiet' : ''}">${this.me.guest ? 'Sign in to another account' : 'Sign out'}</button>
+      <button type="button" data-m="tour" class="sw-quiet">Quick tour: roads, zones, buildings</button>
       <a href="/advanced" class="sw-adv"><b>Advanced mode</b><small>Single player, every tool, your own map. Saves to a file.</small></a>
-      <p class="sw-rules">The rules: build anything, but no hate, no slurs, no harassment. You build on empty land and can bulldoze only your own work. Tap anything to see who made it, and report what breaks the rules.</p>`;
+      <p class="sw-rules">The rules: build anything, but no hate, no slurs, no harassment. You build on empty land and can bulldoze only your own work and, signed in, a guest's. Tap anything to see who made it, and report what breaks the rules.</p>`;
     m.classList.remove('hidden');
     const up = m.querySelector<HTMLFormElement>('.sw-up');
     up?.addEventListener('submit', async (e) => {
@@ -705,11 +1296,12 @@ export class SharedShell {
       const why = await this.d.upgrade(String(f.get('name') ?? ''), String(f.get('password') ?? ''));
       if (why) { err.textContent = why; err.hidden = false; return; }
       m.classList.add('hidden');
-      this.d.message('Your account is made: everything you built is yours under your new name, with a bigger energy bar.');
+      this.d.message(`Your account is made: everything you built is yours under your new name${this.unlimited ? '' : ', with a bigger energy bar'}.`);
     });
     m.querySelector('[data-m="signout"]')!.addEventListener('click', () => {
       if (this.me.guest && !confirm('Leave this guest? What you built stays on the map, but a guest can\'t be signed back into.')) return;
       this.d.signOut();
     });
+    m.querySelector('[data-m="tour"]')!.addEventListener('click', () => { m.classList.add('hidden'); new FirstSteps('shared'); });
   }
 }

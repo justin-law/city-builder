@@ -178,6 +178,16 @@ describe('buses', () => {
     sim.step();
     expect(sim.lineRidesDay[k1]).toBe(77);
     expect(sim.lineRidesToday[k1]).toBe(0);
+    expect(sim.lineRidesPrev[k1]).toBe(-1);
+    // A day later, the day before is kept too (how the line is trending: the Transit view's list).
+    sim.lineRidesToday[k1] = 100;
+    sim.gameTime = 3 * 86400 - 1;
+    sim.step();
+    expect(sim.lineRidesDay[k1]).toBe(100);
+    expect(sim.lineRidesPrev[k1]).toBe(77);
+    // and carried over a rebuild
+    sim.setWorld({ ...w, routes: [line] });
+    expect(sim.lineRidesPrev[0]).toBe(77);
   });
 });
 
@@ -220,9 +230,12 @@ describe('world rebuilds', () => {
     sim.gameTime = 7 * 3600;
     for (let k = 0; k < 6000 && sim.stats().driving < 4; k++) sim.step();
     const before = sim.stats().driving;
+    // (upgrading the roads that meet there to avenues brings the lights: see net/lanes junctionControl)
     const j = [...net.nodes.values()].find((n) => net.segsAt(n.id).length >= 3)!;
-    j.control = 'signal';
+    expect(sim.g.junctions.find((x) => x.node === j.id)!.control).not.toBe('signal');
+    for (const s of net.segsAt(j.id)) { s.type = 'avenue'; s.lanes = 2; }
     sim.setWorld({ ...toWorld(net, buildings), netVersion: 2 });
+    expect(sim.g.junctions.find((x) => x.node === j.id)!.control).toBe('signal');
     expect(sim.stats().driving).toBe(before);
     for (let k = 0; k < 600; k++) sim.step();
     for (let i = 0; i < sim.n; i++) expect(Number.isFinite(sim.s[i])).toBe(true);

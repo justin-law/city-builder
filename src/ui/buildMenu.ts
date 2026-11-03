@@ -1,6 +1,8 @@
 import type { ToolId } from '../input/tools';
 import { ROAD_TYPES, type RoadTypeId } from '../net/roadTypes';
-import { SHARED_PLACE, SHARED_PLACE_COST, SHARED_ROADS, SHARED_ZONES } from '../online/shared';
+import type { SculptMode } from '../online/commands';
+import type { FoliageKind } from '../world/foliage';
+import { SCULPT_MODES, SHARED_CONNECT_COST, SHARED_LINE_COST, SHARED_PLACE, SHARED_PLACE_COST, SHARED_ROADS, SHARED_SUBDIVIDE_COST, SHARED_ZONES } from '../online/shared';
 import { KINDS, type BuildingKind } from '../world/buildings';
 import { ZONE_ORDER, ZONES, type ZoneId } from '../world/zoning';
 import { BUILD_SECTIONS } from './hudData';
@@ -14,7 +16,7 @@ import { buildingThumbs } from './thumbs';
  */
 
 /** The transit tools the shared world runs. */
-export const SHARED_TRANSIT: ToolId[] = ['busRoute'];
+export const SHARED_TRANSIT: ToolId[] = ['busRoute', 'tramRoute', 'metroLine', 'railLine'];
 
 export interface BuildItem {
   id: string;
@@ -26,6 +28,8 @@ export interface BuildItem {
   road?: RoadTypeId;
   zone?: ZoneId | 'none';
   tool?: ToolId;
+  /** What the Plant tool puts down (or 'clear'). */
+  foliage?: FoliageKind | 'clear';
   /** A building: its picture is drawn (thumbs.ts). */
   kind?: BuildingKind;
   /** The energy it takes ('' when that depends on the length). */
@@ -34,6 +38,8 @@ export interface BuildItem {
   allowed: boolean;
   /** Not something a blueprint holds. */
   noDraft?: true;
+  /** Its own picture (svg paths, 20 x 20), in place of its category's. */
+  icon?: string;
 }
 
 export interface BuildCategory { id: string; name: string; color: string; icon: string; items: BuildItem[] }
@@ -41,24 +47,39 @@ export interface BuildCategory { id: string; name: string; color: string; icon: 
 /** What placing one costs ('' for what the shared world doesn't place). */
 const placeCost = (k: string) => String((SHARED_PLACE_COST as Record<string, number>)[k] ?? '');
 
+/** The Highway row: the shared world's highways get their ramps as they are drawn (online/junctions.ts). */
+const HIGHWAY_SUB = "Divided highway, no driveways. It goes over the roads it crosses, with ramps at each (or bridge only); tap a junction's pin to change it.";
 const ROAD_ICON = '<path d="M6 2 3 18M14 2l3 16"/><path d="M10 3v2.5M10 8.5v3M10 14.5v3"/>';
 const ZONE_ICON = '<rect x="2.5" y="2.5" width="6.5" height="6.5" rx="1.5"/><rect x="11" y="2.5" width="6.5" height="6.5" rx="1.5"/><rect x="2.5" y="11" width="6.5" height="6.5" rx="1.5"/><rect x="11" y="11" width="6.5" height="6.5" rx="1.5"/>';
+const TERRAIN_ICON = '<path d="M1.5 17 7.5 6l4 7 2-3 5 7z"/>';
 const TRANSIT_ICON = '<rect x="3" y="3" width="14" height="11.5" rx="2.5"/><path d="M3 9h14M6.5 14.5v2M13.5 14.5v2"/>';
 /** Each section's colour, like the map app's category circles. */
 const COLORS: Record<string, string> = {
   Roads: '#5f6b7d', Zones: '#2e9d4f', Transit: '#1a73e8', Services: '#d93f35', Utilities: '#e8a213', Leisure: '#1e8e5a',
-  Parking: '#3c6fd6', Homes: '#e0703a', Shops: '#c2408f', Offices: '#7a5bd0', Industry: '#795c45', Terminals: '#12839b',
+  Parking: '#3c6fd6', Terrain: '#9a7442', Homes: '#e0703a', Shops: '#c2408f', Offices: '#7a5bd0', Industry: '#795c45', Terminals: '#12839b',
 };
 
-const roads = (): BuildItem[] => Object.values(ROAD_TYPES).filter((t) => !t.hidden && t.id !== 'ramp').map((t) => ({
-  id: `road:${t.id}`, label: t.name, sub: t.blurb, road: t.id, cost: '1 per 100 m', allowed: SHARED_ROADS.includes(t.id),
-  hint: `Drag along the map to draw ${t.id === 'avenue' ? 'an avenue' : `a ${t.name.toLowerCase()}`}.`,
-}));
+const roads = (): BuildItem[] => [
+  ...Object.values(ROAD_TYPES).filter((t) => !t.hidden && t.id !== 'ramp').map((t) => ({
+    id: `road:${t.id}`, label: t.name, sub: t.id === 'highway' ? HIGHWAY_SUB : t.blurb, road: t.id, cost: '1 per 100 m', allowed: SHARED_ROADS.includes(t.id),
+    hint: t.id === 'highway' ? 'Drag along the map to draw a highway. Tap a pin to change a junction.' : `Drag along the map to draw ${t.id === 'avenue' ? 'an avenue' : `a ${t.name.toLowerCase()}`}.`,
+  })),
+  // Ramps between a highway and the roads beside or across it, worked out for you (world/autoInterchange.ts).
+  { id: 'connect', label: 'Connect to a highway', sub: 'Ramps worked out for you: roads across a highway, or running beside it.', tool: 'connect' as ToolId, cost: String(SHARED_CONNECT_COST), allowed: true, noDraft: true as const,
+    hint: 'Tap a highway, then each road to join to it. The ramps show in blue; Build ramps builds them.', icon: '<path d="M6 2v16"/><path d="M15 2C15 8 6 9 6 15"/>' },
+  // Changing a road already there: yours (and, signed in, a guest's).
+  { id: 'addLane', label: 'Widen a road', sub: 'One more lane on a road you built (or, signed in, a guest built).', tool: 'addLane' as ToolId, cost: '1', allowed: true, noDraft: true as const,
+    hint: 'Tap a road you built (or, signed in, a guest built) to give it one more lane.', icon: '<path d="M5 2 2 18M15 2l3 16"/><path d="M10 6v8M6 10h8"/>' },
+  { id: 'removeLane', label: 'Narrow a road', sub: 'One lane fewer on a road you built (or, signed in, a guest built).', tool: 'removeLane' as ToolId, cost: '1', allowed: true, noDraft: true as const,
+    hint: 'Tap a road you built (or, signed in, a guest built) to take a lane away.', icon: '<path d="M5 2 2 18M15 2l3 16"/><path d="M6 10h8"/>' },
+  { id: 'oneWay', label: 'One-way', sub: 'Every lane the same way; tap again to turn it round, again for two-way.', tool: 'oneWay' as ToolId, cost: '1', allowed: true, noDraft: true as const,
+    hint: 'Tap a road you built (or, signed in, a guest built): one-way, then turned round, then two-way again.', icon: '<path d="M3 10h13"/><path d="m12 6 4 4-4 4"/>' },
+];
 
 const zones = (): BuildItem[] => [
   ...ZONE_ORDER.map((z) => ({ id: `zone:${z}`, label: ZONES[z].name.replace(/^(\w+): (\w)/, (_, a: string, b: string) => `${a}, ${b}`), sub: ZONES[z].blurb, zone: z, cost: '1', allowed: SHARED_ZONES.includes(z),
     hint: 'Paint along a street, either side, and the city builds there.' })),
-  { id: 'zone:none', label: 'Unzone', sub: 'Clear zoning you painted. What is built stays.', zone: 'none' as const, cost: 'free', allowed: true, hint: 'Paint along a street to clear zoning you painted.' },
+  { id: 'zone:none', label: 'Unzone', sub: 'Clear zoning you painted (or, signed in, a guest painted). What is built stays.', zone: 'none' as const, cost: 'free', allowed: true, hint: 'Paint along a street to clear zoning you painted (or, signed in, a guest painted).' },
 ];
 
 const TRANSIT: { tool: ToolId; label: string; sub: string; hint: string }[] = [
@@ -68,24 +89,47 @@ const TRANSIT: { tool: ToolId; label: string; sub: string; hint: string }[] = [
   { tool: 'railLine', label: 'Railway', sub: 'People and freight on their own track.', hint: 'Tap stations, then the first one again to close the loop.' },
 ];
 
+/** The terrain brushes: drag to paint (one finger on a phone; two move the map), in the size picked over the tool bar. */
+const TERRAIN: { mode: SculptMode; label: string; sub: string; icon: string }[] = [
+  { mode: 'raise', label: 'Raise', sub: 'Build the ground up into hills. Go over it again to go higher.', icon: '<path d="M2 17 8 9l3.5 4.5L13.5 11 18 17z"/><path d="M15 2v5.5M12.5 4.5 15 2l2.5 2.5"/>' },
+  { mode: 'lower', label: 'Lower', sub: 'Take hills down, back to the plain.', icon: '<path d="M2 17 8 11l3.5 3 2-1.5L18 17z"/><path d="M15 2v5.5M12.5 5 15 7.5 17.5 5"/>' },
+  { mode: 'flatten', label: 'Flatten', sub: 'Level the ground to the height where you start.', icon: '<path d="M2 14.5h16"/><path d="M2 10c2.5-3.5 4-3.5 6 0"/><path d="M12 10c2-3.5 3.5-3.5 6 0"/><path d="M10 3v4"/>' },
+  { mode: 'smooth', label: 'Smooth', sub: 'Ease out bumps and steep slopes.', icon: '<path d="M2 13c3-6 5-6 8 0s5 6 8 0"/>' },
+  { mode: 'fill', label: 'Fill in land', sub: 'Turn water into dry land.', icon: '<path d="M2 15.5c2-1.5 4-1.5 6 0s4 1.5 6 0 3-1 4-.5"/><path d="M10 2.5v8M7 7.5l3 3 3-3"/>' },
+  { mode: 'dig', label: 'Dig water', sub: 'Dig out ponds, lakes and canals.', icon: '<path d="M2 15.5c2-1.5 4-1.5 6 0s4 1.5 6 0 3-1 4-.5"/><path d="M14.5 2 9 8.5"/><path d="M6 7l4.5 4.5"/>' },
+];
+/** The planting brushes: painted like the terrain brushes; what is planted keeps off roads, buildings and water by itself. */
+const PLANTS: { id: FoliageKind | 'clear'; label: string; sub: string; icon: string }[] = [
+  { id: 'woods', label: 'Woods', sub: 'Broadleaf trees, a few of them turning.', icon: '<path d="M10 18v-6"/><circle cx="10" cy="7.5" r="5"/>' },
+  { id: 'pines', label: 'Pines', sub: 'A stand of conifers.', icon: '<path d="M10 18v-3"/><path d="M10 2 5 9h2.5L4 15h12l-3.5-6H15z"/>' },
+  { id: 'bushes', label: 'Bushes', sub: 'Low shrubs and hedges.', icon: '<path d="M2 16c0-3 2-5 4.5-5 .7-2 2-3 3.5-3s2.8 1 3.5 3c2.5 0 4.5 2 4.5 5z"/>' },
+  { id: 'flowers', label: 'Flowers', sub: 'Beds of wildflowers.', icon: '<path d="M10 18v-7"/><circle cx="10" cy="7" r="2"/><path d="M10 2.5V5M10 9v2M5.5 7H8M12 7h2.5M6.8 3.8l1.8 1.8M11.4 8.4l1.8 1.8M13.2 3.8l-1.8 1.8M8.6 8.4l-1.8 1.8"/>' },
+  { id: 'clear', label: 'Clear trees', sub: 'Take trees and plants away, wild or your own. Roads and buildings stay.', icon: '<path d="M4 16 16 4"/><path d="M10 18v-4"/><path d="M5.5 9a4.5 4.5 0 0 1 7-3.5M15 8a4.5 4.5 0 0 1-3.5 5"/>' },
+];
+/** Is this tool one of the terrain brushes (which come in S, M and L)? */
+export const isSculpt = (tool: ToolId | undefined): tool is SculptMode => !!tool && (SCULPT_MODES as readonly string[]).includes(tool);
+
 /** Every category, in the menu's order. */
 export function buildCategories(): BuildCategory[] {
   const sections = BUILD_SECTIONS.map((s) => ({
     id: s.name.toLowerCase(), name: s.name, color: COLORS[s.name] ?? '#5f6b7d', icon: s.icon,
     items: s.kinds.map((k): BuildItem => k === 'subdivide'
-      ? { id: 'subdivide', label: 'Subdivision', sub: 'Lines a street with houses, both sides.', tool: 'subdivide', cost: placeCost('subdivide'), allowed: (SHARED_PLACE as string[]).includes('subdivide'), hint: 'Tap a street to line it with houses.' }
+      ? { id: 'subdivide', label: 'Subdivision', sub: 'Lines a street with houses, both sides.', tool: 'subdivide', cost: String(SHARED_SUBDIVIDE_COST), allowed: true, hint: 'Tap a street to line it with houses.' }
       : { id: k, label: KINDS[k].name, sub: KINDS[k].jobs ? `${KINDS[k].jobs} jobs` : KINDS[k].households ? `${KINDS[k].households} homes` : 'Makes the homes round it nicer', tool: k, kind: k, cost: placeCost(k), allowed: SHARED_PLACE.includes(k), hint: `Tap beside a street to place ${/^[aeiou]/i.test(KINDS[k].name) ? 'an' : 'a'} ${KINDS[k].name.toLowerCase()}.` }),
   }));
   return [
     { id: 'roads', name: 'Roads', color: COLORS.Roads, icon: ROAD_ICON, items: roads() },
     { id: 'zones', name: 'Zones', color: COLORS.Zones, icon: ZONE_ICON, items: zones() },
-    { id: 'transit', name: 'Transit', color: COLORS.Transit, icon: TRANSIT_ICON, items: TRANSIT.map((t) => ({ id: t.tool, label: t.label, sub: t.sub, hint: t.hint, tool: t.tool, cost: t.tool === 'busRoute' ? '3' : '', allowed: SHARED_TRANSIT.includes(t.tool), noDraft: true as const })) },
+    { id: 'transit', name: 'Transit', color: COLORS.Transit, icon: TRANSIT_ICON, items: TRANSIT.map((t) => ({ id: t.tool, label: t.label, sub: t.sub, hint: t.hint, tool: t.tool, cost: t.tool === 'busRoute' ? String(SHARED_LINE_COST.bus) : t.tool === 'tramRoute' ? String(SHARED_LINE_COST.tram) : `${SHARED_LINE_COST.perStation} a station`, allowed: SHARED_TRANSIT.includes(t.tool), noDraft: true as const })) },
+    { id: 'terrain', name: 'Terrain', color: COLORS.Terrain, icon: TERRAIN_ICON, items: TERRAIN.map((t) => ({ id: t.mode, label: t.label, sub: t.sub, tool: t.mode, icon: t.icon, cost: '1', allowed: true, noDraft: true as const,
+      hint: `Drag to ${t.label.toLowerCase()}. Someone else's roads and buildings, and the ground under them, are left as they are.` } as BuildItem)).concat(PLANTS.map((f): BuildItem => ({ id: `plant-${f.id}`, label: f.label, sub: f.sub, tool: 'plant', foliage: f.id, icon: f.icon, cost: '1', allowed: true, noDraft: true,
+      hint: f.id === 'clear' ? 'Drag to clear trees. Roads and buildings stay, and what someone else planted is left as it is.' : `Drag to plant ${f.label.toLowerCase()}. They only take on open ground: roads, buildings and water stay bare, and what someone else planted is left as it is.` }))) },
     ...sections,
   ];
 }
 
 /** The tools that aren't in any category: at the foot of the menu. */
-export const BULLDOZE: BuildItem = { id: 'bulldoze', label: 'Bulldoze', sub: 'Take away something you made. You can only bulldoze your own work.', tool: 'bulldoze', cost: 'free', allowed: true, noDraft: true, hint: 'Tap something you made to take it away. You can only bulldoze your own work.' };
+export const BULLDOZE: BuildItem = { id: 'bulldoze', label: 'Bulldoze', sub: 'Take away something you made. You can bulldoze only your own work and, signed in, a guest\'s.', tool: 'bulldoze', cost: 'free', allowed: true, noDraft: true, hint: 'Tap something you made to take it away. You can bulldoze only your own work and, signed in, a guest\'s.' };
 
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
 const pics = new Map<BuildingKind, string>();
@@ -104,7 +148,7 @@ export function itemList(c: BuildCategory, active: string | null): string {
   const pic = (i: BuildItem) => i.kind
     ? `<span class="sw-pic">${pics.has(i.kind) ? `<img alt="" src="${pics.get(i.kind)}">` : ''}</span>`
     : i.zone ? `<span class="sw-pic"><i class="sw-swatch" style="background:${i.zone === 'none' ? '#fff' : ZONES[i.zone].color}"></i></span>`
-    : `<span class="sw-pic"><span class="sw-dot" style="background:${c.color}"><svg viewBox="0 0 20 20" class="line">${c.icon}</svg></span></span>`;
+    : `<span class="sw-pic"><span class="sw-dot" style="background:${c.color}"><svg viewBox="0 0 20 20" class="line">${i.icon ?? c.icon}</svg></span></span>`;
   const rows = [...c.items].sort((a, b) => Number(b.allowed) - Number(a.allowed));
   return `<div class="sw-items">${rows.map((i) => `<button type="button" data-t="${i.id}" class="${i.allowed ? '' : 'soon'}${i.id === active ? ' on' : ''}"${i.noDraft ? ' data-nodraft' : ''}${i.kind ? ` data-pic="${i.kind}"` : ''}${i.allowed ? '' : ' aria-disabled="true"'}>
     ${pic(i)}<span class="sw-itext"><b>${esc(i.label)}</b><small>${i.allowed ? esc(i.sub) : 'Not in the shared world yet'}</small></span>${i.allowed && i.cost ? `<span class="sw-cost">${i.cost === 'free' ? 'Free' : `<svg viewBox="0 0 24 24"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg>${esc(i.cost)}`}</span>` : ''}</button>`).join('')}</div>`;

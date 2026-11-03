@@ -36,7 +36,7 @@ import type { CitizenInfo } from './sim/citizens';
 import { buildZoneGeometry, markingMaterial, roadParts, segmentChunk, TrafficOverlay } from './render/roadMesh';
 import { ZONES } from './world/zoning';
 import { View } from './render/view';
-import { buildingLevel, DETAIL_DEFAULT, detailFactor, resolutionLevel, vehicleLevel } from './render/detail';
+import { buildingLevel, closeUpLevel, DETAIL_DEFAULT, detailFactor, resolutionLevel, vehicleLevel } from './render/detail';
 import { Daylight, type DaylightMode } from './render/daylight';
 import { forgetUnusedSamples, Streetlights } from './render/streetlights';
 import { Life } from './render/life';
@@ -45,16 +45,17 @@ import { nextTheme } from './render/themes';
 import { parkedById } from './sim/report';
 import type { FromWorker, ToWorker } from './sim/worker';
 import { Hud, modalOpen, saveRow } from './ui/hud';
-import { ridesPerDay } from './ui/hudData';
+import { LinePanel } from './ui/linePanel';
+import { lineStats } from './ui/lineStats';
 import { townColor, type MapView } from './ui/towns';
 import { buildFieldOverlay, fieldLegend, isFieldView } from './ui/insight';
+import { builders, buildBuildersOverlay, disposeGroup } from './ui/buildersView';
 import { buildParkingOverlay, parkingLegend } from './ui/parkingView';
 import type { Blame } from './world/living';
 import { Minimap } from './ui/minimap';
 import { mapWindow } from './ui/mapWindow';
 import { buildDemoTown } from './world/demo';
-import { buildTutorialTown } from './world/tutorialTown';
-import { Tutorial } from './ui/tutorial';
+import { FirstSteps } from './ui/firstSteps';
 import { buildOldCity } from './world/oldCity';
 import { addMissingServices, buildNYC, buildRegion, DOWNTOWN, DOWNTOWN_DESIGN, rebuildDowntown, restoreFirstManhattan } from './world/region';
 import { currentMap, mapId, setMap } from './world/maps';
@@ -171,6 +172,26 @@ function drawParking(force = false): void {
   if (show) { parking = buildParkingOverlay(world, parkMiss); parkingAt = performance.now(); view.scene.add(parking); hud.fieldLegend = parkingLegend(world, parkMiss); }
   view.invalidate();
 }
+// The Player builds view (the shared world): everything in its maker's colour (see ui/buildersView.ts).
+let builderGroup: THREE.Group | null = null, builderKeyStr = '', builderVer = -1, builderAt = 0;
+function drawBuilders(force = false): void {
+  const show = mapView === 'builders', key = show ? `${world.version}:${world.net.version}:${world.buildings.size}` : '';
+  if (key === builderKeyStr && builders.version === builderVer) return;
+  // (while the city changes, redrawn at most once a second; a new list of names or a player picked out, at once)
+  if (show && builderGroup && !force && builders.version === builderVer && performance.now() - builderAt < 1000) return;
+  builderVer = builders.version;
+  builderKeyStr = key;
+  if (builderGroup) { view.scene.remove(builderGroup); disposeGroup(builderGroup); builderGroup = null; }
+  if (show) {
+    const o = buildBuildersOverlay(world);
+    builderGroup = o.group;
+    builderAt = performance.now();
+    view.scene.add(builderGroup);
+    builders.key = o.key;
+  } else builders.key = null;
+  builders.onKey?.();
+  view.invalidate();
+}
 /** How washed out the city is drawn: while a map view is on, its colours are the thing to look at (see MUTE_GLSL). */
 const MUTED = 0.72;
 let muteGoal = 0;
@@ -195,6 +216,7 @@ function setMapView(v: MapView): void {
   drawSmog();
   drawField(true);
   drawParking(true);
+  drawBuilders(true);
   drawTraffic();
   paintTraffic();
   view.invalidate();
@@ -376,7 +398,9 @@ hud.detail = (v) => {
   return detail;
 };
 /** The levels of detail showing now (see render/detail.ts): buildings, vehicles. */
-let buildingLod = 0, vehicleLod = 0;
+let buildingLod = 0, vehicleLod = 0, closeLod = 0;
+/** Phones keep the buildings' detail (windows, roofs) twice as far out as the slider alone would (Justin's call). */
+const PHONE_BUILDING_REACH = matchMedia('(pointer: coarse)').matches ? 2 : 1;
 // Graphics (P, or Settings): High, Medium or Low (see View.graphics), remembered in this browser. Phones start on Low.
 // Low leaves out the ground shadows and what is only there for the look: streetlights, people on the sidewalks,
 // smoke, ships, planes and trains, rooftop signs and lane lines; trees are the one-shape kind, cars the plainest.
@@ -443,7 +467,8 @@ worker.onmessage = (e: MessageEvent<FromWorker>) => {
     hud.parked = parkedById(m.buildingIds, m.occupancy);
     hud.edgeRatio = m.edgeRatio;
     hud.edgeVol = m.edgeVol;
-    hud.lineRides = new Map(Array.from(m.lineIds, (id, k) => [id, { day: m.lineRidesDay[k], today: m.lineRidesToday[k] }]));
+    lineDays = m.lineDays;
+    hud.lineRides = new Map(Array.from(m.lineIds, (id, k) => [id, { day: m.lineRidesDay[k], today: m.lineRidesToday[k], prev: m.lineRidesPrev[k], onBoard: m.lineOnBoard[k], waiting: m.lineWaiting[k], busy: m.lineBusy[k] }]));
     hud.jDelay = m.jDelay;
     hud.jQueue = m.jQueue;
     if (world.career) world.economy.earn(world.career.collectTolls(m.stats.hwMetres), 'tolls');
@@ -495,7 +520,7 @@ world.economy.onHour = (h) => {
   scenarioTick(true);
 };
 world.economy.onDay = (l) => {
-  if (!online) putSave('autosave', toSave(world, mode, clockNow())).catch(() => {}); // (online the world is the server's, and is not saved here)
+  if (!online) putSave('autosave', toSave(world, mode, clockNow(), lineDays)).catch(() => {}); // (online the world is the server's, and is not saved here)
   const n = l.property + l.sales + l.fuel + l.deals - l.upkeep - l.construction - l.buyouts;
   hud.news(`Day closed: ${n >= 0 ? 'surplus' : 'deficit'} of $${Math.abs(Math.round(n)).toLocaleString()}. Upkeep alone was $${Math.round(l.upkeep).toLocaleString()}.`);
 };
@@ -683,6 +708,8 @@ if (!ADVANCED && params.get('mode') !== 'online' && (params.has('mode') || param
 }
 let mode = params.get('mode') ?? (params.has('blank') ? 'blank' : ADVANCED ? 'sandbox' : 'online');
 const clockNow = () => hud.stats?.clock ?? DAY_START;
+/** Each line's rides a day as the simulation last told them (TrafficSim.lineDays), saved with the game. */
+let lineDays: number[] = [];
 
 // ---- online play: the world lives on a server; this browser draws it and sends commands (see online/session.ts)
 let online = false;
@@ -690,9 +717,7 @@ let online = false;
 /** Where Model City is (when one has just been built; a saved one is found the same way). */
 let modelAt: { x: number; y: number } | null = null;
 
-/** Where the tutorial's town is (when a tutorial has just been started). */
-let tutorialAt: { x: number; y: number } | null = null;
-/** Where a tutorial town loaded from a save is (the tutorial itself is not saved: the town is a city like any other). */
+/** Where a tutorial town loaded from a save is (the tutorial is gone, but a town saved from it is a city like any other). */
 let tutorialTown: { x: number; y: number } | null = null;
 
 /** Play on New York with all of Manhattan built street by street (?map=nyc) instead of The Region, where the mode allows (scenarios.ts, playsOnNewYork). */
@@ -708,7 +733,6 @@ function newGame(): void {
     return;
   }
   if (mode === 'blank') world.commit();
-  else if (mode === 'tutorial') tutorialAt = buildTutorialTown(world);
   else if (mode === 'model') modelAt = buildModelCity(world);
   else if (mode === 'region') buildRegion(world);
   else if (mode === 'nyc') { setMap('nyc'); mapChanged(); buildNYC(world); }
@@ -734,7 +758,7 @@ function loadGame(d: SaveData): void {
     const ns = [...world.net.nodes.values()];
     tutorialTown = { x: ns.reduce((a, n) => a + n.x, 0) / ns.length, y: ns.reduce((a, n) => a + n.y, 0) / ns.length };
   }
-  send({ type: 'clock', t: d.clock });
+  send({ type: 'clock', t: d.clock, lineDays: d.lineDays ?? [] });
   world.commit();
   hud.news(`Welcome back. It's ${new Date(d.savedAt).toLocaleDateString()} in the real world, and the traffic hasn't improved.`);
 }
@@ -747,8 +771,7 @@ function refreshedInto(): { mode: string } | null {
     const nav = performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined;
     if (nav?.type !== 'reload') return null;
     const r = JSON.parse(sessionStorage.getItem(RESUME_KEY) ?? 'null') as { mode?: unknown } | null;
-    // (not the tutorial: it starts over, from its first step)
-    return r && typeof r.mode === 'string' && r.mode !== 'tutorial' ? { mode: r.mode } : null;
+    return r && typeof r.mode === 'string' ? { mode: r.mode } : null;
   } catch { return null; }
 }
 
@@ -770,7 +793,6 @@ async function mainMenu(): Promise<{ slot?: string; mode?: string; scenario?: st
     <p class="tag" style="margin:0 0 2px;font-size:13px"><b>Advanced mode</b>: single player, every tool, your own map. Save in this browser, or to a file you can load anywhere.</p>
     ${saves.length ? btn(`data-slot="${saves[0].slot.replace(/"/g, '&quot;')}" class="go"`, 'Continue', `${esc(saves[0].name)}: ${worldName(saves[0].mode, saves[0].map)} · saved ${when(saves[0].savedAt)}`) : ''}
     ${btn(`data-mode="sandbox"${saves.length ? '' : ' class="go"'}`, 'Sandbox: Sprawlville', 'A growing suburb with a highway, a downtown and a river. Keep traffic moving.')}
-    ${btn('data-mode="tutorial"', 'Learn to play', 'A ten-minute tutorial in a small town: roads, zoning, junctions, buses and a highway.')}
     ${btn('data-more', 'Other game modes', 'Career, New York, blank map, scenarios.')}
     ${btn('data-saves', 'Load a saved city', saves.length ? `${saves.length} saved in this browser, or from a file.` : 'From a file exported earlier.')}
     ${btn('data-shared class="back"', 'The shared world', 'Back to the one city everyone builds together.')}
@@ -887,10 +909,11 @@ else if (slot) {
   }
 }
 scenarioTick(false);
-const tut = tutorialAt as { x: number; y: number } | null; // (set by newGame)
 const loadedTown = tutorialTown as { x: number; y: number } | null; // (set by loadGame)
-view.target = tut ? { x: tut.x + 100, y: tut.y } : loadedTown ? { ...loadedTown } : mode === 'region' || mode === 'online' || mapId() === 'nyc' ? { ...DOWNTOWN } : mode === 'model' ? { ...(modelAt ?? MODEL_CITY) } : { x: 40, y: 0 };
-if (tut) new Tutorial(world, view);
+view.target = loadedTown ? { ...loadedTown } : mode === 'region' || mode === 'online' || mapId() === 'nyc' ? { ...DOWNTOWN } : mode === 'model' ? { ...(modelAt ?? MODEL_CITY) } : { x: 40, y: 0 };
+// (playing alone for the first time in this browser: the quick tour of roads, zones and buildings; How to play has it again)
+if (mode !== 'online') FirstSteps.once('solo', 1500);
+document.getElementById('tourBtn')?.addEventListener('click', () => { document.getElementById('help')?.classList.remove('open'); new FirstSteps('solo'); });
 view.zoom = slot ? 600 : 330;
 // Back where you were looking: the camera is remembered in this browser for the online region and for each saved city
 // (and, playing alone, for the city this tab goes back to on a refresh).
@@ -913,6 +936,7 @@ if (camKey) {
   } catch { /* nothing remembered, or storage is off */ }
   let last = '';
   const remember = () => {
+    if (view.street) return; // (Street View: the map is remembered as it was)
     const now = JSON.stringify({ x: Math.round(view.target.x), y: Math.round(view.target.y), zoom: Math.round(view.zoom), yaw: view.yaw, ...(sharedWorld ? { pitch: view.pitch } : {}) });
     if (now === last) return;
     last = now;
@@ -929,7 +953,7 @@ if (!online) {
   const keep = () => {
     if (kept === world.version) return;
     kept = world.version;
-    putSave(RESUME, toSave(world, mode, clockNow())).catch(() => {});
+    putSave(RESUME, toSave(world, mode, clockNow(), lineDays)).catch(() => {});
   };
   keep();
   setInterval(keep, 30_000);
@@ -949,7 +973,7 @@ setTimeout(() => boot.remove(), 600);
 // Online the world is the server's: it is not saved, or exported, in a player's browser.
 hud.saveGame = async (s, name) => {
   if (online) throw new Error('the online region is saved on the server, not in this browser');
-  const slot = s ?? newSlot(), d = toSave(world, mode, clockNow());
+  const slot = s ?? newSlot(), d = toSave(world, mode, clockNow(), lineDays);
   d.name = name;
   await putSave(slot, d);
   hud.current = { slot, name };
@@ -959,7 +983,7 @@ hud.deleteSave = deleteSave;
 hud.suggestName = () => `${(world.scenario && scenarioById(world.scenario.id)?.name) || worldName(mode, mapId())}, day ${Math.floor(clockNow() / 86400) + 1}`;
 hud.exportGame = () => {
   if (online) return;
-  const d = toSave(world, mode, clockNow());
+  const d = toSave(world, mode, clockNow(), lineDays);
   if (hud.current) d.name = hud.current.name;
   const blob = new Blob([JSON.stringify(d)], { type: 'application/json' });
   const a = document.createElement('a');
@@ -1023,15 +1047,36 @@ function drawDistricts(): void {
 
 // ---- transit lines on the map: all of them in the Transit view, and the one picked (in the inspector or the tray) at any time
 let transitLines: THREE.Group | null = null, transitKey = '';
+let linesAt = 0, linesPicked: number | undefined;
+const phoneWidth = matchMedia('(max-width: 720px)');
+/** A line tapped in the list: framed on the map and picked out, with its card (the inspector, or the shared world's place card). */
+const linePanel = new LinePanel((id) => {
+  const r = world.routes.find((x) => x.id === id);
+  if (!r || !r.stops.length) return;
+  const xs = r.stops.map((s) => s.x), ys = r.stops.map((s) => s.y), el = view.renderer.domElement;
+  const aspect = el.clientWidth && el.clientHeight ? el.clientWidth / el.clientHeight : 1.5;
+  const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+  view.target = { x: (x0 + x1) / 2, y: (y0 + y1) / 2 };
+  view.zoom = Math.min(6000, Math.max(180, 0.75 * Math.max(y1 - y0, (x1 - x0) / aspect)));
+  view.updateCamera();
+  view.invalidate();
+  tools.selected = { route: id };
+  tools.selectedAt = r.stops[0];
+  if (hud.lineCard) hud.lineCard(id, r.stops[0]);
+  else { tools.setTool('inspect'); tools.refresh(); }
+  linesAt = 0;
+});
 function drawTransitLines(): void {
   const all = mapView === 'transit', only = tools.selected?.route;
   const width = Math.max(8, view.zoom / 70);
   const key = all || only !== undefined ? `${all}:${only ?? ''}:${world.net.version}:${world.routes.map((r) => `${r.id}/${r.stops.length}/${r.color}`).join()}:${Math.round(width)}` : '';
-  if (all) {
-    const MD = (r: { tram?: boolean; metro?: boolean }) => (r.metro ? 'subway' : r.tram ? 'tram' : 'bus');
-    hud.fieldLegend = world.routes.length
-      ? { title: 'Transit lines', rows: world.routes.map((r) => ({ color: r.color, label: `${r.name} (${MD(r)})`, figure: `${ridesPerDay(hud.lineRides.get(r.id))} rides/day` })), note: 'Click a line\'s stop to pick it out.' }
-      : { title: 'Transit lines', rows: [], note: 'No lines yet: open Transit in the dock to start a bus route, a tram line or a subway.' };
+  // (the list of lines, every half second: its figures change no faster than the sim sends them)
+  const now = performance.now();
+  // (on a phone, a tool in hand has the bottom of the screen for its own buttons)
+  if (!all || (tools.tool !== 'inspect' && phoneWidth.matches)) linePanel.update(null);
+  else if (now - linesAt > 500 || only !== linesPicked) {
+    linesAt = now; linesPicked = only;
+    linePanel.update(lineStats(world.routes, hud.lineRides, !online && !world.economy.unlimited), only);
   }
   if (key === transitKey) return;
   transitKey = key;
@@ -1063,6 +1108,7 @@ function frame(now: number) {
   const fading = fadeMute(now - last), turning = view.animate(now - last) || fading, dt = now - last;
   frameTimes[frameAt++ % frameTimes.length] = dt;
   drawZones(tools.tool === 'zone' || hud.zoneView);
+  drawBuilders();
   drawTransitLines();
   drawDistricts();
   followCamera(now - last);
@@ -1072,12 +1118,13 @@ function frame(now: number) {
   const moving = cars.tick(now);
   for (const f of fleets) if (f !== cars) f.tick(now);
   vehicleLod = vehicleLevel(ez, vehicleLod); // from far away wheels, then cabins, then whole cars are smaller than a pixel
+  closeLod = closeUpLevel(ez, closeLod); // (close up, cars are cars, and in the street at every graphics level: Low's plain boxes are for the map)
   const carsShown = vehicleLod < 3;
   for (const f of fleets) {
-    f.setDetail(low ? 2 : Math.min(2, vehicleLod));
+    f.setDetail(closeLod === 0 && (!low || view.street) ? 0 : low ? 3 : Math.min(2, vehicleLod) + 1);
     if (f.mesh.visible !== carsShown) { f.mesh.visible = f.shadow.visible = carsShown; view.invalidate(); }
   }
-  buildingLod = buildingLevel(ez, buildingLod);
+  buildingLod = buildingLevel(ez / PHONE_BUILDING_REACH, buildingLod);
   if (lots.lod(buildingLod)) view.invalidate();
   if (lots.pumpLod(3)) view.invalidate();
   view.setResolutionLevel(resolutionLevel(ez, view.resLevel));
@@ -1085,9 +1132,10 @@ function frame(now: number) {
   drawPlots();
   if (waterMesh.frame(view)) view.invalidate(); // builds the water tiles coming into view, or shows the whole map's from far away
   const far = view.metresPerPixel / detailK > 5; // (lane lines and ground shadows are under a pixel: fewer draws over a big map)
-  if (roads.far(far || low) || lots.far(far || low)) view.invalidate(); // (Low: no lane lines, as from far away)
+  if (roads.far(far, far || low) || lots.far(far, far || low)) view.invalidate(); // (Low: no ground shadows, but the lane lines stay close up)
   if (LAZY && nearView()) view.invalidate();
   if (roads.pump(4) || lots.pump(4)) view.invalidate();
+  trees.cheap = low && !view.streetSpare; // (Low's one-shape trees, unless a phone has shown in the street that it can afford more)
   if (trees.frame({ metresPerPixel: view.metresPerPixel / detailK, groundBounds: () => view.groundBounds() })) view.invalidate(); // plants the tiles coming into view and picks the detail for this zoom
   if (daylight.update(clockNow(), view.post.uniforms, view.renderer)) view.invalidate();
   if (SHADOW.uLight.value.distanceToSquared(sunAt) > 1e-5) { sunAt.copy(SHADOW.uLight.value); roads.sun(sunAt); lots.sun(sunAt); } // (the shadows' bounds follow the sun)
@@ -1103,6 +1151,7 @@ function frame(now: number) {
   const carsDue = moving && carsShown && now >= carsAt - 2; // (cars too far out to draw don't call for a picture at all)
   if (view.frame(carsDue || wrecking || building || turning)) {
     frames++;
+    view.streetPace(dt);
     if (carsDue) carsAt = Math.max(carsAt + 1000 / 60, now - 1000 / 60);
   }
   mainMs = mainMs * 0.95 + (performance.now() - t0) * 0.05;

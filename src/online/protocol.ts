@@ -10,6 +10,7 @@ import type { RegionBooks, RegionSummary } from '../world/living';
 import type { GoalsView } from '../world/goals';
 import type { Deal } from '../world/growth';
 import type { Plots } from '../world/plots';
+import type { Mode } from '../world/trams';
 import type { Flow } from '../world/treasury';
 import type { Stamp } from '../world/water';
 import type { BusRoute } from '../world/world';
@@ -17,6 +18,8 @@ import type { Command } from './commands';
 import type { MapId, MapRecord } from '../world/maps';
 import type { OutlinesData } from '../world/outlines';
 import type { NetDelta } from './interest';
+import type { PlayerStat } from './playerStats';
+import type { PhotoCamera, PhotoMeta } from './photos';
 
 /** Messages between a player's browser and the server (JSON, except car positions, which are binary). */
 export type ToServer =
@@ -33,13 +36,19 @@ export type ToServer =
   /** The road network did not come out as the server's after its changes were applied (netCheck): send it whole. */
   | { type: 'resync' }
   /** The shared world: report what is at a spot to City Hall (the Report button on a place card). */
-  | { type: 'report'; x: number; y: number; note: string }
-  /** The shared world: who made what is at a spot, and when (a place card). */
-  | { type: 'place'; x: number; y: number }
+  | { type: 'report'; x: number; y: number; note: string; /** a photo (photos.ts) being reported */ photo?: string }
+  /** The shared world: post a photo (photos.ts): the picture as base64 JPEG, its size, where the camera was, a caption. */
+  | { type: 'photo'; jpg: string; w: number; h: number; cam: PhotoCamera; caption?: string }
+  /** Take down one of my photos. */
+  | { type: 'photoDelete'; id: string }
+  /** The shared world: who made what is at a spot, and when (a place card); `line`: that line's card, wherever it is. */
+  | { type: 'place'; x: number; y: number; line?: number }
   /** The shared world: players whose names hold this text, and where they built (search). */
   | { type: 'find'; q: string }
   /** The shared world: what the middle of the map is (the search bar, while not searching). */
-  | { type: 'where'; x: number; y: number };
+  | { type: 'where'; x: number; y: number }
+  /** The shared world: every player's figures (the side menu's Player stats, asked for every few seconds while it is open). */
+  | { type: 'stats' };
 
 export type FromServer =
   /**
@@ -56,6 +65,8 @@ export type FromServer =
       /** Is any of it the sea (whose shores are beaches)? Without this, every riverbank and lake shore would be a beach. */ sea: boolean }
   /** The city asked for (?shard=) isn't on this server. */
   | { type: 'nocity' }
+  /** Who is a guest (for previewing what a signed-in player may clear): `all` on joining, then those who came (`add`) or made an account (`remove`). */
+  | { type: 'guests'; all?: string[]; add?: string[]; remove?: string[] }
   /** Banned from the shared world by City Hall. */
   | { type: 'banned'; why: string }
   /** The energy bar: points now, the most it holds, and milliseconds until the next point (sent when it changes). */
@@ -66,6 +77,10 @@ export type FromServer =
   | { type: 'found'; q: string; players: FoundPlayer[] }
   /** What is at (x, y), for the search bar: the area's name, and who built most of it ('' for the map's own). */
   | { type: 'where'; x: number; y: number; label: string; by: string }
+  /** The Photos layer's pins (photos.ts): all of them on joining, then the ones posted (`add`) and taken down (`remove`). */
+  | { type: 'photos'; all?: PhotoMeta[]; add?: PhotoMeta[]; remove?: string[] }
+  /** What each player has made (playerStats.ts), and which of them is this player. */
+  | { type: 'stats'; you: string; rows: PlayerStat[] }
   /**
    * Who is building now (the last ten minutes): how many players, how many of them near this player's view, and
    * the busiest spot with its busiest builder (sent when it changes).
@@ -95,7 +110,7 @@ export type FromServer =
   | { type: 'result'; ok: boolean; text: string }
   | { type: 'news'; text: string }
   | { type: 'players'; players: PlayerInfo[] }
-  | { type: 'tick'; stats: SimStats; approval: number; mood: Mood; demand: { r: number; c: number; o: number; i: number }; influence: number; lights: number[]; money: Money; /** (only when they have changed) */ books?: RegionBooks }
+  | { type: 'tick'; stats: SimStats; approval: number; mood: Mood; demand: { r: number; c: number; o: number; i: number }; /** How tall downtown builds (see setTowerScale): the Build menu's previews are drawn at it. */ towerScale?: number; influence: number; lights: number[]; money: Money; /** (only when they have changed) */ books?: RegionBooks }
   /** The corporate offers open to this player (sent when they change). */
   | { type: 'deals'; deals: Deal[] }
   /** This player's town: its tier, what the next one needs, and the residents' request (hourly, and when it changes). */
@@ -121,19 +136,34 @@ export type FromServer =
   /** With the edges: cars parked at the buildings in view that have spaces, as [id, used] pairs (the building inspector). */
   | { type: 'parked'; parked: number[] }
   /** With the edges: rides on every bus, tram and subway line, as [route id, rides on the last whole day (-1: none yet), rides today] triples. */
-  | { type: 'rides'; rides: number[] }
+  | { type: 'rides'; rides: number[];
+      /** And for the same lines in the same order, [rides the whole day before the last (-1: none), people on board now, waiting at its stops now] triples (absent from an older server). */
+      more?: number[];
+      /** And people on board each line in its busiest hour, same order (absent from an older server: see TrafficSim.lineBusiest). */
+      busy?: number[] }
   /** Once a game hour: every home's income band and desirability, as [id, band, desirability] triples. */
   | { type: 'homes'; homes: number[] }
   | ({ type: 'region' } & RegionSummary);
 
 /** A place card: what stands at a spot in the shared world, who made it and when (ms since 1970), and the last edits near it. */
 export interface PlaceInfo {
-  what: string; kind: 'building' | 'road' | 'ground';
+  what: string; kind: 'building' | 'road' | 'line' | 'ground';
   by?: string; made?: number; mine?: boolean;
+  /** May this player bulldoze it? Their own, or (signed in) a guest's. */
+  bulldoze?: boolean;
+  /** It was made by a guest. */
+  guest?: boolean;
+  /** A building its owner has named (`what` is that name): what it would be called otherwise. */
+  usual?: string;
   /** The road's name or type, its lanes, and how busy it is (cars on it now). */
   detail?: string;
   history: { name: string; t: string; at: number }[];
+  /** A transit line (a stop or a vehicle of it was tapped): its card's numbers, and whether this player may change it. */
+  line?: LineInfo;
 }
+
+/** A line's place card: what it is, how many stops and vehicles, and (`edit`) whether this player may change it, or why not. */
+export interface LineInfo { id: number; name: string; color: string; mode: Mode; stops: number; vehicles: number; max: number; edit: boolean; why?: string }
 
 /**
  * A player found by name: how much they made, and where, as the squares of the map (FOUND_CELL metres a side,

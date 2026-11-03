@@ -1,9 +1,10 @@
 import { bez, closest, cubicLength, tangent, type Cubic, type V2 } from '../net/geometry';
 import { BRIDGES, type BridgeChoice, type BridgeStyle } from '../net/bridges';
 import { hasAccess, ROAD_TYPES, stackError, type RoadTypeId } from '../net/roadTypes';
+import { joinsRoads } from '../net/tieEnds';
 import { stackBlocked } from '../world/stackLinks';
-import { blocked, type BuildingKind, centreOf, isTerminal, isUtility, KINDS } from '../world/buildings';
-import { bridgeCost, fmt, RATES, roadCost, tunnelCost } from '../world/economy';
+import { blocked, type BuildingKind, centreOf, handPlacedInWay, isTerminal, isUtility, KINDS } from '../world/buildings';
+import { bridgeCost, fmt, roadCost, tunnelCost } from '../world/economy';
 import { INTERCHANGES, type InterchangeKind, type Plan } from '../world/interchange';
 import { planConnection } from '../world/autoInterchange';
 import { MAX_LEVEL } from '../config';
@@ -18,6 +19,7 @@ import { Districts, POLICIES, type PolicyId } from '../world/districts';
 import type { World } from '../world/world';
 import { modelName, sizeCost, SIZES, sizesOf, type SizeId } from '../world/sizes';
 import { applyShared } from './shared';
+import type { JunctionStyle, RampChoice } from './junctions';
 import { isCommercial, setZone, zoneable, zoneNote, zoneOf, ZONES, zoneStretch, type ZoneId } from '../world/zoning';
 
 /**
@@ -28,14 +30,15 @@ import { isCommercial, setZone, zoneable, zoneNote, zoneOf, ZONES, zoneStretch, 
 export type Command =
   | { t: 'claim'; plot: number }
   | { t: 'unclaim'; plot: number }
-  | { t: 'road'; c: Cubic; type: RoadTypeId; level: number; bridge: BridgeChoice; /** one-way: a highway's single carriageway, any other road all its lanes one way */ single?: boolean; /** a stacked road: 2 or 3 decks (see World.addStacked) */ decks?: number }
+  | { t: 'road'; c: Cubic; type: RoadTypeId; level: number; bridge: BridgeChoice; /** one-way: a highway's single carriageway, any other road all its lanes one way */ single?: boolean; /** a stacked road: 2 or 3 decks (see World.addStacked) */ decks?: number;
+    /** The shared world: the rest of a long stroke, end to end after `c`, built with it as one edit (one undo step: shared.ts) */ then?: Cubic[];
+    /** The shared world, a highway: ramps where it crosses roads and highways, or bridge only (online/junctions.ts) */ ramps?: RampChoice }
   | { t: 'bulldoze'; p: V2 }
   | { t: 'zone'; p: V2; zone: ZoneId | null }
   | { t: 'place'; kind: BuildingKind; p: V2; seed?: number; size?: SizeId }
   | { t: 'subdivide'; p: V2 }
   | { t: 'lanes'; p: V2; d: 1 | -1 }
   | { t: 'oneway'; p: V2 }
-  | { t: 'control'; p: V2; control: 'signal' | 'priority' | 'stop' }
   | { t: 'roundabout'; p: V2; lanes?: 1 | 2 }
   | { t: 'interchange'; kind: InterchangeKind; p: V2; flip: boolean; scale: number; lanes?: 1 | 2 }
   /** Ramps worked out between the roads at these points (an experiment: world/autoInterchange.ts). */
@@ -47,9 +50,9 @@ export type Command =
   | { t: 'restyle'; seg: number; style: BridgeStyle }
   | { t: 'deal'; id: number; act: 'accept' | 'decline' }
   | { t: 'terrain'; p: V2; r: number; fill: boolean }
-  | { t: 'hill'; p: V2; r: number; raise: boolean }
+  | { t: 'hill'; p: V2; r: number; raise: boolean; k?: number }
   /** Plant foliage over a disc, or clear it. */
-  | { t: 'foliage'; p: V2; r: number; kind: FoliageKind | 'clear' }
+  | { t: 'foliage'; p: V2; r: number; kind: FoliageKind | 'clear'; k?: number }
   | { t: 'district'; act: 'new' }
   | { t: 'district'; act: 'paint'; id: number | null; p: V2; r: number }
   | { t: 'district'; act: 'policy'; id: number; policy: PolicyId }
@@ -57,13 +60,27 @@ export type Command =
   /** Pass on the residents' current request. */
   | { t: 'skip' }
   /** The shared world: a blueprint of roads, zoning and parks, built all at once over what stands there (blueprint.ts). */
-  | { t: 'blueprint'; items: Command[] };
+  | { t: 'blueprint'; items: Command[] }
+  /** The shared world: ramps at the highway junction nearest p, of this style, or none (online/junctions.ts). */
+  | { t: 'junction'; p: V2; style: JunctionStyle; lanes?: 1 | 2 }
+  /** The shared world: give the building you made at p a name of your own ('' for its usual name again). */
+  | { t: 'rename'; p: V2; name: string }
+  /**
+   * The shared world: a run of terrain-brush dabs, one stroke (or part of one) sent together (shared.ts SCULPT).
+   * `h` is the height Flatten levels to, taken where the stroke began; `k` how hard the brush works (world/brush.ts).
+   */
+  | { t: 'sculpt'; mode: SculptMode; r: number; pts: V2[]; h?: number; k?: number }
+  /** The shared world: a run of planting (or clearing) dabs, sent as a terrain stroke is; `k` is how thickly. */
+  | { t: 'plants'; kind: FoliageKind | 'clear'; r: number; pts: V2[]; k?: number };
+
+/** The shared world's terrain brushes: hills raised, lowered, flattened and smoothed, and land filled or dug into water. */
+export type SculptMode = 'raise' | 'lower' | 'flatten' | 'smooth' | 'fill' | 'dig';
 
 /**
  * What came of a command. `undo` takes it back and returns the money (or says
  * why it no longer can); it is called for the same player, a little later.
  */
-export type Result = { ok: true; text: string; undo?: () => string | null; terrain?: true; hills?: true; foliage?: true } | { ok: false; text: string };
+export type Result = { ok: true; text: string; undo?: () => string | null; terrain?: true; hills?: true; foliage?: true; /** buildings changed in a way their ids don't show: players need them again */ resend?: number[] } | { ok: false; text: string };
 const no = (text: string): Result => ({ ok: false, text });
 const yes = (text: string, undo?: () => string | null): Result => ({ ok: true, text, undo });
 
@@ -128,10 +145,12 @@ export function applyCommand(w: World, cmd: Command): Result {
     case 'road': {
       const t = known(ROAD_TYPES, cmd.type) ? ROAD_TYPES[cmd.type] : undefined;
       if (!t || t.hidden) return no('No such road.');
+      if (cmd.then !== undefined) return no('Send a long road as a road for each piece.'); // (a stroke of pieces is the shared world's: shared.ts)
       if (cmd.bridge !== 'auto' && !known(BRIDGES, cmd.bridge)) return no('No such bridge.');
       if (![cmd.c?.p0, cmd.c?.p1, cmd.c?.p2, cmd.c?.p3].every(finite)) return no('That road could not be built there.');
       const len = cubicLength(cmd.c);
-      if (!(len >= MIN_ROAD && len < 3000)) return no(len < MIN_ROAD ? `Too short: a road has to be at least ${MIN_ROAD} m long` : 'Too long: build it in pieces of under 3 km');
+      // (shorter only to close a gap between two roads)
+      if (!((len >= MIN_ROAD || joinsRoads(net, cmd.c)) && len < 3000)) return no(len < MIN_ROAD ? `Too short: a road has to be at least ${MIN_ROAD} m long` : 'Too long: build it in pieces of under 3 km');
       const level = Math.max(-1, Math.min(MAX_LEVEL, cmd.level | 0));
       const hill = w.hillError(cmd.c, level);
       if (hill) return no(hill);
@@ -154,6 +173,8 @@ export function applyCommand(w: World, cmd: Command): Result {
       const inWay = decks > 1 ? stackBlocked(victims.length) : null;
       if (inWay) return no(inWay);
       if (victims.some((b) => !plots.owns(centreOf(b)))) return no('That road would knock down a building on land you do not hold.');
+      const kept = handPlacedInWay(victims);
+      if (kept) return no(kept);
       const cost = (level < 0 ? roadCost(cmd.c, cmd.type, 0, undefined, single) * share + tunnelCost(cmd.c, cmd.type) * half : shares.reduce((m, x, k) => m + roadCost(cmd.c, cmd.type, level + k, undefined, single) * x, 0) + bridgeCost(cmd.c, cmd.type, undefined, cmd.bridge) * half) + w.buyoutCost(victims);
       const money = short(cost);
       if (money) return no(money);
@@ -262,6 +283,7 @@ export function applyCommand(w: World, cmd: Command): Result {
         ? null : 'In the suburbs, only small shops go on streets. Big stores, fast food and gas need avenues and stroads.';
       const err = plots.landError(centre) ?? (zone ? plots.zoneError(centre, zone, road, w.zoningRules) : null) ?? small ?? short(cost) ?? plots.downtownFee(centre);
       if (err) return no(err);
+      plan.b.handPlaced = true;
       w.place(plan.b);
       plots.cash -= cost;
       const b = plan.b;
@@ -318,24 +340,6 @@ export function applyCommand(w: World, cmd: Command): Result {
       if ('error' in r) return no(r.error);
       return yes(r.text, r.undo);
     }
-    case 'control': {
-      const j = w.junctionAt(cmd.p);
-      if (!j) return no('Click a junction where three or more roads meet');
-      if (net.segsAt(j.id).some((s) => s.type === 'ring')) return no('Roundabouts run themselves: entering traffic yields');
-      const cost = cmd.control === 'signal' && j.control !== 'signal' ? RATES.signals : 0;
-      const err = (plots.shared(j) ? null : plots.landError(j)) ?? short(cost);
-      if (err) return no(err);
-      const was = j.control;
-      w.setControl(j.id, cmd.control === 'stop' ? 'yield' : cmd.control);
-      plots.cash -= cost;
-      return yes(cmd.control === 'signal' ? `Traffic lights installed${price(cost)}.` : cmd.control === 'priority' ? 'Priority set: the bigger road goes first.' : 'All-way stop: everyone stops, then takes turns.', () => {
-        if (net.nodes.get(j.id) !== j) return 'That junction has been changed since.';
-        j.control = was;
-        net.version++;
-        plots.cash += cost;
-        return null;
-      });
-    }
     case 'roundabout': {
       const j = w.junctionAt(cmd.p);
       if (!j) return no('Click a junction where three or more roads meet');
@@ -369,7 +373,7 @@ export function applyCommand(w: World, cmd: Command): Result {
       if (influence > plots.influence) return no(`Ramps on land you do not hold take influence: ${influence} for these (${INFLUENCE.connector} per 100 m, ${INFLUENCE.through} over another player's plot); you have ${Math.floor(plots.influence)}.`);
       const cost = w.interchangePrice(plan);
       if (cost.victims.some((b) => !plots.owns(centreOf(b)))) return no('That would knock down a building on land you do not hold.');
-      const err = short(cost.build + cost.buyouts) ?? plots.downtownFee(X);
+      const err = handPlacedInWay(cost.victims) ?? short(cost.build + cost.buyouts) ?? plots.downtownFee(X);
       if (err) return no(err);
       const before = new Set(net.segs.keys());
       // (a template replaces the ramps already at its crossing, but only on your own land: elsewhere they may be somebody else's)
@@ -486,12 +490,12 @@ export function applyCommand(w: World, cmd: Command): Result {
     case 'hill': {
       const r = Number(cmd.r) || 0, raise = !!cmd.raise;
       if (!finite(cmd.p)) return no('Click the ground.');
-      const plan = w.hillPlan(cmd.p, r, raise);
+      const plan = w.hillPlan(cmd.p, r, raise, cmd.k);
       if ('error' in plan) return no(plan.error);
       const rim = [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1], [0.7, 0.7], [-0.7, 0.7], [0.7, -0.7], [-0.7, -0.7]].map(([a, b]) => ({ x: cmd.p.x + a * r, y: cmd.p.y + b * r }));
       const err = rim.map((q) => plots.landError(q)).find((e) => e) ?? short(plan.cost) ?? plots.downtownFee(cmd.p);
       if (err) return no(err);
-      const s = w.shapeHill(cmd.p, r, raise);
+      const s = w.shapeHill(cmd.p, r, raise, cmd.k);
       plots.cash -= plan.cost;
       return { ok: true, terrain: true, hills: true, text: '', undo: () => {
         if (!hillStamps().includes(s)) return 'That has been changed since.';
@@ -504,12 +508,12 @@ export function applyCommand(w: World, cmd: Command): Result {
       const r = Number(cmd.r) || 0, kind = cmd.kind;
       if (!finite(cmd.p)) return no('Click the ground.');
       if (!isFoliageKind(kind)) return no('Pick what to plant.');
-      const plan = w.foliagePlan(cmd.p, r, kind);
+      const plan = w.foliagePlan(cmd.p, r, kind, cmd.k);
       if ('error' in plan) return no(plan.error);
       const rim = [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1], [0.7, 0.7], [-0.7, 0.7], [0.7, -0.7], [-0.7, -0.7]].map(([a, b]) => ({ x: cmd.p.x + a * r, y: cmd.p.y + b * r }));
       const err = rim.map((q) => plots.landError(q)).find((e) => e) ?? short(plan.cost);
       if (err) return no(err);
-      const s = w.plantFoliage(cmd.p, r, kind);
+      const s = w.plantFoliage(cmd.p, r, kind, cmd.k);
       plots.cash -= plan.cost;
       return { ok: true, terrain: true, foliage: true, text: '', undo: () => {
         if (!removeFoliage(s)) return 'That has been changed since.';

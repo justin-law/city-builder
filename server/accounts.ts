@@ -25,7 +25,7 @@ interface Account {
   /** Banned from the shared world: when, and why (City Hall). */
   banned?: { at: number; why: string };
 }
-interface Stored { accounts: Account[]; sessions: [tokenHash: string, id: string, expires: number][] }
+interface Stored { accounts: Account[]; sessions: [tokenHash: string, id: string, expires: number][]; forgotten?: string[] }
 
 const SESSION_MS = 90 * 86400 * 1000;
 /** A guest unused for this long is forgotten (its builds stay). */
@@ -40,6 +40,8 @@ export class Accounts {
   private byName = new Map<string, Account>();
   private byId = new Map<string, Account>();
   private sessions = new Map<string, { id: string; expires: number }>();
+  /** The ids of guests forgotten: what they built stays on the map, and is still a guest's. */
+  private forgotten = new Set<string>();
   /** Recent tries per address, to slow down password guessing. */
   private tries = new Map<string, { n: number; since: number }>();
   private dirty: ReturnType<typeof setTimeout> | undefined;
@@ -49,6 +51,7 @@ export class Accounts {
     const d = JSON.parse(fs.readFileSync(file, 'utf8')) as Stored;
     for (const a of d.accounts) { this.byName.set(a.name.toLowerCase(), a); this.byId.set(a.id, a); }
     for (const [h, id, expires] of d.sessions) if (expires > Date.now()) this.sessions.set(h, { id, expires });
+    this.forgotten = new Set(d.forgotten);
     this.forgetGuests();
   }
 
@@ -63,7 +66,7 @@ export class Accounts {
   private save(): void {
     clearTimeout(this.dirty);
     this.dirty = undefined;
-    const d: Stored = { accounts: [...this.byId.values()], sessions: [...this.sessions].map(([h, s]) => [h, s.id, s.expires]) };
+    const d: Stored = { accounts: [...this.byId.values()], sessions: [...this.sessions].map(([h, s]) => [h, s.id, s.expires]), forgotten: [...this.forgotten] };
     fs.writeFileSync(this.file + '.tmp', JSON.stringify(d));
     fs.renameSync(this.file + '.tmp', this.file);
   }
@@ -174,8 +177,10 @@ export class Accounts {
     return this.byId.get(id)?.name;
   }
 
+  /** Is this id a guest's, now or once forgotten? (So what a forgotten guest built can still be cleared.) */
   isGuest(id: string): boolean {
-    return !!this.byId.get(id)?.guest;
+    const a = this.byId.get(id);
+    return a ? !!a.guest : this.forgotten.has(id);
   }
 
   /** Forget guests nobody has used for GUEST_DAYS (and their sessions). Returns how many. */
@@ -183,7 +188,7 @@ export class Accounts {
     let n = 0;
     for (const a of [...this.byId.values()]) {
       if (!a.guest || a.banned || now - (a.seen ?? a.created) < GUEST_DAYS * 86400_000) continue;
-      this.byId.delete(a.id); this.byName.delete(a.name.toLowerCase()); n++;
+      this.byId.delete(a.id); this.byName.delete(a.name.toLowerCase()); this.forgotten.add(a.id); n++;
     }
     if (n) {
       for (const [h, s] of this.sessions) if (!this.byId.has(s.id)) this.sessions.delete(h);

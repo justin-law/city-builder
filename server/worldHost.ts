@@ -46,13 +46,15 @@ import type { NetSnapshot } from '../src/net/network';
 import { centreOf, type Building, type BuildingKind } from '../src/world/buildings';
 import { ZONING_RULES } from '../src/world/rules';
 import { ONLINE_UNLOCKS } from '../src/world/unlocks';
-import { ownsBuilding } from '../src/online/shared';
+import { buildingOwner, DabBudget, lineAt, lineInfo, markHandPlaced, mayClear, ownsBuilding } from '../src/online/shared';
+import { playerStats, topStats, type PlayerStat } from '../src/online/playerStats';
+import { Photos } from './photos';
 import { serverLog } from './admin';
 import type { Accounts } from './accounts';
 import { madeBy, madeWhere, rollbackArea, undoPlayer, type Cleanup } from '../src/online/rollback';
 import { drawingSuspect } from '../src/online/moderation';
 import { Moderation } from './moderation';
-import { KINDS } from '../src/world/buildings';
+import { KINDS, towerScaleNow } from '../src/world/buildings';
 import { FOUND_CELL, type FoundPlayer, type PlaceInfo } from '../src/online/protocol';
 import type { Command } from '../src/online/commands';
 
@@ -93,6 +95,9 @@ export interface HostOptions {
   moderation: Moderation;
   /** Energy taken for a command that failed, or for an edit since undone: give it back. */
   refund(id: string, energy: number): void;
+  /** What the accounts say about a player: the front's to know. */
+  isGuest(id: string): boolean;
+  isBanned(id: string): boolean;
 }
 
 export type WorldHost = ReturnType<typeof createWorldHost>;
@@ -109,8 +114,9 @@ interface Client {
   bytes: number;
   /** A guest. */
   guest: boolean;
-  /** When this player last searched for players (a limit). */
+  /** When this player last searched for players (a limit), and last asked for the player stats. */
   foundAt: number;
+  statsAt?: number;
 }
 
 export function createWorldHost(o: HostOptions) {
@@ -164,7 +170,7 @@ export function createWorldHost(o: HostOptions) {
   if (mapId() === 'region' && world.downtownDesign < DOWNTOWN_DESIGN) {
     const before = world.buildings.size;
     if (rebuildDowntown(world)) console.log(`Rebuilt downtown to design ${DOWNTOWN_DESIGN}: ${before} buildings before, ${world.buildings.size} now`);
-    else console.log('Downtown left as it is: a player holds land inside it.');
+    else console.log('Downtown left as it is: a player holds land inside it, or placed a building there by hand.');
   }
   // A New York saved with Manhattan street by street gets the first, lighter Manhattan back, once (land players hold is left as it is).
   {
@@ -176,11 +182,20 @@ export function createWorldHost(o: HostOptions) {
     const n = addMissingServices(world);
     if (n) console.log(`Added ${n} sewage works and schools the region was saved without`);
   }
+  // A world saved before buildings placed by hand were marked so: mark them (they stand until bulldozed).
+  {
+    const n = markHandPlaced(world);
+    if (n) console.log(`Marked ${n} buildings placed by hand before they were marked so`);
+  }
   const plots = world.plots!;
   plots.sharedWorld = SHARED;
+  world.growth.boom = SHARED; // the shared world is a sandbox: every zone is wanted, all the time
+  plots.isGuest = o.isGuest;
   const treasury = new Treasury(world);
   fs.mkdirSync(DATA, { recursive: true });
   const moderation = o.moderation;
+  /** The shared world's photos (photos.ts): pinned where they were taken, on everyone's Photos layer. */
+  const photos = new Photos(DATA);
   // Worlds saved before roads were cut at plot borders: cut them now, and clear zoning that had spilled
   // onto frontage nobody holds (a long shared avenue used to be zoned as one piece). Not in the shared world,
   // where nobody holds land and all zoning is wanted.
@@ -192,6 +207,8 @@ export function createWorldHost(o: HostOptions) {
   world.onChange = () => { changed = true; };
   world.commit();
   if (startClock !== null) sim.gameTime = startClock;
+  // (each line's rides a day, as they stood: the Transit view's figures carry on across a restart instead of starting from 0)
+  if (saved?.save.lineDays) sim.restoreLineDays(saved.save.lineDays);
 
   /** The world on disk is no longer this one (see the admin action move-to-nyc): stop the clock and never save over it. */
   let frozen = false;
@@ -199,7 +216,7 @@ export function createWorldHost(o: HostOptions) {
     if (frozen) return;
     fs.mkdirSync(DATA, { recursive: true });
     const tmp = FILE + '.tmp';
-    fs.writeFileSync(tmp, JSON.stringify({ save: toSave(world, 'region', sim.gameTime), players: [...names], seen: [...seen] }));
+    fs.writeFileSync(tmp, JSON.stringify({ save: toSave(world, 'region', sim.gameTime, sim.lineDays()), players: [...names], seen: [...seen] }));
     fs.renameSync(tmp, FILE);
     savedAt = Date.now();
   }
@@ -208,7 +225,9 @@ export function createWorldHost(o: HostOptions) {
   setInterval(() => { save(); backups.take('daily'); }, 24 * 3600 * 1000);
 
   /** Each player's last few edits that can still be taken back (kept until the server restarts). */
-  const undos = new Map<string, { at: number; undo: () => string | null; terrain?: boolean; hills?: boolean; foliage?: boolean; energy?: number }[]>();
+  /** The terrain brushes' allowance, per player (shared.ts SCULPT.perMinute). */
+  const dabs = new DabBudget();
+  const undos = new Map<string, { at: number; undo: () => string | null; terrain?: boolean; hills?: boolean; foliage?: boolean; energy?: number; /** buildings renamed or credited (see resend) */ resend?: number[] }[]>();
   const UNDO_KEEP = 20, UNDO_MS = 10 * 60 * 1000;
   const clients = new Set<Client>();
   /** Bytes sent since the server started, by kind (text is counted before it is compressed on the wire): for the admin page. */
@@ -220,6 +239,20 @@ export function createWorldHost(o: HostOptions) {
     for (const c of clients) { if (c.ws.readyState !== c.ws.OPEN) continue; sent.text += s.length; c.bytes += s.length; c.ws.send(s); }
   };
   const online = () => new Set([...clients].map((c) => c.id));
+
+  /** The guests a player joining needs to know of: those who have made something, and those here now (who may yet). */
+  function guestsToKnow(): string[] {
+    const ids = new Set<string>();
+    for (const c of clients) ids.add(c.id);
+    for (const b of world.buildings.values()) if (b.owner) ids.add(b.owner);
+    for (const r of world.routes) if (r.owner) ids.add(r.owner);
+    for (const s of world.net.segs.values()) {
+      if (s.owner) ids.add(s.owner);
+      if (s.zoneBy?.r) ids.add(s.zoneBy.r[0]);
+      if (s.zoneBy?.l) ids.add(s.zoneBy.l[0]);
+    }
+    return [...ids].filter((id) => o.isGuest(id));
+  }
 
   /** The mayors worth listing: those here now, and those who hold land (not every guest who ever looked in). */
   function playerList(): PlayerInfo[] {
@@ -316,6 +349,8 @@ export function createWorldHost(o: HostOptions) {
     const razed = remove.filter((id) => !world.buildings.has(id));
     send(c, { type: 'world', full, netVersion: world.net.version, add, remove, top, razed, routes: world.routes, districts: world.districts.save(), ...roads, ...(land ? { plots: plots.save() } : {}) });
   }
+  /** Buildings changed in a way their ids don't show (renamed, credited): send them again to everyone who has them. */
+  function resend(ids: number[]): void { for (const c of clients) for (const id of ids) c.known.delete(id); }
   /** Goes up whenever the roads, their zoning or their junctions change; the changes that made each revision are kept a while. */
   let netRev = 0, netIndex: NetIndex = { nodes: new Map(), segs: new Map() }, netCheckNow = 0;
   const netDeltas = new Map<number, NetDelta>();
@@ -570,10 +605,13 @@ export function createWorldHost(o: HostOptions) {
       const occ = occupancies(sim);
       // (rides per day on every line, as [route id, last whole day, today] triples: the transit inspector and the Transit view)
       const rides = sim.lineIds().flatMap((id, k) => [id, sim.lineRidesDay[k], sim.lineRidesToday[k]]);
+      // (and how each is doing: the day before, people on board and waiting now: the Transit view's list of lines)
+      const loads = sim.lineLoads(), more = sim.lineIds().flatMap((_, k) => [sim.lineRidesPrev[k], loads.onBoard[k], loads.waiting[k]]);
+      const busy = Array.from(sim.lineBusiest(), (n) => Math.round(n)); // (and on board in each one's busiest hour)
       for (const c of clients) {
         if (!c.view) continue;
         send(c, { type: 'parked', parked: parkedIn(sim, occ, c.view) });
-        send(c, { type: 'rides', rides });
+        send(c, { type: 'rides', rides, more, busy });
         if (SEND_ALL) { send(c, { type: 'edges', netVersion: world.net.version, speed, cars, towns, who, load: load.map((n) => Math.round(n)) }); continue; }
         // The road directions in the chunks this player holds; the rest of the world's roads are none of their business.
         const idx: number[] = [];
@@ -600,7 +638,7 @@ export function createWorldHost(o: HostOptions) {
       const booksKey = JSON.stringify(own);
       const fresh = booksSent.get(c) !== booksKey;
       if (fresh) booksSent.set(c, booksKey);
-      send(c, { type: 'tick', stats, approval: world.economy.approval, mood: world.economy.mood(), demand: world.growth.demand, influence: plots.as(c.id).influence, lights, money: { cash: plots.cash, hour: hourly(treasury.flowOf(c.id)) }, ...(fresh ? { books: own } : {}) });
+      send(c, { type: 'tick', stats, approval: world.economy.approval, mood: world.economy.mood(), demand: world.growth.demand, towerScale: towerScaleNow(), influence: plots.as(c.id).influence, lights, money: { cash: plots.cash, hour: hourly(treasury.flowOf(c.id)) }, ...(fresh ? { books: own } : {}) });
     }
   }
   /** The region's books as each player was last sent them. */
@@ -652,6 +690,10 @@ export function createWorldHost(o: HostOptions) {
     return `${what}: ${r.roads} road piece${r.roads === 1 ? '' : 's'}, ${r.buildings} building${r.buildings === 1 ? '' : 's'}, ${r.zones} zoned side${r.zones === 1 ? '' : 's'} and ${r.routes} bus route${r.routes === 1 ? '' : 's'} taken away.`;
   }
   const nameOf = (id: string) => names.get(id) ?? id.slice(0, 8);
+  /** Photos taken down: off everyone's Photos layer. */
+  function photosGone(ids: string[]): void {
+    if (ids.length) for (const c of clients) send(c, { type: 'photos', remove: ids });
+  }
 
   const admin = {
     /** Everything City Hall shows of this world; the bans and the account count are the front's to add. */
@@ -661,7 +703,8 @@ export function createWorldHost(o: HostOptions) {
       const open = moderation.reports.filter((r) => !r.done);
       return {
         shared: SHARED,
-        reports: [...open].reverse().slice(0, 100).map((r) => ({ ...r, suspects: r.suspects.map((s) => ({ ...s, made: madeBy(world, s.who), banned: !!accts.get(s.who)?.banned })) })),
+        photos: photos.all().slice(-40).reverse(),
+        reports: [...open].reverse().slice(0, 100).map((r) => ({ ...r, ...(r.photo ? { photoGone: !photos.get(r.photo) } : {}), suspects: r.suspects.map((s) => ({ ...s, made: madeBy(world, s.who), banned: !!accts.get(s.who)?.banned })) })),
         reportsDone: moderation.reports.filter((r) => r.done).slice(-20).reverse(),
         server: { uptime: process.uptime(), memoryMb: Math.round(process.memoryUsage().rss / 1e6), stepMs: sim.lastStepMs, savedAt, saveVersion: SAVE_VERSION, online: clients.size, sent, locked: !!process.env.ADMIN_KEY },
         world: { ...debugReport(), vehicles: sim.n, segments: world.net.segs.size, terrain: terrainStamps().length },
@@ -708,7 +751,15 @@ export function createWorldHost(o: HostOptions) {
         case 'undo-player': { // everything one account ever made goes
           save();
           const made = backups.take('before-undo');
-          return cleaned(`Undid everything ${nameOf(id)} made (backed up first as ${made})`, undoPlayer(world, id));
+          const pics = photos.removeBy(id);
+          if (pics.length) photosGone(pics);
+          return cleaned(`Undid everything ${nameOf(id)} made (backed up first as ${made})${pics.length ? `, and took down their ${pics.length} photo${pics.length === 1 ? '' : 's'}` : ''}`, undoPlayer(world, id));
+        }
+        case 'photo-delete': { // a photo taken down by City Hall
+          const p = photos.get(String(a.photo ?? ''));
+          if (!p || !photos.remove(p.id)) throw new Error('No such photo.');
+          photosGone([p.id]);
+          return `Took down ${p.name}'s photo${p.caption ? ` "${p.caption}"` : ''}.`;
         }
         case 'rollback': { // everything made round a spot since a time goes, by anyone
           const x = Number(a.x), y = Number(a.y), r = Math.max(20, Math.min(2000, Number(a.r) || 200)), since = Number(a.since);
@@ -784,7 +835,9 @@ export function createWorldHost(o: HostOptions) {
     if ('p' in cmd && cmd.p) return cmd.p;
     if (cmd.t === 'road') return { x: (cmd.c.p0.x + cmd.c.p3.x) / 2, y: (cmd.c.p0.y + cmd.c.p3.y) / 2 };
     if (cmd.t === 'route') return cmd.stops[0] ?? null;
+    if (cmd.t === 'bus') return world.routes.find((r) => r.id === cmd.route)?.stops[0] ?? null;
     if (cmd.t === 'blueprint') return cmd.items[0] ? whereOf(cmd.items[0]) : null;
+    if (cmd.t === 'sculpt') return cmd.pts[0] ?? null;
     return null;
   }
 
@@ -802,9 +855,11 @@ export function createWorldHost(o: HostOptions) {
       if (!b.owner || Math.abs(b.ox - x) > R || Math.abs(b.oy - y) > R) continue;
       count.set(b.owner, (count.get(b.owner) ?? 0) + 1);
     }
-    const top = [...count].sort((a, b) => b[1] - a[1])[0];
-    const district = world.districts.at(x, y)?.name;
     const near = world.net.nearestSeg(p, 60);
+    // (who made what is right there, a building or the street, says it best; else whoever built most round about)
+    const b = world.buildingAt(p), exact = b ? buildingOwner(world, b) : near && near.pt && Math.hypot(near.pt.x - x, near.pt.y - y) < 30 ? near.seg.owner : undefined;
+    const top = exact ? [exact, 1] as const : [...count].sort((a, b) => b[1] - a[1])[0];
+    const district = world.districts.at(x, y)?.name;
     const label = district ?? (Math.hypot(x - DOWNTOWN.x, y - DOWNTOWN.y) < 700 ? 'Downtown' : near ? `On ${ROAD_TYPES[near.seg.type].name === 'Avenue' ? 'an avenue' : `a ${ROAD_TYPES[near.seg.type].name.toLowerCase()}`}` : any ? 'Off the road' : 'Open country');
     return { label, by: top ? nameOf(top[0]) : '' };
   }
@@ -844,6 +899,19 @@ export function createWorldHost(o: HostOptions) {
   }, 5000);
 
   /**
+   * Every player's figures (the side menu's Player stats): counted at most every two seconds, however many are
+   * looking, since it walks the whole map. Players online and the asker are listed whatever their place.
+   */
+  let statsMemo: { at: number; on: string; rows: PlayerStat[] } = { at: 0, on: '', rows: [] };
+  function statsFor(me: string): PlayerStat[] {
+    const on = online(), key = [...on].sort().join(',');
+    if (Date.now() - statsMemo.at > 2000 || statsMemo.on !== key) {
+      statsMemo = { at: Date.now(), on: key, rows: playerStats(world, { nameOf, online: on, isGuest: o.isGuest, skip: o.isBanned }) };
+    }
+    return topStats(statsMemo.rows, 100, me);
+  }
+
+  /**
    * Players of this world whose names hold q (accounts, guests, and players from before accounts), with where they built:
    * those who built anything first, the busiest builders first. At most six.
    */
@@ -857,18 +925,23 @@ export function createWorldHost(o: HostOptions) {
     }).sort((a, b) => Number(b.cells.length > 0) - Number(a.cells.length > 0) || Number(b.online) - Number(a.online) || b.roads + b.buildings - a.roads - a.buildings).slice(0, 6);
   }
 
-  /** A place card: what is at (x, y), who made it and when, and the last edits round it. */
-  function placeInfo(x: number, y: number, me: string): PlaceInfo {
+  /** A place card: what is at (x, y), who made it and when, and the last edits round it. `line`: that line's card instead. */
+  function placeInfo(x: number, y: number, me: string, meGuest: boolean, line?: number): PlaceInfo {
     const p = { x, y }, history = moderation.history(p, 60, 6).map((a) => ({ name: nameOf(a.who), t: a.t, at: a.at }));
-    const b = world.buildingAt(p);
+    plots.actorGuest = meGuest;
+    // A line: asked for by id, or else (past a building) a stop or a railway's track under the tap, or one of its buses or trams.
+    const byId = (id: number | null) => (id === null ? undefined : world.routes.find((o) => o.id === id));
+    const b = line !== undefined ? undefined : world.buildingAt(p);
+    const rt = byId(line ?? null) ?? (b ? undefined : lineAt(world, p) ?? byId(sim.pickLine(x, y)));
+    if (rt) return { what: rt.name, kind: 'line', by: rt.owner ? nameOf(rt.owner) : undefined, mine: rt.owner === me, guest: !!rt.owner && o.isGuest(rt.owner), line: lineInfo(world, rt, me), history };
     if (b) {
-      const road = b.access ? world.net.segs.get(b.access.seg) : undefined, by = b.owner ?? road?.owner;
-      return { what: b.sign?.text ?? KINDS[b.kind].name, kind: 'building', by: by ? nameOf(by) : undefined, made: b.made, mine: ownsBuilding(world, b, me), detail: b.households ? `${b.households} household${b.households === 1 ? '' : 's'}` : b.jobs ? `${b.jobs} jobs` : undefined, history };
+      const by = buildingOwner(world, b), usual = b.sign?.text ?? KINDS[b.kind].name;
+      return { what: b.name ?? usual, ...(b.name ? { usual } : {}), kind: 'building', by: by ? nameOf(by) : undefined, made: b.made, mine: ownsBuilding(world, b, me), bulldoze: mayClear(world, by, me), guest: !!by && o.isGuest(by), detail: b.households ? `${b.households} household${b.households === 1 ? '' : 's'}` : b.jobs ? `${b.jobs} jobs` : undefined, history };
     }
     const hit = world.net.nearestSeg(p, 8);
     if (hit) {
       const s = hit.seg, t = ROAD_TYPES[s.type];
-      return { what: t.name, kind: 'road', by: s.owner ? nameOf(s.owner) : undefined, made: s.made, mine: s.owner === me, detail: `${s.lanes} lane${s.lanes === 1 ? '' : 's'}${t.oneWay || s.oneWay ? ' one way' : ' each way'}`, history };
+      return { what: t.name, kind: 'road', by: s.owner ? nameOf(s.owner) : undefined, made: s.made, mine: s.owner === me, bulldoze: mayClear(world, s.owner, me), guest: !!s.owner && o.isGuest(s.owner), detail: `${s.lanes} lane${s.lanes === 1 ? '' : 's'}${t.oneWay || s.oneWay ? ' one way' : ' each way'}`, history };
     }
     return { what: 'Empty land', kind: 'ground', history };
   }
@@ -880,12 +953,14 @@ export function createWorldHost(o: HostOptions) {
     clients.add(c);
     if (o.first) send(c, o.first);
     send(c, { type: 'welcome', you: who.id, name: who.name, players: playerList(), map: mapId(), mapRecord: currentMap(), ...(SHARED ? { rules: 'shared' as const, guest: who.guest } : {}) });
+    if (SHARED) { send(c, { type: 'guests', all: guestsToKnow() }); if (who.guest) all({ type: 'guests', add: [who.id] }); }
     if (then) send(c, then);
     sendWorld(c);
     sendRegion(c);
     if (terrainStamps().length) send(c, { type: 'terrain', all: [...terrainStamps()] });
     if (hillStamps().length) send(c, { type: 'hills', all: [...hillStamps()] });
     if (foliageStamps().length) send(c, { type: 'foliage', all: [...foliageStamps()] });
+    if (SHARED) send(c, { type: 'photos', all: photos.all() });
     if (!SHARED) { sendDeals(); send(c, { type: 'goals', goals: world.goals.view(who.id) }); }
     seen.set(who.id, Date.now());
     announcePlayers();
@@ -909,12 +984,25 @@ export function createWorldHost(o: HostOptions) {
       sendWorld(c);
     } else if (m.type === 'report') {
       if (!SHARED || ![m.x, m.y].every(Number.isFinite)) return;
-      const r = moderation.report({ x: m.x, y: m.y, note: String(m.note ?? ''), by: c.id, byName: nameOf(c.id) }, nameOf);
+      // (a photo: reported where its pin stands, with who took it in the note)
+      const pic = typeof m.photo === 'string' ? photos.get(m.photo) : undefined;
+      const note = pic ? `Photo by ${pic.name}${pic.caption ? `: "${pic.caption}"` : ''}. ${String(m.note ?? '')}`.trim() : String(m.note ?? '');
+      const r = moderation.report({ x: pic?.x ?? m.x, y: pic?.y ?? m.y, note, by: c.id, byName: nameOf(c.id), ...(pic ? { photo: pic.id } : {}) }, nameOf);
       send(c, { type: 'result', ok: typeof r !== 'string', text: typeof r === 'string' ? r : 'Thanks. City Hall will take a look.' });
-      if (typeof r !== 'string') console.log(`Report ${r.id} from ${nameOf(c.id)} at ${Math.round(m.x)}, ${Math.round(m.y)}: ${r.note}`);
+      if (typeof r !== 'string') console.log(`Report ${r.id} from ${nameOf(c.id)} at ${Math.round(r.x)}, ${Math.round(r.y)}: ${r.note}`);
+    } else if (m.type === 'photo') {
+      if (!SHARED) return;
+      const r = photos.add({ id: c.id, name: nameOf(c.id), guest: c.guest }, m);
+      if (typeof r === 'string') { send(c, { type: 'result', ok: false, text: r }); return; }
+      for (const o of clients) send(o, { type: 'photos', add: [r.photo], ...(r.dropped.length ? { remove: r.dropped } : {}) });
+      send(c, { type: 'result', ok: true, text: 'Photo posted: everyone can see it on the Photos layer.' });
+      console.log(`Photo ${r.photo.id} from ${r.photo.name} at ${r.photo.x}, ${r.photo.y}${r.photo.caption ? `: ${r.photo.caption}` : ''}`);
+    } else if (m.type === 'photoDelete') {
+      if (!SHARED || typeof m.id !== 'string') return;
+      if (photos.remove(m.id, c.id)) { photosGone([m.id]); send(c, { type: 'result', ok: true, text: 'Photo taken down.' }); }
     } else if (m.type === 'place') {
       if (![m.x, m.y].every(Number.isFinite)) return;
-      send(c, { type: 'place', x: m.x, y: m.y, info: placeInfo(m.x, m.y, c.id) });
+      send(c, { type: 'place', x: m.x, y: m.y, info: placeInfo(m.x, m.y, c.id, c.guest, Number.isInteger(m.line) ? m.line : undefined) });
     } else if (m.type === 'where') {
       if (![m.x, m.y].every(Number.isFinite)) return;
       send(c, { type: 'where', x: m.x, y: m.y, ...whereInfo(m.x, m.y) });
@@ -923,14 +1011,26 @@ export function createWorldHost(o: HostOptions) {
       if (q.length < 2 || Date.now() - c.foundAt < 250) return; // (a search as you type: at most four a second)
       c.foundAt = Date.now();
       send(c, { type: 'found', q, players: findPlayers(q) });
+    } else if (m.type === 'stats') {
+      if (!SHARED || Date.now() - (c.statsAt ?? 0) < 1000) return; // (the menu asks every few seconds: at most one a second)
+      c.statsAt = Date.now();
+      send(c, { type: 'stats', you: c.id, rows: statsFor(c.id) });
     } else if (m.type === 'cmd') {
       plots.as(c.id);
+      plots.actorGuest = c.guest; // (a guest may bulldoze only their own; signed in, a guest's too: shared.ts mayClear)
       const cost = m.cost ?? 0; // (the energy the front has taken for this: see front.ts)
+      // (the terrain brushes: so many dabs a minute each, however the strokes are sent)
+      if (SHARED && m.cmd?.t === 'sculpt' && !dabs.take(c.id, Array.isArray(m.cmd.pts) ? m.cmd.pts.length : 1)) {
+        if (cost) o.refund(c.id, cost);
+        send(c, { type: 'result', ok: false, text: 'Shaping the ground that fast is more than the shared world takes: wait a moment, then carry on.' });
+        return;
+      }
+      const stampsWere = [terrainStamps().length, hillStamps().length, foliageStamps().length];
       let r: ReturnType<typeof applyCommand>;
-      try { r = applyCommand(world, m.cmd); } catch (e) { r = { ok: false, text: 'That did not work.' }; console.error('command failed', m.cmd, e); }
+      let at: { x: number; y: number } | null = null; // (where it was: found first, as a discontinued line is gone after)
+      try { at = SHARED ? whereOf(m.cmd) : null; r = applyCommand(world, m.cmd); } catch (e) { r = { ok: false, text: 'That did not work.' }; console.error('command failed', m.cmd, e); }
       if (!r.ok && cost) o.refund(c.id, cost);
       if (SHARED && r.ok) {
-        const at = whereOf(m.cmd);
         if (at) {
           moderation.log({ at: Date.now(), who: c.id, t: m.cmd.t, x: Math.round(at.x), y: Math.round(at.y) });
           // The automatic check: many short roads with loose ends, close together, laid quickly, look like a drawing.
@@ -944,8 +1044,8 @@ export function createWorldHost(o: HostOptions) {
         }
       }
       if (r.ok && r.terrain) { // the shoreline, the hills or the woods changed: nothing for the traffic to hear about, so no full update
-        // (only the stamp just made: sending them all at every dab of a brush grew with every stroke, and made each player rebuild every hill)
-        all(r.foliage ? { type: 'foliage', add: [foliageStamps()[foliageStamps().length - 1]] } : r.hills ? { type: 'hills', add: [hillStamps()[hillStamps().length - 1]] } : { type: 'terrain', add: [terrainStamps()[terrainStamps().length - 1]] });
+        // (only the stamps just made, one or a stroke's worth: sending them all at every dab of a brush grew with every stroke, and made each player rebuild every hill)
+        all(r.foliage ? { type: 'foliage', add: foliageStamps().slice(stampsWere[2]) } : r.hills ? { type: 'hills', add: hillStamps().slice(stampsWere[1]) } : { type: 'terrain', add: terrainStamps().slice(stampsWere[0]) });
         clearTimeout(saveSoon);
         saveSoon = setTimeout(save, 10_000);
         const mine = undos.get(c.id) ?? undos.set(c.id, []).get(c.id)!;
@@ -953,12 +1053,15 @@ export function createWorldHost(o: HostOptions) {
         if (mine.length > UNDO_KEEP) mine.shift();
       } else if (r.ok) {
         world.commit();
+        const renamed = m.cmd.t === 'rename' ? world.buildingAt(m.cmd.p)?.id : undefined;
+        const changed = renamed !== undefined ? [renamed] : r.resend;
+        if (changed) resend(changed);
         if (m.cmd.t === 'claim') announcePlayers();
         if (m.cmd.t === 'deal') sendDeals();
         if (m.cmd.t === 'skip' || m.cmd.t === 'claim') send(c, { type: 'goals', goals: world.goals.view(c.id) });
         if (r.undo) {
           const mine = undos.get(c.id) ?? undos.set(c.id, []).get(c.id)!;
-          mine.push({ at: Date.now(), undo: r.undo, energy: SHARED ? cost : 0 });
+          mine.push({ at: Date.now(), undo: r.undo, energy: SHARED ? cost : 0, resend: changed });
           if (mine.length > UNDO_KEEP) mine.shift();
         }
       }
@@ -970,7 +1073,11 @@ export function createWorldHost(o: HostOptions) {
       let err: string | null;
       try { err = last.undo(); } catch (e) { err = 'That could not be undone.'; console.error('undo failed', e); }
       if (!err && last.terrain) all(last.foliage ? { type: 'foliage', all: [...foliageStamps()] } : last.hills ? { type: 'hills', all: [...hillStamps()] } : { type: 'terrain', all: [...terrainStamps()] });
-      else if (!err) world.commit();
+      // (also on an error: a long stroke's later pieces may have gone before an earlier one couldn't)
+      else if (!last.terrain) world.commit();
+      if (!err && last.resend) resend(last.resend);
+      // A player waiting to see their edit go: out on the next tick, not after the edits gathered up (see tickBody).
+      syncAt = 0;
       if (!err && last.energy) o.refund(c.id, last.energy);
       send(c, { type: 'result', ok: !err, text: err ?? (SHARED ? 'Undone. The energy is back.' : 'Undone. The money is back in your treasury.') });
     }
@@ -986,6 +1093,7 @@ export function createWorldHost(o: HostOptions) {
 
   /** A guest has become an account: their name changes, here and on their screen. */
   function upgraded(id: string, name: string): void {
+    all({ type: 'guests', remove: [id] });
     if (!names.has(id)) return;
     names.set(id, name);
     for (const c of clients) if (c.id === id) { c.guest = false; send(c, { type: 'welcome', you: id, name, players: playerList(), map: mapId(), mapRecord: currentMap(), rules: 'shared', guest: false }); }

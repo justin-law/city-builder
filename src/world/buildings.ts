@@ -13,7 +13,8 @@ import { amusementLayout, cinemaLayout, parkLayout, sportsLayout, stadiumLayout 
 import { shopsLayout, smallOfficeLayout, storefrontLayout, walkupLayout } from './layouts/mainStreet';
 import { airportLayout, collegeLayout, datacenterLayout, farmLayout, forestryLayout, hydroLayout, incineratorLayout, mineLayout, primaryLayout, railyardLayout, recyclingLayout, seaportLayout, sewageLayout, solarLayout, windLayout } from './layouts/outskirts';
 import { factoryLayout, landfillLayout, officeLayout, powerLayout, warehouseLayout, waterworksLayout } from './layouts/workplaces';
-import { applyCapacity, averageOf, floorArea, sizedLot, sizeOf, type SizeId, type Standard } from './sizes';
+import { applyCapacity, averageOf, capacityMeasure, floorArea, sizedLot, sizeOf, TOWER_CAP, type SizeId, type Standard } from './sizes';
+import { clipToWedge, FLATIRON_KINDS, flatironLayout, type Taper, type Wedge } from './wedge';
 export { bayLength, landfillDocks } from './layouts/civic';
 
 export type BuildingKind = 'house' | 'rowhouse' | 'apartments' | 'megamart' | 'office' | 'tower' | 'strip' | 'shops' | 'burger' | 'gas' | 'school' | 'warehouse' | 'factory' | 'power' | 'waterworks' | 'landfill' | 'smalloffice' | 'storefront' | 'walkup' | 'police' | 'fire' | 'hospital' | 'cemetery' | 'park' | 'sportsfield' | 'stadium' | 'cinema' | 'amusement' | 'parking' | 'parkinglarge' | 'garage'
@@ -124,6 +125,8 @@ export interface Block {
   windows?: 'grid' | 'bands' | 'curtain';
   /** Window glass colour override. */
   glass?: string;
+  /** Narrower at the back than at the front, with slanted walls (on a wedge lot: see wedge.ts); u, w are its front's. */
+  taper?: Taper;
 }
 
 export interface Access {
@@ -178,6 +181,23 @@ export interface Building {
   /** The shared world: the player who placed it by hand (theirs to bulldoze), and when (ms since 1970: see online/rollback.ts). */
   owner?: string;
   made?: number;
+  /**
+   * Placed by hand from the Build menu (not grown on zoned land, laid by a subdivision or the map): it stands until a
+   * player bulldozes it. Developers don't buy it out, rezoning doesn't clear it, and no road is built through it.
+   */
+  handPlaced?: true;
+  /** Grown on zoned land and cut off from the roads: game hours without one so far (growth.ts tearDownCutOff). */
+  cutOff?: number;
+  /** The shared world: what its owner has named it (see online/shared.ts, rename); absent: its sign, or its kind's name. */
+  name?: string;
+  /** A wedge lot, narrower at the back (between roads that meet at a sharp angle: see wedge.ts); absent: a rectangle. */
+  taper?: Taper;
+}
+
+/** Why a road, roundabout or interchange can't go through these lots: one of them was placed by hand (see Building.handPlaced). */
+export function handPlacedInWay(victims: Iterable<Building>): string | null {
+  for (const b of victims) if (b.handPlaced) return `That would go through the ${KINDS[b.kind].name.toLowerCase()} placed there by hand. Bulldoze it first, or build round it.`;
+  return null;
 }
 
 interface KindInfo {
@@ -199,6 +219,8 @@ let towerScale = 1;
 export function setTowerScale(s: number): void {
   towerScale = Math.max(0.7, Math.min(2.2, s));
 }
+/** How tall downtown has grown (see setTowerScale). */
+export const towerScaleNow = () => towerScale;
 
 const GLASS_TONES = ['#4f8fbf', '#3aa1a8', '#6fb3d9', '#2f6f9f', '#5a9e7c', '#2e4a63'];
 const STONE = ['#d9c7a3', '#c7a77a', '#e8e4dc', '#b08968', '#cdbfae', '#9c8a78'];
@@ -301,9 +323,12 @@ function downtownFiller(b: Building, rnd: () => number, force?: boolean): boolea
  * U round a light court; a Miesian tower may be bronze, or white, or a pair).
  * Height (and jobs) grow with the city.
  */
+/** How far a standard tower's height follows the city: past this, its tallest looks (a storey of crown on top of H) would stand over TOWER_CAP. */
+const TOWER_SCALE_CAP = TOWER_CAP / 1.13 / 115;
+
 function towerLayout(b: Building, rnd: () => number): void {
-  if (sizeOf(b) !== 'medium') { forced = null; sizedTower(b, rnd, sizeOf(b) === 'large'); return; }
-  const H =(45 + rnd() * 70) * towerScale * (rnd() < 0.15 ? 1.5 : 1);
+  if (sizeOf(b) !== 'medium') { forced = null; sizedTower(b, rnd, sizeOf(b) !== 'small'); return; }
+  const H = (45 + rnd() * 70) * Math.min(TOWER_SCALE_CAP, towerScale * (rnd() < 0.15 ? 1.5 : 1));
   const glass = GLASS_TONES[(rnd() * GLASS_TONES.length) | 0], stone = STONE[(rnd() * STONE.length) | 0], accent = ACCENTS[(rnd() * ACCENTS.length) | 0];
   const want = forced;
   forced = null;
@@ -498,8 +523,9 @@ function towerLayout(b: Building, rnd: () => number): void {
 /**
  * A tower placed small or large (never a filler or a car park: a real building of that size). Small: a mid-rise
  * office of six to ten storeys built out over its lot, in brick, 1960s ribbon windows or glass. Large: a
- * skyscraper, a slender shaft about twice the usual height on a podium of lobbies and shops. Both keep the
- * drop-off lane, visitor spaces and garage ramp down the right side.
+ * skyscraper up to TOWER_CAP, a slender shaft on a podium of lobbies and shops. Tall: the same shaft on a smaller
+ * lot, from TOWER_CAP up and taller as the city grows, for the CBD towers zone. All keep the drop-off lane, visitor
+ * spaces and garage ramp down the right side.
  */
 function sizedTower(b: Building, rnd: () => number, large: boolean): void {
   const one = <T,>(a: readonly T[]) => a[(rnd() * a.length) | 0];
@@ -526,7 +552,8 @@ function sizedTower(b: Building, rnd: () => number, large: boolean): void {
     rooftop(b, rnd, cu, cv, fw, fd, H);
   } else {
     // The podium: four storeys of lobbies and shops, built out to the lot, with a canopy over the way in.
-    const H = (140 + rnd() * 80) * towerScale, ph = 14, tw = 26, td = 24, tv = cv + 4;
+    // (a tall one starts where the rest stop, its roof at least TOWER_CAP: the stone look's top stage is 94% of H)
+    const H = sizeOf(b) === 'tall' ? TOWER_CAP + 10 + rnd() * (220 * Math.max(1, towerScale) - TOWER_CAP - 10) : (TOWER_CAP - 40 + rnd() * 40) * Math.min(1, towerScale), ph = 14, tw = Math.min(26, fw - 2), td = Math.min(24, fd - 8), tv = cv + 4;
     add({ u: cu, v: cv, w: fw, d: fd, h: ph, color: stone, roof: 'flat', windows: 'bands', glass: '#3f4f5c' });
     add({ u: cu, v: 2.2, w: 12, d: 1.6, h: 0.4, y0: 4, color: accent, plain: true });
     if (look === 0) { // glass that tapers in four stages to a spire
@@ -571,13 +598,14 @@ function sizedTower(b: Building, rnd: () => number, large: boolean): void {
  * behind and below.
  */
 function apartmentLayout(b: Building, rnd: () => number): void {
+  if (sizeOf(b) === 'tall') { forced = null; residentialTower(b, rnd); return; }
   if (sizeOf(b) !== 'medium') { forced = null; sizedApartments(b, rnd, sizeOf(b) === 'large'); return; }
   const want = forced !== 'filler' ? forced : null;
   forced = null;
   let floors = 5 + ((rnd() * 7) | 0);
   // (asked for a low kind or a tall one: build it at a height that kind was built at)
   if (want) floors = [0, 2, 8].includes(want.style) ? Math.min(floors, 7) : [3, 4, 7].includes(want.style) ? Math.max(floors, 8) : floors;
-  const h = floors * 3.2 * Math.min(1.5, towerScale);
+  const h = floors * 3.2;
   const wall = ['#e8d9c0', '#d6e2e9', '#f1e7d0', '#c9b8a6', '#e3c9b8', '#cfd8c4'][(rnd() * 6) | 0];
   const trim = ['#c0392b', '#2c6fd0', '#1f8a6a', '#7a3fb0', '#d9b23a'][(rnd() * 5) | 0];
   const pick = <T,>(a: T[]) => a[(rnd() * a.length) | 0];
@@ -743,7 +771,9 @@ function apartmentLayout(b: Building, rnd: () => number): void {
     }
   }
   stallRows(b, -21, 4, 22, 44);
-  b.households = Math.round(floors * 6);
+  // Six flats a storey (the other sizes are measured against this one: see applyCapacity). Homes are built to
+  // the height their floors give, whatever the size of the city: as tall as it looks, as many homes as it shows.
+  b.households = Math.round((h / 3.2) * 6);
   garageRamp(b, -10, 1);
   underground(b, b.households, -10, 1);
 }
@@ -782,7 +812,7 @@ function sizedApartments(b: Building, rnd: () => number, large: boolean): void {
     underground(b, Math.max(0, b.households - (b.spaces.length - n)), 0, 17.5); // (the rest park tucked under the block, from the back)
     return;
   }
-  const floors = 14 + ((rnd() * 7) | 0), h = floors * 3.2 * Math.min(1.5, towerScale);
+  const floors = 14 + ((rnd() * 7) | 0), h = floors * 3.2;
   const ru = b.w / 2 - 6, x0 = -b.w / 2 + 2, x1 = ru - 6, fw = x1 - x0, cu = (x0 + x1) / 2; // (the garage drive runs down the right side, at ru)
   if (look === 1) { // a brick slab standing back on a lawn, trees between it and the street
     const brick = one(['#a8553f', '#9a6b52', '#b86b4a', '#8e4a3a']);
@@ -812,6 +842,47 @@ function sizedApartments(b: Building, rnd: () => number, large: boolean): void {
   underground(b, b.households, ru, b.d - 13);
 }
 
+
+/**
+ * A residential skyscraper (apartments placed tall): a slender tower of flats from about 55 m (17 floors) up to as
+ * high as the office skyscraper (see sizedTower), more of them mid-height than very tall, so a residential skyline
+ * steps down from its tallest towers to the apartment blocks instead of dropping off a cliff; on a small lot it fills to the sidewalk, as the pencil towers of a downtown do. Punched
+ * windows a flat at a time (lit one by one after dark), a balcony on every floor front and back, a two-storey
+ * lobby base, and a crown of plant rooms. In one of three looks:
+ *  0 glass: pale glass and white slab edges, stepping in near the top;
+ *  1 stone: limestone with setbacks to a lantern, as the pre-war towers on the park were built;
+ *  2 stacked: the shaft in offset blocks of eight floors, the balconies on the overhangs.
+ * Residents park underground; the lot is paved (no lawn or plaza garden).
+ */
+function residentialTower(b: Building, rnd: () => number): void {
+  const one = <T,>(a: readonly T[]) => a[(rnd() * a.length) | 0];
+  const add = (k: Block) => b.blocks.push(k);
+  const look = (rnd() * 3) | 0, H = 55 + rnd() ** 1.5 * 165 * towerScale, F = 3.2, floors = Math.floor(H / F);
+  const fw = b.w - 3, fd = b.d - 6, cv = 3 + fd / 2, base = 2 * F + 1; // (footprint: a 3 m sidewalk strip in front, 1.5 m off the other lines)
+  const wall = look === 1 ? one(STONE) : look === 0 ? one(['#e8eef2', '#dfe7ec', '#cfdde6']) : one(['#efe9de', '#d9d2c4', '#c9c1b2']);
+  const glass = look === 0 ? one(['#a8dcf5', '#b9e0ea', '#9cc7dd']) : one(['#4a5f78', '#3f5466', '#56657a']);
+  add({ u: 0, v: cv, w: fw, d: fd, h: base, color: look === 1 ? '#c9bba0' : one(STONE), roof: 'flat', windows: 'bands', glass: '#3f4f5c' }); // the lobby
+  add({ u: 0, v: 2.4, w: 10, d: 1.6, h: 0.35, y0: 4, color: one(ACCENTS), plain: true }); // canopy over the door
+  // The shaft, as [u offset, inset, from floor, to floor] pieces.
+  const sw = fw - 2, sd = fd - 2, top = base + floors * F;
+  const parts: [number, number, number, number][] = [];
+  if (look === 2) for (let f = 0, k = 0; f < floors; f += 8, k++) parts.push([(k % 2 ? 1 : -1) * 1.2, 1.2, f, Math.min(floors, f + 8)]);
+  else if (look === 1) { const a = Math.floor(floors * 0.8), c = Math.floor(floors * 0.92); parts.push([0, 0, 0, a], [0, 4, a, c], [0, 8, c, floors]); }
+  else { const a = Math.floor(floors * 0.9); parts.push([0, 0, 0, a], [0, 3, a, floors]); }
+  for (const [du, inset, f0, f1] of parts) {
+    const w = sw - inset, d = sd - inset, y0 = base + f0 * F, h = (f1 - f0) * F;
+    add({ u: du, v: cv, w, d, h, y0, color: wall, roof: 'flat', glass });
+    // Balconies on every floor, front and back (flat slabs: not counted as floor area).
+    for (let f = f0; f < f1 && f < 150; f++) for (const s of [-1, 1]) add({ u: du, v: cv + s * (d / 2 + 0.6), w: w * 0.62, d: 1.2, h: 0.22, y0: base + f * F + 0.05, color: '#f2f2ee', plain: true });
+  }
+  const cw = sw - parts[parts.length - 1][1];
+  add({ u: 0, v: cv, w: cw * 0.6, d: cw * 0.5, h: 5, y0: top, color: look === 1 ? wall : '#59626b', roof: 'flat', plain: true }); // plant rooms
+  if (look === 1) add({ u: 0, v: cv, w: cw * 0.3, d: cw * 0.3, h: 9, y0: top + 5, color: wall, roof: 'hip', rise: 5, roofColor: '#5f8a7a', plain: true }); // the lantern
+  else add({ u: 0, v: cv, w: 0.8, d: 0.8, h: 14, y0: top + 5, color: '#d8d8d2', plain: true });
+  b.paved.push({ u: 0, v: 1.5, w: b.w - 2, d: 3, noApron: true }); // (the sidewalk strip in front)
+  b.households = Math.round(floorArea(b) / 86);
+  underground(b, Math.round(b.households * 0.5), b.w / 2 - 2, 1); // (the garage, entered from the street)
+}
 
 /**
  * A suburban house, modelled on satellite views of Sun Belt suburbs: a big
@@ -1030,25 +1101,23 @@ function schoolLayout(b: Building, rnd: () => number): void {
 
 /**
  * A city high school (tall): five storeys of classrooms and a three-storey gym on a lot smaller than the small
- * school's, a drop-off and staff car park in front, a practice field and two tennis courts behind.
+ * school's, a drop-off and staff car park in front, a sports hall and two hard tennis courts behind (downtown: no
+ * playing field, no lawn, no trees on the lot).
  */
 function tallSchool(b: Building, rnd: () => number): void {
   const brick = ['#b86b4a', '#c9a77c', '#a8553f', '#d4b896'][(rnd() * 4) | 0], f = rnd() < 0.5 ? -1 : 1;
-  b.blocks.push({ u: -f * 14, v: 30, w: 46, d: 20, h: 17.5, color: brick, roof: 'flat', windows: 'bands' });
-  b.blocks.push({ u: -f * 14, v: 30, w: 46.4, d: 20.4, h: 0.8, y0: 17.5, color: '#e3dccb', plain: true });
-  b.blocks.push({ u: f * 24, v: 32, w: 24, d: 20, h: 9, color: '#e3dccb', roof: 'flat', plain: true }); // the gym
+  b.blocks.push({ u: -f * 14, v: 33, w: 46, d: 26, h: 17.5, color: brick, roof: 'flat', windows: 'bands' });
+  b.blocks.push({ u: -f * 14, v: 33, w: 46.4, d: 26.4, h: 0.8, y0: 17.5, color: '#e3dccb', plain: true });
+  b.blocks.push({ u: f * 24, v: 35, w: 24, d: 26, h: 9, color: '#e3dccb', roof: 'flat', plain: true }); // the gym
   b.blocks.push({ u: -f * 14, v: 19, w: 14, d: 2.5, h: 4, color: '#2c5aa0', plain: true }); // entrance canopy
-  b.blocks.push({ u: -f * 12, v: 72, w: 34, d: 40, h: 0.06, color: '#3f9c32', plain: true }); // practice field
-  for (let k = -2; k <= 2; k++) b.blocks.push({ u: -f * 12, v: 72 + k * 7, w: 34, d: 0.3, h: 0.08, color: '#f4f4f0', plain: true });
-  for (const dv of [-9, 9]) { // tennis courts
-    b.blocks.push({ u: f * 24, v: 68 + dv, w: 22, d: 14, h: 0.06, color: '#3d7a5a', plain: true });
-    b.blocks.push({ u: f * 24, v: 68 + dv, w: 0.2, d: 12, h: 1, color: '#f4f4f0', plain: true });
+  b.blocks.push({ u: -f * 14, v: 70, w: 46, d: 30, h: 5, color: brick, roof: 'flat', windows: 'bands' }); // sports hall and auditorium (one tall storey)
+  for (const dv of [-8, 8]) { // tennis courts, hard
+    b.blocks.push({ u: f * 24, v: 70 + dv, w: 22, d: 14, h: 0.06, color: '#4a6a8a', plain: true });
+    b.blocks.push({ u: f * 24, v: 70 + dv, w: 0.2, d: 12, h: 1, color: '#f4f4f0', plain: true });
   }
   const n = b.spaces.length;
   stallRows(b, -38, 38, 1, 18);
   parkCars(b, rnd, n, 0.55);
-  b.trees = [];
-  for (let u = -b.w / 2 + 5; u < b.w / 2 - 4; u += 13) b.trees.push({ u, v: b.d - 3, s: 0.9 + rnd() * 0.3 });
 }
 
 /** A football field ringed by a running track at (su, sv), with `rows` of bleachers on the sides in `sides` (and a press box). */
@@ -1758,8 +1827,12 @@ export function previewSize(kind: BuildingKind, variant: SizeId, seed: number): 
   return b;
 }
 
-/** Plan a building facing road segment `seg` at parameter t, on the given side; `variant`: placed by hand at another size (sizes.ts). */
-export function planBuilding(net: RoadNetwork, kind: BuildingKind, seg: RSeg, t: number, side: 1 | -1, seed: number, size?: { w: number; d: number }, variant?: SizeId): Building {
+/**
+ * Plan a building facing road segment `seg` at parameter t, on the given side; `variant`: placed by hand at another
+ * size (sizes.ts); `wedge`: on a wedge lot of that taper and depth (see wedge.ts and wedgeFit in infill.ts).
+ */
+export function planBuilding(net: RoadNetwork, kind: BuildingKind, seg: RSeg, t: number, side: 1 | -1, seed: number, size?: { w: number; d: number }, variant?: SizeId, wedge?: Wedge): Building {
+  if (wedge) return wedgeOf(planBuilding(net, kind, seg, t, side, seed, size, variant), wedge, seed);
   // (only the flexible and deep kinds can be built to a lot size; given with a variant, it is that size's lot exactly: a house's deep garden)
   const sized = !!size && !!(FLEXIBLE[kind] || DEEP[kind]), std = sized ? { ...KINDS[kind], ...size } : KINDS[kind];
   const info = { ...std, ...(sized ? {} : lotFor(std, variant)) };
@@ -1777,6 +1850,25 @@ export function planBuilding(net: RoadNetwork, kind: BuildingKind, seg: RSeg, t:
   const rnd = layOut(b, kind, seed, variant);
   if (!variant) fillLot(b, rnd); // (city kinds: build on the open ground the layout leaves; a size is drawn for its whole lot)
   if ((kind === 'shops' || kind === 'storefront' || kind === 'walkup' || kind === 'apartments' || kind === 'tower') && (seg.type === 'street' || seg.type === 'avenue')) kerbside(b);
+  return b;
+}
+
+/**
+ * A building planned for a rectangular lot, made over for a wedge lot in its place (see wedge.ts): a city kind is
+ * built anew to the lot lines, the rest are cut back to it. What it holds (homes, jobs) goes with what is left of
+ * its floor space, or its land.
+ */
+function wedgeOf(b: Building, wedge: Wedge, seed: number): Building {
+  const before = capacityMeasure(b);
+  b.d = wedge.d;
+  b.taper = { l: wedge.l, r: wedge.r };
+  if (FLATIRON_KINDS.has(b.kind)) {
+    let s = mixSeed(seed ^ 0x5bd1e995);
+    flatironLayout(b, () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296), Math.min(towerScale, TOWER_CAP / 1.35 / 102)); // (the tallest a wedge tower draws at scale 1 is 102 m, and a crown of a third again)
+  } else clipToWedge(b);
+  const ratio = before > 0 ? Math.max(0.2, Math.min(1.5, capacityMeasure(b) / before)) : 1;
+  if (b.households) b.households = Math.max(1, Math.round(b.households * ratio));
+  if (b.jobs) b.jobs = Math.max(1, Math.round(b.jobs * ratio));
   return b;
 }
 
@@ -1810,7 +1902,8 @@ export const centreOf = (b: { ox: number; oy: number; vx: number; vy: number; d:
 
 /** Lot corners in world space. */
 export function lotCorners(b: Building): V2[] {
-  return [localPoint(b, -b.w / 2, 0), localPoint(b, b.w / 2, 0), localPoint(b, b.w / 2, b.d), localPoint(b, -b.w / 2, b.d)];
+  const l = b.taper?.l ?? 0, r = b.taper?.r ?? 0; // (a wedge lot: narrower at the back, see wedge.ts)
+  return [localPoint(b, -b.w / 2, 0), localPoint(b, b.w / 2, 0), localPoint(b, b.w / 2 - r, b.d), localPoint(b, -b.w / 2 + l, b.d)];
 }
 
 export { localPoint };
@@ -1893,6 +1986,11 @@ export function blocked(net: RoadNetwork, b: Building, others: Iterable<Building
     if (Math.max(...xs) + hw < minX || Math.min(...xs) - hw > maxX || Math.max(...ys) + hw < minY || Math.min(...ys) - hw > maxY) continue;
     if (roadOverLot(corners, s.tunnel ? portalSamples(c) : curveSamples(c), hw)) return true;
   }
+  return lotsOverlap(b, others, corners);
+}
+
+/** Does the building's lot overlap one of these others' (and nothing else asked: not roads, water or hills)? */
+export function lotsOverlap(b: Building, others: Iterable<Building>, corners = lotCorners(b)): boolean {
   for (const o of others) {
     if (dist({ x: o.ox + o.vx * o.d / 2, y: o.oy + o.vy * o.d / 2 }, { x: b.ox + b.vx * b.d / 2, y: b.oy + b.vy * b.d / 2 }) > (Math.hypot(o.w, o.d) + Math.hypot(b.w, b.d)) / 2) continue;
     if (rectsOverlap(corners, lotCorners(o))) return true;
@@ -1948,6 +2046,7 @@ function rectsOverlap(a: V2[], b: V2[]): boolean {
     const poly = k ? b : a;
     for (let i = 0; i < 4; i++) {
       const p = poly[i], q = poly[(i + 1) % 4], ax = q.y - p.y, ay = p.x - q.x;
+      if (ax * ax + ay * ay < 1e-6) continue; // (the point of a triangular wedge lot: two corners in one place)
       if (span(a, ax, ay, true) <= span(b, ax, ay, false) + 0.01 || span(b, ax, ay, true) <= span(a, ax, ay, false) + 0.01) return false;
     }
   }

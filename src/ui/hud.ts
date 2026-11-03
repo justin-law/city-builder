@@ -4,8 +4,9 @@ import { mapId } from '../world/maps';
 import { tapWords } from './touchWords';
 import { MODES, modeOf, vehiclePerDay, vehiclePrice, vehicleWord } from '../world/trams';
 import { GOOD_NAMES, GOODS, LOCAL_SUPPLY, PER_VISIT, RAW, REPORT, ROLES, WARES } from '../sim/supply';
-import { ZONE_ORDER, ZONES, type ZoneId } from '../world/zoning';
+import { ZONE_KEYS, ZONE_ORDER, ZONES, type ZoneId } from '../world/zoning';
 import type { FoliageKind } from '../world/foliage';
+import { BRUSH_STRENGTHS } from '../world/brush';
 import { BRIDGES, type BridgeStyle } from '../net/bridges';
 import { bridgeCost } from '../world/economy';
 import { JUNCTION_TOOLS, type JunctionTool, type Tools, type ToolId } from '../input/tools';
@@ -34,12 +35,13 @@ import { demandHtml, happiness, happinessHtml, metres, type Legend } from './ins
 import { shortcutsHtml } from './shortcuts';
 import { BUILD_SECTIONS, clockLabel, ridesPerDay, supplies, unlockLabel, until, UTILITY_NOTE } from './hudData';
 import { approvalHtml, ledgerHtml } from './cards';
+import type { LineRides } from './lineStats';
 import { advise, Advisor } from './advisor';
 import { kindOf, NOTICE_KINDS, Notices, type NoticeKind } from './notices';
 import { ToastQueue, toastMs } from './toastQueue';
 import { aquaWindows } from './aqua';
 import { sizeCaption, SizeMenu } from './sizeMenu';
-import { modelName, sizeMult, sizeReach } from '../world/sizes';
+import { heightOf, modelName, sizeMult, sizeReach } from '../world/sizes';
 import { ToolViews, viewForTool } from './toolView';
 import { AUTO_SLOTS, worldName, type SaveInfo } from '../world/save';
 import { demandWhy } from '../world/growth';
@@ -61,6 +63,12 @@ export function saveRow(s: SaveInfo, act: string, deletable: boolean, prefix = '
   return deletable ? `<div style="display:flex;gap:6px">${btn}<button data-delete="${attr(s.slot)}" data-name="${attr(s.name)}" title="Delete this save" aria-label="Delete ${attr(s.name)}" style="flex:0 0 auto;text-align:center">✕</button></div>` : btn;
 }
 
+/** Words for a phone: no keyboard shortcuts ("Build (Enter)" is just "Build", no "(Shift: free)"), and tap for click on a touchscreen. */
+export function phoneText(text: string): string {
+  if (window.matchMedia('(pointer: coarse), (max-width: 720px)').matches) text = text.replace(/\s*\((?:Enter|Esc|Space|Shift[^)]*|Ctrl[^)]*|[A-Z]|\[ \])\)/g, '').replace(/ · [A-Z] (flips|toggles)/g, '');
+  return window.matchMedia('(pointer: coarse)').matches ? tapWords(text) : text;
+}
+
 export class Hud {
   private toastTimer = 0;
   stats: SimStats | null = null;
@@ -76,7 +84,9 @@ export class Hud {
   private jIndex = new Map<number, number>();
 
   /** Rides per line by route id: on the last whole game day (-1 before one has passed) and so far today. */
-  lineRides = new Map<number, { day: number; today: number }>();
+  lineRides = new Map<number, LineRides>();
+  /** The shared world: open a transit line's place card, the line's first stop being at `at` (set by online/session.ts). */
+  lineCard: ((id: number, at: { x: number; y: number }) => void) | null = null;
   /** The citizen being followed, as the simulation last told it (see sim/citizens.ts). */
   citizen: CitizenInfo | null = null;
   /** Whether the camera follows the citizen picked (a click on a car only shows who it is: Follow moves the camera). */
@@ -259,7 +269,8 @@ export class Hud {
       const typing = e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement;
       if (!typing && e.key.toLowerCase() === 'h' && !e.ctrlKey && !e.metaKey) this.sheet('happiness');
       if (!typing && e.key.toLowerCase() === 'i' && !e.ctrlKey && !e.metaKey) this.pickView(this.view === 'income' ? 'none' : 'income');
-      if (!typing && (e.key === '?' || (e.key === '/' && !e.ctrlKey && !e.metaKey))) { e.preventDefault(); $('help').classList.remove('open'); this.sheet('keys'); }
+      // (not in the shared world: most of the keys on the list are single player's)
+      if (!typing && !document.body.classList.contains('shared') && (e.key === '?' || (e.key === '/' && !e.ctrlKey && !e.metaKey))) { e.preventDefault(); $('help').classList.remove('open'); this.sheet('keys'); }
     });
     // Junction control buttons in the inspector (pointerdown: the panel re-renders while the sim runs).
     $('inspector').addEventListener('pointerdown', (e) => {
@@ -309,7 +320,7 @@ export class Hud {
   /** The map view showing, and V to step to the next. */
   private view: MapView = 'none';
   private views(): typeof MAP_VIEWS {
-    return MAP_VIEWS.filter((v) => !v.plots || !!this.world.plots);
+    return MAP_VIEWS.filter((v) => (!v.plots || !!this.world.plots) && (!v.shared || document.body.classList.contains('shared')));
   }
   /** For the shared world's Layers menu (sharedShell.ts): the views there are, the one showing, and picking one. */
   mapViews(): typeof MAP_VIEWS { return this.views(); }
@@ -423,11 +434,11 @@ export class Hud {
     tile('transitTools', 'tool', 'metroLine', `<b>Subway</b><small>$${fmt(RATES.metroStation)} a station + tunnel</small>`, 'Click stations anywhere on land, then the first one again to close the loop. The trains run underground, out of the traffic, and people walk up to 800 m to a station: the way to take cars off the roads where homes and jobs are dense.');
     tile('transitTools', 'tool', 'railLine', `<b>Railway</b><small>$${fmt(RATES.railStation)} a station + track</small>`, 'Click stations anywhere, then the first one again to close the loop. Trains run on their own track above ground, carrying people (who walk up to 800 m to a station) and freight: a freight rail yard within 400 m of a station sends goods along the line, to the other yards on it, and off the map if a station stands near the edge (the main line).');
     tile('transitTools', 'tool', 'tramRoute', `<b>Tram line</b><small>$${fmt(RATES.tram)} a tram + track</small>`, 'Click stops along roads, then the first stop again to close the loop. Rails are laid in the road between stops. A tram carries three busloads, and people who would not take the bus will ride it.');
-    const jCost: Record<string, string> = { signal: `$${fmt(RATES.signals)}`, priority: 'free', stop: 'free', roundabout: `$${fmt(roundaboutCost(1))}`, bigRoundabout: `$${fmt(roundaboutCost(2))}` };
+    const jCost: Record<string, string> = { roundabout: `$${fmt(roundaboutCost(1))}`, bigRoundabout: `$${fmt(roundaboutCost(2))}` };
     for (const [id, t] of Object.entries(JUNCTION_TOOLS)) tile('junctionTools', 'tool', id, `<b>${t.label}</b><small>${jCost[id]}</small>`, t.title);
     // Zoning: paint road frontage; the city decides what gets built there.
-    const ZONE_TILE: Partial<Record<ZoneId, string>> = { 'com-low': 'Corner shops', 'com-med': 'Shops &amp; offices', 'com-high': 'CBD' };
-    for (const [k, z] of ZONE_ORDER.entries()) tile('zoneTools', 'zone', z, `<i class="sw" style="background:${ZONES[z].color}"></i><b>${ZONE_TILE[z] ?? (/^Residential: /.test(ZONES[z].name) ? `${ZONES[z].name.slice(13, 14).toUpperCase()}${ZONES[z].name.slice(14)} density` : ZONES[z].name)}</b>`, `${ZONES[z].name}. ${ZONES[z].blurb} Click or drag along a road; near the middle zones both sides. (${k + 1})`);
+    const ZONE_TILE: Partial<Record<ZoneId, string>> = { 'com-low': 'Corner shops', 'com-med': 'Shops &amp; offices', 'com-high': 'CBD', 'res-tower': 'Residential towers', 'com-tower': 'CBD towers' };
+    for (const z of ZONE_ORDER) tile('zoneTools', 'zone', z, `<i class="sw" style="background:${ZONES[z].color}"></i><b>${ZONE_TILE[z] ?? (/^Residential: /.test(ZONES[z].name) ? `${ZONES[z].name.slice(13, 14).toUpperCase()}${ZONES[z].name.slice(14)} density` : ZONES[z].name)}</b>`, `${ZONES[z].name}. ${ZONES[z].blurb} Click or drag along a road; near the middle zones both sides.${ZONE_KEYS.includes(z) ? ` (${ZONE_KEYS.indexOf(z) + 1})` : ''}`);
     tile('zoneTools', 'zone', 'none', '<i class="sw" style="background:#fff"></i><b>Unzone</b>', 'Clear zoning (existing buildings stay)');
     // The Build menu, laid out like a furniture catalogue: a row of sections, and in each a shelf of framed pictures.
     // Services come first (they are the ones only a mayor builds); the rest the city also builds by itself on zoned land.
@@ -530,9 +541,9 @@ export class Hud {
       case 'inspect': return null;
       case 'road': case 'addLane': case 'removeLane': case 'oneWay': case 'interchange': case 'connect': return 'roads';
       case 'zone': case 'district': return 'zones';
-      case 'signal': case 'priority': case 'stop': case 'roundabout': case 'bigRoundabout': return 'junctions';
+      case 'roundabout': case 'bigRoundabout': return 'junctions';
       case 'busRoute': case 'tramRoute': case 'metroLine': case 'railLine': case 'stopAdd': case 'stopRemove': return 'transit';
-      case 'fill': case 'dig': case 'raise': case 'lower': case 'plant': return 'terrain';
+      case 'fill': case 'dig': case 'raise': case 'lower': case 'flatten': case 'smooth': case 'plant': return 'terrain';
       case 'claim': return 'land';
       case 'bulldoze': return 'bulldoze';
       default: return 'place';
@@ -600,7 +611,10 @@ export class Hud {
     $('ixOpts').classList.toggle('hidden', t.tool !== 'interchange' && t.tool !== 'connect');
     $('ixBuild').classList.toggle('hidden', t.tool !== 'connect' || typeof t.connection() === 'string');
     $('ixFlip').textContent = t.tool === 'connect' ? (t.ixFlip ? 'Loops' : 'Flyovers') : 'Flip';
-    $('brushOpts').classList.toggle('hidden', t.tool !== 'fill' && t.tool !== 'dig' && t.tool !== 'raise' && t.tool !== 'lower' && t.tool !== 'plant' && t.tool !== 'district');
+    $('brushOpts').classList.toggle('hidden', t.tool !== 'fill' && t.tool !== 'dig' && t.tool !== 'raise' && t.tool !== 'lower' && t.tool !== 'flatten' && t.tool !== 'smooth' && t.tool !== 'plant' && t.tool !== 'district');
+    $('brushStrength').classList.toggle('hidden', !t.hasStrength);
+    const strength = BRUSH_STRENGTHS.find((s) => s.k === t.strength)!;
+    $('brushStrength').textContent = t.tool === 'plant' ? strength.plant : strength.name;
     const placing = t.tool in KINDS;
     $('styleOpts').classList.toggle('hidden', !placing);
     if (placing) $('styleName').textContent = brandOf(t.tool as BuildingKind, t.style) ?? '';
@@ -648,7 +662,9 @@ export class Hud {
     $('ixBigger').addEventListener('click', () => t.sizeInterchange(0.1));
     $('brushSmaller').addEventListener('click', () => t.setBrush(t.brush - 4));
     $('brushBigger').addEventListener('click', () => t.setBrush(t.brush + 4));
+    $('brushStrength').addEventListener('click', () => t.setStrength(BRUSH_STRENGTHS[(BRUSH_STRENGTHS.findIndex((s) => s.k === t.strength) + 1) % BRUSH_STRENGTHS.length].k));
     $('cancelBtn').addEventListener('click', () => t.cancel());
+    $('finishBtn').addEventListener('click', () => t.finishLine());
     $('areaBtn').addEventListener('click', () => {
       t.setAreaMode(!t.areaMode);
       if (t.areaMode) this.onMessage('Area: drag a box over the map to use the tool on everything in it. (Shift and drag does the same.)');
@@ -687,7 +703,6 @@ export class Hud {
       { el: $('modalCard'), close: () => $('modal').classList.add('hidden'), movable: false },
       { el: $('goals'), title: 'Your town', close: null, minimise: (el: HTMLElement) => { el.classList.toggle('shut'); this.goalsTouched = true; } },
       { el: $('scenario'), title: 'Scenario', close: null },
-      { el: $('tutorial'), close: null },
       { el: $('deals'), title: 'Offers', close: null },
       { el: $('legend'), close: () => this.pickView('none') },
       // The map of the region and the camera's buttons, in one window: the green light makes the map bigger, as M does.
@@ -734,7 +749,7 @@ export class Hud {
     let html = '', id = '';
     if (open('happiness')) { id = 'happiness'; html = happinessHtml(happiness(this.world, this.segVolumes(), this.stats?.avgTrip ?? 300), !!this.world.plots); }
     else if (open('demandCard')) { id = 'demandCard'; html = demandHtml(this.world, this.stats?.drivers ?? 0, this.shownDemand()); }
-    else if (open('keys')) { id = 'keys'; html = shortcutsHtml(this.tools.tool, window.matchMedia('(pointer: coarse)').matches); }
+    else if (open('keys')) { id = 'keys'; html = shortcutsHtml(this.tools.tool, window.matchMedia('(pointer: coarse)').matches, document.body.classList.contains('shared')); }
     if (!id || id + html === this.lastInsight) return;
     this.lastInsight = id + html;
     $(id).innerHTML = html;
@@ -840,12 +855,18 @@ export class Hud {
     });
   }
 
+  /** Somewhere else to show a message instead of the toast (the shared world's tool bar on a phone): true if it took it. */
+  messageSink?: (text: string, error: boolean) => boolean;
+  /** The live draft's line as it changes (what the draft box shows, in phone words). */
+  onDraft?: (text: string) => void;
+  /** Put before the live draft (the shared world's Straight / Curve: "Straight · "). */
+  draftPrefix?: () => string;
+
   onMessage = (text: string, error = false) => {
     const t = $('toast');
-    // (on a touchscreen, without the keyboard shortcuts: "Build (Enter)" is just "Build")
     const phone = window.matchMedia('(pointer: coarse), (max-width: 720px)').matches;
-    if (phone) text = text.replace(/\s*\((?:Enter|Esc|Space|Shift[^)]*|Ctrl[^)]*|[A-Z]|\[ \])\)/g, '').replace(/ · [A-Z] (flips|toggles)/g, '');
-    if (window.matchMedia('(pointer: coarse)').matches) text = tapWords(text);
+    text = phoneText(text);
+    if (this.messageSink?.(text, error)) return;
     this.wireToast(t);
     t.textContent = text;
     t.className = `show${error ? ' error' : ''}`;
@@ -986,6 +1007,8 @@ export class Hud {
   async newGameMenu(page: Hud['menuPage'] = 'main'): Promise<void> {
     this.menuPage = page;
     const card = $('modalCard'), online = !!this.money || !!this.tools.remote;
+    // The shared world (sharedShell.ts): nothing to quit to or load, and no tutorial; its You menu has the account and Advanced mode.
+    const shared = document.body.classList.contains('shared');
     const g = this.graphics?.() ?? 'high';
     const picture = `<button data-picture><b>Graphics: ${{ high: 'High', medium: 'Medium', low: 'Low' }[g]}</b><span>${{ high: 'Sharp: every edge smoothed. Click for Medium, then Low.', medium: 'Screen resolution, with shadows. Click for Low.', low: 'Fastest: lower resolution, no shadows or streetlights, plainer trees, no people, smoke, ships or trains. Click for High.' }[g]}</span></button>`;
     const d = this.detail?.() ?? DETAIL_DEFAULT;
@@ -995,11 +1018,14 @@ export class Hud {
     card.classList.toggle('slim', page === 'main');
     if (page === 'main') {
       // Four plain choices; saving, loading and starting over live under Settings.
-      card.innerHTML = `<h2>Menu</h2><div class="menu">
+      card.innerHTML = shared ? `<h2>Menu</h2><div class="menu">
+        <button data-close class="go">Resume</button>
+        <button data-page="options">Settings</button>
+      </div>` : `<h2>Menu</h2><div class="menu">
         <button data-close class="go">Resume</button>
         <button data-leave title="${online ? 'Leave the region' : 'Quit to the main menu'}">Quit</button>
         <button data-page="options">Settings</button>
-        <button data-help title="How to play">Tutorial</button>
+        <button data-help title="How to play">How to play</button>
       </div>${online ? `<p class="foot">Your town carries on for ${MONEY.idleSeconds / 60} minutes after you leave, then waits for you. <a data-signout>Sign out</a></p>` : ''}`;
     } else if (page === 'options') {
       card.innerHTML = `<h2>Settings</h2><div class="modes">${picture}${detailSlider}${fpsButton}
@@ -1007,7 +1033,7 @@ export class Hud {
         <button data-page="save"><b>Save</b><span>Keep this city in this browser, under a name.</span></button>
         <button data-page="load"><b>Load</b><span>A city saved in this browser, or from a file.</span></button>
         <button data-page="new"><b>New game</b><span>Sandbox, Model City, the career, New York or a blank map.</span></button>`}
-        ${online ? `<button data-page="load"><b>Load</b><span>A city saved in this browser, or from a file. You leave the region.</span></button>` : ''}
+        ${online && !shared ? `<button data-page="load"><b>Load</b><span>A city saved in this browser, or from a file. You leave the region.</span></button>` : ''}
       </div>${back}`;
       // (the picture follows the slider as it moves; the setting is remembered in this browser)
       const range = card.querySelector<HTMLInputElement>('#detailRange');
@@ -1208,8 +1234,10 @@ export class Hud {
     this.renderLedger();
     this.renderDeals();
     if (this.fpsOn) $('perf').innerHTML = `<b>${Math.round(perf.fps)} fps</b> · slowest 1%: ${Math.round(perf.slowMs)} ms<span class="more"> · main ${perf.mainMs.toFixed(1)} ms · sim ${perf.simMs.toFixed(1)} ms · ${perf.calls} draws · ${(perf.tris / 1000).toFixed(0)}k tris</span>`;
-    const draft = this.tools.draftInfo() ?? '';
+    const info = this.tools.draftInfo(), draft = info ? (this.draftPrefix?.() ?? '') + info : '';
     $('draft').textContent = window.matchMedia('(pointer: coarse)').matches ? tapWords(draft) : draft;
+    this.onDraft?.(phoneText(draft));
+    $('finishBtn').classList.toggle('hidden', !this.tools.lineReady);
     this.inspect();
   }
 
@@ -1268,6 +1296,7 @@ export class Hud {
       const name = b.size ? modelName(b.kind, b.size) : KINDS[b.kind].name, m = sizeMult(b), within = (perk: { within: number }) => perk.within * sizeReach(b);
       const L = w.living, air = L.pollutionAt(centreOf(b));
       const home = b.households > 0 ? `<div class="row"><span>Households</span><b>${b.households} · ${BANDS[b.wealth ?? 1].toLowerCase()}</b></div>
+        <div class="row"><span>Height</span><b>${Math.round(heightOf(b))} m</b></div>
         <div class="row"><span>Desirability</span><b>${b.desire ?? '–'}${b.desire === undefined ? '' : ' / 100'}</b></div>${this.perkRows(b)}` : '';
       const perk = PERKS[b.kind];
       const gives = perk ? `<div class="row"><span>Homes within ${metres(within(perk) * FULL_SHARE)}</span><b>+${perk.points} desirability</b></div><div class="row"><span>Fading to nothing at</span><b>${metres(within(perk))}</b></div>${perk.beside ? `<div class="row"><span>Homes within ${perk.beside.within} m</span><b>${perk.beside.points} (noise)</b></div>` : ''}<p class="hint">Measured as the crow flies. Homes inside the inner ring on the map get all of it; between the rings, less the further out they are; beyond the outer ring, nothing.</p>` : '';
@@ -1339,13 +1368,12 @@ export class Hud {
       const delay = ji !== undefined && this.jDelay ? this.jDelay[ji] : 0;
       const queue = ji !== undefined && this.jQueue ? this.jQueue[ji] : 0;
       const roads = segs.map((s) => ROAD_TYPES[s.type].name);
-      const want = n.control ?? 'auto';
       const btn = (id: string, text: string, on: boolean) => `<button data-control="${id}" class="${on ? 'on' : ''}">${text}</button>`;
       this.onInfo(`<h3>Junction</h3><p class="hint">${[...new Set(roads)].join(' × ')}</p>
-        <div class="row"><span>Control</span><b>${label}${want === 'auto' && !ring ? ' (auto)' : ''}</b></div>
+        <div class="row"><span>Control</span><b>${label}${ring ? '' : ' (automatic)'}</b></div>
         <div class="row"><span>Avg wait per car</span><b>${delay.toFixed(1)} s</b></div>
         <div class="row"><span>Cars waiting now</span><b>${Math.round(queue)}</b></div>
-        ${ring ? '' : `<div class="ctl">${btn('signal', 'Lights', want === 'signal')}${btn('priority', 'Priority', want === 'priority')}${btn('stop', 'Stop', want === 'yield')}${btn('roundabout', 'Roundabout', false)}${btn('bigRoundabout', 'Large', false)}</div>`}`);
+        ${ring ? '' : `<div class="ctl">${btn('roundabout', 'Roundabout', false)}${btn('bigRoundabout', 'Large', false)}</div>`}`);
     } else if (sel.seg !== undefined) {
       const s = w.net.segs.get(sel.seg);
       if (!s) { this.onInfo(null); return; }

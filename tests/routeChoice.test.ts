@@ -23,8 +23,8 @@ function twoWays(opts: { block: number; direct: 'street' | 'avenue'; signals?: b
     w.buildInterchange(c.plan, false);
   }
   w.addRoad(straight(P(-X, 200), P(X, 200)), opts.direct, 0);
-  for (let x = -X + opts.block; x < X - 40; x += opts.block) w.addRoad(straight(P(x, 120), P(x, 280)), 'street', 0);
-  if (opts.signals) for (const n of w.net.nodes.values()) if (Math.abs(n.y - o.y - 200) < 1 && Math.abs(n.x - o.x) < X - 10 && w.net.segsAt(n.id).length > 2) n.control = 'signal';
+  // (avenues crossing an avenue get lights by themselves: see net/lanes junctionControl)
+  for (let x = -X + opts.block; x < X - 40; x += opts.block) w.addRoad(straight(P(x, 120), P(x, 280)), opts.signals ? 'avenue' : 'street', 0);
   for (const s of [...w.net.segs.values()].filter((q) => q.type === 'avenue')) {
     const m = w.net.pointAt(s, 0.5);
     if (Math.abs(Math.abs(m.x - o.x) - X) > 5 || m.y - o.y < -300) continue;

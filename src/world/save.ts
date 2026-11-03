@@ -5,6 +5,7 @@ import { attachRamps } from '../net/auxLanes';
 import { Career } from './career';
 import type { World, BusRoute } from './world';
 import { currentMap, isMapId, isMapRecord, MAPS, mapId, setMap, type MapId, type MapRecord } from './maps';
+import { towerZoneFor, type ZoneId } from './zoning';
 
 /**
  * Save games: the whole world as versioned JSON. Drivers are not saved; they
@@ -18,7 +19,7 @@ export const SAVE_VERSION = 11;
  * file on the server) still load.
  */
 const MIGRATIONS: Record<number, (d: SaveData) => void> = {
-  // 10 -> 11: on main, tower zones (and it took 9 -> 10 as a step that does nothing): a live save can be at 11 with no record.
+  // 10 -> 11: tower zones (see moveToTowerZones: it goes by the save's towerZones mark, not by this number). On main, 9 -> 10 did nothing, so a live save can be at 11 with no record: mapOfSave takes it by its map's id.
   10: () => {},
   // 9 -> 10: a save holds its map's whole record (maps.ts), with its place on Earth and its scale.
   9: (d) => { if (isMapId(d.map)) d.mapRecord = structuredClone(MAPS[d.map]); },
@@ -50,10 +51,29 @@ const MIGRATIONS: Record<number, (d: SaveData) => void> = {
   2: (d) => { for (const b of d.buildings) for (const k of b.blocks ?? []) if (k.color === '#4b4f57' && k.plain && Math.abs(k.h / 3.1 - Math.round(k.h / 3.1)) < 1e-6) k.h -= 0.45; },
 };
 
+/**
+ * The tallest towers got zones of their own, and high-density land stopped growing them. The side of a road that a
+ * grown skyscraper already stands on becomes its tower zone, so the skyline is as zoned as it looks. (One a player
+ * placed by hand says nothing about the land round it; and buildings themselves are left as they are.) Run once, for
+ * any save without the towerZones mark, whatever its version: two branches used the same version number for different
+ * things, and this must happen whichever of them wrote the save. Running it twice changes nothing.
+ */
+function moveToTowerZones(d: SaveData): void {
+  const segs = new Map(d.net.segs.map((s) => [s.id, s]));
+  for (const b of d.buildings) {
+    const s = b.access ? segs.get(b.access.seg) : undefined, side = b.access?.side === 1 ? 'r' : 'l';
+    if (!s?.zones || !b.blocks || b.handPlaced) continue;
+    const to = towerZoneFor(s.zones[side] as ZoneId | undefined, b);
+    if (to) s.zones[side] = to;
+  }
+  d.towerZones = 1;
+}
+
 export function migrate(d: SaveData): SaveData {
   if (!Number.isInteger(d.version) || d.version < 1) throw new Error('This is not a One More Lane save file.');
   if (d.version > SAVE_VERSION) throw new Error(`This save is from a newer version of the game (save format ${d.version}; this build reads up to ${SAVE_VERSION}).`);
   while (d.version < SAVE_VERSION) { MIGRATIONS[d.version](d); d.version++; }
+  if (!d.towerZones) moveToTowerZones(d);
   return d;
 }
 
@@ -63,8 +83,6 @@ export interface SaveData {
   map: MapId;
   /** That map: where it is on Earth, its scale, its size. A world stays as its save says, even if MAPS moves on. */
   mapRecord: MapRecord;
-  /** Set by main's tower zones: kept, as this branch doesn't touch them (a later merge brings the rest). */
-  towerZones?: 1;
   mode: string;
   clock: number;
   savedAt: number;
@@ -75,13 +93,17 @@ export interface SaveData {
   economy: ReturnType<World['economy']['save']>;
   career: ReturnType<Career['save']> | null;
   growth: ReturnType<World['growth']['save']>;
+  /** Each transit line's rides a day so far (see TrafficSim.lineDays); absent from older saves. */
+  lineDays?: number[];
+  /** Set once skyscrapers standing on high-density land have been moved to tower zones (see moveToTowerZones). */
+  towerZones?: 1;
   /** What the player called it (a save the game made by itself has none). */
   name?: string;
 }
 
-export function toSave(w: World, mode: string, clock: number): SaveData {
+export function toSave(w: World, mode: string, clock: number, lineDays?: number[]): SaveData {
   return {
-    version: SAVE_VERSION, map: mapId(), mapRecord: currentMap(), mode, clock, savedAt: Date.now(),
+    version: SAVE_VERSION, towerZones: 1, map: mapId(), mapRecord: currentMap(), mode, clock, savedAt: Date.now(),
     net: w.net.snapshot(),
     buildings: [...w.buildings.values()],
     routes: w.routes,
@@ -89,6 +111,7 @@ export function toSave(w: World, mode: string, clock: number): SaveData {
     economy: w.economy.save(),
     career: w.career?.save() ?? null,
     growth: w.growth.save(),
+    ...(lineDays ? { lineDays } : {}),
   };
 }
 

@@ -33,10 +33,17 @@ body.shared #inspector, body.shared #claimBtn, body.shared #help, body.shared #a
 #sw .sw-where small { color: var(--sw-muted); font-size: 14px; }
 #sw:not(.searching) .sw-where { display: block; }
 #sw:not(.searching) .sw-search input { display: none; }
+#sw .sw-search input::-webkit-search-cancel-button { display: none; }
+#sw .sw-clear { display: none; flex: none; align-items: center; justify-content: center; width: 36px; height: 36px; padding: 0; border: 0; border-radius: 50%; background: none; color: var(--sw-muted); }
+#sw .sw-clear:hover { background: #f1f4f8; color: var(--sw-ink); }
+#sw .sw-clear svg { width: 18px; height: 18px; }
+#sw.has-search .sw-clear { display: flex; }
 #sw .sw-now { display: inline-flex; align-items: center; gap: 6px; margin-top: 8px; height: 32px; padding: 0 12px; border: 0; border-radius: 16px; background: var(--sw-card); box-shadow: var(--sw-shadow); font-size: 13px; max-width: 100%; overflow: hidden; white-space: nowrap; }
 #sw .sw-now b { font-weight: 600; }
 #sw .sw-now small { color: var(--sw-muted); font-size: 13px; }
-#sw.searching .sw-now { display: none; }
+/* ...but only over the bare map: searching, or with a panel open (the Build menu, a place card, Layers, the You menu, the side menu), it would cover it. */
+#sw.searching .sw-now,
+#sw:has(.sw-sheet:not(.hidden), .sw-card:not(.hidden), .sw-layerpop:not(.hidden), .sw-menu:not(.hidden), .sw-side:not(.hidden)) .sw-now { display: none; }
 #sw .sw-pulse { flex: none; width: 8px; height: 8px; border-radius: 50%; background: #34a853; box-shadow: 0 0 0 0 rgba(52, 168, 83, 0.6); animation: sw-pulse 1.8s infinite; }
 @keyframes sw-pulse { 70% { box-shadow: 0 0 0 7px rgba(52, 168, 83, 0); } 100% { box-shadow: 0 0 0 0 rgba(52, 168, 83, 0); } }
 /* A phone: the bar shrinks to what it says, and opens to full width to search. */
@@ -55,7 +62,7 @@ body.shared #inspector, body.shared #claimBtn, body.shared #help, body.shared #a
 #sw .sw-energy .bar { width: 56px; height: 6px; border-radius: 3px; background: #e8ebf0; overflow: hidden; }
 #sw .sw-energy .bar i { display: block; height: 100%; background: #f2b51d; transition: width 0.3s; }
 #sw .sw-energy.low .bar i { background: #e2583f; }
-#sw.no-energy .sw-energy { display: none; }
+#sw.no-energy .sw-energy, #sw.no-energy .sw-tenergy, #sw.no-energy .sw-cost { display: none !important; }
 #sw .sw-energy b { font-size: 15px; font-variant-numeric: tabular-nums; }
 #sw .sw-energy small { white-space: nowrap; color: var(--sw-muted); font-size: 12px; font-variant-numeric: tabular-nums; }
 
@@ -137,6 +144,57 @@ body.shared #inspector, body.shared #claimBtn, body.shared #help, body.shared #a
 #sw .sw-toolbar .sw-hint { flex: 1; line-height: 1.3; }
 #sw .sw-toolbar button { flex: none; height: 36px; padding: 0 14px; border: 0; border-radius: 18px; background: rgba(255, 255, 255, 0.14); color: #fff; font-weight: 600; }
 #sw .sw-toolbar .sw-done { background: #fff; color: var(--sw-ink); }
+#sw .sw-toolbar .sw-finish { background: #2f9e5a; }
+#sw .sw-toolbar .sw-connect { opacity: 0.5; }
+#sw .sw-toolbar .sw-connect.ready { opacity: 1; background: #1a73e8; }
+body.shared #act #finishBtn { display: none !important; } /* (the tool bar has its own Finish) */
+body.shared #act #ixBuild { display: none !important; } /* (and its own Build ramps) */
+/*
+ * A desktop: the Build menu docked open down the left, under the search bar (and the building-now chip). The
+ * Build button goes (the menu's × folds it back into it); the place card moves to the right, beside the map
+ * buttons; the tool bar and the size strip centre on the map that is left.
+ */
+#sw.docked .sw-sheet { left: var(--sw-l); right: auto; top: calc(128px + env(safe-area-inset-top)); bottom: auto; width: 360px; max-height: calc(100dvh - 144px - env(safe-area-inset-top) - env(safe-area-inset-bottom)); z-index: 27; }
+#sw.docked .sw-build { display: none; }
+#sw.no-blueprints .sw-bpopen, #sw.no-blueprints .sw-bp, #sw.no-blueprints .sw-bphead { display: none !important; }
+#sw.docked .sw-card { left: auto; right: calc(var(--sw-r) + 56px); top: calc(68px + env(safe-area-inset-top)); }
+#sw.docked .sw-toolbar, #sw.docked .sw-bopts { left: calc(var(--sw-l) + 376px + (100vw - var(--sw-l) - 376px - var(--sw-r) - 56px) / 2); max-width: calc(100vw - 376px - 120px); }
+#sw.docked .sw-energy { right: var(--sw-r); }
+body:has(#sw.docked) #act #cancelBtn { display: none !important; } /* (the tool bar's Done puts the tool down) */
+/* A building in hand: its sizes and another look, just over the tool bar. */
+#sw .sw-bopts { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(80px + env(safe-area-inset-bottom)); z-index: 29; display: flex; align-items: center; gap: 6px; max-width: calc(100vw - 32px); padding: 5px; background: var(--sw-card); border-radius: 22px; box-shadow: var(--sw-shadow); }
+#sw .sw-sizes { display: flex; gap: 2px; padding: 2px; border-radius: 18px; background: #eef1f5; }
+#sw .sw-sizes button { display: flex; flex-direction: column; align-items: center; justify-content: center; min-width: 64px; height: 40px; padding: 0 10px; border: 0; border-radius: 16px; background: none; line-height: 1.1; }
+#sw .sw-sizes button b { font-size: 13px; font-weight: 600; }
+#sw .sw-sizes button small { font-size: 11px; color: var(--sw-muted); white-space: nowrap; }
+#sw .sw-sizes button.on { background: #fff; box-shadow: 0 1px 3px rgba(31, 39, 51, 0.2); }
+#sw .sw-sizes button.on b { color: var(--sw-blue); }
+/* The terrain brush sizes: thumb-sized, as the brush is used with one finger on the map. */
+#sw .sw-brush button { min-width: 72px; height: 48px; }
+#sw .sw-brush button b { font-size: 16px; }
+#sw .sw-strength button { min-width: 64px; padding: 0 8px; }
+#sw .sw-strength button b { font-size: 13px; }
+@media (max-width: 350px) { #sw .sw-bopts:has(.sw-strength) { flex-wrap: wrap; justify-content: center; } }
+#sw .sw-look { display: flex; align-items: center; gap: 6px; height: 40px; padding: 0 12px; border: 0; border-radius: 18px; background: none; font-size: 13px; font-weight: 600; color: var(--sw-blue); white-space: nowrap; }
+#sw .sw-look svg { width: 18px; height: 18px; }
+#sw .sw-look:hover, #sw .sw-sizes button:hover:not(.on) { background: #f1f4f8; }
+#sw.sheet-open .sw-bopts, #sw.card-open .sw-bopts, #sw.layers-open .sw-bopts { display: none; }
+/* Raise / Lower (a road in hand): the height between the buttons, blue raised and brown in a tunnel. */
+#sw .sw-heights .sw-level { min-width: 84px; text-align: center; font-size: 14px; font-weight: 700; white-space: nowrap; }
+#sw .sw-heights.above .sw-level { color: var(--sw-blue); }
+#sw .sw-heights.below .sw-level { color: #8a5a2b; }
+#sw .sw-heights .sw-look:disabled { opacity: 0.35; background: none; cursor: default; }
+@media (max-width: 720px) {
+  #sw .sw-bopts { left: var(--sw-l); right: var(--sw-r); transform: none; justify-content: space-between; bottom: calc(148px + env(safe-area-inset-bottom)); }
+  #sw.tool-on .sw-bopts { bottom: calc(72px + env(safe-area-inset-bottom)); }
+  #sw .sw-sizes button { min-width: 0; padding: 0 8px; }
+  #sw .sw-brush button { min-width: 44px; }
+  #sw .sw-strength button { min-width: 50px; padding: 0 4px; }
+  #sw .sw-look span { display: none; }
+}
+#sw .sw-tenergy, #sw .sw-undo svg { display: none; }
+#sw .sw-toolbar .sw-bend { display: flex; align-items: center; gap: 6px; padding: 0 14px 0 10px; }
+#sw .sw-bend svg { width: 20px; height: 20px; }
 
 /* The place card: a panel under the search bar on a desktop. */
 #sw .sw-card { position: fixed; left: var(--sw-l); top: calc(72px + env(safe-area-inset-top)); z-index: 28; width: min(400px, calc(100vw - 32px)); max-height: calc(100dvh - 180px); overflow-y: auto; padding: 16px 18px; background: var(--sw-card); border-radius: 16px; box-shadow: 0 6px 24px rgba(31, 39, 51, 0.22); }
@@ -154,6 +212,25 @@ body.shared #inspector, body.shared #claimBtn, body.shared #help, body.shared #a
 #sw .sw-history li { padding: 4px 0; border-top: 1px solid var(--sw-edge); }
 #sw .sw-history li:first-child { border-top: 0; }
 #sw .sw-history small { color: var(--sw-muted); }
+#sw .sw-renameform { margin-top: 12px; }
+#sw .sw-renameform div { display: flex; gap: 8px; }
+#sw .sw-renameform input { flex: 1; min-width: 0; height: 36px; padding: 0 10px; border: 1px solid #d6dbe2; border-radius: 8px; font: inherit; }
+#sw .sw-renameform button { height: 36px; padding: 0 16px; border: 0; border-radius: 18px; background: var(--sw-blue); color: #fff; font-weight: 600; }
+#sw .sw-renameform p { margin: 6px 0 0; font-size: 13px; color: var(--sw-muted); }
+/* A transit line's card: its vehicles (− and + either side of the count), its stops, and Discontinue (asks first). Finger-sized everywhere. */
+#sw .sw-card .sw-swatch { display: inline-block; width: 14px; height: 14px; margin-right: 8px; border-radius: 4px; vertical-align: 1px; }
+#sw .sw-stepper { display: flex; align-items: center; gap: 12px; margin-top: 14px; }
+#sw .sw-stepper button { flex: none; width: 44px; height: 44px; padding: 0; border: 1px solid #d6dbe2; border-radius: 50%; background: #fff; font-size: 24px; line-height: 1; color: var(--sw-blue); }
+#sw .sw-stepper span { flex: 1; text-align: center; font-size: 15px; }
+#sw .sw-stepper b { font-size: 22px; font-weight: 600; }
+#sw .sw-line .sw-acts button { height: 44px; border-radius: 22px; }
+#sw .sw-stepper button:disabled, #sw .sw-acts button:disabled { color: #b4bac4; border-color: #e4e7ec; }
+#sw .sw-acts .sw-danger { color: #c5432f; }
+#sw .sw-confirm { margin-top: 12px; padding: 12px; border-radius: 12px; background: #fdf1ef; }
+#sw .sw-confirm p { margin: 0 0 10px; font-size: 14px; }
+#sw .sw-confirm .sw-acts { margin-top: 0; }
+#sw .sw-confirm .sw-yes { border-color: #c5432f; background: #c5432f; color: #fff; }
+#sw .sw-why { margin: 12px 0 0; font-size: 14px; color: var(--sw-muted); }
 #sw .sw-reportform { margin-top: 12px; padding: 12px; border-radius: 12px; background: #fbf3f1; }
 #sw .sw-reportform p { margin: 0 0 8px; font-size: 14px; }
 #sw .sw-chips { display: grid; gap: 4px; margin-bottom: 8px; font-size: 14px; }
@@ -178,6 +255,18 @@ body.shared #inspector, body.shared #claimBtn, body.shared #help, body.shared #a
 body.shared #toast { top: auto; bottom: calc(96px + env(safe-area-inset-bottom)); }
 body.shared #bottom { pointer-events: none; }
 body.shared #bottom > * { pointer-events: auto; }
+/*
+ * The draft box (what the road being drawn is: its length, its kind) sits over the tool bar while a tool is in
+ * hand, and over the size strip when there is one, centred like them: on the whole map, or beside the docked
+ * Build menu on a desktop. (On a phone the tool bar carries the draft itself.)
+ */
+@media (pointer: fine) and (min-width: 721px) {
+  body.shared #bottom { padding: 0 72px; }
+  body.shared.sw-tool #bottom { bottom: calc(84px + env(safe-area-inset-bottom)); }
+  body.shared.sw-tool:has(#sw.heights-on) #bottom { bottom: var(--sw-over, 140px); }
+  body.shared.sw-tool:has(#sw.bopts-on) #bottom { bottom: calc(140px + env(safe-area-inset-bottom)); }
+  body.shared:has(#sw.docked) #bottom { padding: 0 calc(var(--sw-r, 16px) + 56px) 0 calc(var(--sw-l, 16px) + 376px); }
+}
 
 /* A phone, upright or held sideways (a short touchscreen: the mobile playtest found landscape got the desktop layout):
    the card is a bottom sheet, the toolbar sits above the Build button, the zoom buttons go (pinch). */
@@ -211,9 +300,42 @@ body.shared #bottom > * { pointer-events: auto; }
   #sw .sw-toolbar { left: calc(var(--sw-l) + 170px); right: calc(var(--sw-r) + 150px); bottom: calc(24px + env(safe-area-inset-bottom)); }
 }
 
+/* A phone (or a finger) with a tool in hand: the tool bar is the one thing at the bottom, by the bottom edge. It
+   holds the energy (a chip), one line (the hint, the live draft, or a message for a few seconds: sharedShell.ts
+   drawBar), and Undo and Done. Build, the energy pill, the HUD's Cancel (Done does it) and the draft box go. */
+@media (pointer: coarse), (max-width: 720px) {
+  #sw.tool-on .sw-build, #sw.tool-on .sw-energy, body.shared.sw-tool #cancelBtn, body.shared.sw-tool #draft { display: none !important; }
+  #sw.tool-on .sw-toolbar { bottom: calc(12px + env(safe-area-inset-bottom)); }
+  #sw .sw-toolbar { gap: 6px; padding-left: 6px; }
+  #sw .sw-tenergy { flex: none; display: inline-flex; align-items: center; gap: 2px; height: 32px; padding: 0 9px 0 6px; border-radius: 16px; background: rgba(255, 255, 255, 0.14); font-size: 14px; font-variant-numeric: tabular-nums; cursor: pointer; }
+  #sw .sw-tenergy svg { width: 16px; height: 16px; fill: #f2b51d; }
+  #sw .sw-tenergy.low svg { fill: #ff8a73; }
+  #sw .sw-toolbar .sw-hint { min-width: 0; padding-left: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
+  /* (a message may take three lines: it is only there for a moment, and has to be read) */
+  #sw .sw-toolbar .sw-hint.msg { white-space: normal; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; line-height: 1.25; }
+  #sw .sw-toolbar:has(.msg) .sw-tenergy { display: none; }
+  #sw .sw-toolbar:has(.msg) { padding-left: 14px; }
+  /* (Undo is an arrow, to leave the line room) */
+  #sw .sw-toolbar .sw-undo { width: 44px; padding: 0; display: flex; align-items: center; justify-content: center; }
+  #sw .sw-undo svg { display: block; width: 22px; height: 22px; }
+  #sw .sw-undo span { display: none; }
+  /* (and Straight / Curve a picture of the road) */
+  #sw .sw-toolbar .sw-bend { width: 44px; padding: 0; justify-content: center; }
+  #sw .sw-bend svg { width: 22px; height: 22px; }
+  #sw .sw-bend span { display: none; }
+  #sw .sw-toolbar.bad { background: #a8321f; }
+  #sw .sw-toolbar.bad button { background: rgba(255, 255, 255, 0.2); }
+  #sw .sw-toolbar.bad .sw-done { background: #fff; color: #a8321f; }
+}
+@media (max-height: 500px) and (pointer: coarse) and (min-width: 721px) {
+  #sw.tool-on .sw-toolbar { left: var(--sw-l); right: var(--sw-r); }
+}
+
 /* Touch: buttons a finger can hit (44 px, the mobile playtest found most under 32) and no text under 13 px. */
 @media (pointer: coarse) {
-  #sw .sw-acts button, #sw .sw-toolbar button, #sw .sw-bp button, #sw .sw-reportform button, #sw .sw-menu button { height: 44px; border-radius: 22px; }
+  #sw .sw-heights .sw-look { min-width: 56px; height: 44px; justify-content: center; border-radius: 22px; background: #eef1f5; }
+  #sw .sw-heights .sw-look svg { width: 22px; height: 22px; }
+  #sw .sw-acts button, #sw .sw-toolbar button, #sw .sw-bp button, #sw .sw-reportform button, #sw .sw-renameform button, #sw .sw-menu button { height: 44px; border-radius: 22px; }
   #sw .sw-toolbar { border-radius: 28px; }
   #sw .sw-bp { min-height: 56px; border-radius: 28px; }
   #sw .sw-bp .sw-bpclose { width: 44px; }
@@ -222,7 +344,7 @@ body.shared #bottom > * { pointer-events: auto; }
   #sw .sw-card h3 { margin-right: 44px; }
   #sw .sw-me { width: 40px; height: 40px; }
   #sw .sw-results button { padding: 13px 16px; }
-  #sw .sw-reportform input[name="note"], #sw .sw-up input { height: 44px; font-size: 16px; }
+  #sw .sw-reportform input[name="note"], #sw .sw-renameform input, #sw .sw-up input { height: 44px; font-size: 16px; }
   #sw .sw-chips label { min-height: 40px; }
   #sw .sw-shead button { width: 44px; height: 44px; }
   #sw .sw-rules, #sw .sw-tile b, #sw .sw-energy small, #sw .sw-bpopen small { font-size: 13px; }
@@ -247,3 +369,246 @@ body.shared #bottom > * { pointer-events: auto; }
   #sw .sw-bp { right: 72px; width: auto; }
   #sw.card-open .sw-bp, #sw.layers-open .sw-bp { display: none; }
 }
+
+/* The first-time tour (ui/firstSteps.ts): a small card that leaves the map live. Shared world: bottom left on a
+   desktop (lifted over the tool bar while a tool is in hand), under the search bar on a phone (clear of the
+   map buttons on the right and the bottom sheets). Alone: top right, where How to play opens. */
+.tour { position: fixed; z-index: 40; box-sizing: border-box; width: 320px; padding: 12px 16px 14px; background: #fff; color: #1f2733; border-radius: 16px; box-shadow: 0 6px 24px rgba(31, 39, 51, 0.25); font: 14px/1.4 system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; }
+.tour .tour-head { display: flex; align-items: center; justify-content: space-between; min-height: 28px; }
+.tour .tour-n { font-size: 12px; font-weight: 600; color: #6b7484; text-transform: uppercase; letter-spacing: 0.04em; }
+.tour h3 { margin: 2px 0 4px; font-size: 17px; font-weight: 600; text-transform: none; letter-spacing: 0; font-family: inherit; }
+.tour p { margin: 0 0 12px; color: #3a4352; }
+.tour button { height: 36px; padding: 0 16px; border: 0; border-radius: 18px; background: #f1f3f6; color: #1f2733; font-family: inherit; font-size: 14px; font-weight: 600; line-height: 1; cursor: pointer; box-shadow: none; }
+.tour button.go { background: #1a73e8; color: #fff; }
+.tour .tour-skip { height: 28px; padding: 0 10px; background: none; color: #1a73e8; }
+.tour .tour-acts { display: flex; align-items: center; gap: 8px; }
+.tour .tour-dots { flex: 1; display: flex; gap: 5px; }
+.tour .tour-dots i { width: 7px; height: 7px; border-radius: 50%; background: #d3d8df; }
+.tour .tour-dots i.on { background: #1a73e8; }
+.tour [hidden] { display: none; }
+.tour.shared { left: calc(16px + env(safe-area-inset-left)); bottom: calc(24px + env(safe-area-inset-bottom)); }
+body:has(#sw.tool-on) .tour.shared { bottom: calc(88px + env(safe-area-inset-bottom)); }
+.tour.solo { right: 10px; top: 62px; }
+body.touring #sw .sw-now, body:has(#sw.searching) .tour { display: none; }
+/* (a row of the Build list scrolls inside the sheet, which would clip a ring drawn outside it) */
+#sw .sw-items .tut-ring { outline: 3px solid #1a73e8; outline-offset: -3px; border-radius: 12px; animation: tour-ring 1.1s ease-in-out infinite; }
+@keyframes tour-ring { 50% { outline-color: rgba(26, 115, 232, 0.3); } }
+@media (max-width: 720px), (max-height: 500px) and (pointer: coarse) {
+  .tour { width: auto; padding: 10px 14px 12px; }
+  .tour h3 { font-size: 16px; }
+  .tour p { margin-bottom: 10px; font-size: 13.5px; }
+  .tour button { height: 40px; }
+  .tour.shared { left: calc(16px + env(safe-area-inset-left)); right: calc(68px + env(safe-area-inset-right)); top: calc(68px + env(safe-area-inset-top)); bottom: auto; }
+  body:has(#sw.tool-on) .tour.shared { bottom: auto; }
+  .tour.solo { left: 6px; right: 6px; top: 58px; }
+}
+
+/* The side menu (ui/sideMenu.ts): the ☰ at the left of the search bar opens a panel from the left, over a dimmed map.
+   Its front page lists the sections (Player stats first); each opens one level deeper. */
+#sw .sw-burger { flex: none; display: flex; align-items: center; justify-content: center; width: 36px; height: 36px; margin-left: -8px; padding: 0; border: 0; border-radius: 50%; background: none; }
+#sw .sw-burger:hover { background: #f1f4f8; }
+#sw .sw-burger, #sw .sw-side button { box-shadow: none; text-shadow: none; transform: none; }
+#sw .sw-search .sw-burger svg { width: 22px; height: 22px; color: var(--sw-ink); }
+#sw .sw-sideback { position: fixed; inset: 0; z-index: 44; background: rgba(31, 39, 51, 0.32); animation: sw-fade 0.18s ease-out; }
+#sw .sw-side { position: fixed; top: 0; bottom: 0; left: 0; z-index: 45; width: min(580px, calc(100vw - 48px)); box-sizing: border-box; display: flex; flex-direction: column; padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom) env(safe-area-inset-left); background: var(--sw-card); box-shadow: 4px 0 24px rgba(31, 39, 51, 0.25); animation: sw-slide 0.2s ease-out; }
+@keyframes sw-slide { from { transform: translateX(-100%); } }
+@keyframes sw-fade { from { opacity: 0; } }
+#sw .sw-sidehead { flex: none; display: flex; align-items: center; gap: 4px; padding: 10px 8px 8px 16px; border-bottom: 1px solid var(--sw-edge); }
+#sw .sw-sidehead:has(> .sw-sidex:first-child) { padding-left: 6px; }
+#sw .sw-sidehead h3 { flex: 1; margin: 0; font-size: 18px; font-weight: 600; }
+#sw .sw-sidex { flex: none; display: flex; align-items: center; justify-content: center; width: 40px; height: 40px; padding: 0; border: 0; border-radius: 50%; background: none; color: var(--sw-ink); }
+#sw .sw-sidex:hover { background: #f1f3f6; }
+#sw .sw-sidex svg { width: 22px; height: 22px; }
+#sw .sw-sidelist button { display: flex; align-items: center; gap: 14px; width: 100%; box-sizing: border-box; min-height: 64px; padding: 8px 16px; border: 0; border-bottom: 1px solid var(--sw-edge); border-radius: 0; background: none; text-align: left; }
+#sw .sw-sidelist button:hover { background: #f1f4f8; }
+#sw .sw-sidelist b { display: block; font-size: 15px; font-weight: 600; }
+#sw .sw-sidelist small { display: block; font-size: 13px; color: var(--sw-muted); line-height: 1.3; }
+#sw .sw-sideicon { flex: none; display: flex; align-items: center; justify-content: center; width: 40px; height: 40px; border-radius: 50%; background: #e8f0fe; color: var(--sw-blue); }
+#sw .sw-sideicon svg { width: 22px; height: 22px; }
+/* A section that is a switch (a map view): the switch at the right of its row. */
+#sw .sw-sidelist button > span:nth-child(2) { flex: 1; min-width: 0; }
+#sw .sw-switch { flex: none; position: relative; width: 40px; height: 24px; border-radius: 12px; background: #c3c9d2; transition: background 0.15s; }
+#sw .sw-switch::after { content: ''; position: absolute; top: 3px; left: 3px; width: 18px; height: 18px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgba(31, 39, 51, 0.3); transition: transform 0.15s; }
+#sw .sw-sidelist [aria-checked="true"] .sw-switch { background: var(--sw-blue); }
+#sw .sw-sidelist [aria-checked="true"] .sw-switch::after { transform: translateX(16px); }
+#sw .sw-sidebody { flex: 1 1 auto; min-height: 0; overflow: hidden auto; overscroll-behavior: contain; padding-bottom: 16px; }
+/* Player stats (ui/playerStatsView.ts): a table that scrolls sideways when it is wider than the menu, names staying put. */
+#sw .sw-statnote { margin: 10px 16px; font-size: 13px; color: var(--sw-muted); line-height: 1.35; }
+#sw .sw-statnote b { color: var(--sw-ink); }
+#sw .sw-statwrap { overflow-x: auto; overscroll-behavior-x: contain; }
+#sw .sw-stats { border-collapse: separate; border-spacing: 0; min-width: 100%; font-size: 13.5px; font-variant-numeric: tabular-nums; }
+#sw .sw-stats th, #sw .sw-stats td { height: 38px; padding: 0 7px; text-align: right; white-space: nowrap; border-bottom: 1px solid var(--sw-edge); }
+#sw .sw-stats tr > :first-child { position: sticky; left: 0; z-index: 1; max-width: 132px; overflow: hidden; text-overflow: ellipsis; padding-left: 16px; text-align: left; background: var(--sw-card); box-shadow: 1px 0 0 var(--sw-edge); }
+#sw .sw-stats tr > :last-child { padding-right: 16px; }
+#sw .sw-stats tbody th { font-weight: 500; }
+#sw .sw-stats tbody th small { color: var(--sw-muted); font-size: 12px; font-weight: 400; }
+#sw .sw-stats thead th { height: 40px; }
+#sw .sw-stats thead button { display: inline-flex; align-items: center; gap: 2px; height: 100%; padding: 0; border: 0; background: none; font-size: 12px; font-weight: 600; color: var(--sw-muted); white-space: nowrap; }
+#sw .sw-stats thead button:hover { color: var(--sw-ink); }
+#sw .sw-stats thead th.on button { color: var(--sw-blue); }
+#sw .sw-stats thead i { font-style: normal; font-size: 9px; }
+#sw .sw-stats tr.me > * { background: #e8f0fe; }
+#sw .sw-stats tr.me th { font-weight: 700; }
+@media (pointer: coarse) {
+  #sw .sw-burger, #sw .sw-sidex { width: 44px; height: 44px; }
+  #sw .sw-stats th, #sw .sw-stats td { height: 44px; }
+}
+/* A phone, not searching: the ☰ is enough at the left of the bar (the magnifier goes, to leave room for where you are). */
+@media (max-width: 720px) {
+  #sw:not(.searching) .sw-search .sw-glass { display: none; }
+  #sw:not(.searching) .sw-search { padding-left: 10px; }
+  #sw .sw-burger { margin-left: -4px; }
+}
+/* Highway junctions (junctionPins.ts): a pin at each crossing while the Highway tool is in hand, and a sheet of
+   picture cards for one (a bottom sheet on a phone). The Ramps / Bridge only switch sits in the tool bar. */
+#sw .sw-pins { position: fixed; inset: 0; z-index: 20; pointer-events: none; }
+#sw .sw-pin { position: absolute; left: -22px; top: -22px; width: 44px; height: 44px; padding: 0; border: 0; background: none; pointer-events: auto; display: grid; place-items: center; touch-action: manipulation; }
+#sw .sw-pin span { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 50%; background: var(--sw-card); color: var(--sw-ink); border: 2px solid #f0a020; box-shadow: var(--sw-shadow); transition: transform 0.12s; }
+#sw .sw-pin svg { width: 18px; height: 18px; }
+#sw .sw-pin.has span { background: #ffb52e; border-color: #fff; }
+#sw .sw-pin:hover span, #sw .sw-pin:focus-visible span, #sw .sw-pin.on span { transform: scale(1.18); border-color: var(--sw-blue); box-shadow: 0 0 0 4px rgba(26, 115, 232, 0.25), var(--sw-shadow); }
+#sw .sw-jsheet { position: fixed; right: var(--sw-r); bottom: calc(92px + env(safe-area-inset-bottom)); z-index: 31; width: min(440px, calc(100vw - 32px)); box-sizing: border-box; padding: 14px 16px 16px; background: var(--sw-card); border-radius: 16px; box-shadow: 0 6px 24px rgba(31, 39, 51, 0.25); }
+#sw .sw-jsheet .sw-grab { display: none; }
+#sw .sw-jhead { position: relative; padding-right: 40px; margin-bottom: 10px; }
+#sw .sw-jhead b { display: block; font-size: 17px; }
+#sw .sw-jhead span { color: var(--sw-muted); font-size: 14px; }
+#sw .sw-jhead .sw-x { position: absolute; right: -6px; top: -6px; width: 44px; height: 44px; border: 0; border-radius: 22px; background: none; font-size: 24px; color: var(--sw-muted); }
+#sw .sw-jcards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+#sw .sw-jcard { display: flex; flex-direction: column; align-items: center; gap: 4px; min-height: 120px; padding: 10px 8px; border: 2px solid var(--sw-edge); border-radius: 12px; background: #f6f8fb; text-align: center; }
+#sw .sw-jcard svg { width: 48px; height: 48px; color: var(--sw-ink); }
+#sw .sw-jcard b { font-size: 14px; }
+#sw .sw-jcard small { color: var(--sw-muted); font-size: 12px; line-height: 1.25; }
+#sw .sw-jcard.on { border-color: var(--sw-blue); background: #eaf2fe; }
+#sw .sw-jcard.bad { opacity: 0.6; }
+#sw .sw-jcard.bad svg { color: #b8402c; }
+#sw .sw-jstatus { margin: 10px 2px; font-size: 14px; line-height: 1.35; }
+#sw .sw-jstatus.bad { color: #b8402c; }
+#sw .sw-jfoot { display: flex; gap: 8px; }
+#sw .sw-jfoot button { min-height: 44px; padding: 0 16px; border: 0; border-radius: 22px; font-weight: 600; }
+#sw .sw-jlanes { background: #eef1f5; }
+#sw .sw-jbuild { flex: 1; background: var(--sw-blue); color: #fff !important; }
+#sw .sw-jbuild:disabled { background: #c3c9d2; cursor: default; }
+#sw .sw-toolbar .sw-ramps { display: flex; align-items: center; gap: 6px; padding: 0 14px 0 10px; }
+#sw .sw-ramps svg { width: 20px; height: 20px; }
+#sw .sw-toolbar .sw-ramps.on { background: rgba(255, 181, 46, 0.3); }
+@media (max-width: 720px), (max-height: 500px) and (pointer: coarse) {
+  #sw .sw-jsheet { left: 0; right: 0; bottom: 0; width: auto; border-radius: 18px 18px 0 0; padding: 8px 16px calc(16px + env(safe-area-inset-bottom)); animation: sw-rise 0.18s ease-out; }
+  #sw .sw-jsheet .sw-grab { display: block; margin: 0 auto 8px; }
+  #sw .sw-jhead .sw-x { top: -4px; }
+  #sw.jsheet-open .sw-toolbar { display: none; }
+  #sw .sw-jcard { min-height: 112px; padding: 8px 4px; }
+  #sw .sw-jcard small { font-size: 11.5px; }
+}
+@media (pointer: coarse), (max-width: 720px) {
+  #sw .sw-toolbar .sw-ramps { width: 44px; padding: 0; justify-content: center; }
+  #sw .sw-ramps svg { width: 22px; height: 22px; }
+  #sw .sw-ramps span { display: none; }
+}
+
+/* The Player builds map's key (sharedShell.ts drawBuildersKey): a card of players and their colours, with an × to
+   turn the view off. A wide desktop: at the top, between the search bar and the map controls. A narrower window:
+   along the bottom, beside the Build button (the docked Build menu's column left clear). A phone: one row of
+   players that scrolls sideways, the width of the screen, above the Build button. */
+#sw .sw-bkey { position: fixed; z-index: 26; top: calc(12px + env(safe-area-inset-top)); left: calc(var(--sw-l) + 416px); max-width: calc(100vw - var(--sw-l) - 416px - var(--sw-r) - 220px); box-sizing: border-box; padding: 6px 6px 8px 14px; background: var(--sw-card); border-radius: 16px; box-shadow: var(--sw-shadow); font-size: 13px; }
+#sw .sw-bkey button { box-shadow: none; text-shadow: none; transform: none; }
+#sw .sw-bkhead { display: flex; align-items: center; gap: 8px; }
+#sw .sw-bkhead b { flex: 1; font-size: 14px; font-weight: 600; }
+#sw .sw-bkx { flex: none; display: flex; align-items: center; justify-content: center; width: 32px; height: 32px; padding: 0; border: 0; border-radius: 50%; background: none; color: var(--sw-muted); }
+#sw .sw-bkx:hover { background: #f1f4f8; color: var(--sw-ink); }
+#sw .sw-bkx svg { width: 18px; height: 18px; }
+#sw .sw-bkrows { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; padding-right: 8px; max-height: 96px; overflow-y: auto; }
+#sw .sw-bkrows button { flex: none; display: inline-flex; align-items: center; gap: 6px; max-width: 160px; height: 28px; padding: 0 10px 0 8px; border: 1px solid var(--sw-edge); border-radius: 14px; background: #fff; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#sw .sw-bkrows button:hover { background: #f1f4f8; }
+#sw .sw-bkrows button.on { border-color: var(--sw-ink); box-shadow: inset 0 0 0 1px var(--sw-ink); font-weight: 600; }
+#sw .sw-bkrows button.dim { opacity: 0.55; }
+#sw .sw-bkrows i { flex: none; width: 12px; height: 12px; border-radius: 3px; box-shadow: 0 0 0 1px rgba(31, 39, 51, 0.25); }
+#sw .sw-bkmore, #sw .sw-bknone { flex: none; display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 4px; color: var(--sw-muted); white-space: nowrap; }
+#sw .sw-bknone i { background: #8b97a6; }
+@media (max-width: 1100px) {
+  #sw .sw-bkey { top: auto; bottom: calc(24px + env(safe-area-inset-bottom)); left: var(--sw-l); right: calc(var(--sw-r) + 140px); max-width: none; }
+  #sw.docked .sw-bkey { left: calc(var(--sw-l) + 376px); right: calc(var(--sw-r) + 72px); }
+  #sw.tool-on .sw-bkey, #sw.searching .sw-bkey,
+  #sw:has(.sw-sheet:not(.hidden), .sw-card:not(.hidden), .sw-layerpop:not(.hidden), .sw-menu:not(.hidden), .sw-side:not(.hidden)) .sw-bkey { display: none; }
+  #sw.docked:not(:has(.sw-card:not(.hidden), .sw-layerpop:not(.hidden), .sw-menu:not(.hidden), .sw-side:not(.hidden))) .sw-bkey { display: block; }
+  #sw.docked.tool-on .sw-bkey { display: none; }
+}
+@media (max-width: 720px) {
+  #sw .sw-bkey { bottom: calc(92px + env(safe-area-inset-bottom)); right: var(--sw-r); padding: 4px 4px 8px 14px; }
+  #sw .sw-bkrows { flex-wrap: nowrap; max-height: none; overflow: auto hidden; scrollbar-width: none; padding-bottom: 2px; }
+  #sw .sw-bkrows::-webkit-scrollbar { display: none; }
+}
+@media (pointer: coarse) {
+  #sw .sw-bkrows button { height: 36px; border-radius: 18px; }
+  #sw .sw-bkx { width: 40px; height: 40px; }
+}
+/* The zoning box (Box, or Shift and drag): the map app's blue. */
+body.shared #areaBox { border: 2px solid #1a73e8; background: rgba(26, 115, 232, 0.12); border-radius: 4px; }
+body.shared #areaBox.bad { border-color: #d93025; background: rgba(217, 48, 37, 0.12); }
+/* A message while a strip of options (sizes, brushes, Paint / Box) sits over the tool bar: above the strip, not on it. */
+body.shared.sw-tool:has(#sw.bopts-on) #toast { bottom: calc(158px + env(safe-area-inset-bottom)); }
+
+/* Street View (src/ui/streetView.ts): the Pegman button, its ghost while dragged, and the street's own controls. */
+#sw .sw-peg svg { fill: #f2a516; stroke: #b5770a; stroke-width: 0.8; }
+#sw .sw-pegghost { position: fixed; left: 0; top: 0; z-index: 60; width: 40px; height: 40px; margin: -36px 0 0 -20px; pointer-events: none; opacity: 0.6; filter: drop-shadow(0 3px 4px rgba(0, 0, 0, 0.35)); }
+#sw .sw-pegghost.ok { opacity: 1; }
+#sw .sw-pegghost svg { width: 40px; height: 40px; fill: #f2a516; stroke: #b5770a; stroke-width: 0.8; }
+body.street-pick #game canvas { cursor: crosshair; }
+body.street-pick #sw .sw-peg { background: #fff4dc; box-shadow: 0 0 0 2px #f2a516, var(--sw-shadow); }
+
+/* In the street the picture has the screen: the map's interface goes (messages stay). */
+body.street > :not(#game):not(#street):not(#toast) { display: none !important; }
+body.street #game canvas { cursor: grab; touch-action: none; }
+body.street #game canvas:active { cursor: grabbing; }
+#street { --st-l: calc(16px + env(safe-area-inset-left)); --st-r: calc(16px + env(safe-area-inset-right)); font-family: 'Barlow', 'Segoe UI', system-ui, sans-serif; color: #fff; }
+#street.hidden { display: none; }
+#street button { font: inherit; color: inherit; cursor: pointer; }
+#street svg.line { fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
+#street .st-back { position: fixed; z-index: 40; top: calc(12px + env(safe-area-inset-top)); left: var(--st-l); display: flex; align-items: center; gap: 6px; height: 44px; padding: 0 16px 0 10px; border: 0; border-radius: 22px; background: rgba(20, 24, 32, 0.72); font-size: 15px; font-weight: 600; backdrop-filter: blur(6px); }
+#street .st-back svg { width: 22px; height: 22px; }
+#street .st-compass { position: fixed; z-index: 40; top: calc(12px + env(safe-area-inset-top)); right: var(--st-r); width: 44px; height: 44px; border-radius: 50%; background: rgba(255, 255, 255, 0.92); box-shadow: 0 2px 6px rgba(0, 0, 0, 0.25); display: flex; align-items: center; justify-content: center; }
+#street .st-compass svg { width: 26px; height: 26px; }
+#street .st-walk { position: fixed; z-index: 40; right: var(--st-r); bottom: calc(24px + env(safe-area-inset-bottom)); display: flex; flex-direction: column; gap: 8px; }
+#street .st-go { width: 56px; height: 56px; border: 0; border-radius: 50%; background: rgba(20, 24, 32, 0.72); display: flex; align-items: center; justify-content: center; touch-action: none; user-select: none; -webkit-user-select: none; backdrop-filter: blur(6px); }
+#street .st-go:active { background: rgba(26, 115, 232, 0.9); }
+#street .st-go svg { width: 30px; height: 30px; }
+#street .st-hint { position: fixed; z-index: 39; left: 50%; transform: translateX(-50%); bottom: calc(24px + env(safe-area-inset-bottom)); margin: 0; max-width: calc(100vw - 120px); padding: 8px 14px; border-radius: 18px; background: rgba(20, 24, 32, 0.6); font-size: 13px; text-align: center; pointer-events: none; }
+#street .st-hint .coarse { display: none; }
+@media (pointer: coarse) {
+  #street .st-hint .coarse { display: inline; }
+  #street .st-hint .nocoarse { display: none; }
+  #street .st-hint { left: var(--st-l); transform: none; max-width: calc(100vw - 120px); }
+}
+/* The Photos layer (ui/photoLayer.ts): round picture pins, the photo card, and the "then" photo in a corner. */
+#sw .sw-ppins { z-index: 19; }
+#sw .sw-ppin { left: -26px; top: -26px; width: 52px; height: 52px; }
+#sw .sw-ppin span { width: 40px; height: 40px; overflow: hidden; border: 2.5px solid #fff; background: #dfe3ea; }
+#sw .sw-ppin img { width: 100%; height: 100%; object-fit: cover; display: block; }
+#sw .sw-ppin i { position: absolute; top: 2px; right: 0; min-width: 18px; height: 18px; padding: 0 5px; box-sizing: border-box; border-radius: 9px; background: var(--sw-blue); color: #fff; font: 700 11px/18px system-ui, sans-serif; font-style: normal; text-align: center; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3); }
+#sw .sw-ppin i:empty { display: none; }
+#sw .sw-ppin:hover span, #sw .sw-ppin:focus-visible span, #sw .sw-ppin.on span { border-color: var(--sw-blue); }
+#sw .sw-photo .sw-pview { position: relative; width: 100%; margin: 12px 0 0; border-radius: 12px; overflow: hidden; background: #1f2733; max-height: 46dvh; }
+#sw .sw-photo .sw-pview img { display: block; width: 100%; height: 100%; object-fit: contain; background: #1f2733; }
+#sw .sw-pstep { position: absolute; top: 50%; left: 8px; width: 40px; height: 40px; margin-top: -20px; border: 0; border-radius: 50%; background: rgba(255, 255, 255, 0.92); box-shadow: var(--sw-shadow); font-size: 26px; line-height: 1; color: var(--sw-ink); }
+#sw .sw-pstep.next { left: auto; right: 8px; }
+#sw .sw-pstep:disabled { opacity: 0; pointer-events: none; }
+#sw .sw-photo .sw-acts .sw-pprimary { background: var(--sw-blue); border-color: var(--sw-blue); color: #fff; }
+#sw .sw-pnote { margin: 10px 0 0; font-size: 13px; color: var(--sw-muted); }
+#sw .sw-pform { margin-top: 10px; }
+#sw .sw-pthen { position: fixed; left: var(--sw-l); bottom: calc(96px + env(safe-area-inset-bottom)); z-index: 24; display: flex; align-items: center; gap: 8px; padding: 4px 6px 4px 4px; border: 0; border-radius: 12px; background: var(--sw-card); box-shadow: var(--sw-shadow); text-align: left; }
+#sw .sw-pthen img { width: 120px; height: 76px; object-fit: cover; border-radius: 9px; display: block; }
+#sw .sw-pthen span { display: flex; flex-direction: column; font-size: 13px; }
+#sw .sw-pthen small { color: var(--sw-muted); }
+#sw .sw-pthen i { align-self: flex-start; width: 28px; height: 28px; border-radius: 50%; font: 20px/28px system-ui, sans-serif; font-style: normal; text-align: center; color: var(--sw-muted); }
+#sw .sw-pthen i:hover { background: #f1f3f6; }
+#sw.card-open .sw-pthen { display: none; }
+@media (max-width: 720px) {
+  #sw .sw-pthen img { width: 96px; height: 64px; }
+  #sw .sw-photo .sw-pview { max-height: 28dvh; }
+}
+/* A photo in the street: its card and the "then" photo stay, over the picture; the rest of the map's interface goes. */
+body.street > #sw:not(#game):not(#street):not(#toast) { display: block !important; }
+body.street #sw > :not(.sw-photo):not(.sw-pthen) { display: none !important; }
+body.street #sw .sw-photo { z-index: 45; }
+body.street #sw .sw-pthen { z-index: 41; }
+#street .st-cam { position: fixed; z-index: 40; top: calc(64px + env(safe-area-inset-top)); right: var(--st-r); width: 44px; height: 44px; border: 0; border-radius: 50%; background: rgba(255, 255, 255, 0.92); color: #1f2733; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3); display: flex; align-items: center; justify-content: center; }
+#street .st-cam svg { width: 24px; height: 24px; }

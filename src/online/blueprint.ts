@@ -2,7 +2,7 @@ import { blocked, centreOf, reattach, type Building } from '../world/buildings';
 import type { World } from '../world/world';
 import { zoneable } from '../world/zoning';
 import type { Command, Result } from './commands';
-import { applyShared, blueprintPiece, ownsBuilding } from './shared';
+import { applyShared, blueprintPiece, buildingOwner, keptInWay, mayClear, placeSize } from './shared';
 
 /**
  * Blueprints in the shared world: a plan of roads, zoning and parks drafted without spending anything, then
@@ -63,7 +63,7 @@ export function applyBlueprint(w: World, items: Command[], who: string, opts: { 
   // waits for the developers to buy it out, as on any rezoned street).
   if (rezoned.size) {
     reattach(w.net, w.buildings.values());
-    for (const b of [...w.buildings.values()]) if (b.access && rezoned.has(b.access.seg) && w.growth.misfit(b) && ownsBuilding(w, b, who)) w.removeBuilding(b.id);
+    for (const b of [...w.buildings.values()]) if (b.access && rezoned.has(b.access.seg) && w.growth.misfit(b) && mayClear(w, buildingOwner(w, b), who)) w.removeBuilding(b.id);
   }
   const doomed = [...before.values()].filter((b) => !w.buildings.has(b.id));
   const parts = [roads && `${roads} road${roads > 1 ? 's' : ''}`, zones && `${zones} stretch${zones > 1 ? 'es' : ''} zoned`, parks.length && `${parks.length} park${parks.length > 1 ? 's' : ''}`].filter(Boolean);
@@ -74,11 +74,13 @@ export function applyBlueprint(w: World, items: Command[], who: string, opts: { 
 /** A park, after bulldozing what of yours stands on its lot (anything else in the way, a road or water, still stops it). */
 function placeClearing(w: World, cmd: Extract<Command, { t: 'place' }>, who: string, now: number): Result {
   if (cmd.kind !== 'park') return applyShared(w, cmd, who, now);
-  const plan = w.planAt(cmd.kind, cmd.p, Number.isFinite(cmd.seed) ? Math.abs(cmd.seed! | 0) : undefined, true, 'medium');
+  const plan = w.planAt(cmd.kind, cmd.p, Number.isFinite(cmd.seed) ? Math.abs(cmd.seed! | 0) : undefined, true, placeSize(cmd) ?? 'medium');
   if (plan && !plan.ok && !blocked(w.net, plan.b, [])) {
     const c = centreOf(plan.b), reach = Math.hypot(plan.b.w, plan.b.d);
     const inWay = [...w.buildings.values()].filter((o) => Math.hypot(o.ox - c.x, o.oy - c.y) < reach + Math.hypot(o.w, o.d) && blocked(w.net, plan.b, [o]));
-    if (inWay.some((o) => !ownsBuilding(w, o, who))) return { ok: false, text: 'That park would go over a building someone else made.' };
+    if (inWay.some((o) => !mayClear(w, buildingOwner(w, o), who))) return { ok: false, text: 'That park would go over a building someone else made.' };
+    const kept = keptInWay(w, inWay, who);
+    if (kept) return { ok: false, text: kept };
     for (const o of inWay) w.removeBuilding(o.id);
   }
   return applyShared(w, cmd, who, now);

@@ -14,8 +14,19 @@ import { waterDepth } from './water';
 export const HILL_CELL = 8;
 let N = Math.ceil((MAP_HALF * 2) / HILL_CELL) + 1;
 
-/** Raise (h > 0) or lower (h < 0) the ground over a disc of radius r by up to |h| metres at its centre. */
-export interface HillStamp { x: number; y: number; r: number; h: number }
+/**
+ * Raise (h > 0) or lower (h < 0) the ground over a disc of radius r by up to |h| metres at its centre. With an
+ * `op`: 'flat' brings the ground in the disc part of the way to height h, 'smooth' part of the way to the
+ * average of the ground round each point (h unused). Either is worked out from the hills as they are when it
+ * is replayed, so the list replays the same everywhere.
+ */
+export interface HillStamp {
+  x: number; y: number; r: number; h: number; op?: 'flat' | 'smooth';
+  /** How far Flatten or Smooth goes, as a share of HILLS.blend (brush.ts; absent: all of it). Raise and Lower have it in h. */
+  k?: number;
+  /** The shared world: who made it (absent: from before it was marked). */
+  by?: string;
+}
 export const HILLS = {
   minR: 20, maxR: 120,
   /** How much one click raises or lowers the middle of the brush. */
@@ -25,8 +36,12 @@ export const HILLS = {
   /** Dollars per cubic metre of earth moved. */
   cost: 2,
   maxStamps: 4000,
+  /** The shared world: the most of them one player may have made, so nobody uses up the region's share alone. */
+  perPlayer: 600,
   /** Ground higher than this counts as hill: no lots or surface roads on it. */
   flat: 0.6,
+  /** How far one dab of Flatten or Smooth goes, in the middle of the brush (1: all the way). */
+  blend: 0.6,
 };
 
 let field: TiledField | null = null;
@@ -39,13 +54,24 @@ let dirty: [number, number, number, number][] = [];
 /** A smooth dome: full height in the middle, easing to nothing at the rim. */
 export const dome = (d: number, r: number) => (d >= r ? 0 : 0.5 + 0.5 * Math.cos((Math.PI * d) / r));
 
-function press(f: TiledField, s: HillStamp): [number, number, number, number] {
+export function pressStamp(f: TiledField, s: HillStamp): [number, number, number, number] {
   const i0 = Math.max(0, Math.floor((s.x - s.r + MAP_HALF) / HILL_CELL)), i1 = Math.min(N - 1, Math.ceil((s.x + s.r + MAP_HALF) / HILL_CELL));
   const j0 = Math.max(0, Math.floor((s.y - s.r + MAP_HALF) / HILL_CELL)), j1 = Math.min(N - 1, Math.ceil((s.y + s.r + MAP_HALF) / HILL_CELL));
+  // (smoothing reads the ground as it was before this dab, so the order the cells are visited in doesn't matter)
+  const was = s.op === 'smooth' ? new Float64Array((i1 - i0 + 3) * (j1 - j0 + 3)) : null, wide = i1 - i0 + 3, blend = HILLS.blend * (s.k ?? 1);
+  if (was) for (let j = j0 - 1; j <= j1 + 1; j++) for (let i = i0 - 1; i <= i1 + 1; i++) was[(j - j0 + 1) * wide + i - i0 + 1] = f.get(Math.max(0, Math.min(N - 1, i)), Math.max(0, Math.min(N - 1, j)));
   for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
     const k = dome(Math.hypot(-MAP_HALF + i * HILL_CELL - s.x, -MAP_HALF + j * HILL_CELL - s.y), s.r);
     if (k <= 0) continue;
-    f.set(i, j, Math.max(0, Math.min(HILLS.maxH, f.get(i, j) + s.h * k)));
+    const v = f.get(i, j);
+    let to = v + s.h * k;
+    if (s.op === 'flat') to = v + (Math.max(0, s.h) - v) * k * blend;
+    else if (was) {
+      let sum = 0;
+      for (let b = 0; b < 3; b++) for (let a = 0; a < 3; a++) sum += was[(j - j0 + b) * wide + i - i0 + a];
+      to = v + (sum / 9 - v) * k * blend;
+    }
+    f.set(i, j, Math.max(0, Math.min(HILLS.maxH, to)));
   }
   return [i0, j0, i1, j1];
 }
@@ -53,12 +79,12 @@ function press(f: TiledField, s: HillStamp): [number, number, number, number] {
 /** Replace all hills (a world being loaded, or arriving from the server). */
 export function setHills(list: readonly HillStamp[]): void {
   if (!list.length && !stamps.length) return;
-  const key = (s: HillStamp) => `${s.x},${s.y},${s.r},${s.h}`;
+  const key = (s: HillStamp) => `${s.x},${s.y},${s.r},${s.h},${s.op ?? ''},${s.k ?? ''},${s.by ?? ''}`;
   if (list.length === stamps.length && list.every((s, k) => key(s) === key(stamps[k]))) return;
   const before = stamps;
   stamps = [...list];
   field = flat();
-  for (const s of stamps) press(field, s);
+  for (const s of stamps) pressStamp(field, s);
   for (const s of [...before, ...list]) {
     const c = (v: number) => Math.max(0, Math.min(N - 1, Math.round((v + MAP_HALF) / HILL_CELL)));
     dirty.push([c(s.x - s.r) - 1, c(s.y - s.r) - 1, c(s.x + s.r) + 1, c(s.y + s.r) + 1]);
@@ -70,7 +96,7 @@ export function setHills(list: readonly HillStamp[]): void {
 export function addHill(s: HillStamp): void {
   field ??= flat();
   stamps.push(s);
-  dirty.push(press(field, s));
+  dirty.push(pressStamp(field, s));
   hillVersion++;
 }
 

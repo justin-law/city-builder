@@ -1,6 +1,6 @@
 import { ZONING_RULES, type ZoningRules } from './rules';
 import { bez, closest, curveIntersections, dist, offsetCubic, reverse, splitByTurn, tangent, right, type Cubic, type V2 } from '../net/geometry';
-import { RoadNetwork, type JunctionControl, type RNode, type RSeg } from '../net/network';
+import { RoadNetwork, type RNode, type RSeg } from '../net/network';
 import { hasAccess, MAX_DECKS, ROAD_TYPES, highwaySpacing, type RoadTypeId } from '../net/roadTypes';
 import { indexNet, sampleShape, segShape } from '../net/shape';
 import type { WorldData } from '../sim/traffic';
@@ -22,6 +22,7 @@ import { convertAlong, convertShare, offRoads, surface } from './overlaps';
 import { linkStacks, unlinkStale } from './stackLinks';
 import { mergeEnds, unmergeAt } from './stackEnds';
 import { attachRamps } from '../net/auxLanes';
+import { tieEnds } from '../net/tieEnds';
 import { roadWidth } from '../net/roadTypes';
 import { BULB_R, LEVEL_H } from '../config';
 import { TUNNEL_RAMP, approachLength, autoBridge, type BridgeChoice, type BridgeStyle } from '../net/bridges';
@@ -30,10 +31,12 @@ import { addStamp, brushShare, setTerrain, TERRAIN, terrainStamps, waterDepth, w
 import { MAP_HALF } from '../config';
 import { addHill, hillHeight, hillOnRoad, HILLS, hillStamps, peakIn, setHills, type HillStamp } from './hills';
 import { addFoliage, FOLIAGE, foliageStamps, setFoliage, type FoliageKind, type FoliageStamp } from './foliage';
+import { strengthOf } from './brush';
 import { planBuildingFacing } from './buildings';
 import { sizeMult, type SizeId } from './sizes';
+import { wedgeFit } from './infill';
 import { stationSite } from './trams';
-import { KINDS, blocked, isParking, lotCorners, lotGap, lotOf, padBetween, PARKING_REACH, planBuilding, reattach, ROADLESS, siteError, damSiteNear, farmScale, portRoute, type Building, type BuildingKind } from './buildings';
+import { KINDS, blocked, handPlacedInWay, isParking, lotCorners, lotGap, lotOf, padBetween, PARKING_REACH, planBuilding, reattach, ROADLESS, siteError, damSiteNear, farmScale, portRoute, type Building, type BuildingKind } from './buildings';
 import { customOutsideLinks, outsideLinks, setOutsideLinks, type OutsideLink } from './outside';
 
 /** Building one deck of a stacked road (see World.addStacked): which deck, and the pieces of the decks built so far. */
@@ -213,7 +216,7 @@ export class World {
         return ids;
       }
     }
-    const before = new Set(this.net.segs.keys());
+    const before = new Set(this.net.segs.keys()), nodesBefore = new Set(this.net.nodes.keys());
     const tunnel = level < 0, lv = Math.max(0, level), lanes = ROAD_TYPES[type].lanes;
     // (a stacked road's decks never meet each other, wherever a bridge's climb brings them close)
     const strict = !!deck, noJunction = (o: RSeg) => gradeSeparated(type, o.type) || !!deck?.siblings.has(o.id);
@@ -230,6 +233,8 @@ export class World {
       const p = tunnel ? profile(lv, lv) : profile(this.net.levelNear(c.p0, lv, undefined, strict), this.net.levelNear(c.p3, lv, undefined, strict));
       const table = arcTable(c), ts = [0, ...p.cuts.map((d) => tAtLength(table, d)), 1], ds = [0, ...p.cuts, total];
       for (let k = 0; k < ts.length - 1; k++) this.net.addRoad(subCurve(c, ts[k], ts[k + 1]), type, tunnel ? lv : p.at(ds[k]), lanes, { ...netOpts, levelEnd: tunnel ? lv : p.at(ds[k + 1]) });
+      // (ending, or crossing another, a few metres off a road's end: one T junction, not a gap or a stub)
+      if (!tunnel && !deck) tieEnds(this.net, type, before, nodesBefore);
     } else {
       // Each carriageway goes in as a chain of short pieces: offsetting one long bend in a single curve is inaccurate.
       const s = this.highwayEnd(c.p0, deck && lv), e = this.highwayEnd(c.p3, deck && lv);
@@ -469,17 +474,26 @@ export class World {
 
   /** Why the ground in a disc can't be changed: a building or a road (other than the ones `spared`) on it. */
   private inTheWay(p: V2, r: number, spared: (s: RSeg) => boolean): string | null {
+    const hit = this.firstUnder(p, r, () => true, (s) => !spared(s));
+    return hit === 'building' ? 'A building is in the way.' : hit === 'road' ? 'A road is in the way.' : null;
+  }
+
+  /**
+   * The first building (that `building` picks out) or road (that `road` does) a brush of radius r at p would
+   * touch, or null for none: the same reach the terrain brushes keep from what is built.
+   */
+  firstUnder(p: V2, r: number, building: (b: Building) => boolean, road: (s: RSeg) => boolean): 'building' | 'road' | null {
     for (const b of this.buildings.values()) {
       const c = lotCorners(b), reach = r + 4 + Math.hypot(b.w, b.d) / 2;
       if (Math.hypot(b.ox + b.vx * b.d / 2 - p.x, b.oy + b.vy * b.d / 2 - p.y) > reach) continue;
-      if (c.some((q) => dist(q, p) < r + 4) || dist(centreOf(b), p) < r + 4) return 'A building is in the way.';
+      if ((c.some((q) => dist(q, p) < r + 4) || dist(centreOf(b), p) < r + 4) && building(b)) return 'building';
     }
     for (const s of this.net.segs.values()) {
-      if (spared(s)) continue;
       const c = this.net.cubic(s);
       if (Math.min(c.p0.x, c.p1.x, c.p2.x, c.p3.x) > p.x + r + 30 || Math.max(c.p0.x, c.p1.x, c.p2.x, c.p3.x) < p.x - r - 30 || Math.min(c.p0.y, c.p1.y, c.p2.y, c.p3.y) > p.y + r + 30 || Math.max(c.p0.y, c.p1.y, c.p2.y, c.p3.y) < p.y - r - 30) continue;
+      if (!road(s)) continue;
       const n = Math.max(2, Math.ceil(cubicLength(c) / 4)), reach = r + this.net.halfWidth(s) + 4;
-      for (let k = 0; k <= n; k++) if (dist(bez(c, k / n), p) < reach) return 'A road is in the way.';
+      for (let k = 0; k <= n; k++) if (dist(bez(c, k / n), p) < reach) return 'road';
     }
     return null;
   }
@@ -488,7 +502,7 @@ export class World {
    * What raising (or lowering) the ground under a disc of radius r at p would cost, or why it can't be done.
    * Hills go up on open dry land; a tunnel may already run under it. Lowering only takes away hill: the plain stays.
    */
-  hillPlan(p: V2, rIn: number, raise: boolean): { cost: number } | { error: string } {
+  hillPlan(p: V2, rIn: number, raise: boolean, kIn = 1): { cost: number } | { error: string } {
     const r = Math.max(HILLS.minR, Math.min(HILLS.maxR, rIn));
     if (!(Math.abs(p.x) < MAP_HALF - r && Math.abs(p.y) < MAP_HALF - r)) return { error: 'That is off the map.' };
     if (hillStamps().length >= HILLS.maxStamps) return { error: 'The region has been shaped as much as it can be.' };
@@ -501,8 +515,36 @@ export class World {
       if (err) return { error: err };
     } else if (peak < 0.3) return { error: 'That is flat already.' };
     // (a dome's volume is about a third of its cylinder; lowering moves only what is there)
-    const h = raise ? Math.min(HILLS.step, HILLS.maxH - hillHeight(p.x, p.y)) : Math.min(HILLS.step, peak);
+    const step = HILLS.step * strengthOf(kIn), h = raise ? Math.min(step, HILLS.maxH - hillHeight(p.x, p.y)) : Math.min(step, peak);
     return { cost: Math.round((Math.PI * r * r * h) / 3 * HILLS.cost) };
+  }
+
+  /**
+   * What flattening (towards height `to`) or smoothing the ground under a disc would cost, or why it can't be done.
+   * Either may raise some of the ground (a hollow filled, the foot of a slope eased out), so what raising keeps
+   * off has to be clear of the disc too; flattening right down only takes hill away, as lowering does.
+   */
+  levelPlan(p: V2, rIn: number, op: 'flat' | 'smooth', to = 0, kIn = 1): { cost: number } | { error: string } {
+    const r = Math.max(HILLS.minR, Math.min(HILLS.maxR, rIn)), h = Math.max(0, Math.min(HILLS.maxH, to));
+    if (!(Math.abs(p.x) < MAP_HALF - r && Math.abs(p.y) < MAP_HALF - r)) return { error: 'That is off the map.' };
+    if (hillStamps().length >= HILLS.maxStamps) return { error: 'The region has been shaped as much as it can be.' };
+    const peak = peakIn(p.x, p.y, r);
+    if (peak < 0.3 && (op === 'smooth' || h < 0.3)) return { error: 'That is flat already.' };
+    if (op === 'smooth' || h >= HILLS.flat) {
+      if (op === 'flat' && waterDepth(p.x, p.y) > -8) return { error: 'Hills go on dry land: fill the water in first.' };
+      const err = this.inTheWay(p, r, (s) => !!s.tunnel);
+      if (err) return { error: err };
+    }
+    const moved = op === 'flat' ? Math.abs(hillHeight(p.x, p.y) - h) : peak * 0.25;
+    return { cost: Math.round((Math.PI * r * r * Math.max(0.5, moved * HILLS.blend * strengthOf(kIn))) / 3 * HILLS.cost) };
+  }
+
+  /** Flatten or smooth the ground under a disc (check `levelPlan` first). Returns the stamp, for undoing. */
+  levelHill(p: V2, r: number, op: 'flat' | 'smooth', to = 0, kIn = 1, by?: string): HillStamp {
+    const k = strengthOf(kIn);
+    const s: HillStamp = { x: Math.round(p.x), y: Math.round(p.y), r: Math.round(Math.max(HILLS.minR, Math.min(HILLS.maxR, r))), h: op === 'flat' ? Math.round(Math.max(0, Math.min(HILLS.maxH, to)) * 10) / 10 : 0, op, ...(k < 1 ? { k } : {}), ...(by ? { by } : {}) };
+    addHill(s);
+    return s;
   }
 
   /** Why a road along c at this level can't be built for a hill in the way (tunnels go under, bridges high enough over), or null. */
@@ -512,8 +554,8 @@ export class World {
   }
 
   /** Raise or lower the ground under a disc (check `hillPlan` first). Returns the stamp, for undoing. */
-  shapeHill(p: V2, r: number, raise: boolean): HillStamp {
-    const s: HillStamp = { x: Math.round(p.x), y: Math.round(p.y), r: Math.round(Math.max(HILLS.minR, Math.min(HILLS.maxR, r))), h: raise ? HILLS.step : -HILLS.step };
+  shapeHill(p: V2, r: number, raise: boolean, k = 1, by?: string): HillStamp {
+    const s: HillStamp = { x: Math.round(p.x), y: Math.round(p.y), r: Math.round(Math.max(HILLS.minR, Math.min(HILLS.maxR, r))), h: (raise ? HILLS.step : -HILLS.step) * strengthOf(k), ...(by ? { by } : {}) };
     addHill(s);
     return s;
   }
@@ -522,18 +564,31 @@ export class World {
    * What planting `kind` over a disc (or clearing it, with 'clear') would cost, or why it can't be done.
    * Trees only take where nothing is built: the brush may sweep over roads and lots, which stay bare.
    */
-  foliagePlan(p: V2, rIn: number, kind: FoliageKind | 'clear'): { cost: number } | { error: string } {
+  foliagePlan(p: V2, rIn: number, kind: FoliageKind | 'clear', d = 1): { cost: number } | { error: string } {
     const r = Math.max(FOLIAGE.minR, Math.min(FOLIAGE.maxR, rIn));
     if (!(Math.abs(p.x) < MAP_HALF - r && Math.abs(p.y) < MAP_HALF - r)) return { error: 'That is off the map.' };
     if (foliageStamps().length >= FOLIAGE.maxStamps) return { error: 'The region has been planted as much as it can be.' };
     const wet = wetShare(p.x, p.y, r);
     if (kind !== 'clear' && wet > 0.6) return { error: 'Trees grow on land: fill the water in first.' };
-    return { cost: Math.round(Math.PI * r * r * (1 - wet) * (kind === 'clear' ? FOLIAGE.clearCost : FOLIAGE.plantCost)) };
+    return { cost: Math.round(Math.PI * r * r * (1 - wet) * (kind === 'clear' ? FOLIAGE.clearCost : FOLIAGE.plantCost * strengthOf(d))) };
+  }
+
+  /**
+   * Is there anywhere in a disc for a plant to grow: open ground, not water, a lot or a road (from a dozen or so spots)?
+   * What is planted stays off all of those anyway (render/trees.ts); this spares a stamp that would plant nothing.
+   */
+  plantRoom(p: V2, r: number): boolean {
+    const near: Building[] = [];
+    for (const b of this.buildings.values()) if (Math.hypot(b.ox + b.vx * b.d / 2 - p.x, b.oy + b.vy * b.d / 2 - p.y) < r + Math.hypot(b.w, b.d)) near.push(b);
+    const spots: V2[] = [p];
+    for (const [k, ring] of [[6, 0.5], [8, 0.9]]) for (let a = 0; a < k; a++) spots.push({ x: p.x + Math.cos((a / k) * Math.PI * 2) * r * ring, y: p.y + Math.sin((a / k) * Math.PI * 2) * r * ring });
+    return spots.some((q) => waterDepth(q.x, q.y) < -3 && !near.some((b) => pointInQuad(q, lotCorners(b))) && !this.net.nearestSeg(q, 4, (s) => !s.tunnel));
   }
 
   /** Plant (or clear) a disc (check `foliagePlan` first). Returns the stamp, for undoing. */
-  plantFoliage(p: V2, r: number, kind: FoliageKind | 'clear'): FoliageStamp {
-    const s: FoliageStamp = { x: Math.round(p.x), y: Math.round(p.y), r: Math.round(Math.max(FOLIAGE.minR, Math.min(FOLIAGE.maxR, r))), kind };
+  plantFoliage(p: V2, r: number, kind: FoliageKind | 'clear', dIn = 1, by?: string): FoliageStamp {
+    const d = kind === 'clear' ? 1 : strengthOf(dIn);
+    const s: FoliageStamp = { x: Math.round(p.x), y: Math.round(p.y), r: Math.round(Math.max(FOLIAGE.minR, Math.min(FOLIAGE.maxR, r))), kind, ...(d < 1 ? { d } : {}), ...(by ? { by } : {}) };
     addFoliage(s);
     return s;
   }
@@ -648,13 +703,6 @@ export class World {
     return best;
   }
 
-  setControl(node: number, control: JunctionControl): void {
-    const n = this.net.nodes.get(node);
-    if (!n) return;
-    n.control = control;
-    this.net.version++;
-  }
-
   /**
    * Click a road with the One-way tool: two-way, then one-way the way it was drawn, then turned round,
    * then two-way again. The whole road from junction to junction changes together. Returns what
@@ -735,13 +783,16 @@ export class World {
    * traffic yields to the ring. Two lanes make a bigger ring: the inner lane goes
    * round, and drivers move out to the outer one to leave. Anything in the way is
    * bought out (see roundaboutVictims). Returns an error message, or null on success.
+   * `ramps`: a diamond's junction on the road, where two ramps meet it, may have one too (a roundabout interchange).
    */
-  makeRoundabout(nodeId: number, lanes: 1 | 2 = 1): string | null {
+  makeRoundabout(nodeId: number, lanes: 1 | 2 = 1, ramps = false): string | null {
     const net = this.net, node = net.nodes.get(nodeId);
     if (!node) return 'No junction there';
     const segs = net.segsAt(nodeId);
     if (segs.length < 3) return 'A roundabout needs three or more roads meeting';
-    if (segs.some((s) => s.type === 'highway' || s.type === 'ramp' || s.type === 'ring')) return 'Highways and ramps need interchanges, not roundabouts';
+    if (segs.some((s) => s.type === 'highway' || (s.type === 'ramp' && !ramps) || s.type === 'ring')) return 'Highways and ramps need interchanges, not roundabouts';
+    const kept = handPlacedInWay(this.roundaboutVictims(nodeId, lanes));
+    if (kept) return kept;
     const R = this.roundaboutRadius(nodeId, lanes);
     // Where each road crosses the ring.
     const cuts: { seg: RSeg; t: number }[] = [];
@@ -755,7 +806,7 @@ export class World {
       for (let guard = 0; ; guard++) {
         const atA = s.a === from, far = net.nodes.get(atA ? s.b : s.a)!;
         const on = net.segsAt(far.id).filter((o) => o.id !== s.id);
-        const carries = on.length === 1 && on[0].type !== 'highway' && on[0].type !== 'ramp' && on[0].type !== 'ring' && !inside.has(on[0].a === far.id ? on[0].b : on[0].a);
+        const carries = on.length === 1 && on[0].type !== 'highway' && (on[0].type !== 'ramp' || ramps) && on[0].type !== 'ring' && !inside.has(on[0].a === far.id ? on[0].b : on[0].a);
         if (dist(far, node) < R + (carries ? 2 : 10)) {
           // (say which road is too short, and by how much: the junction may look roomy from above)
           const name = ROAD_TYPES[s.type].name.toLowerCase(), d = Math.round(dist(far, node));
@@ -994,14 +1045,30 @@ export class World {
     const judge = (b: Building) => { const why = siteError(b) ?? undefined; return { b, ok: !why && !blocked(this.net, b, this.buildings.values()), why }; };
     // Past the end of a dead-end road, or over its turning circle: the lots at the end, facing back down it.
     for (const b of this.endCapLots(kind, hit.seg, p, seed, variant)) { const j = judge(b); if (j.ok) return j; }
-    const free = judge(planBuilding(this.net, kind, hit.seg, hit.t, side, seed, undefined, variant));
+    const free = this.wedgeIfNeeded(judge, kind, hit.seg, hit.t, side, seed, variant);
     // Snap flush against a neighbour along the same side of the road, when it is close (and the snapped lot fits).
     const shift = snap ? this.snapShift(free.b, hit.seg.id, side) : 0;
     if (!snap || !shift) return free;
     const t = hit.t + (shift * (side === 1 ? -1 : 1)) / Math.max(1, cubicLength(c));
     if (t <= 0.001 || t >= 0.999) return free;
-    const snapped = judge(planBuilding(this.net, kind, hit.seg, t, side, seed, undefined, variant));
+    const snapped = this.wedgeIfNeeded(judge, kind, hit.seg, t, side, seed, variant);
     return snapped.ok || !free.ok ? snapped : free;
+  }
+
+  /**
+   * The building at t on this side of seg, on its usual rectangular lot, or where that runs into another road
+   * beside it (two roads meeting at a sharp angle) on a wedge lot narrowing to clear it, as growth builds them
+   * (see wedgeFit in infill.ts and wedge.ts).
+   */
+  private wedgeIfNeeded(judge: (b: Building) => { b: Building; ok: boolean; why?: string }, kind: BuildingKind, seg: RSeg, t: number, side: 1 | -1, seed: number, variant?: SizeId): { b: Building; ok: boolean; why?: string } {
+    const plain = judge(planBuilding(this.net, kind, seg, t, side, seed, undefined, variant));
+    if (plain.ok || plain.why) return plain;
+    const b = plain.b, R = Math.hypot(b.w, b.d) + 150, cx = b.ox + b.vx * b.d / 2, cy = b.oy + b.vy * b.d / 2;
+    const near = [...this.buildings.values()].filter((o) => Math.abs(o.ox - cx) < R && Math.abs(o.oy - cy) < R);
+    const wedge = wedgeFit(this.net, kind, seg, t, side, near, b.w, b.d);
+    if (!wedge) return plain;
+    const wedged = judge(planBuilding(this.net, kind, seg, t, side, seed, undefined, variant, wedge));
+    return wedged.ok ? wedged : plain;
   }
 
   /**

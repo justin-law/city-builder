@@ -5,15 +5,16 @@ import { MAP_HALF } from '../config';
 import { blocked, DEEP, brandName, deepenYard, lotAt, lotOf, brandOf, type Building, type BuildingKind, centreOf, curveSamples, isHome, isIndustry, KINDS, planBuilding, setTowerScale, FARM_SIZES, farmScale } from './buildings';
 import { FARM_GROUND_MAX } from './living';
 import type { World } from './world';
-import { isCommercial, ZONE_ORDER, ZONES, zoneAllows, zoneFits, zoneOf, type ZoneId } from './zoning';
+import { isCommercial, isTowerZone, TOWER_ZONES, ZONE_ORDER, ZONES, zoneAllows, zoneFits, zoneOf, type ZoneId } from './zoning';
 import { layPod } from './suburb';
-import { deepLot, depthFor, fillGap, fitSize, GAP_FILLER, HOUSE_DEPTH_MAX, slotFree } from './infill';
-import { sizesOf, type SizeId } from './sizes';
+import { deepLot, depthFor, fillGap, fitSize, GAP_FILLER, HOUSE_DEPTH_MAX, slotFree, wedgeFit } from './infill';
+import type { Wedge } from './wedge';
+import { heightOf, sizesOf, type SizeId } from './sizes';
 import { indexNet } from '../net/shape';
 import { PLOT } from './plots';
 
-/** The size of building that fits a site (see fitSize). */
-type Fit = NonNullable<ReturnType<typeof fitSize>>;
+/** The size of building that fits a site (see fitSize), and on a wedge lot its wedge (see wedgeFit). */
+type Fit = NonNullable<ReturnType<typeof fitSize>> & { wedge?: Wedge };
 /** A site growth has chosen, and the size of building that fits it. */
 interface Site { kind: BuildingKind; seg: RSeg; t: number; side: 1 | -1; seed: number; fit: Fit; near: Building[] }
 
@@ -67,7 +68,19 @@ const FARM_WATER = 0.8;
 const INDUSTRY_PER: Partial<Record<BuildingKind, number>> = { warehouse: 260, factory: 420 };
 
 /** A zone in a few words: "commercial", "residential". */
-export const zoneWord = (z: ZoneId) => (z.startsWith('res-') ? 'residential' : ZONES[z].name.toLowerCase());
+export const zoneWord = (z: ZoneId) => (z.startsWith('res-') ? 'residential' : z === 'com-tower' ? ZONES[z].name : ZONES[z].name.toLowerCase());
+
+/**
+ * The shared world (Growth.boom) is a sandbox: every zone is wanted all the time, and each pulse builds this
+ * much faster than its share. The caps keep a pulse's work bounded (each lot searched for scans the city's
+ * buildings), so the server stays light however much is zoned.
+ */
+export const BOOM = { speed: 2, homes: 10, shops: 2 };
+/**
+ * A building that grew on zoned land and has had no road for this many game hours (a day) is torn down; one placed
+ * by hand stands until bulldozed. The zoning stays with its road, so the lot fills again if that road comes back.
+ */
+export const CUT_OFF_HOURS = 24;
 
 const wantHomes = (jobs: number, workers: number, region: boolean) => {
   const want = Math.max(0, (jobs - workers) / 1.6) + 2;
@@ -109,8 +122,14 @@ export class Growth {
   private namesUsed = 0;
   private lastSubdivision = -99;
 
-  /** No corporate offers (the tutorial: one thing at a time). */
+  /** No corporate offers (towns saved from the old tutorial: one thing at a time). */
   noDeals = false;
+
+  /**
+   * The shared world (set by the server): every zone is wanted all the time, so zoned lots fill as fast as
+   * players zone them, whatever the city's books say (see BOOM). Single player works demand out from the city.
+   */
+  boom = false;
 
   /**
    * Where the news from the last hour() or pulse() happened, by its text, for news about one building: online,
@@ -144,7 +163,13 @@ export class Growth {
   rate(inp: GrowthInput): number {
     const mood = clamp(inp.approval / 60, 0.3, 1.3);
     // Nobody builds where the lights go out: short utilities slow everything down.
-    return mood * (0.35 + 0.65 * this.world.living.coverage());
+    const m = mood * (0.35 + 0.65 * this.world.living.coverage());
+    return this.boom ? Math.max(1, m) : m;
+  }
+
+  /** Whether the city wants another of a shop or industry kind (one per `per` households; always, in a boom, but big boxes still negotiate). */
+  private lacks(kind: BuildingKind, per: number, houses: number, have: number): boolean {
+    return (this.boom && kind !== 'megamart') || have < Math.floor(houses / per);
   }
 
   /** One game hour. Returns news for the player. */
@@ -176,7 +201,7 @@ export class Growth {
     const towers = [...w.buildings.values()].filter((b) => b.kind === 'tower');
     const downtown = towers.length ? { x: towers.reduce((m2, b) => m2 + b.ox, 0) / towers.length, y: towers.reduce((m2, b) => m2 + b.oy, 0) / towers.length } : null;
     setTowerScale(0.8 + houses / 2500);
-    if (workers - jobs > 40 && this.rnd() < 0.3 * m * this.world.living.education.workforce) {
+    if ((this.boom || workers - jobs > 40) && this.rnd() < 0.3 * m * this.world.living.education.workforce) {
       // Office zoning decides where: towers near downtown, office parks out by the highway, a new downtown on office-zoned streets.
       // Small practices and low-rises open anywhere that is zoned for it; the big employers follow below.
       const b = (this.rnd() < 0.4 ? this.placeCommercial('smalloffice') : null)
@@ -192,9 +217,10 @@ export class Growth {
 
     // ---- demand meters, and a nudge when demand has nowhere to go
     this.refreshDemand(inp.drivers);
+    this.growTowers(0.5 * m, news);
     if (hod === 12) {
       const zoned = (z: (x: ZoneId | undefined) => boolean) => !this.frontage(new Set(['street', 'avenue', 'stroad']), 1, undefined, Infinity, z).next().done;
-      if (this.demand.r > 0.5 && !zoned((z) => z === 'res-low' || z === 'res-med' || z === 'res-high')) news.push('People want to move here, but no frontage is zoned residential.');
+      if (this.demand.r > 0.5 && !zoned((z) => z === 'res-low' || z === 'res-med' || z === 'res-high' || z === 'res-tower')) news.push('People want to move here, but no frontage is zoned residential.');
       if (this.demand.o > 0.5 && !zoned((z) => z === 'office')) news.push('Employers are looking for office space: zone some office frontage.');
       if (this.demand.c > 0.5 && !zoned((z) => isCommercial(z))) news.push('Shops want to open near the new rooftops: zone some commercial frontage.');
       if (this.demand.i > 0.5 && !zoned((z) => z === 'industrial')) news.push(`Warehouses and factories are looking for land: zone some industrial frontage${this.world.zoningRules === 'classic' ? ' on an avenue or stroad' : ''}.`);
@@ -204,12 +230,15 @@ export class Growth {
     // ---- rezoned land changes hands: developers buy out what stood there before, when the new zone is wanted
     const redone = this.redevelop(m);
     if (redone) news.push(redone);
+    // ---- and what grew there and has been cut off from the roads for a day comes down
+    const torn = this.tearDownCutOff();
+    if (torn) news.push(torn);
 
     // ---- industry follows the city too: warehouses to stock its shops, factories for the jobs
     if (hod >= 7 && hod <= 18) {
       for (const [kind, per] of Object.entries(INDUSTRY_PER) as [BuildingKind, number][]) {
         const have = [...w.buildings.values()].filter((b) => b.kind === kind).length;
-        if (have >= Math.floor(houses / per) || this.rnd() > 0.3 * m) continue;
+        if (!this.lacks(kind, per, houses, have) || this.rnd() > 0.3 * m) continue;
         const b = this.placeCommercial(kind);
         if (b) news.push(this.told(b, `${b.sign?.text ?? KINDS[kind].name} opened: ${b.jobs} jobs, and trucks at all hours.`));
       }
@@ -229,7 +258,7 @@ export class Growth {
     if (hod >= 8 && hod <= 18) {
       for (const [kind, per] of Object.entries(RETAIL_PER) as [BuildingKind, number][]) {
         const have = [...w.buildings.values()].filter((b) => b.kind === kind).length;
-        if (have >= Math.floor(houses / per) || this.rnd() > (0.3 + 0.4 * this.demand.c) * m) continue;
+        if (!this.lacks(kind, per, houses, have) || this.rnd() > (0.3 + 0.4 * this.demand.c) * m) continue;
         if (kind === 'megamart') { this.offerDeal(h, 'megamart'); continue; } // big boxes negotiate
         const b = this.placeCommercial(kind);
         if (b) news.push(this.told(b, `${b.sign?.text ?? KINDS[kind].name} opened on ${ROAD_TYPES[w.net.segs.get(b.access?.seg ?? -1)?.type ?? 'avenue'].name.toLowerCase()} frontage.`));
@@ -261,11 +290,12 @@ export class Growth {
    * say (and offices then follow the new workers).
    */
   private wantHomes(jobs: number, workers: number): number {
-    return wantHomes(jobs, workers, !!this.world.plots);
+    return this.boom ? 40 : wantHomes(jobs, workers, !!this.world.plots);
   }
 
-  /** Work out the demand meters from what stands in the city now (also done every hour and every pulse). */
+  /** Work out the demand meters from what stands in the city now (also done every hour and every pulse); in a boom, every meter is full. */
   refreshDemand(drivers: number): void {
+    if (this.boom) { this.demand = { r: 1, c: 1, o: 1, i: 1 }; return; }
     this.demand = demandWhy(this.world.buildings.values(), drivers, !!this.world.plots, this.world.living.education.workforce).demand;
   }
 
@@ -281,31 +311,38 @@ export class Growth {
   pulse(inp: GrowthInput, share: number): string[] {
     const w = this.world, news: string[] = [];
     this.newsAt.clear();
+    if (this.boom) share *= BOOM.speed;
     let houses = 0, jobs = 0;
     for (const b of w.buildings.values()) { houses += b.households; jobs += b.jobs; }
     const m = Math.max(0.5, this.rate(inp));
     this.segVolume = inp.segVolume;
     this.refreshDemand(inp.drivers);
-    this.homeCarry = Math.min(12, this.homeCarry + Math.min(this.wantHomes(jobs, inp.drivers * 0.85), 40) * 0.6 * m * share * 2);
+    this.homeCarry = Math.min(this.boom ? BOOM.homes : 12, this.homeCarry + Math.min(this.wantHomes(jobs, inp.drivers * 0.85), 40) * 0.6 * m * share * 2);
     while (this.homeCarry >= 1) {
       this.homeCarry--;
       if (!this.placeHome()) { this.homeCarry = 0; break; } // nowhere zoned for them
     }
     const count = (kind: BuildingKind) => { let n = 0; for (const b of w.buildings.values()) if (b.kind === kind) n++; return n; };
-    // At most one shop a pulse: about one every minute or two while the city is short of them. Try the kinds the
-    // city lacks in a random order, and take the first that finds a site (most kinds need an avenue or stroad).
+    // At most one shop a pulse (BOOM.shops in a boom): about one every minute or two while the city is short of them. Try
+    // the kinds the city lacks in a random order, and take the first that finds a site (most kinds need an avenue or stroad).
     if (this.rnd() < (0.3 + 0.6 * this.demand.c) * m) {
-      const short = (Object.entries(RETAIL_PER) as [BuildingKind, number][]).filter(([kind, per]) => kind !== 'megamart' && count(kind) < Math.floor(houses / per)).map(([kind]) => kind);
+      const short = (Object.entries(RETAIL_PER) as [BuildingKind, number][]).filter(([kind, per]) => kind !== 'megamart' && this.lacks(kind, per, houses, count(kind))).map(([kind]) => kind);
       for (let k = short.length - 1; k > 0; k--) { const j = Math.floor(this.rnd() * (k + 1)); [short[k], short[j]] = [short[j], short[k]]; }
+      let opened = 0;
       for (const kind of short) {
         const b = this.placeCommercial(kind);
         if (!b) continue;
         news.push(this.told(b, `${b.sign?.text ?? KINDS[kind].name} opened on ${ROAD_TYPES[w.net.segs.get(b.access?.seg ?? -1)?.type ?? 'avenue'].name.toLowerCase()} frontage.`));
-        break;
+        if (++opened >= (this.boom ? BOOM.shops : 1)) break;
       }
     }
+    // In a boom the bigger employers come every pulse too, not only on the hour: offices on office frontage, towers on commercial: high.
+    if (this.boom && this.rnd() < 0.5 * m * share * 3) {
+      const b = this.placeCommercial('office') ?? this.placeCommercial(this.rnd() < 0.6 ? 'tower' : 'office', undefined, 500, undefined, 'com-high');
+      if (b) news.push(this.told(b, `${b.sign?.text ?? KINDS[b.kind].name} opened: ${b.jobs} jobs.`));
+    }
     for (const [kind, per] of Object.entries(INDUSTRY_PER) as [BuildingKind, number][]) {
-      if (count(kind) >= Math.floor(houses / per) || this.rnd() > (0.3 + 0.6 * this.demand.i) * m * share * 2) continue;
+      if (!this.lacks(kind, per, houses, count(kind)) || this.rnd() > (0.3 + 0.6 * this.demand.i) * m * share * 2) continue;
       const b = this.placeCommercial(kind);
       if (b) news.push(this.told(b, `${b.sign?.text ?? KINDS[kind].name} opened: ${b.jobs} jobs, and trucks at all hours.`));
     }
@@ -325,8 +362,23 @@ export class Growth {
       const b = this.placeCommercial('apartments');
       if (b) news.push(this.told(b, `New apartments: ${b.households} households.`));
     }
+    this.growTowers(0.5 * m * share * 3, news);
     this.lastPulse = { homes: w.buildings.size, news: news.length };
     return news;
+  }
+
+  /**
+   * Tower zones are there because a player asked for towers, so they don't wait their turn with the rest of the
+   * high-density land: while what a zone builds is wanted, one more goes up on it at these odds, wherever it is zoned.
+   */
+  private growTowers(odds: number, news: string[]): void {
+    const zoned = new Set<string>();
+    for (const s of this.world.net.segs.values()) { if (s.zones?.l) zoned.add(s.zones.l); if (s.zones?.r) zoned.add(s.zones.r); }
+    for (const [zone, kind] of Object.entries(TOWER_ZONES) as [ZoneId, BuildingKind][]) {
+      if (!zoned.has(zone) || this.wants(zone) <= 0.05 || this.rnd() > odds) continue;
+      const b = this.placeCommercial(kind, undefined, 500, undefined, zone);
+      if (b) news.push(this.told(b, `A ${Math.round(heightOf(b))} m ${kind === 'tower' ? `tower rose in the CBD: ${b.jobs} jobs` : `residential tower rose: ${b.households} households`}.`));
+    }
   }
 
   /** Small offices for the towns (shared region) with fewer than half as many jobs as homes, on their own land. */
@@ -442,7 +494,7 @@ export class Growth {
     const net = this.world.net, used = this.usedFrontage();
     const len = dist(net.cubic(s).p0, net.cubic(s).p3);
     const big = s.type === 'avenue' || s.type === 'stroad', classic = this.world.zoningRules === 'classic';
-    const smallest: Record<ZoneId, number> = { 'res-low': 18, 'res-med': 18, 'res-high': 46, 'com-low': 20, 'com-med': big ? 44 : 40, 'com-high': KINDS.office.w, office: 40, industrial: 116, farm: KINDS.farm.w };
+    const smallest: Record<ZoneId, number> = { 'res-low': 18, 'res-med': 18, 'res-high': 46, 'res-tower': lotOf('apartments', 'tall').w, 'com-low': 20, 'com-med': big ? 44 : 40, 'com-high': KINDS.office.w, 'com-tower': lotOf('tower', 'tall').w, office: 40, industrial: 116, farm: KINDS.farm.w };
     // (buildings on this road from before it was rezoned, on each side)
     const misfits = (side: 1 | -1) => { let n = 0; for (const b of this.world.buildings.values()) if (b.access?.seg === s.id && b.access.side === side && this.misfit(b)) n++; return n; };
     return ([1, -1] as const).map((side) => {
@@ -455,12 +507,13 @@ export class Growth {
       else if (zone === 'farm' && this.world.living.groundAt(net.pointAt(s, 0.5)) > FARM_GROUND_MAX) note = 'The soil here is too polluted to farm.';
       else if (misfits(side) && free < smallest[zone] + 2 * EDGE) note = `Built up before it was rezoned: ${misfits(side)} older building${misfits(side) === 1 ? '' : 's'} still stand${misfits(side) === 1 ? 's' : ''} here. ${this.wants(zone) > 0.05 ? 'Developers are buying them out to build' : 'Developers will buy them out to build'} ${zoneWord(zone)} ${this.wants(zone) > 0.05 ? 'now' : 'once it is wanted'}, or bulldoze them yourself.`;
       else if (free < smallest[zone] + 2 * EDGE) note = 'Full: no room for another lot.';
-      else if (zone === 'com-high') note = d.c > 0.05 || d.o > 0.05 ? 'Developers are looking at it for a tower.' : 'No demand for offices or shops just now.';
+      else if (zone === 'com-high' || zone === 'com-tower') note = d.c > 0.05 || d.o > 0.05 ? 'Developers are looking at it for a tower.' : 'No demand for offices or shops just now.';
       else if (isCommercial(zone)) note = d.c > 0.05 ? (big || !classic ? 'Shops are looking: one should open soon.' : 'Only small shop rows open on a street.') : 'The city has all the shops it needs for now.';
       else if (zone === 'office') note = d.o > 0.05 ? (big || !classic ? 'Employers are looking.' : 'Small offices open on a street.') : 'No demand: there are more jobs than workers.';
       else if (zone === 'industrial') note = d.i > 0.05 ? 'Industry is looking for land.' : 'The city has the industry it needs for now.';
       else if (zone === 'farm') note = this.world.living.coverage('water') < FARM_WATER ? 'Farmers want water first: build a water works.' : 'Farmers are looking for land.';
       else if (zone === 'res-high') note = 'Apartments go up when housing is short.';
+      else if (zone === 'res-tower') note = 'Residential towers go up while people want homes.';
       else note = 'Homes are going up.';
       return { side, zone, free, note };
     });
@@ -471,9 +524,11 @@ export class Growth {
 
   /**
    * The zone a building's frontage has been rezoned to, if that zone doesn't allow it (houses on what is now
-   * commercial frontage, say); null if it fits, or isn't the kind of building zones decide.
+   * commercial frontage, say); null if it fits, or isn't the kind of building zones decide (nor one placed by hand,
+   * which stays until a player bulldozes it).
    */
   misfit(b: Building): ZoneId | null {
+    if (b.handPlaced) return null;
     const s = b.access ? this.world.net.segs.get(b.access.seg) : undefined, zone = s ? zoneOf(s, b.access!.side) : undefined;
     if (!zone || zoneFits(zone, b.kind) || !ZONE_ORDER.some((z) => zoneFits(z, b.kind))) return null;
     return zone;
@@ -482,7 +537,7 @@ export class Growth {
   /** How much the city wants what a zone builds (0–1). */
   private wants(zone: ZoneId): number {
     const d = this.demand;
-    return zone === 'com-high' ? Math.max(d.c, d.o) : isCommercial(zone) ? d.c : zone === 'office' ? d.o : zone === 'industrial' ? d.i : zone === 'farm' ? 0.3 : d.r;
+    return zone === 'com-high' || zone === 'com-tower' ? Math.max(d.c, d.o) : isCommercial(zone) ? d.c : zone === 'office' ? d.o : zone === 'industrial' ? d.i : zone === 'farm' ? 0.3 : d.r;
   }
 
   /**
@@ -507,6 +562,27 @@ export class Growth {
     if (!to) return null;
     const what = homes ? `${homes} household${homes === 1 ? '' : 's'}` : `${others} building${others === 1 ? '' : 's'}`;
     const text = `Developers bought out ${what} on land rezoned ${zoneWord(to)}, to build what it is zoned for now.`;
+    if (at) this.newsAt.set(text, at);
+    return text;
+  }
+
+  /**
+   * An hour on for every building with no road: one that grew on zoned land (not placed by hand) and has gone
+   * CUT_OFF_HOURS without one is torn down; one whose road is back starts again from nothing. Returns the news.
+   */
+  private tearDownCutOff(): string | null {
+    const w = this.world;
+    let n = 0, at: V2 | null = null;
+    for (const b of [...w.buildings.values()]) {
+      const grew = !b.handPlaced && ZONE_ORDER.some((z) => zoneFits(z, b.kind));
+      if (!grew || (b.access && w.net.segs.has(b.access.seg))) { if (b.cutOff) delete b.cutOff; continue; }
+      b.cutOff = (b.cutOff ?? 0) + 1;
+      if (b.cutOff < CUT_OFF_HOURS) continue;
+      w.buildings.delete(b.id);
+      n++; at = centreOf(b);
+    }
+    if (!n) return null;
+    const text = `${n} building${n === 1 ? '' : 's'} with no road for a day ${n === 1 ? 'was' : 'were'} torn down.`;
     if (at) this.newsAt.set(text, at);
     return text;
   }
@@ -551,8 +627,8 @@ export class Growth {
       const r = zone === 'res-med' ? this.rnd() : 1, kind: BuildingKind = r < 0.3 ? 'walkup' : r < 0.42 ? 'apartments' : zone === 'res-med' ? 'rowhouse' : 'house'; // (medium density: terraces, now and then a walk-up or a low block)
       const seed = (this.rnd() * 1e9) | 0, c = planFront(w.net, seg, t, side);
       if (!inMap(c)) continue;
-      const near = this.nearby(c, 160), fit = fitSize(w.net, kind, seg, t, side, near, this.modelsFor(zone, kind), kind !== 'house');
-      if (!fit || !this.landOk(lotAt(w.net, kind, seg, t, side, fit.w, fit.d))) continue;
+      const near = this.nearby(c, 160), models = this.modelsFor(zone, kind), fit: Fit | null = fitSize(w.net, kind, seg, t, side, near, models, kind !== 'house') ?? this.wedgeSite(kind, seg, t, side, near, models);
+      if (!fit || !this.landOk(lotAt(w.net, kind, seg, t, side, fit.w, fit.wedge?.d ?? fit.d))) continue;
       let score = seg.type === 'street' ? 1 : seg.type === 'avenue' ? 0.5 : 0.3;
       score += Math.min(1, near.filter((o) => o.households > 0).length * 0.1);
       if (ramps.some((r) => dist(r, c) < 1500)) score += 0.6; // sprawl follows the fast road
@@ -569,8 +645,19 @@ export class Growth {
 
   /** The building chosen for a site (see fitSize), laid out. */
   private planFitted({ kind, seg, t, side, seed, fit, near }: Site): Building | null {
-    const b = planBuilding(this.world.net, kind, seg, t, side, seed, undefined, fit.size === 'medium' ? undefined : fit.size);
+    const b = planBuilding(this.world.net, kind, seg, t, side, seed, undefined, fit.size === 'medium' ? undefined : fit.size, fit.wedge);
     return blocked(this.world.net, b, near) ? null : b;
+  }
+
+  /**
+   * Where no rectangular lot fits a site because another road runs beside it (two roads meeting at a sharp
+   * angle), a wedge lot of the standard model (or the zone's smallest) narrowing to clear it: see wedgeFit.
+   */
+  private wedgeSite(kind: BuildingKind, seg: RSeg, t: number, side: 1 | -1, near: Building[], models: SizeId[]): Fit | null {
+    const size = models.includes('medium') ? 'medium' : models.find((z) => z !== 'tall');
+    if (!size) return null;
+    const lot = lotOf(kind, size), wedge = wedgeFit(this.world.net, kind, seg, t, side, near, lot.w, lot.d);
+    return wedge ? { size, ...lot, wedge } : null;
   }
 
   /** The models of a kind a zone builds (its density's: see zoneAllows). */
@@ -588,7 +675,7 @@ export class Growth {
    */
   deepenGardens(): number {
     const w = this.world, net = w.net, edge = KINDS.house.d + 2;
-    const houses = [...w.buildings.values()].filter((b) => b.kind === 'house' && b.access && this.gardens.get(b.id) !== b.d);
+    const houses = [...w.buildings.values()].filter((b) => b.kind === 'house' && b.access && !b.taper && this.gardens.get(b.id) !== b.d); // (not on a wedge lot: its garden is the wedge)
     let n = 0;
     for (let k = 0; k < 6 && houses.length; k++) {
       const b = houses.splice((this.rnd() * houses.length) | 0, 1)[0], a = b.access!, seg = net.segs.get(a.seg);
@@ -637,7 +724,7 @@ export class Growth {
     // City kinds share the frontage out in equal lots, wall to wall, each as deep as the block allows (see deepLot);
     // the rest come in the size that best fits the land (see fitSize), a couple of metres from the next.
     const city = !!DEEP[kind];
-    for (const { seg, t, side, slot, zone } of this.frontage(types, 40, near, radius, allowed, civic ? 0 : (city ? KINDS[kind].w : lotOf(kind, 'small').w) * 0.9, civic ? undefined : () => KINDS[kind].w + (city ? 0 : 2), city)) {
+    for (const { seg, t, side, slot, zone } of this.frontage(types, 40, near, radius, allowed, civic ? 0 : (city ? KINDS[kind].w : lotOf(kind, 'small').w) * 0.9, civic ? undefined : (z) => (isTowerZone(z) ? lotOf(kind, 'tall').w : KINDS[kind].w + (city ? 0 : 2)), city)) {
       if ((kind === 'shops' || kind === 'storefront') && seg.type === 'stroad') continue; // shop rows want a walkable street
       const sd = seed ?? (this.rnd() * 1e9) | 0;
       const front = planFront(w.net, seg, t, side);
@@ -646,9 +733,9 @@ export class Growth {
       const nb = this.nearby(front, 300);
       // (a lot is only laid out once the best site is chosen: here the quick test of whether one fits, and of which
       // model: a city building's standard lot is shared out wall to wall and as deep as the block, see deepLot)
-      const sizes = civic ? (['small', 'medium'] as SizeId[]) : this.modelsFor(zone, kind);
+      const models = civic ? (['small', 'medium'] as SizeId[]) : this.modelsFor(zone, kind), sizes = models.filter((z) => z !== 'tall');
       const standardCity = city && sizes.includes('medium') && slotFree(w.net, kind, seg, t, side, slot, nb);
-      let fit = standardCity ? null : fitSize(w.net, kind, seg, t, side, nb, sizes);
+      let fit: Fit | null = standardCity ? null : fitSize(w.net, kind, seg, t, side, nb, sizes);
       // (the large model only where it covers more of the land than the standard one stretched to the slot and the
       // block would: a high-rise in its plaza is no better fit for a block an apartment block already fills)
       const L = lotOf(kind, 'large');
@@ -656,8 +743,11 @@ export class Growth {
         const big = fitSize(w.net, kind, seg, t, side, nb, ['large', 'medium']);
         if (big?.size === 'large') fit = big;
       }
+      // (a tower zone: a skyscraper on a lot of its own, and only that)
+      if (dense && models.includes('tall')) fit = fitSize(w.net, kind, seg, t, side, nb, ['tall']);
+      if (!standardCity && !fit && !civic) fit = this.wedgeSite(kind, seg, t, side, nb, sizes);
       if (!standardCity && !fit) continue;
-      const b = lotAt(w.net, kind, seg, t, side, fit?.w ?? KINDS[kind].w, fit?.d ?? KINDS[kind].d);
+      const b = lotAt(w.net, kind, seg, t, side, fit?.w ?? KINDS[kind].w, fit?.wedge?.d ?? fit?.d ?? KINDS[kind].d);
       if (!this.landOk(b)) continue;
       const c = { x: b.ox, y: b.oy };
       let score = seg.type === 'stroad' ? 1 : 0.5;

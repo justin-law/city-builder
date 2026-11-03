@@ -48,7 +48,7 @@ describe('tall services', () => {
       if (!PERKS[kind]) continue;
       for (const size of ['small', 'large'] as const) expect(reachOf(kind, previewSize(kind, size, 7).scale), `${kind} ${size}`).toBeCloseTo(PERKS[kind]!.within * Math.max(0.7, Math.min(1.5, Math.sqrt(previewSize(kind, size, 7).scale!))), 6);
     }
-    for (const kind of ['park', 'cinema', 'cemetery', 'power', 'apartments'] as BuildingKind[]) expect(sizesOf(kind), kind).not.toContain('tall');
+    for (const kind of ['park', 'cinema', 'cemetery', 'power', 'office'] as BuildingKind[]) expect(sizesOf(kind), kind).not.toContain('tall');
   });
 
   it('the Build menu lists it as the high-density model, a tower by name', () => {
@@ -56,6 +56,29 @@ describe('tall services', () => {
       expect(densityOf(kind, 'tall'), kind).toBe('high');
       for (const size of ['small', 'medium', 'large'] as const) expect(densityOf(kind, size), `${kind} ${size}`).toBeNull();
       expect(modelName(kind, 'tall').toLowerCase(), kind).toContain('tower');
+    }
+  });
+
+  it('built for downtown: no lawn, playing field or lot trees, and the buildings cover more of the lot, inside its lines', () => {
+    const green = (c: string) => { const [r, g, b] = [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16)); return g > r + 25 && g > b + 25; };
+    // (share of the lot under a mass at ground level, on a 1 m grid)
+    const built = (b: Building) => {
+      let n = 0;
+      for (let v = 0.5; v < b.d; v++) for (let u = -b.w / 2 + 0.5; u < b.w / 2; u++) if (b.blocks.some((k) => isMass(k) && !k.y0 && Math.abs(u - k.u) <= k.w / 2 && Math.abs(v - k.v) <= k.d / 2)) n++;
+      return n / (b.w * b.d);
+    };
+    // Measured before the change: police 32%, hospital 41%, elementary 21%, high school 19%, college 22% (fire 36%).
+    const before: Partial<Record<BuildingKind, number>> = { police: 0.32, hospital: 0.41, primary: 0.21, school: 0.19, college: 0.22 };
+    for (const kind of TALL_KINDS) for (const seed of [1, 2, 3, 7]) {
+      const b = previewSize(kind, 'tall', seed);
+      expect(b.blocks.filter((k) => k.h < 0.2 && green(k.color)).map((k) => k.color), `${kind} grass`).toEqual([]);
+      // (only the island trees of a car park's stall rows, at the front)
+      expect((b.trees ?? []).every((t) => t.v < 24), `${kind} trees`).toBe(true);
+      for (const k of b.blocks) {
+        expect(Math.abs(k.u) + k.w / 2, `${kind} block inside the lot`).toBeLessThanOrEqual(b.w / 2 + 0.5);
+        expect(k.v + k.d / 2, `${kind} block inside the lot`).toBeLessThanOrEqual(b.d + 0.5);
+      }
+      if (before[kind]) expect(built(b), kind).toBeGreaterThan(before[kind]! + 0.08);
     }
   });
 

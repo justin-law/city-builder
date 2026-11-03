@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { MAP_HALF, onMapResize } from '../config';
 import type { V2 } from '../net/geometry';
+import { FramePace, streetScale } from './detail';
 import { grassMaterial, LOOK, postMaterial, SKY } from './toon';
 
 /** 2:1 dimetric: the classic city-builder angle, where the camera starts (see View.tilt). */
@@ -17,11 +18,44 @@ export type Graphics = 'high' | 'medium' | 'low';
 export const GRAPHICS: Graphics[] = ['high', 'medium', 'low'];
 /** Rendered pixels per screen pixel, each way, at Low. */
 const LOW_SCALE = 0.75;
+/** A phone or a tablet. */
+const TOUCH = () => matchMedia('(pointer: coarse)').matches;
+/** Street View on a phone: rendered pixels per screen pixel, each way, at most (see View.streetPace). */
+const STREET_STEPS = [1, 1.5, 2];
+
+/** Street View: the eye's field of view (degrees, up and down) and how far it sees (metres). */
+const STREET_FOV = 70, STREET_FAR = 1400;
+/** Street View: how far round the eye the city is loaded and drawn (see groundBounds). */
+const STREET_REACH = 700;
+/**
+ * Where Street View stands and looks: a point on the ground (2D, y north), the eye's height above sea level (metres),
+ * the way it faces (radians clockwise from north) and how far it looks up (radians, negative down).
+ */
+/**
+ * The grass under everything, in squares of about 80 m: seen from the street, two triangles the size of the map lost
+ * to the roads in the depth test on some graphics hardware (phones, at Low), the grass drawing over the road.
+ */
+const groundPlane = () => { const n = Math.min(128, Math.ceil((MAP_HALF * 2) / 80)); return new THREE.PlaneGeometry(MAP_HALF * 2, MAP_HALF * 2, n, n); };
+
+export interface StreetEye { x: number; y: number; h: number; heading: number; look: number }
 
 export class View {
   readonly renderer: THREE.WebGLRenderer;
   readonly scene = new THREE.Scene();
-  readonly camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 1, 8000);
+  /** The map camera: orthographic, looking down at `target` from `yaw` and `pitch`. */
+  readonly ortho = new THREE.OrthographicCamera(-1, 1, 1, -1, 1, 8000);
+  /** Street View's camera: a person's eye, standing in the street (see `street`). */
+  readonly eye = new THREE.PerspectiveCamera(STREET_FOV, 1, 0.5, STREET_FAR);
+  /** Standing in the street (Street View), or null for the map. Change it with enterStreet / setStreet / exitStreet. */
+  street: StreetEye | null = null;
+  /** Street View's field of view on a landscape screen (degrees up and down; the wheel zooms it). A portrait screen (a phone) widens it, to see as far to each side. */
+  streetFov = STREET_FOV;
+  /** The camera the picture is drawn with: the street's eye in Street View, the map's otherwise. */
+  get camera(): THREE.OrthographicCamera | THREE.PerspectiveCamera {
+    return this.street ? this.eye : this.ortho;
+  }
+  /** The map as it was before Street View, to go back to (the zoom; the map comes back centred where you stood). */
+  private mapZoom = 260;
   target = { x: 0, y: 0 };
   /** Half the visible height, in metres. */
   zoom = 260;
@@ -72,13 +106,13 @@ export class View {
     this.post.uniforms.tDepth.value = this.target_.depthTexture;
     this.postScene.add(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), this.post));
 
-    const ground = new THREE.Mesh(new THREE.PlaneGeometry(MAP_HALF * 2, MAP_HALF * 2), this.grass);
+    const ground = new THREE.Mesh(groundPlane(), this.grass);
     ground.rotation.x = -Math.PI / 2;
     ground.position.y = -0.05;
     ground.renderOrder = -2; // first: tunnel cuttings punch holes in it (see holeMaterial)
     this.scene.add(ground);
     // Another map: the ground is its size.
-    onMapResize(() => { ground.geometry.dispose(); ground.geometry = new THREE.PlaneGeometry(MAP_HALF * 2, MAP_HALF * 2); this.clampTarget(); this.invalidate(); });
+    onMapResize(() => { ground.geometry.dispose(); ground.geometry = groundPlane(); this.clampTarget(); this.invalidate(); });
 
     new ResizeObserver(() => this.resize()).observe(host);
     this.resize();
@@ -93,7 +127,8 @@ export class View {
     // (the size is read here, as the page lays out, and kept: read every frame, it made the browser lay out the whole page again whenever the panels had changed)
     this.hostW = this.host.clientWidth; this.hostH = this.host.clientHeight;
     const px = Math.max(1, this.hostW * this.hostH);
-    const full = this.graphics === 'high' ? Math.max(1, Math.min(Math.max(2, window.devicePixelRatio || 1), Math.sqrt(9e6 / px))) : this.graphics === 'medium' ? 1 : LOW_SCALE;
+    let full = this.graphics === 'high' ? Math.max(1, Math.min(Math.max(2, window.devicePixelRatio || 1), Math.sqrt(9e6 / px))) : this.graphics === 'medium' ? 1 : LOW_SCALE;
+    if (this.street && TOUCH()) full = Math.max(full, streetScale(window.devicePixelRatio, px, STREET_STEPS[this.streetStep])); // (at street level the picture is all close up: never below the level's own)
     const k = Math.min(full, [Infinity, 1, LOW_SCALE][this.resLevel]); // (fewer pixels from further out: see setResolutionLevel)
     this.css = 1 / k;
     const w = Math.max(1, Math.round(this.hostW * k)), h = Math.max(1, Math.round(this.hostH * k));
@@ -102,6 +137,27 @@ export class View {
     this.post.uniforms.uTexel.value.set(1 / w, 1 / h);
     this.post.uniforms.uPx.value = k;
     this.updateCamera();
+    this.needsRender = true; // (a new size clears the picture, and in the street the camera doesn't ask for it again)
+  }
+
+  /** Street View on a phone: which of STREET_STEPS it is on. It starts on the middle one, and goes on from there as the phone proves itself or falls behind (see FramePace). */
+  private streetStep = 1;
+  private pace = new FramePace();
+  private drewAt = 0;
+  private paceFrom = 0;
+  /** In the street on a phone that has shown it has power to spare: main.ts draws the full trees too. */
+  get streetSpare(): boolean { return !!this.street && this.streetStep === STREET_STEPS.length - 1 && TOUCH(); }
+  /** A picture was drawn, `frameMs` after the last frame came round: in Street View on a phone, step the resolution if the frames call for it. */
+  streetPace(frameMs: number): void {
+    const now = performance.now(), drawMs = now - this.drewAt;
+    this.drewAt = now;
+    if (!this.street || now < this.paceFrom || !TOUCH()) return;
+    const step = Math.max(0, Math.min(STREET_STEPS.length - 1, this.streetStep + this.pace.add(frameMs, drawMs)));
+    if (step === this.streetStep) return;
+    this.streetStep = step;
+    this.paceFrom = now + 1000;
+    this.pace.restart();
+    this.resize();
   }
 
   /** The size of the view on the page (CSS pixels), as of the last resize. */
@@ -140,43 +196,110 @@ export class View {
   updateCamera(): void {
     const w = this.hostW || 1, h = this.hostH || 1;
     const aspect = w / h;
-    this.camera.left = -this.zoom * aspect;
-    this.camera.right = this.zoom * aspect;
-    this.camera.top = this.zoom;
-    this.camera.bottom = -this.zoom;
+    if (this.street) { this.updateEye(aspect); return; }
+    const cam = this.ortho;
+    cam.left = -this.zoom * aspect;
+    cam.right = this.zoom * aspect;
+    cam.top = this.zoom;
+    cam.bottom = -this.zoom;
     // The camera stands back far enough to see the whole view, and the depth range is kept as tight as the
     // view allows: depth precision is what keeps thin layers (water bands, road markings) apart from far away.
     // (a lower camera sees further along the ground: the view runs zoom / sin(pitch) back)
     const reach = this.zoom * 0.875 / Math.sin(this.pitch) + 1200, d = reach + 600;
-    this.camera.near = d - reach;
-    this.camera.far = d + reach;
-    this.camera.updateProjectionMatrix();
+    cam.near = d - reach;
+    cam.far = d + reach;
+    cam.updateProjectionMatrix();
     // Snap the camera to whole rendered pixels, so panning shifts the picture
     // by exact pixels instead of re-sampling it (no shimmer).
     const mPx = (this.zoom * 2) / Math.max(1, this.target_.height);
-    const mPxX = (this.camera.right - this.camera.left) / Math.max(1, this.target_.width); // can differ slightly from mPx after rounding
+    const mPxX = (cam.right - cam.left) / Math.max(1, this.target_.width); // can differ slightly from mPx after rounding
     const { rx, ry, fx, fy } = this.axes();
     const along = Math.round((this.target.x * rx + this.target.y * ry) / mPxX) * mPxX;
     this.onPixel?.(mPx * Math.max(1, 0.8 / this.css)); // lane lines stay about a screen pixel wide when supersampling
     const step = mPx / Math.sin(this.pitch), up = Math.round((this.target.x * fx + this.target.y * fy) / step) * step;
     const tx = rx * along + fx * up, tz = -(ry * along + fy * up);
-    this.camera.position.set(tx + Math.sin(this.yaw) * Math.cos(this.pitch) * d, Math.sin(this.pitch) * d, tz + Math.cos(this.yaw) * Math.cos(this.pitch) * d);
-    this.camera.lookAt(tx, 0, tz);
+    cam.position.set(tx + Math.sin(this.yaw) * Math.cos(this.pitch) * d, Math.sin(this.pitch) * d, tz + Math.cos(this.yaw) * Math.cos(this.pitch) * d);
+    cam.lookAt(tx, 0, tz);
     // The corner-shading threshold tracks how many metres one rendered pixel covers.
-    this.post.uniforms.uRange.value = this.camera.far - this.camera.near;
-    this.post.uniforms.uEdge.value = Math.max(0.6 * Math.min(1, this.css), mPx * 1.2);
-    this.post.uniforms.uZoom.value = this.zoom;
-    this.post.uniforms.uDist.value = d - this.camera.near; // depth of the middle of the view
+    const u = this.post.uniforms;
+    u.uPersp.value = 0;
+    u.uRange.value = cam.far - cam.near;
+    u.uEdge.value = Math.max(0.6 * Math.min(1, this.css), mPx * 1.2);
+    u.uZoom.value = this.zoom;
+    u.uDist.value = d - cam.near; // depth of the middle of the view
     this.needsRender = true;
   }
 
-  /** Metres of ground across one screen (CSS) pixel. */
+  /** Street View: put the eye where `street` says, and tell the last pass how to read a perspective depth. */
+  private updateEye(aspect: number): void {
+    const s = this.street!, cam = this.eye;
+    cam.aspect = aspect;
+    const wide = 1.4; // (as wide as on a landscape screen this shape, up to 100 degrees up and down)
+    cam.fov = aspect >= wide ? this.streetFov : Math.min(100, (2 * Math.atan((Math.tan((this.streetFov * Math.PI) / 360) * wide) / aspect) * 180) / Math.PI);
+    cam.updateProjectionMatrix();
+    cam.position.set(s.x, s.h, -s.y);
+    const c = Math.cos(s.look);
+    cam.lookAt(s.x + Math.sin(s.heading) * c, s.h + Math.sin(s.look), -(s.y + Math.cos(s.heading) * c));
+    const u = this.post.uniforms;
+    u.uPersp.value = 1;
+    u.uNear.value = cam.near;
+    u.uFar.value = cam.far;
+    u.uRange.value = cam.far - cam.near;
+    // (one rendered pixel covers more and more metres further off: the last pass scales the corner threshold by the depth)
+    u.uEdge.value = (2 * Math.tan(THREE.MathUtils.degToRad(cam.fov / 2))) / Math.max(1, this.target_.height) * 1.2;
+    // Haze: none close by, thickening to the full amount at the far end of the view.
+    u.uZoom.value = (STREET_FAR * 0.75) / 1.73;
+    u.uDist.value = 0;
+    this.onPixel?.(0.02);
+    this.needsRender = true;
+  }
+
+  /**
+   * Drop into the street at `s` (Street View). The map's zoom is kept, to come back to; the map's target follows the
+   * eye (for the minimap, the address bar and what the server sends), and `zoom` stays close in, so that everything
+   * is drawn in full detail while standing in the street.
+   */
+  enterStreet(s: StreetEye): void {
+    if (!this.street) this.mapZoom = this.zoom;
+    this.yawGoal = this.pitchGoal = null;
+    this.street = { ...s };
+    this.zoom = 25;
+    this.target = { x: s.x, y: s.y };
+    this.paceFrom = performance.now() + 1500; // (the first moments build what is round the eye: no measure of the phone)
+    this.pace.restart();
+    this.resize(); // (the camera, and on a phone more pixels: see streetScale)
+  }
+
+  /** Move or turn the eye in Street View. */
+  setStreet(s: Partial<StreetEye>): void {
+    if (!this.street) return;
+    Object.assign(this.street, s);
+    this.target = { x: this.street.x, y: this.street.y };
+    this.updateCamera();
+  }
+
+  /** Back to the map, centred where the eye stood and facing the way it looked. */
+  exitStreet(): void {
+    const s = this.street;
+    if (!s) return;
+    this.street = null;
+    this.target = { x: s.x, y: s.y };
+    this.zoom = Math.min(this.mapZoom, 300);
+    this.yaw = -s.heading; // (the map's screen-up is (-sin yaw, cos yaw) on the ground: the way the eye faced)
+    this.clampTarget();
+    this.resize(); // (the camera, and on a phone back to the map's pixels)
+  }
+
+  /** Metres of ground across one screen (CSS) pixel. (In Street View, close by: everything is drawn in full detail.) */
   get metresPerPixel(): number {
+    if (this.street) return 0.05;
     return (this.zoom * 2) / (this.hostH || 1);
   }
 
-  /** The patch of ground on screen, as a bounding box (2D, y north). */
+  /** The patch of ground on screen, as a bounding box (2D, y north). (In Street View, the ground round the eye.) */
   groundBounds(): { x0: number; x1: number; y0: number; y1: number } {
+    const s = this.street;
+    if (s) return { x0: s.x - STREET_REACH, x1: s.x + STREET_REACH, y0: s.y - STREET_REACH, y1: s.y + STREET_REACH };
     const aspect = (this.hostW || 1) / (this.hostH || 1);
     const { rx, ry, fx, fy } = this.axes();
     const a = this.zoom * aspect, b = this.zoom / Math.sin(this.pitch);
@@ -204,6 +327,7 @@ export class View {
 
   /** Pan by a screen-space delta in pixels. */
   pan(dx: number, dy: number): void {
+    if (this.street) return;
     const h = this.hostH || 1;
     const mPerPx = (this.zoom * 2) / h;
     const { rx, ry, fx, fy } = this.axes();
@@ -221,6 +345,7 @@ export class View {
   }
 
   zoomAt(factor: number, sx: number, sy: number): void {
+    if (this.street) return;
     const before = this.pick(sx, sy);
     this.zoom = THREE.MathUtils.clamp(this.zoom * factor, 25, MAP_HALF * 1.05);
     this.updateCamera();
@@ -254,6 +379,7 @@ export class View {
 
   /** Turn by delta radians at once (two fingers twisting, a right-drag: the view follows the hand, not a quarter at a time). */
   turnNow(delta: number): void {
+    if (this.street) return;
     this.yawGoal = null;
     this.yaw += delta;
     this.updateCamera();
@@ -261,6 +387,7 @@ export class View {
 
   /** Tilt by delta radians at once, within the limits (two fingers dragged up or down, a right-drag). */
   tiltNow(delta: number): void {
+    if (this.street) return;
     this.pitchGoal = null;
     this.pitch = THREE.MathUtils.clamp(this.pitch + delta, PITCH_MIN, this.pitchMax);
     this.updateCamera();
@@ -280,6 +407,7 @@ export class View {
 
   /** Advance a rotation or a tilt in progress; returns true while moving. */
   animate(dtMs: number): boolean {
+    if (this.street) this.yawGoal = this.pitchGoal = null; // (Street View turns on its own: see ui/streetView.ts)
     if (this.yawGoal === null && this.pitchGoal === null) return false;
     const k = Math.min(1, dtMs / 90);
     if (this.yawGoal !== null) {

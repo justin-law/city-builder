@@ -1,8 +1,8 @@
 import { LANE_W, LAT_ACC, STEP } from '../config';
 import { bez, cross, dist, segIntersect, type Cubic, type V2 } from './geometry';
-import type { NetSnapshot } from './network';
-import { ROAD_TYPES, dirLanes } from './roadTypes';
-import { indexNet, laneFade, sampleShape, segShape, type SegShape } from './shape';
+import type { NetSnapshot, RSeg } from './network';
+import { ROAD_TYPES, dirLanes, type RoadTypeId } from './roadTypes';
+import { fullCubic, indexNet, laneFade, sampleShape, segShape, type SegShape } from './shape';
 import { highwayUturns } from './uturns';
 
 /**
@@ -210,13 +210,16 @@ export function buildLaneGraph(net: NetSnapshot): LaneGraph {
     const ins = inEdges.get(node.id) ?? [], outs = outEdges.get(node.id) ?? [];
     const degree = idx.segsAt.get(node.id)?.length ?? 0;
     const nodeConns: number[] = [];
-    const control = resolveControl(node.control ?? 'auto', ins, degree, net);
+    const legs = (idx.segsAt.get(node.id) ?? []).map((s) => junctionLeg(s, node.id, fullCubic(idx, s)));
+    const control = ins.length < 2 ? 'none' : junctionControl(legs);
+    const through = throughPair(legs);
+    const legRank = new Map(legs.map((l, i) => [l.seg, l.rank * 2 + (through.includes(i) ? 1 : 0)]));
     const jid = junctions.length;
     const phaseOf = control === 'signal' ? signalPhases(ins, laneEnd) : new Map<number, number>();
     const junction: Junction = { node: node.id, x: node.x, y: node.y, control, conns: nodeConns, phases: Math.max(1, new Set(phaseOf.values()).size), heads: [] };
     junctions.push(junction);
     for (const ein of ins) {
-      const rank = control === 'priority' || control === 'none' ? ROAD_TYPES[segType(net, ein.seg)].rank : 0;
+      const rank = control === 'priority' || control === 'none' ? legRank.get(ein.seg) ?? 0 : 0;
       const phase = phaseOf.get(ein.id) ?? 0;
       if (control === 'signal') {
         const e = laneEnd(ein.lanes[ein.lanes.length - 1]), d = norm2(e.dx, e.dy);
@@ -405,24 +408,70 @@ export const CALM_SPEED = 30 / 3.6;
 
 const laneCache = new Map<string, { x: Float32Array; y: Float32Array; h: Float32Array; len: number; speed: number }[]>();
 
+/** One road meeting a junction, as the automatic control rule sees it. */
+export interface JunctionLeg {
+  seg: number;
+  type: RoadTypeId;
+  /** Lanes each way it carries traffic. */
+  lanes: number;
+  /** Unit direction the road leaves the junction in. */
+  dx: number;
+  dy: number;
+  /** Right of way at priority junctions: road class first, then width. */
+  rank: number;
+}
+
+export function junctionLeg(s: RSeg, node: number, c: Cubic): JunctionLeg {
+  const from = s.a === node ? c.p0 : c.p3;
+  // (the nearer control point gives the heading; a straight road may have it on the node itself)
+  const toward = [s.a === node ? c.p1 : c.p2, s.a === node ? c.p2 : c.p1, s.a === node ? c.p3 : c.p0].find((p) => dist(p, from) > 0.01) ?? from;
+  const d = norm2(toward.x - from.x, toward.y - from.y);
+  const lanes = dirLanes(s);
+  return { seg: s.id, type: s.type, lanes, dx: d.x, dy: d.y, rank: ROAD_TYPES[s.type].rank * 2 + (isMajor(s.type, lanes) && s.type === 'street' ? 1 : 0) };
+}
+
+/** An arterial: an avenue or stroad, or any road with two or more lanes each way. */
+const isMajor = (t: RoadTypeId, lanes: number) => t === 'avenue' || t === 'stroad' || (t === 'street' && lanes >= 2);
+
 /**
- * Pick the control for a junction. Auto: traffic lights where avenues and
- * stroads meet each other, anywhere on a stroad, and at ramp ends on them;
- * priority (stop signs on the smaller road) where streets meet an avenue or
- * each other. Highway merges and roundabouts always
- * use priority: merging traffic yields, the ring has right of way.
+ * Pick the control for a junction, from the roads that meet there (players don't choose it: it follows the
+ * roads, so building, upgrading or demolishing one re-decides it the next time the lanes are built):
+ * - a dead end or a join of two roads: none;
+ * - a highway or roundabout among them: priority (merging traffic and ring entries yield, never lights);
+ * - five or more roads: lights;
+ * - two arterials crossing or meeting (three or more arterial legs): lights;
+ * - a ramp ending on an arterial: lights (exits would otherwise queue onto the highway);
+ * - an arterial meeting smaller roads, or a ramp meeting streets: priority, the bigger road goes first;
+ * - streets only: an all-way stop at a crossroads, priority along the straightest pair at a T.
  */
-function resolveControl(want: string, ins: Edge[], degree: number, net: NetSnapshot): ControlKind {
-  if (degree <= 2 || ins.length < 2) return 'none';
-  const types = ins.map((e) => segType(net, e.seg));
-  const merge = types.some((t) => t === 'highway' || t === 'ring');
-  if (want === 'signal' && !merge) return 'signal';
-  if (want === 'yield' && !merge) return 'stop';
-  if (want === 'priority' || merge) return 'priority';
-  const big = types.filter((t) => t === 'avenue' || t === 'stroad').length;
-  const ramp = types.some((t) => t === 'ramp');
-  // (an avenue running straight through counts as two approaches: three or more means two big roads meet)
-  return big >= 3 || types.includes('stroad') || (big >= 1 && ramp) ? 'signal' : 'priority';
+export function junctionControl(legs: JunctionLeg[]): ControlKind {
+  if (legs.length <= 2) return 'none';
+  if (legs.some((l) => l.type === 'highway' || l.type === 'ring')) return 'priority';
+  if (legs.length >= 5) return 'signal';
+  const majors = legs.filter((l) => isMajor(l.type, l.lanes)).length;
+  const ramp = legs.some((l) => l.type === 'ramp');
+  // (an arterial running straight through counts as two legs: three or more means two of them meet)
+  if (majors >= 3 || (ramp && majors >= 1)) return 'signal';
+  if (majors >= 1 || ramp) return 'priority';
+  return legs.length >= 4 ? 'stop' : 'priority';
+}
+
+/**
+ * At a priority junction, the two legs that run on through each other: of the highest-ranked legs, the
+ * pair closest to a straight line (a T of equal streets: the bar, and the stem gives way).
+ */
+export function throughPair(legs: JunctionLeg[]): number[] {
+  const top = Math.max(...legs.map((l) => l.rank));
+  const best = legs.map((_, i) => i).filter((i) => legs[i].rank === top);
+  if (best.length <= 2) return best;
+  let pair: number[] = [], straightest = Infinity;
+  for (let a = 0; a < best.length; a++) {
+    for (let b = a + 1; b < best.length; b++) {
+      const la = legs[best[a]], lb = legs[best[b]], dot = la.dx * lb.dx + la.dy * lb.dy;
+      if (dot < straightest - 1e-6) { straightest = dot; pair = [best[a], best[b]]; }
+    }
+  }
+  return pair;
 }
 
 /** Group approaches into signal phases: roughly opposite approaches share a phase. */
