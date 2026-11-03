@@ -277,20 +277,20 @@ export function applyCommand(w: World, cmd: Command): Result {
       const plan = w.planAt(cmd.kind, cmd.p, Number.isFinite(cmd.seed) ? Math.abs(cmd.seed! | 0) : undefined, true, size); // (the look the player was shown, snapped as they were shown)
       if (!plan) return no('Must face a street, avenue or stroad');
       if (!plan.ok) return no(plan.why ?? 'Blocked by a road or another lot');
-      const centre = centreOf(plan.b), road = net.segs.get(plan.b.access?.seg ?? -1)?.type ?? 'street', cost = placeCost(cmd.kind, plan.b.scale);
+      const centre = centreOf(plan.b), road = net.segs.get(plan.b.access?.seg ?? -1)?.type ?? 'street', cost = placeCost(cmd.kind, plan.b.scale) + (plan.fill?.cost ?? 0); // (and a port's ground filled in, on a road along the shore)
       // ('classic' rules: suburban streets take small shops only; big stores, fast food and gas need an avenue or stroad)
       const small = w.zoningRules !== 'classic' || !isCommercial(zone) || road !== 'street' || plots.classOf(plots.at(centre)) !== 'suburb' || cmd.kind === 'storefront' || cmd.kind === 'shops'
         ? null : 'In the suburbs, only small shops go on streets. Big stores, fast food and gas need avenues and stroads.';
       const err = plots.landError(centre) ?? (zone ? plots.zoneError(centre, zone, road, w.zoningRules) : null) ?? small ?? short(cost) ?? plots.downtownFee(centre);
       if (err) return no(err);
       plan.b.handPlaced = true;
-      w.place(plan.b);
+      w.place(plan.b, plan.fill);
       plots.cash -= cost;
       const b = plan.b;
       return yes(`${b.sign?.text ?? KINDS[cmd.kind].name}${size === 'medium' ? '' : ` (${modelName(cmd.kind, size).toLowerCase()})`} built${price(cost)}.`, () => {
         if (!w.buildings.has(b.id)) return 'It is already gone.';
         w.buildings.delete(b.id);
-        plots.cash += cost;
+        plots.cash += cost - (plan.fill?.cost ?? 0); // (ground filled in stays filled in)
         return null;
       });
     }

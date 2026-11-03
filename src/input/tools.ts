@@ -1672,14 +1672,14 @@ export class Tools {
         const land = w.plots ? w.plots.landError(centre) ?? w.plots.downtownFee(centre) : null;
         if (land) { this.ev.onMessage(land, true); break; }
         if (isUtility(plan.b.kind) || isTerminal(plan.b.kind)) { // utilities and terminals are public works: the city pays to build them
-          const pay = w.economy.trySpend(KINDS[plan.b.kind].cost * sizeCost(plan.b), 'construction');
+          const pay = w.economy.trySpend(KINDS[plan.b.kind].cost * sizeCost(plan.b) + (plan.fill?.cost ?? 0), 'construction');
           if (pay) { this.ev.onMessage(pay, true); break; }
         }
         plan.b.handPlaced = true;
-        w.place(plan.b);
+        w.place(plan.b, plan.fill);
         this.style++; // (the next one differs)
         w.commit();
-        this.ev.onMessage(`${plan.b.sign?.text ?? plan.b.kind}${plan.b.size ? ` (${modelName(plan.b.kind, plan.b.size).toLowerCase()})` : ''} opened with ${plan.b.spaces.length} parking spaces`);
+        this.ev.onMessage(`${plan.b.sign?.text ?? plan.b.kind}${plan.b.size ? ` (${modelName(plan.b.kind, plan.b.size).toLowerCase()})` : ''} opened with ${plan.b.spaces.length} parking spaces${plan.fill ? `, on ground filled in from the water ($${fmt(plan.fill.cost)} of it)` : ''}`);
       }
     }
     this.refresh();

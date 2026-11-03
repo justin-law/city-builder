@@ -1,6 +1,6 @@
 import { cubicLength } from '../net/geometry';
 import { TUNNEL_RAMP } from '../net/bridges';
-import { waterDepth } from './water';
+import { brushShare, TERRAIN, waterDepth, type Stamp } from './water';
 import { seaRoute } from './outside';
 import { onHill } from './hills';
 import { add, bez, dist, mul, right, tangent, type Cubic, type V2 } from '../net/geometry';
@@ -1926,6 +1926,28 @@ export function siteError(b: Building, rules: 'open' | 'classic' = 'classic'): s
     return portRoute(b) ? null : 'Ships can\'t reach that water from the sea. A port needs the coast, or a river that runs out to it.';
   }
   return wet >= need ? null : 'A hydro dam has to back onto a river or lake: put it on a road along the bank.';
+}
+
+/**
+ * The ground a cargo port on a road right along the shore fills in, so its yard stands on dry land with its quay
+ * on the water's edge (as real ports are built out over the water): discs over its lot, back to a little short of
+ * the quay so the berth stays open water, only those that would change something. With what that costs.
+ */
+export function portFill(b: Building): { stamps: Stamp[]; cost: number } {
+  const r = 45, back = b.d - r - 5, stamps: Stamp[] = [];
+  let cost = 0;
+  const nu = Math.max(1, Math.ceil(b.w / r));
+  for (let v = back; v > -r / 2; v -= r) for (let i = 0; i <= nu; i++) {
+    const p = localPoint(b, -b.w / 2 + (b.w * i) / nu, Math.max(0, v));
+    if (brushShare(p.x, p.y, r, true) < 0.02) continue; // (dry land already)
+    stamps.push({ x: Math.round(p.x), y: Math.round(p.y), r, fill: true });
+  }
+  // (paid for as the terrain brush is, by the water filled in: here the lot's, counted every 10 m, as the discs overlap)
+  if (stamps.length) for (let u = -b.w / 2 + 5; u < b.w / 2; u += 10) for (let v = 5; v < b.d; v += 10) {
+    const p = localPoint(b, u, v);
+    if (waterDepth(p.x, p.y) > 0) cost += 100 * TERRAIN.fillCost;
+  }
+  return { stamps, cost: Math.round(cost / 1000) * 1000 };
 }
 
 /** Where a port's ships tie up (just behind its quay), and the way they come in from the sea; null if they can't. */

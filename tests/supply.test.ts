@@ -5,8 +5,8 @@ import { straight } from '../src/net/geometry';
 import { RoadNetwork } from '../src/net/network';
 import { CROPS, G, ORE, Supply, WARES } from '../src/sim/supply';
 import { TrafficSim, type SimBuilding, type WorldData } from '../src/sim/traffic';
-import { planBuilding, siteError, type Building, type BuildingKind } from '../src/world/buildings';
-import { coastX } from '../src/world/water';
+import { blocked, planBuilding, siteError, type Building, type BuildingKind } from '../src/world/buildings';
+import { coastX, setTerrain, terrainStamps } from '../src/world/water';
 import { linksOf, nearestLink, outsideLinks, seaRoute, setOutsideLinks } from '../src/world/outside';
 import { World } from '../src/world/world';
 
@@ -293,7 +293,7 @@ describe('railways', () => {
 });
 
 describe('placing a port', () => {
-  it('says how far inland the road has to be when it is too close to the water, or too far', () => {
+  it('fills in its ground on a road right along the shore, and says how far in the road may be when it is too far', () => {
     setOutsideLinks(null);
     const at = (D: number) => {
       const net = new RoadNetwork(), y = 1000, x = coastX(y) - D;
@@ -302,9 +302,20 @@ describe('placing a port', () => {
       (w as unknown as { net: RoadNetwork }).net = net;
       return w.planAt('seaport', { x: x + 60, y })!;
     };
-    expect(at(20).ok).toBe(false);
-    expect(at(20).why).toMatch(/Too close to the water.*110-190 m inland/);
+    setTerrain([]);
+    const shore = at(10);
+    expect(shore.ok).toBe(true);
+    expect(shore.fill!.stamps.length).toBeGreaterThan(0);
+    expect(shore.fill!.cost).toBeGreaterThan(500_000);
+    expect(siteError(shore.b)).not.toBeNull(); // (as the ground is now: its yard would be in the water)
+    const w = new World();
+    w.place(shore.b, shore.fill);
+    expect(terrainStamps().length).toBe(shore.fill!.stamps.length);
+    expect(siteError(shore.b)).toBeNull(); // filled in: dry yard, quay on the water, ships can reach it
+    expect(blocked(w.net, shore.b, [])).toBe(false);
+    setTerrain([]);
     expect(at(150).ok).toBe(true);
+    expect(at(150).fill).toBeUndefined(); // (far enough in: nothing to fill)
     expect(at(260).why).toMatch(/back onto the water.*110-190 m/);
   });
 });

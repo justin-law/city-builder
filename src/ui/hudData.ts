@@ -31,7 +31,7 @@ export const UTILITY_NOTE: Partial<Record<BuildingKind, string>> = {
   farm: 'Grows crops, and its truck takes them to the factories.',
   factory: 'Makes goods from crops, ore and timber its trucks fetch (slowly, without them), and sends them to the warehouses.',
   warehouse: 'Stocks the shops: its trucks fetch goods from the factories and deliver them. Shops with empty shelves sell nothing.',
-  seaport: 'It has to back onto water ships can reach from the sea, off a road that runs along the coast about 150 m inland (its yard needs the dry land between). Ships call every few hours: they take away what trucks bring, and bring in what the town lacks. People drive here to take the ferry.',
+  seaport: 'It has to back onto water ships can reach from the sea: put it on a road along the coast. Where its yard would stand in the water, it fills that in first (and that costs extra). Ships call every few hours: they take away what trucks bring, and bring in what the town lacks. People drive here to take the ferry.',
   railyard: 'Freight goes by the rail line through it: put a station of a railway (or subway) line within 400 m. A line that reaches the edge of the map trades with the rest of the country; otherwise it carries freight between the yards along it.',
   airport: 'Planes bring in goods the town is short of, and fly out what it makes. People drive here to fly away. Huge, and loud.',
 };
