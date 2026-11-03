@@ -23,4 +23,5 @@ fs.writeFileSync(to + '.tmp', JSON.stringify(file));
 fs.renameSync(to + '.tmp', to);
 const widths = report.pieces.map((p) => p.width).sort((a, b) => b - a);
 console.log(`${report.pieces.length} pieces, widest ${widths.slice(0, 5).join(', ')} m; ${report.cuts} cuts across ${report.cutRoads} roads, ${report.cutLots} lots moved along their roads; ${report.whole} roads moved whole, ${report.links} laid afresh.`);
+console.log(`${report.tries} tries, ${report.keptTogether} things kept together, ${report.overCap} pieces over the cap; ${report.groundAdded} patches of ground added at the shore, ${report.bridgesDropped} bridges now over no water.`);
 for (const w of report.warnings) console.warn(`Warning: ${w}`);
