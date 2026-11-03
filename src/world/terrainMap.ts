@@ -1,0 +1,81 @@
+import type { HillStamp } from './hills';
+import { registerWater, type MapRecord } from './maps';
+import { waterFromOutlines, type LonLatRing, type Outlines } from './outlines';
+import { COARSE, type WaterSource } from './water';
+
+/**
+ * A map made from a real place (server/terrain/generate.ts): plain JSON a server can send to a browser, holding
+ * everything the game needs that isn't in the map's record: the outlines of its water and the stamps of its hills.
+ *
+ * `map` and `outlines` are what the shard host's scripts/add-city.mts takes; the rest is extra. The browser must have the
+ * outlines before `welcome`: setMap throws on a water name it has not been told about (see docs/TERRAIN_GEN.md).
+ * A city's copy is frozen with the city: regenerating moves the shore under what is built on it.
+ */
+export interface GeneratedTerrain {
+  /** The generator's version: its output for a place may change with it. */
+  version: number;
+  map: MapRecord;
+  /** Rings are open: the last point joins the first. */
+  outlines: {
+    land: LonLatRing[];
+    water: LonLatRing[];
+    islands: LonLatRing[];
+    channels: [lon: number, lat: number, halfWidth: number][][];
+    exact: true;
+  };
+  /** Is any of the map's water the sea (whose shores are beaches), rather than only lakes and rivers? */
+  sea: boolean;
+  stamps: HillStamp[];
+  /** Where it came from, what it did and what to watch for (not needed to play it). */
+  report: TerrainReport;
+}
+
+export interface TerrainReport {
+  source: { elevation: string; zoom: number; water: 'overpass' | 'natural-earth' | 'elevation-only' };
+  /** The region's low ground at the map's middle, in metres above the sea; land within `flatBand` above that level stays flat. */
+  base: number;
+  flatBand: number;
+  /** Highest real ground on the map above the base, and the highest it comes out in the game. */
+  relief: number;
+  peak: number;
+  /** How far the stamps' smooth sum is from the height curve, in the game's metres (over the raised land only). */
+  rms: number;
+  /** Share of dry land that stays below the height at which things can be built. */
+  buildable: number;
+  landShare: number;
+  /** About how many triangles render/hillMesh.ts will draw for these hills. */
+  hillTriangles: number;
+  warnings: string[];
+}
+
+/** A shape check for terrain arriving from outside (a server or a file). */
+export function isGeneratedTerrain(v: unknown): v is GeneratedTerrain {
+  const t = v as Partial<GeneratedTerrain> | null;
+  return !!t && typeof t === 'object' && typeof t.version === 'number' && !!t.map && typeof t.map.water === 'string'
+    && !!t.outlines && Array.isArray(t.outlines.land) && Array.isArray(t.outlines.water) && Array.isArray(t.outlines.islands) && Array.isArray(t.outlines.channels)
+    && Array.isArray(t.stamps);
+}
+
+/**
+ * Is a shore here the sea's? Worked out once from the land's outlines alone, on the coarse grid: within reach of the
+ * sea's shore, or in the sea. A lake or a river inland has no effect on it.
+ */
+function beachOf(t: GeneratedTerrain): Outlines['beach'] {
+  if (!t.sea) return () => false;
+  let grid: Float32Array | null = null;
+  const half = t.map.half, n = Math.ceil((half * 2) / COARSE) + 1;
+  return (x, y) => {
+    grid ??= waterFromOutlines(t.map, { land: t.outlines.land }).grid(-half, -half, COARSE, n, n);
+    const i = Math.max(0, Math.min(n - 1, Math.round((x + half) / COARSE))), j = Math.max(0, Math.min(n - 1, Math.round((y + half) / COARSE)));
+    return grid[j * n + i] > -59; // (distances stop at -60: further from the sea than that is inland)
+  };
+}
+
+/** This terrain's water as a source (worked out once, here: keep what comes back). */
+export const terrainWater = (t: GeneratedTerrain): WaterSource => waterFromOutlines(t.map, { ...t.outlines, beach: beachOf(t) });
+
+/** Tell this build about a generated map's water, so its record can be played. Its stamps go in with the world: setHills. */
+export function registerTerrain(t: GeneratedTerrain): void {
+  let source: WaterSource | null = null;
+  registerWater(t.map.water, () => (source ??= terrainWater(t)));
+}

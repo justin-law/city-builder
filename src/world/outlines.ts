@@ -26,6 +26,11 @@ export interface Outlines {
    * (geo.ts). Only for New York (nyc.ts), whose coastline and everything built on it were placed with its own.
    */
   project?: (lon: number, lat: number) => V2;
+  /**
+   * No wobble on shores or rivers' widths. The wobble is worked out in the map's own metres, so it differs from one map to
+   * the next: maps that meet along an edge need the same shore from both sides.
+   */
+  exact?: boolean;
 }
 
 /** Distances are worked out this far from a shore; beyond it, land is -60 and open water +64. */
@@ -57,7 +62,7 @@ export type OutlinesData = Omit<Outlines, 'beach' | 'project'>;
 
 type Project = NonNullable<Outlines['project']>;
 
-function edges(src: LonLatRing[], seams: boolean, project: Project): Edges {
+function edges(src: LonLatRing[], seams: boolean, project: Project, exact = false): Edges {
   const ax: number[] = [], ay: number[] = [], bx: number[] = [], by: number[] = [], poly: number[] = [];
   const rings: V2[][] = [];
   src.forEach((ll, k) => {
@@ -68,7 +73,8 @@ function edges(src: LonLatRing[], seams: boolean, project: Project): Edges {
       for (let s = 0; s < n; s++) {
         const x = a.x + ((b.x - a.x) * s) / n, y = a.y + ((b.y - a.y) * s) / n;
         // (a smooth wobble, the same for every outline that passes the same spot, so neighbours stay apart)
-        ring.push({ x: x + WIGGLE * (noise(x / 170, y / 170) + 0.5 * noise(x / 60 + 31, y / 60) - 0.75), y: y + WIGGLE * (noise(x / 170 + 57, y / 170) + 0.5 * noise(x / 60, y / 60 + 19) - 0.75) });
+        if (exact) ring.push({ x, y });
+        else ring.push({ x: x + WIGGLE * (noise(x / 170, y / 170) + 0.5 * noise(x / 60 + 31, y / 60) - 0.75), y: y + WIGGLE * (noise(x / 170 + 57, y / 170) + 0.5 * noise(x / 60, y / 60 + 19) - 0.75) });
       }
     }
     rings.push(ring);
@@ -102,7 +108,7 @@ function edges(src: LonLatRing[], seams: boolean, project: Project): Edges {
   return { ax: Float32Array.from(ax), ay: Float32Array.from(ay), bx: Float32Array.from(bx), by: Float32Array.from(by), poly: Uint16Array.from(poly), seam, count: ax.length, polys: rings.length };
 }
 
-function channelSamples(channels: NonNullable<Outlines['channels']>, project: Project): { x: number[]; y: number[]; hw: number[] } {
+function channelSamples(channels: NonNullable<Outlines['channels']>, project: Project, exact = false): { x: number[]; y: number[]; hw: number[] } {
   const xs: number[] = [], ys: number[] = [], hws: number[] = [];
   for (const raw of channels) {
     const P = raw.map(([lon, lat, hw]) => { const p = project(lon, lat); return [p.x, p.y, hw] as const; });
@@ -113,7 +119,7 @@ function channelSamples(channels: NonNullable<Outlines['channels']>, project: Pr
         const t = k / n, t2 = t * t, t3 = t2 * t;
         const cr = (a: number, b: number, c: number, d: number) => 0.5 * (2 * b + (-a + c) * t + (2 * a - 5 * b + 4 * c - d) * t2 + (-a + 3 * b - 3 * c + d) * t3);
         const x = cr(p0[0], p1[0], p2[0], p3[0]), y = cr(p0[1], p1[1], p2[1], p3[1]);
-        xs.push(x); ys.push(y); hws.push((p1[2] + (p2[2] - p1[2]) * t) * (0.9 + 0.2 * noise(x / 90, y / 90)));
+        xs.push(x); ys.push(y); hws.push((p1[2] + (p2[2] - p1[2]) * t) * (exact ? 1 : 0.9 + 0.2 * noise(x / 90, y / 90)));
       }
     }
   }
@@ -121,7 +127,7 @@ function channelSamples(channels: NonNullable<Outlines['channels']>, project: Pr
 }
 
 function geometry(src: Outlines, project: Project, cell: (v: number) => number): Geometry {
-  const land = edges(src.land, true, project), water = edges(src.water ?? [], false, project), islands = edges(src.islands ?? [], false, project), ch = channelSamples(src.channels ?? [], project);
+  const land = edges(src.land, true, project, src.exact), water = edges(src.water ?? [], false, project, src.exact), islands = edges(src.islands ?? [], false, project, src.exact), ch = channelSamples(src.channels ?? [], project, src.exact);
   const near = new Map<number, Bucket>();
   const key = (i: number, j: number) => j * 4096 + i;
   const add = (x0: number, y0: number, x1: number, y1: number, put: (b: Bucket) => void) => {
