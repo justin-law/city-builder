@@ -13,7 +13,7 @@ import { SIZES, sizesOf, type SizeId } from '../world/sizes';
 import { hillStamps, setHills, type HillStamp } from '../world/hills';
 import { setTerrain, terrainStamps, type Stamp } from '../world/water';
 import { applyBlueprint } from './blueprint';
-import { applyJunction, highwayWithRamps } from './junctions';
+import { applyConnect, applyJunction, highwayWithRamps } from './junctions';
 import { badName } from './moderation';
 import type { Command, Result, SculptMode } from './commands';
 import { LEVEL_NAMES, MAX_LEVEL } from '../config';
@@ -59,6 +59,8 @@ export const SHARED_PLACE_COST: Partial<Record<BuildingKind, number>> = {
   mine: 5, forestry: 5, factory: 6, warehouse: 6, datacenter: 8,
   seaport: 15, railyard: 15, airport: 20,
 };
+/** What joining roads to a highway with the Connect tool takes, however many ramps it works out. */
+export const SHARED_CONNECT_COST = 10;
 /** Lining a street with houses (Subdivision: both sides, or the sides you may zone). */
 export const SHARED_SUBDIVIDE_COST = 3;
 /** What opening a line takes: a bus route or a tram line a flat amount, a subway or railway so much a station. */
@@ -201,6 +203,7 @@ export function energyCost(cmd: Command): number | null {
     case 'bus': return cmd.act === 'add' ? 1 : 0;
     case 'lanes': case 'oneway': return 1;
     case 'junction': return cmd.style === 'bridge' ? 0 : 2;
+    case 'connect': return SHARED_CONNECT_COST;
     case 'bulldoze': case 'rename': return 0;
     case 'sculpt': return Math.max(1, Math.ceil((Array.isArray(cmd.pts) ? cmd.pts.length : 0) / 8));
     default: return null;
@@ -597,6 +600,7 @@ export function applyShared(w: World, cmd: Command, who: string, now = Date.now(
       return yes(`${ch.lanes} lane${ch.lanes > 1 ? 's' : ''} ${ROAD_TYPES[hit.seg.type].oneWay ? 'one way' : 'each way'} now.`, () => ch.undo());
     }
     case 'junction': return applyJunction(w, cmd, who, now);
+    case 'connect': return applyConnect(w, cmd, who, now);
     case 'rename': {
       const b = w.buildingAt(cmd.p);
       if (!b) return no('Nothing to name there.');

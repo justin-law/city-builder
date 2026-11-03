@@ -31,6 +31,7 @@ import { Districts } from '../world/districts';
 import { CAREER } from '../world/career';
 import { closesLoop, MODES, openLine, STATION_GAP, stationSite, transitRoad, vehicleWord } from '../world/trams';
 import { checkMovements } from '../net/movements';
+import { RAMP_RULES } from '../net/rampRules';
 import type { View } from '../render/view';
 import { keyPan, keyTilt, PAN_KEYS, typingIn } from './keyPan';
 import { snapToRef } from './parallelSnap';
@@ -1313,8 +1314,27 @@ export class Tools {
       return { x: t.x * Math.cos(phi) - t.y * Math.sin(phi), y: t.x * Math.sin(phi) + t.y * Math.cos(phi) };
     };
     const onHw = (q: V2) => angle && !!net.nearestSeg(q, 1.5, (s) => s.type === 'highway');
-    const tA = A.t ? (onHw(A.p) ? angled(A.t, A.p, B.p, true) : A.t) : cd;
-    const tB = B.t ? (onHw(B.p) ? angled(B.t, B.p, A.p, false) : B.t) : cd;
+    let tA = A.t ? (onHw(A.p) ? angled(A.t, A.p, B.p, true) : A.t) : cd;
+    let tB = B.t ? (onHw(B.p) ? angled(B.t, B.p, A.p, false) : B.t) : cd;
+    // An end on an ordinary road meets it at a junction, never shallower than a junction allows (RAMP_RULES.terminalAngle):
+    // drawn nearly along the road (a road beside a highway), it is turned to meet it at 70 degrees, leaning the way it goes.
+    this.angleNote = '';
+    const square = (p: V2, t: V2, arriving: boolean): V2 => {
+      if (this.keys.has('shift')) return t;
+      const hit = net.nearestSeg(p, 1.5, (s) => !oneWay(s) && s.type !== 'ring');
+      if (!hit) return t;
+      const rt = tangent(net.cubic(hit.seg), hit.t);
+      if (Math.abs(t.x * rt.y - t.y * rt.x) >= Math.sin(((RAMP_RULES.terminalAngle + 5) * Math.PI) / 180)) return t;
+      const along = t.x * rt.x + t.y * rt.y >= 0 ? rt : { x: -rt.x, y: -rt.y };
+      // (into the road when arriving, out of it when leaving: towards the side the ramp's other end is on)
+      const other = arriving ? A.p : B.p, from = arriving ? B.p : A.p;
+      let n = { x: -along.y, y: along.x };
+      if ((other.x - from.x) * n.x + (other.y - from.y) * n.y > 0 === arriving) n = { x: -n.x, y: -n.y };
+      const a = (70 * Math.PI) / 180;
+      this.angleNote = 'meets the road at 70°';
+      return { x: along.x * Math.cos(a) + n.x * Math.sin(a), y: along.y * Math.cos(a) + n.y * Math.sin(a) };
+    };
+    if (angle) { tA = square(A.p, tA, false); tB = square(B.p, tB, true); }
     const k = Math.hypot(B.p.x - A.p.x, B.p.y - A.p.y) * 0.42;
     return { p0: A.p, p1: { x: A.p.x + tA.x * k, y: A.p.y + tA.y * k }, p2: { x: B.p.x - tB.x * k, y: B.p.y - tB.y * k }, p3: B.p };
   }

@@ -47,6 +47,9 @@ const UTURN = Math.cos((140 * Math.PI) / 180); // a turn sharper than this is a 
 const SPACING = RAMP_RULES.spacing; // least distance along a highway between one ramp's end and the next
 const STUB = 110; // a ramp turning off a road that ends leaves it this far before the end
 const FAR = 'a road neither crosses a highway nor ends within 450 m of one';
+const ALONG = Math.cos((35 * Math.PI) / 180); // a road this near parallel to a highway runs alongside it: slip ramps, not a diamond
+const ALONG_FAR = 450; // ...if it is no further than this from the nearer carriageway
+const ALONG_CLEAR = 15; // ...and leaves at least this much ground between its edge and the highway's
 
 interface Sample { x: number; y: number; dx: number; dy: number; lv: number; s: number }
 /** A road followed both ways from where it was picked, in its direction of travel; `s` is metres from the pick. */
@@ -660,6 +663,107 @@ function plan(net: RoadNetwork, picks: V2[], loops: boolean, scale: number, ramp
   };
 
   /**
+   * A road running alongside the highway (nearly parallel to it where it was picked, and not crossing it there):
+   * slip ramps. The carriageway on the road's side gets an exit and an entry straight to the road; the far
+   * carriageway's pass over or under the highway, beyond the near ones so nothing crosses at grade. Every ramp meets
+   * the road at a T junction no shallower than a junction allows (RAMP_RULES.terminalAngle). Returns false if the
+   * road is not alongside the highway, true once it has been dealt with (built, or a reason given).
+   */
+  const alongside = (H0: Leg, R: Leg): boolean => {
+    const road = R.paths[0], rq = nearest(road.pts, R.at).q, hq = nearest(H0.paths[0].pts, pos(rq)).q;
+    if (Math.abs(dot(dir(rq), dir(hq))) < ALONG) return false;
+    // The ramps are laid out round where the road was picked: measure the highway from beside that, not from its own pick.
+    const H = legAt(net, pos(hq)) ?? H0;
+    // Which side the road is on, and how far it is from each carriageway there.
+    const span = H.paths.map((c) => { const q = nearest(c.pts, pos(rq)).q; return { c, q, off: dist(pos(q), pos(rq)) }; });
+    let n = right(dir(hq));
+    if (dot(n, { x: rq.x - hq.x, y: rq.y - hq.y }) < 0) n = rot(n, Math.PI);
+    const near = span.reduce((a, b) => (a.off < b.off ? a : b)), farOne = span.find((x) => x !== near);
+    if (near.off > ALONG_FAR) return false;
+    // (the road's own width, the carriageway's, and room for a ramp between them)
+    const room = near.off - roadWidth(ROAD_TYPES[road.type], road.lanes) / 2 - roadWidth(ROAD_TYPES.highway, near.c.lanes) / 2;
+    if (room < ALONG_CLEAR) { skipped.push(`the road runs too close beside the highway for ramps between them: leave ${Math.round(ALONG_CLEAR + near.off - room)} m from the highway's middle line to the road's`); return true; }
+    // The road's heading where it is met, turned to run the way the carriageway's traffic goes, and the way into it.
+    const meetAt = (c: Path, s: number): { T: Sample; fwd: V2; into: V2 } | null => {
+      const P = at(c, s);
+      if (!P) return null;
+      const { q: T, d } = nearest(road.pts, pos(P));
+      if (d > ALONG_FAR + 60 || T.s - road.pts[0].s < 20 || road.pts[road.pts.length - 1].s - T.s < 20) return null;
+      const fwd = dot(dir(T), dir(P)) >= 0 ? dir(T) : rot(dir(T), Math.PI);
+      let into = right(fwd);
+      if (dot(into, { x: T.x - P.x, y: T.y - P.y }) < 0) into = rot(into, Math.PI);
+      return { T, fwd, into };
+    };
+    // Arriving at the road (or leaving it) square on, or at an angle that leans with the traffic, never shallower than a junction allows.
+    const ANGLES = [90, 70, RAMP_RULES.terminalAngle + 5].map((a) => (a * Math.PI) / 180);
+    const heading = (m: { fwd: V2; into: V2 }, a: number, toRoad: boolean): V2 => norm({ x: m.fwd.x * Math.cos(a) + m.into.x * Math.sin(a) * (toRoad ? 1 : -1), y: m.fwd.y * Math.cos(a) + m.into.y * Math.sin(a) * (toRoad ? 1 : -1) });
+    const before = ramps.length, c = near.c, s0 = near.q.s, G = 30 * K;
+    // ---- the near carriageway: off just before its own junction, on just after the next
+    const offShapes = function* (): Generator<Knot[] | null> {
+      for (const f of SIZES) for (const a of ANGLES) {
+        const m = meetAt(c, s0 - G), ex = m && exitKnots(c, s0 - G - 260 * K * f);
+        yield m && ex ? [ex[0], ...fillet(ex[1], { p: pos(m.T), d: heading(m, a, true), lv: m.T.lv })] : null;
+      }
+    };
+    const onShapes = function* (): Generator<Knot[] | null> {
+      for (const f of SIZES) for (const a of ANGLES) {
+        const m = meetAt(c, s0 + G), en = m && entryKnots(c, s0 + G + 260 * K * f);
+        yield m && en ? [...fillet({ p: pos(m.T), d: heading(m, a, false), lv: m.T.lv }, en[0]), en[1]] : null;
+      }
+    };
+    const off = first(offShapes(), [c, road], [true, false]), on = first(onShapes(), [c, road], [false, true]);
+    if (!off || !on) skipped.push(`${!off && !on ? 'the ramps' : off ? 'the entry ramp' : 'the exit ramp'} between the near side of the highway and the road did not fit`);
+    // ---- the far carriageway: across the highway at a level of its own, outside the stretch the near ramps take
+    if (farOne) {
+      const u = farOne.c, hwLv = near.q.lv;
+      // How far along the near carriageway the near ramps reach (where they leave and join it).
+      const ends = [off, on].flatMap((b) => (b ? [b.ramp.pieces[0].c.p0, b.ramp.pieces[b.ramp.pieces.length - 1].c.p3] : [])).map((p) => nearest(c.pts, p).q.s);
+      const lo = Math.min(s0 - G, ...ends), hi = Math.max(s0 + G, ...ends);
+      /**
+       * Where along the near carriageway a far ramp may cross to the road: outside the stretch the near ramps take,
+       * first on the side its traffic comes from (the exit) or goes to (the entry), then on the other.
+       */
+      const crossAt = (exit: boolean): number[] => {
+        const after = [0, 120, 240, 400].map((k) => hi + 60 + k), before = [0, 120, 240, 400].map((k) => lo - 60 - k);
+        return exit ? [...after, ...before] : [...before, ...after];
+      };
+      const toFar = (s: number) => { const P = at(c, s); return P ? nearest(u.pts, pos(P)).q.s : null; };
+      // A crossing level well clear of the highway's, nearest first; and a run to climb or drop to it.
+      const levels = [0, 1, 2, 3].filter((F) => Math.abs(F - hwLv) >= SEP + 0.2).sort((a, b) => Math.abs(a - hwLv) - Math.abs(b - hwLv) || a - b);
+      /** Between the near carriageway and the road, on the way to (or from) the road, at the crossing level. */
+      const between = (m: { T: Sample; into: V2 }, F: number, toRoad: boolean): Knot[] => {
+        if (Math.abs(F - m.T.lv) < 0.05) return [];
+        const back = Math.min(Math.abs(F - m.T.lv) * RUN, near.off - roadWidth(ROAD_TYPES.highway, c.lanes) / 2 - 8);
+        return [{ p: { x: m.T.x - m.into.x * back, y: m.T.y - m.into.y * back }, d: toRoad ? m.into : rot(m.into, Math.PI), lv: F }];
+      };
+      const farOff = function* (): Generator<Knot[] | null> {
+        for (const F of levels) for (const sx of crossAt(true)) for (const f of SIZES) {
+          const m = meetAt(c, sx), su = toFar(sx), R = 40 * K * f;
+          if (!m || su === null) { yield null; continue; }
+          const up = Math.max(60, Math.abs(F - hwLv) * RUN), w = at(u, su - R), ex = exitKnots(u, su - R - up - FLAT);
+          if (!w || !ex) { yield null; continue; }
+          const tail = between(m, F, true), t: Knot = { p: pos(m.T), d: m.into, lv: m.T.lv };
+          yield [...ex, ...fillet(beside(w, F), tail[0] ?? t), ...(tail.length ? [t] : [])];
+        }
+      };
+      const farOn = function* (): Generator<Knot[] | null> {
+        for (const F of levels) for (const sx of crossAt(false)) for (const f of SIZES) {
+          const m = meetAt(c, sx), su = toFar(sx), R = 40 * K * f;
+          if (!m || su === null) { yield null; continue; }
+          const down = Math.max(60, Math.abs(F - hwLv) * RUN), w = at(u, su + R), en = entryKnots(u, su + R + down + FLAT);
+          if (!w || !en) { yield null; continue; }
+          const head = between(m, F, false), t: Knot = { p: pos(m.T), d: rot(m.into, Math.PI), lv: m.T.lv };
+          yield [...(head.length ? [t] : []), ...fillet(head[0] ?? t, beside(w, F)), ...en];
+        }
+      };
+      const fOff = first(farOff(), [u, road], [true, false]), fOn = first(farOn(), [u, road], [false, true]);
+      if (!fOff || !fOn) skipped.push(`${!fOff && !fOn ? 'the ramps' : fOff ? 'the entry ramp' : 'the exit ramp'} from the far side of the highway could not pass over or under it to the road (give it more room, or a longer stretch of road beside it)`);
+    }
+    if (ramps.length > before) joined.add(R);
+    return true;
+  };
+
+  /**
    * A diamond at any angle: each carriageway gets a junction on the road, on its right, with a ramp off and a ramp on.
    * With loops asked for it becomes a partial cloverleaf: a loop on-ramp in each of those corners as well.
    */
@@ -667,8 +771,13 @@ function plan(net: RoadNetwork, picks: V2[], loops: boolean, scale: number, ramp
     const before = ramps.length;
     const hint = { x: (H.at.x + R.at.x) / 2, y: (H.at.y + R.at.y) / 2 };
     let road = R.paths[0];
-    if (!H.paths.some((c) => crossings(c.pts, road.pts).length)) {
-      if (terminus(H, road)) { if (ramps.length > before) joined.add(R); return; }
+    // (a road crossing at too shallow an angle for a diamond, or not crossing at all, may be running alongside)
+    const shallow = H.paths.some((c) => { const x = closestTo(crossings(c.pts, road.pts), hint); return !!x && Math.abs(cross(dir(at(c, x.sa)!), dir(at(road, x.sb)!))) < 0.45; });
+    if (!H.paths.some((c) => crossings(c.pts, road.pts).length) || shallow) {
+      // (a road beside the highway first: a highway that stops short runs alongside it to its end, and is no terminus)
+      if (alongside(H, R)) return;
+      if (!shallow && terminus(H, road)) { if (ramps.length > before) joined.add(R); return; }
+      if (shallow) { skipped.push('the road crosses the highway at too shallow an angle'); return; }
       const across = carryAcross(H, road);
       if (typeof across === 'string') { if (across !== FAR) skipped.push(across); return; }
       road = across;
