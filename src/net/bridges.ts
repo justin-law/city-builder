@@ -68,7 +68,10 @@ export function tunnelDip(t: number, len: number, portalA = true, portalB = true
   return -TUNNEL_DEPTH * (portalA ? smoothstep(Math.min(1, t / a)) : 1) * (portalB ? smoothstep(Math.min(1, (1 - t) / a)) : 1);
 }
 
-/** Does a tunnel come up at a node with these roads at it? Not where it only carries on as more tunnel. */
+/**
+ * Does a tunnel come up at a node with these roads at it? Only where it meets a road in daylight: not where it
+ * carries on as more tunnel, and not at an open end, which stays down until a road on the ground is drawn from it.
+ */
 export function tunnelPortal(segs: readonly { tunnel?: boolean }[]): boolean {
-  return segs.length < 2 || segs.some((o) => !o.tunnel);
+  return segs.some((o) => !o.tunnel);
 }

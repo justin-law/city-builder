@@ -23,8 +23,20 @@ export const stepLevel = (level: number, d: 1 | -1): number => Math.max(MIN_LEVE
  */
 export function roadLevelAt(w: World, p: V2, highway: boolean, level: number): number | null {
   const end = highway ? w.highwayEnd(p) : null;
-  if (!end && w.net.nearestSeg(p, 5)?.seg.tunnel) return MIN_LEVEL;
+  if (end ? w.net.tunnelNode(end.arrive) : !w.net.nearestSeg(p, 5, (s) => !s.tunnel) && w.net.nearestSeg(p, 5)?.seg.tunnel) return MIN_LEVEL;
   const on = end ? end.arrive.level : w.net.nearestNode(p, 14) || w.net.nearestSeg(p, 5) ? w.net.levelNear(p, Math.max(0, level)) : null;
   if (on === null || Math.abs(on - Math.round(on)) > 0.05) return null;
   return Math.max(0, Math.min(MAX_LEVEL, Math.round(on)));
 }
+
+/**
+ * The height to take on from the road a new one starts on (`found`: see roadLevelAt), or null to keep the one in hand.
+ * A height chosen by hand stands, and so does a tunnel: its portal starts from a road on the ground.
+ */
+export function pickUpLevel(found: number | null, level: number, chosen: boolean): number | null {
+  if (chosen || found === null || found === level || (level < 0 && found === 0)) return null;
+  return found;
+}
+
+/** Is the underground view showing? While a road is drawn below ground (render/underground.ts). */
+export const undergroundViewOn = (tool: string, level: number): boolean => tool === 'road' && level < 0;

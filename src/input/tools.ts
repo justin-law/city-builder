@@ -42,7 +42,8 @@ import { FINGER_PX, fingerTarget, type TapAim } from './fingerTap';
 import { edgeVelocity, mapFrame, roadPieces, type Frame } from './roadEdge';
 import { roadToExtend } from './extendRoad';
 import { FINGER_START, fingerPress, keepDot, tapDot } from './fingerRoad';
-import { roadLevelAt, stepLevel } from './roadHeight';
+import { UndergroundView } from '../render/underground';
+import { pickUpLevel, roadLevelAt, stepLevel, undergroundViewOn } from './roadHeight';
 import { inWay, junctionName, planRamps, previewRamps, type AlongResult, type Junction, type JunctionPlan, type JunctionStyle, type RampChoice } from '../online/junctions';
 
 /** The longest road an online server builds in one go (online/commands.ts takes under 3 km): longer ones are sent in pieces. */
@@ -235,6 +236,7 @@ export class Tools {
   constructor(private readonly world: World, private readonly view: View, private readonly ev: ToolEvents) {
     view.scene.add(this.preview);
     this.preview.renderOrder = 10;
+    view.scene.add(this.underground.group);
     const el = view.renderer.domElement;
     el.addEventListener('pointerdown', this.onDown);
     window.addEventListener('pointermove', this.onMove);
@@ -271,6 +273,7 @@ export class Tools {
     this.tool = t;
     this.givingUp = -1;
     this.pts = [];
+    this.levelChosen = false;
     if (t !== 'road') this.curve = false;
     // (each brush has sizes of its own: a hill is wider than the smallest fill, so the tray never shows a size the tool won't use)
     if (isBrush(t)) { const lim = t === 'district' ? DISTRICT_BRUSH : isHillTool(t) ? HILLS : t === 'plant' ? FOLIAGE : TERRAIN; this.brush = Math.max(lim.minR, Math.min(lim.maxR, this.brush)); }
@@ -459,8 +462,15 @@ export class Tools {
     if (this.level !== was && this.level > 0) this.ev.onMessage(`${ROAD_TYPES[t].name}s are drawn ${LEVEL_NAMES[this.level].toLowerCase()} to start with, over the roads below. [ and ] change the height.`);
   }
 
+  /** What is under the ground, shown while a road is drawn down there. */
+  private readonly underground = new UndergroundView();
+  private undergroundSaid = false;
+
   /** Per-frame keyboard panning and tilting. */
   update(dtMs: number): void {
+    const under = undergroundViewOn(this.tool, this.level) && !this.view.street;
+    if (under && !this.undergroundSaid) { this.undergroundSaid = true; this.ev.onMessage('Underground view: tunnels and subway lines show through the ground. Change the height to come back up.'); }
+    this.underground.frame(under, this.world, this.view);
     const { dx, dy } = keyPan(this.keys, dtMs);
     if (dx || dy) this.view.pan(dx, dy);
     // (held F / R, J / K: the same eased tilt as the buttons and Alt wheel, within the same limits; at a limit, say so once per hold)
@@ -1213,7 +1223,7 @@ export class Tools {
     if (k === 'escape') {
       this.parallelRef = null;
       // One step back at a time: stop drawing, then put the tool down, and only then the menu (see Hud.toggleMenu).
-      if (this.pts.length) this.pts = [];
+      if (this.pts.length) { this.pts = []; this.levelChosen = false; }
       else if (this.tool !== 'inspect') this.setTool('inspect');
       else this.ev.onEscape?.();
       this.refresh();
@@ -1296,7 +1306,7 @@ export class Tools {
 
   /** Snap a road point to an existing node or onto a road centreline. */
   private snap(p: V2): V2 {
-    return snapToRoad(this.world.net, p);
+    return snapToRoad(this.world.net, p, this.tool !== 'road' ? 'any' : this.level >= 0 ? 'surface' : this.pts.length ? 'under' : 'any');
   }
 
   /**
@@ -1304,9 +1314,9 @@ export class Tools {
    * the new road carries on level with it. It climbs or drops only if the height is changed after that.
    */
   private matchLevel(p: V2): void {
-    const lv = roadLevelAt(this.world, p, this.roadType === 'highway' && !this.single, this.level);
-    if (lv === null || lv === this.level) return; // (nothing there, or partway up a slope)
-    if (this.level < 0 && lv === 0) return; // (a tunnel is drawn on purpose, and its portal starts from a road on the ground)
+    // (nothing there, or partway up a slope; a height chosen by hand, or a tunnel, whose portal starts from a road on the ground)
+    const lv = pickUpLevel(roadLevelAt(this.world, p, this.roadType === 'highway' && !this.single, this.level), this.level, this.levelChosen);
+    if (lv === null) return;
     this.level = lv;
     this.ev.onToolChange();
     this.ev.onMessage(`Height set to ${lv < 0 ? 'a tunnel' : LEVEL_NAMES[lv]}, level with the road you started on (change it to climb or drop)`);
@@ -1353,9 +1363,13 @@ export class Tools {
     this.ev.onToolChange();
   }
 
+  /** The height was changed by hand since this drawing began: it stands until the player changes it or stops drawing. */
+  private levelChosen = false;
+
   /** Raise (+1) or lower (-1) the road in hand: the [ and ] keys, and the shared world's buttons. */
   stepLevel(d: 1 | -1): void {
     this.level = stepLevel(this.level, d);
+    this.levelChosen = true;
     this.ev.onToolChange();
     this.refresh();
   }
@@ -1953,7 +1967,7 @@ export class Tools {
         if (rs) this.ribbon(w.net.cubic(rs), w.net.halfWidth(rs) * 2 + 2, 0, HILITE, rs);
       }
       if (c) {
-        for (const b of w.roadVictims(c, this.roadType, false, this.single)) this.lot(b, BAD);
+        for (const b of w.roadVictims(c, this.roadType, this.level < 0, this.single)) this.lot(b, BAD);
         const width = this.roadType === 'highway' && !this.single ? highwaySpacing(ROAD_TYPES.highway.lanes) + roadWidth(ROAD_TYPES.highway, 3) : roadWidth(ROAD_TYPES[this.roadType], this.roadLanes);
         if (this.level < 0) this.ribbon(c, width, 0, this.draftErr ? BAD : TUNNEL); // (a tunnel is out of sight: its line on the ground)
         else {

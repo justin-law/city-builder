@@ -20,7 +20,10 @@ Single-player with every tool lives at **/advanced**.
   and railways (up to 12 lines a player, 1 to 8 vehicles each; tap a stop, a bus or a railway's track for the line's card: + / − vehicle, Add stop, Remove stop, Discontinue. Changed only by whoever opened them, or, signed in, a guest's); Bulldoze. A big lot tapped near a
   junction slides along the street to where it fits. The server refuses everything else. Roads go on the ground,
   raised as overpasses (up to four levels) or in a tunnel, one deck at a time, up to 400 m an action. Raise and Lower
-  buttons over the tool bar (or [ and ]) set the height; starting a road on another takes that road's height.
+  buttons over the tool bar (or [ and ]) set the height; starting a road on another takes that road's height, unless
+  the height was chosen by hand. A tunnel stays down at every point drawn, passing under what is there, and comes up
+  only where a road on the ground is drawn from its end. Drawing one dims the surface and shows the tunnels and
+  subway lines below (`src/render/underground.ts`).
 - **Energy, not money.** A bar of 100 points for an account and 50 for a guest, full to start with, one point back a
   minute (`ENERGY` in `src/online/shared.ts`: the size and the starting amount are set separately).
   A road costs 1 per 100 m, zoning 1, a bus route or tram line 3, a subway or railway 2 a station, Subdivision 3;

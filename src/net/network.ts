@@ -222,10 +222,11 @@ export class RoadNetwork {
 
   // ------------------------------------------------------------ queries
 
-  nearestNode(p: V2, r = SNAP, level?: number): RNode | null {
+  nearestNode(p: V2, r = SNAP, level?: number, only?: (n: RNode) => boolean): RNode | null {
     let best: RNode | null = null, bd = r;
     for (const n of this.nodes.values()) {
       if (level !== undefined && Math.abs(n.level - level) > LEVEL_TOL) continue;
+      if (only && !only(n)) continue;
       const d = dist(n, p);
       if (d < bd) { bd = d; best = n; }
     }
@@ -368,21 +369,43 @@ export class RoadNetwork {
    * what is at this height (a stacked road's decks, each of which must not dive to meet the one under it).
    */
   resolve(p: V2, level: number, snap = SNAP, strict = false): RNode {
-    const n = this.nearestNode(p, snap, level) ?? (strict ? null : this.nearestNode(p, snap * 0.6));
+    const open = (q: RNode) => this.reachable(q);
+    const n = this.nearestNode(p, snap, level, open) ?? (strict ? null : this.nearestNode(p, snap * 0.6, undefined, open));
     if (n) return n;
     // Prefer a road at the same height; otherwise join one at any height (ramps climb to meet it).
-    const same = this.nearestSeg(p, 0, (s) => Math.abs(this.levelAt(s, closestT(this.cubic(s), p)) - level) < LEVEL_TOL);
-    const hit = same ?? (strict ? null : this.nearestSeg(p, 0));
+    const same = this.nearestSeg(p, 0, (s) => !s.tunnel && Math.abs(this.levelAt(s, closestT(this.cubic(s), p)) - level) < LEVEL_TOL);
+    const hit = same ?? (strict ? null : this.nearestSeg(p, 0, (s) => !s.tunnel));
+    if (hit && dist(hit.pt, p) < this.halfWidth(hit.seg) + 1) return this.splitSeg(hit.seg.id, hit.t);
+    return this.addNode(p, level);
+  }
+
+  /** Does a tunnel meet this node? */
+  tunnelNode(n: RNode): boolean {
+    return this.segsAt(n.id).some((s) => s.tunnel);
+  }
+
+  /** Can a road in daylight join this node? Not where a tunnel only carries on through it, out of sight (its open end, it can). */
+  reachable(n: RNode): boolean {
+    const at = this.segsAt(n.id);
+    return at.length < 2 || at.some((s) => !s.tunnel);
+  }
+
+  /** Snap the end of a tunnel that stays below ground: it joins only other tunnels, and passes under everything else. */
+  private resolveUnder(p: V2, level: number): RNode {
+    const n = this.nearestNode(p, SNAP, undefined, (q) => this.tunnelNode(q));
+    if (n) return n;
+    const hit = this.nearestSeg(p, 0, (s) => !!s.tunnel);
     if (hit && dist(hit.pt, p) < this.halfWidth(hit.seg) + 1) return this.splitSeg(hit.seg.id, hit.t);
     return this.addNode(p, level);
   }
 
   /** The height of whatever a new road ending at p would join (see resolve), or `level` if it would join nothing. */
   levelNear(p: V2, level: number, snap = SNAP, strict = false): number {
-    const n = this.nearestNode(p, snap, level) ?? (strict ? null : this.nearestNode(p, snap * 0.6));
+    const open = (q: RNode) => this.reachable(q);
+    const n = this.nearestNode(p, snap, level, open) ?? (strict ? null : this.nearestNode(p, snap * 0.6, undefined, open));
     if (n) return n.level;
-    const same = this.nearestSeg(p, 0, (s) => Math.abs(this.levelAt(s, closestT(this.cubic(s), p)) - level) < LEVEL_TOL);
-    const hit = same ?? (strict ? null : this.nearestSeg(p, 0));
+    const same = this.nearestSeg(p, 0, (s) => !s.tunnel && Math.abs(this.levelAt(s, closestT(this.cubic(s), p)) - level) < LEVEL_TOL);
+    const hit = same ?? (strict ? null : this.nearestSeg(p, 0, (s) => !s.tunnel));
     return hit && dist(hit.pt, p) < this.halfWidth(hit.seg) + 1 ? this.levelAt(hit.seg, hit.t, false) : level;
   }
 
@@ -395,12 +418,15 @@ export class RoadNetwork {
    * Add a road along curve c. Crossings at the same height become junctions. Returns new segment ids.
    * Options: a different height at the end, and "free" ends that only join a node already at that exact
    * spot (used for the inner points of ramps, which must not attach to roads they pass over). `strict` ends
-   * join only roads at their own height, and `deck` marks a stacked road's upper deck (see RSeg.deck).
+   * join only roads at their own height, and `deck` marks a stacked road's upper deck (see RSeg.deck). A tunnel's
+   * `underStart` and `underEnd` stay below ground: they join only tunnels. Its other ends carry on from a tunnel
+   * there if there is one (right on the spot), or else come up to join what is there.
    */
-  addRoad(c: Cubic, type: RoadTypeId, level: number, lanes = ROAD_TYPES[type].lanes, opts: { levelEnd?: number; freeStart?: boolean; freeEnd?: boolean; tunnel?: boolean; noJunction?: (s: RSeg) => boolean; strict?: boolean; deck?: number } = {}): number[] {
+  addRoad(c: Cubic, type: RoadTypeId, level: number, lanes = ROAD_TYPES[type].lanes, opts: { levelEnd?: number; freeStart?: boolean; freeEnd?: boolean; tunnel?: boolean; underStart?: boolean; underEnd?: boolean; noJunction?: (s: RSeg) => boolean; strict?: boolean; deck?: number } = {}): number[] {
     const levelEnd = opts.levelEnd ?? level;
-    const a = opts.freeStart ? this.resolveFree(c.p0, level) : this.resolve(c.p0, level, SNAP, opts.strict);
-    const b = opts.freeEnd ? this.resolveFree(c.p3, levelEnd) : this.resolve(c.p3, levelEnd, SNAP, opts.strict);
+    const resolve = (p: V2, lv: number, under?: boolean) => (under ? this.resolveUnder(p, lv) : (opts.tunnel ? this.nearestNode(p, 1, undefined, (q) => this.tunnelNode(q)) : null) ?? this.resolve(p, lv, SNAP, opts.strict));
+    const a = opts.freeStart ? this.resolveFree(c.p0, level) : resolve(c.p0, level, opts.underStart);
+    const b = opts.freeEnd ? this.resolveFree(c.p3, levelEnd) : resolve(c.p3, levelEnd, opts.underEnd);
     if (a.id === b.id) return [];
     // (a straight road stays straight when its ends snap onto a junction or a road nearby: no kink from the old middle)
     let rest: Cubic = isStraight(c) ? straight(a, b) : { p0: { x: a.x, y: a.y }, p1: c.p1, p2: c.p2, p3: { x: b.x, y: b.y } };

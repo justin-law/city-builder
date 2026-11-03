@@ -16,7 +16,7 @@ import type { JunctionInfo } from '../sim/report';
 import { brandOf, type Building, type BuildingKind, centreOf, isParking, isTerminal, isUtility, KINDS, PARKING_REACH } from '../world/buildings';
 import { buildingThumbs } from './thumbs';
 import { INTERCHANGES, type InterchangeKind } from '../world/interchange';
-import { CLOCK_SCALE, LEVEL_H, LEVEL_NAMES, MAX_LEVEL } from '../config';
+import { CLOCK_SCALE, LEVEL_H, LEVEL_NAMES } from '../config';
 import type { World } from '../world/world';
 import { fmt, net as ledgerNet, RATES, type Mood } from '../world/economy';
 import { CAREER } from '../world/career';
@@ -649,8 +649,8 @@ export class Hud {
   bindRoadOpts(): void {
     const t = this.tools;
     $('curveBtn').addEventListener('click', () => { t.curve = !t.curve; this.onToolChange(); });
-    $('levelUp').addEventListener('click', () => { t.level = Math.min(MAX_LEVEL, t.level + 1); this.onToolChange(); });
-    $('levelDown').addEventListener('click', () => { t.level = Math.max(-1, t.level - 1); this.onToolChange(); });
+    $('levelUp').addEventListener('click', () => t.stepLevel(1));
+    $('levelDown').addEventListener('click', () => t.stepLevel(-1));
     $('bridgeBtn').addEventListener('click', () => t.cycleBridge());
     $('decksBtn').addEventListener('click', () => t.cycleDecks());
     $('ixFlip').addEventListener('click', () => t.flipInterchange());

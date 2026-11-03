@@ -225,7 +225,7 @@ export function segShape(idx: NetIndex, s: RSeg): SegShape {
   const style = s.bridge;
   const taper: [number, number] = [rampTaper(idx, s, s.a), rampTaper(idx, s, s.b)];
   const grow: [number, number] = [lanesEnding(idx, s, s.a), lanesEnding(idx, s, s.b)];
-  // (a tunnel comes up to a portal only where it meets a road in daylight, or stops)
+  // (a tunnel comes up to a portal only where it meets a road in daylight)
   const pa = !!s.tunnel && tunnelPortal(idx.segsAt.get(s.a) ?? []), pb = !!s.tunnel && tunnelPortal(idx.segsAt.get(s.b) ?? []);
   return {
     seg: s,
