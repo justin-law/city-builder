@@ -1,7 +1,7 @@
 import { LEVEL_H } from '../config';
 import type { Tools } from '../input/tools';
 import type { Command } from '../online/commands';
-import { findJunctions, inWay, JUNCTION_STYLES, junctionName, previewJunction, rampsNear, STYLE_INFO, type Junction, type JunctionPlan, type JunctionStyle } from '../online/junctions';
+import { findJunctions, inWay, JUNCTION_STYLES, junctionName, previewJunction, rampsNear, STYLE_INFO, type Junction, type JunctionKind, type JunctionPlan, type JunctionStyle } from '../online/junctions';
 import { mayClear } from '../online/shared';
 import type { View } from '../render/view';
 import { World } from '../world/world';
@@ -26,6 +26,9 @@ const PICTURES: Record<JunctionStyle, string> = {
   loops: '<path d="M2 12h20M12 2v20" stroke-width="3.5"/><circle cx="7" cy="7" r="3.3" stroke-width="1.6"/><circle cx="17" cy="7" r="3.3" stroke-width="1.6"/><circle cx="7" cy="17" r="3.3" stroke-width="1.6"/><circle cx="17" cy="17" r="3.3" stroke-width="1.6"/>',
 };
 const PIN_ICON = '<svg viewBox="0 0 24 24" class="line"><path d="M3 12h18" stroke-width="3"/><path d="M12 4v16"/><path d="M6.5 9.5 12 7l5.5 2.5M6.5 14.5 12 17l5.5-2.5" stroke-width="1.6"/></svg>';
+
+/** The junction in words: "the highway crosses a street", "one highway ends at another". */
+const what = (j: Junction) => (j.kind === 'tee' ? 'one highway ends at another' : `the highway crosses ${junctionName(j)}`);
 
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
 
@@ -56,7 +59,7 @@ export class JunctionPins {
     window.addEventListener('keydown', (e) => {
       if (!this.open || (e.target as HTMLElement)?.closest?.('input, textarea')) return;
       const k = e.key.toLowerCase();
-      if (k === 'x' && this.open.j.kind === 'highway') this.pick(this.open.style === 'loops' ? 'flyovers' : 'loops');
+      if (k === 'x' && (this.open.j.kind === 'highway' || this.open.j.kind === 'tee')) this.pick(this.open.style === 'loops' ? 'flyovers' : 'loops');
       else if (k === 'l') this.setLanes(this.open.lanes === 1 ? 2 : 1);
       else if (k === 'enter') this.build();
       else if (k === 'escape') this.close();
@@ -105,7 +108,7 @@ export class JunctionPins {
         b.type = 'button';
         b.className = 'sw-pin';
         b.dataset.j = j.key;
-        b.title = `Junction: the highway crosses ${junctionName(j)}. Tap for ramps.`;
+        b.title = `Junction: ${what(j)}. Tap for ramps.`;
         b.setAttribute('aria-label', b.title);
         b.innerHTML = `<span>${PIN_ICON}</span>`;
         this.layer.appendChild(b);
@@ -123,7 +126,7 @@ export class JunctionPins {
     this.open = { j, plans: new Map(), style: null, lanes: this.open?.j.key === j.key ? this.open.lanes : 1 };
     this.plan();
     // (start on the first choice that can be built, after Bridge only, so the map shows something straight away)
-    const first = JUNCTION_STYLES[j.kind as 'road' | 'highway'].find((s) => s !== 'bridge' && typeof this.open!.plans.get(s) !== 'string');
+    const first = JUNCTION_STYLES[j.kind as Exclude<JunctionKind, 'end'>].find((s) => s !== 'bridge' && typeof this.open!.plans.get(s) !== 'string');
     this.open.style = null;
     this.draw();
     this.sheet.classList.remove('hidden');
@@ -133,7 +136,7 @@ export class JunctionPins {
 
   private plan(): void {
     const o = this.open!, me = this.me();
-    for (const s of JUNCTION_STYLES[o.j.kind as 'road' | 'highway']) {
+    for (const s of JUNCTION_STYLES[o.j.kind as Exclude<JunctionKind, 'end'>]) {
       let p: JunctionPlan | string;
       try { p = previewJunction(this.d.world, o.j, s, me, o.lanes, () => new World()); } catch (e) { console.warn('junction preview failed', e); p = 'That could not be worked out here.'; }
       o.plans.set(s, p);
@@ -180,11 +183,11 @@ export class JunctionPins {
   private draw(): void {
     const o = this.open;
     if (!o) return;
-    const styles = JUNCTION_STYLES[o.j.kind as 'road' | 'highway'], now = o.style ? o.plans.get(o.style) : undefined;
+    const styles = JUNCTION_STYLES[o.j.kind as Exclude<JunctionKind, 'end'>], now = o.style ? o.plans.get(o.style) : undefined;
     const st = o.style && now !== undefined ? this.status(o.style, now) : null;
     const theirs = rampsNear(this.d.world.net, o.j).some((s) => !mayClear(this.d.world, s.owner, this.me()));
     this.sheet.innerHTML = `<div class="sw-grab"></div>
-      <div class="sw-jhead"><b>Junction</b><span>The highway crosses ${esc(junctionName(o.j))}${rampsNear(this.d.world.net, o.j).length ? `, with ramps${theirs ? ' someone else built' : ''}` : ''}.</span>
+      <div class="sw-jhead"><b>Junction</b><span>${esc(what(o.j)[0].toUpperCase() + what(o.j).slice(1))}${rampsNear(this.d.world.net, o.j).length ? `, with ramps${theirs ? ' someone else built' : ''}` : ''}.</span>
         <button type="button" class="sw-x" data-close title="Close (Esc)" aria-label="Close">×</button></div>
       <div class="sw-jcards">${styles.map((s) => {
         const p = o.plans.get(s)!, bad = typeof p === 'string' || p.theirs.buildings.length + p.theirs.cuts.length > 0;
