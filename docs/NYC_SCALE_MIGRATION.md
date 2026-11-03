@@ -192,6 +192,52 @@ the live save will show.
 
 Not covered yet: ramps with `port`, stacked roads, terraforming, rail and subway legs, waterfront work, and phones.
 
+### On a copy of the live world (2026-11-03)
+
+`src/world/nycScale.ts`, run by hand with `scripts/migrate-nyc-scale.mts`. Never on loading a world. The copy was taken from
+the live server at format 11, and tower zones came through. What changed from the design above:
+
+- **Roads carry the turn.** Along a road between junctions, the offset changes gradually over its whole length, and handles
+  at a joint are set in one line. So a joint becomes a curve.
+- **It checks its own work.** Anything a try would twist (over 30 degrees, or badly stretched or squashed), overlap by more than
+  a quarter of a metre, or run a road through, is kept in one piece, and it tries again. It took 18 tries and 47 s.
+- **Cuts avoid lots.** A cut costs by the lots on the roads it crosses, and never crosses a ramp or a deck, or what must stay
+  together. If it can't, the piece stays whole, wider than the cap.
+- **The shore settles last.** Lots or roads the water reached get ground under them; a bridge over no water becomes a road.
+
+| | Before | After |
+| --- | --- | --- |
+| Buildings | 6753 | 6753 |
+| Households / jobs | 78944 / 81864 | 78944 / 81864 |
+| Road segments / nodes | 2799 / 2410 | 2799 / 2410 |
+| Road length | 464.5 km | 518.7 km |
+| Zoned frontage still free | 133.5 km | 133.7 km |
+| Buildings touching water | 2 | 0 |
+| Overlapping building pairs | 78 | 87 (the 9 new ones are wall to wall, moved 0.1 m) |
+| Roads through lots | 17 | 17 (none new) |
+| Roads over water without a bridge | 2 | 0 |
+| Bus stops over 60 m from a road | 0 of 64 | 0 of 64 |
+| Drivers, after 5 simulated minutes | 41237 | 41237 |
+| Employed | 63447 | 63339 |
+| Average trip figure | 191 | 194 |
+
+- **Neighbourhoods:** 50, the biggest 2785 lots across 4.16 km. Three are over the 3 km cap because a cut would break something.
+  One cut was made, across 9 roads, and 16 lots slid along their roads, with setbacks unchanged.
+- **True place:** lots are 244 m from it on average and 566 m at worst, and road nodes 233 m and 658 m.
+- **Joints:** of 1372 joints between two roads, none got more than 1 degree sharper. Whole road pieces: 109 changed direction by
+  over 5 degrees, and 3 by over 20. Four road pieces have a tighter curve, the tightest two a 100 m highway piece now 160 m,
+  with a 17 m radius.
+- **Ramps, speed-change lanes, decks:** all 234 unchanged in length. Tunnels unchanged. 13 of 36 bridges now cross no water
+  and became roads.
+- **Terrain:** 77 patches of ground added, for 3398 stamps of 6000. Stamps outside a piece grew by 1.25: 2822 of 3321 terrain,
+  720 of 843 hills (same height), 71 of 95 foliage.
+- **Transit:** all stops on their roads. Of 10 lines, 7 are the same length, and 3 longer (the longest metro from 5.9 to 6.6 km).
+- **Waterfront:** of 202 lots within 40 m of water, 125 still are. The worst is now about 1240 m from it. Nothing there checks
+  whether a port still reaches the water.
+
+**Not done:** moving `actions.log`, reports and photos by the same offsets; building a new New York at 1:1 (`buildNYC` still makes
+0.8, and the registry lets New York alone stay at 0.8 until then); old shared links.
+
 ## Testing
 
 1. Download the live world from City Hall (`/api/admin/save.json`), which needs `ADMIN_KEY`, and work on a copy.
