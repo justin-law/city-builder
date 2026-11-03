@@ -29,7 +29,7 @@ import { applyShared, buildingOwner, mayClear, STROKE_MAX } from './shared';
 
 const SURFACE = new Set<RoadTypeId>(['street', 'avenue', 'stroad']);
 
-export type JunctionKind = 'road' | 'highway' | 'end';
+export type JunctionKind = 'road' | 'highway' | 'end' | 'tee';
 export type JunctionStyle = 'bridge' | 'diamond' | 'roundabout' | 'flyovers' | 'loops';
 /** What draws the ramps for a highway that ends on a road (the Connect planner, with the end taken back off the road). */
 type PlanStyle = JunctionStyle | 'end';
@@ -40,6 +40,8 @@ export type RampChoice = 'ramps' | 'bridge';
 export const JUNCTION_STYLES: Record<Exclude<JunctionKind, 'end'>, JunctionStyle[]> = {
   road: ['bridge', 'diamond', 'roundabout'],
   highway: ['bridge', 'flyovers', 'loops'],
+  // (a T: Flyovers is a directional T, Loops a trumpet; no Bridge only, as nothing passes over)
+  tee: ['flyovers', 'loops'],
 };
 export const STYLE_INFO: Record<JunctionStyle, { name: string; blurb: string }> = {
   bridge: { name: 'Bridge only', blurb: 'The highway passes over. No ramps: yours here are taken away.' },
@@ -49,7 +51,15 @@ export const STYLE_INFO: Record<JunctionStyle, { name: string; blurb: string }> 
   loops: { name: 'Loops', blurb: 'The left turns go round loops in the corners: lower, and wider.' },
 };
 
-/** Where a highway crosses a road or another highway, or ends on a road. */
+/**
+ * A T between highways: how far back from the through highway the ending one stops, so the ramps have room
+ * (the Connect tool's T, drawn by hand: stop 200 to 400 m short). TEE_PICK: where on it the planner is pointed.
+ */
+const TEE_BACK = 260, TEE_PICK = 380;
+/** A highway end this far short of another highway, pointing at it, is a T (one not joined to it yet). */
+const TEE_REACH = 450;
+
+/** Where a highway crosses a road or another highway, ends on a road, or ends at another highway (a T). */
 export interface Junction {
   kind: JunctionKind;
   at: V2;
@@ -59,8 +69,10 @@ export interface Junction {
   over: boolean;
   /** Points on each road near the junction, for the Connect planner. */
   picks: V2[];
-  /** A highway that ends on the road: its end nodes there. */
+  /** A highway that ends on the road (or at another highway): its end nodes there. */
   nodes?: number[];
+  /** A T whose ending highway was drawn onto the through one (joined to it flat), not stopped short of it. */
+  joined?: boolean;
   key: string;
 }
 
@@ -76,6 +88,7 @@ const at = (p: V2, m: number): [number, number, number, number] => [p.x - m, p.y
 
 /** How a junction is named in the messages: "a street", "an avenue", "a highway". */
 export function junctionName(j: Junction): string {
+  if (j.kind === 'tee') return 'a T with a highway';
   const n = ROAD_TYPES[j.other].name.toLowerCase();
   return `${/^[aeiou]/.test(n) ? 'an' : 'a'} ${n}`;
 }
@@ -106,7 +119,7 @@ export function findJunctions(net: RoadNetwork, along?: Iterable<RSeg>): Junctio
     }
     for (const n of [h.a, h.b]) {
       const road = net.segsAt(n).find((o) => SURFACE.has(o.type));
-      if (!road) continue;
+      if (!road) { const t = teeAt(net, h, n); if (t) hits.push(t); continue; }
       const node = net.nodes.get(n)!, back = n === h.a ? tangent(c, 0) : mul(tangent(c, 1), -1);
       const rc = net.cubic(road), along = tangent(rc, road.a === n ? 0 : 1);
       hits.push({ kind: 'end', at: { x: node.x, y: node.y }, other: road.type, over: false, picks: [add(node, mul(back, 250)), add(node, mul(along, road.a === n ? 40 : -40))], nodes: [n] });
@@ -120,13 +133,89 @@ export function findJunctions(net: RoadNetwork, along?: Iterable<RSeg>): Junctio
     j.n++;
     j.over &&= h.over;
     if (h.nodes) j.nodes = [...(j.nodes ?? []), ...h.nodes.filter((n) => !j.nodes?.includes(n))];
+    if (h.joined) j.joined = true;
   }
   return out.map(({ n: _, ...j }) => ({ ...j, key: `${j.kind}@${Math.round(j.at.x)},${Math.round(j.at.y)}` }));
 }
 
+/**
+ * Is highway carriageway h's end at node n a T onto another highway? Either it was drawn onto the other highway
+ * and joined to its carriageway flat (n carries on straight along the other highway, and h comes in across it),
+ * or it stops short of it, pointing at it, within TEE_REACH (a T, or one whose ramps are built).
+ */
+function teeAt(net: RoadNetwork, h: RSeg, n: number): Omit<Junction, 'key'> | null {
+  const c = net.cubic(h), node = net.nodes.get(n)!;
+  const out = n === h.b ? tangent(c, 1) : mul(tangent(c, 0), -1); // (out of h's end, towards the other highway)
+  const dirAt = (s: RSeg) => tangent(net.cubic(s), s.a === n ? 0 : 1);
+  const hws = net.segsAt(n).filter((o) => o.type === 'highway' && o.id !== h.id);
+  let hit: { p: V2; d: V2 } | null = null, joined = false;
+  if (hws.length >= 2) {
+    // Joined flat: the others carry on along one line, and h meets that line across it.
+    const d0 = dirAt(hws[0]);
+    if (!hws.every((o) => Math.abs(dot(dirAt(o), d0)) > 0.9) || Math.abs(dot(out, d0)) > 0.8) return null;
+    hit = { p: { x: node.x, y: node.y }, d: d0 };
+    joined = true;
+  } else if (hws.length === 0) {
+    // Stopped short, pointing at it.
+    const ray = straight(node, add(node, mul(out, TEE_REACH)));
+    let best = Infinity;
+    for (const s of net.segsIn(...around([ray], 2))) {
+      if (s.type !== 'highway' || s.id === h.id) continue;
+      const cs = net.cubic(s);
+      for (const [tr, ts] of curveIntersections(ray, cs)) {
+        const d = tangent(cs, ts);
+        if (Math.abs(dot(out, d)) > 0.8 || tr * TEE_REACH >= best) continue;
+        best = tr * TEE_REACH;
+        hit = { p: bez(cs, ts), d };
+      }
+    }
+  }
+  if (!hit) return null;
+  // (a stroke ended right beside the other highway, between its carriageways say, was meant to join it)
+  if (!joined && dist(node, hit.p) < 40) joined = true;
+  const back = Math.max(TEE_PICK, joined ? 0 : dist(node, hit.p) + 60);
+  return { kind: 'tee', at: hit.p, other: 'highway', over: false, picks: [sub(hit.p, mul(out, back)), add(hit.p, mul(hit.d, 60))], nodes: [n], joined };
+}
+
+/**
+ * Bring a T's ending highway back off the through one, from its end node n0, to TEE_BACK metres short of `at`
+ * (ending flat on it, or too near it for ramps). An end already as far back as that stays as it is.
+ */
+function pullBack(net: RoadNetwork, n0: number, at: V2): void {
+  let n = n0;
+  // (the piece leaving n that is not the through highway: the one meeting it across)
+  const stem = (node: number, from?: RSeg): RSeg | undefined => {
+    const hws = net.segsAt(node).filter((o) => o.type === 'highway' && o !== from);
+    if (hws.length <= 1) return hws[0];
+    const c = (s: RSeg) => tangent(net.cubic(s), s.a === node ? 0 : 1);
+    return hws.find((s) => hws.filter((o) => o !== s).every((o) => Math.abs(dot(c(o), c(s))) < 0.8));
+  };
+  let s = stem(n);
+  for (let guard = 0; s && guard < 24; guard++) {
+    const fn = net.nodes.get(n)!;
+    if (dist(fn, at) >= TEE_BACK - 5) return;
+    const far = s.a === n ? s.b : s.a, fp = net.nodes.get(far)!;
+    if (dist(fp, at) > TEE_BACK + 5) {
+      // (cut the piece where it is TEE_BACK out, and take the near part away)
+      const c = net.cubic(s), towards = s.a === n; // (t from n's end)
+      let lo = 0, hi = 1;
+      for (let i = 0; i < 30; i++) { const m = (lo + hi) / 2; if (dist(bez(c, towards ? m : 1 - m), at) < TEE_BACK) lo = m; else hi = m; }
+      const parts = net.splitAt(s.id, towards ? lo : 1 - lo);
+      if (!parts) { net.removeSeg(s.id); return; }
+      const near = parts.map((id) => net.segs.get(id)).find((o) => o && (o.a === n || o.b === n));
+      if (near) net.removeSeg(near.id);
+      return;
+    }
+    net.removeSeg(s.id);
+    if (net.segsAt(far).filter((o) => o.type === 'highway').length !== 1) return;
+    n = far;
+    s = stem(far);
+  }
+}
+
 /** The crossing (not an end) nearest p, within r. */
 export function junctionNear(net: RoadNetwork, p: V2, r = 120): Junction | null {
-  const hws = net.segsIn(...at(p, r + 200)).filter((s) => s.type === 'highway');
+  const hws = net.segsIn(...at(p, r + TEE_REACH + 50)).filter((s) => s.type === 'highway');
   let best: Junction | null = null;
   for (const j of findJunctions(net, hws)) if (j.kind !== 'end' && dist(j.at, p) < r && (!best || dist(j.at, p) < dist(best.at, p))) best = j;
   return best;
@@ -134,7 +223,7 @@ export function junctionNear(net: RoadNetwork, p: V2, r = 120): Junction | null 
 
 /** The ramps there now (each piece). */
 export function rampsNear(net: RoadNetwork, j: Junction): RSeg[] {
-  const r = j.kind === 'highway' ? 420 : 260;
+  const r = j.kind === 'highway' ? 420 : j.kind === 'tee' ? 480 : 260;
   return net.segsIn(...at(j.at, r + 100)).filter((s) => s.type === 'ramp' && dist(net.pointAt(s, 0.5), j.at) < r);
 }
 
@@ -147,6 +236,7 @@ export function rampsNear(net: RoadNetwork, j: Junction): RSeg[] {
  */
 export function rampLevels(net: RoadNetwork, pieces: Cubic[], level: number): number[] {
   const highways: { p: V2; lv: number }[] = [];
+  const ends = pieces.length ? [pieces[0].p0, pieces[pieces.length - 1].p3] : [];
   const roads = pieces.map((c) => {
     const b = boxOf(c);
     let road = false;
@@ -155,7 +245,9 @@ export function rampLevels(net: RoadNetwork, pieces: Cubic[], level: number): nu
       if (!hw && !SURFACE.has(s.type)) continue;
       for (const [ta, tb] of curveIntersections(c, net.cubic(s))) {
         if (!hw) { if (net.levelAt(s, tb) < 0.5) road = true; continue; }
-        if (Math.abs(dot(tangent(c, ta), tangent(net.cubic(s), tb))) < 0.8) highways.push({ p: bez(c, ta), lv: Math.round(net.levelAt(s, tb)) });
+        const p = bez(c, ta);
+        // (not where the stroke ends on it: a T, whose ending highway comes back off it, so stays as drawn)
+        if (Math.abs(dot(tangent(c, ta), tangent(net.cubic(s), tb))) < 0.8 && !ends.some((e) => dist(e, p) < 60)) highways.push({ p, lv: Math.round(net.levelAt(s, tb)) });
       }
     }
     return road;
@@ -313,9 +405,10 @@ export function junctionOn(w: World, real: World, j: Junction, style: PlanStyle,
         }
       }
     }
+    if (j.kind === 'tee') for (const n of j.nodes ?? []) if (net.nodes.has(n)) pullBack(net, n, j.at);
     const c = planConnection(net, j.picks, style === 'loops', 1, lanes);
     if (typeof c === 'string') return c;
-    if (!c.plan.ramps.length || (style === 'end' && c.failed.length)) return c.skipped[0] ?? 'No ramps fit here';
+    if (!c.plan.ramps.length || ((style === 'end' || j.kind === 'tee') && c.failed.length)) return c.skipped[0] ?? (c.failed.length ? `No room for ${c.failed[0].name}` : 'No ramps fit here');
     plan = c.plan;
     note = c.note ?? (c.skipped.length ? `left out: ${c.skipped.join('; ')}` : undefined);
   }
@@ -373,7 +466,9 @@ export function rampsAlong(w: World, real: World, mine: RSeg[], who: string, now
   for (const j of findJunctions(w.net, mine)) {
     if (j.kind === 'road' && !j.over) { out.left.push({ j, why: 'the highway and the road are at the same height there' }); continue; }
     const watch = new NetWatch(w.net, at(j.at, 1200));
-    const jp = junctionOn(w, real, j, j.kind === 'road' ? 'diamond' : j.kind === 'highway' ? 'flyovers' : 'end', who);
+    // (a T is built only where the highway was drawn onto the other one; one stopped short gets its pin)
+    if (j.kind === 'tee' && !j.joined) continue;
+    const jp = junctionOn(w, real, j, j.kind === 'road' ? 'diamond' : j.kind === 'highway' || j.kind === 'tee' ? 'flyovers' : 'end', who);
     if (typeof jp === 'string') {
       undoNet(w.net, watch.done(), true);
       // (a highway ending on a road it can't come down beside: joined end to end, as it was)
@@ -451,8 +546,8 @@ export function highwayWithRamps(w: World, cmd: Extract<Command, { t: 'road' }>,
 export function applyJunction(w: World, cmd: Extract<Command, { t: 'junction' }>, who: string, now: number): Result {
   if (!finite(cmd.p)) return no('Nowhere to do that.');
   const j = junctionNear(w.net, cmd.p);
-  if (!j) return no('Tap where a highway crosses a road or another highway.');
-  if (!JUNCTION_STYLES[j.kind as 'road' | 'highway'].includes(cmd.style)) return no(`${STYLE_INFO[cmd.style]?.name ?? 'That'} isn't one of the choices here.`);
+  if (!j) return no('Tap where a highway crosses a road or another highway, or ends at a highway.');
+  if (!JUNCTION_STYLES[j.kind as Exclude<JunctionKind, 'end'>].includes(cmd.style)) return no(`${STYLE_INFO[cmd.style]?.name ?? 'That'} isn't one of the choices here.`);
   const net = w.net, watch = new NetWatch(net, at(j.at, 1200)), b0 = new Map(w.buildings);
   const jp = junctionOn(w, w, j, cmd.style, who, cmd.lanes === 2 ? 2 : 1);
   if (typeof jp === 'string') { undoNet(net, watch.done(), true); return no(jp); }
