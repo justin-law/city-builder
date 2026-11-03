@@ -87,6 +87,75 @@ Positions round-trip to within 2e-9 m.
    player's, and growth since day one.
 5. **Leave New York at 0.8.** No risk now. New York could not join a seamless world without this same work later.
 
+## Option 3 in detail: keep neighbourhoods tight
+
+Justin's pick (2026-11-03). The land still has to grow 25% each way. Instead of spreading that evenly, it goes between
+neighbourhoods: each one moves as a single piece to its true place, and the new ground opens up around it.
+
+### Finding neighbourhoods
+
+- Two lots belong together if they are within a set distance of each other (about 120 m, to be tuned on the prototype)
+  or front the same road piece, unless water or a bridge lies between them. Single lots count as very small neighbourhoods.
+- Every road piece that a lot fronts joins its neighbourhood, with both of its ends. So do short dead ends off it.
+- A piece may be at most a set width across (about 2 km to start). A bigger one is cut along its emptiest line.
+  This is the main dial: a piece of width W opens a gap of about W / 4 at its edge, and its edges sit up to W / 8 from
+  their true place. At 2 km that is a 500 m gap and 250 m out.
+
+### Moving things
+
+- **A neighbourhood:** one offset for everything in it, the one that puts its middle at its true place (the transform
+  from earlier in this document). Distances, angles and lot sizes inside it do not change at all. It does not turn: the
+  worst turn anywhere is 0.19 degrees.
+- **Everything else:** nodes outside neighbourhoods go to their true place, blended near a neighbourhood towards its
+  offset over a taper at least as wide as the piece (and no less than about 600 m). Within a piece the blend is exactly
+  its offset, so there is no jump. The taper is what keeps the land from folding over itself: the offset changes by at
+  most a quarter of the distance travelled.
+
+### Reshaping roads
+
+- **Inside a neighbourhood:** moved whole. Same shape, same length.
+- **Between neighbourhoods (links):** ends go where their nodes go, and the curve turns and scales with the line between
+  its ends, so a straight road stays straight and a curve keeps its shape. Junction angles can change slightly where a link
+  meets a neighbourhood, and a road running past a piece picks up a gentle S-bend. The sharpest change gets measured.
+- **A road piece cut by a neighbourhood boundary:** lots stay with their side, and the gap opens along the road between
+  them. Each of those lots gets a new place on its road (`access.t`), and its setback stays as it was.
+- **Highways over a neighbourhood:** these may no longer clear what they used to pass over, so each is checked.
+- Ids, lanes, widths, zoning, bridges, levels, owners and dates are unchanged. No road is added or removed, so the graph
+  drivers use is the same.
+
+### The new ground
+
+It stays open: plain land with its trees, no zoning, no new roads. Links that were zoned keep their zoning, so growth can
+fill those by itself; other land waits for players. Water and shores are in their true places. Nothing is invented on
+anyone's behalf.
+
+### Player work and transit
+
+- Player work is treated like any other: it keeps owners, dates and ids, so moderation, undoing a player and search all work.
+- Rollback and place cards read `actions.log` and reports by position, so those move by the same offsets. So do photos.
+- Terrain, hill and foliage stamps go with their neighbourhood at the same radius, or with the blend at 1.25 times it.
+- Transit stops go with their neighbourhood or the blend. Lines then run on the reshaped roads. Tunnel and rail legs need
+  checking, since stations on either side of a gap get further apart.
+- Plots held: every new grid cell on land a player held. Only for the old plot rules.
+
+### Risks
+
+| Risk | Check |
+| --- | --- |
+| Lots end up in water: a piece can sit on a bay or lake whose shore moves | Buildings in water, and water between split pieces |
+| Waterfront work ends up inland (piers, ports, ferries): a piece keeps its size while its shore moves outward | Waterfront lots, how far their water went |
+| Moved roads hit other pieces, as pieces are not convex | Roads through lots, overlapping lots, by level |
+| Kinks in fast roads, or ramps at odd angles | Sharpest change at each node, by road type |
+| The answer depends on the world's shape: a dense live world could be one huge piece that gets cut | Piece count and sizes on the live save, and the gaps it opens |
+| Different runs give different pieces | The transform must give the same result each time, and one run decides it |
+| More code than a stretch | Keep it in one pure function, covered by tests |
+
+### Validating
+
+The same before and after numbers as the stretch, and the same picture, plus: every piece's internal distances unchanged,
+setbacks unchanged, how far each lot is from its true place, gap sizes, sharpest junction change, and transit stops still
+on roads. A real run needs the live save.
+
 ## Testing
 
 1. Download the live world from City Hall (`/api/admin/save.json`), which needs `ADMIN_KEY`, and work on a copy.
