@@ -516,17 +516,25 @@ export function applyShared(w: World, cmd: Command, who: string, now = Date.now(
       if (!ok.length) return no(seg.owner ? 'Someone else built that road, so zoning it is up to them. Zone your own streets, or an empty side of the roads the map started with.' : 'Someone else zoned that side of the road. Find an empty one.');
       const part = zoneStretch(net, seg, hit.t);
       const was = { r: zoneOf(part, 1) ?? null, l: zoneOf(part, -1) ?? null, by: part.zoneBy ? { ...part.zoneBy } : undefined };
+      // (what grew on a side stays whoever zoned it's when the zoning goes: with no owner of its own and no zoning to
+      // go by, it would be nobody's, and nobody could bulldoze it. Grown, not placed: no `made`, no handPlaced.)
+      const credited: Building[] = [];
       for (const s of ok) {
         setZone(part, s, cmd.zone);
-        const by = (part.zoneBy ??= {});
-        if (cmd.zone) by[sideKey(s)] = [who, now]; else delete by[sideKey(s)];
+        const by = (part.zoneBy ??= {}), zoner = by[sideKey(s)]?.[0];
+        if (cmd.zone) by[sideKey(s)] = [who, now];
+        else {
+          if (zoner) for (const b of w.buildings.values()) if (!b.owner && b.access?.seg === part.id && b.access.side === s) { b.owner = zoner; credited.push(b); }
+          delete by[sideKey(s)];
+        }
       }
-      return yes(cmd.zone ? zoneNote(cmd.zone, seg.type, w.zoningRules) : 'Zoning cleared.', () => {
+      return { ...yes(cmd.zone ? zoneNote(cmd.zone, seg.type, w.zoningRules) : 'Zoning cleared.', () => {
         if (net.segs.get(part.id) !== part) return 'That road has been changed since.';
         setZone(part, 1, was.r); setZone(part, -1, was.l);
         if (was.by) part.zoneBy = was.by; else delete part.zoneBy;
+        for (const b of credited) delete b.owner;
         return null;
-      });
+      }), ...(credited.length ? { resend: credited.map((b) => b.id) } : {}) };
     }
     case 'place': {
       if (!SHARED_PLACE.includes(cmd.kind)) return no('The shared world does not place that by hand.');

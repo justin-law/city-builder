@@ -80,7 +80,7 @@ export type SculptMode = 'raise' | 'lower' | 'flatten' | 'smooth' | 'fill' | 'di
  * What came of a command. `undo` takes it back and returns the money (or says
  * why it no longer can); it is called for the same player, a little later.
  */
-export type Result = { ok: true; text: string; undo?: () => string | null; terrain?: true; hills?: true; foliage?: true } | { ok: false; text: string };
+export type Result = { ok: true; text: string; undo?: () => string | null; terrain?: true; hills?: true; foliage?: true; /** buildings changed in a way their ids don't show: players need them again */ resend?: number[] } | { ok: false; text: string };
 const no = (text: string): Result => ({ ok: false, text });
 const yes = (text: string, undo?: () => string | null): Result => ({ ok: true, text, undo });
 
