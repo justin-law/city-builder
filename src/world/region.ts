@@ -7,7 +7,9 @@ import { SEATS, UTILITIES } from './living';
 import { deepLot, frontageOf, GAP_EDGE, widestFit } from './infill';
 import { DOWNTOWN, PLOT, Plots, splitAtPlotBorders } from './plots';
 import { setZone, zoneable } from './zoning';
-import { currentMap, mapId } from './maps';
+import { currentMap, MAPS, mapId, setMap } from './maps';
+import { moveToTrueScale } from './nycScale';
+import { fromSave, toSave, type SaveData } from './save';
 import { setHills } from './hills';
 import { fromLonLat, LAND, NYC_MANHATTAN_CROSSINGS, NYC_MANHATTAN_PIECES, nycSharedRoads } from './nyc';
 import { foliageStamps, setFoliage } from './foliage';
@@ -159,10 +161,25 @@ export function rebuildDowntown(w: World): boolean {
   return true;
 }
 
-/** What a new world starts with, by what its map's record names as shared roads; a map with none of those starts empty. */
-const STARTS: Record<string, (w: World) => void> = { region: (w) => buildRegion(w), nyc: (w) => buildNYC(w) };
+/**
+ * What a new world starts with, by the water its map's record names; a map whose water has none of these starts empty.
+ * New York at the Earth's scale is made as every New York was, then moved the way a saved one is, so both come out the same.
+ */
+const STARTS: Record<string, (w: World) => void> = {
+  region: (w) => buildRegion(w),
+  nyc: (w) => buildNYC(w),
+  'nyc-true': (w) => {
+    setMap(MAPS.nyc);
+    buildNYC(w);
+    const d = JSON.parse(JSON.stringify(toSave(w, 'region', 0))) as SaveData;
+    const report = moveToTrueScale(d);
+    for (const warning of report.warnings) console.warn(warning);
+    fromSave(d, w);
+    w.commit();
+  },
+};
 export function buildStart(w: World): void {
-  const start = STARTS[currentMap().shared];
+  const start = STARTS[currentMap().water];
   if (start) { start(w); return; }
   setHills([]); // (water on flat land: see docs/TERRAIN_GEN.md)
   w.plots = new Plots();

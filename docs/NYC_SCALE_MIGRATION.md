@@ -232,11 +232,18 @@ the live server at format 11, and tower zones came through. What changed from th
 - **Terrain:** 77 patches of ground added, for 3398 stamps of 6000. Stamps outside a piece grew by 1.25: 2822 of 3321 terrain,
   720 of 843 hills (same height), 71 of 95 foliage.
 - **Transit:** all stops on their roads. Of 10 lines, 8 are the same length, and 2 longer (the longest metro from 5.9 to 6.6 km).
-- **Waterfront:** of 202 lots within 40 m of water, 125 still are. The worst is now about 1240 m from it. Nothing there checks
-  whether a port still reaches the water.
+- **Waterfront:** of 202 lots within 40 m of water, 125 still are. The worst is now about 1240 m from it. None of the 77 depends on
+  water: the live world has no cargo ports, its one hydro dam kept its water and still passes `siteError`, and nothing in
+  growth, the economy or desirability reads distance to water. A port placed before the move would need checking on another world.
 
-**Not done:** moving `actions.log`, reports and photos by the same offsets; building a new New York at 1:1 (`buildNYC` still makes
-0.8, and the registry lets New York alone stay at 0.8 until then); old shared links.
+**Records:** `--records` on the script moves `actions.log`, reports and photos (pin, camera and Street View eye together) by the
+same offsets, into another folder. Nothing else in `moderation.json` has a place. A photo's picture is unchanged, so it may show
+surroundings that have since opened up.
+
+**A new New York** on the shard host starts at 1:1: `buildStart` builds it as ever and moves it the same way (`nyc-true` in
+`region.ts`), so new and migrated worlds match. A New York saved at 0.8 stays that way until moved, which the registry allows.
+
+**Not done:** single-player New York (`?mode=nyc`, and scenarios played on it, including the full Manhattan) is still 0.8; old shared links.
 
 ## Testing
 

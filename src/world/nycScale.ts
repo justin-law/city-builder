@@ -27,6 +27,12 @@ export interface ScaleOptions {
 }
 export const SCALE_DEFAULTS: ScaleOptions = { gap: 120, cap: 3000, taper: 2500 };
 
+/** New York's map at the Earth's scale. */
+export function trueRecord(): MapRecord {
+  const dt = truePlace(MAPS.nyc.downtown);
+  return { ...MAPS.nyc, scale: 1, half: NYC_TRUE_HALF, downtown: { x: Math.round(dt.x), y: Math.round(dt.y) }, rings: { core: MAPS.nyc.rings.core, inner: MAPS.nyc.rings.inner * 1.25 }, water: 'nyc-true', shared: 'none', sea: 'nyc-true' };
+}
+
 /** Where a point of the 0.8 map truly is, in the 1:1 map's metres. */
 export function truePlace(p: V2): V2 {
   const ll = toLonLat(p);
@@ -43,6 +49,8 @@ export interface ScaleReport {
   tries: number; keptTogether: number; overCap: number;
   /** Ground added under lots and roads the shore reached, and bridges now over no water, which are roads again. */
   groundAdded: number; bridgesDropped: number;
+  /** Where any other point goes: with the piece it stands in, or else to its true place. (For what is kept outside the save: server/moveRecords.ts.) */
+  place: (p: V2) => V2;
   /** Roads moved whole, and laid afresh between pieces. */
   whole: number; links: number;
   warnings: string[];
@@ -259,7 +267,7 @@ export function moveToTrueScale(d: SaveData, options: Partial<ScaleOptions> = {}
 }
 
 function applyMove(d: SaveData, o: ScaleOptions, together: Together[]): ScaleReport {
-  const report: ScaleReport = { pieces: [], cuts: 0, cutRoads: 0, cutLots: 0, tries: 0, keptTogether: 0, overCap: 0, groundAdded: 0, bridgesDropped: 0, whole: 0, links: 0, warnings: [] };
+  const report: ScaleReport = { pieces: [], cuts: 0, cutRoads: 0, cutLots: 0, tries: 0, keptTogether: 0, overCap: 0, groundAdded: 0, bridgesDropped: 0, place: (p) => p, whole: 0, links: 0, warnings: [] };
   const { pieces, lotPiece, nodePiece } = findPieces(d, o, report, together);
 
   /** How far a point not in a piece moves: to its true place, leaning near a piece to that piece's offset, with no kink where it starts. */
@@ -422,8 +430,7 @@ function applyMove(d: SaveData, o: ScaleOptions, together: Together[]): ScaleRep
     w.plots.owner = [...out];
   }
 
-  const dt = truePlace(MAPS.nyc.downtown);
-  const record: MapRecord = { ...MAPS.nyc, scale: 1, half: NYC_TRUE_HALF, downtown: { x: Math.round(dt.x), y: Math.round(dt.y) }, rings: { core: MAPS.nyc.rings.core, inner: MAPS.nyc.rings.inner * 1.25 }, water: 'nyc-true', shared: 'none', sea: 'nyc-true' };
-  d.mapRecord = record;
+  d.mapRecord = trueRecord();
+  report.place = moved;
   return report;
 }

@@ -19,8 +19,8 @@ serves the game itself, so that one address is all players need.
 - `PORT` sets the port (default 8787).
 - `DATA_DIR` sets where everything is saved (default `./data`): the accounts and
   bans there, and each city's files in `shards/<id>/` (see "Cities" below).
-- `WORLD_MAP` picks the first city's map on an empty `DATA_DIR`: `nyc` (New York,
-  40 km: see "New York, and one world for many players" below, the default) or
+- `WORLD_MAP` picks the first city's map on an empty `DATA_DIR`: `nyc` (New York, at the
+  Earth's scale: see `docs/NYC_SCALE_MIGRATION.md`, the default) or
   `region` (the 10 km region). A saved world stays on the map it was made on.
 - `GET /health` reports players online and every city's state (`shards`), and for
   one city (`?shard=<id>`, or the first) the map (`map`, its id, and `mapRecord`, the

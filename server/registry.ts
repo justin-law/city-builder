@@ -14,6 +14,7 @@ import path from 'node:path';
 import { EARTH_RADIUS, fromLocal, greatCircle, toLocal } from '../src/world/geo';
 import { CELL, nearestCell } from '../src/world/grid';
 import { isMapId, isMapRecord, MAPS, type MapRecord } from '../src/world/maps';
+import { trueRecord } from '../src/world/nycScale';
 import type { V2 } from '../src/net/geometry';
 
 export interface ShardEntry {
@@ -134,7 +135,7 @@ export class Registry {
     // (Generated water is registered only in the shard's own thread: here there is only the rest to check.)
     if (!isMapRecord(e.terrain ? { ...e.map, water: 'region' } : e.map)) return `The map of ${e.id} is not one this build can play.`;
     if (!e.map.onGlobe) return null;
-    // (New York's world is still 40 km of map at 0.8 until it is moved to the Earth's own scale: see docs/NYC_SCALE_MIGRATION.md)
+    // (A New York saved at 40 km of map and 0.8 stays that way until it is moved: see docs/NYC_SCALE_MIGRATION.md)
     const sized = (e.map.scale === CELL_SCALE && e.map.half === CELL_HALF) || (e.map.id === 'nyc' && e.map.scale === MAPS.nyc.scale && e.map.half === MAPS.nyc.half);
     if (!sized) return `${e.name} must fill a cell of the grid, ${CELL / 1000} km across on the ground, as every city does: half width ${CELL_HALF}, scale ${CELL_SCALE}.`;
     const c = nearestCell(e.map.origin);
@@ -190,7 +191,7 @@ export function seedRegistry(reg: Registry, dataDir: string, wanted = process.en
     if (!map) throw new Error(`${old} is on a map this build does not know (${save.map}).`);
   } else {
     if (!isMapId(wanted)) throw new Error(`WORLD_MAP=${wanted}: there is no such map (${Object.keys(MAPS).join(', ')}).`);
-    map = MAPS[wanted];
+    map = wanted === 'nyc' ? trueRecord() : MAPS[wanted]; // (a new New York is at the Earth's scale, as every new city is)
   }
   const e: ShardEntry = { id: map.id, name: map.name, map, save: savePath(map.id) };
   if (fs.existsSync(old)) {

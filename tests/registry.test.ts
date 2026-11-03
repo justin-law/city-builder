@@ -211,6 +211,8 @@ describe('the first start', () => {
     seedRegistry(r, d, 'nyc');
     expect(r.list().map((e) => [e.id, e.name, e.save])).toEqual([['nyc', 'New York', 'shards/nyc/region.json']]);
     expect(r.cities()[0].lat).toBeCloseTo(MAPS.nyc.origin.lat);
+    expect(r.first!.map.scale).toBe(1);
+    expect(r.first!.map.half).toBe(25000);
   });
 
   it('carries on an existing world, on its own map, and leaves the old file', () => {
