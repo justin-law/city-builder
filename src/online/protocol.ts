@@ -118,7 +118,7 @@ export type FromServer =
        */
       top?: number; razed?: number[];
       /** From the plane (online/planeConnection.ts): which of these only came into view or left it, and that none of this is news: no scaffolding or dust. */
-      arrived?: number[]; left?: number[]; quiet?: boolean;
+      arrived?: number[]; left?: number[]; quiet?: boolean; /** All of it is as it was, at other numbers: the window has only moved on. */ shifted?: boolean;
       netDelta?: NetDelta[]; netCheck?: number;
       /** Districts and their policies (small: sent whole every time). */
       districts?: ReturnType<Districts['save']>;

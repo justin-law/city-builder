@@ -27,7 +27,7 @@ import { Trees } from './render/trees';
 import { buildUrbanGround, UrbanGround } from './render/urban';
 import { WaterMesh } from './render/water';
 import { terrainStamps, terrainVersion } from './world/water';
-import { hillStamps, hillVersion } from './world/hills';
+import { hillStamps, hillVersion, pressAll } from './world/hills';
 import { foliageVersion } from './world/foliage';
 import { HillMesh } from './render/hillMesh';
 import { MurkMesh } from './render/murkMesh';
@@ -61,7 +61,7 @@ import { addMissingServices, buildRegion, buildTrueNYC, DOWNTOWN, DOWNTOWN_DESIG
 import { currentMap, mapId, setMap } from './world/maps';
 import { fromLocal, type LatLon } from './world/geo';
 import { planeSpotFromUrl, spotFromUrl, spotPlace } from './ui/sharedShell';
-import type { PlaneConnection } from './online/planeConnection';
+import { RECENTRE, type PlaneConnection } from './online/planeConnection';
 import { cityHref, type GlobeCity } from './globe/cityIndex';
 import type { GlobeHooks, GlobeScreen } from './globe/globeScreen';
 import { buildPlotOverlay } from './render/plotMesh';
@@ -600,6 +600,20 @@ function disposeTree(o: THREE.Object3D, materials = true): void {
 world.onChange = () => {
   // Rebuild static meshes right away; send the world to the worker (debounced while drawing).
   const snap = world.net.snapshot();
+  // (the window has only moved on, or has lately and the camera is still going: only what is built round the view keeps up)
+  if (shiftOnly || shiftedBy.x || shiftedBy.y) {
+    prevBuildings = new Map(world.buildings); prevNet = snap; streamedIn = new Set(); streamedOut = new Set();
+    const t0 = performance.now();
+    drawnNet = world.net;
+    rebuilt.roads = roads.update(roadParts(snap));
+    rebuilt.lots = lots.update(buildingParts(world.buildings.values(), constructions.building));
+    rebuildZones();
+    overlayStale = true;
+    shiftOnly = false;
+    rebuilt.ms = performance.now() - t0;
+    view.invalidate();
+    return;
+  }
   if (restoring) { prevBuildings = new Map(world.buildings); prevNet = snap; streamedIn = new Set(); streamedOut = new Set(); } // undo: no demolition dust
   else demolish(snap);
   if (!restoring && !online) history.record(snapshot(world, snap), booted && !background);
@@ -665,6 +679,39 @@ world.onChange = () => {
 function sceneryShift(s: { x: number; y: number }): void {
   roads.shift(s.x, s.y);
   lots.shift(s.x, s.y);
+  waterMesh.shift(s.x, s.y);
+  for (const g of [demolitions.group, constructions.group]) for (const c of g.children) { c.position.x -= s.x; c.position.z += s.y; }
+  // The rest stays as it is, only further along, until the camera has stopped (settleScenery).
+  shiftedBy = { x: shiftedBy.x + s.x, y: shiftedBy.y + s.y };
+  for (const o of carried()) { o.position.x = -shiftedBy.x; o.position.z = shiftedBy.y; o.updateMatrixWorld(true); }
+  shiftOnly = true;
+  shiftAt = performance.now();
+}
+/** What is simply carried along when the window moves on, and made again once the camera has stopped. */
+const carried = (): THREE.Object3D[] => [signs, transit, ...(uturns ? [uturns] : []), urban, streetlights.group, life.group, freight.group, trees.group, trees.shadows, hillMesh.group, ...(smog ? [smog] : []), ...(field ? [field] : []), ...(parking ? [parking] : []), ...(builderGroup ? [builderGroup] : []), ...(transitLines ? [transitLines] : [])];
+/** How far what is carried along has been carried; the next world change is only that move; and when it last moved. */
+let shiftedBy = { x: 0, y: 0 }, shiftOnly = false, shiftAt = 0;
+/** The camera has stopped: what was carried along is made again, at its right numbers. */
+function settleScenery(): void {
+  if (!shiftedBy.x && !shiftedBy.y) return;
+  if (performance.now() - shiftAt < 1500 || tools.busy()) return;
+  for (const o of carried()) { o.position.x = 0; o.position.z = 0; o.updateMatrixWorld(true); }
+  shiftedBy = { x: 0, y: 0 };
+  pressAll();
+  hillMesh.reset();
+  trees.reset();
+  drawnNet = null;
+  drawnLots = '';
+  uturnsAt = -1;
+  urbanAt = -1;
+  urbanGround.reset();
+  fieldKey = '';
+  restoring = true;
+  world.commit();
+  restoring = false;
+  life.updateWater();
+  drawSmog(); drawField(true); drawParking(true); drawBuilders(true);
+  transitKey = '';
 }
 
 /** The traffic view's ribbons are only built while that view is on. */
@@ -887,6 +934,8 @@ let globe: GlobeScreen | null = null;
 let plane: PlaneConnection | null = null;
 /** Where this browser last was on the plane: a place on Earth, as what x and y mean moves with the window. */
 const PLANE_CAMERA = 'oml-camera:plane';
+/** The furthest the camera zooms on the plane: the window's edges stay off the screen, however far from its middle the camera is before it moves on. */
+const PLANE_WIDEST = () => { const el = view.renderer.domElement, aspect = Math.max(1, (el.clientWidth || 1) / (el.clientHeight || 1)); return Math.round(((MAP_HALF - RECENTRE) * 0.9) / aspect); };
 let planeHome: LatLon | undefined;
 const globeHooks = (): GlobeHooks => ({
   street: { get zoom() { return view.zoom; }, set zoom(z) { view.zoom = z; }, updateCamera: () => view.updateCamera(), invalidate: () => view.invalidate() },
@@ -902,7 +951,7 @@ const globeHooks = (): GlobeHooks => ({
       const pl = plane!;
       const to = pl.goTo(at);
       view.target = to;
-      view.zoom = Math.max(25, Math.min(MAP_HALF * 1.05, halfHeight));
+      view.zoom = Math.max(25, Math.min(view.widest(), halfHeight));
       view.updateCamera();
       pl.send({ type: 'view', ...view.groundBounds() });
       // (what is there comes as it comes: a moment for the cell under the camera to say, no more)
@@ -1219,7 +1268,7 @@ function frame(now: number) {
   if (LAZY && nearView()) view.invalidate();
   if (roads.pump(4) || lots.pump(4)) view.invalidate();
   trees.cheap = low && !view.streetSpare; // (Low's one-shape trees, unless a phone has shown in the street that it can afford more)
-  if (trees.frame({ metresPerPixel: view.metresPerPixel / detailK, groundBounds: () => view.groundBounds() })) view.invalidate(); // plants the tiles coming into view and picks the detail for this zoom
+  if (!shiftedBy.x && !shiftedBy.y && trees.frame({ metresPerPixel: view.metresPerPixel / detailK, groundBounds: () => view.groundBounds() })) view.invalidate(); // plants the tiles coming into view and picks the detail for this zoom
   if (daylight.update(clockNow(), view.post.uniforms, view.renderer)) view.invalidate();
   if (SHADOW.uLight.value.distanceToSquared(sunAt) > 1e-5) { sunAt.copy(SHADOW.uLight.value); roads.sun(sunAt); lots.sun(sunAt); } // (the shadows' bounds follow the sun)
   if (!low) {
@@ -1237,6 +1286,7 @@ function frame(now: number) {
     view.streetPace(dt);
     if (carsDue) carsAt = Math.max(carsAt + 1000 / 60, now - 1000 / 60);
   }
+  settleScenery();
   mainMs = mainMs * 0.95 + (performance.now() - t0) * 0.05;
   if (now - fpsT > 1000) { fps = (frames * 1000) / (now - fpsT); frames = 0; fpsT = now; }
   if (now - hudT > 250) {
@@ -1255,7 +1305,7 @@ if (sharedWorld) {
   document.querySelector('#sw .sw-controls')?.insertAdjacentHTML('beforeend', '<button type="button" class="sw-globe" title="The globe: see the world"><svg viewBox="0 0 24 24" class="line"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 2.6 4 5.6 4 9s-1 6.4-4 9c-3-2.6-4-5.6-4-9s1-6.4 4-9z"/></svg></button>');
   document.querySelector('#sw .sw-globe')?.addEventListener('click', () => void openGlobe());
   // (on the plane, zooming out past the furthest zoom is simply how the Earth comes into view)
-  if (onPlane) view.pullOut = Math.log(1.25);
+  if (onPlane) { view.pullOut = Math.log(1.25); view.maxZoom = PLANE_WIDEST(); }
   if (params.has('globe') || onPlane) view.onPullOut = () => void openGlobe();
 }
 if (landing && globe) void globe.land();

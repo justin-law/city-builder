@@ -1,7 +1,7 @@
 import { ZONING_RULES } from '../world/rules';
 import { ONLINE_UNLOCKS } from '../world/unlocks';
-import { addHill, setHills } from '../world/hills';
-import { addFoliage, setFoliage } from '../world/foliage';
+import { addHill, setHills, shiftHills } from '../world/hills';
+import { addFoliage, setFoliage, shiftFoliage } from '../world/foliage';
 import type { Tools } from '../input/tools';
 import { RoadNetwork } from '../net/network';
 import type { CarMesh } from '../render/carMesh';
@@ -13,7 +13,8 @@ import { registerWater, setMap } from '../world/maps';
 import { terrainWater } from '../world/terrainMap';
 import { setTowerScale } from '../world/buildings';
 import { applyNetDelta, netCheck } from './interest';
-import { addStamp, setTerrain } from '../world/water';
+import { addStamp, setTerrain, shiftWater } from '../world/water';
+import { plantOnPlane } from '../render/trees';
 import type { World } from '../world/world';
 import { Connection, Fleet } from './client';
 import { PlaneConnection, setOneWayTypes } from './planeConnection';
@@ -180,7 +181,7 @@ export async function joinRegion(g: Game): Promise<void> {
           world.commit();
         };
         if (m.full || m.quiet) g.quietly(arrive); else arrive();
-        world.living.survey(new Map());
+        if (!m.shifted) world.living.survey(new Map());
         if (m.junctions) {
           hud.setJunctions({ nodes: Int32Array.from(m.junctions.nodes), control: Uint8Array.from(m.junctions.control), heads: Float32Array.from(m.junctions.heads) });
           signals.setHeads(Float32Array.from(m.junctions.heads));
@@ -337,18 +338,23 @@ export async function joinRegion(g: Game): Promise<void> {
       fleet: (k, buf, n) => { g.fleets[k].update(buf, n); view.invalidate(); },
       moved(map, shift) {
         // (the same map, a little further along: everything drawn from it starts again, and the camera stays where it is on the ground)
-        const dx = shift?.x ?? 0, dy = shift?.y ?? 0;
-        view.target = { x: view.target.x - dx, y: view.target.y - dy };
-        if (view.street) view.shiftStreet(dx, dy);
-        tools.shiftBy(dx, dy);
-        for (const f of g.fleets) f.shiftBy(dx, dy);
-        g.shifted?.(shift);
-        if (setMap(map)) g.mapChanged();
+        if (shift) {
+          const dx = shift.x, dy = shift.y;
+          view.target = { x: view.target.x - dx, y: view.target.y - dy };
+          if (view.street) view.shiftStreet(dx, dy);
+          tools.shiftBy(dx, dy);
+          for (const f of g.fleets) f.shiftBy(dx, dy);
+          shiftWater(dx, dy);
+          shiftHills(dx, dy);
+          shiftFoliage(dx, dy);
+          g.shifted?.(shift);
+        } else if (setMap(map)) g.mapChanged();
+        plantOnPlane(8, plane!.window.x * plane!.window.k, plane!.window.y * plane!.window.k);
         view.updateCamera();
       },
       measured: (ms) => { (window as unknown as { recentres?: number[] }).recentres?.push(ms); },
     }) : null;
-    if (plane) g.plane?.(plane);
+    if (plane) { g.plane?.(plane); plantOnPlane(8, plane.window.x * plane.window.k, plane.window.y * plane.window.k); }
     const conn: Pick<Connection, 'send' | 'close'> = plane ?? new Connection(shard ? `${url.replace(/\/$/, '')}/?shard=${encodeURIComponent(shard)}` : url, token, talk);
     tools.remote = (cmd) => conn.send({ type: 'cmd', cmd });
     tools.remoteUndo = () => conn.send({ type: 'undo' });

@@ -155,7 +155,7 @@ export class GlobeScreen {
     try {
       // (on the plane it starts where the street is, at the same scale and heading, and any place can be zoomed into)
       const face = this.hooks.facing?.();
-      start = face ? GlobeView.altFor(face.halfHeight) : HOVER;
+      start = face ? Math.max(0.012, GlobeView.altFor(face.halfHeight)) : HOVER;
       view = this.build(list, center, start, was?.id, this.hooks.land && face ? { heading: face.heading, landAt: Math.max(0.012, GlobeView.altFor(30000)), onLand: (at) => this.zoomedIn?.(at) } : {});
       await view.ready;
     } catch (err) {
@@ -210,7 +210,7 @@ export class GlobeScreen {
       await this.hooks.land!(to, halfHeight);
       await this.land();
     };
-    this.zoomedIn = (at) => void comeDown(at, 18000);
+    this.zoomedIn = (at) => void comeDown(at, 9000);
     this.back = () => void backHome();
     close.addEventListener('click', this.back);
     this.pick = (city) => {

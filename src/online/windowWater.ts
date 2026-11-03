@@ -1,4 +1,4 @@
-import { cellAt, place, unplace, windowToPlane, type CellPlacement, type PlaneCell, type PlaneWindow } from '../world/plane';
+import { cellAt, unplace, windowToPlane, type CellPlacement, type PlaneCell, type PlaneWindow } from '../world/plane';
 import { TILE } from '../world/tiles';
 import { WATER_CELL, type WaterSource } from '../world/water';
 
@@ -10,7 +10,7 @@ const FAR = -60;
  * asked of the cell it is in. The source for a whole cell has a lattice of its own, but sampling it at any point is the same sum,
  * and a tile with no shore near it costs one number here too.
  */
-export function windowWater(w: PlaneWindow, cells: () => { cell: PlaneCell; m: CellPlacement; water: WaterSource | null }[]): WaterSource {
+export function windowWater(at: () => PlaneWindow, cells: () => { cell: PlaneCell; m: CellPlacement; water: WaterSource | null }[]): WaterSource {
   const near = (x0: number, y0: number, span: number) => {
     const seen = cells().filter((c) => {
       const a = unplace(c.m, { x: x0, y: y0 }), b = unplace(c.m, { x: x0 + span, y: y0 + span }), h = c.cell.half;
@@ -20,6 +20,7 @@ export function windowWater(w: PlaneWindow, cells: () => { cell: PlaneCell; m: C
   };
   const key = (c: PlaneCell) => c.row * 100000 + c.col;
   function sample(x0: number, y0: number, step: number, nx: number, ny: number): Float32Array | number {
+    const w = at();
     const list = near(x0, y0, Math.max(nx, ny) * step);
     if (!list.length) return FAR;
     if (list.length === 1) {
@@ -32,14 +33,15 @@ export function windowWater(w: PlaneWindow, cells: () => { cell: PlaneCell; m: C
       if (!c.water) continue;
       const a = unplace(c.m, { x: x0, y: y0 }), s = step / c.m.scale, g = c.water.patch!(a.x, a.y, s, nx, ny), here = key(c.cell);
       for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
-        const at = cellAt(windowToPlane(w, { x: x0 + i * step, y: y0 + j * step }));
-        if (key(at) === here) out[j * nx + i] = typeof g === 'number' ? g : g[j * nx + i];
+        const on = cellAt(windowToPlane(w, { x: x0 + i * step, y: y0 + j * step }));
+        if (key(on) === here) out[j * nx + i] = typeof g === 'number' ? g : g[j * nx + i];
       }
     }
     return out;
   }
   return {
     tile(tx, ty) {
+      const w = at();
       return sample(-w.half + tx * TILE * WATER_CELL, -w.half + ty * TILE * WATER_CELL, WATER_CELL, TILE, TILE);
     },
     grid(x0, y0, step, nx, ny) {
@@ -47,11 +49,10 @@ export function windowWater(w: PlaneWindow, cells: () => { cell: PlaneCell; m: C
       return typeof g === 'number' ? new Float32Array(nx * ny).fill(g) : g;
     },
     beach(x, y) {
-      const at = cellAt(windowToPlane(w, { x, y })), c = cells().find((o) => key(o.cell) === key(at));
+      const on = cellAt(windowToPlane(at(), { x, y })), c = cells().find((o) => key(o.cell) === key(on));
       if (!c?.water) return false;
       const q = unplace(c.m, { x, y });
       return c.water.beach(q.x, q.y);
     },
   };
 }
-export { place };

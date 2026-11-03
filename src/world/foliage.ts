@@ -43,6 +43,12 @@ export let foliageVersion = 0;
 
 export const foliageStamps = (): readonly FoliageStamp[] => stamps;
 
+/** The ground has been renumbered by this much (world/plane.ts). */
+export function shiftFoliage(dx: number, dy: number): void {
+  stamps = stamps.map((s) => ({ ...s, x: s.x - dx, y: s.y - dy }));
+  foliageVersion++;
+}
+
 /** Replace it all (a world being loaded, or arriving from the server). */
 export function setFoliage(list: readonly FoliageStamp[]): void {
   if (!list.length && !stamps.length) return;

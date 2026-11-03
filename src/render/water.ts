@@ -91,6 +91,20 @@ export class WaterMesh {
     takeDirty();
   }
 
+  /** The ground has been renumbered by this much, in whole tiles (world/plane.ts): what is drawn stays where it is on the ground. */
+  shift(dx: number, dy: number): void {
+    const T = TILE * waterGrid().cell, di = Math.round(dx / T), dj = Math.round(dy / T), A = this.across, tiles = new Map<number, THREE.Mesh | null>();
+    for (const [k, m] of this.tiles) {
+      const x = (k % A) - di, y = Math.floor(k / A) - dj;
+      if (x < 0 || y < 0 || x >= A || y >= A) { if (m) { this.near.remove(m); m.geometry.dispose(); } continue; }
+      if (m) { m.position.x -= dx; m.position.z += dy; }
+      tiles.set(y * A + x, m);
+    }
+    this.tiles = tiles;
+    if (this.far) { this.far.position.x -= dx; this.far.position.z += dy; this.farVersion = terrainVersion; }
+    takeDirty();
+  }
+
   private build(tx: number, ty: number): void {
     const key = ty * this.across + tx, old = this.tiles.get(key), grid = waterGrid(), max = grid.n - 1;
     if (old) { this.near.remove(old); old.geometry.dispose(); }

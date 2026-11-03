@@ -44,6 +44,13 @@ export class UrbanGround {
   /** Goes up whenever `cells` changes. */
   version = 0;
 
+  /** Start again (the ground has been renumbered: world/plane.ts). */
+  reset(): void {
+    this.count.clear(); this.big.clear(); this.yard.clear(); this.stamps.clear(); this.cells.clear();
+    this.terrain = -1;
+    this.version++;
+  }
+
   update(buildings: Iterable<Building>): Set<number> {
     const r = Math.ceil(REACH / URBAN_CELL), dirty = new Set<number>();
     const add = (m: Map<number, number>, k: number, v: number) => { const n = (m.get(k) ?? 0) + v; if (Math.abs(n) < 1e-9) m.delete(k); else m.set(k, n); dirty.add(k); };

@@ -11,7 +11,7 @@ import * as THREE from 'three';
  * (see `frame`): only the chunks round the view are built, a few each frame,
  * and those left well behind are let go.
  */
-export const CHUNK = 500;
+export const CHUNK = 512;
 
 /** The chunk containing a point (2D, y north). */
 export const chunkOf = (x: number, y: number) => (Math.floor(y / CHUNK) + 512) * 1024 + Math.floor(x / CHUNK) + 512;

@@ -155,7 +155,22 @@ let field: TiledField | null = null;
 let coarse: { f: Float32Array; n: number; version: number } | null = null;
 
 const naturalField = () => (natural ??= new TiledField(N, (tx, ty) => source.tile(tx, ty)));
-const theField = () => (field ??= new TiledField(N, (tx, ty) => naturalField().tile(tx, ty)));
+const theField = () => (field ??= new TiledField(N, (tx, ty) => pressedTile(tx, ty)));
+/** After a shift, a tile coming into the map hasn't had the stamps on it pressed into it yet. */
+let lateStamps = false;
+function pressedTile(tx: number, ty: number): Float32Array | number {
+  const t = naturalField().tile(tx, ty);
+  if (!lateStamps || !stamps.length) return t;
+  const T = TILE * WATER_CELL, x0 = -MAP_HALF + tx * T, y0 = -MAP_HALF + ty * T;
+  let a: Float32Array | null = null;
+  for (const s of stamps) {
+    const R = s.r + (s.fill ? 40 : 16);
+    if (s.x + R < x0 || s.x - R > x0 + T || s.y + R < y0 || s.y - R > y0 + T) continue;
+    a ??= typeof t === 'number' ? new Float32Array(TILE * TILE).fill(t) : t.slice();
+    for (let b = 0; b < TILE; b++) for (let c = 0; c < TILE; c++) a[b * TILE + c] = pressed(s, Math.hypot(x0 + c * WATER_CELL - s.x, y0 + b * WATER_CELL - s.y), a[b * TILE + c]);
+  }
+  return a ?? t;
+}
 
 /**
  * Terraforming: a disc of land filled in, or of water dug out. The map's water
@@ -210,6 +225,7 @@ export function setTerrain(list: Stamp[]): void {
   if (!changed.length && list.length === stamps.length) return;
   stamps = [...list];
   field = null;
+  lateStamps = false; // (every stamp is pressed in again here)
   const f = theField();
   for (const s of stamps) press(f, s);
   for (const s of changed) {
@@ -292,9 +308,43 @@ export function setWaterSource(s: WaterSource): void {
   natural = field = coarse = null;
   stamps = [];
   dirty = [];
+  lateStamps = false;
   terrainVersion++;
 }
 onMapResize(() => { N = Math.ceil((MAP_HALF * 2) / WATER_CELL) + 1; natural = field = coarse = null; });
+
+/**
+ * The ground has been renumbered by this much, in whole tiles (the window has moved on along its row: world/plane.ts). The source
+ * has moved with it. Everything worked out is still right, only at other numbers; what comes into the map is worked out when it is asked for.
+ */
+export function shiftWater(dx: number, dy: number): void {
+  const T = TILE * WATER_CELL, di = Math.round(dx / T), dj = Math.round(dy / T);
+  natural?.shift(di, dj);
+  field?.shift(di, dj);
+  stamps = stamps.map((s) => ({ ...s, x: s.x - dx, y: s.y - dy }));
+  lateStamps = true;
+  if (coarse) {
+    const was = coarse.f, n = Math.ceil((MAP_HALF * 2) / COARSE) + 1, ci = Math.round(dx / COARSE), cj = Math.round(dy / COARSE);
+    // (the strips that have come in, asked for whole: it is few calls and the source knows what is plain)
+    const f = source.grid(-MAP_HALF, -MAP_HALF + (cj > 0 ? (n - cj) * COARSE : 0), COARSE, n, Math.min(n, Math.abs(cj)) || 0);
+    const out = new Float32Array(n * n), rowFrom = cj > 0 ? n - cj : 0;
+    for (let j = 0; j < n; j++) {
+      const sj = j + cj;
+      if (sj >= 0 && sj < n) {
+        for (let i = 0; i < n; i++) { const si = i + ci; out[j * n + i] = si >= 0 && si < n ? was[sj * n + si] : NaN; }
+      } else for (let i = 0; i < n; i++) out[j * n + i] = f[(j - rowFrom) * n + i];
+    }
+    // The columns that have come in.
+    if (ci) {
+      const w = Math.min(n, Math.abs(ci)), x0 = ci > 0 ? n - ci : 0, g = source.grid(-MAP_HALF + x0 * COARSE, -MAP_HALF, COARSE, w, n);
+      for (let j = 0; j < n; j++) for (let i = 0; i < w; i++) out[j * n + x0 + i] = g[j * w + i];
+    }
+    for (let k = 0; k < out.length; k++) if (out[k] !== out[k]) out[k] = FAR;
+    coarse = { f: out, n, version: terrainVersion + 1 };
+  }
+  dirty = [];
+  terrainVersion++;
+}
 
 /** Metres inside water at (x, y): positive in water, negative on land (down to -60). Off the map: as at the nearest edge. */
 export function waterDepth(x: number, y: number): number {

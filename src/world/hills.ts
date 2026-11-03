@@ -102,6 +102,22 @@ export function addHill(s: HillStamp): void {
 
 export const hillStamps = (): readonly HillStamp[] => stamps;
 
+/** The ground has been renumbered by this much, in whole tiles (world/plane.ts). What comes into the map has no hills until `pressAll`. */
+export function shiftHills(dx: number, dy: number): void {
+  const T = TILE * HILL_CELL;
+  field?.shift(Math.round(dx / T), Math.round(dy / T));
+  stamps = stamps.map((s) => ({ ...s, x: s.x - dx, y: s.y - dy }));
+  dirty = [];
+  hillVersion++;
+}
+/** Work the field out again from the stamps. */
+export function pressAll(): void {
+  if (!stamps.length) return;
+  field = flat();
+  for (const s of stamps) pressStamp(field, s);
+  hillVersion++;
+}
+
 /** The grid cells changed since this was last called. */
 export function takeHillDirty(): [number, number, number, number][] {
   const d = dirty;

@@ -28,10 +28,20 @@ import { TUNNEL_RAMP } from '../net/bridges';
  * fuller trees for close views and a one-shape version for far ones; from very
  * far away, where a tree is smaller than a pixel, nothing is drawn at all.
  */
-const CELL = FOLIAGE_CELL; // metres between tree candidates
+let CELL = FOLIAGE_CELL; // metres between tree candidates
+/** Where the map's south-west corner is on a lattice that doesn't move, in cells and in metres: on the plane the same place keeps the same trees. */
+let originI = 0, originJ = 0, originX = 0, originY = 0;
+/** On the plane the trees' grid is one the window moves by whole steps of (world/plane.ts), and it stands on the Earth. */
+export function plantOnPlane(cell: number, x: number, y: number): void {
+  CELL = cell;
+  N = Math.ceil((MAP_HALF * 2) / CELL);
+  originX = x; originY = y;
+  originI = Math.round(x / cell); originJ = Math.round(y / cell);
+}
 let N = Math.ceil((MAP_HALF * 2) / CELL);
 
-const hash = (x: number, y: number, k = 0) => {
+const hash = (x0: number, y0: number, k = 0) => {
+  const x = x0 + originI, y = y0 + originJ;
   let h = Math.imul(x * 374761393 + y * 668265263 + k * 2246822519, 1274126177);
   h = Math.imul(h ^ (h >>> 13), 1274126177);
   return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
@@ -40,12 +50,13 @@ const hash = (x: number, y: number, k = 0) => {
 function valueNoise(x: number, y: number): number {
   const xi = Math.floor(x), yi = Math.floor(y), xf = x - xi, yf = y - yi;
   const s = (t: number) => t * t * (3 - 2 * t);
-  const a = hash(xi, yi, 9), b = hash(xi + 1, yi, 9), c = hash(xi, yi + 1, 9), d = hash(xi + 1, yi + 1, 9);
+  const a = hash(xi - originI, yi - originJ, 9), b = hash(xi + 1 - originI, yi - originJ, 9), c = hash(xi - originI, yi + 1 - originJ, 9), d = hash(xi + 1 - originI, yi + 1 - originJ, 9);
   return a + (b - a) * s(xf) + (c - a) * s(yf) + (a - b - c + d) * s(xf) * s(yf);
 }
 
 /** Distance in metres to the nearest creek: contour lines of a smooth noise field, wiggled. */
-function creekField(x: number, y: number): number {
+function creekField(x0: number, y0: number): number {
+  const x = x0 + originX, y = y0 + originY;
   const f = (px: number, py: number) => valueNoise(px / 900, py / 900) + 0.1 * valueNoise(px / 140 + 17, py / 140 - 9);
   const v = f(x, y), gx = (f(x + 4, y) - v) / 4, gy = (f(x, y + 4) - v) / 4;
   const g = Math.max(1e-5, Math.hypot(gx, gy));

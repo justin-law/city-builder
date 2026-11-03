@@ -117,10 +117,11 @@ export interface PlaneWindow {
 }
 
 /**
- * How far apart the places a window can be centred on are, in the window's own metres. That is a whole number of the scenery's
- * chunks (render/chunks.ts), so moving along a row is an exact shift: what is drawn already can stay drawn.
+ * How far apart the places a window can be centred on are, in the window's own metres: a whole number of every grid the
+ * browser keeps (512 m chunks of scenery, 512 m tiles of water and hills, the 64 m coarse water, 8 m trees). So moving along a
+ * row is an exact shift of all of them: what is worked out already, and what is drawn, stays.
  */
-export const LATTICE = 5000;
+export const LATTICE = 5120;
 
 /** The window centred nearest a point on the plane. */
 export function windowAt(p: PlanePoint): PlaneWindow {

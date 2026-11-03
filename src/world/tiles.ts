@@ -14,15 +14,28 @@ export type TileSource = (tx: number, ty: number) => Float32Array | number;
 export class TiledField {
   /** Tiles along each side. */
   readonly across: number;
-  private readonly tiles: (Float32Array | number | undefined)[];
+  private tiles: (Float32Array | number | undefined)[];
   /** 1 where the tile's array belongs to this field (a copy it may write to), 0 where it may be shared. */
-  private readonly own: Uint8Array;
+  private own: Uint8Array;
 
   /** `n` grid points along each side; `source` works a tile out when it is first needed. */
   constructor(readonly n: number, private readonly source: TileSource) {
     this.across = Math.ceil(n / TILE);
     this.tiles = new Array(this.across * this.across);
     this.own = new Uint8Array(this.across * this.across);
+  }
+
+  /** The ground has been renumbered by whole tiles (see world/plane.ts): what is worked out stays, and the rest will be asked for. */
+  shift(di: number, dj: number): void {
+    const A = this.across, tiles: (Float32Array | number | undefined)[] = new Array(A * A), own = new Uint8Array(A * A);
+    for (let j = 0; j < A; j++) for (let i = 0; i < A; i++) {
+      const x = i - di, y = j - dj;
+      if (x < 0 || y < 0 || x >= A || y >= A) continue;
+      tiles[y * A + x] = this.tiles[j * A + i];
+      own[y * A + x] = this.own[j * A + i];
+    }
+    this.tiles = tiles;
+    this.own = own;
   }
 
   /** A tile: its array, or the one value it has everywhere. */

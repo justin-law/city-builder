@@ -76,8 +76,7 @@ export const splitId = (id: number): { slot: number; id: number } => ({ slot: Ma
 
 /** A map record for a window. Nothing about it is the map's own but its place and size: this is land, and what is on it comes from the cells. */
 export function windowRecord(w: PlaneWindow, downtown: V2, name: string, rev = 0): MapRecord {
-  const at = unmerc(w);
-  return { id: `window`, name, origin: { lat: at.lat, lon: at.lon }, onGlobe: true, scale: 1, half: w.half, downtown, rings: { core: 700, inner: 6000 }, water: `window:${w.x.toFixed(2)},${w.y.toFixed(2)}:${rev}`, shared: 'none', sea: 'none' };
+  return { id: `window`, name, origin: { lat: 0, lon: 0 }, onGlobe: true, scale: 1, half: w.half, downtown, rings: { core: 700, inner: 6000 }, water: `window:${rev}`, shared: 'none', sea: 'none' };
 }
 
 export class PlaneConnection {
@@ -176,7 +175,10 @@ export class PlaneConnection {
   private view(m: Extract<ToServer, { type: 'view' }>): void {
     const looking = [m.x0, m.x1, m.y0, m.y1].every(Number.isFinite);
     this.lastView = looking ? m : this.lastView;
-    if (looking) this.maybeRecentre({ x: (m.x0 + m.x1) / 2, y: (m.y0 + m.y1) / 2 });
+    if (looking) {
+      const moved = this.maybeRecentre({ x: (m.x0 + m.x1) / 2, y: (m.y0 + m.y1) / 2 });
+      if (moved) { m = { ...m, x0: m.x0 - moved.x, x1: m.x1 - moved.x, y0: m.y0 - moved.y, y1: m.y1 - moved.y }; this.lastView = m; }
+    }
     for (const l of this.links.values()) {
       if (!l.conn) continue;
       if (!looking || l.leftAt) { l.conn.send({ type: 'view', x0: NaN, x1: NaN, y0: NaN, y1: NaN }); continue; }
@@ -189,10 +191,12 @@ export class PlaneConnection {
   }
 
   // ---------------------------------------------------------------- moving on
-  private maybeRecentre(camera: V2): void {
-    if (Math.hypot(camera.x, camera.y) <= RECENTRE) return;
-    if (this.hooks.busy()) return;
-    this.moveTo(windowAt(windowToPlane(this.window, camera)));
+  private maybeRecentre(camera: V2): V2 | null {
+    if (Math.hypot(camera.x, camera.y) <= RECENTRE) return null;
+    if (this.hooks.busy()) return null;
+    const w = windowAt(windowToPlane(this.window, camera)), s = windowShift(this.window, w);
+    this.moveTo(w);
+    return s;
   }
 
   /** Resolves when the cell under the camera has said what it is and, if it has a world, sent it (or after `ms`). */
@@ -275,7 +279,8 @@ export class PlaneConnection {
     if (!l || l.state === 'untouched' || (l.state === 'built' && !l.arrived)) return;
     this.booted = true;
     this.sendStamps();
-    this.composeWorld(true);
+    this.stampsOf = this.inWindow().filter((l) => l.terrain.length || l.hills.length || l.foliage.length).map((l) => l.id).join();
+    this.composeWorld(false);
     this.on.message({ type: 'photos', all: this.allPhotos() });
   }
 
@@ -286,7 +291,7 @@ export class PlaneConnection {
     const rec = windowRecord(w, this.downtown, 'The world', this.waterRev);
     if (!this.waterNames.has(rec.water)) {
       this.waterNames.add(rec.water);
-      registerWater(rec.water, () => windowWater(w, () => [...this.links.values()].filter((l) => !l.leftAt).map((l) => ({ cell: l.cell, m: l.m, water: l.water }))));
+      registerWater(rec.water, () => windowWater(() => this.window, () => [...this.links.values()].filter((l) => !l.leftAt).map((l) => ({ cell: l.cell, m: l.m, water: l.water }))));
     }
     return rec;
   }
@@ -313,7 +318,6 @@ export class PlaneConnection {
 
   /** New water has arrived for a cell in the window: the same map again, drawn afresh. */
   private waterChanged(): void {
-    this.waterRev++;
     if (this.booted) this.recompose(null, true);
   }
 
@@ -523,9 +527,15 @@ export class PlaneConnection {
   /** Everything again, for the window as it is. `shift`: how far it moved, if that is all it did. */
   private recompose(shift: V2 | null, sameMap = false): void {
     if (!this.welcomed) return;
-    this.hooks.moved(this.record(false), sameMap ? { x: 0, y: 0 } : shift);
-    this.sendStamps();
-    this.composeWorld(false);
+    const moving = shift && !sameMap;
+    // (a new k, or another place altogether: the source is the same object, but what has been worked out from it is not)
+    if (!moving) this.waterRev++;
+    this.hooks.moved(this.record(false), moving ? shift : null);
+    // (the stamps have moved with the ground, unless a cell holding some has come or gone)
+    const held = this.inWindow().filter((l) => l.terrain.length || l.hills.length || l.foliage.length).map((l) => l.id).join();
+    if (!moving || held !== this.stampsOf) this.sendStamps();
+    this.stampsOf = held;
+    this.composeWorld(!!moving);
     this.fleetsDue = true;
     this.fleetsOut();
     this.on.message({ type: 'photos', all: this.allPhotos() });
@@ -537,9 +547,10 @@ export class PlaneConnection {
     this.on.message({ type: 'foliage', all: this.allFoliage() });
   }
 
-  private composeWorld(_first: boolean): void {
+  private stampsOf = '';
+  private composeWorld(shifted: boolean): void {
     const add = this.inWindow().flatMap((l) => [...l.buildings.values()].map((b) => this.building(l, b)));
-    this.on.message({ type: 'world', full: true, netVersion: ++this.version, add, remove: [], routes: this.allRoutes(), net: this.composedNet(), junctions: this.composedJunctions(), quiet: true });
+    this.on.message({ type: 'world', full: true, netVersion: ++this.version, add, remove: [], routes: this.allRoutes(), net: this.composedNet(), junctions: this.composedJunctions(), quiet: true, shifted });
   }
 
   // ---------------------------------------------------------------- vehicles

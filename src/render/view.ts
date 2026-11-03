@@ -353,6 +353,9 @@ export class View {
 
   /** Set to be told when the player keeps zooming out at the furthest zoom there is (see PULL_OUT). */
   onPullOut?: () => void;
+  /** The furthest the camera zooms out, in metres of half height, if not the whole map (on the plane, nothing past the window's edges may show). */
+  maxZoom = 0;
+  widest(): number { return this.maxZoom || MAP_HALF * 1.05; }
   /** How much further out that takes (log of the factor). */
   pullOut = PULL_OUT;
   private pulled = 0;
@@ -361,12 +364,12 @@ export class View {
     if (this.street) return;
     if (this.onPullOut) {
       const now = performance.now();
-      this.pulled = factor > 1 && this.zoom >= MAP_HALF * 1.05 && now - this.pulledAt < 700 ? this.pulled + Math.log(factor) : 0;
+      this.pulled = factor > 1 && this.zoom >= this.widest() && now - this.pulledAt < 700 ? this.pulled + Math.log(factor) : 0;
       this.pulledAt = now;
       if (this.pulled > this.pullOut) { this.pulled = 0; this.onPullOut(); return; }
     }
     const before = this.pick(sx, sy);
-    this.zoom = THREE.MathUtils.clamp(this.zoom * factor, 25, MAP_HALF * 1.05);
+    this.zoom = THREE.MathUtils.clamp(this.zoom * factor, 25, this.widest());
     this.updateCamera();
     const after = this.pick(sx, sy);
     if (before && after) {
