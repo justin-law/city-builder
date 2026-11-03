@@ -243,6 +243,20 @@ const all = (m: FromServer) => {
 };
 const online = () => new Set([...clients].map((c) => c.id));
 
+/** The guests a player joining needs to know of: those who have made something, and those here now (who may yet). */
+function guestsToKnow(): string[] {
+  const ids = new Set<string>();
+  for (const c of clients) ids.add(c.id);
+  for (const b of world.buildings.values()) if (b.owner) ids.add(b.owner);
+  for (const r of world.routes) if (r.owner) ids.add(r.owner);
+  for (const s of world.net.segs.values()) {
+    if (s.owner) ids.add(s.owner);
+    if (s.zoneBy?.r) ids.add(s.zoneBy.r[0]);
+    if (s.zoneBy?.l) ids.add(s.zoneBy.l[0]);
+  }
+  return [...ids].filter((id) => accounts.isGuest(id));
+}
+
 /** The mayors worth listing: those here now, and those who hold land (not every guest who ever looked in). */
 function playerList(): PlayerInfo[] {
   const on = online(), count = new Map<string, number>();
@@ -699,6 +713,7 @@ function api(req: http.IncomingMessage, res: http.ServerResponse, what: string):
       if (u.ok) {
         names.set(u.id, u.name);
         for (const c of clients) if (c.id === u.id) { c.guest = false; c.energySent = ''; sendEnergy(c); send(c, { type: 'welcome', you: u.id, name: u.name, players: playerList(), map: mapId(), rules: 'shared', guest: false }); }
+        all({ type: 'guests', remove: [u.id] });
         announcePlayers();
         console.log(`A guest became ${u.name}`);
       }
@@ -1051,6 +1066,7 @@ wss.on('connection', (ws, req) => {
       c = { ws, id: who.id, known: new Set(), view: null, deals: '[]', streaming: false, standing: new Map(), netRev: -1, plotsKey: '\u0000', stale: false, chunks: new Set(), areaKey: '', bytes: 0, guest: who.guest, ip, device, energySent: '', foundAt: 0 };
       clients.add(c);
       send(c, { type: 'welcome', you: who.id, name: who.name, players: playerList(), map: mapId(), ...(SHARED ? { rules: 'shared' as const, guest: who.guest } : {}) });
+      if (SHARED) { send(c, { type: 'guests', all: guestsToKnow() }); if (who.guest) all({ type: 'guests', add: [who.id] }); }
       sendEnergy(c);
       sendWorld(c);
       sendRegion(c);

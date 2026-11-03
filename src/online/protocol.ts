@@ -53,6 +53,8 @@ export type FromServer =
   /** `map`: the map the shared world is on (world/maps.ts); a server from before maps sends none (the region). */
   | { type: 'welcome'; you: string; name: string; players: PlayerInfo[]; map?: MapId;
       /** 'shared': the shared world's rules (online/shared.ts): no plots, no money, an energy bar. */ rules?: 'shared'; guest?: boolean }
+  /** Who is a guest (for previewing what a signed-in player may clear): `all` on joining, then those who came (`add`) or made an account (`remove`). */
+  | { type: 'guests'; all?: string[]; add?: string[]; remove?: string[] }
   /** Banned from the shared world by City Hall. */
   | { type: 'banned'; why: string }
   /** The energy bar: points now, the most it holds, and milliseconds until the next point (sent when it changes). */

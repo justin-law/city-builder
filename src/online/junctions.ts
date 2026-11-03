@@ -457,7 +457,7 @@ export function applyJunction(w: World, cmd: Extract<Command, { t: 'junction' }>
   const jp = junctionOn(w, w, j, cmd.style, who, cmd.lanes === 2 ? 2 : 1);
   if (typeof jp === 'string') { undoNet(net, watch.done(), true); return no(jp); }
   const theirs = inWay(jp.theirs.buildings.length, jp.theirs.cuts.length);
-  if (theirs) { undoNet(net, watch.done(), true); return no(`Those ramps would knock down ${theirs} someone else made (in red). In the shared world you bulldoze only your own work.`); }
+  if (theirs) { undoNet(net, watch.done(), true); return no(`Those ramps would knock down ${theirs} someone else made (in red). In the shared world you bulldoze only your own work (and, signed in, a guest's).`); }
   buildJunction(w, jp, who, now, true);
   const edit = watch.done(), gone = [...b0.values()].filter((b) => !w.buildings.has(b.id)), top = Math.max(0, ...w.buildings.keys());
   const n = rampCount(jp), made = inWay(jp.victims.length, jp.cuts.length);

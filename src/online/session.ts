@@ -16,6 +16,7 @@ import { addStamp, setTerrain } from '../world/water';
 import type { World } from '../world/world';
 import { Connection, Fleet } from './client';
 import type { FromServer, PlayerInfo } from './protocol';
+import { clientRules } from './shared';
 import { SharedShell } from '../ui/sharedShell';
 import { Blueprint } from '../ui/blueprint';
 import type { MapView } from '../ui/towns';
@@ -238,7 +239,11 @@ export async function joinRegion(g: Game): Promise<void> {
         world.growth.deals = m.deals;
       } else if (m.type === 'result') { hud.onMessage(m.text, !m.ok); if (!m.ok) tools.roadRefused(); }
       else if (m.type === 'news') hud.news(m.text);
-      else if (m.type === 'players' || m.type === 'welcome') {
+      else if (m.type === 'guests') {
+        if (m.all) clientRules.guests = new Set(m.all);
+        for (const g of m.add ?? []) clientRules.guests.add(g);
+        for (const g of m.remove ?? []) clientRules.guests.delete(g);
+      } else if (m.type === 'players' || m.type === 'welcome') {
         if (m.type === 'welcome') {
           id = m.you; name = m.name; world.plots?.as(id);
           // (before the world arrives: its grids and its plots are the map's. A server from before maps is the region.)
@@ -248,6 +253,7 @@ export async function joinRegion(g: Game): Promise<void> {
             // has it; and no city news, only the answers to the player's own actions)
             world.unlocks = {};
             hud.quiet = true;
+            clientRules.actorGuest = !!m.guest;
             blueprint ??= new Blueprint(world, view, () => id);
             shell ??= new SharedShell({
               world, view, tools, blueprint, me: () => id, send: (x) => conn.send(x), message: (t, bad) => hud.onMessage(t, bad), signOut: () => hud.signOut?.(),
