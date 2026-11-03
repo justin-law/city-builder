@@ -31,6 +31,7 @@ import { addStamp, brushShare, setTerrain, TERRAIN, terrainStamps, waterDepth, w
 import { MAP_HALF } from '../config';
 import { addHill, hillHeight, hillOnRoad, HILLS, hillStamps, peakIn, setHills, type HillStamp } from './hills';
 import { addFoliage, FOLIAGE, foliageStamps, setFoliage, type FoliageKind, type FoliageStamp } from './foliage';
+import { strengthOf } from './brush';
 import { planBuildingFacing } from './buildings';
 import { sizeMult, type SizeId } from './sizes';
 import { wedgeFit } from './infill';
@@ -501,7 +502,7 @@ export class World {
    * What raising (or lowering) the ground under a disc of radius r at p would cost, or why it can't be done.
    * Hills go up on open dry land; a tunnel may already run under it. Lowering only takes away hill: the plain stays.
    */
-  hillPlan(p: V2, rIn: number, raise: boolean): { cost: number } | { error: string } {
+  hillPlan(p: V2, rIn: number, raise: boolean, kIn = 1): { cost: number } | { error: string } {
     const r = Math.max(HILLS.minR, Math.min(HILLS.maxR, rIn));
     if (!(Math.abs(p.x) < MAP_HALF - r && Math.abs(p.y) < MAP_HALF - r)) return { error: 'That is off the map.' };
     if (hillStamps().length >= HILLS.maxStamps) return { error: 'The region has been shaped as much as it can be.' };
@@ -514,7 +515,7 @@ export class World {
       if (err) return { error: err };
     } else if (peak < 0.3) return { error: 'That is flat already.' };
     // (a dome's volume is about a third of its cylinder; lowering moves only what is there)
-    const h = raise ? Math.min(HILLS.step, HILLS.maxH - hillHeight(p.x, p.y)) : Math.min(HILLS.step, peak);
+    const step = HILLS.step * strengthOf(kIn), h = raise ? Math.min(step, HILLS.maxH - hillHeight(p.x, p.y)) : Math.min(step, peak);
     return { cost: Math.round((Math.PI * r * r * h) / 3 * HILLS.cost) };
   }
 
@@ -523,7 +524,7 @@ export class World {
    * Either may raise some of the ground (a hollow filled, the foot of a slope eased out), so what raising keeps
    * off has to be clear of the disc too; flattening right down only takes hill away, as lowering does.
    */
-  levelPlan(p: V2, rIn: number, op: 'flat' | 'smooth', to = 0): { cost: number } | { error: string } {
+  levelPlan(p: V2, rIn: number, op: 'flat' | 'smooth', to = 0, kIn = 1): { cost: number } | { error: string } {
     const r = Math.max(HILLS.minR, Math.min(HILLS.maxR, rIn)), h = Math.max(0, Math.min(HILLS.maxH, to));
     if (!(Math.abs(p.x) < MAP_HALF - r && Math.abs(p.y) < MAP_HALF - r)) return { error: 'That is off the map.' };
     if (hillStamps().length >= HILLS.maxStamps) return { error: 'The region has been shaped as much as it can be.' };
@@ -535,12 +536,13 @@ export class World {
       if (err) return { error: err };
     }
     const moved = op === 'flat' ? Math.abs(hillHeight(p.x, p.y) - h) : peak * 0.25;
-    return { cost: Math.round((Math.PI * r * r * Math.max(0.5, moved * HILLS.blend)) / 3 * HILLS.cost) };
+    return { cost: Math.round((Math.PI * r * r * Math.max(0.5, moved * HILLS.blend * strengthOf(kIn))) / 3 * HILLS.cost) };
   }
 
   /** Flatten or smooth the ground under a disc (check `levelPlan` first). Returns the stamp, for undoing. */
-  levelHill(p: V2, r: number, op: 'flat' | 'smooth', to = 0): HillStamp {
-    const s: HillStamp = { x: Math.round(p.x), y: Math.round(p.y), r: Math.round(Math.max(HILLS.minR, Math.min(HILLS.maxR, r))), h: op === 'flat' ? Math.round(Math.max(0, Math.min(HILLS.maxH, to)) * 10) / 10 : 0, op };
+  levelHill(p: V2, r: number, op: 'flat' | 'smooth', to = 0, kIn = 1): HillStamp {
+    const k = strengthOf(kIn);
+    const s: HillStamp = { x: Math.round(p.x), y: Math.round(p.y), r: Math.round(Math.max(HILLS.minR, Math.min(HILLS.maxR, r))), h: op === 'flat' ? Math.round(Math.max(0, Math.min(HILLS.maxH, to)) * 10) / 10 : 0, op, ...(k < 1 ? { k } : {}) };
     addHill(s);
     return s;
   }
@@ -552,8 +554,8 @@ export class World {
   }
 
   /** Raise or lower the ground under a disc (check `hillPlan` first). Returns the stamp, for undoing. */
-  shapeHill(p: V2, r: number, raise: boolean): HillStamp {
-    const s: HillStamp = { x: Math.round(p.x), y: Math.round(p.y), r: Math.round(Math.max(HILLS.minR, Math.min(HILLS.maxR, r))), h: raise ? HILLS.step : -HILLS.step };
+  shapeHill(p: V2, r: number, raise: boolean, k = 1): HillStamp {
+    const s: HillStamp = { x: Math.round(p.x), y: Math.round(p.y), r: Math.round(Math.max(HILLS.minR, Math.min(HILLS.maxR, r))), h: (raise ? HILLS.step : -HILLS.step) * strengthOf(k) };
     addHill(s);
     return s;
   }
@@ -562,18 +564,31 @@ export class World {
    * What planting `kind` over a disc (or clearing it, with 'clear') would cost, or why it can't be done.
    * Trees only take where nothing is built: the brush may sweep over roads and lots, which stay bare.
    */
-  foliagePlan(p: V2, rIn: number, kind: FoliageKind | 'clear'): { cost: number } | { error: string } {
+  foliagePlan(p: V2, rIn: number, kind: FoliageKind | 'clear', d = 1): { cost: number } | { error: string } {
     const r = Math.max(FOLIAGE.minR, Math.min(FOLIAGE.maxR, rIn));
     if (!(Math.abs(p.x) < MAP_HALF - r && Math.abs(p.y) < MAP_HALF - r)) return { error: 'That is off the map.' };
     if (foliageStamps().length >= FOLIAGE.maxStamps) return { error: 'The region has been planted as much as it can be.' };
     const wet = wetShare(p.x, p.y, r);
     if (kind !== 'clear' && wet > 0.6) return { error: 'Trees grow on land: fill the water in first.' };
-    return { cost: Math.round(Math.PI * r * r * (1 - wet) * (kind === 'clear' ? FOLIAGE.clearCost : FOLIAGE.plantCost)) };
+    return { cost: Math.round(Math.PI * r * r * (1 - wet) * (kind === 'clear' ? FOLIAGE.clearCost : FOLIAGE.plantCost * strengthOf(d))) };
+  }
+
+  /**
+   * Is there anywhere in a disc for a plant to grow: open ground, not water, a lot or a road (from a dozen or so spots)?
+   * What is planted stays off all of those anyway (render/trees.ts); this spares a stamp that would plant nothing.
+   */
+  plantRoom(p: V2, r: number): boolean {
+    const near: Building[] = [];
+    for (const b of this.buildings.values()) if (Math.hypot(b.ox + b.vx * b.d / 2 - p.x, b.oy + b.vy * b.d / 2 - p.y) < r + Math.hypot(b.w, b.d)) near.push(b);
+    const spots: V2[] = [p];
+    for (const [k, ring] of [[6, 0.5], [8, 0.9]]) for (let a = 0; a < k; a++) spots.push({ x: p.x + Math.cos((a / k) * Math.PI * 2) * r * ring, y: p.y + Math.sin((a / k) * Math.PI * 2) * r * ring });
+    return spots.some((q) => waterDepth(q.x, q.y) < -3 && !near.some((b) => pointInQuad(q, lotCorners(b))) && !this.net.nearestSeg(q, 4, (s) => !s.tunnel));
   }
 
   /** Plant (or clear) a disc (check `foliagePlan` first). Returns the stamp, for undoing. */
-  plantFoliage(p: V2, r: number, kind: FoliageKind | 'clear'): FoliageStamp {
-    const s: FoliageStamp = { x: Math.round(p.x), y: Math.round(p.y), r: Math.round(Math.max(FOLIAGE.minR, Math.min(FOLIAGE.maxR, r))), kind };
+  plantFoliage(p: V2, r: number, kind: FoliageKind | 'clear', dIn = 1, by?: string): FoliageStamp {
+    const d = kind === 'clear' ? 1 : strengthOf(dIn);
+    const s: FoliageStamp = { x: Math.round(p.x), y: Math.round(p.y), r: Math.round(Math.max(FOLIAGE.minR, Math.min(FOLIAGE.maxR, r))), kind, ...(d < 1 ? { d } : {}), ...(by ? { by } : {}) };
     addFoliage(s);
     return s;
   }

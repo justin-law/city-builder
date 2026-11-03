@@ -1,6 +1,7 @@
 import type { ToolId } from '../input/tools';
 import { ROAD_TYPES, type RoadTypeId } from '../net/roadTypes';
 import type { SculptMode } from '../online/commands';
+import type { FoliageKind } from '../world/foliage';
 import { SCULPT_MODES, SHARED_LINE_COST, SHARED_PLACE, SHARED_PLACE_COST, SHARED_ROADS, SHARED_SUBDIVIDE_COST, SHARED_ZONES } from '../online/shared';
 import { KINDS, type BuildingKind } from '../world/buildings';
 import { ZONE_ORDER, ZONES, type ZoneId } from '../world/zoning';
@@ -27,6 +28,8 @@ export interface BuildItem {
   road?: RoadTypeId;
   zone?: ZoneId | 'none';
   tool?: ToolId;
+  /** What the Plant tool puts down (or 'clear'). */
+  foliage?: FoliageKind | 'clear';
   /** A building: its picture is drawn (thumbs.ts). */
   kind?: BuildingKind;
   /** The energy it takes ('' when that depends on the length). */
@@ -92,6 +95,14 @@ const TERRAIN: { mode: SculptMode; label: string; sub: string; icon: string }[] 
   { mode: 'fill', label: 'Fill in land', sub: 'Turn water into dry land.', icon: '<path d="M2 15.5c2-1.5 4-1.5 6 0s4 1.5 6 0 3-1 4-.5"/><path d="M10 2.5v8M7 7.5l3 3 3-3"/>' },
   { mode: 'dig', label: 'Dig water', sub: 'Dig out ponds, lakes and canals.', icon: '<path d="M2 15.5c2-1.5 4-1.5 6 0s4 1.5 6 0 3-1 4-.5"/><path d="M14.5 2 9 8.5"/><path d="M6 7l4.5 4.5"/>' },
 ];
+/** The planting brushes: painted like the terrain brushes; what is planted keeps off roads, buildings and water by itself. */
+const PLANTS: { id: FoliageKind | 'clear'; label: string; sub: string; icon: string }[] = [
+  { id: 'woods', label: 'Woods', sub: 'Broadleaf trees, a few of them turning.', icon: '<path d="M10 18v-6"/><circle cx="10" cy="7.5" r="5"/>' },
+  { id: 'pines', label: 'Pines', sub: 'A stand of conifers.', icon: '<path d="M10 18v-3"/><path d="M10 2 5 9h2.5L4 15h12l-3.5-6H15z"/>' },
+  { id: 'bushes', label: 'Bushes', sub: 'Low shrubs and hedges.', icon: '<path d="M2 16c0-3 2-5 4.5-5 .7-2 2-3 3.5-3s2.8 1 3.5 3c2.5 0 4.5 2 4.5 5z"/>' },
+  { id: 'flowers', label: 'Flowers', sub: 'Beds of wildflowers.', icon: '<path d="M10 18v-7"/><circle cx="10" cy="7" r="2"/><path d="M10 2.5V5M10 9v2M5.5 7H8M12 7h2.5M6.8 3.8l1.8 1.8M11.4 8.4l1.8 1.8M13.2 3.8l-1.8 1.8M8.6 8.4l-1.8 1.8"/>' },
+  { id: 'clear', label: 'Clear trees', sub: 'Take trees and plants away, wild or your own. Roads and buildings stay.', icon: '<path d="M4 16 16 4"/><path d="M10 18v-4"/><path d="M5.5 9a4.5 4.5 0 0 1 7-3.5M15 8a4.5 4.5 0 0 1-3.5 5"/>' },
+];
 /** Is this tool one of the terrain brushes (which come in S, M and L)? */
 export const isSculpt = (tool: ToolId | undefined): tool is SculptMode => !!tool && (SCULPT_MODES as readonly string[]).includes(tool);
 
@@ -108,7 +119,8 @@ export function buildCategories(): BuildCategory[] {
     { id: 'zones', name: 'Zones', color: COLORS.Zones, icon: ZONE_ICON, items: zones() },
     { id: 'transit', name: 'Transit', color: COLORS.Transit, icon: TRANSIT_ICON, items: TRANSIT.map((t) => ({ id: t.tool, label: t.label, sub: t.sub, hint: t.hint, tool: t.tool, cost: t.tool === 'busRoute' ? String(SHARED_LINE_COST.bus) : t.tool === 'tramRoute' ? String(SHARED_LINE_COST.tram) : `${SHARED_LINE_COST.perStation} a station`, allowed: SHARED_TRANSIT.includes(t.tool), noDraft: true as const })) },
     { id: 'terrain', name: 'Terrain', color: COLORS.Terrain, icon: TERRAIN_ICON, items: TERRAIN.map((t) => ({ id: t.mode, label: t.label, sub: t.sub, tool: t.mode, icon: t.icon, cost: '1', allowed: true, noDraft: true as const,
-      hint: `Drag to ${t.label.toLowerCase()}. Someone else's roads and buildings, and the ground under them, are left as they are.` })) },
+      hint: `Drag to ${t.label.toLowerCase()}. Someone else's roads and buildings, and the ground under them, are left as they are.` } as BuildItem)).concat(PLANTS.map((f): BuildItem => ({ id: `plant-${f.id}`, label: f.label, sub: f.sub, tool: 'plant', foliage: f.id, icon: f.icon, cost: '1', allowed: true, noDraft: true,
+      hint: f.id === 'clear' ? 'Drag to clear trees. Roads and buildings stay, and what someone else planted is left as it is.' : `Drag to plant ${f.label.toLowerCase()}. They only take on open ground: roads, buildings and water stay bare, and what someone else planted is left as it is.` }))) },
     ...sections,
   ];
 }

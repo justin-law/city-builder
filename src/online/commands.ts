@@ -50,9 +50,9 @@ export type Command =
   | { t: 'restyle'; seg: number; style: BridgeStyle }
   | { t: 'deal'; id: number; act: 'accept' | 'decline' }
   | { t: 'terrain'; p: V2; r: number; fill: boolean }
-  | { t: 'hill'; p: V2; r: number; raise: boolean }
+  | { t: 'hill'; p: V2; r: number; raise: boolean; k?: number }
   /** Plant foliage over a disc, or clear it. */
-  | { t: 'foliage'; p: V2; r: number; kind: FoliageKind | 'clear' }
+  | { t: 'foliage'; p: V2; r: number; kind: FoliageKind | 'clear'; k?: number }
   | { t: 'district'; act: 'new' }
   | { t: 'district'; act: 'paint'; id: number | null; p: V2; r: number }
   | { t: 'district'; act: 'policy'; id: number; policy: PolicyId }
@@ -67,9 +67,11 @@ export type Command =
   | { t: 'rename'; p: V2; name: string }
   /**
    * The shared world: a run of terrain-brush dabs, one stroke (or part of one) sent together (shared.ts SCULPT).
-   * `h` is the height Flatten levels to, taken where the stroke began.
+   * `h` is the height Flatten levels to, taken where the stroke began; `k` how hard the brush works (world/brush.ts).
    */
-  | { t: 'sculpt'; mode: SculptMode; r: number; pts: V2[]; h?: number };
+  | { t: 'sculpt'; mode: SculptMode; r: number; pts: V2[]; h?: number; k?: number }
+  /** The shared world: a run of planting (or clearing) dabs, sent as a terrain stroke is; `k` is how thickly. */
+  | { t: 'plants'; kind: FoliageKind | 'clear'; r: number; pts: V2[]; k?: number };
 
 /** The shared world's terrain brushes: hills raised, lowered, flattened and smoothed, and land filled or dug into water. */
 export type SculptMode = 'raise' | 'lower' | 'flatten' | 'smooth' | 'fill' | 'dig';
@@ -488,12 +490,12 @@ export function applyCommand(w: World, cmd: Command): Result {
     case 'hill': {
       const r = Number(cmd.r) || 0, raise = !!cmd.raise;
       if (!finite(cmd.p)) return no('Click the ground.');
-      const plan = w.hillPlan(cmd.p, r, raise);
+      const plan = w.hillPlan(cmd.p, r, raise, cmd.k);
       if ('error' in plan) return no(plan.error);
       const rim = [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1], [0.7, 0.7], [-0.7, 0.7], [0.7, -0.7], [-0.7, -0.7]].map(([a, b]) => ({ x: cmd.p.x + a * r, y: cmd.p.y + b * r }));
       const err = rim.map((q) => plots.landError(q)).find((e) => e) ?? short(plan.cost) ?? plots.downtownFee(cmd.p);
       if (err) return no(err);
-      const s = w.shapeHill(cmd.p, r, raise);
+      const s = w.shapeHill(cmd.p, r, raise, cmd.k);
       plots.cash -= plan.cost;
       return { ok: true, terrain: true, hills: true, text: '', undo: () => {
         if (!hillStamps().includes(s)) return 'That has been changed since.';
@@ -506,12 +508,12 @@ export function applyCommand(w: World, cmd: Command): Result {
       const r = Number(cmd.r) || 0, kind = cmd.kind;
       if (!finite(cmd.p)) return no('Click the ground.');
       if (!isFoliageKind(kind)) return no('Pick what to plant.');
-      const plan = w.foliagePlan(cmd.p, r, kind);
+      const plan = w.foliagePlan(cmd.p, r, kind, cmd.k);
       if ('error' in plan) return no(plan.error);
       const rim = [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1], [0.7, 0.7], [-0.7, 0.7], [0.7, -0.7], [-0.7, -0.7]].map(([a, b]) => ({ x: cmd.p.x + a * r, y: cmd.p.y + b * r }));
       const err = rim.map((q) => plots.landError(q)).find((e) => e) ?? short(plan.cost);
       if (err) return no(err);
-      const s = w.plantFoliage(cmd.p, r, kind);
+      const s = w.plantFoliage(cmd.p, r, kind, cmd.k);
       plots.cash -= plan.cost;
       return { ok: true, terrain: true, foliage: true, text: '', undo: () => {
         if (!removeFoliage(s)) return 'That has been changed since.';

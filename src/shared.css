@@ -169,6 +169,9 @@ body:has(#sw.docked) #act #cancelBtn { display: none !important; } /* (the tool 
 /* The terrain brush sizes: thumb-sized, as the brush is used with one finger on the map. */
 #sw .sw-brush button { min-width: 72px; height: 48px; }
 #sw .sw-brush button b { font-size: 16px; }
+#sw .sw-strength button { min-width: 64px; padding: 0 8px; }
+#sw .sw-strength button b { font-size: 13px; }
+@media (max-width: 350px) { #sw .sw-bopts:has(.sw-strength) { flex-wrap: wrap; justify-content: center; } }
 #sw .sw-look { display: flex; align-items: center; gap: 6px; height: 40px; padding: 0 12px; border: 0; border-radius: 18px; background: none; font-size: 13px; font-weight: 600; color: var(--sw-blue); white-space: nowrap; }
 #sw .sw-look svg { width: 18px; height: 18px; }
 #sw .sw-look:hover, #sw .sw-sizes button:hover:not(.on) { background: #f1f4f8; }
@@ -182,6 +185,8 @@ body:has(#sw.docked) #act #cancelBtn { display: none !important; } /* (the tool 
   #sw .sw-bopts { left: var(--sw-l); right: var(--sw-r); transform: none; justify-content: space-between; bottom: calc(148px + env(safe-area-inset-bottom)); }
   #sw.tool-on .sw-bopts { bottom: calc(72px + env(safe-area-inset-bottom)); }
   #sw .sw-sizes button { min-width: 0; padding: 0 8px; }
+  #sw .sw-brush button { min-width: 44px; }
+  #sw .sw-strength button { min-width: 50px; padding: 0 4px; }
   #sw .sw-look span { display: none; }
 }
 #sw .sw-tenergy, #sw .sw-undo svg { display: none; }

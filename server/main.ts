@@ -52,7 +52,7 @@ import type { NetSnapshot } from '../src/net/network';
 import { centreOf, type Building, type BuildingKind } from '../src/world/buildings';
 import { ZONING_RULES } from '../src/world/rules';
 import { ONLINE_UNLOCKS } from '../src/world/unlocks';
-import { buildingOwner, DabBudget, markHandPlaced, ENERGY, energyCost, energyMax, energyStart, lineAt, lineInfo, mayClear, ownsBuilding } from '../src/online/shared';
+import { brushDabs, buildingOwner, DabBudget, markHandPlaced, ENERGY, energyCost, energyMax, energyStart, lineAt, lineInfo, mayClear, ownsBuilding } from '../src/online/shared';
 import { madeBy, madeWhere, rollbackArea, undoPlayer, type Cleanup } from '../src/online/rollback';
 import { playerStats, topStats, type PlayerStat } from '../src/online/playerStats';
 import { drawingSuspect } from '../src/online/moderation';
@@ -717,8 +717,9 @@ function api(req: http.IncomingMessage, res: http.ServerResponse, what: string):
 /** Rebuild everyone's view after a moderator has cleaned something up (backed up first). */
 function cleaned(what: string, r: Cleanup): string {
   world.commit();
+  if (r.plants) all({ type: 'foliage', all: [...foliageStamps()] });
   clearTimeout(saveSoon); saveSoon = setTimeout(save, 2000);
-  return `${what}: ${r.roads} road piece${r.roads === 1 ? '' : 's'}, ${r.buildings} building${r.buildings === 1 ? '' : 's'}, ${r.zones} zoned side${r.zones === 1 ? '' : 's'} and ${r.routes} bus route${r.routes === 1 ? '' : 's'} taken away.`;
+  return `${what}: ${r.roads} road piece${r.roads === 1 ? '' : 's'}, ${r.buildings} building${r.buildings === 1 ? '' : 's'}, ${r.zones} zoned side${r.zones === 1 ? '' : 's'}, ${r.routes} bus route${r.routes === 1 ? '' : 's'} and ${r.plants} dab${r.plants === 1 ? '' : 's'} of planting taken away.`;
 }
 const nameOf = (id: string) => names.get(id) ?? accounts.nameOf(id) ?? id.slice(0, 8);
 /** Photos taken down: off everyone's Photos layer. */
@@ -920,7 +921,7 @@ function whereOf(cmd: import('../src/online/commands').Command): { x: number; y:
   if (cmd.t === 'route') return cmd.stops[0] ?? null;
   if (cmd.t === 'bus') return world.routes.find((r) => r.id === cmd.route)?.stops[0] ?? null;
   if (cmd.t === 'blueprint') return cmd.items[0] ? whereOf(cmd.items[0]) : null;
-  if (cmd.t === 'sculpt') return cmd.pts[0] ?? null;
+  if (cmd.t === 'sculpt' || cmd.t === 'plants') return cmd.pts[0] ?? null;
   return null;
 }
 
@@ -1121,8 +1122,9 @@ wss.on('connection', (ws, req) => {
         if (cost > e.max) { send(c, { type: 'result', ok: false, text: `That takes ${cost} energy, more than your bar holds (${e.max}). Build it in parts${c.guest ? ', or sign in for a bigger bar' : ''}.` }); return; }
         if (e.now < cost) { send(c, { type: 'result', ok: false, text: `That takes ${cost} energy; you have ${e.now}. One comes back every minute${c.guest ? ' (sign in for a bigger bar)' : ''}.` }); sendEnergy(c); return; }
       }
-      // (the terrain brushes: so many dabs a minute each, however the strokes are sent)
-      if (SHARED && m.cmd?.t === 'sculpt' && !dabs.take(c.id, Array.isArray(m.cmd.pts) ? m.cmd.pts.length : 1)) { send(c, { type: 'result', ok: false, text: 'Shaping the ground that fast is more than the shared world takes: wait a moment, then carry on.' }); return; }
+      // (the terrain and planting brushes: so many dabs a minute each, however the strokes are sent, the largest brushes counting for more)
+      const brush = SHARED && m.cmd && typeof m.cmd === 'object' ? brushDabs(m.cmd) : null;
+      if (brush !== null && !dabs.take(c.id, brush)) { send(c, { type: 'result', ok: false, text: 'Working the ground that fast is more than the shared world takes: wait a moment, then carry on.' }); return; }
       const stampsWere = [terrainStamps().length, hillStamps().length, foliageStamps().length];
       let r: ReturnType<typeof applyCommand>;
       let at: { x: number; y: number } | null = null; // (where it was: found first, as a discontinued line is gone after)

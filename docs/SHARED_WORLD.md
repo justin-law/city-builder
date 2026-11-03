@@ -30,6 +30,13 @@ Single-player with every tool lives at **/advanced**.
   mine or logging camp 5; apartments, an office block, factory, warehouse, school, solar farm, waterworks, sewage
   plant, landfill or recycling centre 6; a tower, big-box store, data center, hospital, dam or incinerator 8;
   a college or power plant 10; an amusement park 12; a stadium, port or rail yard 15; an airport 20. Bulldozing your own work is free; undo gives the energy back. The bar is kept in the server's memory (a restart fills everyone's).
+- **Terrain and planting brushes** (`SCULPT` and `FOLIAGE` in `src/online/shared.ts` and `src/world/foliage.ts`; strengths in `src/world/brush.ts`). Raise, Lower, Flatten,
+  Smooth, Fill in and Dig, and Woods, Pines, Bushes, Flowers and Clear trees, in three sizes; shaping and planting also in three strengths (full strength is the most any brush
+  does). A stroke goes as `sculpt` or `plants` commands of up to 16 dabs. The server holds size and strength to those steps, and each player to 360 dabs a minute; the client stops
+  a stroke at 120 (a size above Medium counts for more in both). What is planted keeps off roads, lots and water where it is drawn, so the brush may sweep over them; a dab where
+  nothing could grow is refused. A dab over what someone else planted, or the map's own parks, is skipped (signed in, you may change a guest's); wild trees are anyone's to clear.
+  A player may have made 800 planting dabs, the region 6000 in all. Planting is marked with who made it (`FoliageStamp.by`), so City Hall's Undo a player takes it too; an area
+  rollback does not, and terrain stamps have no owner at all.
 - **Highway junctions** (`src/online/junctions.ts`, `src/ui/junctionPins.ts`). A highway drawn with Ramps (the
   default; the bar's chip switches to Bridge only) goes over the streets, avenues and stroads it crosses with a
   diamond of ramps at each, gets flyovers (or loops) where it crosses another highway (a level above or below it

@@ -12,6 +12,8 @@ import { setZone, zoneable, zoneNote, zoneOf, ZONE_ORDER, ZONES, zoneStretch, ty
 import { SIZES, sizesOf, type SizeId } from '../world/sizes';
 import { hillStamps, setHills, type HillStamp } from '../world/hills';
 import { setTerrain, terrainStamps, type Stamp } from '../world/water';
+import { strengthOf } from '../world/brush';
+import { FOLIAGE, foliageStamps, isFoliageKind, removeFoliage, type FoliageStamp } from '../world/foliage';
 import { applyBlueprint } from './blueprint';
 import { applyJunction, highwayWithRamps } from './junctions';
 import { badName } from './moderation';
@@ -77,19 +79,34 @@ export const lineVehicles = (stops: V2[], mode: Mode, net?: RoadNetwork) => Math
 /**
  * The terrain brushes (a 'sculpt' command): each brush's sizes, radius in metres (the Build menu's S, M and L;
  * anything sent is held between S and L), the most dabs one command carries (a stroke goes as several), and
- * how many dabs a player may make a minute (DabBudget).
+ * how many dabs a player may make a minute (DabBudget), and how many one stroke goes to before the brush stops
+ * (Tools.spendDab). The largest sizes count for more than one dab each (dabWeight), as they cover more ground.
  */
 export const SCULPT = {
   hill: { S: 24, M: 48, L: 80 },
   water: { S: 16, M: 32, L: 56 },
+  plant: { S: 16, M: 32, L: 64 },
   maxPts: 16,
   perMinute: 360,
+  perStroke: 120,
 };
 export const SCULPT_MODES: readonly SculptMode[] = ['raise', 'lower', 'flatten', 'smooth', 'fill', 'dig'];
 /** A brush's sizes: hills are shaped wider than water is dug. */
 export const sculptSizes = (mode: SculptMode) => (mode === 'fill' || mode === 'dig' ? SCULPT.water : SCULPT.hill);
 /** What a stroke says when it ran over someone else's work (the ground there is left as it was). */
 export const SCULPT_SKIPPED = 'Part of that stroke was skipped: someone else\'s road or building is there, and the ground under it stays as it is.';
+/** The same, for planting: what someone else planted (or the map's own parks) stays as it is. */
+export const PLANTS_SKIPPED = 'Part of that stroke was skipped: someone else planted there, and their trees stay as they are.';
+/** What a brush says when a stroke has gone as far as one goes. */
+export const STROKE_FULL = 'That stroke has gone as far as one stroke goes: lift, and start another.';
+/** How many dabs of the budgets one dab of this radius counts for, on a brush whose middle size is M. */
+export const dabWeight = (r: number, M: number) => Math.max(1, (r / M) ** 2);
+/** How many dabs a brush command counts for (null: it isn't one), with its radius held to the brush's sizes. */
+export function brushDabs(cmd: Command): number | null {
+  if (cmd.t !== 'sculpt' && cmd.t !== 'plants') return null;
+  const size = cmd.t === 'plants' ? SCULPT.plant : sculptSizes(cmd.mode), r = Math.max(size.S, Math.min(size.L, Number(cmd.r) || size.M));
+  return (Array.isArray(cmd.pts) ? cmd.pts.length : 1) * dabWeight(r, size.M);
+}
 
 /**
  * How many terrain dabs each player has left to make: SCULPT.perMinute, filling back up steadily, so a stroke
@@ -121,17 +138,17 @@ function sculpt(w: World, cmd: Extract<Command, { t: 'sculpt' }>, who: string): 
   if (!SCULPT_MODES.includes(cmd.mode)) return no('No such brush.');
   if (!Array.isArray(cmd.pts) || !cmd.pts.length || cmd.pts.length > SCULPT.maxPts || !cmd.pts.every(finite)) return no(`A stroke is sent ${SCULPT.maxPts} dabs at a time.`);
   const size = sculptSizes(cmd.mode), r = Math.max(size.S, Math.min(size.L, Number(cmd.r) || size.M));
-  const mode = cmd.mode, hill = mode !== 'fill' && mode !== 'dig', to = Number.isFinite(cmd.h) ? cmd.h! : 0;
+  const mode = cmd.mode, hill = mode !== 'fill' && mode !== 'dig', to = Number.isFinite(cmd.h) ? cmd.h! : 0, k = strengthOf(cmd.k);
   const made: (HillStamp | Stamp)[] = [];
   let skipped = 0, why: string | null = null;
   for (const p of cmd.pts) {
     if (sculptBlocked(w, p, r, who)) { skipped++; continue; }
-    const plan = mode === 'raise' || mode === 'lower' ? w.hillPlan(p, r, mode === 'raise')
-      : mode === 'flatten' || mode === 'smooth' ? w.levelPlan(p, r, mode === 'flatten' ? 'flat' : 'smooth', to)
+    const plan = mode === 'raise' || mode === 'lower' ? w.hillPlan(p, r, mode === 'raise', k)
+      : mode === 'flatten' || mode === 'smooth' ? w.levelPlan(p, r, mode === 'flatten' ? 'flat' : 'smooth', to, k)
       : w.terraformPlan(p, r, mode === 'fill');
     if ('error' in plan) { why ??= plan.error; continue; }
-    made.push(mode === 'raise' || mode === 'lower' ? w.shapeHill(p, r, mode === 'raise')
-      : mode === 'flatten' || mode === 'smooth' ? w.levelHill(p, r, mode === 'flatten' ? 'flat' : 'smooth', to)
+    made.push(mode === 'raise' || mode === 'lower' ? w.shapeHill(p, r, mode === 'raise', k)
+      : mode === 'flatten' || mode === 'smooth' ? w.levelHill(p, r, mode === 'flatten' ? 'flat' : 'smooth', to, k)
       : w.terraform(p, r, mode === 'fill'));
   }
   if (!made.length) return no(skipped ? SCULPT_SKIPPED : why ?? 'Nothing to change there.');
@@ -143,6 +160,49 @@ function sculpt(w: World, cmd: Extract<Command, { t: 'sculpt' }>, who: string): 
     if (bringsBack && made.some((s) => w.firstUnder(s, s.r, () => true, (sg) => !sg.tunnel && !sg.bridge))) return 'Something has been built there since, so the ground stays as it is.';
     const gone = new Set<HillStamp | Stamp>(made);
     if (hill) setHills(hillStamps().filter((s) => !gone.has(s))); else setTerrain(terrainStamps().filter((s) => !gone.has(s)));
+    return null;
+  } };
+}
+
+/**
+ * Would planting (or clearing) a disc go over what someone else planted, which `who` may not change (as for bulldozing:
+ * see mayClear)? The map's own parks are nobody's to change. Wild trees are anyone's to clear, and cleared ground is no one's.
+ */
+export function plantBlocked(w: World, p: V2, r: number, who: string): boolean {
+  for (const s of foliageStamps()) {
+    if (s.kind === 'clear') continue;
+    const dx = s.x - p.x, dy = s.y - p.y, reach = s.r + r;
+    if (dx * dx + dy * dy < reach * reach && !mayClear(w, s.by, who)) return true;
+  }
+  return false;
+}
+
+/**
+ * Plant (or clear) for `who` along a stroke: a dab over someone else's planting is skipped (plantBlocked), as is one
+ * where nothing could grow (World.plantRoom). The brush may sweep over roads, lots and water: what it plants keeps
+ * off them where it is drawn (render/trees.ts), and clearing never touches them. One undo for the lot.
+ */
+function plants(w: World, cmd: Extract<Command, { t: 'plants' }>, who: string): Result {
+  const kind = cmd.kind;
+  if (!isFoliageKind(kind)) return no('Pick what to plant.');
+  if (!Array.isArray(cmd.pts) || !cmd.pts.length || cmd.pts.length > SCULPT.maxPts || !cmd.pts.every(finite)) return no(`A stroke is sent ${SCULPT.maxPts} dabs at a time.`);
+  const size = SCULPT.plant, r = Math.max(size.S, Math.min(size.L, Number(cmd.r) || size.M)), d = strengthOf(cmd.k);
+  let room = FOLIAGE.perPlayer - foliageStamps().filter((s) => s.by === who).length;
+  const made: FoliageStamp[] = [];
+  let skipped = 0, why: string | null = null;
+  for (const p of cmd.pts) {
+    if (room <= 0) { why ??= `You have planted as much as one player may (${FOLIAGE.perPlayer} dabs).`; break; }
+    if (plantBlocked(w, p, r, who)) { skipped++; continue; }
+    const plan = w.foliagePlan(p, r, kind, d);
+    if ('error' in plan) { why ??= plan.error; continue; }
+    if (kind !== 'clear' && !w.plantRoom(p, r)) { why ??= 'Nothing can grow there: it is all road, building or water.'; continue; }
+    made.push(w.plantFoliage(p, r, kind, d, who));
+    room--;
+  }
+  if (!made.length) return no(skipped ? PLANTS_SKIPPED : why ?? 'Nothing to change there.');
+  return { ok: true, terrain: true, foliage: true, text: skipped ? PLANTS_SKIPPED : why ?? '', undo: () => {
+    if (made.some((s) => !foliageStamps().includes(s))) return 'That has been changed since.';
+    for (const s of made) removeFoliage(s);
     return null;
   } };
 }
@@ -202,7 +262,7 @@ export function energyCost(cmd: Command): number | null {
     case 'lanes': case 'oneway': return 1;
     case 'junction': return cmd.style === 'bridge' ? 0 : 2;
     case 'bulldoze': case 'rename': return 0;
-    case 'sculpt': return Math.max(1, Math.ceil((Array.isArray(cmd.pts) ? cmd.pts.length : 0) / 8));
+    case 'sculpt': case 'plants': return Math.max(1, Math.ceil((Array.isArray(cmd.pts) ? cmd.pts.length : 0) / 8));
     default: return null;
   }
 }
@@ -335,6 +395,7 @@ export function applyShared(w: World, cmd: Command, who: string, now = Date.now(
   switch (cmd.t) {
     case 'blueprint': return blueprintCost(cmd.items) === null ? no(`A blueprint holds roads, zoning and buildings: up to ${BLUEPRINT_MAX} pieces.`) : applyBlueprint(w, cmd.items, who, { now }).result;
     case 'sculpt': return sculpt(w, cmd, who);
+    case 'plants': return plants(w, cmd, who);
     case 'road': {
       // (a highway with its at-crossings choice: built, and then its ramps, as one edit)
       if (cmd.ramps !== undefined && cmd.type === 'highway') return highwayWithRamps(w, cmd, who, now);

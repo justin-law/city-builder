@@ -6,6 +6,7 @@ import { MODES, modeOf, vehiclePerDay, vehiclePrice, vehicleWord } from '../worl
 import { GOOD_NAMES, GOODS, LOCAL_SUPPLY, PER_VISIT, RAW, REPORT, ROLES, WARES } from '../sim/supply';
 import { ZONE_KEYS, ZONE_ORDER, ZONES, type ZoneId } from '../world/zoning';
 import type { FoliageKind } from '../world/foliage';
+import { BRUSH_STRENGTHS } from '../world/brush';
 import { BRIDGES, type BridgeStyle } from '../net/bridges';
 import { bridgeCost } from '../world/economy';
 import { JUNCTION_TOOLS, type JunctionTool, type Tools, type ToolId } from '../input/tools';
@@ -610,7 +611,10 @@ export class Hud {
     $('ixOpts').classList.toggle('hidden', t.tool !== 'interchange' && t.tool !== 'connect');
     $('ixBuild').classList.toggle('hidden', t.tool !== 'connect' || typeof t.connection() === 'string');
     $('ixFlip').textContent = t.tool === 'connect' ? (t.ixFlip ? 'Loops' : 'Flyovers') : 'Flip';
-    $('brushOpts').classList.toggle('hidden', t.tool !== 'fill' && t.tool !== 'dig' && t.tool !== 'raise' && t.tool !== 'lower' && t.tool !== 'plant' && t.tool !== 'district');
+    $('brushOpts').classList.toggle('hidden', t.tool !== 'fill' && t.tool !== 'dig' && t.tool !== 'raise' && t.tool !== 'lower' && t.tool !== 'flatten' && t.tool !== 'smooth' && t.tool !== 'plant' && t.tool !== 'district');
+    $('brushStrength').classList.toggle('hidden', !t.hasStrength);
+    const strength = BRUSH_STRENGTHS.find((s) => s.k === t.strength)!;
+    $('brushStrength').textContent = t.tool === 'plant' ? strength.plant : strength.name;
     const placing = t.tool in KINDS;
     $('styleOpts').classList.toggle('hidden', !placing);
     if (placing) $('styleName').textContent = brandOf(t.tool as BuildingKind, t.style) ?? '';
@@ -658,6 +662,7 @@ export class Hud {
     $('ixBigger').addEventListener('click', () => t.sizeInterchange(0.1));
     $('brushSmaller').addEventListener('click', () => t.setBrush(t.brush - 4));
     $('brushBigger').addEventListener('click', () => t.setBrush(t.brush + 4));
+    $('brushStrength').addEventListener('click', () => t.setStrength(BRUSH_STRENGTHS[(BRUSH_STRENGTHS.findIndex((s) => s.k === t.strength) + 1) % BRUSH_STRENGTHS.length].k));
     $('cancelBtn').addEventListener('click', () => t.cancel());
     $('finishBtn').addEventListener('click', () => t.finishLine());
     $('areaBtn').addEventListener('click', () => {

@@ -1,5 +1,5 @@
 import type { V2 } from '../net/geometry';
-import type { Command, SculptMode } from '../online/commands';
+import type { Command } from '../online/commands';
 import { FOUND_CELL, type FoundPlayer, type FromServer, type LineInfo, type PlaceInfo, type ToServer } from '../online/protocol';
 import { Highlight } from '../render/highlight';
 import type { Tools } from '../input/tools';
@@ -13,7 +13,8 @@ import { phoneText } from './hud';
 import { BULLDOZE, buildCategories, categoryGrid, fillPictures, isSculpt, itemList, type BuildItem } from './buildMenu';
 import type { Blueprint } from './blueprint';
 import { FirstSteps } from './firstSteps';
-import { NAME_MAX, SHARED_MAX_ROAD, blueprintPiece, sculptSizes } from '../online/shared';
+import { NAME_MAX, SCULPT, SHARED_MAX_ROAD, blueprintPiece, sculptSizes } from '../online/shared';
+import { BRUSH_STRENGTHS } from '../world/brush';
 import { MODES } from '../world/trams';
 import { SIZES, sizesOf } from '../world/sizes';
 import { heightLabel, MIN_LEVEL } from '../input/roadHeight';
@@ -824,6 +825,7 @@ barMessage(text: string, bad: boolean, ms = bad ? 5000 : 4000): boolean {
     if (t.noDraft && this.d.blueprint.drafting) { this.d.message(`${t.label} isn't part of a blueprint. Close the blueprint (×) to use it.`, true); return; }
     if (t.road) { tools.roadType = t.road; tools.bendMode = 'straight'; tools.level = 0; tools.setTool('road'); } // (every road tool starts out straight, on the ground)
     else if (t.zone) tools.setZoneTool(t.zone);
+    else if (t.foliage) tools.setPlantTool(t.foliage);
     else if (t.tool) tools.setTool(t.tool);
     // (refused, by a lock: the tool has said why, and the menu stays open)
     if (tools.tool !== (t.road ? 'road' : t.zone ? 'zone' : t.tool)) return;
@@ -835,7 +837,7 @@ barMessage(text: string, bad: boolean, ms = bad ? 5000 : 4000): boolean {
     this.toolbar.querySelector('.sw-ramps')!.classList.toggle('hidden', t.road !== 'highway');
     if (t.road === 'highway') this.drawRamps();
     this.toolHeld(true);
-    const coarse = matchMedia('(pointer: coarse)').matches, finger = !!t.road && coarse, brush = isSculpt(t.tool);
+    const coarse = matchMedia('(pointer: coarse)').matches, finger = !!t.road && coarse, brush = isSculpt(t.tool) || t.tool === 'plant';
     this.bar.full = `${t.label}: ${finger ? FINGER_ROAD_HINT : brush && coarse ? `${FINGER_BRUSH_HINT} ${phoneText(t.hint).replace(/^Drag to [^.]*\. /, '')}` : phoneText(t.hint)}`;
     this.bar.hint = finger ? `${t.label}: ${FINGER_ROAD_SHORT}` : brush && coarse ? `${t.label}: ${FINGER_BRUSH_HINT}` : this.bar.full;
     this.clearBarMessage();
@@ -843,7 +845,8 @@ barMessage(text: string, bad: boolean, ms = bad ? 5000 : 4000): boolean {
     this.hideCard();
     this.buildingOptions(t.kind ?? null);
     this.drawHeight();
-    if (isSculpt(t.tool)) this.brushOptions(t.tool);
+    if (isSculpt(t.tool)) this.brushOptions(sculptSizes(t.tool));
+    else if (t.tool === 'plant') this.brushOptions(SCULPT.plant);
     if (t.zone) this.zoneOptions(t.hint);
   }
 
@@ -876,22 +879,22 @@ barMessage(text: string, bad: boolean, ms = bad ? 5000 : 4000): boolean {
     };
   }
 
-  /** A terrain brush in hand: its three sizes, big enough for a thumb, over the tool bar (where a building's sizes go). */
-  private brushOptions(mode: SculptMode): void {
-    const el = this.root.querySelector<HTMLElement>('.sw-bopts')!, tools = this.d.tools, sizes = sculptSizes(mode);
+  /** A terrain or planting brush in hand: its three sizes and how hard it works, big enough for a thumb, over the tool bar (where a building's sizes go). */
+  private brushOptions(sizes: { S: number; M: number; L: number }): void {
+    const el = this.root.querySelector<HTMLElement>('.sw-bopts')!, tools = this.d.tools;
     const steps = ['S', 'M', 'L'] as const;
     if (!steps.some((k) => sizes[k] === tools.brush)) tools.setBrush(sizes.M);
     this.root.classList.add('bopts-on');
     el.classList.remove('hidden');
     const name = { S: 'Small', M: 'Medium', L: 'Large' };
     const draw = () => {
-      el.innerHTML = `<span class="sw-sizes sw-brush" role="group" aria-label="Brush size">${steps.map((k) => `<button type="button" data-r="${sizes[k]}"${sizes[k] === tools.brush ? ' class="on" aria-pressed="true"' : ''} title="${name[k]} brush: ${sizes[k] * 2} m across"><b>${k}</b><small>${sizes[k] * 2} m</small></button>`).join('')}</span>`;
+      el.innerHTML = `<span class="sw-sizes sw-brush" role="group" aria-label="Brush size">${steps.map((k) => `<button type="button" data-r="${sizes[k]}"${sizes[k] === tools.brush ? ' class="on" aria-pressed="true"' : ''} title="${name[k]} brush: ${sizes[k] * 2} m across"><b>${k}</b><small>${sizes[k] * 2} m</small></button>`).join('')}</span>${tools.hasStrength ? `<span class="sw-sizes sw-brush sw-strength" role="group" aria-label="${tools.tool === 'plant' ? 'How thickly' : 'Strength'}">${BRUSH_STRENGTHS.map((s) => `<button type="button" data-k="${s.k}"${s.k === tools.strength ? ' class="on" aria-pressed="true"' : ''} title="${tools.tool === 'plant' ? `Plant: ${s.plant.toLowerCase()}` : `Strength: ${s.name.toLowerCase()}`}"><b>${tools.tool === 'plant' ? s.plant : s.name}</b></button>`).join('')}</span>` : ''}`;
     };
     draw();
     el.onclick = (e) => {
-      const b = (e.target as HTMLElement).closest<HTMLElement>('button[data-r]');
+      const b = (e.target as HTMLElement).closest<HTMLElement>('button[data-r], button[data-k]');
       if (!b) return;
-      tools.setBrush(Number(b.dataset.r));
+      if (b.dataset.k) tools.setStrength(Number(b.dataset.k)); else tools.setBrush(Number(b.dataset.r));
       draw();
     };
   }

@@ -5,7 +5,8 @@ import { buildRoadGeometry, markingMaterial } from '../render/roadMesh';
 import { toonMaterial } from '../render/toon';
 import { PLOT as PLOT_SIZE, PLOT_CLASSES, plotsOnSharedRoads, SHARED_ROAD_LOCKED } from '../world/plots';
 import { handPlacedOnly, laneNote, MIN_ROAD, roundaboutCost, type Command, type SculptMode } from '../online/commands';
-import { lineVehicles, mayZone, SCULPT, sculptBlocked } from '../online/shared';
+import { dabWeight, lineVehicles, mayZone, plantBlocked, SCULPT, sculptBlocked, sculptSizes, STROKE_FULL } from '../online/shared';
+import { strengthOf } from '../world/brush';
 import * as THREE from 'three';
 import { LEVEL_H, LEVEL_NAMES, MAX_LEVEL } from '../config';
 import { bendRoad, carryOnAt, type BendMode } from './roadBend';
@@ -76,7 +77,7 @@ const EDGE = { margin: 18, speed: 0.8 };
 /** One step of tilting the camera (T, Y, Alt and the wheel, the camera buttons). */
 const TILT_STEP = THREE.MathUtils.degToRad(6);
 /** Tools that draw or paint as the mouse is dragged (with any other, a drag moves the map). */
-const DRAG_DRAWS: ToolId[] = ['road', 'zone', 'fill', 'dig', 'raise', 'lower', 'flatten', 'smooth', 'district'];
+export const DRAG_DRAWS: ToolId[] = ['road', 'zone', 'fill', 'dig', 'raise', 'lower', 'flatten', 'smooth', 'plant', 'district'];
 /** Tools that can take a box of things at once (see Tools.areaTool). */
 const AREA_TOOLS: ToolId[] = ['bulldoze', 'zone'];
 /** What each tool that is tapped on something is aimed at, for a finger that lands just beside it (fingerPoint). */
@@ -95,6 +96,8 @@ const DISTRICT_BRUSH = { minR: 25, maxR: 200 };
 const isHillTool = (t: ToolId) => t === 'raise' || t === 'lower' || t === 'flatten' || t === 'smooth';
 /** The shared world: how long the first dabs of a stroke wait before going to the server (see Tools.queueDab), in ms. */
 const SCULPT_WAIT = 160;
+/** A command's strength: left out at full strength, as stamps and old commands are. */
+const strengthField = (k: number): { k?: number } => (k < 1 ? { k } : {});
 
 export interface ToolEvents {
   onInfo(html: string | null): void;
@@ -165,12 +168,26 @@ export class Tools {
     this.setTool('plant');
     this.setBrush(this.brush);
   }
+  /** How hard the terrain and planting brushes work: one of the steps of world/brush.ts (full strength unless picked). */
+  strength = 1;
+  setStrength(k: number): void {
+    this.strength = strengthOf(k);
+    this.ev.onToolChange();
+    this.refresh();
+  }
+  /** Does the brush in hand come in strengths? (Water is dug or it isn't; a tree is cleared or it isn't.) */
+  get hasStrength(): boolean {
+    return isHillTool(this.tool) || (this.tool === 'plant' && this.foliage !== 'clear');
+  }
   private lastStamp: V2 | null = null;
+  /** What the stroke under way has used of SCULPT.perStroke, and whether it has run out. */
+  private strokeDabs = 0;
+  private strokeFull = false;
   /** The height Flatten levels to: the ground where the stroke began. */
   private levelTo = 0;
   /** The shared world sends terrain strokes as 'sculpt' commands, a run of dabs at a time (queueDab). */
   sculptBatch = false;
-  private sculptQueue: { cmd: Extract<Command, { t: 'sculpt' }>; timer: ReturnType<typeof setTimeout> } | null = null;
+  private sculptQueue: { cmd: Extract<Command, { t: 'sculpt' | 'plants' }>; timer: ReturnType<typeof setTimeout> } | null = null;
   private terrainNote: { spent: number; refused: string | null; n: number } = { spent: 0, refused: null, n: 0 };
   /** Online play: edits are sent to the server as commands instead of being made here. */
   remote: ((cmd: Command) => void) | null = null;
@@ -335,30 +352,42 @@ export class Tools {
    */
   private paintTerrain(p: V2): void {
     const from = this.lastStamp;
-    if (!from) { this.lastStamp = p; this.levelTo = hillHeight(p.x, p.y); this.stampBrush(p); return; }
-    const step = this.brush * 0.5, len = Math.hypot(p.x - from.x, p.y - from.y);
+    if (!from) { this.lastStamp = p; this.levelTo = hillHeight(p.x, p.y); this.strokeDabs = 0; this.strokeFull = false; if (this.spendDab()) this.stampBrush(p); return; }
+    // (planting needs no overlap to look whole, and half the stamps go further towards the region's limit)
+    const step = this.brush * (this.tool === 'plant' ? 1 : 0.5), len = Math.hypot(p.x - from.x, p.y - from.y);
     if (len < step) return;
     const n = Math.min(200, Math.floor(len / step)), ux = (p.x - from.x) / len, uy = (p.y - from.y) / len;
     for (let k = 1; k <= n; k++) {
       const q = { x: from.x + ux * step * k, y: from.y + uy * step * k };
       this.lastStamp = q;
+      if (!this.spendDab()) return;
       this.stampBrush(q);
     }
+  }
+
+  /** May the stroke under way go one dab further? One stroke goes only so far (SCULPT.perStroke), less with a large brush. */
+  private spendDab(): boolean {
+    if (this.tool === 'district') return true;
+    const M = this.tool === 'plant' ? SCULPT.plant.M : sculptSizes(this.tool as SculptMode).M;
+    this.strokeDabs += dabWeight(this.brush, M);
+    if (this.strokeDabs <= SCULPT.perStroke) return true;
+    if (!this.strokeFull) { this.strokeFull = true; this.ev.onMessage(STROKE_FULL); }
+    return false;
   }
 
   private stampBrush(p: V2): void {
     if (this.tool === 'district') { this.paintDistrict(p); return; }
     if (this.tool === 'plant') { this.paintFoliage(p); return; }
     const w = this.world, fill = this.tool === 'fill', note = this.terrainNote, hill = isHillTool(this.tool), raise = this.tool === 'raise';
-    const level = this.tool === 'flatten' ? 'flat' : this.tool === 'smooth' ? 'smooth' : null;
+    const level = this.tool === 'flatten' ? 'flat' : this.tool === 'smooth' ? 'smooth' : null, k = this.strength;
     if (this.remote && this.sculptBatch) { this.queueDab(p); return; }
-    if (this.remote) { if (!level) this.remote(hill ? { t: 'hill', p, r: this.brush, raise } : { t: 'terrain', p, r: this.brush, fill }); return; }
-    const plan = level ? w.levelPlan(p, this.brush, level, this.levelTo) : hill ? w.hillPlan(p, this.brush, raise) : w.terraformPlan(p, this.brush, fill);
+    if (this.remote) { if (!level) this.remote(hill ? { t: 'hill', p, r: this.brush, raise, ...strengthField(k) } : { t: 'terrain', p, r: this.brush, fill }); return; }
+    const plan = level ? w.levelPlan(p, this.brush, level, this.levelTo, k) : hill ? w.hillPlan(p, this.brush, raise, k) : w.terraformPlan(p, this.brush, fill);
     if ('error' in plan) { note.refused = plan.error; return; }
     const land = w.plots ? [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]].map(([a, b]) => w.plots!.landError({ x: p.x + a * this.brush, y: p.y + b * this.brush })).find((e) => e) : null;
     const err = land ?? w.economy.trySpend(plan.cost, 'construction');
     if (err) { note.refused = err; return; }
-    if (level) w.levelHill(p, this.brush, level, this.levelTo); else if (hill) w.shapeHill(p, this.brush, raise); else w.terraform(p, this.brush, fill);
+    if (level) w.levelHill(p, this.brush, level, this.levelTo, k); else if (hill) w.shapeHill(p, this.brush, raise, k); else w.terraform(p, this.brush, fill);
     note.spent += plan.cost; note.n++;
     this.ev.onTerrain?.();
   }
@@ -366,12 +395,15 @@ export class Tools {
   /**
    * The shared world: a dab joins the ones waiting to go to the server as one 'sculpt' command, sent when there
    * are SCULPT.maxPts of them, when the stroke ends, or a moment after the first (SCULPT_WAIT). Waiting that
-   * moment means a finger that turns out to be the first of two (moving the map) has sent nothing yet.
+   * moment means a finger that turns out to be the first of two (moving the map) has sent nothing yet. Planting
+   * goes the same way, as 'plants' commands.
    */
   private queueDab(p: V2): void {
-    const mode = this.tool as SculptMode, r = this.brush;
-    if (this.sculptQueue && (this.sculptQueue.cmd.mode !== mode || this.sculptQueue.cmd.r !== r)) this.flushSculpt();
-    this.sculptQueue ??= { cmd: { t: 'sculpt', mode, r, pts: [], ...(mode === 'flatten' ? { h: Math.round(this.levelTo * 10) / 10 } : {}) }, timer: setTimeout(() => this.flushSculpt(), SCULPT_WAIT) };
+    const mode = this.tool as SculptMode, r = this.brush, plants = this.tool === 'plant', kind = this.foliage;
+    const k = strengthField(plants && kind === 'clear' ? 1 : this.strength);
+    const was = this.sculptQueue?.cmd;
+    if (was && ((was.t === 'plants' ? !plants || was.kind !== kind : plants || was.mode !== mode) || was.r !== r || was.k !== k.k)) this.flushSculpt();
+    this.sculptQueue ??= { cmd: plants ? { t: 'plants', kind, r, pts: [], ...k } : { t: 'sculpt', mode, r, pts: [], ...(mode === 'flatten' ? { h: Math.round(this.levelTo * 10) / 10 } : {}), ...k }, timer: setTimeout(() => this.flushSculpt(), SCULPT_WAIT) };
     const pts = this.sculptQueue.cmd.pts;
     pts.push({ x: Math.round(p.x), y: Math.round(p.y) });
     if (pts.length >= SCULPT.maxPts) this.flushSculpt();
@@ -388,14 +420,15 @@ export class Tools {
 
   /** Plant (or clear) the disc under p (drag to keep going). Trees take only where nothing is built. */
   private paintFoliage(p: V2): void {
-    const w = this.world, note = this.terrainNote, kind = this.foliage;
-    if (this.remote) { this.remote({ t: 'foliage', p, r: this.brush, kind }); return; }
-    const plan = w.foliagePlan(p, this.brush, kind);
+    const w = this.world, note = this.terrainNote, kind = this.foliage, k = this.strength;
+    if (this.remote && this.sculptBatch) { this.queueDab(p); return; }
+    if (this.remote) { this.remote({ t: 'foliage', p, r: this.brush, kind, ...strengthField(k) }); return; }
+    const plan = w.foliagePlan(p, this.brush, kind, k);
     if ('error' in plan) { note.refused = plan.error; return; }
     const land = w.plots ? [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]].map(([a, b]) => w.plots!.landError({ x: p.x + a * this.brush, y: p.y + b * this.brush })).find((e) => e) : null;
     const err = land ?? w.economy.trySpend(plan.cost, 'construction');
     if (err) { note.refused = err; return; }
-    w.plantFoliage(p, this.brush, kind);
+    w.plantFoliage(p, this.brush, kind, k);
     note.spent += plan.cost; note.n++;
     this.ev.onTerrain?.();
   }
@@ -508,7 +541,7 @@ export class Tools {
       }
       const planted = this.foliage === 'clear' ? 'Trees cleared' : `${FOLIAGE_KINDS.find((f) => f.id === this.foliage)?.name ?? 'Trees'} planted`;
       const did = { fill: 'Land filled in', dig: 'Water dug out', raise: 'Ground raised', lower: 'Ground lowered', flatten: 'Ground flattened', smooth: 'Ground smoothed', plant: planted } as Record<string, string>;
-      this.ev.onMessage(`${did[this.tool] ?? 'Done'} for $${fmt(note.spent)}.${this.tool === 'raise' ? ' Click again to build it higher.' : ''}`);
+      this.ev.onMessage(`${did[this.tool] ?? 'Done'} for $${fmt(note.spent)}.${this.strokeFull ? ` ${STROKE_FULL}` : this.tool === 'raise' ? ' Click again to build it higher.' : ''}`);
     } else if (note.refused) this.ev.onMessage(note.refused, true);
     this.terrainNote = { spent: 0, refused: null, n: 0 };
   }
@@ -1934,13 +1967,15 @@ export class Tools {
       return;
     }
     if (this.tool === 'plant') {
-      const plan = w.foliagePlan(p, this.brush, this.foliage);
-      this.marker(p, 0, 'error' in plan ? BAD : this.foliage === 'clear' ? 0xd9c58a : 0x6fbf4a, this.brush);
+      const plan = w.foliagePlan(p, this.brush, this.foliage, this.strength);
+      // (the shared world: red, too, over what someone else planted, which the server leaves as it is)
+      const theirs = this.sculptBatch && !!w.plots && plantBlocked(w, p, this.brush, w.plots.me);
+      this.marker(p, 0, 'error' in plan || theirs ? BAD : this.foliage === 'clear' ? 0xd9c58a : 0x6fbf4a, this.brush);
       return;
     }
     if (isBrush(this.tool)) {
       const level = this.tool === 'flatten' ? 'flat' : this.tool === 'smooth' ? 'smooth' : null;
-      const plan = level ? w.levelPlan(p, this.brush, level, this.lastStamp ? this.levelTo : hillHeight(p.x, p.y)) : isHillTool(this.tool) ? w.hillPlan(p, this.brush, this.tool === 'raise') : w.terraformPlan(p, this.brush, this.tool === 'fill');
+      const plan = level ? w.levelPlan(p, this.brush, level, this.lastStamp ? this.levelTo : hillHeight(p.x, p.y), this.strength) : isHillTool(this.tool) ? w.hillPlan(p, this.brush, this.tool === 'raise', this.strength) : w.terraformPlan(p, this.brush, this.tool === 'fill');
       // (the shared world: red, too, over someone else's work, which the server leaves as it is)
       const theirs = this.sculptBatch && !!w.plots && sculptBlocked(w, p, this.brush, w.plots.me);
       this.marker(p, 0, 'error' in plan || theirs ? BAD : this.tool === 'fill' || this.tool === 'raise' ? 0xd9c58a : GOOD, this.brush);
@@ -2192,13 +2227,17 @@ export class Tools {
       return d ? `Paint ${d.name} · ${this.brush * 2} m brush · drag to keep going` : `Rub districts out · ${this.brush * 2} m brush`;
     }
     if (this.tool === 'plant' && this.mouse) {
-      const plan = this.world.foliagePlan(this.mouse, this.brush, this.foliage);
+      const plan = this.world.foliagePlan(this.mouse, this.brush, this.foliage, this.strength);
       const what = this.foliage === 'clear' ? 'Clear trees' : `Plant ${FOLIAGE_KINDS.find((f) => f.id === this.foliage)?.name.toLowerCase()}`;
       return 'error' in plan ? plan.error : `${what}, ${this.brush * 2} m across · $${fmt(plan.cost)} · drag to keep going ([ and ] for size)`;
     }
+    if ((this.tool === 'flatten' || this.tool === 'smooth') && this.mouse) {
+      const flat = this.tool === 'flatten', plan = this.world.levelPlan(this.mouse, this.brush, flat ? 'flat' : 'smooth', this.lastStamp ? this.levelTo : hillHeight(this.mouse.x, this.mouse.y), this.strength);
+      return 'error' in plan ? plan.error : `${flat ? 'Flatten' : 'Smooth'} the ground, ${this.brush * 2} m across · $${fmt(plan.cost)} · drag to keep going`;
+    }
     if (isHillTool(this.tool) && this.mouse) {
-      const plan = this.world.hillPlan(this.mouse, this.brush, this.tool === 'raise');
-      return 'error' in plan ? plan.error : `${this.tool === 'raise' ? 'Raise' : 'Lower'} the ground ${HILLS.step} m, ${this.brush * 2} m across · $${fmt(plan.cost)} · click again for more`;
+      const plan = this.world.hillPlan(this.mouse, this.brush, this.tool === 'raise', this.strength);
+      return 'error' in plan ? plan.error : `${this.tool === 'raise' ? 'Raise' : 'Lower'} the ground ${HILLS.step * this.strength} m, ${this.brush * 2} m across · $${fmt(plan.cost)} · click again for more`;
     }
     if (isBrush(this.tool) && this.mouse) {
       const plan = this.world.terraformPlan(this.mouse, this.brush, this.tool === 'fill');

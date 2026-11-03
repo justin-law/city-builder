@@ -10,7 +10,8 @@ import { shadowOf } from './shadows';
 import { toonMaterial } from './toon';
 import { isUrbanCell } from './urban';
 import { isBeach, waterDepth } from '../world/water';
-import { foliageStamps, foliageVersion, type FoliageKind } from '../world/foliage';
+import { foliageStamps, foliageVersion, type FoliageKind, type FoliageStamp } from '../world/foliage';
+import { BRUSH_STRENGTHS, strengthOf } from '../world/brush';
 import { hillHeight } from '../world/hills';
 import { TUNNEL_RAMP } from '../net/bridges';
 
@@ -162,6 +163,14 @@ function smallPlants(): THREE.BufferGeometry[] {
   ];
 }
 
+/** A bush or a flower bed on Low graphics, up close: one shape, eight triangles (the instance's colour tells them apart). */
+function lowPlant(): THREE.BufferGeometry {
+  return treeGeometry((leaf) => {
+    const g = new THREE.OctahedronGeometry(1.2, 0).scale(1, 0.6, 1).translate(0, 0.5, 0).attributes.position;
+    for (let i = 0; i < g.count; i += 3) leaf([g.getX(i), g.getY(i), g.getZ(i)], [g.getX(i + 1), g.getY(i + 1), g.getZ(i + 1)], [g.getX(i + 2), g.getY(i + 2), g.getZ(i + 2)], 1);
+  });
+}
+
 /** Any tree from far away: one shape, about a dozen triangles. */
 function simpleTree(): THREE.BufferGeometry {
   return treeGeometry((leaf, bark) => {
@@ -180,6 +189,23 @@ const SHRUBS = ['#3f7d2c', '#4a8a32', '#356b27', '#5b9a3a'].map((c) => new THREE
 const BLOOMS = ['#f2c94c', '#e86a8f', '#b07ad9', '#f4f2ec', '#f08a4b', '#e94f4f'].map((c) => new THREE.Color(c));
 /** Planted foliage: how many spots a 7 m cell has for each kind, and the chance each takes a plant. */
 const PLANTED: Record<FoliageKind, { p: number; per: number }> = { woods: { p: 0.8, per: 1 }, pines: { p: 0.85, per: 1 }, bushes: { p: 0.75, per: 3 }, flowers: { p: 0.9, per: 4 } };
+const PLANT_KINDS = Object.keys(PLANTED) as FoliageKind[];
+/** What a cell holds, as one number: the kind, and which step of brush.ts it was planted at. */
+const cellCode = (s: FoliageStamp) => PLANT_KINDS.indexOf(s.kind as FoliageKind) * BRUSH_STRENGTHS.length + BRUSH_STRENGTHS.findIndex((b) => b.k === strengthOf(s.d));
+/** How long replanting the tiles under a brush waits after the last time, in ms: a stroke's dabs come in runs, and each tile takes a moment. */
+const REPLANT_GAP = 120;
+/** How many tiles are replanted in one frame. */
+const REPLANT_TILES = 2;
+
+/** What the player planted in one 500 m square: one mesh per shape, and its shadow. */
+interface PlantedTile {
+  /** Hash of the plants standing when the meshes were last built. */
+  sig: number;
+  near: THREE.InstancedMesh[]; nearShadows: THREE.Mesh[];
+  far: THREE.InstancedMesh | null; farShadow: THREE.Mesh | null;
+  /** The bushes and flowers on Low graphics, up close (near isn't drawn there). */
+  low: THREE.InstancedMesh | null;
+}
 
 /** One 500 m square of scenery. */
 interface Tile {
@@ -204,11 +230,20 @@ export class Trees {
   private full = fullTrees();
   private small = smallPlants();
   private simple = simpleTree();
+  private lowSmall = lowPlant();
   /**
-   * What the player planted (see world/foliage.ts): in each tile, one mesh per shape, and its shadow; rebuilt when it or
-   * the ground changes. (By tile so that only what is on screen is drawn: Manhattan's parks are forty thousand trees.)
+   * What the player planted (see world/foliage.ts), by tile: so that only what is on screen is drawn (Manhattan's parks
+   * are forty thousand trees), and a brush only replants the tiles under it.
    */
-  private planted: { near: THREE.InstancedMesh[]; nearShadows: THREE.Mesh[]; far: THREE.InstancedMesh[]; farShadows: THREE.Mesh[] } = { near: [], nearShadows: [], far: [], farShadows: [] };
+  private planted = new Map<number, PlantedTile>();
+  /** The brush stamps, cell by cell and by tile: what the last one over each 7 m cell planted (see cellCode). */
+  private plantedCells = new Map<number, Map<number, number>>();
+  /** The stamps worked in so far, and how many: new ones can be added to what is there, unless one has gone. */
+  private seen = new WeakSet<object>();
+  private seenCount = 0;
+  /** Tiles under a brush, waiting to be replanted (frame), and when that last happened. */
+  private dirty = new Set<number>();
+  private replantedAt = 0;
   /** Where a road, lot or paving is (planted foliage keeps off it; the wild trees keep off bare ground as well). Roads and lots are marked apart, each when it changes. */
   private roadMask = new CountMask();
   /** The discs each road (and the highways' turnarounds, together) marked in roadMask, by a key that changes with its shape. */
@@ -226,6 +261,7 @@ export class Trees {
   private near = new THREE.Group();
   private nearShadows = new THREE.Group();
   private creeks = new THREE.Group();
+  private lowSmallGroup = new THREE.Group();
   private tiles: (Tile | undefined)[] = new Array(TN * TN);
   private key = '';
   private urban: Set<number> | undefined;
@@ -246,11 +282,13 @@ export class Trees {
     this.key = '';
     this.keys = { roads: '', lots: '', cleared: '' };
     this.net = null;
-    this.stampCells = null;
+    for (const tile of this.planted.keys()) this.dropPlanted(tile);
+    this.plantedCells.clear(); this.dirty.clear();
+    this.seen = new WeakSet(); this.seenCount = 0;
   }
 
   constructor() {
-    this.group.add(this.far, this.near, this.creeks);
+    this.group.add(this.far, this.near, this.creeks, this.lowSmallGroup);
     this.shadows.add(this.farShadows, this.nearShadows);
   }
 
@@ -372,21 +410,48 @@ export class Trees {
       for (let j = Math.max(0, j0); j <= Math.min(N - 1, j1); j++) for (let i = Math.max(0, i0); i <= Math.min(N - 1, i1); i++) into.set(i, j);
     };
     const keys = { roads: `${net.version}`, lots: `${buildingVersion}:${buildings.size}`, cleared: `${terrain.length}:${foliageVersion}` };
-    if (keys.roads !== this.keys.roads || net !== this.net) this.markRoads(net);
+    const roadsMoved = keys.roads !== this.keys.roads || net !== this.net, lotsMoved = keys.lots !== this.keys.lots, urbanMoved = urban !== this.urban;
+    if (roadsMoved) this.markRoads(net);
     this.net = net;
-    if (keys.lots !== this.keys.lots) { this.lotMask.clear(); this.markLots(buildings, mark); }
+    if (lotsMoved) { this.lotMask.clear(); this.markLots(buildings, mark); }
     into = this.cleared;
-    if (keys.cleared !== this.keys.cleared) {
+    // Most changes here are a brush's dabs: stamps added to the lists. Only the tiles under them change.
+    const fresh = keys.cleared !== this.keys.cleared ? this.newStamps(terrain) : { ground: [], plants: [] };
+    if (!fresh) {
       this.cleared.clear();
-      // Dug or filled ground is bare: no woods in a new pond, none yet on new land. Where the player cleared or planted,
-      // the wild trees give way (to bare ground, or to what was planted: see plant()).
-      for (const s of terrain) mark(s.x, s.y, s.r + 6);
-      for (const s of foliageStamps()) mark(s.x, s.y, s.r);
+      this.plantedCells.clear();
+      this.seen = new WeakSet(); this.seenCount = 0;
     }
+    // Dug or filled ground is bare: no woods in a new pond, none yet on new land. Where the player cleared or planted,
+    // the wild trees give way (to bare ground, or to what was planted: see plant()).
+    const ground = fresh ? fresh.ground : terrain, plants = fresh ? fresh.plants : foliageStamps();
+    for (const s of ground) { mark(s.x, s.y, s.r + 6); this.seen.add(s); this.touch(s, s.r + 6); }
+    for (const s of plants) { mark(s.x, s.y, s.r); this.seen.add(s); this.rasterize(s); this.touch(s, s.r); }
+    this.seenCount = terrain.length + foliageStamps().length;
     this.keys = keys;
     this.urban = urban;
+    if (fresh && !roadsMoved && !lotsMoved && !urbanMoved) return; // (frame replants them)
+    const force = !fresh || fresh.ground.length + fresh.plants.length > 0;
+    this.dirty.clear();
     for (const t of this.tiles) if (t) this.refresh(t);
-    this.plant();
+    for (const tile of new Set([...this.planted.keys(), ...this.plantedCells.keys()])) this.plantTile(tile, force);
+  }
+
+  /** The stamps not yet worked in, or null if any that was has gone (a stroke undone, another world): then start again. */
+  private newStamps(terrain: readonly { x: number; y: number; r: number }[]): { ground: { x: number; y: number; r: number }[]; plants: FoliageStamp[] } | null {
+    const ground: { x: number; y: number; r: number }[] = [], plants: FoliageStamp[] = [];
+    let kept = 0;
+    for (const s of terrain) if (this.seen.has(s)) kept++; else ground.push(s);
+    for (const s of foliageStamps()) if (this.seen.has(s)) kept++; else plants.push(s);
+    return kept === this.seenCount ? { ground, plants } : null;
+  }
+
+  /** Note the tiles a disc reaches as waiting to be replanted. */
+  private touch(s: { x: number; y: number }, r: number): void {
+    const pad = r + CELL * 2;
+    const tx0 = Math.max(0, Math.floor((s.x - pad + MAP_HALF) / TILE)), tx1 = Math.min(TN - 1, Math.floor((s.x + pad + MAP_HALF) / TILE));
+    const ty0 = Math.max(0, Math.floor((s.y - pad + MAP_HALF) / TILE)), ty1 = Math.min(TN - 1, Math.floor((s.y + pad + MAP_HALF) / TILE));
+    for (let ty = ty0; ty <= ty1; ty++) for (let tx = tx0; tx <= tx1; tx++) this.dirty.add(ty * TN + tx);
   }
 
   /** Bring roadMask in line with the roads: take off the roads that are gone or have changed, mark the new ones. */
@@ -436,73 +501,104 @@ export class Trees {
   }
 
   /**
-   * Draw what the player planted. Each 7 m cell takes the kind of the last brush stamp over it (a clearing stamp
-   * empties it); its plants stand on jittered spots, kept off roads, lots, paving and water, and up on any hill.
+   * Draw what the player planted in one tile. Each 7 m cell takes the kind of the last brush stamp over it (a clearing
+   * stamp empties it); its plants stand on jittered spots, kept off roads, lots, paving and water, and up on any hill.
+   * Planted thinner, a cell takes fewer of the same spots, so going over it again more thickly only adds to them.
+   * Left alone if the same plants stand there, unless `force` (the ground under them may have moved).
    */
-  private plant(): void {
-    if (this.stampCells?.version !== foliageVersion) this.stampCells = { version: foliageVersion, cells: this.rasterize() };
-    const cells = this.stampCells.cells;
-    const shapes = [...this.full, ...this.small]; // 0-2 trees (see fullTrees), 3 bush, 4 flowers
-    const byTile = new Map<number, number[][]>();
-    const mat: number[] = [], col: number[] = [];
-    const m = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), sc = new THREE.Vector3(), pos = new THREE.Vector3();
-    for (const [c, kind] of cells) {
+  private plantTile(tile: number, force: boolean): void {
+    const cells = this.plantedCells.get(tile);
+    const spots: number[] = []; // cell, plant in the cell, code, x, y
+    let sig = 19;
+    if (cells) for (const [c, code] of cells) {
       if (this.builtAt(c)) continue;
-      const i = c % N, j = Math.floor(c / N), rule = PLANTED[kind];
+      const i = c % N, j = Math.floor(c / N), rule = PLANTED[PLANT_KINDS[Math.floor(code / BRUSH_STRENGTHS.length)]], d = BRUSH_STRENGTHS[code % BRUSH_STRENGTHS.length].k;
       for (let k = 0; k < rule.per; k++) {
-        if (hash(i, j, 20 + k) > rule.p) continue;
+        if (hash(i, j, 20 + k) > rule.p * d) continue;
         const x = -MAP_HALF + (i + 0.1 + 0.8 * hash(i, j, 30 + k)) * CELL, y = -MAP_HALF + (j + 0.1 + 0.8 * hash(i, j, 40 + k)) * CELL;
         if (waterDepth(x, y) > -3) continue;
         if (this.urban && isUrbanCell(this.urban, x, y)) continue;
-        const h = hash(i, j, 50 + k);
-        const shape = kind === 'pines' ? 1 : kind === 'woods' ? (h < 0.35 ? 2 : 0) : kind === 'bushes' ? 3 : 4;
-        const s = kind === 'bushes' || kind === 'flowers' ? 0.8 + hash(i, j, 60 + k) * 0.5 : 0.8 + hash(i, j, 60 + k) * 0.55;
-        q.setFromAxisAngle(up, hash(i, j, 70 + k) * Math.PI * 2);
-        m.compose(pos.set(x, hillHeight(x, y), -y), q, sc.set(s, s * (0.9 + hash(i, j, 80 + k) * 0.3), s));
-        const pal = kind === 'flowers' ? BLOOMS : kind === 'bushes' ? SHRUBS : kind === 'woods' && h > 0.9 ? AUTUMN : GREENS;
-        const tint = pal[Math.floor(hash(i, j, 90 + k) * pal.length)];
-        const tile = Math.floor((y + MAP_HALF) / TILE) * TN + Math.floor((x + MAP_HALF) / TILE);
-        let by = byTile.get(tile);
-        if (!by) byTile.set(tile, (by = shapes.map(() => [])));
-        by[shape].push(mat.length / 16);
-        mat.push(...m.elements); col.push(tint.r, tint.g, tint.b);
+        spots.push(c, k, code, x, y);
+        sig = (Math.imul(sig, 31) + c * 5 + k + code * 7) | 0;
       }
     }
-    const p = this.planted;
-    for (const x of p.near) { this.near.remove(x); x.dispose(); }
-    for (const x of p.nearShadows) this.nearShadows.remove(x);
-    for (const x of p.far) { this.far.remove(x); x.dispose(); }
-    for (const x of p.farShadows) this.farShadows.remove(x);
-    this.planted = { near: [], nearShadows: [], far: [], farShadows: [] };
-    if (!mat.length) return;
-    const all = { mat: Float32Array.from(mat), col: Float32Array.from(col) } as Tile;
-    for (const by of byTile.values()) {
-      by.forEach((list, k) => {
-        if (!list.length) return;
-        const [mesh, shadow] = this.instanced(shapes[k], all, list);
-        this.planted.near.push(mesh); this.planted.nearShadows.push(shadow);
-      });
-      // From further off, the trees as one shape (bushes and flowers are too small to see).
-      const trees = [...by[0], ...by[1], ...by[2]];
-      if (trees.length) { const [mesh, shadow] = this.instanced(this.simple, all, trees); this.planted.far.push(mesh); this.planted.farShadows.push(shadow); }
+    if (!force && this.planted.get(tile)?.sig === sig) return;
+    this.dropPlanted(tile);
+    if (!spots.length) return;
+    const shapes = [...this.full, ...this.small]; // 0-2 trees (see fullTrees), 3 bush, 4 flowers
+    const by: number[][] = shapes.map(() => []), low: number[] = [];
+    const n = spots.length / 5, mat = new Float32Array(n * 16), col = new Float32Array(n * 3);
+    const m = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), sc = new THREE.Vector3(), pos = new THREE.Vector3();
+    for (let a = 0; a < n; a++) {
+      const c = spots[a * 5], k = spots[a * 5 + 1], kind = PLANT_KINDS[Math.floor(spots[a * 5 + 2] / BRUSH_STRENGTHS.length)], x = spots[a * 5 + 3], y = spots[a * 5 + 4];
+      const i = c % N, j = Math.floor(c / N), h = hash(i, j, 50 + k), small = kind === 'bushes' || kind === 'flowers';
+      const shape = kind === 'pines' ? 1 : kind === 'woods' ? (h < 0.35 ? 2 : 0) : kind === 'bushes' ? 3 : 4;
+      const s = small ? 0.8 + hash(i, j, 60 + k) * 0.5 : 0.8 + hash(i, j, 60 + k) * 0.55;
+      q.setFromAxisAngle(up, hash(i, j, 70 + k) * Math.PI * 2);
+      m.compose(pos.set(x, hillHeight(x, y), -y), q, sc.set(s, s * (0.9 + hash(i, j, 80 + k) * 0.3), s));
+      const pal = kind === 'flowers' ? BLOOMS : kind === 'bushes' ? SHRUBS : kind === 'woods' && h > 0.9 ? AUTUMN : GREENS;
+      const tint = pal[Math.floor(hash(i, j, 90 + k) * pal.length)];
+      mat.set(m.elements, a * 16);
+      col[a * 3] = tint.r; col[a * 3 + 1] = tint.g; col[a * 3 + 2] = tint.b;
+      by[shape].push(a);
+      if (small && k === 0) low.push(a); // (one to a cell: phones draw a good deal fewer of them)
     }
-    if (this.planted.near.length) { this.near.add(...this.planted.near); this.nearShadows.add(...this.planted.nearShadows); }
-    if (this.planted.far.length) { this.far.add(...this.planted.far); this.farShadows.add(...this.planted.farShadows); }
+    const all = { mat, col } as Tile;
+    const out: PlantedTile = { sig, near: [], nearShadows: [], far: null, farShadow: null, low: null };
+    by.forEach((list, k) => {
+      if (!list.length) return;
+      const [mesh, shadow] = this.instanced(shapes[k], all, list);
+      out.near.push(mesh); out.nearShadows.push(shadow);
+    });
+    // From further off, the trees as one shape (bushes and flowers are too small to see).
+    const trees = [...by[0], ...by[1], ...by[2]];
+    if (trees.length) [out.far, out.farShadow] = this.instanced(this.simple, all, trees);
+    if (low.length) { [out.low] = this.instanced(this.lowSmall, all, low); this.lowSmallGroup.add(out.low); }
+    if (out.near.length) { this.near.add(...out.near); this.nearShadows.add(...out.nearShadows); }
+    if (out.far) { this.far.add(out.far); this.farShadows.add(out.farShadow!); }
+    this.planted.set(tile, out);
   }
 
-  /** The brush stamps, cell by cell: the kind of the last one over each 7 m cell (kept until the foliage changes). */
-  private stampCells: { version: number; cells: Map<number, FoliageKind> } | null = null;
-  private rasterize(): Map<number, FoliageKind> {
-    const cells = new Map<number, FoliageKind>();
-    for (const s of foliageStamps()) {
-      const i0 = Math.max(0, Math.floor((s.x - s.r + MAP_HALF) / CELL)), i1 = Math.min(N - 1, Math.floor((s.x + s.r + MAP_HALF) / CELL));
-      const j0 = Math.max(0, Math.floor((s.y - s.r + MAP_HALF) / CELL)), j1 = Math.min(N - 1, Math.floor((s.y + s.r + MAP_HALF) / CELL));
-      for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
-        if (Math.hypot(-MAP_HALF + (i + 0.5) * CELL - s.x, -MAP_HALF + (j + 0.5) * CELL - s.y) > s.r) continue;
-        if (s.kind === 'clear') cells.delete(j * N + i); else cells.set(j * N + i, s.kind);
-      }
+  /** Take a tile's planted meshes away. */
+  private dropPlanted(tile: number): void {
+    const p = this.planted.get(tile);
+    if (!p) return;
+    for (const x of p.near) { this.near.remove(x); x.dispose(); }
+    for (const x of p.nearShadows) this.nearShadows.remove(x);
+    if (p.far) { this.far.remove(p.far); p.far.dispose(); }
+    if (p.farShadow) this.farShadows.remove(p.farShadow);
+    if (p.low) { this.lowSmallGroup.remove(p.low); p.low.dispose(); }
+    this.planted.delete(tile);
+  }
+
+  /** One brush stamp, into the cells: the last one over a cell decides what it holds. */
+  private rasterize(s: FoliageStamp): void {
+    const code = s.kind === 'clear' ? -1 : cellCode(s);
+    const i0 = Math.max(0, Math.floor((s.x - s.r + MAP_HALF) / CELL)), i1 = Math.min(N - 1, Math.floor((s.x + s.r + MAP_HALF) / CELL));
+    const j0 = Math.max(0, Math.floor((s.y - s.r + MAP_HALF) / CELL)), j1 = Math.min(N - 1, Math.floor((s.y + s.r + MAP_HALF) / CELL));
+    for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+      if (Math.hypot(-MAP_HALF + (i + 0.5) * CELL - s.x, -MAP_HALF + (j + 0.5) * CELL - s.y) > s.r) continue;
+      const tile = Math.min(TN - 1, Math.floor(((j + 0.5) * CELL) / TILE)) * TN + Math.min(TN - 1, Math.floor(((i + 0.5) * CELL) / TILE));
+      let cells = this.plantedCells.get(tile);
+      if (code < 0) { cells?.delete(j * N + i); continue; }
+      if (!cells) this.plantedCells.set(tile, (cells = new Map()));
+      cells.set(j * N + i, code);
     }
-    return cells;
+  }
+
+  /** Replant tiles a brush has been over: a couple a frame, and not every frame of a stroke. */
+  private replant(all: boolean, now: number): boolean {
+    if (!this.dirty.size || (!all && now - this.replantedAt < REPLANT_GAP)) return false;
+    this.replantedAt = now;
+    let budget = all ? Infinity : REPLANT_TILES;
+    for (const tile of this.dirty) {
+      if (budget-- <= 0) break;
+      this.dirty.delete(tile);
+      const t = this.tiles[tile];
+      if (t) this.refresh(t);
+      this.plantTile(tile, true);
+    }
+    return true;
   }
 
   /**
@@ -516,8 +612,11 @@ export class Trees {
   frame(view: { metresPerPixel: number; groundBounds(): { x0: number; x1: number; y0: number; y1: number } }, all = false): boolean {
     const mpp = view.metresPerPixel;
     const near = mpp < NEAR && !this.cheap, shown = mpp < HIDE, shade = mpp < HIDE_SHADOWS;
-    let changed = this.near.visible !== near || this.far.visible !== (shown && !near) || this.farShadows.visible !== (shade && !near);
+    const lowSmall = mpp < NEAR && this.cheap;
+    let changed = this.near.visible !== near || this.far.visible !== (shown && !near) || this.farShadows.visible !== (shade && !near) || this.lowSmallGroup.visible !== lowSmall;
+    if (this.replant(all, performance.now())) changed = true;
     this.near.visible = this.nearShadows.visible = near;
+    this.lowSmallGroup.visible = lowSmall;
     this.far.visible = shown && !near;
     this.farShadows.visible = shade && !near;
     this.creeks.visible = shown;

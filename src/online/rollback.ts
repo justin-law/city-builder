@@ -1,6 +1,7 @@
 import { cubicLength, type V2 } from '../net/geometry';
 import type { RSeg } from '../net/network';
 import { centreOf } from '../world/buildings';
+import { foliageStamps, setFoliage } from '../world/foliage';
 import type { World } from '../world/world';
 import { setZone } from '../world/zoning';
 
@@ -8,21 +9,21 @@ import { setZone } from '../world/zoning';
  * Cleaning up the shared world. Nobody there may change what someone else made (shared.ts), so whatever a
  * vandal did is all their own work, marked with their id and the time: taking it away puts the place back.
  *
- * - `undoPlayer`: everything one account ever made goes (roads, buildings placed, zoning, bus routes), and the
+ * - `undoPlayer`: everything one account ever made goes (roads, buildings placed, zoning, bus routes, planting), and the
  *   buildings the city grew along their roads.
  * - `rollbackArea`: everything made in a box since a time goes, by whoever made it.
  *
  * Roads from before the shared world (no `made`) are never touched by an area rollback; `undoPlayer` takes the
  * roads its owner built in the plot days too.
  */
-export interface Cleanup { roads: number; buildings: number; zones: number; routes: number }
+export interface Cleanup { roads: number; buildings: number; zones: number; routes: number; plants: number }
 
 export interface Box { x0: number; y0: number; x1: number; y1: number }
 const inBox = (b: Box, p: V2) => p.x >= b.x0 && p.x <= b.x1 && p.y >= b.y0 && p.y <= b.y1;
 
 /** Take away what matches: roads, then what stood along them, then hand-placed buildings and zoning. */
 function sweep(w: World, road: (id: number) => boolean, building: (id: number) => boolean, zone: (by: [string, number], at: V2) => boolean, route: (owner: string | undefined, at: V2) => boolean, area?: Box): Cleanup {
-  const out: Cleanup = { roads: 0, buildings: 0, zones: 0, routes: 0 };
+  const out: Cleanup = { roads: 0, buildings: 0, zones: 0, routes: 0, plants: 0 };
   const net = w.net;
   const gone = new Set<number>();
   for (const s of [...net.segs.values()]) if (road(s.id)) { gone.add(s.id); net.removeSeg(s.id); out.roads++; }
@@ -51,11 +52,14 @@ function sweep(w: World, road: (id: number) => boolean, building: (id: number) =
 
 /** Everything one player made. */
 export function undoPlayer(w: World, who: string): Cleanup {
-  return sweep(w,
+  const was = foliageStamps().length;
+  setFoliage(foliageStamps().filter((s) => s.by !== who));
+  const out = sweep(w,
     (id) => w.net.segs.get(id)?.owner === who,
     (id) => w.buildings.get(id)?.owner === who,
     (by) => by[0] === who,
     (owner) => owner === who);
+  return { ...out, plants: was - foliageStamps().length };
 }
 
 /** Everything made inside the box since `since` (ms since 1970), by anyone. */
