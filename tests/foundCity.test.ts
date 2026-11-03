@@ -170,7 +170,7 @@ describe('founding a city from the real place', () => {
     expect(fs.existsSync(path.join(d, 'terrain-cache/ne/ne_10m_land.geojson'))).toBe(false); // (nothing bad kept)
 
     // A server starts with no network, and both cities come up.
-    const front = await startFront({ port: 0, dataDir: d, energy: new Energy(true), shutdownMs: 15000 });
+    const front = await startFront({ port: 0, dataDir: d, energy: new Energy(true), shutdownMs: 15000, awake: true });
     for (const id of [other.entry.id, e.id]) { const s = front.shards.get(id)!; while (s.state === 'loading') await new Promise((w) => setTimeout(w, 50)); expect(s.state).toBe('ready'); }
     await front.shutdown();
 

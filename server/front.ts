@@ -5,6 +5,7 @@
  *
  * A browser picks its city with ?shard=<id> on the WebSocket (no shard: the first city). The front checks who it is,
  * then relays between the socket and the city's thread. Commands stop here first, to pay for them.
+ * A city with nobody in it isn't running (shardPool.ts): joining wakes it.
  */
 import fs from 'node:fs';
 import http from 'node:http';
@@ -30,6 +31,8 @@ const DIST = path.resolve('dist');
 const SLOW_BYTES = 2e6;
 /** How long the cities get to save when the server is stopped. */
 const SHUTDOWN_MS = 25_000;
+/** How long a city runs on with nobody in it. */
+const IDLE_MS = 5 * 60_000;
 
 interface Conn { num: number; ws: WebSocket; shard: Shard; id: string; guest: boolean; energySent: string; slow: boolean }
 
@@ -39,6 +42,10 @@ export interface FrontOptions {
   dataDir: string;
   energy?: Energy;
   shutdownMs?: number;
+  /** How long a city runs on with nobody in it (5 minutes). */
+  idleMs?: number;
+  /** Start every city now, not when someone first joins (for tests). */
+  awake?: boolean;
 }
 export interface Front {
   port: number;
@@ -95,7 +102,7 @@ export async function startFront(o: FrontOptions): Promise<Front> {
       for (const c of conns.values()) if (c.id === id) sendEnergy(c);
     },
     lost(s) { for (const c of conns.values()) if (c.shard === s) c.ws.close(); },
-  })] as const));
+  }, o.awake)] as const));
   /** The city an address names by ?shard=, or the first. */
   const shardOf = (url: URL) => shards.get(url.searchParams.get('shard') ?? registry.first!.id);
   const toAll = (m: ToWorker) => { for (const s of shards.values()) s.post(m); };
@@ -107,6 +114,15 @@ export async function startFront(o: FrontOptions): Promise<Front> {
     setInterval(() => { for (const c of conns.values()) if (c.shard.state === 'ready') sendEnergy(c); }, 1000),
     // A quiet connection (a tab in the background) is kept open with a ping, or the host's proxy would drop it.
     setInterval(() => { for (const c of conns.values()) if (c.ws.readyState === c.ws.OPEN) c.ws.ping(); }, 25_000),
+    // A city nobody has wanted for a while saves and stops.
+    setInterval(() => {
+      for (const s of shards.values()) {
+        if (s.state !== 'ready' || Date.now() - s.lastWanted < (o.idleMs ?? IDLE_MS)) continue;
+        let anyone = false;
+        for (const c of conns.values()) if (c.shard === s) { anyone = true; break; }
+        if (!anyone) void s.sleep(o.shutdownMs ?? SHUTDOWN_MS);
+      }
+    }, Math.min(30_000, Math.max(100, (o.idleMs ?? IDLE_MS) / 4))),
     // A player's line has caught up: their vehicles can go again.
     setInterval(() => { for (const c of conns.values()) if (c.slow && c.ws.bufferedAmount <= SLOW_BYTES) { c.slow = false; c.shard.post({ t: 'slow', conn: c.num, slow: false }); } }, 250),
   ];
@@ -190,14 +206,14 @@ export async function startFront(o: FrontOptions): Promise<Front> {
   };
 
   /**
-   * GET /health: 503 until every city has come up or given up, as a server used to be silent until its world had loaded
-   * (a host's health check waits for this), and when none is up. The figures are one city's: ?shard=, or the first.
+   * GET /health: 503 only when every city has failed, as cities are asleep until someone wants them. The figures are one
+   * city's (?shard=, or the first), if it is running.
    */
   async function health(url: URL, res: http.ServerResponse): Promise<void> {
     const list = [...shards.values()], count = (s: Shard) => { let n = 0; for (const c of conns.values()) if (c.shard === s) n++; return n; };
     const s = shardOf(url);
     if (!s) { res.statusCode = 404; res.end('{}'); return; }
-    res.statusCode = list.some((c) => c.state === 'loading') || !list.some((c) => c.state === 'ready') ? 503 : 200;
+    res.statusCode = list.every((c) => c.state === 'down') ? 503 : 200;
     const figures = s.state === 'ready' ? await s.call<object>('health', undefined, 5000).catch(() => ({})) : {};
     res.end(JSON.stringify({ ...figures, players: conns.size, shards: list.map((c) => ({ id: c.id, name: c.entry.name, state: c.state, players: count(c) })) }));
   }
@@ -273,8 +289,9 @@ export async function startFront(o: FrontOptions): Promise<Front> {
     ws.on('error', (e) => { console.warn(`socket error: ${e.message}`); ws.terminate(); });
     const shard = shardOf(new URL(req.url ?? '/', 'http://x'));
     if (!shard) { raw(ws, { type: 'nocity' }); ws.close(); return; }
-    // (down, or the server is stopping: the browser tries again by itself)
-    if (stopping || shard.state === 'down' || shard.state === 'stopped') { ws.close(); return; }
+    // (down, just going to sleep, or the server is stopping: the browser tries again by itself)
+    if (stopping || shard.state === 'down' || shard.state === 'stopped' || shard.state === 'sleeping') { ws.close(); return; }
+    shard.wake();
     ws.on('message', (data) => {
       let m: ToServer;
       try { m = JSON.parse(String(data)) as ToServer; } catch { return; }
@@ -303,6 +320,7 @@ export async function startFront(o: FrontOptions): Promise<Front> {
     ws.on('close', () => {
       if (!c) return;
       conns.delete(c.num);
+      shard.lastWanted = Date.now();
       shard.post({ t: 'gone', conn: c.num });
     });
   });

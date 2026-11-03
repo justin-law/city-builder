@@ -80,7 +80,7 @@ describe('the shard host', () => {
   beforeAll(async () => {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'shards-'));
     seed(dir);
-    front = await startFront({ port: 0, dataDir: dir, energy: new Energy(false), shutdownMs: 15000 });
+    front = await startFront({ port: 0, dataDir: dir, energy: new Energy(false), shutdownMs: 15000, awake: true });
     api = `http://127.0.0.1:${front.port}`;
     await ready();
     ({ token } = await guest());
@@ -221,7 +221,7 @@ describe('stopping and starting again', () => {
   it('saves every city on the way out, and each comes back with what was built', async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'shards-stop-'));
     seed(dir);
-    let front = await startFront({ port: 0, dataDir: dir, energy: new Energy(true), shutdownMs: 15000 });
+    let front = await startFront({ port: 0, dataDir: dir, energy: new Energy(true), shutdownMs: 15000, awake: true });
     const api = () => `http://127.0.0.1:${front.port}`;
     const g = (await (await fetch(`${api()}/api/guest`, { method: 'POST', body: '{}' })).json()) as { token: string };
     const a = new Browser(front.port, g.token, 'aville'), b = new Browser(front.port, g.token, 'bburg');
@@ -256,7 +256,7 @@ describe('stopping and starting again', () => {
   it('starts a city\'s thread again when it stops, hanging up only on that city\'s players', async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'shards-restart-'));
     seed(dir);
-    const front = await startFront({ port: 0, dataDir: dir, energy: new Energy(true), shutdownMs: 15000 });
+    const front = await startFront({ port: 0, dataDir: dir, energy: new Energy(true), shutdownMs: 15000, awake: true });
     const api = `http://127.0.0.1:${front.port}`, shard = front.shards.get('aville')!;
     const g = (await (await fetch(`${api}/api/guest`, { method: 'POST', body: '{}' })).json()) as { token: string };
     const a = new Browser(front.port, g.token, 'aville'), b = new Browser(front.port, g.token, 'bburg');
@@ -281,11 +281,63 @@ describe('stopping and starting again', () => {
     fs.rmSync(dir, { recursive: true, force: true });
   }, 60000);
 
+  it('keeps a city asleep until someone joins, saves and stops it when they leave, and wakes it with what was built', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'shards-sleep-'));
+    seed(dir);
+    const front = await startFront({ port: 0, dataDir: dir, energy: new Energy(true), shutdownMs: 15000, idleMs: 300 });
+    const api = `http://127.0.0.1:${front.port}`, a = front.shards.get('aville')!, b = front.shards.get('bburg')!;
+    const until = async (f: () => boolean) => { const t = Date.now(); while (!f()) { if (Date.now() - t > 30000) throw new Error('timed out'); await new Promise((r) => setTimeout(r, 25)); } };
+    expect([a.state, b.state]).toEqual(['asleep', 'asleep']);
+    expect((await fetch(`${api}/health`)).status).toBe(200);
+    const g = (await (await fetch(`${api}/api/guest`, { method: 'POST', body: '{}' })).json()) as { token: string };
+
+    const one = new Browser(front.port, g.token, 'aville');
+    await one.wait('world');
+    expect(a.state).toBe('ready');
+    expect(b.state).toBe('asleep'); // (the other stays out of it)
+    expect((await one.command(road(300, 300))).ok).toBe(true);
+    // Someone is there: it stays up however long the wait.
+    await new Promise((r) => setTimeout(r, 1000));
+    expect(a.state).toBe('ready');
+    one.ws.terminate();
+    await until(() => a.state === 'asleep');
+    expect(fs.existsSync(path.join(dir, savePath('aville')))).toBe(true);
+
+    // Back again, with the road.
+    const two = new Browser(front.port, g.token, 'aville');
+    await two.wait('world');
+    two.send({ type: 'place', x: 390, y: 300 });
+    expect((await two.wait('place')).info.kind).toBe('road');
+    two.ws.terminate();
+    await until(() => a.state === 'asleep');
+
+    // City Hall wakes a city it asks about, and it goes back to sleep.
+    const s = (await (await fetch(`${api}/api/admin/state?shard=aville`)).json()) as { city: string };
+    expect(s.city).toBe('aville');
+    await until(() => a.state === 'asleep');
+    expect(await front.shutdown()).toEqual([]);
+    fs.rmSync(dir, { recursive: true, force: true });
+  }, 90000);
+
+  it('saves a city still running when the server stops, and doesn\'t mind one asleep', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'shards-sleep2-'));
+    seed(dir);
+    const front = await startFront({ port: 0, dataDir: dir, energy: new Energy(true), shutdownMs: 15000 });
+    const g = (await (await fetch(`http://127.0.0.1:${front.port}/api/guest`, { method: 'POST', body: '{}' })).json()) as { token: string };
+    const one = new Browser(front.port, g.token, 'aville');
+    await one.wait('world');
+    expect(await front.shutdown()).toEqual([]);
+    expect(fs.existsSync(path.join(dir, savePath('aville')))).toBe(true);
+    expect(fs.existsSync(path.join(dir, savePath('bburg')))).toBe(false);
+    one.ws.terminate();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }, 60000);
+
   it('lets a city that will not load stay down without taking the others with it', async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'shards-bad-'));
     seed(dir);
     fs.writeFileSync(path.join(dir, savePath('aville')), '{not json');
-    const front = await startFront({ port: 0, dataDir: dir, energy: new Energy(true), shutdownMs: 15000 });
+    const front = await startFront({ port: 0, dataDir: dir, energy: new Energy(true), shutdownMs: 15000, awake: true });
     const shard = front.shards.get('aville')!;
     while (shard.state === 'loading') await new Promise((r) => setTimeout(r, 50));
     expect(shard.state).toBe('down');

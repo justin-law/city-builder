@@ -28,7 +28,7 @@ serves the game itself, so that one address is all players need.
   simulation step, and what a tick costs (`tickMs` smoothed, `tickMaxMs` the
   worst in the last ten seconds, `sendMs` the part spent sending, `syncMs`
   the rebuild after edits), memory, and bytes sent to each player. It answers 503
-  until every city has come up or given up.
+  only when every city has failed: cities sleep until someone wants them.
 - `GET /debug` reports what the growth model sees in one city (`?shard=<id>`, or the
   first): demand, how much frontage is zoned and free per zone, building counts,
   utilities. No player ids.
@@ -79,7 +79,10 @@ thread each because the map, the water and the terraforming are module globals.
   growing pause). One whose world won't load stays down until the server restarts,
   and the file is left for a person to look at.
 - **Sizing** (measured 2026-11-03 on a copy of the live world): the front about 50 MB; an empty city about 45 MB and no CPU; a
-  city the size of today's New York about 550 MB and 30% of a core, running whether or not anyone is there.
+  city the size of today's New York about 550 MB and 30% of a core while it runs.
+- **Idle cities** (Justin, 2026-11-03): a city with nobody in it doesn't run, so it uses no memory or CPU, and its clock and growth
+  stop. It starts asleep, saves and stops 5 minutes after the last player leaves, and wakes when someone joins (New York takes about
+  10 seconds) or City Hall asks about it.
 - **Stopping** (SIGTERM, SIGINT): every city is told to save, and the front waits up to
   25 seconds for them all before it exits.
 - **From before cities:** a `DATA_DIR/region.json` becomes the first city on the first

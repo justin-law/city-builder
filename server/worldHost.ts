@@ -130,6 +130,8 @@ export function createWorldHost(o: HostOptions) {
   function readSaved(): Saved | null {
     if (!fs.existsSync(FILE)) return null;
     backups.take('start'); // before anything is changed or written: a bad deploy can always be rolled back
+    // (a city may sleep through any timer: one a day counts from when it wakes)
+    if (!backups.list().some((b) => b.kind === 'daily' && Date.now() - b.at < 24 * 3600 * 1000)) backups.take('daily');
     try {
       return JSON.parse(fs.readFileSync(FILE, 'utf8')) as Saved;
     } catch (e) {

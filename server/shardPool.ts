@@ -3,13 +3,16 @@
  * its own city down: its players are hung up on (their browsers try again by themselves) and the thread is started again
  * after a pause, unless its world never came up at all, which a restart would not mend (a save file that won't load is
  * left for a person to look at, and the other cities carry on).
+ *
+ * A city with nobody in it doesn't run: it starts asleep, and after a while with no players it saves and stops, its thread and
+ * all its memory gone, and its clock stopped. It wakes when someone joins, or when City Hall asks it something.
  */
 import { Worker } from 'node:worker_threads';
 import type { MapRecord } from '../src/world/maps';
 import type { ShardEntry } from './registry';
 import type { Call, FromWorker, People, ToWorker, WorkerStart } from './shardProtocol';
 
-export type ShardState = 'loading' | 'ready' | 'down' | 'stopped';
+export type ShardState = 'asleep' | 'loading' | 'ready' | 'sleeping' | 'down' | 'stopped';
 
 export interface ShardEvents {
   /** The accounts as they stand, for a thread starting. */
@@ -29,8 +32,11 @@ const RESTART_MS = 1000, RESTART_MAX = 60_000;
 const STABLE_MS = 10 * 60_000;
 
 export class Shard {
-  state: ShardState = 'loading';
+  state: ShardState = 'asleep';
+  /** When someone last wanted this city: a player leaving, or City Hall asking. */
+  lastWanted = Date.now();
   private worker!: Worker;
+  private sleeping?: Promise<boolean>;
   private nextCall = 1;
   private calls = new Map<number, { resolve(v: unknown): void; reject(e: Error): void; timer: ReturnType<typeof setTimeout> }>();
   private crashes = 0;
@@ -38,8 +44,28 @@ export class Shard {
   private restart?: ReturnType<typeof setTimeout>;
   private onSaved?: (ok: boolean) => void;
 
-  constructor(public entry: ShardEntry, private readonly dataDir: string, private readonly events: ShardEvents) {
-    this.start();
+  constructor(public entry: ShardEntry, private readonly dataDir: string, private readonly events: ShardEvents, awake = false) {
+    if (awake) this.start();
+  }
+
+  /** Someone wants this city: start it if it is asleep. */
+  wake(): void {
+    this.lastWanted = Date.now();
+    if (this.state === 'asleep') this.start();
+  }
+
+  /** Save and stop until someone wants it. Resolves with whether it said it had saved. */
+  sleep(ms: number): Promise<boolean> {
+    if (this.state !== 'ready') return Promise.resolve(true);
+    this.state = 'sleeping';
+    console.log(`City ${this.id} has nobody in it: saving, and stopping until someone comes.`);
+    this.sleeping = this.saveAndEnd(ms, true).then((saved) => {
+      if (!saved) console.error(`City ${this.id} did not say it had saved before stopping.`);
+      // (the server may have been stopped meanwhile)
+      if (this.state === 'sleeping') this.state = 'asleep';
+      return saved;
+    });
+    return this.sleeping;
   }
 
   get id(): string {
@@ -81,7 +107,7 @@ export class Shard {
   private onExit(code: number): void {
     for (const c of this.calls.values()) { clearTimeout(c.timer); c.reject(new Error(`City ${this.id} has stopped.`)); }
     this.calls.clear();
-    if (this.state === 'stopped') return;
+    if (this.state === 'stopped' || this.state === 'sleeping' || this.state === 'asleep') return;
     const cameUp = this.readyAt > 0, upFor = cameUp ? Date.now() - this.readyAt : 0;
     this.state = 'down';
     this.events.lost(this);
@@ -96,8 +122,9 @@ export class Shard {
     if (this.state === 'loading' || this.state === 'ready') this.worker.postMessage(m);
   }
 
-  /** Ask the world something. */
+  /** Ask the world something (waking it, if it is asleep). */
   call<T>(what: Call, arg?: unknown, ms = CALL_MS): Promise<T> {
+    this.wake();
     if (this.state !== 'loading' && this.state !== 'ready') return Promise.reject(new Error(`City ${this.id} is down.`));
     return new Promise((resolve, reject) => {
       const call = this.nextCall++;
@@ -110,12 +137,17 @@ export class Shard {
   /** Save and stop. Resolves with whether the world said it had saved (false: not within `ms`). */
   async stop(ms: number): Promise<boolean> {
     clearTimeout(this.restart);
-    if (this.state !== 'loading' && this.state !== 'ready') { this.state = 'stopped'; return true; } // (down: nothing in memory to save)
+    if (this.state === 'sleeping') { const saved = await this.sleeping!; this.state = 'stopped'; return saved; }
+    if (this.state !== 'loading' && this.state !== 'ready') { this.state = 'stopped'; return true; } // (asleep or down: nothing in memory to save)
     const wasReady = this.state === 'ready';
     this.state = 'stopped';
-    // (still loading: the stop waits behind the load, and nothing has changed yet that a save would keep)
+    return this.saveAndEnd(ms, wasReady);
+  }
+
+  /** (`mustSave` false: still loading. The stop waits behind the load, and nothing has changed yet that a save would keep.) */
+  private async saveAndEnd(ms: number, mustSave: boolean): Promise<boolean> {
     const saved = await new Promise<boolean>((resolve) => {
-      const timer = setTimeout(() => resolve(!wasReady), ms);
+      const timer = setTimeout(() => resolve(!mustSave), ms);
       this.onSaved = (ok) => { clearTimeout(timer); resolve(ok); };
       this.worker.postMessage({ t: 'stop' } satisfies ToWorker);
     });
