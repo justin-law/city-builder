@@ -97,7 +97,7 @@ describe('the safety net', () => {
     expect(fs.readFileSync(path.join(dir, 'region.json'), 'utf8')).toBe('one');
     for (let k = 0; k < 8; k++) { fs.mkdirSync(path.join(dir, 'backups', `2020-01-0${k + 1}T00-00-00-000Z_start`)); fs.writeFileSync(path.join(dir, 'backups', `2020-01-0${k + 1}T00-00-00-000Z_start`, 'region.json'), 'old'); }
     b.take('start');
-    expect(b.list().filter((x) => x.kind === 'start').length).toBe(5);
+    expect(b.list().filter((x) => x.kind === 'start').length).toBe(2);
     expect(b.list().some((x) => x.name === first)).toBe(true); // other kinds are counted separately
   });
 

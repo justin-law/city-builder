@@ -214,7 +214,11 @@ export function createWorldHost(o: HostOptions) {
 
   /** The world on disk is no longer this one (see the admin action move-to-nyc): stop the clock and never save over it. */
   let frozen = false;
+  /** (A disk gone full is no reason to stop the city: what was last saved stays whole, and City Hall shows the disk.) */
   function save(): void {
+    try { saveNow(); } catch (e) { console.error('Could not save the world.', e); }
+  }
+  function saveNow(): void {
     if (frozen) return;
     fs.mkdirSync(DATA, { recursive: true });
     const tmp = FILE + '.tmp';
@@ -1110,7 +1114,7 @@ export function createWorldHost(o: HostOptions) {
   }
 
   return {
-    connect, message, disconnect, upgraded, save, saveFile: admin.saveFile, state: admin.state, act: admin.act, debug: debugReport,
+    connect, message, disconnect, upgraded, save: saveNow, saveFile: admin.saveFile, state: admin.state, act: admin.act, debug: debugReport,
     /** The map this world is on (a saved world's own). */
     map: () => currentMap(),
     /** The players this world has ever known (a browser player from before accounts can be taken over by an account). */

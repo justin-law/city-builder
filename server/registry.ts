@@ -16,6 +16,8 @@ import { CELL, nearestCell } from '../src/world/grid';
 import { isMapId, isMapRecord, MAPS, setMap, type MapRecord } from '../src/world/maps';
 import { moveToTrueScale, trueRecord } from '../src/world/nycScale';
 import { migrate, type SaveData } from '../src/world/save';
+import { Backups, compressBackups } from './backups';
+import { diskLimit, freeBytes, makeRoom } from './diskBudget';
 import { moveRecordsTo } from './moveRecords';
 import type { V2 } from '../src/net/geometry';
 
@@ -184,8 +186,11 @@ export class Registry {
 /**
  * The first start with a registry: the first city. A world already in DATA_DIR/region.json (the one world from before there
  * were shards) carries on, on its own map, from a copy in its shard's folder. A New York still at 0.8 is moved to the Earth's
- * scale on the way, with its action log, reports and photos (world/nycScale.ts). Everything it read is left where it was, so
- * going back to an older build finds it, and the registry is written last: stopped half way, the next start does it all again.
+ * scale on the way, with its action log, reports and photos (world/nycScale.ts).
+ *
+ * The disk is small. The old backups are compressed and thinned first; it checks there is room, and stops with the old files as
+ * they were if not. region.json stays as the one rollback copy; pictures are linked, not copied; the registry is written last, so
+ * stopped half way, the next start does it all again; and only then does the old action log go, as the new one has it all.
  * With no world, it is a new New York (WORLD_MAP can name another listed map).
  */
 export function seedRegistry(reg: Registry, dataDir: string, wanted = process.env.WORLD_MAP ?? 'nyc'): void {
@@ -197,6 +202,15 @@ export function seedRegistry(reg: Registry, dataDir: string, wanted = process.en
     reg.add({ id: map.id, name: map.name, map, save: savePath(map.id) });
     return;
   }
+  // Room first, by the size of what is written: a world, a little over its size once moved, and the log.
+  const oldBackups = new Backups(dataDir);
+  compressBackups(path.join(dataDir, 'backups'));
+  oldBackups.prune();
+  const logFile = path.join(dataDir, 'actions.log'), logSize = fs.existsSync(logFile) ? fs.statSync(logFile).size : 0;
+  const need = fs.statSync(old).size * 1.1 + logSize * 1.1;
+  const room = makeRoom(dataDir, need, diskLimit()), free = freeBytes(dataDir);
+  console.log(`Disk before moving: ${Math.round(room.used / 1e6)} MB in ${dataDir} (limit ${Math.round(room.limit / 1e6)} MB), ${Math.round(free / 1e6)} MB free on the disk; ${Math.round(need / 1e6)} MB needed, ${Math.round(logSize / 1e6)} MB of it the action log. ${Math.round(room.freed / 1e6)} MB freed from old backups and downloads.`);
+  if (!room.fits || free < need) throw new Error(`Not enough disk to move the world: ${Math.round(need / 1e6)} MB needed, ${Math.round(room.used / 1e6)} MB used of a ${Math.round(room.limit / 1e6)} MB limit, ${Math.round(free / 1e6)} MB free. Nothing has been changed: the old files are as they were.`);
   const file = JSON.parse(fs.readFileSync(old, 'utf8')) as { save: SaveData };
   migrate(file.save);
   let map = file.save.mapRecord ?? MAPS[file.save.map ?? 'region'];
@@ -216,9 +230,11 @@ export function seedRegistry(reg: Registry, dataDir: string, wanted = process.en
     fs.renameSync(save + '.tmp', save);
     console.log(`Moved New York in ${Math.round((Date.now() - t0) / 1000)} s: ${file.save.buildings.length} buildings, ${file.save.net.segs.length} road pieces, ${report.pieces.length} neighbourhoods, and ${r.actions} logged edits, ${r.reports} reports and ${r.photos} photos. The old files are left in ${dataDir}.`);
   } else {
-    for (const f of ['region.json', 'moderation.json', 'actions.log', 'photos.json']) if (fs.existsSync(path.join(dataDir, f))) fs.copyFileSync(path.join(dataDir, f), path.join(dir, f));
-    if (fs.existsSync(path.join(dataDir, 'photos'))) fs.cpSync(path.join(dataDir, 'photos'), path.join(dir, 'photos'), { recursive: true });
+    fs.copyFileSync(old, save);
+    moveRecordsTo(dataDir, dir, (p) => p);
     console.log(`Moved the world in ${old} to ${dir} (the old file is left in place, no longer used).`);
   }
   reg.add(e);
+  // (only now: the shard's log has it all, and two full copies would be wasted on a small disk. A going back loses the log since.)
+  if (e.id === 'nyc' && fs.existsSync(path.join(dir, 'actions.log'))) fs.rmSync(logFile, { force: true });
 }

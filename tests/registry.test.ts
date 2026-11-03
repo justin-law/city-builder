@@ -254,16 +254,39 @@ describe('the first start', () => {
     expect(moved.seen).toEqual([['p1', 5]]);
     expect((JSON.parse(fs.readFileSync(path.join(d, 'shards/nyc/actions.log'), 'utf8')) as { y: number }).y).toBeGreaterThan(6000);
     expect((JSON.parse(fs.readFileSync(path.join(d, 'shards/nyc/moderation.json'), 'utf8')) as { reports: { y: number }[] }).reports[0].y).toBeGreaterThan(6000);
-    // The originals, untouched.
+    // The rollback copy, untouched.
     expect(fs.readFileSync(path.join(d, 'region.json'), 'utf8')).toBe(text);
-    expect(fs.readFileSync(path.join(d, 'actions.log'), 'utf8')).toBe(log);
     expect(fs.readFileSync(path.join(d, 'moderation.json'), 'utf8')).toBe(mod);
+    // (but not the log: the moved one has it all, and two would waste a small disk)
+    expect(fs.existsSync(path.join(d, 'actions.log'))).toBe(false);
     // And it happens once.
     const again = new Registry(d);
     fs.writeFileSync(path.join(d, 'region.json'), '{not read}');
     seedRegistry(again, d);
     expect(again.first?.map.scale).toBe(1);
   }, 60000);
+
+  it('stops with the old files as they were if there isn\'t room', () => {
+    const d = temp(), r = new Registry(d), text = JSON.stringify({ save: { version: 11, map: 'nyc', net: { nodes: [], segs: [] }, buildings: [] }, pad: 'x'.repeat(2_000_000) }), log = '{"x":1,"y":2}\n';
+    fs.writeFileSync(path.join(d, 'region.json'), text);
+    fs.writeFileSync(path.join(d, 'actions.log'), log);
+    process.env.DISK_LIMIT_MB = '1';
+    try { expect(() => seedRegistry(r, d)).toThrow(/Not enough disk/); } finally { delete process.env.DISK_LIMIT_MB; }
+    expect(r.first).toBeUndefined();
+    expect(fs.readFileSync(path.join(d, 'region.json'), 'utf8')).toBe(text);
+    expect(fs.readFileSync(path.join(d, 'actions.log'), 'utf8')).toBe(log);
+    expect(fs.existsSync(path.join(d, 'shards.json'))).toBe(false);
+  });
+
+  it('compresses and thins the old backups before it moves anything', () => {
+    const d = temp(), r = new Registry(d), small = JSON.stringify({ save: { version: 11, map: 'region', mapRecord: MAPS.region, net: { nodes: [], segs: [] }, buildings: [] } });
+    fs.writeFileSync(path.join(d, 'region.json'), small);
+    for (let k = 1; k <= 8; k++) { const p = path.join(d, `backups/2026-01-0${k}_daily`); fs.mkdirSync(p, { recursive: true }); fs.writeFileSync(path.join(p, 'region.json'), small); }
+    seedRegistry(r, d);
+    const left = fs.readdirSync(path.join(d, 'backups'));
+    expect(left).toEqual(['2026-01-06_daily', '2026-01-07_daily', '2026-01-08_daily']);
+    expect(fs.existsSync(path.join(d, 'backups/2026-01-08_daily/region.json.gz'))).toBe(true);
+  });
 
   it('carries on a world on another map as it is', () => {
     const d = temp(), r = new Registry(d), text = JSON.stringify({ save: { version: 11, map: 'region', mapRecord: MAPS.region, net: { nodes: [], segs: [] }, buildings: [] }, players: [] });

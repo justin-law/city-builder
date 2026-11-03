@@ -169,6 +169,40 @@ describe('founding a city from the real place', () => {
     await front.shutdown();
   }, 60000);
 
+  it('keeps no downloads but Natural Earth, and not that on a full disk', async () => {
+    const d = temp(), r = new Registry(d);
+    await foundCity(r, d, { lat: 10, lon: 10 }, net());
+    expect(fs.readdirSync(path.join(d, 'terrain-cache'))).toEqual(['ne']);
+    process.env.DISK_LIMIT_MB = '0.0001';
+    try {
+      const { warnings } = await foundCity(r, d, { lat: 20, lon: 20 }, net());
+      expect(warnings.some((w) => /nearly full/.test(w))).toBe(true);
+    } finally { delete process.env.DISK_LIMIT_MB; }
+    expect(fs.existsSync(path.join(d, 'terrain-cache'))).toBe(false);
+  }, 60000);
+
+  it('refuses a new city, and new photos, over the soft limit', async () => {
+    const d = temp(), n = net();
+    const front = await startFront({ port: 0, dataDir: d, energy: new Energy(true), shutdownMs: 15000, terrain: n });
+    const api = `http://127.0.0.1:${front.port}`, g = (await (await fetch(`${api}/api/guest`, { method: 'POST', body: '{}' })).json()) as { token: string };
+    process.env.DISK_LIMIT_MB = '0.0001';
+    try {
+      const r = (await (await fetch(`${api}/api/admin/do`, { method: 'POST', body: JSON.stringify({ act: 'found-city', name: 'Too Many', lat: 10, lon: 10 }) })).json()) as { ok: boolean; text: string };
+      expect(r.ok).toBe(false);
+      expect(r.text).toMatch(/nearly full/);
+      const ws = new WebSocket(`ws://127.0.0.1:${front.port}/`);
+      const got = await new Promise<FromServer>((resolve) => {
+        ws.on('open', () => ws.send(JSON.stringify({ type: 'hello', token: g.token })));
+        ws.on('message', (data, binary) => { if (binary) return; const m = JSON.parse(String(data)) as FromServer; if (m.type === 'welcome') ws.send(JSON.stringify({ type: 'photo', jpg: 'x', w: 1, h: 1, cam: {} })); if (m.type === 'result') resolve(m); });
+      });
+      expect((got as Extract<FromServer, { type: 'result' }>).text).toMatch(/nearly full/);
+      const h = (await (await fetch(`${api}/health`)).json()) as { disk: { over: boolean; limitMb: number } };
+      expect(h.disk.over).toBe(true);
+      ws.terminate();
+    } finally { delete process.env.DISK_LIMIT_MB; }
+    await front.shutdown();
+  }, 90000);
+
   it('downloads Natural Earth once per server, for all its cities', async () => {
     const d = temp(), r = new Registry(d), n = net();
     await foundCity(r, d, { lat: 10, lon: 10 }, n);

@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { moveActions, movePhotos, moveRecordsTo, moveReports } from '../server/moveRecords';
+import { moveActions, moveLogFile, movePhotos, moveRecordsTo, moveReports } from '../server/moveRecords';
 import type { V2 } from '../src/net/geometry';
 import type { PhotoMeta } from '../src/online/photos';
 import { buildStart } from '../src/world/region';
@@ -59,6 +59,22 @@ describe('moving what a world keeps about places', () => {
     expect(out.reports[0].x).toBeCloseTo(1005.4);
     expect(out.ips).toEqual(['1.1.1.1']);
     expect(fs.readFileSync(path.join(to, 'photos/abc.jpg'), 'utf8')).toBe('jpg');
+  });
+
+  it('moves a long log a line at a time, and links pictures rather than copying them', () => {
+    const d = temp(), from = path.join(d, 'a.log'), to = path.join(d, 'b.log'), N = 40000;
+    const line = (k: number) => JSON.stringify({ at: k, who: 'élan', t: 'road', x: k, y: 0 });
+    fs.writeFileSync(from, Array.from({ length: N }, (_, k) => line(k)).join('\n') + '\n{"half');
+    expect(moveLogFile(from, to, (p) => ({ x: p.x + 1, y: p.y }))).toEqual({ moved: N, skipped: 1 });
+    const out = fs.readFileSync(to, 'utf8').trim().split('\n');
+    expect(out.length).toBe(N);
+    expect(JSON.parse(out[N - 1])).toEqual({ at: N - 1, who: 'élan', t: 'road', x: N, y: 0 });
+    const src = temp(), dst = path.join(temp(), 'out');
+    fs.writeFileSync(path.join(src, 'photos.json'), '[]');
+    fs.mkdirSync(path.join(src, 'photos'));
+    fs.writeFileSync(path.join(src, 'photos/x.jpg'), 'jpg');
+    moveRecordsTo(src, dst, place);
+    expect(fs.statSync(path.join(dst, 'photos/x.jpg')).ino).toBe(fs.statSync(path.join(src, 'photos/x.jpg')).ino);
   });
 
   it('skips what isn\'t there, and refuses to write over itself', () => {

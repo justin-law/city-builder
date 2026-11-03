@@ -18,6 +18,7 @@ import { energyCost } from '../src/online/shared';
 import { Accounts } from './accounts';
 import { handleAdmin, serverLog, type AdminContext } from './admin';
 import { Backups } from './backups';
+import { diskLimit, makeRoom, softLimit } from './diskBudget';
 import { Energy } from './energy';
 import { foundCity } from './foundCity';
 import { Moderation } from './moderation';
@@ -70,6 +71,15 @@ export async function startFront(o: FrontOptions): Promise<Front> {
   const moderation = new Moderation(DATA);
   const backups = new Backups(DATA, { files: ['accounts.json'], dir: 'accounts-backups' });
   backups.take('start');
+  /** How full the disk is, as last measured; over the soft limit, no new cities or photos. */
+  const disk = { used: 0, over: false };
+  const measureDisk = () => {
+    const r = makeRoom(DATA);
+    disk.used = r.used; disk.over = !r.fits;
+    const line = `Disk: ${Math.round(r.used / 1e6)} MB used of ${Math.round(diskLimit() / 1e6)} MB${r.freed > 0 ? `, ${Math.round(r.freed / 1e6)} MB freed` : ''}${disk.over ? `. Over the soft limit of ${Math.round(softLimit() / 1e6)} MB, with nothing more that can go: no new cities or photos.` : ''}`;
+    if (disk.over) console.error(line); else console.log(line);
+  };
+  measureDisk();
 
   const conns = new Map<number, Conn>();
   let nextConn = 1, stopping = false;
@@ -114,6 +124,7 @@ export async function startFront(o: FrontOptions): Promise<Front> {
 
   const timers = [
     setInterval(() => accounts.forgetGuests(), 6 * 3600_000),
+    setInterval(measureDisk, 10 * 60_000),
     setInterval(() => backups.take('daily'), 24 * 3600 * 1000),
     // (not while a city is loading: nothing may reach a browser before the city's own first messages)
     setInterval(() => { for (const c of conns.values()) if (c.shard.state === 'ready') sendEnergy(c); }, 1000),
@@ -187,6 +198,7 @@ export async function startFront(o: FrontOptions): Promise<Front> {
         ...s, world: { ...s.world, accounts: accounts.count }, log: [...serverLog, ...s.log].sort().slice(-300), // (lines start with the time)
         bans: { ...moderation.bans, accounts: accounts.list().filter((a) => a.banned).map((a) => ({ id: a.id, name: a.name, ...a.banned! })) },
         cities: [...shards.values()].map((c) => ({ id: c.id, name: c.entry.name, state: c.state })), city: shardOf(url)?.id,
+        disk: { usedMb: Math.round(disk.used / 1e6), limitMb: Math.round(diskLimit() / 1e6), softMb: Math.round(softLimit() / 1e6), over: disk.over },
       };
     },
     saveFile: (url) => ask<string>(url, 'saveFile'),
@@ -199,6 +211,8 @@ export async function startFront(o: FrontOptions): Promise<Front> {
           const lat = Number(a.lat), lon = Number(a.lon), cityName = String(a.name ?? '').trim().slice(0, 40);
           if (![lat, lon].every(Number.isFinite) || !cityName) throw new Error('Say where, and what it is called.');
           if (founding) throw new Error(`Still founding ${founding}: one at a time.`);
+          measureDisk();
+          if (disk.over) throw new Error(`The disk is nearly full (${Math.round(disk.used / 1e6)} MB of ${Math.round(diskLimit() / 1e6)} MB): no new cities until there is room.`);
           founding = cityName;
           console.log(`Founding ${cityName}...`);
           void foundCity(registry, DATA, { lat, lon, name: cityName }, o.terrain).then(({ entry, warnings }) => {
@@ -234,7 +248,7 @@ export async function startFront(o: FrontOptions): Promise<Front> {
     if (!s) { res.statusCode = 404; res.end('{}'); return; }
     res.statusCode = list.every((c) => c.state === 'down') ? 503 : 200;
     const figures = s.state === 'ready' ? await s.call<object>('health', undefined, 5000).catch(() => ({})) : {};
-    res.end(JSON.stringify({ ...figures, players: conns.size, shards: list.map((c) => ({ id: c.id, name: c.entry.name, state: c.state, players: count(c) })) }));
+    res.end(JSON.stringify({ ...figures, players: conns.size, disk: { usedMb: Math.round(disk.used / 1e6), limitMb: Math.round(diskLimit() / 1e6), over: disk.over }, shards: list.map((c) => ({ id: c.id, name: c.entry.name, state: c.state, players: count(c) })) }));
   }
 
   const server = http.createServer((req, res) => {
@@ -331,6 +345,7 @@ export async function startFront(o: FrontOptions): Promise<Front> {
         return;
       }
       if (!c) return;
+      if (m.type === 'photo' && disk.over) { raw(ws, { type: 'result', ok: false, text: 'The server\'s disk is nearly full, so no new photos for now.' }); return; }
       if (m.type === 'cmd') {
         const cost = pay(c, m.cmd);
         if (cost !== null) shard.post({ t: 'msg', conn: c.num, m: { ...m, cost } });

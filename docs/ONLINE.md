@@ -84,6 +84,9 @@ thread each because the map, the water and the terraforming are module globals.
 - **Idle cities** (Justin, 2026-11-03): a city with nobody in it doesn't run, so it uses no memory or CPU, and its clock and growth
   stop. It starts asleep, saves and stops 5 minutes after the last player leaves, and wakes when someone joins (New York takes about
   10 seconds) or City Hall asks about it.
+- **Disk** (`server/diskBudget.ts`): `DISK_LIMIT_MB` (480) is the most `DATA_DIR` may hold. Over 90% of it, old backups and downloads are given up,
+  oldest first, down to the newest of each folder, and new cities and photos are refused. City Hall and `/health` show the figure. Backups are compressed
+  to about a tenth, and capped at 2 start, 3 daily and 3 manual per city. Nothing touches worlds, accounts, logs or `DATA_DIR/region.json`, the rollback copy.
 - **Stopping** (SIGTERM, SIGINT): every city is told to save, and the front waits up to
   25 seconds for them all before it exits. `railway.json` gives it 40 seconds before Railway kills it (`drainingSeconds`).
 - **From before cities:** a `DATA_DIR/region.json` becomes the first city on the first

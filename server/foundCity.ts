@@ -9,6 +9,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { MapRecord } from '../src/world/maps';
 import type { OutlinesData } from '../src/world/outlines';
+import { clearFoundingCache, softLimit, usedBytes } from './diskBudget';
 import { generateTerrain, type TerrainOptions, type TerrainRequest } from './terrain/generate';
 import { Registry, savePath, seedRegistry, type ShardEntry } from './registry';
 
@@ -33,11 +34,17 @@ export function addCity(reg: Registry, dataDir: string, city: CityFile): ShardEn
 }
 
 /**
- * Make a place's water and add the city. What was downloaded stays in DATA_DIR/terrain-cache for the next city, including
- * Natural Earth (10 MB, once per server). If that can't be had, a cell with no coast near comes out as land: the warnings say so.
+ * Make a place's water and add the city. What was downloaded goes once the city has its water, except
+ * Natural Earth (10 MB, once per server, if the disk has room). If that can't be had, a cell with no coast near comes out as land: the warnings say so.
  * `refresh`: the finished terrain is made again, so a founding after a failed download tries the download again.
  */
 export async function foundCity(reg: Registry, dataDir: string, req: TerrainRequest & { hills?: false }, opts: TerrainOptions = {}): Promise<{ entry: ShardEntry; warnings: string[] }> {
   const terrain = await generateTerrain(req, { cacheDir: path.join(dataDir, 'terrain-cache'), refresh: true, ...opts });
-  return { entry: addCity(reg, dataDir, terrain as unknown as CityFile), warnings: terrain.report.warnings };
+  const entry = addCity(reg, dataDir, terrain as unknown as CityFile), warnings = [...terrain.report.warnings];
+  clearFoundingCache(dataDir);
+  if (usedBytes(dataDir) > softLimit()) {
+    fs.rmSync(path.join(dataDir, 'terrain-cache'), { recursive: true, force: true });
+    warnings.push('The disk is nearly full, so Natural Earth was not kept: the next city downloads it again.');
+  }
+  return { entry, warnings };
 }
