@@ -1,0 +1,131 @@
+# Terrain from real places
+
+`server/terrain/` turns a place on Earth into a map: water from OpenStreetMap, hills from elevation tiles. It runs on
+demand for one grid cell at a time and keeps everything on disk. It is not hooked into founding a city yet.
+
+```bash
+node --import tsx scripts/gen-terrain.mts --lat 37.77 --lon -122.42 --name "San Francisco"
+```
+
+```bash
+node --import tsx scripts/gen-terrain.mts --cell -7,551 --scale 1
+```
+
+```bash
+node --import tsx scripts/terrain-seam.mts data/terrain-out/a.json data/terrain-out/b.json
+```
+
+The first prints the place asked for, the cell's middle and how far apart they are, then what came out, and writes
+`<name>.json` and a `<name>.png` preview to `data/terrain-out` (`--out`). The third measures how two made cities meet.
+
+## What comes out
+
+`GeneratedTerrain` (`src/world/terrainMap.ts`), plain JSON:
+
+- **`map`**: a `MapRecord`. Its `water` is `terrain:<key>`, `shared` and `sea` are `none`, so a new city starts empty.
+- **`outlines`**: what `waterFromOutlines` takes (`land`, `water`, `islands`, `channels`, `exact`). Rings are open.
+- **`stamps`**: the hills, as `HillStamp`s in the map's metres. **Extra to what the shard host's `add-city` reads.**
+- **`sea`**: whether any of the water is sea, for beaches. Extra too.
+- **`report`**: where it came from, the stats and the warnings. Not needed to play.
+
+`{ map, outlines }` is exactly what the shard host's `scripts/add-city.mts` takes.
+
+## One function of the place
+
+Cities sit edge to edge on the grid and building across cells is planned, so nothing depends on which cell asks:
+
+- **Cells**: `src/world/grid.ts`, a byte-for-byte copy of the shard host's. A place snaps to `nearestCell`, which may be
+  far from the real city (San Francisco's middle is 33 km off): it isn't moved back.
+- **Elevation**: one zoom (12) and one resampling for every cell.
+- **Ground level**: `Elevation.regionalBase`, a low share of the ground round fixed corners of the zoom 10 tile grid
+  (about 25 km apart), smooth between them, with the sea floor counted as sea level.
+- **Height**: `groundHeight` in `stamps.ts`, one curve from metres above that level to game metres, the same everywhere.
+- **Hills**: domes on one lattice fixed to the Earth (625 m apart, 1136 m radius), each dome's height from its own place.
+  A city takes every dome that reaches its square, including those centred past its edge, so neighbours add up the same
+  domes. All raise-only, so no clamp in `hills.ts` makes the order matter.
+- **Water**: each way is thinned by itself; what to keep is judged on the whole outline, never the part in the cell.
+  Outlines are `exact`: the game's shore wobble is worked out in a map's own metres and would differ from map to map.
+- **Clipping**: every cell cuts at the square plus the same `CLIP_MARGIN`. Not at the square itself: `outlines.ts` counts
+  any edge of an outline as a shore, so a cut there would draw a beach along every border.
+
+### Why not "sea level = 0" everywhere
+
+A single scale from sea level can't work with the game's rules. Ground above `HILLS.flat` (0.6 m) can't be built on, so a
+valley floor at 573 m would be a hill in any mapping that also fits the Alps under `HILLS.maxH`. The regional level is
+the same at a place whichever city samples it, which is what seams need, while valleys and plains stay flat. The price:
+ground a little above a regional level that is high in mountains flattens too (Innsbruck's level is 731 m where the valley
+floor is about 570 m), and a place's height does not follow from its real altitude alone.
+
+### What still differs between cells
+
+- **The squares don't tile.** Each map is flat in its own frame, and frames turn against each other, so neighbours
+  overlap at one end of a seam and leave a wedge at the other: 129 m at 38 N, 256 m at 47 N for 50 km cells. Water and
+  height agree wherever both draw the same place; the wedge is drawn by neither. Only borders in latitude and longitude
+  would close it.
+- **Rows slide like bricks**: a cell has two neighbours above and two below, all of which meet it cleanly.
+- **Data changes.** A neighbour made later sees later OpenStreetMap edits, and one that fell back to Natural Earth has a
+  much coarser shore. A warning says so.
+- Keeping only the biggest `MAX_OUTLINES` outlines, and the all-sea test when no coast is within about 2 km, look at one
+  cell. Neither has fired on the places tried.
+
+A city's copy of its terrain has to stay with the city: regenerating moves the shore under what is built on it.
+That is why the generator's version is in the water's name.
+
+## Water
+
+Overpass: coastlines, `natural=water`, `waterway=riverbank`, `landuse=reservoir` and `waterway=river`, within a box 2.3 km
+larger than the cell all round. Coast ways join into chains with land on their left, and each part crossing the box
+continues round its edge, anticlockwise. Multipolygons make water with islands; intermittent water, culverts and wastewater
+are left out. The game has one water level, so water where the ground would stand over 8 m is left out unless it is a lake
+over 1 km². A coast that clearly disagrees with the elevation about where the sea is falls back to Natural Earth 10m, as
+does Overpass failing on all its servers. Natural Earth is downloaded once (15 MB) into the cache, so it is not truly
+offline until that has happened.
+
+## Cache
+
+`TERRAIN_CACHE`, or `DATA_DIR/terrain-cache`, or `--cache`:
+
+```
+tiles/<z>/<x>/<y>.png     raw tiles
+osm/<key>.json            what Overpass said
+ne/<name>.geojson         Natural Earth
+terrain/<key>.json        the finished terrain
+```
+
+The key is the cell, the scale and the generator's version: `r15_c128_x1000_v2`. Any place in a cell is the same entry, and
+a repeat touches no network. Two asking at once share one set of downloads. A cell takes about 50 s the first time:
+around 130 tiles (about 12 MB) and one Overpass query (4 to 23 MB).
+
+## Joining it to the shard host (not done yet)
+
+1. **Water** reaches the browser as the `outlines` message before `welcome`. `OutlinesData` there omits `beach`, so every
+   shore counts as a beach; to keep riverbanks, send `sea` too and build it with `terrainWater` (`terrainMap.ts`).
+2. **Hills** don't go through `add-city`. `setMap` clears them, and `buildStart` makes an empty world. A new city needs
+   `setHills(stamps)` once on founding; the world's save and the `hills` message carry them from then on.
+3. **`outlines.exact`** is a new field in `outlines.ts` and has to survive there: it is plain data, so `OutlinesData` carries it.
+4. `src/world/grid.ts` must stay identical to the shard host's.
+
+## What stands in the way
+
+Measured at 1:1 on cells of 50 km, on a desktop in Node:
+
+| Cell | Stamps | `setHills` | Hill triangles | Buildable land |
+|---|---|---|---|---|
+| Innsbruck | 6353 | 23 s | 67 million | 16% |
+| San Francisco | 3142 | 12 s | 34 million | 49% |
+| Chicago | 558 | 2 s | 9.5 million | 93% |
+
+- **Hills can't be shipped on a cell yet.** `render/hillMesh.ts` draws two triangles per 8 m cell of raised ground with no
+  far detail, and builds every tile at once: in the browser 237 stamps made 3.9 million triangles in 1.7 s. A phone can't
+  do this, and neither can most desktops at the full cell. `hills.ts` keeps an 8 m grid (up to 156 MB for 50 km of hills) and
+  `setHills` replays every stamp on it, which also blocks the shard's worker thread when a world loads. Hills at this size
+  need far detail levels in the mesh, a coarser field, and tiles built round the view.
+- **`HILLS.maxStamps` (4000)** counts the map's own stamps with the player's, so a mountainous cell leaves the player unable to
+  raise or lower anything. It should count the player's only. Stamps can't be thinned for one cell without making a seam.
+- **At 1:1 hills hardly show.** `HILLS.maxH` is 48 m on a 50 km map: the Alps come out at 36 m, as gentle swells. Real relief
+  would need a much higher cap, which `hills.ts`, roads and rendering all assume is small.
+- **Most mountain land can't be built on**, since nothing is built on a hill.
+
+Water is fine at this size: up to 86000 edge pieces and 47000 river samples, a build of 0.1 to 0.6 s, the largest ring 23000
+pieces (`Math.min(...)` spreads stay far under the limit), and 450 to 720 kB of JSON (Chicago's 1600 ponds are most of its).
+`waterMesh.buildAll` over the whole map takes 22 s, but the game builds tiles round the view.

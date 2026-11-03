@@ -37,7 +37,7 @@ export let hillVersion = 0;
 let dirty: [number, number, number, number][] = [];
 
 /** A smooth dome: full height in the middle, easing to nothing at the rim. */
-const dome = (d: number, r: number) => (d >= r ? 0 : 0.5 + 0.5 * Math.cos((Math.PI * d) / r));
+export const dome = (d: number, r: number) => (d >= r ? 0 : 0.5 + 0.5 * Math.cos((Math.PI * d) / r));
 
 function press(f: TiledField, s: HillStamp): [number, number, number, number] {
   const i0 = Math.max(0, Math.floor((s.x - s.r + MAP_HALF) / HILL_CELL)), i1 = Math.min(N - 1, Math.ceil((s.x + s.r + MAP_HALF) / HILL_CELL));
