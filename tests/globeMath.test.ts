@@ -165,7 +165,7 @@ describe('the list of cities', () => {
   it('turns /api/cities into dots', async () => {
     const list = await loadCities('', reply([{ id: 'nyc', name: 'New York', lon: -73.97, lat: 40.7 }, { id: 'london', name: 'London', lon: -0.128, lat: 51.507 }]));
     expect(list.problem).toBeUndefined();
-    expect(list.cities).toEqual([{ id: 'nyc', name: 'New York', origin: { lat: 40.7, lon: -73.97 } }, { id: 'london', name: 'London', origin: { lat: 51.507, lon: -0.128 } }]);
+    expect(list.cities).toEqual([{ id: 'nyc', name: 'New York', at: { lat: 40.7, lon: -73.97 } }, { id: 'london', name: 'London', at: { lat: 51.507, lon: -0.128 } }]);
   });
 
   it('asks the server it is given, or this page', async () => {
@@ -192,7 +192,7 @@ describe('the list of cities', () => {
 
   it('skips what is not a city', () => {
     expect(parseCities({ error: 'no' })).toEqual([]);
-    expect(parseCities([null, 3, { id: 'a' }, { id: 'b', name: 'B', lat: 95, lon: 0 }, { id: 'c', name: 'C', lat: '1', lon: 0 }, { id: 'd', name: 'D', lat: 1, lon: 2 }])).toEqual([{ id: 'd', name: 'D', origin: { lat: 1, lon: 2 } }]);
+    expect(parseCities([null, 3, { id: 'a' }, { id: 'b', name: 'B', lat: 95, lon: 0 }, { id: 'c', name: 'C', lat: '1', lon: 0 }, { id: 'd', name: 'D', lat: 1, lon: 2 }])).toEqual([{ id: 'd', name: 'D', at: { lat: 1, lon: 2 } }]);
   });
 
   it('makes a city\'s address from the page\'s, keeping how the page connects', () => {

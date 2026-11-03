@@ -98,7 +98,7 @@ export class GlobeScreen {
     this.pick = null;
     this.host!.classList.remove('hint');
     view.locked = true;
-    await view.flyTo(city.origin, HOVER);
+    await view.flyTo(city.at, HOVER);
     this.underBoot();
     return city;
   }
@@ -111,7 +111,7 @@ export class GlobeScreen {
     const list = await loadCities(this.hooks.api), city = list.cities.find((c) => c.id === id);
     if (!city) return null;
     try {
-      const view = this.build(list, city.origin, HOVER, id);
+      const view = this.build(list, city.at, HOVER, id);
       view.locked = true;
       await view.ready;
     } catch (err) {
@@ -190,7 +190,7 @@ export class GlobeScreen {
     close.addEventListener('click', this.back);
     this.pick = (city) => {
       if (city.id === was?.id) { this.back?.(); return; } // (already here: no reload)
-      void leave(city.origin).then(() => this.hooks.goTo(city));
+      void leave(city.at).then(() => this.hooks.goTo(city));
     };
   }
 

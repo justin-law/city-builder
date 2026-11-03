@@ -143,7 +143,7 @@ export class GlobeView {
     // (as they are, like the picture: no colour-space sums in these shaders)
     const gold = new THREE.Color().setRGB(1, 0.77, 0.24, THREE.LinearSRGBColorSpace), here = new THREE.Color().setRGB(0.25, 0.61, 1, THREE.LinearSRGBColorSpace), c = new THREE.Color();
     o.cities.forEach((city, i) => {
-      pos.set(toSphere(city.origin, 1.003), i * 3);
+      pos.set(toSphere(city.at, 1.003), i * 3);
       size[i] = DOT_PX;
       (city.id === o.current ? here : gold).toArray(color, i * 3);
       rim[i] = 1;
@@ -176,7 +176,7 @@ export class GlobeView {
       el.textContent = city.name;
       el.addEventListener('click', () => { if (!this.locked) o.onPick?.(city); });
       this.layer.appendChild(el);
-      this.labels.push({ el, w: 0, city, dir: toSphere(city.origin), shown: true });
+      this.labels.push({ el, w: 0, city, dir: toSphere(city.at), shown: true });
     });
 
     canvas.addEventListener('pointerdown', this.onDown);
@@ -255,7 +255,7 @@ export class GlobeView {
       return { x: ((v.x + 1) / 2) * this.w, y: ((1 - v.y) / 2) * this.h };
     };
     this.targets = this.o.cities.map((c) => {
-      const p = toSphere(c.origin);
+      const p = toSphere(c.at);
       return onNearSide(p, dir, alt) ? project(p) : null;
     });
     for (const l of this.labels) {

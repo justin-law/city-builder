@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { Registry, savePath, seamTolerance, seedRegistry, squareGap, squareOverlap, type ShardEntry } from '../server/registry';
-import { EARTH_RADIUS, fromLocal, greatCircle } from '../src/world/geo';
+import { EARTH_RADIUS, fromLocal, greatCircle, toLocal } from '../src/world/geo';
 import { cell, CELL, columns, MAX_LAT, nearestCell, ROW_MAX, ROW_MIN } from '../src/world/grid';
 import { MAPS, type MapRecord } from '../src/world/maps';
 
@@ -84,6 +84,18 @@ describe('the registry', () => {
     r.add(entry(tokyo));
     r.add({ id: 'region', name: 'The Region', map: MAPS.region, save: savePath('region') });
     expect(r.cities()).toEqual([{ id: 'tokyo', name: 'TOKYO', ...tokyo.origin }]);
+  });
+
+  it('puts a city on the list where its downtown is, as that is where a player arrives', () => {
+    const r = new Registry(temp()), real = { lat: 51.507, lon: -0.128 }, c = nearestCell(real);
+    r.add(entry({ ...raw('london', c.lat, c.lon), downtown: toLocal(c, real) }));
+    r.add({ id: 'nyc', name: 'New York', map: MAPS.nyc, save: savePath('nyc') });
+    const [london, nyc] = r.cities();
+    expect(greatCircle(london, real)).toBeLessThan(0.01);
+    expect(greatCircle(london, c)).toBeGreaterThan(1000);
+    // (New York's map is at 0.8 scale: what's on the list is Midtown, near Times Square)
+    expect(greatCircle(nyc, { lat: 40.758, lon: -73.9855 })).toBeLessThan(300);
+    expect(greatCircle(nyc, fromLocal(MAPS.nyc.origin, MAPS.nyc.downtown, MAPS.nyc.scale))).toBeLessThan(0.01);
   });
 
   it('refuses ids that would not make a safe folder name, and ids it has', () => {
@@ -210,7 +222,7 @@ describe('the first start', () => {
     const d = temp(), r = new Registry(d);
     seedRegistry(r, d, 'nyc');
     expect(r.list().map((e) => [e.id, e.name, e.save])).toEqual([['nyc', 'New York', 'shards/nyc/region.json']]);
-    expect(r.cities()[0].lat).toBeCloseTo(MAPS.nyc.origin.lat);
+    expect(r.get('nyc')?.map.origin.lat).toBeCloseTo(MAPS.nyc.origin.lat);
   });
 
   it('carries on an existing world, on its own map, and leaves the old file', () => {
