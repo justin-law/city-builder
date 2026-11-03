@@ -1,7 +1,8 @@
 # Terrain from real places
 
-`server/terrain/` turns a place on Earth into a map: water from OpenStreetMap, hills from elevation tiles. It runs on
-demand for one grid cell at a time and keeps everything on disk. It is not hooked into founding a city yet.
+`server/terrain/` turns a place on Earth into a map: water from OpenStreetMap, on flat land. It runs on demand for one grid
+cell at a time and keeps everything on disk. It is not hooked into founding a city yet. Real hills from elevation tiles
+are there behind `--hills`, off by default: they aren't ready for a whole cell (see "Hills" below).
 
 ```bash
 node --import tsx scripts/gen-terrain.mts --lat 37.77 --lon -122.42 --name "San Francisco"
@@ -9,6 +10,10 @@ node --import tsx scripts/gen-terrain.mts --lat 37.77 --lon -122.42 --name "San 
 
 ```bash
 node --import tsx scripts/gen-terrain.mts --cell -7,551 --scale 1
+```
+
+```bash
+node --import tsx scripts/gen-terrain.mts --lat 47.267 --lon 11.393 --name Innsbruck --hills
 ```
 
 ```bash
@@ -24,7 +29,7 @@ The first prints the place asked for, the cell's middle and how far apart they a
 
 - **`map`**: a `MapRecord`. Its `water` is `terrain:<key>`, `shared` and `sea` are `none`, so a new city starts empty.
 - **`outlines`**: what `waterFromOutlines` takes (`land`, `water`, `islands`, `channels`, `exact`). Rings are open.
-- **`stamps`**: the hills, as `HillStamp`s in the map's metres. **Extra to what the shard host's `add-city` reads.**
+- **`stamps`**: the hills, as `HillStamp`s in the map's metres. Empty unless `--hills`. **Extra to what the shard host's `add-city` reads.**
 - **`sea`**: whether any of the water is sea, for beaches. Extra too.
 - **`report`**: where it came from, the stats and the warnings. Not needed to play.
 
@@ -36,7 +41,7 @@ Cities sit edge to edge on the grid and building across cells is planned, so not
 
 - **Cells**: `src/world/grid.ts`, a byte-for-byte copy of the shard host's. A place snaps to `nearestCell`, which may be
   far from the real city (San Francisco's middle is 33 km off): it isn't moved back.
-- **Elevation**: one zoom (12) and one resampling for every cell.
+- **Elevation** (with hills): one zoom (12) and one resampling for every cell.
 - **Ground level**: `Elevation.regionalBase`, a low share of the ground round fixed corners of the zoom 10 tile grid
   (about 25 km apart), smooth between them, with the sea floor counted as sea level.
 - **Height**: `groundHeight` in `stamps.ts`, one curve from metres above that level to game metres, the same everywhere.
@@ -76,10 +81,17 @@ That is why the generator's version is in the water's name.
 Overpass: coastlines, `natural=water`, `waterway=riverbank`, `landuse=reservoir` and `waterway=river`, within a box 2.3 km
 larger than the cell all round. Coast ways join into chains with land on their left, and each part crossing the box
 continues round its edge, anticlockwise. Multipolygons make water with islands; intermittent water, culverts and wastewater
-are left out. The game has one water level, so water where the ground would stand over 8 m is left out unless it is a lake
-over 1 km². A coast that clearly disagrees with the elevation about where the sea is falls back to Natural Earth 10m, as
-does Overpass failing on all its servers. Natural Earth is downloaded once (15 MB) into the cache, so it is not truly
-offline until that has happened.
+are left out.
+
+Water never depends on heights: the water field comes from the outlines alone, every shore is at the game's one water level,
+and hills taper to nothing at a shore. On flat land all water stays, however high it is in real life. Only with hills is
+anything left out: water where the ground would stand over 8 m, unless it is a lake over 1 km², as it would sit in a pit.
+So a water-only cell and a `--hills` cell can differ about those, and neighbours should be made the same way.
+
+Natural Earth 10m stands in where OpenStreetMap can't say: if Overpass fails on all its servers, if a coast clearly disagrees
+with it about where the sea is, and to tell open sea from land when no coast comes within about 2 km (with hills, the
+elevation answers the last two). `ne_10m_land` is downloaded once (10 MB) into the cache, the first time it is needed, and
+`ne_10m_lakes` (5 MB) if it has to supply the water. If it can't be had, a cell with no coast near counts as land, with a warning.
 
 ## Cache
 
@@ -92,22 +104,24 @@ ne/<name>.geojson         Natural Earth
 terrain/<key>.json        the finished terrain
 ```
 
-The key is the cell, the scale and the generator's version: `r15_c128_x1000_v2`. Any place in a cell is the same entry, and
-a repeat touches no network. Two asking at once share one set of downloads. A cell takes about 50 s the first time:
-around 130 tiles (about 12 MB) and one Overpass query (4 to 23 MB).
+The key is the cell, the scale, water or hills, and the generator's version: `r15_c128_x1000_water_v3`. Any place in a cell is
+the same entry, and a repeat touches no network. Two asking at once share one set of downloads. A water-only cell takes
+one Overpass query (4 to 23 MB) and no tiles; hills add around 130 tiles (about 12 MB).
 
 ## Joining it to the shard host (not done yet)
 
 1. **Water** reaches the browser as the `outlines` message before `welcome`. `OutlinesData` there omits `beach`, so every
    shore counts as a beach; to keep riverbanks, send `sea` too and build it with `terrainWater` (`terrainMap.ts`).
-2. **Hills** don't go through `add-city`. `setMap` clears them, and `buildStart` makes an empty world. A new city needs
-   `setHills(stamps)` once on founding; the world's save and the `hills` message carry them from then on.
+2. **Hills** don't go through `add-city`. `setMap` clears them and `buildStart` makes an empty world, which is all a water-only
+   city needs. With hills, a new city would need `setHills(stamps)` once on founding; the world's save and the `hills` message
+   carry them from then on. Adding hills to a city later would raise ground under what is built, and change what water it should have.
 3. **`outlines.exact`** is a new field in `outlines.ts` and has to survive there: it is plain data, so `OutlinesData` carries it.
 4. `src/world/grid.ts` must stay identical to the shard host's.
 
-## What stands in the way
+## Hills
 
-Measured at 1:1 on cells of 50 km, on a desktop in Node:
+Off by default. Everything above about them works and is tested, but these stand in the way of shipping them on a whole
+cell. Measured at 1:1 on cells of 50 km, on a desktop in Node:
 
 | Cell | Stamps | `setHills` | Hill triangles | Buildable land |
 |---|---|---|---|---|
@@ -126,6 +140,8 @@ Measured at 1:1 on cells of 50 km, on a desktop in Node:
   would need a much higher cap, which `hills.ts`, roads and rendering all assume is small.
 - **Most mountain land can't be built on**, since nothing is built on a hill.
 
-Water is fine at this size: up to 86000 edge pieces and 47000 river samples, a build of 0.1 to 0.6 s, the largest ring 23000
+## Water at this size
+
+Water is fine: up to 86000 edge pieces and 47000 river samples, a build of 0.1 to 0.6 s, the largest ring 23000
 pieces (`Math.min(...)` spreads stay far under the limit), and 450 to 720 kB of JSON (Chicago's 1600 ponds are most of its).
 `waterMesh.buildAll` over the whole map takes 22 s, but the game builds tiles round the view.

@@ -1,8 +1,9 @@
-// Make the terrain for a real place, and draw what the game will make of it:
-//   node --import tsx scripts/gen-terrain.mts --lat 37.77 --lon -122.42 [--scale 1] [--name "San Francisco"] [--out dir] [--cache dir] [--refresh] [--no-preview]
+// Make the map for a real place, and draw what the game will make of it. Water on flat land, unless --hills:
+//   node --import tsx scripts/gen-terrain.mts --lat 37.77 --lon -122.42 [--scale 1] [--name "San Francisco"] [--out dir] [--cache dir] [--refresh] [--no-preview] [--hills]
 //   node --import tsx scripts/gen-terrain.mts --cell -3,-120 [--scale 1] [--name Next]
 // A city is one whole 50 km cell of the grid (src/world/grid.ts): a place is snapped to the middle of the cell it is in.
-// The JSON is what scripts/add-city.mts takes on the shard host: { map, outlines }, plus the hills' stamps and a report.
+// The JSON is what scripts/add-city.mts takes on the shard host: { map, outlines }, plus sea, a report and the hills' stamps.
+// Those are empty without --hills, which also fetches elevation tiles and isn't ready for a whole cell (docs/TERRAIN_GEN.md).
 import fs from 'node:fs';
 import path from 'node:path';
 import { encodePng } from '../server/terrain/png';
@@ -45,11 +46,11 @@ function preview(t: GeneratedTerrain, file: string): void {
 
 const lat = Number(arg('lat')), lon = Number(arg('lon')), cell = arg('cell')?.split(',').map(Number), scale = arg('scale') ? Number(arg('scale')) : undefined;
 if (!(cell?.length === 2 && cell.every(Number.isInteger)) && (!Number.isFinite(lat) || !Number.isFinite(lon))) {
-  console.error('Usage: node --import tsx scripts/gen-terrain.mts (--lat 37.77 --lon -122.42 | --cell row,col) [--scale 1] [--name X] [--out dir] [--cache dir] [--refresh] [--no-preview]');
+  console.error('Usage: node --import tsx scripts/gen-terrain.mts (--lat 37.77 --lon -122.42 | --cell row,col) [--scale 1] [--name X] [--out dir] [--cache dir] [--refresh] [--no-preview] [--hills]');
   process.exit(1);
 }
 const started = Date.now();
-const t = await generateTerrain({ ...(cell ? { row: cell[0], col: cell[1] } : { lat, lon }), scale, name: arg('name') }, {
+const t = await generateTerrain({ ...(cell ? { row: cell[0], col: cell[1] } : { lat, lon }), scale, name: arg('name'), hills: has('hills') }, {
   cacheDir: arg('cache'), refresh: has('refresh'), log: (s) => console.log(s),
 });
 const secs = (Date.now() - started) / 1000;

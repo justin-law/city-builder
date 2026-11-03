@@ -25,6 +25,7 @@ export interface GeneratedTerrain {
   };
   /** Is any of the map's water the sea (whose shores are beaches), rather than only lakes and rivers? */
   sea: boolean;
+  /** The hills, in the map's metres: none unless they were asked for (server/terrain/generate.ts). */
   stamps: HillStamp[];
   /** Where it came from, what it did and what to watch for (not needed to play it). */
   report: TerrainReport;
@@ -77,7 +78,7 @@ function beachOf(t: TerrainWater): Outlines['beach'] {
 /** This terrain's water as a source (worked out once, here: keep what comes back). */
 export const terrainWater = (t: TerrainWater): WaterSource => waterFromOutlines(t.map, { ...t.outlines, beach: beachOf(t) });
 
-/** Tell this build about a generated map's water, so its record can be played. Its stamps go in with the world: setHills. */
+/** Tell this build about a generated map's water, so its record can be played. Its stamps, if any, go in with the world: setHills. */
 export function registerTerrain(t: GeneratedTerrain): void {
   let source: WaterSource | null = null;
   registerWater(t.map.water, () => (source ??= terrainWater(t)));

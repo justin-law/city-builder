@@ -1,24 +1,24 @@
 import type { V2 } from '../../src/net/geometry';
 import { fromLocal, toLocal, type LatLon } from '../../src/world/geo';
 import { cell as gridCell, CELL, nearestCell, type Cell } from '../../src/world/grid';
-import { HILLS } from '../../src/world/hills';
+import { HILLS, type HillStamp } from '../../src/world/hills';
 import type { MapRecord } from '../../src/world/maps';
 import { waterFromOutlines, type LonLatRing } from '../../src/world/outlines';
 import type { GeneratedTerrain, TerrainReport } from '../../src/world/terrainMap';
 import { defaultCacheDir, TerrainCache } from './cache';
-import { clipRing, joinDirected, landFromCoast, linesNear, signedArea } from './clip';
+import { clipRing, joinDirected, landFromCoast, linesNear, pointInRing, signedArea } from './clip';
 import { boxAround, ELEVATION_ZOOM, Elevation, gridSize, type GeoBox } from './elevation';
 import { naturalEarth, overpassQuery, parseOverpass, type LonLat, type RawWater, type RawWaterOutlines } from './osm';
 import { DOME, FLAT_BAND, groundHeight, hillTriangles, replayStamps, segmentDistance, STAMP_REACH, stampsFor } from './stamps';
 
 /**
- * A real place on Earth as a map the game can play: elevation from Terrain Tiles, water from OpenStreetMap, on demand
- * and kept on disk. Every choice is a function of the place on Earth, not of the city asking, so cities side by side
+ * A real place on Earth as a map the game can play: water from OpenStreetMap, on flat land unless asked for hills (from
+ * Terrain Tiles), on demand and kept on disk. Every choice is a function of the place on Earth, not of the city asking, so cities side by side
  * meet at their edges. See docs/TERRAIN_GEN.md.
  */
 
 /** Goes up when the generator's output for a place changes: it is in the cache's key and in the map's water name. */
-export const GENERATOR_VERSION = 2;
+export const GENERATOR_VERSION = 3;
 
 export const TILE_URL = 'https://s3.amazonaws.com/elevation-tiles-prod/terrarium';
 export const OVERPASS_URLS = ['https://overpass-api.de/api/interpreter', 'https://overpass.private.coffee/api/interpreter', 'https://maps.mail.ru/osm/tools/overpass/api/interpreter'];
@@ -40,8 +40,9 @@ const MAX_OUTLINES = 3000;
 /** A river known only as a line: half width in the map's metres, unless it says, and the widest it may say. */
 const RIVER_HALF = 10, RIVER_MAX = 60;
 /**
- * The game has one water level, so water high above the plain would sit in a pit. Water where the ground would stand
- * higher than this (game metres) is left out; lakes bigger than BIG_LAKE (square metres) always stay.
+ * The game has one water level, so with hills, water high above the plain would sit in a pit. Water where the ground would
+ * stand higher than this (game metres) is left out then; lakes bigger than BIG_LAKE (square metres) always stay. On flat
+ * land there are no pits, and all water stays.
  */
 const HIGH_WATER = 8, BIG_LAKE = 1e6;
 const ROUND = 1e5; // (degrees to about a metre)
@@ -51,6 +52,8 @@ export type TerrainRequest = ({ lat: number; lon: number } | { row: number; col:
   /** The map's metres to a real metre: a 50 km cell is 50 km x scale across on the map. */
   scale?: number;
   name?: string;
+  /** Raise the real hills as well, from elevation tiles. Off by default: see "Hills" in docs/TERRAIN_GEN.md. */
+  hills?: boolean;
 };
 
 /** The scale every generated city is at unless told otherwise: the real Earth, a game metre to a metre. */
@@ -70,7 +73,7 @@ export interface TerrainOptions {
 /** The cell's name, for its map's id and its files. */
 export const cellName = (cell: Pick<Cell, 'row' | 'col'>): string => `r${cell.row}_c${cell.col}`;
 /** The cache's name for a cell. */
-export const terrainKey = (cell: Pick<Cell, 'row' | 'col'>, scale: number): string => `${cellName(cell)}_x${Math.round(scale * 1000)}_v${GENERATOR_VERSION}`;
+export const terrainKey = (cell: Pick<Cell, 'row' | 'col'>, scale: number, hills = false): string => `${cellName(cell)}_x${Math.round(scale * 1000)}_${hills ? 'hills' : 'water'}_v${GENERATOR_VERSION}`;
 
 /** Each place being made, so two asking at once share one set of downloads. */
 const inFlight = new Map<string, Promise<GeneratedTerrain>>();
@@ -81,15 +84,15 @@ export function generateTerrain(req: TerrainRequest, opts: TerrainOptions = {}):
   if ('lat' in req && (!(Math.abs(req.lat) <= 80) || !(Math.abs(req.lon) <= 180))) return Promise.reject(new Error(`No map at ${req.lat}, ${req.lon}.`));
   let cell: Cell;
   try { cell = 'lat' in req ? nearestCell(req) : gridCell(req.row, req.col); } catch (e) { return Promise.reject(e as Error); }
-  const key = terrainKey(cell, scale), flight = `${opts.cacheDir ?? ''}|${key}`;
+  const key = terrainKey(cell, scale, req.hills), flight = `${opts.cacheDir ?? ''}|${key}`;
   const going = inFlight.get(flight);
   if (going) return going;
-  const p = make(key, cell, scale, req.name, opts).finally(() => inFlight.delete(flight));
+  const p = make(key, cell, scale, req.name, !!req.hills, opts).finally(() => inFlight.delete(flight));
   inFlight.set(flight, p);
   return p;
 }
 
-async function make(key: string, cell: Cell, scale: number, name: string | undefined, opts: TerrainOptions): Promise<GeneratedTerrain> {
+async function make(key: string, cell: Cell, scale: number, name: string | undefined, hills: boolean, opts: TerrainOptions): Promise<GeneratedTerrain> {
   const cache = new TerrainCache(opts.cacheDir ?? defaultCacheDir()), log = opts.log ?? (() => {});
   const done = `terrain/${key}.json`;
   if (!opts.refresh) {
@@ -101,28 +104,33 @@ async function make(key: string, cell: Cell, scale: number, name: string | undef
   const origin: LatLon = { lat: cell.lat, lon: cell.lon }, half = CELL / 2, mapHalf = half * scale;
   const frame: Frame = { origin, half, mapHalf, scale };
   const warnings: string[] = [];
-  const elevation = new Elevation((z, x, y) => cache.through(`tiles/${z}/${x}/${y}.png`, () => net.bytes(`${TILE_URL}/${z}/${x}/${y}.png`)));
-  await elevation.needBox(boxAround(origin, half + STAMP_REACH + DOME));
+  // (no tile is fetched without hills)
+  const elevation = hills ? new Elevation((z, x, y) => cache.through(`tiles/${z}/${x}/${y}.png`, () => net.bytes(`${TILE_URL}/${z}/${x}/${y}.png`))) : null;
+  await elevation?.needBox(boxAround(origin, half + STAMP_REACH + DOME));
+  const judge = seaJudge(net, cache, frame, elevation, warnings);
 
-  // The water: OpenStreetMap if it can be had, and checked against the elevation, which knows where the sea is.
+  // The water: OpenStreetMap if it can be had, and checked against what else knows where the sea is.
   let source: TerrainReport['source']['water'] = 'overpass', built: Built;
-  const raw = await loadOverpass(net, cache, key, boxAround(origin, half + CLIP_MARGIN + FETCH_MARGIN)).catch((e: Error) => { warnings.push(`Overpass failed (${e.message}): using Natural Earth.`); return null; });
+  const raw = await loadOverpass(net, cache, `${cellName(cell)}_v${GENERATOR_VERSION}`, boxAround(origin, half + CLIP_MARGIN + FETCH_MARGIN)).catch((e: Error) => { warnings.push(`Overpass failed (${e.message}): using Natural Earth.`); return null; });
   if (raw) {
-    built = await outlinesFrom(raw, frame, elevation);
-    if (seaMismatch(built, frame, elevation) > 0.2) {
-      warnings.push('The coastline disagrees with the elevation about where the sea is: using Natural Earth.');
-      built = await naturalEarthOutlines(net, cache, frame, elevation, warnings);
+    built = await outlinesFrom(raw, frame, elevation, judge);
+    if (await seaMismatch(built, frame, judge) > 0.2) {
+      warnings.push(`The coastline disagrees with ${elevation ? 'the elevation' : 'Natural Earth'} about where the sea is: using Natural Earth.`);
+      built = await naturalEarthOutlines(net, cache, frame, elevation, judge, warnings);
       source = 'natural-earth';
     }
   } else {
-    built = await naturalEarthOutlines(net, cache, frame, elevation, warnings);
+    built = await naturalEarthOutlines(net, cache, frame, elevation, judge, warnings);
     source = 'natural-earth';
   }
   warnings.push(...built.warnings);
 
   // The hills, from the place alone.
-  const shore = segmentDistance(built.shores, STAMP_REACH);
-  const stamps = stampsFor(origin, half, scale, (p) => elevation.relief(p), (p) => { const q = toLocal(origin, p); return shore(q.x, q.y); });
+  let stamps: HillStamp[] = [];
+  if (elevation) {
+    const shore = segmentDistance(built.shores, STAMP_REACH);
+    stamps = stampsFor(origin, half, scale, (p) => elevation.relief(p), (p) => { const q = toLocal(origin, p); return shore(q.x, q.y); });
+  }
   if (stamps.length > HILLS.maxStamps / 2) warnings.push(`${stamps.length} hill stamps: the player shares a limit of ${HILLS.maxStamps} with them, and they can't be thinned without a seam.`);
 
   // What it comes to, measured on the map's own water and the stamps replayed.
@@ -136,6 +144,7 @@ async function make(key: string, cell: Cell, scale: number, name: string | undef
     if (depth[k] > 0) continue;
     land++;
     if (h < HILLS.flat) flat++;
+    if (!elevation) continue;
     const r = elevation.relief(fromLocal(origin, { x: -mapHalf + i * step, y: -mapHalf + j * step }, scale));
     relief = Math.max(relief, r);
     if (h >= HILLS.flat) { sum += (h - groundHeight(r)) ** 2; raised++; }
@@ -159,8 +168,8 @@ async function make(key: string, cell: Cell, scale: number, name: string | undef
     sea: built.sea,
     stamps,
     report: {
-      source: { elevation: 'Terrain Tiles (Terrarium)', zoom: ELEVATION_ZOOM, water: source },
-      base: round1(elevation.regionalBase(origin)), flatBand: FLAT_BAND, relief: round1(relief), peak: round1(peak), rms: round1(raised ? Math.sqrt(sum / raised) : 0),
+      source: { elevation: elevation ? 'Terrain Tiles (Terrarium)' : 'none', zoom: elevation ? ELEVATION_ZOOM : 0, water: source },
+      base: elevation ? round1(elevation.regionalBase(origin)) : 0, flatBand: elevation ? FLAT_BAND : 0, relief: round1(relief), peak: round1(peak), rms: round1(raised ? Math.sqrt(sum / raised) : 0),
       buildable: Number((land ? flat / land : 1).toFixed(3)), landShare: Number((land / (n * n)).toFixed(3)),
       hillTriangles: triangles, warnings,
     },
@@ -235,17 +244,42 @@ interface Frame { origin: LatLon; half: number; mapHalf: number; scale: number }
 
 const roundDeg = (v: number) => Math.round(v * ROUND) / ROUND;
 
-/** Share of the map where the land's outlines and the elevation clearly disagree about the sea. */
-function seaMismatch(b: Built, f: Frame, elevation: Elevation): number {
+/** Is a place in the sea (true), on land (false) or can't it be told (null)? Null if nothing can be asked at all. */
+type SeaJudge = () => Promise<((p: LatLon) => boolean | null) | null>;
+
+/**
+ * What knows where the sea is, apart from the coastline: the elevation, if there are hills; or else Natural Earth, downloaded
+ * once, the first time a cell has a coast to check or none near enough to say which side it is on.
+ */
+function seaJudge(net: Net, cache: TerrainCache, f: Frame, elevation: Elevation | null, warnings: string[]): SeaJudge {
+  if (elevation) return async () => (p) => { const e = elevation.at(p); return e < -8 ? true : e > 8 ? false : null; };
+  let asked: ReturnType<SeaJudge> | null = null;
+  return () => (asked ??= (async () => {
+    try {
+      const raw = naturalEarth(await loadNaturalEarth(net, cache, 'ne_10m_land'), null, boxAround(f.origin, f.half + CLIP_MARGIN + FETCH_MARGIN));
+      const rings = (l: LonLat[][]) => l.map((r) => r.map(([x, y]) => ({ x, y })));
+      const land = rings(raw.land), holes = rings(raw.holes);
+      return (p: LatLon) => { const q = { x: p.lon, y: p.lat }; return !land.some((r) => pointInRing(q, r)) || holes.some((r) => pointInRing(q, r)); };
+    } catch (e) {
+      warnings.push(`Natural Earth could not be had (${(e as Error).message}): the sea can't be checked, and a cell with no coast near counts as land.`);
+      return null;
+    }
+  })());
+}
+
+/** Share of the map where the land's outlines and what else knows clearly disagree about the sea. */
+async function seaMismatch(b: Built, f: Frame, judge: SeaJudge): Promise<number> {
   if (!b.sea) return 0;
+  const isSea = await judge();
+  if (!isSea) return 0;
   const step = Math.max(64, Math.ceil(f.mapHalf / 80)), n = gridSize(f.mapHalf, step);
   const sea = waterFromOutlines({ half: f.mapHalf, origin: f.origin, scale: f.scale }, { land: b.outlines.land, exact: true }).grid(-f.mapHalf, -f.mapHalf, step, n, n);
   let bad = 0;
   for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
     const v = sea[j * n + i];
     if (v > -40 && v < 40) continue;
-    const e = elevation.at(fromLocal(f.origin, { x: -f.mapHalf + i * step, y: -f.mapHalf + j * step }, f.scale));
-    if (v >= 40 ? e > 8 : e < -8) bad++;
+    const wet = isSea(fromLocal(f.origin, { x: -f.mapHalf + i * step, y: -f.mapHalf + j * step }, f.scale));
+    if (wet !== null && wet !== v >= 40) bad++;
   }
   return bad / (n * n);
 }
@@ -274,7 +308,7 @@ const pushSegments = (out: Built['shores'], ring: readonly V2[], closed: boolean
  * lengths). What is kept or dropped is judged on the whole outline, never the part inside this city, so a neighbour
  * comes to the same answer.
  */
-export async function outlinesFrom(raw: RawWater, f: Frame, elevation: Elevation): Promise<Built> {
+export async function outlinesFrom(raw: RawWater, f: Frame, elevation: Elevation | null, judge: SeaJudge): Promise<Built> {
   const R = f.half + CLIP_MARGIN, warnings: string[] = [], shores: Built['shores'] = [];
   const project = (l: LonLat[]) => l.map(([lon, lat]) => toLocal(f.origin, { lat, lon }));
   const reach = R + FETCH_MARGIN * 0.9;
@@ -288,10 +322,11 @@ export async function outlinesFrom(raw: RawWater, f: Frame, elevation: Elevation
   const square: V2[] = [{ x: -R, y: -R }, { x: R, y: -R }, { x: R, y: R }, { x: -R, y: R }];
   let land: V2[][], sea: boolean;
   if (coast.undecided) {
-    // No coast anywhere near: all one thing, and open water is deep where the land's lows are not this widespread.
+    // No coast anywhere near: all one thing, and nearly all of it has to be sea to call it the open sea.
+    const isSea = await judge();
     let deep = 0;
     const N = 8;
-    for (let j = 0; j <= N; j++) for (let i = 0; i <= N; i++) if (elevation.at(fromLocal(f.origin, { x: (i / N - 0.5) * 2 * f.half, y: (j / N - 0.5) * 2 * f.half })) < -5) deep++;
+    for (let j = 0; j <= N; j++) for (let i = 0; i <= N; i++) if (isSea?.(fromLocal(f.origin, { x: (i / N - 0.5) * 2 * f.half, y: (j / N - 0.5) * 2 * f.half }))) deep++;
     sea = deep > 0.9 * (N + 1) ** 2;
     land = sea ? [] : [square];
   } else {
@@ -300,12 +335,13 @@ export async function outlinesFrom(raw: RawWater, f: Frame, elevation: Elevation
     sea = !whole;
   }
 
-  // Water too high to hold: judged from the place, for the whole outline.
+  // Water too high to hold, if there are hills: judged from the place, for the whole outline.
+  const tooHigh = (q: LatLon) => !!elevation && groundHeight(elevation.relief(q)) > HIGH_WATER;
   const small = raw.polygons.filter((p) => ringArea(p.outer) >= MIN_AREA);
-  await elevation.needAt(small.filter((p) => ringArea(p.outer) < BIG_LAKE).flatMap((p) => ringSamples(p.outer)));
+  await elevation?.needAt(small.filter((p) => ringArea(p.outer) < BIG_LAKE).flatMap((p) => ringSamples(p.outer)));
   let dropped = 0;
   const kept = small.filter((p) => {
-    if (ringArea(p.outer) >= BIG_LAKE) return true;
+    if (!elevation || ringArea(p.outer) >= BIG_LAKE) return true;
     const high = groundHeight(median(ringSamples(p.outer).map((q) => elevation.relief(q)))) > HIGH_WATER;
     if (high) dropped++;
     return !high;
@@ -326,7 +362,7 @@ export async function outlinesFrom(raw: RawWater, f: Frame, elevation: Elevation
   const local = (l: readonly (readonly number[])[]) => l.map(([lon, lat]) => toLocal(f.origin, { lat, lon }));
   const runs = joinDirected(raw.rivers.map((r) => r.line.map(([lon, lat]) => [lon, lat, r.halfWidth ? r.halfWidth * f.scale : RIVER_HALF] as [number, number, number])))
     .flatMap((c) => linesNear(c, local(c), f.half + STAMP_REACH));
-  await elevation.needAt(runs.flat().map(([lon, lat]) => ({ lat, lon })));
+  await elevation?.needAt(runs.flat().map(([lon, lat]) => ({ lat, lon })));
   for (const run of runs) {
     let cur: [number, number, number][] = [];
     const flush = () => {
@@ -337,7 +373,7 @@ export async function outlinesFrom(raw: RawWater, f: Frame, elevation: Elevation
       cur = [];
     };
     for (const point of run) {
-      if (groundHeight(elevation.relief({ lat: point[1], lon: point[0] })) > HIGH_WATER) { dropped++; flush(); continue; }
+      if (tooHigh({ lat: point[1], lon: point[0] })) { dropped++; flush(); continue; }
       cur.push(point);
     }
     flush();
@@ -364,13 +400,14 @@ export function outlinesFromNaturalEarth(raw: RawWaterOutlines, f: Frame): Built
   return { outlines: { land: ringsToLonLat(land, f), water: ringsToLonLat(water, f), islands: ringsToLonLat(islands, f), channels: [], exact: true }, sea, shores, warnings };
 }
 
-async function naturalEarthOutlines(net: Net, cache: TerrainCache, f: Frame, elevation: Elevation, warnings: string[]): Promise<Built> {
-  const load = async (name: string) => JSON.parse((await cache.through(`ne/${name}.geojson`, () => net.bytes(`${NE_URL}/${name}.geojson`, {}, 3, 180000))).toString('utf8'));
+const loadNaturalEarth = async (net: Net, cache: TerrainCache, name: string) => JSON.parse((await cache.through(`ne/${name}.geojson`, () => net.bytes(`${NE_URL}/${name}.geojson`, {}, 3, 180000))).toString('utf8'));
+
+async function naturalEarthOutlines(net: Net, cache: TerrainCache, f: Frame, elevation: Elevation | null, judge: SeaJudge, warnings: string[]): Promise<Built> {
   try {
-    const raw = naturalEarth(await load('ne_10m_land'), await load('ne_10m_lakes'), boxAround(f.origin, f.half + CLIP_MARGIN + FETCH_MARGIN));
+    const raw = naturalEarth(await loadNaturalEarth(net, cache, 'ne_10m_land'), await loadNaturalEarth(net, cache, 'ne_10m_lakes'), boxAround(f.origin, f.half + CLIP_MARGIN + FETCH_MARGIN));
     return outlinesFromNaturalEarth(raw, f);
   } catch (e) {
-    warnings.push(`Natural Earth failed too (${(e as Error).message}): water from elevation alone, so only open sea.`);
-    return outlinesFrom({ coast: [], polygons: [], rivers: [], brokenRings: 0 }, f, elevation);
+    warnings.push(`Natural Earth failed too (${(e as Error).message}): no water but what can be told without it.`);
+    return outlinesFrom({ coast: [], polygons: [], rivers: [], brokenRings: 0 }, f, elevation, judge);
   }
 }
