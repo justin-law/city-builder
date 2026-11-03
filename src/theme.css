@@ -319,7 +319,7 @@ body #boot .scene { filter: drop-shadow(0 8px 12px rgba(14, 30, 52, 0.3)); }
   #demand .bars { height: 22px; }
   .sheet, #help { bottom: calc(112px + env(safe-area-inset-bottom)); right: 56px; }
   /* (with Cancel, Area or Build showing above the dock, a card sits above them rather than over them) */
-  body:has(#act > button:not(.hidden)) .sheet, body:has(#act > button:not(.hidden)) #help { bottom: calc(162px + env(safe-area-inset-bottom)); }
+  body:not(.shared):has(#act > button:not(.hidden)) .sheet, body:not(.shared):has(#act > button:not(.hidden)) #help { bottom: calc(162px + env(safe-area-inset-bottom)); }
   /* The town card, opened, takes the left column to itself: the offers and the map key wait under it until it is folded. */
   #goals:not(.shut):not(.hidden) ~ #deals, #goals:not(.shut):not(.hidden) ~ #legend { display: none; }
   /* The list of views covers the map key while it is open. */

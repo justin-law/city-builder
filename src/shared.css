@@ -4,7 +4,7 @@
  * (a bottom sheet on a phone, a panel on a desktop). The single-player HUD is hidden.
  */
 body.shared #topbar, body.shared #dock, body.shared #tray, body.shared #leftcol, body.shared #corner,
-body.shared #inspector, body.shared #claimBtn, body.shared #help, body.shared #act #areaBtn, body.shared #viewMenu { display: none !important; }
+body.shared #inspector, body.shared #claimBtn, body.shared #help, body.shared #viewMenu { display: none !important; }
 
 #sw { --sw-l: calc(16px + env(safe-area-inset-left)); --sw-r: calc(16px + env(safe-area-inset-right)); --sw-ink: #1f2733; --sw-muted: #6b7484; --sw-card: #ffffff; --sw-blue: #1a73e8; --sw-edge: rgba(31, 39, 51, 0.1);
   --sw-shadow: 0 2px 6px rgba(31, 39, 51, 0.18), 0 1px 2px rgba(31, 39, 51, 0.12);
@@ -147,8 +147,7 @@ body.shared #inspector, body.shared #claimBtn, body.shared #help, body.shared #a
 #sw .sw-toolbar .sw-finish { background: #2f9e5a; }
 #sw .sw-toolbar .sw-connect { opacity: 0.5; }
 #sw .sw-toolbar .sw-connect.ready { opacity: 1; background: #1a73e8; }
-body.shared #act #finishBtn { display: none !important; } /* (the tool bar has its own Finish) */
-body.shared #act #ixBuild { display: none !important; } /* (and its own Build ramps) */
+body.shared #act { display: none !important; } /* (the tool bar has all of it: Done, Undo, Finish and Build ramps) */
 /*
  * A desktop: the Build menu docked open down the left, under the search bar (and the building-now chip). The
  * Build button goes (the menu's × folds it back into it); the place card moves to the right, beside the map
@@ -160,7 +159,6 @@ body.shared #act #ixBuild { display: none !important; } /* (and its own Build ra
 #sw.docked .sw-card { left: auto; right: calc(var(--sw-r) + 56px); top: calc(68px + env(safe-area-inset-top)); }
 #sw.docked .sw-toolbar, #sw.docked .sw-bopts { left: calc(var(--sw-l) + 376px + (100vw - var(--sw-l) - 376px - var(--sw-r) - 56px) / 2); max-width: calc(100vw - 376px - 120px); }
 #sw.docked .sw-energy { right: var(--sw-r); }
-body:has(#sw.docked) #act #cancelBtn { display: none !important; } /* (the tool bar's Done puts the tool down) */
 /* A building in hand: its sizes and another look, just over the tool bar. */
 #sw .sw-bopts { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(80px + env(safe-area-inset-bottom)); z-index: 29; display: flex; align-items: center; gap: 6px; max-width: calc(100vw - 32px); padding: 5px; background: var(--sw-card); border-radius: 22px; box-shadow: var(--sw-shadow); }
 #sw .sw-sizes { display: flex; gap: 2px; padding: 2px; border-radius: 18px; background: #eef1f5; }
@@ -302,9 +300,9 @@ body.shared #bottom > * { pointer-events: auto; }
 
 /* A phone (or a finger) with a tool in hand: the tool bar is the one thing at the bottom, by the bottom edge. It
    holds the energy (a chip), one line (the hint, the live draft, or a message for a few seconds: sharedShell.ts
-   drawBar), and Undo and Done. Build, the energy pill, the HUD's Cancel (Done does it) and the draft box go. */
+   drawBar), and Undo and Done. Build, the energy pill and the draft box go. */
 @media (pointer: coarse), (max-width: 720px) {
-  #sw.tool-on .sw-build, #sw.tool-on .sw-energy, body.shared.sw-tool #cancelBtn, body.shared.sw-tool #draft { display: none !important; }
+  #sw.tool-on .sw-build, #sw.tool-on .sw-energy, body.shared.sw-tool #draft { display: none !important; }
   #sw.tool-on .sw-toolbar { bottom: calc(12px + env(safe-area-inset-bottom)); }
   #sw .sw-toolbar { gap: 6px; padding-left: 6px; }
   #sw .sw-tenergy { flex: none; display: inline-flex; align-items: center; gap: 2px; height: 32px; padding: 0 9px 0 6px; border-radius: 16px; background: rgba(255, 255, 255, 0.14); font-size: 14px; font-variant-numeric: tabular-nums; cursor: pointer; }

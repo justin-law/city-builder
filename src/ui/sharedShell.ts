@@ -337,7 +337,7 @@ export class SharedShell {
       this.drawHeight();
     });
     $('.sw-undo').addEventListener('click', () => {
-      if (!d.blueprint.drafting) { d.tools.remoteUndo?.(); return; }
+      if (!d.blueprint.drafting) { if (!d.tools.undoLineStop()) d.tools.remoteUndo?.(); return; } // (a line's stops are not built yet: they go first)
       if (d.blueprint.removeLast()) this.drawBlueprint(); else d.message('The blueprint is empty.');
     });
     $('.sw-compass').addEventListener('click', () => d.view.turnTo(0));
@@ -437,7 +437,7 @@ export class SharedShell {
       this.drawEnergy();
       if (d.blueprint.drafting) this.drawBlueprint();
       layersBtn.classList.toggle('on', d.layers.now() !== 'none');
-      if (d.tools.tool === 'inspect' && this.activeTool) this.putAway();
+      this.syncHeld();
       const connecting = d.tools.tool === 'connect';
       connectBtn.classList.toggle('hidden', !connecting);
       connectBtn.classList.toggle('ready', connecting && typeof d.tools.connection() !== 'string');
@@ -835,25 +835,50 @@ barMessage(text: string, bad: boolean, ms = bad ? 5000 : 4000): boolean {
     else if (t.tool) tools.setTool(t.tool);
     // (refused, by a lock: the tool has said why, and the menu stays open)
     if (tools.tool !== (t.road ? 'road' : t.zone ? 'zone' : t.tool)) return;
+    this.hold(id, t);
+  }
+
+  /** The tool bar for a tool in hand, with its hint and its options. `t`: its item in the Build menu, if it has one. */
+  private hold(id: string, t?: BuildItem): void {
     this.activeTool = id;
     this.hideSheet();
     this.toolbar.classList.remove('hidden');
-    this.toolbar.querySelector('.sw-bend')!.classList.toggle('hidden', !t.road);
-    if (t.road) this.drawBend();
-    this.toolbar.querySelector('.sw-ramps')!.classList.toggle('hidden', t.road !== 'highway');
-    if (t.road === 'highway') this.drawRamps();
+    this.toolbar.querySelector('.sw-bend')!.classList.toggle('hidden', !t?.road);
+    if (t?.road) this.drawBend();
+    this.toolbar.querySelector('.sw-ramps')!.classList.toggle('hidden', t?.road !== 'highway');
+    if (t?.road === 'highway') this.drawRamps();
     this.toolHeld(true);
-    const coarse = matchMedia('(pointer: coarse)').matches, finger = !!t.road && coarse, brush = isSculpt(t.tool) || t.tool === 'plant';
-    this.bar.full = `${t.label}: ${finger ? FINGER_ROAD_HINT : brush && coarse ? `${FINGER_BRUSH_HINT} ${phoneText(t.hint).replace(/^Drag to [^.]*\. /, '')}` : phoneText(t.hint)}`;
-    this.bar.hint = finger ? `${t.label}: ${FINGER_ROAD_SHORT}` : brush && coarse ? `${t.label}: ${FINGER_BRUSH_HINT}` : this.bar.full;
+    const coarse = matchMedia('(pointer: coarse)').matches, finger = !!t?.road && coarse, brush = isSculpt(t?.tool) || t?.tool === 'plant';
+    this.bar.full = !t ? 'Done puts this tool down.' : `${t.label}: ${finger ? FINGER_ROAD_HINT : brush && coarse ? `${FINGER_BRUSH_HINT} ${phoneText(t.hint).replace(/^Drag to [^.]*\. /, '')}` : phoneText(t.hint)}`;
+    this.bar.hint = !t ? this.bar.full : finger ? `${t.label}: ${FINGER_ROAD_SHORT}` : brush && coarse ? `${t.label}: ${FINGER_BRUSH_HINT}` : this.bar.full;
     this.clearBarMessage();
     this.markTool();
     this.hideCard();
-    this.buildingOptions(t.kind ?? null);
+    this.buildingOptions(t?.kind ?? null);
     this.drawHeight();
-    if (isSculpt(t.tool)) this.brushOptions(sculptSizes(t.tool));
-    else if (t.tool === 'plant') this.brushOptions(SCULPT.plant);
-    if (t.zone) this.zoneOptions(t.hint);
+    if (isSculpt(t?.tool)) this.brushOptions(sculptSizes(t!.tool));
+    else if (t?.tool === 'plant') this.brushOptions(SCULPT.plant);
+    if (t?.zone) this.zoneOptions(t.hint);
+  }
+
+  /** The Build menu's item for the tool in hand. (A road carried on as another type is still the road that was picked.) */
+  private heldId(): string {
+    const t = this.d.tools;
+    if (t.tool === 'road') return this.activeTool?.startsWith('road:') ? this.activeTool : `road:${t.roadType}`;
+    if (t.tool === 'zone') return `zone:${t.zoneType}`;
+    if (t.tool === 'plant') return `plant-${t.foliage}`;
+    return t.tool;
+  }
+
+  /** Keep the bar on the tool in hand, however it was picked up or put down (the keys B, + and − and 1 to 9 skip the menu). */
+  private syncHeld(): void {
+    const tools = this.d.tools;
+    if (tools.tool === 'inspect') { if (this.activeTool) this.putAway(); return; }
+    const id = this.heldId();
+    if (id === this.activeTool) return;
+    const t = this.item(id);
+    if (t && !t.allowed) { this.d.message(`${t.label} isn't in the shared world yet.`, true); this.putDown(); return; }
+    this.hold(id, t);
   }
 
   /**
@@ -1021,7 +1046,7 @@ barMessage(text: string, bad: boolean, ms = bad ? 5000 : 4000): boolean {
     this.markTool();
   }
 
-  /** A tool in hand: on a phone the bar is then the only thing at the bottom (no Build, energy pill, Cancel or draft box: shared.css). */
+  /** A tool in hand: on a phone the bar is then the only thing at the bottom (no Build, energy pill or draft box: shared.css). */
   private toolHeld(on: boolean): void {
     this.root.classList.toggle('tool-on', on);
     document.body.classList.toggle('sw-tool', on);

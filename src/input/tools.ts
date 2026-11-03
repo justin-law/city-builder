@@ -813,6 +813,14 @@ export class Tools {
     this.refresh();
   }
 
+  /** Take back the last stop of a line under way (nothing is built until it opens). False if there is none to take back. */
+  undoLineStop(): boolean {
+    if (!this.lineTool || !this.pts.length) return false;
+    this.pts.pop();
+    this.refresh();
+    return true;
+  }
+
   /** Stop what is in hand: the road being drawn, or else the tool (what Esc and right-click do). */
   cancel(): void {
     this.parallelRef = null;
