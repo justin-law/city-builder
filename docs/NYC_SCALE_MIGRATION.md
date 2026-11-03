@@ -231,7 +231,7 @@ the live server at format 11, and tower zones came through. What changed from th
   and became roads.
 - **Terrain:** 77 patches of ground added, for 3398 stamps of 6000. Stamps outside a piece grew by 1.25: 2822 of 3321 terrain,
   720 of 843 hills (same height), 71 of 95 foliage.
-- **Transit:** all stops on their roads. Of 10 lines, 7 are the same length, and 3 longer (the longest metro from 5.9 to 6.6 km).
+- **Transit:** all stops on their roads. Of 10 lines, 8 are the same length, and 2 longer (the longest metro from 5.9 to 6.6 km).
 - **Waterfront:** of 202 lots within 40 m of water, 125 still are. The worst is now about 1240 m from it. Nothing there checks
   whether a port still reaches the water.
 

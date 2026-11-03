@@ -78,6 +78,8 @@ thread each because the map, the water and the terraforming are module globals.
   reconnect, and it is started again (at once after a restore; after a crash with a
   growing pause). One whose world won't load stays down until the server restarts,
   and the file is left for a person to look at.
+- **Sizing** (measured 2026-11-03 on a copy of the live world): the front about 50 MB; an empty city about 45 MB and no CPU; a
+  city the size of today's New York about 550 MB and 30% of a core, running whether or not anyone is there.
 - **Stopping** (SIGTERM, SIGINT): every city is told to save, and the front waits up to
   25 seconds for them all before it exits.
 - **From before cities:** a `DATA_DIR/region.json` becomes the first city on the first
