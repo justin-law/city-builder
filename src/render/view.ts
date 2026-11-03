@@ -137,6 +137,7 @@ export class View {
     this.post.uniforms.uTexel.value.set(1 / w, 1 / h);
     this.post.uniforms.uPx.value = k;
     this.updateCamera();
+    this.needsRender = true; // (a new size clears the picture, and in the street the camera doesn't ask for it again)
   }
 
   /** Street View on a phone: which of STREET_STEPS it is on. It starts on the middle one, and goes on from there as the phone proves itself or falls behind (see FramePace). */
