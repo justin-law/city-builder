@@ -255,6 +255,11 @@ in. A city already saved in a browser stays on the map it was made on, at 0.8.
 style across the crossing, if the water is at least 5 m deep and no lot's door is within 60 m of it. Shallower water, ramps and those roads still get
 ground. Moving a saved world (the server's first start, `scripts/migrate-nyc-scale.mts`) still fills, as the live world's move did.
 
+**The live world's strips:** `server/liveBridges.ts` runs once on starting, marked by `shards/nyc/bridges-done.json` (delete it to run it again). It knows
+the move's patches because each stands exactly on a road's curve. A run with zoning, a lot's door, a building, another road or a stop on it stays, and the
+log says why. The world before it is kept in `shards/nyc/pre-bridges.json.gz`, outside the backups, so it is not pruned: restore by unzipping it over
+`region.json` with the server stopped. If it fails, the world is untouched and the server starts.
+
 **Not done:** old shared links.
 
 ## Testing

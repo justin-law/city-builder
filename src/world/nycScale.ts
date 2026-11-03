@@ -64,13 +64,13 @@ export interface ScaleReport {
   warnings: string[];
 }
 
-const lotMiddle = (b: Building): V2 => ({ x: b.ox + (b.vx * b.d) / 2, y: b.oy + (b.vy * b.d) / 2 });
-const isRigid = (s: RSeg) => s.type === 'ramp' || !!s.aux || !!s.port || !!s.deck || !!s.link;
+export const lotMiddle = (b: Building): V2 => ({ x: b.ox + (b.vx * b.d) / 2, y: b.oy + (b.vy * b.d) / 2 });
+export const isRigid = (s: RSeg) => s.type === 'ramp' || !!s.aux || !!s.port || !!s.deck || !!s.link;
 /** Water shallower than this under a road just looks like shore: fill it, bridge or no bridge. */
-const BRIDGE_DEPTH = 5;
+export const BRIDGE_DEPTH = 5;
 /** The longest climb to a bridge's deck, plus a little: a lot's door has to be this far from the water to stay on the road. */
-const BRIDGE_CLEAR = 60;
-const bezier = (p0: V2, p1: V2, p2: V2, p3: V2, t: number): V2 => {
+export const BRIDGE_CLEAR = 60;
+export const bezier = (p0: V2, p1: V2, p2: V2, p3: V2, t: number): V2 => {
   const u = 1 - t, a = u * u * u, b = 3 * u * u * t, c = 3 * u * t * t, d = t * t * t;
   return { x: a * p0.x + b * p1.x + c * p2.x + d * p3.x, y: a * p0.y + b * p1.y + c * p2.y + d * p3.y };
 };
@@ -180,7 +180,7 @@ function findPieces(d: SaveData, o: ScaleOptions, report: ScaleReport, together:
   return { pieces, lotPiece, nodePiece };
 }
 
-const corners = (b: Building): V2[] => { const c = (a: number, e: number): V2 => ({ x: b.ox + b.ux * a + b.vx * e, y: b.oy + b.uy * a + b.vy * e }); return [c(-b.w / 2, 0), c(b.w / 2, 0), c(b.w / 2, b.d), c(-b.w / 2, b.d)]; };
+export const corners = (b: Building): V2[] => { const c = (a: number, e: number): V2 => ({ x: b.ox + b.ux * a + b.vx * e, y: b.oy + b.uy * a + b.vy * e }); return [c(-b.w / 2, 0), c(b.w / 2, 0), c(b.w / 2, b.d), c(-b.w / 2, b.d)]; };
 const overlap = (P: V2[], Q: V2[]): boolean => {
   for (const q of [P, Q]) for (let i = 0; i < 4; i++) {
     const p0 = q[i], p1 = q[(i + 1) % 4], L = Math.hypot(p1.x - p0.x, p1.y - p0.y) || 1, nx = (p1.y - p0.y) / L, ny = (p0.x - p1.x) / L, pa = P.map((p) => p.x * nx + p.y * ny), pb = Q.map((p) => p.x * nx + p.y * ny);

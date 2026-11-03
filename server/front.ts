@@ -22,6 +22,7 @@ import { diskLimit, makeRoom, softLimit } from './diskBudget';
 import { Energy } from './energy';
 import { foundCity } from './foundCity';
 import { Moderation } from './moderation';
+import { bridgeLiveStrips } from './liveBridges';
 import { Registry, seedRegistry, type ShardEntry } from './registry';
 import { Shard } from './shardPool';
 import type { TerrainOptions } from './terrain/generate';
@@ -65,6 +66,8 @@ export async function startFront(o: FrontOptions): Promise<Front> {
   fs.mkdirSync(DATA, { recursive: true });
   const registry = new Registry(DATA);
   seedRegistry(registry, DATA);
+  const newYork = registry.get('nyc');
+  if (newYork) bridgeLiveStrips(DATA, newYork.save);
   const accounts = new Accounts(path.join(DATA, 'accounts.json'));
   const energy = o.energy ?? new Energy();
   /** The bans (the actions and reports are each city's own: see worldHost.ts). */
