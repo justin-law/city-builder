@@ -1,5 +1,5 @@
 # The game server: builds the browser game and serves it, with the shared region, on one port.
-FROM node:22-slim
+FROM node:24-slim
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci

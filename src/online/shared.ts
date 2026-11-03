@@ -566,11 +566,12 @@ export function applyShared(w: World, cmd: Command, who: string, now = Date.now(
       plan.b.owner = who;
       plan.b.made = now;
       plan.b.handPlaced = true;
-      w.place(plan.b, plan.fill); // (a port on a road along the shore fills in its ground: the server sends it on)
+      const filled = w.place(plan.b, plan.fill); // (a port on a road along the shore fills in its ground: the server sends it on)
       const b = plan.b;
       return yes(`${KINDS[cmd.kind].name} made.${cleared.length ? ` ${cleared.length} building${cleared.length > 1 ? 's' : ''} made way.` : ''}`, () => {
         if (!w.buildings.has(b.id)) return 'It is already gone.';
         w.buildings.delete(b.id);
+        w.unfill(filled); // (and the water back where a port filled it in)
         giveBack();
         return null;
       });

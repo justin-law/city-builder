@@ -286,13 +286,14 @@ export function applyCommand(w: World, cmd: Command): Result {
       const err = plots.landError(centre) ?? (zone ? plots.zoneError(centre, zone, road, w.zoningRules) : null) ?? small ?? short(cost) ?? plots.downtownFee(centre);
       if (err) return no(err);
       plan.b.handPlaced = true;
-      w.place(plan.b, plan.fill);
+      const filled = w.place(plan.b, plan.fill);
       plots.cash -= cost;
       const b = plan.b;
       return yes(`${b.sign?.text ?? KINDS[cmd.kind].name}${size === 'medium' ? '' : ` (${modelName(cmd.kind, size).toLowerCase()})`} built${price(cost)}.`, () => {
         if (!w.buildings.has(b.id)) return 'It is already gone.';
         w.buildings.delete(b.id);
-        plots.cash += cost - (plan.fill?.cost ?? 0); // (ground filled in stays filled in)
+        w.unfill(filled); // (and the water back where a port filled it in)
+        plots.cash += cost;
         return null;
       });
     }

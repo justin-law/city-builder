@@ -85,7 +85,7 @@ thread each because the map, the water and the terraforming are module globals.
   stop. It starts asleep, saves and stops 5 minutes after the last player leaves, and wakes when someone joins (New York takes about
   10 seconds) or City Hall asks about it.
 - **Stopping** (SIGTERM, SIGINT): every city is told to save, and the front waits up to
-  25 seconds for them all before it exits.
+  25 seconds for them all before it exits. `railway.json` gives it 40 seconds before Railway kills it (`drainingSeconds`).
 - **From before cities:** a `DATA_DIR/region.json` becomes the first city on the first
   start, from a copy; the old file and old `backups/` stay where they are, unused.
 

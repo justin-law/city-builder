@@ -1130,8 +1130,10 @@ export class World {
     return best;
   }
 
-  place(b: Building, fill?: { stamps: readonly Stamp[] }): void {
-    for (const s of fill?.stamps ?? []) addStamp({ ...s }); // (a port's ground, filled in first: see planAt)
+  /** Returns the ground filled in for it (a port's, see planAt), for unfill to take back on an undo. */
+  place(b: Building, fill?: { stamps: readonly Stamp[] }): Stamp[] {
+    const filled = (fill?.stamps ?? []).map((s) => ({ ...s }));
+    for (const s of filled) addStamp(s); // (a port's ground, filled in first)
     // Tarmac across to the neighbours, where a car park is on one side or the other, so cars can get to it.
     if (isParking(b.kind) || [...this.buildings.values()].some((o) => isParking(o.kind))) {
       for (const o of this.buildings.values()) {
@@ -1143,6 +1145,12 @@ export class World {
     }
     this.buildings.set(b.id, b);
     this.seed++;
+    return filled;
+  }
+
+  /** Take back ground place() filled in (an undo): the water as it was, unless it has been dug or filled since. */
+  unfill(filled: readonly Stamp[]): void {
+    if (filled.length) setTerrain(terrainStamps().filter((s) => !filled.includes(s)));
   }
 
   /** Line both sides of an access road with houses. Returns how many were placed. */
