@@ -9,6 +9,8 @@ export type Vec3 = readonly [number, number, number];
 const RAD = Math.PI / 180;
 
 /** A place as a point on the sphere: as three.js wraps an equirectangular picture round a SphereGeometry (y north, longitude 0 on +x, east towards -z). */
+export const EARTH_RADII_PER_METRE = 1 / 6371008.8;
+
 export function toSphere(p: LatLon, r = 1): Vec3 {
   const lat = p.lat * RAD, lon = p.lon * RAD;
   return [r * Math.cos(lat) * Math.cos(lon), r * Math.sin(lat), -r * Math.cos(lat) * Math.sin(lon)];
@@ -62,6 +64,9 @@ export function flyPose(from: Pose, to: Pose, t: number): Pose {
   const climb = Math.max(0, Math.min(2, angleOf(from.dir, to.dir) * 0.9) - Math.max(from.alt, to.alt));
   return { dir, alt: Math.exp(Math.log(from.alt) * (1 - e) + Math.log(to.alt) * e) + climb * Math.sin(Math.PI * x) ** 2 };
 }
+
+/** How high the camera has to be for the ground's half height on screen to be this many metres. */
+export const altForHalfHeight = (metres: number, fovDeg: number) => (metres * EARTH_RADII_PER_METRE) / Math.tan((fovDeg * RAD) / 2);
 
 /** How long a flight takes (ms): longer the further round the Earth it goes and the further down it drops. */
 export function flyMs(from: Pose, to: Pose): number {

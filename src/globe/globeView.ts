@@ -3,9 +3,9 @@ import type { LatLon } from '../world/geo';
 import type { GlobeCity } from './cityIndex';
 import earth2048 from './earth-2048.jpg';
 import earth4096 from './earth-4096.jpg';
-import { DOT_PX, fitAlt, flyMs, flyPose, fromSphere, onNearSide, pickTarget, radPerPixel, toSphere, type Pose, type Target, type Vec3 } from './globeMath';
+import { altForHalfHeight, DOT_PX, fitAlt, flyMs, flyPose, fromSphere, onNearSide, pickTarget, radPerPixel, toSphere, type Pose, type Target, type Vec3 } from './globeMath';
 
-const FOV = 40;
+export const FOV = 40;
 /** The lowest the player can take the camera, in Earth radii (the picture is too soft below this). */
 const MIN_ALT = 0.22;
 /** Only this many names, the biggest places first: each is a page element moved every frame. */
@@ -68,6 +68,12 @@ export interface GlobeOptions {
   alt?: number;
   /** A dot was tapped. */
   onPick?: (c: GlobeCity) => void;
+  /** How low the camera may go; going lower than that is coming down there (`onLand`), if there is an onLand. */
+  landAt?: number;
+  /** The player has zoomed all the way in on a place. */
+  onLand?: (at: LatLon) => void;
+  /** Which way is up on screen to begin with, radians clockwise from north: the way the street was facing. */
+  heading?: number;
 }
 
 /**
@@ -82,6 +88,8 @@ export class GlobeView {
   overview = 2;
   /** Frames drawn, and how long the sums and draw calls took on the main thread (ms): for measuring. */
   stats = { frames: 0, ms: 0, calls: 0, triangles: 0 };
+  /** How low the camera may go. */
+  get lowest(): number { return this.o.landAt ?? MIN_ALT; }
   /** Stop answering drags and taps (during a flight). */
   locked = false;
 
@@ -98,13 +106,16 @@ export class GlobeView {
   private h = 1;
   private dead = false;
   private scheduled = false;
-  private flight: { from: Pose; to: Pose; t0: number; ms: number; done: () => void } | null = null;
+  private flight: { from: Pose; to: Pose; t0: number; ms: number; heading0: number; done: () => void } | null = null;
   private pointers = new Map<number, { x: number; y: number }>();
   private press: { x: number; y: number; t: number; moved: boolean; touch: boolean } | null = null;
   private pinch = 0;
+  /** Which way is up on screen (radians clockwise from north): eases back to north on a flight out. */
+  private heading = 0;
   /** How the Earth is still turning after a flick (radians of latitude and longitude a millisecond). */
   private spin = { lat: 0, lon: 0, at: 0 };
   private resizer: ResizeObserver;
+  private dots!: THREE.Points;
 
   constructor(private host: HTMLElement, private o: GlobeOptions) {
     const coarse = COARSE();
@@ -120,6 +131,7 @@ export class GlobeView {
     this.layer.className = 'gl-labels';
     host.appendChild(this.layer);
     this.pose = { dir: toSphere(o.center), alt: o.alt ?? 2 };
+    this.heading = o.heading ?? 0;
 
     // Earth: 64 x 32 is round enough at this size (2 triangles a square: 4,000 in all).
     const uniforms = { tMap: { value: null as THREE.Texture | null } };
@@ -166,10 +178,11 @@ export class GlobeView {
     dots.frustumCulled = false;
     dots.renderOrder = 2;
     this.scene.add(dots);
+    this.dots = dots;
     this.disposables.push(sphere, mat, airGeo, air, dotGeo, dotMat);
 
     // Names: the first places on the list, as buttons the keyboard can reach (a pointer goes through them to the canvas: see onUp).
-    o.cities.slice(0, MAX_LABELS).forEach((city) => {
+    o.cities.filter((c) => c.name).slice(0, MAX_LABELS).forEach((city) => {
       const el = document.createElement('button');
       el.type = 'button';
       el.className = `gl-label${city.id === o.current ? ' here' : ''}`;
@@ -219,6 +232,7 @@ export class GlobeView {
     if (f) {
       const t = Math.min(1, (now - f.t0) / f.ms);
       this.pose = flyPose(f.from, f.to, t);
+      this.heading = f.heading0 * (1 - Math.min(1, t * 2));
       if (t >= 1) { this.pose = f.to; this.flight = null; f.done(); } else more = true;
     } else if (this.spin.at && !this.pointers.size) {
       const dt = Math.min(50, now - this.spin.at), k = Math.exp(-dt / 280);
@@ -240,10 +254,16 @@ export class GlobeView {
   private draw(): void {
     const { dir, alt } = this.pose, d = 1 + alt;
     this.camera.position.set(dir[0] * d, dir[1] * d, dir[2] * d);
-    this.camera.near = Math.max(0.02, alt * 0.5);
+    this.camera.near = Math.max(0.001, alt * 0.5);
     this.camera.updateProjectionMatrix();
+    // North up, turned by the heading: the street's way up, as it hands over.
+    const nx = -dir[1] * dir[0], ny = 1 - dir[1] * dir[1], nz = -dir[1] * dir[2], nl = Math.hypot(nx, ny, nz) || 1, ex = dir[2], ez = -dir[0], el = Math.hypot(ex, ez) || 1;
+    const co = Math.cos(this.heading) / nl, si = Math.sin(this.heading) / el;
+    this.camera.up.set(nx * co + ex * si, ny * co, nz * co + ez * si);
     this.camera.lookAt(0, 0, 0);
     this.camera.updateMatrixWorld();
+    // (a dot is drawn a little towards the eye: from very low down that is behind it)
+    this.dots.visible = alt > 0.1;
     this.renderer.render(this.scene, this.camera);
     this.stats.frames++;
     this.stats.calls = this.renderer.info.render.calls;
@@ -273,7 +293,7 @@ export class GlobeView {
     const dest: Pose = { dir: toSphere(to), alt };
     this.spin.at = 0;
     return new Promise((done) => {
-      this.flight = { from: this.pose, to: dest, t0: performance.now(), ms: flyMs(this.pose, dest), done };
+      this.flight = { from: this.pose, to: dest, t0: performance.now(), ms: flyMs(this.pose, dest), heading0: this.heading, done };
       this.kick();
     });
   }
@@ -298,7 +318,7 @@ export class GlobeView {
     this.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
     if (this.pointers.size === 2) {
       const s = this.spread();
-      if (this.pinch > 0 && s > 0) this.zoom(this.pinch / s);
+      if (this.pinch > 0 && s > 0) { const [a, b] = [...this.pointers.values()]; this.zoom(this.pinch / s, (a.x + b.x) / 2, (a.y + b.y) / 2); }
       this.pinch = s;
       return;
     }
@@ -327,12 +347,22 @@ export class GlobeView {
   private onCancel = (e: PointerEvent) => { this.pointers.delete(e.pointerId); this.press = null; this.pinch = 0; };
   private onWheel = (e: WheelEvent) => {
     e.preventDefault();
-    if (!this.locked) this.zoom(Math.exp(e.deltaY * (e.deltaMode === 1 ? 0.04 : 0.0012)));
+    if (!this.locked) this.zoom(Math.exp(e.deltaY * (e.deltaMode === 1 ? 0.04 : 0.0012)), e.clientX, e.clientY);
   };
-  private zoom(factor: number): void {
-    this.pose = { dir: this.pose.dir, alt: Math.max(MIN_ALT, Math.min(this.overview * 1.5, this.pose.alt * factor)) };
+  private zoom(factor: number, sx = this.w / 2, sy = this.h / 2): void {
+    const low = this.o.landAt ?? MIN_ALT, alt = Math.max(low, Math.min(this.overview * 1.5, this.pose.alt * factor));
+    // In towards where the pointer is: the ground under it stays under it.
+    if (this.o.onLand && factor < 1) {
+      const k = radPerPixel(this.pose.alt, FOV, this.h), f = 1 - alt / this.pose.alt, dx = sx - this.w / 2, dy = sy - this.h / 2, co = Math.cos(this.heading), si = Math.sin(this.heading);
+      this.turn((-dy * co + dx * si) * k * f, (dx * co + dy * si) * k * f);
+    }
+    this.pose = { dir: this.pose.dir, alt };
     this.kick();
+    if (this.o.onLand && factor < 1 && alt <= low * 1.001 && !this.locked) this.o.onLand(fromSphere(this.pose.dir));
   }
+
+  /** Zoom out from the street starts at the street's own scale. */
+  static altFor(halfHeight: number): number { return altForHalfHeight(halfHeight, FOV); }
 
   /** Give everything back: the textures, the buffers and the drawing context itself. */
   dispose(): void {

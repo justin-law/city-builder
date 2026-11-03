@@ -890,12 +890,25 @@ const PLANE_CAMERA = 'oml-camera:plane';
 let planeHome: LatLon | undefined;
 const globeHooks = (): GlobeHooks => ({
   street: { get zoom() { return view.zoom; }, set zoom(z) { view.zoom = z; }, updateCamera: () => view.updateCamera(), invalidate: () => view.invalidate() },
-  whereAmI: () => { const m = currentMap(); return m.onGlobe ? { at: fromLocal(m.origin, view.target, m.scale), id: params.get('shard') ?? m.id } : null; },
+  whereAmI: () => { const pl = plane as PlaneConnection | null; if (pl) return { at: pl.latLon(view.target), id: '' }; const m = currentMap(); return m.onGlobe ? { at: fromLocal(m.origin, view.target, m.scale), id: params.get('shard') ?? m.id } : null; },
   goTo: (city) => {
     window.addEventListener('pageshow', (e) => { if (e.persisted) location.reload(); }); // (the browser's Back, to a page left hovering over a city)
     location.assign(cityHref(location.href, city.id));
   },
   api: apiOf(serverUrl(params)),
+  ...(plane ? {
+    facing: () => ({ heading: view.yaw, halfHeight: view.zoom }),
+    land: async (at: LatLon, halfHeight: number) => {
+      const pl = plane!;
+      const to = pl.goTo(at);
+      view.target = to;
+      view.zoom = Math.max(25, Math.min(MAP_HALF * 1.05, halfHeight));
+      view.updateCamera();
+      pl.send({ type: 'view', ...view.groundBounds() });
+      // (what is there comes as it comes: a moment for the cell under the camera to say, no more)
+      await pl.settled(4000);
+    },
+  } : {}),
 });
 const openGlobe = async () => {
   globe ??= new (await import('./globe/globeScreen')).GlobeScreen(globeHooks());
@@ -904,6 +917,7 @@ const openGlobe = async () => {
 let landing: GlobeCity | null = null;
 const arriving = params.get('globe') === 'land' ? params.get('shard') : null;
 if (mode === 'online' && params.has('globe') && (arriving || !params.has('shard'))) {
+  // (with a world on a plane, the first thing asked of the globe after this is where to come down)
   globe = new (await import('./globe/globeScreen')).GlobeScreen(globeHooks());
   landing = arriving ? await globe.arriveAtBoot(arriving) : await globe.chooseAtBoot();
   if (landing) params.set('shard', landing.id);
@@ -1240,7 +1254,9 @@ requestAnimationFrame(frame);
 if (sharedWorld) {
   document.querySelector('#sw .sw-controls')?.insertAdjacentHTML('beforeend', '<button type="button" class="sw-globe" title="The globe: see the world"><svg viewBox="0 0 24 24" class="line"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 2.6 4 5.6 4 9s-1 6.4-4 9c-3-2.6-4-5.6-4-9s1-6.4 4-9z"/></svg></button>');
   document.querySelector('#sw .sw-globe')?.addEventListener('click', () => void openGlobe());
-  if (params.has('globe')) view.onPullOut = () => void openGlobe();
+  // (on the plane, zooming out past the furthest zoom is simply how the Earth comes into view)
+  if (onPlane) view.pullOut = Math.log(1.25);
+  if (params.has('globe') || onPlane) view.onPullOut = () => void openGlobe();
 }
 if (landing && globe) void globe.land();
 

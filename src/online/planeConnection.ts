@@ -195,6 +195,17 @@ export class PlaneConnection {
     this.moveTo(windowAt(windowToPlane(this.window, camera)));
   }
 
+  /** Resolves when the cell under the camera has said what it is and, if it has a world, sent it (or after `ms`). */
+  settled(ms: number): Promise<void> {
+    return new Promise((resolve) => {
+      const t0 = performance.now(), look = () => {
+        const l = this.primary();
+        if (performance.now() - t0 > ms || (l && l.state !== 'untouched' && (l.state !== 'built' || l.arrived))) resolve(); else setTimeout(look, 50);
+      };
+      look();
+    });
+  }
+
   /** Go anywhere on Earth at once (the globe). */
   goTo(at: LatLon): V2 {
     const w = windowAt(merc(at));

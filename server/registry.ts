@@ -20,7 +20,7 @@ import { Backups, compressBackups } from './backups';
 import { diskLimit, freeBytes, makeRoom } from './diskBudget';
 import { moveRecordsTo } from './moveRecords';
 import { planeRecord } from '../src/world/nycPlane';
-import { cell as planeCell } from '../src/world/plane';
+import { cell as planeCell, cellNamed, fromCell } from '../src/world/plane';
 import type { V2 } from '../src/net/geometry';
 
 export interface ShardEntry {
@@ -180,8 +180,9 @@ export class Registry {
   /** The cities on the globe, for the globe view. */
   cities(): { id: string; name: string; lon: number; lat: number }[] {
     return this.entries.filter((e) => e.map.onGlobe).map((e) => {
-      const at = fromLocal(e.map.origin, e.map.downtown, e.map.scale);
-      return { id: e.id, name: e.name, lon: at.lon, lat: at.lat };
+      const c = e.map.cell && planeCell(e.map.cell.row, e.map.cell.col), at = c ? fromCell(c, e.map.downtown) : fromLocal(e.map.origin, e.map.downtown, e.map.scale);
+      // (a cell someone built on has no name yet: a dot, with no label)
+      return { id: e.id, name: cellNamed(e.name) ? '' : e.name, lon: at.lon, lat: at.lat };
     });
   }
 

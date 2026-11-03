@@ -18,6 +18,13 @@ export interface GlobeHooks {
   street: { zoom: number; updateCamera(): void; invalidate(): void };
   /** Tapped another city while playing: leave for it (the page reloads, and arrives by arriveAtBoot). */
   goTo(city: GlobeCity): void;
+  /**
+   * On the plane there is nothing to leave: the world is all one, and this puts the street under any place on Earth and resolves
+   * when there is something to see there. Then a place needn't be a dot: zooming all the way in on anywhere comes down there.
+   */
+  land?(at: LatLon, halfHeight: number): Promise<void>;
+  /** The way the street faces (radians clockwise from north), and its half height on screen in metres. */
+  facing?(): { heading: number; halfHeight: number };
   /** Where the server's /api is ('': this page's). */
   api: string;
 }
@@ -43,15 +50,16 @@ export class GlobeScreen {
     if (e.key === 'Escape') this.back?.();
   };
   private back: (() => void) | null = null;
+  private zoomedIn: ((at: LatLon) => void) | null = null;
 
   constructor(private hooks: GlobeHooks) {}
 
-  private build(list: CityList, center: LatLon, alt: number | undefined, current: string | undefined): GlobeView {
+  private build(list: CityList, center: LatLon, alt: number | undefined, current: string | undefined, more: Partial<ConstructorParameters<typeof GlobeView>[1]> = {}): GlobeView {
     const host = document.createElement('div');
     host.id = 'globe';
     document.body.appendChild(host);
     this.host = host;
-    this.view = new GlobeView(host, { cities: list.cities, current, center, alt, onPick: (c) => this.pick?.(c) });
+    this.view = new GlobeView(host, { cities: list.cities, current, center, alt, onPick: (c) => this.pick?.(c), ...more });
     window.addEventListener('keydown', this.keys, true);
     return this.view;
   }
@@ -142,10 +150,13 @@ export class GlobeScreen {
     if (this.busy || this.host) return;
     this.busy = true;
     const was = this.hooks.whereAmI(), center = was?.at ?? { lat: 30, lon: -40 };
-    let view: GlobeView;
+    let view: GlobeView, start = HOVER;
     const list = await loadCities(this.hooks.api);
     try {
-      view = this.build(list, center, HOVER, was?.id);
+      // (on the plane it starts where the street is, at the same scale and heading, and any place can be zoomed into)
+      const face = this.hooks.facing?.();
+      start = face ? GlobeView.altFor(face.halfHeight) : HOVER;
+      view = this.build(list, center, start, was?.id, this.hooks.land && face ? { heading: face.heading, landAt: Math.max(0.012, GlobeView.altFor(30000)), onLand: (at) => this.zoomedIn?.(at) } : {});
       await view.ready;
     } catch (err) {
       console.warn('No globe:', err);
@@ -182,13 +193,28 @@ export class GlobeScreen {
       host.classList.remove('hint');
       await view.flyTo(to, HOVER);
     };
+    void start;
     const backHome = async () => {
       await leave(center);
       await this.land();
     };
+    // (the same flight back, to the same scale it left from)
+    const comeDown = async (to: LatLon, halfHeight: number) => {
+      if (this.busy) return;
+      this.busy = true;
+      view.locked = true;
+      close.remove();
+      host.querySelector('.gl-note')?.remove();
+      host.classList.remove('hint');
+      await view.flyTo(to, Math.max(view.lowest, GlobeView.altFor(halfHeight)));
+      await this.hooks.land!(to, halfHeight);
+      await this.land();
+    };
+    this.zoomedIn = (at) => void comeDown(at, 18000);
     this.back = () => void backHome();
     close.addEventListener('click', this.back);
     this.pick = (city) => {
+      if (this.hooks.land) { void comeDown(city.at, 1200); return; } // (no reload: it is all one world)
       if (city.id === was?.id) { this.back?.(); return; } // (already here: no reload)
       void leave(city.at).then(() => this.hooks.goTo(city));
     };
@@ -222,7 +248,7 @@ export class GlobeScreen {
     this.view = null;
     this.host?.remove();
     this.host = null;
-    this.pick = this.back = null;
+    this.pick = this.back = this.zoomedIn = null;
     this.covering = false;
     document.getElementById('boot')?.classList.remove('over-globe');
   }

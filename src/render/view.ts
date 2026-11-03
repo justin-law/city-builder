@@ -353,6 +353,8 @@ export class View {
 
   /** Set to be told when the player keeps zooming out at the furthest zoom there is (see PULL_OUT). */
   onPullOut?: () => void;
+  /** How much further out that takes (log of the factor). */
+  pullOut = PULL_OUT;
   private pulled = 0;
   private pulledAt = 0;
   zoomAt(factor: number, sx: number, sy: number): void {
@@ -361,7 +363,7 @@ export class View {
       const now = performance.now();
       this.pulled = factor > 1 && this.zoom >= MAP_HALF * 1.05 && now - this.pulledAt < 700 ? this.pulled + Math.log(factor) : 0;
       this.pulledAt = now;
-      if (this.pulled > PULL_OUT) { this.pulled = 0; this.onPullOut(); return; }
+      if (this.pulled > this.pullOut) { this.pulled = 0; this.onPullOut(); return; }
     }
     const before = this.pick(sx, sy);
     this.zoom = THREE.MathUtils.clamp(this.zoom * factor, 25, MAP_HALF * 1.05);
