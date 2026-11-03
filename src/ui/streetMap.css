@@ -1,33 +1,50 @@
 /* Street View's little map (streetMap.ts): under the picture on a phone held upright, in a bottom corner otherwise. */
-#street { --sm-size: 180px; --sm-l: calc(16px + env(safe-area-inset-left)); --sm-b: calc(24px + env(safe-area-inset-bottom)); }
-@media (pointer: coarse), (max-height: 500px) { #street { --sm-size: max(22vmin, 104px); } }
+/* streetMap.ts sets --sm-size (the corner map, on #street), --sm-split (the strip) and --sm-game (what #game leaves for it, moved only when a drag ends) on the body. */
+#street { --sm-l: calc(16px + env(safe-area-inset-left)); --sm-b: calc(24px + env(safe-area-inset-bottom)); }
 
-#street .sm-map { position: fixed; z-index: 38; overflow: hidden; background: #e9ebe1; color: #1f2733; }
-#street .sm-map canvas { display: block; width: 100%; height: 100%; touch-action: none; cursor: pointer; }
+#street .sm-map { position: fixed; z-index: 38; overflow: hidden; background: #e9ebe1; color: #1f2733; touch-action: none; }
+#street .sm-map canvas { display: block; width: 100%; height: 100%; touch-action: none; cursor: grab; }
+#street .sm-map canvas:active { cursor: grabbing; }
 #street .sm-tools { position: absolute; top: 6px; right: 6px; display: flex; gap: 4px; }
-#street .sm-tools button, #street .sm-open { display: flex; align-items: center; justify-content: center; padding: 0; border: 0; border-radius: 50%; background: rgba(255, 255, 255, 0.94); color: #1f2733; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.3); }
+#street .sm-back { position: absolute; left: 6px; bottom: 6px; width: 30px; height: 30px; }
+#street .sm-back svg { width: 18px; height: 18px; }
+#street .sm-tools button, #street .sm-back, #street .sm-open { display: flex; align-items: center; justify-content: center; padding: 0; border: 0; border-radius: 50%; background: rgba(255, 255, 255, 0.94); color: #1f2733; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.3); }
 #street .sm-tools button { width: 30px; height: 30px; }
 #street .sm-tools svg { width: 18px; height: 18px; }
 #street .sm-tools .sm-turn[aria-pressed="true"] { color: #1a73e8; }
 #street .sm-north { position: absolute; top: 6px; left: 6px; width: 24px; height: 24px; border-radius: 50%; background: rgba(255, 255, 255, 0.94); box-shadow: 0 1px 4px rgba(0, 0, 0, 0.3); color: #d9483b; font: 700 13px/24px 'Barlow', 'Segoe UI', system-ui, sans-serif; text-align: center; pointer-events: none; }
-#street .sm-north.hidden, #street .sm-open.hidden, #street .sm-map.hidden { display: none; }
+#street .sm-north.hidden, #street .sm-open.hidden, #street .sm-map.hidden, #street .sm-back.hidden { display: none; }
+/* The handle that sizes it: the corner that moves, on the corner map (so its buttons go to the bottom); the middle of the top edge on the strip. */
+#street .sm-grip { position: absolute; display: flex; align-items: center; justify-content: center; touch-action: none; }
+#street.sm-inset .sm-grip { top: 0; right: 0; width: 24px; height: 24px; border-bottom-left-radius: 10px; background: rgba(255, 255, 255, 0.94); box-shadow: 0 1px 4px rgba(0, 0, 0, 0.3); cursor: nesw-resize; }
+#street.sm-inset .sm-grip::after { content: ''; position: absolute; inset: 0 0 -12px -12px; }
+#street .sm-grip svg { width: 14px; height: 14px; }
+#street.sm-split .sm-grip { top: 0; left: 50%; width: 96px; height: 28px; margin-left: -48px; cursor: ns-resize; }
+#street.sm-split .sm-grip svg { display: none; }
+#street.sm-split .sm-grip::before { content: ''; width: 44px; height: 5px; margin-bottom: 8px; border-radius: 3px; background: rgba(20, 24, 32, 0.6); box-shadow: 0 0 0 1.5px rgba(255, 255, 255, 0.85); }
 #street .sm-open { position: fixed; z-index: 38; left: var(--sm-l); bottom: var(--sm-b); width: 44px; height: 44px; }
 #street .sm-open svg { width: 24px; height: 24px; }
 
 /* A corner of the screen, with the hint moved along so that it clears it. */
 #street.sm-inset .sm-map { left: var(--sm-l); bottom: var(--sm-b); width: var(--sm-size); height: var(--sm-size); border-radius: 14px; box-shadow: 0 2px 10px rgba(0, 0, 0, 0.35); }
+#street.sm-inset .sm-tools { top: auto; bottom: 6px; }
 #street.sm-inset .st-hint { left: calc(var(--sm-l) + var(--sm-size) + 12px); transform: none; max-width: calc(100vw - var(--sm-size) - 120px); }
 #street.sm-closed .st-hint { left: calc(var(--sm-l) + 56px); transform: none; max-width: calc(100vw - 180px); }
 
-/* The bottom quarter of an upright phone: the picture has the rest (the view reads its size from #game), and its controls stay on it. */
-body.street-split #game { bottom: 25%; }
-#street.sm-split .sm-map { left: 0; right: 0; bottom: 0; height: 25%; border-top: 2px solid rgba(20, 24, 32, 0.55); box-sizing: border-box; }
-#street.sm-split .st-walk, #street.sm-split .st-hint { bottom: calc(25% + 12px); }
-body.shared.street-split #toast { bottom: calc(25% + 12px); }
+/* The bottom of an upright phone, a quarter of it until it is sized: the picture has the rest (the view reads its size from #game), and its controls stay on it. */
+body.street-split #game { bottom: var(--sm-game, 25%); }
+body.street-split.sm-sizing { background: #2b2f38; } /* (what shows between them while the strip is held smaller: the picture follows when it is let go) */
+#street.sm-split .sm-map { left: 0; right: 0; bottom: 0; height: var(--sm-split, 25%); border-top: 2px solid rgba(20, 24, 32, 0.55); box-sizing: border-box; }
+#street.sm-split .st-walk, #street.sm-split .st-hint { bottom: calc(var(--sm-split, 25%) + 12px); }
+body.shared.street-split #toast { bottom: calc(var(--sm-split, 25%) + 12px); }
 
 /* A phone on its side: a small map, so small buttons in its corners (with a little more room round them to tap), leaving the view ahead clear. */
 @media (max-height: 500px) {
-  #street.sm-inset .sm-tools { top: 3px; right: 3px; gap: 2px; }
+  #street.sm-inset .sm-tools { top: auto; bottom: 3px; right: 3px; gap: 2px; }
+  #street.sm-inset .sm-back { left: 3px; bottom: 3px; width: 22px; height: 22px; }
+  #street.sm-inset .sm-back svg { width: 14px; height: 14px; }
+  #street.sm-inset .sm-grip { width: 20px; height: 20px; }
+  #street.sm-inset .sm-grip svg { width: 12px; height: 12px; }
   #street.sm-inset .sm-tools button { position: relative; width: 22px; height: 22px; }
   #street.sm-inset .sm-tools button::after { content: ''; position: absolute; inset: -3px -1px; }
   #street.sm-inset .sm-tools svg { width: 14px; height: 14px; }

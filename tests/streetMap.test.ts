@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { baseReach, coneWidth, mapLayout, mapRotation, mapScale, mapToWorld, worldToMap, type MapFrame } from '../src/ui/streetMapMath';
+import { baseReach, clampInset, clampSplit, coneWidth, dragInset, dragSplit, easePan, firstScale, INSET_DESK, INSET_MIN, insetFirst, isDrag, isTap, mapDpr, mapLayout, mapRotation, mapScale, mapToWorld, PAN_MAX, panBy, SPLIT_FIRST, SPLIT_MAX, TAP_MOVE, TAP_MS, worldToMap, type MapFrame } from '../src/ui/streetMapMath';
 
 const frame = (rot: number): MapFrame => ({ x: 100, y: -50, rot, scale: 2, w: 200, h: 100 });
 const N = 0, E = Math.PI / 2, S = Math.PI, W = -Math.PI / 2;
@@ -80,5 +80,106 @@ describe("Street View's map", () => {
   it('the base picture covers the corners of the map wherever you walk within the margin', () => {
     const reach = baseReach(390, 211, 1, 100);
     expect(reach - 100).toBeCloseTo(Math.hypot(195, 105.5));
+  });
+
+  describe('a tap or a drag', () => {
+    it('a short press that stays put is a tap', () => {
+      expect(isTap(0, 80)).toBe(true);
+      expect(isTap(TAP_MOVE - 0.5, TAP_MS - 1)).toBe(true);
+    });
+    it('straying or holding on is not', () => {
+      expect(isTap(TAP_MOVE, 80)).toBe(false);
+      expect(isTap(0, TAP_MS)).toBe(false);
+    });
+    it('moving far enough is a drag, and only then', () => {
+      expect(isDrag(TAP_MOVE - 0.5)).toBe(false);
+      expect(isDrag(TAP_MOVE)).toBe(true);
+    });
+  });
+
+  describe('its size', () => {
+    it('starts the size it always was', () => {
+      expect(insetFirst(1440, 900, false)).toBe(INSET_DESK);
+      expect(insetFirst(390, 844, true)).toBe(INSET_MIN); // (22% of 390 is less than the least)
+      expect(insetFirst(800, 1200, true)).toBeCloseTo(176);
+      expect(clampInset(NaN, 1440, 900, false)).toBe(INSET_DESK);
+      expect(clampSplit(NaN, 844)).toBe(SPLIT_FIRST);
+    });
+    it('the corner map stays between the least and six tenths of the short side', () => {
+      expect(clampInset(10, 1440, 900, false)).toBe(INSET_MIN);
+      expect(clampInset(5000, 1440, 900, false)).toBe(540);
+      expect(clampInset(5000, 844, 390, true)).toBe(234);
+    });
+    it('the screen is never too small for its first size', () => {
+      expect(clampInset(5000, 200, 150, true)).toBe(INSET_MIN);
+    });
+    it('the corner map grows out to the right or up, whichever way went further', () => {
+      expect(dragInset(180, 50, 0, 1440, 900, false)).toBe(230);
+      expect(dragInset(180, 0, -50, 1440, 900, false)).toBe(230);
+      expect(dragInset(180, -50, 10, 1440, 900, false)).toBe(130);
+      expect(dragInset(180, 5, 60, 1440, 900, false)).toBe(120);
+      expect(dragInset(180, 9999, 0, 1440, 900, false)).toBe(540);
+    });
+    it('the strip grows as its handle goes up, and leaves the picture at least half', () => {
+      expect(dragSplit(0.25, -84.4, 844)).toBeCloseTo(0.35);
+      expect(dragSplit(0.25, 42.2, 844)).toBeCloseTo(0.2);
+      expect(dragSplit(0.25, -9999, 844)).toBe(SPLIT_MAX);
+    });
+    it('the strip keeps room for its buttons, even on a short screen', () => {
+      expect(dragSplit(0.25, 9999, 844)).toBeCloseTo(0.15);
+      expect(dragSplit(0.25, 9999, 480)).toBeCloseTo(110 / 480);
+    });
+    it('a bigger map shows more ground, at the scale of its first size', () => {
+      expect(firstScale('inset', 1440, 900, false)).toBeCloseTo(mapScale(180, 180));
+      expect(firstScale('split', 390, 844, true)).toBeCloseTo(mapScale(390, 211));
+    });
+    it('on a phone a bigger map gives up sharpness, not frame rate', () => {
+      expect(mapDpr(390, 211, 3, true)).toBe(2); // (the first size is as sharp as ever)
+      const d = mapDpr(390, 422, 3, true);
+      expect(d).toBeLessThan(2);
+      expect(390 * 422 * d * d).toBeCloseTo(420_000);
+      expect(mapDpr(540, 540, 3, false)).toBe(2);
+      expect(mapDpr(180, 180, 1, false)).toBe(1);
+    });
+  });
+
+  describe('dragging it', () => {
+    it('keeps the point under the hand there, however the map is turned', () => {
+      for (const rot of [N, E, S, 0.4, -2.2]) {
+        const pan = { x: 20, y: -30 }, at = (): MapFrame => ({ x: 100 + pan.x, y: -50 + pan.y, rot, scale: 2, w: 200, h: 100 });
+        const hand = { x: 60, y: 40 }, ground = mapToWorld(at(), hand);
+        panBy(pan, 35, -12, rot, 2);
+        const m = worldToMap(at(), ground);
+        expect(m.x).toBeCloseTo(hand.x + 35);
+        expect(m.y).toBeCloseTo(hand.y - 12);
+      }
+    });
+    it('dragged right on a north-up map, it looks to the west', () => {
+      const pan = { x: 0, y: 0 };
+      panBy(pan, 20, 0, 0, 2);
+      expect(pan.x).toBeCloseTo(-10);
+      expect(pan.y).toBeCloseTo(0);
+    });
+    it('a tap on a dragged map finds the ground it shows', () => {
+      const f: MapFrame = { x: 300, y: 400, rot: 0, scale: 2, w: 200, h: 100 };
+      const p = mapToWorld(f, { x: 100, y: 50 });
+      expect(p.x).toBeCloseTo(300);
+      expect(p.y).toBeCloseTo(400);
+    });
+    it('goes no further than PAN_MAX from you', () => {
+      const pan = { x: 0, y: 0 };
+      panBy(pan, -1e6, 0, 0, 1);
+      panBy(pan, 0, 1e6, 0, 1);
+      expect(Math.hypot(pan.x, pan.y)).toBeCloseTo(PAN_MAX);
+    });
+    it('eases back to you and stops there', () => {
+      const pan = { x: 300, y: -400 };
+      expect(easePan(pan, 0.016)).toBe(true);
+      expect(Math.hypot(pan.x, pan.y)).toBeLessThan(500);
+      let steps = 0;
+      while (easePan(pan, 0.016)) steps++;
+      expect(steps).toBeLessThan(60);
+      expect(pan).toEqual({ x: 0, y: 0 });
+    });
   });
 });
