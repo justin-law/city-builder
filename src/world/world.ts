@@ -36,7 +36,7 @@ import { planBuildingFacing } from './buildings';
 import { sizeMult, type SizeId } from './sizes';
 import { wedgeFit } from './infill';
 import { stationSite } from './trams';
-import { KINDS, blocked, handPlacedInWay, isParking, lotCorners, lotGap, lotOf, padBetween, PARKING_REACH, planBuilding, reattach, ROADLESS, siteError, damSiteNear, farmScale, portFill, portRoute, type Building, type BuildingKind } from './buildings';
+import { KINDS, blocked, handPlacedInWay, isParking, lotCorners, lotGap, lotOf, padBetween, PARKING_REACH, planBuilding, portalSamples, reattach, ROADLESS, siteError, damSiteNear, farmScale, portFill, portRoute, type Building, type BuildingKind } from './buildings';
 import { customOutsideLinks, outsideLinks, setOutsideLinks, type OutsideLink } from './outside';
 
 /** Building one deck of a stacked road (see World.addStacked): which deck, and the pieces of the decks built so far. */
@@ -232,17 +232,19 @@ export class World {
     if (type !== 'highway' || single) { // (single: one carriageway of highway, the way it was drawn)
       const p = tunnel ? profile(lv, lv) : profile(this.net.levelNear(c.p0, lv, undefined, strict), this.net.levelNear(c.p3, lv, undefined, strict));
       const table = arcTable(c), ts = [0, ...p.cuts.map((d) => tAtLength(table, d)), 1], ds = [0, ...p.cuts, total];
-      for (let k = 0; k < ts.length - 1; k++) this.net.addRoad(subCurve(c, ts[k], ts[k + 1]), type, tunnel ? lv : p.at(ds[k]), lanes, { ...netOpts, levelEnd: tunnel ? lv : p.at(ds[k + 1]) });
+      // (a tunnel may come up where it starts, from a road; where it ends it stays down until a road is drawn from there)
+      for (let k = 0; k < ts.length - 1; k++) this.net.addRoad(subCurve(c, ts[k], ts[k + 1]), type, tunnel ? lv : p.at(ds[k]), lanes, { ...netOpts, levelEnd: tunnel ? lv : p.at(ds[k + 1]), underEnd: tunnel });
       // (ending, or crossing another, a few metres off a road's end: one T junction, not a gap or a stub)
       if (!tunnel && !deck) tieEnds(this.net, type, before, nodesBefore);
     } else {
       // Each carriageway goes in as a chain of short pieces: offsetting one long bend in a single curve is inaccurate.
       const s = this.highwayEnd(c.p0, deck && lv), e = this.highwayEnd(c.p3, deck && lv);
       const p = tunnel ? profile(lv, lv) : profile(s ? s.arrive.level : lv, e ? e.depart.level : lv);
-      const [fwd, back, cum] = this.highwayCarriageways(c, p.cuts, deck && lv), n = fwd.length;
+      const [fwd, back, cum] = this.highwayCarriageways(c, p.cuts, deck && lv, tunnel), n = fwd.length;
       const scale = total / (cum[n] || 1); // (the centreline may have been bent to meet an open end: measure along what was built)
-      fwd.forEach((piece, i) => this.net.addRoad(piece, type, p.at(cum[i] * scale), lanes, { ...netOpts, levelEnd: p.at(cum[i + 1] * scale) }));
-      back.forEach((piece, j) => this.net.addRoad(piece, type, p.at(cum[n - j] * scale), lanes, { ...netOpts, levelEnd: p.at(cum[n - 1 - j] * scale) }));
+      // (a tunnel may come up only where the drawn road starts: the first of `fwd` and the end of the last of `back`)
+      fwd.forEach((piece, i) => this.net.addRoad(piece, type, p.at(cum[i] * scale), lanes, { ...netOpts, levelEnd: p.at(cum[i + 1] * scale), underStart: tunnel && i > 0, underEnd: tunnel }));
+      back.forEach((piece, j) => this.net.addRoad(piece, type, p.at(cum[n - j] * scale), lanes, { ...netOpts, levelEnd: p.at(cum[n - 1 - j] * scale), underStart: tunnel, underEnd: tunnel && j < n - 1 }));
     }
     if (!tunnel) this.spanWater([...this.net.segs.keys()].filter((id) => !before.has(id)), bridge);
     // A ramp drawn by hand onto a highway: its ends there become a speed-change lane and a gore (net/auxLanes).
@@ -375,10 +377,12 @@ export class World {
    * ends at an existing highway's open end, each carriageway joins its own
    * direction there and the road carries straight on.
    */
-  highwayCarriageways(c: Cubic, cuts: number[] = [], level?: number): [Cubic[], Cubic[], number[]] {
+  highwayCarriageways(c: Cubic, cuts: number[] = [], level?: number, tunnel = false): [Cubic[], Cubic[], number[]] {
     const gap = highwaySpacing(ROAD_TYPES.highway.lanes) / 2;
     const L = Math.max(10, Math.hypot(c.p3.x - c.p0.x, c.p3.y - c.p0.y) / 3);
-    const s = this.highwayEnd(c.p0, level), e = this.highwayEnd(c.p3, level);
+    const s = this.highwayEnd(c.p0, level);
+    // (a tunnel stays down where it ends: it meets only the end of another tunnel there)
+    const found = this.highwayEnd(c.p3, level), e = tunnel && found && !this.net.tunnelNode(found.arrive) ? null : found;
     const k = { ...c };
     // Start at an end: carry on in the old road's direction (traffic arriving there continues into the new road).
     if (s) { k.p0 = s.mid; k.p1 = { x: s.mid.x + s.dir.x * L, y: s.mid.y + s.dir.y * L }; }
@@ -946,16 +950,24 @@ export class World {
   /** Buildings a new road along c would run over (both carriageways for a highway). */
   roadVictims(c: Cubic, type: RoadTypeId, tunnel = false, single = false): Building[] {
     const ribbons: { pts: V2[]; hw: number }[] = [];
-    // A tunnel only clears land for its portal cuttings.
+    const wide = type === 'highway' && !single, net = this.net, reach = wide ? highwaySpacing(ROAD_TYPES.highway.lanes) * 1.5 : 6;
+    // A tunnel only clears land for its portal cutting: where it starts on a road in daylight (it ends out of sight).
+    const up = tunnel && !net.nearestNode(c.p0, wide ? reach : 1, undefined, (n) => net.tunnelNode(n)) && !!(net.nearestNode(c.p0, reach, undefined, (n) => !net.tunnelNode(n)) ?? net.nearestSeg(c.p0, wide ? reach : 1, (s) => !s.tunnel));
     const keep = (pts: V2[]) => {
       if (!tunnel) return pts;
-      const n = Math.ceil(Math.min(pts.length / 2, (TUNNEL_RAMP * 0.8) / Math.max(0.5, cubicLength(c) / pts.length)));
-      return [...pts.slice(0, n), ...pts.slice(pts.length - n)];
+      if (!up) return [];
+      return pts.slice(0, Math.ceil(Math.min(pts.length / 2, (TUNNEL_RAMP * 0.8) / Math.max(0.5, cubicLength(c) / pts.length))));
     };
-    if (type === 'highway' && !single) {
+    if (wide) {
       const gap = highwaySpacing(ROAD_TYPES.highway.lanes) / 2, hw = roadWidth(ROAD_TYPES.highway, ROAD_TYPES.highway.lanes) / 2;
       ribbons.push({ pts: keep(curveSamples(offsetCubic(c, gap))), hw }, { pts: keep(curveSamples(offsetCubic(c, -gap))), hw });
     } else ribbons.push({ pts: keep(curveSamples(c)), hw: roadWidth(ROAD_TYPES[type], ROAD_TYPES[type].lanes) / 2 });
+    // A road in daylight from a tunnel's open end brings it up there: its cutting needs the land too.
+    if (!tunnel) for (const p of [c.p0, c.p3]) for (const s of net.segsIn(p.x - reach, p.y - reach, p.x + reach, p.y + reach)) {
+      if (!s.tunnel) continue;
+      const open = (id: number) => { const n = net.nodes.get(id)!; return Math.hypot(n.x - p.x, n.y - p.y) <= reach && net.segsAt(id).length === 1; };
+      if (open(s.a) || open(s.b)) ribbons.push({ pts: portalSamples(net.cubic(s), open(s.a), open(s.b)), hw: net.halfWidth(s) });
+    }
     const minX = Math.min(c.p0.x, c.p1.x, c.p2.x, c.p3.x) - 200, maxX = Math.max(c.p0.x, c.p1.x, c.p2.x, c.p3.x) + 200;
     const minY = Math.min(c.p0.y, c.p1.y, c.p2.y, c.p3.y) - 200, maxY = Math.max(c.p0.y, c.p1.y, c.p2.y, c.p3.y) + 200;
     const out: Building[] = [];

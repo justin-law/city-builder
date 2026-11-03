@@ -101,11 +101,11 @@ export function findJunctions(net: RoadNetwork, along?: Iterable<RSeg>): Junctio
   const hits: Omit<Junction, 'key'>[] = [];
   const seen = new Set<string>();
   for (const h of along ?? net.segs.values()) {
-    if (h.type !== 'highway' || net.segs.get(h.id) !== h) continue;
+    if (h.type !== 'highway' || h.tunnel || net.segs.get(h.id) !== h) continue; // (a tunnel passes under everything)
     const c = net.cubic(h), b = boxOf(c);
     for (const s of net.segsIn(b[0] - 1, b[1] - 1, b[2] + 1, b[3] + 1)) {
       const road = SURFACE.has(s.type), hw = s.type === 'highway';
-      if (s.id === h.id || (!road && !hw)) continue;
+      if (s.id === h.id || (!road && !hw) || s.tunnel) continue;
       if (hw) { const k = h.id < s.id ? `${h.id}:${s.id}` : `${s.id}:${h.id}`; if (seen.has(k)) continue; seen.add(k); }
       if (hw && [s.a, s.b].some((n) => n === h.a || n === h.b)) continue; // (end to end: one highway carrying on, or merging)
       const cs = net.cubic(s);
@@ -242,7 +242,7 @@ export function rampLevels(net: RoadNetwork, pieces: Cubic[], level: number): nu
     let road = false;
     for (const s of net.segsIn(b[0], b[1], b[2], b[3])) {
       const hw = s.type === 'highway';
-      if (!hw && !SURFACE.has(s.type)) continue;
+      if ((!hw && !SURFACE.has(s.type)) || s.tunnel) continue;
       for (const [ta, tb] of curveIntersections(c, net.cubic(s))) {
         if (!hw) { if (net.levelAt(s, tb) < 0.5) road = true; continue; }
         const p = bez(c, ta);
