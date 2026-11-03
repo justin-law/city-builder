@@ -346,6 +346,15 @@ export function shiftWater(dx: number, dy: number): void {
   terrainVersion++;
 }
 
+/** The source has new water for this part of the map (a cell's survey has come in): it is worked out again when next asked for. */
+export function refreshWater(b: { x0: number; x1: number; y0: number; y1: number }): void {
+  const T = TILE * WATER_CELL, A = Math.ceil(N / TILE), c = (v: number) => Math.max(0, Math.min(A - 1, Math.floor((v + MAP_HALF) / T)));
+  for (let ty = c(b.y0); ty <= c(b.y1); ty++) for (let tx = c(b.x0); tx <= c(b.x1); tx++) { natural?.forget(tx, ty); field?.forget(tx, ty); }
+  lateStamps = true;
+  coarse = null;
+  terrainVersion++;
+}
+
 /** Metres inside water at (x, y): positive in water, negative on land (down to -60). Off the map: as at the nearest edge. */
 export function waterDepth(x: number, y: number): number {
   const v = fieldDepth(x, y);

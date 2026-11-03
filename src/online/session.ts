@@ -13,7 +13,7 @@ import { registerWater, setMap } from '../world/maps';
 import { terrainWater } from '../world/terrainMap';
 import { setTowerScale } from '../world/buildings';
 import { applyNetDelta, netCheck } from './interest';
-import { addStamp, setTerrain, shiftWater } from '../world/water';
+import { addStamp, refreshWater, setTerrain, shiftWater } from '../world/water';
 import { plantOnPlane } from '../render/trees';
 import type { World } from '../world/world';
 import { Connection, Fleet } from './client';
@@ -352,6 +352,7 @@ export async function joinRegion(g: Game): Promise<void> {
         plantOnPlane(8, plane!.window.x * plane!.window.k, plane!.window.y * plane!.window.k);
         view.updateCamera();
       },
+      water: (box) => { refreshWater(box); g.mapChanged(); },
       measured: (ms) => { (window as unknown as { recentres?: number[] }).recentres?.push(ms); },
     }) : null;
     if (plane) { g.plane?.(plane); plantOnPlane(8, plane.window.x * plane.window.k, plane.window.y * plane.window.k); }

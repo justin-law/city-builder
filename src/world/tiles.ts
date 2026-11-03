@@ -38,6 +38,13 @@ export class TiledField {
     this.own = own;
   }
 
+  /** Forget a tile: it is worked out afresh when next asked for. */
+  forget(tx: number, ty: number): void {
+    const k = ty * this.across + tx;
+    this.tiles[k] = undefined;
+    this.own[k] = 0;
+  }
+
   /** A tile: its array, or the one value it has everywhere. */
   tile(tx: number, ty: number): Float32Array | number {
     const k = ty * this.across + tx;

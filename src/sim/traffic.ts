@@ -1008,8 +1008,8 @@ export class TrafficSim {
     if (this.at[i] !== this.home[i]) legs.push({ at: 0, dest: HOME, dwell: 0 });
     // Coming in across a border (world/gates.ts): these stand for everyone beyond it, so they come and go all day.
     if (this.buildings[this.home[i]].gate && this.work[i] >= 0) {
-      for (let at = Math.max(this.gameTime, day0) + this.rnd() * 0.5 * H; at < day0 + 24 * H; at += (0.5 + this.rnd()) * H) {
-        legs.push({ at, dest: WORK, dwell: (5 + this.rnd() * 15) * 60 }, { at: 0, dest: HOME, dwell: 0 });
+      for (let at = Math.max(this.gameTime, day0) + this.rnd() * 0.2 * H; at < day0 + 24 * H; at += (0.15 + 0.35 * this.rnd()) * H) {
+        legs.push({ at, dest: WORK, dwell: (2 + this.rnd() * 5) * 60 }, { at: 0, dest: HOME, dwell: 0 });
       }
       this.legs[i] = legs;
       this.leg[i] = 0;

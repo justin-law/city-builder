@@ -43,6 +43,8 @@ export interface PlaneHooks {
   fleet(k: number, buf: Float32Array, n: number): void;
   /** The window has moved on by this much, or (null) to somewhere else altogether: `map` is the map it is now. */
   moved(map: MapRecord, shift: V2 | null): void;
+  /** A cell in the window has its water now: this part of the map is drawn again. */
+  water(box: { x0: number; x1: number; y0: number; y1: number }): void;
   /** It took this long (ms) on the main thread. */
   measured?(ms: number): void;
 }
@@ -105,7 +107,8 @@ export class PlaneConnection {
     private readonly hooks: PlaneHooks,
   ) {
     this.window = windowAt(merc(at));
-    this.line = new Connection(`${url.replace(/\/$/, '')}/?world`, token, { message: (m) => this.fromLine(m), vehicles: () => {}, status: (ok) => { this.on.status(ok); if (ok) this.watch(); } });
+    this.line = new Connection(`${url.replace(/\/$/, '')}/?world`, token, { message: (m) => this.fromLine(m), vehicles: () => {}, status: (ok) => { this.on.status(ok); if (ok) { this.watching = null; this.watch(); } } });
+    this.startAt = this.windowPoint(at) ?? { x: 0, y: 0 };
     this.fit();
   }
 
@@ -167,7 +170,7 @@ export class PlaneConnection {
     return this.links.get(cellId(c)) ?? null;
   }
   private primary(): Link | null {
-    const v = this.lastView, p = v ? { x: (v.x0 + v.x1) / 2, y: (v.y0 + v.y1) / 2 } : { x: 0, y: 0 };
+    const v = this.lastView, p = v ? { x: (v.x0 + v.x1) / 2, y: (v.y0 + v.y1) / 2 } : this.startAt;
     return this.linkAt(p);
   }
 
@@ -179,6 +182,7 @@ export class PlaneConnection {
       const moved = this.maybeRecentre({ x: (m.x0 + m.x1) / 2, y: (m.y0 + m.y1) / 2 });
       if (moved) { m = { ...m, x0: m.x0 - moved.x, x1: m.x1 - moved.x, y0: m.y0 - moved.y, y1: m.y1 - moved.y }; this.lastView = m; }
     }
+    if (looking) this.watch();
     for (const l of this.links.values()) {
       if (!l.conn) continue;
       if (!looking || l.leftAt) { l.conn.send({ type: 'view', x0: NaN, x1: NaN, y0: NaN, y1: NaN }); continue; }
@@ -213,8 +217,13 @@ export class PlaneConnection {
   /** Go anywhere on Earth at once (the globe). */
   goTo(at: LatLon): V2 {
     const w = windowAt(merc(at));
+    this.lastView = null;
+    const to = windowPointIn(w, at);
+    this.startAt = to;
     this.moveTo(w);
-    return this.windowPoint(at) ?? { x: 0, y: 0 };
+    this.watching = null;
+    this.watch();
+    return to;
   }
 
   private moveTo(w: PlaneWindow): void {
@@ -255,8 +264,21 @@ export class PlaneConnection {
 
   /** Tell the front which cells this window needs (it surveys the untouched ones, and says what each is). */
   private watch(): void {
-    this.line.send({ type: 'cells', ids: [...this.links.keys()] });
+    const v = this.lastView, pad = 2500, ids: string[] = [];
+    for (const l of this.links.values()) {
+      if (l.leftAt) continue;
+      // (no view yet: the cell it is coming down in)
+      const near = v ? (() => { const a = unplace(l.m, { x: v.x0 - pad, y: v.y0 - pad }), b = unplace(l.m, { x: v.x1 + pad, y: v.y1 + pad }), h = l.cell.half; return b.x >= -h && a.x <= h && b.y >= -h && a.y <= h; })() : l === this.linkAt(this.startAt);
+      if (near) ids.push(l.id);
+    }
+    const key = ids.join();
+    if (key === this.watching) return;
+    this.watching = key;
+    this.line.send({ type: 'cells', ids });
   }
+  private watching: string | null = null;
+  /** Where the camera comes down, in the first window's metres. */
+  private startAt: V2 = { x: 0, y: 0 };
 
   // ---------------------------------------------------------------- the world line
   private fromLine(m: FromServer): void {
@@ -304,7 +326,7 @@ export class PlaneConnection {
     if (m.water && !l.water) {
       registerWater(m.water.name, () => l.water!);
       l.water = terrainWater({ map: m.water.map, outlines: m.water.outlines, sea: m.water.sea });
-      this.waterChanged();
+      this.waterChanged(l);
     }
     if (m.state === 'surveying' && was !== 'surveying' && !this.waitingFor.has(m.id)) {
       this.waitingFor.add(m.id);
@@ -317,8 +339,10 @@ export class PlaneConnection {
   }
 
   /** New water has arrived for a cell in the window: the same map again, drawn afresh. */
-  private waterChanged(): void {
-    if (this.booted) this.recompose(null, true);
+  private waterChanged(l: Link): void {
+    if (!this.booted) return;
+    const a = place(l.m, { x: -l.cell.half, y: -l.cell.half }), b = place(l.m, { x: l.cell.half, y: l.cell.half });
+    this.hooks.water({ x0: a.x, y0: a.y, x1: b.x, y1: b.y });
   }
 
   private connect(l: Link, shard: string): void {
@@ -612,6 +636,8 @@ export class PlaneConnection {
   }
   static cellNamed = cellNamed;
 }
+
+const windowPointIn = (w: PlaneWindow, at: LatLon): V2 => { const q = merc(at); return { x: (q.x - w.x) * w.k, y: (q.y - w.y) * w.k }; };
 
 /** How many road directions the lane graph lists for a network: see Hud.edgeOrder. */
 function edgeCountOf(net: NetSnapshot): number {

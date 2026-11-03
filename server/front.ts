@@ -142,6 +142,7 @@ export async function startFront(o: FrontOptions): Promise<Front> {
   const lines = new Set<Line>();
   const cells = new Cells(DATA, registry, {
     terrain: o.terrain, capBytes: o.surveyCap,
+    wanted(id) { for (const l of lines) if (l.watching.has(id)) return true; return false; },
     changed(id) {
       const c = cellNamed(id);
       if (!c) return;
@@ -364,6 +365,7 @@ export async function startFront(o: FrontOptions): Promise<Front> {
     if (e) return shards.get(e.id) ?? 'That part of the world is not running.';
     const state = cells.state(c);
     if (state !== 'surveyed') return state === 'failed' ? 'The land there could not be surveyed.' : 'The land there is still being surveyed: try again in a moment.';
+    measureDisk();
     if (disk.over) return 'The server\'s disk is nearly full, so nothing new can be started there.';
     const entry = cells.build(c), s = newShard(entry);
     shards.set(entry.id, s);
@@ -452,15 +454,15 @@ export async function startFront(o: FrontOptions): Promise<Front> {
       if (!l) return;
       if (m.type === 'cells') {
         if (!Array.isArray(m.ids) || m.ids.length > 16) return;
-        const next = new Set<string>();
-        for (const id of m.ids) {
-          const c = Cells.named(id);
-          if (!c) continue;
-          next.add(id);
-          const seen = l.watching.has(id);
-          if (!seen) { cells.look(c, disk.over); raw(ws, cells.info(c)); }
+        const named = m.ids.map((id) => Cells.named(id)).filter((c): c is PlaneCell => !!c), was = l.watching;
+        // (first: a survey asks who is looking)
+        l.watching = new Set(named.map(cellId));
+        for (const c of named) {
+          if (was.has(cellId(c))) continue;
+          if (cells.state(c) === 'untouched') measureDisk();
+          cells.look(c, disk.over);
+          raw(ws, cells.info(c));
         }
-        l.watching = next;
       } else if (m.type === 'edit') {
         void edit(l, m.wx, m.wy, m.cmd, m.cell).catch((e: unknown) => { console.error('edit failed', e); raw(ws, { type: 'result', ok: false, text: 'That did not work.' }); });
       } else if (m.type === 'editUndo') {

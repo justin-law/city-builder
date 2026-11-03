@@ -25,6 +25,8 @@ export interface CellsOptions {
   terrain?: TerrainOptions;
   /** Told when a cell's state changes. */
   changed(id: string): void;
+  /** Is anyone still looking at this cell? */
+  wanted(id: string): boolean;
   capBytes?: number;
 }
 
@@ -80,7 +82,9 @@ export class Cells {
 
   private async next(): Promise<void> {
     if (this.going) return;
-    const c = this.queue.shift();
+    // (nobody looking any more: it can wait until someone is)
+    let c = this.queue.shift();
+    while (c && !this.o.wanted(cellId(c))) { const gone = cellId(c); c = this.queue.shift(); this.o.changed(gone); }
     if (!c) return;
     const id = cellId(c);
     this.going = id;

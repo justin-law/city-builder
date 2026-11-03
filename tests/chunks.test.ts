@@ -21,9 +21,9 @@ describe('chunked scenery', () => {
     expect(changed(roads0, sigs(roadParts(w.net.snapshot())))).toEqual([]);
 
     // A short street far from everything: one new road chunk, no lot chunk.
-    w.addRoad(straight({ x: 3050, y: 3050 }, { x: 3150, y: 3050 }), 'street', 0);
+    w.addRoad(straight({ x: 3100, y: 3050 }, { x: 3200, y: 3050 }), 'street', 0);
     const roads1 = sigs(roadParts(w.net.snapshot()));
-    expect(changed(roads0, roads1)).toEqual([chunkOf(3100, 3050)]);
+    expect(changed(roads0, roads1)).toEqual([chunkOf(3150, 3050)]);
     expect(changed(lots0, sigs(buildingParts(w.buildings.values())))).toEqual([]);
 
     // Knock down one building: its chunk alone.
