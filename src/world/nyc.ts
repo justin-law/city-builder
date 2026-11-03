@@ -1,6 +1,7 @@
 import type { V2 } from '../net/geometry';
 import { toLocal } from './geo';
 import { waterFromOutlines } from './outlines';
+import { cell, toCell } from './plane';
 import type { WaterSource } from './water';
 
 /**
@@ -245,6 +246,19 @@ export const NYC_TRUE_HALF = 25000;
 const trueMetres = (lon: number, lat: number): V2 => toLocal(NYC_ORIGIN, { lat, lon }, 1);
 /** Where ships come in, on that map. */
 export const nycTrueSeaEntries = () => NYC_SEA_ENTRIES.map((e) => ({ name: e.name, ...trueMetres(e.lon, e.lat), heading: e.heading }));
+/** New York's cell of the plane (world/plane.ts): the same outlines, in that frame. */
+const planeMetres = (lon: number, lat: number): V2 => toCell(cell(0, 0), { lat, lon });
+export const nycPlaneSeaEntries = () => NYC_SEA_ENTRIES.map((e) => ({ name: e.name, ...planeMetres(e.lon, e.lat), heading: e.heading }));
+let planeWater: WaterSource | null = null;
+export function nycPlaneWater(): WaterSource {
+  return (planeWater ??= waterFromOutlines({ half: cell(0, 0).half, origin: NYC_ORIGIN, scale: 1 }, {
+    exact: true, project: planeMetres,
+    land: Object.values(LAND), islands: Object.values(ISLANDS),
+    channels: Object.values(CHANNELS).map((c) => c.map(([lon, lat, h]): [number, number, number] => [lon, lat, h / NYC_SCALE])),
+    lakes: LAKES.map(([lon, lat, r]): [number, number, number] => [lon, lat, r / NYC_SCALE]),
+    beach: (x, y) => y < planeMetres(LON0, 40.59).y && x > planeMetres(-74.26, LAT0).x,
+  }));
+}
 let trueWater: WaterSource | null = null;
 /** The same outlines at their true places, with no wobble: a neighbour draws the same shore. */
 export function nycTrueWater(): WaterSource {

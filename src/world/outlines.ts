@@ -1,6 +1,7 @@
 import type { V2 } from '../net/geometry';
 import { toLocal } from './geo';
 import type { MapRecord } from './maps';
+import { cell as planeCell, toCell } from './plane';
 import { TILE } from './tiles';
 import { noise, WATER_CELL, type WaterSource } from './water';
 
@@ -170,8 +171,9 @@ function segDist(px: number, py: number, ax: number, ay: number, bx: number, by:
 }
 
 /** A map's water from its outlines. The outlines are worked out once, here; keep what comes back. */
-export function waterFromOutlines(map: Pick<MapRecord, 'half' | 'origin' | 'scale'>, src: Outlines): WaterSource {
-  const project = src.project ?? ((lon, lat) => toLocal(map.origin, { lat, lon }, map.scale));
+export function waterFromOutlines(map: Pick<MapRecord, 'half' | 'origin' | 'scale' | 'cell'>, src: Outlines): WaterSource {
+  const on = map.cell && planeCell(map.cell.row, map.cell.col);
+  const project = src.project ?? (on ? (lon, lat) => toCell(on, { lat, lon }) : (lon, lat) => toLocal(map.origin, { lat, lon }, map.scale));
   const half = map.half;
   const cell = (v: number) => Math.floor((v + half * 2) / BUCKET); // (offset so cells off the map's edge stay positive)
   const g = geometry(src, project, cell);

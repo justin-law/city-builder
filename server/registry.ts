@@ -14,11 +14,13 @@ import path from 'node:path';
 import { EARTH_RADIUS, fromLocal, greatCircle, toLocal } from '../src/world/geo';
 import { CELL, nearestCell } from '../src/world/grid';
 import { isMapId, isMapRecord, MAPS, setMap, type MapRecord } from '../src/world/maps';
-import { moveToTrueScale, trueRecord } from '../src/world/nycScale';
+import { moveToTrueScale } from '../src/world/nycScale';
 import { migrate, type SaveData } from '../src/world/save';
 import { Backups, compressBackups } from './backups';
 import { diskLimit, freeBytes, makeRoom } from './diskBudget';
 import { moveRecordsTo } from './moveRecords';
+import { planeRecord } from '../src/world/nycPlane';
+import { cell as planeCell } from '../src/world/plane';
 import type { V2 } from '../src/net/geometry';
 
 export interface ShardEntry {
@@ -139,6 +141,13 @@ export class Registry {
     // (Generated water is registered only in the shard's own thread: here there is only the rest to check.)
     if (!isMapRecord(e.terrain ? { ...e.map, water: 'region' } : e.map)) return `The map of ${e.id} is not one this build can play.`;
     if (!e.map.onGlobe) return null;
+    // A cell of the plane fits its neighbours by construction: there is only one of each.
+    if (e.map.cell) {
+      const c = planeCell(e.map.cell.row, e.map.cell.col);
+      if (Math.abs(e.map.half - c.half) > 1e-6 || e.map.scale !== 1) return `${e.name} must fill its cell of the plane: half width ${c.half}, scale 1.`;
+      const other = this.entries.find((o) => o.map.cell?.row === c.row && o.map.cell?.col === c.col);
+      return other ? `${other.name} is in that cell already.` : null;
+    }
     // (A New York saved at 40 km of map and 0.8 stays that way until it is moved: see docs/NYC_SCALE_MIGRATION.md)
     const sized = (e.map.scale === CELL_SCALE && e.map.half === CELL_HALF) || (e.map.id === 'nyc' && e.map.scale === MAPS.nyc.scale && e.map.half === MAPS.nyc.half);
     if (!sized) return `${e.name} must fill a cell of the grid, ${CELL / 1000} km across on the ground, as every city does: half width ${CELL_HALF}, scale ${CELL_SCALE}.`;
@@ -198,7 +207,7 @@ export function seedRegistry(reg: Registry, dataDir: string, wanted = process.en
   const old = path.join(dataDir, 'region.json');
   if (!fs.existsSync(old)) {
     if (!isMapId(wanted)) throw new Error(`WORLD_MAP=${wanted}: there is no such map (${Object.keys(MAPS).join(', ')}).`);
-    const map = wanted === 'nyc' ? trueRecord() : MAPS[wanted]; // (a new New York is at the Earth's scale, as every new city is)
+    const map = wanted === 'nyc' ? planeRecord() : MAPS[wanted]; // (a new New York is on the plane, as every new cell is)
     reg.add({ id: map.id, name: map.name, map, save: savePath(map.id) });
     return;
   }

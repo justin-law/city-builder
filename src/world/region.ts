@@ -9,6 +9,7 @@ import { DOWNTOWN, PLOT, Plots, splitAtPlotBorders } from './plots';
 import { setZone, zoneable } from './zoning';
 import { currentMap, MAPS, mapId, setMap } from './maps';
 import { moveToTrueScale } from './nycScale';
+import { moveToPlane } from './nycPlane';
 import { fromSave, toSave, type SaveData } from './save';
 import { setHills } from './hills';
 import { fromLonLat, LAND, NYC_MANHATTAN_CROSSINGS, NYC_MANHATTAN_PIECES, nycSharedRoads } from './nyc';
@@ -169,6 +170,7 @@ const STARTS: Record<string, (w: World) => void> = {
   region: (w) => buildRegion(w),
   nyc: (w) => buildNYC(w),
   'nyc-true': (w) => buildTrueNYC(w),
+  'nyc-plane': (w) => buildPlaneNYC(w),
 };
 /** A new New York at the Earth's scale, and leaves the map on it. */
 export function buildTrueNYC(w: World, opts: { fullManhattan?: boolean } = {}): void {
@@ -179,6 +181,14 @@ export function buildTrueNYC(w: World, opts: { fullManhattan?: boolean } = {}): 
   for (const warning of report.warnings) console.warn(warning);
   fromSave(d, w);
   w.bridgeCrossings(report.toBridge);
+  w.commit();
+}
+/** A new New York in its cell of the plane, and leaves the map on it. */
+export function buildPlaneNYC(w: World, opts: { fullManhattan?: boolean } = {}): void {
+  buildTrueNYC(w, opts);
+  const d = JSON.parse(JSON.stringify(toSave(w, 'region', 0))) as SaveData;
+  moveToPlane(d); // (a new New York has nothing near enough to the border to come out past it)
+  fromSave(d, w);
   w.commit();
 }
 export function buildStart(w: World): void {

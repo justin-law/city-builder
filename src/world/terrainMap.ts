@@ -58,7 +58,7 @@ export function isGeneratedTerrain(v: unknown): v is GeneratedTerrain {
 }
 
 /** As much of a map as its water takes: what the server sends a browser (protocol.ts, `outlines`). */
-export interface TerrainWater { map: Pick<MapRecord, 'half' | 'origin' | 'scale'>; outlines: OutlinesData; sea: boolean }
+export interface TerrainWater { map: Pick<MapRecord, 'half' | 'origin' | 'scale' | 'cell'>; outlines: OutlinesData; sea: boolean }
 
 /**
  * Is a shore here the sea's? Worked out once from the land's outlines alone, on the coarse grid: within reach of the

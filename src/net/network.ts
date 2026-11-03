@@ -14,6 +14,8 @@ export interface RNode {
   y: number;
   /** Elevation level (0 = ground). */
   level: number;
+  /** Where a road leaves this cell of the plane for the next (world/plane.ts): traffic comes and goes here. */
+  border?: true;
 }
 
 /** A road segment: a cubic Bézier from node a to node b. One-way roads run a→b. */
