@@ -248,3 +248,21 @@ describe('naming what you made', () => {
     expect(again.buildings.get(b.id)!.name).toBe('Old Number Nine');
   });
 });
+
+describe('a cargo port on the shore, in the shared world', () => {
+  it('fills in its ground, and an undo gives the water back', async () => {
+    const { coastX, terrainStamps, waterDepth } = await import('../src/world/water');
+    const w = sharedWorld();
+    const y = 1000, x = coastX(y) - 10;
+    expect(run(w, 'ann', { t: 'road', c: straight({ x, y: y - 190 }, { x, y: y + 190 }), type: 'avenue', level: 0, bridge: 'auto' }).text).toMatch(/built/i);
+    const yard = { x: x + 80, y }, had = terrainStamps().length, wet = waterDepth(yard.x, yard.y);
+    expect(wet).toBeGreaterThan(-3); // (water, or the bank: no lot may stand there)
+    const r = run(w, 'ann', { t: 'place', kind: 'seaport', p: { x: x + 60, y } });
+    expect(r.ok, r.text).toBe(true);
+    expect(terrainStamps().length).toBeGreaterThan(had);
+    expect(waterDepth(yard.x, yard.y)).toBeLessThan(-3);
+    expect(r.ok && r.undo!()).toBeNull();
+    expect(terrainStamps().length).toBe(had);
+    expect(waterDepth(yard.x, yard.y)).toBeCloseTo(wet);
+  });
+});

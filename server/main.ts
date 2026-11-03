@@ -1207,11 +1207,16 @@ wss.on('connection', (ws, req) => {
       const last = undos.get(c.id)?.pop();
       if (!last || Date.now() - last.at > UNDO_MS) { undos.delete(c.id); send(c, { type: 'result', ok: false, text: 'Nothing to undo. (Edits can be taken back for ten minutes; claims, bulldozed roads, roundabouts and interchanges cannot.)' }); return; }
       plots.as(c.id);
+      const groundWas = terrainStamps();
       let err: string | null;
       try { err = last.undo(); } catch (e) { err = 'That could not be undone.'; console.error('undo failed', e); }
       if (!err && last.terrain) all(last.foliage ? { type: 'foliage', all: [...foliageStamps()] } : last.hills ? { type: 'hills', all: [...hillStamps()] } : { type: 'terrain', all: [...terrainStamps()] });
       // (also on an error: a long stroke's later pieces may have gone before an earlier one couldn't)
-      else if (!last.terrain) world.commit();
+      else if (!last.terrain) {
+        // (a cargo port taken back takes the ground it filled in with it: everyone gets the water back)
+        if (terrainStamps() !== groundWas) all({ type: 'terrain', all: [...terrainStamps()] });
+        world.commit();
+      }
       if (!err && last.resend) resend(last.resend);
       // A player waiting to see their edit go: out on the next tick, not after the edits gathered up (see tickBody).
       syncAt = 0;
