@@ -19,9 +19,11 @@ import { Accounts } from './accounts';
 import { handleAdmin, serverLog, type AdminContext } from './admin';
 import { Backups } from './backups';
 import { Energy } from './energy';
+import { foundCity } from './foundCity';
 import { Moderation } from './moderation';
-import { Registry, seedRegistry } from './registry';
+import { Registry, seedRegistry, type ShardEntry } from './registry';
 import { Shard } from './shardPool';
+import type { TerrainOptions } from './terrain/generate';
 import type { Call, ToWorker } from './shardProtocol';
 import type { ToHost, WorldHost } from './worldHost';
 
@@ -46,6 +48,8 @@ export interface FrontOptions {
   idleMs?: number;
   /** Start every city now, not when someone first joins (for tests). */
   awake?: boolean;
+  /** How City Hall's founding gets its data (tests stand in for the network). */
+  terrain?: TerrainOptions;
 }
 export interface Front {
   port: number;
@@ -83,7 +87,7 @@ export async function startFront(o: FrontOptions): Promise<Front> {
     return m;
   }
 
-  const shards = new Map(registry.list().map((entry) => [entry.id, new Shard(entry, DATA, {
+  const newShard = (entry: ShardEntry, awake?: boolean) => new Shard(entry, DATA, {
     people() { const all = accounts.list(); return { guests: all.filter((a) => a.guest).map((a) => a.id), banned: all.filter((a) => a.banned).map((a) => a.id) }; },
     ready(s, map, players) {
       registry.setMap(s.id, map);
@@ -102,7 +106,8 @@ export async function startFront(o: FrontOptions): Promise<Front> {
       for (const c of conns.values()) if (c.id === id) sendEnergy(c);
     },
     lost(s) { for (const c of conns.values()) if (c.shard === s) c.ws.close(); },
-  }, o.awake)] as const));
+  }, awake);
+  const shards = new Map(registry.list().map((entry) => [entry.id, newShard(entry, o.awake)] as const));
   /** The city an address names by ?shard=, or the first. */
   const shardOf = (url: URL) => shards.get(url.searchParams.get('shard') ?? registry.first!.id);
   const toAll = (m: ToWorker) => { for (const s of shards.values()) s.post(m); };
@@ -173,6 +178,7 @@ export async function startFront(o: FrontOptions): Promise<Front> {
     return s ? s.call<T>(what, arg) : Promise.reject(new Error('No such city.'));
   };
   const nameOf = (id: string) => accounts.nameOf(id) ?? id.slice(0, 8);
+  let founding: string | null = null;
   const admin: AdminContext = {
     async state(url) {
       const s = await ask<ReturnType<WorldHost['state']>>(url, 'state', accounts.list());
@@ -189,6 +195,19 @@ export async function startFront(o: FrontOptions): Promise<Front> {
       const id = String(a.id ?? ''), name = nameOf(id);
       const close = () => { for (const c of conns.values()) if (c.id === id) c.ws.close(); };
       switch (a.act) {
+        case 'found-city': { // a new city from a real place: the download takes minutes, so the answer comes in the log
+          const lat = Number(a.lat), lon = Number(a.lon), cityName = String(a.name ?? '').trim().slice(0, 40);
+          if (![lat, lon].every(Number.isFinite) || !cityName) throw new Error('Say where, and what it is called.');
+          if (founding) throw new Error(`Still founding ${founding}: one at a time.`);
+          founding = cityName;
+          console.log(`Founding ${cityName}...`);
+          void foundCity(registry, DATA, { lat, lon, name: cityName }, o.terrain).then(({ entry, warnings }) => {
+            shards.set(entry.id, newShard(entry));
+            for (const w of warnings) console.warn(`${cityName}: ${w}`);
+            console.log(`Founded ${cityName} as ${entry.id}: on the globe now, and it wakes when someone goes there.`);
+          }, (e: unknown) => console.error(`Could not found ${cityName}: ${e instanceof Error ? e.message : String(e)}`)).finally(() => { founding = null; });
+          return `Founding ${cityName}. This takes a few minutes: watch the server log below.`;
+        }
         case 'kick': close(); return `${name} disconnected (they can come straight back).`;
         case 'reset': { const pw = accounts.resetPassword(id); if (!pw) throw new Error('No such account.'); close(); return `${name}'s new password: ${pw}`; }
         case 'delete': if (!accounts.remove(id)) throw new Error('No such account.'); close(); return `${name}'s account deleted. What they built is still on the map under their id.`;

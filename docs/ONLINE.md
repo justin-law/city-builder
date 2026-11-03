@@ -59,8 +59,8 @@ thread each because the map, the water and the terraforming are module globals.
   each is cut into as many equal columns of longitude as fit round the Earth at that
   latitude, up to 80 degrees. New York's middle is row 0, column 0. `nearestCell` gives the
   cell for a place; a city off the grid is refused, with the middle to use instead.
-- **Adding a city:** `node --import tsx scripts/add-city.mts --lat 37.77 --lon -122.42 --name "San Francisco"`,
-  then restart. That makes the water from the real place (`docs/TERRAIN_GEN.md`), or takes a `city.json` that holds
+- **Adding a city:** in City Hall, Found a city: a name, a latitude and a longitude. No restart is needed. On a machine with
+  the data folder: `node --import tsx scripts/add-city.mts --lat 37.77 --lon -122.42 --name "San Francisco"`, then restart. That makes the water from the real place (`docs/TERRAIN_GEN.md`), or takes a `city.json` that holds
   it. The water is kept in `shards/<id>/terrain.json` and never made again. A new city starts empty unless its map's
   `shared` names a start (`buildStart` in `world/region.ts`). No hills yet: water only.
 - **Files:** `shards/<id>/region.json` (the world), `terrain.json`, `backups/`, `moderation.json`

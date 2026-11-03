@@ -144,6 +144,31 @@ describe('founding a city from the real place', () => {
     expect((JSON.parse(fs.readFileSync(path.join(d, e.save), 'utf8')) as { save: { world: { hills?: unknown[] } } }).save.world.hills ?? []).toEqual([]);
   }, 60000);
 
+  it('founds a city from City Hall on a running server: on the globe, and it wakes when someone goes there', async () => {
+    const d = temp(), n = net();
+    const front = await startFront({ port: 0, dataDir: d, energy: new Energy(true), shutdownMs: 15000, terrain: n });
+    const api = `http://127.0.0.1:${front.port}`;
+    const act = async (body: object) => (await (await fetch(`${api}/api/admin/do`, { method: 'POST', body: JSON.stringify(body) })).json()) as { ok: boolean; text: string };
+    expect((await act({ act: 'found-city', lat: 10, lon: 10 })).ok).toBe(false);
+    expect((await act({ act: 'found-city', name: 'Hall Town', lat: 10, lon: 10 })).ok).toBe(true);
+    const id = `earth_r${c.row}_c${c.col}`, t = Date.now();
+    while (!front.shards.has(id)) { if (Date.now() - t > 20000) throw new Error('timed out'); await new Promise((r) => setTimeout(r, 50)); }
+    const cities = (await (await fetch(`${api}/api/cities`)).json()) as { id: string; name: string }[];
+    expect(cities.map((x) => x.name)).toEqual(['New York', 'Hall Town']);
+    expect(front.shards.get(id)!.state).toBe('asleep');
+    // A second one in the same cell is refused, in the log, and nothing changes.
+    expect((await act({ act: 'found-city', name: 'Again', lat: 10, lon: 10 })).ok).toBe(true);
+    await new Promise((r) => setTimeout(r, 500));
+    expect(((await (await fetch(`${api}/api/cities`)).json()) as unknown[]).length).toBe(2);
+    const g = (await (await fetch(`${api}/api/guest`, { method: 'POST', body: '{}' })).json()) as { token: string };
+    const ws = new WebSocket(`ws://127.0.0.1:${front.port}/?shard=${id}`);
+    ws.on('open', () => ws.send(JSON.stringify({ type: 'hello', token: g.token })));
+    const welcome = await new Promise<FromServer>((resolve) => ws.on('message', (data, binary) => { if (binary) return; const m = JSON.parse(String(data)) as FromServer; if (m.type === 'welcome') resolve(m); }));
+    expect((welcome as Extract<FromServer, { type: 'welcome' }>).mapRecord?.name).toBe('Hall Town');
+    ws.terminate();
+    await front.shutdown();
+  }, 60000);
+
   it('downloads Natural Earth once per server, for all its cities', async () => {
     const d = temp(), r = new Registry(d), n = net();
     await foundCity(r, d, { lat: 10, lon: 10 }, n);
