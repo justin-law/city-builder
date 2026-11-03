@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type * as THREE from 'three';
 import { straight, type V2 } from '../src/net/geometry';
-import { Tools } from '../src/input/tools';
+import { DRAG_DRAWS, Tools } from '../src/input/tools';
 import { applyCommand, type Command } from '../src/online/commands';
 import { undoPlayer } from '../src/online/rollback';
 import { brushDabs, DabBudget, dabWeight, energyCost, PLANTS_SKIPPED, SCULPT, STROKE_FULL } from '../src/online/shared';
@@ -192,6 +192,10 @@ describe('planting in the shared world', () => {
 });
 
 describe('painting from the tool', () => {
+  it('paints when a mouse drags the planting brush (it used to move the map)', () => {
+    expect(DRAG_DRAWS).toContain('plant');
+  });
+
   type Fake = Record<string, unknown> & { sculptQueue: unknown; flushSculpt(): void };
   const proto = Tools.prototype as unknown as { queueDab(p: V2): void; paintTerrain(p: V2): void; spendDab(): boolean; flushSculpt(): void };
   const fake = (over: Record<string, unknown>, sent: Command[], msgs: string[] = []): Fake => {
