@@ -291,3 +291,20 @@ describe('railways', () => {
     expect(w.routes.at(-1)).toMatchObject({ rail: true, metro: true, owner: 'ann' });
   });
 });
+
+describe('placing a port', () => {
+  it('says how far inland the road has to be when it is too close to the water, or too far', () => {
+    setOutsideLinks(null);
+    const at = (D: number) => {
+      const net = new RoadNetwork(), y = 1000, x = coastX(y) - D;
+      net.addRoad(straight({ x, y: y - 300 }, { x, y: y + 300 }), 'avenue', 0);
+      const w = new World();
+      (w as unknown as { net: RoadNetwork }).net = net;
+      return w.planAt('seaport', { x: x + 60, y })!;
+    };
+    expect(at(20).ok).toBe(false);
+    expect(at(20).why).toMatch(/Too close to the water.*110-190 m inland/);
+    expect(at(150).ok).toBe(true);
+    expect(at(260).why).toMatch(/back onto the water.*110-190 m/);
+  });
+});

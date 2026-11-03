@@ -1916,7 +1916,12 @@ export function siteError(b: Building, rules: 'open' | 'classic' = 'classic'): s
   let wet = 0;
   for (const u of [-b.w / 3, 0, b.w / 3]) if (reach.some((dv) => { const p = localPoint(b, u, b.d + dv); return waterDepth(p.x, p.y) > 0; })) wet++;
   if (b.kind === 'seaport') {
-    if (wet < need) return 'A port has to back onto the water: put it on a road along the shore.';
+    // (the road along the shore is the natural place to try, but the yard needs dry land between it and the
+    // water: say how far inland the road has to run, rather than only showing the lot red; see blocked)
+    const far = `${Math.round((b.d * 0.8) / 10) * 10}-${Math.round((b.d + 45) / 10) * 10} m`;
+    const yard = [-b.w / 2, 0, b.w / 2].some((u) => { const p = localPoint(b, u, b.d / 2); return waterDepth(p.x, p.y) > -3; }); // (the points blocked() looks at)
+    if (yard) return `Too close to the water: a port's yard stands on dry land, its quay on the shore. Build it off a road about ${far} inland, running along the coast${sizeOf(b) === 'small' ? '' : ', or pick a smaller port'}.`;
+    if (wet < need) return `A port has to back onto the water: put it on a road about ${far} in from the shore, running along it.`;
     // (and the ships have to be able to get there from the open sea: not a lake)
     return portRoute(b) ? null : 'Ships can\'t reach that water from the sea. A port needs the coast, or a river that runs out to it.';
   }
