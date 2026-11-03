@@ -11,7 +11,7 @@ const SHOPS = ['storefront', 'shops', 'burger', 'gas', 'strip', 'megamart'] as c
 
 describe('commercial zoning by density', () => {
   it('each density allows its own models: corner shops low, shops and offices medium, towers in the CBD', () => {
-    expect(ZONE_ORDER.slice(3, 6)).toEqual(['com-low', 'com-med', 'com-high']);
+    expect(ZONE_ORDER.slice(4, 7)).toEqual(['com-low', 'com-med', 'com-high']);
     const KINDS_ = ['storefront', 'shops', 'burger', 'gas', 'strip', 'megamart', 'smalloffice', 'office', 'tower'] as const;
     const allowed = (z: ZoneId) => KINDS_.flatMap((k) => (['small', 'medium', 'large'] as const).filter((s) => zoneAllows(z, k, s)).map((s) => `${k}:${s}`));
     expect(allowed('com-low')).toEqual(['storefront:small', 'storefront:medium', 'shops:small', 'burger:small', 'burger:medium', 'gas:small', 'gas:medium', 'smalloffice:small']);

@@ -5,12 +5,13 @@ import { attachRamps } from '../net/auxLanes';
 import { Career } from './career';
 import type { World, BusRoute } from './world';
 import { isMapId, mapId, setMap, type MapId } from './maps';
+import { towerZoneFor, type ZoneId } from './zoning';
 
 /**
  * Save games: the whole world as versioned JSON. Drivers are not saved; they
  * wake up at home and pick up their schedules at the saved time of day.
  */
-export const SAVE_VERSION = 9;
+export const SAVE_VERSION = 10;
 /**
  * How to bring an older save up to date, one version at a time: MIGRATIONS[n]
  * turns a version-n save into version n + 1. When the format changes, raise
@@ -18,6 +19,18 @@ export const SAVE_VERSION = 9;
  * file on the server) still load.
  */
 const MIGRATIONS: Record<number, (d: SaveData) => void> = {
+  // 9 -> 10: the tallest towers got zones of their own, and high-density land stopped growing them. The side of a road
+  // that a grown skyscraper already stands on becomes its tower zone, so the skyline is as zoned as it looks. (One a
+  // player placed by hand says nothing about the land round it; and buildings themselves are left as they are.)
+  9: (d) => {
+    const segs = new Map(d.net.segs.map((s) => [s.id, s]));
+    for (const b of d.buildings) {
+      const s = b.access ? segs.get(b.access.seg) : undefined, side = b.access?.side === 1 ? 'r' : 'l';
+      if (!s?.zones || !b.blocks || b.handPlaced) continue;
+      const to = towerZoneFor(s.zones[side] as ZoneId | undefined, b);
+      if (to) s.zones[side] = to;
+    }
+  },
   // 8 -> 9: worlds are on a map (maps.ts): the 10 km region, or New York. Everything saved before was the region.
   8: (d) => { d.map = 'region'; },
   // 7 -> 8: commercial zoning split by density. The one commercial zone becomes 'com-med' (shops, strip malls

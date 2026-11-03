@@ -13,7 +13,7 @@ import { amusementLayout, cinemaLayout, parkLayout, sportsLayout, stadiumLayout 
 import { shopsLayout, smallOfficeLayout, storefrontLayout, walkupLayout } from './layouts/mainStreet';
 import { airportLayout, collegeLayout, datacenterLayout, farmLayout, forestryLayout, hydroLayout, incineratorLayout, mineLayout, primaryLayout, railyardLayout, recyclingLayout, seaportLayout, sewageLayout, solarLayout, windLayout } from './layouts/outskirts';
 import { factoryLayout, landfillLayout, officeLayout, powerLayout, warehouseLayout, waterworksLayout } from './layouts/workplaces';
-import { applyCapacity, averageOf, capacityMeasure, floorArea, sizedLot, sizeOf, type SizeId, type Standard } from './sizes';
+import { applyCapacity, averageOf, capacityMeasure, floorArea, sizedLot, sizeOf, TOWER_CAP, type SizeId, type Standard } from './sizes';
 import { clipToWedge, FLATIRON_KINDS, flatironLayout, type Taper, type Wedge } from './wedge';
 export { bayLength, landfillDocks } from './layouts/civic';
 
@@ -323,9 +323,12 @@ function downtownFiller(b: Building, rnd: () => number, force?: boolean): boolea
  * U round a light court; a Miesian tower may be bronze, or white, or a pair).
  * Height (and jobs) grow with the city.
  */
+/** How far a standard tower's height follows the city: past this, its tallest looks (a storey of crown on top of H) would stand over TOWER_CAP. */
+const TOWER_SCALE_CAP = TOWER_CAP / 1.13 / 115;
+
 function towerLayout(b: Building, rnd: () => number): void {
-  if (sizeOf(b) !== 'medium') { forced = null; sizedTower(b, rnd, sizeOf(b) === 'large'); return; }
-  const H =(45 + rnd() * 70) * towerScale * (rnd() < 0.15 ? 1.5 : 1);
+  if (sizeOf(b) !== 'medium') { forced = null; sizedTower(b, rnd, sizeOf(b) !== 'small'); return; }
+  const H = (45 + rnd() * 70) * Math.min(TOWER_SCALE_CAP, towerScale * (rnd() < 0.15 ? 1.5 : 1));
   const glass = GLASS_TONES[(rnd() * GLASS_TONES.length) | 0], stone = STONE[(rnd() * STONE.length) | 0], accent = ACCENTS[(rnd() * ACCENTS.length) | 0];
   const want = forced;
   forced = null;
@@ -520,8 +523,9 @@ function towerLayout(b: Building, rnd: () => number): void {
 /**
  * A tower placed small or large (never a filler or a car park: a real building of that size). Small: a mid-rise
  * office of six to ten storeys built out over its lot, in brick, 1960s ribbon windows or glass. Large: a
- * skyscraper, a slender shaft from where the tallest downtown towers stop up to about twice their usual height,
- * on a podium of lobbies and shops. Both keep the drop-off lane, visitor spaces and garage ramp down the right side.
+ * skyscraper up to TOWER_CAP, a slender shaft on a podium of lobbies and shops. Tall: the same shaft on a smaller
+ * lot, from TOWER_CAP up and taller as the city grows, for the CBD towers zone. All keep the drop-off lane, visitor
+ * spaces and garage ramp down the right side.
  */
 function sizedTower(b: Building, rnd: () => number, large: boolean): void {
   const one = <T,>(a: readonly T[]) => a[(rnd() * a.length) | 0];
@@ -548,7 +552,8 @@ function sizedTower(b: Building, rnd: () => number, large: boolean): void {
     rooftop(b, rnd, cu, cv, fw, fd, H);
   } else {
     // The podium: four storeys of lobbies and shops, built out to the lot, with a canopy over the way in.
-    const H = (115 + rnd() * 105) * towerScale, ph = 14, tw = 26, td = 24, tv = cv + 4;
+    // (a tall one starts where the rest stop, its roof at least TOWER_CAP: the stone look's top stage is 94% of H)
+    const H = sizeOf(b) === 'tall' ? TOWER_CAP + 10 + rnd() * (220 * Math.max(1, towerScale) - TOWER_CAP - 10) : (TOWER_CAP - 40 + rnd() * 40) * Math.min(1, towerScale), ph = 14, tw = Math.min(26, fw - 2), td = Math.min(24, fd - 8), tv = cv + 4;
     add({ u: cu, v: cv, w: fw, d: fd, h: ph, color: stone, roof: 'flat', windows: 'bands', glass: '#3f4f5c' });
     add({ u: cu, v: 2.2, w: 12, d: 1.6, h: 0.4, y0: 4, color: accent, plain: true });
     if (look === 0) { // glass that tapers in four stages to a spire
@@ -1859,7 +1864,7 @@ function wedgeOf(b: Building, wedge: Wedge, seed: number): Building {
   b.taper = { l: wedge.l, r: wedge.r };
   if (FLATIRON_KINDS.has(b.kind)) {
     let s = mixSeed(seed ^ 0x5bd1e995);
-    flatironLayout(b, () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296), towerScale);
+    flatironLayout(b, () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296), Math.min(towerScale, TOWER_CAP / 1.35 / 102)); // (the tallest a wedge tower draws at scale 1 is 102 m, and a crown of a third again)
   } else clipToWedge(b);
   const ratio = before > 0 ? Math.max(0.2, Math.min(1.5, capacityMeasure(b) / before)) : 1;
   if (b.households) b.households = Math.max(1, Math.round(b.households * ratio));

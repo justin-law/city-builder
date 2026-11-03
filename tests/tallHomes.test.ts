@@ -4,7 +4,7 @@ import { applyCommand, type Command } from '../src/online/commands';
 import { previewSize, setTowerScale, type Building } from '../src/world/buildings';
 import { buildRegion } from '../src/world/region';
 import { densityOf, isMass, modelName, sizeOf, sizesOf } from '../src/world/sizes';
-import { setZone, zoneAllows } from '../src/world/zoning';
+import { zoneAllows } from '../src/world/zoning';
 import { World } from '../src/world/world';
 
 /** Height of a building's highest mass (not counting masts). */
@@ -14,12 +14,13 @@ describe('residential skyscrapers', () => {
   it('apartments come tall: a residential tower as high as the office skyscraper, high density, by name a tower', () => {
     setTowerScale(1);
     expect(sizesOf('apartments')).toContain('tall');
-    expect(densityOf('apartments', 'tall')).toBe('high');
+    expect(densityOf('apartments', 'tall')).toBe('tower');
     expect(modelName('apartments', 'tall')).toBe('Residential tower');
-    expect(zoneAllows('res-high', 'apartments', 'tall')).toBe(true);
+    expect(zoneAllows('res-tower', 'apartments', 'tall')).toBe(true);
+    expect(zoneAllows('res-high', 'apartments', 'tall')).toBe(false);
     expect(zoneAllows('res-med', 'apartments', 'tall')).toBe(false);
     const seeds = [1, 2, 3, 4, 5, 6, 7, 8];
-    const homes = seeds.map((s) => previewSize('apartments', 'tall', s)), offices = seeds.map((s) => previewSize('tower', 'large', s));
+    const homes = seeds.map((s) => previewSize('apartments', 'tall', s)), offices = seeds.map((s) => previewSize('tower', 'tall', s));
     const avg = (bs: Building[], f: (b: Building) => number) => bs.reduce((a, b) => a + f(b), 0) / bs.length;
     // (from mid-height up to as high as the office skyscraper: see the skyline test below)
     expect(Math.max(...homes.map(height))).toBeGreaterThan(avg(offices, height));
@@ -45,32 +46,12 @@ describe('residential skyscrapers', () => {
     expect(previewSize('apartments', 'tall', 5)).toEqual(previewSize('apartments', 'tall', 5));
   });
 
-  it('zoned high-density growth builds some residential towers once downtown has grown, and none in a small town', () => {
-    const grow = (scale: number) => {
-      const w = new World(), X0 = -1500, Y0 = -400, B = 150, n = 3;
-      for (let k = 0; k <= n; k++) {
-        w.addRoad(straight({ x: X0 + k * B, y: Y0 }, { x: X0 + k * B, y: Y0 + n * B }), 'avenue', 0);
-        w.addRoad(straight({ x: X0, y: Y0 + k * B }, { x: X0 + n * B, y: Y0 + k * B }), 'avenue', 0);
-      }
-      w.commit();
-      for (const s of w.net.segs.values()) setZone(s, 0, 'res-high');
-      w.commit();
-      for (let m = 0; m < 20;) { setTowerScale(scale); if (w.growth.placeCommercial('apartments')) { m = 0; w.commit(); } else m++; }
-      return [...w.buildings.values()].filter((b) => b.kind === 'apartments');
-    };
-    const big = grow(1.4), tall = big.filter((b) => sizeOf(b) === 'tall');
-    expect(tall.length).toBeGreaterThan(0);
-    expect(tall.length).toBeLessThan(big.length / 2); // (most are still blocks of flats)
-    expect(grow(0.8).filter((b) => sizeOf(b) === 'tall')).toEqual([]);
-    setTowerScale(1);
-  }, 30_000);
-
   it('the skyline steps down: zoned high-density buildings come in every height, with no big gap between tiers', () => {
-    // What res-high and com-high grow (see placeCommercial): apartment blocks, residential towers, downtown towers.
+    // What high-density land and the tower zones grow between them (see placeCommercial): apartment blocks and residential towers, downtown towers and CBD towers.
     setTowerScale(1.3);
     const seeds = Array.from({ length: 120 }, (_, k) => k * 7919 + 3);
     const homes = [...seeds.map((s) => height(previewSize('apartments', 'medium', s))), ...seeds.map((s) => height(previewSize('apartments', 'tall', s)))];
-    const offices = seeds.map((s) => height(previewSize('tower', 'medium', s))).filter((h) => h > 0);
+    const offices = [...seeds.map((s) => height(previewSize('tower', 'medium', s))), ...seeds.map((s) => height(previewSize('tower', 'tall', s)))].filter((h) => h > 0);
     for (const [what, hs] of [['homes', homes], ['offices', offices]] as const) {
       const sorted = [...hs].sort((a, b) => a - b), top = sorted[Math.floor(sorted.length * 0.97)];
       let gap = 0;

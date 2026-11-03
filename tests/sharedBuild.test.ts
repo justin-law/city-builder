@@ -100,7 +100,7 @@ describe('building in the shared world', () => {
     expect(small.b!.size).toBe('small');
     expect(large.b!.size).toBe('large');
     expect(large.b!.w * large.b!.d).toBeGreaterThan(small.b!.w * small.b!.d);
-    expect(run(w, 'ann', { t: 'place', kind: 'tower', p: { x: -3725, y: 260 }, size: 'tall' } as Command).text).toMatch(/does not come in that size/);
+    expect(run(w, 'ann', { t: 'place', kind: 'office', p: { x: -3725, y: 260 }, size: 'tall' } as Command).text).toMatch(/does not come in that size/);
     expect(energyCost({ t: 'place', kind: 'apartments', p: { x: 0, y: 0 }, size: 'large' } as Command)!).toBeGreaterThan(energyCost({ t: 'place', kind: 'apartments', p: { x: 0, y: 0 }, size: 'small' } as Command)!);
   });
 

@@ -405,7 +405,7 @@ export class Plots {
     if (cls === 'core') return null;
     // (classic: shops are allowed on suburban streets too, as small shop rows; industry needs an avenue or stroad)
     const ok = cls === 'inner'
-      ? zone !== 'res-high' && zone !== 'com-high'
+      ? zone !== 'res-high' && zone !== 'com-high' && zone !== 'res-tower' && zone !== 'com-tower'
       : zone === 'res-low' || zone === 'com-low' || zone === 'com-med' || (zone === 'industrial' && bigRoad(road));
     if (ok) return null;
     return cls === 'inner'

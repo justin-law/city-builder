@@ -55,9 +55,11 @@ export const GAP_FILLER: Record<ZoneId, { standard: BuildingKind; filler: Buildi
   'res-low': { standard: 'house', filler: 'house' }, // (a narrower house)
   'res-med': { standard: 'rowhouse', filler: 'walkup' },
   'res-high': { standard: 'apartments', filler: 'walkup' },
+  'res-tower': null, // (a tower's own lot is narrower than the gaps a filler would take)
   'com-low': { standard: 'shops', filler: 'storefront' },
   'com-med': { standard: 'shops', filler: 'storefront' },
   'com-high': null,
+  'com-tower': null,
   office: null,
   farm: null,
   industrial: null,
