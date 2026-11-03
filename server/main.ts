@@ -44,6 +44,7 @@ import { Backups } from './backups';
 import { terrainStamps } from '../src/world/water';
 import { hillStamps } from '../src/world/hills';
 import { foliageStamps } from '../src/world/foliage';
+import { foliageNearlyFull, hillsNearlyFull, StampCompactor } from '../src/world/compact';
 import { World } from '../src/world/world';
 import { isMapId, mapId, setMap } from '../src/world/maps';
 import { buildNYC, DOWNTOWN, restoreFirstManhattan } from '../src/world/region';
@@ -232,6 +233,19 @@ function sendEnergy(c: Client): void {
 /** Each player's last few edits that can still be taken back (kept until the server restarts). */
 const undos = new Map<string, { at: number; undo: () => string | null; terrain?: boolean; hills?: boolean; foliage?: boolean; energy?: number; /** a building renamed (see resend) */ resend?: number }[]>();
 const UNDO_KEEP = 20, UNDO_MS = 10 * 60 * 1000;
+/** Making room in the stamp lists (world/compact.ts): every so often, and when a brush finds a list or a player's share full. */
+const compactor = new StampCompactor(UNDO_MS);
+function compactStamps(full?: 'foliage' | 'hills'): void {
+  const r = compactor.run(Date.now(), full);
+  if (!r.foliage && !r.hills) return;
+  // (everyone holds the old list: they get the new one, which draws the same, before any stamp made after it)
+  if (r.foliage) all({ type: 'foliage', all: [...foliageStamps()] });
+  if (r.hills) all({ type: 'hills', all: [...hillStamps()] });
+  console.log(`Stamps compacted: ${r.foliage} planting, ${r.hills} hills`);
+  clearTimeout(saveSoon);
+  saveSoon = setTimeout(save, 10_000);
+}
+if (SHARED) setInterval(() => compactStamps(), Number(process.env.STAMP_COMPACT_MS) || 15 * 60_000);
 const clients = new Set<Client>();
 /** Bytes sent since the server started, by kind (text is counted before it is compressed on the wire): for the admin page. */
 const sent = { vehicles: 0, text: 0, files: 0 };
@@ -1125,6 +1139,9 @@ wss.on('connection', (ws, req) => {
       // (the terrain and planting brushes: so many dabs a minute each, however the strokes are sent, the largest brushes counting for more)
       const brush = SHARED && m.cmd && typeof m.cmd === 'object' ? brushDabs(m.cmd) : null;
       if (brush !== null && !dabs.take(c.id, brush)) { send(c, { type: 'result', ok: false, text: 'Working the ground that fast is more than the shared world takes: wait a moment, then carry on.' }); return; }
+      // (out of room for what this brush makes: see whether any can be had)
+      if (brush !== null && m.cmd.t === 'plants' && foliageNearlyFull(c.id)) compactStamps('foliage');
+      else if (brush !== null && m.cmd.t === 'sculpt' && m.cmd.mode !== 'fill' && m.cmd.mode !== 'dig' && hillsNearlyFull(c.id)) compactStamps('hills');
       const stampsWere = [terrainStamps().length, hillStamps().length, foliageStamps().length];
       let r: ReturnType<typeof applyCommand>;
       let at: { x: number; y: number } | null = null; // (where it was: found first, as a discontinued line is gone after)
@@ -1149,6 +1166,7 @@ wss.on('connection', (ws, req) => {
         all(r.foliage ? { type: 'foliage', add: foliageStamps().slice(stampsWere[2]) } : r.hills ? { type: 'hills', add: hillStamps().slice(stampsWere[1]) } : { type: 'terrain', add: terrainStamps().slice(stampsWere[0]) });
         clearTimeout(saveSoon);
         saveSoon = setTimeout(save, 10_000);
+        compactor.note(r.foliage ? foliageStamps().slice(stampsWere[2]) : r.hills ? hillStamps().slice(stampsWere[1]) : []);
         const mine = undos.get(c.id) ?? undos.set(c.id, []).get(c.id)!;
         mine.push({ at: Date.now(), undo: r.undo!, terrain: true, hills: r.hills, foliage: r.foliage });
         if (mine.length > UNDO_KEEP) mine.shift();

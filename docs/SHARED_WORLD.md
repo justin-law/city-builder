@@ -36,7 +36,10 @@ Single-player with every tool lives at **/advanced**.
   a stroke at 120 (a size above Medium counts for more in both). What is planted keeps off roads, lots and water where it is drawn, so the brush may sweep over them; a dab where
   nothing could grow is refused. A dab over what someone else planted, or the map's own parks, is skipped (signed in, you may change a guest's); wild trees are anyone's to clear.
   A player may have made 800 planting dabs, the region 6000 in all. Planting is marked with who made it (`FoliageStamp.by`), so City Hall's Undo a player takes it too; an area
-  rollback does not, and terrain stamps have no owner at all.
+  rollback does not. Hill stamps are marked the same way, with a limit of 600 a player and 4000 for the region; Fill and Dig stamps have no owner.
+  The server makes room in those lists (`src/world/compact.ts`) every 15 minutes, and when a brush finds a list or a player's share nearly full. Only stamps that change nothing
+  go: planting wholly repainted or cleared later by the same player, and hills raised and then taken back to the plain. Nothing made within the ten-minute undo window goes, and
+  everyone is sent the new list, which draws the same. Ground painted once and left stays in the list, so the limits can still fill up.
 - **Highway junctions** (`src/online/junctions.ts`, `src/ui/junctionPins.ts`). A highway drawn with Ramps (the
   default; the bar's chip switches to Bridge only) goes over the streets, avenues and stroads it crosses with a
   diamond of ramps at each, gets flyovers (or loops) where it crosses another highway (a level above or below it

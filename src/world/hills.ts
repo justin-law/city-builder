@@ -24,6 +24,8 @@ export interface HillStamp {
   x: number; y: number; r: number; h: number; op?: 'flat' | 'smooth';
   /** How far Flatten or Smooth goes, as a share of HILLS.blend (brush.ts; absent: all of it). Raise and Lower have it in h. */
   k?: number;
+  /** The shared world: who made it (absent: from before it was marked). */
+  by?: string;
 }
 export const HILLS = {
   minR: 20, maxR: 120,
@@ -34,6 +36,8 @@ export const HILLS = {
   /** Dollars per cubic metre of earth moved. */
   cost: 2,
   maxStamps: 4000,
+  /** The shared world: the most of them one player may have made, so nobody uses up the region's share alone. */
+  perPlayer: 600,
   /** Ground higher than this counts as hill: no lots or surface roads on it. */
   flat: 0.6,
   /** How far one dab of Flatten or Smooth goes, in the middle of the brush (1: all the way). */
@@ -50,7 +54,7 @@ let dirty: [number, number, number, number][] = [];
 /** A smooth dome: full height in the middle, easing to nothing at the rim. */
 const dome = (d: number, r: number) => (d >= r ? 0 : 0.5 + 0.5 * Math.cos((Math.PI * d) / r));
 
-function press(f: TiledField, s: HillStamp): [number, number, number, number] {
+export function pressStamp(f: TiledField, s: HillStamp): [number, number, number, number] {
   const i0 = Math.max(0, Math.floor((s.x - s.r + MAP_HALF) / HILL_CELL)), i1 = Math.min(N - 1, Math.ceil((s.x + s.r + MAP_HALF) / HILL_CELL));
   const j0 = Math.max(0, Math.floor((s.y - s.r + MAP_HALF) / HILL_CELL)), j1 = Math.min(N - 1, Math.ceil((s.y + s.r + MAP_HALF) / HILL_CELL));
   // (smoothing reads the ground as it was before this dab, so the order the cells are visited in doesn't matter)
@@ -75,12 +79,12 @@ function press(f: TiledField, s: HillStamp): [number, number, number, number] {
 /** Replace all hills (a world being loaded, or arriving from the server). */
 export function setHills(list: readonly HillStamp[]): void {
   if (!list.length && !stamps.length) return;
-  const key = (s: HillStamp) => `${s.x},${s.y},${s.r},${s.h},${s.op ?? ''},${s.k ?? ''}`;
+  const key = (s: HillStamp) => `${s.x},${s.y},${s.r},${s.h},${s.op ?? ''},${s.k ?? ''},${s.by ?? ''}`;
   if (list.length === stamps.length && list.every((s, k) => key(s) === key(stamps[k]))) return;
   const before = stamps;
   stamps = [...list];
   field = flat();
-  for (const s of stamps) press(field, s);
+  for (const s of stamps) pressStamp(field, s);
   for (const s of [...before, ...list]) {
     const c = (v: number) => Math.max(0, Math.min(N - 1, Math.round((v + MAP_HALF) / HILL_CELL)));
     dirty.push([c(s.x - s.r) - 1, c(s.y - s.r) - 1, c(s.x + s.r) + 1, c(s.y + s.r) + 1]);
@@ -92,7 +96,7 @@ export function setHills(list: readonly HillStamp[]): void {
 export function addHill(s: HillStamp): void {
   field ??= flat();
   stamps.push(s);
-  dirty.push(press(field, s));
+  dirty.push(pressStamp(field, s));
   hillVersion++;
 }
 

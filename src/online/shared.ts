@@ -10,7 +10,7 @@ import type { RoadNetwork } from '../net/network';
 import type { BusRoute, World } from '../world/world';
 import { setZone, zoneable, zoneNote, zoneOf, ZONE_ORDER, ZONES, zoneStretch, type ZoneId } from '../world/zoning';
 import { SIZES, sizesOf, type SizeId } from '../world/sizes';
-import { hillStamps, setHills, type HillStamp } from '../world/hills';
+import { HILLS, hillStamps, setHills, type HillStamp } from '../world/hills';
 import { setTerrain, terrainStamps, type Stamp } from '../world/water';
 import { strengthOf } from '../world/brush';
 import { FOLIAGE, foliageStamps, isFoliageKind, removeFoliage, type FoliageStamp } from '../world/foliage';
@@ -140,21 +140,23 @@ function sculpt(w: World, cmd: Extract<Command, { t: 'sculpt' }>, who: string): 
   const size = sculptSizes(cmd.mode), r = Math.max(size.S, Math.min(size.L, Number(cmd.r) || size.M));
   const mode = cmd.mode, hill = mode !== 'fill' && mode !== 'dig', to = Number.isFinite(cmd.h) ? cmd.h! : 0, k = strengthOf(cmd.k);
   const made: (HillStamp | Stamp)[] = [];
-  let skipped = 0, why: string | null = null;
+  let skipped = 0, why: string | null = null, room = hill ? HILLS.perPlayer - hillStamps().filter((s) => s.by === who).length : Infinity;
   for (const p of cmd.pts) {
+    if (room <= 0) { why ??= `You have shaped as much ground as one player may (${HILLS.perPlayer} dabs).`; break; }
     if (sculptBlocked(w, p, r, who)) { skipped++; continue; }
     const plan = mode === 'raise' || mode === 'lower' ? w.hillPlan(p, r, mode === 'raise', k)
       : mode === 'flatten' || mode === 'smooth' ? w.levelPlan(p, r, mode === 'flatten' ? 'flat' : 'smooth', to, k)
       : w.terraformPlan(p, r, mode === 'fill');
     if ('error' in plan) { why ??= plan.error; continue; }
-    made.push(mode === 'raise' || mode === 'lower' ? w.shapeHill(p, r, mode === 'raise', k)
-      : mode === 'flatten' || mode === 'smooth' ? w.levelHill(p, r, mode === 'flatten' ? 'flat' : 'smooth', to, k)
+    made.push(mode === 'raise' || mode === 'lower' ? w.shapeHill(p, r, mode === 'raise', k, who)
+      : mode === 'flatten' || mode === 'smooth' ? w.levelHill(p, r, mode === 'flatten' ? 'flat' : 'smooth', to, k, who)
       : w.terraform(p, r, mode === 'fill'));
+    if (hill) room--;
   }
   if (!made.length) return no(skipped ? SCULPT_SKIPPED : why ?? 'Nothing to change there.');
   // Taking back a dab that took ground (or water) away brings it back: not under anything built there since.
   const bringsBack = mode !== 'raise' && mode !== 'dig';
-  return { ok: true, terrain: true, ...(hill ? { hills: true as const } : {}), text: skipped ? SCULPT_SKIPPED : '', undo: () => {
+  return { ok: true, terrain: true, ...(hill ? { hills: true as const } : {}), text: skipped ? SCULPT_SKIPPED : why ?? '', undo: () => {
     const list: readonly (HillStamp | Stamp)[] = hill ? hillStamps() : terrainStamps();
     if (made.some((s) => !list.includes(s))) return 'That has been changed since.';
     if (bringsBack && made.some((s) => w.firstUnder(s, s.r, () => true, (sg) => !sg.tunnel && !sg.bridge))) return 'Something has been built there since, so the ground stays as it is.';

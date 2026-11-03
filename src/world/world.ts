@@ -540,9 +540,9 @@ export class World {
   }
 
   /** Flatten or smooth the ground under a disc (check `levelPlan` first). Returns the stamp, for undoing. */
-  levelHill(p: V2, r: number, op: 'flat' | 'smooth', to = 0, kIn = 1): HillStamp {
+  levelHill(p: V2, r: number, op: 'flat' | 'smooth', to = 0, kIn = 1, by?: string): HillStamp {
     const k = strengthOf(kIn);
-    const s: HillStamp = { x: Math.round(p.x), y: Math.round(p.y), r: Math.round(Math.max(HILLS.minR, Math.min(HILLS.maxR, r))), h: op === 'flat' ? Math.round(Math.max(0, Math.min(HILLS.maxH, to)) * 10) / 10 : 0, op, ...(k < 1 ? { k } : {}) };
+    const s: HillStamp = { x: Math.round(p.x), y: Math.round(p.y), r: Math.round(Math.max(HILLS.minR, Math.min(HILLS.maxR, r))), h: op === 'flat' ? Math.round(Math.max(0, Math.min(HILLS.maxH, to)) * 10) / 10 : 0, op, ...(k < 1 ? { k } : {}), ...(by ? { by } : {}) };
     addHill(s);
     return s;
   }
@@ -554,8 +554,8 @@ export class World {
   }
 
   /** Raise or lower the ground under a disc (check `hillPlan` first). Returns the stamp, for undoing. */
-  shapeHill(p: V2, r: number, raise: boolean, k = 1): HillStamp {
-    const s: HillStamp = { x: Math.round(p.x), y: Math.round(p.y), r: Math.round(Math.max(HILLS.minR, Math.min(HILLS.maxR, r))), h: (raise ? HILLS.step : -HILLS.step) * strengthOf(k) };
+  shapeHill(p: V2, r: number, raise: boolean, k = 1, by?: string): HillStamp {
+    const s: HillStamp = { x: Math.round(p.x), y: Math.round(p.y), r: Math.round(Math.max(HILLS.minR, Math.min(HILLS.maxR, r))), h: (raise ? HILLS.step : -HILLS.step) * strengthOf(k), ...(by ? { by } : {}) };
     addHill(s);
     return s;
   }

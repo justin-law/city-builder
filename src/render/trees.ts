@@ -10,7 +10,7 @@ import { shadowOf } from './shadows';
 import { toonMaterial } from './toon';
 import { isUrbanCell } from './urban';
 import { isBeach, waterDepth } from '../world/water';
-import { foliageStamps, foliageVersion, type FoliageKind, type FoliageStamp } from '../world/foliage';
+import { FOLIAGE_CELL, foliageStamps, foliageVersion, type FoliageKind, type FoliageStamp } from '../world/foliage';
 import { BRUSH_STRENGTHS, strengthOf } from '../world/brush';
 import { hillHeight } from '../world/hills';
 import { TUNNEL_RAMP } from '../net/bridges';
@@ -28,7 +28,7 @@ import { TUNNEL_RAMP } from '../net/bridges';
  * fuller trees for close views and a one-shape version for far ones; from very
  * far away, where a tree is smaller than a pixel, nothing is drawn at all.
  */
-const CELL = 7; // metres between tree candidates
+const CELL = FOLIAGE_CELL; // metres between tree candidates
 let N = Math.ceil((MAP_HALF * 2) / CELL);
 
 const hash = (x: number, y: number, k = 0) => {

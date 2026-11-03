@@ -16,6 +16,9 @@ export interface FoliageStamp {
   by?: string;
 }
 
+/** Metres: the grid planted foliage is kept on, a cell taking what the last stamp over it planted (render/trees.ts). */
+export const FOLIAGE_CELL = 7;
+
 export const FOLIAGE = {
   minR: 8, maxR: 80,
   maxStamps: 6000,
@@ -46,6 +49,12 @@ export function setFoliage(list: readonly FoliageStamp[]): void {
   const key = (s: FoliageStamp) => `${s.x},${s.y},${s.r},${s.kind},${s.d ?? ''},${s.by ?? ''}`;
   if (list.length === stamps.length && list.every((s, k) => key(s) === key(stamps[k]))) return;
   stamps = list.filter((s) => isFoliageKind(s.kind) && Number.isFinite(s.x) && Number.isFinite(s.y) && Number.isFinite(s.r)).map((s) => ({ ...s }));
+  foliageVersion++;
+}
+
+/** Replace it with what compact.ts left of it: the same objects, as an undo still waiting looks for them there. */
+export function keepFoliage(list: readonly FoliageStamp[]): void {
+  stamps = [...list];
   foliageVersion++;
 }
 
