@@ -59,13 +59,14 @@ import { FirstSteps } from './ui/firstSteps';
 import { buildOldCity } from './world/oldCity';
 import { addMissingServices, buildRegion, buildTrueNYC, DOWNTOWN, DOWNTOWN_DESIGN, rebuildDowntown, restoreFirstManhattan } from './world/region';
 import { currentMap, mapId, setMap } from './world/maps';
-import { fromLocal } from './world/geo';
+import { fromLocal, type LatLon } from './world/geo';
+import { planeSpotFromUrl, spotFromUrl, spotPlace } from './ui/sharedShell';
+import type { PlaneConnection } from './online/planeConnection';
 import { cityHref, type GlobeCity } from './globe/cityIndex';
 import type { GlobeHooks, GlobeScreen } from './globe/globeScreen';
 import { buildPlotOverlay } from './render/plotMesh';
 import { buildPollutionOverlay } from './render/pollutionMesh';
 import { apiOf, joinRegion, serverUrl } from './online/session';
-import { spotFromUrl } from './ui/sharedShell';
 import './shared.css';
 import { Career } from './world/career';
 import { DAY_START, MAP_HALF } from './config';
@@ -660,6 +661,12 @@ world.onChange = () => {
   syncTimer = window.setTimeout(() => send({ type: 'world', world: world.simData() }), 60);
 };
 
+/** The window has moved on, by a whole number of chunks: what is drawn stays drawn, and only moves. */
+function sceneryShift(s: { x: number; y: number }): void {
+  roads.shift(s.x, s.y);
+  lots.shift(s.x, s.y);
+}
+
 /** The traffic view's ribbons are only built while that view is on. */
 function drawTraffic(): void {
   if (!overlayOn || !overlayStale) { if (overlay) overlay.mesh.visible = overlayOn; return; }
@@ -876,6 +883,11 @@ if (ADVANCED && !slot && !params.has('mode') && !params.has('blank')) {
 // for good (a city per page), so from the street the way to another city is to reload: ?shard=<id>&globe=land goes on
 // from the same flight. Once the page is in a city ?globe no longer opens the Earth, so a refresh stays where it is.
 let globe: GlobeScreen | null = null;
+/** The connection to the whole plane, on a server that has one (online/planeConnection.ts). */
+let plane: PlaneConnection | null = null;
+/** Where this browser last was on the plane: a place on Earth, as what x and y mean moves with the window. */
+const PLANE_CAMERA = 'oml-camera:plane';
+let planeHome: LatLon | undefined;
 const globeHooks = (): GlobeHooks => ({
   street: { get zoom() { return view.zoom; }, set zoom(z) { view.zoom = z; }, updateCamera: () => view.updateCamera(), invalidate: () => view.invalidate() },
   whereAmI: () => { const m = currentMap(); return m.onGlobe ? { at: fromLocal(m.origin, view.target, m.scale), id: params.get('shard') ?? m.id } : null; },
@@ -906,8 +918,20 @@ if (params.has('globe') && (arriving || landing)) {
 await showLoading(mode === 'online' ? 'Joining the region…' : slot ? 'Loading your city…' : onNewYork && playsOnNewYork(mode, scenario) ? 'Building Manhattan street by street… (half a minute or more)' : mode === 'blank' ? 'Clearing the land…' : 'Building the city…');
 if (mode === 'online') {
   online = true;
+  // A server on the plane: one connection to the whole Earth, coming down where this browser last was.
+  const about = await fetch(`${apiOf(serverUrl(params))}/api/world`).then((r) => r.json() as Promise<{ plane?: boolean; home?: LatLon }>).catch(() => ({ plane: false }) as { plane?: boolean; home?: LatLon });
+  if (about.plane && about.home) {
+    let home = about.home;
+    try { const c = JSON.parse(localStorage.getItem(PLANE_CAMERA) ?? 'null') as { lat?: number; lon?: number } | null; if (c && Number.isFinite(c.lat) && Number.isFinite(c.lon)) home = { lat: c.lat!, lon: c.lon! }; } catch { /* nothing remembered */ }
+    const spot = planeSpotFromUrl();
+    if (spot) home = spot;
+    if (landing) home = landing.at;
+    planeHome = home;
+  }
   await joinRegion({
-    world, view, hud, tools, signals, fleets, params, bootBody,
+    world, view, hud, tools, signals, fleets, params, bootBody, home: planeHome,
+    plane: (c) => { plane = c; },
+    shifted: (shift) => { if (shift) sceneryShift(shift); },
     booted: () => booted,
     terrainChanged,
     mapChanged,
@@ -952,6 +976,10 @@ view.target = loadedTown ? { ...loadedTown } : mode === 'region' || mode === 'on
 if (mode !== 'online') FirstSteps.once('solo', 1500);
 document.getElementById('tourBtn')?.addEventListener('click', () => { document.getElementById('help')?.classList.remove('open'); new FirstSteps('solo'); });
 view.zoom = slot ? 600 : 330;
+/** On the plane: where the camera comes down is a place on Earth, and the window is round it. */
+const onPlane = plane as PlaneConnection | null;
+if (onPlane && planeHome) view.target = onPlane.windowPoint(planeHome) ?? { x: 0, y: 0 };
+if (onPlane) spotPlace.of = (p) => { const a = onPlane.latLon(p); return `${a.lat.toFixed(5)},${a.lon.toFixed(5)}`; };
 // Back where you were looking: the camera is remembered in this browser for the online region and for each saved city
 // (and, playing alone, for the city this tab goes back to on a refresh).
 /** The shared world (the server said so on joining: online/session.ts made its screen). */
@@ -960,13 +988,13 @@ const camKey = mode === 'online' ? `oml-camera:${sharedWorld ? 'shared' : 'onlin
 if (camKey) {
   try {
     const c = JSON.parse(localStorage.getItem(camKey) ?? 'null') as { x: number; y: number; zoom: number; yaw: number; pitch?: number } | null;
-    if (c && [c.x, c.y, c.zoom, c.yaw].every(Number.isFinite)) { view.target = { x: c.x, y: c.y }; view.zoom = Math.max(25, Math.min(MAP_HALF * 1.05, c.zoom)); view.yaw = sharedWorld ? c.yaw : Math.round((c.yaw - Math.PI / 4) / (Math.PI / 2)) * (Math.PI / 2) + Math.PI / 4; } // (a whole quarter turn, in case it was saved mid-turn; the shared world turns freely)
+    if (c && [c.x, c.y, c.zoom, c.yaw].every(Number.isFinite)) { view.target = onPlane ? { ...view.target } : { x: c.x, y: c.y }; view.zoom = Math.max(25, Math.min(MAP_HALF * 1.05, c.zoom)); view.yaw = sharedWorld ? c.yaw : Math.round((c.yaw - Math.PI / 4) / (Math.PI / 2)) * (Math.PI / 2) + Math.PI / 4; } // (a whole quarter turn, in case it was saved mid-turn; the shared world turns freely)
     else if (sharedWorld) { view.yaw = 0; view.pitch = Math.PI / 4; } // (a first visit: north up and tilted, like a map)
     if (sharedWorld && c && Number.isFinite(c.pitch)) view.pitch = Math.max(0.2, Math.min(view.pitchMax, c.pitch!));
     // A shared link (/@x,y,zz) goes where it says, whatever was remembered.
     const spot = sharedWorld ? spotFromUrl() : null;
     if (spot) {
-      view.target = { x: spot.x, y: spot.y }; view.zoom = Math.max(25, Math.min(MAP_HALF * 1.05, spot.zoom));
+      view.target = onPlane ? view.target : { x: spot.x, y: spot.y }; view.zoom = Math.max(25, Math.min(MAP_HALF * 1.05, spot.zoom));
       if (spot.yaw !== undefined) view.yaw = spot.yaw;
       if (spot.pitch !== undefined) view.pitch = Math.max(0.2, Math.min(view.pitchMax, spot.pitch));
     }
@@ -975,6 +1003,7 @@ if (camKey) {
   const remember = () => {
     if (view.street) return; // (Street View: the map is remembered as it was)
     const now = JSON.stringify({ x: Math.round(view.target.x), y: Math.round(view.target.y), zoom: Math.round(view.zoom), yaw: view.yaw, ...(sharedWorld ? { pitch: view.pitch } : {}) });
+    if (onPlane) { const at = onPlane.latLon(view.target); try { localStorage.setItem(PLANE_CAMERA, JSON.stringify({ lat: at.lat, lon: at.lon })); } catch { /* private mode */ } }
     if (now === last) return;
     last = now;
     try { localStorage.setItem(camKey, now); if (!online && camKey !== `oml-camera:${RESUME}`) localStorage.setItem(`oml-camera:${RESUME}`, now); } catch { /* private mode */ }

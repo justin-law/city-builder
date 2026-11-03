@@ -13,14 +13,17 @@ import path from 'node:path';
 import zlib from 'node:zlib';
 import type { AddressInfo } from 'node:net';
 import { WebSocketServer, type WebSocket } from 'ws';
+import type { Command } from '../src/online/commands';
 import type { FromServer, ToServer } from '../src/online/protocol';
 import { energyCost } from '../src/online/shared';
+import { routeEdit } from '../src/online/windowEdit';
+import { cell as planeCell, cellAt, cellId, cellNamed, fromCell, type PlaneCell, type PlaneWindow } from '../src/world/plane';
 import { Accounts } from './accounts';
 import { handleAdmin, serverLog, type AdminContext } from './admin';
 import { Backups } from './backups';
 import { diskLimit, makeRoom, softLimit } from './diskBudget';
 import { Energy } from './energy';
-import { foundCity } from './foundCity';
+import { Cells } from './cells';
 import { Moderation } from './moderation';
 import { bridgeLiveStrips } from './liveBridges';
 import { moveWorldsToPlane } from './planeMigration';
@@ -38,8 +41,14 @@ const SLOW_BYTES = 2e6;
 const SHUTDOWN_MS = 25_000;
 /** How long a city runs on with nobody in it. */
 const IDLE_MS = 5 * 60_000;
+/** The most cells awake: past it, the one looked at longest ago with nobody in it goes to sleep. */
+const MAX_AWAKE = 6;
+/** How long an edit stays on a player's list for undo (the worlds keep theirs for as long). */
+const UNDO_MS = 10 * 60_000, UNDO_KEEP = 20;
 
 interface Conn { num: number; ws: WebSocket; shard: Shard; id: string; guest: boolean; energySent: string; slow: boolean }
+/** A player's line to the front itself. */
+interface Line { ws: WebSocket; id: string; name: string; guest: boolean; energySent: string; watching: Set<string>; undo: { at: number; shards: string[]; cost: number }[] }
 
 export interface FrontOptions {
   /** 0: any free port. */
@@ -51,13 +60,18 @@ export interface FrontOptions {
   idleMs?: number;
   /** Start every city now, not when someone first joins (for tests). */
   awake?: boolean;
-  /** How City Hall's founding gets its data (tests stand in for the network). */
+  /** How a cell's survey gets its data (tests stand in for the network). */
   terrain?: TerrainOptions;
+  /** The most surveyed cells to keep, in bytes (50 MB). */
+  surveyCap?: number;
+  /** The most cells awake (6). */
+  maxAwake?: number;
 }
 export interface Front {
   port: number;
   registry: Registry;
   shards: Map<string, Shard>;
+  cells: Cells;
   /** Have every city save, and stop. Resolves with those that did not say they had saved. */
   shutdown(): Promise<string[]>;
 }
@@ -92,7 +106,7 @@ export async function startFront(o: FrontOptions): Promise<Front> {
   const known = new Set<string>();
   const raw = (ws: WebSocket, m: FromServer) => { if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(m)); };
 
-  function sendEnergy(c: Conn, first = false): FromServer | undefined {
+  function sendEnergy(c: Pick<Conn, 'ws' | 'id' | 'guest' | 'energySent'>, first = false): FromServer | undefined {
     if (!SHARED) return undefined;
     const e = energy.of(c.id, c.guest), key = `${e.now}/${e.max}`;
     if (key === c.energySent && e.next > 0) return undefined;
@@ -119,10 +133,31 @@ export async function startFront(o: FrontOptions): Promise<Front> {
     refund(id, n) {
       energy.spend(id, -n);
       for (const c of conns.values()) if (c.id === id) sendEnergy(c);
+      for (const l of lines) if (l.id === id) sendEnergy(l);
     },
     lost(s) { for (const c of conns.values()) if (c.shard === s) c.ws.close(); },
   }, awake);
   const shards = new Map(registry.list().map((entry) => [entry.id, newShard(entry, o.awake)] as const));
+  /** The players' world lines: not to a cell, but for what isn't one cell's (see the note at the connection below). */
+  const lines = new Set<Line>();
+  const cells = new Cells(DATA, registry, {
+    terrain: o.terrain, capBytes: o.surveyCap,
+    changed(id) {
+      const c = cellNamed(id);
+      if (!c) return;
+      const m = cells.info(c), s = JSON.stringify(m);
+      for (const l of lines) if (l.watching.has(id)) raw2(l.ws, s);
+    },
+  });
+  const raw2 = (ws: WebSocket, s: string) => { if (ws.readyState === ws.OPEN) ws.send(s); };
+  /** Past the cap, the cell looked at longest ago with nobody in it sleeps. If everyone awake has players, they all stay. */
+  function enforceAwake(): void {
+    const awake = [...shards.values()].filter((s) => s.state === 'ready' || s.state === 'loading');
+    let over = awake.length - (o.maxAwake ?? MAX_AWAKE);
+    if (over <= 0) return;
+    const empty = awake.filter((s) => s.state === 'ready' && ![...conns.values()].some((c) => c.shard === s)).sort((a, b) => a.lastWanted - b.lastWanted);
+    for (const s of empty) { if (over-- <= 0) break; void s.sleep(o.shutdownMs ?? SHUTDOWN_MS); }
+  }
   /** The city an address names by ?shard=, or the first. */
   const shardOf = (url: URL) => shards.get(url.searchParams.get('shard') ?? registry.first!.id);
   const toAll = (m: ToWorker) => { for (const s of shards.values()) s.post(m); };
@@ -132,9 +167,11 @@ export async function startFront(o: FrontOptions): Promise<Front> {
     setInterval(measureDisk, 10 * 60_000),
     setInterval(() => backups.take('daily'), 24 * 3600 * 1000),
     // (not while a city is loading: nothing may reach a browser before the city's own first messages)
-    setInterval(() => { for (const c of conns.values()) if (c.shard.state === 'ready') sendEnergy(c); }, 1000),
+    setInterval(() => { for (const c of conns.values()) if (c.shard.state === 'ready') sendEnergy(c); for (const l of lines) sendEnergy(l); }, 1000),
     // A quiet connection (a tab in the background) is kept open with a ping, or the host's proxy would drop it.
-    setInterval(() => { for (const c of conns.values()) if (c.ws.readyState === c.ws.OPEN) c.ws.ping(); }, 25_000),
+    setInterval(() => { for (const c of [...conns.values(), ...lines]) if (c.ws.readyState === c.ws.OPEN) c.ws.ping(); }, 25_000),
+    // No more than so many cells awake.
+    setInterval(enforceAwake, 2000),
     // A city nobody has wanted for a while saves and stops.
     setInterval(() => {
       for (const s of shards.values()) {
@@ -158,6 +195,8 @@ export async function startFront(o: FrontOptions): Promise<Front> {
     res.setHeader('Content-Type', 'application/json');
     if (req.method === 'OPTIONS') { res.end(); return; }
     if (what === 'cities') { res.end(JSON.stringify(req.method === 'GET' ? registry.cities() : [])); return; }
+    // (a server on the plane, where a browser that doesn't know where it was comes down; or one of the old kind, a world per address)
+    if (what === 'world') { const e = registry.first, at = e?.map.cell ? fromCell(planeCell(e.map.cell.row, e.map.cell.col), e.map.downtown) : null; res.end(JSON.stringify(at ? { plane: true, home: at } : { plane: false })); return; }
     if (req.method !== 'POST') { res.statusCode = 405; res.end('{}'); return; }
     let body = '';
     req.on('data', (d) => { body += d; if (body.length > 4096) req.destroy(); });
@@ -194,7 +233,6 @@ export async function startFront(o: FrontOptions): Promise<Front> {
     return s ? s.call<T>(what, arg) : Promise.reject(new Error('No such city.'));
   };
   const nameOf = (id: string) => accounts.nameOf(id) ?? id.slice(0, 8);
-  let founding: string | null = null;
   const admin: AdminContext = {
     async state(url) {
       const s = await ask<ReturnType<WorldHost['state']>>(url, 'state', accounts.list());
@@ -212,21 +250,6 @@ export async function startFront(o: FrontOptions): Promise<Front> {
       const id = String(a.id ?? ''), name = nameOf(id);
       const close = () => { for (const c of conns.values()) if (c.id === id) c.ws.close(); };
       switch (a.act) {
-        case 'found-city': { // a new city from a real place: the download takes minutes, so the answer comes in the log
-          const lat = Number(a.lat), lon = Number(a.lon), cityName = String(a.name ?? '').trim().slice(0, 40);
-          if (![lat, lon].every(Number.isFinite) || !cityName) throw new Error('Say where, and what it is called.');
-          if (founding) throw new Error(`Still founding ${founding}: one at a time.`);
-          measureDisk();
-          if (disk.over) throw new Error(`The disk is nearly full (${Math.round(disk.used / 1e6)} MB of ${Math.round(diskLimit() / 1e6)} MB): no new cities until there is room.`);
-          founding = cityName;
-          console.log(`Founding ${cityName}...`);
-          void foundCity(registry, DATA, { lat, lon, name: cityName }, o.terrain).then(({ entry, warnings }) => {
-            shards.set(entry.id, newShard(entry));
-            for (const w of warnings) console.warn(`${cityName}: ${w}`);
-            console.log(`Founded ${cityName} as ${entry.id}: on the globe now, and it wakes when someone goes there.`);
-          }, (e: unknown) => console.error(`Could not found ${cityName}: ${e instanceof Error ? e.message : String(e)}`)).finally(() => { founding = null; });
-          return `Founding ${cityName}. This takes a few minutes: watch the server log below.`;
-        }
         case 'kick': close(); return `${name} disconnected (they can come straight back).`;
         case 'reset': { const pw = accounts.resetPassword(id); if (!pw) throw new Error('No such account.'); close(); return `${name}'s new password: ${pw}`; }
         case 'delete': if (!accounts.remove(id)) throw new Error('No such account.'); close(); return `${name}'s account deleted. What they built is still on the map under their id.`;
@@ -320,11 +343,141 @@ export async function startFront(o: FrontOptions): Promise<Front> {
     return cost;
   }
 
+  // ---------------------------------------------------------------- the world line
+  /** Each cell's lock: an edit in several cells holds them all, taken in the same order, so two can't wait on each other. */
+  const locks = new Map<string, Promise<unknown>>();
+  async function holding<T>(ids: string[], work: () => Promise<T>): Promise<T> {
+    const order = [...new Set(ids)].sort(), mine: (() => void)[] = [];
+    for (const id of order) {
+      const was = locks.get(id) ?? Promise.resolve();
+      let free!: () => void;
+      const done = new Promise<void>((r) => { free = r; });
+      locks.set(id, was.then(() => done));
+      mine.push(free);
+      await was;
+    }
+    try { return await work(); } finally { for (const f of mine) f(); }
+  }
+  /** The world of a cell, building it if this is the first edit there. Null, with the reason: it hasn't been surveyed. */
+  function worldOf(c: PlaneCell): Shard | string {
+    const e = cells.shardOf(c);
+    if (e) return shards.get(e.id) ?? 'That part of the world is not running.';
+    const state = cells.state(c);
+    if (state !== 'surveyed') return state === 'failed' ? 'The land there could not be surveyed.' : 'The land there is still being surveyed: try again in a moment.';
+    if (disk.over) return 'The server\'s disk is nearly full, so nothing new can be started there.';
+    const entry = cells.build(c), s = newShard(entry);
+    shards.set(entry.id, s);
+    for (const l of lines) if (l.watching.has(cellId(c))) { const m = JSON.stringify(cells.info(c)); raw2(l.ws, m); }
+    return s;
+  }
+  /** One player's edit: every shard involved checks its piece, then all of them apply, or none do. The energy is paid once. */
+  async function edit(l: Line, wx: number, wy: number, cmd: Command, named?: string): Promise<void> {
+    const tell = (ok: boolean, text: string) => raw(l.ws, { type: 'result', ok, text });
+    if (![wx, wy].every(Number.isFinite)) return tell(false, 'That did not work.');
+    // (the window it was drawn in, from where its middle is: the same sums as the browser's)
+    const row = cellAt({ x: wx, y: wy }), w: PlaneWindow = { x: wx, y: wy, k: row.k, half: row.half };
+    const r = routeEdit(cmd, w, named ? cellNamed(named) : null);
+    if ('error' in r) return tell(false, r.error);
+    const cost = SHARED ? energyCost(cmd) : 0;
+    if (cost === null) return tell(false, 'The shared world does not do that. Advanced mode (single player) has every tool.');
+    if (cost > 0) {
+      const e = energy.of(l.id, l.guest);
+      if (cost > e.max) return tell(false, `That takes ${cost} energy, more than your bar holds (${e.max}). Build it in parts${l.guest ? ', or sign in for a bigger bar' : ''}.`);
+      if (e.now < cost) { sendEnergy(l); return tell(false, `That takes ${cost} energy; you have ${e.now}. One comes back every minute${l.guest ? ' (sign in for a bigger bar)' : ''}.`); }
+    }
+    const worlds: Shard[] = [];
+    for (const e of r.edits) {
+      const s = worldOf(e.cell);
+      if (typeof s === 'string') return tell(false, s);
+      worlds.push(s);
+    }
+    await holding(worlds.map((s) => s.id), async () => {
+      const who = { id: l.id, guest: l.guest, name: l.name };
+      if (r.atomic) {
+        // One piece per shard at a time: a stroke that goes back and forth has two in one shard, and those can't be held together.
+        const seen = new Set<string>();
+        for (const s of worlds) { if (seen.has(s.id)) return tell(false, 'That road crosses the same border twice: draw it in two strokes.'); seen.add(s.id); }
+      }
+      let done = 0, text = '', failed = '';
+      for (let k = 0; k < r.edits.length; k++) {
+        const a = await worlds[k].call<{ ok: boolean; text: string }>('prepare', { who, cmd: r.edits[k].cmd, ends: r.edits[k].ends }).catch((e: Error) => ({ ok: false, text: e.message }));
+        if (!a.ok) { failed = a.text; if (!r.atomic && done) await worlds[k].call('abort').catch(() => {}); if (r.atomic) break; else continue; }
+        text = a.text;
+        done++;
+        if (!r.atomic) await worlds[k].call('commit').catch(() => {});
+      }
+      if (r.atomic && failed) {
+        for (let k = 0; k < done; k++) await worlds[k].call('abort').catch(() => {});
+        return tell(false, failed);
+      }
+      if (r.atomic) await Promise.all(worlds.map((s) => s.call('commit').catch((e: Error) => console.error(`${s.id} could not finish an edit: ${e.message}`))));
+      if (!done) return tell(false, failed || 'That did not work.');
+      if (cost) { energy.spend(l.id, cost); sendEnergy(l); }
+      l.undo.push({ at: Date.now(), shards: worlds.slice(0, r.edits.length).map((s) => s.id), cost: cost ?? 0 });
+      if (l.undo.length > UNDO_KEEP) l.undo.shift();
+      if (r.atomic && r.edits[0].cmd.t === 'road') text = `Road built across the border into the next part of the map.`;
+      if (text) tell(true, text);
+    });
+  }
+  /** Take back the player's last edit, every piece of it; the energy comes back once. */
+  async function undoEdit(l: Line): Promise<void> {
+    const last = l.undo.pop();
+    if (!last || Date.now() - last.at > UNDO_MS) { l.undo.length = 0; raw(l.ws, { type: 'result', ok: false, text: 'Nothing to undo. (Edits can be taken back for ten minutes; claims, bulldozed roads, roundabouts and interchanges cannot.)' }); return; }
+    await holding(last.shards, async () => {
+      const said = await Promise.all(last.shards.map((id) => shards.get(id)!.call<{ ok: boolean; text: string }>('undoEdit', l.id).catch((e: Error) => ({ ok: false, text: e.message }))));
+      const bad = said.find((s) => !s.ok);
+      if (!bad && last.cost) { energy.spend(l.id, -last.cost); sendEnergy(l); }
+      raw(l.ws, { type: 'result', ok: !bad, text: bad?.text ?? (SHARED ? 'Undone. The energy is back.' : 'Undone.') });
+    });
+  }
+  function worldLine(ws: WebSocket, ip: string): void {
+    let l: Line | null = null;
+    ws.on('message', (data) => {
+      let m: ToServer;
+      try { m = JSON.parse(String(data)) as ToServer; } catch { return; }
+      if (!m || typeof m !== 'object') return;
+      if (m.type === 'hello') {
+        if (l) return;
+        const who = accounts.check(m.token);
+        if (!who) { raw(ws, { type: 'denied' }); ws.close(); return; }
+        const device = typeof m.device === 'string' ? m.device.slice(0, 64) : '';
+        if (who.banned || moderation.bannedFrom(ip, device)) { raw(ws, { type: 'banned', why: who.banned?.why ?? 'This device or network is banned from the shared world.' }); ws.close(); return; }
+        l = { ws, id: who.id, name: who.name, guest: who.guest, energySent: '', watching: new Set(), undo: [] };
+        lines.add(l);
+        raw(ws, { type: 'welcome', you: who.id, name: who.name, players: [], ...(SHARED ? { rules: 'shared' as const, guest: who.guest } : {}) });
+        const given = sendEnergy(l, true);
+        if (given) raw(ws, given);
+        return;
+      }
+      if (!l) return;
+      if (m.type === 'cells') {
+        if (!Array.isArray(m.ids) || m.ids.length > 16) return;
+        const next = new Set<string>();
+        for (const id of m.ids) {
+          const c = Cells.named(id);
+          if (!c) continue;
+          next.add(id);
+          const seen = l.watching.has(id);
+          if (!seen) { cells.look(c, disk.over); raw(ws, cells.info(c)); }
+        }
+        l.watching = next;
+      } else if (m.type === 'edit') {
+        void edit(l, m.wx, m.wy, m.cmd, m.cell).catch((e: unknown) => { console.error('edit failed', e); raw(ws, { type: 'result', ok: false, text: 'That did not work.' }); });
+      } else if (m.type === 'editUndo') {
+        void undoEdit(l).catch((e: unknown) => console.error('undo failed', e));
+      }
+    });
+    ws.on('close', () => { if (l) lines.delete(l); });
+  }
+
   wss.on('connection', (ws, req) => {
     let c: Conn | null = null;
     const ip = String(req.headers['x-forwarded-for'] ?? req.socket.remoteAddress ?? '').split(',')[0].trim();
     // (a socket error, such as a message over the size limit, is that player's problem: unhandled, it ends the server)
     ws.on('error', (e) => { console.warn(`socket error: ${e.message}`); ws.terminate(); });
+    // A browser holds a socket per cell it can see, and one more, the world line (?world), for what isn't any one cell's:
+    // edits (which may be in several), what the cells are, and the energy bar.
+    if (new URL(req.url ?? '/', 'http://x').searchParams.has('world')) { worldLine(ws, ip); return; }
     const shard = shardOf(new URL(req.url ?? '/', 'http://x'));
     if (!shard) { raw(ws, { type: 'nocity' }); ws.close(); return; }
     // (down, just going to sleep, or the server is stopping: the browser tries again by itself)
@@ -350,6 +503,7 @@ export async function startFront(o: FrontOptions): Promise<Front> {
         return;
       }
       if (!c) return;
+      if (m.type === 'view') shard.lastWanted = Date.now();
       if (m.type === 'photo' && disk.over) { raw(ws, { type: 'result', ok: false, text: 'The server\'s disk is nearly full, so no new photos for now.' }); return; }
       if (m.type === 'cmd') {
         const cost = pay(c, m.cmd);
@@ -369,7 +523,7 @@ export async function startFront(o: FrontOptions): Promise<Front> {
   console.log(`One More Lane server on http://localhost:${port}: ${registry.list().map((e) => e.name).join(', ')}`);
 
   return {
-    port, registry, shards,
+    port, registry, shards, cells,
     async shutdown() {
       stopping = true;
       for (const t of timers) clearInterval(t);

@@ -1,0 +1,604 @@
+import type { V2 } from '../net/geometry';
+import type { NetSnapshot, RNode, RSeg } from '../net/network';
+import type { Building } from '../world/buildings';
+import type { FoliageStamp } from '../world/foliage';
+import type { LatLon } from '../world/geo';
+import type { HillStamp } from '../world/hills';
+import { registerWater, type MapRecord } from '../world/maps';
+import { nycPlaneWater } from '../world/nyc';
+import { cellId, cellNamed, cellsOver, cellAt, merc, place, placement, sameWindow, unmerc, unplace, windowAt, windowShift, windowToPlane, type CellPlacement, type PlaneCell, type PlaneWindow } from '../world/plane';
+import { terrainWater } from '../world/terrainMap';
+import type { Stamp, WaterSource } from '../world/water';
+import type { BusRoute } from '../world/world';
+import { Connection, Fleet } from './client';
+import type { Command } from './commands';
+import { applyNetDelta, netCheck } from './interest';
+import type { PhotoMeta } from './photos';
+import type { CellInfo, CellState, FromServer, ToServer, VehicleMessage } from './protocol';
+import { windowWater } from './windowWater';
+
+/**
+ * The whole Earth as one connection, as far as the rest of the browser can tell: it speaks the messages of a single server, on a
+ * single map, and the game above it needs no idea there are cells. Underneath, the browser's map is a window on the plane
+ * (world/plane.ts) overlapping up to four cells. There is a socket for each built cell it overlaps, and the world line to the
+ * front for the rest. Everything that comes in is moved from its cell's metres to the window's and given a number of its own
+ * (a road's or a building's number means nothing outside its cell); everything that goes out goes back the other way. When the
+ * camera has gone too far from the window's middle, it moves on: the game is told the world is on another map, which is the
+ * same map a little further along, and given everything again.
+ */
+
+/** Numbers from a cell are `local + slot * SLOT`: no cell's own numbers get anywhere near this, and four cells' fit an int32. */
+const SLOT = 2 ** 26;
+/** The slots there are. They last as long as the socket, so a thing's number survives the window moving on. */
+const SLOTS = 28;
+/** How far the camera can be from the window's middle, in the window's metres, before it moves on. */
+export const RECENTRE = 10000;
+/** A cell out of the window keeps its socket and all it knows this long, in case the window comes back. */
+const LINGER_MS = 30_000;
+
+export interface PlaneHooks {
+  /** Is the player in the middle of something drawn on the map (it has to stay where it is on the plane)? Then the window waits. */
+  busy(): boolean;
+  /** The vehicles of one fleet, as a buffer and a count, in the window's metres. */
+  fleet(k: number, buf: Float32Array, n: number): void;
+  /** The window has moved on by this much, or (null) to somewhere else altogether: `map` is the map it is now. */
+  moved(map: MapRecord, shift: V2 | null): void;
+  /** It took this long (ms) on the main thread. */
+  measured?(ms: number): void;
+}
+
+interface Link {
+  cell: PlaneCell; id: string; slot: number; m: CellPlacement;
+  state: CellState;
+  conn: Connection | null;
+  water: WaterSource | null;
+  net: NetSnapshot; netRaw: number;
+  buildings: Map<number, Building>;
+  routes: BusRoute[];
+  terrain: Stamp[]; hills: HillStamp[]; foliage: FoliageStamp[]; photos: PhotoMeta[];
+  junctions: { nodes: number[]; control: number[]; heads: number[] };
+  lights: number[];
+  fleets: Fleet[];
+  edges: Extract<FromServer, { type: 'edges' }> | null;
+  edgeCount: number;
+  /** The highest building number in this cell when it last said. */
+  top: number;
+  parking: number[]; parked: number[]; rides: Extract<FromServer, { type: 'rides' }> | null;
+  /** Not in the window any more, since when. */
+  leftAt: number;
+  /** It has sent its world: it counts. */
+  arrived: boolean;
+}
+
+const up = (slot: number, id: number) => id + slot * SLOT;
+/** A number from the merged world, as its slot and its number in its cell. */
+export const splitId = (id: number): { slot: number; id: number } => ({ slot: Math.floor(id / SLOT), id: id % SLOT });
+
+/** A map record for a window. Nothing about it is the map's own but its place and size: this is land, and what is on it comes from the cells. */
+export function windowRecord(w: PlaneWindow, downtown: V2, name: string, rev = 0): MapRecord {
+  const at = unmerc(w);
+  return { id: `window`, name, origin: { lat: at.lat, lon: at.lon }, onGlobe: true, scale: 1, half: w.half, downtown, rings: { core: 700, inner: 6000 }, water: `window:${w.x.toFixed(2)},${w.y.toFixed(2)}:${rev}`, shared: 'none', sea: 'none' };
+}
+
+export class PlaneConnection {
+  window: PlaneWindow;
+  private line: Connection;
+  private links = new Map<string, Link>();
+  private version = 1;
+  private you = '';
+  private welcomed = false;
+  private waterNames = new Set<string>();
+  private lastView: { x0: number; x1: number; y0: number; y1: number } | null = null;
+  /** The game has been given its first world (it waits for that on the loading screen). */
+  private booted = false;
+  /** Goes up when a cell's water arrives: the window's water is another thing, and the game has to be told. */
+  private waterRev = 0;
+  private free = Array.from({ length: SLOTS }, (_, k) => SLOTS - k);
+  /** Where each fleet's links' slots start in the buffers handed over (see fleetBuffers). */
+  private fleetBufs: Float32Array[] = [];
+  private fleetBase = new Map<number, number[]>();
+  private fleetsDue = false;
+  private waitingFor = new Set<string>();
+
+  constructor(
+    private readonly url: string, private readonly token: string, at: LatLon, private readonly fleetCount: number,
+    private readonly on: { message(m: FromServer): void; vehicles(m: VehicleMessage): void; status(connected: boolean): void },
+    private readonly hooks: PlaneHooks,
+  ) {
+    this.window = windowAt(merc(at));
+    this.line = new Connection(`${url.replace(/\/$/, '')}/?world`, token, { message: (m) => this.fromLine(m), vehicles: () => {}, status: (ok) => { this.on.status(ok); if (ok) this.watch(); } });
+    this.fit();
+  }
+
+  /** Where a point of the window is on the Earth. */
+  latLon(p: V2): LatLon { return unmerc(windowToPlane(this.window, p)); }
+  /** The window's point for a place, if it is in the window. */
+  windowPoint(at: LatLon): V2 | null {
+    const q = merc(at), dx = (q.x - this.window.x) * this.window.k, dy = (q.y - this.window.y) * this.window.k;
+    return Math.abs(dx) < this.window.half && Math.abs(dy) < this.window.half ? { x: dx, y: dy } : null;
+  }
+
+  close(): void {
+    this.line.close();
+    for (const l of this.links.values()) l.conn?.close();
+  }
+
+  // ---------------------------------------------------------------- what the game says
+  send(m: ToServer): void {
+    switch (m.type) {
+      case 'view': { this.view(m); return; }
+      case 'cmd': { this.edit(m.cmd); return; }
+      case 'undo': { this.line.send({ type: 'editUndo' }); return; }
+      case 'resync': { for (const l of this.links.values()) l.conn?.send(m); return; }
+      case 'place': case 'where': case 'report': {
+        // (a line by its number, a place by where it is)
+        const named = m.type === 'place' && m.line !== undefined ? this.linkOfId(m.line) : null, l = named ?? this.linkAt(m);
+        if (!l?.conn) { if (m.type === 'where') this.on.message({ type: 'where', x: m.x, y: m.y, label: l?.state === 'surveying' ? 'Being surveyed' : 'Open country', by: '' }); else if (m.type === 'place') this.on.message({ type: 'place', x: m.x, y: m.y, info: { what: 'Empty land', kind: 'ground', history: [] } }); return; }
+        const q = unplace(l.m, m);
+        l.conn.send({ ...m, x: q.x, y: q.y, ...(m.type === 'place' && m.line !== undefined ? { line: splitId(m.line).id } : {}) });
+        return;
+      }
+      case 'photo': {
+        const l = this.linkAt(m.cam);
+        if (!l?.conn) { this.on.message({ type: 'result', ok: false, text: 'Nobody has built here yet: photos go up where there is something to see.' }); return; }
+        const q = unplace(l.m, m.cam), st = m.cam.street ? unplace(l.m, m.cam.street) : null;
+        l.conn.send({ ...m, cam: { ...m.cam, ...q, ...(m.cam.street && st ? { street: { ...m.cam.street, ...st } } : {}) } });
+        return;
+      }
+      default:
+        // (what isn't about a place goes to the cell the player is looking at)
+        this.primary()?.conn?.send(m);
+    }
+  }
+
+  /** An edit goes to the front in the window's metres, and a number in it back to its cell's own. */
+  private edit(cmd: Command): void {
+    const carry = (id: number) => { const s = splitId(id); return { id: s.id, cell: this.linkOfSlot(s.slot)?.id }; };
+    let c = cmd, cell: string | undefined;
+    if (c.t === 'bus' || c.t === 'stop') { const a = carry(c.route); c = { ...c, route: a.id }; cell = a.cell; }
+    else if (c.t === 'restyle') { const a = carry(c.seg); c = { ...c, seg: a.id }; cell = a.cell; }
+    else if (c.t === 'deal' || (c.t === 'district' && c.act !== 'new' && c.act !== 'paint')) { cell = this.primary()?.id; }
+    this.line.send({ type: 'edit', wx: this.window.x, wy: this.window.y, cmd: c, ...(cell ? { cell } : {}) });
+  }
+
+  private linkOfId(id: number): Link | null { return this.linkOfSlot(splitId(id).slot); }
+  private linkOfSlot(slot: number): Link | null { for (const l of this.links.values()) if (l.slot === slot) return l; return null; }
+  private linkAt(p: V2): Link | null {
+    const c = cellAt(windowToPlane(this.window, p));
+    return this.links.get(cellId(c)) ?? null;
+  }
+  private primary(): Link | null {
+    const v = this.lastView, p = v ? { x: (v.x0 + v.x1) / 2, y: (v.y0 + v.y1) / 2 } : { x: 0, y: 0 };
+    return this.linkAt(p);
+  }
+
+  /** The player is looking here: tell each cell in its own metres, and move the window on if it is time to. */
+  private view(m: Extract<ToServer, { type: 'view' }>): void {
+    const looking = [m.x0, m.x1, m.y0, m.y1].every(Number.isFinite);
+    this.lastView = looking ? m : this.lastView;
+    if (looking) this.maybeRecentre({ x: (m.x0 + m.x1) / 2, y: (m.y0 + m.y1) / 2 });
+    for (const l of this.links.values()) {
+      if (!l.conn) continue;
+      if (!looking || l.leftAt) { l.conn.send({ type: 'view', x0: NaN, x1: NaN, y0: NaN, y1: NaN }); continue; }
+      const a = unplace(l.m, { x: m.x0, y: m.y0 }), b = unplace(l.m, { x: m.x1, y: m.y1 }), h = l.cell.half, pad = 300;
+      // (nothing of it in view: it need send nothing but what changes)
+      if (a.x > h + pad || b.x < -h - pad || a.y > h + pad || b.y < -h - pad) { l.conn.send({ type: 'view', x0: NaN, x1: NaN, y0: NaN, y1: NaN }); continue; }
+      l.conn.send({ type: 'view', x0: a.x, x1: b.x, y0: a.y, y1: b.y });
+    }
+    for (const [id, l] of this.links) if (l.leftAt && performance.now() - l.leftAt > LINGER_MS) { l.conn?.close(); this.free.push(l.slot); this.links.delete(id); }
+  }
+
+  // ---------------------------------------------------------------- moving on
+  private maybeRecentre(camera: V2): void {
+    if (Math.hypot(camera.x, camera.y) <= RECENTRE) return;
+    if (this.hooks.busy()) return;
+    this.moveTo(windowAt(windowToPlane(this.window, camera)));
+  }
+
+  /** Go anywhere on Earth at once (the globe). */
+  goTo(at: LatLon): V2 {
+    const w = windowAt(merc(at));
+    this.moveTo(w);
+    return this.windowPoint(at) ?? { x: 0, y: 0 };
+  }
+
+  private moveTo(w: PlaneWindow): void {
+    if (sameWindow(this.window, w)) return;
+    const t0 = performance.now(), shift = windowShift(this.window, w);
+    this.window = w;
+    this.fit();
+    this.recompose(shift);
+    this.hooks.measured?.(performance.now() - t0);
+  }
+
+  /** The links this window needs, and what each is to it. */
+  private fit(): void {
+    const want = cellsOver(this.window), ids = new Set(want.map(cellId));
+    for (const [id, l] of this.links) if (!ids.has(id) && !l.leftAt) l.leftAt = performance.now();
+    for (const c of want) {
+      const id = cellId(c);
+      let l = this.links.get(id);
+      if (!l) l = this.addLink(c);
+      l.leftAt = 0;
+      l.m = placement(c, this.window);
+    }
+    for (const l of this.links.values()) l.m = placement(l.cell, this.window);
+    this.watch();
+  }
+
+  private addLink(c: PlaneCell): Link {
+    const slot = this.free.pop();
+    if (slot === undefined) throw new Error('Too many cells at once.');
+    const l: Link = {
+      cell: c, id: cellId(c), slot, m: placement(c, this.window), state: 'untouched', conn: null, water: c.row === 0 && c.col === 0 ? nycPlaneWater() : null,
+      net: { nodes: [], segs: [] }, netRaw: -1, buildings: new Map(), routes: [], terrain: [], hills: [], foliage: [], photos: [],
+      junctions: { nodes: [], control: [], heads: [] }, lights: [], fleets: Array.from({ length: this.fleetCount }, () => new Fleet()), edges: null, edgeCount: 0, top: -1, parking: [], parked: [], rides: null, leftAt: 0, arrived: false,
+    };
+    this.links.set(l.id, l);
+    return l;
+  }
+
+  /** Tell the front which cells this window needs (it surveys the untouched ones, and says what each is). */
+  private watch(): void {
+    this.line.send({ type: 'cells', ids: [...this.links.keys()] });
+  }
+
+  // ---------------------------------------------------------------- the world line
+  private fromLine(m: FromServer): void {
+    if (m.type === 'cell') { this.cellInfo(m); return; }
+    if (m.type === 'welcome') {
+      this.you = m.you;
+      const first = !this.welcomed;
+      this.welcomed = true;
+      this.on.message({ ...m, map: 'window', mapRecord: this.record(first) });
+      this.tryBoot();
+      return;
+    }
+    this.on.message(m);
+  }
+
+  /** The first world: when the cell under the camera has sent its own, or has been found to have none. */
+  private tryBoot(): void {
+    if (this.booted || !this.welcomed) return;
+    const l = this.primary();
+    if (!l || l.state === 'untouched' || (l.state === 'built' && !l.arrived)) return;
+    this.booted = true;
+    this.sendStamps();
+    this.composeWorld(true);
+    this.on.message({ type: 'photos', all: this.allPhotos() });
+  }
+
+  private downtown: V2 = { x: 0, y: 0 };
+  private record(first: boolean): MapRecord {
+    const w = this.window;
+    if (first) this.downtown = { x: 0, y: 0 };
+    const rec = windowRecord(w, this.downtown, 'The world', this.waterRev);
+    if (!this.waterNames.has(rec.water)) {
+      this.waterNames.add(rec.water);
+      registerWater(rec.water, () => windowWater(w, () => [...this.links.values()].filter((l) => !l.leftAt).map((l) => ({ cell: l.cell, m: l.m, water: l.water }))));
+    }
+    return rec;
+  }
+
+  private cellInfo(m: CellInfo): void {
+    const l = this.links.get(m.id);
+    if (!l) return;
+    const was = l.state;
+    l.state = m.state;
+    if (m.water && !l.water) {
+      registerWater(m.water.name, () => l.water!);
+      l.water = terrainWater({ map: m.water.map, outlines: m.water.outlines, sea: m.water.sea });
+      this.waterChanged();
+    }
+    if (m.state === 'surveying' && was !== 'surveying' && !this.waitingFor.has(m.id)) {
+      this.waitingFor.add(m.id);
+      this.on.message({ type: 'news', text: 'Surveying the land here…' });
+    }
+    if (m.state === 'surveyed' && this.waitingFor.delete(m.id)) this.on.message({ type: 'news', text: 'The land here has been surveyed: it is ready to build on.' });
+    if (m.state === 'failed' && this.waitingFor.delete(m.id)) this.on.message({ type: 'news', text: m.why ?? 'The land here could not be surveyed.' });
+    if (m.shard && !l.conn) this.connect(l, m.shard);
+    this.tryBoot();
+  }
+
+  /** New water has arrived for a cell in the window: the same map again, drawn afresh. */
+  private waterChanged(): void {
+    this.waterRev++;
+    if (this.booted) this.recompose(null, true);
+  }
+
+  private connect(l: Link, shard: string): void {
+    l.conn = new Connection(`${this.url.replace(/\/$/, '')}/?shard=${encodeURIComponent(shard)}`, this.token, {
+      message: (m) => this.fromCell(l, m),
+      vehicles: (m) => this.vehicles(l, m),
+      status: () => {},
+    });
+    if (this.lastView) this.view({ type: 'view', ...this.lastView });
+  }
+
+  // ---------------------------------------------------------------- what a cell says
+  private fromCell(l: Link, m: FromServer): void {
+    switch (m.type) {
+      case 'welcome': case 'outlines': case 'energy': return; // (the window's map and the bar are the world line's)
+      case 'players': if (l === this.primary()) this.on.message(m); return;
+      case 'world': this.cellWorld(l, m); return;
+      case 'tick': {
+        l.lights = m.lights;
+        if (l === this.primary()) this.on.message({ ...m, lights: [...this.links.values()].flatMap((o) => o.lights) });
+        return;
+      }
+      case 'edges': this.cellEdges(l, m); return;
+      case 'terrain': {
+        if (m.all) { l.terrain = m.all; this.sendTerrain(); }
+        for (const s of m.add ?? []) { l.terrain.push(s); this.on.message({ type: 'terrain', add: [this.stamp(l, s)] }); }
+        return;
+      }
+      case 'hills': {
+        if (m.all) { l.hills = m.all; this.on.message({ type: 'hills', all: this.allHills() }); }
+        for (const s of m.add ?? []) { l.hills.push(s); this.on.message({ type: 'hills', add: [this.stamp(l, s)] }); }
+        return;
+      }
+      case 'foliage': {
+        if (m.all) { l.foliage = m.all; this.on.message({ type: 'foliage', all: this.allFoliage() }); }
+        for (const s of m.add ?? []) { l.foliage.push(s); this.on.message({ type: 'foliage', add: [this.stamp(l, s)] }); }
+        return;
+      }
+      case 'photos': {
+        if (m.all) l.photos = m.all;
+        if (m.add) l.photos.push(...m.add);
+        if (m.remove) l.photos = l.photos.filter((p) => !m.remove!.includes(p.id));
+        this.on.message({ type: 'photos', all: this.allPhotos() });
+        return;
+      }
+      case 'place': { const q = place(l.m, m); this.on.message({ ...m, ...q, info: m.info.line ? { ...m.info, line: { ...m.info.line, id: up(l.slot, m.info.line.id) } } : m.info }); return; }
+      case 'where': { const q = place(l.m, m); this.on.message({ ...m, ...q }); return; }
+      case 'activity': { if (l === this.primary()) this.on.message({ ...m, ...(m.hot ? { hot: { ...m.hot, ...place(l.m, m.hot) } } : {}) }); return; }
+      case 'found': this.on.message({ ...m, players: m.players.map((p) => ({ ...p, cells: p.cells.map((c) => ({ ...c, ...place(l.m, c) })) })) }); return;
+      case 'parking': { l.parking = m.miss; this.on.message({ type: 'parking', miss: [...this.links.values()].flatMap((o) => this.upPairs(o, o.parking)) }); return; }
+      case 'parked': { l.parked = m.parked; this.on.message({ type: 'parked', parked: [...this.links.values()].flatMap((o) => this.upPairs(o, o.parked)) }); return; }
+      case 'rides': { l.rides = m; this.ridesOut(); return; }
+      case 'homes': { const h = [...m.homes]; for (let k = 0; k < h.length; k += 3) h[k] = up(l.slot, h[k]); this.on.message({ type: 'homes', homes: h }); return; }
+      case 'region': case 'goals': case 'deals': if (l === this.primary()) this.on.message(m); return;
+      case 'denied': case 'banned': case 'nocity': if (m.type !== 'nocity') this.on.message(m); return;
+      default: this.on.message(m);
+    }
+  }
+
+  private upPairs(l: Link, pairs: number[]): number[] {
+    const out = [...pairs];
+    for (let k = 0; k < out.length; k += 2) out[k] = up(l.slot, out[k]);
+    return out;
+  }
+
+  private ridesOut(): void {
+    const rides: number[] = [], more: number[] = [], busy: number[] = [];
+    for (const l of this.links.values()) {
+      const r = l.rides;
+      if (!r) continue;
+      for (let k = 0; k + 2 < r.rides.length; k += 3) rides.push(up(l.slot, r.rides[k]), r.rides[k + 1], r.rides[k + 2]);
+      more.push(...(r.more ?? []));
+      busy.push(...(r.busy ?? []));
+    }
+    this.on.message({ type: 'rides', rides, more, busy });
+  }
+
+  /** A cell's roads and buildings have changed: what that comes to in the merged world. */
+  private cellWorld(l: Link, m: Extract<FromServer, { type: 'world' }>): void {
+    const firstTime = !l.arrived;
+    l.arrived = true;
+    this.absorb(l, m, firstTime);
+    this.tryBoot();
+  }
+
+  private absorb(l: Link, m: Extract<FromServer, { type: 'world' }>, firstTime: boolean): void {
+    if (m.full) l.buildings.clear();
+    let netChanged = false;
+    if (m.net) { l.net = m.net; netChanged = true; }
+    else if (m.netDelta) {
+      l.net = applyNetDelta(l.net, m.netDelta);
+      netChanged = true;
+      if (m.netCheck !== undefined && netCheck(l.net) !== m.netCheck) l.conn?.send({ type: 'resync' });
+    }
+    if (netChanged || l.netRaw < 0) { l.netRaw = m.netVersion; l.edgeCount = 0; }
+    const razed = new Set(m.razed ?? []), wasTop = l.top;
+    const arrived: number[] = [], left: number[] = [];
+    if (m.top !== undefined) {
+      for (const b of m.add) if (b.id <= wasTop || firstTime) arrived.push(up(l.slot, b.id));
+      for (const r of m.remove) if (!razed.has(r)) left.push(up(l.slot, r));
+      l.top = m.top;
+    }
+    for (const r of m.remove) l.buildings.delete(r);
+    for (const b of m.add) l.buildings.set(b.id, b);
+    const routesChanged = JSON.stringify(m.routes) !== JSON.stringify(l.routes);
+    l.routes = m.routes;
+    if (m.junctions) l.junctions = m.junctions;
+    if (!this.booted) return;
+    if (m.add.length || m.remove.length || netChanged || m.junctions || routesChanged) {
+      this.on.message({
+        type: 'world', full: false, netVersion: netChanged ? ++this.version : this.version,
+        add: m.add.map((b) => this.building(l, b)), remove: m.remove.map((r) => up(l.slot, r)), routes: this.allRoutes(),
+        arrived, left, razed: [...razed].map((r) => up(l.slot, r)), quiet: firstTime,
+        ...(netChanged ? { net: this.composedNet() } : {}), ...(m.junctions || netChanged ? { junctions: this.composedJunctions() } : {}),
+      });
+    }
+  }
+
+  private cellEdges(l: Link, m: Extract<FromServer, { type: 'edges' }>): void {
+    if (m.netVersion !== l.netRaw) return;
+    l.edges = m;
+    l.edgeCount = m.count ?? m.speed.length;
+    // (roads of cells that haven't reported yet count as flowing freely)
+    let base = 0;
+    const idx: number[] = [], speed: number[] = [], cars: number[] = [], who: number[] = [];
+    const load = l.edges.load;
+    for (const o of this.orderedLinks()) {
+      const e = o.edges;
+      if (e && o.netRaw === e.netVersion) {
+        const list = e.idx ?? e.speed.map((_, k) => k);
+        list.forEach((x, k) => { idx.push(base + x); speed.push(e.speed[k]); cars.push(e.cars[k]); who.push(e.who[k]); });
+      }
+      base += edgeCountOf(o.net);
+    }
+    this.on.message({ type: 'edges', netVersion: this.version, idx, count: base, speed, cars, towns: l.edges.towns, who, load });
+  }
+
+  private orderedLinks(): Link[] {
+    return [...this.links.values()].sort((a, b) => a.slot - b.slot);
+  }
+
+  // ---------------------------------------------------------------- moved and renumbered
+  private building(l: Link, b: Building): Building {
+    const q = place(l.m, { x: b.ox, y: b.oy }), dx = q.x - b.ox, dy = q.y - b.oy;
+    const a = b.access ? place(l.m, b.access) : null;
+    return {
+      ...b, id: up(l.slot, b.id), ox: q.x, oy: q.y,
+      access: b.access && a ? { ...b.access, seg: up(l.slot, b.access.seg), x: a.x, y: a.y } : null,
+      spaces: b.spaces.map((s) => ({ ...s, x: s.x + dx, y: s.y + dy })),
+      ...(b.queue ? { queue: b.queue.map((s) => ({ ...s, x: s.x + dx, y: s.y + dy })) } : {}),
+    };
+  }
+
+  private stamp<T extends { x: number; y: number }>(l: Link, s: T): T { return { ...s, ...place(l.m, s) }; }
+  private inWindow(): Link[] { return this.orderedLinks().filter((l) => !l.leftAt); }
+  private allRoutes(): BusRoute[] { return this.inWindow().flatMap((l) => l.routes.map((r) => ({ ...r, id: up(l.slot, r.id), stops: r.stops.map((s) => place(l.m, s)) }))); }
+  private allHills(): HillStamp[] { return this.inWindow().flatMap((l) => l.hills.map((s) => this.stamp(l, s))); }
+  private allFoliage(): FoliageStamp[] { return this.inWindow().flatMap((l) => l.foliage.map((s) => this.stamp(l, s))); }
+  private allPhotos(): PhotoMeta[] {
+    return this.inWindow().flatMap((l) => l.photos.map((p) => {
+      const q = place(l.m, p), dx = q.x - p.x, dy = q.y - p.y;
+      return { ...p, ...q, cam: { ...p.cam, x: p.cam.x + dx, y: p.cam.y + dy, ...(p.cam.street ? { street: { ...p.cam.street, x: p.cam.street.x + dx, y: p.cam.street.y + dy } } : {}) } };
+    }));
+  }
+  private sendTerrain(): void { this.on.message({ type: 'terrain', all: this.inWindow().flatMap((l) => l.terrain.map((s) => this.stamp(l, s))) }); }
+
+  /**
+   * Every cell's roads as one network. The two halves of a road across a border end at the same point of the plane, and
+   * here they become one junction: a road that simply carries on.
+   */
+  private composedNet(): NetSnapshot {
+    const nodes: RNode[] = [], segs: RSeg[] = [], ends = new Map<string, number>();
+    for (const l of this.inWindow()) {
+      const same = new Map<number, number>();
+      for (const n of l.net.nodes) {
+        const q = place(l.m, n), id = up(l.slot, n.id);
+        if (n.border) {
+          const k = `${Math.round(q.x * 20)},${Math.round(q.y * 20)},${n.level}`, had = ends.get(k);
+          if (had !== undefined) { same.set(n.id, had); continue; }
+          ends.set(k, id);
+        }
+        same.set(n.id, id);
+        nodes.push({ ...n, id, x: q.x, y: q.y });
+      }
+      for (const s of l.net.segs) {
+        segs.push({
+          ...s, id: up(l.slot, s.id), a: same.get(s.a)!, b: same.get(s.b)!, c1: place(l.m, s.c1), c2: place(l.m, s.c2),
+          ...(s.whole ? { whole: { ...s.whole, c: { p0: place(l.m, s.whole.c.p0), p1: place(l.m, s.whole.c.p1), p2: place(l.m, s.whole.c.p2), p3: place(l.m, s.whole.c.p3) } } } : {}),
+        });
+      }
+    }
+    return { nodes, segs };
+  }
+
+  private composedJunctions(): { nodes: number[]; control: number[]; heads: number[] } {
+    const nodes: number[] = [], control: number[] = [], heads: number[] = [];
+    for (const l of this.inWindow()) {
+      for (const n of l.junctions.nodes) nodes.push(up(l.slot, n));
+      control.push(...l.junctions.control);
+      const h = l.junctions.heads;
+      for (let k = 0; k + 3 < h.length; k += 4) { const q = place(l.m, { x: h[k], y: h[k + 1] }); heads.push(q.x, q.y, h[k + 2], h[k + 3]); }
+    }
+    return { nodes, control, heads };
+  }
+
+  /** Everything again, for the window as it is. `shift`: how far it moved, if that is all it did. */
+  private recompose(shift: V2 | null, sameMap = false): void {
+    if (!this.welcomed) return;
+    this.hooks.moved(this.record(false), sameMap ? { x: 0, y: 0 } : shift);
+    this.sendStamps();
+    this.composeWorld(false);
+    this.fleetsDue = true;
+    this.fleetsOut();
+    this.on.message({ type: 'photos', all: this.allPhotos() });
+  }
+
+  private sendStamps(): void {
+    this.sendTerrain();
+    this.on.message({ type: 'hills', all: this.allHills() });
+    this.on.message({ type: 'foliage', all: this.allFoliage() });
+  }
+
+  private composeWorld(_first: boolean): void {
+    const add = this.inWindow().flatMap((l) => [...l.buildings.values()].map((b) => this.building(l, b)));
+    this.on.message({ type: 'world', full: true, netVersion: ++this.version, add, remove: [], routes: this.allRoutes(), net: this.composedNet(), junctions: this.composedJunctions(), quiet: true });
+  }
+
+  // ---------------------------------------------------------------- vehicles
+  private vehicles(l: Link, m: VehicleMessage): void {
+    l.fleets.forEach((f, k) => {
+      if (m.reset) f.clear();
+      f.apply(m.moving[k], m.standing[k]);
+      f.remove(m.gone);
+    });
+    this.fleetsDue = true;
+    this.fleetsOut();
+  }
+
+  /**
+   * One buffer per fleet, each cell's vehicles in a stretch of their own. A vehicle has to stay in its slot for the mesh to
+   * move it smoothly, so stretches are bigger than they need to be, and only grow when one fills up.
+   */
+  private fleetsOut(): void {
+    if (!this.fleetsDue) return;
+    this.fleetsDue = false;
+    const list = this.orderedLinks();
+    for (let k = 0; k < this.fleetCount; k++) {
+      let base = this.fleetBase.get(k);
+      let ok = !!base && base.length === list.length + 1;
+      if (ok) for (let i = 0; i < list.length; i++) if (list[i].fleets[k].n > base![i + 1] - base![i]) ok = false;
+      if (!ok) {
+        base = [0];
+        for (const l of list) base.push(base[base.length - 1] + Math.max(64, Math.ceil(l.fleets[k].n * 1.5)));
+        this.fleetBase.set(k, base);
+      }
+      const n = base![base!.length - 1];
+      let buf = this.fleetBufs[k];
+      if (!buf || buf.length !== n * 4) buf = this.fleetBufs[k] = new Float32Array(n * 4);
+      // (a slot nobody is using is parked far underground, as in Fleet)
+      for (let i = 1; i < n * 4; i += 4) buf[i] = -500;
+      list.forEach((l, i) => {
+        const f = l.fleets[k], o = base![i] * 4, s = l.m.scale, dx = l.m.dx, dy = l.m.dy, src = f.buf;
+        if (l.leftAt) return;
+        for (let v = 0; v < f.n; v++) {
+          buf[o + v * 4] = src[v * 4] * s + dx;
+          buf[o + v * 4 + 1] = src[v * 4 + 1];
+          buf[o + v * 4 + 2] = src[v * 4 + 2] * s - dy;
+          buf[o + v * 4 + 3] = src[v * 4 + 3];
+        }
+      });
+      this.hooks.fleet(k, buf, n);
+    }
+  }
+
+  /** The cell a point of the window is in (for the player's own information). */
+  whereIs(p: V2): { cell: string; state: CellState } | null {
+    const l = this.linkAt(p);
+    return l ? { cell: l.id, state: l.state } : null;
+  }
+  get you_(): string { return this.you; }
+  /** What the links are (for tests and figures). */
+  linkStates(): { id: string; state: CellState; socket: boolean; roads: number; buildings: number; gone: boolean }[] {
+    return [...this.links.values()].map((l) => ({ id: l.id, state: l.state, socket: !!l.conn, roads: l.net.segs.length, buildings: l.buildings.size, gone: !!l.leftAt }));
+  }
+  static cellNamed = cellNamed;
+}
+
+/** How many road directions the lane graph lists for a network: see Hud.edgeOrder. */
+function edgeCountOf(net: NetSnapshot): number {
+  let n = 0;
+  for (const s of net.segs) {
+    if (s.oneWay !== -1) n++;
+    if (!ONE_WAY.has(s.type) && s.oneWay !== 1) n++;
+  }
+  return n;
+}
+const ONE_WAY = new Set<string>();
+export function setOneWayTypes(types: Iterable<string>): void { for (const t of types) ONE_WAY.add(t); }

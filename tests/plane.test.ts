@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { greatCircle, type LatLon } from '../src/world/geo';
-import { cell, cellAt, cellId, cellNamed, cellOf, cellsOver, cellToCell, COLUMNS, fromCell, inCell, LATTICE, merc, place, placement, PLANE, planeToWindow, ROUND, ROW_MAX, ROW_MIN, sameWindow, toCell, unmerc, unplace, windowAt, windowToPlane, wrapX } from '../src/world/plane';
+import { cell, cellAt, cellId, cellNamed, cellOf, cellsOver, cellToCell, COLUMNS, fromCell, inCell, LATTICE, merc, place, placement, PLANE, planeToWindow, ROUND, ROW_MAX, ROW_MIN, sameWindow, toCell, unmerc, unplace, windowAt, windowShift, windowToPlane, wrapX } from '../src/world/plane';
 
 const places: [string, LatLon][] = [['New York', { lat: 40.7, lon: -73.97 }], ['the equator', { lat: 0.2, lon: 20 }], ['60 N', { lat: 60, lon: 10 }], ['60 S', { lat: -60, lon: -70 }], ['the antimeridian', { lat: 52, lon: 179.95 }], ['London', { lat: 51.5, lon: -0.12 }]];
 
@@ -94,7 +94,9 @@ describe('the window', () => {
   it('sits on the lattice, and overlaps no more than four cells anywhere', () => {
     for (const [, p] of places) for (const dx of [0, 3000, 12345, 30000]) for (const dy of [0, 7000, 30000]) {
       const m = merc(p), w = windowAt({ x: m.x + dx, y: m.y + dy });
-      expect(w.y / LATTICE).toBeCloseTo(Math.round(w.y / LATTICE), 6);
+      const row = cellAt(w);
+      expect(((w.y - row.y) * w.k) / LATTICE).toBeCloseTo(Math.round(((w.y - row.y) * w.k) / LATTICE), 6);
+      if (Math.abs(w.x) < ROUND / 2 - PLANE * 2) expect((w.x * w.k) / LATTICE).toBeCloseTo(Math.round((w.x * w.k) / LATTICE), 6); // (round the back of the Earth, a window can't be on both lattices)
       const list = cellsOver(w);
       expect(list.length).toBeGreaterThan(0);
       expect(list.length).toBeLessThanOrEqual(4);
@@ -122,7 +124,9 @@ describe('the window', () => {
   it('stays the same window until the camera is past half a lattice step', () => {
     const m = merc({ lat: 40.7, lon: -73.97 }), w = windowAt(m);
     expect(sameWindow(w, windowAt({ x: w.x + 100, y: w.y - 100 }))).toBe(true);
-    expect(sameWindow(w, windowAt({ x: w.x + LATTICE, y: w.y }))).toBe(false);
+    const next = windowAt({ x: w.x + LATTICE / w.k, y: w.y });
+    expect(sameWindow(w, next)).toBe(false);
+    expect(windowShift(w, next)).toEqual({ x: LATTICE, y: 0 });
   });
 
   it('lies across the antimeridian without going round the world', () => {

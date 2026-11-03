@@ -189,6 +189,17 @@ export class CarMesh {
     this.received = performance.now();
   }
 
+  /** The ground has been renumbered by this much (the window has moved on): the vehicles are where they were. */
+  shiftBy(dx: number, dy: number): void {
+    for (const b of [this.prev, this.curr]) {
+      const a = b.array as Float32Array;
+      for (let v = 0; v < this.count; v++) { if (a[v * 4 + 1] < -100) continue; a[v * 4] -= dx; a[v * 4 + 2] += dy; }
+      b.clearUpdateRanges();
+      b.addUpdateRange(0, this.count * 4);
+      b.needsUpdate = true;
+    }
+  }
+
   /**
    * Level of detail: 0 = close up (the close-up model, for vehicles that have one), 1 = everything on the map's model,
    * 2 = body and cabin (wheels and lights are too small to see), 3 = the body alone.

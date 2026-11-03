@@ -1,5 +1,9 @@
 import { bez, type Cubic, type V2 } from '../net/geometry';
 import { cellAt, cellId, wrapX, type PlaneCell, type PlanePoint } from './plane';
+import { setNextBuildingId } from './buildings';
+import { RoadNetwork } from '../net/network';
+import type { CellPieces } from './nycPlane';
+import type { World } from './world';
 
 /**
  * Where a road crosses from one cell to the next. Everything here is worked out on the plane, the one frame in which both sides
@@ -47,3 +51,24 @@ export function borderCrossings(c: Cubic, planeLength: number): number[] {
 
 /** The cell a point on the plane is in, by name. */
 export const cellIdAt = (p: PlanePoint): string => cellId(cellAt(p));
+
+/** What came out of a neighbour into this world (nycPlane.ts), taken in with numbers of its own. Returns how many roads and buildings. */
+export function adoptPieces(w: World, p: CellPieces): number {
+  if (!p.segs.length && !p.buildings.length) return 0;
+  const snap = w.net.snapshot();
+  const top = Math.max(0, ...snap.nodes.map((n) => n.id), ...snap.segs.map((s) => s.id)) + 1;
+  const net = RoadNetwork.fromSnapshot({
+    nodes: [...snap.nodes, ...p.nodes.map((n) => ({ ...n, id: n.id + top }))],
+    segs: [...snap.segs, ...p.segs.map((s) => ({ ...s, id: s.id + top, a: s.a + top, b: s.b + top }))],
+  });
+  net.version = w.net.version + 1;
+  w.net = net;
+  let topB = 0;
+  for (const id of w.buildings.keys()) topB = Math.max(topB, id);
+  for (const b of p.buildings) {
+    topB++;
+    w.buildings.set(topB, { ...b, id: topB, ...(b.access ? { access: { ...b.access, seg: b.access.seg + top } } : {}) });
+  }
+  setNextBuildingId(topB + 1);
+  return p.segs.length + p.buildings.length;
+}

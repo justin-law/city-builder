@@ -201,6 +201,14 @@ export class Tools {
   private sculptQueue: { cmd: Extract<Command, { t: 'sculpt' | 'plants' }>; timer: ReturnType<typeof setTimeout> } | null = null;
   private terrainNote: { spent: number; refused: string | null; n: number } = { spent: 0, refused: null, n: 0 };
   /** Online play: edits are sent to the server as commands instead of being made here. */
+  /** Is something being drawn on the map, whose places have to stay as they are? */
+  busy(): boolean { return this.pts.length > 0 || !!this.drag; }
+  /** The ground has been renumbered by this much (the window has moved on): what is selected is where it was. */
+  shiftBy(dx: number, dy: number): void {
+    if (this.selectedAt) this.selectedAt = { x: this.selectedAt.x - dx, y: this.selectedAt.y - dy };
+    if (this.mouse) this.mouse = { x: this.mouse.x - dx, y: this.mouse.y - dy };
+    if (this.roadTail) this.roadTail = { ...this.roadTail, x: this.roadTail.x - dx, y: this.roadTail.y - dy };
+  }
   remote: ((cmd: Command) => void) | null = null;
   /** Online: ask the server to take back this player's last edit. */
   remoteUndo: (() => void) | null = null;

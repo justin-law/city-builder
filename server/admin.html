@@ -64,8 +64,6 @@
     <p class="sub" style="margin:8px 0 0"><small>Reset password shows a new random password once: pass it on to the player. Free plots gives a player's land back to the map (buildings and roads stay). Delete account frees the name; the land stays under the id.</small></p></section>
   <section><h2>Backups</h2><table id="backups"></table><p class="sub" style="margin:8px 0 0"><small>Restore puts a backup in place of the live world and restarts the server (a copy of the current world is kept first).</small></p></section>
   <section><h2>Buildings</h2><table id="kinds"></table></section>
-  <section><h2>Found a city</h2><p class="sub"><small>A real place, on the map's grid: its water is fetched once and kept with the city. It can take a few minutes, and then it is on the globe. A city's water is permanent.</small></p>
-    <p><input id="fName" placeholder="Name" maxlength="40"> <input id="fLat" placeholder="Latitude" size="9"> <input id="fLon" placeholder="Longitude" size="9"> <button id="fGo">Found</button></p></section>
   <section class="wide"><h2>Server log</h2><pre id="log"></pre></section>
 </div>
 <div id="cities" style="position:fixed;right:12px;top:8px"></div>
@@ -85,10 +83,6 @@ const clock = (t) => `${DAYS[Math.floor(t / 86400) % 7]} ${String(Math.floor((t 
 let noteTimer = 0;
 function note(text, sticky) { const n = $('note'); n.textContent = text; n.style.display = 'block'; clearTimeout(noteTimer); if (!sticky) noteTimer = setTimeout(() => { n.style.display = 'none'; }, 5000); }
 $('note').onclick = () => { $('note').style.display = 'none'; };
-$('fGo').onclick = async () => {
-  const r = await (await fetch('/api/admin/do' + q, { method: 'POST', body: JSON.stringify({ act: 'found-city', name: $('fName').value, lat: $('fLat').value, lon: $('fLon').value }) })).json();
-  note(r.text, !r.ok);
-};
 $('dl').href = '/api/admin/save.json' + q;
 
 async function load() {

@@ -1,3 +1,4 @@
+import { MAP_HALF } from '../config';
 import { closest, cubicLength, dist, tangent, type Cubic, type V2 } from './geometry';
 import type { RoadNetwork, RSeg } from './network';
 import type { RoadTypeId } from './roadTypes';
@@ -31,6 +32,7 @@ function isStraight(c: Cubic): boolean {
 function tieEnd(net: RoadNetwork, n: number, onto: (s: RSeg) => boolean): boolean {
   const node = net.nodes.get(n), at = net.segsAt(n);
   if (!node || at.length !== 1 || !TIES.has(at[0].type)) return false;
+  if (node.border || Math.abs(node.x) > MAP_HALF - 0.5 || Math.abs(node.y) > MAP_HALF - 0.5) return false; // (it carries on in the next cell)
   const mine = at[0], out = outward(net, mine, n), r = TIE_GAP + 12;
   let best: { s: RSeg; t: number; d: number } | null = null;
   for (const s of net.segsIn(node.x - r, node.y - r, node.x + r, node.y + r)) {

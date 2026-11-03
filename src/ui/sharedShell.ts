@@ -55,6 +55,13 @@ export const zoomLevel = (zoom: number) => Math.round((26 - Math.log2(zoom)) * 1
 const zoomFromLevel = (z: number) => 2 ** (26 - z);
 
 /** The spot in the address bar: /@x,y,zz (and ,Nh for the heading in degrees, ,Nt for the tilt). Also #@... */
+/** A spot in an address on a server on the plane, where x and y are a latitude and a longitude: they have a point in them, or are far too small to be metres from the middle of anything worth linking to. */
+export function planeSpotFromUrl(loc: { pathname: string; hash: string } = location): { lat: number; lon: number } | null {
+  const s = spotFromUrl(loc);
+  return s && Math.abs(s.x) <= 90 && Math.abs(s.y) <= 180 && /\./.test(decodeURIComponent(loc.pathname + loc.hash)) ? { lat: s.x, lon: s.y } : null;
+}
+/** How a place reads in an address: set on a server on the plane (a place on Earth, not this window's metres). */
+export const spotPlace: { of: ((p: { x: number; y: number }) => string) | null } = { of: null };
 export function spotFromUrl(loc: { pathname: string; hash: string } = location): { x: number; y: number; zoom: number; yaw?: number; pitch?: number } | null {
   const s = decodeURIComponent(loc.pathname.startsWith('/@') ? loc.pathname.slice(2) : loc.hash.startsWith('#@') ? loc.hash.slice(2) : '');
   if (!s) return null;
@@ -76,7 +83,7 @@ export function spotFromUrl(loc: { pathname: string; hash: string } = location):
 export function spotUrl(view: View): string {
   const deg = (r: number) => Math.round(((r * 180) / Math.PI % 360 + 360) % 360);
   const h = deg(view.yaw), t = Math.round((view.pitch * 180) / Math.PI);
-  return `/@${Math.round(view.target.x)},${Math.round(view.target.y)},${zoomLevel(view.zoom)}z${h ? `,${h}h` : ''}${t !== 45 ? `,${t}t` : ''}`;
+  return `/@${spotPlace.of ? spotPlace.of(view.target) : `${Math.round(view.target.x)},${Math.round(view.target.y)}`},${zoomLevel(view.zoom)}z${h ? `,${h}h` : ''}${t !== 45 ? `,${t}t` : ''}`;
 }
 
 /** Looking straight down (2D) and the usual 3D tilt. */
@@ -1249,7 +1256,7 @@ barMessage(text: string, bad: boolean, ms = bad ? 5000 : 4000): boolean {
       case 'discontinued': if (l) this.d.tools.remote?.({ t: 'bus', route: l.id, act: 'delete' }); this.hideCard(); break;
       case 'close': this.hideCard(); break;
       case 'share': {
-        const url = `${location.origin}/@${Math.round(p.x)},${Math.round(p.y)},${zoomLevel(Math.min(this.d.view.zoom, 200))}z`;
+        const url = `${location.origin}/@${spotPlace.of ? spotPlace.of(p) : `${Math.round(p.x)},${Math.round(p.y)}`},${zoomLevel(Math.min(this.d.view.zoom, 200))}z`;
         const done = () => this.d.message('Link copied: paste it anywhere to show people this spot.');
         if (navigator.share && matchMedia('(pointer: coarse)').matches) navigator.share({ title: 'One More Lane', url }).catch(() => {});
         else navigator.clipboard?.writeText(url).then(done, () => prompt('Copy this link:', url));

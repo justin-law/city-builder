@@ -340,6 +340,11 @@ export class View {
     this.updateCamera();
   }
 
+  /** The ground has been renumbered by this much (the window has moved on): the eye in the street is where it was. */
+  shiftStreet(dx: number, dy: number): void {
+    if (this.street) this.street = { ...this.street, x: this.street.x - dx, y: this.street.y - dy };
+  }
+
   /** Screen right and screen up as directions on the ground (2D, y north). */
   private axes() {
     // The camera sits at +(sin yaw, cos yaw) from the target in three.js x/z (z = -y), looking back at it.

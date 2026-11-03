@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { Registry, savePath, seamTolerance, seedRegistry, squareGap, squareOverlap, type ShardEntry } from '../server/registry';
 import { EARTH_RADIUS, fromLocal, greatCircle, toLocal } from '../src/world/geo';
 import { cell, CELL, columns, MAX_LAT, nearestCell, ROW_MAX, ROW_MIN } from '../src/world/grid';
+import { cell as planeCell } from '../src/world/plane';
 import { MAPS, setMap, type MapRecord } from '../src/world/maps';
 import { buildNYC } from '../src/world/region';
 import { toSave, type SaveData } from '../src/world/save';
@@ -227,7 +228,7 @@ describe('the first start', () => {
     expect(r.list().map((e) => [e.id, e.name, e.save])).toEqual([['nyc', 'New York', 'shards/nyc/region.json']]);
     expect(r.get('nyc')?.map.origin.lat).toBeCloseTo(MAPS.nyc.origin.lat);
     expect(r.first!.map.scale).toBe(1);
-    expect(r.first!.map.half).toBe(25000);
+    expect(r.first!.map.half).toBe(planeCell(0, 0).half);
   });
 
   it('moves an existing New York to the Earth\'s scale with its records, and leaves the old files', () => {

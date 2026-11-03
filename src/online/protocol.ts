@@ -48,7 +48,24 @@ export type ToServer =
   /** The shared world: what the middle of the map is (the search bar, while not searching). */
   | { type: 'where'; x: number; y: number }
   /** The shared world: every player's figures (the side menu's Player stats, asked for every few seconds while it is open). */
-  | { type: 'stats' };
+  | { type: 'stats' }
+  // ---- on the world line (see server/front.ts): what isn't one cell's
+  /** What these cells are (see Cell below): an untouched one is surveyed on being asked about. */
+  | { type: 'cells'; ids: string[] }
+  /**
+   * An edit in the browser's window coordinates: (wx, wy) is the window's middle on the plane. The front cuts it up by cell.
+   * `id`: the cell a command naming something by number (a line, a bridge) is about, and in that cell's own numbering.
+   */
+  | { type: 'edit'; wx: number; wy: number; cmd: Command; cell?: string }
+  /** Take back my last edit, every piece of it. */
+  | { type: 'editUndo' };
+
+/**
+ * A cell of the plane as the server knows it: nothing yet, its water being made, its water made but nobody has built in it,
+ * or built (a world of its own: `shard` is the socket to ask for). Its water comes with it, for a browser to draw before there is a world.
+ */
+export type CellState = 'untouched' | 'surveying' | 'surveyed' | 'built' | 'failed';
+export interface CellInfo { type: 'cell'; id: string; state: CellState; shard?: string; water?: { name: string; map: Pick<MapRecord, 'half' | 'origin' | 'scale' | 'cell'>; outlines: OutlinesData; sea: boolean }; why?: string }
 
 export type FromServer =
   /**
@@ -100,6 +117,8 @@ export type FromServer =
        * left this player's view): buildings that only came into view or left it go up or down without scaffolding or dust.
        */
       top?: number; razed?: number[];
+      /** From the plane (online/planeConnection.ts): which of these only came into view or left it, and that none of this is news: no scaffolding or dust. */
+      arrived?: number[]; left?: number[]; quiet?: boolean;
       netDelta?: NetDelta[]; netCheck?: number;
       /** Districts and their policies (small: sent whole every time). */
       districts?: ReturnType<Districts['save']>;
@@ -143,7 +162,9 @@ export type FromServer =
       busy?: number[] }
   /** Once a game hour: every home's income band and desirability, as [id, band, desirability] triples. */
   | { type: 'homes'; homes: number[] }
-  | ({ type: 'region' } & RegionSummary);
+  | ({ type: 'region' } & RegionSummary)
+  /** On the world line: what a cell is, when asked and whenever that changes. */
+  | CellInfo;
 
 /** A place card: what stands at a spot in the shared world, who made it and when (ms since 1970), and the last edits near it. */
 export interface PlaceInfo {

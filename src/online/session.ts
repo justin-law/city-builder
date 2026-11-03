@@ -16,6 +16,8 @@ import { applyNetDelta, netCheck } from './interest';
 import { addStamp, setTerrain } from '../world/water';
 import type { World } from '../world/world';
 import { Connection, Fleet } from './client';
+import { PlaneConnection, setOneWayTypes } from './planeConnection';
+import { ROAD_TYPES } from '../net/roadTypes';
 import type { FromServer, PlayerInfo } from './protocol';
 import { clientRules } from './shared';
 import { SharedShell } from '../ui/sharedShell';
@@ -51,6 +53,11 @@ export interface Game {
   streamed(arrived: Set<number>, left: Set<number>): void;
   /** Is the player looking at something else (the globe), so that the city need not be sent? */
   away?(): boolean;
+  /** Where the camera comes down, on the plane (world/plane.ts); and the connection to the plane, once there is one. */
+  home?: { lat: number; lon: number };
+  plane?(c: PlaneConnection): void;
+  /** The window has moved on along a row: what is drawn can stay, shifted by this much. Null: to somewhere else altogether. */
+  shifted?(shift: { x: number; y: number } | null): void;
 }
 
 const stored = (k: string) => { try { return localStorage.getItem(k); } catch { return null; } };
@@ -148,6 +155,7 @@ export async function joinRegion(g: Game): Promise<void> {
         conn.close();
         document.body.innerHTML = `<div style="position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:#e9eef2;font:16px/1.5 system-ui,sans-serif;color:#2f3a4c;padding:24px"><div style="max-width:420px;background:#fbf8f1;border-radius:16px;padding:22px 24px"><h2 style="margin:0 0 8px">Banned from the shared world</h2><p style="margin:0 0 12px">${m.why.replace(/[<>&]/g, '')}</p><p style="margin:0"><a href="/advanced">Advanced mode</a> (single player, on your own map) is still yours to play.</p></div></div>`;
       } else if (m.type === 'world') {
+        if (m.arrived || m.left) g.streamed(new Set(m.arrived ?? []), new Set(m.left ?? []));
         if (m.top !== undefined) {
           // Built since the last message: anything newer than the world's newest building then. The rest only came into view.
           const razed = new Set(m.razed ?? []);
@@ -171,7 +179,7 @@ export async function joinRegion(g: Game): Promise<void> {
           if (m.plots) { (world.plots ??= new Plots()).load(m.plots); world.plots.as(id); }
           world.commit();
         };
-        if (m.full) g.quietly(arrive); else arrive();
+        if (m.full || m.quiet) g.quietly(arrive); else arrive();
         world.living.survey(new Map());
         if (m.junctions) {
           hud.setJunctions({ nodes: Int32Array.from(m.junctions.nodes), control: Uint8Array.from(m.junctions.control), heads: Float32Array.from(m.junctions.heads) });
@@ -302,7 +310,7 @@ export async function joinRegion(g: Game): Promise<void> {
     };
     // Which city: ?shard= on the page's address (the server's first city if none).
     const shard = g.params.get('shard');
-    const conn = new Connection(shard ? `${url.replace(/\/$/, '')}/?shard=${encodeURIComponent(shard)}` : url, token, {
+    const talk: ConstructorParameters<typeof Connection>[2] = {
       message: onMessage,
       vehicles: (m) => {
         fleets.forEach((f, k) => {
@@ -322,7 +330,26 @@ export async function joinRegion(g: Game): Promise<void> {
           <div class="menu"><button onclick="location.href='/advanced'"><b>Advanced mode</b><span>Play on your own instead.</span></button></div>`;
         else g.bootBody.innerHTML = '<div class="loading">Joining the region…</div><div class="bar"><i></i></div>';
       },
-    });
+    };
+    setOneWayTypes(Object.entries(ROAD_TYPES).filter(([, r]) => r.oneWay).map(([k]) => k));
+    const plane = g.home ? new PlaneConnection(url, token, g.home, g.fleets.length, talk, {
+      busy: () => tools.busy(),
+      fleet: (k, buf, n) => { g.fleets[k].update(buf, n); view.invalidate(); },
+      moved(map, shift) {
+        // (the same map, a little further along: everything drawn from it starts again, and the camera stays where it is on the ground)
+        const dx = shift?.x ?? 0, dy = shift?.y ?? 0;
+        view.target = { x: view.target.x - dx, y: view.target.y - dy };
+        if (view.street) view.shiftStreet(dx, dy);
+        tools.shiftBy(dx, dy);
+        for (const f of g.fleets) f.shiftBy(dx, dy);
+        g.shifted?.(shift);
+        if (setMap(map)) g.mapChanged();
+        view.updateCamera();
+      },
+      measured: (ms) => { (window as unknown as { recentres?: number[] }).recentres?.push(ms); },
+    }) : null;
+    if (plane) g.plane?.(plane);
+    const conn: Pick<Connection, 'send' | 'close'> = plane ?? new Connection(shard ? `${url.replace(/\/$/, '')}/?shard=${encodeURIComponent(shard)}` : url, token, talk);
     tools.remote = (cmd) => conn.send({ type: 'cmd', cmd });
     tools.remoteUndo = () => conn.send({ type: 'undo' });
     hud.signOut = () => {

@@ -116,13 +116,25 @@ export interface PlaneWindow {
   half: number;
 }
 
-/** How far apart the places a window can be centred on are, in plane metres. */
+/**
+ * How far apart the places a window can be centred on are, in the window's own metres. That is a whole number of the scenery's
+ * chunks (render/chunks.ts), so moving along a row is an exact shift: what is drawn already can stay drawn.
+ */
 export const LATTICE = 5000;
 
 /** The window centred nearest a point on the plane. */
 export function windowAt(p: PlanePoint): PlaneWindow {
-  const x = wrapX(Math.round(p.x / LATTICE) * LATTICE), y = Math.round(p.y / LATTICE) * LATTICE, k = cellAt({ x, y }).k;
-  return { x, y, k, half: (PLANE * k) / 2 };
+  const row = cellAt(p), step = LATTICE / row.k, x = wrapX(Math.round(p.x / step) * step);
+  // (its middle stays in the row whose k it is measured in)
+  let j = Math.round((p.y - row.y) / step);
+  if (Math.abs(j * step) >= PLANE / 2) j -= Math.sign(j);
+  return { x, y: row.y + j * step, k: row.k, half: row.half };
+}
+
+/** How far a window has moved from another, in its metres, if that is only a shift: the same k, and no jump round the Earth. */
+export function windowShift(from: PlaneWindow, to: PlaneWindow): V2 | null {
+  if (from.k !== to.k || Math.abs(to.x - from.x) > ROUND / 2) return null;
+  return { x: Math.round(((to.x - from.x) * to.k) / LATTICE) * LATTICE, y: Math.round(((to.y - from.y) * to.k) / LATTICE) * LATTICE };
 }
 
 /** Are these the same window? */
@@ -151,9 +163,3 @@ export function cellsOver(w: PlaneWindow): PlaneCell[] {
   const away = (c: PlaneCell) => Math.hypot(wrapX(c.x - w.x), c.y - w.y);
   return [...seen.values()].sort((a, b) => away(a) - away(b));
 }
-
-/**
- * A road crossing a line in the plane is cut where it crosses. Everything about which side of a border something is on is
- * worked out here, in the plane, the one frame in which the two sides agree.
- */
-export const onPlane = (c: PlaneCell | PlaneWindow, p: V2): PlanePoint => ({ x: c.x + p.x / c.k, y: c.y + p.y / c.k });

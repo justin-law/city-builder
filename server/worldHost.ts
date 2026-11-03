@@ -57,6 +57,9 @@ import { Moderation } from './moderation';
 import { KINDS, towerScaleNow } from '../src/world/buildings';
 import { FOUND_CELL, type FoundPlayer, type PlaceInfo } from '../src/online/protocol';
 import type { Command } from '../src/online/commands';
+import type { V2 } from '../src/net/geometry';
+import { adoptPieces } from '../src/world/borderCut';
+import type { CellPieces } from '../src/world/nycPlane';
 
 /**
  * The shared world (src/online/shared.ts, docs/SHARED_WORLD.md): one map for everyone, no plots, an energy bar.
@@ -1022,78 +1025,138 @@ export function createWorldHost(o: HostOptions) {
       c.statsAt = Date.now();
       send(c, { type: 'stats', you: c.id, rows: statsFor(c.id) });
     } else if (m.type === 'cmd') {
-      plots.as(c.id);
-      plots.actorGuest = c.guest; // (a guest may bulldoze only their own; signed in, a guest's too: shared.ts mayClear)
-      const cost = m.cost ?? 0; // (the energy the front has taken for this: see front.ts)
-      // (the terrain brushes: so many dabs a minute each, however the strokes are sent)
-      if (SHARED && m.cmd?.t === 'sculpt' && !dabs.take(c.id, Array.isArray(m.cmd.pts) ? m.cmd.pts.length : 1)) {
-        if (cost) o.refund(c.id, cost);
-        send(c, { type: 'result', ok: false, text: 'Shaping the ground that fast is more than the shared world takes: wait a moment, then carry on.' });
-        return;
-      }
-      const stampsWere = [terrainStamps().length, hillStamps().length, foliageStamps().length];
-      let r: ReturnType<typeof applyCommand>;
-      let at: { x: number; y: number } | null = null; // (where it was: found first, as a discontinued line is gone after)
-      try { at = SHARED ? whereOf(m.cmd) : null; r = applyCommand(world, m.cmd); } catch (e) { r = { ok: false, text: 'That did not work.' }; console.error('command failed', m.cmd, e); }
-      if (!r.ok && cost) o.refund(c.id, cost);
-      if (SHARED && r.ok) {
-        if (at) {
-          moderation.log({ at: Date.now(), who: c.id, t: m.cmd.t, x: Math.round(at.x), y: Math.round(at.y) });
-          // The automatic check: many short roads with loose ends, close together, laid quickly, look like a drawing.
-          if ((m.cmd.t === 'road' || m.cmd.t === 'blueprint') && !moderation.alreadyFlagged(c.id, at)) {
-            const d = drawingSuspect(world.net, c.id, { x0: at.x - 250, x1: at.x + 250, y0: at.y - 250, y1: at.y + 250 }, Date.now() - 30 * 60_000);
-            if (d.suspect) {
-              const rep = moderation.report({ x: at.x, y: at.y, note: `Automatic check: ${d.pieces} road pieces with ${d.deadEnds} loose ends laid close together in half an hour. Could be a drawing.`, by: '', byName: 'Automatic check', auto: true }, nameOf);
-              if (typeof rep !== 'string') console.log(`Automatic report ${rep.id}: ${nameOf(c.id)} at ${Math.round(at.x)}, ${Math.round(at.y)}`);
-            }
+      const tried = attempt({ id: c.id, guest: c.guest }, m.cmd, m.cost ?? 0, (x) => send(c, x));
+      if (tried) settle({ id: c.id, guest: c.guest }, tried, (x) => send(c, x));
+    } else if (m.type === 'undo') {
+      takeBack(c.id, (x) => send(c, x));
+    }
+  }
+
+  /** A command tried on the world, not yet told to anyone. */
+  interface Tried { cmd: Command; cost: number; r: ReturnType<typeof applyCommand>; at: { x: number; y: number } | null; stampsWere: number[] }
+
+  /** Apply a command for a player: null if it stopped before it reached the world. */
+  function attempt(who: { id: string; guest: boolean }, cmd: Command, cost: number, tell: (m: FromServer) => void): Tried | null {
+    plots.as(who.id);
+    plots.actorGuest = who.guest; // (a guest may bulldoze only their own; signed in, a guest's too: shared.ts mayClear)
+    // (the terrain brushes: so many dabs a minute each, however the strokes are sent)
+    if (SHARED && cmd?.t === 'sculpt' && !dabs.take(who.id, Array.isArray(cmd.pts) ? cmd.pts.length : 1)) {
+      if (cost) o.refund(who.id, cost);
+      tell({ type: 'result', ok: false, text: 'Shaping the ground that fast is more than the shared world takes: wait a moment, then carry on.' });
+      return null;
+    }
+    const stampsWere = [terrainStamps().length, hillStamps().length, foliageStamps().length];
+    let r: ReturnType<typeof applyCommand>;
+    let at: { x: number; y: number } | null = null; // (where it was: found first, as a discontinued line is gone after)
+    try { at = SHARED ? whereOf(cmd) : null; r = applyCommand(world, cmd); } catch (e) { r = { ok: false, text: 'That did not work.' }; console.error('command failed', cmd, e); }
+    return { cmd, cost, r, at, stampsWere };
+  }
+
+  /** What comes of a command tried: the log, everyone's picture, the undo. */
+  function settle(who: { id: string; guest: boolean }, { cmd, cost, r, at, stampsWere }: Tried, tell: (m: FromServer) => void): void {
+    if (!r.ok && cost) o.refund(who.id, cost);
+    if (SHARED && r.ok) {
+      if (at) {
+        moderation.log({ at: Date.now(), who: who.id, t: cmd.t, x: Math.round(at.x), y: Math.round(at.y) });
+        // The automatic check: many short roads with loose ends, close together, laid quickly, look like a drawing.
+        if ((cmd.t === 'road' || cmd.t === 'blueprint') && !moderation.alreadyFlagged(who.id, at)) {
+          const d = drawingSuspect(world.net, who.id, { x0: at.x - 250, x1: at.x + 250, y0: at.y - 250, y1: at.y + 250 }, Date.now() - 30 * 60_000);
+          if (d.suspect) {
+            const rep = moderation.report({ x: at.x, y: at.y, note: `Automatic check: ${d.pieces} road pieces with ${d.deadEnds} loose ends laid close together in half an hour. Could be a drawing.`, by: '', byName: 'Automatic check', auto: true }, nameOf);
+            if (typeof rep !== 'string') console.log(`Automatic report ${rep.id}: ${nameOf(who.id)} at ${Math.round(at.x)}, ${Math.round(at.y)}`);
           }
         }
       }
-      if (r.ok && r.terrain) { // the shoreline, the hills or the woods changed: nothing for the traffic to hear about, so no full update
-        // (only the stamps just made, one or a stroke's worth: sending them all at every dab of a brush grew with every stroke, and made each player rebuild every hill)
-        all(r.foliage ? { type: 'foliage', add: foliageStamps().slice(stampsWere[2]) } : r.hills ? { type: 'hills', add: hillStamps().slice(stampsWere[1]) } : { type: 'terrain', add: terrainStamps().slice(stampsWere[0]) });
-        clearTimeout(saveSoon);
-        saveSoon = setTimeout(save, 10_000);
-        const mine = undos.get(c.id) ?? undos.set(c.id, []).get(c.id)!;
-        mine.push({ at: Date.now(), undo: r.undo!, terrain: true, hills: r.hills, foliage: r.foliage });
-        if (mine.length > UNDO_KEEP) mine.shift();
-      } else if (r.ok) {
-        // (a cargo port on a road along the shore fills in the ground under its yard: everyone gets the new land too)
-        if (terrainStamps().length > stampsWere[0]) all({ type: 'terrain', add: terrainStamps().slice(stampsWere[0]) });
-        world.commit();
-        const renamed = m.cmd.t === 'rename' ? world.buildingAt(m.cmd.p)?.id : undefined;
-        const changed = renamed !== undefined ? [renamed] : r.resend;
-        if (changed) resend(changed);
-        if (m.cmd.t === 'claim') announcePlayers();
-        if (m.cmd.t === 'deal') sendDeals();
-        if (m.cmd.t === 'skip' || m.cmd.t === 'claim') send(c, { type: 'goals', goals: world.goals.view(c.id) });
-        if (r.undo) {
-          const mine = undos.get(c.id) ?? undos.set(c.id, []).get(c.id)!;
-          mine.push({ at: Date.now(), undo: r.undo, energy: SHARED ? cost : 0, resend: changed });
-          if (mine.length > UNDO_KEEP) mine.shift();
-        }
-      }
-      if (r.text) send(c, { type: 'result', ok: r.ok, text: r.text });
-    } else if (m.type === 'undo') {
-      const last = undos.get(c.id)?.pop();
-      if (!last || Date.now() - last.at > UNDO_MS) { undos.delete(c.id); send(c, { type: 'result', ok: false, text: 'Nothing to undo. (Edits can be taken back for ten minutes; claims, bulldozed roads, roundabouts and interchanges cannot.)' }); return; }
-      plots.as(c.id);
-      const groundWas = terrainStamps();
-      let err: string | null;
-      try { err = last.undo(); } catch (e) { err = 'That could not be undone.'; console.error('undo failed', e); }
-      if (!err && last.terrain) all(last.foliage ? { type: 'foliage', all: [...foliageStamps()] } : last.hills ? { type: 'hills', all: [...hillStamps()] } : { type: 'terrain', all: [...terrainStamps()] });
-      // (also on an error: a long stroke's later pieces may have gone before an earlier one couldn't)
-      else if (!last.terrain) {
-        // (a cargo port taken back takes the ground it filled in with it: everyone gets the water back)
-        if (terrainStamps() !== groundWas) all({ type: 'terrain', all: [...terrainStamps()] });
-        world.commit();
-      }
-      if (!err && last.resend) resend(last.resend);
-      // A player waiting to see their edit go: out on the next tick, not after the edits gathered up (see tickBody).
-      syncAt = 0;
-      if (!err && last.energy) o.refund(c.id, last.energy);
-      send(c, { type: 'result', ok: !err, text: err ?? (SHARED ? 'Undone. The energy is back.' : 'Undone. The money is back in your treasury.') });
     }
+    if (r.ok && r.terrain) { // the shoreline, the hills or the woods changed: nothing for the traffic to hear about, so no full update
+      // (only the stamps just made, one or a stroke's worth: sending them all at every dab of a brush grew with every stroke, and made each player rebuild every hill)
+      all(r.foliage ? { type: 'foliage', add: foliageStamps().slice(stampsWere[2]) } : r.hills ? { type: 'hills', add: hillStamps().slice(stampsWere[1]) } : { type: 'terrain', add: terrainStamps().slice(stampsWere[0]) });
+      clearTimeout(saveSoon);
+      saveSoon = setTimeout(save, 10_000);
+      const mine = undos.get(who.id) ?? undos.set(who.id, []).get(who.id)!;
+      mine.push({ at: Date.now(), undo: r.undo!, terrain: true, hills: r.hills, foliage: r.foliage });
+      if (mine.length > UNDO_KEEP) mine.shift();
+    } else if (r.ok) {
+      // (a cargo port on a road along the shore fills in the ground under its yard: everyone gets the new land too)
+      if (terrainStamps().length > stampsWere[0]) all({ type: 'terrain', add: terrainStamps().slice(stampsWere[0]) });
+      world.commit();
+      const renamed = cmd.t === 'rename' ? world.buildingAt(cmd.p)?.id : undefined;
+      const changed = renamed !== undefined ? [renamed] : r.resend;
+      if (changed) resend(changed);
+      if (cmd.t === 'claim') announcePlayers();
+      if (cmd.t === 'deal') sendDeals();
+      if (cmd.t === 'skip' || cmd.t === 'claim') tell({ type: 'goals', goals: world.goals.view(who.id) });
+      if (r.undo) {
+        const mine = undos.get(who.id) ?? undos.set(who.id, []).get(who.id)!;
+        mine.push({ at: Date.now(), undo: r.undo, energy: SHARED ? cost : 0, resend: changed });
+        if (mine.length > UNDO_KEEP) mine.shift();
+      }
+    }
+    if (r.text) tell({ type: 'result', ok: r.ok, text: r.text });
+  }
+
+  /** Take back a player's last edit. */
+  function takeBack(id: string, tell: (m: FromServer) => void): boolean {
+    const last = undos.get(id)?.pop();
+    if (!last || Date.now() - last.at > UNDO_MS) { undos.delete(id); tell({ type: 'result', ok: false, text: 'Nothing to undo. (Edits can be taken back for ten minutes; claims, bulldozed roads, roundabouts and interchanges cannot.)' }); return false; }
+    plots.as(id);
+    const groundWas = terrainStamps();
+    let err: string | null;
+    try { err = last.undo(); } catch (e) { err = 'That could not be undone.'; console.error('undo failed', e); }
+    if (!err && last.terrain) all(last.foliage ? { type: 'foliage', all: [...foliageStamps()] } : last.hills ? { type: 'hills', all: [...hillStamps()] } : { type: 'terrain', all: [...terrainStamps()] });
+    // (also on an error: a long stroke's later pieces may have gone before an earlier one couldn't)
+    else if (!last.terrain) {
+      // (a cargo port taken back takes the ground it filled in with it: everyone gets the water back)
+      if (terrainStamps() !== groundWas) all({ type: 'terrain', all: [...terrainStamps()] });
+      world.commit();
+    }
+    if (!err && last.resend) resend(last.resend);
+    // A player waiting to see their edit go: out on the next tick, not after the edits gathered up (see tickBody).
+    syncAt = 0;
+    if (!err && last.energy) o.refund(id, last.energy);
+    tell({ type: 'result', ok: !err, text: err ?? (SHARED ? 'Undone. The energy is back.' : 'Undone. The money is back in your treasury.') });
+    return !err;
+  }
+
+  // ---------------------------------------------------------------- edits from the front's world line (server/front.ts)
+  /** The piece of an edit this world has tried and not yet told anyone about. */
+  let held: { who: { id: string; guest: boolean; name: string }; tried: Tried; ends: V2[] } | null = null;
+  /**
+   * Try this world's piece of an edit. It stands on this world's roads from here, as nothing is sent or simulated until it is
+   * settled: commit tells everyone, abort takes it back. One at a time (the front holds a lock per cell).
+   */
+  function prepare(who: { id: string; guest: boolean; name: string }, cmd: Command, ends: V2[] = []): { ok: boolean; text: string } {
+    names.set(who.id, who.name);
+    const told: FromServer[] = [], tried = attempt(who, cmd, 0, (m) => told.push(m));
+    if (!tried) { const r = told.find((m) => m.type === 'result'); return { ok: false, text: r?.type === 'result' ? r.text : 'That did not work.' }; }
+    if (!tried.r.ok) return { ok: false, text: tried.r.text };
+    held = { who, tried, ends };
+    return { ok: true, text: tried.r.text };
+  }
+  /** It stands: mark its ends on the border, and tell everyone. */
+  function commit(): void {
+    if (!held) return;
+    const { who, tried, ends } = held;
+    held = null;
+    for (const p of ends) { const n = world.net.nearestNode(p, 1); if (n) { n.border = true; world.net.version++; } }
+    settle(who, tried, () => {});
+    syncAt = 0; // (the player is waiting to see it)
+  }
+  /** Another cell said no: take it back. */
+  function abort(): void {
+    const h = held;
+    held = null;
+    if (!h || !h.tried.r.ok) return;
+    try {
+      const err = h.tried.r.undo?.();
+      if (err) console.error(`Could not take back part of an edit: ${err}`);
+    } catch (e) { console.error('Could not take back part of an edit', e); }
+  }
+  /** Take a player's last edit back, from the front's list. */
+  function undoEdit(id: string): { ok: boolean; text: string } {
+    let said = { ok: false, text: '' };
+    takeBack(id, (m) => { if (m.type === 'result') said = { ok: m.ok, text: m.text }; });
+    return said;
   }
 
   /** A player has gone. */
@@ -1114,7 +1177,7 @@ export function createWorldHost(o: HostOptions) {
   }
 
   return {
-    connect, message, disconnect, upgraded, save: saveNow, saveFile: admin.saveFile, state: admin.state, act: admin.act, debug: debugReport,
+    connect, message, disconnect, upgraded, prepare, commit, abort, undoEdit, adopt: (p: CellPieces) => { const n = adoptPieces(world, p); if (n) { world.commit(); save(); } return n; }, save: saveNow, saveFile: admin.saveFile, state: admin.state, act: admin.act, debug: debugReport,
     /** The map this world is on (a saved world's own). */
     map: () => currentMap(),
     /** The players this world has ever known (a browser player from before accounts can be taken over by an account). */

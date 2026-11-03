@@ -222,24 +222,27 @@ export function waterFromOutlines(map: Pick<MapRecord, 'half' | 'origin' | 'scal
     }
   }
 
+  /** A square patch, or one number if it has no shore, channel, island or lake near it: then it is all land or all open water. */
+  function patch(x0: number, y0: number, step: number, nx: number, ny: number): Float32Array | number {
+    const w = nx * step, h = ny * step;
+    let busy = g.lakes.some((l) => l.x + l.r + REACH * 2 > x0 && l.x - l.r - REACH * 2 < x0 + w && l.y + l.r + REACH * 2 > y0 && l.y - l.r - REACH * 2 < y0 + h);
+    for (let j = cell(y0); j <= cell(y0 + h) && !busy; j++) for (let i = cell(x0); i <= cell(x0 + w) && !busy; i++) {
+      const b = g.near.get(j * 4096 + i);
+      if (b && (b.land.length || b.water.length || b.islands.length || b.ch.length)) busy = true;
+    }
+    if (!busy) {
+      const one = new Float32Array(1);
+      sample(x0 + w / 2, y0 + h / 2, 1, 1, 1, one);
+      return one[0];
+    }
+    const out = new Float32Array(nx * ny);
+    sample(x0, y0, step, nx, ny, out);
+    return out;
+  }
+
   return {
-    tile(tx, ty) {
-      const x0 = -half + tx * TILE * WATER_CELL, y0 = -half + ty * TILE * WATER_CELL, span = TILE * WATER_CELL;
-      // Nothing near the tile (no shore, channel, island or lake): it is all land or all open water.
-      let busy = g.lakes.some((l) => l.x + l.r + REACH * 2 > x0 && l.x - l.r - REACH * 2 < x0 + span && l.y + l.r + REACH * 2 > y0 && l.y - l.r - REACH * 2 < y0 + span);
-      for (let j = cell(y0); j <= cell(y0 + span) && !busy; j++) for (let i = cell(x0); i <= cell(x0 + span) && !busy; i++) {
-        const b = g.near.get(j * 4096 + i);
-        if (b && (b.land.length || b.water.length || b.islands.length || b.ch.length)) busy = true;
-      }
-      if (!busy) {
-        const one = new Float32Array(1);
-        sample(x0 + span / 2, y0 + span / 2, 1, 1, 1, one);
-        return one[0];
-      }
-      const out = new Float32Array(TILE * TILE);
-      sample(x0, y0, WATER_CELL, TILE, TILE, out);
-      return out;
-    },
+    patch,
+    tile: (tx, ty) => patch(-half + tx * TILE * WATER_CELL, -half + ty * TILE * WATER_CELL, WATER_CELL, TILE, TILE),
     grid(x0, y0, step, nx, ny) {
       const out = new Float32Array(nx * ny);
       sample(x0, y0, step, nx, ny, out);

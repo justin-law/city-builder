@@ -1,0 +1,270 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import WebSocket from 'ws';
+import { Energy } from '../server/energy';
+import { startFront, type Front } from '../server/front';
+import type { CellInfo, FromServer, ToServer } from '../src/online/protocol';
+import { routeEdit } from '../src/online/windowEdit';
+import { straight } from '../src/net/geometry';
+import { cell, cellId, cellToCell, cellToPlane, COLUMNS, PLANE, windowAt } from '../src/world/plane';
+
+/** No coast in the data: every cell comes out as land. It counts what it was asked. */
+const net = (hold?: Promise<void>) => {
+  const calls: string[] = [];
+  const f = (async (input: RequestInfo | URL) => {
+    const url = String(input);
+    calls.push(url);
+    if (hold) await hold;
+    if (/ne_10m/.test(url)) {
+      const ring = [[-180, -85], [180, -85], [180, 85], [-180, 85], [-180, -85]];
+      return new Response(JSON.stringify({ features: /lakes/.test(url) ? [] : [{ geometry: { type: 'Polygon', coordinates: [ring] } }] }));
+    }
+    return new Response(JSON.stringify({ elements: [] }));
+  }) as typeof fetch;
+  return { fetch: f, calls, sleep: async () => {} };
+};
+
+const dirs: string[] = [], fronts: Front[] = [];
+afterEach(async () => {
+  for (const f of fronts.splice(0)) await f.shutdown();
+  for (const d of dirs.splice(0)) fs.rmSync(d, { recursive: true, force: true });
+});
+
+/** A front with one empty cell in its registry, standing in for the first one (New York takes half a minute to build). */
+async function front(o: { hold?: Promise<void>; surveyCap?: number; maxAwake?: number } = {}) {
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'cells-'));
+  dirs.push(d);
+  process.env.WORLD_MAP = 'region';
+  const n = net(o.hold);
+  const f = await startFront({ port: 0, dataDir: d, energy: new Energy(true), shutdownMs: 15000, idleMs: 60_000, terrain: n, surveyCap: o.surveyCap, maxAwake: o.maxAwake });
+  delete process.env.WORLD_MAP;
+  fronts.push(f);
+  return { f, d, n };
+}
+
+/** The world line of a browser. */
+class Line {
+  got: FromServer[] = [];
+  ws: WebSocket;
+  private waits: { want: (m: FromServer) => boolean; resolve: (m: FromServer) => void }[] = [];
+  constructor(port: number, token: string) {
+    this.ws = new WebSocket(`ws://127.0.0.1:${port}/?world`);
+    this.ws.on('open', () => this.ws.send(JSON.stringify({ type: 'hello', token })));
+    this.ws.on('error', () => {});
+    this.ws.on('message', (data, binary) => {
+      if (binary) return;
+      const m = JSON.parse(String(data)) as FromServer;
+      this.got.push(m);
+      for (const w of [...this.waits]) if (w.want(m)) { this.waits.splice(this.waits.indexOf(w), 1); w.resolve(m); }
+    });
+  }
+  send(m: ToServer): void { this.ws.send(JSON.stringify(m)); }
+  wait(want: (m: FromServer) => boolean, fresh = false): Promise<FromServer> {
+    const had = fresh ? undefined : this.got.find(want);
+    if (had) return Promise.resolve(had);
+    return new Promise((resolve) => this.waits.push({ want, resolve }));
+  }
+  cell(id: string, state: CellInfo['state']) { return this.wait((m) => m.type === 'cell' && m.id === id && m.state === state) as Promise<CellInfo>; }
+  /** An edit in window metres, and what came of it. */
+  async edit(wx: number, wy: number, cmd: Extract<ToServer, { type: 'edit' }>['cmd']): Promise<{ ok: boolean; text: string }> {
+    const answer = this.wait((m) => m.type === 'result', true);
+    this.send({ type: 'edit', wx, wy, cmd });
+    return await answer as { ok: boolean; text: string };
+  }
+}
+async function player(f: Front): Promise<Line> {
+  const g = (await (await fetch(`http://127.0.0.1:${f.port}/api/guest`, { method: 'POST', body: '{}' })).json()) as { token: string };
+  const l = new Line(f.port, g.token);
+  await l.wait((m) => m.type === 'welcome');
+  return l;
+}
+/** A window lying across the border between two cells of a row, and a road across that border, in window metres. */
+function acrossBorder(row: number, col: number, len = 400) {
+  const a = cell(row, col), b = cell(row, col + 1), w = windowAt({ x: a.x + PLANE / 2, y: a.y }), bx = (a.x + PLANE / 2 - w.x) * w.k, by = (a.y - w.y) * w.k;
+  return { a, b, w, c: straight({ x: bx - len, y: by }, { x: bx + len, y: by }) };
+}
+const road = (c: ReturnType<typeof straight>) => ({ t: 'road' as const, c, type: 'street' as const, level: 0, bridge: 'auto' as const });
+const saved = (f: Front, id: string) => f.shards.get(id)!.call<{ segments?: number; world?: { segments: number } }>('state', []).then((s) => s.world?.segments ?? 0);
+
+describe('cutting an edit up by cell', () => {
+  it('cuts a road at a border, with the two ends at one point of the plane', () => {
+    const { a, b, w, c } = acrossBorder(0, 0), r = routeEdit(road(c), w, null);
+    if ('error' in r) throw new Error(r.error);
+    expect(r.atomic).toBe(true);
+    expect(r.edits.map((e) => cellId(e.cell))).toEqual([cellId(a), cellId(b)]);
+    const left = r.edits[0], right = r.edits[1];
+    expect(left.ends).toHaveLength(1);
+    expect(right.ends).toHaveLength(1);
+    expect(left.ends[0].x).toBeCloseTo(a.half, 3);
+    expect(right.ends[0].x).toBeCloseTo(-b.half, 3);
+    const q = cellToCell(left.ends[0], a, b);
+    expect(Math.hypot(q.x - right.ends[0].x, q.y - right.ends[0].y)).toBeLessThan(1e-3);
+    expect(Math.hypot(cellToPlane(a, left.ends[0]).x - cellToPlane(b, right.ends[0]).x, cellToPlane(a, left.ends[0]).y - cellToPlane(b, right.ends[0]).y)).toBeLessThan(1e-3);
+  });
+
+  it('leaves a road on one side of a border in one piece', () => {
+    const { w, c } = acrossBorder(0, 0), r = routeEdit(road(straight({ x: c.p0.x - 500, y: c.p0.y }, c.p0)), w, null);
+    if ('error' in r) throw new Error(r.error);
+    expect(r.atomic).toBe(false);
+    expect(r.edits).toHaveLength(1);
+    expect(r.edits[0].ends).toEqual([]);
+  });
+
+  it('goes across a border between rows, and round the antimeridian', () => {
+    const a = cell(0, 0), n = cell(1, 0), w = windowAt({ x: a.x, y: a.y + PLANE / 2 }), by = (a.y + PLANE / 2 - w.y) * w.k;
+    const r = routeEdit(road(straight({ x: 0, y: by - 400 }, { x: 0, y: by + 400 })), w, null);
+    if ('error' in r) throw new Error(r.error);
+    expect(r.edits.map((e) => cellId(e.cell))).toEqual([cellId(a), cellId(n)]);
+    const q = cellToCell(r.edits[0].ends[0], a, n);
+    expect(Math.hypot(q.x - r.edits[1].ends[0].x, q.y - r.edits[1].ends[0].y)).toBeLessThan(1e-3);
+    // Round the back of the Earth: the columns on either side of the join are next to each other.
+    const last = acrossBorder(0, COLUMNS - 1), rr = routeEdit(road(last.c), last.w, null);
+    if ('error' in rr) throw new Error(rr.error);
+    expect(rr.edits.map((e) => e.cell.col)).toEqual([COLUMNS - 1, 0]);
+  });
+
+  it('refuses a piece too short to build', () => {
+    const { w, c } = acrossBorder(0, 0, 3), r = routeEdit(road(straight({ x: c.p0.x - 500, y: c.p0.y }, c.p3)), w, null);
+    expect('error' in r && r.error).toMatch(/only just crosses/);
+  });
+
+  it('keeps a line, and anything else that goes across, on one side', () => {
+    const { w, c } = acrossBorder(0, 0);
+    expect('error' in routeEdit({ t: 'route', stops: [c.p0, c.p3] }, w, null)).toBe(true);
+  });
+
+  it('sends a brush\'s dabs each to its own cell', () => {
+    const { w, c } = acrossBorder(0, 0), r = routeEdit({ t: 'plants', kind: 'clear', r: 20, pts: [c.p0, c.p3] }, w, null);
+    if ('error' in r) throw new Error(r.error);
+    expect(r.edits).toHaveLength(2);
+    expect(r.atomic).toBe(false);
+  });
+});
+
+describe('cells on demand', () => {
+  it('goes from untouched to surveyed by being looked at, and built by the first edit', async () => {
+    const { f, d, n } = await front(), l = await player(f), { a, b, w, c } = acrossBorder(5, 5);
+    const ida = cellId(a), idb = cellId(b);
+    l.send({ type: 'cells', ids: [ida, idb] });
+    const sa = await l.cell(ida, 'surveyed'), sb = await l.cell(idb, 'surveyed');
+    expect(sa.water?.outlines).toBeTruthy();
+    expect(sb.water?.map.cell).toEqual({ row: 5, col: 6 });
+    // No world yet, and what was downloaded has gone.
+    expect(f.shards.has(ida)).toBe(false);
+    expect(fs.existsSync(path.join(d, 'cells', ida, 'terrain.json'))).toBe(true);
+    expect(fs.existsSync(path.join(d, 'terrain-cache', 'osm'))).toBe(false);
+    expect(n.calls.length).toBeGreaterThan(0);
+    // The first edit in it makes the world: only where it is.
+    const r = await l.edit(w.x, w.y, road(straight({ x: c.p0.x - 300, y: c.p0.y }, c.p0)));
+    expect(r.text).toMatch(/built/);
+    expect(r.ok).toBe(true);
+    expect(f.shards.has(ida)).toBe(true);
+    expect(f.shards.has(idb)).toBe(false);
+    expect(f.registry.get(ida)?.map.cell).toEqual({ row: 5, col: 5 });
+    expect(fs.existsSync(path.join(d, 'shards', ida, 'terrain.json'))).toBe(true);
+    expect(fs.existsSync(path.join(d, 'cells', ida, 'terrain.json'))).toBe(false);
+    await l.cell(ida, 'built');
+    l.ws.terminate();
+  }, 60000);
+
+  it('surveys one at a time, and refuses an edit on land not yet surveyed', async () => {
+    let let_go!: () => void;
+    const hold = new Promise<void>((r) => { let_go = r; });
+    const { f, n } = await front({ hold }), l = await player(f), { a, b, w, c } = acrossBorder(6, 6);
+    l.send({ type: 'cells', ids: [cellId(a), cellId(b)] });
+    await l.cell(cellId(a), 'surveying');
+    await l.cell(cellId(b), 'surveying');
+    expect(n.calls.length).toBe(1);
+    const no = await l.edit(w.x, w.y, road(c));
+    expect(no.ok).toBe(false);
+    expect(no.text).toMatch(/still being surveyed/);
+    let_go();
+    await l.cell(cellId(a), 'surveyed');
+    await l.cell(cellId(b), 'surveyed');
+    l.ws.terminate();
+  }, 60000);
+
+  it('gives up the oldest survey over the cap, but never what a neighbour left there', async () => {
+    const { f, d } = await front({ surveyCap: 1 }), l = await player(f), a = cell(7, 7), b = cell(7, 9);
+    fs.mkdirSync(path.join(d, 'cells', cellId(b)), { recursive: true });
+    fs.writeFileSync(path.join(d, 'cells', cellId(b), 'pieces.json'), '{}');
+    l.send({ type: 'cells', ids: [cellId(b)] });
+    await l.cell(cellId(b), 'surveyed');
+    l.send({ type: 'cells', ids: [cellId(a), cellId(b)] });
+    await l.wait((m) => m.type === 'cell' && m.id === cellId(a) && m.state === 'untouched');
+    expect(fs.existsSync(path.join(d, 'cells', cellId(a)))).toBe(false);
+    expect(fs.existsSync(path.join(d, 'cells', cellId(b), 'terrain.json'))).toBe(true);
+    l.ws.terminate();
+  }, 60000);
+
+  it('sleeps the cell looked at longest ago past the cap, keeping those with players', async () => {
+    const { f } = await front({ maxAwake: 2 }), l = await player(f);
+    const ids: string[] = [];
+    for (let k = 0; k < 3; k++) {
+      const c = cell(8, 20 + k * 3);
+      l.send({ type: 'cells', ids: [cellId(c)] });
+      await l.cell(cellId(c), 'surveyed');
+      const w = windowAt({ x: c.x, y: c.y });
+      expect((await l.edit(w.x, w.y, road(straight({ x: 0, y: 0 }, { x: 300, y: 0 })))).ok).toBe(true);
+      ids.push(cellId(c));
+      await new Promise((r) => setTimeout(r, 300));
+    }
+    const t = Date.now();
+    while (f.shards.get(ids[0])!.state !== 'asleep' && Date.now() - t < 20000) await new Promise((r) => setTimeout(r, 100));
+    expect(f.shards.get(ids[0])!.state).toBe('asleep');
+    expect(f.shards.get(ids[2])!.state).toBe('ready');
+    l.ws.terminate();
+  }, 90000);
+});
+
+describe('a road across a border', () => {
+  async function two() {
+    const { f, d } = await front(), l = await player(f), g = acrossBorder(9, 9), ida = cellId(g.a), idb = cellId(g.b);
+    l.send({ type: 'cells', ids: [ida, idb] });
+    await l.cell(ida, 'surveyed');
+    await l.cell(idb, 'surveyed');
+    return { f, d, l, ...g, ida, idb };
+  }
+
+  it('is built in both cells, each end marked as a border end, and paid for once', async () => {
+    const { f, d, l, w, c, ida, idb } = await two();
+    const r = await l.edit(w.x, w.y, road(c));
+    expect(r.ok).toBe(true);
+    expect(await saved(f, ida)).toBe(1);
+    expect(await saved(f, idb)).toBe(1);
+    await f.shards.get(ida)!.call('act', { act: 'save' });
+    await f.shards.get(idb)!.call('act', { act: 'save' });
+    const read = (id: string) => (JSON.parse(fs.readFileSync(path.join(d, 'shards', id, 'region.json'), 'utf8')) as { save: { net: { nodes: { border?: boolean; x: number }[] } } }).save.net.nodes;
+    expect(read(ida).filter((n) => n.border)).toHaveLength(1);
+    expect(read(idb).filter((n) => n.border)).toHaveLength(1);
+    l.ws.terminate();
+  }, 60000);
+
+  it('is taken back whole by one undo', async () => {
+    const { f, l, w, c, ida, idb } = await two();
+    expect((await l.edit(w.x, w.y, road(c))).ok).toBe(true);
+    const a = l.wait((m) => m.type === 'result', true);
+    l.send({ type: 'editUndo' });
+    expect(((await a) as { ok: boolean }).ok).toBe(true);
+    expect(await saved(f, ida)).toBe(0);
+    expect(await saved(f, idb)).toBe(0);
+    l.ws.terminate();
+  }, 60000);
+
+  it('is built in neither cell if one says no', async () => {
+    const { f, l, w, c, ida, idb } = await two();
+    // Someone else's road on the far side, right along where this one would go: that side refuses it.
+    const other = await player(f);
+    expect((await other.edit(w.x, w.y, road(straight({ x: c.p3.x - 300, y: c.p3.y }, { x: c.p3.x, y: c.p3.y })))).ok).toBe(true);
+    // (and a road of this player's on the near side, so that its cell is up and a piece there would show)
+    expect((await l.edit(w.x, w.y, road(straight({ x: c.p0.x, y: c.p0.y + 300 }, { x: c.p0.x + 300, y: c.p0.y + 300 })))).ok).toBe(true);
+    const before = [await saved(f, ida), await saved(f, idb)];
+    const r = await l.edit(w.x, w.y, road(c));
+    expect(r.ok).toBe(false);
+    expect(r.text).toMatch(/someone else/);
+    expect([await saved(f, ida), await saved(f, idb)]).toEqual(before);
+    l.ws.terminate(); other.ws.terminate();
+  }, 60000);
+});

@@ -76,6 +76,32 @@ export class ChunkLayer {
   budgetMs = Infinity;
   /** New chunks still to build (see budgetMs). */
   private later = new Set<number>();
+  /** The whole layer has just been shifted: the next update's contents are the same as what is drawn, with other numbers (see `shift`). */
+  private adopting = false;
+
+  /**
+   * The ground has been renumbered by this much, a whole number of chunks each way (the window on the plane has moved on:
+   * world/plane.ts). What is drawn is still right, so it isn't built again: every mesh just moves. The next `update`, which
+   * has the same contents at their new places, takes them as they are.
+   */
+  shift(dx: number, dy: number): void {
+    const di = Math.round(dx / CHUNK), dj = Math.round(dy / CHUNK), by = (k: number) => k - dj * 1024 - di, live = new Map<number, { sig: number; meshes: THREE.Mesh[] }>();
+    for (const [k, e] of this.live) {
+      live.set(by(k), e);
+      for (const m of e.meshes) {
+        for (const o of [m, m.userData.twin as THREE.Mesh | undefined]) {
+          if (!o) continue;
+          o.position.x -= dx;
+          o.position.z += dy;
+          o.updateMatrix();
+          o.matrixWorld.copy(o.matrix);
+        }
+      }
+    }
+    this.live = live;
+    this.later = new Set([...this.later].map(by));
+    this.adopting = true;
+  }
 
   /** Which way the sun's light travels (see shadows.ts): each shadow twin is culled by where its shadow falls. */
   private light = new THREE.Vector3(0, -1, 0);
@@ -173,6 +199,7 @@ export class ChunkLayer {
     for (const [key, old] of this.live) if (!parts.has(key)) { this.drop(old.meshes); this.live.delete(key); }
     for (const [key, part] of parts) {
       const old = this.live.get(key);
+      if (old && this.adopting) old.sig = part.sig;
       if (old && old.sig === part.sig) continue;
       if (this.range && !old) continue;
       if (old) this.drop(old.meshes);
@@ -181,6 +208,7 @@ export class ChunkLayer {
       this.build(key, part);
       rebuilt++;
     }
+    this.adopting = false;
     return rebuilt;
   }
 

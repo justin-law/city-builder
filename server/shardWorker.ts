@@ -8,7 +8,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { parentPort, workerData } from 'node:worker_threads';
+import type { V2 } from '../src/net/geometry';
+import type { Command } from '../src/online/commands';
 import type { FromServer } from '../src/online/protocol';
+import type { CellPieces } from '../src/world/nycPlane';
 import { registerWater } from '../src/world/maps';
 import type { OutlinesData } from '../src/world/outlines';
 import { terrainWater } from '../src/world/terrainMap';
@@ -27,12 +30,13 @@ for (const k of ['log', 'warn', 'error'] as const) {
 }
 
 const dir = path.dirname(path.resolve(dataDir, entry.save));
+const waiting = path.join(dataDir, 'cells', entry.id, 'pieces.json');
 fs.mkdirSync(dir, { recursive: true });
 // Before the save is read: a world can't load on a map whose water has no name yet.
 let first: FromServer | undefined;
 if (entry.terrain) {
   const { outlines, sea = true } = JSON.parse(fs.readFileSync(path.resolve(dataDir, entry.terrain), 'utf8')) as { outlines: OutlinesData; sea?: boolean };
-  const water = { map: { half: entry.map.half, origin: entry.map.origin, scale: entry.map.scale }, outlines, sea };
+  const water = { map: { half: entry.map.half, origin: entry.map.origin, scale: entry.map.scale, cell: entry.map.cell }, outlines, sea };
   registerWater(entry.map.water, () => terrainWater(water));
   first = { type: 'outlines', water: entry.map.water, ...water };
 }
@@ -70,6 +74,10 @@ function answer(what: string, arg: unknown): unknown {
     case 'saveFile': return host.saveFile();
     case 'debug': return host.debug();
     case 'health': return host.health();
+    case 'prepare': { const a = arg as { who: { id: string; guest: boolean; name: string }; cmd: Command; ends?: V2[] }; return host.prepare(a.who, a.cmd, a.ends); }
+    case 'commit': host.commit(); return true;
+    case 'abort': host.abort(); return true;
+    case 'undoEdit': return host.undoEdit(arg as string);
   }
   throw new Error(`No such call: ${what}`);
 }
@@ -114,5 +122,12 @@ port.on('message', (m: ToWorker) => {
       break;
   }
 });
+
+// What came out of a neighbour into this cell when it moved to the plane (planeMigration.ts): in once, then gone.
+if (fs.existsSync(waiting)) {
+  const n = host.adopt(JSON.parse(fs.readFileSync(waiting, 'utf8')) as CellPieces);
+  console.log(`Took in ${n} roads and buildings from a neighbour.`);
+  fs.rmSync(path.dirname(waiting), { recursive: true, force: true });
+}
 
 post({ t: 'ready', map: host.map(), players: host.players() });

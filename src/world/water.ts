@@ -27,6 +27,8 @@ export interface WaterSource {
   grid(x0: number, y0: number, step: number, nx: number, ny: number): Float32Array;
   /** Is a shore here the sea's (a beach, no woods) rather than a river's or a lake's? */
   beach(x: number, y: number): boolean;
+  /** Like `grid`, or one number when it is sure it is all alike (a window on several maps asks this: online/windowWater.ts). */
+  patch?(x0: number, y0: number, step: number, nx: number, ny: number): Float32Array | number;
 }
 
 /** River centreline control points: x, y, half width (it widens downstream). */
