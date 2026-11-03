@@ -31,7 +31,6 @@ fs.mkdirSync(dir, { recursive: true });
 // Before the save is read: a world can't load on a map whose water has no name yet.
 let first: FromServer | undefined;
 if (entry.terrain) {
-  // (only the water: a city's hills are not used yet, so its stamps stay in the file: see foundCity.ts)
   const { outlines, sea = true } = JSON.parse(fs.readFileSync(path.resolve(dataDir, entry.terrain), 'utf8')) as { outlines: OutlinesData; sea?: boolean };
   const water = { map: { half: entry.map.half, origin: entry.map.origin, scale: entry.map.scale }, outlines, sea };
   registerWater(entry.map.water, () => terrainWater(water));

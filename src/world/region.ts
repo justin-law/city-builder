@@ -8,6 +8,7 @@ import { deepLot, frontageOf, GAP_EDGE, widestFit } from './infill';
 import { DOWNTOWN, PLOT, Plots, splitAtPlotBorders } from './plots';
 import { setZone, zoneable } from './zoning';
 import { currentMap, mapId } from './maps';
+import { setHills } from './hills';
 import { fromLonLat, LAND, NYC_MANHATTAN_CROSSINGS, NYC_MANHATTAN_PIECES, nycSharedRoads } from './nyc';
 import { foliageStamps, setFoliage } from './foliage';
 import { buildManhattan, MANHATTAN_FULL } from './manhattan';
@@ -165,6 +166,7 @@ const STARTS: Record<string, (w: World) => void> = { region: (w) => buildRegion(
 export function buildStart(w: World): void {
   const start = STARTS[currentMap().shared];
   if (start) { start(w); return; }
+  setHills([]); // (water on flat land: see docs/TERRAIN_GEN.md)
   w.plots = new Plots();
   w.living.survey(new Map());
   w.commit();

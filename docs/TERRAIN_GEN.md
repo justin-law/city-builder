@@ -1,7 +1,7 @@
 # Terrain from real places
 
 `server/terrain/` turns a place on Earth into a map: water from OpenStreetMap, on flat land. It runs on demand for one grid
-cell at a time and keeps everything on disk. It is not hooked into founding a city yet. Real hills from elevation tiles
+cell at a time and keeps everything on disk. `scripts/add-city.mts` uses it to found a city. Real hills from elevation tiles
 are there behind `--hills`, off by default: they aren't ready for a whole cell (see "Hills" below).
 
 ```bash
@@ -108,15 +108,19 @@ The key is the cell, the scale, water or hills, and the generator's version: `r1
 the same entry, and a repeat touches no network. Two asking at once share one set of downloads. A water-only cell takes
 one Overpass query (4 to 23 MB) and no tiles; hills add around 130 tiles (about 12 MB).
 
-## Joining it to the shard host (not done yet)
+## Joined to the shard host
 
-1. **Water** reaches the browser as the `outlines` message before `welcome`. `OutlinesData` there omits `beach`, so every
-   shore counts as a beach; to keep riverbanks, send `sea` too and build it with `terrainWater` (`terrainMap.ts`).
-2. **Hills** don't go through `add-city`. `setMap` clears them and `buildStart` makes an empty world, which is all a water-only
-   city needs. With hills, a new city would need `setHills(stamps)` once on founding; the world's save and the `hills` message
-   carry them from then on. Adding hills to a city later would raise ground under what is built, and change what water it should have.
-3. **`outlines.exact`** is a new field in `outlines.ts` and has to survive there: it is plain data, so `OutlinesData` carries it.
-4. `src/world/grid.ts` must stay identical to the shard host's.
+1. **Water** reaches the browser as the `outlines` message before `welcome`, with `sea`, and both ends build it with
+   `terrainWater` (`terrainMap.ts`). `outlines.exact` is plain data, so it goes along.
+2. **A city's copy** is `shards/<id>/terrain.json` (`server/foundCity.ts`). A running server reads that, and never calls the
+   generator or needs the network, so a failed download can't stop it or touch another city.
+3. **Founding** makes the water again, not reusing a finished cell from the cache, so founding after a failed download
+   tries the download again. A cell that came out as land for want of Natural Earth is frozen that way once added: read the warning.
+4. **Hills are off.** `buildStart` calls `setHills([])`, and `addCity` refuses a city with stamps, as neighbours must be made
+   the same way. With hills, a new city would need `setHills(stamps)` once on founding; the world's save and the `hills`
+   message carry them from then on. Adding hills to a city later would raise ground under what is built, and change what
+   water it should have.
+5. `src/world/grid.ts` must stay identical to the shard host's.
 
 ## Hills
 

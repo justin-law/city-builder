@@ -102,7 +102,8 @@ export async function startFront(o: FrontOptions): Promise<Front> {
   const timers = [
     setInterval(() => accounts.forgetGuests(), 6 * 3600_000),
     setInterval(() => backups.take('daily'), 24 * 3600 * 1000),
-    setInterval(() => { for (const c of conns.values()) sendEnergy(c); }, 1000),
+    // (not while a city is loading: nothing may reach a browser before the city's own first messages)
+    setInterval(() => { for (const c of conns.values()) if (c.shard.state === 'ready') sendEnergy(c); }, 1000),
     // A quiet connection (a tab in the background) is kept open with a ping, or the host's proxy would drop it.
     setInterval(() => { for (const c of conns.values()) if (c.ws.readyState === c.ws.OPEN) c.ws.ping(); }, 25_000),
     // A player's line has caught up: their vehicles can go again.
