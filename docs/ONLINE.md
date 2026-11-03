@@ -44,7 +44,7 @@ a **shard**: a `worker_threads` thread (`server/shardWorker.ts`, managed by
 thread each because the map, the water and the terraforming are module globals.
 
 - **The registry**, `DATA_DIR/shards.json` (`server/registry.ts`): id, name, map
-  record, save path, and the file of water outlines for a generated map. Square maps in
+  record, save path, and the file of water for a generated map. Square maps in
   their own flat frames don't quite tile, so a seam overlaps a little at one end and leaves
   a wedge at the other. That much overlap is allowed (`seamTolerance`); more is refused.
   There is no no-build strip: players can build on those slivers, and sorting that out is
@@ -58,16 +58,17 @@ thread each because the map, the water and the terraforming are module globals.
   each is cut into as many equal columns of longitude as fit round the Earth at that
   latitude, up to 80 degrees. New York's middle is row 0, column 0. `nearestCell` gives the
   cell for a place; a city off the grid is refused, with the middle to use instead.
-- **Adding a city:** `node --import tsx scripts/add-city.mts city.json`, then restart.
-  A new city starts empty unless its map's `shared` names a start (`buildStart` in
-  `world/region.ts`).
-- **Files:** `shards/<id>/region.json` (the world), `backups/`, `moderation.json`
+- **Adding a city:** `node --import tsx scripts/add-city.mts --lat 37.77 --lon -122.42 --name "San Francisco"`,
+  then restart. That makes the water from the real place (`docs/TERRAIN_GEN.md`), or takes a `city.json` that holds
+  it. The water is kept in `shards/<id>/terrain.json` and never made again. A new city starts empty unless its map's
+  `shared` names a start (`buildStart` in `world/region.ts`). No hills yet: water only.
+- **Files:** `shards/<id>/region.json` (the world), `terrain.json`, `backups/`, `moderation.json`
   and `actions.log`. Reports and the action log are the city's; the bans (top-level
   `moderation.json`) and accounts (`accounts.json`, with its own `accounts-backups/`)
   are everyone's.
 - **Joining:** the page's `?shard=<id>` goes on the WebSocket (none: the first city).
   The front checks the token, then relays. A generated map's water comes first, as an
-  `outlines` message, because the browser can't play a map whose water it can't name.
+  `outlines` message with `sea` (so riverbanks don't become beaches), because the browser can't play a map whose water it can't name.
 - **Commands** are paid for at the front (`pay`): it takes the energy, and the city
   gives it back if the command fails or is undone.
 - **City Hall** is one city at a time (`/cityhall?shard=<id>`, with links between

@@ -1,0 +1,135 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import WebSocket from 'ws';
+import { Energy } from '../server/energy';
+import { addCity, foundCity, type CityFile } from '../server/foundCity';
+import { startFront } from '../server/front';
+import { Registry, savePath } from '../server/registry';
+import { encodePng } from '../server/terrain/png';
+import type { FromServer } from '../src/online/protocol';
+import { fromLocal, toLocal } from '../src/world/geo';
+import { nearestCell } from '../src/world/grid';
+import { setMap, registerWater, type MapRecord } from '../src/world/maps';
+import { hillStamps } from '../src/world/hills';
+import { terrainWater } from '../src/world/terrainMap';
+
+const dirs: string[] = [];
+const temp = () => { const d = fs.mkdtempSync(path.join(os.tmpdir(), 'found-')); dirs.push(d); return d; };
+afterEach(() => { for (const d of dirs.splice(0)) fs.rmSync(d, { recursive: true, force: true }); });
+
+/** A made city: the sea to the south, and a lake on the land to the north. */
+const c = nearestCell({ lat: 10, lon: 10 });
+const map: MapRecord = { id: 'earth_test', name: 'Test Bay', origin: { lat: c.lat, lon: c.lon }, onGlobe: true, scale: 1, half: 25000, downtown: { x: 0, y: 5000 }, rings: { core: 700, inner: 6000 }, water: 'terrain:test', shared: 'none', sea: 'none' };
+const ll = (x: number, y: number): [number, number] => { const p = fromLocal(map.origin, { x, y }); return [p.lon, p.lat]; };
+const outlines = {
+  land: [[ll(-25300, -1000), ll(25300, -1000), ll(25300, 25300), ll(-25300, 25300)]],
+  water: [[ll(-1000, 10000), ll(1000, 10000), ll(1000, 12000), ll(-1000, 12000)]],
+  islands: [], channels: [], exact: true as const,
+};
+const city = (over: Partial<CityFile> = {}): CityFile => ({ map, outlines, sea: true, stamps: [{ x: 0, y: 20000, r: 100, h: 20 }], report: { warnings: [] }, version: 2, ...over });
+
+describe('adding a city', () => {
+  it('keeps its whole terrain with the city, and takes a generated id', () => {
+    const d = temp(), r = new Registry(d);
+    r.add({ id: 'first', name: 'First', map: { ...map, id: 'first', origin: nearestCell({ lat: -30, lon: -30 }), water: 'x' }, save: savePath('first'), terrain: 'shards/first/terrain.json' });
+    const e = addCity(r, d, city());
+    expect(e.terrain).toBe('shards/earth_test/terrain.json');
+    const kept = JSON.parse(fs.readFileSync(path.join(d, e.terrain!), 'utf8')) as CityFile;
+    expect(kept.outlines).toEqual(outlines);
+    expect(kept.sea).toBe(true);
+    expect(kept.stamps).toHaveLength(1);
+    expect(new Registry(d).get('earth_test')?.map.water).toBe('terrain:test');
+  });
+
+  it('writes nothing for a city it refuses', () => {
+    const d = temp(), r = new Registry(d);
+    r.add({ id: 'first', name: 'First', map: { ...map, id: 'first', origin: nearestCell({ lat: -30, lon: -30 }), water: 'x' }, save: savePath('first'), terrain: 'shards/first/terrain.json' });
+    expect(() => addCity(r, d, city({ map: { ...map, origin: { lat: 10.01, lon: 10.01 } } }))).toThrow(/not on the grid/);
+    expect(fs.existsSync(path.join(d, 'shards/earth_test'))).toBe(false);
+    expect(r.get('earth_test')).toBeUndefined();
+  });
+
+  it('puts the first city first on a server not yet started', () => {
+    const d = temp(), r = new Registry(d);
+    addCity(r, d, city());
+    expect(r.list().map((e) => e.id)).toEqual(['nyc', 'earth_test']);
+  });
+});
+
+describe('the water of a generated city', () => {
+  const water = terrainWater({ map, outlines, sea: true });
+
+  it('is exact: no wobble, so neighbours draw the same shore', () => {
+    const shoreAt = (x: number) => { let y = -1400; const s = water.grid(x, y, 2, 1, 400); for (let k = 0; k < 400; k++) if (s[k] < 0) { y += k * 2; break; } return y; };
+    const line = (x: number) => toLocal(map.origin, { lon: ll(x, -1000)[0], lat: ll(x, -1000)[1] }).y;
+    for (const x of [-20000, -7000, 0, 3000, 19000]) expect(Math.abs(shoreAt(x) - line(x))).toBeLessThan(6);
+  });
+
+  it('has beaches on the sea, and banks on a lake, when it says it has a sea', () => {
+    expect(water.beach(0, -1000)).toBe(true);
+    expect(water.beach(0, 11000)).toBe(false);
+  });
+
+  it('has no beach at all when none of its water is sea', () => {
+    expect(terrainWater({ map, outlines, sea: false }).beach(0, -1000)).toBe(false);
+  });
+
+  it('goes through setMap without hills', () => {
+    registerWater(map.water, () => water);
+    setMap(map);
+    expect(hillStamps().length).toBe(0);
+  });
+});
+
+describe('founding a city from the real place', () => {
+  /** Flat ground at 100 m everywhere, and no water in the data. */
+  const net = () => {
+    const calls: string[] = [], rgb = new Uint8Array(256 * 256 * 3);
+    for (let i = 0; i < rgb.length; i += 3) { rgb[i] = 128; rgb[i + 1] = 100; }
+    const png = encodePng({ width: 256, height: 256, rgb });
+    const f = (async (input: RequestInfo | URL) => {
+      calls.push(String(input));
+      return /terrarium/.test(String(input)) ? new Response(png as BodyInit) : new Response(JSON.stringify({ elements: [] }));
+    }) as typeof fetch;
+    return { fetch: f, calls, sleep: async () => {} };
+  };
+
+  it('makes the water once, and the server starts from the city\'s own copy, with no generator and no hills', async () => {
+    const d = temp(), r = new Registry(d), n = net();
+    const e = await foundCity(r, d, { lat: 10, lon: 10, name: 'Founded' }, n);
+    expect(n.calls.length).toBeGreaterThan(0);
+    expect(e.id).toBe(`earth_r${c.row}_c${c.col}`);
+    expect(e.name).toBe('Founded');
+    expect((2 * e.map.half) / e.map.scale).toBe(50000);
+    const kept = JSON.parse(fs.readFileSync(path.join(d, e.terrain!), 'utf8')) as CityFile;
+    expect((kept.outlines as { exact: boolean }).exact).toBe(true);
+    expect(typeof kept.sea).toBe('boolean');
+    expect(Array.isArray(kept.stamps)).toBe(true);
+
+    // The cache gone, and no network this time: everything the city needs is its own.
+    fs.rmSync(path.join(d, 'terrain-cache'), { recursive: true, force: true });
+    const calls = n.calls.length;
+    const front = await startFront({ port: 0, dataDir: d, energy: new Energy(true), shutdownMs: 15000 });
+    const g = (await (await fetch(`http://127.0.0.1:${front.port}/api/guest`, { method: 'POST', body: '{}' })).json()) as { token: string };
+    const ws = new WebSocket(`ws://127.0.0.1:${front.port}/?shard=${e.id}`), got: FromServer[] = [];
+    ws.on('open', () => ws.send(JSON.stringify({ type: 'hello', token: g.token })));
+    await new Promise<void>((resolve) => ws.on('message', (data, binary) => {
+      if (binary) return;
+      const m = JSON.parse(String(data)) as FromServer;
+      got.push(m);
+      if (m.type === 'world') resolve();
+    }));
+    expect(got.slice(0, 2).map((m) => m.type)).toEqual(['outlines', 'welcome']);
+    const o = got[0] as Extract<FromServer, { type: 'outlines' }>;
+    expect(o.outlines).toEqual(kept.outlines);
+    expect(o.outlines.exact).toBe(true);
+    expect(o.sea).toBe(kept.sea);
+    expect(got.some((m) => m.type === 'hills')).toBe(false);
+    expect(n.calls.length).toBe(calls);
+    ws.terminate();
+    await front.shutdown();
+    expect((JSON.parse(fs.readFileSync(path.join(d, e.save), 'utf8')) as { save: { world: { hills?: unknown[] } } }).save.world.hills ?? []).toEqual([]);
+  }, 60000);
+});

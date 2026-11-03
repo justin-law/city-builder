@@ -52,7 +52,8 @@ export type FromServer =
    * A generated map's water, before the welcome: a record naming water this build has no name for can't be played
    * until the browser has it (world/maps.ts). Not sent for the maps every build carries.
    */
-  | { type: 'outlines'; water: string; map: Pick<MapRecord, 'half' | 'origin' | 'scale'>; outlines: OutlinesData }
+  | { type: 'outlines'; water: string; map: Pick<MapRecord, 'half' | 'origin' | 'scale'>; outlines: OutlinesData;
+      /** Is any of it the sea (whose shores are beaches)? Without this, every riverbank and lake shore would be a beach. */ sea: boolean }
   /** The city asked for (?shard=) isn't on this server. */
   | { type: 'nocity' }
   /** Banned from the shared world by City Hall. */

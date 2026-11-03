@@ -10,7 +10,8 @@ import path from 'node:path';
 import { parentPort, workerData } from 'node:worker_threads';
 import type { FromServer } from '../src/online/protocol';
 import { registerWater } from '../src/world/maps';
-import { waterFromOutlines, type OutlinesData } from '../src/world/outlines';
+import type { OutlinesData } from '../src/world/outlines';
+import { terrainWater } from '../src/world/terrainMap';
 import { Moderation } from './moderation';
 import type { FromWorker, ToWorker, WorkerStart } from './shardProtocol';
 import { createWorldHost, type PlayerSocket } from './worldHost';
@@ -29,10 +30,12 @@ const dir = path.dirname(path.resolve(dataDir, entry.save));
 fs.mkdirSync(dir, { recursive: true });
 // Before the save is read: a world can't load on a map whose water has no name yet.
 let first: FromServer | undefined;
-if (entry.outlines) {
-  const outlines = JSON.parse(fs.readFileSync(path.resolve(dataDir, entry.outlines), 'utf8')) as OutlinesData;
-  registerWater(entry.map.water, () => waterFromOutlines(entry.map, outlines));
-  first = { type: 'outlines', water: entry.map.water, map: { half: entry.map.half, origin: entry.map.origin, scale: entry.map.scale }, outlines };
+if (entry.terrain) {
+  // (only the water: a city's hills are not used yet, so its stamps stay in the file: see foundCity.ts)
+  const { outlines, sea = true } = JSON.parse(fs.readFileSync(path.resolve(dataDir, entry.terrain), 'utf8')) as { outlines: OutlinesData; sea?: boolean };
+  const water = { map: { half: entry.map.half, origin: entry.map.origin, scale: entry.map.scale }, outlines, sea };
+  registerWater(entry.map.water, () => terrainWater(water));
+  first = { type: 'outlines', water: entry.map.water, ...water };
 }
 
 const host = createWorldHost({

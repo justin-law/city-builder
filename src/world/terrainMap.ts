@@ -1,6 +1,6 @@
 import type { HillStamp } from './hills';
 import { registerWater, type MapRecord } from './maps';
-import { waterFromOutlines, type LonLatRing, type Outlines } from './outlines';
+import { waterFromOutlines, type LonLatRing, type Outlines, type OutlinesData } from './outlines';
 import { COARSE, type WaterSource } from './water';
 
 /**
@@ -56,11 +56,14 @@ export function isGeneratedTerrain(v: unknown): v is GeneratedTerrain {
     && Array.isArray(t.stamps);
 }
 
+/** As much of a map as its water takes: what the server sends a browser (protocol.ts, `outlines`). */
+export interface TerrainWater { map: Pick<MapRecord, 'half' | 'origin' | 'scale'>; outlines: OutlinesData; sea: boolean }
+
 /**
  * Is a shore here the sea's? Worked out once from the land's outlines alone, on the coarse grid: within reach of the
  * sea's shore, or in the sea. A lake or a river inland has no effect on it.
  */
-function beachOf(t: GeneratedTerrain): Outlines['beach'] {
+function beachOf(t: TerrainWater): Outlines['beach'] {
   if (!t.sea) return () => false;
   let grid: Float32Array | null = null;
   const half = t.map.half, n = Math.ceil((half * 2) / COARSE) + 1;
@@ -72,7 +75,7 @@ function beachOf(t: GeneratedTerrain): Outlines['beach'] {
 }
 
 /** This terrain's water as a source (worked out once, here: keep what comes back). */
-export const terrainWater = (t: GeneratedTerrain): WaterSource => waterFromOutlines(t.map, { ...t.outlines, beach: beachOf(t) });
+export const terrainWater = (t: TerrainWater): WaterSource => waterFromOutlines(t.map, { ...t.outlines, beach: beachOf(t) });
 
 /** Tell this build about a generated map's water, so its record can be played. Its stamps go in with the world: setHills. */
 export function registerTerrain(t: GeneratedTerrain): void {

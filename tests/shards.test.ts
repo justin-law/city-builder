@@ -23,9 +23,9 @@ const A = map('aville', 10, 10), B = map('bburg', -20, 40);
 function seed(dir: string): void {
   const r = new Registry(dir);
   for (const m of [A, B]) {
-    const e: ShardEntry = { id: m.id, name: m.name, map: m, save: savePath(m.id), outlines: `shards/${m.id}/outlines.json` };
+    const e: ShardEntry = { id: m.id, name: m.name, map: m, save: savePath(m.id), terrain: `shards/${m.id}/terrain.json` };
     fs.mkdirSync(path.join(dir, 'shards', m.id), { recursive: true });
-    fs.writeFileSync(path.join(dir, e.outlines!), JSON.stringify(land(m)));
+    fs.writeFileSync(path.join(dir, e.terrain!), JSON.stringify({ map: m, outlines: land(m), sea: false, stamps: [{ x: 100, y: 100, r: 100, h: 20 }] }));
     r.add(e);
   }
 }
@@ -112,6 +112,8 @@ describe('the shard host', () => {
     const o = b.got[0] as Extract<FromServer, { type: 'outlines' }>;
     expect(o.water).toBe('bburg-water');
     expect(o.outlines).toEqual(land(B));
+    expect(o.sea).toBe(false);
+    expect(o).not.toHaveProperty('stamps');
     expect(o.map.half).toBe(B.half);
   }, 20000);
 
@@ -232,6 +234,9 @@ describe('stopping and starting again', () => {
     const segs = (id: string) => (JSON.parse(fs.readFileSync(path.join(dir, savePath(id)), 'utf8')) as { save: { map: string; net: { segs: unknown[] } } }).save;
     expect(segs('aville').map).toBe('aville');
     expect(segs('aville').net.segs.length).toBeGreaterThan(0);
+    // Water only, for now: a city's stamps stay in its file, and never reach the world.
+    expect((JSON.parse(fs.readFileSync(path.join(dir, savePath('aville')), 'utf8')) as { save: { world: { hills?: unknown[] } } }).save.world.hills ?? []).toEqual([]);
+    expect(a.got.some((m) => m.type === 'hills')).toBe(false);
     expect(segs('bburg').net.segs.length).toBeGreaterThan(0);
 
     // The accounts were kept at the front, and the water is there again for a saved world's map.

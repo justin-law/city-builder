@@ -22,8 +22,8 @@ export interface ShardEntry {
   map: MapRecord;
   /** The world's save file, relative to DATA_DIR. */
   save: string;
-  /** Its water, if generated (world/outlines.ts): a JSON file of outlines, relative to DATA_DIR. */
-  outlines?: string;
+  /** Its water, if generated: a JSON file holding its outlines and whether any of it is sea (see foundCity.ts), relative to DATA_DIR. */
+  terrain?: string;
 }
 
 export const REGISTRY_FILE = 'shards.json';
@@ -31,8 +31,8 @@ export const REGISTRY_FILE = 'shards.json';
 export const CELL_SCALE = 1;
 /** And so every city's half width, in the map's metres. */
 export const CELL_HALF = (CELL / 2) * CELL_SCALE;
-/** (Ids become folder names and URL parameters.) */
-const ID = /^[a-z0-9][a-z0-9-]{0,31}$/;
+/** (Ids become folder names and URL parameters. A generated city's is like earth_r-3_c120.) */
+const ID = /^[a-z0-9][a-z0-9_-]{0,31}$/;
 
 /** Where a new shard's save file goes. */
 export const savePath = (id: string): string => `shards/${id}/region.json`;
@@ -129,10 +129,10 @@ export class Registry {
 
   /** Why this city can't join the registry, or null. */
   problem(e: ShardEntry): string | null {
-    if (!ID.test(e.id)) return `A city's id is lower-case letters, digits and hyphens (not "${e.id}").`;
+    if (!ID.test(e.id)) return `A city's id is lower-case letters, digits, hyphens and underscores (not "${e.id}").`;
     if (this.get(e.id)) return `There is a city called ${e.id} already.`;
-    // (Water from an outlines file is registered only in the shard's own thread: here there is only the rest to check.)
-    if (!isMapRecord(e.outlines ? { ...e.map, water: 'region' } : e.map)) return `The map of ${e.id} is not one this build can play.`;
+    // (Generated water is registered only in the shard's own thread: here there is only the rest to check.)
+    if (!isMapRecord(e.terrain ? { ...e.map, water: 'region' } : e.map)) return `The map of ${e.id} is not one this build can play.`;
     if (!e.map.onGlobe) return null;
     // (New York's world is still 40 km of map at 0.8 until it is moved to the Earth's own scale: see docs/NYC_SCALE_MIGRATION.md)
     const sized = (e.map.scale === CELL_SCALE && e.map.half === CELL_HALF) || (e.map.id === 'nyc' && e.map.scale === MAPS.nyc.scale && e.map.half === MAPS.nyc.half);

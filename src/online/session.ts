@@ -10,7 +10,7 @@ import type { View } from '../render/view';
 import type { Hud } from '../ui/hud';
 import { Plots } from '../world/plots';
 import { registerWater, setMap } from '../world/maps';
-import { waterFromOutlines } from '../world/outlines';
+import { terrainWater } from '../world/terrainMap';
 import { applyNetDelta, netCheck } from './interest';
 import { addStamp, setTerrain } from '../world/water';
 import type { World } from '../world/world';
@@ -127,7 +127,7 @@ export async function joinRegion(g: Game): Promise<void> {
     const onMessage = (m: FromServer) => {
       if (shell?.handle(m)) return;
       if (m.type === 'outlines') {
-        registerWater(m.water, () => waterFromOutlines(m.map, m.outlines));
+        registerWater(m.water, () => terrainWater(m));
       } else if (m.type === 'nocity') {
         conn.close();
         g.bootBody.innerHTML = '<div class="loading">There is no such city on this server.</div><p class="tag"><a href="/">Back to the first city</a></p>';

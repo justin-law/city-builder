@@ -16,7 +16,7 @@ const raw = (id: string, lat: number, lon: number, half = 25000, scale = 1): Map
 /** A city in the cell this place falls in. */
 const map = (id: string, lat: number, lon: number): MapRecord => { const c = nearestCell({ lat, lon }); return raw(id, c.lat, c.lon); };
 const inCell = (id: string, row: number, col: number): MapRecord => { const c = cell(row, col); return raw(id, c.lat, c.lon); };
-const entry = (m: MapRecord): ShardEntry => ({ id: m.id, name: m.name, map: m, save: savePath(m.id), outlines: `shards/${m.id}/outlines.json` });
+const entry = (m: MapRecord): ShardEntry => ({ id: m.id, name: m.name, map: m, save: savePath(m.id), terrain: `shards/${m.id}/terrain.json` });
 /** Rows across the whole grid, north and south. */
 const ROWS = [0, 1, -1, 30, -30, 60, ROW_MAX, -90, -150, -250, ROW_MIN];
 
