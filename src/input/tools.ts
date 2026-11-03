@@ -938,7 +938,7 @@ export class Tools {
 
   /** The draft's words about its junctions: "Crosses a street: overpass + 4 ramps". */
   private rampsLine(r: AlongResult): string {
-    const what = (j: Junction) => (j.kind === 'end' ? `ends on ${junctionName(j)}` : `crosses ${junctionName(j)}`);
+    const what = (j: Junction) => (j.kind === 'end' ? `ends on ${junctionName(j)}` : j.kind === 'tee' ? 'ends at a highway' : `crosses ${junctionName(j)}`);
     // (one crossing in words; several counted, as a long highway over a grid crosses a dozen)
     const n = (k: number) => `${k} crossing${k > 1 ? 's' : ''}`;
     const parts = [
