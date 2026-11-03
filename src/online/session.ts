@@ -49,6 +49,8 @@ export interface Game {
   quietly(apply: () => void): void;
   /** These buildings only came into view, or left it, with the next change: no scaffolding or dust for them. */
   streamed(arrived: Set<number>, left: Set<number>): void;
+  /** Is the player looking at something else (the globe), so that the city need not be sent? */
+  away?(): boolean;
 }
 
 const stored = (k: string) => { try { return localStorage.getItem(k); } catch { return null; } };
@@ -102,6 +104,11 @@ function signIn(g: Game, api: string): Promise<string> {
   });
 }
 
+/** The server also serves the game, so by default it is wherever this page came from (in development: port 8787). */
+export const serverUrl = (params: URLSearchParams): string => params.get('server') ?? (location.port === '5181' ? `ws://${location.hostname}:8787` : `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}`);
+/** Where that server answers HTTP. */
+export const apiOf = (url: string): string => url.replace(/^ws/, 'http').replace(/\/$/, '');
+
 /**
  * Online play: the world lives on a server. This browser draws what the server
  * sends and turns the player's clicks into commands for it; it runs no
@@ -109,9 +116,8 @@ function signIn(g: Game, api: string): Promise<string> {
  */
 export async function joinRegion(g: Game): Promise<void> {
   const { world, view, hud, tools, signals } = g;
-  // The server also serves the game, so by default it is wherever this page came from (in development: port 8787).
-  const url = g.params.get('server') ?? (location.port === '5181' ? `ws://${location.hostname}:8787` : `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}`);
-  const api = url.replace(/^ws/, 'http').replace(/\/$/, '');
+  const url = serverUrl(g.params);
+  const api = apiOf(url);
   const token = stored(TOKEN) ?? await signIn(g, api);
   g.bootBody.innerHTML = '<div class="loading">Joining the region…</div><div class="bar"><i></i></div>';
   const fleets = g.fleets.map(() => new Fleet());
@@ -328,7 +334,7 @@ export async function joinRegion(g: Game): Promise<void> {
     // Tell the server what we are looking at, so it only sends the vehicles here. A tab in the background is
     // looking at nothing: it says so, and the server stops streaming to it (bytes sent are what the server costs).
     const nowhere = { x0: NaN, x1: NaN, y0: NaN, y1: NaN };
-    const look = () => conn.send({ type: 'view', ...(document.hidden ? nowhere : view.groundBounds()) });
+    const look = () => conn.send({ type: 'view', ...(document.hidden || g.away?.() ? nowhere : view.groundBounds()) });
     setInterval(look, 400);
     document.addEventListener('visibilitychange', look);
   });

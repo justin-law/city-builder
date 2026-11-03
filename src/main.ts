@@ -59,9 +59,12 @@ import { FirstSteps } from './ui/firstSteps';
 import { buildOldCity } from './world/oldCity';
 import { addMissingServices, buildNYC, buildRegion, DOWNTOWN, DOWNTOWN_DESIGN, rebuildDowntown, restoreFirstManhattan } from './world/region';
 import { currentMap, mapId, setMap } from './world/maps';
+import { fromLocal } from './world/geo';
+import { cityHref, type GlobeCity } from './globe/cityIndex';
+import type { GlobeHooks, GlobeScreen } from './globe/globeScreen';
 import { buildPlotOverlay } from './render/plotMesh';
 import { buildPollutionOverlay } from './render/pollutionMesh';
-import { joinRegion } from './online/session';
+import { apiOf, joinRegion, serverUrl } from './online/session';
 import { spotFromUrl } from './ui/sharedShell';
 import './shared.css';
 import { Career } from './world/career';
@@ -867,6 +870,38 @@ if (ADVANCED && !slot && !params.has('mode') && !params.has('blank')) {
   const choice = await mainMenu();
   if (choice.slot) slot = choice.slot; else { mode = choice.mode ?? 'sandbox'; scenario = choice.scenario ?? null; onNewYork = choice.map === 'nyc'; }
 }
+// ---- the globe (src/globe): loaded only when it is asked for. ?globe opens the page on the Earth: pick a city, and the
+// camera flies there, then the existing way in below connects to it. The map, the water and the world are this page's
+// for good (a city per page), so from the street the way to another city is to reload: ?shard=<id>&globe=land goes on
+// from the same flight. Once the page is in a city ?globe no longer opens the Earth, so a refresh stays where it is.
+let globe: GlobeScreen | null = null;
+const globeHooks = (): GlobeHooks => ({
+  street: { get zoom() { return view.zoom; }, set zoom(z) { view.zoom = z; }, updateCamera: () => view.updateCamera(), invalidate: () => view.invalidate() },
+  whereAmI: () => { const m = currentMap(); return m.onGlobe ? { at: fromLocal(m.origin, view.target, m.scale), id: params.get('shard') ?? m.id } : null; },
+  goTo: (city) => {
+    window.addEventListener('pageshow', (e) => { if (e.persisted) location.reload(); }); // (the browser's Back, to a page left hovering over a city)
+    location.assign(cityHref(location.href, city.id));
+  },
+  api: apiOf(serverUrl(params)),
+});
+const openGlobe = async () => {
+  globe ??= new (await import('./globe/globeScreen')).GlobeScreen(globeHooks());
+  await globe.open();
+};
+let landing: GlobeCity | null = null;
+const arriving = params.get('globe') === 'land' ? params.get('shard') : null;
+if (mode === 'online' && params.has('globe') && (arriving || !params.has('shard'))) {
+  globe = new (await import('./globe/globeScreen')).GlobeScreen(globeHooks());
+  landing = arriving ? await globe.arriveAtBoot(arriving) : await globe.chooseAtBoot();
+  if (landing) params.set('shard', landing.id);
+}
+if (params.has('globe') && (arriving || landing)) {
+  // (what a refresh comes back to: this city, with no flight)
+  const u = new URL(location.href);
+  u.searchParams.set('shard', params.get('shard')!);
+  u.searchParams.set('globe', '');
+  try { window.history.replaceState(null, '', u); } catch { /* (a sandboxed page) */ }
+}
 await showLoading(mode === 'online' ? 'Joining the region…' : slot ? 'Loading your city…' : onNewYork && playsOnNewYork(mode, scenario) ? 'Building Manhattan street by street… (half a minute or more)' : mode === 'blank' ? 'Clearing the land…' : 'Building the city…');
 if (mode === 'online') {
   online = true;
@@ -884,6 +919,7 @@ if (mode === 'online') {
     },
     quietly: (apply) => { restoring = true; apply(); restoring = false; }, // no demolition dust for the city appearing
     streamed: (arrived, left) => { streamedIn = arrived; streamedOut = left; },
+    away: () => booted && !!globe?.covering,
   });
 }
 else if (slot) {
@@ -945,6 +981,7 @@ if (camKey) {
   setInterval(remember, 2000);
   window.addEventListener('pagehide', remember);
 }
+if (landing) { view.target = { ...DOWNTOWN }; view.zoom = 330; } // (came down from the globe: to the middle of the city, not where this browser last was)
 // What a refresh of this tab goes back to (see refreshedInto). Playing alone, the city itself is kept in the
 // 'resume' slot: every half minute it has changed, and as the page is hidden or closed.
 try { sessionStorage.setItem(RESUME_KEY, JSON.stringify({ mode })); } catch { /* storage off: a refresh shows the menu */ }
@@ -1103,6 +1140,8 @@ function slowFrameMs(): number {
 const sunAt = new THREE.Vector3();
 let carsAt = 0;
 function frame(now: number) {
+  // (the globe covers the screen: nothing of the city is worked out or drawn until it has gone)
+  if (globe?.covering) { last = now; requestAnimationFrame(frame); return; }
   const t0 = performance.now();
   tools.update(now - last);
   const fading = fadeMute(now - last), turning = view.animate(now - last) || fading, dt = now - last;
@@ -1167,4 +1206,12 @@ function frame(now: number) {
 }
 requestAnimationFrame(frame);
 
-Object.assign(window, { game: { world, view, terrainChanged, tools, cars, buses, trucks, water, waterMesh, hillMesh, drawPlots, drawZones, rebuilt, roads, lots, worker, hud, signals, trees, demolitions, constructions, minimap, daylight, streetlights, life, freight } });
+// The way out to the globe from the shared world's map controls (and, on a ?globe page, by zooming out past the furthest zoom).
+if (sharedWorld) {
+  document.querySelector('#sw .sw-controls')?.insertAdjacentHTML('beforeend', '<button type="button" class="sw-globe" title="The globe: see the world"><svg viewBox="0 0 24 24" class="line"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 2.6 4 5.6 4 9s-1 6.4-4 9c-3-2.6-4-5.6-4-9s1-6.4 4-9z"/></svg></button>');
+  document.querySelector('#sw .sw-globe')?.addEventListener('click', () => void openGlobe());
+  if (params.has('globe')) view.onPullOut = () => void openGlobe();
+}
+if (landing && globe) void globe.land();
+
+Object.assign(window, { game: { world, view, terrainChanged, tools, cars, buses, trucks, water, waterMesh, hillMesh, drawPlots, drawZones, rebuilt, roads, lots, worker, hud, signals, trees, demolitions, constructions, minimap, daylight, streetlights, life, freight, globe: () => globe } });

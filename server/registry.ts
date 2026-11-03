@@ -166,7 +166,10 @@ export class Registry {
 
   /** The cities on the globe, for the globe view. */
   cities(): { id: string; name: string; lon: number; lat: number }[] {
-    return this.entries.filter((e) => e.map.onGlobe).map((e) => ({ id: e.id, name: e.name, lon: e.map.origin.lon, lat: e.map.origin.lat }));
+    return this.entries.filter((e) => e.map.onGlobe).map((e) => {
+      const at = fromLocal(e.map.origin, e.map.downtown, e.map.scale);
+      return { id: e.id, name: e.name, lon: at.lon, lat: at.lat };
+    });
   }
 
   private write(): void {

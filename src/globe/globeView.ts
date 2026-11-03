@@ -1,0 +1,349 @@
+import * as THREE from 'three';
+import type { LatLon } from '../world/geo';
+import type { GlobeCity } from './cityIndex';
+import earth2048 from './earth-2048.jpg';
+import earth4096 from './earth-4096.jpg';
+import { DOT_PX, fitAlt, flyMs, flyPose, fromSphere, onNearSide, pickTarget, radPerPixel, toSphere, type Pose, type Target, type Vec3 } from './globeMath';
+
+const FOV = 40;
+/** The lowest the player can take the camera, in Earth radii (the picture is too soft below this). */
+const MIN_ALT = 0.22;
+/** Only this many names, the biggest places first: each is a page element moved every frame. */
+const MAX_LABELS = 12;
+const STARS = 280;
+const COARSE = () => matchMedia('(pointer: coarse)').matches;
+
+const EARTH_VERT = /* glsl */ `
+  varying vec2 vUv; varying float vFace;
+  void main() {
+    vUv = uv;
+    vec4 mv = modelViewMatrix * vec4(position, 1.0);
+    vFace = dot(normalize(normalMatrix * normal), normalize(-mv.xyz));
+    gl_Position = projectionMatrix * mv;
+  }`;
+// (the picture's colours go to the screen as they are: no colour-space sums for a plain picture)
+const EARTH_FRAG = /* glsl */ `
+  uniform sampler2D tMap; varying vec2 vUv; varying float vFace;
+  void main() {
+    float rim = 1.0 - clamp(vFace, 0.0, 1.0), rim3 = rim * rim * rim;
+    vec3 c = texture2D(tMap, vUv).rgb * (1.06 - 0.3 * rim3);
+    gl_FragColor = vec4(mix(c, vec3(0.45, 0.68, 0.98), rim3 * 0.55), 1.0);
+  }`;
+const GLOW_VERT = /* glsl */ `
+  varying float vFace;
+  void main() {
+    vec4 mv = modelViewMatrix * vec4(position, 1.0);
+    vFace = dot(normalize(normalMatrix * normal), normalize(mv.xyz));
+    gl_Position = projectionMatrix * mv;
+  }`;
+const GLOW_FRAG = /* glsl */ `
+  varying float vFace;
+  void main() { float a = clamp(vFace / 0.42, 0.0, 1.0); gl_FragColor = vec4(0.42, 0.66, 1.0, a * a * a * 0.75); }`;
+// Dots and stars in one draw: a dot has a white rim (aRim 1), a star is a soft speck.
+const DOT_VERT = /* glsl */ `
+  attribute float aSize; attribute vec3 aColor; attribute float aRim;
+  uniform float uDpr; varying vec3 vColor; varying float vRim;
+  void main() {
+    vColor = aColor; vRim = aRim; gl_PointSize = aSize * uDpr;
+    vec4 mv = modelViewMatrix * vec4(position, 1.0);
+    // (a dot is flat and the ground is round: off the middle of the view, the ground would cut it. Drawn a little nearer along its own line of sight, it stays where it is on screen.)
+    if (aRim > 0.5) mv.xyz += normalize(-mv.xyz) * 0.06;
+    gl_Position = projectionMatrix * mv;
+  }`;
+const DOT_FRAG = /* glsl */ `
+  varying vec3 vColor; varying float vRim;
+  void main() {
+    float d = length(gl_PointCoord - 0.5) * 2.0;
+    if (d > 1.0) discard;
+    vec3 c = mix(vColor, vec3(1.0), vRim * smoothstep(0.58, 0.72, d));
+    gl_FragColor = vec4(c, mix(1.0 - d * d, 1.0, vRim) * smoothstep(1.0, 0.86, d));
+  }`;
+
+export interface GlobeOptions {
+  cities: GlobeCity[];
+  /** Which dot is the city being played (drawn in its own colour). */
+  current?: string;
+  /** Where to look first, and from how high (default: the whole Earth). */
+  center: LatLon;
+  alt?: number;
+  /** A dot was tapped. */
+  onPick?: (c: GlobeCity) => void;
+}
+
+/**
+ * The Earth: a textured sphere with its own renderer, scene and perspective camera, nothing shared with the city's
+ * View. It draws only when something moves (kick): at rest it costs nothing, and dispose() gives back all its GPU memory.
+ */
+export class GlobeView {
+  readonly renderer: THREE.WebGLRenderer;
+  /** The picture has arrived. */
+  readonly ready: Promise<void>;
+  /** The whole Earth in view, for this screen's shape. */
+  overview = 2;
+  /** Frames drawn, and how long the sums and draw calls took on the main thread (ms): for measuring. */
+  stats = { frames: 0, ms: 0, calls: 0, triangles: 0 };
+  /** Stop answering drags and taps (during a flight). */
+  locked = false;
+
+  private scene = new THREE.Scene();
+  private camera = new THREE.PerspectiveCamera(FOV, 1, 0.02, 200);
+  private pose: Pose;
+  private dpr: number;
+  private tex: THREE.Texture | null = null;
+  private disposables: { dispose(): void }[] = [];
+  private labels: { el: HTMLButtonElement; w: number; city: GlobeCity; dir: Vec3; shown: boolean }[] = [];
+  private layer = document.createElement('div');
+  private targets: (Target | null)[] = [];
+  private w = 1;
+  private h = 1;
+  private dead = false;
+  private scheduled = false;
+  private flight: { from: Pose; to: Pose; t0: number; ms: number; done: () => void } | null = null;
+  private pointers = new Map<number, { x: number; y: number }>();
+  private press: { x: number; y: number; t: number; moved: boolean; touch: boolean } | null = null;
+  private pinch = 0;
+  /** How the Earth is still turning after a flick (radians of latitude and longitude a millisecond). */
+  private spin = { lat: 0, lon: 0, at: 0 };
+  private resizer: ResizeObserver;
+
+  constructor(private host: HTMLElement, private o: GlobeOptions) {
+    const coarse = COARSE();
+    // At most twice the screen's size, one and a half on a phone; edges smoothed by the hardware only on a big screen.
+    this.dpr = Math.min(window.devicePixelRatio || 1, coarse ? 1.5 : 2);
+    this.renderer = new THREE.WebGLRenderer({ antialias: !coarse, powerPreference: 'high-performance' });
+    this.renderer.debug.checkShaderErrors = import.meta.env.DEV;
+    this.renderer.setPixelRatio(this.dpr);
+    this.renderer.setClearColor('#050a18');
+    const canvas = this.renderer.domElement;
+    canvas.className = 'gl-canvas';
+    host.appendChild(canvas);
+    this.layer.className = 'gl-labels';
+    host.appendChild(this.layer);
+    this.pose = { dir: toSphere(o.center), alt: o.alt ?? 2 };
+
+    // Earth: 64 x 32 is round enough at this size (2 triangles a square: 4,000 in all).
+    const uniforms = { tMap: { value: null as THREE.Texture | null } };
+    const sphere = new THREE.SphereGeometry(1, 64, 32), mat = new THREE.ShaderMaterial({ uniforms, vertexShader: EARTH_VERT, fragmentShader: EARTH_FRAG });
+    this.scene.add(new THREE.Mesh(sphere, mat));
+    const big = !coarse && this.renderer.capabilities.maxTextureSize >= 4096;
+    this.ready = new THREE.TextureLoader().loadAsync(big ? earth4096 : earth2048).then((t) => {
+      if (this.dead) { t.dispose(); return; }
+      t.anisotropy = Math.min(4, this.renderer.capabilities.getMaxAnisotropy());
+      this.tex = t;
+      uniforms.tMap.value = t;
+      this.kick();
+    });
+
+    // The air round the edge: the far side of a slightly bigger ball, seen only outside the Earth's own disc.
+    const airGeo = new THREE.SphereGeometry(1.1, 40, 20), air = new THREE.ShaderMaterial({ vertexShader: GLOW_VERT, fragmentShader: GLOW_FRAG, side: THREE.BackSide, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending });
+    this.scene.add(new THREE.Mesh(airGeo, air));
+
+    // Dots and stars: one draw call whatever the number. The Earth's depth hides the dots round the far side.
+    const n = o.cities.length, pos = new Float32Array((n + STARS) * 3), size = new Float32Array(n + STARS), color = new Float32Array((n + STARS) * 3), rim = new Float32Array(n + STARS);
+    // (as they are, like the picture: no colour-space sums in these shaders)
+    const gold = new THREE.Color().setRGB(1, 0.77, 0.24, THREE.LinearSRGBColorSpace), here = new THREE.Color().setRGB(0.25, 0.61, 1, THREE.LinearSRGBColorSpace), c = new THREE.Color();
+    o.cities.forEach((city, i) => {
+      pos.set(toSphere(city.at, 1.003), i * 3);
+      size[i] = DOT_PX;
+      (city.id === o.current ? here : gold).toArray(color, i * 3);
+      rim[i] = 1;
+    });
+    for (let i = n; i < n + STARS; i++) {
+      // (evenly over the sky, the same stars every time)
+      const y = 1 - (2 * (i - n + 0.5)) / STARS, a = (i - n) * 2.399963, r = Math.sqrt(1 - y * y), d = 60;
+      pos.set([Math.cos(a) * r * d, y * d, Math.sin(a) * r * d], i * 3);
+      const b = 0.35 + 0.6 * ((i * 7919) % 97) / 97;
+      size[i] = 1 + 1.6 * ((i * 104729) % 89) / 89;
+      c.setRGB(b, b, Math.min(1, b * 1.1), THREE.LinearSRGBColorSpace).toArray(color, i * 3);
+    }
+    const dotGeo = new THREE.BufferGeometry();
+    dotGeo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    dotGeo.setAttribute('aSize', new THREE.BufferAttribute(size, 1));
+    dotGeo.setAttribute('aColor', new THREE.BufferAttribute(color, 3));
+    dotGeo.setAttribute('aRim', new THREE.BufferAttribute(rim, 1));
+    const dotMat = new THREE.ShaderMaterial({ uniforms: { uDpr: { value: this.dpr } }, vertexShader: DOT_VERT, fragmentShader: DOT_FRAG, transparent: true, depthWrite: false });
+    const dots = new THREE.Points(dotGeo, dotMat);
+    dots.frustumCulled = false;
+    dots.renderOrder = 2;
+    this.scene.add(dots);
+    this.disposables.push(sphere, mat, airGeo, air, dotGeo, dotMat);
+
+    // Names: the first places on the list, as buttons the keyboard can reach (a pointer goes through them to the canvas: see onUp).
+    o.cities.slice(0, MAX_LABELS).forEach((city) => {
+      const el = document.createElement('button');
+      el.type = 'button';
+      el.className = `gl-label${city.id === o.current ? ' here' : ''}`;
+      el.textContent = city.name;
+      el.addEventListener('click', () => { if (!this.locked) o.onPick?.(city); });
+      this.layer.appendChild(el);
+      this.labels.push({ el, w: 0, city, dir: toSphere(city.at), shown: true });
+    });
+
+    canvas.addEventListener('pointerdown', this.onDown);
+    canvas.addEventListener('pointermove', this.onMove);
+    canvas.addEventListener('pointerup', this.onUp);
+    canvas.addEventListener('pointercancel', this.onCancel);
+    canvas.addEventListener('wheel', this.onWheel, { passive: false });
+    canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+    this.resizer = new ResizeObserver(() => this.resize());
+    this.resizer.observe(host);
+    this.resize();
+    if (o.alt === undefined) this.pose = { dir: this.pose.dir, alt: this.overview };
+    this.labels.forEach((l) => { l.w = l.el.offsetWidth; });
+  }
+
+  private resize(): void {
+    this.w = Math.max(1, this.host.clientWidth);
+    this.h = Math.max(1, this.host.clientHeight);
+    this.renderer.setSize(this.w, this.h, false);
+    this.camera.aspect = this.w / this.h;
+    this.camera.updateProjectionMatrix();
+    this.overview = fitAlt(FOV, this.camera.aspect);
+    this.pose = { dir: this.pose.dir, alt: Math.min(this.pose.alt, this.overview * 1.5) };
+    this.kick();
+  }
+
+  /** Draw on the next frame (and only then). */
+  kick(): void {
+    if (this.scheduled || this.dead) return;
+    this.scheduled = true;
+    requestAnimationFrame(this.tick);
+  }
+
+  private tick = (now: number) => {
+    this.scheduled = false;
+    if (this.dead) return;
+    const t0 = performance.now();
+    let more = false;
+    const f = this.flight;
+    if (f) {
+      const t = Math.min(1, (now - f.t0) / f.ms);
+      this.pose = flyPose(f.from, f.to, t);
+      if (t >= 1) { this.pose = f.to; this.flight = null; f.done(); } else more = true;
+    } else if (this.spin.at && !this.pointers.size) {
+      const dt = Math.min(50, now - this.spin.at), k = Math.exp(-dt / 280);
+      this.turn(this.spin.lat * dt, this.spin.lon * dt);
+      this.spin.lat *= k; this.spin.lon *= k; this.spin.at = now;
+      if (Math.hypot(this.spin.lat, this.spin.lon) < 2e-5) this.spin.at = 0; else more = true;
+    }
+    this.draw();
+    this.stats.ms += performance.now() - t0;
+    if (more) this.kick();
+  };
+
+  /** Turn the Earth under the camera by this much latitude and longitude (radians), never quite over a pole. */
+  private turn(dLat: number, dLon: number): void {
+    const p = fromSphere(this.pose.dir), lat = p.lat * (Math.PI / 180);
+    this.pose = { dir: toSphere({ lat: Math.max(-85, Math.min(85, p.lat + (dLat * 180) / Math.PI)), lon: p.lon + ((dLon / Math.max(0.15, Math.cos(lat))) * 180) / Math.PI }), alt: this.pose.alt };
+  }
+
+  private draw(): void {
+    const { dir, alt } = this.pose, d = 1 + alt;
+    this.camera.position.set(dir[0] * d, dir[1] * d, dir[2] * d);
+    this.camera.near = Math.max(0.02, alt * 0.5);
+    this.camera.updateProjectionMatrix();
+    this.camera.lookAt(0, 0, 0);
+    this.camera.updateMatrixWorld();
+    this.renderer.render(this.scene, this.camera);
+    this.stats.frames++;
+    this.stats.calls = this.renderer.info.render.calls;
+    this.stats.triangles = this.renderer.info.render.triangles;
+    // Where the dots are on screen (for taps), and the names beside them, hidden round the far side.
+    const v = new THREE.Vector3();
+    const project = (p: Vec3): { x: number; y: number } => {
+      v.set(p[0], p[1], p[2]).project(this.camera);
+      return { x: ((v.x + 1) / 2) * this.w, y: ((1 - v.y) / 2) * this.h };
+    };
+    this.targets = this.o.cities.map((c) => {
+      const p = toSphere(c.at);
+      return onNearSide(p, dir, alt) ? project(p) : null;
+    });
+    for (const l of this.labels) {
+      const near = onNearSide(l.dir, dir, alt);
+      if (near !== l.shown) { l.shown = near; l.el.style.visibility = near ? '' : 'hidden'; }
+      if (!near) continue;
+      const s = project(l.dir), t = this.targets[this.o.cities.indexOf(l.city)];
+      if (t) t.labelW = l.w;
+      l.el.style.transform = `translate3d(${s.x.toFixed(1)}px,${s.y.toFixed(1)}px,0)`;
+    }
+  }
+
+  /** Fly to this place at this height; resolves on arrival. */
+  flyTo(to: LatLon, alt: number): Promise<void> {
+    const dest: Pose = { dir: toSphere(to), alt };
+    this.spin.at = 0;
+    return new Promise((done) => {
+      this.flight = { from: this.pose, to: dest, t0: performance.now(), ms: flyMs(this.pose, dest), done };
+      this.kick();
+    });
+  }
+
+  // ---- drag to turn, wheel or two fingers to zoom, tap a dot
+  private onDown = (e: PointerEvent) => {
+    if (this.locked) return;
+    this.renderer.domElement.setPointerCapture?.(e.pointerId);
+    this.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    this.spin.at = 0;
+    this.press = this.pointers.size === 1 ? { x: e.clientX, y: e.clientY, t: performance.now(), moved: false, touch: e.pointerType === 'touch' } : null;
+    this.pinch = this.pointers.size === 2 ? this.spread() : 0;
+  };
+  private spread(): number {
+    const [a, b] = [...this.pointers.values()];
+    return Math.hypot(a.x - b.x, a.y - b.y);
+  }
+  private onMove = (e: PointerEvent) => {
+    const was = this.pointers.get(e.pointerId);
+    if (!was || this.locked) return;
+    const dx = e.clientX - was.x, dy = e.clientY - was.y, now = performance.now();
+    this.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (this.pointers.size === 2) {
+      const s = this.spread();
+      if (this.pinch > 0 && s > 0) this.zoom(this.pinch / s);
+      this.pinch = s;
+      return;
+    }
+    if (this.press && Math.hypot(e.clientX - this.press.x, e.clientY - this.press.y) > (this.press.touch ? 14 : 6)) this.press.moved = true;
+    if (this.press && !this.press.moved) return;
+    const k = radPerPixel(this.pose.alt, FOV, this.h), dt = Math.max(4, now - (this.spin.at || now - 16));
+    // (dragging right brings what is west of the middle towards it; dragging down, what is north)
+    this.turn(dy * k, -dx * k);
+    this.spin = { lat: (dy * k) / dt, lon: (-dx * k) / dt, at: now };
+    this.kick();
+  };
+  private onUp = (e: PointerEvent) => {
+    if (!this.pointers.delete(e.pointerId)) return;
+    const p = this.press;
+    if (this.pointers.size === 0 && !this.locked) {
+      this.press = null;
+      if (p && !p.moved && performance.now() - p.t < 600) {
+        this.spin.at = 0;
+        const hit = pickTarget(this.targets, e.clientX, e.clientY, p.touch ? 34 : 18); // (a finger is wide: a good way off still counts)
+        if (hit >= 0) this.o.onPick?.(this.o.cities[hit]);
+        return;
+      }
+      if (performance.now() - this.spin.at < 60 && this.spin.at) { this.spin.at = performance.now(); this.kick(); } else this.spin.at = 0;
+    } else if (this.pointers.size === 1) { this.press = null; this.pinch = 0; this.spin.at = 0; }
+  };
+  private onCancel = (e: PointerEvent) => { this.pointers.delete(e.pointerId); this.press = null; this.pinch = 0; };
+  private onWheel = (e: WheelEvent) => {
+    e.preventDefault();
+    if (!this.locked) this.zoom(Math.exp(e.deltaY * (e.deltaMode === 1 ? 0.04 : 0.0012)));
+  };
+  private zoom(factor: number): void {
+    this.pose = { dir: this.pose.dir, alt: Math.max(MIN_ALT, Math.min(this.overview * 1.5, this.pose.alt * factor)) };
+    this.kick();
+  }
+
+  /** Give everything back: the textures, the buffers and the drawing context itself. */
+  dispose(): void {
+    this.dead = true;
+    this.flight = null;
+    this.resizer.disconnect();
+    for (const d of this.disposables) d.dispose();
+    this.tex?.dispose();
+    this.renderer.dispose();
+    this.renderer.forceContextLoss();
+    this.renderer.domElement.remove();
+    this.layer.remove();
+  }
+}

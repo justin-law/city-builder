@@ -32,7 +32,8 @@ serves the game itself, so that one address is all players need.
 - `GET /debug` reports what the growth model sees in one city (`?shard=<id>`, or the
   first): demand, how much frontage is zoned and free per zone, building counts,
   utilities. No player ids.
-- `GET /api/cities` lists the cities on the globe: `[{id, name, lon, lat}]`.
+- `GET /api/cities` lists the cities on the globe: `[{id, name, lon, lat}]`. The
+  place is the city's downtown, where a player arrives, not the middle of its grid cell.
 
 ## Cities
 

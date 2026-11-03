@@ -1,0 +1,229 @@
+import './globe.css';
+import type { LatLon } from '../world/geo';
+import { loadCities, type CityList, type GlobeCity } from './cityIndex';
+import { GlobeView } from './globeView';
+
+/** How high above a city the flight ends and the picture hands over to the street, in Earth radii. */
+const HOVER = 0.3;
+/** The crossfade (also in globe.css). */
+const FADE_MS = 400;
+/** The street starts this much further out than it ends, and settles as the globe fades. */
+const STREET_FROM = 1.25;
+
+/** What the globe needs of the game. */
+export interface GlobeHooks {
+  /** Where the street view is looking now (null: on a made-up map, with no place on Earth), and which dot that is. */
+  whereAmI(): { at: LatLon; id: string } | null;
+  /** The camera's distance from the ground, for easing the street in (View.zoom). */
+  street: { zoom: number; updateCamera(): void; invalidate(): void };
+  /** Tapped another city while playing: leave for it (the page reloads, and arrives by arriveAtBoot). */
+  goTo(city: GlobeCity): void;
+  /** Where the server's /api is ('': this page's). */
+  api: string;
+}
+
+const frame = () => new Promise<number>((r) => requestAnimationFrame(r));
+const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/**
+ * The globe as a screen over the game, and the way between it and the street. Its canvas lies on top of the city's and
+ * fades away by CSS: during the crossfade the globe draws nothing, so a phone pays for one picture, not two. While it
+ * covers the city, main.ts stops drawing the city (`covering`); when it has gone, its loop and GPU memory have gone too.
+ */
+export class GlobeScreen {
+  /** The globe is over the street: the city need not be drawn, or sent to this browser. */
+  covering = false;
+  private host: HTMLElement | null = null;
+  view: GlobeView | null = null;
+  private busy = false;
+  private pick: ((c: GlobeCity) => void) | null = null;
+  private keys = (e: KeyboardEvent) => {
+    if (!this.covering || this.host?.classList.contains('under-boot')) return;
+    e.stopImmediatePropagation(); // (the game's keys don't reach the hidden city)
+    if (e.key === 'Escape') this.back?.();
+  };
+  private back: (() => void) | null = null;
+
+  constructor(private hooks: GlobeHooks) {}
+
+  private build(list: CityList, center: LatLon, alt: number | undefined, current: string | undefined): GlobeView {
+    const host = document.createElement('div');
+    host.id = 'globe';
+    document.body.appendChild(host);
+    this.host = host;
+    this.view = new GlobeView(host, { cities: list.cities, current, center, alt, onPick: (c) => this.pick?.(c) });
+    window.addEventListener('keydown', this.keys, true);
+    return this.view;
+  }
+
+  /** "Pick a city", or why there is nothing to pick. */
+  private prompt(list: CityList): void {
+    if (!list.problem) { this.host!.classList.add('hint'); return; }
+    const note = document.createElement('div');
+    note.className = 'gl-note';
+    note.textContent = list.problem;
+    this.host!.appendChild(note);
+  }
+
+  /**
+   * ?globe: the page opens on the Earth, over the loading screen. Resolves with the city chosen, once the camera is
+   * hovering over it and the loading screen (Joining, or the sign-in form) has come up over the globe. Null: no
+   * WebGL for a second context, so no globe; or no cities to pick, and the player went on in.
+   */
+  async chooseAtBoot(): Promise<GlobeCity | null> {
+    let view: GlobeView;
+    const list = await loadCities(this.hooks.api);
+    try {
+      view = this.build(list, { lat: 30, lon: -40 }, undefined, undefined);
+      await view.ready;
+    } catch (err) {
+      console.warn('No globe:', err);
+      this.destroy();
+      return null;
+    }
+    this.covering = true;
+    this.prompt(list);
+    const city = await new Promise<GlobeCity | null>((r) => {
+      this.pick = r;
+      if (!list.problem) return;
+      // (nothing to tap: the server's first city is still there to go to)
+      const on = document.createElement('button');
+      on.type = 'button';
+      on.className = 'gl-back';
+      on.textContent = 'Go to the city ›';
+      on.addEventListener('click', () => r(null));
+      this.host!.appendChild(on);
+    });
+    if (!city) { this.destroy(); return null; }
+    this.pick = null;
+    this.host!.classList.remove('hint');
+    view.locked = true;
+    await view.flyTo(city.at, HOVER);
+    this.underBoot();
+    return city;
+  }
+
+  /**
+   * ?shard=<id>&globe=land: this page was opened by tapping that city on the globe, on the page before. Goes on from
+   * there: hovering over the city, with the loading screen over it. Null: no such place to hover over, so no globe.
+   */
+  async arriveAtBoot(id: string): Promise<GlobeCity | null> {
+    const list = await loadCities(this.hooks.api), city = list.cities.find((c) => c.id === id);
+    if (!city) return null;
+    try {
+      const view = this.build(list, city.at, HOVER, id);
+      view.locked = true;
+      await view.ready;
+    } catch (err) {
+      console.warn('No globe:', err);
+      this.destroy();
+      return null;
+    }
+    this.covering = true;
+    this.underBoot();
+    return city;
+  }
+
+  private underBoot(): void {
+    this.host!.classList.add('under-boot');
+    document.getElementById('boot')?.classList.add('over-globe');
+  }
+
+  /** The city is ready under the globe: hand over to it. (The street has to have drawn before the globe starts to go.) */
+  async land(): Promise<void> {
+    this.covering = false;
+    this.hooks.street.invalidate();
+    await frame(); await frame();
+    await this.crossfade();
+  }
+
+  /** The Globe button: from the street out to the Earth. */
+  async open(): Promise<void> {
+    if (this.busy || this.host) return;
+    this.busy = true;
+    const was = this.hooks.whereAmI(), center = was?.at ?? { lat: 30, lon: -40 };
+    let view: GlobeView;
+    const list = await loadCities(this.hooks.api);
+    try {
+      view = this.build(list, center, HOVER, was?.id);
+      await view.ready;
+    } catch (err) {
+      console.warn('No globe:', err);
+      this.destroy();
+      this.busy = false;
+      return;
+    }
+    view.locked = true;
+    const host = this.host!;
+    host.classList.add('entering');
+    // (a frame at the starting pose before it shows)
+    view.kick();
+    await frame(); await frame();
+    this.covering = true;
+    host.classList.remove('entering');
+    await wait(FADE_MS);
+    await view.flyTo(center, view.overview);
+    view.locked = false;
+
+    const close = document.createElement('button');
+    close.type = 'button';
+    close.className = 'gl-back';
+    close.textContent = '‹ Back to the city';
+    host.appendChild(close);
+    this.prompt(list);
+    this.busy = false;
+
+    const leave = async (to: LatLon) => {
+      if (this.busy) return;
+      this.busy = true;
+      view.locked = true;
+      close.remove();
+      host.querySelector('.gl-note')?.remove();
+      host.classList.remove('hint');
+      await view.flyTo(to, HOVER);
+    };
+    const backHome = async () => {
+      await leave(center);
+      await this.land();
+    };
+    this.back = () => void backHome();
+    close.addEventListener('click', this.back);
+    this.pick = (city) => {
+      if (city.id === was?.id) { this.back?.(); return; } // (already here: no reload)
+      void leave(city.at).then(() => this.hooks.goTo(city));
+    };
+  }
+
+  /** The globe fades and grows away; the street settles under it. Then everything of the globe goes. */
+  private async crossfade(): Promise<void> {
+    const host = this.host;
+    if (!host) return;
+    const s = this.hooks.street, end = s.zoom, t0 = performance.now();
+    s.zoom = end * STREET_FROM;
+    s.updateCamera();
+    host.classList.remove('under-boot');
+    host.classList.add('leaving');
+    for (;;) {
+      const t = Math.min(1, (await frame() - t0) / FADE_MS), e = 1 - (1 - t) * (1 - t);
+      s.zoom = end * (STREET_FROM + (1 - STREET_FROM) * e);
+      s.updateCamera();
+      s.invalidate();
+      if (t >= 1) break;
+    }
+    s.zoom = end;
+    s.updateCamera();
+    this.destroy();
+    this.busy = false;
+  }
+
+  private destroy(): void {
+    window.removeEventListener('keydown', this.keys, true);
+    this.view?.dispose();
+    this.view = null;
+    this.host?.remove();
+    this.host = null;
+    this.pick = this.back = null;
+    this.covering = false;
+    document.getElementById('boot')?.classList.remove('over-globe');
+  }
+}
