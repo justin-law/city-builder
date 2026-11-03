@@ -12,7 +12,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { EARTH_RADIUS, fromLocal, greatCircle, toLocal } from '../src/world/geo';
-import { CELL, CELL_HALF, CELL_SCALE, nearestCell } from '../src/world/grid';
+import { CELL, nearestCell } from '../src/world/grid';
 import { isMapId, isMapRecord, MAPS, type MapRecord } from '../src/world/maps';
 import type { V2 } from '../src/net/geometry';
 
@@ -27,6 +27,10 @@ export interface ShardEntry {
 }
 
 export const REGISTRY_FILE = 'shards.json';
+/** Every city is at the Earth's own scale: land at two scales could never be joined up, as one road would be two lengths. */
+export const CELL_SCALE = 1;
+/** And so every city's half width, in the map's metres. */
+export const CELL_HALF = (CELL / 2) * CELL_SCALE;
 /** (Ids become folder names and URL parameters.) */
 const ID = /^[a-z0-9][a-z0-9-]{0,31}$/;
 

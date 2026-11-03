@@ -7,18 +7,12 @@ import { MAPS } from './maps';
  * the height. New York's middle is row 0, column 0, so its map and its save stay exactly as they are; column 0 of every row
  * is on New York's meridian.
  *
- * A cell is a tile of land, not a place: a real city falls wherever it falls, and a big one takes as many cells as it covers.
- *
  * A column's borders line up with the next row's only on that meridian: rows hold different numbers of columns, so going
  * north they slide against each other, like bricks.
  */
 
-/** A cell's size on the ground, in metres: the ground New York's map covers. */
+/** A cell's size on the ground, in metres: New York's map (40 km at 0.8 scale), which is what every other city must fit. */
 export const CELL = 50000;
-/** Every city is at the Earth's own scale: land at two scales could never be joined up, as one road would be two lengths. */
-export const CELL_SCALE = 1;
-/** And so every city's half width, in the map's metres. */
-export const CELL_HALF = (CELL / 2) * CELL_SCALE;
 /** No cells nearer the poles than this: past it, the flat frames of neighbours turn too far against each other. */
 export const MAX_LAT = 80;
 
