@@ -1,22 +1,52 @@
 import { MeshBuilder } from './meshBuilder';
 import * as THREE from 'three';
-import { LEVEL_H } from '../config';
-import { tangent, type V2 } from '../net/geometry';
-import type { RoadNetwork } from '../net/network';
+import { BULB_R, LEVEL_H } from '../config';
+import { bez, cubicLength, tangent, type V2 } from '../net/geometry';
+import type { RoadNetwork, RSeg } from '../net/network';
 import { toonMaterial } from './toon';
 import type { BusRoute } from '../world/world';
 import { stationSite, tramPath, transitRoad } from '../world/trams';
 import { railHeight } from './freight';
 
-/** Where a stop's shelter stands: on the kerb, to the right of a bus heading for the route's next stop. */
+/** The corners of a shelter's pad and flag pole, along the road and away from it (see buildTransit's local frame). */
+const SHELTER_CORNERS = [[-2.6, -1.1], [3.2, -1.1], [-2.6, 1.5], [3.2, 1.5]];
+/** How far along its road a shelter moves to find a clear spot. */
+const SHELTER_SLIDE = 40;
+
+/**
+ * Where a stop's shelter stands: on the kerb, to the right of a bus heading for the route's next stop. The stop
+ * itself is on the road's centre line, so one at a crossing or a dead end would put its shelter on the cross street
+ * or the turning circle: it moves along its road to the nearest spot clear of the asphalt, the other side of the
+ * road if the bus's side has none. Saved stops are drawn at this place too.
+ */
 export function stopPlace(net: RoadNetwork, r: BusRoute, k: number): { x: number; y: number; h: number; yaw: number } {
   const s = r.stops[k], next = r.stops[(k + 1) % r.stops.length];
-  const hit = net.nearestSeg(s, 14, transitRoad);
+  // (a road since made a highway: still beside the carriageway, not on it)
+  const hit = net.nearestSeg(s, 14, transitRoad) ?? net.nearestSeg(s, 14);
   if (!hit) return { x: s.x, y: s.y, h: 0, yaw: 0 };
-  let t = tangent(net.cubic(hit.seg), hit.t);
-  if (t.x * (next.x - s.x) + t.y * (next.y - s.y) < 0) t = { x: -t.x, y: -t.y };
-  const out = net.halfWidth(hit.seg) + 2.4;
-  return { x: hit.pt.x + t.y * out, y: hit.pt.y - t.x * out, h: net.levelAt(hit.seg, hit.t) * LEVEL_H, yaw: Math.atan2(t.y, t.x) };
+  const seg = hit.seg, c = net.cubic(seg), len = cubicLength(c) || 1, half = net.halfWidth(seg), out = half + 2.4;
+  const at = tangent(c, hit.t), heading = at.x * (next.x - s.x) + at.y * (next.y - s.y) < 0 ? -1 : 1;
+  const level = net.levelAt(seg, hit.t, false);
+  // (a road passing over or under leaves the ground here free)
+  const here = (o: RSeg) => !o.tunnel === !seg.tunnel && level >= Math.min(net.nodes.get(o.a)!.level, net.nodes.get(o.b)!.level) - 0.4 && level <= Math.max(net.nodes.get(o.a)!.level, net.nodes.get(o.b)!.level) + 0.4;
+  // A dead end's turning circle is wider than its road (see roadMesh's dead ends).
+  const bulb = seg.type === 'street' || seg.type === 'avenue' ? BULB_R : half + 2;
+  const ends = [seg.a, seg.b].filter((n) => net.segsAt(n).length === 1).map((n) => net.nodes.get(n)!);
+  let best = { x: s.x, y: s.y, h: 0, yaw: 0 }, most = -1;
+  for (const side of [1, -1]) for (let d = 0; d <= SHELTER_SLIDE; d += 2) for (const along of d ? [-d, d] : [0]) {
+    const t = hit.t + along / len;
+    if (t < 0 || t > 1) continue;
+    const u = tangent(c, t), dx = u.x * heading * side, dy = u.y * heading * side, pt = bez(c, t);
+    const x = pt.x + dy * out, y = pt.y - dx * out;
+    let clear = 0;
+    for (const [a, b] of SHELTER_CORNERS) {
+      const q = { x: x + dx * a + dy * b, y: y + dy * a - dx * b };
+      if (!net.nearestSeg(q, 1, here) && ends.every((n) => Math.hypot(q.x - n.x, q.y - n.y) > bulb + 1)) clear++;
+    }
+    if (clear > most) { most = clear; best = { x, y, h: net.levelAt(seg, t) * LEVEL_H, yaw: Math.atan2(dy, dx) }; }
+    if (clear === SHELTER_CORNERS.length) return best;
+  }
+  return best;
 }
 
 /**
