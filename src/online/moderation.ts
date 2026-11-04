@@ -21,7 +21,8 @@ const plain = (s: string) => s.toLowerCase().normalize('NFKD').replace(/[̀-ͯ]/
 export function badName(text: string): boolean {
   const raw = text.toLowerCase().replace(/[^a-z0-9]/g, '');
   const p = plain(text), squeezed = p.replace(/[^a-z]/g, '');
-  if (LIST.sub.some((w) => raw.includes(w) || squeezed.includes(plain(w)))) return true;
+  // (a word whose runs and digits don't survive `plain` is only matched as it is: the first list had "kkk" come out as "k", which refused every name with a k in it)
+  if (LIST.sub.some((w) => raw.includes(w) || (/^[a-z]+$/.test(w) && plain(w).length > 2 && squeezed.includes(plain(w))))) return true;
   const words = p.split(/[^a-z]+/).filter(Boolean);
   return LIST.word.some((w) => words.includes(plain(w)));
 }

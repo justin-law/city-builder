@@ -4,7 +4,7 @@ import type { LatLon } from '../world/geo';
  * A dot on the globe: a city on this server (its id is the shard's, as in ?shard=), and the place on Earth a flight to it
  * ends, which is its downtown: where the street camera starts (main.ts), not the middle of its map.
  */
-export interface GlobeCity { id: string; name: string; at: LatLon }
+export interface GlobeCity { id: string; name: string; at: LatLon; /** How big it is: from far out, only the biggest have their names shown. */ size?: number }
 
 /** The cities on the globe; `problem` is what to tell the player if that's none, or none could be had. */
 export interface CityList {
@@ -22,7 +22,7 @@ export function parseCities(data: unknown): GlobeCity[] {
   for (const c of data as Record<string, unknown>[]) {
     if (typeof c?.id !== 'string' || typeof c.name !== 'string' || typeof c.lat !== 'number' || typeof c.lon !== 'number') continue;
     if (Math.abs(c.lat) > 90 || Math.abs(c.lon) > 180) continue;
-    cities.push({ id: c.id, name: c.name, at: { lat: c.lat, lon: c.lon } });
+    cities.push({ id: c.id, name: c.name, at: { lat: c.lat, lon: c.lon }, ...(typeof c.size === 'number' ? { size: c.size } : {}) });
   }
   return cities;
 }

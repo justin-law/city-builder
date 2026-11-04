@@ -259,6 +259,9 @@ describe('the shared world', () => {
     expect(badName('h1tl3r fan')).toBe(true);
     expect(badName('N A Z I')).toBe(true);
     expect(badName('cool1488')).toBe(true);
+    expect(badName('K K K')).toBe(true);
+    // (real places, and names with a k in them)
+    for (const ok of ['New York', 'Brooklyn', 'Hoboken', 'Mark', 'Diablo']) expect(badName(ok)).toBe(false);
   });
 });
 

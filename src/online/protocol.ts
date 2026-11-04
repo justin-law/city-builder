@@ -20,6 +20,7 @@ import type { OutlinesData } from '../world/outlines';
 import type { NetDelta } from './interest';
 import type { PlayerStat } from './playerStats';
 import type { PhotoCamera, PhotoMeta } from './photos';
+import type { Pin } from '../world/settlements';
 
 /** Messages between a player's browser and the server (JSON, except car positions, which are binary). */
 export type ToServer =
@@ -58,7 +59,11 @@ export type ToServer =
    */
   | { type: 'edit'; wx: number; wy: number; /** its scale: a window keeps its own across rows (world/plane.ts) */ wk?: number; cmd: Command; cell?: string }
   /** Take back my last edit, every piece of it. */
-  | { type: 'editUndo' };
+  | { type: 'editUndo' }
+  /** Name this place (world/settlements.ts). */
+  | { type: 'pinAdd'; lat: number; lon: number; name: string }
+  /** My pin: another name, or gone. */
+  | { type: 'pinEdit'; id: string; name?: string; remove?: boolean };
 
 /**
  * A cell of the plane as the server knows it: nothing yet, its water being made, its water made but nobody has built in it,
@@ -163,6 +168,10 @@ export type FromServer =
   /** Once a game hour: every home's income band and desirability, as [id, band, desirability] triples. */
   | { type: 'homes'; homes: number[] }
   | ({ type: 'region' } & RegionSummary)
+  /** On the world line: the named places. All of them on joining, then those new or changed (`add`) and those gone (`remove`). */
+  | { type: 'pins'; all?: Pin[]; add?: Pin[]; remove?: string[] }
+  /** On the world line: this player has just built where nothing near has a name. */
+  | { type: 'pinAsk'; lat: number; lon: number }
   /** On the world line: what a cell is, when asked and whenever that changes. */
   | CellInfo;
 

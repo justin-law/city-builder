@@ -41,6 +41,13 @@ are in `docs/seamless/`.
 - **One zoom** (`globeScreen.ts`, `globeView.ts`). Zooming out past the widest view fades to the globe at the same place and heading. Zooming
   all the way in on any point comes down there, with no reload.
 
+- **Named places** (`src/world/settlements.ts`, `server/pins.ts`, `src/ui/placeNames.ts`). Players name what they build: building where nothing within
+  5 km has a name asks for one, and the place card has "Name this place". The names are the front's (`DATA_DIR/settlements.json`), not any cell's, and
+  come down the world line. They are in the search bar wherever you are, and are what the globe shows: New York has no pin of its own any more. A pin's size is
+  the buildings nearer it than any other, counted by each world awake once a minute; a sleeping world's last count stands. The biggest names show first,
+  each only if it fits on screen, up to a number that grows as you zoom in (`pickLabels`), so from far out only the biggest show. On the map they are page
+  elements, at most 12 on a phone, moved only while the camera moves. City Hall removes a name from the admin page.
+
 ## What it does not do yet
 
 - A line, a blueprint or a connection stays on one side of a border, and says so. A road that crosses the same border twice in one

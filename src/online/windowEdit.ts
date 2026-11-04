@@ -23,7 +23,7 @@ export function mapPoints(cmd: Command, f: (p: V2) => V2): Command {
 }
 
 /** The places in a command, whichever kind it is. */
-function pointsOf(cmd: Command): V2[] {
+export function pointsOf(cmd: Command): V2[] {
   switch (cmd.t) {
     case 'road': return [cmd.c, ...(cmd.then ?? [])].flatMap((c) => [c.p0, c.p3]);
     case 'connect': return cmd.picks;

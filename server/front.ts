@@ -16,9 +16,12 @@ import { WebSocketServer, type WebSocket } from 'ws';
 import type { Command } from '../src/online/commands';
 import type { FromServer, ToServer } from '../src/online/protocol';
 import { energyCost } from '../src/online/shared';
-import { routeEdit } from '../src/online/windowEdit';
+import { pointsOf, routeEdit } from '../src/online/windowEdit';
+import { ASK_WITHIN, PIN_REACH, type Pin } from '../src/world/settlements';
+import { Pins } from './pins';
 import { reconcileNote, type OwnerNote, type Reconciled } from '../src/world/reconcile';
-import { cell as planeCell, cellAt, cellId, cellNamed, fromCell, type PlaneCell, type PlaneWindow } from '../src/world/plane';
+import { cell as planeCell, cellAt, cellId, cellNamed, cellOf, fromCell, toCell, unmerc, windowToPlane, type PlaneCell, type PlaneWindow } from '../src/world/plane';
+import { greatCircle, type LatLon } from '../src/world/geo';
 import { Accounts } from './accounts';
 import { handleAdmin, serverLog, type AdminContext } from './admin';
 import { Backups } from './backups';
@@ -44,12 +47,16 @@ const SHUTDOWN_MS = 25_000;
 const IDLE_MS = 5 * 60_000;
 /** The most cells awake: past it, the one looked at longest ago with nobody in it goes to sleep. */
 const MAX_AWAKE = 6;
+/** How often the worlds awake count the buildings round the named places. */
+const CENSUS_MS = 60_000;
+/** The edits that start a place, so that building there asks for its name (not a brush, a bulldozer or a change to what is there). */
+const FOUNDING = new Set<Command['t']>(['road', 'zone', 'place', 'subdivide', 'blueprint']);
 /** How long an edit stays on a player's list for undo (the worlds keep theirs for as long). */
 const UNDO_MS = 10 * 60_000, UNDO_KEEP = 20;
 
 interface Conn { num: number; ws: WebSocket; shard: Shard; id: string; guest: boolean; energySent: string; slow: boolean }
 /** A player's line to the front itself. */
-interface Line { ws: WebSocket; id: string; name: string; guest: boolean; energySent: string; watching: Set<string>; ahead: Set<string>; undo: { at: number; shards: string[]; cost: number }[] }
+interface Line { ws: WebSocket; id: string; name: string; guest: boolean; energySent: string; watching: Set<string>; ahead: Set<string>; undo: { at: number; shards: string[]; cost: number }[]; /** where it has asked this player to name a place already */ asked: LatLon[] }
 
 export interface FrontOptions {
   /** 0: any free port. */
@@ -73,6 +80,9 @@ export interface Front {
   registry: Registry;
   shards: Map<string, Shard>;
   cells: Cells;
+  pins: Pins;
+  /** Have the worlds awake count the buildings round the named places, now. */
+  census(): Promise<void>;
   /** Have every city save, and stop. Resolves with those that did not say they had saved. */
   shutdown(): Promise<string[]>;
 }
@@ -89,7 +99,9 @@ export async function startFront(o: FrontOptions): Promise<Front> {
   const energy = o.energy ?? new Energy();
   /** The bans (the actions and reports are each city's own: see worldHost.ts). */
   const moderation = new Moderation(DATA);
-  const backups = new Backups(DATA, { files: ['accounts.json'], dir: 'accounts-backups' });
+  const backups = new Backups(DATA, { files: ['accounts.json', 'settlements.json'], dir: 'accounts-backups' });
+  /** The places players have named: everybody's, whichever cells they are looking at. */
+  const pins = new Pins(DATA);
   backups.take('start');
   /** How full the disk is, as last measured; over the soft limit, no new cities or photos. */
   const disk = { used: 0, over: false };
@@ -123,6 +135,7 @@ export async function startFront(o: FrontOptions): Promise<Front> {
       registry.setMap(s.id, map);
       for (const id of players) known.add(id);
       console.log(`City ${s.id} is up: ${map.name}`);
+      void census([s]);
     },
     send(conn, data) {
       const c = conns.get(conn);
@@ -164,6 +177,28 @@ export async function startFront(o: FrontOptions): Promise<Front> {
   });
   for (const e of registry.list()) if (e.pending && e.map.cell) setTimeout(() => cells.look(planeCell(e.map.cell!.row, e.map.cell!.col), false, 0), 0);
   const raw2 = (ws: WebSocket, s: string) => { if (ws.readyState === ws.OPEN) ws.send(s); };
+  /** Tell everyone what has changed among the named places. */
+  const pinsChanged = (add: Pin[], remove: string[] = []) => {
+    if (!add.length && !remove.length) return;
+    const s = JSON.stringify({ type: 'pins', ...(add.length ? { add } : {}), ...(remove.length ? { remove } : {}) } satisfies FromServer);
+    for (const l of lines) raw2(l.ws, s);
+  };
+  /** Count the buildings round the named places, in these worlds if they are awake (a sleeping world's count stands, and nothing is woken for this). */
+  async function census(worlds: Iterable<Shard> = shards.values()): Promise<void> {
+    const all = pins.list();
+    if (!all.length) return;
+    for (const s of worlds) {
+      const c = s.entry.map.cell ? planeCell(s.entry.map.cell.row, s.entry.map.cell.col) : null;
+      if (!c || s.state !== 'ready') continue;
+      const pts = all.flatMap((p) => { const q = toCell(c, p); return Math.max(Math.abs(q.x), Math.abs(q.y)) <= c.half + PIN_REACH ? [{ id: p.id, x: q.x, y: q.y }] : []; });
+      if (!pts.length) continue;
+      // (asking a world counts as wanting it: a count must not keep one from going to sleep)
+      const wanted = s.lastWanted, asked = s.call<Record<string, number>>('census', { pts, reach: PIN_REACH }).catch(() => null);
+      s.lastWanted = wanted;
+      const counts = await asked;
+      if (counts) pinsChanged(pins.counted(s.id, counts));
+    }
+  }
   /** Past the cap, the cell looked at longest ago with nobody in it sleeps. If everyone awake has players, they all stay. */
   function enforceAwake(): void {
     const awake = [...shards.values()].filter((s) => s.state === 'ready' || s.state === 'loading');
@@ -186,6 +221,7 @@ export async function startFront(o: FrontOptions): Promise<Front> {
     setInterval(() => { for (const c of [...conns.values(), ...lines]) if (c.ws.readyState === c.ws.OPEN) c.ws.ping(); }, 25_000),
     // No more than so many cells awake.
     setInterval(enforceAwake, 2000),
+    setInterval(() => void census(), CENSUS_MS),
     // A city nobody has wanted for a while saves and stops.
     setInterval(() => {
       for (const s of shards.values()) {
@@ -208,7 +244,8 @@ export async function startFront(o: FrontOptions): Promise<Front> {
     res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
     res.setHeader('Content-Type', 'application/json');
     if (req.method === 'OPTIONS') { res.end(); return; }
-    if (what === 'cities') { res.end(JSON.stringify(req.method === 'GET' ? registry.cities() : [])); return; }
+    // (on the plane, what is on the globe is what players have named: a cell is only a square of map)
+    if (what === 'cities') { res.end(JSON.stringify(req.method !== 'GET' ? [] : registry.first?.map.cell ? pins.list().map((p) => ({ id: p.id, name: p.name, lat: p.lat, lon: p.lon, size: p.size })) : registry.cities())); return; }
     // (a server on the plane, where a browser that doesn't know where it was comes down; or one of the old kind, a world per address)
     if (what === 'world') { const e = registry.first, at = e?.map.cell ? fromCell(planeCell(e.map.cell.row, e.map.cell.col), e.map.downtown) : null; res.end(JSON.stringify(at ? { plane: true, home: at } : { plane: false })); return; }
     // (the low-resolution world, if a browser can't get map tiles: what this server keeps anyway. 10 MB once, and only then)
@@ -237,6 +274,8 @@ export async function startFront(o: FrontOptions): Promise<Front> {
         if (u.ok) {
           for (const c of conns.values()) if (c.id === u.id) { c.guest = false; c.energySent = ''; sendEnergy(c); }
           toAll({ t: 'upgraded', id: u.id, name: u.name });
+          for (const l of lines) if (l.id === u.id) { l.name = u.name; l.guest = false; }
+          pinsChanged(pins.renameOwner(u.id, u.name));
           console.log(`A guest became ${u.name}`);
         }
         res.end(JSON.stringify(u));
@@ -263,7 +302,7 @@ export async function startFront(o: FrontOptions): Promise<Front> {
       return {
         ...s, world: { ...s.world, accounts: accounts.count }, log: [...serverLog, ...s.log].sort().slice(-300), // (lines start with the time)
         bans: { ...moderation.bans, accounts: accounts.list().filter((a) => a.banned).map((a) => ({ id: a.id, name: a.name, ...a.banned! })) },
-        cities: [...shards.values()].map((c) => ({ id: c.id, name: c.entry.name, state: c.state })), city: shardOf(url)?.id,
+        cities: [...shards.values()].map((c) => ({ id: c.id, name: c.entry.name, state: c.state })), city: shardOf(url)?.id, pins: pins.list(),
         disk: { usedMb: Math.round(disk.used / 1e6), limitMb: Math.round(diskLimit() / 1e6), softMb: Math.round(softLimit() / 1e6), over: disk.over },
       };
     },
@@ -273,6 +312,7 @@ export async function startFront(o: FrontOptions): Promise<Front> {
       const id = String(a.id ?? ''), name = nameOf(id);
       const close = () => { for (const c of conns.values()) if (c.id === id) c.ws.close(); };
       switch (a.act) {
+        case 'pin-remove': { const p = pins.get(id); if (!p || !pins.remove(id)) throw new Error('No such place.'); pinsChanged([], [id]); return `${p.name} is off the map.`; }
         case 'kick': close(); return `${name} disconnected (they can come straight back).`;
         case 'reset': { const pw = accounts.resetPassword(id); if (!pw) throw new Error('No such account.'); close(); return `${name}'s new password: ${pw}`; }
         case 'delete': if (!accounts.remove(id)) throw new Error('No such account.'); close(); return `${name}'s account deleted. What they built is still on the map under their id.`;
@@ -439,7 +479,43 @@ export async function startFront(o: FrontOptions): Promise<Front> {
       if (l.undo.length > UNDO_KEEP) l.undo.shift();
       if (r.atomic && r.edits[0].cmd.t === 'road') text = `Road built across the border into the next part of the map.`;
       if (text) tell(true, text);
+      askForName(l, w, cmd);
     });
+  }
+  /** The player has built something: if nothing near has a name (and they could name one), ask them to name it. */
+  function askForName(l: Line, w: PlaneWindow, cmd: Command): void {
+    const p = FOUNDING.has(cmd.t) ? pointsOf(cmd)[0] : undefined;
+    if (!p || !pins.room(l.id, l.guest)) return;
+    const at = unmerc(windowToPlane(w, p));
+    if (pins.near(at, ASK_WITHIN) || l.asked.some((a) => greatCircle(a, at) < ASK_WITHIN)) return;
+    l.asked.push(at);
+    raw(l.ws, { type: 'pinAsk', lat: at.lat, lon: at.lon });
+  }
+  function pinAdd(l: Line, m: Extract<ToServer, { type: 'pinAdd' }>): void {
+    const tell = (ok: boolean, text: string) => raw(l.ws, { type: 'result', ok, text });
+    const at = { lat: Number(m.lat), lon: Number(m.lon) };
+    if (!Number.isFinite(at.lat) || !Number.isFinite(at.lon)) return tell(false, 'That is nowhere on the map.');
+    if (!cells.shardOf(cellOf(at))) return tell(false, 'Nothing is built here yet. Build something first, then name it.');
+    const p = pins.add(l, m.name, at);
+    if (typeof p === 'string') return tell(false, p);
+    console.log(`${l.name} named a place ${p.name}, at ${at.lat.toFixed(4)}, ${at.lon.toFixed(4)}`);
+    pinsChanged([p]);
+    tell(true, `${p.name} is on the map. Anyone can find it in search.`);
+    void census();
+  }
+  function pinEdit(l: Line, m: Extract<ToServer, { type: 'pinEdit' }>): void {
+    const tell = (ok: boolean, text: string) => raw(l.ws, { type: 'result', ok, text });
+    const id = String(m.id);
+    if (m.remove) {
+      const was = pins.get(id);
+      if (!was || !pins.remove(id, l.id)) return tell(false, 'Only whoever named a place can remove it.');
+      pinsChanged([], [id]);
+      return tell(true, `${was.name} is off the map.`);
+    }
+    const p = pins.rename(l.id, id, m.name);
+    if (typeof p === 'string') return tell(false, p);
+    pinsChanged([p]);
+    tell(true, `It is called ${p.name} now.`);
   }
   /** Take back the player's last edit, every piece of it; the energy comes back once. */
   async function undoEdit(l: Line): Promise<void> {
@@ -464,11 +540,12 @@ export async function startFront(o: FrontOptions): Promise<Front> {
         if (!who) { raw(ws, { type: 'denied' }); ws.close(); return; }
         const device = typeof m.device === 'string' ? m.device.slice(0, 64) : '';
         if (who.banned || moderation.bannedFrom(ip, device)) { raw(ws, { type: 'banned', why: who.banned?.why ?? 'This device or network is banned from the shared world.' }); ws.close(); return; }
-        l = { ws, id: who.id, name: who.name, guest: who.guest, energySent: '', watching: new Set(), ahead: new Set(), undo: [] };
+        l = { ws, id: who.id, name: who.name, guest: who.guest, energySent: '', watching: new Set(), ahead: new Set(), undo: [], asked: [] };
         lines.add(l);
         raw(ws, { type: 'welcome', you: who.id, name: who.name, players: [], ...(SHARED ? { rules: 'shared' as const, guest: who.guest } : {}) });
         const given = sendEnergy(l, true);
         if (given) raw(ws, given);
+        raw(ws, { type: 'pins', all: pins.list() });
         return;
       }
       if (!l) return;
@@ -491,7 +568,8 @@ export async function startFront(o: FrontOptions): Promise<Front> {
         void edit(l, m.wx, m.wy, m.wk, m.cmd, m.cell).catch((e: unknown) => { console.error('edit failed', e); raw(ws, { type: 'result', ok: false, text: 'That did not work.' }); });
       } else if (m.type === 'editUndo') {
         void undoEdit(l).catch((e: unknown) => console.error('undo failed', e));
-      }
+      } else if (m.type === 'pinAdd') pinAdd(l, m);
+      else if (m.type === 'pinEdit') pinEdit(l, m);
     });
     ws.on('close', () => { if (l) lines.delete(l); });
   }
@@ -549,7 +627,7 @@ export async function startFront(o: FrontOptions): Promise<Front> {
   console.log(`One More Lane server on http://localhost:${port}: ${registry.list().map((e) => e.name).join(', ')}`);
 
   return {
-    port, registry, shards, cells,
+    port, registry, shards, cells, pins, census: () => census(),
     async shutdown() {
       stopping = true;
       for (const t of timers) clearInterval(t);

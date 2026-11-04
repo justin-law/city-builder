@@ -291,7 +291,7 @@ export async function joinRegion(g: Game): Promise<void> {
             clientRules.actorGuest = !!m.guest;
             blueprint ??= new Blueprint(world, view, () => id);
             shell ??= new SharedShell({
-              world, view, tools, blueprint, me: () => id, send: (x) => conn.send(x), message: (t, bad) => hud.onMessage(t, bad), signOut: () => hud.signOut?.(),
+              world, view, tools, blueprint, plane: plane ?? undefined, me: () => id, send: (x) => conn.send(x), message: (t, bad) => hud.onMessage(t, bad), signOut: () => hud.signOut?.(),
               layers: { list: () => hud.mapViews(), now: () => hud.mapView, pick: (v) => hud.chooseView(v as MapView) },
               upgrade: async (n, pw) => {
                 try {

@@ -18,6 +18,10 @@ import { BRUSH_STRENGTHS } from '../world/brush';
 import { MODES } from '../world/trams';
 import { SIZES, sizesOf } from '../world/sizes';
 import { heightLabel, MIN_LEVEL } from '../input/roadHeight';
+import type { PlaneConnection } from '../online/planeConnection';
+import { greatCircle, type LatLon } from '../world/geo';
+import { ASK_WITHIN, PIN_GAP, type Pin } from '../world/settlements';
+import { PlaceNames } from './placeNames';
 import { MAX_LEVEL } from '../config';
 import { sizeCaption } from './sizeMenu';
 import type { BuildingKind } from '../world/buildings';
@@ -106,6 +110,8 @@ export interface ShellDeps {
   tools: Tools;
   /** The blueprint being drafted (blueprint.ts). */
   blueprint: Blueprint;
+  /** The connection to the whole plane, on a server that has one: named places need a place on Earth. */
+  plane?: Pick<PlaneConnection, 'window' | 'latLon' | 'goTo' | 'whereIs'>;
   send(m: ToServer): void;
   /** Who is playing (their id). */
   me(): string;
@@ -128,6 +134,13 @@ const LAYER_GROUPS: { title: string; ids: string[] }[] = [
   { title: 'The city', ids: ['builders', 'zones', 'density', 'income', 'desire'] },
   { title: 'Living here', ids: ['services', 'leisure', 'utilities', 'pollution', 'pollutionBy', 'ground', 'noise'] },
 ];
+
+/** How far out a named place picked in search is shown (half height on screen, metres). */
+const PIN_ZOOM = 1500;
+/** Places this browser was asked to name and said "Not now" to: it isn't asked there again. */
+const DECLINED = 'oml-pins-declined';
+const declined = (): LatLon[] => { try { const v = JSON.parse(localStorage.getItem(DECLINED) ?? '[]') as LatLon[]; return Array.isArray(v) ? v : []; } catch { return []; } };
+const rememberDeclined = (at: LatLon): void => { try { localStorage.setItem(DECLINED, JSON.stringify([...declined(), at].slice(-40))); } catch { /* storage off */ } };
 
 export class SharedShell {
   private root = document.createElement('div');
@@ -157,6 +170,11 @@ export class SharedShell {
   private found: { q: string; players: FoundPlayer[] } = { q: '', players: [] };
   /** The search result shown on the map: a player's builds, or a ring round a place. */
   private readonly highlight: Highlight;
+  /** The places players have named, and their names on the map (none on a server with no plane). */
+  private names: PlaceNames | null = null;
+  /** Asking the player to name a place they have just built in: where it is. */
+  private nameAsk: LatLon | null = null;
+  private nameCard: HTMLElement;
   /** The Build menu's categories, and the one open in it (null: the front page). */
   private cats = buildCategories();
   private buildCat: string | null = null;
@@ -245,6 +263,12 @@ export class SharedShell {
       </div>
       <div class="sw-card hidden" role="dialog"></div>
       <div class="sw-layerpop hidden" role="dialog" aria-label="Layers"></div>
+      <form class="sw-nameit hidden" role="dialog" aria-label="Name this place" autocomplete="off">
+        <b>Name this place?</b>
+        <p>Nothing near here has a name yet. Everyone will see the name you give it, on the map and the globe.</p>
+        <div><input name="name" maxlength="${NAME_MAX}" placeholder="Name" enterkeyhint="done" aria-label="Name"><button type="submit">Name it</button></div>
+        <button type="button" class="sw-notnow">Not now</button>
+      </form>
       <div class="sw-menu hidden"></div>
       <div class="sw-bkey hidden" role="group" aria-label="Player builds"></div>`;
     document.body.appendChild(r);
@@ -396,11 +420,12 @@ export class SharedShell {
       this.fly(h, 260);
       d.message(`${h.n} edit${h.n === 1 ? '' : 's'} here in the last ten minutes, most of them by ${h.name}.`);
     });
-    form.addEventListener('submit', (e) => { e.preventDefault(); this.results.querySelector<HTMLElement>('[data-x], [data-player]')?.click(); });
+    form.addEventListener('submit', (e) => { e.preventDefault(); this.results.querySelector<HTMLElement>('[data-pin], [data-x], [data-player]')?.click(); });
     this.results.addEventListener('click', (e) => {
-      const b = (e.target as HTMLElement).closest<HTMLElement>('[data-x], [data-player]');
+      const b = (e.target as HTMLElement).closest<HTMLElement>('[data-pin], [data-x], [data-player]');
       if (!b) return;
-      if (b.dataset.player) this.showPlayer(b.dataset.player);
+      if (b.dataset.pin) this.goToPin(b.dataset.pin);
+      else if (b.dataset.player) this.showPlayer(b.dataset.player);
       else {
         const p = { x: Number(b.dataset.x), y: Number(b.dataset.y) };
         this.highlight.ring(p, 45);
@@ -411,6 +436,27 @@ export class SharedShell {
       }
       this.results.classList.add('hidden');
       this.input.blur();
+    });
+
+    // Named places: their names on the map, and the question when a player builds where nothing near has a name.
+    if (d.plane) {
+      this.names = new PlaceNames(r, d.view, d.plane);
+      this.names.changed = (m) => {
+        if (document.activeElement === this.input) this.search(false);
+        // (somebody has got there first, or this is the answer to the question)
+        if (this.nameAsk && m.add?.some((p) => greatCircle(p, this.nameAsk!) < ASK_WITHIN)) this.askNoMore();
+      };
+    }
+    this.nameCard = $('.sw-nameit');
+    const nameInput = this.nameCard.querySelector('input')!;
+    nameInput.addEventListener('keydown', (e) => e.stopPropagation()); // (typing a name isn't a keyboard shortcut)
+    this.nameCard.addEventListener('submit', (e) => {
+      e.preventDefault();
+      if (this.nameAsk) d.send({ type: 'pinAdd', ...this.nameAsk, name: nameInput.value });
+    });
+    $('.sw-notnow').addEventListener('click', () => {
+      if (this.nameAsk) rememberDeclined(this.nameAsk);
+      this.askNoMore();
     });
 
     // A tap on the map with no tool in hand: the place card for what is there.
@@ -503,6 +549,8 @@ export class SharedShell {
     if (m.type === 'photos') { this.photos.update(m); if (!this.layerPop.classList.contains('hidden')) this.drawLayers(); return true; }
     if (m.type === 'energy') { this.energy = { now: m.now, max: m.max, next: m.next, at: performance.now() }; this.unlimited = !!m.unlimited; this.root.classList.toggle('no-energy', this.unlimited); this.drawEnergy(); return true; }
     if (m.type === 'place') { if (this.cardAt && Math.hypot(this.cardAt.x - m.x, this.cardAt.y - m.y) < 1) this.showCard(m.info); return true; }
+    if (m.type === 'pins') { this.names?.update(m); return true; }
+    if (m.type === 'pinAsk') { this.askName(m); return true; }
     if (m.type === 'where') {
       const el = this.root.querySelector<HTMLElement>('.sw-where')!;
       el.innerHTML = `<b>${esc(m.label)}</b>${m.by ? `<small> · built by ${esc(m.by)}</small>` : ''}`;
@@ -1103,7 +1151,10 @@ barMessage(text: string, bad: boolean, ms = bad ? 5000 : 4000): boolean {
     }).join('');
     const xy = /^(-?\d+(?:\.\d+)?)\s*[, ]\s*(-?\d+(?:\.\d+)?)$/.exec(q);
     if (xy) out.push({ name: `${xy[1]}, ${xy[2]}`, sub: 'Go to this spot', p: { x: Number(xy[1]), y: Number(xy[2]) } });
-    if (!q || 'downtown'.includes(q)) out.push({ name: 'Downtown', sub: 'Where the city began', p: DOWNTOWN });
+    // (the world's named places, wherever they are: nothing here has to be loaded to find them. On the plane there is no one downtown.)
+    const places = (q ? this.names?.find(q) : this.names?.top(5)) ?? [];
+    const placeList = places.map((p) => `<button type="button" data-pin="${esc(p.id)}"><b>${esc(p.name)}</b><small>Place · ${p.size ? `${p.size.toLocaleString()} building${p.size === 1 ? '' : 's'} · ` : ''}named by ${esc(p.by)}</small></button>`).join('');
+    if (!this.d.plane && (!q || 'downtown'.includes(q))) out.push({ name: 'Downtown', sub: 'Where the city began', p: DOWNTOWN });
     if (q.length >= 2) {
       const seen = new Set<string>(), t = this.d.view.target, found: { name: string; sub: string; p: V2; d: number }[] = [];
       for (const b of this.d.world.buildings.values()) {
@@ -1116,7 +1167,7 @@ barMessage(text: string, bad: boolean, ms = bad ? 5000 : 4000): boolean {
       }
       out.push(...found.sort((a, b) => a.d - b.d).slice(0, 7));
     }
-    this.results.innerHTML = out.length || people ? people + out.map((o) => `<button type="button" data-x="${o.p.x}" data-y="${o.p.y}"><b>${esc(o.name)}</b><small>${esc(o.sub)}</small></button>`).join('') : q ? '<p>Nothing by that name nearby. Try a player, a business, a landmark (hospital, stadium), or x, y.</p>' : '';
+    this.results.innerHTML = out.length || people || placeList ? placeList + people + out.map((o) => `<button type="button" data-x="${o.p.x}" data-y="${o.p.y}"><b>${esc(o.name)}</b><small>${esc(o.sub)}</small></button>`).join('') : q ? `<p>Nothing by that name nearby. Try ${this.d.plane ? 'a place someone has named, ' : ''}a player, a business, a landmark (hospital, stadium), or x, y.</p>` : '';
     this.results.classList.toggle('hidden', !this.results.innerHTML);
   }
 
@@ -1157,6 +1208,60 @@ barMessage(text: string, bad: boolean, ms = bad ? 5000 : 4000): boolean {
     this.d.message(`What ${p.name} built: ${p.roads} road${p.roads === 1 ? '' : 's'}${p.buildings ? ` and ${p.buildings} building${p.buildings === 1 ? '' : 's'}` : ''}, in blue. Tap × in the search bar to clear it.`);
   }
 
+  /** A named place picked in search: go there, however far off it is. */
+  private goToPin(id: string): void {
+    const pin = this.names?.get(id), pl = this.d.plane;
+    if (!pin || !pl) return;
+    this.input.value = pin.name;
+    this.cleared();
+    this.fly(pl.goTo(pin), PIN_ZOOM);
+    this.d.send({ type: 'view', ...this.d.view.groundBounds() });
+  }
+
+  /** The player has just built where nothing near has a name. It doesn't take the keyboard: they may well be drawing the next road. */
+  private askName(at: LatLon): void {
+    if (declined().some((d) => greatCircle(d, at) < ASK_WITHIN)) return;
+    this.nameAsk = { lat: at.lat, lon: at.lon };
+    this.nameCard.classList.remove('hidden');
+  }
+
+  private askNoMore(): void {
+    this.nameAsk = null;
+    this.nameCard.classList.add('hidden');
+    this.nameCard.querySelector('input')!.value = '';
+  }
+
+  /** The place card's say on names: the place this spot is in, or the button to name it. */
+  private pinPart(p: V2): { row: string; button: string } {
+    const pl = this.d.plane;
+    if (!pl || !this.names) return { row: '', button: '' };
+    const at = pl.latLon(p), pin = this.names.near(at, Math.max(PIN_GAP, this.d.view.metresPerPixel * 60));
+    if (!pin) return { row: '', button: pl.whereIs(p)?.state === 'built' ? `<button type="button" data-act="pinname"><svg viewBox="0 0 24 24" class="line"><path d="M12 21s7-6.2 7-11.5A7 7 0 0 0 5 9.500C5 14.800 12 21 12 21z"/><circle cx="12" cy="9.500" r="2.500"/></svg>Name this place</button>` : '' };
+    const mine = pin.owner === this.d.me();
+    return {
+      button: '',
+      row: `<div class="sw-pinrow"><p><b>${esc(pin.name)}</b><small>Named by ${mine ? 'you' : esc(pin.by)}${pin.size ? ` · ${pin.size.toLocaleString()} building${pin.size === 1 ? '' : 's'}` : ''}</small></p>
+        ${mine ? `<button type="button" data-act="pinrename" data-pin="${esc(pin.id)}">Rename</button><button type="button" data-act="pinremove" data-pin="${esc(pin.id)}">Remove</button>` : `<button type="button" data-act="report" data-pin="${esc(pin.id)}" class="sw-report">Report name</button>`}</div>`,
+    };
+  }
+
+  /** The form for a place's name, on the place card: a new one, or `pin`'s. */
+  private pinForm(b: HTMLElement, p: V2, pin: Pin | null): void {
+    b.closest('.sw-pinrow, .sw-acts')!.insertAdjacentHTML('afterend', `<form class="sw-renameform">
+      <div><input name="name" maxlength="${NAME_MAX}" value="${esc(pin?.name ?? '')}" placeholder="Name" autocomplete="off" enterkeyhint="done" aria-label="Name"><button type="submit">${pin ? 'Save' : 'Name it'}</button></div>
+      <p>Everyone sees the name you give it, on the map and the globe.</p></form>`);
+    b.remove();
+    const f = this.card.querySelector<HTMLFormElement>('.sw-renameform')!, input = f.querySelector('input')!, at = this.d.plane!.latLon(p);
+    input.addEventListener('keydown', (ev) => ev.stopPropagation()); // (typing a name isn't a keyboard shortcut)
+    input.focus();
+    input.select();
+    f.addEventListener('submit', (ev) => {
+      ev.preventDefault();
+      this.d.send(pin ? { type: 'pinEdit', id: pin.id, name: input.value } : { type: 'pinAdd', ...at, name: input.value });
+      this.hideCard();
+    });
+  }
+
   /** Go to a spot, close in. */
   fly(p: V2, zoom = 180): void {
     const v = this.d.view;
@@ -1182,12 +1287,15 @@ barMessage(text: string, bad: boolean, ms = bad ? 5000 : 4000): boolean {
     this.cardInfo = info;
     if (info.line) { this.showLine(info, info.line); return; }
     const by = info.kind === 'ground' ? '' : info.mine ? `Built by you${info.made ? `, ${ago(info.made)}` : ''}` : info.by ? `Built by <b>${esc(info.by)}</b>${info.guest ? ' (a guest)' : ''}${info.made ? `, ${ago(info.made)}` : ''}` : 'Here from the start';
+    const pinned = this.cardAt ? this.pinPart(this.cardAt) : { row: '', button: '' };
     this.card.innerHTML = `<div class="sw-grab"></div>
       <button type="button" class="sw-x" data-act="close" title="Close">×</button>
       <h3>${esc(info.what)}</h3>
       <p class="sw-by">${info.usual ? `${esc(info.usual)} · ` : ''}${by}${info.detail ? `<span> · ${esc(info.detail)}</span>` : ''}</p>
+      ${pinned.row}
       <div class="sw-acts">
         <button type="button" data-act="share"><svg viewBox="0 0 24 24" class="line"><path d="M12 15V3M7 8l5-5 5 5"/><path d="M5 13v7h14v-7"/></svg>Share</button>
+        ${pinned.button}
         ${info.mine && info.kind === 'building' ? '<button type="button" data-act="rename"><svg viewBox="0 0 24 24" class="line"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13 7l4 4"/></svg>Rename</button>' : ''}
         ${info.bulldoze ?? info.mine ? '<button type="button" data-act="bulldoze"><svg viewBox="0 0 24 24" class="line"><rect x="1.5" y="15" width="15" height="6" rx="3"/><path d="M3 15v-4.5h7.5L13 15"/><path d="M5 10.5V5h4.5l1 5.5"/><path d="M16.5 13.5H19"/><path d="M19 8.5l3.5 1v11.5H18"/></svg>Bulldoze</button>' : ''}
         ${info.kind !== 'ground' && !info.mine ? '<button type="button" data-act="report" class="sw-report"><svg viewBox="0 0 24 24" class="line"><path d="M5 21V4h11l-2 4 2 4H5"/></svg>Report</button>' : ''}
@@ -1288,6 +1396,9 @@ barMessage(text: string, bad: boolean, ms = bad ? 5000 : 4000): boolean {
         break;
       }
       case 'bulldoze': this.d.tools.remote?.({ t: 'bulldoze', p }); this.hideCard(); break;
+      case 'pinname': this.pinForm(b, p, null); break;
+      case 'pinrename': { const pin = this.names?.get(b.dataset.pin ?? ''); if (pin) this.pinForm(b, p, pin); break; }
+      case 'pinremove': this.d.send({ type: 'pinEdit', id: b.dataset.pin ?? '', remove: true }); this.hideCard(); break;
       case 'rename': {
         const info = this.cardInfo;
         if (!info) break;
@@ -1307,6 +1418,7 @@ barMessage(text: string, bad: boolean, ms = bad ? 5000 : 4000): boolean {
         break;
       }
       case 'report': {
+        const reported = this.names?.get(b.dataset.pin ?? '');
         this.card.querySelector('.sw-acts')!.insertAdjacentHTML('afterend', `<form class="sw-reportform">
           <p>What's wrong here? City Hall will look, and can undo it.</p>
           <div class="sw-chips">${['A hate symbol or a slur', 'Harassing someone', 'Something else'].map((c, k) => `<label><input type="radio" name="why" value="${esc(c)}"${k ? '' : ' checked'}>${esc(c)}</label>`).join('')}</div>
@@ -1316,7 +1428,7 @@ barMessage(text: string, bad: boolean, ms = bad ? 5000 : 4000): boolean {
         const f = this.card.querySelector<HTMLFormElement>('.sw-reportform')!;
         f.addEventListener('submit', (ev) => {
           ev.preventDefault();
-          const fd = new FormData(f), note = `${fd.get('why')}${fd.get('note') ? `: ${fd.get('note')}` : ''}`;
+          const fd = new FormData(f), note = `${reported ? `The place name "${reported.name}", by ${reported.by}: ` : ''}${fd.get('why')}${fd.get('note') ? `: ${fd.get('note')}` : ''}`;
           this.d.send({ type: 'report', x: p.x, y: p.y, note });
           this.hideCard();
         });

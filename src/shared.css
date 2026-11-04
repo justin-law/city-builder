@@ -43,7 +43,7 @@ body.shared #inspector, body.shared #claimBtn, body.shared #help, body.shared #v
 #sw .sw-now small { color: var(--sw-muted); font-size: 13px; }
 /* ...but only over the bare map: searching, or with a panel open (the Build menu, a place card, Layers, the You menu, the side menu), it would cover it. */
 #sw.searching .sw-now,
-#sw:has(.sw-sheet:not(.hidden), .sw-card:not(.hidden), .sw-layerpop:not(.hidden), .sw-menu:not(.hidden), .sw-side:not(.hidden)) .sw-now { display: none; }
+#sw:has(.sw-sheet:not(.hidden), .sw-card:not(.hidden), .sw-layerpop:not(.hidden), .sw-menu:not(.hidden), .sw-side:not(.hidden), .sw-nameit:not(.hidden)) .sw-now { display: none; }
 #sw .sw-pulse { flex: none; width: 8px; height: 8px; border-radius: 50%; background: #34a853; box-shadow: 0 0 0 0 rgba(52, 168, 83, 0.6); animation: sw-pulse 1.8s infinite; }
 @keyframes sw-pulse { 70% { box-shadow: 0 0 0 7px rgba(52, 168, 83, 0); } 100% { box-shadow: 0 0 0 0 rgba(52, 168, 83, 0); } }
 /* A phone: the bar shrinks to what it says, and opens to full width to search. */
@@ -215,6 +215,24 @@ body.shared #act { display: none !important; } /* (the tool bar has all of it: D
 #sw .sw-renameform input { flex: 1; min-width: 0; height: 36px; padding: 0 10px; border: 1px solid #d6dbe2; border-radius: 8px; font: inherit; }
 #sw .sw-renameform button { height: 36px; padding: 0 16px; border: 0; border-radius: 18px; background: var(--sw-blue); color: #fff; font-weight: 600; }
 #sw .sw-renameform p { margin: 6px 0 0; font-size: 13px; color: var(--sw-muted); }
+/* Named places: their names on the map (under everything else on screen, and a finger goes through them to the map), the place card's row, and the question after building somewhere new. */
+#sw .sw-names { position: fixed; inset: 0; z-index: 5; overflow: hidden; pointer-events: none; }
+#sw .sw-names span { position: absolute; left: 0; top: 0; margin: -10px 0 0 -5px; padding-left: 14px; white-space: nowrap; font-size: 13px; line-height: 20px; font-weight: 600; color: var(--sw-ink); text-shadow: 0 0 3px #fff, 0 0 3px #fff, 0 0 6px #fff; will-change: transform; }
+#sw .sw-names span.big { font-size: 15px; font-weight: 700; }
+#sw .sw-names span::before { content: ''; position: absolute; left: 0; top: 5px; width: 8px; height: 8px; border-radius: 50%; background: var(--sw-ink); border: 1.5px solid #fff; box-sizing: border-box; }
+#sw .sw-pinrow { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 10px; padding: 8px 10px; border-radius: 10px; background: #f1f3f6; }
+#sw .sw-pinrow p { flex: 1 1 140px; margin: 0; font-size: 14px; }
+#sw .sw-pinrow small { display: block; color: var(--sw-muted); font-size: 13px; }
+#sw .sw-pinrow button { height: 32px; padding: 0 12px; border: 1px solid #d6dbe2; border-radius: 16px; background: #fff; font-size: 13px; font-weight: 600; color: var(--sw-blue); }
+#sw .sw-pinrow .sw-report { color: #c5432f; }
+#sw .sw-nameit { position: fixed; left: var(--sw-l); top: calc(72px + env(safe-area-inset-top)); z-index: 28; width: min(400px, calc(100vw - 32px)); box-sizing: border-box; padding: 14px 16px; background: var(--sw-card); border-radius: 16px; box-shadow: 0 6px 24px rgba(31, 39, 51, 0.22); font-size: 14px; }
+#sw.docked .sw-nameit { left: auto; right: calc(var(--sw-r) + 56px); top: calc(68px + env(safe-area-inset-top)); }
+#sw .sw-nameit b { font-size: 16px; font-weight: 600; }
+#sw .sw-nameit p { margin: 4px 0 10px; color: var(--sw-muted); }
+#sw .sw-nameit div { display: flex; gap: 8px; }
+#sw .sw-nameit input { flex: 1; min-width: 0; height: 36px; padding: 0 10px; border: 1px solid #d6dbe2; border-radius: 8px; font: inherit; }
+#sw .sw-nameit div button { height: 36px; padding: 0 16px; border: 0; border-radius: 18px; background: var(--sw-blue); color: #fff; font-weight: 600; }
+#sw .sw-nameit .sw-notnow { margin-top: 6px; padding: 4px 0; border: 0; background: none; box-shadow: none; color: var(--sw-muted); font-size: 13px; }
 /* A transit line's card: its vehicles (− and + either side of the count), its stops, and Discontinue (asks first). Finger-sized everywhere. */
 #sw .sw-card .sw-swatch { display: inline-block; width: 14px; height: 14px; margin-right: 8px; border-radius: 4px; vertical-align: 1px; }
 #sw .sw-stepper { display: flex; align-items: center; gap: 12px; margin-top: 14px; }

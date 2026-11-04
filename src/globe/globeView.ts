@@ -5,13 +5,16 @@ import earth2048 from './earth-2048.jpg';
 import earth4096 from './earth-4096.jpg';
 import type { LowRes } from '../lowres/lowRes';
 import { GlobeTiles } from './globeTiles';
+import { biggestFirst, globeLabelBudget, labelWidth, pickLabels } from '../world/settlements';
 import { screenToGround, screenUp, altForHalfHeight, DOT_PX, fitAlt, flyMs, flyPose, fromSphere, onNearSide, pickTarget, radPerPixel, toSphere, type Pose, type Target, type Vec3 } from './globeMath';
 
 export const FOV = 40;
 /** The lowest the player can take the camera, in Earth radii (the picture is too soft below this). */
 const MIN_ALT = 0.22;
-/** Only this many names, the biggest places first: each is a page element moved every frame. */
-const MAX_LABELS = 12;
+/** How often the names are chosen again while the Earth turns: moving those shown is every frame. */
+const PICK_MS = 150;
+/** Beyond this many places, the rest are smaller dots: only the biggest stand out from far off. */
+const BIG_DOTS = 30;
 const STARS = 280;
 const COARSE = () => matchMedia('(pointer: coarse)').matches;
 
@@ -105,9 +108,15 @@ export class GlobeView {
   private dpr: number;
   private tex: THREE.Texture | null = null;
   private disposables: { dispose(): void }[] = [];
-  private labels: { el: HTMLButtonElement; w: number; city: GlobeCity; dir: Vec3; shown: boolean }[] = [];
+  /** The names on the Earth now: each a page element moved every frame, so few of them, used again as the names change. */
+  private labels: { el: HTMLButtonElement; city: GlobeCity | null; dir: Vec3 }[] = [];
   private layer = document.createElement('div');
-  private targets: (Target | null)[] = [];
+  /** Every place's direction, in the order of `cities` (biggest first). */
+  private dirs: Vec3[] = [];
+  private index = new Map<GlobeCity, number>();
+  private pickedAt = 0;
+  private pickSoon = false;
+  private phone = false;
   private w = 1;
   private h = 1;
   private dead = false;
@@ -126,6 +135,10 @@ export class GlobeView {
 
   constructor(private host: HTMLElement, private o: GlobeOptions) {
     const coarse = COARSE();
+    this.phone = coarse;
+    o.cities = [...o.cities].sort(biggestFirst);
+    this.dirs = o.cities.map((c) => toSphere(c.at));
+    this.index = new Map(o.cities.map((c, k) => [c, k]));
     // At most twice the screen's size, one and a half on a phone; edges smoothed by the hardware only on a big screen.
     this.dpr = Math.min(window.devicePixelRatio || 1, coarse ? 1.5 : 2);
     this.renderer = new THREE.WebGLRenderer({ antialias: !coarse, powerPreference: 'high-performance' });
@@ -165,7 +178,7 @@ export class GlobeView {
     const gold = new THREE.Color().setRGB(1, 0.77, 0.24, THREE.LinearSRGBColorSpace), here = new THREE.Color().setRGB(0.25, 0.61, 1, THREE.LinearSRGBColorSpace), c = new THREE.Color();
     o.cities.forEach((city, i) => {
       pos.set(toSphere(city.at, 1.003), i * 3);
-      size[i] = DOT_PX;
+      size[i] = i < BIG_DOTS ? DOT_PX : DOT_PX * 0.6;
       (city.id === o.current ? here : gold).toArray(color, i * 3);
       rim[i] = 1;
     });
@@ -190,16 +203,6 @@ export class GlobeView {
     this.dots = dots;
     this.disposables.push(sphere, mat, airGeo, air, dotGeo, dotMat);
 
-    // Names: the first places on the list, as buttons the keyboard can reach (a pointer goes through them to the canvas: see onUp).
-    o.cities.filter((c) => c.name).slice(0, MAX_LABELS).forEach((city) => {
-      const el = document.createElement('button');
-      el.type = 'button';
-      el.className = `gl-label${city.id === o.current ? ' here' : ''}`;
-      el.textContent = city.name;
-      el.addEventListener('click', () => { if (!this.locked) o.onPick?.(city); });
-      this.layer.appendChild(el);
-      this.labels.push({ el, w: 0, city, dir: toSphere(city.at), shown: true });
-    });
 
     canvas.addEventListener('pointerdown', this.onDown);
     canvas.addEventListener('pointermove', this.onMove);
@@ -211,7 +214,6 @@ export class GlobeView {
     this.resizer.observe(host);
     this.resize();
     if (o.alt === undefined) this.pose = { dir: this.pose.dir, alt: this.overview };
-    this.labels.forEach((l) => { l.w = l.el.offsetWidth; });
   }
 
   private resize(): void {
@@ -277,24 +279,62 @@ export class GlobeView {
     this.stats.frames++;
     this.stats.calls = this.renderer.info.render.calls;
     this.stats.triangles = this.renderer.info.render.triangles;
-    // Where the dots are on screen (for taps), and the names beside them, hidden round the far side.
-    const v = new THREE.Vector3();
-    const project = (p: Vec3): { x: number; y: number } => {
-      v.set(p[0], p[1], p[2]).project(this.camera);
-      return { x: ((v.x + 1) / 2) * this.w, y: ((1 - v.y) / 2) * this.h };
-    };
-    this.targets = this.o.cities.map((c) => {
-      const p = toSphere(c.at);
-      return onNearSide(p, dir, alt) ? project(p) : null;
-    });
+    this.drawLabels(dir, alt);
+  }
+
+  private project(p: Vec3): { x: number; y: number } {
+    const v = GlobeView.spot.set(p[0], p[1], p[2]).project(this.camera);
+    return { x: ((v.x + 1) / 2) * this.w, y: ((1 - v.y) / 2) * this.h };
+  }
+  private static spot = new THREE.Vector3();
+
+  /** The names beside the dots: the biggest first, as many as there is room for from here, none round the far side. */
+  private drawLabels(dir: Vec3, alt: number): void {
+    const now = performance.now();
+    if (now - this.pickedAt >= PICK_MS) {
+      this.pickedAt = now;
+      const index = this.index;
+      const chosen = pickLabels(this.o.cities, (c) => { const p = this.dirs[index.get(c)!]; return onNearSide(p, dir, alt) ? this.project(p) : null; }, globeLabelBudget(alt, this.phone));
+      while (this.labels.length < chosen.length) {
+        const el = document.createElement('button'), l = { el, city: null as GlobeCity | null, dir: [0, 0, 0] as Vec3 };
+        el.type = 'button';
+        // (buttons the keyboard can reach: a pointer goes through them to the canvas, see onUp)
+        el.addEventListener('click', () => { if (!this.locked && l.city) this.o.onPick?.(l.city); });
+        this.layer.appendChild(el);
+        this.labels.push(l);
+      }
+      this.labels.forEach((l, k) => {
+        const c = chosen[k]?.item ?? null;
+        if (c === l.city) return;
+        if (!c) { l.city = null; l.el.style.visibility = 'hidden'; return; }
+        if (!l.city) l.el.style.visibility = '';
+        l.city = c;
+        l.dir = this.dirs[index.get(c)!];
+        l.el.className = `gl-label${c.id === this.o.current ? ' here' : ''}`;
+        l.el.textContent = c.name;
+      });
+    } else if (!this.pickSoon) {
+      // (the Earth may stop before the next: the last look must be of where it stopped)
+      this.pickSoon = true;
+      setTimeout(() => { this.pickSoon = false; this.kick(); }, PICK_MS);
+    }
     for (const l of this.labels) {
-      const near = onNearSide(l.dir, dir, alt);
-      if (near !== l.shown) { l.shown = near; l.el.style.visibility = near ? '' : 'hidden'; }
-      if (!near) continue;
-      const s = project(l.dir), t = this.targets[this.o.cities.indexOf(l.city)];
-      if (t) t.labelW = l.w;
+      if (!l.city) continue;
+      const s = this.project(l.dir);
       l.el.style.transform = `translate3d(${s.x.toFixed(1)}px,${s.y.toFixed(1)}px,0)`;
     }
+  }
+
+  /** Where the dots are on screen now, for a tap. */
+  private tapTargets(): (Target | null)[] {
+    const { dir, alt } = this.pose, widths = new Map(this.labels.flatMap((l) => (l.city ? [[l.city, labelWidth(l.city.name)] as const] : [])));
+    return this.o.cities.map((c, k) => {
+      const p = this.dirs[k];
+      if (!onNearSide(p, dir, alt)) return null;
+      const t: Target = this.project(p), w = widths.get(c);
+      if (w) t.labelW = w;
+      return t;
+    });
   }
 
   /** Resolves when the tiles of this view have come, or after `ms`. */
@@ -357,7 +397,7 @@ export class GlobeView {
       this.press = null;
       if (p && !p.moved && performance.now() - p.t < 600) {
         this.spin.at = 0;
-        const hit = pickTarget(this.targets, e.clientX, e.clientY, p.touch ? 34 : 18); // (a finger is wide: a good way off still counts)
+        const hit = pickTarget(this.tapTargets(), e.clientX, e.clientY, p.touch ? 34 : 18); // (a finger is wide: a good way off still counts)
         if (hit >= 0) this.o.onPick?.(this.o.cities[hit]);
         return;
       }

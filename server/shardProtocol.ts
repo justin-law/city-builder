@@ -10,7 +10,7 @@ export interface WorkerStart { entry: ShardEntry; dataDir: string; people: Peopl
 export interface People { guests: string[]; banned: string[] }
 
 /** What the front asks of a world and gets an answer to (see shardWorker.ts). */
-export type Call = 'state' | 'act' | 'saveFile' | 'debug' | 'health' | 'prepare' | 'commit' | 'abort' | 'undoEdit' | 'reconcile';
+export type Call = 'state' | 'act' | 'saveFile' | 'debug' | 'health' | 'prepare' | 'commit' | 'abort' | 'undoEdit' | 'reconcile' | 'census';
 
 /** From the front to a shard's thread. A `conn` is the front's number for a player's socket. */
 export type ToWorker =

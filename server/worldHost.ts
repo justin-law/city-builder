@@ -41,6 +41,7 @@ import { hillStamps } from '../src/world/hills';
 import { foliageStamps } from '../src/world/foliage';
 import { World } from '../src/world/world';
 import { currentMap, mapId, setMap, type MapRecord } from '../src/world/maps';
+import { countBuildings } from '../src/world/settlements';
 import { DOWNTOWN, restoreFirstManhattan } from '../src/world/region';
 import { boxDist, boxOf, CHUNK, chunkOf, chunksIn, chunksNear, indexSnapshot, INTEREST, inRect, interest, netCheck, netDelta, VehicleGrid, type ChunkRect, type NetDelta, type NetIndex } from '../src/online/interest';
 import type { NetSnapshot } from '../src/net/network';
@@ -1198,6 +1199,8 @@ export function createWorldHost(o: HostOptions) {
     map: () => currentMap(),
     /** The players this world has ever known (a browser player from before accounts can be taken over by an account). */
     players: () => [...names.keys()],
+    /** How many buildings are round each named place near this world (world/settlements.ts). */
+    census: (pts: { id: string; x: number; y: number }[], reach: number) => countBuildings(world.buildings.values(), pts, reach),
     health: () => ({ players: clients.size, map: mapId(), mapRecord: currentMap(), buildings: world.buildings.size, vehicles: sim.n, stepMs: sim.lastStepMs, ...healthTimes() }),
   };
 }
