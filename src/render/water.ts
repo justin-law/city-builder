@@ -22,7 +22,7 @@ const BANDS: { th: number; y: number; color: string }[] = [
 /** Grid cells per tile side (8 m cells: 512 m tiles). */
 const TILE = 64;
 /** Metres per screen pixel beyond which the whole-map mesh is drawn instead of the tiles. */
-const FAR_MPP = 5;
+export const FAR_MPP = 5;
 /** Milliseconds a frame may spend building tiles that have come into view. */
 const BUDGET_MS = 6;
 

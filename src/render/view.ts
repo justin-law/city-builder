@@ -2,11 +2,13 @@ import * as THREE from 'three';
 import { MAP_HALF, onMapResize } from '../config';
 import type { V2 } from '../net/geometry';
 import { FramePace, streetScale } from './detail';
-import { grassMaterial, LOOK, postMaterial, SKY } from './toon';
+import { grassMaterial, LOOK, postMaterial, SKY, GRASS_UNIFORMS } from './toon';
 
 /** 2:1 dimetric: the classic city-builder angle, where the camera starts (see View.tilt). */
 const PITCH = THREE.MathUtils.degToRad(30);
 /** How low and how high the camera can be tilted: from nearly along the street to steeply overhead. */
+/** As near straight down as a camera with an up can look. */
+const PITCH_FLAT = THREE.MathUtils.degToRad(89.7);
 export const PITCH_MIN = THREE.MathUtils.degToRad(12), PITCH_MAX = THREE.MathUtils.degToRad(60);
 
 /**
@@ -63,7 +65,15 @@ export class View {
   zoom = 260;
   yaw = THREE.MathUtils.degToRad(45);
   /** The camera's angle above the ground (radians): lower is closer to street level. */
-  pitch = PITCH;
+  get pitch(): number {
+    if (!this.flatAt || this.zoom <= this.flatFrom) return this.chosenPitch;
+    return this.chosenPitch + (PITCH_FLAT - this.chosenPitch) * THREE.MathUtils.smoothstep(this.zoom, this.flatFrom, this.flatAt);
+  }
+  set pitch(p: number) { this.chosenPitch = p; }
+  private chosenPitch = PITCH;
+  /** On the plane: between these zooms the view comes round to straight down, the way the globe looks. (0: never.) */
+  flatFrom = 0;
+  flatAt = 0;
   /** How steep the camera may go: the shared world goes all the way to looking straight down (its 2D view). */
   pitchMax = PITCH_MAX;
   private needsRender = true;
@@ -115,6 +125,12 @@ export class View {
     this.scene.add(ground);
     // Another map: the ground is its size.
     onMapResize(() => { ground.geometry.dispose(); ground.geometry = groundPlane(); this.clampTarget(); this.invalidate(); });
+    this.farGround = new THREE.Mesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), this.grass);
+    this.farGround.position.y = -0.06;
+    this.farGround.renderOrder = -3;
+    this.farGround.frustumCulled = false;
+    this.farGround.visible = false;
+    this.scene.add(this.farGround);
 
     new ResizeObserver(() => this.resize()).observe(host);
     this.resize();
@@ -199,6 +215,13 @@ export class View {
     const w = this.hostW || 1, h = this.hostH || 1;
     const aspect = w / h;
     if (this.street) { this.updateEye(aspect); return; }
+    GRASS_UNIFORMS.uFlat.value = THREE.MathUtils.smoothstep((this.zoom * 2) / h, 3, 12);
+    if (this.unbounded) {
+      const across = this.zoom * Math.max(1, aspect) * 6 + 20000;
+      this.farGround.position.x = this.target.x;
+      this.farGround.position.z = -this.target.y;
+      this.farGround.scale.set(across, 1, across);
+    }
     const cam = this.ortho;
     cam.left = -this.zoom * aspect;
     cam.right = this.zoom * aspect;
@@ -299,12 +322,12 @@ export class View {
   }
 
   /** The patch of ground on screen, as a bounding box (2D, y north). (In Street View, the ground round the eye.) */
-  groundBounds(): { x0: number; x1: number; y0: number; y1: number } {
+  groundBounds(zoom = this.zoom): { x0: number; x1: number; y0: number; y1: number } {
     const s = this.street;
     if (s) return { x0: s.x - STREET_REACH, x1: s.x + STREET_REACH, y0: s.y - STREET_REACH, y1: s.y + STREET_REACH };
     const aspect = (this.hostW || 1) / (this.hostH || 1);
     const { rx, ry, fx, fy } = this.axes();
-    const a = this.zoom * aspect, b = this.zoom / Math.sin(this.pitch);
+    const a = zoom * aspect, b = zoom / Math.sin(this.pitch);
     const dx = Math.abs(rx) * a + Math.abs(fx) * b, dy = Math.abs(ry) * a + Math.abs(fy) * b;
     return { x0: this.target.x - dx, x1: this.target.x + dx, y0: this.target.y - dy, y1: this.target.y + dy };
   }
@@ -353,8 +376,15 @@ export class View {
 
   /** Set to be told when the player keeps zooming out at the furthest zoom there is (see PULL_OUT). */
   onPullOut?: () => void;
-  /** The furthest the camera zooms out, in metres of half height, if not the whole map (on the plane, nothing past the window's edges may show). */
+  /** The furthest the camera zooms out, in metres of half height, if not the whole map. */
   maxZoom = 0;
+  /** On the plane: the furthest out that what is drawn from the window still covers the screen. Past that, it is the low-resolution world (lowres/baseMap.ts). */
+  detailZoom = 0;
+  /** The grass past the window's edges, following the camera; and the camera may go anywhere. */
+  private farGround: THREE.Mesh;
+  private unbounded = false;
+  /** On the plane, the map has no edges. */
+  edgeless(): void { this.unbounded = true; this.farGround.visible = true; this.updateCamera(); }
   widest(): number { return this.maxZoom || MAP_HALF * 1.05; }
   /** How much further out that takes (log of the factor). */
   pullOut = PULL_OUT;
@@ -445,6 +475,7 @@ export class View {
   }
 
   private clampTarget(): void {
+    if (this.unbounded) return;
     this.target.x = THREE.MathUtils.clamp(this.target.x, -MAP_HALF, MAP_HALF);
     this.target.y = THREE.MathUtils.clamp(this.target.y, -MAP_HALF, MAP_HALF);
   }

@@ -211,6 +211,15 @@ export async function startFront(o: FrontOptions): Promise<Front> {
     if (what === 'cities') { res.end(JSON.stringify(req.method === 'GET' ? registry.cities() : [])); return; }
     // (a server on the plane, where a browser that doesn't know where it was comes down; or one of the old kind, a world per address)
     if (what === 'world') { const e = registry.first, at = e?.map.cell ? fromCell(planeCell(e.map.cell.row, e.map.cell.col), e.map.downtown) : null; res.end(JSON.stringify(at ? { plane: true, home: at } : { plane: false })); return; }
+    // (the low-resolution world, if a browser can't get map tiles: what this server keeps anyway. 10 MB once, and only then)
+    if (what === 'natural-earth') {
+      const file = path.join(DATA, 'terrain-cache', 'ne', 'ne_10m_land.geojson');
+      if (!fs.existsSync(file)) { res.statusCode = 404; res.end('{}'); return; }
+      res.setHeader('Cache-Control', 'public, max-age=86400');
+      res.setHeader('Content-Encoding', 'gzip');
+      fs.createReadStream(file).pipe(zlib.createGzip()).pipe(res);
+      return;
+    }
     if (req.method !== 'POST') { res.statusCode = 405; res.end('{}'); return; }
     let body = '';
     req.on('data', (d) => { body += d; if (body.length > 4096) req.destroy(); });

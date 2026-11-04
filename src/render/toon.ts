@@ -181,6 +181,31 @@ export function holeMaterial(): THREE.ShaderMaterial {
   return m;
 }
 
+const GRASS_BASE = new THREE.Vector3(0.47, 0.67, 0.34), GRASS_WARM = new THREE.Vector3(0.06, 0.02, -0.02), GRASS_COOL = new THREE.Vector3(-0.04, -0.03, -0.01), GRASS_MOTTLE_K = 0.45;
+/** The grass's own uniforms, the same wherever it is drawn. `uFlat`: how far off it is seen from (View). */
+export const GRASS_UNIFORMS = { uBase: { value: GRASS_BASE }, uFlat: { value: 0 } };
+/** GLSL: the grass at a point of the ground, in linear colour before the light. */
+export const GRASS_GLSL = /* glsl */ `
+  uniform vec3 uBase;
+  uniform float uFlat;
+  float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+  float vnoise(vec2 p) {
+    vec2 i = floor(p), f = p - i, u = f * f * (3.0 - 2.0 * f);
+    return mix(mix(hash(i), hash(i + vec2(1, 0)), u.x), mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), u.x), u.y);
+  }
+  vec3 grassAt(vec2 w) {
+    float n = vnoise(w / 230.0) * 0.7 + vnoise(w / 70.0 + 13.0) * 0.3;
+    vec3 warm = vec3(0.06, 0.02, -0.02), cool = vec3(-0.04, -0.03, -0.01);
+    // (from far off the mottling is smaller than a pixel: its average, or it would come out as speckle)
+    vec3 c = uBase + mix(warm, cool, mix(smoothstep(0.25, 0.8, n), float(${GRASS_MOTTLE_K}), uFlat)) * 0.8;
+    return pow(max(c, vec3(0.0)), vec3(2.2)) / vec3(1.0, 0.99, 0.95);
+  }`;
+/** The grass's colour on average, in linear colour before the light: what the globe draws for it. */
+export const GRASS_MEAN = (): THREE.Vector3 => {
+  const c = GRASS_BASE.clone().add(GRASS_WARM.clone().lerp(GRASS_COOL, GRASS_MOTTLE_K).multiplyScalar(0.8));
+  return new THREE.Vector3(c.x ** 2.2, c.y ** 2.2 / 0.99, c.z ** 2.2 / 0.95);
+};
+
 /**
  * The ground: one green, drifting warmer and cooler in soft patches a couple
  * of hundred metres across (lush, dry and mown). World space, so it stays put
@@ -188,7 +213,7 @@ export function holeMaterial(): THREE.ShaderMaterial {
  */
 export function grassMaterial(): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
-    uniforms: { uBase: v3(0.47, 0.67, 0.34), uToneTop: LOOK.uToneTop, uMute: LOOK.uMute },
+    uniforms: { ...GRASS_UNIFORMS, uToneTop: LOOK.uToneTop, uMute: LOOK.uMute },
     vertexShader: /* glsl */ `
       varying vec2 vW;
       void main() {
@@ -197,19 +222,12 @@ export function grassMaterial(): THREE.ShaderMaterial {
         gl_Position = projectionMatrix * viewMatrix * w;
       }`,
     fragmentShader: /* glsl */ `
-      uniform vec3 uBase, uToneTop;
+      uniform vec3 uToneTop;
       ${MUTE_GLSL}
+      ${GRASS_GLSL}
       varying vec2 vW;
-      float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
-      float vnoise(vec2 p) {
-        vec2 i = floor(p), f = p - i, u = f * f * (3.0 - 2.0 * f);
-        return mix(mix(hash(i), hash(i + vec2(1, 0)), u.x), mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), u.x), u.y);
-      }
       void main() {
-        float n = vnoise(vW / 230.0) * 0.7 + vnoise(vW / 70.0 + 13.0) * 0.3;
-        vec3 warm = vec3(0.06, 0.02, -0.02), cool = vec3(-0.04, -0.03, -0.01);
-        vec3 c = uBase + mix(warm, cool, smoothstep(0.25, 0.8, n)) * 0.8;
-        gl_FragColor = vec4(mute(pow(max(c, vec3(0.0)), vec3(2.2)) * uToneTop / vec3(1.0, 0.99, 0.95)), 1.0); // lit like the tops of things: as designed by day, dim and blue at night
+        gl_FragColor = vec4(mute(grassAt(vW) * uToneTop), 1.0); // lit like the tops of things: as designed by day, dim and blue at night
       }`,
   });
 }

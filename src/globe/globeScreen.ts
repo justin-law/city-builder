@@ -1,6 +1,7 @@
 import './globe.css';
 import type { LatLon } from '../world/geo';
 import { loadCities, type CityList, type GlobeCity } from './cityIndex';
+import type { LowRes } from '../lowres/lowRes';
 import { GlobeView } from './globeView';
 
 /** How high above a city the flight ends and the picture hands over to the street, in Earth radii. */
@@ -9,6 +10,10 @@ const HOVER = 0.3;
 const FADE_MS = 400;
 /** The street starts this much further out than it ends, and settles as the globe fades. */
 const STREET_FROM = 1.25;
+/** The crossfade when the two pictures match, with nothing to hide (also in globe.css). */
+const SEAMLESS_MS = 180;
+/** Zooming back in on the Earth hands over this far inside where zooming out did. */
+const HANDBACK = 0.97;
 
 /** What the globe needs of the game. */
 export interface GlobeHooks {
@@ -25,6 +30,11 @@ export interface GlobeHooks {
   land?(at: LatLon, halfHeight: number): Promise<void>;
   /** The way the street faces (radians clockwise from north), and its half height on screen in metres. */
   facing?(): { heading: number; halfHeight: number };
+  /** How far out the street goes (half height, metres): the Earth and the street change places about here. */
+  handover?: number;
+  /** The low-resolution world, for the sphere; and resolves when the street has drawn its share of it. */
+  tiles?: { low: LowRes; post: Record<string, { value: unknown }> };
+  drawn?(): Promise<void>;
   /** Where the server's /api is ('': this page's). */
   api: string;
 }
@@ -142,11 +152,12 @@ export class GlobeScreen {
     this.covering = false;
     this.hooks.street.invalidate();
     await frame(); await frame();
+    await this.hooks.drawn?.();
     await this.crossfade();
   }
 
-  /** The Globe button: from the street out to the Earth. */
-  async open(): Promise<void> {
+  /** From the street to the Earth at the same scale, and with `out` (the Globe button) on out to the whole of it. */
+  async open(out = true): Promise<void> {
     if (this.busy || this.host) return;
     this.busy = true;
     const was = this.hooks.whereAmI(), center = was?.at ?? { lat: 30, lon: -40 };
@@ -155,9 +166,11 @@ export class GlobeScreen {
     try {
       // (on the plane it starts where the street is, at the same scale and heading, and any place can be zoomed into)
       const face = this.hooks.facing?.();
-      start = face ? Math.max(0.012, GlobeView.altFor(face.halfHeight)) : HOVER;
-      view = this.build(list, center, start, was?.id, this.hooks.land && face ? { heading: face.heading, landAt: Math.max(0.012, GlobeView.altFor(30000)), onLand: (at) => this.zoomedIn?.(at) } : {});
+      const handover = this.hooks.handover ?? 30000, landAt = GlobeView.altFor(handover * HANDBACK);
+      start = face ? Math.max(landAt, GlobeView.altFor(face.halfHeight)) : HOVER;
+      view = this.build(list, center, start, was?.id, this.hooks.land && face ? { heading: face.heading, landAt, onLand: (at) => this.zoomedIn?.(at), tiles: this.hooks.tiles } : {});
       await view.ready;
+      await view.tilesIn(600);
     } catch (err) {
       console.warn('No globe:', err);
       this.destroy();
@@ -166,14 +179,15 @@ export class GlobeScreen {
     }
     view.locked = true;
     const host = this.host!;
+    if (this.hooks.tiles) host.classList.add('seamless');
     host.classList.add('entering');
     // (a frame at the starting pose before it shows)
     view.kick();
     await frame(); await frame();
     this.covering = true;
     host.classList.remove('entering');
-    await wait(FADE_MS);
-    await view.flyTo(center, view.overview);
+    await wait(host.classList.contains('seamless') ? SEAMLESS_MS : FADE_MS);
+    if (out || !this.hooks.land) await view.flyTo(center, view.overview);
     view.locked = false;
 
     const close = document.createElement('button');
@@ -194,7 +208,9 @@ export class GlobeScreen {
       await view.flyTo(to, HOVER);
     };
     void start;
+    const leftAt = this.hooks.facing?.().halfHeight ?? 1200;
     const backHome = async () => {
+      if (this.hooks.land && this.hooks.facing) { await comeDown(center, leftAt); return; }
       await leave(center);
       await this.land();
     };
@@ -206,11 +222,13 @@ export class GlobeScreen {
       close.remove();
       host.querySelector('.gl-note')?.remove();
       host.classList.remove('hint');
-      await view.flyTo(to, Math.max(view.lowest, GlobeView.altFor(halfHeight)));
+      const alt = Math.max(view.lowest, GlobeView.altFor(halfHeight));
+      if (Math.abs(alt / view.height - 1) > 0.02) await view.flyTo(to, alt);
       await this.hooks.land!(to, halfHeight);
       await this.land();
     };
-    this.zoomedIn = (at) => void comeDown(at, 9000);
+    // (down at the same scale, in the same place: only the picture changes)
+    this.zoomedIn = (at) => void comeDown(at, (this.hooks.handover ?? 30000) * HANDBACK);
     this.back = () => void backHome();
     close.addEventListener('click', this.back);
     this.pick = (city) => {
@@ -224,14 +242,15 @@ export class GlobeScreen {
   private async crossfade(): Promise<void> {
     const host = this.host;
     if (!host) return;
+    const seamless = host.classList.contains('seamless'), from = seamless ? 1 : STREET_FROM, ms = seamless ? SEAMLESS_MS : FADE_MS;
     const s = this.hooks.street, end = s.zoom, t0 = performance.now();
-    s.zoom = end * STREET_FROM;
+    s.zoom = end * from;
     s.updateCamera();
     host.classList.remove('under-boot');
     host.classList.add('leaving');
     for (;;) {
-      const t = Math.min(1, (await frame() - t0) / FADE_MS), e = 1 - (1 - t) * (1 - t);
-      s.zoom = end * (STREET_FROM + (1 - STREET_FROM) * e);
+      const t = Math.min(1, (await frame() - t0) / ms), e = 1 - (1 - t) * (1 - t);
+      s.zoom = end * (from + (1 - from) * e);
       s.updateCamera();
       s.invalidate();
       if (t >= 1) break;

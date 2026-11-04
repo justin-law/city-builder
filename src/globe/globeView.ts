@@ -3,6 +3,8 @@ import type { LatLon } from '../world/geo';
 import type { GlobeCity } from './cityIndex';
 import earth2048 from './earth-2048.jpg';
 import earth4096 from './earth-4096.jpg';
+import type { LowRes } from '../lowres/lowRes';
+import { GlobeTiles } from './globeTiles';
 import { altForHalfHeight, DOT_PX, fitAlt, flyMs, flyPose, fromSphere, onNearSide, pickTarget, radPerPixel, toSphere, type Pose, type Target, type Vec3 } from './globeMath';
 
 export const FOV = 40;
@@ -74,6 +76,8 @@ export interface GlobeOptions {
   onLand?: (at: LatLon) => void;
   /** Which way is up on screen to begin with, radians clockwise from north: the way the street was facing. */
   heading?: number;
+  /** The low-resolution world, drawn on the sphere in the map's colours; `post` the uniforms of the map's final pass. */
+  tiles?: { low: LowRes; post: Record<string, { value: unknown }> };
 }
 
 /**
@@ -88,6 +92,8 @@ export class GlobeView {
   overview = 2;
   /** Frames drawn, and how long the sums and draw calls took on the main thread (ms): for measuring. */
   stats = { frames: 0, ms: 0, calls: 0, triangles: 0 };
+  /** How high the camera is now. */
+  get height(): number { return this.pose.alt; }
   /** How low the camera may go. */
   get lowest(): number { return this.o.landAt ?? MIN_ALT; }
   /** Stop answering drags and taps (during a flight). */
@@ -116,6 +122,7 @@ export class GlobeView {
   private spin = { lat: 0, lon: 0, at: 0 };
   private resizer: ResizeObserver;
   private dots!: THREE.Points;
+  private world: GlobeTiles | null = null;
 
   constructor(private host: HTMLElement, private o: GlobeOptions) {
     const coarse = COARSE();
@@ -137,12 +144,14 @@ export class GlobeView {
     const uniforms = { tMap: { value: null as THREE.Texture | null } };
     const sphere = new THREE.SphereGeometry(1, 64, 32), mat = new THREE.ShaderMaterial({ uniforms, vertexShader: EARTH_VERT, fragmentShader: EARTH_FRAG });
     this.scene.add(new THREE.Mesh(sphere, mat));
+    if (o.tiles) this.world = new GlobeTiles(this.scene, o.tiles.low, o.tiles.post, () => this.kick(), Math.min(4, this.renderer.capabilities.getMaxAnisotropy()));
     const big = !coarse && this.renderer.capabilities.maxTextureSize >= 4096;
     this.ready = new THREE.TextureLoader().loadAsync(big ? earth4096 : earth2048).then((t) => {
       if (this.dead) { t.dispose(); return; }
       t.anisotropy = Math.min(4, this.renderer.capabilities.getMaxAnisotropy());
       this.tex = t;
       uniforms.tMap.value = t;
+      this.world?.setEarth(t);
       this.kick();
     });
 
@@ -264,6 +273,7 @@ export class GlobeView {
     this.camera.updateMatrixWorld();
     // (a dot is drawn a little towards the eye: from very low down that is behind it)
     this.dots.visible = alt > 0.1;
+    this.world?.frame(this.camera, dir, alt, this.w, this.h, this.dpr);
     this.renderer.render(this.scene, this.camera);
     this.stats.frames++;
     this.stats.calls = this.renderer.info.render.calls;
@@ -286,6 +296,15 @@ export class GlobeView {
       if (t) t.labelW = l.w;
       l.el.style.transform = `translate3d(${s.x.toFixed(1)}px,${s.y.toFixed(1)}px,0)`;
     }
+  }
+
+  /** Resolves when the tiles of this view have come, or after `ms`. */
+  async tilesIn(ms: number): Promise<void> {
+    const t0 = performance.now();
+    this.kick();
+    await new Promise((r) => requestAnimationFrame(r));
+    while (this.world?.missing && performance.now() - t0 < ms) { this.kick(); await new Promise((r) => requestAnimationFrame(r)); }
+    this.kick();
   }
 
   /** Fly to this place at this height; resolves on arrival. */
@@ -326,8 +345,10 @@ export class GlobeView {
     if (this.press && !this.press.moved) return;
     const k = radPerPixel(this.pose.alt, FOV, this.h), dt = Math.max(4, now - (this.spin.at || now - 16));
     // (dragging right brings what is west of the middle towards it; dragging down, what is north)
-    this.turn(dy * k, -dx * k);
-    this.spin = { lat: (dy * k) / dt, lon: (-dx * k) / dt, at: now };
+    // (and the screen's up may not be north)
+    const co = Math.cos(this.heading), si = Math.sin(this.heading), dLat = (dy * co - dx * si) * k, dLon = (-dx * co - dy * si) * k;
+    this.turn(dLat, dLon);
+    this.spin = { lat: dLat / dt, lon: dLon / dt, at: now };
     this.kick();
   };
   private onUp = (e: PointerEvent) => {
@@ -370,6 +391,7 @@ export class GlobeView {
     this.flight = null;
     this.resizer.disconnect();
     for (const d of this.disposables) d.dispose();
+    this.world?.dispose();
     this.tex?.dispose();
     this.renderer.dispose();
     this.renderer.forceContextLoss();

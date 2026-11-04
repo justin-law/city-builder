@@ -1,3 +1,4 @@
+import type { LowRes } from '../lowres/lowRes';
 import { ZONING_RULES } from '../world/rules';
 import { ONLINE_UNLOCKS } from '../world/unlocks';
 import { addHill, setHills, shiftHills } from '../world/hills';
@@ -61,6 +62,8 @@ export interface Game {
   waterArrived?(): void;
   /** The window has moved on along a row: what is drawn can stay, shifted by this much. Null: to somewhere else altogether. */
   shifted?(shift: { x: number; y: number } | null): void;
+  /** The low-resolution world under the map. */
+  lowRes?: LowRes;
 }
 
 const stored = (k: string) => { try { return localStorage.getItem(k); } catch { return null; } };
@@ -340,7 +343,8 @@ export async function joinRegion(g: Game): Promise<void> {
     const plane = g.home ? new PlaneConnection(url, token, g.home, g.fleets.length, talk, {
       busy: () => tools.busy(),
       fleet: (k, buf, n) => { g.fleets[k].update(buf, n); view.invalidate(); },
-      moved(map, shift) {
+      lowWater: (c) => (g.lowRes && (!view.detailZoom || view.zoom <= view.detailZoom * 1.5) ? g.lowRes.cellWater(c) : null),
+      moved(map, shift, camera) {
         // (the same map, a little further along: everything drawn from it starts again, and the camera stays where it is on the ground)
         if (shift) {
           const dx = shift.x, dy = shift.y;
@@ -352,7 +356,10 @@ export async function joinRegion(g: Game): Promise<void> {
           shiftHills(dx, dy);
           shiftFoliage(dx, dy);
           g.shifted?.(shift);
-        } else if (setMap(map)) g.mapChanged();
+        } else {
+          if (setMap(map)) g.mapChanged();
+          if (camera) view.target = camera;
+        }
         plantOnPlane(8, plane!.window.x * plane!.window.k, plane!.window.y * plane!.window.k);
         view.updateCamera();
       },
@@ -372,7 +379,14 @@ export async function joinRegion(g: Game): Promise<void> {
     // Tell the server what we are looking at, so it only sends the vehicles here. A tab in the background is
     // looking at nothing: it says so, and the server stops streaming to it (bytes sent are what the server costs).
     const nowhere = { x0: NaN, x1: NaN, y0: NaN, y1: NaN };
-    const look = () => conn.send({ type: 'view', ...(document.hidden || g.away?.() ? nowhere : view.groundBounds()) });
+    // (from far out, what is on screen is the low-resolution world: the window moves on when the camera stops, and asks for no more than it did)
+    let lookedAt = { x: NaN, y: NaN };
+    const look = () => {
+      const hidden = document.hidden || g.away?.(), far = !!plane && view.detailZoom > 0 && view.zoom > view.detailZoom, was = lookedAt;
+      lookedAt = { x: view.target.x, y: view.target.y };
+      if (!hidden && far && (was.x !== lookedAt.x || was.y !== lookedAt.y)) return;
+      conn.send({ type: 'view', ...(hidden ? nowhere : far ? view.groundBounds(view.detailZoom) : view.groundBounds()) });
+    };
     setInterval(look, 400);
     document.addEventListener('visibilitychange', look);
   });

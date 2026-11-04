@@ -25,7 +25,7 @@ import { holeMaterial, LOOK, toonMaterial } from './render/toon';
 import { SHADOW, shadowOf } from './render/shadows';
 import { Trees } from './render/trees';
 import { buildUrbanGround, UrbanGround } from './render/urban';
-import { WaterMesh } from './render/water';
+import { WaterMesh, FAR_MPP } from './render/water';
 import { coarseBusy, pumpCoarse, terrainStamps, terrainVersion, waterDepth } from './world/water';
 import { hillStamps, hillVersion, pressAll } from './world/hills';
 import { foliageVersion } from './world/foliage';
@@ -61,6 +61,8 @@ import { addMissingServices, buildRegion, buildTrueNYC, DOWNTOWN, DOWNTOWN_DESIG
 import { currentMap, mapId, setMap } from './world/maps';
 import { fromLocal, type LatLon } from './world/geo';
 import { planeSpotFromUrl, spotFromUrl, spotPlace } from './ui/sharedShell';
+import { BaseMap } from './lowres/baseMap';
+import { ATTRIBUTION, LowRes } from './lowres/lowRes';
 import { RECENTRE, type PlaneConnection } from './online/planeConnection';
 import { cityHref, type GlobeCity } from './globe/cityIndex';
 import type { GlobeHooks, GlobeScreen } from './globe/globeScreen';
@@ -985,7 +987,9 @@ let plane: PlaneConnection | null = null;
 const PLANE_CAMERA = 'oml-camera:plane';
 /** The furthest the camera zooms on the plane: the window's edges stay off the screen, however far from its middle the camera is before it moves on. */
 const PLANE_WIDEST = () => { const el = view.renderer.domElement, aspect = Math.max(1, (el.clientWidth || 1) / (el.clientHeight || 1)); return Math.round(((MAP_HALF - RECENTRE) * 0.9) / aspect); };
-let planeHome: LatLon | undefined;
+/** How far out the map itself goes (half height, metres): further, and the Earth takes over, at this same scale. */
+const PLANE_FURTHEST = 75000;
+let planeHome: LatLon | undefined, lowRes: LowRes | undefined, baseMap: BaseMap | undefined;
 const globeHooks = (): GlobeHooks => ({
   street: { get zoom() { return view.zoom; }, set zoom(z) { view.zoom = z; }, updateCamera: () => view.updateCamera(), invalidate: () => view.invalidate() },
   whereAmI: () => { const pl = plane as PlaneConnection | null; if (pl) return { at: pl.latLon(view.target), id: '' }; const m = currentMap(); return m.onGlobe ? { at: fromLocal(m.origin, view.target, m.scale), id: params.get('shard') ?? m.id } : null; },
@@ -995,7 +999,11 @@ const globeHooks = (): GlobeHooks => ({
   },
   api: apiOf(serverUrl(params)),
   ...(plane ? {
-    facing: () => ({ heading: view.yaw, halfHeight: view.zoom }),
+    // (the window's scale may have been left behind, far out: this is the scale on the ground under the camera)
+    facing: () => { const pl = plane!, lat = pl.latLon(view.target).lat; return { heading: view.yaw, halfHeight: (view.zoom * Math.cos((lat * Math.PI) / 180)) / pl.window.k }; },
+    handover: PLANE_FURTHEST,
+    tiles: lowRes ? { low: lowRes, post: view.post.uniforms } : undefined,
+    drawn: async () => { const t0 = performance.now(); while (performance.now() - t0 < 700 && baseMap?.missing) await new Promise((r) => requestAnimationFrame(r)); },
     land: async (at: LatLon, halfHeight: number) => {
       const pl = plane!;
       const to = pl.goTo(at);
@@ -1003,14 +1011,15 @@ const globeHooks = (): GlobeHooks => ({
       view.zoom = Math.max(25, Math.min(view.widest(), halfHeight));
       view.updateCamera();
       pl.send({ type: 'view', ...view.groundBounds() });
-      // (what is there comes as it comes: a moment for the cell under the camera to say, no more)
-      await pl.settled(4000);
+      // (what is there comes as it comes: the low-resolution world is there already)
+      await pl.settled(150);
     },
   } : {}),
 });
-const openGlobe = async () => {
+/** `out`: all the way out to the Earth (the button). Otherwise from here, at this scale, and only zooming goes further. */
+const openGlobe = async (out = false) => {
   globe ??= new (await import('./globe/globeScreen')).GlobeScreen(globeHooks());
-  await globe.open();
+  await globe.open(out);
 };
 let landing: GlobeCity | null = null;
 const arriving = params.get('globe') === 'land' ? params.get('shard') : null;
@@ -1039,9 +1048,10 @@ if (mode === 'online') {
     if (spot) home = spot;
     if (landing) home = landing.at;
     planeHome = home;
+    lowRes = new LowRes(apiOf(serverUrl(params)));
   }
   await joinRegion({
-    world, view, hud, tools, signals, fleets, params, bootBody, home: planeHome,
+    world, view, hud, tools, signals, fleets, params, bootBody, home: planeHome, lowRes,
     plane: (c) => { plane = c; },
     shifted: (shift) => { if (shift) sceneryShift(shift); },
     waterArrived: () => { waterMesh.reset(); sceneryDue = true; settling = []; view.invalidate(); },
@@ -1312,7 +1322,16 @@ function frame(now: number) {
   view.setResolutionLevel(resolutionLevel(ez, view.resLevel));
   water.scale.y = Math.max(1, view.zoom / 500); // the depth bands sit millimetres apart: spread them when seen from far away, or they flicker
   drawPlots();
-  if (waterMesh.frame(view)) view.invalidate(); // builds the water tiles coming into view, or shows the whole map's from far away
+  // (on the plane, far out: the low-resolution world all over, in place of the water drawn from the window)
+  const farOut = !!baseMap && view.metresPerPixel > FAR_MPP && !view.street;
+  if (water.visible === farOut) { water.visible = !farOut; view.invalidate(); }
+  if (!farOut && waterMesh.frame(view)) view.invalidate(); // builds the water tiles coming into view, or shows the whole map's from far away
+  if (baseMap && plane) {
+    const pl = plane as PlaneConnection;
+    if (baseMap.group.visible === !!view.street) { baseMap.group.visible = !view.street; view.invalidate(); }
+    baseMap.setHoles(farOut ? [] : pl.fieldBoxes());
+    if (!view.street && baseMap.frame(view.groundBounds(), view.metresPerPixel, pl.window, Math.min(2, window.devicePixelRatio || 1))) view.invalidate();
+  }
   const far = view.metresPerPixel / detailK > 5; // (lane lines and ground shadows are under a pixel: fewer draws over a big map)
   if (roads.far(far, far || low) || lots.far(far, far || low)) view.invalidate(); // (Low: no ground shadows, but the lane lines stay close up)
   if (LAZY && nearView()) view.invalidate();
@@ -1358,11 +1377,26 @@ requestAnimationFrame(frame);
 // The way out to the globe from the shared world's map controls (and, on a ?globe page, by zooming out past the furthest zoom).
 if (sharedWorld) {
   document.querySelector('#sw .sw-controls')?.insertAdjacentHTML('beforeend', '<button type="button" class="sw-globe" title="The globe: see the world"><svg viewBox="0 0 24 24" class="line"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 2.6 4 5.6 4 9s-1 6.4-4 9c-3-2.6-4-5.6-4-9s1-6.4 4-9z"/></svg></button>');
-  document.querySelector('#sw .sw-globe')?.addEventListener('click', () => void openGlobe());
+  document.querySelector('#sw .sw-globe')?.addEventListener('click', () => void openGlobe(true));
   // (on the plane, zooming out past the furthest zoom is simply how the Earth comes into view)
-  if (onPlane) { view.pullOut = Math.log(1.25); view.maxZoom = PLANE_WIDEST(); roads.rebuildBudgetMs = lots.rebuildBudgetMs = 10; }
+  if (onPlane) {
+    view.pullOut = 0.0001;
+    view.detailZoom = PLANE_WIDEST();
+    view.maxZoom = PLANE_FURTHEST;
+    view.flatFrom = view.detailZoom * 2;
+    view.flatAt = PLANE_FURTHEST * 0.8;
+    view.edgeless();
+    roads.rebuildBudgetMs = lots.rebuildBudgetMs = 10;
+    baseMap = new BaseMap(lowRes!);
+    view.scene.add(baseMap.group);
+    const credit = document.createElement('div');
+    credit.id = 'map-credit';
+    credit.textContent = ATTRIBUTION;
+    credit.style.cssText = 'position:fixed;right:6px;bottom:2px;z-index:1000;font:10px system-ui,sans-serif;color:#223;opacity:.7;background:rgba(255,255,255,.45);padding:0 4px;border-radius:3px;pointer-events:none';
+    document.body.appendChild(credit);
+  }
   if (params.has('globe') || onPlane) view.onPullOut = () => void openGlobe();
 }
 if (landing && globe) void globe.land();
 
-Object.assign(window, { game: { world, view, terrainChanged, tools, cars, buses, trucks, water, waterMesh, hillMesh, drawPlots, drawZones, rebuilt, roads, lots, worker, hud, signals, trees, demolitions, constructions, minimap, daylight, streetlights, life, freight, globe: () => globe, plane: () => plane, waterAt: waterDepth } });
+Object.assign(window, { game: { get lowRes() { return lowRes; }, get baseMap() { return baseMap; }, world, view, terrainChanged, tools, cars, buses, trucks, water, waterMesh, hillMesh, drawPlots, drawZones, rebuilt, roads, lots, worker, hud, signals, trees, demolitions, constructions, minimap, daylight, streetlights, life, freight, globe: () => globe, plane: () => plane, waterAt: waterDepth } });

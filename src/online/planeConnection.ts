@@ -6,7 +6,7 @@ import type { LatLon } from '../world/geo';
 import type { HillStamp } from '../world/hills';
 import { registerWater, type MapRecord } from '../world/maps';
 import { nycPlaneWater } from '../world/nyc';
-import { cellId, cellNamed, cellsOver, cellAt, merc, wrapX, place, placement, sameWindow, unmerc, unplace, windowAt, windowShift, windowToPlane, type CellPlacement, type PlaneCell, type PlaneWindow } from '../world/plane';
+import { cellId, cellNamed, cellsOver, cellAt, merc, wrapX, place, placement, sameWindow, unmerc, unplace, windowAt, windowShift, planeToWindow, windowToPlane, type CellPlacement, type PlaneCell, type PlaneWindow } from '../world/plane';
 import { terrainWaterLater } from '../world/terrainMap';
 import type { Stamp, WaterSource } from '../world/water';
 import type { BusRoute } from '../world/world';
@@ -35,6 +35,9 @@ const SLOTS = 28;
 const AHEAD_SECONDS = 90;
 /** How far the camera can be from the window's middle, in the window's metres, before it moves on. */
 export const RECENTRE = 10000;
+
+/** The best of what a link has for its water: a survey, the low-resolution world, or a server's coarse guess. */
+const bestWater = (l: Link): WaterSource | null => (l.water && !l.waterCoarse ? l.water : l.lowWater ?? l.water);
 /** A cell out of the window keeps its socket and all it knows this long, in case the window comes back. */
 const LINGER_MS = 30_000;
 
@@ -44,9 +47,11 @@ export interface PlaneHooks {
   /** The vehicles of one fleet, as a buffer and a count, in the window's metres. */
   fleet(k: number, buf: Float32Array, n: number): void;
   /** The window has moved on by this much, or (null) to somewhere else altogether: `map` is the map it is now. */
-  moved(map: MapRecord, shift: V2 | null): void;
+  moved(map: MapRecord, shift: V2 | null, camera?: V2 | null): void;
   /** A cell in the window has its water now: this part of the map is drawn again. */
   water(box: { x0: number; x1: number; y0: number; y1: number }): void;
+  /** A cell's water from the low-resolution world, until its survey comes in. (Null: not now, ask again.) */
+  lowWater?(c: PlaneCell): Promise<WaterSource | null> | null;
   /** It took this long (ms) on the main thread. */
   measured?(ms: number): void;
 }
@@ -75,6 +80,9 @@ interface Link {
   waterComing?: boolean;
   /** Its water is only to go on with, until its survey comes in. */
   waterCoarse?: boolean;
+  /** Its water from the low-resolution world, better than the coarse: until the survey is in. */
+  lowWater?: WaterSource | null;
+  lowAsked?: boolean;
 }
 
 const up = (slot: number, id: number) => id + slot * SLOT;
@@ -186,7 +194,7 @@ export class PlaneConnection {
       const moved = this.maybeRecentre({ x: (m.x0 + m.x1) / 2, y: (m.y0 + m.y1) / 2 });
       if (moved) { m = { ...m, x0: m.x0 - moved.x, x1: m.x1 - moved.x, y0: m.y0 - moved.y, y1: m.y1 - moved.y }; this.lastView = m; }
     }
-    if (looking) this.watch();
+    if (looking) { this.watch(); this.askLowWater(); }
     for (const l of this.links.values()) {
       if (!l.conn) continue;
       if (!looking || l.leftAt) { l.conn.send({ type: 'view', x0: NaN, x1: NaN, y0: NaN, y1: NaN }); continue; }
@@ -202,10 +210,14 @@ export class PlaneConnection {
   private maybeRecentre(camera: V2): V2 | null {
     if (Math.hypot(camera.x, camera.y) <= RECENTRE) return null;
     if (this.hooks.busy()) return null;
-    const w = windowAt(windowToPlane(this.window, camera), this.window), s = windowShift(this.window, w);
+    const on = windowToPlane(this.window, camera), w = windowAt(on, this.window), s = windowShift(this.window, w);
+    // (another scale, or round the back of the Earth: no shift says where the camera is now, so this does)
+    if (!s) this.cameraNext = planeToWindow(w, on);
     this.moveTo(w);
     return s;
   }
+
+  private cameraNext: V2 | null = null;
 
   /** Resolves when the cell under the camera has said what it is and, if it has a world, sent it (or after `ms`). */
   settled(ms: number): Promise<void> {
@@ -255,6 +267,11 @@ export class PlaneConnection {
   }
 
   private addLink(c: PlaneCell): Link {
+    // (a long way in a short time: the cells left longest ago make way)
+    if (!this.free.length) {
+      const old = [...this.links.values()].filter((l) => l.leftAt).sort((a, b) => a.leftAt - b.leftAt)[0];
+      if (old) { old.conn?.close(); this.free.push(old.slot); this.links.delete(old.id); }
+    }
     const slot = this.free.pop();
     if (slot === undefined) throw new Error('Too many cells at once.');
     const l: Link = {
@@ -336,6 +353,29 @@ export class PlaneConnection {
     this.on.message({ type: 'photos', all: this.allPhotos() });
   }
 
+  /** Where this window has a water field of any kind, as boxes of it: elsewhere, the low-resolution world shows. */
+  fieldBoxes(): { x0: number; x1: number; y0: number; y1: number }[] {
+    return this.inWindow().filter((l) => bestWater(l)).map((l) => {
+      const a = place(l.m, { x: -l.cell.half, y: -l.cell.half }), b = place(l.m, { x: l.cell.half, y: l.cell.half });
+      return { x0: a.x, y0: a.y, x1: b.x, y1: b.y };
+    });
+  }
+
+  /** The cells in the window with no survey yet: their water from the low-resolution world, as it comes. */
+  private askLowWater(): void {
+    for (const l of this.inWindow()) {
+      if (l.lowAsked || (l.water && !l.waterCoarse)) continue;
+      const got = this.hooks.lowWater?.(l.cell);
+      if (!got) continue;
+      l.lowAsked = true;
+      void got.then((w) => {
+        if (!w) { l.lowAsked = false; return; }
+        l.lowWater = w;
+        if (!l.leftAt && this.links.get(l.id) === l && (!l.water || l.waterCoarse)) this.waterChanged(l);
+      });
+    }
+  }
+
   private downtown: V2 = { x: 0, y: 0 };
   private record(first: boolean): MapRecord {
     const w = this.window;
@@ -343,7 +383,7 @@ export class PlaneConnection {
     const rec = windowRecord(w, this.downtown, 'The world', this.waterRev);
     if (!this.waterNames.has(rec.water)) {
       this.waterNames.add(rec.water);
-      registerWater(rec.water, () => windowWater(() => this.window, () => [...this.links.values()].filter((l) => !l.leftAt).map((l) => ({ cell: l.cell, m: l.m, water: l.water }))));
+      registerWater(rec.water, () => windowWater(() => this.window, () => [...this.links.values()].filter((l) => !l.leftAt).map((l) => ({ cell: l.cell, m: l.m, water: bestWater(l) }))));
     }
     return rec;
   }
@@ -580,7 +620,8 @@ export class PlaneConnection {
     const moving = shift && !sameMap;
     // (a new k, or another place altogether: the source is the same object, but what has been worked out from it is not)
     if (!moving) this.waterRev++;
-    this.hooks.moved(this.record(false), moving ? shift : null);
+    this.hooks.moved(this.record(false), moving ? shift : null, this.cameraNext);
+    this.cameraNext = null;
     // (the stamps have moved with the ground, unless a cell holding some has come or gone)
     const held = this.heldStamps();
     if (!moving || held !== this.stampsOf) this.sendStamps();

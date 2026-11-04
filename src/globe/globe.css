@@ -7,6 +7,9 @@ body.booting > div#globe { visibility: visible; }
 #globe.entering { opacity: 0; transform: scale(1.5); }
 #globe:not(.entering) { transition: opacity 0.4s ease-out, transform 0.4s ease-in; }
 #globe.leaving { opacity: 0; transform: scale(1.6); pointer-events: none; }
+/* The same picture on both sides: nothing to hide. */
+#globe.seamless.entering, #globe.seamless.leaving { transform: none; }
+#globe.seamless:not(.entering) { transition: opacity 0.18s linear; }
 /* Hovering over the city while it loads: the loading card (or the sign-in) floats over the Earth. */
 #globe.under-boot { z-index: 99; }
 #boot.over-globe { background: none; }
