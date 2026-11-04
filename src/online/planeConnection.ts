@@ -6,7 +6,7 @@ import type { LatLon } from '../world/geo';
 import type { HillStamp } from '../world/hills';
 import { registerWater, type MapRecord } from '../world/maps';
 import { nycPlaneWater } from '../world/nyc';
-import { cell, cellId, cellNamed, cellsOver, cellAt, merc, PLANE, ROW_MAX, ROW_MIN, wrapX, place, placement, sameWindow, unmerc, unplace, windowAt, windowShift, windowToPlane, type CellPlacement, type PlaneCell, type PlaneWindow } from '../world/plane';
+import { cellId, cellNamed, cellsOver, cellAt, merc, wrapX, place, placement, sameWindow, unmerc, unplace, windowAt, windowShift, windowToPlane, type CellPlacement, type PlaneCell, type PlaneWindow } from '../world/plane';
 import { terrainWaterLater } from '../world/terrainMap';
 import type { Stamp, WaterSource } from '../world/water';
 import type { BusRoute } from '../world/world';
@@ -32,7 +32,7 @@ const SLOT = 2 ** 26;
 /** The slots there are. They last as long as the socket, so a thing's number survives the window moving on. */
 const SLOTS = 28;
 /** How far ahead of the camera to think of surveying, in seconds of its present speed. */
-const AHEAD_SECONDS = 60;
+const AHEAD_SECONDS = 90;
 /** How far the camera can be from the window's middle, in the window's metres, before it moves on. */
 export const RECENTRE = 10000;
 /** A cell out of the window keeps its socket and all it knows this long, in case the window comes back. */
@@ -294,17 +294,16 @@ export class PlaneConnection {
       if (dt < 5) { this.moving.vx += ((wrapX(mid.x - was.x) / dt) - this.moving.vx) * a; this.moving.vy += (((mid.y - was.y) / dt) - this.moving.vy) * a; }
     }
     this.moving.at = { x: mid.x, y: mid.y, t: now };
-    const speed = Math.hypot(this.moving.vx, this.moving.vy), reach = 8000 / this.window.k + speed * AHEAD_SECONDS, ux = speed > 1 ? this.moving.vx / speed : 0, uy = speed > 1 ? this.moving.vy / speed : 0;
-    const here = cellAt(mid), out: { id: string; d: number }[] = [];
-    for (let dj = -3; dj <= 3; dj++) for (let di = -3; di <= 3; di++) {
-      if (!di && !dj) continue;
-      if (here.row + dj < ROW_MIN || here.row + dj > ROW_MAX) continue;
-      const c = cell(here.row + dj, here.col + di), id = cellId(c);
-      if (seen.includes(id)) continue;
-      // How far to it, from the middle of the view to the nearest edge of the cell; and straight ahead counts for more.
-      const dx = wrapX(c.x - mid.x), dy = c.y - mid.y, gapX = Math.max(0, Math.abs(dx) - PLANE / 2), gapY = Math.max(0, Math.abs(dy) - PLANE / 2), d = Math.hypot(gapX, gapY), along = (dx * ux + dy * uy) / (Math.hypot(dx, dy) || 1);
-      if (d > reach || (speed > 1 && along < -0.2 && d > 8000 / this.window.k)) continue;
-      out.push({ id, d: d * (1.5 - along) });
+    const speed = Math.hypot(this.moving.vx, this.moving.vy), pad = 8000 / this.window.k, out: { id: string; d: number }[] = [], had = new Set(seen);
+    const note = (c: PlaneCell, d: number) => { const id = cellId(c); if (!had.has(id)) { had.add(id); out.push({ id, d }); } };
+    // Where it is heading: along its line, as far as it will get in the next minute or so, in the order it will come to them.
+    if (speed > 50) {
+      const ux = this.moving.vx / speed, uy = this.moving.vy / speed, far = speed * AHEAD_SECONDS;
+      for (let d = 0; d <= far; d += 5000) note(cellAt({ x: mid.x + ux * d, y: mid.y + uy * d }), d);
+    } else {
+      // Standing still: what is next to the view.
+      const hw = (v.x1 - v.x0) / 2 / this.window.k + pad, hh = (v.y1 - v.y0) / 2 / this.window.k + pad;
+      for (const [dx, dy] of [[hw, 0], [-hw, 0], [0, hh], [0, -hh], [hw, hh], [-hw, hh], [hw, -hh], [-hw, -hh]]) note(cellAt({ x: mid.x + dx, y: mid.y + dy }), Math.hypot(dx, dy));
     }
     return out.sort((a, b) => a.d - b.d).slice(0, 4).map((o) => o.id);
   }

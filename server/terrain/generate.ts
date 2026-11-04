@@ -225,7 +225,7 @@ async function loadOverpass(net: Net, cache: TerrainCache, key: string, box: Geo
   for (const url of OVERPASS_URLS) {
     try {
       net.log(`overpass: ${url}`);
-      const bytes = await net.bytes(url, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: `data=${encodeURIComponent(query)}` }, 2, 180000);
+      const bytes = await net.bytes(url, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: `data=${encodeURIComponent(query)}` }, 1, 120000); // (on to the next server: surveys go one at a time, and a stuck one holds all the rest up)
       const json = JSON.parse(Buffer.from(bytes).toString('utf8')) as { elements?: unknown[]; remark?: string };
       // (a query that runs out of time or memory still answers 200, with what it got so far and a remark)
       if (json.remark && /error|timed out|out of memory/i.test(json.remark)) throw new Error(json.remark);

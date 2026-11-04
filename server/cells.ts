@@ -50,6 +50,7 @@ export class Cells {
   /** How often the view got to a cell before its survey did. */
   readonly reach = { reached: 0, ready: 0 };
   private naturalEarth = false;
+  private counted = new Set<string>();
   private going: string | null = null;
   private failed = new Map<string, string>();
   /** The last survey's figures, for City Hall and the report. */
@@ -111,6 +112,10 @@ export class Cells {
   reached(c: PlaneCell): void {
     const s = this.state(c);
     if (s === 'surveying' && !this.shardOf(c) && this.going !== cellId(c)) this.look(c, false, LOOKED_AT);
+    // (once a cell: a view going back and forth over a border isn't another arrival)
+    const id = cellId(c);
+    if (this.counted.has(id)) return;
+    this.counted.add(id);
     this.reach.reached++;
     if (s === 'surveyed' || s === 'built') this.reach.ready++;
   }
