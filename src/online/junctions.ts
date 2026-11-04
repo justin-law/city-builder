@@ -7,7 +7,7 @@ import { blocked, lotCorners, roadOverLot, type Building } from '../world/buildi
 import type { Plan, PlannedRamp } from '../world/interchange';
 import type { World } from '../world/world';
 import type { Command, Result } from './commands';
-import { applyShared, buildingOwner, mayClear, STROKE_MAX } from './shared';
+import { applyShared, buildingOwner, mayClear, STROKE_MAX, STROKE_TOO_LONG } from './shared';
 
 /**
  * Highway junctions in the shared world: ramps where a highway crosses a road or another highway, made by the
@@ -509,7 +509,7 @@ const finite = (p: V2 | undefined): p is V2 => !!p && Number.isFinite(p.x) && Nu
  */
 export function highwayWithRamps(w: World, cmd: Extract<Command, { t: 'road' }>, who: string, now: number): Result {
   if (cmd.ramps !== 'ramps' && cmd.ramps !== 'bridge') return no('Ramps, or bridge only?');
-  if (cmd.then !== undefined && (!Array.isArray(cmd.then) || cmd.then.length >= STROKE_MAX)) return no(`Too long: draw it in strokes of up to ${STROKE_MAX} pieces.`);
+  if (cmd.then !== undefined && (!Array.isArray(cmd.then) || cmd.then.length >= STROKE_MAX)) return no(STROKE_TOO_LONG);
   const drawn = [cmd.c, ...(cmd.then ?? [])];
   if (!drawn.every((c) => [c?.p0, c?.p1, c?.p2, c?.p3].every(finite))) return no('That road could not be built there.');
   const pieces = clearJoints(w.net, drawn);

@@ -223,8 +223,14 @@ export function cleanName(name: unknown): string | null {
   return typeof name === 'string' ? name.replace(/[\p{Cc}\p{Zl}\p{Zp}]+/gu, ' ').replace(/\s+/g, ' ').trim() : null;
 }
 
-/** The most pieces one stroke of road is sent as (a road command's `then`, and its first piece): 12 km of road. */
-export const STROKE_MAX = 32;
+/**
+ * The most pieces one stroke of road is sent as (a road command's `then`, and its first piece): 4.8 km of road,
+ * about the most that can be drawn across the screen at the furthest zoom the build tools work at (input/buildZoom.ts).
+ * The client puts its tools away further out than that; this is the server's own check, for a client that doesn't.
+ */
+export const STROKE_MAX = 12;
+/** What a road stroke too long for one edit is told. */
+export const STROKE_TOO_LONG = `Too long: draw it in stretches of up to ${(STROKE_MAX * SHARED_MAX_ROAD) / 1000} km.`;
 
 /** The most pieces (roads, zoning, buildings) one blueprint holds. */
 export const BLUEPRINT_MAX = 100;
@@ -418,7 +424,7 @@ export function applyShared(w: World, cmd: Command, who: string, now = Date.now(
       // A long stroke: its pieces end to end, each a road as below (up to SHARED_MAX_ROAD), all built or none, and
       // taken back together by one undo.
       if (cmd.then !== undefined) {
-        if (!Array.isArray(cmd.then) || cmd.then.length >= STROKE_MAX) return no(`Too long: draw it in strokes of up to ${STROKE_MAX} pieces.`);
+        if (!Array.isArray(cmd.then) || cmd.then.length >= STROKE_MAX) return no(STROKE_TOO_LONG);
         const undos: (() => string | null)[] = [];
         let len = 0;
         for (const c of [cmd.c, ...cmd.then]) {

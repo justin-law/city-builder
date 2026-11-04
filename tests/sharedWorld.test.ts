@@ -3,7 +3,7 @@ import { straight } from '../src/net/geometry';
 import { applyCommand, type Command } from '../src/online/commands';
 import { badName, drawingSuspect } from '../src/online/moderation';
 import { madeWhere, rollbackArea, undoPlayer } from '../src/online/rollback';
-import { ENERGY, energyCost, ownsBuilding } from '../src/online/shared';
+import { ENERGY, energyCost, ownsBuilding, STROKE_MAX, STROKE_TOO_LONG } from '../src/online/shared';
 import { buildRegion } from '../src/world/region';
 import { World } from '../src/world/world';
 import { zoneOf } from '../src/world/zoning';
@@ -88,6 +88,17 @@ describe('the shared world', () => {
     expect(energyCost({ t: 'claim', plot: 1 })).toBeNull();
     expect(energyCost({ t: 'terrain', p: { x: 0, y: 0 }, r: 10, fill: true })).toBeNull();
     expect(ENERGY.guest).toBeLessThan(ENERGY.account);
+  });
+
+  it('refuses a stroke of road longer than can be drawn from the furthest build zoom', () => {
+    const w = sharedWorld();
+    // 13 pieces of 380 m end to end (4.9 km): one more than a stroke may hold.
+    const at = (k: number) => ({ x: -3750, y: -2500 + k * 380 });
+    const pieces = Array.from({ length: STROKE_MAX + 1 }, (_, k) => straight(at(k), at(k + 1)));
+    const r = run(w, 'ann', { t: 'road', c: pieces[0], type: 'street', level: 0, bridge: 'auto', then: pieces.slice(1) } as Command);
+    expect(r.ok).toBe(false);
+    expect(r.text).toBe(STROKE_TOO_LONG);
+    expect([...w.net.segs.values()].filter((s) => s.owner === 'ann')).toHaveLength(0);
   });
 
   it('builds a long stroke sent in pieces as one edit, and undoes it in one step', () => {

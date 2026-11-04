@@ -5,7 +5,7 @@ import { buildRoadGeometry, markingMaterial } from '../render/roadMesh';
 import { toonMaterial } from '../render/toon';
 import { PLOT as PLOT_SIZE, PLOT_CLASSES, plotsOnSharedRoads, SHARED_ROAD_LOCKED } from '../world/plots';
 import { handPlacedOnly, laneNote, MIN_ROAD, roundaboutCost, type Command, type SculptMode } from '../online/commands';
-import { dabWeight, lineVehicles, mayZone, plantBlocked, SCULPT, sculptBlocked, sculptSizes, STROKE_FULL } from '../online/shared';
+import { dabWeight, lineVehicles, mayZone, plantBlocked, SCULPT, sculptBlocked, sculptSizes, STROKE_FULL, STROKE_MAX, STROKE_TOO_LONG } from '../online/shared';
 import { strengthOf } from '../world/brush';
 import * as THREE from 'three';
 import { LEVEL_H, LEVEL_NAMES, MAX_LEVEL } from '../config';
@@ -14,6 +14,7 @@ import { bez, closest, cubicLength, minRadius, offsetCubic, quadToCubic, smooths
 import type { RNode, RSeg } from '../net/network';
 import { canStack, hasAccess, MAX_DECKS, ROAD_TYPES, roadWidth, highwaySpacing, stackError, type RoadTypeId } from '../net/roadTypes';
 import { stackBlocked } from '../world/stackLinks';
+import { BUILD_FAR_TEXT, canBuildAt } from './buildZoom';
 import { type Building, type BuildingKind, centreOf, handPlacedInWay, isTerminal, isUtility, KINDS, lotCorners } from '../world/buildings';
 import { buildingChunk } from '../render/buildingMesh';
 import { siteGhost } from '../render/construction';
@@ -205,6 +206,10 @@ export class Tools {
   remoteUndo: (() => void) | null = null;
   /** Why a tool (by its unlock key: world/unlocks.ts) can't be used yet, or null; set by the interface. */
   locked: ((key: string | null) => string | null) | null = null;
+  /** Zoomed out past what the build tools work at (buildZoom.ts): nothing but Inspect until the map is zoomed in again. */
+  farOut = false;
+  /** The tool put away on zooming out, picked up again on zooming back in (unless another has been picked since). */
+  private heldFar: ToolId | null = null;
   private lastZoneSent = '';
   /** The kind of road last zoned in this stroke (for the note about what will build there). */
   private zonedRoad: RoadTypeId = 'street';
@@ -266,6 +271,10 @@ export class Tools {
   }
 
   setTool(t: ToolId): void {
+    if (this.farOut) {
+      if (t !== 'inspect') { this.ev.onMessage(`${BUILD_FAR_TEXT}.`, true); return; }
+      this.heldFar = null; // (Inspect picked by hand: nothing to pick up again on zooming in)
+    }
     if (this.refused(toolKey(t, { road: this.roadType, ix: this.ixKind, zone: this.zoneType }))) return;
     if (t !== this.tool) { this.areaMode = false; this.parallelRef = null; }
     if (!keepDot(this.tool, t)) this.roadTail = null; // (another road type carries on from the same blue dot)
@@ -468,6 +477,8 @@ export class Tools {
 
   /** Per-frame keyboard panning and tilting. */
   update(dtMs: number): void {
+    const far = !this.view.street && !canBuildAt(this.view.zoom);
+    if (far !== this.farOut) this.setFarOut(far);
     const under = undergroundViewOn(this.tool, this.level) && !this.view.street;
     if (under && !this.undergroundSaid) { this.undergroundSaid = true; this.ev.onMessage('Underground view: tunnels and subway lines show through the ground. Change the height to come back up.'); }
     this.underground.frame(under, this.world, this.view);
@@ -829,6 +840,27 @@ export class Tools {
     this.pts.pop();
     this.refresh();
     return true;
+  }
+
+  /**
+   * The map has been zoomed out past what the build tools work at (or back in): put the tool in hand away (anything
+   * being drawn with it is dropped), and pick it up again on coming back in if no other has been picked meanwhile.
+   */
+  private setFarOut(far: boolean): void {
+    if (far) {
+      const was = this.tool;
+      if (this.box) { this.box = null; this.drawBox(); }
+      if (was !== 'inspect') this.setTool('inspect');
+      this.heldFar = was !== 'inspect' ? was : null;
+      this.farOut = true;
+    } else {
+      this.farOut = false;
+      const back = this.heldFar;
+      this.heldFar = null;
+      if (back && this.tool === 'inspect') this.setTool(back);
+    }
+    document.body.classList.toggle('build-far', far);
+    this.ev.onToolChange();
   }
 
   /** Stop what is in hand: the road being drawn, or else the tool (what Esc and right-click do). */
@@ -1446,6 +1478,8 @@ export class Tools {
     }
     // (a click or two in the same place is no road at all: say so only once it is something you can see)
     if (c && !this.draftErr && cubicLength(c) >= 1 && cubicLength(c) < MIN_ROAD && !joinsRoads(this.world.net, c)) this.draftErr = `Too short: a road has to be at least ${MIN_ROAD} m long`;
+    // (the shared world builds a stroke of up to STROKE_MAX pieces at once: say so before it is sent, not after)
+    if (c && !this.draftErr && this.roadPieceMax && roadPieces(c, this.roadPieceMax).length > STROKE_MAX) this.draftErr = STROKE_TOO_LONG;
     if (c && !this.draftErr) this.draftErr = this.world.hillError(c, this.level);
     if (c && !this.draftErr) this.draftErr = stackError(this.level, this.decks, this.roadType);
     // (adding decks never knocks anything down: a stacked road with buildings in its way is not built)
