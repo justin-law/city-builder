@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import { once } from '../src/globe/once';
-import { fromSphere, grabbed, groundUnder, radPerPixel, screenToGround, screenUp, toSphere, type Vec3 } from '../src/globe/globeMath';
+import { altForHalfHeight, fromSphere, grabbed, groundUnder, radPerPixel, screenToGround, screenUp, toSphere, type Vec3 } from '../src/globe/globeMath';
 
 /** The globe's own camera sums: where a point of the Earth comes out on a screen, for a pose and a heading. */
 const W = 1400, H = 800, FOV = 40, ALT = 0.2;
@@ -125,5 +125,22 @@ describe('opening the globe', () => {
     const get = once(async () => { if (++tries === 1) throw new Error('offline'); return tries; });
     await expect(get()).rejects.toThrow('offline');
     expect(await get()).toBe(2);
+  });
+});
+
+describe('the scale at the handover', () => {
+  it('has the ground at the top of the screen as far off as the map has it', () => {
+    for (const half of [72750, 75000]) {
+      const dir = toSphere({ lat: 40.7, lon: -74 }), alt = altForHalfHeight(half, FOV), top = groundUnder(700, 0, 1400, 800, dir, alt, 0, FOV)!;
+      const angle = Math.acos(top[0] * dir[0] + top[1] * dir[1] + top[2] * dir[2]), metres = angle * 6371008.8;
+      expect(Math.abs(metres / half - 1)).toBeLessThan(0.01);
+    }
+  });
+  it('has the middle of the screen right under the camera, at any heading', () => {
+    const dir = toSphere({ lat: 27.5, lon: -80 }), alt = altForHalfHeight(72750, FOV);
+    for (const h of [0, 1, 2, -2.5]) {
+      const m = groundUnder(700, 400, 1400, 800, dir, alt, h, FOV)!;
+      expect(Math.hypot(m[0] - dir[0], m[1] - dir[1], m[2] - dir[2])).toBeLessThan(1e-6);
+    }
   });
 });

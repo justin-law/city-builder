@@ -1010,7 +1010,8 @@ const globeHooks = (): GlobeHooks => ({
       const to = pl.goTo(at);
       view.target = to;
       view.yaw = -heading; // (the way the Earth was turned: a heading runs clockwise, the map's yaw the other way)
-      view.zoom = Math.max(25, Math.min(view.widest(), halfHeight));
+      // (a window's metres are its row's: a little off the true ones here, and the globe's scale was true)
+      view.zoom = Math.max(25, Math.min(view.widest(), (halfHeight * pl.window.k) / Math.cos((at.lat * Math.PI) / 180)));
       view.updateCamera();
       pl.send({ type: 'view', ...view.groundBounds() });
       // (what is there comes as it comes: the low-resolution world is there already)
