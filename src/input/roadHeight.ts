@@ -38,5 +38,5 @@ export function pickUpLevel(found: number | null, level: number, chosen: boolean
   return found;
 }
 
-/** Is the underground view showing? While a road is drawn below ground (render/underground.ts). */
-export const undergroundViewOn = (tool: string, level: number): boolean => tool === 'road' && level < 0;
+/** Is the underground view showing? While a road is drawn below ground, or `asked` for: the bulldozer underground, the map detail (render/underground.ts). */
+export const undergroundViewOn = (tool: string, level: number, asked = false): boolean => asked || (tool === 'road' && level < 0);

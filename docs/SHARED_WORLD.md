@@ -23,7 +23,10 @@ Single-player with every tool lives at **/advanced**.
   buttons over the tool bar (or [ and ]) set the height; starting a road on another takes that road's height, unless
   the height was chosen by hand. A tunnel stays down at every point drawn, passing under what is there, and comes up
   only where a road on the ground is drawn from its end. Drawing one dims the surface and shows the tunnels and
-  subway lines below (`src/render/underground.ts`).
+  subway lines below (`src/render/underground.ts`); so does the Underground map detail in Layers. The bulldozer has the
+  same Lower and Raise buttons ([ and ]). On the surface it never touches a tunnel; underground it touches nothing else,
+  whatever stands above: a tap takes all of the tunnel, both carriageways, and a box takes the parts inside it, cut at
+  its edge. One edit, with an undo (`src/online/tunnelClear.ts`, `src/net/tunnelCut.ts`).
 - **Energy, not money.** A bar of 100 points for an account and 50 for a guest, full to start with, one point back a
   minute (`ENERGY` in `src/online/shared.ts`: the size and the starting amount are set separately).
   A road costs 1 per 100 m, zoning 1, a bus route or tram line 3, a subway or railway 2 a station, Subdivision 3;

@@ -572,6 +572,7 @@ export function buildRoadGeometry(net: NetSnapshot, opts: { cache?: boolean; pla
 function junctionPlate(m: MeshBuilder, idx: ReturnType<typeof indexNet>, n: NetSnapshot['nodes'][number], pts: number[][] | undefined): void {
   const segs = idx.segsAt.get(n.id) ?? [];
   if (!pts || !pts.length || segs.length < 1) return;
+  if (segs.every((s) => s.tunnel)) return; // (below ground, out of sight: a plate here would lie on the grass)
   if (throughHighway(idx, n.id)) return; // (the highway is drawn straight through: its ramps grow out of its edge)
   const y = pts.reduce((m2, p) => m2 + p[1], 0) / pts.length;
   const road = throughRoad(idx, n.id);

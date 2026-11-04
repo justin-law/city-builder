@@ -16,6 +16,7 @@ const HIGHWAY = '#424655';
 export function buildUturns(net: NetSnapshot, material: THREE.Material): THREE.Mesh | null {
   const m = new MeshBuilder();
   for (const u of highwayUturns(net)) {
+    if (u.arrive.tunnel) continue; // (traffic still turns there, out of sight: nothing to pave on the grass above)
     const c = uturnCurve(u), half = (u.arrive.lanes * LANE_W) / 2 + ROAD_TYPES.highway.shoulder, n = 24;
     const ha = u.a.level * LEVEL_H, hb = u.b.level * LEVEL_H;
     const edge = (k: number, side: number) => {

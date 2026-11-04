@@ -5,7 +5,7 @@ import { buildRoadGeometry, markingMaterial } from '../render/roadMesh';
 import { toonMaterial } from '../render/toon';
 import { PLOT as PLOT_SIZE, PLOT_CLASSES, plotsOnSharedRoads, SHARED_ROAD_LOCKED } from '../world/plots';
 import { handPlacedOnly, laneNote, MIN_ROAD, roundaboutCost, type Command, type SculptMode } from '../online/commands';
-import { dabWeight, lineVehicles, mayZone, plantBlocked, SCULPT, sculptBlocked, sculptSizes, STROKE_FULL, STROKE_MAX, STROKE_TOO_LONG } from '../online/shared';
+import { dabWeight, lineVehicles, mayClear, mayZone, plantBlocked, SCULPT, sculptBlocked, sculptSizes, STROKE_FULL, STROKE_MAX, STROKE_TOO_LONG } from '../online/shared';
 import { strengthOf } from '../world/brush';
 import * as THREE from 'three';
 import { LEVEL_H, LEVEL_NAMES, MAX_LEVEL } from '../config';
@@ -45,6 +45,7 @@ import { roadToExtend } from './extendRoad';
 import { FINGER_START, fingerPress, keepDot, tapDot } from './fingerRoad';
 import { UndergroundView } from '../render/underground';
 import { pickUpLevel, roadLevelAt, stepLevel, undergroundViewOn } from './roadHeight';
+import { cutSpans, roadLength, tunnelRun, tunnelSpans, whole, type TunnelSpan } from '../net/tunnelCut';
 import { inWay, junctionName, planRamps, previewRamps, type AlongResult, type Junction, type JunctionPlan, type JunctionStyle, type RampChoice } from '../online/junctions';
 
 /** The longest road an online server builds in one go (online/commands.ts takes under 3 km): longer ones are sent in pieces. */
@@ -117,6 +118,8 @@ export interface ToolEvents {
   onPick?(p: V2): void;
 }
 
+/** What the bulldozer says on the ground over a tunnel, with nothing else there. */
+const TUNNEL_BELOW = 'That is a tunnel, below the ground: Lower ([) takes the bulldozer underground.';
 const GOOD = 0x58c4ff, BAD = 0xff5544, HILITE = 0xffe066, TUNNEL = 0xb07cff;
 /** Blend a see-through material's colour but leave the picture's alpha (the ground-shadow mask, see render/shadows.ts) alone. */
 function keepAlpha<M extends THREE.Material>(m: M): M {
@@ -284,7 +287,7 @@ export class Tools {
       this.heldFar = null; // (Inspect picked by hand: nothing to pick up again on zooming in)
     }
     if (this.refused(toolKey(t, { road: this.roadType, ix: this.ixKind, zone: this.zoneType }))) return;
-    if (t !== this.tool) { this.areaMode = false; this.parallelRef = null; }
+    if (t !== this.tool) { this.areaMode = false; this.parallelRef = null; this.digging = false; }
     if (!keepDot(this.tool, t)) this.roadTail = null; // (another road type carries on from the same blue dot)
     this.dropCarried();
     this.tool = t;
@@ -482,13 +485,17 @@ export class Tools {
   /** What is under the ground, shown while a road is drawn down there. */
   private readonly underground = new UndergroundView();
   private undergroundSaid = false;
+  /** The bulldozer underground (its Lower button, or [): it reaches only tunnels, and what stands over them stays. */
+  digging = false;
+  /** The Underground map detail: tunnels and subway lines show with any tool in hand. */
+  undergroundLayer = false;
 
   /** Per-frame keyboard panning and tilting. */
   update(dtMs: number): void {
     const far = !this.view.street && !canBuildAt(this.view.zoom);
     if (far !== this.farOut) this.setFarOut(far);
-    const under = undergroundViewOn(this.tool, this.level) && !this.view.street;
-    if (under && !this.undergroundSaid) { this.undergroundSaid = true; this.ev.onMessage('Underground view: tunnels and subway lines show through the ground. Change the height to come back up.'); }
+    const under = undergroundViewOn(this.tool, this.level, this.digging || this.undergroundLayer) && !this.view.street;
+    if (under && this.tool === 'road' && !this.undergroundSaid) { this.undergroundSaid = true; this.ev.onMessage('Underground view: tunnels and subway lines show through the ground. Change the height to come back up.'); }
     this.underground.frame(under, this.world, this.view);
     const { dx, dy } = keyPan(this.keys, dtMs);
     if (dx || dy) this.view.pan(dx, dy);
@@ -667,7 +674,7 @@ export class Tools {
     this.view.camera.updateMatrixWorld(); // (as the screen shows it, even before the next frame is drawn)
     if (this.tool === 'bulldoze') return {
       buildings: [...w.buildings.values()].filter((x) => this.inBox(b, centreOf(x))),
-      segs: [...net.segs.values()].filter((s) => at(net.nodes.get(s.a)!) && at(net.nodes.get(s.b)!)),
+      segs: [...net.segs.values()].filter((s) => !s.tunnel && at(net.nodes.get(s.a)!) && at(net.nodes.get(s.b)!)), // (a tunnel is the bulldozer underground's)
       nodes: [],
     };
     return { buildings: [], segs: [], nodes: [...net.nodes.values()].filter((n) => net.segsAt(n.id).length >= 3 && !net.segsAt(n.id).some((s) => s.type === 'ring') && at(n)) };
@@ -682,6 +689,10 @@ export class Tools {
         const c = net.cubic(z.seg), hw = net.halfWidth(z.seg);
         for (const side of z.sides) this.ribbon(offsetCubic(c, side * (hw + 2.2 + ZONE_DEPTH / 2)), ZONE_DEPTH, 0, color, z.seg, z.span);
       }
+      return;
+    }
+    if (this.digging) {
+      for (const z of this.boxTunnels(b)) this.ribbon(net.cubic(z.seg), net.halfWidth(z.seg) * 2 + 2, 0, BAD, undefined, [z.t0, z.t1]);
       return;
     }
     const t = this.areaTargets(b);
@@ -708,6 +719,7 @@ export class Tools {
       this.endZoneStroke();
       return;
     }
+    if (this.digging) { this.digBox(b); return; }
     const t = this.areaTargets(b), w = this.world, net = w.net;
     // Bulldoze: everything in the box. Online, the server takes each piece in turn (and checks each).
     if (this.remote) {
@@ -728,6 +740,47 @@ export class Tools {
     w.commit();
     const parts = [buildings.length ? `${buildings.length} building${buildings.length === 1 ? '' : 's'} ${price ? `cleared for $${fmt(price)}` : 'cleared (free: the city built them)'}` : '', segs.length ? `${Math.round(metres).toLocaleString()} m of road` : ''].filter(Boolean);
     this.ev.onMessage(`Bulldozed: ${parts.join(' and ')}.${refused.length ? ` Some was left: ${refused[0]}` : ''}`);
+  }
+
+  /** The box on the map, as the screen shows it: its corners on the ground. */
+  private boxOutline(b: Box): V2[] | null {
+    const c = [[b.x0, b.y0], [b.x1, b.y0], [b.x1, b.y1], [b.x0, b.y1]].map(([x, y]) => this.view.pick(x, y, 0));
+    return c.every((q) => q) ? c as V2[] : null;
+  }
+
+  /** May the bulldozer underground take this piece of tunnel? In single player, any. Online the server decides: this only says what it would. */
+  private readonly mayDig = (s: RSeg): boolean => !this.remote || mayClear(this.world, s.owner, this.player?.() ?? this.world.plots?.me ?? '');
+
+  /** The parts of tunnels the bulldozer underground would take in a box. */
+  private boxTunnels(b: Box): TunnelSpan[] {
+    this.view.camera.updateMatrixWorld();
+    const poly = this.boxOutline(b);
+    return poly ? tunnelSpans(this.world.net, poly, this.mayDig) : [];
+  }
+
+  /** The tunnel a tap at p means: wide of it by a finger's width, as a tunnel is only a line on the map from further out. */
+  private tunnelAt(p: V2): { seg: RSeg; pt: V2 } | null {
+    return this.world.net.nearestSeg(p, Math.max(4, this.metresPerPx(FINGER_PX)), (s) => !!s.tunnel);
+  }
+
+  private digBox(b: Box): void {
+    const spans = this.boxTunnels(b), poly = this.boxOutline(b);
+    if (!spans.length || !poly) { this.ev.onMessage('No tunnel of yours in the box.', true); return; }
+    if (this.remote) {
+      this.remote({ t: 'bulldoze', under: true, area: poly, p: { x: poly.reduce((m, q) => m + q.x, 0) / poly.length, y: poly.reduce((m, q) => m + q.y, 0) / poly.length } });
+      return;
+    }
+    this.digSpans(spans);
+  }
+
+  /** Single player: take these parts of tunnels away. */
+  private digSpans(spans: TunnelSpan[]): void {
+    const w = this.world, plots = w.plots, err = plots ? spans.map((s) => plots.landError(bez(w.net.cubic(s.seg), (s.t0 + s.t1) / 2))).find((e) => e) : null;
+    if (err) { this.ev.onMessage(err, true); return; }
+    const len = roadLength(w.net, spans);
+    cutSpans(w.net, spans);
+    w.commit();
+    this.ev.onMessage(`${Math.round(len).toLocaleString()} m of tunnel removed.`);
   }
 
   /** Fingers on the map (touchscreens): one moves or acts, two move and zoom. */
@@ -1274,8 +1327,8 @@ export class Tools {
     else if ((k === ']' || k === '[') && (this.tool === 'interchange' || this.tool === 'connect')) this.sizeInterchange(k === ']' ? 0.1 : -0.1);
     else if (k === 'enter' && this.tool === 'connect') this.buildConnection();
     else if ((k === ']' || k === '[') && (isBrush(this.tool))) this.setBrush(this.brush + (k === ']' ? 4 : -4));
-    else if ((k === 'pageup' || k === ']') && this.tool === 'road') this.stepLevel(1);
-    else if ((k === 'pagedown' || k === '[') && this.tool === 'road') this.stepLevel(-1);
+    else if ((k === 'pageup' || k === ']') && (this.tool === 'road' || this.tool === 'bulldoze')) this.stepLevel(1);
+    else if ((k === 'pagedown' || k === '[') && (this.tool === 'road' || this.tool === 'bulldoze')) this.stepLevel(-1);
     else if (k === 'x' && !e.ctrlKey && !e.metaKey && (this.tool === 'interchange' || this.tool === 'connect')) this.flipInterchange();
     else if (k === 'l' && (this.tool === 'interchange' || this.tool === 'connect')) this.setRampLanes(this.rampLanes === 1 ? 2 : 1);
     else if (k === 'o' && this.tool === 'road' && !ROAD_TYPES[this.roadType].oneWay) this.toggleOneSide();
@@ -1300,7 +1353,7 @@ export class Tools {
    */
   fingerPoint(p: V2, sx: number, sy: number): V2 {
     const aim: TapAim | undefined = TAP_AIM[this.tool];
-    if (!aim) return p;
+    if (!aim || this.digging) return p; // (underground, what is on the map is not what a finger means)
     const a = this.view.pick(sx, sy, 0), b = this.view.pick(sx + FINGER_PX, sy, 0);
     return a && b ? fingerTarget(this.world, p, Math.min(60, Math.hypot(b.x - a.x, b.y - a.y)), aim) : p;
   }
@@ -1346,7 +1399,8 @@ export class Tools {
 
   /** Snap a road point to an existing node or onto a road centreline. */
   private snap(p: V2): V2 {
-    return snapToRoad(this.world.net, p, this.tool !== 'road' ? 'any' : this.level >= 0 ? 'surface' : this.pts.length ? 'under' : 'any');
+    // (a tunnel starts from a road on the ground or another's open end: the middle of one it would only pass under)
+    return snapToRoad(this.world.net, p, this.tool !== 'road' ? 'any' : this.level >= 0 ? 'surface' : this.pts.length ? 'under' : 'down');
   }
 
   /**
@@ -1376,6 +1430,7 @@ export class Tools {
     const note = this.carryOn(p);
     this.matchLevel(p);
     if (note) this.ev.onMessage(note);
+    else if (this.level < 0 && this.world.net.nearestSeg(p, 5, (s) => !!s.tunnel) && !this.world.net.nearestSeg(p, 5, (s) => !s.tunnel) && !this.world.net.nearestNode(p, 14, undefined, (n) => this.world.net.segsAt(n.id).length === 1)) this.ev.onMessage('A tunnel joins another only at its open end: this one will pass under it.');
   }
 
   /**
@@ -1408,6 +1463,14 @@ export class Tools {
 
   /** Raise (+1) or lower (-1) the road in hand: the [ and ] keys, and the shared world's buttons. */
   stepLevel(d: 1 | -1): void {
+    if (this.tool === 'bulldoze') {
+      this.digging = d < 0;
+      if (!this.digging) this.areaMode = false;
+      this.ev.onToolChange();
+      if (this.digging) this.ev.onMessage('Bulldozer underground: tap a tunnel to take all of it, or box part of it. What stands above stays. Raise to come back up.');
+      this.refresh();
+      return;
+    }
     this.level = stepLevel(this.level, d);
     this.levelChosen = true;
     this.ev.onToolChange();
@@ -1644,9 +1707,15 @@ export class Tools {
         break;
       }
       case 'bulldoze': {
+        if (this.digging) {
+          const under = this.tunnelAt(p);
+          if (under) this.digSpans(whole(tunnelRun(w.net, under.seg)));
+          else this.ev.onMessage('No tunnel there: they show in purple.', true);
+          break;
+        }
         const b = w.buildingAt(p);
         if (w.plots) {
-          const hitRoad = b ? null : w.net.nearestSeg(p, 4);
+          const hitRoad = b ? null : w.net.nearestSeg(p, 4, (s) => !s.tunnel);
           const span = hitRoad ? w.bulldozeSpan(hitRoad.seg, hitRoad.t) : null;
           const at = b ? centreOf(b) : hitRoad && span ? w.net.pointAt(hitRoad.seg, (span[0] + span[1]) / 2) : null;
           if (!at) break;
@@ -1661,7 +1730,8 @@ export class Tools {
           this.ev.onMessage(handPlacedOnly(b.kind) ? `${KIND_NAMES[b.kind] ?? 'Building'} bulldozed${price ? ` ($${fmt(price)} to clear)` : ''}.` : `${KIND_NAMES[b.kind] ?? 'Home'} bought out for $${fmt(price)} and bulldozed. The neighbours noticed.`);
           break;
         }
-        const hit = w.net.nearestSeg(p, 4);
+        const hit = w.net.nearestSeg(p, 4, (s) => !s.tunnel);
+        if (!hit && w.net.nearestSeg(p, 4)) this.ev.onMessage(TUNNEL_BELOW, true);
         if (hit) {
           // (a long road goes a stretch at a time: see bulldozeSpan)
           const [t0, t1] = w.bulldozeSpan(hit.seg, hit.t), piece = w.bulldozePiece(hit.seg, hit.t), len = cubicLength(w.net.cubic(piece));
@@ -1814,7 +1884,16 @@ export class Tools {
       case 'addLane': send({ t: 'lanes', p, d: 1 }); return;
       case 'oneWay': send({ t: 'oneway', p }); return;
       case 'removeLane': send({ t: 'lanes', p, d: -1 }); return;
-      case 'bulldoze': send({ t: 'bulldoze', p }); return;
+      case 'bulldoze': {
+        if (this.digging) {
+          const under = this.tunnelAt(p);
+          if (under) send({ t: 'bulldoze', p: under.pt, under: true });
+          else this.ev.onMessage('No tunnel there: they show in purple.', true);
+          return;
+        }
+        send({ t: 'bulldoze', p });
+        return;
+      }
       case 'subdivide': send({ t: 'subdivide', p }); return;
       case 'claim': {
         const plots = this.world.plots;
@@ -2030,11 +2109,16 @@ export class Tools {
       return;
     }
     if (this.tool === 'addLane' || this.tool === 'removeLane' || this.tool === 'bulldoze' || this.tool === 'subdivide' || this.tool === 'oneWay') {
+      if (this.digging) { // (all of the tunnel that a tap would take, on the plan of the underground view)
+        const under = this.tunnelAt(p);
+        if (under && this.mayDig(under.seg)) for (const s of tunnelRun(w.net, under.seg, this.mayDig)) this.ribbon(w.net.cubic(s), w.net.halfWidth(s) * 2 + 2, 0, BAD);
+        return;
+      }
       if (this.tool === 'bulldoze') {
         const b = w.buildingAt(p);
         if (b) { this.lot(b, BAD); return; }
       }
-      const hit = this.hoverSeg(this.tool === 'subdivide' ? (s) => hasAccess(s) : this.tool === 'oneWay' ? (s) => !ROAD_TYPES[s.type].oneWay : undefined);
+      const hit = this.hoverSeg(this.tool === 'subdivide' ? (s) => hasAccess(s) : this.tool === 'oneWay' ? (s) => !ROAD_TYPES[s.type].oneWay : this.tool === 'bulldoze' ? (s) => !s.tunnel : undefined);
       if (hit && this.tool === 'oneWay') {
         // The whole road changes, so light it all up, with the way traffic would go after this click.
         const next = !hit.seg.oneWay ? 1 : hit.seg.oneWay === 1 ? -1 : 0;
@@ -2336,13 +2420,21 @@ export class Tools {
       const homes = victims.reduce((m, b) => m + b.households, 0);
       return `${lanes === 2 ? 'Large roundabout' : 'Roundabout'} · $${fmt(roundaboutCost(lanes))}${victims.length ? ` + $${fmt(this.world.buyoutCost(victims))} to buy out ${victims.length} building${victims.length > 1 ? 's' : ''}${homes ? ` (${homes} household${homes > 1 ? 's' : ''})` : ''}` : ''}`;
     }
+    if (this.tool === 'bulldoze' && this.digging && this.mouse) {
+      const under = this.tunnelAt(this.mouse), net = this.world.net;
+      if (!under) return 'Underground · tap a tunnel to take all of it · box part of it';
+      if (!this.mayDig(under.seg)) return 'Someone else built this tunnel';
+      const run = tunnelRun(net, under.seg, this.mayDig);
+      return `Remove this tunnel · ${Math.round(roadLength(net, whole(run))).toLocaleString()} m${under.seg.type === 'highway' ? ', both ways' : ''} · Undo brings it back · box part of it`;
+    }
     if (this.tool === 'bulldoze' && this.mouse) {
       const b = this.world.buildingAt(this.mouse);
       if (b) {
         const cost = this.clearCost([b]), name = KIND_NAMES[b.kind] ?? 'Building';
         return handPlacedOnly(b.kind) ? `Bulldoze the ${name.toLowerCase()} · ${cost ? `$${fmt(cost)} to clear` : 'free (the city built it)'}` : `Buy out and bulldoze the ${name.toLowerCase()} · $${fmt(cost)}${b.households ? ` · ${b.households} household${b.households > 1 ? 's' : ''} move out` : ''}`;
       }
-      const hit = this.world.net.nearestSeg(this.mouse, 4);
+      const hit = this.world.net.nearestSeg(this.mouse, 4, (s) => !s.tunnel);
+      if (!hit && this.world.net.nearestSeg(this.mouse, 4)) return TUNNEL_BELOW;
       if (hit) {
         const [t0, t1] = this.world.bulldozeSpan(hit.seg, hit.t), len = cubicLength(this.world.net.cubic(this.world.net.segs.get(hit.seg.id)!)) * (t1 - t0);
         return `Remove ${Math.round(len)} m of ${ROAD_TYPES[hit.seg.type].name.toLowerCase()} · free${t0 > 0 || t1 < 1 ? ' · a long road goes a stretch at a time' : ''} · drag a box to clear more`;

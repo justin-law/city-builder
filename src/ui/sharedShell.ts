@@ -117,6 +117,11 @@ export interface ShellDeps {
   layers: { list(): { id: string; name: string; blurb: string }[]; now(): string; pick(id: string): void };
 }
 
+/** What the tool bar says while the bulldozer is underground. */
+const DIG_HINT = 'Underground: tap a tunnel to take all of it, or box part of it. What stands above stays.';
+/** What the tool bar says while a tunnel is drawn. */
+const TUNNEL_HINT = 'Tunnel: passes under everything. It stays down until you go back to Ground and draw on from its end, where there is room to come up.';
+
 /** The Layers menu's sections, like a map app's "map details"; a view not listed here goes in the last. */
 const LAYER_GROUPS: { title: string; ids: string[] }[] = [
   { title: 'Getting around', ids: ['traffic', 'trafficBy', 'transit', 'parking'] },
@@ -215,6 +220,7 @@ export class SharedShell {
         <button type="button" class="sw-look" data-h="-1" title="Lower the road a level: down to the ground, then into a tunnel ([)" aria-label="Lower"><svg viewBox="0 0 24 24" class="line"><path d="M12 5v14M6 13l6 6 6-6"/></svg><span>Lower</span></button>
         <b class="sw-level" aria-live="polite">Ground</b>
         <button type="button" class="sw-look" data-h="1" title="Raise the road a level: an overpass, over the roads below (])" aria-label="Raise"><svg viewBox="0 0 24 24" class="line"><path d="M12 19V5M6 11l6-6 6 6"/></svg><span>Raise</span></button>
+        <button type="button" class="sw-look sw-digbox hidden" title="Drag a box over part of a tunnel, instead of moving the map">Box</button>
       </div>
       <div class="sw-toolbar hidden"><span class="sw-tenergy hidden" title="Energy"><svg viewBox="0 0 24 24"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg><b>–</b></span><span class="sw-hint"></span><button type="button" class="sw-bend hidden"></button><button type="button" class="sw-ramps hidden"></button><button type="button" class="sw-connect hidden" title="Build the ramps shown in blue">Build ramps</button><button type="button" class="sw-finish hidden" title="Open the line through the stops placed so far (or tap its first stop again)">Finish</button><button type="button" class="sw-undo" title="Undo your last edit" aria-label="Undo"><svg viewBox="0 0 24 24" class="line"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg><span>Undo</span></button><button type="button" class="sw-done">Done</button></div>
       <div class="sw-far" role="status">Zoom in to build</div>
@@ -339,6 +345,7 @@ export class SharedShell {
     });
     $('.sw-tenergy').addEventListener('click', () => this.energyEl.click());
     $('.sw-heights').addEventListener('click', (e) => {
+      if ((e.target as HTMLElement).closest('.sw-digbox')) { d.tools.setAreaMode(!d.tools.areaMode); this.drawHeight(); return; }
       const b = (e.target as HTMLElement).closest<HTMLElement>('button[data-h]');
       if (!b) return;
       d.tools.stepLevel(b.dataset.h === '1' ? 1 : -1);
@@ -597,7 +604,7 @@ barMessage(text: string, bad: boolean, ms = bad ? 5000 : 4000): boolean {
   /** The Raise / Lower buttons over the bar while a road is in hand, and the height between them. */
   private drawHeight(): void {
     const el = this.root.querySelector<HTMLElement>('.sw-heights')!, t = this.d.tools;
-    const on = !!this.activeTool && !!this.item(this.activeTool)?.road && t.tool === 'road';
+    const drawing = !!this.activeTool && !!this.item(this.activeTool)?.road && t.tool === 'road', dozing = t.tool === 'bulldoze', on = drawing || dozing;
     el.classList.toggle('hidden', !on);
     this.root.classList.toggle('heights-on', on);
     if (!on) return;
@@ -606,6 +613,22 @@ barMessage(text: string, bad: boolean, ms = bad ? 5000 : 4000): boolean {
     if (top > 0 && el.style.bottom !== bottom) {
       el.style.bottom = bottom;
       document.body.style.setProperty('--sw-over', `${Math.round(innerHeight - top + 64)}px`); // (the draft box, over it: shared.css)
+    }
+    const down = el.querySelector<HTMLButtonElement>('[data-h="-1"]')!, up = el.querySelector<HTMLButtonElement>('[data-h="1"]')!, box = el.querySelector<HTMLElement>('.sw-digbox')!;
+    // (the bulldozer has two heights: what is on the map, and the tunnels below. Only a finger needs the Box: a mouse boxes on any drag)
+    box.classList.toggle('hidden', !t.digging || !matchMedia('(pointer: coarse)').matches);
+    box.classList.toggle('on', t.areaMode);
+    this.toolbar.querySelector('.sw-ramps')!.classList.toggle('hidden', !drawing || t.roadType !== 'highway' || t.level < 0); // (a tunnel passes under what it crosses)
+    down.title = dozing ? 'Take the bulldozer underground: only tunnels, and what stands above them stays ([)' : 'Lower the road a level: down to the ground, then into a tunnel ([)';
+    up.title = dozing ? 'Back up to what is on the map (])' : 'Raise the road a level: an overpass, over the roads below (])';
+    if (dozing) {
+      const word = t.digging ? 'Underground' : 'Surface', tag = el.querySelector<HTMLElement>('.sw-level')!;
+      if (tag.textContent !== word) tag.textContent = word;
+      el.classList.toggle('below', t.digging);
+      el.classList.remove('above');
+      down.disabled = t.digging;
+      up.disabled = !t.digging;
+      return;
     }
     const label = el.querySelector<HTMLElement>('.sw-level')!, text = heightLabel(t.level);
     if (label.textContent !== text) label.textContent = text;
@@ -628,7 +651,8 @@ barMessage(text: string, bad: boolean, ms = bad ? 5000 : 4000): boolean {
   /** The bar's line: a message, else (on a phone) the live draft, else the tool's hint. */
   private drawBar(): void {
     const b = this.bar, line = this.toolbar.querySelector<HTMLElement>('.sw-hint')!, p = phone();
-    const text = b.msg || (p && b.draft) || b.hint;
+    const tunnel = this.d.tools.tool === 'road' && this.d.tools.level < 0 ? TUNNEL_HINT : this.d.tools.digging ? DIG_HINT : '';
+    const text = b.msg || (p && b.draft) || tunnel || b.hint;
     if (line.textContent !== text) line.textContent = text;
     line.title = p && !b.msg ? b.full : '';
     line.classList.toggle('msg', !!b.msg);
@@ -688,7 +712,7 @@ barMessage(text: string, bad: boolean, ms = bad ? 5000 : 4000): boolean {
     this.layerPop.innerHTML = `<div class="sw-grab"></div>
       <div class="sw-lhead"><h3>Layers</h3><button type="button" class="sw-x" data-l="close" title="Close">×</button></div>
       ${groups.filter((g) => g.views.length).map((g) => `<section><h4>${g.title}</h4><div class="sw-tiles">${g.views.map((v) => tile(`data-view="${v.id}"`, v.id, v.name, v.id === now, v.blurb)).join('')}</div></section>`).join('')}
-      <section><h4>Map details</h4><div class="sw-tiles">${tile('data-detail="photos"', 'photos', 'Photos', this.photos.on, `Pictures players took, pinned where they took them (${this.photos.count}). Take one with the camera button.`)}</div></section>
+      <section><h4>Map details</h4><div class="sw-tiles">${tile('data-detail="underground"', 'underground', 'Tunnels', this.d.tools.undergroundLayer, 'Tunnels and subway lines, shown through the ground')}${tile('data-detail="photos"', 'photos', 'Photos', this.photos.on, `Pictures players took, pinned where they took them (${this.photos.count}). Take one with the camera button.`)}</div></section>
       <section><h4>Map type</h4><div class="sw-tiles">${tile('data-type="flat"', 'flat', '2D', flat, 'Straight down, like a paper map')}${tile('data-type="tilted"', 'tilted', '3D', !flat, 'Tilted, so the buildings stand up')}</div></section>`;
   }
 
@@ -701,6 +725,7 @@ barMessage(text: string, bad: boolean, ms = bad ? 5000 : 4000): boolean {
     else if (b.dataset.type) { this.d.view.tiltTo(b.dataset.type === 'flat' ? FLAT : TILTED); this.drawLayers(b.dataset.type === 'flat'); }
     // (a map detail is on or off by itself, over whichever view is showing)
     else if (b.dataset.detail === 'photos') this.photos.set(!this.photos.on);
+    else if (b.dataset.detail === 'underground') { this.d.tools.undergroundLayer = !this.d.tools.undergroundLayer; this.drawLayers(); }
   }
 
   // ------------------------------------------------------------ building

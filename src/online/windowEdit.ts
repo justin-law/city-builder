@@ -17,6 +17,7 @@ export function mapPoints(cmd: Command, f: (p: V2) => V2): Command {
     case 'route': return { ...cmd, stops: cmd.stops.map(f) };
     case 'sculpt': case 'plants': return { ...cmd, pts: cmd.pts.map(f) };
     case 'blueprint': return { ...cmd, items: cmd.items.map((c) => mapPoints(c, f)) };
+    case 'bulldoze': return { ...cmd, p: f(cmd.p), ...(Array.isArray(cmd.area) ? { area: cmd.area.map(f) } : {}) };
     default: return 'p' in cmd && cmd.p ? { ...cmd, p: f(cmd.p) } : cmd;
   }
 }
@@ -29,6 +30,7 @@ function pointsOf(cmd: Command): V2[] {
     case 'route': return cmd.stops;
     case 'sculpt': case 'plants': return cmd.pts;
     case 'blueprint': return cmd.items.flatMap(pointsOf);
+    case 'bulldoze': return [cmd.p, ...(Array.isArray(cmd.area) ? cmd.area : [])];
     default: return 'p' in cmd && cmd.p ? [cmd.p] : [];
   }
 }

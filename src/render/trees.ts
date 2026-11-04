@@ -490,6 +490,7 @@ export class Trees {
     // (and none on the turnarounds at highways' open ends: see net/uturns.ts)
     const uturns: number[] = [];
     for (const u of highwayUturns(net.snapshot())) {
+      if (u.arrive.tunnel) continue;
       const c = uturnCurve(u);
       for (let k = 0; k <= 12; k++) { const p = bez(c, k / 12); uturns.push(p.x, p.y, u.arrive.lanes * 2 + 8); }
     }

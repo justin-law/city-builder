@@ -7,11 +7,11 @@ import { snapToRef } from './parallelSnap';
  * it is. Which roads count: `under` tunnels only (a tunnel carrying on passes under the rest), `surface` the roads in
  * daylight and a tunnel's open end (where it comes up), `any` all of them (a tunnel may start from a road or a tunnel).
  */
-export function snapToRoad(net: RoadNetwork, p: V2, roads: 'any' | 'under' | 'surface' = 'any'): V2 {
+export function snapToRoad(net: RoadNetwork, p: V2, roads: 'any' | 'under' | 'surface' | 'down' = 'any'): V2 {
   // (generously: a click on the kerb beside a road, or on the edge of a cul-de-sac's bulb, means that road)
-  const n = net.nearestNode(p, 14, undefined, roads === 'under' ? (q) => net.tunnelNode(q) : roads === 'surface' ? (q) => net.reachable(q) : undefined);
+  const n = net.nearestNode(p, 14, undefined, roads === 'under' ? (q) => net.tunnelNode(q) : roads === 'surface' || roads === 'down' ? (q) => net.reachable(q) : undefined);
   if (n) return { x: n.x, y: n.y };
-  const hit = net.nearestSeg(p, 5, roads === 'under' ? (s) => !!s.tunnel : roads === 'surface' ? (s) => !s.tunnel : undefined);
+  const hit = net.nearestSeg(p, 5, roads === 'under' ? (s) => !!s.tunnel : roads === 'surface' || roads === 'down' ? (s) => !s.tunnel : undefined);
   if (hit) return hit.pt;
   return p;
 }

@@ -17,6 +17,7 @@ import { FOLIAGE, foliageStamps, isFoliageKind, removeFoliage, type FoliageStamp
 import { applyBlueprint } from './blueprint';
 import { applyConnect, applyJunction, highwayWithRamps } from './junctions';
 import { badName } from './moderation';
+import { clearTunnels } from './tunnelClear';
 import type { Command, Result, SculptMode } from './commands';
 import { LEVEL_NAMES, MAX_LEVEL } from '../config';
 
@@ -288,6 +289,11 @@ export function buildingOwner(w: World, b: Building): string | undefined {
   return s ? s.zoneBy?.[sideKey(b.access!.side)]?.[0] ?? s.owner : undefined;
 }
 
+/** Does a road on the ground along c bring a tunnel up, from its open end at either end of c? */
+function comesUp(net: RoadNetwork, c: Cubic): boolean {
+  return [c.p0, c.p3].some((p) => !!net.nearestNode(p, 40, undefined, (n) => net.segsAt(n.id).length === 1 && net.tunnelNode(n)));
+}
+
 /**
  * May `who` bulldoze what `owner` made? Their own work; and a signed-in player may clear away a guest's (guests
  * come and go, and nobody can sign back in as one). A guest may clear only their own. The map's own, never.
@@ -461,7 +467,8 @@ export function applyShared(w: World, cmd: Command, who: string, now = Date.now(
         if (hit && !mayClear(w, hit.seg.owner, who)) return no('That runs along a road someone else built. Cross it or join it, but leave it as it is.');
       }
       const victims = w.roadVictims(cmd.c, cmd.type, lv < 0, !!cmd.single);
-      if (victims.some((b) => !mayClear(w, buildingOwner(w, b), who))) return no('That road would go through a building someone else made. Build round it.');
+      // (where a tunnel comes up, say so: the road drawn is short or below ground, and it's the cutting that needs the land)
+      if (victims.some((b) => !mayClear(w, buildingOwner(w, b), who))) return no(lv < 0 || comesUp(net, cmd.c) ? 'A tunnel comes up here, and its cutting would go through a building someone else made. Carry on underground to open ground, or to a road with room beside it.' : 'That road would go through a building someone else made. Build round it.');
       const kept = keptInWay(w, victims, who);
       if (kept) return no(kept);
       for (const b of victims) w.removeBuilding(b.id);
@@ -493,6 +500,10 @@ export function applyShared(w: World, cmd: Command, who: string, now = Date.now(
       });
     }
     case 'bulldoze': {
+      if (cmd.under) {
+        const r = clearTunnels(w, cmd.p, cmd.area, (s) => mayClear(w, s.owner, who));
+        return 'refused' in r ? no(r.refused) : yes(r.text, r.undo);
+      }
       const b = w.buildingAt(cmd.p);
       if (b) {
         if (!mayClear(w, buildingOwner(w, b), who)) return no('Someone else made that. In the shared world you bulldoze only your own work (and, signed in, a guest\'s). See something that breaks the rules? Report it.');
@@ -503,8 +514,9 @@ export function applyShared(w: World, cmd: Command, who: string, now = Date.now(
           return null;
         });
       }
-      const hit = net.nearestSeg(cmd.p, 4);
-      if (!hit) return no('Nothing to bulldoze there.');
+      // (a tunnel is out of reach from up here, or a tap on the ground could take one nobody can see)
+      const hit = net.nearestSeg(cmd.p, 4, (s) => !s.tunnel);
+      if (!hit) return no(net.nearestSeg(cmd.p, 4) ? 'That is a tunnel, below the ground: tap Lower to take the bulldozer underground.' : 'Nothing to bulldoze there.');
       if (!mayClear(w, hit.seg.owner, who)) return no(hit.seg.owner ? 'Someone else built that road. In the shared world you bulldoze only your own work (and, signed in, a guest\'s).' : 'That road was here from the start: nobody may remove it.');
       // (a road with somebody else's buildings along it stays: taking it away would cut them off)
       const theirs = [...w.buildings.values()].find((o) => o.access?.seg === hit.seg.id && !mayClear(w, buildingOwner(w, o), who));

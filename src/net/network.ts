@@ -393,10 +393,10 @@ export class RoadNetwork {
   }
 
   /** Snap the end of a tunnel that stays below ground: it joins only other tunnels, and passes under everything else. */
-  private resolveUnder(p: V2, level: number): RNode {
-    const n = this.nearestNode(p, SNAP, undefined, (q) => this.tunnelNode(q));
+  private resolveUnder(p: V2, level: number, noJunction?: (s: RSeg) => boolean): RNode {
+    const n = this.nearestNode(p, SNAP, undefined, (q) => this.tunnelNode(q) && !this.segsAt(q.id).some((s) => noJunction?.(s)));
     if (n) return n;
-    const hit = this.nearestSeg(p, 0, (s) => !!s.tunnel);
+    const hit = this.nearestSeg(p, 0, (s) => !!s.tunnel && !noJunction?.(s));
     if (hit && dist(hit.pt, p) < this.halfWidth(hit.seg) + 1) return this.splitSeg(hit.seg.id, hit.t);
     return this.addNode(p, level);
   }
@@ -426,7 +426,7 @@ export class RoadNetwork {
    */
   addRoad(c: Cubic, type: RoadTypeId, level: number, lanes = ROAD_TYPES[type].lanes, opts: { levelEnd?: number; freeStart?: boolean; freeEnd?: boolean; tunnel?: boolean; underStart?: boolean; underEnd?: boolean; noJunction?: (s: RSeg) => boolean; strict?: boolean; deck?: number } = {}): number[] {
     const levelEnd = opts.levelEnd ?? level;
-    const resolve = (p: V2, lv: number, under?: boolean) => (under ? this.resolveUnder(p, lv) : (opts.tunnel ? this.nearestNode(p, 1, undefined, (q) => this.tunnelNode(q)) : null) ?? this.resolve(p, lv, SNAP, opts.strict));
+    const resolve = (p: V2, lv: number, under?: boolean) => (under ? this.resolveUnder(p, lv, opts.noJunction) : (opts.tunnel ? this.nearestNode(p, 1, undefined, (q) => this.tunnelNode(q)) : null) ?? this.resolve(p, lv, SNAP, opts.strict));
     const a = opts.freeStart ? this.resolveFree(c.p0, level) : resolve(c.p0, level, opts.underStart);
     const b = opts.freeEnd ? this.resolveFree(c.p3, levelEnd) : resolve(c.p3, levelEnd, opts.underEnd);
     if (a.id === b.id) return [];

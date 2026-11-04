@@ -35,6 +35,7 @@ const GROUPS: { name: string; keys: Key[] }[] = [
     { keys: '+ · −', what: 'Add or remove a lane, then click a road (with a terrain brush: its size)' },
     { keys: 'Ctrl Z · Ctrl Y', what: 'Undo · redo' },
     { keys: 'Shift drag', what: 'A box of things at once (bulldoze, zoning, junctions)', tools: AREA },
+    { keys: '[ · ]', what: 'Bulldozer underground, for tunnels, and back up', tools: ['bulldoze'] },
   ] },
   { name: 'Drawing roads', keys: [
     { keys: 'C', what: 'Curved road: start, bend, end', tools: DRAWING },

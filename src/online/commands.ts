@@ -19,6 +19,7 @@ import { Districts, POLICIES, type PolicyId } from '../world/districts';
 import type { World } from '../world/world';
 import { modelName, sizeCost, SIZES, sizesOf, type SizeId } from '../world/sizes';
 import { applyShared } from './shared';
+import { clearTunnels } from './tunnelClear';
 import type { JunctionStyle, RampChoice } from './junctions';
 import { isCommercial, setZone, zoneable, zoneNote, zoneOf, ZONES, zoneStretch, type ZoneId } from '../world/zoning';
 
@@ -33,7 +34,9 @@ export type Command =
   | { t: 'road'; c: Cubic; type: RoadTypeId; level: number; bridge: BridgeChoice; /** one-way: a highway's single carriageway, any other road all its lanes one way */ single?: boolean; /** a stacked road: 2 or 3 decks (see World.addStacked) */ decks?: number; /** carrying on a road widened or narrowed from its kind's usual: the lanes it has */ lanes?: number;
     /** The shared world: the rest of a long stroke, end to end after `c`, built with it as one edit (one undo step: shared.ts) */ then?: Cubic[];
     /** The shared world, a highway: ramps where it crosses roads and highways, or bridge only (online/junctions.ts) */ ramps?: RampChoice }
-  | { t: 'bulldoze'; p: V2 }
+  | { t: 'bulldoze'; p: V2;
+    /** The bulldozer underground: only tunnels, whatever stands above them (online/tunnelClear.ts) */ under?: boolean;
+    /** With `under`: the parts of tunnels inside this outline on the map, not all of the one at `p` */ area?: V2[] }
   | { t: 'zone'; p: V2; zone: ZoneId | null }
   | { t: 'place'; kind: BuildingKind; p: V2; seed?: number; size?: SizeId }
   | { t: 'subdivide'; p: V2 }
@@ -220,8 +223,12 @@ export function applyCommand(w: World, cmd: Command): Result {
       });
     }
     case 'bulldoze': {
+      if (cmd.under) {
+        const r = clearTunnels(w, cmd.p, cmd.area, (s) => s.owner === plots.me);
+        return 'refused' in r ? no(r.refused) : yes(r.text, r.undo);
+      }
       const b = w.buildingAt(cmd.p);
-      const hit = b ? null : net.nearestSeg(cmd.p, 4);
+      const hit = b ? null : net.nearestSeg(cmd.p, 4, (s) => !s.tunnel);
       const span = hit ? w.bulldozeSpan(hit.seg, hit.t) : null;
       const at = b ? centreOf(b) : hit && span ? net.pointAt(hit.seg, (span[0] + span[1]) / 2) : null;
       if (!at) return no('Nothing to bulldoze there.');

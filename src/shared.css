@@ -544,6 +544,8 @@ body.shared #areaBox { border: 2px solid #1a73e8; background: rgba(26, 115, 232,
 body.shared #areaBox.bad { border-color: #d93025; background: rgba(217, 48, 37, 0.12); }
 /* A message while a strip of options (sizes, brushes, Paint / Box) sits over the tool bar: above the strip, not on it. */
 body.shared.sw-tool:has(#sw.bopts-on) #toast { bottom: calc(158px + env(safe-area-inset-bottom)); }
+/* And while Raise and Lower do, above them and the draft box. */
+body.shared.sw-tool:has(#sw.heights-on) #toast { bottom: calc(var(--sw-over, 140px) + 40px + env(safe-area-inset-bottom)); }
 
 /* Street View (src/ui/streetView.ts): the Pegman button, its ghost while dragged, and the street's own controls. */
 #sw .sw-peg svg { fill: #f2a516; stroke: #b5770a; stroke-width: 0.8; }

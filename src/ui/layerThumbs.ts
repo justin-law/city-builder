@@ -31,6 +31,7 @@ const PICTURES: Record<string, () => string> = {
   transit: () => blocks(Array(9).fill(LAND)) + streets([STREET, STREET, STREET, STREET])
     + '<path d="M6 40 16 32h16V6" fill="none" stroke="#e2483a" stroke-width="3" stroke-linejoin="round"/><path d="M0 16h48" stroke="#1a73e8" stroke-width="3"/>'
     + '<g fill="#fff" stroke="#1f2733" stroke-width="1.3"><circle cx="16" cy="32" r="2.6"/><circle cx="32" cy="16" r="2.6"/><circle cx="8" cy="16" r="2.6"/><circle cx="42" cy="16" r="2.6"/></g>',
+  underground: () => '<rect width="48" height="48" fill="#2a2f3a"/><path d="M6 38C16 26 32 28 42 10" fill="none" stroke="#c79dff" stroke-width="5" stroke-linecap="round"/><circle cx="6" cy="38" r="4" fill="#7dff9e"/><circle cx="42" cy="10" r="4" fill="#fff"/>',
   pollution: () => plain + streets([STREET, STREET, STREET, STREET]) + blob('lt-pol', 28, 22, 22, '#8a6d4a'),
   pollutionBy: () => plain + streets([STREET, STREET, STREET, STREET]) + blob('lt-polA', 16, 18, 18, '#e4572e') + blob('lt-polB', 34, 32, 18, '#2e86de'),
   ground: () => blocks([LAND, '#c9a77c', '#a77b4f', LAND, '#c9a77c', '#c9a77c', LAND, LAND, LAND]) + streets([STREET, STREET, STREET, STREET]),

@@ -129,7 +129,7 @@ export function buildCategories(): BuildCategory[] {
 }
 
 /** The tools that aren't in any category: at the foot of the menu. */
-export const BULLDOZE: BuildItem = { id: 'bulldoze', label: 'Bulldoze', sub: 'Take away something you made. You can bulldoze only your own work and, signed in, a guest\'s.', tool: 'bulldoze', cost: 'free', allowed: true, noDraft: true, hint: 'Tap something you made to take it away. You can bulldoze only your own work and, signed in, a guest\'s.' };
+export const BULLDOZE: BuildItem = { id: 'bulldoze', label: 'Bulldoze', sub: 'Take away something you made. You can bulldoze only your own work and, signed in, a guest\'s.', tool: 'bulldoze', cost: 'free', allowed: true, noDraft: true, hint: 'Tap something you made to take it away (your own work and, signed in, a guest\'s). Lower reaches tunnels.' };
 
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
 const pics = new Map<BuildingKind, string>();
