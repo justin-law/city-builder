@@ -15,8 +15,13 @@ are in `docs/seamless/`.
   to the cell's frame. It runs once on a server's first start, after the live bridges step, and can be stopped at any moment.
   Roads, heights, bridges and tunnels keep every field but where they are.
 - **Cells on demand** (`server/cells.ts`). Untouched (nothing stored), surveyed (water made and saved, in `DATA_DIR/cells/<id>`) or built (a
-  shard in the registry). A cell is surveyed when a browser's view comes within 2.5 km of it, one at a time and only while
-  someone still looks; the first edit in it builds it. What is surveyed and not built is capped at 50 MB, oldest looked at first to go.
+  shard in the registry). A cell is surveyed when a browser's view comes within 2.5 km of it, or ahead of the camera along its line (the
+  next 90 s at its present speed; when it stands still, what is next to the view). One query at a time, 5 s apart for what is only ahead, longer
+  after a failure, and dropped when nobody is heading there. What is surveyed and not built is capped at 50 MB, oldest looked at first to go.
+- **Nobody waits** (`world/reconcile.ts`). The first edit in a cell builds it, surveyed or not. Before its survey lands it stands on Natural
+  Earth if the server has it, or plain land (`coarseTerrain`). When the survey lands, what was built is fitted to the real water: a road
+  across a little water (up to 1.5 km) becomes a bridge by the game's own code, one running out into the water or across more is cut back to the
+  shore, zoning and buildings in the water go, a bridge over land is a road again, and the energy comes back with a toast.
   At most six cells are awake: past that, the one looked at longest ago with nobody in it sleeps.
 - **The window** (`src/online/planeConnection.ts`, `windowWater.ts`). The browser still has one world on one flat map. Underneath, it is a
   window on the plane, overlapping up to four cells. `PlaneConnection` speaks the messages of one server to the rest of the game, and
@@ -24,8 +29,9 @@ are in `docs/seamless/`.
 - **Moving on.** More than 10 km from the window's middle, it moves to the nearest point of a lattice 5,120 m apart in the window's
   own metres. That is a whole number of every grid the browser keeps (512 m scenery chunks, 512 m water and hill tiles, 64 m coarse
   water, 8 m trees), so along a row it is an exact shift: tiles and meshes stay and are renumbered (`TiledField.shift`, `ChunkLayer.shift`,
-  `WaterMesh.shift`). Signs, street lights, people, trees and hills are carried along as they are, and made again once the camera has
-  stopped for a moment (`settleScenery` in `main.ts`). Crossing into another row is a whole new map: the old way, and slower.
+  `WaterMesh.shift`). Signs, street lights, people, trees and hills are carried along as they are, and made again a step a frame once the
+  camera has stopped (`settleScenery` in `main.ts`). A window keeps its scale across rows, so crossing into one is a shift too, until the
+  ground in its middle differs by 2% (about 3 rows at New York). Only then is it a whole new map, and by then what it held is out of sight.
 - **Edits** (`src/online/windowEdit.ts`, `front.ts`). The browser sends them in window metres; the front cuts them up by cell on the
   plane. Every world tries its piece (`prepare`), then all commit or all take it back. Undo takes back every piece, and energy is
   paid once. Each half's end on the border is marked (`RNode.border`), and in the browser the two become one junction.
@@ -41,7 +47,7 @@ are in `docs/seamless/`.
   stroke has to be drawn in two.
 - A highway has no gate: traffic doesn't come and go at its border end.
 - New York's coast is hand-drawn and its neighbours' are OpenStreetMap, so the shore has a step at New York's border.
-- Roads only reach 2.5 km past the view into a built cell before its socket opens, so far neighbours pop in as the view reaches them.
-- The first arrival in a surveyed cell works its water out on the main thread (about 0.2 s on a desktop).
+- A built cell's socket opens when the view comes within 2.5 km, so what is on it pops in as the view reaches it.
+- A pan faster than a cell every 40 s or so outruns the surveys. That land is still built on, on coarse water, until they catch up.
 - Hills at the far edges of the window, and trees, are made again when the camera stops, not while it moves.
 - Single-player New York, and any world with no `cell` in its map, carry on as they were.

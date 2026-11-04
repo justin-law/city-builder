@@ -656,8 +656,8 @@ describe('when the data is missing', () => {
     const s = terrainWater(t), m = (x: number, y: number) => toLocal(t.map.origin, at(x, y), t.map.scale);
     expect(s.grid(m(0, -24000).x, m(0, -24000).y, 1, 1, 1)[0]).toBeGreaterThan(0);
     expect(s.grid(0, 0, 1, 1, 1)[0]).toBeLessThan(0);
-    // Overpass was tried on every server, with a wait; nothing broken was cached for it.
-    expect(n.calls.filter((u) => OVERPASS_URLS.includes(u)).length).toBe(OVERPASS_URLS.length * 2);
+    // Overpass was tried once on every server; nothing broken was cached for it.
+    expect(n.calls.filter((u) => OVERPASS_URLS.includes(u)).length).toBe(OVERPASS_URLS.length);
   }, 120000);
 
   it('does not take an Overpass answer that ran out of time', async () => {
