@@ -3,7 +3,7 @@
  * a border (server/pins.ts keeps them). `size` is its population, the people in the buildings nearer this pin than any other, and is what decides which
  * names show when there isn't room for them all.
  */
-export interface Pin { id: string; name: string; lat: number; lon: number; size: number; /** whose it is, and their name */ owner: string; by: string }
+export interface Pin { id: string; name: string; lat: number; lon: number; size: number; /** whose it is, and their name */ owner: string; by: string; /** Merged into this town: a neighbourhood of it. */ of?: string }
 
 /** Building with no name this near: the player is asked to name the place. */
 export const ASK_WITHIN = 5000;
