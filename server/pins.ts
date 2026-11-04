@@ -1,7 +1,6 @@
 /**
  * The places players have named (world/settlements.ts): DATA_DIR/settlements.json. The front keeps them, as a town can lie across
- * cells and a cell may be asleep when someone wants the list. A pin's size is added up from each world's count of the buildings
- * round it, and a world's count stays as it was while that world sleeps.
+ * cells and a cell may be asleep when someone wants the list. A pin's size is the people in its town, from what the worlds say (world/placeBook.ts), and a world's count stays as it was while that world sleeps.
  */
 import fs from 'node:fs';
 import path from 'node:path';
