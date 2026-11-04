@@ -143,7 +143,7 @@ export class PlaneConnection {
       case 'view': { this.view(m); return; }
       case 'cmd': { this.edit(m.cmd); return; }
       case 'undo': { this.line.send({ type: 'editUndo' }); return; }
-      case 'pinAdd': case 'pinEdit': { this.line.send(m); return; }
+      case 'pinAdd': case 'pinEdit': case 'placeAsk': case 'pinMerge': { this.line.send(m); return; }
       case 'resync': { for (const l of this.links.values()) l.conn?.send(m); return; }
       case 'place': case 'where': case 'report': {
         // (a line by its number, a place by where it is)

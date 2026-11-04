@@ -80,6 +80,7 @@ function answer(what: string, arg: unknown): unknown {
     case 'abort': host.abort(); return true;
     case 'undoEdit': return host.undoEdit(arg as string);
     case 'census': { const a = arg as { pts: { id: string; x: number; y: number }[]; reach: number }; return host.census(a.pts, a.reach); }
+    case 'places': { const a = arg as { pts: { id: string; x: number; y: number }[]; half: number; force?: boolean }; return host.places(a.pts, a.half, a.force); }
     case 'reconcile': {
       const a = arg as { outlines: OutlinesData; sea: boolean }, water = { map: { half: entry.map.half, origin: entry.map.origin, scale: entry.map.scale, cell: entry.map.cell }, outlines: a.outlines, sea: a.sea }, src = terrainWater(water);
       registerWater(entry.map.water, () => src);

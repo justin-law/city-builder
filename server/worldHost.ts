@@ -39,13 +39,14 @@ import { fromSave, SAVE_VERSION, toSave, type SaveData } from '../src/world/save
 import { transplantToNYC } from '../src/world/transplant';
 import { TIER_INFLUENCE, TIERS } from '../src/world/goals';
 import { Backups } from './backups';
-import { setTerrain, setWaterSource, terrainStamps, type WaterSource } from '../src/world/water';
+import { isWater, setTerrain, setWaterSource, terrainStamps, type WaterSource } from '../src/world/water';
 import { reconcileWater, type OwnerNote, type Reconciled } from '../src/world/reconcile';
 import { hillStamps } from '../src/world/hills';
 import { foliageStamps } from '../src/world/foliage';
 import { World } from '../src/world/world';
 import { currentMap, mapId, setMap, type MapRecord } from '../src/world/maps';
 import { countPeople } from '../src/world/settlements';
+import { packMemory, placeRoads, surveyPlaces, unpackMemory, type PlaceMemory, type PlaceReport, type SavedPlaceMemory } from '../src/world/places';
 import { DOWNTOWN, restoreFirstManhattan } from '../src/world/region';
 import { boxDist, boxOf, CHUNK, chunkOf, chunksIn, chunksNear, indexSnapshot, INTEREST, inRect, interest, netCheck, netDelta, VehicleGrid, type ChunkRect, type NetDelta, type NetIndex } from '../src/online/interest';
 import type { NetSnapshot } from '../src/net/network';
@@ -53,7 +54,7 @@ import { centreOf, type Building, type BuildingKind } from '../src/world/buildin
 import { ZONING_RULES } from '../src/world/rules';
 import { ONLINE_UNLOCKS } from '../src/world/unlocks';
 import { buildingOwner, DabBudget, lineAt, lineInfo, markHandPlaced, mayClear, ownsBuilding } from '../src/online/shared';
-import { playerStats, topStats, type PlayerStat } from '../src/online/playerStats';
+import { creditOf, playerStats, topStats, type PlayerStat } from '../src/online/playerStats';
 import { Photos } from './photos';
 import { serverLog } from './admin';
 import type { Accounts } from './accounts';
@@ -137,7 +138,7 @@ export function createWorldHost(o: HostOptions) {
   // ---------------------------------------------------------------- the world
   // Which map: the saved world's (it stays on the map it was made on), or the given one for a new one.
   const backups = new Backups(DATA);
-  type Saved = { save: SaveData; players: [string, string][]; seen?: [string, number][] };
+  type Saved = { save: SaveData; players: [string, string][]; seen?: [string, number][]; places?: SavedPlaceMemory };
   function readSaved(): Saved | null {
     if (!fs.existsSync(FILE)) return null;
     backups.take('start'); // before anything is changed or written: a bad deploy can always be rolled back
@@ -223,6 +224,9 @@ export function createWorldHost(o: HostOptions) {
   // (each line's rides a day, as they stood: the Transit view's figures carry on across a restart instead of starting from 0)
   if (saved?.save.lineDays) sim.restoreLineDays(saved.save.lineDays);
 
+  /** What the last survey of this world's towns left (world/places.ts): kept with the world, as a world goes to sleep and wakes. */
+  let placesMemory: PlaceMemory | null = saved?.places ? unpackMemory(saved.places) : null, placesDay = -1, placesKey = '';
+
   /** The world on disk is no longer this one (see the admin action move-to-nyc): stop the clock and never save over it. */
   let frozen = false;
   /** (A disk gone full is no reason to stop the city: what was last saved stays whole, and City Hall shows the disk.) */
@@ -233,7 +237,7 @@ export function createWorldHost(o: HostOptions) {
     if (frozen) return;
     fs.mkdirSync(DATA, { recursive: true });
     const tmp = FILE + '.tmp';
-    fs.writeFileSync(tmp, JSON.stringify({ save: toSave(world, 'region', sim.gameTime, sim.lineDays()), players: [...names], seen: [...seen] }));
+    fs.writeFileSync(tmp, JSON.stringify({ save: toSave(world, 'region', sim.gameTime, sim.lineDays()), players: [...names], seen: [...seen], ...(placesMemory ? { places: packMemory(placesMemory) } : {}) }));
     fs.renameSync(tmp, FILE);
     savedAt = Date.now();
     refreshOverview();
@@ -1233,6 +1237,25 @@ export function createWorldHost(o: HostOptions) {
     players: () => [...names.keys()],
     /** How many people live round each named place near this world (world/settlements.ts). */
     census: (pts: { id: string; x: number; y: number }[], reach: number) => countPeople(world.buildings.values(), pts, reach),
+    /**
+     * This world's towns (world/places.ts), once a game day, or sooner if the pins near it have changed or it is asked to. Null: as last time.
+     * `half`: the world's own, as the front knows it.
+     */
+    places(pts: { id: string; x: number; y: number }[], half: number, force = false): PlaceReport | null {
+      const day = Math.floor(sim.gameTime / 86400), key = pts.map((p) => p.id).sort().join();
+      if (!force && day === placesDay && key === placesKey) return null;
+      placesDay = day;
+      placesKey = key;
+      const commutes: [number, number][] = [];
+      for (let i = 0; i < sim.nCars; i++) {
+        const h = sim.buildings[sim.home[i]], w = sim.work[i] >= 0 ? sim.buildings[sim.work[i]] : undefined;
+        if (h && w) commutes.push([h.id, w.id]);
+      }
+      const r = surveyPlaces({ buildings: world.buildings.values(), half, pins: pts, roads: placeRoads(world.net), isWater, day, memory: placesMemory, credit: (b) => creditOf(world, b as Building), trips: sim.homeTrips(), commutes });
+      placesMemory = r.memory;
+      for (const p of r.report.parts) for (const id of Object.keys(p.fig.builders)) (r.report.names ??= {})[id] = nameOf(id);
+      return r.report;
+    },
     health: () => ({ players: clients.size, map: mapId(), mapRecord: currentMap(), buildings: world.buildings.size, vehicles: sim.n, stepMs: sim.lastStepMs, ...healthTimes() }),
   };
 }

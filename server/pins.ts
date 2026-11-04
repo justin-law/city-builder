@@ -9,17 +9,25 @@ import { badName } from '../src/online/moderation';
 import { cleanName, NAME_MAX } from '../src/online/shared';
 import { greatCircle, type LatLon } from '../src/world/geo';
 import { MAX_LAT } from '../src/world/plane';
-import { biggestFirst, PIN_GAP, PINS_MAX, PINS_PER_GUEST, PINS_PER_PLAYER, SAME_NAME_GAP, type Pin } from '../src/world/settlements';
+import type { BookPin } from '../src/world/placeBook';
+import { biggestFirst, PIN_GAP,PINS_MAX, PINS_PER_GUEST, PINS_PER_PLAYER, SAME_NAME_GAP, type Pin } from '../src/world/settlements';
 
 export const PINS_FILE = 'settlements.json';
 
-interface Stored extends Omit<Pin, 'size'> { made: number; /** buildings round it in each world */ parts: Record<string, number> }
+interface Stored extends Omit<Pin, 'size'> {
+  made: number;
+  /** People in it in each world (under `merged`: those of its neighbourhoods). */
+  parts: Record<string, number>;
+  /** A town bigger than this one has offered to take it in (only its owner can say yes). */
+  offer?: string;
+}
 
 const sizeOf = (s: Stored): number => Object.values(s.parts).reduce((a, b) => a + b, 0);
-const view = (s: Stored): Pin => ({ id: s.id, name: s.name, lat: s.lat, lon: s.lon, size: sizeOf(s), owner: s.owner, by: s.by });
+const view = (s: Stored): Pin => ({ id: s.id, name: s.name, lat: s.lat, lon: s.lon, size: sizeOf(s), owner: s.owner, by: s.by, ...(s.of ? { of: s.of } : {}) });
 
 export class Pins {
   private all = new Map<string, Stored>();
+  private changed = false;
   private readonly file: string;
 
   constructor(dataDir: string) {
@@ -88,8 +96,88 @@ export class Pins {
     const s = this.all.get(id);
     if (!s || (owner !== undefined && s.owner !== owner)) return false;
     this.all.delete(id);
+    // (its neighbourhoods are places of their own again, and nobody is left waiting on it)
+    for (const o of this.all.values()) { if (o.of === id) delete o.of; if (o.offer === id) delete o.offer; }
     this.write();
     return true;
+  }
+
+  /** What the book of places needs of each (world/placeBook.ts). */
+  bookPins(): BookPin[] { return [...this.all.values()].map((s) => ({ id: s.id, name: s.name, lat: s.lat, lon: s.lon, ...(s.of ? { of: s.of } : {}) })); }
+  /** When it was named. */
+  made(id: string): number | null { return this.all.get(id)?.made ?? null; }
+  /** The town offering to take this one in. */
+  offerOn(id: string): string | null { return this.all.get(id)?.offer ?? null; }
+  /** The offers waiting on this player. */
+  offersFor(owner: string): Pin[] { return [...this.all.values()].filter((s) => s.owner === owner && s.offer).map(view); }
+  /** Places that have become neighbourhoods of this one. */
+  neighbourhoods(id: string): Pin[] { return [...this.all.values()].filter((s) => s.of === id).map(view); }
+
+  /**
+   * The owner of `big` offers to take in `small`, which shares its urban area. Nothing changes until small's owner says yes: an offer
+   * waits for as long as it takes, and never comes true by itself. One owner with both needn't ask. A Pin: merged, a string: why not.
+   */
+  offerMerge(owner: string, big: string, small: string, touching: boolean): 'offered' | 'merged' | string {
+    const b = this.all.get(big), s = this.all.get(small);
+    if (!b || !s || b === s) return 'That place has gone.';
+    if (b.owner !== owner) return 'Only the owner of the bigger town can offer to merge.';
+    if (b.of || s.of) return 'A neighbourhood cannot merge. Undo its merge first.';
+    if (this.neighbourhoods(small).length) return `${s.name} has neighbourhoods of its own. Undo those first.`;
+    if (sizeOf(b) < sizeOf(s)) return `${s.name} is the bigger of the two: its owner can make the offer.`;
+    if (!touching) return `${b.name} and ${s.name} have not grown together.`;
+    if (s.owner === owner) { s.of = big; delete s.offer; this.write(); return 'merged'; }
+    s.offer = big;
+    this.write();
+    return 'offered';
+  }
+
+  /** The smaller town's owner answers. True: it is a neighbourhood now. */
+  answerMerge(owner: string, small: string, yes: boolean): boolean | string {
+    const s = this.all.get(small);
+    if (!s || !s.offer) return 'That offer has gone.';
+    if (s.owner !== owner) return `Only the owner of ${s.name} can answer.`;
+    const b = this.all.get(s.offer);
+    delete s.offer;
+    if (yes && (!b || b.of)) { this.write(); return 'That offer has gone.'; }
+    if (yes) s.of = b!.id;
+    this.write();
+    return yes;
+  }
+
+  /** The offering town's owner thinks better of it. */
+  withdrawMerge(owner: string, small: string): boolean {
+    const s = this.all.get(small), b = s?.offer ? this.all.get(s.offer) : null;
+    if (!s || !b || b.owner !== owner) return false;
+    delete s.offer;
+    this.write();
+    return true;
+  }
+
+  /** Either owner undoes a merge, while the two still touch. */
+  undoMerge(owner: string, small: string, touching: boolean): true | string {
+    const s = this.all.get(small), b = s?.of ? this.all.get(s.of) : null;
+    if (!s || !b) return 'It is not merged.';
+    if (s.owner !== owner && b.owner !== owner) return 'Only their owners can undo a merge.';
+    if (!touching) return `${s.name} no longer touches ${b.name}, so the merge stands.`;
+    delete s.of;
+    this.write();
+    return true;
+  }
+
+  /** What the worlds have counted, put together (world/placeBook.ts): each pin's people, in place of what it had. Those whose size changed. */
+  tallied(rows: Map<string, Record<string, number>>): Pin[] {
+    const out: Pin[] = [];
+    for (const [id, row] of rows) {
+      const s = this.all.get(id);
+      if (!s) continue;
+      const was = sizeOf(s), same = JSON.stringify(s.parts) === JSON.stringify(row);
+      s.parts = row;
+      if (sizeOf(s) !== was) out.push(view(s));
+      else if (same) continue;
+      this.changed = true;
+    }
+    if (this.changed) { this.changed = false; this.write(); }
+    return out;
   }
 
   /** A guest has made an account: their pins carry the new name. Those changed. */

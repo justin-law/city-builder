@@ -9,6 +9,7 @@ import type { Mood } from '../world/economy';
 import type { RegionBooks, RegionSummary } from '../world/living';
 import type { GoalsView } from '../world/goals';
 import type { Deal } from '../world/growth';
+import type { PlaceScopes } from '../world/placeBook';
 import type { Plots } from '../world/plots';
 import type { Mode } from '../world/trams';
 import type { Flow } from '../world/treasury';
@@ -63,7 +64,11 @@ export type ToServer =
   /** Name this place (world/settlements.ts). */
   | { type: 'pinAdd'; lat: number; lon: number; name: string }
   /** My pin: another name, or gone. */
-  | { type: 'pinEdit'; id: string; name?: string; remove?: boolean };
+  | { type: 'pinEdit'; id: string; name?: string; remove?: boolean }
+  /** What are this place's figures? (Its card: answered with `placeInfo`.) */
+  | { type: 'placeAsk'; id: string }
+  /** Merging two towns: `id` is the smaller. Offer (`into`: the bigger, mine), or answer, take back or undo. */
+  | { type: 'pinMerge'; act: 'offer' | 'accept' | 'decline' | 'withdraw' | 'undo'; id: string; into?: string };
 
 /**
  * A cell of the plane as the server knows it: nothing yet, its water being made, its water made but nobody has built in it,
@@ -172,8 +177,34 @@ export type FromServer =
   | { type: 'pins'; all?: Pin[]; add?: Pin[]; remove?: string[] }
   /** On the world line: this player has just built where nothing near has a name. */
   | { type: 'pinAsk'; lat: number; lon: number }
+  /** On the world line: a place's card. */
+  | PlaceInfoMessage
   /** On the world line: what a cell is, when asked and whenever that changes. */
   | CellInfo;
+
+/** A named place's stats card (world/placeBook.ts). */
+export interface PlaceInfoMessage {
+  type: 'placeInfo';
+  id: string; name: string; by: string; mine: boolean;
+  /** When it was named (ms since 1970). */
+  made: number | null;
+  /** Its place among all the towns by people, and how many there are. A neighbourhood has none. */
+  rank: number | null; ranked: number;
+  /** People it has: a town's, or round it if it is too small to be one yet. */
+  people: number;
+  scopes: PlaceScopes | null;
+  /** Neighbourhood of this town. */
+  of?: { id: string; name: string };
+  hoods: { id: string; name: string; people: number }[];
+  /** A bigger town's offer, for this place's owner to answer. */
+  offer?: { id: string; name: string; by: string };
+  /** Smaller towns this place's owner could offer to take in. */
+  offerTo: { id: string; name: string }[];
+  /** Offers this place has made that are waiting. */
+  waiting: { id: string; name: string }[];
+  /** Can this player undo its merge? */
+  canUndo: boolean;
+}
 
 /** A place card: what stands at a spot in the shared world, who made it and when (ms since 1970), and the last edits near it. */
 export interface PlaceInfo {

@@ -19,6 +19,9 @@ import { energyCost } from '../src/online/shared';
 import { pointsOf, routeEdit } from '../src/online/windowEdit';
 import { ASK_WITHIN, PIN_REACH, type Pin } from '../src/world/settlements';
 import { Pins } from './pins';
+import { Places } from './places';
+import { peopleByWorld } from '../src/world/placeBook';
+import type { PlaceReport } from '../src/world/places';
 import { reconcileNote, type OwnerNote, type Reconciled } from '../src/world/reconcile';
 import { cell as planeCell, cellAt, cellId, cellNamed, cellOf, fromCell, toCell, unmerc, windowToPlane, type PlaneCell, type PlaneWindow } from '../src/world/plane';
 import { greatCircle, type LatLon } from '../src/world/geo';
@@ -49,8 +52,10 @@ const SHUTDOWN_MS = 25_000;
 const IDLE_MS = 5 * 60_000;
 /** The most cells awake: past it, the one looked at longest ago with nobody in it goes to sleep. */
 const MAX_AWAKE = 6;
-/** How often the worlds awake count the buildings round the named places. */
+/** How often the worlds awake are asked about their towns (each does the work only once a game day, or if the pins near it have changed). */
 const CENSUS_MS = 60_000;
+/** A card opened asks the worlds it is in to look again, at most this often: a game day is an hour and a half, and a player has just built something. */
+const CARD_FRESH_MS = 2 * 60_000;
 /** The edits that start a place, so that building there asks for its name (not a brush, a bulldozer or a change to what is there). */
 const FOUNDING = new Set<Command['t']>(['road', 'zone', 'place', 'subdivide', 'blueprint']);
 /** How long an edit stays on a player's list for undo (the worlds keep theirs for as long). */
@@ -83,8 +88,9 @@ export interface Front {
   shards: Map<string, Shard>;
   cells: Cells;
   pins: Pins;
-  /** Have the worlds awake count the buildings round the named places, now. */
+  /** Have the worlds awake survey their towns, now. */
   census(): Promise<void>;
+  places: Places;
   /** Have every city save, and stop. Resolves with those that did not say they had saved. */
   shutdown(): Promise<string[]>;
 }
@@ -104,6 +110,9 @@ export async function startFront(o: FrontOptions): Promise<Front> {
   const backups = new Backups(DATA, { files: ['accounts.json', 'settlements.json'], dir: 'accounts-backups' });
   /** The places players have named: everybody's, whichever cells they are looking at. */
   const pins = new Pins(DATA);
+  /** What the worlds last said about their towns. */
+  const places = new Places(DATA);
+  const lookedAt = new Map<string, number>();
   backups.take('start');
   /** How full the disk is, as last measured; over the soft limit, no new cities or photos. */
   const disk = { used: 0, over: false };
@@ -184,23 +193,123 @@ export async function startFront(o: FrontOptions): Promise<Front> {
   /** Tell everyone what has changed among the named places. */
   const pinsChanged = (add: Pin[], remove: string[] = []) => {
     if (!add.length && !remove.length) return;
+    places.stale();
     const s = JSON.stringify({ type: 'pins', ...(add.length ? { add } : {}), ...(remove.length ? { remove } : {}) } satisfies FromServer);
     for (const l of lines) raw2(l.ws, s);
   };
-  /** Count the buildings round the named places, in these worlds if they are awake (a sleeping world's count stands, and nothing is woken for this). */
-  async function census(worlds: Iterable<Shard> = shards.values()): Promise<void> {
+  /**
+   * Ask these worlds about their towns, if they are awake (a sleeping world's report stands, and nothing is woken for this), and put
+   * together what they say. Each pin's size is then its people. `force`: now, not only when a new game day has come.
+   */
+  async function census(worlds: Iterable<Shard> = shards.values(), force = false): Promise<void> {
     const all = pins.list();
-    if (!all.length) return;
+    let heard = false;
     for (const s of worlds) {
       const c = s.entry.map.cell ? planeCell(s.entry.map.cell.row, s.entry.map.cell.col) : null;
       if (!c || s.state !== 'ready') continue;
+      // (a world with no pin near it still has places, unnamed for now, and they may join a town across a border)
       const pts = all.flatMap((p) => { const q = toCell(c, p); return Math.max(Math.abs(q.x), Math.abs(q.y)) <= c.half + PIN_REACH ? [{ id: p.id, x: q.x, y: q.y }] : []; });
-      if (!pts.length) continue;
       // (asking a world counts as wanting it: a count must not keep one from going to sleep)
-      const wanted = s.lastWanted, asked = s.call<Record<string, number>>('census', { pts, reach: PIN_REACH }).catch(() => null);
+      const wanted = s.lastWanted, asked = s.call<PlaceReport | null>('places', { pts, half: c.half, force }).catch(() => null);
       s.lastWanted = wanted;
-      const counts = await asked;
-      if (counts) pinsChanged(pins.counted(s.id, counts));
+      const report = await asked;
+      if (report) { places.report(s.id, c, report); heard = true; }
+    }
+    if (heard) {
+      places.write();
+      tally();
+    }
+  }
+  /** Each pin's size from the book as it stands, and everyone told. */
+  function tally(): void {
+    const list = pins.bookPins();
+    pinsChanged(pins.tallied(peopleByWorld(places.book(list), places.worlds(), list)));
+  }
+  /** The worlds a place is in or might be, that haven't looked lately: asked to look now. */
+  async function freshen(p: LatLon): Promise<void> {
+    const now = Date.now(), due: Shard[] = [];
+    for (const s of shards.values()) {
+      const c = s.entry.map.cell ? planeCell(s.entry.map.cell.row, s.entry.map.cell.col) : null;
+      if (!c || s.state !== 'ready' || now - (lookedAt.get(s.id) ?? 0) < CARD_FRESH_MS) continue;
+      const q = toCell(c, p);
+      if (Math.max(Math.abs(q.x), Math.abs(q.y)) > c.half + PIN_REACH) continue;
+      lookedAt.set(s.id, now);
+      due.push(s);
+    }
+    if (due.length) await census(due, true);
+  }
+  /** Do these two towns share an urban area, so far as the book knows? */
+  function touching(a: string, b: string): boolean {
+    const book = places.book(pins.bookPins()), x = book.towns.get(a)?.area;
+    return !!x && x === book.towns.get(b)?.area;
+  }
+  /** A place's card, for this player. */
+  function placeCard(l: Line, id: string): FromServer | null {
+    const p = pins.get(id);
+    if (!p) return null;
+    const list = pins.bookPins(), book = places.book(list), towns = pins.list().filter((o) => !o.of);
+    const big = p.of ? pins.get(p.of) : null, offer = pins.offerOn(id), from = offer ? pins.get(offer) : null, mine = p.owner === l.id;
+    const area = book.towns.get(id)?.area;
+    const smaller = mine && !p.of && area ? pins.list().filter((o) => o.id !== id && !o.of && o.size <= p.size && book.towns.get(o.id)?.area === area && !pins.offerOn(o.id)) : [];
+    return {
+      type: 'placeInfo', id, name: p.name, by: p.by, mine, made: pins.made(id),
+      rank: p.of ? null : towns.findIndex((o) => o.id === id) + 1, ranked: towns.length, people: p.size,
+      scopes: places.scopes(id, list, (who) => (who === l.id ? 'You' : places.nameOf(who))),
+      ...(big ? { of: { id: big.id, name: big.name } } : {}),
+      hoods: pins.neighbourhoods(id).map((o) => ({ id: o.id, name: o.name, people: o.size })),
+      ...(from && mine ? { offer: { id: from.id, name: from.name, by: from.by } } : {}),
+      offerTo: smaller.map((o) => ({ id: o.id, name: o.name })),
+      waiting: pins.list().filter((o) => pins.offerOn(o.id) === id).map((o) => ({ id: o.id, name: o.name })),
+      canUndo: !!big && (mine || big.owner === l.id) && touching(id, big.id),
+    };
+  }
+  /** Somebody who isn't here is told the next time they are. */
+  const tellOwner = (owner: string, text: string) => { for (const o of lines) if (o.id === owner) raw(o.ws, { type: 'result', ok: true, text }); };
+  function pinMerge(l: Line, m: Extract<ToServer, { type: 'pinMerge' }>): void {
+    const tell = (ok: boolean, text: string) => raw(l.ws, { type: 'result', ok, text });
+    const small = pins.get(String(m.id));
+    if (!small) return tell(false, 'That place has gone.');
+    const after = (show: string) => {
+      places.stale();
+      tally();
+      const card = placeCard(l, show);
+      if (card) raw(l.ws, card);
+    };
+    switch (m.act) {
+      case 'offer': {
+        const into = String(m.into), big = pins.get(into), r = pins.offerMerge(l.id, into, small.id, touching(into, small.id));
+        if (r !== 'offered' && r !== 'merged') return tell(false, r);
+        if (r === 'offered') {
+          tell(true, `${small.by} can now say yes or no to merging ${small.name} into ${big!.name}. Nothing changes unless they say yes.`);
+          tellOwner(small.owner, `${big!.by} has offered to merge ${small.name} into ${big!.name}. Open ${small.name}'s card to answer.`);
+        } else tell(true, `${small.name} is a neighbourhood of ${big!.name} now.`);
+        pinsChanged([pins.get(small.id)!]);
+        return after(into);
+      }
+      case 'accept': case 'decline': {
+        const big = pins.offerOn(small.id), yes = m.act === 'accept', r = pins.answerMerge(l.id, small.id, yes);
+        if (typeof r === 'string') return tell(false, r);
+        const b = big ? pins.get(big) : null;
+        tell(true, yes ? `${small.name} is a neighbourhood of ${b?.name} now.` : `You said no. ${small.name} stays its own town.`);
+        if (b) tellOwner(b.owner, yes ? `${small.by} said yes: ${small.name} is a neighbourhood of ${b.name} now.` : `${small.by} said no to merging ${small.name} into ${b.name}.`);
+        pinsChanged([pins.get(small.id)!]);
+        return after(small.id);
+      }
+      case 'withdraw': {
+        const big = pins.offerOn(small.id);
+        if (!pins.withdrawMerge(l.id, small.id)) return tell(false, 'That offer is not yours to take back.');
+        tell(true, `Offer taken back. ${small.name} stays its own town.`);
+        return after(big ?? small.id);
+      }
+      case 'undo': {
+        const big = small.of, r = pins.undoMerge(l.id, small.id, !!big && touching(small.id, big));
+        if (r !== true) return tell(false, r);
+        const b = big ? pins.get(big) : null;
+        tell(true, `${small.name} is its own town again.`);
+        for (const owner of new Set([small.owner, b?.owner])) if (owner && owner !== l.id) tellOwner(owner, `${small.name} is its own town again.`);
+        pinsChanged([pins.get(small.id)!]);
+        return after(small.id);
+      }
     }
   }
   /** Past the cap, the cell looked at longest ago with nobody in it sleeps. If everyone awake has players, they all stay. */
@@ -537,7 +646,7 @@ export async function startFront(o: FrontOptions): Promise<Front> {
     console.log(`${l.name} named a place ${p.name}, at ${at.lat.toFixed(4)}, ${at.lon.toFixed(4)}`);
     pinsChanged([p]);
     tell(true, `${p.name} is on the map. Anyone can find it in search.`);
-    void census();
+    void census(undefined, true);
   }
   function pinEdit(l: Line, m: Extract<ToServer, { type: 'pinEdit' }>): void {
     const tell = (ok: boolean, text: string) => raw(l.ws, { type: 'result', ok, text });
@@ -582,6 +691,11 @@ export async function startFront(o: FrontOptions): Promise<Front> {
         const given = sendEnergy(l, true);
         if (given) raw(ws, given);
         raw(ws, { type: 'pins', all: pins.list() });
+        // (an offer waits for as long as it takes: whoever it is for hears of it each time they come back)
+        for (const p of pins.offersFor(who.id)) {
+          const big = pins.get(pins.offerOn(p.id) ?? '');
+          if (big) raw(ws, { type: 'result', ok: true, text: `${big.by} has offered to merge ${p.name} into ${big.name}. Open ${p.name}'s card to answer.` });
+        }
         return;
       }
       if (!l) return;
@@ -606,6 +720,11 @@ export async function startFront(o: FrontOptions): Promise<Front> {
         void undoEdit(l).catch((e: unknown) => console.error('undo failed', e));
       } else if (m.type === 'pinAdd') pinAdd(l, m);
       else if (m.type === 'pinEdit') pinEdit(l, m);
+      else if (m.type === 'pinMerge') pinMerge(l, m);
+      else if (m.type === 'placeAsk') {
+        const who = l, p = pins.get(String(m.id));
+        if (p) void freshen(p).catch(() => {}).then(() => { const card = placeCard(who, p.id); if (card) raw(who.ws, card); });
+      }
     });
     ws.on('close', () => { if (l) lines.delete(l); });
   }
@@ -665,7 +784,7 @@ export async function startFront(o: FrontOptions): Promise<Front> {
   console.log(`One More Lane server on http://localhost:${port}: ${registry.list().map((e) => e.name).join(', ')}`);
 
   return {
-    port, registry, shards, cells, pins, census: () => census(),
+    port, registry, shards, cells, pins, places, census: () => census(undefined, true),
     async shutdown() {
       stopping = true;
       painter.stop();
