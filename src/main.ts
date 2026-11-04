@@ -60,7 +60,7 @@ import { buildOldCity } from './world/oldCity';
 import { addMissingServices, buildRegion, buildTrueNYC, DOWNTOWN, DOWNTOWN_DESIGN, rebuildDowntown, restoreFirstManhattan } from './world/region';
 import { currentMap, mapId, setMap } from './world/maps';
 import { fromLocal, type LatLon } from './world/geo';
-import { planeSpotFromUrl, spotFromUrl, spotPlace } from './ui/sharedShell';
+import { globeLink, planeSpotFromUrl, spotFromUrl, spotPlace } from './ui/sharedShell';
 import { BaseMap } from './lowres/baseMap';
 import { ATTRIBUTION, LowRes } from './lowres/lowRes';
 import { RECENTRE, type PlaneConnection } from './online/planeConnection';
@@ -1397,6 +1397,8 @@ if (sharedWorld) {
     document.body.appendChild(credit);
   }
   if (params.has('globe') || onPlane) view.onPullOut = () => void openGlobe();
+  // (the search bar stays over the globe: what it finds is come down to)
+  if (onPlane) globeLink.landAt = (at, halfHeight) => { if (!globe?.covering) return false; globe.descend?.(at, halfHeight); return true; };
 }
 if (landing && globe) void globe.land();
 

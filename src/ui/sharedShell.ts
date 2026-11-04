@@ -66,6 +66,8 @@ export function planeSpotFromUrl(loc: { pathname: string; hash: string } = locat
 }
 /** How a place reads in an address: set on a server on the plane (a place on Earth, not this window's metres). */
 export const spotPlace: { of: ((p: { x: number; y: number }) => string) | null } = { of: null };
+/** With the globe over the map, going somewhere is coming down there: says whether it was, and so nothing else need be done (set on a server on the plane). */
+export const globeLink: { landAt: ((at: LatLon, halfHeight: number) => boolean) | null } = { landAt: null };
 export function spotFromUrl(loc: { pathname: string; hash: string } = location): { x: number; y: number; zoom: number; yaw?: number; pitch?: number } | null {
   const s = decodeURIComponent(loc.pathname.startsWith('/@') ? loc.pathname.slice(2) : loc.hash.startsWith('#@') ? loc.hash.slice(2) : '');
   if (!s) return null;
@@ -1214,6 +1216,7 @@ barMessage(text: string, bad: boolean, ms = bad ? 5000 : 4000): boolean {
     if (!pin || !pl) return;
     this.input.value = pin.name;
     this.cleared();
+    if (globeLink.landAt?.(pin, PIN_ZOOM)) return;
     this.fly(pl.goTo(pin), PIN_ZOOM);
     this.d.send({ type: 'view', ...this.d.view.groundBounds() });
   }
@@ -1264,6 +1267,7 @@ barMessage(text: string, bad: boolean, ms = bad ? 5000 : 4000): boolean {
 
   /** Go to a spot, close in. */
   fly(p: V2, zoom = 180): void {
+    if (this.d.plane && globeLink.landAt?.(this.d.plane.latLon(p), zoom)) return;
     const v = this.d.view;
     v.target = { x: p.x, y: p.y };
     v.zoom = zoom;

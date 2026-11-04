@@ -34,6 +34,11 @@ body.shared #inspector, body.shared #claimBtn, body.shared #help, body.shared #v
 #sw:not(.searching) .sw-where { display: block; }
 #sw:not(.searching) .sw-search input { display: none; }
 #sw .sw-search input::-webkit-search-cancel-button { display: none; }
+/* The globe over the map: the search bar alone stays above it, always ready to type in. Where the map is looking means nothing here, and the menus open behind the globe. */
+body.globe-open #sw .sw-top { z-index: 102; width: min(400px, calc(100vw - 32px)); max-width: none; }
+body.globe-open #sw .sw-search .sw-glass { display: block; }
+body.globe-open #sw .sw-where, body.globe-open #sw .sw-burger, body.globe-open #sw .sw-me, body.globe-open #sw .sw-now { display: none; }
+body.globe-open #sw .sw-search input { display: block; }
 #sw .sw-clear { display: none; flex: none; align-items: center; justify-content: center; width: 36px; height: 36px; padding: 0; border: 0; border-radius: 50%; background: none; color: var(--sw-muted); }
 #sw .sw-clear:hover { background: #f1f4f8; color: var(--sw-ink); }
 #sw .sw-clear svg { width: 18px; height: 18px; }

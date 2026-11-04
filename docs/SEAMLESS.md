@@ -46,7 +46,8 @@ are in `docs/seamless/`.
   come down the world line. They are in the search bar wherever you are, and are what the globe shows: New York has no pin of its own any more. A pin's size is
   the buildings nearer it than any other, counted by each world awake once a minute; a sleeping world's last count stands. The biggest names show first,
   each only if it fits on screen, up to a number that grows as you zoom in (`pickLabels`), so from far out only the biggest show. On the map they are page
-  elements, at most 12 on a phone, moved only while the camera moves. City Hall removes a name from the admin page.
+  elements, at most 12 on a phone, moved only while the camera moves. City Hall removes a name from the admin page. The search bar stays over the globe,
+  and what it finds is come down to; the way back from the globe is to zoom in, search, or press Escape.
 
 ## What it does not do yet
 

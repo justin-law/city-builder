@@ -48,8 +48,12 @@ const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
  * covers the city, main.ts stops drawing the city (`covering`); when it has gone, its loop and GPU memory have gone too.
  */
 export class GlobeScreen {
-  /** The globe is over the street: the city need not be drawn, or sent to this browser. */
-  covering = false;
+  /** The globe is over the street: the city need not be drawn, or sent to this browser. (The search bar stays above it: shared.css.) */
+  get covering(): boolean { return this.over; }
+  set covering(on: boolean) { this.over = on; document.body.classList.toggle('globe-open', on); }
+  private over = false;
+  /** Fly down to a place, at this half height on the street (a search picked on the globe). Null until the globe has settled. */
+  descend: ((at: LatLon, halfHeight: number) => void) | null = null;
   private host: HTMLElement | null = null;
   view: GlobeView | null = null;
   private busy = false;
@@ -189,11 +193,14 @@ export class GlobeScreen {
     if (out || !this.hooks.land) await view.flyTo(center, view.overview);
     view.locked = false;
 
-    const close = document.createElement('button');
-    close.type = 'button';
-    close.className = 'gl-back';
-    close.textContent = this.hooks.land ? '‹ Back to the map' : '‹ Back to the city';
-    host.appendChild(close);
+    // (on the plane the way back is to zoom in, or search; a world of one city has only this)
+    const close = this.hooks.land ? null : document.createElement('button');
+    if (close) {
+      close.type = 'button';
+      close.className = 'gl-back';
+      close.textContent = '‹ Back to the city';
+      host.appendChild(close);
+    }
     // (on the plane nothing need be picked: anywhere can be zoomed into)
     if (!this.hooks.land) this.prompt(list);
     this.busy = false;
@@ -202,7 +209,7 @@ export class GlobeScreen {
       if (this.busy) return;
       this.busy = true;
       view.locked = true;
-      close.remove();
+      close?.remove();
       host.querySelector('.gl-note')?.remove();
       await view.flyTo(to, HOVER);
     };
@@ -218,7 +225,7 @@ export class GlobeScreen {
       if (this.busy) return;
       this.busy = true;
       view.locked = true;
-      close.remove();
+      close?.remove();
       host.querySelector('.gl-note')?.remove();
       const alt = Math.max(view.lowest, GlobeView.altFor(halfHeight));
       if (Math.abs(alt / view.height - 1) > 0.02) await view.flyTo(to, alt);
@@ -228,7 +235,8 @@ export class GlobeScreen {
     // (down at the same scale, in the same place: only the picture changes)
     this.zoomedIn = (at) => void comeDown(at, (this.hooks.handover ?? 30000) * HANDBACK);
     this.back = () => void backHome();
-    close.addEventListener('click', this.back);
+    close?.addEventListener('click', this.back);
+    if (this.hooks.land) this.descend = (to, halfHeight) => void comeDown(to, halfHeight);
     this.pick = (city) => {
       if (this.hooks.land) { void comeDown(city.at, 1200); return; } // (no reload: it is all one world)
       if (city.id === was?.id) { this.back?.(); return; } // (already here: no reload)
@@ -265,7 +273,7 @@ export class GlobeScreen {
     this.view = null;
     this.host?.remove();
     this.host = null;
-    this.pick = this.back = this.zoomedIn = null;
+    this.pick = this.back = this.zoomedIn = this.descend = null;
     this.covering = false;
     document.getElementById('boot')?.classList.remove('over-globe');
   }
