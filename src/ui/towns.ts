@@ -23,7 +23,7 @@ export const MAP_VIEWS: { id: MapView; name: string; blurb: string; plots?: bool
   { id: 'zones', name: 'Zones', blurb: 'What each stretch of frontage is zoned for.' },
   { id: 'density', name: 'Density', blurb: 'How built up each hectare is: homes and jobs, pale where sparse, deep where packed.' },
   { id: 'desire', name: 'Desirability', blurb: 'What a new home would score on each patch: green is sought after, red is poor.' },
-  { id: 'income', name: 'Income', blurb: 'Where each income band lives: orange low, sky blue middle, deep blue high. I toggles it.' },
+  { id: 'income', name: 'Income', blurb: 'Where each income band lives: orange low, pale middle, blue high. I toggles it.' },
   { id: 'services', name: 'Services', blurb: 'Where police, fire and a hospital are in reach, and where they are not.' },
   { id: 'leisure', name: 'Leisure', blurb: 'Where parks, sport and entertainment are in reach.' },
   { id: 'builders', name: 'Player builds', blurb: 'Everything in the colour of the player who built it: yours in blue.', shared: true },

@@ -198,6 +198,7 @@ export class SharedShell {
   private bkey: HTMLElement;
   private bkeyTimer = 0;
   private bkeyHtml = '';
+  private lkey: HTMLElement;
   /** Street View: the Pegman button drops you into the street (streetView.ts). */
   readonly street: StreetView;
 
@@ -272,7 +273,8 @@ export class SharedShell {
         <button type="button" class="sw-notnow">Not now</button>
       </form>
       <div class="sw-menu hidden"></div>
-      <div class="sw-bkey hidden" role="group" aria-label="Player builds"></div>`;
+      <div class="sw-bkey hidden" role="group" aria-label="Player builds"></div>
+      <div class="sw-bkey sw-lkey hidden" role="group" aria-label="Map key"></div>`;
     document.body.appendChild(r);
     const $ = <T extends HTMLElement>(s: string) => r.querySelector<T>(s)!;
     this.card = $('.sw-card');
@@ -287,6 +289,12 @@ export class SharedShell {
     this.bpBar = $('.sw-bp');
     this.stats = new PlayerStatsPage(() => d.send({ type: 'stats' }));
     this.bkey = $('.sw-bkey');
+    this.lkey = $('.sw-lkey');
+    this.lkey.addEventListener('click', (e) => {
+      if (!(e.target as HTMLElement).closest('.sw-bkx')) return;
+      d.layers.pick('none');
+      if (!this.layerPop.classList.contains('hidden')) this.drawLayers();
+    });
     this.side = new SideMenu(r, [this.stats, {
       id: 'builds', title: 'Player builds map', blurb: 'Colour the map by who built what: yours in blue',
       icon: '<svg viewBox="0 0 24 24" class="line"><path d="M9 4 3 6v14l6-2 6 2 6-2V4l-6 2z"/><path d="M9 4v14M15 6v14"/></svg>',
@@ -736,6 +744,12 @@ barMessage(text: string, bad: boolean, ms = bad ? 5000 : 4000): boolean {
     this.bkeyHtml = html;
     this.bkey.innerHTML = html;
     this.bkey.classList.remove('hidden');
+  }
+
+  /** The key to the map view showing (made by the HUD), with an × to turn the view off. Empty: no key. */
+  drawViewKey(html: string): void {
+    this.lkey.innerHTML = html && `<button type="button" class="sw-bkx" title="Turn this map off" aria-label="Turn this map off"><svg viewBox="0 0 24 24" class="line"><path d="M6 6l12 12M18 6 6 18"/></svg></button>${html}`;
+    this.lkey.classList.toggle('hidden', !html);
   }
 
   /** The Layers menu, like a map app's: a tile with a picture for each map view, and the map type (2D or 3D). A popover beside the button on a desktop, a bottom sheet on a phone. */

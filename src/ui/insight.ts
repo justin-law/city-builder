@@ -28,15 +28,19 @@ function ramp(t: number, out = new THREE.Color()): THREE.Color {
 }
 const hex = (t: number) => `#${ramp(t).getHexString()}`;
 /**
- * Income bands (low, middle, high), from the Okabe-Ito palette: told apart with any kind of colour
- * blindness, and in order from warm to deep, so a blend between neighbouring bands reads as in between.
+ * The income scale, from all low to all high: orange through a pale middle to deep blue. Orange and blue
+ * are told apart with any kind of colour blindness, and the pale middle makes which side of it a patch is on
+ * the first thing you see. (Orange, sky blue and deep blue used to run together once laid over the map.)
  */
-export const BAND_COLORS = ['#e69f00', '#56b4e9', '#0072b2'] as const;
-const BAND_RGB = BAND_COLORS.map((c) => new THREE.Color(c));
-/** The colour for an average band from 0 (all low) to 2 (all high), blending between neighbours. */
+const INCOME_STOPS = ['#e8590c', '#f7b267', '#f6f1e3', '#5aa9e6', '#0b3d91'];
+const INCOME_RGB = INCOME_STOPS.map((c) => new THREE.Color(c));
+/** The income bands (low, middle, high): the two ends and the middle of the scale. */
+export const BAND_COLORS = [INCOME_STOPS[0], INCOME_STOPS[2], INCOME_STOPS[4]] as const;
+/** The colour for an average band from 0 (all low) to 2 (all high), blending between neighbouring stops. */
 export function bandColor(t: number, out = new THREE.Color()): THREE.Color {
-  t = Math.max(0, Math.min(2, t));
-  return t <= 1 ? out.copy(BAND_RGB[0]).lerp(BAND_RGB[1], t) : out.copy(BAND_RGB[1]).lerp(BAND_RGB[2], t - 1);
+  t = Math.max(0, Math.min(2, t)) * 2;
+  const k = Math.min(INCOME_RGB.length - 2, Math.floor(t));
+  return out.copy(INCOME_RGB[k]).lerp(INCOME_RGB[k + 1], t - k);
 }
 
 /** Per 100 m cell: households in each income band (the Income view; cells with no homes are left out). */
@@ -114,7 +118,7 @@ export function buildFieldOverlay(world: World, view: FieldView, avgTrip: number
     if (!mask[k] || (income && !income.has(k))) continue;
     const p = { x: -MAP_HALF + (i + 0.5) * POLL_CELL, y: -MAP_HALF + (j + 0.5) * POLL_CELL };
     let a = 0.42;
-    if (income) { const [lo, mid, hi] = income.get(k)!; bandColor((mid + 2 * hi) / (lo + mid + hi), col); a = 0.55; }
+    if (income) { const [lo, mid, hi] = income.get(k)!; bandColor((mid + 2 * hi) / (lo + mid + hi), col); a = 0.8; }
     else if (view === 'desire') ramp(desireT(total(L.parts(siteAt(p), inp, near))), col);
     else if (view === 'services') ramp(perksAt(p, near).services / PERK_CAP.services, col);
     else if (view === 'leisure') ramp(perksAt(p, near).leisure / PERK_CAP.leisure, col);
@@ -174,7 +178,13 @@ function cellSheet(pos: number[], rgba: number[]): THREE.Mesh {
   return mesh;
 }
 
-export interface Legend { title: string; rows: { color: string; label: string; figure: string }[]; note?: string }
+export interface Legend {
+  title: string;
+  /** A continuous scale drawn above the rows: its CSS gradient, and the words spaced evenly beneath it. */
+  scale?: { css: string; ticks: string[] };
+  rows: { color: string; label: string; figure: string }[];
+  note?: string;
+}
 
 const homes = (n: number) => `${n.toLocaleString()} ${n === 1 ? 'household' : 'households'}`;
 
@@ -196,11 +206,12 @@ export function fieldLegend(world: World, view: FieldView): Legend {
     // (your town's households; with none yet, the whole region's, which the map shows too)
     const mine = town.some((b) => b.households > 0);
     const n = mine ? [0, 1, 2].map((band) => town.filter((b) => (b.wealth ?? 1) === band).reduce((m, b) => m + b.households, 0)) : world.living.bands, all = n[0] + n[1] + n[2];
-    const share = (k: number) => (all ? `${Math.round((n[k] / all) * 100)}% · ` : '') + homes(n[k]);
+    const share = (k: number) => (all ? `${Math.round((n[k] / all) * 100)}% · ` : '') + n[k].toLocaleString();
     return {
       title: world.plots ? (mine ? 'Income: your town' : 'Income: the region') : 'Income',
+      scale: { css: `linear-gradient(to right, ${INCOME_STOPS.join(', ')})`, ticks: ['Low', 'Middle', 'High'] },
       rows: [2, 1, 0].map((k) => ({ color: BAND_COLORS[k], label: BANDS[k], figure: share(k) })),
-      note: `Each patch where people live, in the blend of its households' bands. A home moves up a band at desirability 68 (high) or 42 (middle), down if it falls below; ${BANDS[2].toLowerCase()} households pay the most tax. Click a home for its band.`,
+      note: `Orange: most households on that patch are low income. Blue: most are high. Pale: middle income, or a mix. The figures count households. A home moves up a band at desirability 68 (high) or 42 (middle), down if it falls below. Click a home for its band.`,
     };
   }
   if (view === 'services' || view === 'leisure') {

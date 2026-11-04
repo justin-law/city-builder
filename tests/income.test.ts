@@ -25,7 +25,9 @@ describe('the Income view', () => {
     const pct = legend.rows.map((r) => Number(/^(\d+)%/.exec(r.figure)![1]));
     expect(pct.reduce((a, b) => a + b, 0)).toBeGreaterThanOrEqual(99); // (shares add up, give or take rounding)
     expect(pct[1]).toBeGreaterThan(pct[0]); // half the homes are middle income, a quarter high
-    // The scale runs from low (orange) through middle (sky blue) to high (deep blue).
+    // The scale runs from low (orange) through middle (pale) to high (deep blue), and the key draws it.
+    expect(legend.scale!.ticks).toEqual(['Low', 'Middle', 'High']);
+    for (const c of BAND_COLORS) expect(legend.scale!.css).toContain(c);
     expect(`#${bandColor(0).getHexString()}`).toBe(BAND_COLORS[0]);
     expect(`#${bandColor(1).getHexString()}`).toBe(BAND_COLORS[1]);
     expect(`#${bandColor(2).getHexString()}`).toBe(BAND_COLORS[2]);

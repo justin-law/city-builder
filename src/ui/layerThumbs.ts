@@ -42,7 +42,7 @@ const PICTURES: Record<string, () => string> = {
   zones: () => blocks(['#7cc576', '#7cc576', '#5d9be8', '#7cc576', '#5d9be8', '#a77fe0', '#f2c94c', '#f2c94c', '#a77fe0']) + streets([STREET, STREET, STREET, STREET]),
   density: () => blocks(['#efe6f7', '#d3bdeb', '#b08ad9', '#d3bdeb', '#8a5cc6', '#6b3aa8', '#b08ad9', '#6b3aa8', '#4b2380']) + streets([STREET, STREET, STREET, STREET]),
   desire: () => blocks(['#3fbf5f', '#8fd16a', '#e8d24f', '#8fd16a', '#e8d24f', '#f29b1d', '#e8d24f', '#f29b1d', '#e2483a']) + streets([STREET, STREET, STREET, STREET]),
-  income: () => blocks(['#f29b4b', '#f29b4b', '#7cc4ec', '#f29b4b', '#7cc4ec', '#2b5fb8', '#7cc4ec', '#2b5fb8', '#2b5fb8']) + streets([STREET, STREET, STREET, STREET]),
+  income: () => blocks(['#e8590c', '#f7b267', '#f6f1e3', '#f7b267', '#f6f1e3', '#5aa9e6', '#f6f1e3', '#5aa9e6', '#0b3d91']) + streets([STREET, STREET, STREET, STREET]),
   services: () => plain + streets([STREET, STREET, STREET, STREET]) + '<circle cx="24" cy="24" r="17" fill="#3fbf5f" opacity="0.28"/>'
     + badge(24, 24, '#e2483a', '<path d="M24 19.5v9M19.5 24h9" stroke="#fff" stroke-width="2.6"/>'),
   leisure: () => plain + streets([STREET, STREET, STREET, STREET]) + '<circle cx="24" cy="24" r="17" fill="#3fbf5f" opacity="0.28"/>'

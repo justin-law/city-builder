@@ -368,14 +368,17 @@ export class Hud {
   whose: { towns: string[]; who: Uint8Array; load: number[] } | null = null;
   private names = new Map<string, string>();
   private lastLegend = '';
+  /** The shared world hides the left column the legend lives in: its shell shows the key instead. */
+  legendSink: ((html: string) => void) | null = null;
   private renderLegend(): void {
     const el = $('legend'), me = this.world.plots?.me, f = this.fieldLegend;
-    const html = f ? `<h4>${f.title}</h4>` + f.rows.map((r) => `<div class="row"><span><i class="dot" style="background:${r.color}"></i>${r.label}</span><b>${r.figure}</b></div>`).join('') + (f.note ? `<p class="hint" style="margin:6px 0 0">${f.note}</p>` : '')
+    const html = f ? `<h4>${f.title}</h4>` + (f.scale ? `<div class="key-scale" style="background:${f.scale.css}"></div><div class="key-ticks">${f.scale.ticks.map((t) => `<span>${t}</span>`).join('')}</div>` : '') + f.rows.map((r) => `<div class="row"><span><i class="dot" style="background:${r.color}"></i>${r.label}</span><b>${r.figure}</b></div>`).join('') + (f.note ? `<p class="hint" style="margin:6px 0 0">${f.note}</p>` : '')
       : this.legend ? `<h4>${this.view === 'trafficBy' ? 'Whose cars are on the road' : 'Whose smog it is'}</h4>` + this.legend.map((r) =>
       `<div class="row"><span><i class="dot" style="background:${r.color}"></i>${r.id ? (r.id === me ? 'Your town' : (this.names.get(r.id) ?? 'A town').replace(/[<>&]/g, '')) : 'Downtown and the rest'}</span><b>${r.figure}</b></div>`).join('')
       + (this.view === 'trafficBy' && !this.whose ? '<p class="hint" style="margin:6px 0 0">Only online: the server knows where each car lives.</p>' : '') : '';
     if (html === this.lastLegend) return;
     this.lastLegend = html;
+    if (this.legendSink) { this.legendSink(html); return; }
     el.innerHTML = html;
     el.classList.toggle('hidden', !html);
   }
