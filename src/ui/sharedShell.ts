@@ -1,6 +1,6 @@
 import type { V2 } from '../net/geometry';
 import type { Command } from '../online/commands';
-import { FOUND_CELL, type FoundPlayer, type FromServer, type LineInfo, type PlaceInfo, type ToServer } from '../online/protocol';
+import { FOUND_CELL, type FoundPlayer, type FromServer, type LineInfo, type PlaceInfo, type PlaceInfoMessage, type ToServer } from '../online/protocol';
 import { Highlight } from '../render/highlight';
 import type { Tools } from '../input/tools';
 import { PITCH_MIN, type View } from '../render/view';
@@ -22,6 +22,10 @@ import type { PlaneConnection } from '../online/planeConnection';
 import { greatCircle, type LatLon } from '../world/geo';
 import { ASK_WITHIN, continentOf, PIN_GAP, type Pin } from '../world/settlements';
 import { PlaceNames } from './placeNames';
+import { placeHighlight } from './placeOverlay';
+import type { PlaneRing } from '../world/placeBook';
+import { MIN_HOUSEHOLDS, peopleOf } from '../world/places';
+import { merc, planeToWindow } from '../world/plane';
 import { MAX_LEVEL } from '../config';
 import { sizeCaption } from './sizeMenu';
 import type { BuildingKind } from '../world/buildings';
@@ -139,6 +143,8 @@ const LAYER_GROUPS: { title: string; ids: string[] }[] = [
 
 /** How far out a named place picked in search is shown (half height on screen, metres). */
 const PIN_ZOOM = 1500;
+/** The furthest out a place's card takes the camera to show its outline (half height on screen, metres): a metro may be wider than that. */
+const OUTLINE_ZOOM_MAX = 14000;
 /** Places this browser was asked to name and said "Not now" to: it isn't asked there again. */
 const DECLINED = 'oml-pins-declined';
 const declined = (): LatLon[] => { try { const v = JSON.parse(localStorage.getItem(DECLINED) ?? '[]') as LatLon[]; return Array.isArray(v) ? v : []; } catch { return []; } };
@@ -178,6 +184,8 @@ export class SharedShell {
   private nameAsk: LatLon | null = null;
   private nameCard: HTMLElement;
   private nameLater: LatLon | null = null;
+  /** The named place whose card is open: which, what to count, and what the front said. */
+  private placeOpen: { id: string; scope: 'town' | 'area' | 'metro'; info: PlaceInfoMessage | null; seen?: string } | null = null;
   /** The Build menu's categories, and the one open in it (null: the front page). */
   private cats = buildCategories();
   private buildCat: string | null = null;
@@ -480,13 +488,29 @@ export class SharedShell {
       down = null;
       if (!dn || dn.id !== e.pointerId || d.tools.tool !== 'inspect') return;
       if (Math.hypot(e.clientX - dn.x, e.clientY - dn.y) > 8 || performance.now() - dn.t > 600) return;
+      // (a place's name: its card, whatever was open)
+      const named = this.names?.at(e.clientX, e.clientY, e.pointerType === 'touch' ? 10 : 2);
+      if (named) { this.openPlace(named); return; }
       if (this.panelOpen()) { this.closePanels(); return; }
       const p = d.view.pick(e.clientX, e.clientY);
       // (a finger just beside a road or a building means it: see fingerTap.ts)
       if (p) this.ask(e.pointerType === 'touch' ? d.tools.fingerPoint(p, e.clientX, e.clientY) : p);
     });
     window.addEventListener('pointercancel', () => { fingers = 0; down = null; });
+    // (a mouse over a place's name: it can be clicked)
+    if (d.plane && matchMedia('(hover: hover)').matches) el.addEventListener('pointermove', (e) => { if (!e.buttons) el.classList.toggle('sw-on-name', d.tools.tool === 'inspect' && !!this.names?.at(e.clientX, e.clientY)); });
+    if (d.plane) {
+      const pl = d.plane;
+      placeHighlight.toWindow = (q) => planeToWindow(pl.window, q);
+      placeHighlight.windowKey = () => `${pl.window.x},${pl.window.y},${pl.window.k}`;
+    }
     this.card.addEventListener('click', (e) => this.cardClick(e));
+    // (a card open: Escape closes it and that is all. Ahead of the tools, for which Escape with nothing in hand is the game's menu.)
+    window.addEventListener('keydown', (e) => {
+      if (e.key !== 'Escape' || this.side.isOpen || !this.layerPop.classList.contains('hidden') || this.card.classList.contains('hidden')) return;
+      this.hideCard();
+      e.stopImmediatePropagation();
+    }, true);
     window.addEventListener('keydown', (e) => {
       if (e.key !== 'Escape') return;
       if (this.side.isOpen) this.side.close();
@@ -562,6 +586,7 @@ export class SharedShell {
     if (m.type === 'place') { if (this.cardAt && Math.hypot(this.cardAt.x - m.x, this.cardAt.y - m.y) < 1) this.showCard(m.info); return true; }
     if (m.type === 'pins') { this.names?.update(m); return true; }
     if (m.type === 'pinAsk') { this.askName(m); return true; }
+    if (m.type === 'placeInfo') { if (this.placeOpen?.id === m.id) this.showPlace(m); return true; }
     if (m.type === 'where') {
       const el = this.root.querySelector<HTMLElement>('.sw-where')!;
       el.innerHTML = `<b>${esc(m.label)}</b>${m.by ? `<small> · built by ${esc(m.by)}</small>` : ''}`;
@@ -1234,9 +1259,100 @@ barMessage(text: string, bad: boolean, ms = bad ? 5000 : 4000): boolean {
     if (!pin || !pl) return;
     this.input.value = pin.name;
     this.cleared();
+    this.openPlace(id);
     if (globeLink.landAt?.(pin, PIN_ZOOM)) return;
     this.fly(pl.goTo(pin), PIN_ZOOM);
     this.d.send({ type: 'view', ...this.d.view.groundBounds() });
+  }
+
+  // ------------------------------------------------------------ a named place's card
+
+  /** Open a named place's card: its figures come from the front, and its outline on the map with them. */
+  private openPlace(id: string): void {
+    this.closePanels();
+    this.placeOpen = { id, scope: 'town', info: null };
+    this.card.innerHTML = '<div class="sw-grab"></div><p class="sw-loading">Looking…</p>';
+    this.card.classList.remove('hidden');
+    this.root.classList.add('card-open');
+    this.d.send({ type: 'placeAsk', id });
+  }
+
+  private showPlace(info: PlaceInfoMessage): void {
+    const open = this.placeOpen!, pin = this.names?.get(info.id), pl = this.d.plane;
+    open.info = info;
+    if (pin && pl) this.cardAt = planeToWindow(pl.window, merc(pin));
+    const s = info.scopes, scope = open.scope, shown = s ? s[scope] : null;
+    placeHighlight.show(shown && shown.rings.length ? shown.rings : null);
+    this.d.view.invalidate();
+    const ord = (n: number) => { const t = n % 100, u = n % 10; return `${n}${t >= 11 && t <= 13 ? 'th' : u === 1 ? 'st' : u === 2 ? 'nd' : u === 3 ? 'rd' : 'th'}`; };
+    const rank = info.rank && info.people > 0 ? `<p class="sw-by">${info.rank === 1 ? 'The biggest' : `${ord(info.rank)} biggest`} of ${info.ranked.toLocaleString()} place${info.ranked === 1 ? '' : 's'}</p>` : '';
+    const row = (name: string, value: string) => `<div><dt>${name}</dt><dd>${value}</dd></div>`;
+    let body = '';
+    if (s && shown) {
+      const p = shown.people, pct = (x: number) => `${Math.round(x * 100)}%`, [lo, mid, hi] = shown.incomes;
+      const title = scope === 'area' ? `${esc(s.area.name)}${s.area.towns > 1 ? ` · ${s.area.towns} towns` : ''}` : scope === 'metro' ? `${esc(s.metro.name)}${s.metro.of ? ` · ${esc(info.name)} is an outlying part of it` : s.metro.towns > 1 ? ` · ${s.metro.towns} places` : ' · nowhere else commutes in yet'}` : '';
+      body = `<div class="sw-scope" role="group" aria-label="What to count">${(['town', 'area', 'metro'] as const).map((k) => `<button type="button" data-act="pscope" data-scope="${k}" class="${k === scope ? 'on' : ''}" aria-pressed="${k === scope}">${{ town: 'Town', area: 'Urban area', metro: 'Metro' }[k]}</button>`).join('')}</div>
+        ${title ? `<p class="sw-scopename">${title}</p>` : ''}
+        <p class="sw-people"><b>${p.toLocaleString()}</b> ${p === 1 ? 'person' : 'people'}</p>
+        <dl class="sw-figures">
+          ${row('Jobs', shown.jobs.toLocaleString())}
+          ${row('Jobs per resident', p ? (shown.jobs / p).toFixed(2) : '–')}
+          ${row('Area', `${shown.km2.toLocaleString(undefined, { maximumFractionDigits: 2 })} km²`)}
+          ${row('Density', shown.km2 ? `${Math.round(p / shown.km2).toLocaleString()} per km²` : '–')}
+          ${row('Happiness', shown.happy === null ? '–' : `${shown.happy} / 100`)}
+          ${row('Commute', shown.commute === null ? 'No trips yet' : `${shown.commute} min`)}
+        </dl>
+        ${lo + mid + hi > 0 ? `<h4>Income</h4><div class="sw-incomes" role="img" aria-label="Low ${pct(lo)}, middle ${pct(mid)}, high ${pct(hi)}"><i style="flex-grow:${lo}"></i><i style="flex-grow:${mid}"></i><i style="flex-grow:${hi}"></i></div><p class="sw-incomekey"><span>Low ${pct(lo)}</span><span>Middle ${pct(mid)}</span><span>High ${pct(hi)}</span></p>` : ''}
+        ${shown.builders.length ? `<h4>Built by</h4><ul class="sw-builtby">${shown.builders.map((b) => `<li><b>${esc(b.name)}</b> <small>${b.n.toLocaleString()} building${b.n === 1 ? '' : 's'}</small></li>`).join('')}${shown.moreBuilders ? `<li><small>and ${shown.moreBuilders.toLocaleString()} other${shown.moreBuilders === 1 ? '' : 's'}</small></li>` : ''}</ul>` : ''}`;
+    } else {
+      body = info.people > 0
+        ? `<p class="sw-people"><b>${info.people.toLocaleString()}</b> ${info.people === 1 ? 'person' : 'people'} so far</p><p class="sw-by">Not a town yet: a place needs ${peopleOf(MIN_HOUSEHOLDS).toLocaleString()} people, close together.</p>`
+        : '<p class="sw-people"><b>Not built yet</b></p><p class="sw-by">Figures come once homes are built close together here.</p>';
+    }
+    const merge: string[] = [];
+    if (info.of) merge.push(`<p>A neighbourhood of <button type="button" class="sw-linkbtn" data-act="placeopen" data-pin="${esc(info.of.id)}">${esc(info.of.name)}</button>.</p>${info.canUndo ? `<div class="sw-acts"><button type="button" data-act="pmerge" data-do="undo" data-pin="${esc(info.id)}">Undo the merge</button></div>` : ''}`);
+    if (info.offer) merge.push(`<p><b>${esc(info.offer.by)}</b> has offered to merge ${esc(info.name)} into ${esc(info.offer.name)}. Your name stays on the map, zoomed in, and your figures join theirs. Nothing changes unless you say yes.</p><div class="sw-acts"><button type="button" data-act="pmerge" data-do="accept" data-pin="${esc(info.id)}">Yes, merge</button><button type="button" data-act="pmerge" data-do="decline" data-pin="${esc(info.id)}">No</button></div>`);
+    for (const o of info.waiting) merge.push(`<p>Waiting for the owner of ${esc(o.name)} to answer your offer.</p><div class="sw-acts"><button type="button" data-act="pmerge" data-do="withdraw" data-pin="${esc(o.id)}">Take it back</button></div>`);
+    for (const o of info.offerTo) merge.push(`<div class="sw-acts"><button type="button" data-act="pmerge" data-do="offer" data-pin="${esc(o.id)}" data-into="${esc(info.id)}">Offer to merge ${esc(o.name)} into ${esc(info.name)}</button></div>`);
+    if (info.hoods.length) merge.push(`<h4>Neighbourhoods</h4><ul class="sw-builtby">${info.hoods.map((h) => `<li><button type="button" class="sw-linkbtn" data-act="placeopen" data-pin="${esc(h.id)}">${esc(h.name)}</button> <small>${h.people.toLocaleString()} people</small></li>`).join('')}</ul>`);
+    this.card.innerHTML = `<div class="sw-grab"></div>
+      <button type="button" class="sw-x" data-act="close" title="Close">×</button>
+      <h3>${esc(info.name)}</h3>
+      <p class="sw-by">Founded by ${info.mine ? 'you' : `<b>${esc(info.by)}</b>`}${info.made ? `, ${ago(info.made)}` : ''}</p>
+      ${rank}
+      ${body}
+      ${merge.length ? `<div class="sw-merge">${merge.join('')}</div>` : ''}
+      <div class="sw-acts">${info.mine ? `<button type="button" data-act="pinrename" data-pin="${esc(info.id)}">Rename</button><button type="button" data-act="pinremove" data-pin="${esc(info.id)}">Remove</button>` : `<button type="button" data-act="report" data-pin="${esc(info.id)}" class="sw-report">Report name</button>`}</div>`;
+    // (once for each thing shown, or a town would jump back whenever its figures came in again)
+    const seen = `${info.id}:${scope}`;
+    if (shown && shown.rings.length && open.seen !== seen) { open.seen = seen; this.showOutline(shown.rings); }
+  }
+
+  /** Bring an outline into the part of the screen the card leaves free, if it isn't there already: never closer than it is now, and not out past where a player's builds would be flown to. */
+  private showOutline(rings: PlaneRing[]): void {
+    const v = this.d.view, pl = this.d.plane;
+    if (!pl) return;
+    let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+    for (const r of rings) for (let k = 0; k + 1 < r.pts.length; k += 2) {
+      const p = planeToWindow(pl.window, { x: r.pts[k], y: r.pts[k + 1] });
+      x0 = Math.min(x0, p.x); x1 = Math.max(x1, p.x); y0 = Math.min(y0, p.y); y1 = Math.max(y1, p.y);
+    }
+    // What the card leaves: the top of the screen over a phone's sheet, the side away from a desktop's.
+    const c = this.card.getBoundingClientRect(), W = window.innerWidth, H = window.innerHeight, sheet = c.width > W * 0.7;
+    const free = { x0: !sheet && c.left < W / 2 ? c.right : 0, x1: !sheet && c.left >= W / 2 ? c.left : W, y0: 72, y1: sheet ? c.top : H };
+    const seen = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]].every(([x, y]) => { const s = v.toScreen({ x, y }, 0); return s.x >= free.x0 && s.x <= free.x1 && s.y >= free.y0 && s.y <= free.y1; });
+    if (seen) return;
+    const fit = Math.max((x1 - x0) / (free.x1 - free.x0), (y1 - y0) / (free.y1 - free.y0)) * (H / 2) * 1.2, pin = this.names?.get(this.placeOpen?.id ?? '');
+    // (too wide to see all of it, as a metro can be: the place itself, rather than whatever empty land is in the middle)
+    const mid = fit > OUTLINE_ZOOM_MAX && pin ? planeToWindow(pl.window, merc(pin)) : { x: (x0 + x1) / 2, y: (y0 + y1) / 2 };
+    v.target = { x: mid.x, y: mid.y };
+    v.zoom = Math.max(v.zoom, Math.min(fit, OUTLINE_ZOOM_MAX));
+    v.updateCamera();
+    // (the outline's middle where the free part's middle is, however the camera is turned and tilted)
+    const g = v.pick((free.x0 + free.x1) / 2, (free.y0 + free.y1) / 2);
+    if (g) { v.target.x += mid.x - g.x; v.target.y += mid.y - g.y; v.updateCamera(); }
+    this.d.tools.refresh();
+    this.d.send({ type: 'view', ...v.groundBounds() });
   }
 
   /** The player has just built where nothing near has a name. It doesn't take the keyboard: they may well be drawing the next road. */
@@ -1265,6 +1381,7 @@ barMessage(text: string, bad: boolean, ms = bad ? 5000 : 4000): boolean {
     return {
       button: '',
       row: `<div class="sw-pinrow"><p><b>${esc(pin.name)}</b><small>Named by ${mine ? 'you' : esc(pin.by)}${pin.size ? ` · Pop. ${pin.size.toLocaleString()}` : ''}</small></p>
+        <button type="button" data-act="placeopen" data-pin="${esc(pin.id)}">Stats</button>
         ${mine ? `<button type="button" data-act="pinrename" data-pin="${esc(pin.id)}">Rename</button><button type="button" data-act="pinremove" data-pin="${esc(pin.id)}">Remove</button>` : `<button type="button" data-act="report" data-pin="${esc(pin.id)}" class="sw-report">Report name</button>`}</div>`,
     };
   }
@@ -1393,7 +1510,13 @@ barMessage(text: string, bad: boolean, ms = bad ? 5000 : 4000): boolean {
 
   private cardClick(e: MouseEvent): void {
     const b = (e.target as HTMLElement).closest<HTMLElement>('[data-act]');
-    if (!b || !this.cardAt) return;
+    if (!b) return;
+    // (a named place's card, which may be open before the answer has come to say where it is)
+    if (b.dataset.act === 'pscope') { const o = this.placeOpen; if (o?.info) { o.scope = b.dataset.scope as 'town' | 'area' | 'metro'; this.showPlace(o.info); } return; }
+    if (b.dataset.act === 'placeopen') { this.openPlace(b.dataset.pin ?? ''); return; }
+    if (b.dataset.act === 'pmerge') { this.d.send({ type: 'pinMerge', act: b.dataset.do as 'offer', id: b.dataset.pin ?? '', ...(b.dataset.into ? { into: b.dataset.into } : {}) }); return; }
+    if (b.dataset.act === 'close' && !this.cardAt) { this.hideCard(); return; }
+    if (!this.cardAt) return;
     const p = this.cardAt, l = this.cardInfo?.line;
     switch (b.dataset.act) {
       case 'more': case 'fewer':
@@ -1466,6 +1589,11 @@ barMessage(text: string, bad: boolean, ms = bad ? 5000 : 4000): boolean {
     this.card.classList.add('hidden');
     this.root.classList.remove('card-open');
     this.cardAt = null;
+    if (this.placeOpen) {
+      this.placeOpen = null;
+      placeHighlight.show(null);
+      this.d.view.invalidate();
+    }
   }
 
   // ------------------------------------------------------------ you

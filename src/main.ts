@@ -50,6 +50,7 @@ import { lineStats } from './ui/lineStats';
 import { townColor, type MapView } from './ui/towns';
 import { buildFieldOverlay, fieldLegend, isFieldView } from './ui/insight';
 import { builders, buildBuildersOverlay, disposeGroup } from './ui/buildersView';
+import { buildPlaceEdge, buildPlaceOverlay, placeHighlight } from './ui/placeOverlay';
 import { buildParkingOverlay, parkingLegend } from './ui/parkingView';
 import type { Blame } from './world/living';
 import { Minimap } from './ui/minimap';
@@ -200,6 +201,27 @@ function drawBuilders(force = false): void {
     builders.key = o.key;
   } else builders.key = null;
   builders.onKey?.();
+  view.invalidate();
+}
+// A town picked out while its card is open (see ui/placeOverlay.ts).
+let placeGroup: THREE.Group | null = null, placeEdge: THREE.Mesh | null = null, placeKeyStr = '', placeEdgeKey = '', placeVer = -1, placeAt = 0;
+function drawPlace(): void {
+  const h = placeHighlight, rings = h.rings;
+  muteGoal = mapView !== 'none' || rings ? MUTED : 0;
+  const win = typeof h.windowKey === 'function' ? h.windowKey() : h.windowKey;
+  const key = rings ? `${world.version}:${world.net.version}:${world.buildings.size}:${win}` : '', edgeKey = rings ? `${h.version}:${win}:${Math.round(Math.log2(view.metresPerPixel) * 3)}` : '';
+  if (key === placeKeyStr && edgeKey === placeEdgeKey && h.version === placeVer) return;
+  if (key !== placeKeyStr || h.version !== placeVer) {
+    // (while the city changes, at most once a second, as the Player builds view; a card opened or switched, at once)
+    if (rings && placeGroup && h.version === placeVer && performance.now() - placeAt < 1000) return;
+    if (placeGroup) { view.scene.remove(placeGroup); disposeGroup(placeGroup); placeGroup = null; }
+    if (rings && h.toWindow) { placeGroup = buildPlaceOverlay(world, rings, h.toWindow); placeAt = performance.now(); view.scene.add(placeGroup); }
+    placeKeyStr = key;
+  }
+  if (placeEdge) { view.scene.remove(placeEdge); placeEdge.geometry.dispose(); (placeEdge.material as THREE.Material).dispose(); placeEdge = null; }
+  if (rings && h.toWindow) { placeEdge = buildPlaceEdge(rings, h.toWindow, Math.max(3, view.metresPerPixel * 3)); view.scene.add(placeEdge); }
+  placeEdgeKey = edgeKey;
+  placeVer = h.version;
   view.invalidate();
 }
 /** How washed out the city is drawn: while a map view is on, its colours are the thing to look at (see MUTE_GLSL). */
@@ -1301,6 +1323,7 @@ function frame(now: number) {
   if (globe?.covering) { last = now; requestAnimationFrame(frame); return; }
   const t0 = performance.now();
   tools.update(now - last);
+  drawPlace();
   const fading = fadeMute(now - last), turning = view.animate(now - last) || fading, dt = now - last;
   frameTimes[frameAt++ % frameTimes.length] = dt;
   drawZones(tools.tool === 'zone' || hud.zoneView);

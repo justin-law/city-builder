@@ -7,6 +7,8 @@ import { biggestFirst, findPins, mapLabelBudget, pickLabels, type Pin } from '..
 
 /** Closer than this (half height on screen, metres) the map is about the streets, and names would only be in the way. */
 const LABELS_FROM = 450;
+/** A neighbourhood's name shows closer than this (half height on screen, metres). */
+const HOODS_FROM = 2500;
 /** How often the names are chosen again while the camera moves: moving those shown is every frame, and cheap. */
 const PICK_MS = 200;
 const MOST = 24;
@@ -19,7 +21,7 @@ export class PlaceNames {
   private pins = new Map<string, Pin>();
   private sorted: (Pin & { q: PlanePoint })[] = [];
   private layer = document.createElement('div');
-  private shown: { el: HTMLElement; q: PlanePoint | null; name: string }[] = [];
+  private shown: { el: HTMLElement; q: PlanePoint | null; name: string; id: string }[] = [];
   private cam = { x: NaN, y: NaN, zoom: NaN, yaw: NaN, pitch: NaN };
   private pickDue = true;
   private pickedAt = 0;
@@ -61,6 +63,19 @@ export class PlaceNames {
     return best;
   }
 
+  /**
+   * The place whose name is under this spot on screen (the names let touches through to the map, so that a drag from one still moves
+   * it: a tap on one is worked out here, and only when there is a tap). `slack`: pixels to spare, for a finger.
+   */
+  at(x: number, y: number, slack = 0): string | null {
+    for (const s of this.shown) {
+      if (!s.q) continue;
+      const r = s.el.getBoundingClientRect();
+      if (x >= r.left - slack && x <= r.right + slack && y >= r.top - slack && y <= r.bottom + slack) return s.id;
+    }
+    return null;
+  }
+
   private frame(): void {
     const v = this.view, c = this.cam, moved = c.x !== v.target.x || c.y !== v.target.y || c.zoom !== v.zoom || c.yaw !== v.yaw || c.pitch !== v.pitch;
     if (moved) { c.x = v.target.x; c.y = v.target.y; c.zoom = v.zoom; c.yaw = v.yaw; c.pitch = v.pitch; this.pickDue = true; }
@@ -76,6 +91,8 @@ export class PlaceNames {
   private pick(): void {
     const v = this.view, off = !!v.street || v.zoom < LABELS_FROM, b = off ? null : v.groundBounds(), w = window.innerWidth, h = window.innerHeight;
     const chosen = !b ? [] : pickLabels(this.sorted, (p) => {
+      // (a neighbourhood's name is for when you are close)
+      if (p.of && v.zoom > HOODS_FROM) return null;
       // (off the ground in view: it might be behind the camera, where a screen position means nothing)
       const g = this.spot(p.q);
       if (g.x < b.x0 || g.x > b.x1 || g.y < b.y0 || g.y > b.y1) return null;
@@ -85,16 +102,17 @@ export class PlaceNames {
     while (this.shown.length < chosen.length) {
       const el = document.createElement('span');
       this.layer.appendChild(el);
-      this.shown.push({ el, q: null, name: '' });
+      this.shown.push({ el, q: null, name: '', id: '' });
     }
     this.shown.forEach((s, k) => {
       const c = chosen[k];
       if (!c) { if (s.q) { s.q = null; s.el.style.visibility = 'hidden'; } return; }
       if (!s.q) s.el.style.visibility = '';
       s.q = c.item.q;
+      s.id = c.item.id;
       if (s.name !== c.item.name) { s.name = c.item.name; s.el.textContent = s.name; }
-      // (the biggest few stand out)
-      s.el.className = k < 3 ? 'big' : '';
+      // (the biggest few stand out, and a neighbourhood doesn't)
+      s.el.className = c.item.of ? 'hood' : k < 3 ? 'big' : '';
       this.place(s.el, c);
     });
   }
