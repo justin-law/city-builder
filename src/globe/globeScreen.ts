@@ -27,7 +27,7 @@ export interface GlobeHooks {
    * On the plane there is nothing to leave: the world is all one, and this puts the street under any place on Earth and resolves
    * when there is something to see there. Then a place needn't be a dot: zooming all the way in on anywhere comes down there.
    */
-  land?(at: LatLon, halfHeight: number): Promise<void>;
+  land?(at: LatLon, halfHeight: number, heading: number): Promise<void>;
   /** The way the street faces (radians clockwise from north), and its half height on screen in metres. */
   facing?(): { heading: number; halfHeight: number };
   /** How far out the street goes (half height, metres): the Earth and the street change places about here. */
@@ -214,14 +214,14 @@ export class GlobeScreen {
       await view.flyTo(to, HOVER);
     };
     void start;
-    const leftAt = this.hooks.facing?.().halfHeight ?? 1200;
+    const leftAt = this.hooks.facing?.().halfHeight ?? 1200, leftFacing = this.hooks.facing?.().heading;
     const backHome = async () => {
-      if (this.hooks.land && this.hooks.facing) { await comeDown(center, leftAt); return; }
+      if (this.hooks.land && this.hooks.facing) { await comeDown(center, leftAt, leftFacing); return; }
       await leave(center);
       await this.land();
     };
     // (the same flight back, to the same scale it left from)
-    const comeDown = async (to: LatLon, halfHeight: number) => {
+    const comeDown = async (to: LatLon, halfHeight: number, heading?: number) => {
       if (this.busy) return;
       this.busy = true;
       view.locked = true;
@@ -229,7 +229,7 @@ export class GlobeScreen {
       host.querySelector('.gl-note')?.remove();
       const alt = Math.max(view.lowest, GlobeView.altFor(halfHeight));
       if (Math.abs(alt / view.height - 1) > 0.02) await view.flyTo(to, alt);
-      await this.hooks.land!(to, halfHeight);
+      await this.hooks.land!(to, halfHeight, heading ?? view.facing);
       await this.land();
     };
     // (down at the same scale, in the same place: only the picture changes)

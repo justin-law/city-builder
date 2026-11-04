@@ -6,7 +6,7 @@ import earth4096 from './earth-4096.jpg';
 import type { LowRes } from '../lowres/lowRes';
 import { GlobeTiles } from './globeTiles';
 import { biggestFirst, globeLabelBudget, labelWidth, pickLabels } from '../world/settlements';
-import { screenToGround, screenUp, altForHalfHeight, DOT_PX, fitAlt, flyMs, flyPose, fromSphere, onNearSide, pickTarget, radPerPixel, toSphere, type Pose, type Target, type Vec3 } from './globeMath';
+import { grabbed, groundUnder, screenToGround, screenUp, altForHalfHeight, DOT_PX, fitAlt, flyMs, flyPose, fromSphere, onNearSide, pickTarget, radPerPixel, toSphere, type Pose, type Target, type Vec3 } from './globeMath';
 
 export const FOV = 40;
 /** The lowest the player can take the camera, in Earth radii (the picture is too soft below this). */
@@ -16,6 +16,8 @@ const PICK_MS = 150;
 /** Beyond this many places, the rest are smaller dots: only the biggest stand out from far off. */
 const BIG_DOTS = 30;
 const STARS = 280;
+/** How far two fingers twist (radians) before it turns the view. */
+const TWIST_FROM = 0.14;
 const COARSE = () => matchMedia('(pointer: coarse)').matches;
 
 const EARTH_VERT = /* glsl */ `
@@ -95,6 +97,8 @@ export class GlobeView {
   overview = 2;
   /** Frames drawn, and how long the sums and draw calls took on the main thread (ms): for measuring. */
   stats = { frames: 0, ms: 0, calls: 0, triangles: 0 };
+  /** Which way is up on screen now, radians clockwise from north. */
+  get facing(): number { return this.heading; }
   /** How high the camera is now. */
   get height(): number { return this.pose.alt; }
   /** How low the camera may go. */
@@ -125,6 +129,10 @@ export class GlobeView {
   private pointers = new Map<number, { x: number; y: number }>();
   private press: { x: number; y: number; t: number; moved: boolean; touch: boolean } | null = null;
   private pinch = 0;
+  /** Two fingers' middle and angle a moment ago; how far they have twisted before that counts as turning the view; and whether it has. */
+  private fingers = { x: 0, y: 0, angle: 0, twist: 0, turning: false };
+  /** The point of the Earth a finger has hold of (null: it started past the edge of the disc). */
+  private held: Vec3 | null = null;
   /** Which way is up on screen (radians clockwise from north): eases back to north on a flight out. */
   private heading = 0;
   /** How the Earth is still turning after a flick (radians of latitude and longitude a millisecond). */
@@ -364,7 +372,27 @@ export class GlobeView {
     this.spin.at = 0;
     this.press = this.pointers.size === 1 ? { x: e.clientX, y: e.clientY, t: performance.now(), moved: false, touch: e.pointerType === 'touch' } : null;
     this.pinch = this.pointers.size === 2 ? this.spread() : 0;
+    this.held = this.pointers.size === 1 ? this.under(e.clientX, e.clientY) : null;
+    if (this.pointers.size === 2) this.fingers = { ...this.middle(), twist: 0, turning: false };
   };
+  private under(sx: number, sy: number): Vec3 | null { return groundUnder(sx, sy, this.w, this.h, this.pose.dir, this.pose.alt, this.heading, FOV); }
+  /** Bring this point of the Earth under this screen position, as near as the sums get in a few goes (turning the middle also twists north a little). */
+  private bring(held: Vec3, sx: number, sy: number): void {
+    for (let i = 0; i < 3; i++) {
+      const at = this.under(sx, sy);
+      if (!at) return;
+      this.setMiddle(grabbed(this.pose.dir, at, held));
+    }
+  }
+  /** Never quite over a pole. */
+  private setMiddle(dir: Vec3): void {
+    const p = fromSphere(dir);
+    this.pose = { dir: Math.abs(p.lat) > 85 ? toSphere({ lat: Math.sign(p.lat) * 85, lon: p.lon }) : dir, alt: this.pose.alt };
+  }
+  private middle(): { x: number; y: number; angle: number } {
+    const [a, b] = [...this.pointers.values()];
+    return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, angle: Math.atan2(b.y - a.y, b.x - a.x) };
+  }
   private spread(): number {
     const [a, b] = [...this.pointers.values()];
     return Math.hypot(a.x - b.x, a.y - b.y);
@@ -375,19 +403,41 @@ export class GlobeView {
     const dx = e.clientX - was.x, dy = e.clientY - was.y, now = performance.now();
     this.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
     if (this.pointers.size === 2) {
-      const s = this.spread();
-      if (this.pinch > 0 && s > 0) { const [a, b] = [...this.pointers.values()]; this.zoom(this.pinch / s, (a.x + b.x) / 2, (a.y + b.y) / 2); }
+      // The ground under the fingers stays under them, whatever they do: closer together or further apart, moved together, or twisted.
+      const s = this.spread(), m = this.middle(), held = this.under(this.fingers.x, this.fingers.y);
+      let da = m.angle - this.fingers.angle;
+      da -= Math.round(da / (2 * Math.PI)) * 2 * Math.PI;
+      const fg = this.fingers;
+      fg.twist += da;
+      // (a pinch is never quite straight: it takes a clear twist to start turning the view)
+      if (!fg.turning && Math.abs(fg.twist) > TWIST_FROM) { fg.turning = true; da = fg.twist; }
+      if (fg.turning) this.heading -= da; // (the ground turns with the fingers: what was screen-up goes the other way)
+      this.fingers = { x: m.x, y: m.y, angle: m.angle, twist: fg.twist, turning: fg.turning };
+      // (going out, the place stays in the middle and the Earth shrinks round it: as the wheel does, and so that a thumb low on the screen doesn't swing it away)
+      const factor = this.pinch > 0 && s > 0 ? this.pinch / s : 1;
+      if (factor < 1) this.setAlt(factor);
       this.pinch = s;
+      if (held) this.bring(held, m.x, m.y);
+      if (factor > 1) this.setAlt(factor);
+      this.kick();
+      this.landIfLow();
       return;
     }
     if (this.press && Math.hypot(e.clientX - this.press.x, e.clientY - this.press.y) > (this.press.touch ? 14 : 6)) this.press.moved = true;
     if (this.press && !this.press.moved) return;
-    const k = radPerPixel(this.pose.alt, FOV, this.h), dt = Math.max(4, now - (this.spin.at || now - 16));
-    // (dragging right brings what is west of the middle towards it; dragging down, what is north)
-    // (and the screen's up may not be north)
-    const g = screenToGround(-dx, -dy, k, this.heading);
-    this.turn(g.north, g.east);
-    this.spin = { lat: g.north / dt, lon: g.east / dt, at: now };
+    const k = radPerPixel(this.pose.alt, FOV, this.h), dt = Math.max(4, now - (this.spin.at || now - 16)), before = fromSphere(this.pose.dir);
+    // The ground under the finger stays under it. Past the edge of the disc there is nothing to hold on to, so it goes by how far the finger went:
+    // dragging right brings what is west of the middle towards it, and the screen's up may not be north.
+    if (this.held && this.under(e.clientX, e.clientY)) this.bring(this.held, e.clientX, e.clientY);
+    else {
+      const g = screenToGround(-dx, -dy, k, this.heading);
+      this.turn(g.north, g.east);
+      this.held = this.under(e.clientX, e.clientY);
+    }
+    const is = fromSphere(this.pose.dir), RAD = Math.PI / 180;
+    let dLon = is.lon - before.lon;
+    dLon -= Math.round(dLon / 360) * 360;
+    this.spin = { lat: ((is.lat - before.lat) * RAD) / dt, lon: (dLon * RAD * Math.max(0.15, Math.cos(is.lat * RAD))) / dt, at: now };
     this.kick();
   };
   private onUp = (e: PointerEvent) => {
@@ -410,15 +460,18 @@ export class GlobeView {
     if (!this.locked) this.zoom(Math.exp(e.deltaY * (e.deltaMode === 1 ? 0.04 : 0.0012)), e.clientX, e.clientY);
   };
   private zoom(factor: number, sx = this.w / 2, sy = this.h / 2): void {
-    const low = this.o.landAt ?? MIN_ALT, alt = Math.max(low, Math.min(this.overview * 1.5, this.pose.alt * factor));
-    // In towards where the pointer is: the ground under it stays under it.
-    if (this.o.onLand && factor < 1) {
-      const k = radPerPixel(this.pose.alt, FOV, this.h), f = 1 - alt / this.pose.alt, g = screenToGround(sx - this.w / 2, sy - this.h / 2, k * f, this.heading);
-      this.turn(g.north, g.east);
-    }
-    this.pose = { dir: this.pose.dir, alt };
+    // In towards where the pointer is: the ground under it stays under it. (Past the edge of the disc there is none: straight in.)
+    const held = this.o.onLand && factor < 1 ? this.under(sx, sy) : null;
+    this.setAlt(factor);
+    if (held) this.bring(held, sx, sy);
     this.kick();
-    if (this.o.onLand && factor < 1 && alt <= low * 1.001 && !this.locked) this.o.onLand(fromSphere(this.pose.dir));
+    if (factor < 1) this.landIfLow();
+  }
+  private setAlt(factor: number): void {
+    this.pose = { dir: this.pose.dir, alt: Math.max(this.o.landAt ?? MIN_ALT, Math.min(this.overview * 1.5, this.pose.alt * factor)) };
+  }
+  private landIfLow(): void {
+    if (this.o.onLand && !this.locked && this.pose.alt <= (this.o.landAt ?? MIN_ALT) * 1.001) this.o.onLand(fromSphere(this.pose.dir));
   }
 
   /** Zoom out from the street starts at the street's own scale. */

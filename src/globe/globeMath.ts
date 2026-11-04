@@ -121,3 +121,26 @@ export function screenToGround(dx: number, dy: number, radPerPx: number, heading
   const co = Math.cos(heading), si = Math.sin(heading);
   return { north: (-dy * co - dx * si) * radPerPx, east: (dx * co - dy * si) * radPerPx };
 }
+
+/** The point of the Earth under a screen position (null: past the edge of the disc), for a camera `alt` above `dir`. */
+export function groundUnder(sx: number, sy: number, w: number, h: number, dir: Vec3, alt: number, heading: number, fovDeg: number): Vec3 | null {
+  const up0 = screenUp(dir, heading), f: Vec3 = [-dir[0], -dir[1], -dir[2]], ul = Math.hypot(up0[0], up0[1], up0[2]) || 1, u: Vec3 = [up0[0] / ul, up0[1] / ul, up0[2] / ul];
+  const r: Vec3 = [f[1] * u[2] - f[2] * u[1], f[2] * u[0] - f[0] * u[2], f[0] * u[1] - f[1] * u[0]];
+  const tan = Math.tan((fovDeg * RAD) / 2), a = ((sx / w) * 2 - 1) * tan * (w / h), b = (1 - (sy / h) * 2) * tan;
+  const rx = f[0] + r[0] * a + u[0] * b, ry = f[1] + r[1] * a + u[1] * b, rz = f[2] + r[2] * a + u[2] * b, rl = Math.hypot(rx, ry, rz) || 1;
+  const d: Vec3 = [rx / rl, ry / rl, rz / rl], c = 1 + alt, ox = dir[0] * c, oy = dir[1] * c, oz = dir[2] * c;
+  const m = d[0] * ox + d[1] * oy + d[2] * oz, disc = m * m - (c * c - 1);
+  if (disc < 0) return null;
+  const s = -m - Math.sqrt(disc);
+  return [ox + d[0] * s, oy + d[1] * s, oz + d[2] * s];
+}
+
+/** The middle of the view after turning the Earth so that the ground at `held` comes to where `at` is now: the camera turns the other way. */
+export function grabbed(dir: Vec3, at: Vec3, held: Vec3): Vec3 {
+  const ax = at[1] * held[2] - at[2] * held[1], ay = at[2] * held[0] - at[0] * held[2], az = at[0] * held[1] - at[1] * held[0], sin = Math.hypot(ax, ay, az), cos = at[0] * held[0] + at[1] * held[1] + at[2] * held[2];
+  if (sin < 1e-12) return dir;
+  const kx = ax / sin, ky = ay / sin, kz = az / sin, kd = kx * dir[0] + ky * dir[1] + kz * dir[2];
+  // (Rodrigues: dir turned about k by the angle from at to held)
+  const cx = ky * dir[2] - kz * dir[1], cy = kz * dir[0] - kx * dir[2], cz = kx * dir[1] - ky * dir[0];
+  return unit([dir[0] * cos + cx * sin + kx * kd * (1 - cos), dir[1] * cos + cy * sin + ky * kd * (1 - cos), dir[2] * cos + cz * sin + kz * kd * (1 - cos)]);
+}

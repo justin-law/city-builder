@@ -65,6 +65,7 @@ import { BaseMap } from './lowres/baseMap';
 import { ATTRIBUTION, LowRes } from './lowres/lowRes';
 import { RECENTRE, type PlaneConnection } from './online/planeConnection';
 import { cityHref, type GlobeCity } from './globe/cityIndex';
+import { once } from './globe/once';
 import type { GlobeHooks, GlobeScreen } from './globe/globeScreen';
 import { buildPlotOverlay } from './render/plotMesh';
 import { buildPollutionOverlay } from './render/pollutionMesh';
@@ -1004,10 +1005,11 @@ const globeHooks = (): GlobeHooks => ({
     handover: PLANE_FURTHEST,
     tiles: lowRes ? { low: lowRes, post: view.post.uniforms } : undefined,
     drawn: async () => { const t0 = performance.now(); while (performance.now() - t0 < 700 && baseMap?.missing) await new Promise((r) => requestAnimationFrame(r)); },
-    land: async (at: LatLon, halfHeight: number) => {
+    land: async (at: LatLon, halfHeight: number, heading: number) => {
       const pl = plane!;
       const to = pl.goTo(at);
       view.target = to;
+      view.yaw = -heading; // (the way the Earth was turned: a heading runs clockwise, the map's yaw the other way)
       view.zoom = Math.max(25, Math.min(view.widest(), halfHeight));
       view.updateCamera();
       pl.send({ type: 'view', ...view.groundBounds() });
@@ -1017,10 +1019,9 @@ const globeHooks = (): GlobeHooks => ({
   } : {}),
 });
 /** `out`: all the way out to the Earth (the button). Otherwise from here, at this scale, and only zooming goes further. */
-const openGlobe = async (out = false) => {
-  globe ??= new (await import('./globe/globeScreen')).GlobeScreen(globeHooks());
-  await globe.open(out);
-};
+// (once: a pinch asks many times over while the code is on its way, and two globes would each take a turn at the fingers)
+const globeOnce = once(async () => (globe ??= new (await import('./globe/globeScreen')).GlobeScreen(globeHooks())));
+const openGlobe = async (out = false) => { await (await globeOnce()).open(out); };
 let landing: GlobeCity | null = null;
 const arriving = params.get('globe') === 'land' ? params.get('shard') : null;
 if (mode === 'online' && params.has('globe') && (arriving || !params.has('shard'))) {
