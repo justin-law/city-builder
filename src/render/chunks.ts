@@ -74,6 +74,8 @@ export class ChunkLayer {
    * Chunks already drawn are always rebuilt at once, so an edit shows straight away.
    */
   budgetMs = Infinity;
+  /** The same for chunks already drawn, which keep their old meshes meanwhile (Infinity: rebuilt at once, so an edit shows straight away). */
+  rebuildBudgetMs = Infinity;
   /** New chunks still to build (see budgetMs). */
   private later = new Set<number>();
   /** The whole layer has just been shifted: the next update's contents are the same as what is drawn, with other numbers (see `shift`). */
@@ -202,6 +204,7 @@ export class ChunkLayer {
       if (old && this.adopting) old.sig = part.sig;
       if (old && old.sig === part.sig) continue;
       if (this.range && !old) continue;
+      if (old && performance.now() - t0 > this.rebuildBudgetMs) { this.later.add(key); continue; }
       if (old) this.drop(old.meshes);
       if (this.range && !overlaps(key, this.range.want)) { this.live.delete(key); continue; }
       if (!old && performance.now() - t0 > this.budgetMs) { this.later.add(key); continue; }

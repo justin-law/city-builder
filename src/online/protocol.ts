@@ -56,7 +56,7 @@ export type ToServer =
    * An edit in the browser's window coordinates: (wx, wy) is the window's middle on the plane. The front cuts it up by cell.
    * `id`: the cell a command naming something by number (a line, a bridge) is about, and in that cell's own numbering.
    */
-  | { type: 'edit'; wx: number; wy: number; cmd: Command; cell?: string }
+  | { type: 'edit'; wx: number; wy: number; /** its scale: a window keeps its own across rows (world/plane.ts) */ wk?: number; cmd: Command; cell?: string }
   /** Take back my last edit, every piece of it. */
   | { type: 'editUndo' };
 

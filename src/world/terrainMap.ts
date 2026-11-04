@@ -1,6 +1,6 @@
 import type { HillStamp } from './hills';
 import { registerWater, type MapRecord } from './maps';
-import { waterFromOutlines, type LonLatRing, type Outlines, type OutlinesData } from './outlines';
+import { waterFromOutlines, waterFromOutlinesLater, type LonLatRing, type Outlines, type OutlinesData } from './outlines';
 import { COARSE, type WaterSource } from './water';
 
 /**
@@ -77,6 +77,9 @@ function beachOf(t: TerrainWater): Outlines['beach'] {
 
 /** This terrain's water as a source (worked out once, here: keep what comes back). */
 export const terrainWater = (t: TerrainWater): WaterSource => waterFromOutlines(t.map, { ...t.outlines, beach: beachOf(t) });
+
+/** The same, between frames. */
+export const terrainWaterLater = (t: TerrainWater): Promise<WaterSource> => waterFromOutlinesLater(t.map, { ...t.outlines, beach: beachOf(t) });
 
 /** Tell this build about a generated map's water, so its record can be played. Its stamps, if any, go in with the world: setHills. */
 export function registerTerrain(t: GeneratedTerrain): void {

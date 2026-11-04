@@ -20,7 +20,6 @@ export function windowWater(at: () => PlaneWindow, cells: () => { cell: PlaneCel
   };
   const key = (c: PlaneCell) => c.row * 100000 + c.col;
   function sample(x0: number, y0: number, step: number, nx: number, ny: number): Float32Array | number {
-    const w = at();
     const list = near(x0, y0, Math.max(nx, ny) * step);
     if (!list.length) return FAR;
     if (list.length === 1) {
@@ -31,11 +30,13 @@ export function windowWater(at: () => PlaneWindow, cells: () => { cell: PlaneCel
     const out = new Float32Array(nx * ny).fill(FAR);
     for (const c of list) {
       if (!c.water) continue;
-      const a = unplace(c.m, { x: x0, y: y0 }), s = step / c.m.scale, g = c.water.patch!(a.x, a.y, s, nx, ny), here = key(c.cell);
-      for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
-        const on = cellAt(windowToPlane(w, { x: x0 + i * step, y: y0 + j * step }));
-        if (key(on) === here) out[j * nx + i] = typeof g === 'number' ? g : g[j * nx + i];
-      }
+      // (this cell's share of the patch: its half-open square, in the patch's steps)
+      const h = c.cell.half, s = step / c.m.scale, from = unplace(c.m, { x: x0, y: y0 });
+      const i0 = Math.max(0, Math.ceil((-h - from.x) / s)), i1 = Math.min(nx, Math.ceil((h - from.x) / s)), j0 = Math.max(0, Math.ceil((-h - from.y) / s)), j1 = Math.min(ny, Math.ceil((h - from.y) / s));
+      if (i0 >= i1 || j0 >= j1) continue;
+      const w = i1 - i0, g = c.water.patch!(from.x + i0 * s, from.y + j0 * s, s, w, j1 - j0);
+      if (typeof g === 'number') { for (let j = j0; j < j1; j++) out.fill(g, j * nx + i0, j * nx + i1); continue; }
+      for (let j = j0; j < j1; j++) out.set(g.subarray((j - j0) * w, (j - j0 + 1) * w), j * nx + i0);
     }
     return out;
   }

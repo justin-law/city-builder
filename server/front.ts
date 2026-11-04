@@ -373,11 +373,11 @@ export async function startFront(o: FrontOptions): Promise<Front> {
     return s;
   }
   /** One player's edit: every shard involved checks its piece, then all of them apply, or none do. The energy is paid once. */
-  async function edit(l: Line, wx: number, wy: number, cmd: Command, named?: string): Promise<void> {
+  async function edit(l: Line, wx: number, wy: number, wk: number | undefined, cmd: Command, named?: string): Promise<void> {
     const tell = (ok: boolean, text: string) => raw(l.ws, { type: 'result', ok, text });
     if (![wx, wy].every(Number.isFinite)) return tell(false, 'That did not work.');
     // (the window it was drawn in, from where its middle is: the same sums as the browser's)
-    const row = cellAt({ x: wx, y: wy }), w: PlaneWindow = { x: wx, y: wy, k: row.k, half: row.half };
+    const row = cellAt({ x: wx, y: wy }), k = typeof wk === 'number' && Math.abs(wk / row.k - 1) < 0.1 ? wk : row.k, w: PlaneWindow = { x: wx, y: wy, k, half: row.half };
     const r = routeEdit(cmd, w, named ? cellNamed(named) : null);
     if ('error' in r) return tell(false, r.error);
     const cost = SHARED ? energyCost(cmd) : 0;
@@ -464,7 +464,7 @@ export async function startFront(o: FrontOptions): Promise<Front> {
           raw(ws, cells.info(c));
         }
       } else if (m.type === 'edit') {
-        void edit(l, m.wx, m.wy, m.cmd, m.cell).catch((e: unknown) => { console.error('edit failed', e); raw(ws, { type: 'result', ok: false, text: 'That did not work.' }); });
+        void edit(l, m.wx, m.wy, m.wk, m.cmd, m.cell).catch((e: unknown) => { console.error('edit failed', e); raw(ws, { type: 'result', ok: false, text: 'That did not work.' }); });
       } else if (m.type === 'editUndo') {
         void undoEdit(l).catch((e: unknown) => console.error('undo failed', e));
       }

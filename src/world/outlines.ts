@@ -63,7 +63,11 @@ export type OutlinesData = Omit<Outlines, 'beach' | 'project'>;
 
 type Project = NonNullable<Outlines['project']>;
 
-function edges(src: LonLatRing[], seams: boolean, project: Project, exact = false): Edges {
+/** A long sum that can stop for breath: it gives way every so often, and whoever runs it decides whether to take the pause. */
+type Sum<T> = Generator<void, T, void>;
+const run = <T,>(sum: Sum<T>): T => { let s = sum.next(); while (!s.done) s = sum.next(); return s.value; };
+
+function* edges(src: LonLatRing[], seams: boolean, project: Project, exact = false): Sum<Edges> {
   const ax: number[] = [], ay: number[] = [], bx: number[] = [], by: number[] = [], poly: number[] = [];
   const rings: V2[][] = [];
   src.forEach((ll, k) => {
@@ -84,25 +88,38 @@ function edges(src: LonLatRing[], seams: boolean, project: Project, exact = fals
       ax.push(a.x); ay.push(a.y); bx.push(b.x); by.push(b.y); poly.push(k);
     }
   });
+  yield;
   const seam = new Uint8Array(ax.length);
-  if (seams) {
+  if (seams && rings.length > 1) {
     // An edge inside another outline is where two pieces of land overlap, not a shore.
-    const inside = (p: V2, ring: V2[]) => {
+    // (each ring's edges by band of height: a real coast has tens of thousands, and every edge of every ring asks this)
+    const bandsOf = rings.map((ring) => {
+      const m = new Map<number, number[]>();
+      for (let i = 0; i < ring.length; i++) {
+        const a = ring[i], b = ring[(i + 1) % ring.length];
+        for (let k = Math.floor(Math.min(a.y, b.y) / BUCKET); k <= Math.floor(Math.max(a.y, b.y) / BUCKET); k++) (m.get(k) ?? m.set(k, []).get(k)!).push(i);
+      }
+      return m;
+    });
+    const inside = (p: V2, k: number) => {
+      const ring = rings[k];
       let c = false;
-      for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
-        const a = ring[i], b = ring[j];
+      for (const i of bandsOf[k].get(Math.floor(p.y / BUCKET)) ?? []) {
+        const a = ring[i], b = ring[(i + 1) % ring.length];
         if ((a.y > p.y) !== (b.y > p.y) && p.x < ((b.x - a.x) * (p.y - a.y)) / (b.y - a.y) + a.x) c = !c;
       }
       return c;
     };
     const boxes = rings.map((r) => ({ x0: Math.min(...r.map((p) => p.x)), x1: Math.max(...r.map((p) => p.x)), y0: Math.min(...r.map((p) => p.y)), y1: Math.max(...r.map((p) => p.y)) }));
+    yield;
     for (let e = 0; e < ax.length; e++) {
+      if (e % 2000 === 1999) yield;
       const m = { x: (ax[e] + bx[e]) / 2, y: (ay[e] + by[e]) / 2 };
       for (let k = 0; k < rings.length; k++) {
         if (k === poly[e]) continue;
         const b = boxes[k];
         if (m.x < b.x0 || m.x > b.x1 || m.y < b.y0 || m.y > b.y1) continue;
-        if (inside(m, rings[k])) { seam[e] = 1; break; }
+        if (inside(m, k)) { seam[e] = 1; break; }
       }
     }
   }
@@ -127,8 +144,9 @@ function channelSamples(channels: NonNullable<Outlines['channels']>, project: Pr
   return { x: xs, y: ys, hw: hws };
 }
 
-function geometry(src: Outlines, project: Project, cell: (v: number) => number): Geometry {
-  const land = edges(src.land, true, project, src.exact), water = edges(src.water ?? [], false, project, src.exact), islands = edges(src.islands ?? [], false, project, src.exact), ch = channelSamples(src.channels ?? [], project, src.exact);
+function* geometry(src: Outlines, project: Project, cell: (v: number) => number): Sum<Geometry> {
+  const land = yield* edges(src.land, true, project, src.exact), water = yield* edges(src.water ?? [], false, project, src.exact), islands = yield* edges(src.islands ?? [], false, project, src.exact), ch = channelSamples(src.channels ?? [], project, src.exact);
+  yield;
   const near = new Map<number, Bucket>();
   const key = (i: number, j: number) => j * 4096 + i;
   const add = (x0: number, y0: number, x1: number, y1: number, put: (b: Bucket) => void) => {
@@ -140,8 +158,11 @@ function geometry(src: Outlines, project: Project, cell: (v: number) => number):
     }
   };
   for (let e = 0; e < land.count; e++) if (!land.seam[e]) add(Math.min(land.ax[e], land.bx[e]) - REACH, Math.min(land.ay[e], land.by[e]) - REACH, Math.max(land.ax[e], land.bx[e]) + REACH, Math.max(land.ay[e], land.by[e]) + REACH, (b) => b.land.push(e));
+  yield;
   for (let e = 0; e < water.count; e++) add(Math.min(water.ax[e], water.bx[e]) - REACH, Math.min(water.ay[e], water.by[e]) - REACH, Math.max(water.ax[e], water.bx[e]) + REACH, Math.max(water.ay[e], water.by[e]) + REACH, (b) => b.water.push(e));
+  yield;
   for (let e = 0; e < islands.count; e++) add(Math.min(islands.ax[e], islands.bx[e]) - REACH, Math.min(islands.ay[e], islands.by[e]) - REACH, Math.max(islands.ax[e], islands.bx[e]) + REACH, Math.max(islands.ay[e], islands.by[e]) + REACH, (b) => b.islands.push(e));
+  yield;
   for (let s = 0; s < ch.x.length; s++) { const r = ch.hw[s] + REACH; add(ch.x[s] - r, ch.y[s] - r, ch.x[s] + r, ch.y[s] + r, (b) => b.ch.push(s)); }
   const bands = (o: Edges) => {
     const m = new Map<number, number[]>();
@@ -149,7 +170,14 @@ function geometry(src: Outlines, project: Project, cell: (v: number) => number):
     return m;
   };
   const lakes = (src.lakes ?? []).map(([lon, lat, r]) => ({ ...project(lon, lat), r }));
-  return { land, water, islands, cx: Float32Array.from(ch.x), cy: Float32Array.from(ch.y), chw: Float32Array.from(ch.hw), lakes, near, bandsLand: bands(land), bandsWater: bands(water), bandsIslands: bands(islands) };
+  yield;
+  const bandsLand = bands(land);
+  yield;
+  const bandsWater = bands(water);
+  yield;
+  const bandsIslands = bands(islands);
+  yield;
+  return { land, water, islands, cx: Float32Array.from(ch.x), cy: Float32Array.from(ch.y), chw: Float32Array.from(ch.hw), lakes, near, bandsLand, bandsWater, bandsIslands };
 }
 
 /** Where along a row at height y each outline is crossed: x positions and the outline crossed, sorted by x. */
@@ -172,11 +200,32 @@ function segDist(px: number, py: number, ax: number, ay: number, bx: number, by:
 
 /** A map's water from its outlines. The outlines are worked out once, here; keep what comes back. */
 export function waterFromOutlines(map: Pick<MapRecord, 'half' | 'origin' | 'scale' | 'cell'>, src: Outlines): WaterSource {
+  return run(waterSum(map, src));
+}
+
+/** The same, a few milliseconds at a time between frames: a real coast takes a good part of a second, more on a phone. */
+export function waterFromOutlinesLater(map: Pick<MapRecord, 'half' | 'origin' | 'scale' | 'cell'>, src: Outlines, budgetMs = 6): Promise<WaterSource> {
+  const sum = waterSum(map, src);
+  return new Promise((resolve) => {
+    const go = () => {
+      const t0 = performance.now();
+      for (;;) {
+        const s = sum.next();
+        if (s.done) { resolve(s.value); return; }
+        if (performance.now() - t0 > budgetMs) break;
+      }
+      setTimeout(go, 16);
+    };
+    go();
+  });
+}
+
+function* waterSum(map: Pick<MapRecord, 'half' | 'origin' | 'scale' | 'cell'>, src: Outlines): Sum<WaterSource> {
   const on = map.cell && planeCell(map.cell.row, map.cell.col);
   const project = src.project ?? (on ? (lon, lat) => toCell(on, { lat, lon }) : (lon, lat) => toLocal(map.origin, { lat, lon }, map.scale));
   const half = map.half;
   const cell = (v: number) => Math.floor((v + half * 2) / BUCKET); // (offset so cells off the map's edge stay positive)
-  const g = geometry(src, project, cell);
+  const g = yield* geometry(src, project, cell);
 
   /**
    * The water field over nx by ny points from (x0, y0), `step` metres apart, row by row: the depth below

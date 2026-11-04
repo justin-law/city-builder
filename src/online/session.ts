@@ -13,7 +13,7 @@ import { registerWater, setMap } from '../world/maps';
 import { terrainWater } from '../world/terrainMap';
 import { setTowerScale } from '../world/buildings';
 import { applyNetDelta, netCheck } from './interest';
-import { addStamp, refreshWater, setTerrain, shiftWater } from '../world/water';
+import { addStamp, coarseByFrames, refreshWater, setTerrain, shiftWater } from '../world/water';
 import { plantOnPlane } from '../render/trees';
 import type { World } from '../world/world';
 import { Connection, Fleet } from './client';
@@ -57,6 +57,8 @@ export interface Game {
   /** Where the camera comes down, on the plane (world/plane.ts); and the connection to the plane, once there is one. */
   home?: { lat: number; lon: number };
   plane?(c: PlaneConnection): void;
+  /** A cell's water has come in: what is drawn from the water starts again, a little at a time. */
+  waterArrived?(): void;
   /** The window has moved on along a row: what is drawn can stay, shifted by this much. Null: to somewhere else altogether. */
   shifted?(shift: { x: number; y: number } | null): void;
 }
@@ -135,7 +137,7 @@ export async function joinRegion(g: Game): Promise<void> {
   /** The blueprint being drafted there (made with the shell). */
   let blueprint: Blueprint | null = null;
   /** The highest building id in the world when the server last sent it (see the 'world' message's `top`). */
-  let top = -1;
+  let top = -1, surveyTimer = 0;
   document.body.classList.add('online');
   world.zoningRules = ZONING_RULES.online; // (as the server plays: rules.ts)
   world.unlocks = ONLINE_UNLOCKS; // (as the server has it: every road open online)
@@ -181,7 +183,9 @@ export async function joinRegion(g: Game): Promise<void> {
           world.commit();
         };
         if (m.full || m.quiet) g.quietly(arrive); else arrive();
-        if (!m.shifted) world.living.survey(new Map());
+        // (on the plane buildings come in all the way through a pan, and this looks at the whole map: it waits until they stop)
+        if (!g.home) world.living.survey(new Map());
+        else { clearTimeout(surveyTimer); surveyTimer = window.setTimeout(() => world.living.survey(new Map()), 3000); }
         if (m.junctions) {
           hud.setJunctions({ nodes: Int32Array.from(m.junctions.nodes), control: Uint8Array.from(m.junctions.control), heads: Float32Array.from(m.junctions.heads) });
           signals.setHeads(Float32Array.from(m.junctions.heads));
@@ -352,10 +356,10 @@ export async function joinRegion(g: Game): Promise<void> {
         plantOnPlane(8, plane!.window.x * plane!.window.k, plane!.window.y * plane!.window.k);
         view.updateCamera();
       },
-      water: (box) => { refreshWater(box); g.mapChanged(); },
+      water: (box) => { refreshWater(box); g.waterArrived?.(); },
       measured: (ms) => { (window as unknown as { recentres?: number[] }).recentres?.push(ms); },
     }) : null;
-    if (plane) { g.plane?.(plane); plantOnPlane(8, plane.window.x * plane.window.k, plane.window.y * plane.window.k); }
+    if (plane) { coarseByFrames(); g.plane?.(plane); plantOnPlane(8, plane.window.x * plane.window.k, plane.window.y * plane.window.k); }
     const conn: Pick<Connection, 'send' | 'close'> = plane ?? new Connection(shard ? `${url.replace(/\/$/, '')}/?shard=${encodeURIComponent(shard)}` : url, token, talk);
     tools.remote = (cmd) => conn.send({ type: 'cmd', cmd });
     tools.remoteUndo = () => conn.send({ type: 'undo' });

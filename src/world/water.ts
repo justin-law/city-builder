@@ -153,6 +153,37 @@ let natural: TiledField | null = null;
 let field: TiledField | null = null;
 /** A coarse copy of the water as it is, for the far view and the map in the corner (rebuilt when the shore moves). */
 let coarse: { f: Float32Array; n: number; version: number } | null = null;
+/**
+ * On the plane the coarse copy is worked out a little a frame (pumpCoarse), never all at once when something asks: it holds land
+ * until it is told otherwise. Parts still to do, as [i0, j0, i1, j1], in order.
+ */
+let coarseLater: [number, number, number, number][] | null = null;
+export function coarseByFrames(): void { coarseLater ??= []; }
+/** Is any of the coarse copy still to be worked out? */
+export const coarseBusy = (): boolean => !!coarseLater?.length;
+const ROWS_AT_ONCE = 8;
+/** Work out some of what is left of the coarse copy; true when it has just all been done. */
+export function pumpCoarse(budgetMs: number): boolean {
+  if (!coarseLater?.length || !coarse) return false;
+  const t0 = performance.now(), { f, n } = coarse;
+  while (coarseLater.length && performance.now() - t0 < budgetMs) {
+    const box = coarseLater[0], [i0, j0, i1] = box, j1 = Math.min(box[3], j0 + ROWS_AT_ONCE - 1), w = i1 - i0 + 1, h = j1 - j0 + 1;
+    const g = source.grid(-MAP_HALF + i0 * COARSE, -MAP_HALF + j0 * COARSE, COARSE, w, h);
+    for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) f[(j0 + j) * n + i0 + i] = g[j * w + i];
+    const x0 = -MAP_HALF + i0 * COARSE, x1 = -MAP_HALF + i1 * COARSE, y0 = -MAP_HALF + j0 * COARSE, y1 = -MAP_HALF + j1 * COARSE;
+    for (const s of stamps) {
+      const R = s.r + (s.fill ? 40 : 16);
+      if (s.x + R < x0 || s.x - R > x1 || s.y + R < y0 || s.y - R > y1) continue;
+      for (let j = Math.max(j0, Math.floor((s.y - R + MAP_HALF) / COARSE)); j <= Math.min(j1, Math.ceil((s.y + R + MAP_HALF) / COARSE)); j++) for (let i = Math.max(i0, Math.floor((s.x - R + MAP_HALF) / COARSE)); i <= Math.min(i1, Math.ceil((s.x + R + MAP_HALF) / COARSE)); i++) f[j * n + i] = pressed(s, Math.hypot(-MAP_HALF + i * COARSE - s.x, -MAP_HALF + j * COARSE - s.y), f[j * n + i]);
+    }
+    if (j1 >= box[3]) coarseLater.shift(); else box[1] = j1 + 1;
+  }
+  if (coarseLater.length) return false;
+  // (all there: what is drawn from it is drawn again)
+  terrainVersion++;
+  coarse.version = terrainVersion;
+  return true;
+}
 
 const naturalField = () => (natural ??= new TiledField(N, (tx, ty) => source.tile(tx, ty)));
 const theField = () => (field ??= new TiledField(N, (tx, ty) => pressedTile(tx, ty)));
@@ -226,6 +257,7 @@ export function setTerrain(list: Stamp[]): void {
   stamps = [...list];
   field = null;
   lateStamps = false; // (every stamp is pressed in again here)
+  if (coarseLater && coarse) coarseLater = [[0, 0, coarse.n - 1, coarse.n - 1]];
   const f = theField();
   for (const s of stamps) press(f, s);
   for (const s of changed) {
@@ -258,6 +290,10 @@ export function asIfFilled<T>(list: readonly Stamp[], fn: () => T): T {
 export function addStamp(s: Stamp): void {
   stamps.push(s);
   dirty.push(press(theField(), s));
+  if (coarseLater && coarse) {
+    const { f, n } = coarse, R = s.r + (s.fill ? 40 : 16), c = (v: number) => Math.max(0, Math.min(n - 1, Math.round((v + MAP_HALF) / COARSE)));
+    for (let j = c(s.y - R); j <= c(s.y + R); j++) for (let i = c(s.x - R); i <= c(s.x + R); i++) f[j * n + i] = pressed(s, Math.hypot(-MAP_HALF + i * COARSE - s.x, -MAP_HALF + j * COARSE - s.y), f[j * n + i]);
+  }
   terrainVersion++;
 }
 
@@ -306,6 +342,7 @@ export function setWaterSource(s: WaterSource): void {
   source = s;
   N = Math.ceil((MAP_HALF * 2) / WATER_CELL) + 1;
   natural = field = coarse = null;
+  if (coarseLater) coarseLater = [];
   stamps = [];
   dirty = [];
   lateStamps = false;
@@ -324,23 +361,18 @@ export function shiftWater(dx: number, dy: number): void {
   stamps = stamps.map((s) => ({ ...s, x: s.x - dx, y: s.y - dy }));
   lateStamps = true;
   if (coarse) {
-    const was = coarse.f, n = Math.ceil((MAP_HALF * 2) / COARSE) + 1, ci = Math.round(dx / COARSE), cj = Math.round(dy / COARSE);
-    // (the strips that have come in, asked for whole: it is few calls and the source knows what is plain)
-    const f = source.grid(-MAP_HALF, -MAP_HALF + (cj > 0 ? (n - cj) * COARSE : 0), COARSE, n, Math.min(n, Math.abs(cj)) || 0);
-    const out = new Float32Array(n * n), rowFrom = cj > 0 ? n - cj : 0;
+    const was = coarse.f, n = coarse.n, ci = Math.round(dx / COARSE), cj = Math.round(dy / COARSE), out = new Float32Array(n * n).fill(FAR);
     for (let j = 0; j < n; j++) {
       const sj = j + cj;
-      if (sj >= 0 && sj < n) {
-        for (let i = 0; i < n; i++) { const si = i + ci; out[j * n + i] = si >= 0 && si < n ? was[sj * n + si] : NaN; }
-      } else for (let i = 0; i < n; i++) out[j * n + i] = f[(j - rowFrom) * n + i];
+      if (sj < 0 || sj >= n) continue;
+      for (let i = 0; i < n; i++) { const si = i + ci; if (si >= 0 && si < n) out[j * n + i] = was[sj * n + si]; }
     }
-    // The columns that have come in.
-    if (ci) {
-      const w = Math.min(n, Math.abs(ci)), x0 = ci > 0 ? n - ci : 0, g = source.grid(-MAP_HALF + x0 * COARSE, -MAP_HALF, COARSE, w, n);
-      for (let j = 0; j < n; j++) for (let i = 0; i < w; i++) out[j * n + x0 + i] = g[j * w + i];
-    }
-    for (let k = 0; k < out.length; k++) if (out[k] !== out[k]) out[k] = FAR;
     coarse = { f: out, n, version: terrainVersion + 1 };
+    // What has come in, and what was still to do, at its new numbers.
+    const later = (coarseLater ?? []).map(([a0, b0, a1, b1]): [number, number, number, number] => [Math.max(0, a0 - ci), Math.max(0, b0 - cj), Math.min(n - 1, a1 - ci), Math.min(n - 1, b1 - cj)]).filter(([a0, b0, a1, b1]) => a0 <= a1 && b0 <= b1);
+    if (cj > 0) later.push([0, n - cj, n - 1, n - 1]); else if (cj < 0) later.push([0, 0, n - 1, -cj - 1]);
+    if (ci > 0) later.push([n - ci, 0, n - 1, n - 1]); else if (ci < 0) later.push([0, 0, -ci - 1, n - 1]);
+    coarseLater = later;
   }
   dirty = [];
   terrainVersion++;
@@ -351,17 +383,10 @@ export function refreshWater(b: { x0: number; x1: number; y0: number; y1: number
   const T = TILE * WATER_CELL, A = Math.ceil(N / TILE), c = (v: number) => Math.max(0, Math.min(A - 1, Math.floor((v + MAP_HALF) / T)));
   for (let ty = c(b.y0); ty <= c(b.y1); ty++) for (let tx = c(b.x0); tx <= c(b.x1); tx++) { natural?.forget(tx, ty); field?.forget(tx, ty); }
   lateStamps = true;
-  // (the coarse copy too, but only there: the whole map's took most of a second)
   if (coarse) {
-    const { f, n } = coarse, cc = (v: number) => Math.max(0, Math.min(n - 1, Math.round((v + MAP_HALF) / COARSE))), i0 = cc(b.x0), i1 = cc(b.x1), j0 = cc(b.y0), j1 = cc(b.y1), w = i1 - i0 + 1, h = j1 - j0 + 1;
-    const g = source.grid(-MAP_HALF + i0 * COARSE, -MAP_HALF + j0 * COARSE, COARSE, w, h);
-    for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) f[(j0 + j) * n + i0 + i] = g[j * w + i];
-    for (const s of stamps) {
-      const R = s.r + (s.fill ? 40 : 16);
-      if (s.x + R < b.x0 || s.x - R > b.x1 || s.y + R < b.y0 || s.y - R > b.y1) continue;
-      for (let j = Math.max(j0, cc(s.y - R)); j <= Math.min(j1, cc(s.y + R)); j++) for (let i = Math.max(i0, cc(s.x - R)); i <= Math.min(i1, cc(s.x + R)); i++) f[j * n + i] = pressed(s, Math.hypot(-MAP_HALF + i * COARSE - s.x, -MAP_HALF + j * COARSE - s.y), f[j * n + i]);
-    }
-    coarse = { f, n, version: terrainVersion + 1 };
+    const n = coarse.n, cc = (v: number) => Math.max(0, Math.min(n - 1, Math.round((v + MAP_HALF) / COARSE)));
+    (coarseLater ??= []).push([cc(b.x0), cc(b.y0), cc(b.x1), cc(b.y1)]);
+    coarse.version = terrainVersion + 1;
   }
   terrainVersion++;
 }
@@ -397,6 +422,11 @@ export const waterTiles = () => theField().counts;
 
 /** The coarse copy (COARSE metres apart, `n` a side, from the south-west corner), with terraforming pressed into it. */
 export function coarseWater(): { f: Float32Array; n: number; step: number } {
+  if (coarseLater) {
+    const n = Math.ceil((MAP_HALF * 2) / COARSE) + 1;
+    if (!coarse || coarse.n !== n) { coarse = { f: new Float32Array(n * n).fill(FAR), n, version: terrainVersion }; coarseLater = [[0, 0, n - 1, n - 1]]; }
+    return { f: coarse.f, n: coarse.n, step: COARSE };
+  }
   if (!coarse || coarse.version !== terrainVersion) {
     const n = Math.ceil((MAP_HALF * 2) / COARSE) + 1;
     const f = source.grid(-MAP_HALF, -MAP_HALF, COARSE, n, n);

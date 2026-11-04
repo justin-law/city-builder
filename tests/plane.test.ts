@@ -129,6 +129,26 @@ describe('the window', () => {
     expect(windowShift(w, next)).toEqual({ x: LATTICE, y: 0 });
   });
 
+  it('keeps its scale across rows, so moving on is still a shift, until that is too far out', () => {
+    const start = windowAt(merc({ lat: 40.7, lon: -73.97 })), row = cellAt(start), north = { x: start.x, y: row.y + PLANE };
+    const next = windowAt(north, start);
+    expect(cellAt(next).row).toBe(row.row + 1);
+    expect(next.k).toBe(start.k);
+    expect(next.half).toBe(start.half);
+    const s = windowShift(start, next)!;
+    expect(s.y % LATTICE).toBeCloseTo(0, 6);
+    expect(s.y).toBeGreaterThan(0);
+    expect(cellsOver(next).length).toBeLessThanOrEqual(4);
+    // The cell it is over is placed by the true sums: a border still comes out in one place from either side.
+    const a = cellAt(next), m = placement(a, next), b = cell(a.row, a.col + 1), q = place(m, { x: a.half, y: 100 }), r = place(placement(b, next), { x: -b.half, y: 100 });
+    expect(Math.hypot(q.x - r.x, q.y - r.y)).toBeLessThan(1e-6);
+    // Far enough north, it starts again at that row's own scale.
+    const far = windowAt({ x: start.x, y: row.y + PLANE * 8 }, start);
+    expect(far.k).not.toBe(start.k);
+    expect(far.k).toBe(cellAt(far).k);
+    expect(windowShift(start, far)).toBeNull();
+  });
+
   it('lies across the antimeridian without going round the world', () => {
     const w = windowAt(merc({ lat: 52, lon: 179.99 })), list = cellsOver(w);
     expect(list.length).toBeGreaterThan(1);

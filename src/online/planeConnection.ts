@@ -7,7 +7,7 @@ import type { HillStamp } from '../world/hills';
 import { registerWater, type MapRecord } from '../world/maps';
 import { nycPlaneWater } from '../world/nyc';
 import { cellId, cellNamed, cellsOver, cellAt, merc, place, placement, sameWindow, unmerc, unplace, windowAt, windowShift, windowToPlane, type CellPlacement, type PlaneCell, type PlaneWindow } from '../world/plane';
-import { terrainWater } from '../world/terrainMap';
+import { terrainWaterLater } from '../world/terrainMap';
 import type { Stamp, WaterSource } from '../world/water';
 import type { BusRoute } from '../world/world';
 import { Connection, Fleet } from './client';
@@ -70,6 +70,7 @@ interface Link {
   leftAt: number;
   /** It has sent its world: it counts. */
   arrived: boolean;
+  waterComing?: boolean;
 }
 
 const up = (slot: number, id: number) => id + slot * SLOT;
@@ -160,7 +161,7 @@ export class PlaneConnection {
     if (c.t === 'bus' || c.t === 'stop') { const a = carry(c.route); c = { ...c, route: a.id }; cell = a.cell; }
     else if (c.t === 'restyle') { const a = carry(c.seg); c = { ...c, seg: a.id }; cell = a.cell; }
     else if (c.t === 'deal' || (c.t === 'district' && c.act !== 'new' && c.act !== 'paint')) { cell = this.primary()?.id; }
-    this.line.send({ type: 'edit', wx: this.window.x, wy: this.window.y, cmd: c, ...(cell ? { cell } : {}) });
+    this.line.send({ type: 'edit', wx: this.window.x, wy: this.window.y, wk: this.window.k, cmd: c, ...(cell ? { cell } : {}) });
   }
 
   private linkOfId(id: number): Link | null { return this.linkOfSlot(splitId(id).slot); }
@@ -198,7 +199,7 @@ export class PlaneConnection {
   private maybeRecentre(camera: V2): V2 | null {
     if (Math.hypot(camera.x, camera.y) <= RECENTRE) return null;
     if (this.hooks.busy()) return null;
-    const w = windowAt(windowToPlane(this.window, camera)), s = windowShift(this.window, w);
+    const w = windowAt(windowToPlane(this.window, camera), this.window), s = windowShift(this.window, w);
     this.moveTo(w);
     return s;
   }
@@ -301,7 +302,7 @@ export class PlaneConnection {
     if (!l || l.state === 'untouched' || (l.state === 'built' && !l.arrived)) return;
     this.booted = true;
     this.sendStamps();
-    this.stampsOf = this.inWindow().filter((l) => l.terrain.length || l.hills.length || l.foliage.length).map((l) => l.id).join();
+    this.noteStamps();
     this.composeWorld(false);
     this.on.message({ type: 'photos', all: this.allPhotos() });
   }
@@ -323,10 +324,10 @@ export class PlaneConnection {
     if (!l) return;
     const was = l.state;
     l.state = m.state;
-    if (m.water && !l.water) {
-      registerWater(m.water.name, () => l.water!);
-      l.water = terrainWater({ map: m.water.map, outlines: m.water.outlines, sea: m.water.sea });
-      this.waterChanged(l);
+    if (m.water && !l.water && !l.waterComing) {
+      // (between frames: the land stands in as land until it is ready)
+      l.waterComing = true;
+      void terrainWaterLater({ map: m.water.map, outlines: m.water.outlines, sea: m.water.sea }).then((w) => { l.water = w; this.waterChanged(l); });
     }
     if (m.state === 'surveying' && was !== 'surveying' && !this.waitingFor.has(m.id)) {
       this.waitingFor.add(m.id);
@@ -367,17 +368,17 @@ export class PlaneConnection {
       }
       case 'edges': this.cellEdges(l, m); return;
       case 'terrain': {
-        if (m.all) { l.terrain = m.all; this.sendTerrain(); }
+        if (m.all) { l.terrain = m.all; this.sendTerrain(); this.noteStamps(); }
         for (const s of m.add ?? []) { l.terrain.push(s); this.on.message({ type: 'terrain', add: [this.stamp(l, s)] }); }
         return;
       }
       case 'hills': {
-        if (m.all) { l.hills = m.all; this.on.message({ type: 'hills', all: this.allHills() }); }
+        if (m.all) { l.hills = m.all; this.on.message({ type: 'hills', all: this.allHills() }); this.noteStamps(); }
         for (const s of m.add ?? []) { l.hills.push(s); this.on.message({ type: 'hills', add: [this.stamp(l, s)] }); }
         return;
       }
       case 'foliage': {
-        if (m.all) { l.foliage = m.all; this.on.message({ type: 'foliage', all: this.allFoliage() }); }
+        if (m.all) { l.foliage = m.all; this.on.message({ type: 'foliage', all: this.allFoliage() }); this.noteStamps(); }
         for (const s of m.add ?? []) { l.foliage.push(s); this.on.message({ type: 'foliage', add: [this.stamp(l, s)] }); }
         return;
       }
@@ -556,7 +557,7 @@ export class PlaneConnection {
     if (!moving) this.waterRev++;
     this.hooks.moved(this.record(false), moving ? shift : null);
     // (the stamps have moved with the ground, unless a cell holding some has come or gone)
-    const held = this.inWindow().filter((l) => l.terrain.length || l.hills.length || l.foliage.length).map((l) => l.id).join();
+    const held = this.heldStamps();
     if (!moving || held !== this.stampsOf) this.sendStamps();
     this.stampsOf = held;
     this.composeWorld(!!moving);
@@ -572,6 +573,8 @@ export class PlaneConnection {
   }
 
   private stampsOf = '';
+  private noteStamps(): void { this.stampsOf = this.heldStamps(); }
+  private heldStamps(): string { return this.inWindow().filter((l) => l.terrain.length || l.hills.length || l.foliage.length).map((l) => l.id).join(); }
   private composeWorld(shifted: boolean): void {
     const add = this.inWindow().flatMap((l) => [...l.buildings.values()].map((b) => this.building(l, b)));
     this.on.message({ type: 'world', full: true, netVersion: ++this.version, add, remove: [], routes: this.allRoutes(), net: this.composedNet(), junctions: this.composedJunctions(), quiet: true, shifted });

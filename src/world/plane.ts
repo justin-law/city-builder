@@ -123,9 +123,21 @@ export interface PlaneWindow {
  */
 export const LATTICE = 5120;
 
+/**
+ * How far a window's scale may be from that of the ground in its middle, as a share. Lots keep their size and only their places scale,
+ * so at this much a 50 m lot is a metre out from its neighbour, which can't be seen; going on past it, the window starts again.
+ */
+export const KEEP_SCALE = 0.02;
+
 /** The window centred nearest a point on the plane. */
-export function windowAt(p: PlanePoint): PlaneWindow {
-  const row = cellAt(p), step = LATTICE / row.k, x = wrapX(Math.round(p.x / step) * step);
+export function windowAt(p: PlanePoint, keep?: PlaneWindow): PlaneWindow {
+  const row = cellAt(p);
+  // The same scale as before, while that is near enough: moving on is then only ever a shift, across rows as well.
+  if (keep && Math.abs(row.k / keep.k - 1) <= KEEP_SCALE) {
+    const on = LATTICE / keep.k;
+    return { x: wrapX(Math.round(p.x / on) * on), y: keep.y + Math.round((p.y - keep.y) / on) * on, k: keep.k, half: keep.half };
+  }
+  const step = LATTICE / row.k, x = wrapX(Math.round(p.x / step) * step);
   // (its middle stays in the row whose k it is measured in)
   let j = Math.round((p.y - row.y) / step);
   if (Math.abs(j * step) >= PLANE / 2) j -= Math.sign(j);
