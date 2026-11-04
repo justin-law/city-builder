@@ -29,6 +29,7 @@ import { diskLimit, makeRoom, softLimit } from './diskBudget';
 import { Energy } from './energy';
 import { AHEAD, Cells } from './cells';
 import { Moderation } from './moderation';
+import { overviewIndex, serveOverview } from './overview';
 import { bridgeLiveStrips } from './liveBridges';
 import { moveWorldsToPlane } from './planeMigration';
 import { Registry, seedRegistry, type ShardEntry } from './registry';
@@ -248,6 +249,14 @@ export async function startFront(o: FrontOptions): Promise<Front> {
     if (what === 'cities') { res.end(JSON.stringify(req.method !== 'GET' ? [] : registry.first?.map.cell ? pins.list().map((p) => ({ id: p.id, name: p.name, lat: p.lat, lon: p.lon, size: p.size })) : registry.cities())); return; }
     // (a server on the plane, where a browser that doesn't know where it was comes down; or one of the old kind, a world per address)
     if (what === 'world') { const e = registry.first, at = e?.map.cell ? fromCell(planeCell(e.map.cell.row, e.map.cell.col), e.map.downtown) : null; res.end(JSON.stringify(at ? { plane: true, home: at } : { plane: false })); return; }
+    // (a built cell from far off: read from disk, so that drawing it never wakes it)
+    if (what === 'overview' || what.startsWith('overview/')) {
+      const places = registry.list().filter((e) => e.map.cell).map((e) => ({ id: cellId(planeCell(e.map.cell!.row, e.map.cell!.col)), dir: path.dirname(path.resolve(DATA, e.save)) }));
+      if (what === 'overview') { res.setHeader('Cache-Control', 'no-cache'); res.end(JSON.stringify(overviewIndex(places))); return; }
+      const lod = Number(new URL(req.url ?? '/', 'http://x').searchParams.get('lod') ?? 0);
+      serveOverview(req, res, places.find((p) => p.id === what.slice(9))?.dir ?? null, lod);
+      return;
+    }
     // (the low-resolution world, if a browser can't get map tiles: what this server keeps anyway. 10 MB once, and only then)
     if (what === 'natural-earth') {
       const file = path.join(DATA, 'terrain-cache', 'ne', 'ne_10m_land.geojson');

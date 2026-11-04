@@ -1,6 +1,7 @@
 import './globe.css';
 import type { LatLon } from '../world/geo';
 import { loadCities, type CityList, type GlobeCity } from './cityIndex';
+import type { Overviews } from '../lowres/farRoads';
 import type { LowRes } from '../lowres/lowRes';
 import { GlobeView } from './globeView';
 
@@ -33,7 +34,7 @@ export interface GlobeHooks {
   /** How far out the street goes (half height, metres): the Earth and the street change places about here. */
   handover?: number;
   /** The low-resolution world, for the sphere; and resolves when the street has drawn its share of it. */
-  tiles?: { low: LowRes; post: Record<string, { value: unknown }> };
+  tiles?: { low: LowRes; post: Record<string, { value: unknown }>; overviews?: Overviews };
   drawn?(): Promise<void>;
   /** Where the server's /api is ('': this page's). */
   api: string;

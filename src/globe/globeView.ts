@@ -4,6 +4,8 @@ import type { GlobeCity } from './cityIndex';
 import earth2048 from './earth-2048.jpg';
 import earth4096 from './earth-4096.jpg';
 import type { LowRes } from '../lowres/lowRes';
+import type { Overviews } from '../lowres/farRoads';
+import { GlobeRoads } from './globeRoads';
 import { GlobeTiles } from './globeTiles';
 import { biggestFirst, globeLabelBudget, labelWidth, pickLabels } from '../world/settlements';
 import { grabbed, groundUnder, screenToGround, screenUp, altForHalfHeight, DOT_PX, fitAlt, flyMs, flyPose, fromSphere, onNearSide, pickTarget, radPerPixel, toSphere, type Pose, type Target, type Vec3 } from './globeMath';
@@ -82,7 +84,7 @@ export interface GlobeOptions {
   /** Which way is up on screen to begin with, radians clockwise from north: the way the street was facing. */
   heading?: number;
   /** The low-resolution world, drawn on the sphere in the map's colours; `post` the uniforms of the map's final pass. */
-  tiles?: { low: LowRes; post: Record<string, { value: unknown }> };
+  tiles?: { low: LowRes; post: Record<string, { value: unknown }>; overviews?: Overviews };
 }
 
 /**
@@ -140,6 +142,7 @@ export class GlobeView {
   private resizer: ResizeObserver;
   private dots!: THREE.Points;
   world: GlobeTiles | null = null;
+  private roads: GlobeRoads | null = null;
 
   constructor(private host: HTMLElement, private o: GlobeOptions) {
     const coarse = COARSE();
@@ -166,6 +169,7 @@ export class GlobeView {
     const sphere = new THREE.SphereGeometry(1, 64, 32), mat = new THREE.ShaderMaterial({ uniforms, vertexShader: EARTH_VERT, fragmentShader: EARTH_FRAG });
     this.scene.add(new THREE.Mesh(sphere, mat));
     if (o.tiles) this.world = new GlobeTiles(this.scene, o.tiles.low, o.tiles.post, () => this.kick(), Math.min(4, this.renderer.capabilities.getMaxAnisotropy()));
+    if (o.tiles?.overviews) this.roads = new GlobeRoads(this.scene, o.tiles.overviews, o.tiles.post, () => this.kick());
     const big = !coarse && this.renderer.capabilities.maxTextureSize >= 4096;
     this.ready = new THREE.TextureLoader().loadAsync(big ? earth4096 : earth2048).then((t) => {
       if (this.dead) { t.dispose(); return; }
@@ -283,6 +287,7 @@ export class GlobeView {
     // (a dot is drawn a little towards the eye: from very low down that is behind it)
     this.dots.visible = alt > 0.1;
     this.world?.frame(this.camera, dir, alt, this.w, this.h, this.dpr);
+    this.roads?.frame(alt, this.h, this.w, this.dpr, FOV);
     this.renderer.render(this.scene, this.camera);
     this.stats.frames++;
     this.stats.calls = this.renderer.info.render.calls;
@@ -484,6 +489,7 @@ export class GlobeView {
     this.resizer.disconnect();
     for (const d of this.disposables) d.dispose();
     this.world?.dispose();
+    this.roads?.dispose();
     this.tex?.dispose();
     this.renderer.dispose();
     this.renderer.forceContextLoss();

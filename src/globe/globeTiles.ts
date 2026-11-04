@@ -5,10 +5,25 @@ import { GRASS_MEAN, LOOK, MUTE_GLSL } from '../render/toon';
 import { FOV } from './globeView';
 import { fromSphere, toSphere, type Vec3 } from './globeMath';
 
+type Uniforms = Record<string, { value: unknown }>;
+
 const EARTH_R = 6371008, ROUND_M = 40075016;
 /** How many tiles of the coarsest zoom always lie under the rest: the whole Earth, at once. */
 const BASE_Z = 1;
 const LAT_MAX = 85.05;
+
+/** GLSL: the map's final pass, for a colour on the globe (render/toon.ts). */
+export const GRADE_GLSL = /* glsl */ `
+  uniform vec3 uHazeColor; uniform vec2 uRes; uniform float uSat, uContrast, uBright, uHaze, uVignette;
+  vec3 graded(vec3 c) {
+    c = pow(max(c, vec3(0.0)), vec3(1.0 / 2.2));
+    float l = dot(c, vec3(0.299, 0.587, 0.114));
+    c = mix(vec3(l), c, uSat);
+    c = clamp((c - 0.5) * uContrast + 0.5 + uBright, 0.0, 1.0);
+    c = mix(c, uHazeColor, uHaze * 0.198);
+    return c * (1.0 - uVignette * smoothstep(0.3, 0.8, distance(gl_FragCoord.xy / uRes, vec2(0.5))));
+  }`;
+export const GRADE_UNIFORMS = (post: Uniforms): Uniforms => ({ uSat: post.uSat, uContrast: post.uContrast, uBright: post.uBright, uHaze: post.uHaze, uHazeColor: post.uHazeColor, uVignette: post.uVignette });
 
 const VERT = /* glsl */ `
   attribute vec2 aEarth; varying vec2 vUv; varying vec2 vEarth; varying float vFace;
@@ -20,9 +35,10 @@ const VERT = /* glsl */ `
   }`;
 // (the same sums as the map: its grass and water, its light and its final pass (render/toon.ts), so nothing changes at the handover)
 const FRAG = /* glsl */ `
-  uniform sampler2D tMap, tEarth; uniform vec3 uWater, uGrass, uToneTop, uHazeColor; uniform vec2 uRes;
-  uniform float uSat, uContrast, uBright, uHaze, uVignette, uRelief;
+  uniform sampler2D tMap, tEarth; uniform vec3 uWater, uGrass, uToneTop;
+  uniform float uRelief;
   ${MUTE_GLSL}
+  ${GRADE_GLSL}
   ${COVER_GLSL}
   varying vec2 vUv; varying vec2 vEarth; varying float vFace;
   void main() {
@@ -31,13 +47,7 @@ const FRAG = /* glsl */ `
     vec3 land = mix(uGrass, cover.rgb * uToneTop, cover.a);
     // (from high up, the lie of the land from the picture of the Earth: none of it by the time this is the map)
     if (uRelief > 0.0) land = mix(land, pow(texture2D(tEarth, vEarth).rgb, vec3(2.2)) * uToneTop, uRelief);
-    vec3 c = mute(mix(land, uWater * uToneTop, t.r));
-    c = pow(max(c, vec3(0.0)), vec3(1.0 / 2.2));
-    float l = dot(c, vec3(0.299, 0.587, 0.114));
-    c = mix(vec3(l), c, uSat);
-    c = clamp((c - 0.5) * uContrast + 0.5 + uBright, 0.0, 1.0);
-    c = mix(c, uHazeColor, uHaze * 0.198);
-    c *= 1.0 - uVignette * smoothstep(0.3, 0.8, distance(gl_FragCoord.xy / uRes, vec2(0.5)));
+    vec3 c = graded(mute(mix(land, uWater * uToneTop, t.r)));
     float rim = 1.0 - clamp(vFace, 0.0, 1.0), rim3 = rim * rim * rim;
     gl_FragColor = vec4(mix(c * (1.0 - 0.3 * rim3), vec3(0.45, 0.68, 0.98), rim3 * 0.55), 1.0);
   }`;
@@ -63,7 +73,6 @@ function patch(z: number, x: number, y: number): THREE.BufferGeometry {
 }
 
 interface Tile { key: string; z: number; x: number; y: number; mesh: THREE.Mesh | null; tex: THREE.Texture | null; going: boolean; dead: boolean; used: number }
-type Uniforms = Record<string, { value: unknown }>;
 
 /**
  * The same tiles as the map's, draped on the sphere: sharp at every height, in the map's colours. It has its own drawing context, so it
@@ -84,7 +93,7 @@ export class GlobeTiles {
   constructor(private scene: THREE.Scene, private low: LowRes, post: Uniforms, private kick: () => void, private anisotropy: number) {
     this.shared = {
       ...coverUniforms(), uToneTop: LOOK.uToneTop, uMute: LOOK.uMute,
-      uGrass: { value: GRASS_MEAN().multiply(LOOK.uToneTop.value) }, uSat: post.uSat, uContrast: post.uContrast, uBright: post.uBright, uHaze: post.uHaze, uHazeColor: post.uHazeColor, uVignette: post.uVignette,
+      uGrass: { value: GRASS_MEAN().multiply(LOOK.uToneTop.value) }, ...GRADE_UNIFORMS(post),
       uRes: { value: new THREE.Vector2(1, 1) }, uRelief: { value: 0 }, tEarth: { value: null },
     };
   }

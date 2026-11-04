@@ -16,6 +16,8 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
+import { clearOverview, hasOverview, overviewOf, writeOverview } from './overview';
+import { cell as planeCell } from '../src/world/plane';
 import { GROWTH_PULSE, MAP_HALF, ONLINE_GROWTH, SIM_DT, TICK_MS } from '../src/config';
 import { applyCommand } from '../src/online/commands';
 import { ROAD_TYPES } from '../src/net/roadTypes';
@@ -230,7 +232,24 @@ export function createWorldHost(o: HostOptions) {
     fs.writeFileSync(tmp, JSON.stringify({ save: toSave(world, 'region', sim.gameTime, sim.lineDays()), players: [...names], seen: [...seen] }));
     fs.renameSync(tmp, FILE);
     savedAt = Date.now();
+    refreshOverview();
   }
+
+  // ---- how this cell looks from far off (server/overview.ts): worked out as it saves, not more than every few minutes, and only if it has changed
+  const OVERVIEW_EVERY_MS = 3 * 60 * 1000;
+  let overviewOfWorld = '', overviewAt = -Infinity;
+  function refreshOverview(force = false): void {
+    if (!o.map.cell || frozen) return;
+    const now = Date.now(), key = `${world.net.version}/${world.buildings.size}`;
+    if (key === overviewOfWorld || (!force && now - overviewAt < OVERVIEW_EVERY_MS)) return;
+    overviewOfWorld = key;
+    overviewAt = now;
+    if (!world.net.segs.size && !world.buildings.size) { clearOverview(DATA); return; }
+    const t0 = performance.now(), levels = overviewOf(world.net, world.buildings.values(), planeCell(o.map.cell.row, o.map.cell.col)), ms = performance.now() - t0;
+    void writeOverview(DATA, levels).then((bytes) => console.log(`${o.map.id}: overview of ${world.net.segs.size} road pieces, ${Math.round(bytes / 1024)} KB on disk, ${Math.round(ms)} ms to work out`)).catch((e) => console.error('Could not write the overview.', e));
+  }
+  // (a world that has never had one, as soon as it is up)
+  setTimeout(() => { if (!hasOverview(DATA)) refreshOverview(true); }, 3000);
 
   let savedAt = 0;
   setInterval(() => { save(); backups.take('daily'); }, 24 * 3600 * 1000);
