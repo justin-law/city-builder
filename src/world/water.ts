@@ -351,7 +351,18 @@ export function refreshWater(b: { x0: number; x1: number; y0: number; y1: number
   const T = TILE * WATER_CELL, A = Math.ceil(N / TILE), c = (v: number) => Math.max(0, Math.min(A - 1, Math.floor((v + MAP_HALF) / T)));
   for (let ty = c(b.y0); ty <= c(b.y1); ty++) for (let tx = c(b.x0); tx <= c(b.x1); tx++) { natural?.forget(tx, ty); field?.forget(tx, ty); }
   lateStamps = true;
-  coarse = null;
+  // (the coarse copy too, but only there: the whole map's took most of a second)
+  if (coarse) {
+    const { f, n } = coarse, cc = (v: number) => Math.max(0, Math.min(n - 1, Math.round((v + MAP_HALF) / COARSE))), i0 = cc(b.x0), i1 = cc(b.x1), j0 = cc(b.y0), j1 = cc(b.y1), w = i1 - i0 + 1, h = j1 - j0 + 1;
+    const g = source.grid(-MAP_HALF + i0 * COARSE, -MAP_HALF + j0 * COARSE, COARSE, w, h);
+    for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) f[(j0 + j) * n + i0 + i] = g[j * w + i];
+    for (const s of stamps) {
+      const R = s.r + (s.fill ? 40 : 16);
+      if (s.x + R < b.x0 || s.x - R > b.x1 || s.y + R < b.y0 || s.y - R > b.y1) continue;
+      for (let j = Math.max(j0, cc(s.y - R)); j <= Math.min(j1, cc(s.y + R)); j++) for (let i = Math.max(i0, cc(s.x - R)); i <= Math.min(i1, cc(s.x + R)); i++) f[j * n + i] = pressed(s, Math.hypot(-MAP_HALF + i * COARSE - s.x, -MAP_HALF + j * COARSE - s.y), f[j * n + i]);
+    }
+    coarse = { f, n, version: terrainVersion + 1 };
+  }
   terrainVersion++;
 }
 

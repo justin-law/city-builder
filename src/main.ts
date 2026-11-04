@@ -26,7 +26,7 @@ import { SHADOW, shadowOf } from './render/shadows';
 import { Trees } from './render/trees';
 import { buildUrbanGround, UrbanGround } from './render/urban';
 import { WaterMesh } from './render/water';
-import { terrainStamps, terrainVersion } from './world/water';
+import { terrainStamps, terrainVersion, waterDepth } from './world/water';
 import { hillStamps, hillVersion, pressAll } from './world/hills';
 import { foliageVersion } from './world/foliage';
 import { HillMesh } from './render/hillMesh';
@@ -1310,4 +1310,4 @@ if (sharedWorld) {
 }
 if (landing && globe) void globe.land();
 
-Object.assign(window, { game: { world, view, terrainChanged, tools, cars, buses, trucks, water, waterMesh, hillMesh, drawPlots, drawZones, rebuilt, roads, lots, worker, hud, signals, trees, demolitions, constructions, minimap, daylight, streetlights, life, freight, globe: () => globe, plane: () => plane } });
+Object.assign(window, { game: { world, view, terrainChanged, tools, cars, buses, trucks, water, waterMesh, hillMesh, drawPlots, drawZones, rebuilt, roads, lots, worker, hud, signals, trees, demolitions, constructions, minimap, daylight, streetlights, life, freight, globe: () => globe, plane: () => plane, waterAt: waterDepth } });

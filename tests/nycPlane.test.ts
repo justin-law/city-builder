@@ -105,6 +105,25 @@ describe('moving New York to its cell of the plane', () => {
     expect(shore).toBeGreaterThan(5);
   }, 60000);
 
+  it('carries bridges, tunnels and heights over as they are, on both sides of a cut', () => {
+    const d = world();
+    const byNode = (n: number) => d.net.nodes.find((x) => x.id === n)!;
+    const across = d.net.segs.find((s) => byNode(s.a).x < 25000 && byNode(s.b).x > 25000)!;
+    across.bridge = 'beam' as typeof across.bridge;
+    const tunnel = d.net.segs.find((s) => s !== across)!;
+    tunnel.tunnel = true;
+    byNode(tunnel.b).level = -1;
+    const raised = d.net.segs.find((s) => s !== across && s !== tunnel && s.a !== tunnel.b && s.b !== tunnel.b && byNode(s.a).x < 20000);
+    if (raised) byNode(raised.b).level = 2;
+    const before = new Map(d.net.segs.map((s) => [s.id, s])), levels = new Map(d.net.nodes.map((n) => [n.id, n.level]));
+    const r = moveToPlane(d), out = r.out.get(cellId(cell(0, 1)))!;
+    for (const s of d.net.segs) { const was = before.get(s.id); if (was) { expect(s.tunnel).toBe(was.tunnel); expect(s.bridge).toBe(was.bridge); expect(s.lanes).toBe(was.lanes); expect(s.type).toBe(was.type); } }
+    for (const n of d.net.nodes) if (levels.has(n.id)) expect(n.level).toBe(levels.get(n.id));
+    // The road that was cut is a bridge on both sides of the border.
+    expect(d.net.segs.filter((s) => s.bridge).length).toBeGreaterThan(0);
+    expect(out.segs.filter((s) => s.bridge).length).toBeGreaterThan(0);
+  });
+
   it('has a record for a new New York', () => {
     const m = planeRecord();
     expect(m.water).toBe('nyc-plane');

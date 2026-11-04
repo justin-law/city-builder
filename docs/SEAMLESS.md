@@ -1,0 +1,47 @@
+# One world, no cities
+
+The world is one surface: zoom from a street to the globe, pan anywhere, build where you stop, and cross from one square of the map
+to the next with no city list and no reload. This is a first proof, run locally. Nothing here is deployed. Pictures of it working
+are in `docs/seamless/`.
+
+## The pieces
+
+- **The plane** (`src/world/plane.ts`). The Earth on the Web Mercator plane, in 607 equal columns round it, and rows of the same
+  height, New York's middle in the middle of row 0, column 0. A cell's game metres are (plane point - its middle) * k, where k is the
+  cosine of its row's latitude. A row shares one k, so east-west borders match exactly; rows differ by about 0.7%, and a
+  point on a border still comes to the same plane point from both sides. A cell's side is 50 km at New York, 41 km at London, 66 km at the
+  equator: that is what Mercator does, and how every window overlaps at most four cells.
+- **New York on the plane** (`src/world/nycPlane.ts`, `server/planeMigration.ts`). Each point goes to its true place on Earth and then
+  to the cell's frame. It runs once on a server's first start, after the live bridges step, and can be stopped at any moment.
+  Roads, heights, bridges and tunnels keep every field but where they are.
+- **Cells on demand** (`server/cells.ts`). Untouched (nothing stored), surveyed (water made and saved, in `DATA_DIR/cells/<id>`) or built (a
+  shard in the registry). A cell is surveyed when a browser's view comes within 2.5 km of it, one at a time and only while
+  someone still looks; the first edit in it builds it. What is surveyed and not built is capped at 50 MB, oldest looked at first to go.
+  At most six cells are awake: past that, the one looked at longest ago with nobody in it sleeps.
+- **The window** (`src/online/planeConnection.ts`, `windowWater.ts`). The browser still has one world on one flat map. Underneath, it is a
+  window on the plane, overlapping up to four cells. `PlaneConnection` speaks the messages of one server to the rest of the game, and
+  holds a socket per built cell and one more, the world line (`?world`), to the front. A thing's number is `local + slot * 2^26`.
+- **Moving on.** More than 10 km from the window's middle, it moves to the nearest point of a lattice 5,120 m apart in the window's
+  own metres. That is a whole number of every grid the browser keeps (512 m scenery chunks, 512 m water and hill tiles, 64 m coarse
+  water, 8 m trees), so along a row it is an exact shift: tiles and meshes stay and are renumbered (`TiledField.shift`, `ChunkLayer.shift`,
+  `WaterMesh.shift`). Signs, street lights, people, trees and hills are carried along as they are, and made again once the camera has
+  stopped for a moment (`settleScenery` in `main.ts`). Crossing into another row is a whole new map: the old way, and slower.
+- **Edits** (`src/online/windowEdit.ts`, `front.ts`). The browser sends them in window metres; the front cuts them up by cell on the
+  plane. Every world tries its piece (`prepare`), then all commit or all take it back. Undo takes back every piece, and energy is
+  paid once. Each half's end on the border is marked (`RNode.border`), and in the browser the two become one junction.
+- **Traffic at a border** (`src/world/gates.ts`). Each cell's simulation is its own, so a border end is a place people come from and go to,
+  and vanish at as if into a garage. It is not the same car on the other side. A road running on into empty land ends somewhere,
+  and that end is a place to go too, so a new road has cars from the start.
+- **One zoom** (`globeScreen.ts`, `globeView.ts`). Zooming out past the widest view fades to the globe at the same place and heading. Zooming
+  all the way in on any point comes down there, with no reload.
+
+## What it does not do yet
+
+- A line, a blueprint or a connection stays on one side of a border, and says so. A road that crosses the same border twice in one
+  stroke has to be drawn in two.
+- A highway has no gate: traffic doesn't come and go at its border end.
+- New York's coast is hand-drawn and its neighbours' are OpenStreetMap, so the shore has a step at New York's border.
+- Roads only reach 2.5 km past the view into a built cell before its socket opens, so far neighbours pop in as the view reaches them.
+- The first arrival in a surveyed cell works its water out on the main thread (about 0.2 s on a desktop).
+- Hills at the far edges of the window, and trees, are made again when the camera stops, not while it moves.
+- Single-player New York, and any world with no `cell` in its map, carry on as they were.
