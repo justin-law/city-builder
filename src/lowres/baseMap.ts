@@ -4,7 +4,7 @@ import { GRASS_GLSL, GRASS_UNIFORMS, LOOK, MUTE_GLSL } from '../render/toon';
 import type { PlaneWindow } from '../world/plane';
 import { ROUND } from '../world/plane';
 import { COVER_GLSL, coverUniforms } from './colours';
-import { tileSide, tilesAt, tilesOver, TILE_PX, type LowRes } from './lowRes';
+import { furthestFirst, MAX_TEXTURES, MOST_IN_VIEW, tileSide, tilesAt, tilesOver, TILE_PX, worldU, worldV, type LowRes } from './lowRes';
 
 /** How long the zoom has to stay at a level before its tiles are fetched (zooming through them, the coarser ones will do). */
 const SETTLE_MS = 180;
@@ -18,7 +18,6 @@ const RETRY_MS = 20000;
  * The low-resolution world on the map: wherever the detailed water of a cell isn't, the tiles' water and woods lie on the grass, in the game's
  * own colours and through its own final pass. So however far out the map zooms, and over land nobody has surveyed, you can see where you are.
  */
-const MAX_TILES = 96;
 /** Cells of detailed water to leave a hole for (a window overlaps at most four). */
 const HOLES = 4;
 
@@ -87,8 +86,11 @@ export class BaseMap {
     this.clock++;
     let changed = false;
     // A painted pixel to about a screen pixel (two on a sharp screen is more than these tiles have in them).
-    const planePerPx = (mpp / w.k) / pixelsHigh, z = Math.max(1, Math.min(Z_MAX, Math.ceil(Math.log2(ROUND / (TILE_PX * planePerPx)))));
+    const planePerPx = (mpp / w.k) / pixelsHigh;
+    let z = Math.max(1, Math.min(Z_MAX, Math.ceil(Math.log2(ROUND / (TILE_PX * planePerPx)))));
     const x0 = w.x + view.x0 / w.k, x1 = w.x + view.x1 / w.k, y0 = w.y + view.y0 / w.k, y1 = w.y + view.y1 / w.k;
+    let wanted = tilesOver(x0, y0, x1, y1, z);
+    while (wanted.length > MOST_IN_VIEW && z > 1) wanted = tilesOver(x0, y0, x1, y1, --z);
     const shown = new Set<Tile>();
     this.missing = 0;
     // (all of the view has detailed water: nothing of this shows, and nothing need be fetched)
@@ -104,7 +106,7 @@ export class BaseMap {
         if (t.mesh) this.showAt(t, q.col, shown); else if (!t.going && !t.dead && this.going < 6) this.fetch(t);
       }
     }
-    for (const q of covered ? [] : tilesOver(x0, y0, x1, y1, z).slice(0, 64)) {
+    for (const q of covered ? [] : wanted) {
       const t = this.get(z, q.x, q.y);
       t.used = this.clock;
       if (t.mesh) { this.showAt(t, q.col, shown); continue; }
@@ -121,7 +123,8 @@ export class BaseMap {
     // Lower zooms underneath higher ones, so a tile coming in covers its stand-in cleanly.
     for (const t of shown) if (t.mesh) t.mesh.renderOrder = -1.5 + t.z * 0.001;
     if (this.fresh) { this.fresh = false; changed = true; }
-    if (this.tiles.size > MAX_TILES) this.trim();
+    this.trim(worldU((x0 + x1) / 2), worldV((y0 + y1) / 2));
+    this.peak = Math.max(this.peak, this.held);
     return changed;
   }
   private fresh = false;
@@ -173,15 +176,18 @@ export class BaseMap {
     });
   }
 
-  private trim(): void {
-    const list = [...this.tiles.values()].filter((t) => t.used < this.clock).sort((a, b) => a.used - b.used);
-    for (const t of list.slice(0, this.tiles.size - MAX_TILES)) {
+  private trim(u: number, v: number): void {
+    for (const t of furthestFirst(this.tiles.values(), this.clock, MAX_TEXTURES, u, v)) {
       if (t.mesh) { this.group.remove(t.mesh); (t.mesh.material as THREE.Material).dispose(); }
       t.tex?.dispose();
       this.tiles.delete(t.key);
     }
+    // (asked for once, gone from the view, and never come: no need to remember those)
+    for (const t of this.tiles.values()) if (!t.tex && !t.going && t.used < this.clock - 600) this.tiles.delete(t.key);
   }
 
+  /** The most there have been, once each frame's trim is done (a texture only reaches the graphics card when it is drawn, after that). */
+  peak = 0;
   /** How many tiles are on the graphics card. */
   get held(): number { let n = 0; for (const t of this.tiles.values()) if (t.tex) n++; return n; }
 }

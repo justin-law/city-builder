@@ -16,10 +16,11 @@ export const TILE_PX = 512;
 const CELL_PX = 2048;
 /** The zoom of the tiles a cell's water is painted from: tiles of 39 km of plane, with the shores in about 10 m steps. */
 const CELL_Z = 10;
-const KEEP_CELLS = 8, KEEP_PICTURES = 64;
 
 /** The attribution the tiles ask for: shown wherever they are. */
 export const ATTRIBUTION = 'OpenFreeMap © OpenMapTiles Data from OpenStreetMap';
+
+const KEEP_CELLS = 8;
 
 /**
  * The low-resolution world under everything: one worker and what has come back from it. It is what the map shows beyond its detailed cells,
@@ -61,7 +62,7 @@ export class LowRes {
       this.send({ t: 'tile', id, z, x, y, size: TILE_PX });
     });
     this.pictures.set(key, p);
-    if (this.pictures.size > KEEP_PICTURES) this.pictures.delete(this.pictures.keys().next().value as string);
+    if (this.pictures.size > MAX_TEXTURES) this.pictures.delete(this.pictures.keys().next().value as string);
     return p;
   }
 
@@ -84,6 +85,23 @@ export class LowRes {
     if (this.cells.size > KEEP_CELLS) this.cells.delete(this.cells.keys().next().value as string);
     return p;
   }
+}
+
+/** The most tile textures one drawing context holds: each is about 1.4 MB of graphics memory with its mipmaps, so about 64 MB. */
+export const MAX_TEXTURES = 48;
+/** The most tiles a view may want of one zoom: past that it takes the next zoom out, so what is on screen always fits. */
+export const MOST_IN_VIEW = 40;
+
+/**
+ * Which tiles to give back to come down to `keep` textures: only those not drawn this frame, the furthest from the middle of the view first
+ * (u, v: as fractions of the world, going the short way round the Earth).
+ */
+export function furthestFirst<T extends { z: number; x: number; y: number; used: number; tex: unknown }>(tiles: Iterable<T>, clock: number, keep: number, u: number, v: number): T[] {
+  const held = [...tiles].filter((t) => t.tex), away = (t: T) => {
+    const n = tilesAt(t.z), dx = Math.abs((t.x + 0.5) / n - u);
+    return Math.hypot(Math.min(dx, 1 - dx), (t.y + 0.5) / n - v);
+  };
+  return held.filter((t) => t.used < clock).sort((a, b) => away(b) - away(a)).slice(0, Math.max(0, held.length - keep));
 }
 
 /** Which tiles a box of the plane lies on, at a zoom, with columns round the Earth. */

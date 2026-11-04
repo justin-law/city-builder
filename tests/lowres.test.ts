@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { tilesOver, tileSide, worldU, worldV } from '../src/lowres/lowRes';
+import { furthestFirst, tilesOver, tileSide, worldU, worldV } from '../src/lowres/lowRes';
 import { depthOf, maskWater } from '../src/lowres/lowWater';
 import { decodeTile } from '../src/lowres/mvt';
 import { merc, ROUND } from '../src/world/plane';
@@ -47,6 +47,24 @@ describe('tiles over the plane', () => {
     expect(n.map((t) => [t.x, t.y]).sort()).toEqual([[7, 7], [7, 8], [8, 7], [8, 8]]);
     const round = tilesOver(ROUND / 2 - 100, -10, ROUND / 2 + 100, 10, 1);
     expect(new Set(round.map((t) => t.x))).toEqual(new Set([1, 0]));
+  });
+});
+
+describe('giving back tile textures', () => {
+  const tile = (x: number, used: number, tex: unknown = {}) => ({ z: 4, x, y: 8, used, tex });
+  it('gives back the furthest of those not drawn this frame, and no more than it must', () => {
+    const list = [tile(8, 5), tile(9, 4), tile(12, 4), tile(10, 4)];
+    expect(furthestFirst(list, 5, 2, 8.5 / 16, 8.5 / 16).map((t) => t.x)).toEqual([12, 10]);
+    expect(furthestFirst(list, 5, 4, 8.5 / 16, 8.5 / 16)).toEqual([]);
+  });
+  it('never gives back one being drawn, even over the limit', () => {
+    expect(furthestFirst([tile(8, 5), tile(12, 5)], 5, 1, 0.5, 0.5)).toEqual([]);
+  });
+  it('measures the short way round the Earth', () => {
+    expect(furthestFirst([tile(15, 1), tile(4, 1)], 5, 1, 0.5 / 16, 8.5 / 16).map((t) => t.x)).toEqual([4]);
+  });
+  it('leaves out tiles with no texture yet', () => {
+    expect(furthestFirst([tile(12, 1, null), tile(8, 1)], 5, 1, 0.5, 0.5)).toEqual([]);
   });
 });
 

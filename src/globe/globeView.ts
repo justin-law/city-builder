@@ -122,7 +122,7 @@ export class GlobeView {
   private spin = { lat: 0, lon: 0, at: 0 };
   private resizer: ResizeObserver;
   private dots!: THREE.Points;
-  private world: GlobeTiles | null = null;
+  world: GlobeTiles | null = null;
 
   constructor(private host: HTMLElement, private o: GlobeOptions) {
     const coarse = COARSE();

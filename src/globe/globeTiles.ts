@@ -1,15 +1,13 @@
 import * as THREE from 'three';
 import { COVER_GLSL, coverUniforms } from '../lowres/colours';
-import { tilesAt, TILE_PX, type LowRes } from '../lowres/lowRes';
+import { furthestFirst, MAX_TEXTURES, MOST_IN_VIEW, tilesAt, TILE_PX, type LowRes } from '../lowres/lowRes';
 import { GRASS_MEAN, LOOK, MUTE_GLSL } from '../render/toon';
 import { FOV } from './globeView';
 import { fromSphere, toSphere, type Vec3 } from './globeMath';
 
 const EARTH_R = 6371008, ROUND_M = 40075016;
-/** Tiles drawn at once, and kept. */
-const MOST = 48, KEEP = 128;
 /** How many tiles of the coarsest zoom always lie under the rest: the whole Earth, at once. */
-const BASE_Z = 2;
+const BASE_Z = 1;
 const LAT_MAX = 85.05;
 
 const VERT = /* glsl */ `
@@ -78,6 +76,8 @@ export class GlobeTiles {
   private shared: Uniforms;
   /** Tiles wanted in the last frame that haven't come. */
   missing = 0;
+  /** How many textures this context holds. */
+  get held(): number { let n = 0; for (const t of this.tiles.values()) if (t.tex) n++; return n; }
   private v = new THREE.Vector3();
   private dir = new THREE.Vector3();
 
@@ -132,11 +132,13 @@ export class GlobeTiles {
       const s = -dirDot - Math.sqrt(disc), p: Vec3 = [o.x + this.dir.x * s, o.y + this.dir.y * s, o.z + this.dir.z * s], g = fromSphere(p);
       if (Math.abs(g.lat) > LAT_MAX) continue;
       const x = Math.floor(((g.lon + 180) / 360) * n), y = Math.floor(((1 - Math.log(Math.tan(Math.PI / 4 + (g.lat * Math.PI) / 360)) / Math.PI) / 2) * n);
-      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+      // (the samples are closer than a tile is wide, except near the rim, where low zooms show)
+      const by = z <= 4 ? 1 : 0;
+      for (let dy = -by; dy <= by; dy++) for (let dx = -by; dx <= by; dx++) {
         const yy = y + dy;
         if (yy >= 0 && yy < n) out.add(yy * n + ((x + dx + n) % n));
       }
-      if (out.size > MOST) return null;
+      if (out.size > MOST_IN_VIEW) return null;
     }
     return out;
   }
@@ -173,10 +175,8 @@ export class GlobeTiles {
       }
     }
     for (const t of this.tiles.values()) if (t.mesh) t.mesh.visible = shown.has(t);
-    if (this.tiles.size > KEEP) {
-      const old = [...this.tiles.values()].filter((t) => t.used < this.clock && !t.going).sort((a, b) => a.used - b.used);
-      for (const t of old.slice(0, this.tiles.size - KEEP)) this.drop(t);
-    }
+    const u = (fromSphere(dir).lon + 180) / 360, v = (1 - Math.log(Math.tan(Math.PI / 4 + (Math.max(-LAT_MAX, Math.min(LAT_MAX, lat)) * Math.PI) / 360)) / Math.PI) / 2;
+    for (const t of furthestFirst(this.tiles.values(), this.clock, MAX_TEXTURES, u, v)) this.drop(t);
   }
 
   private drop(t: Tile): void {
