@@ -621,6 +621,7 @@ body.street #game canvas:active { cursor: grabbing; }
 #sw .sw-ppin:hover span, #sw .sw-ppin:focus-visible span, #sw .sw-ppin.on span { border-color: var(--sw-blue); }
 #sw .sw-photo .sw-pview { position: relative; width: 100%; margin: 12px 0 0; border-radius: 12px; overflow: hidden; background: #1f2733; max-height: 46dvh; }
 #sw .sw-photo .sw-pview img { display: block; width: 100%; height: 100%; object-fit: contain; background: #1f2733; }
+#sw .sw-photo .sw-pview img[data-p="full"] { cursor: zoom-in; }
 #sw .sw-pstep { position: absolute; top: 50%; left: 8px; width: 40px; height: 40px; margin-top: -20px; border: 0; border-radius: 50%; background: rgba(255, 255, 255, 0.92); box-shadow: var(--sw-shadow); font-size: 26px; line-height: 1; color: var(--sw-ink); }
 #sw .sw-pstep.next { left: auto; right: 8px; }
 #sw .sw-pstep:disabled { opacity: 0; pointer-events: none; }
@@ -640,11 +641,20 @@ body.street #game canvas:active { cursor: grabbing; }
 }
 /* A photo in the street: its card and the "then" photo stay, over the picture; the rest of the map's interface goes. */
 body.street > #sw:not(#game):not(#street):not(#toast) { display: block !important; }
-body.street #sw > :not(.sw-photo):not(.sw-pthen) { display: none !important; }
+body.street #sw > :not(.sw-photo):not(.sw-pthen):not(.sw-pfull) { display: none !important; }
 body.street #sw .sw-photo { z-index: 45; }
 body.street #sw .sw-pthen { z-index: 41; }
 #street .st-cam { position: fixed; z-index: 40; top: calc(64px + env(safe-area-inset-top)); right: var(--st-r); width: 44px; height: 44px; border: 0; border-radius: 50%; background: rgba(255, 255, 255, 0.92); color: #1f2733; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3); display: flex; align-items: center; justify-content: center; }
 #street .st-cam svg { width: 24px; height: 24px; }
+
+/* A photo full screen (tap the picture in its card): over everything, tap anywhere or × to close. */
+#sw .sw-pfull { position: fixed; inset: 0; z-index: 70; display: flex; align-items: center; justify-content: center; padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); background: rgba(10, 12, 16, 0.94); cursor: zoom-out; animation: sw-fade 0.15s ease-out; touch-action: manipulation; }
+#sw .sw-pfull img { display: block; max-width: 100%; max-height: 100%; width: auto; height: auto; object-fit: contain; user-select: none; -webkit-user-drag: none; }
+#sw .sw-pfull .sw-pfx { position: absolute; top: calc(12px + env(safe-area-inset-top)); right: calc(12px + env(safe-area-inset-right)); width: 44px; height: 44px; padding: 0; border: 0; border-radius: 50%; background: rgba(255, 255, 255, 0.16); color: #fff; font: 28px/44px system-ui, sans-serif; text-align: center; }
+#sw .sw-pfull .sw-pfx:hover { background: rgba(255, 255, 255, 0.28); }
+#sw .sw-pfull .sw-pstep { left: calc(12px + env(safe-area-inset-left)); width: 48px; height: 48px; margin-top: -24px; }
+#sw .sw-pfull .sw-pstep.next { left: auto; right: calc(12px + env(safe-area-inset-right)); }
+#sw .sw-pfull .sw-pfn { position: absolute; left: 50%; bottom: calc(16px + env(safe-area-inset-bottom)); transform: translateX(-50%); padding: 4px 12px; border-radius: 14px; background: rgba(0, 0, 0, 0.5); color: #fff; font-size: 13px; pointer-events: none; }
 
 /* Zoomed out past where the build tools work (input/buildZoom.ts): the Build button and menu step aside for a word on zooming in. */
 #sw .sw-far { display: none; }

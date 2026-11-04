@@ -8,7 +8,8 @@ import type { View } from '../render/view';
  * (or of the street, in Street View), and once posted it is pinned where it was taken, for everyone. The layer
  * starts off; with it on (Layers, or the ☰ menu), each photo is a round picture pin; pins close together on screen stand as
  * one with a count. Tapping one opens it: who took it and when, and "Go to this view", which puts the camera
- * back where it was, with the photo kept small in a corner so then and now can be compared.
+ * back where it was, with the photo kept small in a corner so then and now can be compared. Tapping the picture in
+ * the card shows it full screen (tap anywhere, ×, or Esc to close; ‹ › and the arrow keys step through a pin's photos).
  */
 
 export interface PhotoDeps {
@@ -55,6 +56,8 @@ export class PhotoLayer {
   private photos = new Map<string, PhotoMeta>();
   private layer = document.createElement('div');
   private sheet = document.createElement('div');
+  /** The photo full screen, over everything (tap the picture in the card). */
+  private full = document.createElement('div');
   /** The photo kept small in a corner after "Go to this view". */
   private then = document.createElement('button');
   private pins = new Map<string, HTMLButtonElement>();
@@ -74,9 +77,13 @@ export class PhotoLayer {
     this.layer.className = 'sw-pins sw-ppins hidden';
     this.sheet.className = 'sw-card sw-photo hidden';
     this.sheet.setAttribute('role', 'dialog');
+    this.full.className = 'sw-pfull hidden';
+    this.full.setAttribute('role', 'dialog');
+    this.full.setAttribute('aria-modal', 'true');
+    this.full.setAttribute('aria-label', 'Photo, full screen');
     this.then.type = 'button';
     this.then.className = 'sw-pthen hidden';
-    root.append(this.layer, this.sheet, this.then);
+    root.append(this.layer, this.sheet, this.then, this.full);
     try { this.on = localStorage.getItem(STORE) === 'on'; } catch { /* storage off */ }
     try { this.wanted = new URLSearchParams(location.search).get('photo'); } catch { /* no address */ }
     this.layer.addEventListener('click', (e) => {
@@ -85,6 +92,12 @@ export class PhotoLayer {
       if (ids) this.show(ids, 0);
     });
     this.sheet.addEventListener('click', (e) => this.sheetClick(e));
+    this.full.addEventListener('click', (e) => {
+      const b = (e.target as HTMLElement).closest<HTMLElement>('[data-f]');
+      if (b?.dataset.f === 'prev') this.step(-1);
+      else if (b?.dataset.f === 'next') this.step(1);
+      else this.closeFull(); // (the × or anywhere else, the picture too)
+    });
     this.then.addEventListener('click', (e) => {
       const id = this.then.dataset.id;
       if ((e.target as HTMLElement).closest('[data-x]')) { this.then.classList.add('hidden'); return; }
@@ -92,7 +105,7 @@ export class PhotoLayer {
     });
     window.addEventListener('keydown', (e) => {
       if (this.sheet.classList.contains('hidden') || (e.target as HTMLElement)?.closest?.('input, textarea')) return;
-      if (e.key === 'Escape') this.close();
+      if (e.key === 'Escape') { if (this.isFull) this.closeFull(); else this.close(); }
       else if (this.open && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) this.step(e.key === 'ArrowLeft' ? -1 : 1);
       else return;
       e.preventDefault();
@@ -119,6 +132,10 @@ export class PhotoLayer {
 
   get count(): number {
     return this.photos.size;
+  }
+
+  get isFull(): boolean {
+    return !this.full.classList.contains('hidden');
   }
 
   get isOpen(): boolean {
@@ -206,7 +223,7 @@ export class PhotoLayer {
       <h3>${p.caption ? esc(p.caption) : 'Photo'}</h3>
       <p class="sw-by">Taken by ${mine ? 'you' : `<b>${esc(p.name)}</b>`} · ${esc(when(p.at))}${n > 1 ? ` · ${k + 1} of ${n} here` : ''}</p>
       <div class="sw-pview" style="aspect-ratio:${ratio}">
-        <img src="${photoUrl(p.id)}" alt="${esc(p.caption ?? `Photo by ${p.name}`)}">
+        <img src="${photoUrl(p.id)}" alt="${esc(p.caption ?? `Photo by ${p.name}`)}" data-p="full" title="Full screen">
         ${n > 1 ? `<button type="button" class="sw-pstep" data-p="prev" aria-label="Newer photo" title="Newer (←)"${k === 0 ? ' disabled' : ''}>‹</button><button type="button" class="sw-pstep next" data-p="next" aria-label="Older photo" title="Older (→)"${k === n - 1 ? ' disabled' : ''}>›</button>` : ''}
       </div>
       <div class="sw-acts">
@@ -216,6 +233,24 @@ export class PhotoLayer {
       </div>`;
     this.sheet.classList.remove('hidden');
     document.getElementById('sw')?.classList.add('card-open');
+    if (this.isFull) this.fullscreen();
+  }
+
+  /** Show the card's picture full screen (the open photo, or the one just taken), with ‹ › for a pin's others. */
+  private fullscreen(): void {
+    const img = this.sheet.querySelector<HTMLImageElement>('.sw-pview img');
+    if (!img) return;
+    const o = this.open, n = o ? o.ids.length : 1, k = o ? o.k : 0;
+    this.full.innerHTML = `<img src="${img.src}" alt="${esc(img.alt)}">
+      <button type="button" class="sw-pfx" data-f="close" title="Close (Esc)" aria-label="Close full screen">×</button>
+      ${n > 1 ? `<button type="button" class="sw-pstep" data-f="prev" aria-label="Newer photo" title="Newer (←)"${k === 0 ? ' disabled' : ''}>‹</button><button type="button" class="sw-pstep next" data-f="next" aria-label="Older photo" title="Older (→)"${k === n - 1 ? ' disabled' : ''}>›</button><span class="sw-pfn">${k + 1} of ${n}</span>` : ''}`;
+    this.full.classList.remove('hidden');
+    this.full.querySelector<HTMLElement>('[data-f="close"]')?.focus({ preventScroll: true });
+  }
+
+  private closeFull(): void {
+    this.full.classList.add('hidden');
+    this.full.innerHTML = '';
   }
 
   private step(by: number): void {
@@ -226,6 +261,7 @@ export class PhotoLayer {
   }
 
   close(): void {
+    this.closeFull();
     this.open = null;
     this.dropDraft();
     this.sheet.classList.add('hidden');
@@ -252,6 +288,7 @@ export class PhotoLayer {
     const p = this.open ? this.photos.get(this.open.ids[this.open.k]) : undefined;
     switch (b.dataset.p) {
       case 'close': this.close(); break;
+      case 'full': this.fullscreen(); break;
       case 'prev': this.step(-1); break;
       case 'next': this.step(1); break;
       case 'go': {
@@ -318,7 +355,7 @@ export class PhotoLayer {
     this.sheet.innerHTML = `<div class="sw-grab"></div>
       <button type="button" class="sw-x" data-p="close" title="Close (Esc)" aria-label="Close">×</button>
       <h3>New photo</h3>
-      <div class="sw-pview" style="aspect-ratio:${c.width} / ${c.height}"><img src="${this.draft.url}" alt="The photo just taken"></div>
+      <div class="sw-pview" style="aspect-ratio:${c.width} / ${c.height}"><img src="${this.draft.url}" alt="The photo just taken" data-p="full" title="Full screen"></div>
       <form class="sw-renameform sw-pform"><div><input name="caption" maxlength="${PHOTOS.captionMax}" placeholder="Add a caption (optional)" autocomplete="off" enterkeyhint="done" aria-label="Caption"></div></form>
       <div class="sw-acts">
         <button type="button" data-p="post" class="sw-pprimary">${ICON.pin}Pin it on the map</button>
@@ -326,7 +363,7 @@ export class PhotoLayer {
       </div>
       <p class="sw-pnote">Everyone sees the photos you pin, where you took them, on the Photos layer. You can take yours down later.</p>`;
     const input = this.sheet.querySelector<HTMLInputElement>('input')!;
-    input.addEventListener('keydown', (ev) => { ev.stopPropagation(); if (ev.key === 'Escape') this.close(); });
+    input.addEventListener('keydown', (ev) => { ev.stopPropagation(); if (ev.key === 'Escape') { if (this.isFull) this.closeFull(); else this.close(); } });
     this.sheet.querySelector('form')!.addEventListener('submit', (ev) => { ev.preventDefault(); this.post(); });
     this.sheet.classList.remove('hidden');
     document.getElementById('sw')?.classList.add('card-open');
@@ -370,5 +407,6 @@ export class PhotoLayer {
     this.layer.remove();
     this.sheet.remove();
     this.then.remove();
+    this.full.remove();
   }
 }
