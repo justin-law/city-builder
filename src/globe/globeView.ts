@@ -5,7 +5,7 @@ import earth2048 from './earth-2048.jpg';
 import earth4096 from './earth-4096.jpg';
 import type { LowRes } from '../lowres/lowRes';
 import { GlobeTiles } from './globeTiles';
-import { altForHalfHeight, DOT_PX, fitAlt, flyMs, flyPose, fromSphere, onNearSide, pickTarget, radPerPixel, toSphere, type Pose, type Target, type Vec3 } from './globeMath';
+import { screenToGround, screenUp, altForHalfHeight, DOT_PX, fitAlt, flyMs, flyPose, fromSphere, onNearSide, pickTarget, radPerPixel, toSphere, type Pose, type Target, type Vec3 } from './globeMath';
 
 export const FOV = 40;
 /** The lowest the player can take the camera, in Earth radii (the picture is too soft below this). */
@@ -266,9 +266,8 @@ export class GlobeView {
     this.camera.near = Math.max(0.001, alt * 0.5);
     this.camera.updateProjectionMatrix();
     // North up, turned by the heading: the street's way up, as it hands over.
-    const nx = -dir[1] * dir[0], ny = 1 - dir[1] * dir[1], nz = -dir[1] * dir[2], nl = Math.hypot(nx, ny, nz) || 1, ex = dir[2], ez = -dir[0], el = Math.hypot(ex, ez) || 1;
-    const co = Math.cos(this.heading) / nl, si = Math.sin(this.heading) / el;
-    this.camera.up.set(nx * co + ex * si, ny * co, nz * co + ez * si);
+    const up = screenUp(dir, this.heading);
+    this.camera.up.set(up[0], up[1], up[2]);
     this.camera.lookAt(0, 0, 0);
     this.camera.updateMatrixWorld();
     // (a dot is drawn a little towards the eye: from very low down that is behind it)
@@ -346,9 +345,9 @@ export class GlobeView {
     const k = radPerPixel(this.pose.alt, FOV, this.h), dt = Math.max(4, now - (this.spin.at || now - 16));
     // (dragging right brings what is west of the middle towards it; dragging down, what is north)
     // (and the screen's up may not be north)
-    const co = Math.cos(this.heading), si = Math.sin(this.heading), dLat = (dy * co - dx * si) * k, dLon = (-dx * co - dy * si) * k;
-    this.turn(dLat, dLon);
-    this.spin = { lat: dLat / dt, lon: dLon / dt, at: now };
+    const g = screenToGround(-dx, -dy, k, this.heading);
+    this.turn(g.north, g.east);
+    this.spin = { lat: g.north / dt, lon: g.east / dt, at: now };
     this.kick();
   };
   private onUp = (e: PointerEvent) => {
@@ -374,8 +373,8 @@ export class GlobeView {
     const low = this.o.landAt ?? MIN_ALT, alt = Math.max(low, Math.min(this.overview * 1.5, this.pose.alt * factor));
     // In towards where the pointer is: the ground under it stays under it.
     if (this.o.onLand && factor < 1) {
-      const k = radPerPixel(this.pose.alt, FOV, this.h), f = 1 - alt / this.pose.alt, dx = sx - this.w / 2, dy = sy - this.h / 2, co = Math.cos(this.heading), si = Math.sin(this.heading);
-      this.turn((-dy * co + dx * si) * k * f, (dx * co + dy * si) * k * f);
+      const k = radPerPixel(this.pose.alt, FOV, this.h), f = 1 - alt / this.pose.alt, g = screenToGround(sx - this.w / 2, sy - this.h / 2, k * f, this.heading);
+      this.turn(g.north, g.east);
     }
     this.pose = { dir: this.pose.dir, alt };
     this.kick();

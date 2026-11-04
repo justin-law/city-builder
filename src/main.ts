@@ -1000,7 +1000,7 @@ const globeHooks = (): GlobeHooks => ({
   api: apiOf(serverUrl(params)),
   ...(plane ? {
     // (the window's scale may have been left behind, far out: this is the scale on the ground under the camera)
-    facing: () => { const pl = plane!, lat = pl.latLon(view.target).lat; return { heading: view.yaw, halfHeight: (view.zoom * Math.cos((lat * Math.PI) / 180)) / pl.window.k }; },
+    facing: () => { const pl = plane!, lat = pl.latLon(view.target).lat; return { heading: -view.yaw, halfHeight: (view.zoom * Math.cos((lat * Math.PI) / 180)) / pl.window.k }; },
     handover: PLANE_FURTHEST,
     tiles: lowRes ? { low: lowRes, post: view.post.uniforms } : undefined,
     drawn: async () => { const t0 = performance.now(); while (performance.now() - t0 < 700 && baseMap?.missing) await new Promise((r) => requestAnimationFrame(r)); },

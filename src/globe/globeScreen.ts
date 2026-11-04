@@ -74,9 +74,9 @@ export class GlobeScreen {
     return this.view;
   }
 
-  /** "Pick a city", or why there is nothing to pick. */
+  /** Why there is nothing to pick, if there isn't. */
   private prompt(list: CityList): void {
-    if (!list.problem) { this.host!.classList.add('hint'); return; }
+    if (!list.problem) return;
     const note = document.createElement('div');
     note.className = 'gl-note';
     note.textContent = list.problem;
@@ -114,7 +114,6 @@ export class GlobeScreen {
     });
     if (!city) { this.destroy(); return null; }
     this.pick = null;
-    this.host!.classList.remove('hint');
     view.locked = true;
     await view.flyTo(city.at, HOVER);
     this.underBoot();
@@ -193,9 +192,10 @@ export class GlobeScreen {
     const close = document.createElement('button');
     close.type = 'button';
     close.className = 'gl-back';
-    close.textContent = '‹ Back to the city';
+    close.textContent = this.hooks.land ? '‹ Back to the map' : '‹ Back to the city';
     host.appendChild(close);
-    this.prompt(list);
+    // (on the plane nothing need be picked: anywhere can be zoomed into)
+    if (!this.hooks.land) this.prompt(list);
     this.busy = false;
 
     const leave = async (to: LatLon) => {
@@ -204,7 +204,6 @@ export class GlobeScreen {
       view.locked = true;
       close.remove();
       host.querySelector('.gl-note')?.remove();
-      host.classList.remove('hint');
       await view.flyTo(to, HOVER);
     };
     void start;
@@ -221,7 +220,6 @@ export class GlobeScreen {
       view.locked = true;
       close.remove();
       host.querySelector('.gl-note')?.remove();
-      host.classList.remove('hint');
       const alt = Math.max(view.lowest, GlobeView.altFor(halfHeight));
       if (Math.abs(alt / view.height - 1) > 0.02) await view.flyTo(to, alt);
       await this.hooks.land!(to, halfHeight);

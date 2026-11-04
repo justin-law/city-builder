@@ -105,3 +105,19 @@ export function pickTarget(targets: readonly (Target | null)[], x: number, y: nu
   });
   return best;
 }
+
+/** The camera's up over this point when screen-up is `heading` radians clockwise from north. */
+export function screenUp(dir: Vec3, heading: number): Vec3 {
+  const nx = -dir[1] * dir[0], ny = 1 - dir[1] * dir[1], nz = -dir[1] * dir[2], nl = Math.hypot(nx, ny, nz) || 1, ex = dir[2], ez = -dir[0], el = Math.hypot(ex, ez) || 1;
+  const co = Math.cos(heading) / nl, si = Math.sin(heading) / el;
+  return [nx * co + ex * si, ny * co, nz * co + ez * si];
+}
+
+/**
+ * How far (radians north and east) the middle of the view moves to go `dx`, `dy` pixels right and down on screen, with screen-up
+ * `heading` radians clockwise from north. A drag is this for the opposite of how far the pointer went: the ground stays under it.
+ */
+export function screenToGround(dx: number, dy: number, radPerPx: number, heading: number): { north: number; east: number } {
+  const co = Math.cos(heading), si = Math.sin(heading);
+  return { north: (-dy * co - dx * si) * radPerPx, east: (dx * co - dy * si) * radPerPx };
+}
