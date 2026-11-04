@@ -423,3 +423,33 @@ async function naturalEarthOutlines(net: Net, cache: TerrainCache, f: Frame, ele
     return outlinesFrom({ coast: [], polygons: [], rivers: [], brokenRings: 0 }, f, elevation, judge);
   }
 }
+
+/**
+ * A cell of the plane's water, at once, from what there is on this machine and with no network: Natural Earth if it has been
+ * fetched, or else plain land. It is only to go on with, for building on a cell before its survey comes in. Same name as the real
+ * water will have, as the map doesn't change when that arrives; only its water does.
+ */
+export function coarseTerrain(on: PlaneCell, cacheDir: string): { map: MapRecord; outlines: GeneratedTerrain['outlines']; sea: boolean; coarse: true } {
+  const origin: LatLon = { lat: on.lat, lon: on.lon }, half = on.half;
+  const frame: Frame = { origin, half, mapHalf: half, scale: 1, cell: { row: on.row, col: on.col }, to: (p) => toCell(on, p), from: (p) => fromCell(on, p) };
+  const key = `plane_${terrainKey({ row: on.row, col: on.col }, 1)}`;
+  const map: MapRecord = { id: cellId(on), name: cellId(on), origin, onGlobe: true, scale: 1, half, cell: frame.cell, downtown: { x: 0, y: 0 }, rings: { core: 700, inner: Math.min(6000, half * 0.4) }, water: `terrain:${key}`, shared: 'none', sea: 'none' };
+  const cached = new TerrainCache(cacheDir).read('ne/ne_10m_land.geojson');
+  if (cached) {
+    try {
+      const raw = naturalEarth(JSON.parse(cached.toString('utf8')), null, boxAround(origin, half + CLIP_MARGIN + FETCH_MARGIN));
+      const built = outlinesFromNaturalEarth(raw, frame);
+      return { map, outlines: built.outlines, sea: built.sea, coarse: true };
+    } catch { /* (a bad file: plain land will do) */ }
+  }
+  const R = half + CLIP_MARGIN, square: V2[] = [{ x: -R, y: -R }, { x: R, y: -R }, { x: R, y: R }, { x: -R, y: R }];
+  return { map, outlines: { land: ringsToLonLat([square], frame), water: [], islands: [], channels: [], exact: true }, sea: false, coarse: true };
+}
+
+/** Have Natural Earth on hand for coarseTerrain. Once a server: it never gets in the way of anything if it fails. */
+export async function fetchNaturalEarth(cacheDir: string, opts: TerrainOptions = {}): Promise<void> {
+  const cache = new TerrainCache(cacheDir);
+  if (cache.read('ne/ne_10m_land.geojson')) return;
+  const net = new Net(opts.fetch ?? fetch, opts.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms))), opts.log ?? (() => {}));
+  await cache.through('ne/ne_10m_land.geojson', () => net.bytes(`${NE_URL}/ne_10m_land.geojson`, {}, 2, 180000));
+}

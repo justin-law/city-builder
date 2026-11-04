@@ -51,7 +51,7 @@ export type ToServer =
   | { type: 'stats' }
   // ---- on the world line (see server/front.ts): what isn't one cell's
   /** What these cells are (see Cell below): an untouched one is surveyed on being asked about. */
-  | { type: 'cells'; ids: string[] }
+  | { type: 'cells'; ids: string[]; /** Where the camera is heading, nearest first: surveyed ahead of it, if there is time, and nothing said about them yet. */ ahead?: string[] }
   /**
    * An edit in the browser's window coordinates: (wx, wy) is the window's middle on the plane. The front cuts it up by cell.
    * `id`: the cell a command naming something by number (a line, a bridge) is about, and in that cell's own numbering.
@@ -65,7 +65,7 @@ export type ToServer =
  * or built (a world of its own: `shard` is the socket to ask for). Its water comes with it, for a browser to draw before there is a world.
  */
 export type CellState = 'untouched' | 'surveying' | 'surveyed' | 'built' | 'failed';
-export interface CellInfo { type: 'cell'; id: string; state: CellState; shard?: string; water?: { name: string; map: Pick<MapRecord, 'half' | 'origin' | 'scale' | 'cell'>; outlines: OutlinesData; sea: boolean }; why?: string }
+export interface CellInfo { type: 'cell'; id: string; state: CellState; shard?: string; water?: { name: string; map: Pick<MapRecord, 'half' | 'origin' | 'scale' | 'cell'>; outlines: OutlinesData; sea: boolean; /** Only to go on with: the survey hasn't come in (server/cells.ts). */ coarse?: boolean }; why?: string }
 
 export type FromServer =
   /**

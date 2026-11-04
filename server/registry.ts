@@ -31,6 +31,8 @@ export interface ShardEntry {
   save: string;
   /** Its water, if generated: a JSON file holding its outlines and whether any of it is sea (see foundCity.ts), relative to DATA_DIR. */
   terrain?: string;
+  /** Built on before its survey came in (cells.ts): its water is only coarse for now, and what is built has yet to be fitted to the real one. */
+  pending?: boolean;
 }
 
 export const REGISTRY_FILE = 'shards.json';
@@ -174,6 +176,14 @@ export class Registry {
     const e = this.get(id);
     if (!e || JSON.stringify(e.map) === JSON.stringify(map)) return;
     e.map = map;
+    this.write();
+  }
+
+  /** The survey of a cell built on before it has come in, and what stands there has been fitted to it. */
+  settled(id: string): void {
+    const e = this.get(id);
+    if (!e?.pending) return;
+    delete e.pending;
     this.write();
   }
 

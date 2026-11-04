@@ -78,6 +78,13 @@ function answer(what: string, arg: unknown): unknown {
     case 'commit': host.commit(); return true;
     case 'abort': host.abort(); return true;
     case 'undoEdit': return host.undoEdit(arg as string);
+    case 'reconcile': {
+      const a = arg as { outlines: OutlinesData; sea: boolean }, water = { map: { half: entry.map.half, origin: entry.map.origin, scale: entry.map.scale, cell: entry.map.cell }, outlines: a.outlines, sea: a.sea }, src = terrainWater(water);
+      registerWater(entry.map.water, () => src);
+      // (and so what a player joining now is told)
+      if (first?.type === 'outlines') { first.outlines = a.outlines; first.sea = a.sea; }
+      return host.reconcile(src);
+    }
   }
   throw new Error(`No such call: ${what}`);
 }

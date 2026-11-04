@@ -6,7 +6,7 @@ import type { LatLon } from '../world/geo';
 import type { HillStamp } from '../world/hills';
 import { registerWater, type MapRecord } from '../world/maps';
 import { nycPlaneWater } from '../world/nyc';
-import { cellId, cellNamed, cellsOver, cellAt, merc, place, placement, sameWindow, unmerc, unplace, windowAt, windowShift, windowToPlane, type CellPlacement, type PlaneCell, type PlaneWindow } from '../world/plane';
+import { cell, cellId, cellNamed, cellsOver, cellAt, merc, PLANE, ROW_MAX, ROW_MIN, wrapX, place, placement, sameWindow, unmerc, unplace, windowAt, windowShift, windowToPlane, type CellPlacement, type PlaneCell, type PlaneWindow } from '../world/plane';
 import { terrainWaterLater } from '../world/terrainMap';
 import type { Stamp, WaterSource } from '../world/water';
 import type { BusRoute } from '../world/world';
@@ -31,6 +31,8 @@ import { windowWater } from './windowWater';
 const SLOT = 2 ** 26;
 /** The slots there are. They last as long as the socket, so a thing's number survives the window moving on. */
 const SLOTS = 28;
+/** How far ahead of the camera to think of surveying, in seconds of its present speed. */
+const AHEAD_SECONDS = 60;
 /** How far the camera can be from the window's middle, in the window's metres, before it moves on. */
 export const RECENTRE = 10000;
 /** A cell out of the window keeps its socket and all it knows this long, in case the window comes back. */
@@ -71,6 +73,8 @@ interface Link {
   /** It has sent its world: it counts. */
   arrived: boolean;
   waterComing?: boolean;
+  /** Its water is only to go on with, until its survey comes in. */
+  waterCoarse?: boolean;
 }
 
 const up = (slot: number, id: number) => id + slot * SLOT;
@@ -100,7 +104,6 @@ export class PlaneConnection {
   private fleetBufs: Float32Array[] = [];
   private fleetBase = new Map<number, number[]>();
   private fleetsDue = false;
-  private waitingFor = new Set<string>();
 
   constructor(
     private readonly url: string, private readonly token: string, at: LatLon, private readonly fleetCount: number,
@@ -272,12 +275,39 @@ export class PlaneConnection {
       const near = v ? (() => { const a = unplace(l.m, { x: v.x0 - pad, y: v.y0 - pad }), b = unplace(l.m, { x: v.x1 + pad, y: v.y1 + pad }), h = l.cell.half; return b.x >= -h && a.x <= h && b.y >= -h && a.y <= h; })() : l === this.linkAt(this.startAt);
       if (near) ids.push(l.id);
     }
-    const key = ids.join();
+    const ahead = v ? this.aheadOf(v, ids) : [], key = `${ids.join()}|${ahead.join()}`;
     if (key === this.watching) return;
     this.watching = key;
-    this.line.send({ type: 'cells', ids });
+    this.line.send({ type: 'cells', ids, ahead });
   }
   private watching: string | null = null;
+  /** Where the camera was and when, and how fast it is going, in plane metres a second. */
+  private moving = { at: null as { x: number; y: number; t: number } | null, vx: 0, vy: 0 };
+  /**
+   * The cells worth surveying before the view gets to them: the ones next to it, and the ones the camera will reach in the next minute or
+   * so at the speed it is going, those it is heading for first.
+   */
+  private aheadOf(v: { x0: number; x1: number; y0: number; y1: number }, seen: string[]): string[] {
+    const mid = windowToPlane(this.window, { x: (v.x0 + v.x1) / 2, y: (v.y0 + v.y1) / 2 }), now = performance.now(), was = this.moving.at;
+    if (was && now > was.t) {
+      const dt = (now - was.t) / 1000, a = Math.min(1, dt / 1.5);
+      if (dt < 5) { this.moving.vx += ((wrapX(mid.x - was.x) / dt) - this.moving.vx) * a; this.moving.vy += (((mid.y - was.y) / dt) - this.moving.vy) * a; }
+    }
+    this.moving.at = { x: mid.x, y: mid.y, t: now };
+    const speed = Math.hypot(this.moving.vx, this.moving.vy), reach = 8000 / this.window.k + speed * AHEAD_SECONDS, ux = speed > 1 ? this.moving.vx / speed : 0, uy = speed > 1 ? this.moving.vy / speed : 0;
+    const here = cellAt(mid), out: { id: string; d: number }[] = [];
+    for (let dj = -3; dj <= 3; dj++) for (let di = -3; di <= 3; di++) {
+      if (!di && !dj) continue;
+      if (here.row + dj < ROW_MIN || here.row + dj > ROW_MAX) continue;
+      const c = cell(here.row + dj, here.col + di), id = cellId(c);
+      if (seen.includes(id)) continue;
+      // How far to it, from the middle of the view to the nearest edge of the cell; and straight ahead counts for more.
+      const dx = wrapX(c.x - mid.x), dy = c.y - mid.y, gapX = Math.max(0, Math.abs(dx) - PLANE / 2), gapY = Math.max(0, Math.abs(dy) - PLANE / 2), d = Math.hypot(gapX, gapY), along = (dx * ux + dy * uy) / (Math.hypot(dx, dy) || 1);
+      if (d > reach || (speed > 1 && along < -0.2 && d > 8000 / this.window.k)) continue;
+      out.push({ id, d: d * (1.5 - along) });
+    }
+    return out.sort((a, b) => a.d - b.d).slice(0, 4).map((o) => o.id);
+  }
   /** Where the camera comes down, in the first window's metres. */
   private startAt: V2 = { x: 0, y: 0 };
 
@@ -324,17 +354,13 @@ export class PlaneConnection {
     if (!l) return;
     const was = l.state;
     l.state = m.state;
-    if (m.water && !l.water && !l.waterComing) {
+    if (m.water && (!l.water || (l.waterCoarse && !m.water.coarse)) && !l.waterComing) {
       // (between frames: the land stands in as land until it is ready)
       l.waterComing = true;
-      void terrainWaterLater({ map: m.water.map, outlines: m.water.outlines, sea: m.water.sea }).then((w) => { l.water = w; this.waterChanged(l); });
+      const coarse = !!m.water.coarse;
+      void terrainWaterLater({ map: m.water.map, outlines: m.water.outlines, sea: m.water.sea }).then((w) => { l.water = w; l.waterCoarse = coarse; l.waterComing = false; this.waterChanged(l); });
     }
-    if (m.state === 'surveying' && was !== 'surveying' && !this.waitingFor.has(m.id)) {
-      this.waitingFor.add(m.id);
-      this.on.message({ type: 'news', text: 'Surveying the land here…' });
-    }
-    if (m.state === 'surveyed' && this.waitingFor.delete(m.id)) this.on.message({ type: 'news', text: 'The land here has been surveyed: it is ready to build on.' });
-    if (m.state === 'failed' && this.waitingFor.delete(m.id)) this.on.message({ type: 'news', text: m.why ?? 'The land here could not be surveyed.' });
+    void was;
     if (m.shard && !l.conn) this.connect(l, m.shard);
     this.tryBoot();
   }

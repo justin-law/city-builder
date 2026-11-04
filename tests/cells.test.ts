@@ -8,7 +8,7 @@ import { startFront, type Front } from '../server/front';
 import type { CellInfo, FromServer, ToServer } from '../src/online/protocol';
 import { routeEdit } from '../src/online/windowEdit';
 import { straight } from '../src/net/geometry';
-import { cell, cellId, cellToCell, cellToPlane, COLUMNS, PLANE, windowAt } from '../src/world/plane';
+import { cell, cellId, cellToCell, cellToPlane, COLUMNS, fromCell, PLANE, windowAt } from '../src/world/plane';
 
 /** No coast in the data: every cell comes out as land. It counts what it was asked. */
 const net = (hold?: Promise<void>) => {
@@ -169,20 +169,28 @@ describe('cells on demand', () => {
     l.ws.terminate();
   }, 60000);
 
-  it('surveys one at a time, and refuses an edit on land not yet surveyed', async () => {
+  it('surveys one at a time, and takes an edit on land not yet surveyed, fitting it when the survey comes in', async () => {
     let let_go!: () => void;
     const hold = new Promise<void>((r) => { let_go = r; });
-    const { f, n } = await front({ hold }), l = await player(f), { a, b, w, c } = acrossBorder(6, 6);
+    const { f, n } = await front({ hold }), l = await player(f), { a, b, w, c } = acrossBorder(6, 6, 300);
     l.send({ type: 'cells', ids: [cellId(a), cellId(b)] });
     await l.cell(cellId(a), 'surveying');
     await l.cell(cellId(b), 'surveying');
-    expect(n.calls.length).toBe(1);
-    const no = await l.edit(w.x, w.y, road(c));
-    expect(no.ok).toBe(false);
-    expect(no.text).toMatch(/still being surveyed/);
+    expect(n.calls.filter((u) => !/ne_10m/.test(u)).length).toBe(1);
+    // Straight away, in both cells, with no water known: both worlds exist, and each is owed its survey.
+    const yes = await l.edit(w.x, w.y, road(c));
+    expect(yes.ok).toBe(true);
+    expect(f.registry.get(cellId(a))?.pending).toBe(true);
+    expect(f.registry.get(cellId(b))?.pending).toBe(true);
+    expect(await saved(f, cellId(a))).toBe(1);
     let_go();
-    await l.cell(cellId(a), 'surveyed');
-    await l.cell(cellId(b), 'surveyed');
+    const t = Date.now();
+    while ((f.registry.get(cellId(a))?.pending || f.registry.get(cellId(b))?.pending) && Date.now() - t < 20000) await new Promise((r) => setTimeout(r, 50));
+    expect(f.registry.get(cellId(a))?.pending).toBeFalsy();
+    expect(f.registry.get(cellId(b))?.pending).toBeFalsy();
+    // (all land in this stand-in: nothing to fit, so nothing changed)
+    expect(await saved(f, cellId(a))).toBe(1);
+    expect(await saved(f, cellId(b))).toBe(1);
     l.ws.terminate();
   }, 60000);
 
@@ -192,9 +200,15 @@ describe('cells on demand', () => {
     fs.writeFileSync(path.join(d, 'cells', cellId(b), 'pieces.json'), '{}');
     l.send({ type: 'cells', ids: [cellId(b)] });
     await l.cell(cellId(b), 'surveyed');
-    l.send({ type: 'cells', ids: [cellId(a), cellId(b)] });
-    await l.wait((m) => m.type === 'cell' && m.id === cellId(a) && m.state === 'untouched');
+    l.send({ type: 'cells', ids: [cellId(a)] });
+    await l.cell(cellId(a), 'surveyed');
+    // (what is being looked at stays: this one only goes once the view has left it and another survey comes in)
+    expect(fs.existsSync(path.join(d, 'cells', cellId(a), 'terrain.json'))).toBe(true);
+    const c = cell(7, 11);
+    l.send({ type: 'cells', ids: [cellId(c)] });
+    await l.cell(cellId(c), 'surveyed');
     expect(fs.existsSync(path.join(d, 'cells', cellId(a)))).toBe(false);
+    expect(fs.existsSync(path.join(d, 'cells', cellId(c), 'terrain.json'))).toBe(true);
     expect(fs.existsSync(path.join(d, 'cells', cellId(b), 'terrain.json'))).toBe(true);
     l.ws.terminate();
   }, 60000);
@@ -217,6 +231,73 @@ describe('cells on demand', () => {
     expect(f.shards.get(ids[2])!.state).toBe('ready');
     l.ws.terminate();
   }, 90000);
+});
+
+describe('surveying ahead of the camera', () => {
+  it('surveys what the camera is heading for, after what it is looking at, and gives up on what it has turned from', async () => {
+    let let_go!: () => void;
+    const hold = new Promise<void>((r) => { let_go = r; });
+    const { f, d } = await front({ hold }), l = await player(f), here = cell(12, 12), next = cell(12, 13), far = cell(12, 14), behind = cell(12, 11);
+    l.send({ type: 'cells', ids: [cellId(here)], ahead: [cellId(next), cellId(far), cellId(behind)] });
+    await l.cell(cellId(here), 'surveying');
+    // Changing its mind about the last two before the first is done.
+    l.send({ type: 'cells', ids: [cellId(here)], ahead: [cellId(next)] });
+    await new Promise((r) => setTimeout(r, 200));
+    let_go();
+    await l.cell(cellId(here), 'surveyed');
+    const t = Date.now();
+    while (!fs.existsSync(path.join(d, 'cells', cellId(next), 'terrain.json')) && Date.now() - t < 20000) await new Promise((r) => setTimeout(r, 100));
+    expect(fs.existsSync(path.join(d, 'cells', cellId(next), 'terrain.json'))).toBe(true);
+    await new Promise((r) => setTimeout(r, 300));
+    expect(fs.existsSync(path.join(d, 'cells', cellId(far), 'terrain.json'))).toBe(false);
+    expect(fs.existsSync(path.join(d, 'cells', cellId(behind), 'terrain.json'))).toBe(false);
+    // The view reaching it finds it ready, and that is counted.
+    const before = { ...f.cells.reach };
+    l.send({ type: 'cells', ids: [cellId(next)] });
+    const info = await l.cell(cellId(next), 'surveyed');
+    expect(info.water).toBeTruthy();
+    expect(f.cells.reach.reached).toBe(before.reached + 1);
+    expect(f.cells.reach.ready).toBe(before.ready + 1);
+    l.ws.terminate();
+  }, 60000);
+});
+
+describe('building before the survey has come in', () => {
+  it('fits what was built to the real water when it does, gives the energy back, and says so', async () => {
+    // The survey says there is a lake right where the road was drawn.
+    const c = cell(13, 13), corner = fromCell(c, { x: 200, y: -100 }), far = fromCell(c, { x: 900, y: 100 });
+    const lake = { type: 'relation', id: 1, tags: { natural: 'water' }, members: [{ type: 'way', role: 'outer', geometry: [corner, { lat: corner.lat, lon: far.lon }, far, { lat: far.lat, lon: corner.lon }, corner] }] };
+    let let_go!: () => void;
+    const hold = new Promise<void>((r) => { let_go = r; });
+    const n = net(hold), real = n.fetch;
+    n.fetch = (async (input: RequestInfo | URL) => { const r = await real(input); return /ne_10m/.test(String(input)) ? r : new Response(JSON.stringify({ elements: [lake] })); }) as typeof fetch;
+    const d = fs.mkdtempSync(path.join(os.tmpdir(), 'cells-'));
+    dirs.push(d);
+    process.env.WORLD_MAP = 'region';
+    const f = await startFront({ port: 0, dataDir: d, energy: new Energy(false), shutdownMs: 15000, idleMs: 60_000, terrain: n });
+    delete process.env.WORLD_MAP;
+    fronts.push(f);
+    const l = await player(f), id = cellId(c), w = windowAt({ x: c.x, y: c.y }), at = (x: number, y: number) => ({ x: (c.x - w.x) * w.k + x, y: (c.y - w.y) * w.k + y });
+    l.send({ type: 'cells', ids: [id] });
+    await l.cell(id, 'surveying');
+    const built = await l.edit(w.x, w.y, road(straight(at(0, 0), at(390, 0))));
+    expect(built.ok).toBe(true);
+    const spent = (m: FromServer) => m.type === 'energy';
+    const energyAfterBuild = (l.got.filter(spent).pop() as Extract<FromServer, { type: 'energy' }>);
+    const told = l.wait((m) => m.type === 'result' && /survey of this land/.test((m as { text: string }).text), true);
+    let_go();
+    const said = await told as { text: string };
+    expect(said.text).toMatch(/cut back to the shore/);
+    expect(said.text).toMatch(/energy is back/);
+    const t = Date.now();
+    while (f.registry.get(id)?.pending && Date.now() - t < 20000) await new Promise((r) => setTimeout(r, 50));
+    const info = await l.wait((m) => m.type === 'cell' && m.id === id && !!(m as CellInfo).water && !(m as CellInfo).water!.coarse) as CellInfo;
+    expect(info.water!.outlines.water!.length).toBeGreaterThan(0);
+    await new Promise((r) => setTimeout(r, 1200));
+    const after = (l.got.filter(spent).pop() as Extract<FromServer, { type: 'energy' }>);
+    expect(after.now).toBeGreaterThan(energyAfterBuild.now);
+    l.ws.terminate();
+  }, 60000);
 });
 
 describe('building on fresh land', () => {

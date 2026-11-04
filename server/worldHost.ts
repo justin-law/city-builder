@@ -35,7 +35,8 @@ import { fromSave, SAVE_VERSION, toSave, type SaveData } from '../src/world/save
 import { transplantToNYC } from '../src/world/transplant';
 import { TIER_INFLUENCE, TIERS } from '../src/world/goals';
 import { Backups } from './backups';
-import { terrainStamps } from '../src/world/water';
+import { setTerrain, setWaterSource, terrainStamps, type WaterSource } from '../src/world/water';
+import { reconcileWater, type OwnerNote, type Reconciled } from '../src/world/reconcile';
 import { hillStamps } from '../src/world/hills';
 import { foliageStamps } from '../src/world/foliage';
 import { World } from '../src/world/world';
@@ -1152,6 +1153,21 @@ export function createWorldHost(o: HostOptions) {
       if (err) console.error(`Could not take back part of an edit: ${err}`);
     } catch (e) { console.error('Could not take back part of an edit', e); }
   }
+  /**
+   * The survey of this cell has come in (server/cells.ts): this is its water from now on, and what is built here is fitted to it
+   * (world/reconcile.ts). Says what happened to whose work.
+   */
+  function reconcile(water: WaterSource): { owners: [string, OwnerNote][]; report: Omit<Reconciled, 'owners'> } {
+    const stamps = [...terrainStamps()];
+    setWaterSource(water);
+    if (stamps.length) setTerrain(stamps);
+    const { owners, ...report } = reconcileWater(world);
+    world.commit();
+    syncAt = 0;
+    all({ type: 'terrain', all: [...terrainStamps()] });
+    save();
+    return { owners: [...owners], report };
+  }
   /** Take a player's last edit back, from the front's list. */
   function undoEdit(id: string): { ok: boolean; text: string } {
     let said = { ok: false, text: '' };
@@ -1177,7 +1193,7 @@ export function createWorldHost(o: HostOptions) {
   }
 
   return {
-    connect, message, disconnect, upgraded, prepare, commit, abort, undoEdit, adopt: (p: CellPieces) => { const n = adoptPieces(world, p); if (n) { world.commit(); save(); } return n; }, save: saveNow, saveFile: admin.saveFile, state: admin.state, act: admin.act, debug: debugReport,
+    connect, message, disconnect, upgraded, prepare, commit, abort, undoEdit, reconcile, adopt: (p: CellPieces) => { const n = adoptPieces(world, p); if (n) { world.commit(); save(); } return n; }, save: saveNow, saveFile: admin.saveFile, state: admin.state, act: admin.act, debug: debugReport,
     /** The map this world is on (a saved world's own). */
     map: () => currentMap(),
     /** The players this world has ever known (a browser player from before accounts can be taken over by an account). */

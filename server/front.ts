@@ -17,13 +17,14 @@ import type { Command } from '../src/online/commands';
 import type { FromServer, ToServer } from '../src/online/protocol';
 import { energyCost } from '../src/online/shared';
 import { routeEdit } from '../src/online/windowEdit';
+import { reconcileNote, type OwnerNote, type Reconciled } from '../src/world/reconcile';
 import { cell as planeCell, cellAt, cellId, cellNamed, fromCell, type PlaneCell, type PlaneWindow } from '../src/world/plane';
 import { Accounts } from './accounts';
 import { handleAdmin, serverLog, type AdminContext } from './admin';
 import { Backups } from './backups';
 import { diskLimit, makeRoom, softLimit } from './diskBudget';
 import { Energy } from './energy';
-import { Cells } from './cells';
+import { AHEAD, Cells } from './cells';
 import { Moderation } from './moderation';
 import { bridgeLiveStrips } from './liveBridges';
 import { moveWorldsToPlane } from './planeMigration';
@@ -48,7 +49,7 @@ const UNDO_MS = 10 * 60_000, UNDO_KEEP = 20;
 
 interface Conn { num: number; ws: WebSocket; shard: Shard; id: string; guest: boolean; energySent: string; slow: boolean }
 /** A player's line to the front itself. */
-interface Line { ws: WebSocket; id: string; name: string; guest: boolean; energySent: string; watching: Set<string>; undo: { at: number; shards: string[]; cost: number }[] }
+interface Line { ws: WebSocket; id: string; name: string; guest: boolean; energySent: string; watching: Set<string>; ahead: Set<string>; undo: { at: number; shards: string[]; cost: number }[] }
 
 export interface FrontOptions {
   /** 0: any free port. */
@@ -142,7 +143,18 @@ export async function startFront(o: FrontOptions): Promise<Front> {
   const lines = new Set<Line>();
   const cells = new Cells(DATA, registry, {
     terrain: o.terrain, capBytes: o.surveyCap,
-    wanted(id) { for (const l of lines) if (l.watching.has(id)) return true; return false; },
+    wanted(id) { for (const l of lines) if (l.watching.has(id) || l.ahead.has(id)) return true; return false; },
+    async arrived(c, terrain) {
+      const id = cellId(c), s = shards.get(cells.shardOf(c)!.id)!;
+      await holding([s.id], async () => {
+        const r = await s.call<{ owners: [string, OwnerNote][]; report: Omit<Reconciled, 'owners'> }>('reconcile', { outlines: terrain.outlines, sea: terrain.sea }, 120_000);
+        console.log(`The survey of ${id} came in: ${JSON.stringify(r.report)}`);
+        for (const [who, note] of r.owners) {
+          if (note.energy) energy.spend(who, -note.energy);
+          for (const l of lines) if (l.id === who) { sendEnergy(l); raw(l.ws, { type: 'result', ok: true, text: reconcileNote(note) }); }
+        }
+      });
+    },
     changed(id) {
       const c = cellNamed(id);
       if (!c) return;
@@ -150,6 +162,7 @@ export async function startFront(o: FrontOptions): Promise<Front> {
       for (const l of lines) if (l.watching.has(id)) raw2(l.ws, s);
     },
   });
+  for (const e of registry.list()) if (e.pending && e.map.cell) setTimeout(() => cells.look(planeCell(e.map.cell!.row, e.map.cell!.col), false, 0), 0);
   const raw2 = (ws: WebSocket, s: string) => { if (ws.readyState === ws.OPEN) ws.send(s); };
   /** Past the cap, the cell looked at longest ago with nobody in it sleeps. If everyone awake has players, they all stay. */
   function enforceAwake(): void {
@@ -277,7 +290,7 @@ export async function startFront(o: FrontOptions): Promise<Front> {
     if (!s) { res.statusCode = 404; res.end('{}'); return; }
     res.statusCode = list.every((c) => c.state === 'down') ? 503 : 200;
     const figures = s.state === 'ready' ? await s.call<object>('health', undefined, 5000).catch(() => ({})) : {};
-    res.end(JSON.stringify({ ...figures, players: conns.size, disk: { usedMb: Math.round(disk.used / 1e6), limitMb: Math.round(diskLimit() / 1e6), over: disk.over }, shards: list.map((c) => ({ id: c.id, name: c.entry.name, state: c.state, players: count(c) })) }));
+    res.end(JSON.stringify({ ...figures, cellsReached: cells.reach, players: conns.size, disk: { usedMb: Math.round(disk.used / 1e6), limitMb: Math.round(diskLimit() / 1e6), over: disk.over }, shards: list.map((c) => ({ id: c.id, name: c.entry.name, state: c.state, players: count(c) })) }));
   }
 
   const server = http.createServer((req, res) => {
@@ -363,8 +376,6 @@ export async function startFront(o: FrontOptions): Promise<Front> {
   function worldOf(c: PlaneCell): Shard | string {
     const e = cells.shardOf(c);
     if (e) return shards.get(e.id) ?? 'That part of the world is not running.';
-    const state = cells.state(c);
-    if (state !== 'surveyed') return state === 'failed' ? 'The land there could not be surveyed.' : 'The land there is still being surveyed: try again in a moment.';
     measureDisk();
     if (disk.over) return 'The server\'s disk is nearly full, so nothing new can be started there.';
     const entry = cells.build(c), s = newShard(entry);
@@ -444,7 +455,7 @@ export async function startFront(o: FrontOptions): Promise<Front> {
         if (!who) { raw(ws, { type: 'denied' }); ws.close(); return; }
         const device = typeof m.device === 'string' ? m.device.slice(0, 64) : '';
         if (who.banned || moderation.bannedFrom(ip, device)) { raw(ws, { type: 'banned', why: who.banned?.why ?? 'This device or network is banned from the shared world.' }); ws.close(); return; }
-        l = { ws, id: who.id, name: who.name, guest: who.guest, energySent: '', watching: new Set(), undo: [] };
+        l = { ws, id: who.id, name: who.name, guest: who.guest, energySent: '', watching: new Set(), ahead: new Set(), undo: [] };
         lines.add(l);
         raw(ws, { type: 'welcome', you: who.id, name: who.name, players: [], ...(SHARED ? { rules: 'shared' as const, guest: who.guest } : {}) });
         const given = sendEnergy(l, true);
@@ -457,12 +468,16 @@ export async function startFront(o: FrontOptions): Promise<Front> {
         const named = m.ids.map((id) => Cells.named(id)).filter((c): c is PlaneCell => !!c), was = l.watching;
         // (first: a survey asks who is looking)
         l.watching = new Set(named.map(cellId));
+        const ahead = (Array.isArray(m.ahead) ? m.ahead.slice(0, 8) : []).map((id) => Cells.named(id)).filter((c): c is PlaneCell => !!c);
+        l.ahead = new Set(ahead.map(cellId));
         for (const c of named) {
           if (was.has(cellId(c))) continue;
           if (cells.state(c) === 'untouched') measureDisk();
+          cells.reached(c);
           cells.look(c, disk.over);
           raw(ws, cells.info(c));
         }
+        ahead.forEach((c, k) => cells.look(c, disk.over, AHEAD + k));
       } else if (m.type === 'edit') {
         void edit(l, m.wx, m.wy, m.wk, m.cmd, m.cell).catch((e: unknown) => { console.error('edit failed', e); raw(ws, { type: 'result', ok: false, text: 'That did not work.' }); });
       } else if (m.type === 'editUndo') {
