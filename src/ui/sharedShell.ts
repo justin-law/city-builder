@@ -20,7 +20,7 @@ import { SIZES, sizesOf } from '../world/sizes';
 import { heightLabel, MIN_LEVEL } from '../input/roadHeight';
 import type { PlaneConnection } from '../online/planeConnection';
 import { greatCircle, type LatLon } from '../world/geo';
-import { ASK_WITHIN, PIN_GAP, type Pin } from '../world/settlements';
+import { ASK_WITHIN, continentOf, PIN_GAP, type Pin } from '../world/settlements';
 import { PlaceNames } from './placeNames';
 import { MAX_LEVEL } from '../config';
 import { sizeCaption } from './sizeMenu';
@@ -1155,7 +1155,7 @@ barMessage(text: string, bad: boolean, ms = bad ? 5000 : 4000): boolean {
     if (xy) out.push({ name: `${xy[1]}, ${xy[2]}`, sub: 'Go to this spot', p: { x: Number(xy[1]), y: Number(xy[2]) } });
     // (the world's named places, wherever they are: nothing here has to be loaded to find them. On the plane there is no one downtown.)
     const places = (q ? this.names?.find(q) : this.names?.top(5)) ?? [];
-    const placeList = places.map((p) => `<button type="button" data-pin="${esc(p.id)}"><b>${esc(p.name)}</b><small>Place · ${p.size ? `${p.size.toLocaleString()} building${p.size === 1 ? '' : 's'} · ` : ''}named by ${esc(p.by)}</small></button>`).join('');
+    const placeList = places.map((p) => `<button type="button" data-pin="${esc(p.id)}"><b>${esc(p.name)}</b><small>${this.names!.shared(p) ? continentOf(p.lat, p.lon) : 'Place'} · ${p.size ? `Pop. ${p.size.toLocaleString()} · ` : ''}named by ${esc(p.by)}</small></button>`).join('');
     if (!this.d.plane && (!q || 'downtown'.includes(q))) out.push({ name: 'Downtown', sub: 'Where the city began', p: DOWNTOWN });
     if (q.length >= 2) {
       const seen = new Set<string>(), t = this.d.view.target, found: { name: string; sub: string; p: V2; d: number }[] = [];
@@ -1243,7 +1243,7 @@ barMessage(text: string, bad: boolean, ms = bad ? 5000 : 4000): boolean {
     const mine = pin.owner === this.d.me();
     return {
       button: '',
-      row: `<div class="sw-pinrow"><p><b>${esc(pin.name)}</b><small>Named by ${mine ? 'you' : esc(pin.by)}${pin.size ? ` · ${pin.size.toLocaleString()} building${pin.size === 1 ? '' : 's'}` : ''}</small></p>
+      row: `<div class="sw-pinrow"><p><b>${esc(pin.name)}</b><small>Named by ${mine ? 'you' : esc(pin.by)}${pin.size ? ` · Pop. ${pin.size.toLocaleString()}` : ''}</small></p>
         ${mine ? `<button type="button" data-act="pinrename" data-pin="${esc(pin.id)}">Rename</button><button type="button" data-act="pinremove" data-pin="${esc(pin.id)}">Remove</button>` : `<button type="button" data-act="report" data-pin="${esc(pin.id)}" class="sw-report">Report name</button>`}</div>`,
     };
   }

@@ -9,7 +9,7 @@ import { Pins } from '../server/pins';
 import { straight } from '../src/net/geometry';
 import type { FromServer, ToServer } from '../src/online/protocol';
 import { cell, fromCell, windowAt } from '../src/world/plane';
-import { countBuildings, findPins, globeLabelBudget, mapLabelBudget, pickLabels } from '../src/world/settlements';
+import { continentOf, countPeople, findPins, globeLabelBudget, mapLabelBudget, pickLabels } from '../src/world/settlements';
 
 const who = { id: 'a', name: 'Ann', guest: false };
 const dirs: string[] = [], fronts: Front[] = [];
@@ -53,10 +53,29 @@ describe('finding a place', () => {
   });
 });
 
+describe('telling places of one name apart', () => {
+  it('sorts those of one name by population, the exact name first', () => {
+    const list = [{ name: 'Springfield Park', size: 9000 }, { name: 'Springfield', size: 20 }, { name: 'springfield', size: 500 }, { name: 'Old Springfield', size: 7000 }];
+    expect(findPins(list, 'springfield').map((p) => [p.name, p.size])).toEqual([['springfield', 500], ['Springfield', 20], ['Springfield Park', 9000], ['Old Springfield', 7000]]);
+  });
+  it('knows the continent of places all over, and either side of the usual borders', () => {
+    const at: Record<string, [string, number, number][]> = {
+      'North America': [['New York', 40.7, -74], ['Los Angeles', 34, -118.2], ['Anchorage', 61.2, -149.9], ['Mexico City', 19.4, -99.1], ['Panama City', 9, -79.5], ['Havana', 23.1, -82.4], ['Nuuk', 64.2, -51.7], ['Unalaska', 53.9, -166.5]],
+      'South America': [['Bogota', 4.7, -74.1], ['Medellin', 6.2, -75.6], ['Caracas', 10.5, -66.9], ['Lima', -12, -77], ['Sao Paulo', -23.5, -46.6], ['Ushuaia', -54.8, -68.3]],
+      Africa: [['Cairo', 30, 31.2], ['Lagos', 6.5, 3.4], ['Cape Town', -33.9, 18.4], ['Algiers', 36.8, 3], ['Tunis', 36.8, 10.2], ['Tangier', 35.77, -5.8], ['Nairobi', -1.3, 36.8], ['Antananarivo', -18.9, 47.5]],
+      Europe: [['London', 51.5, -0.1], ['Reykjavik', 64.1, -21.9], ['Madrid', 40.4, -3.7], ['Rome', 41.9, 12.5], ['Athens', 38, 23.7], ['Moscow', 55.8, 37.6], ['Valletta', 35.9, 14.5], ['Istanbul', 41, 28.97], ['Almeria', 36.8, -2.4]],
+      Asia: [['Tokyo', 35.7, 139.7], ['Delhi', 28.6, 77.2], ['Beijing', 39.9, 116.4], ['Jerusalem', 31.8, 35.2], ['Dubai', 25.2, 55.3], ['Jakarta', -6.2, 106.8], ['Manila', 14.6, 121], ['Izmir', 38.4, 27.1], ['Yekaterinburg', 56.8, 60.6], ['Anadyr', 64.7, 177.5]],
+      Oceania: [['Sydney', -33.9, 151.2], ['Perth', -32, 115.9], ['Auckland', -36.8, 174.8], ['Honolulu', 21.3, -157.9], ['Port Moresby', -9.4, 147.2], ['Suva', -18.1, 178.4]],
+      Antarctica: [['McMurdo', -77.8, 166.7]],
+    };
+    for (const [continent, list] of Object.entries(at)) for (const [name, lat, lon] of list) expect(`${name}: ${continentOf(lat, lon)}`).toBe(`${name}: ${continent}`);
+  });
+});
+
 describe('counting a place', () => {
-  it('gives each building to the nearest pin in reach', () => {
-    const b = [{ ox: 10, oy: 0 }, { ox: 90, oy: 0 }, { ox: 5000, oy: 0 }];
-    expect(countBuildings(b, [{ id: 'a', x: 0, y: 0 }, { id: 'b', x: 100, y: 0 }], 1000)).toEqual({ a: 1, b: 1 });
+  it('gives the people in each building to the nearest pin in reach', () => {
+    const b = [{ ox: 10, oy: 0, households: 4 }, { ox: 20, oy: 0, households: 0 }, { ox: 90, oy: 0, households: 30 }, { ox: 5000, oy: 0, households: 9 }];
+    expect(countPeople(b, [{ id: 'a', x: 0, y: 0 }, { id: 'b', x: 100, y: 0 }], 1000)).toEqual({ a: 4, b: 30 });
   });
 });
 

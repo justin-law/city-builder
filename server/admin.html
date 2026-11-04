@@ -153,7 +153,7 @@ function renderReports(s) {
         <button class="big" data-act="resolve" data-report="${r.id}" data-ask="Close this report. What was done?" data-default="Looked at: nothing to do.">Close…</button>
       </div></div>`;
   }).join('') : '<small>No reports waiting.</small>';
-  $('pins').innerHTML = (s.pins ?? []).length ? '<table><tr><th>Name</th><th>Named by</th><th>Buildings</th><th></th></tr>' + s.pins.map((p) => `<tr><td>${esc(p.name)}</td><td>${esc(p.by)}</td><td>${p.size}</td><td><button class="danger" data-act="pin-remove" data-id="${esc(p.id)}" data-confirm="Take ${esc(p.name)} off the map for everyone?">Remove</button></td></tr>`).join('') + '</table>' : '<small>No places named yet.</small>';
+  $('pins').innerHTML = (s.pins ?? []).length ? '<table><tr><th>Name</th><th>Named by</th><th>Population</th><th></th></tr>' + s.pins.map((p) => `<tr><td>${esc(p.name)}</td><td>${esc(p.by)}</td><td>${p.size}</td><td><button class="danger" data-act="pin-remove" data-id="${esc(p.id)}" data-confirm="Take ${esc(p.name)} off the map for everyone?">Remove</button></td></tr>`).join('') + '</table>' : '<small>No places named yet.</small>';
   const b = s.bans ?? { ips: 0, devices: 0, accounts: [] };
   $('bans').innerHTML = (b.accounts.length ? '<table><tr><th>Account</th><th>When</th><th>Why</th><th></th></tr>' + b.accounts.map((a) => `<tr><td>${esc(a.name)}</td><td>${ago(a.at)}</td><td style="white-space:normal">${esc(a.why)}</td><td><button data-act="unban" data-id="${esc(a.id)}">Unban</button></td></tr>`).join('') + '</table>' : '<small>Nobody is banned.</small>') + `<p class="sub" style="margin:6px 0 0"><small>${b.ips} address${b.ips === 1 ? '' : 'es'} and ${b.devices} device${b.devices === 1 ? '' : 's'} banned with them.</small></p>`;
 }

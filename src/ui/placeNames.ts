@@ -46,6 +46,12 @@ export class PlaceNames {
   get(id: string): Pin | null { return this.pins.get(id) ?? null; }
   /** Those whose names hold this text. */
   find(q: string): Pin[] { return findPins(this.pins.values(), q); }
+  /** Is there another place of this name? */
+  shared(p: Pin): boolean {
+    const low = p.name.toLowerCase();
+    for (const o of this.pins.values()) if (o.id !== p.id && o.name.toLowerCase() === low) return true;
+    return false;
+  }
   /** The biggest few. */
   top(n: number): Pin[] { return this.sorted.slice(0, n); }
   /** The nearest within this many metres. */
