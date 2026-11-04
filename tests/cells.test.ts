@@ -219,6 +219,27 @@ describe('cells on demand', () => {
   }, 90000);
 });
 
+describe('building on fresh land', () => {
+  it('takes zoning and a building placed by hand, the same as anywhere', async () => {
+    const { f } = await front(), l = await player(f), c = cell(11, 11), id = cellId(c);
+    l.send({ type: 'cells', ids: [id] });
+    await l.cell(id, 'surveyed');
+    const w = windowAt({ x: c.x, y: c.y }), at = (x: number, y: number) => ({ x: (c.x - w.x) * w.k + x, y: (c.y - w.y) * w.k + y });
+    const a = at(0, 0), b = at(300, 0);
+    expect((await l.edit(w.x, w.y, road(straight(a, b)))).ok).toBe(true);
+    const zoned = await l.edit(w.x, w.y, { t: 'zone', p: at(150, 20), zone: 'res-low' });
+    expect(zoned.ok).toBe(true);
+    const placed = await l.edit(w.x, w.y, { t: 'place', kind: 'park', p: at(150, -30) });
+    expect(placed.text).toMatch(/built|park/i);
+    expect(placed.ok).toBe(true);
+    await f.shards.get(id)!.call('act', { act: 'save' });
+    const s = (await f.shards.get(id)!.call<{ world: { kinds: Record<string, number>; zoned: Record<string, unknown> } }>('state', [])).world;
+    expect(s.kinds.park).toBe(1);
+    expect(Object.keys(s.zoned)).toContain('res-low');
+    l.ws.terminate();
+  }, 60000);
+});
+
 describe('a road across a border', () => {
   async function two() {
     const { f, d } = await front(), l = await player(f), g = acrossBorder(9, 9), ida = cellId(g.a), idb = cellId(g.b);
