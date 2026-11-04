@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { FAR_LAYER } from '../render/view';
 import { GRASS_GLSL, GRASS_UNIFORMS, LOOK, MUTE_GLSL } from '../render/toon';
 import type { PlaneWindow } from '../world/plane';
 import { ROUND } from '../world/plane';
@@ -10,6 +11,8 @@ const SETTLE_MS = 180;
 /** How many levels coarser the tiles are that always lie under the view, so that nothing is ever bare. */
 const UNDER = 3;
 const Z_MAX = 12;
+/** A tile that couldn't be had is asked for again after this long. */
+const RETRY_MS = 20000;
 
 /**
  * The low-resolution world on the map: wherever the detailed water of a cell isn't, the tiles' water and woods lie on the grass, in the game's
@@ -151,7 +154,7 @@ export class BaseMap {
     void this.low.tile(t.z, t.x, t.y).then((image) => {
       this.going--;
       t.going = false;
-      if (!image) { t.dead = true; return; }
+      if (!image) { t.dead = true; setTimeout(() => { t.dead = false; }, RETRY_MS); return; }
       if (!this.tiles.has(t.key)) return;
       const tex = new THREE.Texture(image as unknown as HTMLImageElement);
       tex.colorSpace = THREE.NoColorSpace;
@@ -164,6 +167,7 @@ export class BaseMap {
       t.mesh.matrixAutoUpdate = false;
       t.mesh.frustumCulled = false;
       t.mesh.visible = false;
+      t.mesh.layers.enable(FAR_LAYER);
       this.group.add(t.mesh);
       this.fresh = true;
     });

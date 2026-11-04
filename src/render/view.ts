@@ -7,6 +7,8 @@ import { grassMaterial, LOOK, postMaterial, SKY, GRASS_UNIFORMS } from './toon';
 /** 2:1 dimetric: the classic city-builder angle, where the camera starts (see View.tilt). */
 const PITCH = THREE.MathUtils.degToRad(30);
 /** How low and how high the camera can be tilted: from nearly along the street to steeply overhead. */
+/** What is drawn from furthest out: the ground, and the low-resolution world on it. */
+export const FAR_LAYER = 1;
 /** As near straight down as a camera with an up can look. */
 const PITCH_FLAT = THREE.MathUtils.degToRad(89.7);
 export const PITCH_MIN = THREE.MathUtils.degToRad(12), PITCH_MAX = THREE.MathUtils.degToRad(60);
@@ -123,6 +125,7 @@ export class View {
     ground.position.y = -0.05;
     ground.renderOrder = -2; // first: tunnel cuttings punch holes in it (see holeMaterial)
     this.scene.add(ground);
+    this.groundMesh = ground;
     // Another map: the ground is its size.
     onMapResize(() => { ground.geometry.dispose(); ground.geometry = groundPlane(); this.clampTarget(); this.invalidate(); });
     this.farGround = new THREE.Mesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), this.grass);
@@ -223,6 +226,7 @@ export class View {
       this.farGround.scale.set(across, 1, across);
     }
     const cam = this.ortho;
+    if (this.groundOnlyFrom && this.zoom > this.groundOnlyFrom) cam.layers.set(FAR_LAYER); else cam.layers.set(0);
     cam.left = -this.zoom * aspect;
     cam.right = this.zoom * aspect;
     cam.top = this.zoom;
@@ -384,7 +388,10 @@ export class View {
   private farGround: THREE.Mesh;
   private unbounded = false;
   /** On the plane, the map has no edges. */
-  edgeless(): void { this.unbounded = true; this.farGround.visible = true; this.updateCamera(); }
+  edgeless(): void { this.unbounded = true; this.farGround.visible = true; this.groundMesh.layers.enable(FAR_LAYER); this.farGround.layers.enable(FAR_LAYER); this.updateCamera(); }
+  /** Further out than this (half height, metres) a whole city is a few specks, and only the ground is drawn: that much less for the graphics card, and nothing to vanish when the globe takes over. */
+  groundOnlyFrom = 0;
+  private groundMesh: THREE.Mesh;
   widest(): number { return this.maxZoom || MAP_HALF * 1.05; }
   /** How much further out that takes (log of the factor). */
   pullOut = PULL_OUT;
@@ -394,7 +401,7 @@ export class View {
     if (this.street) return;
     if (this.onPullOut) {
       const now = performance.now();
-      this.pulled = factor > 1 && this.zoom >= this.widest() && now - this.pulledAt < 700 ? this.pulled + Math.log(factor) : 0;
+      this.pulled = factor > 1 && this.zoom >= this.widest() ? (now - this.pulledAt < 700 ? this.pulled : 0) + Math.log(factor) : 0;
       this.pulledAt = now;
       if (this.pulled > this.pullOut) { this.pulled = 0; this.onPullOut(); return; }
     }

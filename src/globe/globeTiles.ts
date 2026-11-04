@@ -103,7 +103,7 @@ export class GlobeTiles {
     void this.low.tile(t.z, t.x, t.y).then((image) => {
       this.going--;
       t.going = false;
-      if (!image) { t.dead = true; this.kick(); return; }
+      if (!image) { t.dead = true; setTimeout(() => { t.dead = false; }, 20000); this.kick(); return; }
       if (!this.tiles.has(t.key)) return;
       const tex = new THREE.Texture(image as unknown as HTMLImageElement);
       tex.colorSpace = THREE.NoColorSpace;

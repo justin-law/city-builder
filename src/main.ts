@@ -1385,6 +1385,7 @@ if (sharedWorld) {
     view.maxZoom = PLANE_FURTHEST;
     view.flatFrom = view.detailZoom * 2;
     view.flatAt = PLANE_FURTHEST * 0.8;
+    view.groundOnlyFrom = 16000;
     view.edgeless();
     roads.rebuildBudgetMs = lots.rebuildBudgetMs = 10;
     baseMap = new BaseMap(lowRes!);
