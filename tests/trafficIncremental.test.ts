@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { toWorld } from './helpers';
 import { straight } from '../src/net/geometry';
-import { projectOnPiece, type LaneGraph } from '../src/net/lanes';
+import { buildLaneGraph, forgetLaneGraph, projectOnPiece, type LaneGraph } from '../src/net/lanes';
 import { RoadNetwork } from '../src/net/network';
 import { TrafficSim } from '../src/sim/traffic';
 import type { SimRoute } from '../src/sim/types';
@@ -69,3 +69,54 @@ describe('stops find their roads', () => {
   });
 });
 
+/** A lane graph as data: everything in it but its functions. */
+function plain(g: LaneGraph) {
+  return {
+    pieces: g.pieces.map((p) => ({ ...p, x: Array.from(p.x), y: Array.from(p.y), h: Array.from(p.h) })),
+    edges: g.edges, segEdges: [...g.segEdges], junctions: g.junctions,
+    shapes: [...g.shapes].map(([id, s]) => ({ id, t0: s.t0, t1: s.t1, full: s.full, curve: s.curve, width: s.width, shift: s.shift, taper: s.taper, grow: s.grow, sig: s.sig, seg: s.seg, at: s.heightAt(0.5) })),
+  };
+}
+
+describe('the lane graph after an edit', () => {
+  it('comes out exactly as if it were built whole, edit after edit', () => {
+    const { net } = town(0);
+    net.addRoad(straight({ x: -600, y: 300 }, { x: 1400, y: 300 }), 'highway', 1);
+    net.addRoad(straight({ x: 0, y: 1000 }, { x: 800, y: 1000 }), 'avenue', 0);
+    const segAt = (x: number, y: number) => net.nearestSeg({ x, y }, 10)!.seg.id;
+    const edits: (() => void)[] = [
+      () => { net.addRoad(straight({ x: 100, y: 100 }, { x: 300, y: 100 }), 'street', 0); }, // (across a street: cuts it, and makes a junction)
+      () => { net.addRoad(straight({ x: 3000, y: 3000 }, { x: 3200, y: 3000 }), 'street', 0); }, // (nowhere near anything)
+      () => net.removeSeg(segAt(100, 400)),
+      () => net.setLanes(segAt(100, 800), 3),
+      () => net.setLanes(segAt(400, 1000), 2),
+      () => { net.addRoad(straight({ x: 200, y: 1000 }, { x: 200, y: 1200 }), 'avenue', 0); }, // (a T onto the avenue)
+      () => { net.splitSeg(segAt(400, 1000), 0.5); },
+      () => net.removeSeg(segAt(-400, 300)), // (the highway's end moves: its U-turn, if any)
+      () => { net.addRoad(straight({ x: 1000, y: 0 }, { x: 1000, y: 300 }), 'street', 0); },
+      () => net.removeSeg(segAt(1000, 100)),
+    ];
+    forgetLaneGraph();
+    buildLaneGraph(net.snapshot());
+    for (const edit of edits) {
+      edit();
+      const snap = net.snapshot();
+      const quick = plain(buildLaneGraph(snap));
+      forgetLaneGraph();
+      const whole = plain(buildLaneGraph(snap));
+      expect(quick).toEqual(whole);
+      // (and on from the last whole one, so the next edit builds on a quick one: built twice, the second is all reused)
+      expect(plain(buildLaneGraph(net.snapshot()))).toEqual(whole);
+    }
+  });
+
+  it('the calmed road gets its new speed, though its shape has not changed', () => {
+    const { net } = town(0);
+    buildLaneGraph(net.snapshot());
+    const snap = net.snapshot();
+    snap.segs[0].calm = true;
+    const quick = plain(buildLaneGraph(snap));
+    forgetLaneGraph();
+    expect(quick).toEqual(plain(buildLaneGraph(snap)));
+  });
+});

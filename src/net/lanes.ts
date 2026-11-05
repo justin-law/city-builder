@@ -87,6 +87,7 @@ export interface LaneGraph {
   junctions: Junction[];
 }
 
+const NO_SAMPLES: ReturnType<typeof sampleShape> = [];
 const MOVE_BONUS: Record<string, number> = { right: 2, straight: 2, left: 1, u: 0 };
 
 interface Pt { x: number; y: number; h: number }
@@ -133,9 +134,26 @@ export function buildLaneGraph(net: NetSnapshot): LaneGraph {
   const edges: Edge[] = [];
   const segEdges = new Map<number, [number, number]>();
   const shapes = new Map<number, SegShape>();
+  // What has changed since the last build (see lastBuild): the nodes of roads built, altered or taken away, and nodes moved.
+  const prev = lastBuild, stale = new Set<number>(), near = new Set<number>(), segs = new Map<number, SegMemo>();
+  const laneTo = new Int32Array(prev ? prev.g.pieces.length : 0).fill(-1);
+  if (prev) {
+    for (const n of net.nodes) { const o = prev.nodes.get(n.id); if (!o || o.x !== n.x || o.y !== n.y || o.level !== n.level) stale.add(n.id); }
+    for (const id of prev.nodes.keys()) if (!idx.nodes.has(id)) stale.add(id);
+    const here = new Set<number>();
+    for (const s of net.segs) {
+      here.add(s.id);
+      const o = prev.segs.get(s.id);
+      if (!o || !sameSeg(o, s)) { stale.add(s.a); stale.add(s.b); if (o) { stale.add(o.a); stale.add(o.b); } }
+    }
+    for (const o of prev.segs.values()) if (!here.has(o.id)) { stale.add(o.a); stale.add(o.b); }
+    // (a road's shape is cut back at a junction by what the roads there are, and its grade carries on from the road beyond: one road further)
+    for (const n of stale) { near.add(n); for (const s of idx.segsAt.get(n) ?? []) { near.add(s.a); near.add(s.b); } }
+  }
 
   const addPiece = (p: Omit<Piece, 'id'>) => {
-    const piece = { ...p, id: pieces.length } as Piece;
+    const piece = p as Piece;
+    piece.id = pieces.length;
     pieces.push(piece);
     return piece;
   };
@@ -143,20 +161,27 @@ export function buildLaneGraph(net: NetSnapshot): LaneGraph {
   // ---- lanes along segments
   for (const s of net.segs) {
     const type = ROAD_TYPES[s.type];
-    const sh = segShape(idx, s);
+    const was = prev?.segs.get(s.id), clean = !!was && sameSeg(was, s) && !near.has(s.a) && !near.has(s.b);
+    const sh = clean ? was.sh : segShape(idx, s);
     shapes.set(s.id, sh);
+    if (clean) sh.seg = s;
     const f = sh.full;
-    const key = `${s.type}|${s.lanes}|${f.p0.x},${f.p0.y},${f.p1.x},${f.p1.y},${f.p2.x},${f.p2.y},${f.p3.x},${f.p3.y}|${sh.t0},${sh.t1}|${idx.nodes.get(s.a)!.level},${idx.nodes.get(s.b)!.level}|${s.bridge ?? ''}|${s.tunnel ? 1 : 0}|${s.oneWay ?? 0}|${sh.sig}`;
+    const key = clean ? was.key : `${s.type}|${s.lanes}|${f.p0.x},${f.p0.y},${f.p1.x},${f.p1.y},${f.p2.x},${f.p2.y},${f.p3.x},${f.p3.y}|${sh.t0},${sh.t1}|${idx.nodes.get(s.a)!.level},${idx.nodes.get(s.b)!.level}|${s.bridge ?? ''}|${s.tunnel ? 1 : 0}|${s.oneWay ?? 0}|${sh.sig}`;
     usedKeys.add(key);
+    segs.set(s.id, clean ? was : segMemo(s, sh, key));
+    // (the very same lanes as last time, or a junction here has to be worked out again)
+    if (!was || was.key !== key) { stale.add(s.a); stale.add(s.b); }
+    const oldIds = was && was.key === key ? prev!.g.segEdges.get(s.id) : undefined;
     let cached = laneCache.get(key), slot = 0;
+    if (clean && cached && oldIds) { segEdges.set(s.id, sameLanes(s, cached, oldIds, prev!.g.edges, pieces, edges, laneTo)); continue; }
     const fresh: NonNullable<typeof cached> = [];
-    const centre = cached ? [] : sampleShape(sh, 4);
+    const centre = cached ? NO_SAMPLES : sampleShape(sh, 4);
     const ids: [number, number] = [-1, -1];
     // A road made one-way carries all its lanes in the one direction (see isOneWay).
     const one = type.oneWay || !!s.oneWay, nl = dirLanes(s);
     // Lanes that taper away towards an end (a highway losing lanes there): they ease into the lane inside them.
     const [g0, g1] = sh.grow, along: number[] = [];
-    if (g0 || g1) { let d = 0; centre.forEach((c, i) => { if (i) d += Math.hypot(c.x - centre[i - 1].x, c.y - centre[i - 1].y); along.push(d); }); }
+    if (!cached && (g0 || g1)) { let d = 0; centre.forEach((c, i) => { if (i) d += Math.hypot(c.x - centre[i - 1].x, c.y - centre[i - 1].y); along.push(d); }); }
     const run = along.length ? along[along.length - 1] : 0;
     for (const dir of type.oneWay || s.oneWay === 1 ? [0] : s.oneWay === -1 ? [1] : [0, 1]) {
       const edgeId = edges.length;
@@ -164,10 +189,10 @@ export function buildLaneGraph(net: NetSnapshot): LaneGraph {
       for (let k = 0; k < nl; k++) {
         // Offset to the right of the travel direction, measured from the centreline.
         const off = one ? (k + 0.5 - nl / 2) * LANE_W : type.median / 2 + (k + 0.5) * LANE_W;
-        // (how far inward, at sample i, a lane that ends at either end has moved to meet the lane it merges into)
-        const inward = (i: number) => (k >= nl - g0 ? (k - (nl - g0 - 1)) * LANE_W * laneFade(along[i], run) : 0) + (k >= nl - g1 ? (k - (nl - g1 - 1)) * LANE_W * laneFade(run - along[i], run) : 0);
         let r = cached?.[slot++];
         if (!r) {
+          // (how far inward, at sample i, a lane that ends at either end has moved to meet the lane it merges into)
+          const inward = (i: number) => (k >= nl - g0 ? (k - (nl - g0 - 1)) * LANE_W * laneFade(along[i], run) : 0) + (k >= nl - g1 ? (k - (nl - g1 - 1)) * LANE_W * laneFade(run - along[i], run) : 0);
           const pts: Pt[] = centre.map((c, i) => {
             const sign = dir === 0 ? 1 : -1, o = along.length ? off - inward(i) : off;
             // right of a→b is (ty, -tx); right of b→a is the opposite
@@ -190,6 +215,7 @@ export function buildLaneGraph(net: NetSnapshot): LaneGraph {
         speed: s.calm ? Math.min(type.speed, CALM_SPEED) : type.speed, access: type.access, out: [], ex: first.x[n], ey: first.y[n],
       });
       ids[dir] = edgeId;
+      if (oldIds && oldIds[dir] >= 0) { const was = prev!.g.edges[oldIds[dir]].lanes; for (let q = 0; q < was.length; q++) laneTo[was[q]] = lanes[q]; }
     }
     if (!cached) laneCache.set(key, fresh);
     segEdges.set(s.id, ids);
@@ -207,6 +233,9 @@ export function buildLaneGraph(net: NetSnapshot): LaneGraph {
 
   const junctions: Junction[] = [];
   for (const node of net.nodes) {
+    // Nothing has changed at this junction: the same paths between the same lanes, in the same order, under new numbers.
+    const old = prev && !stale.has(node.id) ? prev.junctions.get(node.id) : undefined;
+    if (old) { sameJunction(old, prev!.g.pieces, pieces, edges, junctions, laneTo); continue; }
     const ins = inEdges.get(node.id) ?? [], outs = outEdges.get(node.id) ?? [];
     const degree = idx.segsAt.get(node.id)?.length ?? 0;
     const nodeConns: number[] = [];
@@ -356,7 +385,9 @@ export function buildLaneGraph(net: NetSnapshot): LaneGraph {
     }
     ein.out.push(eo.id);
   }
-  return { pieces, edges, segEdges, shapes, junctions };
+  const g = { pieces, edges, segEdges, shapes, junctions };
+  lastBuild = { g, segs, nodes: new Map(net.nodes.map((n) => [n.id, { x: n.x, y: n.y, level: n.level }])), junctions: new Map(junctions.map((j) => [j.node, j])) };
+  return g;
 }
 
 /**
@@ -397,6 +428,80 @@ function crosses(a: Piece, b: Piece): boolean {
 let segTypes = new Map<number, NetSnapshot['segs'][number]['type']>();
 function segType(_net: NetSnapshot, id: number) {
   return segTypes.get(id)!;
+}
+
+/**
+ * The last build of the lane graph, for the next one to build on: an edit changes a few roads, and only they, the
+ * roads either side and the junctions where the lanes differ are worked out again. The rest comes out the same, down
+ * to the numbering. (Every road's shape and every junction, on every edit, was much of what an edit cost a big city.)
+ * Whatever a road's shape or lanes depend on is compared in sameSeg, or they would go stale.
+ */
+let lastBuild: { g: LaneGraph; segs: Map<number, SegMemo>; nodes: Map<number, { x: number; y: number; level: number }>; junctions: Map<number, Junction> } | null = null;
+
+/** A road as it was last built (by value: the snapshot it came from shares some of its objects with the live network). */
+interface SegMemo {
+  id: number; a: number; b: number; x1: number; y1: number; x2: number; y2: number; type: string; lanes: number; bridge: unknown; tunnel: boolean; oneWay: number; deck: number; link: boolean; calm: boolean;
+  /** port: a.x, a.y, b.x, b.y (0: none) */
+  ax: number; ay: number; bx: number; by: number;
+  sh: SegShape;
+  key: string;
+}
+
+function segMemo(s: RSeg, sh: SegShape, key: string): SegMemo {
+  const pa = s.port?.a, pb = s.port?.b;
+  return { id: s.id, a: s.a, b: s.b, x1: s.c1.x, y1: s.c1.y, x2: s.c2.x, y2: s.c2.y, type: s.type, lanes: s.lanes, bridge: s.bridge, tunnel: !!s.tunnel, oneWay: s.oneWay ?? 0, deck: s.deck ?? 0, link: !!s.link, calm: !!s.calm, ax: pa?.x ?? 0, ay: pa?.y ?? 0, bx: pb?.x ?? 0, by: pb?.y ?? 0, sh, key };
+}
+
+function sameSeg(m: SegMemo, s: RSeg): boolean {
+  const pa = s.port?.a, pb = s.port?.b;
+  return m.a === s.a && m.b === s.b && m.x1 === s.c1.x && m.y1 === s.c1.y && m.x2 === s.c2.x && m.y2 === s.c2.y && m.type === s.type && m.lanes === s.lanes && m.bridge === s.bridge && m.tunnel === !!s.tunnel && m.oneWay === (s.oneWay ?? 0) && m.deck === (s.deck ?? 0) && m.link === !!s.link && m.calm === !!s.calm && m.ax === (pa?.x ?? 0) && m.ay === (pa?.y ?? 0) && m.bx === (pb?.x ?? 0) && m.by === (pb?.y ?? 0);
+}
+
+/**
+ * A road's lanes and edges, where the road is as it was: only their numbers are new. (It comes to what the long way
+ * round in buildLaneGraph does. These two functions are small and called thousands of times a build, so they are
+ * compiled to run quickly; that long function, which runs now and then, may never be.)
+ */
+function sameLanes(s: RSeg, cached: { x: Float32Array; y: Float32Array; h: Float32Array; len: number; speed: number }[], oldIds: [number, number], oldEdges: Edge[], pieces: Piece[], edges: Edge[], laneTo: Int32Array): [number, number] {
+  const type = ROAD_TYPES[s.type], ids: [number, number] = [-1, -1];
+  let slot = 0;
+  for (let dir = 0; dir < 2; dir++) {
+    if (oldIds[dir] < 0) continue;
+    const was = oldEdges[oldIds[dir]], nl = was.lanes.length, edgeId = edges.length, lanes = new Array<number>(nl);
+    let len = 0;
+    for (let k = 0; k < nl; k++) {
+      const r = cached[slot++], id = pieces.length;
+      pieces.push({ id, kind: 0, edge: edgeId, lane: k, len: r.len, x: r.x, y: r.y, h: r.h, speed: s.calm ? Math.min(r.speed, CALM_SPEED) : r.speed, out: [], from: -1, to: -1, conflicts: [], junction: -1, prio: 0, phase: 0, merge: false, ringEntry: false });
+      lanes[k] = id;
+      len += r.len;
+      laneTo[was.lanes[k]] = id;
+    }
+    edges.push({ id: edgeId, seg: s.id, dir: dir as 0 | 1, from: was.from, to: was.to, lanes, len: len / nl, speed: was.speed, access: type.access, out: [], ex: was.ex, ey: was.ey });
+    ids[dir] = edgeId;
+  }
+  return ids;
+}
+
+/** A junction's paths, where it is as it was: the same paths between the same lanes in the same order (those round a highway's end are looked at afresh). */
+function sameJunction(old: Junction, was: Piece[], pieces: Piece[], edges: Edge[], junctions: Junction[], laneTo: Int32Array): void {
+  const jid = junctions.length, conns: number[] = [], base = pieces.length, first = old.conns[0];
+  junctions.push({ node: old.node, x: old.x, y: old.y, control: old.control, conns, phases: old.phases, heads: old.heads });
+  for (let n = 0; n < old.conns.length; n++) {
+    const c = was[old.conns[n]];
+    if (c.uturn) continue;
+    const src = laneTo[c.from], dst = laneTo[c.to], conflicts = new Array<number>(c.conflicts.length), id = pieces.length;
+    for (let q = 0; q < conflicts.length; q++) conflicts[q] = base + c.conflicts[q] - first;
+    pieces.push({ id, kind: 1, edge: -1, lane: -1, len: c.len, x: c.x, y: c.y, h: c.h, speed: c.speed, out: [], from: src, to: dst, conflicts, junction: jid, prio: c.prio, phase: c.phase, merge: c.merge, ringEntry: c.ringEntry });
+    pieces[src].out.push(id);
+    conns.push(id);
+    const ein = edges[pieces[src].edge], eo = pieces[dst].edge;
+    if (!ein.out.includes(eo)) ein.out.push(eo);
+  }
+}
+
+/** Forget the last build: the next one is worked out whole (tests compare the two). */
+export function forgetLaneGraph(): void {
+  lastBuild = null;
 }
 
 /**
