@@ -5,6 +5,7 @@ import { buildRoadGeometry, markingMaterial } from '../render/roadMesh';
 import { toonMaterial } from '../render/toon';
 import { PLOT as PLOT_SIZE, PLOT_CLASSES, plotsOnSharedRoads, SHARED_ROAD_LOCKED } from '../world/plots';
 import { handPlacedOnly, laneNote, MIN_ROAD, roundaboutCost, type Command, type SculptMode } from '../online/commands';
+import { isClick, PendingClicks, segState } from './pendingClicks';
 import { dabWeight, lineVehicles, mayClear, mayZone, plantBlocked, SCULPT, sculptBlocked, sculptSizes, STROKE_FULL, STROKE_MAX, STROKE_TOO_LONG } from '../online/shared';
 import { strengthOf } from '../world/brush';
 import * as THREE from 'three';
@@ -213,6 +214,10 @@ export class Tools {
     if (this.roadTail) this.roadTail = { ...this.roadTail, x: this.roadTail.x - dx, y: this.roadTail.y - dy };
   }
   remote: ((cmd: Command) => void) | null = null;
+  /** Is what the tools make going into a blueprint, not to the server? (sharedShell.ts) */
+  drafting: (() => boolean) | null = null;
+  /** What has been clicked and not yet changed on the map: clicking it again sends nothing. */
+  private clicks = new PendingClicks((id) => this.world.net.segs.get(id), (id) => this.world.buildings.has(id));
   /** Online: ask the server to take back this player's last edit. */
   remoteUndo: (() => void) | null = null;
   /** Why a tool (by its unlock key: world/unlocks.ts) can't be used yet, or null; set by the interface. */
@@ -328,7 +333,10 @@ export class Tools {
     if (sides.every((s) => (zoneOf(tgt.seg, s) ?? null) === zone)) return;
     if (this.remote) {
       const key = `${tgt.seg.id}:${zoneSpan(this.world.net, tgt.seg, tgt.hit.t)[0]}:${tgt.side}:${zone}`;
-      if (key !== this.lastZoneSent) { this.lastZoneSent = key; this.remote({ t: 'zone', p, zone }); }
+      if (key === this.lastZoneSent || this.clicks.zoning(key)) return;
+      this.lastZoneSent = key;
+      if (!this.drafting?.()) this.clicks.add({ kind: 'zone', key, seg: tgt.seg.id, was: segState(tgt.seg) });
+      this.remote({ t: 'zone', p, zone });
       return;
     }
     const plots = this.world.plots;
@@ -492,6 +500,7 @@ export class Tools {
 
   /** Per-frame keyboard panning and tilting. */
   update(dtMs: number): void {
+    this.clicks.prune(); // (every frame: an edit that came and was undone between two clicks mustn't look as if it never came)
     const far = !this.view.street && !canBuildAt(this.view.zoom);
     if (far !== this.farOut) this.setFarOut(far);
     const under = undergroundViewOn(this.tool, this.level, this.digging || this.undergroundLayer) && !this.view.street;
@@ -725,8 +734,9 @@ export class Tools {
     const t = this.areaTargets(b), w = this.world, net = w.net;
     // Bulldoze: everything in the box. Online, the server takes each piece in turn (and checks each).
     if (this.remote) {
-      for (const x of t.buildings) this.remote({ t: 'bulldoze', p: centreOf(x) });
-      for (const s of t.segs) this.remote({ t: 'bulldoze', p: net.pointAt(s, 0.5) });
+      if (!t.buildings.length && !t.segs.length) { this.ev.onMessage('Nothing in the box to bulldoze.', true); return; }
+      for (const x of t.buildings) this.sendClearBuilding(x, centreOf(x), this.remote);
+      for (const s of t.segs) this.sendClearRoad(s, 0.5, net.pointAt(s, 0.5), this.remote);
       return;
     }
     const plots = w.plots, why = (p: V2, road: boolean) => (plots ? (road && plots.shared(p) ? SHARED_ROAD_LOCKED : null) ?? plots.landError(p) ?? plots.downtownFee(p) : null);
@@ -1118,6 +1128,7 @@ export class Tools {
    * still drawing carries on from there, and after a lift the blue dot goes back there.
    */
   roadRefused(): void {
+    this.clicks.clear(); // (whatever it was can be asked again)
     if (this.tool !== 'road' || !this.sentFrom) return;
     if (this.roadDrag) { if (this.pts.length === 1) this.pts = [{ ...this.sentFrom }]; }
     else if (this.roadTail) this.roadTail = { ...this.sentFrom };
@@ -1202,6 +1213,7 @@ export class Tools {
     }
     if (this.tool === 'zone' && e.button === 0 && e.target === this.view.renderer.domElement) {
       this.zonePainted = 0;
+      this.lastZoneSent = ''; // (a new press: it is only within a stroke that the same stretch needn't go twice. After a refusal or an undo, this one was being dropped)
       const p = this.view.pick(e.clientX, e.clientY, 0);
       if (p && e.pointerType !== 'touch') this.paintZone(p); // (a finger paints once it moves, or on lifting: it may be the first of two)
     }
@@ -1265,8 +1277,10 @@ export class Tools {
       const b = this.box;
       this.box = null;
       this.drawBox();
-      if (Math.abs(b.x1 - b.x0) > 6 || Math.abs(b.y1 - b.y0) > 6) this.applyArea(b);
-      else if (this.tool === 'bulldoze' && !e.shiftKey && !this.areaMode) { const p = this.pickWorld(e.clientX, e.clientY); if (p) this.click(p); } // (no drag: a click)
+      // (no drag: a click, where it was pressed. A hand that wandered a little on the way still meant one: as a box it would hold nothing, and nothing would happen)
+      const clicked = this.tool === 'bulldoze' && isClick(b.x1 - b.x0, b.y1 - b.y0, e.shiftKey || this.areaMode);
+      if (clicked) { const p = this.pickWorld(b.x0, b.y0); if (p) this.click(p); }
+      else if (Math.abs(b.x1 - b.x0) > 6 || Math.abs(b.y1 - b.y0) > 6) this.applyArea(b);
       this.refresh();
       return;
     }
@@ -1727,7 +1741,7 @@ export class Tools {
         }
         const b = w.buildingAt(p);
         if (w.plots) {
-          const hitRoad = b ? null : w.net.nearestSeg(p, 4, (s) => !s.tunnel);
+          const hitRoad = b ? null : this.roadToClear(p);
           const span = hitRoad ? w.bulldozeSpan(hitRoad.seg, hitRoad.t) : null;
           const at = b ? centreOf(b) : hitRoad && span ? w.net.pointAt(hitRoad.seg, (span[0] + span[1]) / 2) : null;
           if (!at) break;
@@ -1742,7 +1756,7 @@ export class Tools {
           this.ev.onMessage(handPlacedOnly(b.kind) ? `${KIND_NAMES[b.kind] ?? 'Building'} bulldozed${price ? ` ($${fmt(price)} to clear)` : ''}.` : `${KIND_NAMES[b.kind] ?? 'Home'} bought out for $${fmt(price)} and bulldozed. The neighbours noticed.`);
           break;
         }
-        const hit = w.net.nearestSeg(p, 4, (s) => !s.tunnel);
+        const hit = this.roadToClear(p);
         if (!hit && w.net.nearestSeg(p, 4)) this.ev.onMessage(TUNNEL_BELOW, true);
         if (hit) {
           // (a long road goes a stretch at a time: see bulldozeSpan)
@@ -1877,6 +1891,25 @@ export class Tools {
     this.refresh();
   }
 
+  /** The road the bulldozer would take at p: what it lights is what a click takes (and further out, the further out the view). */
+  private roadToClear(p: V2) {
+    return this.world.net.nearestSeg(p, Math.min(20, Math.max(6, this.metresPerPx(6))), (s) => !s.tunnel);
+  }
+
+  /** Ask the server to clear this building, unless it has been asked already and the map doesn't show the answer yet. */
+  private sendClearBuilding(b: Building, p: V2, send: NonNullable<Tools['remote']>): void {
+    if (this.clicks.buildingGoing(b.id)) return;
+    this.clicks.add({ kind: 'building', id: b.id });
+    send({ t: 'bulldoze', p });
+  }
+
+  /** The same for the stretch of this road at t. `at`, on the line of the road, is where the server can't miss it. */
+  private sendClearRoad(s: RSeg, t: number, at: V2, send: NonNullable<Tools['remote']>): void {
+    if (this.clicks.roadGoing(s.id, t)) return;
+    this.clicks.add({ kind: 'road', seg: s.id, span: this.world.bulldozeSpan(s, t), was: segState(s) });
+    send({ t: 'bulldoze', p: at });
+  }
+
   /** Online: turn a click into a command for the server (which checks it, does it and tells everyone). */
   private clickOnline(p: V2, send: (cmd: Command) => void): void {
     switch (this.tool) {
@@ -1906,7 +1939,11 @@ export class Tools {
           else this.ev.onMessage('No tunnel there: they show in purple.', true);
           return;
         }
-        send({ t: 'bulldoze', p });
+        // (clicked again while the first is still on its way: it would take whatever is next at that spot)
+        const b = this.world.buildingAt(p), road = b ? null : this.roadToClear(p);
+        if (b) { this.sendClearBuilding(b, p, send); return; }
+        if (road) { this.sendClearRoad(road.seg, road.t, road.pt, send); return; }
+        send({ t: 'bulldoze', p }); // (nothing this browser can see: the server says what is, or isn't, there)
         return;
       }
       case 'subdivide': send({ t: 'subdivide', p }); return;
@@ -2133,7 +2170,7 @@ export class Tools {
         const b = w.buildingAt(p);
         if (b) { this.lot(b, BAD); return; }
       }
-      const hit = this.hoverSeg(this.tool === 'subdivide' ? (s) => hasAccess(s) : this.tool === 'oneWay' ? (s) => !ROAD_TYPES[s.type].oneWay : this.tool === 'bulldoze' ? (s) => !s.tunnel : undefined);
+      const hit = this.tool === 'bulldoze' && this.mouse ? this.roadToClear(this.mouse) : this.hoverSeg(this.tool === 'subdivide' ? (s) => hasAccess(s) : this.tool === 'oneWay' ? (s) => !ROAD_TYPES[s.type].oneWay : undefined);
       if (hit && this.tool === 'oneWay') {
         // The whole road changes, so light it all up, with the way traffic would go after this click.
         const next = !hit.seg.oneWay ? 1 : hit.seg.oneWay === 1 ? -1 : 0;
@@ -2452,7 +2489,7 @@ export class Tools {
         const cost = this.clearCost([b]), name = KIND_NAMES[b.kind] ?? 'Building';
         return handPlacedOnly(b.kind) ? `Bulldoze the ${name.toLowerCase()} · ${cost ? `$${fmt(cost)} to clear` : 'free (the city built it)'}` : `Buy out and bulldoze the ${name.toLowerCase()} · $${fmt(cost)}${b.households ? ` · ${b.households} household${b.households > 1 ? 's' : ''} move out` : ''}`;
       }
-      const hit = this.world.net.nearestSeg(this.mouse, 4, (s) => !s.tunnel);
+      const hit = this.roadToClear(this.mouse);
       if (!hit && this.world.net.nearestSeg(this.mouse, 4)) return TUNNEL_BELOW;
       if (hit) {
         const [t0, t1] = this.world.bulldozeSpan(hit.seg, hit.t), len = cubicLength(this.world.net.cubic(this.world.net.segs.get(hit.seg.id)!)) * (t1 - t0);

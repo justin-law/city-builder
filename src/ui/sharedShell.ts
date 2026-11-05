@@ -366,6 +366,7 @@ export class SharedShell {
     // (ramps or bridge only, where a highway being drawn crosses roads: tools.ts rampChoice, junctions.ts)
     d.tools.scratchWorld = () => new World();
     d.tools.player = () => d.me();
+    d.tools.drafting = () => d.blueprint.drafting;
     this.pins = new JunctionPins(r, { world: d.world, view: d.view, tools: d.tools, send: (cmd) => this.send(cmd), message: (t, bad) => d.message(t, bad) });
     $('.sw-ramps').addEventListener('click', () => {
       const ramps = d.tools.rampChoice !== 'ramps';
