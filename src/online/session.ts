@@ -324,7 +324,7 @@ export async function joinRegion(g: Game): Promise<void> {
       vehicles: (m) => {
         fleets.forEach((f, k) => {
           if (m.reset) f.clear();
-          f.apply(m.moving[k], m.standing[k]);
+          f.apply(m.moving[k], m.standing[k], m.far[k]);
           f.remove(m.gone);
           g.fleets[k].update(f.buf, f.n);
         });

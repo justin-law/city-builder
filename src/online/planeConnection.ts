@@ -664,7 +664,7 @@ export class PlaneConnection {
   private vehicles(l: Link, m: VehicleMessage): void {
     l.fleets.forEach((f, k) => {
       if (m.reset) f.clear();
-      f.apply(m.moving[k], m.standing[k]);
+      f.apply(m.moving[k], m.standing[k], m.far[k]);
       f.remove(m.gone);
     });
     this.fleetsDue = true;

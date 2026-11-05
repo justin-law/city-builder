@@ -140,8 +140,10 @@ Serverless and static hosts will not: the simulation has to keep running.
   network is sent whole once, then as differences.
 - **Vehicles**: ten times a second, each player is sent the vehicles in
   their view, in a packed binary message (`packVehicles` in
-  `src/online/protocol.ts`): moving ones every time, standing ones once, ten
-  bytes each. A tab in the background says it is looking at nothing and is
+  `src/online/protocol.ts`), ten bytes each: moving ones in the middle of the
+  view every time, further out every second time (the browser fills in the
+  one missed), standing ones once, and crawling ones further out in turn
+  (`src/online/vehicleStream.ts`). A tab in the background says it is looking at nothing and is
   sent nothing until it is looked at again; the world it missed arrives then.
 - **Bandwidth** is most of what the server costs to run. Besides the above:
   roads are only sent when they change, text messages are

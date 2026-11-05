@@ -25,6 +25,7 @@ import { applyCommand } from '../src/online/commands';
 import { ROAD_TYPES } from '../src/net/roadTypes';
 import { closeGaps, layPieces, type RoadPiece } from '../src/world/repair';
 import { packVehicles, type FromServer, type PlayerInfo, type ToServer } from '../src/online/protocol';
+import { streamOf } from '../src/online/vehicleStream';
 import { junctionInfo, occupancies, parkedIn, segVolumes, signalLights, type HeadRefs } from '../src/sim/report';
 import { fleetOf, N_FLEETS } from '../src/sim/fleets';
 import { TrafficSim } from '../src/sim/traffic';
@@ -596,8 +597,9 @@ export function createWorldHost(o: HostOptions) {
     sim.setLookers(SEND_ALL ? null : lookers());
     sim.step(SIM_DT);
     const t1 = performance.now();
-    // Vehicles, to each player whose view is close enough to see them: the moving ones every time,
-    // the standing ones once (see packVehicles). Bytes sent are most of what this server costs to run.
+    // Vehicles, to each player whose view is close enough to see them: the moving ones in the middle of it every time,
+    // those further out every second time, the standing ones once (see VehicleStream, packVehicles). Bytes sent are most
+    // of what this server costs to run.
     if (clients.size) {
       if (positions.length < sim.n * 4) positions = new Float32Array(sim.n * 6);
       const P = positions;
@@ -608,34 +610,24 @@ export function createWorldHost(o: HostOptions) {
         const v = c.view;
         if (!v || v.x1 - v.x0 > MAX_VIEW || v.y1 - v.y0 > MAX_VIEW) {
           // Looking from too far to see cars, or not looking at all: one message to clear them, then silence.
-          if (c.streaming) { c.streaming = false; c.standing.clear(); c.ws.send(packVehicles(true, { x: 0, z: 0 }, none(), none(), []), { binary: true, compress: false }); }
+          if (c.streaming) { c.streaming = false; streamOf(c).clear(); c.ws.send(packVehicles(true, { x: 0, z: 0 }, none(), none(), []), { binary: true, compress: false }); }
           continue;
         }
         if (c.ws.bufferedAmount > 2e6) continue;
         const reset = !c.streaming;
         c.streaming = true;
-        const moving = none(), standing = none(), gone: number[] = [];
-        let nMoving = 0, nStanding = 0;
+        const stream = streamOf(c);
+        stream.begin(ticks, v, MAX_VEHICLES);
         const look = (i: number) => {
           const x = P[i * 4], h = P[i * 4 + 1], z = P[i * 4 + 2];
           if (h < -100 || x < v.x0 || x > v.x1 || -z < v.y0 || -z > v.y1) return;
-          const id = vehicleIds[i], kind = fleetOf(sim.fleetEnds, i);
-          const still = !fresh && Math.abs(x - before[i * 4]) + Math.abs(z - before[i * 4 + 2]) + Math.abs(h - before[i * 4 + 1]) < 0.005;
-          if (!still) {
-            if (nMoving++ >= MAX_VEHICLES) return;
-            c.standing.delete(id);
-            moving[kind].push(id, x, h, z, P[i * 4 + 3]);
-          } else if (c.standing.has(id)) c.standing.set(id, ticks);
-          else if (nStanding++ < MAX_VEHICLES) { // (any over the limit go in the next message)
-            c.standing.set(id, ticks);
-            standing[kind].push(id, x, h, z, P[i * 4 + 3]);
-          }
+          const moved = fresh ? Infinity : Math.abs(x - before[i * 4]) + Math.abs(z - before[i * 4 + 2]) + Math.abs(h - before[i * 4 + 1]);
+          stream.look(vehicleIds[i], fleetOf(sim.fleetEnds, i), x, h, z, P[i * 4 + 3], moved);
         };
         // Only the vehicles in the cells under the view (see VehicleGrid), not every vehicle in the world.
         if (SEND_ALL) for (let i = 0; i < sim.n; i++) look(i); else grid.forEachIn(v, look);
-        // Standing vehicles this player holds that are no longer standing in view.
-        for (const [id, seenAt] of c.standing) if (seenAt !== ticks) { c.standing.delete(id); if (gone.length < 60000) gone.push(id); }
-        const msg = packVehicles(reset, { x: (v.x0 + v.x1) / 2, z: -(v.y0 + v.y1) / 2 }, moving, standing, gone);
+        const { moving, far, standing, gone } = stream.finish();
+        const msg = packVehicles(reset, { x: (v.x0 + v.x1) / 2, z: -(v.y0 + v.y1) / 2 }, moving, standing, gone, far);
         sent.vehicles += msg.byteLength;
         c.bytes += msg.byteLength;
         c.ws.send(msg, { binary: true, compress: false });
