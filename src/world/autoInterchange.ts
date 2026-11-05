@@ -51,6 +51,9 @@ const FAR = 'a road neither crosses a highway nor ends within 450 m of one';
 const ALONG = Math.cos((35 * Math.PI) / 180); // a road this near parallel to a highway runs alongside it: slip ramps, not a diamond
 const ALONG_FAR = 450; // ...if it is no further than this from the nearer carriageway
 const ALONG_CLEAR = 15; // ...and leaves at least this much ground between its edge and the highway's
+const POINTS = Math.sin((15 * Math.PI) / 180); // a road whose end heads at least this steeply for the other is meeting it, not running beside it
+const ALONG_AIM = 120; // a road that crosses at a shallow angle gets its ramps where it is this far from the highway...
+const ALONG_ROOM = 350; // ...no nearer than this to the end of the stretch of road that was measured
 
 interface Sample { x: number; y: number; dx: number; dy: number; lv: number; s: number }
 /** A road followed both ways from where it was picked, in its direction of travel; `s` is metres from the pick. */
@@ -118,8 +121,8 @@ function trace(net: RoadNetwork, start: RSeg, t0: number): Path {
 }
 
 /** The road under a pick: one two-way road, or a highway's carriageway and its partner. */
-function legAt(net: RoadNetwork, p: V2): Leg | null {
-  const hit = net.nearestSeg(p, 30, (s) => s.type === 'highway' || SURFACE.has(s.type));
+function legAt(net: RoadNetwork, p: V2, on?: Set<number>, partners?: Set<number>): Leg | null {
+  const hit = net.nearestSeg(p, on ? 40 : 30, (s) => (on ? on.has(s.id) : s.type === 'highway' || SURFACE.has(s.type)));
   if (!hit) return null;
   if (hit.seg.type !== 'highway') return { highway: false, paths: [trace(net, hit.seg, hit.t)], at: hit.pt };
   // (of a highway and a leftover copy lying along it, the highway)
@@ -128,10 +131,11 @@ function legAt(net: RoadNetwork, p: V2): Leg | null {
   const d0 = tangent(net.cubic(seg), closest(net.cubic(seg), hit.pt).t), left = rot(d0, Math.PI / 2);
   let best: { s: RSeg; t: number; d: number } | null = null;
   for (const s of net.segs.values()) {
-    if (s.type !== 'highway' || main.ids.has(s.id)) continue;
+    if (s.type !== 'highway' || main.ids.has(s.id) || (partners && !partners.has(s.id))) continue;
     const c = net.cubic(s), h = closest(c, hit.pt);
     if (h.d > 60 || (best && h.d >= best.d)) continue;
-    if (dot(tangent(c, h.t), d0) > -0.8 || dot({ x: h.pt.x - hit.pt.x, y: h.pt.y - hit.pt.y }, left) < 3) continue;
+    // (running the other way, alongside: another highway crossing at a shallow angle near the pick is not it)
+    if (dot(tangent(c, h.t), d0) > -0.97 || dot({ x: h.pt.x - hit.pt.x, y: h.pt.y - hit.pt.y }, left) < 3) continue;
     best = { s, t: h.t, d: h.d };
   }
   if (!best) return { highway: true, paths: [main], at: hit.pt };
@@ -299,6 +303,25 @@ function plan(net: RoadNetwork, picks: V2[], mode: LoopMode, scale: number, ramp
   }
   if (legs.length < 2) return legs.length ? 'Pick the other road to connect it to' : 'Pick a highway, then the roads to connect to it';
   if (!legs.some((l) => l.highway)) return 'Ordinary roads meet at junctions: one of the roads has to be a highway';
+  // A road is followed only REACH metres each way from where it was picked. Picked far from where it meets another
+  // (a crossing, or where the other ends beside it), it is measured again from there, or the ramps run out of road.
+  // (only a highway: a road's ramps are laid out round where it was picked, see `alongside`)
+  legs.forEach((L, i) => {
+    if (!L.highway) return;
+    const meets: V2[] = [];
+    for (const M of legs) if (M !== L) for (const c of M.paths) {
+      for (const a of L.paths) for (const x of crossings(a.pts, c.pts)) meets.push(x.p);
+      for (const [e, sign] of [[c.dead0 && c.pts[0], -1], [c.dead1 && c.pts[c.pts.length - 1], 1]] as const) {
+        if (!e) continue;
+        const n = nearest(L.paths[0].pts, pos(e));
+        if (n.d < 450 && n.d > 1 && dot({ x: e.dx * sign, y: e.dy * sign }, norm({ x: n.q.x - e.x, y: n.q.y - e.y })) >= POINTS) meets.push(pos(n.q));
+      }
+    }
+    const m = closestTo(meets.map((p) => ({ p })), L.at);
+    if (!m || dist(m.p, L.at) < REACH / 3) return;
+    const again = legAt(net, m.p, L.paths[0].ids, L.paths[1]?.ids ?? new Set());
+    if (again) legs[i] = { ...again, at: L.at };
+  });
 
   const hub = { x: legs.reduce((n, l) => n + l.at.x, 0) / legs.length, y: legs.reduce((n, l) => n + l.at.y, 0) / legs.length };
   const obstacles: Obstacle[] = [];
@@ -464,7 +487,11 @@ function plan(net: RoadNetwork, picks: V2[], mode: LoopMode, scale: number, ramp
     const shapes: (Knot[] | null)[] = [];
     // Between roads running side by side a link can go anywhere along them: try a few places, so that several
     // links (each way, both directions) end up one after another instead of all crossing at one spot.
-    for (const F of flightLevels(m)) for (const slide of m.sideBySide ? [0, 1, -1, 2, -2].map((k) => k * 400 * K) : [0]) for (const f of SIZES) {
+    // A road that ends (or starts) beside the other at a shallow angle, like a branch joining a trunk, has to swing
+    // across it sideways: further along the other road, the swing is gentler (on the other road only: the end stays put).
+    const along = fromEnd !== toStart ? (fromEnd ? 1 : -1) : 0;
+    const slides = m.sideBySide ? [0, 1, -1, 2, -2].map((k) => k * 400 * K) : along ? [0, 150, 300, 450, 600].map((k) => k * K * along) : [0];
+    for (const F of flightLevels(m)) for (const slide of slides) for (const f of SIZES) {
       // It is at its own level `clear` metres either side of the crossing, and takes as long a run as the climb needs.
       const L = 200 * K * f, clear = L * 0.75, up = Math.max(clear, Math.abs(F - qs.lv) * RUN), down = Math.max(clear, Math.abs(F - qu.lv) * RUN);
       const run = (need: number) => Math.max(40, Math.min(need, room - 60));
@@ -644,7 +671,7 @@ function plan(net: RoadNetwork, picks: V2[], mode: LoopMode, scale: number, ramp
     const mid = { x: ends.reduce((n, q) => n + q.x, 0) / ends.length, y: ends.reduce((n, q) => n + q.y, 0) / ends.length };
     // Where the highway's own line meets the road, if it points at it; else the nearest point of the road.
     const aim = ends[0] === out?.pts[0] && ends.length === 1 ? -1 : 1, d0 = dir(ends[0]);
-    const ray: Sample[] = [{ ...ends[0], x: mid.x, y: mid.y, s: 0 }, { ...ends[0], x: mid.x + d0.x * aim * 400, y: mid.y + d0.y * aim * 400, s: 400 }];
+    const ray: Sample[] = [{ ...ends[0], x: mid.x, y: mid.y, s: 0 }, { ...ends[0], x: mid.x + d0.x * aim * 1000, y: mid.y + d0.y * aim * 1000, s: 1000 }];
     const hit = crossings(ray, road.pts).sort((a, b) => a.sa - b.sa)[0];
     const T = hit ? at(road, hit.sb)! : reach({ ...ends[0], x: mid.x, y: mid.y }).q;
     if (T.s - road.pts[0].s < 15 || road.pts[road.pts.length - 1].s - T.s < 15) return false; // (the road ends there too: that is a road being carried across)
@@ -698,8 +725,23 @@ function plan(net: RoadNetwork, picks: V2[], mode: LoopMode, scale: number, ramp
    * road is not alongside the highway, true once it has been dealt with (built, or a reason given).
    */
   const alongside = (H0: Leg, R: Leg): boolean => {
-    const road = R.paths[0], rq = nearest(road.pts, R.at).q, hq = nearest(H0.paths[0].pts, pos(rq)).q;
+    const road = R.paths[0];
+    let rq = nearest(road.pts, R.at).q, hq = nearest(H0.paths[0].pts, pos(rq)).q;
     if (Math.abs(dot(dir(rq), dir(hq))) < ALONG) return false;
+    // A road that crosses the highway at a shallow angle, picked near the crossing, is too close beside it there for
+    // ramps: they are laid out further along it, on the side it was picked, where it has drawn away from the highway.
+    const xs = H0.paths.flatMap((c) => crossings(c.pts, road.pts)).sort((a, b) => Math.abs(a.sb - rq.s) - Math.abs(b.sb - rq.s))[0];
+    if (xs) {
+      const way = rq.s >= xs.sb ? 1 : -1, last = way > 0 ? road.pts[road.pts.length - 1].s - ALONG_ROOM : road.pts[0].s + ALONG_ROOM;
+      const offAt = (q: Sample) => Math.min(...H0.paths.map((c) => nearest(c.pts, pos(q)).d));
+      for (const q of way > 0 ? road.pts : [...road.pts].reverse()) {
+        if ((q.s - rq.s) * way < 0) continue;
+        if ((q.s - last) * way > 0) break;
+        rq = q;
+        if (offAt(q) >= ALONG_AIM) break;
+      }
+      hq = nearest(H0.paths[0].pts, pos(rq)).q;
+    }
     // The ramps are laid out round where the road was picked: measure the highway from beside that, not from its own pick.
     const H = legAt(net, pos(hq)) ?? H0;
     // Which side the road is on, and how far it is from each carriageway there.
@@ -796,6 +838,16 @@ function plan(net: RoadNetwork, picks: V2[], mode: LoopMode, scale: number, ramp
    * With loops asked for it becomes a partial cloverleaf: a loop on-ramp in each of those corners as well (with one
    * asked for, in the first corner it fits).
    */
+  /** Does the road end heading for the highway, or the highway end heading for the road (not merely beside it)? */
+  const endsAt = (H: Leg, road: Path): boolean => {
+    const ends = (p: Path) => [p.dead0 && { q: p.pts[0], sign: -1 }, p.dead1 && { q: p.pts[p.pts.length - 1], sign: 1 }].filter((e): e is { q: Sample; sign: number } => !!e);
+    const heads = (p: Path, other: Path, reach: number) => ends(p).some(({ q, sign }) => {
+      const n = nearest(other.pts, pos(q));
+      if (n.d > reach || n.d < 1) return false;
+      return dot({ x: q.dx * sign, y: q.dy * sign }, norm({ x: n.q.x - q.x, y: n.q.y - q.y })) >= POINTS;
+    });
+    return H.paths.some((c) => heads(road, c, 450) || heads(c, road, 350));
+  };
   const diamond = (H: Leg, R: Leg) => {
     const before = ramps.length;
     const hint = { x: (H.at.x + R.at.x) / 2, y: (H.at.y + R.at.y) / 2 };
@@ -803,8 +855,9 @@ function plan(net: RoadNetwork, picks: V2[], mode: LoopMode, scale: number, ramp
     // (a road crossing at too shallow an angle for a diamond, or not crossing at all, may be running alongside)
     const shallow = H.paths.some((c) => { const x = closestTo(crossings(c.pts, road.pts), hint); return !!x && Math.abs(cross(dir(at(c, x.sa)!), dir(at(road, x.sb)!))) < 0.45; });
     if (!H.paths.some((c) => crossings(c.pts, road.pts).length) || shallow) {
-      // (a road beside the highway first: a highway that stops short runs alongside it to its end, and is no terminus)
-      if (alongside(H, R)) return;
+      // (a road beside the highway first: a highway that stops short runs alongside it to its end, and is no terminus;
+      // but one that ends heading for the other, even at a shallow angle, is carried across it, or is the end of the line)
+      if (!(!shallow && endsAt(H, road)) && alongside(H, R)) return;
       if (!shallow && terminus(H, road)) { if (ramps.length > before) joined.add(R); return; }
       if (shallow) { skipped.push('the road crosses the highway at too shallow an angle'); return; }
       const across = carryAcross(H, road);

@@ -1,4 +1,4 @@
-import { quadToCubic, straight, type Cubic, type V2 } from '../../src/net/geometry';
+import { bez, quadToCubic, straight, type Cubic, type V2 } from '../../src/net/geometry';
 import type { RoadTypeId } from '../../src/net/roadTypes';
 import { waterDepth } from '../../src/world/water';
 
@@ -129,6 +129,17 @@ export const SCENARIOS: Scenario[] = [
     roads: (o) => [hw(through(o, 0, 1300), 2), hw(through(o, 90, 1300), 0)], picks: (o) => [along(o, 0, -500), along(o, 90, -500)] },
   { name: 'cross-35', about: 'Highways crossing at 35 degrees: only the easy turns exist (the sharp ones would be U-turns).',
     roads: (o) => [hw(through(o, 0, 1500), 1), hw(through(o, 35, 1500), 0)], picks: (o) => [along(o, 0, -600), along(o, 35, -600)], radius: 1000, allow: /eastbound → Highway (west|south)bound|(west|south)bound → Highway eastbound|westbound → Highway (east|north)bound|(east|north)bound → Highway westbound|northbound → Highway southbound|southbound → Highway northbound/ },
+
+  // ------------------------------------------------------------ awkward angles (scripts/angle-sweep.mts runs the whole range)
+  { name: 'wye-15', about: 'A branch joining a trunk at 15 degrees: both movements, the far one on a flyover across the trunk.',
+    roads: (o) => [hw(through(o, 0, 2400), 1), hw(line(o, -1005 - 1063, -260 - 285, -1005, -260), 1)], picks: (o) => [at(o, -1005, 0), at(o, -1005 - 483, -260 - 129)], radius: 1300, allow: /eastbound → Highway westbound|westbound → Highway (east|west)bound|Highway eastbound → Highway (west|south)bound/ },
+  { name: 'skew-20-near', about: 'An avenue crossing at 20 degrees, picked right by the crossing: the slip ramps go where it has drawn clear of the highway.',
+    roads: (o) => [hw(through(o, 0, 2800), 1), road(through(o, 20, 2100))], picks: (o) => [along(o, 20, 150), along(o, 0, -150)], radius: 1600 },
+  { name: 'curves-far', about: 'Two curving highways, each picked 600 m short of where they cross.',
+    roads: (o) => [hw(bend(o, [-1800, -350], [0, 350], [1800, -350]), 1), hw(bend(o, [-300, -1240], [300, 260], [-300, 1760]), 0)],
+    picks: (o) => [bez(bend(o, [-1800, -350], [0, 350], [1800, -350]), 0.5 - 600 / 3600), bez(bend(o, [-300, -1240], [300, 260], [-300, 1760]), 0.5 - 860 / 3000)], radius: 1000 },
+  { name: 'road-ends-30', about: 'An avenue that stops 220 m short of a ground-level highway, arriving at 30 degrees: carried over it, then a diamond.',
+    roads: (o) => [hw(through(o, 0, 2200), 0), road(line(o, -381 - 779, -220 - 450, -381, -220))], picks: (o) => [at(o, -381, 0), at(o, -381 - 346, -220 - 200)], radius: 900, allow: /Avenue (north|east)bound|→ Avenue (south|west)bound$/ },
 
   // ------------------------------------------------------------ odd ones
   { name: 'parallel', about: 'Two highways running side by side 220 m apart (a bypass beside the old road): slip ramps between them.',

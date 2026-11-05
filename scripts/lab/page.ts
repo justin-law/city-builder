@@ -43,7 +43,7 @@ export function build(name: string, opts: { loops?: boolean; scale?: number } = 
   if (typeof c !== 'string') w.buildInterchange(c.plan, false);
   mine = [...w.net.segs.keys()].filter((id) => !before.has(id));
   w.commit();
-  const snap = w.net.snapshot(), near = (n: { x: number; y: number }) => Math.hypot(n.x - site.x, n.y - site.y) < 2500;
+  const snap = w.net.snapshot(), near = (n: { x: number; y: number }) => Math.hypot(n.x - site.x, n.y - site.y) < 4000;
   const local = { nodes: snap.nodes.filter(near), segs: snap.segs.filter((s) => mine.includes(s.id)) };
   // Where ramps meet other roads: the places worth a close look.
   const joints: (V2 & { level: number; kind: string })[] = [];
