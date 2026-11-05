@@ -39,6 +39,7 @@ import { fromSave, SAVE_VERSION, toSave, type SaveData } from '../src/world/save
 import { transplantToNYC } from '../src/world/transplant';
 import { TIER_INFLUENCE, TIERS } from '../src/world/goals';
 import { Backups } from './backups';
+import { repairBrooklyn } from './brooklynRepair';
 import { isWater, setTerrain, setWaterSource, terrainStamps, type WaterSource } from '../src/world/water';
 import { reconcileWater, type OwnerNote, type Reconciled } from '../src/world/reconcile';
 import { hillStamps } from '../src/world/hills';
@@ -203,6 +204,12 @@ export function createWorldHost(o: HostOptions) {
   {
     const n = markHandPlaced(world);
     if (n) console.log(`Marked ${n} buildings placed by hand before they were marked so`);
+  }
+  // A highway in Brooklyn built twice, half of it nobody's: see brooklynRepair.ts.
+  if (saved && mapId() === 'nyc') {
+    const r = repairBrooklyn(world);
+    if (r.owned.length || r.removed.length) console.log(`Repaired the Brooklyn highway built twice: roads ${r.owned.join(', ') || 'none'} now ${r.owner}'s, roads ${r.removed.join(', ') || 'none'} removed`);
+    if (r.why) console.warn(`Brooklyn highway repair: ${r.why}`);
   }
   const plots = world.plots!;
   plots.sharedWorld = SHARED;
