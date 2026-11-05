@@ -65,7 +65,7 @@ const GROUPS: { name: string; keys: Key[] }[] = [
 
 /** The shared world's junction sheet (ui/junctionPins.ts), open from a pin with the Highway tool. */
 const SHARED_JUNCTIONS: { name: string; keys: Key[] } = { name: "Highway junctions (a pin's sheet open)", keys: [
-  { keys: 'X', what: 'Flyovers or loops (two highways)', tools: DRAWING },
+  { keys: 'X', what: 'Flyovers or loops (two highways); on a junction sheet, the next layout', tools: DRAWING },
   { keys: 'L', what: 'One or two ramp lanes', tools: DRAWING },
   { keys: 'Enter', what: 'Build the junction picked', tools: DRAWING },
   { keys: 'Esc', what: 'Close the sheet', tools: DRAWING },

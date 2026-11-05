@@ -2,7 +2,7 @@ import { add, arcTable, bez, closest, cubicLength, curveIntersections, dist, dot
 import { MAX_LEVEL } from '../config';
 import type { RNode, RoadNetwork, RSeg } from '../net/network';
 import { ROAD_TYPES, roadWidth, type RoadTypeId } from '../net/roadTypes';
-import { planConnection } from '../world/autoInterchange';
+import { planConnection, type LoopMode } from '../world/autoInterchange';
 import { blocked, lotCorners, roadOverLot, type Building } from '../world/buildings';
 import type { Plan, PlannedRamp } from '../world/interchange';
 import type { World } from '../world/world';
@@ -17,8 +17,8 @@ import { applyShared, buildingOwner, mayClear, STAYS_DOWN, STROKE_MAX, STROKE_TO
  *   drawing a highway   with Ramps on (the default), every street, avenue or stroad it crosses gets a diamond, and
  *                       every highway it crosses flyovers; one that stops on a road joins it by ramps if they fit.
  *                       All of it is one undo step with the highway (highwayWithRamps).
- *   a junction's pin    with the Highway tool in hand: Bridge only, Diamond or Roundabout (two highways: Flyovers
- *                       or Loops), the 'junction' command (applyJunction).
+ *   a junction's pin    with the Highway tool in hand: one of JUNCTION_STYLES (Bridge only, Diamond, Roundabout,
+ *                       loops in some or all corners...), the 'junction' command (applyJunction).
  *
  * Whatever is in the way of the ramps (buildings, and the roads they would cross at their own height) is knocked
  * down when they are built, and shown in red before. Only what the player may bulldoze, though (mayClear): ramps
@@ -30,7 +30,9 @@ import { applyShared, buildingOwner, mayClear, STAYS_DOWN, STROKE_MAX, STROKE_TO
 const SURFACE = new Set<RoadTypeId>(['street', 'avenue', 'stroad']);
 
 export type JunctionKind = 'road' | 'highway' | 'end' | 'tee';
-export type JunctionStyle = 'bridge' | 'diamond' | 'roundabout' | 'flyovers' | 'loops';
+export type JunctionStyle = 'bridge' | 'diamond' | 'roundabout' | 'flyovers' | 'oneloop' | 'parclo' | 'cloverleaf' | 'trumpet'
+  /** (what Cloverleaf, and at a T Trumpet, used to be called: still taken from older clients) */
+  | 'loops';
 /** What draws the ramps for a highway that ends on a road (the Connect planner, with the end taken back off the road). */
 type PlanStyle = JunctionStyle | 'end';
 /** At the crossings of a highway being drawn: ramps, or the highway passing over with none. */
@@ -38,18 +40,34 @@ export type RampChoice = 'ramps' | 'bridge';
 
 /** The choices a junction's sheet offers. */
 export const JUNCTION_STYLES: Record<Exclude<JunctionKind, 'end'>, JunctionStyle[]> = {
-  road: ['bridge', 'diamond', 'roundabout'],
-  highway: ['bridge', 'flyovers', 'loops'],
-  // (a T: Flyovers is a directional T, Loops a trumpet; no Bridge only, as nothing passes over)
-  tee: ['flyovers', 'loops'],
+  road: ['bridge', 'diamond', 'roundabout', 'parclo', 'cloverleaf'],
+  highway: ['bridge', 'flyovers', 'oneloop', 'parclo', 'cloverleaf'],
+  // (a T: Flyovers is a directional T; no Bridge only, as nothing passes over)
+  tee: ['flyovers', 'trumpet'],
 };
-export const STYLE_INFO: Record<JunctionStyle, { name: string; blurb: string }> = {
+/** Names and blurbs, for a highway crossing a road and (`hw`, where it differs) another highway. */
+const INFO: Record<JunctionStyle, { name: string; blurb: string; hw?: string }> = {
   bridge: { name: 'Bridge only', blurb: 'The highway passes over. No ramps: yours here are taken away.' },
   diamond: { name: 'Diamond', blurb: 'Four ramps, meeting the road at two junctions.' },
   roundabout: { name: 'Roundabout', blurb: 'A diamond whose ramps meet the road at two roundabouts.' },
   flyovers: { name: 'Flyovers', blurb: 'Every turn on ramps of its own; the left turns climb over.' },
-  loops: { name: 'Loops', blurb: 'The left turns go round loops in the corners: lower, and wider.' },
+  oneloop: { name: 'One loop', blurb: 'One left turn goes round a loop in a corner; the other three climb over.' },
+  parclo: { name: 'Partial cloverleaf', blurb: 'A diamond with a loop on-ramp each side: no left turn across the road onto the highway.',
+    hw: 'Two left turns go round loops in opposite corners, the other two climb over. No weaving.' },
+  cloverleaf: { name: 'Cloverleaf', blurb: 'Four loops and four ramps, no junctions at all. Traffic weaves between the loops.',
+    hw: 'Every left turn goes round a loop in a corner: low and cheap, but traffic weaves between the loops.' },
+  trumpet: { name: 'Trumpet', blurb: 'One loop and one bridge: the left turns of a T share a level.' },
+  loops: { name: 'Loops', blurb: 'The left turns go round loops in the corners.' },
 };
+/** A style's name and blurb at a junction of this kind. */
+export function styleInfo(style: JunctionStyle, kind: JunctionKind = 'road'): { name: string; blurb: string } {
+  const i = INFO[style] ?? INFO.loops;
+  return { name: i.name, blurb: kind === 'highway' && i.hw ? i.hw : i.blurb };
+}
+/** What an older client's 'loops' is now. */
+export const currentStyle = (style: JunctionStyle, kind: JunctionKind): JunctionStyle => (style === 'loops' ? (kind === 'tee' ? 'trumpet' : 'cloverleaf') : style);
+/** How many left turns the Connect planner sends round loops, for each style that uses it. */
+const LOOPS: Partial<Record<JunctionStyle | 'end', LoopMode>> = { flyovers: 'none', end: 'none', oneloop: 'one', parclo: 'two', cloverleaf: 'all', trumpet: 'all', loops: 'all' };
 
 /**
  * A T between highways: how far back from the through highway the ending one stops, so the ramps have room
@@ -364,6 +382,33 @@ export interface JunctionPlan {
   note?: string;
 }
 
+/** How far round a ramp turns, in degrees. */
+function turning(r: PlannedRamp): number {
+  let total = 0, prev: V2 | null = null;
+  for (const pc of r.pieces) for (let i = 0; i <= 16; i++) {
+    const d = tangent(pc.c, i / 16);
+    if (prev) total += Math.atan2(prev.x * d.y - prev.y * d.x, dot(prev, d));
+    prev = d;
+  }
+  return Math.abs((total * 180) / Math.PI);
+}
+/** How many of these ramps are loops (turning well past a right angle: a loop on-ramp off a road turns about 210°). */
+export const loopsOf = (rs: PlannedRamp[]): number => rs.filter((r) => turning(r) > 180).length;
+
+/** Would any of these cuts be in the road the highway crosses here (within a few pieces of it either side)? */
+function cutsOwnRoad(net: RoadNetwork, j: Junction, cuts: RoadCut[]): boolean {
+  const start = net.nearestSeg(j.picks[1], 30, (s) => s.type === j.other);
+  if (!start || !cuts.length) return false;
+  const road = new Set<RSeg>([start.seg]);
+  let edge = [start.seg];
+  for (let k = 0; k < 6 && edge.length; k++) {
+    const next: RSeg[] = [];
+    for (const s of edge) for (const n of [s.a, s.b]) for (const o of net.segsAt(n)) if (o.type === j.other && !road.has(o)) { road.add(o); next.push(o); }
+    edge = next;
+  }
+  return cuts.some((c) => [...road].some((s) => closest(net.cubic(s), c.pt).d < 2));
+}
+
 /** Ramp pieces of a plan (to draw). */
 export const planRamps = (jp: JunctionPlan): PlannedRamp[] => jp.plan?.ramps ?? [];
 
@@ -389,6 +434,18 @@ export function junctionOn(w: World, real: World, j: Junction, style: PlanStyle,
     const fit = w.fitInterchange('diamond', j.at, false, 1, lanes);
     if (!('plan' in fit)) return fit.error;
     plan = fit.plan;
+  } else if (j.kind === 'road' && (style === 'parclo' || style === 'cloverleaf')) {
+    // Loops on a road. A partial cloverleaf from the Connect planner if both its loop on-ramps fit (it lays them
+    // against the road as it bends); otherwise, and for a cloverleaf, the Interchange tool's template, which is
+    // square to the highway: at a sharp angle its ramps would cross the road itself, and then it does not fit.
+    const c = style === 'parclo' ? planConnection(net, j.picks, 'two', 1, lanes) : null;
+    if (c && typeof c !== 'string' && loopsOf(c.plan.ramps) >= 2) plan = c.plan;
+    else {
+      const fit = w.fitInterchange(style, j.at, false, 1, lanes);
+      if (!('plan' in fit)) return fit.error;
+      if (cutsOwnRoad(net, j, rampCuts(net, fit.plan.ramps))) return `The loops don't fit where the road crosses at this angle: their ramps would cut across ${junctionName(j)}. Try Diamond.`;
+      plan = fit.plan;
+    }
   } else {
     if (style === 'end') {
       // (the highway's end comes back off the road, far enough for ramps to come down beside it)
@@ -406,9 +463,12 @@ export function junctionOn(w: World, real: World, j: Junction, style: PlanStyle,
       }
     }
     if (j.kind === 'tee') for (const n of j.nodes ?? []) if (net.nodes.has(n)) pullBack(net, n, j.at);
-    const c = planConnection(net, j.picks, style === 'loops', 1, lanes);
+    const c = planConnection(net, j.picks, LOOPS[style] ?? 'none', 1, lanes);
     if (typeof c === 'string') return c;
     if (!c.plan.ramps.length || ((style === 'end' || j.kind === 'tee') && c.failed.length)) return c.skipped[0] ?? (c.failed.length ? `No room for ${c.failed[0].name}` : 'No ramps fit here');
+    // (asked for loops in some corners: those many have to fit, or it is just Flyovers)
+    const need = style === 'oneloop' ? 1 : style === 'parclo' ? 2 : 0;
+    if (loopsOf(c.plan.ramps) < need) return `No room for ${need === 1 ? 'a loop' : 'two loops'} in the corners here. Try Flyovers.`;
     plan = c.plan;
     note = c.note ?? (c.skipped.length ? `left out: ${c.skipped.join('; ')}` : undefined);
   }
@@ -545,14 +605,15 @@ export function highwayWithRamps(w: World, cmd: Extract<Command, { t: 'road' }>,
   };
 }
 
-/** A junction's pin: Bridge only, Diamond, Roundabout, Flyovers or Loops at the crossing nearest p. One undo step. */
+/** A junction's pin: one of its JUNCTION_STYLES (Bridge only, Diamond, ... Cloverleaf) at the crossing nearest p. One undo step. */
 export function applyJunction(w: World, cmd: Extract<Command, { t: 'junction' }>, who: string, now: number): Result {
   if (!finite(cmd.p)) return no('Nowhere to do that.');
   const j = junctionNear(w.net, cmd.p);
   if (!j) return no('Tap where a highway crosses a road or another highway, or ends at a highway.');
-  if (!JUNCTION_STYLES[j.kind as Exclude<JunctionKind, 'end'>].includes(cmd.style)) return no(`${STYLE_INFO[cmd.style]?.name ?? 'That'} isn't one of the choices here.`);
+  const style = currentStyle(cmd.style, j.kind);
+  if (!JUNCTION_STYLES[j.kind as Exclude<JunctionKind, 'end'>].includes(style)) return no(`${INFO[style] ? styleInfo(style, j.kind).name : 'That'} isn't one of the choices here.`);
   const net = w.net, watch = new NetWatch(net, at(j.at, 1200)), b0 = new Map(w.buildings);
-  const jp = junctionOn(w, w, j, cmd.style, who, cmd.lanes === 2 ? 2 : 1);
+  const jp = junctionOn(w, w, j, style, who, cmd.lanes === 2 ? 2 : 1);
   if (typeof jp === 'string') { undoNet(net, watch.done(), true); return no(jp); }
   const theirs = inWay(jp.theirs.buildings.length, jp.theirs.cuts.length);
   if (theirs) { undoNet(net, watch.done(), true); return no(`Those ramps would knock down ${theirs} that a signed-in player made, or that came with the map (in red). You can bulldoze your own work and, signed in, a guest's.`); }
@@ -561,8 +622,8 @@ export function applyJunction(w: World, cmd: Extract<Command, { t: 'junction' }>
   const n = rampCount(jp), made = inWay(jp.victims.length, jp.cuts.length);
   return {
     ok: true,
-    text: cmd.style === 'bridge' ? `Ramps taken away: the highway passes over ${junctionName(j)}.`
-      : `${STYLE_INFO[cmd.style].name} built: ${n} ramp${n === 1 ? '' : 's'}.${made ? ` ${made} made way.` : ''}${jp.note ? ` (${jp.note})` : ''}`,
+    text: style === 'bridge' ? `Ramps taken away: the highway passes over ${junctionName(j)}.`
+      : `${styleInfo(style, j.kind).name} built: ${n} ramp${n === 1 ? '' : 's'}.${made ? ` ${made} made way.` : ''}${jp.note ? ` (${jp.note})` : ''}`,
     undo: () => {
       const ids = new Set(edit.added.map((s) => s.id));
       for (const b of w.buildings.values()) if (b.id > top && b.access && ids.has(b.access.seg)) return 'Buildings have gone up along it since.';

@@ -1,29 +1,36 @@
 import { LEVEL_H } from '../config';
 import type { Tools } from '../input/tools';
 import type { Command } from '../online/commands';
-import { findJunctions, inWay, JUNCTION_STYLES, junctionName, previewJunction, rampsNear, STYLE_INFO, type Junction, type JunctionKind, type JunctionPlan, type JunctionStyle } from '../online/junctions';
+import { findJunctions, inWay, JUNCTION_STYLES, junctionName, previewJunction, rampsNear, styleInfo, type Junction, type JunctionKind, type JunctionPlan, type JunctionStyle } from '../online/junctions';
 import { mayClear } from '../online/shared';
 import type { View } from '../render/view';
 import { World } from '../world/world';
 
 /**
  * The shared world's junction pins (sharedShell.ts): with the Highway tool in hand, a pin at every place a
- * highway crosses a road or another highway. A tap (a click) opens a sheet of picture cards, Bridge only /
- * Diamond / Roundabout (two highways: Bridge only / Flyovers / Loops); a card shows its ramps on the map in
- * amber, and in red whatever they would knock down (Tools.junctionPreview); Build sends the 'junction' command.
- * Keys while the sheet is open: X flyovers or loops, L one- or two-lane ramps, Enter builds, Esc closes.
+ * highway crosses a road or another highway. A tap (a click) opens a sheet of picture cards (JUNCTION_STYLES:
+ * Bridge only, Diamond, Roundabout, Partial cloverleaf, Cloverleaf; two highways: Bridge only, Flyovers, One loop,
+ * Partial cloverleaf, Cloverleaf; a T: Flyovers, Trumpet); a card shows its ramps on the map in amber, and in red
+ * whatever they would knock down (Tools.junctionPreview); Build sends the 'junction' command.
+ * Keys while the sheet is open: X the next choice, L one- or two-lane ramps, Enter builds, Esc closes.
  */
 
 /** Pins go when the map is zoomed out further than this (View.zoom, metres): too many, too small. */
 export const PIN_ZOOM = 1400;
 
+/** A loop in the corner of a picture, centred here. */
+function CORNER(x: number, y: number): string { return `<circle cx="${x}" cy="${y}" r="3.3" stroke-width="1.6"/>`; }
 /** The cards' pictures (24 x 24): a highway across, and the ramps of each kind. */
 const PICTURES: Record<JunctionStyle, string> = {
   bridge: '<path d="M2 12h20" stroke-width="4"/><path d="M12 2v7.5M12 14.5V22" stroke-width="2.5"/>',
   diamond: '<path d="M2 12h20" stroke-width="4"/><path d="M12 2v20" stroke-width="2.5"/><path d="M5 10.5 12 6M19 10.5 12 6M5 13.5 12 18M19 13.5 12 18" stroke-width="1.6"/>',
   roundabout: '<path d="M2 12h20" stroke-width="4"/><path d="M12 2v20" stroke-width="2.5"/><circle cx="12" cy="5.5" r="2.4" stroke-width="1.6"/><circle cx="12" cy="18.5" r="2.4" stroke-width="1.6"/><path d="M5 10.5 9.8 6.5M19 10.5 14.2 6.5M5 13.5 9.8 17.5M19 13.5 14.2 17.5" stroke-width="1.6"/>',
   flyovers: '<path d="M2 12h20M12 2v20" stroke-width="3.5"/><path d="M4 9.5C9 9.5 14.5 4 14.5 2M20 14.5C15 14.5 9.5 20 9.5 22" stroke-width="1.6"/><path d="M14.5 22C14.5 16 8 9.5 2 9.5M9.5 2C9.5 8 16 14.5 22 14.5" stroke-width="1.6" stroke-dasharray="2 1.5"/>',
-  loops: '<path d="M2 12h20M12 2v20" stroke-width="3.5"/><circle cx="7" cy="7" r="3.3" stroke-width="1.6"/><circle cx="17" cy="7" r="3.3" stroke-width="1.6"/><circle cx="7" cy="17" r="3.3" stroke-width="1.6"/><circle cx="17" cy="17" r="3.3" stroke-width="1.6"/>',
+  oneloop: `<path d="M2 12h20M12 2v20" stroke-width="3.5"/>${CORNER(17, 17)}<path d="M4 9.5C9 9.5 14.5 4 14.5 2M14.5 22C14.5 16 8 9.5 2 9.5" stroke-width="1.6" stroke-dasharray="2 1.5"/>`,
+  parclo: `<path d="M2 12h20" stroke-width="4"/><path d="M12 2v20" stroke-width="2.5"/>${CORNER(7, 7)}${CORNER(17, 17)}<path d="M19 10.5 13 6M5 13.5 11 18" stroke-width="1.6"/>`,
+  cloverleaf: `<path d="M2 12h20M12 2v20" stroke-width="3.5"/>${CORNER(7, 7)}${CORNER(17, 7)}${CORNER(7, 17)}${CORNER(17, 17)}`,
+  trumpet: '<path d="M2 16h20" stroke-width="3.5"/><path d="M12 2v8" stroke-width="3.5"/><circle cx="7.5" cy="11" r="3.3" stroke-width="1.6"/><path d="M13.5 9.5C15 13 18 14.5 21 14.5" stroke-width="1.6"/>',
+  loops: `<path d="M2 12h20M12 2v20" stroke-width="3.5"/>${CORNER(7, 7)}${CORNER(17, 7)}${CORNER(7, 17)}${CORNER(17, 17)}`,
 };
 const PIN_ICON = '<svg viewBox="0 0 24 24" class="line"><path d="M3 12h18" stroke-width="3"/><path d="M12 4v16"/><path d="M6.5 9.5 12 7l5.5 2.5M6.5 14.5 12 17l5.5-2.5" stroke-width="1.6"/></svg>';
 
@@ -59,7 +66,7 @@ export class JunctionPins {
     window.addEventListener('keydown', (e) => {
       if (!this.open || (e.target as HTMLElement)?.closest?.('input, textarea')) return;
       const k = e.key.toLowerCase();
-      if (k === 'x' && (this.open.j.kind === 'highway' || this.open.j.kind === 'tee')) this.pick(this.open.style === 'loops' ? 'flyovers' : 'loops');
+      if (k === 'x') { const ss = JUNCTION_STYLES[this.open.j.kind as Exclude<JunctionKind, 'end'>]; this.pick(ss[(ss.indexOf(this.open.style ?? ss[0]) + 1) % ss.length]); }
       else if (k === 'l') this.setLanes(this.open.lanes === 1 ? 2 : 1);
       else if (k === 'enter') this.build();
       else if (k === 'escape') this.close();
@@ -192,7 +199,7 @@ export class JunctionPins {
       <div class="sw-jcards">${styles.map((s) => {
         const p = o.plans.get(s)!, bad = typeof p === 'string' || p.theirs.buildings.length + p.theirs.cuts.length > 0;
         return `<button type="button" class="sw-jcard${o.style === s ? ' on' : ''}${bad ? ' bad' : ''}" data-style="${s}" aria-pressed="${o.style === s}">
-          <svg viewBox="0 0 24 24" class="line">${PICTURES[s]}</svg><b>${STYLE_INFO[s].name}</b><small>${esc(STYLE_INFO[s].blurb)}</small></button>`;
+          <svg viewBox="0 0 24 24" class="line">${PICTURES[s]}</svg><b>${styleInfo(s, o.j.kind).name}</b><small>${esc(styleInfo(s, o.j.kind).blurb)}</small></button>`;
       }).join('')}</div>
       <p class="sw-jstatus${st?.bad ? ' bad' : ''}">${st ? esc(st.text) : 'Pick one to see it on the map.'}</p>
       <div class="sw-jfoot">

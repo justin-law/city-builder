@@ -54,7 +54,7 @@ describe('a highway ending at another (a T) in the shared world', () => {
     expect([...w.net.nodes.values()].filter((n) => Math.abs(n.x) === 10).every((n) => n.level === 1)).toBe(true);
   });
 
-  it('has a pin, before and after: Flyovers or Loops (a trumpet), from the junction command', () => {
+  it('has a pin, before and after: Flyovers or Trumpet, from the junction command (an older client\'s Loops is a trumpet)', () => {
     const w = through();
     // (stopped short with Bridge only: no ramps yet, but a T all the same)
     run(w, hwy([P(0, -1100), P(0, -700), P(0, -300)], 1, 'bridge'));
@@ -63,7 +63,7 @@ describe('a highway ending at another (a T) in the shared world', () => {
     expect(junctionNear(w.net, j!.at)?.kind).toBe('tee');
     const r = run(w, { t: 'junction', p: j!.at, style: 'loops' });
     expect(r.ok, r.text).toBe(true);
-    expect(r.text).toMatch(/Loops built: 4 ramps/);
+    expect(r.text).toMatch(/Trumpet built: 4 ramps/);
     expect(allTurns(w)).toEqual([]);
     // Still a pin there, now with ramps; flyovers in place of the loops.
     const again = junctionNear(w.net, j!.at);

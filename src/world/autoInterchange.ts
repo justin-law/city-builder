@@ -261,18 +261,32 @@ function fits(pieces: Piece[], obstacles: Obstacle[], own: Set<number>, half: nu
 
 // ------------------------------------------------------------------ the planner
 
+/**
+ * How many of the left turns go round loops (the rest fly over):
+ *   none   flyovers only (between highways a stack; at a road a diamond)
+ *   one    a single loop, in the first corner it fits (at a road: one loop on-ramp, on one side)
+ *   two    a partial cloverleaf: between highways the two left turns off one highway loop (in opposite corners, so
+ *          no loop's traffic weaves with another's), the other two fly; at a road a loop on-ramp each side
+ *   all    every left turn a loop: between highways a cloverleaf, at a T a trumpet; at a road the same as two
+ * `true` and `false` are 'all' and 'none'.
+ */
+export type LoopMode = 'none' | 'one' | 'two' | 'all';
+const loopMode = (l: boolean | LoopMode): LoopMode => (l === true ? 'all' : l === false ? 'none' : l);
+
 /** Ramps connecting the roads at these picks, or why nothing can be built. */
-export function planConnection(net: RoadNetwork, picks: V2[], loops = false, scale = 1, rampLanes = 1): Connection | string {
-  const first = plan(net, picks, loops, scale, rampLanes);
+export function planConnection(net: RoadNetwork, picks: V2[], loops: boolean | LoopMode = false, scale = 1, rampLanes = 1): Connection | string {
+  const mode = loopMode(loops);
+  const first = plan(net, picks, mode, scale, rampLanes);
   // Flyovers that do not all fit (most often: a highway stops too soon past the crossing to climb beside it) may
   // all fit as loops, which turn in the corners instead. Then that is the plan, and it says so.
-  if (loops || typeof first === 'string' || !first.failed.length) return first;
-  const other = plan(net, picks, true, scale, rampLanes);
+  if (mode !== 'none' || typeof first === 'string' || !first.failed.length) return first;
+  const other = plan(net, picks, 'all', scale, rampLanes);
   if (typeof other === 'string' || other.failed.length >= first.failed.length) return first;
   return { ...other, note: `loops for the left turns (flyovers would leave out ${first.failed.length})` };
 }
 
-function plan(net: RoadNetwork, picks: V2[], loops: boolean, scale: number, rampLanes: number): Connection | string {
+function plan(net: RoadNetwork, picks: V2[], mode: LoopMode, scale: number, rampLanes: number): Connection | string {
+  const loops = mode !== 'none';
   const K = Math.max(0.7, Math.min(1.6, scale));
   const legs: Leg[] = [];
   for (const p of picks) {
@@ -534,7 +548,17 @@ function plan(net: RoadNetwork, picks: V2[], loops: boolean, scale: number, ramp
     // A T's two left turns: onto the far carriageway from the road that ends, and off it onto the road that starts.
     const inn = moves.find((m) => m.fromEnd && m.left && !m.x), out = inn && moves.find((m) => m.toStart && m.left && !m.x && m.s === inn.u);
     // Loops first (they need the corner by the crossing), then the easy right turns, then whatever is left flies.
-    if (loops) for (const m of moves) m.built ??= loop(m);
+    if (mode === 'all') for (const m of moves) m.built ??= loop(m);
+    else if (mode === 'one') { for (const m of moves) if (m.x && m.left && (m.built = loop(m))) break; }
+    else if (mode === 'two') {
+      // (the left turns off one highway, then if both of those do not fit, off the other)
+      for (const X of [A, B]) {
+        const pair = moves.filter((m) => m.x && m.left && X.paths.includes(m.s));
+        for (const m of pair) m.built = loop(m);
+        if (pair.length >= 2 && pair.every((m) => m.built)) break;
+        for (const m of pair) if (m.built) { takeBack(m.built); m.built = null; }
+      }
+    }
     if (loops && inn && out) trumpet(inn, out);
     // (a T's left turns before its right turns: they may need the stretch by the road's end to climb alongside)
     if (inn && out && !inn.built) { inn.built = fly(inn); out.built = fly(out); }
@@ -765,7 +789,8 @@ function plan(net: RoadNetwork, picks: V2[], loops: boolean, scale: number, ramp
 
   /**
    * A diamond at any angle: each carriageway gets a junction on the road, on its right, with a ramp off and a ramp on.
-   * With loops asked for it becomes a partial cloverleaf: a loop on-ramp in each of those corners as well.
+   * With loops asked for it becomes a partial cloverleaf: a loop on-ramp in each of those corners as well (with one
+   * asked for, in the first corner it fits).
    */
   const diamond = (H: Leg, R: Leg) => {
     const before = ramps.length;
@@ -782,6 +807,7 @@ function plan(net: RoadNetwork, picks: V2[], loops: boolean, scale: number, ramp
       if (typeof across === 'string') { if (across !== FAR) skipped.push(across); return; }
       road = across;
     }
+    let looped = false; // (one loop asked for, and it is built)
     for (const c of H.paths) {
       const x = closestTo(crossings(c.pts, road.pts), hint);
       if (!x) { skipped.push('the road crosses only one side of the highway'); continue; }
@@ -792,7 +818,8 @@ function plan(net: RoadNetwork, picks: V2[], loops: boolean, scale: number, ramp
       // Along the road towards the carriageway's right, far enough to be clear of it; no further than the road goes.
       const side = Math.sign(dot(dir(qr), right(dir(qc)))), a = road.pts[0].s, b = road.pts[road.pts.length - 1].s;
       // (a loop takes the corner nearest the highway: the junction then sits beyond it)
-      const taken = loops ? loopOn(c, road, x, side) : 0;
+      const taken = loops && !(mode === 'one' && looped) ? loopOn(c, road, x, side) : 0;
+      if (taken) looped = true;
       const want = x.sb + side * Math.max(TERMINAL / sin, taken ? taken + 45 : 0), sT = Math.max(a, Math.min(b, want));
       if (Math.abs(sT - x.sb) * sin < 45) { skipped.push('the road ends too close to the highway for a ramp'); continue; }
       const T = at(road, sT)!;
