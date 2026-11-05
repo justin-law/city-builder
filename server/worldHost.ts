@@ -51,7 +51,7 @@ import { currentMap, mapId, setMap, type MapRecord } from '../src/world/maps';
 import { countPeople } from '../src/world/settlements';
 import { packMemory, placeRoads, surveyPlaces, unpackMemory, type PlaceMemory, type PlaceReport, type SavedPlaceMemory } from '../src/world/places';
 import { DOWNTOWN, restoreFirstManhattan } from '../src/world/region';
-import { boxDist, boxOf, CHUNK, chunkOf, chunksIn, chunksNear, indexSnapshot, INTEREST, inRect, interest, netCheck, netDelta, VehicleGrid, type ChunkRect, type NetDelta, type NetIndex } from '../src/online/interest';
+import { boxDist, boxOf, CHUNK, chunkOf, chunksIn, chunksNear, indexSnapshot, INTEREST, inRect, interest, junctionCheck, junctionDelta, netCheck, netDelta, VehicleGrid, type ChunkRect, type Junctions, type NetDelta, type NetIndex } from '../src/online/interest';
 import type { NetSnapshot } from '../src/net/network';
 import { centreOf, type Building, type BuildingKind } from '../src/world/buildings';
 import { ZONING_RULES } from '../src/world/rules';
@@ -331,7 +331,7 @@ export function createWorldHost(o: HostOptions) {
     playersSoon ??= setTimeout(() => { playersSoon = undefined; all({ type: 'players', players: playerList() }); }, 500);
   }
 
-  let junctions = { nodes: [] as number[], control: [] as number[], heads: [] as number[] };
+  let junctions: Junctions = { nodes: [], control: [], heads: [], counts: [] }, junctionCheckNow = junctionCheck(junctions);
   let headRefs: HeadRefs = [];
   /** A number for every vehicle that stays the same for as long as the server runs. */
   const ids = new Map<string, number>();
@@ -398,11 +398,11 @@ export function createWorldHost(o: HostOptions) {
     // The roads and the land are sent only when they have changed: most updates are a building or two going up.
     // Roads go as the changes since the network this player has (while those are still kept), else whole.
     const key = SHARED ? '' : [...plots.owner].join(), land = !SHARED && c.plotsKey !== key;
-    let roads: { net: NetSnapshot; junctions: typeof junctions } | { netDelta: NetDelta[]; netCheck: number; junctions: typeof junctions } | object = {};
+    let roads: { net: NetSnapshot; junctions: Junctions } | { netDelta: NetDelta[]; netCheck: number; junctionCheck: number } | object = {};
     if (c.netRev !== netRev) {
       const steps: NetDelta[] = [];
       for (let r = c.netRev + 1; r <= netRev && c.netRev >= 0 && !SEND_ALL; r++) { const d = netDeltas.get(r); if (!d) break; steps.push(d); }
-      roads = steps.length && steps.length === netRev - c.netRev ? { netDelta: steps, netCheck: netCheckNow, junctions } : { net: world.net.snapshot(), junctions };
+      roads = steps.length && steps.length === netRev - c.netRev ? { netDelta: steps, netCheck: netCheckNow, junctionCheck: junctionCheckNow } : { net: world.net.snapshot(), junctions };
     }
     c.netRev = netRev; c.plotsKey = key; c.stale = false;
     let top = 0;
@@ -424,19 +424,24 @@ export function createWorldHost(o: HostOptions) {
     syncTime.simMs = performance.now() - t0;
     const j = junctionInfo(sim);
     headRefs = j.refs;
-    junctions = { nodes: [...j.info.nodes], control: [...j.info.control], heads: [...j.info.heads] };
+    const counts = new Array<number>(j.info.nodes.length).fill(0);
+    for (const [junction] of j.refs) counts[junction]++;
+    const nowJunctions: Junctions = { nodes: [...j.info.nodes], control: [...j.info.control], heads: [...j.info.heads], counts };
+    const jd = junctionDelta(junctions, nowJunctions);
+    junctions = nowJunctions;
     // (the same list of vehicles as last time, unless the buildings or the lines changed)
     if (sim.keys !== vehicleKeys) {
       vehicleKeys = sim.keys;
       vehicleIds = Int32Array.from(sim.keys, (k) => ids.get(k) ?? ids.set(k, ids.size + 1).get(k)!);
     }
     const snap = world.net.snapshot(), next = indexSnapshot(snap), d = netDelta(netIndex, snap, next);
-    if (d.nodes.length || d.segs.length || d.nodesGone.length || d.segsGone.length) {
+    if (d.nodes.length || d.segs.length || d.nodesGone.length || d.segsGone.length || jd) {
       netRev++;
-      netDeltas.set(netRev, d);
+      netDeltas.set(netRev, jd ? { ...d, junctions: jd } : d);
       netDeltas.delete(netRev - 30);
       netIndex = next;
       netCheckNow = netCheck(snap);
+      if (jd) junctionCheckNow = junctionCheck(junctions);
     }
     indexBuildings();
     // Road directions by chunk (in the lane graph's order), for sending each player the road speeds near them.

@@ -1,12 +1,12 @@
 import * as THREE from 'three';
 import { MAP_HALF } from '../config';
-import type { NetSnapshot } from '../net/network';
+import type { NetSnapshot, RoadNetwork } from '../net/network';
 import { ROAD_TYPES } from '../net/roadTypes';
 import { indexNet } from '../net/shape';
 import { localPoint, type Building } from '../world/buildings';
 import { coarseDepth, terrainVersion } from '../world/water';
 import { MeshBuilder } from './meshBuilder';
-import { roadSamples } from './streetlights';
+import { roadSamples, samplesFor } from './streetlights';
 import { LOOK, TONE_GLSL } from './toon';
 
 /**
@@ -134,7 +134,11 @@ class Pacers {
   /** a: x, h, z, phase; b: x, h, z, speed; tint: colour (11 numbers per pacer). */
   set(rows: number[]): void {
     const n = rows.length / 11, A = new Float32Array(Math.max(1, n) * 4), B = new Float32Array(Math.max(1, n) * 4), T = new Float32Array(Math.max(1, n) * 3);
-    for (let i = 0; i < n; i++) { A.set(rows.slice(i * 11, i * 11 + 4), i * 4); B.set(rows.slice(i * 11 + 4, i * 11 + 8), i * 4); T.set(rows.slice(i * 11 + 8, i * 11 + 11), i * 3); }
+    for (let i = 0; i < n; i++) {
+      const r = i * 11;
+      for (let k = 0; k < 4; k++) { A[i * 4 + k] = rows[r + k]; B[i * 4 + k] = rows[r + 4 + k]; }
+      for (let k = 0; k < 3; k++) T[i * 3 + k] = rows[r + 8 + k];
+    }
     this.geo.setAttribute('aA', new THREE.InstancedBufferAttribute(A, 4));
     this.geo.setAttribute('aB', new THREE.InstancedBufferAttribute(B, 4));
     this.geo.setAttribute('aTint', new THREE.InstancedBufferAttribute(T, 3));
@@ -163,7 +167,7 @@ export class Life {
   }
 
   /** Walkers on the sidewalks and smoke from the chimneys (call when roads or buildings change). */
-  update(net: NetSnapshot, buildings: Iterable<Building>): void {
+  update(net: NetSnapshot, buildings: Iterable<Building>, log?: RoadNetwork): void {
     if (this.seenTerrain !== terrainVersion) this.updateWater();
     // How busy each patch of town is: homes and jobs per cell.
     const busy = new Map<number, number>();
@@ -188,17 +192,22 @@ export class Life {
       }
     }
     const people: number[] = [];
+    samplesFor(log);
     const idx = indexNet(net);
     for (const s of net.segs) {
       const t = ROAD_TYPES[s.type];
       if (!t.access || s.tunnel) continue;
-      const { pts, width } = roadSamples(idx, s);
+      const road = roadSamples(idx, s), { pts, width } = road;
       if (pts.some((p) => p.h > 1) || pts.length < 4) continue;
+      const mid = pts[pts.length >> 1], crowd = busy.get(cell(mid.x, mid.y)) ?? 0;
+      // (the same road in as busy a patch: the same people)
+      if (road.people?.crowd === crowd) { for (const v of road.people.rows) people.push(v); continue; }
+      const rows: number[] = [];
+      road.people = { crowd, rows };
       const r = rng(s.id), hw = width / 2;
       // Someone every hundred metres or so of quiet street, crowds where the blocks are full of homes and jobs.
       let total = 0;
       for (let i = 1; i < pts.length; i++) total += Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y);
-      const mid = pts[pts.length >> 1], crowd = busy.get(cell(mid.x, mid.y)) ?? 0;
       const n = Math.min(60, Math.floor((total / 40) * Math.min(14, 0.4 + Math.sqrt(crowd) / 4) + r()));
       for (let k = 0; k < n; k++) {
         const side = r() < 0.5 ? 1 : -1, off = side * (hw + 0.5 + r() * 0.8);
@@ -207,8 +216,9 @@ export class Life {
         const a = pts[i0], b = pts[i1];
         // A straight walk between two points of the curve, kept on the sidewalk by taking the offset at each end.
         const c = new THREE.Color(SHIRTS[(r() * SHIRTS.length) | 0]);
-        people.push(a.x + a.ty * off, a.h + 0.12, -(a.y - a.tx * off), r(), b.x + b.ty * off, b.h + 0.12, -(b.y - b.tx * off), 1.1 + r() * 0.5, c.r, c.g, c.b);
+        rows.push(a.x + a.ty * off, a.h + 0.12, -(a.y - a.tx * off), r(), b.x + b.ty * off, b.h + 0.12, -(b.y - b.tx * off), 1.1 + r() * 0.5, c.r, c.g, c.b);
       }
+      for (const v of rows) people.push(v);
     }
     this.people.set(people);
     const n = stacks.length / 4;

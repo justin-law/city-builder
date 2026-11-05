@@ -18,7 +18,7 @@ import type { BusRoute } from '../world/world';
 import type { Command } from './commands';
 import type { MapId, MapRecord } from '../world/maps';
 import type { OutlinesData } from '../world/outlines';
-import type { NetDelta } from './interest';
+import type { Junctions, NetDelta } from './interest';
 import type { PlayerStat } from './playerStats';
 import type { PhotoCamera, PhotoMeta } from './photos';
 import type { Pin } from '../world/settlements';
@@ -131,11 +131,12 @@ export type FromServer =
       top?: number; razed?: number[];
       /** From the plane (online/planeConnection.ts): which of these only came into view or left it, and that none of this is news: no scaffolding or dust. */
       arrived?: number[]; left?: number[]; quiet?: boolean; /** All of it is as it was, at other numbers: the window has only moved on. */ shifted?: boolean;
-      netDelta?: NetDelta[]; netCheck?: number;
+      netDelta?: NetDelta[]; netCheck?: number; /** (see junctionCheck) */ junctionCheck?: number;
+      /** From the plane: the ids in `netDelta` say which cell's part of the order they belong in. */ slotted?: boolean;
       /** Districts and their policies (small: sent whole every time). */
       districts?: ReturnType<Districts['save']>;
-      /** The roads (with their zoning and junctions): only when they have changed since this client was last sent them. */
-      net?: NetSnapshot; junctions?: { nodes: number[]; control: number[]; heads: number[] };
+      /** The roads (with their zoning and junctions): sent whole only to a client without them, or out of step: otherwise as `netDelta`. */
+      net?: NetSnapshot; junctions?: Junctions;
       /** Who holds which plot: only when that has changed. */
       plots?: ReturnType<Plots['save']> }
   | { type: 'result'; ok: boolean; text: string }

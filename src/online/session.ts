@@ -13,12 +13,12 @@ import { Plots } from '../world/plots';
 import { registerWater, setMap } from '../world/maps';
 import { terrainWater } from '../world/terrainMap';
 import { setTowerScale } from '../world/buildings';
-import { applyNetDelta, netCheck } from './interest';
+import { applyJunctionDelta, applyNetDelta, junctionCheck, segOrderCheck, type Junctions } from './interest';
 import { addStamp, coarseByFrames, refreshWater, setTerrain, shiftWater } from '../world/water';
 import { plantOnPlane } from '../render/trees';
 import type { World } from '../world/world';
 import { Connection, Fleet } from './client';
-import { PlaneConnection, setOneWayTypes } from './planeConnection';
+import { PlaneConnection, splitId, setOneWayTypes } from './planeConnection';
 import { ROAD_TYPES } from '../net/roadTypes';
 import type { FromServer, PlayerInfo } from './protocol';
 import { clientRules } from './shared';
@@ -141,6 +141,17 @@ export async function joinRegion(g: Game): Promise<void> {
   let blueprint: Blueprint | null = null;
   /** The highest building id in the world when the server last sent it (see the 'world' message's `top`). */
   let top = -1, surveyTimer = 0;
+  /** The junctions as the server last had them (for its changes to be applied to). */
+  let heldJunctions: Junctions | null = null;
+  let shownHeads: number[] | null = null;
+  const showJunctions = (j: Junctions) => {
+    hud.setJunctions({ nodes: Int32Array.from(j.nodes), control: Uint8Array.from(j.control), heads: Float32Array.from(j.heads) });
+    // (a new road usually brings no signals: the poles stay as they are, and the lamps as they were lit)
+    if (shownHeads?.length !== j.heads.length || shownHeads.some((h, k) => h !== j.heads[k])) signals.setHeads(Float32Array.from(j.heads));
+    shownHeads = j.heads;
+  };
+  /** What the living conditions are worked out from, on the map's roads: highways, ramps and stroads are loud (see Living.survey). */
+  const loud = (s: { type: string } | undefined) => !!s && (s.type === 'highway' || s.type === 'ramp' || s.type === 'stroad');
   document.body.classList.add('online');
   world.zoningRules = ZONING_RULES.online; // (as the server plays: rules.ts)
   world.unlocks = ONLINE_UNLOCKS; // (as the server has it: every road open online)
@@ -168,15 +179,21 @@ export async function joinRegion(g: Game): Promise<void> {
           g.streamed(new Set(m.add.filter((b) => b.id <= top).map((b) => b.id)), new Set(m.remove.filter((r) => !razed.has(r))));
           top = m.top;
         }
+        let roadsLoud = false;
         const arrive = () => {
           if (m.full) world.buildings.clear();
           // (the server's roads: with a blueprint open, the map shows them with the plan built on a copy)
           const setNet = (n: RoadNetwork) => { n.version = m.netVersion; if (blueprint) blueprint.setBase(n); else world.net = n; };
           if (m.net) setNet(RoadNetwork.fromSnapshot(m.net));
-          else if (m.netDelta) {
-            const snap = applyNetDelta((blueprint?.base ?? world.net).snapshot(), m.netDelta);
-            if (m.netCheck !== undefined && netCheck(snap) !== m.netCheck) conn.send({ type: 'resync' }); // (out of step: the whole network comes next)
-            setNet(RoadNetwork.fromSnapshot(snap));
+          else if (m.netDelta?.some((d) => d.nodes.length || d.segs.length || d.nodesGone.length || d.segsGone.length)) {
+            const base = blueprint?.base ?? world.net;
+            for (const d of m.netDelta) if (d.segs.some((s) => loud(s) || loud(base.segs.get(s.id))) || d.segsGone.some((id) => loud(base.segs.get(id)))) roadsLoud = true;
+            // The changes go onto the roads we have. (Unless the number hasn't moved on, an undo on the server say: then whatever
+            // goes by the number wouldn't notice, and only a new network will do.)
+            const n = m.netVersion !== base.version ? base : RoadNetwork.fromSnapshot(applyNetDelta(base.snapshot(), m.netDelta));
+            if (n === base) base.applyEdits(m.netDelta, m.netVersion, m.slotted ? (k) => splitId(k).slot : undefined);
+            if (m.netCheck !== undefined && segOrderCheck(n.segs.keys(), n.segs.size) !== m.netCheck) conn.send({ type: 'resync' }); // (out of step: the whole network comes next)
+            setNet(n);
           }
           for (const gone of m.remove) world.buildings.delete(gone);
           for (const b of m.add) world.buildings.set(b.id, b);
@@ -187,11 +204,20 @@ export async function joinRegion(g: Game): Promise<void> {
         };
         if (m.full || m.quiet) g.quietly(arrive); else arrive();
         // (on the plane buildings come in all the way through a pan, and this looks at the whole map: it waits until they stop)
-        if (!g.home) world.living.survey(new Map());
-        else { clearTimeout(surveyTimer); surveyTimer = window.setTimeout(() => world.living.survey(new Map()), 3000); }
+        // (an ordinary road going in changes none of what it looks at: buildings, and the loud roads)
+        if (m.full || m.net || m.add.length || m.remove.length || m.plots || roadsLoud) {
+          if (!g.home) world.living.survey(new Map());
+          else { clearTimeout(surveyTimer); surveyTimer = window.setTimeout(() => world.living.survey(new Map()), 3000); }
+        }
         if (m.junctions) {
-          hud.setJunctions({ nodes: Int32Array.from(m.junctions.nodes), control: Uint8Array.from(m.junctions.control), heads: Float32Array.from(m.junctions.heads) });
-          signals.setHeads(Float32Array.from(m.junctions.heads));
+          showJunctions(m.junctions);
+          heldJunctions = m.junctions;
+        } else if (m.netDelta?.some((d) => d.junctions)) {
+          if (heldJunctions) {
+            for (const d of m.netDelta) if (d.junctions) heldJunctions = applyJunctionDelta(heldJunctions, d.junctions);
+            showJunctions(heldJunctions);
+          }
+          if (!heldJunctions || (m.junctionCheck !== undefined && junctionCheck(heldJunctions) !== m.junctionCheck)) conn.send({ type: 'resync' });
         }
         ready();
       } else if (m.type === 'tick') {

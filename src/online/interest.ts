@@ -1,5 +1,5 @@
 import { MAP_HALF } from '../config';
-import type { NetSnapshot, RNode, RSeg } from '../net/network';
+import type { NetEdit, NetSnapshot } from '../net/network';
 
 /**
  * What each player is sent of one big shared world (see docs/ONLINE.md, "Scale"): the server keeps the
@@ -64,7 +64,63 @@ export function* chunksIn(r: ChunkRect): Iterable<number> {
 // ------------------------------------------------------------------ road network deltas
 
 /** What changed in the road network between two revisions: segments and junctions added or changed, and the ids of those gone. */
-export interface NetDelta { nodes: RNode[]; segs: RSeg[]; nodesGone: number[]; segsGone: number[] }
+export interface NetDelta extends NetEdit {
+  /** Their junction layouts, where those changed (a junction a new road comes to can get signals, or lose them). */
+  junctions?: JunctionDelta;
+}
+
+/**
+ * Every junction's layout as the simulation resolved it, for drawing: node ids, control codes, and x, y, height, angle per
+ * signal head. `counts` is the heads of each junction, which a delta needs to find its place in `heads`.
+ */
+export interface Junctions { nodes: number[]; control: number[]; heads: number[]; counts?: number[] }
+/** The junctions changed (each with its heads), in the order of the list, and those gone. New ones go on the end, as the nodes do. */
+export interface JunctionDelta { set: { node: number; control: number; heads: number[] }[]; gone: number[] }
+
+/** The changes from one list of junctions to the next, or null if there are none. */
+export function junctionDelta(before: Junctions, after: Junctions): JunctionDelta | null {
+  const was = new Map<number, number>(), starts: number[] = [], bc = before.counts ?? [], ac = after.counts ?? [];
+  let at = 0;
+  before.nodes.forEach((n, k) => { was.set(n, k); starts.push(at); at += bc[k]; });
+  const d: JunctionDelta = { set: [], gone: [] }, here = new Set<number>();
+  at = 0;
+  after.nodes.forEach((n, k) => {
+    const c = ac[k], o = was.get(n);
+    here.add(n);
+    let same = o !== undefined && before.control[o] === after.control[k] && bc[o] === c;
+    for (let h = 0; same && h < c * 4; h++) same = before.heads[starts[o!] * 4 + h] === after.heads[at * 4 + h];
+    if (!same) d.set.push({ node: n, control: after.control[k], heads: after.heads.slice(at * 4, (at + c) * 4) });
+    at += c;
+  });
+  for (const n of before.nodes) if (!here.has(n)) d.gone.push(n);
+  return d.set.length || d.gone.length ? d : null;
+}
+
+/** The list after a delta: a changed junction keeps its place, a new one goes on the end. */
+export function applyJunctionDelta(j: Junctions, d: JunctionDelta): Junctions {
+  const gone = new Set(d.gone), set = new Map(d.set.map((r) => [r.node, r]));
+  const out: Junctions & { counts: number[] } = { nodes: [], control: [], heads: [], counts: [] };
+  const put = (node: number, control: number, heads: ArrayLike<number>, from: number, to: number) => {
+    out.nodes.push(node); out.control.push(control); out.counts.push((to - from) / 4);
+    for (let h = from; h < to; h++) out.heads.push(heads[h]);
+  };
+  let at = 0;
+  j.nodes.forEach((n, k) => {
+    const c = j.counts?.[k] ?? 0, r = set.get(n);
+    if (r) { put(n, r.control, r.heads, 0, r.heads.length); set.delete(n); }
+    else if (!gone.has(n)) put(n, j.control[k], j.heads, at * 4, (at + c) * 4);
+    at += c;
+  });
+  for (const r of set.values()) put(r.node, r.control, r.heads, 0, r.heads.length);
+  return out;
+}
+
+/** A check on the junctions, so a browser can tell it has the server's list: their order, their control and how many heads each has. */
+export function junctionCheck(j: Junctions): number {
+  let h = j.nodes.length;
+  j.nodes.forEach((n, k) => { h = (Math.imul(h, 31) + n + j.control[k] * 7 + (j.counts?.[k] ?? 0) * 131) | 0; });
+  return h;
+}
 
 /** Each node's and segment's JSON, by id: what a delta is worked out against. */
 export interface NetIndex { nodes: Map<number, string>; segs: Map<number, string> }
@@ -100,8 +156,12 @@ export function applyNetDelta(s: NetSnapshot, deltas: NetDelta[]): NetSnapshot {
 
 /** A check on the order and number of segments, so a browser can tell it has the server's network exactly. */
 export function netCheck(s: NetSnapshot): number {
-  let h = s.segs.length;
-  for (const g of s.segs) h = (Math.imul(h, 31) + g.id) | 0;
+  return segOrderCheck(s.segs.map((g) => g.id), s.segs.length);
+}
+/** The same check, from the ids of the segments in order. */
+export function segOrderCheck(ids: Iterable<number>, count: number): number {
+  let h = count;
+  for (const id of ids) h = (Math.imul(h, 31) + id) | 0;
   return h;
 }
 

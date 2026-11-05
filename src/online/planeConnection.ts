@@ -12,7 +12,7 @@ import type { Stamp, WaterSource } from '../world/water';
 import type { BusRoute } from '../world/world';
 import { Connection, Fleet } from './client';
 import type { Command } from './commands';
-import { applyNetDelta, netCheck } from './interest';
+import { applyJunctionDelta, applyNetDelta, junctionCheck, netCheck, type Junctions, type NetDelta } from './interest';
 import type { PhotoMeta } from './photos';
 import type { CellInfo, CellState, FromServer, ToServer, VehicleMessage } from './protocol';
 import { windowWater } from './windowWater';
@@ -65,10 +65,12 @@ interface Link {
   conn: Connection | null;
   water: WaterSource | null;
   net: NetSnapshot; netRaw: number;
+  /** As the roads were last put together with the other cells': each node's number in the whole, and the nodes on the border (which may be shared). */
+  same?: Map<number, number>; borders?: Set<number>;
   buildings: Map<number, Building>;
   routes: BusRoute[];
   terrain: Stamp[]; hills: HillStamp[]; foliage: FoliageStamp[]; photos: PhotoMeta[];
-  junctions: { nodes: number[]; control: number[]; heads: number[] };
+  junctions: Junctions;
   lights: number[];
   fleets: Fleet[];
   edges: Extract<FromServer, { type: 'edges' }> | null;
@@ -510,12 +512,15 @@ export class PlaneConnection {
 
   private absorb(l: Link, m: Extract<FromServer, { type: 'world' }>, firstTime: boolean): void {
     if (m.full) l.buildings.clear();
-    let netChanged = false;
+    let netChanged = false, junctionsChanged = false;
     if (m.net) { l.net = m.net; netChanged = true; }
     else if (m.netDelta) {
-      l.net = applyNetDelta(l.net, m.netDelta);
-      netChanged = true;
+      // (a revision can be of the junctions alone)
+      netChanged = m.netDelta.some((d) => d.nodes.length || d.segs.length || d.nodesGone.length || d.segsGone.length);
+      if (netChanged) l.net = applyNetDelta(l.net, m.netDelta);
       if (m.netCheck !== undefined && netCheck(l.net) !== m.netCheck) l.conn?.send({ type: 'resync' });
+      for (const d of m.netDelta) if (d.junctions) { l.junctions = applyJunctionDelta(l.junctions, d.junctions); junctionsChanged = true; }
+      if (m.junctionCheck !== undefined && junctionCheck(l.junctions) !== m.junctionCheck) l.conn?.send({ type: 'resync' });
     }
     if (netChanged || l.netRaw < 0) { l.netRaw = m.netVersion; l.edgeCount = 0; }
     const razed = new Set(m.razed ?? []), wasTop = l.top;
@@ -531,12 +536,13 @@ export class PlaneConnection {
     l.routes = m.routes;
     if (m.junctions) l.junctions = m.junctions;
     if (!this.booted) return;
-    if (m.add.length || m.remove.length || netChanged || m.junctions || routesChanged) {
+    if (m.add.length || m.remove.length || netChanged || m.junctions || junctionsChanged || routesChanged) {
+      const edits = netChanged && m.netDelta ? this.composedEdits(l, m.netDelta) : null;
       this.on.message({
         type: 'world', full: false, netVersion: netChanged ? ++this.version : this.version,
         add: m.add.map((b) => this.building(l, b)), remove: m.remove.map((r) => up(l.slot, r)), routes: this.allRoutes(),
         arrived, left, razed: [...razed].map((r) => up(l.slot, r)), quiet: firstTime,
-        ...(netChanged ? { net: this.composedNet() } : {}), ...(m.junctions || netChanged ? { junctions: this.composedJunctions() } : {}),
+        ...(edits ? { netDelta: edits, slotted: true } : netChanged ? { net: this.composedNet() } : {}), ...(m.junctions || junctionsChanged || netChanged ? { junctions: this.composedJunctions() } : {}),
       });
     }
   }
@@ -596,10 +602,11 @@ export class PlaneConnection {
   private composedNet(): NetSnapshot {
     const nodes: RNode[] = [], segs: RSeg[] = [], ends = new Map<string, number>();
     for (const l of this.inWindow()) {
-      const same = new Map<number, number>();
+      const same = (l.same = new Map<number, number>()), borders = (l.borders = new Set<number>());
       for (const n of l.net.nodes) {
         const q = place(l.m, n), id = up(l.slot, n.id);
         if (n.border) {
+          borders.add(n.id);
           const k = `${Math.round(q.x * 20)},${Math.round(q.y * 20)},${n.level}`, had = ends.get(k);
           if (had !== undefined) { same.set(n.id, had); continue; }
           ends.set(k, id);
@@ -607,14 +614,39 @@ export class PlaneConnection {
         same.set(n.id, id);
         nodes.push({ ...n, id, x: q.x, y: q.y });
       }
-      for (const s of l.net.segs) {
-        segs.push({
-          ...s, id: up(l.slot, s.id), a: same.get(s.a)!, b: same.get(s.b)!, c1: place(l.m, s.c1), c2: place(l.m, s.c2),
-          ...(s.whole ? { whole: { ...s.whole, c: { p0: place(l.m, s.whole.c.p0), p1: place(l.m, s.whole.c.p1), p2: place(l.m, s.whole.c.p2), p3: place(l.m, s.whole.c.p3) } } } : {}),
-        });
-      }
+      for (const s of l.net.segs) segs.push(this.placedSeg(l, s, same.get(s.a)!, same.get(s.b)!));
     }
     return { nodes, segs };
+  }
+
+  private placedSeg(l: Link, s: RSeg, a: number, b: number): RSeg {
+    return {
+      ...s, id: up(l.slot, s.id), a, b, c1: place(l.m, s.c1), c2: place(l.m, s.c2),
+      ...(s.whole ? { whole: { ...s.whole, c: { p0: place(l.m, s.whole.c.p0), p1: place(l.m, s.whole.c.p1), p2: place(l.m, s.whole.c.p2), p3: place(l.m, s.whole.c.p3) } } } : {}),
+    };
+  }
+
+  /**
+   * A cell's changes to its roads, as changes to the whole (composedNet) in the window's metres and numbers. Null where the whole has
+   * to be put together again: a change on the border, where a node may be shared with the next cell, or a cell not in the window.
+   */
+  private composedEdits(l: Link, steps: NetDelta[]): NetDelta[] | null {
+    const same = l.same, borders = l.borders;
+    if (!same || !borders || l.leftAt) return null;
+    if (steps.some((d) => d.nodes.some((n) => n.border || borders.has(n.id)) || d.nodesGone.some((id) => borders.has(id)))) return null;
+    const out: NetDelta[] = [];
+    for (const d of steps) {
+      for (const id of d.nodesGone) same.delete(id);
+      const nodes = d.nodes.map((n) => { const id = up(l.slot, n.id), q = place(l.m, n); same.set(n.id, id); return { ...n, id, x: q.x, y: q.y }; });
+      const segs: RSeg[] = [];
+      for (const s of d.segs) {
+        const a = same.get(s.a), b = same.get(s.b);
+        if (a === undefined || b === undefined) return null;
+        segs.push(this.placedSeg(l, s, a, b));
+      }
+      out.push({ nodes, segs, nodesGone: d.nodesGone.map((id) => up(l.slot, id)), segsGone: d.segsGone.map((id) => up(l.slot, id)) });
+    }
+    return out;
   }
 
   private composedJunctions(): { nodes: number[]; control: number[]; heads: number[] } {

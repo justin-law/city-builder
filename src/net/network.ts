@@ -76,6 +76,12 @@ export interface NetSnapshot {
   segs: RSeg[];
 }
 
+/** Nodes and segments added or changed, and the ids of those gone (what a server's revision of the roads comes to). */
+export interface NetEdit { nodes: RNode[]; segs: RSeg[]; nodesGone: number[]; segsGone: number[] }
+
+/** How many revisions of the roads a network remembers the reach of (see changedSince). */
+const EDITS_KEPT = 16;
+
 const SNAP = 6; // metres
 const NONE: readonly RSeg[] = [];
 const LEVEL_TOL = 0.4; // crossings closer than this in height become junctions
@@ -137,6 +143,79 @@ export class RoadNetwork {
     this.grid = null;
     this.gridOf.clear();
     this.version++;
+  }
+
+  /**
+   * Bring the network up to date with a server's changes, where fromSnapshot would make it again from nothing: the
+   * same network in the same order (a changed item keeps its place, a new one goes on the end), at a cost in proportion
+   * to the edit. `group`: where the ids say which part of the order an item belongs in (the plane's cells, in their
+   * order): a new one goes at the end of its own.
+   */
+  applyEdits(edits: readonly NetEdit[], version: number, group?: (id: number) => number): void {
+    const from = this.version, near = new Set<number>(), reach = new Set<number>();
+    let moved = false, first = Infinity;
+    const noted = (s: RSeg | undefined) => { if (s) near.add(s.a).add(s.b); };
+    for (const d of edits) {
+      for (const id of d.nodesGone) { this.nodes.delete(id); near.add(id); }
+      for (const id of d.segsGone) { noted(this.segs.get(id)); this.segGone(id); this.segs.delete(id); reach.add(id); }
+      for (const { control: _, ...node } of d.nodes as (RNode & { control?: unknown })[]) {
+        const was = this.nodes.get(node.id);
+        if (was && (was.x !== node.x || was.y !== node.y)) moved = true;
+        else if (!was && group) first = Math.min(first, group(node.id));
+        this.nodes.set(node.id, node);
+        near.add(node.id);
+        if (node.id >= this.nextId) this.nextId = node.id + 1;
+      }
+      for (const seg of d.segs) {
+        const was = this.segs.get(seg.id), s = { ...seg, c1: { ...seg.c1 }, c2: { ...seg.c2 } };
+        if (was) { noted(was); this.segGone(seg.id); } else if (group) first = Math.min(first, group(seg.id));
+        this.segs.set(seg.id, s);
+        this.segAdded(s);
+        noted(s);
+        reach.add(seg.id);
+        if (seg.id >= this.nextId) this.nextId = seg.id + 1;
+      }
+    }
+    // (what comes later in the order goes back on after what was just added)
+    if (group && first !== Infinity) {
+      for (const m of [this.nodes, this.segs] as Map<number, RNode | RSeg>[]) {
+        for (const [id, v] of [...m]) if (group(id) > first) { m.delete(id); m.set(id, v); }
+      }
+    }
+    // (a moved node takes the segments at it along, in the grid as well)
+    if (moved) { this.grid = null; this.gridOf.clear(); }
+    this.adj = null;
+    // How far an edit can reach what is drawn: a road's shape looks at the roads at its ends and the nodes at their far
+    // ends, and a ramp at the piece of highway after the one it runs beside (net/shape.ts, render/roadMesh.ts rampContext).
+    const at = this.adjacent();
+    let ring: Set<number> = near;
+    for (let k = 0; k < 3; k++) {
+      const next = new Set<number>();
+      for (const n of ring) for (const s of at.get(n) ?? NONE) { reach.add(s.id); next.add(s.a).add(s.b); }
+      ring = next;
+    }
+    this.version = version;
+    this.edits.push({ from, to: version, reach });
+    if (this.edits.length > EDITS_KEPT) this.edits.shift();
+  }
+
+  /** The last revisions that came through applyEdits: where each started from, and the segments whose look it may have changed. */
+  private edits: { from: number; to: number; reach: Set<number> }[] = [];
+
+  /**
+   * The segments that may look different from when this network was at `version`, or null if that can't be said (it was
+   * changed some other way, or too long ago): then all of them may. Lets a pass over every road keep what it worked out.
+   */
+  changedSince(version: number): Set<number> | null {
+    const e = this.edits, out = new Set<number>();
+    if (version === this.version) return out;
+    if (!e.length || e[e.length - 1].to !== this.version) return null;
+    for (let k = e.length - 1; k >= 0; k--) {
+      if (k < e.length - 1 && e[k].to !== e[k + 1].from) return null;
+      for (const id of e[k].reach) out.add(id);
+      if (e[k].from === version) return out;
+    }
+    return null;
   }
 
   cubic(s: RSeg): Cubic {

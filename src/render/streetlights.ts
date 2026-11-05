@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import type { NetSnapshot, RSeg } from '../net/network';
+import type { NetSnapshot, RoadNetwork, RSeg } from '../net/network';
 import { ROAD_TYPES, type RoadTypeId } from '../net/roadTypes';
 import { indexNet, sampleShape, segShape, type NetIndex } from '../net/shape';
 import { MeshBuilder } from './meshBuilder';
@@ -18,9 +18,23 @@ const POLE_H: Record<RoadTypeId, number> = { street: 6.5, avenue: 8, stroad: 8.5
 const ARM = 1.8;
 const POOL_R = 9;
 
-type Samples = { pts: ReturnType<typeof sampleShape>; width: number };
+type Samples = {
+  pts: ReturnType<typeof sampleShape>; width: number; key: string;
+  /** Worked out from the above, by those who walk along it: the lamps (see Streetlights.update), and the people on the sidewalks (see Life.update). */
+  lamps?: number[]; people?: { crowd: number; rows: number[] };
+};
 const samples = new Map<string, Samples>();
 let samplesUsed = new Set<string>();
+/** The same by segment, for roads an edit from the server can't have reached (see changedSince): making their keys takes a while too. */
+const byId = { log: null as RoadNetwork | null, at: -1, rows: new Map<number, Samples>() };
+/** Before a pass over the roads: `log` is the network they are from, if there's more to know than the snapshot says. */
+export function samplesFor(log?: RoadNetwork): void {
+  const reached = log && byId.log === log ? log.changedSince(byId.at) : null;
+  if (!reached) byId.rows.clear();
+  else for (const id of reached) byId.rows.delete(id);
+  byId.log = log ?? null;
+  byId.at = log?.version ?? -1;
+}
 
 /**
  * A road's centreline every 3 m and its paved width, cached between edits (streetlights and the people on the
@@ -28,6 +42,8 @@ let samplesUsed = new Set<string>();
  * Call `forgetUnusedSamples` after a pass over the network.
  */
 export function roadSamples(idx: NetIndex, s: RSeg): Samples {
+  const held = byId.log && byId.rows.get(s.id);
+  if (held) { samplesUsed.add(held.key); return held; }
   const a = idx.nodes.get(s.a)!, b = idx.nodes.get(s.b)!;
   const key = [s.id, s.type, s.lanes, s.oneWay ?? 0, s.tunnel ? 1 : 0, a.x, a.y, a.level, b.x, b.y, b.level, s.c1.x, s.c1.y, s.c2.x, s.c2.y,
     (idx.segsAt.get(s.a) ?? []).map((o) => o.id + o.type + o.lanes).join(), (idx.segsAt.get(s.b) ?? []).map((o) => o.id + o.type + o.lanes).join()].join('|');
@@ -35,9 +51,10 @@ export function roadSamples(idx: NetIndex, s: RSeg): Samples {
   let got = samples.get(key);
   if (!got) {
     const sh = segShape(idx, s);
-    got = { pts: sampleShape(sh, 3), width: sh.width };
+    got = { pts: sampleShape(sh, 3), width: sh.width, key };
     samples.set(key, got);
   }
+  if (byId.log) byId.rows.set(s.id, got);
   return got;
 }
 
@@ -92,13 +109,17 @@ export class Streetlights {
   private readonly poleMat = toonMaterial();
 
   /** Place the lamps along the roads (call when the network changes). */
-  update(net: NetSnapshot): void {
+  update(net: NetSnapshot, log?: RoadNetwork): void {
     for (const m of [this.poles, this.pools]) if (m) { this.group.remove(m); m.dispose(); }
+    samplesFor(log);
     const idx = indexNet(net);
-    const at: number[] = []; // x, y (2D), height, angle, pole height, arm direction (x, y)
+    const at: number[] = []; // x, y (2D), height, pole height, arm direction (x, y)
     for (const s of net.segs) {
       if (s.tunnel) continue;
-      const t = ROAD_TYPES[s.type], { pts, width } = roadSamples(idx, s);
+      const road = roadSamples(idx, s);
+      if (road.lamps) { for (const v of road.lamps) at.push(v); continue; }
+      const lamps: number[] = (road.lamps = []);
+      const t = ROAD_TYPES[s.type], { pts, width } = road;
       const spacing = SPACING[s.type], hw = width / 2;
       // One-way carriageways (highways, ramps, rings) light from the right; two-way roads stagger the lamps side to side.
       const sides = t.oneWay || s.oneWay ? [1] : [1, -1];
@@ -111,11 +132,12 @@ export class Streetlights {
           const side = sides[k++ % sides.length];
           // Right of travel is (ty, -tx); the pole stands just off the edge of the paving, its arm reaching back over it.
           const rx = p.ty * side, ry = -p.tx * side;
-          if (h > -0.3) at.push(x + rx * (hw + 0.5), y + ry * (hw + 0.5), h, POLE_H[s.type], -rx, -ry);
+          if (h > -0.3) lamps.push(x + rx * (hw + 0.5), y + ry * (hw + 0.5), h, POLE_H[s.type], -rx, -ry);
           next += spacing;
         }
         along += L;
       }
+      for (const v of lamps) at.push(v);
     }
     const n = at.length / 6;
     this.poles = new THREE.InstancedMesh(this.poleGeo, this.poleMat, Math.max(1, n));
@@ -123,7 +145,7 @@ export class Streetlights {
     this.poles.count = this.pools.count = n;
     const m = new THREE.Matrix4(), r = new THREE.Matrix4(), sc = new THREE.Matrix4();
     for (let k = 0; k < n; k++) {
-      const [x, y, h, H, dx, dy] = at.slice(k * 6, k * 6 + 6);
+      const j = k * 6, x = at[j], y = at[j + 1], h = at[j + 2], H = at[j + 3], dx = at[j + 4], dy = at[j + 5];
       // Turn the arm (+x) to point along (dx, dy) on the map: three.js direction (dx, -dy).
       r.makeRotationY(Math.atan2(dy, dx));
       sc.makeScale(H, H, H);

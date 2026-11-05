@@ -384,7 +384,7 @@ const hillMesh = new HillMesh(toonMaterial()); // raised ground: redrawn only wh
 view.scene.add(hillMesh.group);
 let seenTerrain = terrainVersion, seenHills = hillVersion, seenFoliage = foliageVersion;
 /** What the scenery was last built from (see world.onChange). */
-let drawnNet: unknown = null, drawnRoads = '', drawnLots = '', drawnRoutes = '', urbanAt = -1;
+let drawnNet: unknown = null, drawnNetAt = -1, drawnRoads = '', drawnLots = '', drawnRoutes = '', urbanAt = -1;
 const urbanGround = new UrbanGround();
 /** The world is on another map now (see world/maps.ts): everything drawn from the map starts again. */
 function mapChanged(): void {
@@ -635,7 +635,32 @@ function dressScenery(): void {
   signs = buildSigns(world.buildings.values());
   signs.visible = !low;
   view.scene.add(signs);
-  life.update(world.net.snapshot(), world.buildings.values());
+  life.update(world.net.snapshot(), world.buildings.values(), world.net);
+}
+function drawTransit(): void {
+  view.scene.remove(transit);
+  disposeTree(transit);
+  transit = buildTransit(world.routes, world.net);
+  view.scene.add(transit);
+  drawnRoutes = `${world.net.version}:${terrainVersion}:${hillVersion}:${JSON.stringify(world.routes)}`;
+}
+/**
+ * After the server's change to the roads: what walks along every road (or looks at every road), a step a frame, so a street
+ * somebody else built costs no one frame much. A later change starts them again, and they look at the roads as they are by then.
+ */
+let afterRoads: (() => void)[] = [];
+const roadSteps = (): (() => void)[] => [
+  () => { streetlights.update(world.net.snapshot(), world.net); },
+  () => { life.update(world.net.snapshot(), world.buildings.values(), world.net); forgetUnusedSamples(); },
+  () => { trees.update(world.net, world.buildings, `${buildingsKey()}:${urbanGround.version}`, urbanGround.cells, bareGround()); },
+  drawTransit,
+];
+function followRoads(): void {
+  if (sceneryDue) afterRoads = []; // (the scenery is being made again anyway, once the camera stops)
+  const step = afterRoads.shift();
+  if (!step) return;
+  step();
+  view.invalidate();
 }
 /** Free the GPU memory of a group of meshes no longer drawn (their materials too, unless they are shared). */
 function disposeTree(o: THREE.Object3D, materials = true): void {
@@ -654,8 +679,8 @@ world.onChange = () => {
   if (shiftOnly || sceneryDue || panning()) {
     prevBuildings = new Map(world.buildings); prevNet = snap; streamedIn = new Set(); streamedOut = new Set();
     const t0 = performance.now(), key = `${world.net.version}:${terrainVersion}:${hillVersion}`;
-    if (shiftOnly || world.net !== drawnNet || key !== drawnRoads) rebuilt.roads = roads.update(roadParts(snap));
-    drawnNet = world.net; drawnRoads = key;
+    if (shiftOnly || world.net !== drawnNet || key !== drawnRoads) rebuilt.roads = roads.update(roadParts(snap, world.net));
+    drawnNet = world.net; drawnNetAt = world.net.version; drawnRoads = key;
     rebuilt.lots = lots.update(buildingParts(world.buildings.values(), constructions.building));
     rebuildZones();
     overlayStale = true;
@@ -674,8 +699,10 @@ world.onChange = () => {
   // rebuilt when those have changed (on Manhattan, rebuilding everything took most of a second every time).
   const roadKey = `${world.net.version}:${terrainVersion}:${hillVersion}`, roadsMoved = world.net !== drawnNet || roadKey !== drawnRoads;
   const lotKey = buildingsKey(), lotsMoved = lotKey !== drawnLots;
-  drawnNet = world.net; drawnRoads = roadKey; drawnLots = lotKey;
-  if (roadsMoved) rebuilt.roads = roads.update(roadParts(snap));
+  // (the server's change to the roads on the map, and no more than that: see applyEdits)
+  const edited = roadsMoved && world.net === drawnNet && drawnRoads === `${drawnNetAt}:${terrainVersion}:${hillVersion}` && !!world.net.changedSince(drawnNetAt);
+  drawnNet = world.net; drawnNetAt = world.net.version; drawnRoads = roadKey; drawnLots = lotKey;
+  if (roadsMoved) rebuilt.roads = roads.update(roadParts(snap, world.net));
   rebuilt.lots = lots.update(buildingParts(world.buildings.values(), constructions.building));
   rebuildZones();
   const cells = urbanGround.update(world.buildings.values());
@@ -690,23 +717,18 @@ world.onChange = () => {
   waterMesh.update();
   hillMesh.update();
   murk.update(world.buildings.values());
-  trees.update(world.net, world.buildings, `${lotKey}:${urbanGround.version}`, cells, bareGround());
+  if (!edited) trees.update(world.net, world.buildings, `${lotKey}:${urbanGround.version}`, cells, bareGround());
   if (uturnsAt !== world.net.version) {
     if (uturns) { view.scene.remove(uturns); uturns.geometry.dispose(); }
     uturns = buildUturns(snap, uturnMat);
     if (uturns) view.scene.add(uturns);
     uturnsAt = world.net.version;
   }
-  const routesKey = `${roadKey}:${JSON.stringify(world.routes)}`;
-  if (roadsMoved || routesKey !== drawnRoutes) {
-    drawnRoutes = routesKey;
-    view.scene.remove(transit);
-    disposeTree(transit);
-    transit = buildTransit(world.routes, world.net);
-    view.scene.add(transit);
-  }
-  if (roadsMoved) {
-    streetlights.update(snap);
+  // (drawnRoutes ends with the routes: see drawTransit)
+  if ((roadsMoved && !edited) || drawnRoutes.slice(drawnRoutes.indexOf('[')) !== JSON.stringify(world.routes)) drawTransit();
+  if (edited) afterRoads = roadSteps();
+  if (roadsMoved && !edited) {
+    streetlights.update(snap, world.net);
     dressScenery();
     forgetUnusedSamples(); // (after a pass over every road: the samples of roads that are gone)
   } else if (lotsMoved && !sceneryTimer) {
@@ -784,14 +806,8 @@ function settleSteps(): (() => void)[] {
       if (uturns) view.scene.add(uturns);
       uturnsAt = world.net.version;
     },
-    () => {
-      view.scene.remove(transit);
-      disposeTree(transit);
-      transit = buildTransit(world.routes, world.net);
-      view.scene.add(transit);
-      drawnRoutes = `${world.net.version}:${terrainVersion}:${hillVersion}:${JSON.stringify(world.routes)}`;
-    },
-    () => { streetlights.update(world.net.snapshot()); home(streetlights.group); },
+    drawTransit,
+    () => { streetlights.update(world.net.snapshot(), world.net); home(streetlights.group); },
     () => { dressScenery(); home(life.group); forgetUnusedSamples(); },
     boats,
     () => { freight.update(world.buildings.values(), world.routes); home(freight.group); },
@@ -805,7 +821,7 @@ function settleSteps(): (() => void)[] {
       drawSmog(); drawField(true); drawParking(true); drawBuilders(true); drawTraffic();
       minimap.invalidate();
       // (from here on an ordinary change need do nothing about what has just been made)
-      drawnNet = world.net; drawnRoads = `${world.net.version}:${terrainVersion}:${hillVersion}`; drawnLots = buildingsKey();
+      drawnNet = world.net; drawnNetAt = world.net.version; drawnRoads = `${world.net.version}:${terrainVersion}:${hillVersion}`; drawnLots = buildingsKey();
       seenTerrain = terrainVersion; seenHills = hillVersion; seenFoliage = foliageVersion;
     },
   ];
@@ -1418,6 +1434,7 @@ function frame(now: number) {
     if (pumpCoarse(3)) { minimap.invalidate(); view.invalidate(); }
     settleScenery();
   }
+  followRoads();
   mainMs = mainMs * 0.95 + (performance.now() - t0) * 0.05;
   if (now - fpsT > 1000) { fps = (frames * 1000) / (now - fpsT); frames = 0; fpsT = now; }
   if (now - hudT > 250) {

@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { BULB_R, LANE_W, LEVEL_H } from '../config';
-import type { NetSnapshot, RSeg } from '../net/network';
+import type { NetSnapshot, RoadNetwork, RSeg } from '../net/network';
 import { ROAD_TYPES, dirLanes } from '../net/roadTypes';
 import { fullCubic, indexNet, laneFade, nextHighway, rampSide, sampleShape, segShape, taperNode, throughHighway, throughRoad, widthOf } from '../net/shape';
 import { bez, closest, cubicLength, smoothstep, tangent, type Cubic } from '../net/geometry';
@@ -632,6 +632,10 @@ function junctionPlate(m: MeshBuilder, idx: ReturnType<typeof indexNet>, n: NetS
   }
 }
 
+type Seg = { s: NetSnapshot['segs'][number]; sh: ReturnType<typeof segShape>; ctx: ReturnType<typeof segContext>; ckey: string; hash: number };
+/** Each road as roadParts last worked it out, for the network and revision it was. */
+const partsMemo = { log: null as RoadNetwork | null, at: -1, rows: new Map<number, Seg>() };
+
 /**
  * The roads cut into chunks (see chunks.ts): each chunk holds the segments whose
  * middle lies in it and the junctions at the nodes in it. A chunk's signature
@@ -643,10 +647,15 @@ function junctionPlate(m: MeshBuilder, idx: ReturnType<typeof indexNet>, n: NetS
  * with a junction at their end): a phone builds the chunks round its view, not
  * every road on a 40 km map (see ChunkLayer.frame).
  */
-export function roadParts(net: NetSnapshot): Map<number, ChunkPart> {
+export function roadParts(net: NetSnapshot, log?: RoadNetwork): Map<number, ChunkPart> {
   const idx = indexNet(net);
+  // What was worked out for each road last time holds for those an edit from the server can't have reached (see changedSince).
+  const reached = log && partsMemo.log === log ? log.changedSince(partsMemo.at) : null;
+  if (!reached) partsMemo.rows.clear();
+  else for (const id of reached) partsMemo.rows.delete(id);
+  partsMemo.log = log ?? null;
+  partsMemo.at = log?.version ?? -1;
   type Built = NonNullable<ReturnType<typeof segCache.get>>;
-  type Seg = { s: NetSnapshot['segs'][number]; sh: ReturnType<typeof segShape>; ctx: ReturnType<typeof segContext>; ckey: string };
   const get = (r: Seg): Built => { let b = segCache.get(r.ckey); if (!b) { b = buildSegment(r.s, r.sh, r.ctx); segCache.set(r.ckey, b); } return b; };
   const per = new Map<number, { sig: number; segs: Seg[]; nodes: NetSnapshot['nodes'] }>();
   const slot = (k: number) => per.get(k) ?? per.set(k, { sig: 17, segs: [], nodes: [] }).get(k)!;
@@ -654,17 +663,22 @@ export function roadParts(net: NetSnapshot): Map<number, ChunkPart> {
   const atNode = new Map<number, { r: Seg; end: 'a' | 'b' }[]>(), nodeSig = new Map<number, number>();
   const used = new Set<string>();
   for (const s of net.segs) {
-    const sh = segShape(idx, s);
-    const key = segKey(s, sh);
-    const ctx = segContext(net, idx, s);
-    const ckey = ctx ? `${key}|${JSON.stringify(ctx)}` : key;
-    const r: Seg = { s, sh, ctx, ckey };
+    let r = partsMemo.rows.get(s.id);
+    if (!r) {
+      const sh = segShape(idx, s);
+      const key = segKey(s, sh);
+      const ctx = segContext(net, idx, s);
+      const ckey = ctx ? `${key}|${JSON.stringify(ctx)}` : key;
+      r = { s, sh, ctx, ckey, hash: mix(17, ckey) };
+      if (log) partsMemo.rows.set(s.id, r);
+    }
+    const { ckey, hash } = r;
     used.add(ckey);
     const a = idx.nodes.get(s.a)!, b = idx.nodes.get(s.b)!;
     const c = slot(chunkOf((a.x + s.c1.x + s.c2.x + b.x) / 4, (a.y + s.c1.y + s.c2.y + b.y) / 4));
     c.segs.push(r);
-    c.sig = mix(c.sig, ckey);
-    for (const n of [s.a, s.b]) nodeSig.set(n, mix(nodeSig.get(n) ?? 17, ckey));
+    c.sig = mix(c.sig, hash);
+    for (const n of [s.a, s.b]) nodeSig.set(n, mix(nodeSig.get(n) ?? 17, hash));
     (atNode.get(s.a) ?? atNode.set(s.a, []).get(s.a)!).push({ r, end: 'a' });
     (atNode.get(s.b) ?? atNode.set(s.b, []).get(s.b)!).push({ r, end: 'b' });
   }
