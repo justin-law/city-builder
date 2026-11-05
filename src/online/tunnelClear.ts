@@ -2,7 +2,7 @@ import { bez, type V2 } from '../net/geometry';
 import type { RSeg } from '../net/network';
 import { cutSpans, roadLength, tunnelRun, tunnelSpans, whole } from '../net/tunnelCut';
 import type { World } from '../world/world';
-import { NetWatch, undoNet } from './junctions';
+import { NetWatch, undoNet } from '../net/netWatch';
 
 /**
  * The bulldozer underground: everything else above and around stays, whatever is built over the tunnel. At a point,

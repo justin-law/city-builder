@@ -4,7 +4,8 @@ import { RoadNetwork, type RNode, type RSeg } from '../net/network';
 import { hasAccess, MAX_DECKS, ROAD_TYPES, highwaySpacing, type RoadTypeId } from '../net/roadTypes';
 import { indexNet, sampleShape, segShape } from '../net/shape';
 import type { WorldData } from '../sim/traffic';
-import { buildInterchange, fitInterchange, planInterchange, withRampLanes, type Fit, type InterchangeKind, type Plan } from './interchange';
+import { buildInterchange, fitInterchange, planInterchange, RAMP_LEFT_LOOSE, withRampLanes, type Fit, type InterchangeKind, type Plan } from './interchange';
+import { NetWatch, undoNet } from '../net/netWatch';
 import { planConnection } from './autoInterchange';
 import { Economy, RATES } from './economy';
 import { CAREER, type Career } from './career';
@@ -1061,9 +1062,33 @@ export class World {
     return { build: plan.cost * this.constructionShare('ramp'), buyouts: this.buyoutCost(victims), victims };
   }
 
-  /** Build an interchange; buildings in the way are taken by eminent domain. Returns how many were demolished. */
-  buildInterchange(plan: Plan, replace = true): number {
+  /**
+   * Build an interchange; buildings in the way are taken by eminent domain. Returns how many were demolished, or why
+   * nothing was built: every ramp has to meet its roads, and if one doesn't the roads are as they were.
+   */
+  buildInterchange(plan: Plan, replace = true): number | string {
     const victims = this.interchangeVictims(plan);
+    const err = this.layRamps(plan, replace);
+    if (err) return err;
+    for (const b of victims) this.removeBuilding(b.id);
+    return victims.length;
+  }
+
+  /** Why this interchange couldn't be built as planned, found by building it and taking it back. Null if it can. */
+  interchangeProblem(plan: Plan, replace = true): string | null {
+    const watch = this.rampWatch(plan), err = this.layRamps(plan, replace);
+    if (!err) undoNet(this.net, watch.done(), true);
+    return err;
+  }
+
+  /** Watches the roads an interchange can change: round its ramps, as far as a speed-change lane or a highway's stub reaches. */
+  private rampWatch(plan: Plan): NetWatch {
+    const pts = [plan.site.X, ...plan.ramps.flatMap((r) => r.pieces.flatMap((pc) => [pc.c.p0, pc.c.p3]))], M = 1000;
+    return new NetWatch(this.net, [Math.min(...pts.map((p) => p.x)) - M, Math.min(...pts.map((p) => p.y)) - M, Math.max(...pts.map((p) => p.x)) + M, Math.max(...pts.map((p) => p.y)) + M]);
+  }
+
+  private layRamps(plan: Plan, replace: boolean): string | null {
+    const watch = this.rampWatch(plan);
     // Replace any ramps already at this crossing.
     const X = plan.site.X;
     for (const s of [...this.net.segs.values()]) {
@@ -1072,11 +1097,10 @@ export class World {
       if (Math.hypot(mid.x - X.x, mid.y - X.y) < 330) this.net.removeSeg(s.id);
     }
     const before = new Set(this.net.segs.keys());
-    buildInterchange(this.net, plan);
+    if (buildInterchange(this.net, plan).loose) { undoNet(this.net, watch.done(), true); return RAMP_LEFT_LOOSE; }
     // Each ramp end on a highway becomes a speed-change lane and a gore (see net/auxLanes).
     attachRamps(this.net, [...this.net.segs.values()].filter((s) => s.type === 'ramp' && !before.has(s.id)).map((s) => s.id));
-    for (const b of victims) this.removeBuilding(b.id);
-    return victims.length;
+    return null;
   }
 
   // ------------------------------------------------------------ buildings

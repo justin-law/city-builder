@@ -1,4 +1,5 @@
 import { RAMP_RULES } from '../net/rampRules';
+import { rampEndNode } from '../net/rampJoin';
 import { add, bez, closest, curveIntersections, dist, dot, mul, norm, sub, tangent, type Cubic, type V2 } from '../net/geometry';
 import type { RoadNetwork, RSeg } from '../net/network';
 import { ROAD_TYPES, type RoadTypeId } from '../net/roadTypes';
@@ -37,11 +38,15 @@ export interface Site {
   ay: V2;
   /** Half the spacing between the highway's carriageways. */
   g: number;
+  /** A highway of one carriageway (A, on y = 0): only the ramps on and off it. */
+  single?: boolean;
   hwLevel: number;
   /** Crossing road (or second highway) height. */
   crossLevel: number;
   /** Road direction (unit, pointing towards +y), for road anchors. */
   br: V2;
+  /** The highway's middle line, followed out from the crossing: ramps are laid out along it if it bends. */
+  curve?: { points: { x: number; p: V2; ax: V2 }[]; from: number; to: number; bent: boolean } | null;
   /** Trumpet: distance from the highway centre to the road's end. */
   ye?: number;
   roadType?: RoadTypeId;
@@ -195,8 +200,10 @@ export function findSite(net: RoadNetwork, p: V2, kind: InterchangeKind): Site |
   // Carriageway A runs along d0's direction; the partner crossing is on the other carriageway.
   const dirH0 = tangent(net.cubic(h0.cw), h0.tCw);
   const other = hits.find((h) => dot(tangent(net.cubic(h.cw), h.tCw), dirH0) < -0.9 && dist(h.pt, h0.pt) < 80);
-  if (!other) return 'Could not find both carriageways of the highway here';
-  const [hA, hB] = dot(dirH0, d0) > 0 ? [h0, other] : [other, h0];
+  // (no second carriageway at all: one way only. One that is there but stops short of the road is another matter)
+  const single = !other && kind !== 'stack' && !parallel.some((s) => dot(dirAt(s, h0.pt), dirH0) < -0.9 && closest(net.cubic(s), h0.pt).d < 80);
+  if (!other && !single) return 'Could not find both carriageways of the highway here';
+  const [hA, hB] = !other ? [h0, h0] : dot(dirH0, d0) > 0 ? [h0, other] : [other, h0];
   const ax = tangent(net.cubic(hA.cw), hA.tCw);
   const ay = { x: -ax.y, y: ax.x };
   const X = mul(add(hA.pt, hB.pt), 0.5);
@@ -206,7 +213,7 @@ export function findSite(net: RoadNetwork, p: V2, kind: InterchangeKind): Site |
   if (Math.abs(dot(br, ax)) > 0.71) return 'The road crosses the highway at too sharp an angle (more than 45° off square)';
   const hwLevel = net.levelAt(hA.cw, hA.tCw), crossLevel = net.levelAt(h0.cr, h0.tCr);
   if (Math.abs(hwLevel - crossLevel) < 0.5) return kind === 'stack' ? 'One highway must pass over the other (draw it at a different height)' : 'The highway must pass over or under the road (draw them at different heights)';
-  return { kind: kind === 'stack' ? 'highway' : 'road', X, ax, ay, g, hwLevel, crossLevel, br };
+  return { kind: kind === 'stack' ? 'highway' : 'road', X, ax, ay, g, hwLevel, crossLevel, br, ...(single ? { single } : {}) };
 }
 
 function trumpetSite(net: RoadNetwork, p: V2, parallel: RSeg[], d0: V2): Site | string {
@@ -259,6 +266,13 @@ export function planInterchange(net: RoadNetwork, kind: InterchangeKind, p: V2, 
     case 'stack': specs = stack(site.g, Math.min(site.hwLevel, site.crossLevel), Math.max(site.hwLevel, site.crossLevel)); break;
   }
   if (flip && kind !== 'stack') specs = specs.map(flipSpec);
+  if (site.single) specs = specs.filter((sp) => !sp.pts.some((q) => q.on === 'B'));
+  // A gentle curve is no reason to refuse: the ramps go along it. A sharp one, say by how much.
+  site.curve = followHighway(net, site);
+  if (site.curve?.bent) {
+    const b = bendAcross(site, specs);
+    if (b.deg > MOST_BEND) return `The highway bends ${Math.round(b.deg)}° over the ${b.metres} m these ramps need: they take up to about ${MOST_BEND}°. Try where it is straighter, or smaller ones`;
+  }
   const ramps: PlannedRamp[] = [];
   let cost = 0;
   for (const spec of specs) {
@@ -281,6 +295,8 @@ function looseRamps(net: RoadNetwork, kind: InterchangeKind, site: Site, flip: b
     case 'stack': specs = stack(site.g, Math.min(site.hwLevel, site.crossLevel), Math.max(site.hwLevel, site.crossLevel) || 1); break;
   }
   if (flip && kind !== 'stack') specs = specs.map(flipSpec);
+  if (site.single) specs = specs.filter((sp) => !sp.pts.some((q) => q.on === 'B'));
+  site.curve ??= followHighway(net, site);
   return specs.map((sp) => placeRamp(net, site, sp, true)).filter((r): r is PlannedRamp => typeof r !== 'string');
 }
 
@@ -343,12 +359,66 @@ function cubicLen(c: Cubic): number {
 /** Angle at which ramps leave and join highway carriageways. */
 const RAMP_ANGLE = (10 * Math.PI) / 180;
 
-const world = (s: Site, x: number, y: number): V2 => add(s.X, add(mul(s.ax, x), mul(s.ay, y)));
+/** How much a highway may turn across the length a set of ramps needs, and still take them (degrees). */
+export const MOST_BEND = 22;
+/** How finely, and how far, a curving highway is followed from a crossing (metres). */
+const CURVE_STEP = 30, CURVE_REACH = 900;
+
+/**
+ * Follow a highway out from a crossing, both ways, as the middle of its two carriageways. Null if it runs straight for as far as ramps go: then the
+ * template is laid out as it was drawn. Stops where the highway does (`from`, `to`: as far as it was followed).
+ */
+function followHighway(net: RoadNetwork, site: Site): Site['curve'] {
+  const walk = (sign: number): { x: number; p: V2; ax: V2 }[] => {
+    const out: { x: number; p: V2; ax: V2 }[] = [];
+    let p = site.X, ax = site.ax;
+    for (let x = CURVE_STEP; x <= CURVE_REACH; x += CURVE_STEP) {
+      const guess = add(p, mul(ax, sign * CURVE_STEP));
+      const on = (forward: boolean) => {
+        let best: { pt: V2; d: number } | null = null;
+        for (const s of net.segsIn(guess.x - 70, guess.y - 70, guess.x + 70, guess.y + 70)) {
+          if (!isHighway(s) || s.tunnel || Math.abs(net.levelAt(s, 0.5) - site.hwLevel) > 0.95) continue;
+          const c = net.cubic(s), h = closest(c, guess);
+          if (h.d > 45 || (best && h.d >= best.d)) continue;
+          // (the end of a piece that stops here is not the road going on)
+          const tg = tangent(c, h.t);
+          if ((dot(tg, ax) > 0.6) === forward && Math.abs(dot(tg, ax)) > 0.6) best = { pt: h.pt, d: h.d };
+        }
+        return best;
+      };
+      const a = on(true), b = site.single ? a : on(false);
+      if (!a || !b) break;
+      const q = mul(add(a.pt, b.pt), 0.5), step = sub(q, p), l = Math.hypot(step.x, step.y);
+      if (l < CURVE_STEP * 0.5) break; // (run off the end: only the last point of each carriageway came back)
+      ax = mul(step, sign / l);
+      p = q;
+      out.push({ x: sign * x, p, ax });
+    }
+    return out;
+  };
+  const fwd = walk(1), back = walk(-1);
+  const points = [...back.reverse(), { x: 0, p: site.X, ax: site.ax }, ...fwd];
+  const off = (q: { x: number; p: V2 }) => Math.hypot(q.p.x - (site.X.x + site.ax.x * q.x), q.p.y - (site.X.y + site.ax.y * q.x));
+  return { points, from: points[0].x, to: points[points.length - 1].x, bent: points.some((q) => Math.abs(q.x) <= 500 && off(q) > 3) };
+}
+
+/** Where a place along the highway is, and which way it runs and across: the crossing's own axes, on a straight road. */
+function frame(s: Site, x: number): { o: V2; ax: V2; ay: V2 } {
+  const c = s.curve;
+  if (!c?.bent) return { o: add(s.X, mul(s.ax, x)), ax: s.ax, ay: s.ay };
+  const pts = c.points, u = Math.max(0, Math.min(pts.length - 1.001, (x - c.from) / CURVE_STEP)), i = Math.floor(u), f = u - i, A = pts[i], B = pts[i + 1];
+  const ax = norm(add(mul(A.ax, 1 - f), mul(B.ax, f))), hand = Math.sign(s.ax.x * s.ay.y - s.ax.y * s.ay.x) || 1, ay = { x: -ax.y * hand, y: ax.x * hand };
+  // (past where it was followed: straight on, as the highway isn't there to follow)
+  const over = x - Math.max(c.from, Math.min(c.to, x));
+  return { o: add(add(mul(A.p, 1 - f), mul(B.p, f)), mul(ax, over)), ax, ay };
+}
+
+const world = (s: Site, x: number, y: number): V2 => { const f = frame(s, x); return add(f.o, mul(f.ay, y)); };
 
 /** Turn a local ramp into world curves, snapping its ends onto the real roads (loose: leave unsnappable ends where the template puts them). */
 function placeRamp(net: RoadNetwork, site: Site, spec: RampSpec, loose = false): PlannedRamp | string {
   const pts = spec.pts.map((p) => {
-    const dir = norm(add(mul(site.ax, p.dx), mul(site.ay, p.dy)));
+    const f = frame(site, p.x), dir = norm(add(mul(f.ax, p.dx), mul(f.ay, p.dy)));
     if (!p.on) return { pos: world(site, p.x, p.y), dir, level: p.level, free: true };
     const snap = snapAnchor(net, site, p);
     if (typeof snap === 'string') {
@@ -386,14 +456,28 @@ function placeRamp(net: RoadNetwork, site: Site, spec: RampSpec, loose = false):
   return { pieces, type: spec.type, lanes: spec.lanes };
 }
 
+/** Why a ramp can't reach the highway: how much more of it is needed, if that's what it is. */
+function shortOfHighway(s: Site, x: number): string {
+  const c = s.curve, short = !c ? 0 : x > c.to ? x - c.to : x < c.from ? c.from - x : 0;
+  return short > 20 ? `These ramps need about ${Math.ceil(short / 10) * 10} m more highway on one side of the crossing` : 'The highway bends too much here for these ramps: try where it is straighter, or smaller ones';
+}
+
+/** How far the highway turns across the stretch these ramps reach along it (degrees). */
+function bendAcross(s: Site, specs: RampSpec[]): { deg: number; metres: number } {
+  let lo = 0, hi = 0;
+  for (const sp of specs) for (const p of sp.pts) if (p.on === 'A' || p.on === 'B') { lo = Math.min(lo, p.x); hi = Math.max(hi, p.x); }
+  const a = frame(s, lo).ax, b = frame(s, hi).ax;
+  return { deg: (Math.acos(Math.max(-1, Math.min(1, dot(a, b)))) * 180) / Math.PI, metres: Math.round(hi - lo) };
+}
+
 /** Project an anchor onto the carriageway or road it belongs to. */
 function snapAnchor(net: RoadNetwork, site: Site, p: Pt): { pt: V2; dir: V2; level: number } | string {
   let target: V2;
   let want: (s: RSeg, d: V2) => boolean;
   const level = p.on === 'R' && site.kind !== 'highway' ? site.crossLevel : p.on === 'C' || p.on === 'D' ? site.crossLevel : site.hwLevel;
   switch (p.on) {
-    case 'A': target = world(site, p.x, p.y); want = (s, d) => isHighway(s) && dot(d, site.ax) > 0.8; break;
-    case 'B': target = world(site, p.x, p.y); want = (s, d) => isHighway(s) && dot(d, site.ax) < -0.8; break;
+    case 'A': target = world(site, p.x, p.y); want = (s, d) => isHighway(s) && dot(d, frame(site, p.x).ax) > 0.8; break;
+    case 'B': target = world(site, p.x, p.y); want = (s, d) => isHighway(s) && dot(d, frame(site, p.x).ax) < -0.8; break;
     case 'C': target = world(site, p.x, p.y); want = (s, d) => isHighway(s) && dot(d, site.ay) > 0.8; break;
     case 'D': target = world(site, p.x, p.y); want = (s, d) => isHighway(s) && dot(d, site.ay) < -0.8; break;
     default: {
@@ -419,19 +503,33 @@ function snapAnchor(net: RoadNetwork, site: Site, p: Pt): { pt: V2; dir: V2; lev
     }
     best = { pt: h.pt, dir: d, level: lv, d: h.d };
   }
-  if (!best || best.d > 18) return p.on === 'R' ? 'Not enough straight road on both sides of the highway here' : 'Not enough straight highway on both sides of the crossing here';
+  if (!best || best.d > 18) return p.on === 'R' ? 'Not enough straight road on both sides of the highway here' : shortOfHighway(site, p.x);
   return best;
 }
 
 // ------------------------------------------------------------------ building
 
-/** Build a planned interchange. Returns the new segment ids. */
-export function buildInterchange(net: RoadNetwork, plan: Plan): number[] {
-  const ids: number[] = [];
+/** What a player is told when a ramp would have been left with an end joined to nothing. */
+export const RAMP_LEFT_LOOSE = 'One of those ramps could not join the road it is meant to meet, so nothing was built. Try a little way along, or another size.';
+
+/**
+ * Build a planned interchange. Returns the new segment ids, and how many ramps have an end joined to nothing but
+ * themselves or each other (nothing should: the caller takes the build back if any do).
+ */
+export function buildInterchange(net: RoadNetwork, plan: Plan): { ids: number[]; loose: number } {
+  const ids: number[] = [], before = new Set(net.segs.keys()), ends: { node: number; free: boolean; own: number }[] = [];
+  let missing = 0;
   for (const r of plan.ramps) {
+    let first = -1, last = -1;
     for (const pc of r.pieces) {
-      ids.push(...net.addRoad(pc.c, r.type, pc.l0, r.lanes, { levelEnd: pc.l1, freeStart: pc.free0, freeEnd: pc.free1 }));
+      const startNode = pc.free0 ? null : rampEndNode(net, pc.c.p0, tangent(pc.c, 0), pc.l0), endNode = pc.free1 ? null : rampEndNode(net, pc.c.p3, tangent(pc.c, 1), pc.l1);
+      const made = net.addRoad(pc.c, r.type, pc.l0, r.lanes, { levelEnd: pc.l1, freeStart: pc.free0, freeEnd: pc.free1, startNode, endNode });
+      ids.push(...made);
+      if (made.length) { if (first < 0) first = made[0]; last = made[made.length - 1]; }
     }
+    if (r.type !== 'ramp') continue;
+    if (first < 0) { missing++; continue; }
+    ends.push({ node: net.segs.get(first)!.a, free: r.pieces[0].free0, own: first }, { node: net.segs.get(last)!.b, free: r.pieces[r.pieces.length - 1].free1, own: last });
   }
   // A highway that now ends in ramps: take up what is left of it past the last one (a road to nowhere, off the
   // end of a viaduct). Only ever back to the nearest ramp, and never more than a few hundred metres.
@@ -447,5 +545,10 @@ export function buildInterchange(net: RoadNetwork, plan: Plan): number[] {
       node = net.nodes.get(far.id) ?? null;
     }
   }
-  return ids;
+  // Every ramp end meets a road: a free one (where ramps of the plan meet each other) at least something else.
+  const loose = ends.filter((e) => {
+    const at = net.segsAt(e.node);
+    return e.free ? at.length < 2 : !at.some((o) => o.type !== 'ramp' || before.has(o.id));
+  }).length;
+  return { ids, loose: loose + missing };
 }

@@ -3,6 +3,7 @@ import { LEVEL_H } from '../config';
 import { hermite, roughLength, throughGrade } from '../net/grade';
 import { bez, closest, cross, cubicLength, curveIntersections, dist, dot, minRadius, norm, right, segIntersect, tangent, type Cubic, type V2 } from '../net/geometry';
 import type { RoadNetwork, RSeg } from '../net/network';
+import { mainCarriageway } from '../net/rampJoin';
 import { ROAD_TYPES, roadWidth, type RoadTypeId } from '../net/roadTypes';
 import type { Plan, PlannedRamp } from './interchange';
 
@@ -120,10 +121,11 @@ function trace(net: RoadNetwork, start: RSeg, t0: number): Path {
 function legAt(net: RoadNetwork, p: V2): Leg | null {
   const hit = net.nearestSeg(p, 30, (s) => s.type === 'highway' || SURFACE.has(s.type));
   if (!hit) return null;
-  const main = trace(net, hit.seg, hit.t);
-  if (hit.seg.type !== 'highway') return { highway: false, paths: [main], at: hit.pt };
+  if (hit.seg.type !== 'highway') return { highway: false, paths: [trace(net, hit.seg, hit.t)], at: hit.pt };
+  // (of a highway and a leftover copy lying along it, the highway)
+  const seg = mainCarriageway(net, hit.seg, hit.pt), main = trace(net, seg, closest(net.cubic(seg), hit.pt).t);
   // The other carriageway: the nearest highway running the other way on this one's left.
-  const d0 = tangent(net.cubic(hit.seg), hit.t), left = rot(d0, Math.PI / 2);
+  const d0 = tangent(net.cubic(seg), closest(net.cubic(seg), hit.pt).t), left = rot(d0, Math.PI / 2);
   let best: { s: RSeg; t: number; d: number } | null = null;
   for (const s of net.segs.values()) {
     if (s.type !== 'highway' || main.ids.has(s.id)) continue;
@@ -132,7 +134,9 @@ function legAt(net: RoadNetwork, p: V2): Leg | null {
     if (dot(tangent(c, h.t), d0) > -0.8 || dot({ x: h.pt.x - hit.pt.x, y: h.pt.y - hit.pt.y }, left) < 3) continue;
     best = { s, t: h.t, d: h.d };
   }
-  return { highway: true, paths: best ? [main, trace(net, best.s, best.t)] : [main], at: hit.pt };
+  if (!best) return { highway: true, paths: [main], at: hit.pt };
+  const partner = mainCarriageway(net, best.s, bez(net.cubic(best.s), best.t));
+  return { highway: true, paths: [main, trace(net, partner, closest(net.cubic(partner), hit.pt).t)], at: hit.pt };
 }
 
 function at(p: Path, s: number): Sample | null {

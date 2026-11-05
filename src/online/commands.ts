@@ -388,6 +388,7 @@ export function applyCommand(w: World, cmd: Command): Result {
       const before = new Set(net.segs.keys());
       // (a template replaces the ramps already at its crossing, but only on your own land: elsewhere they may be somebody else's)
       const gone = w.buildInterchange(plan, cmd.t === 'interchange' && plots.owns(X, 60));
+      if (typeof gone === 'string') return no(gone);
       for (const sg of net.segs.values()) if (!before.has(sg.id) && sg.type === 'ramp') sg.owner = plots.me; // (yours to remove again)
       plots.cash -= cost.build + cost.buyouts;
       plots.influence -= influence;

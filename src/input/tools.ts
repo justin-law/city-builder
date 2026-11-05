@@ -997,6 +997,8 @@ export class Tools {
     else {
       const X = c.plan.site.X, land = w.plots ? w.plots.landError(X) ?? w.plots.downtownFee(X) : null;
       if (land) { this.ev.onMessage(land, true); return; }
+      const problem = w.interchangeProblem(c.plan, false);
+      if (problem) { this.ev.onMessage(problem, true); return; }
       const price = w.interchangePrice(c.plan);
       const err = this.condemnAndPay(price.victims, price.build, true, false);
       if (err) { this.ev.onMessage(err, true); return; }
@@ -1813,10 +1815,13 @@ export class Tools {
         const land = w.plots ? w.plots.landError(plan.site.X) ?? w.plots.downtownFee(plan.site.X) : null;
         if (land) { this.ev.onMessage(land, true); break; }
         if (fit.adjusted) { this.ixScale = fit.scale; this.ixFlip = fit.flip; }
+        const problem = w.interchangeProblem(plan);
+        if (problem) { this.ev.onMessage(problem, true); break; }
         const price = w.interchangePrice(plan);
         const err = this.condemnAndPay(price.victims, price.build, true, false);
         if (err) { this.ev.onMessage(err, true); break; }
         const gone = w.buildInterchange(plan);
+        if (typeof gone === 'string') { this.ev.onMessage(gone, true); break; }
         w.commit();
         const mv = checkMovements(w.net.snapshot(), plan.site.X, 420 * this.ixScale + 80);
         this.ev.onMessage(`${INTERCHANGES[this.ixKind].name} built for $${fmt(price.build)}${gone ? `, ${gone} building${gone > 1 ? 's' : ''} taken ($${fmt(price.buyouts)})` : ''}. Connects ${mv.possible} of ${mv.total} movements${mv.missing.length ? `; missing ${mv.missing[0]}${mv.missing.length > 1 ? ` and ${mv.missing.length - 1} more` : ''}` : ''}.`);

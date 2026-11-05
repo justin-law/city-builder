@@ -422,13 +422,14 @@ export class RoadNetwork {
    * spot (used for the inner points of ramps, which must not attach to roads they pass over). `strict` ends
    * join only roads at their own height, and `deck` marks a stacked road's upper deck (see RSeg.deck). A tunnel's
    * `underStart` and `underEnd` stay below ground: they join only tunnels. Its other ends carry on from a tunnel
-   * there if there is one (right on the spot), or else come up to join what is there.
+   * there if there is one (right on the spot), or else come up to join what is there. `startNode` and `endNode`: an
+   * end whose node has been worked out already (see rampJoin.ts).
    */
-  addRoad(c: Cubic, type: RoadTypeId, level: number, lanes = ROAD_TYPES[type].lanes, opts: { levelEnd?: number; freeStart?: boolean; freeEnd?: boolean; tunnel?: boolean; underStart?: boolean; underEnd?: boolean; noJunction?: (s: RSeg) => boolean; strict?: boolean; deck?: number } = {}): number[] {
+  addRoad(c: Cubic, type: RoadTypeId, level: number, lanes = ROAD_TYPES[type].lanes, opts: { levelEnd?: number; freeStart?: boolean; freeEnd?: boolean; tunnel?: boolean; underStart?: boolean; underEnd?: boolean; noJunction?: (s: RSeg) => boolean; strict?: boolean; deck?: number; startNode?: RNode | null; endNode?: RNode | null } = {}): number[] {
     const levelEnd = opts.levelEnd ?? level;
     const resolve = (p: V2, lv: number, under?: boolean) => (under ? this.resolveUnder(p, lv, opts.noJunction) : (opts.tunnel ? this.nearestNode(p, 1, undefined, (q) => this.tunnelNode(q)) : null) ?? this.resolve(p, lv, SNAP, opts.strict));
-    const a = opts.freeStart ? this.resolveFree(c.p0, level) : resolve(c.p0, level, opts.underStart);
-    const b = opts.freeEnd ? this.resolveFree(c.p3, levelEnd) : resolve(c.p3, levelEnd, opts.underEnd);
+    const a = opts.startNode ?? (opts.freeStart ? this.resolveFree(c.p0, level) : resolve(c.p0, level, opts.underStart));
+    const b = opts.endNode ?? (opts.freeEnd ? this.resolveFree(c.p3, levelEnd) : resolve(c.p3, levelEnd, opts.underEnd));
     if (a.id === b.id) return [];
     // (a straight road stays straight when its ends snap onto a junction or a road nearby: no kink from the old middle)
     let rest: Cubic = isStraight(c) ? straight(a, b) : { p0: { x: a.x, y: a.y }, p1: c.p1, p2: c.p2, p3: { x: b.x, y: b.y } };
