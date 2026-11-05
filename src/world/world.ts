@@ -251,9 +251,11 @@ export class World {
       const p = tunnel ? profile(lv, lv) : profile(s ? s.arrive.level : lv, e ? e.depart.level : lv);
       const [fwd, back, cum] = this.highwayCarriageways(c, p.cuts, deck && lv, tunnel), n = fwd.length;
       const scale = total / (cum[n] || 1); // (the centreline may have been bent to meet an open end: measure along what was built)
+      // Each carriageway joins something only at an end the player chose: the rest, joints and all, stays at its own height and joins nothing it comes near.
+      const free = !tunnel && !deck, joinStart = !!s || (!this.strokeJoint.start && this.drawnOnto(c.p0)), joinEnd = !!e || (!this.strokeJoint.end && this.drawnOnto(c.p3));
       // (a tunnel may come up only where the drawn road starts: the first of `fwd` and the end of the last of `back`)
-      fwd.forEach((piece, i) => this.net.addRoad(piece, type, p.at(cum[i] * scale), lanes, { ...netOpts, levelEnd: p.at(cum[i + 1] * scale), underStart: tunnel && (i > 0 || this.tunnelStaysDown), underEnd: tunnel }));
-      back.forEach((piece, j) => this.net.addRoad(piece, type, p.at(cum[n - j] * scale), lanes, { ...netOpts, levelEnd: p.at(cum[n - 1 - j] * scale), underStart: tunnel, underEnd: tunnel && (j < n - 1 || this.tunnelStaysDown) }));
+      fwd.forEach((piece, i) => this.net.addRoad(piece, type, p.at(cum[i] * scale), lanes, { ...netOpts, levelEnd: p.at(cum[i + 1] * scale), underStart: tunnel && (i > 0 || this.tunnelStaysDown), underEnd: tunnel, freeStart: free && !(i === 0 && joinStart), freeEnd: free && !(i === n - 1 && joinEnd) }));
+      back.forEach((piece, j) => this.net.addRoad(piece, type, p.at(cum[n - j] * scale), lanes, { ...netOpts, levelEnd: p.at(cum[n - 1 - j] * scale), underStart: tunnel, underEnd: tunnel && (j < n - 1 || this.tunnelStaysDown), freeStart: free && !(j === 0 && joinEnd), freeEnd: free && !(j === n - 1 && joinStart) }));
     }
     if (!tunnel) this.spanWater([...this.net.segs.keys()].filter((id) => !before.has(id)), bridge);
     // A ramp drawn by hand onto a highway: its ends there become a speed-change lane and a gore (net/auxLanes).
@@ -270,6 +272,20 @@ export class World {
       this.net.version++;
     }
     return [...this.net.segs.keys()].filter((id) => !before.has(id));
+  }
+
+  /** Which ends of the next road built are only joints in a long stroke: nobody chose to join anything there. */
+  strokeJoint = { start: false, end: false };
+
+  /**
+   * Did the player draw this end of a highway onto something? The carriageways run either side of what was drawn, so where one of them happens to come
+   * down is no choice of theirs: only the point drawn counts (the road tool puts it on a road, if it was meant to go there).
+   */
+  private drawnOnto(p: V2): boolean {
+    const net = this.net, across = highwaySpacing(ROAD_TYPES.highway.lanes);
+    // (the road tool puts a point meant for a road on its middle line: anywhere on its surface is only passing by)
+    const on = net.nearestSeg(p, 2, (s) => !s.tunnel);
+    return !!net.nearestNode(p, 2) || (!!on && Math.hypot(on.pt.x - p.x, on.pt.y - p.y) < 1.5) || !!net.nearestSeg(p, across, (s) => !s.tunnel && (s.type === 'highway' || s.type === 'ramp'));
   }
 
   /**

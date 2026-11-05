@@ -521,7 +521,9 @@ export function highwayWithRamps(w: World, cmd: Extract<Command, { t: 'road' }>,
   let len = 0, note = '';
   const levels = rampLevels(net, pieces, cmd.level | 0);
   for (const [k, c] of pieces.entries()) {
+    w.strokeJoint = { start: k > 0, end: k < pieces.length - 1 };
     const r = applyShared(w, { ...cmd, c, then: undefined, ramps: undefined, level: cmd.ramps === 'ramps' ? levels[k] : cmd.level }, who, now);
+    w.strokeJoint = { start: false, end: false };
     if (!r.ok) { back(); return r; }
     if (r.text.includes(STAYS_DOWN)) note = ` ${STAYS_DOWN}`;
     len += cubicLength(c);

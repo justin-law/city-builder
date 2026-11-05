@@ -444,8 +444,11 @@ export function applyShared(w: World, cmd: Command, who: string, now = Date.now(
         if (!Array.isArray(cmd.then) || cmd.then.length >= STROKE_MAX) return no(STROKE_TOO_LONG);
         const undos: (() => string | null)[] = [];
         let len = 0;
-        for (const c of [cmd.c, ...cmd.then]) {
+        const strokes = [cmd.c, ...cmd.then];
+        for (const [k, c] of strokes.entries()) {
+          w.strokeJoint = { start: k > 0, end: k < strokes.length - 1 };
           const r = applyShared(w, { ...cmd, c, then: undefined }, who, now);
+          w.strokeJoint = { start: false, end: false };
           if (!r.ok) { for (const u of undos.reverse()) u(); return r; }
           undos.push(r.undo!);
           len += cubicLength(c);
