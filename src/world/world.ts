@@ -150,6 +150,14 @@ export class World {
     return `${this.buildings.size}:${top}`;
   }
 
+  /**
+   * The same in O(1), for an index over the buildings to know it is out of date: the count catches removals, the
+   * placement count (`seed`, up by one at every place()) additions, together a building knocked down for another.
+   */
+  get buildingsStamp(): string {
+    return `${this.buildings.size}:${this.seed}`;
+  }
+
   /** Call after any edit: re-attach buildings to roads and notify listeners. */
   commit(): void {
     reattach(this.net, this.buildings.values());

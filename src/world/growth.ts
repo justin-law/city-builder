@@ -5,6 +5,7 @@ import { MAP_HALF } from '../config';
 import { blocked, DEEP, brandName, deepenYard, lotAt, lotOf, brandOf, type Building, type BuildingKind, centreOf, curveSamples, isHome, isIndustry, KINDS, planBuilding, setTowerScale, FARM_SIZES, farmScale } from './buildings';
 import { FARM_GROUND_MAX } from './living';
 import type { World } from './world';
+import { BuildingIndex } from './buildingIndex';
 import { isCommercial, isTowerZone, TOWER_ZONES, ZONE_ORDER, ZONES, zoneAllows, zoneFits, zoneOf, type ZoneId } from './zoning';
 import { layPod } from './suburb';
 import { deepLot, depthFor, fillGap, fitSize, GAP_FILLER, HOUSE_DEPTH_MAX, slotFree, wedgeFit } from './infill';
@@ -143,6 +144,16 @@ export class Growth {
 
   constructor(private readonly world: World) {}
 
+  /** The buildings by cell (see nearby), made when first asked. */
+  private index: BuildingIndex | null = null;
+  /** Metres of frontage in use, by road side (see usedFrontage), kept while the buildings stay as they were. */
+  private frontageUsed: { stamp: string; used: Map<number, number> } | null = null;
+  /** The start of an hour or a pulse: whatever changed in between (a building replaced in place, say), look afresh. */
+  private freshen(): void {
+    this.index?.invalidate();
+    this.frontageUsed = null;
+  }
+
   save() {
     return { noDeals: this.noDeals, deals: this.deals, nextDeal: this.nextDeal, rng: this.rng, namesUsed: this.namesUsed, lastSubdivision: this.lastSubdivision };
   }
@@ -176,6 +187,7 @@ export class Growth {
   hour(h: number, inp: GrowthInput): string[] {
     const w = this.world, news: string[] = [];
     this.newsAt.clear();
+    this.freshen();
     this.segVolume = inp.segVolume;
     let houses = 0;
     for (const b of w.buildings.values()) houses += b.households;
@@ -311,9 +323,11 @@ export class Growth {
   pulse(inp: GrowthInput, share: number): string[] {
     const w = this.world, news: string[] = [];
     this.newsAt.clear();
+    this.freshen();
     if (this.boom) share *= BOOM.speed;
     let houses = 0, jobs = 0;
-    for (const b of w.buildings.values()) { houses += b.households; jobs += b.jobs; }
+    const kinds = new Map<BuildingKind, number>();
+    for (const b of w.buildings.values()) { houses += b.households; jobs += b.jobs; kinds.set(b.kind, (kinds.get(b.kind) ?? 0) + 1); }
     const m = Math.max(0.5, this.rate(inp));
     this.segVolume = inp.segVolume;
     this.refreshDemand(inp.drivers);
@@ -322,7 +336,7 @@ export class Growth {
       this.homeCarry--;
       if (!this.placeHome()) { this.homeCarry = 0; break; } // nowhere zoned for them
     }
-    const count = (kind: BuildingKind) => { let n = 0; for (const b of w.buildings.values()) if (b.kind === kind) n++; return n; };
+    const count = (kind: BuildingKind) => kinds.get(kind) ?? 0; // (homes went up since, not shops or industry)
     // At most one shop a pulse (BOOM.shops in a boom): about one every minute or two while the city is short of them. Try
     // the kinds the city lacks in a random order, and take the first that finds a site (most kinds need an avenue or stroad).
     if (this.rnd() < (0.3 + 0.6 * this.demand.c) * m) {
@@ -477,12 +491,16 @@ export class Growth {
 
   /** Metres of frontage taken up by lots on each side of each road (key: segment id x 2, +1 for the right side). */
   private usedFrontage(): Map<number, number> {
+    // (asked for every lot a pulse looks for: worked out once, until a building comes or goes)
+    const stamp = this.world.buildingsStamp;
+    if (this.frontageUsed?.stamp === stamp) return this.frontageUsed.used;
     const used = new Map<number, number>();
     for (const b of this.world.buildings.values()) {
       if (!b.access) continue;
       const k = b.access.seg * 2 + (b.access.side === 1 ? 1 : 0);
       used.set(k, (used.get(k) ?? 0) + b.w);
     }
+    this.frontageUsed = { stamp, used };
     return used;
   }
 
@@ -588,13 +606,8 @@ export class Growth {
   }
 
   private nearby(p: V2, r: number): Building[] {
-    const out: Building[] = [];
-    // (the square round p first: most of a big city is nowhere near, and this is asked many times an hour)
-    for (const b of this.world.buildings.values()) {
-      const dx = b.ox - p.x, dy = b.oy - p.y;
-      if (dx < r && dx > -r && dy < r && dy > -r && Math.hypot(dx, dy) < r) out.push(b);
-    }
-    return out;
+    // (asked many times a pulse: from the buildings by cell, not a scan of the whole city each time)
+    return (this.index ??= new BuildingIndex(this.world)).near(p, r);
   }
 
   private rampNodes(): V2[] {

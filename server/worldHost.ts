@@ -218,7 +218,9 @@ export function createWorldHost(o: HostOptions) {
     if (cuts || cleared) console.log(`Tidied the road network: ${cuts} cuts at plot borders, ${cleared} unheld zoned sides cleared`);
   }
   let changed = true; // the world differs from what the simulation and the players have
-  world.onChange = () => { changed = true; };
+  /** Someone edited it (as against the city growing on its own): worth a save soon. */
+  let edited = false, growing = false;
+  world.onChange = () => { changed = true; if (!growing) edited = true; };
   world.commit();
   if (startClock !== null) sim.gameTime = startClock;
   // (each line's rides a day, as they stood: the Transit view's figures carry on across a restart instead of starting from 0)
@@ -429,9 +431,13 @@ export function createWorldHost(o: HostOptions) {
     for (const c of clients) if (c.view) sendWorld(c); else c.stale = true;
     syncTime.sendMs = performance.now() - t1;
     syncTime.otherMs = t1 - t0 - syncTime.simMs;
-    // Save soon after a change (as well as every few minutes), so a crash loses little.
-    clearTimeout(saveSoon);
-    saveSoon = setTimeout(save, 10_000);
+    // Save soon after an edit (as well as every few minutes), so a crash loses little. Not after the city grew on its
+    // own: a big city grows every few seconds, and writing it out is a stall of some hundreds of milliseconds each time.
+    if (edited) {
+      edited = false;
+      clearTimeout(saveSoon);
+      saveSoon = setTimeout(save, 10_000);
+    }
   }
   let saveSoon: ReturnType<typeof setTimeout> | undefined;
   const edgesByChunk = new Map<number, number[]>();
@@ -482,7 +488,7 @@ export function createWorldHost(o: HostOptions) {
     const before = world.buildingsKey(), nv = world.net.version;
     const news = world.growth.hour(h, { drivers: s.drivers, employed: s.employed, approval: world.economy.approval, segVolume });
     world.growth.deals = world.growth.deals.filter((d) => d.for); // (an offer for land nobody holds has nobody to take it)
-    if (world.buildingsKey() !== before || world.net.version !== nv) world.commit();
+    if (world.buildingsKey() !== before || world.net.version !== nv) { growing = true; world.commit(); growing = false; }
     for (const text of news) if (!/offer for you/.test(text)) growthNews(text);
     sendDeals();
     plots.hour(online());
@@ -517,7 +523,7 @@ export function createWorldHost(o: HostOptions) {
     const segVolume = segVolumes(sim);
     const s = sim.stats(), before = world.buildingsKey();
     const news = world.growth.pulse({ drivers: s.drivers, employed: s.employed, approval: world.economy.approval, segVolume }, (ONLINE_GROWTH * PULSE) / 3600);
-    if (world.buildingsKey() !== before) world.commit();
+    if (world.buildingsKey() !== before) { growing = true; world.commit(); growing = false; }
     for (const text of news) growthNews(text);
   }
 

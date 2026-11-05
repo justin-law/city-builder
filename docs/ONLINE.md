@@ -297,6 +297,34 @@ out over the whole map 458 draw calls and 2.5 ms a frame (2,360 calls and
 8.3 ms, 40 ms at the 90th percentile). Close up it is 1 to 2 ms a frame either
 way.
 
+### The peaks (November 2026)
+
+Profiled on the seeded world above (60 towns, 15,700 buildings, 23,000
+vehicles; the city's worker thread under `node --cpu-prof`, which
+`shardPool.ts` passes on to the threads) with one player looking about, the
+tick averaged 18 ms but peaked at 600 to 860 ms every few seconds. None of it
+was the player: it was the city growing on its own.
+
+- The growth pulse (every 200 game seconds) took about 460 ms: each candidate
+  lot asked for the buildings within 300 m by scanning all of them, forty
+  times per kind placed, and the frontage in use was added up again for every
+  call. Growth now asks an index of the buildings by 250 m cell
+  (`world/buildingIndex.ts`), rebuilt only when a building has come or gone
+  (`World.buildingsStamp`). About 50 ms.
+- The rebuild of the simulation after it (same roads) took about 600 ms, most
+  of it `assignJobs`: every driver without a job weighed every workplace in the
+  city, exp and hypot each, and in a city short of jobs the same 1,500 asked
+  again at every rebuild. Only the workplaces with jobs free are weighed now
+  (a full one weighed nothing), and whether someone commutes is decided once.
+  About 100 ms.
+- Ten seconds after every growth change the world was written out, 400 ms
+  of `JSON.stringify` on the tick. Saves now follow player edits, the
+  five-minute timer, the game day and shutdown; growth alone doesn't call one.
+
+After: peaks of 120 to 140 ms with a player building, the same 17 ms average.
+What is left of a tick is the step itself (`findRoute` for departures and
+`moveCar`), about 2.5 ms writing every vehicle's position, and what is sent.
+
 ## To do
 
 The ordered plan is in `docs/ROADMAP.md` (milestones M4 to M8); bugs are in

@@ -12,6 +12,8 @@ export { isWeekend, TRUCK_LEN } from './tuning';
 
 const PARKED = 0, DRIVING = 1, QUEUED = 2, WAITING = 3, RIDING = 4;
 const HOME = -1, WORK = -2;
+/** In `work`: a driver who doesn't commute (as against -1, one still to be given a job). Every test of `work` is `>= 0`. */
+const NO_JOB = -2;
 /** gateOpen results */
 const OPEN = 0, BUSY = 1, FULL = 2, HELD = 3;
 
@@ -555,6 +557,9 @@ export class TrafficSim {
     this.jobs = new Array(n).fill(null);
     this.cargo = new Float32Array(n);
 
+    // A building's place in the new list from its place in the old one (-1: gone). One function for all the
+    // drivers: made inside the loop, it was one closure and its name a driver, tens of thousands a rebuild.
+    const mapB = (oldB: number) => (oldB >= 0 && oldBuildingIds[oldB] !== undefined ? idToIndex.get(oldBuildingIds[oldB]) ?? -1 : -1);
     for (let i = 0; i < nPeople; i++) {
       const o = oldIndex.get(keys[i]);
       if (o !== undefined && old.jobs[o]) { this.jobs[i] = old.jobs[o]; this.cargo[i] = old.cargo[o]; }
@@ -562,9 +567,8 @@ export class TrafficSim {
       if (i >= nCars) this.vlen[i] = this.cls[i] > TRUCK_FLEET ? SERVICES[B[homes[i]].kind]!.len : TRUCK_LEN;
       this.fuel[i] = o !== undefined ? old.fuel[o] : LOW_FUEL_KM + this.rnd() * (TANK_KM - LOW_FUEL_KM);
       // Carry over workplace and current location by building id.
-      const mapB = (oldB: number) => (oldB >= 0 && oldBuildingIds[oldB] !== undefined ? idToIndex.get(oldBuildingIds[oldB]) ?? -1 : -1);
       if (o !== undefined) {
-        this.work[i] = mapB(old.work[o]);
+        this.work[i] = old.work[o] === NO_JOB ? NO_JOB : mapB(old.work[o]); // (one who doesn't commute stays that way)
         // (the rest of the day's plan names buildings by their place in the old list: move each to its place in the
         // new one, and send anyone bound for a building that has gone back home instead)
         // (a truck bound for a building that has gone drops that part of its job: see dispatch)
@@ -773,22 +777,34 @@ export class TrafficSim {
     const free = B.map((b) => b.jobs);
     for (let i = 0; i < this.nCars; i++) if (this.work[i] >= 0) free[this.work[i]]--;
     const workplaces = B.map((_, i) => i).filter((i) => B[i].jobs > 0 && this.bLane[i] >= 0);
+    // Only the workplaces with jobs still free are weighed (a full one weighed nothing anyway): a short list in a city
+    // short of jobs, where the drivers who found none last time ask again at every rebuild. (Every driver weighed
+    // every workplace in the city, with an exp and a hypot each: most of a rebuild's time in a big city.)
+    const open = workplaces.filter((j) => free[j] > 0), wt = new Float64Array(open.length);
     for (let i = 0; i < this.nCars; i++) {
-      if (this.work[i] >= 0 && this.bLane[this.work[i]] >= 0) continue;
+      if (this.work[i] === NO_JOB || (this.work[i] >= 0 && this.bLane[this.work[i]] >= 0)) continue;
       this.work[i] = -1;
-      if (this.rnd() < 0.15) continue; // not everyone commutes
+      // Not everyone commutes: decided once, when the driver first needs a job (decided again at every rebuild, as it
+      // was, nearly everyone came to commute in the end).
+      if (this.rnd() < 0.15) { this.work[i] = NO_JOB; continue; }
+      if (!open.length) continue;
       const h = B[this.home[i]];
       let total = 0;
-      const w = workplaces.map((j) => {
-        const x = h.gate && B[j] === h ? 0 : Math.max(0, free[j]) * Math.exp(-Math.hypot(B[j].x - h.x, B[j].y - h.y) / 900); // most people work fairly close to home
+      for (let k = 0; k < open.length; k++) {
+        const j = open[k], x = h.gate && B[j] === h ? 0 : free[j] * Math.exp(-Math.hypot(B[j].x - h.x, B[j].y - h.y) / 900); // most people work fairly close to home
+        wt[k] = x;
         total += x;
-        return x;
-      });
+      }
       if (total <= 0) continue;
       let r = this.rnd() * total;
-      for (let k = 0; k < workplaces.length; k++) {
-        r -= w[k];
-        if (r <= 0) { this.work[i] = workplaces[k]; free[workplaces[k]]--; break; }
+      for (let k = 0; k < open.length; k++) {
+        r -= wt[k];
+        if (r <= 0) {
+          const j = open[k];
+          this.work[i] = j;
+          if (--free[j] <= 0) { open[k] = open[open.length - 1]; open.pop(); } // (full: out of the list)
+          break;
+        }
       }
     }
   }
@@ -2443,7 +2459,7 @@ export class TrafficSim {
       }
       // A change of what it is doing: drive there from wherever it was last drawn (unless that is nowhere, or far away,
       // which is a lift home or a new world, not a manoeuvre).
-      const was = M.mode[i], d = Math.hypot(x - M.x[i], y - M.y[i]);
+      const was = M.mode[i], ddx = x - M.x[i], ddy = y - M.y[i], d = Math.sqrt(ddx * ddx + ddy * ddy); // (Math.hypot is several times slower, for every vehicle every tick)
       // (also: a parked car that is suddenly somewhere else, and a driving one that has moved further than it could
       // have driven, which is a car sent round the block from a full car park)
       const moved = was !== mode || (M.t0[i] < 0 && d > (mode === 1 ? this.v[i] * elapsed * 1.5 + 6 : 1.5)); // (not while a manoeuvre is under way: then it is meant to be elsewhere)
