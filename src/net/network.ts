@@ -2,7 +2,7 @@ import {
   bez, closest, curveIntersections, dist, quadToCubic, smoothstep, split, straight, type Cubic, type V2,
 } from './geometry';
 import { ROAD_TYPES, roadWidth, type RoadTypeId } from './roadTypes';
-import { bridgeLift, tunnelDip, tunnelPortal, type BridgeStyle } from './bridges';
+import { deckEnd, deckRun, runLift, tunnelDip, tunnelPortal, type BridgeStyle, type DeckWays } from './bridges';
 import { cubicLength, isStraight, subCurve } from './geometry';
 import { LEVEL_H } from '../config';
 import { endSlopes, hermite } from './grade';
@@ -147,18 +147,21 @@ export class RoadNetwork {
   /** Height in levels at parameter t (smoothed so ramps ease in and out). */
   /** Height in levels at t, including a bridge's climb over the water (unless `deck` is false). */
   levelAt(s: RSeg, t: number, deck = true): number {
-    const a = this.nodes.get(s.a)!.level, b = this.nodes.get(s.b)!.level;
+    // (an end on a bridge's deck is at the deck: see bridges.ts)
+    const a = deckEnd(s, s.a, this.ways), b = deckEnd(s, s.b, this.ways);
     let base = a;
     if (a !== b) {
       // (a road that carries on through its end nodes keeps its grade there: see grade.ts)
-      const [ma, mb] = endSlopes(s, (id) => this.nodes.get(id)!, (id) => this.adjacent().get(id) ?? NONE, ROAD_TYPES[s.type].oneWay);
+      const [ma, mb] = endSlopes(s, (id) => { const q = this.nodes.get(id)!, l = id === s.a ? a : id === s.b ? b : q.level; return l === q.level ? q : { ...q, level: l }; }, this.ways.segsAt, ROAD_TYPES[s.type].oneWay);
       base = hermite(a, b, ma, mb, t);
     }
     if (!deck || (!s.bridge && !s.tunnel)) return base;
-    const len = cubicLength(this.cubic(s));
     // (a stacked road's upper decks rise over water with the deck under them: lifted as much as the bottom one is)
-    return base + (s.tunnel ? tunnelDip(t, len, tunnelPortal(this.segsAt(s.a)), tunnelPortal(this.segsAt(s.b))) : bridgeLift(s.bridge!, (base - (s.deck ?? 0)) * LEVEL_H, t, len)) / LEVEL_H;
+    if (s.bridge) return base + runLift(deckRun(s, this.ways), (base - (s.deck ?? 0)) * LEVEL_H, t) / LEVEL_H;
+    return base + tunnelDip(t, cubicLength(this.cubic(s)), tunnelPortal(this.segsAt(s.a)), tunnelPortal(this.segsAt(s.b))) / LEVEL_H;
   }
+
+  private readonly ways: DeckWays<RSeg> = { node: (id) => this.nodes.get(id)!, segsAt: (id) => this.adjacent().get(id) ?? NONE };
 
   segsAt(nodeId: number): RSeg[] {
     return [...(this.adjacent().get(nodeId) ?? NONE)];

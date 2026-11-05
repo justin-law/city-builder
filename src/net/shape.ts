@@ -3,7 +3,7 @@ import { LANE_W, LEVEL_H } from '../config';
 import { arcTable, bez, cross, dot, smoothstep, subCurve, tAtLength, tangent, type Cubic } from './geometry';
 import type { NetSnapshot, RNode, RSeg } from './network';
 import { ROAD_TYPES, roadWidth } from './roadTypes';
-import { bridgeLift, tunnelDip, tunnelPortal } from './bridges';
+import { deckEnd, deckRun, runLift, tunnelDip, tunnelPortal, type DeckWays } from './bridges';
 import { endSlopes, hermite } from './grade';
 
 /**
@@ -218,11 +218,12 @@ export function segShape(idx: NetIndex, s: RSeg): SegShape {
   const ra = Math.min(junctionRadius(idx, s.a, s), total * 0.4);
   const rb = Math.min(junctionRadius(idx, s.b, s), total * 0.4);
   const t0 = tAtLength(table, ra), t1 = tAtLength(table, total - rb);
-  const la = idx.nodes.get(s.a)!.level, lb = idx.nodes.get(s.b)!.level;
+  const ways: DeckWays<RSeg> = { node: (id) => idx.nodes.get(id)!, segsAt: (id) => idx.segsAt.get(id) ?? [] };
+  const na = idx.nodes.get(s.a)!, nb = idx.nodes.get(s.b)!, la = deckEnd(s, s.a, ways), lb = deckEnd(s, s.b, ways);
   // (the same height profile as RoadNetwork.levelAt: see grade.ts)
-  const [ma, mb] = la === lb ? [0, 0] : endSlopes(s, (id) => idx.nodes.get(id)!, (id) => idx.segsAt.get(id) ?? [], ROAD_TYPES[s.type].oneWay);
+  const [ma, mb] = la === lb ? [0, 0] : endSlopes(s, (id) => { const q = idx.nodes.get(id)!, l = id === s.a ? la : id === s.b ? lb : q.level; return l === q.level ? q : { ...q, level: l }; }, ways.segsAt, ROAD_TYPES[s.type].oneWay);
   const base = (t: number) => (la === lb ? la : hermite(la, lb, ma, mb, t)) * LEVEL_H;
-  const style = s.bridge;
+  const run = s.bridge ? deckRun(s, ways) : null;
   const taper: [number, number] = [rampTaper(idx, s, s.a), rampTaper(idx, s, s.b)];
   const grow: [number, number] = [lanesEnding(idx, s, s.a), lanesEnding(idx, s, s.b)];
   // (a tunnel comes up to a portal only where it meets a road in daylight)
@@ -231,7 +232,7 @@ export function segShape(idx: NetIndex, s: RSeg): SegShape {
     seg: s,
     taper,
     grow,
-    sig: `${ma.toFixed(5)},${mb.toFixed(5)},${taper[0]},${taper[1]},${grow[0]},${grow[1]}${s.tunnel ? `,${+pa}${+pb}` : ''}${s.deck ? `,d${s.deck}` : ''}`,
+    sig: `${ma.toFixed(5)},${mb.toFixed(5)},${taper[0]},${taper[1]},${grow[0]},${grow[1]}${s.tunnel ? `,${+pa}${+pb}` : ''}${s.deck ? `,d${s.deck}` : ''}${run ? `,${run.style},${run.before.toFixed(1)},${run.after.toFixed(1)}` : ''}${la !== na.level || lb !== nb.level ? `,${la.toFixed(3)},${lb.toFixed(3)}` : ''}`,
     full,
     t0,
     t1,
@@ -240,8 +241,8 @@ export function segShape(idx: NetIndex, s: RSeg): SegShape {
     shift: s.type === 'highway' ? ((s.lanes - ROAD_TYPES.highway.lanes) * LANE_W) / 2 : 0,
     heightAt: s.tunnel
       ? (t) => base(t) + tunnelDip(t, total, pa, pb)
-      : style
-      ? (t) => { const h = base(t); return h + bridgeLift(style, h - (s.deck ?? 0) * LEVEL_H, t, total); } // (a stacked road's upper decks rise with the one under them)
+      : run
+      ? (t) => { const h = base(t); return h + runLift(run, h - (s.deck ?? 0) * LEVEL_H, t); } // (a stacked road's upper decks rise with the one under them)
       : s.link
       ? (t) => base(t) + 0.06 // (a hair above the decks it leaves and joins, where it lies on them)
       : base,
