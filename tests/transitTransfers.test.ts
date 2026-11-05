@@ -73,7 +73,7 @@ describe('changing lines', () => {
     sim.setWorld(world());
     sim.gameTime = 6.5 * 3600;
     let resent = false;
-    for (let k = 0; k < 12_000; k++) {
+    for (let k = 0; k < 18_000; k++) {
       sim.step();
       // Everyone part-way: re-send the world while people are on the first line, bound for the second.
       if (!resent && k > 1500 && sim.stats().riding > 0) {

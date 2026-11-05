@@ -274,7 +274,12 @@ export class TrafficSim {
     this.netVersion = w.netVersion ?? -1;
     this.keepTraffic = sameNet;
     this.oldG = sameNet ? null : this.g ?? null;
-    if (!sameNet) { this.g = buildLaneGraph(w.net); this.edgeCells = null; }
+    if (!sameNet) {
+      this.g = buildLaneGraph(w.net);
+      this.edgeCells = null;
+      if (this.oldG) this.mapGraph();
+    }
+    const prev = this.buildings, m = matchBuildings(prev, w.buildings);
     this.buildings = w.buildings;
     const g = this.g, B = w.buildings.length;
 
@@ -291,28 +296,40 @@ export class TrafficSim {
     }
 
     // ---- building access lanes & spaces
+    const oldLane = this.bLane, oldS = this.bS, oldAlt = this.bAltLane, oldAltS = this.bAltS, oldSpace0 = this.bSpace0;
     this.bLane = new Int32Array(B).fill(-1);
     this.bS = new Float32Array(B);
     this.bAltLane = new Int32Array(B).fill(-1);
     this.bAltS = new Float32Array(B);
-    this.bSpace0 = new Int32Array(B);
-    this.bSpaceN = new Int32Array(B);
-    let nSpaces = 0;
-    for (let b = 0; b < B; b++) { this.bSpace0[b] = nSpaces; this.bSpaceN[b] = w.buildings[b].spaces.length; nSpaces += w.buildings[b].spaces.length; }
-    this.spaceX = new Float32Array(nSpaces);
-    this.spaceY = new Float32Array(nSpaces);
-    this.spaceA = new Float32Array(nSpaces);
-    this.spaceOcc = new Int32Array(nSpaces).fill(-1);
-    this.spaceHidden = new Uint8Array(nSpaces);
-    this.spaceTruck = new Uint8Array(nSpaces);
-    this.truckDocks = Int32Array.from(w.buildings, (b) => b.spaces.reduce((m, sp) => m + (sp.truck === 1 ? 1 : 0), 0));
+    // (every building where it was and as it was: the spaces, and who is in them, stay as they are)
+    if (!m.inPlace) {
+      this.bSpace0 = new Int32Array(B);
+      this.bSpaceN = new Int32Array(B);
+      let nSpaces = 0;
+      for (let b = 0; b < B; b++) { this.bSpace0[b] = nSpaces; this.bSpaceN[b] = w.buildings[b].spaces.length; nSpaces += w.buildings[b].spaces.length; }
+      this.spaceX = new Float32Array(nSpaces);
+      this.spaceY = new Float32Array(nSpaces);
+      this.spaceA = new Float32Array(nSpaces);
+      this.spaceHidden = new Uint8Array(nSpaces);
+      this.spaceTruck = new Uint8Array(nSpaces);
+      this.truckDocks = new Int32Array(B);
+      for (let b = 0; b < B; b++) {
+        const spaces = w.buildings[b].spaces, s0 = this.bSpace0[b];
+        for (let k = 0; k < spaces.length; k++) {
+          const sp = spaces[k], i = s0 + k;
+          this.spaceX[i] = sp.x; this.spaceY[i] = sp.y; this.spaceA[i] = sp.a; this.spaceHidden[i] = sp.hidden ? 1 : 0; this.spaceTruck[i] = sp.truck ?? 0;
+          if (sp.truck === 1) this.truckDocks[b]++;
+        }
+      }
+    }
     { const index = new Map(w.buildings.map((b, k) => [b.id, k])); this.shares = w.buildings.map((b) => b.shares?.map((id) => index.get(id)!).filter((k) => k !== undefined)); }
-    this.anywhere = this.homesList = this.leisure = null;
     for (let b = 0; b < B; b++) {
       const bd = w.buildings[b];
-      bd.spaces.forEach((sp, k) => { const i = this.bSpace0[b] + k; this.spaceX[i] = sp.x; this.spaceY[i] = sp.y; this.spaceA[i] = sp.a; this.spaceHidden[i] = sp.hidden ? 1 : 0; this.spaceTruck[i] = sp.truck ?? 0; });
       const a = bd.access;
       if (!a) continue;
+      // Where it was on a road that hasn't changed: the same place on it (working it out again is every building, every edit).
+      const o = m.from[b];
+      if (o >= 0 && oldLane[o] >= 0 && sameAccess(a, prev[o].access) && this.sameAccessLanes(b, oldLane[o], oldS[o], oldAlt[o], oldAltS[o], sameNet)) continue;
       const ids = g.segEdges.get(a.seg);
       if (!ids) continue;
       const [fwd, back] = ids;
@@ -333,40 +350,58 @@ export class TrafficSim {
         this.bAltS[b] = clamp(projectOnPiece(g.pieces[al], a.x, a.y), 3, g.pieces[al].len - 3);
       }
     }
+    if (!sameNet || !m.inPlace) this.anywhere = this.homesList = this.leisure = null;
 
-    this.segTypes = new Map(w.net.segs.map((s) => [s.id, s.type]));
+    if (!sameNet) this.segTypes = new Map(w.net.segs.map((s) => [s.id, s.type]));
     const noTrucks = new Set(w.net.segs.filter((s) => s.noTrucks).map((s) => s.id));
-    this.banned = Uint8Array.from(g.edges, (e) => (noTrucks.has(e.seg) ? 1 : 0));
-    this.routesIn = w.routes ?? [];
+    this.banned = new Uint8Array(ne);
+    if (noTrucks.size) for (const e of g.edges) if (noTrucks.has(e.seg)) this.banned[e.id] = 1;
     this.metroArrive(Infinity); // (anyone on a subway train gets there: the world is being rebuilt)
-    this.carry = this.transitSnapshot();
-    // (bus lines first, then tram lines: their vehicles are numbered in that order, one fleet after the other)
-    const lines = this.routesIn.map((r) => this.makeLine(r)).filter((l): l is Line => !!l);
-    this.lines.forEach((l, k) => this.rideTotals.set(l.id, this.lineRides[k] ?? 0));
-    // (subway lines last: they have no vehicles on the road)
-    this.lines = [...lines.filter((l) => !l.tram && !l.metro), ...lines.filter((l) => l.tram && !l.metro), ...lines.filter((l) => l.metro)];
-    // (rides so far, by line: kept when the world is re-sent, which happens whenever anything is built)
-    this.lineRides = Int32Array.from(this.lines, (l) => this.rideTotals.get(l.id) ?? 0);
-    this.indexStops();
-    this.carryLineDays();
-    this.kindLists.clear();
-    this.terminals = null;
+    // ---- transit lines: found again only if the roads or the routes changed, and left running if they come out the same
+    const routes = w.routes ?? [], routeKey = JSON.stringify(routes);
+    let linesSame = sameNet && routeKey === this.routeKey;
+    this.routeKey = routeKey;
+    this.routesIn = routes;
+    if (!linesSame) {
+      const made = this.routesIn.map((r) => this.makeLine(r)).filter((l): l is Line => !!l);
+      // (bus lines first, then tram lines: their vehicles are numbered in that order, one fleet after the other)
+      // (subway lines last: they have no vehicles on the road)
+      const lines = [...made.filter((l) => !l.tram && !l.metro), ...made.filter((l) => l.tram && !l.metro), ...made.filter((l) => l.metro)];
+      linesSame = sameLines(this.lines, lines);
+      if (linesSame) {
+        lines.forEach((l, k) => { l.waiting = this.lines[k].waiting; });
+        this.lines = lines;
+      } else {
+        this.carry = this.transitSnapshot(prev);
+        this.lines.forEach((l, k) => this.rideTotals.set(l.id, this.lineRides[k] ?? 0));
+        this.lines = lines;
+        // (rides so far, by line: kept when the world is re-sent, which happens whenever anything is built)
+        this.lineRides = Int32Array.from(this.lines, (l) => this.rideTotals.get(l.id) ?? 0);
+        this.indexStops();
+        this.carryLineDays();
+      }
+    }
+    if (!m.inPlace) this.nearStops = [];
+    if (!sameNet || !m.inPlace) { this.kindLists.clear(); this.terminals = null; }
     // The supply chain: rail lines run off the map where a station is near a rail link at the edge.
     const edges = (w.outside ?? []).filter((o) => o.mode === 'rail');
     const rail = this.lines.filter((l) => l.metro).map((l) => ({ stops: l.stops, length: l.length, outside: l.stops.some((s) => edges.some((o) => Math.hypot(o.x - s.x, o.y - s.y) < EDGE_REACH)) }));
     this.supply.reset(w.buildings, (b) => this.bLane[b] >= 0, rail, this.gameTime);
     this.carryBudget = 3000; // fresh routes for cars whose old route broke
-    this.rebuildDrivers();
+    this.rebuildDrivers(prev, m, linesSame, oldSpace0);
     this.supply.recount(this.jobs);
     this.visits = new Int32Array(B);
-    this.dq = w.buildings.map(() => []);
-    this.dqTimer = new Float32Array(B);
-    const segType = new Map(w.net.segs.map((s) => [s.id, s.type]));
-    this.tollPiece = Uint8Array.from(g.pieces, (p) => (p.kind === 0 && (segType.get(g.edges[p.edge].seg) === 'highway' || segType.get(g.edges[p.edge].seg) === 'ramp') ? 1 : 0));
-    this.occ = new Int32Array(g.pieces.length);
-    this.pStart = new Int32Array(g.pieces.length + 1);
-    this.reqNow = new Float32Array(g.pieces.length).fill(Infinity);
-    this.reqPrev = new Float32Array(g.pieces.length).fill(Infinity);
+    if (!sameNet) {
+      this.tollPiece = new Uint8Array(g.pieces.length);
+      for (const e of g.edges) {
+        const t = this.segTypes.get(e.seg);
+        if (t === 'highway' || t === 'ramp') for (const l of e.lanes) this.tollPiece[l] = 1;
+      }
+      this.occ = new Int32Array(g.pieces.length);
+      this.pStart = new Int32Array(g.pieces.length + 1);
+      this.reqNow = new Float32Array(g.pieces.length).fill(Infinity);
+      this.reqPrev = new Float32Array(g.pieces.length).fill(Infinity);
+    }
     this.keepTraffic = false;
     // Cars carried onto the new roads pick their lanes now that occupancy arrays exist.
     for (const i of this.carried) if (this.route[i]) this.chooseWant(i);
@@ -385,20 +420,58 @@ export class TrafficSim {
     this.jQueueNow = new Int32Array(nj);
   }
 
-  /** The new graph's lane matching an old lane (same segment, direction and lane index), or -1. */
-  private mapLane(oldG: LaneGraph, pid: number): number {
-    const p = oldG.pieces[pid];
-    if (!p || p.kind !== 0) return -1;
-    const e = oldG.edges[p.edge], ids = this.g.segEdges.get(e.seg);
-    const ne = ids ? ids[e.dir] : -1;
-    if (ne === undefined || ne < 0) return -1;
-    const lanes = this.g.edges[ne].lanes;
-    return lanes[Math.min(p.lane, lanes.length - 1)];
+  /**
+   * How the old lane graph's pieces and edges number in the new one (same segment, direction and lane index), and
+   * which edges an edit left alone: the very same lanes (a lane's points are kept from one build to the next, see
+   * buildLaneGraph) with the very same ways on. A route over those needs no looking at.
+   */
+  private mapGraph(): void {
+    const oldG = this.oldG!, g = this.g, was = oldG.pieces, now = g.pieces;
+    const pieceMap = new Int32Array(was.length).fill(-1), edgeMap = new Int32Array(oldG.edges.length).fill(-1), edgeSame = new Uint8Array(oldG.edges.length);
+    for (const e of oldG.edges) {
+      const ne = g.segEdges.get(e.seg)?.[e.dir] ?? -1;
+      if (ne < 0) continue;
+      edgeMap[e.id] = ne;
+      const lanes = g.edges[ne].lanes;
+      for (let k = 0; k < e.lanes.length; k++) pieceMap[e.lanes[k]] = lanes[Math.min(k, lanes.length - 1)];
+    }
+    for (const e of oldG.edges) {
+      const ne = edgeMap[e.id];
+      if (ne < 0) continue;
+      let same = g.edges[ne].lanes.length === e.lanes.length && g.edges[ne].speed === e.speed;
+      for (const l of e.lanes) {
+        const a = was[l], b = now[pieceMap[l]];
+        if (a.x !== b.x || a.speed !== b.speed || a.out.length !== b.out.length) same = false;
+        // (the same path between the same lanes is the same connection: a car half way through it stays there)
+        for (const c of a.out) {
+          const to = pieceMap[was[c].to];
+          let found = -1;
+          for (const d of b.out) if (now[d].to === to && now[d].x === was[c].x && now[d].speed === was[c].speed) { found = d; break; }
+          if (found < 0) same = false; else pieceMap[c] = found;
+        }
+      }
+      edgeSame[e.id] = same ? 1 : 0;
+    }
+    this.pieceMap = pieceMap; this.edgeMap = edgeMap; this.edgeSame = edgeSame;
+  }
+  /** Old pieces and edges in the new lane graph's numbers (-1: gone), and whether each old edge is as it was: only meaningful while oldG is set. */
+  private pieceMap = new Int32Array(0);
+  private edgeMap = new Int32Array(0);
+  private edgeSame = new Uint8Array(0);
+
+  /** A building whose road is as it was: the same lanes under their new numbers (false if they aren't). */
+  private sameAccessLanes(b: number, lane: number, s: number, alt: number, altS: number, sameNet: boolean): boolean {
+    const l = sameNet ? lane : this.sameLane(lane), a = alt < 0 ? -1 : sameNet ? alt : this.sameLane(alt);
+    if (l < 0 || (alt >= 0 && a < 0)) return false;
+    this.bLane[b] = l; this.bS[b] = s;
+    this.bAltLane[b] = a; this.bAltS[b] = altS;
+    return true;
   }
 
-  private mapEdge(oldG: LaneGraph, eid: number): number {
-    const e = oldG.edges[eid], ids = e ? this.g.segEdges.get(e.seg) : undefined;
-    return ids ? ids[e.dir] ?? -1 : -1;
+  /** The new graph's lane for an old lane, if it is the same lane in the same place (else -1). */
+  private sameLane(l: number): number {
+    const np = this.oldG ? this.pieceMap[l] : -1;
+    return np >= 0 && this.g.pieces[np].x === this.oldG!.pieces[l].x ? np : -1;
   }
 
   /** Does the new graph connect edge a to edge b? */
@@ -409,211 +482,378 @@ export class TrafficSim {
   }
 
   /**
-   * Move a driving car from the old lane graph onto the new one after a road
-   * edit: same lane on the same segment, rest of its route if that still
-   * connects, otherwise a fresh route (a limited number per edit).
+   * Move a vehicle on the road from the old lane graph onto the new one after a road edit: same lane on the same
+   * segment, rest of its route if that still connects, otherwise a fresh route (a limited number per edit). Only a
+   * route over something the edit changed has to be looked at, and only one the edit broke has to be searched for.
    */
-  private carryOver(i: number, o: number, old: { piece: Int32Array; s: Float32Array; v: Float32Array; route: (Int32Array | null)[]; ri: Int32Array; destS: Float32Array; laneCool: Float32Array; departT: Float64Array; thru: Uint8Array }, dest: number): boolean {
-    const oldG = this.oldG!, route = old.route[o];
-    if (dest < 0 || !route) return false;
-    let pid = old.piece[o], s = old.s[o], ri = old.ri[o];
+  private carryOver(i: number, goals: Goal[]): boolean {
+    const oldG = this.oldG!, route = this.route[i];
+    if (!route) return false;
+    let pid = this.piece[i], s = this.s[i], ri = this.ri[i];
     const op = oldG.pieces[pid];
     if (!op) return false;
-    if (op.kind === 1) { pid = op.to; s = 0; ri++; } // mid-junction: continue from the lane it was entering
-    const np = this.mapLane(oldG, pid);
+    let np = this.pieceMap[pid];
+    if (op.kind === 1 && np < 0) { pid = op.to; s = 0; ri++; np = this.pieceMap[pid]; } // mid-junction, and the junction changed: continue from the lane it was entering
     if (np < 0) return false;
-    const pt = { x: 0, y: 0, h: 0, a: 0 };
-    pieceAt(oldG.pieces[pid], s, pt);
-    const P = this.g.pieces[np];
-    const ns = clamp(projectOnPiece(P, pt.x, pt.y), 0, Math.max(0, P.len - 0.5));
-    if (Math.hypot(pieceAtXY(P, ns).x - pt.x, pieceAtXY(P, ns).y - pt.y) > 6) return false; // the road moved
-    let next = Array.from(route.slice(ri), (e) => this.mapEdge(oldG, e));
-    const goals = this.goalsFor(dest);
-    let goal = goals.find((go) => go.edge === next[next.length - 1]);
-    const ok = next.length > 0 && next[0] === P.edge && next.every((e, k) => e >= 0 && (k === 0 || this.connects(next[k - 1], e))) && !!goal;
-    if (!ok) {
+    let P = this.g.pieces[np], ns = s;
+    if (P.x !== oldG.pieces[pid].x) {
+      const pt = { x: 0, y: 0, h: 0, a: 0 };
+      pieceAt(oldG.pieces[pid], s, pt);
+      ns = clamp(projectOnPiece(P, pt.x, pt.y), 0, Math.max(0, P.len - 0.5));
+      if (Math.hypot(pieceAtXY(P, ns).x - pt.x, pieceAtXY(P, ns).y - pt.y) > 6) return false; // the road moved
+    }
+    const em = this.edgeMap, same = this.edgeSame;
+    let goal = ri < route.length ? goals.find((go) => go.edge === em[route[route.length - 1]]) : undefined;
+    let ok = !!goal && (P.kind === 1 || em[route[ri]] === P.edge);
+    for (let k = ri; ok && k < route.length; k++) {
+      const e = em[route[k]];
+      if (e < 0 || (k > ri && !same[route[k - 1]] && !this.connects(em[route[k - 1]], e))) ok = false;
+    }
+    if (ok) {
+      // (only this vehicle has this route: put right where it stands, and nothing left behind it in the old numbers)
+      for (let k = 0; k < route.length; k++) route[k] = k < ri ? -1 : em[route[k]];
+      this.ri[i] = ri;
+    } else {
       if (this.carryBudget-- <= 0) return false;
+      if (P.kind === 1) { np = P.to; P = this.g.pieces[np]; ns = 0; }
       const r = this.findRoute([{ lane: np, s: ns, penalty: 0 }], goals, i);
       if (!r) return false;
-      next = Array.from(r.route);
+      this.route[i] = r.route; this.ri[i] = 0;
       goal = r.goal;
     }
-    this.state[i] = DRIVING;
-    this.dest[i] = dest;
-    this.piece[i] = np; this.s[i] = ns; this.v[i] = old.v[o];
-    this.route[i] = Int32Array.from(next); this.ri[i] = 0;
+    this.piece[i] = np; this.s[i] = ns;
     this.destLane[i] = goal!.lane; this.destS[i] = goal!.s;
-    this.plan[i] = -1; this.want[i] = np;
-    this.laneCool[i] = old.laneCool[o]; this.departT[i] = old.departT[o]; this.thru[i] = old.thru[o];
-    this.carAt[i] = -1;
+    this.want[i] = np;
     this.carried.push(i);
     return true;
   }
 
-  /** Recreate driver arrays, keeping schedules and locations of drivers whose homes still exist. */
-  private rebuildDrivers(): void {
-    const B = this.buildings;
-    const old = { key: this.key, legs: this.legs, leg: this.leg, nextT: this.nextT, work: this.work, state: this.state, at: this.at, dest: this.dest, vf: this.vf, fuel: this.fuel, carAt: this.carAt,
-      piece: this.piece, s: this.s, v: this.v, route: this.route, ri: this.ri, destLane: this.destLane, destS: this.destS, want: this.want, laneCool: this.laneCool, departT: this.departT, attempts: this.attempts, thru: this.thru, stuck: this.stuck,
-      jobs: this.jobs, cargo: this.cargo };
-    const oldIndex = new Map(old.key.map((k, i) => [k, i]));
-    const idToIndex = new Map(B.map((b, i) => [b.id, i]));
-    const oldBuildingIds = this.prevBuildingIds;
+  /**
+   * Bring the vehicles up to date with the world. Nothing is built afresh for those it doesn't touch: when the same
+   * vehicles are still there they stay in the same arrays, and otherwise they keep their state in new ones (vehicles
+   * come in fleets, in order of their buildings: a new building moves those after it along, a block at a time). Only
+   * vehicles whose home has gone, whose building or road has gone or changed, are put anywhere new; a new building's
+   * people come along here, as growth adds them. What this costs follows from what changed, not from the size of the city.
+   */
+  private rebuildDrivers(prev: SimBuilding[], m: BuildingMatch, linesSame: boolean, oldSpace0: Int32Array): void {
+    const nOld = this.n;
+    this.newcomers = [];
+    if (!m.inPlace || !linesSame) {
+      const v = this.numberVehicles(m, linesSame, oldSpace0);
+      const newOf = new Int32Array(nOld).fill(-1);
+      for (let i = 0; i < v.oldOf.length; i++) if (v.oldOf[i] >= 0) newOf[v.oldOf[i]] = i;
+      this.renumber(v);
+      this.placeVehicles(v.oldOf, newOf, m, linesSame, oldSpace0);
+      if (!linesSame) {
+        this.setupBuses();
+        this.restoreTransit(newOf);
+      }
+    }
+    if (this.oldG) {
+      // Roads changed: vehicles keep driving if their lane and route still exist (or a new route is found).
+      this.plan.fill(-1);
+      this.pending.fill(null);
+      for (let i = 0; i < this.nPeople; i++) {
+        if (this.state[i] !== DRIVING || this.carryOver(i, this.goalsFor(this.dest[i]))) continue;
+        // (their car gets there with them: they are where they were going)
+        this.state[i] = PARKED;
+        this.at[i] = this.dest[i];
+        this.carAt[i] = this.dest[i];
+        this.takeSpace(i, this.dest[i]);
+      }
+      // A bus on the road drives on from where it is, bound for the same stop. Else it resumes from the stop it last left (or is at).
+      if (linesSame) for (let b = 0; b < this.n - this.nPeople; b++) {
+        const i = this.nPeople + b;
+        if (this.state[i] !== DRIVING || this.carryOver(i, this.busGoals(i))) continue;
+        this.state[i] = PARKED;
+        const stops = this.lines[this.busLine[b]].stops.length;
+        if (this.busDwell[b] < 0) this.busStop[b] = (this.busStop[b] - 1 + stops) % stops;
+        this.busDwell[b] = -1;
+      }
+    }
+    this.assignJobs();
+    if (this.lastDay >= 0) for (const i of this.newcomers) if (!this.legs[i].length) this.makeSchedule(i);
+    this.newcomers = [];
+  }
+  /** People who need a day planned once they have a job or not: new here, or just found work. */
+  private newcomers: number[] = [];
 
-    const keys: string[] = [], homes: number[] = [], homeSpaces: number[] = [], carless: [number, number][] = [];
-    B.forEach((b, bi) => {
-      if (b.households <= 0) return;
+  /**
+   * The vehicles the world has now, in order, with each one's place in the old numbering (-1: new): by the block for
+   * a building that hasn't changed, by name only for one that has. (A name for every vehicle, and looking every one of
+   * them up, was a good part of what each edit cost.)
+   */
+  private numberVehicles(m: BuildingMatch, linesSame: boolean, oldSpace0: Int32Array) {
+    const B = this.buildings, was = this.key, wasHomeSpace = this.homeSpace, wasDrivers = this.bDrivers, wasCarless = this.bCarless;
+    const keys: string[] = [], oldOf: number[] = [], homes: number[] = [], homeSpaces: number[] = [];
+    const drivers = new Int32Array(B.length + 1), carless = new Int32Array(B.length + 1);
+    /** The vehicles of a building by name, as they were. */
+    const named = (o: number) => {
+      const of = new Map<string, number>();
+      if (o < 0) return of;
+      for (let j = wasDrivers[o]; j < wasDrivers[o + 1]; j++) of.set(was[j], j);
+      for (let j = wasCarless[o]; j < wasCarless[o + 1]; j++) of.set(was[j], j);
+      return of;
+    };
+    for (let bi = 0; bi < B.length; bi++) {
+      const b = B[bi], o = m.from[bi];
+      drivers[bi] = keys.length;
+      if (b.households <= 0) continue;
+      if (m.kept[bi]) {
+        const shift = this.bSpace0[bi] - oldSpace0[o];
+        for (let j = wasDrivers[o]; j < wasDrivers[o + 1]; j++) {
+          keys.push(was[j]); oldOf.push(j); homes.push(bi);
+          homeSpaces.push(wasHomeSpace[j] < 0 ? -1 : wasHomeSpace[j] + shift);
+        }
+        continue;
+      }
+      const of = named(o);
       for (let h = 0; h < b.households; h++) {
-        // Houses have a car or two each. In an apartment block some households have none: they walk, or take the bus.
-        const roll = hashInt(b.id * 7 + h) % 10;
-        // Terraces come between: one car, mostly.
-        const drivers = b.cars !== undefined ? (roll < b.cars * 10 ? 1 : 0) : b.kind === 'apartments' || b.kind === 'walkup' ? (roll < APARTMENT_CARS ? 1 : 0) : b.kind === 'rowhouse' ? (roll < 7 ? 1 : 0) : 1 + (roll < 3 ? 1 : 0);
-        if (!drivers) carless.push([bi, h]);
-        for (let k = 0; k < drivers; k++) {
-          keys.push(`${b.id}:${h}:${k}`);
-          homes.push(bi);
-          const slot = h * 2 + k;
+        const cars = carsOf(b, h);
+        for (let k = 0; k < cars; k++) {
+          const key = `${b.id}:${h}:${k}`, slot = h * 2 + k;
+          keys.push(key); oldOf.push(of.get(key) ?? -1); homes.push(bi);
           homeSpaces.push(slot < b.spaces.length ? this.bSpace0[bi] + slot : -1);
         }
       }
-    });
+    }
+    const nDrivers = drivers[B.length] = keys.length;
     // A household with no car living within a walk of a stop or station goes about by transit (one person: the
     // one a household with a car would send out in it). Further from a line they aren't simulated: they would only
     // ever get lifts, and a lift doesn't touch the roads.
-    const nDrivers = keys.length, near = new Uint8Array(B.length);
-    for (const l of this.lines) {
-      const reach = l.metro ? METRO.walk : WALK;
-      for (const [bi] of carless) if (!near[bi] && l.stops.some((st) => Math.hypot(st.x - B[bi].x, st.y - B[bi].y) < reach)) near[bi] = 1;
+    for (let bi = 0; bi < B.length; bi++) {
+      const b = B[bi], o = m.from[bi];
+      carless[bi] = keys.length;
+      if (b.households <= 0) continue;
+      if (m.kept[bi] && linesSame) {
+        for (let j = wasCarless[o]; j < wasCarless[o + 1]; j++) { keys.push(was[j]); oldOf.push(j); homes.push(bi); homeSpaces.push(-1); }
+        continue;
+      }
+      if (!this.stopsNear(bi).length) continue;
+      const of = named(o);
+      for (let h = 0; h < b.households; h++) {
+        if (carsOf(b, h)) continue;
+        const key = `${b.id}:${h}:0`;
+        keys.push(key); oldOf.push(of.get(key) ?? -1); homes.push(bi); homeSpaces.push(-1);
+      }
     }
-    for (const [bi, h] of carless) if (near[bi]) { keys.push(`${B[bi].id}:${h}:0`); homes.push(bi); homeSpaces.push(-1); }
+    const nCars = carless[B.length] = keys.length;
     // Trucks: one for each home dock, parked there overnight.
-    const nCars = keys.length;
     // (haulage trucks, then each service's vehicles: one fleet after another, see fleets.ts)
+    const oldTrucks = new Map<string, number>();
+    for (let j = this.nCars; j < this.nPeople; j++) oldTrucks.set(was[j], j);
+    const docks: number[][] = [];
+    for (let f = TRUCK_FLEET; f < BUS_FLEET; f++) docks.push([]);
+    for (let bi = 0; bi < B.length; bi++) {
+      const spaces = B[bi].spaces;
+      for (let k = 0; k < spaces.length; k++) if (spaces[k].truck === 2) docks[(SERVICES[B[bi].kind]?.fleet ?? TRUCK_FLEET) - TRUCK_FLEET].push(bi, k);
+    }
     const ends = [nCars], fleet: number[] = [];
     for (let f = TRUCK_FLEET; f < BUS_FLEET; f++) {
-      B.forEach((b, bi) => b.spaces.forEach((sp, k) => {
-        if (sp.truck !== 2 || (SERVICES[b.kind]?.fleet ?? TRUCK_FLEET) !== f) return;
-        keys.push(`truck:${b.id}:${k}`); homes.push(bi); homeSpaces.push(this.bSpace0[bi] + k); fleet.push(f);
-      }));
+      const list = docks[f - TRUCK_FLEET];
+      for (let q = 0; q < list.length; q += 2) {
+        const bi = list[q], k = list[q + 1], key = `truck:${B[bi].id}:${k}`;
+        keys.push(key); oldOf.push(oldTrucks.get(key) ?? -1); homes.push(bi); homeSpaces.push(this.bSpace0[bi] + k); fleet.push(f);
+      }
       ends.push(keys.length);
     }
+    const nPeople = keys.length, oldBuses = new Map<string, number>();
+    for (let j = this.nPeople; j < this.n; j++) oldBuses.set(was[j], j);
+    for (const l of this.lines) for (let k = 0; k < (l.metro ? 0 : l.buses); k++) {
+      const key = `${l.tram ? 'tram' : 'bus'}:${l.id}:${k}`;
+      keys.push(key); oldOf.push(oldBuses.get(key) ?? -1); homes.push(-1); homeSpaces.push(-1);
+    }
+    return { keys, oldOf: Int32Array.from(oldOf), homes, homeSpaces, drivers, carless, nDrivers, nCars, nPeople, ends, fleet };
+  }
+  /** Per building, where its drivers and its people with no car start in the numbering of vehicles (one more entry than there are buildings). */
+  private bDrivers = new Int32Array(1);
+  private bCarless = new Int32Array(1);
+
+  /** Put the vehicles in their new order, each keeping what it had. When that is the order they are in, nothing moves at all. */
+  private renumber(v: ReturnType<TrafficSim['numberVehicles']>): void {
+    const n = v.keys.length, oldOf = v.oldOf;
+    let same = n === this.n;
+    for (let i = 0; same && i < n; i++) same = oldOf[i] === i;
+    const { nCars, nDrivers, nPeople } = v;
     this.nCars = nCars;
     this.nDrivers = nDrivers;
-    const nPeople = keys.length;
-    for (const l of this.lines) for (let k = 0; k < (l.metro ? 0 : l.buses); k++) { keys.push(`${l.tram ? 'tram' : 'bus'}:${l.id}:${k}`); homes.push(-1); homeSpaces.push(-1); }
-    const n = keys.length;
-    this.n = n;
     this.nPeople = nPeople;
+    this.n = n;
     this.nBuses = this.lines.reduce((m, l) => m + (l.tram ? 0 : l.buses), 0);
-    this.fleetEnds = [...ends, nPeople + this.nBuses, n];
+    this.fleetEnds = [...v.ends, nPeople + this.nBuses, n];
+    this.bDrivers = v.drivers;
+    this.bCarless = v.carless;
+    this.home = Int32Array.from(v.homes);
+    this.homeSpace = Int32Array.from(v.homeSpaces);
     this.cls = new Uint8Array(n);
-    fleet.forEach((f, k) => { this.cls[nCars + k] = f; });
-    this.key = keys;
-    this.home = Int32Array.from(homes);
-    this.homeSpace = Int32Array.from(homeSpaces);
-    this.work = new Int32Array(n).fill(-1);
-    this.state = new Uint8Array(n);
-    this.at = new Int32Array(n);
-    this.space = new Int32Array(n).fill(-1);
-    this.piece = new Int32Array(n).fill(-1);
-    this.s = new Float32Array(n);
-    this.v = new Float32Array(n);
-    this.vf = new Float32Array(n);
-    this.fuel = new Float32Array(n);
-    this.route = new Array(n).fill(null);
-    this.ri = new Int32Array(n);
-    this.dest = new Int32Array(n).fill(-1);
-    this.destLane = new Int32Array(n).fill(-1);
-    this.destS = new Float32Array(n);
-    this.plan = new Int32Array(n).fill(-1);
-    this.want = new Int32Array(n).fill(-1);
-    this.laneCool = new Float32Array(n);
-    this.departT = new Float64Array(n);
-    this.attempts = new Uint8Array(n);
-    this.stuck = new Float32Array(n);
-    this.legs = new Array(n);
-    this.leg = new Int32Array(n);
-    this.nextT = new Float64Array(n);
-    this.pending = new Array(n).fill(null);
+    v.fleet.forEach((f, k) => { this.cls[nCars + k] = f; });
+    this.noCar = new Uint8Array(n).fill(1, nDrivers, nCars);
+    if (same) return;
+    this.renumberedFrom = this.key;
+    this.renumberedOldOf = oldOf;
+    this.key = v.keys;
+    this.keyIndex = null;
     this.order = new Int32Array(n);
     this.rank = new Int32Array(n);
-    this.thru = new Uint8Array(n);
-    this.holdT = new Float32Array(n);
-    this.vlen = new Float32Array(n).fill(CAR_LEN);
-    this.carAt = new Int32Array(n).fill(-1);
-    this.noCar = new Uint8Array(n).fill(1, nDrivers, nCars);
-    this.rideLine = new Int32Array(n).fill(-1);
-    this.rideFree = new Uint8Array(n);
-    this.myTrips = new Uint16Array(n);
-    this.myLast = new Float32Array(n);
-    this.keyIndex = null;
-    this.rideFrom = new Int32Array(n);
-    this.rideTo = new Int32Array(n);
-    this.nextLine = new Int32Array(n).fill(-1);
-    this.nextFrom = new Int32Array(n);
-    this.nextTo = new Int32Array(n);
-    this.nextTime = new Float32Array(n);
-    this.waitStart = new Float64Array(n);
-    this.jobs = new Array(n).fill(null);
-    this.cargo = new Float32Array(n);
+    // (runs of vehicles whose order hasn't changed: most of them, in a few long runs)
+    const runs: number[] = [];
+    for (let i = 0; i < n;) {
+      if (oldOf[i] < 0) { i++; continue; }
+      let j = i + 1;
+      while (j < n && oldOf[j] === oldOf[j - 1] + 1) j++;
+      runs.push(i, oldOf[i], j - i);
+      i = j;
+    }
+    const carry = <A extends Int32Array | Float32Array | Float64Array | Uint8Array | Uint16Array>(from: A, to: A): A => {
+      for (let r = 0; r < runs.length; r += 3) to.set(from.subarray(runs[r + 1], runs[r + 1] + runs[r + 2]) as never, runs[r]);
+      return to;
+    };
+    const carryList = <T,>(from: T[], blank: T): T[] => {
+      const to = new Array<T>(n).fill(blank);
+      for (let r = 0; r < runs.length; r += 3) for (let k = 0; k < runs[r + 2]; k++) to[runs[r] + k] = from[runs[r + 1] + k];
+      return to;
+    };
+    this.work = carry(this.work, new Int32Array(n).fill(-1));
+    this.state = carry(this.state, new Uint8Array(n));
+    this.at = carry(this.at, new Int32Array(n));
+    this.space = carry(this.space, new Int32Array(n).fill(-1));
+    this.piece = carry(this.piece, new Int32Array(n).fill(-1));
+    this.s = carry(this.s, new Float32Array(n));
+    this.v = carry(this.v, new Float32Array(n));
+    this.vf = carry(this.vf, new Float32Array(n));
+    this.fuel = carry(this.fuel, new Float32Array(n));
+    this.ri = carry(this.ri, new Int32Array(n));
+    this.dest = carry(this.dest, new Int32Array(n).fill(-1));
+    this.destLane = carry(this.destLane, new Int32Array(n).fill(-1));
+    this.destS = carry(this.destS, new Float32Array(n));
+    this.plan = carry(this.plan, new Int32Array(n).fill(-1));
+    this.want = carry(this.want, new Int32Array(n).fill(-1));
+    this.laneCool = carry(this.laneCool, new Float32Array(n));
+    this.departT = carry(this.departT, new Float64Array(n));
+    this.attempts = carry(this.attempts, new Uint8Array(n));
+    this.stuck = carry(this.stuck, new Float32Array(n));
+    this.leg = carry(this.leg, new Int32Array(n));
+    this.nextT = carry(this.nextT, new Float64Array(n));
+    this.thru = carry(this.thru, new Uint8Array(n));
+    this.holdT = carry(this.holdT, new Float32Array(n));
+    this.vlen = carry(this.vlen, new Float32Array(n).fill(CAR_LEN));
+    this.carAt = carry(this.carAt, new Int32Array(n).fill(-1));
+    this.rideLine = carry(this.rideLine, new Int32Array(n).fill(-1));
+    this.rideFree = carry(this.rideFree, new Uint8Array(n));
+    this.myTrips = carry(this.myTrips, new Uint16Array(n));
+    this.myLast = carry(this.myLast, new Float32Array(n));
+    this.rideFrom = carry(this.rideFrom, new Int32Array(n));
+    this.rideTo = carry(this.rideTo, new Int32Array(n));
+    this.nextLine = carry(this.nextLine, new Int32Array(n).fill(-1));
+    this.nextFrom = carry(this.nextFrom, new Int32Array(n));
+    this.nextTo = carry(this.nextTo, new Int32Array(n));
+    this.nextTime = carry(this.nextTime, new Float32Array(n));
+    this.waitStart = carry(this.waitStart, new Float64Array(n));
+    this.cargo = carry(this.cargo, new Float32Array(n));
+    this.route = carryList<Int32Array | null>(this.route, null);
+    this.legs = carryList<Leg[]>(this.legs, []);
+    this.pending = carryList<TrafficSim['pending'][number]>(this.pending, null);
+    this.jobs = carryList<Job | null>(this.jobs, null);
+  }
+  /** The numbering before the last change of it, for carrying what was last drawn over to the new one (see writePositions). */
+  private renumberedFrom: string[] = [];
+  private renumberedOldOf = new Int32Array(0);
 
-    // A building's place in the new list from its place in the old one (-1: gone). One function for all the
-    // drivers: made inside the loop, it was one closure and its name a driver, tens of thousands a rebuild.
-    const mapB = (oldB: number) => (oldB >= 0 && oldBuildingIds[oldB] !== undefined ? idToIndex.get(oldBuildingIds[oldB]) ?? -1 : -1);
+  /**
+   * After the buildings or the vehicles changed: set the newcomers up, put each building number the others hold into
+   * the new numbering, and find a place for anyone whose building has gone or changed (cars stay in the spaces they
+   * had otherwise). Those who were on their way to a building that has gone are sent home.
+   */
+  private placeVehicles(oldOf: Int32Array, newOf: Int32Array, m: BuildingMatch, linesSame: boolean, oldSpace0: Int32Array): void {
+    const B = this.buildings, to = m.to, nPeople = this.nPeople, nCars = this.nCars;
+    // Each old space's number now (-1: its building has gone or changed), and who is in it.
+    const oldOcc = this.spaceOcc, spaceTo = new Int32Array(oldOcc.length).fill(-1), occ = new Int32Array(this.spaceX.length).fill(-1);
+    for (let b = 0; b < B.length; b++) {
+      if (!m.kept[b]) continue;
+      const o = m.from[b], from = oldSpace0[o], s0 = this.bSpace0[b];
+      for (let k = 0; k < this.bSpaceN[b]; k++) {
+        spaceTo[from + k] = s0 + k;
+        const c = oldOcc[from + k];
+        if (c >= 0) occ[s0 + k] = newOf[c];
+      }
+    }
+    this.spaceOcc = occ;
+    const seat: number[] = [];
     for (let i = 0; i < nPeople; i++) {
-      const o = oldIndex.get(keys[i]);
-      if (o !== undefined && old.jobs[o]) { this.jobs[i] = old.jobs[o]; this.cargo[i] = old.cargo[o]; }
-      this.vf[i] = o !== undefined ? old.vf[o] : i >= nCars ? 0.8 + this.rnd() * 0.1 : 0.9 + this.rnd() * 0.2; // trucks keep below the limit
-      if (i >= nCars) this.vlen[i] = this.cls[i] > TRUCK_FLEET ? SERVICES[B[homes[i]].kind]!.len : TRUCK_LEN;
-      this.fuel[i] = o !== undefined ? old.fuel[o] : LOW_FUEL_KM + this.rnd() * (TANK_KM - LOW_FUEL_KM);
-      // Carry over workplace and current location by building id.
-      if (o !== undefined) {
-        this.work[i] = old.work[o] === NO_JOB ? NO_JOB : mapB(old.work[o]); // (one who doesn't commute stays that way)
-        // (the rest of the day's plan names buildings by their place in the old list: move each to its place in the
-        // new one, and send anyone bound for a building that has gone back home instead)
-        // (a truck bound for a building that has gone drops that part of its job: see dispatch)
-        this.legs[i] = old.legs[o].map((l) => (l.dest < 0 ? l : (() => { const d = mapB(l.dest); return d >= 0 ? { ...l, dest: d } : { at: l.at, dest: HOME, dwell: l.dwell }; })()));
-        this.leg[i] = old.leg[o];
-        this.nextT[i] = old.nextT[o];
-        const where = old.state[o] === DRIVING ? mapB(old.dest[o]) : mapB(old.at[o]);
-        this.at[i] = where >= 0 ? where : this.home[i];
-      } else {
+      if (i >= nCars) this.vlen[i] = this.cls[i] > TRUCK_FLEET ? SERVICES[B[this.home[i]].kind]!.len : TRUCK_LEN;
+      if (oldOf[i] < 0) {
+        this.vf[i] = i >= nCars ? 0.8 + this.rnd() * 0.1 : 0.9 + this.rnd() * 0.2; // trucks keep below the limit
+        this.fuel[i] = LOW_FUEL_KM + this.rnd() * (TANK_KM - LOW_FUEL_KM);
         this.at[i] = this.home[i];
         this.legs[i] = [];
         this.nextT[i] = this.gameTime + this.rnd() * 600;
+        this.newcomers.push(i);
+        if (this.noCar[i]) continue;
+        this.carAt[i] = this.home[i];
+        seat.push(i);
+        continue;
       }
-      // Same roads: cars on the road keep driving exactly where they were.
-      if (this.keepTraffic && o !== undefined && old.state[o] === DRIVING) {
-        const dest = mapB(old.dest[o]);
-        if (dest >= 0) {
-          this.state[i] = DRIVING;
-          this.dest[i] = dest;
-          this.piece[i] = old.piece[o]; this.s[i] = old.s[o]; this.v[i] = old.v[o];
-          this.route[i] = old.route[o]; this.ri[i] = old.ri[o];
-          this.destLane[i] = old.destLane[o]; this.destS[i] = old.destS[o];
-          this.want[i] = old.want[o]; this.laneCool[i] = old.laneCool[o]; this.departT[i] = old.departT[o];
-          this.attempts[i] = old.attempts[o]; this.thru[i] = old.thru[o]; this.stuck[i] = old.stuck[o];
-          this.carAt[i] = -1;
-          continue;
+      const gone = m.moved && this.at[i] >= 0 && to[this.at[i]] < 0;
+      if (m.moved) {
+        // (a driver with no workplace, or one who doesn't commute, stays as they are)
+        if (this.work[i] >= 0) this.work[i] = to[this.work[i]];
+        // (the rest of the day's plan names buildings by their place in the old list: move each to its place in the
+        // new one, and send anyone bound for a building that has gone back home instead)
+        // (a truck bound for a building that has gone drops that part of its job: see dispatch)
+        const legs = this.legs[i];
+        for (let k = 0; k < legs.length; k++) {
+          const l = legs[k];
+          if (l.dest < 0) continue;
+          const d = to[l.dest];
+          if (d >= 0) l.dest = d; else legs[k] = { at: l.at, dest: HOME, dwell: l.dwell };
         }
+        this.dest[i] = this.dest[i] >= 0 ? to[this.dest[i]] : -1;
+        this.carAt[i] = this.carAt[i] >= 0 ? to[this.carAt[i]] : -1;
+        const where = this.at[i] >= 0 ? to[this.at[i]] : -1;
+        this.at[i] = where >= 0 ? where : this.home[i];
       }
-      // Roads changed: cars keep driving if their lane and route still exist (or a new route is found).
-      if (this.oldG && o !== undefined && old.state[o] === DRIVING && this.carryOver(i, o, old, mapB(old.dest[o]))) continue;
-      this.state[i] = PARKED;
-      if (this.noCar[i]) continue;
+      const st = this.state[i];
+      // Their lines have changed (restoreTransit puts those it can back), or the place they are going has gone.
+      if (st === WAITING || st === RIDING) {
+        if (!linesSame || this.dest[i] < 0) { this.state[i] = PARKED; this.rideLine[i] = -1; this.nextLine[i] = -1; this.rideFree[i] = 0; }
+      } else if (st === DRIVING) {
+        if (this.dest[i] >= 0) continue; // (it keeps driving)
+        this.state[i] = PARKED;
+        this.at[i] = this.home[i];
+      } else if (st === QUEUED) {
+        if (!gone) continue; // (it keeps its place in the queue)
+        this.state[i] = PARKED;
+        this.thru[i] = 0;
+      }
+      if (this.noCar[i]) { this.space[i] = -1; this.carAt[i] = -1; continue; }
       // The car stays where it was parked (bus riders left theirs behind).
-      const car = o !== undefined && old.carAt[o] !== undefined ? mapB(old.carAt[o]) : -1;
-      const carLoc = car >= 0 ? car : this.at[i];
-      this.takeSpace(i, carLoc);
-      this.carAt[i] = carLoc;
+      if (this.carAt[i] < 0) { this.carAt[i] = this.at[i]; this.space[i] = -1; seat.push(i); continue; }
+      if (this.space[i] < 0) continue;
+      const sp = spaceTo[this.space[i]];
+      this.space[i] = sp;
+      if (sp < 0) seat.push(i);
     }
-    this.setupBuses();
-    this.restoreTransit(idToIndex);
-    this.prevBuildingIds = B.map((b) => b.id);
-    this.assignJobs();
-    if (this.lastDay >= 0) for (let i = 0; i < nPeople; i++) if (!this.legs[i].length) this.makeSchedule(i);
+    for (const i of seat) this.takeSpace(i, this.carAt[i]);
+    // Drive-through queues, and everyone on transit (if the lines are the same), in the new numbers.
+    const dq = this.dq, timers = this.dqTimer;
+    this.dq = B.map(() => []);
+    this.dqTimer = new Float32Array(B.length);
+    for (let o = 0; o < dq.length; o++) {
+      const b = to[o];
+      if (b < 0) continue;
+      this.dqTimer[b] = timers[o];
+      for (const p of dq[o]) { const q = newOf[p]; if (q >= 0 && this.state[q] === QUEUED) this.dq[b].push(q); }
+    }
+    if (m.moved) this.pending.fill(null); // (a route out, maybe to somewhere that has gone: it looks again)
+    if (!linesSame) return;
+    const still = (list: number[], state: number) => {
+      const out: number[] = [];
+      for (const p of list) { const q = newOf[p]; if (q >= 0 && this.state[q] === state) out.push(q); }
+      return out;
+    };
+    for (const l of this.lines) l.waiting = l.waiting.map((w) => still(w, WAITING));
+    this.busPax = this.busPax.map((pax) => still(pax, RIDING));
   }
-  private prevBuildingIds: number[] = [];
   private netVersion = -1;
   private keepTraffic = false;
   /** The lane graph before a road edit, while drivers are moved onto the new one. */
@@ -621,6 +861,8 @@ export class TrafficSim {
   private carried: number[] = [];
   private carryBudget = 0;
   private segTypes = new Map<number, string>();
+  /** What the routes were when the lines were last made from them (see setWorld). */
+  private routeKey = '';
 
   /** The edges (their outside lanes, for stops: not highways or ramps) with points in each grid square, in order of edge. */
   private edgeCells: Map<number, number[]> | null = null;
@@ -687,16 +929,16 @@ export class TrafficSim {
   /** Transit state keyed by stable ids, so buses and riders survive a world rebuild. */
   private carry: ReturnType<TrafficSim['transitSnapshot']> | null = null;
 
-  private transitSnapshot() {
-    const ids = this.prevBuildingIds;
-    const bus = new Map<string, { stop: number; stops: number; pax: string[]; drive: BusDrive | null }>();
-    const riders = new Map<string, { line: number; stops: number; from: number; to: number; dest: number; riding: boolean; departT: number; waitStart: number; next: { line: number; stops: number; from: number; to: number; time: number } | null }>();
+  private transitSnapshot(prev: SimBuilding[]) {
+    // (people by their numbers as they stand now, and places by building id)
+    const bus = new Map<string, { stop: number; stops: number; pax: number[]; drive: BusDrive | null }>();
+    const riders = new Map<number, { line: number; stops: number; from: number; to: number; dest: number; riding: boolean; departT: number; waitStart: number; next: { line: number; stops: number; from: number; to: number; time: number } | null }>();
     for (let b = 0; b < this.n - this.nPeople; b++) {
       const l = this.lines[this.busLine[b]], i = this.nPeople + b;
       if (!l) continue;
       // (where a bus on the road is, so it drives on rather than going back to the stop it last left)
       const drive = this.state[i] === DRIVING ? { piece: this.piece[i], s: this.s[i], v: this.v[i], route: this.route[i], ri: this.ri[i], destLane: this.destLane[i], destS: this.destS[i], want: this.want[i], dwell: this.busDwell[b] } : null;
-      bus.set(this.key[i], { stop: this.busStop[b], stops: l.stops.length, pax: this.busPax[b].map((p) => this.key[p]), drive });
+      bus.set(this.key[i], { stop: this.busStop[b], stops: l.stops.length, pax: this.busPax[b], drive });
     }
     for (let i = 0; i < this.nPeople; i++) {
       if (this.state[i] !== WAITING && this.state[i] !== RIDING) continue;
@@ -704,16 +946,16 @@ export class TrafficSim {
       const l = this.lines[this.rideLine[i]];
       if (!l) continue;
       const nl = this.lines[this.nextLine[i]];
-      riders.set(this.key[i], { line: l.id, stops: l.stops.length, from: this.rideFrom[i], to: this.rideTo[i], dest: ids[this.dest[i]] ?? -1, riding: this.state[i] === RIDING, departT: this.departT[i], waitStart: this.waitStart[i], next: nl ? { line: nl.id, stops: nl.stops.length, from: this.nextFrom[i], to: this.nextTo[i], time: this.nextTime[i] } : null });
+      riders.set(i, { line: l.id, stops: l.stops.length, from: this.rideFrom[i], to: this.rideTo[i], dest: prev[this.dest[i]]?.id ?? -1, riding: this.state[i] === RIDING, departT: this.departT[i], waitStart: this.waitStart[i], next: nl ? { line: nl.id, stops: nl.stops.length, from: this.nextFrom[i], to: this.nextTo[i], time: this.nextTime[i] } : null });
     }
     return { bus, riders };
   }
 
-  private restoreTransit(idToIndex: Map<number, number>): void {
+  private restoreTransit(newOf: Int32Array): void {
     const c = this.carry;
     this.carry = null;
     if (!c || !this.lines.length) return;
-    const keyIndex = new Map(this.key.map((k, i) => [k, i]));
+    const idToIndex = new Map(this.buildings.map((b, i) => [b.id, i]));
     const lineIndex = new Map(this.lines.map((l, k) => [l.id, k]));
     // (a line they meant to change to that has gone or changed: they get there anyway, as a subway rider does in a rebuild)
     const keepNext = (p: number, n: { line: number; stops: number; from: number; to: number; time: number } | null) => {
@@ -728,20 +970,20 @@ export class TrafficSim {
       // A bus on the road drives on from where it is (the world is re-sent every few seconds online: sent back to
       // the stop it last left each time, it might never reach the next one). Else it resumes from the stop it last left.
       if (!this.driveOn(this.nPeople + b, was)) this.busStop[b] = (was.stop - 1 + l.stops.length) % l.stops.length;
-      for (const pk of was.pax) {
-        const p = keyIndex.get(pk), r = c.riders.get(pk);
+      for (const wasP of was.pax) {
+        const p = newOf[wasP], r = c.riders.get(wasP);
         const dest = r ? idToIndex.get(r.dest) : undefined;
-        if (p === undefined || !r || dest === undefined) continue;
+        if (p < 0 || !r || dest === undefined) continue;
         this.state[p] = RIDING; this.rideLine[p] = this.busLine[b]; this.rideFrom[p] = r.from; this.rideTo[p] = r.to; this.dest[p] = dest;
         this.departT[p] = r.departT;
         keepNext(p, r.next);
         this.busPax[b].push(p);
       }
     }
-    for (const [pk, r] of c.riders) {
+    for (const [wasP, r] of c.riders) {
       if (r.riding) continue;
-      const p = keyIndex.get(pk), li = lineIndex.get(r.line), dest = idToIndex.get(r.dest);
-      if (p === undefined || li === undefined || dest === undefined || this.lines[li].stops.length !== r.stops) continue;
+      const p = newOf[wasP], li = lineIndex.get(r.line), dest = idToIndex.get(r.dest);
+      if (p < 0 || li === undefined || dest === undefined || this.lines[li].stops.length !== r.stops) continue;
       this.state[p] = WAITING; this.rideLine[p] = li; this.rideFrom[p] = r.from; this.rideTo[p] = r.to; this.dest[p] = dest;
       // (still waiting since they came to the stop: so they give up in time if no bus comes)
       this.departT[p] = r.departT; this.waitStart[p] = r.waitStart;
@@ -764,7 +1006,7 @@ export class TrafficSim {
       // Roads changed: the same lane on the new roads, and a fresh route to its stop (a limited number per edit).
       const oldG = this.oldG, op = oldG?.pieces[d.piece];
       if (!oldG || !op || this.carryBudget-- <= 0) return false;
-      const np = this.mapLane(oldG, op.kind === 1 ? op.to : d.piece);
+      const np = this.pieceMap[op.kind === 1 ? op.to : d.piece];
       if (np < 0) return false;
       const pt = { x: 0, y: 0, h: 0, a: 0 };
       pieceAt(oldG.pieces[op.kind === 1 ? op.to : d.piece], op.kind === 1 ? 0 : d.s, pt);
@@ -834,6 +1076,7 @@ export class TrafficSim {
         if (r <= 0) {
           const j = open[k];
           this.work[i] = j;
+          this.newcomers.push(i);
           if (--free[j] <= 0) { open[k] = open[open.length - 1]; open.pop(); } // (full: out of the list)
           break;
         }
@@ -1182,8 +1425,19 @@ export class TrafficSim {
 
   /** What each junction movement costs on an empty road, per edge and way out (seconds). */
   private turnCosts(): Float32Array[] {
-    const g = this.g, P = g.pieces, lose = 1 / IDM.a + 1 / IDM.b;
+    const g = this.g, P = g.pieces, lose = 1 / IDM.a + 1 / IDM.b, oldG = this.oldG;
+    // An edge an edit left alone, at a junction that is as it was, costs what it did.
+    const kept: (Float32Array | undefined)[] = new Array(g.edges.length);
+    if (oldG) {
+      const was = new Map(oldG.junctions.map((j) => [j.node, j])), now = new Map(g.junctions.map((j) => [j.node, j]));
+      for (const e of oldG.edges) {
+        const a = was.get(e.to), b = now.get(e.to);
+        if (this.edgeSame[e.id] && a && b && a.control === b.control && a.phases === b.phases && a.conns.length === b.conns.length) kept[this.edgeMap[e.id]] = this.turn[e.id];
+      }
+    }
     return g.edges.map((ed) => {
+      const had = kept[ed.id];
+      if (had) return had;
       const out = new Float32Array(ed.out.length).fill(Infinity);
       for (const l of ed.lanes) for (const c of P[l].out) {
         const conn = P[c], to = g.edges[P[conn.to].edge], k = ed.out.indexOf(to.id), J = g.junctions[conn.junction];
@@ -2456,15 +2710,17 @@ export class TrafficSim {
     if (M.of !== this.key || M.mode.length !== this.n) {
       // The vehicles were renumbered (the world changed): carry each one's pose over by its name, so a car that is
       // half way into a parking space stays there. Newcomers start with no history.
-      const old = { ...M }, where = new Map(old.of.map((k, i) => [k, i]));
+      const old = { ...M }, moved = old.of === this.renumberedFrom ? this.renumberedOldOf : null;
+      // (by the change of numbering, when the last draw was of the numbering before it; else by name)
+      const where = moved ? null : new Map(old.of.map((k, i) => [k, i]));
       M.of = this.key;
       M.mode = new Int16Array(this.n).fill(-1);
       M.x = new Float32Array(this.n); M.y = new Float32Array(this.n); M.a = new Float32Array(this.n);
       M.t0 = new Float64Array(this.n).fill(-1); M.dur = new Float32Array(this.n);
       M.x0 = new Float32Array(this.n); M.y0 = new Float32Array(this.n); M.a0 = new Float32Array(this.n);
       for (let i = 0; i < this.n; i++) {
-        const j = where.get(this.key[i]);
-        if (j === undefined || j >= old.mode.length) continue;
+        const j = moved ? moved[i] : where!.get(this.key[i]) ?? -1;
+        if (j < 0 || j >= old.mode.length) continue;
         M.mode[i] = old.mode[j]; M.x[i] = old.x[j]; M.y[i] = old.y[j]; M.a[i] = old.a[j];
         M.t0[i] = old.t0[j]; M.dur[i] = old.dur[j]; M.x0[i] = old.x0[j]; M.y0[i] = old.y0[j]; M.a0[i] = old.a0[j];
       }
@@ -2614,4 +2870,70 @@ function pieceAtXY(p: Piece, s: number): { x: number; y: number } {
   const o = { x: 0, y: 0, h: 0, a: 0 };
   pieceAt(p, s, o);
   return o;
+}
+
+/** How many cars household h of a building has. */
+function carsOf(b: SimBuilding, h: number): number {
+  // Houses have a car or two each. In an apartment block some households have none: they walk, or take the bus.
+  const roll = hashInt(b.id * 7 + h) % 10;
+  // Terraces come between: one car, mostly.
+  return b.cars !== undefined ? (roll < b.cars * 10 ? 1 : 0) : b.kind === 'apartments' || b.kind === 'walkup' ? (roll < APARTMENT_CARS ? 1 : 0) : b.kind === 'rowhouse' ? (roll < 7 ? 1 : 0) : 1 + (roll < 3 ? 1 : 0);
+}
+
+/** How a new list of buildings lines up with the one the simulation had. */
+interface BuildingMatch {
+  /** Each building's place in the old list (-1: new), and each old building's place in the new one (-1: gone). */
+  from: Int32Array;
+  to: Int32Array;
+  /** Per building, whether it is there with the same residents and spaces as before. */
+  kept: Uint8Array;
+  /** Every building where it was and as it was. */
+  inPlace: boolean;
+  /** An old building has gone, or has a different place in the list (only new ones at the end: false). */
+  moved: boolean;
+}
+
+function matchBuildings(prev: SimBuilding[], B: SimBuilding[]): BuildingMatch {
+  const from = new Int32Array(B.length).fill(-1), to = new Int32Array(prev.length).fill(-1), kept = new Uint8Array(B.length);
+  let index: Map<number, number> | null = null;
+  let inPlace = B.length === prev.length, moved = false;
+  for (let b = 0; b < B.length; b++) {
+    // (nearly always where it was: looked up only otherwise)
+    let o: number | undefined = b;
+    if (b >= prev.length || prev[b].id !== B[b].id) {
+      if (!index) { index = new Map(); for (let k = 0; k < prev.length; k++) index.set(prev[k].id, k); }
+      o = index.get(B[b].id);
+    }
+    if (o === undefined) { inPlace = false; continue; }
+    from[b] = o;
+    to[o] = b;
+    const a = prev[o], c = B[b];
+    if (a.households === c.households && a.cars === c.cars && a.kind === c.kind && sameSpaces(a.spaces, c.spaces)) kept[b] = 1;
+    if (o !== b) moved = true;
+    if (o !== b || !kept[b]) inPlace = false;
+  }
+  for (let k = 0; k < prev.length && !moved; k++) if (to[k] < 0) moved = true;
+  return { from, to, kept, inPlace, moved };
+}
+
+function sameSpaces(a: SimBuilding['spaces'], b: SimBuilding['spaces']): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let k = 0; k < a.length; k++) if (a[k].x !== b[k].x || a[k].y !== b[k].y || a[k].a !== b[k].a || a[k].truck !== b[k].truck || !a[k].hidden !== !b[k].hidden) return false;
+  return true;
+}
+
+function sameAccess(a: SimBuilding['access'], b: SimBuilding['access']): boolean {
+  return a === b || (!!a && !!b && a.seg === b.seg && a.side === b.side && a.x === b.x && a.y === b.y);
+}
+
+/** The same lines running as before, with the same stops in the same places? (Their vehicles and riders can carry on.) */
+function sameLines(a: Line[], b: Line[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let k = 0; k < a.length; k++) {
+    const p = a[k], q = b[k];
+    if (p.id !== q.id || p.buses !== q.buses || p.tram !== q.tram || p.metro !== q.metro || p.stops.length !== q.stops.length) return false;
+    for (let s = 0; s < p.stops.length; s++) if (p.stops[s].x !== q.stops[s].x || p.stops[s].y !== q.stops[s].y) return false;
+  }
+  return true;
 }

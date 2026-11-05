@@ -333,7 +333,7 @@ export function createWorldHost(o: HostOptions) {
   let headRefs: HeadRefs = [];
   /** A number for every vehicle that stays the same for as long as the server runs. */
   const ids = new Map<string, number>();
-  let vehicleIds = new Int32Array(0);
+  let vehicleIds = new Int32Array(0), vehicleKeys: readonly string[] = [];
 
   /** Buildings by chunk (see interest.ts), kept up to date as the world changes. */
   const byChunk = new Map<number, Set<number>>(), chunkOfBuilding = new Map<number, number>();
@@ -423,7 +423,11 @@ export function createWorldHost(o: HostOptions) {
     const j = junctionInfo(sim);
     headRefs = j.refs;
     junctions = { nodes: [...j.info.nodes], control: [...j.info.control], heads: [...j.info.heads] };
-    vehicleIds = Int32Array.from(sim.keys, (k) => ids.get(k) ?? ids.set(k, ids.size + 1).get(k)!);
+    // (the same list of vehicles as last time, unless the buildings or the lines changed)
+    if (sim.keys !== vehicleKeys) {
+      vehicleKeys = sim.keys;
+      vehicleIds = Int32Array.from(sim.keys, (k) => ids.get(k) ?? ids.set(k, ids.size + 1).get(k)!);
+    }
     const snap = world.net.snapshot(), next = indexSnapshot(snap), d = netDelta(netIndex, snap, next);
     if (d.nodes.length || d.segs.length || d.nodesGone.length || d.segsGone.length) {
       netRev++;
@@ -567,8 +571,8 @@ export function createWorldHost(o: HostOptions) {
     if (t0 - tickTime.at > 10_000) { tickTime.maxMs = tickTime.worst; tickTime.worst = 0; tickTime.at = t0; }
   }
   /**
-   * Rebuilding the simulation after an edit costs in proportion to the whole world (the lane graph and the
-   * drivers: half a second on a busy New York map). So edits are gathered up: after a rebuild that took
+   * Rebuilding the simulation after an edit costs tens of milliseconds on a busy New York map (see TrafficSim.rebuildDrivers),
+   * and more where an edit breaks many routes. So edits are gathered up: after a rebuild that took
    * t ms, the next waits 4t (at most three seconds), and however many players built meanwhile, one
    * rebuild takes them all. On a small world that is no wait at all.
    */
