@@ -190,7 +190,7 @@ src/
                        world.ts (the editing API), buildings (every kind, its layouts, and the
                        predicates that say what a kind is), zoning, growth, economy,
                        living (pollution, desirability, income, utilities), plots (land, influence
-                       and each player's money), treasury (who earns and pays what online),
+                       and each player's money), treasury (who earns and pays what, under plot rules),
                        goals (town tiers and residents' requests), interchange, water (and
                        terraforming), outside (the ways off the map: sea lanes, the main line, air corridors, as data),
                        save (with migrations), undo, career, and the starting maps

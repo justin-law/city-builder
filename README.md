@@ -4,13 +4,13 @@ A browser city builder about car-centric sprawl, where every car is a real
 driver going from one parking space to another, and "just one more lane"
 always fixes traffic. For a while.
 
-It plays alone (a sandbox city, a career, a blank map) or online, where
-everyone who joins builds their own town on a plot of one shared world around
-the same downtown: the 10 km region, or New York, 40 km a side (the harbour,
-the five boroughs, the Jersey side and the Sound, with Midtown as downtown).
+Online it is one shared world: one map built by everyone, never reset, with no
+land to own and no money ([SHARED WORLD](docs/SHARED_WORLD.md)). Playing alone
+with every tool (a sandbox city, a career, a blank map, the Region with its
+plots, tiers and money) is Advanced mode, at `/advanced`.
 
 Design docs: [DESIGN](docs/DESIGN.md) · [ARCHITECTURE](docs/ARCHITECTURE.md) ·
-[TRAFFIC](docs/TRAFFIC.md) · [ART STYLE](docs/ART_STYLE.md) · [ONLINE](docs/ONLINE.md)
+[TRAFFIC](docs/TRAFFIC.md) · [ART STYLE](docs/ART_STYLE.md) · [ONLINE](docs/ONLINE.md) · [SHARED WORLD](docs/SHARED_WORLD.md)
 
 What's next: [ROADMAP](docs/ROADMAP.md) · Known problems: [BUGS](docs/BUGS.md)
 
@@ -26,6 +26,8 @@ npm run compare  # Sprawlville and Model City side by side, after a game day eac
 Online play, the server and deploying it: [docs/ONLINE.md](docs/ONLINE.md).
 
 ## Controls
+
+These are Advanced mode's; the shared world's screen is described in [docs/SHARED_WORLD.md](docs/SHARED_WORLD.md).
 
 | Action | Input |
 |---|---|
@@ -48,17 +50,17 @@ Online play, the server and deploying it: [docs/ONLINE.md](docs/ONLINE.md).
 | Interchange | Pick Diamond, Parclo, Cloverleaf, Trumpet or Stack; click where a highway crosses a road (X flips, `[` `]` resize) |
 | Custom ramps | Ramp tool: click on (or near) a highway, then the road. Ramps leave and join in the direction of traffic, on the right carriageway, with arrows in the preview |
 | Check an interchange | Inspect a highway or ramp, then "Check interchange here": which movements work and which are missing |
-| Plots (The Region and online) | Plots tool: click a plot to claim it. You can only build on land you hold; what may be zoned depends on the distance from downtown |
-| Utilities (The Region and online) | Power station, Water works, Landfill: pick one, click near a road on your land |
+| Plots (The Region) | Plots tool: click a plot to claim it. You can only build on land you hold; what may be zoned depends on the distance from downtown |
+| Utilities (The Region) | Power station, Water works, Landfill: pick one, click near a road on your land |
 | Supply chain | Build, Industry: a Mine or Logging camp (farms grow on farmland) sends raw materials by truck to the factories; factories send goods to the warehouses; warehouse trucks stock the shops. Shops with bare shelves turn customers away and pay no sales tax. Inspect any of them for its stock |
 | Ports, rail yards, airports | Build, Terminals. A Cargo port goes on a road along a shore ships can reach from the sea; ships take away what trucks bring and bring in what the town lacks. A Freight rail yard trades along a Railway (Transit, Railway: a subway line above ground) with a station within 400 m of it: off the map if a station is near the edge, else with the other yards on the line. People drive to all three to go away for the day |
-| Menu | Save (autosaves daily), load, export/import a save file, unlimited money, or start a new game: Sandbox (Sprawlville), Career: Master Builder (Old Harbor), The Region, New York, or a blank map. Play online is on the start screen |
+| Menu | Save (autosaves daily), load, export/import a save file, unlimited money, or start a new game: Sandbox (Sprawlville), Career: Master Builder (Old Harbor), The Region, New York, or a blank map. The shared world is the front page, `/` |
 | Budget | Click the treasury for the daily ledger; corporate offers appear on the left |
 | Bus route | Bus route tool: click stops along roads, then the first stop again; inspect a stop to add buses |
 | Junction control | Junctions tools (lights, priority, all-way stop, roundabout), or Inspect a junction |
-| Map views | Views lists them; V steps through: traffic, whose traffic, pollution, whose smog, zones. The two "whose" views colour roads and bad air by the town they come from (plots only; whose traffic is online only) |
+| Map views | Views lists them; V steps through: traffic, whose traffic, pollution, whose smog, zones. The two "whose" views colour roads and bad air by the town they come from (plots only; whose traffic doesn't work in the solo Region) |
 | Terraform | Terrain: Fill land or Dig water, then click or drag; `[` `]` change the brush |
-| Goals (The Region and online) | The card on the left: your town's tier, what the next one needs, and what the residents are asking for |
+| Goals (The Region) | The card on the left: your town's tier, what the next one needs, and what the residents are asking for |
 | Touchscreen | Drag to move, pinch to zoom. With a tool in hand, the Build / Move switch (by the camera buttons) decides what one finger does: Build uses the tool (tap, or press, slide to see the preview and price, and lift; zones and terrain paint as you slide); Move drags the map while the tool aims at the crosshair in the middle, and Place builds there. Two fingers always move and zoom. Every keyboard option has a button in the tool tray |
 | Map of the region | Bottom right (the map button on a phone): click to go there |
 | Pause | Space |
@@ -114,8 +116,8 @@ Online play, the server and deploying it: [docs/ONLINE.md](docs/ONLINE.md).
 - Living conditions: pollution carried by the wind, a desirability score for
   every home, three income bands that pay different taxes, and power, water
   and waste plants the region has to keep up with.
-- Online: one server simulates one persistent region; players join by name,
-  each on their own plots, and see each other's towns and traffic.
+- Online: one server simulates one persistent world, which everyone builds
+  together: the shared world, with no plots or money.
 - A soft low-poly look with ground shadows, and an interface in the same
   colours.
 - Simulation in a Web Worker (or on the server); cars drawn in one instanced

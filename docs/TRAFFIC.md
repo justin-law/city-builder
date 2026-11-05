@@ -247,7 +247,6 @@ distance) and a daily schedule:
 - Destinations for errands are chosen by a **gravity model** over travel
   time: `P(dest) ∝ attractiveness · exp(−β · time)`.
 - Fuel: cars burn fuel with distance; a low tank adds a gas station stop.
-  (Planned.)
 
 ## 6b. Walking, and households without a car
 

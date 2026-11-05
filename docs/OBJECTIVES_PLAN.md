@@ -1,6 +1,6 @@
 # Game objectives: plan for review
 
-Status: **draft for discussion. Nothing here is built, and no gameplay has changed.**
+Status: **a record.** The plot game below was built and now lives on only in Advanced mode's solo Region; online became the shared world (`docs/SHARED_WORLD.md`), and upzoning petitions are dropped.
 
 ## Where this is heading (latest steer)
 

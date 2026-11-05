@@ -37,7 +37,7 @@ The first prints the place asked for, the cell's middle and how far apart they a
 
 ## One function of the place
 
-Cities sit edge to edge on the grid and building across cells is planned, so nothing depends on which cell asks:
+Cities sit edge to edge on the grid (the live world now uses plane cells, `plane: true`: `docs/SEAMLESS.md`), so nothing depends on which cell asks:
 
 - **Cells**: `src/world/grid.ts`, a byte-for-byte copy of the shard host's. A place snaps to `nearestCell`, which may be
   far from the real city (San Francisco's middle is 33 km off): it isn't moved back.

@@ -32,8 +32,10 @@ Each milestone ends with something playable and measurable.
 | **V25** ✅ | Built-up streets; whose traffic, whose smog | Storefronts and walk-ups in any width; growth and the downtown generator fill the gaps standard lots leave; map views that colour roads and bad air by the town they come from |
 | **V26** ✅ | Cars that park | Vehicles are drawn driving into and out of parking spaces and through drive-throughs, instead of jumping |
 
-**Status:** V0–V26 are done. The game's direction is now multiplayer first
-(a persistent shared region), with single-player as a sandbox and tutorial.
+**Status:** V0–V26 are done. Online is now the shared world (`docs/SHARED_WORLD.md`):
+one world built by everyone, with no plots or money, and energy off unless
+`ENERGY=on`. Single player is Advanced mode (`/advanced`), where the solo Region
+keeps plots, tiers, money and influence.
 What comes next is below; known bugs are in `docs/BUGS.md`; how online play
 works and what it lacks is in `docs/ONLINE.md`.
 
@@ -43,36 +45,28 @@ In the order I would build them. Nothing here is started unless it says so.
 
 | # | Milestone | Contents | Why it is next |
 |---|---|---|---|
-| **M4** | Playing together | Shared utilities by contract between players; cross-border effects made visible (whose traffic, whose pollution); a regional council for shared projects | The cooperation and rivalry the mode is for |
-| **M5** | Upzoning petitions | Raise a plot's zoning class by petition: costs influence, nearby residents vote, takes days (design agreed in outline) | Deferred on request |
-| **M7** | Open to strangers | Chat, moderation, rate limits, name rules, abandoned-plot policy, backups of the save file | Today it is safe among friends only |
-| **M8** | Scale | Rebuild only the part of the lane graph an edit touches; send parked cars once instead of every tick; world updates as differences; several simulation threads | A full 10 km region will outgrow one whole-graph rebuild and one core |
+| **M7** | Open to strangers | Chat, and rate limits beyond sign-in and the terrain and planting brushes | Moderation, name rules and backups are in; these are what is left |
+| **M8** | Scale | Rebuild only the part of the lane graph an edit touches; several simulation threads for one city | A busy city will outgrow one whole-graph rebuild and one core |
 
 ## Backlog (not scheduled)
 
 Left over from goals, terraforming and the new interface:
 
-- Tier unlocks beyond money and influence (a civic building, a zoning allowance): a natural home for upzoning (M5).
+- Tier unlocks beyond money and influence (a civic building, a zoning allowance).
 - More kinds of request (parks, schools, commute time), which need new buildings or figures first.
 - Goals balance: the tier thresholds and rewards are first guesses.
-- Terraforming: raising and lowering land (hills), not just land against water; beaches and trees growing back on filled land.
+- Terraforming: beaches and trees growing back by themselves on filled land (planting by brush is in).
 - The interface on a real phone: it was laid out and tested in an emulated 390 px window, not on a device.
-- Lock the admin page by default before the server is opened to strangers (M7).
 
 Left over from accounts, money and the online tools:
 
-- Password reset (needs e-mail, or an admin command); changing a name or password.
-- Balance of the online economy: taxes run 40 times the single-player rate
-  (`MONEY.pace`), a newcomer starts with $2M, buses are dear next to a young
-  town's income. All first guesses, untested with real players.
-- A player in debt online just can't build; nothing else happens.
-- Undo online does not cover claims, bulldozed roads, roundabouts or interchanges.
-- Per-route ridership and parking figures in the online inspector.
+- Changing a name or password.
+- Undo online does not cover bulldozed roads, roundabouts or interchanges.
 
-- Tuning by play: influence earned and plot prices; desirability weights and
+- Tuning by play: desirability weights and
   income thresholds; utility capacities and costs; households per warehouse
   and factory; truck runs per day; how fast zoned land fills online.
-- Single-player: a tutorial; the smaller "start from a small town" idea;
+- Single-player: the smaller "start from a small town" idea;
   zoning phases 2 and 3 (`docs/ZONING_PLAN.md`).
 - Industry with consequences beyond jobs (approval, budget).
 - Articulated trucks; freight to shops other than MegaMart.
@@ -93,9 +87,7 @@ Left over from accounts, money and the online tools:
   interchange plan that doesn't depend on an existing crossing (it lays its
   own short lengths of highway and cross road); stubs the road tool
   recognises as ends to continue from, for both carriageways at once;
-  rotation and size while placing; the land rules for something that may sit
-  across several plots; and the price shown before anything connects to it.
-- A generated map (river, lakes, coast from a seed) instead of the fixed one.
+  rotation and size while placing; and the price shown before anything connects to it.
 - Street parking, parking minimums, bus route paths drawn along roads,
   transit cuts in the career.
 - Shadows cast onto other buildings.
@@ -112,8 +104,8 @@ Left over from town figures and boundaries (docs/SEAMLESS.md, "Towns"):
 
 ## To do from recent plans
 
-What the plans of late October and early November have left to build, checked against the code on 2026-11-02
-(`origin/main` a8940ab, and the `global-map` and `globe-view` branches). Nothing here is started unless it says so.
+What the plans of late October and early November have left to build, checked against the code on 2026-11-02, with
+finished and plot-era items taken out on 2026-11-05 (main 3e6686f). Nothing here is started unless it says so.
 The plans marked "doc" are private Claude Docs on claude.ai, not files in this repo.
 
 ### Directions
@@ -124,21 +116,13 @@ The plans marked "doc" are private Claude Docs on claude.ai, not files in this r
 ### Global map
 
 Plan: [Global shared world map](https://claude.ai/artifact/PgZfi6ykKz9j2EUUgBrCsX) (doc), with its
-[review](https://claude.ai/artifact/Nf8KxZQb5UD2pztQGDA8id) (doc), whose five-step proof of concept this follows.
+[review](https://claude.ai/artifact/Nf8KxZQb5UD2pztQGDA8id) (doc). Its five-step proof of concept is done, and the
+seamless world (`docs/SEAMLESS.md`) has replaced founding a city on the globe: the first edit in a cell builds it.
 
-- **Started, not on main:** finish the globe (step 3). `globe-view` holds a work-in-progress commit (392525d); the
-  sphere, city dots, fly-to and the cut to a city still need finishing and merging.
-- **Done but not on main:** merge the data-driven map (step 1, 916143c and d547308 on `global-map`). Check that the
-  one-off migrations do nothing on a generated map: `rebuildDowntown` is limited to the region, but
-  `restoreFirstManhattan` and `addMissingServices` run on every start.
-- Shard registry and front process (step 2): `shards.json`, one worker per shard, the front process owning accounts,
-  bans and sockets, every worker saving before a deploy stops it. Check Railway's memory limit first.
-- `/@lat,lon,zoom` links, and zooming out past the map edge to reach the globe (part of step 3).
-- Found a city anywhere (step 4): a button on the globe, an overlap and spacing check, a default city size, water from
-  a coarse coastline dataset (Natural Earth).
-- Move New York to its real place at 1:1 (step 5, last): an offline job over the save file, with a backup.
-- Later, after the proof of concept: elevation data, pre-generated terrain, parking idle cities, panning and edits
-  across borders, tiles on a CDN, Postgres, a real directory.
+- Check Railway's memory limit against the figures in `docs/ONLINE.md` (a city the size of New York is about 550 MB while
+  it runs).
+- Later: elevation data (hills are behind `--hills`: `docs/TERRAIN_GEN.md`), pre-generated terrain, tiles on a CDN,
+  Postgres, a real directory.
 
 ### Desktop banner ads
 
@@ -191,15 +175,15 @@ busiest-hour figure (a8aa51b), transfers (a8940ab).
 - Find out why five of Manhattan's lines carry nobody.
 - Profile the rebuild and the slowdown at high line counts (`makeLine` is the likely cause), and add a world-wide limit,
   ideally on vehicles: 120 added lines did not finish a test run, and nothing limits the world's total.
-- Decide whether a trip with a change should pay both line owners in the shared world; the town's own books charge one fare.
 
 ### Online build costs
 
-Plan: [Online build costs](https://claude.ai/artifact/B3Ux95aczatmbj7gfHJZt7) (doc). Energy is off for now, so this
-needs `ENERGY=on`.
+Plan: [Online build costs](https://claude.ai/artifact/B3Ux95aczatmbj7gfHJZt7) (doc). Energy is off unless `ENERGY=on`, so all of this
+depends on turning it on.
 
 - Price zoning in energy, based on how many people a zone adds and how much road and transit capacity is left nearby.
-- Towers stay allowed everywhere, but are cheap only near subways and good avenues.
+- Tower zones exist (2f86cab), but their price doesn't: towers stay allowed everywhere, and are cheap only near subways and
+  good avenues.
 - Phase 2: give each city food and green-space needs, so farms and parks are worth building.
 
 ### Phones
@@ -214,7 +198,6 @@ Advanced mode, and was found by reading the code, not by playing it again on a p
 - Advanced mode: inspect card as a bottom sheet beside what you picked; buildings first in the Build tray; the dock
   fitting one screen (five tools plus More).
 - Say "tap" instead of "click" on touch screens (`src/input/tools.ts`: the junction hints and errors).
-- Tutorial as a one-line strip on phones, with the camera framing each step's target.
 - Keep the blocked ghost readable over red coverage maps: an outline with hatching, a small legend chip.
 - Preview then confirm for tools you tap, a two-part Pan / Draw switch, and a loupe above the finger when drawing roads.
 - An undo message after each build, and a second tap to confirm costly builds.
@@ -241,11 +224,10 @@ Advanced mode; the shared world has no money.
 - Make induced demand visible ("trips on this corridor +18% since you added a lane").
 - Tie the Transit champion badge to riders (`src/world/achievements.ts`: it is awarded for running three routes).
 - Make the jam advisor name the jammed street and fly to it (check first: `src/ui/advisor.ts` may already do part).
-- Sign-in: the address check takes the first `x-forwarded-for` entry, which a client can set (`server/main.ts`); hash
+- Sign-in: the address check takes the first `x-forwarded-for` entry, which a client can set (`server/front.ts`); hash
   passwords off the main thread (`scryptSync` in `server/accounts.ts`).
 - Check whether undo still fails once a road is zoned ("That road has been changed since", `src/online/commands.ts`).
-- Server CPU: sample about 40 sites in the growth lot search and cache "no lot"; despawn cars stuck for an hour. (Rebuilds
-  after an edit are in M8.)
+- Server CPU: despawn cars stuck for an hour. (Rebuilds after an edit are in M8.)
 - Browser: precompile the day and night shaders; cache a built Manhattan in IndexedDB; smaller saves (round coordinates,
   store hidden parking spaces as a count); move the hourly rounds to the worker.
 - Advanced mode tablets and phones: the top bar running off between 820 and 907 px, the notch at the top and sides, window
@@ -259,10 +241,9 @@ Plan: [One World](https://claude.ai/artifact/9nLQFx66Y9Wg51Sue6kUai) (doc, Oct 2
 `docs/SHARED_WORLD.md` and the Directions item above don't already list.
 
 - Sign-in with Google, Apple, Discord or email.
-- New or low-trust accounts build only near where they started, with a smaller bar.
+- New or low-trust accounts build only near where they started.
 - Map layers for age (old places glow gold) and recent changes, and an activity glow at the far zoom that flies you there.
 - Place pins with short, filtered notes, in place of free-text chat.
-- Add land to the world in steps as the player count rises.
 
 ### Older plans, not audited
 

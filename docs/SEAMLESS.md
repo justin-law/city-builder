@@ -1,7 +1,7 @@
 # One world, no cities
 
 The world is one surface: zoom from a street to the globe, pan anywhere, build where you stop, and cross from one square of the map
-to the next with no city list and no reload. This is a first proof, run locally. Nothing here is deployed. Pictures of it working
+to the next with no city list and no reload. It is live on main (since a337231, 2026-11-04). Pictures of it working
 are in `docs/seamless/`.
 
 ## The pieces

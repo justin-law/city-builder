@@ -12,13 +12,12 @@ Working title: **One More Lane**.
 
 > **Where this document stands.** This is the original vision, written before
 > the game existed. Most of it is built; some has changed. The biggest change
-> is direction: the game is now multiplayer first, a persistent shared region
-> where each player builds a suburb around one downtown, with the
-> single-player modes as sandbox and tutorial. For what exists and what is
+> is direction: online is now one shared world built by everyone
+> (`docs/SHARED_WORLD.md`), with single player as Advanced mode. For what exists and what is
 > next, see `docs/ROADMAP.md`; for online play, `docs/ONLINE.md`. Things this
 > document calls "later" that now exist: interchange templates, buses, freight
-> trucks, zoning (the city, not the player, places most buildings), and
-> multiplayer. Eras, advisors, rail and parking policy are still unbuilt.
+> trucks, zoning (the city, not the player, places most buildings), an
+> advisor, rail, and multiplayer. Eras and parking policy are still unbuilt.
 
 ---
 

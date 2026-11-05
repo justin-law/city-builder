@@ -5,37 +5,14 @@ does not do yet is in `docs/ONLINE.md`.
 
 ## Online
 
-- **The admin page is open to anyone who finds it** (`/cityhall`, linked from
-  the version number on the main menu). It can reset passwords, delete
-  accounts, change treasuries and restore backups. That is as asked, for a
-  server among friends; set `ADMIN_KEY` in the server's environment to lock
-  it. It must be locked before strangers are let in.
-- **Restoring a backup relies on the host restarting the server** (Railway
-  does). Run by hand, the server just stops and has to be started again.
 - **Backups live on the same volume as the save.** They guard against a bad
   deploy or a bad edit, not against losing the volume.
-- **Each terraforming stroke online is one command per disc**, and a dragged
-  stroke can send dozens. There is no rate limit.
-
-- **A browser player can be taken over by whoever asks first.** Players from
-  before accounts are ids that every client can see; creating an account with
-  that id (which the game does from the browser that holds it) takes its land.
-  Once taken it can't be taken again. Fine among friends.
-- **No password reset.** Whoever runs the server can delete the account's
-  entry in `accounts.json`; the land stays under the old id.
-- **The sign-in throttle trusts the forwarded address**, so it can be dodged.
-- **The online economy is unbalanced by design guess**: see the backlog in
-  `docs/ROADMAP.md`. A two-bus route costs more to run than a street of
-  houses pays.
-- **Treasuries can go negative** while online if running costs exceed taxes;
-  the only consequence is that nothing can be built.
-- **Everyone's treasury is sent to every client** with the plot data.
+- **The sign-in throttle trusts the forwarded address** (the first
+  `x-forwarded-for` entry, in `server/front.ts`), so it can be dodged.
 - **Vehicles vanish when zoomed out.** They are only sent when the view is
   narrower than 4.5 km, and at most 4,000 moving ones at once.
 - **A car waiting at a red light counts as standing**, so it is re-sent each
   time it stops (ten bytes). Harmless; noted because it looks odd in a trace.
-- **The whole road network is sent whenever any road, zone or junction
-  changes** (not for buildings any more). Fine at this size. Fix: differences.
 - **Vehicle updates are still ten a second.** Five, with the browser smoothing
   between them, would halve what is left of the bandwidth.
 - **Every road edit pauses traffic briefly** while the lane graph is rebuilt
@@ -43,14 +20,15 @@ does not do yet is in `docs/ONLINE.md`.
 - **Undo online is kept in memory**: a server restart forgets what could be
   undone. It refuses when the road has been cut by a later one.
 - **An undone road leaves the junction points** it cut into the roads it met.
-- **Nothing reclaims the plots of a player who never returns.**
 
 ## Plots and the region
 
-- **A saved region gets the current downtown once, automatically**, when the
-  server starts (roads and buildings inside the grid are replaced; nothing
-  else). It is skipped, with a line in the log, if a player holds a plot
-  inside downtown.
+Plots run in Advanced mode's solo Region (and online only with `WORLD_RULES=plots`).
+
+- **A saved game on the `region` map gets the current downtown once,
+  automatically**, when it is loaded (roads and buildings inside the grid are
+  replaced; nothing else). It is skipped if a player holds a plot inside
+  downtown or placed a building there by hand.
 - **Only two kinds of building come in any size** (storefronts and walk-up
   apartments, 10 to 40 m wide), and only the downtown generator builds them
   to fit a gap. Growth on zoned land still places them at their standard
@@ -70,8 +48,6 @@ does not do yet is in `docs/ONLINE.md`.
   in the single-player Region, whoever holds the land.
 - **Other players' plots are empty in the single-player Region**: there is
   nobody else there.
-- **Streets developers laid on plots before this was stopped are still
-  there** in older online worlds. Their owner can bulldoze them.
 - **A player's own road across two of their plots is one piece**, zoned as
   one; only roads that cross a border are cut there when the region is built
   or loaded, not roads built later.
@@ -109,8 +85,8 @@ does not do yet is in `docs/ONLINE.md`.
 
 ## Interface
 
-- **Whose traffic is online only.** The server knows where each car lives;
-  the single-player worker doesn't report it.
+- **Whose traffic doesn't work in the solo Region.** The server knows where
+  each car lives; the single-player worker doesn't report it.
 - **Whose smog blames the land a source stands on**, and for a highway
   whoever's cars are on it. Ordinary roads make no pollution in this model, so
   a town's commuters only show in the smog view where they use a highway.
@@ -129,7 +105,8 @@ does not do yet is in `docs/ONLINE.md`.
   an open tray; close one to see the other.
 - **Requests never expire** and are only checked once a game hour (four real
   minutes), so the reward can arrive a little after the deed.
-- **Filled land stays bare**: no trees grow back on it.
+- **Filled land stays bare unless planted**: the brushes can plant it, but
+  nothing grows back on its own.
 
 - **The road-drawing preview and the traffic overlay keep their old colours**,
   which don't match the Soft Diorama palette.
@@ -155,7 +132,7 @@ simulated commuters. Known limits:
   no lane lines on it.
 - Hand-drawn ramps (the Ramp road type) leave a highway at 10 degrees and
   climb from the first metre; only the tool's ramps stay level until clear.
-- Not checked on a phone, nor online against the live server.
+- Not checked on a phone, nor against the live server.
 
 ## Rendering
 
@@ -181,16 +158,18 @@ simulated commuters. Known limits:
 ## Tunnels
 
 - **Junctions near tunnel portals.** A tunnel skips crossing detection when it's
-  built, but a road drawn across it later goes through `firstCrossing`, which
-  compares heights with `levelAt`. Near a portal, where the tunnel is still
-  shallow, the heights are close enough to make a junction. The tunnel segment is
-  then split, and each half gets its own full dip profile. Fix: never junction
-  with a `tunnel` segment except at its end nodes, or reject roads that cross a
-  portal ramp.
-- **Portals can be placed in water.** Nothing checks that a tunnel's ramps are on
-  dry land, so a portal can open in the river. Fix: in the road tool's draft
-  check, set `draftErr` when `waterDepth` is above about -3 along the first or
-  last `TUNNEL_RAMP` metres of the curve.
+  built, and a ground road's ends no longer join a tunnel (d16ce05), but a road
+  drawn across it later goes through `firstCrossing`, which compares heights with
+  `levelAt`. Near a portal, where the tunnel is still shallow, the heights are close
+  enough to make a junction (at 30 m from the portal, not at 60, in `RoadNetwork` on
+  2026-11-05). The tunnel segment is then split, and each half gets its own dip
+  profile. Fix: never junction with a `tunnel` segment except at its end nodes, or
+  reject roads that cross a portal ramp.
+- **Portals can be placed in water.** Only an end that comes up has a portal now
+  (an open end stays down), but nothing checks that its ramp is on dry land, so a
+  portal can still open in the river. Fix: in the road tool's draft check, set
+  `draftErr` when `waterDepth` is above about -3 along the `TUNNEL_RAMP` metres
+  at that end.
 - **Trees over tunnels are approximate.** `Trees.update` lets woods grow over the
   middle 60% of a tunnel's samples rather than exactly over the bore beyond the
   portals. Fix: use `portalSamples` (as `blocked()` does).
@@ -205,9 +184,6 @@ simulated commuters. Known limits:
   `net.addRoad` directly, bypassing `World.spanWater`, so a ramp over water stays
   flat on the surface. Fix: run `spanWater` on the new ramp segments (or reject
   interchange plans that put ramps in water).
-- **The water map is fixed.** The river, lakes and coast are hard-coded in
-  `src/world/water.ts`, so every new game has the same geography. Fix: generate
-  the river path and lakes from the game seed, and save the seed.
 
 ## Gameplay
 

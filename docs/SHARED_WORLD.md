@@ -27,7 +27,7 @@ Single-player with every tool lives at **/advanced**.
   same Lower and Raise buttons ([ and ]). On the surface it never touches a tunnel; underground it touches nothing else,
   whatever stands above: a tap takes all of the tunnel, both carriageways, and a box takes the parts inside it, cut at
   its edge. One edit, with an undo (`src/online/tunnelClear.ts`, `src/net/tunnelCut.ts`).
-- **Energy, not money.** A bar of 100 points for an account and 50 for a guest, full to start with, one point back a
+- **No money, and energy is off** unless the server sets `ENERGY=on` (nothing costs any, and the bar is hidden; `server/energy.ts`). With it on: a bar of 100 points for an account and 50 for a guest, full to start with, one point back a
   minute (`ENERGY` in `src/online/shared.ts`: the size and the starting amount are set separately).
   A road costs 1 per 100 m, zoning 1, a bus route or tram line 3, a subway or railway 2 a station, Subdivision 3;
   a building by its size (`SHARED_PLACE_COST`): a house,
@@ -62,7 +62,7 @@ Single-player with every tool lives at **/advanced**.
 
 ## The screen (`src/ui/sharedShell.ts`, `src/shared.css`)
 
-A map app: search (a spot as `x, y`, Downtown, businesses and landmarks), the energy bar, a compass (tap: north up),
+A map app: search (a spot as `x, y`, Downtown, businesses and landmarks), the energy bar with `ENERGY=on`, a compass (tap: north up),
 a 2D / 3D button, Layers (the map views), zoom buttons on a desktop, one Build button (its menu: `src/ui/buildMenu.ts`), and a
 place card when you tap something: what it is, who built it and when, the last edits nearby, Share, Bulldoze
 (yours) and Report (anyone else's). A phone gets the card as a bottom sheet.
@@ -101,10 +101,9 @@ environment it needs the key; without one it opens only on the server's own mach
 
 ## Not done yet (from the plan)
 
-- Server-drawn far-zoom map tiles, and an image check of them for hate symbols (the drawing check above stands in).
+- An image check of the far-zoom pictures for hate symbols (the drawing check above stands in).
 - Hiding flagged work from the public map until reviewed.
-- Heritage costs for wrecking, chunks with two levels of traffic, the timelapse, crews, events, naming roads and
-  cities, wardens.
+- Heritage costs for wrecking, chunks with two levels of traffic, the timelapse, crews, events, naming roads, wardens.
 - World resets (parts of the map going back to default, open to anyone): a future feature, see `docs/WORLD_RESETS.md`.
 
 ## To do: review the page routes and menus

@@ -1,7 +1,9 @@
 # New York at 1:1: migration design
 
+Status: **done another way.** The live New York moved onto the plane (`docs/SEAMLESS.md`, `server/planeMigration.ts`); this design and its trial on a copy are kept as a record.
+
 New York is 40 km of map across 50 km of ground (scale 0.8). Every other city is 1:1. This is how New York's save
-would move to 1:1. **Nothing here is implemented, and no save has been changed.** `nyc-scale-before-after.svg` beside
+would move to 1:1. `nyc-scale-before-after.svg` beside
 this file shows the result at the same scale as today.
 
 ## The transform
