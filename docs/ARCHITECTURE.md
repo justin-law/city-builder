@@ -80,7 +80,10 @@ frame at any zoom; 1.3 to 1.9 million triangles including ground shadows and
    (`src/render/chunks.ts`), a mesh each. Every segment and building keeps
    its own cached triangles; a chunk has a signature of what is in it, and
    an edit rebuilds only the chunks whose signature changed. Chunks off
-   screen are not drawn. On a filled region (4,700 buildings, 900 road
+   screen are not drawn, and are not in the scene graph either
+   (`ChunkLayer.cull`, every frame, from the ground the camera sees plus a
+   margin for tall buildings and shadows): three.js looks at every object in
+   the scene every frame, and a built-up city has thousands of chunk meshes. On a filled region (4,700 buildings, 900 road
    segments) an edit takes 10 to 40 ms on the main thread; as one merged
    mesh it took about 800 ms. The traffic and zone overlays are built only
    while they are showing. In the worker, the lane graph is still rebuilt

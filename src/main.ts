@@ -1389,6 +1389,8 @@ function frame(now: number) {
   }
   const far = view.metresPerPixel / detailK > 5; // (lane lines and ground shadows are under a pixel: fewer draws over a big map)
   if (roads.far(far, far || low) || lots.far(far, far || low)) view.invalidate(); // (Low: no ground shadows, but the lane lines stay close up)
+  // (only the chunks over the ground in view are in the scene: three.js looks at every object in it every frame)
+  { const gb = view.groundBounds(); if (roads.cull(gb) || lots.cull(gb)) view.invalidate(); }
   if (LAZY && nearView()) view.invalidate();
   if (roads.pump(4) || lots.pump(4)) view.invalidate();
   trees.cheap = low && !view.streetSpare; // (Low's one-shape trees, unless a phone has shown in the street that it can afford more)

@@ -12,6 +12,13 @@ import * as THREE from 'three';
  * and those left well behind are let go.
  */
 export const CHUNK = 512;
+/** How far past the ground in view a chunk's meshes stay in the scene (see ChunkLayer.cull): the tallest building leaning in. */
+const CULL_MARGIN = CHUNK + 100;
+/** How far from the ground in view a chunk's shadows are still looked at one by one (further, none can reach it). */
+const SHADOW_REACH = 3 * CHUNK;
+
+/** A built chunk: its meshes, and (see `cull`) whether it was last over the view, or near enough for a shadow to reach it. */
+interface Live { sig: number; meshes: THREE.Mesh[]; on?: boolean; near?: boolean }
 
 /** The chunk containing a point (2D, y north). */
 export const chunkOf = (x: number, y: number) => (Math.floor(y / CHUNK) + 512) * 1024 + Math.floor(x / CHUNK) + 512;
@@ -58,7 +65,13 @@ interface Slot {
 /** A set of chunk meshes, one per slot (e.g. road surface, lane markings, tunnel mask) per chunk. */
 export class ChunkLayer {
   readonly group = new THREE.Group();
-  private live = new Map<number, { sig: number; meshes: THREE.Mesh[] }>();
+  private live = new Map<number, Live>();
+  /**
+   * The ground in view (see `cull`), or null: everything built is in the scene. three.js looks at every object in
+   * the scene every frame, culled or not, and a built-up city has a few thousand chunk meshes, most of them off
+   * screen: with a view, only the meshes of the chunks over it (and the shadows that reach it) are in the scene.
+   */
+  private view: Box | null = null;
   /** Drawn from far away? Then the near-only slots and the shadows are left out (a 40 km map holds hundreds of chunks). */
   private isFar = false;
   /** The shadows are left out (from far away, or on Low graphics). */
@@ -87,7 +100,7 @@ export class ChunkLayer {
    * has the same contents at their new places, takes them as they are.
    */
   shift(dx: number, dy: number): void {
-    const di = Math.round(dx / CHUNK), dj = Math.round(dy / CHUNK), by = (k: number) => k - dj * 1024 - di, live = new Map<number, { sig: number; meshes: THREE.Mesh[] }>();
+    const di = Math.round(dx / CHUNK), dj = Math.round(dy / CHUNK), by = (k: number) => k - dj * 1024 - di, live = new Map<number, Live>();
     for (const [k, e] of this.live) {
       live.set(by(k), e);
       for (const m of e.meshes) {
@@ -149,6 +162,46 @@ export class ChunkLayer {
   }
 
   /**
+   * The ground in view (2D, y north): only the meshes of the chunks over it stay in the scene, and the shadows that
+   * reach it (see `view`). Returns whether that changed anything. Call every frame; without a call, everything stays in.
+   */
+  cull(view: Box): boolean {
+    this.view = view;
+    // (a tall building's top leans into view from a chunk whose ground is just outside it: a chunk's worth of margin)
+    this.viewPad = { x0: view.x0 - CULL_MARGIN, x1: view.x1 + CULL_MARGIN, y0: view.y0 - CULL_MARGIN, y1: view.y1 + CULL_MARGIN };
+    const shadowPad = { x0: view.x0 - SHADOW_REACH, x1: view.x1 + SHADOW_REACH, y0: view.y0 - SHADOW_REACH, y1: view.y1 + SHADOW_REACH };
+    let changed = false;
+    for (const [key, e] of this.live) {
+      // One test a chunk, and nothing more for the many that are well away and were last time, or over the view and
+      // were: only the chunks changing state, and those near enough for a shadow to reach in, go mesh by mesh.
+      const on = overlaps(key, this.viewPad), near = !on && overlaps(key, shadowPad);
+      if (on === e.on && !near && e.near === false) continue;
+      e.on = on; e.near = near;
+      for (const m of e.meshes) if (this.attach(m, key)) changed = true;
+    }
+    return changed;
+  }
+  private viewPad: Box | null = null;
+  /** Put a mesh and its shadow twin in or out of the scene as the view asks; true if either moved. */
+  private attach(m: THREE.Mesh, key: number): boolean {
+    const v = this.view, on = !v || overlaps(key, this.viewPad!);
+    let changed = this.put(m, this.group, on);
+    const twin = m.userData.twin as THREE.Mesh | undefined;
+    if (twin) {
+      // (a shadow reaches as far as its sphere says: see fitShadow. Three.js coordinates: z is south.)
+      const s = twin.geometry.boundingSphere!;
+      const shadowOn = on || (s.center.x + s.radius > v!.x0 && s.center.x - s.radius < v!.x1 && -s.center.z + s.radius > v!.y0 && -s.center.z - s.radius < v!.y1);
+      if (this.put(twin, this.slots[m.userData.slot as number].shadow!.group, shadowOn)) changed = true;
+    }
+    return changed;
+  }
+  private put(o: THREE.Object3D, group: THREE.Group, on: boolean): boolean {
+    if (on === (o.parent === group)) return false;
+    if (on) group.add(o); else group.remove(o);
+    return true;
+  }
+
+  /**
    * The level of detail to draw (see ChunkPart.lod): returns whether that changed anything. The stand-ins are built by
    * `pumpLod`; a chunk keeps its full mesh up until its stand-in is ready.
    */
@@ -181,7 +234,7 @@ export class ChunkLayer {
       const part = this.parts.get(key);
       const slot = this.slots.findIndex((s) => s.lod);
       if (!part?.lod || part.sig !== entry.sig || slot < 0) continue;
-      const mesh = this.addMesh(part.lod(this.level), slot);
+      const mesh = this.addMesh(part.lod(this.level), slot, key);
       if (mesh) { mesh.userData.lod = this.level; entry.meshes.push(mesh); this.showLod(entry.meshes); }
       built = true;
       if (performance.now() - t0 > budgetMs) return true;
@@ -266,7 +319,7 @@ export class ChunkLayer {
 
   private build(key: number, part: ChunkPart): void {
     const meshes: THREE.Mesh[] = [];
-    part.build().forEach((geo, k) => { const m = this.addMesh(geo, k); if (m) meshes.push(m); });
+    part.build().forEach((geo, k) => { const m = this.addMesh(geo, k, key); if (m) meshes.push(m); });
     this.live.set(key, { sig: part.sig, meshes });
     if (this.level) { this.lodDone = false; this.showLod(meshes); }
     // With a range (a phone), the pieces it was joined from are not kept as well: they are as big again as the chunk.
@@ -274,7 +327,7 @@ export class ChunkLayer {
   }
 
   /** A mesh (and its shadow twin) for slot `k`, added to the layer; null for an empty geometry. */
-  private addMesh(geo: THREE.BufferGeometry, k: number): THREE.Mesh | null {
+  private addMesh(geo: THREE.BufferGeometry, k: number, key: number): THREE.Mesh | null {
     const slot = this.slots[k];
     if (!slot || !geo.getAttribute('position')?.count) { geo.dispose(); return null; }
     geo.computeBoundingSphere();
@@ -284,7 +337,6 @@ export class ChunkLayer {
     mesh.matrixAutoUpdate = mesh.matrixWorldAutoUpdate = false; // (scenery never moves: three.js need not work out where it is every frame)
     this.show(mesh);
     if (slot.renderOrder !== undefined) mesh.renderOrder = slot.renderOrder;
-    this.group.add(mesh);
     if (slot.shadow) {
       // The twin shares the vertex data but is culled by a wider sphere: a tower's shadow reaches well past its chunk.
       const g2 = new THREE.BufferGeometry();
@@ -296,9 +348,9 @@ export class ChunkLayer {
       this.fitShadow(twin);
       twin.frustumCulled = true;
       twin.matrixAutoUpdate = twin.matrixWorldAutoUpdate = false;
-      slot.shadow.group.add(twin);
       mesh.userData.twin = twin;
     }
+    this.attach(mesh, key); // (into the scene, if its chunk is in view)
     return mesh;
   }
 
