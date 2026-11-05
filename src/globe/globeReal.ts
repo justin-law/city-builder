@@ -24,6 +24,8 @@ export const REAL_GLOBE_FRAG = /* glsl */ `
 const EARTH_R = 6371008, GRID = 12;
 /** Cells with nothing built only matter close up: from further out, the tiles say the same. */
 const SURVEYS_BELOW = 0.12;
+/** How far round the Earth from the middle of the view they are drawn, for the camera's height (radians for each Earth radius up). */
+const SURVEY_REACH = 1.2;
 /** From this high, a city is a few pixels: its strength is turned up by this much at most, so that a big one reads from space. A few roads have nothing to turn up. */
 const BOOST_FROM = 0.05, BOOST_TO = 1, BOOST = 2.2;
 
@@ -87,8 +89,10 @@ export class GlobeReal {
     const lat = (fromSphere(dir).lat * Math.PI) / 180;
     for (const e of this.store.cells()) {
       if (!e.real) continue;
-      const near = e.built || alt < SURVEYS_BELOW, was = this.held.get(e.id);
-      if (!near) { if (was?.mesh) was.mesh.visible = false; continue; }
+      // (what can be seen from here, and no more: there may be a great many cells, and only a few are ever in view)
+      const to = toSphere({ lat: e.cell.lat, lon: e.cell.lon }), facing = to[0] * dir[0] + to[1] * dir[1] + to[2] * dir[2], was = this.held.get(e.id);
+      const near = facing > 0 && (e.built || (alt < SURVEYS_BELOW && Math.acos(Math.min(1, facing)) < alt * SURVEY_REACH + 0.02));
+      if (!near) { if (was) this.drop(was); continue; }
       const pixels = ((e.cell.half * 2) / mppAt) * Math.max(0.3, Math.cos(lat)) * dpr, lod = levelFor(pixels, e.built), g = was ?? this.add(e);
       if (g.e.real !== e.real) { g.e = e; g.lod = -1; }
       if (g.lod !== lod && g.going !== lod) this.fetch(g, lod);
@@ -129,6 +133,16 @@ export class GlobeReal {
     if (this.markMaterial) this.markMaterial.uniforms.uShow.value = THREE.MathUtils.smoothstep(alt, MARK_FROM, MARK_AT);
   }
 
+  private drop(g: Held): void {
+    if (g.mesh) { this.scene.remove(g.mesh); g.mesh.geometry.dispose(); }
+    g.material?.dispose();
+    g.tex?.dispose();
+    this.held.delete(g.e.id);
+  }
+
+  /** How many cells' pictures are held. */
+  get count(): number { return this.held.size; }
+
   private add(e: CellEntry): Held {
     const g: Held = { e, lod: -1, going: -1, mesh: null, tex: null, material: null };
     this.held.set(e.id, g);
@@ -159,10 +173,6 @@ export class GlobeReal {
   dispose(): void {
     if (this.marks) { this.scene.remove(this.marks); this.marks.geometry.dispose(); }
     this.markMaterial?.dispose();
-    for (const g of this.held.values()) {
-      if (g.mesh) { this.scene.remove(g.mesh); g.mesh.geometry.dispose(); }
-      g.material?.dispose();
-      g.tex?.dispose();
-    }
+    for (const g of [...this.held.values()]) this.drop(g);
   }
 }

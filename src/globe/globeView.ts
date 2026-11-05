@@ -144,7 +144,7 @@ export class GlobeView {
   private dots!: THREE.Points;
   world: GlobeTiles | null = null;
   private roads: GlobeRoads | null = null;
-  private real: GlobeReal | null = null;
+  real: GlobeReal | null = null;
 
   constructor(private host: HTMLElement, private o: GlobeOptions) {
     const coarse = COARSE();

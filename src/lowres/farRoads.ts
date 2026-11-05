@@ -9,6 +9,9 @@ const ROAD = new THREE.Color('#4a4e5c'), MOTORWAY = new THREE.Color('#424655');
 /** How wide each class is drawn, in CSS pixels, and how strongly: a street thinner than a pixel is as good as fainter. */
 const WIDTH = [2.4, 1.5, 1], STRENGTH = [1, 0.95, 0.6];
 
+/** How many of them to keep to hand for the map and the globe to share. */
+const KEEP_PICTURES = 24;
+
 /** A cell there is something to show of from far off. `rev`: of its roads, if it has any; `real`: of its picture. */
 export interface CellEntry { id: string; cell: PlaneCell; rev: string; real: string; built: boolean; city: { x: number; y: number; area: number } | null }
 
@@ -46,7 +49,9 @@ export class Overviews {
       this.stats.requests++;
       return createImageBitmap(blob, { colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
     }).catch(() => null);
+    this.pictures.delete(key);
     this.pictures.set(key, { rev, at });
+    if (this.pictures.size > KEEP_PICTURES) this.pictures.delete(this.pictures.keys().next().value as string);
     return at;
   }
 
