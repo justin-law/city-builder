@@ -37,7 +37,7 @@ import { strengthOf } from './brush';
 import { planBuildingFacing } from './buildings';
 import { sizeMult, type SizeId } from './sizes';
 import { wedgeFit } from './infill';
-import { stationSite } from './trams';
+import { mayShuttle, stationSite } from './trams';
 import { KINDS, blocked, handPlacedInWay, isParking, lotCorners, lotGap, lotOf, padBetween, PARKING_REACH, planBuilding, portalSamples, reattach, ROADLESS, siteError, damSiteNear, farmScale, portFill, portRoute, type Building, type BuildingKind } from './buildings';
 import { customOutsideLinks, outsideLinks, setOutsideLinks, type OutsideLink } from './outside';
 
@@ -60,6 +60,11 @@ export interface BusRoute {
   metro?: boolean;
   /** A railway: a metro line above ground on its own track (stations anywhere). Its trains carry freight too. */
   rail?: boolean;
+  /**
+   * A subway line set to Line rather than Loop: its first and last stations are its two ends, and its trains run back
+   * and forth between them (no tunnel from the last back to the first). Missing, as in every save from before: a loop.
+   */
+  shuttle?: boolean;
   /** A railway's legs that run in tunnel (leg k: stop k to the next), not drawn above ground (the full Manhattan's: see nycTransit.ts). */
   under?: number[];
   /** Online: the player who opened it (and pays for it). */
@@ -201,7 +206,7 @@ export class World {
           ...(b.kind === 'seaport' ? { linked: !!portRoute(b) } : {}),
         };
       }), ...gateBuildings(this.net)],
-      routes: this.routes.map((r) => ({ id: r.id, stops: r.stops, buses: r.buses, tram: r.tram, metro: r.metro, ...(r.rail ? { rail: true } : {}) })),
+      routes: this.routes.map((r) => ({ id: r.id, stops: r.stops, buses: r.buses, tram: r.tram, metro: r.metro, ...(r.rail ? { rail: true } : {}), ...(r.shuttle ? { shuttle: true } : {}) })),
       outside: outsideLinks().map((l) => ({ mode: l.mode, x: l.x, y: l.y })),
       netVersion: this.net.version,
     };
@@ -706,10 +711,11 @@ export class World {
 
   // ------------------------------------------------------------ transit
 
-  addRoute(stops: V2[], buses: number, tram = false, metro = false, rail = false): BusRoute {
+  addRoute(stops: V2[], buses: number, tram = false, metro = false, rail = false, shuttle = false): BusRoute {
     const k = this.nextRoute++;
     // (a railway is a metro line above ground: see trams.ts)
     const r: BusRoute = { id: k, name: rail ? `Railway ${k}` : metro ? `Subway ${k}` : tram ? `Tram ${k}` : `Route ${k}`, color: ROUTE_COLORS[(k - 1) % ROUTE_COLORS.length], stops, buses, ...(rail ? { metro: true, rail } : metro ? { metro } : tram ? { tram } : {}) };
+    if (shuttle && mayShuttle(r)) r.shuttle = true;
     this.routes.push(r);
     return r;
   }
@@ -730,8 +736,12 @@ export class World {
       if (!hit) return `${r.tram ? 'Tram' : 'Bus'} stops go on streets, avenues and stroads`;
       if (r.stops.length >= 24) return 'A route can have 24 stops at most.';
       if (r.stops.some((s) => dist(s, hit.pt) < (r.metro ? 150 : 20))) return r.metro ? 'There is already a station of this line here.' : 'There is already a stop of this route here.';
+      // (a Line has no leg from its last station back to its first: a new station goes between two, or beyond either end)
+      const n = r.stops.length, legs = r.shuttle ? n - 1 : n;
       let best = 0, bd = Infinity;
-      r.stops.forEach((a, k) => { const b = r.stops[(k + 1) % r.stops.length], d = dist(a, hit.pt) + dist(hit.pt, b) - dist(a, b); if (d < bd) { bd = d; best = k; } });
+      for (let k = 0; k < legs; k++) { const a = r.stops[k], b = r.stops[(k + 1) % n], d = dist(a, hit.pt) + dist(hit.pt, b) - dist(a, b); if (d < bd) { bd = d; best = k; } }
+      if (r.shuttle && dist(hit.pt, r.stops[0]) < bd) { r.stops = [hit.pt, ...r.stops]; return null; }
+      if (r.shuttle && dist(r.stops[n - 1], hit.pt) < bd) { r.stops = [...r.stops, hit.pt]; return null; }
       r.stops = [...r.stops.slice(0, best + 1), hit.pt, ...r.stops.slice(best + 1)];
       return null;
     }
@@ -739,6 +749,14 @@ export class World {
     if (dist(r.stops[k], p) > 25) return `Click one of ${r.name}'s stops to remove it`;
     if (r.stops.length <= 2) return 'A route needs two stops. Discontinue it instead.';
     r.stops = r.stops.filter((_, i) => i !== k);
+    return null;
+  }
+
+  /** Set a subway line to Line (two end stations, trains back and forth) or back to Loop. Returns why not, or null. */
+  setShuttle(r: BusRoute, on: boolean): string | null {
+    if (!mayShuttle(r)) return 'Only a subway line can run as a Line with two ends.';
+    if (!!r.shuttle === on) return `${r.name} is a ${on ? 'Line' : 'Loop'} already.`;
+    if (on) r.shuttle = true; else delete r.shuttle;
     return null;
   }
 

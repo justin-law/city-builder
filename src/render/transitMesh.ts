@@ -5,7 +5,7 @@ import { bez, cubicLength, tangent, type V2 } from '../net/geometry';
 import type { RoadNetwork, RSeg } from '../net/network';
 import { toonMaterial } from './toon';
 import type { BusRoute } from '../world/world';
-import { stationSite, tramPath, transitRoad } from '../world/trams';
+import { lineTrack, stationSite, tramPath, transitRoad } from '../world/trams';
 import { railHeight } from './freight';
 
 /** The corners of a shelter's pad and flag pole, along the road and away from it (see buildTransit's local frame). */
@@ -111,8 +111,8 @@ function subway(r: BusRoute, net: RoadNetwork): THREE.Group {
     entrance(m, stationSite(net, at) ?? at, color);
   }
   g.add(new THREE.Mesh(m.build(), toonMaterial()));
-  const pts = r.stops.map((s) => new THREE.Vector3(s.x, 0.5, -s.y));
-  pts.push(pts[0].clone());
+  // (a Line ends at its last station: no tunnel back to the first)
+  const pts = lineTrack(r.stops, r.shuttle).map((s) => new THREE.Vector3(s.x, 0.5, -s.y));
   const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineDashedMaterial({ color: r.color, dashSize: 14, gapSize: 10, transparent: true, opacity: 0.55 }));
   line.computeLineDistances();
   g.add(line);

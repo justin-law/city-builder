@@ -10,7 +10,7 @@ import { planConnection } from '../world/autoInterchange';
 import { MAX_LEVEL } from '../config';
 import { INFLUENCE, PLOT_CLASSES, SHARED_ROAD_LOCKED } from '../world/plots';
 import { perRealHour } from '../world/treasury';
-import { MODES, modeOf, openLine, stationSite, transitRoad, vehiclePerDay, vehiclePrice, vehicleWord } from '../world/trams';
+import { loopBackCost, MODES, modeOf, openLine, stationSite, transitRoad, vehiclePerDay, vehiclePrice, vehicleWord } from '../world/trams';
 import { setTerrain, terrainStamps } from '../world/water';
 import { commandKey } from '../world/unlocks';
 import { hillStamps, setHills } from '../world/hills';
@@ -46,8 +46,10 @@ export type Command =
   | { t: 'interchange'; kind: InterchangeKind; p: V2; flip: boolean; scale: number; lanes?: 1 | 2 }
   /** Ramps worked out between the roads at these points (an experiment: world/autoInterchange.ts). */
   | { t: 'connect'; picks: V2[]; loops: boolean; scale: number; lanes?: 1 | 2 }
-  | { t: 'route'; stops: V2[]; tram?: boolean; metro?: boolean; rail?: boolean }
-  | { t: 'bus'; route: number; act: 'add' | 'remove' | 'delete' }
+  /** Open a line through these stops (`shuttle`: a subway Line, from the first station to the last and back, not a loop). */
+  | { t: 'route'; stops: V2[]; tram?: boolean; metro?: boolean; rail?: boolean; shuttle?: boolean }
+  /** One more or one fewer vehicle on a line, discontinue it, or set a subway line to Loop or to Line (`shuttle`). */
+  | { t: 'bus'; route: number; act: 'add' | 'remove' | 'delete' | 'loop' | 'shuttle' }
   /** Add a stop to a route at p, or remove the stop there. */
   | { t: 'stop'; route: number; p: V2; add: boolean }
   | { t: 'restyle'; seg: number; style: BridgeStyle }
@@ -413,10 +415,11 @@ export function applyCommand(w: World, cmd: Command): Result {
         stops.push(hit.pt);
       }
       if (!stops.some((s) => plots.owns(s, 30))) return no(`A ${what} has to stop on your own land somewhere.`);
-      const { vehicles: buses, cost } = openLine(stops, mode, net);
+      const shuttle = mode === 'metro' && !!cmd.shuttle;
+      const { vehicles: buses, cost } = openLine(stops, mode, net, shuttle);
       const money = short(cost);
       if (money) return no(money);
-      const r = w.addRoute(stops, buses, tram, metro, rail);
+      const r = w.addRoute(stops, buses, tram, metro, rail, shuttle);
       r.owner = plots.me;
       plots.cash -= cost;
       return yes(`${r.name} opened: ${stops.length} ${MODES[mode].stop}s, ${buses} ${vehicleWord(mode, buses)} ($${fmt(cost)}${rail ? ' with the track' : metro ? ' with the tunnels' : tram ? ' with the track' : ''}, then $${fmt(perRealHour(buses * vehiclePerDay(mode)))} an hour to run). ${rail ? 'All aboard.' : metro ? 'Down it goes.' : tram ? 'The streetcar is back.' : "The car dealers' association is concerned."}`, () => {
@@ -443,6 +446,20 @@ export function applyCommand(w: World, cmd: Command): Result {
       const r = w.routes.find((x) => x.id === cmd.route);
       if (!r) return no('No such route.');
       if (r.owner !== plots.me) return no('That route belongs to another player.');
+      if (cmd.act === 'loop' || cmd.act === 'shuttle') {
+        // (back to a loop: the tunnel from the last station to the first is dug, and paid for; a Line leaves it unused)
+        const on = cmd.act === 'shuttle', cost = on ? 0 : loopBackCost(r.stops), money = short(cost);
+        if (money) return no(money);
+        const err = w.setShuttle(r, on);
+        if (err) return no(err);
+        plots.cash -= cost;
+        return yes(on ? `${r.name} is a Line now: its trains run from one end to the other and back.` : `${r.name} is a Loop again${cost ? ` ($${fmt(cost)} for the tunnel back to the first station)` : ''}.`, () => {
+          if (!w.routes.includes(r)) return 'That route is already gone.';
+          w.setShuttle(r, !on);
+          plots.cash += cost;
+          return null;
+        });
+      }
       const price = vehiclePrice(modeOf(r));
       if (cmd.act === 'add') {
         const money = short(price);

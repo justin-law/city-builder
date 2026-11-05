@@ -228,7 +228,8 @@ export interface PlaceInfo {
 }
 
 /** A line's place card: what it is, how many stops and vehicles, and (`edit`) whether this player may change it, or why not. */
-export interface LineInfo { id: number; name: string; color: string; mode: Mode; stops: number; vehicles: number; max: number; edit: boolean; why?: string }
+/** A transit line's card. `shuttle`: a subway line set to Line (two ends, trains back and forth) rather than Loop. */
+export interface LineInfo { id: number; name: string; color: string; mode: Mode; stops: number; vehicles: number; max: number; edit: boolean; shuttle?: boolean; why?: string }
 
 /**
  * A player found by name: how much they made, and where, as the squares of the map (FOUND_CELL metres a side,

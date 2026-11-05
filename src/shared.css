@@ -540,6 +540,10 @@ body.touring #sw .sw-now, body:has(#sw.searching) .tour { display: none; }
 #sw .sw-toolbar .sw-ramps { display: flex; align-items: center; gap: 6px; padding: 0 14px 0 10px; }
 #sw .sw-ramps svg { width: 20px; height: 20px; }
 #sw .sw-toolbar .sw-ramps.on { background: rgba(255, 181, 46, 0.3); }
+/* (Loop / Line for a subway being drawn: short words, so they stay beside the picture on a phone too) */
+#sw .sw-toolbar .sw-shape { display: flex; align-items: center; gap: 6px; padding: 0 12px 0 8px; }
+#sw .sw-shape svg { width: 20px; height: 20px; }
+#sw .sw-shapes { margin: 0 0 10px; }
 @media (max-width: 720px), (max-height: 500px) and (pointer: coarse) {
   #sw .sw-jsheet { left: 0; right: 0; bottom: 0; width: auto; border-radius: 18px 18px 0 0; padding: 8px 16px calc(16px + env(safe-area-inset-bottom)); animation: sw-rise 0.18s ease-out; }
   #sw .sw-jsheet .sw-grab { display: block; margin: 0 auto 8px; }

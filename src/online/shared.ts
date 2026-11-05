@@ -77,7 +77,7 @@ export const SHARED_MAX_ROUTES = 12;
 /** The most vehicles a line runs in the shared world. */
 export const SHARED_MAX_VEHICLES = 8;
 /** The vehicles a new line through these stops starts with: what the draft says, and what the server opens it with. */
-export const lineVehicles = (stops: V2[], mode: Mode, net?: RoadNetwork) => Math.min(SHARED_MAX_VEHICLES, openLine(stops, mode, net).vehicles);
+export const lineVehicles = (stops: V2[], mode: Mode, net?: RoadNetwork, shuttle = false) => Math.min(SHARED_MAX_VEHICLES, openLine(stops, mode, net, shuttle).vehicles);
 
 /**
  * The terrain brushes (a 'sculpt' command): each brush's sizes, radius in metres (the Build menu's S, M and L;
@@ -384,13 +384,13 @@ export function lineAt(w: World, p: V2): BusRoute | undefined {
     return Math.hypot(a.x + dx * t - p.x, a.y + dy * t - p.y);
   };
   return w.routes.find((r) => r.stops.some((s) => Math.hypot(s.x - p.x, s.y - p.y) < 20))
-    ?? w.routes.find((r) => r.rail && r.stops.some((s, k) => !r.under?.includes(k) && near(s, r.stops[(k + 1) % r.stops.length]) < 12));
+    ?? w.routes.find((r) => r.rail && r.stops.some((s, k) => !r.under?.includes(k) && (!r.shuttle || k < r.stops.length - 1) && near(s, r.stops[(k + 1) % r.stops.length]) < 12));
 }
 
 /** A line as its place card shows it (protocol.ts LineInfo). */
 export function lineInfo(w: World, r: BusRoute, who: string) {
   const why = lineLock(w, r, who);
-  return { id: r.id, name: r.name, color: r.color, mode: modeOf(r), stops: r.stops.length, vehicles: r.buses, max: SHARED_MAX_VEHICLES, edit: !why, ...(why ? { why } : {}) };
+  return { id: r.id, name: r.name, color: r.color, mode: modeOf(r), stops: r.stops.length, vehicles: r.buses, max: SHARED_MAX_VEHICLES, edit: !why, ...(r.shuttle ? { shuttle: true } : {}), ...(why ? { why } : {}) };
 }
 
 /** The side key (l / r) of a zoning side (1 = right of a→b, -1 = left). */
@@ -652,10 +652,11 @@ export function applyShared(w: World, cmd: Command, who: string, now = Date.now(
         if (!hit) return no(`${mode === 'tram' ? 'Tram' : 'Bus'} stops go on streets, avenues and stroads`);
         stops.push(hit.pt);
       }
-      const buses = lineVehicles(stops, mode, net);
-      const r = w.addRoute(stops, buses, mode === 'tram', metro, rail);
+      const shuttle = mode === 'metro' && !!cmd.shuttle;
+      const buses = lineVehicles(stops, mode, net, shuttle);
+      const r = w.addRoute(stops, buses, mode === 'tram', metro, rail, shuttle);
       r.owner = who;
-      return yes(`${r.name} opened: ${stops.length} ${MODES[mode].stop}s, ${buses} ${vehicleWord(mode, buses)}.`, () => {
+      return yes(`${r.name} opened: ${stops.length} ${MODES[mode].stop}s, ${buses} ${vehicleWord(mode, buses)}${shuttle ? ', running end to end and back' : ''}.`, () => {
         if (!w.routes.includes(r)) return 'That route is already gone.';
         w.removeRoute(r.id);
         return null;
@@ -672,6 +673,11 @@ export function applyShared(w: World, cmd: Command, who: string, now = Date.now(
         const was = r.stops, err = w.editStop(r, cmd.p, !!cmd.add);
         if (err) return no(err);
         return yes(`${r.name}: ${r.stops.length} ${m.stop}s now.`, () => { if (!w.routes.includes(r)) return 'That route is already gone.'; r.stops = was; return null; });
+      }
+      if (cmd.act === 'loop' || cmd.act === 'shuttle') {
+        const on = cmd.act === 'shuttle', err = w.setShuttle(r, on);
+        if (err) return no(err);
+        return yes(on ? `${r.name} is a Line now: its trains run from one end to the other and back.` : `${r.name} is a Loop again.`, () => { if (!w.routes.includes(r)) return 'That route is already gone.'; w.setShuttle(r, !on); return null; });
       }
       if (cmd.act === 'add') {
         if (r.buses >= SHARED_MAX_VEHICLES) return no(`${r.name} has ${SHARED_MAX_VEHICLES} ${m.many}, the most a line runs here.`);

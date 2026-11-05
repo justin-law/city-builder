@@ -1309,7 +1309,7 @@ const linePanel = new LinePanel((id) => {
 function drawTransitLines(): void {
   const all = mapView === 'transit', only = tools.selected?.route;
   const width = Math.max(8, view.zoom / 70);
-  const key = all || only !== undefined ? `${all}:${only ?? ''}:${world.net.version}:${world.routes.map((r) => `${r.id}/${r.stops.length}/${r.color}`).join()}:${Math.round(width)}` : '';
+  const key = all || only !== undefined ? `${all}:${only ?? ''}:${world.net.version}:${world.routes.map((r) => `${r.id}/${r.stops.length}/${r.color}${r.shuttle ? '/s' : ''}`).join()}:${Math.round(width)}` : '';
   // (the list of lines, every half second: its figures change no faster than the sim sends them)
   const now = performance.now();
   // (on a phone, a tool in hand has the bottom of the screen for its own buttons)

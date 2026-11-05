@@ -90,7 +90,7 @@ const zones = (): BuildItem[] => [
 const TRANSIT: { tool: ToolId; label: string; sub: string; hint: string }[] = [
   { tool: 'busRoute', label: 'Bus route', sub: 'Stops along the streets; the buses go round them.', hint: 'Tap stops along the streets, then the first one again to start the buses.' },
   { tool: 'tramRoute', label: 'Tram line', sub: 'Rails in the road. Carries three busloads.', hint: 'Tap stops along the streets, then the first one again to close the loop.' },
-  { tool: 'metroLine', label: 'Subway', sub: 'Underground, out of the traffic.', hint: 'Tap stations, then the first one again to close the loop.' },
+  { tool: 'metroLine', label: 'Subway', sub: 'Underground, out of the traffic.', hint: 'Tap stations, then the first one again (or Finish) to open it. Loop joins the last station back to the first; Line runs end to end and back.' },
   { tool: 'railLine', label: 'Railway', sub: 'People and freight on their own track.', hint: 'Tap stations, then the first one again to close the loop.' },
 ];
 

@@ -48,6 +48,8 @@ export interface SimRoute {
   metro?: boolean;
   /** A railway: a subway line above ground (see world/trams.ts). Trains on any such line also carry freight between the yards on it. */
   rail?: boolean;
+  /** A subway line set to Line: two end stations and trains back and forth between them (no leg from the last back to the first). */
+  shuttle?: boolean;
 }
 
 export interface WorldData {

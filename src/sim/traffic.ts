@@ -42,12 +42,14 @@ interface TransitOption {
 interface Line {
   id: number;
   stops: { x: number; y: number; goals: Goal[] }[];
-  /** Distance along the loop to each stop from stop 0, and the loop length. */
+  /** Distance along the loop to each stop from stop 0, and the loop length (for a Line, from end to end). */
   cum: number[];
   length: number;
   buses: number;
   tram: boolean;
   metro: boolean;
+  /** A subway line set to Line: trains back and forth between its first and last stations, never from the last to the first. */
+  shuttle: boolean;
   /** People waiting at each stop. */
   waiting: number[][];
 }
@@ -945,7 +947,9 @@ export class TrafficSim {
     // (buses and trams follow the streets, about a quarter further than the crow flies; a subway's tunnels run nearly straight)
     const detour = r.metro ? 1.05 : 1.25;
     for (let k = 1; k <= stops.length; k++) cum.push(cum[k - 1] + Math.hypot(stops[k % stops.length].x - stops[k - 1].x, stops[k % stops.length].y - stops[k - 1].y) * detour);
-    return { id: r.id, stops, cum, length: cum[stops.length], buses: Math.max(1, r.buses), tram: !!r.tram, metro: !!r.metro, waiting: stops.map(() => []) };
+    // (a Line ends at its last station: no leg back to the first, so its length is end to end)
+    const shuttle = !!r.metro && !r.rail && !!r.shuttle;
+    return { id: r.id, stops, cum, length: cum[shuttle ? stops.length - 1 : stops.length], buses: Math.max(1, r.buses), tram: !!r.tram, metro: !!r.metro, shuttle, waiting: stops.map(() => []) };
   }
 
   /** Transit state keyed by stable ids, so buses and riders survive a world rebuild. */
@@ -2426,7 +2430,10 @@ export class TrafficSim {
     return l.metro ? METRO.bias : l.tram ? TRAM_BIAS : TRANSIT_BIAS;
   }
 
-  /** The wait for a vehicle, on average. */
+  /**
+   * The wait for a vehicle, on average. (A Line's trains each go there and back over its end-to-end length, so a
+   * train passes each way as often as on a loop that long with half its trains each way round: the same sum.)
+   */
   private halfHeadway(l: Line): number {
     const speed = l.metro ? METRO.speed : l.tram ? TRAM_SPEED : BUS_SPEED;
     return l.length / (l.metro ? Math.max(1, l.buses / 2) : l.buses) / speed / 2;
@@ -2434,6 +2441,8 @@ export class TrafficSim {
 
   /** Riding from one stop to another, the stops along the way included. */
   private rideTime(l: Line, s1: number, s2: number): number {
+    // (a Line: straight there along it, whichever way, past the stations between; never round by the far end)
+    if (l.shuttle) return Math.abs(l.cum[s2] - l.cum[s1]) / METRO.speed + Math.abs(s2 - s1) * METRO.dwell;
     let ride = (l.cum[s2] - l.cum[s1] + l.length) % l.length;
     let between = (s2 - s1 + l.stops.length) % l.stops.length;
     // (a subway runs both ways round its line, half its trains each way: take whichever way is shorter)
@@ -3017,7 +3026,7 @@ function sameLines(a: Line[], b: Line[]): boolean {
   if (a.length !== b.length) return false;
   for (let k = 0; k < a.length; k++) {
     const p = a[k], q = b[k];
-    if (p.id !== q.id || p.buses !== q.buses || p.tram !== q.tram || p.metro !== q.metro || p.stops.length !== q.stops.length) return false;
+    if (p.id !== q.id || p.buses !== q.buses || p.tram !== q.tram || p.metro !== q.metro || p.shuttle !== q.shuttle || p.stops.length !== q.stops.length) return false;
     for (let s = 0; s < p.stops.length; s++) if (p.stops[s].x !== q.stops[s].x || p.stops[s].y !== q.stops[s].y) return false;
   }
   return true;

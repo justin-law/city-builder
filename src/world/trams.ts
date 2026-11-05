@@ -39,10 +39,20 @@ export function stationSite(net: RoadNetwork, p: V2): V2 | null {
   return null;
 }
 
-/** Loop length through the stops, as the crow flies. */
-export function loopLength(stops: V2[]): number {
+/**
+ * The way a line runs through its stops, as the points its track joins in order: round and back to the first (a
+ * loop), or for a subway line set to Line (`shuttle`) from the first to the last and no further, its trains running
+ * back and forth between the two ends.
+ */
+export function lineTrack(stops: V2[], shuttle?: boolean): V2[] {
+  return shuttle || stops.length < 2 ? stops : [...stops, stops[0]];
+}
+
+/** Loop length through the stops, as the crow flies (end to end, for a Line). */
+export function loopLength(stops: V2[], shuttle?: boolean): number {
+  const t = lineTrack(stops, shuttle);
   let len = 0;
-  for (let k = 0; k < stops.length; k++) len += Math.hypot(stops[(k + 1) % stops.length].x - stops[k].x, stops[(k + 1) % stops.length].y - stops[k].y);
+  for (let k = 1; k < t.length; k++) len += Math.hypot(t[k].x - t[k - 1].x, t[k].y - t[k - 1].y);
   return len;
 }
 
@@ -56,6 +66,8 @@ export function loopLength(stops: V2[]): number {
  */
 export type Mode = 'bus' | 'tram' | 'metro' | 'rail';
 export const modeOf = (r: { tram?: boolean; metro?: boolean; rail?: boolean }): Mode => (r.rail ? 'rail' : r.metro ? 'metro' : r.tram ? 'tram' : 'bus');
+/** A line that may be set to Line (two ends, trains back and forth) rather than a loop: a subway's, for now. */
+export const mayShuttle = (r: { metro?: boolean; rail?: boolean }) => !!r.metro && !r.rail;
 export const MODES: Record<Mode, { line: string; stop: string; one: string; many: string; walk: number }> = {
   bus: { line: 'bus route', stop: 'stop', one: 'bus', many: 'buses', walk: 450 },
   tram: { line: 'tram line', stop: 'stop', one: 'tram', many: 'trams', walk: 450 },
@@ -78,8 +90,9 @@ export function closesLoop(stops: V2[], p: V2, reach: number, station: boolean):
 }
 
 /** How many vehicles a new line through these stops starts with, and what opening it costs (vehicles, plus track for a tram, stations and tunnel for a subway). */
-export function openLine(stops: V2[], mode: Mode | boolean, net?: RoadNetwork): { vehicles: number; cost: number; track: number } {
-  const m: Mode = mode === true ? 'tram' : mode === false ? 'bus' : mode, len = loopLength(stops);
+export function openLine(stops: V2[], mode: Mode | boolean, net?: RoadNetwork, shuttle = false): { vehicles: number; cost: number; track: number } {
+  // (a Line's tunnel ends at its last station: as many trains for its length as a loop's, a train each way as often)
+  const m: Mode = mode === true ? 'tram' : mode === false ? 'bus' : mode, len = loopLength(stops, shuttle && m === 'metro');
   if (m === 'rail') {
     const vehicles = Math.max(2, Math.round(len / 2500)), track = Math.round(len * RATES.railTrack + stops.length * RATES.railStation);
     return { vehicles, cost: vehicles * RATES.railTrain + track, track };
@@ -92,6 +105,12 @@ export function openLine(stops: V2[], mode: Mode | boolean, net?: RoadNetwork): 
   const vehicles = Math.max(2, Math.round(len / (tram ? TRAM.spacing : 700)));
   const track = tram ? Math.round((net ? pathLength(tramPath(net, stops)) : len * 1.25) * RATES.tramTrack) : 0;
   return { vehicles, cost: vehicles * (tram ? RATES.tram : RATES.bus) + track, track };
+}
+
+/** What making a subway Line a loop again costs: the tunnel from its last station back to its first. */
+export function loopBackCost(stops: V2[]): number {
+  const a = stops[stops.length - 1], b = stops[0];
+  return a && b ? Math.round(Math.hypot(b.x - a.x, b.y - a.y) * RATES.metroTunnel) : 0;
 }
 
 const asMode = (m: Mode | boolean | undefined): Mode => (m === true ? 'tram' : !m ? 'bus' : m);

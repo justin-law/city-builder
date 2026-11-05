@@ -252,7 +252,7 @@ export class SharedShell {
         <button type="button" class="sw-look" data-h="1" title="Raise the road a level: an overpass, over the roads below (])" aria-label="Raise"><svg viewBox="0 0 24 24" class="line"><path d="M12 19V5M6 11l6-6 6 6"/></svg><span>Raise</span></button>
         <button type="button" class="sw-look sw-digbox hidden" title="Drag a box over part of a tunnel, instead of moving the map">Box</button>
       </div>
-      <div class="sw-toolbar hidden"><span class="sw-tenergy hidden" title="Energy"><svg viewBox="0 0 24 24"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg><b>–</b></span><span class="sw-hint"></span><button type="button" class="sw-bend hidden"></button><button type="button" class="sw-ramps hidden"></button><button type="button" class="sw-connect hidden" title="Build the ramps shown in blue">Build ramps</button><button type="button" class="sw-finish hidden" title="Open the line through the stops placed so far (or tap its first stop again)">Finish</button><button type="button" class="sw-undo" title="Undo your last edit" aria-label="Undo"><svg viewBox="0 0 24 24" class="line"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg><span>Undo</span></button><button type="button" class="sw-done">Done</button></div>
+      <div class="sw-toolbar hidden"><span class="sw-tenergy hidden" title="Energy"><svg viewBox="0 0 24 24"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg><b>–</b></span><span class="sw-hint"></span><button type="button" class="sw-bend hidden"></button><button type="button" class="sw-ramps hidden"></button><button type="button" class="sw-shape hidden"></button><button type="button" class="sw-connect hidden" title="Build the ramps shown in blue">Build ramps</button><button type="button" class="sw-finish hidden" title="Open the line through the stops placed so far (or tap its first stop again)">Finish</button><button type="button" class="sw-undo" title="Undo your last edit" aria-label="Undo"><svg viewBox="0 0 24 24" class="line"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg><span>Undo</span></button><button type="button" class="sw-done">Done</button></div>
       <div class="sw-far" role="status">Zoom in to build</div>
       <button type="button" class="sw-build"><svg viewBox="0 0 24 24" class="line"><path d="M12 5v14M5 12h14"/></svg><span>Build</span></button>
       <div class="sw-sheet hidden" role="dialog" aria-label="Build">
@@ -374,6 +374,14 @@ export class SharedShell {
       d.tools.refresh();
       this.drawRamps();
       const text = ramps ? 'Ramps: where the highway crosses a road it goes over it, with a diamond of ramps; across a highway, flyovers' : 'Bridge only: the highway passes over the roads it crosses, with no ramps';
+      if (!this.barMessage(text, false, 2500)) d.message(text);
+    });
+    // (a subway being drawn: Loop, back round to the first station, or Line, from one end to the other and back)
+    $('.sw-shape').addEventListener('click', () => {
+      const on = !d.tools.shuttle;
+      d.tools.setShuttle(on);
+      this.drawShape();
+      const text = on ? 'Line: two end stations, the first and the last, with trains back and forth between them' : 'Loop: the last station joins back to the first, and trains run round';
       if (!this.barMessage(text, false, 2500)) d.message(text);
     });
     $('.sw-bend').addEventListener('click', () => {
@@ -736,6 +744,14 @@ barMessage(text: string, bad: boolean, ms = bad ? 5000 : 4000): boolean {
     el.querySelector<HTMLButtonElement>('[data-h="1"]')!.disabled = t.level >= MAX_LEVEL;
   }
 
+  /** The Loop / Line switch in the bar (a subway in hand): its picture is the shape the line will open as. */
+  private drawShape(): void {
+    const on = this.d.tools.shuttle, b = this.toolbar.querySelector<HTMLElement>('.sw-shape')!;
+    b.title = on ? 'Line: trains run from the first station to the last and back. Tap for a loop.' : 'Loop: the last station joins back to the first. Tap for a line with two ends.';
+    b.setAttribute('aria-label', on ? 'Line with two ends' : 'Loop');
+    b.innerHTML = `<svg viewBox="0 0 24 24" class="line">${on ? '<path d="M4 18 10 8l5 7 5-9"/><circle cx="4" cy="18" r="2" fill="currentColor"/><circle cx="20" cy="6" r="2" fill="currentColor"/>' : '<path d="M5 17 9 6l10 3-2 9z"/><circle cx="5" cy="17" r="2" fill="currentColor"/>'}</svg><span>${on ? 'Line' : 'Loop'}</span>`;
+  }
+
   /** The Ramps / Bridge only switch in the bar (a highway in hand): what it gets where it crosses roads. */
   private drawRamps(): void {
     const ramps = this.d.tools.rampChoice === 'ramps', b = this.toolbar.querySelector<HTMLElement>('.sw-ramps')!;
@@ -985,6 +1001,8 @@ barMessage(text: string, bad: boolean, ms = bad ? 5000 : 4000): boolean {
     if (t?.road) this.drawBend();
     this.toolbar.querySelector('.sw-ramps')!.classList.toggle('hidden', t?.road !== 'highway');
     if (t?.road === 'highway') this.drawRamps();
+    this.toolbar.querySelector('.sw-shape')!.classList.toggle('hidden', t?.tool !== 'metroLine');
+    if (t?.tool === 'metroLine') this.drawShape();
     this.toolHeld(true);
     const coarse = matchMedia('(pointer: coarse)').matches, finger = !!t?.road && coarse, brush = isSculpt(t?.tool) || t?.tool === 'plant';
     this.bar.full = !t ? 'Done puts this tool down.' : `${t.label}: ${finger ? FINGER_ROAD_HINT : brush && coarse ? `${FINGER_BRUSH_HINT} ${phoneText(t.hint).replace(/^Drag to [^.]*\. /, '')}` : phoneText(t.hint)}`;
@@ -1472,6 +1490,7 @@ barMessage(text: string, bad: boolean, ms = bad ? 5000 : 4000): boolean {
       <h3><i class="sw-swatch" style="background:${esc(l.color)}"></i>${esc(l.name)}</h3>
       <p class="sw-by">${m.line[0].toUpperCase()}${m.line.slice(1)} · ${l.stops} ${m.stop}s · ${by}</p>
       ${l.edit ? `<div class="sw-line">
+        ${l.mode === 'metro' ? `<div class="sw-scope sw-shapes" role="group" aria-label="How the trains run">${(['loop', 'shuttle'] as const).map((k) => { const on = (k === 'shuttle') === !!l.shuttle; return `<button type="button" data-act="shape" data-shape="${k}" class="${on ? 'on' : ''}" aria-pressed="${on}" title="${k === 'loop' ? 'The last station joins back to the first, and trains run round' : 'Two end stations, the first and the last: trains run back and forth between them'}">${k === 'loop' ? 'Loop' : 'Line'}</button>`; }).join('')}</div>` : ''}
         <div class="sw-stepper">
           <button type="button" data-act="fewer" aria-label="One ${m.one} fewer" title="One ${m.one} fewer"${n <= 1 ? ' disabled' : ''}>−</button>
           <span aria-live="polite"><b>${n}</b> ${word}</span>
@@ -1515,6 +1534,7 @@ barMessage(text: string, bad: boolean, ms = bad ? 5000 : 4000): boolean {
     this.activeTool = add ? 'stopAdd' : 'stopRemove';
     this.toolbar.classList.remove('hidden');
     this.toolbar.querySelector('.sw-bend')!.classList.add('hidden');
+    this.toolbar.querySelector('.sw-shape')!.classList.add('hidden');
     this.toolHeld(true);
     this.bar.full = add ? `${l.name}: tap a street to add a ${m.stop} there (it joins the line where it adds least to the trip). Tap Done when you have finished.` : `${l.name}: tap one of its ${m.stop}s to take it away. Tap Done when you have finished.`;
     this.bar.hint = add ? `${l.name}: tap to add a ${m.stop}` : `${l.name}: tap a ${m.stop} to remove it`;
@@ -1538,6 +1558,13 @@ barMessage(text: string, bad: boolean, ms = bad ? 5000 : 4000): boolean {
         this.d.tools.remote?.({ t: 'bus', route: l.id, act: b.dataset.act === 'more' ? 'add' : 'remove' });
         this.askLine(l.id, p);
         break;
+      case 'shape': {
+        const on = b.dataset.shape === 'shuttle';
+        if (!l || on === !!l.shuttle) break;
+        this.d.tools.remote?.({ t: 'bus', route: l.id, act: on ? 'shuttle' : 'loop' });
+        this.askLine(l.id, p);
+        break;
+      }
       case 'addstop': case 'removestop': if (l) this.editStops(l, b.dataset.act === 'addstop', p); break;
       case 'discontinue': {
         if (!l || this.card.querySelector('.sw-confirm')) break;

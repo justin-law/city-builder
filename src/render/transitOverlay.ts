@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import type { V2 } from '../net/geometry';
 import type { RoadNetwork } from '../net/network';
 import type { BusRoute } from '../world/world';
-import { tramPath } from '../world/trams';
+import { lineTrack, tramPath } from '../world/trams';
 
 /**
  * Transit lines picked out on the map: each line a broad band in its colour along the way it runs (buses and trams
@@ -14,7 +14,7 @@ export function buildTransitOverlay(routes: BusRoute[], net: RoadNetwork, only?:
   const g = new THREE.Group();
   for (const r of routes) {
     const on = only === undefined || only === r.id, w = on ? width : width * 0.6;
-    const paths: V2[][] = r.metro ? [[...r.stops, r.stops[0]]] : tramPath(net, r.stops).map((p) => p.pts);
+    const paths: V2[][] = r.metro ? [lineTrack(r.stops, r.shuttle)] : tramPath(net, r.stops).map((p) => p.pts);
     const pos: number[] = [];
     for (const pts of paths) for (let k = 0; k + 1 < pts.length; k++) {
       const a = pts[k], b = pts[k + 1], l = Math.hypot(b.x - a.x, b.y - a.y) || 1, nx = ((b.y - a.y) / l) * w / 2, ny = (-(b.x - a.x) / l) * w / 2;

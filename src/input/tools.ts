@@ -1604,6 +1604,21 @@ export class Tools {
     return bendRoad(curve ? 'curve' : 'straight', a, end, curve ? carryOnAt(this.world.net, a) : null, (e) => (onEnd ? e : this.snapAngle(a, e)));
   }
 
+  /**
+   * The Loop / Line switch for a new subway line: a loop (the last station joins back to the first) unless the
+   * player picks Line, which runs from the first station to the last and back.
+   */
+  shuttle = false;
+  /** A Line rather than a Loop, for the line being drawn (only a subway can be one). */
+  private get drawShuttle(): boolean {
+    return this.shuttle && this.tool === 'metroLine';
+  }
+  setShuttle(on: boolean): void {
+    this.shuttle = on;
+    this.refresh();
+    this.ev.onToolChange();
+  }
+
   /** The Straight / Curve switch for new roads (roadBend.ts). Straight unless the player picks Curve. */
   bendMode: BendMode = 'straight';
   /** How the road being drawn goes: Shift (with a mouse) makes a Curve road straight, the old Shift-means-plain habit. */
@@ -1805,21 +1820,21 @@ export class Tools {
       case 'metroLine': case 'railLine': {
         // A subway (or a railway, the same above ground): stations anywhere on land, 150 m apart or more; click the
         // first again to close the loop.
-        const rail = this.tool === 'railLine';
+        const rail = this.tool === 'railLine', shuttle = this.drawShuttle;
         if (closesLoop(this.pts, p, this.loopReach(), true)) {
-          const { vehicles, cost } = openLine(this.pts, rail ? 'rail' : 'metro');
+          const { vehicles, cost } = openLine(this.pts, rail ? 'rail' : 'metro', undefined, shuttle);
           const err = w.economy.trySpend(cost, 'construction');
           if (err) { this.ev.onMessage(err, true); break; }
-          const r = w.addRoute(this.pts, vehicles, false, true, rail);
+          const r = w.addRoute(this.pts, vehicles, false, true, rail, shuttle);
           this.pts = [];
           w.commit();
-          this.ev.onMessage(`${r.name} opened: ${r.stops.length} stations, ${vehicles} trains ($${fmt(cost)} with the ${rail ? 'track' : 'tunnels'}). People within 800 m of a station leave the car at home${rail ? '; freight rail yards near a station send goods along it' : ''}.`);
+          this.ev.onMessage(`${r.name} opened: ${r.stops.length} stations, ${vehicles} trains${shuttle ? ' back and forth between its two ends' : ''} ($${fmt(cost)} with the ${rail ? 'track' : 'tunnels'}). People within 800 m of a station leave the car at home${rail ? '; freight rail yards near a station send goods along it' : ''}.`);
           break;
         }
         const site = this.stationAt(p);
         if (typeof site === 'string') { this.ev.onMessage(site, true); break; }
         this.pts.push(site);
-        this.ev.onMessage(this.pts.length === 1 ? 'First station placed. Put stations where people live and work, then click the first one again (ringed in white), or Finish, to close the loop.' : `Station ${this.pts.length} placed`);
+        this.ev.onMessage(this.pts.length === 1 ? `First station placed. Put stations where people live and work, then click the first one again (ringed in white), or Finish, to ${shuttle ? 'open the line from this end to the last' : 'close the loop'}.` : `Station ${this.pts.length} placed`);
         break;
       }
       case 'interchange': {
@@ -1966,11 +1981,11 @@ export class Tools {
         return;
       }
       case 'metroLine': case 'railLine': {
-        if (closesLoop(this.pts, p, this.loopReach(), true)) { send({ t: 'route', stops: this.pts, metro: true, ...(this.tool === 'railLine' ? { rail: true } : {}) }); this.pts = []; return; }
+        if (closesLoop(this.pts, p, this.loopReach(), true)) { send({ t: 'route', stops: this.pts, metro: true, ...(this.tool === 'railLine' ? { rail: true } : {}), ...(this.drawShuttle ? { shuttle: true } : {}) }); this.pts = []; return; }
         const site = this.stationAt(p);
         if (typeof site === 'string') { this.ev.onMessage(site, true); return; }
         this.pts.push(site);
-        this.ev.onMessage(this.pts.length === 1 ? 'First station placed. Put stations where people live and work, then click the first one again (ringed in white), or Finish, to close the loop.' : `Station ${this.pts.length} placed`);
+        this.ev.onMessage(this.pts.length === 1 ? `First station placed. Put stations where people live and work, then tap the first one again (ringed in white), or Finish, to ${this.drawShuttle ? 'open the line from this end to the last' : 'close the loop'}.` : `Station ${this.pts.length} placed`);
         return;
       }
       case 'busRoute': case 'tramRoute': {
@@ -2201,9 +2216,9 @@ export class Tools {
       return;
     }
     if (this.tool === 'metroLine' || this.tool === 'railLine') {
-      // (on the first station again: the line drawn closed, and no new station)
+      // (on the first station again: the line drawn closed, and no new station; a Line is not closed, its last station its end)
       const closing = closesLoop(this.pts, p, this.loopReach(), true);
-      const chain = [...this.pts, closing ? this.pts[0] : p];
+      const chain = closing ? (this.drawShuttle ? this.pts : [...this.pts, this.pts[0]]) : [...this.pts, p];
       for (let k = 1; k < chain.length; k++) this.ribbonLevels(straight(chain[k - 1], chain[k]), 3, 0, 0, GOOD);
       if (!closing) {
         const site = this.stationAt(p);
@@ -2460,9 +2475,9 @@ export class Tools {
       const stop = MODES[mode].stop;
       if (!this.pts.length) return `Click the first ${stop}`;
       if (this.pts.length < 2) return `Click the next ${stop}`;
-      const line = openLine(this.pts, mode, this.world.net);
+      const line = openLine(this.pts, mode, this.world.net, this.drawShuttle);
       // (the shared world: the vehicles its server opens the line with, nothing to pay)
-      if (!this.money) { const n = lineVehicles(this.pts, mode, this.world.net); return `${this.pts.length} ${stop}s · Finish, or tap the ringed first ${stop}, to open it with ${n} ${vehicleWord(mode, n)}`; }
+      if (!this.money) { const n = lineVehicles(this.pts, mode, this.world.net, this.drawShuttle); return `${this.pts.length} ${stop}s · Finish, or tap the ringed first ${stop}, to open it with ${n} ${vehicleWord(mode, n)}`; }
       return `${this.pts.length} ${stop}s · Finish, or click the ringed first ${stop}, to open it: ${line.vehicles} ${vehicleWord(mode, line.vehicles)}${line.track ? ` and the ${mode === 'metro' ? 'tunnels' : 'track'}` : ''}, $${fmt(line.cost)}`;
     }
     if ((this.tool === 'roundabout' || this.tool === 'bigRoundabout') && this.mouse) {

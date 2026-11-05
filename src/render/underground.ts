@@ -60,7 +60,8 @@ function drawLines(t: Tris, w: World, mPerPx: number): void {
     const c = new THREE.Color(r.color), under = r.rail ? new Set(r.under ?? []) : null, count = r.stops.length;
     r.stops.forEach((a, k) => {
       const b = r.stops[(k + 1) % count], down = !under || under.has(k);
-      if (down && count > 1) t.line([a, b], Math.max(5, LINE_PX * mPerPx), c);
+      // (a Line ends at its last station: no leg from there back to the first)
+      if (down && count > 1 && !(r.shuttle && k === count - 1)) t.line([a, b], Math.max(5, LINE_PX * mPerPx), c);
       if (down || under?.has((k - 1 + count) % count)) { t.dot(a, DOT_PX * mPerPx * 1.2, c); t.dot(a, DOT_PX * mPerPx * 0.7, END); }
     });
   }
@@ -113,7 +114,7 @@ export class UndergroundView {
       view.invalidate();
     }
     const mPerPx = view.metresPerPixel;
-    const key = `${w.net.version}|${Math.round(Math.log2(mPerPx) * 2)}|${w.routes.map((r) => `${r.id}:${r.stops.length}:${r.metro ? 1 : 0}`).join()}`;
+    const key = `${w.net.version}|${Math.round(Math.log2(mPerPx) * 2)}|${w.routes.map((r) => `${r.id}:${r.stops.length}:${r.metro ? 1 : 0}${r.shuttle ? 's' : ''}`).join()}`;
     if (key === this.key) return;
     this.key = key;
     const t = new Tris();
