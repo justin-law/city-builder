@@ -17,12 +17,17 @@ export class Painter {
 
   constructor(private readonly waitMs = WAIT_MS) {}
 
-  ask(id: string, job: PaintJob): void {
+  /** `first`: ahead of what is waiting. What people have built goes before land nobody has touched. */
+  ask(id: string, job: PaintJob, first = false): void {
     if (this.stopped) return;
     this.queue.delete(id);
-    this.queue.set(id, job);
+    if (first) this.queue = new Map([[id, job], ...this.queue]);
+    else this.queue.set(id, job);
     this.schedule();
   }
+
+  /** What is waiting, in order. */
+  get waiting(): string[] { return [...this.queue.keys()]; }
 
   private schedule(): void {
     if (this.timer || this.worker || this.stopped || !this.queue.size) return;

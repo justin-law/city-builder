@@ -261,7 +261,7 @@ export async function startFront(o: FrontOptions): Promise<Front> {
     }
     return out;
   }
-  const paint = (id: string) => { const c = farCells().find((p) => p.id === id); if (c) painter.ask(id, { dir: c.dir, half: c.half, terrain: c.terrain, nyc: c.nyc }); };
+  const paint = (id: string) => { const c = farCells().find((p) => p.id === id); if (c) painter.ask(id, { dir: c.dir, half: c.half, terrain: c.terrain, nyc: c.nyc }, c.built); };
 
   function api(req: http.IncomingMessage, res: http.ServerResponse, what: string): void {
     res.setHeader('Access-Control-Allow-Origin', '*');

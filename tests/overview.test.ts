@@ -7,7 +7,7 @@ import { Energy } from '../server/energy';
 import { startFront, type Front } from '../server/front';
 import { cityOf, hasOverview, writeOverview } from '../server/overview';
 import { classOfBuilding, COMMERCIAL, encodePng, INDUSTRIAL, paintCell, RESIDENTIAL, shrink } from '../server/paintCell';
-import { paintedUpToDate } from '../server/painter';
+import { paintedUpToDate, Painter } from '../server/painter';
 import { Registry, savePath, type ShardEntry } from '../server/registry';
 import { overviewGeometry } from '../src/lowres/farRoads';
 import { realBoxesIn, newRealBoxes } from '../src/lowres/colours';
@@ -145,6 +145,16 @@ describe('painting a cell', () => {
   });
   it('asks for the size that is worth it for how much of the screen a cell covers', () => {
     expect([levelFor(2000, true), levelFor(400, true), levelFor(20, true), levelFor(2000, false), levelFor(20, false)]).toEqual([0, 1, 2, 0, 2]);
+  });
+});
+
+describe('the order things are painted in', () => {
+  const job = { dir: '', half: 1, terrain: null, nyc: false };
+  it('has what people have built go ahead of surveys, and paints what is asked for twice once', () => {
+    const p = new Painter(1e9);
+    p.ask('a', job); p.ask('b', job); p.ask('c', job, true); p.ask('a', job);
+    expect(p.waiting).toEqual(['c', 'b', 'a']);
+    p.stop();
   });
 });
 
