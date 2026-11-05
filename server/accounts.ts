@@ -34,6 +34,12 @@ const sha = (s: string) => crypto.createHash('sha256').update(s).digest('hex');
 const scrypt = (password: string, salt: string) => crypto.scryptSync(password, salt, 32).toString('hex');
 const same = (a: string, b: string) => a.length === b.length && crypto.timingSafeEqual(Buffer.from(a), Buffer.from(b));
 
+/**
+ * The name guests are given (see guest()), and only they may have: an account still called this is a guest. Until the shared
+ * world (2026-10-28) a guest was an ordinary account named "Guest 1234", with a random password nobody was ever shown, so nothing else marks those.
+ */
+const GUEST_NAME = /^guest \d{4}[a-z]?$/i;
+
 export type Signed = { ok: true; token: string; id: string; name: string; guest?: boolean } | { ok: false; error: string };
 
 export class Accounts {
@@ -50,8 +56,8 @@ export class Accounts {
     if (!fs.existsSync(file)) return;
     const d = JSON.parse(fs.readFileSync(file, 'utf8')) as Stored;
     for (const a of d.accounts) {
-      // (no password to sign in with: a guest, whether or not it was marked as one when it was made)
-      if (!a.hash) a.guest = true;
+      // (no password to sign in with, or still a guest's name: a guest, whether or not it was marked as one when it was made)
+      if (!a.hash || GUEST_NAME.test(a.name)) a.guest = true;
       this.byName.set(a.name.toLowerCase(), a);
       this.byId.set(a.id, a);
     }
@@ -99,7 +105,7 @@ export class Accounts {
   nameError(nameIn: unknown): string | null {
     const name = String(nameIn ?? '').trim().replace(/\s+/g, ' ');
     if (!/^[\p{L}\p{N} _.'-]{3,20}$/u.test(name)) return 'Names are 3 to 20 letters, digits or spaces.';
-    if (badName(name)) return 'Pick another name.';
+    if (badName(name) || GUEST_NAME.test(name)) return 'Pick another name.';
     if (this.byName.has(name.toLowerCase())) return 'That name is taken.';
     return null;
   }

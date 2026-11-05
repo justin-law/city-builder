@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -47,6 +48,44 @@ describe('what the accounts file says', () => {
     expect(a.isGuest('old')).toBe(true);
     expect(a.isGuest('real')).toBe(false);
     expect(a.list().filter((x) => !x.guest).map((x) => x.id)).toEqual(['real']);
+  });
+  describe('an account still called what a guest is called, with a password or not', () => {
+    const before = Date.UTC(2026, 9, 16), token = 'a'.repeat(64);
+    const file = () => {
+      const f = path.join(dir(), 'accounts.json');
+      fs.writeFileSync(f, JSON.stringify({
+        accounts: [
+          { id: 'old', name: 'Guest 2077', salt: 's', hash: 'h', created: before, seen: Date.now() },
+          { id: 'named', name: 'Ann', salt: 's', hash: 'h', created: before },
+          { id: 'since', name: 'Guest 1234', salt: 's', hash: 'h', created: Date.now() },
+          { id: 'nearly', name: 'Guest 12345', salt: 's', hash: 'h', created: before },
+        ],
+        sessions: [[crypto.createHash('sha256').update(token).digest('hex'), 'old', Date.now() + 86400_000]],
+      }));
+      return f;
+    };
+    it('is a guest, and only that', () => {
+      const a = new Accounts(file());
+      expect(a.isGuest('old')).toBe(true);
+      expect(a.isGuest('since')).toBe(true);
+      for (const id of ['named', 'nearly']) expect(a.isGuest(id)).toBe(false);
+      expect(a.list().filter((x) => !x.guest).map((x) => x.id)).toEqual(['named', 'nearly']);
+    });
+    it('can still become an account, and stays one', () => {
+      const f = file(), a = new Accounts(f);
+      expect(a.check(token)?.guest).toBe(true);
+      const u = a.upgrade(token, 'Rosa', 'a long enough password', '1.2.3.4');
+      if (!u.ok) throw new Error(u.error);
+      expect(u.id).toBe('old');
+      a.flush();
+      expect(new Accounts(f).isGuest('old')).toBe(false);
+    });
+  });
+  it('keeps the form of a guest\'s name for guests', () => {
+    const a = new Accounts(path.join(dir(), 'accounts.json'));
+    expect(a.signUp('Guest 2077', 'a long enough password', '1.2.3.4').ok).toBe(false);
+    expect(a.signUp('Guest Star', 'a long enough password', '1.2.3.5').ok).toBe(true);
+    expect(a.guest('1.2.3.6').ok).toBe(true);
   });
   it('counts an id it has never heard of as a guest\'s', () => {
     const a = new Accounts(path.join(dir(), 'none.json'));
