@@ -143,7 +143,7 @@ export async function startFront(o: FrontOptions): Promise<Front> {
   }
 
   const newShard = (entry: ShardEntry, awake?: boolean) => new Shard(entry, DATA, {
-    people() { const all = accounts.list(); return { guests: all.filter((a) => a.guest).map((a) => a.id), banned: all.filter((a) => a.banned).map((a) => a.id) }; },
+    people() { const all = accounts.list(); return { signedIn: all.filter((a) => !a.guest).map((a) => a.id), banned: all.filter((a) => a.banned).map((a) => a.id) }; },
     ready(s, map, players) {
       registry.setMap(s.id, map);
       for (const id of players) known.add(id);
@@ -436,7 +436,7 @@ export async function startFront(o: FrontOptions): Promise<Front> {
       const r = what === 'guest' ? accounts.guest(from) : what === 'signup'
         ? accounts.signUp(m.name, m.password, from, m.adopt, (id) => known.has(id))
         : accounts.signIn(m.name, m.password, from);
-      if (r.ok) { if (what === 'guest') { toAll({ t: 'person', id: r.id, guest: true }); console.log(`New guest: ${r.name}`); } if (what === 'signup') console.log(`New account: ${r.name}${r.id === m.adopt ? ' (took over a browser player)' : ''}`); }
+      if (r.ok) { if (what === 'guest') { toAll({ t: 'person', id: r.id, guest: true }); console.log(`New guest: ${r.name}`); } if (what === 'signup') toAll({ t: 'person', id: r.id, guest: false }); if (what === 'signup') console.log(`New account: ${r.name}${r.id === m.adopt ? ' (took over a browser player)' : ''}`); }
       res.end(JSON.stringify(r));
     });
   }

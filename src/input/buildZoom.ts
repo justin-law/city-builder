@@ -6,7 +6,7 @@
  */
 
 /** The furthest zoom (the view's half height, in metres: render/view.ts `zoom`) that a building tool works at. */
-export const BUILD_ZOOM_MAX = 1200;
+export const BUILD_ZOOM_MAX = 1800;
 
 /** Can the build tools be used at this zoom? */
 export const canBuildAt = (zoom: number): boolean => zoom <= BUILD_ZOOM_MAX;

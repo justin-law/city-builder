@@ -94,7 +94,7 @@ describe('highway junctions in the shared world', () => {
     expect(pre.result.plans[0].theirs.cuts.length).toBeGreaterThan(0);
     const r = run(w, highway('ramps'));
     expect(r.ok, r.text).toBe(true);
-    expect(r.text).toMatch(/Left out at a street: the ramps would knock down 1 building and a road someone else made/);
+    expect(r.text).toMatch(/Left out at a street: the ramps would knock down 1 building and a road that a signed-in player made, or that came with the map/);
     expect(w.buildings.has(house.id)).toBe(true);
     expect([...w.net.segs.values()].some((s) => s.type === 'ramp')).toBe(false);
   });

@@ -480,7 +480,7 @@ export function rampsAlong(w: World, real: World, mine: RSeg[], who: string, now
     const theirs = jp.theirs.buildings.length + jp.theirs.cuts.length;
     if (theirs) {
       undoNet(w.net, watch.done(), true);
-      out.left.push({ j, why: `the ramps would knock down ${inWay(jp.theirs.buildings.length, jp.theirs.cuts.length)} someone else made` });
+      out.left.push({ j, why: `the ramps would knock down ${inWay(jp.theirs.buildings.length, jp.theirs.cuts.length)} that a signed-in player made, or that came with the map` });
       continue;
     }
     buildJunction(w, jp, who, now, w === real);
@@ -553,7 +553,7 @@ export function applyJunction(w: World, cmd: Extract<Command, { t: 'junction' }>
   const jp = junctionOn(w, w, j, cmd.style, who, cmd.lanes === 2 ? 2 : 1);
   if (typeof jp === 'string') { undoNet(net, watch.done(), true); return no(jp); }
   const theirs = inWay(jp.theirs.buildings.length, jp.theirs.cuts.length);
-  if (theirs) { undoNet(net, watch.done(), true); return no(`Those ramps would knock down ${theirs} someone else made (in red). In the shared world you bulldoze only your own work (and, signed in, a guest's).`); }
+  if (theirs) { undoNet(net, watch.done(), true); return no(`Those ramps would knock down ${theirs} that a signed-in player made, or that came with the map (in red). You can bulldoze your own work and, signed in, a guest's.`); }
   buildJunction(w, jp, who, now, true);
   const edit = watch.done(), gone = [...b0.values()].filter((b) => !w.buildings.has(b.id)), top = Math.max(0, ...w.buildings.keys());
   const n = rampCount(jp), made = inWay(jp.victims.length, jp.cuts.length);
@@ -583,7 +583,7 @@ export function applyConnect(w: World, cmd: Extract<Command, { t: 'connect' }>, 
   if (typeof c === 'string') return no(c);
   if (!c.plan.ramps.length) return no(c.skipped[0] ?? 'No ramps fit here.');
   const victims = w.interchangePrice(c.plan).victims;
-  if (victims.some((b) => !mayClear(w, buildingOwner(w, b), who))) return no('Those ramps would go through a building someone else made. Pick other roads, or a different spot along them.');
+  if (victims.some((b) => !mayClear(w, buildingOwner(w, b), who))) return no('Those ramps would go through a building that a signed-in player made, or that came with the map. Pick other roads, or a different spot along them.');
   const xs = cmd.picks.map((p) => p.x), ys = cmd.picks.map((p) => p.y);
   const box: [number, number, number, number] = [Math.min(...xs) - 1200, Math.min(...ys) - 1200, Math.max(...xs) + 1200, Math.max(...ys) + 1200];
   const was = new Map(net.segsIn(...box).map((s) => [s, net.cubic(s)]));

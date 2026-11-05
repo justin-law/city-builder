@@ -49,7 +49,12 @@ export class Accounts {
   constructor(private readonly file: string) {
     if (!fs.existsSync(file)) return;
     const d = JSON.parse(fs.readFileSync(file, 'utf8')) as Stored;
-    for (const a of d.accounts) { this.byName.set(a.name.toLowerCase(), a); this.byId.set(a.id, a); }
+    for (const a of d.accounts) {
+      // (no password to sign in with: a guest, whether or not it was marked as one when it was made)
+      if (!a.hash) a.guest = true;
+      this.byName.set(a.name.toLowerCase(), a);
+      this.byId.set(a.id, a);
+    }
     for (const [h, id, expires] of d.sessions) if (expires > Date.now()) this.sessions.set(h, { id, expires });
     this.forgotten = new Set(d.forgotten);
     this.forgetGuests();
@@ -177,10 +182,10 @@ export class Accounts {
     return this.byId.get(id)?.name;
   }
 
-  /** Is this id a guest's, now or once forgotten? (So what a forgotten guest built can still be cleared.) */
+  /** Is this id a guest's? With no account behind it, it is: forgotten, or from before accounts, it can't be signed in to, so what it built can be cleared. */
   isGuest(id: string): boolean {
     const a = this.byId.get(id);
-    return a ? !!a.guest : this.forgotten.has(id);
+    return a ? !!a.guest : true;
   }
 
   /** Forget guests nobody has used for GUEST_DAYS (and their sessions). Returns how many. */

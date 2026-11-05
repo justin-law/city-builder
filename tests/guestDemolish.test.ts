@@ -149,13 +149,14 @@ describe('a forgotten guest', () => {
     expect(new Accounts(file).isGuest(g.id)).toBe(true);
   });
 
-  it('is not a guest once made an account, nor is anyone unknown', () => {
+  it('is not a guest once made an account; an id with no account behind it is', () => {
     const a = new Accounts(accountsFile()), g = a.guest('1.1.1.1');
     if (!g.ok) throw new Error(g.error);
     expect(a.isGuest(g.id)).toBe(true);
     expect(a.upgrade(g.token, 'Gus Real', 'long enough pw', '1.1.1.1').ok).toBe(true);
     expect(a.isGuest(g.id)).toBe(false);
-    expect(a.isGuest('browser-player-from-before-accounts')).toBe(false);
+    // (nobody can sign in to it: the "Guest 9433"s whose accounts went before forgotten ones were kept. Adopting it, by signing up, makes it an account again)
+    expect(a.isGuest('browser-player-from-before-accounts')).toBe(true);
     a.flush();
   });
 });

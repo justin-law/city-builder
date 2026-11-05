@@ -7,6 +7,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
+import { peopleRules } from './people';
 import { parentPort, workerData } from 'node:worker_threads';
 import type { V2 } from '../src/net/geometry';
 import type { Command } from '../src/online/commands';
@@ -42,9 +43,9 @@ if (entry.terrain) {
 }
 
 /** What the accounts say about players: from the front, which tells us when it changes. */
-const guests = new Set(people.guests), banned = new Set(people.banned);
+const rules = peopleRules(people);
 const host = createWorldHost({
-  isGuest: (id) => guests.has(id), isBanned: (id) => banned.has(id),
+  isGuest: rules.isGuest, isBanned: rules.isBanned,
   dataDir: dir, map: entry.map, first, moderation: new Moderation(dir),
   refund: (id, n) => post({ t: 'refund', id, n }),
   overviewWritten: () => post({ t: 'overview' }),
@@ -117,10 +118,9 @@ port.on('message', (m: ToWorker) => {
       if (p) p.sock.bufferedAmount = m.slow ? Infinity : 0;
       break;
     }
-    case 'upgraded': guests.delete(m.id); host.upgraded(m.id, m.name); break;
+    case 'upgraded': rules.upgraded(m.id); host.upgraded(m.id, m.name); break;
     case 'person':
-      if (m.guest !== undefined) { if (m.guest) guests.add(m.id); else guests.delete(m.id); }
-      if (m.banned !== undefined) { if (m.banned) banned.add(m.id); else banned.delete(m.id); }
+      rules.person(m.id, m.guest, m.banned);
       break;
     case 'call':
       try { post({ t: 'reply', call: m.call, ok: true, value: answer(m.what, m.arg) }); }

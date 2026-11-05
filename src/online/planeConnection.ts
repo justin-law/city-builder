@@ -36,6 +36,9 @@ const AHEAD_SECONDS = 90;
 /** How far the camera can be from the window's middle, in the window's metres, before it moves on. */
 export const RECENTRE = 10000;
 
+/** The guests all a browser's cells have told it of. */
+export const mergeGuests = (cells: Iterable<Set<string>>): string[] => { const all = new Set<string>(); for (const c of cells) for (const g of c) all.add(g); return [...all]; };
+
 /** The best of what a link has for its water: a survey, the low-resolution world, or a server's coarse guess. */
 const bestWater = (l: Link): WaterSource | null => (l.water && !l.waterCoarse ? l.water : l.lowWater ?? l.water);
 /** A cell out of the window keeps its socket and all it knows this long, in case the window comes back. */
@@ -82,6 +85,8 @@ interface Link {
   waterCoarse?: boolean;
   /** Its water from the low-resolution world, better than the coarse: until the survey is in. */
   lowWater?: WaterSource | null;
+  /** The guests this cell has told of. */
+  guests: Set<string>;
   lowAsked?: boolean;
 }
 
@@ -276,7 +281,7 @@ export class PlaneConnection {
     const slot = this.free.pop();
     if (slot === undefined) throw new Error('Too many cells at once.');
     const l: Link = {
-      cell: c, id: cellId(c), slot, m: placement(c, this.window), state: 'untouched', conn: null, water: c.row === 0 && c.col === 0 ? nycPlaneWater() : null,
+      cell: c, id: cellId(c), slot, guests: new Set(), m: placement(c, this.window), state: 'untouched', conn: null, water: c.row === 0 && c.col === 0 ? nycPlaneWater() : null,
       net: { nodes: [], segs: [] }, netRaw: -1, buildings: new Map(), routes: [], terrain: [], hills: [], foliage: [], photos: [],
       junctions: { nodes: [], control: [], heads: [] }, lights: [], fleets: Array.from({ length: this.fleetCount }, () => new Fleet()), edges: null, edgeCount: 0, top: -1, parking: [], parked: [], rides: null, leftAt: 0, arrived: false,
     };
@@ -426,6 +431,14 @@ export class PlaneConnection {
     switch (m.type) {
       case 'welcome': case 'outlines': case 'energy': return; // (the window's map and the bar are the world line's)
       case 'players': if (l === this.primary()) this.on.message(m); return;
+      case 'guests': {
+        // (each cell lists the guests it knows of: the browser wants them all, not whichever cell spoke last)
+        if (m.all) l.guests = new Set(m.all);
+        for (const g of m.add ?? []) l.guests.add(g);
+        for (const g of m.remove ?? []) l.guests.delete(g);
+        this.on.message({ type: 'guests', all: mergeGuests([...this.links.values()].map((o) => o.guests)) });
+        return;
+      }
       case 'world': this.cellWorld(l, m); return;
       case 'tick': {
         l.lights = m.lights;
