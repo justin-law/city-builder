@@ -100,6 +100,16 @@ Left over from accounts, money and the online tools:
   transit cuts in the career.
 - Shadows cast onto other buildings.
 
+Left over from town figures and boundaries (docs/SEAMLESS.md, "Towns"):
+
+- Population history: a daily snapshot per town, a chart of the last 90 game days, and growth over 7 game days on the card.
+- Traffic flow score per town: `CityStats.measureFlow`, keyed by town instead of player.
+- Commuters in and out, on the card's Metro view.
+- Unnamed places on the map: "Unnamed, 1,240 homes", with a button to name it (worked out and stored today, but not shown).
+- A better name prompt: asking once an unnamed patch reaches 50 households, instead of building 5 km from any name.
+- Commuting across cell borders: each cell runs its own traffic, so a metro stops at the border.
+- Splitting twin towns by distance along roads, not in a straight line.
+
 ## Findings from earlier milestones
 
 
