@@ -376,12 +376,12 @@ export class SharedShell {
       const text = ramps ? 'Ramps: where the highway crosses a road it goes over it, with a diamond of ramps; across a highway, flyovers' : 'Bridge only: the highway passes over the roads it crosses, with no ramps';
       if (!this.barMessage(text, false, 2500)) d.message(text);
     });
-    // (a subway being drawn: Loop, back round to the first station, or Line, from one end to the other and back)
+    // (a line being drawn: Loop, back round to the first stop, or Line, from one end to the other and back)
     $('.sw-shape').addEventListener('click', () => {
       const on = !d.tools.shuttle;
       d.tools.setShuttle(on);
       this.drawShape();
-      const text = on ? 'Line: two end stations, the first and the last, with trains back and forth between them' : 'Loop: the last station joins back to the first, and trains run round';
+      const text = on ? 'Line: two ends, the first stop and the last, with vehicles back and forth between them' : 'Loop: the last stop joins back to the first, and vehicles run round';
       if (!this.barMessage(text, false, 2500)) d.message(text);
     });
     $('.sw-bend').addEventListener('click', () => {
@@ -744,10 +744,10 @@ barMessage(text: string, bad: boolean, ms = bad ? 5000 : 4000): boolean {
     el.querySelector<HTMLButtonElement>('[data-h="1"]')!.disabled = t.level >= MAX_LEVEL;
   }
 
-  /** The Loop / Line switch in the bar (a subway in hand): its picture is the shape the line will open as. */
+  /** The Loop / Line switch in the bar (a bus, tram or subway in hand): its picture is the shape the line will open as. */
   private drawShape(): void {
     const on = this.d.tools.shuttle, b = this.toolbar.querySelector<HTMLElement>('.sw-shape')!;
-    b.title = on ? 'Line: trains run from the first station to the last and back. Tap for a loop.' : 'Loop: the last station joins back to the first. Tap for a line with two ends.';
+    b.title = on ? 'Line: vehicles run from the first stop to the last and back. Tap for a loop.' : 'Loop: the last stop joins back to the first. Tap for a line with two ends.';
     b.setAttribute('aria-label', on ? 'Line with two ends' : 'Loop');
     b.innerHTML = `<svg viewBox="0 0 24 24" class="line">${on ? '<path d="M4 18 10 8l5 7 5-9"/><circle cx="4" cy="18" r="2" fill="currentColor"/><circle cx="20" cy="6" r="2" fill="currentColor"/>' : '<path d="M5 17 9 6l10 3-2 9z"/><circle cx="5" cy="17" r="2" fill="currentColor"/>'}</svg><span>${on ? 'Line' : 'Loop'}</span>`;
   }
@@ -1001,8 +1001,10 @@ barMessage(text: string, bad: boolean, ms = bad ? 5000 : 4000): boolean {
     if (t?.road) this.drawBend();
     this.toolbar.querySelector('.sw-ramps')!.classList.toggle('hidden', t?.road !== 'highway');
     if (t?.road === 'highway') this.drawRamps();
-    this.toolbar.querySelector('.sw-shape')!.classList.toggle('hidden', t?.tool !== 'metroLine');
-    if (t?.tool === 'metroLine') this.drawShape();
+    // (any line but a railway may be a Line)
+    const shape = t?.tool === 'metroLine' || t?.tool === 'busRoute' || t?.tool === 'tramRoute';
+    this.toolbar.querySelector('.sw-shape')!.classList.toggle('hidden', !shape);
+    if (shape) this.drawShape();
     this.toolHeld(true);
     const coarse = matchMedia('(pointer: coarse)').matches, finger = !!t?.road && coarse, brush = isSculpt(t?.tool) || t?.tool === 'plant';
     this.bar.full = !t ? 'Done puts this tool down.' : `${t.label}: ${finger ? FINGER_ROAD_HINT : brush && coarse ? `${FINGER_BRUSH_HINT} ${phoneText(t.hint).replace(/^Drag to [^.]*\. /, '')}` : phoneText(t.hint)}`;
@@ -1490,7 +1492,7 @@ barMessage(text: string, bad: boolean, ms = bad ? 5000 : 4000): boolean {
       <h3><i class="sw-swatch" style="background:${esc(l.color)}"></i>${esc(l.name)}</h3>
       <p class="sw-by">${m.line[0].toUpperCase()}${m.line.slice(1)} · ${l.stops} ${m.stop}s · ${by}</p>
       ${l.edit ? `<div class="sw-line">
-        ${l.mode === 'metro' ? `<div class="sw-scope sw-shapes" role="group" aria-label="How the trains run">${(['loop', 'shuttle'] as const).map((k) => { const on = (k === 'shuttle') === !!l.shuttle; return `<button type="button" data-act="shape" data-shape="${k}" class="${on ? 'on' : ''}" aria-pressed="${on}" title="${k === 'loop' ? 'The last station joins back to the first, and trains run round' : 'Two end stations, the first and the last: trains run back and forth between them'}">${k === 'loop' ? 'Loop' : 'Line'}</button>`; }).join('')}</div>` : ''}
+        ${l.mode !== 'rail' ? `<div class="sw-scope sw-shapes" role="group" aria-label="How the ${m.many} run">${(['loop', 'shuttle'] as const).map((k) => { const on = (k === 'shuttle') === !!l.shuttle; return `<button type="button" data-act="shape" data-shape="${k}" class="${on ? 'on' : ''}" aria-pressed="${on}" title="${k === 'loop' ? `The last ${m.stop} joins back to the first, and the ${m.many} run round` : `Two ends, the first ${m.stop} and the last: the ${m.many} run back and forth between them`}">${k === 'loop' ? 'Loop' : 'Line'}</button>`; }).join('')}</div>` : ''}
         <div class="sw-stepper">
           <button type="button" data-act="fewer" aria-label="One ${m.one} fewer" title="One ${m.one} fewer"${n <= 1 ? ' disabled' : ''}>−</button>
           <span aria-live="polite"><b>${n}</b> ${word}</span>

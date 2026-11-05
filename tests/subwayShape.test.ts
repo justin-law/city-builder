@@ -7,7 +7,8 @@ import { TrafficSim } from '../src/sim/traffic';
 import type { SimRoute } from '../src/sim/types';
 import { buildRegion } from '../src/world/region';
 import { fromSave, parseSave, toSave } from '../src/world/save';
-import { lineTrack, loopLength, openLine } from '../src/world/trams';
+import { lineTrack, loopBackCost, loopLength, openLine, outAndBack, tramPath } from '../src/world/trams';
+import { straight } from '../src/net/geometry';
 import { World } from '../src/world/world';
 
 /** Three stations in an L: the first and last close together, the middle one far off. */
@@ -100,6 +101,60 @@ describe('a subway line as a Loop or a Line', () => {
   });
 });
 
+/** A long avenue, and three stops along it: a bus or tram Line runs out to the far one and back. */
+function avenue() {
+  const net = new RoadNetwork();
+  net.addRoad(straight({ x: 0, y: 0 }, { x: 1500, y: 0 }), 'avenue', 0);
+  return { net, stops: [{ x: 100, y: 0 }, { x: 700, y: 0 }, { x: 1400, y: 0 }] };
+}
+
+describe('a bus route or tram line as a Loop or a Line', () => {
+  it('runs a Line out to its last stop and back, calling at those between both ways', () => {
+    const { stops } = avenue();
+    expect(outAndBack(stops)).toEqual([stops[0], stops[1], stops[2], stops[1]]);
+    expect(outAndBack(stops.slice(0, 2))).toEqual(stops.slice(0, 2));
+  });
+
+  it('lays tram track once along a Line, with no way back from the last stop to the first', () => {
+    const { net, stops } = avenue();
+    const one = tramPath(net, stops, true), loop = tramPath(net, stops);
+    const len = (p: ReturnType<typeof tramPath>) => p.reduce((m, pc) => m + pc.pts.reduce((a, q, k) => (k ? a + Math.hypot(q.x - pc.pts[k - 1].x, q.y - pc.pts[k - 1].y) : a), 0), 0);
+    expect(len(one)).toBeCloseTo(1300, -1);
+    expect(len(loop)).toBeCloseTo(2600, -1);
+    const line = openLine(stops, 'tram', net, true), round = openLine(stops, 'tram', net);
+    expect(line.track).toBeLessThan(round.track);
+    expect(line.vehicles).toBe(round.vehicles); // (the trams go there and back: as far round as the loop, here)
+    expect(loopBackCost(stops, 'tram', net)).toBeGreaterThan(0);
+    expect(loopBackCost(stops, 'bus', net)).toBe(0);
+  });
+
+  it('drives the buses of a Line to the far end and back again', () => {
+    const { net, stops } = avenue();
+    const d = toWorld(net, []);
+    d.routes = [{ id: 1, buses: 1, stops, shuttle: true }];
+    const sim = new TrafficSim();
+    sim.walking = false;
+    sim.setWorld(d);
+    const s = sim as unknown as { lines: { stops: unknown[] }[]; busStop: Int32Array };
+    expect(s.lines[0].stops).toHaveLength(4); // (out to the third stop, and back by the second)
+    const seen = new Set<number>();
+    for (let k = 0; k < 20000 && seen.size < 4; k++) { sim.step(); seen.add(s.busStop[0]); }
+    expect([...seen].sort()).toEqual([0, 1, 2, 3]);
+  });
+
+  it('saves a bus Line, and an old bus route with no choice loads as a Loop', () => {
+    const w = new World();
+    w.commit();
+    w.addRoute(avenue().stops, 2, false, false, false, true);
+    w.addRoute(avenue().stops, 2, true);
+    const text = JSON.stringify(toSave(w, 'blank', 9 * 3600));
+    const w2 = new World();
+    fromSave(parseSave(text), w2);
+    expect(w2.routes.map((r) => !!r.shuttle)).toEqual([true, false]);
+    expect(w2.simData().routes!.map((r) => !!r.shuttle)).toEqual([true, false]);
+  });
+});
+
 /** What the server does with a command from a player. */
 function run(w: World, player: string, cmd: Command) {
   w.plots!.as(player);
@@ -139,7 +194,22 @@ describe('Loop or Line in the shared world', () => {
     expect(JSON.parse(JSON.stringify(w.routes)).find((x: { id: number }) => x.id === r.id).shuttle).toBe(true);
   });
 
-  it('keeps a railway and a bus route as loops whatever is asked', () => {
+  it('opens a bus route as a Line, and switches it, with undo', () => {
+    const w = sharedWorld();
+    expect(run(w, 'ann', { t: 'road', c: straight({ x: -3750, y: -200 }, { x: -3750, y: 180 }), type: 'street', level: 0, bridge: 'auto' }).ok).toBe(true);
+    const opened = run(w, 'ann', { t: 'route', stops: [{ x: -3750, y: -150 }, { x: -3750, y: 0 }, { x: -3750, y: 150 }], shuttle: true });
+    expect(opened.ok, opened.text).toBe(true);
+    const r = w.routes.find((x) => x.owner === 'ann')!;
+    expect(r.shuttle).toBe(true);
+    expect(lineInfo(w, r, 'ann').shuttle).toBe(true);
+    const looped = run(w, 'ann', { t: 'bus', route: r.id, act: 'loop' });
+    expect(looped.ok, looped.text).toBe(true);
+    expect(r.shuttle).toBeUndefined();
+    looped.ok && looped.undo?.();
+    expect(r.shuttle).toBe(true);
+  });
+
+  it('keeps a railway as a loop whatever is asked', () => {
     const w = sharedWorld();
     expect(run(w, 'ann', { t: 'route', stops: stations, metro: true, rail: true, shuttle: true }).ok).toBe(true);
     const rail = w.routes.find((x) => x.owner === 'ann')!;

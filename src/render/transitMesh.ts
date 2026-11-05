@@ -5,7 +5,7 @@ import { bez, cubicLength, tangent, type V2 } from '../net/geometry';
 import type { RoadNetwork, RSeg } from '../net/network';
 import { toonMaterial } from './toon';
 import type { BusRoute } from '../world/world';
-import { lineTrack, stationSite, tramPath, transitRoad } from '../world/trams';
+import { lineTrack, outAndBack, stationSite, tramPath, transitRoad } from '../world/trams';
 import { railHeight } from './freight';
 
 /** The corners of a shelter's pad and flag pole, along the road and away from it (see buildTransit's local frame). */
@@ -20,7 +20,8 @@ const SHELTER_SLIDE = 40;
  * road if the bus's side has none. Saved stops are drawn at this place too.
  */
 export function stopPlace(net: RoadNetwork, r: BusRoute, k: number): { x: number; y: number; h: number; yaw: number } {
-  const s = r.stops[k], next = r.stops[(k + 1) % r.stops.length];
+  // (a Line's last stop: its buses arrive there from the one before and turn back)
+  const s = r.stops[k], next = r.shuttle && k === r.stops.length - 1 && k > 0 ? { x: 2 * s.x - r.stops[k - 1].x, y: 2 * s.y - r.stops[k - 1].y } : r.stops[(k + 1) % r.stops.length];
   // (a road since made a highway: still beside the carriageway, not on it)
   const hit = net.nearestSeg(s, 14, transitRoad) ?? net.nearestSeg(s, 14);
   if (!hit) return { x: s.x, y: s.y, h: 0, yaw: 0 };
@@ -85,7 +86,7 @@ export function buildTransit(routes: BusRoute[], net: RoadNetwork): THREE.Group 
       k++;
     });
     if (r.tram) { g.add(rails(net, r)); continue; }
-    pts.push(pts[0].clone());
+    if (!r.shuttle) pts.push(pts[0].clone()); // (a Line ends at its last stop)
     const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineDashedMaterial({ color: r.color, dashSize: 8, gapSize: 6, transparent: true, opacity: 0.8 }));
     line.computeLineDistances();
     g.add(line);
@@ -175,7 +176,8 @@ const BED_COLOR = new THREE.Color('#a39d90'), RAIL_COLOR = new THREE.Color('#3b3
  */
 function rails(net: RoadNetwork, r: BusRoute): THREE.Mesh {
   const pos: number[] = [], col: number[] = [];
-  for (const pc of tramPath(net, r.stops)) {
+  // (a Line's trams come back the same way, on the rails on the other side of the road)
+  for (const pc of tramPath(net, r.shuttle ? outAndBack(r.stops) : r.stops)) {
     const seg = net.segs.get(pc.seg);
     const lane = Math.min(1.8, pc.half / 2), off = Math.max(0, pc.half - lane); // (centre of the outside lane)
     const n = pc.pts.length;

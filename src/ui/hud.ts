@@ -2,7 +2,7 @@ import { citizenName, residentKey, type CitizenInfo } from '../sim/citizens';
 import { POLICIES, POLICY_ORDER, type PolicyId } from '../world/districts';
 import { mapId } from '../world/maps';
 import { tapWords } from './touchWords';
-import { loopBackCost, mayShuttle, MODES, modeOf, vehiclePerDay, vehiclePrice, vehicleWord } from '../world/trams';
+import { loopBackCost, mayShuttle, MODES, shapeNote, modeOf, vehiclePerDay, vehiclePrice, vehicleWord } from '../world/trams';
 import { GOOD_NAMES, GOODS, LOCAL_SUPPLY, PER_VISIT, RAW, REPORT, ROLES, WARES } from '../sim/supply';
 import { ZONE_KEYS, ZONE_ORDER, ZONES, type ZoneId } from '../world/zoning';
 import type { FoliageKind } from '../world/foliage';
@@ -104,12 +104,13 @@ export class Hud {
     if (this.tools.remote) { this.tools.remote({ t: 'bus', route: id, act: act as 'add' | 'remove' | 'delete' | 'loop' | 'shuttle' }); return; }
     const md = modeOf(r);
     if (act === 'loop' || act === 'shuttle') {
-      // (back to a loop: the tunnel from the last station to the first is dug, and paid for)
-      const on = act === 'shuttle', err = on ? null : w.economy.trySpend(loopBackCost(r.stops), 'construction');
+      if ((act === 'shuttle') === !!r.shuttle) return; // (already so: nothing to change, nor to pay)
+      // (back to a loop: the tunnel or track from the last stop to the first is laid, and paid for)
+      const on = act === 'shuttle', cost = on ? 0 : loopBackCost(r.stops, md, w.net), err = cost ? w.economy.trySpend(cost, 'construction') : null;
       if (err) { this.onMessage(err, true); return; }
       const why = w.setShuttle(r, on);
       if (why) { this.onMessage(why, true); return; }
-      this.onMessage(on ? `${r.name} is a Line now: its trains run from one end to the other and back.` : `${r.name} is a Loop again ($${fmt(loopBackCost(r.stops))} for the tunnel back to the first station).`);
+      this.onMessage(shapeNote(r.name, md, on, cost));
     } else if (act === 'add') {
       const err = w.economy.trySpend(vehiclePrice(md), 'construction');
       if (err) { this.onMessage(err, true); return; }
@@ -677,7 +678,7 @@ export class Hud {
     $('finishBtn').addEventListener('click', () => t.finishLine());
     $('shapeBtn').addEventListener('click', () => {
       t.setShuttle(!t.shuttle);
-      this.onMessage(t.shuttle ? 'Line: the first and last stations are its two ends, and trains run back and forth between them.' : 'Loop: the last station joins back to the first, and trains run round.');
+      this.onMessage(t.shuttle ? 'Line: the first and last stops are its two ends, and vehicles run back and forth between them.' : 'Loop: the last stop joins back to the first, and vehicles run round.');
     });
     $('areaBtn').addEventListener('click', () => {
       t.setAreaMode(!t.areaMode);
@@ -1253,7 +1254,7 @@ export class Hud {
     this.onDraft?.(phoneText(draft));
     $('finishBtn').classList.toggle('hidden', !this.tools.lineReady);
     const shape = $('shapeBtn'), shapeText = this.tools.shuttle ? 'Line (two ends)' : 'Loop';
-    shape.classList.toggle('hidden', this.tools.tool !== 'metroLine');
+    shape.classList.toggle('hidden', !this.tools.shapeTool);
     if (shape.textContent !== shapeText) shape.textContent = shapeText;
     this.inspect();
   }
@@ -1367,14 +1368,14 @@ export class Hud {
     } else if (sel.route !== undefined) {
       const r = w.routes.find((x) => x.id === sel.route);
       if (!r) { this.onInfo(null); return; }
-      const md = modeOf(r), M = MODES[md], V = M.one[0].toUpperCase() + M.one.slice(1), perDay = r.buses * vehiclePerDay(md);
-      this.onInfo(`<h3 style="color:${r.color}">${r.name}</h3><p class="hint">${md === 'rail' ? 'Trains run the loop on their own track, carrying people and the freight of any rail yard by a station' : md === 'metro' ? 'Trains run the loop underground, out of the traffic (and the freight of any rail yard by a station)' : md === 'tram' ? 'Trams run the loop on rails in the road' : 'Buses run the loop in order'}, stopping at every ${M.stop}. People within ${M.walk} m walk to the nearest ${M.stop}.</p>
+      const md = modeOf(r), M = MODES[md], V = M.one[0].toUpperCase() + M.one.slice(1), perDay = r.buses * vehiclePerDay(md), loopWord = r.shuttle ? 'end to end and back' : 'the loop';
+      this.onInfo(`<h3 style="color:${r.color}">${r.name}</h3><p class="hint">${md === 'rail' ? 'Trains run the loop on their own track, carrying people and the freight of any rail yard by a station' : md === 'metro' ? `Trains run ${loopWord} underground, out of the traffic (and the freight of any rail yard by a station)` : md === 'tram' ? `Trams run ${loopWord} on rails in the road` : `Buses run ${loopWord} in order`}, stopping at every ${M.stop}. People within ${M.walk} m walk to the nearest ${M.stop}.</p>
         <div class="row"><span>Stops</span><b>${r.stops.length}</b></div>
         <div class="row"><span>${M.many[0].toUpperCase() + M.many.slice(1)}</span><b>${r.buses}</b></div>
         <div class="row"><span>Rides per day</span><b>${ridesPerDay(this.lineRides.get(r.id))}</b></div>
         <div class="row"><span>Running cost</span><b>${this.money ? `$${fmt(perRealHour(perDay))}/hour` : `$${fmt(perDay)}/day`}</b></div>
         ${mayShuttle(r) ? `<div class="row"><span>Runs as</span><b>${r.shuttle ? 'A line, end to end and back' : 'A loop'}</b></div>` : ''}
-        ${r.owner && r.owner !== w.plots?.me ? '<p class="hint">Run by another player.</p>' : `${mayShuttle(r) ? `<div class="ctl"><button data-bus="loop" class="${r.shuttle ? '' : 'on'}" title="The last station joins back to the first, and trains run round">Loop</button><button data-bus="shuttle" class="${r.shuttle ? 'on' : ''}" title="Two end stations: trains run back and forth between them">Line</button></div>` : ''}<div class="ctl"><button data-bus="addStop">+ ${M.stop[0].toUpperCase() + M.stop.slice(1)}</button><button data-bus="removeStop">− ${M.stop[0].toUpperCase() + M.stop.slice(1)}</button></div><div class="ctl"><button data-bus="add">+ ${V} ($${fmt(vehiclePrice(md))})</button><button data-bus="remove">− ${V}</button></div><div class="ctl" style="grid-template-columns:1fr"><button data-bus="delete">Discontinue the ${md === 'bus' ? 'route' : 'line'}</button></div>`}`);
+        ${r.owner && r.owner !== w.plots?.me ? '<p class="hint">Run by another player.</p>' : `${mayShuttle(r) ? `<div class="ctl"><button data-bus="loop" class="${r.shuttle ? '' : 'on'}" title="The last ${M.stop} joins back to the first, and the ${M.many} run round">Loop</button><button data-bus="shuttle" class="${r.shuttle ? 'on' : ''}" title="Two ends, the first ${M.stop} and the last: the ${M.many} run back and forth between them">Line</button></div>` : ''}<div class="ctl"><button data-bus="addStop">+ ${M.stop[0].toUpperCase() + M.stop.slice(1)}</button><button data-bus="removeStop">− ${M.stop[0].toUpperCase() + M.stop.slice(1)}</button></div><div class="ctl"><button data-bus="add">+ ${V} ($${fmt(vehiclePrice(md))})</button><button data-bus="remove">− ${V}</button></div><div class="ctl" style="grid-template-columns:1fr"><button data-bus="delete">Discontinue the ${md === 'bus' ? 'route' : 'line'}</button></div>`}`);
     } else if (sel.node !== undefined) {
       const n = w.net.nodes.get(sel.node);
       if (!n) { this.onInfo(null); return; }

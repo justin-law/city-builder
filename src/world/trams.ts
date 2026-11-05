@@ -1,6 +1,6 @@
 import { bez, cubicLength, subCurve, tangent, type V2 } from '../net/geometry';
 import type { RoadNetwork, RSeg } from '../net/network';
-import { RATES } from './economy';
+import { fmt, RATES } from './economy';
 
 /**
  * Trams: a line of stops like a bus route, run by longer vehicles on rails laid
@@ -66,8 +66,16 @@ export function loopLength(stops: V2[], shuttle?: boolean): number {
  */
 export type Mode = 'bus' | 'tram' | 'metro' | 'rail';
 export const modeOf = (r: { tram?: boolean; metro?: boolean; rail?: boolean }): Mode => (r.rail ? 'rail' : r.metro ? 'metro' : r.tram ? 'tram' : 'bus');
-/** A line that may be set to Line (two ends, trains back and forth) rather than a loop: a subway's, for now. */
-export const mayShuttle = (r: { metro?: boolean; rail?: boolean }) => !!r.metro && !r.rail;
+/** A line that may be set to Line (two ends, vehicles back and forth) rather than a loop: anything but a railway. */
+export const mayShuttle = (r: { metro?: boolean; rail?: boolean }) => !r.rail;
+
+/**
+ * A Line's stops in the order its buses or trams call at them: out to the last and back again, stopping at each one
+ * between on the way back too. Run round as a loop, that is the Line (the sim does: see sim/traffic.ts makeLine).
+ */
+export function outAndBack(stops: V2[]): V2[] {
+  return stops.length < 3 ? stops : [...stops, ...stops.slice(1, -1).reverse()];
+}
 export const MODES: Record<Mode, { line: string; stop: string; one: string; many: string; walk: number }> = {
   bus: { line: 'bus route', stop: 'stop', one: 'bus', many: 'buses', walk: 450 },
   tram: { line: 'tram line', stop: 'stop', one: 'tram', many: 'trams', walk: 450 },
@@ -101,16 +109,26 @@ export function openLine(stops: V2[], mode: Mode | boolean, net?: RoadNetwork, s
     const vehicles = Math.max(2, Math.round(len / 1800)), track = Math.round(len * RATES.metroTunnel + stops.length * RATES.metroStation);
     return { vehicles, cost: vehicles * RATES.metroTrain + track, track };
   }
-  const tram = m === 'tram';
-  const vehicles = Math.max(2, Math.round(len / (tram ? TRAM.spacing : 700)));
-  const track = tram ? Math.round((net ? pathLength(tramPath(net, stops)) : len * 1.25) * RATES.tramTrack) : 0;
+  // (a bus or tram Line runs there and back: vehicles for twice its length, track laid once along it)
+  const tram = m === 'tram', line = shuttle && stops.length > 2, run = line ? loopLength(stops, true) : len;
+  const vehicles = Math.max(2, Math.round((line ? 2 * run : run) / (tram ? TRAM.spacing : 700)));
+  const track = tram ? Math.round((net ? pathLength(tramPath(net, stops, line)) : run * 1.25) * RATES.tramTrack) : 0;
   return { vehicles, cost: vehicles * (tram ? RATES.tram : RATES.bus) + track, track };
 }
 
-/** What making a subway Line a loop again costs: the tunnel from its last station back to its first. */
-export function loopBackCost(stops: V2[]): number {
+/** What making a Line a loop again costs: the tunnel (a subway) or the track (a tram) from its last stop back to its first. */
+export function loopBackCost(stops: V2[], mode: Mode = 'metro', net?: RoadNetwork): number {
   const a = stops[stops.length - 1], b = stops[0];
-  return a && b ? Math.round(Math.hypot(b.x - a.x, b.y - a.y) * RATES.metroTunnel) : 0;
+  if (!a || !b || mode === 'bus' || mode === 'rail') return 0;
+  if (mode === 'tram') return Math.round((net ? pathLength(tramPath(net, [a, b], true)) : Math.hypot(b.x - a.x, b.y - a.y) * 1.25) * RATES.tramTrack);
+  return Math.round(Math.hypot(b.x - a.x, b.y - a.y) * RATES.metroTunnel);
+}
+
+/** What a line set to Loop or to Line says (with what the way back to its first stop cost, if anything). */
+export function shapeNote(name: string, m: Mode, line: boolean, cost = 0): string {
+  const M = MODES[m];
+  if (line) return `${name} is a Line now: its ${M.many} run from one end to the other and back.`;
+  return `${name} is a Loop again${cost ? ` ($${fmt(cost)} for the ${m === 'metro' ? 'tunnel' : 'track'} back to the first ${M.stop})` : ''}.`;
 }
 
 const asMode = (m: Mode | boolean | undefined): Mode => (m === true ? 'tram' : !m ? 'bus' : m);
@@ -130,7 +148,7 @@ export interface TramPiece { seg: number; pts: V2[]; half: number }
  * round the loop. Drawn only; the trams themselves find their own way like
  * any vehicle, which is this way unless a one-way street sends them round.
  */
-export function tramPath(net: RoadNetwork, stops: V2[]): TramPiece[] {
+export function tramPath(net: RoadNetwork, stops: V2[], shuttle = false): TramPiece[] {
   const hits = stops.map((s) => net.nearestSeg(s, 14, transitRoad));
   const out: TramPiece[] = [];
   const piece = (s: RSeg, t0: number, t1: number) => {
@@ -141,7 +159,8 @@ export function tramPath(net: RoadNetwork, stops: V2[]): TramPiece[] {
     if (t1 < t0) pts.reverse();
     out.push({ seg: s.id, pts, half: net.halfWidth(s) });
   };
-  for (let k = 0; k < hits.length; k++) {
+  // (a Line ends at its last stop: no way from there back to the first)
+  for (let k = 0; k < (shuttle ? hits.length - 1 : hits.length); k++) {
     const a = hits[k], b = hits[(k + 1) % hits.length];
     if (!a || !b) continue;
     if (a.seg.id === b.seg.id) { piece(a.seg, a.t, b.t); continue; }

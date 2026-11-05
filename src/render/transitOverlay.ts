@@ -14,7 +14,7 @@ export function buildTransitOverlay(routes: BusRoute[], net: RoadNetwork, only?:
   const g = new THREE.Group();
   for (const r of routes) {
     const on = only === undefined || only === r.id, w = on ? width : width * 0.6;
-    const paths: V2[][] = r.metro ? [lineTrack(r.stops, r.shuttle)] : tramPath(net, r.stops).map((p) => p.pts);
+    const paths: V2[][] = r.metro ? [lineTrack(r.stops, r.shuttle)] : tramPath(net, r.stops, r.shuttle).map((p) => p.pts);
     const pos: number[] = [];
     for (const pts of paths) for (let k = 0; k + 1 < pts.length; k++) {
       const a = pts[k], b = pts[k + 1], l = Math.hypot(b.x - a.x, b.y - a.y) || 1, nx = ((b.y - a.y) / l) * w / 2, ny = (-(b.x - a.x) / l) * w / 2;

@@ -754,7 +754,7 @@ export class World {
 
   /** Set a subway line to Line (two end stations, trains back and forth) or back to Loop. Returns why not, or null. */
   setShuttle(r: BusRoute, on: boolean): string | null {
-    if (!mayShuttle(r)) return 'Only a subway line can run as a Line with two ends.';
+    if (!mayShuttle(r)) return 'A railway runs as a loop.';
     if (!!r.shuttle === on) return `${r.name} is a ${on ? 'Line' : 'Loop'} already.`;
     if (on) r.shuttle = true; else delete r.shuttle;
     return null;

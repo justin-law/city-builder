@@ -1605,13 +1605,17 @@ export class Tools {
   }
 
   /**
-   * The Loop / Line switch for a new subway line: a loop (the last station joins back to the first) unless the
-   * player picks Line, which runs from the first station to the last and back.
+   * The Loop / Line switch for a new bus route, tram line or subway: a loop (the last stop joins back to the first)
+   * unless the player picks Line, which runs from the first stop to the last and back.
    */
   shuttle = false;
-  /** A Line rather than a Loop, for the line being drawn (only a subway can be one). */
+  /** A tool in hand that draws a line which may be a Line rather than a Loop (anything but a railway). */
+  get shapeTool(): boolean {
+    return this.tool === 'busRoute' || this.tool === 'tramRoute' || this.tool === 'metroLine';
+  }
+  /** A Line rather than a Loop, for the line being drawn. */
   private get drawShuttle(): boolean {
-    return this.shuttle && this.tool === 'metroLine';
+    return this.shuttle && this.shapeTool;
   }
   setShuttle(on: boolean): void {
     this.shuttle = on;
@@ -1801,20 +1805,20 @@ export class Tools {
         const tram = this.tool === 'tramRoute';
         if (closesLoop(this.pts, p, this.loopReach(), false)) {
           // Closing the loop: buy enough vehicles for one every few minutes (and, for a tram, the track).
-          const { vehicles: buses, cost } = openLine(this.pts, tram, w.net);
+          const { vehicles: buses, cost } = openLine(this.pts, tram, w.net, this.drawShuttle);
           const err = w.economy.trySpend(cost, 'construction');
           if (err) { this.ev.onMessage(err, true); break; }
-          const r = w.addRoute(this.pts, buses, tram);
+          const r = w.addRoute(this.pts, buses, tram, false, false, this.drawShuttle);
           this.pts = [];
           w.commit();
           this.ev.onToolChange();
-          this.ev.onMessage(`${r.name} opened: ${r.stops.length} stops, ${buses} ${vehicleWord(tram, buses)} ($${fmt(cost)}${tram ? ' with the track' : ''}). ${tram ? 'The streetcar is back.' : "The car dealers' association is concerned."}`);
+          this.ev.onMessage(`${r.name} opened: ${r.stops.length} stops, ${buses} ${vehicleWord(tram, buses)}${r.shuttle ? ' back and forth between its two ends' : ''} ($${fmt(cost)}${tram ? ' with the track' : ''}). ${tram ? 'The streetcar is back.' : "The car dealers' association is concerned."}`);
           break;
         }
         const hit = w.net.nearestSeg(p, 12, transitRoad);
         if (!hit) { this.ev.onMessage(`${tram ? 'Tram' : 'Bus'} stops go on streets, avenues and stroads`, true); break; }
         this.pts.push(hit.pt);
-        this.ev.onMessage(this.pts.length === 1 ? 'First stop placed. Add more stops, then click the first stop again (ringed in white), or Finish, to close the loop.' : `Stop ${this.pts.length} placed`);
+        this.ev.onMessage(this.pts.length === 1 ? `First stop placed. Add more stops, then click the first stop again (ringed in white), or Finish, to ${this.drawShuttle ? 'open the line from this end to the last' : 'close the loop'}.` : `Stop ${this.pts.length} placed`);
         break;
       }
       case 'metroLine': case 'railLine': {
@@ -1990,11 +1994,11 @@ export class Tools {
       }
       case 'busRoute': case 'tramRoute': {
         const tram = this.tool === 'tramRoute';
-        if (closesLoop(this.pts, p, this.loopReach(), false)) { send({ t: 'route', stops: this.pts, ...(tram ? { tram } : {}) }); this.pts = []; return; }
+        if (closesLoop(this.pts, p, this.loopReach(), false)) { send({ t: 'route', stops: this.pts, ...(tram ? { tram } : {}), ...(this.drawShuttle ? { shuttle: true } : {}) }); this.pts = []; return; }
         const hit = this.world.net.nearestSeg(p, 12, transitRoad);
         if (!hit) { this.ev.onMessage(`${tram ? 'Tram' : 'Bus'} stops go on streets, avenues and stroads`, true); return; }
         this.pts.push(hit.pt);
-        this.ev.onMessage(this.pts.length === 1 ? 'First stop placed. Add more stops, then click the first stop again (ringed in white), or Finish, to close the loop.' : `Stop ${this.pts.length} placed`);
+        this.ev.onMessage(this.pts.length === 1 ? `First stop placed. Add more stops, then tap the first stop again (ringed in white), or Finish, to ${this.drawShuttle ? 'open the line from this end to the last' : 'close the loop'}.` : `Stop ${this.pts.length} placed`);
         return;
       }
       default: { const size = this.sizeFor(this.tool as BuildingKind); send({ t: 'place', kind: this.tool as BuildingKind, p, seed: this.style++, ...(size === 'medium' ? {} : { size }) }); }
@@ -2233,7 +2237,8 @@ export class Tools {
       const closing = closesLoop(this.pts, p, this.loopReach(), false);
       const hit = closing ? null : w.net.nearestSeg(p, 12, transitRoad);
       const stop = closing ? this.pts[0] : hit ? hit.pt : p;
-      const chain = [...this.pts, stop];
+      // (a Line is not closed: its last stop is its end)
+      const chain = closing && this.drawShuttle ? this.pts : [...this.pts, stop];
       for (let k = 1; k < chain.length; k++) this.ribbonLevels(straight(chain[k - 1], chain[k]), 2, 0, 0, GOOD);
       if (!closing) this.marker(stop, 0, hit ? GOOD : BAD, 4);
       this.lineStops(false, closing);

@@ -5,7 +5,7 @@ import type { RSeg } from '../net/network';
 import { joinsRoads } from '../net/tieEnds';
 import { blocked, centreOf, handPlacedInWay, KINDS, type Building, type BuildingKind } from '../world/buildings';
 import { alongRoads } from '../world/overlaps';
-import { MODES, modeOf, openLine, stationSite, transitRoad, vehicleWord, type Mode } from '../world/trams';
+import { MODES, modeOf, openLine, shapeNote, stationSite, transitRoad, vehicleWord, type Mode } from '../world/trams';
 import type { RoadNetwork } from '../net/network';
 import type { BusRoute, World } from '../world/world';
 import { setZone, zoneable, zoneNote, zoneOf, ZONE_ORDER, ZONES, zoneStretch, type ZoneId } from '../world/zoning';
@@ -652,7 +652,7 @@ export function applyShared(w: World, cmd: Command, who: string, now = Date.now(
         if (!hit) return no(`${mode === 'tram' ? 'Tram' : 'Bus'} stops go on streets, avenues and stroads`);
         stops.push(hit.pt);
       }
-      const shuttle = mode === 'metro' && !!cmd.shuttle;
+      const shuttle = mode !== 'rail' && !!cmd.shuttle;
       const buses = lineVehicles(stops, mode, net, shuttle);
       const r = w.addRoute(stops, buses, mode === 'tram', metro, rail, shuttle);
       r.owner = who;
@@ -677,7 +677,7 @@ export function applyShared(w: World, cmd: Command, who: string, now = Date.now(
       if (cmd.act === 'loop' || cmd.act === 'shuttle') {
         const on = cmd.act === 'shuttle', err = w.setShuttle(r, on);
         if (err) return no(err);
-        return yes(on ? `${r.name} is a Line now: its trains run from one end to the other and back.` : `${r.name} is a Loop again.`, () => { if (!w.routes.includes(r)) return 'That route is already gone.'; w.setShuttle(r, !on); return null; });
+        return yes(shapeNote(r.name, mode, on), () => { if (!w.routes.includes(r)) return 'That route is already gone.'; w.setShuttle(r, !on); return null; });
       }
       if (cmd.act === 'add') {
         if (r.buses >= SHARED_MAX_VEHICLES) return no(`${r.name} has ${SHARED_MAX_VEHICLES} ${m.many}, the most a line runs here.`);

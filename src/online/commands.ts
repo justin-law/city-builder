@@ -10,7 +10,7 @@ import { planConnection } from '../world/autoInterchange';
 import { MAX_LEVEL } from '../config';
 import { INFLUENCE, PLOT_CLASSES, SHARED_ROAD_LOCKED } from '../world/plots';
 import { perRealHour } from '../world/treasury';
-import { loopBackCost, MODES, modeOf, openLine, stationSite, transitRoad, vehiclePerDay, vehiclePrice, vehicleWord } from '../world/trams';
+import { loopBackCost, MODES, shapeNote, modeOf, openLine, stationSite, transitRoad, vehiclePerDay, vehiclePrice, vehicleWord } from '../world/trams';
 import { setTerrain, terrainStamps } from '../world/water';
 import { commandKey } from '../world/unlocks';
 import { hillStamps, setHills } from '../world/hills';
@@ -415,7 +415,7 @@ export function applyCommand(w: World, cmd: Command): Result {
         stops.push(hit.pt);
       }
       if (!stops.some((s) => plots.owns(s, 30))) return no(`A ${what} has to stop on your own land somewhere.`);
-      const shuttle = mode === 'metro' && !!cmd.shuttle;
+      const shuttle = mode !== 'rail' && !!cmd.shuttle;
       const { vehicles: buses, cost } = openLine(stops, mode, net, shuttle);
       const money = short(cost);
       if (money) return no(money);
@@ -447,13 +447,13 @@ export function applyCommand(w: World, cmd: Command): Result {
       if (!r) return no('No such route.');
       if (r.owner !== plots.me) return no('That route belongs to another player.');
       if (cmd.act === 'loop' || cmd.act === 'shuttle') {
-        // (back to a loop: the tunnel from the last station to the first is dug, and paid for; a Line leaves it unused)
-        const on = cmd.act === 'shuttle', cost = on ? 0 : loopBackCost(r.stops), money = short(cost);
+        // (back to a loop: the tunnel or track from the last stop to the first is laid, and paid for; a Line leaves it unused)
+        const on = cmd.act === 'shuttle', cost = on ? 0 : loopBackCost(r.stops, modeOf(r), net), money = short(cost);
         if (money) return no(money);
         const err = w.setShuttle(r, on);
         if (err) return no(err);
         plots.cash -= cost;
-        return yes(on ? `${r.name} is a Line now: its trains run from one end to the other and back.` : `${r.name} is a Loop again${cost ? ` ($${fmt(cost)} for the tunnel back to the first station)` : ''}.`, () => {
+        return yes(shapeNote(r.name, modeOf(r), on, cost), () => {
           if (!w.routes.includes(r)) return 'That route is already gone.';
           w.setShuttle(r, !on);
           plots.cash += cost;

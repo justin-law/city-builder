@@ -48,7 +48,10 @@ interface Line {
   buses: number;
   tram: boolean;
   metro: boolean;
-  /** A subway line set to Line: trains back and forth between its first and last stations, never from the last to the first. */
+  /**
+   * A subway line set to Line: trains back and forth between its first and last stations, never from the last to the
+   * first. (A bus or tram Line is not one of these: it runs as a loop out to its last stop and back, see makeLine.)
+   */
   shuttle: boolean;
   /** People waiting at each stop. */
   waiting: number[][];
@@ -925,7 +928,8 @@ export class TrafficSim {
   private makeLine(r: SimRoute): Line | null {
     const g = this.g;
     const stops: Line['stops'] = [];
-    for (const st of r.stops) {
+    // (a bus or tram Line: run as the loop out to its last stop and back, calling at those between both ways)
+    for (const st of r.shuttle && !r.metro ? outAndBack(r.stops) : r.stops) {
       if (r.metro) { stops.push({ x: st.x, y: st.y, goals: [] }); continue; } // (a station needs no road: the trains run underground)
       let bestD = Infinity;
       const cands: { goal: Goal; d: number }[] = [];
@@ -3020,6 +3024,9 @@ function sameSpaces(a: SimBuilding['spaces'], b: SimBuilding['spaces']): boolean
 function sameAccess(a: SimBuilding['access'], b: SimBuilding['access']): boolean {
   return a === b || (!!a && !!b && a.seg === b.seg && a.side === b.side && a.x === b.x && a.y === b.y);
 }
+
+/** A Line's stops out to the last and back (as world/trams.ts outAndBack: the sim keeps clear of the world's modules). */
+const outAndBack = <T>(stops: T[]): T[] => (stops.length < 3 ? stops : [...stops, ...stops.slice(1, -1).reverse()]);
 
 /** The same lines running as before, with the same stops in the same places? (Their vehicles and riders can carry on.) */
 function sameLines(a: Line[], b: Line[]): boolean {
