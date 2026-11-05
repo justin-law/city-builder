@@ -4,6 +4,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { Pins } from '../server/pins';
 import { Places } from '../server/places';
+import { outlineZoom, OUTLINE_ZOOM_MAX, OUTLINE_ZOOM_MIN } from '../src/ui/placeOverlay';
 import { areaName, mapTowns, METRO_SHARE, peopleByWorld, placeScopes, stitchPlaces, type BookPin, type WorldReport } from '../src/world/placeBook';
 import { BRIDGE_CELLS, GRACE_DAYS, JOIN_PER_HA, MIN_HOUSEHOLDS, outline, packMemory, PEOPLE_PER_HOUSEHOLD, peopleOf, STAY_PER_HA, surveyPlaces, unpackMemory, type PlaceBuilding, type PlaceMemory, type SurveyInput } from '../src/world/places';
 import { cell, fromCell } from '../src/world/plane';
@@ -353,6 +354,21 @@ describe('the Places map view', () => {
   });
   it('leaves out towns it wasn\'t asked about', () => {
     expect(mapTowns(stitchPlaces([{ world: 'w', row: 3, col: 3, report: report() }], pins), pins.filter((p) => p.id === 'b')).map((t) => t.name)).toEqual(['Bow']);
+  });
+});
+
+describe('showing an outline', () => {
+  it('leaves the zoom alone when the town can be seen', () => {
+    expect(outlineZoom(1500, 900)).toBe(1500);
+    expect(outlineZoom(1500, 500)).toBe(1500);
+  });
+  it('goes out for one too big to fit, as far as it may', () => {
+    expect(outlineZoom(1500, 4000)).toBe(4000);
+    expect(outlineZoom(1500, 60000)).toBe(OUTLINE_ZOOM_MAX);
+  });
+  it('comes in on one that would be a speck, but not so close that names go', () => {
+    expect(outlineZoom(30000, 900)).toBe(900);
+    expect(outlineZoom(30000, 100)).toBe(OUTLINE_ZOOM_MIN);
   });
 });
 

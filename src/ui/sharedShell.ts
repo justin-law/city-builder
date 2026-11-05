@@ -22,7 +22,7 @@ import type { PlaneConnection } from '../online/planeConnection';
 import { greatCircle, type LatLon } from '../world/geo';
 import { ASK_WITHIN, continentOf, PIN_GAP, type Pin } from '../world/settlements';
 import { PlaceNames } from './placeNames';
-import { placeHighlight, placesLayer } from './placeOverlay';
+import { outlineZoom, OUTLINE_ZOOM_MAX, placeHighlight, placesLayer } from './placeOverlay';
 import type { PlaneRing } from '../world/placeBook';
 import { MIN_HOUSEHOLDS, peopleOf } from '../world/places';
 import { merc, planeToWindow } from '../world/plane';
@@ -143,8 +143,6 @@ const LAYER_GROUPS: { title: string; ids: string[] }[] = [
 
 /** How far out a named place picked in search is shown (half height on screen, metres). */
 const PIN_ZOOM = 1500;
-/** The furthest out a place's card takes the camera to show its outline (half height on screen, metres): a metro may be wider than that. */
-const OUTLINE_ZOOM_MAX = 14000;
 /** How often the Places layer asks again while it is on. */
 const PLACES_ASK_MS = 60_000;
 /** Places this browser was asked to name and said "Not now" to: it isn't asked there again. */
@@ -1343,7 +1341,7 @@ barMessage(text: string, bad: boolean, ms = bad ? 5000 : 4000): boolean {
     if (shown && shown.rings.length && open.seen !== seen) { open.seen = seen; this.showOutline(shown.rings); }
   }
 
-  /** Bring an outline into the part of the screen the card leaves free, if it isn't there already: never closer than it is now, and not out past where a player's builds would be flown to. */
+  /** Bring an outline into the part of the screen the card leaves free, if it isn't there already, at a zoom where it can be seen (outlineZoom). */
   private showOutline(rings: PlaneRing[]): void {
     const v = this.d.view, pl = this.d.plane;
     if (!pl) return;
@@ -1356,12 +1354,12 @@ barMessage(text: string, bad: boolean, ms = bad ? 5000 : 4000): boolean {
     const c = this.card.getBoundingClientRect(), W = window.innerWidth, H = window.innerHeight, sheet = c.width > W * 0.7;
     const free = { x0: !sheet && c.left < W / 2 ? c.right : 0, x1: !sheet && c.left >= W / 2 ? c.left : W, y0: 72, y1: sheet ? c.top : H };
     const seen = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]].every(([x, y]) => { const s = v.toScreen({ x, y }, 0); return s.x >= free.x0 && s.x <= free.x1 && s.y >= free.y0 && s.y <= free.y1; });
-    if (seen) return;
-    const fit = Math.max((x1 - x0) / (free.x1 - free.x0), (y1 - y0) / (free.y1 - free.y0)) * (H / 2) * 1.2, pin = this.names?.get(this.placeOpen?.id ?? '');
+    const fit = Math.max((x1 - x0) / (free.x1 - free.x0), (y1 - y0) / (free.y1 - free.y0)) * (H / 2) * 1.2, pin = this.names?.get(this.placeOpen?.id ?? ''), zoom = outlineZoom(v.zoom, fit);
+    if (seen && zoom === v.zoom) return;
     // (too wide to see all of it, as a metro can be: the place itself, rather than whatever empty land is in the middle)
     const mid = fit > OUTLINE_ZOOM_MAX && pin ? planeToWindow(pl.window, merc(pin)) : { x: (x0 + x1) / 2, y: (y0 + y1) / 2 };
     v.target = { x: mid.x, y: mid.y };
-    v.zoom = Math.max(v.zoom, Math.min(fit, OUTLINE_ZOOM_MAX));
+    v.zoom = zoom;
     v.updateCamera();
     // (the outline's middle where the free part's middle is, however the camera is turned and tilted)
     const g = v.pick((free.x0 + free.x1) / 2, (free.y0 + free.y1) / 2);

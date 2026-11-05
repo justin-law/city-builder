@@ -26,6 +26,16 @@ export const placeHighlight = {
   show(rings: PlaneRing[] | null): void { this.rings = rings; this.version++; },
 };
 
+/** The furthest out a place's card takes the camera to show its outline, and the closest (half height on screen, metres): closer than that, names go from the map. */
+export const OUTLINE_ZOOM_MAX = 14000, OUTLINE_ZOOM_MIN = 500;
+/** Far enough from a town for its outline to fill so little of the screen, it comes in. */
+const TOO_FAR = 3;
+/** The zoom to show an outline at, from this zoom, when `fit` is what would just fit it: out if it has to be, in if the town would be a speck, and otherwise left alone. */
+export function outlineZoom(now: number, fit: number): number {
+  const close = Math.max(fit, OUTLINE_ZOOM_MIN);
+  return now > close * TOO_FAR ? Math.min(close, OUTLINE_ZOOM_MAX) : Math.max(now, Math.min(fit, OUTLINE_ZOOM_MAX));
+}
+
 /** The Places map view: every town round here, each in its own colour (main.ts draws it, only while the view is on). */
 export const placesLayer = {
   /** The view is on. */
