@@ -99,6 +99,8 @@ export interface HostOptions {
   dataDir: string;
   /** It has written how it looks from far off. */
   overviewWritten?(): void;
+  /** What players are called now, over what its save remembers: it may have been asleep when a guest signed up. */
+  currentNames?: [id: string, name: string][];
   /** The map of a new world (a saved world stays on the map it was made on). */
   map: MapRecord;
   /** Sent to each player before the welcome: what their browser must know to play this map at all (see 'outlines' in protocol.ts). */
@@ -173,6 +175,7 @@ export function createWorldHost(o: HostOptions) {
       process.exit(1);
     }
     for (const [id, name] of d.players) names.set(id, name);
+    for (const [id, name] of o.currentNames ?? []) if (names.has(id)) names.set(id, name);
     for (const [id, t] of d.seen ?? []) seen.set(id, t);
     startClock = d.save.clock;
     console.log(`Loaded ${FILE}: the ${mapId()} map, ${world.buildings.size} buildings, ${world.net.segs.size} road segments, ${names.size} players`);

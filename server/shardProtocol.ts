@@ -7,7 +7,7 @@ import type { Player, ToHost } from './worldHost';
 export interface WorkerStart { entry: ShardEntry; dataDir: string; people: People }
 
 /** Who has signed up and who is banned, for a world that needs to know (who may bulldoze what, who is listed). Anyone else is a guest (people.ts). */
-export interface People { signedIn: string[]; banned: string[] }
+export interface People { signedIn: string[]; banned: string[]; /** What those signed in are called now. */ names?: [id: string, name: string][] }
 
 /** What the front asks of a world and gets an answer to (see shardWorker.ts). */
 export type Call = 'state' | 'act' | 'saveFile' | 'debug' | 'health' | 'prepare' | 'commit' | 'abort' | 'undoEdit' | 'reconcile' | 'census' | 'places';

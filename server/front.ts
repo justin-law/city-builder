@@ -143,7 +143,7 @@ export async function startFront(o: FrontOptions): Promise<Front> {
   }
 
   const newShard = (entry: ShardEntry, awake?: boolean) => new Shard(entry, DATA, {
-    people() { const all = accounts.list(); return { signedIn: all.filter((a) => !a.guest).map((a) => a.id), banned: all.filter((a) => a.banned).map((a) => a.id) }; },
+    people() { const all = accounts.list(); const signed = all.filter((a) => !a.guest); return { signedIn: signed.map((a) => a.id), banned: all.filter((a) => a.banned).map((a) => a.id), names: signed.map((a): [string, string] => [a.id, a.name]) }; },
     ready(s, map, players) {
       registry.setMap(s.id, map);
       for (const id of players) known.add(id);

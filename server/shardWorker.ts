@@ -45,7 +45,7 @@ if (entry.terrain) {
 /** What the accounts say about players: from the front, which tells us when it changes. */
 const rules = peopleRules(people);
 const host = createWorldHost({
-  isGuest: rules.isGuest, isBanned: rules.isBanned,
+  isGuest: rules.isGuest, isBanned: rules.isBanned, currentNames: people.names,
   dataDir: dir, map: entry.map, first, moderation: new Moderation(dir),
   refund: (id, n) => post({ t: 'refund', id, n }),
   overviewWritten: () => post({ t: 'overview' }),

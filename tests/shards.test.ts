@@ -319,6 +319,37 @@ describe('stopping and starting again', () => {
     fs.rmSync(dir, { recursive: true, force: true });
   }, 90000);
 
+  it('wakes knowing what a guest who signed up while it slept is called now', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'shards-names-'));
+    seed(dir);
+    const front = await startFront({ port: 0, dataDir: dir, energy: new Energy(true), shutdownMs: 15000, idleMs: 300 });
+    const api = `http://127.0.0.1:${front.port}`, a = front.shards.get('aville')!;
+    const until = async (f: () => boolean) => { const t = Date.now(); while (!f()) { if (Date.now() - t > 30000) throw new Error('timed out'); await new Promise((r) => setTimeout(r, 25)); } };
+    const g = (await (await fetch(`${api}/api/guest`, { method: 'POST', body: '{}' })).json()) as { token: string; name: string };
+
+    const one = new Browser(front.port, g.token, 'aville');
+    await one.wait('world');
+    expect((await one.command(road(300, 300))).ok).toBe(true);
+    one.ws.terminate();
+    await until(() => a.state === 'asleep');
+
+    const u = (await (await fetch(`${api}/api/upgrade`, { method: 'POST', body: JSON.stringify({ token: g.token, name: 'Rosa Parker', password: 'a long enough password' }) })).json()) as { ok: boolean };
+    expect(u.ok).toBe(true);
+
+    // (someone else looks: the player coming back would tell the city their name themselves)
+    const other = (await (await fetch(`${api}/api/guest`, { method: 'POST', headers: { 'X-Forwarded-For': '10.1.0.99' }, body: '{}' })).json()) as { token: string };
+    const b = new Browser(front.port, other.token, 'aville');
+    await b.wait('world');
+    b.send({ type: 'place', x: 390, y: 300 });
+    const { info } = await b.wait('place');
+    expect(info.by).toBe('Rosa Parker');
+    expect(info.guest).toBe(false);
+    b.ws.terminate();
+    await until(() => a.state === 'asleep');
+    expect(await front.shutdown()).toEqual([]);
+    fs.rmSync(dir, { recursive: true, force: true });
+  }, 90000);
+
   it('saves a city still running when the server stops, and doesn\'t mind one asleep', async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'shards-sleep2-'));
     seed(dir);
