@@ -321,6 +321,35 @@ describe('the lane graph after an edit', () => {
     }
   });
 
+  it('a change at one end of a bridge reaches every piece of it, however many', () => {
+    // (a bridge is one deck, however many pieces: its height at any piece follows from the length of the whole run)
+    const net = new RoadNetwork();
+    const piece = (x0: number, x1: number, bridge = true) => { for (const id of net.addRoad(straight({ x: x0, y: 0 }, { x: x1, y: 0 }), 'avenue', 1)) if (bridge) net.segs.get(id)!.bridge = 'truss'; };
+    for (let k = 0; k < 6; k++) piece(k * 200, (k + 1) * 200);
+    // (a road meeting the deck half way, at the deck's height)
+    net.addRoad(straight({ x: 600, y: -300 }, { x: 600, y: 0 }), 'street', 1);
+    const same = () => {
+      const snap = net.snapshot(), quick = plain(buildLaneGraph(snap));
+      forgetLaneGraph();
+      expect(quick).toEqual(plain(buildLaneGraph(snap)));
+    };
+    forgetLaneGraph();
+    buildLaneGraph(net.snapshot());
+    // Longer at one end: every piece's place in the run has changed.
+    piece(1200, 1400);
+    same();
+    // Shorter at the other.
+    net.removeSeg(net.nearestSeg({ x: 100, y: 0 }, 10)!.seg.id);
+    same();
+    // No longer a bridge at one end.
+    net.removeSeg(net.nearestSeg({ x: 1300, y: 0 }, 10)!.seg.id);
+    piece(1200, 1400, false);
+    same();
+    // Cut in two, by a road joining half way.
+    net.splitSeg(net.nearestSeg({ x: 700, y: 0 }, 10)!.seg.id, 0.5);
+    same();
+  });
+
   it('the calmed road gets its new speed, though its shape has not changed', () => {
     const { net } = town(0);
     buildLaneGraph(net.snapshot());

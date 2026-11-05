@@ -149,6 +149,8 @@ export function buildLaneGraph(net: NetSnapshot): LaneGraph {
     for (const o of prev.segs.values()) if (!here.has(o.id)) { stale.add(o.a); stale.add(o.b); }
     // (a road's shape is cut back at a junction by what the roads there are, and its grade carries on from the road beyond: one road further)
     for (const n of stale) { near.add(n); for (const s of idx.segsAt.get(n) ?? []) { near.add(s.a); near.add(s.b); } }
+    // (and a bridge is one deck, however many pieces: its height all along, and at roads meeting it, follows from the whole run. See deckRun)
+    for (const n of near) for (const s of idx.segsAt.get(n) ?? []) if (s.bridge) { near.add(s.a); near.add(s.b); }
   }
 
   const addPiece = (p: Omit<Piece, 'id'>) => {
@@ -434,7 +436,8 @@ function segType(_net: NetSnapshot, id: number) {
  * The last build of the lane graph, for the next one to build on: an edit changes a few roads, and only they, the
  * roads either side and the junctions where the lanes differ are worked out again. The rest comes out the same, down
  * to the numbering. (Every road's shape and every junction, on every edit, was much of what an edit cost a big city.)
- * Whatever a road's shape or lanes depend on is compared in sameSeg, or they would go stale.
+ * Whatever a road's shape or lanes depend on is compared in sameSeg, and how far a change reaches is worked out at the
+ * top of buildLaneGraph (the nodes in `near`): a shape that comes to depend on more of the network than that goes stale.
  */
 let lastBuild: { g: LaneGraph; segs: Map<number, SegMemo>; nodes: Map<number, { x: number; y: number; level: number }>; junctions: Map<number, Junction> } | null = null;
 
