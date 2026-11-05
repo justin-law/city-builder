@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { COVER_GLSL, coverUniforms } from '../lowres/colours';
+import { COVER_GLSL, coverUniforms, IN_REAL_GLSL, newRealBoxes, realBoxesIn } from '../lowres/colours';
 import { furthestFirst, MAX_TEXTURES, MOST_IN_VIEW, tilesAt, TILE_PX, type LowRes } from '../lowres/lowRes';
 import { GRASS_MEAN, LOOK, MUTE_GLSL } from '../render/toon';
 import { FOV } from './globeView';
@@ -40,9 +40,11 @@ const FRAG = /* glsl */ `
   ${MUTE_GLSL}
   ${GRADE_GLSL}
   ${COVER_GLSL}
+  ${IN_REAL_GLSL}
   varying vec2 vUv; varying vec2 vEarth; varying float vFace;
   void main() {
     vec3 t = texture2D(tMap, vUv).rgb;
+    if (inReal(vUv)) t.r = 0.0;
     vec4 cover = coverOf(t);
     vec3 land = mix(uGrass, cover.rgb * uToneTop, cover.a);
     // (from high up, the lie of the land from the picture of the Earth: none of it by the time this is the map)
@@ -72,7 +74,7 @@ function patch(z: number, x: number, y: number): THREE.BufferGeometry {
   return g;
 }
 
-interface Tile { key: string; z: number; x: number; y: number; mesh: THREE.Mesh | null; tex: THREE.Texture | null; going: boolean; dead: boolean; used: number }
+interface Tile { key: string; z: number; x: number; y: number; mesh: THREE.Mesh | null; tex: THREE.Texture | null; going: boolean; dead: boolean; used: number; real?: THREE.Vector4[] }
 
 /**
  * The same tiles as the map's, draped on the sphere: sharp at every height, in the map's colours. It has its own drawing context, so it
@@ -85,6 +87,8 @@ export class GlobeTiles {
   private shared: Uniforms;
   /** Tiles wanted in the last frame that haven't come. */
   missing = 0;
+  /** The drawing's size in pixels, shared with what else draws with the final pass. */
+  get resolution(): THREE.Vector2 { return this.shared.uRes.value as THREE.Vector2; }
   /** How many textures this context holds. */
   get held(): number { let n = 0; for (const t of this.tiles.values()) if (t.tex) n++; return n; }
   private v = new THREE.Vector3();
@@ -97,6 +101,13 @@ export class GlobeTiles {
       uRes: { value: new THREE.Vector2(1, 1) }, uRelief: { value: 0 }, tEarth: { value: null },
     };
   }
+
+  /** Boxes of the plane with a real cell's picture in them: the tiles' own water keeps out. */
+  setReal(boxes: { x0: number; y0: number; x1: number; y1: number }[]): void {
+    this.realBoxes = boxes;
+    for (const t of this.tiles.values()) if (t.real) realBoxesIn(t.z, t.x, t.y, boxes, t.real);
+  }
+  private realBoxes: { x0: number; y0: number; x1: number; y1: number }[] = [];
 
   /** The picture of the Earth, for the lie of the land from high up. */
   setEarth(t: THREE.Texture): void { this.shared.tEarth.value = t; }
@@ -122,7 +133,9 @@ export class GlobeTiles {
       tex.generateMipmaps = true;
       tex.needsUpdate = true;
       t.tex = tex;
-      t.mesh = new THREE.Mesh(patch(t.z, t.x, t.y), new THREE.ShaderMaterial({ uniforms: { ...this.shared, tMap: { value: tex } }, vertexShader: VERT, fragmentShader: FRAG, depthTest: false, depthWrite: false }));
+      t.real = newRealBoxes();
+      realBoxesIn(t.z, t.x, t.y, this.realBoxes, t.real);
+      t.mesh = new THREE.Mesh(patch(t.z, t.x, t.y), new THREE.ShaderMaterial({ uniforms: { ...this.shared, uReal: { value: t.real }, tMap: { value: tex } }, vertexShader: VERT, fragmentShader: FRAG, depthTest: false, depthWrite: false }));
       t.mesh.frustumCulled = false;
       t.mesh.renderOrder = 1 + t.z * 0.001;
       t.mesh.visible = false;

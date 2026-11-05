@@ -16,6 +16,8 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
+import { lotCorners } from '../src/world/buildings';
+import { classOfBuilding } from './paintCell';
 import { clearOverview, hasOverview, overviewOf, writeOverview } from './overview';
 import { cell as planeCell } from '../src/world/plane';
 import { GROWTH_PULSE, MAP_HALF, ONLINE_GROWTH, SIM_DT, TICK_MS } from '../src/config';
@@ -94,6 +96,8 @@ export type ToHost = Exclude<ToServer, { type: 'hello' } | { type: 'cmd' }> | { 
 export interface HostOptions {
   /** Where this world's files are: region.json, backups. */
   dataDir: string;
+  /** It has written how it looks from far off. */
+  overviewWritten?(): void;
   /** The map of a new world (a saved world stays on the map it was made on). */
   map: MapRecord;
   /** Sent to each player before the welcome: what their browser must know to play this map at all (see 'outlines' in protocol.ts). */
@@ -245,8 +249,17 @@ export function createWorldHost(o: HostOptions) {
     overviewOfWorld = key;
     overviewAt = now;
     if (!world.net.segs.size && !world.buildings.size) { clearOverview(DATA); return; }
-    const t0 = performance.now(), levels = overviewOf(world.net, world.buildings.values(), planeCell(o.map.cell.row, o.map.cell.col)), ms = performance.now() - t0;
-    void writeOverview(DATA, levels).then((bytes) => console.log(`${o.map.id}: overview of ${world.net.segs.size} road pieces, ${Math.round(bytes / 1024)} KB on disk, ${Math.round(ms)} ms to work out`)).catch((e) => console.error('Could not write the overview.', e));
+    const t0 = performance.now(), levels = overviewOf(world.net, planeCell(o.map.cell.row, o.map.cell.col)), footprints: number[][] = [];
+    for (const b of world.buildings.values()) {
+      const c = lotCorners(b), f = [classOfBuilding(b.kind)];
+      for (const p of c.slice(0, 4)) f.push(Math.round(p.x), Math.round(p.y));
+      footprints.push(f);
+    }
+    const ms = performance.now() - t0;
+    void writeOverview(DATA, levels, footprints).then((bytes) => {
+      console.log(`${o.map.id}: overview of ${world.net.segs.size} road pieces and ${footprints.length} buildings, ${Math.round(bytes / 1024)} KB on disk, ${Math.round(ms)} ms to work out`);
+      o.overviewWritten?.();
+    }).catch((e) => console.error('Could not write the overview.', e));
   }
   // (a world that has never had one, as soon as it is up)
   setTimeout(() => { if (!hasOverview(DATA)) refreshOverview(true); }, 3000);

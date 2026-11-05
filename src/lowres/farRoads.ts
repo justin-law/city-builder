@@ -4,16 +4,18 @@ import { LOOK, MUTE_GLSL } from '../render/toon';
 import { HIGHWAY, type OverviewLod } from '../world/overview';
 import { cellNamed, ROUND, type PlaneCell, type PlaneWindow } from '../world/plane';
 
-/** The map's own road colours, in linear colour (render/roadMesh.ts), and a built-up place's: a town's roofs and paving, on average. */
-const ROAD = new THREE.Color('#4a4e5c'), MOTORWAY = new THREE.Color('#424655'), BUILT = new THREE.Color('#a39d90');
+/** The map's own road colours, in linear colour (render/roadMesh.ts). */
+const ROAD = new THREE.Color('#4a4e5c'), MOTORWAY = new THREE.Color('#424655');
 /** How wide each class is drawn, in CSS pixels, and how strongly: a street thinner than a pixel is as good as fainter. */
 const WIDTH = [2.4, 1.5, 1], STRENGTH = [1, 0.95, 0.6];
-/** The most a built-up place covers the grass. */
-const BUILT_MOST = 0.75;
+
+/** A cell there is something to show of from far off. `rev`: of its roads, if it has any; `real`: of its picture. */
+export interface CellEntry { id: string; cell: PlaneCell; rev: string; real: string; built: boolean; city: { x: number; y: number; area: number } | null }
 
 /** Which cells have an overview, and each one's levels as they are fetched. Shared by the map and the globe. */
 export class Overviews {
-  private index: { id: string; cell: PlaneCell; rev: string }[] = [];
+  private index: CellEntry[] = [];
+  private pictures = new Map<string, { rev: string; at: Promise<ImageBitmap | null> }>();
   private loaded = new Map<string, { rev: string; at: Promise<OverviewLod | null> }>();
   private indexAt = -Infinity;
   private asking = false;
@@ -22,15 +24,30 @@ export class Overviews {
 
   constructor(private readonly api: string) {}
 
-  /** The cells to draw; looks again every few minutes. */
-  cells(): { id: string; cell: PlaneCell; rev: string }[] {
-    if (performance.now() - this.indexAt > 180000 && !this.asking) {
+  /** The cells to draw; looks again every so often, only as long as they are being drawn. */
+  cells(): CellEntry[] {
+    if (performance.now() - this.indexAt > 45000 && !this.asking) {
       this.asking = true;
-      void fetch(`${this.api}/api/overview`).then((r) => (r.ok ? r.json() as Promise<{ id: string; rev: string }[]> : [])).then((list) => {
+      void fetch(`${this.api}/api/overview`).then((r) => (r.ok ? r.json() as Promise<Omit<CellEntry, 'cell'>[]> : [])).then((list) => {
         this.index = list.map((e) => ({ ...e, cell: cellNamed(e.id)! })).filter((e) => e.cell);
       }).catch(() => {}).finally(() => { this.asking = false; this.indexAt = performance.now(); });
     }
     return this.index;
+  }
+
+  /** A size of a cell's picture, once for the map and the globe between them. */
+  picture(id: string, rev: string, lod: number): Promise<ImageBitmap | null> {
+    const key = `${id}/${lod}`, had = this.pictures.get(key);
+    if (had && had.rev === rev) return had.at;
+    const at = fetch(`${this.api}/api/real/${id}?lod=${lod}`).then(async (r) => {
+      if (!r.ok) return null;
+      const blob = await r.blob();
+      this.stats.bytes += blob.size;
+      this.stats.requests++;
+      return createImageBitmap(blob, { colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
+    }).catch(() => null);
+    this.pictures.set(key, { rev, at });
+    return at;
   }
 
   /** A level of a cell, once. */
@@ -52,37 +69,13 @@ export class Overviews {
 type Vec3 = readonly [number, number, number];
 
 /**
- * One merged mesh of a cell's level: first where it is built up, then its roads, widest last. `place` puts a point (plane metres from the cell's
+ * One merged mesh of a cell's roads, widest last. `place` puts a point (plane metres from the cell's
  * middle) in the mesh's own coordinates, and `up` is the way out of the ground there: a line's width comes from these in the vertex shader, in
  * pixels, whatever the zoom.
  */
 export function overviewGeometry(o: OverviewLod, place: (x: number, y: number) => Vec3, up: (p: Vec3) => Vec3): THREE.BufferGeometry {
   const pos: number[] = [], side: number[] = [], width: number[] = [], colour: number[] = [], alpha: number[] = [], index: number[] = [];
   const vertex = (p: Vec3, s: Vec3, w: number, c: THREE.Color, a: number) => { pos.push(p[0], p[1], p[2]); side.push(s[0], s[1], s[2]); width.push(w); colour.push(c.r, c.g, c.b); alpha.push(a); };
-  // ---- built up: a grid of soft corners, wherever a square has anything at a corner
-  const { n, span, d } = o.built, v = new Uint8Array((n + 1) * (n + 1));
-  let k = 0;
-  for (let i = 0; i < d.length; i += 2) {
-    k += d[i];
-    const x = k % n, y = Math.floor(k / n), s = d[i + 1];
-    for (let b = 0; b <= 1; b++) for (let a = 0; a <= 1; a++) { const c = (y + b) * (n + 1) + x + a; v[c] = Math.max(v[c], s); }
-  }
-  const at = new Map<number, number>(), corner = (c: number) => {
-    let i = at.get(c);
-    if (i === undefined) {
-      i = pos.length / 3;
-      at.set(c, i);
-      const x = c % (n + 1), y = Math.floor(c / (n + 1));
-      vertex(place(((x / n) - 0.5) * span, ((y / n) - 0.5) * span), [0, 0, 0], 0, BUILT, (v[c] / 255) * BUILT_MOST);
-    }
-    return i;
-  };
-  k = 0;
-  for (let i = 0; i < d.length; i += 2) {
-    k += d[i];
-    const x = k % n, y = Math.floor(k / n), c = y * (n + 1) + x, p = corner(c), q = corner(c + 1), r = corner(c + n + 1), s = corner(c + n + 2);
-    index.push(p, q, r, q, s, r);
-  }
   // ---- roads: streets first, so that the bigger roads lie over them
   const lines = o.roads.slice().sort((a, b) => b[0] - a[0]);
   for (const l of lines) {
@@ -124,7 +117,8 @@ const FRAG = /* glsl */ `
   void main() { gl_FragColor = vec4(mute(vC * uToneTop), vA * uAlpha); }`;
 
 /** Between these zooms (half height, metres): the overview comes in over the detailed city, and hands from its first level to its second. */
-const IN_FROM = 9000, IN_AT = 15000, NEXT_FROM = 24000, NEXT_AT = 34000;
+export const IN_FROM = 9000, IN_AT = 15000;
+const NEXT_FROM = 24000, NEXT_AT = 34000;
 const KEEP = 8;
 
 interface Held { key: string; rev: string; lod: number; cell: PlaneCell; mesh: THREE.Mesh | null; going: boolean; used: number }
@@ -162,6 +156,7 @@ export class FarRoads {
     if (off) return changed;
     const x0 = w.x + view.x0 / w.k, x1 = w.x + view.x1 / w.k, y0 = w.y + view.y0 / w.k, y1 = w.y + view.y1 / w.k;
     for (const e of this.store.cells()) {
+      if (!e.rev) continue;
       const half = e.cell.half / e.cell.k;
       let dx = e.cell.x - (x0 + x1) / 2;
       dx -= Math.round(dx / ROUND) * ROUND;
@@ -189,7 +184,7 @@ export class FarRoads {
   }
   private fresh = false;
 
-  private get(e: { id: string; cell: PlaneCell; rev: string }, lod: number): Held {
+  private get(e: CellEntry, lod: number): Held {
     const key = `${e.id}/${lod}`;
     let h = this.held.get(key);
     if (h && h.rev !== e.rev && !h.going) { this.drop(h); h = undefined; }

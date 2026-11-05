@@ -5,6 +5,7 @@ import earth2048 from './earth-2048.jpg';
 import earth4096 from './earth-4096.jpg';
 import type { LowRes } from '../lowres/lowRes';
 import type { Overviews } from '../lowres/farRoads';
+import { GlobeReal } from './globeReal';
 import { GlobeRoads } from './globeRoads';
 import { GlobeTiles } from './globeTiles';
 import { biggestFirst, globeLabelBudget, labelWidth, pickLabels } from '../world/settlements';
@@ -143,6 +144,7 @@ export class GlobeView {
   private dots!: THREE.Points;
   world: GlobeTiles | null = null;
   private roads: GlobeRoads | null = null;
+  private real: GlobeReal | null = null;
 
   constructor(private host: HTMLElement, private o: GlobeOptions) {
     const coarse = COARSE();
@@ -169,7 +171,12 @@ export class GlobeView {
     const sphere = new THREE.SphereGeometry(1, 64, 32), mat = new THREE.ShaderMaterial({ uniforms, vertexShader: EARTH_VERT, fragmentShader: EARTH_FRAG });
     this.scene.add(new THREE.Mesh(sphere, mat));
     if (o.tiles) this.world = new GlobeTiles(this.scene, o.tiles.low, o.tiles.post, () => this.kick(), Math.min(4, this.renderer.capabilities.getMaxAnisotropy()));
-    if (o.tiles?.overviews) this.roads = new GlobeRoads(this.scene, o.tiles.overviews, o.tiles.post, () => this.kick());
+    if (o.tiles?.overviews) {
+      this.roads = new GlobeRoads(this.scene, o.tiles.overviews, o.tiles.post, () => this.kick());
+      const tiles = this.world!;
+      this.real = new GlobeReal(this.scene, o.tiles.overviews, o.tiles.post, () => tiles.resolution, () => this.kick(), Math.min(4, this.renderer.capabilities.getMaxAnisotropy()));
+      this.real.onBoxes = (b) => tiles.setReal(b);
+    }
     const big = !coarse && this.renderer.capabilities.maxTextureSize >= 4096;
     this.ready = new THREE.TextureLoader().loadAsync(big ? earth4096 : earth2048).then((t) => {
       if (this.dead) { t.dispose(); return; }
@@ -287,6 +294,7 @@ export class GlobeView {
     // (a dot is drawn a little towards the eye: from very low down that is behind it)
     this.dots.visible = alt > 0.1;
     this.world?.frame(this.camera, dir, alt, this.w, this.h, this.dpr);
+    this.real?.frame(dir, alt, this.h, this.dpr, FOV);
     this.roads?.frame(alt, this.h, this.w, this.dpr, FOV);
     this.renderer.render(this.scene, this.camera);
     this.stats.frames++;
@@ -490,6 +498,7 @@ export class GlobeView {
     for (const d of this.disposables) d.dispose();
     this.world?.dispose();
     this.roads?.dispose();
+    this.real?.dispose();
     this.tex?.dispose();
     this.renderer.dispose();
     this.renderer.forceContextLoss();

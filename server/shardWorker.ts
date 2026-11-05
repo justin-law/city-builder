@@ -47,6 +47,7 @@ const host = createWorldHost({
   isGuest: (id) => guests.has(id), isBanned: (id) => banned.has(id),
   dataDir: dir, map: entry.map, first, moderation: new Moderation(dir),
   refund: (id, n) => post({ t: 'refund', id, n }),
+  overviewWritten: () => post({ t: 'overview' }),
 });
 
 class Socket implements PlayerSocket {

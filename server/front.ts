@@ -29,7 +29,8 @@ import { diskLimit, makeRoom, softLimit } from './diskBudget';
 import { Energy } from './energy';
 import { AHEAD, Cells } from './cells';
 import { Moderation } from './moderation';
-import { overviewIndex, serveOverview } from './overview';
+import { overviewIndex, serveOverview, serveReal } from './overview';
+import { paintedUpToDate, Painter } from './painter';
 import { bridgeLiveStrips } from './liveBridges';
 import { moveWorldsToPlane } from './planeMigration';
 import { Registry, seedRegistry, type ShardEntry } from './registry';
@@ -145,6 +146,7 @@ export async function startFront(o: FrontOptions): Promise<Front> {
       if (!c.slow && c.ws.bufferedAmount > SLOW_BYTES) { c.slow = true; c.shard.post({ t: 'slow', conn, slow: true }); }
     },
     close(conn) { conns.get(conn)?.ws.close(); },
+    overview(entry) { if (entry.map.cell) paint(cellId(planeCell(entry.map.cell.row, entry.map.cell.col))); },
     refund(id, n) {
       energy.spend(id, -n);
       for (const c of conns.values()) if (c.id === id) sendEnergy(c);
@@ -170,6 +172,7 @@ export async function startFront(o: FrontOptions): Promise<Front> {
       });
     },
     changed(id) {
+      paint(id); // (if its survey has come in: painted once, whatever else is going on)
       const c = cellNamed(id);
       if (!c) return;
       const m = cells.info(c), s = JSON.stringify(m);
@@ -240,6 +243,26 @@ export async function startFront(o: FrontOptions): Promise<Front> {
   const zipped = new Map<string, Buffer>();
   const MIME: Record<string, string> = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.woff2': 'font/woff2', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.json': 'application/json' };
   /** POST /api/signup, /api/signin, /api/signout: JSON in, JSON out. (Open to other origins: no cookies are involved.) */
+  // ---- how cells look from far off: painted from what is on disk, read from disk, and never waking one
+  const painter = new Painter();
+  /** Built cells, and those surveyed and not built. */
+  function farCells(): { id: string; dir: string; built: boolean; terrain: string | null; nyc: boolean; half: number }[] {
+    const out: { id: string; dir: string; built: boolean; terrain: string | null; nyc: boolean; half: number }[] = [], seen = new Set<string>();
+    for (const e of registry.list()) {
+      if (!e.map.cell) continue;
+      const id = cellId(planeCell(e.map.cell.row, e.map.cell.col));
+      seen.add(id);
+      out.push({ id, dir: path.dirname(path.resolve(DATA, e.save)), built: true, terrain: e.terrain ? path.resolve(DATA, e.terrain) : null, nyc: e.map.water === 'nyc-plane', half: e.map.half });
+    }
+    const root = path.join(DATA, 'cells');
+    for (const id of fs.existsSync(root) ? fs.readdirSync(root) : []) {
+      const c = cellNamed(id), terrain = path.join(root, id, 'terrain.json');
+      if (c && !seen.has(id) && cellId(c) === id && fs.existsSync(terrain)) out.push({ id, dir: path.join(root, id), built: false, terrain, nyc: false, half: c.half });
+    }
+    return out;
+  }
+  const paint = (id: string) => { const c = farCells().find((p) => p.id === id); if (c) painter.ask(id, { dir: c.dir, half: c.half, terrain: c.terrain, nyc: c.nyc }); };
+
   function api(req: http.IncomingMessage, res: http.ServerResponse, what: string): void {
     res.setHeader('Access-Control-Allow-Origin', '*');
     res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
@@ -251,10 +274,14 @@ export async function startFront(o: FrontOptions): Promise<Front> {
     if (what === 'world') { const e = registry.first, at = e?.map.cell ? fromCell(planeCell(e.map.cell.row, e.map.cell.col), e.map.downtown) : null; res.end(JSON.stringify(at ? { plane: true, home: at } : { plane: false })); return; }
     // (a built cell from far off: read from disk, so that drawing it never wakes it)
     if (what === 'overview' || what.startsWith('overview/')) {
-      const places = registry.list().filter((e) => e.map.cell).map((e) => ({ id: cellId(planeCell(e.map.cell!.row, e.map.cell!.col)), dir: path.dirname(path.resolve(DATA, e.save)) }));
-      if (what === 'overview') { res.setHeader('Cache-Control', 'no-cache'); res.end(JSON.stringify(overviewIndex(places))); return; }
+      if (what === 'overview') { res.setHeader('Cache-Control', 'no-cache'); res.end(JSON.stringify(overviewIndex(farCells()))); return; }
       const lod = Number(new URL(req.url ?? '/', 'http://x').searchParams.get('lod') ?? 0);
-      serveOverview(req, res, places.find((p) => p.id === what.slice(9))?.dir ?? null, lod);
+      serveOverview(req, res, farCells().find((p) => p.id === what.slice(9))?.dir ?? null, lod);
+      return;
+    }
+    if (what.startsWith('real/')) {
+      const lod = Number(new URL(req.url ?? '/', 'http://x').searchParams.get('lod') ?? 0);
+      serveReal(req, res, farCells().find((p) => p.id === what.slice(5))?.dir ?? null, lod);
       return;
     }
     // (the low-resolution world, if a browser can't get map tiles: what this server keeps anyway. 10 MB once, and only then)
@@ -633,12 +660,15 @@ export async function startFront(o: FrontOptions): Promise<Front> {
 
   await new Promise<void>((resolve) => server.listen(o.port, resolve));
   const port = (server.address() as AddressInfo).port;
+  // (what has changed, or never been painted, since this server last ran: one at a time, from now on)
+  for (const c of farCells()) if (!paintedUpToDate(c.dir)) paint(c.id);
   console.log(`One More Lane server on http://localhost:${port}: ${registry.list().map((e) => e.name).join(', ')}`);
 
   return {
     port, registry, shards, cells, pins, census: () => census(),
     async shutdown() {
       stopping = true;
+      painter.stop();
       for (const t of timers) clearInterval(t);
       const list = [...shards.values()];
       const saved = await Promise.all(list.map((s) => s.stop(o.shutdownMs ?? SHUTDOWN_MS)));

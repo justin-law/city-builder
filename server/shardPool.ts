@@ -15,6 +15,8 @@ import type { Call, FromWorker, People, ToWorker, WorkerStart } from './shardPro
 export type ShardState = 'asleep' | 'loading' | 'ready' | 'sleeping' | 'down' | 'stopped';
 
 export interface ShardEvents {
+  /** It has written how it looks from far off. */
+  overview?(entry: ShardEntry): void;
   /** The accounts as they stand, for a thread starting. */
   people(): People;
   ready(s: Shard, map: MapRecord, players: string[]): void;
@@ -101,6 +103,7 @@ export class Shard {
         break;
       }
       case 'saved': this.onSaved?.(m.ok); break;
+      case 'overview': this.events.overview?.(this.entry); break;
     }
   }
 

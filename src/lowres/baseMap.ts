@@ -3,7 +3,7 @@ import { FAR_LAYER } from '../render/view';
 import { GRASS_GLSL, GRASS_UNIFORMS, LOOK, MUTE_GLSL } from '../render/toon';
 import type { PlaneWindow } from '../world/plane';
 import { ROUND } from '../world/plane';
-import { COVER_GLSL, coverUniforms } from './colours';
+import { COVER_GLSL, coverUniforms, IN_REAL_GLSL, newRealBoxes, realBoxesIn } from './colours';
 import { furthestFirst, MAX_TEXTURES, MOST_IN_VIEW, tileSide, tilesAt, tilesOver, TILE_PX, worldU, worldV, type LowRes } from './lowRes';
 
 /** How long the zoom has to stay at a level before its tiles are fetched (zooming through them, the coarser ones will do). */
@@ -21,7 +21,7 @@ const RETRY_MS = 20000;
 /** Cells of detailed water to leave a hole for (a window overlaps at most four). */
 const HOLES = 4;
 
-interface Tile { key: string; z: number; x: number; y: number; tex: THREE.Texture | null; mesh: THREE.Mesh | null; going: boolean; dead: boolean; used: number }
+interface Tile { key: string; z: number; x: number; y: number; tex: THREE.Texture | null; mesh: THREE.Mesh | null; going: boolean; dead: boolean; used: number; real?: THREE.Vector4[] }
 
 const VERT = /* glsl */ `
   varying vec2 vUv; varying vec2 vW;
@@ -31,10 +31,12 @@ const FRAG = /* glsl */ `
   ${MUTE_GLSL}
   ${GRASS_GLSL}
   ${COVER_GLSL}
+  ${IN_REAL_GLSL}
   void main() {
     for (int i = 0; i < ${HOLES}; i++) { vec4 h = uHoles[i]; if (h.z > h.x && vW.x > h.x && vW.x < h.z && vW.y > h.y && vW.y < h.w) discard; }
     // (a picture of this kind comes as it is, whatever it is told: its top row at the bottom of the texture)
     vec3 t = texture2D(tMap, vec2(vUv.x, 1.0 - vUv.y)).rgb;
+    if (inReal(vec2(vUv.x, 1.0 - vUv.y))) t.r = 0.0;
     vec4 cover = coverOf(t);
     // (its land is the grass itself: the tiles lie one on another, finer on coarser, and the coarser mustn't show through)
     vec3 land = mix(grassAt(vW * vec2(1.0, -1.0)), cover.rgb, cover.a);
@@ -60,9 +62,16 @@ export class BaseMap {
     this.holes.forEach((h, k) => { const b = boxes[k]; if (b) h.set(b.x0, -b.y1, b.x1, -b.y0); else h.set(0, 0, -1, -1); });
   }
 
-  private material(tex: THREE.Texture): THREE.ShaderMaterial {
+  /** Boxes of the plane with a real cell's picture in them: the tiles' own water keeps out. */
+  setReal(boxes: { x0: number; y0: number; x1: number; y1: number }[]): void {
+    this.realBoxes = boxes;
+    for (const t of this.tiles.values()) if (t.real) realBoxesIn(t.z, t.x, t.y, boxes, t.real);
+  }
+  private realBoxes: { x0: number; y0: number; x1: number; y1: number }[] = [];
+
+  private material(tex: THREE.Texture, real: THREE.Vector4[]): THREE.ShaderMaterial {
     return new THREE.ShaderMaterial({
-      uniforms: { ...coverUniforms(), ...GRASS_UNIFORMS, tMap: { value: tex }, uHoles: { value: this.holes }, uToneTop: LOOK.uToneTop, uMute: LOOK.uMute },
+      uniforms: { ...coverUniforms(), ...GRASS_UNIFORMS, uReal: { value: real }, tMap: { value: tex }, uHoles: { value: this.holes }, uToneTop: LOOK.uToneTop, uMute: LOOK.uMute },
       vertexShader: VERT, fragmentShader: FRAG, depthTest: false, depthWrite: false,
     });
   }
@@ -166,7 +175,9 @@ export class BaseMap {
       tex.flipY = false;
       tex.needsUpdate = true;
       t.tex = tex;
-      t.mesh = new THREE.Mesh(this.geo, this.material(tex));
+      t.real = newRealBoxes();
+      realBoxesIn(t.z, t.x, t.y, this.realBoxes, t.real);
+      t.mesh = new THREE.Mesh(this.geo, this.material(tex, t.real));
       t.mesh.matrixAutoUpdate = false;
       t.mesh.frustumCulled = false;
       t.mesh.visible = false;

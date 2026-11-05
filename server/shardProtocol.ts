@@ -35,4 +35,6 @@ export type FromWorker =
   /** Energy taken for a command that failed, or an edit since undone. */
   | { t: 'refund'; id: string; n: number }
   | { t: 'reply'; call: number; ok: boolean; value: unknown }
-  | { t: 'saved'; ok: boolean };
+  | { t: 'saved'; ok: boolean }
+  /** It has written how it looks from far off: its picture can be painted (server/painter.ts). */
+  | { t: 'overview' };
