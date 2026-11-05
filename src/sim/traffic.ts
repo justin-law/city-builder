@@ -274,7 +274,7 @@ export class TrafficSim {
     this.netVersion = w.netVersion ?? -1;
     this.keepTraffic = sameNet;
     this.oldG = sameNet ? null : this.g ?? null;
-    if (!sameNet) this.g = buildLaneGraph(w.net);
+    if (!sameNet) { this.g = buildLaneGraph(w.net); this.edgeCells = null; }
     this.buildings = w.buildings;
     const g = this.g, B = w.buildings.length;
 
@@ -622,6 +622,39 @@ export class TrafficSim {
   private carryBudget = 0;
   private segTypes = new Map<number, string>();
 
+  /** The edges (their outside lanes, for stops: not highways or ramps) with points in each grid square, in order of edge. */
+  private edgeCells: Map<number, number[]> | null = null;
+  /** The edges a stop at (x, y) might snap to, in order of edge: every edge with a lane point within 25 m, and some further off. */
+  private edgesNear(x: number, y: number): number[] {
+    const g = this.g, C = 64;
+    // (a lane's points are 2 m apart: every eighth is close enough, as a square is much wider than that and the reach)
+    const cell = (cx: number, cy: number) => cx * 100_000 + cy;
+    if (!this.edgeCells) {
+      const cells = this.edgeCells = new Map<number, number[]>();
+      for (const e of g.edges) {
+        const t = this.segTypes.get(e.seg);
+        if (t === 'highway' || t === 'ramp') continue;
+        const p = g.pieces[e.lanes[e.lanes.length - 1]], last = p.x.length - 1;
+        let was = NaN;
+        for (let k = 0; k <= last + 7; k += 8) {
+          const q = Math.min(k, last), c = cell(Math.floor(p.x[q] / C), Math.floor(p.y[q] / C));
+          if (c === was) continue;
+          was = c;
+          const list = cells.get(c);
+          if (!list) cells.set(c, [e.id]);
+          else if (list[list.length - 1] !== e.id) list.push(e.id);
+        }
+      }
+    }
+    const cx = Math.floor(x / C), cy = Math.floor(y / C), near: number[] = [];
+    for (let gx = -1; gx <= 1; gx++) for (let gy = -1; gy <= 1; gy++) {
+      const list = this.edgeCells.get(cell(cx + gx, cy + gy));
+      if (list) for (const e of list) near.push(e);
+    }
+    near.sort((a, b) => a - b);
+    return near.filter((e, k) => k === 0 || e !== near[k - 1]);
+  }
+
   /** Snap a line's stops onto the street network (either direction, outside lane). */
   private makeLine(r: SimRoute): Line | null {
     const g = this.g;
@@ -630,9 +663,8 @@ export class TrafficSim {
       if (r.metro) { stops.push({ x: st.x, y: st.y, goals: [] }); continue; } // (a station needs no road: the trains run underground)
       let bestD = Infinity;
       const cands: { goal: Goal; d: number }[] = [];
-      for (const e of g.edges) {
-        const t = this.segTypes.get(e.seg);
-        if (t === 'highway' || t === 'ramp') continue;
+      for (const id of this.edgesNear(st.x, st.y)) {
+        const e = g.edges[id];
         const lane = e.lanes[e.lanes.length - 1], p = g.pieces[lane];
         const sAt = projectOnPiece(p, st.x, st.y);
         const k = Math.min(p.x.length - 1, Math.round(sAt / 2));
