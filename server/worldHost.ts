@@ -28,6 +28,7 @@ import { packVehicles, type FromServer, type PlayerInfo, type ToServer } from '.
 import { junctionInfo, occupancies, parkedIn, segVolumes, signalLights, type HeadRefs } from '../src/sim/report';
 import { fleetOf, N_FLEETS } from '../src/sim/fleets';
 import { TrafficSim } from '../src/sim/traffic';
+import type { Looker } from '../src/sim/unseenTraffic';
 import { MONEY, PLOT, splitAtPlotBorders } from '../src/world/plots';
 import { AMENITIES, PERKS, type RegionBooks } from '../src/world/living';
 import { densityGrid, densityPeople } from '../src/world/density';
@@ -577,6 +578,12 @@ export function createWorldHost(o: HostOptions) {
    * rebuild takes them all. On a small world that is no wait at all.
    */
   let syncAt = 0;
+  /** Everyone close enough to see cars, for the simulation: traffic far from all of them needn't be worked out so often. */
+  function lookers(): Looker[] {
+    const out: Looker[] = [];
+    for (const { view: v } of clients) if (v && v.x1 - v.x0 <= MAX_VIEW && v.y1 - v.y0 <= MAX_VIEW) out.push({ x: (v.x0 + v.x1) / 2, y: (v.y0 + v.y1) / 2, r: Math.hypot(v.x1 - v.x0, v.y1 - v.y0) / 2 });
+    return out;
+  }
   function tickBody(): void {
     if (changed && performance.now() >= syncAt) {
       const t = performance.now();
@@ -586,6 +593,7 @@ export function createWorldHost(o: HostOptions) {
       syncTime.ms = syncTime.ms ? syncTime.ms * 0.8 + ms * 0.2 : ms;
       syncTime.count++;
     }
+    sim.setLookers(SEND_ALL ? null : lookers());
     sim.step(SIM_DT);
     const t1 = performance.now();
     // Vehicles, to each player whose view is close enough to see them: the moving ones every time,

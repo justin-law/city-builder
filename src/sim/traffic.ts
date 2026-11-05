@@ -7,6 +7,7 @@ import { EDGE_REACH, isTerminalKind, Supply, TRUCK_HOURS, type Job } from './sup
 import type { SimBuilding, SimKind, SimRoute, SimStats, WorldData } from './types';
 import { APARTMENT_CARS, AWAY, BUS_CAP, BUS_LEN, BUS_SPEED, ERRAND_REACH, FREE_FARE, GAP, HOLD_MAX, isWeekend, LOW_FUEL_KM, LUNCH, MERGE_GAP, METRO, MIDDAY, PARK_MISS_HALF_LIFE, REF_TRIP, RING_GAP, SERVICE, SIG, TANK_KM, THRU_SHARE, TRAM_BIAS, TRAM_CAP, TRANSFER, TRAM_LEN, TRAM_SPEED, TRANSIT_BIAS, TRAVEL, TRUCK_BAN, TRUCK_DWELL, TRUCK_IDLE, TRUCK_LEN, WAIT_MAX, WALK, WALK_SPEED, WALK_TRIP_MAX, WALK_TRIP_MIN, WEEKEND, WEEKEND_WORK } from './tuning';
 import { Heap } from './heap';
+import { UNSEEN, UnseenTraffic, type Looker } from './unseenTraffic';
 export type { SimBuilding, SimKind, SimRoute, SimStats, WorldData } from './types';
 export { isWeekend, TRUCK_LEN } from './tuning';
 
@@ -260,6 +261,26 @@ export class TrafficSim {
   private supplyHours = 0;
   /** Ports, rail yards and airports with a road (indices): somewhere to go away from. */
   private terminals: number[] | null = null;
+  /** The traffic nobody is near (see unseenTraffic.ts). */
+  private unseen = new UnseenTraffic();
+  /** Where parked vehicles were last looked through to, when they are looked through a part at a time. */
+  private scanFrom = 0;
+
+  /**
+   * Who is looking, and where: traffic far from all of them is worked out less often (see unseenTraffic.ts). Empty:
+   * nobody is. Null, as it starts: nobody has said, and everything is worked out in full.
+   */
+  setLookers(lookers: Looker[] | null): void {
+    this.unseen.setLookers(lookers);
+  }
+
+  /** How much of the traffic is near someone, and how often a route was already known (profiling). */
+  unseenStats(): { driving: number; near: number; routeHits: number; routeMisses: number; searchWork: number } {
+    const u = this.unseen;
+    let driving = 0, near = 0;
+    for (let i = 0; i < this.n; i++) if (this.state[i] === DRIVING) { driving++; if (!u.active || u.near[this.piece[i]]) near++; }
+    return { driving, near, routeHits: u.routeHits, routeMisses: u.routeMisses, searchWork: this.searchWork };
+  }
 
   private rnd(): number {
     this.rngState = (this.rngState * 1664525 + 1013904223) >>> 0;
@@ -691,6 +712,7 @@ export class TrafficSim {
     if (same) return;
     this.renumberedFrom = this.key;
     this.renumberedOldOf = oldOf;
+    this.unseen.renumber(v.keys, oldOf);
     this.key = v.keys;
     this.keyIndex = null;
     this.order = new Int32Array(n);
@@ -1463,15 +1485,12 @@ export class TrafficSim {
     const g = this.g, edges = g.edges, ne = edges.length;
     // A haulage truck counts extra time against roads under a heavy traffic ban (delivering there, it still goes in).
     const banned = vehicle >= this.nCars && vehicle < this.nPeople && this.cls[vehicle] === TRUCK_FLEET && this.banned.length === ne ? this.banned : null;
-    const ban = (e: number) => (banned && banned[e] ? TRUCK_BAN : 0);
     if (!goals.length || !starts.length) return null;
     const gx = g.pieces[goals[0].lane].x[0], gy = g.pieces[goals[0].lane].y[0];
     // Search arrays are reused between calls; a stamp marks which entries belong to this search.
     if (this.aBest.length !== ne) { this.aBest = new Float64Array(ne); this.aParent = new Int32Array(ne); this.aStart = new Int32Array(ne); this.aStamp = new Uint32Array(ne); this.aGen = 0; }
     const stamp = ++this.aGen;
     const best = this.aBest, parent = this.aParent, startOf = this.aStart, seen = this.aStamp;
-    const cost = (e: number) => (seen[e] === stamp ? best[e] : Infinity);
-    const set = (e: number, c: number, par: number, st: number) => { seen[e] = stamp; best[e] = c; parent[e] = par; startOf[e] = st; };
     const heap = this.aHeap;
     heap.clear();
     this.searches++;
@@ -1479,8 +1498,8 @@ export class TrafficSim {
     const goalByEdge = new Map<number, Goal[]>();
     for (const go of goals) (goalByEdge.get(go.edge) ?? goalByEdge.set(go.edge, []).get(go.edge)!).push(go);
 
-    starts.forEach((st, k) => {
-      const e = g.pieces[st.lane].edge;
+    for (let k = 0; k < starts.length; k++) {
+      const st = starts[k], e = g.pieces[st.lane].edge;
       const sp = Math.max(1.5, this.edgeSpeed[e]);
       // Goal on the same edge, ahead of us.
       for (const go of goalByEdge.get(e) ?? []) {
@@ -1491,13 +1510,14 @@ export class TrafficSim {
       }
       const out = edges[e].out;
       for (let j = 0; j < out.length; j++) {
-        const e2 = out[j], c = this.legCost(e, j, edges[e].len - st.s) + st.penalty + ban(e2);
-        if (c < cost(e2)) { set(e2, c, -2 - k, k); heap.push(c + this.h(e2, gx, gy), e2); }
+        const e2 = out[j], c = this.legCost(e, j, edges[e].len - st.s) + st.penalty + (banned && banned[e2] ? TRUCK_BAN : 0);
+        if (seen[e2] !== stamp || c < best[e2]) { seen[e2] = stamp; best[e2] = c; parent[e2] = -2 - k; startOf[e2] = k; heap.push(c + this.h(e2, gx, gy), e2); }
       }
-    });
+    }
     while (heap.size) {
       if (heap.peekKey() >= bestTotal) break;
       const e = heap.pop();
+      this.searchWork++;
       const ge = best[e];
       for (const go of goalByEdge.get(e) ?? []) {
         const c = ge + go.s / Math.max(1.5, this.edgeSpeed[e]) + go.penalty;
@@ -1505,8 +1525,8 @@ export class TrafficSim {
       }
       const out = edges[e].out;
       for (let j = 0; j < out.length; j++) {
-        const e2 = out[j], through = ge + this.legCost(e, j, edges[e].len) + ban(e2);
-        if (through < cost(e2)) { set(e2, through, e, startOf[e]); heap.push(through + this.h(e2, gx, gy), e2); }
+        const e2 = out[j], through = ge + this.legCost(e, j, edges[e].len) + (banned && banned[e2] ? TRUCK_BAN : 0);
+        if (seen[e2] !== stamp || through < best[e2]) { seen[e2] = stamp; best[e2] = through; parent[e2] = e; startOf[e2] = startOf[e]; heap.push(through + this.h(e2, gx, gy), e2); }
       }
     }
     if (!bestGoal) return null;
@@ -1523,7 +1543,8 @@ export class TrafficSim {
   /** A* heuristic: straight-line time at the fastest speed anywhere on the network (admissible). */
   private h(e: number, gx: number, gy: number): number {
     const ed = this.g.edges[e], p = this.g.pieces[ed.lanes[0]];
-    return Math.hypot(p.x[0] - gx, p.y[0] - gy) * this.invVmax;
+    const dx = p.x[0] - gx, dy = p.y[0] - gy;
+    return Math.sqrt(dx * dx + dy * dy) * this.invVmax;
   }
   private invVmax = 1 / 32;
   private aBest = new Float64Array(0);
@@ -1535,6 +1556,25 @@ export class TrafficSim {
   private rerouteBudget = 0;
   /** Route searches so far (profiling). */
   searches = 0;
+  /** Junctions those searches looked at. */
+  private searchWork = 0;
+
+  /**
+   * The way between two buildings, for a departure: with people looking on, one found a moment ago between the same
+   * two roads, if there is one. (A trip along one road depends on which way along it, so that isn't kept.)
+   */
+  private routeFor(i: number, from: number, dest: number) {
+    const starts = this.startsFor(from), goals = this.goalsFor(dest), u = this.unseen, P = this.g.pieces;
+    if (!u.active || !starts.length || !goals.length) return this.findRoute(starts, goals, i);
+    for (const st of starts) for (const go of goals) if (P[st.lane].edge === go.edge) return this.findRoute(starts, goals, i);
+    // (a haulage truck has roads it keeps off: see findRoute)
+    const key = (starts[0].lane * 4194304 + goals[0].lane) * 2 + (i >= this.nCars && i < this.nPeople && this.cls[i] === TRUCK_FLEET ? 1 : 0);
+    const had = u.route(key);
+    if (had && had.start < starts.length && had.goal < goals.length) return { route: had.route.slice(), start: had.start, goal: goals[had.goal] };
+    const r = this.findRoute(starts, goals, i);
+    if (r) u.keepRoute(key, { route: r.route.slice(), start: r.start, goal: goals.indexOf(r.goal) }); // (copies: a road edit puts a vehicle's own route right in place, see carryOver)
+    return r;
+  }
 
   private goalsFor(b: number): Goal[] {
     const goals: Goal[] = [];
@@ -1633,32 +1673,49 @@ export class TrafficSim {
 
   /** Actuated signals: hold green while cars keep coming, switch when another phase is waiting. */
   private updateSignals(dt: number): void {
-    const g = this.g, P = g.pieces;
-    for (let j = 0; j < g.junctions.length; j++) {
-      const J = g.junctions[j];
-      if (J.control !== 'signal') continue;
-      this.sigT[j] += dt;
-      this.sigIdle[j] += dt;
-      const t = this.sigT[j], stage = this.sigStage[j], ph = this.sigPhase[j];
-      if (stage === 1) { if (t >= SIG.amber) { this.sigStage[j] = 2; this.sigT[j] = 0; } continue; }
-      if (stage === 2) {
-        if (t < SIG.allRed) continue;
-        // Next phase with demand (or simply the next one).
-        let next = (ph + 1) % J.phases;
-        for (let k = 1; k <= J.phases; k++) {
-          const q = (ph + k) % J.phases;
-          if (J.conns.some((c) => P[c].phase === q && this.reqNow[c] < 30)) { next = q; break; }
-        }
-        this.sigPhase[j] = next; this.sigStage[j] = 0; this.sigT[j] = 0;
-        continue;
+    const u = this.unseen;
+    if (!u.active) { for (let j = 0; j < this.g.junctions.length; j++) this.updateSignal(j, dt); return; }
+    for (const due of [u.nearJunctions, u.farJunctions[this.tick % UNSEEN.every]]) {
+      for (let q = 0; q < due.length; q++) { const j = due[q]; this.updateSignal(j, this.simTime - u.signalLast[j]); u.signalLast[j] = this.simTime; }
+    }
+  }
+
+  private updateSignal(j: number, dt: number): void {
+    const P = this.g.pieces, J = this.g.junctions[j];
+    if (J.control !== 'signal') return;
+    this.sigT[j] += dt;
+    this.sigIdle[j] += dt;
+    const t = this.sigT[j], stage = this.sigStage[j], ph = this.sigPhase[j];
+    if (stage === 1) { if (t >= SIG.amber) { this.sigStage[j] = 2; this.sigT[j] = 0; } return; }
+    if (stage === 2) {
+      if (t < SIG.allRed) return;
+      // Next phase with demand (or simply the next one).
+      let next = (ph + 1) % J.phases;
+      for (let k = 1; k <= J.phases; k++) {
+        const q = (ph + k) % J.phases;
+        if (J.conns.some((c) => P[c].phase === q && this.reqNow[c] < 30)) { next = q; break; }
       }
-      if (t < SIG.minGreen) continue;
-      let here = this.sigIdle[j] < SIG.gapOut, other = false;
-      for (const c of J.conns) {
-        const r = this.reqNow[c];
-        if (P[c].phase === ph) { if (r < SIG.gapOut) here = true; } else if (r < 30) other = true;
+      this.sigPhase[j] = next; this.sigStage[j] = 0; this.sigT[j] = 0;
+      return;
+    }
+    if (t < SIG.minGreen) return;
+    let here = this.sigIdle[j] < SIG.gapOut, other = false;
+    for (const c of J.conns) {
+      const r = this.reqNow[c];
+      if (P[c].phase === ph) { if (r < SIG.gapOut) here = true; } else if (r < 30) other = true;
+    }
+    if (other && (!here || t >= SIG.maxGreen)) { this.sigStage[j] = 1; this.sigT[j] = 0; }
+  }
+
+  /** What every step does for every junction (who is coming starts afresh, and its queue), for the ones stepping on this tick. */
+  private turnOverJunctions(): void {
+    const u = this.unseen, J = this.g.junctions, now = this.reqNow, prev = this.reqPrev;
+    for (const due of [u.nearJunctions, u.farJunctions[this.tick % UNSEEN.every]]) {
+      for (let q = 0; q < due.length; q++) {
+        const conns = J[due[q]].conns;
+        this.jQueueNow[due[q]] = 0;
+        for (let k = 0; k < conns.length; k++) { const c = conns[k]; prev[c] = now[c]; now[c] = Infinity; }
       }
-      if (other && (!here || t >= SIG.maxGreen)) { this.sigStage[j] = 1; this.sigT[j] = 0; }
     }
   }
 
@@ -1669,6 +1726,7 @@ export class TrafficSim {
     this.simTime += dt;
     this.tick++;
     this.gameTime += dt * CLOCK_SCALE;
+    if (this.unseen.active) this.unseen.prepare(this.g, this.key, this.simTime, dt);
     const day = Math.floor(this.gameTime / 86400);
     if (day !== this.lastDay) {
       // (the first step only learns what day it is: a line's counts so far, carried over or restored, are today's)
@@ -1684,13 +1742,16 @@ export class TrafficSim {
     if (this.tick % 40 === 0) { this.supply.tick(this.supplyHours, this.gameTime); this.supplyHours = 0; }
     this.departures();
     this.busDepartures();
-    this.metroArrive(this.simTime);
+    if (!this.unseen.active || this.tick % UNSEEN.scanTicks === 0) this.metroArrive(this.simTime);
     if (this.tick % 50 === 0) this.measureRoads();
     if (this.tick % 20 === 0) this.sampleLineHour(false);
     this.transitTimeouts();
     this.serveDriveThroughs(dt);
-    const r = this.reqPrev; this.reqPrev = this.reqNow; this.reqNow = r; r.fill(Infinity);
-    this.jQueueNow.fill(0);
+    if (this.unseen.active) this.turnOverJunctions();
+    else {
+      const r = this.reqPrev; this.reqPrev = this.reqNow; this.reqNow = r; r.fill(Infinity);
+      this.jQueueNow.fill(0);
+    }
     this.rerouteBudget = 15; // stuck cars re-route a few per step, so a jam doesn't stall the frame
     this.moveCars(dt);
     this.updateSignals(dt);
@@ -1698,6 +1759,8 @@ export class TrafficSim {
     if (this.statAcc >= 1) this.updateEdgeStats();
     this.lastStepMs = performance.now() - t0;
   }
+
+  private listFill = new Int32Array(0);
 
   /** Bucket driving cars by piece, sorted front-to-back. */
   private buildLists(): void {
@@ -1709,7 +1772,9 @@ export class TrafficSim {
     const start = this.pStart;
     start[0] = 0;
     for (let p = 0; p < np; p++) start[p + 1] = start[p] + cnt[p];
-    const fill = new Int32Array(np);
+    if (this.listFill.length !== np) this.listFill = new Int32Array(np);
+    const fill = this.listFill;
+    fill.fill(0);
     for (let i = 0; i < this.n; i++) {
       if (this.state[i] !== DRIVING) continue;
       const p = this.piece[i];
@@ -1730,7 +1795,11 @@ export class TrafficSim {
 
   private departures(): void {
     let budget = 40; // route searches per step, to spread load
-    for (let i = 0; i < this.nPeople; i++) {
+    // With people looking on, a part of the parked vehicles each tick, carrying on from the last: and when the
+    // tick's route searching is used up, the rest wait, first in the queue next tick.
+    const parts = this.unseen.active, N = this.nPeople, count = parts ? Math.ceil(N / UNSEEN.scanTicks) : N, workTo = this.searchWork + UNSEEN.searchWork;
+    let first = parts && this.scanFrom < N ? this.scanFrom : 0;
+    for (let k = 0, i = first; k < count; k++, i = i + 1 < N ? i + 1 : 0, first = i) {
       if (this.state[i] !== PARKED || this.nextT[i] > this.gameTime) continue;
       let legs = this.legs[i];
       if (this.leg[i] >= legs.length) {
@@ -1774,8 +1843,9 @@ export class TrafficSim {
           }
           if (!carHere) { this.taxi(i, dest); continue; }
         }
+        if (parts && this.searchWork >= workTo) break;
         if (budget-- <= 0) continue;
-        const r = this.findRoute(this.startsFor(this.at[i]), this.goalsFor(dest), i);
+        const r = this.routeFor(i, this.at[i], dest);
         if (!r) { this.advanceLeg(i); this.nextT[i] = this.gameTime + 1800; continue; }
         const st = this.startsFor(this.at[i])[r.start];
         p = this.pending[i] = { route: r.route, lane: st.lane, s: st.s, goal: r.goal };
@@ -1803,11 +1873,13 @@ export class TrafficSim {
       this.chooseWant(i);
       this.insertCar(i);
     }
+    this.scanFrom = first;
   }
 
   /** Keep the per-piece lists valid when a car appears mid-step. */
   private insertCar(i: number): void {
     this.occ[this.piece[i]]++;
+    this.unseen.last[i] = this.simTime - SIM_DT;
     this.rank[i] = -1; // treated as "no known leader" until the next rebuild
     this.fresh.push(i);
   }
@@ -1832,14 +1904,14 @@ export class TrafficSim {
       if (p.len - s < 250 && !P[nl].out.some((c) => P[P[c].to].edge === next)) continue;
       const ns = (s * P[nl].len) / p.len;
       let lead = -1, ld = Infinity, fol = -1, fd = Infinity;
-      const scan = (c: number) => {
-        if (c === i || this.piece[c] !== nl || this.state[c] !== DRIVING) return;
+      const q0 = this.pStart[nl], listed = this.pStart[nl + 1] - q0, all = listed + this.fresh.length;
+      for (let q = 0; q < all; q++) {
+        const c = q < listed ? this.order[q0 + q] : this.fresh[q - listed];
+        if (c === i || this.piece[c] !== nl || this.state[c] !== DRIVING) continue;
         const d = this.s[c] - ns;
         if (d >= 0 && d < ld) { ld = d; lead = c; }
         if (d < 0 && -d < fd) { fd = -d; fol = c; }
-      };
-      for (let q = this.pStart[nl]; q < this.pStart[nl + 1]; q++) scan(this.order[q]);
-      for (const c of this.fresh) scan(c);
+      }
       const me = this.vlen[i], ll = lead >= 0 ? (this.vlen[lead] + me) / 2 : 0, fl = fol >= 0 ? (this.vlen[fol] + me) / 2 : 0;
       if ((lead >= 0 && ld < ll + 2) || (fol >= 0 && fd < fl + 2)) continue;
       const vNew0 = P[nl].speed * this.vf[i];
@@ -1859,14 +1931,13 @@ export class TrafficSim {
   }
 
   private gapAt(lane: number, s: number, behind: number, ahead: number): boolean {
-    const a = this.pStart[lane], b = this.pStart[lane + 1];
-    const clear = (c: number) => {
-      if (this.piece[c] !== lane || this.state[c] !== DRIVING) return true;
+    const q0 = this.pStart[lane], listed = this.pStart[lane + 1] - q0, all = listed + this.fresh.length;
+    for (let q = 0; q < all; q++) {
+      const c = q < listed ? this.order[q0 + q] : this.fresh[q - listed];
+      if (this.piece[c] !== lane || this.state[c] !== DRIVING) continue;
       const d = this.s[c] - s;
-      return !(d > -behind && d < ahead);
-    };
-    for (let k = a; k < b; k++) if (!clear(this.order[k])) return false;
-    for (const c of this.fresh) if (!clear(c)) return false;
+      if (d > -behind && d < ahead) return false;
+    }
     return true;
   }
 
@@ -1886,7 +1957,18 @@ export class TrafficSim {
    * (thousands of cars) into the interpreter mid-step.
    */
   private moveCars(dt: number): void {
-    for (let i = 0; i < this.n; i++) if (this.state[i] === DRIVING) this.moveCar(i, dt);
+    const u = this.unseen;
+    if (!u.active) { for (let i = 0; i < this.n; i++) if (this.state[i] === DRIVING) this.moveCar(i, dt); return; }
+    const near = u.near, phase = u.phase, last = u.last, now = this.simTime, beat = this.tick % UNSEEN.every;
+    for (let i = 0; i < this.n; i++) {
+      if (this.state[i] !== DRIVING) continue;
+      const p = this.piece[i];
+      if (!near[p] && phase[p] !== beat) continue;
+      // All the time since its last step (a car crossing into another junction's turn may wait more or less than usual).
+      const d = now - last[i];
+      last[i] = now;
+      this.moveCar(i, Math.max(dt, Math.min(2, d)), Math.max(1, Math.round(d / SIM_DT)));
+    }
   }
 
   private idm(v: number, v0: number, gap: number, dv: number): number {
@@ -1896,7 +1978,8 @@ export class TrafficSim {
     return A * (1 - r * r * r * r - (sStar / Math.max(0.2, gap)) ** 2);
   }
 
-  private moveCar(i: number, dt: number): void {
+  /** One vehicle's step over dt seconds: `ticks` ticks' worth, if nobody is near it (see moveCars). */
+  private moveCar(i: number, dt: number, ticks = 1): void {
     const g = this.g, P = g.pieces;
     const Bk = IDM.b;
     let pid = this.piece[i];
@@ -1927,7 +2010,7 @@ export class TrafficSim {
     }
 
     // ---- discretionary lane changes (MOBIL): move over if it is faster and the new follower can cope
-    else if (p.kind === 0 && !lastEdge && this.laneCool[i] <= 0 && p.len - s > 50 && (i + this.tick) % 10 === 0) {
+    else if (p.kind === 0 && !lastEdge && this.laneCool[i] <= 0 && p.len - s > 50 && (ticks > 1 ? (i + Math.floor(this.tick / UNSEEN.every)) % 2 === 0 : (i + this.tick) % 10 === 0)) {
       const nl = this.mobil(i, pid, s, v);
       if (nl >= 0) {
         const ns = (s * P[nl].len) / p.len;
@@ -1973,10 +2056,12 @@ export class TrafficSim {
     // Leader on the same piece.
     const r = this.rank[i];
     let leaderFound = false;
+    let room = Infinity;
     if (r > 0) {
       const L = this.order[this.pStart[pid] + r - 1];
       if (this.piece[L] === pid && this.s[L] > s) {
-        a = Math.min(a, this.idm(v, v0, this.s[L] - s - (this.vlen[L] + this.vlen[i]) / 2, v - this.v[L]));
+        room = this.s[L] - s - (this.vlen[L] + this.vlen[i]) / 2;
+        a = Math.min(a, this.idm(v, v0, room, v - this.v[L]));
         leaderFound = true;
       }
     } else if (r < 0) {
@@ -1988,25 +2073,25 @@ export class TrafficSim {
         const d = this.s[c] - s;
         if (d > 0 && d < best) { best = d; bv = this.v[c]; bl = this.vlen[c]; }
       }
-      if (best < Infinity) { a = Math.min(a, this.idm(v, v0, best - (bl + this.vlen[i]) / 2, v - bv)); leaderFound = true; }
+      if (best < Infinity) { room = best - (bl + this.vlen[i]) / 2; a = Math.min(a, this.idm(v, v0, room, v - bv)); leaderFound = true; }
     }
     if (!leaderFound && !gateClosed) {
       // Look into the next piece(s).
       const next = p.kind === 1 ? p.to : lastEdge ? -1 : this.plan[i];
       if (next >= 0) {
-        const lastOn = (q: number) => { const e = this.pStart[q + 1]; return e > this.pStart[q] ? this.order[e - 1] : -1; };
-        let L = lastOn(next);
-        let base = toEnd;
-        if (L < 0 && P[next].kind === 1) { base += P[next].len; L = lastOn(P[next].to); }
-        if (L >= 0) a = Math.min(a, this.idm(v, v0, base + this.s[L] - (this.vlen[L] + this.vlen[i]) / 2, v - this.v[L]));
+        let q = next, base = toEnd;
+        if (this.pStart[q + 1] === this.pStart[q] && P[next].kind === 1) { base += P[next].len; q = P[next].to; }
+        const L = this.pStart[q + 1] > this.pStart[q] ? this.order[this.pStart[q + 1] - 1] : -1;
+        if (L >= 0) { room = base + this.s[L] - (this.vlen[L] + this.vlen[i]) / 2; a = Math.min(a, this.idm(v, v0, room, v - this.v[L])); }
       }
     }
     if (a === Infinity) a = this.idm(v, v0, 1e6, 0);
     a = Math.max(-9, a);
 
     // ---- integrate
-    const nv = Math.max(0, v + a * dt);
-    const ds = ((v + nv) / 2) * dt;
+    let nv = Math.max(0, v + a * dt);
+    let ds = ((v + nv) / 2) * dt;
+    if (ticks > 1 && ds > room) { ds = Math.max(0, room); nv = Math.min(nv, ds / dt); } // (a long step mustn't carry it through the car ahead)
     s += ds;
     this.metres += ds;
     this.fuel[i] -= ds / 1000;
@@ -2046,7 +2131,7 @@ export class TrafficSim {
     }
     this.piece[i] = pid;
     this.s[i] = s;
-    if (p.kind === 0) { this.edgeSum[p.edge] += this.v[i]; this.edgeCnt[p.edge]++; }
+    if (p.kind === 0) { this.edgeSum[p.edge] += this.v[i] * ticks; this.edgeCnt[p.edge] += ticks; }
     if (p.kind === 0 && this.ri[i] === route.length - 1 && s >= this.destS[i]) { if (i >= this.nPeople) this.busAtStop(i, dt); else this.tryArrive(i, dt); }
   }
 
@@ -2750,7 +2835,7 @@ export class TrafficSim {
       const was = M.mode[i], ddx = x - M.x[i], ddy = y - M.y[i], d = Math.sqrt(ddx * ddx + ddy * ddy); // (Math.hypot is several times slower, for every vehicle every tick)
       // (also: a parked car that is suddenly somewhere else, and a driving one that has moved further than it could
       // have driven, which is a car sent round the block from a full car park)
-      const moved = was !== mode || (M.t0[i] < 0 && d > (mode === 1 ? this.v[i] * elapsed * 1.5 + 6 : 1.5)); // (not while a manoeuvre is under way: then it is meant to be elsewhere)
+      const moved = was !== mode || (M.t0[i] < 0 && d > (mode === 1 ? (this.unseen.active && !this.unseen.near[this.piece[i]] ? Infinity /* (it moves in long steps out there) */ : this.v[i] * elapsed * 1.5 + 6) : 1.5)); // (not while a manoeuvre is under way: then it is meant to be elsewhere)
       if (moved && was > 0 && mode > 0 && !(was === 3 && mode === 3)) {
         if (d > 1.5 && d < 90) { M.t0[i] = this.simTime; M.dur[i] = Math.max(1.6, Math.min(14, d / 5)); /* car-park speed: about 5 m/s */ M.x0[i] = M.x[i] - (mode === 1 ? x : 0); M.y0[i] = M.y[i] - (mode === 1 ? y : 0); M.a0[i] = M.a[i]; } // (for a car joining the road: how far off it started)
         else M.t0[i] = -1;
