@@ -263,14 +263,14 @@ export class Hud {
     });
     window.addEventListener('keydown', (e) => {
       if (modalOpen()) return; // (behind the menu, keys do nothing but Esc)
+      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return; // (typing: a space or a v is only that)
       if (e.key === ' ') { e.preventDefault(); this.speed(this.currentSpeed ? 0 : this.lastSpeed); }
       if (e.key.toLowerCase() === 'v') this.nextView();
       if (e.key.toLowerCase() === 'z' && !e.ctrlKey && !e.metaKey) this.pickView(this.view === 'zones' ? 'none' : 'zones');
-      const typing = e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement;
-      if (!typing && e.key.toLowerCase() === 'h' && !e.ctrlKey && !e.metaKey) this.sheet('happiness');
-      if (!typing && e.key.toLowerCase() === 'i' && !e.ctrlKey && !e.metaKey) this.pickView(this.view === 'income' ? 'none' : 'income');
+      if (e.key.toLowerCase() === 'h' && !e.ctrlKey && !e.metaKey) this.sheet('happiness');
+      if (e.key.toLowerCase() === 'i' && !e.ctrlKey && !e.metaKey) this.pickView(this.view === 'income' ? 'none' : 'income');
       // (not in the shared world: most of the keys on the list are single player's)
-      if (!typing && !document.body.classList.contains('shared') && (e.key === '?' || (e.key === '/' && !e.ctrlKey && !e.metaKey))) { e.preventDefault(); $('help').classList.remove('open'); this.sheet('keys'); }
+      if (!document.body.classList.contains('shared') && (e.key === '?' || (e.key === '/' && !e.ctrlKey && !e.metaKey))) { e.preventDefault(); $('help').classList.remove('open'); this.sheet('keys'); }
     });
     // Junction control buttons in the inspector (pointerdown: the panel re-renders while the sim runs).
     $('inspector').addEventListener('pointerdown', (e) => {
