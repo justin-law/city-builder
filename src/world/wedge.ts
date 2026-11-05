@@ -26,14 +26,18 @@ export function footprint(u: number, v: number, w: number, d: number, t?: Taper)
 /** Ground area of a block (m²), less what its taper cuts off. */
 export const blockArea = (k: Block) => k.w * k.d - ((k.taper?.l ?? 0) + (k.taper?.r ?? 0)) * k.d / 2;
 
-/** Kinds that can stand on a wedge lot: buildings, not the big yards and car parks laid out in rows. */
+/**
+ * Kinds that can stand on a wedge lot: buildings, not the big yards and car parks laid out in rows. Not the office
+ * park either: its lot is a campus (130 m by 120 m), and built to a wedge's lines it was one solid triangle of 5,000
+ * to 12,000 m² and 30 m tall that stood out among everything round it (cut back instead, nothing of it was left).
+ */
 export const WEDGE_KINDS = new Set<BuildingKind>([
-  'house', 'rowhouse', 'walkup', 'apartments', 'storefront', 'shops', 'smalloffice', 'office', 'tower',
+  'house', 'rowhouse', 'walkup', 'apartments', 'storefront', 'shops', 'smalloffice', 'tower',
   'police', 'fire', 'hospital', 'cinema', 'garage', 'warehouse', 'factory', 'datacenter',
 ]);
 
 /** Kinds built anew to a wedge lot's lines (a flatiron), not cut back from their usual layout. */
-export const FLATIRON_KINDS = new Set<BuildingKind>(['walkup', 'apartments', 'storefront', 'shops', 'smalloffice', 'office', 'tower']);
+export const FLATIRON_KINDS = new Set<BuildingKind>(['walkup', 'apartments', 'storefront', 'shops', 'smalloffice', 'tower']);
 
 /** The lot's left and right lot lines at depth v (u), with the lot's taper. */
 function lines(b: Building): { L: (v: number) => number; R: (v: number) => number } {

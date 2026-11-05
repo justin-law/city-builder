@@ -59,6 +59,17 @@ describe('wedge lots', () => {
     }
   });
 
+  it('never makes an office park into one giant triangle', () => {
+    // (built to the lot lines, a 130 m x 120 m campus was a solid triangle of up to 12,000 m², 30 m tall)
+    for (const deg of [20, 30, 40]) for (const size of ['medium', 'large'] as const) {
+      const w = fork(deg), r = (deg * Math.PI) / 180;
+      for (const off of [60, 90, 130]) {
+        const plan = w.planAt('office', { x: J.x + off / Math.tan(r) * 0.5 + off, y: J.y + 14 }, 7, true, size);
+        if (plan?.ok) expect(plan.b.taper, `${deg}° ${size} ${off}`).toBeUndefined();
+      }
+    }
+  });
+
   it('keeps a rectangle where one fits, and on a square corner', () => {
     const w = fork(90);
     const plan = w.planAt('shops', { x: J.x + 40, y: J.y + 14 }, 7, true)!;
