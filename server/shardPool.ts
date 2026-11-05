@@ -137,6 +137,17 @@ export class Shard {
     });
   }
 
+  /**
+   * Try a piece of an edit. A world too busy to answer in time still gets to it: told it failed, the player would draw the road again, on top of one
+   * nobody could see yet. So the piece is taken back too, as soon as it has been tried (messages to a thread are handled in order).
+   */
+  prepare(arg: unknown): Promise<{ ok: boolean; text: string }> {
+    return this.call<{ ok: boolean; text: string }>('prepare', arg).catch((e: Error) => {
+      this.call('abort').catch(() => {});
+      return { ok: false, text: e.message };
+    });
+  }
+
   /** Save and stop. Resolves with whether the world said it had saved (false: not within `ms`). */
   async stop(ms: number): Promise<boolean> {
     clearTimeout(this.restart);

@@ -1,4 +1,4 @@
-import { bez, closest, cubicLength, tangent, type Cubic, type V2 } from '../net/geometry';
+import { bez, cubicLength, tangent, type Cubic, type V2 } from '../net/geometry';
 import { BRIDGES } from '../net/bridges';
 import { hasAccess, ROAD_TYPES, type RoadTypeId } from '../net/roadTypes';
 import type { RSeg } from '../net/network';
@@ -298,6 +298,14 @@ function tunnelAlong(net: RoadNetwork, c: Cubic): boolean {
   return along >= SAMPLES - 1;
 }
 
+/** Does this run along a highway already there at this height, most of the way? (Crossing one, or carrying on from its end, is fine.) */
+function highwayAlong(net: RoadNetwork, c: Cubic, level: number): boolean {
+  const SAMPLES = 9;
+  let along = 0;
+  for (let k = 1; k <= SAMPLES; k++) if (net.nearestSeg(bez(c, k / (SAMPLES + 1)), 16, (s) => s.type === 'highway' && !s.tunnel && Math.abs(net.levelAt(s, 0.5, false) - level) < 0.6)) along++;
+  return along >= SAMPLES - 1;
+}
+
 /** What a player is told when a tunnel couldn't come up where it starts. */
 export const STAYS_DOWN = 'No room for it to come up where it starts, so it starts underground.';
 
@@ -482,6 +490,8 @@ export function applyShared(w: World, cmd: Command, who: string, now = Date.now(
       }
       // Under a downtown there is nearly always a road to start from and no room beside it: a tunnel then starts out of sight, to come up further on.
       if (lv < 0 && tunnelAlong(net, cmd.c)) return no('There is already a tunnel there.');
+      // (the same road drawn twice, say, when a slow connection hid the first: both were built, one on top of the other)
+      if (lv >= 0 && cmd.type === 'highway' && !cmd.single && highwayAlong(net, cmd.c, lv)) return no('There is already a highway there.');
       let victims = w.roadVictims(cmd.c, cmd.type, lv < 0, !!cmd.single);
       const staysDown = lv < 0 && victims.some((b) => !mayClear(w, buildingOwner(w, b), who));
       if (staysDown) victims = [];
@@ -490,24 +500,18 @@ export function applyShared(w: World, cmd: Command, who: string, now = Date.now(
       const kept = keptInWay(w, victims, who);
       if (kept) return no(kept);
       for (const b of victims) w.removeBuilding(b.id);
-      const xs = [cmd.c.p0.x, cmd.c.p1.x, cmd.c.p2.x, cmd.c.p3.x], ys = [cmd.c.p0.y, cmd.c.p1.y, cmd.c.p2.y, cmd.c.p3.y], M = 80;
-      const was = new Map<number, { k: Cubic; lv: number }>();
-      for (const sg of net.segs.values()) {
-        const k = net.cubic(sg), kx = [k.p0.x, k.p1.x, k.p2.x, k.p3.x], ky = [k.p0.y, k.p1.y, k.p2.y, k.p3.y];
-        if (Math.max(...kx) >= Math.min(...xs) - M && Math.min(...kx) <= Math.max(...xs) + M && Math.max(...ky) >= Math.min(...ys) - M && Math.min(...ky) <= Math.max(...ys) + M) was.set(sg.id, { k, lv: net.levelAt(sg, 0.5, false) });
-      }
+      const before = new Set(net.segs.keys());
       w.tunnelStaysDown = staysDown;
-      const made = w.addStacked(cmd.c, cmd.type, lv, 1, cmd.bridge, !!cmd.single, lanes);
+      net.halves = new Map();
+      const made = w.addStacked(cmd.c, cmd.type, lv, 1, cmd.bridge, !!cmd.single, lanes), halves = net.halves;
+      net.halves = null;
       w.tunnelStaysDown = false;
       if (!made.length && !w.lastMerged) { for (const b of victims) w.buildings.set(b.id, b); return no('That road could not be built there.'); }
-      // Its own pieces, not the halves of the roads it split where it joined or crossed them (see commands.ts).
-      const split = [...was.keys()].filter((id) => !net.segs.has(id));
+      // Its own pieces, not the halves of the roads it split where it joined or crossed them. (By what was really cut: going by what lay within a
+      // couple of metres of a road that had been cut took new pieces for its halves, so they had no owner and nobody could ever bulldoze them.)
       const ids = made.filter((id) => {
-        const sg = net.segs.get(id);
-        if (!sg || was.has(id) || sg.type !== cmd.type) return false;
-        // (by height too: an overpass right over a road it split is not one of that road's halves)
-        const m = net.pointAt(sg, 0.5), h = net.levelAt(sg, 0.5, false);
-        return !split.some((old) => closest(was.get(old)!.k, m).d < 2 && Math.abs(was.get(old)!.lv - h) < 0.5);
+        const sg = net.segs.get(id), root = halves.get(id);
+        return !!sg && !before.has(id) && sg.type === cmd.type && !(root !== undefined && before.has(root));
       });
       for (const id of ids) { const sg = net.segs.get(id)!; sg.owner = who; sg.made = now; }
       return yes(`${t.name}${lv < 0 ? ' tunnel' : lv > 0 ? ' overpass' : ''} built: ${Math.round(len)} m.${victims.length ? ` ${victims.length} building${victims.length > 1 ? 's' : ''} made way.` : ''}${staysDown ? ` ${STAYS_DOWN}` : ''}`, () => {

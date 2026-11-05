@@ -1194,8 +1194,10 @@ export function createWorldHost(o: HostOptions) {
     const h = held;
     held = null;
     if (!h || !h.tried.r.ok) return;
+    // (what has no way back stands, as a bulldozed road does: everyone is told, or their picture and the world's would part)
+    if (!h.tried.r.undo) { settle(h.who, h.tried, () => {}); syncAt = 0; return; }
     try {
-      const err = h.tried.r.undo?.();
+      const err = h.tried.r.undo();
       if (err) console.error(`Could not take back part of an edit: ${err}`);
     } catch (e) { console.error('Could not take back part of an edit', e); }
   }

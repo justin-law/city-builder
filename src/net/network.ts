@@ -82,6 +82,8 @@ const LEVEL_TOL = 0.4; // crossings closer than this in height become junctions
 
 /** The editable road network (main thread). */
 export class RoadNetwork {
+  /** While it is set: each piece made by cutting another, and the piece it was first cut from. */
+  halves: Map<number, number> | null = null;
   nodes = new Map<number, RNode>();
   segs = new Map<number, RSeg>();
   version = 0;
@@ -288,6 +290,7 @@ export class RoadNetwork {
     this.segGone(segId);
     const L = this.addSeg(s.a, mid.id, l, s.type, s.lanes, s.bridge, s.tunnel, s.zones, s.owner, s.oneWay, s.aux);
     const Rg = this.addSeg(mid.id, s.b, r, s.type, s.lanes, s.bridge, s.tunnel, s.zones, s.owner, s.oneWay, s.aux);
+    if (this.halves) { const root = this.halves.get(segId) ?? segId; this.halves.set(L.id, root); this.halves.set(Rg.id, root); }
     // (each half keeps the offset start or end it has; the new middle node is where the curve really is)
     if (s.port?.a) L.port = { a: s.port.a };
     if (s.port?.b) Rg.port = { b: s.port.b };

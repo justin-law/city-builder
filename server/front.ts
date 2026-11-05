@@ -614,7 +614,7 @@ export async function startFront(o: FrontOptions): Promise<Front> {
       }
       let done = 0, text = '', failed = '';
       for (let k = 0; k < r.edits.length; k++) {
-        const a = await worlds[k].call<{ ok: boolean; text: string }>('prepare', { who, cmd: r.edits[k].cmd, ends: r.edits[k].ends }).catch((e: Error) => ({ ok: false, text: e.message }));
+        const a = await worlds[k].prepare({ who, cmd: r.edits[k].cmd, ends: r.edits[k].ends });
         if (!a.ok) { failed = a.text; if (!r.atomic && done) await worlds[k].call('abort').catch(() => {}); if (r.atomic) break; else continue; }
         text = a.text;
         done++;
