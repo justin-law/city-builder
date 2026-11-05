@@ -36,6 +36,8 @@ export interface BuildItem {
   cost: string;
   /** The server takes it. */
   allowed: boolean;
+  /** The bulldozer, underground already. */
+  dig?: true;
   /** Not something a blueprint holds. */
   noDraft?: true;
   /** Its own picture (svg paths, 20 x 20), in place of its category's. */
@@ -67,6 +69,9 @@ const roads = (): BuildItem[] => [
   // Ramps between a highway and the roads beside or across it, worked out for you (world/autoInterchange.ts).
   { id: 'connect', label: 'Connect to a highway', sub: 'Ramps worked out for you: roads across a highway, or running beside it.', tool: 'connect' as ToolId, cost: String(SHARED_CONNECT_COST), allowed: true, noDraft: true as const,
     hint: 'Tap a highway, then each road to join to it. The ramps show in blue; Build ramps builds them.', icon: '<path d="M6 2v16"/><path d="M15 2C15 8 6 9 6 15"/>' },
+  // (the bulldozer, underground already: the first thing to look for with a tunnel to take away, and here is where it is looked for)
+  { id: 'digTunnel', label: 'Remove a tunnel', sub: 'Take away a tunnel you built. Whatever stands above it stays.', tool: 'bulldoze' as ToolId, dig: true, cost: 'free', allowed: true, noDraft: true,
+    hint: 'Tap a tunnel to take all of it, or box part of it. What stands above stays.', icon: '<path d="M2 16a8 8 0 0 1 16 0"/><path d="M6 16a4 4 0 0 1 8 0"/><path d="m3 4 4 4M7 4 3 8"/>' },
   // Changing a road already there: yours (and, signed in, a guest's).
   { id: 'addLane', label: 'Widen a road', sub: 'One more lane on a road you built (or, signed in, a guest built).', tool: 'addLane' as ToolId, cost: '1', allowed: true, noDraft: true as const,
     hint: 'Tap a road you built (or, signed in, a guest built) to give it one more lane.', icon: '<path d="M5 2 2 18M15 2l3 16"/><path d="M10 6v8M6 10h8"/>' },

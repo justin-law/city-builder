@@ -234,7 +234,7 @@ export class World {
       const p = tunnel ? profile(lv, lv) : profile(this.net.levelNear(c.p0, lv, undefined, strict), this.net.levelNear(c.p3, lv, undefined, strict));
       const table = arcTable(c), ts = [0, ...p.cuts.map((d) => tAtLength(table, d)), 1], ds = [0, ...p.cuts, total];
       // (a tunnel may come up where it starts, from a road; where it ends it stays down until a road is drawn from there)
-      for (let k = 0; k < ts.length - 1; k++) this.net.addRoad(subCurve(c, ts[k], ts[k + 1]), type, tunnel ? lv : p.at(ds[k]), lanes, { ...netOpts, levelEnd: tunnel ? lv : p.at(ds[k + 1]), underEnd: tunnel });
+      for (let k = 0; k < ts.length - 1; k++) this.net.addRoad(subCurve(c, ts[k], ts[k + 1]), type, tunnel ? lv : p.at(ds[k]), lanes, { ...netOpts, levelEnd: tunnel ? lv : p.at(ds[k + 1]), underEnd: tunnel, underStart: tunnel && this.tunnelStaysDown });
       // (ending, or crossing another, a few metres off a road's end: one T junction, not a gap or a stub)
       if (!tunnel && !deck) tieEnds(this.net, type, before, nodesBefore);
     } else {
@@ -244,8 +244,8 @@ export class World {
       const [fwd, back, cum] = this.highwayCarriageways(c, p.cuts, deck && lv, tunnel), n = fwd.length;
       const scale = total / (cum[n] || 1); // (the centreline may have been bent to meet an open end: measure along what was built)
       // (a tunnel may come up only where the drawn road starts: the first of `fwd` and the end of the last of `back`)
-      fwd.forEach((piece, i) => this.net.addRoad(piece, type, p.at(cum[i] * scale), lanes, { ...netOpts, levelEnd: p.at(cum[i + 1] * scale), underStart: tunnel && i > 0, underEnd: tunnel }));
-      back.forEach((piece, j) => this.net.addRoad(piece, type, p.at(cum[n - j] * scale), lanes, { ...netOpts, levelEnd: p.at(cum[n - 1 - j] * scale), underStart: tunnel, underEnd: tunnel && j < n - 1 }));
+      fwd.forEach((piece, i) => this.net.addRoad(piece, type, p.at(cum[i] * scale), lanes, { ...netOpts, levelEnd: p.at(cum[i + 1] * scale), underStart: tunnel && (i > 0 || this.tunnelStaysDown), underEnd: tunnel }));
+      back.forEach((piece, j) => this.net.addRoad(piece, type, p.at(cum[n - j] * scale), lanes, { ...netOpts, levelEnd: p.at(cum[n - 1 - j] * scale), underStart: tunnel, underEnd: tunnel && (j < n - 1 || this.tunnelStaysDown) }));
     }
     if (!tunnel) this.spanWater([...this.net.segs.keys()].filter((id) => !before.has(id)), bridge);
     // A ramp drawn by hand onto a highway: its ends there become a speed-change lane and a gore (net/auxLanes).
@@ -272,6 +272,9 @@ export class World {
    * With more than two lanes each way, links between the decks let traffic change deck along the way (see
    * stackLinks). Returns the ids of the segments it made (or split).
    */
+  /** The next tunnel built stays below ground where it starts too, with no way up there yet (no room for a cutting). */
+  tunnelStaysDown = false;
+
   addStacked(c: Cubic, type: RoadTypeId, level: number, decks: number, bridge: BridgeChoice = 'auto', single = false, lanes = ROAD_TYPES[type].lanes): number[] {
     if (decks <= 1) return this.addRoad(c, type, level, bridge, single, undefined, lanes);
     // (drawn on from the end of a stack: its decks go back up to carry straight on into this one's)

@@ -7,7 +7,7 @@ import { blocked, lotCorners, roadOverLot, type Building } from '../world/buildi
 import type { Plan, PlannedRamp } from '../world/interchange';
 import type { World } from '../world/world';
 import type { Command, Result } from './commands';
-import { applyShared, buildingOwner, mayClear, STROKE_MAX, STROKE_TOO_LONG } from './shared';
+import { applyShared, buildingOwner, mayClear, STAYS_DOWN, STROKE_MAX, STROKE_TOO_LONG } from './shared';
 
 /**
  * Highway junctions in the shared world: ramps where a highway crosses a road or another highway, made by the
@@ -518,11 +518,12 @@ export function highwayWithRamps(w: World, cmd: Extract<Command, { t: 'road' }>,
     undoNet(net, watch.done(), true);
     for (const b of b0.values()) if (!w.buildings.has(b.id)) w.buildings.set(b.id, b);
   };
-  let len = 0;
+  let len = 0, note = '';
   const levels = rampLevels(net, pieces, cmd.level | 0);
   for (const [k, c] of pieces.entries()) {
     const r = applyShared(w, { ...cmd, c, then: undefined, ramps: undefined, level: cmd.ramps === 'ramps' ? levels[k] : cmd.level }, who, now);
     if (!r.ok) { back(); return r; }
+    if (r.text.includes(STAYS_DOWN)) note = ` ${STAYS_DOWN}`;
     len += cubicLength(c);
   }
   const mine = watch.done().added.filter((s) => s.type === 'highway' && s.owner === who);
@@ -530,7 +531,7 @@ export function highwayWithRamps(w: World, cmd: Extract<Command, { t: 'road' }>,
   const edit = watch.done(), gone = [...b0.values()].filter((b) => !w.buildings.has(b.id)), top = Math.max(0, ...w.buildings.keys());
   return {
     ok: true,
-    text: `Highway built: ${Math.round(len)} m.${along ? alongText(along) : ''}`,
+    text: `Highway${(cmd.level | 0) < 0 ? ' tunnel' : ''} built: ${Math.round(len)} m.${along ? alongText(along) : ''}${note}`,
     undo: () => {
       const ids = new Set(edit.added.map((s) => s.id));
       for (const b of w.buildings.values()) if (b.id > top && b.access && ids.has(b.access.seg)) return 'Buildings have gone up along it since. Bulldoze it instead.';

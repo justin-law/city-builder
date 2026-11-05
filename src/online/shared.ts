@@ -290,6 +290,17 @@ export function buildingOwner(w: World, b: Building): string | undefined {
 }
 
 /** Does a road on the ground along c bring a tunnel up, from its open end at either end of c? */
+/** Does this run along a tunnel already there, most of the way? (Crossing one, or carrying on from its end, is fine.) */
+function tunnelAlong(net: RoadNetwork, c: Cubic): boolean {
+  const SAMPLES = 9;
+  let along = 0;
+  for (let k = 1; k <= SAMPLES; k++) if (net.nearestSeg(bez(c, k / (SAMPLES + 1)), 16, (s) => !!s.tunnel)) along++;
+  return along >= SAMPLES - 1;
+}
+
+/** What a player is told when a tunnel couldn't come up where it starts. */
+export const STAYS_DOWN = 'No room for it to come up where it starts, so it starts underground.';
+
 function comesUp(net: RoadNetwork, c: Cubic): boolean {
   return [c.p0, c.p3].some((p) => !!net.nearestNode(p, 40, undefined, (n) => net.segsAt(n.id).length === 1 && net.tunnelNode(n)));
 }
@@ -466,7 +477,11 @@ export function applyShared(w: World, cmd: Command, who: string, now = Date.now(
         const hit = net.nearestSeg(bez(cmd.c, (a + b) / 2), 8);
         if (hit && !mayClear(w, hit.seg.owner, who)) return no('That runs along a road someone else built. Cross it or join it, but leave it as it is.');
       }
-      const victims = w.roadVictims(cmd.c, cmd.type, lv < 0, !!cmd.single);
+      // Under a downtown there is nearly always a road to start from and no room beside it: a tunnel then starts out of sight, to come up further on.
+      if (lv < 0 && tunnelAlong(net, cmd.c)) return no('There is already a tunnel there.');
+      let victims = w.roadVictims(cmd.c, cmd.type, lv < 0, !!cmd.single);
+      const staysDown = lv < 0 && victims.some((b) => !mayClear(w, buildingOwner(w, b), who));
+      if (staysDown) victims = [];
       // (where a tunnel comes up, say so: the road drawn is short or below ground, and it's the cutting that needs the land)
       if (victims.some((b) => !mayClear(w, buildingOwner(w, b), who))) return no(lv < 0 || comesUp(net, cmd.c) ? 'A tunnel comes up here, and its cutting would go through a building someone else made. Carry on underground to open ground, or to a road with room beside it.' : 'That road would go through a building someone else made. Build round it.');
       const kept = keptInWay(w, victims, who);
@@ -478,7 +493,9 @@ export function applyShared(w: World, cmd: Command, who: string, now = Date.now(
         const k = net.cubic(sg), kx = [k.p0.x, k.p1.x, k.p2.x, k.p3.x], ky = [k.p0.y, k.p1.y, k.p2.y, k.p3.y];
         if (Math.max(...kx) >= Math.min(...xs) - M && Math.min(...kx) <= Math.max(...xs) + M && Math.max(...ky) >= Math.min(...ys) - M && Math.min(...ky) <= Math.max(...ys) + M) was.set(sg.id, { k, lv: net.levelAt(sg, 0.5, false) });
       }
+      w.tunnelStaysDown = staysDown;
       const made = w.addStacked(cmd.c, cmd.type, lv, 1, cmd.bridge, !!cmd.single, lanes);
+      w.tunnelStaysDown = false;
       if (!made.length && !w.lastMerged) { for (const b of victims) w.buildings.set(b.id, b); return no('That road could not be built there.'); }
       // Its own pieces, not the halves of the roads it split where it joined or crossed them (see commands.ts).
       const split = [...was.keys()].filter((id) => !net.segs.has(id));
@@ -490,7 +507,7 @@ export function applyShared(w: World, cmd: Command, who: string, now = Date.now(
         return !split.some((old) => closest(was.get(old)!.k, m).d < 2 && Math.abs(was.get(old)!.lv - h) < 0.5);
       });
       for (const id of ids) { const sg = net.segs.get(id)!; sg.owner = who; sg.made = now; }
-      return yes(`${t.name}${lv < 0 ? ' tunnel' : lv > 0 ? ' overpass' : ''} built: ${Math.round(len)} m.${victims.length ? ` ${victims.length} building${victims.length > 1 ? 's' : ''} made way.` : ''}`, () => {
+      return yes(`${t.name}${lv < 0 ? ' tunnel' : lv > 0 ? ' overpass' : ''} built: ${Math.round(len)} m.${victims.length ? ` ${victims.length} building${victims.length > 1 ? 's' : ''} made way.` : ''}${staysDown ? ` ${STAYS_DOWN}` : ''}`, () => {
         if (ids.some((id) => !net.segs.has(id))) return 'That road has been changed since. Bulldoze it instead.';
         const mine = new Set(ids);
         for (const b of w.buildings.values()) if (b.access && mine.has(b.access.seg)) return 'Buildings have gone up along that road. Bulldoze it instead.';

@@ -66,6 +66,9 @@ function drawLines(t: Tris, w: World, mPerPx: number): void {
   }
 }
 
+/** How strongly tunnels show through the ground with a road or the bulldozer in hand. */
+const FAINT = 0.7;
+
 /**
  * The underground view, while a road is drawn below ground: the surface dimmed under a veil over the whole picture,
  * and on it, in plan, the tunnels and the lines below ground, wherever they run under what can be seen. Costs nothing
@@ -83,6 +86,7 @@ export class UndergroundView {
   }));
   private readonly mesh = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, depthTest: false, depthWrite: false, side: THREE.DoubleSide, toneMapped: false }));
   private key = '';
+  private faint = false;
 
   constructor() {
     this.group.renderOrder = 8;
@@ -94,18 +98,26 @@ export class UndergroundView {
   }
 
   /** Each frame: show it or not, and bring it up to date when on. */
-  frame(on: boolean, w: World, view: View): void {
+  frame(on: boolean, w: World, view: View, faint = false): void {
     if (on !== this.on) {
       this.on = this.group.visible = on;
       view.invalidate();
     }
     if (!on) return;
+    // (faint: the ground as it is, with its tunnels showing through it. Not the veil, nor the lines below)
+    if (faint !== this.faint) {
+      this.faint = faint;
+      this.veil.visible = !faint;
+      (this.mesh.material as THREE.MeshBasicMaterial).opacity = faint ? FAINT : 1;
+      this.key = '';
+      view.invalidate();
+    }
     const mPerPx = view.metresPerPixel;
     const key = `${w.net.version}|${Math.round(Math.log2(mPerPx) * 2)}|${w.routes.map((r) => `${r.id}:${r.stops.length}:${r.metro ? 1 : 0}`).join()}`;
     if (key === this.key) return;
     this.key = key;
     const t = new Tris();
-    drawLines(t, w, mPerPx);
+    if (!faint) drawLines(t, w, mPerPx);
     drawTunnels(t, w.net, mPerPx);
     const g = this.mesh.geometry;
     g.setAttribute('position', new THREE.Float32BufferAttribute(t.pos, 3));

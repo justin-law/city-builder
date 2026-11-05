@@ -496,7 +496,9 @@ export class Tools {
     if (far !== this.farOut) this.setFarOut(far);
     const under = undergroundViewOn(this.tool, this.level, this.digging || this.undergroundLayer) && !this.view.street;
     if (under && this.tool === 'road' && !this.undergroundSaid) { this.undergroundSaid = true; this.ev.onMessage('Underground view: tunnels and subway lines show through the ground. Change the height to come back up.'); }
-    this.underground.frame(under, this.world, this.view);
+    // (a road or the bulldozer in hand at ground level: what is below shows faintly, so that its open ends can be found)
+    const faint = !under && !this.view.street && !far && (this.tool === 'road' || this.tool === 'bulldoze');
+    this.underground.frame(under || faint, this.world, this.view, faint);
     const { dx, dy } = keyPan(this.keys, dtMs);
     if (dx || dy) this.view.pan(dx, dy);
     // (held F / R, J / K: the same eased tilt as the buttons and Alt wheel, within the same limits; at a limit, say so once per hold)
@@ -760,7 +762,9 @@ export class Tools {
 
   /** The tunnel a tap at p means: wide of it by a finger's width, as a tunnel is only a line on the map from further out. */
   private tunnelAt(p: V2): { seg: RSeg; pt: V2 } | null {
-    return this.world.net.nearestSeg(p, Math.max(4, this.metresPerPx(FINGER_PX)), (s) => !!s.tunnel);
+    // (your own first, where another runs in the same place)
+    const r = Math.max(4, this.metresPerPx(FINGER_PX)), net = this.world.net;
+    return net.nearestSeg(p, r, (s) => !!s.tunnel && this.mayDig(s)) ?? net.nearestSeg(p, r, (s) => !!s.tunnel);
   }
 
   private digBox(b: Box): void {
@@ -1475,6 +1479,12 @@ export class Tools {
     this.levelChosen = true;
     this.ev.onToolChange();
     this.refresh();
+  }
+
+  /** Pick up the bulldozer, underground already: the way to take a tunnel away from the Roads menu. */
+  digTool(): void {
+    this.setTool('bulldoze');
+    if (this.tool === 'bulldoze' && !this.digging) this.stepLevel(-1);
   }
 
   /** Why the current draft can't be built (e.g. a wrong-way merge), shown in red. */
@@ -2419,6 +2429,10 @@ export class Tools {
       const lanes = this.tool === 'bigRoundabout' ? 2 : 1, victims = this.world.roundaboutVictims(j.id, lanes);
       const homes = victims.reduce((m, b) => m + b.households, 0);
       return `${lanes === 2 ? 'Large roundabout' : 'Roundabout'} · $${fmt(roundaboutCost(lanes))}${victims.length ? ` + $${fmt(this.world.buyoutCost(victims))} to buy out ${victims.length} building${victims.length > 1 ? 's' : ''}${homes ? ` (${homes} household${homes > 1 ? 's' : ''})` : ''}` : ''}`;
+    }
+    if (this.tool === 'road' && this.level >= 0 && this.mouse && !this.pts.length) {
+      const net = this.world.net, end = net.nearestNode(this.mouse, Math.max(20, this.metresPerPx(FINGER_PX)), undefined, (n) => net.tunnelNode(n) && net.segsAt(n.id).length === 1);
+      if (end) return 'A tunnel\'s open end · draw from here to bring it up';
     }
     if (this.tool === 'bulldoze' && this.digging && this.mouse) {
       const under = this.tunnelAt(this.mouse), net = this.world.net;

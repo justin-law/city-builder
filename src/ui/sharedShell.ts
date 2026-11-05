@@ -128,7 +128,7 @@ export interface ShellDeps {
 /** What the tool bar says while the bulldozer is underground. */
 const DIG_HINT = 'Underground: tap a tunnel to take all of it, or box part of it. What stands above stays.';
 /** What the tool bar says while a tunnel is drawn. */
-const TUNNEL_HINT = 'Tunnel: passes under everything. It stays down until you go back to Ground and draw on from its end, where there is room to come up.';
+const TUNNEL_HINT = 'Tunnel: passes under everything. To bring it up, go back to Ground and draw on from its open end, where there is room.';
 
 /** The Layers menu's sections, like a map app's "map details"; a view not listed here goes in the last. */
 const LAYER_GROUPS: { title: string; ids: string[] }[] = [
@@ -177,6 +177,7 @@ export class SharedShell {
   /** Asking the player to name a place they have just built in: where it is. */
   private nameAsk: LatLon | null = null;
   private nameCard: HTMLElement;
+  private nameLater: LatLon | null = null;
   /** The Build menu's categories, and the one open in it (null: the front page). */
   private cats = buildCategories();
   private buildCat: string | null = null;
@@ -666,6 +667,7 @@ barMessage(text: string, bad: boolean, ms = bad ? 5000 : 4000): boolean {
     el.classList.toggle('hidden', !on);
     this.root.classList.toggle('heights-on', on);
     if (!on) return;
+    this.drawBar();
     // (just over the bar, however tall its hint has made it)
     const top = this.toolbar.getBoundingClientRect().top, bottom = `${Math.round(innerHeight - top + 8)}px`;
     if (top > 0 && el.style.bottom !== bottom) {
@@ -929,6 +931,7 @@ barMessage(text: string, bad: boolean, ms = bad ? 5000 : 4000): boolean {
     if (t.road) { tools.roadType = t.road; tools.bendMode = 'straight'; tools.level = 0; tools.setTool('road'); } // (every road tool starts out straight, on the ground)
     else if (t.zone) tools.setZoneTool(t.zone);
     else if (t.foliage) tools.setPlantTool(t.foliage);
+    else if (t.dig) tools.digTool();
     else if (t.tool) tools.setTool(t.tool);
     // (refused, by a lock: the tool has said why, and the menu stays open)
     if (tools.tool !== (t.road ? 'road' : t.zone ? 'zone' : t.tool)) return;
@@ -1133,6 +1136,7 @@ barMessage(text: string, bad: boolean, ms = bad ? 5000 : 4000): boolean {
       this.askLine(back.line, back.at);
     }
     this.activeTool = null;
+    if (this.nameLater) this.askName(this.nameLater);
     this.pins.close();
     this.toolbar.classList.add('hidden');
     this.buildingOptions(null);
@@ -1238,6 +1242,9 @@ barMessage(text: string, bad: boolean, ms = bad ? 5000 : 4000): boolean {
   /** The player has just built where nothing near has a name. It doesn't take the keyboard: they may well be drawing the next road. */
   private askName(at: LatLon): void {
     if (declined().some((d) => greatCircle(d, at) < ASK_WITHIN)) return;
+    // (in the middle of a job it would only be in the way: when the tool is put down)
+    if (this.activeTool) { this.nameLater = at; return; }
+    this.nameLater = null;
     this.nameAsk = { lat: at.lat, lon: at.lon };
     this.nameCard.classList.remove('hidden');
   }
