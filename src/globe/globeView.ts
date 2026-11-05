@@ -8,7 +8,7 @@ import type { Overviews } from '../lowres/farRoads';
 import { GlobeReal } from './globeReal';
 import { GlobeRoads } from './globeRoads';
 import { GlobeTiles } from './globeTiles';
-import { biggestFirst, globeLabelBudget, labelWidth, pickLabels } from '../world/settlements';
+import { biggestFirst, globeLabelBudget, labelScale, labelStep, labelWidth, pickLabels } from '../world/settlements';
 import { grabbed, groundUnder, screenToGround, screenUp, altForHalfHeight, DOT_PX, fitAlt, flyMs, flyPose, fromSphere, onNearSide, pickTarget, radPerPixel, toSphere, type Pose, type Target, type Vec3 } from './globeMath';
 
 export const FOV = 40;
@@ -315,7 +315,7 @@ export class GlobeView {
     if (now - this.pickedAt >= PICK_MS) {
       this.pickedAt = now;
       const index = this.index;
-      const chosen = pickLabels(this.o.cities, (c) => { const p = this.dirs[index.get(c)!]; return onNearSide(p, dir, alt) ? this.project(p) : null; }, globeLabelBudget(alt, this.phone));
+      const chosen = pickLabels(this.o.cities, (c) => { const p = this.dirs[index.get(c)!]; return onNearSide(p, dir, alt) ? this.project(p) : null; }, globeLabelBudget(alt, this.phone), (c) => labelScale(labelStep(c.size ?? 0)));
       while (this.labels.length < chosen.length) {
         const el = document.createElement('button'), l = { el, city: null as GlobeCity | null, dir: [0, 0, 0] as Vec3 };
         el.type = 'button';
@@ -331,7 +331,7 @@ export class GlobeView {
         if (!l.city) l.el.style.visibility = '';
         l.city = c;
         l.dir = this.dirs[index.get(c)!];
-        l.el.className = `gl-label${c.id === this.o.current ? ' here' : ''}`;
+        l.el.className = `gl-label gl-s${labelStep(c.size ?? 0)}${c.id === this.o.current ? ' here' : ''}`;
         l.el.textContent = c.name;
       });
     } else if (!this.pickSoon) {
@@ -348,7 +348,7 @@ export class GlobeView {
 
   /** Where the dots are on screen now, for a tap. */
   private tapTargets(): (Target | null)[] {
-    const { dir, alt } = this.pose, widths = new Map(this.labels.flatMap((l) => (l.city ? [[l.city, labelWidth(l.city.name)] as const] : [])));
+    const { dir, alt } = this.pose, widths = new Map(this.labels.flatMap((l) => (l.city ? [[l.city, labelWidth(l.city.name) * labelScale(labelStep(l.city.size ?? 0))] as const] : [])));
     return this.o.cities.map((c, k) => {
       const p = this.dirs[k];
       if (!onNearSide(p, dir, alt)) return null;

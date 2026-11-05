@@ -258,6 +258,21 @@ function areaRings(a: UrbanArea): PlaneRing[] {
   return a.patches.flatMap(({ w, id }) => toPlane(w, w.report.patches.find((p) => p.id === id)?.rings ?? [], (x, side) => cells.has(neighbour(x, side))));
 }
 
+/** A town on the Places map view. */
+export interface MapTown { id: string; name: string; people: number; rings: PlaneRing[] }
+
+/** These pins' towns, for the Places map view: those with land, a neighbourhood's within its town's. The smallest id first, so a town keeps its colour as others grow. */
+export function mapTowns(book: PlaceBook, pins: readonly BookPin[]): MapTown[] {
+  const out: MapTown[] = [];
+  for (const p of pins) {
+    const t = book.towns.get(p.id);
+    if (p.of || !t || !t.area) continue;
+    const hoods = [...book.towns.values()].filter((o) => book.hoods.get(o.pin) === p.id);
+    out.push({ id: p.id, name: p.name, people: peopleOf(t.fig.households), rings: [...townRings(t), ...hoods.flatMap(townRings)] });
+  }
+  return out.sort((a, b) => a.id.localeCompare(b.id));
+}
+
 export interface PlaceScopes {
   town: PlaceStats;
   area: PlaceStats & { name: string; towns: number };

@@ -22,7 +22,7 @@ import type { PlaneConnection } from '../online/planeConnection';
 import { greatCircle, type LatLon } from '../world/geo';
 import { ASK_WITHIN, continentOf, PIN_GAP, type Pin } from '../world/settlements';
 import { PlaceNames } from './placeNames';
-import { placeHighlight } from './placeOverlay';
+import { placeHighlight, placesLayer } from './placeOverlay';
 import type { PlaneRing } from '../world/placeBook';
 import { MIN_HOUSEHOLDS, peopleOf } from '../world/places';
 import { merc, planeToWindow } from '../world/plane';
@@ -71,7 +71,7 @@ export function planeSpotFromUrl(loc: { pathname: string; hash: string } = locat
 /** How a place reads in an address: set on a server on the plane (a place on Earth, not this window's metres). */
 export const spotPlace: { of: ((p: { x: number; y: number }) => string) | null } = { of: null };
 /** With the globe over the map, going somewhere is coming down there: says whether it was, and so nothing else need be done (set on a server on the plane). */
-export const globeLink: { landAt: ((at: LatLon, halfHeight: number) => boolean) | null } = { landAt: null };
+export const globeLink: { landAt: ((at: LatLon, halfHeight: number, then?: () => void) => boolean) | null; /** A place's card, by its id. */ openPlace: ((id: string) => void) | null } = { landAt: null, openPlace: null };
 export function spotFromUrl(loc: { pathname: string; hash: string } = location): { x: number; y: number; zoom: number; yaw?: number; pitch?: number } | null {
   const s = decodeURIComponent(loc.pathname.startsWith('/@') ? loc.pathname.slice(2) : loc.hash.startsWith('#@') ? loc.hash.slice(2) : '');
   if (!s) return null;
@@ -137,7 +137,7 @@ const TUNNEL_HINT = 'Tunnel: passes under everything. To bring it up, go back to
 /** The Layers menu's sections, like a map app's "map details"; a view not listed here goes in the last. */
 const LAYER_GROUPS: { title: string; ids: string[] }[] = [
   { title: 'Getting around', ids: ['traffic', 'trafficBy', 'transit', 'parking'] },
-  { title: 'The city', ids: ['builders', 'zones', 'density', 'income', 'desire'] },
+  { title: 'The city', ids: ['builders', 'places', 'zones', 'density', 'income', 'desire'] },
   { title: 'Living here', ids: ['services', 'leisure', 'utilities', 'pollution', 'pollutionBy', 'ground', 'noise'] },
 ];
 
@@ -145,6 +145,8 @@ const LAYER_GROUPS: { title: string; ids: string[] }[] = [
 const PIN_ZOOM = 1500;
 /** The furthest out a place's card takes the camera to show its outline (half height on screen, metres): a metro may be wider than that. */
 const OUTLINE_ZOOM_MAX = 14000;
+/** How often the Places layer asks again while it is on. */
+const PLACES_ASK_MS = 60_000;
 /** Places this browser was asked to name and said "Not now" to: it isn't asked there again. */
 const DECLINED = 'oml-pins-declined';
 const declined = (): LatLon[] => { try { const v = JSON.parse(localStorage.getItem(DECLINED) ?? '[]') as LatLon[]; return Array.isArray(v) ? v : []; } catch { return []; } };
@@ -499,10 +501,21 @@ export class SharedShell {
     window.addEventListener('pointercancel', () => { fingers = 0; down = null; });
     // (a mouse over a place's name: it can be clicked)
     if (d.plane && matchMedia('(hover: hover)').matches) el.addEventListener('pointermove', (e) => { if (!e.buttons) el.classList.toggle('sw-on-name', d.tools.tool === 'inspect' && !!this.names?.at(e.clientX, e.clientY)); });
+    globeLink.openPlace = (id) => this.openPlace(id);
     if (d.plane) {
       const pl = d.plane;
       placeHighlight.toWindow = (q) => planeToWindow(pl.window, q);
       placeHighlight.windowKey = () => `${pl.window.x},${pl.window.y},${pl.window.k}`;
+      // The Places layer: what is near comes when it is turned on, again now and then while it stays on, and as the window moves on.
+      let timer = 0;
+      const ask = () => d.send({ type: 'placesAsk', ...pl.latLon(d.view.target) });
+      placesLayer.onToggle = (on) => {
+        clearInterval(timer);
+        if (!on) return;
+        ask();
+        timer = window.setInterval(ask, PLACES_ASK_MS);
+      };
+      placesLayer.onMoved = ask;
     }
     this.card.addEventListener('click', (e) => this.cardClick(e));
     // (a card open: Escape closes it and that is all. Ahead of the tools, for which Escape with nothing in hand is the game's menu.)
@@ -587,6 +600,7 @@ export class SharedShell {
     if (m.type === 'pins') { this.names?.update(m); return true; }
     if (m.type === 'pinAsk') { this.askName(m); return true; }
     if (m.type === 'placeInfo') { if (this.placeOpen?.id === m.id) this.showPlace(m); return true; }
+    if (m.type === 'placesMap') { if (placesLayer.on) placesLayer.show(m.towns); return true; }
     if (m.type === 'where') {
       const el = this.root.querySelector<HTMLElement>('.sw-where')!;
       el.innerHTML = `<b>${esc(m.label)}</b>${m.by ? `<small> · built by ${esc(m.by)}</small>` : ''}`;
@@ -795,7 +809,7 @@ barMessage(text: string, bad: boolean, ms = bad ? 5000 : 4000): boolean {
 
   /** `flat`: the map type being turned to (the tilt takes a moment). */
   private drawLayers(flat = this.d.view.pitch > (TILTED + FLAT) / 2): void {
-    const views = this.d.layers.list().filter((v) => v.id !== 'none'), now = this.d.layers.now();
+    const views = this.d.layers.list().filter((v) => v.id !== 'none' && (v.id !== 'places' || this.d.plane)), now = this.d.layers.now();
     const groups = LAYER_GROUPS.map((g) => ({ title: g.title, views: g.ids.flatMap((id) => views.filter((v) => v.id === id)) }));
     groups[groups.length - 1].views.push(...views.filter((v) => !LAYER_GROUPS.some((g) => g.ids.includes(v.id))));
     const tile = (attr: string, id: string, name: string, on: boolean, blurb: string) =>
@@ -1259,8 +1273,9 @@ barMessage(text: string, bad: boolean, ms = bad ? 5000 : 4000): boolean {
     if (!pin || !pl) return;
     this.input.value = pin.name;
     this.cleared();
+    // (from the globe: once the street is there, or the card would bring into view what the flight is about to move)
+    if (globeLink.landAt?.(pin, PIN_ZOOM, () => this.openPlace(id))) return;
     this.openPlace(id);
-    if (globeLink.landAt?.(pin, PIN_ZOOM)) return;
     this.fly(pl.goTo(pin), PIN_ZOOM);
     this.d.send({ type: 'view', ...this.d.view.groundBounds() });
   }

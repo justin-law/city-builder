@@ -78,14 +78,18 @@ const MOST_TRIES = 300;
 /** A name on screen, for making room: from its dot (x, y) out to the right. */
 export const labelWidth = (name: string): number => [...name].length * 8 + 20;
 const HEIGHT = 24;
+/** How big a name is drawn on the globe, step 0 to 3, by how many people the place has: the steps are a real place's village, town, city and big city. */
+export const labelStep = (people: number): number => (people >= 100000 ? 3 : people >= 10000 ? 2 : people >= 1000 ? 1 : 0);
+/** And how much room that takes, against step 0. (The sizes themselves are in globe.css.) */
+export const labelScale = (step: number): number => [1, 1.15, 1.35, 1.6][step] ?? 1;
 
 /**
  * Which names to show: down the list, biggest first, each that fits without touching one already chosen, up to `budget`.
  * `at`: where it is on screen, or null if it isn't. A pin's place in the list decides, so a small town shows only once
  * zooming in has made room for it, and the names that show from far out stay as you come in.
  */
-export function pickLabels<T extends { name: string }>(list: readonly T[], at: (t: T) => { x: number; y: number } | null, budget: number): { item: T; x: number; y: number }[] {
-  const out: { item: T; x: number; y: number; w: number }[] = [];
+export function pickLabels<T extends { name: string }>(list: readonly T[], at: (t: T) => { x: number; y: number } | null, budget: number, /** How much bigger than usual each name is drawn. */ scale?: (t: T) => number): { item: T; x: number; y: number }[] {
+  const out: { item: T; x: number; y: number; w: number; k: number }[] = [];
   let tries = 0;
   for (const item of list) {
     if (out.length >= budget || tries >= MOST_TRIES) break;
@@ -93,9 +97,9 @@ export function pickLabels<T extends { name: string }>(list: readonly T[], at: (
     const s = at(item);
     if (!s) continue;
     tries++;
-    const w = labelWidth(item.name);
-    if (out.some((o) => s.x < o.x + o.w && o.x < s.x + w && Math.abs(s.y - o.y) < HEIGHT)) continue;
-    out.push({ item, x: s.x, y: s.y, w });
+    const k = scale?.(item) ?? 1, w = labelWidth(item.name) * k;
+    if (out.some((o) => s.x < o.x + o.w && o.x < s.x + w && Math.abs(s.y - o.y) < (HEIGHT * (k + o.k)) / 2)) continue;
+    out.push({ item, x: s.x, y: s.y, w, k });
   }
   return out;
 }

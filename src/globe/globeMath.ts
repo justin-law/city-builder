@@ -92,6 +92,8 @@ export const DOT_PX = 10;
 
 /** A dot on screen: its position, and how far right its name runs (a tap on the name counts). */
 export interface Target { x: number; y: number; labelW?: number }
+/** Pixels: dots closer to a tap than each other by less than this are in the same place, as far as a finger can tell. */
+const SAME_SPOT = 3;
 
 /** Which target a tap at (x, y) is on: the nearest within `radius` pixels (or on its name), else -1. */
 export function pickTarget(targets: readonly (Target | null)[], x: number, y: number, radius: number): number {
@@ -101,7 +103,8 @@ export function pickTarget(targets: readonly (Target | null)[], x: number, y: nu
     const dx = x - t.x, dy = y - t.y;
     // (over its name: as good as a little way off the dot)
     const d = t.labelW && dx > 0 && dx < t.labelW + 12 && Math.abs(dy) < Math.max(14, radius * 0.6) ? Math.min(Math.hypot(dx, dy), radius * 0.9) : Math.hypot(dx, dy);
-    if (d <= bestD) { best = i; bestD = d; }
+    // (the list is biggest first: dots nearly on top of each other are the biggest's, whose name is the one showing)
+    if (best < 0 ? d <= bestD : d < bestD - SAME_SPOT) { best = i; bestD = d; }
   });
   return best;
 }

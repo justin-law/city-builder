@@ -9,7 +9,7 @@ import type { Mood } from '../world/economy';
 import type { RegionBooks, RegionSummary } from '../world/living';
 import type { GoalsView } from '../world/goals';
 import type { Deal } from '../world/growth';
-import type { PlaceScopes } from '../world/placeBook';
+import type { MapTown, PlaceScopes } from '../world/placeBook';
 import type { Plots } from '../world/plots';
 import type { Mode } from '../world/trams';
 import type { Flow } from '../world/treasury';
@@ -67,6 +67,8 @@ export type ToServer =
   | { type: 'pinEdit'; id: string; name?: string; remove?: boolean }
   /** What are this place's figures? (Its card: answered with `placeInfo`.) */
   | { type: 'placeAsk'; id: string }
+  /** The towns round here, for the Places map view: answered with `placesMap`. */
+  | { type: 'placesAsk'; lat: number; lon: number }
   /** Merging two towns: `id` is the smaller. Offer (`into`: the bigger, mine), or answer, take back or undo. */
   | { type: 'pinMerge'; act: 'offer' | 'accept' | 'decline' | 'withdraw' | 'undo'; id: string; into?: string };
 
@@ -179,6 +181,8 @@ export type FromServer =
   | { type: 'pinAsk'; lat: number; lon: number }
   /** On the world line: a place's card. */
   | PlaceInfoMessage
+  /** On the world line: the towns round where was asked about. */
+  | { type: 'placesMap'; towns: MapTown[] }
   /** On the world line: what a cell is, when asked and whenever that changes. */
   | CellInfo;
 

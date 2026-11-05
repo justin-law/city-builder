@@ -51,6 +51,7 @@ const PICTURES: Record<string, () => string> = {
   photos: () => plain + streets([STREET, STREET, STREET, STREET])
     + [[14, 15, '#7fb7e8'], [33, 21, '#f2a65a'], [21, 34, '#8fcf7a']].map(([x, y, c]) => `<circle cx="${x}" cy="${y}" r="7.5" fill="${c}" stroke="#fff" stroke-width="2"/><path d="M${+x - 4} ${+y + 3}l3-3.5 2 2 1.5-1.5 2.5 3z" fill="#fff"/>`).join(''),
   builders: () => blocks(['#1a73e8', '#1a73e8', '#e4572e', '#1a73e8', LAND, '#e4572e', '#17a589', '#17a589', '#8e5bd0']) + streets(['#1a73e8', '#e4572e', '#1a73e8', '#17a589']),
+  places: () => plain + streets([STREET, STREET, STREET, STREET]) + '<path d="M6 8h15v13l-6 7H6z" fill="#e4572e" fill-opacity="0.45" stroke="#e4572e" stroke-width="1.5"/><path d="M26 22l9-8h7v22H26z" fill="#2e86de" fill-opacity="0.45" stroke="#2e86de" stroke-width="1.5"/>',
   utilities: () => plain + streets([STREET, STREET, STREET, STREET]) + badge(17, 17, '#f2b51d', '<path d="M18 12l-4.5 6h3.5l-1 5 4.5-6h-3.5z" fill="#fff"/>')
     + badge(31, 31, '#2e86de', '<path d="M31 25.5c2.5 3.2 3.6 5 3.6 6.3a3.6 3.6 0 0 1-7.2 0c0-1.3 1.1-3.1 3.6-6.3z" fill="#fff"/>'),
 };

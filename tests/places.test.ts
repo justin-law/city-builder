@@ -4,9 +4,10 @@ import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { Pins } from '../server/pins';
 import { Places } from '../server/places';
-import { areaName, METRO_SHARE, peopleByWorld, placeScopes, stitchPlaces, type BookPin, type WorldReport } from '../src/world/placeBook';
+import { areaName, mapTowns, METRO_SHARE, peopleByWorld, placeScopes, stitchPlaces, type BookPin, type WorldReport } from '../src/world/placeBook';
 import { BRIDGE_CELLS, GRACE_DAYS, JOIN_PER_HA, MIN_HOUSEHOLDS, outline, packMemory, PEOPLE_PER_HOUSEHOLD, peopleOf, STAY_PER_HA, surveyPlaces, unpackMemory, type PlaceBuilding, type PlaceMemory, type SurveyInput } from '../src/world/places';
 import { cell, fromCell } from '../src/world/plane';
+import { labelScale, labelStep, pickLabels } from '../src/world/settlements';
 
 const HALF = 25000;
 let nextId = 1;
@@ -336,6 +337,40 @@ describe('a world asleep', () => {
       expect(again.worlds()).toEqual(['w']);
       expect(again.book(pins).towns.get('a')?.own.households).toBe(60);
     } finally { fs.rmSync(d, { recursive: true, force: true }); }
+  });
+});
+
+describe('the Places map view', () => {
+  const pins: BookPin[] = [{ id: 'b', name: 'Bow', lat: 0, lon: 0 }, { id: 'a', name: 'Ashby', lat: 0, lon: 0 }, { id: 'z', name: 'Empty', lat: 0, lon: 0 }, { id: 'n', name: 'Nook', lat: 0, lon: 0, of: 'a' }];
+  const report = () => surveyPlaces({ half: HALF, day: 1, pins: [{ id: 'a', x: 50, y: 50 }, { id: 'n', x: 1950, y: 50 }, { id: 'b', x: 8000, y: 50 }, { id: 'z', x: -9000, y: 50 }],
+    buildings: [...Array.from({ length: 20 }, (_, k) => lot(50 + k * 100, 50, 30)), lot(8000, 50, 60)] }).report;
+  it('lists towns with land by id, so each keeps its colour, with a neighbourhood inside its town', () => {
+    const list = mapTowns(stitchPlaces([{ world: 'w', row: 3, col: 3, report: report() }], pins), pins);
+    expect(list.map((t) => t.name)).toEqual(['Ashby', 'Bow']);
+    expect(list[0].people).toBe(peopleOf(600));
+    expect(list[0].rings).toHaveLength(2);
+    expect(list[1].rings).toHaveLength(1);
+  });
+  it('leaves out towns it wasn\'t asked about', () => {
+    expect(mapTowns(stitchPlaces([{ world: 'w', row: 3, col: 3, report: report() }], pins), pins.filter((p) => p.id === 'b')).map((t) => t.name)).toEqual(['Bow']);
+  });
+});
+
+describe('names on the globe', () => {
+  it('are drawn bigger for more people, in a few steps', () => {
+    expect([0, 999, 1000, 9999, 10000, 99999, 100000, 5000000].map(labelStep)).toEqual([0, 0, 1, 1, 2, 2, 3, 3]);
+    for (const s of [1, 2, 3]) expect(labelScale(s)).toBeGreaterThan(labelScale(s - 1));
+  });
+  it('take the room of their size when choosing which fit', () => {
+    const big = { name: 'Bigtown', x: 0, y: 0 }, small = { name: 'Small', x: 90, y: 0 };
+    const list = [big, small], spot = (c: { x: number; y: number }) => ({ x: c.x, y: c.y });
+    expect(pickLabels(list, spot, 8)).toHaveLength(2);
+    expect(pickLabels(list, spot, 8, (c) => (c === big ? labelScale(3) : 1)).map((c) => c.item.name)).toEqual(['Bigtown']);
+  });
+  it('take the height of their size too, and no budget is changed by it', () => {
+    const list = Array.from({ length: 30 }, (_, k) => ({ name: `P${k}`, y: k * 26 }));
+    expect(pickLabels(list, (c) => ({ x: 0, y: c.y }), 8, () => 1)).toHaveLength(8);
+    expect(pickLabels(list, (c) => ({ x: 0, y: c.y }), 8, () => labelScale(3)).map((c) => c.item.name).slice(0, 2)).toEqual(['P0', 'P2']);
   });
 });
 

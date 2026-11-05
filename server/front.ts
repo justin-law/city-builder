@@ -20,7 +20,7 @@ import { pointsOf, routeEdit } from '../src/online/windowEdit';
 import { ASK_WITHIN, PIN_REACH, type Pin } from '../src/world/settlements';
 import { Pins } from './pins';
 import { Places } from './places';
-import { peopleByWorld } from '../src/world/placeBook';
+import { mapTowns, peopleByWorld, type MapTown } from '../src/world/placeBook';
 import type { PlaceReport } from '../src/world/places';
 import { reconcileNote, type OwnerNote, type Reconciled } from '../src/world/reconcile';
 import { cell as planeCell, cellAt, cellId, cellNamed, cellOf, fromCell, toCell, unmerc, windowToPlane, type PlaneCell, type PlaneWindow } from '../src/world/plane';
@@ -56,6 +56,8 @@ const MAX_AWAKE = 6;
 const CENSUS_MS = 60_000;
 /** A card opened asks the worlds it is in to look again, at most this often: a game day is an hour and a half, and a player has just built something. */
 const CARD_FRESH_MS = 2 * 60_000;
+/** How far from where a browser is looking the Places map view is told of towns: past the most its window can show. */
+const TOWNS_REACH = 120_000;
 /** The edits that start a place, so that building there asks for its name (not a brush, a bulldozer or a change to what is there). */
 const FOUNDING = new Set<Command['t']>(['road', 'zone', 'place', 'subdivide', 'blueprint']);
 /** How long an edit stays on a player's list for undo (the worlds keep theirs for as long). */
@@ -242,6 +244,11 @@ export async function startFront(o: FrontOptions): Promise<Front> {
   function touching(a: string, b: string): boolean {
     const book = places.book(pins.bookPins()), x = book.towns.get(a)?.area;
     return !!x && x === book.towns.get(b)?.area;
+  }
+  /** The towns near a place, for the Places map view: all a browser's window could see from there. */
+  function townsNear(at: LatLon): MapTown[] {
+    const list = pins.bookPins(), near = new Set(list.filter((p) => greatCircle(p, at) <= TOWNS_REACH).map((p) => p.id));
+    return mapTowns(places.book(list), list.filter((p) => near.has(p.id)));
   }
   /** A place's card, for this player. */
   function placeCard(l: Line, id: string): FromServer | null {
@@ -721,7 +728,10 @@ export async function startFront(o: FrontOptions): Promise<Front> {
       } else if (m.type === 'pinAdd') pinAdd(l, m);
       else if (m.type === 'pinEdit') pinEdit(l, m);
       else if (m.type === 'pinMerge') pinMerge(l, m);
-      else if (m.type === 'placeAsk') {
+      else if (m.type === 'placesAsk') {
+        const who = l, at = { lat: Number(m.lat), lon: Number(m.lon) };
+        if (Number.isFinite(at.lat) && Number.isFinite(at.lon)) void freshen(at).catch(() => {}).then(() => raw(who.ws, { type: 'placesMap', towns: townsNear(at) }));
+      } else if (m.type === 'placeAsk') {
         const who = l, p = pins.get(String(m.id));
         if (p) void freshen(p).catch(() => {}).then(() => { const card = placeCard(who, p.id); if (card) raw(who.ws, card); });
       }

@@ -50,7 +50,7 @@ import { lineStats } from './ui/lineStats';
 import { townColor, type MapView } from './ui/towns';
 import { buildFieldOverlay, fieldLegend, isFieldView } from './ui/insight';
 import { builders, buildBuildersOverlay, disposeGroup } from './ui/buildersView';
-import { buildPlaceEdge, buildPlaceOverlay, placeHighlight } from './ui/placeOverlay';
+import { buildPlaceEdge, buildPlaceOverlay, buildPlacesEdges, buildPlacesLayer, placeHighlight, placesLayer, placesLegend } from './ui/placeOverlay';
 import { buildParkingOverlay, parkingLegend } from './ui/parkingView';
 import type { Blame } from './world/living';
 import { Minimap } from './ui/minimap';
@@ -201,6 +201,29 @@ function drawBuilders(force = false): void {
     builders.key = o.key;
   } else builders.key = null;
   builders.onKey?.();
+  view.invalidate();
+}
+// The Places view: every town's land in its own colour (see ui/placeOverlay.ts). Nothing but a comparison each frame while it is off.
+let placesWash: THREE.Mesh | null = null, placesEdges: THREE.Mesh | null = null, placesKeyStr = '', placesEdgeKey = '';
+const dropMesh = (m: THREE.Mesh | null) => { if (!m) return; view.scene.remove(m); m.geometry.dispose(); (m.material as THREE.Material).dispose(); };
+function drawPlaces(): void {
+  const l = placesLayer, on = mapView === 'places', h = placeHighlight, win = !on ? '' : typeof h.windowKey === 'function' ? h.windowKey() : h.windowKey;
+  if (on !== l.on) { l.on = on; if (!on) l.towns = []; l.onToggle?.(on); }
+  const key = on ? `${l.version}:${win}` : '', edgeKey = on ? `${key}:${Math.round(Math.log2(view.metresPerPixel) * 3)}` : '';
+  if (key === placesKeyStr && edgeKey === placesEdgeKey) return;
+  // (the window has moved on: what is near has changed too)
+  const moved = on && placesKeyStr.split(':')[1] !== win && placesKeyStr !== '';
+  if (key !== placesKeyStr) {
+    dropMesh(placesWash);
+    placesWash = null;
+    if (on && h.toWindow) { placesWash = buildPlacesLayer(l.towns, h.toWindow); view.scene.add(placesWash); hud.fieldLegend = placesLegend(l.towns); }
+    placesKeyStr = key;
+  }
+  dropMesh(placesEdges);
+  placesEdges = null;
+  if (on && h.toWindow) { placesEdges = buildPlacesEdges(l.towns, h.toWindow, Math.max(3, view.metresPerPixel * 2.5)); view.scene.add(placesEdges); }
+  placesEdgeKey = edgeKey;
+  if (moved) l.onMoved?.();
   view.invalidate();
 }
 // A town picked out while its card is open (see ui/placeOverlay.ts).
@@ -1027,6 +1050,7 @@ const globeHooks = (): GlobeHooks => ({
     // (the window's scale may have been left behind, far out: this is the scale on the ground under the camera)
     facing: () => { const pl = plane!, lat = pl.latLon(view.target).lat; return { heading: -view.yaw, halfHeight: (view.zoom * Math.cos((lat * Math.PI) / 180)) / pl.window.k }; },
     handover: PLANE_FURTHEST,
+    picked: (c: GlobeCity) => globeLink.openPlace?.(c.id),
     tiles: lowRes ? { low: lowRes, post: view.post.uniforms, overviews } : undefined,
     drawn: async () => { const t0 = performance.now(); while (performance.now() - t0 < 700 && baseMap?.missing) await new Promise((r) => requestAnimationFrame(r)); },
     land: async (at: LatLon, halfHeight: number, heading: number) => {
@@ -1324,6 +1348,7 @@ function frame(now: number) {
   const t0 = performance.now();
   tools.update(now - last);
   drawPlace();
+  drawPlaces();
   const fading = fadeMute(now - last), turning = view.animate(now - last) || fading, dt = now - last;
   frameTimes[frameAt++ % frameTimes.length] = dt;
   drawZones(tools.tool === 'zone' || hud.zoneView);
@@ -1434,7 +1459,7 @@ if (sharedWorld) {
   }
   if (params.has('globe') || onPlane) view.onPullOut = () => void openGlobe();
   // (the search bar stays over the globe: what it finds is come down to)
-  if (onPlane) globeLink.landAt = (at, halfHeight) => { if (!globe?.covering) return false; globe.descend?.(at, halfHeight); return true; };
+  if (onPlane) globeLink.landAt = (at, halfHeight, then) => { if (!globe?.covering) return false; globe.descend?.(at, halfHeight, then); return true; };
 }
 if (landing && globe) void globe.land();
 

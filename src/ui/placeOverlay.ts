@@ -2,10 +2,12 @@ import * as THREE from 'three';
 import { buildOwnerGeometry } from '../render/roadMesh';
 import type { V2 } from '../net/geometry';
 import { lotCorners, centreOf } from '../world/buildings';
-import type { PlaneRing } from '../world/placeBook';
+import type { MapTown, PlaneRing } from '../world/placeBook';
 import type { PlanePoint } from '../world/plane';
 import type { World } from '../world/world';
 import { ME_COLOUR, NOBODY_COLOUR } from '../online/builders';
+import type { Legend } from './insight';
+import { townColor } from './towns';
 
 /**
  * A town picked out on the map while its card is open (sharedShell.ts), in the same way as the Player builds view picks out a player
@@ -23,6 +25,75 @@ export const placeHighlight = {
   version: 0,
   show(rings: PlaneRing[] | null): void { this.rings = rings; this.version++; },
 };
+
+/** The Places map view: every town round here, each in its own colour (main.ts draws it, only while the view is on). */
+export const placesLayer = {
+  /** The view is on. */
+  on: false,
+  towns: [] as MapTown[],
+  /** Goes up when the towns change. */
+  version: 0,
+  /** The view has been turned on or off, and the window has moved on while on (set by the shell). */
+  onToggle: null as ((on: boolean) => void) | null,
+  onMoved: null as (() => void) | null,
+  show(towns: MapTown[]): void { this.towns = towns; this.version++; },
+};
+
+/** A town's colour: its place in the list, so that neighbours differ (ten colours, and then round again). */
+export const placeColour = (k: number): string => townColor(k + 1);
+
+/** The key: the biggest towns round here. Names are players' words: escaped, as the key is written as a page's HTML. */
+export function placesLegend(towns: MapTown[]): Legend {
+  const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+  const rows = towns.map((t, k) => ({ t, k })).sort((a, b) => b.t.people - a.t.people);
+  return {
+    title: 'Places',
+    rows: rows.slice(0, KEY_ROWS).map(({ t, k }) => ({ color: placeColour(k), label: esc(t.name), figure: `${t.people.toLocaleString()} ${t.people === 1 ? 'person' : 'people'}` })),
+    note: towns.length ? (towns.length > KEY_ROWS ? `And ${towns.length - KEY_ROWS} more. ` : '') + 'Tap a name on the map for its figures.' : 'No named towns round here yet: a place needs a name and 125 people close together.',
+  };
+}
+const KEY_ROWS = 8;
+
+/** Every town's land as one wash (and buildPlacesEdges, one outline): two draw calls however many towns there are. */
+export function buildPlacesLayer(towns: MapTown[], toWindow: (p: PlanePoint) => V2): THREE.Mesh {
+  const pos: number[] = [], rgb: number[] = [], H = 0.8, col = new THREE.Color();
+  towns.forEach((t, k) => {
+    col.set(placeColour(k));
+    const flat = ringsInWindow(t.rings, toWindow).map((r) => r.pts), outers = flat.filter((r) => signedArea(r) > 0), holes = flat.filter((r) => signedArea(r) <= 0);
+    for (const r of outers) for (const p of triangles(r, holes.filter((h) => inRing(h[0], h[1], r)))) { pos.push(p.x, H, -p.y); rgb.push(col.r, col.g, col.b); }
+  });
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('color', new THREE.Float32BufferAttribute(rgb, 3));
+  const wash = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.42, depthTest: false, depthWrite: false, side: THREE.DoubleSide }));
+  wash.renderOrder = 2;
+  wash.frustumCulled = false;
+  return wash;
+}
+
+export function buildPlacesEdges(towns: MapTown[], toWindow: (p: PlanePoint) => V2, width: number): THREE.Mesh {
+  const pos: number[] = [], rgb: number[] = [], col = new THREE.Color();
+  towns.forEach((t, k) => {
+    col.set(placeColour(k));
+    const from = pos.length;
+    edgeQuads(t.rings, toWindow, width, pos);
+    for (let n = from; n < pos.length; n += 3) rgb.push(col.r, col.g, col.b);
+  });
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('color', new THREE.Float32BufferAttribute(rgb, 3));
+  const edge = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.95, depthTest: false, depthWrite: false, side: THREE.DoubleSide }));
+  edge.renderOrder = 5;
+  edge.frustumCulled = false;
+  return edge;
+}
+
+/** A ring and its holes, as triangles. */
+function triangles(r: number[], holes: number[][]): THREE.Vector2[] {
+  const v2 = (s: number[]) => { const out: THREE.Vector2[] = []; for (let k = 0; k < s.length; k += 2) out.push(new THREE.Vector2(s[k], s[k + 1])); return out; };
+  const shape = v2(r), hs = holes.map(v2), all = [...shape, ...hs.flat()];
+  return THREE.ShapeUtils.triangulateShape(shape, hs).flatMap(([a, b, c]) => [all[a], all[b], all[c]]);
+}
 
 /** The outline in the window's metres, each ring x0, y0, x1, y1 ... */
 const ringsInWindow = (rings: PlaneRing[], toWindow: (p: PlanePoint) => V2): { pts: number[]; seam: Set<number> }[] =>
@@ -60,11 +131,7 @@ export function buildPlaceOverlay(world: World, rings: PlaneRing[], toWindow: (p
 
   // The wash: each outer ring with the holes inside it.
   const outers = flat.filter((r) => signedArea(r) > 0), holes = flat.filter((r) => signedArea(r) <= 0), pos: number[] = [], H = 0.8;
-  const v2 = (r: number[]) => { const out: THREE.Vector2[] = []; for (let k = 0; k < r.length; k += 2) out.push(new THREE.Vector2(r[k], r[k + 1])); return out; };
-  for (const r of outers) {
-    const mine = holes.filter((h) => inRing(h[0], h[1], r)), shape = v2(r), hs = mine.map(v2), all = [...shape, ...hs.flat()];
-    for (const [a, b, c] of THREE.ShapeUtils.triangulateShape(shape, hs)) for (const k of [a, b, c]) pos.push(all[k].x, H, -all[k].y);
-  }
+  for (const r of outers) for (const p of triangles(r, holes.filter((h) => inRing(h[0], h[1], r)))) pos.push(p.x, H, -p.y);
   const washG = new THREE.BufferGeometry();
   washG.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   const wash = new THREE.Mesh(washG, new THREE.MeshBasicMaterial({ color: ME_COLOUR, transparent: true, opacity: 0.18, depthTest: false, depthWrite: false, side: THREE.DoubleSide }));
@@ -100,7 +167,19 @@ export function buildPlaceOverlay(world: World, rings: PlaneRing[], toWindow: (p
 
 /** The outline itself, `width` metres wide (it stays the same on screen: main.ts draws it again as the camera zooms). Not along a border the town carries on across. */
 export function buildPlaceEdge(rings: PlaneRing[], toWindow: (p: PlanePoint) => V2, width: number): THREE.Mesh {
-  const pos: number[] = [], H = 1.1, w = width / 2;
+  const pos: number[] = [];
+  edgeQuads(rings, toWindow, width, pos);
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  const edge = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color: ME_COLOUR, transparent: true, opacity: 0.95, depthTest: false, depthWrite: false, side: THREE.DoubleSide }));
+  edge.renderOrder = 5;
+  edge.frustumCulled = false;
+  return edge;
+}
+
+/** An outline as quads, into pos. */
+function edgeQuads(rings: PlaneRing[], toWindow: (p: PlanePoint) => V2, width: number, pos: number[]): void {
+  const H = 1.1, w = width / 2;
   for (const { pts, seam } of ringsInWindow(rings, toWindow)) {
     const m = pts.length / 2;
     for (let k = 0; k < m; k++) {
@@ -112,10 +191,4 @@ export function buildPlaceEdge(rings: PlaneRing[], toWindow: (p: PlanePoint) => 
       for (const p of [a, b, c, a, c, d]) pos.push(p[0], H, -p[1]);
     }
   }
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  const edge = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color: ME_COLOUR, transparent: true, opacity: 0.95, depthTest: false, depthWrite: false, side: THREE.DoubleSide }));
-  edge.renderOrder = 5;
-  edge.frustumCulled = false;
-  return edge;
 }

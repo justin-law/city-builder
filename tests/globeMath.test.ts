@@ -154,6 +154,8 @@ describe('the screen', () => {
     expect(pickTarget(dots, 300, 300, 30)).toBe(-1);
     expect(pickTarget([{ x: 100, y: 100, labelW: 80 }], 170, 104, 18)).toBe(0); // (well along the name, past the dot's reach)
     expect(pickTarget([{ x: 100, y: 100 }], 170, 104, 18)).toBe(-1);
+    // Towns next door, from far out: the biggest, whose name is the one showing, and not whichever is a pixel nearer.
+    expect(pickTarget([{ x: 100, y: 100, labelW: 80 }, { x: 101, y: 100 }, { x: 100, y: 101 }], 125, 104, 34)).toBe(0);
   });
 });
 

@@ -36,6 +36,8 @@ export interface GlobeHooks {
   /** The low-resolution world, for the sphere; and resolves when the street has drawn its share of it. */
   tiles?: { low: LowRes; post: Record<string, { value: unknown }>; overviews?: Overviews };
   drawn?(): Promise<void>;
+  /** On the plane: a place was tapped, and the street is under it now. */
+  picked?(city: GlobeCity): void;
   /** Where the server's /api is ('': this page's). */
   api: string;
 }
@@ -54,7 +56,7 @@ export class GlobeScreen {
   set covering(on: boolean) { this.over = on; document.body.classList.toggle('globe-open', on); }
   private over = false;
   /** Fly down to a place, at this half height on the street (a search picked on the globe). Null until the globe has settled. */
-  descend: ((at: LatLon, halfHeight: number) => void) | null = null;
+  descend: ((at: LatLon, halfHeight: number, then?: () => void) => void) | null = null;
   private host: HTMLElement | null = null;
   view: GlobeView | null = null;
   private busy = false;
@@ -237,9 +239,9 @@ export class GlobeScreen {
     this.zoomedIn = (at) => void comeDown(at, (this.hooks.handover ?? 30000) * HANDBACK);
     this.back = () => void backHome();
     close?.addEventListener('click', this.back);
-    if (this.hooks.land) this.descend = (to, halfHeight) => void comeDown(to, halfHeight);
+    if (this.hooks.land) this.descend = (to, halfHeight, then) => void comeDown(to, halfHeight).then(then);
     this.pick = (city) => {
-      if (this.hooks.land) { void comeDown(city.at, 1200); return; } // (no reload: it is all one world)
+      if (this.hooks.land) { void comeDown(city.at, 1200).then(() => this.hooks.picked?.(city)); return; } // (no reload: it is all one world)
       if (city.id === was?.id) { this.back?.(); return; } // (already here: no reload)
       void leave(city.at).then(() => this.hooks.goTo(city));
     };
