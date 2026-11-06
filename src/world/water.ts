@@ -1,6 +1,6 @@
 import { MAP_HALF, onMapResize } from '../config';
 import { bez, cubicLength, type Cubic } from '../net/geometry';
-import { TILE, TiledField } from './tiles';
+import { markDirty, TILE, TiledField } from './tiles';
 
 /**
  * Rivers, lakes and the sea. One field over the map: metres inside the nearest water body (negative on
@@ -262,7 +262,7 @@ export function setTerrain(list: Stamp[]): void {
   for (const s of stamps) press(f, s);
   for (const s of changed) {
     const R = s.r + 40, c = (v: number) => Math.max(0, Math.min(N - 1, Math.round((v + MAP_HALF) / WATER_CELL)));
-    dirty.push([c(s.x - R) - 1, c(s.y - R) - 1, c(s.x + R) + 1, c(s.y + R) + 1]);
+    markDirty(dirty, [c(s.x - R) - 1, c(s.y - R) - 1, c(s.x + R) + 1, c(s.y + R) + 1]);
   }
   terrainVersion++;
 }
@@ -289,7 +289,7 @@ export function asIfFilled<T>(list: readonly Stamp[], fn: () => T): T {
 /** Fill or dig one more disc. */
 export function addStamp(s: Stamp): void {
   stamps.push(s);
-  dirty.push(press(theField(), s));
+  markDirty(dirty, press(theField(), s));
   if (coarseLater && coarse) {
     const { f, n } = coarse, R = s.r + (s.fill ? 40 : 16), c = (v: number) => Math.max(0, Math.min(n - 1, Math.round((v + MAP_HALF) / COARSE)));
     for (let j = c(s.y - R); j <= c(s.y + R); j++) for (let i = c(s.x - R); i <= c(s.x + R); i++) f[j * n + i] = pressed(s, Math.hypot(-MAP_HALF + i * COARSE - s.x, -MAP_HALF + j * COARSE - s.y), f[j * n + i]);

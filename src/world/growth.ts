@@ -476,6 +476,8 @@ export class Growth {
         sides.push({ seg: s, side, zone, key, built });
       }
     }
+    // (roads gone are forgotten: every edit gives the roads it touches new ids)
+    if (this.noGap.size > 2 * net.segs.size + 1000) for (const key of this.noGap.keys()) if (!net.segs.has(key >> 1)) this.noGap.delete(key);
     if (!sides.length) return null;
     const idx = indexNet(net.snapshot());
     for (let tries = Math.min(3, sides.length); tries > 0; tries--) {
@@ -688,6 +690,8 @@ export class Growth {
    */
   deepenGardens(): number {
     const w = this.world, net = w.net, edge = KINDS.house.d + 2;
+    // (houses gone are forgotten)
+    if (this.gardens.size > 2 * w.buildings.size + 1000) for (const id of this.gardens.keys()) if (!w.buildings.has(id)) this.gardens.delete(id);
     const houses = [...w.buildings.values()].filter((b) => b.kind === 'house' && b.access && !b.taper && this.gardens.get(b.id) !== b.d); // (not on a wedge lot: its garden is the wedge)
     let n = 0;
     for (let k = 0; k < 6 && houses.length; k++) {

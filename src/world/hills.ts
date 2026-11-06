@@ -1,6 +1,6 @@
 import { MAP_HALF, onMapResize } from '../config';
 import { bez, cubicLength, type Cubic } from '../net/geometry';
-import { TILE, TiledField } from './tiles';
+import { markDirty, TILE, TiledField } from './tiles';
 import { waterDepth } from './water';
 
 /**
@@ -87,7 +87,7 @@ export function setHills(list: readonly HillStamp[]): void {
   for (const s of stamps) pressStamp(field, s);
   for (const s of [...before, ...list]) {
     const c = (v: number) => Math.max(0, Math.min(N - 1, Math.round((v + MAP_HALF) / HILL_CELL)));
-    dirty.push([c(s.x - s.r) - 1, c(s.y - s.r) - 1, c(s.x + s.r) + 1, c(s.y + s.r) + 1]);
+    markDirty(dirty, [c(s.x - s.r) - 1, c(s.y - s.r) - 1, c(s.x + s.r) + 1, c(s.y + s.r) + 1]);
   }
   hillVersion++;
 }
@@ -96,7 +96,7 @@ export function setHills(list: readonly HillStamp[]): void {
 export function addHill(s: HillStamp): void {
   field ??= flat();
   stamps.push(s);
-  dirty.push(pressStamp(field, s));
+  markDirty(dirty, pressStamp(field, s));
   hillVersion++;
 }
 

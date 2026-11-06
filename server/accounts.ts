@@ -90,7 +90,12 @@ export class Accounts {
   /** Too many tries from this address lately? (Ten a minute.) */
   private throttled(from: string): boolean {
     const now = Date.now(), t = this.tries.get(from);
-    if (!t || now - t.since > 60_000) { this.tries.set(from, { n: 1, since: now }); return false; }
+    if (!t || now - t.since > 60_000) {
+      // (addresses not heard from in the last minute are forgotten, or every address that ever signed in stays)
+      if (this.tries.size >= 1000) for (const [k, o] of this.tries) if (now - o.since > 60_000) this.tries.delete(k);
+      this.tries.set(from, { n: 1, since: now });
+      return false;
+    }
     return ++t.n > 10;
   }
 

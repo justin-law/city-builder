@@ -3,7 +3,7 @@ import { LANE_W, LEVEL_H } from '../config';
 import { arcTable, bez, cross, dot, smoothstep, subCurve, tAtLength, tangent, type Cubic } from './geometry';
 import type { NetSnapshot, RNode, RSeg } from './network';
 import { ROAD_TYPES, roadWidth } from './roadTypes';
-import { deckEnd, deckRun, runLift, tunnelDip, tunnelPortal, type DeckWays } from './bridges';
+import { deckEnd, deckRun, runLift, tunnelDip, tunnelPortal, type DeckRun, type DeckWays } from './bridges';
 import { endSlopes, hermite } from './grade';
 
 /**
@@ -222,7 +222,6 @@ export function segShape(idx: NetIndex, s: RSeg): SegShape {
   const na = idx.nodes.get(s.a)!, nb = idx.nodes.get(s.b)!, la = deckEnd(s, s.a, ways), lb = deckEnd(s, s.b, ways);
   // (the same height profile as RoadNetwork.levelAt: see grade.ts)
   const [ma, mb] = la === lb ? [0, 0] : endSlopes(s, (id) => { const q = idx.nodes.get(id)!, l = id === s.a ? la : id === s.b ? lb : q.level; return l === q.level ? q : { ...q, level: l }; }, ways.segsAt, ROAD_TYPES[s.type].oneWay);
-  const base = (t: number) => (la === lb ? la : hermite(la, lb, ma, mb, t)) * LEVEL_H;
   const run = s.bridge ? deckRun(s, ways) : null;
   const taper: [number, number] = [rampTaper(idx, s, s.a), rampTaper(idx, s, s.b)];
   const grow: [number, number] = [lanesEnding(idx, s, s.a), lanesEnding(idx, s, s.b)];
@@ -239,14 +238,22 @@ export function segShape(idx: NetIndex, s: RSeg): SegShape {
     curve: subCurve(full, t0, t1),
     width: widthOf(s),
     shift: s.type === 'highway' ? ((s.lanes - ROAD_TYPES.highway.lanes) * LANE_W) / 2 : 0,
-    heightAt: s.tunnel
-      ? (t) => base(t) + tunnelDip(t, total, pa, pb)
-      : run
-      ? (t) => { const h = base(t); return h + runLift(run, h - (s.deck ?? 0) * LEVEL_H, t); } // (a stacked road's upper decks rise with the one under them)
-      : s.link
-      ? (t) => base(t) + 0.06 // (a hair above the decks it leaves and joins, where it lies on them)
-      : base,
+    heightAt: heightProfile(la, lb, ma, mb, s.tunnel ? { total, pa, pb } : null, run, s.deck ?? 0, !!s.link),
   };
+}
+
+/**
+ * A segment's height along its full curve. Made out here, from numbers only: a closure made inside segShape would keep
+ * that function's whole scope, `idx` with it (an index of every road and junction), and shapes are kept from one build of
+ * the lane graph to the next while their road is unchanged, so each one kept the index of the network it was made in:
+ * a server kept a copy of the whole road network for every edit, for as long as it ran.
+ */
+function heightProfile(la: number, lb: number, ma: number, mb: number, tunnel: { total: number; pa: boolean; pb: boolean } | null, run: DeckRun | null, deck: number, link: boolean): (t: number) => number {
+  const base = (t: number) => (la === lb ? la : hermite(la, lb, ma, mb, t)) * LEVEL_H;
+  if (tunnel) return (t) => base(t) + tunnelDip(t, tunnel.total, tunnel.pa, tunnel.pb);
+  if (run) return (t) => { const h = base(t); return h + runLift(run, h - deck * LEVEL_H, t); }; // (a stacked road's upper decks rise with the one under them)
+  if (link) return (t) => base(t) + 0.06; // (a hair above the decks it leaves and joins, where it lies on them)
+  return base;
 }
 
 /** Sample a shape's trimmed centreline roughly every `step` metres. */

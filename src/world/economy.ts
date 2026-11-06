@@ -248,6 +248,8 @@ export class Economy {
       const b = buildings.get(id);
       if (b) sales += d * RATES.sales[b.kind];
     }
+    // (buildings gone are forgotten: a city that keeps rebuilding would otherwise keep every id it ever had)
+    if (this.lastVisits.size > 2 * buildingIds.length + 1000) for (const id of this.lastVisits.keys()) if (!buildings.has(id)) this.lastVisits.delete(id);
     const upkeep = (this.upkeepPerDay(net) + this.utilitiesPerDay(buildings.values())) * frac;
     const transit = (stats.buses * RATES.busPerDay + (stats.trams ?? 0) * RATES.tramPerDay + (stats.trains ?? 0) * RATES.metroPerDay) * frac;
     // (free rides, in districts with free transit, pay no fare)

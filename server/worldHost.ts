@@ -25,6 +25,7 @@ import { applyCommand } from '../src/online/commands';
 import { ROAD_TYPES } from '../src/net/roadTypes';
 import { closeGaps, layPieces, type RoadPiece } from '../src/world/repair';
 import { packVehicles, type FromServer, type PlayerInfo, type ToServer } from '../src/online/protocol';
+import { VehicleIds } from '../src/online/vehicleIds';
 import { streamOf } from '../src/online/vehicleStream';
 import { junctionInfo, occupancies, parkedIn, segVolumes, signalLights, type HeadRefs } from '../src/sim/report';
 import { fleetOf, N_FLEETS } from '../src/sim/fleets';
@@ -338,7 +339,7 @@ export function createWorldHost(o: HostOptions) {
   let junctions: Junctions = { nodes: [], control: [], heads: [], counts: [] }, junctionCheckNow = junctionCheck(junctions);
   let headRefs: HeadRefs = [];
   /** A number for every vehicle that stays the same for as long as the server runs. */
-  const ids = new Map<string, number>();
+  const vehicleNumbers = new VehicleIds();
   let vehicleIds = new Int32Array(0), vehicleKeys: readonly string[] = [];
 
   /** Buildings by chunk (see interest.ts), kept up to date as the world changes. */
@@ -436,7 +437,7 @@ export function createWorldHost(o: HostOptions) {
     // (the same list of vehicles as last time, unless the buildings or the lines changed)
     if (sim.keys !== vehicleKeys) {
       vehicleKeys = sim.keys;
-      vehicleIds = Int32Array.from(sim.keys, (k) => ids.get(k) ?? ids.set(k, ids.size + 1).get(k)!);
+      vehicleIds = vehicleNumbers.of(sim.keys);
     }
     const snap = world.net.snapshot(), next = indexSnapshot(snap), d = netDelta(netIndex, snap, next);
     if (d.nodes.length || d.segs.length || d.nodesGone.length || d.segsGone.length || jd) {
@@ -1302,6 +1303,6 @@ export function createWorldHost(o: HostOptions) {
       for (const p of r.report.parts) for (const id of Object.keys(p.fig.builders)) (r.report.names ??= {})[id] = nameOf(id);
       return r.report;
     },
-    health: () => ({ players: clients.size, map: mapId(), mapRecord: currentMap(), buildings: world.buildings.size, vehicles: sim.n, stepMs: sim.lastStepMs, ...healthTimes() }),
+    health: () => ({ players: clients.size, map: mapId(), mapRecord: currentMap(), buildings: world.buildings.size, roads: world.net.segs.size, vehicles: sim.n, stepMs: sim.lastStepMs, ...healthTimes() }),
   };
 }

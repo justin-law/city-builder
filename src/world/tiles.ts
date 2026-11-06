@@ -93,3 +93,17 @@ export class TiledField {
     return { ready, arrays, total: this.tiles.length };
   }
 }
+
+/**
+ * Note grid cells [i0, j0, i1, j1] as changed, for whoever redraws them (the renderer takes the list each frame).
+ * Nothing takes it on the server, so past `cap` boxes the list becomes the one box round them all: as much gets
+ * redrawn, and the list can't grow with every brush stroke for as long as the server runs.
+ */
+export function markDirty(list: [number, number, number, number][], box: [number, number, number, number], cap = 64): void {
+  list.push(box);
+  if (list.length <= cap) return;
+  const all: [number, number, number, number] = [Infinity, Infinity, -Infinity, -Infinity];
+  for (const [i0, j0, i1, j1] of list) { all[0] = Math.min(all[0], i0); all[1] = Math.min(all[1], j0); all[2] = Math.max(all[2], i1); all[3] = Math.max(all[3], j1); }
+  list.length = 0;
+  list.push(all);
+}

@@ -86,6 +86,9 @@ export class Treasury {
       const who = w.routes.find((r) => r.id === id)?.owner;
       if (who && v > last) fares.set(who, (fares.get(who) ?? 0) + (v - last) * RATES.fare);
     }
+    // (buildings and lines gone are forgotten: a city that keeps rebuilding would otherwise keep every id it ever had)
+    if (this.lastVisits.size > 2 * w.buildings.size + 1000) for (const id of this.lastVisits.keys()) if (!w.buildings.has(id)) this.lastVisits.delete(id);
+    if (this.lastRides.size > 2 * w.routes.length + 100) for (const id of this.lastRides.keys()) if (!w.routes.some((r) => r.id === id)) this.lastRides.delete(id);
     const blend = Math.min(1, dtGame / 7200); // the estimates settle over a couple of game hours
     for (const [who, f] of this.flows) {
       const s = sales.get(who) ?? 0, fa = fares.get(who) ?? 0;
