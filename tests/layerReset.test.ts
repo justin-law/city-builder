@@ -1,32 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { LAYER_IDLE_MS, LayerReset } from '../src/ui/layerReset';
+import { LayerReset } from '../src/ui/layerReset';
 import { ToolViews } from '../src/ui/toolView';
-
-describe('a map view left alone', () => {
-  it('goes after a minute with no input, and only once', () => {
-    const r = new LayerReset(0);
-    expect(r.idle(LAYER_IDLE_MS - 1, 'income', false)).toBe(false);
-    expect(r.idle(LAYER_IDLE_MS, 'income', false)).toBe(true);
-    expect(r.idle(LAYER_IDLE_MS + 1000, 'income', false)).toBe(false); // (the minute starts again)
-  });
-  it('stays up while there is input', () => {
-    const r = new LayerReset(0);
-    r.input(LAYER_IDLE_MS - 10);
-    expect(r.idle(LAYER_IDLE_MS + 10, 'parking', false)).toBe(false);
-    expect(r.idle(2 * LAYER_IDLE_MS - 10, 'parking', false)).toBe(true);
-  });
-  it('leaves the plain map, the tool\'s own view, and everything when turned off', () => {
-    const r = new LayerReset(0);
-    expect(r.idle(5 * LAYER_IDLE_MS, 'none', false)).toBe(false);
-    expect(r.idle(5 * LAYER_IDLE_MS, 'traffic', true)).toBe(false);
-    r.enabled = false;
-    expect(r.idle(9 * LAYER_IDLE_MS, 'income', false)).toBe(false);
-  });
-});
 
 describe('taking up a tool', () => {
   it('counts a build tool once, as it is taken up, and never the pointer', () => {
-    const r = new LayerReset(0);
+    const r = new LayerReset();
     expect(r.tookUp('inspect')).toBe(false);
     expect(r.tookUp('bulldoze')).toBe(true);
     expect(r.tookUp('bulldoze')).toBe(false); // (the same tool, refreshed)
@@ -34,7 +12,7 @@ describe('taking up a tool', () => {
     expect(r.tookUp('inspect')).toBe(false);
   });
   it('counts nothing when turned off', () => {
-    const r = new LayerReset(0, false);
+    const r = new LayerReset(false);
     expect(r.tookUp('zone')).toBe(false);
   });
 });

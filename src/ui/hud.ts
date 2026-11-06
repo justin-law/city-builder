@@ -317,9 +317,6 @@ export class Hud {
       const j = this.world.net.nodes.get(node);
       if (j) this.tools.applyJunction(j, b.dataset.control as JunctionTool);
     });
-    // (any pointer, key or touch keeps a map view up a while longer: see layerReset.ts)
-    const input = () => this.layerReset.input(performance.now());
-    for (const ev of ['pointerdown', 'pointermove', 'wheel', 'keydown'] as const) window.addEventListener(ev, input, { capture: true, passive: true });
     this.speed(1);
     this.onToolChange();
   }
@@ -370,8 +367,8 @@ export class Hud {
     const v = this.toolViews.tool(want && this.views().some((x) => x.id === want) ? want : null, this.view, this.layerReset.tookUp(t.tool));
     if (v) this.showView(v);
   }
-  /** Map views going back to the plain map by themselves (layerReset.ts): a build tool, the globe, a minute left alone. */
-  private layerReset = new LayerReset(performance.now(), layerResetOn());
+  /** Map views going back to the plain map by themselves (layerReset.ts): a build tool, the globe. */
+  private layerReset = new LayerReset(layerResetOn());
   /** Back to the plain map, unless the view showing is the tool's own. `auto`: only if views turn off by themselves. */
   resetLayerView(auto = false): void {
     if ((auto && !this.layerReset.enabled) || this.view === 'none' || this.toolViews.owns(this.view)) return;
@@ -1082,7 +1079,7 @@ export class Hud {
     const d = this.detail?.() ?? DETAIL_DEFAULT;
     const detailSlider = `<label class="file range"><b>Zoomed-out detail: <i id="detailName">${detailName(d)}</i></b><input type="range" id="detailRange" min="0" max="100" step="5" value="${d}"><span>How much is still drawn as you zoom out. Low keeps the frame rate up on a big map: buildings turn into plain boxes and then flat shapes, and cars, people, trees and shadows go sooner.</span></label>`;
     const fpsButton = `<button data-fps><b>Frame rate counter: ${this.fpsOn ? 'on' : 'off'}</b><span>Pictures drawn a second, and how long the slowest 1% of frames took (stutter shows there). F3 too.</span></button>`
-      + `<button data-layer-reset><b>Map views turn off by themselves: ${this.layerReset.enabled ? 'on' : 'off'}</b><span>Back to the plain map when you take up a build tool, go out to the globe, or leave the map a minute. A tool's own view stays while it is in hand.</span></button>`;
+      + `<button data-layer-reset><b>Map views turn off by themselves: ${this.layerReset.enabled ? 'on' : 'off'}</b><span>Back to the plain map when you take up a build tool or go out to the globe. A tool's own view stays while it is in hand.</span></button>`;
     const back = '<div class="acts" style="margin-top:12px"><button data-page="main">Back</button></div>';
     card.classList.toggle('slim', page === 'main');
     if (page === 'main') {
@@ -1219,7 +1216,6 @@ export class Hud {
   }
 
   update(perf: { fps: number; slowMs: number; mainMs: number; simMs: number; calls: number; tris: number }): void {
-    if (this.layerReset.idle(performance.now(), this.view, this.toolViews.owns(this.view))) this.resetLayerView();
     const s = this.stats;
     if (s) {
       const [day, time] = clockLabel(s.clock).split(' ');
