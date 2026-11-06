@@ -1086,7 +1086,7 @@ const globeHooks = (): GlobeHooks => ({
 /** `out`: all the way out to the Earth (the button). Otherwise from here, at this scale, and only zooming goes further. */
 // (once: a pinch asks many times over while the code is on its way, and two globes would each take a turn at the fingers)
 const globeOnce = once(async () => (globe ??= new (await import('./globe/globeScreen')).GlobeScreen(globeHooks())));
-const openGlobe = async (out = false) => { await (await globeOnce()).open(out); };
+const openGlobe = async (out = false) => { hud.resetLayerView(true); await (await globeOnce()).open(out); }; // (out to the Earth: the plain map comes back with you)
 let landing: GlobeCity | null = null;
 const arriving = params.get('globe') === 'land' ? params.get('shard') : null;
 if (mode === 'online' && params.has('globe') && (arriving || !params.has('shard'))) {

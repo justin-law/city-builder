@@ -37,8 +37,18 @@ export class ToolViews {
   /** The view showing before a tool's view took over (null: no tool's view is showing). */
   private before: MapView | null = null;
 
-  /** The tool in hand (or its view) is now `want`, with `current` showing: the view to switch to, or null to leave it. */
-  tool(want: MapView | null, current: MapView): MapView | null {
+  /**
+   * The tool in hand (or its view) is now `want`, with `current` showing: the view to switch to, or null to leave it.
+   * `fresh`: a build tool has just been taken up and views turn off by themselves (layerReset.ts). A view picked by
+   * hand goes now, unless it is the tool's own, and the plain map is what comes back when the tool is put down.
+   */
+  tool(want: MapView | null, current: MapView, fresh = false): MapView | null {
+    if (fresh && (this.before !== null || current !== 'none')) {
+      this.want = want;
+      this.before = want ? 'none' : null;
+      const to = want ?? 'none';
+      return to === current ? null : to;
+    }
     if (want === this.want) return null; // (the same tool, or another with the same view: nothing to do)
     this.want = want;
     if (want) {
@@ -53,5 +63,10 @@ export class ToolViews {
   /** The player picked a view: it stays, whatever the tool does next. */
   picked(): void {
     this.before = null;
+  }
+
+  /** Is `current` the view of the tool in hand (left alone by the idle and Esc resets)? */
+  owns(current: MapView): boolean {
+    return this.want !== null && this.want === current;
   }
 }

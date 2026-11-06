@@ -53,6 +53,7 @@ import { aquaWindows } from './aqua';
 import { sizeCaption, SizeMenu } from './sizeMenu';
 import { heightOf, modelName, sizeMult, sizeReach } from '../world/sizes';
 import { ToolViews, viewForTool } from './toolView';
+import { LayerReset, layerResetOn, rememberLayerReset } from './layerReset';
 import { AUTO_SLOTS, worldName, type SaveInfo } from '../world/save';
 import { demandWhy } from '../world/growth';
 
@@ -251,6 +252,7 @@ export class Hud {
       }
       if (t.closest('[data-picture]')) { this.graphics?.(true); void this.newGameMenu(this.menuPage); }
       if (t.closest('[data-fps]')) { this.showFps(!this.fpsOn); void this.newGameMenu(this.menuPage); }
+      if (t.closest('[data-layer-reset]')) { rememberLayerReset(this.layerReset.enabled = !this.layerReset.enabled); void this.newGameMenu(this.menuPage); }
       if (t.closest('[data-leave]')) location.search = '';
       if (t.closest('[data-signout]')) this.signOut?.();
       if (t.closest('[data-close]')) $('modal').classList.add('hidden');
@@ -315,6 +317,9 @@ export class Hud {
       const j = this.world.net.nodes.get(node);
       if (j) this.tools.applyJunction(j, b.dataset.control as JunctionTool);
     });
+    // (any pointer, key or touch keeps a map view up a while longer: see layerReset.ts)
+    const input = () => this.layerReset.input(performance.now());
+    for (const ev of ['pointerdown', 'pointermove', 'wheel', 'keydown'] as const) window.addEventListener(ev, input, { capture: true, passive: true });
     this.speed(1);
     this.onToolChange();
   }
@@ -362,8 +367,15 @@ export class Hud {
   private toolViews = new ToolViews();
   private toolView(): void {
     const t = this.tools, want = viewForTool(t.tool, this.cat === 'transit' && t.selected?.route !== undefined);
-    const v = this.toolViews.tool(want && this.views().some((x) => x.id === want) ? want : null, this.view);
+    const v = this.toolViews.tool(want && this.views().some((x) => x.id === want) ? want : null, this.view, this.layerReset.tookUp(t.tool));
     if (v) this.showView(v);
+  }
+  /** Map views going back to the plain map by themselves (layerReset.ts): a build tool, the globe, a minute left alone. */
+  private layerReset = new LayerReset(performance.now(), layerResetOn());
+  /** Back to the plain map, unless the view showing is the tool's own. `auto`: only if views turn off by themselves. */
+  resetLayerView(auto = false): void {
+    if ((auto && !this.layerReset.enabled) || this.view === 'none' || this.toolViews.owns(this.view)) return;
+    this.pickView('none');
   }
   private viewLabel(): void {
     const v = MAP_VIEWS.find((x) => x.id === this.view)!, on = this.view !== 'none';
@@ -1049,6 +1061,7 @@ export class Hud {
     else if (SHEETS.some((k) => !$(k).classList.contains('hidden'))) this.sheet(null);
     else if ($('help').classList.contains('open')) $('help').classList.remove('open');
     else if (this.cat) { this.cat = null; this.onToolChange(); } // Esc closes an open tray first
+    else if (this.view !== 'none' && !this.toolViews.owns(this.view)) this.resetLayerView(); // then a map view, then the menu
     else void this.newGameMenu();
   }
 
@@ -1068,7 +1081,8 @@ export class Hud {
     const picture = `<button data-picture><b>Graphics: ${{ high: 'High', medium: 'Medium', low: 'Low' }[g]}</b><span>${{ high: 'Sharp: every edge smoothed. Click for Medium, then Low.', medium: 'Screen resolution, with shadows. Click for Low.', low: 'Fastest: lower resolution, no shadows or streetlights, plainer trees, no people, smoke, ships or trains. Click for High.' }[g]}</span></button>`;
     const d = this.detail?.() ?? DETAIL_DEFAULT;
     const detailSlider = `<label class="file range"><b>Zoomed-out detail: <i id="detailName">${detailName(d)}</i></b><input type="range" id="detailRange" min="0" max="100" step="5" value="${d}"><span>How much is still drawn as you zoom out. Low keeps the frame rate up on a big map: buildings turn into plain boxes and then flat shapes, and cars, people, trees and shadows go sooner.</span></label>`;
-    const fpsButton = `<button data-fps><b>Frame rate counter: ${this.fpsOn ? 'on' : 'off'}</b><span>Pictures drawn a second, and how long the slowest 1% of frames took (stutter shows there). F3 too.</span></button>`;
+    const fpsButton = `<button data-fps><b>Frame rate counter: ${this.fpsOn ? 'on' : 'off'}</b><span>Pictures drawn a second, and how long the slowest 1% of frames took (stutter shows there). F3 too.</span></button>`
+      + `<button data-layer-reset><b>Map views turn off by themselves: ${this.layerReset.enabled ? 'on' : 'off'}</b><span>Back to the plain map when you take up a build tool, go out to the globe, or leave the map a minute. A tool's own view stays while it is in hand.</span></button>`;
     const back = '<div class="acts" style="margin-top:12px"><button data-page="main">Back</button></div>';
     card.classList.toggle('slim', page === 'main');
     if (page === 'main') {
@@ -1205,6 +1219,7 @@ export class Hud {
   }
 
   update(perf: { fps: number; slowMs: number; mainMs: number; simMs: number; calls: number; tris: number }): void {
+    if (this.layerReset.idle(performance.now(), this.view, this.toolViews.owns(this.view))) this.resetLayerView();
     const s = this.stats;
     if (s) {
       const [day, time] = clockLabel(s.clock).split(' ');
