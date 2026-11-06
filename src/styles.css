@@ -259,7 +259,8 @@ body.perf #perf { bottom: 104px; z-index: 30; } /* (above the dock) */
 /* (a phone: the frame rate alone, just above the dock) */
 @media (max-width: 700px) { body.perf #perf { bottom: calc(80px + env(safe-area-inset-bottom)); left: 6px; padding: 3px 8px; font-size: 10px; } #perf .more { display: none; } }
 #toast { position: fixed; left: 50%; top: 64px; transform: translate(-50%, -6px); background: var(--paper); padding: 9px 16px 9px 14px; border-radius: 14px; opacity: 0;
-  transition: opacity 0.2s, transform 0.2s; pointer-events: none; box-shadow: var(--shadow); max-width: min(520px, calc(100vw - 24px)); font-weight: 700; z-index: 7; }
+  transition: opacity 0.2s, transform 0.2s; pointer-events: none; box-shadow: var(--shadow); max-width: min(520px, calc(100vw - 24px)); font-weight: 700; z-index: 103; }
+/* (above every menu, sheet and the globe: src/ui/hud.ts placeToast moves it clear of them, so nothing hides it and it hides nothing) */
 #toast::before { content: ''; display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: var(--leaf); margin-right: 9px; }
 #toast.show { opacity: 1; transform: translate(-50%, 0); }
 /* (while it shows, a tap or an upward swipe puts it away) */

@@ -39,6 +39,16 @@ import type { LineRides } from './lineStats';
 import { advise, Advisor } from './advisor';
 import { kindOf, NOTICE_KINDS, Notices, type NoticeKind } from './notices';
 import { ToastQueue, toastMs } from './toastQueue';
+import { placeToast, type Box } from './toastPlace';
+
+/** What the toast keeps clear of: the menus, panels and bars of buttons of the shared world, the solo HUD and the street. */
+const TOAST_CLEAR = [
+  '#sw .sw-top', '#sw .sw-energy', '#sw .sw-controls', '#sw .sw-layerpop', '#sw .sw-build', '#sw .sw-sheet', '#sw .sw-jsheet',
+  '#sw .sw-toolbar', '#sw .sw-bopts', '#sw .sw-heights', '#sw .sw-card', '#sw .sw-nameit', '#sw .sw-menu', '#sw .sw-bp',
+  '#sw .sw-bkey', '#sw .sw-side', '#sw .sw-pthen', '#sw .sw-far', '.tour', '#modal .card',
+  '#topbar > *', '#leftcol > .panel', '.sheet', '#help', '#viewMenu', '#sizeMenu', '#bottom > *', '#corner > *',
+  '#street .st-back', '#street .st-compass', '#street .st-walk', '#street .st-cam', '#street .sm-map',
+].join(', ');
 import { aquaWindows } from './aqua';
 import { sizeCaption, SizeMenu } from './sizeMenu';
 import { heightOf, modelName, sizeMult, sizeReach } from '../world/sizes';
@@ -887,19 +897,47 @@ export class Hud {
     t.className = `show${error ? ' error' : ''}`;
     clearTimeout(this.toastTimer);
     this.toastTimer = window.setTimeout(() => { t.className = ''; this.nextNews(); }, toastMs(error, this.newsQueue.length, phone));
+    this.placeToast(t);
   };
+
+  /** How far the toast is moved from where the CSS puts it, to keep clear of the menus open (toastPlace.ts). */
+  private toastShift = { dx: 0, dy: 0 };
+  private toastWatch = 0;
+  private toastSwipe: number | null = null;
+  /**
+   * Keep the toast clear of every open menu and panel, now and every quarter second while it shows (menus open and
+   * close under it). A few dozen box reads, only while a message is up.
+   */
+  private placeToast(t: HTMLElement): void {
+    if (!t.classList.contains('show')) { clearInterval(this.toastWatch); this.toastWatch = 0; return; }
+    if (!this.toastWatch) this.toastWatch = window.setInterval(() => this.placeToast(t), 250);
+    if (this.toastSwipe !== null) return;
+    const r = t.getBoundingClientRect(), s = this.toastShift;
+    const at = { left: r.left - s.dx, top: r.top - s.dy, right: r.right - s.dx, bottom: r.bottom - s.dy };
+    const panels: Box[] = [];
+    for (const el of document.querySelectorAll(TOAST_CLEAR)) {
+      const b = el.getBoundingClientRect();
+      if (b.width && b.height) panels.push(b);
+    }
+    const next = placeToast(at, panels, { w: innerWidth, h: innerHeight });
+    next.dx = Math.round(next.dx);
+    next.dy = Math.round(next.dy);
+    if (next.dx === s.dx && next.dy === s.dy) return;
+    this.toastShift = next;
+    t.style.translate = next.dx || next.dy ? `${next.dx}px ${next.dy}px` : '';
+  }
 
   private toastWired = false;
   /** A tap or a swipe on the toast puts it away, with anything waiting behind it (it's all in the news log). */
   private wireToast(t: HTMLElement): void {
     if (this.toastWired) return;
     this.toastWired = true;
-    let y0: number | null = null;
-    const dismiss = () => { clearTimeout(this.toastTimer); this.newsQueue.clear(); t.className = ''; t.style.translate = ''; };
-    t.addEventListener('pointerdown', (e) => { y0 = e.clientY; t.setPointerCapture(e.pointerId); });
-    t.addEventListener('pointermove', (e) => { if (y0 !== null && e.clientY < y0) t.style.translate = `0 ${e.clientY - y0}px`; });
-    t.addEventListener('pointerup', () => { y0 = null; dismiss(); });
-    t.addEventListener('pointercancel', () => { y0 = null; t.style.translate = ''; });
+    const rest = () => { const s = this.toastShift; t.style.translate = s.dx || s.dy ? `${s.dx}px ${s.dy}px` : ''; };
+    const dismiss = () => { clearTimeout(this.toastTimer); this.newsQueue.clear(); t.className = ''; rest(); this.placeToast(t); };
+    t.addEventListener('pointerdown', (e) => { this.toastSwipe = e.clientY; t.setPointerCapture(e.pointerId); });
+    t.addEventListener('pointermove', (e) => { const y0 = this.toastSwipe; if (y0 !== null && e.clientY < y0) t.style.translate = `${this.toastShift.dx}px ${this.toastShift.dy + e.clientY - y0}px`; });
+    t.addEventListener('pointerup', () => { this.toastSwipe = null; dismiss(); });
+    t.addEventListener('pointercancel', () => { this.toastSwipe = null; rest(); });
   }
 
   /** City news (growth, deals) queue up instead of overwriting each other. */
