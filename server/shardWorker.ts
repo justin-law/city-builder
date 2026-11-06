@@ -7,6 +7,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
+import v8 from 'node:v8';
 import { peopleRules } from './people';
 import { parentPort, workerData } from 'node:worker_threads';
 import type { V2 } from '../src/net/geometry';
@@ -76,6 +77,8 @@ function answer(what: string, arg: unknown): unknown {
     case 'saveFile': return host.saveFile();
     case 'debug': return host.debug();
     case 'health': return host.health();
+    // (the thread's heap, after a full collection when node was started with --expose-gc: scripts/soak.mts watches it for leaks)
+    case 'heap': { (globalThis as { gc?: () => void }).gc?.(); const h = v8.getHeapStatistics(); return { used: h.used_heap_size, total: h.total_heap_size }; }
     case 'prepare': { const a = arg as { who: { id: string; guest: boolean; name: string }; cmd: Command; ends?: V2[] }; return host.prepare(a.who, a.cmd, a.ends); }
     case 'commit': host.commit(); return true;
     case 'abort': host.abort(); return true;
