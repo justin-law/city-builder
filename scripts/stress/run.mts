@@ -18,6 +18,7 @@
 import { fork, spawn, execSync, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { COLUMNS } from '../../src/world/plane';
 import type { BotsConfig } from './bots.mts';
 
 // ------------------------------------------------------------ options
@@ -240,10 +241,10 @@ async function step(players: number, k: number): Promise<Record<string, unknown>
 }
 interface BotReport { n: number; role: string; joinMs: number; joinWorldMs: number; wireKBps: number; KBps: Record<'vehicles' | 'world' | 'cell' | 'other', number>; edits: { kind: string; ok: boolean; lost: boolean; ms: number; text: string }[]; seen: number[]; unseen: number; unmatched: number; errors: Record<string, number> }
 
-/** New York's cell and those round it, nearest first. */
+/** New York's cell and those round it, nearest first. (Columns go round the Earth from 0: the one west of 0 is COLUMNS - 1, world/plane.ts.) */
 function spiral(n: number): string[] {
   const out = ['r0_c0'];
-  for (let ring = 1; out.length < n; ring++) for (let dr = -ring; dr <= ring; dr++) for (let dc = -ring; dc <= ring; dc++) if (Math.max(Math.abs(dr), Math.abs(dc)) === ring && out.length < n) out.push(`r${dr}_c${dc}`);
+  for (let ring = 1; out.length < n; ring++) for (let dr = -ring; dr <= ring; dr++) for (let dc = -ring; dc <= ring; dc++) if (Math.max(Math.abs(dr), Math.abs(dc)) === ring && out.length < n) out.push(`r${dr}_c${(dc + COLUMNS) % COLUMNS}`);
   return out;
 }
 

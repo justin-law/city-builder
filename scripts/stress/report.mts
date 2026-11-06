@@ -21,8 +21,8 @@ function table(rows: Row[], label = (r: Row) => String(r.players)): string {
 }
 function firstFails(rows: Row[]): string {
   return LINES.map(([key, name]) => {
-    // ("RSS 812 MB" and "RSS still climbing" are two lines)
-    const hit = (f: string) => (key === 'RSS' ? /^RSS d/.test(f) : f.startsWith(key));
+    // ("RSS 812 MB" and "RSS still climbing" are two lines; "3 lost edits" starts with its count)
+    const hit = (f: string) => (key === 'RSS' ? /^RSS \d/.test(f) : key === 'lost edits' ? /^\d+ lost edits/.test(f) : f.startsWith(key));
     const r = rows.find((x) => (x.fails ?? []).some(hit));
     return `- ${name}: ${r ? `first failed at **${r.players}** players (${r.fails.find(hit)})` : 'passed at every step run'}`;
   }).join('\n');
@@ -64,12 +64,13 @@ export function writeReport(dir: string): string {
   const limit = ramp2.length ? ramp2[ramp2.length - 1] : null;
   const safe2 = best(ramp2);
   const cpu = os.cpus();
+  const main = parts.find((p) => !p.startsWith('compare-')) ?? parts[0] ?? '';
   const md: string[] = [];
   md.push(`# Online stress test${plan.quick ? ' (quick check)' : ''}`, '');
-  md.push(`Run ${path.basename(dir)}, started ${plan.started ?? '?'}. Harness ${plan.commit ?? '?'}; server ${cfg(parts[0] ?? '').commit ?? '?'} (${cfg(parts[0] ?? '').branch ?? '?'}).`, '');
+  md.push(`Run ${path.basename(dir)}, started ${plan.started ?? '?'}. Harness ${plan.commit ?? '?'}; server ${cfg(main).commit ?? '?'} (${cfg(main).branch ?? '?'}).`, '');
   md.push('## Setup', '');
   md.push(`- PC: ${cpu[0]?.model.trim()} (${cpu.length} threads), ${Math.round(os.totalmem() / 1e9)} GB RAM, Node ${process.version}. The server, the bots and the Chrome probes all share it.`);
-  md.push(`- Server: scripts/stress/server.mts (the real front, server/front.ts) on port 8790, MEMORY_MB=${cfg(parts[0] ?? '').memoryMb ?? 1024} (Railway's limit), CITY_HEAP_MB 640, surveys offline (unsurveyed cells are built on plain land). Each part starts it on a fresh copy of ../stress-data-live: the live New York of 3 November moved to the plane (about 6,800 buildings, 75,000 vehicles).`);
+  md.push(`- Server: scripts/stress/server.mts (the real front, server/front.ts) on port 8790, MEMORY_MB=${cfg(main).memoryMb ?? 1024} (Railway's limit), CITY_HEAP_MB 640, surveys offline (unsurveyed cells are built on plain land). Each part starts it on a fresh copy of ../stress-data-live: the live New York of 3 November moved to the plane (about 6,800 buildings, 75,000 vehicles).`);
   md.push('- Bots (scripts/stress/bots.mts) play as browsers do: a guest each from its own address, the ?world line for edits and cells, a socket per built cell in view, the view sent every 0.4 s. Roles: sightseers pan, zoom and jump; builders lay streets up to 350 m every 10-20 s, zone beside them and undo one in five; zoners zone a road in view every 8 s and bulldoze every ~24 s; heavy editors build a highway with ramps, a road across a cell border or a blueprint every 30 s.');
   md.push(`- Each step: bots join (five a second), ${plan.settle ?? '?'} s to settle, ${plan.measure ?? '?'} s measured. /health of every awake city every 2 s, the server's CPU and RSS every 2 s, every edit timed to its own result and to when other players see it.`);
   md.push(`- Chrome probes (scripts/stress/probe.mts): the game in the installed Chrome, headless on the PC's GPU, reading its own frame rate counter; desktop 1600x900, and phone-sized (390x844 at 3x) with the CPU slowed 4x. The phone probe tests the CPU side only: the GPU is still the PC's.`);
