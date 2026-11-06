@@ -3,7 +3,7 @@ import { BRIDGES } from '../net/bridges';
 import { hasAccess, ROAD_TYPES, type RoadTypeId } from '../net/roadTypes';
 import type { RSeg } from '../net/network';
 import { joinsRoads } from '../net/tieEnds';
-import { blocked, centreOf, handPlacedInWay, KINDS, type Building, type BuildingKind } from '../world/buildings';
+import { blocked, centreOf, handPlacedInWay, KINDS, reattach, ROADLESS, type Building, type BuildingKind } from '../world/buildings';
 import { alongRoads } from '../world/overlaps';
 import { MODES, modeOf, openLine, shapeNote, stationSite, transitRoad, vehicleWord, type Mode } from '../world/trams';
 import type { RoadNetwork } from '../net/network';
@@ -129,7 +129,7 @@ export class DabBudget {
 
 /** Would a brush at p touch work that `who` may not change (someone else's road or building, or the map's own)? */
 export function sculptBlocked(w: World, p: V2, r: number, who: string): boolean {
-  return !!w.firstUnder(p, r, (b) => !mayClear(w, buildingOwner(w, b), who), (s) => !mayClear(w, s.owner, who));
+  return !!w.firstUnder(p, r, (b) => !mayClearBuilding(w, b, who), (s) => !mayClear(w, s.owner, who));
 }
 
 /**
@@ -287,6 +287,44 @@ export function buildingOwner(w: World, b: Building): string | undefined {
   if (b.owner) return b.owner;
   const s = b.access ? w.net.segs.get(b.access.seg) : undefined;
   return s ? s.zoneBy?.[sideKey(b.access!.side)]?.[0] ?? s.owner : undefined;
+}
+
+/**
+ * A building cut off from every road with nobody's name on it: grown along a road that has since gone, from before
+ * bulldozing a road credited what grew along it (creditFrontage). The map's own all face the map's roads, which
+ * nobody may remove, so this is someone's whose name was lost; a park, wind farm or solar farm needs no road.
+ */
+export const stranded = (b: Building): boolean => !b.owner && !b.access && !ROADLESS.includes(b.kind);
+
+/**
+ * May `who` bulldoze this building? As mayClear has it for whoever's it is (buildingOwner); and one stranded, with
+ * no owner left to ask, a signed-in player may clear, as they may a guest's.
+ */
+export function mayClearBuilding(w: World, b: Building, who: string): boolean {
+  return mayClear(w, buildingOwner(w, b), who) || (stranded(b) && !(w.plots ?? clientRules).actorGuest);
+}
+
+/**
+ * Before the road `segId` goes: what grew along it goes on being whoever's it was. Its owner came from the road
+ * (buildingOwner), so once the road is gone it would be nobody's, and nobody could bulldoze it. Call `after` once the
+ * road is gone: those now cut off, or on another road that would make them someone else's, get their owner written
+ * on them (grown, not placed: no `made`, no handPlaced). Returns the ones credited.
+ */
+export function creditFrontage(w: World, segId: number): { after: () => Building[] } {
+  const was = new Map<Building, string>();
+  for (const b of w.buildings.values()) {
+    if (b.owner || b.access?.seg !== segId) continue;
+    const o = buildingOwner(w, b);
+    if (o) was.set(b, o);
+  }
+  return {
+    after: () => {
+      reattach(w.net, was.keys());
+      const credited: Building[] = [];
+      for (const [b, o] of was) if (buildingOwner(w, b) !== o) { b.owner = o; credited.push(b); }
+      return credited;
+    },
+  };
 }
 
 /** Does a road on the ground along c bring a tunnel up, from its open end at either end of c? */
@@ -493,10 +531,10 @@ export function applyShared(w: World, cmd: Command, who: string, now = Date.now(
       // (the same road drawn twice, say, when a slow connection hid the first: both were built, one on top of the other)
       if (lv >= 0 && cmd.type === 'highway' && !cmd.single && highwayAlong(net, cmd.c, lv)) return no('There is already a highway there.');
       let victims = w.roadVictims(cmd.c, cmd.type, lv < 0, !!cmd.single);
-      const staysDown = lv < 0 && victims.some((b) => !mayClear(w, buildingOwner(w, b), who));
+      const staysDown = lv < 0 && victims.some((b) => !mayClearBuilding(w, b, who));
       if (staysDown) victims = [];
       // (where a tunnel comes up, say so: the road drawn is short or below ground, and it's the cutting that needs the land)
-      if (victims.some((b) => !mayClear(w, buildingOwner(w, b), who))) return no(lv < 0 || comesUp(net, cmd.c) ? 'A tunnel comes up here, and its cutting would go through a building someone else made. Carry on underground to open ground, or to a road with room beside it.' : 'That road would go through a building someone else made. Build round it.');
+      if (victims.some((b) => !mayClearBuilding(w, b, who))) return no(lv < 0 || comesUp(net, cmd.c) ? 'A tunnel comes up here, and its cutting would go through a building someone else made. Carry on underground to open ground, or to a road with room beside it.' : 'That road would go through a building someone else made. Build round it.');
       const kept = keptInWay(w, victims, who);
       if (kept) return no(kept);
       for (const b of victims) w.removeBuilding(b.id);
@@ -530,7 +568,7 @@ export function applyShared(w: World, cmd: Command, who: string, now = Date.now(
       }
       const b = w.buildingAt(cmd.p);
       if (b) {
-        if (!mayClear(w, buildingOwner(w, b), who)) return no('Someone else made that. In the shared world you bulldoze only your own work (and, signed in, a guest\'s). See something that breaks the rules? Report it.');
+        if (!mayClearBuilding(w, b, who)) return no('Someone else made that. In the shared world you bulldoze only your own work (and, signed in, a guest\'s). See something that breaks the rules? Report it.');
         w.removeBuilding(b.id);
         return yes(`${KINDS[b.kind].name} bulldozed.`, () => {
           if (blocked(net, b, w.buildings.values())) return 'Something else stands there now.';
@@ -543,11 +581,13 @@ export function applyShared(w: World, cmd: Command, who: string, now = Date.now(
       if (!hit) return no(net.nearestSeg(cmd.p, 4) ? 'That is a tunnel, below the ground: tap Lower to take the bulldozer underground.' : 'Nothing to bulldoze there.');
       if (!mayClear(w, hit.seg.owner, who)) return no(hit.seg.owner ? 'Someone else built that road. In the shared world you bulldoze only your own work (and, signed in, a guest\'s).' : 'That road was here from the start: nobody may remove it.');
       // (a road with somebody else's buildings along it stays: taking it away would cut them off)
-      const theirs = [...w.buildings.values()].find((o) => o.access?.seg === hit.seg.id && !mayClear(w, buildingOwner(w, o), who));
+      const theirs = [...w.buildings.values()].find((o) => o.access?.seg === hit.seg.id && !mayClearBuilding(w, o, who));
       if (theirs) return no('Someone else has built along that road, so it stays.');
+      const frontage = creditFrontage(w, hit.seg.id);
       const span = w.bulldozeSpan(hit.seg, hit.t), piece = w.bulldozePiece(hit.seg, hit.t), len = cubicLength(net.cubic(piece));
       net.removeSeg(piece.id);
-      return yes(span[0] > 0 || span[1] < 1 ? `${Math.round(len)} m of road removed. Tap again for more.` : 'Road removed.');
+      const credited = frontage.after();
+      return { ...yes(span[0] > 0 || span[1] < 1 ? `${Math.round(len)} m of road removed. Tap again for more.` : 'Road removed.'), ...(credited.length ? { resend: credited.map((b) => b.id) } : {}) };
     }
     case 'zone': {
       const hit = net.nearestSeg(cmd.p, 30, zoneable);
@@ -596,7 +636,7 @@ export function applyShared(w: World, cmd: Command, who: string, now = Date.now(
         const c = centreOf(plan.b), reach = Math.hypot(plan.b.w, plan.b.d);
         const inWay = [...w.buildings.values()].filter((o) => Math.hypot(o.ox - c.x, o.oy - c.y) < reach + Math.hypot(o.w, o.d) && blocked(w.net, plan!.b, [o]));
         kept = keptInWay(w, inWay, who);
-        if (inWay.length && !kept && inWay.every((o) => mayClear(w, buildingOwner(w, o), who))) {
+        if (inWay.length && !kept && inWay.every((o) => mayClearBuilding(w, o, who))) {
           for (const o of inWay) w.removeBuilding(o.id);
           cleared = inWay;
           plan = planNear(w, cmd.kind, cmd.p, seed, size);

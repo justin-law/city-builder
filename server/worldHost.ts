@@ -57,7 +57,7 @@ import type { NetSnapshot } from '../src/net/network';
 import { centreOf, type Building, type BuildingKind } from '../src/world/buildings';
 import { ZONING_RULES } from '../src/world/rules';
 import { ONLINE_UNLOCKS } from '../src/world/unlocks';
-import { buildingOwner, DabBudget, lineAt, lineInfo, markHandPlaced, mayClear, ownsBuilding } from '../src/online/shared';
+import { buildingOwner, DabBudget, lineAt, lineInfo, markHandPlaced, mayClear, mayClearBuilding, ownsBuilding } from '../src/online/shared';
 import { creditOf, playerStats, topStats, type PlayerStat } from '../src/online/playerStats';
 import { Photos } from './photos';
 import { serverLog } from './admin';
@@ -1029,7 +1029,7 @@ export function createWorldHost(o: HostOptions) {
     if (rt) return { what: rt.name, kind: 'line', by: rt.owner ? nameOf(rt.owner) : undefined, mine: rt.owner === me, guest: !!rt.owner && o.isGuest(rt.owner), line: lineInfo(world, rt, me), history };
     if (b) {
       const by = buildingOwner(world, b), usual = b.sign?.text ?? KINDS[b.kind].name;
-      return { what: b.name ?? usual, ...(b.name ? { usual } : {}), kind: 'building', by: by ? nameOf(by) : undefined, made: b.made, mine: ownsBuilding(world, b, me), bulldoze: mayClear(world, by, me), guest: !!by && o.isGuest(by), detail: b.households ? `${b.households} household${b.households === 1 ? '' : 's'}` : b.jobs ? `${b.jobs} jobs` : undefined, history };
+      return { what: b.name ?? usual, ...(b.name ? { usual } : {}), kind: 'building', by: by ? nameOf(by) : undefined, made: b.made, mine: ownsBuilding(world, b, me), bulldoze: mayClearBuilding(world, b, me), guest: !!by && o.isGuest(by), detail: b.households ? `${b.households} household${b.households === 1 ? '' : 's'}` : b.jobs ? `${b.jobs} jobs` : undefined, history };
     }
     const hit = world.net.nearestSeg(p, 8);
     if (hit) {

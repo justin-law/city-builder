@@ -8,7 +8,7 @@ import { blocked, lotCorners, roadOverLot, type Building } from '../world/buildi
 import type { Plan, PlannedRamp } from '../world/interchange';
 import type { World } from '../world/world';
 import type { Command, Result } from './commands';
-import { applyShared, buildingOwner, mayClear, STAYS_DOWN, STROKE_MAX, STROKE_TOO_LONG } from './shared';
+import { applyShared, mayClear, mayClearBuilding, STAYS_DOWN, STROKE_MAX, STROKE_TOO_LONG } from './shared';
 
 /**
  * Highway junctions in the shared world: ramps where a highway crosses a road or another highway, made by the
@@ -484,7 +484,7 @@ export function junctionOn(w: World, real: World, j: Junction, style: PlanStyle,
   const cuts = rampCuts(net, plan.ramps);
   return {
     ...base, plan, rings, victims, cuts, note,
-    theirs: { buildings: victims.filter((b) => !mayClear(real, buildingOwner(real, b), who)), cuts: cuts.filter((c) => !mayClear(real, c.owner, who)) },
+    theirs: { buildings: victims.filter((b) => !mayClearBuilding(real, b, who)), cuts: cuts.filter((c) => !mayClear(real, c.owner, who)) },
   };
 }
 
@@ -642,7 +642,7 @@ export function applyConnect(w: World, cmd: Extract<Command, { t: 'connect' }>, 
   if (typeof c === 'string') return no(c);
   if (!c.plan.ramps.length) return no(c.skipped[0] ?? 'No ramps fit here.');
   const victims = w.interchangePrice(c.plan).victims;
-  if (victims.some((b) => !mayClear(w, buildingOwner(w, b), who))) return no('Those ramps would go through a building that a signed-in player made, or that came with the map. Pick other roads, or a different spot along them.');
+  if (victims.some((b) => !mayClearBuilding(w, b, who))) return no('Those ramps would go through a building that a signed-in player made, or that came with the map. Pick other roads, or a different spot along them.');
   const xs = cmd.picks.map((p) => p.x), ys = cmd.picks.map((p) => p.y);
   const box: [number, number, number, number] = [Math.min(...xs) - 1200, Math.min(...ys) - 1200, Math.max(...xs) + 1200, Math.max(...ys) + 1200];
   const was = new Map(net.segsIn(...box).map((s) => [s, net.cubic(s)]));
