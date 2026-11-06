@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { Accounts } from '../server/accounts';
+import { keptLine } from '../server/admin';
 import { straight } from '../src/net/geometry';
 import { RoadNetwork } from '../src/net/network';
 import { indexNet, segShape } from '../src/net/shape';
@@ -37,6 +38,19 @@ describe('memory on a long-running server', () => {
     for (let k = 0; k < 5 && ref.deref(); k++) { await new Promise((r) => setTimeout(r, 0)); gc(); }
     expect(ref.deref()).toBeUndefined();
     expect(shapes.every((sh) => Number.isFinite(sh.heightAt(0.5)))).toBe(true);
+  });
+
+  it('a line kept in the log does not keep the big message it was cut from', () => {
+    gc();
+    const before = process.memoryUsage().heapUsed, kept: string[] = [];
+    for (let k = 0; k < 20; k++) {
+      const big = JSON.stringify({ type: 'world', n: k, add: 'x'.repeat(3e6) });
+      kept.push(keptLine(`Big message: ${Math.round(big.length / 1e3)} KB (${big.slice(0, 40)})`));
+    }
+    gc();
+    expect(process.memoryUsage().heapUsed - before).toBeLessThan(10e6); // (20 messages of 3 MB: 60 MB, were they kept)
+    expect(kept[3].startsWith('Big message: 3000 KB ({"type":"world","n":3,')).toBe(true);
+    expect(keptLine('y'.repeat(5000)).length).toBe(2003);
   });
 
   it('vehicle numbers: the vehicles of buildings gone are forgotten, and their numbers never come back', () => {

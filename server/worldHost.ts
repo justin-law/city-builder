@@ -395,7 +395,8 @@ export function createWorldHost(o: HostOptions) {
         const p = centreOf(b);
         if (near.some((v) => boxDist(v, p.x, p.y) <= r)) want.add(id);
       }
-      add = [...want].filter((id) => !c.known.has(id)).map((id) => world.buildings.get(id)!);
+      // (byChunk is brought up to date in sync(), which waits a little after edits: a building knocked down since is not sent)
+      add = [...want].filter((id) => !c.known.has(id) && world.buildings.has(id)).map((id) => world.buildings.get(id)!);
       remove = [...c.known].filter((id) => !want.has(id));
     }
     for (const b of add) c.known.add(b.id);

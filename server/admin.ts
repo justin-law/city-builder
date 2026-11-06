@@ -26,10 +26,18 @@ export interface AdminContext {
 const KEY = process.env.ADMIN_KEY ?? '';
 /** The last few hundred lines the server printed. */
 export const serverLog: string[] = [];
+/**
+ * A line as kept: at most 2000 characters, and a string of its own. Text cut from a longer one (`slice`) and text joined
+ * from others are kept by V8 as pointers into them: "Big message: ... ({"type":"world",...)" kept the whole 3 MB world
+ * message it was cut from, and the log kept 300 lines.
+ */
+export function keptLine(line: string): string {
+  return Buffer.from(line.length > 2000 ? `${line.slice(0, 2000)}...` : line, 'utf8').toString('utf8');
+}
 for (const k of ['log', 'error', 'warn'] as const) {
   const orig = console[k].bind(console);
   console[k] = (...a: unknown[]) => {
-    serverLog.push(`${new Date().toISOString().slice(5, 19).replace('T', ' ')} ${k === 'log' ? '' : k.toUpperCase() + ' '}${a.map((x) => (x instanceof Error ? x.stack ?? x.message : typeof x === 'string' ? x : JSON.stringify(x))).join(' ')}`);
+    serverLog.push(keptLine(`${new Date().toISOString().slice(5, 19).replace('T', ' ')} ${k === 'log' ? '' : k.toUpperCase() + ' '}${a.map((x) => (x instanceof Error ? x.stack ?? x.message : typeof x === 'string' ? x : JSON.stringify(x))).join(' ')}`));
     if (serverLog.length > 300) serverLog.shift();
     orig(...a);
   };
