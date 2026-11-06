@@ -205,14 +205,14 @@ async function step(players: number, k: number): Promise<Record<string, unknown>
     players, step: k, seconds: SECONDS, mix: MIX, cells, slowReaders: slow.length, joinSpike: JOIN_SPIKE,
     joined, joinSecs: +joinSecs.toFixed(1), joinMs: stats(bots.map((b) => b.joinMs).filter((x) => x >= 0)), joinWorldMs: stats(bots.map((b) => b.joinWorldMs).filter((x) => x >= 0)),
     roles: Object.fromEntries(['sightseer', 'builder', 'zoner', 'heavy'].map((r) => [r, bots.filter((b) => b.role === r).length])),
-    tickMs: stats(ticks), tickMaxMs: stats(tickMaxes), heapMb: stats(heaps), perShard,
+    tickMs: stats(ticks), tickMaxMs: stats(tickMaxes), heapMb: stats(heaps), stepMs: stats(health.map((h) => h.stepMs)), sendMs: stats(health.map((h) => h.sendMs)), syncMs: stats(health.map((h) => h.syncMs)), perShard,
     serverCpuPct: stats(cpu.map((c) => c.cpuPct)), rssMb: { ...stats(rss), start: rssStart, end: rssEnd, climbing: rssStart !== null && rssEnd !== null && rssEnd - rssStart > 50 },
     pcCpuPct: stats(pc), botCpuPct: stats(reports.map((r) => r.cpuPct)), botRssMb: stats(reports.map((r) => r.rssMb)),
     wireKBps: stats(kbps), KBps: Object.fromEntries((['vehicles', 'world', 'cell', 'other'] as const).map((t) => [t, stats(bots.map((b) => b.KBps[t]))])),
     edits: { sent: edits.length, ok: edits.filter((e) => e.ok).length, refused: done.filter((e) => !e.ok).length, lost: edits.length - done.length, ms: stats(editMs), byKind, reasons, unmatched: bots.reduce((a, b) => a + b.unmatched, 0) },
     seenByOthersMs: { ...stats(bots.flatMap((b) => b.seen)), unseen: bots.reduce((a, b) => a + b.unseen, 0) },
     errors, events: { total: events.length - eventsBefore, slowTicks: events.slice(eventsBefore).filter((e) => /Slow tick/.test(e)).length, bigMessages: events.slice(eventsBefore).filter((e) => /Big message/.test(e)).length, memory: events.slice(eventsBefore).filter((e) => /Memory:/.test(e)).length },
-    probes: probeResults, front: healthEnd.front,
+    probes: probeResults, client: Object.fromEntries(probeResults.filter((p) => p).flatMap((p) => [[`${p!.kind}Fps`, p!.fpsMedian], [`${p!.kind}SlowMs`, p!.slowMsMedian]])), front: healthEnd.front,
   };
   const fails: string[] = [];
   const p95 = summary.tickMs.p95, mx = summary.tickMaxMs.max;
@@ -267,10 +267,20 @@ try {
     fs.writeFileSync(path.join(dir, 'summary.json'), JSON.stringify(b, null, 1));
     log(`baseline: ${b.map((p) => p ? `${p.kind} ${p.fpsMedian} fps, slowest 1% ${p.slowMsMedian} ms` : 'probe failed').join('; ')}`);
   }
-  for (let k = 0; k < STEPS.length; k++) {
-    const s = await step(STEPS[k], k + 1);
+  // --stop-on-fail: a step that fails is run once more, and the run stops if it fails again. --stop-ignore: fails that don't count for
+  // that (the start of their text, comma-separated: say "worst tick", where every size fails it).
+  const ignore = opt('stop-ignore', '').split(',').map((s) => s.trim()).filter(Boolean);
+  const failing = (s: Record<string, unknown>) => (s.fails as string[]).filter((f) => !ignore.some((i) => f.startsWith(i)));
+  for (let k = 0, n = 1; k < STEPS.length; k++) {
+    let s = await step(STEPS[k], n++);
     rows.push(s);
-    if (flag('stop-on-fail') && !s.pass) { log(`stopping at the first failing step (${STEPS[k]} players)`); break; }
+    if (flag('stop-on-fail') && failing(s).length) {
+      log(`step at ${STEPS[k]} players failed (${failing(s).join('; ')}): once more to make sure`);
+      await sleep(10_000);
+      s = await step(STEPS[k], n++);
+      rows.push({ ...s, rerun: true });
+      if (failing(s).length) { log(`stopping: ${STEPS[k]} players failed twice`); break; }
+    }
     if (k < STEPS.length - 1) await sleep(10_000); // (the last step's players leave)
   }
 } catch (e) {
@@ -278,7 +288,7 @@ try {
 } finally {
   if (!EXTERNAL) await stopServer();
   const g = (o: unknown, p: string) => p.split('.').reduce<unknown>((v, k) => (v as Record<string, unknown> | undefined)?.[k], o);
-  const cols = ['players', 'pass', 'pcLimited', 'joined', 'tickMs.median', 'tickMs.p95', 'tickMaxMs.max', 'heapMb.max', 'rssMb.max', 'serverCpuPct.median', 'pcCpuPct.median', 'wireKBps.median', 'wireKBps.max', 'edits.sent', 'edits.ok', 'edits.refused', 'edits.lost', 'edits.ms.median', 'edits.ms.p95', 'seenByOthersMs.median', 'seenByOthersMs.p95', 'joinMs.median', 'joinWorldMs.median'];
+  const cols = ['players', 'rerun', 'pass', 'pcLimited', 'joined', 'tickMs.median', 'tickMs.p95', 'tickMaxMs.max', 'stepMs.median', 'sendMs.median', 'syncMs.median', 'syncMs.max', 'heapMb.max', 'rssMb.max', 'serverCpuPct.median', 'pcCpuPct.median', 'wireKBps.median', 'wireKBps.max', 'edits.sent', 'edits.ok', 'edits.refused', 'edits.lost', 'edits.ms.median', 'edits.ms.p95', 'seenByOthersMs.median', 'seenByOthersMs.p95', 'joinMs.median', 'joinWorldMs.median', 'client.desktopFps', 'client.desktopSlowMs', 'client.phoneFps', 'client.phoneSlowMs'];
   fs.writeFileSync(path.join(OUT, 'summary.csv'), [cols.join(',') + ',fails', ...rows.map((r) => cols.map((c) => String(g(r, c) ?? '')).join(',') + `,"${(r.fails as string[]).join('; ')}"`)].join('\n') + '\n');
   fs.writeFileSync(path.join(OUT, 'summary.json'), JSON.stringify(rows, null, 1));
   log(`done: ${OUT}`);
