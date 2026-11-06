@@ -38,6 +38,8 @@ const OUT = path.resolve(opt('out', `stress-out/${stamp}`));
 fs.mkdirSync(OUT, { recursive: true });
 const HERE = path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1'));
 const REPO = path.resolve(HERE, '../..');
+/** Where the server's code comes from: this checkout, or another (--server-repo: an older commit to compare with, with scripts/stress/server.mts copied in). */
+const SERVER_REPO = path.resolve(opt('server-repo', REPO));
 /** The data folders: the copy the server runs on (thrown away), and the live copy it is made from. */
 const RUN_DATA = path.resolve(REPO, '../stress-data'), LIVE_TEMPLATE = path.resolve(REPO, '../stress-data-live');
 
@@ -60,9 +62,9 @@ async function startServer(): Promise<void> {
   const stopFile = path.join(OUT, 'stop');
   fs.rmSync(stopFile, { force: true });
   const env = { ...process.env, PORT: String(PORT), DATA_DIR: RUN_DATA, MEMORY_MB: process.env.MEMORY_MB ?? '1024', STOP_FILE: stopFile };
-  const args = [...(flag('cpu-prof') ? ['--cpu-prof', `--cpu-prof-dir=${path.join(OUT, 'prof')}`] : []), '--import', 'tsx', 'scripts/stress/server.mts'];
+  const args = [...(flag('cpu-prof') ? ['--cpu-prof', `--cpu-prof-dir=${path.join(OUT, 'prof')}`] : []), '--import', 'tsx', path.join(SERVER_REPO, 'scripts/stress/server.mts')];
   const t0 = Date.now();
-  server = spawn(process.execPath, args, { cwd: REPO, env, stdio: ['ignore', 'pipe', 'pipe'] });
+  server = spawn(process.execPath, args, { cwd: SERVER_REPO, env, stdio: ['ignore', 'pipe', 'pipe'] });
   serverPid = server.pid!;
   const file = fs.createWriteStream(path.join(OUT, 'server.log'));
   let ready = false;
@@ -127,12 +129,14 @@ async function healthOnce(): Promise<{ rows: HealthRow[]; front: Record<string, 
 const PASS = { tickP95: 50, tickMax: 250, rssMb: 800, heapMb: 500, kbps: 50, editP95: 500, lost: 0, fps: 50, slowMs: 50 };
 
 // ------------------------------------------------------------ one step
+/** The bot processes and probes running now (Ctrl+C stops them). */
+const live = new Set<ChildProcess>(), probesRunning = new Set<ChildProcess>();
 async function step(players: number, k: number): Promise<Record<string, unknown>> {
   const dir = path.join(OUT, `step-${String(k).padStart(2, '0')}-${players}`);
   fs.mkdirSync(dir, { recursive: true });
   const cells = spiral(SPREAD);
   const slow = Array.from({ length: Math.min(SLOW, players) }, (_, i) => Math.floor(((i + 0.5) * players) / Math.max(1, SLOW)));
-  const workers: ChildProcess[] = [], reports: { cpuPct: number; rssMb: number; bots: BotReport[] }[] = [];
+  const workers = live, reports: { cpuPct: number; rssMb: number; bots: BotReport[] }[] = [];
   let joined = 0;
   const t0 = Date.now();
   log(`step ${k}: ${players} players (mix ${MIX.join('/')}, ${cells.length} cell(s), ${slow.length} slow readers${JOIN_SPIKE ? ', joining all at once' : ''})`);
@@ -144,11 +148,13 @@ async function step(players: number, k: number): Promise<Record<string, unknown>
       else if (m.t === 'joined') joined += m.joined ?? 0;
       else if (m.t === 'report') reports.push(m as unknown as { cpuPct: number; rssMb: number; bots: BotReport[] });
     });
-    workers.push(w);
+    workers.add(w);
+    w.on('exit', () => workers.delete(w));
   }
   // (everyone in, or a minute and a half on)
   const joinWait = Date.now();
-  while (reports.length + workers.filter((w) => w.exitCode !== null).length < workers.length && joined < players && Date.now() - joinWait < 90_000 + players * 250) await sleep(500);
+  const count = workers.size;
+  while (workers.size === count && joined < players && Date.now() - joinWait < 90_000 + players * 250) await sleep(500);
   const joinSecs = (Date.now() - t0) / 1000;
   log(`step ${k}: ${joined}/${players} joined in ${joinSecs.toFixed(1)} s; settling ${SETTLE} s`);
   await sleep(SETTLE * 1000);
@@ -168,7 +174,7 @@ async function step(players: number, k: number): Promise<Record<string, unknown>
   const healthEnd = await healthOnce();
   for (const w of workers) if (w.connected) w.send({ t: 'end' });
   const r0 = Date.now();
-  while (reports.length < workers.length && Date.now() - r0 < 30_000) await sleep(200);
+  while (reports.length < count && Date.now() - r0 < 30_000) await sleep(200);
   stopCpu(); stopPc();
   const probeResults = await Promise.all(probes);
   for (const w of workers) if (w.exitCode === null) w.kill();
@@ -206,7 +212,7 @@ async function step(players: number, k: number): Promise<Record<string, unknown>
     joined, joinSecs: +joinSecs.toFixed(1), joinMs: stats(bots.map((b) => b.joinMs).filter((x) => x >= 0)), joinWorldMs: stats(bots.map((b) => b.joinWorldMs).filter((x) => x >= 0)),
     roles: Object.fromEntries(['sightseer', 'builder', 'zoner', 'heavy'].map((r) => [r, bots.filter((b) => b.role === r).length])),
     tickMs: stats(ticks), tickMaxMs: stats(tickMaxes), heapMb: stats(heaps), stepMs: stats(health.map((h) => h.stepMs)), sendMs: stats(health.map((h) => h.sendMs)), syncMs: stats(health.map((h) => h.syncMs)), perShard,
-    serverCpuPct: stats(cpu.map((c) => c.cpuPct)), rssMb: { ...stats(rss), start: rssStart, end: rssEnd, climbing: rssStart !== null && rssEnd !== null && rssEnd - rssStart > 50 },
+    serverCpuPct: stats(cpu.map((c) => c.cpuPct)), rssMb: { ...stats(rss), start: rssStart, end: rssEnd, climbing: SECONDS >= 240 && rssStart !== null && rssEnd !== null && rssEnd - rssStart > 50 },
     pcCpuPct: stats(pc), botCpuPct: stats(reports.map((r) => r.cpuPct)), botRssMb: stats(reports.map((r) => r.rssMb)),
     wireKBps: stats(kbps), KBps: Object.fromEntries((['vehicles', 'world', 'cell', 'other'] as const).map((t) => [t, stats(bots.map((b) => b.KBps[t]))])),
     edits: { sent: edits.length, ok: edits.filter((e) => e.ok).length, refused: done.filter((e) => !e.ok).length, lost: edits.length - done.length, ms: stats(editMs), byKind, reasons, unmatched: bots.reduce((a, b) => a + b.unmatched, 0) },
@@ -247,8 +253,10 @@ function runProbe(kind: string, dir: string, seconds: number): Promise<Record<st
   return new Promise((resolve) => {
     const p = spawn(process.execPath, ['--import', 'tsx', path.join(HERE, 'probe.mts'), '--url', API, '--kind', kind, '--seconds', String(Math.max(20, seconds - 15)), '--out', file], { cwd: REPO, stdio: ['ignore', 'pipe', 'pipe'] });
     let err = '';
+    probesRunning.add(p);
     p.stderr!.on('data', (d) => { err += d; });
     p.on('exit', () => {
+      probesRunning.delete(p);
       try { resolve(JSON.parse(fs.readFileSync(file, 'utf8')) as Record<string, unknown>); } catch { log(`probe ${kind} failed: ${err.slice(-400)}`); resolve(null); }
     });
   });
@@ -256,9 +264,19 @@ function runProbe(kind: string, dir: string, seconds: number): Promise<Record<st
 
 // ------------------------------------------------------------ the run
 const rows: Record<string, unknown>[] = [];
+/** Ctrl+C: the bots and the probes go, the server saves and stops, and what was measured so far is written down. */
+let interrupted = false, finishing = false;
+process.on('SIGINT', () => {
+  if (interrupted) return;
+  interrupted = true;
+  log('interrupted: stopping the bots and the server');
+  for (const w of live) w.kill();
+  for (const p of probesRunning) p.kill();
+  void finish(130);
+});
 try {
   if (!EXTERNAL) await startServer();
-  fs.writeFileSync(path.join(OUT, 'config.json'), JSON.stringify({ argv, api: API, data: DATA, memoryMb: process.env.MEMORY_MB ?? '1024', commit: execSync('git rev-parse --short HEAD', { cwd: REPO }).toString().trim(), branch: execSync('git rev-parse --abbrev-ref HEAD', { cwd: REPO }).toString().trim() }, null, 1));
+  fs.writeFileSync(path.join(OUT, 'config.json'), JSON.stringify({ argv, api: API, data: DATA, memoryMb: process.env.MEMORY_MB ?? '1024', commit: execSync('git rev-parse --short HEAD', { cwd: SERVER_REPO }).toString().trim(), branch: execSync('git rev-parse --abbrev-ref HEAD', { cwd: SERVER_REPO }).toString().trim(), harness: execSync('git rev-parse --short HEAD', { cwd: REPO }).toString().trim() }, null, 1));
   if (flag('baseline') && PROBE !== 'none') {
     // (the client against the server with nobody else on: what the steps are compared with)
     const dir = path.join(OUT, 'baseline');
@@ -271,7 +289,7 @@ try {
   // that (the start of their text, comma-separated: say "worst tick", where every size fails it).
   const ignore = opt('stop-ignore', '').split(',').map((s) => s.trim()).filter(Boolean);
   const failing = (s: Record<string, unknown>) => (s.fails as string[]).filter((f) => !ignore.some((i) => f.startsWith(i)));
-  for (let k = 0, n = 1; k < STEPS.length; k++) {
+  for (let k = 0, n = 1; k < STEPS.length && !interrupted; k++) {
     let s = await step(STEPS[k], n++);
     rows.push(s);
     if (flag('stop-on-fail') && failing(s).length) {
@@ -285,12 +303,16 @@ try {
   }
 } catch (e) {
   log(`run failed: ${(e as Error).stack}`);
-} finally {
+}
+await finish(0);
+async function finish(code: number): Promise<void> {
+  if (finishing) return;
+  finishing = true;
   if (!EXTERNAL) await stopServer();
   const g = (o: unknown, p: string) => p.split('.').reduce<unknown>((v, k) => (v as Record<string, unknown> | undefined)?.[k], o);
   const cols = ['players', 'rerun', 'pass', 'pcLimited', 'joined', 'tickMs.median', 'tickMs.p95', 'tickMaxMs.max', 'stepMs.median', 'sendMs.median', 'syncMs.median', 'syncMs.max', 'heapMb.max', 'rssMb.max', 'serverCpuPct.median', 'pcCpuPct.median', 'wireKBps.median', 'wireKBps.max', 'edits.sent', 'edits.ok', 'edits.refused', 'edits.lost', 'edits.ms.median', 'edits.ms.p95', 'seenByOthersMs.median', 'seenByOthersMs.p95', 'joinMs.median', 'joinWorldMs.median', 'client.desktopFps', 'client.desktopSlowMs', 'client.phoneFps', 'client.phoneSlowMs'];
   fs.writeFileSync(path.join(OUT, 'summary.csv'), [cols.join(',') + ',fails', ...rows.map((r) => cols.map((c) => String(g(r, c) ?? '')).join(',') + `,"${(r.fails as string[]).join('; ')}"`)].join('\n') + '\n');
   fs.writeFileSync(path.join(OUT, 'summary.json'), JSON.stringify(rows, null, 1));
   log(`done: ${OUT}`);
-  process.exit(0);
+  process.exit(code);
 }

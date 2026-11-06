@@ -16,7 +16,9 @@
     "measure": "node --import tsx scripts/measure-traffic.mts",
     "metro": "node --import tsx scripts/measure-metro.mts",
     "lab": "node --import tsx scripts/interchange-lab.mts",
-    "compare": "node --import tsx scripts/compare-cities.mts"
+    "compare": "node --import tsx scripts/compare-cities.mts",
+    "stress": "node --import tsx scripts/stress/all.mts",
+    "stress:quick": "node --import tsx scripts/stress/all.mts --quick"
   },
   "dependencies": {
     "@fontsource/barlow": "^5.3.0",
