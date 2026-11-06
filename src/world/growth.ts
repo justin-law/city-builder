@@ -6,11 +6,11 @@ import { blocked, DEEP, brandName, deepenYard, lotAt, lotOf, brandOf, type Build
 import { FARM_GROUND_MAX, FARM_NEEDS_WATER } from './living';
 import type { World } from './world';
 import { BuildingIndex } from './buildingIndex';
-import { isCommercial, isTowerZone, TOWER_ZONES, ZONE_ORDER, ZONES, zoneAllows, zoneFits, zoneOf, type ZoneId } from './zoning';
+import { isCommercial, isTowerZone, TOWER_ZONES, ZONE_ORDER, ZONES, zoneAllows, zoneDensities, zoneFits, zoneOf, type ZoneId } from './zoning';
 import { layPod } from './suburb';
 import { deepLot, depthFor, fillGap, fitSize, GAP_FILLER, HOUSE_DEPTH_MAX, slotFree, wedgeFit } from './infill';
 import type { Wedge } from './wedge';
-import { heightOf, sizesOf, type SizeId } from './sizes';
+import { densityOf, heightOf, sizeOf, sizesOf, type Density, type SizeId } from './sizes';
 import { indexNet } from '../net/shape';
 import { PLOT } from './plots';
 
@@ -61,6 +61,19 @@ const RETAIL_PER: Partial<Record<BuildingKind, number>> = { gas: 90, burger: 120
 
 /** Lots keep this far from the ends of a road (the junction and its corner). */
 const EDGE = 10;
+
+/** The narrowest frontage each zone builds on (an avenue or stroad's commercial lots run wider). */
+const smallestLots = (big: boolean): Record<ZoneId, number> => ({ 'res-low': 18, 'res-med': 18, 'res-high': 46, 'res-tower': lotOf('apartments', 'tall').w, 'com-low': 20, 'com-med': big ? 44 : 40, 'com-high': KINDS.office.w, 'com-tower': lotOf('tower', 'tall').w, office: 40, industrial: 116, farm: KINDS.farm.w });
+
+/** Upzoned land is bought out only while its new zone is wanted more than this (see densify). */
+const UPZONE_WANT = 0.05;
+const DENSITY_RANK: Record<Density, number> = { low: 0, medium: 1, high: 2, tower: 3 };
+/** Whether a building is of a zone's family but less dense than every model the zone builds (houses on high-density residential). */
+const belowZone = (zone: ZoneId, b: Building) => {
+  if (!zoneFits(zone, b.kind)) return false;
+  const want = zoneDensities(zone), d = densityOf(b.kind, sizeOf(b));
+  return !!want && !!d && DENSITY_RANK[d] < Math.min(...want.map((x) => DENSITY_RANK[x]));
+};
 
 /** Water coverage a farmer needs before settling (when FARM_NEEDS_WATER). */
 const FARM_WATER = 0.8;
@@ -242,6 +255,10 @@ export class Growth {
     // ---- rezoned land changes hands: developers buy out what stood there before, when the new zone is wanted
     const redone = this.redevelop(m);
     if (redone) news.push(redone);
+    // ---- upzoned land fills in denser: a few older, lower buildings at a time make way for what it is zoned for now
+    this.noticeUpzoning();
+    const denser = this.densify(m);
+    if (denser) news.push(denser);
     // ---- and what grew there and has been cut off from the roads for a day comes down
     const torn = this.tearDownCutOff();
     if (torn) news.push(torn);
@@ -514,9 +531,10 @@ export class Growth {
     const net = this.world.net, used = this.usedFrontage();
     const len = dist(net.cubic(s).p0, net.cubic(s).p3);
     const big = s.type === 'avenue' || s.type === 'stroad', classic = this.world.zoningRules === 'classic';
-    const smallest: Record<ZoneId, number> = { 'res-low': 18, 'res-med': 18, 'res-high': 46, 'res-tower': lotOf('apartments', 'tall').w, 'com-low': 20, 'com-med': big ? 44 : 40, 'com-high': KINDS.office.w, 'com-tower': lotOf('tower', 'tall').w, office: 40, industrial: 116, farm: KINDS.farm.w };
+    const smallest = smallestLots(big);
     // (buildings on this road from before it was rezoned, on each side)
     const misfits = (side: 1 | -1) => { let n = 0; for (const b of this.world.buildings.values()) if (b.access?.seg === s.id && b.access.side === side && this.misfit(b)) n++; return n; };
+    const lower = (side: 1 | -1) => { let n = 0; for (const b of this.world.buildings.values()) if (b.access?.seg === s.id && b.access.side === side && this.underbuilt(b)) n++; return n; };
     return ([1, -1] as const).map((side) => {
       const zone = zoneOf(s, side), free = Math.max(0, len - (used.get(s.id * 2 + (side === 1 ? 1 : 0)) ?? 0));
       const d = this.demand;
@@ -526,6 +544,7 @@ export class Growth {
       else if (classic && zone === 'industrial' && !big) note = 'Industry needs an avenue or stroad.';
       else if (zone === 'farm' && this.world.living.groundAt(net.pointAt(s, 0.5)) > FARM_GROUND_MAX) note = 'The soil here is too polluted to farm.';
       else if (misfits(side) && free < smallest[zone] + 2 * EDGE) note = `Built up before it was rezoned: ${misfits(side)} older building${misfits(side) === 1 ? '' : 's'} still stand${misfits(side) === 1 ? 's' : ''} here. ${this.wants(zone) > 0.05 ? 'Developers are buying them out to build' : 'Developers will buy them out to build'} ${zoneWord(zone)} ${this.wants(zone) > 0.05 ? 'now' : 'once it is wanted'}, or bulldoze them yourself.`;
+      else if (lower(side) && free < smallest[zone] + 2 * EDGE) note = `Upzoned: ${lower(side)} older, lower building${lower(side) === 1 ? '' : 's'} still stand${lower(side) === 1 ? 's' : ''} here. ${this.wants(zone) > UPZONE_WANT ? 'Developers are buying them out a lot or two at a time to build' : 'Developers will buy them out to build'} ${ZONES[zone].name.toLowerCase()} ${this.wants(zone) > UPZONE_WANT ? 'now' : 'once it is wanted'}, or bulldoze them yourself.`;
       else if (free < smallest[zone] + 2 * EDGE) note = 'Full: no room for another lot.';
       else if (zone === 'com-high' || zone === 'com-tower') note = d.c > 0.05 || d.o > 0.05 ? 'Developers are looking at it for a tower.' : 'No demand for offices or shops just now.';
       else if (isCommercial(zone)) note = d.c > 0.05 ? (big || !classic ? 'Shops are looking: one should open soon.' : 'Only small shop rows open on a street.') : 'The city has all the shops it needs for now.';
@@ -552,6 +571,42 @@ export class Growth {
     const s = b.access ? this.world.net.segs.get(b.access.seg) : undefined, zone = s ? zoneOf(s, b.access!.side) : undefined;
     if (!zone || zoneFits(zone, b.kind) || !ZONE_ORDER.some((z) => zoneFits(z, b.kind))) return null;
     return zone;
+  }
+
+  /**
+   * The zone a building's frontage has been upzoned to, if that zone is of the same family but builds denser
+   * than it (houses on what is now high-density residential, a corner shop in the CBD); null otherwise. Downzoned
+   * land keeps what stands on it, and a building placed by hand (or online, by a player) stays until bulldozed.
+   */
+  underbuilt(b: Building): ZoneId | null {
+    if (!b.upzoned || b.owner || b.handPlaced) return null;
+    const zone = this.zoneUnder(b);
+    return zone && belowZone(zone, b) ? zone : null;
+  }
+
+  private zoneUnder(b: Building): ZoneId | undefined {
+    const s = b.access ? this.world.net.segs.get(b.access.seg) : undefined;
+    return s ? zoneOf(s, b.access!.side) : undefined;
+  }
+
+  /** The zone each building stood on when last looked at (see noticeUpzoning). */
+  private zoneSeen = new Map<number, ZoneId | undefined>();
+
+  /**
+   * Marks the buildings whose frontage has been upzoned since they were last looked at (so a map's own older
+   * buildings, which stood on their zones from the start, are left as they are). Done every hour; returns how
+   * many it marked.
+   */
+  noticeUpzoning(): number {
+    const seen = new Map<number, ZoneId | undefined>();
+    let n = 0;
+    for (const b of this.world.buildings.values()) {
+      const zone = this.zoneUnder(b);
+      if (zone && this.zoneSeen.has(b.id) && this.zoneSeen.get(b.id) !== zone && !b.upzoned && belowZone(zone, b)) { b.upzoned = true; n++; }
+      seen.set(b.id, zone);
+    }
+    this.zoneSeen = seen;
+    return n;
   }
 
   /** How much the city wants what a zone builds (0–1). */
@@ -606,6 +661,45 @@ export class Growth {
     if (at) this.newsAt.set(text, at);
     return text;
   }
+
+  /**
+   * Upzoned frontage: while the denser zone is wanted, now and then (about once an hour at full demand) a
+   * developer buys out a run of neighbouring older, lower buildings on one side of a road, enough of them side
+   * by side to make one lot of the new density (several houses for an apartment block), and builds it up as
+   * zoned. Slower than a rezoning, so a neighbourhood turns over a lot at a time. Returns the news, if any.
+   */
+  private densify(m: number): string | null {
+    const by = new Map<ZoneId, Map<number, Building[]>>();
+    for (const b of this.world.buildings.values()) {
+      const z = this.underbuilt(b);
+      if (!z) continue;
+      const sides = by.get(z) ?? by.set(z, new Map()).get(z)!, k = b.access!.seg * 2 + (b.access!.side === 1 ? 1 : 0);
+      (sides.get(k) ?? sides.set(k, []).get(k)!).push(b);
+    }
+    let homes = 0, others = 0, to: ZoneId | null = null, at: V2 | null = null;
+    for (const [zone, sides] of by) {
+      const want = this.wants(zone);
+      if (want <= UPZONE_WANT || this.rnd() > want * m) continue;
+      const runs = [...sides.values()], run = runs[(this.rnd() * runs.length) | 0].sort((a, b) => a.access!.t - b.access!.t);
+      const seg = this.world.net.segs.get(run[0].access!.seg)!, need = smallestLots(seg.type === 'avenue' || seg.type === 'stroad')[zone];
+      // (neighbours along from a random one, then back from it near the end of the road: enough frontage between them for one lot of the new density)
+      const start = (this.rnd() * run.length) | 0, order = [...run.slice(start), ...run.slice(0, start).reverse()];
+      let width = 0;
+      for (const b of order) {
+        if (width >= need) break;
+        width += b.w;
+        if (b.households) homes += b.households; else others++;
+        this.world.buildings.delete(b.id);
+        to = zone; at = centreOf(b);
+      }
+    }
+    if (!to) return null;
+    const what = homes ? `${homes} household${homes === 1 ? '' : 's'}` : `${others} building${others === 1 ? '' : 's'}`;
+    const text = `Developers bought out ${what} on land upzoned to ${ZONES[to].name.toLowerCase()}, to build denser.`;
+    if (at) this.newsAt.set(text, at);
+    return text;
+  }
+
 
   private nearby(p: V2, r: number): Building[] {
     // (asked many times a pulse: from the buildings by cell, not a scan of the whole city each time)

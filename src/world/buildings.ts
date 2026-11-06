@@ -189,6 +189,8 @@ export interface Building {
   handPlaced?: true;
   /** Grown on zoned land and cut off from the roads: game hours without one so far (growth.ts tearDownCutOff). */
   cutOff?: number;
+  /** Its frontage was upzoned while it stood (zoned denser than it, in the same family): developers may buy it out to build denser (see Growth.densify). */
+  upzoned?: boolean;
   /** The shared world: what its owner has named it (see online/shared.ts, rename); absent: its sign, or its kind's name. */
   name?: string;
   /** A wedge lot, narrower at the back (between roads that meet at a sharp angle: see wedge.ts); absent: a rectangle. */
