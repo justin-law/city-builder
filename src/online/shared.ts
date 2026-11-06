@@ -363,6 +363,17 @@ export function mayClear(w: World, owner: string | undefined, who: string): bool
 }
 
 /**
+ * May `who` bulldoze, upgrade or change a road `owner` built? As mayClear; and a road the map started with goes as a
+ * guest's does: anyone signed in may, a guest may not (the map's roads are nobody's to keep).
+ */
+export function mayClearRoad(w: World, owner: string | undefined, who: string): boolean {
+  return owner ? mayClear(w, owner, who) : !(w.plots ?? clientRules).actorGuest;
+}
+
+/** What a guest is told about a road the map started with. */
+export const MAP_ROAD_GUEST = 'That road came with the map: sign in to bulldoze or change it. A guest bulldozes only their own work.';
+
+/**
  * The same two answers for the browser, which has no Plots in the shared world (and draws its previews on scratch
  * worlds): filled in from the server's welcome and 'guests' messages, so a preview shows what the server will allow.
  * Empty, as in single player, nobody is a guest. The server still decides.
@@ -526,7 +537,7 @@ export function applyShared(w: World, cmd: Command, who: string, now = Date.now(
       const reach = surface(cmd.type) ? reachOf(cmd.type) : 0;
       if (lv >= 0) for (const [a, b] of alongRoads(net, cmd.c, lv, reach)) {
         const hit = net.nearestSeg(bez(cmd.c, (a + b) / 2), 8 + reach, reach ? (s) => surface(s.type) && !s.tunnel : undefined);
-        if (hit && !mayClear(w, hit.seg.owner, who)) return no('That runs along a road someone else built. Cross it or join it, but leave it as it is.');
+        if (hit && !mayClearRoad(w, hit.seg.owner, who)) return no('That runs along a road someone else built. Cross it or join it, but leave it as it is.');
       }
       // Under a downtown there is nearly always a road to start from and no room beside it: a tunnel then starts out of sight, to come up further on.
       if (lv < 0 && tunnelAlong(net, cmd.c)) return no('There is already a tunnel there.');
@@ -565,7 +576,7 @@ export function applyShared(w: World, cmd: Command, who: string, now = Date.now(
     }
     case 'bulldoze': {
       if (cmd.under) {
-        const r = clearTunnels(w, cmd.p, cmd.area, (s) => mayClear(w, s.owner, who));
+        const r = clearTunnels(w, cmd.p, cmd.area, (s) => mayClearRoad(w, s.owner, who));
         return 'refused' in r ? no(r.refused) : yes(r.text, r.undo);
       }
       const b = w.buildingAt(cmd.p);
@@ -581,7 +592,7 @@ export function applyShared(w: World, cmd: Command, who: string, now = Date.now(
       // (a tunnel is out of reach from up here, or a tap on the ground could take one nobody can see)
       const hit = net.nearestSeg(cmd.p, 4, (s) => !s.tunnel);
       if (!hit) return no(net.nearestSeg(cmd.p, 4) ? 'That is a tunnel, below the ground: tap Lower to take the bulldozer underground.' : 'Nothing to bulldoze there.');
-      if (!mayClear(w, hit.seg.owner, who)) return no(hit.seg.owner ? 'Someone else built that road. In the shared world you bulldoze only your own work (and, signed in, a guest\'s).' : 'That road was here from the start: nobody may remove it.');
+      if (!mayClearRoad(w, hit.seg.owner, who)) return no(hit.seg.owner ? 'Someone else built that road. In the shared world you bulldoze only your own work (and, signed in, a guest\'s).' : MAP_ROAD_GUEST);
       // (a road with somebody else's buildings along it stays: taking it away would cut them off)
       const theirs = [...w.buildings.values()].find((o) => o.access?.seg === hit.seg.id && !mayClearBuilding(w, o, who));
       if (theirs) return no('Someone else has built along that road, so it stays.');
@@ -743,15 +754,15 @@ export function applyShared(w: World, cmd: Command, who: string, now = Date.now(
     case 'lanes': case 'oneway': {
       const hit = net.nearestSeg(cmd.p, 6);
       if (!hit) return no('Tap a road.');
-      if (!mayClear(w, hit.seg.owner, who)) return no('Only the player who built a road can change it.');
+      if (!mayClearRoad(w, hit.seg.owner, who)) return no(hit.seg.owner ? 'Only the player who built a road can change it.' : MAP_ROAD_GUEST);
       if (cmd.t === 'oneway') {
-        if (net.stretch(hit.seg.id).some(({ seg }) => !mayClear(w, seg.owner, who))) return no('Part of that road is someone else\'s, so it stays as it is.');
+        if (net.stretch(hit.seg.id).some(({ seg }) => !mayClearRoad(w, seg.owner, who))) return no('Part of that road is someone else\'s, so it stays as it is.');
         const r = w.cycleOneWay(hit.seg.id);
         return 'error' in r ? no(r.error) : yes(r.text, r.undo);
       }
       const ch = w.laneChange(hit.seg.id, cmd.d > 0 ? 1 : -1);
       if ('error' in ch) return no(ch.error);
-      if (ch.segs.some((s) => !mayClear(w, s.owner, who))) return no('Part of that road is someone else\'s, so it stays as it is.');
+      if (ch.segs.some((s) => !mayClearRoad(w, s.owner, who))) return no('Part of that road is someone else\'s, so it stays as it is.');
       ch.apply();
       return yes(`${ch.lanes} lane${ch.lanes > 1 ? 's' : ''} ${ROAD_TYPES[hit.seg.type].oneWay ? 'one way' : 'each way'} now.`, () => ch.undo());
     }

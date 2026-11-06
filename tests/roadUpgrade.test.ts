@@ -147,11 +147,16 @@ describe('drawing an avenue over a street, shared world', () => {
     expect(kinds(g)).toEqual(['avenue']);
   });
 
-  it('leaves the map\'s own roads as they are', () => {
+  it('upgrades the map\'s own roads as a guest\'s: signed in, not as a guest', () => {
     const w = sharedWorld();
-    const map = [...w.net.segs.values()].find((s) => !s.owner && s.type === 'avenue' && !s.tunnel && cubicLength(w.net.cubic(s)) > 100)!;
-    const r = run(w, 'ann', { t: 'road', c: subCurve(w.net.cubic(map), 0.2, 0.6), type: 'stroad', level: 0, bridge: 'auto' });
-    expect(r.ok).toBe(false);
+    // (one with open land beside it: a stroad is wider, and nothing in its way)
+    const map = [...w.net.segs.values()].find((s) => !s.owner && s.type === 'avenue' && !s.tunnel && cubicLength(w.net.cubic(s)) > 100 && !w.roadVictims(subCurve(w.net.cubic(s), 0.2, 0.6), 'stroad').length)!;
+    const c = subCurve(w.net.cubic(map), 0.2, 0.6), at = w.net.pointAt(map, 0.4);
+    const g = run(w, 'guest-gus', { t: 'road', c, type: 'stroad', level: 0, bridge: 'auto' });
+    expect(g.ok).toBe(false);
     expect(w.net.segs.get(map.id)?.type).toBe('avenue');
+    const r = run(w, 'ann', { t: 'road', c, type: 'stroad', level: 0, bridge: 'auto' });
+    expect(r.ok, r.text).toBe(true);
+    expect(w.net.nearestSeg(at, 2)?.seg.type).toBe('stroad');
   });
 });

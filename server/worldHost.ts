@@ -57,7 +57,7 @@ import type { NetSnapshot } from '../src/net/network';
 import { centreOf, type Building, type BuildingKind } from '../src/world/buildings';
 import { ZONING_RULES } from '../src/world/rules';
 import { ONLINE_UNLOCKS } from '../src/world/unlocks';
-import { buildingOwner, DabBudget, lineAt, lineInfo, markHandPlaced, mayClear, mayClearBuilding, ownsBuilding } from '../src/online/shared';
+import { buildingOwner, DabBudget, lineAt, lineInfo, markHandPlaced, mayClearBuilding, mayClearRoad, ownsBuilding } from '../src/online/shared';
 import { creditOf, playerStats, topStats, type PlayerStat } from '../src/online/playerStats';
 import { Photos } from './photos';
 import { serverLog } from './admin';
@@ -1034,7 +1034,7 @@ export function createWorldHost(o: HostOptions) {
     const hit = world.net.nearestSeg(p, 8);
     if (hit) {
       const s = hit.seg, t = ROAD_TYPES[s.type];
-      return { what: t.name, kind: 'road', by: s.owner ? nameOf(s.owner) : undefined, made: s.made, mine: s.owner === me, bulldoze: mayClear(world, s.owner, me), guest: !!s.owner && o.isGuest(s.owner), detail: `${s.lanes} lane${s.lanes === 1 ? '' : 's'}${t.oneWay || s.oneWay ? ' one way' : ' each way'}`, history };
+      return { what: t.name, kind: 'road', by: s.owner ? nameOf(s.owner) : undefined, made: s.made, mine: s.owner === me, bulldoze: mayClearRoad(world, s.owner, me), guest: !!s.owner && o.isGuest(s.owner), detail: `${s.lanes} lane${s.lanes === 1 ? '' : 's'}${t.oneWay || s.oneWay ? ' one way' : ' each way'}`, history };
     }
     return { what: 'Empty land', kind: 'ground', history };
   }

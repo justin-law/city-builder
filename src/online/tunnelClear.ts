@@ -20,7 +20,7 @@ export function clearTunnels(w: World, p: V2, area: V2[] | undefined, may: (s: R
     // (your own first, where another runs in the same place)
     const hit = net.nearestSeg(p, 4, (s) => !!s.tunnel && may(s)) ?? net.nearestSeg(p, 4, (s) => !!s.tunnel);
     if (!hit) return { refused: 'No tunnel there.' };
-    if (!may(hit.seg)) return { refused: hit.seg.owner ? 'Someone else built that tunnel. You can bulldoze only your own work (and, signed in, a guest\'s).' : 'That tunnel was here from the start: nobody may remove it.' };
+    if (!may(hit.seg)) return { refused: hit.seg.owner ? 'Someone else built that tunnel. You can bulldoze only your own work (and, signed in, a guest\'s).' : 'That tunnel came with the map: sign in to bulldoze it. A guest bulldozes only their own work.' };
     spans = whole(tunnelRun(net, hit.seg, may));
   }
   const xs: number[] = [], ys: number[] = [];

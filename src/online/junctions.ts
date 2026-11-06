@@ -8,7 +8,7 @@ import { blocked, lotCorners, roadOverLot, type Building } from '../world/buildi
 import type { Plan, PlannedRamp } from '../world/interchange';
 import type { World } from '../world/world';
 import type { Command, Result } from './commands';
-import { applyShared, mayClear, mayClearBuilding, STAYS_DOWN, STROKE_MAX, STROKE_TOO_LONG } from './shared';
+import { applyShared, mayClearBuilding, mayClearRoad, STAYS_DOWN, STROKE_MAX, STROKE_TOO_LONG } from './shared';
 
 /**
  * Highway junctions in the shared world: ramps where a highway crosses a road or another highway, made by the
@@ -420,7 +420,7 @@ export const planRamps = (jp: JunctionPlan): PlannedRamp[] => jp.plan?.ramps ?? 
  */
 export function junctionOn(w: World, real: World, j: Junction, style: PlanStyle, who: string, lanes: 1 | 2 = 1): JunctionPlan | string {
   const net = w.net, near = j.kind === 'end' ? [] : rampsNear(net, j);
-  const own = near.filter((s) => mayClear(real, s.owner, who)), others = near.length - own.length;
+  const own = near.filter((s) => mayClearRoad(real, s.owner, who)), others = near.length - own.length;
   const removed = own.map((s) => net.cubic(s));
   const base: JunctionPlan = { j, style, plan: null, rings: [], removed, victims: [], cuts: [], theirs: { buildings: [], cuts: [] } };
   if (style === 'bridge') {
@@ -484,7 +484,7 @@ export function junctionOn(w: World, real: World, j: Junction, style: PlanStyle,
   const cuts = rampCuts(net, plan.ramps);
   return {
     ...base, plan, rings, victims, cuts, note,
-    theirs: { buildings: victims.filter((b) => !mayClearBuilding(real, b, who)), cuts: cuts.filter((c) => !mayClear(real, c.owner, who)) },
+    theirs: { buildings: victims.filter((b) => !mayClearBuilding(real, b, who)), cuts: cuts.filter((c) => !mayClearRoad(real, c.owner, who)) },
   };
 }
 

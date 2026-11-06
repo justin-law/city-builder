@@ -92,13 +92,16 @@ describe('clearing a guest\'s work', () => {
     expect(run(w, 'guest-gus', { t: 'bulldoze', p: g.roadAt }).ok).toBe(true);
   });
 
-  it('leaves one signed-in player\'s work to them, and the map\'s own to nobody', () => {
+  it('leaves one signed-in player\'s work to them, and the map\'s own roads to anyone signed in, as a guest\'s', () => {
     const w = sharedWorld(), a = builds(w, 'ann', -3500);
     expect(run(w, 'bob', { t: 'bulldoze', p: a.parkAt }).ok).toBe(false);
     expect(run(w, 'bob', { t: 'bulldoze', p: a.roadAt }).ok).toBe(false);
     expect(run(w, 'bob', { t: 'zone', p: a.zoneAt, zone: null }).ok).toBe(false);
     expect(run(w, 'ann', { t: 'bulldoze', p: a.parkAt }).ok).toBe(true);
-    expect(run(w, 'bob', { t: 'bulldoze', p: { x: -3300, y: 0 } }).ok).toBe(false);
+    const guest = run(w, 'guest-gus', { t: 'bulldoze', p: { x: -3300, y: 0 } });
+    expect(guest.ok).toBe(false);
+    expect(guest.text).toMatch(/came with the map: sign in/);
+    expect(run(w, 'bob', { t: 'bulldoze', p: { x: -3300, y: 0 } }).ok).toBe(true);
   });
 });
 

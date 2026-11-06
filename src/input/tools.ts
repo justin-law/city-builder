@@ -6,7 +6,7 @@ import { toonMaterial } from '../render/toon';
 import { PLOT as PLOT_SIZE, PLOT_CLASSES, plotsOnSharedRoads, SHARED_ROAD_LOCKED } from '../world/plots';
 import { handPlacedOnly, laneNote, MIN_ROAD, roundaboutCost, type Command, type SculptMode } from '../online/commands';
 import { isClick, PendingClicks, segState } from './pendingClicks';
-import { dabWeight, lineVehicles, mayClear, mayZone, plantBlocked, SCULPT, sculptBlocked, sculptSizes, STROKE_FULL, STROKE_MAX, STROKE_TOO_LONG } from '../online/shared';
+import { dabWeight, lineVehicles, mayClearRoad, mayZone, plantBlocked, SCULPT, sculptBlocked, sculptSizes, STROKE_FULL, STROKE_MAX, STROKE_TOO_LONG } from '../online/shared';
 import { strengthOf } from '../world/brush';
 import * as THREE from 'three';
 import { LEVEL_H, LEVEL_NAMES, MAX_LEVEL } from '../config';
@@ -761,7 +761,7 @@ export class Tools {
   }
 
   /** May the bulldozer underground take this piece of tunnel? In single player, any. Online the server decides: this only says what it would. */
-  private readonly mayDig = (s: RSeg): boolean => !this.remote || mayClear(this.world, s.owner, this.player?.() ?? this.world.plots?.me ?? '');
+  private readonly mayDig = (s: RSeg): boolean => !this.remote || mayClearRoad(this.world, s.owner, this.player?.() ?? this.world.plots?.me ?? '');
 
   /** The parts of tunnels the bulldozer underground would take in a box. */
   private boxTunnels(b: Box): TunnelSpan[] {

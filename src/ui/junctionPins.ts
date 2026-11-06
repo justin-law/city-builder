@@ -2,7 +2,7 @@ import { LEVEL_H } from '../config';
 import type { Tools } from '../input/tools';
 import type { Command } from '../online/commands';
 import { findJunctions, inWay, JUNCTION_STYLES, junctionName, previewJunction, rampsNear, styleInfo, type Junction, type JunctionKind, type JunctionPlan, type JunctionStyle } from '../online/junctions';
-import { mayClear } from '../online/shared';
+import { mayClearRoad } from '../online/shared';
 import type { View } from '../render/view';
 import { World } from '../world/world';
 
@@ -192,7 +192,7 @@ export class JunctionPins {
     if (!o) return;
     const styles = JUNCTION_STYLES[o.j.kind as Exclude<JunctionKind, 'end'>], now = o.style ? o.plans.get(o.style) : undefined;
     const st = o.style && now !== undefined ? this.status(o.style, now) : null;
-    const theirs = rampsNear(this.d.world.net, o.j).some((s) => !mayClear(this.d.world, s.owner, this.me()));
+    const theirs = rampsNear(this.d.world.net, o.j).some((s) => !mayClearRoad(this.d.world, s.owner, this.me()));
     this.sheet.innerHTML = `<div class="sw-grab"></div>
       <div class="sw-jhead"><b>Junction</b><span>${esc(what(o.j)[0].toUpperCase() + what(o.j).slice(1))}${rampsNear(this.d.world.net, o.j).length ? `, with ramps${theirs ? ' someone else built' : ''}` : ''}.</span>
         <button type="button" class="sw-x" data-close title="Close (Esc)" aria-label="Close">×</button></div>

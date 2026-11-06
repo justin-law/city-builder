@@ -39,8 +39,8 @@ describe('the shared world', () => {
     expect(run(w, 'bob', { t: 'bulldoze', p: { x: -3750, y: 150 } }).text).toMatch(/Someone else built/);
     expect(run(w, 'bob', road(-3750, 300, -3750, 0, 'avenue')).text).toMatch(/runs along a road someone else built/);
     expect(run(w, 'bob', road(-3750, 200, -3550, 200)).ok).toBe(true);
-    // Nobody may remove a road from before the shared world began (the long avenues), nor widen someone else's.
-    expect(run(w, 'ann', { t: 'bulldoze', p: { x: -3300, y: 0 } }).ok).toBe(false);
+    // A road from before the shared world began (the long avenues) goes as a guest's: anyone signed in may remove it. Nobody widens someone else's.
+    expect(run(w, 'ann', { t: 'bulldoze', p: { x: -3300, y: 0 } }).ok).toBe(true);
     expect(run(w, 'bob', { t: 'lanes', p: { x: -3750, y: 100 }, d: 1 }).text).toMatch(/Only the player who built/);
     expect(run(w, 'ann', { t: 'lanes', p: { x: -3750, y: 100 }, d: 1 }).ok).toBe(true);
   });

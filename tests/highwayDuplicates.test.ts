@@ -94,12 +94,16 @@ describe('whose it is', () => {
     expect(along.every((s) => s.owner === 'ann')).toBe(true);
     expect([...w.net.segs.values()].find((s) => Math.abs(w.net.pointAt(s, 0.5).y - (Y + 150)) < 2 && Math.abs(w.net.pointAt(s, 0.5).x - (X + 190)) < 2)?.owner).toBe('bob');
   });
-  it('leaves the map\'s own road the map\'s, cut or not: nobody clears it', () => {
+  it('leaves the map\'s own road to anyone signed in, as a guest\'s: a guest can\'t clear it', () => {
     const w = sharedWorld(), own = [...w.net.segs.values()].find((s) => s.type === 'highway' && !s.owner && !s.tunnel)!;
     expect(own).toBeTruthy();
-    const r = run(w, 'ann', { t: 'bulldoze', p: w.net.pointAt(own, 0.5) });
-    expect(r.ok).toBe(false);
-    expect(r.text).toMatch(/from the start/);
+    w.plots!.isGuest = (id) => id.startsWith('guest-');
+    w.plots!.as('guest-gus');
+    w.plots!.actorGuest = true;
+    const g = applyCommand(w, { t: 'bulldoze', p: w.net.pointAt(own, 0.5) });
+    expect(g.ok).toBe(false);
+    expect(g.text).toMatch(/came with the map: sign in/);
     expect(w.net.segs.get(own.id)).toBe(own);
+    expect(run(w, 'ann', { t: 'bulldoze', p: w.net.pointAt(own, 0.5) }).ok).toBe(true);
   });
 });
