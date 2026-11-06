@@ -114,6 +114,8 @@ export interface HostOptions {
   moderation: Moderation;
   /** Energy taken for a command that failed, or for an edit since undone: give it back. */
   refund(id: string, energy: number): void;
+  /** Energy is off (nothing costs any, the bar is hidden): an undo doesn't say the energy is back. */
+  energyOff?: boolean;
   /** What the accounts say about a player: the front's to know. */
   isGuest(id: string): boolean;
   isBanned(id: string): boolean;
@@ -1194,7 +1196,7 @@ export function createWorldHost(o: HostOptions) {
     // A player waiting to see their edit go: out on the next tick, not after the edits gathered up (see tickBody).
     syncAt = 0;
     if (!err && last.energy) o.refund(id, last.energy);
-    tell({ type: 'result', ok: !err, text: err ?? (SHARED ? 'Undone. The energy is back.' : 'Undone. The money is back in your treasury.') });
+    tell({ type: 'result', ok: !err, text: err ?? (SHARED ? (o.energyOff ? 'Undone.' : 'Undone. The energy is back.') : 'Undone. The money is back in your treasury.') });
     return !err;
   }
 

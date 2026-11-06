@@ -185,6 +185,7 @@ describe('the shard host', () => {
     a.send({ type: 'undo' });
     const undone = await a.wait('result', (m) => a.got.indexOf(m) >= n);
     expect(undone.ok).toBe(true);
+    expect(undone.text).toMatch(/energy is back/);
     await new Promise((r) => setTimeout(r, 100));
     expect(a.got.filter((m): m is Extract<FromServer, { type: 'energy' }> => m.type === 'energy').at(-1)?.now).toBe(start);
   }, 20000);
@@ -228,6 +229,12 @@ describe('stopping and starting again', () => {
     await a.wait('world'); await b.wait('world');
     expect((await a.command(road(300, 300))).ok).toBe(true);
     expect((await b.command(road(-500, -500))).ok).toBe(true);
+    // Energy is off here (the bar is hidden), so an undo says nothing of energy coming back.
+    expect((await a.command(road(600, -600))).ok).toBe(true);
+    const n = a.got.length;
+    a.send({ type: 'undo' });
+    const undone = await a.wait('result', (m) => a.got.indexOf(m) >= n);
+    expect(undone).toMatchObject({ ok: true, text: 'Undone.' });
     await new Promise((r) => setTimeout(r, 200));
     // Nothing is on disk yet (saves come ten seconds after a change): it is the stop that must save them.
     for (const m of [A, B]) expect(fs.existsSync(path.join(dir, savePath(m.id)))).toBe(false);

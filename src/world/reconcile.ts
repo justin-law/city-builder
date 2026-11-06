@@ -154,12 +154,12 @@ function cutOut(w: World, id: number, out: Reconciled, note: (who: string | unde
   }
 }
 
-/** What a player is told about their own work. */
-export function reconcileNote(n: OwnerNote): string {
+/** What a player is told about their own work (`energyShown` false: the bar is hidden, so no word of energy coming back). */
+export function reconcileNote(n: OwnerNote, energyShown = true): string {
   const said: string[] = [];
   if (n.bridged) said.push(`${n.bridged === 1 ? 'a road of yours is now a bridge' : `${n.bridged} roads of yours are now bridges`}`);
   if (n.cutMetres) said.push(`${Math.round(n.cutMetres)} m of your road in the water was cut back to the shore`);
   if (n.buildings) said.push(`${n.buildings === 1 ? 'a building of yours in the water has gone' : `${n.buildings} buildings of yours in the water have gone`}`);
   if (n.zones) said.push(`${n.zones === 1 ? 'a stretch of your zoning in the water has gone' : `${n.zones} stretches of your zoning in the water have gone`}`);
-  return `The survey of this land has come in: ${said.join(', ')}.${n.energy ? ' The energy is back.' : ''}`;
+  return `The survey of this land has come in: ${said.join(', ')}.${n.energy && energyShown ? ' The energy is back.' : ''}`;
 }

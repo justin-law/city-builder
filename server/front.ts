@@ -154,6 +154,7 @@ export async function startFront(o: FrontOptions): Promise<Front> {
   }
 
   const newShard = (entry: ShardEntry, awake?: boolean) => new Shard(entry, DATA, {
+    energyOff: () => energy.unlimited,
     people() { const all = accounts.list(); const signed = all.filter((a) => !a.guest); return { signedIn: signed.map((a) => a.id), banned: all.filter((a) => a.banned).map((a) => a.id), names: signed.map((a): [string, string] => [a.id, a.name]) }; },
     ready(s, map, players) {
       registry.setMap(s.id, map);
@@ -194,7 +195,7 @@ export async function startFront(o: FrontOptions): Promise<Front> {
         console.log(`The survey of ${id} came in: ${JSON.stringify(r.report)}`);
         for (const [who, note] of r.owners) {
           if (note.energy) energy.spend(who, -note.energy);
-          for (const l of lines) if (l.id === who) { sendEnergy(l); raw(l.ws, { type: 'result', ok: true, text: reconcileNote(note) }); }
+          for (const l of lines) if (l.id === who) { sendEnergy(l); raw(l.ws, { type: 'result', ok: true, text: reconcileNote(note, !energy.unlimited) }); }
         }
       });
     },
@@ -722,7 +723,7 @@ export async function startFront(o: FrontOptions): Promise<Front> {
       const said = await Promise.all(last.shards.map((id) => shards.get(id)!.call<{ ok: boolean; text: string }>('undoEdit', l.id).catch((e: Error) => ({ ok: false, text: e.message }))));
       const bad = said.find((s) => !s.ok);
       if (!bad && last.cost) { energy.spend(l.id, -last.cost); sendEnergy(l); }
-      raw(l.ws, { type: 'result', ok: !bad, text: bad?.text ?? (SHARED ? 'Undone. The energy is back.' : 'Undone.') });
+      raw(l.ws, { type: 'result', ok: !bad, text: bad?.text ?? (SHARED && !energy.unlimited ? 'Undone. The energy is back.' : 'Undone.') });
     });
   }
   function worldLine(ws: WebSocket, ip: string): void {

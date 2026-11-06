@@ -61,6 +61,8 @@ describe('when the real water comes in', () => {
     const n = r.owners.get('ann')!;
     expect(n.energy).toBeGreaterThanOrEqual(2);
     expect(reconcileNote(n)).toMatch(/cut back to the shore.*energy is back/);
+    // (energy off, the bar hidden: the note leaves the energy out)
+    expect(reconcileNote(n, false)).toMatch(/cut back to the shore\.$/);
   });
 
   it('takes away a road wholly in the water', () => {

@@ -20,7 +20,7 @@ import { Moderation } from './moderation';
 import type { FromWorker, ToWorker, WorkerStart } from './shardProtocol';
 import { createWorldHost, type PlayerSocket } from './worldHost';
 
-const { entry, dataDir, people } = workerData as WorkerStart;
+const { entry, dataDir, people, energyOff } = workerData as WorkerStart;
 const port = parentPort!;
 const post = (m: FromWorker, transfer: ArrayBuffer[] = []) => port.postMessage(m, transfer);
 
@@ -46,7 +46,7 @@ if (entry.terrain) {
 const rules = peopleRules(people);
 const host = createWorldHost({
   isGuest: rules.isGuest, isBanned: rules.isBanned, currentNames: people.names,
-  dataDir: dir, map: entry.map, first, moderation: new Moderation(dir),
+  dataDir: dir, map: entry.map, first, moderation: new Moderation(dir), energyOff,
   refund: (id, n) => post({ t: 'refund', id, n }),
   overviewWritten: () => post({ t: 'overview' }),
 });

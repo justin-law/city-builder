@@ -4,7 +4,7 @@ import type { ShardEntry } from './registry';
 import type { Player, ToHost } from './worldHost';
 
 /** What a shard's thread is started with. */
-export interface WorkerStart { entry: ShardEntry; dataDir: string; people: People }
+export interface WorkerStart { entry: ShardEntry; dataDir: string; people: People; /** energy is off (the bar is hidden): no word of energy coming back */ energyOff?: boolean }
 
 /** Who has signed up and who is banned, for a world that needs to know (who may bulldoze what, who is listed). Anyone else is a guest (people.ts). */
 export interface People { signedIn: string[]; banned: string[]; /** What those signed in are called now. */ names?: [id: string, name: string][] }

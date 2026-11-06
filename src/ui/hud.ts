@@ -892,6 +892,8 @@ export class Hud {
     const phone = window.matchMedia('(pointer: coarse), (max-width: 720px)').matches;
     text = phoneText(text);
     if (this.messageSink?.(text, error)) return;
+    // (an error stays up its time: a plain message that comes meanwhile waits behind it rather than covering it unread)
+    if (!error && t.classList.contains('show') && t.classList.contains('error')) { this.newsQueue.push(text); return; }
     this.wireToast(t);
     t.textContent = text;
     t.className = `show${error ? ' error' : ''}`;

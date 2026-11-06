@@ -19,6 +19,8 @@ export interface ShardEvents {
   overview?(entry: ShardEntry): void;
   /** The accounts as they stand, for a thread starting. */
   people(): People;
+  /** Energy is off (nothing costs any, the bar is hidden), so a world never says the energy is back. */
+  energyOff?(): boolean;
   ready(s: Shard, map: MapRecord, players: string[]): void;
   send(conn: number, data: string | ArrayBuffer): void;
   close(conn: number): void;
@@ -84,7 +86,7 @@ export class Shard {
     this.state = 'loading';
     this.readyAt = 0;
     // (tsx again for the thread: under `node --import tsx` it would inherit that, but under anything else it would not)
-    this.worker = new Worker(new URL('./shardWorker.ts', import.meta.url), { execArgv: ['--import', 'tsx', ...process.execArgv.filter((a) => a.startsWith('--cpu-prof'))], workerData: { entry: this.entry, dataDir: this.dataDir, people: this.events.people() } satisfies WorkerStart, resourceLimits: { maxOldGenerationSizeMb: CITY_HEAP_MB } });
+    this.worker = new Worker(new URL('./shardWorker.ts', import.meta.url), { execArgv: ['--import', 'tsx', ...process.execArgv.filter((a) => a.startsWith('--cpu-prof'))], workerData: { entry: this.entry, dataDir: this.dataDir, people: this.events.people(), energyOff: this.events.energyOff?.() } satisfies WorkerStart, resourceLimits: { maxOldGenerationSizeMb: CITY_HEAP_MB } });
     this.worker.on('message', (m: FromWorker) => this.onMessage(m));
     this.worker.on('error', (e) => {
       const m = process.memoryUsage(), oom = (e as { code?: string }).code === 'ERR_WORKER_OUT_OF_MEMORY';
