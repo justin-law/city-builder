@@ -34,7 +34,10 @@ build and maintain.
 A street, avenue or stroad drawn **along one already there** is not built on
 top of it but merged with it: a bigger kind drawn over a smaller one upgrades that
 stretch (an avenue over a street), and the parts off the existing road are built, joined
-to it where they meet it (`world/overlaps.ts`). Saves from before this are
+to it where they meet it (`world/overlaps.ts`). It counts as along the road while
+the middle line of either lies on the other (the wider one's half width, less a
+metre): an avenue dragged a little aslant, or straight over a gently curving street,
+upgrades it all the way. Saves from before this are
 merged once on loading (save format 5): the narrower of two roads in one place
 goes, its zoning passing to the other.
 

@@ -16,15 +16,24 @@ const STEP = 3;
 
 const box = (c: Cubic, m: number) => [Math.min(c.p0.x, c.p1.x, c.p2.x, c.p3.x) - m, Math.min(c.p0.y, c.p1.y, c.p2.y, c.p3.y) - m, Math.max(c.p0.x, c.p1.x, c.p2.x, c.p3.x) + m, Math.max(c.p0.y, c.p1.y, c.p2.y, c.p3.y) + m];
 
+/**
+ * Half the width of a road of this kind: how far off a road's middle line one drawn along it may run and still be on
+ * it is the wider of the two's (less a metre), so the middle line of either lies on the other. An avenue dragged a
+ * little aslant, or straight over a gently curving street, lies on it all the way and upgrades it; going by the
+ * street's own width alone, it was built again beside it, the two overlapping. (Two avenues side by side, kerb to
+ * kerb, are still two.)
+ */
+export const reachOf = (type: RoadTypeId, lanes = ROAD_TYPES[type].lanes) => roadWidth(ROAD_TYPES[type], lanes) / 2;
+
 /** The ordinary road (other than `skip`) that point p, heading tg at height lv, runs along, if any. */
-function roadUnder(net: RoadNetwork, p: V2, tg: V2, lv: number, near: RSeg[], skip?: (s: RSeg) => boolean): { seg: RSeg; t: number; same: boolean } | null {
+function roadUnder(net: RoadNetwork, p: V2, tg: V2, lv: number, near: RSeg[], skip?: (s: RSeg) => boolean, reach = 0): { seg: RSeg; t: number; same: boolean } | null {
   for (const s of near) {
     if (skip?.(s)) continue;
     const c = net.cubic(s), h = closest(c, p);
     // Beside it, not beyond one of its ends (the next piece of the same road carries straight on from there),
     // or right on an end (where a road drawn along it meets it).
     if (h.d > 1 && (h.t < 0.002 || h.t > 0.998)) continue;
-    if (h.d > Math.max(2, net.halfWidth(s) - 1)) continue;
+    if (h.d > Math.max(2, Math.max(net.halfWidth(s), reach) - 1)) continue;
     const st = tangent(c, h.t), l = Math.hypot(st.x, st.y) * Math.hypot(tg.x, tg.y) || 1, dot = (st.x * tg.x + st.y * tg.y) / l;
     if (Math.abs(dot) < 0.97) continue; // (crossing it, not running along it)
     if (Math.abs(net.levelAt(s, h.t, false) - lv) > 0.3) continue; // (by its own height, not a bridge's climb: a deck stacked over a bridge is not on it)
@@ -42,18 +51,18 @@ const nearby = (net: RoadNetwork, c: Cubic) => {
   });
 };
 
-/** The stretches of a new ordinary road along c (at height lv) that would lie on top of one already there, as [t0, t1]. */
-export function alongRoads(net: RoadNetwork, c: Cubic, lv: number): [number, number][] {
+/** The stretches of a new ordinary road along c (at height lv, half `reach` wide: see reachOf) that would lie on top of one already there, as [t0, t1]. */
+export function alongRoads(net: RoadNetwork, c: Cubic, lv: number, reach = 0): [number, number][] {
   const table = arcTable(c), L = table[table.length - 1], n = Math.max(2, Math.ceil(L / STEP));
   const near = nearby(net, c);
   if (!near.length) return [];
   // (each nearby road's box, padded by its width: a point outside it can't be on that road)
-  const boxes = near.map((s) => box(net.cubic(s), net.halfWidth(s) + 2));
+  const boxes = near.map((s) => box(net.cubic(s), Math.max(net.halfWidth(s), reach) + 2));
   const on: boolean[] = [];
   for (let k = 0; k <= n; k++) {
     const t = tAtLength(table, (L * k) / n), p = bez(c, t);
     const here = near.filter((_, i) => p.x >= boxes[i][0] && p.x <= boxes[i][2] && p.y >= boxes[i][1] && p.y <= boxes[i][3]);
-    on.push(here.length > 0 && !!roadUnder(net, p, tangent(c, t), lv, here));
+    on.push(here.length > 0 && !!roadUnder(net, p, tangent(c, t), lv, here, undefined, reach));
   }
   const runs: [number, number][] = [];
   for (let k = 0; k <= n; k++) {
@@ -74,14 +83,14 @@ const upgrades = (drawn: RoadTypeId, there: RoadTypeId) => ROAD_TYPES[drawn].ran
  * kind, that stretch becomes the kind drawn (an avenue drawn over a street makes it an avenue), keeping its
  * zoning and the buildings on it. Returns the metres changed.
  */
-export function convertAlong(net: RoadNetwork, c: Cubic, lv: number, type: RoadTypeId): number {
+export function convertAlong(net: RoadNetwork, c: Cubic, lv: number, type: RoadTypeId, reach = 0): number {
   let changed = 0;
-  for (const [t0, t1] of alongRoads(net, c, lv)) {
+  for (const [t0, t1] of alongRoads(net, c, lv, reach)) {
     // Which roads lie under this stretch, and how much of each.
     const near = nearby(net, c), under = new Map<number, [number, number]>();
     const n = Math.max(2, Math.ceil((cubicLength(c) * (t1 - t0)) / STEP));
     for (let k = 0; k <= n; k++) {
-      const t = t0 + ((t1 - t0) * k) / n, h = roadUnder(net, bez(c, t), tangent(c, t), lv, near);
+      const t = t0 + ((t1 - t0) * k) / n, h = roadUnder(net, bez(c, t), tangent(c, t), lv, near, undefined, reach);
       if (!h || !upgrades(type, h.seg.type)) continue;
       const r = under.get(h.seg.id);
       under.set(h.seg.id, r ? [Math.min(r[0], h.t), Math.max(r[1], h.t)] : [h.t, h.t]);
@@ -106,15 +115,15 @@ export function convertAlong(net: RoadNetwork, c: Cubic, lv: number, type: RoadT
 }
 
 /** How much of a road drawn along c (0 to 1) lies on smaller roads, which drawing it would turn into its kind. */
-export function convertShare(net: RoadNetwork, c: Cubic, lv: number, type: RoadTypeId): number {
-  const runs = alongRoads(net, c, lv);
+export function convertShare(net: RoadNetwork, c: Cubic, lv: number, type: RoadTypeId, reach = 0): number {
+  const runs = alongRoads(net, c, lv, reach);
   if (!runs.length) return 0;
   const near = nearby(net, c);
   let other = 0, all = 0;
   for (const [t0, t1] of runs) {
     const n = Math.max(2, Math.ceil((cubicLength(c) * (t1 - t0)) / STEP));
     for (let k = 0; k <= n; k++) {
-      const t = t0 + ((t1 - t0) * k) / n, h = roadUnder(net, bez(c, t), tangent(c, t), lv, near);
+      const t = t0 + ((t1 - t0) * k) / n, h = roadUnder(net, bez(c, t), tangent(c, t), lv, near, undefined, reach);
       all++;
       if (h && upgrades(type, h.seg.type)) other++;
     }
@@ -123,8 +132,8 @@ export function convertShare(net: RoadNetwork, c: Cubic, lv: number, type: RoadT
 }
 
 /** The parts of c that are not on an existing road (the complement of alongRoads), long enough to build. */
-export function offRoads(net: RoadNetwork, c: Cubic, lv: number): [number, number][] | null {
-  const runs = alongRoads(net, c, lv);
+export function offRoads(net: RoadNetwork, c: Cubic, lv: number, reach = 0): [number, number][] | null {
+  const runs = alongRoads(net, c, lv, reach);
   if (!runs.length) return null;
   // (t is close enough to distance along a drawn road for telling a scrap from a piece worth building)
   const len = (a: number, b: number) => cubicLength(c) * (b - a);

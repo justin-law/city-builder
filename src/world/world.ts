@@ -19,7 +19,7 @@ import { lockReason, UNLOCKS, type UnlockTable } from './unlocks';
 import type { ScenarioState } from './scenarios';
 import { Districts, type PolicyId } from './districts';
 import { centreOf, curveSamples, roadOverLot } from './buildings';
-import { convertAlong, convertShare, offRoads, surface } from './overlaps';
+import { convertAlong, convertShare, offRoads, reachOf, surface } from './overlaps';
 import { linkStacks, unlinkStale } from './stackLinks';
 import { mergeEnds, unmergeAt } from './stackEnds';
 import { attachRamps } from '../net/auxLanes';
@@ -222,12 +222,21 @@ export class World {
     // one place looked like one and drove like two).
     if (!this.alongChecked) this.lastMerged = 0;
     if (surface(type) && level >= 0 && !this.alongChecked) {
-      const parts = offRoads(this.net, c, level);
+      const reach = reachOf(type), parts = offRoads(this.net, c, level, reach);
       if (parts) {
-        this.lastMerged = convertAlong(this.net, c, level, type);
+        this.lastMerged = convertAlong(this.net, c, level, type, reach);
+        // (a part leaves the road it ran along, or comes onto one, from wherever on it the drag was: it starts, or ends, on its middle line)
+        const onto = (p: V2): V2 => this.net.nearestSeg(p, Math.max(reach, reachOf('stroad')), (o) => surface(o.type) && !o.tunnel)?.pt ?? p;
         const ids: number[] = [];
         this.alongChecked = true;
-        try { for (const [a, b] of parts) ids.push(...this.addRoad(subCurve(c, a, b), type, level, bridge, single, deck, lanes)); } finally { this.alongChecked = false; }
+        try {
+          for (const [a, b] of parts) {
+            const sub = subCurve(c, a, b);
+            if (a > 0) { const q = onto(sub.p0), dx = q.x - sub.p0.x, dy = q.y - sub.p0.y; sub.p0 = q; sub.p1 = { x: sub.p1.x + dx, y: sub.p1.y + dy }; }
+            if (b < 1) { const q = onto(sub.p3), dx = q.x - sub.p3.x, dy = q.y - sub.p3.y; sub.p3 = q; sub.p2 = { x: sub.p2.x + dx, y: sub.p2.y + dy }; }
+            ids.push(...this.addRoad(sub, type, level, bridge, single, deck, lanes));
+          }
+        } finally { this.alongChecked = false; }
         return ids;
       }
     }
@@ -817,7 +826,7 @@ export class World {
 
   /** How much of a road drawn along c (0 to 1) lies on smaller roads, which it would upgrade to its kind. */
   mergeShare(c: Cubic, type: RoadTypeId, level: number): number {
-    return surface(type) && level >= 0 ? convertShare(this.net, c, level, type) : 0;
+    return surface(type) && level >= 0 ? convertShare(this.net, c, level, type, reachOf(type)) : 0;
   }
 
   /** Metres of road the last addRoad merged into the kind drawn (a street drawn over turned into an avenue, say). */
@@ -829,8 +838,8 @@ export class World {
    */
   newRoadShare(c: Cubic, type: RoadTypeId, level: number): number {
     if (!surface(type) || level < 0) return 1;
-    const parts = offRoads(this.net, c, level);
-    return parts ? parts.reduce((m, [a, b]) => m + (b - a), 0) + convertShare(this.net, c, level, type) : 1;
+    const reach = reachOf(type), parts = offRoads(this.net, c, level, reach);
+    return parts ? parts.reduce((m, [a, b]) => m + (b - a), 0) + convertShare(this.net, c, level, type, reach) : 1;
   }
 
   /** Radius of the ring a roundabout here would have: a two-lane one is wider, and its island bigger. */

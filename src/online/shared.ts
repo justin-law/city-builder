@@ -4,7 +4,7 @@ import { hasAccess, ROAD_TYPES, type RoadTypeId } from '../net/roadTypes';
 import type { RSeg } from '../net/network';
 import { joinsRoads } from '../net/tieEnds';
 import { blocked, centreOf, handPlacedInWay, KINDS, reattach, ROADLESS, type Building, type BuildingKind } from '../world/buildings';
-import { alongRoads } from '../world/overlaps';
+import { alongRoads, reachOf, surface } from '../world/overlaps';
 import { MODES, modeOf, openLine, shapeNote, stationSite, transitRoad, vehicleWord, type Mode } from '../world/trams';
 import type { RoadNetwork } from '../net/network';
 import type { BusRoute, World } from '../world/world';
@@ -522,8 +522,10 @@ export function applyShared(w: World, cmd: Command, who: string, now = Date.now(
       if (w.newRoadShare(cmd.c, cmd.type, lv) <= 0) return no(`There's already ${t.name === 'Avenue' ? 'an avenue' : `a ${t.name.toLowerCase()}`} there.`);
       // Running along someone else's road would turn it into this one (a street drawn over with an avenue): only your own.
       // (a tunnel runs under everything and turns nothing into itself)
-      if (lv >= 0) for (const [a, b] of alongRoads(net, cmd.c, lv)) {
-        const hit = net.nearestSeg(bez(cmd.c, (a + b) / 2), 8);
+      // (as far off its middle line as an avenue or stroad drawn over it would still turn it into one: see reachOf)
+      const reach = surface(cmd.type) ? reachOf(cmd.type) : 0;
+      if (lv >= 0) for (const [a, b] of alongRoads(net, cmd.c, lv, reach)) {
+        const hit = net.nearestSeg(bez(cmd.c, (a + b) / 2), 8 + reach, reach ? (s) => surface(s.type) && !s.tunnel : undefined);
         if (hit && !mayClear(w, hit.seg.owner, who)) return no('That runs along a road someone else built. Cross it or join it, but leave it as it is.');
       }
       // Under a downtown there is nearly always a road to start from and no room beside it: a tunnel then starts out of sight, to come up further on.
