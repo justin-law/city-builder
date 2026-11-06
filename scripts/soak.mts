@@ -139,12 +139,14 @@ interface Sample { min: number; frontHeapMb: number; rssMb: number; cities: Reco
 const samples: Sample[] = [];
 const mb = (n: number) => Math.round((n / 1048576) * 10) / 10;
 async function sample(t0: number): Promise<Sample> {
+  console.log(`sampling at ${((Date.now() - t0) / 60000).toFixed(1)} min`);
   gc?.();
   const cities: Sample['cities'] = {};
   for (const s of front.shards.values()) {
     if (s.state !== 'ready') { cities[s.id] = { usedMb: -1 }; continue; }
-    const h = await s.call<{ used: number }>('heap', undefined, 30000);
-    const health = await s.call<{ vehicles?: number; buildings?: number; roads?: number }>('health', undefined, 30000).catch(() => ({} as { vehicles?: number; buildings?: number; roads?: number }));
+    // (a city that stopped meanwhile, or doesn't answer, is down for this sample, not the end of the run)
+    const h = await Promise.race([s.call<{ used: number }>('heap', undefined, 30000), sleep(45_000).then(() => { throw new Error('no answer'); })]).catch((e: Error) => { console.warn(`sample: ${s.id}: ${e.message}`); return { used: -1048576 }; });
+    const health = await Promise.race([s.call<{ vehicles?: number; buildings?: number; roads?: number }>('health', undefined, 30000), sleep(45_000).then(() => ({}))]).catch(() => ({} as { vehicles?: number; buildings?: number; roads?: number }));
     cities[s.id] = { usedMb: mb(h.used), vehicles: health.vehicles, buildings: health.buildings, roads: health.roads };
   }
   const s: Sample = { min: Math.round((Date.now() - t0) / 6000) / 10, frontHeapMb: mb(process.memoryUsage().heapUsed), rssMb: mb(process.memoryUsage().rss), cities, stats: { ...stats } };
