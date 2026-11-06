@@ -614,7 +614,8 @@ export function applyShared(w: World, cmd: Command, who: string, now = Date.now(
       const side: 1 | -1 | 0 = Math.abs(d) < net.halfWidth(seg) ? 0 : d > 0 ? 1 : -1;
       // (on the road itself: both sides, or those this player may zone)
       const sides = (side === 0 ? ([1, -1] as const) : ([side] as const)).filter((s) => (zoneOf(seg, s) ?? null) !== cmd.zone);
-      if (!sides.length) return yes('');
+      // (nothing to change: said, so a click that does nothing still hears back)
+      if (!sides.length) return yes(cmd.zone ? 'That side is zoned that way already.' : 'There is no zoning there to clear.');
       const ok = sides.filter((s) => mayZone(w, seg, s, who, cmd.zone));
       if (!ok.length) return no(seg.owner ? 'Someone else built that road, so zoning it is up to them. Zone your own streets, or an empty side of the roads the map started with.' : 'Someone else zoned that side of the road. Find an empty one.');
       const part = zoneStretch(net, seg, hit.t);
@@ -781,7 +782,7 @@ export function applyShared(w: World, cmd: Command, who: string, now = Date.now(
       if (name === null) return no('A name has to be text.');
       if ([...name].length > NAME_MAX) return no(`Too long: a name has up to ${NAME_MAX} letters.`);
       if (badName(name)) return no('Pick another name.');
-      if (name === (was ?? '')) return yes('');
+      if (name === (was ?? '')) return yes(name ? `It is called ${name} already.` : 'It has its usual name already.');
       if (name) b.name = name; else delete b.name;
       return yes(name ? `Named ${name}.` : `${KINDS[b.kind].name}: its usual name again.`, () => {
         if (w.buildings.get(b.id) !== b) return 'It is already gone.';

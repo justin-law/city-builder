@@ -310,6 +310,10 @@ describe('building on fresh land', () => {
     expect((await l.edit(w.x, w.y, road(straight(a, b)))).ok).toBe(true);
     const zoned = await l.edit(w.x, w.y, { t: 'zone', p: at(150, 20), zone: 'res-low' });
     expect(zoned.ok).toBe(true);
+    // (zoned through and through, the same again changes nothing, and says so: an edit always hears back)
+    let text = '';
+    for (let k = 0; k < 4 && !/already/.test(text); k++) text = (await l.edit(w.x, w.y, { t: 'zone', p: at(150, 20), zone: 'res-low' })).text;
+    expect(text).toBe('That side is zoned that way already.');
     const placed = await l.edit(w.x, w.y, { t: 'place', kind: 'park', p: at(150, -30) });
     expect(placed.text).toMatch(/built|park/i);
     expect(placed.ok).toBe(true);

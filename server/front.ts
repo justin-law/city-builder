@@ -678,7 +678,8 @@ export async function startFront(o: FrontOptions): Promise<Front> {
       l.undo.push({ at: Date.now(), shards: worlds.slice(0, r.edits.length).map((s) => s.id), cost: cost ?? 0 });
       if (l.undo.length > UNDO_KEEP) l.undo.shift();
       if (r.atomic && r.edits[0].cmd.t === 'road') text = `Road built across the border into the next part of the map.`;
-      if (text) tell(true, text);
+      // (always an answer, if only an empty one, so the browser and the stress bots know the edit is done: a brush's dabs say nothing)
+      tell(true, text);
       askForName(l, w, cmd);
     });
   }

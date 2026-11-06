@@ -291,7 +291,7 @@ export async function joinRegion(g: Game): Promise<void> {
       } else if (m.type === 'deals') {
         if (m.deals.length > world.growth.deals.length) hud.news('A corporation has an offer for you.');
         world.growth.deals = m.deals;
-      } else if (m.type === 'result') { hud.onMessage(m.text, !m.ok); if (!m.ok) tools.roadRefused(); }
+      } else if (m.type === 'result') { if (m.text || !m.ok) hud.onMessage(m.text, !m.ok); if (!m.ok) tools.roadRefused(); }
       else if (m.type === 'news') hud.news(m.text);
       else if (m.type === 'guests') {
         if (m.all) clientRules.guests = new Set(m.all);

@@ -1176,7 +1176,7 @@ export function createWorldHost(o: HostOptions) {
         if (mine.length > UNDO_KEEP) mine.shift();
       }
     }
-    if (r.text) tell({ type: 'result', ok: r.ok, text: r.text });
+    tell({ type: 'result', ok: r.ok, text: r.text }); // (always: an edit hears back, if only with nothing to say)
   }
 
   /** Take back a player's last edit. */
