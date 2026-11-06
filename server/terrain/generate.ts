@@ -22,7 +22,7 @@ import { DOME, FLAT_BAND, groundHeight, hillTriangles, replayStamps, segmentDist
 export const GENERATOR_VERSION = 4;
 
 export const TILE_URL = 'https://s3.amazonaws.com/elevation-tiles-prod/terrarium';
-export const OVERPASS_URLS = ['https://overpass-api.de/api/interpreter', 'https://overpass.private.coffee/api/interpreter', 'https://maps.mail.ru/osm/tools/overpass/api/interpreter'];
+export const OVERPASS_URLS = ['https://overpass-api.de/api/interpreter', 'https://overpass.private.coffee/api/interpreter'];
 export const NE_URL = 'https://raw.githubusercontent.com/nvkelso/natural-earth-vector/master/geojson';
 const USER_AGENT = 'one-more-lane-terrain/1 (city builder map generator)';
 
