@@ -9,6 +9,7 @@
  */
 import fs from 'node:fs';
 import http from 'node:http';
+import os from 'node:os';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import type { AddressInfo } from 'node:net';
@@ -52,6 +53,16 @@ const SHUTDOWN_MS = 25_000;
 const IDLE_MS = 5 * 60_000;
 /** The most cells awake: past it, the one looked at longest ago with nobody in it goes to sleep. */
 const MAX_AWAKE = 6;
+/**
+ * The memory the host gives the server (MEMORY_MB, else the container's limit if it has one). Past MEMORY_SOFT of it, cities
+ * with nobody in them go to sleep early, so the host doesn't kill the server for running out (Railway, 5 November: twice in an hour).
+ */
+const MEMORY_LIMIT = Number(process.env.MEMORY_MB) * 1e6 || (() => { const c = process.constrainedMemory(); return c > 0 && c < os.totalmem() ? c : 0; })();
+const MEMORY_SOFT = 0.8;
+/** How often the log gets a line on how the server is doing. */
+const HEALTH_LOG_MS = 60_000;
+/** A message to one player bigger than this is written to the log (at most once a minute). */
+const BIG_MESSAGE = 2e6;
 /** How often the worlds awake are asked about their towns (each does the work only once a game day, or if the pins near it have changed). */
 const CENSUS_MS = 60_000;
 /** A card opened asks the worlds it is in to look again, at most this often: a game day is an hour and a half, and a player has just built something. */
@@ -153,6 +164,11 @@ export async function startFront(o: FrontOptions): Promise<Front> {
     send(conn, data) {
       const c = conns.get(conn);
       if (!c || c.ws.readyState !== c.ws.OPEN) return;
+      const size = typeof data === 'string' ? data.length : data.byteLength;
+      if (size > BIG_MESSAGE && Date.now() - bigLogged > 60_000) {
+        bigLogged = Date.now();
+        console.warn(`Big message: ${Math.round(size / 1e3)} KB to a player in ${c.shard.id} (${typeof data === 'string' ? data.slice(0, 40) : 'vehicles'}), ${Math.round(c.ws.bufferedAmount / 1e3)} KB already waiting on their line`);
+      }
       if (typeof data === 'string') c.ws.send(data); else c.ws.send(data, { binary: true, compress: false });
       if (!c.slow && c.ws.bufferedAmount > SLOW_BYTES) { c.slow = true; c.shard.post({ t: 'slow', conn, slow: true }); }
     },
@@ -319,13 +335,41 @@ export async function startFront(o: FrontOptions): Promise<Front> {
       }
     }
   }
+  let bigLogged = 0, memoryWarned = 0;
   /** Past the cap, the cell looked at longest ago with nobody in it sleeps. If everyone awake has players, they all stay. */
   function enforceAwake(): void {
     const awake = [...shards.values()].filter((s) => s.state === 'ready' || s.state === 'loading');
     let over = awake.length - (o.maxAwake ?? MAX_AWAKE);
+    // Running short of memory: one more of them sleeps each time round, down to those with players in.
+    const rss = process.memoryUsage().rss;
+    // (one at a time: what a city held is only given back once it has saved and stopped)
+    if (MEMORY_LIMIT && rss > MEMORY_LIMIT * MEMORY_SOFT && !awake.some((s) => s.state === 'loading') && ![...shards.values()].some((s) => s.state === 'sleeping')) {
+      over = Math.max(over, 1);
+      if (Date.now() - memoryWarned > 60_000) {
+        memoryWarned = Date.now();
+        console.warn(`Memory: ${Math.round(rss / 1e6)} of ${Math.round(MEMORY_LIMIT / 1e6)} MB. Cities with nobody in them go to sleep early. ${healthLine()}`);
+      }
+    }
     if (over <= 0) return;
     const empty = awake.filter((s) => s.state === 'ready' && ![...conns.values()].some((c) => c.shard === s)).sort((a, b) => a.lastWanted - b.lastWanted);
     for (const s of empty) { if (over-- <= 0) break; void s.sleep(o.shutdownMs ?? SHUTDOWN_MS); }
+  }
+  /** One line for the log: the memory, the players, and each city awake. */
+  function healthLine(stats: Map<string, Record<string, unknown> | null> = new Map()): string {
+    const m = process.memoryUsage(), mb = (n: number) => Math.round(n / 1e6);
+    const awake = [...shards.values()].filter((s) => s.state !== 'asleep' && s.state !== 'stopped');
+    const cities = awake.map((s) => {
+      let players = 0;
+      for (const c of conns.values()) if (c.shard === s) players++;
+      const h = stats.get(s.id);
+      return `${s.id} ${s.state} ${players}p${h ? ` tick ${h.tickMs}/${h.tickMaxMs} ms heap ${h.heapMb} MB ${h.vehicles} vehicles ${h.buildings} buildings` : ''}`;
+    });
+    return `rss ${mb(m.rss)}${MEMORY_LIMIT ? `/${mb(MEMORY_LIMIT)}` : ''} MB, front heap ${mb(m.heapUsed)}/${mb(m.heapTotal)} MB, external ${mb(m.external)} MB (buffers ${mb(m.arrayBuffers)}), up ${Math.round(process.uptime())} s; ${lines.size} browsers, ${conns.size} city sockets; ${awake.length} awake: ${cities.join('; ') || 'none'}`;
+  }
+  async function logHealth(): Promise<void> {
+    const ready = [...shards.values()].filter((s) => s.state === 'ready');
+    const stats = new Map(await Promise.all(ready.map(async (s) => [s.id, await s.stats()] as const)));
+    console.log(`Health: ${healthLine(stats)}`);
   }
   /** The city an address names by ?shard=, or the first. */
   const shardOf = (url: URL) => shards.get(url.searchParams.get('shard') ?? registry.first!.id);
@@ -341,6 +385,7 @@ export async function startFront(o: FrontOptions): Promise<Front> {
     setInterval(() => { for (const c of [...conns.values(), ...lines]) if (c.ws.readyState === c.ws.OPEN) c.ws.ping(); }, 25_000),
     // No more than so many cells awake.
     setInterval(enforceAwake, 2000),
+    setInterval(() => void logHealth(), HEALTH_LOG_MS),
     setInterval(() => void census(), CENSUS_MS),
     // A city nobody has wanted for a while saves and stops.
     setInterval(() => {

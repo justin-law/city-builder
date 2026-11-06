@@ -1,7 +1,7 @@
 import { add, arcTable, bez, closest, cubicLength, curveIntersections, dist, dot, mul, smoothstep, straight, sub, subCurve, tangent, tAtLength, type Cubic, type V2 } from '../net/geometry';
 import { MAX_LEVEL } from '../config';
 import type { RoadNetwork, RSeg } from '../net/network';
-import { NetWatch, undoNet } from '../net/netWatch';
+import { NetWatch, undoNet, type NetEdit } from '../net/netWatch';
 import { ROAD_TYPES, roadWidth, type RoadTypeId } from '../net/roadTypes';
 import { planConnection, type LoopMode } from '../world/autoInterchange';
 import { blocked, lotCorners, roadOverLot, type Building } from '../world/buildings';
@@ -601,18 +601,10 @@ export function highwayWithRamps(w: World, cmd: Extract<Command, { t: 'road' }>,
   }
   const mine = watch.done().added.filter((s) => s.type === 'highway' && s.owner === who);
   const along = cmd.ramps === 'ramps' ? rampsAlong(w, w, mine, who, now) : null;
-  const edit = watch.done(), gone = [...b0.values()].filter((b) => !w.buildings.has(b.id)), top = Math.max(0, ...w.buildings.keys());
   return {
     ok: true,
     text: `Highway${(cmd.level | 0) < 0 ? ' tunnel' : ''} built: ${Math.round(len)} m.${along ? alongText(along) : ''}${note}`,
-    undo: () => {
-      const ids = new Set(edit.added.map((s) => s.id));
-      for (const b of w.buildings.values()) if (b.id > top && b.access && ids.has(b.access.seg)) return 'Buildings have gone up along it since. Bulldoze it instead.';
-      const err = undoNet(net, edit);
-      if (err) return err;
-      for (const b of gone) if (!blocked(net, b, w.buildings.values())) w.buildings.set(b.id, b);
-      return null;
-    },
+    undo: undoBuilt(w, watch, b0, 'Buildings have gone up along it since. Bulldoze it instead.'),
   };
 }
 
@@ -630,20 +622,12 @@ export function applyJunction(w: World, cmd: Extract<Command, { t: 'junction' }>
   if (theirs) { undoNet(net, watch.done(), true); return no(`Those ramps would knock down ${theirs} that a signed-in player made, or that came with the map (in red). You can bulldoze your own work and, signed in, a guest's.`); }
   const failed = buildJunction(w, jp, who, now, true);
   if (failed) { undoNet(net, watch.done(), true); return no(failed); }
-  const edit = watch.done(), gone = [...b0.values()].filter((b) => !w.buildings.has(b.id)), top = Math.max(0, ...w.buildings.keys());
   const n = rampCount(jp), made = inWay(jp.victims.length, jp.cuts.length);
   return {
     ok: true,
     text: style === 'bridge' ? `Ramps taken away: the highway passes over ${junctionName(j)}.`
       : `${styleInfo(style, j.kind).name} built: ${n} ramp${n === 1 ? '' : 's'}.${made ? ` ${made} made way.` : ''}${jp.note ? ` (${jp.note})` : ''}`,
-    undo: () => {
-      const ids = new Set(edit.added.map((s) => s.id));
-      for (const b of w.buildings.values()) if (b.id > top && b.access && ids.has(b.access.seg)) return 'Buildings have gone up along it since.';
-      const err = undoNet(net, edit);
-      if (err) return err;
-      for (const b of gone) if (!blocked(net, b, w.buildings.values())) w.buildings.set(b.id, b);
-      return null;
-    },
+    undo: undoBuilt(w, watch, b0, 'Buildings have gone up along it since.'),
   };
 }
 
@@ -665,7 +649,7 @@ export function applyConnect(w: World, cmd: Extract<Command, { t: 'connect' }>, 
   const watch = new NetWatch(net, box), b0 = new Map(w.buildings);
   const built = w.buildInterchange(c.plan, false);
   if (typeof built === 'string') return no(built);
-  const edit = watch.done(), gone = [...b0.values()].filter((b) => !w.buildings.has(b.id)), top = Math.max(0, ...w.buildings.keys());
+  const edit = watch.done();
   // Its own pieces (the ramps, and a road carried across the highway), not the halves of the roads it split where it joined them.
   for (const s of edit.added) {
     const m = net.pointAt(s, 0.5);
@@ -676,14 +660,25 @@ export function applyConnect(w: World, cmd: Extract<Command, { t: 'connect' }>, 
   return {
     ok: true,
     text: `${n} ramp${n === 1 ? '' : 's'} built${c.note ? `, ${c.note}` : ''}.${victims.length ? ` ${inWay(victims.length, 0)} made way.` : ''}${left}`,
-    undo: () => {
-      const ids = new Set(edit.added.map((s) => s.id));
-      for (const b of w.buildings.values()) if (b.id > top && b.access && ids.has(b.access.seg)) return 'Buildings have gone up along it since.';
-      const err = undoNet(net, edit);
-      if (err) return err;
-      for (const b of gone) if (!blocked(net, b, w.buildings.values())) w.buildings.set(b.id, b);
-      return null;
-    },
+    undo: undoBuilt(w, edit, b0, 'Buildings have gone up along it since.'),
+  };
+}
+
+/**
+ * The undo of a highway, junction or Connect edit. It is made out here so that it holds only what it needs: made beside
+ * the watch and the copy of every building, it kept those alive with it (2.5 MB an edit on New York, for each of a
+ * player's last twenty edits).
+ */
+function undoBuilt(w: World, done: NetWatch | NetEdit, b0: Map<number, Building>, since: string): () => string | null {
+  const edit = done instanceof NetWatch ? done.done() : done, net = w.net;
+  const gone = [...b0.values()].filter((b) => !w.buildings.has(b.id)), top = Math.max(0, ...w.buildings.keys());
+  return () => {
+    const ids = new Set(edit.added.map((s) => s.id));
+    for (const b of w.buildings.values()) if (b.id > top && b.access && ids.has(b.access.seg)) return since;
+    const err = undoNet(net, edit);
+    if (err) return err;
+    for (const b of gone) if (!blocked(net, b, w.buildings.values())) w.buildings.set(b.id, b);
+    return null;
   };
 }
 

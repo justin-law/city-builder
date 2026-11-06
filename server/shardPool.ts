@@ -32,6 +32,12 @@ const CALL_MS = 30_000;
 const RESTART_MS = 1000, RESTART_MAX = 60_000;
 /** A thread up for this long has mended whatever it was: the next crash starts the count again. */
 const STABLE_MS = 10 * 60_000;
+/**
+ * The most memory one city's thread may hold (MB of V8 heap; CITY_HEAP_MB). A city past it is stopped and started again
+ * from its last save, like any city that crashes, and says so in the log: without a limit, one city growing would take
+ * the whole server down with it when the host runs out of memory, and say nothing at all.
+ */
+export const CITY_HEAP_MB = Number(process.env.CITY_HEAP_MB) || 640;
 
 export class Shard {
   state: ShardState = 'asleep';
@@ -78,9 +84,12 @@ export class Shard {
     this.state = 'loading';
     this.readyAt = 0;
     // (tsx again for the thread: under `node --import tsx` it would inherit that, but under anything else it would not)
-    this.worker = new Worker(new URL('./shardWorker.ts', import.meta.url), { execArgv: ['--import', 'tsx', ...process.execArgv.filter((a) => a.startsWith('--cpu-prof'))], workerData: { entry: this.entry, dataDir: this.dataDir, people: this.events.people() } satisfies WorkerStart });
+    this.worker = new Worker(new URL('./shardWorker.ts', import.meta.url), { execArgv: ['--import', 'tsx', ...process.execArgv.filter((a) => a.startsWith('--cpu-prof'))], workerData: { entry: this.entry, dataDir: this.dataDir, people: this.events.people() } satisfies WorkerStart, resourceLimits: { maxOldGenerationSizeMb: CITY_HEAP_MB } });
     this.worker.on('message', (m: FromWorker) => this.onMessage(m));
-    this.worker.on('error', (e) => console.error(`City ${this.id} failed:`, e));
+    this.worker.on('error', (e) => {
+      const m = process.memoryUsage(), oom = (e as { code?: string }).code === 'ERR_WORKER_OUT_OF_MEMORY';
+      console.error(`City ${this.id} failed${oom ? `: it used up its ${CITY_HEAP_MB} MB (CITY_HEAP_MB)` : ''}, up ${this.readyAt ? Math.round((Date.now() - this.readyAt) / 1000) : 0} s, server at ${Math.round(m.rss / 1e6)} MB:`, e);
+    });
     this.worker.on('exit', (code) => this.onExit(code));
   }
 
@@ -128,6 +137,10 @@ export class Shard {
   /** Ask the world something (waking it, if it is asleep). */
   call<T>(what: Call, arg?: unknown, ms = CALL_MS): Promise<T> {
     this.wake();
+    return this.ask(what, arg, ms);
+  }
+
+  private ask<T>(what: Call, arg: unknown, ms: number): Promise<T> {
     if (this.state !== 'loading' && this.state !== 'ready') return Promise.reject(new Error(`City ${this.id} is down.`));
     return new Promise((resolve, reject) => {
       const call = this.nextCall++;
@@ -146,6 +159,12 @@ export class Shard {
       this.call('abort').catch(() => {});
       return { ok: false, text: e.message };
     });
+  }
+
+  /** How the city is doing (its /health figures), for the log: only if it is up, and without counting as wanting it, so it can still go to sleep. */
+  stats(ms = 5000): Promise<Record<string, unknown> | null> {
+    if (this.state !== 'ready') return Promise.resolve(null);
+    return this.ask<Record<string, unknown>>('health', undefined, ms).catch(() => null);
   }
 
   /** Save and stop. Resolves with whether the world said it had saved (false: not within `ms`). */

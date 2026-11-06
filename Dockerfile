@@ -10,4 +10,7 @@ RUN npm run build
 ENV PORT=8787 DATA_DIR=/data
 EXPOSE 8787
 # Run node directly (not through npm), so the stop signal reaches the server and it saves before exiting.
-CMD ["node", "--import", "tsx", "server/main.ts"]
+# Memory: the front's own heap is capped here, and each city's thread at CITY_HEAP_MB (shardPool.ts), so a city that grows
+# too big is stopped and started again with a line in the log, rather than the host killing the whole server without one.
+# Past 80% of the container's limit (or MEMORY_MB) cities with nobody in them sleep early (front.ts).
+CMD ["node", "--max-old-space-size=256", "--import", "tsx", "server/main.ts"]

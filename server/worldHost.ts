@@ -78,6 +78,8 @@ import type { CellPieces } from '../src/world/nycPlane';
 const SHARED = process.env.WORLD_RULES !== 'plots';
 /** Vehicles are only sent to a player whose view is narrower than this, and at most this many. */
 const MAX_VIEW = 4500, MAX_VEHICLES = 4000;
+/** A tick longer than this is written to the log (at most once a minute). */
+const SLOW_TICK_MS = 1000;
 /** `all`: every player is sent the whole world (the old way, kept for comparison: see scripts/load-test.mts). */
 const SEND_ALL = process.env.SYNC === 'all';
 
@@ -285,7 +287,7 @@ export function createWorldHost(o: HostOptions) {
   let savedAt = 0;
   setInterval(() => { save(); backups.take('daily'); }, 24 * 3600 * 1000);
 
-  /** Each player's last few edits that can still be taken back (kept until the server restarts). */
+  /** Each player's last few edits that can still be taken back (for UNDO_MS: older ones are let go each minute). */
   /** The terrain brushes' allowance, per player (shared.ts SCULPT.perMinute). */
   const dabs = new DabBudget();
   const undos = new Map<string, { at: number; undo: () => string | null; terrain?: boolean; hills?: boolean; foliage?: boolean; energy?: number; /** buildings renamed or credited (see resend) */ resend?: number[] }[]>();
@@ -576,7 +578,14 @@ export function createWorldHost(o: HostOptions) {
     tickTime.ms = tickTime.ms * 0.95 + ms * 0.05;
     tickTime.worst = Math.max(tickTime.worst, ms);
     if (t0 - tickTime.at > 10_000) { tickTime.maxMs = tickTime.worst; tickTime.worst = 0; tickTime.at = t0; }
+    // (in the logs, at most once a minute: what a stall was made of, for the next time the server falls over)
+    if (ms > SLOW_TICK_MS && t0 - slowLogged > 60_000) {
+      slowLogged = t0;
+      const m = process.memoryUsage();
+      console.warn(`Slow tick: ${Math.round(ms)} ms (simulation step ${Math.round(sim.lastStepMs)} ms, last rebuild ${Math.round(syncTime.simMs)} ms), ${clients.size} online, ${sim.n} vehicles, ${world.buildings.size} buildings, heap ${Math.round(m.heapUsed / 1e6)} MB`);
+    }
   }
+  let slowLogged = -Infinity;
   /**
    * Rebuilding the simulation after an edit costs tens of milliseconds on a busy New York map (see TrafficSim.rebuildDrivers),
    * and more where an edit breaks many routes. So edits are gathered up: after a rebuild that took
@@ -721,6 +730,14 @@ export function createWorldHost(o: HostOptions) {
   const hourly = (f: Flow): Flow => ({ property: perRealHour(f.property), sales: perRealHour(f.sales), fares: perRealHour(f.fares), upkeep: perRealHour(f.upkeep), utilities: perRealHour(f.utilities), transit: perRealHour(f.transit) });
   setInterval(tick, TICK_MS);
   setInterval(save, 5 * 60 * 1000);
+  // Edits past their ten minutes can't be taken back: let them go (each holds what its undo needs, and nothing else ever cleared them).
+  setInterval(() => {
+    const now = Date.now();
+    for (const [id, list] of undos) {
+      const keep = list.filter((u) => now - u.at <= UNDO_MS);
+      if (!keep.length) undos.delete(id); else if (keep.length < list.length) undos.set(id, keep);
+    }
+  }, 60_000);
 
   /** GET /debug: what the growth model sees, for working out why something isn't building. No player ids. */
   function debugReport() {
