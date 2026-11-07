@@ -864,14 +864,11 @@ export class World {
   }
 
   /**
-   * Replace a junction with a one-way ring: every road is cut back to the ring,
-   * and ring arcs join them counter-clockwise (traffic keeps right). Entering
-   * traffic yields to the ring. Two lanes make a bigger ring: the inner lane goes
-   * round, and drivers move out to the outer one to leave. Anything in the way is
-   * bought out (see roundaboutVictims). Returns an error message, or null on success.
-   * `ramps`: a diamond's junction on the road, where two ramps meet it, may have one too (a roundabout interchange).
+   * What a roundabout here would cut: where each road crosses the ring, and the nodes left inside it (whose roads
+   * go). An error message if it can't be built. Nothing is changed: makeRoundabout builds it, and the shared world
+   * looks first at whose roads these are (online/shared.ts). `ramps` as for makeRoundabout.
    */
-  makeRoundabout(nodeId: number, lanes: 1 | 2 = 1, ramps = false): string | null {
+  roundaboutPlan(nodeId: number, lanes: 1 | 2 = 1, ramps = false): { R: number; cuts: { seg: RSeg; t: number }[]; inside: Set<number> } | string {
     const net = this.net, node = net.nodes.get(nodeId);
     if (!node) return 'No junction there';
     const segs = net.segsAt(nodeId);
@@ -913,6 +910,21 @@ export class World {
         break;
       }
     }
+    return { R, cuts, inside };
+  }
+
+  /**
+   * Replace a junction with a one-way ring: every road is cut back to the ring,
+   * and ring arcs join them counter-clockwise (traffic keeps right). Entering
+   * traffic yields to the ring. Two lanes make a bigger ring: the inner lane goes
+   * round, and drivers move out to the outer one to leave. Anything in the way is
+   * bought out (see roundaboutVictims). Returns an error message, or null on success.
+   * `ramps`: a diamond's junction on the road, where two ramps meet it, may have one too (a roundabout interchange).
+   */
+  makeRoundabout(nodeId: number, lanes: 1 | 2 = 1, ramps = false): string | null {
+    const plan = this.roundaboutPlan(nodeId, lanes, ramps);
+    if (typeof plan === 'string') return plan;
+    const net = this.net, node = net.nodes.get(nodeId)!, { R, cuts, inside } = plan;
     for (const b of this.roundaboutVictims(nodeId, lanes)) this.removeBuilding(b.id);
     const ringNodes = cuts.map(({ seg, t }) => net.splitSeg(seg.id, t));
     for (const n of ringNodes) inside.delete(n.id); // (a cut right at a split point keeps that node, on the ring)
