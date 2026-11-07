@@ -12,8 +12,8 @@ const WIDTH = [2.4, 1.5, 1], STRENGTH = [1, 0.95, 0.6];
 /** How many of them to keep to hand for the map and the globe to share. */
 const KEEP_PICTURES = 24;
 
-/** A cell there is something to show of from far off. `rev`: of its roads, if it has any; `real`: of its picture. */
-export interface CellEntry { id: string; cell: PlaneCell; rev: string; real: string; built: boolean; city: { x: number; y: number; area: number } | null }
+/** A cell there is something to show of from far off. `rev`: of its roads, if it has any; `real`: of its picture. `noWater`: the picture has none yet (server/paintJob.ts). */
+export interface CellEntry { id: string; cell: PlaneCell; rev: string; real: string; built: boolean; city: { x: number; y: number; area: number } | null; noWater?: boolean }
 
 /** Which cells have an overview, and each one's levels as they are fetched. Shared by the map and the globe. */
 export class Overviews {

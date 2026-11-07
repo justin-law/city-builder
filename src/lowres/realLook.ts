@@ -54,6 +54,9 @@ export const boxOf = (c: PlaneCell): { x0: number; y0: number; x1: number; y1: n
   return { x0: c.x - h, y0: c.y - h, x1: c.x + h, y1: c.y + h };
 };
 
+/** The boxes the tiles keep their water out of, for the pictures drawn: not where a picture has no water yet, or the tiles' rivers would go and leave a square of land. */
+export const waterBoxes = (drawn: CellEntry[]): { x0: number; y0: number; x1: number; y1: number }[] => drawn.filter((e) => !e.noWater).map((e) => boxOf(e.cell));
+
 interface Held { e: CellEntry; lod: number; going: number; tex: THREE.Texture | null; mesh: THREE.Mesh | null; size: number; used: number }
 
 export const textureOf = (image: ImageBitmap, anisotropy = 1): THREE.Texture => {
@@ -108,7 +111,7 @@ export class RealMap {
     }
     for (const h of this.held.values()) if (h.used !== this.clock && h.mesh?.visible) { h.mesh.visible = false; changed = true; }
     this.trim(cx, (y0 + y1) / 2);
-    const boxes = [...this.held.values()].filter((h) => h.mesh).map((h) => boxOf(h.e.cell)), key = JSON.stringify(boxes);
+    const boxes = waterBoxes([...this.held.values()].filter((h) => h.mesh).map((h) => h.e)), key = JSON.stringify(boxes);
     if (key !== this.boxes) { this.boxes = key; this.onBoxes?.(boxes); changed = true; }
     if (this.fresh) { this.fresh = false; changed = true; }
     return changed;
@@ -116,8 +119,10 @@ export class RealMap {
 
   private get(e: CellEntry): Held {
     let h = this.held.get(e.id);
-    if (h && h.e.real !== e.real) { h.e = e; h.lod = -1; }
-    if (!h) { h = { e, lod: -1, going: -1, tex: null, mesh: null, size: 0, used: this.clock }; this.held.set(e.id, h); }
+    if (h && h.e.real !== e.real) h.lod = -1;
+    // (and the latest of what is known of it: whether it has water can change while the picture doesn't)
+    if (h) h.e = e;
+    else { h = { e, lod: -1, going: -1, tex: null, mesh: null, size: 0, used: this.clock }; this.held.set(e.id, h); }
     return h;
   }
 

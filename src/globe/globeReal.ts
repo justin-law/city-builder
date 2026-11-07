@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import type { CellEntry, Overviews } from '../lowres/farRoads';
-import { boxOf, levelFor, REAL_GLSL, realUniforms, textureOf } from '../lowres/realLook';
+import { levelFor, REAL_GLSL, realUniforms, textureOf, waterBoxes } from '../lowres/realLook';
 import { MUTE_GLSL } from '../render/toon';
 import { unmerc } from '../world/plane';
 import { GRADE_GLSL, GRADE_UNIFORMS } from './globeTiles';
@@ -94,13 +94,14 @@ export class GlobeReal {
       const near = facing > 0 && (e.built || (alt < SURVEYS_BELOW && Math.acos(Math.min(1, facing)) < alt * SURVEY_REACH + 0.02));
       if (!near) { if (was) this.drop(was); continue; }
       const pixels = ((e.cell.half * 2) / mppAt) * Math.max(0.3, Math.cos(lat)) * dpr, lod = levelFor(pixels, e.built), g = was ?? this.add(e);
-      if (g.e.real !== e.real) { g.e = e; g.lod = -1; }
+      if (g.e.real !== e.real) g.lod = -1;
+      g.e = e;
       if (g.lod !== lod && g.going !== lod) this.fetch(g, lod);
       if (g.mesh) g.mesh.visible = true;
       if (g.material) g.material.uniforms.uBoost.value = boost;
     }
     this.markCities(alt, dpr);
-    const boxes = [...this.held.values()].filter((g) => g.mesh && g.mesh.visible).map((g) => boxOf(g.e.cell)), key = JSON.stringify(boxes);
+    const boxes = waterBoxes([...this.held.values()].filter((g) => g.mesh && g.mesh.visible).map((g) => g.e)), key = JSON.stringify(boxes);
     if (key !== this.boxes) { this.boxes = key; this.onBoxes?.(boxes); }
   }
 

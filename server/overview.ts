@@ -5,6 +5,7 @@ import zlib from 'node:zlib';
 import type { RoadNetwork } from '../src/net/network';
 import { classOf, OVERVIEW_LODS, overviewLod, type OverviewPiece } from '../src/world/overview';
 import type { PlaneCell } from '../src/world/plane';
+import { NO_WATER_FILE } from './paintJob';
 
 /**
  * A built cell's overview on disk beside its save (world/overview.ts), kept small and counted in the disk budget with everything else in the
@@ -66,14 +67,17 @@ export const hasOverview = (dir: string): boolean => fs.existsSync(fileOf(dir, O
 const revOf = (st: fs.Stats) => `${Math.round(st.mtimeMs).toString(36)}-${st.size.toString(36)}`;
 
 const revAt = (f: string): string => { try { return revOf(fs.statSync(f)); } catch { return ''; } };
+/** A cell from far off. `noWater`: its picture has no water in it yet (paintJob.ts NO_WATER_FILE), so the tiles keep their own there. */
+export interface OverviewEntry { id: string; rev: string; real: string; built: boolean; city: { x: number; y: number; area: number } | null; noWater?: true }
+
 /** GET /api/overview: what there is to show of cells from far off: their roads, their pictures, and whether anything is built. */
-export function overviewIndex(cells: { id: string; dir: string; built: boolean }[]): { id: string; rev: string; real: string; built: boolean; city: { x: number; y: number; area: number } | null }[] {
-  const out: { id: string; rev: string; real: string; built: boolean; city: { x: number; y: number; area: number } | null }[] = [];
+export function overviewIndex(cells: { id: string; dir: string; built: boolean }[]): OverviewEntry[] {
+  const out: OverviewEntry[] = [];
   for (const c of cells) {
     const rev = revAt(fileOf(c.dir, 0)), real = revAt(path.join(c.dir, 'real-2.png'));
     let city = null;
     try { city = JSON.parse(fs.readFileSync(path.join(c.dir, 'overview-city.json'), 'utf8')) as { x: number; y: number; area: number } | null; } catch { /* nothing built, or nothing written yet */ }
-    if (rev || real) out.push({ id: c.id, rev, real, built: c.built && !!rev, city });
+    if (rev || real) out.push({ id: c.id, rev, real, built: c.built && !!rev, city, ...(real && fs.existsSync(path.join(c.dir, NO_WATER_FILE)) ? { noWater: true as const } : {}) });
   }
   return out;
 }

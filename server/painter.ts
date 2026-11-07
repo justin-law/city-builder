@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { Worker } from 'node:worker_threads';
-import type { PaintJob } from './paintWorker';
+import type { PaintJob } from './paintJob';
 
 /** How long after asking a cell is painted, so that a burst of edits or a run of surveys comes to one picture each. */
 const WAIT_MS = 5000;
