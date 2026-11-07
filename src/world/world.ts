@@ -944,12 +944,12 @@ export class World {
   // ------------------------------------------------------------ interchanges
 
   fitInterchange(kind: InterchangeKind, p: V2, flip: boolean, scale = 1, rampLanes = 1): Fit {
-    const fit = fitInterchange(this.net, kind, p, flip, scale);
+    const fit = fitInterchange(this.net, kind, p, flip, scale, rampLanes);
     return 'plan' in fit ? { ...fit, plan: withRampLanes(fit.plan, rampLanes) } : fit;
   }
 
   planInterchange(kind: InterchangeKind, p: V2, flip: boolean, scale = 1, rampLanes = 1): Plan | string {
-    const plan = planInterchange(this.net, kind, p, flip, scale);
+    const plan = planInterchange(this.net, kind, p, flip, scale, rampLanes);
     return typeof plan === 'string' ? plan : withRampLanes(plan, rampLanes);
   }
 

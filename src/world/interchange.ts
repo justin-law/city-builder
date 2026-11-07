@@ -2,7 +2,7 @@ import { RAMP_RULES } from '../net/rampRules';
 import { rampEndNode } from '../net/rampJoin';
 import { add, bez, closest, curveIntersections, dist, dot, mul, norm, sub, tangent, type Cubic, type V2 } from '../net/geometry';
 import type { RoadNetwork, RSeg } from '../net/network';
-import { ROAD_TYPES, type RoadTypeId } from '../net/roadTypes';
+import { ROAD_TYPES, roadWidth, type RoadTypeId } from '../net/roadTypes';
 
 /**
  * Interchange templates. Each template is a set of ramps described in a local
@@ -26,8 +26,11 @@ export const INTERCHANGES: Record<InterchangeKind, { name: string; blurb: string
 };
 
 type Group = 'A' | 'B' | 'C' | 'D' | 'R';
-/** A ramp point in the local frame, with travel direction and (for ends) the road it joins. */
-interface Pt { x: number; y: number; dx: number; dy: number; on?: Group; level?: number }
+/**
+ * A ramp point in the local frame, with travel direction and (for ends) the road it joins. `turn`: at an end on the
+ * crossing road, meet it this many radians off its own direction (anticlockwise), instead of running in along it.
+ */
+interface Pt { x: number; y: number; dx: number; dy: number; on?: Group; level?: number; turn?: number }
 interface RampSpec { pts: Pt[]; type: RoadTypeId; lanes: number }
 
 /** Where the template sits in the world. */
@@ -59,13 +62,17 @@ export interface Plan {
   stubs?: V2[];
 }
 
-const P = (x: number, y: number, dx: number, dy: number, on?: Group, level?: number): Pt => ({ x, y, dx, dy, on, level });
+const P = (x: number, y: number, dx: number, dy: number, on?: Group, level?: number, turn?: number): Pt => ({ x, y, dx, dy, on, level, turn });
 const ROAD_TYPES_AT_GRADE = new Set<RoadTypeId>(['street', 'avenue', 'stroad']);
 
 // ------------------------------------------------------------------ templates
 
 /** Template size factor ([ and ] in the tool): bigger means gentler, faster ramps and more land. */
 let K = 1;
+/** Half the width of the ramps being laid out (they are 1 or 2 lanes): wider ramps need more room between them. */
+let HALF = roadWidth(ROAD_TYPES.ramp, 1) / 2;
+/** Clear ground left between two ramp decks side by side. */
+const CLEAR = 1.5;
 const LOOP_BASE = RAMP_RULES.loop; // loop radius
 const OUTER_BASE = 240; // reach of outer ramps along each road (≥ 5.83 × LOOP so they clear the loops)
 const DIAMOND_BASE = 260;
@@ -80,11 +87,24 @@ function diamond(g: number): RampSpec[] {
   ]);
 }
 
-function loopIn(g: number): RampSpec {
+/**
+ * The angle a ramp meets the crossing road at when another ramp meets it at the same point from the other side
+ * (a cloverleaf's two loops, and its two outer ramps). Running in along the road, the two decks would lie on top of
+ * each other for tens of metres; at this angle they part within `PAIR_REACH` metres of the junction, wide ramps or narrow.
+ */
+const PAIR_REACH = 15;
+const pairAngle = () => Math.asin(Math.min(0.7, (HALF + CLEAR / 2) / PAIR_REACH));
+
+function loopIn(g: number, paired = false): RampSpec {
   const { LOOP, OUTER, DIAMOND } = sz(); void LOOP; void OUTER; void DIAMOND;
   // Road (heading -y) → A, looping 270° to the right in the quadrant before the bridge.
   const R = LOOP;
-  return { pts: [P(0, -g - R, 0, -1, 'R'), P(-R, -g - 2 * R, -1, 0), P(-2 * R, -g - R, 0, 1), P(-R, -g, 1, 0, 'A')], type: 'ramp', lanes: 1 };
+  if (!paired) return { pts: [P(0, -g - R, 0, -1, 'R'), P(-R, -g - 2 * R, -1, 0), P(-2 * R, -g - R, 0, 1), P(-R, -g, 1, 0, 'A')], type: 'ramp', lanes: 1 };
+  // With a loop in the next quadrant too (a cloverleaf), the two would be tangent to the road at one point, and their
+  // decks on top of each other there. Each circle stands off the road by enough for both decks and the ground
+  // between, and the loop turns off the road at an angle to reach it.
+  const off = HALF + CLEAR / 2, cx = -R - off, cy = -g - R;
+  return { pts: [P(0, cy, 0, -1, 'R', undefined, -pairAngle()), P(cx, cy - R, -1, 0), P(cx - R, cy, 0, 1), P(cx, -g, 1, 0, 'A')], type: 'ramp', lanes: 1 };
 }
 
 function parclo(g: number): RampSpec[] {
@@ -99,12 +119,14 @@ function parclo(g: number): RampSpec[] {
 
 function cloverleaf(g: number): RampSpec[] {
   const { LOOP, OUTER, DIAMOND } = sz(); void LOOP; void OUTER; void DIAMOND;
-  const L = OUTER;
+  const L = OUTER, a = pairAngle();
+  // (the two outer ramps on a side meet the road at one point from either side of it, and the two loops likewise:
+  // each pair comes in at an angle, so that their decks part)
   return sides([
-    { pts: [P(-L, -g, 1, 0, 'A'), P(0, -g - L, 0, -1, 'R')], type: 'ramp', lanes: 1 }, // A → road, right turn
-    loopIn(g), // road → A, left turn
-    flipSpec(loopIn(g)), // A → road, left turn
-    { pts: [P(0, -g - L, 0, 1, 'R'), P(L, -g, 1, 0, 'A')], type: 'ramp', lanes: 1 }, // road → A, right turn
+    { pts: [P(-L, -g, 1, 0, 'A'), P(0, -g - L, 0, -1, 'R', undefined, a)], type: 'ramp', lanes: 1 }, // A → road, right turn
+    loopIn(g, true), // road → A, left turn
+    flipSpec(loopIn(g, true)), // A → road, left turn
+    { pts: [P(0, -g - L, 0, 1, 'R', undefined, -a), P(L, -g, 1, 0, 'A')], type: 'ramp', lanes: 1 }, // road → A, right turn
   ]);
 }
 
@@ -160,7 +182,7 @@ function sides(rs: RampSpec[]): RampSpec[] {
 
 /** Mirror across the road and reverse: keeps right-hand traffic, swaps entry loops for exit loops. */
 function flipSpec(r: RampSpec): RampSpec {
-  return { ...r, pts: [...r.pts].reverse().map((p) => ({ ...p, x: -p.x, dx: p.dx, dy: -p.dy })) };
+  return { ...r, pts: [...r.pts].reverse().map((p) => ({ ...p, x: -p.x, dx: p.dx, dy: -p.dy, turn: p.turn && -p.turn })) };
 }
 
 // ------------------------------------------------------------------ site detection
@@ -253,8 +275,9 @@ function trumpetSite(net: RoadNetwork, p: V2, parallel: RSeg[], d0: V2): Site | 
 // ------------------------------------------------------------------ planning
 
 /** Plan an interchange at p: ramp curves with heights, or an error message. */
-export function planInterchange(net: RoadNetwork, kind: InterchangeKind, p: V2, flip: boolean, scale = 1): Plan | string {
+export function planInterchange(net: RoadNetwork, kind: InterchangeKind, p: V2, flip: boolean, scale = 1, rampLanes = 1): Plan | string {
   K = Math.max(0.6, Math.min(1.8, scale));
+  HALF = roadWidth(ROAD_TYPES.ramp, rampLanes) / 2;
   const site = findSite(net, p, kind);
   if (typeof site === 'string') return site;
   let specs: RampSpec[];
@@ -332,8 +355,8 @@ export type Fit = { plan: Plan; flip: boolean; scale: number; adjusted: boolean 
  * one asked for doesn't fit. On failure, returns the reason and a loose ghost
  * of the layout so the player can see what it needs.
  */
-export function fitInterchange(net: RoadNetwork, kind: InterchangeKind, p: V2, flip: boolean, scale = 1): Fit {
-  const first = planInterchange(net, kind, p, flip, scale);
+export function fitInterchange(net: RoadNetwork, kind: InterchangeKind, p: V2, flip: boolean, scale = 1, rampLanes = 1): Fit {
+  const first = planInterchange(net, kind, p, flip, scale, rampLanes);
   if (typeof first !== 'string') return { plan: first, flip, scale, adjusted: false };
   const site = findSite(net, p, kind);
   if (typeof site !== 'string') {
@@ -341,11 +364,12 @@ export function fitInterchange(net: RoadNetwork, kind: InterchangeKind, p: V2, f
     for (const sc of [scale, scale * 0.85, scale * 1.15, scale * 0.7, scale * 1.3, scale * 1.5]) for (const f of flips) {
       if (sc === scale && f === flip) continue;
       const k = Math.max(0.6, Math.min(1.8, sc));
-      const plan = planInterchange(net, kind, p, f, k);
+      const plan = planInterchange(net, kind, p, f, k, rampLanes);
       if (typeof plan !== 'string') return { plan, flip: f, scale: k, adjusted: true };
     }
   }
   K = Math.max(0.6, Math.min(1.8, scale));
+  HALF = roadWidth(ROAD_TYPES.ramp, rampLanes) / 2;
   const ghost = looseRamps(net, kind, typeof site === 'string' ? fallbackSite(net, p) : site, flip);
   return { error: first, ghost };
 }
@@ -436,6 +460,7 @@ function placeRamp(net: RoadNetwork, site: Site, spec: RampSpec, loose = false):
       const phi = (k === 0 ? side : -side) * RAMP_ANGLE;
       return { pos: snap.pt, dir: { x: t.x * Math.cos(phi) - t.y * Math.sin(phi), y: t.x * Math.sin(phi) + t.y * Math.cos(phi) }, level: snap.level, free: false };
     }
+    if (p.on === 'R' && p.turn) return { pos: snap.pt, dir: { x: t.x * Math.cos(p.turn) - t.y * Math.sin(p.turn), y: t.x * Math.sin(p.turn) + t.y * Math.cos(p.turn) }, level: snap.level, free: false };
     return { pos: snap.pt, dir: p.on === 'R' && Math.abs(dot(t, dir)) < 0.7 ? dir : t, level: snap.level, free: false };
   });
   const bad = pts.find((q) => typeof q === 'string');
