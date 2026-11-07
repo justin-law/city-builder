@@ -1,0 +1,110 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import zlib from 'node:zlib';
+import { afterAll, describe, expect, it } from 'vitest';
+import { Energy } from '../server/energy';
+import { startFront, type Front } from '../server/front';
+import { overviewIndex } from '../server/overview';
+import { encodePng } from '../server/paintCell';
+import { paintPictures } from '../server/paintJob';
+import { coarseTerrain, generateTerrain } from '../server/terrain/generate';
+import { surveyFellBack } from '../src/world/terrainMap';
+import { cellId, cellOf, fromCell, type PlaneCell } from '../src/world/plane';
+
+// Santarém, up the Amazon: never built on, but surveyed while Overpass was busy. The survey fell back on Natural Earth, which has no rivers, and
+// was kept for good; its picture was land, and the tiles left their river out under it. Manaus's cell was the same.
+const santarem = cellOf({ lat: -2.24527, lon: -55.33 }), id = cellId(santarem);
+const dirs: string[] = [], fronts: Front[] = [];
+afterAll(async () => {
+  for (const f of fronts) await f.shutdown();
+  for (const d of dirs) fs.rmSync(d, { recursive: true, force: true });
+}, 30000);
+const tmp = () => { const d = fs.mkdtempSync(path.join(os.tmpdir(), 'heal-')); dirs.push(d); return d; };
+
+/** The river through the middle of a cell, east to west, as Overpass sends it. */
+function river(c: PlaneCell) {
+  const r = c.half + 2000, g = [[-r, -3000], [r, -3000], [r, 3000], [-r, 3000], [-r, -3000]].map(([x, y]) => fromCell(c, { x, y }));
+  return { type: 'relation', id: 1, tags: { natural: 'water', water: 'river', type: 'multipolygon' }, members: [{ type: 'way', role: 'outer', geometry: g }] };
+}
+/** The network: Natural Earth all land, and Overpass either busy or answering with the river. */
+function net(c: PlaneCell, overpass: boolean) {
+  const f = (async (input: RequestInfo | URL) => {
+    const url = String(input);
+    if (/ne_10m/.test(url)) {
+      const ring = [[-180, -85], [180, -85], [180, 85], [-180, 85], [-180, -85]];
+      return new Response(JSON.stringify({ features: /lakes/.test(url) ? [] : [{ geometry: { type: 'Polygon', coordinates: [ring] } }] }));
+    }
+    return overpass ? new Response(JSON.stringify({ elements: [river(c)] })) : new Response('busy', { status: 504 });
+  }) as typeof fetch;
+  return { fetch: f, sleep: async () => {} };
+}
+const until = async (ok: () => boolean | Promise<boolean>, ms: number) => { const t = Date.now(); while (!(await ok()) && Date.now() - t < ms) await new Promise((r) => setTimeout(r, 100)); };
+
+/** A picture's red (water) at the middle of the cell, from its smallest size. */
+function waterInMiddle(dir: string): number {
+  const png = fs.readFileSync(path.join(dir, 'real-2.png')), size = png.readUInt32BE(16), stride = size * 3;
+  const at0 = png.indexOf('IDAT') + 4, len = png.readUInt32BE(at0 - 8), raw = zlib.inflateSync(png.subarray(at0, at0 + len)), row = new Uint8Array(stride);
+  for (let j = 0; j <= size / 2; j++) for (let i = 0; i < stride; i++) row[i] = raw[j * (stride + 1) + 1 + i] + (raw[j * (stride + 1)] === 2 ? row[i] : 0);
+  return row[Math.floor(size / 2) * 3];
+}
+/** A survey as the live server kept one, from before the report said Overpass had failed: its warning says so. */
+const oldFallBack = (c: PlaneCell, dir: string) => {
+  const g = coarseTerrain(c, path.join(dir, 'no-cache'));
+  return JSON.stringify({ map: g.map, outlines: g.outlines, sea: g.sea, report: { source: { water: 'natural-earth' }, warnings: ['Overpass failed (Gateway Timeout): using Natural Earth.'] } });
+};
+
+describe('a survey made without OpenStreetMap', () => {
+  it('says so, is not kept in the cache, and comes out right when asked again', async () => {
+    const cacheDir = tmp(), req = { row: santarem.row, col: santarem.col, plane: true, name: id };
+    const busy = await generateTerrain(req, { cacheDir, ...net(santarem, false) });
+    expect(busy.report.overpassFailed).toBe(true);
+    expect(surveyFellBack(busy.report)).toBe(true);
+    expect(busy.outlines.water ?? []).toEqual([]);
+    const later = await generateTerrain(req, { cacheDir, ...net(santarem, true) });
+    expect(surveyFellBack(later.report)).toBe(false);
+    expect(later.outlines.water!.length).toBeGreaterThan(0);
+  }, 60000);
+
+  it('is known from before the report said so, by its warning', () => {
+    expect(surveyFellBack({ warnings: ['Overpass failed (Gateway Timeout): using Natural Earth.'] })).toBe(true);
+    expect(surveyFellBack({ warnings: ['2 coastline ends stopped near the map: carried straight to the edge.'] })).toBe(false);
+    expect(surveyFellBack(undefined)).toBe(false);
+  });
+
+  it('is painted with no water in it, so the tiles keep their river', () => {
+    const dir = tmp(), terrain = path.join(dir, 'terrain.json');
+    fs.writeFileSync(terrain, oldFallBack(santarem, dir));
+    paintPictures({ dir, half: santarem.half, terrain, nyc: false });
+    expect(overviewIndex([{ id, dir, built: false }])[0].noWater).toBe(true);
+  });
+});
+
+describe('a server with a square of land on the map already', () => {
+  it('paints it again, surveys it again with nobody looking or building, and draws the river once it has it', async () => {
+    // (as the live server has it: the survey kept for good, and a picture of land with no mark, painted before pictures said they had no water)
+    const d = tmp(), dir = path.join(d, 'cells', id), terrain = path.join(dir, 'terrain.json');
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(terrain, oldFallBack(santarem, d));
+    fs.writeFileSync(path.join(dir, 'real-2.png'), encodePng(new Uint8Array(4 * 4 * 3), 4));
+    const before = overviewIndex([{ id, dir, built: false }])[0];
+    expect(before.noWater).toBeUndefined();
+
+    process.env.WORLD_MAP = 'region';
+    const f = await startFront({ port: 0, dataDir: d, energy: new Energy(false), shutdownMs: 15000, idleMs: 60_000, terrain: net(santarem, true) });
+    delete process.env.WORLD_MAP;
+    fronts.push(f);
+    const api = `http://127.0.0.1:${f.port}`;
+    const entry = async () => ((await (await fetch(`${api}/api/overview`)).json()) as { id: string; real: string; noWater?: boolean }[]).find((e) => e.id === id);
+
+    await until(() => !fs.readFileSync(terrain, 'utf8').includes('Overpass failed'), 30000);
+    const now = JSON.parse(fs.readFileSync(terrain, 'utf8')) as { outlines: { water?: unknown[] }; report: { warnings: string[] } };
+    expect(surveyFellBack(now.report)).toBe(false);
+    expect(now.outlines.water!.length).toBeGreaterThan(0);
+    await until(async () => { const e = await entry(); return !!e && e.real !== before.real && !e.noWater && waterInMiddle(dir) > 200; }, 40000);
+    const e = (await entry())!;
+    expect(e.noWater).toBeUndefined();
+    expect(e.real).not.toBe(before.real);
+    expect(waterInMiddle(dir)).toBeGreaterThan(200);
+  }, 90000);
+});

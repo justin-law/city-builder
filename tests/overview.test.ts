@@ -268,4 +268,13 @@ describe('/api/overview and /api/real', () => {
     fs.utimesSync(path.join(shardDir, 'real-2.png'), later, new Date(Date.now() + 120000));
     expect(paintedUpToDate(shardDir)).toBe(true);
   });
+  it('knows a picture was painted from a guess at its water before pictures said so, or still says so after the survey came in', () => {
+    expect(paintedUpToDate(shardDir)).toBe(true);
+    // (painted from a guess before the mark: the square of land a server already has gets painted again when it starts)
+    expect(paintedUpToDate(shardDir, { noWater: true })).toBe(false);
+    fs.writeFileSync(path.join(shardDir, 'real-no-water'), '');
+    expect(paintedUpToDate(shardDir, { noWater: true })).toBe(true);
+    expect(paintedUpToDate(shardDir)).toBe(false);
+    fs.rmSync(path.join(shardDir, 'real-no-water'));
+  });
 });

@@ -208,6 +208,8 @@ export async function startFront(o: FrontOptions): Promise<Front> {
     },
   });
   for (const e of registry.list()) if (e.pending && e.map.cell) setTimeout(() => cells.look(planeCell(e.map.cell!.row, e.map.cell!.col), false, 0), 0);
+  // (surveys made without OpenStreetMap, which have no rivers: again, in their turn)
+  setTimeout(() => { const ids = cells.healAll(); if (ids.length) console.log(`Surveying again, as they were made without OpenStreetMap: ${ids.join(', ')}`); }, 0);
   const raw2 = (ws: WebSocket, s: string) => { if (ws.readyState === ws.OPEN) ws.send(s); };
   /** Tell everyone what has changed among the named places. */
   const pinsChanged = (add: Pin[], remove: string[] = []) => {
@@ -408,13 +410,13 @@ export async function startFront(o: FrontOptions): Promise<Front> {
   // ---- how cells look from far off: painted from what is on disk, read from disk, and never waking one
   const painter = new Painter();
   /** Built cells, and those surveyed and not built. */
-  function farCells(): { id: string; dir: string; built: boolean; terrain: string | null; nyc: boolean; half: number }[] {
-    const out: { id: string; dir: string; built: boolean; terrain: string | null; nyc: boolean; half: number }[] = [], seen = new Set<string>();
+  function farCells(): { id: string; dir: string; built: boolean; terrain: string | null; nyc: boolean; half: number; pending?: boolean }[] {
+    const out: { id: string; dir: string; built: boolean; terrain: string | null; nyc: boolean; half: number; pending?: boolean }[] = [], seen = new Set<string>();
     for (const e of registry.list()) {
       if (!e.map.cell) continue;
       const id = cellId(planeCell(e.map.cell.row, e.map.cell.col));
       seen.add(id);
-      out.push({ id, dir: path.dirname(path.resolve(DATA, e.save)), built: true, terrain: e.terrain ? path.resolve(DATA, e.terrain) : null, nyc: e.map.water === 'nyc-plane', half: e.map.half });
+      out.push({ id, dir: path.dirname(path.resolve(DATA, e.save)), built: true, terrain: e.terrain ? path.resolve(DATA, e.terrain) : null, nyc: e.map.water === 'nyc-plane', half: e.map.half, pending: e.pending });
     }
     const root = path.join(DATA, 'cells');
     for (const id of fs.existsSync(root) ? fs.readdirSync(root) : []) {
@@ -836,7 +838,8 @@ export async function startFront(o: FrontOptions): Promise<Front> {
   await new Promise<void>((resolve) => server.listen(o.port, resolve));
   const port = (server.address() as AddressInfo).port;
   // (what has changed, or never been painted, since this server last ran: one at a time, from now on)
-  for (const c of farCells()) if (!paintedUpToDate(c.dir)) paint(c.id);
+  // (and what was painted from a guess at its water before pictures said so: a square of land over the tiles' rivers, healed with no one building there)
+  for (const c of farCells()) if (!paintedUpToDate(c.dir, { noWater: c.pending || cells.fellBack(cellNamed(c.id)!) })) paint(c.id);
   console.log(`One More Lane server on http://localhost:${port}: ${registry.list().map((e) => e.name).join(', ')}`);
 
   return {

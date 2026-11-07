@@ -10,6 +10,9 @@
  * Nobody has to wait for any of this. Cells the camera is heading for are surveyed ahead of it, and an edit on land whose survey
  * hasn't come in builds the cell at once, on coarse water (terrain/generate.ts coarseTerrain). When the real water arrives, what was
  * built is fitted to it (world/reconcile.ts), and the player is told what changed.
+ *
+ * A survey made without OpenStreetMap (Overpass busy or down) is Natural Earth's land, with no rivers: it is kept to go on with, as the coarse
+ * water is, and surveyed again until OpenStreetMap answers, waiting longer each time it doesn't. Nobody has to be looking.
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -20,15 +23,17 @@ import { cellId, cellNamed, type PlaneCell } from '../src/world/plane';
 import { clearFoundingCache, softLimit, usedBytes } from './diskBudget';
 import { savePath, type Registry, type ShardEntry } from './registry';
 import { coarseTerrain, fetchNaturalEarth, generateTerrain, type TerrainOptions } from './terrain/generate';
-import type { GeneratedTerrain } from '../src/world/terrainMap';
+import { fileFellBack, surveyFellBack, type GeneratedTerrain } from '../src/world/terrainMap';
 
 export const SURVEYED_CAP = 50e6;
 /** Asking for what the camera might reach, not what it has: the wait between one query and the next, and how that grows after a failure. */
 const AHEAD_GAP_MS = 5000, AHEAD_BACKOFF_MS = 5 * 60_000;
+/** A survey made without OpenStreetMap is tried again after this, then twice as long each time, up to the most. */
+export const RESURVEY_MS = 10 * 60_000, RESURVEY_MOST_MS = 6 * 3600_000;
 /** What is looked at comes first; what is only ahead of the camera comes after, nearest first. */
 export const LOOKED_AT = 1, AHEAD = 2;
 
-interface Saved { map: MapRecord; outlines: OutlinesData; sea?: boolean; coarse?: boolean }
+interface Saved { map: MapRecord; outlines: OutlinesData; sea?: boolean; coarse?: boolean; report?: { overpassFailed?: boolean; warnings?: string[] } }
 
 export interface CellsOptions {
   terrain?: TerrainOptions;
@@ -53,6 +58,10 @@ export class Cells {
   private counted = new Set<string>();
   private going: string | null = null;
   private failed = new Map<string, string>();
+  /** Cells whose survey was made without OpenStreetMap: when to try again, and how long the wait after that. */
+  private again = new Map<string, { at: number; wait: number; timer?: ReturnType<typeof setTimeout> }>();
+  /** Whether a terrain file was made without OpenStreetMap, by its time on disk: so it is read once. */
+  private fellBackOf = new Map<string, { mtime: number; size: number; fell: boolean }>();
   /** The last survey's figures, for City Hall and the report. */
   lastSurvey: { id: string; ms: number; bytes: number } | null = null;
   private readonly root: string;
@@ -62,6 +71,45 @@ export class Cells {
   }
 
   private file(id: string): string { return path.join(this.root, id, 'terrain.json'); }
+
+  /** A cell's water on disk: its world's, if it is built, or its survey's. */
+  private waterFile(c: PlaneCell): string | null {
+    const shard = this.shardOf(c);
+    return shard ? (shard.terrain ? path.resolve(this.dataDir, shard.terrain) : null) : this.file(cellId(c));
+  }
+
+  /** Was this cell's survey made without OpenStreetMap? Then it has no rivers, and is to be surveyed again. */
+  fellBack(c: PlaneCell): boolean {
+    const f = this.waterFile(c);
+    if (!f) return false;
+    let st: fs.Stats;
+    try { st = fs.statSync(f); } catch { return false; }
+    const id = cellId(c), had = this.fellBackOf.get(id);
+    // (a look touches a survey's time, not its size: the same size and no later than it was read is the same file)
+    if (had && had.size === st.size && had.mtime >= st.mtimeMs - 1) return had.fell;
+    let fell = false;
+    try { fell = fileFellBack(fs.readFileSync(f, 'utf8')); } catch { /* (gone meanwhile) */ }
+    this.fellBackOf.set(id, { mtime: st.mtimeMs, size: st.size, fell });
+    return fell;
+  }
+
+  /** Every cell whose survey was made without OpenStreetMap, surveyed again in its turn (when the server starts). */
+  healAll(): string[] {
+    const ids = new Set<string>(this.registry.list().filter((e) => e.map.cell && !e.pending).map((e) => cellId(e.map.cell!)));
+    if (fs.existsSync(this.root)) for (const id of fs.readdirSync(this.root)) ids.add(id);
+    const out: string[] = [];
+    for (const id of ids) {
+      const c = cellNamed(id);
+      if (c && cellId(c) === id && this.fellBack(c)) { out.push(id); this.look(c, false, AHEAD); }
+    }
+    return out;
+  }
+
+  /** Is a survey made without OpenStreetMap due to be tried again? */
+  private owedAgain(c: PlaneCell): boolean {
+    const a = this.again.get(cellId(c));
+    return (!a || Date.now() >= a.at) && this.fellBack(c);
+  }
 
   /** The shard a cell is, if it is built. */
   shardOf(c: PlaneCell): ShardEntry | undefined {
@@ -80,12 +128,13 @@ export class Cells {
   info(c: PlaneCell): CellInfo {
     const id = cellId(c), state = this.state(c), shard = this.shardOf(c);
     const base: CellInfo = { type: 'cell', id, state, ...(shard ? { shard: shard.id } : {}), ...(this.failed.has(id) ? { why: this.failed.get(id) } : {}) };
-    const f = shard?.terrain ? path.resolve(this.dataDir, shard.terrain) : state === 'surveyed' ? this.file(id) : null;
+    // (a survey being made again is still there to go on with)
+    const f = shard?.terrain ? path.resolve(this.dataDir, shard.terrain) : state === 'surveyed' || (state === 'surveying' && this.fellBack(c)) ? this.file(id) : null;
     if (!f || !fs.existsSync(f)) return base;
     const t = JSON.parse(fs.readFileSync(f, 'utf8')) as Saved;
     // (looked at: the last to be given up)
     if (!shard) { const now = new Date(); fs.utimesSync(f, now, now); }
-    return { ...base, water: { name: t.map.water, map: { half: t.map.half, origin: t.map.origin, scale: t.map.scale, cell: t.map.cell }, outlines: t.outlines, sea: t.sea ?? true, ...(t.coarse ? { coarse: true } : {}) } };
+    return { ...base, water: { name: t.map.water, map: { half: t.map.half, origin: t.map.origin, scale: t.map.scale, cell: t.map.cell }, outlines: t.outlines, sea: t.sea ?? true, ...(t.coarse || surveyFellBack(t.report) ? { coarse: true } : {}) } };
   }
 
   /** Someone is looking at this cell: survey it if nothing is known of it yet. */
@@ -93,7 +142,7 @@ export class Cells {
     const id = cellId(c), had = this.queue.find((q) => cellId(q.c) === id);
     if (had) { if (priority < had.priority) { had.priority = priority; void this.next(); } return; }
     if (this.going === id) return;
-    const s = this.state(c), owed = !!this.shardOf(c)?.pending;
+    const s = this.state(c), owed = !!this.shardOf(c)?.pending || this.owedAgain(c);
     if (!owed && s !== 'untouched' && s !== 'failed') return;
     if (diskFull) { if (priority === LOOKED_AT) this.failed.set(id, 'The server\'s disk is nearly full, so no new land can be surveyed.'); return; }
     // (ahead of the camera, a failure is not tried again until a person is looking)
@@ -123,7 +172,7 @@ export class Cells {
   private async next(): Promise<void> {
     if (this.going) return;
     // (nobody looking or heading there any more: it can wait until someone is)
-    this.queue = this.queue.filter((q) => { const keep = this.o.wanted(cellId(q.c)) || !!this.shardOf(q.c)?.pending; if (!keep) this.o.changed(cellId(q.c)); return keep; });
+    this.queue = this.queue.filter((q) => { const keep = this.o.wanted(cellId(q.c)) || !!this.shardOf(q.c)?.pending || this.fellBack(q.c); if (!keep) this.o.changed(cellId(q.c)); return keep; });
     this.queue.sort((a, b) => a.priority - b.priority);
     const first = this.queue[0];
     if (!first) return;
@@ -157,12 +206,16 @@ export class Cells {
       // (a cell keeps its own water: the download is no more use)
       clearFoundingCache(this.dataDir);
       if (usedBytes(this.dataDir) > softLimit()) fs.rmSync(path.join(this.dataDir, 'terrain-cache'), { recursive: true, force: true });
+      this.fellBackOf.delete(id);
+      this.retry(c, surveyFellBack(t.report));
       this.lastSurvey = { id, ms: Date.now() - t0, bytes: body.length };
       console.log(`Surveyed ${id} in ${Math.round((Date.now() - t0) / 100) / 10} s: ${Math.round(body.length / 1000)} kB of water (${t.report.source.water}).`);
       this.trim();
     } catch (e) {
       const why = e instanceof Error ? e.message : String(e);
       this.failed.set(id, why);
+      // (one being made again has its water still: it is tried again later)
+      if (this.fellBack(c)) this.retry(c, true);
       this.aheadWait = Math.min(AHEAD_BACKOFF_MS, this.aheadWait * 2);
       this.aheadAt = Date.now() + this.aheadWait;
       console.error(`Could not survey ${id}: ${why}`);
@@ -170,6 +223,18 @@ export class Cells {
     this.going = null;
     this.o.changed(id);
     void this.next();
+  }
+
+  /** After a survey: made without OpenStreetMap, it is tried again later, by itself, and later each time; made with it, that is done with. */
+  private retry(c: PlaneCell, fell: boolean): void {
+    const id = cellId(c), had = this.again.get(id);
+    if (had?.timer) clearTimeout(had.timer);
+    if (!fell) { this.again.delete(id); return; }
+    const wait = had ? Math.min(RESURVEY_MOST_MS, had.wait * 2) : RESURVEY_MS, a: { at: number; wait: number; timer?: ReturnType<typeof setTimeout> } = { at: Date.now() + wait, wait };
+    a.timer = setTimeout(() => this.look(c, false, AHEAD), wait);
+    a.timer.unref?.();
+    this.again.set(id, a);
+    console.warn(`${id} was surveyed without OpenStreetMap: it has no rivers, and is surveyed again in ${Math.round(wait / 60_000)} minutes.`);
   }
 
   /** Bytes of water surveyed and not built, oldest looked at first; over the cap, those go. */

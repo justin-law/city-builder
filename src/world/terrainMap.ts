@@ -31,8 +31,20 @@ export interface GeneratedTerrain {
   report: TerrainReport;
 }
 
+/**
+ * Did a survey have to do without OpenStreetMap? Then it is Natural Earth's land, with no rivers in it: up the Amazon, all land. It is only to go
+ * on with, like coarseTerrain's. (Surveys from before the report said so have the warning.)
+ */
+export const surveyFellBack = (report: { overpassFailed?: boolean; warnings?: string[] } | undefined): boolean =>
+  !!report && (!!report.overpassFailed || !!report.warnings?.some((w) => w.startsWith('Overpass failed')));
+
+/** The same, from a terrain file's text, without reading all of it into objects. */
+export const fileFellBack = (text: string): boolean => text.includes('"overpassFailed":true') || text.includes('"Overpass failed');
+
 export interface TerrainReport {
   source: { elevation: string; zoom: number; water: 'overpass' | 'natural-earth' | 'elevation-only' };
+  /** OpenStreetMap couldn't be had, so the water is Natural Earth's: no rivers. Only to go on with, and surveyed again (server/cells.ts). */
+  overpassFailed?: boolean;
   /** The region's low ground at the map's middle, in metres above the sea; land within `flatBand` above that level stays flat. */
   base: number;
   flatBand: number;

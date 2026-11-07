@@ -5,7 +5,7 @@ import { HILLS, type HillStamp } from '../../src/world/hills';
 import type { MapRecord } from '../../src/world/maps';
 import { waterFromOutlines, type LonLatRing } from '../../src/world/outlines';
 import { cell as planeCell, cellId, fromCell, toCell, type PlaneCell } from '../../src/world/plane';
-import type { GeneratedTerrain, TerrainReport } from '../../src/world/terrainMap';
+import { fileFellBack, type GeneratedTerrain, type TerrainReport } from '../../src/world/terrainMap';
 import { defaultCacheDir, TerrainCache } from './cache';
 import { clipRing, joinDirected, landFromCoast, linesNear, pointInRing, signedArea } from './clip';
 import { boxAround, ELEVATION_ZOOM, Elevation, gridSize, type GeoBox } from './elevation';
@@ -103,7 +103,8 @@ async function make(key: string, cell: Cell, scale: number, name: string | undef
   const done = `terrain/${key}.json`;
   if (!opts.refresh) {
     const had = cache.read(done);
-    if (had) { log(`cache: ${done}`); return JSON.parse(had.toString('utf8')) as GeneratedTerrain; }
+    // (one made without OpenStreetMap, from before such were left out of the cache, is tried again)
+    if (had && !fileFellBack(had.toString('utf8'))) { log(`cache: ${done}`); return JSON.parse(had.toString('utf8')) as GeneratedTerrain; }
   }
   const net = new Net(opts.fetch ?? fetch, opts.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms))), log);
   // (`half` is on the ground; everything up to the outlines is worked out in real metres, and only the map's own is in map metres)
@@ -116,8 +117,8 @@ async function make(key: string, cell: Cell, scale: number, name: string | undef
   const judge = seaJudge(net, cache, frame, elevation, warnings);
 
   // The water: OpenStreetMap if it can be had, and checked against what else knows where the sea is.
-  let source: TerrainReport['source']['water'] = 'overpass', built: Built;
-  const raw = await loadOverpass(net, cache, `${on ? 'plane_' : ''}${cellName(cell)}_v${GENERATOR_VERSION}`, boxAround(origin, half + CLIP_MARGIN + FETCH_MARGIN)).catch((e: Error) => { warnings.push(`Overpass failed (${e.message}): using Natural Earth.`); return null; });
+  let source: TerrainReport['source']['water'] = 'overpass', built: Built, overpassFailed = false;
+  const raw = await loadOverpass(net, cache, `${on ? 'plane_' : ''}${cellName(cell)}_v${GENERATOR_VERSION}`, boxAround(origin, half + CLIP_MARGIN + FETCH_MARGIN)).catch((e: Error) => { warnings.push(`Overpass failed (${e.message}): using Natural Earth.`); overpassFailed = true; return null; });
   if (raw) {
     built = await outlinesFrom(raw, frame, elevation, judge);
     if (await seaMismatch(built, frame, judge) > 0.2) {
@@ -175,12 +176,14 @@ async function make(key: string, cell: Cell, scale: number, name: string | undef
     stamps,
     report: {
       source: { elevation: elevation ? 'Terrain Tiles (Terrarium)' : 'none', zoom: elevation ? ELEVATION_ZOOM : 0, water: source },
+      ...(overpassFailed ? { overpassFailed: true } : {}),
       base: elevation ? round1(elevation.regionalBase(origin)) : 0, flatBand: elevation ? FLAT_BAND : 0, relief: round1(relief), peak: round1(peak), rms: round1(raised ? Math.sqrt(sum / raised) : 0),
       buildable: Number((land ? flat / land : 1).toFixed(3)), landShare: Number((land / (n * n)).toFixed(3)),
       hillTriangles: triangles, warnings,
     },
   };
-  cache.write(done, JSON.stringify(terrain));
+  // (not without OpenStreetMap: asked again, it should try again)
+  if (!overpassFailed) cache.write(done, JSON.stringify(terrain));
   log(`made: ${done}`);
   return terrain;
 }

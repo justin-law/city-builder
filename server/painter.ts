@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { Worker } from 'node:worker_threads';
-import type { PaintJob } from './paintJob';
+import { NO_WATER_FILE, type PaintJob } from './paintJob';
 
 /** How long after asking a cell is painted, so that a burst of edits or a run of surveys comes to one picture each. */
 const WAIT_MS = 5000;
@@ -55,10 +55,16 @@ export class Painter {
   }
 }
 
-/** Is there a picture of this cell as it is now? (Its buildings as last written, or nothing to go on but its survey.) */
-export function paintedUpToDate(dir: string): boolean {
+/**
+ * Is there a picture of this cell as it is now? (Its buildings as last written, or nothing to go on but its survey.) `noWater`: its water is only
+ * a guess (its survey hasn't come in, or was made without OpenStreetMap), so its picture should say it has none (paintJob.ts NO_WATER_FILE). One
+ * painted from the guess before pictures said so shows a square of land over the tiles' rivers; one that still says so after the survey came in,
+ * none of the survey's water.
+ */
+export function paintedUpToDate(dir: string, o: { noWater?: boolean } = {}): boolean {
   try {
     const pic = fs.statSync(path.join(dir, 'real-2.png')).mtimeMs, input = path.join(dir, 'real-input.json.gz');
-    return !fs.existsSync(input) || fs.statSync(input).mtimeMs <= pic;
+    if (fs.existsSync(input) && fs.statSync(input).mtimeMs > pic) return false;
+    return !!o.noWater === fs.existsSync(path.join(dir, NO_WATER_FILE));
   } catch { return false; }
 }

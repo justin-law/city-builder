@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import { nycPlaneWater } from '../src/world/nyc';
-import { terrainWater } from '../src/world/terrainMap';
+import { surveyFellBack, terrainWater } from '../src/world/terrainMap';
 import type { WaterSource } from '../src/world/water';
 import { encodePng, paintCell, REAL_SIZES, shrink, type Footprint } from './paintCell';
 
@@ -17,7 +17,7 @@ export interface PaintJob {
 
 /**
  * Beside a cell's pictures while they have no water in them, because its survey hasn't come in: its water so far is the server's coarse guess
- * (terrain/generate.ts coarseTerrain), plain land up a river. The browser keeps the tiles' own water there until it goes (overview.ts overviewIndex).
+ * (terrain/generate.ts coarseTerrain), or a survey made without OpenStreetMap (surveyFellBack), plain land up a river. The browser keeps the tiles' own water there until it goes (overview.ts overviewIndex).
  */
 export const NO_WATER_FILE = 'real-no-water';
 
@@ -25,8 +25,8 @@ export const NO_WATER_FILE = 'real-no-water';
 export function paintPictures(job: PaintJob): { bytes: number; buildings: number } {
   let water: WaterSource | null = null, coarse = false;
   if (job.terrain && fs.existsSync(job.terrain)) {
-    const t = JSON.parse(fs.readFileSync(job.terrain, 'utf8')) as Parameters<typeof terrainWater>[0] & { map: { half: number; origin: unknown; scale: number; cell?: unknown }; outlines: unknown; sea?: boolean; coarse?: boolean };
-    coarse = !!t.coarse;
+    const t = JSON.parse(fs.readFileSync(job.terrain, 'utf8')) as Parameters<typeof terrainWater>[0] & { map: { half: number; origin: unknown; scale: number; cell?: unknown }; outlines: unknown; sea?: boolean; coarse?: boolean; report?: { overpassFailed?: boolean; warnings?: string[] } };
+    coarse = !!t.coarse || surveyFellBack(t.report);
     // (a guess draws no water: the tiles know better until the survey is in)
     if (!coarse) water = terrainWater({ map: { half: t.map.half, origin: t.map.origin, scale: t.map.scale, cell: t.map.cell }, outlines: t.outlines, sea: t.sea ?? true } as Parameters<typeof terrainWater>[0]);
   } else if (job.nyc) water = nycPlaneWater();
