@@ -73,7 +73,7 @@ describe('the supply chain', () => {
     expect(s.totals.delivered).toBeCloseTo(load);
   });
 
-  it('brings in only what the town is short of', () => {
+  it('brings in what the town is short of, and a baseline cargo besides', () => {
     const B: SimBuilding[] = (['factory', 'seaport'] as BuildingKind[]).map((kind, k) => ({ id: k + 1, kind, x: k * 500, y: 0, households: 0, jobs: 10, spaces: [], access: null, linked: true }));
     const s = new Supply();
     s.reset(B, () => true, [], 0);
@@ -82,8 +82,10 @@ describe('the supply chain', () => {
     expect(s.shortage(WARES)).toBe(0);
     s.tick(0.01, 12 * 3600); // (a ship calls)
     expect(s.calls.sea).toBe(1);
-    expect(s.totals.imports).toBeCloseTo(10, 0);
-    expect(s.stock[1 * G + WARES]).toBe(0);
+    // (a ship brings a share of the port's holding, 30% of 60 loads across the four goods, or the shortage if more)
+    expect(s.stock[1 * G + CROPS]).toBeCloseTo(4.5);
+    expect(s.stock[1 * G + WARES]).toBeCloseTo(4.5); // (nobody wants goods, but some come anyway)
+    expect(s.totals.imports).toBeCloseTo(18);
     // Now that it is on the quay, there is no shortage left to bring in.
     expect(s.shortage(ORE)).toBeCloseTo(0);
   });

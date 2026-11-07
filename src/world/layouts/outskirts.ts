@@ -1,6 +1,6 @@
-import type { Building } from '../buildings';
+import type { Building, BuildingKind } from '../buildings';
 import { dock, HOUSE_COLORS, localSpace, parkCars, pick, ROOF_COLORS, stallRows, turbine, underground } from '../layoutParts';
-import { sizeOf } from '../sizes';
+import { sizeOf, type SizeId } from '../sizes';
 
 // ---- utilities beyond the first three, schools beyond the high school, and farms (see living.ts)
 // Each reads its size (sizes.ts): the small one is the modest works or school, the large one more of it.
@@ -398,6 +398,34 @@ function containerYard(b: Building, rnd: () => number, rows: number, cols: numbe
 }
 
 /**
+ * How many of a freight terminal's docks are home to its own trucks (the rest are for visiting trucks). Ports,
+ * yards and airports are the town's busiest freight: their trucks haul everything that comes and goes by sea, rail
+ * and air (see sim/supply.ts), so they keep far more of them than a warehouse does.
+ */
+export const TERMINAL_TRUCKS: Partial<Record<BuildingKind, Record<SizeId, number>>> = {
+  seaport: { small: 4, medium: 8, large: 12, tall: 8 },
+  railyard: { small: 3, medium: 5, large: 8, tall: 5 },
+  airport: { small: 2, medium: 3, large: 4, tall: 3 },
+};
+const homeDocks = (b: Building) => TERMINAL_TRUCKS[b.kind]![sizeOf(b)];
+
+/**
+ * A terminal built before its trucks were added: the first of its docks become home docks, as a new one's are
+ * (they are laid out in that order). Returns whether anything changed; running it again changes nothing.
+ */
+export function terminalDocks(b: Building): boolean {
+  const n = TERMINAL_TRUCKS[b.kind]?.[sizeOf(b)];
+  if (n === undefined) return false;
+  let k = 0, changed = false;
+  for (const sp of b.spaces) {
+    if (!sp.truck) continue;
+    const want = k++ < n ? 2 : 1;
+    if (sp.truck !== want) { sp.truck = want; changed = true; }
+  }
+  return changed;
+}
+
+/**
  * A cargo port on the water: a quay along the back where the ships tie up, three gantry cranes reaching out over
  * the water, a yard of stacked containers, a transit shed, the ferry terminal for passengers with its car park,
  * and a truck gate out front. Ships come in from the open sea (see world/outside.ts). A small port has two
@@ -416,7 +444,7 @@ export function seaportLayout(b: Building, rnd: () => number): void {
     b.blocks.push({ u: fu, v: fv, w: big ? 32 : 18, d: fd, h: big ? 8 : 6, color: '#8fa7b8', roof: 'flat', windows: 'curtain', glass: '#3d5a73' }); // ferry terminal
     b.blocks.push({ u: fu, v: (fv + fd / 2 + b.d - qd) / 2, w: 4, d: b.d - qd - fv - fd / 2, h: 4, y0: 3, color: '#d9d5cc', plain: true }); // its covered walkway to the quay
     b.paved.push({ u: big ? 40 : 22, v: big ? 24 : 14, w: big ? 150 : 80, d: big ? 46 : 26 });
-    for (let k = 0; k < (big ? 14 : 6); k++) dock(b, (big ? -20 : 2) + k * 5.6, big ? 36 : 22, k < (big ? 6 : 2) ? 2 : 1);
+    for (let k = 0; k < (big ? 14 : 6); k++) dock(b, (big ? -20 : 2) + k * 5.6, big ? 36 : 22, k < homeDocks(b) ? 2 : 1);
     if (big) stallRows(b, -118, -40, 3, 36); else stallRows(b, -65, -28, 3, 30);
     b.sign = { text: pick(['PORT AUTHORITY', 'HARBOR TERMINAL', 'BAYSIDE CONTAINER PORT'], rnd), bg: '#1f3a5f', fg: '#ffffff' };
     return;
@@ -429,7 +457,7 @@ export function seaportLayout(b: Building, rnd: () => number): void {
   b.blocks.push({ u: -74, v: 52, w: 26, d: 18, h: 7, color: '#8fa7b8', roof: 'flat', windows: 'curtain', glass: '#3d5a73' }); // ferry terminal
   b.blocks.push({ u: -74, v: 94, w: 4, d: 66, h: 4, y0: 3, color: '#d9d5cc', plain: true }); // its covered walkway to the quay
   b.paved.push({ u: 30, v: 18, w: 110, d: 36 });
-  for (let k = 0; k < 10; k++) dock(b, -16 + k * 5.6, 28, k < 4 ? 2 : 1);
+  for (let k = 0; k < 10; k++) dock(b, -16 + k * 5.6, 28, k < homeDocks(b) ? 2 : 1);
   stallRows(b, -88, -40, 3, 40);
   b.sign = { text: pick(['PORT AUTHORITY', 'HARBOR TERMINAL', 'BAYSIDE CONTAINER PORT'], rnd), bg: '#1f3a5f', fg: '#ffffff' };
 }
@@ -473,7 +501,7 @@ export function railyardLayout(b: Building, rnd: () => number): void {
     if (big) b.blocks.push({ u: -30, v: 46, w: 6, d: 5, h: 7, color: '#c9a77c', roof: 'gable', rise: 1.5, roofColor: '#4a4f58', windows: 'bands' }); // the signal box
     if (big) platform(b, -84, 48, 84, -120, -48); else platform(b, -42, 31, 44, -60, -24);
     b.paved.push({ u: big ? 20 : 24, v: big ? 18 : 12, w: big ? 120 : 80, d: big ? 34 : 22 });
-    for (let k = 0; k < (big ? 11 : 5); k++) dock(b, (big ? -10 : 4) + k * 5.6, big ? 28 : 19, k < (big ? 4 : 2) ? 2 : 1);
+    for (let k = 0; k < (big ? 11 : 5); k++) dock(b, (big ? -10 : 4) + k * 5.6, big ? 28 : 19, k < homeDocks(b) ? 2 : 1);
     if (big) stallRows(b, -145, -90, 3, 24); else stallRows(b, -80, -46, 2, 15);
     b.sign = { text: pick(['UNION FREIGHT YARD', 'CENTRAL RAIL TERMINAL', 'JUNCTION YARD'], rnd), bg: '#3a3f48', fg: '#f2b134' };
     return;
@@ -483,7 +511,7 @@ export function railyardLayout(b: Building, rnd: () => number): void {
   b.blocks.push({ u: -82, v: 30, w: 30, d: 14, h: 8, color: pick(['#b86b4a', '#c9a77c', '#a8553f'], rnd), roof: 'hip', rise: 3, roofColor: '#4a4f58' }); // the station
   platform(b, -60, 41, 60, -84, -36);
   b.paved.push({ u: 30, v: 16, w: 100, d: 30 });
-  for (let k = 0; k < 8; k++) dock(b, -6 + k * 5.6, 25, k < 3 ? 2 : 1);
+  for (let k = 0; k < 8; k++) dock(b, -6 + k * 5.6, 25, k < homeDocks(b) ? 2 : 1);
   stallRows(b, -106, -56, 3, 22);
   b.sign = { text: pick(['UNION FREIGHT YARD', 'CENTRAL RAIL TERMINAL', 'JUNCTION YARD'], rnd), bg: '#3a3f48', fg: '#f2b134' };
 }
@@ -540,7 +568,7 @@ export function airportLayout(b: Building, rnd: () => number): void {
     const cu = big ? 250 : 130, cv = big ? 80 : 62;
     b.blocks.push({ u: cu, v: cv, w: big ? 90 : 54, d: big ? 36 : 26, h: big ? 12 : 9, color: pick(['#9fb3c4', '#b9bec4'], rnd), roof: 'flat', windows: 'bands' }); // cargo shed
     b.paved.push({ u: cu, v: big ? 28 : 23, w: big ? 100 : 60, d: big ? 52 : 42 });
-    for (let k = 0; k < (big ? 9 : 4); k++) dock(b, cu - (big ? 28 : 12) + k * 5.6, big ? 48 : 38, k < (big ? 3 : 1) ? 2 : 1);
+    for (let k = 0; k < (big ? 9 : 4); k++) dock(b, cu - (big ? 28 : 12) + k * 5.6, big ? 48 : 38, k < homeDocks(b) ? 2 : 1);
     b.paved.push({ u: tu, v: big ? 34 : 24, w: big ? 280 : 120, d: big ? 14 : 10 }); // the drop-off road
     if (big) stallRows(b, -345, -215, 3, 170); else stallRows(b, -190, -100, 3, 80);
     b.sign = { text: pick(['INTERNATIONAL AIRPORT', 'REGIONAL AIRPORT', 'SKYPORT'], rnd), bg: '#1e2a38', fg: '#ffffff' };
@@ -567,7 +595,7 @@ export function airportLayout(b: Building, rnd: () => number): void {
   b.blocks.push({ u: 110, v: 70, w: 12, d: 12, h: 0.8, y0: 37, color: '#e3e5e8', plain: true });
   b.blocks.push({ u: 190, v: 64, w: 76, d: 34, h: 11, color: pick(['#9fb3c4', '#b9bec4'], rnd), roof: 'flat', windows: 'bands' }); // cargo shed
   b.paved.push({ u: 190, v: 23, w: 80, d: 46 });
-  for (let k = 0; k < 6; k++) dock(b, 172 + k * 5.6, 40, k < 2 ? 2 : 1);
+  for (let k = 0; k < 6; k++) dock(b, 172 + k * 5.6, 40, k < homeDocks(b) ? 2 : 1);
   b.paved.push({ u: -20, v: 26, w: 200, d: 12 }); // the drop-off road
   stallRows(b, -255, -120, 3, 92);
   b.sign = { text: pick(['INTERNATIONAL AIRPORT', 'REGIONAL AIRPORT', 'SKYPORT'], rnd), bg: '#1e2a38', fg: '#ffffff' };

@@ -1,5 +1,5 @@
 import { RoadNetwork, type NetSnapshot } from '../net/network';
-import { landfillDocks, reattach, setNextBuildingId, type Building } from './buildings';
+import { landfillDocks, reattach, setNextBuildingId, terminalDocks, type Building } from './buildings';
 import { mergeOverlaps } from './overlaps';
 import { attachRamps } from '../net/auxLanes';
 import { Career } from './career';
@@ -74,6 +74,8 @@ export function migrate(d: SaveData): SaveData {
   if (d.version > SAVE_VERSION) throw new Error(`This save is from a newer version of the game (save format ${d.version}; this build reads up to ${SAVE_VERSION}).`);
   while (d.version < SAVE_VERSION) { MIGRATIONS[d.version](d); d.version++; }
   if (!d.towerZones) moveToTowerZones(d);
+  // (ports, yards and airports built before they kept more trucks get them: on every load, as it changes nothing twice)
+  for (const b of d.buildings) terminalDocks(b);
   return d;
 }
 

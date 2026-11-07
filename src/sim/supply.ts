@@ -10,10 +10,11 @@ import type { SimBuilding } from './traffic';
  * makes no sales. Every load between them goes by truck, through the traffic: a truck based at one end of the
  * trip fetches or delivers one load at a time, picking whichever trip is most needed and nearest.
  *
- * Ports, freight rail yards and airports are the ways in and out of the map (see world/outside.ts). Trucks bring
- * them loads to export; ships, trains and planes call at them, take the exports away, and bring in what the town
- * is short of. A rail yard trades through its rail line: with the edge of the map if the line runs out there,
- * and with the other yards on the line in any case.
+ * Ports, freight rail yards and airports are the ways in and out of the map (see world/outside.ts), and the town's
+ * busiest freight. Their own trucks go round collecting what the town has spare to export, and other trucks bring
+ * them more; ships, trains and planes call at them, take the exports away, and bring in what the town is short
+ * of, and always some cargo besides, for the terminal's trucks to haul inland. A rail yard trades through its rail
+ * line: with the edge of the map if the line runs out there, and with the other yards on the line in any case.
  *
  * Amounts are truckloads. The simulation owns this; nothing here is saved (stock starts afresh on loading, as
  * the drivers do), but it survives the world being rebuilt after an edit, by building id.
@@ -47,6 +48,18 @@ export const isTerminalKind = (k: BuildingKind) => ROLES[k]?.gate !== undefined;
 export const PER_VISIT = 0.015, LOCAL_SUPPLY = 0.5;
 /** Shelves are restocked below this share full; warehouses refill below this; factories order raw below this. */
 const SHOP_LOW = 0.75, STORE_LOW = 0.8, RAW_LOW = 0.7;
+/**
+ * A share of its holding that every ship, train or plane brings a terminal whether or not the town is short of
+ * anything (shared between the goods it carries), up to the terminal's import line (IMPORT_LINE of what it holds).
+ */
+const BASELINE: Record<Gate, number> = { sea: 0.3, rail: 0.25, air: 0.15 }, IMPORT_LINE = 0.6;
+/**
+ * How full a place has to be for a load to go away from it (to a terminal): a producer or factory, and a warehouse
+ * (above its restocking line, so it never sends off what it would then want back).
+ */
+const SPARE = 0.4, STORE_SPARE = 0.9;
+/** How keenly a terminal's trucks take imported raw materials to a factory with room for them (see inland). */
+const INLAND = 0.15;
 /** A truck is on the road from 05:00 to 22:00. */
 export const TRUCK_HOURS = [5, 22] as const;
 
@@ -181,7 +194,7 @@ export class Supply {
 
   /**
    * A ship, train or plane calls at terminal i: it takes the loads waiting to go out, and brings in what the town
-   * is short of. A yard whose line doesn't leave the map passes its loads on to the other yards on the line.
+   * is short of, or its baseline cargo if that is more (never past the import line). A yard whose line doesn't leave the map passes its loads on to the other yards on the line.
    */
   private call(i: number): void {
     const r = this.role[i]!;
@@ -207,8 +220,9 @@ export class Supply {
       const k = i * G + g;
       if (this.out[k] > 0) { this.totals.exports += this.out[k]; if (r.gate === 'rail') this.totals.rail += this.out[k]; this.out[k] = 0; }
       if (r.light && g !== WARES) continue;
-      const short = this.shortage(g), room = Math.max(0, r.cap * 0.6 - this.stock[k]);
-      const n = Math.min(short, room);
+      const base = (r.cap * BASELINE[r.gate!]) / (r.light ? 1 : G);
+      const short = this.shortage(g), room = Math.max(0, r.cap * IMPORT_LINE - this.stock[k]);
+      const n = Math.min(Math.max(short, base), room);
       if (n >= 0.5) { this.stock[k] += n; this.totals.imports += n; if (r.gate === 'rail') this.totals.rail += n; }
     }
   }
@@ -277,6 +291,17 @@ export class Supply {
     return [0, 0];
   }
 
+  /**
+   * What a terminal's trucks may haul inland to building b beyond its wants: a factory takes imported raw materials
+   * as long as it has room for them (it works through them all day). [urgency, loads of room], as need.
+   */
+  private inland(b: number, g: number): [number, number] {
+    const r = this.role[b];
+    if (!r?.factory || g === WARES) return [0, 0];
+    const raw = RAW.reduce((m, q) => m + this.stock[b * G + q] + this.due[b * G + q], 0);
+    return raw < r.cap - 0.5 ? [INLAND, r.cap - raw] : [0, 0];
+  }
+
   /** Can building b send out good g (what it makes, or holds to pass on)? */
   private source(b: number, g: number): boolean {
     const r = this.role[b];
@@ -284,6 +309,12 @@ export class Supply {
     if (r.makes !== undefined) return g === r.makes;
     if (r.factory || r.store) return g === WARES;
     return !!r.gate; // (what came in)
+  }
+
+  /** Is building b full enough of g to let a load of it go away to a terminal (see SPARE)? */
+  private spare(b: number, g: number): boolean {
+    const r = this.role[b]!;
+    return !r.gate && this.stock[b * G + g] / (r.cap || 1) > (r.store ? STORE_SPARE : SPARE);
   }
 
   /** Loads of g building b can let a truck have now. */
@@ -308,25 +339,26 @@ export class Supply {
       // Out from home.
       const have = this.avail(home, g);
       if (have >= 0.5) {
-        const surplus = this.stock[home * G + g] / (this.role[home]!.cap || 1) > 0.6;
+        const surplus = this.spare(home, g);
         for (const d of this.members) {
           if (d === home) continue;
-          const [u, room] = this.need(d, g);
+          let [u, room] = this.need(d, g);
+          if (u <= 0 && gateHome) [u, room] = this.inland(d, g);
           if (u <= 0 || room < 0.5) continue;
           const toGate = !!this.role[d]!.gate;
-          if (toGate && (gateHome || !surplus)) continue; // (only a surplus goes away, and not from one terminal to another)
+          if (toGate && !surplus) continue; // (only a surplus goes away, and not from one terminal to another)
           if (this.role[d]!.store && this.role[home]!.store) continue;
           const sc = u * near(home, d);
           if (sc > bs) { bs = sc; best = { s: home, d, g, n: Math.min(1, have, room) }; }
         }
       }
-      // Fetched home.
+      // Fetched home (a terminal's trucks collect exports: only what a place has spare).
       const [u, room] = this.need(home, g);
-      if (u > 0 && room >= 0.5 && !gateHome) {
+      if (u > 0 && room >= 0.5) {
         for (const s of this.members) {
           if (s === home) continue;
           const a = this.avail(s, g);
-          if (a < 0.5 || (this.role[s]!.store && this.role[home]!.store)) continue;
+          if (a < 0.5 || (this.role[s]!.store && this.role[home]!.store) || (gateHome && !this.spare(s, g))) continue;
           const sc = u * near(home, s) * 0.9;
           if (sc > bs) { bs = sc; best = { s, d: home, g, n: Math.min(1, a, room) }; }
         }
