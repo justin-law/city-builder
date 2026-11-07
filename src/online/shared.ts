@@ -64,6 +64,8 @@ export const SHARED_PLACE_COST: Partial<Record<BuildingKind, number>> = {
 };
 /** What joining roads to a highway with the Connect tool takes, however many ramps it works out. */
 export const SHARED_CONNECT_COST = 10;
+/** Rebuilding a junction as a roundabout: a one-lane ring, or a large two-lane one. */
+export const SHARED_ROUNDABOUT_COST = { small: 4, large: 8 };
 /** Lining a street with houses (Subdivision: both sides, or the sides you may zone). */
 export const SHARED_SUBDIVIDE_COST = 3;
 /** What opening a line takes: a bus route or a tram line a flat amount, a subway or railway so much a station. */
@@ -273,6 +275,7 @@ export function energyCost(cmd: Command): number | null {
     case 'lanes': case 'oneway': return 1;
     case 'junction': return cmd.style === 'bridge' ? 0 : 2;
     case 'connect': return SHARED_CONNECT_COST;
+    case 'roundabout': return cmd.lanes === 2 ? SHARED_ROUNDABOUT_COST.large : SHARED_ROUNDABOUT_COST.small;
     case 'bulldoze': case 'rename': return 0;
     case 'sculpt': case 'plants': return Math.max(1, Math.ceil((Array.isArray(cmd.pts) ? cmd.pts.length : 0) / 8));
     default: return null;
@@ -783,6 +786,27 @@ export function applyShared(w: World, cmd: Command, who: string, now = Date.now(
         if (was) b.name = was; else delete b.name;
         return null;
       });
+    }
+    case 'roundabout': {
+      // As in single player (World.makeRoundabout): the roads are cut back to a one-way ring. It changes every road
+      // at the junction, so each has to be one you may change, as for lanes (above: mayClearRoad, your own, and signed
+      // in, a guest's or the map's); and the buildings it goes through, ones you may bulldoze.
+      const j = w.junctionAt(cmd.p);
+      if (!j) return no('Tap a junction where three or more roads meet.');
+      const lanes = cmd.lanes === 2 ? 2 : 1, name = lanes === 2 ? 'Large roundabout' : 'Roundabout';
+      const plan = w.roundaboutPlan(j.id, lanes);
+      if (typeof plan === 'string') return no(`${plan}.`);
+      const touched = [...plan.cuts.map((c) => c.seg), ...[...plan.inside].flatMap((n) => net.segsAt(n))];
+      const barred = touched.find((s) => !mayClearRoad(w, s.owner, who));
+      if (barred) return no(barred.owner ? 'Someone else built one of these roads: a roundabout goes only where you may change every road meeting.' : MAP_ROAD_GUEST);
+      const victims = w.roundaboutVictims(j.id, lanes);
+      if (victims.some((b) => !mayClearBuilding(w, b, who))) return no(`That ${name.toLowerCase()} would go through a building someone else made. Try a smaller one, or another junction.`);
+      const before = new Set(net.segs.keys());
+      const err = w.makeRoundabout(j.id, lanes);
+      if (err) return no(`${err}.`);
+      // The ring is theirs (the roads it was cut from keep their owners: RoadNetwork.splitSeg).
+      for (const sg of net.segs.values()) if (!before.has(sg.id) && sg.type === 'ring') { sg.owner = who; sg.made = now; }
+      return yes(`${name} built.${victims.length ? ` ${victims.length} building${victims.length > 1 ? 's' : ''} made way.` : ''} Traffic entering gives way to the ring.`);
     }
   }
   return no('The shared world does not do that. Advanced mode (single player, on your own map) has every tool.');

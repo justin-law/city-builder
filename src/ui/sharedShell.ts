@@ -108,7 +108,7 @@ const ago = (t?: number) => {
 /** Offer blueprints (draft a plan, place it all at once: blueprint.ts) in the Build menu? Put away for now. */
 const BLUEPRINTS = false;
 
-const VERBS: Record<string, string> = { blueprint: 'built a blueprint', road: 'built a road', zone: 'zoned', place: 'placed a building', subdivide: 'lined a street with houses', bulldoze: 'bulldozed', route: 'opened a transit line', stop: 'changed a stop', bus: 'changed a transit line', lanes: 'changed the lanes', oneway: 'made a road one-way', control: 'changed a junction', rename: 'renamed a building' };
+const VERBS: Record<string, string> = { blueprint: 'built a blueprint', road: 'built a road', zone: 'zoned', place: 'placed a building', subdivide: 'lined a street with houses', bulldoze: 'bulldozed', route: 'opened a transit line', stop: 'changed a stop', bus: 'changed a transit line', lanes: 'changed the lanes', oneway: 'made a road one-way', control: 'changed a junction', rename: 'renamed a building', roundabout: 'built a roundabout' };
 
 export interface ShellDeps {
   world: World;

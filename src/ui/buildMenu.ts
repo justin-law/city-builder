@@ -2,7 +2,7 @@ import type { ToolId } from '../input/tools';
 import { ROAD_TYPES, type RoadTypeId } from '../net/roadTypes';
 import type { SculptMode } from '../online/commands';
 import type { FoliageKind } from '../world/foliage';
-import { SCULPT_MODES, SHARED_CONNECT_COST, SHARED_LINE_COST, SHARED_PLACE, SHARED_PLACE_COST, SHARED_ROADS, SHARED_SUBDIVIDE_COST, SHARED_ZONES } from '../online/shared';
+import { SCULPT_MODES, SHARED_CONNECT_COST, SHARED_LINE_COST, SHARED_PLACE, SHARED_PLACE_COST, SHARED_ROADS, SHARED_ROUNDABOUT_COST, SHARED_SUBDIVIDE_COST, SHARED_ZONES } from '../online/shared';
 import { KINDS, type BuildingKind } from '../world/buildings';
 import { ZONE_ORDER, ZONES, type ZoneId } from '../world/zoning';
 import { BUILD_SECTIONS } from './hudData';
@@ -66,6 +66,13 @@ const roads = (): BuildItem[] => [
     id: `road:${t.id}`, label: t.name, sub: t.id === 'highway' ? HIGHWAY_SUB : t.blurb, road: t.id, cost: '1 per 100 m', allowed: SHARED_ROADS.includes(t.id),
     hint: t.id === 'highway' ? 'Drag along the map to draw a highway. Tap a pin to change a junction.' : `Drag along the map to draw ${t.id === 'avenue' ? 'an avenue' : `a ${t.name.toLowerCase()}`}.`,
   })),
+  // A junction rebuilt as a one-way ring, in one tap (World.makeRoundabout): its roads yours (and, signed in, a guest's or the map's).
+  { id: 'roundabout', label: 'Roundabout', sub: 'Turns a junction into a one-way ring. Entering traffic gives way, so it rarely jams.', tool: 'roundabout' as ToolId,
+    cost: String(SHARED_ROUNDABOUT_COST.small), allowed: true, noDraft: true as const,
+    hint: 'Tap a junction where three or more roads meet: it becomes a roundabout.', icon: '<circle cx="10" cy="10" r="4"/><path d="M10 2v4M10 14v4M2 10h4"/>' },
+  { id: 'bigRoundabout', label: 'Large roundabout', sub: 'A wider two-lane ring for busy junctions. Needs more room.', tool: 'bigRoundabout' as ToolId,
+    cost: String(SHARED_ROUNDABOUT_COST.large), allowed: true, noDraft: true as const,
+    hint: 'Tap a junction where three or more roads meet: it becomes a two-lane roundabout.', icon: '<circle cx="10" cy="10" r="5"/><circle cx="10" cy="10" r="2"/><path d="M10 1v4M10 15v4M1 10h4"/>' },
   // Ramps between a highway and the roads beside or across it, worked out for you (world/autoInterchange.ts).
   { id: 'connect', label: 'Connect to a highway', sub: 'Ramps worked out for you: roads across a highway, or running beside it.', tool: 'connect' as ToolId, cost: String(SHARED_CONNECT_COST), allowed: true, noDraft: true as const,
     hint: 'Tap a highway, then each road to join to it. The ramps show in blue; Build ramps builds them.', icon: '<path d="M6 2v16"/><path d="M15 2C15 8 6 9 6 15"/>' },
