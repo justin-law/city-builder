@@ -678,8 +678,13 @@ function plan(net: RoadNetwork, picks: V2[], mode: LoopMode, scale: number, ramp
     if (dist(pos(T), mid) < 60) { skipped.push('the highway ends too close to the road: leave 60 m for the ramps to come down'); return true; }
     let h = right(dir(T));
     if (dot(h, { x: T.x - mid.x, y: T.y - mid.y }) < 0) h = rot(h, Math.PI);
-    // Each ramp comes in from its own carriageway's side, so the two fan out from the junction instead of lying on each other.
-    const fan = (q: Sample) => norm({ x: h.x * 45 - dir(T).x * dot({ x: q.x - mid.x, y: q.y - mid.y }, dir(T)), y: h.y * 45 - dir(T).y * dot({ x: q.x - mid.x, y: q.y - mid.y }, dir(T)) });
+    // Each ramp comes in from its own carriageway's side, so the two fan out from the junction instead of lying on each
+    // other: at least wide enough for the two decks (2-lane ramps are wider) to part within 15 m of it.
+    const spread = Math.asin(Math.min(0.7, (RAMP + GAP / 2) / 15));
+    const fan = (q: Sample) => {
+      const off = dot({ x: q.x - mid.x, y: q.y - mid.y }, dir(T)), a = Math.max(Math.atan2(Math.abs(off), 45), spread) * Math.sign(off);
+      return norm({ x: h.x * Math.cos(a) - dir(T).x * Math.sin(a), y: h.y * Math.cos(a) - dir(T).y * Math.sin(a) });
+    };
     let n = 0;
     if (inn) { const e = inn.pts[inn.pts.length - 1]; if (tryRamp([{ p: pos(e), d: dir(e), lv: e.lv }, { p: pos(T), d: fan(e), lv: T.lv }], [inn, road], [false, false])) n++; }
     if (out) { const e = out.pts[0], f = fan(e); if (tryRamp([{ p: pos(T), d: { x: -f.x, y: -f.y }, lv: T.lv }, { p: pos(e), d: dir(e), lv: e.lv }], [road, out], [false, false])) n++; }

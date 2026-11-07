@@ -93,7 +93,8 @@ function diamond(g: number): RampSpec[] {
  * each other for tens of metres; at this angle they part within `PAIR_REACH` metres of the junction, wide ramps or narrow.
  */
 const PAIR_REACH = 15;
-const pairAngle = () => Math.asin(Math.min(0.7, (HALF + CLEAR / 2) / PAIR_REACH));
+/** (`beside`: the half-width of a road that carries straight on through that point too, for the ramps to clear) */
+const pairAngle = (beside = 0, reach = PAIR_REACH) => Math.asin(Math.min(0.7, (HALF + beside + CLEAR / 2) / reach));
 
 function loopIn(g: number, paired = false): RampSpec {
   const { LOOP, OUTER, DIAMOND } = sz(); void LOOP; void OUTER; void DIAMOND;
@@ -135,15 +136,18 @@ function trumpet(g: number, ye: number, roadType: RoadTypeId, hwLevel: number, r
   const R = LOOP, L = OUTER;
   const bridge = hwLevel >= 1 ? 0 : 1; // pass under an elevated highway, over a ground-level one
   const N = P(0, g + R, 0, 1, undefined, bridge);
+  // Three roads meet at each end of the connector. The ramps fan out from it (at the road's end, wide of the
+  // connector's own deck too) instead of running in along it, where their decks would lie on it and on each other.
+  const near = pairAngle(roadWidth(ROAD_TYPES[roadType], 1) / 2, 25), far = pairAngle();
   return ([
     // Near side: right turns to and from A at the road's end.
-    { pts: [P(0, -ye, 0, 1, 'R'), P(L, -g, 1, 0, 'A')], type: 'ramp', lanes: 1 },
-    { pts: [P(-L, -g, 1, 0, 'A'), P(0, -ye, 0, -1, 'R')], type: 'ramp', lanes: 1 },
+    { pts: [P(0, -ye, 0, 1, 'R', undefined, -near), P(L, -g, 1, 0, 'A')], type: 'ramp', lanes: 1 },
+    { pts: [P(-L, -g, 1, 0, 'A'), P(0, -ye, 0, -1, 'R', undefined, near)], type: 'ramp', lanes: 1 },
     // The road continues over (or under) the highway as a two-way connector.
     { pts: [P(0, -ye, 0, 1, 'R'), P(0, -g - 25, 0, 1, undefined, bridge), P(0, g + 10, 0, 1, undefined, bridge), N], type: roadType, lanes: 1 },
-    // Far side: loop from B, semi-direct flyover onto B.
-    { pts: [P(-R, g, -1, 0, 'B'), P(-2 * R, g + R, 0, 1), P(-R, g + 2 * R, 1, 0), { ...N, dy: -1 }], type: 'ramp', lanes: 1 },
-    { pts: [N, P(-R, g + 2 * R + 28, -1, 0), P(-L, g, -1, 0, 'B')], type: 'ramp', lanes: 1 },
+    // Far side: loop from B, semi-direct flyover onto B (it bears right off the connector's end, the loop comes in on its left).
+    { pts: [P(-R, g, -1, 0, 'B'), P(-2 * R, g + R, 0, 1), P(-R, g + 2 * R, 1, 0), { ...N, dx: Math.sin(far), dy: -Math.cos(far) }], type: 'ramp', lanes: 1 },
+    { pts: [{ ...N, dx: Math.sin(far), dy: Math.cos(far) }, P(-R, g + 2 * R + 28, -1, 0), P(-L, g, -1, 0, 'B')], type: 'ramp', lanes: 1 },
   ] as RampSpec[]).map((r) => ({ ...r, pts: r.pts.map((p) => (p.on === 'R' ? { ...p, level: roadLevel } : p)) }));
 }
 

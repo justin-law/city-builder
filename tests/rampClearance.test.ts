@@ -3,7 +3,9 @@ import { bez, straight, type V2 } from '../src/net/geometry';
 import { checkMovements } from '../src/net/movements';
 import { ROAD_TYPES, roadWidth } from '../src/net/roadTypes';
 import type { Plan } from '../src/world/interchange';
+import { planConnection } from '../src/world/autoInterchange';
 import { World } from '../src/world/world';
+import { drySite, SCENARIOS } from '../scripts/lab/scenarios';
 
 /** Highway running east–west (elevated), an avenue north–south on the ground. */
 function crossing() {
@@ -73,4 +75,32 @@ describe('cloverleaf ramps keep clear of each other', () => {
     const end = loop.pieces[0].c;
     expect(Math.abs(end.p1.x - end.p0.x)).toBeLessThan(0.01 * Math.abs(end.p1.y - end.p0.y) + 1e-6);
   });
+});
+
+describe('other junctions with 2-lane ramps keep their ramps apart', () => {
+  for (const lanes of [1, 2]) for (const scale of [0.6, 1, 1.8]) {
+    it(`trumpet, ${lanes}-lane ramps, size ${scale}`, () => {
+      // (before: the two ramps at the road's end ran in along the connector, on its deck and each other's, and the
+      // loop and flyover at the connector's far end were tangent there)
+      const w = new World();
+      w.addRoad(straight({ x: -1500, y: 0 }, { x: 1500, y: 0 }), 'highway', 1);
+      w.addRoad(straight({ x: 0, y: -900 }, { x: 0, y: -130 }), 'avenue', 0);
+      const plan = w.planInterchange('trumpet', { x: 0, y: -100 }, false, scale, lanes);
+      if (typeof plan === 'string') throw new Error(plan);
+      const { gap, at } = tightestGap(plan);
+      expect(gap, `decks ${gap.toFixed(1)} m apart at (${at.x}, ${at.y})`).toBeGreaterThan(1.5);
+    });
+  }
+
+  for (const name of ['terminus', 'terminus-skew']) {
+    it(`${name}: a highway's end comes down to the road on two 2-lane ramps that fan apart`, () => {
+      const sc = SCENARIOS.find((s) => s.name === name)!, o = drySite(), w = new World();
+      for (const r of sc.roads(o)) for (const id of w.addRoad(r.c, r.type, r.level)) if (r.lanes) w.net.setLanes(id, r.lanes);
+      const c = planConnection(w.net, sc.picks(o), !!sc.loops, sc.scale ?? 1, 2);
+      if (typeof c === 'string') throw new Error(c);
+      expect(c.plan.ramps).toHaveLength(2);
+      const { gap, at } = tightestGap(c.plan);
+      expect(gap, `decks ${gap.toFixed(1)} m apart at (${at.x}, ${at.y})`).toBeGreaterThan(1.5);
+    });
+  }
 });
