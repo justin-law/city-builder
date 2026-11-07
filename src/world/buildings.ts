@@ -1909,6 +1909,9 @@ export function lotCorners(b: Building): V2[] {
 
 export { localPoint };
 
+/** A port on water the ships can't get to (siteError): no road further in would help. */
+export const SHIPS_CANT_REACH = 'Ships can\'t reach that water from the sea. A port needs the coast, or a river that runs out to it.';
+
 /** Why a building can't stand where it is planned, other than being in the way (see blocked): a dam needs a river behind it. */
 export function siteError(b: Building, rules: 'open' | 'classic' = 'classic'): string | null {
   if (b.kind !== 'hydro' && b.kind !== 'seaport') return null;
@@ -1924,7 +1927,7 @@ export function siteError(b: Building, rules: 'open' | 'classic' = 'classic'): s
     if (yard) return `Too close to the water: a port's yard stands on dry land, its quay on the shore. Build it off a road about ${far} inland, running along the coast${sizeOf(b) === 'small' ? '' : ', or pick a smaller port'}.`;
     if (wet < need) return `A port has to back onto the water: put it on a road about ${far} in from the shore, running along it.`;
     // (and the ships have to be able to get there from the open sea: not a lake)
-    return portRoute(b) ? null : 'Ships can\'t reach that water from the sea. A port needs the coast, or a river that runs out to it.';
+    return portRoute(b) ? null : SHIPS_CANT_REACH;
   }
   return wet >= need ? null : 'A hydro dam has to back onto a river or lake: put it on a road along the bank.';
 }

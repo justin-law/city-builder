@@ -3,7 +3,7 @@ import { BRIDGES } from '../net/bridges';
 import { hasAccess, ROAD_TYPES, type RoadTypeId } from '../net/roadTypes';
 import type { RSeg } from '../net/network';
 import { joinsRoads } from '../net/tieEnds';
-import { blocked, centreOf, handPlacedInWay, KINDS, reattach, ROADLESS, type Building, type BuildingKind } from '../world/buildings';
+import { blocked, centreOf, handPlacedInWay, KINDS, portFill, reattach, ROADLESS, type Building, type BuildingKind } from '../world/buildings';
 import { alongRoads, reachOf, surface } from '../world/overlaps';
 import { MODES, modeOf, openLine, shapeNote, stationSite, transitRoad, vehicleWord, type Mode } from '../world/trams';
 import type { RoadNetwork } from '../net/network';
@@ -11,7 +11,7 @@ import type { BusRoute, World } from '../world/world';
 import { setZone, zoneable, zoneNote, zoneOf, ZONE_ORDER, ZONES, zoneStretch, type ZoneId } from '../world/zoning';
 import { SIZES, sizesOf, type SizeId } from '../world/sizes';
 import { HILLS, hillStamps, setHills, type HillStamp } from '../world/hills';
-import { setTerrain, terrainStamps, type Stamp } from '../world/water';
+import { asIfFilled, setTerrain, terrainStamps, type Stamp } from '../world/water';
 import { strengthOf } from '../world/brush';
 import { FOLIAGE, foliageStamps, isFoliageKind, removeFoliage, type FoliageStamp } from '../world/foliage';
 import { applyBlueprint } from './blueprint';
@@ -648,9 +648,11 @@ export function applyShared(w: World, cmd: Command, who: string, now = Date.now(
       // Only buildings in the way, and all of them yours (or, signed in, a guest's): they make way, as a road through them would.
       // (but not one placed by hand: that goes only when bulldozed)
       let cleared: Building[] = [], kept: string | null = null;
-      if (plan && !plan.ok && !blocked(w.net, plan.b, [])) {
+      // (a port on a road along the shore is judged on the ground it would fill in: see World.planAt)
+      const ground = plan && !plan.ok && !plan.why && plan.b.kind === 'seaport' ? portFill(plan.b).stamps : [];
+      if (plan && !plan.ok && asIfFilled(ground, () => !blocked(w.net, plan!.b, []))) {
         const c = centreOf(plan.b), reach = Math.hypot(plan.b.w, plan.b.d);
-        const inWay = [...w.buildings.values()].filter((o) => Math.hypot(o.ox - c.x, o.oy - c.y) < reach + Math.hypot(o.w, o.d) && blocked(w.net, plan!.b, [o]));
+        const inWay = asIfFilled(ground, () => [...w.buildings.values()].filter((o) => Math.hypot(o.ox - c.x, o.oy - c.y) < reach + Math.hypot(o.w, o.d) && blocked(w.net, plan!.b, [o])));
         kept = keptInWay(w, inWay, who);
         if (inWay.length && !kept && inWay.every((o) => mayClearBuilding(w, o, who))) {
           for (const o of inWay) w.removeBuilding(o.id);

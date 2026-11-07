@@ -320,4 +320,40 @@ describe('placing a port', () => {
     expect(at(150).fill).toBeUndefined(); // (far enough in: nothing to fill)
     expect(at(260).why).toMatch(/back onto the water.*110-190 m/);
   });
+
+  it('fills in for every size, on a road anywhere from the water\'s edge to 60 m in', () => {
+    setOutsideLinks(null);
+    for (const size of ['small', 'medium', 'large'] as const) for (let D = 0; D <= 60; D += 10) {
+      setTerrain([]);
+      const net = new RoadNetwork(), y = 1000, x = coastX(y) - D;
+      net.addRoad(straight({ x, y: y - 400 }, { x, y: y + 400 }), 'avenue', 0);
+      const w = new World();
+      (w as unknown as { net: RoadNetwork }).net = net;
+      const plan = w.planAt('seaport', { x: x + 60, y }, undefined, true, size)!;
+      expect(plan.ok, `${size} port, road ${D} m in: ${plan.why}`).toBe(true);
+      w.place(plan.b, plan.fill);
+      expect(siteError(plan.b), `${size}, ${D} m`).toBeNull();
+      expect(blocked(w.net, plan.b, [])).toBe(false);
+    }
+    setTerrain([]);
+  });
+
+  it('says what is really wrong where filling in can\'t help: a road in the way, or water ships can\'t reach', () => {
+    setOutsideLinks(null);
+    setTerrain([]);
+    const y = 1000, x = coastX(y) - 10, net = new RoadNetwork();
+    net.addRoad(straight({ x, y: y - 400 }, { x, y: y + 400 }), 'avenue', 0);
+    net.addRoad(straight({ x: x + 110, y: y - 30 }, { x: x + 110, y: y + 30 }), 'street', 0); // (out on the water, across the yard)
+    const w = new World();
+    (w as unknown as { net: RoadNetwork }).net = net;
+    const plan = w.planAt('seaport', { x: x + 40, y })!;
+    expect(plan.ok).toBe(false);
+    expect(plan.why).toBeUndefined(); // (not "too close to the water": the road is in the way)
+    // On the shore of a lake: no road further in would do.
+    const lake = { x: -1080, y: -960, r: 175 }, lx = lake.x - lake.r - 10, inland = new RoadNetwork();
+    inland.addRoad(straight({ x: lx, y: lake.y - 300 }, { x: lx, y: lake.y + 300 }), 'avenue', 0);
+    const l = new World();
+    (l as unknown as { net: RoadNetwork }).net = inland;
+    expect(l.planAt('seaport', { x: lx + 60, y: lake.y })!.why).toMatch(/Ships can't reach/);
+  });
 });

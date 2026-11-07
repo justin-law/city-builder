@@ -38,7 +38,7 @@ import { planBuildingFacing } from './buildings';
 import { sizeMult, type SizeId } from './sizes';
 import { wedgeFit } from './infill';
 import { mayShuttle, stationSite } from './trams';
-import { KINDS, blocked, handPlacedInWay, isParking, lotCorners, lotGap, lotOf, padBetween, PARKING_REACH, planBuilding, portalSamples, reattach, ROADLESS, siteError, damSiteNear, farmScale, portFill, portRoute, type Building, type BuildingKind } from './buildings';
+import { KINDS, blocked, handPlacedInWay, isParking, lotCorners, lotGap, lotOf, padBetween, PARKING_REACH, planBuilding, portalSamples, reattach, ROADLESS, siteError, damSiteNear, farmScale, portFill, portRoute, SHIPS_CANT_REACH, type Building, type BuildingKind } from './buildings';
 import { customOutsideLinks, outsideLinks, setOutsideLinks, type OutsideLink } from './outside';
 
 /** Building one deck of a stacked road (see World.addStacked): which deck, and the pieces of the decks built so far. */
@@ -1153,9 +1153,16 @@ export class World {
     // A port on a road right along the shore: its yard would be in the water, so it fills it in, as real ones are
     // built out over the water. (Not where the water doesn't reach the sea, nor onto a hill or another lot.)
     const fill = portFill(plan.b);
-    if (!fill.stamps.length || terrainStamps().length + fill.stamps.length > TERRAIN.maxStamps) return plan;
-    const ok = asIfFilled(fill.stamps, () => !siteError(plan.b) && !blocked(this.net, plan.b, this.buildings.values()));
-    return ok ? { b: plan.b, ok: true, fill } : plan;
+    if (!fill.stamps.length) return plan;
+    if (terrainStamps().length + fill.stamps.length > TERRAIN.maxStamps) return { ...plan, why: 'The region has been dug and filled as much as it can be: no more of the water can be filled in for a port.' };
+    const why = asIfFilled(fill.stamps, () => siteError(plan.b) ?? (blocked(this.net, plan.b, this.buildings.values()) ? '' : null));
+    if (why === null) return { b: plan.b, ok: true, fill };
+    // (filled in, only a road, another lot or a hill is in the way: not the water's doing, so not "too close to the
+    // water"; online, the port then slides along the street to where it fits, see planNear in online/shared.ts)
+    if (why === '') return { b: plan.b, ok: false };
+    // (water the ships can't reach: no road further in would help either. Otherwise the water is too narrow for a
+    // yard over it with the quay still on water: a road further in, or a smaller port, as siteError says.)
+    return why === SHIPS_CANT_REACH ? { ...plan, why } : plan;
   }
 
   private planPlain(kind: BuildingKind, p: V2, seed = this.seed, snap = false, size?: SizeId): { b: Building; ok: boolean; why?: string } | null {

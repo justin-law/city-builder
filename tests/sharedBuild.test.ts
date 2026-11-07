@@ -265,4 +265,18 @@ describe('a cargo port on the shore, in the shared world', () => {
     expect(terrainStamps().length).toBe(had);
     expect(waterDepth(yard.x, yard.y)).toBeCloseTo(wet);
   });
+
+  it('slides along the shore road, past a road out on the water where it was put', async () => {
+    const { coastX, terrainStamps } = await import('../src/world/water');
+    const w = sharedWorld();
+    const y = 1000, x = coastX(y) - 10;
+    expect(run(w, 'ann', { t: 'road', c: straight({ x, y: y - 190 }, { x, y: y + 190 }), type: 'avenue', level: 0, bridge: 'auto' }).ok).toBe(true);
+    w.net.addRoad(straight({ x: x + 110, y: y + 50 }, { x: x + 110, y: y + 110 }), 'street', 0); // (a jetty, across where the yard would be)
+    const had = terrainStamps().length;
+    const r = run(w, 'ann', { t: 'place', kind: 'seaport', p: { x: x + 40, y: y + 60 } });
+    expect(r.ok, r.text).toBe(true);
+    const port = [...w.buildings.values()].find((b) => b.kind === 'seaport')!;
+    expect(port.oy).toBeLessThan(y + 60);
+    expect(terrainStamps().length).toBeGreaterThan(had);
+  });
 });
