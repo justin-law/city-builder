@@ -138,6 +138,77 @@ export function groundUnder(sx: number, sy: number, w: number, h: number, dir: V
   return [ox + d[0] * s, oy + d[1] * s, oz + d[2] * s];
 }
 
+/** Where a point (in radii, not necessarily on the sphere) is on screen, for the same camera as groundUnder's; null if it is behind the camera. */
+export function screenOf(p: Vec3, w: number, h: number, dir: Vec3, alt: number, heading: number, fovDeg: number): { x: number; y: number } | null {
+  const up0 = screenUp(dir, heading), f: Vec3 = [-dir[0], -dir[1], -dir[2]], ul = Math.hypot(up0[0], up0[1], up0[2]) || 1, u: Vec3 = [up0[0] / ul, up0[1] / ul, up0[2] / ul];
+  const r: Vec3 = [f[1] * u[2] - f[2] * u[1], f[2] * u[0] - f[0] * u[2], f[0] * u[1] - f[1] * u[0]];
+  const c = 1 + alt, d: Vec3 = [p[0] - dir[0] * c, p[1] - dir[1] * c, p[2] - dir[2] * c], z = dot(d, f);
+  if (z <= 0) return null;
+  const tan = Math.tan((fovDeg * RAD) / 2);
+  return { x: ((dot(d, r) / z / (tan * (w / h)) + 1) / 2) * w, y: ((1 - dot(d, u) / z / tan) / 2) * h };
+}
+
+/**
+ * Low down, the globe is drawn as the map draws the ground: flat, in Mercator, at the true scale of the ground in the middle of
+ * the view. That is the map's picture to the pixel (its window's scale cancels out against its zoom), so at the handover nothing
+ * moves. Going up, the picture comes round to the sphere over FLAT_SPAN times the height, everything on it alike: the tiles, the
+ * cities' pictures, the roads, the dots and their names, and what is under a finger.
+ */
+export interface FlatFrame {
+  /** The middle of the view on the sphere, and east and north there. */
+  c: Vec3; e: Vec3; n: Vec3;
+  /** Its longitude (radians), its Mercator northing, and the cosine of its latitude: the map's scale there. */
+  lon: number; merc: number; cos: number;
+}
+/** From flat to round over this many times the height it is flat below. */
+export const FLAT_SPAN = 6;
+/** Radians from the middle of the view where the flat picture gives way to the sphere whatever the height: never on screen while it is flat (and round the far side, nothing is spread across the Earth). */
+export const FLAT_REACH = [0.4, 0.8] as const;
+const mercY = (lat: number) => Math.log(Math.tan(Math.PI / 4 + lat / 2));
+const hermite = (a: number, b: number, x: number) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+
+export function flatFrame(dir: Vec3): FlatFrame {
+  const g = fromSphere(dir), lat = g.lat * RAD, lon = g.lon * RAD, sl = Math.sin(lat), cl = Math.cos(lat), so = Math.sin(lon), co = Math.cos(lon);
+  return { c: [cl * co, sl, -cl * so], e: [-so, 0, -co], n: [-sl * co, cl, sl * so], lon, merc: mercY(lat), cos: cl };
+}
+
+/** How flat the picture is at this height (1 flat, 0 round) when it is flat below `below` (0: never flat). */
+export const flatness = (alt: number, below: number): number => (below > 0 ? 1 - ease(Math.log(alt / below) / Math.log(FLAT_SPAN)) : 0);
+
+/** Where a point of the Earth (radii; off the sphere, its height is kept) is drawn, `flat` of the way from the sphere to the map's flat picture. The same sums as FLAT_GLSL (globeFlat.ts). */
+export function onGlobe(p: Vec3, f: FlatFrame, flat: number): Vec3 {
+  if (flat <= 0) return p;
+  const r = Math.hypot(p[0], p[1], p[2]) || 1, u: Vec3 = [p[0] / r, p[1] / r, p[2] / r];
+  const lat = Math.max(-1.5, Math.min(1.5, Math.asin(Math.max(-1, Math.min(1, u[1]))))), lon = Math.atan2(-u[2], u[0]);
+  let dl = lon - f.lon;
+  dl -= 2 * Math.PI * Math.round(dl / (2 * Math.PI));
+  const x = dl * f.cos, y = (mercY(lat) - f.merc) * f.cos, k = flat * (1 - hermite(FLAT_REACH[0], FLAT_REACH[1], Math.acos(Math.max(-1, Math.min(1, dot(u, f.c))))));
+  const q = [f.c[0] * r + f.e[0] * x + f.n[0] * y, f.c[1] * r + f.e[1] * x + f.n[1] * y, f.c[2] * r + f.e[2] * x + f.n[2] * y];
+  return [p[0] + (q[0] - p[0]) * k, p[1] + (q[1] - p[1]) * k, p[2] + (q[2] - p[2]) * k];
+}
+
+/**
+ * The point of the Earth drawn under a screen position, when the picture is `flat` of the way to flat: the sphere's point there,
+ * moved until where it is drawn is under the position (a few goes: the two pictures are never far apart where they can be seen).
+ */
+export function drawnUnder(sx: number, sy: number, w: number, h: number, dir: Vec3, alt: number, heading: number, fovDeg: number, flat: number): Vec3 | null {
+  let p = groundUnder(sx, sy, w, h, dir, alt, heading, fovDeg);
+  if (!p || flat <= 0) return p;
+  const f = flatFrame(dir);
+  let qx = sx, qy = sy;
+  for (let i = 0; i < 6; i++) {
+    const s = screenOf(onGlobe(p, f, flat), w, h, dir, alt, heading, fovDeg);
+    if (!s) return p;
+    const ex = sx - s.x, ey = sy - s.y;
+    if (Math.abs(ex) + Math.abs(ey) < 1e-3) break;
+    qx += ex; qy += ey;
+    const next = groundUnder(qx, qy, w, h, dir, alt, heading, fovDeg);
+    if (!next) break;
+    p = next;
+  }
+  return p;
+}
+
 /** The middle of the view after turning the Earth so that the ground at `held` comes to where `at` is now: the camera turns the other way. */
 export function grabbed(dir: Vec3, at: Vec3, held: Vec3): Vec3 {
   const ax = at[1] * held[2] - at[2] * held[1], ay = at[2] * held[0] - at[0] * held[2], az = at[0] * held[1] - at[1] * held[0], sin = Math.hypot(ax, ay, az), cos = at[0] * held[0] + at[1] * held[1] + at[2] * held[2];

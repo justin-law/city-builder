@@ -9,7 +9,8 @@ import { GlobeReal } from './globeReal';
 import { GlobeRoads } from './globeRoads';
 import { GlobeTiles } from './globeTiles';
 import { biggestFirst, globeLabelBudget, labelScale, labelStep, labelWidth, pickLabels } from '../world/settlements';
-import { grabbed, groundUnder, screenToGround, screenUp, altForHalfHeight, DOT_PX, fitAlt, flyMs, flyPose, fromSphere, onNearSide, pickTarget, radPerPixel, toSphere, type Pose, type Target, type Vec3 } from './globeMath';
+import { drawnUnder, flatFrame, flatness, grabbed, onGlobe, screenToGround, screenUp, altForHalfHeight, DOT_PX, fitAlt, flyMs, flyPose, fromSphere, onNearSide, pickTarget, radPerPixel, toSphere, type FlatFrame, type Pose, type Target, type Vec3 } from './globeMath';
+import { FLAT_GLSL, FLAT_UNIFORMS, setFlat } from './globeFlat';
 
 export const FOV = 40;
 /** The lowest the player can take the camera, in Earth radii (the picture is too soft below this). */
@@ -53,12 +54,16 @@ const GLOW_FRAG = /* glsl */ `
 const DOT_VERT = /* glsl */ `
   attribute float aSize; attribute vec3 aColor; attribute float aRim;
   uniform float uDpr; varying vec3 vColor; varying float vRim;
+  ${FLAT_GLSL}
   void main() {
     vColor = aColor; vRim = aRim; gl_PointSize = aSize * uDpr;
-    vec4 mv = modelViewMatrix * vec4(position, 1.0);
+    // (a place's dot is on the ground, drawn where the ground there is drawn; the stars are only sky)
+    vec4 mv = modelViewMatrix * vec4(aRim > 0.5 ? onGlobe(position) : position, 1.0);
     // (a dot is flat and the ground is round: off the middle of the view, the ground would cut it. Drawn a little nearer along its own line of sight, it stays where it is on screen.)
     if (aRim > 0.5) mv.xyz += normalize(-mv.xyz) * 0.06;
     gl_Position = projectionMatrix * mv;
+    // (and round the far side it is not drawn at all, as its name isn't: nearer, the Earth would no longer hide it)
+    if (aRim > 0.5 && dot(position, cameraPosition) <= 1.0) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
   }`;
 const DOT_FRAG = /* glsl */ `
   varying vec3 vColor; varying float vRim;
@@ -82,6 +87,8 @@ export interface GlobeOptions {
   landAt?: number;
   /** The player has zoomed all the way in on a place. */
   onLand?: (at: LatLon) => void;
+  /** Below this height the Earth is drawn flat, as the map draws it, coming round to the sphere going up (see globeMath.ts onGlobe). Absent: always round. */
+  flatBelow?: number;
   /** Which way is up on screen to begin with, radians clockwise from north: the way the street was facing. */
   heading?: number;
   /** The low-resolution world, drawn on the sphere in the map's colours; `post` the uniforms of the map's final pass. */
@@ -196,7 +203,7 @@ export class GlobeView {
     // (as they are, like the picture: no colour-space sums in these shaders)
     const gold = new THREE.Color().setRGB(1, 0.77, 0.24, THREE.LinearSRGBColorSpace), here = new THREE.Color().setRGB(0.25, 0.61, 1, THREE.LinearSRGBColorSpace), c = new THREE.Color();
     o.cities.forEach((city, i) => {
-      pos.set(toSphere(city.at, 1.003), i * 3);
+      pos.set(toSphere(city.at), i * 3);
       size[i] = i < BIG_DOTS ? DOT_PX : DOT_PX * 0.6;
       (city.id === o.current ? here : gold).toArray(color, i * 3);
       rim[i] = 1;
@@ -214,7 +221,7 @@ export class GlobeView {
     dotGeo.setAttribute('aSize', new THREE.BufferAttribute(size, 1));
     dotGeo.setAttribute('aColor', new THREE.BufferAttribute(color, 3));
     dotGeo.setAttribute('aRim', new THREE.BufferAttribute(rim, 1));
-    const dotMat = new THREE.ShaderMaterial({ uniforms: { uDpr: { value: this.dpr } }, vertexShader: DOT_VERT, fragmentShader: DOT_FRAG, transparent: true, depthWrite: false });
+    const dotMat = new THREE.ShaderMaterial({ uniforms: { uDpr: { value: this.dpr }, ...FLAT_UNIFORMS }, vertexShader: DOT_VERT, fragmentShader: DOT_FRAG, transparent: true, depthWrite: false });
     const dots = new THREE.Points(dotGeo, dotMat);
     dots.frustumCulled = false;
     dots.renderOrder = 2;
@@ -293,7 +300,11 @@ export class GlobeView {
     this.camera.updateMatrixWorld();
     // (a dot is drawn a little towards the eye: from very low down that is behind it)
     this.dots.visible = alt > 0.1;
-    this.world?.frame(this.camera, dir, alt, this.w, this.h, this.dpr);
+    // (how flat everything on the Earth is drawn from this height: all of it alike, the names too)
+    this.flat = this.flatAt(alt);
+    this.frameOf = flatFrame(dir);
+    setFlat(this.frameOf, this.flat);
+    this.world?.frame((sx, sy) => this.under(sx, sy), dir, alt, this.w, this.h, this.dpr);
     this.real?.frame(dir, alt, this.h, this.dpr, FOV);
     this.roads?.frame(alt, this.h, this.w, this.dpr, FOV);
     this.renderer.render(this.scene, this.camera);
@@ -302,9 +313,14 @@ export class GlobeView {
     this.stats.triangles = this.renderer.info.render.triangles;
     this.drawLabels(dir, alt);
   }
+  /** How flat the Earth was last drawn, about which middle. */
+  private flat = 0;
+  private frameOf: FlatFrame = flatFrame([1, 0, 0]);
+  private flatAt(alt: number): number { return this.o.flatBelow ? flatness(alt, this.o.flatBelow) : 0; }
 
-  private project(p: Vec3): { x: number; y: number } {
-    const v = GlobeView.spot.set(p[0], p[1], p[2]).project(this.camera);
+  /** Where a point on the Earth is on screen, drawn as the Earth was last drawn. */
+  private project(at: Vec3): { x: number; y: number } {
+    const p = onGlobe(at, this.frameOf, this.flat), v = GlobeView.spot.set(p[0], p[1], p[2]).project(this.camera);
     return { x: ((v.x + 1) / 2) * this.w, y: ((1 - v.y) / 2) * this.h };
   }
   private static spot = new THREE.Vector3();
@@ -388,7 +404,8 @@ export class GlobeView {
     this.held = this.pointers.size === 1 ? this.under(e.clientX, e.clientY) : null;
     if (this.pointers.size === 2) this.fingers = { ...this.middle(), twist: 0, turning: false };
   };
-  private under(sx: number, sy: number): Vec3 | null { return groundUnder(sx, sy, this.w, this.h, this.pose.dir, this.pose.alt, this.heading, FOV); }
+  /** The point of the Earth drawn under a screen position, as the Earth is now (null: past the edge of the disc). */
+  private under(sx: number, sy: number): Vec3 | null { return drawnUnder(sx, sy, this.w, this.h, this.pose.dir, this.pose.alt, this.heading, FOV, this.flatAt(this.pose.alt)); }
   /** Bring this point of the Earth under this screen position, as near as the sums get in a few goes (turning the middle also twists north a little). */
   private bring(held: Vec3, sx: number, sy: number): void {
     for (let i = 0; i < 3; i++) {

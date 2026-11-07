@@ -174,7 +174,8 @@ export class GlobeScreen {
       const face = this.hooks.facing?.();
       const handover = this.hooks.handover ?? 30000, landAt = GlobeView.altFor(handover * HANDBACK);
       start = face ? Math.max(landAt, GlobeView.altFor(face.halfHeight)) : HOVER;
-      view = this.build(list, center, start, was?.id, this.hooks.land && face ? { heading: face.heading, landAt, onLand: (at) => this.zoomedIn?.(at), tiles: this.hooks.tiles } : {});
+      // (flat, as the map is, as far up as the map goes: the handover changes nothing on screen)
+      view = this.build(list, center, start, was?.id, this.hooks.land && face ? { heading: face.heading, landAt, flatBelow: GlobeView.altFor(handover), onLand: (at) => this.zoomedIn?.(at), tiles: this.hooks.tiles } : {});
       await view.ready;
       await view.tilesIn(600);
     } catch (err) {

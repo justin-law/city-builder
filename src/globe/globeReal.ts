@@ -5,10 +5,12 @@ import { MUTE_GLSL } from '../render/toon';
 import { unmerc } from '../world/plane';
 import { GRADE_GLSL, GRADE_UNIFORMS } from './globeTiles';
 import { fromSphere, toSphere, type Vec3 } from './globeMath';
+import { FLAT_GLSL, FLAT_UNIFORMS } from './globeFlat';
 
 const VERT = /* glsl */ `
   varying vec2 vUv;
-  void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`;
+  ${FLAT_GLSL}
+  void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(onGlobe(position), 1.0); }`;
 export const REAL_GLOBE_FRAG = /* glsl */ `
   uniform sampler2D tMap;
   ${MUTE_GLSL}
@@ -46,8 +48,11 @@ function patchOf(e: CellEntry): THREE.BufferGeometry {
 
 const CITY_VERT = /* glsl */ `
   attribute float aSize; uniform float uDpr, uShow;
+  ${FLAT_GLSL}
   void main() {
-    vec4 mv = modelViewMatrix * vec4(position, 1.0);
+    vec4 mv = modelViewMatrix * vec4(onGlobe(position), 1.0);
+    // (on the ground, where the city is, and drawn a little nearer along its own line of sight so the ground never cuts it: it stays where it is on screen)
+    mv.xyz += normalize(-mv.xyz) * 0.002;
     gl_PointSize = aSize * uDpr;
     gl_Position = projectionMatrix * mv;
   }`;
@@ -115,14 +120,14 @@ export class GlobeReal {
         const pos = new Float32Array(cities.length * 3), size = new Float32Array(cities.length);
         cities.forEach((e, i) => {
           const c = e.cell, x = c.x + e.city!.x / c.k, y = c.y + e.city!.y / c.k;
-          pos.set(toSphere(unmerc({ x, y }), 1.0005), i * 3);
+          pos.set(toSphere(unmerc({ x, y })), i * 3);
           size[i] = markPixels(e.city!.area);
         });
         const g = new THREE.BufferGeometry();
         g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
         g.setAttribute('aSize', new THREE.BufferAttribute(size, 1));
         this.markMaterial ??= new THREE.ShaderMaterial({
-          uniforms: { ...GRADE_UNIFORMS(this.post), uRes: { value: this.res() }, uDpr: { value: dpr }, uShow: { value: 0 }, uBuilt: { value: new THREE.Color('#8c8476') }, uGlow: { value: new THREE.Color().setRGB(1, 0.82, 0.5, THREE.LinearSRGBColorSpace) }, uToneTop: realUniforms(this.post).uToneTop, uMute: realUniforms(this.post).uMute },
+          uniforms: { ...GRADE_UNIFORMS(this.post), uRes: { value: this.res() }, uDpr: { value: dpr }, uShow: { value: 0 }, uBuilt: { value: new THREE.Color('#8c8476') }, uGlow: { value: new THREE.Color().setRGB(1, 0.82, 0.5, THREE.LinearSRGBColorSpace) }, uToneTop: realUniforms(this.post).uToneTop, uMute: realUniforms(this.post).uMute, ...FLAT_UNIFORMS },
           vertexShader: CITY_VERT, fragmentShader: CITY_FRAG, transparent: true, depthWrite: false,
         });
         this.marks = new THREE.Points(g, this.markMaterial);
@@ -160,7 +165,7 @@ export class GlobeReal {
       g.lod = lod;
       if (g.material) g.material.uniforms.tMap.value = g.tex;
       else {
-        g.material = new THREE.ShaderMaterial({ uniforms: { ...realUniforms(this.post), ...GRADE_UNIFORMS(this.post), uRes: { value: this.res() }, tMap: { value: g.tex } }, vertexShader: VERT, fragmentShader: REAL_GLOBE_FRAG, transparent: true, depthWrite: false });
+        g.material = new THREE.ShaderMaterial({ uniforms: { ...realUniforms(this.post), ...GRADE_UNIFORMS(this.post), uRes: { value: this.res() }, tMap: { value: g.tex }, ...FLAT_UNIFORMS }, vertexShader: VERT, fragmentShader: REAL_GLOBE_FRAG, transparent: true, depthWrite: false });
         g.mesh = new THREE.Mesh(patchOf(g.e), g.material);
         g.mesh.frustumCulled = false;
         g.mesh.renderOrder = 1.2;

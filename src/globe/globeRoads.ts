@@ -4,13 +4,15 @@ import { LOOK, MUTE_GLSL } from '../render/toon';
 import { unmerc, type PlaneCell } from '../world/plane';
 import { GRADE_GLSL, GRADE_UNIFORMS } from './globeTiles';
 import { toSphere, type Vec3 } from './globeMath';
+import { FLAT_GLSL, FLAT_UNIFORMS } from './globeFlat';
 
 const VERT = /* glsl */ `
   attribute vec3 aSide, aColour; attribute float aWidth, aAlpha; uniform float uPerPx, uRoads;
   varying vec3 vC; varying float vA;
+  ${FLAT_GLSL}
   void main() {
     vC = aColour; vA = aAlpha * uRoads;
-    vec4 mv = modelViewMatrix * vec4(position, 1.0);
+    vec4 mv = modelViewMatrix * vec4(onGlobe(position), 1.0);
     // (a pixel is further across the further off it is)
     if (aWidth > 0.0) mv.xy += normalize((modelViewMatrix * vec4(aSide, 0.0)).xy + vec2(1e-6)) * aWidth * 0.5 * uPerPx * -mv.z;
     gl_Position = projectionMatrix * mv;
@@ -38,7 +40,7 @@ export class GlobeRoads {
 
   constructor(private scene: THREE.Scene, private store: Overviews, post: Record<string, { value: unknown }>, private kick: () => void) {
     this.material = new THREE.ShaderMaterial({
-      uniforms: { ...GRADE_UNIFORMS(post), uPerPx: { value: 1 }, uRoads: { value: 1 }, uRes: { value: new THREE.Vector2(1, 1) }, uToneTop: LOOK.uToneTop, uMute: LOOK.uMute },
+      uniforms: { ...GRADE_UNIFORMS(post), uPerPx: { value: 1 }, uRoads: { value: 1 }, uRes: { value: new THREE.Vector2(1, 1) }, uToneTop: LOOK.uToneTop, uMute: LOOK.uMute, ...FLAT_UNIFORMS },
       vertexShader: VERT, fragmentShader: FRAG, transparent: true, depthWrite: false,
     });
   }

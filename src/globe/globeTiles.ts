@@ -4,6 +4,7 @@ import { furthestFirst, MAX_TEXTURES, MOST_IN_VIEW, tilesAt, TILE_PX, type LowRe
 import { GRASS_MEAN, LOOK, MUTE_GLSL } from '../render/toon';
 import { FOV } from './globeView';
 import { fromSphere, toSphere, type Vec3 } from './globeMath';
+import { FLAT_GLSL, FLAT_UNIFORMS } from './globeFlat';
 
 type Uniforms = Record<string, { value: unknown }>;
 
@@ -27,9 +28,10 @@ export const GRADE_UNIFORMS = (post: Uniforms): Uniforms => ({ uSat: post.uSat, 
 
 const VERT = /* glsl */ `
   attribute vec2 aEarth; varying vec2 vUv; varying vec2 vEarth; varying float vFace;
+  ${FLAT_GLSL}
   void main() {
     vUv = uv; vEarth = aEarth;
-    vec4 mv = modelViewMatrix * vec4(position, 1.0);
+    vec4 mv = modelViewMatrix * vec4(onGlobe(position), 1.0);
     vFace = dot(normalize(normalMatrix * position), normalize(-mv.xyz));
     gl_Position = projectionMatrix * mv;
   }`;
@@ -91,14 +93,11 @@ export class GlobeTiles {
   get resolution(): THREE.Vector2 { return this.shared.uRes.value as THREE.Vector2; }
   /** How many textures this context holds. */
   get held(): number { let n = 0; for (const t of this.tiles.values()) if (t.tex) n++; return n; }
-  private v = new THREE.Vector3();
-  private dir = new THREE.Vector3();
-
   constructor(private scene: THREE.Scene, private low: LowRes, post: Uniforms, private kick: () => void, private anisotropy: number) {
     this.shared = {
       ...coverUniforms(), uToneTop: LOOK.uToneTop, uMute: LOOK.uMute,
       uGrass: { value: GRASS_MEAN().multiply(LOOK.uToneTop.value) }, ...GRADE_UNIFORMS(post),
-      uRes: { value: new THREE.Vector2(1, 1) }, uRelief: { value: 0 }, tEarth: { value: null },
+      uRes: { value: new THREE.Vector2(1, 1) }, uRelief: { value: 0 }, tEarth: { value: null }, ...FLAT_UNIFORMS,
     };
   }
 
@@ -144,14 +143,11 @@ export class GlobeTiles {
     });
   }
 
-  /** Which tiles of a zoom this camera sees. */
-  private seen(camera: THREE.Camera, z: number): Set<number> | null {
-    const n = tilesAt(z), out = new Set<number>(), o = camera.position;
-    for (let a = 0; a <= 16; a++) for (let b = 0; b <= 16; b++) {
-      this.dir.copy(this.v.set((a / 8) - 1, (b / 8) - 1, 0.5).unproject(camera)).sub(o).normalize();
-      const dirDot = this.dir.dot(o), disc = dirDot * dirDot - o.dot(o) + 1;
-      if (disc < 0) continue;
-      const s = -dirDot - Math.sqrt(disc), p: Vec3 = [o.x + this.dir.x * s, o.y + this.dir.y * s, o.z + this.dir.z * s], g = fromSphere(p);
+  /** Which tiles of a zoom are on screen, from the points of the Earth drawn under a grid over it. */
+  private seen(grid: readonly Vec3[], z: number): Set<number> | null {
+    const n = tilesAt(z), out = new Set<number>();
+    for (const p of grid) {
+      const g = fromSphere(p);
       if (Math.abs(g.lat) > LAT_MAX) continue;
       const x = Math.floor(((g.lon + 180) / 360) * n), y = Math.floor(((1 - Math.log(Math.tan(Math.PI / 4 + (g.lat * Math.PI) / 360)) / Math.PI) / 2) * n);
       // (the samples are closer than a tile is wide, except near the rim, where low zooms show)
@@ -166,7 +162,7 @@ export class GlobeTiles {
   }
 
   /** Each frame: the tiles this view needs, and until they come the coarser ones there are. */
-  frame(camera: THREE.Camera, dir: Vec3, alt: number, w: number, h: number, dpr: number): void {
+  frame(under: (sx: number, sy: number) => Vec3 | null, dir: Vec3, alt: number, w: number, h: number, dpr: number): void {
     (this.shared.uRes.value as THREE.Vector2).set(w * dpr, h * dpr);
     this.shared.uRelief.value = 0.35 * THREE.MathUtils.smoothstep(alt, 0.12, 0.6);
     this.clock++;
@@ -174,8 +170,11 @@ export class GlobeTiles {
     const ideal = Math.log2((ROUND_M * Math.max(0.1, Math.cos((lat * Math.PI) / 180))) / (TILE_PX * (mpp / Math.min(2, window.devicePixelRatio || 1))));
     // (as the map chooses, close to the ground; it is the same tile, already to hand, at the handover)
     let z = Math.max(BASE_Z, Math.min(12, alt < 0.15 ? Math.ceil(ideal) : Math.floor(ideal + 0.7)));
-    let seen = this.seen(camera, z);
-    while (!seen && z > BASE_Z) seen = this.seen(camera, --z);
+    // (the points of the Earth drawn under a grid over the screen: the same for every zoom tried)
+    const grid: Vec3[] = [];
+    for (let a = 0; a <= 16; a++) for (let b = 0; b <= 16; b++) { const p = under((a / 16) * w, (b / 16) * h); if (p) grid.push(p); }
+    let seen = this.seen(grid, z);
+    while (!seen && z > BASE_Z) seen = this.seen(grid, --z);
     const shown = new Set<Tile>(), n = tilesAt(z);
     this.missing = 0;
     const base = tilesAt(BASE_Z);
