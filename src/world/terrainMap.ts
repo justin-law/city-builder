@@ -37,21 +37,25 @@ export const COAST_DISAGREES = 'The coastline disagrees';
 /**
  * Did a survey have to do without OpenStreetMap? Then it is Natural Earth's land, with no rivers in it: up the Amazon, all land. It is only to go
  * on with, like coarseTerrain's. (Surveys from before the report said so have the warning.) So is one that gave OpenStreetMap up over the sea before
- * `inlandCheck`: a single closed way wrongly tagged as coastline (a hotel by the Rio Negro) was enough to throw out a cell's rivers.
+ * SEA_CHECK: at 1, a single closed way wrongly tagged as coastline (a hotel by the Rio Negro) was enough to throw out a cell's rivers; before 2, a bay
+ * mapped as river water rather than behind a coastline (Marajó Bay, north of Belém) counted as land, and the cell got Natural Earth's coarse shore.
  */
-export const surveyFellBack = (report: { overpassFailed?: boolean; inlandCheck?: boolean; warnings?: string[] } | undefined): boolean =>
-  !!report && (!!report.overpassFailed || !!report.warnings?.some((w) => w.startsWith('Overpass failed') || (!report.inlandCheck && w.startsWith(COAST_DISAGREES))));
+export const surveyFellBack = (report: { overpassFailed?: boolean; seaCheck?: number; warnings?: string[] } | undefined): boolean =>
+  !!report && (!!report.overpassFailed || !!report.warnings?.some((w) => w.startsWith('Overpass failed') || ((report.seaCheck ?? 0) < SEA_CHECK && w.startsWith(COAST_DISAGREES))));
+
+/** How a survey judges whether OpenStreetMap and Natural Earth agree about the sea (server/terrain/generate.ts seaMismatch): see surveyFellBack. */
+export const SEA_CHECK = 2;
 
 /** The same, from a terrain file's text, without reading all of it into objects. */
 export const fileFellBack = (text: string): boolean =>
-  text.includes('"overpassFailed":true') || text.includes('"Overpass failed') || (text.includes(`"${COAST_DISAGREES}`) && !text.includes('"inlandCheck":true'));
+  text.includes('"overpassFailed":true') || text.includes('"Overpass failed') || (text.includes(`"${COAST_DISAGREES}`) && !text.includes(`"seaCheck":${SEA_CHECK}`));
 
 export interface TerrainReport {
   source: { elevation: string; zoom: number; water: 'overpass' | 'natural-earth' | 'elevation-only' };
   /** OpenStreetMap couldn't be had, so the water is Natural Earth's: no rivers. Only to go on with, and surveyed again (server/cells.ts). */
   overpassFailed?: boolean;
-  /** Made since a survey that disagreed with Natural Earth about the sea first tried leaving the coastline out (see surveyFellBack). */
-  inlandCheck?: boolean;
+  /** How it judged the sea against Natural Earth (SEA_CHECK): older ones that disagreed are surveyed again. */
+  seaCheck?: number;
   /** The region's low ground at the map's middle, in metres above the sea; land within `flatBand` above that level stays flat. */
   base: number;
   flatBand: number;

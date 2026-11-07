@@ -9,7 +9,7 @@ import { overviewIndex } from '../server/overview';
 import { encodePng } from '../server/paintCell';
 import { paintPictures } from '../server/paintJob';
 import { coarseTerrain, generateTerrain } from '../server/terrain/generate';
-import { fileFellBack, surveyFellBack } from '../src/world/terrainMap';
+import { fileFellBack, SEA_CHECK, surveyFellBack, terrainWater } from '../src/world/terrainMap';
 import { cellId, cellOf, fromCell, type PlaneCell } from '../src/world/plane';
 
 // Santarém, up the Amazon: never built on, but surveyed while Overpass was busy. The survey fell back on Natural Earth, which has no rivers, and
@@ -91,8 +91,10 @@ describe('a survey made without OpenStreetMap', () => {
     expect(surveyFellBack({ warnings: coast })).toBe(true);
     expect(fileFellBack(JSON.stringify({ report: { warnings: coast } }))).toBe(true);
     // (one made since, that still disagrees, is a real coast: Natural Earth is the best there is)
-    expect(surveyFellBack({ warnings: coast, inlandCheck: true })).toBe(false);
-    expect(fileFellBack(JSON.stringify({ report: { inlandCheck: true, warnings: coast } }))).toBe(false);
+    expect(surveyFellBack({ warnings: coast, seaCheck: SEA_CHECK })).toBe(false);
+    expect(fileFellBack(JSON.stringify({ report: { seaCheck: SEA_CHECK, warnings: coast } }))).toBe(false);
+    // (and one from the first check, which had a bay mapped as river water for land)
+    expect(fileFellBack(JSON.stringify({ report: { inlandCheck: true, warnings: coast } }))).toBe(true);
   });
 
   it('is painted with no water in it, so the tiles keep their river', () => {
@@ -130,4 +132,38 @@ describe('a server with a square of land on the map already', () => {
     expect(e.real).not.toBe(before.real);
     expect(waterInMiddle(dir)).toBeGreaterThan(200);
   }, 90000);
+});
+
+// North of Belém: Marajó Bay is mapped as river water inside the land, not behind a coastline, while Natural Earth has it as sea. The check that
+// OpenStreetMap and Natural Earth agree about the sea counted the bay as land, found them half at odds, and gave the cell Natural Earth's coarse shore:
+// a squarish sheet of water over what are really islands and points.
+describe('a bay mapped as river water, by the sea', () => {
+  const belem = cellOf({ lat: -1.04, lon: -48.47 }), h = belem.half, R = h + 1500;
+  const ll = (pts: number[][]) => pts.map(([x, y]) => fromCell(belem, { x, y }));
+  const lonlat = (pts: number[][]) => ll(pts).map((p) => [p.lon, p.lat]);
+  // (the ocean in the north-east corner, behind the coast; the bay over the west half, with an island in it Natural Earth hasn't got)
+  const coast = { type: 'way', id: 10, tags: { natural: 'coastline' }, geometry: ll(Array.from({ length: 21 }, (_, k) => [R - (k / 20) * (R - 0.4 * h), 0.4 * h + (k / 20) * (R - 0.4 * h)])) };
+  const bayRing = [[-R, -R], [-0.1 * h, -R], [-0.1 * h, 0.3 * h], [-R, 0.3 * h], [-R, -R]], isle = [[-0.6 * h, -0.4 * h], [-0.4 * h, -0.4 * h], [-0.4 * h, -0.2 * h], [-0.6 * h, -0.2 * h], [-0.6 * h, -0.4 * h]];
+  const bay = { type: 'relation', id: 11, tags: { natural: 'water', water: 'river', type: 'multipolygon' }, members: [{ type: 'way', role: 'outer', geometry: ll(bayRing) }, { type: 'way', role: 'inner', geometry: ll(isle) }] };
+  const fetchIt = (async (input: RequestInfo | URL) => {
+    const url = String(input);
+    if (/ne_10m/.test(url)) {
+      const world = [[-180, -85], [180, -85], [180, 85], [-180, 85], [-180, -85]], ocean = lonlat([[R, R], [0.4 * h, R], [R, 0.4 * h], [R, R]]);
+      return new Response(JSON.stringify({ features: /lakes/.test(url) ? [] : [{ geometry: { type: 'Polygon', coordinates: [world, lonlat(bayRing), ocean] } }] }));
+    }
+    return new Response(JSON.stringify({ elements: [coast, bay] }));
+  }) as typeof fetch;
+
+  it('keeps OpenStreetMap\'s shores and islands rather than Natural Earth\'s', async () => {
+    const t = await generateTerrain({ row: belem.row, col: belem.col, plane: true, name: cellId(belem) }, { cacheDir: tmp(), fetch: fetchIt, sleep: async () => {} });
+    expect(t.report.source.water).toBe('overpass');
+    expect(t.report.warnings.join(' ')).not.toMatch(/disagrees/);
+    expect(t.report.seaCheck).toBe(SEA_CHECK);
+    expect(surveyFellBack(t.report)).toBe(false);
+    const w = terrainWater(t), at = (x: number, y: number) => w.grid(x, y, 1, 1, 1)[0];
+    expect(at(-0.7 * h, 0)).toBeGreaterThan(0); // (the bay)
+    expect(at(-0.5 * h, -0.3 * h)).toBeLessThan(0); // (its island)
+    expect(at(0.9 * h, 0.9 * h)).toBeGreaterThan(0); // (the ocean)
+    expect(at(0.4 * h, -0.4 * h)).toBeLessThan(0); // (the land)
+  }, 60000);
 });

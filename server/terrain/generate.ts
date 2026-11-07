@@ -5,7 +5,7 @@ import { HILLS, type HillStamp } from '../../src/world/hills';
 import type { MapRecord } from '../../src/world/maps';
 import { waterFromOutlines, type LonLatRing } from '../../src/world/outlines';
 import { cell as planeCell, cellId, fromCell, toCell, type PlaneCell } from '../../src/world/plane';
-import { COAST_DISAGREES, fileFellBack, type GeneratedTerrain, type TerrainReport } from '../../src/world/terrainMap';
+import { COAST_DISAGREES, fileFellBack, SEA_CHECK, type GeneratedTerrain, type TerrainReport } from '../../src/world/terrainMap';
 import { defaultCacheDir, TerrainCache } from './cache';
 import { clipRing, joinDirected, landFromCoast, linesNear, pointInRing, signedArea } from './clip';
 import { boxAround, ELEVATION_ZOOM, Elevation, gridSize, type GeoBox } from './elevation';
@@ -182,7 +182,7 @@ async function make(key: string, cell: Cell, scale: number, name: string | undef
     stamps,
     report: {
       source: { elevation: elevation ? 'Terrain Tiles (Terrarium)' : 'none', zoom: elevation ? ELEVATION_ZOOM : 0, water: source },
-      ...(overpassFailed ? { overpassFailed: true } : {}), inlandCheck: true,
+      ...(overpassFailed ? { overpassFailed: true } : {}), seaCheck: SEA_CHECK,
       base: elevation ? round1(elevation.regionalBase(origin)) : 0, flatBand: elevation ? FLAT_BAND : 0, relief: round1(relief), peak: round1(peak), rms: round1(raised ? Math.sqrt(sum / raised) : 0),
       buildable: Number((land ? flat / land : 1).toFixed(3)), landShare: Number((land / (n * n)).toFixed(3)),
       hillTriangles: triangles, warnings,
@@ -298,13 +298,16 @@ async function seaShare(f: Frame, judge: SeaJudge): Promise<number> {
   return wet / (N + 1) ** 2;
 }
 
-/** Share of the map where the land's outlines and what else knows clearly disagree about the sea. */
+/**
+ * Share of the map where the outlines and what else knows clearly disagree about the sea. All their water counts, not only what the coast leaves:
+ * an estuary is often mapped as river water inside the land (Marajó Bay), and Natural Earth has it as sea.
+ */
 async function seaMismatch(b: Built, f: Frame, judge: SeaJudge): Promise<number> {
   if (!b.sea) return 0;
   const isSea = await judge();
   if (!isSea) return 0;
   const step = Math.max(64, Math.ceil(f.mapHalf / 80)), n = gridSize(f.mapHalf, step);
-  const sea = waterFromOutlines({ half: f.mapHalf, origin: f.origin, scale: f.scale, cell: f.cell }, { land: b.outlines.land, exact: true }).grid(-f.mapHalf, -f.mapHalf, step, n, n);
+  const sea = waterFromOutlines({ half: f.mapHalf, origin: f.origin, scale: f.scale, cell: f.cell }, { ...b.outlines, exact: true }).grid(-f.mapHalf, -f.mapHalf, step, n, n);
   let bad = 0;
   for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
     const v = sea[j * n + i];
