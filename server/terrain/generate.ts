@@ -5,7 +5,7 @@ import { HILLS, type HillStamp } from '../../src/world/hills';
 import type { MapRecord } from '../../src/world/maps';
 import { waterFromOutlines, type LonLatRing } from '../../src/world/outlines';
 import { cell as planeCell, cellId, fromCell, toCell, type PlaneCell } from '../../src/world/plane';
-import { fileFellBack, type GeneratedTerrain, type TerrainReport } from '../../src/world/terrainMap';
+import { COAST_DISAGREES, fileFellBack, type GeneratedTerrain, type TerrainReport } from '../../src/world/terrainMap';
 import { defaultCacheDir, TerrainCache } from './cache';
 import { clipRing, joinDirected, landFromCoast, linesNear, pointInRing, signedArea } from './clip';
 import { boxAround, ELEVATION_ZOOM, Elevation, gridSize, type GeoBox } from './elevation';
@@ -122,9 +122,15 @@ async function make(key: string, cell: Cell, scale: number, name: string | undef
   if (raw) {
     built = await outlinesFrom(raw, frame, elevation, judge);
     if (await seaMismatch(built, frame, judge) > 0.2) {
-      warnings.push(`The coastline disagrees with ${elevation ? 'the elevation' : 'Natural Earth'} about where the sea is: using Natural Earth.`);
-      built = await naturalEarthOutlines(net, cache, frame, elevation, judge, warnings);
-      source = 'natural-earth';
+      // (with no sea anywhere near by the rest, a stray way tagged as coastline is a mistake, not a coast: the rivers are kept)
+      if (raw.coast.length && await seaShare(frame, judge) < 0.02) {
+        warnings.push(`Left out ${raw.coast.length} coastline ways: ${elevation ? 'the elevation' : 'Natural Earth'} has no sea here.`);
+        built = await outlinesFrom({ ...raw, coast: [] }, frame, elevation, judge);
+      } else {
+        warnings.push(`${COAST_DISAGREES} with ${elevation ? 'the elevation' : 'Natural Earth'} about where the sea is: using Natural Earth.`);
+        built = await naturalEarthOutlines(net, cache, frame, elevation, judge, warnings);
+        source = 'natural-earth';
+      }
     }
   } else {
     built = await naturalEarthOutlines(net, cache, frame, elevation, judge, warnings);
@@ -176,7 +182,7 @@ async function make(key: string, cell: Cell, scale: number, name: string | undef
     stamps,
     report: {
       source: { elevation: elevation ? 'Terrain Tiles (Terrarium)' : 'none', zoom: elevation ? ELEVATION_ZOOM : 0, water: source },
-      ...(overpassFailed ? { overpassFailed: true } : {}),
+      ...(overpassFailed ? { overpassFailed: true } : {}), inlandCheck: true,
       base: elevation ? round1(elevation.regionalBase(origin)) : 0, flatBand: elevation ? FLAT_BAND : 0, relief: round1(relief), peak: round1(peak), rms: round1(raised ? Math.sqrt(sum / raised) : 0),
       buildable: Number((land ? flat / land : 1).toFixed(3)), landShare: Number((land / (n * n)).toFixed(3)),
       hillTriangles: triangles, warnings,
@@ -280,6 +286,16 @@ function seaJudge(net: Net, cache: TerrainCache, f: Frame, elevation: Elevation 
       return null;
     }
   })());
+}
+
+/** Share of the map that what else knows where the sea is says is sea. */
+async function seaShare(f: Frame, judge: SeaJudge): Promise<number> {
+  const isSea = await judge();
+  if (!isSea) return 1;
+  const N = 16;
+  let wet = 0;
+  for (let j = 0; j <= N; j++) for (let i = 0; i <= N; i++) if (isSea(f.from({ x: (i / N - 0.5) * 2 * f.half, y: (j / N - 0.5) * 2 * f.half }))) wet++;
+  return wet / (N + 1) ** 2;
 }
 
 /** Share of the map where the land's outlines and what else knows clearly disagree about the sea. */

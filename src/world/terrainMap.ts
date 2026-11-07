@@ -31,20 +31,27 @@ export interface GeneratedTerrain {
   report: TerrainReport;
 }
 
+/** The start of the warning a survey has when it gave up OpenStreetMap for Natural Earth over the sea (server/terrain/generate.ts). */
+export const COAST_DISAGREES = 'The coastline disagrees';
+
 /**
  * Did a survey have to do without OpenStreetMap? Then it is Natural Earth's land, with no rivers in it: up the Amazon, all land. It is only to go
- * on with, like coarseTerrain's. (Surveys from before the report said so have the warning.)
+ * on with, like coarseTerrain's. (Surveys from before the report said so have the warning.) So is one that gave OpenStreetMap up over the sea before
+ * `inlandCheck`: a single closed way wrongly tagged as coastline (a hotel by the Rio Negro) was enough to throw out a cell's rivers.
  */
-export const surveyFellBack = (report: { overpassFailed?: boolean; warnings?: string[] } | undefined): boolean =>
-  !!report && (!!report.overpassFailed || !!report.warnings?.some((w) => w.startsWith('Overpass failed')));
+export const surveyFellBack = (report: { overpassFailed?: boolean; inlandCheck?: boolean; warnings?: string[] } | undefined): boolean =>
+  !!report && (!!report.overpassFailed || !!report.warnings?.some((w) => w.startsWith('Overpass failed') || (!report.inlandCheck && w.startsWith(COAST_DISAGREES))));
 
 /** The same, from a terrain file's text, without reading all of it into objects. */
-export const fileFellBack = (text: string): boolean => text.includes('"overpassFailed":true') || text.includes('"Overpass failed');
+export const fileFellBack = (text: string): boolean =>
+  text.includes('"overpassFailed":true') || text.includes('"Overpass failed') || (text.includes(`"${COAST_DISAGREES}`) && !text.includes('"inlandCheck":true'));
 
 export interface TerrainReport {
   source: { elevation: string; zoom: number; water: 'overpass' | 'natural-earth' | 'elevation-only' };
   /** OpenStreetMap couldn't be had, so the water is Natural Earth's: no rivers. Only to go on with, and surveyed again (server/cells.ts). */
   overpassFailed?: boolean;
+  /** Made since a survey that disagreed with Natural Earth about the sea first tried leaving the coastline out (see surveyFellBack). */
+  inlandCheck?: boolean;
   /** The region's low ground at the map's middle, in metres above the sea; land within `flatBand` above that level stays flat. */
   base: number;
   flatBand: number;

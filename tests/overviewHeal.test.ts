@@ -9,7 +9,7 @@ import { overviewIndex } from '../server/overview';
 import { encodePng } from '../server/paintCell';
 import { paintPictures } from '../server/paintJob';
 import { coarseTerrain, generateTerrain } from '../server/terrain/generate';
-import { surveyFellBack } from '../src/world/terrainMap';
+import { fileFellBack, surveyFellBack } from '../src/world/terrainMap';
 import { cellId, cellOf, fromCell, type PlaneCell } from '../src/world/plane';
 
 // Santarém, up the Amazon: never built on, but surveyed while Overpass was busy. The survey fell back on Natural Earth, which has no rivers, and
@@ -27,15 +27,20 @@ function river(c: PlaneCell) {
   const r = c.half + 2000, g = [[-r, -3000], [r, -3000], [r, 3000], [-r, 3000], [-r, -3000]].map(([x, y]) => fromCell(c, { x, y }));
   return { type: 'relation', id: 1, tags: { natural: 'water', water: 'river', type: 'multipolygon' }, members: [{ type: 'way', role: 'outer', geometry: g }] };
 }
-/** The network: Natural Earth all land, and Overpass either busy or answering with the river. */
-function net(c: PlaneCell, overpass: boolean) {
+/** A hotel by the Rio Negro, as OpenStreetMap had it: a little closed way tagged as coastline, so all round it was the sea. */
+function hotel(c: PlaneCell) {
+  const g = [[8000, 8000], [8300, 8000], [8300, 8300], [8000, 8300], [8000, 8000]].map(([x, y]) => fromCell(c, { x, y }));
+  return { type: 'way', id: 2, tags: { name: 'hotel', natural: 'coastline' }, geometry: g };
+}
+/** The network: Natural Earth all land, and Overpass either busy or answering with the river (and anything else it is given). */
+function net(c: PlaneCell, overpass: boolean, more: unknown[] = []) {
   const f = (async (input: RequestInfo | URL) => {
     const url = String(input);
     if (/ne_10m/.test(url)) {
       const ring = [[-180, -85], [180, -85], [180, 85], [-180, 85], [-180, -85]];
       return new Response(JSON.stringify({ features: /lakes/.test(url) ? [] : [{ geometry: { type: 'Polygon', coordinates: [ring] } }] }));
     }
-    return overpass ? new Response(JSON.stringify({ elements: [river(c)] })) : new Response('busy', { status: 504 });
+    return overpass ? new Response(JSON.stringify({ elements: [river(c), ...more] })) : new Response('busy', { status: 504 });
   }) as typeof fetch;
   return { fetch: f, sleep: async () => {} };
 }
@@ -70,6 +75,24 @@ describe('a survey made without OpenStreetMap', () => {
     expect(surveyFellBack({ warnings: ['Overpass failed (Gateway Timeout): using Natural Earth.'] })).toBe(true);
     expect(surveyFellBack({ warnings: ['2 coastline ends stopped near the map: carried straight to the edge.'] })).toBe(false);
     expect(surveyFellBack(undefined)).toBe(false);
+  });
+
+  it('keeps the rivers when a stray way tagged as coastline would have given them up for Natural Earth', async () => {
+    const t = await generateTerrain({ row: santarem.row, col: santarem.col, plane: true, name: id }, { cacheDir: tmp(), ...net(santarem, true, [hotel(santarem)]) });
+    expect(t.report.source.water).toBe('overpass');
+    expect(t.report.warnings.join(' ')).toMatch(/Left out 1 coastline ways/);
+    expect(t.sea).toBe(false);
+    expect(t.outlines.water!.length).toBeGreaterThan(0);
+    expect(surveyFellBack(t.report)).toBe(false);
+  }, 60000);
+
+  it('is surveyed again if it gave up OpenStreetMap over the sea before that was looked at', () => {
+    const coast = ['The coastline disagrees with Natural Earth about where the sea is: using Natural Earth.'];
+    expect(surveyFellBack({ warnings: coast })).toBe(true);
+    expect(fileFellBack(JSON.stringify({ report: { warnings: coast } }))).toBe(true);
+    // (one made since, that still disagrees, is a real coast: Natural Earth is the best there is)
+    expect(surveyFellBack({ warnings: coast, inlandCheck: true })).toBe(false);
+    expect(fileFellBack(JSON.stringify({ report: { inlandCheck: true, warnings: coast } }))).toBe(false);
   });
 
   it('is painted with no water in it, so the tiles keep their river', () => {
