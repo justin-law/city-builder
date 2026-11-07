@@ -243,6 +243,10 @@ export function harvest(water: number, ground: number): number {
 }
 /** Ground pollution above which no farmer will plant. */
 export const FARM_GROUND_MAX = 0.3;
+/** Whether farms need the town's water works (online regions). Off for now; set true to bring the rule back. */
+export const FARM_NEEDS_WATER = false;
+/** The water a farm at c gets for its harvest: what the water works cover there, or all it needs while the rule is off. */
+export function farmWater(living: Living, c: V2): number { return FARM_NEEDS_WATER ? living.coverageAt(c, 'water') : 1; }
 
 export class Living {
   readonly pollutionField = new Field(POLL_CELL);
@@ -524,7 +528,7 @@ export class Living {
     const avg: Record<string, number> = {};
     const plots = this.world.plots, byTown = new Map<string, Record<string, number>>();
     for (const b of all) {
-      if (b.kind === 'farm') { const c = centreOf(b); b.harvest = harvest(this.coverageAt(c, 'water'), this.groundAt(c)); continue; }
+      if (b.kind === 'farm') { const c = centreOf(b); b.harvest = harvest(farmWater(this, c), this.groundAt(c)); continue; }
       if (!isHome(b.kind)) continue;
       const parts = this.parts(b, { segVolume: inp.segVolume, avgTrip: tripOf(b) }, near);
       const d = Math.max(0, Math.min(100, Object.values(parts).reduce((a, x) => a + x, 0)));

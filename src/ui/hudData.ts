@@ -1,6 +1,6 @@
 import type { BuildingKind } from '../world/buildings';
 import { KINDS } from '../world/buildings';
-import { SUPPLY, UTILITIES, type Utility } from '../world/living';
+import { FARM_NEEDS_WATER, SUPPLY, UTILITIES, type Utility } from '../world/living';
 import { ROAD_TYPES, type RoadTypeId } from '../net/roadTypes';
 import { ZONES, type ZoneId } from '../world/zoning';
 import { INTERCHANGES, type InterchangeKind } from '../world/interchange';
@@ -23,7 +23,7 @@ export const BUILD_SECTIONS: { name: string; blurb: string; icon: string; kinds:
 /** What each utility is like to live near (the Build menu's tooltip). */
 export const UTILITY_NOTE: Partial<Record<BuildingKind, string>> = {
   power: 'Pollutes: mind which way the wind blows.', wind: 'Clean, but the turbines hum.', solar: 'Clean and quiet.', hydro: 'Clean. It has to back onto a river or lake.',
-  waterworks: 'Clean. Farms need water too.', sewage: 'Smells a little and soils the ground nearby; without one, sewage soaks into the ground round the homes.',
+  waterworks: FARM_NEEDS_WATER ? 'Clean. Farms need water too.' : 'Clean.', sewage: 'Smells a little and soils the ground nearby; without one, sewage soaks into the ground round the homes.',
   landfill: 'Pollutes the air and the ground.', recycling: 'Clean, a little noisy.', incinerator: 'Burns rubbish and makes some power. Smoky.',
   datacenter: 'Few jobs, and a huge draw on power and water. Its warm outflow turns nearby rivers and lakes murky, and its fans hum.',
   mine: 'Digs ore, and its trucks take it to the factories. Dusty and loud: it fouls the ground round it.',

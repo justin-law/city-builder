@@ -3,7 +3,7 @@ import type { RSeg } from '../net/network';
 import { hasAccess, ROAD_TYPES } from '../net/roadTypes';
 import { MAP_HALF } from '../config';
 import { blocked, DEEP, brandName, deepenYard, lotAt, lotOf, brandOf, type Building, type BuildingKind, centreOf, curveSamples, isHome, isIndustry, KINDS, planBuilding, setTowerScale, FARM_SIZES, farmScale } from './buildings';
-import { FARM_GROUND_MAX } from './living';
+import { FARM_GROUND_MAX, FARM_NEEDS_WATER } from './living';
 import type { World } from './world';
 import { BuildingIndex } from './buildingIndex';
 import { isCommercial, isTowerZone, TOWER_ZONES, ZONE_ORDER, ZONES, zoneAllows, zoneFits, zoneOf, type ZoneId } from './zoning';
@@ -62,7 +62,7 @@ const RETAIL_PER: Partial<Record<BuildingKind, number>> = { gas: 90, burger: 120
 /** Lots keep this far from the ends of a road (the junction and its corner). */
 const EDGE = 10;
 
-/** Water coverage a farmer needs before settling. */
+/** Water coverage a farmer needs before settling (when FARM_NEEDS_WATER). */
 const FARM_WATER = 0.8;
 
 /** Households per warehouse or factory: the city's shops need stocking, and not everyone works in an office. */
@@ -260,7 +260,7 @@ export class Growth {
     if (hod === 9 && this.rnd() < 0.3 * m && this.addSchool(houses)) news.push('The school district opened a new high school. Every student arrives by car.');
     if (hod === 10 && !w.plots && this.rnd() < 0.3 * m && this.addSchool(houses, 'primary')) news.push('A new elementary school opened. The drop-off line reaches the avenue.');
 
-    // ---- farms on farmland, while there is water and the soil is clean
+    // ---- farms on farmland, while the soil is clean (and there is water, when FARM_NEEDS_WATER)
     if (hod >= 6 && hod <= 18 && this.rnd() < 0.25 * m) { const b = this.addFarm(houses); if (b) news.push(this.told(b, farmNews(b))); }
 
     // ---- gaps in built-up streets fill in, and gardens reach back into the blocks
@@ -531,7 +531,7 @@ export class Growth {
       else if (isCommercial(zone)) note = d.c > 0.05 ? (big || !classic ? 'Shops are looking: one should open soon.' : 'Only small shop rows open on a street.') : 'The city has all the shops it needs for now.';
       else if (zone === 'office') note = d.o > 0.05 ? (big || !classic ? 'Employers are looking.' : 'Small offices open on a street.') : 'No demand: there are more jobs than workers.';
       else if (zone === 'industrial') note = d.i > 0.05 ? 'Industry is looking for land.' : 'The city has the industry it needs for now.';
-      else if (zone === 'farm') note = this.world.living.coverage('water') < FARM_WATER ? 'Farmers want water first: build a water works.' : 'Farmers are looking for land.';
+      else if (zone === 'farm') note = FARM_NEEDS_WATER && this.world.living.coverage('water') < FARM_WATER ? 'Farmers want water first: build a water works.' : 'Farmers are looking for land.';
       else if (zone === 'res-high') note = 'Apartments go up when housing is short.';
       else if (zone === 'res-tower') note = 'Residential towers go up while people want homes.';
       else note = 'Homes are going up.';
@@ -789,14 +789,14 @@ export class Growth {
 
   /**
    * A farm on farm-zoned frontage, if the town wants another (a couple, and one more for every ~120
-   * households), has the water for it, and there is a lot whose soil is clean enough. Farmers like room:
+   * households), has the water for it (when FARM_NEEDS_WATER), and there is a lot whose soil is clean enough. Farmers like room:
    * away from homes and industry.
    */
   addFarm(houses: number): Building | null {
     const w = this.world;
     let farms = 0;
     for (const b of w.buildings.values()) if (b.kind === 'farm') farms++;
-    if (farms >= 2 + Math.floor(houses / 120) || w.living.coverage('water') < FARM_WATER) return null;
+    if (farms >= 2 + Math.floor(houses / 120) || (FARM_NEEDS_WATER && w.living.coverage('water') < FARM_WATER)) return null;
     let best: { b: Building; score: number } | null = null;
     for (const { seg, t, side } of this.frontage(new Set(['street', 'avenue', 'stroad']), 30, undefined, Infinity, (z) => z === 'farm', KINDS.farm.w * 0.9, () => KINDS.farm.w + 2)) {
       // The biggest farm the land takes here: open country gets a big spread, a tight corner a smallholding.
@@ -825,7 +825,7 @@ export class Growth {
     if (w.plots && spareWorkers > 100 && L.education.workforce < 0.6) news.push(`Employers want workers who went to school: only ${Math.round(L.education.high * 100)}% of households have a school place. Build elementary schools, and a college.`);
     let failing = 0;
     for (const b of w.buildings.values()) if (b.kind === 'farm' && (b.harvest ?? 1) < 0.5) failing++;
-    if (failing) news.push(`Crops are failing on ${failing} farm${failing > 1 ? 's' : ''}: ${L.coverage('water') < FARM_WATER ? 'there is not enough water' : 'the soil is polluted'}.`);
+    if (failing) news.push(`Crops are failing on ${failing} farm${failing > 1 ? 's' : ''}: ${FARM_NEEDS_WATER && L.coverage('water') < FARM_WATER ? 'there is not enough water' : 'the soil is polluted'}.`);
     return news;
   }
 

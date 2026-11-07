@@ -21,7 +21,7 @@ import type { World } from '../world/world';
 import { fmt, net as ledgerNet, RATES, type Mood } from '../world/economy';
 import { CAREER } from '../world/career';
 import { checkMovements } from '../net/movements';
-import { BANDS, FULL_SHARE, harvest, nearOf, PERK_CAP, PERKS, perksAt, SEATS, SUPPLY, townUtilityText, UTILITIES, type Utility } from '../world/living';
+import { BANDS, farmWater, FULL_SHARE, harvest, nearOf, PERK_CAP, PERKS, perksAt, SEATS, SUPPLY, townUtilityText, UTILITIES, type Utility } from '../world/living';
 import { INFLUENCE, MONEY } from '../world/plots';
 import { flowNet, perRealHour } from '../world/treasury';
 import type { Money } from '../online/protocol';
@@ -1383,7 +1383,7 @@ export class Hud {
         + (SUPPLY[b.kind] ? (w.plots ? '<p class="hint">It serves the town whose land it stands on first, and what that town doesn\'t need goes to the rest of the region through the grid (a plant on land nobody holds serves everyone alike). How far homes are from it makes no difference.</p>' : '<p class="hint">It serves the whole region through the grid, so how far homes are from it makes no difference. Only a shortfall does.</p>') : '')
         + (b.kind === 'primary' || b.kind === 'school' || b.kind === 'college' ? `<div class="row"><span>School places</span><b>${Math.round(SEATS[b.kind] * m).toLocaleString()} households</b></div>
         <div class="row"><span>Households with a place</span><b>${Math.round(L.education[b.kind === 'school' ? 'high' : b.kind] * 100)}%</b></div>` : '')
-        + (b.kind === 'farm' ? `<div class="row"><span>Harvest</span><b>${Math.round(harvest(L.coverageAt(centreOf(b), 'water'), L.groundAt(centreOf(b))) * 100)}%</b></div>` : '');
+        + (b.kind === 'farm' ? `<div class="row"><span>Harvest</span><b>${Math.round(harvest(farmWater(L, centreOf(b)), L.groundAt(centreOf(b))) * 100)}%</b></div>` : '');
       const soil = L.groundAt(centreOf(b)), noise = L.noiseAt(centreOf(b));
       this.onInfo(`<h3>${name}</h3>${home}${serves}${this.supplyRows(b)}${gives}
         <div class="row"><span>Air</span><b>${air < 0.05 ? 'Clean' : air < 0.25 ? 'Hazy' : air < 0.6 ? 'Polluted' : 'Foul'}</b></div>

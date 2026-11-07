@@ -1,4 +1,5 @@
 import { bigRoad, type ZoningRules } from './rules';
+import { FARM_NEEDS_WATER } from './living';
 import { cubicLength } from '../net/geometry';
 import type { RoadNetwork, RSeg } from '../net/network';
 import { hasAccess } from '../net/roadTypes';
@@ -34,7 +35,7 @@ export const ZONES: Record<ZoneId, { name: string; short: string; color: string;
   'com-tower': { name: 'CBD towers', short: 'C4', color: '#173a78', blurb: `Office skyscrapers and nothing else, from ${TOWER_CAP} m up, taller as the city grows.` },
   office: { name: 'Office', short: 'O', color: '#eab54f', blurb: 'Office parks; towers once there is a downtown.' },
   industrial: { name: 'Industrial', short: 'I', color: '#a58bc9', blurb: 'Warehouses and factories. Jobs, and trucks all day; nobody wants to live next door.' },
-  farm: { name: 'Farmland', short: 'F', color: '#c9a94a', blurb: 'Farms out past the edge of town, on any road. Crops need water and clean soil: keep factories and landfills away.' },
+  farm: { name: 'Farmland', short: 'F', color: '#c9a94a', blurb: 'Farms out past the edge of town, on any road. Crops need ' + (FARM_NEEDS_WATER ? 'water and ' : '') + 'clean soil: keep factories and landfills away.' },
 };
 export const ZONE_ORDER: ZoneId[] = ['res-low', 'res-med', 'res-high', 'res-tower', 'com-low', 'com-med', 'com-high', 'com-tower', 'office', 'industrial', 'farm'];
 /** The zones on keys 1 to 9 (the tower zones have none, so the rest keep the keys they always had). */
@@ -97,7 +98,9 @@ export function zoneNote(zone: ZoneId, road?: RSeg['type'], rules: ZoningRules =
       ? 'Zoned office. Employers come when there are workers to hire.'
       : 'Zoned office. Small offices open on a street; office parks need an avenue or stroad.';
     case 'res-high': return 'Zoned for apartments. They go up when housing is short.';
-    case 'farm': return 'Zoned for farms. Farmers come while the town has water and the soil is clean.';
+    case 'farm': return FARM_NEEDS_WATER
+      ? 'Zoned for farms. Farmers come once your water works cover the town\'s demand and the soil here is clean.'
+      : 'Zoned for farms. Farmers come when the town wants more farms and the soil here is clean.';
     default: return `Zoned ${ZONES[zone].name.toLowerCase()}. Homes go up as people move in.`;
   }
 }
