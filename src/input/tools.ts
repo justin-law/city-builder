@@ -44,6 +44,7 @@ import { FINGER_PX, fingerTarget, type TapAim } from './fingerTap';
 import { edgeVelocity, mapFrame, roadPieces, type Frame } from './roadEdge';
 import { roadToExtend } from './extendRoad';
 import { FINGER_START, fingerPress, keepDot, tapDot } from './fingerRoad';
+import { FingerGate, GRACE_MS } from './fingerZone';
 import { UndergroundView } from '../render/underground';
 import { pickUpLevel, roadLevelAt, stepLevel, undergroundViewOn } from './roadHeight';
 import { cutSpans, roadLength, tunnelRun, tunnelSpans, whole, type TunnelSpan } from '../net/tunnelCut';
@@ -262,7 +263,7 @@ export class Tools {
     el.addEventListener('pointerdown', this.onDown);
     window.addEventListener('pointermove', this.onMove);
     window.addEventListener('pointerup', this.onUp);
-    window.addEventListener('pointercancel', (e) => { this.endHold(); this.touches.delete(e.pointerId); if (this.touches.size < 2) this.pinch = null; this.drag = null; });
+    window.addEventListener('pointercancel', (e) => { this.endHold(); this.endZoneFinger(); this.stopEdge(); this.touches.delete(e.pointerId); if (this.touches.size < 2) this.pinch = null; this.drag = null; });
     // The wheel zooms; with Alt held it tilts the camera (down lowers it towards street level).
     el.addEventListener('wheel', (e) => {
       e.preventDefault();
@@ -865,7 +866,10 @@ export class Tools {
       if (this.roadFrom || this.roadDrag) { this.roadFrom = null; this.roadDrag = false; if (!this.curve) this.pts = []; }
       this.stopEdge();
       if (this.drag) this.drag.moved = true;
-      this.zonePainted = 0;
+      // (zoning: what the first finger held back is dropped, it was the hand moving the map; a stroke it had been
+      // painting a while was meant, and ends here as one undo step)
+      if (this.zoneFinger) { this.zoneFinger.gate.second(); this.endZoneFinger(); }
+      if (this.tool === 'zone') this.endZoneStroke(); else this.zonePainted = 0;
       if (this.sculptQueue) { clearTimeout(this.sculptQueue.timer); this.sculptQueue = null; } // (nor the dabs it had begun: see queueDab)
       this.twist = 0;
       this.gesture = null;
@@ -1137,6 +1141,20 @@ export class Tools {
   }
   /** A finger drawing a road near the edge of the map scrolls it (roadEdge.ts): where it is, and since when. */
   private fingerEdge: { x: number; y: number; frame: Frame; since: number; last: number; raf: number } | null = null;
+  /** A finger painting zoning: its first moments held back in case it is the first of two (fingerZone.ts). */
+  private zoneFinger: { gate: FingerGate<V2>; timer: number } | null = null;
+
+  /** Paint the points a zoning finger's gate lets through. */
+  private paintFinger(ps: V2[]): void {
+    if (!ps.length) return;
+    for (const p of ps) this.paintZone(p);
+    this.refresh();
+  }
+
+  private endZoneFinger(): void {
+    if (this.zoneFinger) clearTimeout(this.zoneFinger.timer);
+    this.zoneFinger = null;
+  }
 
   /** How many metres `px` screen pixels span, around the middle of the map. */
   private metresPerPx(px: number): number {
@@ -1163,7 +1181,8 @@ export class Tools {
     const e = this.fingerEdge;
     if (!e) return;
     e.raf = 0;
-    if (!this.roadDrag) { this.fingerEdge = null; return; }
+    const zoning = !!this.zoneFinger?.gate.live;
+    if (!this.roadDrag && !zoning) { this.fingerEdge = null; return; }
     const near = edgeVelocity(e.x, e.y, e.frame, 1);
     if (!near.vx && !near.vy) { e.since = 0; e.last = 0; return; } // (away from the edges: the next move of the finger looks again)
     if (!e.since) e.since = now;
@@ -1172,6 +1191,7 @@ export class Tools {
     e.last = now;
     this.view.pan(-v.vx * dt, -v.vy * dt);
     this.mouse = this.pickWorld(e.x, e.y);
+    if (zoning && this.mouse) this.paintZone(this.mouse); // (the finger zones the roads the map brings under it)
     this.refresh();
     e.raf = requestAnimationFrame(this.fingerEdgeTick);
   };
@@ -1216,6 +1236,12 @@ export class Tools {
       this.lastZoneSent = ''; // (a new press: it is only within a stroke that the same stretch needn't go twice. After a refusal or an undo, this one was being dropped)
       const p = this.view.pick(e.clientX, e.clientY, 0);
       if (p && e.pointerType !== 'touch') this.paintZone(p); // (a finger paints once it moves, or on lifting: it may be the first of two)
+      this.endZoneFinger();
+      if (e.pointerType === 'touch' && this.touchMode === 'build') {
+        const gate = new FingerGate<V2>(performance.now());
+        // (a finger that slid and then stopped inside the grace: what it covered is painted once the grace is over)
+        this.zoneFinger = { gate, timer: window.setTimeout(() => { if (this.zoneFinger?.gate === gate) this.paintFinger(gate.tick(performance.now())); }, GRACE_MS + 10) };
+      }
     }
     if (isBrush(this.tool) && e.button === 0 && e.target === this.view.renderer.domElement) {
       this.terrainNote = { spent: 0, refused: null, n: 0 };
@@ -1265,7 +1291,13 @@ export class Tools {
     this.mouse = this.pickWorld(e.clientX, e.clientY);
     if (this.roadDrag && this.drag?.touch) this.edgeScroll(e.clientX, e.clientY); // (nothing is built until the finger lifts)
     const painting = this.drag && this.drag.button === 0 && this.mouse && !(this.drag.touch && this.touchMode === 'move');
-    if (painting && this.tool === 'zone') { this.drag!.moved = true; this.paintZone(this.mouse!); }
+    if (painting && this.tool === 'zone') {
+      this.drag!.moved = true;
+      if (this.drag!.touch && this.zoneFinger) {
+        this.paintFinger(this.zoneFinger.gate.move(this.mouse!, performance.now()));
+        if (this.zoneFinger.gate.live) this.edgeScroll(e.clientX, e.clientY); // (near an edge the map moves on under the finger, which zones as it goes)
+      } else this.paintZone(this.mouse!);
+    }
     if (painting && (isBrush(this.tool))) { this.drag!.moved = true; this.paintTerrain(this.mouse!); }
     this.refresh();
   };
@@ -1292,6 +1324,12 @@ export class Tools {
       this.zonePainted = 0;
       this.terrainNote = { spent: 0, refused: null, n: 0 };
       return;
+    }
+    if (this.zoneFinger) { // (one finger all along: what it held back is painted)
+      const gate = this.zoneFinger.gate;
+      this.endZoneFinger();
+      this.stopEdge();
+      if (d?.touch && d.moved) this.paintFinger(gate.lift());
     }
     if (d?.touch && !d.moved && e.target === this.view.renderer.domElement) { // a tap with a painting tool
       const p = this.view.pick(e.clientX, e.clientY, 0);
