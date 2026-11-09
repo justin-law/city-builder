@@ -1,4 +1,5 @@
 import type { Districts } from '../world/districts';
+import type { PackedLot } from '../world/savePack';
 import type { HillStamp } from '../world/hills';
 import type { FoliageStamp } from '../world/foliage';
 import type { NetSnapshot } from '../net/network';
@@ -26,7 +27,7 @@ import type { Pin } from '../world/settlements';
 /** Messages between a player's browser and the server (JSON, except car positions, which are binary). */
 export type ToServer =
   /** First message: the session token from signing in (POST /api/signin or /api/signup). */
-  | { type: 'hello'; token: string; /** A random id this browser keeps (bans cover the device as well as the account). */ device?: string }
+  | { type: 'hello'; token: string; /** A random id this browser keeps (bans cover the device as well as the account). */ device?: string; /** It takes a world's buildings packed (`lots`): a browser from before this doesn't say so, and gets them whole. */ packed?: boolean }
   | { type: 'cmd'; cmd: Command }
   /** Take back my last edit (see Result.undo in commands.ts). */
   | { type: 'undo' }
@@ -124,6 +125,8 @@ export type FromServer =
    * sent (`netDelta`, in order); `netCheck` lets the browser make sure it ended up with the server's network.
    */
   | { type: 'world'; full: boolean; netVersion: number; add: Building[]; remove: number[]; routes: BusRoute[];
+      /** The buildings packed (src/world/savePack.ts), to a browser that said it takes them: `add` is empty, and the browser unpacks these into it as they arrive (client.ts). */
+      lots?: PackedLot[]; palette?: string[];
       /**
        * The highest building id in the world as this was sent, and which of `remove` were knocked down (the rest only
        * left this player's view): buildings that only came into view or left it go up or down without scaffolding or dust.

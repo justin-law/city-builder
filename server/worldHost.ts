@@ -15,6 +15,7 @@
  * Maps, hills and terraforming are module globals (world/maps.ts), so a thread holds one host at most.
  */
 import fs from 'node:fs';
+import { Palette, packLot } from '../src/world/savePack';
 import path from 'node:path';
 import { lotCorners } from '../src/world/buildings';
 import { classOfBuilding } from './paintCell';
@@ -95,7 +96,7 @@ export interface PlayerSocket {
 }
 
 /** A player signed in by the front. */
-export interface Player { id: string; name: string; guest: boolean }
+export interface Player { id: string; name: string; guest: boolean; /** The browser takes buildings packed (savePack.ts): a quarter of the bytes and the parsing. */ packed?: boolean }
 
 /** What a player's browser sends, once signed in; a command comes with the energy the front has taken for it. */
 export type ToHost = Exclude<ToServer, { type: 'hello' } | { type: 'cmd' }> | { type: 'cmd'; cmd: Command; cost?: number };
@@ -136,6 +137,8 @@ interface Client {
   bytes: number;
   /** A guest. */
   guest: boolean;
+  /** Sent its buildings packed (see Player.packed). */
+  packed: boolean;
   /** When this player last searched for players (a limit), and last asked for the player stats. */
   foundAt: number;
   statsAt?: number;
@@ -414,7 +417,9 @@ export function createWorldHost(o: HostOptions) {
     let top = 0;
     for (const id of world.buildings.keys()) if (id > top) top = id;
     const razed = remove.filter((id) => !world.buildings.has(id));
-    send(c, { type: 'world', full, netVersion: world.net.version, add, remove, top, razed, routes: world.routes, districts: world.districts.save(), ...roads, ...(land ? { plots: plots.save() } : {}) });
+    // (packed: each lot's blocks and parking as short lists of centimetres, its colours once: a quarter of the size, and of the parsing)
+    const palette = c.packed && add.length ? new Palette() : null, packed = palette ? { add: [], lots: add.map((b) => packLot(b, palette)), palette: palette.list } : { add };
+    send(c, { type: 'world', full, netVersion: world.net.version, ...packed, remove, top, razed, routes: world.routes, districts: world.districts.save(), ...roads, ...(land ? { plots: plots.save() } : {}) });
   }
   /** Buildings changed in a way their ids don't show (renamed, credited): send them again to everyone who has them. */
   function resend(ids: number[]): void { for (const c of clients) for (const id of ids) c.known.delete(id); }
@@ -1042,7 +1047,7 @@ export function createWorldHost(o: HostOptions) {
   /** A player signed in by the front arrives on a socket. `then` is sent straight after the welcome. */
   function connect(ws: PlayerSocket, who: Player, then?: FromServer): Client {
     names.set(who.id, who.name);
-    const c: Client = { ws, id: who.id, known: new Set(), view: null, deals: '[]', streaming: false, standing: new Map(), netRev: -1, plotsKey: '\u0000', stale: false, chunks: new Set(), areaKey: '', bytes: 0, guest: who.guest, foundAt: 0 };
+    const c: Client = { ws, id: who.id, known: new Set(), view: null, deals: '[]', streaming: false, standing: new Map(), netRev: -1, plotsKey: '\u0000', stale: false, chunks: new Set(), areaKey: '', bytes: 0, guest: who.guest, packed: !!who.packed, foundAt: 0 };
     clients.add(c);
     if (o.first) send(c, o.first);
     send(c, { type: 'welcome', you: who.id, name: who.name, players: playerList(), map: mapId(), mapRecord: currentMap(), ...(SHARED ? { rules: 'shared' as const, guest: who.guest } : {}) });

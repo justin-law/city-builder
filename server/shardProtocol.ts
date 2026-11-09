@@ -30,7 +30,8 @@ export type ToWorker =
 export type FromWorker =
   /** The world is up, on this map; these are the players it has ever known. */
   | { t: 'ready'; map: MapRecord; players: string[] }
-  | { t: 'send'; conn: number; data: string | ArrayBuffer }
+  /** `text`: data is a text message's UTF-8 bytes (a big one: moved to the front, not copied). */
+  | { t: 'send'; conn: number; data: string | ArrayBuffer; text?: boolean }
   | { t: 'close'; conn: number }
   /** Energy taken for a command that failed, or an edit since undone. */
   | { t: 'refund'; id: string; n: number }

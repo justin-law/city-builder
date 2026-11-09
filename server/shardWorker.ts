@@ -52,6 +52,9 @@ const host = createWorldHost({
   overviewWritten: () => post({ t: 'overview' }),
 });
 
+/** Over this many characters, a message to a player goes to the front as bytes (see Socket.send). */
+const BIG_TEXT = 64 * 1024, utf8 = new TextEncoder();
+
 class Socket implements PlayerSocket {
   readonly OPEN = 1;
   readyState = 1;
@@ -60,7 +63,9 @@ class Socket implements PlayerSocket {
   constructor(private readonly conn: number) {}
   send(data: string | ArrayBuffer): void {
     if (this.readyState !== 1) return;
-    if (typeof data === 'string') post({ t: 'send', conn: this.conn, data });
+    // (a big message, a world on joining, goes as its bytes, moved: a string would be copied into the front's heap, and stay there a while)
+    if (typeof data === 'string' && data.length > BIG_TEXT) { const b = utf8.encode(data); post({ t: 'send', conn: this.conn, data: b.buffer as ArrayBuffer, text: true }, [b.buffer as ArrayBuffer]); }
+    else if (typeof data === 'string') post({ t: 'send', conn: this.conn, data });
     else post({ t: 'send', conn: this.conn, data }, [data]);
   }
   close(): void {

@@ -1,4 +1,5 @@
 import { unpackVehicles, VEHICLE_FLOATS, type FromServer, type ToServer, type VehicleMessage } from './protocol';
+import { unpackLot } from '../world/savePack';
 
 /**
  * Vehicles the server says are in view, kept in stable slots: a vehicle keeps
@@ -113,6 +114,14 @@ function deviceId(): string {
   } catch { return ''; }
 }
 
+/** A world's buildings come packed (savePack.ts): unpacked here, so nothing past this sees a difference. */
+export function unpacked(m: FromServer): FromServer {
+  if (m.type !== 'world' || !m.lots) return m;
+  const colours = m.palette ?? [];
+  const { lots, palette: _palette, ...rest } = m;
+  return { ...rest, add: lots.map((l) => unpackLot(l, colours)) };
+}
+
 /** The connection to the game server. It reconnects by itself if the line drops. */
 export class Connection {
   private ws: WebSocket | null = null;
@@ -131,12 +140,12 @@ export class Connection {
     ws.binaryType = 'arraybuffer';
     ws.onopen = () => {
       this.connected = true;
-      ws.send(JSON.stringify({ type: 'hello', token: this.token, device: deviceId() } satisfies ToServer));
+      ws.send(JSON.stringify({ type: 'hello', token: this.token, device: deviceId(), packed: true } satisfies ToServer));
       for (const m of this.queue.splice(0)) ws.send(m);
       this.on.status(true);
     };
     ws.onmessage = (e) => {
-      if (typeof e.data === 'string') this.on.message(JSON.parse(e.data) as FromServer);
+      if (typeof e.data === 'string') this.on.message(unpacked(JSON.parse(e.data) as FromServer));
       else this.on.vehicles(unpackVehicles(e.data as ArrayBuffer));
     };
     ws.onclose = () => {

@@ -22,7 +22,7 @@ export interface ShardEvents {
   /** Energy is off (nothing costs any, the bar is hidden), so a world never says the energy is back. */
   energyOff?(): boolean;
   ready(s: Shard, map: MapRecord, players: string[]): void;
-  send(conn: number, data: string | ArrayBuffer): void;
+  send(conn: number, data: string | ArrayBuffer, text?: boolean): void;
   close(conn: number): void;
   refund(id: string, n: number): void;
   /** The thread has gone (it may come back): hang up on everyone in this city. */
@@ -102,7 +102,7 @@ export class Shard {
         this.readyAt = Date.now();
         this.events.ready(this, m.map, m.players);
         break;
-      case 'send': this.events.send(m.conn, m.data); break;
+      case 'send': this.events.send(m.conn, m.data, m.text); break;
       case 'close': this.events.close(m.conn); break;
       case 'refund': this.events.refund(m.id, m.n); break;
       case 'reply': {

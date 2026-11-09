@@ -162,15 +162,17 @@ export async function startFront(o: FrontOptions): Promise<Front> {
       console.log(`City ${s.id} is up: ${map.name}`);
       void census([s]);
     },
-    send(conn, data) {
+    send(conn, data, text) {
       const c = conns.get(conn);
       if (!c || c.ws.readyState !== c.ws.OPEN) return;
       const size = typeof data === 'string' ? data.length : data.byteLength;
       if (size > BIG_MESSAGE && Date.now() - bigLogged > 60_000) {
         bigLogged = Date.now();
-        console.warn(`Big message: ${Math.round(size / 1e3)} KB to a player in ${c.shard.id} (${typeof data === 'string' ? data.slice(0, 40) : 'vehicles'}), ${Math.round(c.ws.bufferedAmount / 1e3)} KB already waiting on their line`);
+        console.warn(`Big message: ${Math.round(size / 1e3)} KB to a player in ${c.shard.id} (${typeof data === 'string' ? data.slice(0, 40) : text ? Buffer.from(data, 0, 40).toString() : 'vehicles'}), ${Math.round(c.ws.bufferedAmount / 1e3)} KB already waiting on their line`);
       }
-      if (typeof data === 'string') c.ws.send(data); else c.ws.send(data, { binary: true, compress: false });
+      if (typeof data === 'string') c.ws.send(data);
+      else if (text) c.ws.send(Buffer.from(data), { binary: false });
+      else c.ws.send(data, { binary: true, compress: false });
       if (!c.slow && c.ws.bufferedAmount > SLOW_BYTES) { c.slow = true; c.shard.post({ t: 'slow', conn, slow: true }); }
     },
     close(conn) { conns.get(conn)?.ws.close(); },
@@ -817,7 +819,7 @@ export async function startFront(o: FrontOptions): Promise<Front> {
         known.add(who.id);
         c = { num: nextConn++, ws, shard, id: who.id, guest: who.guest, energySent: '', slow: false };
         conns.set(c.num, c);
-        shard.post({ t: 'connect', conn: c.num, who: { id: who.id, name: who.name, guest: who.guest }, then: sendEnergy(c, true) });
+        shard.post({ t: 'connect', conn: c.num, who: { id: who.id, name: who.name, guest: who.guest, packed: m.packed === true }, then: sendEnergy(c, true) });
         return;
       }
       if (!c) return;
