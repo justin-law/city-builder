@@ -511,7 +511,14 @@ export class PlaneConnection {
   }
 
   private absorb(l: Link, m: Extract<FromServer, { type: 'world' }>, firstTime: boolean): void {
-    if (m.full) l.buildings.clear();
+    // (its world whole again, as when its line dropped and came back: what it held and isn't given again is out of view now, or was
+    // knocked down meanwhile, and the cell will never say so, as it only tells of what it has sent on this line)
+    const dropped: number[] = [];
+    if (m.full) {
+      const again = new Set(m.add.map((b) => b.id));
+      for (const id of l.buildings.keys()) if (!again.has(id)) dropped.push(id);
+      l.buildings.clear();
+    }
     let netChanged = false, junctionsChanged = false;
     if (m.net) { l.net = m.net; netChanged = true; }
     else if (m.netDelta) {
@@ -530,17 +537,18 @@ export class PlaneConnection {
       for (const r of m.remove) if (!razed.has(r)) left.push(up(l.slot, r));
       l.top = m.top;
     }
+    for (const r of dropped) left.push(up(l.slot, r));
     for (const r of m.remove) l.buildings.delete(r);
     for (const b of m.add) l.buildings.set(b.id, b);
     const routesChanged = JSON.stringify(m.routes) !== JSON.stringify(l.routes);
     l.routes = m.routes;
     if (m.junctions) l.junctions = m.junctions;
     if (!this.booted) return;
-    if (m.add.length || m.remove.length || netChanged || m.junctions || junctionsChanged || routesChanged) {
+    if (m.add.length || m.remove.length || dropped.length || netChanged || m.junctions || junctionsChanged || routesChanged) {
       const edits = netChanged && m.netDelta ? this.composedEdits(l, m.netDelta) : null;
       this.on.message({
         type: 'world', full: false, netVersion: netChanged ? ++this.version : this.version,
-        add: m.add.map((b) => this.building(l, b)), remove: m.remove.map((r) => up(l.slot, r)), routes: this.allRoutes(),
+        add: m.add.map((b) => this.building(l, b)), remove: [...m.remove, ...dropped].map((r) => up(l.slot, r)), routes: this.allRoutes(),
         arrived, left, razed: [...razed].map((r) => up(l.slot, r)), quiet: firstTime,
         ...(edits ? { netDelta: edits, slotted: true } : netChanged ? { net: this.composedNet() } : {}), ...(m.junctions || junctionsChanged || netChanged ? { junctions: this.composedJunctions() } : {}),
       });
