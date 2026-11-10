@@ -660,6 +660,9 @@ export function createWorldHost(o: HostOptions) {
   }
 
   let positions = new Float32Array(0), before = new Float32Array(0);
+  /** Is this player's view close enough to be sent vehicles? And was anyone's, on the last tick (the simulation holds how each was last drawn)? */
+  const seesCars = (c: Client) => !!c.view && c.view.x1 - c.view.x0 <= MAX_VIEW && c.view.y1 - c.view.y0 <= MAX_VIEW;
+  let posed = false;
   const grid = new VehicleGrid();
   /** How long each tick takes, all of it (the simulation and everything sent): smoothed, and the worst in the last ten seconds. */
   const tickTime = { ms: 0, maxMs: 0, worst: 0, sendMs: 0, at: 0 };
@@ -724,7 +727,17 @@ export function createWorldHost(o: HostOptions) {
     // Vehicles, to each player whose view is close enough to see them: the moving ones in the middle of it every time,
     // those further out every second time, the standing ones once (see VehicleStream, packVehicles). Bytes sent are most
     // of what this server costs to run.
-    if (clients.size) {
+    // (with nobody close enough to see a car, where each one is isn't worked out at all: on New York that and the grid are
+    // 4 ms a tick, for every vehicle in the city, and most of what a tick costs while everyone is zoomed out or has the tab hidden)
+    let watched = false;
+    for (const c of clients) {
+      if (seesCars(c)) { watched = true; continue; }
+      // Looking from too far to see cars, or not looking at all: one message to clear them, then silence.
+      if (c.streaming) { c.streaming = false; streamOf(c).clear(); c.ws.send(packVehicles(true, { x: 0, z: 0 }, none(), none(), []), { binary: true, compress: false }); }
+    }
+    if (!watched && posed) { posed = false; sim.forgetPoses(); }
+    if (watched) {
+      posed = true;
       if (positions.length < sim.n * 4) positions = new Float32Array(sim.n * 6);
       const P = positions;
       sim.writePositions(P.subarray(0, sim.n * 4));
@@ -732,11 +745,7 @@ export function createWorldHost(o: HostOptions) {
       const fresh = before.length !== sim.n * 4; // (the vehicles were renumbered: nothing to compare with)
       for (const c of clients) {
         const v = c.view;
-        if (!v || v.x1 - v.x0 > MAX_VIEW || v.y1 - v.y0 > MAX_VIEW) {
-          // Looking from too far to see cars, or not looking at all: one message to clear them, then silence.
-          if (c.streaming) { c.streaming = false; streamOf(c).clear(); c.ws.send(packVehicles(true, { x: 0, z: 0 }, none(), none(), []), { binary: true, compress: false }); }
-          continue;
-        }
+        if (!v || !seesCars(c)) continue;
         if (c.ws.bufferedAmount > 2e6) continue;
         const reset = !c.streaming;
         c.streaming = true;

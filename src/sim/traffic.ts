@@ -2209,6 +2209,14 @@ export class TrafficSim {
     return best >= 0 ? this.key[best] : null;
   }
 
+  /**
+   * Nobody has been shown the vehicles for a while (writePositions wasn't called): the next time, each is where the simulation
+   * has it, with no manoeuvre across the map from wherever it was last drawn.
+   */
+  forgetPoses(): void {
+    this.pose.of = [];
+  }
+
   /** The route id of the bus or tram nearest (x, y), within r metres, as last drawn (writePositions); null if none. */
   pickLine(x: number, y: number, r = 12): number | null {
     const M = this.pose;
