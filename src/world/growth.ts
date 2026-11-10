@@ -329,6 +329,8 @@ export class Growth {
   }
 
   private homeCarry = 0;
+  /** The last pulse's homes all missed (see pulse). */
+  private homesStuck = false;
   /** For the server's /debug page. */
   lastPulse = { homes: 0, news: 0 };
 
@@ -349,10 +351,15 @@ export class Growth {
     this.segVolume = inp.segVolume;
     this.refreshDemand(inp.drivers);
     this.homeCarry = Math.min(this.boom ? BOOM.homes : 12, this.homeCarry + Math.min(this.wantHomes(jobs, inp.drivers * 0.85), 40) * 0.6 * m * share * 2);
-    while (this.homeCarry >= 1) {
-      this.homeCarry--;
-      if (!this.placeHome()) { this.homeCarry = 0; break; } // nowhere zoned for them
-    }
+    // (a lot that doesn't fit is no reason to give up the pulse: a few misses, as in hour(), and what is left waits for the next;
+    // after a pulse that built none, one try a pulse until one does, so a town that is full costs no more than it did)
+    let misses = 0, placed = 0;
+    const tries = this.homesStuck ? 1 : 4;
+    while (this.homeCarry >= 1 && misses < tries) { if (this.placeHome()) { this.homeCarry--; placed++; } else misses++; }
+    if (misses >= tries) {
+      this.homesStuck = !placed;
+      if (!this.homeFrontage()) this.homeCarry = 0; // nowhere zoned for them: no backlog to flood in when someone zones
+    } else if (placed) this.homesStuck = false;
     const count = (kind: BuildingKind) => kinds.get(kind) ?? 0; // (homes went up since, not shops or industry)
     // At most one shop a pulse (BOOM.shops in a boom): about one every minute or two while the city is short of them. Try
     // the kinds the city lacks in a random order, and take the first that finds a site (most kinds need an avenue or stroad).
@@ -439,6 +446,24 @@ export class Growth {
    * slot meet their neighbours wall to wall.
    */
   private *frontage(types: Set<string>, tries: number, near?: V2, radius = Infinity, zone?: (z: ZoneId | undefined) => boolean, need = 0, pitch?: (z: ZoneId | undefined, seg: RSeg, side: 1 | -1) => number, even = false): Generator<{ seg: RSeg; t: number; side: 1 | -1; zone?: ZoneId; slot: number }> {
+    const net = this.world.net, sides = this.frontageSides(types, near, radius, zone, need);
+    if (!sides.length) return;
+    const total = sides.reduce((a, b) => a + b.len, 0);
+    for (let k = 0; k < tries; k++) {
+      let r = this.rnd() * total, i = 0;
+      while (r > sides[i].len && i < sides.length - 1) r -= sides[i++].len;
+      const { seg, side } = sides[i];
+      const z = zoneOf(seg, side), w = pitch?.(z, seg, side) ?? 0, full = dist(net.cubic(seg).p0, net.cubic(seg).p3);
+      // With a lot width, lots sit on a grid along the road, side by side: dropped at random they leave gaps
+      // a little too small for anything, and a street is "full" at two thirds of what it could hold.
+      const slots = w > 0 ? Math.floor((full - 2 * EDGE) / w) : 0, sw = even && slots > 0 ? (full - 2 * EDGE) / slots : w;
+      const t = slots > 0 ? (EDGE + (Math.floor(this.rnd() * slots) + 0.5) * sw) / full : 0.08 + this.rnd() * 0.84;
+      yield { seg, t, side, zone: z, slot: sw };
+    }
+  }
+
+  /** The road sides `frontage` picks from, and the frontage each has free (see `need` there). */
+  private frontageSides(types: Set<string>, near?: V2, radius = Infinity, zone?: (z: ZoneId | undefined) => boolean, need = 0): { seg: RSeg; side: 1 | -1; len: number }[] {
     const net = this.world.net;
     const sides: { seg: RSeg; side: 1 | -1; len: number }[] = [];
     // With `need` (the width of what is to be built), sides are picked by how much frontage is still free,
@@ -453,19 +478,7 @@ export class Growth {
         if (free >= need) sides.push({ seg: s, side, len: free });
       }
     }
-    if (!sides.length) return;
-    const total = sides.reduce((a, b) => a + b.len, 0);
-    for (let k = 0; k < tries; k++) {
-      let r = this.rnd() * total, i = 0;
-      while (r > sides[i].len && i < sides.length - 1) r -= sides[i++].len;
-      const { seg, side } = sides[i];
-      const z = zoneOf(seg, side), w = pitch?.(z, seg, side) ?? 0, full = dist(net.cubic(seg).p0, net.cubic(seg).p3);
-      // With a lot width, lots sit on a grid along the road, side by side: dropped at random they leave gaps
-      // a little too small for anything, and a street is "full" at two thirds of what it could hold.
-      const slots = w > 0 ? Math.floor((full - 2 * EDGE) / w) : 0, sw = even && slots > 0 ? (full - 2 * EDGE) / slots : w;
-      const t = slots > 0 ? (EDGE + (Math.floor(this.rnd() * slots) + 0.5) * sw) / full : 0.08 + this.rnd() * 0.84;
-      yield { seg, t, side, zone: z, slot: sw };
-    }
+    return sides;
   }
 
   /**
@@ -750,6 +763,11 @@ export class Growth {
     if (!b) return null;
     w.place(b);
     return b;
+  }
+
+  /** Whether any frontage zoned for homes (low or medium density) still has room for a lot. */
+  private homeFrontage(): boolean {
+    return this.frontageSides(new Set(['street', 'avenue', 'stroad']), undefined, Infinity, (z) => z === 'res-low' || z === 'res-med', 12).length > 0;
   }
 
   /** The building chosen for a site (see fitSize), laid out. */

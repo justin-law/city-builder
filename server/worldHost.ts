@@ -43,6 +43,7 @@ import { fromSave, SAVE_VERSION, toSave, type SaveData } from '../src/world/save
 import { transplantToNYC } from '../src/world/transplant';
 import { TIER_INFLUENCE, TIERS } from '../src/world/goals';
 import { Backups } from './backups';
+import { CATCH_UP, missedPulses } from './catchUp';
 import { repairBrooklyn } from './brooklynRepair';
 import { isWater, setTerrain, setWaterSource, terrainStamps, type WaterSource } from '../src/world/water';
 import { reconcileWater, type OwnerNote, type Reconciled } from '../src/world/reconcile';
@@ -166,7 +167,7 @@ export function createWorldHost(o: HostOptions) {
   // ---------------------------------------------------------------- the world
   // Which map: the saved world's (it stays on the map it was made on), or the given one for a new one.
   const backups = new Backups(DATA);
-  type Saved = { save: SaveData; players: [string, string][]; seen?: [string, number][]; places?: SavedPlaceMemory };
+  type Saved = { save: SaveData; players: [string, string][]; seen?: [string, number][]; places?: SavedPlaceMemory; /** real time it was written (older saves: none) */ savedAt?: number };
   function readSaved(): Saved | null {
     if (!fs.existsSync(FILE)) return null;
     backups.take('start'); // before anything is changed or written: a bad deploy can always be rolled back
@@ -274,7 +275,7 @@ export function createWorldHost(o: HostOptions) {
     if (frozen) return;
     fs.mkdirSync(DATA, { recursive: true });
     const tmp = FILE + '.tmp';
-    fs.writeFileSync(tmp, JSON.stringify({ save: toSave(world, 'region', sim.gameTime, sim.lineDays()), players: [...names], seen: [...seen], ...(placesMemory ? { places: packMemory(placesMemory) } : {}) }));
+    fs.writeFileSync(tmp, JSON.stringify({ save: toSave(world, 'region', sim.gameTime, sim.lineDays()), players: [...names], seen: [...seen], savedAt: Date.now(), ...(placesMemory ? { places: packMemory(placesMemory) } : {}) }));
     fs.renameSync(tmp, FILE);
     savedAt = Date.now();
     refreshOverview();
@@ -584,6 +585,11 @@ export function createWorldHost(o: HostOptions) {
   const PULSE = GROWTH_PULSE;
   let lastPulse = -1;
   function pulse(): void {
+    const t0 = performance.now();
+    growthPulse();
+    catchUp(t0);
+  }
+  function growthPulse(): void {
     const k = Math.floor(sim.gameTime / PULSE);
     if (k === lastPulse) return;
     const first = lastPulse < 0;
@@ -594,6 +600,32 @@ export function createWorldHost(o: HostOptions) {
     const news = world.growth.pulse({ drivers: s.drivers, employed: s.employed, approval: world.economy.approval, segVolume }, (ONLINE_GROWTH * PULSE) / 3600);
     if (world.buildingsKey() !== before) { growing = true; world.commit(); growing = false; }
     for (const text of news) growthNews(text);
+  }
+
+  // ---- growth missed while the city slept (see catchUp.ts): a few extra pulses a second once it is up, their news one line at the end
+  const missed = { pulses: saved?.savedAt ? missedPulses(Date.now() - saved.savedAt) : 0, homes: 0, idle: 0 };
+  if (missed.pulses) console.log(`Asleep ${Math.round((Date.now() - saved!.savedAt!) / 60000)} min: ${missed.pulses} growth pulses to make up`);
+  const households = () => { let n = 0; for (const b of world.buildings.values()) n += b.households; return n; };
+  /** `t0`: when this second's growth began (the regular pulse counts towards CATCH_UP.ms). */
+  function catchUp(t0: number): void {
+    if (!missed.pulses || lastPulse < 0) return; // (not before the first pulse has set the meters)
+    const s = sim.stats(), inp = { drivers: s.drivers, employed: s.employed, approval: world.economy.approval, segVolume: segVolumes(sim) };
+    const before = world.buildingsKey();
+    let homes = households();
+    for (let k = 0; k < CATCH_UP.perSecond && missed.pulses > 0 && missed.homes < CATCH_UP.homes && performance.now() - t0 < CATCH_UP.ms; k++) {
+      const stamp = world.buildingsStamp;
+      world.growth.pulse(inp, (ONLINE_GROWTH * PULSE) / 3600); // (its news is dropped: one line below says it all)
+      missed.pulses--;
+      missed.idle = world.buildingsStamp === stamp ? missed.idle + 1 : 0;
+      const now = households();
+      missed.homes += Math.max(0, now - homes);
+      homes = now;
+    }
+    if (world.buildingsKey() !== before) { growing = true; world.commit(); growing = false; }
+    if (missed.pulses > 0 && missed.homes < CATCH_UP.homes && missed.idle < CATCH_UP.idle) return;
+    console.log(`Made up the growth missed while asleep: ${missed.homes} new households`);
+    if (missed.homes > 0) all({ type: 'news', text: `While you were away: ${missed.homes} new home${missed.homes === 1 ? '' : 's'}.` });
+    missed.pulses = 0;
   }
 
   /**
