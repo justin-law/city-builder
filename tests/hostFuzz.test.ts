@@ -123,7 +123,9 @@ describe('messages no browser sends', () => {
   it('turns away messages of the wrong shape, and says so', () => {
     expect(insane({ type: 'view', x0: 1, x1: 2, y0: 3, y1: 4 })).toBeNull();
     expect(insane({ type: 'view', x0: null, x1: null, y0: null, y1: null })).toBeNull(); // (a tab in the background)
-    expect(insane({ type: 'view', x0: Infinity, x1: 2, y0: 3, y1: 4 })).toMatch(/x0/);
+    // (a view's bounds may be no numbers: a tab in the background, or zoomed out past where cells send buildings)
+    expect(insane({ type: 'view', x0: Infinity, x1: NaN, y0: 3, y1: 4, far: true })).toBeNull();
+    expect(insane({ type: 'place', x: Infinity, y: 0 })).toMatch(/x/);
     expect(insane({ type: 'report', x: 0, y: 0, note: 'n'.repeat(2001) })).toMatch(/note/);
     expect(insane({ type: 'photo', jpg: 'j'.repeat(200_000), w: 1, h: 1, cam: {} })).toBeNull();
     expect(insane({ type: 'cmd', cmd: { t: 'blueprint', items: new Array(20_001).fill(0) } })).toMatch(/items/);
@@ -172,6 +174,22 @@ describe('messages no browser sends', () => {
     expect((await line.wait('result', () => true, m)).ok).toBe(false);
     expect(front.shards.get('fuzz')!.state).toBe('ready');
   }, 60000);
+
+  it('takes a view with no numbers as no view: not turned away, and nothing more sent', async () => {
+    const b = new Browser(front.port, token, 'shard=fuzz');
+    open.push(b);
+    await b.wait('welcome');
+    const was = await health();
+    b.raw('{"type":"view","x0":1e999,"x1":0,"y0":0,"y1":0}');
+    b.raw(JSON.stringify({ type: 'view', x0: NaN, x1: NaN, y0: NaN, y1: NaN, far: true }));
+    // (in order: once this is answered, the views before it have been taken)
+    const n = b.got.length;
+    b.raw(JSON.stringify({ type: 'stats' }));
+    b.raw(JSON.stringify({ type: 'cmd', cmd: { t: 'skip' } }));
+    await b.wait('result', () => true, n);
+    expect((await health()).badMessages).toBe(was.badMessages);
+    expect(b.got.slice(n).some((m) => m.type === 'result' && m.text === 'That did not work.')).toBe(false);
+  }, 20000);
 
   it('takes errors from browsers, so many a minute, and counts them', async () => {
     const send = (body: string, ip = '10.9.0.2') => fetch(`${api}/api/clientError`, { method: 'POST', headers: { 'Content-Type': 'text/plain', 'X-Forwarded-For': ip }, body });

@@ -8,6 +8,8 @@
 export const MAX_STRING = 2000, MAX_PICTURE = 1_500_000;
 /** The most things in one array (a blueprint's pieces, a brush stroke's points), in one message all told, and how deep it may nest. */
 export const MAX_ARRAY = 20_000, MAX_NODES = 200_000, MAX_DEPTH = 12;
+/** A view's bounds may be numbers that aren't: a tab in the background says so (NaN), and the host takes it as no view at all. */
+const VIEW_BOUNDS = new Set(['x0', 'x1', 'y0', 'y1']);
 
 /** Why this message is turned away, or null if its shape is fine. */
 export function insane(m: unknown): string | null {
@@ -20,7 +22,7 @@ export function insane(m: unknown): string | null {
   const walk = (v: unknown, depth: number, key: string): string | null => {
     if (++nodes > MAX_NODES) return 'too big';
     switch (typeof v) {
-      case 'number': return Number.isFinite(v) ? null : `${key} is not a number`;
+      case 'number': return Number.isFinite(v) || (type === 'view' && depth === 1 && VIEW_BOUNDS.has(key)) ? null : `${key} is not a number`;
       case 'string': return v.length <= (type === 'photo' && key === 'jpg' ? MAX_PICTURE : MAX_STRING) ? null : `${key} is too long`;
       case 'boolean': return null;
       case 'object': {
