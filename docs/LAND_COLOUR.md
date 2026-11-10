@@ -133,3 +133,16 @@ To bake again (new year of land cover, new palette sums don't need it): `node --
 
 Not done: snow on the globe and on the whole-Earth map, so from 20 km out the snow fades as the map gives way to the globe's colours; and
 extra snow with the game's own hill height (the ground plane's shader doesn't know the hills).
+
+## Character (step 5, in part)
+
+- **Dunes**: in hot sand deserts, close up and where the ground is mostly bare, the sand has ripples about 60 m apart, bent by the noise
+  (one more sine in the shader, only where it applies). Riyadh: `data/terrain-out/screens/land-colour/riyadh-700m.png`.
+- **Not done**: woods seeded from the tree share with the foliage system (needs a hard cap on trees drawn and simpler far trees, and phone
+  measurements before it ships), and bare rock on steep dry slopes (only where hills exist, and hills are still off on generated cells).
+
+## Screenshots
+
+`data/terrain-out/screens/land-colour/` (desktop, 1400 x 800, by day, server month November unless the name says): New York (and in July and
+October), Phoenix, Riyadh, Singapore, Innsbruck, Helsinki in summer and winter, and Phoenix zoomed from the map through the handover to the
+globe (`globe-phoenix-*`).

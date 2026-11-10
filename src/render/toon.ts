@@ -208,6 +208,9 @@ export const GROUND_WORLD_GLSL = /* glsl */ `
   const vec3 GRASS_MOTTLE_MEAN = vec3(${GRASS_MOTTLE_MEAN.toArray().map((x) => x.toFixed(5)).join(', ')});
   vec3 groundColour(vec4 s, vec4 cl, vec3 mottle, float near, float n, vec2 p) {
     vec3 bare = groundBare(cl.rg, cl.b) * (1.0 + (hash(floor(p / 3.0)) - 0.5) * 0.08 * near);
+    // (in hot sand deserts, close up, dunes: ripples about 60 m apart, bending with the noise, where the ground is mostly bare)
+    float dunes = smoothstep(0.85, 0.97, cl.r) * smoothstep(0.7, 0.85, cl.g) * smoothstep(0.5, 0.8, s.r) * near;
+    if (dunes > 0.0) bare *= 1.0 + 0.05 * dunes * sin(dot(p, vec2(0.09, 0.055)) + n * 9.0);
     vec3 trees = groundTrees(cl.rg, cl.a) * mix(1.0, 0.8 + 0.3 * n, near);
     vec3 g = (groundGrass(cl.rg) + mottle) * s.g + bare * s.r + trees * s.b;
     float drift = smoothstep(0.3, 0.7, s.a + (n - 0.5) * 0.6 * near);
