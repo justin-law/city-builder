@@ -54,7 +54,7 @@ import { currentMap, mapId, setMap, type MapRecord } from '../src/world/maps';
 import { countPeople } from '../src/world/settlements';
 import { packMemory, placeRoads, surveyPlaces, unpackMemory, type PlaceMemory, type PlaceReport, type SavedPlaceMemory } from '../src/world/places';
 import { DOWNTOWN, restoreFirstManhattan } from '../src/world/region';
-import { boxDist, boxOf, CHUNK, chunkOf, chunksIn, chunksNear, indexSnapshot, INTEREST, inRect, interest, junctionCheck, junctionDelta, netCheck, netDelta, VehicleGrid, type ChunkRect, type Junctions, type NetDelta, type NetIndex } from '../src/online/interest';
+import { boxDist, boxOf, CHUNK, chunkOf, chunksIn, chunksNear, indexSnapshot, INTEREST, inRect, interest, junctionCheck, junctionDelta, netCheck, netDelta, segOrderCheck, VehicleGrid, type ChunkRect, type Junctions, type NetDelta, type NetIndex } from '../src/online/interest';
 import type { NetSnapshot } from '../src/net/network';
 import { centreOf, type Building, type BuildingKind } from '../src/world/buildings';
 import { ZONING_RULES } from '../src/world/rules';
@@ -436,7 +436,7 @@ export function createWorldHost(o: HostOptions) {
     const razed = remove.filter((id) => !world.buildings.has(id));
     // (packed: each lot's blocks and parking as short lists of centimetres, its colours once: a quarter of the size, and of the parsing)
     const palette = c.packed && add.length ? new Palette() : null, packed = palette ? { add: [], lots: add.map((b) => packLot(b, palette)), palette: palette.list } : { add };
-    send(c, { type: 'world', full, netVersion: world.net.version, ...packed, remove, top, razed, routes: world.routes, districts: world.districts.save(), ...roads, ...(land ? { plots: plots.save() } : {}) });
+    send(c, { type: 'world', full, netVersion: netVersionTold, ...packed, remove, top, razed, routes: world.routes, districts: world.districts.save(), ...roads, ...(land ? { plots: plots.save() } : {}) });
   }
   /**
    * Of the buildings a player is still to be sent, those that go now: whole chunks, nearest the middle of their view first, up
@@ -463,6 +463,12 @@ export function createWorldHost(o: HostOptions) {
   function resend(ids: number[]): void { for (const c of clients) for (const id of ids) c.known.delete(id); }
   /** Goes up whenever the roads, their zoning or their junctions change; the changes that made each revision are kept a while. */
   let netRev = 0, netIndex: NetIndex = { nodes: new Map(), segs: new Map() }, netCheckNow = 0;
+  /**
+   * The roads' version number when the players were last sent a change to them: what a world message and the road speeds say
+   * they are for. Not the roads' own number as it stands: that also moves on when a command is refused part way and taken back
+   * (the roads the same as before), and a browser drops road speeds that say they are for roads it doesn't hold.
+   */
+  let netVersionTold = world.net.version;
   const netDeltas = new Map<number, NetDelta>();
 
   /** Push the world into the simulation and out to the players. */
@@ -490,6 +496,7 @@ export function createWorldHost(o: HostOptions) {
       netDeltas.delete(netRev - 30);
       netIndex = next;
       netCheckNow = netCheck(snap);
+      if (d.nodes.length || d.segs.length || d.nodesGone.length || d.segsGone.length) netVersionTold = world.net.version;
       if (jd) junctionCheckNow = junctionCheck(junctions);
     }
     indexBuildings();
@@ -833,12 +840,12 @@ export function createWorldHost(o: HostOptions) {
         if (!c.view) continue;
         send(c, { type: 'parked', parked: parkedIn(sim, occ, c.view) });
         send(c, { type: 'rides', rides, more, busy });
-        if (SEND_ALL) { send(c, { type: 'edges', netVersion: world.net.version, speed, cars, towns, who, load: load.map((n) => Math.round(n)) }); continue; }
+        if (SEND_ALL) { send(c, { type: 'edges', netVersion: netVersionTold, speed, cars, towns, who, load: load.map((n) => Math.round(n)) }); continue; }
         // The road directions in the chunks this player holds; the rest of the world's roads are none of their business.
         const idx: number[] = [];
         for (const k of c.chunks) for (const e of edgesByChunk.get(k) ?? []) idx.push(e);
         idx.sort((a, b) => a - b);
-        send(c, { type: 'edges', netVersion: world.net.version, idx, count: E, speed: idx.map((e) => speed[e]), cars: idx.map((e) => cars[e]), towns, who: idx.map((e) => who[e]), load: load.map((n) => Math.round(n)) });
+        send(c, { type: 'edges', netVersion: netVersionTold, idx, count: E, speed: idx.map((e) => speed[e]), cars: idx.map((e) => cars[e]), towns, who: idx.map((e) => who[e]), load: load.map((n) => Math.round(n)) });
       }
       // Where drivers are finding no space (the Parking view): only the buildings with any, to keep it small.
       const misses = sim.parkingMisses(), miss: number[] = [];
@@ -1281,6 +1288,15 @@ export function createWorldHost(o: HostOptions) {
   /** A command tried on the world, not yet told to anyone. */
   interface Tried { cmd: Command; cost: number; r: ReturnType<typeof applyCommand>; at: { x: number; y: number } | null; stampsWere: number[] }
 
+  /**
+   * After a command was refused, or taken back before anyone was told of it: a stroke of road refused part way has already cut
+   * the roads its first pieces crossed, and they stay cut. Everyone is told, and the traffic, as after any edit: left unsaid,
+   * the browsers and the simulation went on with roads the world no longer had, until something else changed them.
+   */
+  function roadsLeftChanged(): void {
+    if (segOrderCheck(world.net.segs.keys(), world.net.segs.size) !== netCheckNow) world.commit();
+  }
+
   /** Apply a command for a player: null if it stopped before it reached the world. */
   function attempt(who: { id: string; guest: boolean }, cmd: Command, cost: number, tell: (m: FromServer) => void): Tried | null {
     plots.as(who.id);
@@ -1301,6 +1317,7 @@ export function createWorldHost(o: HostOptions) {
   /** What comes of a command tried: the log, everyone's picture, the undo. */
   function settle(who: { id: string; guest: boolean }, { cmd, cost, r, at, stampsWere }: Tried, tell: (m: FromServer) => void): void {
     if (!r.ok && cost) o.refund(who.id, cost);
+    if (!r.ok) roadsLeftChanged();
     if (SHARED && r.ok) {
       if (at) {
         moderation.log({ at: Date.now(), who: who.id, t: cmd.t, x: Math.round(at.x), y: Math.round(at.y) });
@@ -1375,7 +1392,7 @@ export function createWorldHost(o: HostOptions) {
     names.set(who.id, who.name);
     const told: FromServer[] = [], tried = attempt(who, cmd, 0, (m) => told.push(m));
     if (!tried) { const r = told.find((m) => m.type === 'result'); return { ok: false, text: r?.type === 'result' ? r.text : 'That did not work.' }; }
-    if (!tried.r.ok) return { ok: false, text: tried.r.text };
+    if (!tried.r.ok) { roadsLeftChanged(); return { ok: false, text: tried.r.text }; }
     held = { who, tried, ends };
     return { ok: true, text: tried.r.text, undo: !!tried.r.undo };
   }
@@ -1399,6 +1416,7 @@ export function createWorldHost(o: HostOptions) {
       const err = h.tried.r.undo();
       if (err) console.error(`Could not take back part of an edit: ${err}`);
     } catch (e) { console.error('Could not take back part of an edit', e); }
+    roadsLeftChanged();
   }
   /**
    * The survey of this cell has come in (server/cells.ts): this is its water from now on, and what is built here is fitted to it

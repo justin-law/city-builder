@@ -325,6 +325,64 @@ describe('building on fresh land', () => {
   }, 60000);
 });
 
+describe('a stroke of road refused part way', () => {
+  /** A browser's socket to one cell: the version of the roads it holds (from the last world message that brought any), and the road speeds it is sent. */
+  function cellSocket(port: number, token: string, shard: string) {
+    const ws = new WebSocket(`ws://127.0.0.1:${port}/?shard=${shard}`), s = { ws, have: -1, segs: new Set<number>(), edges: [] as number[] };
+    ws.on('open', () => { ws.send(JSON.stringify({ type: 'hello', token })); ws.send(JSON.stringify({ type: 'view', x0: -1500, x1: 1500, y0: -1500, y1: 1500 })); });
+    ws.on('error', () => {});
+    ws.on('message', (data, binary) => {
+      if (binary) return;
+      const m = JSON.parse(String(data)) as FromServer;
+      if (m.type === 'edges') s.edges.push(m.netVersion);
+      if (m.type !== 'world') return;
+      if (m.net) { s.have = m.netVersion; s.segs = new Set(m.net.segs.map((g) => g.id)); }
+      for (const d of m.netDelta ?? []) {
+        if (d.segs.length || d.segsGone.length || d.nodes.length || d.nodesGone.length) s.have = m.netVersion;
+        for (const g of d.segsGone) s.segs.delete(g);
+        for (const g of d.segs) s.segs.add(g.id);
+      }
+    });
+    return s;
+  }
+  const until = async (ok: () => boolean, ms = 8000) => { for (let t = 0; t < ms && !ok(); t += 50) await new Promise((r) => setTimeout(r, 50)); return ok(); };
+
+  it('leaves every browser with the roads the server has, and the road speeds still coming', async () => {
+    const { f } = await front();
+    const g = (await (await fetch(`http://127.0.0.1:${f.port}/api/guest`, { method: 'POST', body: '{}' })).json()) as { token: string };
+    const l = new Line(f.port, g.token), c = cell(11, 11), id = cellId(c);
+    await l.wait((m) => m.type === 'welcome');
+    l.send({ type: 'cells', ids: [id] });
+    await l.cell(id, 'surveyed');
+    const w = windowAt({ x: c.x, y: c.y }), at = (x: number, y: number) => ({ x: (c.x - w.x) * w.k + x, y: (c.y - w.y) * w.k + y });
+    // A street, north to south.
+    expect(await l.edit(w.x, w.y, road(straight(at(0, -150), at(0, 150))))).toMatchObject({ ok: true });
+    const info = await l.wait((m) => m.type === 'cell' && m.id === id && !!m.shard) as CellInfo;
+    const s = cellSocket(f.port, g.token, info.shard!);
+    expect(await until(() => s.have >= 0 && s.edges.includes(s.have))).toBe(true);
+    const segments = () => saved(f, id);
+
+    // A stroke over open ground whose second piece is too long: the first was built and is taken back. The roads are as they were.
+    const tooLong = straight(at(700, 300), at(1300, 300));
+    const open = await l.edit(w.x, w.y, { ...road(straight(at(400, 300), at(700, 300))), then: [tooLong] });
+    expect(open.ok).toBe(false);
+    expect(await segments()).toBe(1);
+    s.edges.length = 0;
+    expect(await until(() => s.edges.length > 0)).toBe(true);
+    expect(s.edges[s.edges.length - 1]).toBe(s.have); // (it used to say they were for other roads, and browsers dropped them)
+
+    // And one whose first piece crossed the street, cutting it in two: it stays cut, and the browsers are told.
+    const across = await l.edit(w.x, w.y, { ...road(straight(at(-200, 0), at(200, 0))), then: [straight(at(200, 0), at(800, 0))] });
+    expect(across.ok).toBe(false);
+    const now = await segments();
+    expect(await until(() => s.segs.size === now)).toBe(true);
+    s.edges.length = 0;
+    expect(await until(() => s.edges.length > 0)).toBe(true);
+    expect(s.edges[s.edges.length - 1]).toBe(s.have);
+    l.ws.terminate(); s.ws.terminate();
+  }, 90000);
+});
+
 describe('a guest who makes an account', () => {
   it('is told so on the world line: the browser has its name and what a signed-in player may do from there', async () => {
     const { f } = await front();
