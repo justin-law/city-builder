@@ -1398,7 +1398,12 @@ export function createWorldHost(o: HostOptions) {
     const groundWas = terrainStamps();
     let err: string | null;
     try { err = last.undo(); } catch (e) { err = 'That could not be undone.'; console.error('undo failed', e); }
-    if (!err && last.terrain) all(last.foliage ? { type: 'foliage', all: [...foliageStamps()] } : last.hills ? { type: 'hills', all: [...hillStamps()] } : { type: 'terrain', all: [...terrainStamps()] });
+    if (!err && last.terrain) {
+      all(last.foliage ? { type: 'foliage', all: [...foliageStamps()] } : last.hills ? { type: 'hills', all: [...hillStamps()] } : { type: 'terrain', all: [...terrainStamps()] });
+      // (saved soon, as the stroke itself was: it used to wait for the five-minute save, and a server stopped meanwhile brought the hill back)
+      clearTimeout(saveSoon);
+      saveSoon = setTimeout(save, 10_000);
+    }
     // (also on an error: a long stroke's later pieces may have gone before an earlier one couldn't)
     else if (!last.terrain) {
       // (a cargo port taken back takes the ground it filled in with it: everyone gets the water back)

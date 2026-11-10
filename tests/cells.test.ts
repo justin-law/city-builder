@@ -383,6 +383,24 @@ describe('a stroke of road refused part way', () => {
   }, 90000);
 });
 
+describe('taking back a hill', () => {
+  it('is saved soon after, as the hill was: a server that stops meanwhile does not bring it back', async () => {
+    const { f, d } = await front(), l = await player(f), c = cell(11, 11), id = cellId(c);
+    l.send({ type: 'cells', ids: [id] });
+    await l.cell(id, 'surveyed');
+    const w = windowAt({ x: c.x, y: c.y }), at = (x: number, y: number) => ({ x: (c.x - w.x) * w.k + x, y: (c.y - w.y) * w.k + y });
+    const hills = () => (JSON.parse(fs.readFileSync(path.join(d, 'shards', id, 'region.json'), 'utf8')) as { save: { world: { hills?: unknown[] } } }).save.world.hills?.length ?? 0;
+    const saved = async (n: number) => { for (let t = 0; t < 14_000; t += 250) { if (fs.existsSync(path.join(d, 'shards', id, 'region.json')) && hills() === n) return true; await new Promise((r) => setTimeout(r, 250)); } return false; };
+    expect((await l.edit(w.x, w.y, { t: 'sculpt', mode: 'raise', r: 48, pts: [at(0, 0)] })).ok).toBe(true);
+    expect(await saved(1)).toBe(true); // (ten seconds after an edit)
+    const a = l.wait((m) => m.type === 'result', true);
+    l.send({ type: 'editUndo' });
+    expect(((await a) as { ok: boolean }).ok).toBe(true);
+    expect(await saved(0)).toBe(true); // (it used to wait for the five-minute save)
+    l.ws.terminate();
+  }, 60000);
+});
+
 describe('a guest who makes an account', () => {
   it('is told so on the world line: the browser has its name and what a signed-in player may do from there', async () => {
     const { f } = await front();
