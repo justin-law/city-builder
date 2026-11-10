@@ -128,6 +128,30 @@ describe('the shard host', () => {
     expect(o.map.half).toBe(B.half);
   }, 20000);
 
+  it('takes a building away from a browser when it is renamed and bulldozed in one breath', async () => {
+    // (a renamed building is sent again: forgotten as sent for that, it was never told gone if it went before the next update)
+    const b = join('bburg', (await guest()).token);
+    await b.wait('world');
+    b.send({ type: 'view', x0: 2000, x1: 3000, y0: 2000, y1: 3000 });
+    const held = () => {
+      const ids = new Set<number>();
+      for (const m of b.got) if (m.type === 'world') { if (m.full) ids.clear(); for (const id of m.remove) ids.delete(id); for (const x of m.add) ids.add(x.id); }
+      return ids;
+    };
+    expect((await b.command(road(2400, 2500))).ok).toBe(true);
+    const placed = await b.command({ t: 'place', kind: 'park', p: { x: 2490, y: 2530 } });
+    expect(placed.ok, placed.text).toBe(true);
+    const park = (await b.wait('world', (m) => m.add.some((x) => x.kind === 'park'))).add.find((x) => x.kind === 'park')!;
+    const at = { x: park.ox + park.vx * park.d / 2, y: park.oy + park.vy * park.d / 2 }, n = b.got.filter((m) => m.type === 'result').length;
+    b.send({ type: 'cmd', cmd: { t: 'rename', p: at, name: 'Short Lived Park' } });
+    b.send({ type: 'cmd', cmd: { t: 'bulldoze', p: at } });
+    await b.wait('result', (m) => b.got.filter((x) => x.type === 'result').indexOf(m) >= n + 1);
+    const answers = b.got.filter((m) => m.type === 'result').slice(n) as { ok: boolean; text: string }[];
+    expect(answers.map((r) => r.ok)).toEqual([true, true]);
+    for (let t = 0; t < 3000 && held().has(park.id); t += 100) await new Promise((r) => setTimeout(r, 100));
+    expect(held().has(park.id)).toBe(false);
+  }, 30000);
+
   it('turns away a city that does not exist, without taking the session for bad', async () => {
     const x = join('nowhere');
     await x.wait('nocity');

@@ -138,7 +138,10 @@ export interface HostOptions {
 export type WorldHost = ReturnType<typeof createWorldHost>;
 
 interface Client {
-  ws: PlayerSocket; id: string; known: Set<number>; view: { x0: number; x1: number; y0: number; y1: number } | null; deals: string;
+  ws: PlayerSocket; id: string; known: Set<number>;
+  /** Buildings this player holds that have changed where they stand (renamed, credited, a garden grown): to be sent again (see resend). */
+  again: Set<number>;
+  view: { x0: number; x1: number; y0: number; y1: number } | null; deals: string;
   /** Are vehicles being sent to this player now, and which standing ones do they hold (id -> the tick it was last seen standing)? */
   streaming: boolean; standing: Map<number, number>;
   /** The roads and the land this player was last sent (see netRev, plotsKey); `stale` = the world changed while their tab was hidden. */
@@ -393,7 +396,7 @@ export function createWorldHost(o: HostOptions) {
     const full = c.known.size === 0 && c.netRev < 0;
     let add: Building[], remove: number[];
     if (SEND_ALL) {
-      add = [...world.buildings.values()].filter((b) => !c.known.has(b.id));
+      add = [...world.buildings.values()].filter((b) => !c.known.has(b.id) || c.again.has(b.id));
       remove = [...c.known].filter((id) => !world.buildings.has(id));
     } else {
       // The buildings of the chunks round the view, and of those sent before that are still near enough to keep.
@@ -416,12 +419,12 @@ export function createWorldHost(o: HostOptions) {
         if (near.some((v) => boxDist(v, p.x, p.y) <= r)) want.add(id);
       }
       // (byChunk is brought up to date in sync(), which waits a little after edits: a building knocked down since is not sent)
-      add = [...want].filter((id) => !c.known.has(id) && world.buildings.has(id)).map((id) => world.buildings.get(id)!);
+      add = [...want].filter((id) => (!c.known.has(id) || c.again.has(id)) && world.buildings.has(id)).map((id) => world.buildings.get(id)!);
       remove = [...c.known].filter((id) => !want.has(id));
       add = batch(c, add);
     }
-    for (const b of add) c.known.add(b.id);
-    for (const id of remove) c.known.delete(id);
+    for (const b of add) { c.known.add(b.id); c.again.delete(b.id); }
+    for (const id of remove) { c.known.delete(id); c.again.delete(id); }
     // The roads and the land are sent only when they have changed: most updates are a building or two going up.
     // Roads go as the changes since the network this player has (while those are still kept), else whole.
     const key = SHARED ? '' : [...plots.owner].join(), land = !SHARED && c.plotsKey !== key;
@@ -461,7 +464,19 @@ export function createWorldHost(o: HostOptions) {
     return out;
   }
   /** Buildings changed in a way their ids don't show (renamed, credited): send them again to everyone who has them. */
-  function resend(ids: number[]): void { for (const c of clients) for (const id of ids) c.known.delete(id); }
+  /**
+   * (They stay known meanwhile: forgotten as sent, one knocked down before the next update was never told gone, and stood
+   * on in that browser for good.) Returns who holds any of them.
+   */
+  function resend(ids: number[]): Client[] {
+    const holders: Client[] = [];
+    for (const c of clients) {
+      let held = false;
+      for (const id of ids) if (c.known.has(id)) { c.again.add(id); held = true; }
+      if (held) holders.push(c);
+    }
+    return holders;
+  }
   /**
    * After the city has grown: the houses whose gardens grew where they stand (Growth.deepenGardens) go again to whoever holds
    * them. They kept their numbers, so no browser was ever sent them again: it showed the garden as it was, and its previews let
@@ -470,10 +485,8 @@ export function createWorldHost(o: HostOptions) {
   function grownInPlace(): void {
     const ids = world.growth.takeChanged();
     if (!ids.length) return;
-    for (const c of clients) {
-      let held = false;
-      for (const id of ids) if (c.known.delete(id)) held = true;
-      if (!held || changed) continue; // (changed: everyone is sent the world on the next tick anyway)
+    for (const c of resend(ids)) {
+      if (changed) continue; // (everyone is sent the world on the next tick anyway)
       if (c.view) sendWorld(c); else c.stale = true;
     }
   }
@@ -1205,7 +1218,7 @@ export function createWorldHost(o: HostOptions) {
   /** A player signed in by the front arrives on a socket. `then` is sent straight after the welcome. */
   function connect(ws: PlayerSocket, who: Player, then?: FromServer): Client {
     names.set(who.id, who.name);
-    const c: Client = { ws, id: who.id, known: new Set(), view: null, deals: '[]', streaming: false, standing: new Map(), netRev: -1, plotsKey: '\u0000', stale: false, chunks: new Set(), areaKey: '', bytes: 0, guest: who.guest, packed: !!who.packed, foundAt: 0, resyncs: 0, more: false };
+    const c: Client = { ws, id: who.id, known: new Set(), again: new Set(), view: null, deals: '[]', streaming: false, standing: new Map(), netRev: -1, plotsKey: '\u0000', stale: false, chunks: new Set(), areaKey: '', bytes: 0, guest: who.guest, packed: !!who.packed, foundAt: 0, resyncs: 0, more: false };
     clients.add(c);
     if (o.first) send(c, o.first);
     send(c, { type: 'welcome', you: who.id, name: who.name, players: playerList(), map: mapId(), mapRecord: currentMap(), ...(SHARED ? { rules: 'shared' as const, guest: who.guest } : {}) });
