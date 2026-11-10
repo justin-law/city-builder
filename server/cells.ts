@@ -11,7 +11,8 @@
  * hasn't come in builds the cell at once, on coarse water (terrain/generate.ts coarseTerrain). When the real water arrives, what was
  * built is fitted to it (world/reconcile.ts), and the player is told what changed.
  *
- * A survey made without OpenStreetMap (Overpass busy or down) is Natural Earth's land, with no rivers: it is kept to go on with, as the coarse
+ * A survey's water is OpenStreetMap's, read from Overture Maps' files, or from Overpass when those can't be had (terrain/generate.ts).
+ * A survey made without OpenStreetMap (both down) is Natural Earth's land, with no rivers: it is kept to go on with, as the coarse
  * water is, and surveyed again until OpenStreetMap answers, waiting longer each time it doesn't. Nobody has to be looking.
  */
 import fs from 'node:fs';
@@ -26,8 +27,12 @@ import { coarseTerrain, fetchNaturalEarth, generateTerrain, type TerrainOptions 
 import { fileFellBack, surveyFellBack, type GeneratedTerrain } from '../src/world/terrainMap';
 
 export const SURVEYED_CAP = 50e6;
-/** Asking for what the camera might reach, not what it has: the wait between one query and the next, and how that grows after a failure. */
-const AHEAD_GAP_MS = 5000, AHEAD_BACKOFF_MS = 5 * 60_000;
+/**
+ * Asking for what the camera might reach, not what it has: the wait between one query and the next, and how that grows after a failure.
+ * Overpass is a shared server that asks to be used politely; Overture is files on S3, read 4-25 s a cell (docs/SEAMLESS.md), so after
+ * a survey from it the next one ahead waits only OVERTURE_GAP_MS. Still one at a time: its process holds one query's memory.
+ */
+const AHEAD_GAP_MS = 5000, OVERTURE_GAP_MS = 1000, AHEAD_BACKOFF_MS = 5 * 60_000;
 /** A survey made without OpenStreetMap is tried again after this, then twice as long each time, up to the most. */
 export const RESURVEY_MS = 10 * 60_000, RESURVEY_MOST_MS = 6 * 3600_000;
 /** What is looked at comes first; what is only ahead of the camera comes after, nearest first. */
@@ -198,7 +203,7 @@ export class Cells {
       const t = await generateTerrain({ row: c.row, col: c.col, plane: true, name: id }, { cacheDir: path.join(this.dataDir, 'terrain-cache'), ...this.o.terrain });
       for (const w of t.report.warnings) console.warn(`${id}: ${w}`);
       this.aheadWait = AHEAD_GAP_MS;
-      this.aheadAt = Date.now() + AHEAD_GAP_MS;
+      this.aheadAt = Date.now() + (t.report.source.water === 'overture' ? OVERTURE_GAP_MS : AHEAD_GAP_MS);
       // Built on already: the water goes to the world, not on the shelf.
       const built = this.shardOf(c);
       const f = built ? path.resolve(this.dataDir, built.terrain!) : this.file(id);

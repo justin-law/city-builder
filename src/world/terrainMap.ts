@@ -59,7 +59,7 @@ export const fileFellBack = (text: string): boolean =>
   text.includes('"overpassFailed":true') || text.includes('"Overpass failed') || (text.includes(`"${COAST_DISAGREES}`) && !text.includes(`"seaCheck":${SEA_CHECK}`));
 
 export interface TerrainReport {
-  source: { elevation: string; zoom: number; water: 'overpass' | 'natural-earth' | 'elevation-only' };
+  source: { elevation: string; zoom: number; water: 'overture' | 'overpass' | 'natural-earth' | 'elevation-only' };
   /** OpenStreetMap couldn't be had, so the water is Natural Earth's: no rivers. Only to go on with, and surveyed again (server/cells.ts). */
   overpassFailed?: boolean;
   /** How it judged the sea against Natural Earth (SEA_CHECK): older ones that disagreed are surveyed again. */

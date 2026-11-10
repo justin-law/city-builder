@@ -1,8 +1,13 @@
 # The game server: builds the browser game and serves it, with the shared region, on one port.
 FROM node:24-slim
+# (Debian, so glibc: DuckDB's prebuilt binary needs it. Its S3 and HTTPS reads need the CA certificates the slim image leaves out.)
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci
+# DuckDB's extensions for reading Overture (server/terrain/overture.ts), into ~/.duckdb now rather than downloaded by every new
+# container. If this can't reach them, the first survey downloads them, and if that fails too the water comes from Overpass.
+RUN node --input-type=module -e "import { DuckDBInstance } from '@duckdb/node-api'; const c = await (await DuckDBInstance.create(':memory:')).connect(); await c.run('INSTALL httpfs; INSTALL spatial;'); console.log('DuckDB extensions installed');" || echo "DuckDB extensions not installed: the server downloads them when it first needs them"
 COPY . .
 RUN npm run build
 # The host sets PORT. The region is saved in DATA_DIR: mount a persistent volume there

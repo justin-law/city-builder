@@ -19,6 +19,7 @@
     "compare": "node --import tsx scripts/compare-cities.mts"
   },
   "dependencies": {
+    "@duckdb/node-api": "1.5.6-r.2",
     "@fontsource/barlow": "^5.3.0",
     "@fontsource/barlow-condensed": "^5.3.0",
     "three": "^0.186.1",

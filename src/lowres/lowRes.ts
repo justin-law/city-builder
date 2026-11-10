@@ -17,8 +17,8 @@ const CELL_PX = 2048;
 /** The zoom of the tiles a cell's water is painted from: tiles of 39 km of plane, with the shores in about 10 m steps. */
 const CELL_Z = 10;
 
-/** The attribution the tiles ask for: shown wherever they are. */
-export const ATTRIBUTION = 'OpenFreeMap © OpenMapTiles Data from OpenStreetMap · ESA WorldCover, Beck et al. Köppen-Geiger, NASA';
+/** The attribution the tiles ask for, and the water's and place names' (Overture Maps, read by the server): shown wherever they are. */
+export const ATTRIBUTION = 'OpenFreeMap © OpenMapTiles · Data © OpenStreetMap contributors (ODbL), Overture Maps Foundation (CDLA) · ESA WorldCover, Beck et al. Köppen-Geiger, NASA';
 
 const KEEP_CELLS = 8;
 

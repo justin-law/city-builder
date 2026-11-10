@@ -11,10 +11,11 @@ import { cellGround, GROUND_VERSION } from './cover';
 import { clipRing, joinDirected, landFromCoast, linesNear, pointInRing, signedArea } from './clip';
 import { boxAround, ELEVATION_ZOOM, Elevation, gridSize, type GeoBox } from './elevation';
 import { naturalEarth, overpassQuery, parseOverpass, type LonLat, type RawWater, type RawWaterOutlines } from './osm';
+import { fetchOvertureWater } from './overture';
 import { DOME, FLAT_BAND, groundHeight, hillTriangles, replayStamps, segmentDistance, STAMP_REACH, stampsFor } from './stamps';
 
 /**
- * A real place on Earth as a map the game can play: water from OpenStreetMap, on flat land unless asked for hills (from
+ * A real place on Earth as a map the game can play: water from OpenStreetMap (read from Overture Maps, or else from Overpass), on flat land unless asked for hills (from
  * Terrain Tiles), on demand and kept on disk. Every choice is a function of the place on Earth, not of the city asking, so cities side by side
  * meet at their edges. See docs/TERRAIN_GEN.md.
  */
@@ -74,6 +75,11 @@ export interface TerrainOptions {
   log?: (msg: string) => void;
   /** Waits between retries (tests make it instant). */
   sleep?: (ms: number) => Promise<void>;
+  /**
+   * Where water is read first (terrain/overture.ts), or false to go straight to Overpass. By default Overture, unless OVERTURE=off,
+   * or `fetch` stands in for the network: then it is left out unless this is given too.
+   */
+  overture?: ((box: GeoBox) => Promise<RawWater>) | false;
 }
 
 /** The cell's name, for its map's id and its files. */
@@ -130,9 +136,11 @@ async function make(key: string, cell: Cell, scale: number, name: string | undef
   await elevation?.needBox(boxAround(origin, half + STAMP_REACH + DOME));
   const judge = seaJudge(net, cache, frame, elevation, warnings);
 
-  // The water: OpenStreetMap if it can be had, and checked against what else knows where the sea is.
+  // The water: OpenStreetMap if it can be had (Overture's copy first, then Overpass), and checked against what else knows where the sea is.
   let source: TerrainReport['source']['water'] = 'overpass', built: Built, overpassFailed = false;
-  const raw = await loadOverpass(net, cache, `${on ? 'plane_' : ''}${cellName(cell)}_v${GENERATOR_VERSION}`, boxAround(origin, half + CLIP_MARGIN + FETCH_MARGIN)).catch((e: Error) => { warnings.push(`Overpass failed (${e.message}): using Natural Earth.`); overpassFailed = true; return null; });
+  const water = await loadWater(net, cache, `${on ? 'plane_' : ''}${cellName(cell)}_v${GENERATOR_VERSION}`, boxAround(origin, half + CLIP_MARGIN + FETCH_MARGIN), overtureOf(opts), warnings).catch((e: Error) => { warnings.push(`Overpass failed (${e.message}): using Natural Earth.`); overpassFailed = true; return null; });
+  const raw = water?.raw;
+  if (water) source = water.source;
   if (raw) {
     built = await outlinesFrom(raw, frame, elevation, judge);
     if (await seaMismatch(built, frame, judge) > 0.2) {
@@ -258,6 +266,31 @@ async function loadOverpass(net: Net, cache: TerrainCache, key: string, box: Geo
     } catch (e) { last = e as Error; net.log(`  failed: ${last.message}`); }
   }
   throw last;
+}
+
+const overtureOf = (opts: TerrainOptions) => opts.overture ?? (opts.fetch || process.env.OVERTURE === 'off' ? false : fetchOvertureWater);
+
+/**
+ * A cell's OpenStreetMap water: what was fetched before, from whichever it came (so a cell made again from the cache is the same),
+ * else Overture, else Overpass. Throws if neither answers.
+ */
+async function loadWater(net: Net, cache: TerrainCache, key: string, box: GeoBox, overture: ((box: GeoBox) => Promise<RawWater>) | false, warnings: string[]): Promise<{ raw: RawWater; source: 'overture' | 'overpass' }> {
+  const rel = `overture/${key}.json`, had = cache.read(rel);
+  if (had) return { raw: JSON.parse(had.toString('utf8')) as RawWater, source: 'overture' };
+  if (overture && !cache.read(`osm/${key}.json`)) {
+    try {
+      const t0 = Date.now();
+      net.log(`overture: ${key}`);
+      const raw = await overture(box);
+      net.log(`  ${raw.coast.length} coast, ${raw.polygons.length} water, ${raw.rivers.length} rivers in ${Date.now() - t0} ms`);
+      cache.write(rel, JSON.stringify(raw));
+      return { raw, source: 'overture' };
+    } catch (e) {
+      warnings.push(`Overture failed (${(e as Error).message}): asked Overpass.`);
+      net.log(`  failed: ${(e as Error).message}`);
+    }
+  }
+  return { raw: await loadOverpass(net, cache, key, box), source: 'overpass' };
 }
 
 /** The outlines ready for waterFromOutlines, with whether any of it is sea, and every shore for the hills to keep from. */

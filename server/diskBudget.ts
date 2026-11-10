@@ -70,5 +70,5 @@ export function makeRoom(data: string, need = 0, limit = softLimit()): Room {
 
 /** What founding fetched and has no more use for: a city keeps its own water. Natural Earth stays, for the next city. */
 export function clearFoundingCache(data: string): void {
-  for (const sub of ['osm', 'tiles', 'terrain']) fs.rmSync(path.join(data, 'terrain-cache', sub), { recursive: true, force: true });
+  for (const sub of ['overture', 'osm', 'tiles', 'terrain']) fs.rmSync(path.join(data, 'terrain-cache', sub), { recursive: true, force: true });
 }

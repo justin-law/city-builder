@@ -56,20 +56,23 @@ const THIN = 6;
  * shore. Its ends stay, so ways still join.
  */
 function toLine(g: (OsmPoint | null)[] | undefined): LonLat[] {
-  const pts = (g ?? []).flatMap((p) => (p ? [p] : []));
+  return thinLine((g ?? []).flatMap((p) => (p ? [[p.lon, p.lat] as LonLat] : [])));
+}
+/** A line thinned by itself, as a way is (Overture's water too: terrain/overture.ts). */
+export function thinLine(pts: readonly LonLat[]): LonLat[] {
   if (!pts.length) return [];
-  const k = 111195 * Math.cos((pts[0].lat * Math.PI) / 180);
-  return simplifyLine(pts.map((p) => ({ x: p.lon * k, y: p.lat * 111195, p })), THIN).map(({ p }) => [p.lon, p.lat]);
+  const k = 111195 * Math.cos((pts[0][1] * Math.PI) / 180);
+  return simplifyLine(pts.map((p) => ({ x: p[0] * k, y: p[1] * 111195, p })), THIN).map(({ p }) => [p[0], p[1]]);
 }
 const closes = (l: LonLat[]) => l.length > 3 && l[0][0] === l[l.length - 1][0] && l[0][1] === l[l.length - 1][1];
 
 /** Water that isn't there most of the year, or isn't a body of water a map should show. */
-function leaveOut(t: Record<string, string>): boolean {
+export function leaveOut(t: Record<string, string>): boolean {
   return t.intermittent === 'yes' || t.seasonal === 'yes' || t.water === 'wastewater' || t.tunnel !== undefined && t.tunnel !== 'no' || t.covered === 'yes';
 }
 
 /** A width tag in metres ("35", "35 m"), halved; nothing if it says something else. */
-function halfWidthOf(t: Record<string, string>): number | undefined {
+export function halfWidthOf(t: Record<string, string>): number | undefined {
   const w = parseFloat(t.width ?? '');
   return Number.isFinite(w) && w > 0 ? w / 2 : undefined;
 }
