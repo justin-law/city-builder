@@ -205,11 +205,12 @@ export class PlaneConnection {
     if (looking) { this.watch(); this.askLowWater(); }
     for (const l of this.links.values()) {
       if (!l.conn) continue;
-      if (!looking || l.leftAt) { l.conn.send({ type: 'view', x0: NaN, x1: NaN, y0: NaN, y1: NaN }); continue; }
+      // (zoomed out past the detailed city, as with the globe or a hidden tab: a cell keeps what it has sent, and sends no more, nor takes any of it back)
+      if (!looking || l.leftAt || m.far) { l.conn.send({ type: 'view', x0: NaN, x1: NaN, y0: NaN, y1: NaN }); continue; }
       const a = unplace(l.m, { x: m.x0, y: m.y0 }), b = unplace(l.m, { x: m.x1, y: m.y1 }), h = l.cell.half, pad = 300;
       // (nothing of it in view: it need send nothing but what changes)
       if (a.x > h + pad || b.x < -h - pad || a.y > h + pad || b.y < -h - pad) { l.conn.send({ type: 'view', x0: NaN, x1: NaN, y0: NaN, y1: NaN }); continue; }
-      l.conn.send({ type: 'view', x0: a.x, x1: b.x, y0: a.y, y1: b.y });
+      l.conn.send({ type: 'view', x0: a.x, x1: b.x, y0: a.y, y1: b.y, ...(m.lite ? { lite: true } : {}) });
     }
     for (const [id, l] of this.links) if (l.leftAt && performance.now() - l.leftAt > LINGER_MS) { l.conn?.close(); this.free.push(l.slot); this.links.delete(id); }
   }

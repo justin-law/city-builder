@@ -53,7 +53,7 @@ import { currentMap, mapId, setMap, type MapRecord } from '../src/world/maps';
 import { countPeople } from '../src/world/settlements';
 import { packMemory, placeRoads, surveyPlaces, unpackMemory, type PlaceMemory, type PlaceReport, type SavedPlaceMemory } from '../src/world/places';
 import { DOWNTOWN, restoreFirstManhattan } from '../src/world/region';
-import { boxDist, boxOf, CHUNK, chunkOf, chunksIn, chunksNear, indexSnapshot, INTEREST, inRect, interest, junctionCheck, junctionDelta, netCheck, netDelta, VehicleGrid, type ChunkRect, type Junctions, type NetDelta, type NetIndex } from '../src/online/interest';
+import { boxDist, boxOf, CHUNK, chunkOf, chunksIn, chunksNear, indexSnapshot, INTEREST, inRect, interest, junctionCheck, LIGHT, lighten, junctionDelta, netCheck, netDelta, VehicleGrid, type ChunkRect, type Junctions, type NetDelta, type NetIndex } from '../src/online/interest';
 import type { NetSnapshot } from '../src/net/network';
 import { centreOf, type Building, type BuildingKind } from '../src/world/buildings';
 import { ZONING_RULES } from '../src/world/rules';
@@ -157,6 +157,8 @@ interface Client {
   resyncs: number;
   /** Buildings round the view are still to be sent (see BATCH_BUILDINGS): another world message follows. */
   more: boolean;
+  /** Zoomed out enough to be sent buildings light (see LIGHT in interest.ts), and those it holds light now. */
+  lite: boolean; light: Set<number>;
 }
 
 export function createWorldHost(o: HostOptions) {
@@ -416,10 +418,15 @@ export function createWorldHost(o: HostOptions) {
       // (byChunk is brought up to date in sync(), which waits a little after edits: a building knocked down since is not sent)
       add = [...want].filter((id) => !c.known.has(id) && world.buildings.has(id)).map((id) => world.buildings.get(id)!);
       remove = [...c.known].filter((id) => !want.has(id));
+      // Close in again: those it holds light round the view go again whole (only round the view, not all it still keeps).
+      for (const b of lightNear(c)) if (want.has(b.id)) add.push(b);
       add = batch(c, add);
     }
     for (const b of add) c.known.add(b.id);
-    for (const id of remove) c.known.delete(id);
+    for (const id of remove) { c.known.delete(id); c.light.delete(id); }
+    // (sent light: nothing it holds is lost by it, and the server's own copy stays whole)
+    if (!SEND_ALL) for (const b of add) { if (c.lite) c.light.add(b.id); else c.light.delete(b.id); }
+    if (c.lite && !SEND_ALL) add = add.map(lighten);
     // The roads and the land are sent only when they have changed: most updates are a building or two going up.
     // Roads go as the changes since the network this player has (while those are still kept), else whole.
     const key = SHARED ? '' : [...plots.owner].join(), land = !SHARED && c.plotsKey !== key;
@@ -456,6 +463,16 @@ export function createWorldHost(o: HostOptions) {
       out.push(...list);
     }
     if (room === 0) out.length = 0;
+    return out;
+  }
+  /** Close in (not light), the buildings it holds light round its view: to be sent whole. */
+  function lightNear(c: Client): Building[] {
+    const v = c.view, p = LIGHT.pad, out: Building[] = [];
+    if (c.lite || !v || !c.light.size) return out;
+    for (const id of c.light) {
+      const b = world.buildings.get(id), at = b && centreOf(b);
+      if (b && at && at.x >= v.x0 - p && at.x <= v.x1 + p && at.y >= v.y0 - p && at.y <= v.y1 + p) out.push(b);
+    }
     return out;
   }
   /** Buildings changed in a way their ids don't show (renamed, credited): send them again to everyone who has them. */
@@ -1101,7 +1118,7 @@ export function createWorldHost(o: HostOptions) {
   /** A player signed in by the front arrives on a socket. `then` is sent straight after the welcome. */
   function connect(ws: PlayerSocket, who: Player, then?: FromServer): Client {
     names.set(who.id, who.name);
-    const c: Client = { ws, id: who.id, known: new Set(), view: null, deals: '[]', streaming: false, standing: new Map(), netRev: -1, plotsKey: '\u0000', stale: false, chunks: new Set(), areaKey: '', bytes: 0, guest: who.guest, packed: !!who.packed, foundAt: 0, resyncs: 0, more: false };
+    const c: Client = { ws, id: who.id, known: new Set(), view: null, deals: '[]', streaming: false, standing: new Map(), netRev: -1, plotsKey: '\u0000', stale: false, chunks: new Set(), areaKey: '', bytes: 0, guest: who.guest, packed: !!who.packed, foundAt: 0, resyncs: 0, more: false, lite: false, light: new Set() };
     clients.add(c);
     if (o.first) send(c, o.first);
     send(c, { type: 'welcome', you: who.id, name: who.name, players: playerList(), map: mapId(), mapRecord: currentMap(), ...(SHARED ? { rules: 'shared' as const, guest: who.guest } : {}) });
@@ -1151,9 +1168,11 @@ export function createWorldHost(o: HostOptions) {
       const ok = [m.x0, m.x1, m.y0, m.y1].every((v) => Number.isFinite(v));
       c.view = ok ? { x0: m.x0 - 60, x1: m.x1 + 60, y0: m.y0 - 60, y1: m.y1 + 60 } : null; // (no numbers: the tab is in the background)
       if (!c.view) return;
-      // Moved far enough that other chunks are in reach (or out of it): send the buildings there.
-      const key = SEND_ALL ? '' : JSON.stringify(interest(c.view));
-      if (c.stale || key !== c.areaKey) { c.areaKey = key; sendWorld(c); }
+      const lite = m.lite === true;
+      c.lite = lite;
+      // Moved far enough that other chunks are in reach (or out of it), or come in close enough for the light ones round it to go whole: send the buildings there.
+      const key = SEND_ALL ? '' : JSON.stringify(interest(c.view)) + (lite ? 'L' : '');
+      if (c.stale || key !== c.areaKey || lightNear(c).length > 0) { c.areaKey = key; sendWorld(c); }
     } else if (m.type === 'resync') {
       c.resyncs++;
       refused.resyncs++;

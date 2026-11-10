@@ -35,7 +35,7 @@ export type ToServer =
    * The patch of ground this player is looking at: only vehicles there are sent.
    * A tab in the background sends a view with no numbers in it, and is sent next to nothing until it is looked at again.
    */
-  | { type: 'view'; x0: number; x1: number; y0: number; y1: number }
+  | { type: 'view'; x0: number; x1: number; y0: number; y1: number; far?: boolean; /** Zoomed out enough to take buildings light (see LIGHT in interest.ts). */ lite?: boolean }
   /** The road network did not come out as the server's after its changes were applied (netCheck): send it whole. */
   | { type: 'resync' }
   /** The shared world: report what is at a spot to City Hall (the Report button on a place card). */

@@ -187,6 +187,8 @@ export interface Building {
    * player bulldozes it. Developers don't buy it out, rezoning doesn't clear it, and no road is built through it.
    */
   handPlaced?: true;
+  /** Online, sent from far off without its parking spaces, drive-through lane, yard trees and clear areas (see LIGHT in online/interest.ts): the server sends it whole again as the camera comes near. */
+  lite?: true;
   /** Grown on zoned land and cut off from the roads: game hours without one so far (growth.ts tearDownCutOff). */
   cutOff?: number;
   /** The shared world: what its owner has named it (see online/shared.ts, rename); absent: its sign, or its kind's name. */

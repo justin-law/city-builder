@@ -14,6 +14,8 @@ const LOT = '#555a66', LINE = '#f2efe6';
 
 /** Buildings never change after placement, so each one's triangles are cached by id. */
 const cache = new Map<number, Chunk>();
+/** Of those, the ones made of a building sent light (see Building.lite). */
+const cachedLite = new Set<number>();
 /** The architecture theme the cache was built in (see themes.ts). */
 let cachedTheme = '';
 
@@ -27,7 +29,9 @@ export function buildingParts(buildings: Iterable<Building>, skip?: ReadonlySet<
     const k = chunkOf(b.ox + b.vx * b.d / 2, b.oy + b.vy * b.d / 2);
     const c = per.get(k) ?? per.set(k, { sig: mix(17, cachedTheme), list: [] }).get(k)!;
     c.list.push(b);
-    c.sig = mix(c.sig, b.id);
+    // (a building sent light that has come whole, or the other way: online, see Building.lite)
+    if (!!b.lite !== cachedLite.has(b.id) && cache.has(b.id)) { cache.delete(b.id); cachedAt.delete(b.id); }
+    c.sig = mix(c.sig, b.lite ? ~b.id : b.id);
     used.add(b.id);
   }
   for (const id of cache.keys()) if (!used.has(id)) { cache.delete(id); cachedAt.delete(id); }
@@ -35,7 +39,7 @@ export function buildingParts(buildings: Iterable<Building>, skip?: ReadonlySet<
   for (const [k, c] of per) {
     out.set(k, {
       sig: c.sig,
-      build: () => [joinChunks(c.list.map((b) => { let ch = cache.get(b.id); if (!ch) { ch = buildOne(b); cache.set(b.id, ch); cachedAt.set(b.id, spot(b)); } return ch; }))],
+      build: () => [joinChunks(c.list.map((b) => { let ch = cache.get(b.id); if (!ch) { ch = buildOne(b); cache.set(b.id, ch); cachedAt.set(b.id, spot(b)); if (b.lite) cachedLite.add(b.id); else cachedLite.delete(b.id); } return ch; }))],
       forget: () => { for (const b of c.list) { cache.delete(b.id); cachedAt.delete(b.id); } }, // (out of a phone's range: see ChunkLayer.frame)
       lod: (level) => { const m = new MeshBuilder(); for (const b of c.list) plainOne(m, themed(b), level); return m.build(); },
     });

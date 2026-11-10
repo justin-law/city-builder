@@ -43,6 +43,20 @@ function rect(cx: number, cy: number, hw: number, hh: number): ChunkRect {
   return { i0: c(cx - hw), i1: c(cx + hw), j0: c(cy - hh), j1: c(cy + hh) };
 }
 
+/**
+ * Zoomed out past where parking stalls, drive-through lanes, yard trees and the like are drawn (buildingLevel in detail.ts
+ * leaves full detail behind by 900 m of half height even at the highest detail setting), a browser asks for its buildings
+ * light (view.lite): without those, about a third less to send. Coming back in, the server fills in those near the view.
+ * A browser goes light past `from` and back to whole inside `to`, so a camera resting near the line doesn't flip.
+ */
+export const LIGHT = { from: 1100, to: 900, /** Light buildings this near the view are sent whole again once it is close. */ pad: 300 };
+
+/** A building without what isn't drawn from far off (see LIGHT): its blocks, paving and road access stay, so it looks the same from there. */
+export function lighten<B extends { spaces: unknown[]; queue?: unknown[]; trees?: unknown[]; clear?: unknown[] }>(b: B): B & { lite: true } {
+  const { queue: _q, trees: _t, clear: _c, ...rest } = b;
+  return { ...(rest as B), spaces: [], lite: true };
+}
+
 export function interest(view: Box): { want: ChunkRect; keep: ChunkRect } {
   const cx = (view.x0 + view.x1) / 2, cy = (view.y0 + view.y1) / 2;
   const hw = Math.min(INTEREST.cap / 2, (view.x1 - view.x0) / 2), hh = Math.min(INTEREST.cap / 2, (view.y1 - view.y0) / 2);

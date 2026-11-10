@@ -637,7 +637,8 @@ function demolish(snap: NetSnapshot): void {
 function buildingsKey(): string {
   let sum = 0, xor = 0;
   for (const b of world.buildings.values()) {
-    const h = Math.imul(b.id ^ Math.imul(b.households + 1, 0x9e3779b1) ^ Math.imul(b.jobs + 7, 0x85ebca6b), 0xc2b2ae35);
+    // (and whether it came light, online: its yard trees come with it whole)
+    const h = Math.imul(b.id ^ Math.imul(b.households + 1, 0x9e3779b1) ^ Math.imul(b.jobs + 7, 0x85ebca6b) ^ (b.lite ? 0x5bd1e995 : 0), 0xc2b2ae35);
     sum = (sum + h) | 0;
     xor ^= h ^ (h >>> 15);
   }
@@ -1116,7 +1117,7 @@ const globeHooks = (): GlobeHooks => ({
       // (a window's metres are its row's: a little off the true ones here, and the globe's scale was true)
       view.zoom = Math.max(25, Math.min(view.widest(), (halfHeight * pl.window.k) / Math.cos((at.lat * Math.PI) / 180)));
       view.updateCamera();
-      pl.send({ type: 'view', ...view.groundBounds() });
+      pl.send({ type: 'view', ...view.groundBounds(), ...(view.zoom > IN_AT ? { far: true } : {}) }); // (far out: no buildings asked for, as in session.ts)
       // (what is there comes as it comes: the low-resolution world is there already)
       await pl.settled(150);
     },

@@ -10,6 +10,7 @@ import { World } from '../world/world';
 import { JunctionPins } from './junctionPins';
 import { layerThumb } from './layerThumbs';
 import { phoneText } from './hud';
+import { IN_AT } from '../lowres/farRoads';
 import { BULLDOZE, buildCategories, categoryGrid, fillPictures, isSculpt, itemList, type BuildItem } from './buildMenu';
 import type { Blueprint } from './blueprint';
 import { FirstSteps } from './firstSteps';
@@ -1386,7 +1387,7 @@ barMessage(text: string, bad: boolean, ms = bad ? 5000 : 4000): boolean {
     const g = v.pick((free.x0 + free.x1) / 2, (free.y0 + free.y1) / 2);
     if (g) { v.target.x += mid.x - g.x; v.target.y += mid.y - g.y; v.updateCamera(); }
     this.d.tools.refresh();
-    this.d.send({ type: 'view', ...v.groundBounds() });
+    this.d.send({ type: 'view', ...v.groundBounds(), ...(v.zoom > IN_AT ? { far: true } : {}) });
   }
 
   /** The player has just built where nothing near has a name. It doesn't take the keyboard: they may well be drawing the next road. */

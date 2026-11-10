@@ -8,12 +8,13 @@ import { RoadNetwork } from '../net/network';
 import type { CarMesh } from '../render/carMesh';
 import type { SignalMesh } from '../render/signalMesh';
 import type { View } from '../render/view';
+import { IN_AT } from '../lowres/farRoads';
 import type { Hud } from '../ui/hud';
 import { Plots } from '../world/plots';
 import { registerWater, setMap } from '../world/maps';
 import { terrainWater } from '../world/terrainMap';
 import { setTowerScale } from '../world/buildings';
-import { applyJunctionDelta, applyNetDelta, junctionCheck, segOrderCheck, type Junctions } from './interest';
+import { applyJunctionDelta, applyNetDelta, junctionCheck, LIGHT, segOrderCheck, type Junctions } from './interest';
 import { addStamp, coarseByFrames, refreshWater, setTerrain, shiftWater } from '../world/water';
 import { plantOnPlane } from '../render/trees';
 import type { World } from '../world/world';
@@ -429,12 +430,17 @@ export async function joinRegion(g: Game): Promise<void> {
     // looking at nothing: it says so, and the server stops streaming to it (bytes sent are what the server costs).
     const nowhere = { x0: NaN, x1: NaN, y0: NaN, y1: NaN };
     // (from far out, what is on screen is the low-resolution world: the window moves on when the camera stops, and asks for no more than it did)
-    let lookedAt = { x: NaN, y: NaN };
+    let lookedAt = { x: NaN, y: NaN }, light = false;
     const look = () => {
       const hidden = document.hidden || g.away?.(), far = !!plane && view.detailZoom > 0 && view.zoom > view.detailZoom, was = lookedAt;
+      // (past where the detailed city is drawn at all, the cells are asked for nothing: what they have sent stays, and nothing more comes
+      // until the camera comes back in. The window still hears where the camera is, to move on and to survey.)
+      const cityless = !!plane && view.zoom > IN_AT;
+      // (and short of that, far enough out for the buildings to come light: see LIGHT)
+      light = view.zoom > (light ? LIGHT.to : LIGHT.from);
       lookedAt = { x: view.target.x, y: view.target.y };
       if (!hidden && far && (was.x !== lookedAt.x || was.y !== lookedAt.y)) return;
-      conn.send({ type: 'view', ...(hidden ? nowhere : far ? view.groundBounds(view.detailZoom) : view.groundBounds()) });
+      conn.send({ type: 'view', ...(hidden ? nowhere : far ? view.groundBounds(view.detailZoom) : view.groundBounds()), ...(cityless && !hidden ? { far: true } : {}), ...(light && !hidden ? { lite: true } : {}) });
     };
     setInterval(look, 400);
     document.addEventListener('visibilitychange', look);
