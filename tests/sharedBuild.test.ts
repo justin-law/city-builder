@@ -266,6 +266,25 @@ describe('a cargo port on the shore, in the shared world', () => {
     expect(waterDepth(yard.x, yard.y)).toBeCloseTo(wet);
   });
 
+  it('in a blueprint refused part way, gives the water back with everything else', async () => {
+    const { coastX, terrainStamps, waterDepth } = await import('../src/world/water');
+    const w = sharedWorld();
+    const y = 1000, x = coastX(y) - 10, yard = { x: x + 80, y }, had = terrainStamps().length, wet = waterDepth(yard.x, yard.y);
+    const roads = w.net.segs.size, lots = w.buildings.size;
+    // The shore road, the port on it (which fills in its yard), and a road too long to build: none of it stands.
+    const r = run(w, 'ann', { t: 'blueprint', items: [
+      { t: 'road', c: straight({ x, y: y - 190 }, { x, y: y + 190 }), type: 'avenue', level: 0, bridge: 'auto' },
+      { t: 'place', kind: 'seaport', p: { x: x + 60, y } },
+      road(x - 900, y, x - 100, y),
+    ] });
+    expect(r.ok).toBe(false);
+    expect(r.text).toMatch(/Piece 3 of 3/);
+    expect(w.net.segs.size).toBe(roads);
+    expect(w.buildings.size).toBe(lots);
+    expect(terrainStamps().length).toBe(had);
+    expect(waterDepth(yard.x, yard.y)).toBeCloseTo(wet);
+  });
+
   it('slides along the shore road, past a road out on the water where it was put', async () => {
     const { coastX, terrainStamps } = await import('../src/world/water');
     const w = sharedWorld();

@@ -1,5 +1,6 @@
 import { blocked, centreOf, reattach, type Building } from '../world/buildings';
 import type { World } from '../world/world';
+import { setTerrain, terrainStamps } from '../world/water';
 import { zoneable } from '../world/zoning';
 import type { Command, Result } from './commands';
 import { applyShared, blueprintPiece, keptInWay, mayClearBuilding, placeSize } from './shared';
@@ -32,6 +33,8 @@ export interface BlueprintOutcome {
 export function applyBlueprint(w: World, items: Command[], who: string, opts: { now?: number; atomic?: boolean } = {}): BlueprintOutcome {
   const { now = Date.now(), atomic = true } = opts, net = w.net;
   const before = new Map(w.buildings), snap = atomic ? net.snapshot() : null;
+  // (the ground as it was: a port on a shore road fills in its yard as it is placed, see World.place)
+  const ground = atomic ? [...terrainStamps()] : null;
   const failed: BlueprintOutcome['failed'] = [], parks: Building[] = [], rezoned = new Set<number>();
   let roads = 0, zones = 0;
   for (let k = 0; k < items.length; k++) {
@@ -56,6 +59,8 @@ export function applyBlueprint(w: World, items: Command[], who: string, opts: { 
     net.restore(snap!);
     w.buildings.clear();
     for (const [id, b] of before) w.buildings.set(id, b);
+    // (and the water back where a port placed before the piece that failed filled it in: it stayed land, on the server alone)
+    if (terrainStamps().length !== ground!.length) setTerrain(ground!);
     const f = failed[0];
     return { result: { ok: false, text: `Piece ${f.k + 1} of ${items.length}: ${f.why} Nothing was built.` }, doomed: [], parks: [], failed };
   }
