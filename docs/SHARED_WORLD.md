@@ -113,7 +113,7 @@ are off), and the routes and menus have not all caught up. Go through each and m
 
 - **Routes:** `/`, `/@x,y,zz`, `/advanced` and its `?mode=` / `?load=` / `?scenario=` / `?map=` links, `?blank`,
   `/cityhall`; and what a refresh brings back (main.ts, `refreshedInto`).
-- **The landing page** (Play now, sign in, Advanced mode) and the shared world's You menu.
+- **The landing page** (sign in, Advanced mode: someone new skips it and plays at once as a guest, see server/spawn.ts) and the shared world's You menu.
 - **The Advanced main menu** (main.ts, `mainMenu`): "The Region, alone" still says "try plots" and "claim plots beside
   it and grow a town up the tiers"; "Other game modes" and its map picker.
 - **The Esc menu** (hud.ts, `newGameMenu`). In the shared world it is now Resume and Settings (graphics, detail,

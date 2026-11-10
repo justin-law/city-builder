@@ -43,6 +43,7 @@ import { bridgeLiveStrips } from './liveBridges';
 import { moveWorldsToPlane } from './planeMigration';
 import { Registry, seedRegistry, type ShardEntry } from './registry';
 import { Shard } from './shardPool';
+import { Spawns } from './spawn';
 import type { TerrainOptions } from './terrain/generate';
 import type { Call, ToWorker } from './shardProtocol';
 import type { ToHost, WorldHost } from './worldHost';
@@ -133,6 +134,7 @@ export async function startFront(o: FrontOptions): Promise<Front> {
   const backups = new Backups(DATA, { files: ['accounts.json', 'settlements.json'], dir: 'accounts-backups' });
   /** The places players have named: everybody's, whichever cells they are looking at. */
   const pins = new Pins(DATA);
+  const spawns = new Spawns();
   /** What the worlds last said about their towns. */
   const places = new Places(DATA);
   const lookedAt = new Map<string, number>();
@@ -442,6 +444,20 @@ export async function startFront(o: FrontOptions): Promise<Front> {
   }
   const paint = (id: string) => { const c = farCells().find((p) => p.id === id); if (c) painter.ask(id, { dir: c.dir, half: c.half, terrain: c.terrain, nyc: c.nyc }, c.built); };
 
+  /** Where a browser that doesn't know where it was comes down on the plane: the first city's downtown (null: not on the plane). */
+  const firstHome = (): LatLon | null => { const e = registry.first; return e?.map.cell ? fromCell(planeCell(e.map.cell.row, e.map.cell.col), e.map.downtown) : null; };
+  /**
+   * A random empty place on land for a new guest (world/spawn.ts): clear of every cell built on and every named place. The first city's
+   * downtown if nowhere is found.
+   */
+  function guestSpawn(): LatLon | null {
+    const home = firstHome();
+    if (!home) return null;
+    const taken: LatLon[] = pins.list().map((p) => ({ lat: p.lat, lon: p.lon }));
+    for (const e of registry.list()) if (e.map.cell) taken.push(fromCell(planeCell(e.map.cell.row, e.map.cell.col), { x: 0, y: 0 }));
+    return spawns.pick(taken, home);
+  }
+
   function api(req: http.IncomingMessage, res: http.ServerResponse, what: string): void {
     res.setHeader('Access-Control-Allow-Origin', '*');
     res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
@@ -450,7 +466,7 @@ export async function startFront(o: FrontOptions): Promise<Front> {
     // (on the plane, what is on the globe is what players have named: a cell is only a square of map)
     if (what === 'cities') { res.end(JSON.stringify(req.method !== 'GET' ? [] : registry.first?.map.cell ? pins.list().map((p) => ({ id: p.id, name: p.name, lat: p.lat, lon: p.lon, size: p.size })) : registry.cities())); return; }
     // (a server on the plane, where a browser that doesn't know where it was comes down; or one of the old kind, a world per address)
-    if (what === 'world') { const e = registry.first, at = e?.map.cell ? fromCell(planeCell(e.map.cell.row, e.map.cell.col), e.map.downtown) : null; res.end(JSON.stringify({ ...(at ? { plane: true, home: at } : { plane: false }), ...seasonNow() })); return; }
+    if (what === 'world') { const at = firstHome(); res.end(JSON.stringify({ ...(at ? { plane: true, home: at } : { plane: false }), ...seasonNow() })); return; }
     // (a built cell from far off: read from disk, so that drawing it never wakes it)
     if (what === 'overview' || what.startsWith('overview/')) {
       if (what === 'overview') { res.setHeader('Cache-Control', 'no-cache'); res.end(JSON.stringify(overviewIndex(farCells()))); return; }
@@ -505,7 +521,9 @@ export async function startFront(o: FrontOptions): Promise<Front> {
         ? accounts.signUp(m.name, m.password, from, m.adopt, (id) => known.has(id))
         : accounts.signIn(m.name, m.password, from);
       if (r.ok) { if (what === 'guest') { toAll({ t: 'person', id: r.id, guest: true }); console.log(`New guest: ${r.name}`); } if (what === 'signup') toAll({ t: 'person', id: r.id, guest: false }); if (what === 'signup') console.log(`New account: ${r.name}${r.id === m.adopt ? ' (took over a browser player)' : ''}`); }
-      res.end(JSON.stringify(r));
+      // (a new guest on the plane comes down somewhere of their own: see guestSpawn)
+      const spawn = r.ok && what === 'guest' ? guestSpawn() : null;
+      res.end(JSON.stringify(spawn ? { ...r, spawn } : r));
     }));
   }
 

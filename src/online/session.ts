@@ -69,37 +69,63 @@ export interface Game {
   shifted?(shift: { x: number; y: number } | null): void;
   /** The low-resolution world under the map. */
   lowRes?: LowRes;
+  /** The guest made as this page loaded (autoGuest), or why one couldn't be. */
+  guest?: AutoGuest | null;
 }
 
 const stored = (k: string) => { try { return localStorage.getItem(k); } catch { return null; } };
 const keep = (k: string, v: string) => { try { localStorage.setItem(k, v); } catch { /* private mode */ } };
 const forget = (k: string) => { try { localStorage.removeItem(k); } catch { /* private mode */ } };
 const TOKEN = 'oml-token';
+/** Set on signing out, for this tab: the page that comes next is the sign-in, not a new guest. */
+const SIGN_IN = 'oml-signin';
+
+/** A guest made as the page loads: where they come down on the plane (none on a server of the old kind), or why there is no guest. */
+export type AutoGuest = { token: string; spawn?: { lat: number; lon: number } } | { error: string };
+
+/**
+ * Someone new plays at once, as a guest, with no button to press: resolves with the new guest, or null where the sign-in is wanted
+ * instead (signed in already, just signed out, an invitation's ?name=, or a player from before accounts, whose land an account takes over).
+ */
+export async function autoGuest(params: URLSearchParams, api: string): Promise<AutoGuest | null> {
+  let signingIn = false;
+  try { signingIn = !!sessionStorage.getItem(SIGN_IN); } catch { /* (no storage) */ }
+  if (stored(TOKEN) || signingIn || params.has('name') || stored('oml-id')) return null;
+  try {
+    const r = await (await fetch(`${api}/api/guest`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })).json() as { ok: boolean; token?: string; error?: string; spawn?: { lat: number; lon: number } };
+    if (!r.ok || !r.token) return { error: r.error ?? 'Could not make a guest just now.' };
+    keep(TOKEN, r.token);
+    const at = r.spawn && Number.isFinite(r.spawn.lat) && Number.isFinite(r.spawn.lon) ? { lat: r.spawn.lat, lon: r.spawn.lon } : undefined;
+    return { token: r.token, ...(at ? { spawn: at } : {}) };
+  } catch { return { error: `Can't reach the game server (${api.replace(/[<>&]/g, '')}). If you run the game yourself, start it with npm start.` }; }
+}
 
 /**
  * Sign in, or make an account: a form on the loading screen. Resolves with a
  * session token once the server has accepted a name and password.
  */
-function signIn(g: Game, api: string): Promise<string> {
+function signIn(g: Game, api: string, problem?: string): Promise<string> {
+  try { sessionStorage.removeItem(SIGN_IN); } catch { /* (no storage) */ }
   // A player from before there were accounts lives on as an id in this browser: a new account takes their land over.
   const old = stored('oml-id');
+  // (someone new never sees this: they play at once as a guest, see autoGuest. It is for signing in, after signing out, or if that failed)
   g.bootBody.innerHTML = `<form class="signin" autocomplete="on">
       <div class="loading">One city, built by everyone</div>
       <p class="tag" style="margin:4px 0 12px">A shared map that never resets. Draw a street, zone it, and watch the city grow and the traffic come.</p>
-      <div class="acts"><button type="submit" data-act="guest" class="go" formnovalidate>Play now</button></div>
-      <p class="tag" style="margin:6px 0 12px;font-size:12px">As a guest: no name or password needed.</p>
-      <details${old ? ' open' : ''}><summary>Sign in, or make an account</summary>
+      <details open><summary>Sign in, or make an account</summary>
       <input name="name" placeholder="Your name" maxlength="20" autocomplete="username">
       <input name="password" type="password" placeholder="Password (8 characters or more)" maxlength="200" autocomplete="current-password">
-      <div class="acts"><button type="submit" data-act="signin">Sign in</button><button type="submit" data-act="signup">Create account</button></div>
+      <div class="acts"><button type="submit" data-act="signin" class="go">Sign in</button><button type="submit" data-act="signup">Create account</button></div>
       </details>
       <p class="err" hidden></p>
+      <p class="tag" style="margin:8px 0 0;font-size:12px">Or <button type="submit" data-act="guest" formnovalidate style="all:unset;cursor:pointer;text-decoration:underline">play as a guest</button>: no name or password needed.</p>
       <p class="tag" style="margin:10px 0 0;font-size:12px">${old ? 'Played before there were accounts? Create one in this browser and what you built moves to it. ' : ''}The rules: build anything, but no hate, no slurs, no harassment. <a href="/advanced">Advanced mode</a>: single player, every tool, your own map.</p>
     </form>`;
   const form = g.bootBody.querySelector('form')!, err = form.querySelector<HTMLElement>('.err')!;
   // A link with ?name= (an invitation, say) fills in the name and opens the sign-in.
   const named = g.params.get('name')?.trim().slice(0, 20);
-  if (named) { form.querySelector<HTMLInputElement>('input[name="name"]')!.value = named; form.querySelector('details')!.open = true; }
+  if (named) form.querySelector<HTMLInputElement>('input[name="name"]')!.value = named;
+  if (problem) { err.textContent = problem; err.hidden = false; }
   return new Promise((resolve) => {
     form.addEventListener('submit', async (e) => {
       e.preventDefault();
@@ -136,7 +162,9 @@ export async function joinRegion(g: Game): Promise<void> {
   const { world, view, hud, tools, signals } = g;
   const url = serverUrl(g.params);
   const api = apiOf(url);
-  const token = stored(TOKEN) ?? await signIn(g, api);
+  const token = stored(TOKEN) ?? await signIn(g, api, g.guest && 'error' in g.guest ? g.guest.error : undefined);
+  /** A guest new this page: the tour starts for them even if this browser has had it before. */
+  let newGuest = !!g.guest && 'token' in g.guest;
   g.bootBody.innerHTML = '<div class="loading">Joining the region…</div><div class="bar"><i></i></div>';
   const fleets = g.fleets.map(() => new Fleet());
   let players: PlayerInfo[] = [], wasOk = false, id = '', name = '';
@@ -355,7 +383,8 @@ export async function joinRegion(g: Game): Promise<void> {
             hud.draftPrefix = () => sh.draftPrefix();
             hud.lineCard = (line, at) => sh.openLine(line, at);
             hud.legendSink = (html) => sh.drawViewKey(html);
-            shell.welcome(m.name, !!m.guest);
+            shell.welcome(m.name, !!m.guest, newGuest);
+            newGuest = false;
           }
         }
         const before = new Set(players.filter((p) => p.online).map((p) => p.id));
@@ -423,6 +452,7 @@ export async function joinRegion(g: Game): Promise<void> {
     hud.signOut = () => {
       conn.close();
       forget(TOKEN);
+      try { sessionStorage.setItem(SIGN_IN, '1'); } catch { /* (no storage: the next page is a new guest) */ }
       // (the shared world is the page itself: back to its sign-in; the plot region went back to the menu)
       fetch(`${api}/api/signout`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token }) }).catch(() => {}).finally(() => { if (shell) location.reload(); else location.search = ''; });
     };

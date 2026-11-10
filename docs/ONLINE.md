@@ -13,7 +13,7 @@ npm run build
 npm start
 ```
 
-Then open `http://localhost:8787` and pick **Play now**. The server also
+Then open `http://localhost:8787`: someone new plays at once as a guest, on empty land of their own. The server also
 serves the game itself, so that one address is all players need.
 
 - `PORT` sets the port (default 8787).
@@ -122,7 +122,7 @@ The repository is set up for it (`railway.json`, `Dockerfile`):
 2. On the service, add a **Volume** with the mount path `/data`. Without it
    the region resets on every deploy.
 3. In the service's Settings, under Networking, **Generate Domain**. That
-   address is the game: open it and pick Play now.
+   address is the game: open it and you are playing.
 
 Railway provides `PORT`, and `DATA_DIR` defaults to `/data` in the image. The one
 variable to set is `ADMIN_KEY`, to reach City Hall. Keep it at one replica (two would be two separate

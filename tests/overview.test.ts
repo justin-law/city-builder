@@ -17,6 +17,8 @@ import { MAPS, type MapRecord } from '../src/world/maps';
 import type { WaterSource } from '../src/world/water';
 import { AVENUE, chainPieces, classOf, HIGHWAY, overviewLod, simplifyLine, STREET, type OverviewPiece } from '../src/world/overview';
 import { cell, cellId, ROUND } from '../src/world/plane';
+import { greatCircle } from '../src/world/geo';
+import { SPAWN_GAP } from '../src/world/spawn';
 
 const line = (...p: [number, number][]) => p.map(([x, y]) => ({ x, y }));
 const piece = (a: number, b: number, cls: number, ...p: [number, number][]): OverviewPiece => ({ a, b, cls, pts: line(...p) });
@@ -276,5 +278,18 @@ describe('/api/overview and /api/real', () => {
     expect(paintedUpToDate(shardDir, { noWater: true })).toBe(true);
     expect(paintedUpToDate(shardDir)).toBe(false);
     fs.rmSync(path.join(shardDir, 'real-no-water'));
+  });
+  it('puts a new guest on empty land of their own, clear of the built cell', async () => {
+    const world = await (await fetch(`${api}/api/world`)).json() as { plane: boolean; home: { lat: number; lon: number } };
+    expect(world.plane).toBe(true);
+    const guest = async () => await (await fetch(`${api}/api/guest`, { method: 'POST', headers: { 'X-Forwarded-For': '10.9.0.1' }, body: '{}' })).json() as { ok: boolean; spawn?: { lat: number; lon: number } };
+    const a = await guest(), b = await guest();
+    expect(a.ok && b.ok).toBe(true);
+    expect(greatCircle(a.spawn!, world.home)).toBeGreaterThan(SPAWN_GAP);
+    expect(greatCircle(a.spawn!, b.spawn!)).toBeGreaterThan(SPAWN_GAP);
+    // (signing up is no new guest: it comes down where it did before)
+    const s = await (await fetch(`${api}/api/signup`, { method: 'POST', headers: { 'X-Forwarded-For': '10.9.0.2' }, body: JSON.stringify({ name: 'Spawner', password: 'longenough' }) })).json() as { ok: boolean; spawn?: unknown };
+    expect(s.ok).toBe(true);
+    expect(s.spawn).toBeUndefined();
   });
 });

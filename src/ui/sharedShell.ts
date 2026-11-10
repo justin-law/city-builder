@@ -592,15 +592,15 @@ export class SharedShell {
   }
 
   /** The server has said who this is. */
-  welcome(name: string, guest: boolean): void {
+  welcome(name: string, guest: boolean, newGuest = false): void {
     this.me.name = name;
     this.me.guest = guest;
     const b = this.root.querySelector<HTMLElement>('.sw-me')!;
     b.textContent = guest ? 'G' : (name.trim()[0] ?? '?').toUpperCase();
     b.classList.toggle('guest', guest);
     b.title = guest ? `${name} (a guest)` : name;
-    // (the first visit from this browser: a quick tour of the Build menu)
-    FirstSteps.once('shared', 1500);
+    // (the first visit from this browser, or a guest just made, on land of their own: a quick tour of the Build menu)
+    FirstSteps.once('shared', 1500, newGuest);
   }
 
   players(n: number): void {

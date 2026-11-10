@@ -84,9 +84,9 @@ export class FirstSteps {
   private ringed: Element | null = null;
   private timer = 0;
 
-  /** Show it if this browser hasn't seen it yet. */
-  static once(where: TourWhere, delay = 900): void {
-    if (tourDue(where)) setTimeout(() => { if (!FirstSteps.current) new FirstSteps(where); }, delay);
+  /** Show it if this browser hasn't seen it yet (`anyway`: even if it has). */
+  static once(where: TourWhere, delay = 900, anyway = false): void {
+    if (anyway || tourDue(where)) setTimeout(() => { if (!FirstSteps.current) new FirstSteps(where); }, delay);
   }
 
   constructor(private readonly where: TourWhere, private readonly steps = where === 'shared' ? SHARED_TOUR : SOLO_TOUR) {

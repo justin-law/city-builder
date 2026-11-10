@@ -73,7 +73,7 @@ import { once } from './globe/once';
 import type { GlobeHooks, GlobeScreen } from './globe/globeScreen';
 import { buildPlotOverlay } from './render/plotMesh';
 import { buildPollutionOverlay } from './render/pollutionMesh';
-import { apiOf, joinRegion, serverUrl } from './online/session';
+import { apiOf, autoGuest, joinRegion, serverUrl } from './online/session';
 import { startErrorBeacon } from './online/errorBeacon';
 import './shared.css';
 import { Career } from './world/career';
@@ -1193,11 +1193,14 @@ if (mode === 'online') {
   online = true;
   // (an error in this browser goes to the server's log: the first few of each page load)
   startErrorBeacon(apiOf(serverUrl(params)), () => ({ city: params.get('shard') ?? mapId(), zoom: view.metresPerPixel }));
+  // Someone new plays at once, as a guest, coming down on empty land of their own (server/spawn.ts).
+  const guest = await autoGuest(params, apiOf(serverUrl(params)));
   // A server on the plane: one connection to the whole Earth, coming down where this browser last was.
   const about = await fetch(`${apiOf(serverUrl(params))}/api/world`).then((r) => r.json() as Promise<{ plane?: boolean; home?: LatLon }>).catch(() => ({ plane: false }) as { plane?: boolean; home?: LatLon });
   if (about.plane && about.home) {
     let home = about.home;
     try { const c = JSON.parse(localStorage.getItem(PLANE_CAMERA) ?? 'null') as { lat?: number; lon?: number } | null; if (c && Number.isFinite(c.lat) && Number.isFinite(c.lon)) home = { lat: c.lat!, lon: c.lon! }; } catch { /* nothing remembered */ }
+    if (guest && 'spawn' in guest && guest.spawn) home = guest.spawn;
     const spot = planeSpotFromUrl();
     if (spot) home = spot;
     if (landing) home = landing.at;
@@ -1205,7 +1208,7 @@ if (mode === 'online') {
     lowRes = new LowRes(apiOf(serverUrl(params)));
   }
   await joinRegion({
-    world, view, hud, tools, signals, fleets, params, bootBody, home: planeHome, lowRes,
+    world, view, hud, tools, signals, fleets, params, bootBody, home: planeHome, lowRes, guest,
     plane: (c) => { plane = c; },
     shifted: (shift) => { if (shift) sceneryShift(shift); else sceneryGone(); },
     waterArrived: () => { waterMesh.reset(); sceneryDue = true; settling = []; view.invalidate(); },
