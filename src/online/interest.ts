@@ -34,6 +34,8 @@ export const INTEREST = {
   keep: 3500,
   /** No player is sent more than this many metres a side of the world at once (zoomed right out over a big map). */
   cap: 24000,
+  /** A view wider than this (metres) is sent only the plain margin round it. */
+  wide: 6000,
 };
 
 function rect(cx: number, cy: number, hw: number, hh: number): ChunkRect {
@@ -44,7 +46,9 @@ function rect(cx: number, cy: number, hw: number, hh: number): ChunkRect {
 export function interest(view: Box): { want: ChunkRect; keep: ChunkRect } {
   const cx = (view.x0 + view.x1) / 2, cy = (view.y0 + view.y1) / 2;
   const hw = Math.min(INTEREST.cap / 2, (view.x1 - view.x0) / 2), hh = Math.min(INTEREST.cap / 2, (view.y1 - view.y0) / 2);
-  const m = Math.max(INTEREST.margin, Math.max(hw, hh) / 2);
+  // (a view wider than `wide` gets the plain margin, not half its size again: zoomed out, every building in that ring is
+  // too small to see, and over New York it was thousands more for nothing)
+  const m = Math.max(hw, hh) * 2 > INTEREST.wide ? INTEREST.margin : Math.max(INTEREST.margin, Math.max(hw, hh) / 2);
   return { want: rect(cx, cy, Math.min(INTEREST.cap / 2, hw + m), Math.min(INTEREST.cap / 2, hh + m)), keep: rect(cx, cy, Math.min(INTEREST.cap / 2 + INTEREST.keep, hw + m + INTEREST.keep), Math.min(INTEREST.cap / 2 + INTEREST.keep, hh + m + INTEREST.keep)) };
 }
 

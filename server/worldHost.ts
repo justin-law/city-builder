@@ -85,6 +85,14 @@ const MAX_VIEW = 4500, MAX_VEHICLES = 4000;
 const SLOW_TICK_MS = 1000;
 /** `all`: every player is sent the whole world (the old way, kept for comparison: see scripts/load-test.mts). */
 const SEND_ALL = process.env.SYNC === 'all';
+/**
+ * The most buildings one world message brings in (whole chunks, nearest the view first, at least one): the rest follow every
+ * BATCH_TICKS ticks. Zoomed out over New York a view wants 8,000 buildings, 14 to 34 MB of JSON in one message, which the
+ * front (a 256 MB heap) has to hold and compress whole, and the browser parse and draw in one stall.
+ */
+export const BATCH_BUILDINGS = 600, BATCH_TICKS = 2;
+/** Over this many bytes waiting on a player's line, no more buildings are sent them until it has caught up (as with vehicles). */
+const BACKED_UP = 2e6;
 
 /** The little of a socket a host uses. A real one fits (ws), and so does a worker's stand-in for one. */
 export interface PlayerSocket {
@@ -147,6 +155,8 @@ interface Client {
   statsAt?: number;
   /** How many times this browser has asked for the roads whole (its copy came out unlike the server's). */
   resyncs: number;
+  /** Buildings round the view are still to be sent (see BATCH_BUILDINGS): another world message follows. */
+  more: boolean;
 }
 
 export function createWorldHost(o: HostOptions) {
@@ -406,6 +416,7 @@ export function createWorldHost(o: HostOptions) {
       // (byChunk is brought up to date in sync(), which waits a little after edits: a building knocked down since is not sent)
       add = [...want].filter((id) => !c.known.has(id) && world.buildings.has(id)).map((id) => world.buildings.get(id)!);
       remove = [...c.known].filter((id) => !want.has(id));
+      add = batch(c, add);
     }
     for (const b of add) c.known.add(b.id);
     for (const id of remove) c.known.delete(id);
@@ -425,6 +436,27 @@ export function createWorldHost(o: HostOptions) {
     // (packed: each lot's blocks and parking as short lists of centimetres, its colours once: a quarter of the size, and of the parsing)
     const palette = c.packed && add.length ? new Palette() : null, packed = palette ? { add: [], lots: add.map((b) => packLot(b, palette)), palette: palette.list } : { add };
     send(c, { type: 'world', full, netVersion: world.net.version, ...packed, remove, top, razed, routes: world.routes, districts: world.districts.save(), ...roads, ...(land ? { plots: plots.save() } : {}) });
+  }
+  /**
+   * Of the buildings a player is still to be sent, those that go now: whole chunks, nearest the middle of their view first, up
+   * to BATCH_BUILDINGS (and none while their line is backed up). What is left is sent on the next ticks (`more`): it isn't
+   * counted as known until it has gone, so it is never sent twice, nor told to go before it has come.
+   */
+  function batch(c: Client, add: Building[]): Building[] {
+    const room = c.ws.bufferedAmount > BACKED_UP ? 0 : BATCH_BUILDINGS;
+    c.more = add.length > room;
+    if (!c.more) return add;
+    const v = c.view, cx = v ? (v.x0 + v.x1) / 2 : DOWNTOWN.x, cy = v ? (v.y0 + v.y1) / 2 : DOWNTOWN.y;
+    const groups = new Map<number, Building[]>();
+    for (const b of add) { const k = chunkOfBuilding.get(b.id) ?? -1; (groups.get(k) ?? groups.set(k, []).get(k)!).push(b); }
+    const dist = (list: Building[]) => { const p = centreOf(list[0]); return Math.hypot(p.x - cx, p.y - cy); };
+    const out: Building[] = [];
+    for (const list of [...groups.values()].sort((a, b) => dist(a) - dist(b))) {
+      if (out.length >= room || (out.length && out.length + list.length > room * 1.5)) break;
+      out.push(...list);
+    }
+    if (room === 0) out.length = 0;
+    return out;
   }
   /** Buildings changed in a way their ids don't show (renamed, credited): send them again to everyone who has them. */
   function resend(ids: number[]): void { for (const c of clients) for (const id of ids) c.known.delete(id); }
@@ -676,6 +708,8 @@ export function createWorldHost(o: HostOptions) {
       if (before.length !== sim.n * 4) before = new Float32Array(sim.n * 4);
       before.set(P.subarray(0, sim.n * 4));
     }
+    // (the buildings round a view that didn't all fit in one message: the next of them)
+    if (!SEND_ALL && ticks % BATCH_TICKS === 0) for (const c of clients) if (c.more && c.view && c.ws.bufferedAmount <= BACKED_UP) sendWorld(c);
     tickTime.sendMs = tickTime.sendMs * 0.95 + (performance.now() - t1) * 0.05;
     if (ticks++ % 10) return;
     // Once a second: the books, and the numbers for everyone's top bar.
@@ -1067,7 +1101,7 @@ export function createWorldHost(o: HostOptions) {
   /** A player signed in by the front arrives on a socket. `then` is sent straight after the welcome. */
   function connect(ws: PlayerSocket, who: Player, then?: FromServer): Client {
     names.set(who.id, who.name);
-    const c: Client = { ws, id: who.id, known: new Set(), view: null, deals: '[]', streaming: false, standing: new Map(), netRev: -1, plotsKey: '\u0000', stale: false, chunks: new Set(), areaKey: '', bytes: 0, guest: who.guest, packed: !!who.packed, foundAt: 0, resyncs: 0 };
+    const c: Client = { ws, id: who.id, known: new Set(), view: null, deals: '[]', streaming: false, standing: new Map(), netRev: -1, plotsKey: '\u0000', stale: false, chunks: new Set(), areaKey: '', bytes: 0, guest: who.guest, packed: !!who.packed, foundAt: 0, resyncs: 0, more: false };
     clients.add(c);
     if (o.first) send(c, o.first);
     send(c, { type: 'welcome', you: who.id, name: who.name, players: playerList(), map: mapId(), mapRecord: currentMap(), ...(SHARED ? { rules: 'shared' as const, guest: who.guest } : {}) });
