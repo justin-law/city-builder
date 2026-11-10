@@ -189,6 +189,10 @@ async function differences(b: Browser): Promise<string[]> {
     }
     for (const t of save.buildings) if (!held.has(t.id)) out.push(`${l.id}: building ${t.id} (${t.kind}): the browser doesn't have it`);
   }
+  // (and nothing of a cell it has no link to any more)
+  const slots = new Set(b.links().map((l) => l.slot));
+  const lost = [...b.buildings.keys()].filter((id) => !slots.has(splitId(id).slot)), lostRoads = [...b.net.segs.keys()].filter((id) => !slots.has(splitId(id).slot));
+  if (lost.length || lostRoads.length) out.push(`${lost.length} buildings and ${lostRoads.length} road pieces of cells the window no longer has (slots ${[...new Set([...lost, ...lostRoads].map((id) => splitId(id).slot))].join()}; it has ${[...slots].join()})`);
   return out;
 }
 
@@ -197,6 +201,7 @@ for (const [k, b] of browsers.entries()) {
   const first = new Set(await differences(b));
   await sleep(4000);
   const still = (await differences(b)).filter((d) => first.has(d));
+  console.log(`  by cell: ${b.links().map((l) => `${l.id} slot ${l.slot}: ${[...b.buildings.keys()].filter((id) => splitId(id).slot === l.slot).length} buildings`).join(', ')}`);
   console.log(`browser ${k + 1}: ${b.buildings.size} buildings, ${b.net.segs.size} road pieces, ${b.worlds} world messages, ${b.resyncs} resyncs, ${still.length} differences`);
   for (const d of still.slice(0, 12)) console.log(`  ${d}`);
   bad += still.length + b.resyncs;
