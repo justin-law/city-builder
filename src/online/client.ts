@@ -122,10 +122,30 @@ export function unpacked(m: FromServer): FromServer {
   return { ...rest, add: lots.map((l) => unpackLot(l, colours)) };
 }
 
+/**
+ * How long to wait before trying again, after `tries` failed tries in a row: 2, 4, 8, 16, then 30 s, each with up to 2 s more
+ * at random (`r`, 0 to 1), so that a whole server's browsers, cut off at once, don't all come back in the same second.
+ */
+export function reconnectDelay(tries: number, r = Math.random()): number {
+  return Math.min(30_000, 2000 * 2 ** Math.max(0, tries)) + Math.floor(r * 2000);
+}
+/** A connection that stayed open this long was a good one: the next time it drops, the wait starts again from 2 s. */
+export const STEADY_MS = 30_000;
+/** The most messages kept to send while the line is down (the oldest go first). */
+export const QUEUE_MAX = 200;
+/** A world message that could not be taken in asks for the roads whole: at most this often. */
+const RESYNC_MS = 5000;
+
 /** The connection to the game server. It reconnects by itself if the line drops. */
 export class Connection {
   private ws: WebSocket | null = null;
   private queue: string[] = [];
+  /** Tries in a row that came to nothing, when the line last opened, and when a resync was last asked for. */
+  private tries = 0;
+  private openedAt = 0;
+  private resyncAt = -Infinity;
+  /** Messages dropped from a full queue while the line was down. */
+  dropped = 0;
   connected = false;
 
   constructor(
@@ -140,19 +160,31 @@ export class Connection {
     ws.binaryType = 'arraybuffer';
     ws.onopen = () => {
       this.connected = true;
+      this.openedAt = Date.now();
       ws.send(JSON.stringify({ type: 'hello', token: this.token, device: deviceId(), packed: true } satisfies ToServer));
+      if (this.dropped) { console.warn(`${this.dropped} messages were dropped while the line was down.`); this.dropped = 0; }
       for (const m of this.queue.splice(0)) ws.send(m);
       this.on.status(true);
     };
     ws.onmessage = (e) => {
-      if (typeof e.data === 'string') this.on.message(unpacked(JSON.parse(e.data) as FromServer));
-      else this.on.vehicles(unpackVehicles(e.data as ArrayBuffer));
+      let type = 'vehicles';
+      try {
+        if (typeof e.data === 'string') { const m = JSON.parse(e.data) as FromServer; type = m?.type; this.on.message(unpacked(m)); }
+        else this.on.vehicles(unpackVehicles(e.data as ArrayBuffer));
+      } catch (err) {
+        // (one message that can't be taken in mustn't stop the rest: and the world missed, the roads are asked for whole)
+        console.error(`A ${type} message from the server could not be taken in:`, err);
+        if (type === 'world' && Date.now() - this.resyncAt > RESYNC_MS) { this.resyncAt = Date.now(); this.send({ type: 'resync' }); }
+      }
     };
     ws.onclose = () => {
       this.connected = false;
       if (this.closed) return;
       this.on.status(false);
-      setTimeout(() => this.open(), 2000);
+      // (a line that stayed up a while was fine: start again from the shortest wait)
+      if (this.openedAt && Date.now() - this.openedAt >= STEADY_MS) this.tries = 0;
+      this.openedAt = 0;
+      setTimeout(() => this.open(), reconnectDelay(this.tries++));
     };
   }
 
@@ -166,6 +198,9 @@ export class Connection {
   send(m: ToServer): void {
     const s = JSON.stringify(m);
     if (this.connected && this.ws) this.ws.send(s);
-    else if (m.type !== 'view') this.queue.push(s);
+    else if (m.type !== 'view') {
+      this.queue.push(s);
+      if (this.queue.length > QUEUE_MAX) { this.queue.shift(); this.dropped++; }
+    }
   }
 }
