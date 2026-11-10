@@ -833,7 +833,10 @@ const treesCarried = () => trees.group.position.x !== 0 || trees.group.position.
  * (it is the same work as world.onChange's, cut up). Moving again leaves the rest for the next stop.
  */
 function settleScenery(): void {
-  if (!sceneryDue || panning(1000) || tools.busy()) return;
+  // (not under a press on the map, so nothing is made again under a drag. It used to wait for as long as a road was begun, and a
+  // road built leaves its end in hand to carry on from: buildings bulldozed just after a pan kept their rooftop signs, and the
+  // streetlights, the trees and the people on the pavements stayed as they were, until the road tool was put down)
+  if (!sceneryDue || panning(1000) || tools.pressed()) return;
   if (!settling.length) settling = settleSteps();
   const step = settling.shift()!;
   step();

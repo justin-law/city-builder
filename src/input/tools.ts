@@ -211,6 +211,11 @@ export class Tools {
   /** Online play: edits are sent to the server as commands instead of being made here. */
   /** Is something being drawn on the map, whose places have to stay as they are? */
   busy(): boolean { return this.pts.length > 0 || !!this.drag; }
+  /**
+   * Is a press on the map under way: a road being pulled out, a box being dragged, the map held by a finger? Not a road
+   * begun and waiting for its next click, which can wait as long as the tool is in hand (a road built leaves its end to carry on from).
+   */
+  pressed(): boolean { return !!this.drag || !!this.box; }
   /** The ground has been renumbered by this much (the window has moved on): what is selected is where it was. */
   shiftBy(dx: number, dy: number): void {
     if (this.selectedAt) this.selectedAt = { x: this.selectedAt.x - dx, y: this.selectedAt.y - dy };

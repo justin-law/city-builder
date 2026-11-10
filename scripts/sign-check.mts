@@ -137,6 +137,25 @@ await check('a road drawn through one', at);
 
 }
 
+// 11. Bulldozed just after a pan, and a road begun straight away (the way a block is cleared to build it again): with the
+//     start of a road in hand the scenery waits, so nothing is redrawn under the pencil.
+if (!process.env.ONLY || process.env.ONLY === 'road') {
+  const screen = (p: { x: number; y: number }) => page.evaluate((p) => { const g = (window as any).game, r = g.view.host.getBoundingClientRect(), q = g.view.toScreen(p); return { x: q.x + r.left, y: q.y + r.top }; }, p);
+  const at11 = await build();
+  await camera(land!.x + 60, land!.y + 40);
+  await sleep(100);
+  await camera(land!.x, land!.y);
+  await Promise.all(at11.map(knock));
+  await page.evaluate(() => (window as any).game.tools.setTool('road'));
+  const q = await screen({ x: land!.x - 220, y: at11[0].y });
+  await page.mouse.click(q.x, q.y);
+  say(`a road begun: ${await page.evaluate(() => (window as any).game.tools.busy())}`);
+  await check('bulldozed just after a pan, a road begun at once (8 s on, the road still in hand)', at11, 8000);
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Escape');
+  await check('and with the road put down', at11, 4000);
+}
+
 // 10. The city's thread dies and comes back (KILL_FILE: touched, the server ends its cities' threads), the browser comes back
 //     to it by itself, and then the offices are bulldozed.
 if (process.env.KILL_FILE && (!process.env.ONLY || process.env.ONLY === 'kill')) {
