@@ -25,6 +25,7 @@ import { mapTowns, peopleByWorld, type MapTown } from '../src/world/placeBook';
 import type { PlaceReport } from '../src/world/places';
 import { leaderboard } from '../src/world/leaderboard';
 import { reconcileNote, type OwnerNote, type Reconciled } from '../src/world/reconcile';
+import { surveyFellBack } from '../src/world/terrainMap';
 import { cell as planeCell, cellAt, cellId, cellNamed, cellOf, fromCell, toCell, unmerc, windowToPlane, type PlaneCell, type PlaneWindow } from '../src/world/plane';
 import { greatCircle, type LatLon } from '../src/world/geo';
 import { Accounts } from './accounts';
@@ -206,7 +207,7 @@ export async function startFront(o: FrontOptions): Promise<Front> {
     async arrived(c, terrain) {
       const id = cellId(c), s = shards.get(cells.shardOf(c)!.id)!;
       await holding([s.id], async () => {
-        const r = await s.call<{ owners: [string, OwnerNote][]; report: Omit<Reconciled, 'owners'> }>('reconcile', { outlines: terrain.outlines, sea: terrain.sea }, 120_000);
+        const r = await s.call<{ owners: [string, OwnerNote][]; report: Omit<Reconciled, 'owners'> }>('reconcile', { outlines: terrain.outlines, sea: terrain.sea, guessed: surveyFellBack(terrain.report) }, 120_000);
         console.log(`The survey of ${id} came in: ${JSON.stringify(r.report)}`);
         for (const [who, note] of r.owners) {
           if (note.energy) energy.spend(who, -note.energy);

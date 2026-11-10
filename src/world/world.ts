@@ -29,7 +29,7 @@ import { roadWidth } from '../net/roadTypes';
 import { BULB_R, LEVEL_H } from '../config';
 import { TUNNEL_RAMP, approachLength, autoBridge, type BridgeChoice, type BridgeStyle } from '../net/bridges';
 import { arcTable, cubicLength, subCurve, tAtLength } from '../net/geometry';
-import { addStamp, asIfFilled, brushShare, setTerrain, TERRAIN, terrainStamps, waterDepth, waterSpans, wetShare, type Stamp } from './water';
+import { addStamp, asIfFilled, brushShare, setTerrain, TERRAIN, terrainStamps, waterDepth, waterGuessed, waterSpans, wetShare, type Stamp } from './water';
 import { MAP_HALF } from '../config';
 import { addHill, hillHeight, hillOnRoad, HILLS, hillStamps, peakIn, setHills, type HillStamp } from './hills';
 import { addFoliage, FOLIAGE, foliageStamps, setFoliage, type FoliageKind, type FoliageStamp } from './foliage';
@@ -461,7 +461,8 @@ export class World {
       if (!s || s.bridge || s.tunnel || s.type === 'ring') continue;
       const c = this.net.cubic(s), L = cubicLength(c);
       const spans: { ta: number; tb: number; style: BridgeStyle }[] = [];
-      const gaps: { ta: number; tb: number; len: number; over: boolean }[] = waterSpans(c).map((w) => ({ ...w, over: false }));
+      // (not over water that is only a guess: see waterGuessed)
+      const gaps: { ta: number; tb: number; len: number; over: boolean }[] = waterGuessed() ? [] : waterSpans(c).map((w) => ({ ...w, over: false }));
       const xs = [c.p0.x, c.p1.x, c.p2.x, c.p3.x], ys = [c.p0.y, c.p1.y, c.p2.y, c.p3.y];
       // (only the roads round it: see RoadNetwork.segsIn)
       for (const o of this.net.segsIn(Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys))) {

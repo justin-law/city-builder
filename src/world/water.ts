@@ -335,6 +335,16 @@ export function brushShare(x: number, y: number, r: number, fill: boolean): numb
 }
 
 /**
+ * Is the water only a guess for now? Online, a cell built on before its survey came in has Natural Earth's coarse water, and so has
+ * one surveyed without OpenStreetMap (server/cells.ts). The browser draws the map tiles' own water there instead, and Natural Earth
+ * can be kilometres out (the fjords of Greenland run far inland in it), so a bridge over its water would stand on land the player
+ * sees. Nothing becomes a bridge over a guess: when the survey comes in, world/reconcile.ts bridges what crosses the real water.
+ */
+let guessed = false;
+export const setWaterGuessed = (on: boolean): void => { guessed = on; };
+export const waterGuessed = (): boolean => guessed;
+
+/**
  * Use another map's water (maps.ts, when the map changes). Terraforming is forgotten: the world being
  * loaded brings its own.
  */

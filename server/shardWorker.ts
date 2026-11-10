@@ -16,7 +16,8 @@ import type { FromServer } from '../src/online/protocol';
 import type { CellPieces } from '../src/world/nycPlane';
 import { registerWater } from '../src/world/maps';
 import type { OutlinesData } from '../src/world/outlines';
-import { terrainWater } from '../src/world/terrainMap';
+import { surveyFellBack, terrainWater } from '../src/world/terrainMap';
+import { setWaterGuessed } from '../src/world/water';
 import { Moderation } from './moderation';
 import type { FromWorker, ToWorker, WorkerStart } from './shardProtocol';
 import { createWorldHost, type PlayerSocket } from './worldHost';
@@ -37,7 +38,8 @@ fs.mkdirSync(dir, { recursive: true });
 // Before the save is read: a world can't load on a map whose water has no name yet.
 let first: FromServer | undefined;
 if (entry.terrain) {
-  const { outlines, sea = true } = JSON.parse(fs.readFileSync(path.resolve(dataDir, entry.terrain), 'utf8')) as { outlines: OutlinesData; sea?: boolean };
+  const { outlines, sea = true, coarse, report } = JSON.parse(fs.readFileSync(path.resolve(dataDir, entry.terrain), 'utf8')) as { outlines: OutlinesData; sea?: boolean; coarse?: boolean; report?: Parameters<typeof surveyFellBack>[0] };
+  setWaterGuessed(!!coarse || !!entry.pending || surveyFellBack(report));
   const water = { map: { half: entry.map.half, origin: entry.map.origin, scale: entry.map.scale, cell: entry.map.cell }, outlines, sea };
   registerWater(entry.map.water, () => terrainWater(water));
   first = { type: 'outlines', water: entry.map.water, ...water };
@@ -92,8 +94,9 @@ function answer(what: string, arg: unknown): unknown {
     case 'census': { const a = arg as { pts: { id: string; x: number; y: number }[]; reach: number }; return host.census(a.pts, a.reach); }
     case 'places': { const a = arg as { pts: { id: string; x: number; y: number }[]; half: number; force?: boolean }; return host.places(a.pts, a.half, a.force); }
     case 'reconcile': {
-      const a = arg as { outlines: OutlinesData; sea: boolean }, water = { map: { half: entry.map.half, origin: entry.map.origin, scale: entry.map.scale, cell: entry.map.cell }, outlines: a.outlines, sea: a.sea }, src = terrainWater(water);
+      const a = arg as { outlines: OutlinesData; sea: boolean; guessed?: boolean }, water = { map: { half: entry.map.half, origin: entry.map.origin, scale: entry.map.scale, cell: entry.map.cell }, outlines: a.outlines, sea: a.sea }, src = terrainWater(water);
       registerWater(entry.map.water, () => src);
+      setWaterGuessed(!!a.guessed);
       // (and so what a player joining now is told)
       if (first?.type === 'outlines') { first.outlines = a.outlines; first.sea = a.sea; }
       return host.reconcile(src);
