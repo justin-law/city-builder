@@ -3,6 +3,9 @@ import type { LatLon } from '../world/geo';
 import type { GlobeCity } from './cityIndex';
 import earth2048 from './earth-2048.jpg';
 import earth4096 from './earth-4096.jpg';
+import { WATER } from '../lowres/colours';
+import { loadGroundWorld } from '../render/groundWorld';
+import { GROUND_WORLD_GLSL, GROUND_WORLD_UNIFORMS } from '../render/toon';
 import type { LowRes } from '../lowres/lowRes';
 import type { Overviews } from '../lowres/farRoads';
 import { GlobeReal } from './globeReal';
@@ -33,11 +36,15 @@ const EARTH_VERT = /* glsl */ `
     gl_Position = projectionMatrix * mv;
   }`;
 // (the picture's colours go to the screen as they are: no colour-space sums for a plain picture)
+// (or, once it has come, the Earth's own ground in the map's colours, with the sea: render/toon.ts GROUND_WORLD_GLSL)
 const EARTH_FRAG = /* glsl */ `
-  uniform sampler2D tMap; varying vec2 vUv; varying float vFace;
+  uniform sampler2D tMap; uniform vec3 uSea; varying vec2 vUv; varying float vFace;
+  ${GROUND_WORLD_GLSL}
   void main() {
     float rim = 1.0 - clamp(vFace, 0.0, 1.0), rim3 = rim * rim * rim;
-    vec3 c = texture2D(tMap, vUv).rgb * (1.06 - 0.3 * rim3);
+    vec3 c = texture2D(tMap, vUv).rgb;
+    if (uGroundWorldOn > 0.5) { float land; vec3 g = groundFar(vUv, land); c = pow(mix(uSea, g, clamp(land, 0.0, 1.0)), vec3(1.0 / 2.2)); }
+    c *= 1.06 - 0.3 * rim3;
     gl_FragColor = vec4(mix(c, vec3(0.45, 0.68, 0.98), rim3 * 0.55), 1.0);
   }`;
 const GLOW_VERT = /* glsl */ `
@@ -174,7 +181,8 @@ export class GlobeView {
     this.heading = o.heading ?? 0;
 
     // Earth: 64 x 32 is round enough at this size (2 triangles a square: 4,000 in all).
-    const uniforms = { tMap: { value: null as THREE.Texture | null } };
+    const uniforms = { tMap: { value: null as THREE.Texture | null }, uSea: { value: WATER }, ...GROUND_WORLD_UNIFORMS };
+    void loadGroundWorld().then((ok) => { if (ok && !this.dead) this.kick(); });
     const sphere = new THREE.SphereGeometry(1, 64, 32), mat = new THREE.ShaderMaterial({ uniforms, vertexShader: EARTH_VERT, fragmentShader: EARTH_FRAG });
     this.scene.add(new THREE.Mesh(sphere, mat));
     if (o.tiles) this.world = new GlobeTiles(this.scene, o.tiles.low, o.tiles.post, () => this.kick(), Math.min(4, this.renderer.capabilities.getMaxAnisotropy()));

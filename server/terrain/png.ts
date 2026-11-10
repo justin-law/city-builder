@@ -70,13 +70,26 @@ export function encodePng({ width, height, rgb }: Rgb): Buffer {
   return Buffer.concat([Buffer.from(SIGNATURE), chunk('IHDR', ihdr), chunk('IDAT', zlib.deflateSync(raw)), chunk('IEND', Buffer.alloc(0))]);
 }
 
-/** An RGBA image as a PNG (each row filtered by its left neighbour, which suits smooth pictures). */
+/** An RGBA image as a PNG, each row filtered whichever way leaves the smallest numbers (the usual guess at what packs best). */
 export function encodePngRgba({ width, height, rgba }: { width: number; height: number; rgba: Uint8Array }): Buffer {
-  const stride = width * 4, raw = Buffer.alloc((stride + 1) * height);
+  const stride = width * 4, raw = Buffer.alloc((stride + 1) * height), trial = Buffer.alloc(stride);
   for (let r = 0; r < height; r++) {
-    const at = r * (stride + 1), row = rgba.subarray(r * stride, (r + 1) * stride);
-    raw[at] = 1;
-    for (let i = 0; i < stride; i++) raw[at + 1 + i] = (row[i] - (i >= 4 ? row[i - 4] : 0)) & 255;
+    const at = r * (stride + 1), row = rgba.subarray(r * stride, (r + 1) * stride), above = r ? rgba.subarray((r - 1) * stride, r * stride) : null;
+    let best = -1, bestSum = Infinity;
+    for (let f = 0; f <= 4; f++) {
+      let sum = 0;
+      for (let i = 0; i < stride; i++) {
+        const left = i >= 4 ? row[i - 4] : 0, up = above ? above[i] : 0, corner = above && i >= 4 ? above[i - 4] : 0;
+        let pred = 0;
+        if (f === 1) pred = left; else if (f === 2) pred = up; else if (f === 3) pred = (left + up) >> 1;
+        else if (f === 4) { const e = left + up - corner, da = Math.abs(e - left), db = Math.abs(e - up), dc = Math.abs(e - corner); pred = da <= db && da <= dc ? left : db <= dc ? up : corner; }
+        const v = (row[i] - pred) & 255;
+        trial[i] = v;
+        sum += v < 128 ? v : 256 - v;
+      }
+      if (sum < bestSum) { bestSum = sum; best = f; trial.copy(raw, at + 1); }
+    }
+    raw[at] = best;
   }
   const ihdr = Buffer.alloc(13);
   ihdr.writeUInt32BE(width, 0);

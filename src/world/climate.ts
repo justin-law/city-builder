@@ -44,9 +44,15 @@ const FLAVOURS: { lat: [number, number]; lon: [number, number]; flavour: number 
   { lat: [4, 14], lon: [-17, 9], flavour: 1 }, // West Africa
 ];
 export function flavourAt(p: LatLon): number {
-  for (const f of FLAVOURS) if (p.lat >= f.lat[0] && p.lat <= f.lat[1] && p.lon >= f.lon[0] && p.lon <= f.lon[1]) return f.flavour;
-  return 0;
+  let out = 0;
+  for (const f of FLAVOURS) {
+    // (fading in over FLAVOUR_EDGE degrees inside each box, so no box has an edge you can see)
+    const inside = Math.min(p.lat - f.lat[0], f.lat[1] - p.lat, p.lon - f.lon[0], f.lon[1] - p.lon);
+    if (inside > 0) out = Math.max(out, f.flavour * Math.min(1, inside / FLAVOUR_EDGE));
+  }
+  return out;
 }
+const FLAVOUR_EDGE = 3;
 
 export type Rgb = [number, number, number];
 /** A colour from its hex, as 0 to 1 (in the screen's colour, as uBase in render/toon.ts is). */

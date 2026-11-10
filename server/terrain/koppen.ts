@@ -13,6 +13,8 @@ import { fileSource, httpSource, openTiff, TileReader, type ByteSource, type Tif
 export const KOPPEN_ZIP = 'https://ndownloader.figshare.com/files/61012822';
 export const KOPPEN_ENTRY = '1991_2020/koppen_geiger_0p00833333.tif';
 const CACHED = 'koppen/koppen_1991_2020_1km.tif';
+/** The same map at 0.1 degree (217 kB), for the whole Earth at once (scripts/bake-ground-globe.mts). */
+export const KOPPEN_COARSE = { entry: '1991_2020/koppen_geiger_0p1.tif', cached: 'koppen/koppen_1991_2020_0p1.tif' };
 
 /** One file out of a zip archive by byte ranges: the directory at its end, then the entry. */
 export async function zipEntry(src: ByteSource, size: number, name: string): Promise<Uint8Array> {
@@ -57,9 +59,9 @@ export async function zipEntry(src: ByteSource, size: number, name: string): Pro
 
 /** The Köppen map in the cache, fetched first if it isn't there. Two asking at once share one download. */
 const fetching = new Map<string, Promise<string>>();
-export function koppenFile(cacheDir: string, fetcher: typeof fetch = fetch): Promise<string> {
-  const cache = new TerrainCache(cacheDir), file = path.join(cacheDir, CACHED);
-  if (cache.read(CACHED)) return Promise.resolve(file);
+export function koppenFile(cacheDir: string, fetcher: typeof fetch = fetch, which = { entry: KOPPEN_ENTRY, cached: CACHED }): Promise<string> {
+  const cache = new TerrainCache(cacheDir), file = path.join(cacheDir, which.cached);
+  if (cache.read(which.cached)) return Promise.resolve(file);
   let p = fetching.get(file);
   if (!p) {
     p = (async () => {
@@ -69,8 +71,8 @@ export function koppenFile(cacheDir: string, fetcher: typeof fetch = fetch): Pro
       await r.arrayBuffer();
       if (!r.ok || !size) throw new Error(`The Köppen archive can't be had (HTTP ${r.status}).`);
       // (the archive's signed address lasts seconds: each range is asked of the archive's own address, which sends it on)
-      const bytes = await zipEntry(httpSource(KOPPEN_ZIP, fetcher), size, KOPPEN_ENTRY);
-      cache.write(CACHED, bytes);
+      const bytes = await zipEntry(httpSource(KOPPEN_ZIP, fetcher), size, which.entry);
+      cache.write(which.cached, bytes);
       return file;
     })().finally(() => fetching.delete(file));
     fetching.set(file, p);

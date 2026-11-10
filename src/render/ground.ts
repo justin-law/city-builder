@@ -1,7 +1,9 @@
 import * as THREE from 'three';
 import { climateOf, grassColour } from '../world/climate';
 import { CLIMATE_PX, composeClimate, composeShares, decodeRgbaPng, LOCAL_PX, type CellGround, type GroundMessage } from '../world/groundMap';
-import { cellAt, cellId, cellsOver, sameWindow, type PlaneWindow } from '../world/plane';
+import { EARTH_RADIUS } from '../world/geo';
+import { cellAt, cellId, cellsOver, ROUND, sameWindow, type PlaneWindow } from '../world/plane';
+import { loadGroundWorld } from './groundWorld';
 import { GRASS_UNIFORMS } from './toon';
 
 /** Rows of the window's picture put together a frame. */
@@ -30,11 +32,17 @@ export class Ground {
     this.climate.minFilter = THREE.LinearFilter;
     GRASS_UNIFORMS.tGround.value = this.shares;
     GRASS_UNIFORMS.tGroundClimate.value = this.climate;
+    void loadGroundWorld().then((ok) => { if (ok) this.changed(); });
   }
 
   /** Each frame, on the plane: the window. */
   frame(w: PlaneWindow): void {
-    if (!this.window || !sameWindow(this.window, w) || this.window.k !== w.k) { this.window = w; this.due = true; }
+    if (!this.window || !sameWindow(this.window, w) || this.window.k !== w.k) {
+      this.window = w;
+      this.due = true;
+      // (where the whole Earth's ground is: the window's middle on the plane, as a share of the way round and in Earth radii)
+      GRASS_UNIFORMS.uGroundWorld.value.set(w.x / ROUND, w.y / EARTH_RADIUS, 1 / (w.k * ROUND), 1 / (w.k * EARTH_RADIUS));
+    }
     for (const c of cellsOver(w)) this.ask(cellId(c));
     const mid = cellId(cellAt({ x: w.x, y: w.y }));
     if (mid !== this.tinted) {

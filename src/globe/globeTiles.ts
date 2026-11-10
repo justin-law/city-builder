@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import { COVER_GLSL, coverUniforms, IN_REAL_GLSL, newRealBoxes, realBoxesIn } from '../lowres/colours';
 import { furthestFirst, MAX_TEXTURES, MOST_IN_VIEW, tilesAt, TILE_PX, type LowRes } from '../lowres/lowRes';
-import { GRASS_MEAN, LOOK, MUTE_GLSL } from '../render/toon';
+import { loadGroundWorld } from '../render/groundWorld';
+import { GRASS_MEAN, GROUND_WORLD_GLSL, GROUND_WORLD_UNIFORMS, LOOK, MUTE_GLSL } from '../render/toon';
 import { FOV } from './globeView';
 import { fromSphere, toSphere, type Vec3 } from './globeMath';
 import { FLAT_GLSL, FLAT_UNIFORMS } from './globeFlat';
@@ -43,14 +44,18 @@ const FRAG = /* glsl */ `
   ${GRADE_GLSL}
   ${COVER_GLSL}
   ${IN_REAL_GLSL}
+  ${GROUND_WORLD_GLSL}
   varying vec2 vUv; varying vec2 vEarth; varying float vFace;
   void main() {
     vec3 t = texture2D(tMap, vUv).rgb;
     if (inReal(vUv)) t.r = 0.0;
     vec4 cover = coverOf(t);
-    vec3 land = mix(uGrass, cover.rgb * uToneTop, cover.a);
-    // (from high up, the lie of the land from the picture of the Earth: none of it by the time this is the map)
-    if (uRelief > 0.0) land = mix(land, pow(texture2D(tEarth, vEarth).rgb, vec3(2.2)) * uToneTop, uRelief);
+    // (the Earth's own ground, as the map draws it from far off (render/toon.ts GRASS_GLSL); the tiles' woods only a touch over it, as the ground has its own)
+    float landShare;
+    vec3 ground = uGroundWorldOn > 0.5 ? groundFar(vEarth, landShare) * uToneTop : uGrass;
+    vec3 land = mix(ground, cover.rgb * uToneTop, cover.a * (1.0 - 0.6 * uGroundWorldOn));
+    // (from high up, the lie of the land from the picture of the Earth, if the Earth's ground hasn't come: none of it by the time this is the map)
+    if (uRelief > 0.0 && uGroundWorldOn < 0.5) land = mix(land, pow(texture2D(tEarth, vEarth).rgb, vec3(2.2)) * uToneTop, uRelief);
     vec3 c = graded(mute(mix(land, uWater * uToneTop, t.r)));
     float rim = 1.0 - clamp(vFace, 0.0, 1.0), rim3 = rim * rim * rim;
     gl_FragColor = vec4(mix(c * (1.0 - 0.3 * rim3), vec3(0.45, 0.68, 0.98), rim3 * 0.55), 1.0);
@@ -97,8 +102,9 @@ export class GlobeTiles {
     this.shared = {
       ...coverUniforms(), uToneTop: LOOK.uToneTop, uMute: LOOK.uMute,
       uGrass: { value: GRASS_MEAN().multiply(LOOK.uToneTop.value) }, ...GRADE_UNIFORMS(post),
-      uRes: { value: new THREE.Vector2(1, 1) }, uRelief: { value: 0 }, tEarth: { value: null }, ...FLAT_UNIFORMS,
+      uRes: { value: new THREE.Vector2(1, 1) }, uRelief: { value: 0 }, tEarth: { value: null }, ...FLAT_UNIFORMS, ...GROUND_WORLD_UNIFORMS,
     };
+    void loadGroundWorld().then((ok) => { if (ok) this.kick(); });
   }
 
   /** Boxes of the plane with a real cell's picture in them: the tiles' own water keeps out. */

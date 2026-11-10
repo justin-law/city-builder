@@ -79,3 +79,32 @@ ground/<cell>_v<version>.json               a cell's ground, as sent
 
 Made again from the cached tiles: about 0.5 s. A window overlaps up to four cells, so a browser fetches 0.4 to 1.6 MB of ground when it
 arrives somewhere new. Putting the window's textures together: about 40 ms on a desktop, in slices of a quarter.
+
+## The whole Earth (the globe, and the map past the window)
+
+`scripts/bake-ground-globe.mts` bakes one map of the whole Earth into `src/globe/` (about 20 s, everything it fetches kept in the cache):
+
+| File | What | Size |
+|---|---|---|
+| `ground-cover-4096.png`, `ground-cover-2048.png` | The same four shares, latitude-longitude, row 0 north. Their sum is how much of a texel is land, so the sea is 0. Softened over 3 x 3 texels and kept in steps of 1/32, which halves the file | 1.8 MB, 553 kB |
+| `ground-climate.png` | Dryness, warmth and flavour (RGB), 1024 x 512, spread a few texels out to sea; alpha is for the seasons | 142 kB |
+
+The land cover is NASA's MODIS land cover (MCD12Q1, IGBP classes, 2024), read from NASA GIBS
+(`MODIS_Combined_L3_IGBP_Land_Cover_Type_Annual`, zoom 4 of the EPSG:4326 grid, 200 tiles of 512 px, 0.035 degree), whose colour map turns
+each pixel back into its class (`server/terrain/gibs.ts`). IGBP's classes fold into the shares like WorldCover's (`igbpShares`); open
+shrubland and savannas are mixtures. The climate is the 0.1 degree Köppen map from the same archive as the 1 km one.
+
+GIBS needs no login ("Fees: none, AccessConstraints: none" in its capabilities). NASA's data is free and open; NASA asks for this
+acknowledgement: "We acknowledge the use of imagery provided by services from NASA's Global Imagery Browse Services (GIBS), part of NASA's
+Earth Science Data and Information System (ESDIS)." (NASA NEO, which the plan named, was shut down in September 2026.)
+
+- **In the browser** (`src/render/groundWorld.ts`): loaded once, as ImageBitmaps with no premultiplying, 4096 wide on a big screen and 2048
+  on a phone. The same textures serve the map and the globe (`GROUND_WORLD_UNIFORMS`, `GROUND_WORLD_GLSL` in `render/toon.ts`).
+- **The map** reads it past the window, before a cell's ground comes, and from far off: the window's own ground fades out over its edge
+  and as the map zooms out from 20 km to 60 km half height (`uGroundFar`), so by the time the globe takes over (75 km) the map shows exactly
+  what the globe does. No colour jump at the handover (checked at Phoenix: the last map frame and the first globe frame match).
+- **The globe**: its tiles colour land with `groundFar()` in place of the old flat grass and the Earth picture's relief; the tiles' own
+  woods lie on it at 40%, since the ground has its own. The sphere under them does the same, with the sea. `earth-*.jpg` stay as the
+  fallback if the ground can't be loaded.
+
+To bake again (new year of land cover, new palette sums don't need it): `node --import tsx scripts/bake-ground-globe.mts [--year 2024]`.

@@ -190,3 +190,30 @@ describe('ground: what it is made of', () => {
     void unmerc; void FILL;
   });
 });
+
+describe('ground: the whole Earth', () => {
+  it('folds MODIS land cover the same way, the sea as nothing and coasts in between', async () => {
+    const { igbpShares, foldIgbp, climateGrid } = await import('../server/terrain/groundGlobe');
+    expect(igbpShares(1)).toEqual([0, 0, 1, 0]);
+    expect(igbpShares(16)).toEqual([1, 0, 0, 0]);
+    expect(igbpShares(15)).toEqual([0, 0, 0, 1]);
+    expect(igbpShares(13)).toBeNull();
+    // 8 x 4 of the Earth: west half grassland, east half water; the east-most column of the west half barren.
+    const values = Float32Array.from({ length: 32 }, (_, i) => (i % 8 < 3 ? 10 : i % 8 === 3 ? 16 : 17));
+    const out = foldIgbp({ width: 8, height: 4, values }, 8, 4, 2);
+    const at = (i: number, j: number) => Array.from(out.subarray((j * 8 + i) * 4, (j * 8 + i) * 4 + 4));
+    expect(at(6, 1)).toEqual([0, 0, 0, 0]);
+    expect(at(0, 1)[1]).toBeGreaterThan(200);
+    expect(at(3, 1)[0]).toBeGreaterThan(80); // (barren, softened by its neighbours)
+    const cl = climateGrid((lat) => (lat > 0 ? 4 : 0), 8, 4, 2, 2);
+    expect(cl[(0 * 8 + 0) * 4]).toBe(255); // (a hot desert: dry)
+    expect(cl[(3 * 8 + 0) * 4]).toBeGreaterThan(200); // (the sea takes the land's climate nearby)
+  });
+  it('reads GIBS colour maps back as values', async () => {
+    const { parseColormap } = await import('../server/terrain/gibs');
+    const m = parseColormap('<ColorMap><ColorMapEntry rgb="0,0,0" transparent="true" value="[-1]"/><ColorMapEntry rgb="1,2,3" transparent="false" value="[0.5,0.7)" label="x"/><ColorMapEntry rgb="9,9,9" transparent="false" label="Barren" /></ColorMap>');
+    expect(m.get(0)).toBeUndefined();
+    expect(m.get((1 << 16) | (2 << 8) | 3)).toBeCloseTo(0.6);
+    expect(m.get((9 << 16) | (9 << 8) | 9)).toBe(3);
+  });
+});
