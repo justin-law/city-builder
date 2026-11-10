@@ -591,10 +591,12 @@ export function createWorldHost(o: HostOptions) {
     if (ms > SLOW_TICK_MS && t0 - slowLogged > 60_000) {
       slowLogged = t0;
       const m = process.memoryUsage();
-      console.warn(`Slow tick: ${Math.round(ms)} ms (simulation step ${Math.round(sim.lastStepMs)} ms, last rebuild ${Math.round(syncTime.simMs)} ms), ${clients.size} online, ${sim.n} vehicles, ${world.buildings.size} buildings, heap ${Math.round(m.heapUsed / 1e6)} MB`);
+      console.warn(`Slow tick: ${Math.round(ms)} ms (simulation step ${Math.round(sim.lastStepMs)} ms, last rebuild ${Math.round(syncTime.simMs)} ms; this second's growth ${Math.round(secondTime.pulse)} ms, books ${Math.round(secondTime.books)} ms), ${clients.size} online, ${sim.n} vehicles, ${world.buildings.size} buildings, heap ${Math.round(m.heapUsed / 1e6)} MB`);
     }
   }
   let slowLogged = -Infinity;
+  /** What the once-a-second part of the last tick that had one took (for the slow-tick line). */
+  let secondTime = { pulse: 0, books: 0 };
   /**
    * Rebuilding the simulation after an edit costs tens of milliseconds on a busy New York map (see TrafficSim.rebuildDrivers),
    * and more where an edit breaks many routes. So edits are gathered up: after a rebuild that took
@@ -661,8 +663,9 @@ export function createWorldHost(o: HostOptions) {
     tickTime.sendMs = tickTime.sendMs * 0.95 + (performance.now() - t1) * 0.05;
     if (ticks++ % 10) return;
     // Once a second: the books, and the numbers for everyone's top bar.
-    const stats = sim.stats();
+    const s0 = performance.now(), stats = sim.stats();
     pulse();
+    const s1 = performance.now();
     world.economy.update(stats, sim.visits, Int32Array.from(sim.buildings, (b) => b.id), occupancies(sim), world.net, world.buildings, world.version);
     // Everyone's books: taxes in, upkeep out (for fifteen minutes after a mayor leaves, then they freeze).
     const now = Date.now(), lineIds = sim.lineIds();
@@ -670,6 +673,7 @@ export function createWorldHost(o: HostOptions) {
       treasury.step(sim.gameTime - booksAt.clock, (now - booksAt.real) / 1000, online(), sim.buildings.map((b, k) => [b.id, sim.visits[k]] as [number, number]), lineIds.map((id, k) => [id, sim.lineRides[k]] as [number, number]));
     }
     booksAt = { clock: sim.gameTime, real: now };
+    secondTime = { pulse: s1 - s0, books: performance.now() - s1 };
     if (clients.size && ticks % 300 === 151 && !SHARED) refreshGoals(); // (every 30 s, off the beat of the other periodic messages)
     const lights = [...signalLights(sim, headRefs)];
     // Every three seconds: how the roads are flowing (the traffic view, and the road inspector).
@@ -1284,6 +1288,16 @@ export function createWorldHost(o: HostOptions) {
 
   return {
     connect, message, disconnect, upgraded, prepare, commit, abort, undoEdit, reconcile, adopt: (p: CellPieces) => { const n = adoptPieces(world, p); if (n) { world.commit(); save(); } return n; }, save: saveNow, saveFile: admin.saveFile, state: admin.state, act: admin.act, debug: debugReport,
+    /**
+     * The first rebuild of the simulation, and its first step, before anyone is let in (shardWorker.ts, before it says it is
+     * ready): on New York they take four or five seconds, which in the first tick froze everyone who had just joined.
+     */
+    warm(): number {
+      const t0 = performance.now();
+      if (changed) { sync(); syncTime.ms = performance.now() - t0; syncTime.count++; syncAt = performance.now(); }
+      sim.step(SIM_DT);
+      return performance.now() - t0;
+    },
     /** The map this world is on (a saved world's own). */
     map: () => currentMap(),
     /** The players this world has ever known (a browser player from before accounts can be taken over by an account). */

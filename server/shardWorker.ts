@@ -148,4 +148,7 @@ if (fs.existsSync(waiting)) {
   fs.rmSync(path.dirname(waiting), { recursive: true, force: true });
 }
 
+// (the first rebuild here, while the city is still loading: see WorldHost.warm)
+const warmMs = host.warm();
+console.log(`Simulation ready in ${Math.round(warmMs)} ms`);
 post({ t: 'ready', map: host.map(), players: host.players() });

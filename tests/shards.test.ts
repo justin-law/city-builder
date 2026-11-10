@@ -92,6 +92,15 @@ describe('the shard host', () => {
     fs.rmSync(dir, { recursive: true, force: true });
   }, 30000);
 
+  it("builds every city's simulation before anyone is let in", async () => {
+    // (WorldHost.warm: the first rebuild in a tick froze everyone who had just joined, for seconds on New York)
+    for (const id of ['aville', 'bburg']) {
+      const h = await front.shards.get(id)!.call<{ players: number; syncs: number }>('health');
+      expect(h.players).toBe(0);
+      expect(h.syncs).toBeGreaterThanOrEqual(1);
+    }
+  });
+
   it('GET /api/cities lists the cities in the registry', async () => {
     const r = await fetch(`${api}/api/cities`);
     expect(r.headers.get('access-control-allow-origin')).toBe('*');

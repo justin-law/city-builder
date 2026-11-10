@@ -67,6 +67,17 @@ interface Goal {
 /** Where a bus on the road was, kept across a rebuild of the world (see TrafficSim.driveOn). */
 type BusDrive = { piece: number; s: number; v: number; route: Int32Array | null; ri: number; destLane: number; destS: number; want: number; dwell: number };
 
+/**
+ * Fresh routes worked out in one rebuild for cars whose route an edit broke (see carryOver); past the limit, a car arrives
+ * where it was going. Each is a search of the network, most of a millisecond on New York: an edit to a busy road there broke
+ * a thousand routes or more, and finding them all again held the server's tick for a second. So where players say what they
+ * are looking at (the server), the cars near them get a hundred and fifty, the cars nobody can see fifty (the rest mostly arrive,
+ * unseen), and none once `ms` have gone: a search that finds no way (the edit cut a road) goes through the whole network, and
+ * a few hundred of those took a second. That limit goes by the clock, so it is only for the server; where nobody has said (a
+ * game on one machine, the tests and playtests, which must come out the same each time) there is the one limit, as there always was.
+ */
+export const CARRY_ROUTES = { all: 3000, seen: 150, unseen: 50, ms: 120 };
+
 export class TrafficSim {
   g!: LaneGraph;
   buildings: SimBuilding[] = [];
@@ -413,7 +424,11 @@ export class TrafficSim {
     const edges = (w.outside ?? []).filter((o) => o.mode === 'rail');
     const rail = this.lines.filter((l) => l.metro).map((l) => ({ stops: l.stops, length: l.length, outside: l.stops.some((s) => edges.some((o) => Math.hypot(o.x - s.x, o.y - s.y) < EDGE_REACH)) }));
     this.supply.reset(w.buildings, (b) => this.bLane[b] >= 0, rail, this.gameTime);
-    this.carryBudget = 3000; // fresh routes for cars whose old route broke
+    // (fresh routes for cars whose old route broke: see CARRY_ROUTES)
+    const looked = this.unseen.active && this.oldG !== null && this.unseen.near.length === this.oldG.pieces.length;
+    this.carryBudget = looked ? CARRY_ROUTES.unseen : CARRY_ROUTES.all;
+    this.carrySeen = looked ? CARRY_ROUTES.seen : 0;
+    this.carryUntil = looked ? performance.now() + CARRY_ROUTES.ms : Infinity;
     this.rebuildDrivers(prev, m, linesSame, oldSpace0);
     this.supply.recount(this.jobs);
     this.visits = new Int32Array(B);
@@ -540,7 +555,7 @@ export class TrafficSim {
       for (let k = 0; k < route.length; k++) route[k] = k < ri ? -1 : em[route[k]];
       this.ri[i] = ri;
     } else {
-      if (this.carryBudget-- <= 0) return false;
+      if (!this.mayCarry(this.piece[i])) return false;
       if (P.kind === 1) { np = P.to; P = this.g.pieces[np]; ns = 0; }
       const r = this.findRoute([{ lane: np, s: ns, penalty: 0 }], goals, i);
       if (!r) return false;
@@ -887,6 +902,16 @@ export class TrafficSim {
   private oldG: LaneGraph | null = null;
   private carried: number[] = [];
   private carryBudget = 0;
+  /** Of the fresh routes, those left for cars near a player (see CARRY_ROUTES). */
+  private carrySeen = 0;
+  /** When the fresh routes stop, whatever is left of the limits (the server only: see CARRY_ROUTES). */
+  private carryUntil = Infinity;
+  /** May a car on this piece of the old roads have a fresh route now (or, past the limit, arrive)? */
+  private mayCarry(oldPiece: number): boolean {
+    if (performance.now() > this.carryUntil) return false;
+    if (this.carrySeen > 0 && this.unseen.near[oldPiece]) { this.carrySeen--; return true; }
+    return this.carryBudget-- > 0;
+  }
   private segTypes = new Map<number, string>();
   /** What the routes were when the lines were last made from them (see setWorld). */
   private routeKey = '';

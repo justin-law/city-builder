@@ -6,6 +6,8 @@
  *
  *   node --import tsx scripts/playtest/determinism.mts [game hours]
  */
+// (the maps first: reached through plots.ts instead, maps.ts runs before plots.ts has its shared roads, and fails)
+import '../../src/world/maps';
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
