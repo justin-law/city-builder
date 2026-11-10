@@ -39,8 +39,8 @@ const FRAG = /* glsl */ `
     if (inReal(vec2(vUv.x, 1.0 - vUv.y))) t.r = 0.0;
     vec4 cover = coverOf(t);
     // (its land is the grass itself: the tiles lie one on another, finer on coarser, and the coarser mustn't show through)
-    // (the ground has its own woods now: the tiles' only a touch over them)
-    vec3 land = mix(grassAt(vW), cover.rgb, cover.a * (1.0 - 0.6 * uGroundWorldOn));
+    // (once the Earth's ground is in, it is the land's colour at every zoom: the tiles' own woods and sand would change it as they come)
+    vec3 land = mix(grassAt(vW), cover.rgb, cover.a * (1.0 - uGroundWorldOn));
     gl_FragColor = vec4(mute(mix(land, uWater, t.r) * uToneTop), 1.0);
   }`;
 

@@ -299,3 +299,23 @@ describe('ground: the wild woods', () => {
     expect(sharesAtPlane(get, nyc.x + PLANE * 2, nyc.y)).toBeNull(); // (a cell whose ground hasn't come)
   });
 });
+
+describe('ground: one colour at every zoom', () => {
+  it('draws the map and the globe with the same colour sum', async () => {
+    const { GRASS_GLSL, GROUND_WORLD_GLSL } = await import('../src/render/toon');
+    const calls = (s: string, f: string) => s.split(`${f}(`).length - 1;
+    // The map's grass: the Earth's ground through groundAtLL, and no other way to a colour (no texture of its own, no palette sums of its own).
+    const grass = GRASS_GLSL.slice(GRASS_GLSL.indexOf('vec3 grassAt('));
+    expect(calls(grass, 'groundAtLL')).toBe(1);
+    for (const other of ['texture2D', 'groundGrass', 'groundTrees', 'groundBare', 'worldShares']) expect(grass).not.toContain(`${other}(`);
+    // The globe's: groundFar is groundAtLL, from far off.
+    const far = GROUND_WORLD_GLSL.slice(GROUND_WORLD_GLSL.indexOf('vec3 groundFar('));
+    expect(far).toContain('groundAtLL(ll, GRASS_FALLBACK, GRASS_MOTTLE_MEAN, 0.0');
+    // Close-up mottling is a wobble round the average the globe uses, which is what it comes to from far off.
+    expect(grass).toContain('GRASS_MOTTLE_MEAN + (');
+  });
+  it('keeps the map\'s and the globe\'s tiles from laying their own woods and sand over the Earth\'s ground', () => {
+    for (const f of ['src/lowres/baseMap.ts', 'src/globe/globeTiles.ts']) expect(fs.readFileSync(path.join(__dirname, '..', f), 'utf8')).toContain('cover.a * (1.0 - uGroundWorldOn)');
+    expect(fs.readFileSync(path.join(__dirname, '..', 'src/globe/globeTiles.ts'), 'utf8')).toContain('groundFar(vEarth');
+  });
+});

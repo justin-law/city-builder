@@ -179,3 +179,24 @@ globe, 30 km and build zoom; November, July (`-7-`) and January (`-1-`)).
 - **Snow**: it shows as much as its share, so it fades over the kilometres its share does, with only gentle drifts close up; the land under
   it is the rest of the shares as a whole (it was darkened as the snow's share grew, which drew dark rims round every snowfield). The
   season atlas is softened over about 3 degrees. Cold desert is a muted grey-tan (`#aaa293`), as the Tibetan plateau looks from above.
+
+## Version 3: the same colour at every zoom (2026-11-10)
+
+Justin: "I don't think the terrain color matches at every zoom level." Measured with a zoom walk (`data/scratch/shots/zoomcolour.cjs` in the
+worktree: for eight spots it steps from 60 m through build zoom, 2, 5, 10, 20, 40 and 75 km onto the globe, and takes the median colour of a
+60 px patch at the middle of the screen). Strips of the sampled colours and the numbers: `data/terrain-out/screens/land-colour/v3/`
+(`before-*`, `after-*`, `*-report.json`).
+
+The differences came from:
+- **Two maps of the land.** Round the window the colour came from WorldCover (made per cell), and from 8 to 40 km it faded over to the whole
+  Earth's MODIS map, which sees forest and fields differently: Paris drifted 8.4 (CIE76 delta E) from the street to the globe, New York 5.
+  Now the whole Earth's map is the land's colour at every zoom (`groundAtLL` in `GROUND_WORLD_GLSL`, the one sum the map's grass and the globe's
+  tiles both call). A cell's own ground still decides where the wild trees stand and the snow share near by.
+- **The tiles' own woods and sand**, laid over the ground once the low-resolution tiles had loaded (the Sahara brightened at 2 km): off.
+- **Close-up detail that didn't average out**: the grass's mottling and the snow's drifts are now wobbles round the far-off colour, and the
+  mottling is a little fainter.
+
+After: between neighbouring steps at most 2.6 at every spot from the street to 75 km and the handover, the same colour (to within 1) from 2 km
+to the globe; street to globe 1.2 to 5.7. The street-level samples cover about 12 m, one patch of the grass's mottling or one dune, so they
+differ a little by design. Further out on the globe (0.6 Earth radii up) the patch spans hundreds of km and takes in what is round the spot:
+Helsinki's takes in the Baltic.

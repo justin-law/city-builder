@@ -210,6 +210,7 @@ export const GROUND_WORLD_GLSL = /* glsl */ `
   }
   ${GROUND_PALETTE_GLSL}
   const vec3 GRASS_MOTTLE_MEAN = vec3(${GRASS_MOTTLE_MEAN.toArray().map((x) => x.toFixed(5)).join(', ')});
+  const vec3 GRASS_FALLBACK = vec3(${GRASS_BASE.toArray().map((x) => x.toFixed(5)).join(', ')}) + GRASS_MOTTLE_MEAN;
   vec3 groundColour(vec4 s, vec4 cl, vec3 mottle, float near, float n, vec2 p) {
     // One colour for the area, from its climate and the kind of land that covers it (shares smoothed over kilometres): grass in the
     // climate's colour, a little darker where woods cover much of it, sand only where it is dry, and snow.
@@ -222,7 +223,7 @@ export const GROUND_WORLD_GLSL = /* glsl */ `
     // (the land under the snow is the rest of the shares, as a whole: not darkened as the snow's share grows, which drew dark rims round it)
     vec3 g = (grass * (s.g + s.r - bareShare) + bare * bareShare + mix(grass, groundTrees(cl.rg, cl.a) + mottle, 0.45) * s.b) / max(1.0 - s.a, 1e-3);
     // (snow as much as there is, so it fades into the land round it over the kilometres its share does; close up, a little broken into drifts)
-    float drift = mix(s.a, smoothstep(0.2, 0.8, s.a + (n - 0.5) * 0.3), 0.5 * near);
+    float drift = clamp(s.a + (n - 0.5) * 0.2 * near * s.a * (1.0 - s.a) * 4.0, 0.0, 1.0);
     return mix(g, GROUND_SNOW, drift * (1.0 - 0.3 * s.b));
   }
   vec3 groundLinear(vec3 c) { return pow(max(c, vec3(0.0)), vec3(2.2)) / vec3(1.0, 0.99, 0.95); }
@@ -243,78 +244,54 @@ export const GROUND_WORLD_GLSL = /* glsl */ `
     float moved = (s.r + s.g) * bs.y + s.b * bs.y * 0.7;
     s.r *= 1.0 - bs.y; s.g *= 1.0 - bs.y; s.b *= 1.0 - bs.y * 0.7; s.a += moved;
   }
+  /**
+   * THE ground colour at a latitude and longitude (0 to 1, north 1), the one sum every zoom draws it with: the map from the street to 75 km
+   * (GRASS_GLSL) and the globe's tiles and sphere (groundFar). In the screen's colour; fallback where the Earth's ground isn't known or it is
+   * all water, blended in over thin coasts. mottle, near, n and p only add close-up wobble that averages out to nothing.
+   */
+  vec3 groundAtLL(vec2 ll, vec3 fallback, vec3 mottle, float near, float n, vec2 p) {
+    if (uGroundWorldOn < 0.5) return fallback;
+    vec4 s = worldShares(ll);
+    float land = s.r + s.g + s.b + s.a;
+    if (land <= 0.02) return fallback;
+    vec4 sn = s / land, cl = worldClimate(ll);
+    worldSeason(ll, sn, cl);
+    return mix(fallback, groundColour(sn, cl, mottle, near, n, p), smoothstep(0.02, 0.3, land));
+  }
   /** The whole Earth's ground from far off, in linear colour before the light; and in land, how much of it is land. */
   vec3 groundFar(vec2 ll, out float land) {
     vec4 s = worldShares(ll);
     land = s.r + s.g + s.b + s.a;
-    // (where MODIS has water and the tiles have land, as round the shrunken Aral Sea: grass, not nothing, which would be black)
-    vec4 sn = land > 0.01 ? s / land : vec4(0.0, 1.0, 0.0, 0.0), cl = worldClimate(ll);
-    worldSeason(ll, sn, cl);
-    return groundLinear(groundColour(sn, cl, GRASS_MOTTLE_MEAN, 0.0, 0.5, vec2(0.0)));
+    // (where MODIS has water and the tiles have land, as round the shrunken Aral Sea: the grass the map has there too, not black)
+    return groundLinear(groundAtLL(ll, GRASS_FALLBACK, GRASS_MOTTLE_MEAN, 0.0, 0.5, vec2(0.0)));
   }`;
 /**
- * The grass's own uniforms, the same wherever it is drawn. `uFlat`: how far off it is seen from (View). The rest are the ground's colour from
- * where it is on Earth (render/ground.ts): what it is made of round the window (`tGround`, in `uGroundBox`) and the climate there; past that,
- * the whole Earth's (GROUND_WORLD_UNIFORMS, placed by `uGroundWorld`); or the grass tinted by the climate (`uBase`) where neither is known.
- * `uGroundFar` goes from 0 to 1 as the map zooms out to where the globe takes over: the window's own ground gives way to the whole Earth's,
- * which is what the globe draws.
+ * The grass's own uniforms, the same wherever it is drawn. `uFlat`: how far off it is seen from (View). Its colour is the whole Earth's ground
+ * (GROUND_WORLD_UNIFORMS, placed by `uGroundWorld`), the same at every zoom as the globe's; or, until that has loaded or where it has no land, the
+ * grass tinted by the climate (`uBase`, render/ground.ts).
  */
 export const GRASS_UNIFORMS = {
   uBase: { value: GRASS_BASE }, uFlat: { value: 0 },
-  tGround: { value: null as THREE.Texture | null }, tGroundClimate: { value: null as THREE.Texture | null },
-  /** The ground's box in the window's metres (y north): its south-west corner, and 1 / its width and height. */
-  uGroundBox: { value: new THREE.Vector4(0, 0, 0, 0) },
-  uGroundOn: { value: 0 },
   /** The window's middle on the plane, as a share of the way round (x) and in Earth radii (y); and a window metre in each. */
   uGroundWorld: { value: new THREE.Vector4(0, 0, 0, 0) },
-  uGroundFar: { value: 0 },
   ...GROUND_WORLD_UNIFORMS,
 };
 /** GLSL: the ground at a point (x east, y south: three.js's x and z), in linear colour before the light. */
 export const GRASS_GLSL = /* glsl */ `
   uniform vec3 uBase;
-  uniform float uFlat, uGroundOn, uGroundFar;
-  uniform sampler2D tGround, tGroundClimate;
-  uniform vec4 uGroundBox, uGroundWorld;
+  uniform float uFlat;
+  uniform vec4 uGroundWorld;
   ${GROUND_WORLD_GLSL}
   vec3 grassAt(vec2 w) {
     float n = vnoise(w / 230.0) * 0.7 + vnoise(w / 70.0 + 13.0) * 0.3;
     vec3 warm = vec3(0.06, 0.02, -0.02), cool = vec3(-0.04, -0.03, -0.01);
-    // (from far off the mottling is smaller than a pixel: its average, or it would come out as speckle)
-    vec3 mottle = mix(warm, cool, mix(smoothstep(0.25, 0.8, n), float(${GRASS_MOTTLE_K}), uFlat)) * 0.8;
-    vec3 c = uBase + mottle;
-    if (uGroundOn > 0.5 || uGroundWorldOn > 0.5) {
-      vec2 p = vec2(w.x, -w.y), near = vec2(1.0 - uFlat), q = p;
-      vec4 s = vec4(0.0), cl = vec4(0.0);
-      float have = 0.0;
-      // Round the window: what it is made of, smoothed over a few kilometres, fading out at its edges and as the globe draws near.
-      vec2 uv = (q - uGroundBox.xy) * uGroundBox.zw;
-      if (uGroundOn > 0.5 && uv.x > 0.0 && uv.y > 0.0 && uv.x < 1.0 && uv.y < 1.0) {
-        vec4 sl = texture2D(tGround, uv);
-        float sum = sl.r + sl.g + sl.b + sl.a, edge = min(min(uv.x, 1.0 - uv.x), min(uv.y, 1.0 - uv.y));
-        if (sum > 0.02) {
-          s = sl / sum;
-          cl = texture2D(tGroundClimate, uv);
-          have = smoothstep(0.02, 0.6, sum) * smoothstep(0.0, 0.2, edge) * (1.0 - uGroundFar);
-        }
-      }
-      // Past it, before it comes, and from far off: the whole Earth's.
-      if (have < 0.999 && uGroundWorldOn > 0.5) {
-        float my = uGroundWorld.y + q.y * uGroundWorld.w;
-        vec2 ll = vec2(fract(uGroundWorld.x + q.x * uGroundWorld.z + 0.5), (2.0 * atan(exp(my)) - 1.5707963) / 3.1415927 + 0.5);
-        vec4 sw = worldShares(ll);
-        float land = sw.r + sw.g + sw.b + sw.a;
-        if (land > 0.02) {
-          vec4 sn = sw / land, cw = worldClimate(ll);
-          worldSeason(ll, sn, cw);
-          s = mix(sn, s, have);
-          cl = mix(cw, cl, have);
-          have = max(have, smoothstep(0.02, 0.3, land));
-        }
-      }
-      if (have > 0.0) c = mix(c, groundColour(s, cl, mottle, near.x, n, p), have);
-    }
-    return groundLinear(c);
+    // (close up the grass is mottled warmer and cooler in patches round its average, which is all there is from far off: the same colour at
+    // every zoom, as the globe draws it)
+    vec3 mottle = GRASS_MOTTLE_MEAN + (mix(warm, cool, smoothstep(0.25, 0.8, n)) - mix(warm, cool, float(${GRASS_MOTTLE_K}))) * 0.45 * (1.0 - uFlat);
+    vec2 p = vec2(w.x, -w.y);
+    float my = uGroundWorld.y + p.y * uGroundWorld.w;
+    vec2 ll = vec2(fract(uGroundWorld.x + p.x * uGroundWorld.z + 0.5), (2.0 * atan(exp(my)) - 1.5707963) / 3.1415927 + 0.5);
+    return groundLinear(groundAtLL(ll, uBase + mottle, mottle, 1.0 - uFlat, n, p));
   }`;
 /** The grass's colour on average, in linear colour before the light: what the globe draws for it where the Earth's ground isn't known. */
 export const GRASS_MEAN = (): THREE.Vector3 => {

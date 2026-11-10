@@ -50,10 +50,10 @@ const FRAG = /* glsl */ `
     vec3 t = texture2D(tMap, vUv).rgb;
     if (inReal(vUv)) t.r = 0.0;
     vec4 cover = coverOf(t);
-    // (the Earth's own ground, as the map draws it from far off (render/toon.ts GRASS_GLSL); the tiles' woods only a touch over it, as the ground has its own)
+    // (the Earth's own ground, as the map draws it at every zoom (render/toon.ts groundAtLL); not the tiles' woods and sand over it, or it would change as they come)
     float landShare;
     vec3 ground = uGroundWorldOn > 0.5 ? groundFar(vEarth, landShare) * uToneTop : uGrass;
-    vec3 land = mix(ground, cover.rgb * uToneTop, cover.a * (1.0 - 0.6 * uGroundWorldOn));
+    vec3 land = mix(ground, cover.rgb * uToneTop, cover.a * (1.0 - uGroundWorldOn));
     // (from high up, the lie of the land from the picture of the Earth, if the Earth's ground hasn't come: none of it by the time this is the map)
     if (uRelief > 0.0 && uGroundWorldOn < 0.5) land = mix(land, pow(texture2D(tEarth, vEarth).rgb, vec3(2.2)) * uToneTop, uRelief);
     vec3 c = graded(mute(mix(land, uWater * uToneTop, t.r)));
