@@ -220,7 +220,7 @@ export class View {
     if (this.street) { this.updateEye(aspect); return; }
     GRASS_UNIFORMS.uFlat.value = THREE.MathUtils.smoothstep((this.zoom * 2) / h, 3, 12);
     // (zooming out to where the globe takes over, the window's own ground gives way to the whole Earth's, which the globe draws too)
-    GRASS_UNIFORMS.uGroundFar.value = THREE.MathUtils.smoothstep(this.zoom, 20000, 60000);
+    GRASS_UNIFORMS.uGroundFar.value = THREE.MathUtils.smoothstep(this.zoom, 8000, 40000);
     if (this.unbounded) {
       const across = this.zoom * Math.max(1, aspect) * 6 + 20000;
       this.farGround.position.x = this.target.x;

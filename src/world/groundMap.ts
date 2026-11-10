@@ -116,13 +116,18 @@ export function monthFor(mode: SeasonMode, now: number, lat: number): number {
 }
 
 const smooth01 = (a: number, b: number, x: number) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+/** How far temperate woods have turned in a month (0 to 1): October in the north, April in the south, and a little either side. */
+export function autumnTurn(month: number, lat: number): number {
+  const after = (month - (lat >= 0 ? 9 : 3) + 12) % 12;
+  return after === 0 ? 1 : after === 1 ? 0.5 : after === 11 ? 0.25 : 0;
+}
+
 /**
  * A square's climate in a month: the grass drier as the plants brown (a dry season, a winter), temperate woods turning in October (April in the
  * south) and a little either side, and the snow. `brown` and `snow` are the month's (CellSeason), 0 to 1.
  */
 export function seasonal(c: { dryness: number; warmth: number }, brown: number, snow: number, month: number, lat: number): { dryness: number; autumn: number; snow: number } {
-  const peak = lat >= 0 ? 9 : 3, after = (month - peak + 12) % 12;
-  const turn = after === 0 ? 1 : after === 1 ? 0.5 : after === 11 ? 0.25 : 0;
+  const turn = autumnTurn(month, lat);
   // (woods that turn: temperate and continental, not boreal conifers, the tropics or dry scrub)
   const deciduous = smooth01(0.25, 0.4, c.warmth) * (1 - smooth01(0.7, 0.85, c.warmth)) * (1 - smooth01(0.4, 0.7, c.dryness));
   return { dryness: c.dryness + (1 - c.dryness) * brown * 0.7, autumn: turn * deciduous, snow };
@@ -175,8 +180,9 @@ export function composeClimate(w: PlaneWindow, cells: (id: string) => CellGround
 }
 
 /**
- * Snow over the window's picture of the shares (in place): it covers grass and bare ground, so the ground goes white, and shows less than half
- * as much through trees (dark woods in a white land; the shader keeps it thinner under what trees are left). `snow` is composeClimate's, `n` x `n` over the same box.
+ * Snow over the window's picture of the shares (in place): it covers grass and bare ground, so the ground goes white, and shows a little less
+ * through trees (dark woods in a white land; the shader keeps it thinner under what trees are left). `snow` is composeClimate's, `n` x `n`
+ * over the same box.
  */
 export function addSnow(shares: Uint8Array, px: number, snow: Float32Array, n: number, rows0 = 0, rows1 = px): void {
   for (let j = rows0; j < rows1; j++) {
@@ -186,9 +192,9 @@ export function addSnow(shares: Uint8Array, px: number, snow: Float32Array, n: n
       const a = snow[y0 * n + x0], b = snow[y0 * n + x0 + 1], c = snow[(y0 + 1) * n + x0], d = snow[(y0 + 1) * n + x0 + 1];
       const s = (a + (b - a) * tx) * (1 - ty) + (c + (d - c) * tx) * ty;
       if (s <= 0.005) continue;
-      // (through the woods too, a little under half as much: from above, snowy woods are dark trees on white)
-      const o = (j * px + i) * 4, moved = (shares[o] + shares[o + 1]) * s + shares[o + 2] * s * 0.45;
-      shares[o] *= 1 - s; shares[o + 1] *= 1 - s; shares[o + 2] *= 1 - s * 0.45;
+      // (through the woods too, a little less: from above, snowy woods are dark trees on white)
+      const o = (j * px + i) * 4, moved = (shares[o] + shares[o + 1]) * s + shares[o + 2] * s * 0.7;
+      shares[o] *= 1 - s; shares[o + 1] *= 1 - s; shares[o + 2] *= 1 - s * 0.7;
       shares[o + 3] = Math.min(255, shares[o + 3] + moved);
     }
   }

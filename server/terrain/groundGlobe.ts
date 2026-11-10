@@ -120,3 +120,34 @@ export function climateGrid(koppenAt: (lat: number, lon: number) => number, widt
   }
   return rgba;
 }
+
+/** The months in the season atlas: 4 across and 3 down, January at the top left. */
+export const ATLAS_COLS = 4, ATLAS_ROWS = 3;
+
+/**
+ * The whole Earth's seasons as one picture of 12 months (ATLAS_COLS x ATLAS_ROWS of them, each `width` x `height` of the Earth, row 0 at the
+ * north): red how far the plants are from their greenest month, green the share under snow, as a cell's season says (terrain/cover.ts
+ * groundSeasons). From NASA's monthly NDVI and snow, one grid of each a month, any size.
+ */
+export function seasonAtlas(ndvi: { width: number; height: number; values: Float32Array }[], snow: { width: number; height: number; values: Float32Array }[], width: number, height: number, sub = 2): Uint8Array {
+  const W = width * ATLAS_COLS, out = new Uint8Array(W * height * ATLAS_ROWS * 4);
+  const mean = (g: { width: number; height: number; values: Float32Array }, i: number, j: number, missing: number) => {
+    let s = 0, n = 0;
+    for (let b = 0; b < sub; b++) for (let a = 0; a < sub; a++) {
+      const x = Math.min(g.width - 1, Math.floor(((i + (a + 0.5) / sub) / width) * g.width)), y = Math.min(g.height - 1, Math.floor(((j + (b + 0.5) / sub) / height) * g.height));
+      const v = g.values[y * g.width + x];
+      if (Number.isFinite(v)) { s += v; n++; } else if (Number.isFinite(missing)) { s += missing; n++; }
+    }
+    return n ? s / n : NaN;
+  };
+  for (let j = 0; j < height; j++) for (let i = 0; i < width; i++) {
+    const green = ndvi.map((g) => mean(g, i, j, NaN)), top = Math.max(...green.filter(Number.isFinite));
+    for (let m = 0; m < 12; m++) {
+      const x = green[m], brown = !Number.isFinite(top) ? 0 : !Number.isFinite(x) ? 1 : Math.max(0, Math.min(1, (top - x) / Math.max(top, 0.15)));
+      const white = Math.max(0, Math.min(1, mean(snow[m], i, j, 0) / 100));
+      const o = (((Math.floor(m / ATLAS_COLS) * height + j) * W) + (m % ATLAS_COLS) * width + i) * 4;
+      out[o] = Math.round(brown * 255); out[o + 1] = Math.round(white * 255); out[o + 3] = 255;
+    }
+  }
+  return out;
+}

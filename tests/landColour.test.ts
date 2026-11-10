@@ -245,9 +245,9 @@ describe('ground: seasons', () => {
     const { addSnow } = await import('../src/world/groundMap');
     const shares = Uint8Array.from([100, 100, 55, 0, 0, 0, 255, 0]), snow = new Float32Array(4).fill(1);
     addSnow(shares, 2, snow, 2);
-    expect(Array.from(shares.subarray(0, 3))).toEqual([0, 0, 30]);
-    expect(shares[3]).toBeGreaterThanOrEqual(224);
-    expect(shares[6]).toBe(140);
+    expect(Array.from(shares.subarray(0, 3))).toEqual([0, 0, 16]);
+    expect(shares[3]).toBeGreaterThanOrEqual(237);
+    expect(shares[6]).toBe(76);
   });
   it('works out a cell\'s months from NASA\'s greenness and snow', async () => {
     const { groundSeasons } = await import('../server/terrain/cover');
@@ -261,5 +261,26 @@ describe('ground: seasons', () => {
     expect(s.brown[0][0]).toBeGreaterThan(0.4);
     expect(s.snow[0][0]).toBe(0.6);
     expect(s.snow[6][0]).toBe(0);
+  });
+});
+
+describe('ground: the whole Earth\'s seasons', () => {
+  it('makes an atlas of 12 months, browning and snow', async () => {
+    const { seasonAtlas, ATLAS_COLS } = await import('../server/terrain/groundGlobe');
+    const grid = (f: (m: number) => number, m: number) => ({ width: 2, height: 2, values: Float32Array.from({ length: 4 }, () => f(m)) });
+    const ndvi = Array.from({ length: 12 }, (_, m) => grid((k) => (k === 6 ? 0.8 : 0.4), m)), snow = Array.from({ length: 12 }, (_, m) => grid((k) => (k === 0 ? 50 : NaN), m));
+    const a = seasonAtlas(ndvi, snow, 2, 2), W = 2 * ATLAS_COLS;
+    const at = (m: number) => (((Math.floor(m / 4) * 2) * W) + (m % 4) * 2) * 4;
+    expect(a[at(6)]).toBe(0); // (July: its greenest)
+    expect(a[at(0)]).toBe(128); // (January: half as green)
+    expect(a[at(0) + 1]).toBe(128); // (and half under snow)
+    expect(a[at(6) + 1]).toBe(0);
+  });
+  it('gives autumn its month in each hemisphere', async () => {
+    const { autumnTurn } = await import('../src/world/groundMap');
+    expect(autumnTurn(9, 50)).toBe(1);
+    expect(autumnTurn(10, 50)).toBe(0.5);
+    expect(autumnTurn(3, -35)).toBe(1);
+    expect(autumnTurn(9, -35)).toBe(0);
   });
 });

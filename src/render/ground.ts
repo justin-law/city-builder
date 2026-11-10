@@ -3,7 +3,7 @@ import { climateOf, grassColour } from '../world/climate';
 import { addSnow, CLIMATE_PX, composeClimate, composeShares, decodeRgbaPng, LOCAL_PX, monthFor, type CellGround, type GroundMessage, type SeasonMode } from '../world/groundMap';
 import { EARTH_RADIUS } from '../world/geo';
 import { cellAt, cellId, cellsOver, ROUND, sameWindow, type PlaneWindow } from '../world/plane';
-import { loadGroundWorld } from './groundWorld';
+import { loadGroundWorld, setWorldSeason, whenSeasons } from './groundWorld';
 import { GRASS_UNIFORMS } from './toon';
 
 /** Rows of the window's picture put together a frame. */
@@ -33,6 +33,7 @@ export class Ground {
     GRASS_UNIFORMS.tGround.value = this.shares;
     GRASS_UNIFORMS.tGroundClimate.value = this.climate;
     void loadGroundWorld().then((ok) => { if (ok) this.changed(); });
+    whenSeasons(() => this.changed());
     // The month the ground shows: the server's setting (SEASON), or ?season=summer|winter|1..12 on the address, for a look.
     const asked = new URLSearchParams(location.search).get('season');
     if (asked) this.setSeason(Number.isInteger(Number(asked)) ? { mode: 'auto', month: Number(asked) - 1 } : { mode: asked === 'winter' ? 'winter' : 'summer', month: 0 });
@@ -41,7 +42,7 @@ export class Ground {
 
   /** The month the ground shows (the server's SEASON setting): the real one ('auto'), or midsummer or midwinter wherever it is. */
   season: { mode: SeasonMode; month: number } = { mode: 'auto', month: new Date().getUTCMonth() };
-  setSeason(s: { mode: SeasonMode; month: number }): void { this.season = s; this.due = true; this.changed(); }
+  setSeason(s: { mode: SeasonMode; month: number }): void { this.season = s; setWorldSeason(s.mode, s.month); this.due = true; this.changed(); }
   private snow = new Float32Array(CLIMATE_PX * CLIMATE_PX);
 
   /**

@@ -18,7 +18,7 @@ import { httpSource, openTiff, TileReader, type ByteSource } from './tiff';
  */
 
 /** Goes up when what is made for a place changes: it is in the cache's names, and browsers ask for it. */
-export const GROUND_VERSION = 4;
+export const GROUND_VERSION = 5;
 /** Squares across a cell, and how many of the neighbours' all round. */
 export const GROUND_PX = 512, APRON = 4;
 /** How far built-up land and water take their shares from the nearest natural land, in squares (about 3 km); further than that, from the climate. */
@@ -256,15 +256,18 @@ export function groundSeasons(c: PlaneCell, ndvi: ValueAt[], snow: ValueAt[]): {
   for (let v = 0; v < N; v++) for (let u = 0; u < N; u++) {
     const places: LatLon[] = [];
     for (let b = 0; b < 4; b++) for (let a = 0; a < 4; a++) places.push(unmerc({ x: c.x + ((u + (a + 0.5) / 4) / N - 0.5) * PLANE, y: c.y + ((v + (b + 0.5) / 4) / N - 0.5) * PLANE }));
+    // (land is where the plants were measured in some month: the snow is a share of that, so a coast's isn't thinned by its sea)
+    const land = places.map((p) => ndvi.some((f) => Number.isFinite(f(p))));
+    const onLand = land.filter(Boolean).length || places.length;
     for (let m = 0; m < 12; m++) {
       let g = 0, gn = 0, s = 0;
-      for (const p of places) {
+      places.forEach((p, k) => {
         const x = ndvi[m](p), y = snow[m](p);
         if (Number.isFinite(x)) { g += x; gn++; }
-        if (Number.isFinite(y)) s += y;
-      }
+        if (Number.isFinite(y) && (land[k] || onLand === places.length)) s += y;
+      });
       green[m][v * N + u] = gn >= 4 ? g / gn : NaN;
-      white[m][v * N + u] = s / places.length / 100;
+      white[m][v * N + u] = s / onLand / 100;
     }
   }
   for (let m = 0; m < 12; m++) { out.brown.push([]); out.snow.push([]); }

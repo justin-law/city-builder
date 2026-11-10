@@ -188,6 +188,9 @@ const GRASS_MOTTLE_MEAN = GRASS_WARM.clone().lerp(GRASS_COOL, GRASS_MOTTLE_K).mu
 export const GROUND_WORLD_UNIFORMS = {
   tGroundWorld: { value: null as THREE.Texture | null }, tGroundWorldClimate: { value: null as THREE.Texture | null },
   uGroundWorldOn: { value: 0 },
+  /** The seasons' atlas (12 months), and for the north and the south this month's place in it (x, y) and how far temperate woods have turned (z). */
+  tGroundSeason: { value: null as THREE.Texture | null }, uSeasonOn: { value: 0 },
+  uSeasonN: { value: new THREE.Vector3() }, uSeasonS: { value: new THREE.Vector3() },
 };
 /**
  * GLSL: the ground's colour from what it is made of (`s`: shares of bare, grass, trees and ice, adding up to 1) and its climate (`cl`: dryness,
@@ -197,8 +200,9 @@ export const GROUND_WORLD_UNIFORMS = {
  * longitude (0 to 1, north 1), from the textures in GROUND_WORLD_UNIFORMS (pictures as they come: row 0 at the north).
  */
 export const GROUND_WORLD_GLSL = /* glsl */ `
-  uniform sampler2D tGroundWorld, tGroundWorldClimate;
-  uniform float uGroundWorldOn;
+  uniform sampler2D tGroundWorld, tGroundWorldClimate, tGroundSeason;
+  uniform float uGroundWorldOn, uSeasonOn;
+  uniform vec3 uSeasonN, uSeasonS;
   float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
   float vnoise(vec2 p) {
     vec2 i = floor(p), f = p - i, u = f * f * (3.0 - 2.0 * f);
@@ -214,16 +218,34 @@ export const GROUND_WORLD_GLSL = /* glsl */ `
     vec3 trees = groundTrees(cl.rg, cl.a) * mix(1.0, 0.8 + 0.3 * n, near);
     vec3 g = (groundGrass(cl.rg) + mottle) * s.g + bare * s.r + trees * s.b;
     float drift = smoothstep(0.3, 0.7, s.a + (n - 0.5) * 0.6 * near);
-    return mix(g, GROUND_SNOW, drift * (1.0 - 0.55 * s.b));
+    return mix(g, GROUND_SNOW, drift * (1.0 - 0.35 * s.b));
   }
   vec3 groundLinear(vec3 c) { return pow(max(c, vec3(0.0)), vec3(2.2)) / vec3(1.0, 0.99, 0.95); }
   vec4 worldShares(vec2 ll) { return texture2D(tGroundWorld, vec2(ll.x, 1.0 - ll.y)); }
   vec4 worldClimate(vec2 ll) { return texture2D(tGroundWorldClimate, vec2(ll.x, 1.0 - ll.y)); }
+  /**
+   * This month at a place of the whole Earth, as the window's ground does it (world/groundMap.ts seasonal, addSnow): the grass drier as the
+   * plants brown, temperate woods turning, and snow over grass and bare ground, less through trees. The shares, s, add up to 1.
+   */
+  void worldSeason(vec2 ll, inout vec4 s, inout vec4 cl) {
+    if (uSeasonOn < 0.5) return;
+    vec3 at = ll.y >= 0.5 ? uSeasonN : uSeasonS;
+    vec2 tile = vec2(0.25, 1.0 / 3.0), edge = vec2(0.5 / 2048.0, 0.5 / 768.0);
+    vec2 bs = texture2D(tGroundSeason, at.xy + clamp(vec2(ll.x, 1.0 - ll.y) * tile, edge, tile - edge)).rg;
+    float deciduous = smoothstep(0.25, 0.4, cl.g) * (1.0 - smoothstep(0.7, 0.85, cl.g)) * (1.0 - smoothstep(0.4, 0.7, cl.r));
+    cl.a = max(cl.a, at.z * deciduous);
+    cl.r += (1.0 - cl.r) * bs.x * 0.7;
+    float moved = (s.r + s.g) * bs.y + s.b * bs.y * 0.7;
+    s.r *= 1.0 - bs.y; s.g *= 1.0 - bs.y; s.b *= 1.0 - bs.y * 0.7; s.a += moved;
+  }
   /** The whole Earth's ground from far off, in linear colour before the light; and in land, how much of it is land. */
   vec3 groundFar(vec2 ll, out float land) {
     vec4 s = worldShares(ll);
     land = s.r + s.g + s.b + s.a;
-    return groundLinear(groundColour(s / max(land, 1e-3), worldClimate(ll), GRASS_MOTTLE_MEAN, 0.0, 0.5, vec2(0.0)));
+    // (where MODIS has water and the tiles have land, as round the shrunken Aral Sea: grass, not nothing, which would be black)
+    vec4 sn = land > 0.01 ? s / land : vec4(0.0, 1.0, 0.0, 0.0), cl = worldClimate(ll);
+    worldSeason(ll, sn, cl);
+    return groundLinear(groundColour(sn, cl, GRASS_MOTTLE_MEAN, 0.0, 0.5, vec2(0.0)));
   }`;
 /**
  * The grass's own uniforms, the same wherever it is drawn. `uFlat`: how far off it is seen from (View). The rest are the ground's colour from
@@ -269,7 +291,7 @@ export const GRASS_GLSL = /* glsl */ `
         if (sum > 0.02) {
           s = sl / sum;
           cl = texture2D(tGroundClimate, uv);
-          have = smoothstep(0.02, 0.6, sum) * smoothstep(0.0, 0.06, edge) * (1.0 - uGroundFar);
+          have = smoothstep(0.02, 0.6, sum) * smoothstep(0.0, 0.2, edge) * (1.0 - uGroundFar);
         }
       }
       // Past it, before it comes, and from far off: the whole Earth's.
@@ -279,8 +301,10 @@ export const GRASS_GLSL = /* glsl */ `
         vec4 sw = worldShares(ll);
         float land = sw.r + sw.g + sw.b + sw.a;
         if (land > 0.02) {
-          s = mix(sw / land, s, have);
-          cl = mix(worldClimate(ll), cl, have);
+          vec4 sn = sw / land, cw = worldClimate(ll);
+          worldSeason(ll, sn, cw);
+          s = mix(sn, s, have);
+          cl = mix(cw, cl, have);
           have = max(have, smoothstep(0.02, 0.3, land));
         }
       }

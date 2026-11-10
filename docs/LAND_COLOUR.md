@@ -101,7 +101,7 @@ Earth Science Data and Information System (ESDIS)." (NASA NEO, which the plan na
 - **In the browser** (`src/render/groundWorld.ts`): loaded once, as ImageBitmaps with no premultiplying, 4096 wide on a big screen and 2048
   on a phone. The same textures serve the map and the globe (`GROUND_WORLD_UNIFORMS`, `GROUND_WORLD_GLSL` in `render/toon.ts`).
 - **The map** reads it past the window, before a cell's ground comes, and from far off: the window's own ground fades out over its edge
-  and as the map zooms out from 20 km to 60 km half height (`uGroundFar`), so by the time the globe takes over (75 km) the map shows exactly
+  and as the map zooms out from 8 km to 40 km half height (`uGroundFar`), so by the time the globe takes over (75 km) the map shows exactly
   what the globe does. No colour jump at the handover (checked at Phoenix: the last map frame and the first globe frame match).
 - **The globe**: its tiles colour land with `groundFar()` in place of the old flat grass and the Earth picture's relief; the tiles' own
   woods lie on it at 40%, since the ground has its own. The sphere under them does the same, with the sea. `earth-*.jpg` stay as the
@@ -131,8 +131,15 @@ To bake again (new year of land cover, new palette sums don't need it): `node --
   when the window's textures are put together, so it costs the shader nothing.
 - **For roofs and trees later**: `Ground.snowAt(p)` gives the snow share at a point of the window this month (not used yet).
 
-Not done: snow on the globe and on the whole-Earth map, so from 20 km out the snow fades as the map gives way to the globe's colours; and
-extra snow with the game's own hill height (the ground plane's shader doesn't know the hills).
+- **On the globe and the whole-Earth map**: `ground-season.png` (673 kB, baked with the rest) holds the 12 months, 4 across and 3 down, 512 x 256
+  each: red the browning, green the snow, from the same NASA layers at GIBS zoom 1 (0.28 degree). The shader (`worldSeason` in
+  `GROUND_WORLD_GLSL`) does to it what the window does, for this month in the north and the south (`setWorldSeason`), so the snow and the
+  autumn carry on out to the globe. Where MODIS has water and the map tiles have land (round the shrunken Aral Sea), the globe shows grass,
+  not black.
+- **Window and world agree**: the window's ground fades out over its outer fifth and from 8 km to 40 km half height, so the difference between
+  WorldCover and MODIS (WorldCover sees more forest round Helsinki, say) is a soft change, not a box.
+
+Not done: extra snow with the game's own hill height (the ground plane's shader doesn't know the hills).
 
 ## Character (step 5, in part)
 
