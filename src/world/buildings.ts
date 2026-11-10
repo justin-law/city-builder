@@ -1,6 +1,6 @@
 import { cubicLength } from '../net/geometry';
 import { TUNNEL_RAMP, tunnelPortal } from '../net/bridges';
-import { brushShare, TERRAIN, waterDepth, type Stamp } from './water';
+import { brushShare, TERRAIN, waterDepth, waterGuessed, type Stamp } from './water';
 import { seaRoute } from './outside';
 import { onHill } from './hills';
 import { add, bez, dist, mul, right, tangent, type Cubic, type V2 } from '../net/geometry';
@@ -1921,9 +1921,13 @@ export { localPoint };
 /** A port on water the ships can't get to (siteError): no road further in would help. */
 export const SHIPS_CANT_REACH = 'Ships can\'t reach that water from the sea. A port needs the coast, or a river that runs out to it.';
 
+/** A port or a dam where the water is only a guess (water.ts waterGuessed): it waits for the survey, which knows where the water really is. */
+export const WATER_UNSURVEYED = 'The water here is still being mapped: a port or a dam can go in once it is.';
+
 /** Why a building can't stand where it is planned, other than being in the way (see blocked): a dam needs a river behind it. */
 export function siteError(b: Building, rules: 'open' | 'classic' = 'classic'): string | null {
   if (b.kind !== 'hydro' && b.kind !== 'seaport') return null;
+  if (waterGuessed()) return WATER_UNSURVEYED;
   // 'classic': water within 40 m behind two of three points along its back; 'open' (more forgiving): one, within 60 m.
   const reach = rules === 'open' ? [10, 25, 40, 60] : [10, 25, 40], need = rules === 'open' ? 1 : 2;
   let wet = 0;

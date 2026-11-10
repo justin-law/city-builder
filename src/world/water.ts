@@ -345,6 +345,13 @@ export const setWaterGuessed = (on: boolean): void => { guessed = on; };
 export const waterGuessed = (): boolean => guessed;
 
 /**
+ * What a world stands on while its water is a guess (server/shardWorker.ts): dry land everywhere, so nothing is turned away as too
+ * close to water the player can't see. A port or a dam waits for the survey (buildings.ts siteError); what turns out to be in the real
+ * water is fitted to it then (world/reconcile.ts).
+ */
+export const DRY_LAND: WaterSource = { tile: () => -60, grid: (_x, _y, _s, nx, ny) => new Float32Array(nx * ny).fill(-60), beach: () => false, patch: () => -60 };
+
+/**
  * Use another map's water (maps.ts, when the map changes). Terraforming is forgotten: the world being
  * loaded brings its own.
  */

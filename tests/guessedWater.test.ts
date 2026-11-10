@@ -4,7 +4,9 @@ import { setMap, registerWater, type MapRecord } from '../src/world/maps';
 import { waterFromOutlines } from '../src/world/outlines';
 import { cell, fromCell } from '../src/world/plane';
 import { reconcileWater } from '../src/world/reconcile';
-import { setWaterGuessed, setWaterSource, type WaterSource } from '../src/world/water';
+import { WATER_UNSURVEYED } from '../src/world/buildings';
+import { worldWater } from '../src/world/terrainMap';
+import { DRY_LAND, setWaterGuessed, setWaterSource, waterDepth, type WaterSource } from '../src/world/water';
 import { World } from '../src/world/world';
 
 /*
@@ -23,6 +25,17 @@ const withLake = (x0: number, x1: number, y0: number, y1: number): WaterSource =
 function world(): World {
   registerWater('test-guess', () => withLake(150, 250, -100, 100));
   setMap(map);
+  setWaterSource(withLake(150, 250, -100, 100)); // (the same map as the test before: setMap keeps the water it had)
+  const w = new World();
+  w.commit();
+  return w;
+}
+/** As the shard has it while its water is a guess (server/shardWorker.ts): dry land, whatever the coarse outlines say. */
+function guessedWorld(): World {
+  registerWater('test-guess-dry', () => DRY_LAND);
+  setMap({ ...map, water: 'test-guess-dry' });
+  setWaterSource(DRY_LAND);
+  setWaterGuessed(true);
   const w = new World();
   w.commit();
   return w;
@@ -63,3 +76,59 @@ describe('water that is only a guess', () => {
     expect(bridges(w)).toBe(0);
   });
 });
+
+describe('building on land where the coarse water is wrong', () => {
+  // (the coarse lake is at x 150..250, y -100..100: a home just off the road there)
+  const LAKE: [number, number, number, number] = [150, 250, -100, 100];
+
+  it('surveyed water still turns a home in the lake away', () => {
+    const w = world();
+    w.addRoad(straight({ x: -200, y: -60 }, { x: 600, y: -60 }), 'street', 0);
+    const plan = w.planAt('house', { x: 200, y: -30 });
+    expect(plan?.ok).toBe(false);
+  });
+
+  it('a home goes where only the guess had water, and stays if the survey finds land', () => {
+    const w = guessedWorld();
+    w.addRoad(straight({ x: -200, y: -60 }, { x: 600, y: -60 }), 'street', 0);
+    const plan = w.planAt('house', { x: 200, y: -30 });
+    expect(plan?.ok).toBe(true);
+    w.place(plan!.b);
+    expect(w.buildings.size).toBe(1);
+    setWaterGuessed(false);
+    setWaterSource(waterFromOutlines(map, { land: [landOutline()], exact: true }));
+    reconcileWater(w);
+    expect(w.buildings.size).toBe(1);
+  });
+
+  it('a home the survey finds in real water goes, and so does a road into it', () => {
+    const w = guessedWorld();
+    w.addRoad(straight({ x: -200, y: -60 }, { x: 600, y: -60 }), 'street', 0);
+    const plan = w.planAt('house', { x: 200, y: -30 });
+    w.place(plan!.b);
+    setWaterGuessed(false);
+    setWaterSource(withLake(...LAKE));
+    expect(waterDepth(200, -30)).toBeGreaterThan(0);
+    const r = reconcileWater(w);
+    expect(r.buildings).toBe(1);
+    expect(w.buildings.size).toBe(0);
+    expect(r.bridged).toBe(1); // (the road across the lake)
+  });
+
+  it('a port waits for the survey, with a message that says so', () => {
+    const w = guessedWorld();
+    w.addRoad(straight({ x: -200, y: -60 }, { x: 600, y: -60 }), 'street', 0);
+    const plan = w.planAt('seaport', { x: 200, y: 0 });
+    expect(plan?.ok).toBe(false);
+    expect(plan?.why).toBe(WATER_UNSURVEYED);
+  });
+});
+
+describe("a shard's own water", () => {
+  it('is dry land while it is a guess, and the outlines once surveyed', () => {
+    const t = { map, outlines: { land: [landOutline()], water: [[ll(150, -100), ll(250, -100), ll(250, 100), ll(150, 100)]], islands: [], channels: [], exact: true }, sea: false };
+    expect(worldWater(t, false).grid(200, 0, 1, 1, 1)[0]).toBeGreaterThan(0);
+    expect(worldWater(t, true).grid(200, 0, 1, 1, 1)[0]).toBeLessThan(0);
+  });
+});
+

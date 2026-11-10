@@ -2,7 +2,7 @@ import type { GroundData } from './groundMap';
 import type { HillStamp } from './hills';
 import { registerWater, type MapRecord } from './maps';
 import { waterFromOutlines, waterFromOutlinesLater, type LonLatRing, type Outlines, type OutlinesData } from './outlines';
-import { COARSE, type WaterSource } from './water';
+import { COARSE, DRY_LAND, type WaterSource } from './water';
 
 /**
  * A map made from a real place (server/terrain/generate.ts): plain JSON a server can send to a browser, holding
@@ -108,6 +108,9 @@ function beachOf(t: TerrainWater): Outlines['beach'] {
 
 /** This terrain's water as a source (worked out once, here: keep what comes back). */
 export const terrainWater = (t: TerrainWater): WaterSource => waterFromOutlines(t.map, { ...t.outlines, beach: beachOf(t) });
+
+/** A shard's own water (server/shardWorker.ts): dry land while it is only a guess (water.ts setWaterGuessed), else this terrain's. */
+export const worldWater = (t: TerrainWater, guessed: boolean): WaterSource => (guessed ? DRY_LAND : terrainWater(t));
 
 /** The same, between frames. */
 export const terrainWaterLater = (t: TerrainWater): Promise<WaterSource> => waterFromOutlinesLater(t.map, { ...t.outlines, beach: beachOf(t) });
