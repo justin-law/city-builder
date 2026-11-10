@@ -145,11 +145,18 @@ Not done: extra snow with the game's own hill height (the ground plane's shader 
 
 - **Dunes**: in hot sand deserts, close up and where the ground is mostly bare, the sand has ripples about 60 m apart, bent by the noise
   (one more sine in the shader, only where it applies). Riyadh: `data/terrain-out/screens/land-colour/riyadh-700m.png`.
-- **Not done**: woods seeded from the tree share with the foliage system (needs a hard cap on trees drawn and simpler far trees, and phone
-  measurements before it ships), and bare rock on steep dry slopes (only where hills exist, and hills are still off on generated cells).
+- **Woods** (`setWoodsAt` in `render/trees.ts`, fed by `Ground.woodsAt`): the wild trees, which stood along made-up creeks and in copses, now
+  stand where the land has trees: up to 0.3 a 7 m cell in full woods, a quarter of the old chance on open land, next to none on bare ground
+  or ice, and few in a dry climate, where WorldCover's trees are mostly scrub (so Phoenix's desert lost its green creek belts). No 500 m
+  tile holds more than 1,200 trees (the busiest was 1,159 before), or 700 on a phone, thinned evenly. Far off they are the existing one-shape
+  trees. A cell's ground coming in replants the tiles planted so far, three a frame, each swapped for its new self.
+  Measured at a phone-sized viewport (390 x 844 at 2x, Low graphics) on this desktop's GPU, the same view with and without: New York 3,313 to
+  5,600 trees in view, 188k to 213k triangles, 1.7 to 1.9 ms a frame (2.7 to 2.9 ms with the CPU slowed 4 times); Helsinki 2,385 to 5,477
+  trees, 227k to 270k triangles, 1.7 to 1.8 ms (2.3 to 2.5). Not measured on a real phone.
+- **Not done**: bare rock on steep dry slopes (only where hills exist, and hills are still off on generated cells).
 
 ## Screenshots
 
 `data/terrain-out/screens/land-colour/` (desktop, 1400 x 800, by day, server month November unless the name says): New York (and in July and
 October), Phoenix, Riyadh, Singapore, Innsbruck, Helsinki in summer and winter, and Phoenix zoomed from the map through the handover to the
-globe (`globe-phoenix-*`).
+globe (`globe-phoenix-*`, `globe-helsinki-winter-*`), and a phone-sized view of Helsinki in November with the woods and without (`phone-helsinki-november-woods-*`).

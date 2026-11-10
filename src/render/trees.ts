@@ -40,6 +40,29 @@ export function plantOnPlane(cell: number, x: number, y: number): void {
 }
 let N = Math.ceil((MAP_HALF * 2) / CELL);
 
+/**
+ * What the ground is made of at a point of the map (render/ground.ts gives it: shares of bare ground, grass, trees and ice), for the wild
+ * trees to stand in the real woods; null where it isn't known, and the old creeks and copses stay as they were.
+ */
+let woodsAt: ((x: number, y: number) => [number, number, number, number, number] | null) | null = null;
+export function setWoodsAt(f: typeof woodsAt): void { woodsAt = f; }
+/**
+ * The chance of a tree in a 7 m cell of full woods; and the most trees a 500 m tile holds, so woods never cost more than the busiest tile did
+ * before (1,159), and on a phone a good deal less.
+ */
+const WOODS_MOST = 0.3, TREES_MOST = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches ? 700 : 1200;
+/** Keep `most` of a tile's trees, spread evenly through them (they are in rows, so every k-th keeps the woods' shape). */
+function thin(most: number, cell: number[], kind: number[], mat: number[], col: number[]): void {
+  const n = cell.length, keep = (k: number) => Math.floor((k * n) / most);
+  for (let k = 0; k < most; k++) {
+    const from = keep(k);
+    cell[k] = cell[from]; kind[k] = kind[from];
+    for (let e = 0; e < 16; e++) mat[k * 16 + e] = mat[from * 16 + e];
+    for (let e = 0; e < 3; e++) col[k * 3 + e] = col[from * 3 + e];
+  }
+  cell.length = kind.length = most; mat.length = most * 16; col.length = most * 3;
+}
+
 const hash = (x0: number, y0: number, k = 0) => {
   const x = x0 + originI, y = y0 + originJ;
   let h = Math.imul(x * 374761393 + y * 668265263 + k * 2246822519, 1274126177);
@@ -279,15 +302,21 @@ export class Trees {
   /** May a wild tree stand in this cell (nothing built, nothing dug or planted)? */
   private free(c: number): boolean { return !this.builtAt(c) && !this.cleared.at(c); }
 
+  private dropTile(t: Tile): void {
+    for (const m of t.near) { this.near.remove(m); m.dispose(); }
+    for (const m of t.nearShadows) this.nearShadows.remove(m);
+    if (t.far) { this.far.remove(t.far); t.far.dispose(); }
+    if (t.farShadow) this.farShadows.remove(t.farShadow);
+    if (t.water) { this.creeks.remove(t.water); t.water.geometry.dispose(); }
+  }
+  private regrowing = new Set<number>();
+  /** What the land is made of has come in (setWoodsAt): every tile planted so far is planted again, a few a frame. */
+  regrow(): void { this.tiles.forEach((t, k) => { if (t) this.regrowing.add(k); }); }
+
   /** Start again (another map): every tile is planted afresh as it comes into view. */
   reset(): void {
-    for (const t of this.tiles) if (t) {
-      for (const m of t.near) { this.near.remove(m); m.dispose(); }
-      for (const m of t.nearShadows) this.nearShadows.remove(m);
-      if (t.far) { this.far.remove(t.far); t.far.dispose(); }
-      if (t.farShadow) this.farShadows.remove(t.farShadow);
-      if (t.water) { this.creeks.remove(t.water); t.water.geometry.dispose(); }
-    }
+    for (const t of this.tiles) if (t) this.dropTile(t);
+    this.regrowing.clear();
     this.tiles = new Array(TN * TN);
     this.roadMask.clear(); this.roadDiscs.clear(); this.lotMask.clear(); this.cleared.clear();
     this.key = '';
@@ -319,7 +348,12 @@ export class Trees {
       const copse = valueNoise(x / 160, y / 160);
       // Riverbanks and lakeshores are wooded too (except the sea, which gets a beach).
       const bank = wd > -40 && !isBeach(x, y) ? 0.5 : 0;
-      const p = creek < 5 ? 0 : Math.max(bank, creek < belt ? 0.6 : creek < belt + 14 ? 0.2 : copse > 0.78 ? 0.45 : 0.025);
+      let p = creek < 5 ? 0 : Math.max(bank, creek < belt ? 0.6 : creek < belt + 14 ? 0.2 : copse > 0.78 ? 0.45 : 0.025);
+      // Where the land is known (render/ground.ts), woods where it has trees and few on open land; next to none on bare ground and ice.
+      const land = woodsAt?.(x, y);
+      // (in a dry climate what WorldCover calls trees is mostly scrub: a few trees, not woods)
+      const wooded = land ? land[2] * (1 - Math.max(0, Math.min(1, (land[4] - 0.55) / 0.35))) : 0;
+      if (land) p = creek < 5 ? 0 : (land[0] + land[3] > 0.6 ? p * 0.08 : Math.min(WOODS_MOST, p * (0.25 + 0.75 * land[1]) + wooded * WOODS_MOST));
       if (hash(i, j, 3) > p) continue;
       // Conifer stands and broadleaf woods; a third of the broadleaves are the tall kind.
       const k = valueNoise(x / 400 + 50, y / 400) > 0.55 ? 1 : hash(i, j, 8) < 0.35 ? 2 : 0;
@@ -330,6 +364,8 @@ export class Trees {
       const c = k !== 1 && h < 0.06 ? AUTUMN[h < 0.03 ? 0 : 1] : GREENS[Math.floor(h * GREENS.length)];
       cell.push(j * N + i); kind.push(k); mat.push(...m.elements); col.push(c.r, c.g, c.b);
     }
+    // (no tile more than the most: the busiest tile there was before the land had its own woods)
+    if (cell.length > TREES_MOST) thin(TREES_MOST, cell, kind, mat, col);
     const creek: number[] = [];
     const a0 = Math.floor((x0 + MAP_HALF) / WCELL), a1 = Math.min(WN, Math.floor((x1 + MAP_HALF) / WCELL)), b0 = Math.floor((y0 + MAP_HALF) / WCELL), b1 = Math.min(WN, Math.floor((y1 + MAP_HALF) / WCELL));
     for (let j = b0; j < b1; j++) for (let i = a0; i < a1; i++) {
@@ -637,6 +673,18 @@ export class Trees {
     const tx0 = Math.max(0, Math.floor((b.x0 - pad + MAP_HALF) / TILE)), tx1 = Math.min(TN - 1, Math.floor((b.x1 + pad + MAP_HALF) / TILE));
     const ty0 = Math.max(0, Math.floor((b.y0 - pad + MAP_HALF) / TILE)), ty1 = Math.min(TN - 1, Math.floor((b.y1 + pad + MAP_HALF) / TILE));
     let budget = all ? Infinity : 3;
+    // Tiles to plant again (the land's woods have come): a few a frame, each swapped for its new self, so nothing goes bare meanwhile.
+    for (const k of this.regrowing) {
+      if (budget <= 0) break;
+      this.regrowing.delete(k);
+      const old = this.tiles[k];
+      if (!old) continue;
+      this.dropTile(old);
+      const t = (this.tiles[k] = this.generate(k % TN, Math.floor(k / TN)));
+      this.refresh(t);
+      budget--;
+      changed = true;
+    }
     for (let ty = ty0; ty <= ty1 && budget > 0; ty++) for (let tx = tx0; tx <= tx1 && budget > 0; tx++) {
       if (this.tiles[ty * TN + tx]) continue;
       const t = (this.tiles[ty * TN + tx] = this.generate(tx, ty));

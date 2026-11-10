@@ -23,7 +23,7 @@ import { buildTransitOverlay } from './render/transitOverlay';
 import { SignalMesh } from './render/signalMesh';
 import { holeMaterial, LOOK, toonMaterial } from './render/toon';
 import { SHADOW, shadowOf } from './render/shadows';
-import { Trees } from './render/trees';
+import { setWoodsAt, Trees } from './render/trees';
 import { buildUrbanGround, UrbanGround } from './render/urban';
 import { WaterMesh, FAR_MPP } from './render/water';
 import { coarseBusy, pumpCoarse, terrainStamps, terrainVersion, waterDepth } from './world/water';
@@ -1529,6 +1529,10 @@ if (sharedWorld) {
     roads.rebuildBudgetMs = lots.rebuildBudgetMs = 10;
     baseMap = new BaseMap(lowRes!);
     ground = new Ground(apiOf(serverUrl(params)), () => view.invalidate());
+    // (the wild trees stand in the land's real woods, and keep off its deserts)
+    const g = ground;
+    setWoodsAt((x, y) => g.woodsAt(x, y));
+    g.landCame = () => trees.regrow();
     view.scene.add(baseMap.group);
     overviews = new Overviews(apiOf(serverUrl(params)));
     farRoads = new FarRoads(overviews);

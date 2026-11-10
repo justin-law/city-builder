@@ -200,3 +200,19 @@ export function addSnow(shares: Uint8Array, px: number, snow: Float32Array, n: n
   }
 }
 
+
+/**
+ * What the ground is made of at a point of the plane, from its cell's picture (the square it is in, no mixing): shares of bare ground, grass,
+ * trees and ice, 0 to 1, and the climate's dryness there; or null if that cell's ground hasn't come. For the wild trees (render/trees.ts), which
+ * only need to know roughly.
+ */
+export function sharesAtPlane(cells: (id: string) => CellGround | undefined, x: number, y: number): [number, number, number, number, number] | null {
+  const row = rowOf(y), col = colOf(x), g = cells(key(row, col));
+  if (!g) return null;
+  const c = cell(row, col), s = PLANE / (g.size - 2 * g.apron);
+  const i = Math.max(0, Math.min(g.size - 1, Math.floor(wrapX(x - (c.x - PLANE / 2)) / s) + g.apron));
+  const j = Math.max(0, Math.min(g.size - 1, g.size - 1 - (Math.floor((y - (c.y - PLANE / 2)) / s) + g.apron)));
+  const o = (j * g.size + i) * 4, r = g.rgba, n = g.climate.n;
+  const u = Math.max(0, Math.min(n - 1, Math.floor((wrapX(x - (c.x - PLANE / 2)) / PLANE) * n))), v = Math.max(0, Math.min(n - 1, Math.floor(((y - (c.y - PLANE / 2)) / PLANE) * n)));
+  return [r[o] / 255, r[o + 1] / 255, r[o + 2] / 255, r[o + 3] / 255, g.climate.dryness[v * n + u]];
+}

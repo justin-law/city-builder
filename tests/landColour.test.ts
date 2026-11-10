@@ -284,3 +284,16 @@ describe('ground: the whole Earth\'s seasons', () => {
     expect(autumnTurn(9, -35)).toBe(0);
   });
 });
+
+describe('ground: the wild woods', () => {
+  it('says what a point of the plane is made of, for the trees, with the dryness there', async () => {
+    const { sharesAtPlane } = await import('../src/world/groundMap');
+    const nyc = cellOf({ lat: 40.7, lon: -73.97 }), a = groundShares(nyc, madeUp, cfa), climate = groundClimate(nyc, cfa);
+    const held: CellGround = { size: a.size, apron: APRON, rgba: a.rgba, climate };
+    const get = (id: string) => (id === 'r0_c0' ? held : undefined);
+    const bare = sharesAtPlane(get, merc({ lat: 40.6, lon: -74.15 }).x, merc({ lat: 40.6, lon: -74.15 }).y)!;
+    expect(bare[0]).toBeGreaterThan(0.9);
+    expect(bare[4]).toBeCloseTo(climateOf(14).dryness, 2);
+    expect(sharesAtPlane(get, nyc.x + PLANE * 2, nyc.y)).toBeNull(); // (a cell whose ground hasn't come)
+  });
+});

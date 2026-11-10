@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { climateOf, grassColour } from '../world/climate';
-import { addSnow, CLIMATE_PX, composeClimate, composeShares, decodeRgbaPng, LOCAL_PX, monthFor, type CellGround, type GroundMessage, type SeasonMode } from '../world/groundMap';
+import { addSnow, sharesAtPlane, CLIMATE_PX, composeClimate, composeShares, decodeRgbaPng, LOCAL_PX, monthFor, type CellGround, type GroundMessage, type SeasonMode } from '../world/groundMap';
 import { EARTH_RADIUS } from '../world/geo';
 import { cellAt, cellId, cellsOver, ROUND, sameWindow, type PlaneWindow } from '../world/plane';
 import { loadGroundWorld, setWorldSeason, whenSeasons } from './groundWorld';
@@ -45,6 +45,16 @@ export class Ground {
   setSeason(s: { mode: SeasonMode; month: number }): void { this.season = s; setWorldSeason(s.mode, s.month); this.due = true; this.changed(); }
   private snow = new Float32Array(CLIMATE_PX * CLIMATE_PX);
 
+  /** The wild trees as they were, not standing in the land's woods (for measuring what the woods cost). */
+  woodsOff = false;
+  /** Told when a cell's ground comes in (the wild trees are planted again to stand in its woods: render/trees.ts setWoodsAt). */
+  landCame?: () => void;
+  /** What the ground is made of at a point of the window (y north): shares of bare ground, grass, trees and ice and the dryness, or null if not known yet. */
+  woodsAt(x: number, y: number): [number, number, number, number, number] | null {
+    const w = this.window;
+    return w && !this.woodsOff ? sharesAtPlane((id) => { const g = this.cells.get(id); return typeof g === 'object' ? g : undefined; }, w.x + x / w.k, w.y + y / w.k) : null;
+  }
+
   /**
    * The share of the ground under snow at a point of the window (y north), 0 to 1, this month: for roofs and trees to whiten with later. 0 where
    * nothing is known.
@@ -83,6 +93,7 @@ export class Ground {
         const px = await decodeRgbaPng(Uint8Array.from(atob(m.png), (ch) => ch.charCodeAt(0)), inflate);
         this.cells.set(id, { size: m.size, apron: m.apron, rgba: px.rgba, climate: m.climate, season: m.season });
         this.due = true;
+        this.landCame?.();
         this.changed();
       })
       .catch(() => { this.cells.set(id, 'none'); setTimeout(() => this.cells.delete(id), 30_000); }); // (asked again later)
