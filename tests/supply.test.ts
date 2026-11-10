@@ -357,3 +357,22 @@ describe('placing a port', () => {
     expect(l.planAt('seaport', { x: lx + 60, y: lake.y })!.why).toMatch(/Ships can't reach/);
   });
 });
+
+describe('a map that names no sea entries', () => {
+  it('takes them from where the open sea runs off its edge, so a coast port is reachable and a lake still isn\'t (Darwin, online)', async () => {
+    const { MAPS, setMap } = await import('../src/world/maps');
+    setOutsideLinks(null);
+    setTerrain([]);
+    // (the region's water, as a map made from a real place has it: sea: 'none')
+    setMap({ ...MAPS.region, id: 'no-entries', sea: 'none' });
+    try {
+      const seas = linksOf('sea');
+      expect(seas.length).toBeGreaterThan(0);
+      for (const l of seas) expect(l.x).toBeGreaterThan(coastX(l.y)); // all in the sea: not the river where it leaves the map in the north
+      expect(seaRoute({ x: coastX(1000) + 80, y: 1000 })).not.toBeNull();
+      expect(seaRoute({ x: -1080, y: -960 })).toBeNull(); // (a lake)
+    } finally {
+      setMap('region');
+    }
+  });
+});

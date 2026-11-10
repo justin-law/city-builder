@@ -1,6 +1,6 @@
 import { MAP_HALF } from '../config';
 import type { V2 } from '../net/geometry';
-import { coarseWater, fieldDepth, terrainVersion, waterDepth } from './water';
+import { coarseWater, fieldDepth, isBeach, terrainVersion, waterDepth } from './water';
 import { seaEntries } from './maps';
 
 /**
@@ -9,7 +9,7 @@ import { seaEntries } from './maps';
  *
  * Links are data. A world can name its own (setOutsideLinks: a harbour mouth, the rail line to the next city);
  * otherwise the sea links are the map's sea entries (maps.ts: New York's are the Ambrose Channel, the Atlantic
- * off the Rockaways, Long Island Sound and Raritan Bay), and the middle of every dry edge has a rail link and an
+ * off the Rockaways, Long Island Sound and Raritan Bay), or on a map that names none, wherever the sea runs off its edge; and the middle of every dry edge has a rail link and an
  * air corridor.
  */
 export type OutsideMode = 'sea' | 'rail' | 'air' | 'road';
@@ -47,7 +47,12 @@ const edges = (): [V2, V2, V2, string][] => [
 
 function derive(): OutsideLink[] {
   // Sea lanes: where the map says the open sea comes in (terraforming may have filled one in: those are left out).
-  const out: OutsideLink[] = seaEntries().filter((e) => waterDepth(e.x, e.y) > SEA_DEPTH).map((e) => ({ mode: 'sea' as const, x: e.x, y: e.y, name: e.name }));
+  // A map that names none (one made from a real place, or the shared world's window on the plane): wherever the
+  // sea runs off its edge.
+  const named = seaEntries();
+  const out: OutsideLink[] = named.length
+    ? named.filter((e) => waterDepth(e.x, e.y) > SEA_DEPTH).map((e) => ({ mode: 'sea' as const, x: e.x, y: e.y, name: e.name }))
+    : edgeSeas();
   const step = 50, n = Math.round((MAP_HALF * 2) / step);
   for (const [o, d, inward, name] of edges()) {
     const at = (k: number): V2 => ({ x: o.x + d.x * k * step + inward.x * INSET, y: o.y + d.y * k * step + inward.y * INSET });
@@ -58,6 +63,31 @@ function derive(): OutsideLink[] {
       const p = at(k);
       out.push({ mode: 'rail', ...p, name: `the main line ${name}` }, { mode: 'air', ...p, name: `the ${name} air corridor` });
       break;
+    }
+  }
+  return out;
+}
+
+/**
+ * Sea links where the open sea runs off the map: one in the middle of each stretch of ship-deep water along an
+ * edge (on the sea-route grid, a cell in), where the shore is the sea's (isBeach: not a lake or a river that
+ * the edge cuts through).
+ */
+function edgeSeas(): OutsideLink[] {
+  const wet = grid(), out: OutsideLink[] = [], last = GN - 2;
+  const sides: [string, (k: number) => [number, number]][] = [
+    ['south', (k) => [k, 1]], ['east', (k) => [last, k]], ['north', (k) => [k, last]], ['west', (k) => [1, k]],
+  ];
+  for (const [name, at] of sides) {
+    let from = -1;
+    for (let k = 1; k <= last + 1; k++) {
+      const [i, j] = at(Math.min(k, last));
+      const open = k <= last && wet[j * GN + i] === 1;
+      if (open && from < 0) from = k;
+      if (open || from < 0) continue;
+      const [mi, mj] = at(Math.round((from + k - 1) / 2)), p = centre(mi, mj);
+      if (k - from >= 2 && waterDepth(p.x, p.y) > SEA_DEPTH && isBeach(p.x, p.y)) out.push({ mode: 'sea', x: p.x, y: p.y, name: `the open sea to the ${name}` });
+      from = -1;
     }
   }
   return out;
