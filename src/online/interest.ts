@@ -136,7 +136,22 @@ export function indexSnapshot(s: NetSnapshot): NetIndex {
 export function netDelta(before: NetIndex, after: NetSnapshot, next: NetIndex): NetDelta {
   const d: NetDelta = { nodes: [], segs: [], nodesGone: [], segsGone: [] };
   for (const n of after.nodes) if (before.nodes.get(n.id) !== next.nodes.get(n.id)) d.nodes.push(n);
-  for (const s of after.segs) if (before.segs.get(s.id) !== next.segs.get(s.id)) d.segs.push(s);
+  // A segment taken away and put back since (an edit refused part way, or undone at once, puts back the roads it cut) is the same
+  // segment with the same number, but last in the order now, and the order is the lane graph's and the road speeds'. So it is
+  // listed as gone and as new, which puts it last in a browser's order too. Those that haven't moved come first, in the order
+  // they had: the rest of the segments there were before are the ones that moved.
+  const was = before.segs.keys();
+  let moved = false;
+  const stayed = (id: number): boolean => {
+    for (let k = was.next(); !k.done; k = was.next()) if (k.value === id) return true;
+    return false;
+  };
+  for (const s of after.segs) {
+    const had = before.segs.get(s.id);
+    if (had !== undefined && !moved && !stayed(s.id)) moved = true;
+    if (had !== undefined && moved) d.segsGone.push(s.id);
+    if (had !== next.segs.get(s.id) || (had !== undefined && moved)) d.segs.push(s);
+  }
   for (const id of before.nodes.keys()) if (!next.nodes.has(id)) d.nodesGone.push(id);
   for (const id of before.segs.keys()) if (!next.segs.has(id)) d.segsGone.push(id);
   return d;

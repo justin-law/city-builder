@@ -181,6 +181,29 @@ describe('junctions as changes', () => {
   });
 });
 
+describe('a road taken away and put back between two updates', () => {
+  it('goes to the end of the roads a browser holds too, as it has on the server', () => {
+    // (an edit refused part way, or undone at once, puts back the roads it cut: the same pieces, with the same numbers, but
+    // now last in the server's order, which is the order of the road speeds it sends)
+    const w = city(), was = w.net.snapshot(), before = indexSnapshot(was);
+    const [first, second] = [...w.net.segs.values()];
+    for (const s of [first, second]) { w.net.segs.delete(s.id); w.net.segs.set(s.id, s); }
+    w.addRoad(straight({ x: -300, y: 50 }, { x: -280, y: 270 }), 'street', 0);
+    const now = w.net.snapshot(), d = netDelta(before, now, indexSnapshot(now));
+    const held = applyNetDelta(was, [d]);
+    expect(held.segs.map((s) => s.id)).toEqual(now.segs.map((s) => s.id));
+    expect(netCheck(held)).toBe(netCheck(now));
+    // (and the roads kept up to date in place, as the game does: RoadNetwork.applyEdits)
+    const net = RoadNetwork.fromSnapshot(was);
+    net.version = 1;
+    net.applyEdits([d], 2);
+    expect([...net.segs.keys()]).toEqual(now.segs.map((s) => s.id));
+    // Nothing moved: nothing said.
+    const same = netDelta(indexSnapshot(now), now, indexSnapshot(now));
+    expect(same.segs.length + same.segsGone.length + same.nodes.length + same.nodesGone.length).toBe(0);
+  });
+});
+
 describe('road changes on the plane', () => {
   afterAll(() => { setMap('region'); });
 
