@@ -18,6 +18,7 @@ import { applyBlueprint } from './blueprint';
 import { applyConnect, applyJunction, highwayWithRamps } from './junctions';
 import { badName } from './moderation';
 import { clearTunnels } from './tunnelClear';
+import { watchUpgrade } from './roadUndo';
 import type { Command, Result, SculptMode } from './commands';
 import { LEVEL_NAMES, MAX_LEVEL } from '../config';
 
@@ -506,9 +507,15 @@ export function applyShared(w: World, cmd: Command, who: string, now = Date.now(
       if (cmd.then !== undefined) {
         if (!Array.isArray(cmd.then) || cmd.then.length >= STROKE_MAX) return no(STROKE_TOO_LONG);
         const undos: (() => string | null)[] = [];
-        let len = 0;
-        const strokes = [cmd.c, ...cmd.then];
+        let len = 0, passed: Result | null = null;
+        const strokes = [cmd.c, ...cmd.then], lv = cmd.level | 0;
         for (const [k, c] of strokes.entries()) {
+          // (a piece wholly along a road of its kind already, say the stretch made avenue by the last stroke, is passed over:
+          // it used to refuse the whole stroke, "There's already an avenue there", for a drag carrying on from it)
+          if (surface(cmd.type) && lv >= 0 && [c?.p0, c?.p1, c?.p2, c?.p3].every(finite) && w.newRoadShare(c, cmd.type, lv) <= 0) {
+            passed ??= no(`There's already ${ROAD_TYPES[cmd.type].name === 'Avenue' ? 'an avenue' : `a ${ROAD_TYPES[cmd.type].name.toLowerCase()}`} there.`);
+            continue;
+          }
           w.strokeJoint = { start: k > 0, end: k < strokes.length - 1 };
           const r = applyShared(w, { ...cmd, c, then: undefined }, who, now);
           w.strokeJoint = { start: false, end: false };
@@ -516,6 +523,7 @@ export function applyShared(w: World, cmd: Command, who: string, now = Date.now(
           undos.push(r.undo!);
           len += cubicLength(c);
         }
+        if (!undos.length && passed) return passed;
         return yes(`${ROAD_TYPES[cmd.type].name} built: ${Math.round(len)} m.`, () => {
           // (the last piece first; if one can't go, the ones before it stay, to be bulldozed)
           for (const u of [...undos].reverse()) { const err = u(); if (err) return err; }
@@ -560,7 +568,9 @@ export function applyShared(w: World, cmd: Command, who: string, now = Date.now(
       const before = new Set(net.segs.keys());
       w.tunnelStaysDown = staysDown;
       net.halves = new Map();
+      const upgrade = lv >= 0 && surface(cmd.type) ? watchUpgrade(w, cmd.c, cmd.type, lv) : null;
       const made = w.addStacked(cmd.c, cmd.type, lv, 1, cmd.bridge, !!cmd.single, lanes), halves = net.halves;
+      const unUpgrade = upgrade?.() ?? null;
       net.halves = null;
       w.tunnelStaysDown = false;
       if (!made.length && !w.lastMerged) { for (const b of victims) w.buildings.set(b.id, b); return no('That road could not be built there.'); }
@@ -572,10 +582,13 @@ export function applyShared(w: World, cmd: Command, who: string, now = Date.now(
       });
       for (const id of ids) { const sg = net.segs.get(id)!; sg.owner = who; sg.made = now; }
       return yes(`${t.name}${lv < 0 ? ' tunnel' : lv > 0 ? ' overpass' : ''} built: ${Math.round(len)} m.${victims.length ? ` ${victims.length} building${victims.length > 1 ? 's' : ''} made way.` : ''}${staysDown ? ` ${STAYS_DOWN}` : ''}`, () => {
-        if (ids.some((id) => !net.segs.has(id))) return 'That road has been changed since. Bulldoze it instead.';
-        const mine = new Set(ids);
-        for (const b of w.buildings.values()) if (b.access && mine.has(b.access.seg)) return 'Buildings have gone up along that road. Bulldoze it instead.';
-        for (const id of ids) net.removeSeg(id);
+        // (a road it upgraded goes back to what it was, as well as its new pieces going: see roadUndo.ts)
+        if (unUpgrade) { const err = unUpgrade(); if (err) return err; } else {
+          if (ids.some((id) => !net.segs.has(id))) return 'That road has been changed since. Bulldoze it instead.';
+          const mine = new Set(ids);
+          for (const b of w.buildings.values()) if (b.access && mine.has(b.access.seg)) return 'Buildings have gone up along that road. Bulldoze it instead.';
+          for (const id of ids) net.removeSeg(id);
+        }
         for (const b of victims) if (!blocked(net, b, w.buildings.values())) w.buildings.set(b.id, b);
         return null;
       });

@@ -20,6 +20,8 @@ import type { World } from '../world/world';
 import { modelName, sizeCost, SIZES, sizesOf, type SizeId } from '../world/sizes';
 import { applyShared } from './shared';
 import { clearTunnels } from './tunnelClear';
+import { watchUpgrade } from './roadUndo';
+import { surface } from '../world/overlaps';
 import type { JunctionStyle, RampChoice } from './junctions';
 import { isCommercial, setZone, zoneable, zoneNote, zoneOf, ZONES, zoneStretch, type ZoneId } from '../world/zoning';
 
@@ -193,7 +195,9 @@ export function applyCommand(w: World, cmd: Command): Result {
         const k = net.cubic(sg), kx = [k.p0.x, k.p1.x, k.p2.x, k.p3.x], ky = [k.p0.y, k.p1.y, k.p2.y, k.p3.y];
         if (Math.max(...kx) >= Math.min(...xs) - M && Math.min(...kx) <= Math.max(...xs) + M && Math.max(...ky) >= Math.min(...ys) - M && Math.min(...ky) <= Math.max(...ys) + M) was.set(sg.id, { k, lv: net.levelAt(sg, 0.5, false) });
       }
+      const upgrade = level >= 0 && decks === 1 && surface(cmd.type) ? watchUpgrade(w, cmd.c, cmd.type, level) : null;
       const made = w.addStacked(cmd.c, cmd.type, level, decks, cmd.bridge, single || (cmd.type !== 'highway' && !!cmd.single), lanes); // (any other road: one-way)
+      const unUpgrade = upgrade?.() ?? null;
       if (!made.length && !w.lastMerged) { for (const b of victims) w.buildings.set(b.id, b); return no('That road could not be built there.'); }
       // What undo takes away again: the new road only. `made` also holds the halves of any road the new one
       // split where it joined or crossed it, and those were there before (undo used to take them too: a highway
@@ -215,10 +219,13 @@ export function applyCommand(w: World, cmd: Command): Result {
       plots.cash -= cost;
       const over = level < 0 ? 0 : bridgeCost(cmd.c, cmd.type, lanes, cmd.bridge) * half;
       return yes(`${t.name}${level < 0 ? ' tunnel' : ''}${decks > 1 ? `, ${decks} decks,` : ''} built: ${Math.round(len)} m${price(cost)}${over >= 1000 ? ` (a bridge over water: $${fmt(over)} of it)` : ''}${victims.length ? `. ${victims.length} building${victims.length > 1 ? 's' : ''} bought out.` : '.'}${land.influence ? ` ${land.influence} influence spent crossing land you do not hold. That stretch is on nobody's land (no upkeep), but it is not a shared road: whoever claims the land may remove it.` : ''}${w.connectHint(cmd.c, cmd.type, plots.me)}`, () => {
-        if (ids.some((id) => !net.segs.has(id))) return 'That road has been changed since. Bulldoze it instead.';
-        const mine = new Set(ids);
-        for (const b of w.buildings.values()) if (b.access && mine.has(b.access.seg)) return 'Buildings have gone up along that road. Bulldoze it instead.';
-        for (const id of ids) net.removeSeg(id);
+        // (a road it upgraded goes back to what it was, as well as its new pieces going: see roadUndo.ts)
+        if (unUpgrade) { const err = unUpgrade(); if (err) return err; } else {
+          if (ids.some((id) => !net.segs.has(id))) return 'That road has been changed since. Bulldoze it instead.';
+          const mine = new Set(ids);
+          for (const b of w.buildings.values()) if (b.access && mine.has(b.access.seg)) return 'Buildings have gone up along that road. Bulldoze it instead.';
+          for (const id of ids) net.removeSeg(id);
+        }
         for (const b of victims) if (!blocked(net, b, w.buildings.values())) w.buildings.set(b.id, b);
         plots.cash += cost; plots.influence += paid;
         return null;
