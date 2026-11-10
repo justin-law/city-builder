@@ -210,6 +210,8 @@ body.build-far #dock button[data-cat]:not([data-cat='inspect']), body.build-far 
 button.on .sw { box-shadow: 0 0 0 1.5px rgba(255, 255, 255, 0.85); }
 #draft { font: 700 13px var(--font); color: #fbf8f1; background: rgba(47, 58, 76, 0.86); padding: 6px 14px; border-radius: 14px; box-shadow: 0 6px 18px rgba(54, 66, 112, 0.25); pointer-events: none; max-width: 100%; text-align: center; }
 #draft:empty { display: none; }
+/* The road being drawn: its length, heading and angles, beside the cursor (tools.ts placeReadout). */
+#roadReadout { position: fixed; left: 0; top: 0; z-index: 4; display: none; pointer-events: none; white-space: pre; font: 700 12.5px/1.35 var(--font); color: #fbf8f1; background: rgba(47, 58, 76, 0.86); padding: 5px 10px; border-radius: 10px; box-shadow: 0 6px 18px rgba(54, 66, 112, 0.25); font-variant-numeric: tabular-nums; }
 
 /* The corner: camera buttons and the map of the region. */
 #corner { position: fixed; right: 10px; bottom: 10px; display: flex; align-items: flex-end; gap: 7px; z-index: 3; pointer-events: none; }

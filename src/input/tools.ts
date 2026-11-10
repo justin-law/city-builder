@@ -38,6 +38,7 @@ import { RAMP_RULES } from '../net/rampRules';
 import type { View } from '../render/view';
 import { keyPan, keyTilt, PAN_KEYS, typingIn } from './keyPan';
 import { snapToRef } from './parallelSnap';
+import { readoutLines, type Meet } from './roadReadout';
 import { joinsRoads } from '../net/tieEnds';
 import { snapToRoad, squareUp } from './squareUp';
 import { FINGER_PX, fingerTarget, type TapAim } from './fingerTap';
@@ -532,6 +533,67 @@ export class Tools {
       const ex = push(m.x, r.left, r.right), ey = push(m.y, r.top, r.bottom);
       if (ex || ey) this.view.pan(Math.max(-1, Math.min(1, ex)) * dtMs * EDGE.speed, Math.max(-1, Math.min(1, ey)) * dtMs * EDGE.speed);
     }
+    this.placeReadout(); // (the map may have moved under the road being drawn)
+  }
+
+  /** The road being drawn's length, heading and angles (roadReadout.ts), and where on the map its label goes. */
+  private readout: { end: V2; mid: V2; h: number; text: string } | null = null;
+  private readoutEl: HTMLDivElement | null = null;
+  /** The label's size, measured when its text changes (not every frame), and where it was last put. */
+  private readoutBox = { w: 0, h: 0, x: NaN, y: NaN };
+  private readonly coarse = globalThis.matchMedia?.('(pointer: coarse)');
+  private readonly readoutV = new THREE.Vector3();
+
+  /** What the road being drawn meets at p: the open end it carries on, or the road it starts or ends on. */
+  private meetAt(p: V2): Meet | null {
+    const net = this.world.net, n = net.nearestNode(p, 0.5), at = n ? net.segsAt(n.id) : [];
+    if (n && at.length === 1) {
+      const s = at[0], c = net.cubic(s), t = s.a === n.id ? tangent(c, 0) : tangent(c, 1);
+      return { dir: s.a === n.id ? { x: -t.x, y: -t.y } : t, name: ROAD_TYPES[s.type].name.toLowerCase(), carries: true };
+    }
+    const hit = net.nearestSeg(p, 1.5);
+    return hit ? { dir: tangent(net.cubic(hit.seg), hit.t), name: ROAD_TYPES[hit.seg.type].name.toLowerCase() } : null;
+  }
+
+  /** Set the label for the road c being drawn. */
+  private setReadout(c: Cubic): void {
+    const len = cubicLength(c);
+    this.readout = len >= 1 ? {
+      end: c.p3, mid: bez(c, 0.5), h: Math.max(0, this.level) * LEVEL_H,
+      text: readoutLines(len, tangent(c, 0), tangent(c, 1), { x: c.p3.x - c.p0.x, y: c.p3.y - c.p0.y }, this.meetAt(c.p0), this.meetAt(c.p3)).join('\n'),
+    } : null;
+    if (!this.readout && !this.readoutEl) return;
+    if (!this.readoutEl) {
+      this.readoutEl = document.createElement('div');
+      this.readoutEl.id = 'roadReadout';
+      document.body.appendChild(this.readoutEl);
+    }
+    const el = this.readoutEl, text = this.readout?.text ?? '';
+    if (el.textContent !== text) {
+      el.textContent = text;
+      this.readoutBox.w = el.offsetWidth; this.readoutBox.h = el.offsetHeight;
+    }
+    this.placeReadout();
+  }
+
+  /**
+   * Put the label beside the road being drawn: off the cursor's lower right with a mouse, above the middle of the
+   * road on a touchscreen (where the finger, at its end, does not cover it); always on the screen.
+   */
+  private placeReadout(): void {
+    const el = this.readoutEl, r = this.readout, box = this.readoutBox;
+    if (!el) return;
+    const show = !!r && this.tool === 'road' && this.pts.length > 0 && !this.farOut && !this.view.street;
+    if (!show) { if (el.style.display !== 'none') el.style.display = 'none'; box.x = NaN; return; }
+    const touch = !!this.coarse?.matches, q = touch ? r!.mid : r!.end;
+    const v = this.readoutV.set(q.x, r!.h, -q.y).project(this.view.camera), rc = this.view.renderer.domElement.getBoundingClientRect();
+    const sx = rc.left + ((v.x + 1) / 2) * rc.width, sy = rc.top + ((1 - v.y) / 2) * rc.height;
+    const x0 = touch ? sx - box.w / 2 : sx + 22, y0 = touch ? sy - box.h - 56 : sy + 22;
+    const x = Math.round(Math.max(8, Math.min(innerWidth - box.w - 8, x0))), y = Math.round(Math.max(8, Math.min(innerHeight - box.h - 8, y0)));
+    if (el.style.display !== 'block') el.style.display = 'block';
+    if (x === box.x && y === box.y) return;
+    box.x = x; box.y = y;
+    el.style.transform = `translate(${x}px, ${y}px)`;
   }
 
   /** Has the held tilt key already been told the camera is at its limit? */
@@ -2203,6 +2265,7 @@ export class Tools {
     if (this.aiming) { const a = this.aimPoint(); this.mouse = this.pickWorld(a.x, a.y); }
     for (const c of [...this.preview.children]) { (c as THREE.Mesh).geometry?.dispose(); this.preview.remove(c); }
     this.view.invalidate();
+    this.readout = null; // (until the road tool sets it again below: the next frame hides the label otherwise)
     const w = this.world;
     if (this.box) { this.previewArea(this.box); return; }
     if (this.highlight) {
@@ -2249,6 +2312,7 @@ export class Tools {
         if (rs) this.ribbon(w.net.cubic(rs), w.net.halfWidth(rs) * 2 + 2, 0, HILITE, rs);
       }
       if (c) {
+        this.setReadout(c);
         for (const b of w.roadVictims(c, this.roadType, this.level < 0, this.single)) this.lot(b, BAD);
         const width = this.roadType === 'highway' && !this.single ? highwaySpacing(ROAD_TYPES.highway.lanes) + roadWidth(ROAD_TYPES.highway, 3) : roadWidth(ROAD_TYPES[this.roadType], this.roadLanes);
         if (this.level < 0) this.ribbon(c, width, 0, this.draftErr ? BAD : TUNNEL); // (a tunnel is out of sight: its line on the ground)
