@@ -31,6 +31,8 @@ import { handleAdmin, serverLog, type AdminContext } from './admin';
 import { Backups } from './backups';
 import { diskLimit, makeRoom, softLimit } from './diskBudget';
 import { Energy } from './energy';
+import { carryOn, faults, slowTick } from './faults';
+import { insane } from './sane';
 import { AHEAD, Cells } from './cells';
 import { Moderation } from './moderation';
 import { overviewIndex, serveOverview, serveReal } from './overview';
@@ -73,6 +75,10 @@ const TOWNS_REACH = 120_000;
 const FOUNDING = new Set<Command['t']>(['road', 'zone', 'place', 'subdivide', 'blueprint']);
 /** How long an edit stays on a player's list for undo (the worlds keep theirs for as long). */
 const UNDO_MS = 10 * 60_000, UNDO_KEEP = 20;
+/** A socket whose messages keep failing (more than this many in a minute) is hung up on: the browser comes back by itself. */
+const FAILS_TO_CLOSE = 5;
+/** Errors browsers report (POST /api/clientError): so many a minute from one address, so big, and the last so many kept. */
+const CLIENT_ERRORS_PER_MIN = 10, CLIENT_ERROR_BYTES = 8192, CLIENT_ERRORS_KEPT = 50;
 
 interface Conn { num: number; ws: WebSocket; shard: Shard; id: string; guest: boolean; energySent: string; slow: boolean }
 /** A player's line to the front itself. */
@@ -106,6 +112,8 @@ export interface Front {
   places: Places;
   /** Have every city save, and stop. Resolves with those that did not say they had saved. */
   shutdown(): Promise<string[]>;
+  /** How the server stands, for the log: memory, players, each city awake. */
+  healthLine(): string;
 }
 
 export async function startFront(o: FrontOptions): Promise<Front> {
@@ -160,7 +168,7 @@ export async function startFront(o: FrontOptions): Promise<Front> {
       registry.setMap(s.id, map);
       for (const id of players) known.add(id);
       console.log(`City ${s.id} is up: ${map.name}`);
-      void census([s]);
+      carryOn(census([s]), `The census of ${s.id}`);
     },
     send(conn, data, text) {
       const c = conns.get(conn);
@@ -183,6 +191,7 @@ export async function startFront(o: FrontOptions): Promise<Front> {
       for (const l of lines) if (l.id === id) sendEnergy(l);
     },
     lost(s) { for (const c of conns.values()) if (c.shard === s) c.ws.close(); },
+    slowTick(s, line) { slowTick(s.id, line); },
   }, awake);
   const shards = new Map(registry.list().map((entry) => [entry.id, newShard(entry, o.awake)] as const));
   /** The players' world lines: not to a cell, but for what isn't one cell's (see the note at the connection below). */
@@ -357,7 +366,7 @@ export async function startFront(o: FrontOptions): Promise<Front> {
     }
     if (over <= 0) return;
     const empty = awake.filter((s) => s.state === 'ready' && ![...conns.values()].some((c) => c.shard === s)).sort((a, b) => a.lastWanted - b.lastWanted);
-    for (const s of empty) { if (over-- <= 0) break; void s.sleep(o.shutdownMs ?? SHUTDOWN_MS); }
+    for (const s of empty) { if (over-- <= 0) break; carryOn(s.sleep(o.shutdownMs ?? SHUTDOWN_MS), `Putting ${s.id} to sleep`); }
   }
   /** One line for the log: the memory, the players, and each city awake. */
   function healthLine(stats: Map<string, Record<string, unknown> | null> = new Map()): string {
@@ -369,7 +378,8 @@ export async function startFront(o: FrontOptions): Promise<Front> {
       const h = stats.get(s.id);
       return `${s.id} ${s.state} ${players}p${h ? ` tick ${h.tickMs}/${h.tickMaxMs} ms heap ${h.heapMb} MB ${h.vehicles} vehicles ${h.buildings} buildings` : ''}`;
     });
-    return `rss ${mb(m.rss)}${MEMORY_LIMIT ? `/${mb(MEMORY_LIMIT)}` : ''} MB, front heap ${mb(m.heapUsed)}/${mb(m.heapTotal)} MB, external ${mb(m.external)} MB (buffers ${mb(m.arrayBuffers)}), up ${Math.round(process.uptime())} s; ${lines.size} browsers, ${conns.size} city sockets; ${awake.length} awake: ${cities.join('; ') || 'none'}`;
+    const trouble = [faults.unhandledRejections && `${faults.unhandledRejections} unhandled rejections`, faults.handlerErrors && `${faults.handlerErrors} handler errors`, clientErrors.count && `${clientErrors.count} browser errors`].filter(Boolean);
+    return `rss ${mb(m.rss)}${MEMORY_LIMIT ? `/${mb(MEMORY_LIMIT)}` : ''} MB, front heap ${mb(m.heapUsed)}/${mb(m.heapTotal)} MB, external ${mb(m.external)} MB (buffers ${mb(m.arrayBuffers)}), up ${Math.round(process.uptime())} s; ${lines.size} browsers, ${conns.size} city sockets; ${awake.length} awake: ${cities.join('; ') || 'none'}${trouble.length ? `; ${trouble.join(', ')}` : ''}`;
   }
   async function logHealth(): Promise<void> {
     const ready = [...shards.values()].filter((s) => s.state === 'ready');
@@ -390,15 +400,15 @@ export async function startFront(o: FrontOptions): Promise<Front> {
     setInterval(() => { for (const c of [...conns.values(), ...lines]) if (c.ws.readyState === c.ws.OPEN) c.ws.ping(); }, 25_000),
     // No more than so many cells awake.
     setInterval(enforceAwake, 2000),
-    setInterval(() => void logHealth(), HEALTH_LOG_MS),
-    setInterval(() => void census(), CENSUS_MS),
+    setInterval(() => carryOn(logHealth(), 'The health line'), HEALTH_LOG_MS),
+    setInterval(() => carryOn(census(), 'The census'), CENSUS_MS),
     // A city nobody has wanted for a while saves and stops.
     setInterval(() => {
       for (const s of shards.values()) {
         if (s.state !== 'ready' || Date.now() - s.lastWanted < (o.idleMs ?? IDLE_MS)) continue;
         let anyone = false;
         for (const c of conns.values()) if (c.shard === s) { anyone = true; break; }
-        if (!anyone) void s.sleep(o.shutdownMs ?? SHUTDOWN_MS);
+        if (!anyone) carryOn(s.sleep(o.shutdownMs ?? SHUTDOWN_MS), `Putting ${s.id} to sleep`);
       }
     }, Math.min(30_000, Math.max(100, (o.idleMs ?? IDLE_MS) / 4))),
     // A player's line has caught up: their vehicles can go again.
@@ -459,10 +469,11 @@ export async function startFront(o: FrontOptions): Promise<Front> {
       fs.createReadStream(file).pipe(zlib.createGzip()).pipe(res);
       return;
     }
+    if (what === 'clientError') { clientError(req, res); return; }
     if (req.method !== 'POST') { res.statusCode = 405; res.end('{}'); return; }
     let body = '';
     req.on('data', (d) => { body += d; if (body.length > 4096) req.destroy(); });
-    req.on('end', () => {
+    req.on('end', () => guarded(res, `POST /api/${what}`, () => {
       let m: Record<string, unknown>;
       try { m = JSON.parse(body) as Record<string, unknown>; } catch { res.statusCode = 400; res.end('{}'); return; }
       const from = String(req.headers['x-forwarded-for'] ?? req.socket.remoteAddress ?? '').split(',')[0].trim();
@@ -488,7 +499,48 @@ export async function startFront(o: FrontOptions): Promise<Front> {
         : accounts.signIn(m.name, m.password, from);
       if (r.ok) { if (what === 'guest') { toAll({ t: 'person', id: r.id, guest: true }); console.log(`New guest: ${r.name}`); } if (what === 'signup') toAll({ t: 'person', id: r.id, guest: false }); if (what === 'signup') console.log(`New account: ${r.name}${r.id === m.adopt ? ' (took over a browser player)' : ''}`); }
       res.end(JSON.stringify(r));
-    });
+    }));
+  }
+
+  /** A request handler that throws answers 500, and the server carries on. */
+  function guarded(res: http.ServerResponse, what: string, work: () => void): void {
+    try { work(); } catch (e) {
+      faults.handlerErrors++;
+      console.error(`${what} failed:`, e);
+      if (!res.headersSent) res.statusCode = 500;
+      if (!res.writableEnded) res.end('{}');
+    }
+  }
+
+  /**
+   * POST /api/clientError: an error in a player's browser (src/main.ts sends the first few of each page load). One line in
+   * the log each, so many a minute from one address; the last few are kept, and /health counts them.
+   */
+  const clientErrors = { count: 0, last: [] as string[], from: new Map<string, { at: number; n: number }>() };
+  function clientError(req: http.IncomingMessage, res: http.ServerResponse): void {
+    if (req.method !== 'POST') { res.statusCode = req.method === 'OPTIONS' ? 200 : 405; res.end('{}'); return; }
+    const ip = String(req.headers['x-forwarded-for'] ?? req.socket.remoteAddress ?? '').split(',')[0].trim(), now = Date.now();
+    // (the addresses are forgotten now and then, so the list can't grow without end)
+    if (clientErrors.from.size > 1000) clientErrors.from.clear();
+    let rate = clientErrors.from.get(ip);
+    if (!rate || now - rate.at > 60_000) clientErrors.from.set(ip, (rate = { at: now, n: 0 }));
+    if (++rate.n > CLIENT_ERRORS_PER_MIN) { res.statusCode = 429; res.end('{}'); req.resume(); return; }
+    // (too big: read to the end and dropped, so the answer gets back; far too big, the line is cut)
+    let body = '', size = 0;
+    req.on('data', (d: Buffer) => { size += d.length; if (size <= CLIENT_ERROR_BYTES) body += d; else if (size > 1 << 20) req.destroy(); });
+    req.on('end', () => guarded(res, 'POST /api/clientError', () => {
+      if (size > CLIENT_ERROR_BYTES) { res.statusCode = 413; res.end('{}'); return; }
+      let m: Record<string, unknown> | null;
+      try { m = JSON.parse(body) as Record<string, unknown> | null; } catch { m = null; }
+      if (!m || typeof m !== 'object') { res.statusCode = 400; res.end('{}'); return; }
+      const str = (v: unknown, n: number) => (typeof v === 'string' ? v : v === undefined || v === null ? '' : JSON.stringify(v)).replace(/\s+/g, ' ').slice(0, n);
+      const line = `Client error: ${str(m.message, 300)} | build ${str(m.build, 40) || '?'} | city ${str(m.city, 40) || '?'} | zoom ${str(m.zoom, 20) || '?'} | ${m.online ? 'online' : 'offline'} | ${str(m.userAgent, 160)} | ${str(m.stack, 2048)}`;
+      clientErrors.count++;
+      clientErrors.last.push(`${new Date(now).toISOString()} ${line}`);
+      if (clientErrors.last.length > CLIENT_ERRORS_KEPT) clientErrors.last.shift();
+      console.warn(line);
+      res.end('{"ok":true}');
+    }));
   }
 
   // ---------------------------------------------------------------- the admin page (see admin.ts): one city at a time, by ?shard=
@@ -541,10 +593,11 @@ export async function startFront(o: FrontOptions): Promise<Front> {
     if (!s) { res.statusCode = 404; res.end('{}'); return; }
     res.statusCode = list.every((c) => c.state === 'down') ? 503 : 200;
     const figures = s.state === 'ready' ? await s.call<object>('health', undefined, 5000).catch(() => ({})) : {};
-    res.end(JSON.stringify({ ...figures, cellsReached: cells.reach, players: conns.size, disk: { usedMb: Math.round(disk.used / 1e6), limitMb: Math.round(diskLimit() / 1e6), over: disk.over }, shards: list.map((c) => ({ id: c.id, name: c.entry.name, state: c.state, players: count(c) })) }));
+    const mem = process.memoryUsage();
+    res.end(JSON.stringify({ ...figures, front: { rssMb: Math.round(mem.rss / 1e6), heapMb: Math.round(mem.heapUsed / 1e6) }, unhandledRejections: faults.unhandledRejections, handlerErrors: faults.handlerErrors, clientErrors: clientErrors.count, cellsReached: cells.reach, players: conns.size, disk: { usedMb: Math.round(disk.used / 1e6), limitMb: Math.round(diskLimit() / 1e6), over: disk.over }, shards: list.map((c) => ({ id: c.id, name: c.entry.name, state: c.state, players: count(c) })) }));
   }
 
-  const server = http.createServer((req, res) => {
+  const server = http.createServer((req, res) => guarded(res, `${req.method} ${String(req.url).slice(0, 80)}`, () => {
     const url = new URL(req.url ?? '/', 'http://x');
     if (handleAdmin(req, res, url, admin)) return;
     if (url.pathname.startsWith('/api/')) { api(req, res, url.pathname.slice(5)); return; }
@@ -564,7 +617,7 @@ export async function startFront(o: FrontOptions): Promise<Front> {
       ask<object>(url, 'debug').then((d) => res.end(JSON.stringify({ ...d, accounts: accounts.count }, null, 1)), (e: unknown) => { res.statusCode = 503; res.end(JSON.stringify({ error: String(e) })); });
       return;
     }
-    if (url.pathname === '/health') { void health(url, res); return; }
+    if (url.pathname === '/health') { health(url, res).catch((e: unknown) => { console.error('GET /health failed:', e); if (!res.writableEnded) { res.statusCode = 500; res.end('{}'); } }); return; }
     // The page's own addresses (/advanced, a shared spot like /@1200,-340,16z) are the game too.
     const page = url.pathname === '/' || url.pathname === '/advanced' || url.pathname.startsWith('/@');
     const file = path.join(DIST, path.normalize(page ? 'index.html' : url.pathname));
@@ -585,7 +638,7 @@ export async function startFront(o: FrontOptions): Promise<Front> {
     }
     filesSent += fs.statSync(file).size;
     fs.createReadStream(file).pipe(res);
-  });
+  }));
   // Text messages (the world, road speeds) are compressed on the wire; the vehicle stream is already as small as it gets.
   const wss = new WebSocketServer({ server, maxPayload: 1 << 20, perMessageDeflate: { threshold: 512, serverNoContextTakeover: true, clientNoContextTakeover: true } });
 
@@ -704,7 +757,7 @@ export async function startFront(o: FrontOptions): Promise<Front> {
     console.log(`${l.name} named a place ${p.name}, at ${at.lat.toFixed(4)}, ${at.lon.toFixed(4)}`);
     pinsChanged([p]);
     tell(true, `${p.name} is on the map. Anyone can find it in search.`);
-    void census(undefined, true);
+    carryOn(census(undefined, true), 'The census');
   }
   function pinEdit(l: Line, m: Extract<ToServer, { type: 'pinEdit' }>): void {
     const tell = (ok: boolean, text: string) => raw(l.ws, { type: 'result', ok, text });
@@ -731,12 +784,31 @@ export async function startFront(o: FrontOptions): Promise<Front> {
       raw(l.ws, { type: 'result', ok: !bad, text: bad?.text ?? (SHARED && !energy.unlimited ? 'Undone. The energy is back.' : 'Undone.') });
     });
   }
-  function worldLine(ws: WebSocket, ip: string): void {
-    let l: Line | null = null;
-    ws.on('message', (data) => {
+  /**
+   * A socket's message handler, made safe: a message that throws is written to the log (its type and the player, nothing more),
+   * the player is told it did not work, and the server carries on. A socket whose messages keep failing is hung up on.
+   */
+  function guard(ws: WebSocket, who: () => string, handle: (m: ToServer) => void): (data: unknown) => void {
+    let fails = 0, since = 0;
+    return (data) => {
       let m: ToServer;
       try { m = JSON.parse(String(data)) as ToServer; } catch { return; }
-      if (!m || typeof m !== 'object') return;
+      try { handle(m); } catch (e) {
+        faults.handlerErrors++;
+        const type = m && typeof m === 'object' && typeof m.type === 'string' ? m.type.slice(0, 32) : '?';
+        console.error(`A ${type} message from ${who()} failed:`, e);
+        raw(ws, { type: 'result', ok: false, text: 'That did not work.' });
+        if (Date.now() - since > 60_000) { since = Date.now(); fails = 0; }
+        if (++fails > FAILS_TO_CLOSE) { console.warn(`Hanging up on ${who()}: ${fails} messages failed in a minute.`); ws.close(); }
+      }
+    };
+  }
+
+  function worldLine(ws: WebSocket, ip: string): void {
+    let l: Line | null = null;
+    ws.on('message', guard(ws, () => (l ? `${l.name} (world line)` : 'a browser not signed in'), (m) => {
+      // (what no browser sends is turned away whole, before anything looks inside it)
+      if (insane(m)) return;
       if (m.type === 'hello') {
         if (l) return;
         const who = accounts.check(m.token);
@@ -781,12 +853,12 @@ export async function startFront(o: FrontOptions): Promise<Front> {
       else if (m.type === 'pinMerge') pinMerge(l, m);
       else if (m.type === 'placesAsk') {
         const who = l, at = { lat: Number(m.lat), lon: Number(m.lon) };
-        if (Number.isFinite(at.lat) && Number.isFinite(at.lon)) void freshen(at).catch(() => {}).then(() => raw(who.ws, { type: 'placesMap', towns: townsNear(at) }));
+        if (Number.isFinite(at.lat) && Number.isFinite(at.lon)) carryOn(freshen(at).catch(() => {}).then(() => raw(who.ws, { type: 'placesMap', towns: townsNear(at) })), 'The towns near a place');
       } else if (m.type === 'placeAsk') {
         const who = l, p = pins.get(String(m.id));
-        if (p) void freshen(p).catch(() => {}).then(() => { const card = placeCard(who, p.id); if (card) raw(who.ws, card); });
+        if (p) carryOn(freshen(p).catch(() => {}).then(() => { const card = placeCard(who, p.id); if (card) raw(who.ws, card); }), 'A place card');
       }
-    });
+    }));
     ws.on('close', () => { if (l) lines.delete(l); });
   }
 
@@ -803,9 +875,7 @@ export async function startFront(o: FrontOptions): Promise<Front> {
     // (down, just going to sleep, or the server is stopping: the browser tries again by itself)
     if (stopping || shard.state === 'down' || shard.state === 'stopped' || shard.state === 'sleeping') { ws.close(); return; }
     shard.wake();
-    ws.on('message', (data) => {
-      let m: ToServer;
-      try { m = JSON.parse(String(data)) as ToServer; } catch { return; }
+    ws.on('message', guard(ws, () => (c ? `${accounts.nameOf(c.id) ?? c.id.slice(0, 8)} in ${shard.id}` : `a browser not signed in, in ${shard.id}`), (m) => {
       if (!m || typeof m !== 'object' || typeof m.type !== 'string') return; // ('null' parses too)
       if (m.type === 'hello') {
         if (c) return;
@@ -829,7 +899,7 @@ export async function startFront(o: FrontOptions): Promise<Front> {
         const cost = pay(c, m.cmd);
         if (cost !== null) shard.post({ t: 'msg', conn: c.num, m: { ...m, cost } });
       } else shard.post({ t: 'msg', conn: c.num, m: m as ToHost });
-    });
+    }));
     ws.on('close', () => {
       if (!c) return;
       conns.delete(c.num);
@@ -846,7 +916,7 @@ export async function startFront(o: FrontOptions): Promise<Front> {
   console.log(`One More Lane server on http://localhost:${port}: ${registry.list().map((e) => e.name).join(', ')}`);
 
   return {
-    port, registry, shards, cells, pins, places, census: () => census(undefined, true),
+    port, registry, shards, cells, pins, places, census: () => census(undefined, true), healthLine: () => healthLine(),
     async shutdown() {
       stopping = true;
       painter.stop();

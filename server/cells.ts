@@ -140,7 +140,7 @@ export class Cells {
   /** Someone is looking at this cell: survey it if nothing is known of it yet. */
   look(c: PlaneCell, diskFull: boolean, priority = LOOKED_AT): void {
     const id = cellId(c), had = this.queue.find((q) => cellId(q.c) === id);
-    if (had) { if (priority < had.priority) { had.priority = priority; void this.next(); } return; }
+    if (had) { if (priority < had.priority) { had.priority = priority; this.kick(); } return; }
     if (this.going === id) return;
     const s = this.state(c), owed = !!this.shardOf(c)?.pending || this.owedAgain(c);
     if (!owed && s !== 'untouched' && s !== 'failed') return;
@@ -150,7 +150,7 @@ export class Cells {
     this.failed.delete(id);
     this.queue.push({ c, priority });
     if (priority === LOOKED_AT) this.o.changed(id);
-    void this.next();
+    this.kick();
     if (!this.naturalEarth) {
       this.naturalEarth = true;
       void fetchNaturalEarth(path.join(this.dataDir, 'terrain-cache'), this.o.terrain).catch(() => { this.naturalEarth = false; });
@@ -169,6 +169,11 @@ export class Cells {
     if (s === 'surveyed' || s === 'built') this.reach.ready++;
   }
 
+  /** On to the next survey, if there is one (whatever goes wrong is written to the log, and the next one tried in its turn). */
+  private kick(): void {
+    this.next().catch((e: unknown) => { this.going = null; console.error('The survey queue failed:', e); });
+  }
+
   private async next(): Promise<void> {
     if (this.going) return;
     // (nobody looking or heading there any more: it can wait until someone is)
@@ -179,7 +184,7 @@ export class Cells {
     // (one at a time, and for what is only ahead, politely)
     if (first.priority >= AHEAD && Date.now() < this.aheadAt) {
       clearTimeout(this.timer);
-      this.timer = setTimeout(() => void this.next(), this.aheadAt - Date.now());
+      this.timer = setTimeout(() => this.kick(), this.aheadAt - Date.now());
       this.timer.unref?.();
       return;
     }
@@ -222,7 +227,7 @@ export class Cells {
     }
     this.going = null;
     this.o.changed(id);
-    void this.next();
+    this.kick();
   }
 
   /** After a survey: made without OpenStreetMap, it is tried again later, by itself, and later each time; made with it, that is done with. */

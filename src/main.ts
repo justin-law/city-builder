@@ -73,6 +73,7 @@ import type { GlobeHooks, GlobeScreen } from './globe/globeScreen';
 import { buildPlotOverlay } from './render/plotMesh';
 import { buildPollutionOverlay } from './render/pollutionMesh';
 import { apiOf, joinRegion, serverUrl } from './online/session';
+import { startErrorBeacon } from './online/errorBeacon';
 import './shared.css';
 import { Career } from './world/career';
 import { DAY_START, MAP_HALF } from './config';
@@ -1105,6 +1106,8 @@ if (params.has('globe') && (arriving || landing)) {
 await showLoading(mode === 'online' ? 'Joining the region…' : slot ? 'Loading your city…' : onNewYork && playsOnNewYork(mode, scenario) ? 'Building Manhattan street by street… (half a minute or more)' : mode === 'blank' ? 'Clearing the land…' : 'Building the city…');
 if (mode === 'online') {
   online = true;
+  // (an error in this browser goes to the server's log: the first few of each page load)
+  startErrorBeacon(apiOf(serverUrl(params)), () => ({ city: params.get('shard') ?? mapId(), zoom: view.metresPerPixel }));
   // A server on the plane: one connection to the whole Earth, coming down where this browser last was.
   const about = await fetch(`${apiOf(serverUrl(params))}/api/world`).then((r) => r.json() as Promise<{ plane?: boolean; home?: LatLon }>).catch(() => ({ plane: false }) as { plane?: boolean; home?: LatLon });
   if (about.plane && about.home) {
