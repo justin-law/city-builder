@@ -359,6 +359,31 @@ describe('a road across a border', () => {
     l.ws.terminate();
   }, 60000);
 
+  it('takes back the last edit that can be, not an older one where the last thing done was', async () => {
+    const { f, l, w, c, ida, idb } = await two();
+    // A street on the far side, zoned (until there is no more of that side to zone); then a street on the near side.
+    expect((await l.edit(w.x, w.y, road(straight({ x: c.p3.x - 300, y: c.p3.y + 200 }, { x: c.p3.x, y: c.p3.y + 200 })))).ok).toBe(true);
+    const zone = { t: 'zone' as const, p: { x: c.p3.x - 150, y: c.p3.y + 220 }, zone: 'res-low' as const };
+    let text = '';
+    for (let k = 0; k < 6 && !/already/.test(text); k++) text = (await l.edit(w.x, w.y, zone)).text;
+    expect(text).toMatch(/already/);
+    expect((await l.edit(w.x, w.y, road(straight({ x: c.p0.x, y: c.p0.y + 200 }, { x: c.p0.x + 300, y: c.p0.y + 200 })))).ok).toBe(true);
+    // A tap on the far side that changes nothing (zoned that way already): it leaves nothing there to take back.
+    const again = await l.edit(w.x, w.y, zone);
+    expect(again.ok).toBe(true);
+    expect(again.text).toMatch(/already/);
+    const zoned = async () => Object.keys((await f.shards.get(idb)!.call<{ world: { zoned: Record<string, unknown> } }>('state', [])).world.zoned);
+    expect(await zoned()).toContain('res-low');
+    // Undo: the near side's street goes, as the last thing made. (It used to take the far side's zoning back, and leave the street.)
+    const a = l.wait((m) => m.type === 'result', true);
+    l.send({ type: 'editUndo' });
+    expect(((await a) as { ok: boolean }).ok).toBe(true);
+    expect(await saved(f, ida)).toBe(0);
+    expect(await saved(f, idb)).toBe(1);
+    expect(await zoned()).toContain('res-low');
+    l.ws.terminate();
+  }, 60000);
+
   it('is built in neither cell if one says no', async () => {
     const { f, l, w, c, ida, idb } = await two();
     // Someone else's road on the far side, right along where this one would go: that side refuses it.

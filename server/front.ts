@@ -717,8 +717,12 @@ export async function startFront(o: FrontOptions): Promise<Front> {
         for (const s of worlds) { if (seen.has(s.id)) return tell(false, 'That road crosses the same border twice: draw it in two strokes.'); seen.add(s.id); }
       }
       let done = 0, text = '', failed = '';
+      // The worlds left holding something of this edit that can be taken back: an undo asks those, and no others. (A world whose
+      // piece was refused, or can't be taken back, would take back whatever this player last made there instead.)
+      const kept: string[] = [];
       for (let k = 0; k < r.edits.length; k++) {
         const a = await worlds[k].prepare({ who, cmd: r.edits[k].cmd, ends: r.edits[k].ends });
+        if (a.ok && a.undo) kept.push(worlds[k].id);
         if (!a.ok) { failed = a.text; if (!r.atomic && done) await worlds[k].call('abort').catch(() => {}); if (r.atomic) break; else continue; }
         text = a.text;
         done++;
@@ -731,7 +735,7 @@ export async function startFront(o: FrontOptions): Promise<Front> {
       if (r.atomic) await Promise.all(worlds.map((s) => s.call('commit').catch((e: Error) => console.error(`${s.id} could not finish an edit: ${e.message}`))));
       if (!done) return tell(false, failed || 'That did not work.');
       if (cost) { energy.spend(l.id, cost); sendEnergy(l); }
-      l.undo.push({ at: Date.now(), shards: worlds.slice(0, r.edits.length).map((s) => s.id), cost: cost ?? 0 });
+      if (kept.length) l.undo.push({ at: Date.now(), shards: kept, cost: cost ?? 0 });
       if (l.undo.length > UNDO_KEEP) l.undo.shift();
       if (r.atomic && r.edits[0].cmd.t === 'road') text = `Road built across the border into the next part of the map.`;
       // (always an answer, if only an empty one, so the browser and the stress bots know the edit is done: a brush's dabs say nothing)

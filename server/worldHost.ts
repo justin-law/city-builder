@@ -1362,13 +1362,13 @@ export function createWorldHost(o: HostOptions) {
    * Try this world's piece of an edit. It stands on this world's roads from here, as nothing is sent or simulated until it is
    * settled: commit tells everyone, abort takes it back. One at a time (the front holds a lock per cell).
    */
-  function prepare(who: { id: string; guest: boolean; name: string }, cmd: Command, ends: V2[] = []): { ok: boolean; text: string } {
+  function prepare(who: { id: string; guest: boolean; name: string }, cmd: Command, ends: V2[] = []): { ok: boolean; text: string; /** it can be taken back (undoEdit), once it stands */ undo?: boolean } {
     names.set(who.id, who.name);
     const told: FromServer[] = [], tried = attempt(who, cmd, 0, (m) => told.push(m));
     if (!tried) { const r = told.find((m) => m.type === 'result'); return { ok: false, text: r?.type === 'result' ? r.text : 'That did not work.' }; }
     if (!tried.r.ok) return { ok: false, text: tried.r.text };
     held = { who, tried, ends };
-    return { ok: true, text: tried.r.text };
+    return { ok: true, text: tried.r.text, undo: !!tried.r.undo };
   }
   /** It stands: mark its ends on the border, and tell everyone. */
   function commit(): void {
