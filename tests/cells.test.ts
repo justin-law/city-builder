@@ -325,6 +325,25 @@ describe('building on fresh land', () => {
   }, 60000);
 });
 
+describe('a guest who makes an account', () => {
+  it('is told so on the world line: the browser has its name and what a signed-in player may do from there', async () => {
+    const { f } = await front();
+    const g = (await (await fetch(`http://127.0.0.1:${f.port}/api/guest`, { method: 'POST', body: '{}' })).json()) as { token: string };
+    const l = new Line(f.port, g.token);
+    const first = await l.wait((m) => m.type === 'welcome') as Extract<FromServer, { type: 'welcome' }>;
+    expect(first.guest).toBe(true);
+    const again = l.wait((m) => m.type === 'welcome', true) as Promise<Extract<FromServer, { type: 'welcome' }>>;
+    const r = (await (await fetch(`http://127.0.0.1:${f.port}/api/upgrade`, { method: 'POST', body: JSON.stringify({ token: g.token, name: 'Rosa Luz', password: 'a long enough password' }) })).json()) as { ok: boolean };
+    expect(r.ok).toBe(true);
+    const now = await Promise.race([again, new Promise<null>((res) => setTimeout(() => res(null), 3000))]);
+    expect(now).not.toBeNull();
+    expect(now!.guest).toBe(false);
+    expect(now!.name).toBe('Rosa Luz');
+    expect(now!.you).toBe(first.you);
+    l.ws.terminate();
+  }, 60000);
+});
+
 describe('a road across a border', () => {
   async function two() {
     const { f, d } = await front(), l = await player(f), g = acrossBorder(9, 9), ida = cellId(g.a), idb = cellId(g.b);

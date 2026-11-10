@@ -488,7 +488,9 @@ export async function startFront(o: FrontOptions): Promise<Front> {
         if (u.ok) {
           for (const c of conns.values()) if (c.id === u.id) { c.guest = false; c.energySent = ''; sendEnergy(c); }
           toAll({ t: 'upgraded', id: u.id, name: u.name });
-          for (const l of lines) if (l.id === u.id) { l.name = u.name; l.guest = false; }
+          // (and on their world line, which is where a browser on the plane takes its name and its rules from: the cells' welcomes
+          // stop at the window. Without it the menu went on saying guest, and offering to make the account, until the page was reloaded)
+          for (const l of lines) if (l.id === u.id) { l.name = u.name; l.guest = false; raw(l.ws, { type: 'welcome', you: u.id, name: u.name, players: [], ...(SHARED ? { rules: 'shared' as const, guest: false } : {}) }); }
           pinsChanged(pins.renameOwner(u.id, u.name));
           console.log(`A guest became ${u.name}`);
         }
