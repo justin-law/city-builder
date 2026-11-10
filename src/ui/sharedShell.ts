@@ -388,7 +388,7 @@ export class SharedShell {
       const curve = d.tools.bendMode !== 'curve';
       d.tools.setBendMode(curve ? 'curve' : 'straight');
       this.drawBend();
-      if (!this.barMessage(curve ? 'Curved: roads bend smoothly out of the road you carry on from' : 'Straight: roads go in a straight line', false, 2000)) d.message(curve ? 'Curved roads: they bend smoothly out of the road you carry on from (hold Shift for a straight one)' : 'Straight roads');
+      if (!this.barMessage(curve ? 'Curved: roads bend smoothly out of the road you carry on from' : 'Straight: roads go in a straight line', false, 2000)) d.message(curve ? 'Curved roads: they bend smoothly out of the road you carry on from; from open ground, click where it bends, then its end (hold Shift for a straight one)' : 'Straight roads');
     });
     // (a phone's one line cuts the hint short: a tap shows all of it, and a tap on a message puts it away)
     $('.sw-hint').addEventListener('click', () => {
@@ -701,7 +701,7 @@ barMessage(text: string, bad: boolean, ms = bad ? 5000 : 4000): boolean {
   private drawBend(): void {
     const curve = this.d.tools.bendMode === 'curve', b = this.toolbar.querySelector<HTMLElement>('.sw-bend')!;
     const label = curve ? 'Curved roads' : 'Straight roads';
-    b.title = curve ? 'Curved roads: they bend smoothly out of the road you carry on from. Tap for straight ones.' : 'Straight roads. Tap for curved ones, which bend smoothly out of the road you carry on from.';
+    b.title = curve ? 'Curved roads: they bend smoothly out of the road you carry on from, or from open ground through the point clicked second (or the way you drag). Tap for straight ones.' : 'Straight roads. Tap for curved ones, which bend smoothly out of the road you carry on from.';
     b.setAttribute('aria-label', label);
     b.innerHTML = `<svg viewBox="0 0 24 24" class="line">${curve ? '<path d="M5 20C5 11 11 5 20 5"/>' : '<path d="M5 19 19 5"/>'}<circle cx="5" cy="${curve ? 20 : 19}" r="1.6" fill="currentColor"/></svg><span>${curve ? 'Curve' : 'Straight'}</span>`;
   }

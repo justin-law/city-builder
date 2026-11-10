@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { bendRoad, carryOnAt } from '../src/input/roadBend';
-import { straight, tangent, type V2 } from '../src/net/geometry';
+import { Tools } from '../src/input/tools';
+import { bez, straight, tangent, type Cubic, type V2 } from '../src/net/geometry';
+import type { RoadTypeId } from '../src/net/roadTypes';
+import type { Command } from '../src/online/commands';
 import { World } from '../src/world/world';
 
 /** "When I'm drawing roads, it's unpredictable when the road will be straight vs curved" (2026-10-30): a switch now says. */
@@ -68,5 +71,62 @@ describe('the Straight / Curve switch for new roads', () => {
     // (p1 = a + 2/3 of the control point: k = 0.45 at a gentle angle, 0.6 at a right angle)
     expect(gentle.p1.x / 200).toBeCloseTo((2 / 3) * (0.45 + 0.15 * (1 - Math.cos(20 * deg))), 6);
     expect(sharp.p1.x / 200).toBeCloseTo((2 / 3) * 0.6, 6);
+  });
+});
+
+/** The road tool without a screen (as in extendRoad.test.ts), with the Curve switch on. */
+function curveTool(w: World, sent?: Command[]) {
+  const said: string[] = [];
+  const t = Object.create(Tools.prototype) as unknown as { click(p: V2): void; pts: V2[]; roadType: RoadTypeId };
+  Object.assign(t, {
+    world: w, tool: 'road', curve: false, level: 0, oneDeck: false, deckChoice: 1, bridge: 'auto', pts: [], roadTail: null, mouse: null, keys: new Set(), locked: null, remote: sent ? (c: Command) => sent.push(c) : null, oneSide: false, bendMode: 'curve', parallelRef: null,
+    ev: { onMessage: (m: string) => said.push(m), onToolChange: () => {}, onInfo: () => {} },
+    refresh: () => {},
+  });
+  t.roadType = 'street';
+  return { t, said };
+}
+const offY = (c: Cubic) => Math.abs(bez(c, 0.5).y); // (how far the road's middle is off the line y = 0)
+
+/** "When I select to build a curved road, the first road segment stays straight" (2026-11-10): from open ground there was nothing to bend out of. */
+describe('the first Curve road, with nothing to bend out of', () => {
+  it('takes the second click as where it bends, and builds it curved on the third', () => {
+    const w = new World(), { t } = curveTool(w);
+    t.click({ x: 0, y: 0 });
+    t.click({ x: 100, y: 80 }); // (the bend: nothing built yet)
+    expect(w.net.segs.size).toBe(0);
+    t.click({ x: 200, y: 0 });
+    const segs = [...w.net.segs.values()];
+    expect(segs.length).toBeGreaterThan(0);
+    expect(Math.max(...segs.map((s) => offY(w.net.cubic(s))))).toBeGreaterThan(20);
+    // (and the next one carries on out of it, two clicks as before)
+    t.click({ x: 300, y: 150 });
+    expect(w.net.segs.size).toBeGreaterThan(segs.length);
+  });
+
+  it('online, the first road sent is curved, and the next bends out of it before the server has built it', () => {
+    const sent: Command[] = [], w = new World(), { t } = curveTool(w, sent);
+    t.click({ x: 0, y: 0 });
+    t.click({ x: 100, y: 80 });
+    t.click({ x: 200, y: 0 });
+    expect(sent.length).toBe(1);
+    const first = sent[0] as Extract<Command, { t: 'road' }>;
+    expect(offY(first.c)).toBeGreaterThan(20);
+    t.click({ x: 300, y: -100 }); // (two clicks: it carries on from the road just sent)
+    expect(sent.length).toBe(2);
+    const next = (sent[1] as Extract<Command, { t: 'road' }>).c, out = tangent(first.c, 1), along = tangent(next, 0);
+    expect(along.x * out.x + along.y * out.y).toBeCloseTo(1, 3);
+  });
+
+  it('a Curve drag bends the way it was drawn', () => {
+    const w = new World(), { t } = curveTool(w), d = t as unknown as { roadDrag: boolean; dragPath: V2[]; draftCurveRaw(end: V2): Cubic | null };
+    t.pts = [{ x: 0, y: 0 }];
+    d.roadDrag = true;
+    d.dragPath = [{ x: 50, y: 30 }, { x: 100, y: 60 }, { x: 150, y: 30 }];
+    const c = d.draftCurveRaw({ x: 200, y: 0 })!;
+    expect(bez(c, 0.5).x).toBeCloseTo(100, 6);
+    expect(bez(c, 0.5).y).toBeCloseTo(60, 6); // (through the point of the drag furthest off the line)
+    d.dragPath = [{ x: 100, y: 1 }];
+    expect(offY(d.draftCurveRaw({ x: 200, y: 0 })!)).toBeLessThan(1e-9); // (a wobble is still straight)
   });
 });

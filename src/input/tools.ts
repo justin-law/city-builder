@@ -1293,11 +1293,13 @@ export class Tools {
     }
     if (this.drag && this.roadFrom && !this.roadDrag && Math.hypot(e.clientX - this.drag.x, e.clientY - this.drag.y) > (this.drag.touch ? 9 : 5)) {
       this.roadDrag = true;
+      this.dragPath = [];
       this.drag.moved = true;
       if (!this.pts.length) this.click(this.roadFrom); // (the first point; a road already begun with a click carries on from there)
     }
     if (e.target !== this.view.renderer.domElement && !this.drag) return;
     this.mouse = this.pickWorld(e.clientX, e.clientY);
+    if (this.roadDrag && this.mouse) this.dragPath.push(this.mouse);
     if (this.roadDrag && this.drag?.touch) this.edgeScroll(e.clientX, e.clientY); // (nothing is built until the finger lifts)
     const painting = this.drag && this.drag.button === 0 && this.mouse && !(this.drag.touch && this.touchMode === 'move');
     if (painting && this.tool === 'zone') {
@@ -1349,6 +1351,7 @@ export class Tools {
       this.roadDrag = false;
       this.stopEdge();
       const p = this.pickWorld(e.clientX, e.clientY);
+      if (p && this.bendPointNext) this.pts.push(this.dragBend(this.snap(p))); // (a Curve drag bends the way it was drawn)
       if (p && this.pts.length) this.click(p);
       // (a finger's road ends here, marked, for the next drag to carry on from; if it couldn't be built, its start is)
       if (d?.touch && this.pts.length) this.roadTail = { ...this.pts[0] };
@@ -1648,7 +1651,39 @@ export class Tools {
     this.parallelOn = false;
     // (an end snapped onto an open road end stays there: joining it matters more than squaring up)
     const n = this.world.net.nearestNode(end, 0.5), onEnd = !!n && this.world.net.segsAt(n.id).length === 1;
-    return bendRoad(curve ? 'curve' : 'straight', a, end, curve ? carryOnAt(this.world.net, a) : null, (e) => (onEnd ? e : this.snapAngle(a, e)));
+    // (with no road to bend out of, the bend goes through the point clicked second, or the way a drag went: see bendPointNext)
+    if (curve && pts.length === 2) return quadToCubic(a, pts[1], end);
+    if (curve && this.roadDrag && this.bendPointNext) return quadToCubic(a, this.dragBend(end), end);
+    return bendRoad(curve ? 'curve' : 'straight', a, end, curve ? this.bendFrom(a) : null, (e) => (onEnd ? e : this.snapAngle(a, e)));
+  }
+
+  /** The end of the road last drawn and the way it was heading there, for carrying on before the server has built it. */
+  private drawnTo: { at: V2; dir: V2 } | null = null;
+  /** The way a Curve road starting at `a` bends out of: the road end it carries on from, or (online) the road just sent to there. */
+  private bendFrom(a: V2): V2 | null {
+    const d = this.drawnTo;
+    return carryOnAt(this.world.net, a) ?? (d && !this.world.net.nearestNode(a, 0.5) && Math.hypot(d.at.x - a.x, d.at.y - a.y) < 0.5 ? d.dir : null);
+  }
+  /** Curve, from open ground or partway along a road (nothing to bend out of): the next click is where the road bends, not its end. */
+  private get bendPointNext(): boolean {
+    return this.bendNow === 'curve' && !this.curve && this.roadType !== 'ramp' && !this.single && this.pts.length === 1 && !this.bendFrom(this.pts[0]);
+  }
+  /** The pointer's way since a road drag began (for a Curve drag with nothing to bend out of). */
+  private dragPath: V2[] = [];
+  /** The bend of a Curve drag from pts[0] to `end`: the curve passes through the point of the drag furthest off the straight line. */
+  private dragBend(end: V2): V2 {
+    const a = this.pts[0], d = { x: end.x - a.x, y: end.y - a.y }, L = Math.hypot(d.x, d.y) || 1;
+    let far = { x: (a.x + end.x) / 2, y: (a.y + end.y) / 2 }, off = 2; // (wobbles under 2 m off the line: a straight road)
+    for (const q of this.dragPath) {
+      const o = Math.abs((q.x - a.x) * d.y - (q.y - a.y) * d.x) / L;
+      if (o > off) { off = o; far = q; }
+    }
+    // (a quadratic's middle is a quarter of each end and half its control point)
+    return { x: 2 * far.x - (a.x + end.x) / 2, y: 2 * far.y - (a.y + end.y) / 2 };
+  }
+  /** Note the end of a road just drawn, to bend out of with the next. */
+  private drew(c: Cubic): void {
+    this.drawnTo = { at: { x: c.p3.x, y: c.p3.y }, dir: tangent(c, 1) };
   }
 
   /**
@@ -1678,6 +1713,7 @@ export class Tools {
   }
   setBendMode(m: BendMode): void {
     this.bendMode = m;
+    this.pts = this.pts.slice(0, 1);
     this.refresh();
     this.ev.onToolChange();
   }
@@ -1745,7 +1781,7 @@ export class Tools {
       case 'road': {
         const sp = this.snap(p);
         if (!this.pts.length) { this.pts = [sp]; this.startLevel(sp); break; }
-        if (this.curve && this.pts.length === 1) { this.pts.push(p); break; }
+        if ((this.curve && this.pts.length === 1) || this.bendPointNext) { this.pts.push(p); break; }
         const c = this.draftCurve(sp)!;
         if (cubicLength(c) < 1) break;
         if (this.draftErr) { this.ev.onMessage(this.draftErr, true); break; }
@@ -1769,6 +1805,7 @@ export class Tools {
           if (this.oneWayRoad && [c.p0, c.p3].some((q) => { const n = w.net.nearestNode(q, 2); return !!n && w.net.segsAt(n.id).length < 2; })) note += ' One-way roads need a way in and a way out: join both ends to other roads.';
           this.ev.onMessage(`${ROAD_TYPES[this.roadType].name}${this.level < 0 ? ' tunnel' : ''}${this.decks > 1 ? `, ${this.decks} decks,` : ''} built (${Math.round(cubicLength(c))} m, $${fmt(cost)})${victims.length ? `. ${victims.length} building${victims.length > 1 ? 's' : ''} condemned.` : '.'}${merged}${note}${w.connectHint(c, this.roadType)}`);
         }
+        this.drew(c);
         this.pts = [{ x: c.p3.x, y: c.p3.y }]; // keep drawing from the end
         break;
       }
@@ -1982,7 +2019,7 @@ export class Tools {
       case 'road': {
         const sp = this.snap(p);
         if (!this.pts.length) { this.pts = [sp]; this.startLevel(sp); return; }
-        if (this.curve && this.pts.length === 1) { this.pts.push(p); return; }
+        if ((this.curve && this.pts.length === 1) || this.bendPointNext) { this.pts.push(p); return; }
         const c = this.draftCurve(sp)!;
         if (cubicLength(c) < 1) return;
         if (this.draftErr) { this.ev.onMessage(this.draftErr, true); return; }
@@ -1992,6 +2029,7 @@ export class Tools {
         if (this.roadPieceMax) send({ ...road, c: pieces[0], ...(pieces.length > 1 ? { then: pieces.slice(1) } : {}) });
         else for (const piece of pieces) send({ ...road, c: piece });
         this.sentFrom = { x: c.p0.x, y: c.p0.y };
+        this.drew(c);
         this.pts = [{ x: c.p3.x, y: c.p3.y }]; // keep drawing from the end
         return;
       }
@@ -2222,7 +2260,7 @@ export class Tools {
         const ramps = this.draftErr ? null : this.rampsPreview(c);
         if (ramps) this.drawJunctions(ramps.result.plans, (jp) => ramps.result.left.some((l) => l.j === jp.j));
         if (ROAD_TYPES[this.roadType].oneWay || this.single || this.oneWayRoad) this.arrows(c, Math.max(0, this.level) * LEVEL_H + 0.8, this.draftErr ? BAD : 0xffffff);
-        if (this.curve && this.pts.length === 2) this.marker(this.pts[1], Math.max(0, this.level) * LEVEL_H, HILITE);
+        if (this.pts.length === 2) this.marker(this.pts[1], Math.max(0, this.level) * LEVEL_H, HILITE);
       }
       return;
     }
