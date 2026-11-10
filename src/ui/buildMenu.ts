@@ -162,8 +162,10 @@ export function itemList(c: BuildCategory, active: string | null): string {
     : i.zone ? `<span class="sw-pic"><i class="sw-swatch" style="background:${i.zone === 'none' ? '#fff' : ZONES[i.zone].color}"></i></span>`
     : `<span class="sw-pic"><span class="sw-dot" style="background:${c.color}"><svg viewBox="0 0 20 20" class="line">${i.icon ?? c.icon}</svg></span></span>`;
   const rows = [...c.items].sort((a, b) => Number(b.allowed) - Number(a.allowed));
+  // (buildings carry no price tag: only roads, zones and transit show what they take)
+  const tag = (i: BuildItem) => i.allowed && i.cost && !i.kind && i.id !== 'subdivide';
   return `<div class="sw-items">${rows.map((i) => `<button type="button" data-t="${i.id}" class="${i.allowed ? '' : 'soon'}${i.id === active ? ' on' : ''}"${i.noDraft ? ' data-nodraft' : ''}${i.kind ? ` data-pic="${i.kind}"` : ''}${i.allowed ? '' : ' aria-disabled="true"'}>
-    ${pic(i)}<span class="sw-itext"><b>${esc(i.label)}</b><small>${i.allowed ? esc(i.sub) : 'Not in the shared world yet'}</small></span>${i.allowed && i.cost ? `<span class="sw-cost">${i.cost === 'free' ? 'Free' : `<svg viewBox="0 0 24 24"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg>${esc(i.cost)}`}</span>` : ''}</button>`).join('')}</div>`;
+    ${pic(i)}<span class="sw-itext"><b>${esc(i.label)}</b><small>${i.allowed ? esc(i.sub) : 'Not in the shared world yet'}</small></span>${tag(i) ? `<span class="sw-cost">${i.cost === 'free' ? 'Free' : `<svg viewBox="0 0 24 24"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg>${esc(i.cost)}`}</span>` : ''}</button>`).join('')}</div>`;
 }
 
 /** Draw the buildings' pictures into a list (once each: they are kept). */
