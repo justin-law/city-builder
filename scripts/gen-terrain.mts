@@ -4,8 +4,13 @@
 // A city is one whole 50 km cell of the grid (src/world/grid.ts): a place is snapped to the middle of the cell it is in.
 // The JSON is what scripts/add-city.mts takes on the shard host: { map, outlines }, plus sea, a report and the hills' stamps.
 // Those are empty without --hills, which also fetches elevation tiles and isn't ready for a whole cell (docs/TERRAIN_GEN.md).
+// --plane: the cell of the plane (world/plane.ts) the place is in, as the live server makes them; --ground adds what the ground is made of,
+// for its colour (docs/LAND_COLOUR.md), and writes <name>-ground.png beside the preview.
 import fs from 'node:fs';
 import path from 'node:path';
+import zlib from 'node:zlib';
+import { bareColour, grassColour, KOPPEN, PALETTE, treeColour } from '../src/world/climate';
+import { decodeRgbaPng } from '../src/world/groundMap';
 import { encodePng } from '../server/terrain/png';
 import { generateTerrain } from '../server/terrain/generate';
 import { greatCircle, toLocal } from '../src/world/geo';
@@ -46,11 +51,11 @@ function preview(t: GeneratedTerrain, file: string): void {
 
 const lat = Number(arg('lat')), lon = Number(arg('lon')), cell = arg('cell')?.split(',').map(Number), scale = arg('scale') ? Number(arg('scale')) : undefined;
 if (!(cell?.length === 2 && cell.every(Number.isInteger)) && (!Number.isFinite(lat) || !Number.isFinite(lon))) {
-  console.error('Usage: node --import tsx scripts/gen-terrain.mts (--lat 37.77 --lon -122.42 | --cell row,col) [--scale 1] [--name X] [--out dir] [--cache dir] [--refresh] [--no-preview] [--hills]');
+  console.error('Usage: node --import tsx scripts/gen-terrain.mts (--lat 37.77 --lon -122.42 | --cell row,col) [--scale 1] [--name X] [--out dir] [--cache dir] [--refresh] [--no-preview] [--hills] [--plane] [--ground]');
   process.exit(1);
 }
 const started = Date.now();
-const t = await generateTerrain({ ...(cell ? { row: cell[0], col: cell[1] } : { lat, lon }), scale, name: arg('name'), hills: has('hills') }, {
+const t = await generateTerrain({ ...(cell ? { row: cell[0], col: cell[1] } : { lat, lon }), scale, name: arg('name'), hills: has('hills'), plane: has('plane'), ground: has('ground') }, {
   cacheDir: arg('cache'), refresh: has('refresh'), log: (s) => console.log(s),
 });
 const secs = (Date.now() - started) / 1000;
@@ -89,4 +94,19 @@ if (!has('no-preview')) {
   const png = path.join(out, `${stem}.png`);
   preview(t, png);
   console.log(`preview: ${png}`);
+}
+// The ground in the palette's colours, as the shader mixes them (without its detail): what the land looks like from far off.
+if (t.ground && !has('no-preview')) {
+  const g = t.ground, px = await decodeRgbaPng(Buffer.from(g.png, 'base64'), async (z) => new Uint8Array(zlib.inflateSync(z)));
+  const rgb = new Uint8Array(g.size * g.size * 3), n = g.climate.n;
+  for (let r = 0; r < g.size; r++) for (let c = 0; c < g.size; c++) {
+    const u = Math.max(0, Math.min(n - 1, Math.floor(((c - g.apron) / (g.size - 2 * g.apron)) * n))), v = Math.max(0, Math.min(n - 1, Math.floor(((g.size - 1 - r - g.apron) / (g.size - 2 * g.apron)) * n))), k = v * n + u;
+    const cl = { dryness: g.climate.dryness[k], warmth: g.climate.warmth[k] }, o = (r * g.size + c) * 4;
+    const s = [0, 1, 2, 3].map((q) => px.rgba[o + q] / 255), sum = s.reduce((a, b) => a + b, 0) || 1;
+    const parts = [bareColour(cl, g.climate.flavour[k]), grassColour(cl), treeColour(cl, 0), PALETTE.snow];
+    for (let ch = 0; ch < 3; ch++) rgb[(r * g.size + c) * 3 + ch] = Math.round((parts.reduce((a, p, q) => a + p[ch] * s[q], 0) / sum) * 255);
+  }
+  const file = path.join(out, `${stem}-ground.png`);
+  fs.writeFileSync(file, encodePng({ width: g.size, height: g.size, rgb }));
+  console.log(`ground: ${file}, Köppen ${KOPPEN[g.koppen]}, ${Math.round(g.png.length * 0.75 / 1024)} kB, made in ${g.report.ms} ms`);
 }

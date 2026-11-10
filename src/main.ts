@@ -1548,4 +1548,4 @@ if (sharedWorld) {
 }
 if (landing && globe) void globe.land();
 
-Object.assign(window, { game: { get lowRes() { return lowRes; }, get baseMap() { return baseMap; }, get overviews() { return overviews; }, get farRoads() { return farRoads; }, get realMap() { return realMap; }, world, view, terrainChanged, tools, cars, buses, trucks, water, waterMesh, hillMesh, drawPlots, drawZones, rebuilt, roads, lots, worker, hud, signals, trees, demolitions, constructions, minimap, daylight, streetlights, life, freight, globe: () => globe, plane: () => plane, waterAt: waterDepth } });
+Object.assign(window, { game: { get lowRes() { return lowRes; }, get baseMap() { return baseMap; }, get overviews() { return overviews; }, get farRoads() { return farRoads; }, get realMap() { return realMap; }, get ground() { return ground; }, world, view, terrainChanged, tools, cars, buses, trucks, water, waterMesh, hillMesh, drawPlots, drawZones, rebuilt, roads, lots, worker, hud, signals, trees, demolitions, constructions, minimap, daylight, streetlights, life, freight, globe: () => globe, plane: () => plane, waterAt: waterDepth } });

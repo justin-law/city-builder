@@ -464,7 +464,7 @@ export async function startFront(o: FrontOptions): Promise<Front> {
       return;
     }
     // (the colour of a cell's ground: worked out from the place alone, on demand)
-    if (what.startsWith('ground/')) { serveGround(res, DATA, what.slice(7)); return; }
+    if (what.startsWith('ground/')) { serveGround(req, res, DATA, what.slice(7)); return; }
     // (the low-resolution world, if a browser can't get map tiles: what this server keeps anyway. 10 MB once, and only then)
     if (what === 'natural-earth') {
       const file = path.join(DATA, 'terrain-cache', 'ne', 'ne_10m_land.geojson');

@@ -60,6 +60,8 @@ export const PALETTE = {
   grassSteppe: hex('#b7ae74'), grassSavanna: hex('#c2ae62'),
   /** Bare ground: cold desert, hot desert, iron-rich, laterite. */
   bareCold: hex('#bfae90'), bareHot: hex('#e0c48e'), bareIron: hex('#c88a55'), bareLaterite: hex('#a5573a'),
+  /** Bare ground where it rains: earth, not sand (fields between crops, building sites, river banks). */
+  bareSoil: hex('#a89a82'),
   /** Trees: boreal, temperate broadleaf, rainforest, and dry shrub; and temperate woods in autumn. */
   treesBoreal: hex('#3e6440'), treesTemperate: hex('#4f8a3c'), treesRainforest: hex('#3c7a34'), shrubDry: hex('#9a9460'), treesAutumn: hex('#b0813a'),
   snow: hex('#f2f5f7'),
@@ -80,7 +82,7 @@ export function grassColour(c: Climate): Rgb {
   return mix(wet, dry, smooth(0.05, 0.8, c.dryness));
 }
 export function bareColour(c: Climate, flavour: number): Rgb {
-  const P = PALETTE, sand = mix(P.bareCold, P.bareHot, smooth(0.4, 0.85, c.warmth));
+  const P = PALETTE, sand = mix(mix(P.bareCold, P.bareHot, smooth(0.4, 0.85, c.warmth)), P.bareSoil, 1 - smooth(0.3, 0.8, c.dryness));
   return mix(mix(sand, P.bareIron, clamp01(flavour * 2)), P.bareLaterite, clamp01(flavour * 2 - 1));
 }
 export function treeColour(c: Climate, autumn: number): Rgb {
@@ -101,7 +103,7 @@ export const GROUND_PALETTE_GLSL = (() => {
     return mix(wet, dry, smoothstep(0.05, 0.8, dw.x));
   }
   vec3 groundBare(vec2 dw, float flavour) {
-    vec3 sand = mix(${v(P.bareCold)}, ${v(P.bareHot)}, smoothstep(0.4, 0.85, dw.y));
+    vec3 sand = mix(mix(${v(P.bareCold)}, ${v(P.bareHot)}, smoothstep(0.4, 0.85, dw.y)), ${v(P.bareSoil)}, 1.0 - smoothstep(0.3, 0.8, dw.x));
     return mix(mix(sand, ${v(P.bareIron)}, clamp(flavour * 2.0, 0.0, 1.0)), ${v(P.bareLaterite)}, clamp(flavour * 2.0 - 1.0, 0.0, 1.0));
   }
   vec3 groundTrees(vec2 dw, float autumn) {

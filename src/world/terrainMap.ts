@@ -1,3 +1,4 @@
+import type { GroundData } from './groundMap';
 import type { HillStamp } from './hills';
 import { registerWater, type MapRecord } from './maps';
 import { waterFromOutlines, waterFromOutlinesLater, type LonLatRing, type Outlines, type OutlinesData } from './outlines';
@@ -29,6 +30,13 @@ export interface GeneratedTerrain {
   stamps: HillStamp[];
   /** Where it came from, what it did and what to watch for (not needed to play it). */
   report: TerrainReport;
+  /**
+   * What the ground is made of and the climate, for its colour (docs/LAND_COLOUR.md): only for a cell of the plane, and only if asked for.
+   * It is cosmetic: the live server makes it on demand (GET /api/ground/<cell>) rather than freezing it with the water.
+   */
+  ground?: GroundData;
+  /** The ground's version (server/terrain/cover.ts GROUND_VERSION), when there is one. */
+  groundVersion?: number;
 }
 
 /** The start of the warning a survey has when it gave up OpenStreetMap for Natural Earth over the sea (server/terrain/generate.ts). */

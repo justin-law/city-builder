@@ -1,9 +1,15 @@
 import { describe, expect, it } from 'vitest';
-import { cellClimate } from '../server/ground';
+import zlib from 'node:zlib';
+import { APRON, climateShares, CLIMATE_N, FILL, GROUND_PX, groundClimate, groundFrom, groundShares, sharesOf, worldCoverFile, worldCoverRegion } from '../server/terrain/cover';
+import { TerrainCache } from '../server/terrain/cache';
 import { Koppen, zipEntry } from '../server/terrain/koppen';
 import { bytesSource, lzwDecode, openTiff, TileReader } from '../server/terrain/tiff';
 import { bareColour, climateOf, flavourAt, GROUND_PALETTE_GLSL, grassColour, KOPPEN, treeColour } from '../src/world/climate';
-import { cellOf } from '../src/world/plane';
+import { composeClimate, composeShares, decodeRgbaPng, type CellGround } from '../src/world/groundMap';
+import { cell, cellOf, merc, PLANE, unmerc, windowAt, type PlaneCell } from '../src/world/plane';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { lzwEncode, makeTiff, makeZip } from './tiffFixture';
 
 const near = (a: number[], b: number[]) => Math.max(...a.map((x, i) => Math.abs(x - b[i])));
@@ -74,10 +80,113 @@ describe('Köppen', () => {
     expect(await k.classAt({ lat: -30, lon: 20 })).toBe(4);
     expect(await k.classAt({ lat: 10, lon: -175 })).toBe(0);
     expect(await k.classAt({ lat: 10, lon: 185 })).toBe(0); // (round the Earth)
-    const g = await cellClimate(cellOf({ lat: 40.7, lon: -73.97 }), k);
+    const g = await k.square([{ lat: 40, lon: -74 }, { lat: 41, lon: -73 }, { lat: 10, lon: -179 }]);
     expect(g).toMatchObject({ koppen: 14, flavour: 0 });
     expect(g!.dryness).toBeCloseTo(climateOf(14).dryness, 9);
     expect(g!.warmth).toBeCloseTo(climateOf(14).warmth, 9);
-    expect(await cellClimate(cellOf({ lat: 10, lon: -178 }), k)).toBeNull();
+    expect(await k.square([{ lat: 10, lon: -178 }])).toBeNull();
+    const at = await k.region({ south: 30, north: 50, west: -80, east: -60 });
+    expect(at({ lat: 40.7, lon: -73.97 })).toBe(14);
+    expect(at({ lat: -30, lon: 20 })).toBe(0); // (outside the box read in)
+  });
+});
+
+/** Made-up land as a function of the place alone: woods in bands, bare ground in a patch, a town, and sea to the south-east. */
+const madeUp = (p: { lat: number; lon: number }): number => {
+  if (p.lat < 40.5 && p.lon > -73.9) return 80;
+  if (Math.abs(p.lat - 40.9) < 0.05 && Math.abs(p.lon + 74.1) < 0.07) return 50;
+  if (Math.abs(p.lat - 40.6) < 0.03 && Math.abs(p.lon + 74.15) < 0.03) return 60;
+  if (Math.abs(p.lat - 41) < 0.02 && Math.abs(p.lon + 73.6) < 0.02) return 70;
+  return Math.floor((p.lon * 37 + p.lat * 11) * 10) % 3 === 0 ? 10 : 30;
+};
+const cfa = () => 14;
+const square = (rgba: Uint8Array, size: number, x: number, row: number) => Array.from(rgba.subarray((row * size + x) * 4, (row * size + x) * 4 + 4));
+
+describe('ground: what it is made of', () => {
+  it('folds WorldCover\'s classes into four shares', () => {
+    expect([10, 20, 95].map(sharesOf)).toEqual([2, 2, 2]);
+    expect([30, 40, 90, 100].map(sharesOf)).toEqual([1, 1, 1, 1]);
+    expect(sharesOf(60)).toBe(0);
+    expect(sharesOf(70)).toBe(3);
+    expect([50, 80, 0].map(sharesOf)).toEqual([-1, -1, -1]);
+    expect(climateShares(4)[0]).toBeGreaterThan(0.8); // (a hot desert: bare)
+    expect(climateShares(30)).toEqual([0, 0, 0, 1]);
+    expect(climateShares(14)).toEqual([0, 1, 0, 0]);
+  });
+  it('names WorldCover\'s files by their south-west corner', () => {
+    expect(worldCoverFile(37.77, -122.42)).toBe('ESA_WorldCover_10m_2021_v200_N36W123_Map.tif');
+    expect(worldCoverFile(-33.9, 18.4)).toBe('ESA_WorldCover_10m_2021_v200_S36E018_Map.tif');
+    expect(worldCoverFile(1.35, 103.8)).toBe('ESA_WorldCover_10m_2021_v200_N00E102_Map.tif');
+  });
+  it('counts a WorldCover file that isn\'t there as the sea, and remembers it', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cover-')), cache = new TerrainCache(dir);
+    let asked = 0;
+    const fake = (async () => { asked++; return new Response('', { status: 404 }); }) as unknown as typeof fetch;
+    const r = await worldCoverRegion({ south: 30.2, north: 30.4, west: -40.4, east: -40.2 }, cache, fake);
+    expect(r.classAt({ lat: 30.3, lon: -40.3 })).toBe(80);
+    expect(r.missing).toBe(1);
+    await worldCoverRegion({ south: 30.2, north: 30.4, west: -40.4, east: -40.2 }, cache, fake);
+    expect(asked).toBe(1);
+  });
+
+  const nyc = cellOf({ lat: 40.7, lon: -73.97 });
+  const a = groundShares(nyc, madeUp, cfa);
+  it('makes a picture of the cell and its apron, the shares adding up', () => {
+    expect(a.size).toBe(GROUND_PX + 2 * APRON);
+    let off = 0;
+    for (let i = 0; i < a.size * a.size; i++) { const s = a.rgba[i * 4] + a.rgba[i * 4 + 1] + a.rgba[i * 4 + 2] + a.rgba[i * 4 + 3]; if (Math.abs(s - 255) > 2) off++; }
+    expect(off).toBe(0);
+    expect(a.filled).toBeGreaterThan(0); // (the town and the sea's edge)
+  });
+  it('gives built-up land and water the shares of the land round them', () => {
+    // The town's middle: woods and grass round it, so no bare ground and no ice.
+    const s = PLANE / GROUND_PX, q = merc({ lat: 40.9, lon: -74.1 });
+    const x = Math.floor((q.x - (nyc.x - PLANE / 2)) / s) + APRON, row = a.size - 1 - (Math.floor((q.y - (nyc.y - PLANE / 2)) / s) + APRON);
+    const v = square(a.rgba, a.size, x, row);
+    expect(v[0]).toBe(0);
+    expect(v[1] + v[2]).toBeGreaterThan(250);
+  });
+  for (const [name, next, side] of [['east', cell(nyc.row, nyc.col + 1), 'x'], ['north', cell(nyc.row + 1, nyc.col), 'y']] as [string, PlaneCell, 'x' | 'y'][]) {
+    it(`agrees with its ${name} neighbour on the squares they share (seam)`, () => {
+      const b = groundShares(next, madeUp, cfa), n = a.size;
+      // A's last 2 APRON squares are B's first interior ones, and B's apron is A's last interior squares.
+      let same = 0, all = 0;
+      for (let k = 0; k < n; k++) for (let d = 0; d < 2 * APRON; d++) {
+        const ax = side === 'x' ? n - 2 * APRON + d : k, arow = side === 'x' ? k : 2 * APRON - 1 - d;
+        const bx = side === 'x' ? d : k, brow = side === 'x' ? k : n - 1 - d;
+        if (side === 'x' ? false : k >= n) continue;
+        all++;
+        if (square(a.rgba, n, ax, arow).join() === square(b.rgba, n, bx, brow).join()) same++;
+      }
+      expect(same).toBe(all);
+    });
+  }
+  it('makes the climate grid of the cell, and the whole thing as sent', () => {
+    const c = groundClimate(nyc, cfa);
+    expect(c.n).toBe(CLIMATE_N);
+    expect(c.koppen.every((k) => k === 14)).toBe(true);
+    expect(c.common).toBe(14);
+    const g = groundFrom(nyc, madeUp, cfa, Date.now());
+    expect(g).toMatchObject({ cell: 'r0_c0', size: GROUND_PX + 2 * APRON, apron: APRON, koppen: 14 });
+    expect(g.png.length).toBeGreaterThan(1000);
+  });
+  it('reads the picture back in the browser\'s decoder, and puts the window together from it', async () => {
+    const g = groundFrom(nyc, madeUp, cfa, Date.now());
+    const px = await decodeRgbaPng(Buffer.from(g.png, 'base64'), async (z) => new Uint8Array(zlib.inflateSync(z)));
+    expect(px.width).toBe(g.size);
+    expect(Buffer.from(px.rgba).equals(Buffer.from(a.rgba))).toBe(true);
+    const held: CellGround = { size: g.size, apron: g.apron, rgba: px.rgba, climate: g.climate };
+    const w = windowAt({ x: nyc.x, y: nyc.y });
+    const out = composeShares(w, (id) => (id === 'r0_c0' ? held : undefined), 128);
+    // Texels over the cell have shares; texels past it (none here) are 0.
+    const mid = (64 * 128 + 64) * 4;
+    expect(out[mid] + out[mid + 1] + out[mid + 2] + out[mid + 3]).toBeGreaterThan(250);
+    // The texel over the bare patch is bare.
+    const q = merc({ lat: 40.6, lon: -74.15 }), span = (2 * w.half) / w.k;
+    const i = Math.floor(((q.x - w.x) / span + 0.5) * 128), j = Math.floor(((q.y - w.y) / span + 0.5) * 128);
+    expect(out[(j * 128 + i) * 4]).toBeGreaterThan(200);
+    const cl = composeClimate(w, (id) => (id === 'r0_c0' ? held : undefined), 16);
+    expect(cl[(8 * 16 + 8) * 4 + 1]).toBe(Math.round(climateOf(14).warmth * 255));
+    void unmerc; void FILL;
   });
 });

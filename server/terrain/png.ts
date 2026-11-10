@@ -69,3 +69,19 @@ export function encodePng({ width, height, rgb }: Rgb): Buffer {
   ihdr[9] = 2;
   return Buffer.concat([Buffer.from(SIGNATURE), chunk('IHDR', ihdr), chunk('IDAT', zlib.deflateSync(raw)), chunk('IEND', Buffer.alloc(0))]);
 }
+
+/** An RGBA image as a PNG (each row filtered by its left neighbour, which suits smooth pictures). */
+export function encodePngRgba({ width, height, rgba }: { width: number; height: number; rgba: Uint8Array }): Buffer {
+  const stride = width * 4, raw = Buffer.alloc((stride + 1) * height);
+  for (let r = 0; r < height; r++) {
+    const at = r * (stride + 1), row = rgba.subarray(r * stride, (r + 1) * stride);
+    raw[at] = 1;
+    for (let i = 0; i < stride; i++) raw[at + 1 + i] = (row[i] - (i >= 4 ? row[i - 4] : 0)) & 255;
+  }
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(width, 0);
+  ihdr.writeUInt32BE(height, 4);
+  ihdr[8] = 8;
+  ihdr[9] = 6;
+  return Buffer.concat([Buffer.from(SIGNATURE), chunk('IHDR', ihdr), chunk('IDAT', zlib.deflateSync(raw, { level: 9 })), chunk('IEND', Buffer.alloc(0))]);
+}

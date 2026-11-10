@@ -4,9 +4,10 @@ import { cell as gridCell, CELL, nearestCell, type Cell } from '../../src/world/
 import { HILLS, type HillStamp } from '../../src/world/hills';
 import type { MapRecord } from '../../src/world/maps';
 import { waterFromOutlines, type LonLatRing } from '../../src/world/outlines';
-import { cell as planeCell, cellId, fromCell, toCell, type PlaneCell } from '../../src/world/plane';
+import { cell as planeCell, cellId, cellOf as planeCellOf, fromCell, toCell, type PlaneCell } from '../../src/world/plane';
 import { COAST_DISAGREES, fileFellBack, SEA_CHECK, type GeneratedTerrain, type TerrainReport } from '../../src/world/terrainMap';
 import { defaultCacheDir, TerrainCache } from './cache';
+import { cellGround, GROUND_VERSION } from './cover';
 import { clipRing, joinDirected, landFromCoast, linesNear, pointInRing, signedArea } from './clip';
 import { boxAround, ELEVATION_ZOOM, Elevation, gridSize, type GeoBox } from './elevation';
 import { naturalEarth, overpassQuery, parseOverpass, type LonLat, type RawWater, type RawWaterOutlines } from './osm';
@@ -57,6 +58,8 @@ export type TerrainRequest = ({ lat: number; lon: number } | { row: number; col:
   plane?: boolean;
   /** Raise the real hills as well, from elevation tiles. Off by default: see "Hills" in docs/TERRAIN_GEN.md. */
   hills?: boolean;
+  /** What the ground is made of, for its colour (terrain/cover.ts): a cell of the plane only. */
+  ground?: boolean;
 };
 
 /** The scale every generated city is at unless told otherwise: the real Earth, a game metre to a metre. */
@@ -87,15 +90,26 @@ export function generateTerrain(req: TerrainRequest, opts: TerrainOptions = {}):
   if ('lat' in req && (!(Math.abs(req.lat) <= 80) || !(Math.abs(req.lon) <= 180))) return Promise.reject(new Error(`No map at ${req.lat}, ${req.lon}.`));
   let cell: Cell, on: PlaneCell | null = null;
   try {
-    if (req.plane && 'row' in req) { on = planeCell(req.row, req.col); cell = { row: on.row, col: on.col, lat: on.lat, lon: on.lon }; }
+    if (req.plane) { on = 'row' in req ? planeCell(req.row, req.col) : planeCellOf(req); cell = { row: on.row, col: on.col, lat: on.lat, lon: on.lon }; }
     else cell = 'lat' in req ? nearestCell(req) : gridCell(req.row, req.col);
   } catch (e) { return Promise.reject(e as Error); }
   const key = `${on ? 'plane_' : ''}${terrainKey(cell, scale, req.hills)}`, flight = `${opts.cacheDir ?? ''}|${key}`;
   const going = inFlight.get(flight);
   if (going) return going;
-  const p = make(key, cell, scale, req.name, !!req.hills, opts, on).finally(() => inFlight.delete(flight));
+  const p = make(key, cell, scale, req.name, !!req.hills, opts, on)
+    .then((t) => (req.ground && on ? withGround(t, on, key, opts) : t))
+    .finally(() => inFlight.delete(flight));
   inFlight.set(flight, p);
   return p;
+}
+
+/** The ground added to a cell's terrain, and kept with it in the cache (made again when its version is old). */
+async function withGround(t: GeneratedTerrain, on: PlaneCell, key: string, opts: TerrainOptions): Promise<GeneratedTerrain> {
+  if (t.groundVersion === GROUND_VERSION && t.ground) return t;
+  const dir = opts.cacheDir ?? defaultCacheDir(), ground = await cellGround(on, dir, opts.fetch ?? fetch);
+  const out = { ...t, ground, groundVersion: GROUND_VERSION };
+  if (!ground.report.warnings.length) new TerrainCache(dir).write(`terrain/${key}.json`, JSON.stringify(out));
+  return out;
 }
 
 async function make(key: string, cell: Cell, scale: number, name: string | undefined, hills: boolean, opts: TerrainOptions, on: PlaneCell | null): Promise<GeneratedTerrain> {

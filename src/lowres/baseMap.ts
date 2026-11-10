@@ -39,7 +39,7 @@ const FRAG = /* glsl */ `
     if (inReal(vec2(vUv.x, 1.0 - vUv.y))) t.r = 0.0;
     vec4 cover = coverOf(t);
     // (its land is the grass itself: the tiles lie one on another, finer on coarser, and the coarser mustn't show through)
-    vec3 land = mix(grassAt(vW * vec2(1.0, -1.0)), cover.rgb, cover.a);
+    vec3 land = mix(grassAt(vW), cover.rgb, cover.a);
     gl_FragColor = vec4(mute(mix(land, uWater, t.r) * uToneTop), 1.0);
   }`;
 

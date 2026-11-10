@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { GROUND_PALETTE_GLSL } from '../world/climate';
 
 /**
  * The game's look ("Soft Diorama"): clean low-poly shapes, flat colour per
@@ -182,22 +183,61 @@ export function holeMaterial(): THREE.ShaderMaterial {
 }
 
 const GRASS_BASE = new THREE.Vector3(0.47, 0.67, 0.34), GRASS_WARM = new THREE.Vector3(0.06, 0.02, -0.02), GRASS_COOL = new THREE.Vector3(-0.04, -0.03, -0.01), GRASS_MOTTLE_K = 0.45;
-/** The grass's own uniforms, the same wherever it is drawn. `uFlat`: how far off it is seen from (View). */
-export const GRASS_UNIFORMS = { uBase: { value: GRASS_BASE }, uFlat: { value: 0 } };
-/** GLSL: the grass at a point of the ground, in linear colour before the light. */
+/**
+ * The grass's own uniforms, the same wherever it is drawn. `uFlat`: how far off it is seen from (View). The rest are the ground's colour from
+ * where it is on Earth (render/ground.ts): what it is made of round the window (`tGround`, in `uGroundBox`) and the climate there, or the grass
+ * tinted by the climate (`uBase`) where that isn't known.
+ */
+export const GRASS_UNIFORMS = {
+  uBase: { value: GRASS_BASE }, uFlat: { value: 0 },
+  tGround: { value: null as THREE.Texture | null }, tGroundClimate: { value: null as THREE.Texture | null },
+  /** The ground's box in the window's metres (y north): its south-west corner, and 1 / its width and height. */
+  uGroundBox: { value: new THREE.Vector4(0, 0, 0, 0) },
+  uGroundOn: { value: 0 },
+};
+/**
+ * GLSL: the ground at a point (x east, y south: three.js's x and z), in linear colour before the light. Grass, bare ground, trees and snow in
+ * their shares, each coloured by the climate, with a little detail of its own: the old mottling on grass, a fine speckle on bare ground, darker
+ * patches under trees, and snow in drifts. The lookup wanders by about 60 m, so the edges between them aren't the squares they come in.
+ */
 export const GRASS_GLSL = /* glsl */ `
   uniform vec3 uBase;
-  uniform float uFlat;
+  uniform float uFlat, uGroundOn;
+  uniform sampler2D tGround, tGroundClimate;
+  uniform vec4 uGroundBox;
   float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
   float vnoise(vec2 p) {
     vec2 i = floor(p), f = p - i, u = f * f * (3.0 - 2.0 * f);
     return mix(mix(hash(i), hash(i + vec2(1, 0)), u.x), mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), u.x), u.y);
   }
+  ${GROUND_PALETTE_GLSL}
   vec3 grassAt(vec2 w) {
     float n = vnoise(w / 230.0) * 0.7 + vnoise(w / 70.0 + 13.0) * 0.3;
     vec3 warm = vec3(0.06, 0.02, -0.02), cool = vec3(-0.04, -0.03, -0.01);
     // (from far off the mottling is smaller than a pixel: its average, or it would come out as speckle)
-    vec3 c = uBase + mix(warm, cool, mix(smoothstep(0.25, 0.8, n), float(${GRASS_MOTTLE_K}), uFlat)) * 0.8;
+    vec3 mottle = mix(warm, cool, mix(smoothstep(0.25, 0.8, n), float(${GRASS_MOTTLE_K}), uFlat)) * 0.8;
+    vec3 c = uBase + mottle;
+    if (uGroundOn > 0.5) {
+      vec2 p = vec2(w.x, -w.y), near = vec2(1.0 - uFlat);
+      vec2 uv = (p + (vec2(n, vnoise(p / 90.0 + 41.0)) - 0.5) * 120.0 * near - uGroundBox.xy) * uGroundBox.zw;
+      if (uv.x > 0.0 && uv.y > 0.0 && uv.x < 1.0 && uv.y < 1.0) {
+        vec4 s = texture2D(tGround, uv);
+        float sum = s.r + s.g + s.b + s.a;
+        if (sum > 0.02) {
+          s /= sum;
+          // (close up, sharper edges between kinds of ground: squares of 100 m mixed smoothly would be a blur)
+          vec4 s2 = s * s;
+          s = mix(s, s2 / max(s2.r + s2.g + s2.b + s2.a, 1e-4), 0.7 * near.x);
+          vec4 cl = texture2D(tGroundClimate, uv);
+          vec3 bare = groundBare(cl.rg, cl.b) * (1.0 + (hash(floor(p / 3.0)) - 0.5) * 0.08 * near.x);
+          vec3 trees = groundTrees(cl.rg, cl.a) * mix(1.0, 0.8 + 0.3 * n, near.x);
+          vec3 g = (groundGrass(cl.rg) + mottle) * s.g + bare * s.r + trees * s.b;
+          float drift = smoothstep(0.3, 0.7, s.a + (n - 0.5) * 0.6 * near.x);
+          g = mix(g, GROUND_SNOW, drift * (1.0 - 0.55 * s.b));
+          c = mix(c, g, smoothstep(0.02, 0.6, sum));
+        }
+      }
+    }
     return pow(max(c, vec3(0.0)), vec3(2.2)) / vec3(1.0, 0.99, 0.95);
   }`;
 /** The grass's colour on average, in linear colour before the light: what the globe draws for it. */

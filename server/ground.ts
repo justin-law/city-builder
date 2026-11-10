@@ -1,29 +1,24 @@
 import type http from 'node:http';
 import path from 'node:path';
-import { cellNamed, fromCell, type PlaneCell } from '../src/world/plane';
-import { Koppen } from './terrain/koppen';
+import zlib from 'node:zlib';
+import { cellNamed } from '../src/world/plane';
+import { cellGround } from './terrain/cover';
 
 /**
- * The colour of a cell's ground, for browsers (docs/LAND_COLOUR.md). GET /api/ground/<cell>: its climate, as JSON. It depends only on the
- * place, so it is worked out on demand, kept in the terrain cache, and any server says the same of a cell.
+ * The colour of a cell's ground, for browsers (docs/LAND_COLOUR.md). GET /api/ground/<cell>: what it is made of and its climate
+ * (server/terrain/cover.ts GroundData). It depends only on the place, so it is made on demand, kept in the terrain cache, and any server says the
+ * same of a cell; it is cosmetic, so unlike a cell's water it isn't frozen with what is built on it.
  */
-export const GROUND_VERSION = 1;
-
-export interface GroundInfo { v: number; koppen: number; dryness: number; warmth: number; flavour: number }
-
-/** A cell's climate: the classes at 5 x 5 places over it. Null at sea. */
-export async function cellClimate(c: PlaneCell, koppen: Koppen): Promise<GroundInfo | null> {
-  const places = [];
-  for (let j = 0; j < 5; j++) for (let i = 0; i < 5; i++) places.push(fromCell(c, { x: ((i + 0.5) / 5 - 0.5) * 2 * c.half, y: ((j + 0.5) / 5 - 0.5) * 2 * c.half }));
-  const s = await koppen.square(places);
-  return s && { v: GROUND_VERSION, ...s };
-}
-
-export function serveGround(res: http.ServerResponse, dataDir: string, id: string): void {
+export function serveGround(req: http.IncomingMessage, res: http.ServerResponse, dataDir: string, id: string): void {
   const c = cellNamed(id);
   if (!c) { res.statusCode = 404; res.end('{}'); return; }
-  Koppen.fromCache(path.join(dataDir, 'terrain-cache'))
-    .then((k) => cellClimate(c, k))
-    .then((g) => { res.setHeader('Cache-Control', 'public, max-age=86400'); res.end(JSON.stringify(g ?? { v: GROUND_VERSION, koppen: 0 })); })
+  cellGround(c, path.join(dataDir, 'terrain-cache'))
+    .then((g) => {
+      const { report, ...sent } = g;
+      void report;
+      res.setHeader('Cache-Control', 'public, max-age=86400');
+      const body = Buffer.from(JSON.stringify(sent));
+      if (/\bgzip\b/.test(String(req.headers['accept-encoding'] ?? ''))) { res.setHeader('Content-Encoding', 'gzip'); res.end(zlib.gzipSync(body)); } else res.end(body);
+    })
     .catch((e: unknown) => { console.warn(`No ground for ${id}: ${e instanceof Error ? e.message : String(e)}`); res.statusCode = 503; res.end('{}'); });
 }
