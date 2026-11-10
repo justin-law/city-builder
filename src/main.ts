@@ -820,7 +820,30 @@ function sceneryShift(s: { x: number; y: number }): void {
 }
 /** What is simply carried along when the window moves on, and made again once the camera has stopped. */
 const carried = (): THREE.Object3D[] => [signs, transit, ...(uturns ? [uturns] : []), urban, streetlights.group, life.group, freight.group, trees.group, trees.shadows, hillMesh.group, ...(smog ? [smog] : []), ...(field ? [field] : []), ...(parking ? [parking] : []), ...(builderGroup ? [builderGroup] : []), ...(transitLines ? [transitLines] : [])];
-const home = (o: THREE.Object3D) => { o.position.x = 0; o.position.z = 0; o.updateMatrixWorld(true); };
+const home = (o: THREE.Object3D) => { o.position.x = 0; o.position.y = 0; o.position.z = 0; o.updateMatrixWorld(true); };
+/** How far down what is left of another place is put, out of sight, until it is made again here (see sceneryGone; `home` brings it back). */
+const SUNK = -1e7;
+/**
+ * The window has gone somewhere else altogether (down from the globe, a search): none of what was drawn of the old place
+ * belongs here. The roads and the buildings are drawn again at once, but the rest waits for the camera to stop
+ * (settleScenery), and until then it stood round the camera wherever it landed: a city's rooftop signs and streetlights over
+ * open country and water, again at every place visited before the camera had rested. The signs go now, and the rest is put
+ * out of sight until it is made again. (The trees and the hills start again with the map: mapChanged.)
+ */
+function sceneryGone(): void {
+  clearTimeout(sceneryTimer);
+  sceneryTimer = 0;
+  view.scene.remove(signs);
+  disposeTree(signs, false);
+  signs = new THREE.Group();
+  signs.visible = !low;
+  view.scene.add(signs);
+  for (const o of carried()) if (o !== signs && o !== trees.group && o !== trees.shadows && o !== hillMesh.group) { o.position.y = SUNK; o.updateMatrixWorld(true); }
+  afterRoads = afterStream = [];
+  settling = [];
+  sceneryDue = true;
+  view.invalidate();
+}
 /** The next world change is only the window moving on; the scenery round the view has fallen behind; and what is left to do of catching it up. */
 let shiftOnly = false, sceneryDue = false, settling: (() => void)[] = [];
 /** When the camera last moved, and where it was. */
@@ -1184,7 +1207,7 @@ if (mode === 'online') {
   await joinRegion({
     world, view, hud, tools, signals, fleets, params, bootBody, home: planeHome, lowRes,
     plane: (c) => { plane = c; },
-    shifted: (shift) => { if (shift) sceneryShift(shift); },
+    shifted: (shift) => { if (shift) sceneryShift(shift); else sceneryGone(); },
     waterArrived: () => { waterMesh.reset(); sceneryDue = true; settling = []; view.invalidate(); },
     booted: () => booted,
     terrainChanged,

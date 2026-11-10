@@ -26,6 +26,67 @@ await page.goto(`${URL_}/`, { waitUntil: 'load' });
 await page.waitForFunction(() => { const g = (window as any).game; return !!g?.world?.buildings && g.world.buildings.size > 500 && !document.querySelector('#loading:not([hidden])'); }, null, { timeout: 180_000, polling: 500 });
 say('in the game');
 
+let bad = 0;
+// 0. Somewhere else altogether (ONLY=jump): from the city the browser comes down in to open country far away and on to more
+//    of it, the camera still zooming as it lands (as coming down from the globe does), and what of the city is still drawn
+//    round the camera each time: rooftop signs and streetlights, against the buildings the browser holds.
+if (process.env.ONLY === 'jump') {
+  const drawn = () => page.evaluate(() => {
+    const g = (window as any).game, v = g.view.groundBounds();
+    let signs = 0, lamps = 0;
+    const up = (m: any) => { let y = 0; for (let o = m; o; o = o.parent) { if (o.visible === false) return false; y += o.position?.y ?? 0; } return y > -1000; };
+    g.view.scene.traverse((m: any) => { if (m.isMesh && m.material?.map && m.material.type === 'MeshBasicMaterial' && m.geometry?.attributes?.position && up(m)) signs += m.geometry.attributes.position.count / 8; });
+    g.streetlights.group.traverse((m: any) => { if (m.isInstancedMesh && up(m)) lamps = Math.max(lamps, m.count); });
+    return { signs: Math.round(signs), lamps, buildings: g.world.buildings.size, withSigns: [...g.world.buildings.values()].filter((b: any) => b.sign).length, view: Math.round(v.x1 - v.x0) };
+  });
+  /** Land at a place with the camera on the move: it zooms for `ms` more, then rests. */
+  const land = (lat: number, lon: number, ms = 1500) => page.evaluate(([lat, lon, ms]) => new Promise<void>((done) => {
+    const g = (window as any).game, pl = g.plane(), z = g.view.zoom, t0 = performance.now();
+    const nudge = () => { g.view.zoom = z * (1 + 0.02 * Math.sin((performance.now() - t0) / 60)); g.view.updateCamera(); g.view.invalidate(); };
+    // (two frames of movement first, so that the game knows the camera is moving when the window lands)
+    nudge();
+    requestAnimationFrame(() => { nudge(); requestAnimationFrame(() => {
+      const to = pl.goTo({ lat, lon });
+      g.view.target = to; g.view.updateCamera(); pl.send({ type: 'view', ...g.view.groundBounds() });
+      const more = () => { if (performance.now() - t0 > ms) { g.view.zoom = z; g.view.updateCamera(); g.view.invalidate(); done(); return; } nudge(); requestAnimationFrame(more); };
+      more();
+    }); });
+  }), [lat, lon, ms] as const);
+  let worst = 0;
+  const watch = async (what: string, built = false) => {
+    let line = '';
+    for (const ms of [0, 500, 1000, 2000, 4000, 8000]) {
+      await sleep(ms ? ms - [0, 500, 1000, 2000, 4000, 8000][[0, 500, 1000, 2000, 4000, 8000].indexOf(ms) - 1] : 0);
+      const d = await drawn();
+      line += `  +${ms / 1000} s ${d.signs} signs, ${d.lamps} lamps (${d.withSigns} of ${d.buildings} buildings have signs)`;
+      if (!built) worst = Math.max(worst, d.signs, d.lamps);
+    }
+    say(`${what}:${line}`);
+  };
+  await sleep(4000);
+  const before = await drawn();
+  say(`in the city: ${before.signs} signs and ${before.lamps} streetlights drawn; ${before.buildings} buildings held, ${before.withSigns} with signs; the view is ${before.view} m across`);
+  const from = await page.evaluate(() => { const g = (window as any).game; return g.plane().latLon(g.view.target); });
+  // Trip after trip without a rest (off again before the camera has been still a second): the same signs at every landing.
+  for (const [name, lat, lon] of [['Hormuz', 26.6, 56.3], ['the Sahara', 23.5, 12.0], ['the Pacific', -10.0, -140.0]] as const) {
+    await land(lat, lon, 600);
+    const d = await drawn();
+    worst = Math.max(worst, d.signs, d.lamps);
+    say(`a quick stop in ${name}: ${d.signs} signs, ${d.lamps} lamps drawn (${d.withSigns} of ${d.buildings} buildings have signs)`);
+  }
+  await land(from.lat, from.lon);
+  await watch('back in the city', true);
+  // (nothing built at any of these: the Strait of Hormuz, the Sahara, the Pacific, Patagonia)
+  for (const [name, lat, lon] of [['Hormuz', 26.6, 56.3], ['the Sahara', 23.5, 12.0], ['the Pacific', -10.0, -140.0], ['Patagonia', -47.0, -70.5]] as const) { await land(lat, lon); await watch(`landed in ${name}`); }
+  await land(from.lat, from.lon);
+  await watch('back in the city', true);
+  const back = await drawn();
+  if (worst > 0) { bad++; say(`signs or streetlights were drawn where nothing is built: ${worst} at the most   <-- the city's, carried along`); }
+  if (back.withSigns && back.signs < back.withSigns) { bad++; say('back in the city, its signs did not come back'); }
+  console.log(errors.length ? `page errors: ${errors.slice(0, 5).join(' | ')}` : 'no page errors');
+  await browser.close();
+  process.exit(bad ? 1 : 0);
+}
 const home = await page.evaluate(() => { const v = (window as any).game.view; return { x: v.target.x, y: v.target.y }; });
 const camera = (x: number, y: number, zoom?: number) => page.evaluate(([x, y, zoom]) => { const v = (window as any).game.view; v.target = { x, y }; if (zoom) v.zoom = zoom; v.updateCamera(); v.invalidate(); }, [x, y, zoom ?? 0] as const);
 /** Open land round a spot, once the browser has what is built there: nothing within 300 m, and dry. */
@@ -71,7 +132,7 @@ const signsNear = (ps: { x: number; y: number }[]) => page.evaluate((ps) => {
   return n;
 }, ps);
 
-let bad = 0, row = 0;
+let row = 0;
 /** A street with offices along it, a row further up each time; where they stand. */
 async function build(): Promise<{ id: number; x: number; y: number }[]> {
   const y = land!.y - 200 + row++ * 260, x = land!.x - 150;

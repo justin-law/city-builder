@@ -408,6 +408,7 @@ export async function joinRegion(g: Game): Promise<void> {
         } else {
           if (setMap(map)) g.mapChanged();
           if (camera) view.target = camera;
+          g.shifted?.(null);
         }
         plantOnPlane(8, plane!.window.x * plane!.window.k, plane!.window.y * plane!.window.k);
         view.updateCamera();
