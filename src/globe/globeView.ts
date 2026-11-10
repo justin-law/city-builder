@@ -9,7 +9,7 @@ import { GlobeReal } from './globeReal';
 import { GlobeRoads } from './globeRoads';
 import { GlobeTiles } from './globeTiles';
 import { biggestFirst, globeLabelBudget, labelScale, labelStep, labelWidth, pickLabels } from '../world/settlements';
-import { drawnUnder, flatFrame, flatness, grabbed, onGlobe, screenToGround, screenUp, altForHalfHeight, DOT_PX, fitAlt, flyMs, flyPose, fromSphere, onNearSide, pickTarget, radPerPixel, toSphere, type FlatFrame, type Pose, type Target, type Vec3 } from './globeMath';
+import { drawnUnder, flatFrame, flatness, grabbed, onGlobe, screenToGround, screenUp, altForHalfHeight, DOT_PX, fitAlt, flyMs, flyPose, fromSphere, nearestTurn, onNearSide, pickTarget, radPerPixel, toSphere, type FlatFrame, type Pose, type Target, type Vec3 } from './globeMath';
 import { FLAT_GLSL, FLAT_UNIFORMS, setFlat } from './globeFlat';
 
 export const FOV = 40;
@@ -388,7 +388,7 @@ export class GlobeView {
     const dest: Pose = { dir: toSphere(to), alt };
     this.spin.at = 0;
     return new Promise((done) => {
-      this.flight = { from: this.pose, to: dest, t0: performance.now(), ms: flyMs(this.pose, dest), heading0: this.heading, done };
+      this.flight = { from: this.pose, to: dest, t0: performance.now(), ms: flyMs(this.pose, dest), heading0: nearestTurn(this.heading), done };
       this.kick();
     });
   }

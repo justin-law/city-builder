@@ -68,6 +68,12 @@ export function flyPose(from: Pose, to: Pose, t: number): Pose {
 /** How high the camera has to be for the ground's half height on screen to be this many metres. */
 export const altForHalfHeight = (metres: number, fovDeg: number) => (metres * EARTH_RADII_PER_METRE) / Math.tan((fovDeg * RAD) / 2);
 
+/** The same turn as `a` radians, brought within half a turn of none: unwinding it to north-up never goes the long way round. */
+export function nearestTurn(a: number): number {
+  const t = Math.PI * 2, r = a - Math.round(a / t) * t;
+  return Object.is(r, -0) ? 0 : r;
+}
+
 /** How long a flight takes (ms): longer the further round the Earth it goes and the further down it drops. */
 export function flyMs(from: Pose, to: Pose): number {
   return 1100 + 700 * (angleOf(from.dir, to.dir) / Math.PI) + 350 * Math.abs(Math.log(to.alt / from.alt));

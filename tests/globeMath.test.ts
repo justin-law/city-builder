@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { dot, ease, fitAlt, flyMs, flyPose, fromSphere, onNearSide, pickTarget, radPerPixel, slerp, toSphere, type Pose, type Vec3 } from '../src/globe/globeMath';
+import { dot, ease, fitAlt, flyMs, flyPose, fromSphere, nearestTurn, onNearSide, pickTarget, radPerPixel, slerp, toSphere, type Pose, type Vec3 } from '../src/globe/globeMath';
 import { cityHref, loadCities, parseCities } from '../src/globe/cityIndex';
 import { greatCircle, EARTH_RADIUS } from '../src/world/geo';
 
@@ -202,5 +202,18 @@ describe('the list of cities', () => {
     expect(cityHref('https://x.io/', 'sao')).toBe('https://x.io/?shard=sao&globe=land');
     expect(new URL(cityHref('http://h/?server=ws%3A%2F%2Fh%3A8787&name=Ann', 'a')).searchParams.get('server')).toBe('ws://h:8787');
     expect(new URL(cityHref('https://x.io/@1200,-340,16z', 'a')).pathname).toBe('/'); // (that spot is in the city being left)
+  });
+});
+
+describe('nearestTurn', () => {
+  it('unwinds a heading the short way round, however many turns it has wound up', () => {
+    const t = Math.PI * 2;
+    expect(nearestTurn(0)).toBe(0);
+    expect(nearestTurn(0.3)).toBeCloseTo(0.3, 12);
+    expect(nearestTurn(-(t - 0.1))).toBeCloseTo(0.1, 12); // (a map turned just short of a full turn is nearly north up)
+    expect(nearestTurn(t - 0.1)).toBeCloseTo(-0.1, 12);
+    expect(nearestTurn(3 * t + 0.2)).toBeCloseTo(0.2, 12);
+    expect(nearestTurn(-5 * t - 0.2)).toBeCloseTo(-0.2, 12);
+    for (let a = -40; a <= 40; a += 0.37) expect(Math.abs(nearestTurn(a))).toBeLessThanOrEqual(Math.PI + 1e-12);
   });
 });
