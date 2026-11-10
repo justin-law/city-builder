@@ -45,7 +45,7 @@ export const isCityInfill = (k: BuildingKind) => k === 'rowhouse' || k === 'shop
 export const FLEXIBLE: Partial<Record<BuildingKind, { minW: number; maxW: number; minD: number; maxD?: number }>> = {
   storefront: { minW: 10, maxW: 40, minD: 13 }, walkup: { minW: 12, maxW: 40, minD: 19 },
   house: { minW: 12, maxW: 18, minD: 32 }, // (a house on a narrow lot is a smaller house: see houseLayout)
-  farm: { minW: 140, maxW: 420, minD: 120, maxD: 360 }, // (from a smallholding to a big spread: see FARM_SIZES)
+  farm: { minW: 140, maxW: 600, minD: 120, maxD: 520 }, // (from a smallholding to a big spread: see FARM_SIZES)
 };
 
 /**
@@ -60,8 +60,15 @@ export const DEEP: Partial<Record<BuildingKind, { maxW: number; maxD: number }>>
   storefront: { maxW: 40, maxD: 46 }, walkup: { maxW: 40, maxD: 46 },
 };
 
-/** The sizes a farm comes in (w x d, metres), biggest first: growth takes the biggest that fits the land. */
-export const FARM_SIZES: { w: number; d: number }[] = [{ w: 420, d: 360 }, { w: 320, d: 280 }, { w: 230, d: 200 }, { w: 140, d: 120 }];
+/**
+ * The sizes a farm comes in (w x d, metres: w along the road, d into the land), ordered by area, biggest first, so
+ * growth takes the largest lot that fits the land. Besides the near-square spreads there are long shallow ones for a
+ * strip between a road and something close behind, and narrow deep ones for a short frontage onto a deep block.
+ */
+export const FARM_SIZES: { w: number; d: number }[] = [
+  { w: 420, d: 360 }, { w: 600, d: 180 }, { w: 200, d: 520 }, { w: 320, d: 280 }, { w: 480, d: 150 },
+  { w: 160, d: 400 }, { w: 230, d: 200 }, { w: 300, d: 140 }, { w: 140, d: 300 }, { w: 140, d: 120 },
+];
 /** How many times a smallholding's area a farm covers (its jobs and its income go with it). */
 export const farmScale = (b: { w: number; d: number }) => (b.w * b.d) / (KINDS.farm.w * KINDS.farm.d);
 
