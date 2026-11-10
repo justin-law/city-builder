@@ -3,3 +3,4 @@ dist
 recordings/
 data/
 playtest-out/
+perf-out/

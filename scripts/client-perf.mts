@@ -29,6 +29,8 @@ const ONLY = opt('phases', 'idle,pan,build,pan4km,zoomout').split(',');
 const BROWSERS = Number(opt('browsers', '1'));
 /** --profile build,pan: a CPU profile of those phases (best on an unminified build: npx vite build --minify false), its top functions printed. */
 const PROFILE = opt('profile', '').split(',').filter(Boolean);
+/** The game's own big calls, timed one by one in every phase (count, total and longest), to see which make the long tasks. */
+const WRAPPED = ['world.onChange', 'world.living.survey', 'roads.frame', 'lots.frame', 'roads.pump', 'lots.pump', 'roads.update', 'lots.update', 'roads.cull', 'lots.cull', 'trees.frame', 'trees.update', 'view.frame', 'minimap.draw', 'freight.update', 'life.update', 'streetlights.update', 'baseMap.frame', 'realMap.frame', 'farRoads.frame', 'waterMesh.frame', 'hud.update', 'lowRes.frame'];
 const phone = KIND === 'phone';
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const ip = () => `10.252.${phone ? 2 : 1}.${1 + Math.floor(Math.random() * 250)}`;
@@ -48,7 +50,11 @@ function instrument(token: string): void {
     frames: [] as number[], long: [] as number[], msgs: {} as Record<string, Rec>,
     /** Each world message with road changes in it: when, and how long its handler took (for "another player's street"). */
     roads: [] as { at: number; ms: number }[],
-    reset() { P.frames = []; P.long = []; P.msgs = {}; P.roads = []; P.on = true; },
+    /** When each frame came (to find what was going on in the worst gap), and the timed calls over 20 ms: name, start, ms. */
+    frameAt: [] as number[], spans: [] as [string, number, number][],
+    /** Each WebSocket message over 20 ms: its kind, start, ms. */
+    msgSpans: [] as [string, number, number][],
+    reset() { P.frames = []; P.frameAt = []; P.spans = []; P.msgSpans = []; P.long = []; P.msgs = {}; P.roads = []; P.on = true; },
   };
   (window as unknown as { __perf: typeof P }).__perf = P;
   const kind = (d: unknown): string => {
@@ -70,13 +76,14 @@ function instrument(token: string): void {
             const size = typeof e.data === 'string' ? e.data.length : (e.data as ArrayBuffer).byteLength;
             r.n++; r.ms += ms; r.max = Math.max(r.max, ms); r.bytes += size; r.biggest = Math.max(r.biggest, size);
             if (k === 'world:roads') P.roads.push({ at: t0, ms });
+            if (ms > 20) P.msgSpans.push([k, t0, ms]);
           }
         }
       });
     },
   });
   let last = 0;
-  const tick = (t: number) => { if (P.on && last) P.frames.push(t - last); last = t; requestAnimationFrame(tick); };
+  const tick = (t: number) => { if (P.on && last) { P.frames.push(t - last); P.frameAt.push(t); } last = t; requestAnimationFrame(tick); };
   requestAnimationFrame(tick);
   new PerformanceObserver((l) => { if (P.on) for (const e of l.getEntries()) P.long.push(e.duration); }).observe({ type: 'longtask', buffered: false });
 }
@@ -85,6 +92,9 @@ interface PhaseOut {
   phase: string; seconds: number; frames: number; p50: number; p99: number; worst: number;
   longTasks: number; longMax: number; longTotalMs: number; heapMb: number; viewWidthM: number;
   msgs: Record<string, { n: number; avgMs: number; maxMs: number; kb: number; biggestKb: number }>;
+  calls?: Record<string, { n: number; totalMs: number; maxMs: number }>;
+  /** The timed calls and messages over 20 ms inside the worst gap between frames. */
+  inWorst?: string[];
   /** The zoomout phase: the front's memory as /health gave it meanwhile, and each extra browser's figures. */
   front?: { rssMb: number; heapMb: number; samples: number }; others?: PhaseOut[];
   roads?: { n: number; maxMs: number; avgMs: number; built: number; tried: number };
@@ -124,6 +134,27 @@ const renderer = await page.evaluate(() => {
   return d && c ? String(c.getParameter(d.UNMASKED_RENDERER_WEBGL)) : 'unknown';
 });
 const home = await page.evaluate(() => { const v = (window as any).game.view; return { x: v.target.x, y: v.target.y }; });
+/** Wrap the calls in WRAPPED (as set on the game's objects now: world.onChange is assigned once, at the start). */
+const wrapCalls = (pg: Page) => pg.evaluate((names) => {
+  const g = (window as any).game, P = (window as any).__perf;
+  P.calls = {};
+  for (const name of names) {
+    const parts = name.split('.'), key = parts.pop()!;
+    const obj = parts.reduce((o: any, k: string) => o?.[k], g);
+    const fn = obj?.[key];
+    if (typeof fn !== 'function') continue;
+    obj[key] = function (this: unknown, ...a: unknown[]) {
+      const t = performance.now();
+      try { return fn.apply(this, a); } finally {
+        if (P.on) {
+          const ms = performance.now() - t, c = (P.calls[name] ??= { n: 0, ms: 0, max: 0 }); c.n++; c.ms += ms; c.max = Math.max(c.max, ms);
+          if (ms > 20) (P.spans ??= []).push([name, t, ms]);
+        }
+      }
+    };
+  }
+}, WRAPPED);
+if (opt('wrap', 'on') !== 'off') await wrapCalls(page);
 await sleep(10_000); // (the first world drawn, and the scenery round it)
 
 /** Put the camera here at this zoom; returns how wide the ground in view is. */
@@ -189,24 +220,32 @@ async function figures(pg: Page, name: string, ms: number, width: number): Promi
   const d = await pg.evaluate(() => {
     const P = (window as any).__perf; P.on = false;
     const mem = (performance as any).memory;
-    return { frames: P.frames as number[], long: P.long as number[], msgs: P.msgs as Record<string, { n: number; ms: number; max: number; bytes: number; biggest: number }>, roads: P.roads as { at: number; ms: number }[], heap: mem ? mem.usedJSHeapSize : 0 };
+    // (what was going on in the worst gap between frames)
+    let worstAt = 0, worstGap = 0;
+    (P.frames as number[]).forEach((g: number, k: number) => { if (g > worstGap) { worstGap = g; worstAt = P.frameAt[k]; } });
+    const inWorst = [...(P.spans ?? []), ...P.msgSpans].filter(([, t, ms]: [string, number, number]) => t + ms > worstAt - worstGap && t < worstAt).map(([n, t, ms]: [string, number, number]) => `${n} ${Math.round(ms)} ms at +${Math.round(t - (worstAt - worstGap))}`);
+    const calls = P.calls as Record<string, { n: number; ms: number; max: number }> | undefined;
+    if (calls) P.calls = Object.fromEntries(Object.keys(calls).map((k) => [k, { n: 0, ms: 0, max: 0 }]));
+    return { frames: P.frames as number[], long: P.long as number[], msgs: P.msgs as Record<string, { n: number; ms: number; max: number; bytes: number; biggest: number }>, roads: P.roads as { at: number; ms: number }[], heap: mem ? mem.usedJSHeapSize : 0, calls, inWorst };
   });
+  const calls: PhaseOut['calls'] = {};
+  for (const [k, c] of Object.entries(d.calls ?? {}).sort((a, b) => b[1].max - a[1].max)) if (c.n) calls[k] = { n: c.n, totalMs: Math.round(c.ms), maxMs: r1(c.max) };
   const msgs: PhaseOut['msgs'] = {};
   for (const [k, r] of Object.entries(d.msgs).sort((a, b) => b[1].max - a[1].max)) msgs[k] = { n: r.n, avgMs: r1(r.ms / r.n), maxMs: r1(r.max), kb: Math.round(r.bytes / 1000), biggestKb: Math.round(r.biggest / 1000) };
   return {
     phase: name, seconds: Math.round(ms / 1000), frames: d.frames.length, p50: r1(q(d.frames, 0.5)), p99: r1(q(d.frames, 0.99)), worst: r1(Math.max(0, ...d.frames)),
     longTasks: d.long.length, longMax: r1(Math.max(0, ...d.long)), longTotalMs: Math.round(d.long.reduce((a, b) => a + b, 0)), heapMb: Math.round(d.heap / 1e6), viewWidthM: Math.round(width),
-    msgs, ...(d.roads.length ? { roads: { n: d.roads.length, maxMs: r1(Math.max(...d.roads.map((x) => x.ms))), avgMs: r1(d.roads.reduce((a, b) => a + b.ms, 0) / d.roads.length), built: 0, tried: 0 } } : {}),
+    msgs, calls, inWorst: d.inWorst, ...(d.roads.length ? { roads: { n: d.roads.length, maxMs: r1(Math.max(...d.roads.map((x) => x.ms))), avgMs: r1(d.roads.reduce((a, b) => a + b.ms, 0) / d.roads.length), built: 0, tried: 0 } } : {}),
   };
 }
 
 // ---------------------------------------------------------------- another player: a bot on the world line
-/** Open land near where the browser came down: no building within 150 m and no water, for the bot's streets. */
+/** Open land near where the browser came down: no building or road within 150 m and no water, for the bot's streets. */
 const openLand = () => page.evaluate(([hx, hy]) => {
   const g = (window as any).game, bs = [...g.world.buildings.values()] as { ox: number; oy: number }[];
   for (let r = 300; r <= 6000; r += 150) for (let a = 0; a < 2 * Math.PI; a += 150 / r) {
     const x = hx + r * Math.cos(a), y = hy + r * Math.sin(a);
-    if (bs.some((b) => Math.abs(b.ox - x) < 150 && Math.abs(b.oy - y) < 150)) continue;
+    if (bs.some((b) => Math.abs(b.ox - x) < 150 && Math.abs(b.oy - y) < 150) || g.world.net.nearestSeg({ x, y }, 150)) continue;
     let dry = true;
     for (let dy = -120; dy <= 120 && dry; dy += 40) for (let dx = -150; dx <= 150 && dry; dx += 50) if (g.waterAt(x + dx, y + dy) > -3) dry = false;
     if (dry) return { x, y };
@@ -259,7 +298,14 @@ if (ONLY.includes('build')) {
   say(`the bot builds at ${Math.round(land.x)}, ${Math.round(land.y)} (${Math.round(Math.hypot(land.x - home.x, land.y - home.y))} m from the start)`);
   await camera(land.x, land.y, street);
   await sleep(8000);
+  /** Road pieces the browser holds within 250 m of the bot's spot: its streets should be among them, once it has built. */
+  const near = () => page.evaluate(([x, y]) => [...(window as any).game.world.net.segs.values()].filter((s: any) => { const n = (window as any).game.world.net.nodes.get(s.a); return n && Math.hypot(n.x - x, n.y - y) < 250; }).length, [land.x, land.y] as const);
+  const before = await near();
   const p = await phase('build', 40, async () => { built = await builder(land, 40, 6); await sleep(2000); }, streetW);
+  const after = await near();
+  say(`the browser holds ${after - before} more road pieces round the bot's streets (${before} -> ${after})`);
+  fs.mkdirSync('perf-out', { recursive: true });
+  await page.screenshot({ path: path.join('perf-out', `${LABEL}-${KIND}-bot-streets.png`) });
   await camera(home.x, home.y, street);
   if (p.roads && built) { p.roads.built = built!.built; p.roads.tried = built!.tried; }
   out.push(p);
@@ -308,6 +354,8 @@ for (const p of out.filter((x) => x.phase === 'zoomout')) {
   const all = [p, ...(p.others ?? [])], biggest = Math.max(...all.flatMap((x) => Object.values(x.msgs).map((m) => m.biggestKb)));
   console.log(`zoom-out, ${all.length} browser(s): biggest message ${biggest} KB; world:buildings handler max ${all.map((x) => x.msgs['world:buildings']?.maxMs ?? 0).join(' / ')} ms; long tasks max ${all.map((x) => x.longMax).join(' / ')} ms; worst frame ${all.map((x) => x.worst).join(' / ')} ms; front peak rss ${p.front?.rssMb} MB (all its threads), heap ${p.front?.heapMb} MB (${p.front?.samples} samples)`);
 }
+console.log('the game\'s own calls, by the longest one (ms longest / ms in all / times):');
+for (const p of out) console.log(`  ${p.phase.padEnd(7)} ${Object.entries(p.calls ?? {}).slice(0, 7).map(([k, c]) => `${k} ${c.maxMs}/${c.totalMs}/${c.n}`).join(', ')}\n          in the worst gap (${p.worst} ms): ${p.inWorst?.join(', ') || 'none of them'}`);
 const b = out.find((p) => p.phase === 'build');
 if (b) console.log(`another player's street: ${b.roads ? `${b.roads.n} road messages, handler max ${b.roads.maxMs} ms, avg ${b.roads.avgMs} ms; ${b.roads.built}/${b.roads.tried} built` : `no road messages arrived (${JSON.stringify(built)})`}`);
 if (errors.length) console.log(`page errors: ${errors.slice(0, 5).join(' | ')}`);
