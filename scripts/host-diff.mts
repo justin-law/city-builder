@@ -165,9 +165,15 @@ await sleep(2500);
 const tally: Record<string, [ok: number, no: number]> = {};
 let silent = 0;
 for (let k = 0; k < EDITS; k++) {
-  const e = edit(), r = await pick(browsers).cmd(e);
+  const e = edit(), b = pick(browsers), r = await b.cmd(e);
   const t = (tally[e.t] ??= [0, 0]);
   if (!r) silent++; else if (r.ok) t[0]++; else t[1]++;
+  // (a bulldozed road, a roundabout and a blueprint are taken straight back half the time, sometimes after the other player's next edit)
+  if (r?.ok && (e.t === 'bulldoze' || e.t === 'roundabout' || e.t === 'blueprint') && rnd() < 0.5) {
+    if (rnd() < 0.3) await browsers[1 - browsers.indexOf(b)].cmd(edit());
+    const u = await b.cmd({ t: 'undo' }), tu = (tally[`${e.t} undone`] ??= [0, 0]);
+    if (!u) silent++; else if (u.ok) tu[0]++; else tu[1]++;
+  }
   recent.push(`${e.t}${e.t === 'road' ? `(${e.type}${e.then ? ` +${e.then.length}` : ''}${e.ramps ? ` ${e.ramps}` : ''} lv${e.level})` : ''} ${r ? (r.ok ? 'ok' : `no: ${r.text.slice(0, 50)}`) : 'silent'}`);
   if (rnd() < 0.2) await sleep(150); // (so some edits share a rebuild, and some don't)
   // (the second browser's tab is in the background for the middle third: it is sent nothing, and brought up to date when it looks again)

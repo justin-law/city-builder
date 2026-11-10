@@ -123,9 +123,15 @@ function edit(b: Browser): Command | { t: 'undo' } {
   if (r < 0.74) return { t: 'bulldoze', p: rnd() < 0.4 ? lot(b) : near() };
   if (r < 0.79) return { t: 'subdivide', p: near() };
   if (r < 0.84) return { t: 'lanes', p: near(), d: pick([1, -1] as const) };
-  if (r < 0.87) return { t: 'oneway', p: near() };
-  if (r < 0.90) return { t: 'rename', p: lot(b), name: `Place ${Math.floor(rnd() * 99)}` };
-  if (r < 0.92) return { t: 'sculpt', mode: pick(['raise', 'lower', 'flatten'] as const), r: 24, pts: Array.from({ length: 1 + Math.floor(rnd() * 4) }, at), h: 3 };
+  if (r < 0.865) return { t: 'oneway', p: near() };
+  if (r < 0.895) return { t: 'rename', p: lot(b), name: `Place ${Math.floor(rnd() * 99)}` };
+  if (r < 0.905) { // (a roundabout where three roads or more meet, as this browser has them)
+    const at3 = [...b.net.nodes.values()].filter((n) => b.net.segsAt(n.id).length >= 3);
+    const n = at3.length ? pick(at3) : null;
+    return { t: 'roundabout', p: n ? { x: n.x - b.off.x, y: n.y - b.off.y } : near(), lanes: pick([1, 2] as const) };
+  }
+  if (r < 0.915) return { t: 'blueprint', items: [{ ...road(), then: undefined }, { t: 'zone', p: near(), zone: 'res-low' }, { t: 'place', kind: 'park', p: near() }] };
+  if (r < 0.93) return { t: 'sculpt', mode: pick(['raise', 'lower', 'flatten'] as const), r: 24, pts: Array.from({ length: 1 + Math.floor(rnd() * 4) }, at), h: 3 };
   return { t: 'undo' };
 }
 
@@ -149,6 +155,13 @@ for (let k = 0; k < EDITS; k++) {
   const b = pick(browsers), e = edit(b), r = await b.cmd(e);
   const t = (tally[e.t] ??= [0, 0]);
   if (!r) silent++; else if (r.ok) t[0]++; else t[1]++;
+  // (a bulldozed road, a roundabout and a blueprint are taken straight back half the time, sometimes after the other player's next edit)
+  if (r?.ok && (e.t === 'bulldoze' || e.t === 'roundabout' || e.t === 'blueprint') && rnd() < 0.5) {
+    const other = browsers[1 - browsers.indexOf(b)];
+    if (rnd() < 0.3) await other.cmd(edit(other));
+    const u = await b.cmd({ t: 'undo' }), tu = (tally[`${e.t} undone`] ??= [0, 0]);
+    if (!u) silent++; else if (u.ok) tu[0]++; else tu[1]++;
+  }
   if (rnd() < 0.2) await sleep(150);
   if (WANDER && k === Math.floor(EDITS / 4)) { browsers[0].pan = 12000; await sleep(3000); console.log(`edit ${k}: the first browser looks 12 km east (its window has moved ${browsers[0].moves} times)`); }
   if (WANDER && k === Math.floor(EDITS * 3 / 4)) { await sleep(Math.max(0, 33_000 - (Date.now() - wentAt))); browsers[0].pan = 0; await sleep(4000); console.log(`edit ${k}: and back (${browsers[0].moves} times)`); }
