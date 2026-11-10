@@ -462,6 +462,21 @@ export function createWorldHost(o: HostOptions) {
   }
   /** Buildings changed in a way their ids don't show (renamed, credited): send them again to everyone who has them. */
   function resend(ids: number[]): void { for (const c of clients) for (const id of ids) c.known.delete(id); }
+  /**
+   * After the city has grown: the houses whose gardens grew where they stand (Growth.deepenGardens) go again to whoever holds
+   * them. They kept their numbers, so no browser was ever sent them again: it showed the garden as it was, and its previews let
+   * a lot be placed on ground the server then refused. (No rebuild for it: with nothing else changed, only the buildings are sent.)
+   */
+  function grownInPlace(): void {
+    const ids = world.growth.takeChanged();
+    if (!ids.length) return;
+    for (const c of clients) {
+      let held = false;
+      for (const id of ids) if (c.known.delete(id)) held = true;
+      if (!held || changed) continue; // (changed: everyone is sent the world on the next tick anyway)
+      if (c.view) sendWorld(c); else c.stale = true;
+    }
+  }
   /** Goes up whenever the roads, their zoning or their junctions change; the changes that made each revision are kept a while. */
   let netRev = 0, netIndex: NetIndex = { nodes: new Map(), segs: new Map() }, netCheckNow = 0;
   /**
@@ -578,6 +593,7 @@ export function createWorldHost(o: HostOptions) {
         news = world.growth.hour(h, { drivers: s.drivers, employed: s.employed, approval: world.economy.approval, segVolume });
         world.growth.deals = world.growth.deals.filter((d) => d.for); // (an offer for land nobody holds has nobody to take it)
         if (world.buildingsKey() !== before || world.net.version !== nv) { growing = true; world.commit(); growing = false; }
+        grownInPlace();
       },
       () => {
         for (const text of news) if (!/offer for you/.test(text)) growthNews(text);
@@ -626,6 +642,7 @@ export function createWorldHost(o: HostOptions) {
     const s = sim.stats(), before = world.buildingsKey();
     const news = world.growth.pulse({ drivers: s.drivers, employed: s.employed, approval: world.economy.approval, segVolume }, (ONLINE_GROWTH * PULSE) / 3600);
     if (world.buildingsKey() !== before) { growing = true; world.commit(); growing = false; }
+    grownInPlace();
     for (const text of news) growthNews(text);
   }
 
@@ -649,6 +666,7 @@ export function createWorldHost(o: HostOptions) {
       homes = now;
     }
     if (world.buildingsKey() !== before) { growing = true; world.commit(); growing = false; }
+    grownInPlace();
     if (missed.pulses > 0 && missed.homes < CATCH_UP.homes && missed.idle < CATCH_UP.idle) return;
     console.log(`Made up the growth missed while asleep: ${missed.homes} new households`);
     if (missed.homes > 0) all({ type: 'news', text: `While you were away: ${missed.homes} new home${missed.homes === 1 ? '' : 's'}.` });

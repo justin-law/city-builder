@@ -80,4 +80,16 @@ describe('zoned growth by density and footprint', () => {
     // ...and no garden runs into another lot, or past the middle of the block.
     for (const b of houses) expect(b.d, `house ${b.id}`).toBeLessThanOrEqual(75);
   });
+
+  it('says which houses it changed where they stand, once: a server has to send those again', () => {
+    const w = grid('res-low');
+    saturate(w, () => w.growth.placeHome());
+    expect(w.growth.takeChanged()).toEqual([]);
+    const depth = new Map([...w.buildings.values()].map((b) => [b.id, b.d]));
+    saturate(w, () => w.growth.deepenGardens() || null);
+    const deeper = [...w.buildings.values()].filter((b) => b.d !== depth.get(b.id)).map((b) => b.id).sort((a, b) => a - b);
+    expect(deeper.length).toBeGreaterThan(0);
+    expect(w.growth.takeChanged().sort((a, b) => a - b)).toEqual(deeper);
+    expect(w.growth.takeChanged()).toEqual([]);
+  });
 });

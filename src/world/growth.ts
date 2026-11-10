@@ -794,6 +794,17 @@ export class Growth {
 
   /** Houses whose garden has been looked at, and how deep it was then. */
   private gardens = new Map<number, number>();
+  /** Buildings changed where they stand since takeChanged was last called (a garden reaching back): the same building, the same number. */
+  private changedIds = new Set<number>();
+  /**
+   * The buildings changed where they stand since this was last called. A server sends those again to the browsers that
+   * hold them: a building is otherwise sent once, and they would go on showing it, and judging what fits beside it, as it was.
+   */
+  takeChanged(): number[] {
+    const ids = [...this.changedIds];
+    this.changedIds.clear();
+    return ids;
+  }
 
   /**
    * A few houses' back gardens reach back to meet the lots behind (half way to the road behind, as city lots
@@ -822,6 +833,9 @@ export class Growth {
       if (d < b.d + 4) continue;
       deepenYard(b, Math.floor(d));
       this.gardens.set(b.id, b.d);
+      // (nobody asking, in single player: it is not left to grow for ever)
+      if (this.changedIds.size > 5000) this.changedIds.clear();
+      this.changedIds.add(b.id);
       n++;
     }
     return n;
