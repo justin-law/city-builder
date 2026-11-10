@@ -18,7 +18,7 @@ import { httpSource, openTiff, TileReader, type ByteSource } from './tiff';
  */
 
 /** Goes up when what is made for a place changes: it is in the cache's names, and browsers ask for it. */
-export const GROUND_VERSION = 5;
+export const GROUND_VERSION = 6;
 /** Squares across a cell, and how many of the neighbours' all round. */
 export const GROUND_PX = 512, APRON = 4;
 /** How far built-up land and water take their shares from the nearest natural land, in squares (about 3 km); further than that, from the climate. */
@@ -248,7 +248,7 @@ export type ValueAt = (p: LatLon) => number;
  * - `brown`: how far the plants are from their greenest month (NDVI below the year's highest, as a share of it): grass dries towards straw
  *   in a dry season or a winter, and stays green where nothing changes.
  * - `snow`: the share of the ground under snow that month (MODIS's monthly average).
- * From 4 x 4 samples a square. Where NDVI is missing in a month (under snow, or cloud all month), the plants count as dormant.
+ * From 4 x 4 samples a square. Where NDVI is missing in a month (under snow, or cloud all month), nothing changes.
  */
 export function groundSeasons(c: PlaneCell, ndvi: ValueAt[], snow: ValueAt[]): { brown: number[][]; snow: number[][] } {
   const N = CLIMATE_N, out = { brown: [] as number[][], snow: [] as number[][] }, r2 = (x: number) => Math.round(x * 100) / 100;
@@ -277,7 +277,8 @@ export function groundSeasons(c: PlaneCell, ndvi: ValueAt[], snow: ValueAt[]): {
     for (let m = 0; m < 12; m++) {
       const x = green[m][k];
       // (no plants measured all year, as at sea or on ice: nothing to change)
-      const brown = top === -Infinity ? 0 : !Number.isFinite(x) ? 1 : Math.max(0, Math.min(1, (top - x) / Math.max(top, 0.15)));
+      // (a month with no reading, under cloud or in the polar night, is left as it is, not counted as dormant)
+      const brown = top === -Infinity || !Number.isFinite(x) ? 0 : Math.max(0, Math.min(1, (top - x) / Math.max(top, 0.15)));
       out.brown[m].push(r2(brown));
       out.snow[m].push(r2(Math.max(0, Math.min(1, white[m][k]))));
     }

@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { climateOf, grassColour } from '../world/climate';
-import { addSnow, sharesAtPlane, CLIMATE_PX, composeClimate, composeShares, decodeRgbaPng, LOCAL_PX, monthFor, type CellGround, type GroundMessage, type SeasonMode } from '../world/groundMap';
+import { addSnow, blurShares, sharesAtPlane, SMOOTH_PASSES, SMOOTH_RADIUS, CLIMATE_PX, composeClimate, composeShares, decodeRgbaPng, LOCAL_PX, monthFor, type CellGround, type GroundMessage, type SeasonMode } from '../world/groundMap';
 import { EARTH_RADIUS } from '../world/geo';
 import { cellAt, cellId, cellsOver, ROUND, sameWindow, type PlaneWindow } from '../world/plane';
 import { loadGroundWorld, setWorldSeason, whenSeasons } from './groundWorld';
@@ -129,6 +129,7 @@ export class Ground {
       m.row = rows1;
     }
     if (m.row >= LOCAL_PX) {
+      blurShares(this.next, LOCAL_PX, SMOOTH_RADIUS, SMOOTH_PASSES);
       (this.shares.image.data as Uint8Array).set(this.next);
       (this.climate.image.data as Uint8Array).set(this.nextClimate);
       this.snow.set(this.nextSnow);

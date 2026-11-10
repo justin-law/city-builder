@@ -27,7 +27,9 @@ describe('climate palette', () => {
   it('makes deserts, savannas, tundra and rainforest their own colours', () => {
     const steppe = grassColour(climateOf(7)), savanna = grassColour(climateOf(3)), tundra = grassColour(climateOf(29)), af = grassColour(climateOf(1));
     expect(steppe[0]).toBeGreaterThan(TODAY[0] + 0.15); // (yellower: more red)
-    expect(savanna[0]).toBeGreaterThan(0.65);
+    expect(savanna[0]).toBeGreaterThan(TODAY[0] + 0.02); // (a savanna between green and straw: green in its wet season)
+    expect(savanna[0]).toBeLessThan(steppe[0]);
+    expect(grassColour(climateOf(8))[1]).toBeGreaterThan(0.6); // (Mediterranean grass stays green)
     expect(near(tundra, [0x8e / 255, 0x94 / 255, 0x71 / 255])).toBeLessThan(0.02);
     expect(near(af, [0x5e / 255, 0x9e / 255, 0x45 / 255])).toBeLessThan(0.02);
     expect(near(bareColour(climateOf(4), 0), [0xe0 / 255, 0xc4 / 255, 0x8e / 255])).toBeLessThan(0.02);
@@ -232,7 +234,7 @@ describe('ground: seasons', () => {
     const { seasonal } = await import('../src/world/groundMap');
     const cfb = climateOf(15), dfc = climateOf(27), af = climateOf(1);
     expect(seasonal(cfb, 0, 0, 6, 50).dryness).toBeCloseTo(cfb.dryness);
-    expect(seasonal(cfb, 1, 0, 0, 50).dryness).toBeGreaterThan(0.6);
+    expect(seasonal(cfb, 1, 0, 0, 50).dryness).toBeCloseTo(cfb.dryness + (1 - cfb.dryness) * 0.3); // (a gentle shift)
     expect(seasonal(cfb, 0, 0, 9, 50).autumn).toBeGreaterThan(0.8);
     expect(seasonal(cfb, 0, 0, 9, -40).autumn).toBe(0);
     expect(seasonal(cfb, 0, 0, 3, -40).autumn).toBeGreaterThan(0.8);

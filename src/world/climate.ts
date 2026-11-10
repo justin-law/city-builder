@@ -54,6 +54,17 @@ export function flavourAt(p: LatLon): number {
 }
 const FLAVOUR_EDGE = 3;
 
+/**
+ * How much drier the grass looks in its brownest month (a dry season, a winter), as a share of the way from its climate to a desert: a gentle
+ * shift, so no season turns whole continents brown.
+ */
+export const SEASON_DRY = 0.3;
+/**
+ * Where grass turns from green to straw, by dryness: it stays green through Mediterranean and monsoon climates (Csa 0.5 is a quarter of the way)
+ * and is straw only in steppe, dry savanna and desert.
+ */
+const DRY_FROM = 0.3, DRY_TO = 0.95;
+
 export type Rgb = [number, number, number];
 /** A colour from its hex, as 0 to 1 (in the screen's colour, as uBase in render/toon.ts is). */
 export const hex = (h: string): Rgb => [parseInt(h.slice(1, 3), 16) / 255, parseInt(h.slice(3, 5), 16) / 255, parseInt(h.slice(5, 7), 16) / 255];
@@ -64,8 +75,8 @@ export const PALETTE = {
   mossTundra: hex('#8e9471'), grassTemperate: hex('#78ab57'), grassTropical: hex('#5e9e45'),
   /** Grass: dry, by warmth: cold steppe, savanna. */
   grassSteppe: hex('#b7ae74'), grassSavanna: hex('#c2ae62'),
-  /** Bare ground: cold desert, hot desert, iron-rich, laterite. */
-  bareCold: hex('#bfae90'), bareHot: hex('#e0c48e'), bareIron: hex('#c88a55'), bareLaterite: hex('#a5573a'),
+  /** Bare ground: cold desert (a muted grey-tan, as the Tibetan plateau and the Gobi look from above), hot desert, iron-rich, laterite. */
+  bareCold: hex('#aaa293'), bareHot: hex('#e0c48e'), bareIron: hex('#c88a55'), bareLaterite: hex('#a5573a'),
   /** Bare ground where it rains: earth, not sand (fields between crops, building sites, river banks). */
   bareSoil: hex('#a89a82'),
   /** Trees: boreal, temperate broadleaf, rainforest, and dry shrub; and temperate woods in autumn. */
@@ -85,7 +96,7 @@ export function grassColour(c: Climate): Rgb {
   const P = PALETTE, t = c.warmth;
   const wet = t < 0.35 ? mix(P.mossTundra, P.grassTemperate, smooth(0.08, 0.35, t)) : mix(P.grassTemperate, P.grassTropical, smooth(0.75, 1, t));
   const dry = mix(P.grassSteppe, P.grassSavanna, smooth(0.45, 1, t));
-  return mix(wet, dry, smooth(0.05, 0.8, c.dryness));
+  return mix(wet, dry, smooth(DRY_FROM, DRY_TO, c.dryness));
 }
 export function bareColour(c: Climate, flavour: number): Rgb {
   const P = PALETTE, sand = mix(mix(P.bareCold, P.bareHot, smooth(0.4, 0.85, c.warmth)), P.bareSoil, 1 - smooth(0.3, 0.8, c.dryness));
@@ -94,7 +105,7 @@ export function bareColour(c: Climate, flavour: number): Rgb {
 export function treeColour(c: Climate, autumn: number): Rgb {
   const P = PALETTE, t = c.warmth;
   const wood = t < 0.55 ? mix(P.treesBoreal, P.treesTemperate, smooth(0.25, 0.5, t)) : mix(P.treesTemperate, P.treesRainforest, smooth(0.7, 1, t));
-  return mix(mix(wood, P.shrubDry, smooth(0.45, 0.9, c.dryness)), P.treesAutumn, autumn * 0.6);
+  return mix(mix(wood, P.shrubDry, smooth(0.45, 0.9, c.dryness)), P.treesAutumn, autumn * 0.35);
 }
 
 /** GLSL twins of the three above (`vec3 groundGrass(vec2 dw)` etc., dw = (dryness, warmth)), with the palette inlined. */
@@ -106,7 +117,7 @@ export const GROUND_PALETTE_GLSL = (() => {
     float t = dw.y;
     vec3 wet = t < 0.35 ? mix(${v(P.mossTundra)}, ${v(P.grassTemperate)}, smoothstep(0.08, 0.35, t)) : mix(${v(P.grassTemperate)}, ${v(P.grassTropical)}, smoothstep(0.75, 1.0, t));
     vec3 dry = mix(${v(P.grassSteppe)}, ${v(P.grassSavanna)}, smoothstep(0.45, 1.0, t));
-    return mix(wet, dry, smoothstep(0.05, 0.8, dw.x));
+    return mix(wet, dry, smoothstep(${DRY_FROM.toFixed(2)}, ${DRY_TO.toFixed(2)}, dw.x));
   }
   vec3 groundBare(vec2 dw, float flavour) {
     vec3 sand = mix(mix(${v(P.bareCold)}, ${v(P.bareHot)}, smoothstep(0.4, 0.85, dw.y)), ${v(P.bareSoil)}, 1.0 - smoothstep(0.3, 0.8, dw.x));
@@ -115,7 +126,7 @@ export const GROUND_PALETTE_GLSL = (() => {
   vec3 groundTrees(vec2 dw, float autumn) {
     float t = dw.y;
     vec3 wood = t < 0.55 ? mix(${v(P.treesBoreal)}, ${v(P.treesTemperate)}, smoothstep(0.25, 0.5, t)) : mix(${v(P.treesTemperate)}, ${v(P.treesRainforest)}, smoothstep(0.7, 1.0, t));
-    return mix(mix(wood, ${v(P.shrubDry)}, smoothstep(0.45, 0.9, dw.x)), ${v(P.treesAutumn)}, autumn * 0.6);
+    return mix(mix(wood, ${v(P.shrubDry)}, smoothstep(0.45, 0.9, dw.x)), ${v(P.treesAutumn)}, autumn * 0.35);
   }
   const vec3 GROUND_SNOW = ${v(P.snow)};`;
 })();

@@ -13,7 +13,7 @@ export function igbpShares(cls: number): [number, number, number, number] | null
   switch (cls) {
     case 1: case 2: case 3: case 4: case 5: return [0, 0, 1, 0]; // forests
     case 6: return [0.1, 0.1, 0.8, 0]; // closed shrublands
-    case 7: return [0.5, 0.25, 0.25, 0]; // open shrublands (most of the dry world that isn't bare)
+    case 7: return [0.25, 0.5, 0.25, 0]; // open shrublands (grass and scrub with some bare ground: the climate says how dry)
     case 8: return [0, 0.5, 0.5, 0]; // woody savannas
     case 9: return [0, 0.8, 0.2, 0]; // savannas
     case 10: case 12: return [0, 1, 0, 0]; // grasslands, croplands
@@ -143,10 +143,20 @@ export function seasonAtlas(ndvi: { width: number; height: number; values: Float
   for (let j = 0; j < height; j++) for (let i = 0; i < width; i++) {
     const green = ndvi.map((g) => mean(g, i, j, NaN)), top = Math.max(...green.filter(Number.isFinite));
     for (let m = 0; m < 12; m++) {
-      const x = green[m], brown = !Number.isFinite(top) ? 0 : !Number.isFinite(x) ? 1 : Math.max(0, Math.min(1, (top - x) / Math.max(top, 0.15)));
+      const x = green[m], brown = !Number.isFinite(top) || !Number.isFinite(x) ? 0 : Math.max(0, Math.min(1, (top - x) / Math.max(top, 0.15)));
       const white = Math.max(0, Math.min(1, mean(snow[m], i, j, 0) / 100));
       const o = (((Math.floor(m / ATLAS_COLS) * height + j) * W) + (m % ATLAS_COLS) * width + i) * 4;
       out[o] = Math.round(brown * 255); out[o + 1] = Math.round(white * 255); out[o + 3] = 255;
+    }
+  }
+  // Each month softened over 5 x 5 texels, twice (about 3 degrees), within its own tile: snow and the seasons change over hundreds of km, and
+  // MODIS's months come with streaks and specks that would show as blotches.
+  for (let m = 0; m < 12; m++) for (let pass = 0; pass < 2; pass++) for (const along of ['x', 'y'] as const) {
+    const x0 = (m % ATLAS_COLS) * width, y0 = Math.floor(m / ATLAS_COLS) * height, n = along === 'x' ? width : height, lines = along === 'x' ? height : width;
+    for (let line = 0; line < lines; line++) for (let q = 0; q < 2; q++) {
+      const at = (k: number) => { const c = along === 'x' ? (k + n) % n : Math.max(0, Math.min(n - 1, k)); return ((along === 'x' ? (y0 + line) * W + x0 + c : (y0 + c) * W + x0 + line)) * 4 + q; };
+      const was = Array.from({ length: n }, (_, k) => out[at(k)]);
+      for (let k = 0; k < n; k++) { let s = 0; for (let d = -2; d <= 2; d++) s += was[along === 'x' ? (k + d + n) % n : Math.max(0, Math.min(n - 1, k + d))]; out[at(k)] = Math.round(s / 5); }
     }
   }
   return out;

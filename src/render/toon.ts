@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { GROUND_PALETTE_GLSL } from '../world/climate';
+import { GROUND_PALETTE_GLSL, SEASON_DRY } from '../world/climate';
 
 /**
  * The game's look ("Soft Diorama"): clean low-poly shapes, flat colour per
@@ -194,9 +194,9 @@ export const GROUND_WORLD_UNIFORMS = {
 };
 /**
  * GLSL: the ground's colour from what it is made of (`s`: shares of bare, grass, trees and ice, adding up to 1) and its climate (`cl`: dryness,
- * warmth, the bare ground's flavour, how far the woods have turned), with a little detail of each as near as `near` (1 close up, 0 far off;
- * `n` a noise round the point `p`): the grass's own mottling, a fine speckle on bare ground, darker patches under trees, and snow in drifts,
- * thinner under trees. In the screen's colour: groundLinear() takes it to the light's. And the whole Earth's ground at a latitude and
+ * warmth, the bare ground's flavour, how far the woods have turned): one colour for an area, not patches (the shares come smoothed over
+ * kilometres). Grass in the climate's colour with its own faint mottling, a little darker where woods cover much of it, sand only where it
+ * is dry (dunes close up, `near` 1), and snow, in soft drifts by the noise `n`. In the screen's colour: groundLinear() takes it to the light's. And the whole Earth's ground at a latitude and
  * longitude (0 to 1, north 1), from the textures in GROUND_WORLD_UNIFORMS (pictures as they come: row 0 at the north).
  */
 export const GROUND_WORLD_GLSL = /* glsl */ `
@@ -211,14 +211,19 @@ export const GROUND_WORLD_GLSL = /* glsl */ `
   ${GROUND_PALETTE_GLSL}
   const vec3 GRASS_MOTTLE_MEAN = vec3(${GRASS_MOTTLE_MEAN.toArray().map((x) => x.toFixed(5)).join(', ')});
   vec3 groundColour(vec4 s, vec4 cl, vec3 mottle, float near, float n, vec2 p) {
-    vec3 bare = groundBare(cl.rg, cl.b) * (1.0 + (hash(floor(p / 3.0)) - 0.5) * 0.08 * near);
-    // (in hot sand deserts, close up, dunes: ripples about 60 m apart, bending with the noise, where the ground is mostly bare)
+    // One colour for the area, from its climate and the kind of land that covers it (shares smoothed over kilometres): grass in the
+    // climate's colour, a little darker where woods cover much of it, sand only where it is dry, and snow.
+    vec3 grass = groundGrass(cl.rg) + mottle;
+    float bareShare = s.r * smoothstep(0.35, 0.75, cl.r);
+    vec3 bare = groundBare(cl.rg, cl.b);
+    // (in hot sand deserts, close up, dunes: ripples about 60 m apart, bending with the noise)
     float dunes = smoothstep(0.85, 0.97, cl.r) * smoothstep(0.7, 0.85, cl.g) * smoothstep(0.5, 0.8, s.r) * near;
     if (dunes > 0.0) bare *= 1.0 + 0.05 * dunes * sin(dot(p, vec2(0.09, 0.055)) + n * 9.0);
-    vec3 trees = groundTrees(cl.rg, cl.a) * mix(1.0, 0.8 + 0.3 * n, near);
-    vec3 g = (groundGrass(cl.rg) + mottle) * s.g + bare * s.r + trees * s.b;
-    float drift = smoothstep(0.3, 0.7, s.a + (n - 0.5) * 0.6 * near);
-    return mix(g, GROUND_SNOW, drift * (1.0 - 0.35 * s.b));
+    // (the land under the snow is the rest of the shares, as a whole: not darkened as the snow's share grows, which drew dark rims round it)
+    vec3 g = (grass * (s.g + s.r - bareShare) + bare * bareShare + mix(grass, groundTrees(cl.rg, cl.a) + mottle, 0.45) * s.b) / max(1.0 - s.a, 1e-3);
+    // (snow as much as there is, so it fades into the land round it over the kilometres its share does; close up, a little broken into drifts)
+    float drift = mix(s.a, smoothstep(0.2, 0.8, s.a + (n - 0.5) * 0.3), 0.5 * near);
+    return mix(g, GROUND_SNOW, drift * (1.0 - 0.3 * s.b));
   }
   vec3 groundLinear(vec3 c) { return pow(max(c, vec3(0.0)), vec3(2.2)) / vec3(1.0, 0.99, 0.95); }
   vec4 worldShares(vec2 ll) { return texture2D(tGroundWorld, vec2(ll.x, 1.0 - ll.y)); }
@@ -234,7 +239,7 @@ export const GROUND_WORLD_GLSL = /* glsl */ `
     vec2 bs = texture2D(tGroundSeason, at.xy + clamp(vec2(ll.x, 1.0 - ll.y) * tile, edge, tile - edge)).rg;
     float deciduous = smoothstep(0.25, 0.4, cl.g) * (1.0 - smoothstep(0.7, 0.85, cl.g)) * (1.0 - smoothstep(0.4, 0.7, cl.r));
     cl.a = max(cl.a, at.z * deciduous);
-    cl.r += (1.0 - cl.r) * bs.x * 0.7;
+    cl.r += (1.0 - cl.r) * bs.x * ${SEASON_DRY};
     float moved = (s.r + s.g) * bs.y + s.b * bs.y * 0.7;
     s.r *= 1.0 - bs.y; s.g *= 1.0 - bs.y; s.b *= 1.0 - bs.y * 0.7; s.a += moved;
   }
@@ -279,11 +284,10 @@ export const GRASS_GLSL = /* glsl */ `
     vec3 mottle = mix(warm, cool, mix(smoothstep(0.25, 0.8, n), float(${GRASS_MOTTLE_K}), uFlat)) * 0.8;
     vec3 c = uBase + mottle;
     if (uGroundOn > 0.5 || uGroundWorldOn > 0.5) {
-      // (the lookup wanders by about 60 m, so the edges between kinds of ground aren't the squares they come in)
-      vec2 p = vec2(w.x, -w.y), near = vec2(1.0 - uFlat), q = p + (vec2(n, vnoise(p / 90.0 + 41.0)) - 0.5) * 120.0 * near;
+      vec2 p = vec2(w.x, -w.y), near = vec2(1.0 - uFlat), q = p;
       vec4 s = vec4(0.0), cl = vec4(0.0);
       float have = 0.0;
-      // Round the window: what it is made of, about 100 m a texel, fading out at its edges and as the globe draws near.
+      // Round the window: what it is made of, smoothed over a few kilometres, fading out at its edges and as the globe draws near.
       vec2 uv = (q - uGroundBox.xy) * uGroundBox.zw;
       if (uGroundOn > 0.5 && uv.x > 0.0 && uv.y > 0.0 && uv.x < 1.0 && uv.y < 1.0) {
         vec4 sl = texture2D(tGround, uv);
@@ -308,12 +312,7 @@ export const GRASS_GLSL = /* glsl */ `
           have = max(have, smoothstep(0.02, 0.3, land));
         }
       }
-      if (have > 0.0) {
-        // (close up, sharper edges between kinds of ground: squares of 100 m mixed smoothly would be a blur)
-        vec4 s2 = s * s;
-        s = mix(s, s2 / max(s2.r + s2.g + s2.b + s2.a, 1e-4), 0.7 * near.x);
-        c = mix(c, groundColour(s, cl, mottle, near.x, n, p), have);
-      }
+      if (have > 0.0) c = mix(c, groundColour(s, cl, mottle, near.x, n, p), have);
     }
     return groundLinear(c);
   }`;

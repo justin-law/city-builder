@@ -45,13 +45,14 @@ High-resolution (1 km) Köppen-Geiger maps for 1901-2099 based on constrained CM
   and it is made again when `GROUND_VERSION` goes up. `scripts/gen-terrain.mts --plane --ground` adds it to a generated terrain as `ground`
   and `groundVersion` (`GeneratedTerrain`, kept in `terrain/<key>.json`) and draws `<name>-ground.png` in the palette's colours.
 - **In the browser** (`src/render/ground.ts`, `src/world/groundMap.ts`). Each cell the window overlaps is fetched once. Their pictures are
-  put together into one 512 x 512 texture over the window (about 100 m a texel) and one 64 x 64 of the climate, a slice of 64 rows a
-  frame; until a new one is whole, the old one is moved to stay where it was on the ground. The PNG is decoded by hand (`decodeRgbaPng`,
+  put together into one 128 x 128 texture over the window (about 400 m a texel), smoothed twice over 13 texels (about 5 km), so the ground
+  is one colour over a large area, and one 64 x 64 of the climate, a slice of 64 rows a frame; until a new one is whole, the old one is moved to stay where it was on the ground. The PNG is decoded by hand (`decodeRgbaPng`,
   with the browser's DecompressionStream): a canvas premultiplies by alpha, which here is the share of ice, mostly 0.
 - **The shader** (`GRASS_GLSL` in `src/render/toon.ts`, used by the ground and the low-resolution tiles). Two texture reads in the window,
-  none outside it. The lookup wanders by about 60 m of noise, so edges between kinds of ground aren't squares; close up the shares are
-  sharpened towards the commonest. Grass keeps its old warm and cool mottling, bare ground has a fine speckle, trees darker patches, and
-  snow comes in drifts, thinner under trees. Where nothing is known (outside the window, before a cell's ground comes), the grass is tinted
+  two outside it. One colour per area (Justin, 2026-11-10: "the terrain land should be one color representing the land color"): grass in
+  the climate's colour with its old faint mottling, a little darker where woods cover much of the area (45% of the way to the woods'
+  colour, never patches), bare ground only where the climate is dry (in a wet climate a field or a building site is too small to colour an
+  area), and snow in soft drifts. The wild trees still stand where the real woods are, as trees. Where nothing is known (outside the window, before a cell's ground comes), the grass is tinted
   by the climate of the cell under the window's middle.
 
 ## Cache
@@ -78,8 +79,7 @@ ground/<cell>_v<version>.json               a cell's ground, as sent
 | Riyadh | BWh | 1.5 s | 86 kB |
 
 Made again from the cached tiles: about 0.5 s. A window overlaps up to four cells, so a browser fetches 0.4 to 1.6 MB of ground when it
-arrives somewhere new. Putting the window's textures together: about 40 ms on a desktop, done over 9 frames (the climate and snow, then 64 rows at a time). At a phone-sized viewport (390 x 844 at 2x, Low graphics) with the CPU slowed 4 times, the worst frame pays 12 to 18 ms of it and the whole is 90 to 115 ms, only when the window moves on or a cell's ground comes in. Drawing the ground costs no measurable time on this desktop's GPU (1 to 3 ms a frame with or without it, within noise); a real phone was not measured.
-
+arrives somewhere new. Putting the window's textures together: about 10 ms on a desktop, over 3 frames; at a phone-sized viewport with the CPU slowed 4 times, 30 to 40 ms in all and 17 to 19 ms in the worst frame, only when the window moves on or a cell's ground comes in. Drawing the ground costs no measurable time on this desktop's GPU (1.5 to 3 ms a frame with or without it, within noise); a real phone was not measured.
 ## The whole Earth (the globe, and the map past the window)
 
 `scripts/bake-ground-globe.mts` bakes one map of the whole Earth into `src/globe/` (about 20 s, everything it fetches kept in the cache):
@@ -160,3 +160,22 @@ Not done: extra snow with the game's own hill height (the ground plane's shader 
 `data/terrain-out/screens/land-colour/` (desktop, 1400 x 800, by day, server month November unless the name says): New York (and in July and
 October), Phoenix, Riyadh, Singapore, Innsbruck, Helsinki in summer and winter, and Phoenix zoomed from the map through the handover to the
 globe (`globe-phoenix-*`, `globe-helsinki-winter-*`), and a phone-sized view of Helsinki in November with the woods and without (`phone-helsinki-november-woods-*`).
+
+## Version 2: one colour per area (2026-11-10)
+
+Justin's feedback on the first version: zoomed out and on the globe everything looked brown except snow; the land should be one colour for a
+large area, not splotches of forest; and the Himalayas went from snow to dirt with a hard edge. Before and after:
+`data/terrain-out/screens/land-colour/v2/` (`before-*`, `after-*`: North America, Europe, the Amazon, India, Africa, the Himalayas; the
+globe, 30 km and build zoom; November, July (`-7-`) and January (`-1-`)).
+
+- **The brown** had three causes. The grass turned to straw far too early (a Mediterranean climate was 60% of the way to straw; now grass
+  stays green until dryness 0.3 and is straw only in steppe and desert, `DRY_FROM`/`DRY_TO`). The seasons were strong (up to 70% of the way
+  to a desert in the brownest month; now 30%, `SEASON_DRY`), and a month with no NDVI reading (cloud, the polar night, the monsoon) counted
+  as fully dormant, so a quarter of all land was more than half brown in November and India was brown in July; now such a month changes
+  nothing. And MODIS's open shrubland (much of Canada, Australia and Central Asia) counted half bare; now a quarter, and bare ground only
+  colours an area where the climate is dry.
+- **One colour per area**: the window's shares are smoothed over about 5 km (128 px, two box blurs of 13 texels), the per-cover detail and
+  sharpening are gone, and woods only darken an area's colour 45% of the way. The globe and far map use the same colour sums.
+- **Snow**: it shows as much as its share, so it fades over the kilometres its share does, with only gentle drifts close up; the land under
+  it is the rest of the shares as a whole (it was darkened as the snow's share grew, which drew dark rims round every snowfield). The
+  season atlas is softened over about 3 degrees. Cold desert is a muted grey-tan (`#aaa293`), as the Tibetan plateau looks from above.

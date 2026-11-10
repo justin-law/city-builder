@@ -1,4 +1,4 @@
-import { climateOf } from './climate';
+import { climateOf, SEASON_DRY } from './climate';
 import { cell, cellAt, PLANE, wrapX, type PlaneWindow } from './plane';
 
 /**
@@ -65,7 +65,9 @@ export async function decodeRgbaPng(png: Uint8Array, inflate: (z: Uint8Array) =>
 }
 
 /** Texels across the window's picture of what the ground is made of, and of its climate. */
-export const LOCAL_PX = 512, CLIMATE_PX = 64;
+export const LOCAL_PX = 128, CLIMATE_PX = 64;
+/** The window's picture of the shares is smoothed by this many texels (about 400 m each), this many times: over about 5 km. */
+export const SMOOTH_RADIUS = 6, SMOOTH_PASSES = 2;
 
 const C00 = cell(0, 0);
 /** A plane x and y's cell, quickly: row and column. */
@@ -130,7 +132,7 @@ export function seasonal(c: { dryness: number; warmth: number }, brown: number, 
   const turn = autumnTurn(month, lat);
   // (woods that turn: temperate and continental, not boreal conifers, the tropics or dry scrub)
   const deciduous = smooth01(0.25, 0.4, c.warmth) * (1 - smooth01(0.7, 0.85, c.warmth)) * (1 - smooth01(0.4, 0.7, c.dryness));
-  return { dryness: c.dryness + (1 - c.dryness) * brown * 0.7, autumn: turn * deciduous, snow };
+  return { dryness: c.dryness + (1 - c.dryness) * brown * SEASON_DRY, autumn: turn * deciduous, snow };
 }
 
 /**
@@ -215,4 +217,24 @@ export function sharesAtPlane(cells: (id: string) => CellGround | undefined, x: 
   const o = (j * g.size + i) * 4, r = g.rgba, n = g.climate.n;
   const u = Math.max(0, Math.min(n - 1, Math.floor((wrapX(x - (c.x - PLANE / 2)) / PLANE) * n))), v = Math.max(0, Math.min(n - 1, Math.floor(((y - (c.y - PLANE / 2)) / PLANE) * n)));
   return [r[o] / 255, r[o + 1] / 255, r[o + 2] / 255, r[o + 3] / 255, g.climate.dryness[v * n + u]];
+}
+
+/**
+ * Smooth the window's picture of the shares (in place, RGBA, `px` x `px`): `passes` box blurs `radius` texels each way, so the ground is one
+ * colour over a large area and changes over kilometres, not in patches of woods and fields. Edges repeat their last texel.
+ */
+export function blurShares(buf: Uint8Array, px: number, radius: number, passes: number): void {
+  const tmp = new Float32Array(px * px * 4), width = 2 * radius + 1;
+  const run = (from: ArrayLike<number>, to: Float32Array | Uint8Array, along: 'x' | 'y') => {
+    for (let line = 0; line < px; line++) for (let q = 0; q < 4; q++) {
+      const at = (k: number) => { const c = Math.max(0, Math.min(px - 1, k)); return (along === 'x' ? line * px + c : c * px + line) * 4 + q; };
+      let sum = 0;
+      for (let k = -radius; k <= radius; k++) sum += from[at(k)];
+      for (let k = 0; k < px; k++) {
+        to[at(k)] = along === 'x' ? sum / width : Math.round(sum / width);
+        sum += from[at(k + radius + 1)] - from[at(k - radius)];
+      }
+    }
+  };
+  for (let p = 0; p < passes; p++) { run(buf, tmp, 'x'); run(tmp, buf, 'y'); }
 }
