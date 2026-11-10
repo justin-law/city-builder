@@ -550,27 +550,46 @@ export function createWorldHost(o: HostOptions) {
       send(c, { type: 'deals', deals: mine });
     }
   }
+  /**
+   * The hour's work (and the day's save), each piece in a tick of its own (see tickBody): on New York the living conditions
+   * take a third of a second and more, the growth hour up to half, and all of it in the tick that rang the hour held it
+   * for a second. In the same order as ever, a tenth of a second apart.
+   */
+  const hourJobs: (() => void)[] = [];
   world.economy.onHour = (h) => {
-    const segVolume = segVolumes(sim);
-    const s = sim.stats();
-    world.living.hour({ segVolume, avgTrip: s.avgTrip, homeTrips: sim.homeTrips() });
-    world.stats.measureFlow(sim.g.edges.map((e, i) => ({ seg: e.seg, ratio: sim.edgeSpeed[i] / e.speed, cars: sim.edgeVol[i] })));
-    const before = world.buildingsKey(), nv = world.net.version;
-    const news = world.growth.hour(h, { drivers: s.drivers, employed: s.employed, approval: world.economy.approval, segVolume });
-    world.growth.deals = world.growth.deals.filter((d) => d.for); // (an offer for land nobody holds has nobody to take it)
-    if (world.buildingsKey() !== before || world.net.version !== nv) { growing = true; world.commit(); growing = false; }
-    for (const text of news) if (!/offer for you/.test(text)) growthNews(text);
-    sendDeals();
-    plots.hour(online());
-    goalsHour();
-    // (each player hears about the homes they hold)
-    for (const c of clients) {
-      const homes: number[] = [];
-      for (const id of c.known) { const b = world.buildings.get(id); if (b && b.households > 0) homes.push(b.id, b.wealth ?? 1, b.desire ?? 60); }
-      send(c, { type: 'homes', homes });
-    }
-    region = null;
-    for (const c of clients) sendRegion(c);
+    let segVolume = new Map<number, number>(), s = sim.stats(), news: string[] = [];
+    hourJobs.push(
+      () => {
+        segVolume = segVolumes(sim);
+        s = sim.stats();
+        world.living.hour({ segVolume, avgTrip: s.avgTrip, homeTrips: sim.homeTrips() });
+      },
+      () => {
+        world.stats.measureFlow(sim.g.edges.map((e, i) => ({ seg: e.seg, ratio: sim.edgeSpeed[i] / e.speed, cars: sim.edgeVol[i] })));
+        const before = world.buildingsKey(), nv = world.net.version;
+        news = world.growth.hour(h, { drivers: s.drivers, employed: s.employed, approval: world.economy.approval, segVolume });
+        world.growth.deals = world.growth.deals.filter((d) => d.for); // (an offer for land nobody holds has nobody to take it)
+        if (world.buildingsKey() !== before || world.net.version !== nv) { growing = true; world.commit(); growing = false; }
+      },
+      () => {
+        for (const text of news) if (!/offer for you/.test(text)) growthNews(text);
+        sendDeals();
+        plots.hour(online());
+        goalsHour();
+      },
+      () => {
+        // (each player hears about the homes they hold)
+        for (const c of clients) {
+          const homes: number[] = [];
+          for (const id of c.known) { const b = world.buildings.get(id); if (b && b.households > 0) homes.push(b.id, b.wealth ?? 1, b.desire ?? 60); }
+          send(c, { type: 'homes', homes });
+        }
+      },
+      () => {
+        region = null;
+        for (const c of clients) sendRegion(c);
+      },
+    );
   };
   /** The whole region's income bands, desirability, density and census, worked out once an hour: each player has only the buildings near them to count. */
   let region: FromServer | null = null;
@@ -579,7 +598,7 @@ export function createWorldHost(o: HostOptions) {
     region ??= { type: 'region', bands: L.bands, desirability: L.desirability, density: densityPeople(densityGrid(world.buildings.values(), MAP_HALF)).map(Math.round), census: census(world.buildings.values()) };
     send(c, region);
   }
-  world.economy.onDay = () => save();
+  world.economy.onDay = () => { hourJobs.push(() => save()); };
 
   /** Between the hourly rounds, zoned land fills a little every few game minutes (config.ts GROWTH_PULSE). */
   const PULSE = GROWTH_PULSE;
@@ -668,7 +687,7 @@ export function createWorldHost(o: HostOptions) {
     // (in the logs, at most once a minute: what a stall was made of, for the next time the server falls over)
     if (ms > SLOW_TICK_MS) {
       const m = process.memoryUsage();
-      const line = `Slow tick: ${Math.round(ms)} ms (simulation step ${Math.round(sim.lastStepMs)} ms, last rebuild ${Math.round(syncTime.simMs)} ms; this second's growth ${Math.round(secondTime.pulse)} ms, books ${Math.round(secondTime.books)} ms), ${clients.size} online, ${sim.n} vehicles, ${world.buildings.size} buildings, heap ${Math.round(m.heapUsed / 1e6)} MB`;
+      const line = `Slow tick: ${Math.round(ms)} ms (simulation step ${Math.round(sim.lastStepMs)} ms, last rebuild ${Math.round(syncTime.simMs)} ms; the last growth ${Math.round(secondTime.pulse)} ms, economy ${Math.round(secondTime.economy)} ms, books ${Math.round(secondTime.books)} ms, a piece of the hour ${Math.round(secondTime.hour)} ms), ${clients.size} online, ${sim.n} vehicles, ${world.buildings.size} buildings, heap ${Math.round(m.heapUsed / 1e6)} MB`;
       // (every one to the front, which keeps the last few for when the server goes down)
       o.slowTick?.(`${new Date().toISOString()} ${line}`);
       if (t0 - slowLogged > 60_000) { slowLogged = t0; console.warn(line); }
@@ -676,7 +695,7 @@ export function createWorldHost(o: HostOptions) {
   }
   let slowLogged = -Infinity;
   /** What the once-a-second part of the last tick that had one took (for the slow-tick line). */
-  let secondTime = { pulse: 0, books: 0 };
+  let secondTime = { pulse: 0, economy: 0, books: 0, hour: 0 };
   /**
    * Rebuilding the simulation after an edit costs tens of milliseconds on a busy New York map (see TrafficSim.rebuildDrivers),
    * and more where an edit breaks many routes. So edits are gathered up: after a rebuild that took
@@ -743,19 +762,36 @@ export function createWorldHost(o: HostOptions) {
     // (the buildings round a view that didn't all fit in one message: the next of them)
     if (!SEND_ALL && ticks % BATCH_TICKS === 0) for (const c of clients) if (c.more && c.view && c.ws.bufferedAmount <= BACKED_UP) sendWorld(c);
     tickTime.sendMs = tickTime.sendMs * 0.95 + (performance.now() - t1) * 0.05;
-    if (ticks++ % 10) return;
-    // Once a second: the books, and the numbers for everyone's top bar.
+    // Once a second, each in a tick of its own (growth, the city's economy and everyone's books each take tens of
+    // milliseconds on New York, and now and then hundreds: all three in one tick held it for a second): growth on the
+    // second, the economy three ticks on, the books six.
+    const phase = ticks++ % 10;
+    if (phase === 3) {
+      const t = performance.now();
+      world.economy.update(sim.stats(), sim.visits, Int32Array.from(sim.buildings, (b) => b.id), occupancies(sim), world.net, world.buildings, world.version);
+      secondTime.economy = performance.now() - t;
+      return;
+    }
+    if (phase === 6) {
+      // Everyone's books: taxes in, upkeep out (for fifteen minutes after a mayor leaves, then they freeze).
+      const t = performance.now(), now = Date.now(), lineIds = sim.lineIds();
+      if (booksAt.clock >= 0 && sim.gameTime > booksAt.clock) {
+        treasury.step(sim.gameTime - booksAt.clock, (now - booksAt.real) / 1000, online(), sim.buildings.map((b, k) => [b.id, sim.visits[k]] as [number, number]), lineIds.map((id, k) => [id, sim.lineRides[k]] as [number, number]));
+      }
+      booksAt = { clock: sim.gameTime, real: now };
+      secondTime.books = performance.now() - t;
+      return;
+    }
+    if (phase) {
+      // (the rest of the second's ticks: the hour's work, a piece at a time)
+      const job = hourJobs.shift();
+      if (job) { const t = performance.now(); job(); secondTime.hour = performance.now() - t; }
+      return;
+    }
+    // The second itself: growth, and the numbers for everyone's top bar.
     const s0 = performance.now(), stats = sim.stats();
     pulse();
-    const s1 = performance.now();
-    world.economy.update(stats, sim.visits, Int32Array.from(sim.buildings, (b) => b.id), occupancies(sim), world.net, world.buildings, world.version);
-    // Everyone's books: taxes in, upkeep out (for fifteen minutes after a mayor leaves, then they freeze).
-    const now = Date.now(), lineIds = sim.lineIds();
-    if (booksAt.clock >= 0 && sim.gameTime > booksAt.clock) {
-      treasury.step(sim.gameTime - booksAt.clock, (now - booksAt.real) / 1000, online(), sim.buildings.map((b, k) => [b.id, sim.visits[k]] as [number, number]), lineIds.map((id, k) => [id, sim.lineRides[k]] as [number, number]));
-    }
-    booksAt = { clock: sim.gameTime, real: now };
-    secondTime = { pulse: s1 - s0, books: performance.now() - s1 };
+    secondTime.pulse = performance.now() - s0;
     if (clients.size && ticks % 300 === 151 && !SHARED) refreshGoals(); // (every 30 s, off the beat of the other periodic messages)
     const lights = [...signalLights(sim, headRefs)];
     // Every three seconds: how the roads are flowing (the traffic view, and the road inspector).
