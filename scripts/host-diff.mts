@@ -114,6 +114,12 @@ function junction(): { x: number; y: number } {
   const at3 = net.nodes.filter((o) => (n.get(o.id) ?? 0) >= 3 && o.x > BOX.x0 && o.x < BOX.x1 && o.y > BOX.y0 && o.y < BOX.y1);
   return at3.length ? pick(at3) : near();
 }
+/** An end of a piece of highway in the patch: where one crosses a road it is cut, so most are crossings (or anywhere near a road). */
+function onHighway(): { x: number; y: number } {
+  const net = browsers[0].net, nodes = new Map(net.nodes.map((n) => [n.id, n]));
+  const ends = net.segs.filter((g) => g.type === 'highway').flatMap((g) => [nodes.get(g.a)!, nodes.get(g.b)!]).filter((o) => o && o.x > BOX.x0 && o.x < BOX.x1 && o.y > BOX.y0 && o.y < BOX.y1);
+  return ends.length ? pick(ends) : near();
+}
 /** The middle of a building in the patch, as the first browser has them (or anywhere near a road). */
 function lot(): { x: number; y: number } {
   const all = [...browsers[0].buildings.values()].map((t) => JSON.parse(t) as Building).filter((b) => b.ox > BOX.x0 && b.ox < BOX.x1 && b.oy > BOX.y0 && b.oy < BOX.y1);
@@ -123,7 +129,9 @@ function lot(): { x: number; y: number } {
 }
 function edit(): Command | { t: 'undo' } {
   const r = rnd();
-  if (r < 0.28) return road();
+  if (r < 0.26) return road();
+  // (a highway right across the patch, over whatever is there, with ramps or none)
+  if (r < 0.28) { const y = BOX.y0 + rnd() * (BOX.y1 - BOX.y0), x = BOX.x0 + rnd() * 500, c = { p0: { x, y }, p1: { x: x + 120, y: y + 10 }, p2: { x: x + 240, y: y + 20 }, p3: { x: x + 360, y: y + 30 } }; return { t: 'road', c, type: 'highway', level: pick([0, 1]), bridge: 'auto', ramps: pick(['ramps', 'bridge'] as const) }; }
   if (r < 0.46) return { t: 'zone', p: near(), zone: rnd() < 0.15 ? null : pick(['res-low', 'res-med', 'res-high', 'com-low', 'com-med', 'office', 'industrial'] as const) };
   if (r < 0.58) return { t: 'place', kind: pick(['park', 'house', 'shops', 'police', 'parking', 'school', 'warehouse'] as const), p: near(), seed: Math.floor(rnd() * 1000) };
   if (r < 0.70) return { t: 'bulldoze', p: rnd() < 0.4 ? lot() : near() };
@@ -136,8 +144,8 @@ function edit(): Command | { t: 'undo' } {
   if (r < 0.93) return { t: 'sculpt', mode: pick(['raise', 'lower', 'flatten', 'smooth', 'fill', 'dig'] as const), r: pick([24, 48]), pts: Array.from({ length: 1 + Math.floor(rnd() * 4) }, at), h: 3 };
   if (r < 0.94) return { t: 'plants', kind: pick(['woods', 'pines', 'bushes', 'clear'] as const), r: 32, pts: Array.from({ length: 1 + Math.floor(rnd() * 4) }, at) };
   if (r < 0.95) return { t: 'route', stops: Array.from({ length: 2 + Math.floor(rnd() * 3) }, near), ...(rnd() < 0.3 ? { metro: true } : {}) };
-  if (r < 0.96) return { t: 'junction', p: junction(), style: pick(['bridge', 'diamond', 'roundabout', 'parclo', 'cloverleaf', 'flyovers'] as const) };
-  if (r < 0.965) return { t: 'connect', picks: [near(), near()], loops: rnd() < 0.5, scale: 1 };
+  if (r < 0.96) return { t: 'junction', p: onHighway(), style: pick(['bridge', 'diamond', 'roundabout', 'parclo', 'cloverleaf', 'flyovers'] as const) };
+  if (r < 0.965) return { t: 'connect', picks: [onHighway(), near()], loops: rnd() < 0.5, scale: 1 };
   return { t: 'undo' };
 }
 
@@ -162,6 +170,9 @@ for (let k = 0; k < EDITS; k++) {
   if (!r) silent++; else if (r.ok) t[0]++; else t[1]++;
   recent.push(`${e.t}${e.t === 'road' ? `(${e.type}${e.then ? ` +${e.then.length}` : ''}${e.ramps ? ` ${e.ramps}` : ''} lv${e.level})` : ''} ${r ? (r.ok ? 'ok' : `no: ${r.text.slice(0, 50)}`) : 'silent'}`);
   if (rnd() < 0.2) await sleep(150); // (so some edits share a rebuild, and some don't)
+  // (the second browser's tab is in the background for the middle third: it is sent nothing, and brought up to date when it looks again)
+  if (k === Math.floor(EDITS / 3)) browsers[1].send({ type: 'view', x0: NaN, x1: NaN, y0: NaN, y1: NaN });
+  if (k === Math.floor(EDITS * 2 / 3)) browsers[1].send({ type: 'view', ...VIEW });
 }
 
 /** What a browser holds that the server doesn't, or holds otherwise; and what it should hold and doesn't. */
