@@ -7,7 +7,7 @@ import { loadGroundWorld } from './groundWorld';
 import { GRASS_UNIFORMS } from './toon';
 
 /** Rows of the window's picture put together a frame. */
-const SLICE = 128;
+const SLICE = 64;
 
 /**
  * The ground's colour from where it is on Earth (docs/LAND_COLOUR.md). Each cell the window overlaps has its ground fetched once (GET
@@ -97,7 +97,7 @@ export class Ground {
     const t0 = performance.now(), get = (id: string) => { const g = this.cells.get(id); return typeof g === 'object' ? g : undefined; };
     if (!this.making || this.making.w !== w || this.due) {
       this.due = false;
-      this.making = { w, row: 0, ms: 0 };
+      this.making = { w, row: -1, ms: 0 };
       // (what is shown was put together for another window: keep it where it was on the ground)
       const was = this.shown;
       if (was && was !== w) {
@@ -105,13 +105,21 @@ export class Ground {
         GRASS_UNIFORMS.uGroundBox.value.set(dx - h, dy - h, 1 / (2 * h), 1 / (2 * h));
       }
     }
-    const m = this.making, rows1 = Math.min(LOCAL_PX, m.row + SLICE);
-    composeShares(w, get, LOCAL_PX, this.next, m.row, rows1);
-    m.row = rows1;
+    const m = this.making;
+    // (first the climate and its snow, into buffers of their own; then the shares a slice of rows a frame, with the snow over them)
+    if (m.row < 0) {
+      composeClimate(w, get, CLIMATE_PX, (lat) => monthFor(this.season.mode, this.season.month, lat), this.nextClimate, this.nextSnow);
+      m.row = 0;
+    } else {
+      const rows1 = Math.min(LOCAL_PX, m.row + SLICE);
+      composeShares(w, get, LOCAL_PX, this.next, m.row, rows1);
+      addSnow(this.next, LOCAL_PX, this.nextSnow, CLIMATE_PX, m.row, rows1);
+      m.row = rows1;
+    }
     if (m.row >= LOCAL_PX) {
-      composeClimate(w, get, CLIMATE_PX, (lat) => monthFor(this.season.mode, this.season.month, lat), this.climate.image.data as Uint8Array<ArrayBuffer>, this.snow);
-      addSnow(this.next, LOCAL_PX, this.snow, CLIMATE_PX);
       (this.shares.image.data as Uint8Array).set(this.next);
+      (this.climate.image.data as Uint8Array).set(this.nextClimate);
+      this.snow.set(this.nextSnow);
       this.shares.needsUpdate = this.climate.needsUpdate = true;
       // (the window's metres, y north: it is centred on its own middle)
       GRASS_UNIFORMS.uGroundBox.value.set(-w.half, -w.half, 1 / (2 * w.half), 1 / (2 * w.half));
@@ -126,6 +134,8 @@ export class Ground {
   private making: { w: PlaneWindow; row: number; ms: number } | null = null;
   private shown: PlaneWindow | null = null;
   private next = new Uint8Array(LOCAL_PX * LOCAL_PX * 4);
+  private nextClimate = new Uint8Array(CLIMATE_PX * CLIMATE_PX * 4);
+  private nextSnow = new Float32Array(CLIMATE_PX * CLIMATE_PX);
 
   /** Past what is known, and before it comes: the commonest climate of the cell under the window's middle tints the grass. */
   private tint(koppen: number[]): void {

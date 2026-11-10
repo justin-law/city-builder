@@ -45,7 +45,7 @@ High-resolution (1 km) Köppen-Geiger maps for 1901-2099 based on constrained CM
   and it is made again when `GROUND_VERSION` goes up. `scripts/gen-terrain.mts --plane --ground` adds it to a generated terrain as `ground`
   and `groundVersion` (`GeneratedTerrain`, kept in `terrain/<key>.json`) and draws `<name>-ground.png` in the palette's colours.
 - **In the browser** (`src/render/ground.ts`, `src/world/groundMap.ts`). Each cell the window overlaps is fetched once. Their pictures are
-  put together into one 512 x 512 texture over the window (about 100 m a texel) and one 64 x 64 of the climate, a slice of 128 rows a
+  put together into one 512 x 512 texture over the window (about 100 m a texel) and one 64 x 64 of the climate, a slice of 64 rows a
   frame; until a new one is whole, the old one is moved to stay where it was on the ground. The PNG is decoded by hand (`decodeRgbaPng`,
   with the browser's DecompressionStream): a canvas premultiplies by alpha, which here is the share of ice, mostly 0.
 - **The shader** (`GRASS_GLSL` in `src/render/toon.ts`, used by the ground and the low-resolution tiles). Two texture reads in the window,
@@ -78,7 +78,7 @@ ground/<cell>_v<version>.json               a cell's ground, as sent
 | Riyadh | BWh | 1.5 s | 86 kB |
 
 Made again from the cached tiles: about 0.5 s. A window overlaps up to four cells, so a browser fetches 0.4 to 1.6 MB of ground when it
-arrives somewhere new. Putting the window's textures together: about 40 ms on a desktop, in slices of a quarter.
+arrives somewhere new. Putting the window's textures together: about 40 ms on a desktop, done over 9 frames (the climate and snow, then 64 rows at a time). At a phone-sized viewport (390 x 844 at 2x, Low graphics) with the CPU slowed 4 times, the worst frame pays 12 to 18 ms of it and the whole is 90 to 115 ms, only when the window moves on or a cell's ground comes in. Drawing the ground costs no measurable time on this desktop's GPU (1 to 3 ms a frame with or without it, within noise); a real phone was not measured.
 
 ## The whole Earth (the globe, and the map past the window)
 

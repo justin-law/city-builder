@@ -136,7 +136,16 @@ export function seasonal(c: { dryness: number; warmth: number }, brown: number, 
 export function composeClimate(w: PlaneWindow, cells: (id: string) => CellGround | undefined, px = CLIMATE_PX, month: ((lat: number) => number) | null = null, out = new Uint8Array(px * px * 4), snow?: Float32Array): Uint8Array {
   const span = (2 * w.half) / w.k, step = span / px, fallback = climateOf(0);
   const x0 = C00.x - PLANE / 2, y0 = C00.y - PLANE / 2;
+  // (each square of the lattice is wanted by many texels: worked out once)
+  const held = new Map<number, number[] | null>();
   const sample = (gx: number, gy: number, n: number): number[] | null => {
+    const id = gx * 4096 + gy;
+    if (held.has(id)) return held.get(id)!;
+    const v = sampleOnce(gx, gy, n);
+    held.set(id, v);
+    return v;
+  };
+  const sampleOnce = (gx: number, gy: number, n: number): number[] | null => {
     const col = Math.floor(gx / n), row = Math.floor(gy / n), c = cellAt({ x: x0 + (col + 0.5) * PLANE, y: y0 + (row + 0.5) * PLANE });
     if (c.row !== row) return null; // (past the last row)
     const g = cells(key(c.row, c.col));
@@ -169,8 +178,8 @@ export function composeClimate(w: PlaneWindow, cells: (id: string) => CellGround
  * Snow over the window's picture of the shares (in place): it covers grass and bare ground, so the ground goes white, and shows less than half
  * as much through trees (dark woods in a white land; the shader keeps it thinner under what trees are left). `snow` is composeClimate's, `n` x `n` over the same box.
  */
-export function addSnow(shares: Uint8Array, px: number, snow: Float32Array, n: number): void {
-  for (let j = 0; j < px; j++) {
+export function addSnow(shares: Uint8Array, px: number, snow: Float32Array, n: number, rows0 = 0, rows1 = px): void {
+  for (let j = rows0; j < rows1; j++) {
     const fy = Math.max(0, Math.min(n - 1, ((j + 0.5) / px) * n - 0.5)), y0 = Math.min(n - 2, Math.floor(fy)), ty = fy - y0;
     for (let i = 0; i < px; i++) {
       const fx = Math.max(0, Math.min(n - 1, ((i + 0.5) / px) * n - 0.5)), x0 = Math.min(n - 2, Math.floor(fx)), tx = fx - x0;
