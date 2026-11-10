@@ -9,7 +9,7 @@ import { GlobeReal } from './globeReal';
 import { GlobeRoads } from './globeRoads';
 import { GlobeTiles } from './globeTiles';
 import { biggestFirst, globeLabelBudget, labelScale, labelStep, labelWidth, pickLabels } from '../world/settlements';
-import { drawnUnder, flatFrame, flatness, grabbed, onGlobe, screenToGround, screenUp, altForHalfHeight, DOT_PX, fitAlt, flyMs, flyPose, fromSphere, nearestTurn, onNearSide, pickTarget, radPerPixel, toSphere, type FlatFrame, type Pose, type Target, type Vec3 } from './globeMath';
+import { drawnUnder, flatFrame, flatness, grabbed, onGlobe, screenToGround, screenUp, altForHalfHeight, DOT_PX, fitAlt, carriedHeading, flyMs, flyPose, fromSphere, keptOffPole, nearestTurn, turnBetween, turnedAbout, onNearSide, pickTarget, radPerPixel, toSphere, type FlatFrame, type Pose, type Target, type Vec3 } from './globeMath';
 import { FLAT_GLSL, FLAT_UNIFORMS, setFlat } from './globeFlat';
 
 export const FOV = 40;
@@ -145,8 +145,8 @@ export class GlobeView {
   private held: Vec3 | null = null;
   /** Which way is up on screen (radians clockwise from north): eases back to north on a flight out. */
   private heading = 0;
-  /** How the Earth is still turning after a flick (radians of latitude and longitude a millisecond). */
-  private spin = { lat: 0, lon: 0, at: 0 };
+  /** How the Earth is still turning after a flick: about this axis, at this many radians a millisecond. */
+  private spin: { axis: Vec3; rate: number; at: number } = { axis: [0, 1, 0], rate: 0, at: 0 };
   private resizer: ResizeObserver;
   private dots!: THREE.Points;
   world: GlobeTiles | null = null;
@@ -273,19 +273,23 @@ export class GlobeView {
       if (t >= 1) { this.pose = f.to; this.flight = null; f.done(); } else more = true;
     } else if (this.spin.at && !this.pointers.size) {
       const dt = Math.min(50, now - this.spin.at), k = Math.exp(-dt / 280);
-      this.turn(this.spin.lat * dt, this.spin.lon * dt);
-      this.spin.lat *= k; this.spin.lon *= k; this.spin.at = now;
-      if (Math.hypot(this.spin.lat, this.spin.lon) < 2e-5) this.spin.at = 0; else more = true;
+      // (round a great circle: over the top of the Earth it carries on the same way, and stops if it runs into the pole)
+      const limited = this.setMiddle(turnedAbout(this.pose.dir, this.spin.axis, this.spin.rate * dt));
+      this.spin.rate *= k; this.spin.at = now;
+      if (limited || this.spin.rate < 2e-5) this.spin.at = 0; else more = true;
     }
     this.draw();
     this.stats.ms += performance.now() - t0;
     if (more) this.kick();
   };
 
-  /** Turn the Earth under the camera by this much latitude and longitude (radians), never quite over a pole. */
-  private turn(dLat: number, dLon: number): void {
-    const p = fromSphere(this.pose.dir), lat = p.lat * (Math.PI / 180);
-    this.pose = { dir: toSphere({ lat: Math.max(-85, Math.min(85, p.lat + (dLat * 180) / Math.PI)), lon: p.lon + ((dLon / Math.max(0.15, Math.cos(lat))) * 180) / Math.PI }), alt: this.pose.alt };
+  /** Move the middle of the view this far north and east over the ground (radians), straight on along a great circle. */
+  private turn(north: number, east: number): boolean {
+    const d = this.pose.dir, a = Math.hypot(north, east);
+    if (a < 1e-12) return false;
+    const n: Vec3 = [-d[1] * d[0], 1 - d[1] * d[1], -d[1] * d[2]], nl = Math.hypot(n[0], n[1], n[2]) || 1, e: Vec3 = [d[2], 0, -d[0]], el = Math.hypot(e[0], e[2]) || 1;
+    const t: Vec3 = [((n[0] / nl) * north + (e[0] / el) * east) / a, ((n[1] / nl) * north) / a, ((n[2] / nl) * north + (e[2] / el) * east) / a];
+    return this.setMiddle([d[0] * Math.cos(a) + t[0] * Math.sin(a), d[1] * Math.cos(a) + t[1] * Math.sin(a), d[2] * Math.cos(a) + t[2] * Math.sin(a)]);
   }
 
   private draw(): void {
@@ -407,17 +411,21 @@ export class GlobeView {
   /** The point of the Earth drawn under a screen position, as the Earth is now (null: past the edge of the disc). */
   private under(sx: number, sy: number): Vec3 | null { return drawnUnder(sx, sy, this.w, this.h, this.pose.dir, this.pose.alt, this.heading, FOV, this.flatAt(this.pose.alt)); }
   /** Bring this point of the Earth under this screen position, as near as the sums get in a few goes (turning the middle also twists north a little). */
-  private bring(held: Vec3, sx: number, sy: number): void {
+  /** (true: it ran into the limit by the pole, and the point can't be brought all the way) */
+  private bring(held: Vec3, sx: number, sy: number): boolean {
     for (let i = 0; i < 3; i++) {
       const at = this.under(sx, sy);
-      if (!at) return;
-      this.setMiddle(grabbed(this.pose.dir, at, held));
+      if (!at) return false;
+      if (this.setMiddle(grabbed(this.pose.dir, at, held))) return true;
     }
+    return false;
   }
-  /** Never quite over a pole. */
-  private setMiddle(dir: Vec3): void {
-    const p = fromSphere(dir);
-    this.pose = { dir: Math.abs(p.lat) > 85 ? toSphere({ lat: Math.sign(p.lat) * 85, lon: p.lon }) : dir, alt: this.pose.alt };
+  /** Move the middle of the view, never past the limit by a pole (true: it was held back), the screen's up going with it. */
+  private setMiddle(dir: Vec3): boolean {
+    const to = keptOffPole(this.pose.dir, dir);
+    this.heading = carriedHeading(this.pose.dir, to.dir, this.heading);
+    this.pose = { dir: to.dir, alt: this.pose.alt };
+    return to.limited;
   }
   private middle(): { x: number; y: number; angle: number } {
     const [a, b] = [...this.pointers.values()];
@@ -455,19 +463,18 @@ export class GlobeView {
     }
     if (this.press && Math.hypot(e.clientX - this.press.x, e.clientY - this.press.y) > (this.press.touch ? 14 : 6)) this.press.moved = true;
     if (this.press && !this.press.moved) return;
-    const k = radPerPixel(this.pose.alt, FOV, this.h), dt = Math.max(4, now - (this.spin.at || now - 16)), before = fromSphere(this.pose.dir);
+    const k = radPerPixel(this.pose.alt, FOV, this.h), dt = Math.max(4, now - (this.spin.at || now - 16)), before = this.pose.dir;
     // The ground under the finger stays under it. Past the edge of the disc there is nothing to hold on to, so it goes by how far the finger went:
     // dragging right brings what is west of the middle towards it, and the screen's up may not be north.
-    if (this.held && this.under(e.clientX, e.clientY)) this.bring(this.held, e.clientX, e.clientY);
+    // (held back at the pole, the finger takes hold again where it is: going back the other way moves the Earth straight away)
+    if (this.held && this.under(e.clientX, e.clientY)) { if (this.bring(this.held, e.clientX, e.clientY)) this.held = this.under(e.clientX, e.clientY); }
     else {
       const g = screenToGround(-dx, -dy, k, this.heading);
       this.turn(g.north, g.east);
       this.held = this.under(e.clientX, e.clientY);
     }
-    const is = fromSphere(this.pose.dir), RAD = Math.PI / 180;
-    let dLon = is.lon - before.lon;
-    dLon -= Math.round(dLon / 360) * 360;
-    this.spin = { lat: ((is.lat - before.lat) * RAD) / dt, lon: (dLon * RAD * Math.max(0.15, Math.cos(is.lat * RAD))) / dt, at: now };
+    const t = turnBetween(before, this.pose.dir);
+    this.spin = { axis: t.axis, rate: t.angle / dt, at: now };
     this.kick();
   };
   private onUp = (e: PointerEvent) => {

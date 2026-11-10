@@ -74,6 +74,61 @@ export function nearestTurn(a: number): number {
   return Object.is(r, -0) ? 0 : r;
 }
 
+/** The camera's middle never goes nearer a pole than this (degrees): the Earth's picture stops here, as Mercator's does. */
+export const MAX_LAT = 85;
+
+/** `v` turned about the unit axis `k` by `angle` radians (right-handed). */
+export function turnedAbout(v: Vec3, k: Vec3, angle: number): Vec3 {
+  const c = Math.cos(angle), s = Math.sin(angle), kd = dot(k, v);
+  const x: Vec3 = [k[1] * v[2] - k[2] * v[1], k[2] * v[0] - k[0] * v[2], k[0] * v[1] - k[1] * v[0]];
+  return [v[0] * c + x[0] * s + k[0] * kd * (1 - c), v[1] * c + x[1] * s + k[1] * kd * (1 - c), v[2] * c + x[2] * s + k[2] * kd * (1 - c)];
+}
+
+/** The turn that takes unit vector `a` to `b` the short way: its axis and angle (angle 0: no turn). */
+export function turnBetween(a: Vec3, b: Vec3): { axis: Vec3; angle: number } {
+  const c: Vec3 = [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]], s = Math.hypot(c[0], c[1], c[2]);
+  if (s < 1e-12) return { axis: [0, 1, 0], angle: 0 };
+  return { axis: [c[0] / s, c[1] / s, c[2] / s], angle: Math.atan2(s, dot(a, b)) };
+}
+
+/** The heading (radians clockwise from north) at `dir` that puts the ground's direction `up` up on screen. */
+export function headingFor(dir: Vec3, up: Vec3): number {
+  const n: Vec3 = [-dir[1] * dir[0], 1 - dir[1] * dir[1], -dir[1] * dir[2]], e: Vec3 = [dir[2], 0, -dir[0]];
+  return Math.atan2(dot(up, e) / (Math.hypot(e[0], e[2]) || 1), dot(up, n) / (Math.hypot(n[0], n[1], n[2]) || 1));
+}
+
+/**
+ * The heading after the middle of the view moves from `from` to `to`. Low down the Earth keeps north where it was on screen; near a
+ * pole north swings round fast as the middle moves, so there the screen's up is carried along with the ground instead (the view
+ * doesn't spin as it goes round the pole), easing from one to the other between these latitudes.
+ */
+export const CARRY_LATS = [60, 80] as const;
+export function carriedHeading(from: Vec3, to: Vec3, heading: number): number {
+  const lat = Math.max(Math.abs(fromSphere(from).lat), Math.abs(fromSphere(to).lat)), w = hermite(CARRY_LATS[0], CARRY_LATS[1], lat);
+  if (w <= 0) return heading;
+  const t = turnBetween(from, to);
+  if (t.angle === 0) return heading;
+  const carried = headingFor(to, turnedAbout(screenUp(from, heading), t.axis, t.angle));
+  return heading + w * nearestTurn(carried - heading);
+}
+
+/**
+ * Where the middle of the view goes when it is asked to go to `to` from `from`, never past MAX_LAT: up against the limit it slides round
+ * the pole, and a move that would cross over the pole stops at the limit on the way (rather than jumping round to the far side).
+ */
+export function keptOffPole(from: Vec3, to: Vec3): { dir: Vec3; limited: boolean } {
+  const p = fromSphere(to);
+  if (Math.abs(p.lat) <= MAX_LAT) return { dir: to, limited: false };
+  const q = fromSphere(from), side = Math.sign(p.lat);
+  if (Math.abs(q.lat) > MAX_LAT || Math.abs(nearestTurn((p.lon - q.lon) * RAD)) < Math.PI / 2) return { dir: toSphere({ lat: side * MAX_LAT, lon: p.lon }), limited: true };
+  let lo = 0, hi = 1;
+  for (let i = 0; i < 30; i++) {
+    const mid = (lo + hi) / 2;
+    if (Math.abs(fromSphere(slerp(from, to, mid)).lat) <= MAX_LAT) lo = mid; else hi = mid;
+  }
+  return { dir: slerp(from, to, lo), limited: true };
+}
+
 /** How long a flight takes (ms): longer the further round the Earth it goes and the further down it drops. */
 export function flyMs(from: Pose, to: Pose): number {
   return 1100 + 700 * (angleOf(from.dir, to.dir) / Math.PI) + 350 * Math.abs(Math.log(to.alt / from.alt));

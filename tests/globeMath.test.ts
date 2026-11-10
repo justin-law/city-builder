@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { dot, ease, fitAlt, flyMs, flyPose, fromSphere, nearestTurn, onNearSide, pickTarget, radPerPixel, slerp, toSphere, type Pose, type Vec3 } from '../src/globe/globeMath';
+import { dot, ease, fitAlt, carriedHeading, flyMs, flyPose, fromSphere, keptOffPole, MAX_LAT, nearestTurn, screenUp, turnBetween, turnedAbout, onNearSide, pickTarget, radPerPixel, slerp, toSphere, type Pose, type Vec3 } from '../src/globe/globeMath';
 import { cityHref, loadCities, parseCities } from '../src/globe/cityIndex';
 import { greatCircle, EARTH_RADIUS } from '../src/world/geo';
 
@@ -215,5 +215,43 @@ describe('nearestTurn', () => {
     expect(nearestTurn(3 * t + 0.2)).toBeCloseTo(0.2, 12);
     expect(nearestTurn(-5 * t - 0.2)).toBeCloseTo(-0.2, 12);
     for (let a = -40; a <= 40; a += 0.37) expect(Math.abs(nearestTurn(a))).toBeLessThanOrEqual(Math.PI + 1e-12);
+  });
+});
+
+describe('round the poles', () => {
+  const near = (a: { lat: number; lon: number }) => toSphere(a);
+  it('stops a drag over the pole at the limit on the near side, not round the far side', () => {
+    const from = near({ lat: 84, lon: 10 }), over = near({ lat: 86, lon: 190 }), r = keptOffPole(from, over), p = fromSphere(r.dir);
+    expect(r.limited).toBe(true);
+    expect(p.lat).toBeCloseTo(MAX_LAT, 3);
+    expect(Math.abs(p.lon - 10)).toBeLessThan(1);
+  });
+  it('slides round the pole against the limit, and leaves anything short of it alone', () => {
+    const r = keptOffPole(near({ lat: 85, lon: 0 }), near({ lat: 86, lon: 20 }));
+    expect(r.limited).toBe(true);
+    expect(fromSphere(r.dir).lat).toBeCloseTo(MAX_LAT, 6);
+    expect(fromSphere(r.dir).lon).toBeCloseTo(20, 6);
+    const free = near({ lat: 80, lon: 33 });
+    expect(keptOffPole(near({ lat: 79, lon: 30 }), free)).toEqual({ dir: free, limited: false });
+    expect(fromSphere(keptOffPole(near({ lat: -84, lon: 0 }), near({ lat: -89, lon: 170 })).dir).lat).toBeCloseTo(-MAX_LAT, 3);
+  });
+  it('keeps the screen from spinning as the middle goes round near a pole', () => {
+    // (round the 84th parallel: north-up would turn the picture a whole turn; carried, what is up on screen hardly moves)
+    let h = 0, at = near({ lat: 84, lon: 0 });
+    const up0 = screenUp(at, h), steps = 360;
+    let turned = 0;
+    for (let i = 1; i <= steps; i++) {
+      const next = near({ lat: 84, lon: (i * 360) / steps }), was = screenUp(at, h);
+      h = carriedHeading(at, next, h);
+      const now = screenUp(next, h), t = turnBetween(at, next), carried = turnedAbout(was, t.axis, t.angle);
+      const l = Math.hypot(...now) * Math.hypot(...carried);
+      turned = Math.max(turned, Math.acos(Math.min(1, dot(now, carried) / l)));
+      at = next;
+    }
+    expect(turned).toBeLessThan(1e-6);
+    expect(Math.hypot(...up0)).toBeGreaterThan(0);
+  });
+  it('leaves north up away from the poles', () => {
+    expect(carriedHeading(near({ lat: 40, lon: 0 }), near({ lat: 42, lon: 30 }), 0.25)).toBe(0.25);
   });
 });
