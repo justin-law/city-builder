@@ -9,6 +9,11 @@ import type { Pin } from './settlements';
 
 /** A town with this share of its workers' jobs in a bigger urban area is in that area's metro. */
 export const METRO_SHARE = 0.25;
+/**
+ * A place with no name this near a bigger named urban area (metres between their outlines, on the plane) is in its metro
+ * whoever its workers work for: across a river or a strip of fields from a town, it is that town's, as anyone would say.
+ */
+export const METRO_NEAR = 2000;
 
 /** What the book needs of a pin. */
 export type BookPin = Pick<Pin, 'id' | 'name' | 'lat' | 'lon'> & { /** A neighbourhood of this pin (merged). */ of?: string };
@@ -63,6 +68,59 @@ export function areaName(names: string[]): string {
 
 /** Plane metres between a part and a pin, on the short way round. */
 const planeGap = (a: PlanePoint, b: PlanePoint) => Math.hypot(wrapX(a.x - b.x), a.y - b.y);
+
+/** An area's outline on the plane, for measuring between areas: its rings' points, and a box round them. */
+interface AreaShape { rings: number[][]; x0: number; y0: number; x1: number; y1: number }
+
+function areaShape(a: Pick<UrbanArea, 'patches'>): AreaShape {
+  const rings: number[][] = [];
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  // (x measured from the first point, the short way round, so an area across the date line stays in one piece)
+  let ref: number | null = null;
+  for (const { w, id } of a.patches) {
+    const c = cell(w.row, w.col);
+    for (const r of w.report.patches.find((p) => p.id === id)?.rings ?? []) {
+      const pts: number[] = [];
+      for (let k = 0; k < r.length; k += 2) {
+        const p = cellToPlane(c, { x: r[k], y: r[k + 1] });
+        ref ??= p.x;
+        const x = ref + wrapX(p.x - ref);
+        pts.push(x, p.y);
+        x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, p.y); y1 = Math.max(y1, p.y);
+      }
+      if (pts.length >= 4) rings.push(pts);
+    }
+  }
+  return { rings, x0, y0, x1, y1 };
+}
+
+/** Distance from (px, py) to the segment (ax, ay)-(bx, by). */
+function toSegment(px: number, py: number, ax: number, ay: number, bx: number, by: number): number {
+  const dx = bx - ax, dy = by - ay, l = dx * dx + dy * dy;
+  const t = l ? Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / l)) : 0;
+  return Math.hypot(px - (ax + t * dx), py - (ay + t * dy));
+}
+
+/** The gap between two areas' outlines, in plane metres; anything over `cap` may come back as Infinity. */
+function shapeGap(a: AreaShape, b: AreaShape, cap: number): number {
+  // (the boxes first: most areas are nowhere near each other)
+  const sx = wrapX(((b.x0 + b.x1) - (a.x0 + a.x1)) / 2), off = sx - ((b.x0 + b.x1) - (a.x0 + a.x1)) / 2;
+  const bx0 = b.x0 + off, bx1 = b.x1 + off;
+  if (Math.max(a.x0 - bx1, bx0 - a.x1, a.y0 - b.y1, b.y0 - a.y1) > cap) return Infinity;
+  let best = Infinity;
+  const pass = (p: AreaShape, q: AreaShape, dq: number) => {
+    for (const r of p.rings) for (let i = 0; i < r.length; i += 2) {
+      const x = r[i] - dq, y = r[i + 1];
+      for (const s of q.rings) for (let j = 0; j < s.length; j += 2) {
+        const k = (j + 2) % s.length;
+        best = Math.min(best, toSegment(x, y, s[j], s[j + 1], s[k], s[k + 1]));
+      }
+    }
+  };
+  pass(a, b, off);
+  pass(b, a, -off);
+  return best;
+}
 
 /** Stitch the worlds' reports. `pins`: those there are now; `of` on one of them makes it a neighbourhood. */
 export function stitchPlaces(reports: Iterable<WorldReport>, pins: Iterable<BookPin>): PlaceBook {
@@ -167,9 +225,22 @@ export function stitchPlaces(reports: Iterable<WorldReport>, pins: Iterable<Book
     t.metro = m;
     if (m && !known.get(t.pin)?.of) areas.get(m)!.outlying.push(t.pin);
   }
+  // A place with no name: the metro that takes enough of its workers, else the nearest bigger named area within METRO_NEAR.
+  const named = [...areas.values()].filter((a) => a.pins.length);
+  const shapes = new Map<string, AreaShape>();
+  const shapeOf = (a: UrbanArea): AreaShape => shapes.get(a.key) ?? shapes.set(a.key, areaShape(a)).get(a.key)!;
   for (const a of areas.values()) {
     if (a.pins.length) continue;
-    const d = drafts.get(a.key)!, m = joined(a.key, d.parts, a.fig.workers);
+    const d = drafts.get(a.key)!;
+    let m = joined(a.key, d.parts, a.fig.workers);
+    if (!m) {
+      let best = METRO_NEAR;
+      for (const b of named) {
+        if (b.fig.households <= a.fig.households) continue;
+        const gap = shapeGap(shapeOf(a), shapeOf(b), best);
+        if (gap <= best) { best = gap; m = b.key; }
+      }
+    }
     if (m) areas.get(m)!.outlyingAreas.push(a.key);
   }
   const hoods = new Map<string, string>();

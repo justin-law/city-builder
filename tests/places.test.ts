@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { Pins } from '../server/pins';
 import { Places } from '../server/places';
 import { outlineZoom, OUTLINE_ZOOM_MAX, OUTLINE_ZOOM_MIN } from '../src/ui/placeOverlay';
-import { areaName, mapTowns, METRO_SHARE, peopleByWorld, placeScopes, stitchPlaces, type BookPin, type WorldReport } from '../src/world/placeBook';
+import { areaName, mapTowns, METRO_NEAR, METRO_SHARE, peopleByWorld, placeScopes, stitchPlaces, type BookPin, type WorldReport } from '../src/world/placeBook';
 import { BRIDGE_CELLS, GRACE_DAYS, JOIN_PER_HA, MIN_HOUSEHOLDS, outline, packMemory, PEOPLE_PER_HOUSEHOLD, peopleOf, STAY_PER_HA, surveyPlaces, unpackMemory, type PlaceBuilding, type PlaceMemory, type SurveyInput } from '../src/world/places';
 import { cell, fromCell } from '../src/world/plane';
 import { labelScale, labelStep, pickLabels } from '../src/world/settlements';
@@ -302,6 +302,26 @@ describe('putting the worlds together', () => {
     expect(o.town.people).toBe(peopleOf(80));
     // A town doesn't count as outlying to one smaller than itself.
     expect(big.metro).toBeNull();
+  });
+
+  it('puts a place with no name near a bigger town in its metro, whoever its workers work for', () => {
+    const core = Array.from({ length: 20 }, (_, k) => lot(50 + k * 100, 50, 50));
+    // (a place of its own: further from the core than the closing reaches, and nowhere near the pin)
+    const run = (gap: number, homes = 20) => {
+      const place = Array.from({ length: 4 }, (_, k) => lot(1950 + gap + k * 100, 50, homes));
+      const book = stitchPlaces([world({ buildings: [...core, ...place], pins: [{ id: 'big', x: 50, y: 50 }] })], pins);
+      return { book, s: placeScopes(book, 'big', (x) => x)! };
+    };
+    const near = run(METRO_NEAR - 500);
+    expect(near.book.areas.size).toBe(2);
+    expect(near.s.metro.towns).toBe(2);
+    expect(near.s.metro.people).toBe(near.s.area.people + peopleOf(80));
+    const far = run(METRO_NEAR + 500);
+    expect(far.s.metro.towns).toBe(1);
+    expect(far.s.metro.people).toBe(far.s.area.people);
+    // (only into a bigger one: a place with no name bigger than the town nearby is not its suburb)
+    const bigger = run(METRO_NEAR - 500, 300);
+    expect(bigger.s.metro.towns).toBe(1);
   });
 
   it('adds a neighbourhood to its town, and keeps its own figures', () => {
