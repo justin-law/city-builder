@@ -66,6 +66,7 @@ import { BaseMap } from './lowres/baseMap';
 import { FarRoads, IN_AT, IN_FROM, Overviews } from './lowres/farRoads';
 import { RealMap } from './lowres/realLook';
 import { ATTRIBUTION, LowRes } from './lowres/lowRes';
+import { Ground } from './render/ground';
 import { RECENTRE, type PlaneConnection } from './online/planeConnection';
 import { cityHref, type GlobeCity } from './globe/cityIndex';
 import { once } from './globe/once';
@@ -1112,7 +1113,7 @@ const PLANE_CAMERA = 'oml-camera:plane';
 const PLANE_WIDEST = () => { const el = view.renderer.domElement, aspect = Math.max(1, (el.clientWidth || 1) / (el.clientHeight || 1)); return Math.round(((MAP_HALF - RECENTRE) * 0.9) / aspect); };
 /** How far out the map itself goes (half height, metres): further, and the Earth takes over, at this same scale. */
 const PLANE_FURTHEST = 75000;
-let planeHome: LatLon | undefined, lowRes: LowRes | undefined, baseMap: BaseMap | undefined, overviews: Overviews | undefined, farRoads: FarRoads | undefined, realMap: RealMap | undefined;
+let planeHome: LatLon | undefined, lowRes: LowRes | undefined, baseMap: BaseMap | undefined, overviews: Overviews | undefined, farRoads: FarRoads | undefined, realMap: RealMap | undefined, ground: Ground | undefined;
 const globeHooks = (): GlobeHooks => ({
   street: { get zoom() { return view.zoom; }, set zoom(z) { view.zoom = z; }, updateCamera: () => view.updateCamera(), invalidate: () => view.invalidate() },
   whereAmI: () => { const pl = plane as PlaneConnection | null; if (pl) return { at: pl.latLon(view.target), id: '' }; const m = currentMap(); return m.onGlobe ? { at: fromLocal(m.origin, view.target, m.scale), id: params.get('shard') ?? m.id } : null; },
@@ -1458,6 +1459,7 @@ function frame(now: number) {
   if (!farOut && waterMesh.frame(view)) view.invalidate(); // builds the water tiles coming into view, or shows the whole map's from far away
   if (baseMap && plane) {
     const pl = plane as PlaneConnection;
+    ground?.frame(pl.window);
     if (baseMap.group.visible === !!view.street) { baseMap.group.visible = !view.street; view.invalidate(); }
     baseMap.setHoles(farOut ? [] : pl.fieldBoxes());
     if (!view.street && baseMap.frame(view.groundBounds(), view.metresPerPixel, pl.window, Math.min(2, window.devicePixelRatio || 1))) view.invalidate();
@@ -1526,6 +1528,7 @@ if (sharedWorld) {
     view.edgeless();
     roads.rebuildBudgetMs = lots.rebuildBudgetMs = 10;
     baseMap = new BaseMap(lowRes!);
+    ground = new Ground(apiOf(serverUrl(params)), () => view.invalidate());
     view.scene.add(baseMap.group);
     overviews = new Overviews(apiOf(serverUrl(params)));
     farRoads = new FarRoads(overviews);

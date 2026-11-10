@@ -18,7 +18,7 @@ const CELL_PX = 2048;
 const CELL_Z = 10;
 
 /** The attribution the tiles ask for: shown wherever they are. */
-export const ATTRIBUTION = 'OpenFreeMap © OpenMapTiles Data from OpenStreetMap';
+export const ATTRIBUTION = 'OpenFreeMap © OpenMapTiles Data from OpenStreetMap · ESA WorldCover, Beck et al. Köppen-Geiger, NASA';
 
 const KEEP_CELLS = 8;
 
