@@ -5,7 +5,7 @@ import { buildRoadGeometry, markingMaterial } from '../render/roadMesh';
 import { toonMaterial } from '../render/toon';
 import { PLOT as PLOT_SIZE, PLOT_CLASSES, plotsOnSharedRoads, SHARED_ROAD_LOCKED } from '../world/plots';
 import { handPlacedOnly, laneNote, MIN_ROAD, roundaboutCost, type Command, type SculptMode } from '../online/commands';
-import { isClick, PendingClicks, segState } from './pendingClicks';
+import { isClick, PendingClicks, segState, type ZonePaint } from './pendingClicks';
 import { dabWeight, lineVehicles, mayClearRoad, mayZone, plantBlocked, SCULPT, sculptBlocked, sculptSizes, STROKE_FULL, STROKE_MAX, STROKE_TOO_LONG } from '../online/shared';
 import { strengthOf } from '../world/brush';
 import * as THREE from 'three';
@@ -311,6 +311,10 @@ export class Tools {
     this.ev.onToolChange();
   }
 
+  /** Online, the zoning painted and not yet back from the server, to draw meanwhile; `zonePaintVersion` goes up when it changes. */
+  zonePaint(): ZonePaint[] { return this.clicks.painted(); }
+  get zonePaintVersion(): number { this.clicks.prune(); return this.clicks.version; }
+
   setZoneTool(z: ZoneId | 'none'): void {
     if (this.refused(toolKey('zone', { zone: z }))) return;
     this.zoneType = z;
@@ -335,10 +339,11 @@ export class Tools {
     const sides = tgt.side === 0 ? ([1, -1] as const) : ([tgt.side] as const);
     if (sides.every((s) => (zoneOf(tgt.seg, s) ?? null) === zone)) return;
     if (this.remote) {
-      const key = `${tgt.seg.id}:${zoneSpan(this.world.net, tgt.seg, tgt.hit.t)[0]}:${tgt.side}:${zone}`;
+      const span = zoneSpan(this.world.net, tgt.seg, tgt.hit.t), key = `${tgt.seg.id}:${span[0]}:${tgt.side}:${zone}`;
       if (key === this.lastZoneSent || this.clicks.zoning(key)) return;
       this.lastZoneSent = key;
-      if (!this.drafting?.()) this.clicks.add({ kind: 'zone', key, seg: tgt.seg.id, was: segState(tgt.seg) });
+      // (and drawn straight away, until the server's answer is on the map: see zonePaint)
+      if (!this.drafting?.()) this.clicks.add({ kind: 'zone', key, seg: tgt.seg.id, was: segState(tgt.seg), paint: { seg: tgt.seg.id, span, side: tgt.side, zone } });
       this.remote({ t: 'zone', p, zone });
       return;
     }

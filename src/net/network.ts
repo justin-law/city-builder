@@ -153,13 +153,16 @@ export class RoadNetwork {
    */
   applyEdits(edits: readonly NetEdit[], version: number, group?: (id: number) => number): void {
     const from = this.version, near = new Set<number>(), reach = new Set<number>();
-    let moved = false, first = Infinity;
+    let moved = false, first = Infinity, zonesOnly = true; // (nothing but zoning changed: no other road looks any different)
     const noted = (s: RSeg | undefined) => { if (s) near.add(s.a).add(s.b); };
+    const unzoned = (s: RSeg) => JSON.stringify({ ...s, zones: undefined, zoneBy: undefined });
     for (const d of edits) {
+      if (d.nodesGone.length || d.segsGone.length) zonesOnly = false;
       for (const id of d.nodesGone) { this.nodes.delete(id); near.add(id); }
       for (const id of d.segsGone) { noted(this.segs.get(id)); this.segGone(id); this.segs.delete(id); reach.add(id); }
       for (const { control: _, ...node } of d.nodes as (RNode & { control?: unknown })[]) {
         const was = this.nodes.get(node.id);
+        if (zonesOnly && (!was || JSON.stringify(was) !== JSON.stringify(node))) zonesOnly = false;
         if (was && (was.x !== node.x || was.y !== node.y)) moved = true;
         else if (!was && group) first = Math.min(first, group(node.id));
         this.nodes.set(node.id, node);
@@ -168,6 +171,7 @@ export class RoadNetwork {
       }
       for (const seg of d.segs) {
         const was = this.segs.get(seg.id), s = { ...seg, c1: { ...seg.c1 }, c2: { ...seg.c2 } };
+        if (zonesOnly && (!was || unzoned(was) !== unzoned(s))) zonesOnly = false;
         if (was) { noted(was); this.segGone(seg.id); } else if (group) first = Math.min(first, group(seg.id));
         this.segs.set(seg.id, s);
         this.segAdded(s);
@@ -187,20 +191,21 @@ export class RoadNetwork {
     this.adj = null;
     // How far an edit can reach what is drawn: a road's shape looks at the roads at its ends and the nodes at their far
     // ends, and a ramp at the piece of highway after the one it runs beside (net/shape.ts, render/roadMesh.ts rampContext).
+    // (zoning is drawn along its own road alone)
     const at = this.adjacent();
-    let ring: Set<number> = near;
+    let ring: Set<number> = zonesOnly ? new Set() : near;
     for (let k = 0; k < 3; k++) {
       const next = new Set<number>();
       for (const n of ring) for (const s of at.get(n) ?? NONE) { reach.add(s.id); next.add(s.a).add(s.b); }
       ring = next;
     }
     this.version = version;
-    this.edits.push({ from, to: version, reach });
+    this.edits.push({ from, to: version, reach, zonesOnly });
     if (this.edits.length > EDITS_KEPT) this.edits.shift();
   }
 
   /** The last revisions that came through applyEdits: where each started from, and the segments whose look it may have changed. */
-  private edits: { from: number; to: number; reach: Set<number> }[] = [];
+  private edits: { from: number; to: number; reach: Set<number>; zonesOnly: boolean }[] = [];
 
   /**
    * The segments that may look different from when this network was at `version`, or null if that can't be said (it was
@@ -216,6 +221,17 @@ export class RoadNetwork {
       if (e[k].from === version) return out;
     }
     return null;
+  }
+
+  /** Has nothing but the zoning changed since `version` (each revision since came through applyEdits, and zoned or cleared roads only)? */
+  zonesOnlySince(version: number): boolean {
+    const e = this.edits;
+    if (version === this.version || !e.length || e[e.length - 1].to !== this.version) return false;
+    for (let k = e.length - 1; k >= 0; k--) {
+      if (!e[k].zonesOnly || (k < e.length - 1 && e[k].to !== e[k + 1].from)) return false;
+      if (e[k].from === version) return true;
+    }
+    return false;
   }
 
   cubic(s: RSeg): Cubic {

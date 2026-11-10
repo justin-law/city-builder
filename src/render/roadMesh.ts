@@ -927,15 +927,78 @@ export function buildZoneGeometry(net: NetSnapshot, colors: Record<string, strin
   for (const s of net.segs) {
     if (!s.zones) continue;
     const sh = segShape(idx, s);
-    const pts = sampleShape(sh, 4), hw = sh.width / 2;
-    for (const [side, z] of [[1, s.zones.r], [-1, s.zones.l]] as const) {
-      if (!z || !colors[z]) continue;
-      const o0 = side * (hw + 2.2), o1 = side * (hw + 2.2 + ZONE_DEPTH), o2 = side * (hw + 3 + ZONE_DEPTH);
-      ribbon(m, pts, Math.min(o0, o1), Math.max(o0, o1), colors[z], 0.3);
-      // A dark edge so the strip reads even on grass of a similar colour.
-      const dark = '#' + new THREE.Color(colors[z]).multiplyScalar(0.35).getHexString();
-      ribbon(m, pts, Math.min(o1, o2), Math.max(o1, o2), dark, 0.3);
+    zoneBands(m, sampleShape(sh, 4), sh.width / 2, s.zones, colors);
+  }
+  return m.build();
+}
+
+/** The band (and its dark edge) along each zoned side of one road. */
+function zoneBands(m: MeshBuilder, pts: Sample[], hw: number, zones: { l?: string; r?: string }, colors: Record<string, string>): void {
+  for (const [side, z] of [[1, zones.r], [-1, zones.l]] as const) {
+    if (!z || !colors[z]) continue;
+    const o0 = side * (hw + 2.2), o1 = side * (hw + 2.2 + ZONE_DEPTH), o2 = side * (hw + 3 + ZONE_DEPTH);
+    ribbon(m, pts, Math.min(o0, o1), Math.max(o0, o1), colors[z], 0.3);
+    // A dark edge so the strip reads even on grass of a similar colour.
+    const dark = '#' + new THREE.Color(colors[z]).multiplyScalar(0.35).getHexString();
+    ribbon(m, pts, Math.min(o1, o2), Math.max(o1, o2), dark, 0.3);
+  }
+}
+
+/** Each zoned road's band, worked out once: kept while an edit from the server can't have reached it (see changedSince) and its zoning is the same. */
+const zoneMemo = { log: null as RoadNetwork | null, at: -1, rows: new Map<number, { zones: RSeg['zones']; pts: Sample[]; hw: number; chunk: number; hash: number }>() };
+
+/**
+ * The zoning overlay by chunk (render/chunks.ts): a zone painted, or a road changed, rebuilds only the chunks it is in.
+ * One merged mesh of every zoned street took over a hundred milliseconds to make again on New York, at every edit.
+ */
+export function zoneParts(net: RoadNetwork, colors: Record<string, string>): Map<number, ChunkPart> {
+  const reached = zoneMemo.log === net ? net.changedSince(zoneMemo.at) : null, rows = zoneMemo.rows;
+  if (!reached) rows.clear();
+  else for (const id of reached) rows.delete(id);
+  zoneMemo.log = net;
+  zoneMemo.at = net.version;
+  let idx: ReturnType<typeof indexNet> | null = null;
+  const per = new Map<number, { sig: number; ids: number[] }>(), seen = new Set<number>();
+  for (const s of net.segs.values()) {
+    if (!s.zones) continue;
+    let r = rows.get(s.id);
+    // (zoning alone, painted here, changes no version: it shows as a new zones object, see setZone)
+    if (!r || r.zones !== s.zones) {
+      idx ??= indexNet(net.snapshot());
+      const sh = segShape(idx, s), pts = sampleShape(sh, 4), mid = pts[pts.length >> 1];
+      r = { zones: s.zones, pts, hw: sh.width / 2, chunk: chunkOf(mid.x, mid.y), hash: mix(mix(17, segKey(s, sh)), JSON.stringify(s.zones)) };
+      rows.set(s.id, r);
     }
+    seen.add(s.id);
+    const c = per.get(r.chunk) ?? per.set(r.chunk, { sig: 17, ids: [] }).get(r.chunk)!;
+    c.sig = mix(c.sig, r.hash);
+    c.ids.push(s.id);
+  }
+  for (const id of rows.keys()) if (!seen.has(id)) rows.delete(id);
+  const out = new Map<number, ChunkPart>();
+  for (const [k, c] of per) {
+    const list = c.ids.map((id) => rows.get(id)!);
+    out.set(k, { sig: c.sig, build: () => { const m = new MeshBuilder(); for (const r of list) zoneBands(m, r.pts, r.hw, r.zones!, colors); return [m.build()]; } });
+  }
+  return out;
+}
+
+/** A stretch of road zoned (or cleared) online and not yet back from the server: drawn at once, so the stroke shows as it is painted. */
+export interface ZonePreview { seg: number; span: [number, number]; side: 1 | -1 | 0; zone: string | null }
+
+/** Bands for the stretches in `list`, along each road's centreline (no junction trimming: they stand in for a second or so). */
+export function buildZonePreview(net: RoadNetwork, list: readonly ZonePreview[], colors: Record<string, string>, clear: string): THREE.BufferGeometry {
+  const m = new MeshBuilder();
+  for (const p of list) {
+    const s = net.segs.get(p.seg);
+    if (!s) continue;
+    const c = net.cubic(s), [t0, t1] = p.span, n = Math.max(2, Math.ceil((cubicLength(c) * (t1 - t0)) / 4)), pts: Sample[] = [];
+    for (let i = 0; i <= n; i++) {
+      const t = t0 + ((t1 - t0) * i) / n, q = bez(c, t), tg = tangent(c, t);
+      pts.push({ x: q.x, y: q.y, h: net.levelAt(s, t) * LEVEL_H, tx: tg.x, ty: tg.y });
+    }
+    const z = p.zone ?? 'clear', both = { l: z, r: z };
+    zoneBands(m, pts, net.halfWidth(s), p.side === 0 ? both : p.side === 1 ? { r: z } : { l: z }, { ...colors, clear });
   }
   return m.build();
 }

@@ -33,7 +33,7 @@ import { HillMesh } from './render/hillMesh';
 import { MurkMesh } from './render/murkMesh';
 import { buildDistricts } from './render/districtMesh';
 import type { CitizenInfo } from './sim/citizens';
-import { buildZoneGeometry, markingMaterial, roadParts, segmentChunk, TrafficOverlay } from './render/roadMesh';
+import { buildZonePreview, markingMaterial, roadParts, zoneParts, segmentChunk, TrafficOverlay } from './render/roadMesh';
 import { ZONES } from './world/zoning';
 import { View } from './render/view';
 import { buildingLevel, closeUpLevel, DETAIL_DEFAULT, detailFactor, resolutionLevel, vehicleLevel } from './render/detail';
@@ -312,19 +312,35 @@ view.onPixel = (mPx) => { markingMaterial.uniforms.uMinHalf.value = mPx * 0.5; }
 view.updateCamera();
 // Zoning overlay: shown while the Zone tool is active (or the zone view is on).
 const zoneColors = Object.fromEntries(Object.entries(ZONES).map(([k, z]) => [k, z.color]));
-const zoneMesh = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.72, depthWrite: false }));
-zoneMesh.renderOrder = 3;
-zoneMesh.frustumCulled = false;
-view.scene.add(zoneMesh);
+const zoneMat = new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.72, depthWrite: false });
+// (by chunk, as the roads are: a zone painted rebuilds the chunk it is in, not every zoned street on the map)
+const zoneLayer = new ChunkLayer([{ material: zoneMat, renderOrder: 3 }]);
+view.scene.add(zoneLayer.group);
+// Online, what has just been painted, drawn before the server's answer comes back (Tools.zonePaint), over the rest.
+const zonePaint = new THREE.Mesh(new THREE.BufferGeometry(), zoneMat);
+zonePaint.renderOrder = 4;
+zonePaint.frustumCulled = false;
+view.scene.add(zonePaint);
+let zonePaintAt = -1;
+/** A stretch being cleared, until the server's answer: a pale band over the colour going. */
+const CLEARING = '#e9e4d8';
 // Built only while it is on screen (the Zone tool or the zone view).
 let zonesStale = true;
 const rebuildZones = () => { zonesStale = true; view.invalidate(); };
 function drawZones(show: boolean): void {
-  if (zoneMesh.visible !== show) { zoneMesh.visible = show; view.invalidate(); }
-  if (!show || !zonesStale) return;
-  zonesStale = false;
-  zoneMesh.geometry.dispose();
-  zoneMesh.geometry = buildZoneGeometry(world.net.snapshot(), zoneColors);
+  if (zoneLayer.group.visible !== show) { zoneLayer.group.visible = zonePaint.visible = show; view.invalidate(); }
+  if (!show) return;
+  if (zonesStale) {
+    zonesStale = false;
+    zoneLayer.update(zoneParts(world.net, zoneColors));
+  }
+  // (in the same frame as the zoning from the server: what it answered goes from the one to the other with no gap)
+  if (zonePaintAt !== tools.zonePaintVersion) {
+    zonePaintAt = tools.zonePaintVersion;
+    zonePaint.geometry.dispose();
+    zonePaint.geometry = buildZonePreview(world.net, tools.zonePaint(), zoneColors, CLEARING);
+    view.invalidate();
+  }
 }
 // Plot borders (the shared region only): your land always, the whole grid while claiming.
 let plotOverlay = new THREE.Group(), plotKey = '';
@@ -737,6 +753,8 @@ world.onChange = () => {
   const lotKey = buildingsKey(), lotsMoved = lotKey !== drawnLots;
   // (the server's change to the roads on the map, and no more than that: see applyEdits)
   const edited = roadsMoved && world.net === drawnNet && drawnRoads === `${drawnNetAt}:${terrainVersion}:${hillVersion}` && !!world.net.changedSince(drawnNetAt);
+  // (only zoning: nothing drawn but the zones looks at it, so the lights, the people and the trees along the road stay)
+  const zonedOnly = edited && world.net.zonesOnlySince(drawnNetAt);
   drawnNet = world.net; drawnNetAt = world.net.version; drawnRoads = roadKey; drawnLots = lotKey;
   if (roadsMoved) rebuilt.roads = roads.update(roadParts(snap, world.net));
   rebuilt.lots = lots.update(buildingParts(world.buildings.values(), constructions.building));
@@ -754,6 +772,7 @@ world.onChange = () => {
   hillMesh.update();
   murk.update(world.buildings.values());
   if (!edited) trees.update(world.net, world.buildings, `${lotKey}:${urbanGround.version}`, cells, bareGround());
+  if (zonedOnly) uturnsAt = world.net.version;
   if (uturnsAt !== world.net.version) {
     if (uturns) { view.scene.remove(uturns); uturns.geometry.dispose(); }
     uturns = buildUturns(snap, uturnMat);
@@ -762,7 +781,7 @@ world.onChange = () => {
   }
   // (drawnRoutes ends with the routes: see drawTransit)
   if ((roadsMoved && !edited) || drawnRoutes.slice(drawnRoutes.indexOf('[')) !== JSON.stringify(world.routes)) drawTransit();
-  if (edited) afterRoads = roadSteps();
+  if (edited && !zonedOnly) afterRoads = roadSteps();
   if (roadsMoved && !edited) {
     streetlights.update(snap, world.net);
     dressScenery();
@@ -788,6 +807,7 @@ world.onChange = () => {
 /** The window has moved on, by a whole number of chunks: what is drawn stays drawn, and only moves. */
 function sceneryShift(s: { x: number; y: number }): void {
   roads.shift(s.x, s.y);
+  zoneLayer.shift(s.x, s.y);
   lots.shift(s.x, s.y);
   waterMesh.shift(s.x, s.y);
   for (const g of [demolitions.group, constructions.group]) for (const c of g.children) { c.position.x -= s.x; c.position.z += s.y; }
@@ -1448,7 +1468,7 @@ function frame(now: number) {
   const far = view.metresPerPixel / detailK > 5; // (lane lines and ground shadows are under a pixel: fewer draws over a big map)
   if (roads.far(far, far || low) || lots.far(far, far || low)) view.invalidate(); // (Low: no ground shadows, but the lane lines stay close up)
   // (only the chunks over the ground in view are in the scene: three.js looks at every object in it every frame)
-  { const gb = view.groundBounds(); if (roads.cull(gb) || lots.cull(gb)) view.invalidate(); }
+  { const gb = view.groundBounds(); if (roads.cull(gb) || lots.cull(gb) || zoneLayer.cull(gb)) view.invalidate(); }
   if (LAZY && nearView()) view.invalidate();
   if (roads.pump(4) || lots.pump(4)) view.invalidate();
   trees.cheap = low && !view.streetSpare; // (Low's one-shape trees, unless a phone has shown in the street that it can afford more)
