@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { straight } from '../src/net/geometry';
 import { previewSize, setTowerScale } from '../src/world/buildings';
-import { heightOf, type SizeId } from '../src/world/sizes';
+import { heightOf, sizesOf, type SizeId } from '../src/world/sizes';
 import { sizeCaption } from '../src/ui/sizeMenu';
 import { World } from '../src/world/world';
 
@@ -34,5 +34,13 @@ describe('homes go with height', () => {
       }
     }
     setTowerScale(1);
+  });
+
+  it('office captions say how tall they stand too; shops still say only their jobs', () => {
+    for (const kind of ['smalloffice', 'office', 'tower'] as const) for (const size of sizesOf(kind)) {
+      const b = previewSize(kind, size, 7);
+      expect(sizeCaption(kind, size, 7), `${kind} ${size}`).toBe(`${b.jobs} jobs · ${Math.round(heightOf(b))} m tall`);
+    }
+    expect(sizeCaption('shops', 'medium', 7)).toMatch(/^\d+ jobs$/);
   });
 });

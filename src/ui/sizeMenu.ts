@@ -15,14 +15,17 @@ function preview(kind: BuildingKind, size: SizeId, seed: number): Building {
 const distance = (m: number) => (m >= 1000 ? `${(m / 1000).toFixed(1)} km` : `${Math.round(m / 10) * 10} m`);
 const price = (kind: BuildingKind, b: Building) => `$${fmt(Math.round(KINDS[kind].cost * sizeCost(b)))}`;
 
+/** The office kinds: like homes, their captions say how tall they stand. */
+const OFFICES: ReadonlySet<BuildingKind> = new Set<BuildingKind>(['smalloffice', 'office', 'tower']);
+
 /**
  * What a Build menu tile says under its name at a size: the price of a utility or terminal, otherwise its homes
- * (and how tall that one stands: the homes go with the height) or jobs. Laid out at the look in hand and the
+ * or jobs (and, for homes and offices, how tall that one stands: they go with the height). Laid out at the look in hand and the
  * height downtown builds to now, so it is the building that will be placed.
  */
 export function sizeCaption(kind: BuildingKind, size: SizeId, seed: number): string {
-  const b = preview(kind, size, seed), n = b.households;
-  return isUtility(kind) || isTerminal(kind) ? price(kind, b) : n ? `${n} ${n === 1 ? 'home' : 'homes'} · ${Math.round(heightOf(b))} m tall` : `${b.jobs} jobs`;
+  const b = preview(kind, size, seed), n = b.households, tall = `${Math.round(heightOf(b))} m tall`;
+  return isUtility(kind) || isTerminal(kind) ? price(kind, b) : n ? `${n} ${n === 1 ? 'home' : 'homes'} · ${tall}` : OFFICES.has(kind) ? `${b.jobs} jobs · ${tall}` : `${b.jobs} jobs`;
 }
 
 /** One line on a model for the drop-down: its footprint, its floor space, and what it holds, supplies or reaches. */
