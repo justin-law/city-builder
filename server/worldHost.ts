@@ -307,7 +307,8 @@ export function createWorldHost(o: HostOptions) {
   setTimeout(() => { if (!hasOverview(DATA)) refreshOverview(true); }, 3000);
 
   let savedAt = 0;
-  setInterval(() => { save(); backups.take('daily'); }, 24 * 3600 * 1000);
+  // (a backup that can't be written, the disk full say, is no reason to stop the city either: thrown from a timer, it would end its thread)
+  setInterval(() => { save(); try { backups.take('daily'); } catch (e) { console.error('Could not take the daily backup.', e); } }, 24 * 3600 * 1000);
 
   /** Each player's last few edits that can still be taken back (for UNDO_MS: older ones are let go each minute). */
   /** The terrain brushes' allowance, per player (shared.ts SCULPT.perMinute). */

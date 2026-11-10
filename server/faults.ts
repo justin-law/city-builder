@@ -20,6 +20,19 @@ export function slowTick(city: string, line: string): void {
   if (faults.slowTicks.length > SLOW_KEPT) faults.slowTicks.shift();
 }
 
+/**
+ * Work done by the clock (a timer's callback), made safe: if it throws (a backup or a save with the disk full, say) it is
+ * logged and counted, and the server carries on. Thrown from a timer there is nothing to catch it, and it ends the process.
+ */
+export function steady(what: string, work: () => void): () => void {
+  return () => {
+    try { work(); } catch (e) {
+      faults.handlerErrors++;
+      console.error(`${what} failed:`, e);
+    }
+  };
+}
+
 /** Run a promise for its effect, and log it if it fails rather than leave it to fail with nothing to catch it. */
 export function carryOn(p: Promise<unknown>, what: string): void {
   p.catch((e: unknown) => console.error(`${what} failed:`, e));

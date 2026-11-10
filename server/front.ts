@@ -32,7 +32,7 @@ import { handleAdmin, serverLog, type AdminContext } from './admin';
 import { Backups } from './backups';
 import { diskLimit, makeRoom, softLimit } from './diskBudget';
 import { Energy } from './energy';
-import { carryOn, faults, slowTick } from './faults';
+import { carryOn, faults, slowTick, steady } from './faults';
 import { insane } from './sane';
 import { AHEAD, Cells } from './cells';
 import { Moderation } from './moderation';
@@ -392,9 +392,10 @@ export async function startFront(o: FrontOptions): Promise<Front> {
   const toAll = (m: ToWorker) => { for (const s of shards.values()) s.post(m); };
 
   const timers = [
-    setInterval(() => accounts.forgetGuests(), 6 * 3600_000),
-    setInterval(measureDisk, 10 * 60_000),
-    setInterval(() => backups.take('daily'), 24 * 3600 * 1000),
+    // (each made safe: one that throws, with the disk full say, would end the server from inside its timer)
+    setInterval(steady('Forgetting old guests', () => accounts.forgetGuests()), 6 * 3600_000),
+    setInterval(steady('Measuring the disk', measureDisk), 10 * 60_000),
+    setInterval(steady('The daily backup of the accounts', () => backups.take('daily')), 24 * 3600 * 1000),
     // (not while a city is loading: nothing may reach a browser before the city's own first messages)
     setInterval(() => { for (const c of conns.values()) if (c.shard.state === 'ready') sendEnergy(c); for (const l of lines) sendEnergy(l); }, 1000),
     // A quiet connection (a tab in the background) is kept open with a ping, or the host's proxy would drop it.

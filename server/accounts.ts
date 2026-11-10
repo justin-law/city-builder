@@ -83,8 +83,16 @@ export class Accounts {
   }
 
   /** Save within a few seconds (guests arriving in a rush write the file once, not once each). */
-  private saveSoon(): void {
-    this.dirty ??= setTimeout(() => this.save(), 3000);
+  private saveSoon(ms = 3000): void {
+    this.dirty ??= setTimeout(() => {
+      // (on a timer there is nothing to catch a write that fails, the disk full say, and it would end the server: the
+      // accounts are all still in memory, so it is tried again in a while)
+      try { this.save(); } catch (e) {
+        console.error(`Could not save the accounts (${this.file}): trying again in a minute.`, e);
+        this.dirty = undefined;
+        this.saveSoon(60_000);
+      }
+    }, ms);
   }
 
   /** Too many tries from this address lately? (Ten a minute.) */
