@@ -990,6 +990,7 @@ export function createWorldHost(o: HostOptions) {
     if (cmd.t === 'bus') return world.routes.find((r) => r.id === cmd.route)?.stops[0] ?? null;
     if (cmd.t === 'blueprint') return cmd.items[0] ? whereOf(cmd.items[0]) : null;
     if (cmd.t === 'sculpt') return cmd.pts[0] ?? null;
+    if (cmd.t === 'restyle') { const s = world.net.segs.get(cmd.seg); return s ? world.net.pointAt(s, 0.5) : null; }
     return null;
   }
 
@@ -1093,7 +1094,7 @@ export function createWorldHost(o: HostOptions) {
     const hit = world.net.nearestSeg(p, 8);
     if (hit) {
       const s = hit.seg, t = ROAD_TYPES[s.type];
-      return { what: t.name, kind: 'road', by: s.owner ? nameOf(s.owner) : undefined, made: s.made, mine: s.owner === me, bulldoze: mayClearRoad(world, s.owner, me), guest: !!s.owner && o.isGuest(s.owner), detail: `${s.lanes} lane${s.lanes === 1 ? '' : 's'}${t.oneWay || s.oneWay ? ' one way' : ' each way'}`, history };
+      return { what: t.name, kind: 'road', by: s.owner ? nameOf(s.owner) : undefined, made: s.made, mine: s.owner === me, bulldoze: mayClearRoad(world, s.owner, me), guest: !!s.owner && o.isGuest(s.owner), detail: `${s.lanes} lane${s.lanes === 1 ? '' : 's'}${t.oneWay || s.oneWay ? ' one way' : ' each way'}`, ...(s.bridge ? { bridge: { seg: s.id, style: s.bridge } } : {}), history };
     }
     return { what: 'Empty land', kind: 'ground', history };
   }

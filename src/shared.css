@@ -232,6 +232,11 @@ canvas.sw-on-name { cursor: pointer !important; }
 #sw .sw-scope button { flex: 1; height: 32px; padding: 0 6px; border: 0; border-radius: 8px; background: none; font-size: 13px; font-weight: 600; color: var(--sw-muted); }
 #sw .sw-scope button.on { background: #fff; color: var(--sw-ink); box-shadow: 0 1px 3px rgba(31, 39, 51, 0.18); }
 #sw .sw-scopename { margin: 8px 0 0; font-size: 13px; color: var(--sw-muted); }
+#sw .sw-bridges h4 { margin-top: 12px; }
+#sw .sw-bridges div { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+#sw .sw-bridges button { height: 32px; padding: 0 12px; border: 1px solid #d6dbe2; border-radius: 16px; background: #fff; font-size: 13px; font-weight: 600; color: var(--sw-blue); }
+#sw .sw-bridges button.on { background: var(--sw-blue); border-color: var(--sw-blue); color: #fff; }
+#sw .sw-bridges p { margin: 8px 0 0; font-size: 13px; color: var(--sw-muted); }
 #sw .sw-people { margin: 10px 0 0; font-size: 15px; color: var(--sw-muted); }
 #sw .sw-people b { font-size: 26px; font-weight: 600; color: var(--sw-ink); font-variant-numeric: tabular-nums; }
 #sw .sw-figures { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 16px; margin: 10px 0 0; }
@@ -382,6 +387,7 @@ body.shared #bottom > * { pointer-events: auto; }
 
 /* Touch: buttons a finger can hit (44 px, the mobile playtest found most under 32) and no text under 13 px. */
 @media (pointer: coarse) {
+  #sw .sw-bridges button { height: 44px; border-radius: 22px; padding: 0 14px; }
   #sw .sw-heights .sw-look { min-width: 56px; height: 44px; justify-content: center; border-radius: 22px; background: #eef1f5; }
   #sw .sw-heights .sw-look svg { width: 22px; height: 22px; }
   #sw .sw-acts button, #sw .sw-toolbar button, #sw .sw-bp button, #sw .sw-reportform button, #sw .sw-renameform button, #sw .sw-menu button { height: 44px; border-radius: 22px; }

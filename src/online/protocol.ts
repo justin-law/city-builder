@@ -16,6 +16,7 @@ import type { Mode } from '../world/trams';
 import type { Flow } from '../world/treasury';
 import type { Stamp } from '../world/water';
 import type { BusRoute } from '../world/world';
+import type { BridgeStyle } from '../net/bridges';
 import type { Command } from './commands';
 import type { MapId, MapRecord } from '../world/maps';
 import type { OutlinesData } from '../world/outlines';
@@ -229,6 +230,8 @@ export interface PlaceInfo {
   history: { name: string; t: string; at: number }[];
   /** A transit line (a stop or a vehicle of it was tapped): its card's numbers, and whether this player may change it. */
   line?: LineInfo;
+  /** A bridge (a piece of it was tapped): that piece, to rebuild the crossing from, and its style. */
+  bridge?: { seg: number; style: BridgeStyle };
 }
 
 /** A line's place card: what it is, how many stops and vehicles, and (`edit`) whether this player may change it, or why not. */

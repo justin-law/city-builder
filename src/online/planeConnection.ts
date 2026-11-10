@@ -470,7 +470,7 @@ export class PlaneConnection {
         this.on.message({ type: 'photos', all: this.allPhotos() });
         return;
       }
-      case 'place': { const q = place(l.m, m); this.on.message({ ...m, ...q, info: m.info.line ? { ...m.info, line: { ...m.info.line, id: up(l.slot, m.info.line.id) } } : m.info }); return; }
+      case 'place': { const q = place(l.m, m), i = m.info; this.on.message({ ...m, ...q, info: { ...i, ...(i.line ? { line: { ...i.line, id: up(l.slot, i.line.id) } } : {}), ...(i.bridge ? { bridge: { ...i.bridge, seg: up(l.slot, i.bridge.seg) } } : {}) } }); return; }
       case 'where': { const q = place(l.m, m); this.on.message({ ...m, ...q }); return; }
       case 'activity': { if (l === this.primary()) this.on.message({ ...m, ...(m.hot ? { hot: { ...m.hot, ...place(l.m, m.hot) } } : {}) }); return; }
       case 'found': this.on.message({ ...m, players: m.players.map((p) => ({ ...p, cells: p.cells.map((c) => ({ ...c, ...place(l.m, c) })) })) }); return;

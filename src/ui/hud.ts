@@ -8,7 +8,6 @@ import { ZONE_KEYS, ZONE_ORDER, ZONES, type ZoneId } from '../world/zoning';
 import type { FoliageKind } from '../world/foliage';
 import { BRUSH_STRENGTHS } from '../world/brush';
 import { BRIDGES, type BridgeStyle } from '../net/bridges';
-import { bridgeCost } from '../world/economy';
 import { JUNCTION_TOOLS, type JunctionTool, type Tools, type ToolId } from '../input/tools';
 import { canStack, ROAD_TYPES, dirLanes, isOneWay, type RoadTypeId } from '../net/roadTypes';
 import type { SimStats } from '../sim/traffic';
@@ -1472,11 +1471,12 @@ export class Hud {
     const w = this.world, s = w.net.segs.get(segId);
     if (!s || s.bridge === style) return;
     if (this.tools.remote) { this.tools.remote({ t: 'restyle', seg: segId, style }); return; }
-    const c = w.net.cubic(s);
-    const cost = bridgeCost(c, s.type, s.lanes, style) * (s.type === 'highway' ? 0.5 : 1) * w.constructionShare(s.type);
+    // (the whole crossing, every piece of it)
+    const pieces = w.bridgeCrossing(segId);
+    const cost = w.crossingCost(pieces, style) * w.constructionShare(s.type);
     const err = w.economy.trySpend(cost, 'construction');
     if (err) { this.onMessage(err, true); return; }
-    w.restyleBridge(segId, style);
+    w.restyleCrossing(pieces, style);
     w.commit();
     this.onMessage(`Rebuilt as a ${BRIDGES[style].name.toLowerCase()} bridge for $${fmt(cost)}.`);
     this.inspect();

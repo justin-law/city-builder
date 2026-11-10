@@ -68,6 +68,8 @@ export const SHARED_CONNECT_COST = 10;
 export const SHARED_ROUNDABOUT_COST = { small: 4, large: 8 };
 /** Lining a street with houses (Subdivision: both sides, or the sides you may zone). */
 export const SHARED_SUBDIVIDE_COST = 3;
+/** Rebuilding a bridge in another style, the whole crossing (a flat amount: the command names only a piece of it). */
+export const SHARED_RESTYLE_COST = 2;
 /** What opening a line takes: a bus route or a tram line a flat amount, a subway or railway so much a station. */
 export const SHARED_LINE_COST = { bus: 3, tram: 3, perStation: 2 };
 /** What may be placed by hand (SHARED_PLACE_COST's kinds). */
@@ -270,6 +272,7 @@ export function energyCost(cmd: Command): number | null {
       return mode === 'bus' || mode === 'tram' ? SHARED_LINE_COST[mode] : Math.max(2, n) * SHARED_LINE_COST.perStation;
     }
     case 'subdivide': return SHARED_SUBDIVIDE_COST;
+    case 'restyle': return SHARED_RESTYLE_COST;
     case 'stop': return cmd.add ? 1 : 0;
     case 'bus': return cmd.act === 'add' ? 1 : 0;
     case 'lanes': case 'oneway': return 1;
@@ -774,6 +777,21 @@ export function applyShared(w: World, cmd: Command, who: string, now = Date.now(
     }
     case 'junction': return applyJunction(w, cmd, who, now);
     case 'connect': return applyConnect(w, cmd, who, now);
+    case 'restyle': {
+      // A bridge you built, all of it: every piece of the crossing has to be yours.
+      const s = net.segs.get(cmd.seg);
+      if (!s?.bridge) return no('No bridge to rebuild there.');
+      if (!known(BRIDGES, cmd.style)) return no('No such bridge.');
+      const pieces = w.bridgeCrossing(s.id), name = BRIDGES[cmd.style].name.toLowerCase();
+      if (pieces.some((p) => p.owner !== who)) return no('Someone else built that bridge: only the player who built a bridge can rebuild it.');
+      if (s.bridge === cmd.style) return no(`It is a ${name} bridge already.`);
+      const was = w.restyleCrossing(pieces, cmd.style);
+      return yes(`Rebuilt as a ${name} bridge.`, () => {
+        if (pieces.some((p) => net.segs.get(p.id) !== p || p.bridge !== cmd.style)) return 'That bridge has been changed since.';
+        for (const x of was) w.restyleBridge(x.id, x.was);
+        return null;
+      });
+    }
     case 'rename': {
       const b = w.buildingAt(cmd.p);
       if (!b) return no('Nothing to name there.');

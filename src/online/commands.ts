@@ -484,16 +484,16 @@ export function applyCommand(w: World, cmd: Command): Result {
     case 'restyle': {
       const s = net.segs.get(cmd.seg);
       if (!s || !s.bridge || !known(BRIDGES, cmd.style) || s.bridge === cmd.style) return no('No bridge to rebuild there.');
-      const at = net.pointAt(s, 0.5);
-      const cost = bridgeCost(net.cubic(s), s.type, s.lanes, cmd.style) * (s.type === 'highway' ? 0.5 : 1);
+      // (the whole crossing, every piece of it)
+      const pieces = w.bridgeCrossing(s.id), at = net.pointAt(s, 0.5);
+      const cost = w.crossingCost(pieces, cmd.style);
       const err = (plots.shared(at) ? null : plots.owns(at, 40) ? null : plots.landError(at)) ?? short(cost);
       if (err) return no(err);
-      const was = s.bridge;
-      w.restyleBridge(s.id, cmd.style);
+      const was = w.restyleCrossing(pieces, cmd.style);
       plots.cash -= cost;
       return yes(`Rebuilt as a ${BRIDGES[cmd.style].name.toLowerCase()} bridge for $${fmt(cost)}.`, () => {
-        if (net.segs.get(s.id) !== s) return 'That bridge has been changed since.';
-        w.restyleBridge(s.id, was);
+        if (pieces.some((p) => net.segs.get(p.id) !== p || p.bridge !== cmd.style)) return 'That bridge has been changed since.';
+        for (const x of was) w.restyleBridge(x.id, x.was);
         plots.cash += cost;
         return null;
       });

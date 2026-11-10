@@ -7,7 +7,7 @@ import type { WorldData } from '../sim/traffic';
 import { buildInterchange, fitInterchange, planInterchange, RAMP_LEFT_LOOSE, withRampLanes, type Fit, type InterchangeKind, type Plan } from './interchange';
 import { NetWatch, undoNet } from '../net/netWatch';
 import { planConnection } from './autoInterchange';
-import { Economy, RATES } from './economy';
+import { bridgeCost, Economy, RATES } from './economy';
 import { CAREER, type Career } from './career';
 import { Growth } from './growth';
 import { Plots } from './plots';
@@ -521,6 +521,44 @@ export class World {
   /** Rebuild a bridge in another style. */
   restyleBridge(segId: number, style: BridgeStyle): void {
     this.net.setBridge(segId, style);
+  }
+
+  /**
+   * The pieces of the crossing a bridge piece is part of: the bridge pieces of its style joined end to end, through
+   * nodes where two meet, and on through a junction along the one piece of the same road type that carries straight on
+   * (where a road is joined mid-span). Empty if it isn't a bridge.
+   */
+  bridgeCrossing(segId: number): RSeg[] {
+    const first = this.net.segs.get(segId);
+    if (!first?.bridge) return [];
+    const style = first.bridge, out = [first], seen = new Set([first.id]);
+    // (the way out of a node along a piece)
+    const away = (s: RSeg, n: number) => { const c = this.net.cubic(s), d = s.a === n ? tangent(c, 0) : tangent(c, 1), k = Math.hypot(d.x, d.y) || 1, f = s.a === n ? 1 : -1; return { x: (d.x / k) * f, y: (d.y / k) * f }; };
+    for (let i = 0; i < out.length; i++) {
+      const s = out[i];
+      for (const n of [s.a, s.b]) {
+        const at = this.net.segsAt(n).filter((o) => o.id !== s.id);
+        let next = at;
+        if (at.length > 1) {
+          const d = away(s, n);
+          next = at.filter((o) => { const e = away(o, n); return o.type === s.type && d.x * e.x + d.y * e.y < -0.95; });
+        }
+        if (next.length === 1 && next[0].bridge === style && !seen.has(next[0].id)) { seen.add(next[0].id); out.push(next[0]); }
+      }
+    }
+    return out;
+  }
+
+  /** What rebuilding a whole crossing in a style would cost (each piece's deck over the water, a highway's at half), before the construction share. */
+  crossingCost(pieces: RSeg[], style: BridgeStyle): number {
+    return pieces.reduce((m, s) => m + bridgeCost(this.net.cubic(s), s.type, s.lanes, style) * (s.type === 'highway' ? 0.5 : 1), 0);
+  }
+
+  /** Rebuild every piece in a style; what each was, to put back. */
+  restyleCrossing(pieces: RSeg[], style: BridgeStyle): { id: number; was: BridgeStyle }[] {
+    const was = pieces.filter((s) => s.bridge).map((s) => ({ id: s.id, was: s.bridge! }));
+    for (const s of pieces) this.net.setBridge(s.id, style);
+    return was;
   }
 
   // ------------------------------------------------------------ terraforming

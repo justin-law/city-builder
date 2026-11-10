@@ -27,6 +27,7 @@ import type { PlaneRing } from '../world/placeBook';
 import { MIN_HOUSEHOLDS, peopleOf } from '../world/places';
 import { merc, planeToWindow } from '../world/plane';
 import { MAX_LEVEL } from '../config';
+import { BRIDGES, type BridgeStyle } from '../net/bridges';
 import { sizeCaption } from './sizeMenu';
 import type { BuildingKind } from '../world/buildings';
 import { SideMenu } from './sideMenu';
@@ -108,7 +109,7 @@ const ago = (t?: number) => {
 /** Offer blueprints (draft a plan, place it all at once: blueprint.ts) in the Build menu? Put away for now. */
 const BLUEPRINTS = false;
 
-const VERBS: Record<string, string> = { blueprint: 'built a blueprint', road: 'built a road', zone: 'zoned', place: 'placed a building', subdivide: 'lined a street with houses', bulldoze: 'bulldozed', route: 'opened a transit line', stop: 'changed a stop', bus: 'changed a transit line', lanes: 'changed the lanes', oneway: 'made a road one-way', control: 'changed a junction', rename: 'renamed a building', roundabout: 'built a roundabout' };
+const VERBS: Record<string, string> = { blueprint: 'built a blueprint', road: 'built a road', zone: 'zoned', place: 'placed a building', subdivide: 'lined a street with houses', bulldoze: 'bulldozed', route: 'opened a transit line', stop: 'changed a stop', bus: 'changed a transit line', lanes: 'changed the lanes', oneway: 'made a road one-way', control: 'changed a junction', rename: 'renamed a building', roundabout: 'built a roundabout', restyle: 'rebuilt a bridge' };
 
 export interface ShellDeps {
   world: World;
@@ -1469,11 +1470,16 @@ barMessage(text: string, bad: boolean, ms = bad ? 5000 : 4000): boolean {
     if (info.line) { this.showLine(info, info.line); return; }
     const by = info.kind === 'ground' ? '' : info.mine ? `Built by you${info.made ? `, ${ago(info.made)}` : ''}` : info.by ? `Built by <b>${esc(info.by)}</b>${info.guest ? ' (a guest)' : ''}${info.made ? `, ${ago(info.made)}` : ''}` : 'Here from the start';
     const pinned = this.cardAt ? this.pinPart(this.cardAt) : { row: '', button: '' };
+    // (a bridge: yours, its type to pick from; anyone else's, its type in the line under the name)
+    const br = info.bridge && Object.hasOwn(BRIDGES, info.bridge.style) ? BRIDGES[info.bridge.style] : null;
+    const detail = [info.detail, br && !info.mine ? `${br.name} bridge` : ''].filter(Boolean).join(' · ');
+    const bridges = br && info.mine ? `<div class="sw-bridges"><h4>Bridge type</h4><div role="group" aria-label="Bridge type">${(Object.keys(BRIDGES) as BridgeStyle[]).map((k) => { const on = k === info.bridge!.style; return `<button type="button" data-act="bridge" data-style="${k}" class="${on ? 'on' : ''}" aria-pressed="${on}" title="${esc(BRIDGES[k].blurb)}">${esc(BRIDGES[k].name)}</button>`; }).join('')}</div><p>${esc(br.blurb)} The whole crossing is rebuilt.</p></div>` : '';
     this.card.innerHTML = `<div class="sw-grab"></div>
       <button type="button" class="sw-x" data-act="close" title="Close">×</button>
-      <h3>${esc(info.what)}</h3>
-      <p class="sw-by">${info.usual ? `${esc(info.usual)} · ` : ''}${by}${info.detail ? `<span> · ${esc(info.detail)}</span>` : ''}</p>
+      <h3>${esc(info.what)}${br ? ' bridge' : ''}</h3>
+      <p class="sw-by">${info.usual ? `${esc(info.usual)} · ` : ''}${by}${detail ? `<span> · ${esc(detail)}</span>` : ''}</p>
       ${pinned.row}
+      ${bridges}
       <div class="sw-acts">
         <button type="button" data-act="share"><svg viewBox="0 0 24 24" class="line"><path d="M12 15V3M7 8l5-5 5 5"/><path d="M5 13v7h14v-7"/></svg>Share</button>
         ${pinned.button}
@@ -1592,6 +1598,13 @@ barMessage(text: string, bad: boolean, ms = bad ? 5000 : 4000): boolean {
         break;
       }
       case 'bulldoze': this.d.tools.remote?.({ t: 'bulldoze', p }); this.hideCard(); break;
+      case 'bridge': {
+        const br = this.cardInfo?.bridge, style = b.dataset.style as BridgeStyle;
+        if (!br || style === br.style || !Object.hasOwn(BRIDGES, style)) break;
+        this.d.tools.remote?.({ t: 'restyle', seg: br.seg, style });
+        this.ask(p); // (the server answers in order: the card comes back with the new type)
+        break;
+      }
       case 'pinname': this.pinForm(b, p, null); break;
       case 'pinrename': { const pin = this.names?.get(b.dataset.pin ?? ''); if (pin) this.pinForm(b, p, pin); break; }
       case 'pinremove': this.d.send({ type: 'pinEdit', id: b.dataset.pin ?? '', remove: true }); this.hideCard(); break;
