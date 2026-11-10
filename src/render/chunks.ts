@@ -116,6 +116,7 @@ export class ChunkLayer {
     this.live = live;
     this.later = new Set([...this.later].map(by));
     this.adopting = true;
+    this.cullDirty = true;
   }
 
   /** Which way the sun's light travels (see shadows.ts): each shadow twin is culled by where its shadow falls. */
@@ -135,6 +136,7 @@ export class ChunkLayer {
    */
   sun(light: THREE.Vector3): void {
     this.light.copy(light);
+    this.cullDirty = true;
     for (const { meshes } of this.live.values()) for (const m of meshes) { const t = m.userData.twin as THREE.Mesh | undefined; if (t) this.fitShadow(t); }
   }
   private fitShadow(twin: THREE.Mesh): void {
@@ -166,6 +168,10 @@ export class ChunkLayer {
    * reach it (see `view`). Returns whether that changed anything. Call every frame; without a call, everything stays in.
    */
   cull(view: Box): boolean {
+    // (the same view, the same sun and nothing built or moved since: the same answer, so nothing to do. Most frames are this)
+    const v = this.view;
+    if (!this.cullDirty && v && v.x0 === view.x0 && v.x1 === view.x1 && v.y0 === view.y0 && v.y1 === view.y1) return false;
+    this.cullDirty = false;
     this.view = view;
     // (a tall building's top leans into view from a chunk whose ground is just outside it: a chunk's worth of margin)
     this.viewPad = { x0: view.x0 - CULL_MARGIN, x1: view.x1 + CULL_MARGIN, y0: view.y0 - CULL_MARGIN, y1: view.y1 + CULL_MARGIN };
@@ -182,6 +188,8 @@ export class ChunkLayer {
     return changed;
   }
   private viewPad: Box | null = null;
+  /** Something has been built, let go, shifted or lit differently since the last `cull`. */
+  private cullDirty = true;
   /** Put a mesh and its shadow twin in or out of the scene as the view asks; true if either moved. */
   private attach(m: THREE.Mesh, key: number): boolean {
     const v = this.view, on = !v || overlaps(key, this.viewPad!);
@@ -321,6 +329,7 @@ export class ChunkLayer {
     const meshes: THREE.Mesh[] = [];
     part.build().forEach((geo, k) => { const m = this.addMesh(geo, k, key); if (m) meshes.push(m); });
     this.live.set(key, { sig: part.sig, meshes });
+    this.cullDirty = true;
     if (this.level) { this.lodDone = false; this.showLod(meshes); }
     // With a range (a phone), the pieces it was joined from are not kept as well: they are as big again as the chunk.
     if (this.range) part.forget?.();
