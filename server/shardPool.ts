@@ -27,6 +27,8 @@ export interface ShardEvents {
   refund(id: string, n: number): void;
   /** The thread has gone (it may come back): hang up on everyone in this city. */
   lost(s: Shard): void;
+  /** A tick in this city took over a second (its log line). */
+  slowTick?(s: Shard, line: string): void;
 }
 
 const CALL_MS = 30_000;
@@ -115,6 +117,7 @@ export class Shard {
       }
       case 'saved': this.onSaved?.(m.ok); break;
       case 'overview': this.events.overview?.(this.entry); break;
+      case 'slowTick': this.events.slowTick?.(this, m.line); break;
     }
   }
 

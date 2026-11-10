@@ -50,6 +50,7 @@ const host = createWorldHost({
   dataDir: dir, map: entry.map, first, moderation: new Moderation(dir), energyOff,
   refund: (id, n) => post({ t: 'refund', id, n }),
   overviewWritten: () => post({ t: 'overview' }),
+  slowTick: (line) => post({ t: 'slowTick', line }),
 });
 
 /** Over this many characters, a message to a player goes to the front as bytes (see Socket.send). */
@@ -102,6 +103,11 @@ function answer(what: string, arg: unknown): unknown {
 }
 
 port.on('message', (m: ToWorker) => {
+  // (whatever goes wrong with one message, the city carries on: an error thrown here would end the thread, and every player in it)
+  try { onMessage(m); } catch (e) { console.error(`A ${m.t} message from the front failed:`, e); }
+});
+
+function onMessage(m: ToWorker): void {
   switch (m.t) {
     case 'connect': {
       const sock = new Socket(m.conn);
@@ -139,7 +145,7 @@ port.on('message', (m: ToWorker) => {
       catch (e) { console.error('Could not save on the way out', e); post({ t: 'saved', ok: false }); }
       break;
   }
-});
+}
 
 // What came out of a neighbour into this cell when it moved to the plane (planeMigration.ts): in once, then gone.
 if (fs.existsSync(waiting)) {

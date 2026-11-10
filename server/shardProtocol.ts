@@ -38,4 +38,6 @@ export type FromWorker =
   | { t: 'reply'; call: number; ok: boolean; value: unknown }
   | { t: 'saved'; ok: boolean }
   /** It has written how it looks from far off: its picture can be painted (server/painter.ts). */
-  | { t: 'overview' };
+  | { t: 'overview' }
+  /** A tick took over a second: its log line, for the front to keep the last few of (written out if the server goes down). */
+  | { t: 'slowTick'; line: string };

@@ -72,6 +72,7 @@ import type { Command } from '../src/online/commands';
 import type { V2 } from '../src/net/geometry';
 import { adoptPieces } from '../src/world/borderCut';
 import type { CellPieces } from '../src/world/nycPlane';
+import { insane } from './sane';
 
 /**
  * The shared world (src/online/shared.ts, docs/SHARED_WORLD.md): one map for everyone, no plots, an energy bar.
@@ -121,6 +122,8 @@ export interface HostOptions {
   /** What the accounts say about a player: the front's to know. */
   isGuest(id: string): boolean;
   isBanned(id: string): boolean;
+  /** A tick took over a second: the line the log was (or would have been) given, for the front to keep the last few of. */
+  slowTick?(line: string): void;
 }
 
 export type WorldHost = ReturnType<typeof createWorldHost>;
@@ -142,6 +145,8 @@ interface Client {
   /** When this player last searched for players (a limit), and last asked for the player stats. */
   foundAt: number;
   statsAt?: number;
+  /** How many times this browser has asked for the roads whole (its copy came out unlike the server's). */
+  resyncs: number;
 }
 
 export function createWorldHost(o: HostOptions) {
@@ -579,19 +584,30 @@ export function createWorldHost(o: HostOptions) {
   const syncTime = { ms: 0, count: 0, simMs: 0, sendMs: 0, otherMs: 0 };
   const none = (): number[][] => Array.from({ length: N_FLEETS }, () => []);
   let ticks = 0;
+  /** Ticks that threw (each skipped, the world carrying on), and when one was last written to the log. */
+  const tickErrors = { count: 0, logged: -Infinity };
+  /** Ticks begun since the world came up (the fuzz test watches it go on). */
+  let tickCount = 0;
   function tick(): void {
     if (frozen) return;
     const t0 = performance.now();
-    tickBody();
+    tickCount++;
+    // (a tick that throws is skipped: one bad building or road mustn't take the whole city down, and every player with it)
+    try { tickBody(); } catch (e) {
+      tickErrors.count++;
+      if (t0 - tickErrors.logged > 60_000) { tickErrors.logged = t0; console.error(`A tick failed and was skipped (${tickErrors.count} so far):`, e); }
+    }
     const ms = performance.now() - t0;
     tickTime.ms = tickTime.ms * 0.95 + ms * 0.05;
     tickTime.worst = Math.max(tickTime.worst, ms);
     if (t0 - tickTime.at > 10_000) { tickTime.maxMs = tickTime.worst; tickTime.worst = 0; tickTime.at = t0; }
     // (in the logs, at most once a minute: what a stall was made of, for the next time the server falls over)
-    if (ms > SLOW_TICK_MS && t0 - slowLogged > 60_000) {
-      slowLogged = t0;
+    if (ms > SLOW_TICK_MS) {
       const m = process.memoryUsage();
-      console.warn(`Slow tick: ${Math.round(ms)} ms (simulation step ${Math.round(sim.lastStepMs)} ms, last rebuild ${Math.round(syncTime.simMs)} ms; this second's growth ${Math.round(secondTime.pulse)} ms, books ${Math.round(secondTime.books)} ms), ${clients.size} online, ${sim.n} vehicles, ${world.buildings.size} buildings, heap ${Math.round(m.heapUsed / 1e6)} MB`);
+      const line = `Slow tick: ${Math.round(ms)} ms (simulation step ${Math.round(sim.lastStepMs)} ms, last rebuild ${Math.round(syncTime.simMs)} ms; this second's growth ${Math.round(secondTime.pulse)} ms, books ${Math.round(secondTime.books)} ms), ${clients.size} online, ${sim.n} vehicles, ${world.buildings.size} buildings, heap ${Math.round(m.heapUsed / 1e6)} MB`;
+      // (every one to the front, which keeps the last few for when the server goes down)
+      o.slowTick?.(`${new Date().toISOString()} ${line}`);
+      if (t0 - slowLogged > 60_000) { slowLogged = t0; console.warn(line); }
     }
   }
   let slowLogged = -Infinity;
@@ -1051,7 +1067,7 @@ export function createWorldHost(o: HostOptions) {
   /** A player signed in by the front arrives on a socket. `then` is sent straight after the welcome. */
   function connect(ws: PlayerSocket, who: Player, then?: FromServer): Client {
     names.set(who.id, who.name);
-    const c: Client = { ws, id: who.id, known: new Set(), view: null, deals: '[]', streaming: false, standing: new Map(), netRev: -1, plotsKey: '\u0000', stale: false, chunks: new Set(), areaKey: '', bytes: 0, guest: who.guest, packed: !!who.packed, foundAt: 0 };
+    const c: Client = { ws, id: who.id, known: new Set(), view: null, deals: '[]', streaming: false, standing: new Map(), netRev: -1, plotsKey: '\u0000', stale: false, chunks: new Set(), areaKey: '', bytes: 0, guest: who.guest, packed: !!who.packed, foundAt: 0, resyncs: 0 };
     clients.add(c);
     if (o.first) send(c, o.first);
     send(c, { type: 'welcome', you: who.id, name: who.name, players: playerList(), map: mapId(), mapRecord: currentMap(), ...(SHARED ? { rules: 'shared' as const, guest: who.guest } : {}) });
@@ -1072,8 +1088,31 @@ export function createWorldHost(o: HostOptions) {
     return c;
   }
 
-  /** What a player has sent. */
+  /** Messages turned away for their shape, or that threw (when one was last written to the log), and resyncs asked for. */
+  const refused = { bad: 0, threw: 0, logged: -Infinity, resyncs: 0 };
+  /** What a player has sent. Whatever it is, the world carries on: the player is told it didn't work. */
   function message(c: Client, m: ToHost): void {
+    const bad = insane(m);
+    const note = (why: string, e?: unknown) => {
+      const now = performance.now();
+      if (now - refused.logged < 10_000) return;
+      refused.logged = now;
+      const type = m && typeof m === 'object' && typeof (m as { type?: unknown }).type === 'string' ? String((m as { type: string }).type).slice(0, 32) : '?';
+      console.error(`A ${type} message from ${nameOf(c.id)} ${why} (${refused.bad} turned away, ${refused.threw} failed so far)`, ...(e === undefined ? [] : [e]));
+    };
+    if (bad) {
+      refused.bad++;
+      note(`was turned away: ${bad}`);
+      send(c, { type: 'result', ok: false, text: 'That did not work.' });
+      return;
+    }
+    try { handle(c, m); } catch (e) {
+      refused.threw++;
+      note('failed', e);
+      send(c, { type: 'result', ok: false, text: 'That did not work.' });
+    }
+  }
+  function handle(c: Client, m: ToHost): void {
     if (m.type === 'view') {
       const ok = [m.x0, m.x1, m.y0, m.y1].every((v) => Number.isFinite(v));
       c.view = ok ? { x0: m.x0 - 60, x1: m.x1 + 60, y0: m.y0 - 60, y1: m.y1 + 60 } : null; // (no numbers: the tab is in the background)
@@ -1082,6 +1121,8 @@ export function createWorldHost(o: HostOptions) {
       const key = SEND_ALL ? '' : JSON.stringify(interest(c.view));
       if (c.stale || key !== c.areaKey) { c.areaKey = key; sendWorld(c); }
     } else if (m.type === 'resync') {
+      c.resyncs++;
+      refused.resyncs++;
       c.netRev = -1;
       sendWorld(c);
     } else if (m.type === 'report') {
@@ -1323,6 +1364,6 @@ export function createWorldHost(o: HostOptions) {
       for (const p of r.report.parts) for (const id of Object.keys(p.fig.builders)) (r.report.names ??= {})[id] = nameOf(id);
       return r.report;
     },
-    health: () => ({ players: clients.size, map: mapId(), mapRecord: currentMap(), buildings: world.buildings.size, roads: world.net.segs.size, vehicles: sim.n, stepMs: sim.lastStepMs, ...healthTimes() }),
+    health: () => ({ players: clients.size, map: mapId(), mapRecord: currentMap(), buildings: world.buildings.size, roads: world.net.segs.size, vehicles: sim.n, stepMs: sim.lastStepMs, ...healthTimes(), ticks: tickCount, tickErrors: tickErrors.count, resyncs: refused.resyncs, badMessages: refused.bad, failedMessages: refused.threw }),
   };
 }
