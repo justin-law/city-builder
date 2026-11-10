@@ -18,12 +18,15 @@ import { RoadNetwork } from '../src/net/network';
 import type { Command } from '../src/online/commands';
 import { applyNetDelta, segOrderCheck } from '../src/online/interest';
 import { PlaneConnection, splitId } from '../src/online/planeConnection';
+import { mapPoints } from '../src/online/windowEdit';
 import type { FromServer } from '../src/online/protocol';
 import type { Building } from '../src/world/buildings';
 import { cell, cellId, PLANE, unmerc, windowAt } from '../src/world/plane';
 import type { SaveData } from '../src/world/save';
 
 const SEED = Number(process.argv[2] ?? 1), EDITS = Number(process.argv[3] ?? 300), KILL = process.argv[4] !== '0';
+/** WANDER=1: for the middle half of the run the first browser looks 12 km east, so its window moves on, and comes back. */
+const WANDER = process.env.WANDER === '1';
 let seed = SEED * 7919 + 13;
 const rnd = () => ((seed = Math.imul(seed ^ (seed >>> 15), 2246822507) + 0x9e3779b9) >>> 0) / 4294967296;
 const pick = <T>(list: readonly T[]): T => list[Math.floor(rnd() * list.length)];
@@ -54,13 +57,17 @@ class Browser {
   net = new RoadNetwork();
   resyncs = 0;
   worlds = 0;
+  /** How far this browser's window has moved on from where it started (what was x there is x + off.x now), and how far off the patch it is looking. */
+  off = { x: 0, y: 0 };
+  pan = 0;
+  moves = 0;
   private waiting: ((r: { ok: boolean; text: string }) => void) | null = null;
   constructor(url: string, token: string) {
     this.conn = new PlaneConnection(url, token, unmerc({ x: A.x + PLANE / 2, y: A.y }), 9, {
       message: (m) => this.message(m), vehicles: () => {}, status: () => {},
-    }, { busy: () => false, fleet: () => {}, moved: () => {}, water: () => {} });
+    }, { busy: () => false, fleet: () => {}, moved: (_map, shift) => { this.moves++; if (shift) { this.off.x -= shift.x; this.off.y -= shift.y; } else console.log("a window jumped: the run cannot follow that"); }, water: () => {} });
   }
-  look(): void { this.conn.send({ type: 'view', x0: BOX.x0 - 300, x1: BOX.x1 + 300, y0: BOX.y0 - 300, y1: BOX.y1 + 300 }); }
+  look(): void { const o = this.off, p = this.pan; this.conn.send({ type: 'view', x0: BOX.x0 - 300 + o.x + p, x1: BOX.x1 + 300 + o.x + p, y0: BOX.y0 - 300 + o.y, y1: BOX.y1 + 300 + o.y }); }
   private message(m: FromServer): void {
     if (m.type === 'result') { this.waiting?.(m); this.waiting = null; }
     if (m.type !== 'world') return;
@@ -81,7 +88,8 @@ class Browser {
     return new Promise((resolve) => {
       const t = setTimeout(() => { this.waiting = null; resolve(null); }, 8000);
       this.waiting = (r) => { clearTimeout(t); resolve(r); };
-      this.conn.send(cmd.t === 'undo' ? { type: 'undo' } : { type: 'cmd', cmd });
+      // (the edits are made where the window started: moved to where it is now)
+      this.conn.send(cmd.t === 'undo' ? { type: 'undo' } : { type: 'cmd', cmd: mapPoints(cmd, (q) => ({ x: q.x + this.off.x, y: q.y + this.off.y })) });
     });
   }
   /** The links the connection holds: each cell's slot, and what it holds of it (its own copy, which the window is made of). */
@@ -105,7 +113,7 @@ function lot(b: Browser): { x: number; y: number } {
   const all = [...b.buildings.values()];
   if (!all.length) return near();
   const x = pick(all);
-  return { x: x.ox + x.vx * x.d / 2, y: x.oy + x.vy * x.d / 2 };
+  return { x: x.ox + x.vx * x.d / 2 - b.off.x, y: x.oy + x.vy * x.d / 2 - b.off.y };
 }
 function edit(b: Browser): Command | { t: 'undo' } {
   const r = rnd();
@@ -135,12 +143,16 @@ const looking = setInterval(() => { for (const b of browsers) b.look(); }, 400);
 await sleep(2500);
 
 const tally: Record<string, [ok: number, no: number]> = {};
+let wentAt = 0;
 let silent = 0;
 for (let k = 0; k < EDITS; k++) {
   const b = pick(browsers), e = edit(b), r = await b.cmd(e);
   const t = (tally[e.t] ??= [0, 0]);
   if (!r) silent++; else if (r.ok) t[0]++; else t[1]++;
   if (rnd() < 0.2) await sleep(150);
+  if (WANDER && k === Math.floor(EDITS / 4)) { browsers[0].pan = 12000; await sleep(3000); console.log(`edit ${k}: the first browser looks 12 km east (its window has moved ${browsers[0].moves} times)`); }
+  if (WANDER && k === Math.floor(EDITS * 3 / 4)) { await sleep(Math.max(0, 33_000 - (Date.now() - wentAt))); browsers[0].pan = 0; await sleep(4000); console.log(`edit ${k}: and back (${browsers[0].moves} times)`); }
+  if (WANDER && k === Math.floor(EDITS / 4)) wentAt = Date.now();
   if (KILL && k === Math.floor(EDITS / 2)) {
     // One cell's thread dies (as when it runs out of memory): its players are hung up on, it starts again from its last save,
     // and the browsers come back to it by themselves.
