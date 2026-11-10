@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { climateOf, grassColour } from '../world/climate';
-import { CLIMATE_PX, composeClimate, composeShares, decodeRgbaPng, LOCAL_PX, type CellGround, type GroundMessage } from '../world/groundMap';
+import { addSnow, CLIMATE_PX, composeClimate, composeShares, decodeRgbaPng, LOCAL_PX, monthFor, type CellGround, type GroundMessage, type SeasonMode } from '../world/groundMap';
 import { EARTH_RADIUS } from '../world/geo';
 import { cellAt, cellId, cellsOver, ROUND, sameWindow, type PlaneWindow } from '../world/plane';
 import { loadGroundWorld } from './groundWorld';
@@ -33,6 +33,26 @@ export class Ground {
     GRASS_UNIFORMS.tGround.value = this.shares;
     GRASS_UNIFORMS.tGroundClimate.value = this.climate;
     void loadGroundWorld().then((ok) => { if (ok) this.changed(); });
+    // The month the ground shows: the server's setting (SEASON), or ?season=summer|winter|1..12 on the address, for a look.
+    const asked = new URLSearchParams(location.search).get('season');
+    if (asked) this.setSeason(Number.isInteger(Number(asked)) ? { mode: 'auto', month: Number(asked) - 1 } : { mode: asked === 'winter' ? 'winter' : 'summer', month: 0 });
+    else void fetch(`${api}/api/world`).then((r) => r.json() as Promise<{ season?: SeasonMode; month?: number }>).then((s) => { if (s.season) this.setSeason({ mode: s.season, month: s.month ?? new Date().getUTCMonth() }); }).catch(() => {});
+  }
+
+  /** The month the ground shows (the server's SEASON setting): the real one ('auto'), or midsummer or midwinter wherever it is. */
+  season: { mode: SeasonMode; month: number } = { mode: 'auto', month: new Date().getUTCMonth() };
+  setSeason(s: { mode: SeasonMode; month: number }): void { this.season = s; this.due = true; this.changed(); }
+  private snow = new Float32Array(CLIMATE_PX * CLIMATE_PX);
+
+  /**
+   * The share of the ground under snow at a point of the window (y north), 0 to 1, this month: for roofs and trees to whiten with later. 0 where
+   * nothing is known.
+   */
+  snowAt(p: { x: number; y: number }): number {
+    const w = this.shown;
+    if (!w) return 0;
+    const i = Math.floor(((p.x + w.half) / (2 * w.half)) * CLIMATE_PX), j = Math.floor(((p.y + w.half) / (2 * w.half)) * CLIMATE_PX);
+    return i >= 0 && j >= 0 && i < CLIMATE_PX && j < CLIMATE_PX ? this.snow[j * CLIMATE_PX + i] : 0;
   }
 
   /** Each frame, on the plane: the window. */
@@ -60,7 +80,7 @@ export class Ground {
       .then(async (m) => {
         if (!m?.png) { this.cells.set(id, 'none'); setTimeout(() => this.cells.delete(id), 60_000); return; }
         const px = await decodeRgbaPng(Uint8Array.from(atob(m.png), (ch) => ch.charCodeAt(0)), inflate);
-        this.cells.set(id, { size: m.size, apron: m.apron, rgba: px.rgba, climate: m.climate });
+        this.cells.set(id, { size: m.size, apron: m.apron, rgba: px.rgba, climate: m.climate, season: m.season });
         this.due = true;
         this.changed();
       })
@@ -89,7 +109,8 @@ export class Ground {
     composeShares(w, get, LOCAL_PX, this.next, m.row, rows1);
     m.row = rows1;
     if (m.row >= LOCAL_PX) {
-      composeClimate(w, get, CLIMATE_PX, undefined, this.climate.image.data as Uint8Array<ArrayBuffer>);
+      composeClimate(w, get, CLIMATE_PX, (lat) => monthFor(this.season.mode, this.season.month, lat), this.climate.image.data as Uint8Array<ArrayBuffer>, this.snow);
+      addSnow(this.next, LOCAL_PX, this.snow, CLIMATE_PX);
       (this.shares.image.data as Uint8Array).set(this.next);
       this.shares.needsUpdate = this.climate.needsUpdate = true;
       // (the window's metres, y north: it is centred on its own middle)

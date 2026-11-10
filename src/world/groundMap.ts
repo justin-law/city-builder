@@ -11,6 +11,7 @@ export interface CellGround {
   /** Shares of bare, grass, trees and ice, 0 to 255, four a square. */
   rgba: Uint8Array;
   climate: { n: number; dryness: number[]; warmth: number[]; flavour: number[]; koppen: number[] };
+  season?: CellSeason;
 }
 
 /**
@@ -18,7 +19,12 @@ export interface CellGround {
  * the north, its squares' shares of bare ground (red), grass (green), trees (blue) and lasting snow and ice (alpha), 0 to 255; the commonest
  * Köppen class; and the climate across the cell.
  */
-export interface GroundMessage { v: number; cell: string; size: number; apron: number; png: string; koppen: number; climate: CellGround['climate'] }
+export interface GroundMessage { v: number; cell: string; size: number; apron: number; png: string; koppen: number; climate: CellGround['climate']; season?: CellSeason }
+/**
+ * The seasons across a cell, by month (0 January to 11 December), on its climate's squares: how far the plants are from their greenest month,
+ * and the share of the ground under snow (server/terrain/cover.ts groundSeasons).
+ */
+export interface CellSeason { brown: number[][]; snow: number[][] }
 /** And as it is kept, with how it was made. */
 export interface GroundData extends GroundMessage { report: { ms: number; source: 'worldcover' | 'climate'; natural: number; filled: number; guessed: number; warnings: string[] } }
 
@@ -100,35 +106,82 @@ export function composeShares(w: PlaneWindow, cells: (id: string) => CellGround 
   return out;
 }
 
+/** Which month the ground shows (server setting SEASON): the real one, or the middle of summer or of winter wherever it is. */
+export type SeasonMode = 'auto' | 'summer' | 'winter';
+/** The month (0 January to 11 December) a place at this latitude shows. `now`: this month, for 'auto'. */
+export function monthFor(mode: SeasonMode, now: number, lat: number): number {
+  if (mode === 'auto') return ((now % 12) + 12) % 12;
+  const north = lat >= 0;
+  return (mode === 'summer') === north ? 6 : 0;
+}
+
+const smooth01 = (a: number, b: number, x: number) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 /**
- * The window's picture of the climate: dryness, warmth, the bare ground's flavour, and (seasons) how far the woods have turned; mixed between the
- * squares of a lattice fixed to the plane, CLIMATE_N to a cell, whichever cell each is in. Where none is known, a temperate place.
+ * A square's climate in a month: the grass drier as the plants brown (a dry season, a winter), temperate woods turning in October (April in the
+ * south) and a little either side, and the snow. `brown` and `snow` are the month's (CellSeason), 0 to 1.
  */
-export function composeClimate(w: PlaneWindow, cells: (id: string) => CellGround | undefined, px = CLIMATE_PX, autumn: (g: CellGround, k: number) => number = () => 0, out = new Uint8Array(px * px * 4)): Uint8Array {
+export function seasonal(c: { dryness: number; warmth: number }, brown: number, snow: number, month: number, lat: number): { dryness: number; autumn: number; snow: number } {
+  const peak = lat >= 0 ? 9 : 3, after = (month - peak + 12) % 12;
+  const turn = after === 0 ? 1 : after === 1 ? 0.5 : after === 11 ? 0.25 : 0;
+  // (woods that turn: temperate and continental, not boreal conifers, the tropics or dry scrub)
+  const deciduous = smooth01(0.25, 0.4, c.warmth) * (1 - smooth01(0.7, 0.85, c.warmth)) * (1 - smooth01(0.4, 0.7, c.dryness));
+  return { dryness: c.dryness + (1 - c.dryness) * brown * 0.7, autumn: turn * deciduous, snow };
+}
+
+/**
+ * The window's picture of the climate: dryness, warmth, the bare ground's flavour, and how far the woods have turned; mixed between the squares
+ * of a lattice fixed to the plane, CLIMATE_N to a cell, whichever cell each is in. Where none is known, a temperate place. `month` gives the
+ * month a latitude shows (null: no seasons, every cell as it is on average). `snow`, if given, gets the share of the ground under snow.
+ */
+export function composeClimate(w: PlaneWindow, cells: (id: string) => CellGround | undefined, px = CLIMATE_PX, month: ((lat: number) => number) | null = null, out = new Uint8Array(px * px * 4), snow?: Float32Array): Uint8Array {
   const span = (2 * w.half) / w.k, step = span / px, fallback = climateOf(0);
   const x0 = C00.x - PLANE / 2, y0 = C00.y - PLANE / 2;
-  const sample = (gx: number, gy: number, n: number): [number, number, number, number] | null => {
+  const sample = (gx: number, gy: number, n: number): number[] | null => {
     const col = Math.floor(gx / n), row = Math.floor(gy / n), c = cellAt({ x: x0 + (col + 0.5) * PLANE, y: y0 + (row + 0.5) * PLANE });
     if (c.row !== row) return null; // (past the last row)
     const g = cells(key(c.row, c.col));
     if (!g || g.climate.n !== n) return null;
-    const k = (gy - row * n) * n + (gx - col * n);
-    return [g.climate.dryness[k], g.climate.warmth[k], g.climate.flavour[k], autumn(g, k)];
+    const k = (gy - row * n) * n + (gx - col * n), cl = { dryness: g.climate.dryness[k], warmth: g.climate.warmth[k] };
+    if (!month || !g.season) return [cl.dryness, cl.warmth, g.climate.flavour[k], 0, 0];
+    const m = month(c.lat), s = seasonal(cl, g.season.brown[m][k], g.season.snow[m][k], m, c.lat);
+    return [s.dryness, cl.warmth, g.climate.flavour[k], s.autumn, s.snow];
   };
   for (let j = 0; j < px; j++) for (let i = 0; i < px; i++) {
     const n = 8, at = PLANE / n;
     const fx = wrapX(w.x - span / 2 + (i + 0.5) * step - x0) / at - 0.5, fy = (w.y - span / 2 + (j + 0.5) * step - y0) / at - 0.5;
     const gx = Math.floor(fx), gy = Math.floor(fy), tx = fx - gx, ty = fy - gy;
-    const acc = [0, 0, 0, 0];
+    const acc = [0, 0, 0, 0, 0];
     let wsum = 0;
     for (const [dx, dy, wt] of [[0, 0, (1 - tx) * (1 - ty)], [1, 0, tx * (1 - ty)], [0, 1, (1 - tx) * ty], [1, 1, tx * ty]]) {
       const v = sample(gx + dx, gy + dy, n);
       if (!v || wt <= 0) continue;
-      for (let q = 0; q < 4; q++) acc[q] += v[q] * wt;
+      for (let q = 0; q < 5; q++) acc[q] += v[q] * wt;
       wsum += wt;
     }
-    const o = (j * px + i) * 4, v = wsum > 0 ? acc.map((a) => a / wsum) : [fallback.dryness, fallback.warmth, 0, 0];
+    const o = (j * px + i) * 4, v = wsum > 0 ? acc.map((a) => a / wsum) : [fallback.dryness, fallback.warmth, 0, 0, 0];
     for (let q = 0; q < 4; q++) out[o + q] = Math.round(Math.max(0, Math.min(1, v[q])) * 255);
+    if (snow) snow[j * px + i] = v[4];
   }
   return out;
 }
+
+/**
+ * Snow over the window's picture of the shares (in place): it covers grass and bare ground, so the ground goes white, and shows less than half
+ * as much through trees (dark woods in a white land; the shader keeps it thinner under what trees are left). `snow` is composeClimate's, `n` x `n` over the same box.
+ */
+export function addSnow(shares: Uint8Array, px: number, snow: Float32Array, n: number): void {
+  for (let j = 0; j < px; j++) {
+    const fy = Math.max(0, Math.min(n - 1, ((j + 0.5) / px) * n - 0.5)), y0 = Math.min(n - 2, Math.floor(fy)), ty = fy - y0;
+    for (let i = 0; i < px; i++) {
+      const fx = Math.max(0, Math.min(n - 1, ((i + 0.5) / px) * n - 0.5)), x0 = Math.min(n - 2, Math.floor(fx)), tx = fx - x0;
+      const a = snow[y0 * n + x0], b = snow[y0 * n + x0 + 1], c = snow[(y0 + 1) * n + x0], d = snow[(y0 + 1) * n + x0 + 1];
+      const s = (a + (b - a) * tx) * (1 - ty) + (c + (d - c) * tx) * ty;
+      if (s <= 0.005) continue;
+      // (through the woods too, a little under half as much: from above, snowy woods are dark trees on white)
+      const o = (j * px + i) * 4, moved = (shares[o] + shares[o + 1]) * s + shares[o + 2] * s * 0.45;
+      shares[o] *= 1 - s; shares[o + 1] *= 1 - s; shares[o + 2] *= 1 - s * 0.45;
+      shares[o + 3] = Math.min(255, shares[o + 3] + moved);
+    }
+  }
+}
+

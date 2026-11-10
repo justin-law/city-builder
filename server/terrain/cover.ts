@@ -4,6 +4,7 @@ import type { GroundData } from '../../src/world/groundMap';
 import { cellId, PLANE, unmerc, type PlaneCell } from '../../src/world/plane';
 import { TerrainCache } from './cache';
 import { Koppen } from './koppen';
+import { degreesAt, Gibs, NDVI, SNOW, type GibsLayer } from './gibs';
 import { encodePngRgba } from './png';
 import { httpSource, openTiff, TileReader, type ByteSource } from './tiff';
 
@@ -17,7 +18,7 @@ import { httpSource, openTiff, TileReader, type ByteSource } from './tiff';
  */
 
 /** Goes up when what is made for a place changes: it is in the cache's names, and browsers ask for it. */
-export const GROUND_VERSION = 3;
+export const GROUND_VERSION = 4;
 /** Squares across a cell, and how many of the neighbours' all round. */
 export const GROUND_PX = 512, APRON = 4;
 /** How far built-up land and water take their shares from the nearest natural land, in squares (about 3 km); further than that, from the climate. */
@@ -235,8 +236,80 @@ export async function worldCoverRegion(box: { south: number; north: number; west
   return { classAt, files: parts.length, missing };
 }
 
+/** The year whose months are the seasons (NASA MODIS, monthly). A month GIBS lacks is taken from the year before. */
+export const SEASON_YEAR = 2024;
+/** GIBS zoom read for the seasons: 0.07 degree, about 8 km, close to a climate square. */
+const SEASON_ZOOM = 3;
+
+export type ValueAt = (p: LatLon) => number;
+
+/**
+ * The seasons across a cell, by month (0 January to 11 December), on its CLIMATE_N x CLIMATE_N squares, row 0 the south, 0 to 1:
+ * - `brown`: how far the plants are from their greenest month (NDVI below the year's highest, as a share of it): grass dries towards straw
+ *   in a dry season or a winter, and stays green where nothing changes.
+ * - `snow`: the share of the ground under snow that month (MODIS's monthly average).
+ * From 4 x 4 samples a square. Where NDVI is missing in a month (under snow, or cloud all month), the plants count as dormant.
+ */
+export function groundSeasons(c: PlaneCell, ndvi: ValueAt[], snow: ValueAt[]): { brown: number[][]; snow: number[][] } {
+  const N = CLIMATE_N, out = { brown: [] as number[][], snow: [] as number[][] }, r2 = (x: number) => Math.round(x * 100) / 100;
+  const green = Array.from({ length: 12 }, () => new Array<number>(N * N).fill(NaN)), white = Array.from({ length: 12 }, () => new Array<number>(N * N).fill(0));
+  for (let v = 0; v < N; v++) for (let u = 0; u < N; u++) {
+    const places: LatLon[] = [];
+    for (let b = 0; b < 4; b++) for (let a = 0; a < 4; a++) places.push(unmerc({ x: c.x + ((u + (a + 0.5) / 4) / N - 0.5) * PLANE, y: c.y + ((v + (b + 0.5) / 4) / N - 0.5) * PLANE }));
+    for (let m = 0; m < 12; m++) {
+      let g = 0, gn = 0, s = 0;
+      for (const p of places) {
+        const x = ndvi[m](p), y = snow[m](p);
+        if (Number.isFinite(x)) { g += x; gn++; }
+        if (Number.isFinite(y)) s += y;
+      }
+      green[m][v * N + u] = gn >= 4 ? g / gn : NaN;
+      white[m][v * N + u] = s / places.length / 100;
+    }
+  }
+  for (let m = 0; m < 12; m++) { out.brown.push([]); out.snow.push([]); }
+  for (let k = 0; k < N * N; k++) {
+    let top = -Infinity;
+    for (let m = 0; m < 12; m++) if (Number.isFinite(green[m][k])) top = Math.max(top, green[m][k]);
+    for (let m = 0; m < 12; m++) {
+      const x = green[m][k];
+      // (no plants measured all year, as at sea or on ice: nothing to change)
+      const brown = top === -Infinity ? 0 : !Number.isFinite(x) ? 1 : Math.max(0, Math.min(1, (top - x) / Math.max(top, 0.15)));
+      out.brown[m].push(r2(brown));
+      out.snow[m].push(r2(Math.max(0, Math.min(1, white[m][k]))));
+    }
+  }
+  return out;
+}
+
+/** A GIBS layer's months over a box, as lookups (NaN where it has no data). */
+export async function monthlyLookups(gibs: Gibs, layer: GibsLayer, box: { south: number; north: number; west: number; east: number }): Promise<ValueAt[]> {
+  const d = degreesAt(SEASON_ZOOM), span = 512 * d, out: ValueAt[] = [];
+  const r0 = Math.max(0, Math.floor((90 - box.north) / span)), r1 = Math.floor((90 - box.south) / span);
+  // (a cell is under a degree across and a tile 36: it is in one or two columns of them)
+  const colOf = (lon: number) => Math.floor((lon - 360 * Math.round(lon / 360) + 180) / span);
+  const cols = [...new Set([colOf(box.west), colOf(box.east)])];
+  for (let m = 0; m < 12; m++) {
+    const tiles = new Map<string, Float32Array | null>();
+    for (let r = r0; r <= r1; r++) for (const col of cols) {
+      let t: Float32Array | null = null;
+      for (const year of [SEASON_YEAR, SEASON_YEAR - 1]) {
+        t = await gibs.tile(layer, `${year}-${String(m + 1).padStart(2, '0')}-01`, SEASON_ZOOM, r, col);
+        if (t) break;
+      }
+      tiles.set(`${r},${col}`, t);
+    }
+    out.push((p) => {
+      const lon = p.lon - 360 * Math.round(p.lon / 360), x = (lon + 180) / d, y = (90 - p.lat) / d;
+      const t = tiles.get(`${Math.floor(y / 512)},${Math.floor(x / 512)}`);
+      return t ? t[(Math.floor(y) % 512) * 512 + (Math.floor(x) % 512)] : NaN;
+    });
+  }
+  return out;
+}
+
 /** Making the ground from the classes at places: the picture, the climate, and what happened. */
-export function groundFrom(c: PlaneCell, classAt: ClassAt | null, koppenAt: ClassAt, ms0: number, warnings: string[] = []): GroundData {
+export function groundFrom(c: PlaneCell, classAt: ClassAt | null, koppenAt: ClassAt, ms0: number, warnings: string[] = [], seasons?: { ndvi: ValueAt[]; snow: ValueAt[] }): GroundData {
   const climate = groundClimate(c, koppenAt);
   const sh = groundShares(c, classAt ?? (() => 0), koppenAt);
   const { common, ...grid } = climate;
@@ -244,6 +317,7 @@ export function groundFrom(c: PlaneCell, classAt: ClassAt | null, koppenAt: Clas
     v: GROUND_VERSION, cell: cellId(c), size: sh.size, apron: APRON,
     png: encodePngRgba({ width: sh.size, height: sh.size, rgba: sh.rgba }).toString('base64'),
     koppen: common, climate: grid,
+    ...(seasons ? { season: groundSeasons(c, seasons.ndvi, seasons.snow) } : {}),
     report: { ms: Date.now() - ms0, source: classAt ? 'worldcover' : 'climate', natural: sh.natural, filled: sh.filled, guessed: sh.guessed, warnings },
   };
 }
@@ -265,8 +339,14 @@ export function cellGround(c: PlaneCell, cacheDir: string, fetcher: typeof fetch
       let classAt: ClassAt | null = null;
       const warnings: string[] = [];
       try { classAt = (await worldCoverRegion(box, cache, fetcher)).classAt; } catch (e) { warnings.push(`WorldCover could not be read (${e instanceof Error ? e.message : String(e)}): the ground is from the climate alone.`); }
-      const g = groundFrom(c, classAt, koppenAt, t0, warnings);
-      if (classAt) cache.write(rel, JSON.stringify(g));
+      // The seasons: NASA's monthly greenness and snow (kept in the cache; a cell without them is green all year)
+      let seasons: { ndvi: ValueAt[]; snow: ValueAt[] } | undefined;
+      try {
+        const gibs = new Gibs(cache, fetcher);
+        seasons = { ndvi: await monthlyLookups(gibs, NDVI, box), snow: await monthlyLookups(gibs, SNOW, box) };
+      } catch (e) { warnings.push(`The seasons could not be read (${e instanceof Error ? e.message : String(e)}).`); }
+      const g = groundFrom(c, classAt, koppenAt, t0, warnings, seasons);
+      if (classAt && seasons) cache.write(rel, JSON.stringify(g));
       return g;
     })().finally(() => making.delete(rel));
     making.set(rel, p);

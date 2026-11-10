@@ -22,3 +22,12 @@ export function serveGround(req: http.IncomingMessage, res: http.ServerResponse,
     })
     .catch((e: unknown) => { console.warn(`No ground for ${id}: ${e instanceof Error ? e.message : String(e)}`); res.statusCode = 503; res.end('{}'); });
 }
+
+/**
+ * Which month the ground shows (docs/LAND_COLOUR.md), from the server's SEASON setting: 'auto' (the default) the real month, or 'summer' or
+ * 'winter' the middle of that season wherever it is. Browsers are told on GET /api/world, with this month, so all of them show the same.
+ */
+export function seasonNow(env = process.env.SEASON, now = new Date()): { season: 'auto' | 'summer' | 'winter'; month: number } {
+  const season = env === 'summer' || env === 'winter' ? env : 'auto';
+  return { season, month: now.getUTCMonth() };
+}

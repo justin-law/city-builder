@@ -217,3 +217,49 @@ describe('ground: the whole Earth', () => {
     expect(m.get((9 << 16) | (9 << 8) | 9)).toBe(3);
   });
 });
+
+describe('ground: seasons', () => {
+  it('picks the month a place shows', async () => {
+    const { monthFor } = await import('../src/world/groundMap');
+    expect(monthFor('auto', 10, 60)).toBe(10);
+    expect(monthFor('auto', 10, -30)).toBe(10);
+    expect(monthFor('winter', 6, 60)).toBe(0);
+    expect(monthFor('winter', 6, -34)).toBe(6); // (winter in the south is July)
+    expect(monthFor('summer', 0, 40)).toBe(6);
+    expect(monthFor('summer', 0, -34)).toBe(0);
+  });
+  it('browns the grass, turns temperate woods in October (April in the south), and passes the snow on', async () => {
+    const { seasonal } = await import('../src/world/groundMap');
+    const cfb = climateOf(15), dfc = climateOf(27), af = climateOf(1);
+    expect(seasonal(cfb, 0, 0, 6, 50).dryness).toBeCloseTo(cfb.dryness);
+    expect(seasonal(cfb, 1, 0, 0, 50).dryness).toBeGreaterThan(0.6);
+    expect(seasonal(cfb, 0, 0, 9, 50).autumn).toBeGreaterThan(0.8);
+    expect(seasonal(cfb, 0, 0, 9, -40).autumn).toBe(0);
+    expect(seasonal(cfb, 0, 0, 3, -40).autumn).toBeGreaterThan(0.8);
+    expect(seasonal(cfb, 0, 0, 6, 50).autumn).toBe(0);
+    expect(seasonal(af, 0, 0, 9, 5).autumn).toBe(0); // (the tropics don't turn)
+    expect(seasonal(dfc, 0, 0, 9, 62).autumn).toBeLessThan(0.3); // (nor boreal conifers, much)
+    expect(seasonal(cfb, 0, 0.7, 0, 50).snow).toBe(0.7);
+  });
+  it('lays snow over grass and bare ground, less through trees', async () => {
+    const { addSnow } = await import('../src/world/groundMap');
+    const shares = Uint8Array.from([100, 100, 55, 0, 0, 0, 255, 0]), snow = new Float32Array(4).fill(1);
+    addSnow(shares, 2, snow, 2);
+    expect(Array.from(shares.subarray(0, 3))).toEqual([0, 0, 30]);
+    expect(shares[3]).toBeGreaterThanOrEqual(224);
+    expect(shares[6]).toBe(140);
+  });
+  it('works out a cell\'s months from NASA\'s greenness and snow', async () => {
+    const { groundSeasons } = await import('../server/terrain/cover');
+    const nyc = cellOf({ lat: 40.7, lon: -73.97 });
+    // Green in summer (0.8 in July), half that in January, and snow in January only.
+    const ndvi = Array.from({ length: 12 }, (_, m) => () => 0.4 + 0.4 * Math.sin((Math.PI * m) / 12 + 0.1) ** 2);
+    const snow = Array.from({ length: 12 }, (_, m) => () => (m === 0 ? 60 : NaN));
+    const s = groundSeasons(nyc, ndvi, snow);
+    expect(s.brown).toHaveLength(12);
+    expect(s.brown[6][0]).toBeLessThan(0.05);
+    expect(s.brown[0][0]).toBeGreaterThan(0.4);
+    expect(s.snow[0][0]).toBe(0.6);
+    expect(s.snow[6][0]).toBe(0);
+  });
+});

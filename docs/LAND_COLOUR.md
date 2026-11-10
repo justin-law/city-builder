@@ -108,3 +108,28 @@ Earth Science Data and Information System (ESDIS)." (NASA NEO, which the plan na
   fallback if the ground can't be loaded.
 
 To bake again (new year of land cover, new palette sums don't need it): `node --import tsx scripts/bake-ground-globe.mts [--year 2024]`.
+
+## Seasons and snow
+
+| What | Where | Licence |
+|---|---|---|
+| Greenness: MODIS Terra monthly NDVI (MOD13C2) | NASA GIBS `MODIS_Terra_L3_NDVI_Monthly`, colour map `MODIS_L3_NDVI` | NASA open data, no login; GIBS acknowledgement above |
+| Snow: MODIS Terra monthly average snow cover (MOD10CM) | NASA GIBS `MODIS_Terra_L3_Snow_Cover_Monthly_Average_Pct`, colour map `MODIS_NDSI_Snow_Cover` | as above |
+
+- **On the server** (`groundSeasons` and `monthlyLookups` in `server/terrain/cover.ts`): for each of a cell's 8 x 8 climate squares and each
+  month of 2024 (a month GIBS lacks is taken from 2023), from 4 x 4 samples at GIBS zoom 3 (0.07 degree, about 8 km): `brown`, how far the
+  plants are below their greenest month (as a share of it), and `snow`, the share of the ground under snow. They go out with the ground as
+  `season` (`GROUND_VERSION` 4). Tiles are kept in the cache under `gibs/<layer>/<month>/`; 24 to 48 tiles the first time in a region,
+  which takes 5 to 7 s, and none after (a tile is 36 degrees across, so a whole region shares them).
+- **The setting**: `SEASON` on the server, `auto` (the default: the real month), `summer` or `winter` (the middle of it wherever it is, so
+  July in the north and January in the south for summer). `GET /api/world` says which, with the server's month, so every browser shows the
+  same. `?season=winter`, `?season=summer` or `?season=1` .. `12` on the address overrides it for a look.
+- **In the browser** (`monthFor`, `seasonal`, `addSnow` in `src/world/groundMap.ts`): the grass's dryness goes up with `brown` (green to
+  straw in a dry season or a winter), temperate and continental woods turn to an autumn colour in October and a little either side (April in
+  the south; not boreal conifers, the tropics or dry scrub), and snow moves the shares of grass and bare ground to snow, and less than half
+  as much of the trees'. The shader breaks snow into drifts with the existing noise and keeps it thinner under trees. All of it is worked out
+  when the window's textures are put together, so it costs the shader nothing.
+- **For roofs and trees later**: `Ground.snowAt(p)` gives the snow share at a point of the window this month (not used yet).
+
+Not done: snow on the globe and on the whole-Earth map, so from 20 km out the snow fades as the map gives way to the globe's colours; and
+extra snow with the game's own hill height (the ground plane's shader doesn't know the hills).
