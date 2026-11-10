@@ -51,8 +51,13 @@ export interface Game {
   booted(): boolean;
   /** Apply a change to the world without demolition effects (the city appearing on arrival). */
   quietly(apply: () => void): void;
-  /** These buildings only came into view, or left it, with the next change: no scaffolding or dust for them. */
-  streamed(arrived: Set<number>, left: Set<number>): void;
+  /**
+   * These buildings only came into view, or left it, with the next change: no scaffolding or dust for them. `only`: that is
+   * all the next change is (no roads, nothing built or knocked down), so what is drawn round the view need only take them in.
+   */
+  streamed(arrived: Set<number>, left: Set<number>, only?: boolean): void;
+  /** Is a view showing that is drawn from the living conditions (the air, the noise, what a home here would get)? */
+  wantsLiving?(): boolean;
   /** Is the player looking at something else (the globe), so that the city need not be sent? */
   away?(): boolean;
   /** Where the camera comes down, on the plane (world/plane.ts); and the connection to the plane, once there is one. */
@@ -150,6 +155,19 @@ export async function joinRegion(g: Game): Promise<void> {
     if (shownHeads?.length !== j.heads.length || shownHeads.some((h, k) => h !== j.heads[k])) signals.setHeads(Float32Array.from(j.heads));
     shownHeads = j.heads;
   };
+  /**
+   * The living conditions looked at again, after the buildings or the loud roads have changed: on the plane a survey looks at the
+   * whole map (on a phone, most of a second), so it waits until the buildings stop coming, comes at most every 10 s, and only
+   * while a view drawn from it is showing. Online nothing else shows it (the server keeps the books), and turning such a view on
+   * surveys at once (see main.ts setMapView).
+   */
+  let surveyedAt = -Infinity;
+  const surveySoon = () => {
+    clearTimeout(surveyTimer);
+    if (g.wantsLiving && !g.wantsLiving()) return;
+    const wait = Math.max(3000, surveyedAt + 10_000 - performance.now());
+    surveyTimer = window.setTimeout(() => { surveyedAt = performance.now(); world.living.survey(new Map()); }, wait);
+  };
   /** What the living conditions are worked out from, on the map's roads: highways, ramps and stroads are loud (see Living.survey). */
   const loud = (s: { type: string } | undefined) => !!s && (s.type === 'highway' || s.type === 'ramp' || s.type === 'stroad');
   document.body.classList.add('online');
@@ -172,11 +190,15 @@ export async function joinRegion(g: Game): Promise<void> {
         conn.close();
         document.body.innerHTML = `<div style="position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:#e9eef2;font:16px/1.5 system-ui,sans-serif;color:#2f3a4c;padding:24px"><div style="max-width:420px;background:#fbf8f1;border-radius:16px;padding:22px 24px"><h2 style="margin:0 0 8px">Banned from the shared world</h2><p style="margin:0 0 12px">${m.why.replace(/[<>&]/g, '')}</p><p style="margin:0"><a href="/advanced">Advanced mode</a> (single player, on your own map) is still yours to play.</p></div></div>`;
       } else if (m.type === 'world') {
-        if (m.arrived || m.left) g.streamed(new Set(m.arrived ?? []), new Set(m.left ?? []));
+        // (nothing but buildings coming into view or leaving it, as the view moves: see Game.streamed)
+        const roadsToo = !!m.full || !!m.net || !!m.plots || !!m.razed?.length || !!m.netDelta?.some((d) => d.nodes.length || d.segs.length || d.nodesGone.length || d.segsGone.length);
+        const only = (arrived: Set<number>, left: Set<number>) => !roadsToo && m.add.length + m.remove.length > 0 && m.add.every((b) => arrived.has(b.id)) && m.remove.every((r) => left.has(r));
+        if (m.arrived || m.left) { const a = new Set(m.arrived ?? []), l = new Set(m.left ?? []); g.streamed(a, l, only(a, l)); }
         if (m.top !== undefined) {
           // Built since the last message: anything newer than the world's newest building then. The rest only came into view.
           const razed = new Set(m.razed ?? []);
-          g.streamed(new Set(m.add.filter((b) => b.id <= top).map((b) => b.id)), new Set(m.remove.filter((r) => !razed.has(r))));
+          const a = new Set(m.add.filter((b) => b.id <= top).map((b) => b.id)), l = new Set(m.remove.filter((r) => !razed.has(r)));
+          g.streamed(a, l, only(a, l));
           top = m.top;
         }
         let roadsLoud = false;
@@ -207,7 +229,7 @@ export async function joinRegion(g: Game): Promise<void> {
         // (an ordinary road going in changes none of what it looks at: buildings, and the loud roads)
         if (m.full || m.net || m.add.length || m.remove.length || m.plots || roadsLoud) {
           if (!g.home) world.living.survey(new Map());
-          else { clearTimeout(surveyTimer); surveyTimer = window.setTimeout(() => world.living.survey(new Map()), 3000); }
+          else surveySoon();
         }
         if (m.junctions) {
           showJunctions(m.junctions);

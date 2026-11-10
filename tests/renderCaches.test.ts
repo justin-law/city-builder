@@ -63,6 +63,23 @@ describe('scenery kept up to date edit by edit', () => {
     expect(same(g.update(w.buildings.values()), pavedFromScratch(w.buildings.values()))).toBe(true);
   });
 
+  it('the paving a little at a time (as buildings stream in online) comes out the same as all at once', () => {
+    const w = new World();
+    buildRegion(w);
+    const g = new UrbanGround();
+    let calls = 0;
+    do { g.update(w.buildings.values(), 0); calls++; } while (!g.done && calls < 10_000);
+    expect(calls).toBeGreaterThan(3);
+    expect(same(g.cells, pavedFromScratch(w.buildings.values()))).toBe(true);
+    // ...and buildings leaving partway through one of those runs still go.
+    const gone = [...w.buildings.values()].filter((b, k) => k % 4 === 0);
+    for (const b of gone) w.buildings.delete(b.id);
+    for (const b of gone.slice(0, 50)) w.buildings.set(b.id + 1e6, { ...b, id: b.id + 1e6, ox: b.ox + 3 });
+    calls = 0;
+    do { g.update(w.buildings.values(), 0); calls++; } while (!g.done && calls < 10_000);
+    expect(same(g.cells, pavedFromScratch(w.buildings.values()))).toBe(true);
+  });
+
   it("a shadow twin's bounds hold the shadow, wherever the sun is", () => {
     const shadows = new THREE.Group();
     const layer = new ChunkLayer([{ material: new THREE.MeshBasicMaterial(), shadow: { group: shadows, make: (m) => new THREE.Mesh(m.geometry) } }]);

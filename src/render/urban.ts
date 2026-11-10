@@ -43,16 +43,25 @@ export class UrbanGround {
   readonly cells = new Set<number>();
   /** Goes up whenever `cells` changes. */
   version = 0;
+  /** False after an update that ran out of time (see `update`): call it again for the rest. */
+  done = true;
+  /** The cells the stamps changed since they were last looked at. */
+  private dirty = new Set<number>();
 
   /** Start again (the ground has been renumbered: world/plane.ts). */
   reset(): void {
-    this.count.clear(); this.big.clear(); this.yard.clear(); this.stamps.clear(); this.cells.clear();
+    this.count.clear(); this.big.clear(); this.yard.clear(); this.stamps.clear(); this.cells.clear(); this.dirty.clear();
     this.terrain = -1;
     this.version++;
   }
 
-  update(buildings: Iterable<Building>): Set<number> {
-    const r = Math.ceil(REACH / URBAN_CELL), dirty = new Set<number>();
+  /**
+   * `budgetMs`: stamp new buildings for about so long, and leave the rest for the next call (`done` says whether there is
+   * any): a zoom-out online brings thousands at once, most of a second's stamping on a phone. The cells are right for what
+   * has been stamped so far.
+   */
+  update(buildings: Iterable<Building>, budgetMs = Infinity): Set<number> {
+    const r = Math.ceil(REACH / URBAN_CELL), dirty = this.dirty, t0 = performance.now();
     const add = (m: Map<number, number>, k: number, v: number) => { const n = (m.get(k) ?? 0) + v; if (Math.abs(n) < 1e-9) m.delete(k); else m.set(k, n); dirty.add(k); };
     const apply = (s: Stamp, sign: number) => {
       if (s.weight) for (let dj = -r; dj <= r; dj++) for (let di = -r; di <= r; di++) {
@@ -64,16 +73,20 @@ export class UrbanGround {
       if (s.yard) for (let j = s.yard[2]; j <= s.yard[3]; j++) for (let i = s.yard[0]; i <= s.yard[1]; i++) add(this.yard, key(i, j), sign);
     };
     const seen = new Set<number>();
+    let stamped = 0, done = true;
     for (const b of buildings) {
       seen.add(b.id);
       const sig = `${b.kind}:${b.ox}:${b.oy}:${b.vx}:${b.vy}:${b.w}:${b.d}`, old = this.stamps.get(b.id);
       if (old?.sig === sig) continue;
+      if (++stamped % 32 === 0 && performance.now() - t0 > budgetMs) { done = false; break; }
       if (old) apply(old, -1);
       const s = stampOf(b, sig);
       this.stamps.set(b.id, s);
       apply(s, 1);
     }
-    for (const [id, s] of this.stamps) if (!seen.has(id)) { apply(s, -1); this.stamps.delete(id); }
+    // (only once every building has been looked at is one not seen known to be gone)
+    if (done) for (const [id, s] of this.stamps) if (!seen.has(id)) { apply(s, -1); this.stamps.delete(id); }
+    this.done = done;
     // (the shoreline moved: every cell is looked at again)
     const look = terrainVersion !== this.terrain ? new Set([...this.cells, ...this.count.keys()]) : dirty;
     this.terrain = terrainVersion;
@@ -84,6 +97,7 @@ export class UrbanGround {
       if (paved) this.cells.add(k); else this.cells.delete(k);
       changed = true;
     }
+    dirty.clear();
     if (changed) this.version++;
     return this.cells;
   }

@@ -592,6 +592,23 @@ let prevNet: NetSnapshot | null = null;
 /** Play demolition effects for whatever disappeared since the last change (not for loads or new games). */
 /** Online: buildings that only came into view or left it with this change (see Game.streamed): not built, not knocked down. */
 let streamedIn = new Set<number>(), streamedOut = new Set<number>();
+/**
+ * The next change only brings buildings into view or takes them out of it (online, as the view moves: Game.streamed). Then only
+ * the chunks of buildings keep up at once; the ground, the trees, the people and the rest follow a step a frame once the camera
+ * has stopped (afterStream), not the whole city again with every message (zoomed out, most of a second each on a phone).
+ */
+let streamOnly = false, afterStream: (() => void)[] = [];
+const streamSteps = (): (() => void)[] => [
+  // (the paving a few milliseconds a frame, then drawn once)
+  function paveSome() { urbanCells = urbanGround.update(world.buildings.values(), 6); if (!urbanGround.done) afterStream.unshift(paveSome); },
+  () => { if (urbanAt !== urbanGround.version) { urbanAt = urbanGround.version; urban.geometry.dispose(); urban.geometry = buildUrbanGround(urbanCells); } },
+  () => { trees.update(world.net, world.buildings, `${buildingsKey()}:${urbanGround.version}`, urbanCells, bareGround()); },
+  () => { murk.update(world.buildings.values()); },
+  () => { freight.update(world.buildings.values(), world.routes); },
+  dressScenery,
+  // (from here on an ordinary change need do nothing about these buildings)
+  () => { drawnLots = buildingsKey(); overlayStale = true; drawTraffic(); minimap.invalidate(); },
+];
 function demolish(snap: NetSnapshot): void {
   const left = [...prevBuildings.values()].filter((b) => !world.buildings.has(b.id)), gone = left.filter((b) => !streamedOut.has(b.id));
   constructions.cancel(left.map((b) => b.id));
@@ -657,8 +674,9 @@ const roadSteps = (): (() => void)[] => [
   drawTransit,
 ];
 function followRoads(): void {
-  if (sceneryDue) afterRoads = []; // (the scenery is being made again anyway, once the camera stops)
-  const step = afterRoads.shift();
+  if (sceneryDue) afterRoads = afterStream = []; // (the scenery is being made again anyway, once the camera stops)
+  // (what buildings coming into view left to do: once the camera has stopped, so as not to hold up a pan)
+  const step = afterRoads.shift() ?? (panning(1000) ? undefined : afterStream.shift());
   if (!step) return;
   step();
   view.invalidate();
@@ -674,6 +692,23 @@ function disposeTree(o: THREE.Object3D, materials = true): void {
 }
 
 world.onChange = () => {
+  // (buildings only coming into view or leaving it: see streamOnly)
+  if (streamOnly && !shiftOnly) {
+    streamOnly = false;
+    for (const id of streamedOut) prevBuildings.delete(id);
+    for (const id of streamedIn) { const b = world.buildings.get(id); if (b) prevBuildings.set(id, b); }
+    streamedIn = new Set(); streamedOut = new Set();
+    const t0 = performance.now();
+    rebuilt.lots = lots.update(buildingParts(world.buildings.values(), constructions.building));
+    rebuildZones();
+    if (drawnRoutes.slice(drawnRoutes.indexOf('[')) !== JSON.stringify(world.routes)) drawTransit();
+    if (!sceneryDue) afterStream = streamSteps();
+    rebuilt.ms = performance.now() - t0;
+    view.invalidate();
+    return;
+  }
+  streamOnly = false;
+  afterStream = [];
   // Rebuild static meshes right away; send the world to the worker (debounced while drawing).
   const snap = world.net.snapshot();
   // (the window has only moved on, or has lately and the camera is still going: only what is built round the view keeps up)
@@ -768,7 +803,7 @@ const home = (o: THREE.Object3D) => { o.position.x = 0; o.position.z = 0; o.upda
 /** The next world change is only the window moving on; the scenery round the view has fallen behind; and what is left to do of catching it up. */
 let shiftOnly = false, sceneryDue = false, settling: (() => void)[] = [];
 /** When the camera last moved, and where it was. */
-let panAt = 0, panWas = { x: 0, y: 0 };
+let panAt = 0, panWas = { x: 0, y: 0, zoom: 0 };
 /** On the plane, while the camera is moving (and a moment after), only what is built round the view keeps up. */
 const panning = (ms = 700) => !!plane && performance.now() - panAt < ms;
 const treesCarried = () => trees.group.position.x !== 0 || trees.group.position.z !== 0;
@@ -793,14 +828,8 @@ function boats(): void {
 function settleSteps(): (() => void)[] {
   return [
     () => { pressAll(); home(hillMesh.group); hillMesh.reset(); },
-    () => {
-      urbanGround.reset();
-      urbanCells = urbanGround.update(world.buildings.values());
-      urbanAt = urbanGround.version;
-      urban.geometry.dispose();
-      urban.geometry = buildUrbanGround(urbanCells);
-      home(urban);
-    },
+    // (the paving afresh, a few milliseconds a frame: over the whole map it was most of a second on a phone; then drawn once)
+    () => { urbanGround.reset(); settling.unshift(pave); },
     () => {
       if (uturns) { view.scene.remove(uturns); uturns.geometry.dispose(); }
       uturns = buildUturns(world.net.snapshot(), uturnMat);
@@ -829,6 +858,15 @@ function settleSteps(): (() => void)[] {
 }
 /** The paved cells as last worked out. */
 let urbanCells = new Set<number>();
+/** A step of settleScenery's: some of the paving, and the next step the same until it is all done, then it is drawn. */
+function pave(): void {
+  urbanCells = urbanGround.update(world.buildings.values(), 6);
+  if (!urbanGround.done) { settling.unshift(pave); return; }
+  urbanAt = urbanGround.version;
+  urban.geometry.dispose();
+  urban.geometry = buildUrbanGround(urbanCells);
+  home(urban);
+}
 
 /** The traffic view's ribbons are only built while that view is on. */
 function drawTraffic(): void {
@@ -1135,7 +1173,8 @@ if (mode === 'online') {
       if (mapView === 'parking') drawParking();
     },
     quietly: (apply) => { restoring = true; apply(); restoring = false; }, // no demolition dust for the city appearing
-    streamed: (arrived, left) => { streamedIn = arrived; streamedOut = left; },
+    streamed: (arrived, left, only) => { streamedIn = arrived; streamedOut = left; streamOnly = !!only; },
+    wantsLiving: () => isFieldView(mapView) || mapView === 'pollution' || mapView === 'pollutionBy' || mapView === 'ground' || mapView === 'noise',
     away: () => booted && !!globe?.covering,
   });
 }
@@ -1433,7 +1472,8 @@ function frame(now: number) {
   }
   if (plane) {
     const at = view.target;
-    if (at.x !== panWas.x || at.y !== panWas.y) { panWas = { x: at.x, y: at.y }; panAt = performance.now(); }
+    // (zooming counts as moving: zoomed out, a view brings thousands of buildings, and the rest can wait until it stops)
+    if (at.x !== panWas.x || at.y !== panWas.y || view.zoom !== panWas.zoom) { panWas = { x: at.x, y: at.y, zoom: view.zoom }; panAt = performance.now(); }
     if (pumpCoarse(3)) { minimap.invalidate(); view.invalidate(); }
     settleScenery();
   }
