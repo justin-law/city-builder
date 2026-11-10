@@ -93,7 +93,7 @@ export function writeReport(dir: string): string {
   if (hold) {
     const cpuCsv = fs.readFileSync(path.join(dir, 'hold', fs.readdirSync(path.join(dir, 'hold')).find((d) => d.startsWith('step-'))!, 'cpu.csv'), 'utf8').trim().split('\n').slice(1).map((l) => l.split(','));
     const perMin = cpuCsv.filter((_, i) => i % 30 === 0).map((c) => `${c[0].slice(11, 16)} ${c[2]} MB`);
-    md.push(`## Hold: ${hold.players} players for ${Math.round(hold.seconds / 60)} min`, '', table([hold]), '', `- RSS ${hold.rssMb.start} MB at the start, ${hold.rssMb.end} MB at the end (medians of the first and last thirds): ${hold.rssMb.climbing ? '**still climbing**' : 'level'}. Each minute: ${perMin.join(', ')}.`, '');
+    md.push(`## Hold: ${hold.players} players for ${Math.round(hold.seconds / 60)} min`, '', table([hold]), '', `- RSS ${hold.rssMb.start} MB at the start, ${hold.rssMb.end} MB at the end (medians of the first and last thirds): ${hold.rssMb.climbing ? '**still climbing**' : 'level'}. Each minute: ${perMin.join(', ')}.`, ...Object.entries(hold.perShard ?? {}).map(([id, s]: [string, any]) => `- ${id}: road pieces ${s.roads?.start ?? '?'} -> ${s.roads?.end ?? '?'} (each piece kept costs a city about 20-25 KB), buildings ${s.buildings}.`), ''); // eslint-disable-line @typescript-eslint/no-explicit-any
   }
   const cmpPart = parts.find((p) => p.startsWith('compare-'));
   if (cmpPart) {

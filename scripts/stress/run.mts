@@ -112,7 +112,7 @@ function pcSampler(out: number[]): () => void {
   ps.stdout!.on('data', (d: Buffer) => { for (const l of String(d).split(/\r?\n/)) { const v = Number(l.trim()); if (l.trim() && Number.isFinite(v)) out.push(v); } });
   return () => ps.kill();
 }
-interface HealthRow { t: number; shard: string; state: string; players: number; tickMs: number; tickMaxMs: number; sendMs: number; stepMs: number; syncMs: number; syncs: number; heapMb: number; memoryMb: number; vehicles: number; buildings: number; sentBytes: number }
+interface HealthRow { t: number; shard: string; state: string; players: number; tickMs: number; tickMaxMs: number; sendMs: number; stepMs: number; syncMs: number; syncs: number; heapMb: number; memoryMb: number; vehicles: number; buildings: number; roads: number; sentBytes: number }
 async function healthOnce(): Promise<{ rows: HealthRow[]; front: Record<string, unknown> | null }> {
   const t = Date.now();
   try {
@@ -120,7 +120,7 @@ async function healthOnce(): Promise<{ rows: HealthRow[]; front: Record<string, 
     const rows: HealthRow[] = [];
     await Promise.all(front.shards.filter((s) => s.state === 'ready').map(async (s) => {
       const h = (await (await fetch(`${API}/health?shard=${encodeURIComponent(s.id)}`)).json()) as Record<string, number>;
-      rows.push({ t, shard: s.id, state: s.state, players: s.players, tickMs: h.tickMs, tickMaxMs: h.tickMaxMs, sendMs: h.sendMs, stepMs: +Number(h.stepMs).toFixed(2), syncMs: h.syncMs, syncs: h.syncs, heapMb: h.heapMb, memoryMb: h.memoryMb, vehicles: h.vehicles, buildings: h.buildings, sentBytes: h.sentBytes });
+      rows.push({ t, shard: s.id, state: s.state, players: s.players, tickMs: h.tickMs, tickMaxMs: h.tickMaxMs, sendMs: h.sendMs, stepMs: +Number(h.stepMs).toFixed(2), syncMs: h.syncMs, syncs: h.syncs, heapMb: h.heapMb, memoryMb: h.memoryMb, vehicles: h.vehicles, buildings: h.buildings, roads: h.roads, sentBytes: h.sentBytes });
     }));
     return { rows, front };
   } catch { return { rows: [], front: null }; }
@@ -181,8 +181,8 @@ async function step(players: number, k: number): Promise<Record<string, unknown>
   for (const w of workers) if (w.exitCode === null) w.kill();
 
   // Write it down.
-  const header = 'time,shard,players,tickMs,tickMaxMs,sendMs,stepMs,syncMs,syncs,heapMb,memoryMb,vehicles,buildings,sentBytes';
-  fs.writeFileSync(path.join(dir, 'health.csv'), [header, ...health.map((h) => [new Date(h.t).toISOString(), h.shard, h.players, h.tickMs, h.tickMaxMs, h.sendMs, h.stepMs, h.syncMs, h.syncs, h.heapMb, h.memoryMb, h.vehicles, h.buildings, h.sentBytes].join(','))].join('\n') + '\n');
+  const header = 'time,shard,players,tickMs,tickMaxMs,sendMs,stepMs,syncMs,syncs,heapMb,memoryMb,vehicles,buildings,roads,sentBytes';
+  fs.writeFileSync(path.join(dir, 'health.csv'), [header, ...health.map((h) => [new Date(h.t).toISOString(), h.shard, h.players, h.tickMs, h.tickMaxMs, h.sendMs, h.stepMs, h.syncMs, h.syncs, h.heapMb, h.memoryMb, h.vehicles, h.buildings, h.roads, h.sentBytes].join(','))].join('\n') + '\n');
   fs.writeFileSync(path.join(dir, 'cpu.csv'), ['time,serverCpuPctOfOneCore,serverRssMb', ...cpu.map((c) => `${new Date(c.t).toISOString()},${c.cpuPct},${c.rssMb}`)].join('\n') + '\n');
   const bots = reports.flatMap((r) => r.bots);
   fs.writeFileSync(path.join(dir, 'bots.json'), JSON.stringify(reports, null, 1));
@@ -201,7 +201,7 @@ async function step(players: number, k: number): Promise<Record<string, unknown>
   const shards = [...new Set(health.map((h) => h.shard))];
   const perShard = Object.fromEntries(shards.map((s) => {
     const hs = health.filter((h) => h.shard === s);
-    return [s, { players: stats(hs.map((h) => h.players)).max, tickMs: stats(hs.map((h) => h.tickMs)), tickMaxMs: stats(hs.map((h) => h.tickMaxMs)), sendMs: stats(hs.map((h) => h.sendMs)), stepMs: stats(hs.map((h) => h.stepMs)), syncMs: stats(hs.map((h) => h.syncMs)), syncs: (hs.at(-1)?.syncs ?? 0) - (hs[0]?.syncs ?? 0), heapMb: stats(hs.map((h) => h.heapMb)), vehicles: hs.at(-1)?.vehicles, buildings: hs.at(-1)?.buildings }];
+    return [s, { players: stats(hs.map((h) => h.players)).max, tickMs: stats(hs.map((h) => h.tickMs)), tickMaxMs: stats(hs.map((h) => h.tickMaxMs)), sendMs: stats(hs.map((h) => h.sendMs)), stepMs: stats(hs.map((h) => h.stepMs)), syncMs: stats(hs.map((h) => h.syncMs)), syncs: (hs.at(-1)?.syncs ?? 0) - (hs[0]?.syncs ?? 0), heapMb: stats(hs.map((h) => h.heapMb)), vehicles: hs.at(-1)?.vehicles, buildings: hs.at(-1)?.buildings, roads: { start: hs[0]?.roads, end: hs.at(-1)?.roads } }];
   }));
   const ticks = health.map((h) => h.tickMs), tickMaxes = health.map((h) => h.tickMaxMs), heaps = health.map((h) => h.heapMb);
   const rss = cpu.map((c) => c.rssMb), rssThird = Math.max(1, Math.floor(rss.length / 3));

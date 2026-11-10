@@ -221,7 +221,8 @@ class Bot {
   private connect(l: Link): void {
     if (l.ws || !l.shard) return;
     const ws = (l.ws = this.socket(`${WS}/?shard=${encodeURIComponent(l.shard)}`, (s) => this.fromCell(l, s), l));
-    ws.on('open', () => { l.open = true; ws.send(JSON.stringify({ type: 'hello', token: this.token, device: `stress${this.n}` })); this.sendView(l); });
+    // (packed: a world's buildings as the browser takes them, src/online/client.ts; a server from before ignores it)
+    ws.on('open', () => { l.open = true; ws.send(JSON.stringify({ type: 'hello', token: this.token, device: `stress${this.n}`, packed: true })); this.sendView(l); });
   }
   private sendView(l: Link): void {
     if (!l.ws || !l.open) return;
@@ -275,10 +276,12 @@ class Bot {
     if (full && this.joinWorldMs < 0) this.joinWorldMs = Date.now() - this.t0;
     const keep = this.role === 'zoner' || this.role === 'heavy';
     if (full && !keep) return; // (a whole world: megabytes nobody here needs)
-    const m = JSON.parse(s) as { full: boolean; add?: { id: number; ox: number; oy: number; vx: number; vy: number }[]; remove?: number[]; net?: { nodes: RNode[]; segs: RSeg[] }; netDelta?: { nodes: RNode[]; segs: RSeg[]; nodesGone: number[]; segsGone: number[] }[] };
+    const m = JSON.parse(s) as { full: boolean; add?: { id: number; ox: number; oy: number; vx: number; vy: number }[]; lots?: { id: number; f: number[] }[]; remove?: number[]; net?: { nodes: RNode[]; segs: RSeg[] }; netDelta?: { nodes: RNode[]; segs: RSeg[]; nodesGone: number[]; segsGone: number[] }[] };
     if (keep) {
       if (m.full) l.buildings.clear();
       for (const b of m.add ?? []) l.buildings.set(b.id, { x: b.ox + b.vx * 10, y: b.oy + b.vy * 10 });
+      // (packed, savePack.ts: f is [ox, oy, ux, uy, vx, vy, w, d], positions in centimetres)
+      for (const b of m.lots ?? []) l.buildings.set(b.id, { x: b.f[0] / 100 + b.f[4] * 10, y: b.f[1] / 100 + b.f[5] * 10 });
       for (const id of m.remove ?? []) l.buildings.delete(id);
       if (m.net) { l.nodes = new Map(m.net.nodes.map((n) => [n.id, n])); l.segs = new Map(m.net.segs.map((g) => [g.id, g])); }
     }
