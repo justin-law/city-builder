@@ -23,6 +23,7 @@ import { Pins } from './pins';
 import { Places } from './places';
 import { mapTowns, peopleByWorld, type MapTown } from '../src/world/placeBook';
 import type { PlaceReport } from '../src/world/places';
+import { leaderboard } from '../src/world/leaderboard';
 import { reconcileNote, type OwnerNote, type Reconciled } from '../src/world/reconcile';
 import { cell as planeCell, cellAt, cellId, cellNamed, cellOf, fromCell, toCell, unmerc, windowToPlane, type PlaneCell, type PlaneWindow } from '../src/world/plane';
 import { greatCircle, type LatLon } from '../src/world/geo';
@@ -854,6 +855,8 @@ export async function startFront(o: FrontOptions): Promise<Front> {
       else if (m.type === 'placesAsk') {
         const who = l, at = { lat: Number(m.lat), lon: Number(m.lon) };
         if (Number.isFinite(at.lat) && Number.isFinite(at.lon)) carryOn(freshen(at).catch(() => {}).then(() => raw(who.ws, { type: 'placesMap', towns: townsNear(at) })), 'The towns near a place');
+      } else if (m.type === 'leaderboardAsk') {
+        raw(ws, { type: 'leaderboard', ...leaderboard(pins.list(), places.book(pins.bookPins()), l.id) });
       } else if (m.type === 'placeAsk') {
         const who = l, p = pins.get(String(m.id));
         if (p) carryOn(freshen(p).catch(() => {}).then(() => { const card = placeCard(who, p.id); if (card) raw(who.ws, card); }), 'A place card');

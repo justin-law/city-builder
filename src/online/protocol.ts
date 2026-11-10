@@ -24,6 +24,7 @@ import type { Junctions, NetDelta } from './interest';
 import type { PlayerStat } from './playerStats';
 import type { PhotoCamera, PhotoMeta } from './photos';
 import type { Pin } from '../world/settlements';
+import type { Board } from '../world/leaderboard';
 
 /** Messages between a player's browser and the server (JSON, except car positions, which are binary). */
 export type ToServer =
@@ -71,6 +72,8 @@ export type ToServer =
   | { type: 'placeAsk'; id: string }
   /** The towns round here, for the Places map view: answered with `placesMap`. */
   | { type: 'placesAsk'; lat: number; lon: number }
+  /** The towns ranked by people and by size (world/leaderboard.ts): answered with `leaderboard`. */
+  | { type: 'leaderboardAsk' }
   /** Merging two towns: `id` is the smaller. Offer (`into`: the bigger, mine), or answer, take back or undo. */
   | { type: 'pinMerge'; act: 'offer' | 'accept' | 'decline' | 'withdraw' | 'undo'; id: string; into?: string };
 
@@ -188,6 +191,8 @@ export type FromServer =
   | PlaceInfoMessage
   /** On the world line: the towns round where was asked about. */
   | { type: 'placesMap'; towns: MapTown[] }
+  /** On the world line: the leaderboard, for this player. */
+  | ({ type: 'leaderboard' } & Board)
   /** On the world line: what a cell is, when asked and whenever that changes. */
   | CellInfo;
 

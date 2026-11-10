@@ -31,6 +31,7 @@ import { BRIDGES, type BridgeStyle } from '../net/bridges';
 import { sizeCaption } from './sizeMenu';
 import type { BuildingKind } from '../world/buildings';
 import { SideMenu } from './sideMenu';
+import { LeaderboardPage } from './leaderboardView';
 import { PlayerStatsPage } from './playerStatsView';
 import { builders } from './buildersView';
 import { StreetView } from './streetView';
@@ -202,6 +203,8 @@ export class SharedShell {
   /** The side menu (the ☰ in the search bar): player stats, and room for more (sideMenu.ts). */
   private side: SideMenu;
   private stats: PlayerStatsPage;
+  /** The towns ranked: in the side menu, and behind the trophy on the globe. */
+  private board: LeaderboardPage;
   /** The Photos layer and the camera button (photoLayer.ts). */
   readonly photos: PhotoLayer;
   /** The Player builds view's key on the map (buildersView.ts), and the timer that keeps its names fresh while it shows. */
@@ -230,6 +233,7 @@ export class SharedShell {
           <svg viewBox="0 0 24 24" class="line sw-glass"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m15.5 15.5 5 5"/></svg>
           <span class="sw-where" title="Where you are. Tap to search places and players."><b>Search places and players</b></span>
           <input type="search" placeholder="Search places, players, or x, y" aria-label="Search">
+          <button type="button" class="sw-trophy" title="Leaderboard: the biggest towns" aria-label="Leaderboard"><svg viewBox="0 0 24 24" class="line"><path d="M8 21h8M12 17v4M7 4h10v5a5 5 0 0 1-10 0z"/><path d="M7 6H4v1a3 3 0 0 0 3 3M17 6h3v1a3 3 0 0 1-3 3"/></svg></button>
           <button type="button" class="sw-clear" title="Clear the search, and what it showed on the map" aria-label="Clear the search"><svg viewBox="0 0 24 24" class="line"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
           <button type="button" class="sw-me" title="You">?</button>
         </form>
@@ -305,7 +309,8 @@ export class SharedShell {
       d.layers.pick('none');
       if (!this.layerPop.classList.contains('hidden')) this.drawLayers();
     });
-    this.side = new SideMenu(r, [this.stats, {
+    this.board = new LeaderboardPage(() => d.send({ type: 'leaderboardAsk' }), (id) => { this.side.close(); this.goToPin(id); });
+    this.side = new SideMenu(r, [this.board, this.stats, {
       id: 'builds', title: 'Player builds map', blurb: 'Colour the map by who built what: yours in blue',
       icon: '<svg viewBox="0 0 24 24" class="line"><path d="M9 4 3 6v14l6-2 6 2 6-2V4l-6 2z"/><path d="M9 4v14M15 6v14"/></svg>',
       toggle: { on: () => d.layers.now() === 'builders', set: (on) => d.layers.pick(on ? 'builders' : 'none') },
@@ -335,6 +340,8 @@ export class SharedShell {
       builders.changed();
     });
     $('.sw-burger').addEventListener('click', (e) => { e.stopPropagation(); if (this.side.isOpen) this.side.close(); else { this.closePanels(); this.side.open(); } });
+    // (on the globe, where the ☰ goes: the leaderboard alone, over the Earth)
+    $('.sw-trophy').addEventListener('click', (e) => { e.stopPropagation(); if (this.side.isOpen) this.side.close(); else { this.closePanels(); this.side.open('board'); } });
 
     // Drafting a blueprint: what the building tools make goes into it instead of to the server.
     const send = d.tools.remote;
@@ -438,7 +445,7 @@ export class SharedShell {
     this.input.addEventListener('input', () => { this.search(); this.searching(); });
     this.input.addEventListener('focus', () => { this.root.classList.add('searching'); this.search(); });
     this.input.addEventListener('blur', () => setTimeout(() => this.searching(), 150));
-    form.addEventListener('click', (e) => { if (!(e.target as HTMLElement).closest('.sw-me, .sw-clear, .sw-burger') && !this.root.classList.contains('searching')) { this.root.classList.add('searching'); this.input.focus(); } });
+    form.addEventListener('click', (e) => { if (!(e.target as HTMLElement).closest('.sw-me, .sw-clear, .sw-burger, .sw-trophy') && !this.root.classList.contains('searching')) { this.root.classList.add('searching'); this.input.focus(); } });
     $('.sw-clear').addEventListener('click', (e) => { e.stopPropagation(); this.clearSearch(); });
     $('.sw-now').addEventListener('click', () => {
       const h = this.activity?.hot;
@@ -608,6 +615,7 @@ export class SharedShell {
     if (m.type === 'pins') { this.names?.update(m); return true; }
     if (m.type === 'pinAsk') { this.askName(m); return true; }
     if (m.type === 'placeInfo') { if (this.placeOpen?.id === m.id) this.showPlace(m); return true; }
+    if (m.type === 'leaderboard') { this.board.update(m); return true; }
     if (m.type === 'placesMap') { if (placesLayer.on) placesLayer.show(m.towns); return true; }
     if (m.type === 'where') {
       const el = this.root.querySelector<HTMLElement>('.sw-where')!;
