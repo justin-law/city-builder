@@ -36,6 +36,8 @@ class Browser {
   buildings = new Map<number, string>();
   net: NetSnapshot = { nodes: [], segs: [] };
   routes = '';
+  /** The ground as shaped, and what is planted: each stamp as text, in order. */
+  stamps: Record<'terrain' | 'hills' | 'foliage', string[]> = { terrain: [], hills: [], foliage: [] };
   resyncs = 0;
   wantOrder = false;
   results: { ok: boolean; text: string }[] = [];
@@ -47,6 +49,10 @@ class Browser {
       if (binary) return;
       const m = JSON.parse(String(data)) as FromServer;
       if (m.type === 'result') { this.results.push(m); this.waiting?.(m); this.waiting = null; }
+      if (m.type === 'terrain' || m.type === 'hills' || m.type === 'foliage') {
+        if (m.all) this.stamps[m.type] = m.all.map((x) => JSON.stringify(x));
+        for (const x of m.add ?? []) this.stamps[m.type].push(JSON.stringify(x));
+      }
       if (m.type !== 'world') return;
       if (m.full) this.buildings.clear();
       if (m.net) { this.net = m.net; if (this.wantOrder) { this.wantOrder = false; console.log(`  server's last pieces:  ${m.net.segs.slice(-12).map((g) => g.id).join(',')} (${m.net.segs.length})`); } }
@@ -77,6 +83,7 @@ class Browser {
   }
 }
 
+let browsers: Browser[] = [];
 // ---------------------------------------------------------------- edits made at random
 /** Where roads have been drawn, to aim later edits at. */
 const drawn: { x: number; y: number }[] = [];
@@ -100,18 +107,37 @@ function road(): Extract<Command, { t: 'road' }> {
   }) : undefined;
   return { t: 'road', c, type, level: rnd() < 0.1 ? pick([-1, 1, 2]) : 0, bridge: 'auto', ...(then ? { then } : {}), ...(type === 'highway' && rnd() < 0.5 ? { ramps: pick(['ramps', 'bridge'] as const) } : {}), ...(rnd() < 0.1 ? { single: true } : {}) };
 }
+/** A junction of three roads or more in the patch, as the first browser has the roads (or anywhere near a road). */
+function junction(): { x: number; y: number } {
+  const net = browsers[0].net, n = new Map<number, number>();
+  for (const s of net.segs) for (const k of [s.a, s.b]) n.set(k, (n.get(k) ?? 0) + 1);
+  const at3 = net.nodes.filter((o) => (n.get(o.id) ?? 0) >= 3 && o.x > BOX.x0 && o.x < BOX.x1 && o.y > BOX.y0 && o.y < BOX.y1);
+  return at3.length ? pick(at3) : near();
+}
+/** The middle of a building in the patch, as the first browser has them (or anywhere near a road). */
+function lot(): { x: number; y: number } {
+  const all = [...browsers[0].buildings.values()].map((t) => JSON.parse(t) as Building).filter((b) => b.ox > BOX.x0 && b.ox < BOX.x1 && b.oy > BOX.y0 && b.oy < BOX.y1);
+  if (!all.length) return near();
+  const b = pick(all);
+  return { x: b.ox + b.vx * b.d / 2, y: b.oy + b.vy * b.d / 2 };
+}
 function edit(): Command | { t: 'undo' } {
   const r = rnd();
   if (r < 0.28) return road();
   if (r < 0.46) return { t: 'zone', p: near(), zone: rnd() < 0.15 ? null : pick(['res-low', 'res-med', 'res-high', 'com-low', 'com-med', 'office', 'industrial'] as const) };
   if (r < 0.58) return { t: 'place', kind: pick(['park', 'house', 'shops', 'police', 'parking', 'school', 'warehouse'] as const), p: near(), seed: Math.floor(rnd() * 1000) };
-  if (r < 0.70) return { t: 'bulldoze', p: near() };
+  if (r < 0.70) return { t: 'bulldoze', p: rnd() < 0.4 ? lot() : near() };
   if (r < 0.75) return { t: 'subdivide', p: near() };
   if (r < 0.80) return { t: 'lanes', p: near(), d: pick([1, -1] as const) };
   if (r < 0.83) return { t: 'oneway', p: near() };
-  if (r < 0.86) return { t: 'roundabout', p: near(), lanes: pick([1, 2] as const) };
+  if (r < 0.86) return { t: 'roundabout', p: junction(), lanes: pick([1, 2] as const) };
   if (r < 0.90) return { t: 'blueprint', items: [road(), { t: 'zone', p: near(), zone: 'res-low' }, { t: 'place', kind: 'park', p: near() }, ...(rnd() < 0.5 ? [road()] : [])].map((c) => (c.t === 'road' ? { ...c, then: undefined, ramps: undefined } : c)) as Command[] };
-  if (r < 0.92) return { t: 'rename', p: near(), name: `Place ${Math.floor(rnd() * 99)}` };
+  if (r < 0.91) return { t: 'rename', p: lot(), name: `Place ${Math.floor(rnd() * 99)}` };
+  if (r < 0.93) return { t: 'sculpt', mode: pick(['raise', 'lower', 'flatten', 'smooth', 'fill', 'dig'] as const), r: pick([24, 48]), pts: Array.from({ length: 1 + Math.floor(rnd() * 4) }, at), h: 3 };
+  if (r < 0.94) return { t: 'plants', kind: pick(['woods', 'pines', 'bushes', 'clear'] as const), r: 32, pts: Array.from({ length: 1 + Math.floor(rnd() * 4) }, at) };
+  if (r < 0.95) return { t: 'route', stops: Array.from({ length: 2 + Math.floor(rnd() * 3) }, near), ...(rnd() < 0.3 ? { metro: true } : {}) };
+  if (r < 0.96) return { t: 'junction', p: junction(), style: pick(['bridge', 'diamond', 'roundabout', 'parclo', 'cloverleaf', 'flyovers'] as const) };
+  if (r < 0.965) return { t: 'connect', picks: [near(), near()], loops: rnd() < 0.5, scale: 1 };
   return { t: 'undo' };
 }
 
@@ -124,7 +150,9 @@ const api = `http://127.0.0.1:${front.port}`;
 const guest = async (k: number) => ((await (await fetch(`${api}/api/guest`, { method: 'POST', headers: { 'X-Forwarded-For': `10.9.0.${k}` }, body: '{}' })).json()) as { token: string }).token;
 const shard = [...front.shards.values()][0];
 while (shard.state !== 'ready') await sleep(100);
-const browsers = [new Browser(front.port, await guest(1)), new Browser(front.port, await guest(2))];
+// (one a guest, one with an account: a signed-in player may change the map's own roads and a guest's work)
+const signedUp = ((await (await fetch(`${api}/api/signup`, { method: 'POST', headers: { 'X-Forwarded-For': '10.9.0.9' }, body: JSON.stringify({ name: `Diff ${SEED}`, password: 'a long enough password' }) })).json()) as { token: string }).token;
+browsers = [new Browser(front.port, await guest(1)), new Browser(front.port, signedUp)];
 await sleep(2500);
 const tally: Record<string, [ok: number, no: number]> = {};
 let silent = 0;
@@ -154,6 +182,10 @@ async function differences(b: Browser): Promise<string[]> {
   }
   for (const s of save.buildings) if (s.ox > BOX.x0 && s.ox < BOX.x1 && s.oy > BOX.y0 && s.oy < BOX.y1 && !b.buildings.has(s.id)) out.push(`building ${s.id} (${s.kind}) at ${Math.round(s.ox)}, ${Math.round(s.oy)}: the browser doesn't have it`);
   if (b.routes !== JSON.stringify(save.routes)) out.push('the lines differ');
+  for (const k of ['terrain', 'hills', 'foliage'] as const) {
+    const there = (save.world[k] ?? []).map((x) => JSON.stringify(x));
+    if (there.join() !== b.stamps[k].join()) out.push(`${k}: the browser has ${b.stamps[k].length} stamps, the server ${there.length}${there.length === b.stamps[k].length ? ' (not the same ones, or not in the same order)' : ''}`);
+  }
   return out;
 }
 
