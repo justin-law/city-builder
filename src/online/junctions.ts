@@ -669,7 +669,7 @@ export function applyConnect(w: World, cmd: Extract<Command, { t: 'connect' }>, 
  * the watch and the copy of every building, it kept those alive with it (2.5 MB an edit on New York, for each of a
  * player's last twenty edits).
  */
-function undoBuilt(w: World, done: NetWatch | NetEdit, b0: Map<number, Building>, since: string): () => string | null {
+export function undoBuilt(w: World, done: NetWatch | NetEdit, b0: Map<number, Building>, since: string): () => string | null {
   const edit = done instanceof NetWatch ? done.done() : done, net = w.net;
   const gone = [...b0.values()].filter((b) => !w.buildings.has(b.id)), top = Math.max(0, ...w.buildings.keys());
   return () => {

@@ -1,6 +1,8 @@
 import { blocked, centreOf, reattach, type Building } from '../world/buildings';
 import type { World } from '../world/world';
-import { setTerrain, terrainStamps } from '../world/water';
+import { setTerrain, terrainStamps, type Stamp } from '../world/water';
+import { NetWatch, undoNet, type NetEdit } from '../net/netWatch';
+import { pointsOf } from './windowEdit';
 import { zoneable } from '../world/zoning';
 import type { Command, Result } from './commands';
 import { applyShared, blueprintPiece, keptInWay, mayClearBuilding, placeSize } from './shared';
@@ -35,6 +37,12 @@ export function applyBlueprint(w: World, items: Command[], who: string, opts: { 
   const before = new Map(w.buildings), snap = atomic ? net.snapshot() : null;
   // (the ground as it was: a port on a shore road fills in its yard as it is placed, see World.place)
   const ground = atomic ? [...terrainStamps()] : null;
+  // (and the roads round it watched, for the undo: built for real, a blueprint is one edit, taken back whole)
+  let watch: NetWatch | null = null;
+  if (atomic) {
+    const ps = items.flatMap((it) => (it && typeof it === 'object' ? pointsOf(it) : [])).filter((p) => Number.isFinite(p?.x) && Number.isFinite(p?.y)), M = 150;
+    if (ps.length) watch = new NetWatch(net, [Math.min(...ps.map((p) => p.x)) - M, Math.min(...ps.map((p) => p.y)) - M, Math.max(...ps.map((p) => p.x)) + M, Math.max(...ps.map((p) => p.y)) + M]);
+  }
   const failed: BlueprintOutcome['failed'] = [], parks: Building[] = [], rezoned = new Set<number>();
   let roads = 0, zones = 0;
   for (let k = 0; k < items.length; k++) {
@@ -73,7 +81,31 @@ export function applyBlueprint(w: World, items: Command[], who: string, opts: { 
   const doomed = [...before.values()].filter((b) => !w.buildings.has(b.id));
   const parts = [roads && `${roads} road${roads > 1 ? 's' : ''}`, zones && `${zones} stretch${zones > 1 ? 'es' : ''} zoned`, parks.length && `${parks.length} park${parks.length > 1 ? 's' : ''}`].filter(Boolean);
   const text = `Blueprint built: ${parts.join(', ')}.${doomed.length ? ` ${doomed.length} building${doomed.length > 1 ? 's' : ''} made way.` : ''}`;
-  return { result: { ok: true, text }, doomed, parks, failed };
+  const undo = watch && ground ? undoBlueprint(w, watch.done(), [...w.buildings.values()].filter((b) => !before.has(b.id)), doomed, terrainStamps().slice(ground.length)) : undefined;
+  return { result: { ok: true, text, undo }, doomed, parks, failed };
+}
+
+/**
+ * Taking a blueprint back, all of it or none: its roads go and the roads it cut or rezoned are as they were, what it placed
+ * goes (with the ground a port filled in), and what it cleared comes back. Refused whole once its roads have been changed or
+ * built onto, or buildings have gone up along them. (Made out here, so that it holds only what it needs: not the copy of
+ * every building the blueprint was built against.)
+ */
+function undoBlueprint(w: World, edit: NetEdit, placed: Building[], doomed: Building[], filled: readonly Stamp[]): () => string | null {
+  const net = w.net;
+  let top = 0;
+  for (const id of w.buildings.keys()) if (id > top) top = id;
+  return () => {
+    const roads = new Set(edit.added.map((s) => s.id));
+    for (const b of w.buildings.values()) if (b.id > top && b.access && roads.has(b.access.seg)) return 'Buildings have gone up along its roads since. Bulldoze what you want gone instead.';
+    for (const [s] of edit.changed) if (net.segs.get(s.id) !== s && !edit.gone.includes(s)) return 'A road it changed has been changed since. Bulldoze what you want gone instead.';
+    const err = undoNet(net, edit);
+    if (err) return err;
+    for (const b of placed) if (w.buildings.get(b.id) === b) w.buildings.delete(b.id);
+    w.unfill(filled);
+    for (const b of doomed) if (!blocked(net, b, w.buildings.values())) w.buildings.set(b.id, b);
+    return null;
+  };
 }
 
 /** A park, after bulldozing what of yours stands on its lot (anything else in the way, a road or water, still stops it). */

@@ -479,6 +479,52 @@ describe('a road across a border', () => {
     l.ws.terminate();
   }, 60000);
 
+  it('bulldozed on one side comes back there by undo, still joined to the other side', async () => {
+    const { f, d, l, w, c, ida, idb } = await two();
+    expect((await l.edit(w.x, w.y, road(c))).ok).toBe(true);
+    const gone = await l.edit(w.x, w.y, { t: 'bulldoze', p: { x: c.p0.x + 200, y: c.p0.y } });
+    expect(gone.ok, gone.text).toBe(true);
+    expect([await saved(f, ida), await saved(f, idb)]).toEqual([2, 1]); // (a stretch out of the middle of that side: two pieces left of it)
+    // Undo takes the bulldozing back (not the road, as it did when a bulldozed road had no undo): both halves stand, meeting on the border.
+    const a = l.wait((m) => m.type === 'result', true);
+    l.send({ type: 'editUndo' });
+    expect(((await a) as { ok: boolean }).ok).toBe(true);
+    expect([await saved(f, ida), await saved(f, idb)]).toEqual([1, 1]);
+    await f.shards.get(ida)!.call('act', { act: 'save' });
+    const nodes = (JSON.parse(fs.readFileSync(path.join(d, 'shards', ida, 'region.json'), 'utf8')) as { save: { net: { nodes: { border?: boolean }[] } } }).save.net.nodes;
+    expect(nodes.filter((n) => n.border)).toHaveLength(1);
+    // And again: now the road itself goes, on both sides.
+    const b = l.wait((m) => m.type === 'result', true);
+    l.send({ type: 'editUndo' });
+    expect(((await b) as { ok: boolean }).ok).toBe(true);
+    expect([await saved(f, ida), await saved(f, idb)]).toEqual([0, 0]);
+    l.ws.terminate();
+  }, 60000);
+
+  it('undo after a roundabout or a blueprint takes that back, not the edit before it', async () => {
+    const { f, l, w, c, ida } = await two();
+    const at = (x: number, y: number) => ({ x: c.p0.x + x, y: c.p0.y + y }), st = (x0: number, y0: number, x1: number, y1: number) => road(straight(at(x0, y0), at(x1, y1)));
+    const undo = async () => { const a = l.wait((m) => m.type === 'result', true); l.send({ type: 'editUndo' }); return await a as { ok: boolean; text: string }; };
+    // Two streets crossing (four pieces), then a roundabout where they cross.
+    expect((await l.edit(w.x, w.y, st(100, 100, 100, 300))).ok).toBe(true);
+    expect((await l.edit(w.x, w.y, st(0, 200, 200, 200))).ok).toBe(true);
+    expect(await saved(f, ida)).toBe(4);
+    const ring = await l.edit(w.x, w.y, { t: 'roundabout', p: at(100, 200) });
+    expect(ring.ok, ring.text).toBe(true);
+    expect(await saved(f, ida)).toBeGreaterThan(4);
+    expect((await undo()).ok).toBe(true);
+    expect(await saved(f, ida)).toBe(4);
+    // A blueprint beside them: a street and a park. One undo takes it all back, and leaves the streets.
+    const plan = await l.edit(w.x, w.y, { t: 'blueprint', items: [st(0, 400, 200, 400), { t: 'place', kind: 'park', p: at(100, 430) }] });
+    expect(plan.ok, plan.text).toBe(true);
+    expect(await saved(f, ida)).toBe(5);
+    expect((await undo()).ok).toBe(true);
+    expect(await saved(f, ida)).toBe(4);
+    const kinds = (await f.shards.get(ida)!.call<{ world: { kinds: Record<string, number> } }>('state', [])).world.kinds;
+    expect(kinds.park ?? 0).toBe(0);
+    l.ws.terminate();
+  }, 60000);
+
   it('is built in neither cell if one says no', async () => {
     const { f, l, w, c, ida, idb } = await two();
     // Someone else's road on the far side, right along where this one would go: that side refuses it.

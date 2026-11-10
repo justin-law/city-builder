@@ -15,7 +15,8 @@ import { asIfFilled, setTerrain, terrainStamps, type Stamp } from '../world/wate
 import { strengthOf } from '../world/brush';
 import { FOLIAGE, foliageStamps, isFoliageKind, removeFoliage, type FoliageStamp } from '../world/foliage';
 import { applyBlueprint } from './blueprint';
-import { applyConnect, applyJunction, highwayWithRamps } from './junctions';
+import { applyConnect, applyJunction, highwayWithRamps, undoBuilt } from './junctions';
+import { NetWatch, undoNet, type NetEdit } from '../net/netWatch';
 import { badName } from './moderation';
 import { clearTunnels } from './tunnelClear';
 import { watchUpgrade } from './roadUndo';
@@ -490,6 +491,26 @@ function planNear(w: World, kind: BuildingKind, p: V2, seed?: number, size: Size
 }
 
 /**
+ * Taking back a bulldozed road: the piece comes back as it was (the same road, with its zoning, its owner and its bridge), and
+ * the road it was cut out of is one piece again. Not once anything has been built where it ran, or the rest of the road has
+ * been changed or built onto: then it is refused whole. (Made out here, so that it holds only what it needs: see undoBuilt.)
+ * `box`: round the piece that went. `credited`: the buildings given their builder's name when it went (creditFrontage).
+ */
+function undoBulldozed(w: World, edit: NetEdit, c: Cubic, type: RoadTypeId, box: [number, number, number, number], credited: Building[]): () => string | null {
+  // (the roads there once it had gone, and the rest of the road it was cut from, as it was left)
+  const net = w.net, had = new Set(net.segsIn(...box).map((s) => s.id)), sig = edit.added.map((s) => JSON.stringify(s));
+  return () => {
+    if (edit.added.some((s, k) => net.segs.get(s.id) !== s || JSON.stringify(s) !== sig[k])) return 'The rest of that road has been changed since, so it stays as it is.';
+    if (net.segsIn(...box).some((s) => !had.has(s.id)) || w.roadVictims(c, type, false, type === 'highway').length) return 'Something has been built there since, so the road stays gone.';
+    const err = undoNet(net, edit);
+    if (err) return err;
+    // (what was given its builder's name when the road went goes by the road again)
+    for (const b of credited) if (w.buildings.get(b.id) === b) delete b.owner;
+    return null;
+  };
+}
+
+/**
  * Apply a command in the shared world for player `who`, at real time `now`. Does not commit: the caller does.
  */
 export function applyShared(w: World, cmd: Command, who: string, now = Date.now()): Result {
@@ -616,10 +637,15 @@ export function applyShared(w: World, cmd: Command, who: string, now = Date.now(
       const theirs = [...w.buildings.values()].find((o) => o.access?.seg === hit.seg.id && !mayClearBuilding(w, o, who));
       if (theirs) return no('Someone else has built along that road, so it stays.');
       const frontage = creditFrontage(w, hit.seg.id);
-      const span = w.bulldozeSpan(hit.seg, hit.t), piece = w.bulldozePiece(hit.seg, hit.t), len = cubicLength(net.cubic(piece));
+      // (watched from before it is cut: taking it back makes the road one piece again, as it was)
+      const all = net.cubic(hit.seg), M = 120, xs = [all.p0.x, all.p1.x, all.p2.x, all.p3.x], ys = [all.p0.y, all.p1.y, all.p2.y, all.p3.y];
+      const watch = new NetWatch(net, [Math.min(...xs) - M, Math.min(...ys) - M, Math.max(...xs) + M, Math.max(...ys) + M]);
+      const span = w.bulldozeSpan(hit.seg, hit.t), piece = w.bulldozePiece(hit.seg, hit.t), c = net.cubic(piece), len = cubicLength(c), R = net.halfWidth(piece) + 4;
       net.removeSeg(piece.id);
       const credited = frontage.after();
-      return { ...yes(span[0] > 0 || span[1] < 1 ? `${Math.round(len)} m of road removed. Tap again for more.` : 'Road removed.'), ...(credited.length ? { resend: credited.map((b) => b.id) } : {}) };
+      const px = [c.p0.x, c.p1.x, c.p2.x, c.p3.x], py = [c.p0.y, c.p1.y, c.p2.y, c.p3.y];
+      const undo = undoBulldozed(w, watch.done(), c, piece.type, [Math.min(...px) - R, Math.min(...py) - R, Math.max(...px) + R, Math.max(...py) + R], credited);
+      return { ...yes(span[0] > 0 || span[1] < 1 ? `${Math.round(len)} m of road removed. Tap again for more.` : 'Road removed.', undo), ...(credited.length ? { resend: credited.map((b) => b.id) } : {}) };
     }
     case 'zone': {
       const hit = net.nearestSeg(cmd.p, 30, zoneable);
@@ -836,11 +862,13 @@ export function applyShared(w: World, cmd: Command, who: string, now = Date.now(
       const victims = w.roundaboutVictims(j.id, lanes);
       if (victims.some((b) => !mayClearBuilding(w, b, who))) return no(`That ${name.toLowerCase()} would go through a building someone else made. Try a smaller one, or another junction.`);
       const before = new Set(net.segs.keys());
+      // (watched, for the undo: the roads as they met, and the buildings it goes through, come back)
+      const reach = w.roundaboutRadius(j.id, lanes) + 150, watch = new NetWatch(net, [j.x - reach, j.y - reach, j.x + reach, j.y + reach]), b0 = new Map(w.buildings);
       const err = w.makeRoundabout(j.id, lanes);
       if (err) return no(`${err}.`);
       // The ring is theirs (the roads it was cut from keep their owners: RoadNetwork.splitSeg).
       for (const sg of net.segs.values()) if (!before.has(sg.id) && sg.type === 'ring') { sg.owner = who; sg.made = now; }
-      return yes(`${name} built.${victims.length ? ` ${victims.length} building${victims.length > 1 ? 's' : ''} made way.` : ''} Traffic entering gives way to the ring.`);
+      return yes(`${name} built.${victims.length ? ` ${victims.length} building${victims.length > 1 ? 's' : ''} made way.` : ''} Traffic entering gives way to the ring.`, undoBuilt(w, watch, b0, 'Buildings have gone up along it since.'));
     }
   }
   return no('The shared world does not do that. Advanced mode (single player, on your own map) has every tool.');

@@ -784,7 +784,7 @@ export async function startFront(o: FrontOptions): Promise<Front> {
   /** Take back the player's last edit, every piece of it; the energy comes back once. */
   async function undoEdit(l: Line): Promise<void> {
     const last = l.undo.pop();
-    if (!last || Date.now() - last.at > UNDO_MS) { l.undo.length = 0; raw(l.ws, { type: 'result', ok: false, text: 'Nothing to undo. (Edits can be taken back for ten minutes; claims, roads bulldozed above ground, roundabouts and interchanges cannot.)' }); return; }
+    if (!last || Date.now() - last.at > UNDO_MS) { l.undo.length = 0; raw(l.ws, { type: 'result', ok: false, text: 'Nothing to undo. (Edits can be taken back for ten minutes.)' }); return; }
     await holding(last.shards, async () => {
       const said = await Promise.all(last.shards.map((id) => shards.get(id)!.call<{ ok: boolean; text: string }>('undoEdit', l.id).catch((e: Error) => ({ ok: false, text: e.message }))));
       const bad = said.find((s) => !s.ok);

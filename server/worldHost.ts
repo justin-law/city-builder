@@ -1393,7 +1393,7 @@ export function createWorldHost(o: HostOptions) {
   /** Take back a player's last edit. */
   function takeBack(id: string, tell: (m: FromServer) => void): boolean {
     const last = undos.get(id)?.pop();
-    if (!last || Date.now() - last.at > UNDO_MS) { undos.delete(id); tell({ type: 'result', ok: false, text: 'Nothing to undo. (Edits can be taken back for ten minutes; claims, bulldozed roads, roundabouts and interchanges cannot.)' }); return false; }
+    if (!last || Date.now() - last.at > UNDO_MS) { undos.delete(id); tell({ type: 'result', ok: false, text: SHARED ? 'Nothing to undo. (Edits can be taken back for ten minutes.)' : 'Nothing to undo. (Edits can be taken back for ten minutes; claims, bulldozed roads, roundabouts and interchanges cannot.)' }); return false; }
     plots.as(id);
     const groundWas = terrainStamps();
     let err: string | null;
