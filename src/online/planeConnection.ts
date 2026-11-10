@@ -543,7 +543,9 @@ export class PlaneConnection {
     const routesChanged = JSON.stringify(m.routes) !== JSON.stringify(l.routes);
     l.routes = m.routes;
     if (m.junctions) l.junctions = m.junctions;
-    if (!this.booted) return;
+    // (a cell the window has moved on from keeps what it is sent, for if the window comes back: the game is told nothing of it,
+    // or buildings sent before the cell heard would stand outside the window until it next moved)
+    if (!this.booted || l.leftAt) return;
     if (m.add.length || m.remove.length || dropped.length || netChanged || m.junctions || junctionsChanged || routesChanged) {
       const edits = netChanged && m.netDelta ? this.composedEdits(l, m.netDelta) : null;
       this.on.message({

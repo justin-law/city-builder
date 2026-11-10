@@ -46,3 +46,20 @@ describe('a cell whose line dropped and came back', () => {
     expect((last.left ?? []).map((id) => splitId(id).id).sort()).toEqual([2, 3]);
   });
 });
+
+describe('a cell the window has moved on from', () => {
+  afterAll(() => { setMap('region'); });
+
+  it('keeps what it is still sent to itself: the game holds nothing of a cell outside its window', () => {
+    setMap('region');
+    const { p, link, told } = plane();
+    p.cellWorld(link, whole([lot(1, 0)], 1));
+    told.length = 0;
+    // The window has moved on (the cell keeps its socket a while, in case it comes back), and buildings sent before it heard arrive.
+    link.leftAt = 1;
+    p.cellWorld(link, { type: 'world', full: false, netVersion: 1, add: [lot(2, 30)], remove: [], top: 2, razed: [], routes: [] });
+    expect(told).toEqual([]);
+    // (kept for when the window comes back, when everything is put together again from what each cell holds)
+    expect([...link.buildings.keys()]).toEqual([1, 2]);
+  });
+});
