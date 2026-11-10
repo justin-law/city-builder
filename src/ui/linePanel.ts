@@ -52,8 +52,11 @@ export class LinePanel {
 
   /** Show these lines (null: hide the panel), with `picked` marked. Rows are kept and their figures updated in place. */
   update(rows: LineRow[] | null, picked?: number): void {
+    const was = !this.el.classList.contains('hidden');
     this.el.classList.toggle('hidden', !rows);
     if (!rows) return;
+    // (coming into view: a moment's glow, so that it is seen to have come)
+    if (!was) { this.el.classList.remove('ln-new'); void this.el.offsetWidth; this.el.classList.add('ln-new'); }
     // (playing alone, a desktop has it in the left column, under the town card, clear of the inspector on the right;
     // the shared world, which has no left column, as a panel of its own)
     const home = document.body.classList.contains('shared') ? document.body : document.getElementById('leftcol') ?? document.body;

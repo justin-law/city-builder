@@ -841,7 +841,12 @@ barMessage(text: string, bad: boolean, ms = bad ? 5000 : 4000): boolean {
     if (!b) return;
     if (b.dataset.l === 'close') { this.hideLayers(); return; }
     // (a view's tile again turns it off, as on a map app)
-    if (b.dataset.view) { this.d.layers.pick(b.dataset.view === this.d.layers.now() ? 'none' : b.dataset.view); this.drawLayers(); }
+    if (b.dataset.view) {
+      const v = b.dataset.view === this.d.layers.now() ? 'none' : b.dataset.view;
+      this.d.layers.pick(v);
+      // (the Transit view brings its list of lines, which opens where this menu is: the menu goes, so the list is seen)
+      if (v === 'transit') this.hideLayers(); else this.drawLayers();
+    }
     else if (b.dataset.type) { this.d.view.tiltTo(b.dataset.type === 'flat' ? FLAT : TILTED); this.drawLayers(b.dataset.type === 'flat'); }
     // (a map detail is on or off by itself, over whichever view is showing)
     else if (b.dataset.detail === 'photos') this.photos.set(!this.photos.on);

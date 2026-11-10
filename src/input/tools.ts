@@ -15,7 +15,7 @@ import { bez, closest, cubicLength, minRadius, offsetCubic, quadToCubic, smooths
 import type { RNode, RSeg } from '../net/network';
 import { canStack, hasAccess, MAX_DECKS, ROAD_TYPES, roadWidth, highwaySpacing, stackError, type RoadTypeId } from '../net/roadTypes';
 import { stackBlocked } from '../world/stackLinks';
-import { BUILD_FAR_TEXT, canBuildAt } from './buildZoom';
+import { BUILD_FAR_TEXT, BUILD_ZOOM_MAX, canBuildAt } from './buildZoom';
 import { type Building, type BuildingKind, centreOf, handPlacedInWay, isTerminal, isUtility, KINDS, lotCorners } from '../world/buildings';
 import { buildingChunk } from '../render/buildingMesh';
 import { siteGhost } from '../render/construction';
@@ -74,6 +74,8 @@ export function noMoney(text: string): string {
 }
 
 export type ToolId = 'inspect' | 'fill' | 'dig' | 'raise' | 'lower' | 'flatten' | 'smooth' | 'plant' | 'district' | 'road' | 'interchange' | 'connect' | 'busRoute' | 'tramRoute' | 'metroLine' | 'railLine' | 'stopAdd' | 'stopRemove' | 'addLane' | 'removeLane' | 'oneWay' | 'bulldoze' | 'subdivide' | 'zone' | 'claim' | JunctionTool | BuildingKind;
+/** Add stop and Remove stop: a tap at a time on one line's stops, so they work at any zoom (see buildZoom.ts). */
+const isStopTool = (t: ToolId): boolean => t === 'stopAdd' || t === 'stopRemove';
 export const JUNCTION_TOOLS: Record<JunctionTool, { label: string; title: string }> = {
   roundabout: { label: 'Roundabout', title: 'Click a junction: replace it with a one-way ring. Entering traffic yields.' },
   bigRoundabout: { label: 'Large roundabout', title: 'Click a junction: a wider ring with two lanes. Drivers going further round use the inner lane; it needs more room, and buys out what is in the way.' },
@@ -288,7 +290,7 @@ export class Tools {
   }
 
   setTool(t: ToolId): void {
-    if (this.farOut) {
+    if (this.farOut && !isStopTool(t)) {
       if (t !== 'inspect') { this.ev.onMessage(`${BUILD_FAR_TEXT}.`, true); return; }
       this.heldFar = null; // (Inspect picked by hand: nothing to pick up again on zooming in)
     }
@@ -502,7 +504,8 @@ export class Tools {
   /** Per-frame keyboard panning and tilting. */
   update(dtMs: number): void {
     this.clicks.prune(); // (every frame: an edit that came and was undone between two clicks mustn't look as if it never came)
-    const far = !this.view.street && !canBuildAt(this.view.zoom);
+    // (adding or taking away a line's stops is a tap at a time, not a sweep: it stays in hand however far out the map is)
+    const far = !this.view.street && !canBuildAt(this.view.zoom) && !isStopTool(this.tool);
     if (far !== this.farOut) this.setFarOut(far);
     const under = undergroundViewOn(this.tool, this.level, this.digging || this.undergroundLayer) && !this.view.street;
     if (under && this.tool === 'road' && !this.undergroundSaid) { this.undergroundSaid = true; this.ev.onMessage('Underground view: tunnels and subway lines show through the ground. Change the height to come back up.'); }
@@ -1033,6 +1036,12 @@ export class Tools {
   setStopTool(route: number, add: boolean, say = true): void {
     this.editRoute = route;
     this.setTool(add ? 'stopAdd' : 'stopRemove');
+    // (picked from far out, e.g. after the whole line was framed: in as far as the build tools work, so a street or a stop can be hit)
+    if (this.tool === (add ? 'stopAdd' : 'stopRemove') && !this.view.street && !canBuildAt(this.view.zoom)) {
+      this.view.zoom = BUILD_ZOOM_MAX;
+      this.view.updateCamera();
+      this.view.invalidate();
+    }
     if (say) this.ev.onMessage(add ? 'Click a road to add a stop there. Esc when done.' : 'Click a stop to remove it. Esc when done.');
   }
 
