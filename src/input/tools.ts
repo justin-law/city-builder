@@ -1026,6 +1026,19 @@ export class Tools {
     this.refresh();
   }
 
+  /** Put the tool down altogether, with whatever is being drawn or dragged (off to the globe: nothing to pick up again on coming back down). */
+  putDown(): void {
+    this.heldFar = null;
+    this.parallelRef = null;
+    this.roadFrom = null;
+    this.roadDrag = false;
+    this.roadTail = null;
+    if (this.box) { this.box = null; this.drawBox(); }
+    if (this.tool !== 'inspect') this.setTool('inspect');
+    else { this.dropCarried(); this.pts = []; }
+    this.refresh();
+  }
+
   // ------------------------------------------------------------ connect (an experiment: see world/autoInterchange.ts)
 
   private connectMemo: { key: string; value: Connection | string } | null = null;
