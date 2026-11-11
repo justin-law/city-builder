@@ -78,8 +78,10 @@ That is why the generator's version is in the water's name.
 
 ## Water
 
-Overpass: coastlines, `natural=water`, `waterway=riverbank`, `landuse=reservoir` and `waterway=river`, within a box 2.3 km
-larger than the cell all round. Coast ways join into chains with land on their left, and each part crossing the box
+OpenStreetMap's coastlines, `natural=water`, `waterway=riverbank`, `landuse=reservoir` and `waterway=river`, within a box 2.3 km
+larger than the cell all round: read from Overture Maps' copy with DuckDB first (`server/terrain/overture.ts`; see "Where the water
+comes from" in SEAMLESS.md), from the Overpass API if that fails, and from Natural Earth if both do. Tests that stand in for the network
+(`fetch`) get no Overture unless they pass `overture` as well. Coast ways join into chains with land on their left, and each part crossing the box
 continues round its edge, anticlockwise. Multipolygons make water with islands; intermittent water, culverts and wastewater
 are left out.
 
@@ -88,7 +90,7 @@ and hills taper to nothing at a shore. On flat land all water stays, however hig
 anything left out: water where the ground would stand over 8 m, unless it is a lake over 1 km², as it would sit in a pit.
 So a water-only cell and a `--hills` cell can differ about those, and neighbours should be made the same way.
 
-Natural Earth 10m stands in where OpenStreetMap can't say: if Overpass fails on all its servers, if a coast clearly disagrees
+Natural Earth 10m stands in where OpenStreetMap can't say: if Overture and Overpass both fail, if a coast clearly disagrees
 with it about where the sea is, and to tell open sea from land when no coast comes within about 2 km (with hills, the
 elevation answers the last two). `ne_10m_land` is downloaded once (10 MB) into the cache, the first time it is needed, and
 `ne_10m_lakes` (5 MB) if it has to supply the water. If it can't be had, a cell with no coast near counts as land, with a warning.
@@ -99,6 +101,7 @@ elevation answers the last two). `ne_10m_land` is downloaded once (10 MB) into t
 
 ```
 tiles/<z>/<x>/<y>.png     raw tiles
+overture/<key>.json       what Overture said, as RawWater
 osm/<key>.json            what Overpass said
 ne/<name>.geojson         Natural Earth
 terrain/<key>.json        the finished terrain
@@ -106,7 +109,7 @@ terrain/<key>.json        the finished terrain
 
 The key is the cell, the scale, water or hills, and the generator's version: `r15_c128_x1000_water_v3`. Any place in a cell is
 the same entry, and a repeat touches no network. Two asking at once share one set of downloads. A water-only cell takes
-one Overpass query (4 to 23 MB) and no tiles; hills add around 130 tiles (about 12 MB).
+one Overture query (1 to 4 of its files, the parts that reach the box) or one Overpass query (4 to 23 MB), and no tiles; hills add around 130 tiles (about 12 MB).
 
 ## Joined to the shard host
 

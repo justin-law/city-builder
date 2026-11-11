@@ -120,6 +120,8 @@ export interface ShellDeps {
   blueprint: Blueprint;
   /** The connection to the whole plane, on a server that has one: named places need a place on Earth. */
   plane?: Pick<PlaneConnection, 'window' | 'latLon' | 'goTo' | 'whereIs'>;
+  /** The server's address for its HTTP API ('' for this page's): real places are searched there. */
+  api?: string;
   send(m: ToServer): void;
   /** Who is playing (their id). */
   me(): string;
@@ -145,6 +147,14 @@ const LAYER_GROUPS: { title: string; ids: string[] }[] = [
 
 /** How far out a named place picked in search is shown (half height on screen, metres). */
 const PIN_ZOOM = 1500;
+/** A real place found in search (server/realPlaces.ts), as GET /api/places sends it. */
+interface RealPlace { kind: 'country' | 'region' | 'town' | 'hood'; name: string; other?: string; context: string; lat: number; lon: number; people?: number }
+/** How far out a real place picked in search is shown: a country or a region whole (as far as the plane goes), a town by its size. */
+const realZoom = (p: RealPlace): number =>
+  p.kind === 'country' ? 75000 : p.kind === 'region' ? 40000 : p.kind === 'hood' ? 1500 : Math.round(Math.min(20000, Math.max(1200, 600 + 20 * Math.sqrt(p.people ?? 0))));
+const REAL_KIND: Record<RealPlace['kind'], string> = { country: 'Country', region: 'Region', town: 'Town', hood: 'Neighbourhood' };
+/** The wait after a keystroke before real places are asked for: typing on doesn't ask for every letter. */
+const REAL_WAIT_MS = 180;
 /** How often the Places layer asks again while it is on. */
 const PLACES_ASK_MS = 60_000;
 /** Places this browser was asked to name and said "Not now" to: it isn't asked there again. */
@@ -176,6 +186,9 @@ export class SharedShell {
   private activeTool: string | null = null;
   /** Who is building now, as last heard (the "happening now" chip under the search bar). */
   private activity: Extract<FromServer, { type: 'activity' }> | null = null;
+  /** Real places the server found for what is in the search bar (and the text they were found for), and the wait before asking. */
+  private real: { q: string; list: RealPlace[] } = { q: '', list: [] };
+  private realTimer?: ReturnType<typeof setTimeout>;
   /** Players the server found for what is in the search bar (and the text it was found for). */
   private found: { q: string; players: FoundPlayer[] } = { q: '', players: [] };
   /** The search result shown on the map: a player's builds, or a ring round a place. */
@@ -456,11 +469,12 @@ export class SharedShell {
       this.fly(h, 260);
       d.message(`${h.n} edit${h.n === 1 ? '' : 's'} here in the last ten minutes, most of them by ${h.name}.`);
     });
-    form.addEventListener('submit', (e) => { e.preventDefault(); this.results.querySelector<HTMLElement>('[data-pin], [data-x], [data-player]')?.click(); });
+    form.addEventListener('submit', (e) => { e.preventDefault(); this.results.querySelector<HTMLElement>('[data-pin], [data-real], [data-x], [data-player]')?.click(); });
     this.results.addEventListener('click', (e) => {
-      const b = (e.target as HTMLElement).closest<HTMLElement>('[data-pin], [data-x], [data-player]');
+      const b = (e.target as HTMLElement).closest<HTMLElement>('[data-pin], [data-real], [data-x], [data-player]');
       if (!b) return;
       if (b.dataset.pin) this.goToPin(b.dataset.pin);
+      else if (b.dataset.real) this.goToReal(Number(b.dataset.real));
       else if (b.dataset.player) this.showPlayer(b.dataset.player);
       else {
         const p = { x: Number(b.dataset.x), y: Number(b.dataset.y) };
@@ -1228,14 +1242,18 @@ barMessage(text: string, bad: boolean, ms = bad ? 5000 : 4000): boolean {
   // ------------------------------------------------------------ search
 
   /**
-   * What matches what is typed: players by name (the server looks them up: picking one shows what they built), a
-   * spot (x, y), downtown, and businesses and landmarks the browser has loaded. `ask`: ask the server about players.
+   * What matches what is typed: places players have named, real places on Earth (the server's gazetteer, on the plane), players by
+   * name (the server looks them up: picking one shows what they built), a spot (x, y), downtown, and businesses and landmarks the
+   * browser has loaded. `ask`: ask the server about players and real places.
    */
   private search(ask = true): void {
     const q = this.input.value.trim().toLowerCase(), out: { name: string; sub: string; p: V2 }[] = [];
     if (!q) { this.highlight.clear(); this.d.view.invalidate(); }
     this.cleared();
     if (ask && q.length >= 2 && q !== this.found.q) this.d.send({ type: 'find', q });
+    if (ask && q.length >= 2 && q !== this.real.q) this.askReal(q);
+    const real = q.length >= 2 && this.real.q === q ? this.real.list : [];
+    const realList = real.map((p, k) => `<button type="button" data-real="${k}"><b>${esc(p.name)}${p.other ? ` <i class="sw-other">${esc(p.other)}</i>` : ''}</b><small>${REAL_KIND[p.kind]}${p.context ? ` · ${esc(p.context)}` : ''}${p.people ? ` · Pop. ${p.people.toLocaleString()}` : ''}</small></button>`).join('');
     const players = q.length >= 2 && this.found.q === q ? this.found.players : [];
     const people = players.map((p) => {
       const made = p.roads + p.buildings ? `${p.roads} road${p.roads === 1 ? '' : 's'}${p.buildings ? `, ${p.buildings} building${p.buildings === 1 ? '' : 's'}` : ''}` : 'Nothing built yet';
@@ -1259,7 +1277,7 @@ barMessage(text: string, bad: boolean, ms = bad ? 5000 : 4000): boolean {
       }
       out.push(...found.sort((a, b) => a.d - b.d).slice(0, 7));
     }
-    this.results.innerHTML = out.length || people || placeList ? placeList + people + out.map((o) => `<button type="button" data-x="${o.p.x}" data-y="${o.p.y}"><b>${esc(o.name)}</b><small>${esc(o.sub)}</small></button>`).join('') : q ? `<p>Nothing by that name nearby. Try ${this.d.plane ? 'a place someone has named, ' : ''}a player, a business, a landmark (hospital, stadium), or x, y.</p>` : '';
+    this.results.innerHTML = out.length || people || placeList || realList ? placeList + realList + people + out.map((o) => `<button type="button" data-x="${o.p.x}" data-y="${o.p.y}"><b>${esc(o.name)}</b><small>${esc(o.sub)}</small></button>`).join('') : q ? `<p>Nothing by that name nearby. Try ${this.d.plane ? 'a place someone has named, ' : ''}a player, a business, a landmark (hospital, stadium), or x, y.</p>` : '';
     this.results.classList.toggle('hidden', !this.results.innerHTML);
   }
 
@@ -1298,6 +1316,39 @@ barMessage(text: string, bad: boolean, ms = bad ? 5000 : 4000): boolean {
     const el = this.d.view.renderer.domElement, aspect = el.clientWidth && el.clientHeight ? el.clientWidth / el.clientHeight : 1.5;
     this.fly({ x: (b.x0 + b.x1) / 2, y: (b.y0 + b.y1) / 2 }, Math.min(6000, Math.max(180, 0.6 * Math.max(b.y1 - b.y0, (b.x1 - b.x0) / aspect))));
     this.d.message(`What ${p.name} built: ${p.roads} road${p.roads === 1 ? '' : 's'}${p.buildings ? ` and ${p.buildings} building${p.buildings === 1 ? '' : 's'}` : ''}, in blue. Tap × in the search bar to clear it.`);
+  }
+
+  /** Real places for what is typed, from the server, a moment after the typing stops; shown when they come, if it is still what is typed. */
+  private askReal(q: string): void {
+    clearTimeout(this.realTimer);
+    const pl = this.d.plane;
+    if (!pl || this.d.api === undefined) return;
+    this.realTimer = setTimeout(() => {
+      const at = pl.latLon(this.d.view.target), near = `${at.lat.toFixed(3)},${at.lon.toFixed(3)}`;
+      fetch(`${this.d.api}/api/places?q=${encodeURIComponent(q)}&near=${near}`)
+        .then((r) => (r.ok ? (r.json() as Promise<RealPlace[]>) : []))
+        .then((list) => {
+          if (!Array.isArray(list) || this.input.value.trim().toLowerCase() !== q) return;
+          this.real = { q, list };
+          this.search(false);
+        })
+        .catch(() => { /* (no real places this time: the rest of the search still shows) */ });
+    }, REAL_WAIT_MS);
+  }
+
+  /** A real place picked in search: go there, however far off it is, the way a city picked on the globe is gone to. */
+  private goToReal(k: number): void {
+    const p = this.real.list[k], pl = this.d.plane;
+    if (!p || !pl) return;
+    this.input.value = p.name;
+    this.real = { q: p.name.toLowerCase(), list: [p] };
+    this.cleared();
+    this.results.classList.add('hidden');
+    this.input.blur();
+    const at = { lat: p.lat, lon: p.lon }, zoom = realZoom(p);
+    if (globeLink.landAt?.(at, zoom)) return;
+    this.fly(pl.goTo(at), zoom);
+    this.d.send({ type: 'view', ...this.d.view.groundBounds() });
   }
 
   /** A named place picked in search: go there, however far off it is. */

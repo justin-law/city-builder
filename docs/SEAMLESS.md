@@ -16,8 +16,29 @@ are in `docs/seamless/`.
   Roads, heights, bridges and tunnels keep every field but where they are.
 - **Cells on demand** (`server/cells.ts`). Untouched (nothing stored), surveyed (water made and saved, in `DATA_DIR/cells/<id>`) or built (a
   shard in the registry). A cell is surveyed when a browser's view comes within 2.5 km of it, or ahead of the camera along its line (the
-  next 90 s at its present speed; when it stands still, what is next to the view). One query at a time, 5 s apart for what is only ahead, longer
-  after a failure, and dropped when nobody is heading there. What is surveyed and not built is capped at 50 MB, oldest looked at first to go.
+  next 90 s at its present speed; when it stands still, what is next to the view). One query at a time, for what is only ahead 1 s apart after
+  a survey from Overture and 5 s after one from Overpass, longer after a failure, and dropped when nobody is heading there. What is surveyed
+  and not built is capped at 50 MB, oldest looked at first to go.
+- **Where the water comes from** (`server/terrain/overture.ts`, `generate.ts`). OpenStreetMap's water, read first from Overture Maps'
+  GeoParquet release on S3 with DuckDB (the release is pinned in `OVERTURE_RELEASE`), then from Overpass if that fails or takes over 90 s,
+  then Natural Earth if both do (and that survey is made again later, as before). The coast is `base/land`'s land polygons (OpenStreetMap's
+  coastlines closed into land, in 1° tiles that overlap) joined and cut to the box, their outline broken where it runs along the box's edge;
+  lakes and rivers are `base/water` rows with the same OpenStreetMap tags Overpass is asked for, and the same left out. It comes out as
+  the same `RawWater`, so outlines, reconcile and bridges don't know which it was. A survey records which (`report.source.water`), and a
+  cell or city already made never changes: a raw survey in the cache is used again whichever it came from, and only new surveys read Overture.
+  DuckDB runs in a child process (`overtureChild.ts`), started for a survey and stopped a minute after the last, with its memory capped at
+  96 MB (`DUCKDB_MEMORY`); `OVERTURE=off` goes straight to Overpass. `overtureFiles.json` lists each file of the release and the box its rows
+  reach (`scripts/overture-index.mts` makes it for a new release), so a query opens 1 to 4 files rather than reading all 80 files' footers.
+  Measured on this PC (50 km cells with the 2.3 km fetch margin, 2026-11-10):
+
+  | | cold (new process) | next, nearby | Overpass, same box |
+  |---|---|---|---|
+  | New York | 14 s | 1.5 to 5 s | 36 s |
+  | London | 13.5 s | 1.5 to 4.5 s | 40 s, or timed out at 120 s |
+  | Lagos | 7 s | 0.7 s | 38 s |
+
+  Overture gave the same water as Overpass for New York and Lagos (land share, outlines and channels all equal) and 3% fewer lakes in
+  London (likely because the release is three weeks behind OpenStreetMap). The child's RSS is 130 to 250 MB while it works, back to nothing when it stops.
 - **Nobody waits** (`world/reconcile.ts`). The first edit in a cell builds it, surveyed or not. Before its survey lands it stands on Natural
   Earth if the server has it, or plain land (`coarseTerrain`). When the survey lands, what was built is fitted to the real water: a road
   across a little water (up to 1.5 km) becomes a bridge by the game's own code, one running out into the water or across more is cut back to the
@@ -56,6 +77,7 @@ are in `docs/seamless/`.
 - A highway has no gate: traffic doesn't come and go at its border end.
 - New York's coast is hand-drawn and its neighbours' are OpenStreetMap, so the shore has a step at New York's border.
 - A built cell's socket opens when the view comes within 2.5 km, so what is on it pops in as the view reaches it.
-- A pan faster than a cell every 40 s or so outruns the surveys. That land is still built on, on coarse water, until they catch up.
+- A pan faster than a cell every 5 to 15 s (Overture; a cell every 40 s when it falls back on Overpass) outruns the surveys. That land is
+  still built on, on coarse water, until they catch up.
 - Hills at the far edges of the window, and trees, are made again when the camera stops, not while it moves.
 - Single-player New York, and any world with no `cell` in its map, carry on as they were.

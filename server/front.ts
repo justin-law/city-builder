@@ -21,6 +21,7 @@ import { pointsOf, routeEdit } from '../src/online/windowEdit';
 import { ASK_WITHIN, PIN_REACH, type Pin } from '../src/world/settlements';
 import { Pins } from './pins';
 import { Places } from './places';
+import { nearOf, RealPlacesSearch } from './realPlaces';
 import { mapTowns, peopleByWorld, type MapTown } from '../src/world/placeBook';
 import type { PlaceReport } from '../src/world/places';
 import { leaderboard } from '../src/world/leaderboard';
@@ -83,6 +84,8 @@ const UNDO_MS = 10 * 60_000, UNDO_KEEP = 20;
 const FAILS_TO_CLOSE = 5;
 /** Errors browsers report (POST /api/clientError): so many a minute from one address, so big, and the last so many kept. */
 const CLIENT_ERRORS_PER_MIN = 10, CLIENT_ERROR_BYTES = 8192, CLIENT_ERRORS_KEPT = 50;
+/** Searches for real places one address may make a minute (GET /api/places): a search a keystroke, typed fast, for a while. */
+const PLACE_SEARCHES_PER_MIN = 120;
 
 interface Conn { num: number; ws: WebSocket; shard: Shard; id: string; guest: boolean; energySent: string; slow: boolean }
 /** A player's line to the front itself. */
@@ -492,6 +495,7 @@ export async function startFront(o: FrontOptions): Promise<Front> {
       return;
     }
     if (what === 'clientError') { clientError(req, res); return; }
+    if (what === 'places') { placeSearch(req, res); return; }
     if (req.method !== 'POST') { res.statusCode = 405; res.end('{}'); return; }
     let body = '';
     req.on('data', (d) => { body += d; if (body.length > 4096) req.destroy(); });
@@ -567,6 +571,22 @@ export async function startFront(o: FrontOptions): Promise<Front> {
       console.warn(line);
       res.end('{"ok":true}');
     }));
+  }
+
+  /** GET /api/places?q=lond&near=lat,lon: real places by name (realPlaces.ts), for the search bar. */
+  const realPlaces = new RealPlacesSearch(), placeAsks = new Map<string, { at: number; n: number }>();
+  function placeSearch(req: http.IncomingMessage, res: http.ServerResponse): void {
+    if (req.method !== 'GET') { res.statusCode = 405; res.end('[]'); return; }
+    const ip = String(req.headers['x-forwarded-for'] ?? req.socket.remoteAddress ?? '').split(',')[0].trim(), now = Date.now();
+    if (placeAsks.size > 1000) placeAsks.clear();
+    let rate = placeAsks.get(ip);
+    if (!rate || now - rate.at > 60_000) placeAsks.set(ip, (rate = { at: now, n: 0 }));
+    if (++rate.n > PLACE_SEARCHES_PER_MIN) { res.statusCode = 429; res.end('[]'); return; }
+    const u = new URL(req.url ?? '/', 'http://x');
+    realPlaces.find(u.searchParams.get('q') ?? '', nearOf(u.searchParams.get('near'))).then(
+      (list) => { res.setHeader('Cache-Control', 'public, max-age=3600'); res.end(JSON.stringify(list)); },
+      (e: Error) => { if (!res.writableEnded) { res.statusCode = 503; res.end('[]'); } if (e.message !== 'busy') console.warn(`Place search failed: ${e.message}`); },
+    );
   }
 
   // ---------------------------------------------------------------- the admin page (see admin.ts): one city at a time, by ?shard=
@@ -952,6 +972,7 @@ export async function startFront(o: FrontOptions): Promise<Front> {
     async shutdown() {
       stopping = true;
       painter.stop();
+      realPlaces.stop();
       for (const t of timers) clearInterval(t);
       const list = [...shards.values()];
       const saved = await Promise.all(list.map((s) => s.stop(o.shutdownMs ?? SHUTDOWN_MS)));

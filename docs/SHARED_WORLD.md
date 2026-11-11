@@ -62,7 +62,8 @@ Single-player with every tool lives at **/advanced**.
 
 ## The screen (`src/ui/sharedShell.ts`, `src/shared.css`)
 
-A map app: search (a spot as `x, y`, Downtown, businesses and landmarks), the energy bar with `ENERGY=on`, a compass (tap: north up),
+A map app: search (places players have named, real places on Earth from the server's gazetteer: see "Searching real places" in
+ONLINE.md, players, a spot as `x, y`, Downtown, businesses and landmarks), the energy bar with `ENERGY=on`, a compass (tap: north up),
 a 2D / 3D button, Layers (the map views), zoom buttons on a desktop, one Build button (its menu: `src/ui/buildMenu.ts`), and a
 place card when you tap something: what it is, who built it and when, the last edits nearby, Share, Bulldoze
 (yours) and Report (anyone else's). A phone gets the card as a bottom sheet.

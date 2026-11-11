@@ -25,6 +25,7 @@ body.shared #inspector, body.shared #claimBtn, body.shared #help, body.shared #v
 #sw .sw-results button:first-child { border-top: 0; }
 #sw .sw-results button:hover { background: #f1f4f8; }
 #sw .sw-results b { display: block; font-weight: 600; }
+#sw .sw-results .sw-other { font-style: normal; font-weight: 400; opacity: .6; margin-left: 4px; }
 #sw .sw-results small, #sw .sw-results p { color: var(--sw-muted); font-size: 13px; }
 #sw .sw-results p { margin: 0; padding: 10px 16px; }
 /* Not searching: the bar says where you are (the input comes back on a tap); under it, who is building now. */

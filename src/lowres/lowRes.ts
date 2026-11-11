@@ -18,7 +18,7 @@ const CELL_PX = 2048;
 const CELL_Z = 10;
 
 /** The attribution the tiles ask for, and the water's and place names' (Overture Maps, read by the server): shown wherever they are. */
-export const ATTRIBUTION = 'OpenFreeMap © OpenMapTiles · Data © OpenStreetMap contributors (ODbL), Overture Maps Foundation (CDLA) · ESA WorldCover, Beck et al. Köppen-Geiger, NASA';
+export const ATTRIBUTION = 'OpenFreeMap © OpenMapTiles · © OpenStreetMap contributors · Overture Maps Foundation · ESA WorldCover, Beck et al. Köppen-Geiger, NASA';
 
 const KEEP_CELLS = 8;
 

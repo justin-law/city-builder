@@ -128,11 +128,36 @@ Railway provides `PORT`, and `DATA_DIR` defaults to `/data` in the image. The on
 variable to set is `ADMIN_KEY`, to reach City Hall. Keep it at one replica (two would be two separate
 worlds). The starting region uses about 100 MB of memory.
 
+The image installs the CA certificates and DuckDB's `httpfs` and `spatial` extensions when it is built (Debian, so DuckDB's prebuilt
+glibc binary runs): surveys read their water from Overture Maps on S3. If the extensions couldn't be installed then, the first survey
+downloads them, and if that fails too the water comes from Overpass, as it did before. `OVERTURE=off` skips Overture altogether.
+
 ### Anywhere else
 
 The `Dockerfile` in the repository builds and runs it. Any host that runs a
 container or a Node app with WebSockets and a persistent volume will do.
 Serverless and static hosts will not: the simulation has to keep running.
+
+## Searching real places
+
+The search bar finds real places on Earth as well as what players have named: countries, regions, towns and cities of 2,000 people or
+more and neighbourhoods of 5,000 (120,000 places), from Overture Maps' divisions (© OpenStreetMap contributors and others).
+
+- `scripts/build-places.mts` makes the gazetteer, `server/realPlaces.tsv.gz` (3 MB, committed), with DuckDB: a place's own name if it is
+  in Latin letters, else its English one (and a country or region by its English name), the other kept to show and to be found by
+  ("München" finds "munich"), and a context line ("Ontario, Canada"). Run it again for a new Overture release.
+- `src/world/placeSearch.ts` searches it: ported from tinyworlds (MIT; the notice is in the file). Accents and case don't matter, number
+  words and ordinals read as digits, abbreviations ("st", "mt", "ft") and whole queries ("nyc", "uk") stand for their words, initials find a
+  name ("slc"), and a typo is forgiven ("londn", "tokio"). Best match first: the name itself, then names it starts, names whose words it
+  starts, then the rest; within each, by size (log of people; a country before a town of its name, a city before the region named after
+  it). Every word of every name is kept once with the places it is in, so a query looks only at places that could match: 0 to 50 ms
+  over 120,000 places, where judging them all took a second with typos.
+- The server keeps it in a thread (`server/realPlacesWorker.ts`), started by the first search and stopped after ten minutes with none:
+  it takes a second to read and 40 MB, off the front's heap. `GET /api/places?q=lond&near=lat,lon` answers the best six; `near` (the
+  camera) lifts places within 500 km a little, enough to settle near ties (the Springfields), not to put London, Ontario before London.
+  120 searches a minute from one address, then 429.
+- The browser asks 180 ms after the typing stops, and lists them under the named places. Picking one goes there as a city picked on the
+  globe does, with no reload: from the globe it comes down, on the map it flies, from as high as a country needs to a town's size.
 
 ## How it works
 
