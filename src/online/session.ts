@@ -383,6 +383,7 @@ export async function joinRegion(g: Game): Promise<void> {
             hud.draftPrefix = () => sh.draftPrefix();
             hud.lineCard = (line, at) => sh.openLine(line, at);
             hud.legendSink = (html) => sh.drawViewKey(html);
+            hud.escapeLayers = () => sh.escapeLayers();
             shell.welcome(m.name, !!m.guest, newGuest);
             newGuest = false;
           }

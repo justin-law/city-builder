@@ -8,6 +8,7 @@ import { KINDS, centreOf } from '../world/buildings';
 import { DOWNTOWN } from '../world/plots';
 import { World } from '../world/world';
 import { JunctionPins } from './junctionPins';
+import { clearLabel, escapeClears, layersOn } from './layerClear';
 import { layerThumb } from './layerThumbs';
 import { phoneText } from './hud';
 import { BULLDOZE, buildCategories, categoryGrid, fillPictures, isSculpt, itemList, type BuildItem } from './buildMenu';
@@ -260,7 +261,7 @@ export class SharedShell {
         <button type="button" class="sw-zoom nomobile" data-z="in" title="Zoom in">+</button>
         <button type="button" class="sw-zoom nomobile" data-z="out" title="Zoom out">−</button>
         <button type="button" class="sw-peg" title="Street View: drag the little person onto a road, or tap here and then tap a road" aria-label="Street View"><svg viewBox="0 0 24 24"><circle cx="12" cy="5" r="3"/><path d="M8.5 9.5h7a1.5 1.5 0 0 1 1.5 1.5v4.5h-2.2V22H9.2v-6.5H7V11a1.5 1.5 0 0 1 1.5-1.5z"/></svg></button>
-        <button type="button" class="sw-layers" title="Layers: traffic, zones, photos, and more"><svg viewBox="0 0 24 24" class="line"><path d="M12 3 3 7.5 12 12l9-4.5z"/><path d="m3 12 9 4.5 9-4.5"/><path d="m3 16.5 9 4.5 9-4.5"/></svg></button>
+        <span class="sw-lwrap"><button type="button" class="sw-lchip hidden" title="Turn off every map layer showing (Esc)"><svg viewBox="0 0 24 24" class="line"><path d="M6 6l12 12M18 6 6 18"/></svg><span></span></button><button type="button" class="sw-layers" title="Layers: traffic, zones, photos, and more"><svg viewBox="0 0 24 24" class="line"><path d="M12 3 3 7.5 12 12l9-4.5z"/><path d="m3 12 9 4.5 9-4.5"/><path d="m3 16.5 9 4.5 9-4.5"/></svg></button></span>
         <button type="button" class="sw-cam" title="Take a photo of this view, to pin on the map or keep" aria-label="Take a photo">${CAMERA_ICON}</button>
       </div>
       <div class="sw-bopts hidden" role="group" aria-label="Size and look"></div>
@@ -435,6 +436,7 @@ export class SharedShell {
       d.view.zoomAt(b.dataset.z === 'in' ? 1 / 1.5 : 1.5, c.left + c.width / 2, c.top + c.height / 2);
     }));
     $('.sw-layers').addEventListener('click', () => this.toggleLayers());
+    $('.sw-lchip').addEventListener('click', (e) => { e.stopPropagation(); this.clearLayers(); });
     this.street = new StreetView({ world: d.world, view: d.view, message: d.message, photo: () => void this.photos.take(), onChange: (on) => { if (on) { this.closePanels(); if (d.tools.tool !== 'inspect') this.putDown(); } } });
     this.pegman($('.sw-peg'));
     $('.sw-cam').addEventListener('click', () => void this.photos.take());
@@ -575,6 +577,7 @@ export class SharedShell {
       this.drawEnergy();
       if (d.blueprint.drafting) this.drawBlueprint();
       layersBtn.classList.toggle('on', d.layers.now() !== 'none');
+      this.drawLayerChip();
       this.syncHeld();
       const connecting = d.tools.tool === 'connect';
       connectBtn.classList.toggle('hidden', !connecting);
@@ -831,6 +834,43 @@ barMessage(text: string, bad: boolean, ms = bad ? 5000 : 4000): boolean {
     this.lkey.classList.toggle('hidden', !html);
   }
 
+  /** What is showing that Clear would turn off: the map view, Photos, Tunnels (layerClear.ts). */
+  private layersOn(): ReturnType<typeof layersOn> {
+    return layersOn({ view: this.d.layers.now(), photos: this.photos.on, tunnels: this.d.tools.undergroundLayer });
+  }
+
+  /** Every map layer off at once: the view, and the map details over it. */
+  private clearLayers(): void {
+    const on = this.layersOn();
+    if (on.includes('view')) this.d.layers.pick('none');
+    if (on.includes('photos')) this.photos.set(false);
+    if (on.includes('tunnels')) this.d.tools.undergroundLayer = false;
+    if (!this.layerPop.classList.contains('hidden')) this.drawLayers();
+    this.drawLayerChip();
+  }
+
+  /** The chip by the Layers button while the menu is shut: how many layers are showing, and a tap clears them. */
+  private drawLayerChip(): void {
+    const chip = this.root.querySelector<HTMLElement>('.sw-lchip')!, n = this.layersOn().length;
+    const show = n > 0 && this.layerPop.classList.contains('hidden');
+    chip.classList.toggle('hidden', !show);
+    if (!show) return;
+    const text = clearLabel(n);
+    if (chip.lastElementChild!.textContent !== text) { chip.lastElementChild!.textContent = text; chip.setAttribute('aria-label', `Clear ${n} map layer${n === 1 ? '' : 's'}`); }
+  }
+
+  /**
+   * Escape with nothing in hand (Hud.toggleMenu asks, ahead of its own map view and menu): with Layers open, it is
+   * left to close (the keydown below); otherwise, with no panel open and not in Street View, the layers are cleared.
+   */
+  escapeLayers(): boolean {
+    if (!this.layerPop.classList.contains('hidden')) return true;
+    const street = !!this.d.view.street || document.body.classList.contains('street-pick');
+    if (!escapeClears({ layers: this.layersOn().length, toolInHand: this.d.tools.tool !== 'inspect', panelOpen: this.panelOpen(), street })) return false;
+    this.clearLayers();
+    return true;
+  }
+
   /** The Layers menu, like a map app's: a tile with a picture for each map view, and the map type (2D or 3D). A popover beside the button on a desktop, a bottom sheet on a phone. */
   private toggleLayers(): void {
     if (!this.layerPop.classList.contains('hidden')) { this.hideLayers(); return; }
@@ -847,13 +887,13 @@ barMessage(text: string, bad: boolean, ms = bad ? 5000 : 4000): boolean {
 
   /** `flat`: the map type being turned to (the tilt takes a moment). */
   private drawLayers(flat = this.d.view.pitch > (TILTED + FLAT) / 2): void {
-    const views = this.d.layers.list().filter((v) => v.id !== 'none' && (v.id !== 'places' || this.d.plane)), now = this.d.layers.now();
+    const views = this.d.layers.list().filter((v) => v.id !== 'none' && (v.id !== 'places' || this.d.plane)), now = this.d.layers.now(), on = this.layersOn();
     const groups = LAYER_GROUPS.map((g) => ({ title: g.title, views: g.ids.flatMap((id) => views.filter((v) => v.id === id)) }));
     groups[groups.length - 1].views.push(...views.filter((v) => !LAYER_GROUPS.some((g) => g.ids.includes(v.id))));
     const tile = (attr: string, id: string, name: string, on: boolean, blurb: string) =>
       `<button type="button" ${attr} class="sw-tile${on ? ' on' : ''}" title="${esc(blurb)}" aria-pressed="${on}"><span class="sw-thumb">${layerThumb(id)}</span><b>${esc(name)}</b></button>`;
     this.layerPop.innerHTML = `<div class="sw-grab"></div>
-      <div class="sw-lhead"><h3>Layers</h3><button type="button" class="sw-x" data-l="close" title="Close">×</button></div>
+      <div class="sw-lhead"><h3>Layers</h3>${on.length ? `<button type="button" class="sw-lclear" data-l="clear" title="Turn off every map layer showing (Esc)">${clearLabel(on.length)}</button>` : ''}<button type="button" class="sw-x" data-l="close" title="Close">×</button></div>
       ${groups.filter((g) => g.views.length).map((g) => `<section><h4>${g.title}</h4><div class="sw-tiles">${g.views.map((v) => tile(`data-view="${v.id}"`, v.id, v.name, v.id === now, v.blurb)).join('')}</div></section>`).join('')}
       <section><h4>Map details</h4><div class="sw-tiles">${tile('data-detail="underground"', 'underground', 'Tunnels', this.d.tools.undergroundLayer, 'Tunnels and subway lines, shown through the ground')}${tile('data-detail="photos"', 'photos', 'Photos', this.photos.on, `Pictures players took, pinned where they took them (${this.photos.count}). Take one with the camera button.`)}</div></section>
       <section><h4>Map type</h4><div class="sw-tiles">${tile('data-type="flat"', 'flat', '2D', flat, 'Straight down, like a paper map')}${tile('data-type="tilted"', 'tilted', '3D', !flat, 'Tilted, so the buildings stand up')}</div></section>`;
@@ -863,6 +903,7 @@ barMessage(text: string, bad: boolean, ms = bad ? 5000 : 4000): boolean {
     const b = (e.target as HTMLElement).closest<HTMLElement>('button');
     if (!b) return;
     if (b.dataset.l === 'close') { this.hideLayers(); return; }
+    if (b.dataset.l === 'clear') { this.clearLayers(); return; }
     // (a view's tile again turns it off, as on a map app)
     if (b.dataset.view) {
       const v = b.dataset.view === this.d.layers.now() ? 'none' : b.dataset.view;

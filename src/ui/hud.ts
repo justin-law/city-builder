@@ -196,6 +196,7 @@ export class Hud {
     document.addEventListener('pointerdown', (e) => { if (!time.contains(e.target as Node)) time.classList.remove('open'); }); // (a tap anywhere else closes it)
     $('camToggle').addEventListener('click', () => { if ($('camera').classList.toggle('open')) this.focus('camera'); });
     $('overlayBtn').addEventListener('click', () => this.viewMenu());
+    $('viewClearBtn').addEventListener('click', () => this.pickView('none'));
     $('viewMenu').addEventListener('click', (e) => { const b = (e.target as HTMLElement).closest<HTMLElement>('[data-view]'); if (b) this.pickView(b.dataset.view as MapView); });
     $('helpBtn').addEventListener('click', () => { this.sheet(null); if ($('help').classList.toggle('open')) this.focus('sheet'); });
     $('cashBtn').addEventListener('click', () => this.sheet('ledger'));
@@ -378,6 +379,7 @@ export class Hud {
     $('overlayBtn').classList.toggle('on', on);
     $('overlayBtn').querySelector('.lbl')!.textContent = on ? v.name : 'Views';
     $('overlayBtn').title = `Map views (V steps through them)${on ? `. Showing: ${v.name}` : ''}`;
+    $('viewClearBtn').classList.toggle('hidden', !on);
   }
   /** The list of map views, under the Views button. */
   private viewMenu(): void {
@@ -1050,6 +1052,9 @@ export class Hud {
   /** Undo (or redo) the last edit; set by main. */
   undo?: (redo: boolean) => void;
 
+  /** The shared world's Layers (sharedShell.ts): Escape closes that menu or clears the layers showing, ahead of the map view and the menu here. True: it did. */
+  escapeLayers: (() => boolean) | null = null;
+
   /** Esc: open the menu, or close it if it's open. */
   toggleMenu(): void {
     if (!$('modal').classList.contains('hidden')) $('modal').classList.add('hidden');
@@ -1057,6 +1062,7 @@ export class Hud {
     else if (SHEETS.some((k) => !$(k).classList.contains('hidden'))) this.sheet(null);
     else if ($('help').classList.contains('open')) $('help').classList.remove('open');
     else if (this.cat) { this.cat = null; this.onToolChange(); } // Esc closes an open tray first
+    else if (this.escapeLayers?.()) { /* (the shared world's Layers took it) */ }
     else if (this.view !== 'none' && !this.toolViews.owns(this.view)) this.resetLayerView(); // then a map view, then the menu
     else void this.newGameMenu();
   }
