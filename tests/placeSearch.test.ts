@@ -6,7 +6,10 @@ import { afterAll, describe, expect, it } from 'vitest';
 import { Energy } from '../server/energy';
 import { startFront } from '../server/front';
 import { nearOf, RealPlaces, RealPlacesSearch, type RealPlace } from '../server/realPlaces';
-import { createSearchIndex, editDistance, EN_RULES, normalize, tierOf, typosAllowed, type MatchTier, type Searchable } from '../src/world/placeSearch';
+import { createSearchIndex, editDistance, EN_RULES, normalize, tierOf, typosAllowed, type MatchTier } from '../src/world/placeSearch';
+
+/** A place in these tests: its name, another, its context line and its rank. */
+type Searchable = { n: string; alt?: string; b?: string; r: number };
 
 const dirs: string[] = [];
 afterAll(() => { for (const d of dirs) fs.rmSync(d, { recursive: true, force: true }); });
@@ -56,7 +59,7 @@ describe('searching places', () => {
     { n: 'Saint Petersburg', b: 'Russia', r: 6.7 },
     { n: 'Salt Lake City', b: 'Utah, United States', r: 5.3 },
     { n: 'München', alt: 'Munich', b: 'Bavaria, Germany', r: 6.2 },
-    { n: 'Tokyo', other: '東京', b: 'Japan', r: 7.1 } as Searchable,
+    { n: 'Tokyo', b: 'Japan', r: 7.1 },
     { n: 'Kingston upon Hull', b: 'England, United Kingdom', r: 5.4 },
     { n: 'Philadelphia', b: 'Pennsylvania, United States', r: 6.2 },
   ];
