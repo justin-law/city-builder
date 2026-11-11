@@ -26,8 +26,16 @@ export interface RealPlace {
   context: string;
   lat: number;
   lon: number;
-  people?: number;
+  /** How far out to show it (half height on screen, metres): a country or region whole, as far as the plane goes; a town by its size. */
+  reach: number;
 }
+
+/**
+ * How far out a place picked in search is shown. Its people decide a town's, here: the search never sends a real place's population,
+ * as the game has nobody living there unless players build it.
+ */
+export const reachOf = (kind: PlaceKind, people: number): number =>
+  kind === 'country' ? 75000 : kind === 'region' ? 40000 : kind === 'hood' ? 1500 : Math.round(Math.min(20000, Math.max(1200, 600 + 20 * Math.sqrt(people))));
 
 const FILE = new URL('./realPlaces.tsv.gz', import.meta.url);
 /** How far a place's rank (about log10 of its people) is lifted for being near the camera, and out to how far (km). */
@@ -80,8 +88,8 @@ export class RealPlaces {
   }
 
   place(i: number): RealPlace {
-    const other = this.others.get(i), people = this.people[i];
-    return { kind: KINDS[this.kind[i]], name: this.names[i], ...(other ? { other } : {}), context: this.contexts[this.ctx[i]], lat: Math.round(this.lat[i] * 1e4) / 1e4, lon: Math.round(this.lon[i] * 1e4) / 1e4, ...(people ? { people } : {}) };
+    const other = this.others.get(i), kind = KINDS[this.kind[i]];
+    return { kind, name: this.names[i], ...(other ? { other } : {}), context: this.contexts[this.ctx[i]], lat: Math.round(this.lat[i] * 1e4) / 1e4, lon: Math.round(this.lon[i] * 1e4) / 1e4, reach: reachOf(kind, this.people[i]) };
   }
 
   /** The best few real places for what is typed, the nearer `near` a little ahead. */

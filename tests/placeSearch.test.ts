@@ -164,7 +164,10 @@ describe('the gazetteer of real places', () => {
 
   it('reads every place it knows the kind of', () => {
     expect(p.size).toBe(8);
-    expect(p.place(7)).toEqual({ kind: 'town', name: 'Tokyo', other: '東京都', context: 'Japan', lat: 35.6769, lon: 139.7639, people: 13613660 });
+    // (its people only rank it and say how far out to show it: they are never sent)
+    expect(p.place(7)).toEqual({ kind: 'town', name: 'Tokyo', other: '東京都', context: 'Japan', lat: 35.6769, lon: 139.7639, reach: 20000 });
+    expect(p.find('georgia', null).map((x) => x.reach)).toEqual([75000, 40000]);
+    expect(p.find('springfield', null).every((x) => !('people' in x))).toBe(true);
   });
 
   it('puts a country before a region of its name, and a city before the region named after it', () => {
@@ -211,6 +214,8 @@ describe('GET /api/places', () => {
       const get = (q: string) => fetch(`http://127.0.0.1:${f.port}/api/places?${q}`);
       const london = (await (await get('q=lond')).json()) as RealPlace[];
       expect(london[0]).toMatchObject({ kind: 'town', name: 'London', context: 'England, United Kingdom' });
+      // (no real place's population leaves the server: nobody lives there in the game)
+      expect(london.some((x) => 'people' in x)).toBe(false);
       // (nearness only settles what is close to a tie: the Springfields, not London, Ontario against London)
       expect(((await (await get('q=london&near=42.98,-81.25')).json()) as RealPlace[])[0].context).toBe('England, United Kingdom');
       expect(((await (await get('q=springfield&near=39.8,-89.65')).json()) as RealPlace[])[0].context).toBe('Illinois, United States');

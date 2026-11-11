@@ -21,7 +21,8 @@ import { SIZES, sizesOf } from '../world/sizes';
 import { heightLabel, MIN_LEVEL } from '../input/roadHeight';
 import type { PlaneConnection } from '../online/planeConnection';
 import { greatCircle, type LatLon } from '../world/geo';
-import { ASK_WITHIN, continentOf, PIN_GAP, type Pin } from '../world/settlements';
+import { ASK_WITHIN, PIN_GAP, type Pin } from '../world/settlements';
+import { pinRow, placeGroups, realRow, type RealPlace } from './searchRows';
 import { PlaceNames } from './placeNames';
 import { outlineZoom, OUTLINE_ZOOM_MAX, placeHighlight, placesLayer } from './placeOverlay';
 import type { PlaneRing } from '../world/placeBook';
@@ -148,12 +149,6 @@ const LAYER_GROUPS: { title: string; ids: string[] }[] = [
 
 /** How far out a named place picked in search is shown (half height on screen, metres). */
 const PIN_ZOOM = 1500;
-/** A real place found in search (server/realPlaces.ts), as GET /api/places sends it. */
-interface RealPlace { kind: 'country' | 'region' | 'town' | 'hood'; name: string; other?: string; context: string; lat: number; lon: number; people?: number }
-/** How far out a real place picked in search is shown: a country or a region whole (as far as the plane goes), a town by its size. */
-const realZoom = (p: RealPlace): number =>
-  p.kind === 'country' ? 75000 : p.kind === 'region' ? 40000 : p.kind === 'hood' ? 1500 : Math.round(Math.min(20000, Math.max(1200, 600 + 20 * Math.sqrt(p.people ?? 0))));
-const REAL_KIND: Record<RealPlace['kind'], string> = { country: 'Country', region: 'Region', town: 'Town', hood: 'Neighbourhood' };
 /** The wait after a keystroke before real places are asked for: typing on doesn't ask for every letter. */
 const REAL_WAIT_MS = 180;
 /** How often the Places layer asks again while it is on. */
@@ -1294,7 +1289,7 @@ barMessage(text: string, bad: boolean, ms = bad ? 5000 : 4000): boolean {
     if (ask && q.length >= 2 && q !== this.found.q) this.d.send({ type: 'find', q });
     if (ask && q.length >= 2 && q !== this.real.q) this.askReal(q);
     const real = q.length >= 2 && this.real.q === q ? this.real.list : [];
-    const realList = real.map((p, k) => `<button type="button" data-real="${k}"><b>${esc(p.name)}${p.other ? ` <i class="sw-other">${esc(p.other)}</i>` : ''}</b><small>${REAL_KIND[p.kind]}${p.context ? ` · ${esc(p.context)}` : ''}${p.people ? ` · Pop. ${p.people.toLocaleString()}` : ''}</small></button>`).join('');
+    const realRows = real.map(realRow);
     const players = q.length >= 2 && this.found.q === q ? this.found.players : [];
     const people = players.map((p) => {
       const made = p.roads + p.buildings ? `${p.roads} road${p.roads === 1 ? '' : 's'}${p.buildings ? `, ${p.buildings} building${p.buildings === 1 ? '' : 's'}` : ''}` : 'Nothing built yet';
@@ -1304,7 +1299,8 @@ barMessage(text: string, bad: boolean, ms = bad ? 5000 : 4000): boolean {
     if (xy) out.push({ name: `${xy[1]}, ${xy[2]}`, sub: 'Go to this spot', p: { x: Number(xy[1]), y: Number(xy[2]) } });
     // (the world's named places, wherever they are: nothing here has to be loaded to find them. On the plane there is no one downtown.)
     const places = (q ? this.names?.find(q) : this.names?.top(5)) ?? [];
-    const placeList = places.map((p) => `<button type="button" data-pin="${esc(p.id)}"><b>${esc(p.name)}</b><small>${this.names!.shared(p) ? continentOf(p.lat, p.lon) : 'Place'} · ${p.size ? `Pop. ${p.size.toLocaleString()} · ` : ''}named by ${esc(p.by)}</small></button>`).join('');
+    // (players' cities first, then real places on Earth: see searchRows.ts)
+    const placeList = placeGroups(places.map((p) => pinRow(p, this.names!.shared(p))), realRows);
     if (!this.d.plane && (!q || 'downtown'.includes(q))) out.push({ name: 'Downtown', sub: 'Where the city began', p: DOWNTOWN });
     if (q.length >= 2) {
       const seen = new Set<string>(), t = this.d.view.target, found: { name: string; sub: string; p: V2; d: number }[] = [];
@@ -1318,7 +1314,7 @@ barMessage(text: string, bad: boolean, ms = bad ? 5000 : 4000): boolean {
       }
       out.push(...found.sort((a, b) => a.d - b.d).slice(0, 7));
     }
-    this.results.innerHTML = out.length || people || placeList || realList ? placeList + realList + people + out.map((o) => `<button type="button" data-x="${o.p.x}" data-y="${o.p.y}"><b>${esc(o.name)}</b><small>${esc(o.sub)}</small></button>`).join('') : q ? `<p>Nothing by that name nearby. Try ${this.d.plane ? 'a place someone has named, ' : ''}a player, a business, a landmark (hospital, stadium), or x, y.</p>` : '';
+    this.results.innerHTML = out.length || people || placeList ? placeList + people + out.map((o) => `<button type="button" data-x="${o.p.x}" data-y="${o.p.y}"><b>${esc(o.name)}</b><small>${esc(o.sub)}</small></button>`).join('') : q ? `<p>Nothing by that name nearby. Try ${this.d.plane ? 'a place someone has named, ' : ''}a player, a business, a landmark (hospital, stadium), or x, y.</p>` : '';
     this.results.classList.toggle('hidden', !this.results.innerHTML);
   }
 
@@ -1386,7 +1382,7 @@ barMessage(text: string, bad: boolean, ms = bad ? 5000 : 4000): boolean {
     this.cleared();
     this.results.classList.add('hidden');
     this.input.blur();
-    const at = { lat: p.lat, lon: p.lon }, zoom = realZoom(p);
+    const at = { lat: p.lat, lon: p.lon }, zoom = p.reach;
     if (globeLink.landAt?.(at, zoom)) return;
     this.fly(pl.goTo(at), zoom);
     this.d.send({ type: 'view', ...this.d.view.groundBounds() });

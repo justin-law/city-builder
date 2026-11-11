@@ -22,7 +22,16 @@ body.shared #inspector, body.shared #claimBtn, body.shared #help, body.shared #v
 #sw .sw-me.guest { background: #8b94a3; }
 #sw .sw-results { margin-top: 6px; background: var(--sw-card); border-radius: 14px; box-shadow: var(--sw-shadow); overflow: hidden; max-height: 50vh; overflow-y: auto; }
 #sw .sw-results button { display: block; width: 100%; text-align: left; border: 0; background: none; padding: 10px 16px; border-top: 1px solid var(--sw-edge); }
-#sw .sw-results button:first-child { border-top: 0; }
+#sw .sw-results button:first-child, #sw .sw-results .sw-rhead + button { border-top: 0; }
+/* Place results (searchRows.ts): players' cities, then real-world locations, quieter, each with its icon and, when both show, a header. */
+#sw .sw-results .sw-rhead { margin: 0; padding: 8px 16px 2px; font-size: 11px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--sw-muted); border-top: 1px solid var(--sw-edge); }
+#sw .sw-results .sw-rhead:first-child { border-top: 0; }
+#sw .sw-results .sw-built, #sw .sw-results .sw-real { display: flex; gap: 12px; align-items: flex-start; }
+#sw .sw-results .sw-built > span, #sw .sw-results .sw-real > span { min-width: 0; flex: 1; }
+#sw .sw-results .sw-ricon { flex: none; width: 18px; height: 18px; margin-top: 2px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+#sw .sw-results .sw-built .sw-ricon { color: var(--sw-blue); }
+#sw .sw-results .sw-real .sw-ricon { color: var(--sw-muted); }
+#sw .sw-results .sw-real b { font-weight: 500; }
 #sw .sw-results button:hover { background: #f1f4f8; }
 #sw .sw-results b { display: block; font-weight: 600; }
 #sw .sw-results .sw-other { font-style: normal; font-weight: 400; opacity: .6; margin-left: 4px; }

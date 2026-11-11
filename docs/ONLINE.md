@@ -156,7 +156,12 @@ more and neighbourhoods of 5,000 (120,000 places), from Overture Maps' divisions
   it takes a second to read and 40 MB, off the front's heap. `GET /api/places?q=lond&near=lat,lon` answers the best six; `near` (the
   camera) lifts places within 500 km a little, enough to settle near ties (the Springfields), not to put London, Ontario before London.
   120 searches a minute from one address, then 429.
-- The browser asks 180 ms after the typing stops, and lists them under the named places. Picking one goes there as a city picked on the
+- A real place is only somewhere to go: nobody lives there in the game until players build it. So its population is never sent (it only
+  ranks it and sets how far out to show it, `reach`), and it is never called a city. The results come in two groups (`src/ui/searchRows.ts`):
+  **On the map**, the cities players have named ("Player city · named by Ana · 1,250 living here", a tower-block icon), then
+  **Real-world locations** ("Real-world location · England, United Kingdom", or region, country, neighbourhood; a quieter globe icon).
+  A player city and a real place of the same name both show, each in its group.
+- The browser asks 180 ms after the typing stops. Picking one goes there as a city picked on the
   globe does, with no reload: from the globe it comes down, on the map it flies, from as high as a country needs to a town's size.
 
 ## How it works
