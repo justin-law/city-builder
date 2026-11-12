@@ -2,26 +2,28 @@ import { describe, expect, it } from 'vitest';
 import { straight } from '../src/net/geometry';
 import { applyCommand, type Command } from '../src/online/commands';
 import { commandFootprint } from '../src/online/metroFootprint';
-import { fillHoles, metroRefusal, metroRegions, MetroLock, rasterize, regionRings, solidRegion, type MetroRegion } from '../src/world/metroLock';
+import { fillHoles, HOLE_SHARE, metroRefusal, metroRegions, MetroLock, rasterize, regionNearCell, regionRings, solidRegion, THIN_BAND, type MetroRegion } from '../src/world/metroLock';
 import { placeScopes, stitchPlaces } from '../src/world/placeBook';
-import { surveyPlaces, type PlaceBuilding } from '../src/world/places';
+import { surveyPlaces, type PlaceBuilding, type PlaceRoad } from '../src/world/places';
 import { cell, cellToPlane, fromCell } from '../src/world/plane';
 import { buildRegion } from '../src/world/region';
 import { World } from '../src/world/world';
 
 /** A square ring, anticlockwise (land) or clockwise (a hole), x0, y0, x1, y1 ... */
 const square = (x0: number, y0: number, x1: number, y1: number, hole = false) => (hole ? [x0, y0, x0, y1, x1, y1, x1, y0] : [x0, y0, x1, y0, x1, y1, x0, y1]);
+/** A square band, `w` thick, round the square x0..x1, y0..y1 (its outside edge). */
+const band = (x0: number, y0: number, x1: number, y1: number, w: number) => [square(x0, y0, x1, y1), square(x0 + w, y0 + w, x1 - w, y1 - w, true)];
 /** Is this point in the region? */
 const inside = (r: MetroRegion, x: number, y: number) => new MetroLock([r]).at({ x, y }).length > 0;
 const region = (owners: string[], rings: number[][], name = 'Annville'): MetroRegion => ({ key: name, name, owners, by: owners.map((o) => o.toUpperCase()), ...solidRegion(rings)! });
 
 describe('metros made solid', () => {
   it('fills a hole all the way round, as a donut', () => {
-    const g = rasterize([square(0, 0, 1000, 1000), square(300, 300, 700, 700, true)])!;
-    const at = (x: number, y: number) => g.mask[Math.floor((y - g.y0) / g.step) * g.nx + Math.floor((x - g.x0) / g.step)];
+    const g = rasterize(band(0, 0, 1000, 1000, 300), 50)!;
+    const at = (x: number, y: number) => new MetroLock([{ key: '', name: '', owners: [], by: [], ...g }]).at({ x, y }).length;
     expect(at(500, 500)).toBe(0); // (the survey's outline has a hole there)
     expect(at(100, 500)).toBe(1);
-    expect(fillHoles(g.mask, g.nx, g.ny)).toBeGreaterThan(0);
+    expect(fillHoles(g.rows, g.nx)).toBeGreaterThan(0);
     expect(at(500, 500)).toBe(1);
     expect(at(-100, 500)).toBe(0);
   });
@@ -39,22 +41,15 @@ describe('metros made solid', () => {
     expect(inside(l, 150, 800)).toBe(true);
   });
 
-  it('fills a hole closed off only by squares touching at a corner', () => {
-    // A ring of 100 m blocks, two of them meeting only corner to corner (as patches do, places.ts).
-    const rings = [square(0, 0, 400, 100), square(0, 100, 100, 400), square(100, 300, 300, 400), square(300, 100, 400, 300)];
-    const r = region(['ann'], rings);
-    expect(inside(r, 200, 200)).toBe(true);
-  });
-
   it('fills a hole made by two worlds\' outlines together (a ring of town across a border)', () => {
     // Two C shapes facing each other, each with no hole of its own.
-    const west = [0, 0, 500, 0, 500, 200, 200, 200, 200, 800, 500, 800, 500, 1000, 0, 1000];
-    const east = [500, 0, 1000, 0, 1000, 1000, 500, 1000, 500, 800, 800, 800, 800, 200, 500, 200];
+    const west = [0, 0, 500, 0, 500, 300, 300, 300, 300, 700, 500, 700, 500, 1000, 0, 1000];
+    const east = [500, 0, 1000, 0, 1000, 1000, 500, 1000, 500, 700, 700, 700, 700, 300, 500, 300];
     expect(inside(region(['ann'], [west, east]), 500, 500)).toBe(true);
   });
 
   it('draws the solid outline: one ring, no hole', () => {
-    const r = region(['ann'], [square(0, 0, 1000, 1000), square(300, 300, 700, 700, true)]);
+    const r = region(['ann'], band(0, 0, 1000, 1000, 300));
     const rings = regionRings(r);
     expect(rings).toHaveLength(1);
     const xs = rings[0].pts.filter((_, k) => k % 2 === 0);
@@ -63,26 +58,75 @@ describe('metros made solid', () => {
   });
 });
 
+describe('what a metro can claim', () => {
+  it('does not fill a hole behind a band too thin to close it', () => {
+    // One street of houses deep (100 m) round 500 m of nothing: under 2 * THIN_BAND + 1 squares.
+    expect(100).toBeLessThan((2 * THIN_BAND + 1) * 50);
+    expect(inside(region(['ann'], band(0, 0, 700, 700, 100)), 350, 350)).toBe(false);
+    // Two streets deep, round a smaller middle: a town round its park.
+    expect(inside(region(['ann'], band(0, 0, 900, 900, 250)), 450, 450)).toBe(true);
+  });
+
+  it('does not let a big city claim land with a thin loop off it', () => {
+    // A solid city 3 km across, and a loop 100 m thick off its east side round a square kilometre of nothing.
+    const city = square(0, 0, 3000, 3000), loop = band(3000, 1000, 4200, 2200, 100);
+    const r = region(['ann'], [city, ...loop]);
+    expect(inside(r, 1500, 1500)).toBe(true);
+    expect(inside(r, 3600, 1600)).toBe(false);
+    // (the same loop built up thick enough is the city's)
+    expect(inside(region(['ann'], [city, ...band(3000, 1000, 4200, 2200, 300)]), 3600, 1600)).toBe(true);
+  });
+
+  it('does not fill a hole much bigger than what is built round it', () => {
+    // A band 300 m thick round 4.4 km of nothing: thick enough, but the hole is over three times what is built.
+    const r = region(['ann'], band(0, 0, 5000, 5000, 300));
+    expect(inside(r, 2500, 2500)).toBe(false);
+    expect(inside(r, 150, 2500)).toBe(true);
+    // (just under HOLE_SHARE of it, it is filled)
+    const side = 3000, hole = Math.floor(Math.sqrt((HOLE_SHARE * side * side) / (1 + HOLE_SHARE)) / 50) * 50 - 50, w = (side - hole) / 2;
+    expect(inside(region(['ann'], band(0, 0, side, side, w)), side / 2, side / 2)).toBe(true);
+  });
+
+  it('works for a city of any size, with a park in proportion', () => {
+    // 300 km across with a park 100 km across in the middle: nothing caps how big a metro can be.
+    const big = 300_000, park = 100_000, a = (big - park) / 2;
+    const t0 = performance.now(), r = region(['ann'], band(0, 0, big, big, a));
+    expect(performance.now() - t0).toBeLessThan(5000);
+    expect(r.step).toBe(50);
+    expect(inside(r, big / 2, big / 2)).toBe(true);
+    expect(inside(r, -100, big / 2)).toBe(false);
+    // Each world is sent only its part.
+    const c = cell(0, 0), part = regionNearCell({ ...r, x0: r.x0 + c.x - big / 2, y0: r.y0 + c.y - big / 2 }, c, 500)!;
+    expect(part.nx * part.ny).toBeLessThan(2.5e6);
+    expect(new MetroLock([part]).at({ x: c.x, y: c.y })).toHaveLength(1);
+    expect(regionRings(r).length).toBe(1);
+  });
+});
+
 describe('a town round a park, from its buildings', () => {
   let nextId = 1;
   const lot = (x: number, y: number, households: number): PlaceBuilding => ({ id: nextId++, ox: x, oy: y - 5, ux: 1, uy: 0, vx: 0, vy: 1, w: 10, d: 10, households, jobs: 0 });
-  // Houses on a ring of 100 m squares, 1.5 km across, round an empty middle 900 m across: wider than the survey's closing bridges.
+  // Houses on a ring of 100 m squares, 1.7 km across and 400 m deep, round an empty middle 900 m across: wider than the survey's closing bridges.
   const buildings: PlaceBuilding[] = [];
-  for (let x = 50; x < 1500; x += 100) for (let y = 50; y < 1500; y += 100) if (x < 300 || x > 1200 || y < 300 || y > 1200) buildings.push(lot(x, y, 4));
+  for (let x = 50; x < 1700; x += 100) for (let y = 50; y < 1700; y += 100) if (x < 400 || x > 1300 || y < 400 || y > 1300) buildings.push(lot(x, y, 4));
   const c = cell(3, 3), pins = [{ id: 'p', name: 'Annville', ...fromCell(c, { x: 50, y: 50 }) }];
-  const { report } = surveyPlaces({ buildings, half: c.half, pins: [{ id: 'p', x: 50, y: 50 }], day: 1 });
-  const book = stitchPlaces([{ world: 'w', row: 3, col: 3, report }], pins);
-  const metros = metroRegions(book, new Map([['p', { owner: 'ann', by: 'Ann' }]]));
-  const at = (x: number, y: number) => new MetroLock(metros, (p) => cellToPlane(c, p)).at({ x, y });
+  const metrosOf = (bs: PlaceBuilding[], roads: PlaceRoad[] = []) => {
+    const { report } = surveyPlaces({ buildings: bs, half: c.half, pins: [{ id: 'p', x: 50, y: 50 }], day: 1, roads });
+    const book = stitchPlaces([{ world: 'w', row: 3, col: 3, report }], pins);
+    return { report, book, metros: metroRegions(book, new Map([['p', { owner: 'ann', by: 'Ann' }]])) };
+  };
+  const { report, book, metros } = metrosOf(buildings);
+  const atIn = (m: MetroRegion[]) => (x: number, y: number) => new MetroLock(m, (p) => cellToPlane(c, p)).at({ x, y });
+  const at = atIn(metros);
 
   it('has a hole in its survey, and none in its metro', () => {
     expect(report.patches).toHaveLength(1);
     expect(report.patches[0].rings.length).toBeGreaterThan(1);
     expect(metros).toHaveLength(1);
     expect(metros[0].owners).toEqual(['ann']);
-    expect(at(750, 750)).toHaveLength(1);
-    expect(at(150, 750)).toHaveLength(1);
-    expect(at(2500, 750)).toHaveLength(0);
+    expect(at(850, 850)).toHaveLength(1);
+    expect(at(150, 850)).toHaveLength(1);
+    expect(at(2500, 850)).toHaveLength(0);
   });
 
   it('draws the card\'s metro solid', () => {
@@ -90,6 +134,32 @@ describe('a town round a park, from its buildings', () => {
     expect(plain.metro.rings.length).toBeGreaterThan(1);
     expect(solid.metro.rings).toHaveLength(1);
     expect(solid.metro.people).toBe(plain.metro.people);
+  });
+
+  /** A road's points, every 40 m, as placeRoads gives them. */
+  const along = (x0: number, y0: number, x1: number, y1: number) => { const n = Math.ceil(Math.hypot(x1 - x0, y1 - y0) / 40); return Array.from({ length: n + 1 }, (_, k) => ({ x: x0 + ((x1 - x0) * k) / n, y: y0 + ((y1 - y0) * k) / n })); };
+  /** A square ring road, as streets. */
+  const ringRoad = (x0: number, y0: number, x1: number, y1: number): PlaceRoad[] => [along(x0, y0, x1, y0), along(x1, y0, x1, y1), along(x1, y1, x0, y1), along(x0, y1, x0, y0)].map((pts) => ({ highway: false, pts }));
+
+  it('claims nothing inside a ring road, however big', () => {
+    // A small town in the corner, and a ring road 8 km round from it.
+    const town = Array.from({ length: 30 }, (_, k) => lot(50 + (k % 6) * 100, 50 + Math.floor(k / 6) * 100, 4));
+    const m = metrosOf(town, ringRoad(0, 0, 8000, 8000)).metros, here = atIn(m);
+    expect(m).toHaveLength(1);
+    expect(here(250, 250)).toHaveLength(1);
+    expect(here(4000, 4000)).toHaveLength(0);
+    expect(here(4000, 20)).toHaveLength(0);
+  });
+
+  it('claims nothing inside a ring of houses one lot deep', () => {
+    // A house on every 100 m square of a ring road 3 km round, and nothing inside.
+    const ring: PlaceBuilding[] = [];
+    for (let k = 50; k < 3000; k += 100) ring.push(lot(k, 50, 4), lot(k, 2950, 4), lot(50, k, 4), lot(2950, k, 4));
+    const m = metrosOf(ring, ringRoad(0, 0, 3000, 3000)).metros, here = atIn(m);
+    expect(m).toHaveLength(1);
+    expect(here(50, 1500)).toHaveLength(1);
+    expect(here(1500, 1500)).toHaveLength(0);
+    expect(here(400, 400)).toHaveLength(0);
   });
 });
 

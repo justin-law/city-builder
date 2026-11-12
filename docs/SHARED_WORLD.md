@@ -15,9 +15,14 @@ Single-player with every tool lives at **/advanced**.
   nobody else builds, zones, places, plants, shapes the ground or changes a road anywhere inside it, and a road from
   outside that would run in is refused whole, as is a blueprint with any piece inside ("That's inside Annville's
   metro area. Only Ann can build there."). The metro is the area, the places with no name in its metro, and its
-  outlying towns that are the same owners' (someone else's outlying town is their own metro), made solid: anything
-  it surrounds (a park, a lake, fields) is in it, found by a flood from outside on 50 m squares of the plane; a bay
-  open to the outside stays open, and nothing is rounded off. Where two metros overlap (towns that had already grown
+  outlying towns that are the same owners' (someone else's outlying town is their own metro), with the holes it has
+  really grown round filled in: found by a flood from outside on 50 m squares, kept as runs along each row so no size
+  of city is too big. What counts is what the survey counts (people and jobs), so a ring road claims nothing. A hole is
+  filled only if it stays closed off with one square (`THIN_BAND`) peeled from every edge of what is built, so a ring
+  of houses one lot deep, or a thin loop off a big city, closes nothing off; and only if it is at most `HOLE_SHARE`
+  (half) of what is built (all the holes together too, smallest first), so a big city can have a big park and a
+  thick ring round a huge empty middle still can't claim it. A bay open to the outside stays open, and nothing is
+  rounded off. Each world and browser is sent only the part of a metro near it. Where two metros overlap (towns that had already grown
   into each other), either owner builds. Anyone may still bulldoze their own work inside someone else's metro, and
   undo their own last edits. The front works the metros out whenever the book of places changes and sends each world
   awake the ones near it (`metros`), which checks every command in `applyShared`: the places a command names first,

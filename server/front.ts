@@ -290,8 +290,8 @@ export async function startFront(o: FrontOptions): Promise<Front> {
   const metroList = (): MetroRegion[] => places.metros(pins.bookPins(), pinOwners());
   /** What each world was last sent of them, so it is sent again only when it changes. */
   const metrosSent = new Map<string, string>();
-  /** The metros near these cells. */
-  const metrosNear = (all: MetroRegion[], cells: PlaneCell[]) => all.filter((r) => cells.some((c) => regionNearCell(r, c, 500)));
+  /** The parts of the metros near these cells (however big a city is, a world is sent only what is near it). */
+  const metrosNear = (all: MetroRegion[], cells: PlaneCell[]) => all.flatMap((r) => cells.flatMap((c) => regionNearCell(r, c, 500) ?? []));
   /** Each world awake (or these) gets the metros near it, and each player those near the cells they are looking at, where they have changed. */
   function pushMetros(worlds: Iterable<Shard> = shards.values()): void {
     const all = metroList();

@@ -5,21 +5,36 @@ import type { PlaceBook, PlaneRing, UrbanArea } from './placeBook';
 
 /**
  * A town's metro is its own (Justin, 2026-11-11): once a player's city has grown into a metro area (placeBook.ts), nobody else
- * builds inside it. The area is the metro as the card draws it, made solid: a park, a lake or fields the town has grown all the
- * way round are inside it too, where the survey's outline (places.ts) has a hole. Only holes: a bay open to the outside stays open,
- * and nothing is rounded off.
+ * builds inside it. The area is the metro as the card draws it, with the holes the town has really grown round filled in: a park,
+ * a lake or fields inside a city are the city's. A bay open to the outside stays open, and nothing is rounded off.
  *
- * Worked out on the front, where the worlds' reports are put together, as squares of the plane (a raster, METRO_STEP across):
- * the same squares the card draws, each world checks its edits against, and a browser checks before it sends one.
+ * What counts is what the survey counts (places.ts): people and jobs per square. A road on its own never does, so a ring road
+ * claims nothing. Nor does a ring of houses one lot deep round empty land, or a loop of it off a big city: a hole is filled only if
+ *  - the town round it is solid: it stays closed off when THIN_BAND is peeled from every edge of what is built, and
+ *  - it is no bigger than HOLE_SHARE of what is built (all the holes filled together, too, smallest first),
+ * so the rules grow with the city: a big city may have a big park, and no size of city is too big to work out.
+ *
+ * Worked out on the front, where the worlds' reports are put together, as squares of the plane, kept as runs along each row (so the
+ * cost goes with the outline's length, not the area). The front sends each world (and each browser) the part near it; the same
+ * squares are what the card draws, each world checks its edits against, and a browser checks before it sends one.
  */
 
-/** The squares' size, in plane metres. A world's own squares (DENSITY_CELL) are 100 m: half that follows the outline closely enough. */
+/** The squares' size, in the world's own metres. A world's own squares (DENSITY_CELL) are 100 m: half that follows the outline closely enough. */
 export const METRO_STEP = 50;
-/** The most squares one metro may have: past it, they get bigger (a metro 100 km across at 50 m). */
-const MOST_SQUARES = 4e6;
+/**
+ * How many squares (METRO_STEP) are peeled from every edge of what is built before asking whether a hole is still closed off: a
+ * band thinner than 2 * THIN_BAND + 1 squares (150 m) round it doesn't close it. One street of houses (100 m of squares) doesn't;
+ * two do.
+ */
+export const THIN_BAND = 1;
+/** The most a hole may be of what is built round it (and all the holes of a metro together): a park inside a town, not a town round a park. */
+export const HOLE_SHARE = 0.5;
 
 /** Whose a metro is. */
 export interface PinOwner { owner: string; by: string }
+
+/** A row's squares as runs: [first, past the last, ...], in order. */
+export type Runs = number[];
 
 export interface MetroRegion {
   /** Its core urban area's key (placeBook.ts). */
@@ -29,10 +44,12 @@ export interface MetroRegion {
   /** The players whose towns make it up, and what they're called (in the same order). */
   owners: string[];
   by: string[];
-  /** Its squares: the first's corner on the plane, how many across and up, and each row's runs of squares in it, [first, how many, ...]. */
+  /** Its squares: the first's corner on the plane, their size there, how many across and up, and each row's runs. */
   x0: number; y0: number; step: number; nx: number; ny: number;
-  rows: number[][];
+  rows: Runs[];
 }
+
+type Grid = Omit<MetroRegion, 'key' | 'name' | 'owners' | 'by'>;
 
 /** What a player is told when a metro is in the way. */
 export function metroRefusal(r: Pick<MetroRegion, 'name' | 'by'>): string {
@@ -42,91 +59,160 @@ export function metroRefusal(r: Pick<MetroRegion, 'name' | 'by'>): string {
 }
 
 /**
- * Rings on the plane as squares: a square is in if its middle is inside (even-odd, so a hole ring makes a hole). With a square of
- * nothing all round, for the flood from outside.
+ * Rings on the plane as squares `step` across: a square is in if its middle is inside (even-odd, so a hole ring makes a hole).
+ * With a square of nothing all round, for the flood from outside. Each edge is looked at only on the rows it crosses.
  */
-export function rasterize(rings: number[][], step = METRO_STEP): { x0: number; y0: number; step: number; nx: number; ny: number; mask: Uint8Array } | null {
+export function rasterize(rings: number[][], step: number): Grid | null {
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
   for (const r of rings) for (let k = 0; k + 1 < r.length; k += 2) { x0 = Math.min(x0, r[k]); x1 = Math.max(x1, r[k]); y0 = Math.min(y0, r[k + 1]); y1 = Math.max(y1, r[k + 1]); }
-  if (!(x1 > x0 && y1 > y0)) return null;
-  step = Math.max(step, Math.ceil(Math.sqrt(((x1 - x0) * (y1 - y0)) / MOST_SQUARES)));
+  if (!(x1 > x0 && y1 > y0 && step > 0)) return null;
   const gx = Math.floor(x0 / step) * step - step, gy = Math.floor(y0 / step) * step - step;
-  const nx = Math.ceil((x1 - gx) / step) + 2, ny = Math.ceil((y1 - gy) / step) + 2, mask = new Uint8Array(nx * ny);
-  const xs: number[] = [];
-  for (let j = 0; j < ny; j++) {
-    const y = gy + (j + 0.5) * step;
-    xs.length = 0;
-    for (const r of rings) {
-      const m = Math.floor(r.length / 2);
-      for (let k = 0; k < m; k++) {
-        const e = (k + 1) % m, ax = r[2 * k], ay = r[2 * k + 1], bx = r[2 * e], by = r[2 * e + 1];
-        if (ay > y !== by > y) xs.push(ax + ((y - ay) * (bx - ax)) / (by - ay));
-      }
-    }
-    xs.sort((a, b) => a - b);
-    for (let k = 0; k + 1 < xs.length; k += 2) {
-      const from = Math.max(0, Math.ceil((xs[k] - gx) / step - 0.5)), to = Math.min(nx - 1, Math.floor((xs[k + 1] - gx) / step - 0.5));
-      for (let i = from; i <= to; i++) mask[j * nx + i] = 1;
+  const nx = Math.ceil((x1 - gx) / step) + 2, ny = Math.ceil((y1 - gy) / step) + 2;
+  const xs: number[][] = Array.from({ length: ny }, () => []);
+  for (const r of rings) {
+    const m = Math.floor(r.length / 2);
+    for (let k = 0; k < m; k++) {
+      const e = (k + 1) % m, ax = r[2 * k], ay = r[2 * k + 1], bx = r[2 * e], by = r[2 * e + 1];
+      if (ay === by) continue;
+      // (the rows whose middles y are in [low, high): where the edge crosses them, as (ay > y) !== (by > y) would say)
+      const lo = Math.min(ay, by), hi = Math.max(ay, by);
+      const j0 = Math.max(0, Math.ceil((lo - gy) / step - 0.5)), j1 = Math.min(ny - 1, Math.ceil((hi - gy) / step - 0.5) - 1);
+      for (let j = j0; j <= j1; j++) { const y = gy + (j + 0.5) * step; xs[j].push(ax + ((y - ay) * (bx - ax)) / (by - ay)); }
     }
   }
-  return { x0: gx, y0: gy, step, nx, ny, mask };
+  const rows: Runs[] = xs.map((list) => {
+    list.sort((a, b) => a - b);
+    const runs: Runs = [];
+    for (let k = 0; k + 1 < list.length; k += 2) {
+      const from = Math.max(0, Math.ceil((list[k] - gx) / step - 0.5)), to = Math.min(nx, Math.floor((list[k + 1] - gx) / step - 0.5) + 1);
+      if (to <= from) continue;
+      if (runs.length && runs[runs.length - 1] >= from) runs[runs.length - 1] = Math.max(runs[runs.length - 1], to);
+      else runs.push(from, to);
+    }
+    return runs;
+  });
+  return { x0: gx, y0: gy, step, nx, ny, rows };
+}
+
+/** How many squares runs hold. */
+const countRuns = (r: Runs) => { let n = 0; for (let k = 0; k + 1 < r.length; k += 2) n += r[k + 1] - r[k]; return n; };
+/** The squares not in a row, within [0, nx). */
+function gapsOf(r: Runs, nx: number): Runs {
+  const out: Runs = [];
+  let at = 0;
+  for (let k = 0; k + 1 < r.length; k += 2) { if (r[k] > at) out.push(at, r[k]); at = r[k + 1]; }
+  if (at < nx) out.push(at, nx);
+  return out;
+}
+/** Runs both have. */
+function both(a: Runs, b: Runs): Runs {
+  const out: Runs = [];
+  for (let i = 0, j = 0; i < a.length && j < b.length;) {
+    const from = Math.max(a[i], b[j]), to = Math.min(a[i + 1], b[j + 1]);
+    if (to > from) out.push(from, to);
+    if (a[i + 1] < b[j + 1]) i += 2; else j += 2;
+  }
+  return out;
+}
+/** Runs either has, in order and joined. */
+function either(a: Runs, b: Runs): Runs {
+  const all: [number, number][] = [];
+  for (const r of [a, b]) for (let k = 0; k + 1 < r.length; k += 2) all.push([r[k], r[k + 1]]);
+  all.sort((p, q) => p[0] - q[0]);
+  const out: Runs = [];
+  for (const [f, t] of all) { if (out.length && out[out.length - 1] >= f) out[out.length - 1] = Math.max(out[out.length - 1], t); else out.push(f, t); }
+  return out;
+}
+/** What is left of the rows with `by` squares peeled from every edge (a square stays if all those round it, corners too, are in). */
+function peel(rows: Runs[], by: number): Runs[] {
+  let now = rows;
+  for (let s = 0; s < by; s++) {
+    const shrunk = now.map((r) => { const out: Runs = []; for (let k = 0; k + 1 < r.length; k += 2) if (r[k + 1] - r[k] > 2) out.push(r[k] + 1, r[k + 1] - 1); return out; });
+    now = shrunk.map((r, j) => (j === 0 || j === shrunk.length - 1 ? [] : both(both(shrunk[j - 1], r), shrunk[j + 1])));
+  }
+  return now;
 }
 
 /**
- * Fill the holes: every square not in, that can't be reached from beyond the edge without crossing one that is, is in. Reached
- * square by square across their sides, so squares in that only touch at a corner still close a hole off (patches count corners as
- * joined: places.ts). In place; how many squares were filled.
+ * The gaps of each row, joined into pieces of open ground across their sides (so squares in that only touch at a corner close a hole
+ * off), and which of those reach the edge. Gaps by row; the piece each is in; whether each piece reaches outside; its squares.
  */
-export function fillHoles(mask: Uint8Array, nx: number, ny: number): number {
-  const outside = new Uint8Array(nx * ny), stack: number[] = [];
-  const seed = (k: number) => { if (!mask[k] && !outside[k]) { outside[k] = 1; stack.push(k); } };
-  for (let i = 0; i < nx; i++) { seed(i); seed((ny - 1) * nx + i); }
-  for (let j = 0; j < ny; j++) { seed(j * nx); seed(j * nx + nx - 1); }
-  while (stack.length) {
-    const k = stack.pop()!, i = k % nx, j = (k - i) / nx;
-    if (i > 0) seed(k - 1);
-    if (i < nx - 1) seed(k + 1);
-    if (j > 0) seed(k - nx);
-    if (j < ny - 1) seed(k + nx);
+function openGround(rows: Runs[], nx: number): { gaps: Runs[]; piece: number[][]; outside: boolean[]; size: number[] } {
+  const gaps = rows.map((r) => gapsOf(r, nx)), parent: number[] = [], ids: number[][] = [];
+  const find = (a: number): number => { while (parent[a] !== a) { parent[a] = parent[parent[a]]; a = parent[a]; } return a; };
+  gaps.forEach((g, j) => {
+    const mine: number[] = [];
+    for (let k = 0; k + 1 < g.length; k += 2) { mine.push(parent.length); parent.push(parent.length); }
+    ids.push(mine);
+    if (!j) return;
+    const up = gaps[j - 1], upIds = ids[j - 1];
+    for (let a = 0, b = 0; a < g.length && b < up.length;) {
+      if (Math.min(g[a + 1], up[b + 1]) > Math.max(g[a], up[b])) { const x = find(mine[a / 2]), y = find(upIds[b / 2]); if (x !== y) parent[x] = y; }
+      if (g[a + 1] < up[b + 1]) a += 2; else b += 2;
+    }
+  });
+  const outside = new Array<boolean>(parent.length).fill(false), size = new Array<number>(parent.length).fill(0);
+  gaps.forEach((g, j) => {
+    for (let k = 0; k + 1 < g.length; k += 2) {
+      const root = find(ids[j][k / 2]);
+      size[root] += g[k + 1] - g[k];
+      if (j === 0 || j === gaps.length - 1 || g[k] === 0 || g[k + 1] === nx) outside[root] = true;
+    }
+  });
+  return { gaps, piece: ids.map((row) => row.map(find)), outside, size };
+}
+
+/** The piece of open ground (openGround) square i of row j is in, or -1 if it's built on. */
+function pieceAt(o: ReturnType<typeof openGround>, j: number, i: number): number {
+  const g = o.gaps[j];
+  let lo = 0, hi = g.length / 2 - 1;
+  while (lo <= hi) {
+    const m = (lo + hi) >> 1;
+    if (i < g[2 * m]) hi = m - 1; else if (i >= g[2 * m + 1]) lo = m + 1; else return o.piece[j][m];
+  }
+  return -1;
+}
+
+/**
+ * Fill the holes that count (see the top of this file): closed off from outside, still closed off with THIN_BAND peeled from what
+ * is built, and small enough beside what is built. In place; how many squares were filled.
+ */
+export function fillHoles(rows: Runs[], nx: number): number {
+  const built = rows.reduce((s, r) => s + countRuns(r), 0), now = openGround(rows, nx);
+  const holes = [...new Set(now.piece.flat())].filter((p) => !now.outside[p]);
+  if (!holes.length) return 0;
+  // (peeled, a hole may run into another, or out: whether it is still closed off is the same for every square of it)
+  const thin = openGround(peel(rows, THIN_BAND), nx), sealed = new Set<number>();
+  now.piece.forEach((row, j) => row.forEach((p, k) => { if (!now.outside[p] && !thin.outside[pieceAt(thin, j, now.gaps[j][2 * k])]) sealed.add(p); }));
+  let room = HOLE_SHARE * built;
+  const fill = new Set<number>();
+  for (const p of holes.filter((h) => sealed.has(h)).sort((a, b) => now.size[a] - now.size[b])) {
+    if (now.size[p] > room) break;
+    room -= now.size[p];
+    fill.add(p);
   }
   let n = 0;
-  for (let k = 0; k < mask.length; k++) if (!mask[k] && !outside[k]) { mask[k] = 1; n++; }
+  rows.forEach((r, j) => {
+    const add: Runs = [];
+    now.piece[j].forEach((p, k) => { if (fill.has(p)) { add.push(now.gaps[j][2 * k], now.gaps[j][2 * k + 1]); n += now.gaps[j][2 * k + 1] - now.gaps[j][2 * k]; } });
+    if (add.length) rows[j] = either(r, add);
+  });
   return n;
 }
 
-const toRows = (mask: Uint8Array, nx: number, ny: number): number[][] => {
-  const rows: number[][] = [];
-  for (let j = 0; j < ny; j++) {
-    const runs: number[] = [];
-    for (let i = 0; i < nx; i++) {
-      if (!mask[j * nx + i]) continue;
-      if (runs.length && runs[runs.length - 2] + runs[runs.length - 1] === i) runs[runs.length - 1]++;
-      else runs.push(i, 1);
-    }
-    rows.push(runs);
-  }
-  return rows;
-};
-
-/** A region's squares, as a mask. */
-export function regionMask(r: Pick<MetroRegion, 'nx' | 'ny' | 'rows'>): Uint8Array {
-  const mask = new Uint8Array(r.nx * r.ny);
-  r.rows.forEach((runs, j) => { for (let k = 0; k + 1 < runs.length; k += 2) mask.fill(1, j * r.nx + runs[k], j * r.nx + runs[k] + runs[k + 1]); });
-  return mask;
-}
-
-/** Rings on the plane, solid: their squares with the holes filled in. */
-export function solidRegion(rings: number[][], step = METRO_STEP): Omit<MetroRegion, 'key' | 'name' | 'owners' | 'by'> | null {
+/** Rings on the plane, with the holes that count filled. `step`: the squares' size on the plane. */
+export function solidRegion(rings: number[][], step = METRO_STEP): Grid | null {
   const g = rasterize(rings, step);
   if (!g) return null;
-  fillHoles(g.mask, g.nx, g.ny);
-  return { x0: g.x0, y0: g.y0, step: g.step, nx: g.nx, ny: g.ny, rows: toRows(g.mask, g.nx, g.ny) };
+  fillHoles(g.rows, g.nx);
+  return g;
 }
 
 /** An area's outline on the plane, x measured from `ref` the short way round (an area across the date line stays in one piece). */
-function planeRings(a: Pick<UrbanArea, 'patches'>, ref: { x: number | null }, out: number[][]): void {
+function planeRings(a: Pick<UrbanArea, 'patches'>, ref: { x: number | null; k: number | null }, out: number[][]): void {
   for (const { w, id } of a.patches) {
     const c = cell(w.row, w.col);
+    ref.k ??= c.k;
     for (const r of w.report.patches.find((p) => p.id === id)?.rings ?? []) {
       const pts: number[] = [];
       for (let k = 0; k + 1 < r.length; k += 2) {
@@ -160,9 +246,10 @@ export function metroRegions(book: PlaceBook, owners: ReadonlyMap<string, PinOwn
       const t = book.towns.get(pin), o = t?.area ? book.areas.get(t.area) : undefined, theirs = o ? ownersOf.get(o.key) : undefined;
       if (o && theirs && [...theirs.keys()].every((id) => who.has(id))) parts.add(o);
     }
-    const rings: number[][] = [], ref = { x: null as number | null };
+    const rings: number[][] = [], ref = { x: null as number | null, k: null as number | null };
     for (const p of parts) planeRings(p, ref, rings);
-    const solid = solidRegion(rings);
+    // (squares METRO_STEP of the world's own metres across: the plane's metres are 1 / k of those)
+    const solid = solidRegion(rings, METRO_STEP / (ref.k ?? 1));
     if (!solid) continue;
     const ids = [...who.keys()].sort();
     out.push({ key: a.key, name: a.name, owners: ids, by: ids.map((id) => who.get(id)!), ...solid });
@@ -170,18 +257,42 @@ export function metroRegions(book: PlaceBook, owners: ReadonlyMap<string, PinOwn
   return out;
 }
 
-/** A region's outline on the plane, for drawing. */
-export function regionRings(r: MetroRegion): PlaneRing[] {
-  const n = Math.max(r.nx, r.ny), half = (n * r.step) / 2, squares: number[] = [];
-  r.rows.forEach((runs, j) => { for (let k = 0; k + 1 < runs.length; k += 2) for (let i = runs[k]; i < runs[k] + runs[k + 1]; i++) squares.push(j * n + i); });
-  const dx = r.x0 + half, dy = r.y0 + half;
-  return outline(squares, n, half, r.step).map((ring) => ({ pts: ring.map((v, k) => Math.round((v + (k % 2 ? dy : dx)) * 10) / 10) }));
+/** Is square (i, j) of a region in it? */
+export function regionHas(r: Pick<MetroRegion, 'nx' | 'ny' | 'rows'>, i: number, j: number): boolean {
+  if (i < 0 || j < 0 || i >= r.nx || j >= r.ny) return false;
+  const runs = r.rows[j];
+  let lo = 0, hi = runs.length / 2 - 1;
+  while (lo <= hi) {
+    const m = (lo + hi) >> 1;
+    if (i < runs[2 * m]) hi = m - 1; else if (i >= runs[2 * m + 1]) lo = m + 1; else return true;
+  }
+  return false;
 }
 
-/** Does a region's box (on the plane) come within `margin` of a cell? */
-export function regionNearCell(r: MetroRegion, c: PlaneCell, margin = 0): boolean {
-  const h = c.half / c.k + margin, cx = r.x0 + (r.nx * r.step) / 2, cy = r.y0 + (r.ny * r.step) / 2;
-  return Math.abs(wrapX(cx - c.x)) <= h + (r.nx * r.step) / 2 && Math.abs(cy - c.y) <= h + (r.ny * r.step) / 2;
+/** Squares across a region's drawn outline at most: a bigger one is drawn from coarser squares (only the drawing). */
+const DRAWN_SQUARES = 1e6;
+
+/** A region's outline on the plane, for drawing. */
+export function regionRings(r: MetroRegion): PlaneRing[] {
+  const f = Math.max(1, Math.ceil(Math.sqrt((r.nx * r.ny) / DRAWN_SQUARES))), cx = Math.ceil(r.nx / f), cy = Math.ceil(r.ny / f), step = r.step * f;
+  const n = Math.max(cx, cy), half = (n * step) / 2, squares: number[] = [];
+  for (let J = 0; J < cy; J++) {
+    if (f === 1) { const runs = r.rows[J]; for (let k = 0; k + 1 < runs.length; k += 2) for (let i = runs[k]; i < runs[k + 1]; i++) squares.push(J * n + i); continue; }
+    for (let I = 0; I < cx; I++) if (regionHas(r, Math.min(r.nx - 1, I * f + (f >> 1)), Math.min(r.ny - 1, J * f + (f >> 1)))) squares.push(J * n + I);
+  }
+  const dx = r.x0 + half, dy = r.y0 + half;
+  return outline(squares, n, half, step).map((ring) => ({ pts: ring.map((v, k) => Math.round((v + (k % 2 ? dy : dx)) * 10) / 10) }));
+}
+
+/** The part of a region within `margin` of a cell (on the plane), or null if none of it is: what that cell's world needs to know. */
+export function regionNearCell(r: MetroRegion, c: PlaneCell, margin = 0): MetroRegion | null {
+  const h = c.half / c.k + margin, cx = r.x0 + wrapX(c.x - r.x0);
+  const i0 = Math.max(0, Math.floor((cx - h - r.x0) / r.step)), i1 = Math.min(r.nx, Math.ceil((cx + h - r.x0) / r.step));
+  const j0 = Math.max(0, Math.floor((c.y - h - r.y0) / r.step)), j1 = Math.min(r.ny, Math.ceil((c.y + h - r.y0) / r.step));
+  if (i1 <= i0 || j1 <= j0) return null;
+  const rows = r.rows.slice(j0, j1).map((runs) => both(runs, [i0, i1]).map((v) => v - i0));
+  if (!rows.some((runs) => runs.length)) return null;
+  return { ...r, x0: r.x0 + i0 * r.step, y0: r.y0 + j0 * r.step, nx: i1 - i0, ny: j1 - j0, rows };
 }
 
 /** Points along a curve, at most `every` metres apart, ends included. */
@@ -193,23 +304,15 @@ export function alongCurve(c: Cubic, every = 10): V2[] {
 
 /** The metros where they matter: a world's (its own metres, `toPlane`), or a browser's (the window's). */
 export class MetroLock {
-  private list: { r: MetroRegion; mask: Uint8Array }[];
-  constructor(regions: readonly MetroRegion[], private readonly toPlane: (p: V2) => PlanePoint = (p) => p, private readonly admins: ReadonlySet<string> = new Set()) {
-    this.list = regions.map((r) => ({ r, mask: regionMask(r) }));
-  }
+  constructor(readonly regions: readonly MetroRegion[], private readonly toPlane: (p: V2) => PlanePoint = (p) => p, private readonly admins: ReadonlySet<string> = new Set()) {}
 
-  get regions(): MetroRegion[] { return this.list.map((e) => e.r); }
   /** Is anything locked to this player at all? (Nothing to look at, otherwise.) */
-  binds(who: string): boolean { return this.list.length > 0 && !this.admins.has(who); }
+  binds(who: string): boolean { return this.regions.length > 0 && !this.admins.has(who); }
 
   /** The metros this point is in. */
   at(p: V2): MetroRegion[] {
-    const q = this.toPlane(p), out: MetroRegion[] = [];
-    for (const { r, mask } of this.list) {
-      const i = Math.floor(wrapX(q.x - r.x0) / r.step), j = Math.floor((q.y - r.y0) / r.step);
-      if (i >= 0 && j >= 0 && i < r.nx && j < r.ny && mask[j * r.nx + i]) out.push(r);
-    }
-    return out;
+    const q = this.toPlane(p);
+    return this.regions.filter((r) => regionHas(r, Math.floor(wrapX(q.x - r.x0) / r.step), Math.floor((q.y - r.y0) / r.step)));
   }
 
   /**
