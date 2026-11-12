@@ -287,7 +287,8 @@ export class Hud {
       if (e.key === ' ') { e.preventDefault(); this.speed(this.currentSpeed ? 0 : this.lastSpeed); }
       if (e.key.toLowerCase() === 'v') this.nextView();
       if (e.key.toLowerCase() === 'z' && !e.ctrlKey && !e.metaKey) this.pickView(this.view === 'zones' ? 'none' : 'zones');
-      if (e.key.toLowerCase() === 'h' && !e.ctrlKey && !e.metaKey) this.sheet('happiness');
+      // (the shared world has no happiness sheet: H opens the happiness on a home's or a town's card, sharedShell.ts)
+      if (e.key.toLowerCase() === 'h' && !e.ctrlKey && !e.metaKey && !document.body.classList.contains('shared')) this.sheet('happiness');
       if (e.key.toLowerCase() === 'i' && !e.ctrlKey && !e.metaKey) this.pickView(this.view === 'income' ? 'none' : 'income');
       // (not in the shared world: most of the keys on the list are single player's)
       if (!document.body.classList.contains('shared') && (e.key === '?' || (e.key === '/' && !e.ctrlKey && !e.metaKey))) { e.preventDefault(); $('help').classList.remove('open'); this.sheet('keys'); }

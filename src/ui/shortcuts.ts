@@ -71,6 +71,8 @@ const SHARED_JUNCTIONS: { name: string; keys: Key[] } = { name: "Highway junctio
   { keys: 'Esc', what: 'Close the sheet', tools: DRAWING },
 ] };
 
+const SHARED_H: Key = { keys: 'H', what: "Happiness: open or shut it on a home's or a town's card" };
+
 /** What a finger does, for touchscreens. */
 const TOUCH: Key[] = [
   { keys: 'Drag', what: 'Move the map (or use the tool in hand, in Draw)' },
@@ -83,7 +85,8 @@ const TOUCH: Key[] = [
 export function shortcutsHtml(tool: ToolId, touch: boolean, shared = false): string {
   const row = (k: Key, on = false) => `<div class="row${on ? ' on' : ''}"><span>${k.what}</span><kbd>${k.keys}</kbd></div>`;
   // (the shared world has no Interchange or Connect tools: its ramps come with the Highway tool, from a junction's pin)
-  const list = shared ? GROUPS.flatMap((g) => (g.name === 'Interchanges' ? [SHARED_JUNCTIONS] : [g])) : GROUPS;
+  // (and its happiness is on the cards: a home's or a town's)
+  const list = shared ? GROUPS.flatMap((g) => (g.name === 'Interchanges' ? [SHARED_JUNCTIONS] : [g])).map((g) => ({ ...g, keys: g.keys.map((k) => (k.keys === 'H' ? SHARED_H : k)) })) : GROUPS;
   const now = list.flatMap((g) => g.keys).filter((k) => k.tools?.includes(tool));
   const groups = list.map((g) => ({ ...g, keys: g.keys.filter((k) => !k.tools?.includes(tool)) })).filter((g) => g.keys.length);
   return `<h3>Shortcuts</h3>

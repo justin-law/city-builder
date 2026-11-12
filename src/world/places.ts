@@ -43,6 +43,11 @@ export interface Figures {
   bands: [number, number, number];
   /** Desirability times households: divide by `households` for the town's. */
   desire: number;
+  /**
+   * What the desirability is made of: households whose parts are known (homes scored in the last hour), then each
+   * part (DESIRE_KEYS order) times households. Left out where none are known (and in reports from before it).
+   */
+  why?: number[];
   /** Seconds of commute times homes with one, and how many homes that is. */
   commute: number; commuters: number;
   /** Who works, and in which patch (this world's numbering). */
@@ -57,6 +62,7 @@ export const noFigures = (): Figures => ({ households: 0, jobs: 0, km2: 0, bands
 export function addFigures(a: Figures, b: Figures): Figures {
   a.households += b.households; a.jobs += b.jobs; a.km2 += b.km2;
   for (let k = 0; k < 3; k++) a.bands[k] += b.bands[k];
+  if (b.why) { const w = (a.why ??= b.why.map(() => 0)); for (let k = 0; k < b.why.length; k++) w[k] += b.why[k]; }
   a.desire += b.desire; a.commute += b.commute; a.commuters += b.commuters; a.workers += b.workers;
   for (const [id, n] of Object.entries(b.to)) a.to[id] = (a.to[id] ?? 0) + n;
   for (const [id, n] of Object.entries(b.builders)) a.builders[id] = (a.builders[id] ?? 0) + n;
@@ -121,6 +127,8 @@ export interface SurveyInput {
   memory?: PlaceMemory | null;
   /** Who gets the credit for a building (playerStats.ts creditOf). */
   credit?(b: PlaceBuilding): string | undefined;
+  /** Each home's parts of desirability, in tenths, by building id (Living.homeParts). */
+  parts?: Map<number, ArrayLike<number>>;
   /** Each home's commute in seconds, by building id (TrafficSim.homeTrips). */
   trips?: Map<number, number>;
   /** Each worker's home and workplace, as building ids. */
@@ -313,6 +321,8 @@ export function surveyPlaces(o: SurveyInput): { report: PlaceReport; memory: Pla
     if (b.households > 0) {
       f.bands[b.wealth ?? 1] += b.households;
       f.desire += (b.desire ?? 60) * b.households;
+      const q = o.parts?.get(b.id);
+      if (q) { const w = (f.why ??= new Array(q.length + 1).fill(0)); w[0] += b.households; for (let k = 0; k < q.length; k++) w[k + 1] += (q[k] / 10) * b.households; }
       const t = o.trips?.get(b.id);
       if (t !== undefined) { f.commute += t * b.households; f.commuters += b.households; }
     }

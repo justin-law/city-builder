@@ -286,6 +286,29 @@ canvas.sw-on-name { cursor: pointer !important; }
 #sw .sw-builtby li { padding: 2px 0; }
 #sw .sw-builtby b { font-weight: 600; }
 #sw .sw-builtby small { color: var(--sw-muted); font-size: 13px; }
+/* Happiness on a home's or a town's card (insight.ts happyCardHtml): the score in a ring, then each part as a thin meter. */
+#sw .sw-happy { margin-top: 12px; border: 1px solid var(--sw-edge); border-radius: 12px; }
+#sw .sw-happy summary { display: flex; align-items: center; gap: 12px; padding: 10px 12px; cursor: pointer; list-style: none; }
+#sw .sw-happy summary::-webkit-details-marker { display: none; }
+#sw .sw-happy summary > span:nth-child(2) { flex: 1; min-width: 0; display: flex; flex-direction: column; font-size: 15px; }
+#sw .sw-happy summary b { font-weight: 600; }
+#sw .sw-happy summary small { font-size: 13px; color: var(--sw-muted); }
+#sw .sw-happy summary svg { width: 20px; height: 20px; flex: none; color: var(--sw-muted); transition: transform 0.15s; }
+#sw .sw-happy[open] summary svg { transform: rotate(180deg); }
+#sw .sw-hscore { flex: none; display: grid; place-items: center; width: 40px; height: 40px; border-radius: 50%; border: 3px solid #1e8e3e; font-size: 16px; font-weight: 700; font-variant-numeric: tabular-nums; }
+#sw .sw-hscore.mid { border-color: #f9ab00; }
+#sw .sw-hscore.bad { border-color: #d93025; }
+#sw .sw-hparts { margin: 0; padding: 0 12px; list-style: none; }
+#sw .sw-hparts li { display: grid; grid-template-columns: 1fr auto; gap: 2px 8px; padding: 6px 0; border-top: 1px solid var(--sw-edge); font-size: 14px; }
+#sw .sw-hparts em { margin-left: 4px; padding: 1px 6px; border-radius: 8px; background: #fce8e6; color: #c5221f; font-size: 11px; font-style: normal; font-weight: 600; }
+#sw .sw-hparts small { font-weight: 600; font-variant-numeric: tabular-nums; }
+#sw .sw-hparts small span { font-weight: 400; color: var(--sw-muted); }
+#sw .sw-hparts i { grid-column: 1 / -1; display: block; height: 4px; border-radius: 2px; background: #e8eaed; overflow: hidden; }
+#sw .sw-hparts i b { display: block; height: 100%; border-radius: 2px; background: #1e8e3e; }
+#sw .sw-hparts .mid i b { background: #f9ab00; }
+#sw .sw-hparts .bad i b { background: #d93025; }
+#sw .sw-hfix, #sw .sw-hnote { margin: 6px 12px 10px; font-size: 13px; color: var(--sw-muted); }
+#sw .sw-hfix { color: var(--sw-ink); }
 #sw .sw-merge { margin-top: 12px; padding-top: 10px; border-top: 1px solid #e4e7ec; font-size: 14px; }
 #sw .sw-merge p { margin: 0 0 6px; }
 #sw .sw-merge .sw-acts { margin-top: 6px; }

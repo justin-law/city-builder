@@ -4,7 +4,7 @@ import { bez } from '../net/geometry';
 import { type Building, type BuildingKind, centreOf, isHome, KINDS } from '../world/buildings';
 import { demandWhy } from '../world/growth';
 import { DENSITY_BANDS, densityGrid, densityPeople, densityT, perHectare } from '../world/density';
-import { AMENITIES, BANDS, type DesireParts, nearOf, PERK_CAP, PERKS, perksAt, POLL_CELL, UTILITIES, type Utility } from '../world/living';
+import { AMENITIES, BANDS, type DesireParts, DESIRE_KEYS, nearOf, PERK_CAP, PERKS, perksAt, POLL_CELL, UTILITIES, type Utility } from '../world/living';
 
 /** A distance in words: 350 m, 1.8 km. */
 export const metres = (m: number) => (m >= 1000 ? `${m / 1000} km` : `${m} m`);
@@ -200,7 +200,7 @@ export function fieldLegend(world: World, view: FieldView): Legend {
       { color: hex(desireT(55)), label: 'Fine (42 to 67)', figure: homes(count((b) => (b.desire ?? 60) >= 42 && (b.desire ?? 60) < 68)) },
       { color: hex(desireT(30)), label: 'Poor (under 42)', figure: homes(count((b) => (b.desire ?? 60) < 42)) },
     ],
-    note: `What a new home on each patch would score, out of 100. ${BANDS[2]} households need 68, ${BANDS[1].toLowerCase()} 42. Press H for what is behind it.`,
+    note: `What a new home on each patch would score, out of 100. ${BANDS[2]} households need 68, ${BANDS[1].toLowerCase()} 42. ${world.plots ? 'Click a home or a town for what is behind it.' : 'Press H for what is behind it.'}`,
   };
   if (view === 'income') {
     // (your town's households; with none yet, the whole region's, which the map shows too)
@@ -306,6 +306,34 @@ export function happinessHtml(h: ReturnType<typeof happiness>, region: boolean):
     ${h.poor ? `<div class="row"><span>Households in poor homes (under 42)</span><b>${h.poor.toLocaleString()}</b></div>` : ''}
     ${rows}
     <p class="hint" style="margin-top:8px">Every home starts from about 60 and gains or loses points for each of these. Households drift up an income band at 42 and 68, and richer ones pay more tax. <button class="link" data-view="desire">Show desirability on the map</button></p>`;
+}
+
+/**
+ * The shared world's happiness section, for a home's card or a town's: what is rated (`title`, e.g. "Household
+ * happiness"), its score out of 100, and, when known, each part (`why`, DESIRE_KEYS order) as a small meter
+ * against its best, with what to do about the one that costs the most. A <details>, open or shut by `open`.
+ */
+export function happyCardHtml(o: { title: string; of: string; score: number; why: number[] | null; open: boolean }): string {
+  const v1 = (x: number) => { const v = Math.round(x * 10) / 10; return `${v > 0 ? '+' : ''}${v}`; };
+  const parts = o.why ? (Object.fromEntries(DESIRE_KEYS.map((k, i) => [k, o.why![i] ?? 0])) as unknown as DesireParts) : null;
+  const tone = (t: number) => (t < 0.4 ? 'bad' : t < 0.75 ? 'mid' : 'good');
+  let rows = '<p class="sw-hnote">The breakdown comes once the hour has scored these homes.</p>';
+  if (parts) {
+    const lost = PARTS.map((p) => ({ ...p, v: parts[p.k], lost: p.best - parts[p.k] }));
+    const worst = lost.reduce((a, b) => (b.lost > a.lost ? b : a));
+    // (the shared world's map views are its Layers)
+    const fix = worst.fix.replace(/<b>Views, (\w+)<\/b> shows/g, 'The <b>$1</b> layer shows');
+    rows = `<ul class="sw-hparts">${lost.map((p) => {
+      const t = Math.max(0, Math.min(1, (p.v - p.worst) / Math.max(1, p.best - p.worst)));
+      return `<li class="${tone(t)}"><span>${p.name}${p === worst && p.lost >= 3 ? ' <em>Biggest drag</em>' : ''}</span><small>${v1(p.v)} <span>best ${v1(p.best)}</span></small><i><b style="width:${Math.round(t * 100)}%"></b></i></li>`;
+    }).join('')}</ul>
+      ${worst.lost >= 3 ? `<p class="sw-hfix">${fix}</p>` : ''}
+      <p class="sw-hnote">Every home starts from ${Math.round(parts.base)} and gains or loses points for each of these. Households move up an income band at 42 and 68.</p>`;
+  }
+  const score = Math.round(o.score);
+  return `<details class="sw-happy"${o.open ? ' open' : ''}>
+    <summary><span class="sw-hscore ${score >= 68 ? 'good' : score >= 42 ? 'mid' : 'bad'}">${score}</span><span><b>${o.title}</b><small>${o.of}</small></span><svg viewBox="0 0 24 24" class="line"><path d="M6 9l6 6 6-6"/></svg></summary>
+    ${rows}</details>`;
 }
 
 const CODE = { r: 'Residential', c: 'Commercial', o: 'Office', i: 'Industrial' } as const;

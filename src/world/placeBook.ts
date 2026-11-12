@@ -279,6 +279,8 @@ export interface PlaceStats {
   incomes: [number, number, number];
   /** Out of 100; null: nobody lives there. */
   happy: number | null;
+  /** What that is made of: each part of desirability (living.ts DESIRE_KEYS order), the average household's; null: not known yet. */
+  why: number[] | null;
   /** Minutes; null: no trips made yet. */
   commute: number | null;
   builders: { name: string; n: number }[];
@@ -294,6 +296,7 @@ function statsOf(fig: Figures, rings: PlaneRing[], nameOf: (id: string) => strin
     people: peopleOf(fig.households), jobs: Math.round(fig.jobs), km2: Math.round(fig.km2 * 100) / 100,
     incomes: all ? [fig.bands[0] / all, fig.bands[1] / all, fig.bands[2] / all] : [0, 0, 0],
     happy: fig.households ? Math.round(fig.desire / fig.households) : null,
+    why: fig.households && fig.why && fig.why[0] > 0 ? fig.why.slice(1).map((v) => Math.round((v / fig.why![0]) * 10) / 10) : null,
     commute: fig.commuters ? Math.round((fig.commute / fig.commuters / 60) * 10) / 10 : null,
     builders: top.slice(0, MOST_BUILDERS).map(([id, n]) => ({ name: nameOf(id), n })),
     moreBuilders: Math.max(0, top.length - MOST_BUILDERS),

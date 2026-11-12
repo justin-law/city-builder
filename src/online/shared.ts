@@ -3,7 +3,7 @@ import { BRIDGES } from '../net/bridges';
 import { hasAccess, ROAD_TYPES, type RoadTypeId } from '../net/roadTypes';
 import type { RSeg } from '../net/network';
 import { joinsRoads } from '../net/tieEnds';
-import { blocked, centreOf, handPlacedInWay, KINDS, portFill, reattach, ROADLESS, type Building, type BuildingKind } from '../world/buildings';
+import { blocked, centreOf, handPlacedInWay, isHome, KINDS, portFill, reattach, ROADLESS, type Building, type BuildingKind } from '../world/buildings';
 import { alongRoads, reachOf, surface } from '../world/overlaps';
 import { MODES, modeOf, openLine, shapeNote, stationSite, transitRoad, vehicleWord, type Mode } from '../world/trams';
 import type { RoadNetwork } from '../net/network';
@@ -111,6 +111,16 @@ export const STROKE_FULL = 'That stroke has gone as far as one stroke goes: lift
 /** How many dabs of the budgets one dab of this radius counts for, on a brush whose middle size is M. */
 export const dabWeight = (r: number, M: number) => Math.max(1, (r / M) ** 2);
 /** How many dabs a brush command counts for (null: it isn't one), with its radius held to the brush's sizes. */
+/**
+ * A home's happiness for its place card: its desirability, and what that is made of (in DESIRE_KEYS order, to a tenth
+ * of a point) once the hour has scored it. Nothing for a building nobody lives in.
+ */
+export function homeHappiness(w: World, b: Building): { happy?: { score: number; why: number[] | null } } {
+  if (!isHome(b.kind) || !(b.households > 0)) return {};
+  const q = w.living.homeParts.get(b.id);
+  return { happy: { score: b.desire ?? 60, why: q ? Array.from(q, (v) => v / 10) : null } };
+}
+
 export function brushDabs(cmd: Command): number | null {
   if (cmd.t !== 'sculpt' && cmd.t !== 'plants') return null;
   const size = cmd.t === 'plants' ? SCULPT.plant : sculptSizes(cmd.mode), r = Math.max(size.S, Math.min(size.L, Number(cmd.r) || size.M));

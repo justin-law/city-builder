@@ -27,6 +27,7 @@ import { PlaceNames } from './placeNames';
 import { outlineZoom, OUTLINE_ZOOM_MAX, placeHighlight, placesLayer } from './placeOverlay';
 import type { PlaneRing } from '../world/placeBook';
 import { MIN_HOUSEHOLDS, peopleOf } from '../world/places';
+import { happyCardHtml } from './insight';
 import { merc, planeToWindow } from '../world/plane';
 import { MAX_LEVEL } from '../config';
 import { BRIDGES, type BridgeStyle } from '../net/bridges';
@@ -177,6 +178,8 @@ export class SharedShell {
   private cardAt: V2 | null = null;
   /** What the open place card shows (once the server has said). */
   private cardInfo: PlaceInfo | null = null;
+  /** Is the happiness section of a home's or a town's card open (H, or its heading)? It stays as it was from card to card. */
+  private happyOpen = false;
   /** Adding or removing stops (the tap-on-map mode a line's card starts): the line, and where its card was. */
   private stopEdit: { line: number; at: V2 } | null = null;
   private activeTool: string | null = null;
@@ -544,6 +547,16 @@ export class SharedShell {
       placesLayer.onMoved = ask;
     }
     this.card.addEventListener('click', (e) => this.cardClick(e));
+    // (toggle doesn't bubble)
+    this.card.addEventListener('toggle', (e) => { if ((e.target as HTMLElement).classList?.contains('sw-happy')) this.happyOpen = (e.target as HTMLDetailsElement).open; }, true);
+    // H: open or shut the happiness of the home or town whose card is open.
+    window.addEventListener('keydown', (e) => {
+      if (e.key.toLowerCase() !== 'h' || e.ctrlKey || e.metaKey || e.altKey || e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+      const h = this.card.classList.contains('hidden') ? null : this.card.querySelector<HTMLDetailsElement>('.sw-happy');
+      if (!h) { this.d.message('Click a home or a town for its happiness.'); return; }
+      h.open = !h.open;
+      if (h.open) h.scrollIntoView({ block: 'nearest' });
+    });
     // (a card open: Escape closes it and that is all. Ahead of the tools, for which Escape with nothing in hand is the game's menu.)
     window.addEventListener('keydown', (e) => {
       if (e.key !== 'Escape' || this.side.isOpen || !this.layerPop.classList.contains('hidden') || this.card.classList.contains('hidden')) return;
@@ -1435,9 +1448,9 @@ barMessage(text: string, bad: boolean, ms = bad ? 5000 : 4000): boolean {
           ${row('Jobs per resident', p ? (shown.jobs / p).toFixed(2) : '–')}
           ${row('Area', `${shown.km2.toLocaleString(undefined, { maximumFractionDigits: 2 })} km²`)}
           ${row('Density', shown.km2 ? `${Math.round(p / shown.km2).toLocaleString()} per km²` : '–')}
-          ${row('Happiness', shown.happy === null ? '–' : `${shown.happy} / 100`)}
           ${row('Commute', shown.commute === null ? 'No trips yet' : `${shown.commute} min`)}
         </dl>
+        ${shown.happy === null ? '' : happyCardHtml({ title: `${{ town: 'Town', area: 'Urban area', metro: 'Metro' }[scope]} happiness`, of: `${esc(scope === 'area' ? s.area.name : scope === 'metro' ? s.metro.name : info.name)} · the average of all its homes, out of 100`, score: shown.happy, why: shown.why, open: this.happyOpen })}
         ${lo + mid + hi > 0 ? `<h4>Income</h4><div class="sw-incomes" role="img" aria-label="Low ${pct(lo)}, middle ${pct(mid)}, high ${pct(hi)}"><i style="flex-grow:${lo}"></i><i style="flex-grow:${mid}"></i><i style="flex-grow:${hi}"></i></div><p class="sw-incomekey"><span>Low ${pct(lo)}</span><span>Middle ${pct(mid)}</span><span>High ${pct(hi)}</span></p>` : ''}
         ${shown.builders.length ? `<h4>Built by</h4><ul class="sw-builtby">${shown.builders.map((b) => `<li><b>${esc(b.name)}</b> <small>${b.n.toLocaleString()} building${b.n === 1 ? '' : 's'}</small></li>`).join('')}${shown.moreBuilders ? `<li><small>and ${shown.moreBuilders.toLocaleString()} other${shown.moreBuilders === 1 ? '' : 's'}</small></li>` : ''}</ul>` : ''}`;
     } else {
@@ -1574,6 +1587,7 @@ barMessage(text: string, bad: boolean, ms = bad ? 5000 : 4000): boolean {
       <button type="button" class="sw-x" data-act="close" title="Close">×</button>
       <h3>${esc(info.what)}${br ? ' bridge' : ''}</h3>
       <p class="sw-by">${info.usual ? `${esc(info.usual)} · ` : ''}${by}${detail ? `<span> · ${esc(detail)}</span>` : ''}</p>
+      ${info.happy ? happyCardHtml({ title: 'Household happiness', of: `${info.detail ? `${esc(info.detail.split(' · ')[0])} in this home` : 'This home'}, out of 100`, score: info.happy.score, why: info.happy.why, open: this.happyOpen }) : ''}
       ${pinned.row}
       ${bridges}
       <div class="sw-acts">

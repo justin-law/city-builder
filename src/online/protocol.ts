@@ -237,6 +237,8 @@ export interface PlaceInfo {
   line?: LineInfo;
   /** A bridge (a piece of it was tapped): that piece, to rebuild the crossing from, and its style. */
   bridge?: { seg: number; style: BridgeStyle };
+  /** A home: its households' desirability out of 100, and (once it has been scored) each part of it, in living.ts DESIRE_KEYS order. */
+  happy?: { score: number; why: number[] | null };
 }
 
 /** A line's place card: what it is, how many stops and vehicles, and (`edit`) whether this player may change it, or why not. */

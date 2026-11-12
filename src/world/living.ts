@@ -142,6 +142,10 @@ export interface Education {
 export interface Blame { groups: number; ofPoint(p: V2): number; ofSeg?(seg: number): number }
 
 export interface DesireParts { base: number; pollution: number; ground: number; noise: number; traffic: number; commute: number; amenities: number; services: number; leisure: number; utilities: number }
+/** The parts of desirability in a fixed order, for packing them into arrays (Living.homeParts, Figures.why). */
+export const DESIRE_KEYS = ['base', 'pollution', 'ground', 'noise', 'traffic', 'commute', 'amenities', 'services', 'leisure', 'utilities'] as const satisfies readonly (keyof DesireParts)[];
+/** Parts packed in DESIRE_KEYS order back into their names. */
+export const unpackParts = (a: ArrayLike<number>, scale = 1): DesireParts => Object.fromEntries(DESIRE_KEYS.map((k, i) => [k, a[i] * scale])) as unknown as DesireParts;
 
 /**
  * What a home gains from having something within reach: points of desirability, and how near it has to be
@@ -297,6 +301,12 @@ export class Living {
    * whose land the homes are on; '' outside the shared region, and for homes on land nobody holds).
    */
   towns = new Map<string, { households: number; desire: number; parts: DesireParts }>();
+  /**
+   * Each home's parts of desirability from the last hour, by building id, in tenths of a point in DESIRE_KEYS
+   * order (unpackParts(a, 0.1)): what its card shows, and what a town's happiness is broken into. Not saved:
+   * it is back within the hour.
+   */
+  homeParts = new Map<number, Int16Array>();
   /** Segment lengths for the street-traffic part, kept while the network is unchanged. */
   private segLen = new Map<number, number>();
   private segLenOf = -1;
@@ -527,12 +537,14 @@ export class Living {
     let sum = 0, homes = 0, people = 0;
     const avg: Record<string, number> = {};
     const plots = this.world.plots, byTown = new Map<string, Record<string, number>>();
+    const homeParts = new Map<number, Int16Array>();
     for (const b of all) {
       if (b.kind === 'farm') { const c = centreOf(b); b.harvest = harvest(farmWater(this, c), this.groundAt(c)); continue; }
       if (!isHome(b.kind)) continue;
       const parts = this.parts(b, { segVolume: inp.segVolume, avgTrip: tripOf(b) }, near);
       const d = Math.max(0, Math.min(100, Object.values(parts).reduce((a, x) => a + x, 0)));
       b.desire = Math.round(d);
+      homeParts.set(b.id, Int16Array.from(DESIRE_KEYS, (k) => Math.round(parts[k] * 10)));
       for (const [k, v] of Object.entries(parts)) avg[k] = (avg[k] ?? 0) + v * b.households;
       avg.total = (avg.total ?? 0) + d * b.households;
       const who = plots ? plots.ownerAt(centreOf(b)) ?? '' : '';
@@ -551,6 +563,7 @@ export class Living {
       sum += d; homes++;
     }
     this.bands = bands;
+    this.homeParts = homeParts;
     this.towns = new Map([...byTown].filter(([, t]) => t.households > 0).map(([who, { households, total, ...parts }]) =>
       [who, { households, desire: total / households, parts: Object.fromEntries(Object.entries(parts).map(([k, v]) => [k, v / households])) as unknown as DesireParts }]));
     this.desirability = homes ? sum / homes : 60;

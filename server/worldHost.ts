@@ -59,7 +59,7 @@ import type { NetSnapshot } from '../src/net/network';
 import { centreOf, type Building, type BuildingKind } from '../src/world/buildings';
 import { ZONING_RULES } from '../src/world/rules';
 import { ONLINE_UNLOCKS } from '../src/world/unlocks';
-import { buildingOwner, DabBudget, lineAt, lineInfo, markHandPlaced, mayClearBuilding, mayClearRoad, ownsBuilding } from '../src/online/shared';
+import { buildingOwner, DabBudget, homeHappiness, lineAt, lineInfo, markHandPlaced, mayClearBuilding, mayClearRoad, ownsBuilding } from '../src/online/shared';
 import { creditOf, playerStats, topStats, type PlayerStat } from '../src/online/playerStats';
 import { Photos } from './photos';
 import { serverLog } from './admin';
@@ -1205,7 +1205,7 @@ export function createWorldHost(o: HostOptions) {
     if (rt) return { what: rt.name, kind: 'line', by: rt.owner ? nameOf(rt.owner) : undefined, mine: rt.owner === me, guest: !!rt.owner && o.isGuest(rt.owner), line: lineInfo(world, rt, me), history };
     if (b) {
       const by = buildingOwner(world, b), usual = b.sign?.text ?? KINDS[b.kind].name;
-      return { what: b.name ?? usual, ...(b.name ? { usual } : {}), kind: 'building', by: by ? nameOf(by) : undefined, made: b.made, mine: ownsBuilding(world, b, me), bulldoze: mayClearBuilding(world, b, me), guest: !!by && o.isGuest(by), detail: b.households ? `${b.households} household${b.households === 1 ? '' : 's'}` : b.jobs ? `${b.jobs} jobs` : undefined, history };
+      return { what: b.name ?? usual, ...(b.name ? { usual } : {}), kind: 'building', by: by ? nameOf(by) : undefined, made: b.made, mine: ownsBuilding(world, b, me), bulldoze: mayClearBuilding(world, b, me), guest: !!by && o.isGuest(by), detail: b.households ? `${b.households} household${b.households === 1 ? '' : 's'}` : b.jobs ? `${b.jobs} jobs` : undefined, ...homeHappiness(world, b), history };
     }
     const hit = world.net.nearestSeg(p, 8);
     if (hit) {
@@ -1526,7 +1526,7 @@ export function createWorldHost(o: HostOptions) {
         const h = sim.buildings[sim.home[i]], w = sim.work[i] >= 0 ? sim.buildings[sim.work[i]] : undefined;
         if (h && w) commutes.push([h.id, w.id]);
       }
-      const r = surveyPlaces({ buildings: world.buildings.values(), half, pins: pts, roads: placeRoads(world.net), isWater, day, memory: placesMemory, credit: (b) => creditOf(world, b as Building), trips: sim.homeTrips(), commutes });
+      const r = surveyPlaces({ buildings: world.buildings.values(), half, pins: pts, roads: placeRoads(world.net), isWater, day, memory: placesMemory, credit: (b) => creditOf(world, b as Building), parts: world.living.homeParts, trips: sim.homeTrips(), commutes });
       placesMemory = r.memory;
       for (const p of r.report.parts) for (const id of Object.keys(p.fig.builders)) (r.report.names ??= {})[id] = nameOf(id);
       return r.report;
