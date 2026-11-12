@@ -44,7 +44,15 @@ export interface BuildItem {
   icon?: string;
 }
 
-export interface BuildCategory { id: string; name: string; color: string; icon: string; items: BuildItem[] }
+/** 'city': the three a whole city is built with (roads, zones, terrain); 'detail': the rest, for building it up by hand. */
+export type BuildGroup = 'city' | 'detail';
+export interface BuildCategory { id: string; name: string; color: string; icon: string; items: BuildItem[]; group: BuildGroup }
+
+/** The menu's two groups, in order, with the heading over each. */
+export const BUILD_GROUPS: { id: BuildGroup; name: string; blurb: string }[] = [
+  { id: 'city', name: 'Build a city', blurb: 'Lay roads, zone along them and shape the land: the city builds itself' },
+  { id: 'detail', name: 'Detailed builds', blurb: 'Transit, services and buildings, placed by hand' },
+];
 
 /** What placing one costs ('' for what the shared world doesn't place). */
 const placeCost = (k: string) => String((SHARED_PLACE_COST as Record<string, number>)[k] ?? '');
@@ -121,21 +129,21 @@ const PLANTS: { id: FoliageKind | 'clear'; label: string; sub: string; icon: str
 /** Is this tool one of the terrain brushes (which come in S, M and L)? */
 export const isSculpt = (tool: ToolId | undefined): tool is SculptMode => !!tool && (SCULPT_MODES as readonly string[]).includes(tool);
 
-/** Every category, in the menu's order. */
+/** Every category, in the menu's order: the city group (roads, zones, terrain) first, then the detailed builds. */
 export function buildCategories(): BuildCategory[] {
   const sections = BUILD_SECTIONS.map((s) => ({
-    id: s.name.toLowerCase(), name: s.name, color: COLORS[s.name] ?? '#5f6b7d', icon: s.icon,
+    id: s.name.toLowerCase(), name: s.name, color: COLORS[s.name] ?? '#5f6b7d', icon: s.icon, group: 'detail' as const,
     items: s.kinds.map((k): BuildItem => k === 'subdivide'
       ? { id: 'subdivide', label: 'Subdivision', sub: 'Lines a street with houses, both sides.', tool: 'subdivide', cost: String(SHARED_SUBDIVIDE_COST), allowed: true, hint: 'Tap a street to line it with houses.' }
       : { id: k, label: KINDS[k].name, sub: KINDS[k].jobs ? `${KINDS[k].jobs} jobs` : KINDS[k].households ? `${KINDS[k].households} homes` : 'Makes the homes round it nicer', tool: k, kind: k, cost: placeCost(k), allowed: SHARED_PLACE.includes(k), hint: `Tap beside a street to place ${/^[aeiou]/i.test(KINDS[k].name) ? 'an' : 'a'} ${KINDS[k].name.toLowerCase()}.` }),
   }));
   return [
-    { id: 'roads', name: 'Roads', color: COLORS.Roads, icon: ROAD_ICON, items: roads() },
-    { id: 'zones', name: 'Zones', color: COLORS.Zones, icon: ZONE_ICON, items: zones() },
-    { id: 'transit', name: 'Transit', color: COLORS.Transit, icon: TRANSIT_ICON, items: TRANSIT.map((t) => ({ id: t.tool, label: t.label, sub: t.sub, hint: t.hint, tool: t.tool, cost: t.tool === 'busRoute' ? String(SHARED_LINE_COST.bus) : t.tool === 'tramRoute' ? String(SHARED_LINE_COST.tram) : `${SHARED_LINE_COST.perStation} a station`, allowed: SHARED_TRANSIT.includes(t.tool), noDraft: true as const })) },
-    { id: 'terrain', name: 'Terrain', color: COLORS.Terrain, icon: TERRAIN_ICON, items: TERRAIN.map((t) => ({ id: t.mode, label: t.label, sub: t.sub, tool: t.mode, icon: t.icon, cost: '1', allowed: true, noDraft: true as const,
+    { id: 'roads', name: 'Roads', color: COLORS.Roads, icon: ROAD_ICON, items: roads(), group: 'city' },
+    { id: 'zones', name: 'Zones', color: COLORS.Zones, icon: ZONE_ICON, items: zones(), group: 'city' },
+    { id: 'terrain', name: 'Terrain', color: COLORS.Terrain, icon: TERRAIN_ICON, group: 'city', items: TERRAIN.map((t) => ({ id: t.mode, label: t.label, sub: t.sub, tool: t.mode, icon: t.icon, cost: '1', allowed: true, noDraft: true as const,
       hint: `Drag to ${t.label.toLowerCase()}. Someone else's roads and buildings, and the ground under them, are left as they are.` } as BuildItem)).concat(PLANTS.map((f): BuildItem => ({ id: `plant-${f.id}`, label: f.label, sub: f.sub, tool: 'plant', foliage: f.id, icon: f.icon, cost: '1', allowed: true, noDraft: true,
       hint: f.id === 'clear' ? 'Drag to clear trees. Roads and buildings stay, and what someone else planted is left as it is.' : `Drag to plant ${f.label.toLowerCase()}. They only take on open ground: roads, buildings and water stay bare, and what someone else planted is left as it is.` }))) },
+    { id: 'transit', name: 'Transit', color: COLORS.Transit, icon: TRANSIT_ICON, group: 'detail', items: TRANSIT.map((t) => ({ id: t.tool, label: t.label, sub: t.sub, hint: t.hint, tool: t.tool, cost: t.tool === 'busRoute' ? String(SHARED_LINE_COST.bus) : t.tool === 'tramRoute' ? String(SHARED_LINE_COST.tram) : `${SHARED_LINE_COST.perStation} a station`, allowed: SHARED_TRANSIT.includes(t.tool), noDraft: true as const })) },
     ...sections,
   ];
 }
@@ -147,12 +155,16 @@ const esc = (s: string) => s.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
 const pics = new Map<BuildingKind, string>();
 let drawing = false;
 
-/** The menu's front page: the category circles. */
+/** The menu's front page: the category circles, in two groups (BUILD_GROUPS), each under its heading. */
 export function categoryGrid(cats: BuildCategory[]): string {
-  return `<div class="sw-cats">${cats.map((c) => {
+  const dot = (c: BuildCategory) => {
     const n = c.items.filter((i) => i.allowed).length;
     return `<button type="button" data-cat="${c.id}"${n ? '' : ' class="soon"'}><span class="sw-dot" style="background:${c.color}"><svg viewBox="0 0 20 20" class="line">${c.icon}</svg></span><b>${c.name}</b></button>`;
-  }).join('')}</div>`;
+  };
+  return BUILD_GROUPS.map((g) => {
+    const in_ = cats.filter((c) => c.group === g.id);
+    return in_.length ? `<section class="sw-group sw-group-${g.id}"><h4>${g.name}<small>${g.blurb}</small></h4><div class="sw-cats">${in_.map(dot).join('')}</div></section>` : '';
+  }).join('');
 }
 
 /** One category's list. */

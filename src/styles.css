@@ -159,11 +159,13 @@ button.stat:active { transform: none; box-shadow: none; }
 #dock button[data-cat='bulldoze'].on { background: var(--brick); box-shadow: 0 2px 0 var(--brick-deep); }
 #dock svg { width: 20px; height: 20px; }
 #dock svg.line { stroke-width: 1.7; }
+/* Between Roads, Zones and Terrain (what a city is built with) and the tools for detailed builds. */
+#dock .dock-sep { flex: none; align-self: stretch; width: 1px; margin: 6px 6px; background: rgba(31, 39, 51, 0.22); }
 #tray { padding: 8px; border-radius: 16px; }
 /* Zoomed out past where the build tools work (input/buildZoom.ts): only Inspect is left, and a word on zooming in. */
 .far-hint { display: none; }
 body.build-far .far-hint { display: block; padding: 7px 14px; border-radius: 999px; background: rgba(31, 39, 51, 0.86); color: #fff; font-size: 13px; font-weight: 700; pointer-events: none; }
-body.build-far #dock button[data-cat]:not([data-cat='inspect']), body.build-far #tray, body.build-far #act, body.build-far #draft { display: none !important; }
+body.build-far #dock button[data-cat]:not([data-cat='inspect']), body.build-far #dock .dock-sep, body.build-far #tray, body.build-far #act, body.build-far #draft { display: none !important; }
 #opts { margin-top: 7px; }
 #tray .sec { display: none; }
 #tray .sec.on { display: block; }

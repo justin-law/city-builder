@@ -140,6 +140,16 @@ body.globe-open #sw .sw-side { z-index: 104; }
 #sw .sw-cats button:hover .sw-dot { filter: brightness(1.08); box-shadow: 0 2px 6px rgba(31, 39, 51, 0.25); }
 #sw .sw-cats b { font-size: 12.5px; font-weight: 500; white-space: nowrap; }
 #sw .sw-cats .soon .sw-dot { filter: grayscale(0.7); opacity: 0.55; }
+/* The front page's two groups: the three a city is built with, large, and below a rule the detailed builds. */
+#sw .sw-group h4 { display: flex; flex-direction: column; gap: 1px; margin: 0; padding: 4px 16px 8px; font-size: 13px; font-weight: 600; letter-spacing: 0.02em; color: var(--sw-ink); }
+#sw .sw-group h4 small { font-size: 12px; font-weight: 400; letter-spacing: 0; color: var(--sw-muted); }
+#sw .sw-group-city .sw-cats { grid-template-columns: repeat(3, 1fr); padding-bottom: 16px; }
+#sw .sw-group-city .sw-dot { width: 58px; height: 58px; }
+#sw .sw-group-city .sw-dot svg { width: 28px; height: 28px; }
+#sw .sw-group-city .sw-cats b { font-size: 13.5px; font-weight: 600; }
+#sw .sw-group-detail { margin: 0 10px; padding-top: 12px; border-top: 1px solid var(--sw-edge); }
+#sw .sw-group-detail h4 { padding-left: 6px; padding-right: 6px; }
+#sw .sw-group-detail .sw-cats { padding-left: 0; padding-right: 0; }
 #sw .sw-dot { display: flex; align-items: center; justify-content: center; width: 48px; height: 48px; border-radius: 50%; color: #fff; }
 #sw .sw-dot svg { width: 24px; height: 24px; }
 #sw .sw-items button, #sw .sw-row { display: flex; align-items: center; gap: 12px; width: 100%; box-sizing: border-box; min-height: 64px; padding: 8px 16px; border: 0; border-top: 1px solid var(--sw-edge); border-radius: 0; background: none; box-shadow: none; text-align: left; }
