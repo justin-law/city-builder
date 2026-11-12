@@ -133,6 +133,13 @@ export class Goals {
     this.states = new Map(o ?? []);
   }
 
+  /** A guest's town joins an account: the account keeps its own progress, if it has any, else takes the guest's. */
+  merge(from: string, to: string): void {
+    const s = this.states.get(from);
+    if (s && !this.states.has(to)) this.states.set(to, s);
+    this.states.delete(from);
+  }
+
   private state(player: string): State {
     return this.states.get(player) ?? this.states.set(player, { tier: 0, request: null, done: 0 }).get(player)!;
   }

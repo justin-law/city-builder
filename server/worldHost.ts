@@ -74,6 +74,7 @@ import type { V2 } from '../src/net/geometry';
 import { adoptPieces } from '../src/world/borderCut';
 import type { CellPieces } from '../src/world/nycPlane';
 import { insane } from './sane';
+import { mergedCount, mergeOwners, type Merged } from '../src/online/mergeOwner';
 
 /**
  * The shared world (src/online/shared.ts, docs/SHARED_WORLD.md): one map for everyone, no plots, an energy bar.
@@ -118,6 +119,8 @@ export interface HostOptions {
   overviewWritten?(): void;
   /** What players are called now, over what its save remembers: it may have been asleep when a guest signed up. */
   currentNames?: [id: string, name: string][];
+  /** Guests who have joined an account (guest id -> account id): what they built here is moved over as the world loads. */
+  merged?: [string, string][];
   /** The map of a new world (a saved world stays on the map it was made on). */
   map: MapRecord;
   /** Sent to each player before the welcome: what their browser must know to play this map at all (see 'outlines' in protocol.ts). */
@@ -207,6 +210,13 @@ export function createWorldHost(o: HostOptions) {
     for (const [id, name] of d.players) names.set(id, name);
     for (const [id, name] of o.currentNames ?? []) if (names.has(id)) names.set(id, name);
     for (const [id, t] of d.seen ?? []) seen.set(id, t);
+    // (guests who signed in to an account while this world was asleep: their work is the account's, under its name)
+    const moved = mergeOwners(world, new Map(o.merged));
+    if (mergedCount(moved)) {
+      const current = new Map(o.currentNames);
+      for (const [from, to] of o.merged ?? []) if (names.has(from) && !names.has(to) && current.has(to)) names.set(to, current.get(to)!);
+      console.log(`Guests' work moved to the accounts they joined while this world was asleep: ${JSON.stringify(moved)}`);
+    }
     startClock = d.save.clock;
     console.log(`Loaded ${FILE}: the ${mapId()} map, ${world.buildings.size} buildings, ${world.net.segs.size} road segments, ${names.size} players`);
   } else {
@@ -1494,8 +1504,30 @@ export function createWorldHost(o: HostOptions) {
     announcePlayers();
   }
 
+  /**
+   * A guest has signed in to an account (or made one) and brought their work: everything of theirs here is the account's now
+   * (mergeOwners), their undo goes, and everyone sees the new owner: the roads go as changes with the next update, the
+   * buildings whose owner changed are sent again.
+   */
+  function merge(from: string, to: string, name: string): Merged {
+    const credited = new Set<number>();
+    for (const b of world.buildings.values()) if (buildingOwner(world, b) === from) credited.add(b.id);
+    const moved = mergeOwners(world, new Map([[from, to]]));
+    undos.delete(from);
+    names.set(to, name);
+    if (mergedCount(moved)) {
+      world.commit();
+      for (const c of resend([...credited])) if (c.view) sendWorld(c); else c.stale = true;
+      save();
+      console.log(`${names.get(from) ?? from.slice(0, 8)}'s work is ${name}'s now: ${JSON.stringify(moved)}`);
+    }
+    all({ type: 'guests', remove: [from] });
+    announcePlayers();
+    return moved;
+  }
+
   return {
-    connect, message, disconnect, upgraded, prepare, commit, abort, undoEdit, reconcile, adopt: (p: CellPieces) => { const n = adoptPieces(world, p); if (n) { world.commit(); save(); } return n; }, save: saveNow, saveFile: admin.saveFile, state: admin.state, act: admin.act, debug: debugReport,
+    connect, message, disconnect, upgraded, merge, prepare, commit, abort, undoEdit, reconcile, adopt: (p: CellPieces) => { const n = adoptPieces(world, p); if (n) { world.commit(); save(); } return n; }, save: saveNow, saveFile: admin.saveFile, state: admin.state, act: admin.act, debug: debugReport,
     /**
      * The first rebuild of the simulation, and its first step, before anyone is let in (shardWorker.ts, before it says it is
      * ready): on New York they take four or five seconds, which in the first tick froze everyone who had just joined.

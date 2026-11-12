@@ -25,7 +25,7 @@ interface Account {
   /** Banned from the shared world: when, and why (City Hall). */
   banned?: { at: number; why: string };
 }
-interface Stored { accounts: Account[]; sessions: [tokenHash: string, id: string, expires: number][]; forgotten?: string[] }
+interface Stored { accounts: Account[]; sessions: [tokenHash: string, id: string, expires: number][]; forgotten?: string[]; /** guest id -> the account it joined */ merged?: [string, string][] }
 
 const SESSION_MS = 90 * 86400 * 1000;
 /** A guest unused for this long is forgotten (its builds stay). */
@@ -48,6 +48,8 @@ export class Accounts {
   private sessions = new Map<string, { id: string; expires: number }>();
   /** The ids of guests forgotten: what they built stays on the map, and is still a guest's. */
   private forgotten = new Set<string>();
+  /** Guests who signed in to an account and brought their work along (takeGuest): guest id -> that account's id. */
+  private mergedInto = new Map<string, string>();
   /** Recent tries per address, to slow down password guessing. */
   private tries = new Map<string, { n: number; since: number }>();
   private dirty: ReturnType<typeof setTimeout> | undefined;
@@ -63,6 +65,7 @@ export class Accounts {
     }
     for (const [h, id, expires] of d.sessions) if (expires > Date.now()) this.sessions.set(h, { id, expires });
     this.forgotten = new Set(d.forgotten);
+    this.mergedInto = new Map(d.merged);
     this.forgetGuests();
   }
 
@@ -77,7 +80,7 @@ export class Accounts {
   private save(): void {
     clearTimeout(this.dirty);
     this.dirty = undefined;
-    const d: Stored = { accounts: [...this.byId.values()], sessions: [...this.sessions].map(([h, s]) => [h, s.id, s.expires]), forgotten: [...this.forgotten] };
+    const d: Stored = { accounts: [...this.byId.values()], sessions: [...this.sessions].map(([h, s]) => [h, s.id, s.expires]), forgotten: [...this.forgotten], merged: [...this.mergedInto] };
     fs.writeFileSync(this.file + '.tmp', JSON.stringify(d));
     fs.renameSync(this.file + '.tmp', this.file);
   }
@@ -134,7 +137,8 @@ export class Accounts {
     const bad = this.nameError(name);
     if (bad) return { ok: false, error: bad };
     if (typeof password !== 'string' || password.length < 8 || password.length > 200) return { ok: false, error: 'The password needs at least 8 characters.' };
-    const id = typeof adopt === 'string' && !this.byId.has(adopt) && canAdopt?.(adopt) ? adopt : crypto.randomUUID();
+    // (never a guest's id, forgotten or merged: its work is not a browser player's to take over)
+    const id = typeof adopt === 'string' && !this.byId.has(adopt) && !this.forgotten.has(adopt) && !this.mergedInto.has(adopt) && canAdopt?.(adopt) ? adopt : crypto.randomUUID();
     const salt = crypto.randomBytes(16).toString('hex');
     const a: Account = { id, name, salt, hash: scrypt(password, salt), created: Date.now() };
     this.byName.set(name.toLowerCase(), a);
@@ -205,6 +209,28 @@ export class Accounts {
   isGuest(id: string): boolean {
     const a = this.byId.get(id);
     return a ? !!a.guest : true;
+  }
+
+  /**
+   * A guest, by its session token, joins the account `into` (just signed in to, or made): the guest and its sessions are deleted and
+   * it is written down that its work is the account's now (see merged). Null, and nothing done, unless the token is a live guest's,
+   * not banned, and `into` is another account, signed up and not banned.
+   */
+  takeGuest(token: unknown, into: string): { id: string; name: string } | null {
+    if (typeof token !== 'string' || token.length !== 64) return null;
+    const s = this.sessions.get(sha(token)), g = s && s.expires > Date.now() ? this.byId.get(s.id) : undefined, a = this.byId.get(into);
+    if (!g || !g.guest || g.banned || !a || a.guest || a.banned || g.id === a.id) return null;
+    this.byId.delete(g.id);
+    this.byName.delete(g.name.toLowerCase());
+    for (const [h, t] of this.sessions) if (t.id === g.id) this.sessions.delete(h);
+    this.mergedInto.set(g.id, a.id);
+    this.save();
+    return { id: g.id, name: g.name };
+  }
+
+  /** Every guest that has joined an account: guest id -> account id (the worlds move the guests' work over as they wake). */
+  merged(): [string, string][] {
+    return [...this.mergedInto];
   }
 
   /** Forget guests nobody has used for GUEST_DAYS (and their sessions). Returns how many. */

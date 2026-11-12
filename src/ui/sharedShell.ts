@@ -129,7 +129,8 @@ export interface ShellDeps {
   /** Who is playing (their id). */
   me(): string;
   message(text: string, bad?: boolean): void;
-  signOut(): void;
+  /** `keepGuest`: a guest leaving to sign in to an account, whose work goes with them. */
+  signOut(keepGuest?: boolean): void;
   /** A guest becomes an account, keeping what it built: resolves with an error, or null. */
   upgrade(name: string, password: string): Promise<string | null>;
   /** The map views, for the Layers menu: the ones there are, the one showing, and showing another ('none' for none). */
@@ -1793,8 +1794,8 @@ barMessage(text: string, bad: boolean, ms = bad ? 5000 : 4000): boolean {
       this.d.message(`Your account is made: everything you built is yours under your new name${this.unlimited ? '' : ', with a bigger energy bar'}.`);
     });
     m.querySelector('[data-m="signout"]')!.addEventListener('click', () => {
-      if (this.me.guest && !confirm('Leave this guest? What you built stays on the map, but a guest can\'t be signed back into.')) return;
-      this.d.signOut();
+      if (this.me.guest && !confirm('Sign in to another account? What you built moves to the account you sign in to or create next.')) return;
+      this.d.signOut(this.me.guest);
     });
     m.querySelector('[data-m="tour"]')!.addEventListener('click', () => { m.classList.add('hidden'); new FirstSteps('shared'); });
   }

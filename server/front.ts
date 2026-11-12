@@ -17,6 +17,7 @@ import { WebSocketServer, type WebSocket } from 'ws';
 import type { Command } from '../src/online/commands';
 import type { FromServer, ToServer } from '../src/online/protocol';
 import { energyCost } from '../src/online/shared';
+import { mergedCount, nothingMerged, type Merged } from '../src/online/mergeOwner';
 import { pointsOf, routeEdit } from '../src/online/windowEdit';
 import { ASK_WITHIN, PIN_REACH, type Pin } from '../src/world/settlements';
 import { Pins } from './pins';
@@ -171,7 +172,7 @@ export async function startFront(o: FrontOptions): Promise<Front> {
 
   const newShard = (entry: ShardEntry, awake?: boolean) => new Shard(entry, DATA, {
     energyOff: () => energy.unlimited,
-    people() { const all = accounts.list(); const signed = all.filter((a) => !a.guest); return { signedIn: signed.map((a) => a.id), banned: all.filter((a) => a.banned).map((a) => a.id), names: signed.map((a): [string, string] => [a.id, a.name]) }; },
+    people() { const all = accounts.list(); const signed = all.filter((a) => !a.guest); return { signedIn: signed.map((a) => a.id), banned: all.filter((a) => a.banned).map((a) => a.id), names: signed.map((a): [string, string] => [a.id, a.name]), merged: accounts.merged() }; },
     ready(s, map, players) {
       registry.setMap(s.id, map);
       for (const id of players) known.add(id);
@@ -525,11 +526,39 @@ export async function startFront(o: FrontOptions): Promise<Front> {
       const r = what === 'guest' ? accounts.guest(from) : what === 'signup'
         ? accounts.signUp(m.name, m.password, from, m.adopt, (id) => known.has(id))
         : accounts.signIn(m.name, m.password, from);
+      // A guest leaving for an account from the menu sends its token along: what it built moves to the account (see mergeGuest).
+      const guest = r.ok && (what === 'signin' || what === 'signup') ? accounts.takeGuest(m.guest, r.id) : null;
+      if (guest && r.ok) {
+        mergeGuest(guest, { id: r.id, name: r.name }).then(
+          (merged) => res.end(JSON.stringify({ ...r, merged: { roads: merged.roads, buildings: merged.buildings, lines: merged.lines, places: merged.places } })),
+          (e: unknown) => { console.error(`Moving ${guest.name}'s work to ${r.name} failed:`, e); res.end(JSON.stringify(r)); },
+        );
+        return;
+      }
       if (r.ok) { if (what === 'guest') { toAll({ t: 'person', id: r.id, guest: true }); console.log(`New guest: ${r.name}`); } if (what === 'signup') toAll({ t: 'person', id: r.id, guest: false }); if (what === 'signup') console.log(`New account: ${r.name}${r.id === m.adopt ? ' (took over a browser player)' : ''}`); }
       // (a new guest on the plane comes down somewhere of their own: see guestSpawn)
       const spawn = r.ok && what === 'guest' ? guestSpawn() : null;
       res.end(JSON.stringify(spawn ? { ...r, spawn } : r));
     }));
+  }
+
+  /**
+   * A guest has joined an account (Accounts.takeGuest has deleted it): it is put off the server, its named places are the
+   * account's, and every world awake moves its work over now (a world asleep does so as it wakes: People.merged). The totals.
+   */
+  async function mergeGuest(g: { id: string; name: string }, to: { id: string; name: string }): Promise<Merged & { places: number }> {
+    console.log(`${g.name} merged into ${to.name}`);
+    for (const c of conns.values()) if (c.id === g.id) c.ws.close();
+    for (const l of lines) if (l.id === g.id) l.ws.close();
+    const moved = pins.moveOwner(g.id, to.id, to.name);
+    pinsChanged(moved);
+    const total = { ...nothingMerged(), places: moved.length };
+    await Promise.all([...shards.values()].filter((s) => s.state === 'loading' || s.state === 'ready').map((s) => holding([s.id], async () => {
+      const m = await s.call<Merged>('merge', { from: g.id, to: to.id, name: to.name }).catch((e: Error) => { console.warn(`${s.id} could not move ${g.name}'s work now (it will as it wakes): ${e.message}`); return null; });
+      if (m) for (const k of Object.keys(m) as (keyof Merged)[]) total[k] += m[k];
+    })));
+    if (mergedCount(total) || total.places) carryOn(census(shards.values(), true), 'The census after a guest joined an account');
+    return total;
   }
 
   /** A request handler that throws answers 500, and the server carries on. */

@@ -50,7 +50,7 @@ if (entry.terrain) {
 /** What the accounts say about players: from the front, which tells us when it changes. */
 const rules = peopleRules(people);
 const host = createWorldHost({
-  isGuest: rules.isGuest, isBanned: rules.isBanned, currentNames: people.names,
+  isGuest: rules.isGuest, isBanned: rules.isBanned, currentNames: people.names, merged: people.merged,
   dataDir: dir, map: entry.map, first, moderation: new Moderation(dir), energyOff,
   refund: (id, n) => post({ t: 'refund', id, n }),
   overviewWritten: () => post({ t: 'overview' }),
@@ -93,6 +93,7 @@ function answer(what: string, arg: unknown): unknown {
     case 'commit': host.commit(); return true;
     case 'abort': host.abort(); return true;
     case 'undoEdit': return host.undoEdit(arg as string);
+    case 'merge': { const a = arg as { from: string; to: string; name: string }; return host.merge(a.from, a.to, a.name); }
     case 'census': { const a = arg as { pts: { id: string; x: number; y: number }[]; reach: number }; return host.census(a.pts, a.reach); }
     case 'places': { const a = arg as { pts: { id: string; x: number; y: number }[]; half: number; force?: boolean }; return host.places(a.pts, a.half, a.force); }
     case 'reconcile': {

@@ -187,6 +187,17 @@ export class Pins {
     return out;
   }
 
+  /**
+   * A guest has signed in to an account and brought their work: their pins are the account's. All of them, even past the most an
+   * account may name (room() then turns down another until some go): a place a guest named is not lost by signing in. Those changed.
+   */
+  moveOwner(from: string, to: string, name: string): Pin[] {
+    const out: Pin[] = [];
+    for (const s of this.all.values()) if (s.owner === from) { s.owner = to; s.by = name; out.push(view(s)); }
+    if (out.length) this.write();
+    return out;
+  }
+
   /** What a world counted round each pin near it. Those whose size changed. */
   counted(world: string, counts: Record<string, number>): Pin[] {
     const out: Pin[] = [];

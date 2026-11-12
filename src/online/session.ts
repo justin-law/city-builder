@@ -79,6 +79,10 @@ const forget = (k: string) => { try { localStorage.removeItem(k); } catch { /* p
 const TOKEN = 'oml-token';
 /** Set on signing out, for this tab: the page that comes next is the sign-in, not a new guest. */
 const SIGN_IN = 'oml-signin';
+/** A guest who went to sign in to an account from the menu: its token, sent along with the sign-in so what it built moves to the account. */
+const GUEST = 'oml-guest-token';
+/** Said once the world is up, after a guest's work has moved to the account just signed in to. */
+let movedNote: string | null = null;
 
 /** A guest made as the page loads: where they come down on the plane (none on a server of the old kind), or why there is no guest. */
 export type AutoGuest = { token: string; spawn?: { lat: number; lon: number } } | { error: string };
@@ -90,7 +94,8 @@ export type AutoGuest = { token: string; spawn?: { lat: number; lon: number } } 
 export async function autoGuest(params: URLSearchParams, api: string): Promise<AutoGuest | null> {
   let signingIn = false;
   try { signingIn = !!sessionStorage.getItem(SIGN_IN); } catch { /* (no storage) */ }
-  if (stored(TOKEN) || signingIn || params.has('name') || stored('oml-id')) return null;
+  // (a guest who left to sign in, and came back later: still the sign-in, where what they built can go along)
+  if (stored(TOKEN) || signingIn || params.has('name') || stored('oml-id') || stored(GUEST)) return null;
   try {
     const r = await (await fetch(`${api}/api/guest`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })).json() as { ok: boolean; token?: string; error?: string; spawn?: { lat: number; lon: number } };
     if (!r.ok || !r.token) return { error: r.error ?? 'Could not make a guest just now.' };
@@ -108,6 +113,8 @@ function signIn(g: Game, api: string, problem?: string): Promise<string> {
   try { sessionStorage.removeItem(SIGN_IN); } catch { /* (no storage) */ }
   // A player from before there were accounts lives on as an id in this browser: a new account takes their land over.
   const old = stored('oml-id');
+  // A guest who left from the menu to sign in: what they built comes along to the account they sign in to or make (server/front.ts).
+  const kept = stored(GUEST);
   // (someone new never sees this: they play at once as a guest, see autoGuest. It is for signing in, after signing out, or if that failed)
   g.bootBody.innerHTML = `<form class="signin" autocomplete="on">
       <div class="loading">One city, built by everyone</div>
@@ -119,6 +126,7 @@ function signIn(g: Game, api: string, problem?: string): Promise<string> {
       </details>
       <p class="err" hidden></p>
       <p class="tag" style="margin:8px 0 0;font-size:12px">Or <button type="submit" data-act="guest" formnovalidate style="all:unset;cursor:pointer;text-decoration:underline">play as a guest</button>: no name or password needed.</p>
+      ${kept ? '<p class="tag" style="margin:8px 0 0;font-size:12px">What you built as a guest moves to the account you sign in to or create.</p>' : ''}
       <p class="tag" style="margin:10px 0 0;font-size:12px">${old ? 'Played before there were accounts? Create one in this browser and what you built moves to it. ' : ''}The rules: build anything, but no hate, no slurs, no harassment. <a href="/advanced">Advanced mode</a>: single player, every tool, your own map.</p>
     </form>`;
   const form = g.bootBody.querySelector('form')!, err = form.querySelector<HTMLElement>('.err')!;
@@ -135,14 +143,23 @@ function signIn(g: Game, api: string, problem?: string): Promise<string> {
       if (act !== 'guest' && (!d.get('name') || !d.get('password'))) { err.textContent = 'Type a name and a password.'; err.hidden = false; return; }
       err.hidden = true;
       form.querySelectorAll('button').forEach((b) => { b.disabled = true; });
-      let r: { ok: boolean; token?: string; error?: string };
+      let r: { ok: boolean; token?: string; error?: string; merged?: { roads: number; buildings: number; lines: number; places: number } };
+      // (a new guest instead: the one kept is left behind, as before, and signed out)
+      const guest = stored(GUEST);
+      if (act === 'guest' && guest) {
+        forget(GUEST);
+        fetch(`${api}/api/signout`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token: guest }) }).catch(() => {});
+      }
       try {
-        r = await (await fetch(`${api}/api/${act}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: d.get('name'), password: d.get('password'), adopt: act === 'signup' ? old : undefined }) })).json();
+        r = await (await fetch(`${api}/api/${act}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: d.get('name'), password: d.get('password'), adopt: act === 'signup' ? old : undefined, guest: act !== 'guest' ? guest ?? undefined : undefined }) })).json();
       } catch { r = { ok: false, error: `Can't reach the game server (${api.replace(/[<>&]/g, '')}). If you run the game yourself, start it with npm start.` }; }
       form.querySelectorAll('button').forEach((b) => { b.disabled = false; });
       if (!r.ok || !r.token) { err.textContent = r.error ?? 'That did not work.'; err.hidden = false; return; }
       keep(TOKEN, r.token);
       if (act === 'signup') forget('oml-id');
+      // (moved, or the guest was no longer there to move: either way it is done with)
+      forget(GUEST);
+      if (r.merged) movedNote = 'Moved your guest builds to this account.';
       resolve(r.token);
     });
   });
@@ -367,7 +384,7 @@ export async function joinRegion(g: Game): Promise<void> {
             clientRules.actorGuest = !!m.guest;
             blueprint ??= new Blueprint(world, view, () => id);
             shell ??= new SharedShell({
-              world, view, tools, blueprint, plane: plane ?? undefined, api, me: () => id, send: (x) => conn.send(x), message: (t, bad) => hud.onMessage(t, bad), signOut: () => hud.signOut?.(),
+              world, view, tools, blueprint, plane: plane ?? undefined, api, me: () => id, send: (x) => conn.send(x), message: (t, bad) => hud.onMessage(t, bad), signOut: (keepGuest) => hud.signOut?.(keepGuest),
               layers: { list: () => hud.mapViews(), now: () => hud.mapView, pick: (v) => hud.chooseView(v as MapView) },
               upgrade: async (n, pw) => {
                 try {
@@ -386,6 +403,7 @@ export async function joinRegion(g: Game): Promise<void> {
             hud.escapeLayers = () => sh.escapeLayers();
             shell.welcome(m.name, !!m.guest, newGuest);
             newGuest = false;
+            if (movedNote) { const note = movedNote; movedNote = null; window.setTimeout(() => hud.onMessage(note), 1500); }
           }
         }
         const before = new Set(players.filter((p) => p.online).map((p) => p.id));
@@ -450,9 +468,11 @@ export async function joinRegion(g: Game): Promise<void> {
     const conn: Pick<Connection, 'send' | 'close'> = plane ?? new Connection(shard ? `${url.replace(/\/$/, '')}/?shard=${encodeURIComponent(shard)}` : url, token, talk);
     tools.remote = (cmd) => conn.send({ type: 'cmd', cmd });
     tools.remoteUndo = () => conn.send({ type: 'undo' });
-    hud.signOut = () => {
+    hud.signOut = (keepGuest = false) => {
       conn.close();
       forget(TOKEN);
+      // (a guest going to sign in to an account: kept, not signed out, so what it built can move to that account: see signIn)
+      if (keepGuest) { keep(GUEST, token); try { sessionStorage.setItem(SIGN_IN, '1'); } catch { /* (no storage) */ } location.reload(); return; }
       try { sessionStorage.setItem(SIGN_IN, '1'); } catch { /* (no storage: the next page is a new guest) */ }
       // (the shared world is the page itself: back to its sign-in; the plot region went back to the menu)
       fetch(`${api}/api/signout`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token }) }).catch(() => {}).finally(() => { if (shell) location.reload(); else location.search = ''; });

@@ -192,15 +192,21 @@ export class Plots {
     return this.owner.get(this.at(p));
   }
 
-  /** Everything `from` holds becomes `to`'s (a browser's player moving into an account). */
-  rename(from: string, to: string): void {
-    if (from === to) return;
-    for (const [k, who] of this.owner) if (who === from) this.owner.set(k, to);
+  /**
+   * Everything `from` holds becomes `to`'s (a browser's player moving into an account). `keep`: `to` keeps its own influence,
+   * cash and time away where it has them (a guest's land joining an account's). Returns how many plots moved.
+   */
+  rename(from: string, to: string, keep = false): number {
+    if (from === to) return 0;
+    let n = 0;
+    for (const [k, who] of this.owner) if (who === from) { this.owner.set(k, to); n++; }
     this.revision++;
     for (const m of [this.influences, this.cashes, this.away] as Map<string, unknown>[]) {
-      if (m.has(from)) { m.set(to, m.get(from)); m.delete(from); }
+      if (m.has(from) && !(keep && m.has(to))) m.set(to, m.get(from));
+      m.delete(from);
     }
     this.as(this.me);
+    return n;
   }
   /** Plots `me` holds. */
   owned = new Set<number>();

@@ -336,7 +336,8 @@ export class Hud {
   }
 
   /** Online: sign out of the account (set by the session). */
-  signOut: (() => void) | null = null;
+  /** `keepGuest`: a guest going to sign in to an account, who takes what they built along (see session.ts). */
+  signOut: ((keepGuest?: boolean) => void) | null = null;
 
   /** The map view showing, and V to step to the next. */
   private view: MapView = 'none';
