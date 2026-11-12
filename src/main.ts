@@ -100,6 +100,7 @@ const roads = new ChunkLayer([
   { material: holeMaterial(), renderOrder: -1 }, // tunnel cuttings
 ]);
 const lots = new ChunkLayer([{ material: staticMat, shadow: { group: lotShadows, make: shadowOf }, lod: true }]); // (plainer buildings further out: see render/detail.ts)
+lots.quick = true; // (a chunk coming into view goes up as plain boxes at once, its windows and roofs a few frames later)
 /**
  * A phone builds only the roads and buildings round where it is looking, a few chunks a frame (ChunkLayer.frame):
  * every road in New York and every building in Midtown came to over 2 GB, and the browser closed the tab.
@@ -1155,20 +1156,25 @@ const globeHooks = (): GlobeHooks => ({
     picked: (c: GlobeCity) => globeLink.openPlace?.(c.id),
     tiles: lowRes ? { low: lowRes, post: view.post.uniforms, overviews } : undefined,
     drawn: async () => { const t0 = performance.now(); while (performance.now() - t0 < 700 && baseMap?.missing) await new Promise((r) => requestAnimationFrame(r)); },
+    aim: (at: LatLon, halfHeight: number, heading: number) => aimAt(at, halfHeight, heading),
     land: async (at: LatLon, halfHeight: number, heading: number) => {
-      const pl = plane!;
-      const to = pl.goTo(at);
-      view.target = to;
-      view.yaw = -heading; // (the way the Earth was turned: a heading runs clockwise, the map's yaw the other way)
-      // (a window's metres are its row's: a little off the true ones here, and the globe's scale was true)
-      view.zoom = Math.max(25, Math.min(view.widest(), (halfHeight * pl.window.k) / Math.cos((at.lat * Math.PI) / 180)));
-      view.updateCamera();
-      pl.send({ type: 'view', ...view.groundBounds() });
+      aimAt(at, halfHeight, heading);
       // (what is there comes as it comes: the low-resolution world is there already)
-      await pl.settled(150);
+      await plane!.settled(150);
     },
   } : {}),
 });
+/** Put the street under a place on Earth, at this half height and heading, and tell the server it is looked at. */
+function aimAt(at: LatLon, halfHeight: number, heading: number): void {
+  const pl = plane!;
+  const to = pl.goTo(at);
+  view.target = to;
+  view.yaw = -heading; // (the way the Earth was turned: a heading runs clockwise, the map's yaw the other way)
+  // (a window's metres are its row's: a little off the true ones here, and the globe's scale was true)
+  view.zoom = Math.max(25, Math.min(view.widest(), (halfHeight * pl.window.k) / Math.cos((at.lat * Math.PI) / 180)));
+  view.updateCamera();
+  pl.send({ type: 'view', ...view.groundBounds() });
+}
 /** `out`: all the way out to the Earth (the button). Otherwise from here, at this scale, and only zooming goes further. */
 // (once: a pinch asks many times over while the code is on its way, and two globes would each take a turn at the fingers)
 const globeOnce = once(async () => (globe ??= new (await import('./globe/globeScreen')).GlobeScreen(globeHooks())));
@@ -1225,7 +1231,7 @@ if (mode === 'online') {
     quietly: (apply) => { restoring = true; apply(); restoring = false; }, // no demolition dust for the city appearing
     streamed: (arrived, left, only) => { streamedIn = arrived; streamedOut = left; streamOnly = !!only; },
     wantsLiving: () => isFieldView(mapView) || mapView === 'pollution' || mapView === 'pollutionBy' || mapView === 'ground' || mapView === 'noise',
-    away: () => booted && !!globe?.covering,
+    away: () => booted && !!globe?.covering && !globe.aiming, // (flying down to a place: its city is wanted on the way)
   });
 }
 else if (slot) {
@@ -1500,8 +1506,10 @@ function frame(now: number) {
   if (roads.far(far, far || low) || lots.far(far, far || low)) view.invalidate(); // (Low: no ground shadows, but the lane lines stay close up)
   // (only the chunks over the ground in view are in the scene: three.js looks at every object in it every frame)
   { const gb = view.groundBounds(); if (roads.cull(gb) || lots.cull(gb) || zoneLayer.cull(gb)) view.invalidate(); }
-  if (LAZY && nearView()) view.invalidate();
+  const near = LAZY && nearView();
+  if (near) view.invalidate();
   if (roads.pump(4) || lots.pump(4)) view.invalidate();
+  else if (!near && lots.pumpDetail(4)) view.invalidate(); // (once everything in view shows something: the full detail, nearest first)
   trees.cheap = low && !view.streetSpare; // (Low's one-shape trees, unless a phone has shown in the street that it can afford more)
   if (!treesCarried() && trees.frame({ metresPerPixel: view.metresPerPixel / detailK, groundBounds: () => view.groundBounds() })) view.invalidate(); // plants the tiles coming into view and picks the detail for this zoom
   if (daylight.update(clockNow(), view.post.uniforms, view.renderer)) view.invalidate();

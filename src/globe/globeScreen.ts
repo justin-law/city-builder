@@ -29,6 +29,11 @@ export interface GlobeHooks {
    * when there is something to see there. Then a place needn't be a dot: zooming all the way in on anywhere comes down there.
    */
   land?(at: LatLon, halfHeight: number, heading: number): Promise<void>;
+  /**
+   * A flight down to there has begun: put the street there now, under the globe, so its buildings are on their way while
+   * the globe flies (`land` then finds it there).
+   */
+  aim?(at: LatLon, halfHeight: number, heading: number): void;
   /** The way the street faces (radians clockwise from north), and its half height on screen in metres. */
   facing?(): { heading: number; halfHeight: number };
   /** How far out the street goes (half height, metres): the Earth and the street change places about here. */
@@ -55,6 +60,8 @@ export class GlobeScreen {
   get covering(): boolean { return this.over; }
   set covering(on: boolean) { this.over = on; document.body.classList.toggle('globe-open', on); }
   private over = false;
+  /** Flying down to a place the street has already been put under (see GlobeHooks.aim): the city there is wanted, though covered. */
+  aiming = false;
   /** Fly down to a place, at this half height on the street (a search picked on the globe). Null until the globe has settled. */
   descend: ((at: LatLon, halfHeight: number, then?: () => void) => void) | null = null;
   private host: HTMLElement | null = null;
@@ -156,6 +163,7 @@ export class GlobeScreen {
   /** The city is ready under the globe: hand over to it. (The street has to have drawn before the globe starts to go.) */
   async land(): Promise<void> {
     this.covering = false;
+    this.aiming = false;
     this.hooks.street.invalidate();
     await frame(); await frame();
     await this.hooks.drawn?.();
@@ -232,6 +240,7 @@ export class GlobeScreen {
       close?.remove();
       host.querySelector('.gl-note')?.remove();
       const alt = Math.max(view.lowest, GlobeView.altFor(halfHeight));
+      if (this.hooks.aim) { this.hooks.aim(to, halfHeight, heading ?? view.facing); this.aiming = true; }
       if (Math.abs(alt / view.height - 1) > 0.02) await view.flyTo(to, alt);
       await this.hooks.land!(to, halfHeight, heading ?? view.facing);
       await this.land();
@@ -278,6 +287,7 @@ export class GlobeScreen {
     this.host?.remove();
     this.host = null;
     this.pick = this.back = this.zoomedIn = this.descend = null;
+    this.aiming = false;
     this.covering = false;
     document.getElementById('boot')?.classList.remove('over-globe');
   }

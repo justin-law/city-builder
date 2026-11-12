@@ -1399,7 +1399,6 @@ barMessage(text: string, bad: boolean, ms = bad ? 5000 : 4000): boolean {
     const at = { lat: p.lat, lon: p.lon }, zoom = p.reach;
     if (globeLink.landAt?.(at, zoom)) return;
     this.fly(pl.goTo(at), zoom);
-    this.d.send({ type: 'view', ...this.d.view.groundBounds() });
   }
 
   /** A named place picked in search: go there, however far off it is. */
@@ -1412,7 +1411,6 @@ barMessage(text: string, bad: boolean, ms = bad ? 5000 : 4000): boolean {
     if (globeLink.landAt?.(pin, PIN_ZOOM, () => this.openPlace(id))) return;
     this.openPlace(id);
     this.fly(pl.goTo(pin), PIN_ZOOM);
-    this.d.send({ type: 'view', ...this.d.view.groundBounds() });
   }
 
   // ------------------------------------------------------------ a named place's card
@@ -1562,6 +1560,7 @@ barMessage(text: string, bad: boolean, ms = bad ? 5000 : 4000): boolean {
     if (v.pitch < PITCH_MIN + 0.01) v.tiltTo(TILTED);
     v.updateCamera();
     this.d.tools.refresh();
+    this.d.send({ type: 'view', ...v.groundBounds() }); // (the server starts on what is there now, not on the next heartbeat)
   }
 
   // ------------------------------------------------------------ the place card

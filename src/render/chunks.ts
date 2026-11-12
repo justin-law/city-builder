@@ -18,7 +18,7 @@ const CULL_MARGIN = CHUNK + 100;
 const SHADOW_REACH = 3 * CHUNK;
 
 /** A built chunk: its meshes, and (see `cull`) whether it was last over the view, or near enough for a shadow to reach it. */
-interface Live { sig: number; meshes: THREE.Mesh[]; on?: boolean; near?: boolean }
+interface Live { sig: number; meshes: THREE.Mesh[]; on?: boolean; near?: boolean; /** Only a stand-in so far (see `quick`): the full meshes are still to build. */ plain?: boolean }
 
 /** The chunk containing a point (2D, y north). */
 export const chunkOf = (x: number, y: number) => (Math.floor(y / CHUNK) + 512) * 1024 + Math.floor(x / CHUNK) + 512;
@@ -91,6 +91,12 @@ export class ChunkLayer {
   rebuildBudgetMs = Infinity;
   /** New chunks still to build (see budgetMs). */
   private later = new Set<number>();
+  /**
+   * A chunk not drawn yet goes up first as its plain stand-in (ChunkPart.lod, level 1 or the level wanted), a fraction of
+   * the work of its full mesh, so a city being zoomed into shows every building straight away; the full meshes follow
+   * in `pumpDetail`, nearest the view first, and only while close up (level 0), where they are drawn.
+   */
+  quick = false;
   /** The whole layer has just been shifted: the next update's contents are the same as what is drawn, with other numbers (see `shift`). */
   private adopting = false;
 
@@ -115,6 +121,7 @@ export class ChunkLayer {
     }
     this.live = live;
     this.later = new Set([...this.later].map(by));
+    this.plain = new Set([...this.plain].map(by));
     this.adopting = true;
     this.cullDirty = true;
   }
@@ -220,9 +227,13 @@ export class ChunkLayer {
     for (const { meshes } of this.live.values()) this.showLod(meshes);
     return true;
   }
-  /** Show either a chunk's full `lod`-slot mesh or its stand-in for the level, whichever is due (and the matching shadow). */
+  /**
+   * Show either a chunk's full `lod`-slot mesh or its stand-in for the level, whichever is due (and the matching shadow).
+   * A chunk with no full mesh yet (see `quick`) shows whatever stand-in it has.
+   */
   private showLod(meshes: THREE.Mesh[]): void {
-    const alt = this.level ? meshes.find((m) => m.userData.lod === this.level) : undefined;
+    let alt = this.level ? meshes.find((m) => m.userData.lod === this.level) : undefined;
+    if (!alt && !meshes.some((m) => m.userData.lod === undefined && this.slots[m.userData.slot as number]?.lod)) alt = meshes.find((m) => m.userData.lod !== undefined);
     for (const m of meshes) {
       const lod = m.userData.lod as number | undefined;
       if (lod === undefined && !this.slots[m.userData.slot as number]?.lod) continue;
@@ -259,7 +270,7 @@ export class ChunkLayer {
     let rebuilt = 0;
     this.parts = parts;
     const t0 = performance.now();
-    for (const [key, old] of this.live) if (!parts.has(key)) { this.drop(old.meshes); this.live.delete(key); }
+    for (const [key, old] of this.live) if (!parts.has(key)) { this.drop(old.meshes); this.unlive(key); }
     for (const [key, part] of parts) {
       const old = this.live.get(key);
       if (old && this.adopting) old.sig = part.sig;
@@ -267,9 +278,9 @@ export class ChunkLayer {
       if (this.range && !old) continue;
       if (old && performance.now() - t0 > this.rebuildBudgetMs) { this.later.add(key); continue; }
       if (old) this.drop(old.meshes);
-      if (this.range && !overlaps(key, this.range.want)) { this.live.delete(key); continue; }
+      if (this.range && !overlaps(key, this.range.want)) { this.unlive(key); continue; }
       if (!old && performance.now() - t0 > this.budgetMs) { this.later.add(key); continue; }
-      this.build(key, part);
+      this.build(key, part, !old || this.level > 0);
       rebuilt++;
     }
     this.adopting = false;
@@ -286,7 +297,7 @@ export class ChunkLayer {
     let changed = false;
     for (const [key, old] of this.live) if (!overlaps(key, keep)) {
       this.drop(old.meshes);
-      this.live.delete(key);
+      this.unlive(key);
       this.parts.get(key)?.forget?.();
       changed = true;
     }
@@ -295,7 +306,7 @@ export class ChunkLayer {
       .map((k) => { const c = chunkCentre(k); return { k, d: Math.hypot(c.x - mx, c.y - my) }; }).sort((a, b) => a.d - b.d);
     const t0 = performance.now();
     for (const { k } of todo) {
-      this.build(k, this.parts.get(k)!);
+      this.build(k, this.parts.get(k)!, true);
       changed = true;
       if (performance.now() - t0 > budgetMs) break;
     }
@@ -312,10 +323,51 @@ export class ChunkLayer {
       if (!part || this.live.get(key)?.sig === part.sig) continue;
       const old = this.live.get(key);
       if (old) this.drop(old.meshes);
-      this.build(key, part);
+      this.build(key, part, !old || this.level > 0);
       if (performance.now() - t0 > budgetMs) break;
     }
     return true;
+  }
+
+  /**
+   * Build the full meshes of chunks put up as stand-ins (see `quick`), for up to `budgetMs`: those over the view first,
+   * then the nearest its middle. Only close up (level 0): further out the stand-ins are what is drawn. True if any were.
+   */
+  pumpDetail(budgetMs: number): boolean {
+    if (!this.plain.size || this.level !== 0) return false;
+    const v = this.view, mx = v ? (v.x0 + v.x1) / 2 : 0, my = v ? (v.y0 + v.y1) / 2 : 0;
+    const todo = [...this.plain].map((k) => {
+      const c = chunkCentre(k);
+      return { k, d: (this.live.get(k)?.on === false ? 1e9 : 0) + Math.hypot(c.x - mx, c.y - my) };
+    }).sort((a, b) => a.d - b.d);
+    const t0 = performance.now();
+    let built = false;
+    for (const { k } of todo) {
+      this.plain.delete(k);
+      const entry = this.live.get(k), part = this.parts.get(k);
+      if (!entry?.plain || !part || part.sig !== entry.sig) continue; // (gone or stale: the next update rebuilds it)
+      // (the stand-in goes: as a chunk built in full, it is made again only if the camera moves out. A phone's memory is short)
+      const plain = entry.meshes.filter((m) => m.userData.lod !== undefined);
+      this.drop(plain);
+      entry.meshes = entry.meshes.filter((m) => m.userData.lod === undefined);
+      part.build().forEach((geo, slot) => { const m = this.addMesh(geo, slot, k); if (m) entry.meshes.push(m); });
+      entry.plain = false;
+      this.showLod(entry.meshes);
+      this.cullDirty = true;
+      if (this.range) part.forget?.();
+      built = true;
+      if (performance.now() - t0 > budgetMs) break;
+    }
+    return built;
+  }
+
+  /** Chunks drawn only as stand-ins so far (see `quick`). */
+  get plainChunks(): number {
+    return this.plain.size;
+  }
+  /** Is this chunk drawn only as its stand-in so far? */
+  isPlain(key: number): boolean {
+    return this.plain.has(key);
   }
 
   /** Chunks with contents not built (out of range, or not reached yet). */
@@ -325,8 +377,27 @@ export class ChunkLayer {
     return n;
   }
 
-  private build(key: number, part: ChunkPart): void {
+  /** Chunks shown as stand-ins, their full meshes still to build (see `pumpDetail`). */
+  private plain = new Set<number>();
+  private unlive(key: number): void {
+    this.live.delete(key);
+    this.plain.delete(key);
+  }
+
+  /** Build a chunk: its full meshes, or with `quick` and `plainFirst` its stand-in alone (see `quick`). */
+  private build(key: number, part: ChunkPart, plainFirst = false): void {
     const meshes: THREE.Mesh[] = [];
+    const slot = this.quick && plainFirst && part.lod ? this.slots.findIndex((s) => s.lod) : -1;
+    if (slot >= 0) {
+      const level = Math.max(1, this.level), m = this.addMesh(part.lod!(level), slot, key);
+      if (m) { m.userData.lod = level; meshes.push(m); }
+      this.live.set(key, { sig: part.sig, meshes, plain: true });
+      this.plain.add(key);
+      this.cullDirty = true;
+      this.showLod(meshes);
+      return;
+    }
+    this.plain.delete(key);
     part.build().forEach((geo, k) => { const m = this.addMesh(geo, k, key); if (m) meshes.push(m); });
     this.live.set(key, { sig: part.sig, meshes });
     this.cullDirty = true;

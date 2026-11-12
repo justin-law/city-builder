@@ -26,6 +26,7 @@ import { SharedShell } from '../ui/sharedShell';
 import { Blueprint } from '../ui/blueprint';
 import type { MapView } from '../ui/towns';
 import type { LineRides } from '../ui/lineStats';
+import { ViewSender } from './viewSend';
 
 /** What the game hands over when it joins a shared region. */
 export interface Game {
@@ -482,13 +483,17 @@ export async function joinRegion(g: Game): Promise<void> {
     const nowhere = { x0: NaN, x1: NaN, y0: NaN, y1: NaN };
     // (from far out, what is on screen is the low-resolution world: the window moves on when the camera stops, and asks for no more than it did)
     let lookedAt = { x: NaN, y: NaN };
+    const viewSender = new ViewSender((b) => conn.send({ type: 'view', ...b }));
+    const far = () => !!plane && view.detailZoom > 0 && view.zoom > view.detailZoom;
     const look = () => {
-      const hidden = document.hidden || g.away?.(), far = !!plane && view.detailZoom > 0 && view.zoom > view.detailZoom, was = lookedAt;
+      const hidden = document.hidden || g.away?.(), farOut = far(), was = lookedAt;
       lookedAt = { x: view.target.x, y: view.target.y };
-      if (!hidden && far && (was.x !== lookedAt.x || was.y !== lookedAt.y)) return;
-      conn.send({ type: 'view', ...(hidden ? nowhere : far ? view.groundBounds(view.detailZoom) : view.groundBounds()) });
+      if (!hidden && farOut && (was.x !== lookedAt.x || was.y !== lookedAt.y)) return;
+      viewSender.send(hidden ? nowhere : farOut ? view.groundBounds(view.detailZoom) : view.groundBounds());
     };
     setInterval(look, 400);
+    // (and close up, as soon as a zoom or a pan has moved the view on: the buildings there are asked for on the way in, not after)
+    setInterval(() => { if (!document.hidden && !g.away?.() && !far()) viewSender.moved(view.groundBounds()); }, 100);
     document.addEventListener('visibilitychange', look);
   });
 }
