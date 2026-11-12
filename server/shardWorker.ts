@@ -142,6 +142,7 @@ function onMessage(m: ToWorker): void {
     case 'person':
       rules.person(m.id, m.guest, m.banned);
       break;
+    case 'metros': host.metros(m.regions); break;
     case 'call':
       try { post({ t: 'reply', call: m.call, ok: true, value: answer(m.what, m.arg) }); }
       catch (e) { post({ t: 'reply', call: m.call, ok: false, value: e instanceof Error ? e.message : String(e) }); }

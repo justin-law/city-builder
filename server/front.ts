@@ -24,6 +24,7 @@ import { Pins } from './pins';
 import { Places } from './places';
 import { nearOf, RealPlacesSearch } from './realPlaces';
 import { mapTowns, peopleByWorld, type MapTown } from '../src/world/placeBook';
+import { regionNearCell, type MetroRegion, type PinOwner } from '../src/world/metroLock';
 import type { PlaceReport } from '../src/world/places';
 import { leaderboard } from '../src/world/leaderboard';
 import { reconcileNote, type OwnerNote, type Reconciled } from '../src/world/reconcile';
@@ -90,7 +91,7 @@ const PLACE_SEARCHES_PER_MIN = 120;
 
 interface Conn { num: number; ws: WebSocket; shard: Shard; id: string; guest: boolean; energySent: string; slow: boolean }
 /** A player's line to the front itself. */
-interface Line { ws: WebSocket; id: string; name: string; guest: boolean; energySent: string; watching: Set<string>; ahead: Set<string>; undo: { at: number; shards: string[]; cost: number }[]; /** where it has asked this player to name a place already */ asked: LatLon[] }
+interface Line { ws: WebSocket; id: string; name: string; guest: boolean; energySent: string; /** the metros it was last sent */ metrosSent?: string; watching: Set<string>; ahead: Set<string>; undo: { at: number; shards: string[]; cost: number }[]; /** where it has asked this player to name a place already */ asked: LatLon[] }
 
 export interface FrontOptions {
   /** 0: any free port. */
@@ -177,6 +178,8 @@ export async function startFront(o: FrontOptions): Promise<Front> {
       registry.setMap(s.id, map);
       for (const id of players) known.add(id);
       console.log(`City ${s.id} is up: ${map.name}`);
+      metrosSent.delete(s.id);
+      pushMetros([s]);
       carryOn(census([s]), `The census of ${s.id}`);
     },
     send(conn, data, text) {
@@ -237,6 +240,7 @@ export async function startFront(o: FrontOptions): Promise<Front> {
     places.stale();
     const s = JSON.stringify({ type: 'pins', ...(add.length ? { add } : {}), ...(remove.length ? { remove } : {}) } satisfies FromServer);
     for (const l of lines) raw2(l.ws, s);
+    pushMetros();
   };
   /**
    * Ask these worlds about their towns, if they are awake (a sleeping world's report stands, and nothing is woken for this), and put
@@ -259,6 +263,7 @@ export async function startFront(o: FrontOptions): Promise<Front> {
     if (heard) {
       places.write();
       tally();
+      pushMetros();
     }
   }
   /** Each pin's size from the book as it stands, and everyone told. */
@@ -278,6 +283,34 @@ export async function startFront(o: FrontOptions): Promise<Front> {
       due.push(s);
     }
     if (due.length) await census(due, true);
+  }
+  /** Each pin's owner, for the metros. */
+  const pinOwners = (): Map<string, PinOwner> => new Map(pins.list().map((p) => [p.id, { owner: p.owner, by: p.by }]));
+  /** The metros only their owners build in (world/metroLock.ts), as the book stands. */
+  const metroList = (): MetroRegion[] => places.metros(pins.bookPins(), pinOwners());
+  /** What each world was last sent of them, so it is sent again only when it changes. */
+  const metrosSent = new Map<string, string>();
+  /** The metros near these cells. */
+  const metrosNear = (all: MetroRegion[], cells: PlaneCell[]) => all.filter((r) => cells.some((c) => regionNearCell(r, c, 500)));
+  /** Each world awake (or these) gets the metros near it, and each player those near the cells they are looking at, where they have changed. */
+  function pushMetros(worlds: Iterable<Shard> = shards.values()): void {
+    const all = metroList();
+    for (const s of worlds) {
+      const c = s.entry.map.cell ? planeCell(s.entry.map.cell.row, s.entry.map.cell.col) : null;
+      if (!c || (s.state !== 'ready' && s.state !== 'loading')) continue;
+      const regions = metrosNear(all, [c]), key = JSON.stringify(regions);
+      if (metrosSent.get(s.id) === key) continue;
+      metrosSent.set(s.id, key);
+      s.post({ t: 'metros', regions });
+    }
+    for (const l of lines) sendMetros(l, all);
+  }
+  function sendMetros(l: Line, all = metroList()): void {
+    const cells = [...l.watching].map((id) => cellNamed(id)).filter((c): c is PlaneCell => !!c);
+    const m = JSON.stringify({ type: 'metros', regions: metrosNear(all, cells) } satisfies FromServer);
+    if (m === l.metrosSent) return;
+    l.metrosSent = m;
+    raw2(l.ws, m);
   }
   /** Do these two towns share an urban area, so far as the book knows? */
   function touching(a: string, b: string): boolean {
@@ -300,7 +333,7 @@ export async function startFront(o: FrontOptions): Promise<Front> {
     return {
       type: 'placeInfo', id, name: p.name, by: p.by, mine, made: pins.made(id),
       rank: p.of ? null : towns.findIndex((o) => o.id === id) + 1, ranked: towns.length, people: p.size,
-      scopes: places.scopes(id, list, (who) => (who === l.id ? 'You' : places.nameOf(who))),
+      scopes: places.scopes(id, list, (who) => (who === l.id ? 'You' : places.nameOf(who)), pinOwners()),
       ...(big ? { of: { id: big.id, name: big.name } } : {}),
       hoods: pins.neighbourhoods(id).map((o) => ({ id: o.id, name: o.name, people: o.size })),
       ...(from && mine ? { offer: { id: from.id, name: from.name, by: from.by } } : {}),
@@ -923,6 +956,7 @@ export async function startFront(o: FrontOptions): Promise<Front> {
           raw(ws, cells.info(c));
         }
         ahead.forEach((c, k) => cells.look(c, disk.over, AHEAD + k));
+        sendMetros(l);
       } else if (m.type === 'edit') {
         void edit(l, m.wx, m.wy, m.wk, m.cmd, m.cell).catch((e: unknown) => { console.error('edit failed', e); raw(ws, { type: 'result', ok: false, text: 'That did not work.' }); });
       } else if (m.type === 'editUndo') {

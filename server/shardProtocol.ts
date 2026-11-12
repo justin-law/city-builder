@@ -1,5 +1,6 @@
 import type { FromServer } from '../src/online/protocol';
 import type { MapRecord } from '../src/world/maps';
+import type { MetroRegion } from '../src/world/metroLock';
 import type { ShardEntry } from './registry';
 import type { Player, ToHost } from './worldHost';
 
@@ -23,6 +24,8 @@ export type ToWorker =
   /** An account has become a guest, or been banned, or the ban lifted. */
   | { t: 'person'; id: string; guest?: boolean; banned?: boolean }
   | { t: 'call'; call: number; what: Call; arg?: unknown }
+  /** The metros near this world, which only their owners build in (world/metroLock.ts): all of them, each time. */
+  | { t: 'metros'; regions: MetroRegion[] }
   /** The server is stopping: save, and say so. */
   | { t: 'stop' };
 

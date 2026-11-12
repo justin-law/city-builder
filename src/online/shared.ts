@@ -3,7 +3,7 @@ import { BRIDGES } from '../net/bridges';
 import { hasAccess, ROAD_TYPES, type RoadTypeId } from '../net/roadTypes';
 import type { RSeg } from '../net/network';
 import { joinsRoads } from '../net/tieEnds';
-import { blocked, centreOf, handPlacedInWay, isHome, KINDS, portFill, reattach, ROADLESS, type Building, type BuildingKind } from '../world/buildings';
+import { blocked, centreOf, handPlacedInWay, isHome, KINDS, lotCorners, portFill, reattach, ROADLESS, type Building, type BuildingKind } from '../world/buildings';
 import { alongRoads, reachOf, surface } from '../world/overlaps';
 import { MODES, modeOf, openLine, shapeNote, stationSite, transitRoad, vehicleWord, type Mode } from '../world/trams';
 import type { RoadNetwork } from '../net/network';
@@ -22,6 +22,8 @@ import { clearTunnels } from './tunnelClear';
 import { watchUpgrade } from './roadUndo';
 import type { Command, Result, SculptMode } from './commands';
 import { LEVEL_NAMES, MAX_LEVEL } from '../config';
+import { alongCurve } from '../world/metroLock';
+import { commandFootprint } from './metroFootprint';
 
 /**
  * The shared world: one map, built by everyone, with nobody holding land.
@@ -523,7 +525,61 @@ function undoBulldozed(w: World, edit: NetEdit, c: Cubic, type: RoadTypeId, box:
 /**
  * Apply a command in the shared world for player `who`, at real time `now`. Does not commit: the caller does.
  */
+/** Commands under way (a stroke's pieces, a blueprint's): only the outermost looks at what was built, once it all stands. */
+let depth = 0;
+
+/**
+ * A command in the shared world. Inside another player's metro (world/metroLock.ts) it is refused whole: what it names is looked at
+ * first, and what it built (ramps, a roundabout's ring, a lot) once it stands, and taken back if any of it is in someone else's metro.
+ */
 export function applyShared(w: World, cmd: Command, who: string, now = Date.now()): Result {
+  const lock = w.metroLock;
+  if (!lock?.binds(who) || !cmd || typeof cmd !== 'object') return applyHere(w, cmd, who, now);
+  const barred = lock.refusal(commandFootprint(cmd, w), who);
+  if (barred) return no(barred);
+  // (a bulldozer only takes away: what is left of a road it cut is the road as it was)
+  if (depth > 0 || cmd.t === 'bulldoze') return applyHere(w, cmd, who, now);
+  const segs = new Set(w.net.segs.keys()), buildings = new Set(w.buildings.keys());
+  // A road of their own that was in the metro already may be cut where this joins it, or redone along its stretch: the pieces of it
+  // are new, and still where it was. Those near the edit, where they are in the metro, every few metres.
+  const near = boxAround(commandFootprint(cmd, w), METRO_REACH), was: V2[] = [];
+  for (const s of w.net.segs.values()) {
+    if (s.owner !== who) continue;
+    const c = w.net.cubic(s);
+    if (near && !inBox(near, c)) continue;
+    const pts = alongCurve(c, 4);
+    if (lock.barring(pts, who)) was.push(...pts);
+  }
+  let r: Result;
+  depth++;
+  try { r = applyHere(w, cmd, who, now); } finally { depth--; }
+  if (!r.ok) return r;
+  const made: V2[] = [];
+  const before = (p: V2) => was.some((q) => Math.abs(q.x - p.x) < 4 && Math.abs(q.y - p.y) < 4);
+  for (const [id, s] of w.net.segs) if (!segs.has(id) && s.owner === who) made.push(...alongCurve(w.net.cubic(s)).filter((p) => !was.length || !before(p)));
+  for (const [id, b] of w.buildings) if (!buildings.has(id) && b.owner === who) made.push(...lotCorners(b), centreOf(b));
+  const after = lock.refusal(made, who);
+  if (!after) return r;
+  const err = r.undo?.();
+  if (err || !r.undo) console.warn(`An edit inside someone else's metro could not be taken back (${cmd.t}): ${err ?? 'no undo'}`);
+  return no(after);
+}
+
+/** How far from what a command names it may build: a junction's ramps (junctions.ts watches 1200 m round one). */
+const METRO_REACH = 1500;
+type Box = [number, number, number, number];
+const boxAround = (pts: V2[], m: number): Box | null => {
+  const ok = pts.filter(finite);
+  return ok.length ? [Math.min(...ok.map((p) => p.x)) - m, Math.min(...ok.map((p) => p.y)) - m, Math.max(...ok.map((p) => p.x)) + m, Math.max(...ok.map((p) => p.y)) + m] : null;
+};
+const inBox = (b: Box, c: Cubic) => [c.p0, c.p1, c.p2, c.p3].some((p) => p.x >= b[0] && p.y >= b[1] && p.x <= b[2] && p.y <= b[3]);
+
+/** Inside a metro that isn't theirs, a player may still clear their own work: why not this, or null. */
+function metroKeeps(w: World, pts: V2[], who: string, theirs: boolean): string | null {
+  return theirs ? null : w.metroLock?.refusal(pts, who) ?? null;
+}
+
+function applyHere(w: World, cmd: Command, who: string, now: number): Result {
   const net = w.net;
   if ('p' in cmd && !finite(cmd.p)) return no('Nowhere to do that.');
   switch (cmd.t) {
@@ -626,12 +682,16 @@ export function applyShared(w: World, cmd: Command, who: string, now = Date.now(
     }
     case 'bulldoze': {
       if (cmd.under) {
+        const locked = metroKeeps(w, [cmd.p, ...(Array.isArray(cmd.area) ? cmd.area : [])], who, false);
+        if (locked) return no(locked);
         const r = clearTunnels(w, cmd.p, cmd.area, (s) => mayClearRoad(w, s.owner, who));
         return 'refused' in r ? no(r.refused) : yes(r.text, r.undo);
       }
       const b = w.buildingAt(cmd.p);
       if (b) {
         if (!mayClearBuilding(w, b, who)) return no('Someone else made that. In the shared world you bulldoze only your own work (and, signed in, a guest\'s). See something that breaks the rules? Report it.');
+        const locked = metroKeeps(w, [cmd.p], who, ownsBuilding(w, b, who));
+        if (locked) return no(locked);
         w.removeBuilding(b.id);
         return yes(`${KINDS[b.kind].name} bulldozed.`, () => {
           if (blocked(net, b, w.buildings.values())) return 'Something else stands there now.';
@@ -643,6 +703,8 @@ export function applyShared(w: World, cmd: Command, who: string, now = Date.now(
       const hit = net.nearestSeg(cmd.p, 4, (s) => !s.tunnel);
       if (!hit) return no(net.nearestSeg(cmd.p, 4) ? 'That is a tunnel, below the ground: tap Lower to take the bulldozer underground.' : 'Nothing to bulldoze there.');
       if (!mayClearRoad(w, hit.seg.owner, who)) return no(hit.seg.owner ? 'Someone else built that road. In the shared world you bulldoze only your own work (and, signed in, a guest\'s).' : MAP_ROAD_GUEST);
+      const locked = metroKeeps(w, [cmd.p], who, hit.seg.owner === who);
+      if (locked) return no(locked);
       // (a road with somebody else's buildings along it stays: taking it away would cut them off)
       const theirs = [...w.buildings.values()].find((o) => o.access?.seg === hit.seg.id && !mayClearBuilding(w, o, who));
       if (theirs) return no('Someone else has built along that road, so it stays.');
@@ -671,6 +733,9 @@ export function applyShared(w: World, cmd: Command, who: string, now = Date.now(
       const ok = sides.filter((s) => mayZone(w, seg, s, who, cmd.zone));
       if (!ok.length) return no(seg.owner ? 'Someone else built that road, so zoning it is up to them. Zone your own streets, or an empty side of the roads the map started with.' : 'Someone else zoned that side of the road. Find an empty one.');
       const part = zoneStretch(net, seg, hit.t);
+      // (what grows along it would be in the metro: the whole stretch, not only where it was tapped)
+      const locked = metroKeeps(w, alongCurve(net.cubic(part), 20), who, !cmd.zone);
+      if (locked) return no(locked);
       const was = { r: zoneOf(part, 1) ?? null, l: zoneOf(part, -1) ?? null, by: part.zoneBy ? { ...part.zoneBy } : undefined };
       // (what grew on a side stays whoever zoned it's when the zoning goes: with no owner of its own and no zoning to
       // go by, it would be nobody's, and nobody could bulldoze it. Grown, not placed: no `made`, no handPlaced.)

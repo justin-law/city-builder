@@ -20,7 +20,7 @@ import path from 'node:path';
 import { lotCorners } from '../src/world/buildings';
 import { classOfBuilding } from './paintCell';
 import { clearOverview, hasOverview, overviewOf, writeOverview } from './overview';
-import { cell as planeCell } from '../src/world/plane';
+import { cell as planeCell, cellToPlane } from '../src/world/plane';
 import { GROWTH_PULSE, MAP_HALF, ONLINE_GROWTH, SIM_DT, TICK_MS } from '../src/config';
 import { applyCommand } from '../src/online/commands';
 import { ROAD_TYPES } from '../src/net/roadTypes';
@@ -75,6 +75,7 @@ import { adoptPieces } from '../src/world/borderCut';
 import type { CellPieces } from '../src/world/nycPlane';
 import { insane } from './sane';
 import { mergedCount, mergeOwners, type Merged } from '../src/online/mergeOwner';
+import { MetroLock, type MetroRegion } from '../src/world/metroLock';
 
 /**
  * The shared world (src/online/shared.ts, docs/SHARED_WORLD.md): one map for everyone, no plots, an energy bar.
@@ -87,6 +88,8 @@ const MAX_VIEW = 4500, MAX_VEHICLES = 4000;
 const SLOW_TICK_MS = 1000;
 /** `all`: every player is sent the whole world (the old way, kept for comparison: see scripts/load-test.mts). */
 const SEND_ALL = process.env.SYNC === 'all';
+/** Players who build anywhere, other players' metros too (world/metroLock.ts): account ids, comma-separated. City Hall's own tools are never held back. */
+const METRO_ADMINS: ReadonlySet<string> = new Set((process.env.ADMIN_PLAYERS ?? '').split(',').map((s) => s.trim()).filter(Boolean));
 /**
  * The most buildings one world message brings in (whole chunks, nearest the view first, at least one): the rest follow every
  * BATCH_TICKS ticks. Zoomed out over New York a view wants 8,000 buildings, 14 to 34 MB of JSON in one message, which the
@@ -1527,6 +1530,11 @@ export function createWorldHost(o: HostOptions) {
   }
 
   return {
+    /** The metros near this world, from the front: only their owners build in them (applyShared). */
+    metros(regions: MetroRegion[]): void {
+      const c = o.map.cell ? planeCell(o.map.cell.row, o.map.cell.col) : null;
+      world.metroLock = c && regions.length ? new MetroLock(regions, (p) => cellToPlane(c, p), METRO_ADMINS) : null;
+    },
     connect, message, disconnect, upgraded, merge, prepare, commit, abort, undoEdit, reconcile, adopt: (p: CellPieces) => { const n = adoptPieces(world, p); if (n) { world.commit(); save(); } return n; }, save: saveNow, saveFile: admin.saveFile, state: admin.state, act: admin.act, debug: debugReport,
     /**
      * The first rebuild of the simulation, and its first step, before anyone is let in (shardWorker.ts, before it says it is

@@ -16,6 +16,8 @@ import { applyJunctionDelta, applyNetDelta, junctionCheck, netCheck, type Juncti
 import type { PhotoMeta } from './photos';
 import type { CellInfo, CellState, FromServer, ToServer, VehicleMessage } from './protocol';
 import { windowWater } from './windowWater';
+import { MetroLock } from '../world/metroLock';
+import { commandFootprint } from './metroFootprint';
 
 /**
  * The whole Earth as one connection, as far as the rest of the browser can tell: it speaks the messages of a single server, on a
@@ -119,6 +121,8 @@ export class PlaneConnection {
   private fleetBufs: Float32Array[] = [];
   private fleetBase = new Map<number, number[]>();
   private fleetsDue = false;
+  /** The metros near the cells in view, which only their owners build in: an edit in someone else's is refused here, before it is sent (the server says the same). */
+  private metros = new MetroLock([]);
 
   constructor(
     private readonly url: string, private readonly token: string, at: LatLon, private readonly fleetCount: number,
@@ -175,6 +179,8 @@ export class PlaneConnection {
 
   /** An edit goes to the front in the window's metres, and a number in it back to its cell's own. */
   private edit(cmd: Command): void {
+    const barred = this.metros.refusal(commandFootprint(cmd).map((p) => windowToPlane(this.window, p)), this.you);
+    if (barred) { this.on.message({ type: 'result', ok: false, text: barred }); return; }
     const carry = (id: number) => { const s = splitId(id); return { id: s.id, cell: this.linkOfSlot(s.slot)?.id }; };
     let c = cmd, cell: string | undefined;
     if (c.t === 'bus' || c.t === 'stop') { const a = carry(c.route); c = { ...c, route: a.id }; cell = a.cell; }
@@ -338,6 +344,7 @@ export class PlaneConnection {
   // ---------------------------------------------------------------- the world line
   private fromLine(m: FromServer): void {
     if (m.type === 'cell') { this.cellInfo(m); return; }
+    if (m.type === 'metros') { this.metros = new MetroLock(m.regions); return; }
     if (m.type === 'welcome') {
       this.you = m.you;
       const first = !this.welcomed;

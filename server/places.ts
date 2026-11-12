@@ -6,12 +6,16 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { placeScopes, stitchPlaces, type BookPin, type PlaceBook, type PlaceScopes, type WorldReport } from '../src/world/placeBook';
 import type { PlaceReport } from '../src/world/places';
+import { metroRegions, type MetroRegion, type PinOwner } from '../src/world/metroLock';
 
 export const PLACES_FILE = 'places.json';
 
 export class Places {
   private reports = new Map<string, WorldReport>();
   private stitched: PlaceBook | null = null;
+  /** The metros kept for their owners, as of `metrosOf` (worked out again when the book is). */
+  private metroList: MetroRegion[] = [];
+  private metrosOf: PlaceBook | null = null;
   private readonly file: string;
 
   constructor(dataDir: string) {
@@ -47,8 +51,16 @@ export class Places {
     return (this.stitched ??= stitchPlaces(this.reports.values(), pins));
   }
 
-  scopes(id: string, pins: Iterable<BookPin>, nameOf: (player: string) => string): PlaceScopes | null {
-    return placeScopes(this.book(pins), id, nameOf);
+  /** The metros only their owners build in (world/metroLock.ts), solid. `owners`: each pin's. */
+  metros(pins: Iterable<BookPin>, owners: ReadonlyMap<string, PinOwner>): MetroRegion[] {
+    const book = this.book(pins);
+    if (this.metrosOf !== book) { this.metroList = metroRegions(book, owners); this.metrosOf = book; }
+    return this.metroList;
+  }
+
+  scopes(id: string, pins: Iterable<BookPin>, nameOf: (player: string) => string, owners?: ReadonlyMap<string, PinOwner>): PlaceScopes | null {
+    const list = [...pins];
+    return placeScopes(this.book(list), id, nameOf, owners ? this.metros(list, owners) : undefined);
   }
 
   write(): void {

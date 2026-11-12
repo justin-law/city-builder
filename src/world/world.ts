@@ -40,6 +40,7 @@ import { wedgeFit } from './infill';
 import { mayShuttle, stationSite } from './trams';
 import { KINDS, blocked, handPlacedInWay, isParking, lotCorners, lotGap, lotOf, padBetween, PARKING_REACH, planBuilding, portalSamples, reattach, ROADLESS, siteError, damSiteNear, farmScale, portFill, portRoute, SHIPS_CANT_REACH, type Building, type BuildingKind } from './buildings';
 import { customOutsideLinks, outsideLinks, setOutsideLinks, type OutsideLink } from './outside';
+import type { MetroLock } from './metroLock';
 
 /** Building one deck of a stacked road (see World.addStacked): which deck, and the pieces of the decks built so far. */
 export interface StackDeck {
@@ -313,6 +314,8 @@ export class World {
    */
   /** The next tunnel built stays below ground where it starts too, with no way up there yet (no room for a cutting). */
   tunnelStaysDown = false;
+  /** The shared world's metros, which only their owners build in (metroLock.ts): set by the server. */
+  metroLock: MetroLock | null = null;
 
   addStacked(c: Cubic, type: RoadTypeId, level: number, decks: number, bridge: BridgeChoice = 'auto', single = false, lanes = ROAD_TYPES[type].lanes): number[] {
     if (decks <= 1) return this.addRoad(c, type, level, bridge, single, undefined, lanes);

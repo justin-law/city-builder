@@ -1,0 +1,31 @@
+import type { V2 } from '../net/geometry';
+import { alongCurve } from '../world/metroLock';
+import type { World } from '../world/world';
+import type { Command } from './commands';
+
+/**
+ * Where a command would build, for the metro check (world/metroLock.ts): every place it names, every few metres along a road, and
+ * the edge of a brush. What it builds that can't be told from the command (ramps, a roundabout's ring, a building's lot) is looked
+ * at once it stands (shared.ts applyShared). A bulldozer is looked at in shared.ts too: you may still clear your own work.
+ * `w`: the world, for a command naming something by its number; without it (a browser, before sending) those are left out.
+ */
+export function commandFootprint(cmd: Command, w?: World | null): V2[] {
+  if (!cmd || typeof cmd !== 'object') return [];
+  switch (cmd.t) {
+    case 'road': return [cmd.c, ...(Array.isArray(cmd.then) ? cmd.then : [])].flatMap((c) => (c && c.p0 && c.p3 ? alongCurve(c) : []));
+    case 'connect': return Array.isArray(cmd.picks) ? cmd.picks : [];
+    case 'route': return Array.isArray(cmd.stops) ? cmd.stops : [];
+    case 'sculpt': case 'plants': {
+      const r = Math.min(500, Math.max(0, Number(cmd.r) || 0)), out: V2[] = [];
+      for (const p of Array.isArray(cmd.pts) ? cmd.pts : []) {
+        out.push(p);
+        if (r > 0 && p) for (let k = 0; k < 8; k++) out.push({ x: p.x + r * Math.cos((k * Math.PI) / 4), y: p.y + r * Math.sin((k * Math.PI) / 4) });
+      }
+      return out;
+    }
+    case 'blueprint': return Array.isArray(cmd.items) ? cmd.items.flatMap((it) => commandFootprint(it, w)) : [];
+    case 'bulldoze': case 'bus': return [];
+    case 'restyle': { const s = w?.net.segs.get(cmd.seg); return s && w ? w.bridgeCrossing(s.id).flatMap((p) => alongCurve(w.net.cubic(p), 20)) : []; }
+    default: return 'p' in cmd && cmd.p ? [cmd.p] : [];
+  }
+}

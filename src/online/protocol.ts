@@ -11,6 +11,7 @@ import type { RegionBooks, RegionSummary } from '../world/living';
 import type { GoalsView } from '../world/goals';
 import type { Deal } from '../world/growth';
 import type { MapTown, PlaceScopes } from '../world/placeBook';
+import type { MetroRegion } from '../world/metroLock';
 import type { Plots } from '../world/plots';
 import type { Mode } from '../world/trams';
 import type { Flow } from '../world/treasury';
@@ -191,6 +192,8 @@ export type FromServer =
   | PlaceInfoMessage
   /** On the world line: the towns round where was asked about. */
   | { type: 'placesMap'; towns: MapTown[] }
+  /** The metros only their owners build in (world/metroLock.ts), near the cells a browser is looking at: all of them, each time. */
+  | { type: 'metros'; regions: MetroRegion[] }
   /** On the world line: the leaderboard, for this player. */
   | ({ type: 'leaderboard' } & Board)
   /** On the world line: what a cell is, when asked and whenever that changes. */

@@ -1,6 +1,7 @@
 import { addFigures, BRIDGE_CELLS, MIN_HOUSEHOLDS, noFigures, peopleOf, type Figures, type PlacePart, type PlaceReport, type Ring } from './places';
 import { cell, cellToPlane, COLUMNS, merc, wrapX, type PlanePoint } from './plane';
 import type { Pin } from './settlements';
+import { regionRings, type MetroRegion } from './metroLock';
 
 /**
  * The worlds' surveys (places.ts) put together, on the front: patches that meet across a border are one urban area, and each
@@ -353,8 +354,11 @@ export interface PlaceScopes {
   metro: PlaceStats & { name: string; towns: number; /** The core's name, when this town is an outlying part of someone else's. */ of?: string };
 }
 
-/** What a pin's card shows, or null if it has no town yet. */
-export function placeScopes(book: PlaceBook, id: string, nameOf: (player: string) => string): PlaceScopes | null {
+/**
+ * What a pin's card shows, or null if it has no town yet. `metros`: the metros made solid (metroLock.ts), to draw its metro as
+ * what is kept for its owners, holes filled: its own and those of its outlying towns.
+ */
+export function placeScopes(book: PlaceBook, id: string, nameOf: (player: string) => string, metros?: readonly MetroRegion[]): PlaceScopes | null {
   const t = book.towns.get(id);
   if (!t || !t.area) return null;
   // (a neighbourhood's card is about the neighbourhood; a town's own takes in its neighbourhoods)
@@ -365,6 +369,10 @@ export function placeScopes(book: PlaceBook, id: string, nameOf: (player: string
   const metroFig = addFigures(noFigures(), core.fig), metroRings = areaRings(core);
   for (const pin of core.outlying) { const o = book.towns.get(pin); if (o) { addFigures(metroFig, o.fig); metroRings.push(...townRings(o)); } }
   for (const key of core.outlyingAreas) { const o = book.areas.get(key); if (o) { addFigures(metroFig, o.fig); metroRings.push(...areaRings(o)); } }
+  if (metros) {
+    const keys = new Set([coreKey, ...core.outlying.flatMap((pin) => book.towns.get(pin)?.area ?? [])]), solid = metros.filter((m) => keys.has(m.key));
+    if (solid.length) metroRings.splice(0, metroRings.length, ...solid.flatMap(regionRings));
+  }
   return {
     town: statsOf(t.fig, rings, nameOf),
     area: { ...statsOf(area.fig, areaRings(area), nameOf), name: area.name, towns: area.pins.length },

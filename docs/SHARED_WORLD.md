@@ -10,6 +10,21 @@ Single-player with every tool lives at **/advanced**.
 - **Your own work only.** You bulldoze, rezone, widen or re-junction only what you made; signed in, you may change anything a guest made (bulldoze, rezone, widen, build over or through it), while guests can't touch anyone else's work. A guest's work stays a guest's after the account is forgotten (`forgotten` in accounts.json), and the server tells browsers who is a guest (`guests` message) so previews match its checks. You can join or cross
   someone else's road, and zone an empty side of it. Roads from the start of the map can't be removed.
   Wrecking other people's builds waits until moderation has been tried for a while.
+- **A metro is its owners'** (`src/world/metroLock.ts`, Justin's call 2026-11-11). Once a named town has grown into
+  an urban area (see Towns in docs/SEAMLESS.md), its metro is kept for the players whose pins name the towns in it:
+  nobody else builds, zones, places, plants, shapes the ground or changes a road anywhere inside it, and a road from
+  outside that would run in is refused whole, as is a blueprint with any piece inside ("That's inside Annville's
+  metro area. Only Ann can build there."). The metro is the area, the places with no name in its metro, and its
+  outlying towns that are the same owners' (someone else's outlying town is their own metro), made solid: anything
+  it surrounds (a park, a lake, fields) is in it, found by a flood from outside on 50 m squares of the plane; a bay
+  open to the outside stays open, and nothing is rounded off. Where two metros overlap (towns that had already grown
+  into each other), either owner builds. Anyone may still bulldoze their own work inside someone else's metro, and
+  undo their own last edits. The front works the metros out whenever the book of places changes and sends each world
+  awake the ones near it (`metros`), which checks every command in `applyShared`: the places a command names first,
+  then whatever it built (ramps, a ring, a lot), taken back if any is inside. Browsers get those near the cells they
+  watch and refuse an edit before sending it. Accounts in `ADMIN_PLAYERS` (comma-separated ids) build anywhere; City
+  Hall's tools are never held back. The card's Metro outline is the same solid shape. A metro follows the daily survey,
+  so it lags what has just been built by up to a game day.
 - **What you can build** (`SHARED_ROADS`, `SHARED_ZONES` and `SHARED_PLACE_COST` in `src/online/shared.ts`, which
   the Build menu reads too; everything in the menu can be built): streets, avenues, stroads and highways; every zone (homes, shops and offices at low, medium and high
   density, industry, farms), with no tiers to grow through; services (police, fire, hospitals, schools, a college,
