@@ -33,6 +33,18 @@ export const HOLE_SHARE = 0.5;
 /** Whose a metro is. */
 export interface PinOwner { owner: string; by: string }
 
+/**
+ * The pins whose owners a metro is kept for: only those signed in to an account (Justin, 2026-11-13). A guest's town is anyone's to
+ * build in, and a guest who owns a pin in a signed-in player's metro builds there no more than any other guest. A guest who makes an
+ * account keeps its id, and a guest who signs in to one has its pins moved to it, so either way its town is kept from then on; an
+ * account that has gone (`isGuest` says so of an id with no account) keeps nothing.
+ */
+export function signedInOwners(pins: Iterable<{ id: string; owner: string; by: string }>, isGuest: (id: string) => boolean): Map<string, PinOwner> {
+  const out = new Map<string, PinOwner>();
+  for (const p of pins) if (!isGuest(p.owner)) out.set(p.id, { owner: p.owner, by: p.by });
+  return out;
+}
+
 /** A row's squares as runs: [first, past the last, ...], in order. */
 export type Runs = number[];
 

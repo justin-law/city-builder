@@ -16,6 +16,7 @@ export class Places {
   /** The metros kept for their owners, as of `metrosOf` (worked out again when the book is). */
   private metroList: MetroRegion[] = [];
   private metrosOf: PlaceBook | null = null;
+  private metrosFor = '';
   private readonly file: string;
 
   constructor(dataDir: string) {
@@ -53,8 +54,9 @@ export class Places {
 
   /** The metros only their owners build in (world/metroLock.ts), solid. `owners`: each pin's. */
   metros(pins: Iterable<BookPin>, owners: ReadonlyMap<string, PinOwner>): MetroRegion[] {
-    const book = this.book(pins);
-    if (this.metrosOf !== book) { this.metroList = metroRegions(book, owners); this.metrosOf = book; }
+    // (and again when whose they are changes: a guest who has made an account)
+    const book = this.book(pins), key = [...owners].map(([id, o]) => `${id}:${o.owner}:${o.by}`).sort().join();
+    if (this.metrosOf !== book || this.metrosFor !== key) { this.metroList = metroRegions(book, owners); this.metrosOf = book; this.metrosFor = key; }
     return this.metroList;
   }
 

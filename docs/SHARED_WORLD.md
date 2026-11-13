@@ -11,7 +11,7 @@ Single-player with every tool lives at **/advanced**.
   someone else's road, and zone an empty side of it. Roads from the start of the map can't be removed.
   Wrecking other people's builds waits until moderation has been tried for a while.
 - **A metro is its owners'** (`src/world/metroLock.ts`, Justin's call 2026-11-11). Once a named town has grown into
-  an urban area (see Towns in docs/SEAMLESS.md), its metro is kept for the players whose pins name the towns in it:
+  an urban area (see Towns in docs/SEAMLESS.md), its metro is kept for the players whose pins name the towns in it, if they are signed in to an account (a guest's town is anyone's, and a guest with a pin in a signed-in player's metro is kept out of it like any guest; making an account or signing in with the guest's work brings the protection; Justin's call 2026-11-13):
   nobody else builds, zones, places, plants, shapes the ground or changes a road anywhere inside it, and a road from
   outside that would run in is refused whole, as is a blueprint with any piece inside ("That's inside Annville's
   metro area. Only Ann can build there."). The metro is the area, the places with no name in its metro, and its

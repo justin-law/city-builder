@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { straight } from '../src/net/geometry';
 import { applyCommand, type Command } from '../src/online/commands';
 import { commandFootprint } from '../src/online/metroFootprint';
-import { fillHoles, HOLE_SHARE, metroRefusal, metroRegions, MetroLock, rasterize, regionNearCell, regionRings, solidRegion, THIN_BAND, type MetroRegion } from '../src/world/metroLock';
+import { fillHoles, HOLE_SHARE, metroRefusal, metroRegions, MetroLock, rasterize, regionNearCell, regionRings, signedInOwners, solidRegion, THIN_BAND, type MetroRegion } from '../src/world/metroLock';
 import { placeScopes, stitchPlaces } from '../src/world/placeBook';
 import { surveyPlaces, type PlaceBuilding, type PlaceRoad } from '../src/world/places';
 import { cell, cellToPlane, fromCell } from '../src/world/plane';
@@ -118,6 +118,23 @@ describe('a town round a park, from its buildings', () => {
   const { report, book, metros } = metrosOf(buildings);
   const atIn = (m: MetroRegion[]) => (x: number, y: number) => new MetroLock(m, (p) => cellToPlane(c, p)).at({ x, y });
   const at = atIn(metros);
+
+  it('keeps a town only for its owners signed in to an account', () => {
+    // Two names in one town: Ann's (an account) and Gus's (a guest).
+    const two = [...pins, { id: 'q', name: 'Gusford', ...fromCell(c, { x: 1650, y: 1650 }) }];
+    const { report: r2 } = surveyPlaces({ buildings, half: c.half, pins: [{ id: 'p', x: 50, y: 50 }, { id: 'q', x: 1650, y: 1650 }], day: 1 });
+    const b2 = stitchPlaces([{ world: 'w', row: 3, col: 3, report: r2 }], two);
+    const owners = [{ id: 'p', owner: 'ann', by: 'Ann' }, { id: 'q', owner: 'gus', by: 'Gus' }];
+    const guests = new Set(['gus']), mixed = metroRegions(b2, signedInOwners(owners, (id) => guests.has(id)));
+    expect(mixed).toHaveLength(1);
+    expect(mixed[0].owners).toEqual(['ann']);
+    const lock = new MetroLock(mixed, (p) => cellToPlane(c, p));
+    expect(lock.barring([{ x: 850, y: 850 }], 'ann')).toBeNull();
+    expect(lock.barring([{ x: 850, y: 850 }], 'gus')).not.toBeNull();
+    // All guests: nothing kept.
+    guests.add('ann');
+    expect(metroRegions(b2, signedInOwners(owners, (id) => guests.has(id)))).toEqual([]);
+  });
 
   it('has a hole in its survey, and none in its metro', () => {
     expect(report.patches).toHaveLength(1);

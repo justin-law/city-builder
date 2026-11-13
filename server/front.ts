@@ -24,7 +24,7 @@ import { Pins } from './pins';
 import { Places } from './places';
 import { nearOf, RealPlacesSearch } from './realPlaces';
 import { mapTowns, peopleByWorld, type MapTown } from '../src/world/placeBook';
-import { regionNearCell, type MetroRegion, type PinOwner } from '../src/world/metroLock';
+import { regionNearCell, signedInOwners, type MetroRegion, type PinOwner } from '../src/world/metroLock';
 import type { PlaceReport } from '../src/world/places';
 import { leaderboard } from '../src/world/leaderboard';
 import { reconcileNote, type OwnerNote, type Reconciled } from '../src/world/reconcile';
@@ -302,8 +302,8 @@ export async function startFront(o: FrontOptions): Promise<Front> {
     }
     if (due.length) await census(due, true);
   }
-  /** Each pin's owner, for the metros. */
-  const pinOwners = (): Map<string, PinOwner> => new Map(pins.list().map((p) => [p.id, { owner: p.owner, by: p.by }]));
+  /** Each pin's owner, for the metros: those signed in only (the server's own accounts say who is a guest, not the browser). */
+  const pinOwners = (): Map<string, PinOwner> => signedInOwners(pins.list(), (id) => accounts.isGuest(id));
   /** The metros only their owners build in (world/metroLock.ts), as the book stands. */
   const metroList = (): MetroRegion[] => places.metros(pins.bookPins(), pinOwners());
   /** What each world was last sent of them, so it is sent again only when it changes. */
@@ -569,6 +569,7 @@ export async function startFront(o: FrontOptions): Promise<Front> {
           // stop at the window. Without it the menu went on saying guest, and offering to make the account, until the page was reloaded)
           for (const l of lines) if (l.id === u.id) { l.name = u.name; l.guest = false; raw(l.ws, { type: 'welcome', you: u.id, name: u.name, players: [], ...(SHARED ? { rules: 'shared' as const, guest: false } : {}) }); }
           pinsChanged(pins.renameOwner(u.id, u.name));
+          pushMetros(); // (their town is kept for them now)
           console.log(`A guest became ${u.name}`);
         }
         res.end(JSON.stringify(u));

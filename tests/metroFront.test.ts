@@ -49,16 +49,18 @@ class Line {
 }
 
 describe('a metro on the server', () => {
-  it('keeps other players out of a named town, and lets its owner build', async () => {
+  it("keeps other players out of a signed-in player's town, and not a guest's", async () => {
     delete process.env.WORLD_MAP;
     const d = fs.mkdtempSync(path.join(os.tmpdir(), 'metro-'));
     dirs.push(d);
     const f = await startFront({ port: 0, dataDir: d, energy: new Energy(true), shutdownMs: 15000, idleMs: 60_000, terrain });
     fronts.push(f);
     let ip = 1;
+    const tokens = new Map<Line, string>();
     const player = async (): Promise<Line> => {
       const g = (await (await fetch(`http://127.0.0.1:${f.port}/api/guest`, { method: 'POST', body: '{}', headers: { 'X-Forwarded-For': `10.0.1.${ip++}` } })).json()) as { token: string };
       const l = new Line(f.port, g.token);
+      tokens.set(l, g.token);
       await l.wait((m) => m.type === 'welcome');
       return l;
     };
@@ -82,8 +84,16 @@ describe('a metro on the server', () => {
     await named;
     await f.census();
 
-    // The browsers looking hear where it is.
+    // Ann is a guest: her town is anyone's to build in.
     a.send({ type: 'cells', ids: [cellId(c)] });
+    await a.wait((m) => m.type === 'metros');
+    expect(f.places.metros(f.pins.bookPins(), new Map(f.pins.list().map((p) => [p.id, { owner: p.owner, by: p.by }])))).toHaveLength(1);
+    const open = await edit(b, { ...road(100, 120, 300, 120), level: -1 } as Command); // (a tunnel: under the houses)
+    expect(open.ok, open.text).toBe(true);
+
+    // She makes an account: from now on it is kept for her, and the browsers looking hear where it is.
+    const up = (await (await fetch(`http://127.0.0.1:${f.port}/api/upgrade`, { method: 'POST', body: JSON.stringify({ token: tokens.get(a), name: 'Annie', password: 'correct-horse-9' }), headers: { 'X-Forwarded-For': '10.0.1.200' } })).json()) as { ok: boolean; error?: string };
+    expect(up.ok, up.error).toBe(true);
     const heard = (await a.wait((m) => m.type === 'metros' && m.regions.length > 0)) as Extract<FromServer, { type: 'metros' }>;
     expect(heard.regions[0].name).toBe('Annville');
 
@@ -93,6 +103,7 @@ describe('a metro on the server', () => {
     expect(no.text).toMatch(/inside Annville's metro area/);
     expect((await edit(b, road(-250, 200, 100, 200))).ok).toBe(false);
     expect((await edit(b, road(-1500, 200, -1200, 200))).ok).toBe(true);
+    expect(heard.regions[0].by).toEqual(['Annie']);
     // Ann can.
     expect((await edit(a, road(100, 30, 100, 130))).ok).toBe(true);
     a.ws.close(); b.ws.close();
