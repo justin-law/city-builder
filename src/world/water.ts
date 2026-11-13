@@ -187,7 +187,7 @@ export function pumpCoarse(budgetMs: number): boolean {
 
 const naturalField = () => (natural ??= new TiledField(N, (tx, ty) => source.tile(tx, ty)));
 const theField = () => (field ??= new TiledField(N, (tx, ty) => pressedTile(tx, ty)));
-/** After a shift, a tile coming into the map hasn't had the stamps on it pressed into it yet. */
+/** After a shift or a new set of stamps (setTerrain), a tile coming into the map hasn't had the stamps on it pressed into it yet. */
 let lateStamps = false;
 function pressedTile(tx: number, ty: number): Float32Array | number {
   const t = naturalField().tile(tx, ty);
@@ -198,7 +198,10 @@ function pressedTile(tx: number, ty: number): Float32Array | number {
     const R = s.r + (s.fill ? 40 : 16);
     if (s.x + R < x0 || s.x - R > x0 + T || s.y + R < y0 || s.y - R > y0 + T) continue;
     a ??= typeof t === 'number' ? new Float32Array(TILE * TILE).fill(t) : t.slice();
-    for (let b = 0; b < TILE; b++) for (let c = 0; c < TILE; c++) a[b * TILE + c] = pressed(s, Math.hypot(x0 + c * WATER_CELL - s.x, y0 + b * WATER_CELL - s.y), a[b * TILE + c]);
+    // (the grid points `press` would reach, as press does: the same values, in the same order)
+    const c0 = Math.max(0, Math.floor((s.x - R - x0) / WATER_CELL)), c1 = Math.min(TILE - 1, Math.ceil((s.x + R - x0) / WATER_CELL));
+    const b0 = Math.max(0, Math.floor((s.y - R - y0) / WATER_CELL)), b1 = Math.min(TILE - 1, Math.ceil((s.y + R - y0) / WATER_CELL));
+    for (let b = b0; b <= b1; b++) for (let c = c0; c <= c1; c++) a[b * TILE + c] = pressed(s, Math.hypot(x0 + c * WATER_CELL - s.x, y0 + b * WATER_CELL - s.y), a[b * TILE + c]);
   }
   return a ?? t;
 }
@@ -256,10 +259,10 @@ export function setTerrain(list: Stamp[]): void {
   if (!changed.length && list.length === stamps.length) return;
   stamps = [...list];
   field = null;
-  lateStamps = false; // (every stamp is pressed in again here)
+  // (each tile has the stamps on it pressed in when it is first asked for, not every tile under every stamp now: a city's stamps,
+  // arriving as a city is flown into, worked out the natural water under all of them first, a third of a second)
+  lateStamps = true;
   if (coarseLater && coarse) coarseLater = [[0, 0, coarse.n - 1, coarse.n - 1]];
-  const f = theField();
-  for (const s of stamps) press(f, s);
   for (const s of changed) {
     const R = s.r + 40, c = (v: number) => Math.max(0, Math.min(N - 1, Math.round((v + MAP_HALF) / WATER_CELL)));
     markDirty(dirty, [c(s.x - R) - 1, c(s.y - R) - 1, c(s.x + R) + 1, c(s.y + R) + 1]);
@@ -288,8 +291,9 @@ export function asIfFilled<T>(list: readonly Stamp[], fn: () => T): T {
 
 /** Fill or dig one more disc. */
 export function addStamp(s: Stamp): void {
-  stamps.push(s);
+  // (pressed before it joins the list: a tile first asked for here has the stamps before it pressed in, and not this one twice)
   markDirty(dirty, press(theField(), s));
+  stamps.push(s);
   if (coarseLater && coarse) {
     const { f, n } = coarse, R = s.r + (s.fill ? 40 : 16), c = (v: number) => Math.max(0, Math.min(n - 1, Math.round((v + MAP_HALF) / COARSE)));
     for (let j = c(s.y - R); j <= c(s.y + R); j++) for (let i = c(s.x - R); i <= c(s.x + R); i++) f[j * n + i] = pressed(s, Math.hypot(-MAP_HALF + i * COARSE - s.x, -MAP_HALF + j * COARSE - s.y), f[j * n + i]);

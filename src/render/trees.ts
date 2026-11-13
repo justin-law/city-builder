@@ -312,6 +312,8 @@ interface Tile {
 
 /** Metres per screen pixel beyond which trees are too small to draw (and beyond which their shadows are). */
 const HIDE = 3.6, HIDE_SHADOWS = 1.8, NEAR = 0.9;
+/** Milliseconds a frame for planting the tiles coming into view (see `frame`): one tile at least. */
+const TREE_FRAME_MS = 6;
 
 export class Trees {
   readonly group = new THREE.Group();
@@ -732,9 +734,12 @@ export class Trees {
     const tx0 = Math.max(0, Math.floor((b.x0 - pad + MAP_HALF) / TILE)), tx1 = Math.min(TN - 1, Math.floor((b.x1 + pad + MAP_HALF) / TILE));
     const ty0 = Math.max(0, Math.floor((b.y0 - pad + MAP_HALF) / TILE)), ty1 = Math.min(TN - 1, Math.floor((b.y1 + pad + MAP_HALF) / TILE));
     let budget = all ? Infinity : 3;
+    // (and no more than a few milliseconds of it: a tile in a place just arrived at works its water out as it goes, 10-20 ms
+    // each, and three a frame held up the city's roads and buildings arriving meanwhile)
+    const t0 = performance.now(), spent = () => !all && performance.now() - t0 > TREE_FRAME_MS;
     // Tiles to plant again (the land's woods have come): a few a frame, each swapped for its new self, so nothing goes bare meanwhile.
     for (const k of this.regrowing) {
-      if (budget <= 0) break;
+      if (budget <= 0 || spent()) break;
       this.regrowing.delete(k);
       const old = this.tiles[k];
       if (!old) continue;
@@ -744,7 +749,7 @@ export class Trees {
       budget--;
       changed = true;
     }
-    for (let ty = ty0; ty <= ty1 && budget > 0; ty++) for (let tx = tx0; tx <= tx1 && budget > 0; tx++) {
+    for (let ty = ty0; ty <= ty1 && budget > 0 && !spent(); ty++) for (let tx = tx0; tx <= tx1 && budget > 0 && !spent(); tx++) {
       if (this.tiles[ty * TN + tx]) continue;
       const t = (this.tiles[ty * TN + tx] = this.generate(tx, ty));
       this.refresh(t);

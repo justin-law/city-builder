@@ -279,7 +279,8 @@ export class ChunkLayer {
       if (old && performance.now() - t0 > this.rebuildBudgetMs) { this.later.add(key); continue; }
       if (old) this.drop(old.meshes);
       if (this.range && !overlaps(key, this.range.want)) { this.unlive(key); continue; }
-      if (!old && performance.now() - t0 > this.budgetMs) { this.later.add(key); continue; }
+      // (a new chunk off screen waits for `pump`, which builds those over the view first: the budget goes on what can be seen)
+      if (!old && (performance.now() - t0 > this.budgetMs || (this.budgetMs < Infinity && this.viewPad && !overlaps(key, this.viewPad)))) { this.later.add(key); continue; }
       this.build(key, part, !old || this.level > 0);
       rebuilt++;
     }
@@ -313,11 +314,27 @@ export class ChunkLayer {
     return changed;
   }
 
-  /** Build some of the new chunks an update left (see budgetMs), for up to `budgetMs`; true if any were. */
-  pump(budgetMs: number): boolean {
-    if (!this.later.size) return false;
+  /**
+   * Build some of the new chunks an update left (see budgetMs), for up to `budgetMs`: those over the view first, then the
+   * nearest its middle. `inView`: only those over the view. True if any were built (or let go).
+   *
+   * (In the order they came, a city flown into built every road of the map, a few a frame, before the ones under the camera:
+   * seconds with nothing to see, though they had all arrived.)
+   */
+  pump(budgetMs: number, inView = false): boolean {
+    if (!this.later.size || budgetMs <= 0) return false;
+    const pad = this.viewPad, v = this.view, mx = v ? (v.x0 + v.x1) / 2 : 0, my = v ? (v.y0 + v.y1) / 2 : 0;
+    const todo: { k: number; d: number }[] = [];
+    for (const k of this.later) {
+      const on = !pad || overlaps(k, pad);
+      if (inView && !on) continue;
+      const c = chunkCentre(k);
+      todo.push({ k, d: (on ? 0 : 1e9) + Math.hypot(c.x - mx, c.y - my) });
+    }
+    if (!todo.length) return false;
+    todo.sort((a, b) => a.d - b.d);
     const t0 = performance.now();
-    for (const key of this.later) {
+    for (const { k: key } of todo) {
       this.later.delete(key);
       const part = this.parts.get(key);
       if (!part || this.live.get(key)?.sig === part.sig) continue;

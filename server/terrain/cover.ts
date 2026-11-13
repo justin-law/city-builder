@@ -327,14 +327,20 @@ export function groundFrom(c: PlaneCell, classAt: ClassAt | null, koppenAt: Clas
 }
 
 const making = new Map<string, Promise<GroundData>>();
+const groundFile = (c: PlaneCell) => `ground/${cellId(c)}_v${GROUND_VERSION}.json`;
+/** A cell's ground if it has been made before (from the cache), else null. */
+export function cachedGround(c: PlaneCell, cacheDir: string): GroundData | null {
+  const had = new TerrainCache(cacheDir).read(groundFile(c));
+  return had ? (JSON.parse(had.toString('utf8')) as GroundData) : null;
+}
 /**
  * A cell's ground: from the cache, or made (WorldCover and the Köppen map fetched as needed, both kept in the cache). If WorldCover can't be had,
  * the climate alone, with a warning, and not kept, so it is tried again next time.
  */
 export function cellGround(c: PlaneCell, cacheDir: string, fetcher: typeof fetch = fetch): Promise<GroundData> {
-  const cache = new TerrainCache(cacheDir), rel = `ground/${cellId(c)}_v${GROUND_VERSION}.json`;
-  const had = cache.read(rel);
-  if (had) return Promise.resolve(JSON.parse(had.toString('utf8')) as GroundData);
+  const cache = new TerrainCache(cacheDir), rel = groundFile(c);
+  const had = cachedGround(c, cacheDir);
+  if (had) return Promise.resolve(had);
   let p = making.get(rel);
   if (!p) {
     p = (async () => {

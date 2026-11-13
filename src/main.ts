@@ -114,6 +114,8 @@ lots.quick = true; // (a chunk coming into view goes up as plain boxes at once, 
 const LAZY = (() => { const p = new URLSearchParams(location.search).get('lazy'); return p ? p === '1' : matchMedia('(pointer: coarse)').matches; })();
 /** How far round the view chunks are built (each way, at most `cap`), and how much further they are kept once built. */
 const NEAR = { roads: { cap: 3000 }, lots: { cap: 1500 }, margin: 300, keep: 800, budgetMs: 8 };
+/** Milliseconds a frame for building the chunks that have arrived over the view (the same as a phone's NEAR.budgetMs): what is off screen gets 4. */
+const VIEW_PUMP_MS = 8;
 function nearView(): boolean {
   const g = view.groundBounds(), cx = (g.x0 + g.x1) / 2, cy = (g.y0 + g.y1) / 2;
   const box = (cap: number, more: number) => {
@@ -451,6 +453,12 @@ function terrainChanged(): void {
   view.invalidate();
 }
 let shoreTimer = 0;
+/**
+ * The server's water, hills and woods: the scenery follows them in the next frame, once. (Flying into a city they come one
+ * message after another, and each redrew the trees and the hills over again, a tenth of a second a time.)
+ */
+let terrainDue = false;
+const terrainSoon = () => { terrainDue = true; view.invalidate(); };
 
 // ---- simulation worker
 const worker = new Worker(new URL('./sim/worker.ts', import.meta.url), { type: 'module' });
@@ -1251,7 +1259,7 @@ if (mode === 'online') {
     shifted: (shift) => { if (shift) sceneryShift(shift); else sceneryGone(); },
     waterArrived: () => { waterMesh.reset(); sceneryDue = true; settling = []; view.invalidate(); },
     booted: () => booted,
-    terrainChanged,
+    terrainChanged: terrainSoon,
     mapChanged,
     trafficChanged: () => {
       paintTraffic();
@@ -1492,6 +1500,12 @@ function frame(now: number) {
   // (the globe covers the screen: nothing of the city is worked out or drawn until it has gone)
   if (globe?.covering) { last = now; requestAnimationFrame(frame); return; }
   const t0 = performance.now();
+  if (terrainDue) {
+    terrainDue = false;
+    // (a place just arrived at, its scenery not yet begun again: settleScenery makes the hills and the trees afresh anyway, so only the water now)
+    if (sceneryDue && !settling.length) { waterMesh.update(); minimap.invalidate(); view.invalidate(); }
+    else terrainChanged();
+  }
   tools.update(now - last);
   drawPlace();
   drawPlaces();
@@ -1540,7 +1554,13 @@ function frame(now: number) {
   { const gb = view.groundBounds(); if (roads.cull(gb) || lots.cull(gb) || zoneLayer.cull(gb)) view.invalidate(); }
   const near = LAZY && nearView();
   if (near) view.invalidate();
-  if (roads.pump(4) || lots.pump(4)) view.invalidate();
+  // What has arrived over the view goes up first, its roads and then its buildings (from one budget); then the rest, a little a frame.
+  // (Each layer used to build in the order its chunks came, and the buildings only once every road of the map was up: a city flown
+  // into took seconds to show, though it had all arrived)
+  const pumpAt = performance.now();
+  let pumped = roads.pump(VIEW_PUMP_MS, true);
+  pumped = lots.pump(VIEW_PUMP_MS - (performance.now() - pumpAt), true) || pumped;
+  if (pumped || roads.pump(4) || lots.pump(4)) view.invalidate();
   else if (!near && lots.pumpDetail(4)) view.invalidate(); // (once everything in view shows something: the full detail, nearest first)
   trees.cheap = low && !view.streetSpare; // (Low's one-shape trees, unless a phone has shown in the street that it can afford more)
   if (!treesCarried() && trees.frame({ metresPerPixel: view.metresPerPixel / detailK, groundBounds: () => view.groundBounds() })) view.invalidate(); // plants the tiles coming into view and picks the detail for this zoom
@@ -1566,9 +1586,9 @@ function frame(now: number) {
     // (zooming counts as moving: zoomed out, a view brings thousands of buildings, and the rest can wait until it stops)
     if (at.x !== panWas.x || at.y !== panWas.y || view.zoom !== panWas.zoom) { panWas = { x: at.x, y: at.y, zoom: view.zoom }; panAt = performance.now(); }
     if (pumpCoarse(3)) { minimap.invalidate(); view.invalidate(); }
-    settleScenery();
+    if (!pumped) settleScenery(); // (what is over the view first: the scenery round it can wait a frame)
   }
-  followRoads();
+  if (!pumped) followRoads();
   mainMs = mainMs * 0.95 + (performance.now() - t0) * 0.05;
   if (now - fpsT > 1000) { fps = (frames * 1000) / (now - fpsT); frames = 0; fpsT = now; }
   if (now - hudT > 250) {
