@@ -315,7 +315,8 @@ function nycServices(w: World): void {
     }
     return false;
   };
-  const shared = () => [...w.buildings.values()].filter((b) => !held(centreOf(b)));
+  // (a building on a player's land by its front or its middle is theirs: a house at the edge of a plot reaches past it)
+  const shared = () => [...w.buildings.values()].filter((b) => !held(centreOf(b)) && !held({ x: b.ox, y: b.oy }));
   const units = () => { let n = 0; for (const b of shared()) n += b.households + b.jobs / 4; return n; };
   const homes = () => { let n = 0; for (const b of shared()) if (isHome(b.kind)) n += b.households; return n; };
   for (const [kind, each] of [['power', UTILITIES.power.capacity], ['waterworks', UTILITIES.water.capacity], ['landfill', UTILITIES.waste.capacity], ['sewage', UTILITIES.sewage.capacity]] as const) {

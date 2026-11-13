@@ -45,6 +45,7 @@ export const isCityInfill = (k: BuildingKind) => k === 'rowhouse' || k === 'shop
 export const FLEXIBLE: Partial<Record<BuildingKind, { minW: number; maxW: number; minD: number; maxD?: number }>> = {
   storefront: { minW: 10, maxW: 40, minD: 13 }, walkup: { minW: 12, maxW: 40, minD: 19 },
   house: { minW: 12, maxW: 18, minD: 32 }, // (a house on a narrow lot is a smaller house: see houseLayout)
+  rowhouse: { minW: 18, maxW: 40, minD: 22, maxD: 40 }, // (as many houses of about 10 m as fit: see rowhouseLayout)
   farm: { minW: 140, maxW: 600, minD: 120, maxD: 520 }, // (from a smallholding to a big spread: see FARM_SIZES)
 };
 
@@ -1044,9 +1045,14 @@ function rowhouseLayout(b: Building, rnd: () => number): void {
   const z = sizeOf(b);
   if (z !== 'medium') { terrace(b, rnd, z === 'large'); return; }
   const pitched = rnd() < 0.5; // a terrace is all flat roofs or all gables
-  for (let k = 0; k < 3; k++) b.blocks.push({ u: -10 + k * 10, v: 8, w: 9.6, d: 11, h: 8 + rnd() * 3, color: ROW_BRICKS[(rnd() * ROW_BRICKS.length) | 0], roof: pitched ? 'gable' : 'flat', rise: 2.2, roofColor: ROW_ROOFS[(rnd() * ROW_ROOFS.length) | 0] });
-  b.paved.push({ u: 0, v: 21, w: 26, d: 8, noApron: true });
-  for (const u of [-9, -3, 3, 9]) b.spaces.push(localSpace(b, u, 21, 1));
+  // (as many houses as fit at about 10 m each: three on the standard 30 m lot, more or fewer on a lot packed to its frontage)
+  const n = Math.max(2, Math.round(b.w / 10)), wk = b.w / n;
+  for (let k = 0; k < n; k++) b.blocks.push({ u: -b.w / 2 + wk * (k + 0.5), v: 8, w: wk - 0.4, d: 11, h: 8 + rnd() * 3, color: ROW_BRICKS[(rnd() * ROW_BRICKS.length) | 0], roof: pitched ? 'gable' : 'flat', rise: 2.2, roofColor: ROW_ROOFS[(rnd() * ROW_ROOFS.length) | 0] });
+  b.households = n;
+  // Parking at the back of the lot (a garden between it and the houses on a deep one).
+  const pv = b.d - 5, stalls = Math.max(2, Math.floor((b.w - 4) / 6));
+  b.paved.push({ u: 0, v: pv, w: b.w - 4, d: 8, noApron: true });
+  for (let k = 0; k < stalls; k++) b.spaces.push(localSpace(b, -(stalls - 1) * 3 + k * 6, pv, 1));
 }
 
 function terrace(b: Building, rnd: () => number, large: boolean): void {

@@ -121,6 +121,19 @@ Inside a block (`src/render/urban.ts`), ground that two or more lots reach (40 m
 for: gardens where a third or more of them are homes, a plaza among towers, a service yard otherwise. The yards are drawn squared to the
 lots they lie behind, not as 8 m cells. Houses are as they were: fenced gardens and a street tree out front.
 
+### Lot packing
+
+Terraces, walk-ups, storefronts, shop rows and apartment blocks build wall to wall (`src/world/packing.ts`); detached houses keep
+their side yards. Along each side of a street the free frontage is a few runs, each ending at a neighbour's lot or a cross street.
+A new lot goes against one end of the run it lands in, as wide as the run or an even share of it (terraces are as many houses of
+about 10 m as fit), and as deep as the block allows, to meet the lots from the street behind (never past its holder's plot). At a
+cross street it is a corner lot: its end unit comes forward to the corner and a wing runs along the side street to the back of
+the lot, and the side street's lots start behind it. A gap too narrow for the zone's standard building is filled exactly by its
+filler (a walk-up, a storefront). Only new lots are packed: buildings already standing are never moved.
+
+`scripts/measure-street-wall.mts` grows a zoned grid and measures the street wall round the middle block (`src/world/streetWall.ts`);
+`scripts/plan-street-wall.mts` draws it as a plan.
+
 ## Time of day
 
 `src/render/daylight.ts` moves the light with the game clock. The sun rises

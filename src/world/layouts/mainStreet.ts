@@ -187,13 +187,13 @@ const PRACTICE_NAMES: [string, string, string][] = [
 export function storefrontLayout(b: Building, rnd: () => number): void {
   const z = sizeOf(b);
   const pick = <T,>(a: T[]) => a[(rnd() * a.length) | 0];
-  const n = Math.max(1, Math.round(b.w / 9.5)), fw = (b.w - 1.2) / n;
+  const n = Math.max(1, Math.round(b.w / 9.5)), fw = (b.w - 0.2) / n; // (wall to wall with the next lot: see world/packing.ts)
   // (A large one is deeper, its fronts taller; a small one is all shop, one storey or one floor of flats above.)
   // (A sized one draws for the sign as the standard 20 m one would, so a seed keeps its look.)
   const deep = b.d >= 22, bd = deep ? (z === 'large' ? 14 : 12) : Math.max(8, b.d - (z === 'small' ? 6 : 4)), vc = 3 + bd / 2;
   const sign = z !== 'medium' ? rnd() < 0.3 : n <= 2 && rnd() < 0.3;
   for (let k = 0; k < n; k++) {
-    const u = -b.w / 2 + 0.6 + fw * (k + 0.5);
+    const u = -b.w / 2 + 0.1 + fw * (k + 0.5);
     const h = sign ? 4.8 : z === 'large' ? 9.6 + ((rnd() * 3) | 0) * 3.2 : z === 'small' ? 4.2 + ((rnd() * 2) | 0) * 2.6 : 6.4 + ((rnd() * 4) | 0) * 3.2;
     b.blocks.push({ u, v: vc, w: fw - 0.15, d: bd, h, color: pick(rnd() < 0.55 ? BRICK : SHOP_FRONTS), roof: 'flat' });
     if (!sign && rnd() < (z === 'large' ? 1 : z === 'small' ? 0.4 : 0.6)) b.blocks.push({ u, v: vc, w: fw + 0.3, d: bd + 0.4, h: 0.6, y0: h - 0.8, color: pick(CORNICE), plain: true });
@@ -234,12 +234,12 @@ export function storefrontLayout(b: Building, rnd: () => number): void {
 export function walkupLayout(b: Building, rnd: () => number): void {
   const z = sizeOf(b);
   const pick = <T,>(a: T[]) => a[(rnd() * a.length) | 0];
-  const n = Math.max(1, Math.round(b.w / 14)), fw = (b.w - 1.2) / n;
+  const n = Math.max(1, Math.round(b.w / 14)), fw = (b.w - 0.2) / n; // (wall to wall with the next lot: see world/packing.ts)
   // A small one is a narrow house of two or three floors; a large one runs deeper and rises five or six.
   const bd = z === 'large' ? Math.min(17, b.d - 12) : z === 'small' ? Math.min(12, Math.max(9, b.d - 8)) : Math.min(14, Math.max(9, b.d - 9)), vc = 3.5 + bd / 2;
   let homes = 0;
   for (let k = 0; k < n; k++) {
-    const u = -b.w / 2 + 0.6 + fw * (k + 0.5), floors = z === 'large' ? 5 + ((rnd() * 2) | 0) : z === 'small' ? 2 + ((rnd() * 2) | 0) : 3 + ((rnd() * 4) | 0), h = floors * 3.2, brick = pick(BRICK), form = (rnd() * 3) | 0;
+    const u = -b.w / 2 + 0.1 + fw * (k + 0.5), floors = z === 'large' ? 5 + ((rnd() * 2) | 0) : z === 'small' ? 2 + ((rnd() * 2) | 0) : 3 + ((rnd() * 4) | 0), h = floors * 3.2, brick = pick(BRICK), form = (rnd() * 3) | 0;
     b.blocks.push({ u, v: vc, w: fw - 0.15, d: bd, h, color: brick, roof: 'flat' });
     b.blocks.push({ u, v: vc - bd / 2 - 0.3, w: fw + 0.2, d: 0.8, h: 1, y0: h - 0.7, color: pick(CORNICE), plain: true });
     if (form === 1) for (const du of fw > 9 ? [-fw / 4, fw / 4] : [0]) b.blocks.push({ u: u + du, v: vc - bd / 2 - 0.7, w: Math.min(3.4, fw * 0.3), d: 1.4, h: h - 3.2, y0: 3.2, color: '#e9e2d3', roof: 'flat' }); // bays
