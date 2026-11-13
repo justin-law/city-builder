@@ -1,0 +1,192 @@
+import type { V2 } from '../net/geometry';
+import type { Building, BuildingKind } from './buildings';
+import type { LatLon } from './geo';
+import { currentMap, MAPS } from './maps';
+import { DOWNTOWN, RINGS } from './plots';
+
+/**
+ * Architecture regions (the "Regional architecture and looks plan", Part 1): where on Earth a world is, as one of a few areas whose
+ * buildings look alike, so its buildings can be built in that area's styles.
+ *
+ * A world knows its region from its map record (maps.ts MapRecord.region): a cell of the plane is looked up when it is surveyed (the
+ * country and the subdivision at its middle, from Overture's divisions: server/terrain/overture.ts lookupDivision), and the result
+ * kept with its map, saved with the world and sent in `welcome`, so every player's city is the same. Where nothing was looked up,
+ * the latitude and longitude say roughly (bandRegion); a made-up map (The Region, single player) is North America, as it always was.
+ *
+ * Ids are append-only: a saved world or building keeps its number for good, so a number is never reused or renumbered.
+ */
+export const REGIONS = [
+  { id: 1, key: 'northAmerica', name: 'North America suburban' },
+  { id: 2, key: 'usNortheast', name: 'US Northeast and Midwest cores' },
+  { id: 3, key: 'latinAmerica', name: 'Latin America' },
+  { id: 4, key: 'mediterranean', name: 'Iberia and Mediterranean' },
+  { id: 5, key: 'westernEurope', name: 'Western Europe' },
+  { id: 6, key: 'centralEurope', name: 'Low countries and Germany' },
+  { id: 7, key: 'nordic', name: 'Nordic' },
+  { id: 8, key: 'britishIsles', name: 'British Isles' },
+  { id: 9, key: 'easternEurope', name: 'Central and Eastern Europe' },
+  { id: 10, key: 'mena', name: 'Middle East and North Africa' },
+  { id: 11, key: 'southAsia', name: 'South Asia' },
+  { id: 12, key: 'china', name: 'China' },
+  { id: 13, key: 'japanKorea', name: 'Japan and Korea' },
+  { id: 14, key: 'southeastAsia', name: 'Southeast Asia' },
+  { id: 15, key: 'subSaharan', name: 'Sub-Saharan Africa' },
+  { id: 16, key: 'oceania', name: 'Oceania' },
+  { id: 17, key: 'sunBelt', name: 'US Sun Belt' }, // (a part of North America: its own styles to come)
+] as const;
+export type RegionKey = (typeof REGIONS)[number]['key'];
+export const regionById = (id: number) => REGIONS.find((r) => r.id === id);
+export const regionByKey = (key: string) => REGIONS.find((r) => r.key === key);
+export const regionIdOf = (key: RegionKey): number => regionByKey(key)!.id;
+
+/** What a world knows of where it is: its region, and the country and subdivision (ISO 3166) it was looked up from, if it was. */
+export interface RegionInfo {
+  id: number;
+  /** ISO 3166-1 alpha-2, as Overture gives it ("US"). */
+  country?: string;
+  /** ISO 3166-2 ("US-NY"). */
+  division?: string;
+  /** Looked up when the cell was surveyed, worked out from latitude and longitude, or the default for a made-up map. */
+  from: 'survey' | 'band' | 'default';
+}
+
+/** Is this a RegionInfo this build can use? (One can come from a save file or a server.) */
+export const isRegionInfo = (v: unknown): v is RegionInfo => {
+  const r = v as Partial<RegionInfo> | null;
+  return !!r && typeof r === 'object' && typeof r.id === 'number' && Number.isInteger(r.id) && (r.from === 'survey' || r.from === 'band' || r.from === 'default')
+    && (r.country === undefined || typeof r.country === 'string') && (r.division === undefined || typeof r.division === 'string');
+};
+
+/** Countries (ISO 3166-1 alpha-2) by region. A country not listed falls back to its latitude and longitude. */
+const BY_REGION: Record<RegionKey, string> = {
+  northAmerica: 'US CA PM BM',
+  usNortheast: '', // (US states only: see SUBDIVISIONS)
+  sunBelt: '',
+  latinAmerica: 'MX GT BZ SV HN NI CR PA CU DO HT JM PR BS TT BB AG DM GD KN LC VC CO VE GY SR GF EC PE BO BR PY UY AR CL AW CW SX BQ MF BL GP MQ KY TC VG VI AI MS FK',
+  mediterranean: 'ES PT IT GR MT CY AD SM VA GI',
+  westernEurope: 'FR BE CH LU MC LI',
+  centralEurope: 'NL DE AT DK',
+  nordic: 'NO SE FI IS FO AX GL SJ',
+  britishIsles: 'GB IE IM JE GG',
+  easternEurope: 'PL CZ SK HU SI HR BA RS ME MK AL XK BG RO MD UA BY LT LV EE RU GE AM AZ KZ UZ TM KG TJ MN',
+  mena: 'MA DZ TN LY EG EH SD MR SA AE QA BH KW OM YE IQ SY JO LB IL PS TR IR AF',
+  southAsia: 'IN PK BD LK NP BT MV',
+  china: 'CN TW HK MO',
+  japanKorea: 'JP KR KP',
+  southeastAsia: 'TH VN LA KH MM MY SG ID PH BN TL',
+  subSaharan: 'NG GH CI SN ML BF NE TD CM CF CG CD GA GQ ST AO ZM ZW MW MZ TZ KE UG RW BI ET ER DJ SO SS ZA NA BW LS SZ MG MU SC KM CV GM GW GN SL LR TG BJ RE YT SH',
+  oceania: 'AU NZ PG FJ SB VU NC PF WS TO KI TV NR MH FM PW CK NU GU MP AS WF',
+};
+export const COUNTRY_REGION: Record<string, RegionKey> = Object.fromEntries(
+  (Object.entries(BY_REGION) as [RegionKey, string][]).flatMap(([k, list]) => list.split(' ').filter(Boolean).map((c) => [c, k])));
+
+/**
+ * Where a country splits (ISO 3166-2 subdivisions): the US Northeast and Midwest cores (brownstones, walk-ups, triple-deckers) and the
+ * Sun Belt from the rest of the US; northern Italy's plain with Western Europe; southern China with Southeast Asia (shophouses, the
+ * tropics); the south of France with the Mediterranean. (Both of ISO's forms for China and France, old numbers and new letters.)
+ */
+const SUB_BY_REGION: Partial<Record<RegionKey, string>> = {
+  usNortheast: 'US-CT US-ME US-MA US-NH US-RI US-VT US-NY US-NJ US-PA US-DE US-MD US-DC US-IL US-IN US-MI US-OH US-WI US-MN US-MO',
+  sunBelt: 'US-CA US-NV US-AZ US-NM US-TX US-OK US-AR US-LA US-MS US-AL US-GA US-FL US-SC US-NC US-TN US-HI',
+  westernEurope: 'IT-21 IT-23 IT-25 IT-32 IT-34 IT-36 IT-45',
+  southeastAsia: 'CN-GD CN-44 CN-GX CN-45 CN-HI CN-46 CN-FJ CN-35 CN-YN CN-53',
+  mediterranean: 'FR-PAC FR-93 FR-OCC FR-76 FR-COR FR-20R FR-94',
+};
+export const SUBDIVISIONS: Record<string, RegionKey> = Object.fromEntries(
+  (Object.entries(SUB_BY_REGION) as [RegionKey, string][]).flatMap(([k, list]) => list.split(' ').filter(Boolean).map((c) => [c, k])));
+
+/**
+ * Roughly where a place is, with no country to go on (the open sea, a lookup that failed): by latitude and longitude, a band to a
+ * continent. Good enough for a building's look out at sea or until the lookup comes in.
+ */
+export function bandRegion(p: LatLon): RegionKey {
+  const { lat, lon } = p;
+  if (Math.abs(lat) > 66) return 'nordic';
+  if (lon >= 150 || lon < -170) return 'oceania';
+  if (lon < -30) return lat >= 25 ? 'northAmerica' : 'latinAmerica';
+  if (lon < 60) return lat > 58 ? 'nordic' : lat > 45 ? 'westernEurope' : lat > 35 ? 'mediterranean' : lat > 15 ? 'mena' : 'subSaharan';
+  if (lat >= 45) return 'easternEurope';
+  if (lat >= 30) return lon < 75 ? 'mena' : lon < 125 ? 'china' : 'japanKorea';
+  if (lat >= 5) return lon < 92 ? 'southAsia' : lon < 110 || lat < 20 ? 'southeastAsia' : 'china';
+  return lon > 112 && lat < -10 ? 'oceania' : 'southeastAsia';
+}
+
+/** A place's region from its country and subdivision, where they are known, else from where it is. */
+export function regionOf(country: string | undefined, division: string | undefined, at: LatLon): RegionInfo {
+  const key = (division && SUBDIVISIONS[division]) || (country && COUNTRY_REGION[country]);
+  if (key) return { id: regionIdOf(key), ...(country ? { country } : {}), ...(division ? { division } : {}), from: 'survey' };
+  return { id: regionIdOf(bandRegion(at)), ...(country ? { country } : {}), ...(division ? { division } : {}), from: 'band' };
+}
+
+/** A made-up map's region (The Region, single player): North America, as the game always was. */
+export const DEFAULT_REGION: RegionInfo = { id: 1, from: 'default' };
+
+let forced: RegionInfo | null = null;
+/** For a look at another region's buildings (?region=nordic, or game.setRegion in the console): new buildings are built in it. */
+export function forceRegion(key: string | null): RegionInfo | null {
+  const r = key ? regionByKey(key) : undefined;
+  forced = r ? { id: r.id, from: 'default' } : null;
+  return forced;
+}
+
+/** The region new buildings in this world are laid out for: the forced one, the map's, or worked out from where the map is. */
+export function worldRegion(): RegionInfo {
+  if (forced) return forced;
+  const m = currentMap();
+  // (a map saved before regions: a listed one's own, as New York's)
+  const r = m.region ?? MAPS[m.id]?.region;
+  if (r) return r;
+  return m.onGlobe ? { id: regionIdOf(bandRegion(m.origin)), from: 'band' } : DEFAULT_REGION;
+}
+
+// ---- building styles
+
+/**
+ * A style of a kind of building and where it is built (Part 1, "How a building picks its look"): its weight in each region (a style
+ * with '*' is built anywhere, the shared global layer), and whether a lot suits it at all. The layout reads the style picked
+ * (Building.style) and draws it. Ids are append-only, as region ids are: a saved building keeps the style it was built in.
+ */
+export interface StyleDef {
+  id: number;
+  kind: BuildingKind;
+  key: string;
+  regions: Partial<Record<RegionKey | '*', number>>;
+  fits?: (b: Building) => boolean;
+}
+export const STYLES: StyleDef[] = [
+  { id: 1, kind: 'rowhouse', key: 'terrace', regions: { '*': 1 } },
+  { id: 2, kind: 'rowhouse', key: 'brownstone', regions: { usNortheast: 1 } },
+  { id: 3, kind: 'walkup', key: 'walkup', regions: { '*': 1 } },
+  { id: 4, kind: 'walkup', key: 'brickWalkup', regions: { usNortheast: 1 } },
+  { id: 5, kind: 'walkup', key: 'tripleDecker', regions: { usNortheast: 0.6 }, fits: (b) => b.w <= 16 && b.d >= 22 && b.size !== 'large' },
+];
+export const styleById = (id: number | undefined) => (id === undefined ? undefined : STYLES.find((s) => s.id === id));
+export const styleKey = (b: Building): string | undefined => styleById(b.style)?.key;
+
+/**
+ * How much of what is built here is in the region's own styles rather than the global ones: downtown leans global (30% local in the
+ * core), the outskirts local (70% past the inner ring), in between by distance.
+ */
+export function localShare(p: V2): number {
+  const d = Math.hypot(p.x - DOWNTOWN.x, p.y - DOWNTOWN.y), core = RINGS.core, inner = Math.max(core + 1, RINGS.inner);
+  return 0.3 + 0.4 * Math.max(0, Math.min(1, (d - core) / (inner - core)));
+}
+
+/** A number from a seed, 0 to 1, apart from the layout's own (so picking a style leaves every layout's draws as they were). */
+const unit = (seed: number, salt: number) => { let h = Math.imul((seed ^ salt) >>> 0, 2654435761); h ^= h >>> 15; h = Math.imul(h, 2246822519); h ^= h >>> 13; return (h >>> 0) / 4294967296; };
+
+/**
+ * The style a new building of this kind takes (undefined: the kind has no styles yet): with the building's seed, by the weights of
+ * the region's own styles (`local` of the time) and of the global ones, among those its lot suits.
+ */
+export function pickStyle(b: Building, kind: BuildingKind, seed: number, region: RegionInfo = worldRegion()): number | undefined {
+  const all = STYLES.filter((s) => s.kind === kind && (!s.fits || s.fits(b)));
+  if (!all.length) return undefined;
+  const key = regionById(region.id)?.key;
+  const own = key ? all.filter((s) => (s.regions[key] ?? 0) > 0) : [], global = all.filter((s) => (s.regions['*'] ?? 0) > 0);
+  const lean = own.length && global.length ? localShare({ x: b.ox + b.vx * b.d / 2, y: b.oy + b.vy * b.d / 2 }) : own.length ? 1 : 0;
+  const pool = unit(seed, 0x51ed270b) < lean ? own : global, weight = (s: StyleDef) => (pool === own ? s.regions[key!]! : s.regions['*']!);
+  let r = unit(seed, 0x2c1b3c6d) * pool.reduce((n, s) => n + weight(s), 0);
+  for (const s of pool) { r -= weight(s); if (r < 0) return s.id; }
+  return pool[pool.length - 1]?.id;
+}

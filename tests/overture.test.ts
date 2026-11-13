@@ -147,6 +147,14 @@ describe('where a survey gets its water', () => {
     expect(boxes[0]).toEqual(boxAround({ lat: A.lat, lon: A.lon }, CELL / 2 + 2300));
   }, 60000);
 
+  it("looks up the country at the map's middle for its architecture region, and goes by latitude when it can't", async () => {
+    let t = await generateTerrain({ lat: A.lat, lon: A.lon }, { cacheDir: tmp(), ...net(), overture: async () => water, division: async () => ({ country: 'AT', division: 'AT-7' }) });
+    expect(t.map.region).toEqual({ id: 6, country: 'AT', division: 'AT-7', from: 'survey' }); // (Low countries and Germany)
+    t = await generateTerrain({ lat: A.lat, lon: A.lon }, { cacheDir: tmp(), ...net(), overture: async () => water, division: async () => { throw new Error('S3 is down'); } });
+    expect(t.map.region).toMatchObject({ from: 'band' });
+    expect(t.report.warnings.join(' ')).toMatch(/No country for its region \(S3 is down\)/);
+  }, 60000);
+
   it('goes on to Overpass when Overture fails, then to Natural Earth when that fails too', async () => {
     let n = net();
     const fail = async (): Promise<RawWater> => { throw new Error('S3 is down'); };

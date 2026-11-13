@@ -51,6 +51,7 @@ import { hillStamps } from '../src/world/hills';
 import { foliageStamps } from '../src/world/foliage';
 import { World } from '../src/world/world';
 import { currentMap, mapId, setMap, type MapRecord } from '../src/world/maps';
+import { forceRegion } from '../src/world/regions';
 import { countPeople } from '../src/world/settlements';
 import { packMemory, placeRoads, surveyPlaces, unpackMemory, type PlaceMemory, type PlaceReport, type SavedPlaceMemory } from '../src/world/places';
 import { DOWNTOWN, restoreFirstManhattan } from '../src/world/region';
@@ -193,6 +194,8 @@ export function createWorldHost(o: HostOptions) {
   const saved = readSaved();
   if (saved && (saved.save.map ?? 'region') !== o.map.id) console.warn(`The registry says ${o.map.id}, but the saved world is on the ${saved.save.map ?? 'region'} map: carrying on with the saved world. (Move ${FILE} away to start a new one.)`);
   if (!saved) setMap(o.map);
+  // (FORCE_REGION=nordic: every world here builds in that region's styles, for a look: world/regions.ts)
+  if (process.env.FORCE_REGION && !forceRegion(process.env.FORCE_REGION)) console.warn(`No region called ${process.env.FORCE_REGION}.`);
   const world = new World();
   world.zoningRules = ZONING_RULES.online; // (see rules.ts and docs/zoning-rules.md)
   world.unlocks = ONLINE_UNLOCKS; // (every road open online; zoning and buildings still open by tier)
@@ -213,6 +216,8 @@ export function createWorldHost(o: HostOptions) {
     for (const [id, name] of d.players) names.set(id, name);
     for (const [id, name] of o.currentNames ?? []) if (names.has(id)) names.set(id, name);
     for (const [id, t] of d.seen ?? []) seen.set(id, t);
+    // (a world saved before regions, or before its country was looked up: the registry's, once it has one)
+    if (!currentMap().region && o.map.region) currentMap().region = o.map.region;
     // (guests who signed in to an account while this world was asleep: their work is the account's, under its name)
     const moved = mergeOwners(world, new Map(o.merged));
     if (mergedCount(moved)) {

@@ -15,6 +15,7 @@ import { airportLayout, collegeLayout, datacenterLayout, farmLayout, forestryLay
 import { factoryLayout, landfillLayout, officeLayout, powerLayout, warehouseLayout, waterworksLayout } from './layouts/workplaces';
 import { applyCapacity, averageOf, capacityMeasure, floorArea, sizedLot, sizeOf, TOWER_CAP, type SizeId, type Standard } from './sizes';
 import { clipToWedge, FLATIRON_KINDS, flatironLayout, type Taper, type Wedge } from './wedge';
+import { pickStyle, styleKey } from './regions';
 export { bayLength, landfillDocks } from './layouts/civic';
 export { terminalDocks } from './layouts/outskirts';
 
@@ -185,6 +186,8 @@ export interface Building {
   households: number;
   jobs: number;
   sign?: { text: string; bg: string; fg: string };
+  /** The style it was built in, for kinds that come in several (regions.ts STYLES: append-only ids); absent: from before styles, or a kind with one. */
+  style?: number;
   /** Placed by hand smaller or bigger than the standard one (see sizes.ts); absent: the standard size. */
   size?: SizeId;
   /** Placed at another size: how much it holds and supplies against the standard one, measured from its model (sizes.ts). */
@@ -1049,13 +1052,14 @@ const ROW_ROOFS = ['#4a4f58', '#5d4a42', '#3f4a52'];
 function rowhouseLayout(b: Building, rnd: () => number): void {
   const z = sizeOf(b);
   if (z !== 'medium') { terrace(b, rnd, z === 'large'); return; }
-  const pitched = rnd() < 0.5; // a terrace is all flat roofs or all gables
+  const brown = styleKey(b) === 'brownstone'; // (a terrace in the US Northeast's cores, often: see regions.ts)
+  const pitched = rnd() < 0.5 && !brown; // a terrace is all flat roofs or all gables
   // (as many houses as fit at about 10 m each: three on the standard 30 m lot, more or fewer on a lot packed to its frontage)
   const n = Math.max(2, Math.round(b.w / 10)), wk = b.w / n;
   for (let k = 0; k < n; k++) b.blocks.push({ u: -b.w / 2 + wk * (k + 0.5), v: 8, w: wk - 0.4, d: 11, h: 8 + rnd() * 3, color: ROW_BRICKS[(rnd() * ROW_BRICKS.length) | 0], roof: pitched ? 'gable' : 'flat', rise: 2.2, roofColor: ROW_ROOFS[(rnd() * ROW_ROOFS.length) | 0] });
   b.households = n;
-  // Flat-roofed terraces are often brownstones: a raised stone base, a stoop up to the parlour floor, a cornice.
-  if (!pitched && rnd() < 0.55) brownstones(b, rnd, wk);
+  // Brownstones: a raised stone base, a stoop up to the parlour floor, a cornice.
+  if (brown) brownstones(b, rnd, wk);
   // Parking at the back of the lot (a garden between it and the houses on a deep one).
   const pv = b.d - 5, stalls = Math.max(2, Math.floor((b.w - 4) / 6));
   b.paved.push({ u: 0, v: pv, w: b.w - 4, d: 8, noApron: true });
@@ -1820,10 +1824,12 @@ function lotFor(info: { w: number; d: number }, variant?: SizeId): { w: number; 
 function layOut(b: Building, kind: BuildingKind, seed: number, variant?: SizeId): () => number {
   let s = mixSeed(seed);
   const rnd = () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296);
-  if (!variant) { KINDS[kind].layout(b, rnd, seed); return rnd; }
-  b.size = variant;
+  if (variant) b.size = variant;
+  // (the style of the region it is built in, picked by its seed apart from the layout's own draws, and kept: see regions.ts)
+  const style = pickStyle(b, kind, seed);
+  if (style !== undefined) b.style = style;
   KINDS[kind].layout(b, rnd, seed);
-  applyCapacity(b, standardFor(kind));
+  if (variant) applyCapacity(b, standardFor(kind));
   return rnd;
 }
 

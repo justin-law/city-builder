@@ -14,7 +14,8 @@ import type { V2 } from '../src/net/geometry';
 import type { Command } from '../src/online/commands';
 import type { FromServer } from '../src/online/protocol';
 import type { CellPieces } from '../src/world/nycPlane';
-import { registerWater } from '../src/world/maps';
+import { currentMap, registerWater } from '../src/world/maps';
+import { isRegionInfo, type RegionInfo } from '../src/world/regions';
 import type { OutlinesData } from '../src/world/outlines';
 import { surveyFellBack, worldWater } from '../src/world/terrainMap';
 import { setWaterGuessed } from '../src/world/water';
@@ -96,8 +97,16 @@ function answer(what: string, arg: unknown): unknown {
     case 'merge': { const a = arg as { from: string; to: string; name: string }; return host.merge(a.from, a.to, a.name); }
     case 'census': { const a = arg as { pts: { id: string; x: number; y: number }[]; reach: number }; return host.census(a.pts, a.reach); }
     case 'places': { const a = arg as { pts: { id: string; x: number; y: number }[]; half: number; force?: boolean }; return host.places(a.pts, a.half, a.force); }
+    case 'region': { // (its country looked up after it was built: new buildings take its region's styles from now on)
+      const r = arg as RegionInfo;
+      if (!isRegionInfo(r)) throw new Error('Not a region.');
+      currentMap().region = entry.map.region = r;
+      return true;
+    }
     case 'reconcile': {
-      const a = arg as { outlines: OutlinesData; sea: boolean; guessed?: boolean }, water = { map: { half: entry.map.half, origin: entry.map.origin, scale: entry.map.scale, cell: entry.map.cell }, outlines: a.outlines, sea: a.sea }, src = worldWater(water, !!a.guessed);
+      const a = arg as { outlines: OutlinesData; sea: boolean; guessed?: boolean; region?: RegionInfo };
+      if (a.region && isRegionInfo(a.region)) currentMap().region = entry.map.region = a.region; // (the survey looked its country up)
+      const water = { map: { half: entry.map.half, origin: entry.map.origin, scale: entry.map.scale, cell: entry.map.cell }, outlines: a.outlines, sea: a.sea }, src = worldWater(water, !!a.guessed);
       registerWater(entry.map.water, () => src);
       setWaterGuessed(!!a.guessed);
       // (and so what a player joining now is told)

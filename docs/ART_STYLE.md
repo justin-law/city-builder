@@ -141,6 +141,24 @@ filler (a walk-up, a storefront). Only new lots are packed: buildings already st
 `scripts/measure-street-wall.mts` grows a zoned grid and measures the street wall round the middle block (`src/world/streetWall.ts`);
 `scripts/plan-street-wall.mts` draws it as a plan.
 
+### Regions
+
+Every world has an architecture region (`src/world/regions.ts`, the Regional architecture and looks plan): seventeen, by append-only
+id (the plan's sixteen and the US Sun Belt). A cell of the plane is looked up when it is surveyed: the country and subdivision at its
+middle, from the nearest of Overture's named places (`lookupDivision` in `server/terrain/overture.ts`, 1-2 s a cell), mapped by a
+country table with subdivisions where a country splits (the US Northeast and Midwest, the Sun Belt; north Italy with Western Europe;
+south China with Southeast Asia; the south of France with the Mediterranean). It is kept on the cell's map record (`MapRecord.region`),
+saved with the world and sent in `welcome`. Without one, latitude and longitude say roughly (`bandRegion`); The Region and single
+player are North America, and New York is the Northeast. Worlds built before regions are looked up when the server starts.
+
+Kinds that come in several styles pick one by their seed (`pickStyle`): a style has a weight in each region (`'*'` everywhere), and
+downtown leans global (30% local in the core, 70% past the inner ring). The style is stored on the building (`Building.style`, also
+append-only), and with its blocks, so a later change to the table never repaints a city. The Northeast pieces are its styles:
+brownstone terraces, brick walk-ups with fire escapes and more tanks, triple-deckers.
+
+`?region=nordic` (or `game.setRegion('nordic')`) builds new buildings in another region, for a look; `FORCE_REGION=nordic` does it on
+a server.
+
 ## Time of day
 
 `src/render/daylight.ts` moves the light with the game clock. The sun rises

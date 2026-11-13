@@ -191,9 +191,37 @@ export async function queryOvertureWater(box: GeoBox): Promise<RawWater> {
   return out;
 }
 
+/** The country (ISO 3166-1) and subdivision (ISO 3166-2) at a place, as Overture's divisions have them. */
+export interface Division { country?: string; division?: string }
+
+/**
+ * The country and subdivision at a place, in this process: the network and S3, so never in tests. From the nearest named places
+ * (towns, neighbourhoods, counties: Overture's division points, which carry both codes) within half a degree, by majority of the
+ * nearest five, then within three degrees for empty country; nothing found is {}. Division points rather than their areas: the
+ * areas' outlines take ~600 MB to test a point against, the points 1-2 s and the memory this process has. Right but for a few
+ * kilometres either side of a border.
+ */
+export async function queryDivision(at: { lat: number; lon: number }): Promise<Division> {
+  const c = await overtureDb();
+  for (const d of [0.5, 3]) {
+    const b = { west: at.lon - d, east: at.lon + d, south: at.lat - d, north: at.lat + d };
+    const near = await rows(c, `
+      SELECT country, region FROM read_parquet(${overtureFiles('divisions', 'division', b)}, hive_partitioning=0)
+      WHERE bbox.xmin BETWEEN ${b.west} AND ${b.east} AND bbox.ymin BETWEEN ${b.south} AND ${b.north} AND country IS NOT NULL
+        AND subtype IN ('locality', 'localadmin', 'county', 'region', 'macrohood', 'neighborhood')
+      ORDER BY (bbox.xmin - ${at.lon}) ** 2 + (bbox.ymin - ${at.lat}) ** 2 LIMIT 5`);
+    if (!near.length) continue;
+    const votes = new Map<string, number>();
+    for (const r of near) { const k = `${r.country}|${r.region ?? ''}`; votes.set(k, (votes.get(k) ?? 0) + 1); }
+    const [country, division] = [...votes].sort((a, b) => b[1] - a[1])[0][0].split('|');
+    return { country, ...(division ? { division } : {}) };
+  }
+  return {};
+}
+
 /** The child, while there is one, and what it has been asked and not answered. */
 let child: ChildProcess | null = null, idle: ReturnType<typeof setTimeout> | undefined, asked = 0;
-const waiting = new Map<number, { ok: (w: RawWater) => void; no: (e: Error) => void }>();
+const waiting = new Map<number, { ok: (w: never) => void; no: (e: Error) => void }>();
 
 function stopChild(why: Error): void {
   const c = child;
@@ -209,10 +237,11 @@ function theChild(): ChildProcess {
   // (with tsx, as the server runs: the child is TypeScript too)
   const execArgv = process.execArgv.some((a) => a.includes('tsx')) ? process.execArgv : [...process.execArgv, '--import', 'tsx'];
   const c = fork(new URL('./overtureChild.ts', import.meta.url), [], { execArgv, serialization: 'advanced' });
-  c.on('message', (m: { id: number; water?: RawWater; error?: string }) => {
+  c.on('message', (m: { id: number; water?: RawWater; division?: Division; error?: string }) => {
     const w = waiting.get(m.id);
     waiting.delete(m.id);
-    if (m.water) w?.ok(m.water); else w?.no(new Error(m.error ?? 'no answer'));
+    const got = m.water ?? m.division;
+    if (got) w?.ok(got as never); else w?.no(new Error(m.error ?? 'no answer'));
   });
   c.on('exit', (code) => { if (child === c) stopChild(new Error(`Overture's process stopped (${code})`)); });
   c.on('error', (e) => { if (child === c) stopChild(e); });
@@ -224,13 +253,22 @@ function theChild(): ChildProcess {
  * survey goes on to Overpass: a query can't be stopped any other way that frees its memory.
  */
 export function fetchOvertureWater(box: GeoBox, timeoutMs = OVERTURE_TIMEOUT_MS): Promise<RawWater> {
+  return ask<RawWater>({ box }, timeoutMs);
+}
+
+/** The country and subdivision at a place (queryDivision), asked of the child. */
+export function fetchDivision(at: { lat: number; lon: number }, timeoutMs = 30_000): Promise<Division> {
+  return ask<Division>({ at }, timeoutMs);
+}
+
+function ask<T>(q: { box: GeoBox } | { at: { lat: number; lon: number } }, timeoutMs: number): Promise<T> {
   clearTimeout(idle);
   const c = theChild(), id = ++asked;
   let late: ReturnType<typeof setTimeout> | undefined;
-  return new Promise<RawWater>((ok, no) => {
+  return new Promise<T>((ok, no) => {
     late = setTimeout(() => stopChild(new Error(`timed out after ${Math.round(timeoutMs / 1000)} s`)), timeoutMs);
-    waiting.set(id, { ok, no });
-    c.send({ id, box });
+    waiting.set(id, { ok: ok as (w: never) => void, no });
+    c.send({ id, ...q });
   }).finally(() => {
     clearTimeout(late);
     if (!waiting.size && child) { idle = setTimeout(() => stopChild(new Error('idle')), IDLE_MS); idle.unref?.(); }

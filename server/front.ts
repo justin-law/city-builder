@@ -39,6 +39,8 @@ import { Energy } from './energy';
 import { carryOn, faults, slowTick, steady } from './faults';
 import { insane } from './sane';
 import { AHEAD, Cells } from './cells';
+import { fetchDivision, type Division } from './terrain/overture';
+import { regionById, regionOf } from '../src/world/regions';
 import { Moderation } from './moderation';
 import { seasonNow, serveGround } from './ground';
 import { overviewIndex, serveOverview, serveReal } from './overview';
@@ -214,7 +216,8 @@ export async function startFront(o: FrontOptions): Promise<Front> {
     async arrived(c, terrain) {
       const id = cellId(c), s = shards.get(cells.shardOf(c)!.id)!;
       await holding([s.id], async () => {
-        const r = await s.call<{ owners: [string, OwnerNote][]; report: Omit<Reconciled, 'owners'> }>('reconcile', { outlines: terrain.outlines, sea: terrain.sea, guessed: surveyFellBack(terrain.report) }, 120_000);
+        const r = await s.call<{ owners: [string, OwnerNote][]; report: Omit<Reconciled, 'owners'> }>('reconcile', { outlines: terrain.outlines, sea: terrain.sea, guessed: surveyFellBack(terrain.report), region: terrain.map.region }, 120_000);
+        if (terrain.map.region) registry.setMap(s.id, { ...registry.get(s.id)!.map, region: terrain.map.region });
         console.log(`The survey of ${id} came in: ${JSON.stringify(r.report)}`);
         for (const [who, note] of r.owners) {
           if (note.energy) energy.spend(who, -note.energy);
@@ -231,6 +234,21 @@ export async function startFront(o: FrontOptions): Promise<Front> {
     },
   });
   for (const e of registry.list()) if (e.pending && e.map.cell) setTimeout(() => cells.look(planeCell(e.map.cell!.row, e.map.cell!.col), false, 0), 0);
+  // Worlds built before architecture regions: each one's country looked up, one at a time, and kept with its map (world/regions.ts). One
+  // awake is told now; one asleep takes it as it wakes.
+  const lookUp = o.terrain?.division ?? (o.terrain?.fetch || process.env.OVERTURE === 'off' ? false : fetchDivision);
+  if (lookUp) void (async () => {
+    for (const e of registry.list()) {
+      if (!e.map.onGlobe || e.map.region) continue;
+      let d: Division = {};
+      try { d = await lookUp(e.map.origin); } catch (err) { console.warn(`${e.id}: no country for its region (${err instanceof Error ? err.message : String(err)}): going by latitude.`); }
+      const region = regionOf(d.country, d.division, e.map.origin);
+      registry.setMap(e.id, { ...e.map, region });
+      const s = shards.get(e.id);
+      if (s?.state === 'ready') await s.call('region', region).catch(() => {});
+      console.log(`${e.id}: region ${regionById(region.id)?.name} (${d.division ?? d.country ?? 'by latitude'})`);
+    }
+  })();
   // (surveys made without OpenStreetMap, which have no rivers: again, in their turn)
   setTimeout(() => { const ids = cells.healAll(); if (ids.length) console.log(`Surveying again, as they were made without OpenStreetMap: ${ids.join(', ')}`); }, 0);
   const raw2 = (ws: WebSocket, s: string) => { if (ws.readyState === ws.OPEN) ws.send(s); };

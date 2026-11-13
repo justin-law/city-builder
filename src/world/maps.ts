@@ -6,6 +6,7 @@ import { setHills } from './hills';
 import { fromLonLat, NYC_HALF, NYC_ORIGIN, NYC_SCALE, NYC_SEA_ENTRIES, nycPlaneSeaEntries, nycPlaneWater, nycSharedRoads, nycTrueSeaEntries, nycTrueWater, nycWater } from './nyc';
 import { DOWNTOWN, regionSharedRoads, RINGS, SHARED } from './plots';
 import { regionWater, setWaterSource, type WaterSource } from './water';
+import { isRegionInfo, type RegionInfo } from './regions';
 
 /**
  * The maps a world can be built on. A world is on one map for good: its save says which (see save.ts),
@@ -63,6 +64,8 @@ export interface MapRecord {
   water: string;
   shared: string;
   sea: string;
+  /** Its architecture region (regions.ts), looked up when the cell was surveyed; absent: worked out from where it is (worldRegion). */
+  region?: RegionInfo;
 }
 
 export const MAPS: Record<MapId, MapRecord> = {
@@ -75,7 +78,7 @@ export const MAPS: Record<MapId, MapRecord> = {
     // Downtown is Midtown: the corner of plots nearest Times Square (45th Street and Sixth Avenue).
     id: 'nyc', name: 'New York', origin: { ...NYC_ORIGIN }, onGlobe: true, scale: NYC_SCALE,
     half: NYC_HALF, downtown: { x: -1000, y: 5000 }, rings: { core: 700, inner: 6000 },
-    water: 'nyc', shared: 'nyc', sea: 'nyc',
+    water: 'nyc', shared: 'nyc', sea: 'nyc', region: { id: 2, country: 'US', division: 'US-NY', from: 'survey' },
   },
 };
 
@@ -93,7 +96,7 @@ export function isMapRecord(v: unknown): v is MapRecord {
     && finite(m.origin?.lat) && finite(m.origin?.lon) && Math.abs(m.origin.lat) <= 90 && Math.abs(m.origin.lon) <= 180
     && finite(m.scale) && m.scale > 0 && finite(m.half) && m.half > 0 && m.half <= MAX_HALF
     && finite(m.downtown?.x) && finite(m.downtown?.y) && finite(m.rings?.core) && finite(m.rings?.inner)
-    && known(WATER, m.water) && known(SHARED_ROADS, m.shared) && known(SEA, m.sea);
+    && known(WATER, m.water) && known(SHARED_ROADS, m.shared) && known(SEA, m.sea) && (m.region === undefined || isRegionInfo(m.region));
 }
 
 let current: MapRecord = MAPS.region;

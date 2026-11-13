@@ -34,7 +34,7 @@ export const climateOf = (k: number): Climate => { const p = POINTS[k] ?? POINTS
 /**
  * Which bare ground a place has, as a number the shader mixes by: 0 pale sand, 0.5 red iron-rich (Australia, the Namib), 1 dark red laterite
  * (Brazil, West Africa). Boxes of latitude and longitude for now.
- * TODO: read the region's id once the Regional looks plan gives places one (world/region.ts has none yet).
+ * With a country (world/regions.ts RegionInfo.country) where one paints the whole of it; otherwise the boxes.
  */
 const FLAVOURS: { lat: [number, number]; lon: [number, number]; flavour: number }[] = [
   { lat: [-39, -11], lon: [113, 154], flavour: 0.5 }, // Australia
@@ -43,7 +43,11 @@ const FLAVOURS: { lat: [number, number]; lon: [number, number]; flavour: number 
   { lat: [-25, 3], lon: [-60, -35], flavour: 1 }, // Brazil's plateau
   { lat: [4, 14], lon: [-17, 9], flavour: 1 }, // West Africa
 ];
-export function flavourAt(p: LatLon): number {
+export function flavourAt(p: LatLon, country?: string): number {
+  // (a country whose bare ground is one flavour all over, where its id is known: see world/regions.ts. Boxes for the rest, which fade in
+  // over their edges, where a country's own would show its border in the ground: the Earth's ground, drawn whole, keeps to them)
+  const known = country !== undefined ? COUNTRY_FLAVOUR[country] : undefined;
+  if (known !== undefined) return known;
   let out = 0;
   for (const f of FLAVOURS) {
     // (fading in over FLAVOUR_EDGE degrees inside each box, so no box has an edge you can see)
@@ -53,6 +57,8 @@ export function flavourAt(p: LatLon): number {
   return out;
 }
 const FLAVOUR_EDGE = 3;
+/** Countries whose bare ground is one flavour from coast to coast (an island continent, a desert state): Australia's red, New Zealand's not. */
+const COUNTRY_FLAVOUR: Record<string, number> = { AU: 0.5, NZ: 0 };
 
 /**
  * How much drier the grass looks in its brownest month (a dry season, a winter), as a share of the way from its climate to a desert: a gentle

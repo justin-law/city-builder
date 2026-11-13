@@ -26,6 +26,7 @@ import { SHADOW, shadowOf } from './render/shadows';
 import { setWoodsAt, Trees } from './render/trees';
 import { buildUrbanGround, UrbanGround } from './render/urban';
 import { onGroundEra } from './render/lotGround';
+import { forceRegion, REGIONS } from './world/regions';
 import { WaterMesh, FAR_MPP } from './render/water';
 import { coarseBusy, pumpCoarse, terrainStamps, terrainVersion, waterDepth } from './world/water';
 import { hillStamps, hillVersion, pressAll } from './world/hills';
@@ -988,6 +989,9 @@ let modelAt: { x: number; y: number } | null = null;
 /** Where a tutorial town loaded from a save is (the tutorial is gone, but a town saved from it is a city like any other). */
 let tutorialTown: { x: number; y: number } | null = null;
 
+// ?region=nordic: new buildings in another architecture region's styles, for a look (world/regions.ts; the server's own online).
+if (params.get('region') && !forceRegion(params.get('region'))) console.warn(`No region called ${params.get('region')}: ${REGIONS.map((r) => r.key).join(', ')}.`);
+
 /** Play on New York with all of Manhattan built street by street (?map=nyc) instead of The Region, where the mode allows (scenarios.ts, playsOnNewYork). */
 let onNewYork = params.get('map') === 'nyc';
 
@@ -1597,4 +1601,4 @@ if (sharedWorld) {
 }
 if (landing && globe) void globe.land();
 
-Object.assign(window, { game: { get lowRes() { return lowRes; }, get baseMap() { return baseMap; }, get overviews() { return overviews; }, get farRoads() { return farRoads; }, get realMap() { return realMap; }, get ground() { return ground; }, world, view, terrainChanged, tools, cars, buses, trucks, water, waterMesh, hillMesh, drawPlots, drawZones, rebuilt, roads, lots, worker, hud, signals, trees, demolitions, constructions, minimap, daylight, streetlights, life, freight, globe: () => globe, plane: () => plane, waterAt: waterDepth } });
+Object.assign(window, { game: { setRegion: forceRegion, get lowRes() { return lowRes; }, get baseMap() { return baseMap; }, get overviews() { return overviews; }, get farRoads() { return farRoads; }, get realMap() { return realMap; }, get ground() { return ground; }, world, view, terrainChanged, tools, cars, buses, trucks, water, waterMesh, hillMesh, drawPlots, drawZones, rebuilt, roads, lots, worker, hud, signals, trees, demolitions, constructions, minimap, daylight, streetlights, life, freight, globe: () => globe, plane: () => plane, waterAt: waterDepth } });

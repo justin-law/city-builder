@@ -1,5 +1,6 @@
 import type { Building } from '../buildings';
 import { AWNINGS, BRICK, COPING, CORNICE, FRONT_DOORS, HOUSE_COLORS, ISLAND, localSpace, OFFICE_NAMES, REAL_ROOFS, REAL_WALLS, stallRows, underground, waterTank } from '../layoutParts';
+import { styleKey } from '../regions';
 import { sizeOf } from '../sizes';
 
 // ---- main street: corner shops, shopfronts, walk-ups and small offices
@@ -234,8 +235,11 @@ export function storefrontLayout(b: Building, rnd: () => number): void {
 export function walkupLayout(b: Building, rnd: () => number): void {
   const z = sizeOf(b);
   const pick = <T,>(a: T[]) => a[(rnd() * a.length) | 0];
-  // A narrow one is now and then a triple-decker: three wooden flats, one over another.
-  if (z !== 'large' && b.w <= 16 && b.d >= 22 && rnd() < 0.4) { tripleDecker(b, rnd); return; }
+  // In the US Northeast's cores (see regions.ts): a narrow one is now and then a triple-decker, three wooden flats one over
+  // another; the brick ones have fire escapes on the street more often, and water tanks.
+  const style = styleKey(b);
+  if (style === 'tripleDecker') { tripleDecker(b, rnd); return; }
+  const northeast = style === 'brickWalkup';
   const n = Math.max(1, Math.round(b.w / 14)), fw = (b.w - 0.2) / n; // (wall to wall with the next lot: see world/packing.ts)
   // A small one is a narrow house of two or three floors; a large one runs deeper and rises five or six.
   const bd = z === 'large' ? Math.min(17, b.d - 12) : z === 'small' ? Math.min(12, Math.max(9, b.d - 8)) : Math.min(14, Math.max(9, b.d - 9)), vc = 3.5 + bd / 2;
@@ -246,9 +250,9 @@ export function walkupLayout(b: Building, rnd: () => number): void {
     b.blocks.push({ u, v: vc - bd / 2 - 0.3, w: fw + 0.2, d: 0.8, h: 1, y0: h - 0.7, color: pick(CORNICE), plain: true });
     if (form === 1) for (const du of fw > 9 ? [-fw / 4, fw / 4] : [0]) b.blocks.push({ u: u + du, v: vc - bd / 2 - 0.7, w: Math.min(3.4, fw * 0.3), d: 1.4, h: h - 3.2, y0: 3.2, color: '#e9e2d3', roof: 'flat' }); // bays
     // A fire escape on the street face of the taller ones (the bays leave it no room).
-    if ((form === 2 || (form === 0 && rnd() < 0.5)) && h > 6.4) b.blocks.push({ u: u + fw * 0.2, v: vc - bd / 2 - 0.45, w: Math.min(3, fw * 0.3), d: 0.9, h: h - 6.4, y0: 3.4, color: '#33363b', plain: true, fireEscape: true });
+    if ((form === 2 || (northeast && form === 0 && rnd() < 0.5)) && h > 6.4) b.blocks.push({ u: u + fw * 0.2, v: vc - bd / 2 - 0.45, w: Math.min(3, fw * 0.3), d: 0.9, h: h - 6.4, y0: 3.4, color: '#33363b', plain: true, fireEscape: true });
     b.blocks.push({ u: u - fw * 0.2, v: vc - bd / 2 - 1.1, w: 2, d: 2.2, h: 1, color: '#b9b2a4', plain: true }); // the stoop
-    if (rnd() < 0.55) waterTank(b, u - 1, vc + 1, h, 2.6); // a roof tank
+    if (rnd() < (northeast ? 0.55 : 0.4)) waterTank(b, u - 1, vc + 1, h, 2.6); // a roof tank
     homes += Math.max(2, Math.round((fw / 7) * floors * 0.7));
   }
   // On a deep lot the house runs back in a rear wing (more flats), leaving a yard behind.

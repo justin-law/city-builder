@@ -11,7 +11,7 @@ export interface WorkerStart { entry: ShardEntry; dataDir: string; people: Peopl
 export interface People { signedIn: string[]; banned: string[]; /** What those signed in are called now. */ names?: [id: string, name: string][]; /** Guests who have joined an account: guest id -> account id (their work is the account's: see mergeOwner.ts). */ merged?: [string, string][] }
 
 /** What the front asks of a world and gets an answer to (see shardWorker.ts). */
-export type Call = 'state' | 'act' | 'saveFile' | 'debug' | 'health' | 'prepare' | 'commit' | 'abort' | 'undoEdit' | 'reconcile' | 'census' | 'places' | 'heap' | 'merge';
+export type Call = 'state' | 'act' | 'saveFile' | 'debug' | 'health' | 'prepare' | 'commit' | 'abort' | 'undoEdit' | 'reconcile' | 'census' | 'places' | 'heap' | 'merge' | 'region';
 
 /** From the front to a shard's thread. A `conn` is the front's number for a player's socket. */
 export type ToWorker =
