@@ -39,8 +39,9 @@ import { Energy } from './energy';
 import { carryOn, faults, slowTick, steady } from './faults';
 import { insane } from './sane';
 import { AHEAD, Cells } from './cells';
-import { fetchDivision, type Division } from './terrain/overture';
-import { regionById, regionOf } from '../src/world/regions';
+import { fetchDivision } from './terrain/overture';
+import { lookUpRegion } from './terrain/regionLookup';
+import { regionById } from '../src/world/regions';
 import { Moderation } from './moderation';
 import { seasonNow, serveGround } from './ground';
 import { overviewIndex, serveOverview, serveReal } from './overview';
@@ -241,14 +242,12 @@ export async function startFront(o: FrontOptions): Promise<Front> {
   const lookUp = !o.lookUpRegions ? false : o.terrain?.division ?? (o.terrain?.fetch || process.env.OVERTURE === 'off' ? false : fetchDivision);
   if (lookUp) void (async () => {
     for (const e of registry.list()) {
-      if (!e.map.onGlobe || e.map.region) continue;
-      let d: Division = {};
-      try { d = await lookUp(e.map.origin); } catch (err) { console.warn(`${e.id}: no country for its region (${err instanceof Error ? err.message : String(err)}): going by latitude.`); }
-      const region = regionOf(d.country, d.division, e.map.origin);
+      if (!e.map.onGlobe || (e.map.region?.from === 'survey' && (e.map.region.edges || !e.map.cell))) continue;
+      const region = await lookUpRegion(e.map, lookUp, (w) => console.warn(`${e.id}: ${w}`));
       registry.setMap(e.id, { ...e.map, region });
       const s = shards.get(e.id);
       if (s?.state === 'ready') await s.call('region', region).catch(() => {});
-      console.log(`${e.id}: region ${regionById(region.id)?.name} (${d.division ?? d.country ?? 'by latitude'})`);
+      console.log(`${e.id}: region ${regionById(region.id)?.name} (${region.division ?? region.country ?? 'by latitude'}), across its edges ${(region.edges ?? []).map((id) => regionById(id)?.key).join(', ')}`);
     }
   })();
   // (surveys made without OpenStreetMap, which have no rivers: again, in their turn)

@@ -2,6 +2,7 @@ import type { V2 } from '../net/geometry';
 import type { Building, BuildingKind } from './buildings';
 import type { LatLon } from './geo';
 import { currentMap, MAPS } from './maps';
+import { cell, cellToPlane } from './plane';
 import { DOWNTOWN, RINGS } from './plots';
 
 /**
@@ -48,13 +49,16 @@ export interface RegionInfo {
   division?: string;
   /** Looked up when the cell was surveyed, worked out from latitude and longitude, or the default for a made-up map. */
   from: 'survey' | 'band' | 'default';
+  /** A cell of the plane: the regions just across its north, east, south and west edges, for blending at the borders (regionAt). */
+  edges?: number[];
 }
 
 /** Is this a RegionInfo this build can use? (One can come from a save file or a server.) */
 export const isRegionInfo = (v: unknown): v is RegionInfo => {
   const r = v as Partial<RegionInfo> | null;
   return !!r && typeof r === 'object' && typeof r.id === 'number' && Number.isInteger(r.id) && (r.from === 'survey' || r.from === 'band' || r.from === 'default')
-    && (r.country === undefined || typeof r.country === 'string') && (r.division === undefined || typeof r.division === 'string');
+    && (r.country === undefined || typeof r.country === 'string') && (r.division === undefined || typeof r.division === 'string')
+    && (r.edges === undefined || (Array.isArray(r.edges) && r.edges.length === 4 && r.edges.every((e) => Number.isInteger(e))));
 };
 
 /** Countries (ISO 3166-1 alpha-2) by region. A country not listed falls back to its latitude and longitude. */
@@ -224,14 +228,48 @@ export function localShare(p: V2): number {
 /** A number from a seed, 0 to 1, apart from the layout's own (so picking a style leaves every layout's draws as they were). */
 const unit = (seed: number, salt: number) => { let h = Math.imul((seed ^ salt) >>> 0, 2654435761); h ^= h >>> 15; h = Math.imul(h, 2246822519); h ^= h >>> 13; return (h >>> 0) / 4294967296; };
 
+/** How far into a cell the region across its border reaches (m), and how big the patches the two regions' buildings come in. */
+export const BLEND = 5000, PATCH = 900;
+
+/** Smooth value noise, 0 to 1, over the plane (so a patch carries on across a cell's border as the plane does). */
+function valueNoise(x: number, y: number): number {
+  const xi = Math.floor(x), yi = Math.floor(y), fx = x - xi, fy = y - yi, sx = fx * fx * (3 - 2 * fx), sy = fy * fy * (3 - 2 * fy);
+  const h = (i: number, j: number) => unit((Math.imul(i, 73856093) ^ Math.imul(j, 19349663)) >>> 0, 0x6a09e667);
+  const a = h(xi, yi), b = h(xi + 1, yi), c = h(xi, yi + 1), d = h(xi + 1, yi + 1);
+  return a + (b - a) * sx + (c - a) * sy + (a - b - c + d) * sx * sy;
+}
+
+/**
+ * The region a building at p (the map's metres) takes its local styles from: its cell's, or within BLEND of an edge whose neighbour is
+ * another region, sometimes the neighbour's, as likely as not at the border itself and less so further in, in patches (value noise)
+ * so the two read as overlapping, not a stripe. By the building's seed: the same on every reload and on every player's screen.
+ */
+export function regionAt(p: V2, seed: number, region: RegionInfo = worldRegion()): number {
+  const m = currentMap();
+  if (!region.edges || !m.cell || forced) return region.id;
+  const c = cell(m.cell.row, m.cell.col), half = m.half, at = cellToPlane(c, p);
+  const n = valueNoise(at.x / PATCH, at.y / PATCH);
+  const dist = [half - p.y, half - p.x, p.y + half, p.x + half];
+  let best = region.id, most = 0;
+  for (let i = 0; i < 4; i++) {
+    const across = region.edges[i];
+    if (across === region.id) continue;
+    // (half and half at the border on average, none BLEND in; the noise takes it from none to all in patches, so it doesn't read as a stripe)
+    const w = Math.max(0, 1 - dist[i] / BLEND) * Math.max(0, Math.min(1, 0.5 + (n - 0.5) * 1.6));
+    if (w > most) { most = w; best = across; }
+  }
+  return most > 0 && unit(seed, 0x3c6ef372) < most ? best : region.id;
+}
+
 /**
  * The style a new building of this kind takes (undefined: the kind has no styles yet): with the building's seed, by the weights of
- * the region's own styles (`local` of the time) and of the global ones, among those its lot suits.
+ * the region's own styles (`local` of the time; near a border, sometimes the neighbour's: regionAt) and of the global ones, among those
+ * its lot suits.
  */
 export function pickStyle(b: Building, kind: BuildingKind, seed: number, region: RegionInfo = worldRegion()): number | undefined {
   const all = STYLES.filter((s) => s.kind === kind && (!s.fits || s.fits(b)));
   if (!all.length) return undefined;
-  const key = regionById(region.id)?.key;
+  const key = regionById(regionAt({ x: b.ox + b.vx * b.d / 2, y: b.oy + b.vy * b.d / 2 }, seed, region))?.key;
   const own = key ? all.filter((s) => (s.regions[key] ?? 0) > 0) : [], global = all.filter((s) => (s.regions['*'] ?? 0) > 0);
   const lean = own.length && global.length ? localShare({ x: b.ox + b.vx * b.d / 2, y: b.oy + b.vy * b.d / 2 }) : own.length ? 1 : 0;
   const pool = unit(seed, 0x51ed270b) < lean ? own : global, weight = (s: StyleDef) => (pool === own ? s.regions[key!]! : s.regions['*']!);

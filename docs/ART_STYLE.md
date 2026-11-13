@@ -156,6 +156,11 @@ downtown leans global (30% local in the core, 70% past the inner ring). The styl
 append-only), and with its blocks, so a later change to the table never repaints a city. The Northeast pieces are its styles:
 brownstone terraces, brick walk-ups with fire escapes and more tanks, triple-deckers.
 
+Borders blend (`regionAt`): a cell's survey also looks up the regions just across its four edges (`RegionInfo.edges`,
+`server/terrain/regionLookup.ts`), and a building within 5 km of an edge with another region across it takes its local styles from
+that region as often as not at the border and less so further in, in patches (value noise over the plane, so they carry on across
+the border), by its seed. The global styles ignore borders. `scripts/plan-region-blend.mts` draws it.
+
 `?region=nordic` (or `game.setRegion('nordic')`) builds new buildings in another region, for a look, and on a map with no place on
 Earth paints the grass, yards and trees in its typical climate (`TYPICAL_CLIMATE`); `FORCE_REGION=nordic` does it on a server.
 

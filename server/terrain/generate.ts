@@ -12,6 +12,7 @@ import { clipRing, joinDirected, landFromCoast, linesNear, pointInRing, signedAr
 import { boxAround, ELEVATION_ZOOM, Elevation, gridSize, type GeoBox } from './elevation';
 import { naturalEarth, overpassQuery, parseOverpass, type LonLat, type RawWater, type RawWaterOutlines } from './osm';
 import { fetchDivision, fetchOvertureWater, type Division } from './overture';
+import { lookUpRegion } from './regionLookup';
 import { regionOf } from '../../src/world/regions';
 import { DOME, FLAT_BAND, groundHeight, hillTriangles, replayStamps, segmentDistance, STAMP_REACH, stampsFor } from './stamps';
 
@@ -121,11 +122,10 @@ export function generateTerrain(req: TerrainRequest, opts: TerrainOptions = {}):
  * worked out from its latitude and longitude. A terrain from the cache made before regions gets one now.
  */
 async function withRegion(t: GeneratedTerrain, opts: TerrainOptions): Promise<GeneratedTerrain> {
-  if (t.map.region) return t;
+  if (t.map.region?.from === 'survey' && (t.map.region.edges || !t.map.cell)) return t;
   const ask = opts.division ?? (opts.fetch || process.env.OVERTURE === 'off' ? false : fetchDivision);
-  let d: Division = {};
-  if (ask) try { d = await ask(t.map.origin); } catch (e) { t.report.warnings.push(`No country for its region (${e instanceof Error ? e.message : String(e)}): going by latitude.`); }
-  return { ...t, map: { ...t.map, region: regionOf(d.country, d.division, t.map.origin) } };
+  const region = await lookUpRegion(t.map, ask, (w) => t.report.warnings.push(w));
+  return { ...t, map: { ...t.map, region } };
 }
 
 /** The ground added to a cell's terrain, and kept with it in the cache (made again when its version is old). */
@@ -522,7 +522,7 @@ export function coarseTerrain(on: PlaneCell, cacheDir: string): { map: MapRecord
   const frame: Frame = { origin, half, mapHalf: half, scale: 1, cell: { row: on.row, col: on.col }, to: (p) => toCell(on, p), from: (p) => fromCell(on, p) };
   const key = `plane_${terrainKey({ row: on.row, col: on.col }, 1)}`;
   // (its region by latitude until the survey looks its country up: the map is the same one, only better known, when that arrives)
-  const map: MapRecord = { id: cellId(on), name: cellId(on), origin, onGlobe: true, scale: 1, half, cell: frame.cell, downtown: { x: 0, y: 0 }, rings: { core: 700, inner: Math.min(6000, half * 0.4) }, water: `terrain:${key}`, shared: 'none', sea: 'none', region: regionOf(undefined, undefined, origin) };
+  const map: MapRecord = { id: cellId(on), name: cellId(on), origin, onGlobe: true, scale: 1, half, cell: frame.cell, downtown: { x: 0, y: 0 }, rings: { core: 700, inner: Math.min(6000, half * 0.4) }, water: `terrain:${key}`, shared: 'none', sea: 'none', region: { ...regionOf(undefined, undefined, origin), edges: [{ x: 0, y: 1 }, { x: 1, y: 0 }, { x: 0, y: -1 }, { x: -1, y: 0 }].map((p) => regionOf(undefined, undefined, fromCell(on, { x: p.x * (half + 3000), y: p.y * (half + 3000) })).id) } };
   const cached = new TerrainCache(cacheDir).read('ne/ne_10m_land.geojson');
   if (cached) {
     try {
