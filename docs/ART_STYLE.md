@@ -102,7 +102,24 @@ and are what make a downtown street continuous:
 - **Walk-up apartments**: three to six floors of brick, plain with a stoop,
   or with bays, or with fire escapes; wide ones are two or three in a row.
 
-The ground between city buildings is paved, not grass (`src/render/urban.ts`).
+### The ground
+
+City lots (homes and shops built to the street: apartments, walk-ups, rowhouses, towers, shop rows, storefronts, small offices, and the
+tall services) draw their own ground from their layout (`src/render/lotGround.ts`), so nothing about it is saved or sent online:
+
+- **Frontage**: from the sidewalk to the building line in the sidewalk's colour, so the street's paving runs up to the walls.
+- **Forecourt**: concrete in front of a building set further back; a **plaza** of brick paving only in front of a tower.
+- **Garden** behind homes: the ground itself, so lawn and bare earth are always the climate's colour, inside low brick walls (walk-ups,
+  terraces) or hedges (apartment blocks), with a planted bed and now and then a tree.
+- **Service yard** behind shops and offices: concrete, or gravel where the climate is dry (`setDryness`, from the place's Köppen class).
+- **Parking**: the layout's own paving, as before.
+
+The materials are one table (`GROUND_MATERIALS`) for regions to recolour. Neutral greys take the look's paving colours like the sidewalks;
+brick, gravel and beds keep their own (`unpaved` in `toon.ts`). Walls, beds and trees are only drawn up close.
+
+Inside a block (`src/render/urban.ts`), ground that two or more lots reach (40 m behind each, 8 m to its sides) takes the kind they ask
+for: gardens where a third or more of them are homes, a plaza among towers, a service yard otherwise. The yards are drawn squared to the
+lots they lie behind, not as 8 m cells. Houses are as they were: fenced gardens and a street tree out front.
 
 ## Time of day
 

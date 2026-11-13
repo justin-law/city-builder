@@ -4,6 +4,7 @@ import { EARTH_RADIUS } from '../world/geo';
 import { cellAt, cellId, cellsOver, ROUND, sameWindow, type PlaneWindow } from '../world/plane';
 import { loadGroundWorld, setWorldSeason, whenSeasons } from './groundWorld';
 import { GRASS_UNIFORMS } from './toon';
+import { setDryness } from './lotGround';
 
 /**
  * The ground's colour from where it is on Earth (docs/LAND_COLOUR.md). The colour itself is the whole Earth's ground at every zoom, from the street to the
@@ -102,6 +103,7 @@ export class Ground {
     const count = new Map<number, number>();
     for (const k of koppen) if (k) count.set(k, (count.get(k) ?? 0) + 1);
     const top = [...count].sort((a, b) => b[1] - a[1])[0]?.[0];
+    if (koppen.length) setDryness(climateOf(top ?? 0).dryness); // (the lots' yards: gravel in a dry place)
     const to = top && !this.worldIn ? grassColour(climateOf(top)) : DEFAULT_TINT;
     GRASS_UNIFORMS.uBase.value.set(to[0], to[1], to[2]);
     this.changed();

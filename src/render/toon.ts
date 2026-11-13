@@ -60,6 +60,15 @@ export function glowing(color: string | THREE.Color, j: number): [number, number
   return [4 + 2 * (Math.max(0, Math.min(15, Math.floor(j)))) + Math.min(c.r, 1) * 0.999, c.g, c.b];
 }
 
+/**
+ * Flat ground that keeps its own colour where the paving would take it (gravel, brick paving, planted beds: see render/lotGround.ts): the
+ * green channel raised by 2. The toon shader takes it off again and leaves the face out of the paving's recolouring.
+ */
+export function unpaved(color: string | THREE.Color): [number, number, number] {
+  const c = typeof color === 'string' ? new THREE.Color(color) : color;
+  return [c.r, c.g + 2, c.b];
+}
+
 /** GLSL: the tone for a face with world normal n (walls and slopes grade from shade to sun as they turn to the light). */
 export const TONE_GLSL = /* glsl */ `
   ${MUTE_GLSL}
@@ -88,6 +97,10 @@ const vertex = /* glsl */ `
     #ifdef USE_COLOR
       c = color;
       if (c.r > 3.5) { float x = c.r - 4.0; glow = floor(x / 2.0); c.r = x - 2.0 * glow; }
+      bool keep = c.g > 1.5; // (unpaved(): ground in its own colour)
+      if (keep) c.g -= 2.0;
+    #else
+      bool keep = false;
     #endif
     #ifdef USE_INSTANCING_COLOR
       // Vertex colours above 1 mark parts that keep their own colour (tree trunks) instead of taking the instance's.
@@ -103,7 +116,7 @@ const vertex = /* glsl */ `
     vec4 wp = modelMatrix * p;
     #ifdef PAVING
       // Flat surfaces in neutral colours are paving: asphalt and concrete take the look's colours.
-      if (n.y > 0.9 && wp.y < uPaveMaxY) {
+      if (n.y > 0.9 && wp.y < uPaveMaxY && !keep) {
         float hi = max(c.r, max(c.g, c.b)), lo = min(c.r, min(c.g, c.b));
         float neutral = 1.0 - smoothstep(0.42, 0.55, (hi - lo) / max(hi, 1e-4));
         float lum = dot(c, vec3(0.2126, 0.7152, 0.0722));

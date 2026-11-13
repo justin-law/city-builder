@@ -25,6 +25,7 @@ import { holeMaterial, LOOK, toonMaterial } from './render/toon';
 import { SHADOW, shadowOf } from './render/shadows';
 import { setWoodsAt, Trees } from './render/trees';
 import { buildUrbanGround, UrbanGround } from './render/urban';
+import { onGroundEra } from './render/lotGround';
 import { WaterMesh, FAR_MPP } from './render/water';
 import { coarseBusy, pumpCoarse, terrainStamps, terrainVersion, waterDepth } from './world/water';
 import { hillStamps, hillVersion, pressAll } from './world/hills';
@@ -391,6 +392,13 @@ window.addEventListener('keydown', (e: KeyboardEvent) => {
   view.invalidate();
   hud.onMessage(`Homes and shops: ${t.name}.`);
 });
+// The ground's materials changed (a dry place's yards are gravel: see render/lotGround.ts): the lots and the block interiors again.
+onGroundEra(() => {
+  rebuilt.lots = lots.update(buildingParts(world.buildings.values(), constructions.building));
+  urban.geometry.dispose();
+  urban.geometry = buildUrbanGround(urbanGround);
+  view.invalidate();
+});
 // Ground shadows: twins of the meshes that stand up from the ground (see shadows.ts).
 shadows.add(roadShadows, lotShadows, trees.shadows, ...fleets.map((f) => f.shadow));
 view.scene.add(shadows);
@@ -619,7 +627,7 @@ let streamOnly = false, afterStream: (() => void)[] = [];
 const streamSteps = (): (() => void)[] => [
   // (the paving a few milliseconds a frame, then drawn once)
   function paveSome() { urbanCells = urbanGround.update(world.buildings.values(), 6); if (!urbanGround.done) afterStream.unshift(paveSome); },
-  () => { if (urbanAt !== urbanGround.version) { urbanAt = urbanGround.version; urban.geometry.dispose(); urban.geometry = buildUrbanGround(urbanCells); } },
+  () => { if (urbanAt !== urbanGround.version) { urbanAt = urbanGround.version; urban.geometry.dispose(); urban.geometry = buildUrbanGround(urbanGround); } },
   () => { trees.update(world.net, world.buildings, `${buildingsKey()}:${urbanGround.version}`, urbanCells, bareGround()); },
   () => { murk.update(world.buildings.values()); },
   () => { freight.update(world.buildings.values(), world.routes); },
@@ -765,7 +773,7 @@ world.onChange = () => {
   if (urbanAt !== urbanGround.version) {
     urbanAt = urbanGround.version;
     urban.geometry.dispose();
-    urban.geometry = buildUrbanGround(cells);
+    urban.geometry = buildUrbanGround(urbanGround);
   }
   seenTerrain = terrainVersion;
   seenHills = hillVersion;
@@ -912,7 +920,7 @@ function pave(): void {
   if (!urbanGround.done) { settling.unshift(pave); return; }
   urbanAt = urbanGround.version;
   urban.geometry.dispose();
-  urban.geometry = buildUrbanGround(urbanCells);
+  urban.geometry = buildUrbanGround(urbanGround);
   home(urban);
 }
 

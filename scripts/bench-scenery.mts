@@ -46,7 +46,7 @@ function round(): Record<string, number> {
   r.buildingParts = time(() => lots.update(buildingParts(w.buildings.values())));
   let cells = new Set<number>();
   r.urbanCells = time(() => { cells = urban.update(w.buildings.values()); });
-  r.urbanGround = time(() => buildUrbanGround(cells));
+  r.urbanGround = time(() => buildUrbanGround(urban));
   r.trees = time(() => trees.update(w.net, w.buildings, `${w.buildings.size}:${urban.version}`, cells, []));
   r.transit = time(() => buildTransit(w.routes, w.net));
   r.streetlights = time(() => lights.update(snap));

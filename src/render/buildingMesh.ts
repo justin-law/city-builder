@@ -9,6 +9,7 @@ import { footprint } from '../world/wedge';
 import { MeshBuilder, joinChunks, type Chunk } from './meshBuilder';
 import { sizeOf } from '../world/sizes';
 import { CAR_STYLES, parkedCarTris, type VTri } from './vehicle';
+import { drawLotGround, groundEra } from './lotGround';
 
 const LOT = '#555a66', LINE = '#f2efe6';
 
@@ -21,7 +22,8 @@ let cachedTheme = '';
 export function buildingParts(buildings: Iterable<Building>, skip?: ReadonlySet<number>): Map<number, ChunkPart> {
   const per = new Map<number, { sig: number; list: Building[] }>();
   const used = new Set<number>();
-  if (cachedTheme !== theme().id) { cache.clear(); cachedAt.clear(); cachedTheme = theme().id; }
+  const look = `${theme().id}:${groundEra()}`; // (the architecture theme, and the ground's materials: see lotGround.ts)
+  if (cachedTheme !== look) { cache.clear(); cachedAt.clear(); cachedTheme = look; }
   for (const b of buildings) {
     if (skip?.has(b.id)) { used.add(b.id); continue; }
     const k = chunkOf(b.ox + b.vx * b.d / 2, b.oy + b.vy * b.d / 2);
@@ -57,29 +59,19 @@ export function buildingChunk(b: Building): Chunk {
   return ch && cachedAt.get(b.id) === spot(b) ? ch : buildOne(b);
 }
 
-const PLAZA = '#d4ccbb', PLAZA_EDGE = '#a9a091', PLAZA_TILE = '#c4bba9', PLANTER = '#8f8577', BENCH = '#6b4a2e';
+const PLAZA_EDGE = '#a9a091', PLANTER = '#8f8577', BENCH = '#6b4a2e';
 const URBAN = new Set(['tower', 'apartments', 'shops']);
-/** Lots that stand on downtown paving: the city kinds, and the tall services (built for downtown: no lawn round them). */
+/** Lots with downtown street furniture: the city kinds, and the tall services (built for downtown). */
 const onPlaza = (b: Building) => URBAN.has(b.kind) || sizeOf(b) === 'tall';
 
 /** Seeded per-building randomness (stable, so cached meshes don't change). */
 const rng = (seed: number) => { let s = seed >>> 0; return () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296); };
 
 /**
- * Downtown ground: a paved plaza under the whole lot, spilling 7 m past its sides
- * and back so neighbouring plazas merge into continuous city blocks, down to the
- * kerb at the front. Granite edging, a few paving squares, planters with street
- * trees and the odd bench.
+ * Downtown street furniture (the ground itself is the lot's: see lotGround.ts): granite edging round the buildings, planters with street
+ * trees along the frontage, and on a tower's plaza a couple more and the odd bench.
  */
 function plaza(m: MeshBuilder, b: Building): void {
-  const M = 7;
-  const c = localPoint(b, 0, (b.d + M - 2.2) / 2 - 1.1);
-  m.box(c.x, c.y, b.w + 2 * M, b.d + M + 2.2, 0, 0.03, b.ux, b.uy, PLAZA);
-  const r = rng(b.id * 2654435761);
-  for (let k = 0; k < 6; k++) { // paving squares
-    const p = localPoint(b, (r() - 0.5) * (b.w - 6), 3 + r() * (b.d - 6));
-    m.box(p.x, p.y, 3 + r() * 3, 3 + r() * 3, 0, 0.035, b.ux, b.uy, PLAZA_TILE);
-  }
   // Granite base around each ground-level building block.
   for (const k of b.blocks) {
     if ((k.y0 ?? 0) > 0 || k.h < 3) continue;
@@ -114,6 +106,7 @@ function plaza(m: MeshBuilder, b: Building): void {
 function buildOne(original: Building): Chunk {
   const b = themed(original);
   const m = new MeshBuilder();
+  drawLotGround(m, b, true, YARD_GREENS);
   if (onPlaza(b)) plaza(m, b);
   {
     // Paved areas
@@ -191,7 +184,7 @@ const TALL = 12;
  * No windows, roof clutter, plazas' furniture, yard trees, stall lines or parked cars: a few triangles a block.
  */
 function plainOne(m: MeshBuilder, b: Building, level: number): void {
-  if (onPlaza(b)) { const c = localPoint(b, 0, (b.d + 4.8) / 2 - 1.1); m.box(c.x, c.y, b.w + 14, b.d + 9.2, 0, 0.03, b.ux, b.uy, PLAZA); }
+  drawLotGround(m, b, false, YARD_GREENS);
   for (const p of b.paved) { const c = localPoint(b, p.u, p.v); m.box(c.x, c.y, p.w, p.d, 0, 0.04, b.ux, b.uy, p.color ?? LOT); }
   for (const [i, k] of b.blocks.entries()) {
     if (k.h < 0.05 || (k.plain && k.w === 1.9 && k.d === 4.4 && k.h === 1.4)) continue; // (roof colour markers, parked cars)

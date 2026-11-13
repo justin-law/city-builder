@@ -1,30 +1,29 @@
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import { ChunkLayer } from '../src/render/chunks';
-import { UrbanGround, URBAN_CELL } from '../src/render/urban';
-import { isCityBlock, isCityInfill, type Building } from '../src/world/buildings';
+import { interiorVote, reachOf, UrbanGround, URBAN_CELL } from '../src/render/urban';
+import { isCityBlock, type Building } from '../src/world/buildings';
 import { buildRegion } from '../src/world/region';
 import { waterDepth } from '../src/world/water';
 import { World } from '../src/world/world';
 
-/** The paving worked out from scratch, as it was before it was kept up to date edit by edit. */
+/** The block interiors worked out from scratch, as they would be before they were kept up to date edit by edit. */
 function pavedFromScratch(buildings: Iterable<Building>): Set<number> {
   const key = (i: number, j: number) => (i + 4096) * 8192 + (j + 4096);
-  const r = Math.ceil(66 / URBAN_CELL), count = new Map<number, number>(), big = new Map<number, number>(), list = [...buildings];
+  const count = new Map<number, number>(), gardens = new Map<number, number>(), towers = new Map<number, number>(), own = new Set<number>(), list = [...buildings];
   for (const b of list) {
-    const small = isCityInfill(b.kind);
-    if (!isCityBlock(b.kind) && !small) continue;
-    const ci = Math.floor((b.ox + b.vx * b.d / 2) / URBAN_CELL), cj = Math.floor((b.oy + b.vy * b.d / 2) / URBAN_CELL);
-    for (let dj = -r; dj <= r; dj++) for (let di = -r; di <= r; di++) {
-      if (di * di + dj * dj > r * r) continue;
-      const k = key(ci + di, cj + dj);
-      count.set(k, (count.get(k) ?? 0) + (small ? 0.5 : 1));
-      if (!small) big.set(k, (big.get(k) ?? 0) + 1);
+    const vote = interiorVote(b);
+    if (!vote) continue;
+    for (const k of reachOf(b)) {
+      count.set(k, (count.get(k) ?? 0) + 1);
+      if (vote === 'garden') gardens.set(k, (gardens.get(k) ?? 0) + 1);
+      if (b.kind === 'tower') towers.set(k, (towers.get(k) ?? 0) + 1);
     }
+    if (vote === 'garden') for (const k of reachOf(b, [], 0, 0)) own.add(k);
   }
   const out = new Set<number>();
   for (const [k, n] of count) {
-    if (n < 3 || !big.has(k)) continue;
+    if (n < 2 || own.has(k)) continue;
     const i = Math.floor(k / 8192) - 4096, j = (k % 8192) - 4096;
     if (waterDepth((i + 0.5) * URBAN_CELL, (j + 0.5) * URBAN_CELL) > -4) continue;
     out.add(k);
@@ -40,7 +39,7 @@ function pavedFromScratch(buildings: Iterable<Building>): Set<number> {
 const same = (a: Set<number>, b: Set<number>) => a.size === b.size && [...a].every((k) => b.has(k));
 
 describe('scenery kept up to date edit by edit', () => {
-  it('the paving, kept up to date, is what working it out afresh gives', () => {
+  it('the block interiors, kept up to date, are what working them out afresh gives', () => {
     const w = new World();
     buildRegion(w);
     const g = new UrbanGround();
