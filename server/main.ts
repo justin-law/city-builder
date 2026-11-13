@@ -6,7 +6,7 @@
 import { faults } from './faults';
 import { startFront } from './front';
 
-const front = await startFront({ port: Number(process.env.PORT ?? 8787), dataDir: process.env.DATA_DIR ?? 'data' }).catch((e: unknown) => {
+const front = await startFront({ port: Number(process.env.PORT ?? 8787), dataDir: process.env.DATA_DIR ?? 'data', lookUpRegions: true }).catch((e: unknown) => {
   console.error('The server could not start.', e);
   process.exit(1);
 });

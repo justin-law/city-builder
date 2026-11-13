@@ -105,6 +105,8 @@ export interface FrontOptions {
   idleMs?: number;
   /** Start every city now, not when someone first joins (for tests). */
   awake?: boolean;
+  /** Look up the countries of worlds built before architecture regions, at startup (the real server: tests leave it off, as it goes to S3). */
+  lookUpRegions?: boolean;
   /** How a cell's survey gets its data (tests stand in for the network). */
   terrain?: TerrainOptions;
   /** The most surveyed cells to keep, in bytes (50 MB). */
@@ -236,7 +238,7 @@ export async function startFront(o: FrontOptions): Promise<Front> {
   for (const e of registry.list()) if (e.pending && e.map.cell) setTimeout(() => cells.look(planeCell(e.map.cell!.row, e.map.cell!.col), false, 0), 0);
   // Worlds built before architecture regions: each one's country looked up, one at a time, and kept with its map (world/regions.ts). One
   // awake is told now; one asleep takes it as it wakes.
-  const lookUp = o.terrain?.division ?? (o.terrain?.fetch || process.env.OVERTURE === 'off' ? false : fetchDivision);
+  const lookUp = !o.lookUpRegions ? false : o.terrain?.division ?? (o.terrain?.fetch || process.env.OVERTURE === 'off' ? false : fetchDivision);
   if (lookUp) void (async () => {
     for (const e of registry.list()) {
       if (!e.map.onGlobe || e.map.region) continue;
