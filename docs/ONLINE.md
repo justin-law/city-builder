@@ -90,7 +90,7 @@ thread each because the map, the water and the terraforming are module globals.
   oldest first, down to the newest of each folder, and new cities and photos are refused. City Hall and `/health` show the figure. Backups are compressed
   to about a tenth, and capped at 2 start, 3 daily and 3 manual per city. Nothing touches worlds, accounts, logs or `DATA_DIR/region.json`, the rollback copy.
 - **Memory** (Railway's 1 GB was used up twice in an hour on 5 November 2026, and the host killed the server without a word in the log):
-  each city's thread may hold `CITY_HEAP_MB` (640) of heap, and one past it is stopped and started again from its last save, with a
+  each city's thread may hold `CITY_HEAP_MB` (1536) of heap, and one past it is stopped and started again from its last save, with a
   line in the log. Over 80% of the container's limit (or `MEMORY_MB`), cities with nobody in them go to sleep early, one at a time.
   The front's heap is capped at 256 MB in the Dockerfile. Once a minute the log gets a `Health:` line (memory, browsers, each city's
   tick, heap, vehicles and buildings), and slow ticks (over 1 s), messages over 2 MB and the reason the server stopped are logged too.

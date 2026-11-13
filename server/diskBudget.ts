@@ -10,6 +10,12 @@ import { compressBackups } from './backups';
 
 export const diskLimit = (): number => Number(process.env.DISK_LIMIT_MB ?? 480) * 1e6;
 export const softLimit = (): number => diskLimit() * 0.9;
+/**
+ * Free space kept on the disk itself (DISK_RESERVE_MB, 80), whatever DATA_DIR's files add up to: room for a big world's save and its
+ * copy as it is written. The files can't say it alone: on 2026-11-13 the 500 MB volume ran out with them at about 405 MB (each small
+ * file takes a whole block, and the disk keeps some for itself), and New York's saves failed, then its start backup and the city with it.
+ */
+export const diskReserve = (): number => Number(process.env.DISK_RESERVE_MB ?? 80) * 1e6;
 
 /** Bytes under a folder. (A file with two names counts once.) */
 export function usedBytes(dir: string): number {
@@ -48,11 +54,15 @@ function backupFolders(data: string): string[] {
 
 export interface Room { used: number; limit: number; freed: number; fits: boolean }
 
-/** Make sure `need` more bytes fit under the limit: compressing old backups, then giving things up as the note above says. */
-export function makeRoom(data: string, need = 0, limit = softLimit()): Room {
+/**
+ * Make sure `need` more bytes fit under the limit, with the disk's reserve still free after them: compressing old backups, then
+ * giving things up as the note above says. `free`: the disk's free space (for tests).
+ */
+export function makeRoom(data: string, need = 0, limit = softLimit(), free = (): number => freeBytes(data)): Room {
   const before = usedBytes(data);
   let used = before;
-  const fits = () => used + need <= limit;
+  const roomy = () => { try { return free() - need >= diskReserve(); } catch { return true; } }; // (a disk that can't say: by the files alone)
+  const fits = () => used + need <= limit && roomy();
   if (!fits()) { for (const d of backupFolders(data)) compressBackups(d); used = usedBytes(data); }
   if (!fits()) { clearFoundingCache(data); used = usedBytes(data); }
   if (!fits()) {

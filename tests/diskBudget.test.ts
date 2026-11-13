@@ -15,6 +15,23 @@ const world = (mb: number) => JSON.stringify({ save: { pad: 'road '.repeat(Math.
 const putBackup = (dir: string, name: string, mb: number, file = 'region.json') => { const p = path.join(dir, name); fs.mkdirSync(p, { recursive: true }); fs.writeFileSync(path.join(p, file), world(mb)); };
 
 describe('backups', () => {
+  it('that can\'t be written (the disk full) leave nothing behind, and tryTake carries on', () => {
+    const d = temp(), b = new Backups(d);
+    fs.writeFileSync(path.join(d, 'region.json'), world(1));
+    const write = fs.writeFileSync, err = console.error;
+    console.error = () => {};
+    fs.writeFileSync = ((p: fs.PathOrFileDescriptor, ...rest: never[]) => {
+      if (String(p).endsWith('.tmp')) { write(p, 'half'); throw Object.assign(new Error('ENOSPC: no space left on device, write'), { code: 'ENOSPC' }); }
+      return (write as (...a: unknown[]) => void)(p, ...rest);
+    }) as typeof fs.writeFileSync;
+    try {
+      expect(() => b.take('start')).toThrow(/ENOSPC/);
+      expect(b.tryTake('start')).toBeNull();
+    } finally { fs.writeFileSync = write; console.error = err; }
+    expect(fs.readdirSync(path.join(d, 'backups'))).toEqual([]);
+    expect(b.tryTake('start')).not.toBeNull();
+  });
+
   it('are compressed, and restore as they were', () => {
     const d = temp(), b = new Backups(d), text = world(2);
     fs.writeFileSync(path.join(d, 'region.json'), text);
@@ -99,6 +116,18 @@ describe('the disk budget', () => {
     expect(fs.readdirSync(path.join(city, 'backups'))).toEqual(['2026-01-04_daily', '2026-01-05_daily']);
     expect(fs.existsSync(path.join(city, 'region.json'))).toBe(true);
     expect(r.fits).toBe(true);
+  });
+
+  it('keeps the disk\'s own reserve free, however little the files add up to (the volume full at 405 MB, 2026-11-13)', () => {
+    const d = temp(), random = () => Buffer.from(Array.from({ length: 1_000_000 }, () => Math.floor(Math.random() * 256)));
+    for (const k of [1, 2, 3, 4]) { const p = path.join(d, `backups/2026-01-0${k}_daily`); fs.mkdirSync(p, { recursive: true }); fs.writeFileSync(path.join(p, 'region.json.gz'), random()); }
+    // (a disk 84 MB big: 80 MB free with the four backups on it, and 2 MB more wanted, so two of them must go)
+    const disk = 84e6, free = () => disk - usedBytes(d);
+    expect(makeRoom(d, 0, 1e9, () => 1e9).fits).toBe(true);
+    expect(fs.readdirSync(path.join(d, 'backups')).length).toBe(4);
+    const r = makeRoom(d, 2e6, 1e9, free);
+    expect(r.fits).toBe(true);
+    expect(fs.readdirSync(path.join(d, 'backups'))).toEqual(['2026-01-03_daily', '2026-01-04_daily']);
   });
 
   it('says so when even that isn\'t enough, and deletes no world', () => {

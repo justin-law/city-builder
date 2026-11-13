@@ -180,9 +180,11 @@ export function createWorldHost(o: HostOptions) {
   type Saved = { save: SaveData; players: [string, string][]; seen?: [string, number][]; places?: SavedPlaceMemory; /** real time it was written (older saves: none) */ savedAt?: number };
   function readSaved(): Saved | null {
     if (!fs.existsSync(FILE)) return null;
-    backups.take('start'); // before anything is changed or written: a bad deploy can always be rolled back
+    // Before anything is changed or written: a bad deploy can always be rolled back. (But a disk gone full is no reason not to load
+    // the city: on 2026-11-13 New York stayed down all evening because its start backup couldn't be written.)
+    backups.tryTake('start');
     // (a city may sleep through any timer: one a day counts from when it wakes)
-    if (!backups.list().some((b) => b.kind === 'daily' && Date.now() - b.at < 24 * 3600 * 1000)) backups.take('daily');
+    if (!backups.list().some((b) => b.kind === 'daily' && Date.now() - b.at < 24 * 3600 * 1000)) backups.tryTake('daily');
     try {
       return JSON.parse(fs.readFileSync(FILE, 'utf8')) as Saved;
     } catch (e) {
@@ -296,7 +298,9 @@ export function createWorldHost(o: HostOptions) {
     if (frozen) return;
     fs.mkdirSync(DATA, { recursive: true });
     const tmp = FILE + '.tmp';
-    fs.writeFileSync(tmp, JSON.stringify({ save: toSave(world, 'region', sim.gameTime, sim.lineDays()), players: [...names], seen: [...seen], savedAt: Date.now(), ...(placesMemory ? { places: packMemory(placesMemory) } : {}) }));
+    const text = JSON.stringify({ save: toSave(world, 'region', sim.gameTime, sim.lineDays()), players: [...names], seen: [...seen], savedAt: Date.now(), ...(placesMemory ? { places: packMemory(placesMemory) } : {}) });
+    // (a write the disk had no room for leaves no half file behind, taking up the room the next save needs)
+    try { fs.writeFileSync(tmp, text); } catch (e) { fs.rmSync(tmp, { force: true }); throw e; }
     fs.renameSync(tmp, FILE);
     savedAt = Date.now();
     refreshOverview();

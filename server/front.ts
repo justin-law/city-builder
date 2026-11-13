@@ -149,7 +149,7 @@ export async function startFront(o: FrontOptions): Promise<Front> {
   /** What the worlds last said about their towns. */
   const places = new Places(DATA);
   const lookedAt = new Map<string, number>();
-  backups.take('start');
+  backups.tryTake('start'); // (a full disk is no reason not to start: see Backups.tryTake)
   /** How full the disk is, as last measured; over the soft limit, no new cities or photos. */
   const disk = { used: 0, over: false };
   const measureDisk = () => {
@@ -455,7 +455,7 @@ export async function startFront(o: FrontOptions): Promise<Front> {
     // (each made safe: one that throws, with the disk full say, would end the server from inside its timer)
     setInterval(steady('Forgetting old guests', () => accounts.forgetGuests()), 6 * 3600_000),
     setInterval(steady('Measuring the disk', measureDisk), 10 * 60_000),
-    setInterval(steady('The daily backup of the accounts', () => backups.take('daily')), 24 * 3600 * 1000),
+    setInterval(steady('The daily backup of the accounts', () => backups.tryTake('daily')), 24 * 3600 * 1000),
     // (not while a city is loading: nothing may reach a browser before the city's own first messages)
     setInterval(() => { for (const c of conns.values()) if (c.shard.state === 'ready') sendEnergy(c); for (const l of lines) sendEnergy(l); }, 1000),
     // A quiet connection (a tab in the background) is kept open with a ping, or the host's proxy would drop it.

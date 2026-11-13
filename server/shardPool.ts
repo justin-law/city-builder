@@ -41,7 +41,9 @@ const STABLE_MS = 10 * 60_000;
  * from its last save, like any city that crashes, and says so in the log: without a limit, one city growing would take
  * the whole server down with it when the host runs out of memory, and say nothing at all.
  */
-export const CITY_HEAP_MB = Number(process.env.CITY_HEAP_MB) || 640;
+// (1536: at 640, New York, at 10k buildings and 94k vehicles, ran past it on waking on 2026-11-13 from ~250 MB in a few seconds;
+// the container has 8 GB, and the memory guard in front.ts puts empty cities to sleep long before the cities together reach it)
+export const CITY_HEAP_MB = Number(process.env.CITY_HEAP_MB) || 1536;
 
 export class Shard {
   state: ShardState = 'asleep';
@@ -122,7 +124,7 @@ export class Shard {
   }
 
   private onExit(code: number): void {
-    for (const c of this.calls.values()) { clearTimeout(c.timer); c.reject(new Error(`City ${this.id} has stopped.`)); }
+    for (const c of this.calls.values()) { clearTimeout(c.timer); c.reject(new Error(`${this.entry.name} stopped before it could answer.`)); }
     this.calls.clear();
     if (this.state === 'stopped' || this.state === 'sleeping' || this.state === 'asleep') return;
     const cameUp = this.readyAt > 0, upFor = cameUp ? Date.now() - this.readyAt : 0;
@@ -146,7 +148,7 @@ export class Shard {
   }
 
   private ask<T>(what: Call, arg: unknown, ms: number): Promise<T> {
-    if (this.state !== 'loading' && this.state !== 'ready') return Promise.reject(new Error(`City ${this.id} is down.`));
+    if (this.state !== 'loading' && this.state !== 'ready') return Promise.reject(new Error(`${this.entry.name} is not running just now: try again in a minute.`));
     return new Promise((resolve, reject) => {
       const call = this.nextCall++;
       const timer = setTimeout(() => { this.calls.delete(call); reject(new Error(`City ${this.id} did not answer in time.`)); }, ms);

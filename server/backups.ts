@@ -13,7 +13,8 @@ const FILES = ['region.json', 'accounts.json'];
 
 /** Write a file's contents compressed, as a whole or not at all. */
 function writeCompressed(from: string, to: string): void {
-  fs.writeFileSync(to + '.tmp', zlib.gzipSync(fs.readFileSync(from)));
+  // (a disk gone full: no half file left behind, taking up what room there is)
+  try { fs.writeFileSync(to + '.tmp', zlib.gzipSync(fs.readFileSync(from))); } catch (e) { fs.rmSync(to + '.tmp', { force: true }); throw e; }
   fs.renameSync(to + '.tmp', to);
 }
 
@@ -50,9 +51,16 @@ export class Backups {
     const name = `${new Date().toISOString().replace(/[:.]/g, '-')}_${kind}`;
     const to = path.join(this.dir, name);
     fs.mkdirSync(to, { recursive: true });
-    for (const f of this.files) if (fs.existsSync(path.join(this.data, f))) writeCompressed(path.join(this.data, f), path.join(to, f + '.gz'));
+    try {
+      for (const f of this.files) if (fs.existsSync(path.join(this.data, f))) writeCompressed(path.join(this.data, f), path.join(to, f + '.gz'));
+    } catch (e) { fs.rmSync(to, { recursive: true, force: true }); throw e; } // (half a backup is none: it goes, and its room with it)
     this.prune();
     return name;
+  }
+
+  /** take(), but a backup that can't be made (the disk full) is said in the log and is no reason to stop: null then. */
+  tryTake(kind: string): string | null {
+    try { return this.take(kind); } catch (e) { console.error(`Could not take the ${kind} backup in ${this.dir}.`, e); return null; }
   }
 
   /** The main file of a backup, compressed or from before they were. */
