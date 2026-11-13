@@ -159,7 +159,7 @@ brownstone terraces, brick walk-ups with fire escapes and more tanks, triple-dec
 `?region=nordic` (or `game.setRegion('nordic')`) builds new buildings in another region, for a look, and on a map with no place on
 Earth paints the grass, yards and trees in its typical climate (`TYPICAL_CLIMATE`); `FORCE_REGION=nordic` does it on a server.
 
-The pilot regions (`src/world/layouts/regional.ts`), from the palettes of the old themes:
+The regions with styles of their own so far (`src/world/layouts/regional.ts`; the pilot's from the palettes of the old themes):
 
 | | Nordic | Mediterranean |
 |---|---|---|
@@ -169,7 +169,16 @@ The pilot regions (`src/world/layouts/regional.ts`), from the palettes of the ol
 | Apartments | a city block to the street round a court, granite base, mansard of tin or copper, now and then a corner tower | the same block in warm stucco, shutters, a balcony at each floor, a tiled hip |
 | Wild trees | spruce and pine stands with birch | umbrella pines, cypresses, olives, a few broadleaves |
 
-Roof parts: `Block.roof = 'mansard'` (the same ten triangles near and far), `Block.tiles` (four courses up each long slope, up close
+| | Western Europe | Low countries and Germany |
+|---|---|---|
+| Houses | a pavillon of pale render under a hip of slate or tiles, shutters, a low wall and hedge, a garage | white render under a steep gable of red tiles, half-timbered now and then, a garage, a hedge |
+| Terraces | render under slate gables, shutters | brick, gables to the street, stepped |
+| Walk-ups, shopfronts | stone under slate mansards, shutters | render under steep tiled hips (half-timbered now and then); shopfronts in brick with stepped gables |
+| Apartments | Haussmann: cream stone, slate mansard, the long iron balconies of the second floor and the top | render under a steep hip of red tiles |
+| Wild trees | as anywhere | mixed broadleaf, spruce stands |
+
+Roof parts: `Block.roof = 'mansard'` (the same ten triangles near and far), `Block.ridge = 'v'` (a gable end to the street) and
+`Block.stepped` (stepped, up close only), `Block.timber` (half-timbering, up close only), `Block.tiles` (four courses up each long slope, up close
 only), `Block.shutters` (a panel behind each window on the street face, up close only). A regional building is within a fifth of its
 kind's triangles. The wild trees' crowns are tinted by the climate (`treeColour`), boreal darker and dry olive-drab.
 

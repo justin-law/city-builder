@@ -162,6 +162,7 @@ function buildOne(original: Building): Chunk {
       if (k.roof === 'gable' || k.roof === 'hip') {
         const roofColor = k.roofColor ?? b.blocks.find((r) => r.h < 0.05)?.color ?? '#7a4a3a';
         if (k.roof === 'hip') hip(m, b, k.u, k.v, k.w + 0.7, k.d + 0.7, y0 + k.h, k.rise ?? 2.4, roofColor);
+        else if (k.ridge === 'v') gableToStreet(m, b, k, y0 + k.h, roofColor);
         else gable(m, b, k.u, k.v, k.w + 0.6, k.d + 0.6, y0 + k.h, k.rise ?? 2.6, roofColor);
         if (k.tiles) tileCourses(m, b, k, y0 + k.h, roofColor);
         // A chimney through the roof of most houses.
@@ -396,6 +397,11 @@ function windows(m: MeshBuilder, b: Building, k: Building['blocks'][number]): vo
         quad(mid - 0.7, mid + 0.7, y0, y0 + 1.5, lit(glass));
       }
     }
+    // Half-timbering: a post between each pair of windows and a beam at each floor (behind the windows' frames).
+    if (k.timber) {
+      for (let i = 0; i <= across; i++) { const a = -sd.len / 2 + step * i; quad(a - 0.09, a + 0.09, base + 0.4, base + k.h - 0.15, k.timber, 0.03); }
+      for (let f = 1; f <= floors; f++) { const y = Math.min(base + f * 3.2, base + k.h - 0.3); quad(-sd.len / 2, sd.len / 2, y - 0.1, y + 0.1, k.timber, 0.03); }
+    }
   }
 }
 
@@ -440,7 +446,7 @@ function mansard(m: MeshBuilder, b: Building, u: number, v: number, w: number, d
  * (the hip's ends are left plain: from above they read the same).
  */
 function tileCourses(m: MeshBuilder, b: Building, k: Block, y0: number, color: string): void {
-  const hipped = k.roof === 'hip', along = k.w >= k.d || !hipped, rise = k.rise ?? (hipped ? 2.4 : 2.6);
+  const hipped = k.roof === 'hip', along = k.ridge === 'v' ? false : k.w >= k.d || !hipped, rise = k.rise ?? (hipped ? 2.4 : 2.6);
   const W = (along ? k.w : k.d) + 0.6, D = (along ? k.d : k.w) + 0.6, ridge = hipped ? Math.abs(W - D) / 2 : W / 2;
   const P = (a: number, c: number, y: number) => { const p = along ? localPoint(b, k.u + a, k.v + c) : localPoint(b, k.u + c, k.v + a); return [p.x, y, -p.y]; };
   const dark = new THREE.Color(color).multiplyScalar(0.72);
@@ -452,6 +458,32 @@ function tileCourses(m: MeshBuilder, b: Building, k: Block, y0: number, color: s
     const g = f + 0.06, half = (q: number) => W / 2 - q * (W / 2 - ridge);
     const c0 = s * (D / 2) * (1 - f), c1 = s * (D / 2) * (1 - g), y = (q: number) => y0 + q * rise + 0.05;
     up([P(-half(f), c0, y(f)), P(half(f), c0, y(f)), P(half(g), c1, y(g)), P(-half(g), c1, y(g))]);
+  }
+}
+
+/**
+ * A gable end to the street (Block.ridge 'v'): the ridge runs back from the street, the gable ends in the wall's own colour; stepped
+ * (Block.stepped), the end to the street rises in four steps above the roof, as the Low countries' houses do.
+ */
+function gableToStreet(m: MeshBuilder, b: Building, k: Block, y0: number, color: string): void {
+  const w = k.w + 0.5, d = k.d + 0.3, rise = k.rise ?? 4, u = k.u, v = k.v;
+  const P = (du: number, dv: number, y: number) => { const p = localPoint(b, u + du, v + dv); return [p.x, y, -p.y]; };
+  const c = new THREE.Color(color), dark = c.clone().multiplyScalar(0.8);
+  const facing = (pts: number[][], out: number[], col: THREE.Color | string) => { // (wound to face `out`, so it isn't culled)
+    const e1 = [pts[1][0] - pts[0][0], pts[1][1] - pts[0][1], pts[1][2] - pts[0][2]], e2 = [pts[2][0] - pts[0][0], pts[2][1] - pts[0][1], pts[2][2] - pts[0][2]];
+    const n = [e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]];
+    const ok = n[0] * out[0] + n[1] * out[1] + n[2] * out[2] >= 0, p = ok ? pts : [...pts].reverse();
+    if (p.length === 4) m.quad(p[0], p[1], p[2], p[3], col); else m.tri(p[0], p[1], p[2], col);
+  };
+  const toward = (du: number, dv: number) => { const q = localPoint(b, u + du, v + dv), o = localPoint(b, u, v); return [q.x - o.x, 0, -(q.y - o.y)]; };
+  for (const s of [-1, 1]) facing([P(s * w / 2, -d / 2, y0), P(s * w / 2, d / 2, y0), P(0, d / 2, y0 + rise), P(0, -d / 2, y0 + rise)], [...toward(s, 0).slice(0, 1), 1, ...toward(s, 0).slice(2)], s < 0 ? c : dark);
+  for (const s of [-1, 1]) {
+    const end = s * (k.d / 2), out = toward(0, s);
+    if (s < 0 && k.stepped) { // (four steps, each a little proud of the wall and a little above the roof's slope)
+      for (let i = 0; i < 4; i++) { const p = localPoint(b, u, v + end - 0.15); m.box(p.x, p.y, k.w * (1 - i / 4.5), 0.5, y0 - 0.05 + (i * rise) / 4, rise / 4 + 0.35, b.ux, b.uy, k.color); }
+      continue;
+    }
+    facing([P(-k.w / 2, end, y0), P(k.w / 2, end, y0), P(0, end, y0 + rise)], out, k.color);
   }
 }
 

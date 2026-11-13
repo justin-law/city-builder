@@ -261,6 +261,7 @@ const SPECIES_GREENS: Partial<Record<number, THREE.Color[]>> = {
 export function speciesOf(region: RegionKey | undefined, n: number, h: number): number {
   if (region === 'nordic') return n > 0.45 ? 1 : h < 0.65 ? 3 : 0;
   if (region === 'mediterranean') return h < 0.3 ? 5 : h < 0.55 ? 4 : h < 0.85 ? 6 : 0;
+  if (region === 'centralEurope') return n > 0.6 ? 1 : h < 0.5 ? 2 : 0; // (mixed broadleaf, spruce stands)
   return n > 0.55 ? 1 : h < 0.35 ? 2 : 0;
 }
 /** How a climate's woods differ from today's green (temperate), channel by channel: what the crowns are tinted by. */

@@ -17,7 +17,8 @@ describe('architecture regions', () => {
     expect(REGIONS.map((r) => `${r.id}:${r.key}`)).toEqual([
       '1:northAmerica', '2:usNortheast', '3:latinAmerica', '4:mediterranean', '5:westernEurope', '6:centralEurope', '7:nordic', '8:britishIsles',
       '9:easternEurope', '10:mena', '11:southAsia', '12:china', '13:japanKorea', '14:southeastAsia', '15:subSaharan', '16:oceania', '17:sunBelt']);
-    expect(STYLES.map((s) => `${s.id}:${s.kind}:${s.key}`)).toEqual(['1:rowhouse:terrace', '2:rowhouse:brownstone', '3:walkup:walkup', '4:walkup:brickWalkup', '5:walkup:tripleDecker',
+    // (those there are keep their numbers; new ones only come after)
+    expect(STYLES.map((s) => `${s.id}:${s.kind}:${s.key}`).slice(0, 19)).toEqual(['1:rowhouse:terrace', '2:rowhouse:brownstone', '3:walkup:walkup', '4:walkup:brickWalkup', '5:walkup:tripleDecker',
       '6:house:suburban', '7:house:nordicHouse', '8:house:medHouse', '9:house:whiteCube', '10:rowhouse:nordicRow', '11:rowhouse:medRow', '12:walkup:nordicWalkup',
       '13:walkup:medWalkup', '14:apartments:period', '15:apartments:nordicBlock', '16:apartments:medBlock', '17:storefront:mainStreet', '18:storefront:nordicFront', '19:storefront:medFront']);
     expect(new Set(STYLES.map((s) => s.id)).size).toBe(STYLES.length);

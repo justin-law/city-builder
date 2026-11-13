@@ -174,6 +174,17 @@ export const STYLES: StyleDef[] = [
   { id: 17, kind: 'storefront', key: 'mainStreet', regions: { '*': 1 } },
   { id: 18, kind: 'storefront', key: 'nordicFront', regions: { nordic: 1 } },
   { id: 19, kind: 'storefront', key: 'medFront', regions: { mediterranean: 1 } },
+  // Europe (the Phased rollout, step 3): Western Europe, and the Low countries with Germany.
+  { id: 20, kind: 'house', key: 'westernHouse', regions: { westernEurope: 1 } },
+  { id: 21, kind: 'house', key: 'germanHouse', regions: { centralEurope: 1 } },
+  { id: 22, kind: 'rowhouse', key: 'westernRow', regions: { westernEurope: 1 } },
+  { id: 23, kind: 'rowhouse', key: 'dutchRow', regions: { centralEurope: 1 } },
+  { id: 24, kind: 'walkup', key: 'westernWalkup', regions: { westernEurope: 1 } },
+  { id: 25, kind: 'walkup', key: 'germanWalkup', regions: { centralEurope: 1 } },
+  { id: 26, kind: 'apartments', key: 'haussmann', regions: { westernEurope: 1 }, fits: (b) => (b.size ?? 'medium') === 'medium' },
+  { id: 27, kind: 'apartments', key: 'germanBlock', regions: { centralEurope: 1 }, fits: (b) => (b.size ?? 'medium') === 'medium' },
+  { id: 28, kind: 'storefront', key: 'westernFront', regions: { westernEurope: 1 } },
+  { id: 29, kind: 'storefront', key: 'dutchFront', regions: { centralEurope: 1 } },
 ];
 
 /**

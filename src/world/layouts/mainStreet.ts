@@ -232,7 +232,7 @@ export function storefrontLayout(b: Building, rnd: () => number): void {
 /** A row of shopfronts in a pilot region (world/regions.ts): repainted, and roofed as there (see regional.ts). */
 function regionalFront(b: Building, rnd: () => number): void {
   const style = styleKey(b);
-  if (style === 'nordicFront' || style === 'medFront') regionalize(b, rnd, style);
+  if (style && style !== 'mainStreet') regionalize(b, rnd, style);
 }
 
 /**
@@ -248,7 +248,7 @@ export function walkupLayout(b: Building, rnd: () => number): void {
   // another; the brick ones have fire escapes on the street more often, and water tanks.
   const style = styleKey(b);
   if (style === 'tripleDecker') { tripleDecker(b, rnd); return; }
-  const northeast = style === 'brickWalkup', regional = style === 'nordicWalkup' || style === 'medWalkup';
+  const northeast = style === 'brickWalkup', regional = !!style && style !== 'walkup' && !northeast;
   const n = Math.max(1, Math.round(b.w / 14)), fw = (b.w - 0.2) / n; // (wall to wall with the next lot: see world/packing.ts)
   // A small one is a narrow house of two or three floors; a large one runs deeper and rises five or six.
   const bd = z === 'large' ? Math.min(17, b.d - 12) : z === 'small' ? Math.min(12, Math.max(9, b.d - 8)) : Math.min(14, Math.max(9, b.d - 9)), vc = 3.5 + bd / 2;

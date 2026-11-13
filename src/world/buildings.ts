@@ -16,7 +16,7 @@ import { factoryLayout, landfillLayout, officeLayout, powerLayout, warehouseLayo
 import { applyCapacity, averageOf, capacityMeasure, floorArea, sizedLot, sizeOf, TOWER_CAP, type SizeId, type Standard } from './sizes';
 import { clipToWedge, FLATIRON_KINDS, flatironLayout, type Taper, type Wedge } from './wedge';
 import { pickStyle, styleKey } from './regions';
-import { europeanBlock, medHouse, nordicHouse, regionalize, whiteCube } from './layouts/regional';
+import { europeanBlock, germanHouse, medHouse, nordicHouse, regionalize, westernHouse, whiteCube } from './layouts/regional';
 export { bayLength, landfillDocks } from './layouts/civic';
 export { terminalDocks } from './layouts/outskirts';
 
@@ -142,6 +142,12 @@ export interface Block {
   tiles?: true;
   /** Shutters of this colour beside each window (drawn up close, with the windows). */
   shutters?: string;
+  /** A gable whose ridge runs back from the street ('v'), its gable end to the street; absent: along the street. */
+  ridge?: 'v';
+  /** The gable end to the street stepped, as in the Low countries (up close; a plain gable from further away). */
+  stepped?: true;
+  /** Half-timbering: beams of this colour at the floors and between the windows (up close, with the windows). */
+  timber?: string;
   /** Only drawn up close (stoop steps, porch rails): left out of the plainer meshes from further away (see buildingMesh.ts plainOne). */
   detail?: true;
   /** A wooden water tank standing on legs this tall on the roof below y0: drawn round with a conical lid up close, a box from further away. */
@@ -628,7 +634,8 @@ function apartmentLayout(b: Building, rnd: () => number): void {
   if (sizeOf(b) !== 'medium') { forced = null; sizedApartments(b, rnd, sizeOf(b) === 'large'); return; }
   // (in the pilot regions, a European city block: see layouts/regional.ts; not when a downtown asks for a period's)
   const regional = styleKey(b);
-  if (!forced && (regional === 'nordicBlock' || regional === 'medBlock')) { europeanBlock(b, rnd, regional === 'nordicBlock'); return; }
+  const block = regional && ({ nordicBlock: 'nordic', medBlock: 'med', haussmann: 'haussmann', germanBlock: 'german' } as const)[regional as 'nordicBlock'];
+  if (!forced && block) { europeanBlock(b, rnd, block); return; }
   const want = forced !== 'filler' ? forced : null;
   forced = null;
   let floors = 5 + ((rnd() * 7) | 0);
@@ -923,6 +930,8 @@ function houseLayout(b: Building, rnd: () => number): void {
   if (regional === 'nordicHouse') { nordicHouse(b, rnd); return; }
   if (regional === 'medHouse') { medHouse(b, rnd); return; }
   if (regional === 'whiteCube') { whiteCube(b, rnd); return; }
+  if (regional === 'westernHouse') { westernHouse(b, rnd); return; }
+  if (regional === 'germanHouse') { germanHouse(b, rnd); return; }
   if (sizeOf(b) !== 'medium') { sizedHouse(b, rnd, sizeOf(b) === 'large'); return; }
   const wall = rnd() < 0.6 ? REAL_WALLS[(rnd() * REAL_WALLS.length) | 0] : HOUSE_COLORS[(rnd() * HOUSE_COLORS.length) | 0];
   const roof = rnd() < 0.65 ? REAL_ROOFS[(rnd() * REAL_ROOFS.length) | 0] : ROOF_COLORS[(rnd() * ROOF_COLORS.length) | 0];
@@ -1064,7 +1073,7 @@ const ROW_ROOFS = ['#4a4f58', '#5d4a42', '#3f4a52'];
  */
 function rowhouseLayout(b: Building, rnd: () => number): void {
   const z = sizeOf(b);
-  const style = styleKey(b), regional = style === 'nordicRow' || style === 'medRow';
+  const style = styleKey(b), regional = !!style && style !== 'terrace' && style !== 'brownstone';
   if (z !== 'medium') { terrace(b, rnd, z === 'large'); if (regional) regionalize(b, rnd, style); return; }
   const brown = styleKey(b) === 'brownstone'; // (a terrace in the US Northeast's cores, often: see regions.ts)
   const pitched = rnd() < 0.5 && !brown; // a terrace is all flat roofs or all gables
