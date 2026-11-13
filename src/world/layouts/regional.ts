@@ -89,22 +89,29 @@ export const WESTERN_SHUTTERS = ['#8fa3b0', '#e9e6de', '#6f8c7a', '#7d8a8f'];
 export const DUTCH_BRICK = ['#8e4a3a', '#7a3f33', '#a0573f', '#6b3a30', '#9a5a44'];
 export const GERMAN_RENDER = ['#f1ece0', '#e9dcc0', '#e5d1b5', '#d9e0d0', '#f0e3c8', '#e2c9b0'];
 export const RED_TILES = ['#a8442f', '#b5513a', '#94402f', '#7d3a2e'];
+/** London stock and red brick, slate and red clay tiles; Japan's sidings, tile claddings and grey-blue roof tiles. */
+export const BRITISH_BRICK = ['#9a4a35', '#a85a40', '#c9a77c', '#8e4a3a', '#b8805a'];
+export const BRITISH_ROOFS = ['#4f555d', '#5a6068', '#8a4a3a'];
+export const JAPAN_WALLS = ['#eeeae2', '#e3ddd0', '#d9d6cf', '#cfc6b6', '#e9e2d3', '#c8c2b8'];
+export const JAPAN_ROOFS = ['#4a5361', '#3f4752', '#56606e', '#3a3f45'];
 const TIMBER = '#4a3326';
 
 /** How each flavour of city block is built: its walls, base, roof, shutters, and how many floors. */
-type Flavour = 'nordic' | 'med' | 'haussmann' | 'german';
+type Flavour = 'nordic' | 'med' | 'haussmann' | 'german' | 'british';
 const BLOCKS: Record<Flavour, { walls: readonly string[]; roofs: readonly string[]; base: string; roof: 'mansard' | 'hip'; rise: number; tiles?: boolean; shutters?: readonly string[]; floors: [number, number] }> = {
   nordic: { walls: NORDIC_RENDER, roofs: NORDIC_ROOFS, base: '#8d8a84', roof: 'mansard', rise: 3, floors: [5, 2] },
   med: { walls: MED_WALLS, roofs: MED_ROOFS, base: '#d9cdb5', roof: 'hip', rise: 1.6, tiles: true, shutters: MED_SHUTTERS, floors: [5, 2] },
   haussmann: { walls: WESTERN_WALLS, roofs: SLATE, base: '#d4c8b0', roof: 'mansard', rise: 3.2, shutters: WESTERN_SHUTTERS, floors: [5, 2] },
   german: { walls: GERMAN_RENDER, roofs: RED_TILES, base: '#b9b2a4', roof: 'hip', rise: 3.2, tiles: true, floors: [4, 2] },
+  british: { walls: ['#9a4a35', '#a85a40', '#8e4a3a'], roofs: ['#4f555d', '#5a6068'], base: '#d8cfc0', roof: 'hip', rise: 2.4, floors: [5, 2] },
 };
 
 /**
  * A city block of flats in Europe for an apartment lot: built to the street and the lot's sides round a court. Nordic: rendered walls
  * over a granite base, a mansard of dark tin or green copper, a corner tower now and then. Mediterranean: stucco in warm colours,
  * shutters, a balcony at each floor, a low hipped roof of tiles. Haussmann (Western Europe): cream stone, a slate mansard, shutters, the
- * long iron balconies of the second floor and the top. German: render in pale colours under a steep hip of red tiles.
+ * long iron balconies of the second floor and the top. German: render in pale colours under a steep hip of red tiles. British: a red-brick
+ * mansion block on a stone base under a slate hip.
  */
 export function europeanBlock(b: Building, rnd: () => number, flavour: Flavour): void {
   const f = BLOCKS[flavour], floors = f.floors[0] + ((rnd() * f.floors[1]) | 0), h = floors * 3.2, front = 0.4, depth = 13;
@@ -146,6 +153,12 @@ const MAKEOVERS: Record<string, Makeover> = {
   dutchRow: { walls: DUTCH_BRICK, roofs: RED_TILES, roof: 'gable', rise: 4.6, toStreet: true, stepped: true },
   germanWalkup: { walls: GERMAN_RENDER, roofs: RED_TILES, roof: 'hip', rise: 3.4, tiles: true, timber: 0.3 },
   dutchFront: { walls: DUTCH_BRICK, roofs: RED_TILES, roof: 'gable', rise: 4.2, toStreet: true, stepped: true, onlyTall: true },
+  britishRow: { walls: BRITISH_BRICK, roofs: BRITISH_ROOFS, roof: 'gable', rise: 2.6 },
+  britishWalkup: { walls: BRITISH_BRICK, roofs: BRITISH_ROOFS, roof: 'hip', rise: 2.6, onlyTall: true },
+  britishFront: { walls: BRITISH_BRICK, roofs: BRITISH_ROOFS, roof: 'gable', rise: 2.6, onlyTall: true },
+  japanRow: { walls: JAPAN_WALLS, roofs: JAPAN_ROOFS, roof: 'gable', rise: 1.6, tiles: true },
+  japanWalkup: { walls: JAPAN_WALLS, roofs: JAPAN_ROOFS },
+  japanFront: { walls: JAPAN_WALLS, roofs: JAPAN_ROOFS },
 };
 
 /**
@@ -201,4 +214,94 @@ export function germanHouse(b: Building, rnd: () => number): void {
   b.blocks.push({ u: -side * 2, v: 0.6, w: b.w - 5, d: 0.9, h: 1.3, color: '#3f6f2f', plain: true }); // the hedge
   backGarden(b, setback + d, '#a89a82');
   b.trees = [{ u: side * (b.w / 2 - 3), v: Math.min(b.d - 3, setback + d + 5), s: 1 }];
+}
+
+// ---- the British Isles, and Japan and Korea
+
+const JAPAN_SIGNS = ['#c0392b', '#1f6fb2', '#f2b134', '#2e8b57', '#e85d75'];
+
+/** A chimney stack with pots on it, astride the ridge of a roof `y` high (the pots only up close). */
+function chimney(b: Building, u: number, v: number, y: number): void {
+  b.blocks.push({ u, v, w: 0.9, d: 1.8, h: 1.5, y0: y - 0.6, color: '#8e4a3a', plain: true });
+  b.blocks.push({ u, v, w: 0.3, d: 1.2, h: 0.55, y0: y + 0.9, color: '#b5674a', plain: true, detail: true }); // (its pots, as one row)
+}
+
+/**
+ * A British semi: two storeys of brick under a hipped roof of slate or tiles, a bay window to the front up both floors, a chimney stack,
+ * a low brick wall and a hedge to the street, a drive down the side.
+ */
+export function britishSemi(b: Building, rnd: () => number): void {
+  const brick = pick(rnd, BRITISH_BRICK), roof = pick(rnd, BRITISH_ROOFS), side = rnd() < 0.5 ? -1 : 1;
+  const w = Math.min(9.5, b.w - 6), d = 9, setback = 6 + rnd() * 1.5, h = 5.6, hu = -side * 1.3;
+  b.blocks.push({ u: 0, v: 0, w: 0, d: 0, h: 0.01, color: roof });
+  b.blocks.push({ u: hu, v: setback + d / 2, w, d, h, color: brick, roof: 'hip', rise: 3, roofColor: roof });
+  b.blocks.push({ u: hu - side * w * 0.22, v: setback - 0.45, w: 2.8, d: 0.9, h: h - 0.4, color: '#efe9dc' }); // the bay
+  chimney(b, hu + side * (w / 2 - 0.6), setback + d / 2, h + 2.2);
+  const du = side * (b.w / 2 - 1.8);
+  b.paved.push({ u: du, v: (setback + d) / 2, w: 2.8, d: setback + d, color: '#9e9a92' });
+  b.spaces.push(localSpace(b, du, setback - 1.5, 1));
+  b.blocks.push({ u: -side * 1.8, v: 0.3, w: b.w - 4.4, d: 0.35, h: 0.8, color: brick, plain: true }); // the front wall,
+  b.blocks.push({ u: -side * 1.8, v: 0.9, w: b.w - 4.4, d: 0.7, h: 1.2, color: '#3f6f2f', plain: true }); // and the privet behind it
+  backGarden(b, setback + d);
+  b.trees = [{ u: side * (b.w / 2 - 3), v: Math.min(b.d - 3, setback + d + 6), s: 1 }];
+}
+
+/** A British terrace (after regionalize): a painted bay at the front of each house, a chimney stack on each party wall, a low brick wall along the front. */
+export function britishTerrace(b: Building): void {
+  const houses = b.blocks.filter((k) => !k.plain && (k.y0 ?? 0) === 0 && k.h >= 2.5);
+  for (const [i, k] of houses.entries()) {
+    b.blocks.push({ u: k.u + (i % 2 ? 1 : -1) * k.w * 0.2, v: k.v - k.d / 2 - 0.45, w: 2.6, d: 0.9, h: 3, color: '#efe9dc', plain: true }); // the bay
+    if (k.roof === 'gable') chimney(b, k.u - k.w / 2, k.v, k.h + (k.rise ?? 2.6));
+  }
+  const front = Math.min(...houses.map((k) => k.v - k.d / 2));
+  if (houses.length && front > 1.4) b.blocks.push({ u: 0, v: 0.3, w: b.w - 0.4, d: 0.3, h: 0.8, color: houses[0].color, plain: true });
+}
+
+/**
+ * A Japanese house on a tight lot: two storeys of pale siding close to the street under a low hip of grey-blue tiles, a parking space
+ * at the front, a block wall down the sides, a pine or a cherry in a scrap of garden.
+ */
+export function japanHouse(b: Building, rnd: () => number): void {
+  const wall = pick(rnd, JAPAN_WALLS), roof = pick(rnd, JAPAN_ROOFS), side = rnd() < 0.5 ? -1 : 1;
+  const w = Math.min(8.5, b.w - 4.5), d = 9 + rnd(), setback = 2.5, hu = -side * 1.2;
+  b.blocks.push({ u: 0, v: 0, w: 0, d: 0, h: 0.01, color: roof });
+  b.blocks.push({ u: hu, v: setback + d / 2, w, d, h: 5.8, color: wall, roof: 'hip', rise: 1.7, roofColor: roof, tiles: true });
+  const du = side * (b.w / 2 - 1.6);
+  b.paved.push({ u: du, v: 3, w: 2.8, d: 6, color: '#a8a49b' });
+  b.spaces.push(localSpace(b, du, 3, 1));
+  for (const s of [-1, 1]) b.blocks.push({ u: s * (b.w / 2 - 0.12), v: (setback + b.d) / 2, w: 0.15, d: b.d - setback - 0.5, h: 1.2, color: '#a9a7a2', plain: true }); // block walls
+  b.trees = [{ u: side * (b.w / 2 - 2), v: Math.min(b.d - 2.5, setback + d + 2.5), s: 0.7 }];
+}
+
+/** Japan's small flats (after regionalize): a balcony and its rail the length of every upper floor, to the street. */
+export function corridorBalconies(b: Building): void {
+  for (const k of b.blocks.filter((x) => !x.plain && (x.y0 ?? 0) === 0 && x.h >= 6.4)) {
+    for (let y = 3.2; y < k.h - 1; y += 3.2) {
+      b.blocks.push({ u: k.u, v: k.v - k.d / 2 - 0.55, w: k.w - 0.4, d: 1.1, h: 0.09, y0: y, color: '#d9d6cf', plain: true, detail: true });
+      b.blocks.push({ u: k.u, v: k.v - k.d / 2 - 1.05, w: k.w - 0.4, d: 0.08, h: 1, y0: y, color: '#c9c6bf', plain: true, detail: true });
+    }
+  }
+}
+
+/** Japan's narrow shop buildings (after regionalize): pencil-thin, each its own height, a sign blade down the front of most. */
+export function pencilShops(b: Building, rnd: () => number): void {
+  for (const k of b.blocks.filter((x) => !x.plain && (x.y0 ?? 0) === 0 && x.h >= 2.5)) {
+    k.h = Math.max(k.h, (2 + ((rnd() * 4) | 0)) * 3.2);
+    k.roof = 'flat';
+    if (rnd() < 0.7) b.blocks.push({ u: k.u + k.w / 2 - 0.6, v: k.v - k.d / 2 - 0.35, w: 0.25, d: 0.7, h: Math.min(6, k.h - 3.5), y0: 3.4, color: pick(rnd, JAPAN_SIGNS), plain: true });
+  }
+}
+
+/**
+ * Apartment towers in Japan and Korea: a slab of ten to fifteen floors along the lot, white or cream, a balcony the length of every
+ * floor to the street, a lift tower on the roof; a lawn and parking round it.
+ */
+export function apartmentSlab(b: Building, rnd: () => number): void {
+  const floors = 10 + ((rnd() * 6) | 0), h = floors * 3, wall = pick(rnd, ['#f2efe8', '#ebe5d6', '#e6e8e6', '#efe6d8']), w = b.w - 6, d = 12, front = 6;
+  b.blocks.push({ u: 0, v: front + d / 2, w, d, h, color: wall, roof: 'flat' });
+  b.blocks.push({ u: w / 2 - 4, v: front + d / 2, w: 5, d: 6, h: 3, y0: h, color: wall, plain: true }); // the lift's tower
+  for (let y = 3; y < h - 1; y += 3) b.blocks.push({ u: 0, v: front - 0.6, w: w - 0.6, d: 1.2, h: 0.09, y0: y, color: '#d9d6cf', plain: true, detail: true });
+  for (let u = -b.w / 2 + 4; u < b.w / 2 - 3; u += 3.2) b.spaces.push(localSpace(b, u, b.d - 4, 1));
+  b.paved.push({ u: 0, v: b.d - 4, w: b.w - 4, d: 7, noApron: true });
+  underground(b, Math.round(b.households * 0.3), 0, b.d - 2);
 }

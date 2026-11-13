@@ -70,3 +70,53 @@ describe('Europe: Western Europe, and the Low countries with Germany', () => {
     }
   });
 });
+
+describe('the British Isles, and Japan and Korea', () => {
+  afterEach(() => { forceRegion(null); });
+
+  it('the British Isles: brick semis with bays and chimneys, terraces with bays, chimney pots and low front walls, mansion blocks', () => {
+    forceRegion('britishIsles');
+    const semis = many('house').filter((b) => styleKey(b) === 'britishSemi');
+    expect(semis.length).toBeGreaterThan(60);
+    for (const b of semis) { expect(standing(b)[0]).toMatchObject({ roof: 'hip' }); expect(b.blocks.some((k) => k.detail && k.h === 0.55)).toBe(true); }
+    const rows = many('rowhouse').filter((b) => styleKey(b) === 'britishRow');
+    for (const b of rows) {
+      const houses = standing(b);
+      expect(b.blocks.filter((k) => k.detail && k.h === 0.55).length).toBe(houses.filter((k) => k.roof === 'gable').length); // (a stack and its pots to each)
+      expect(b.blocks.filter((k) => k.plain && k.h === 3 && k.color === '#efe9dc')).toHaveLength(houses.length); // (a bay to each)
+    }
+    for (const b of many('apartments', 40).filter((x) => styleKey(x) === 'mansionBlock')) expect(b.blocks.some((k) => k.roof === 'hip')).toBe(true);
+    expect([...new Set(Array.from({ length: 200 }, (_, i) => speciesOf('britishIsles', (i % 10) / 10, ((i * 37) % 100) / 100)))].sort()).toEqual([0, 1, 2]);
+  });
+
+  it('Japan and Korea: small houses close to the street under low tiled hips, walk-ups with corridor balconies, slab towers, pencil shops', () => {
+    forceRegion('japanKorea');
+    const houses = many('house').filter((b) => styleKey(b) === 'japanHouse');
+    expect(houses.length).toBeGreaterThan(60);
+    for (const b of houses) { const k = standing(b)[0]; expect(k).toMatchObject({ roof: 'hip', tiles: true }); expect(k.v - k.d / 2).toBeLessThan(3); }
+    for (const b of many('walkup').filter((x) => styleKey(x) === 'japanWalkup')) {
+      const tall = standing(b).filter((k) => k.h >= 6.4);
+      if (tall.length) expect(b.blocks.some((k) => k.detail && k.h === 0.09)).toBe(true);
+    }
+    const slabs = many('apartments', 40).filter((b) => styleKey(b) === 'apartmentSlab');
+    expect(slabs.length).toBeGreaterThan(10);
+    for (const b of slabs) expect(Math.max(...standing(b).map((k) => k.h))).toBeGreaterThanOrEqual(30);
+    const shops = many('storefront').filter((b) => styleKey(b) === 'japanFront');
+    for (const b of shops) for (const k of standing(b)) expect(k.h).toBeGreaterThanOrEqual(6.4);
+    expect([...new Set(Array.from({ length: 200 }, (_, i) => speciesOf('japanKorea', (i % 10) / 10, ((i * 37) % 100) / 100)))].sort()).toEqual([0, 1, 5]);
+  });
+
+  it('each costs about what its kind did: within a fifth up close', () => {
+    forceRegion(null);
+    const kinds = ['house', 'rowhouse', 'walkup', 'apartments', 'storefront'] as const;
+    const global = Object.fromEntries(kinds.map((k) => [k, mean(many(k, 60).map(tris))]));
+    for (const [region, mine] of [['britishIsles', ['britishSemi', 'britishRow', 'britishWalkup', 'mansionBlock', 'britishFront']], ['japanKorea', ['japanHouse', 'japanRow', 'japanWalkup', 'apartmentSlab', 'japanFront']]] as const) {
+      forceRegion(region);
+      for (const kind of kinds) {
+        const local = many(kind, 60).filter((b) => (mine as readonly string[]).includes(styleKey(b) ?? ''));
+        expect(local.length, `${region} ${kind}`).toBeGreaterThan(20);
+        expect(mean(local.map(tris)), `${region} ${kind}`).toBeLessThan(global[kind] * 1.2);
+      }
+    }
+  });
+});

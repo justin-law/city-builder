@@ -177,6 +177,14 @@ The regions with styles of their own so far (`src/world/layouts/regional.ts`; th
 | Apartments | Haussmann: cream stone, slate mansard, the long iron balconies of the second floor and the top | render under a steep hip of red tiles |
 | Wild trees | as anywhere | mixed broadleaf, spruce stands |
 
+| | British Isles | Japan and Korea |
+|---|---|---|
+| Houses | brick semis under slate or tile hips, a bay up both floors, a chimney with pots, a brick wall and privet to the street | two storeys of pale siding close to the street under a low hip of grey-blue tiles, a parking space in front, block walls |
+| Terraces | brick under slate gables, a painted bay and a chimney stack with pots to each house, a low wall along the front | pale siding under low tiled gables |
+| Walk-ups, shopfronts | brick under slate hips and gables | small flats with a balcony and rail along every upper floor; pencil-thin shops of three to six floors with sign blades |
+| Apartments | a red-brick mansion block on a stone base under a slate hip | a slab of ten to fifteen floors, a balcony along every floor, a lift tower |
+| Wild trees | oak and ash, a few conifer plantations | cedar and cypress forest, pines, broadleaves with cherry blossom now and then |
+
 Roof parts: `Block.roof = 'mansard'` (the same ten triangles near and far), `Block.ridge = 'v'` (a gable end to the street) and
 `Block.stepped` (stepped, up close only), `Block.timber` (half-timbering, up close only), `Block.tiles` (four courses up each long slope, up close
 only), `Block.shutters` (a panel behind each window on the street face, up close only). A regional building is within a fifth of its

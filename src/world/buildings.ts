@@ -16,7 +16,7 @@ import { factoryLayout, landfillLayout, officeLayout, powerLayout, warehouseLayo
 import { applyCapacity, averageOf, capacityMeasure, floorArea, sizedLot, sizeOf, TOWER_CAP, type SizeId, type Standard } from './sizes';
 import { clipToWedge, FLATIRON_KINDS, flatironLayout, type Taper, type Wedge } from './wedge';
 import { pickStyle, styleKey } from './regions';
-import { europeanBlock, germanHouse, medHouse, nordicHouse, regionalize, westernHouse, whiteCube } from './layouts/regional';
+import { apartmentSlab, britishSemi, britishTerrace, europeanBlock, germanHouse, japanHouse, medHouse, nordicHouse, regionalize, westernHouse, whiteCube } from './layouts/regional';
 export { bayLength, landfillDocks } from './layouts/civic';
 export { terminalDocks } from './layouts/outskirts';
 
@@ -634,8 +634,9 @@ function apartmentLayout(b: Building, rnd: () => number): void {
   if (sizeOf(b) !== 'medium') { forced = null; sizedApartments(b, rnd, sizeOf(b) === 'large'); return; }
   // (in the pilot regions, a European city block: see layouts/regional.ts; not when a downtown asks for a period's)
   const regional = styleKey(b);
-  const block = regional && ({ nordicBlock: 'nordic', medBlock: 'med', haussmann: 'haussmann', germanBlock: 'german' } as const)[regional as 'nordicBlock'];
+  const block = regional && ({ nordicBlock: 'nordic', medBlock: 'med', haussmann: 'haussmann', germanBlock: 'german', mansionBlock: 'british' } as const)[regional as 'nordicBlock'];
   if (!forced && block) { europeanBlock(b, rnd, block); return; }
+  if (!forced && regional === 'apartmentSlab') { apartmentSlab(b, rnd); return; }
   const want = forced !== 'filler' ? forced : null;
   forced = null;
   let floors = 5 + ((rnd() * 7) | 0);
@@ -932,6 +933,8 @@ function houseLayout(b: Building, rnd: () => number): void {
   if (regional === 'whiteCube') { whiteCube(b, rnd); return; }
   if (regional === 'westernHouse') { westernHouse(b, rnd); return; }
   if (regional === 'germanHouse') { germanHouse(b, rnd); return; }
+  if (regional === 'britishSemi') { britishSemi(b, rnd); return; }
+  if (regional === 'japanHouse') { japanHouse(b, rnd); return; }
   if (sizeOf(b) !== 'medium') { sizedHouse(b, rnd, sizeOf(b) === 'large'); return; }
   const wall = rnd() < 0.6 ? REAL_WALLS[(rnd() * REAL_WALLS.length) | 0] : HOUSE_COLORS[(rnd() * HOUSE_COLORS.length) | 0];
   const roof = rnd() < 0.65 ? REAL_ROOFS[(rnd() * REAL_ROOFS.length) | 0] : ROOF_COLORS[(rnd() * ROOF_COLORS.length) | 0];
@@ -1084,6 +1087,7 @@ function rowhouseLayout(b: Building, rnd: () => number): void {
   // Brownstones: a raised stone base, a stoop up to the parlour floor, a cornice.
   if (brown) brownstones(b, rnd, wk);
   if (regional) regionalize(b, rnd, style);
+  if (style === 'britishRow') britishTerrace(b);
   // Parking at the back of the lot (a garden between it and the houses on a deep one).
   const pv = b.d - 5, stalls = Math.max(2, Math.floor((b.w - 4) / 6));
   b.paved.push({ u: 0, v: pv, w: b.w - 4, d: 8, noApron: true });

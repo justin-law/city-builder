@@ -185,6 +185,17 @@ export const STYLES: StyleDef[] = [
   { id: 27, kind: 'apartments', key: 'germanBlock', regions: { centralEurope: 1 }, fits: (b) => (b.size ?? 'medium') === 'medium' },
   { id: 28, kind: 'storefront', key: 'westernFront', regions: { westernEurope: 1 } },
   { id: 29, kind: 'storefront', key: 'dutchFront', regions: { centralEurope: 1 } },
+  // The British Isles, and Japan and Korea.
+  { id: 30, kind: 'house', key: 'britishSemi', regions: { britishIsles: 1 } },
+  { id: 31, kind: 'house', key: 'japanHouse', regions: { japanKorea: 1 } },
+  { id: 32, kind: 'rowhouse', key: 'britishRow', regions: { britishIsles: 1 } },
+  { id: 33, kind: 'rowhouse', key: 'japanRow', regions: { japanKorea: 1 } },
+  { id: 34, kind: 'walkup', key: 'britishWalkup', regions: { britishIsles: 1 } },
+  { id: 35, kind: 'walkup', key: 'japanWalkup', regions: { japanKorea: 1 } },
+  { id: 36, kind: 'apartments', key: 'mansionBlock', regions: { britishIsles: 1 }, fits: (b) => (b.size ?? 'medium') === 'medium' },
+  { id: 37, kind: 'apartments', key: 'apartmentSlab', regions: { japanKorea: 1 }, fits: (b) => (b.size ?? 'medium') === 'medium' },
+  { id: 38, kind: 'storefront', key: 'britishFront', regions: { britishIsles: 1 } },
+  { id: 39, kind: 'storefront', key: 'japanFront', regions: { japanKorea: 1 } },
 ];
 
 /**

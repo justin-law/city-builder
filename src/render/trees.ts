@@ -247,6 +247,8 @@ function simpleTree(): THREE.BufferGeometry {
 
 const GREENS = ['#3a8a35', '#4a9a3b', '#2c7a40', '#5ea544', '#286b3a', '#6fae49'].map((c) => new THREE.Color(c));
 const AUTUMN = ['#e8a23a', '#d9623a'].map((c) => new THREE.Color(c));
+/** Cherry blossom: Japan's and Korea's broadleaves, now and then. */
+const CHERRY = ['#f2b8c6', '#e9a3b6'].map((c) => new THREE.Color(c));
 /** The crowns that are not today's greens: birch light, cypress dark, olive silver-grey, umbrella pine a deep blue-green. */
 const SPECIES_GREENS: Partial<Record<number, THREE.Color[]>> = {
   3: ['#7fb04a', '#8dbb52', '#9fc35c'].map((c) => new THREE.Color(c)),
@@ -262,6 +264,8 @@ export function speciesOf(region: RegionKey | undefined, n: number, h: number): 
   if (region === 'nordic') return n > 0.45 ? 1 : h < 0.65 ? 3 : 0;
   if (region === 'mediterranean') return h < 0.3 ? 5 : h < 0.55 ? 4 : h < 0.85 ? 6 : 0;
   if (region === 'centralEurope') return n > 0.6 ? 1 : h < 0.5 ? 2 : 0; // (mixed broadleaf, spruce stands)
+  if (region === 'britishIsles') return n > 0.75 ? 1 : h < 0.2 ? 2 : 0; // (oak and ash; a few plantations of conifers)
+  if (region === 'japanKorea') return n > 0.5 ? 1 : h < 0.15 ? 5 : 0; // (cedar and cypress forest, pines, broadleaf: see CHERRY)
   return n > 0.55 ? 1 : h < 0.35 ? 2 : 0;
 }
 /** How a climate's woods differ from today's green (temperate), channel by channel: what the crowns are tinted by. */
@@ -414,7 +418,7 @@ export class Trees {
       q.setFromAxisAngle(up, hash(i, j, 5) * Math.PI * 2);
       m.compose(pos.set(x, 0, -y), q, sc.set(s, s * (0.9 + hash(i, j, 6) * 0.3), s));
       const h = hash(i, j, 7);
-      const own = SPECIES_GREENS[k], c = own ? own[Math.floor(h * own.length)] : k !== 1 && h < 0.06 ? AUTUMN[h < 0.03 ? 0 : 1] : GREENS[Math.floor(h * GREENS.length)];
+      const own = SPECIES_GREENS[k], c = own ? own[Math.floor(h * own.length)] : regionKey === 'japanKorea' && k === 0 && h > 0.86 ? CHERRY[h > 0.93 ? 0 : 1] : k !== 1 && h < 0.06 ? AUTUMN[h < 0.03 ? 0 : 1] : GREENS[Math.floor(h * GREENS.length)];
       // (crowns take the climate's colour: darker in the boreal north, olive-drab where it is dry)
       const tint = climateAt ? tintOf(climateAt(x, y) ?? typical) : tintOf(typical);
       cell.push(j * N + i); kind.push(k); mat.push(...m.elements); col.push(c.r * (tint?.r ?? 1), c.g * (tint?.g ?? 1), c.b * (tint?.b ?? 1));

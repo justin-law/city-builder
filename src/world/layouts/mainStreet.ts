@@ -1,7 +1,7 @@
 import type { Building } from '../buildings';
 import { AWNINGS, BRICK, COPING, CORNICE, FRONT_DOORS, HOUSE_COLORS, ISLAND, localSpace, OFFICE_NAMES, REAL_ROOFS, REAL_WALLS, stallRows, underground, waterTank } from '../layoutParts';
 import { styleKey } from '../regions';
-import { regionalize } from './regional';
+import { corridorBalconies, pencilShops, regionalize } from './regional';
 import { sizeOf } from '../sizes';
 
 // ---- main street: corner shops, shopfronts, walk-ups and small offices
@@ -233,6 +233,7 @@ export function storefrontLayout(b: Building, rnd: () => number): void {
 function regionalFront(b: Building, rnd: () => number): void {
   const style = styleKey(b);
   if (style && style !== 'mainStreet') regionalize(b, rnd, style);
+  if (style === 'japanFront') pencilShops(b, rnd);
 }
 
 /**
@@ -273,6 +274,7 @@ export function walkupLayout(b: Building, rnd: () => number): void {
   }
   b.households = homes;
   if (regional) regionalize(b, rnd, style!);
+  if (style === 'japanWalkup') corridorBalconies(b);
   if (b.d >= 24) {
     b.paved.push({ u: 0, v: (yard + b.d) / 2 + 0.5, w: b.w - 2, d: b.d - yard - 1, noApron: true });
     for (let u = -b.w / 2 + 3; u <= b.w / 2 - 3; u += 3.2) b.spaces.push(localSpace(b, u, b.d - 4, 1));
