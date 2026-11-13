@@ -30,7 +30,7 @@ export function siteGhost(b: Building, chunk: Chunk): Chunk {
   const solid = b.blocks.filter((k) => k.h >= 0.05 && !(k.plain && k.w === 1.9 && k.d === 4.4)); // not the parked cars
   let u0 = Infinity, u1 = -Infinity, v0 = Infinity, v1 = -Infinity, top = 0;
   for (const k of solid) {
-    const y0 = k.y0 ?? 0, h = k.h + (k.roof === 'gable' || k.roof === 'hip' ? k.rise ?? 2.6 : 0);
+    const y0 = k.y0 ?? 0, h = k.h + (k.roof === 'gable' || k.roof === 'hip' || k.roof === 'mansard' ? k.rise ?? 2.6 : 0);
     const c = localPoint(b, k.u, k.v);
     if (k.taper) m.prism(footprint(k.u, k.v, k.w, k.d, k.taper).map(([u, v]) => localPoint(b, u, v)), y0, h, NET, SCAFFOLD); // (on a wedge lot)
     else m.box(c.x, c.y, k.w, k.d, y0, h, b.ux, b.uy, NET, SCAFFOLD);
@@ -96,7 +96,7 @@ export class Constructions {
     for (const k of solid) {
       u0 = Math.min(u0, k.u - k.w / 2); u1 = Math.max(u1, k.u + k.w / 2);
       v0 = Math.min(v0, k.v - k.d / 2); v1 = Math.max(v1, k.v + k.d / 2);
-      top = Math.max(top, (k.y0 ?? 0) + k.h + (k.roof === 'gable' || k.roof === 'hip' ? k.rise ?? 2.6 : 0));
+      top = Math.max(top, (k.y0 ?? 0) + k.h + (k.roof === 'gable' || k.roof === 'hip' || k.roof === 'mansard' ? k.rise ?? 2.6 : 0));
     }
     for (let i = 1; i < chunk.P.length; i += 3) top = Math.max(top, chunk.P[i]); // roof plant, spires
     const clip = { value: 0.3 };

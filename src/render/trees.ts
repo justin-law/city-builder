@@ -14,6 +14,8 @@ import { FOLIAGE_CELL, foliageStamps, foliageVersion, type FoliageKind, type Fol
 import { BRUSH_STRENGTHS, strengthOf } from '../world/brush';
 import { hillHeight } from '../world/hills';
 import { TUNNEL_RAMP } from '../net/bridges';
+import { treeColour, type Climate } from '../world/climate';
+import { regionById, TYPICAL_CLIMATE, worldRegion, type RegionKey } from '../world/regions';
 
 /**
  * Scenery on land that isn't road or lot. As in real Sun Belt suburbs, the
@@ -46,6 +48,9 @@ let N = Math.ceil((MAP_HALF * 2) / CELL);
  */
 let woodsAt: ((x: number, y: number) => [number, number, number, number, number] | null) | null = null;
 export function setWoodsAt(f: typeof woodsAt): void { woodsAt = f; }
+/** The climate at a point of the map, where the Earth's is known (render/ground.ts), for the crowns' colour; else the region's typical one. */
+let climateAt: ((x: number, y: number) => Climate | null) | null = null;
+export function setClimateAt(f: typeof climateAt): void { climateAt = f; }
 /**
  * The chance of a tree in a 7 m cell of full woods; and the most trees a 500 m tile holds, so woods never cost more than the busiest tile did
  * before (1,159), and on a phone a good deal less.
@@ -133,9 +138,9 @@ class CountMask {
     return !!b && b[((j & 63) << 6) | (i & 63)] > 0;
   }
 }
-const KINDS = 3; // 0 = spreading broadleaf, 1 = conifer, 2 = tall broadleaf
+const KINDS = 7; // 0 = spreading broadleaf, 1 = conifer, 2 = tall broadleaf, 3 = birch, 4 = cypress, 5 = umbrella pine, 6 = olive
 
-const BARK = new THREE.Color('#7d5c3e');
+const BARK = new THREE.Color('#7d5c3e'), BIRCH_BARK = new THREE.Color('#e6e2d8'), PINE_BARK = new THREE.Color('#8a5a3c'), OLIVE_BARK = new THREE.Color('#7a6a55');
 
 /**
  * Flat-shaded geometry from triangles. Leaf colours are brightnesses that multiply
@@ -179,6 +184,29 @@ function fullTrees(): THREE.BufferGeometry[] {
       blob(0.35, 6.5, 0.25, 1.7, 1.15, 22, leaf);
       blob(-1.1, 3.6, 0.8, 1.4, 0.9, 23, leaf);
     }),
+    // Birch: a slender white trunk, a light open crown in two loose clumps.
+    treeGeometry((leaf, bark) => {
+      trunk(0, 0, 0.26, 0.16, 4.2, 5, bark);
+      blob(0, 5.6, 0, 1.6, 1.45, 51, leaf);
+      blob(0.5, 4.2, 0.3, 1.2, 1.2, 52, leaf);
+    }, BIRCH_BARK),
+    // Cypress: a tall dark column.
+    treeGeometry((leaf, bark) => {
+      trunk(0, 0, 0.25, 0.2, 1, 4, bark);
+      blob(0, 5.2, 0, 1.15, 4.3, 61, leaf);
+    }),
+    // Umbrella pine: a bare reddish trunk and a flat spreading crown.
+    treeGeometry((leaf, bark) => {
+      trunk(0, 0, 0.36, 0.26, 5.8, 5, bark);
+      blob(0, 6.6, 0, 3.4, 0.38, 71, leaf);
+      blob(1.3, 6.3, 0.6, 2.1, 0.4, 72, leaf);
+    }, PINE_BARK),
+    // Olive: a short twisted grey trunk and a low silvery crown.
+    treeGeometry((leaf, bark) => {
+      trunk(0, 0, 0.42, 0.3, 1.5, 5, bark);
+      blob(0, 2.7, 0, 1.9, 0.7, 81, leaf);
+      blob(-0.8, 2.4, 0.6, 1.2, 0.75, 82, leaf);
+    }, OLIVE_BARK),
   ];
 }
 
@@ -219,6 +247,29 @@ function simpleTree(): THREE.BufferGeometry {
 
 const GREENS = ['#3a8a35', '#4a9a3b', '#2c7a40', '#5ea544', '#286b3a', '#6fae49'].map((c) => new THREE.Color(c));
 const AUTUMN = ['#e8a23a', '#d9623a'].map((c) => new THREE.Color(c));
+/** The crowns that are not today's greens: birch light, cypress dark, olive silver-grey, umbrella pine a deep blue-green. */
+const SPECIES_GREENS: Partial<Record<number, THREE.Color[]>> = {
+  3: ['#7fb04a', '#8dbb52', '#9fc35c'].map((c) => new THREE.Color(c)),
+  4: ['#2c5a32', '#335f36', '#28502e'].map((c) => new THREE.Color(c)),
+  5: ['#3e6b3a', '#47743f', '#3a6236'].map((c) => new THREE.Color(c)),
+  6: ['#8a9a6a', '#97a678', '#7f8f63'].map((c) => new THREE.Color(c)),
+};
+/**
+ * The wild trees' species by region (world/regions.ts): a Nordic forest of spruce and pine with birch; the Mediterranean's umbrella
+ * pines, cypresses and olive groves among a few broadleaves. Elsewhere, today's mix. `n` is the stand noise there, `h` a hash.
+ */
+export function speciesOf(region: RegionKey | undefined, n: number, h: number): number {
+  if (region === 'nordic') return n > 0.45 ? 1 : h < 0.65 ? 3 : 0;
+  if (region === 'mediterranean') return h < 0.3 ? 5 : h < 0.55 ? 4 : h < 0.85 ? 6 : 0;
+  return n > 0.55 ? 1 : h < 0.35 ? 2 : 0;
+}
+/** How a climate's woods differ from today's green (temperate), channel by channel: what the crowns are tinted by. */
+const TEMPERATE = treeColour({ dryness: 0.1, warmth: 0.55 }, 0);
+export function tintOf(c: Climate | null): THREE.Color | null {
+  if (!c) return null;
+  const t = treeColour(c, 0);
+  return new THREE.Color(Math.pow(t[0] / TEMPERATE[0], 2.2), Math.pow(t[1] / TEMPERATE[1], 2.2), Math.pow(t[2] / TEMPERATE[2], 2.2)); // (sRGB ratios to linear ones)
+}
 const SHRUBS = ['#3f7d2c', '#4a8a32', '#356b27', '#5b9a3a'].map((c) => new THREE.Color(c));
 const BLOOMS = ['#f2c94c', '#e86a8f', '#b07ad9', '#f4f2ec', '#f08a4b', '#e94f4f'].map((c) => new THREE.Color(c));
 /** Planted foliage: how many spots a 7 m cell has for each kind, and the chance each takes a plant. */
@@ -337,6 +388,7 @@ export class Trees {
     const cell: number[] = [], kind: number[] = [], mat: number[] = [], col: number[] = [];
     const m = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), sc = new THREE.Vector3(), pos = new THREE.Vector3();
     const x0 = -MAP_HALF + tx * TILE, y0 = -MAP_HALF + ty * TILE, x1 = x0 + TILE, y1 = y0 + TILE;
+    const regionKey = regionById(worldRegion().id)?.key, typical = regionKey && regionKey !== 'northAmerica' ? TYPICAL_CLIMATE[regionKey] ?? null : null;
     const i0 = Math.max(0, Math.floor((x0 + MAP_HALF) / CELL) - 1), i1 = Math.min(N - 1, Math.ceil((x1 + MAP_HALF) / CELL));
     const j0 = Math.max(0, Math.floor((y0 + MAP_HALF) / CELL) - 1), j1 = Math.min(N - 1, Math.ceil((y1 + MAP_HALF) / CELL));
     for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
@@ -355,14 +407,16 @@ export class Trees {
       const wooded = land ? land[2] * (1 - Math.max(0, Math.min(1, (land[4] - 0.55) / 0.35))) : 0;
       if (land) p = creek < 5 ? 0 : (land[0] + land[3] > 0.6 ? p * 0.08 : Math.min(WOODS_MOST, p * (0.25 + 0.75 * land[1]) + wooded * WOODS_MOST));
       if (hash(i, j, 3) > p) continue;
-      // Conifer stands and broadleaf woods; a third of the broadleaves are the tall kind.
-      const k = valueNoise(x / 400 + 50, y / 400) > 0.55 ? 1 : hash(i, j, 8) < 0.35 ? 2 : 0;
+      // Conifer stands and broadleaf woods (a third of the broadleaves the tall kind), or the region's own species.
+      const k = speciesOf(regionKey, valueNoise(x / 400 + 50, y / 400), hash(i, j, 8));
       const s = 0.75 + hash(i, j, 4) * 0.6;
       q.setFromAxisAngle(up, hash(i, j, 5) * Math.PI * 2);
       m.compose(pos.set(x, 0, -y), q, sc.set(s, s * (0.9 + hash(i, j, 6) * 0.3), s));
       const h = hash(i, j, 7);
-      const c = k !== 1 && h < 0.06 ? AUTUMN[h < 0.03 ? 0 : 1] : GREENS[Math.floor(h * GREENS.length)];
-      cell.push(j * N + i); kind.push(k); mat.push(...m.elements); col.push(c.r, c.g, c.b);
+      const own = SPECIES_GREENS[k], c = own ? own[Math.floor(h * own.length)] : k !== 1 && h < 0.06 ? AUTUMN[h < 0.03 ? 0 : 1] : GREENS[Math.floor(h * GREENS.length)];
+      // (crowns take the climate's colour: darker in the boreal north, olive-drab where it is dry)
+      const tint = climateAt ? tintOf(climateAt(x, y) ?? typical) : tintOf(typical);
+      cell.push(j * N + i); kind.push(k); mat.push(...m.elements); col.push(c.r * (tint?.r ?? 1), c.g * (tint?.g ?? 1), c.b * (tint?.b ?? 1));
     }
     // (no tile more than the most: the busiest tile there was before the land had its own woods)
     if (cell.length > TREES_MOST) thin(TREES_MOST, cell, kind, mat, col);
@@ -573,7 +627,7 @@ export class Trees {
     if (!force && this.planted.get(tile)?.sig === sig) return;
     this.dropPlanted(tile);
     if (!spots.length) return;
-    const shapes = [...this.full, ...this.small]; // 0-2 trees (see fullTrees), 3 bush, 4 flowers
+    const shapes = [...this.full.slice(0, 3), ...this.small]; // 0-2 trees (see fullTrees: the wild trees' own species come after), 3 bush, 4 flowers
     const by: number[][] = shapes.map(() => []), low: number[] = [];
     const n = spots.length / 5, mat = new Float32Array(n * 16), col = new Float32Array(n * 3);
     const m = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), sc = new THREE.Vector3(), pos = new THREE.Vector3();

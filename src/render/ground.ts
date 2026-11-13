@@ -60,6 +60,16 @@ export class Ground {
     return i >= 0 && j >= 0 && i < CLIMATE_PX && j < CLIMATE_PX ? this.snow[j * CLIMATE_PX + i] : 0;
   }
 
+  /** The climate at a point of the window (y north), for the wild trees' crowns (render/trees.ts setClimateAt); null until a cell's is known. */
+  climateAt(p: { x: number; y: number }): { dryness: number; warmth: number } | null {
+    const w = this.window;
+    if (!w || ![...this.cells.values()].some((g) => typeof g === 'object')) return null;
+    const i = Math.floor(((p.x + w.half) / (2 * w.half)) * CLIMATE_PX), j = Math.floor(((p.y + w.half) / (2 * w.half)) * CLIMATE_PX);
+    if (i < 0 || j < 0 || i >= CLIMATE_PX || j >= CLIMATE_PX) return null;
+    const o = (j * CLIMATE_PX + i) * 4;
+    return { dryness: this.climate[o] / 255, warmth: this.climate[o + 1] / 255 };
+  }
+
   /** Each frame, on the plane: the window. */
   frame(w: PlaneWindow): void {
     if (!this.window || !sameWindow(this.window, w) || this.window.k !== w.k) {
@@ -104,7 +114,7 @@ export class Ground {
     for (const k of koppen) if (k) count.set(k, (count.get(k) ?? 0) + 1);
     const top = [...count].sort((a, b) => b[1] - a[1])[0]?.[0];
     if (koppen.length) setDryness(climateOf(top ?? 0).dryness); // (the lots' yards: gravel in a dry place)
-    const to = top && !this.worldIn ? grassColour(climateOf(top)) : DEFAULT_TINT;
+    const to = forcedTint ?? (top && !this.worldIn ? grassColour(climateOf(top)) : DEFAULT_TINT);
     GRASS_UNIFORMS.uBase.value.set(to[0], to[1], to[2]);
     this.changed();
   }
@@ -114,6 +124,14 @@ export class Ground {
 async function inflate(z: Uint8Array): Promise<Uint8Array> {
   const s = new Blob([z as BlobPart]).stream().pipeThrough(new DecompressionStream('deflate'));
   return new Uint8Array(await new Response(s).arrayBuffer());
+}
+
+let forcedTint: readonly number[] | null = null;
+/** The grass's tint whatever the place (a region forced for a look: main.ts setRegion), or null to go by the place again. */
+export function forceGroundTint(c: readonly number[] | null): void {
+  forcedTint = c;
+  const to = c ?? DEFAULT_TINT;
+  GRASS_UNIFORMS.uBase.value.set(to[0], to[1], to[2]);
 }
 
 /** Today's green: the grass as it was before it had a place on Earth (a temperate wet place, Cfb), and its base under the Earth's ground. */

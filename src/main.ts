@@ -23,10 +23,13 @@ import { buildTransitOverlay } from './render/transitOverlay';
 import { SignalMesh } from './render/signalMesh';
 import { holeMaterial, LOOK, toonMaterial } from './render/toon';
 import { SHADOW, shadowOf } from './render/shadows';
-import { setWoodsAt, Trees } from './render/trees';
+import { setClimateAt, setWoodsAt, Trees } from './render/trees';
 import { buildUrbanGround, UrbanGround } from './render/urban';
 import { onGroundEra } from './render/lotGround';
-import { forceRegion, REGIONS } from './world/regions';
+import { forceRegion, REGIONS, TYPICAL_CLIMATE, type RegionKey } from './world/regions';
+import { grassColour } from './world/climate';
+import { forceGroundTint } from './render/ground';
+import { setDryness } from './render/lotGround';
 import { WaterMesh, FAR_MPP } from './render/water';
 import { coarseBusy, pumpCoarse, terrainStamps, terrainVersion, waterDepth } from './world/water';
 import { hillStamps, hillVersion, pressAll } from './world/hills';
@@ -990,7 +993,24 @@ let modelAt: { x: number; y: number } | null = null;
 let tutorialTown: { x: number; y: number } | null = null;
 
 // ?region=nordic: new buildings in another architecture region's styles, for a look (world/regions.ts; the server's own online).
-if (params.get('region') && !forceRegion(params.get('region'))) console.warn(`No region called ${params.get('region')}: ${REGIONS.map((r) => r.key).join(', ')}.`);
+/**
+ * Build in another region for a look (?region=nordic, or game.setRegion('nordic') in the console): new buildings in its styles, and on a
+ * map with no place on Earth, its typical climate for the grass, the yards and the trees.
+ */
+function setRegion(key: string | null): boolean {
+  const r = forceRegion(key);
+  if (key && !r) { console.warn(`No region called ${key}: ${REGIONS.map((x) => x.key).join(', ')}.`); return false; }
+  const typical = key ? TYPICAL_CLIMATE[key as RegionKey] : undefined;
+  if (!currentMap().onGlobe) {
+    forceGroundTint(typical ? grassColour(typical) : null);
+    setDryness(typical?.dryness ?? 0);
+    trees.reset();
+    trees.update(world.net, world.buildings, `${buildingsKey()}:${urbanGround.version}:${key}`, urbanCells, bareGround());
+    view.invalidate();
+  }
+  return true;
+}
+if (params.get('region')) setRegion(params.get('region'));
 
 /** Play on New York with all of Manhattan built street by street (?map=nyc) instead of The Region, where the mode allows (scenarios.ts, playsOnNewYork). */
 let onNewYork = params.get('map') === 'nyc';
@@ -1581,6 +1601,7 @@ if (sharedWorld) {
     // (the wild trees stand in the land's real woods, and keep off its deserts)
     const g = ground;
     setWoodsAt((x, y) => g.woodsAt(x, y));
+    setClimateAt((x, y) => g.climateAt({ x, y }));
     g.landCame = () => trees.regrow();
     view.scene.add(baseMap.group);
     overviews = new Overviews(apiOf(serverUrl(params)));
@@ -1601,4 +1622,4 @@ if (sharedWorld) {
 }
 if (landing && globe) void globe.land();
 
-Object.assign(window, { game: { setRegion: forceRegion, get lowRes() { return lowRes; }, get baseMap() { return baseMap; }, get overviews() { return overviews; }, get farRoads() { return farRoads; }, get realMap() { return realMap; }, get ground() { return ground; }, world, view, terrainChanged, tools, cars, buses, trucks, water, waterMesh, hillMesh, drawPlots, drawZones, rebuilt, roads, lots, worker, hud, signals, trees, demolitions, constructions, minimap, daylight, streetlights, life, freight, globe: () => globe, plane: () => plane, waterAt: waterDepth } });
+Object.assign(window, { game: { setRegion, get lowRes() { return lowRes; }, get baseMap() { return baseMap; }, get overviews() { return overviews; }, get farRoads() { return farRoads; }, get realMap() { return realMap; }, get ground() { return ground; }, world, view, terrainChanged, tools, cars, buses, trucks, water, waterMesh, hillMesh, drawPlots, drawZones, rebuilt, roads, lots, worker, hud, signals, trees, demolitions, constructions, minimap, daylight, streetlights, life, freight, globe: () => globe, plane: () => plane, waterAt: waterDepth } });

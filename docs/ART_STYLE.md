@@ -156,8 +156,22 @@ downtown leans global (30% local in the core, 70% past the inner ring). The styl
 append-only), and with its blocks, so a later change to the table never repaints a city. The Northeast pieces are its styles:
 brownstone terraces, brick walk-ups with fire escapes and more tanks, triple-deckers.
 
-`?region=nordic` (or `game.setRegion('nordic')`) builds new buildings in another region, for a look; `FORCE_REGION=nordic` does it on
-a server.
+`?region=nordic` (or `game.setRegion('nordic')`) builds new buildings in another region, for a look, and on a map with no place on
+Earth paints the grass, yards and trees in its typical climate (`TYPICAL_CLIMATE`); `FORCE_REGION=nordic` does it on a server.
+
+The pilot regions (`src/world/layouts/regional.ts`), from the palettes of the old themes:
+
+| | Nordic | Mediterranean |
+|---|---|---|
+| Houses | a storey and a half of painted timber (Falu red, ochre, white) under a steep dark gable, a porch, a shed, no garage | stucco under a low hip of clay tiles, shutters, a walled garden, a car port; whitewashed cubes with blue shutters now and then |
+| Terraces | painted timber, steep dark gables | stucco, low tiled gables, shutters |
+| Walk-ups, shopfronts | rendered walls under mansards | stucco and shutters; taller shopfronts under tiles |
+| Apartments | a city block to the street round a court, granite base, mansard of tin or copper, now and then a corner tower | the same block in warm stucco, shutters, a balcony at each floor, a tiled hip |
+| Wild trees | spruce and pine stands with birch | umbrella pines, cypresses, olives, a few broadleaves |
+
+Roof parts: `Block.roof = 'mansard'` (the same ten triangles near and far), `Block.tiles` (four courses up each long slope, up close
+only), `Block.shutters` (a panel behind each window on the street face, up close only). A regional building is within a fifth of its
+kind's triangles. The wild trees' crowns are tinted by the climate (`treeColour`), boreal darker and dry olive-drab.
 
 ## Time of day
 

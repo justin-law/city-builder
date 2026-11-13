@@ -159,7 +159,34 @@ export const STYLES: StyleDef[] = [
   { id: 3, kind: 'walkup', key: 'walkup', regions: { '*': 1 } },
   { id: 4, kind: 'walkup', key: 'brickWalkup', regions: { usNortheast: 1 } },
   { id: 5, kind: 'walkup', key: 'tripleDecker', regions: { usNortheast: 0.6 }, fits: (b) => b.w <= 16 && b.d >= 22 && b.size !== 'large' },
+  // The pilot regions (the plan's Phased rollout, step 2): Nordic and the Mediterranean, beside the global set.
+  { id: 6, kind: 'house', key: 'suburban', regions: { '*': 1 } },
+  { id: 7, kind: 'house', key: 'nordicHouse', regions: { nordic: 1 } },
+  { id: 8, kind: 'house', key: 'medHouse', regions: { mediterranean: 1 } },
+  { id: 9, kind: 'house', key: 'whiteCube', regions: { mediterranean: 0.4 } },
+  { id: 10, kind: 'rowhouse', key: 'nordicRow', regions: { nordic: 1 } },
+  { id: 11, kind: 'rowhouse', key: 'medRow', regions: { mediterranean: 1 } },
+  { id: 12, kind: 'walkup', key: 'nordicWalkup', regions: { nordic: 1 } },
+  { id: 13, kind: 'walkup', key: 'medWalkup', regions: { mediterranean: 1 } },
+  { id: 14, kind: 'apartments', key: 'period', regions: { '*': 1 } },
+  { id: 15, kind: 'apartments', key: 'nordicBlock', regions: { nordic: 1 }, fits: (b) => (b.size ?? 'medium') === 'medium' },
+  { id: 16, kind: 'apartments', key: 'medBlock', regions: { mediterranean: 1 }, fits: (b) => (b.size ?? 'medium') === 'medium' },
+  { id: 17, kind: 'storefront', key: 'mainStreet', regions: { '*': 1 } },
+  { id: 18, kind: 'storefront', key: 'nordicFront', regions: { nordic: 1 } },
+  { id: 19, kind: 'storefront', key: 'medFront', regions: { mediterranean: 1 } },
 ];
+
+/**
+ * A region's climate as it most often is (world/climate.ts's square of dryness and warmth): for the grass, the yards and the trees where
+ * the Earth's own isn't known, as in single player with a region forced (?region=), or a made-up map.
+ */
+export const TYPICAL_CLIMATE: Partial<Record<RegionKey, { dryness: number; warmth: number }>> = {
+  northAmerica: { dryness: 0.1, warmth: 0.55 }, usNortheast: { dryness: 0.05, warmth: 0.6 }, sunBelt: { dryness: 0.8, warmth: 0.85 },
+  nordic: { dryness: 0.1, warmth: 0.35 }, mediterranean: { dryness: 0.5, warmth: 0.72 }, westernEurope: { dryness: 0.1, warmth: 0.55 },
+  centralEurope: { dryness: 0.1, warmth: 0.52 }, britishIsles: { dryness: 0.08, warmth: 0.5 }, easternEurope: { dryness: 0.2, warmth: 0.45 },
+  mena: { dryness: 0.9, warmth: 0.85 }, southAsia: { dryness: 0.5, warmth: 0.95 }, china: { dryness: 0.15, warmth: 0.7 }, japanKorea: { dryness: 0.05, warmth: 0.65 },
+  southeastAsia: { dryness: 0.05, warmth: 1 }, subSaharan: { dryness: 0.55, warmth: 0.95 }, latinAmerica: { dryness: 0.3, warmth: 0.9 }, oceania: { dryness: 0.5, warmth: 0.8 },
+};
 export const styleById = (id: number | undefined) => (id === undefined ? undefined : STYLES.find((s) => s.id === id));
 export const styleKey = (b: Building): string | undefined => styleById(b.style)?.key;
 

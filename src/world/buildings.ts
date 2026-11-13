@@ -16,6 +16,7 @@ import { factoryLayout, landfillLayout, officeLayout, powerLayout, warehouseLayo
 import { applyCapacity, averageOf, capacityMeasure, floorArea, sizedLot, sizeOf, TOWER_CAP, type SizeId, type Standard } from './sizes';
 import { clipToWedge, FLATIRON_KINDS, flatironLayout, type Taper, type Wedge } from './wedge';
 import { pickStyle, styleKey } from './regions';
+import { europeanBlock, medHouse, nordicHouse, regionalize, whiteCube } from './layouts/regional';
 export { bayLength, landfillDocks } from './layouts/civic';
 export { terminalDocks } from './layouts/outskirts';
 
@@ -122,7 +123,7 @@ export interface Block {
   d: number;
   h: number;
   color: string;
-  roof?: 'gable' | 'hip' | 'flat';
+  roof?: 'gable' | 'hip' | 'flat' | 'mansard';
   /** Gable rise in metres (default 2.6). */
   rise?: number;
   /** Roof colour for gables (default: the house's roof marker). */
@@ -137,6 +138,10 @@ export interface Block {
   glass?: string;
   /** Narrower at the back than at the front, with slanted walls (on a wedge lot: see wedge.ts); u, w are its front's. */
   taper?: Taper;
+  /** A pitched roof of clay tiles: courses drawn across it up close (see buildingMesh.ts tileCourses). */
+  tiles?: true;
+  /** Shutters of this colour beside each window (drawn up close, with the windows). */
+  shutters?: string;
   /** Only drawn up close (stoop steps, porch rails): left out of the plainer meshes from further away (see buildingMesh.ts plainOne). */
   detail?: true;
   /** A wooden water tank standing on legs this tall on the roof below y0: drawn round with a conical lid up close, a box from further away. */
@@ -621,6 +626,9 @@ function sizedTower(b: Building, rnd: () => number, large: boolean): void {
 function apartmentLayout(b: Building, rnd: () => number): void {
   if (sizeOf(b) === 'tall') { forced = null; residentialTower(b, rnd); return; }
   if (sizeOf(b) !== 'medium') { forced = null; sizedApartments(b, rnd, sizeOf(b) === 'large'); return; }
+  // (in the pilot regions, a European city block: see layouts/regional.ts; not when a downtown asks for a period's)
+  const regional = styleKey(b);
+  if (!forced && (regional === 'nordicBlock' || regional === 'medBlock')) { europeanBlock(b, rnd, regional === 'nordicBlock'); return; }
   const want = forced !== 'filler' ? forced : null;
   forced = null;
   let floors = 5 + ((rnd() * 7) | 0);
@@ -910,6 +918,11 @@ function residentialTower(b: Building, rnd: () => number): void {
  * around cul-de-sac bulbs get a smaller house.
  */
 function houseLayout(b: Building, rnd: () => number): void {
+  // (in the pilot regions, their own houses: see layouts/regional.ts)
+  const regional = styleKey(b);
+  if (regional === 'nordicHouse') { nordicHouse(b, rnd); return; }
+  if (regional === 'medHouse') { medHouse(b, rnd); return; }
+  if (regional === 'whiteCube') { whiteCube(b, rnd); return; }
   if (sizeOf(b) !== 'medium') { sizedHouse(b, rnd, sizeOf(b) === 'large'); return; }
   const wall = rnd() < 0.6 ? REAL_WALLS[(rnd() * REAL_WALLS.length) | 0] : HOUSE_COLORS[(rnd() * HOUSE_COLORS.length) | 0];
   const roof = rnd() < 0.65 ? REAL_ROOFS[(rnd() * REAL_ROOFS.length) | 0] : ROOF_COLORS[(rnd() * ROOF_COLORS.length) | 0];
@@ -1051,7 +1064,8 @@ const ROW_ROOFS = ['#4a4f58', '#5d4a42', '#3f4a52'];
  */
 function rowhouseLayout(b: Building, rnd: () => number): void {
   const z = sizeOf(b);
-  if (z !== 'medium') { terrace(b, rnd, z === 'large'); return; }
+  const style = styleKey(b), regional = style === 'nordicRow' || style === 'medRow';
+  if (z !== 'medium') { terrace(b, rnd, z === 'large'); if (regional) regionalize(b, rnd, style); return; }
   const brown = styleKey(b) === 'brownstone'; // (a terrace in the US Northeast's cores, often: see regions.ts)
   const pitched = rnd() < 0.5 && !brown; // a terrace is all flat roofs or all gables
   // (as many houses as fit at about 10 m each: three on the standard 30 m lot, more or fewer on a lot packed to its frontage)
@@ -1060,6 +1074,7 @@ function rowhouseLayout(b: Building, rnd: () => number): void {
   b.households = n;
   // Brownstones: a raised stone base, a stoop up to the parlour floor, a cornice.
   if (brown) brownstones(b, rnd, wk);
+  if (regional) regionalize(b, rnd, style);
   // Parking at the back of the lot (a garden between it and the houses on a deep one).
   const pv = b.d - 5, stalls = Math.max(2, Math.floor((b.w - 4) / 6));
   b.paved.push({ u: 0, v: pv, w: b.w - 4, d: 8, noApron: true });

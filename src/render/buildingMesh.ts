@@ -158,10 +158,12 @@ function buildOne(original: Building): Chunk {
       blockBox(m, b, k, y0, k.h, k.color, flat && (cap || !covered) ? ROOF_DECKS[(b.id + i) % ROOF_DECKS.length] : undefined);
       if (flat) flatRoof(m, b, k, i, taken);
       if (!k.plain) windows(m, b, k);
+      if (k.roof === 'mansard') mansard(m, b, k.u, k.v, k.w + 0.3, k.d + 0.3, y0 + k.h, k.rise ?? 3, k.roofColor ?? '#4a4f55');
       if (k.roof === 'gable' || k.roof === 'hip') {
         const roofColor = k.roofColor ?? b.blocks.find((r) => r.h < 0.05)?.color ?? '#7a4a3a';
         if (k.roof === 'hip') hip(m, b, k.u, k.v, k.w + 0.7, k.d + 0.7, y0 + k.h, k.rise ?? 2.4, roofColor);
         else gable(m, b, k.u, k.v, k.w + 0.6, k.d + 0.6, y0 + k.h, k.rise ?? 2.6, roofColor);
+        if (k.tiles) tileCourses(m, b, k, y0 + k.h, roofColor);
         // A chimney through the roof of most houses.
         if (b.kind === 'house' && !k.plain && b.id % 5 < 3) {
           const q = localPoint(b, k.u + (b.id % 2 ? 0.24 : -0.24) * k.w, k.v + 0.12 * k.d);
@@ -194,7 +196,7 @@ function plainOne(m: MeshBuilder, b: Building, level: number): void {
     if (k.h < 0.05 || (k.plain && k.w === 1.9 && k.d === 4.4 && k.h === 1.4) || k.detail || k.fireEscape) continue; // (roof colour markers, parked cars, what is only drawn up close)
     if (k.tank !== undefined) { blockBox(m, b, k, (k.y0 ?? 0) - k.tank, k.h + k.tank, k.color); continue; } // (a tank and its legs: one box)
     const y0 = b.kind === 'gas' && k.h < 1 ? 4.6 : k.y0 ?? 0;
-    const pitched = k.roof === 'gable' || k.roof === 'hip';
+    const pitched = k.roof === 'gable' || k.roof === 'hip' || k.roof === 'mansard';
     const h = k.h + (pitched ? (k.rise ?? 2.5) / 2 : 0);
     const top = pitched ? k.roofColor ?? b.blocks.find((r) => r.h < 0.05)?.color ?? '#7a4a3a'
       : k.roof === 'flat' && !k.plain && k.h >= 3 ? ROOF_DECKS[(b.id + i) % ROOF_DECKS.length] : undefined;
@@ -389,6 +391,8 @@ function windows(m: MeshBuilder, b: Building, k: Building['blocks'][number]): vo
       for (let i = 0; i < across; i++) {
         const mid = -sd.len / 2 + step * (i + 0.5);
         if (home) quad(mid - 0.88, mid + 0.88, y0 - 0.18, y0 + 1.68, FRAME, 0.04); // painted frames on houses
+        // (shutters: one panel behind the window on the street face, open either side of it; the other walls go without)
+        if (k.shutters && sd.nv === -1) quad(mid - 1.25, mid + 1.25, y0 - 0.05, y0 + 1.55, k.shutters, 0.05);
         quad(mid - 0.7, mid + 0.7, y0, y0 + 1.5, lit(glass));
       }
     }
@@ -415,6 +419,39 @@ function hip(m: MeshBuilder, b: Building, u: number, v: number, w: number, d: nu
     up(c[1], c[2], rB, base); up(c[1], rB, rA, base);
     up(c[3], c[0], rA, dark); up(c[3], rA, rB, dark);
     up(c[0], c[1], rA, base); up(c[2], c[3], rB, dark);
+  }
+}
+
+/**
+ * A mansard (Block.roof 'mansard'): steep slopes on all four sides up to a flat top, a storey's worth of roof. The same few triangles
+ * near and far.
+ */
+function mansard(m: MeshBuilder, b: Building, u: number, v: number, w: number, d: number, y0: number, rise: number, color: string): void {
+  const i = Math.min(1.4, w * 0.18, d * 0.18), y1 = y0 + rise;
+  const P = (du: number, dv: number, y: number) => { const p = localPoint(b, u + du, v + dv); return [p.x, y, -p.y]; };
+  const c = [P(-w / 2, -d / 2, y0), P(w / 2, -d / 2, y0), P(w / 2, d / 2, y0), P(-w / 2, d / 2, y0)];
+  const t = [P(-w / 2 + i, -d / 2 + i, y1), P(w / 2 - i, -d / 2 + i, y1), P(w / 2 - i, d / 2 - i, y1), P(-w / 2 + i, d / 2 - i, y1)];
+  for (let a = 0; a < 4; a++) { const z = (a + 1) % 4; m.quad(c[a], c[z], t[z], t[a], color); }
+  m.quad(t[0], t[1], t[2], t[3], new THREE.Color(color).multiplyScalar(1.12), [0, 1, 0]);
+}
+
+/**
+ * Courses of clay tiles across a pitched roof's long slopes (Block.tiles), up close: four darker lines up each, following the slope
+ * (the hip's ends are left plain: from above they read the same).
+ */
+function tileCourses(m: MeshBuilder, b: Building, k: Block, y0: number, color: string): void {
+  const hipped = k.roof === 'hip', along = k.w >= k.d || !hipped, rise = k.rise ?? (hipped ? 2.4 : 2.6);
+  const W = (along ? k.w : k.d) + 0.6, D = (along ? k.d : k.w) + 0.6, ridge = hipped ? Math.abs(W - D) / 2 : W / 2;
+  const P = (a: number, c: number, y: number) => { const p = along ? localPoint(b, k.u + a, k.v + c) : localPoint(b, k.u + c, k.v + a); return [p.x, y, -p.y]; };
+  const dark = new THREE.Color(color).multiplyScalar(0.72);
+  const up = (p: number[][]) => { // (wound to face up)
+    const ny = (p[1][2] - p[0][2]) * (p[2][0] - p[0][0]) - (p[1][0] - p[0][0]) * (p[2][2] - p[0][2]);
+    if (ny >= 0) m.quad(p[0], p[1], p[2], p[3], dark); else m.quad(p[3], p[2], p[1], p[0], dark);
+  };
+  for (const s of [-1, 1]) for (const f of [0.2, 0.4, 0.6, 0.8]) {
+    const g = f + 0.06, half = (q: number) => W / 2 - q * (W / 2 - ridge);
+    const c0 = s * (D / 2) * (1 - f), c1 = s * (D / 2) * (1 - g), y = (q: number) => y0 + q * rise + 0.05;
+    up([P(-half(f), c0, y(f)), P(half(f), c0, y(f)), P(half(g), c1, y(g)), P(-half(g), c1, y(g))]);
   }
 }
 

@@ -83,7 +83,7 @@ export function clipToWedge(b: Building): void {
     const a0 = k.u - k.w / 2, a1 = k.u + k.w / 2, c0 = k.v - k.d / 2;
     let c1 = Math.min(k.v + k.d / 2, b.d);
     if (inside(a0, c0) && inside(a1, c0) && inside(a0, c1) && inside(a1, c1) && c1 === k.v + k.d / 2) { out.push(k); continue; }
-    const pitched = k.roof === 'gable' || k.roof === 'hip';
+    const pitched = k.roof === 'gable' || k.roof === 'hip' || k.roof === 'mansard';
     if (k.w < 6 || k.d < 6 || c0 < 0) continue; // (a fitting, a car, a sign, a canopy over the sidewalk: gone where it doesn't fit)
     if (c1 - c0 < 3) continue;
     if (pitched) { // narrower under the same roof

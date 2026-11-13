@@ -1,6 +1,7 @@
 import type { Building } from '../buildings';
 import { AWNINGS, BRICK, COPING, CORNICE, FRONT_DOORS, HOUSE_COLORS, ISLAND, localSpace, OFFICE_NAMES, REAL_ROOFS, REAL_WALLS, stallRows, underground, waterTank } from '../layoutParts';
 import { styleKey } from '../regions';
+import { regionalize } from './regional';
 import { sizeOf } from '../sizes';
 
 // ---- main street: corner shops, shopfronts, walk-ups and small offices
@@ -213,6 +214,7 @@ export function storefrontLayout(b: Building, rnd: () => number): void {
       for (let u = -b.w / 2 + 3; u <= b.w / 2 - 3; u += 3.2) b.spaces.push(localSpace(b, u, b.d - 4, 1));
     }
     underground(b, n * 2, 0, b.d - 2);
+    regionalFront(b, rnd);
     return;
   }
   b.jobs = Math.round(n * (sign ? 3 : 4.5));
@@ -224,6 +226,13 @@ export function storefrontLayout(b: Building, rnd: () => number): void {
     for (let u = -b.w / 2 + 3; u <= b.w / 2 - 3; u += 3.2) b.spaces.push(localSpace(b, u, b.d - 4, 1));
   }
   underground(b, n * 2, 0, b.d - 2); // (and the lane behind takes the rest)
+  regionalFront(b, rnd);
+}
+
+/** A row of shopfronts in a pilot region (world/regions.ts): repainted, and roofed as there (see regional.ts). */
+function regionalFront(b: Building, rnd: () => number): void {
+  const style = styleKey(b);
+  if (style === 'nordicFront' || style === 'medFront') regionalize(b, rnd, style);
 }
 
 /**
@@ -239,7 +248,7 @@ export function walkupLayout(b: Building, rnd: () => number): void {
   // another; the brick ones have fire escapes on the street more often, and water tanks.
   const style = styleKey(b);
   if (style === 'tripleDecker') { tripleDecker(b, rnd); return; }
-  const northeast = style === 'brickWalkup';
+  const northeast = style === 'brickWalkup', regional = style === 'nordicWalkup' || style === 'medWalkup';
   const n = Math.max(1, Math.round(b.w / 14)), fw = (b.w - 0.2) / n; // (wall to wall with the next lot: see world/packing.ts)
   // A small one is a narrow house of two or three floors; a large one runs deeper and rises five or six.
   const bd = z === 'large' ? Math.min(17, b.d - 12) : z === 'small' ? Math.min(12, Math.max(9, b.d - 8)) : Math.min(14, Math.max(9, b.d - 9)), vc = 3.5 + bd / 2;
@@ -250,9 +259,9 @@ export function walkupLayout(b: Building, rnd: () => number): void {
     b.blocks.push({ u, v: vc - bd / 2 - 0.3, w: fw + 0.2, d: 0.8, h: 1, y0: h - 0.7, color: pick(CORNICE), plain: true });
     if (form === 1) for (const du of fw > 9 ? [-fw / 4, fw / 4] : [0]) b.blocks.push({ u: u + du, v: vc - bd / 2 - 0.7, w: Math.min(3.4, fw * 0.3), d: 1.4, h: h - 3.2, y0: 3.2, color: '#e9e2d3', roof: 'flat' }); // bays
     // A fire escape on the street face of the taller ones (the bays leave it no room).
-    if ((form === 2 || (northeast && form === 0 && rnd() < 0.5)) && h > 6.4) b.blocks.push({ u: u + fw * 0.2, v: vc - bd / 2 - 0.45, w: Math.min(3, fw * 0.3), d: 0.9, h: h - 6.4, y0: 3.4, color: '#33363b', plain: true, fireEscape: true });
+    if (((form === 2 && !regional) || (northeast && form === 0 && rnd() < 0.5)) && h > 6.4) b.blocks.push({ u: u + fw * 0.2, v: vc - bd / 2 - 0.45, w: Math.min(3, fw * 0.3), d: 0.9, h: h - 6.4, y0: 3.4, color: '#33363b', plain: true, fireEscape: true });
     b.blocks.push({ u: u - fw * 0.2, v: vc - bd / 2 - 1.1, w: 2, d: 2.2, h: 1, color: '#b9b2a4', plain: true }); // the stoop
-    if (rnd() < (northeast ? 0.55 : 0.4)) waterTank(b, u - 1, vc + 1, h, 2.6); // a roof tank
+    if (rnd() < (northeast ? 0.55 : regional ? 0 : 0.4)) waterTank(b, u - 1, vc + 1, h, 2.6); // a roof tank
     homes += Math.max(2, Math.round((fw / 7) * floors * 0.7));
   }
   // On a deep lot the house runs back in a rear wing (more flats), leaving a yard behind.
@@ -263,6 +272,7 @@ export function walkupLayout(b: Building, rnd: () => number): void {
     homes += Math.max(1, Math.round(((b.w - 1.6) * (yard - back)) / 90 * floors * 0.5));
   }
   b.households = homes;
+  if (regional) regionalize(b, rnd, style!);
   if (b.d >= 24) {
     b.paved.push({ u: 0, v: (yard + b.d) / 2 + 0.5, w: b.w - 2, d: b.d - yard - 1, noApron: true });
     for (let u = -b.w / 2 + 3; u <= b.w / 2 - 3; u += 3.2) b.spaces.push(localSpace(b, u, b.d - 4, 1));
