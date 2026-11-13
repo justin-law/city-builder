@@ -74,6 +74,7 @@ const ny = await densest(['walkup', 'apartments', 'storefront', 'tower']);
 console.log('Manhattan block at', ny);
 await shot('ne-top', ny.x, ny.y, 120, TOP);
 await shot('ne-34', ny.x, ny.y, 120, THREE_Q);
+await shot('ne-close', ny.x, ny.y, 45, THREE_Q, 20 * DEG); // (up close: stoops, fire escapes, tanks)
 // ...and the densest core of towers and apartment blocks.
 const core = await densest(['apartments', 'tower']);
 console.log('Manhattan core at', core);

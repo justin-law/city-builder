@@ -29,7 +29,7 @@ const MOON = new THREE.Vector3(0.34, 0.4, 0.62);
 const GOLD = new THREE.Vector3(1.06, 0.9, 0.75);
 const SKY_DAY = new THREE.Color(SKY), SKY_DUSK = new THREE.Color('#d9906a'), SKY_NIGHT = new THREE.Color('#141c33');
 const HAZE_DAY = new THREE.Color('#d6e8f4'), HAZE_DUSK = new THREE.Color('#f0c7a0'), HAZE_NIGHT = new THREE.Color('#27314d');
-const SHADOW_DAY = new THREE.Vector3(0.56, 0.61, 0.82);
+const SHADOW_DAY = new THREE.Vector3(0.49, 0.54, 0.77);
 
 const SUNRISE = 6, SUNSET = 20, NOON = 13;
 /** The sun's highest point, in degrees. */

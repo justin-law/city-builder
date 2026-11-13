@@ -89,6 +89,13 @@ as a city that grew over a century (`towerLayout`, `apartmentLayout` in
 | Tapering glass, 2010s | stages shrinking to a blade | | |
 | Stacked boxes, 2015 | offset volumes, dark gaps | | |
 
+Northeast pieces for terraces and walk-ups (`rowhouseLayout` in `buildings.ts`, `walkupLayout` in `layouts/mainStreet.ts`): flat-roofed
+terraces are often brownstones (a raised stone base, a stoop up to the parlour floor, a cornice); narrow walk-ups are now and then
+triple-deckers (three painted wooden flats, porches stacked down one side); walk-ups carry iron fire escapes on the street face (a landing
+a floor and ladders, `Block.fireEscape`) and, more often than not, a wooden water tank on legs (`Block.tank`), which mid-rises and the
+pre-war blocks have too. Stoop steps, porch rails and fire escapes are only drawn up close (`Block.detail`). These are new blocks on new
+buildings: what is standing keeps its saved blocks.
+
 The low apartment types only appear on blocks of seven floors or fewer. Most styles come in two or three forms, picked per building: for example a Chicago block may be solid, a U round a light court, or have a stone attic; a pre-war apartment house may be a plain block, an H round an entrance court, or stepped back at the top; a tower in the park may be a slab, a cross, or two point blocks.
 
 ### Infill: buildings that fit the gap

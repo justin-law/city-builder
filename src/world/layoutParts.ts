@@ -121,3 +121,7 @@ export const BRIGHT = ['#e05a47', '#f2b134', '#3f8fd0', '#4a9b7f', '#8a63c9', '#
 export const OFFICE_NAMES: [string, string, string][] = [
   ['SYNERGY PARK', '#20303c', '#e8f2f8'], ['PARADIGM POINTE', '#2f4f8f', '#ffffff'], ['LEVERAGE CAMPUS', '#1f6a5a', '#eafff6'], ['CUBICLE COMMONS', '#4a4e5c', '#ffd23f'],
 ];
+/** A rooftop water tank, s across, on legs 2 m tall, its legs standing on a roof at height y (see Block.tank). */
+export function waterTank(b: Building, u: number, v: number, y: number, s = 3.2): void {
+  b.blocks.push({ u, v, w: s, d: s, h: s * 1.1, y0: y + 2, color: '#8a5a3c', plain: true, tank: 2 });
+}

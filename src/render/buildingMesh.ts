@@ -136,6 +136,8 @@ function buildOne(original: Building): Chunk {
       const c = localPoint(b, k.u, k.v);
       if (k.h < 0.05) continue; // roof colour markers handled below
       if (k.plain && k.w === 1.9 && k.d === 4.4 && k.h === 1.4) { parkedCar(m, b, k); continue; } // scenery cars (see parkCars)
+      if (k.tank !== undefined) { waterTank(m, b, k); continue; }
+      if (k.fireEscape) { fireEscape(m, b, k); continue; }
       if (b.kind === 'gas' && k.h < 1) {
         // canopy on posts
         m.box(c.x, c.y, k.w, k.d, 4.6, k.h, b.ux, b.uy, k.color, '#f2f2ee');
@@ -151,7 +153,9 @@ function buildOne(original: Building): Chunk {
       const cap = !!k.plain && y0 > 3 && k.h <= 2.6 && k.w >= 10 && k.d >= 10;
       const flat = cap || (k.roof === 'flat' && !k.plain && k.h >= 3 && Math.min(k.w, k.d) >= 6);
       const taken = flat && roofTaken(b, k);
-      blockBox(m, b, k, y0, k.h, k.color, flat && (cap || !taken) ? ROOF_DECKS[(b.id + i) % ROOF_DECKS.length] : undefined);
+      // (a water tank or a cornice along its front leaves the deck to be seen: only another tier or a slab over most of it covers it)
+      const covered = taken && roofTaken(b, k, true);
+      blockBox(m, b, k, y0, k.h, k.color, flat && (cap || !covered) ? ROOF_DECKS[(b.id + i) % ROOF_DECKS.length] : undefined);
       if (flat) flatRoof(m, b, k, i, taken);
       if (!k.plain) windows(m, b, k);
       if (k.roof === 'gable' || k.roof === 'hip') {
@@ -187,7 +191,8 @@ function plainOne(m: MeshBuilder, b: Building, level: number): void {
   drawLotGround(m, b, false, YARD_GREENS);
   for (const p of b.paved) { const c = localPoint(b, p.u, p.v); m.box(c.x, c.y, p.w, p.d, 0, 0.04, b.ux, b.uy, p.color ?? LOT); }
   for (const [i, k] of b.blocks.entries()) {
-    if (k.h < 0.05 || (k.plain && k.w === 1.9 && k.d === 4.4 && k.h === 1.4)) continue; // (roof colour markers, parked cars)
+    if (k.h < 0.05 || (k.plain && k.w === 1.9 && k.d === 4.4 && k.h === 1.4) || k.detail || k.fireEscape) continue; // (roof colour markers, parked cars, what is only drawn up close)
+    if (k.tank !== undefined) { blockBox(m, b, k, (k.y0 ?? 0) - k.tank, k.h + k.tank, k.color); continue; } // (a tank and its legs: one box)
     const y0 = b.kind === 'gas' && k.h < 1 ? 4.6 : k.y0 ?? 0;
     const pitched = k.roof === 'gable' || k.roof === 'hip';
     const h = k.h + (pitched ? (k.rise ?? 2.5) / 2 : 0);
@@ -225,14 +230,14 @@ function wallsOf(k: Block): { u: number; v: number; tu: number; tv: number; len:
 
 const GLASS = '#46597a', SHOPFRONT = '#5f7aa0', FRAME = '#f4f0e6', LOBBY = '#34425c';
 const YARD_GREENS = ['#3f7d2c', '#4a8a32', '#5b9a3a', '#356b27'];
-const ROOF_DECKS = ['#cfcbc0', '#c2beb4', '#d8d4ca', '#b9b6ad'];
+const ROOF_DECKS = ['#a8a49b', '#9c988f', '#b1ada3', '#938f88']; // (darker than the paving round them: blocks read from above)
 const AC_UNIT = '#e6e4de', SKYLIGHT = '#bfe0ee';
 const CHIMNEYS = ['#9a5a44', '#b9b0a2', '#8a4f3d'];
 
 /** Is something standing on this block's roof (another tier, a parapet slab, plant rooms, parked cars)? */
-function roofTaken(b: Building, k: Block): boolean {
+function roofTaken(b: Building, k: Block, butTanks = false): boolean {
   const top = (k.y0 ?? 0) + k.h;
-  return b.blocks.some((o) => o !== k && o.h >= 0.05 && (o.y0 ?? 0) > top - 0.95 && (o.y0 ?? 0) < top + 2.6
+  return b.blocks.some((o) => o !== k && o.h >= 0.05 && !(butTanks && (o.tank !== undefined || o.w * o.d < 0.5 * k.w * k.d)) && (o.y0 ?? 0) > top - 0.95 && (o.y0 ?? 0) < top + 2.6
     && Math.abs(o.u - k.u) < (o.w + k.w) / 2 && Math.abs(o.v - k.v) < (o.d + k.d) / 2);
 }
 
@@ -267,6 +272,42 @@ function flatRoof(m: MeshBuilder, b: Building, k: Block, i: number, taken: boole
       const p = localPoint(b, k.u + u, k.v + v);
       m.box(p.x, p.y, 2.4, 5.5, top, 0.09, b.ux, b.uy, SKYLIGHT);
     }
+  }
+}
+
+const TANK_LID = '#5b3a28', TANK_STAND = '#3c3f44', IRON = '#33363b';
+
+/** A rooftop water tank (Block.tank): six staves round, a conical lid, on a stand. */
+function waterTank(m: MeshBuilder, b: Building, k: Block): void {
+  const c = localPoint(b, k.u, k.v), r = k.w / 2, y0 = k.y0 ?? 0, y1 = y0 + k.h, legs = k.tank ?? 0;
+  const ring: number[][] = [], top: number[][] = [];
+  for (let i = 0; i < 6; i++) {
+    const a = ((i + 0.5) * Math.PI) / 3, du = Math.cos(a) * r, dv = Math.sin(a) * r;
+    const x = c.x + b.ux * du + b.vx * dv, y = c.y + b.uy * du + b.vy * dv;
+    ring.push([x, y0, -y]); top.push([x, y1, -y]);
+  }
+  // (u, v is anticlockwise seen from above, as box has it: the staves face out)
+  for (let i = 0; i < 6; i++) { const j = (i + 1) % 6; m.quad(ring[i], ring[j], top[j], top[i], k.color); }
+  const apex = [c.x, y1 + r * 0.55, -c.y];
+  for (let i = 0; i < 6; i++) m.tri(top[i], top[(i + 1) % 6], apex, TANK_LID);
+  if (legs > 0.1) m.box(c.x, c.y, r * 1.1, r * 1.1, y0 - legs, legs, b.ux, b.uy, TANK_STAND); // the stand
+}
+
+/** An iron fire escape (Block.fireEscape) on a street face: a landing at every floor, its rail, and a ladder up to the next. */
+function fireEscape(m: MeshBuilder, b: Building, k: Block): void {
+  const y0 = k.y0 ?? 0, top = y0 + k.h, front = k.v - k.d / 2;
+  const P = (u: number, v: number, y: number) => { const p = localPoint(b, u, v); return [p.x, y, -p.y]; };
+  const n = [-b.vx, 0, b.vy];
+  // (wound to face the street, as the windows are, so it isn't culled)
+  const face = (p0: number[], p1: number[], p2: number[], p3: number[]) => {
+    if ((p1[0] - p0[0]) * n[2] - (p1[2] - p0[2]) * n[0] > 0) m.quad(p0, p1, p2, p3, IRON, n); else m.quad(p1, p0, p3, p2, IRON, n);
+  };
+  for (let y = y0; y <= top + 0.01; y += 3.2) {
+    const c = localPoint(b, k.u, k.v);
+    m.box(c.x, c.y, k.w, k.d, y + 0.1, 0, b.ux, b.uy, IRON); // (the landing: its deck alone)
+    // The rail along its outer edge (facing the street), and the ladder up to the landing above.
+    face(P(k.u - k.w / 2, front, y + 0.12), P(k.u + k.w / 2, front, y + 0.12), P(k.u + k.w / 2, front, y + 1), P(k.u - k.w / 2, front, y + 1));
+    if (y + 3.2 <= top + 0.01) face(P(k.u - k.w / 2 + 0.2, front + 0.3, y + 0.12), P(k.u - k.w / 2 + 0.7, front + 0.3, y + 0.12), P(k.u + k.w / 2 - 0.4, front + 0.3, y + 3.2), P(k.u + k.w / 2 - 0.9, front + 0.3, y + 3.2));
   }
 }
 

@@ -1,5 +1,5 @@
 import type { Building } from '../buildings';
-import { AWNINGS, BRICK, COPING, CORNICE, FRONT_DOORS, ISLAND, localSpace, OFFICE_NAMES, REAL_ROOFS, REAL_WALLS, stallRows, underground } from '../layoutParts';
+import { AWNINGS, BRICK, COPING, CORNICE, FRONT_DOORS, HOUSE_COLORS, ISLAND, localSpace, OFFICE_NAMES, REAL_ROOFS, REAL_WALLS, stallRows, underground, waterTank } from '../layoutParts';
 import { sizeOf } from '../sizes';
 
 // ---- main street: corner shops, shopfronts, walk-ups and small offices
@@ -234,6 +234,8 @@ export function storefrontLayout(b: Building, rnd: () => number): void {
 export function walkupLayout(b: Building, rnd: () => number): void {
   const z = sizeOf(b);
   const pick = <T,>(a: T[]) => a[(rnd() * a.length) | 0];
+  // A narrow one is now and then a triple-decker: three wooden flats, one over another.
+  if (z !== 'large' && b.w <= 16 && b.d >= 22 && rnd() < 0.4) { tripleDecker(b, rnd); return; }
   const n = Math.max(1, Math.round(b.w / 14)), fw = (b.w - 0.2) / n; // (wall to wall with the next lot: see world/packing.ts)
   // A small one is a narrow house of two or three floors; a large one runs deeper and rises five or six.
   const bd = z === 'large' ? Math.min(17, b.d - 12) : z === 'small' ? Math.min(12, Math.max(9, b.d - 8)) : Math.min(14, Math.max(9, b.d - 9)), vc = 3.5 + bd / 2;
@@ -243,9 +245,10 @@ export function walkupLayout(b: Building, rnd: () => number): void {
     b.blocks.push({ u, v: vc, w: fw - 0.15, d: bd, h, color: brick, roof: 'flat' });
     b.blocks.push({ u, v: vc - bd / 2 - 0.3, w: fw + 0.2, d: 0.8, h: 1, y0: h - 0.7, color: pick(CORNICE), plain: true });
     if (form === 1) for (const du of fw > 9 ? [-fw / 4, fw / 4] : [0]) b.blocks.push({ u: u + du, v: vc - bd / 2 - 0.7, w: Math.min(3.4, fw * 0.3), d: 1.4, h: h - 3.2, y0: 3.2, color: '#e9e2d3', roof: 'flat' }); // bays
-    if (form === 2 && h > 6.4) b.blocks.push({ u: u + fw * 0.2, v: vc - bd / 2 - 0.45, w: Math.min(3, fw * 0.3), d: 0.9, h: h - 6.4, y0: 3.4, color: '#33363b', plain: true }); // fire escape
+    // A fire escape on the street face of the taller ones (the bays leave it no room).
+    if ((form === 2 || (form === 0 && rnd() < 0.5)) && h > 6.4) b.blocks.push({ u: u + fw * 0.2, v: vc - bd / 2 - 0.45, w: Math.min(3, fw * 0.3), d: 0.9, h: h - 6.4, y0: 3.4, color: '#33363b', plain: true, fireEscape: true });
     b.blocks.push({ u: u - fw * 0.2, v: vc - bd / 2 - 1.1, w: 2, d: 2.2, h: 1, color: '#b9b2a4', plain: true }); // the stoop
-    if (rnd() < 0.4) b.blocks.push({ u: u - 1, v: vc + 1, w: 2.4, d: 2.4, h: 3.2, y0: h + 1, color: '#8a5a3c', plain: true }); // a roof tank
+    if (rnd() < 0.55) waterTank(b, u - 1, vc + 1, h, 2.6); // a roof tank
     homes += Math.max(2, Math.round((fw / 7) * floors * 0.7));
   }
   // On a deep lot the house runs back in a rear wing (more flats), leaving a yard behind.
@@ -261,6 +264,36 @@ export function walkupLayout(b: Building, rnd: () => number): void {
     for (let u = -b.w / 2 + 3; u <= b.w / 2 - 3; u += 3.2) b.spaces.push(localSpace(b, u, b.d - 4, 1));
   }
   underground(b, Math.ceil(homes * 0.6), 0, b.d - 2);
+}
+
+/**
+ * A triple-decker (see walkupLayout): a three-storey wooden house of three flats, painted, a flat roof under a
+ * bracketed cornice, and porches stacked one over another down one side of the front, on posts, the stair up to
+ * the first. Parking down the back. The porch rails and posts are only drawn up close.
+ */
+function tripleDecker(b: Building, rnd: () => number): void {
+  const pick = <T,>(a: T[]) => a[(rnd() * a.length) | 0];
+  const wall = rnd() < 0.5 ? pick(HOUSE_COLORS) : pick(['#c9b79a', '#9fb2a4', '#d8c7a2', '#b9a28a', '#a7b8c4']), trim = '#f2ede2';
+  // (the house to one side of the lot, the drive down the other: su is the house's side, and its porches')
+  const su = rnd() < 0.5 ? -1 : 1, du = -su * (b.w / 2 - 1.6), hu = su * 1.7;
+  const w = Math.min(9.5, b.w - 3.8), d = Math.min(15, b.d - 9), front = 4.5, h = 9.6;
+  b.blocks.push({ u: hu, v: front + d / 2, w, d, h, color: wall, roof: 'flat' });
+  b.blocks.push({ u: hu, v: front + 0.2, w: w + 0.5, d: 1, h: 0.7, y0: h - 0.4, color: trim, plain: true }); // the cornice
+  // Porches, one to a floor, on the side with the door, under a roof of their own.
+  const pw = w * 0.55, pu = hu + su * (w / 2 - pw / 2), pv = front - 1.1;
+  for (let f = 0; f < 3; f++) {
+    const y = 0.6 + f * 3.2;
+    b.blocks.push({ u: pu, v: pv, w: pw, d: 2.2, h: 0.25, y0: y, color: trim, plain: true });
+    b.blocks.push({ u: pu, v: pv - 1.05, w: pw, d: 0.1, h: 0.9, y0: y + 0.25, color: trim, plain: true, detail: true }); // its rail
+  }
+  b.blocks.push({ u: pu, v: pv, w: pw + 0.2, d: 2.4, h: 0.2, y0: h - 0.2, color: trim, plain: true }); // the porch roof
+  for (const e of [-1, 1]) b.blocks.push({ u: pu + e * (pw / 2 - 0.15), v: pv - 0.95, w: 0.25, d: 0.25, h: h - 0.6, y0: 0.6, color: trim, plain: true, detail: true }); // posts
+  b.blocks.push({ u: pu - su * (pw / 2 + 0.6), v: pv - 0.4, w: 1.1, d: 1.6, h: 0.6, color: trim, plain: true }); // the steps
+  b.households = 3;
+  // The drive past the house to parking at the back.
+  b.paved.push({ u: du, v: b.d / 2, w: 2.8, d: b.d - 0.5 });
+  b.spaces.push(localSpace(b, du, b.d - 4, 1), localSpace(b, du, 2.8, 1));
+  b.trees = rnd() < 0.6 ? [{ u: hu, v: Math.min(b.d - 3, front + d + 3), s: 0.8 }] : [];
 }
 
 /**

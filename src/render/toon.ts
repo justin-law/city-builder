@@ -25,7 +25,7 @@ export const LOOK = {
   uToneSlope: v3(1, 0.97, 0.9), // roofs and other slopes facing the sun
   uToneSlopeShade: v3(0.66, 0.7, 0.84), // ...and facing away
   uToneSun: v3(1, 0.95, 0.86), // sunlit walls: slightly warm
-  uToneShade: v3(0.56, 0.61, 0.8), // shaded walls: cooler and bluer
+  uToneShade: v3(0.52, 0.57, 0.78), // shaded walls: cooler and bluer
   /** Paving: neutral dark surfaces (asphalt) and neutral light ones (concrete, sidewalks) take these colours. */
   uPaveDark: { value: new THREE.Color('#6c7078') },
   uPaveLight: { value: new THREE.Color('#e6e0d3') },
@@ -349,7 +349,7 @@ export function postMaterial(): THREE.ShaderMaterial {
     uniforms: {
       tColor: { value: null }, tDepth: { value: null },
       uTexel: { value: new THREE.Vector2() }, uRange: { value: 8000 }, uEdge: { value: 1 }, uPx: { value: 2 }, uZoom: { value: 300 }, uDist: { value: 3000 },
-      uShadow: v3(0.56, 0.61, 0.82), uAO: { value: 0.38 },
+      uShadow: v3(0.49, 0.54, 0.77), uAO: { value: 0.38 }, // (see daylight.ts SHADOW_DAY)
       uSat: { value: 1.08 }, uContrast: { value: 1.04 }, uBright: { value: 0.02 },
       uHaze: { value: 0.2 }, uHazeColor: { value: new THREE.Color('#d6e8f4').convertLinearToSRGB() }, // applied in screen colour
       uVignette: { value: 0.14 },

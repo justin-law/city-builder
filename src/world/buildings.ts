@@ -8,7 +8,7 @@ import type { RoadNetwork, RSeg } from '../net/network';
 import { hasAccess } from '../net/roadTypes';
 import { fillLot } from './lotfill';
 import { cemeteryLayout, fireLayout, hospitalLayout, policeLayout } from './layouts/civic';
-import { AWNINGS, BRICK, canopy, COPING, CORNICE, dock, FENCE, FRONT_DOORS, GARAGE_DOOR, HOUSE_COLORS, laneSpot, localPoint, localSpace, parkCars, POOL, REAL_ROOFS, REAL_WALLS, ROOF_COLORS, stallRows, turn, underground } from './layoutParts';
+import { AWNINGS, BRICK, canopy, waterTank, COPING, CORNICE, dock, FENCE, FRONT_DOORS, GARAGE_DOOR, HOUSE_COLORS, laneSpot, localPoint, localSpace, parkCars, POOL, REAL_ROOFS, REAL_WALLS, ROOF_COLORS, stallRows, turn, underground } from './layoutParts';
 import { amusementLayout, cinemaLayout, parkLayout, sportsLayout, stadiumLayout } from './layouts/leisure';
 import { shopsLayout, smallOfficeLayout, storefrontLayout, walkupLayout } from './layouts/mainStreet';
 import { airportLayout, collegeLayout, datacenterLayout, farmLayout, forestryLayout, hydroLayout, incineratorLayout, mineLayout, primaryLayout, railyardLayout, recyclingLayout, seaportLayout, sewageLayout, solarLayout, windLayout } from './layouts/outskirts';
@@ -136,7 +136,14 @@ export interface Block {
   glass?: string;
   /** Narrower at the back than at the front, with slanted walls (on a wedge lot: see wedge.ts); u, w are its front's. */
   taper?: Taper;
+  /** Only drawn up close (stoop steps, porch rails): left out of the plainer meshes from further away (see buildingMesh.ts plainOne). */
+  detail?: true;
+  /** A wooden water tank standing on legs this tall on the roof below y0: drawn round with a conical lid up close, a box from further away. */
+  tank?: number;
+  /** An iron fire escape, a landing at every floor from y0 up and ladders between: drawn up close only. */
+  fireEscape?: true;
 }
+
 
 export interface Access {
   seg: number;
@@ -240,7 +247,7 @@ const ACCENTS = ['#d9b23a', '#c0392b', '#2c3e50', '#e8e4dc', '#1f8a6a'];
 /** Water tanks, plant rooms and antennas on a roof at height y over a w x d top. */
 function rooftop(b: Building, rnd: () => number, u: number, v: number, w: number, d: number, y: number): void {
   if (rnd() < 0.7) b.blocks.push({ u: u + (rnd() - 0.5) * w * 0.4, v: v + (rnd() - 0.5) * d * 0.4, w: w * 0.35, d: d * 0.3, h: 3.5, y0: y, color: '#8d9096', plain: true });
-  if (rnd() < 0.4) b.blocks.push({ u: u - w * 0.25, v: v + d * 0.25, w: 3.2, d: 3.2, h: 4, y0: y, color: '#8a5a3c', plain: true }); // water tank
+  if (rnd() < 0.4) waterTank(b, u - w * 0.25, v + d * 0.25, y, 3.2);
   if (rnd() < 0.35) b.blocks.push({ u: u + w * 0.2, v: v - d * 0.2, w: 0.6, d: 0.6, h: 10 + rnd() * 12, y0: y, color: '#c8c8c0', plain: true }); // antenna
 }
 
@@ -365,7 +372,7 @@ function towerLayout(b: Building, rnd: () => number): void {
         if (form === 2) add({ u: cu, v: cv, w: 34.6, d: 30.6, h: 6.4, y0: h - 8, color: stone, roof: 'flat' }); // an attic storey in stone under the cornice
         add({ u: cu, v: cv, w: 36.4, d: 32.4, h: 1.6, y0: h - 1.8, color: cornice, plain: true }); // (stops short of the roof: two surfaces at one height flicker)
       }
-      add({ u: cu - 8, v: cv + 9, w: 3.4, d: 3.4, h: 4.5, y0: h + 1, color: '#8a5a3c', plain: true }); // the water tank
+      waterTank(b, cu - 8, cv + 9, h, 3.6); // the water tank
       break;
     }
     case 1: { // Beaux-Arts: a block, a tower and a copper top
@@ -551,7 +558,7 @@ function sizedTower(b: Building, rnd: () => number, large: boolean): void {
       add({ u: cu, v: cv, w: fw, d: fd, h: 4.5, color: stone, roof: 'flat' });
       add({ u: cu, v: cv, w: fw - 0.6, d: fd - 0.6, h: H - 4.5, y0: 4.5, color: brick, roof: 'flat', glass: '#3d4d6b' });
       add({ u: cu, v: cv, w: fw + 0.6, d: fd + 0.6, h: 1.2, y0: H - 1.4, color: one(CORNICE), plain: true });
-      add({ u: cu - fw * 0.25, v: cv + fd * 0.2, w: 3.4, d: 3.4, h: 4.5, y0: H + 1, color: '#8a5a3c', plain: true });
+      waterTank(b, cu - fw * 0.25, cv + fd * 0.2, H, 3.6);
     } else if (look === 1) { // 1960s: ribbon windows and a plant room set back on the roof
       add({ u: cu, v: cv, w: fw, d: fd, h: H, color: '#e8e4dc', roof: 'flat', windows: 'bands', glass });
       add({ u: cu, v: cv + 2, w: fw * 0.5, d: fd * 0.4, h: 3.5, y0: H, color: '#59626b', plain: true });
@@ -640,10 +647,7 @@ function apartmentLayout(b: Building, rnd: () => number): void {
     }
     case 1: { // pre-war apartment house
       const brick = pick(BRICK), cornice = pick(CORNICE), base = '#e4dccb';
-      const tank = (u: number, v: number, y: number) => {
-        for (const [du, dv] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) add({ u: u + du * 1.2, v: v + dv * 1.2, w: 0.3, d: 0.3, h: 3, y0: y, color: '#4a4a4a', plain: true });
-        add({ u, v, w: 3.4, d: 3.4, h: 3.6, y0: y + 3, color: '#8a5a3c', plain: true });
-      };
+      const tank = (u: number, v: number, y: number) => waterTank(b, u, v, y, 3.4);
       if (form === 1) { // an H: two wings to the street, the entrance in the court between
         add({ u: 0, v: 15.5, w: 40, d: 9, h, color: brick, roof: 'flat' });
         for (const su of [-1, 1]) {
@@ -806,8 +810,8 @@ function sizedApartments(b: Building, rnd: () => number, large: boolean): void {
       add({ u: 0, v, w, d, h, color: brick, roof: 'flat' });
       add({ u: 0, v: 4.2, w: w + 0.4, d: 0.9, h: 1, y0: h - 0.6, color: one(CORNICE), plain: true });
       for (const su of [-1, 1]) add({ u: su * w * 0.25, v: 3.1, w: 2.2, d: 1.8, h: 1, color: '#b9b2a4', plain: true }); // stoops
-      add({ u: w * 0.4, v: 3.6, w: 3, d: 0.9, h: h - 4.4, y0: 3.4, color: '#33363b', plain: true }); // fire escape
-      if (rnd() < 0.7) add({ u: -w * 0.3, v: v + 2, w: 2.6, d: 2.6, h: 3.4, y0: h + 0.6, color: '#8a5a3c', plain: true });
+      add({ u: w * 0.4, v: 3.6, w: 3, d: 0.9, h: h - 4.4, y0: 3.4, color: '#33363b', plain: true, fireEscape: true }); // fire escape
+      if (rnd() < 0.7) waterTank(b, -w * 0.3, v + 2, h, 2.8);
     } else if (look === 1) { // stucco under a tiled roof, a planted strip in front
       add({ u: 0, v, w, d, h, color: one(['#f1e7d0', '#efe2c4', '#e9dccb', '#f4ecd9']), roof: 'hip', rise: 2.2, roofColor: one(['#b5553c', '#a6492f', '#8f5a3e']) });
       b.trees = [{ u: -w * 0.3, v: 2, s: 0.8 }, { u: w * 0.3, v: 2, s: 0.8 }];
@@ -1035,6 +1039,7 @@ export function deepenYard(b: Building, d: number): void {
 }
 
 const ROW_BRICKS = ['#a4553f', '#b86a4b', '#8e4a3a', '#c07a5a', '#9c5d4a'];
+const BROWNSTONE = ['#6e4433', '#7b4c38', '#664032', '#835541', '#5f3d30'];
 const ROW_ROOFS = ['#4a4f58', '#5d4a42', '#3f4a52'];
 
 /**
@@ -1049,10 +1054,28 @@ function rowhouseLayout(b: Building, rnd: () => number): void {
   const n = Math.max(2, Math.round(b.w / 10)), wk = b.w / n;
   for (let k = 0; k < n; k++) b.blocks.push({ u: -b.w / 2 + wk * (k + 0.5), v: 8, w: wk - 0.4, d: 11, h: 8 + rnd() * 3, color: ROW_BRICKS[(rnd() * ROW_BRICKS.length) | 0], roof: pitched ? 'gable' : 'flat', rise: 2.2, roofColor: ROW_ROOFS[(rnd() * ROW_ROOFS.length) | 0] });
   b.households = n;
+  // Flat-roofed terraces are often brownstones: a raised stone base, a stoop up to the parlour floor, a cornice.
+  if (!pitched && rnd() < 0.55) brownstones(b, rnd, wk);
   // Parking at the back of the lot (a garden between it and the houses on a deep one).
   const pv = b.d - 5, stalls = Math.max(2, Math.floor((b.w - 4) / 6));
   b.paved.push({ u: 0, v: pv, w: b.w - 4, d: 8, noApron: true });
   for (let k = 0; k < stalls; k++) b.spaces.push(localSpace(b, -(stalls - 1) * 3 + k * 6, pv, 1));
+}
+
+/**
+ * A terrace of rowhouses made brownstones (see rowhouseLayout): each house in a brownstone's colour over a raised
+ * base of rough stone, a stoop of steps from the sidewalk up to the parlour floor beside it, a cornice at the top.
+ * The steps are only drawn up close.
+ */
+function brownstones(b: Building, rnd: () => number, wk: number): void {
+  const houses = b.blocks.filter((k) => k.h >= 2.5 && (k.y0 ?? 0) === 0);
+  for (const [i, k] of houses.entries()) {
+    k.color = BROWNSTONE[(rnd() * BROWNSTONE.length) | 0];
+    const front = k.v - k.d / 2, door = k.u + (i % 2 ? 1 : -1) * wk * 0.22;
+    b.blocks.push({ u: k.u, v: k.v - 0.15, w: k.w + 0.1, d: k.d + 0.3, h: 1.6, color: '#8f7e6c', plain: true }); // the base
+    for (let s = 0; s < 2; s++) b.blocks.push({ u: door, v: front - 0.6 - s * 1.1, w: 1.7, d: 1.1, h: 1.6 * (1 - s / 2), color: '#7d5a46', plain: true, detail: true }); // the stoop
+    b.blocks.push({ u: k.u, v: front + 0.25, w: k.w + 0.3, d: 1.3, h: 0.6, y0: k.h - 0.5, color: '#4f3a2f', plain: true }); // the cornice
+  }
 }
 
 function terrace(b: Building, rnd: () => number, large: boolean): void {

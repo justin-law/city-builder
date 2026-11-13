@@ -56,8 +56,8 @@ for (const zone of ['res-med', 'com-med']) {
     return n;
   }, zone);
   console.log(zone, 'buildings', n);
-  for (const [name, pitch] of [['top', 89 * DEG], ['34', 45 * DEG]] as const) {
-    await page.evaluate(([pitch]) => { const v = (window as any).game.view; v.target = { x: -1320, y: -220 }; v.zoom = 95; v.yaw = 30 * Math.PI / 180; v.pitch = pitch; v.updateCamera(); }, [pitch]);
+  for (const [name, pitch, zoom] of [['top', 89 * DEG, 95], ['34', 45 * DEG, 95], ['close', 40 * DEG, 40]] as const) {
+    await page.evaluate(([pitch, zoom]) => { const v = (window as any).game.view; v.target = { x: -1320, y: -220 }; v.zoom = zoom; v.yaw = 30 * Math.PI / 180; v.pitch = pitch; v.updateCamera(); }, [pitch, zoom]);
     await page.waitForTimeout(8000);
     const png = await page.evaluate(() => { const v = (window as any).game.view; v.frame(true); return v.renderer.domElement.toDataURL('image/png') as string; });
     fs.writeFileSync(path.join(out, `${label}-packing-${zone}-${name}.png`), Buffer.from(png.split(',')[1], 'base64'));
