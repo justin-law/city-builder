@@ -34,7 +34,7 @@ import { greatCircle, type LatLon } from '../src/world/geo';
 import { Accounts } from './accounts';
 import { handleAdmin, serverLog, type AdminContext } from './admin';
 import { Backups } from './backups';
-import { diskLimit, makeRoom, softLimit } from './diskBudget';
+import { capCaches, diskLimit, makeRoom, shortText, softLimit, type Short } from './diskBudget';
 import { Energy } from './energy';
 import { carryOn, faults, slowTick, steady } from './faults';
 import { insane } from './sane';
@@ -151,11 +151,14 @@ export async function startFront(o: FrontOptions): Promise<Front> {
   const lookedAt = new Map<string, number>();
   backups.tryTake('start'); // (a full disk is no reason not to start: see Backups.tryTake)
   /** How full the disk is, as last measured; over the soft limit, no new cities or photos. */
-  const disk = { used: 0, over: false };
+  const disk: { used: number; over: boolean; free: number | null; why: Short } = { used: 0, over: false, free: null, why: null };
   const measureDisk = () => {
+    // (the caches that can be made again are kept small whatever the disk says: see diskBudget.ts)
+    const capped = capCaches(DATA);
     const r = makeRoom(DATA);
-    disk.used = r.used; disk.over = !r.fits;
-    const line = `Disk: ${Math.round(r.used / 1e6)} MB used of ${Math.round(diskLimit() / 1e6)} MB${r.freed > 0 ? `, ${Math.round(r.freed / 1e6)} MB freed` : ''}${disk.over ? `. Over the soft limit of ${Math.round(softLimit() / 1e6)} MB, with nothing more that can go: no new cities or photos.` : ''}`;
+    disk.used = r.used; disk.over = !r.fits; disk.free = r.free; disk.why = r.why;
+    const freed = r.freed + capped;
+    const line = `Disk: ${Math.round(r.used / 1e6)} MB used of ${Math.round(diskLimit() / 1e6)} MB${r.free !== null ? `, ${Math.round(r.free / 1e6)} MB free on the disk` : ''}${freed > 0 ? `, ${Math.round(freed / 1e6)} MB freed` : ''}${disk.over ? `. ${shortText(r)}: no new cities or photos.` : ''}`;
     if (disk.over) console.error(line); else console.log(line);
   };
   measureDisk();
@@ -685,7 +688,7 @@ export async function startFront(o: FrontOptions): Promise<Front> {
         ...s, world: { ...s.world, accounts: accounts.count }, log: [...serverLog, ...s.log].sort().slice(-300), // (lines start with the time)
         bans: { ...moderation.bans, accounts: accounts.list().filter((a) => a.banned).map((a) => ({ id: a.id, name: a.name, ...a.banned! })) },
         cities: [...shards.values()].map((c) => ({ id: c.id, name: c.entry.name, state: c.state })), city: shardOf(url)?.id, pins: pins.list(),
-        disk: { usedMb: Math.round(disk.used / 1e6), limitMb: Math.round(diskLimit() / 1e6), softMb: Math.round(softLimit() / 1e6), over: disk.over },
+        disk: { usedMb: Math.round(disk.used / 1e6), limitMb: Math.round(diskLimit() / 1e6), softMb: Math.round(softLimit() / 1e6), over: disk.over, freeMb: disk.free === null ? null : Math.round(disk.free / 1e6), why: disk.why },
       };
     },
     saveFile: (url) => ask<string>(url, 'saveFile'),

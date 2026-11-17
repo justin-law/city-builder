@@ -4,7 +4,7 @@ import path from 'node:path';
 import zlib from 'node:zlib';
 import { afterEach, describe, expect, it } from 'vitest';
 import { Backups, compressBackups } from '../server/backups';
-import { clearFoundingCache, diskLimit, freeBytes, makeRoom, softLimit, usedBytes } from '../server/diskBudget';
+import { capCaches, clearFoundingCache, diskLimit, freeBytes, makeRoom, onDisk, shortText, softLimit, usedBytes } from '../server/diskBudget';
 
 const dirs: string[] = [];
 const temp = () => { const d = fs.mkdtempSync(path.join(os.tmpdir(), 'disk-')); dirs.push(d); return d; };
@@ -122,7 +122,7 @@ describe('the disk budget', () => {
     const d = temp(), random = () => Buffer.from(Array.from({ length: 1_000_000 }, () => Math.floor(Math.random() * 256)));
     for (const k of [1, 2, 3, 4]) { const p = path.join(d, `backups/2026-01-0${k}_daily`); fs.mkdirSync(p, { recursive: true }); fs.writeFileSync(path.join(p, 'region.json.gz'), random()); }
     // (a disk 84 MB big: 80 MB free with the four backups on it, and 2 MB more wanted, so two of them must go)
-    const disk = 84e6, free = () => disk - usedBytes(d);
+    const disk = 84.05e6, free = () => disk - usedBytes(d); // (and a little: each file takes whole blocks)
     expect(makeRoom(d, 0, 1e9, () => 1e9).fits).toBe(true);
     expect(fs.readdirSync(path.join(d, 'backups')).length).toBe(4);
     const r = makeRoom(d, 2e6, 1e9, free);
@@ -141,7 +141,14 @@ describe('the disk budget', () => {
     const d = temp();
     fs.writeFileSync(path.join(d, 'a'), Buffer.alloc(1000));
     fs.linkSync(path.join(d, 'a'), path.join(d, 'b'));
-    expect(usedBytes(d)).toBe(1000);
+    expect(usedBytes(d)).toBe(onDisk(fs.statSync(path.join(d, 'a'))));
+  });
+
+  it('counts what a file takes on the disk, its whole blocks, where the disk says', () => {
+    const st = (size: number, blocks?: number) => ({ size, blocks }) as fs.Stats;
+    expect(onDisk(st(100, 8))).toBe(4096);
+    expect(onDisk(st(100, undefined))).toBe(100);
+    expect(onDisk(st(0, 0))).toBe(0);
   });
 
   it('clears what founding fetched, but not Natural Earth', () => {
@@ -149,5 +156,73 @@ describe('the disk budget', () => {
     for (const s of ['osm', 'tiles', 'terrain', 'ne']) { fs.mkdirSync(path.join(d, 'terrain-cache', s), { recursive: true }); fs.writeFileSync(path.join(d, 'terrain-cache', s, 'f'), 'x'); }
     clearFoundingCache(d);
     expect(fs.readdirSync(path.join(d, 'terrain-cache'))).toEqual(['ne']);
+  });
+
+  const random = (n = 1_000_000) => Buffer.from(Array.from({ length: n }, () => Math.floor(Math.random() * 256)));
+  /** A cache file, `ageS` seconds old. */
+  const cached = (d: string, rel: string, bytes: number, ageS: number) => {
+    const p = path.join(d, 'terrain-cache', rel);
+    fs.mkdirSync(path.dirname(p), { recursive: true });
+    fs.writeFileSync(p, random(bytes));
+    const t = new Date(Date.now() - ageS * 1000);
+    fs.utimesSync(p, t, t);
+    return p;
+  };
+
+  it('gives up the ground and landcover caches, oldest first, before any backup', () => {
+    const d = temp();
+    for (const k of [1, 2, 3]) { const p = path.join(d, `backups/2026-01-0${k}_daily`); fs.mkdirSync(p, { recursive: true }); fs.writeFileSync(path.join(p, 'region.json.gz'), random()); }
+    const old = cached(d, 'ground/a_v3.json', 1_000_000, 300), oldCover = cached(d, 'cover/T/0-100.bin', 1_000_000, 200);
+    const recent = cached(d, 'gibs/x/1.png', 1_000_000, 10), koppen = cached(d, 'koppen/k.tif', 100_000, 1000);
+    // (3 MB of backups, 3.1 MB of caches: room for 4.5 MB means the two oldest of the caches' files go, and no backup)
+    const r = makeRoom(d, 0, 4.5e6);
+    expect(r.fits).toBe(true);
+    expect(fs.existsSync(old)).toBe(false);
+    expect(fs.existsSync(oldCover)).toBe(false);
+    expect(fs.existsSync(recent)).toBe(true);
+    expect(fs.existsSync(koppen)).toBe(true);
+    expect(fs.readdirSync(path.join(d, 'backups')).length).toBe(3);
+    // (and the folders they left empty are gone)
+    expect(fs.existsSync(path.join(d, 'terrain-cache/cover'))).toBe(false);
+  });
+
+  it('gives up backups only once the caches are all gone', () => {
+    const d = temp();
+    for (const k of [1, 2, 3]) { const p = path.join(d, `backups/2026-01-0${k}_daily`); fs.mkdirSync(p, { recursive: true }); fs.writeFileSync(path.join(p, 'region.json.gz'), random()); }
+    cached(d, 'ground/a_v3.json', 1_000_000, 300);
+    const r = makeRoom(d, 0, 2.5e6);
+    expect(r.fits).toBe(true);
+    expect(fs.existsSync(path.join(d, 'terrain-cache/ground'))).toBe(false);
+    expect(fs.readdirSync(path.join(d, 'backups'))).toEqual(['2026-01-02_daily', '2026-01-03_daily']);
+  });
+
+  it('keeps each remakeable cache under its cap, oldest first, whatever room the disk has', () => {
+    const d = temp();
+    const g = [0, 1, 2, 3].map((k) => cached(d, `ground/c${k}_v3.json`, 100_000, 100 - k * 10));
+    const c = [0, 1].map((k) => cached(d, `cover/T${k}/0-1.bin`, 100_000, 100 - k * 10));
+    const ne = cached(d, 'ne/ne_10m_land.geojson', 500_000, 1000);
+    const gone = capCaches(d, 250_000);
+    // (ground: four of 100 KB, two go; cover: two, under the cap, both stay; Natural Earth isn't one)
+    expect(g.map((p) => fs.existsSync(p))).toEqual([false, false, true, true]);
+    expect(c.map((p) => fs.existsSync(p))).toEqual([true, true]);
+    expect(fs.existsSync(ne)).toBe(true);
+    expect(gone).toBeGreaterThanOrEqual(200_000);
+    expect(capCaches(d, 250_000)).toBe(0);
+  });
+
+  it('says which it was: the files over the limit, or too little free on the disk', () => {
+    const d = temp();
+    fs.writeFileSync(path.join(d, 'region.json'), random(2_000_000));
+    const files = makeRoom(d, 0, 1e6, () => 1e9);
+    expect(files.why).toBe('files');
+    expect(shortText(files)).toMatch(/over the limit of 1 MB/);
+    const reserve = makeRoom(d, 0, 1e9, () => 47e6);
+    expect(reserve.fits).toBe(false);
+    expect(reserve.why).toBe('reserve');
+    expect(reserve.free).toBe(47e6);
+    expect(shortText(reserve)).toBe('Only 47 MB free on the disk, under the reserve of 80 MB kept for saves, with nothing more that can go');
+    const fine = makeRoom(d, 0, 1e9, () => 1e9);
+    expect(fine.why).toBeNull();
+    expect(shortText(fine)).toBe('');
   });
 });

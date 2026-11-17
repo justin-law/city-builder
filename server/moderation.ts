@@ -32,6 +32,37 @@ export interface Report {
 export const REPORT_REACH = 200, REPORT_HOURS = 48;
 const KEEP_MS = 7 * 86400_000;
 
+/** The action log is shortened once it is over ROTATE_AT: to the last LOG_DAYS days, or the last KEEP_MS (the week kept in memory) if those are still over LOG_MAX; and never under LOG_MIN, from the end. */
+export const LOG_ROTATE = { at: 2e6, min: 1e6, max: 5e6, days: 30 };
+
+/**
+ * Shorten an action log (one JSON line per edit, oldest first) as LOG_ROTATE says, written whole or not at all. Returns the bytes
+ * given up. The lines are in the order they were written, so what is kept is always the end of the file.
+ */
+export function rotateLog(file: string, now = Date.now(), o = LOG_ROTATE): number {
+  let size: number;
+  try { size = fs.statSync(file).size; } catch { return 0; }
+  if (size <= o.at) return 0;
+  const text = fs.readFileSync(file, 'utf8'), lines = text.split('\n');
+  if (lines[lines.length - 1] === '') lines.pop();
+  const bytes = lines.map((l) => Buffer.byteLength(l) + 1);
+  const atOf = (l: string): number | null => { try { const a = (JSON.parse(l) as { at?: unknown }).at; return typeof a === 'number' ? a : null; } catch { return null; } };
+  /** The first line on or after `since` (a line that can't be read goes with those around it). */
+  const from = (since: number): number => { for (let i = 0; i < lines.length; i++) { const a = atOf(lines[i]); if (a !== null && a >= since) return i; } return lines.length; };
+  const tail = (start: number) => bytes.slice(start).reduce((m, b) => m + b, 0);
+  let start = from(now - o.days * 86400_000);
+  if (tail(start) > o.max) start = Math.max(start, from(now - KEEP_MS));
+  // (never under LOG_MIN, from the end)
+  let kept = tail(start);
+  while (start > 0 && kept < o.min) kept += bytes[--start];
+  if (start === 0) return 0;
+  const tmp = file + '.tmp';
+  try { fs.writeFileSync(tmp, lines.slice(start).join('\n') + '\n'); } catch (e) { fs.rmSync(tmp, { force: true }); throw e; }
+  fs.renameSync(tmp, file);
+  console.log(`Shortened ${file}: ${Math.round(size / 1e6)} MB to ${Math.round(kept / 1e6)} MB, the edits since ${new Date(atOf(lines[start]) ?? now).toISOString().slice(0, 10)} kept.`);
+  return size - kept;
+}
+
 interface Stored { reports: Report[]; nextId: number; ips: string[]; devices: string[]; seen: [string, { ips: string[]; devices: string[] }][] }
 
 export class Moderation {
@@ -52,6 +83,8 @@ export class Moderation {
   constructor(dir: string) {
     this.file = path.join(dir, 'moderation.json');
     this.logFile = path.join(dir, 'actions.log');
+    // (before anything is appended: a city starts often, as it sleeps when nobody wants it)
+    try { rotateLog(this.logFile); } catch (e) { console.error(`Could not shorten ${this.logFile}; it is left as it was.`, e); }
     if (fs.existsSync(this.file)) {
       const d = JSON.parse(fs.readFileSync(this.file, 'utf8')) as Stored;
       this.reports = d.reports ?? [];
