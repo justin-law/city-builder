@@ -691,7 +691,14 @@ export async function startFront(o: FrontOptions): Promise<Front> {
         disk: { usedMb: Math.round(disk.used / 1e6), limitMb: Math.round(diskLimit() / 1e6), softMb: Math.round(softLimit() / 1e6), over: disk.over, freeMb: disk.free === null ? null : Math.round(disk.free / 1e6), why: disk.why },
       };
     },
-    saveFile: (url) => ask<string>(url, 'saveFile'),
+    // (a city that is down or asleep: its last save, as it is on the disk. On 2026-11-14 New York stayed down for days, running
+    // out of memory on every start, and the copy needed to find out why could only come from a city that was up)
+    saveFile: (url) => {
+      const s = shardOf(url);
+      if (!s) return Promise.reject(new Error('No such city.'));
+      if (s.state === 'ready') return s.call<string>('saveFile');
+      return fs.promises.readFile(path.resolve(DATA, s.entry.save), 'utf8');
+    },
     /** What is about an account is done here, for every city; what is about a world, by that world. */
     act(a, url) {
       const id = String(a.id ?? ''), name = nameOf(id);

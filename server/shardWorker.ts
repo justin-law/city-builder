@@ -33,6 +33,16 @@ for (const k of ['log', 'warn', 'error'] as const) {
   console[k] = (...a: unknown[]) => say(`[${entry.id}]`, ...a);
 }
 
+/**
+ * A line for each step of a start, with the heap it holds then (of its limit) and the time since the thread began. On
+ * 2026-11-14 New York ran out of memory on every start for days, and its log said only that it had loaded.
+ */
+const started = performance.now();
+function step(what: string): void {
+  const h = v8.getHeapStatistics();
+  console.log(`Start: ${what}, ${Math.round((performance.now() - started) / 100) / 10} s in, heap ${Math.round(h.used_heap_size / 1e6)} of ${Math.round(h.heap_size_limit / 1e6)} MB`);
+}
+
 const dir = path.dirname(path.resolve(dataDir, entry.save));
 const waiting = path.join(dataDir, 'cells', entry.id, 'pieces.json');
 fs.mkdirSync(dir, { recursive: true });
@@ -48,6 +58,7 @@ if (entry.terrain) {
   first = { type: 'outlines', water: entry.map.water, ...water };
 }
 
+step('water in');
 /** What the accounts say about players: from the front, which tells us when it changes. */
 const rules = peopleRules(people);
 const host = createWorldHost({
@@ -57,6 +68,7 @@ const host = createWorldHost({
   overviewWritten: () => post({ t: 'overview' }),
   slowTick: (line) => post({ t: 'slowTick', line }),
 });
+step('world loaded');
 
 /** Over this many characters, a message to a player goes to the front as bytes (see Socket.send). */
 const BIG_TEXT = 64 * 1024, utf8 = new TextEncoder();
@@ -173,4 +185,16 @@ if (fs.existsSync(waiting)) {
 // (the first rebuild here, while the city is still loading: see WorldHost.warm)
 const warmMs = host.warm();
 console.log(`Simulation ready in ${Math.round(warmMs)} ms`);
+step('simulation ready');
+// (and, for the first minute, a line each time the heap has grown by half again: what follows the start, the growth missed
+// while asleep made up and the rebuilds it brings, is where New York ran out)
+{
+  let mark = v8.getHeapStatistics().used_heap_size * 1.5;
+  const watch = setInterval(() => {
+    const used = v8.getHeapStatistics().used_heap_size;
+    if (used > mark) { mark = used * 1.5; step('heap growing'); }
+  }, 250);
+  watch.unref();
+  setTimeout(() => clearInterval(watch), 60_000).unref();
+}
 post({ t: 'ready', map: host.map(), players: host.players() });
