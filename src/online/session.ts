@@ -400,6 +400,7 @@ export async function joinRegion(g: Game): Promise<void> {
             hud.onDraft = (t) => sh.draft(t);
             hud.draftPrefix = () => sh.draftPrefix();
             hud.lineCard = (line, at) => sh.openLine(line, at);
+            hud.lineShowing = (line) => sh.showsLine(line);
             hud.legendSink = (html) => sh.drawViewKey(html);
             hud.escapeLayers = () => sh.escapeLayers();
             shell.welcome(m.name, !!m.guest, newGuest);

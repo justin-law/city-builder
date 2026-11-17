@@ -98,6 +98,19 @@ export class Hud {
   lineRides = new Map<number, LineRides>();
   /** The shared world: open a transit line's place card, the line's first stop being at `at` (set by online/session.ts). */
   lineCard: ((id: number, at: { x: number; y: number }) => void) | null = null;
+  /** The shared world: is this line's card open (or are its stops being changed)? Set by online/session.ts. */
+  lineShowing: ((id: number) => boolean) | null = null;
+  /**
+   * The line picked out on the map: the one picked (in the Transit view's list, the Transit tray, or a stop clicked),
+   * only while its card is showing. A pick left behind with no card (a slow click or a long press on a stop, which the
+   * shared world's place card doesn't answer) is drawn nowhere, so nothing is left lit with nothing to close.
+   */
+  pickedLine(): number | undefined {
+    const id = this.tools.selected?.route;
+    if (id === undefined) return undefined;
+    const showing = this.lineShowing ? this.lineShowing(id) : !$('inspector').classList.contains('hidden');
+    return showing ? id : undefined;
+  }
   /** The citizen being followed, as the simulation last told it (see sim/citizens.ts). */
   citizen: CitizenInfo | null = null;
   /** Whether the camera follows the citizen picked (a click on a car only shows who it is: Follow moves the camera). */

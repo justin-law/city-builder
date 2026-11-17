@@ -1489,7 +1489,7 @@ const linePanel = new LinePanel((id) => {
   linesAt = 0;
 });
 function drawTransitLines(): void {
-  const all = mapView === 'transit', only = tools.selected?.route;
+  const all = mapView === 'transit', only = hud.pickedLine();
   const width = Math.max(8, view.zoom / 70);
   const key = all || only !== undefined ? `${all}:${only ?? ''}:${world.net.version}:${world.routes.map((r) => `${r.id}/${r.stops.length}/${r.color}${r.shuttle ? '/s' : ''}`).join()}:${Math.round(width)}` : '';
   // (the list of lines, every half second: its figures change no faster than the sim sends them)

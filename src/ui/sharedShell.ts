@@ -1269,6 +1269,7 @@ barMessage(text: string, bad: boolean, ms = bad ? 5000 : 4000): boolean {
       this.card.innerHTML = '<div class="sw-grab"></div><p class="sw-loading">Looking…</p>';
       this.card.classList.remove('hidden');
       this.root.classList.add('card-open');
+      this.lineId = back.line;
       this.askLine(back.line, back.at);
     }
     this.activeTool = null;
@@ -1608,6 +1609,9 @@ barMessage(text: string, bad: boolean, ms = bad ? 5000 : 4000): boolean {
    */
   private showLine(info: PlaceInfo, l: LineInfo): void {
     const m = MODES[l.mode], n = l.vehicles, word = n === 1 ? m.one : m.many;
+    // (a line's card, however it came, a stop tapped or the list: the line is picked out on the map while it is open)
+    this.lineId = l.id;
+    this.d.tools.selected = { route: l.id };
     const by = info.mine ? 'Opened by you' : info.by ? `Opened by <b>${esc(info.by)}</b>${info.guest ? ' (a guest)' : ''}` : 'Here from the start';
     this.card.innerHTML = `<div class="sw-grab"></div>
       <button type="button" class="sw-x" data-act="close" title="Close">×</button>
@@ -1642,7 +1646,15 @@ barMessage(text: string, bad: boolean, ms = bad ? 5000 : 4000): boolean {
     // (picked out on the map while its card is open: closing the card above let go of any line picked before)
     this.d.tools.selected = { route: line };
     this.d.tools.selectedAt = at;
+    this.lineId = line;
     this.askLine(line, at);
+  }
+
+  /** The line whose card is open (null: none, or another kind of card). */
+  private lineId: number | null = null;
+  /** Is this line's card open, or its stops being changed? Only then is it picked out on the map (Hud.pickedLine). */
+  showsLine(line: number): boolean {
+    return this.stopEdit?.line === line || (this.lineId === line && !this.card.classList.contains('hidden'));
   }
 
   /** Ask again for the line's card (the server answers in order: after the change just sent). */
@@ -1765,6 +1777,7 @@ barMessage(text: string, bad: boolean, ms = bad ? 5000 : 4000): boolean {
     this.card.classList.add('hidden');
     this.root.classList.remove('card-open');
     this.cardAt = null;
+    this.lineId = null;
     // (a line picked in the Transit view's list is drawn on the map for as long as its card is open, whatever the view:
     // the card closed by ×, Esc, a tap on the map or Discontinue, the line goes too. Not while its stops are being changed.)
     if (!this.stopEdit && this.d.tools.selected?.route !== undefined) {
