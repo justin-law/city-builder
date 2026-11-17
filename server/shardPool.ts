@@ -45,6 +45,21 @@ const STABLE_MS = 10 * 60_000;
 // the container has 8 GB, and the memory guard in front.ts puts empty cities to sleep long before the cities together reach it)
 export const CITY_HEAP_MB = Number(process.env.CITY_HEAP_MB) || 1536;
 
+/**
+ * A --max-old-space-size given to node (on its command line or in NODE_OPTIONS), in MB, or null. It is V8's, for the whole
+ * process, and wins over each city thread's own limit: on Railway the Dockerfile's 256 held every city to 470 MB of heap
+ * whatever CITY_HEAP_MB said, and New York, past that a few seconds after each start, stayed down from 2026-11-14.
+ */
+export function processHeapCap(argv: readonly string[] = process.execArgv, nodeOptions = process.env.NODE_OPTIONS ?? ''): number | null {
+  for (const a of [...argv, ...nodeOptions.split(/\s+/)]) {
+    const m = /^--max[-_]old[-_]space[-_]size=(\d+)$/.exec(a);
+    if (m) return Number(m[1]);
+  }
+  return null;
+}
+const HEAP_CAP = processHeapCap();
+if (HEAP_CAP !== null) console.warn(`node was started with --max-old-space-size=${HEAP_CAP}: that holds every city's thread to about that much heap, whatever CITY_HEAP_MB (${CITY_HEAP_MB}) says. Leave it out.`);
+
 export class Shard {
   state: ShardState = 'asleep';
   /** When someone last wanted this city: a player leaving, or City Hall asking. */
@@ -94,7 +109,7 @@ export class Shard {
     this.worker.on('message', (m: FromWorker) => this.onMessage(m));
     this.worker.on('error', (e) => {
       const m = process.memoryUsage(), oom = (e as { code?: string }).code === 'ERR_WORKER_OUT_OF_MEMORY';
-      console.error(`City ${this.id} failed${oom ? `: it used up its ${CITY_HEAP_MB} MB (CITY_HEAP_MB)` : ''}, up ${this.readyAt ? Math.round((Date.now() - this.readyAt) / 1000) : 0} s, server at ${Math.round(m.rss / 1e6)} MB:`, e);
+      console.error(`City ${this.id} failed${oom ? `: it used up its ${HEAP_CAP === null ? `${CITY_HEAP_MB} MB (CITY_HEAP_MB)` : `heap, held to about ${HEAP_CAP} MB by node's --max-old-space-size`}` : ''}, up ${this.readyAt ? Math.round((Date.now() - this.readyAt) / 1000) : 0} s, server at ${Math.round(m.rss / 1e6)} MB:`, e);
     });
     this.worker.on('exit', (code) => this.onExit(code));
   }
