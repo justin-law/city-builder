@@ -31,6 +31,12 @@ export const LOOK = {
   uPaveLight: { value: new THREE.Color('#e6e0d3') },
   /** 0 by day, 1 at night (see daylight.ts). */
   uNight: { value: 0 },
+  /**
+   * Windows (glowing faces on walls) are pushed out from their walls by this times the square of their distance from the eye: only in
+   * Street View without a reversed depth buffer (see View.updateEye), where depth precision falls off with that square and windows a
+   * few hundred metres off would otherwise flicker through the wall 7 cm behind them. 0 everywhere else.
+   */
+  uWinPush: { value: 0 },
   /** Of the windows in town, how many have a light on now (0..1; they only show after dark). */
   uWindows: { value: 0 },
   /** 0 normally; towards 1 the city fades to pale greys, so a map view's colours stand out (see MUTE_GLSL). */
@@ -86,6 +92,7 @@ const vertex = /* glsl */ `
     uniform vec3 uPaveDark, uPaveLight;
     uniform float uPaveMaxY;
   #endif
+  uniform float uWinPush;
   varying vec3 vC;
   varying vec2 vWall; // (how much of a wall this is, its height above the ground)
   #ifdef CLIP
@@ -114,6 +121,7 @@ const vertex = /* glsl */ `
     #endif
     n = normalize(mat3(modelMatrix) * n);
     vec4 wp = modelMatrix * p;
+    if (glow >= 0.0 && uWinPush > 0.0 && abs(n.y) < 0.5) { vec3 e = wp.xyz - cameraPosition; wp.xyz += n * (uWinPush * dot(e, e)); }
     #ifdef PAVING
       // Flat surfaces in neutral colours are paving: asphalt and concrete take the look's colours.
       if (n.y > 0.9 && wp.y < uPaveMaxY && !keep) {
@@ -185,7 +193,14 @@ export function toonMaterial(opts: { color?: THREE.ColorRepresentation; opacity?
 export function holeMaterial(): THREE.ShaderMaterial {
   const m = new THREE.ShaderMaterial({
     vertexShader: /* glsl */ `void main() { gl_Position = projectionMatrix * viewMatrix * modelMatrix * vec4(position, 1.0); }`,
-    fragmentShader: /* glsl */ `void main() { gl_FragColor = vec4(0.07, 0.07, 0.09, 1.0); gl_FragDepth = 1.0; }`,
+    fragmentShader: /* glsl */ `void main() {
+      gl_FragColor = vec4(0.07, 0.07, 0.09, 1.0);
+      #ifdef USE_REVERSED_DEPTH_BUFFER
+        gl_FragDepth = 0.0; // (far, in a reversed depth buffer)
+      #else
+        gl_FragDepth = 1.0;
+      #endif
+    }`,
     // Depth test on but always passing: with the test off, WebGL also skips the depth write.
     depthTest: true,
     depthFunc: THREE.AlwaysDepth,
@@ -353,7 +368,7 @@ export function postMaterial(): THREE.ShaderMaterial {
       uSat: { value: 1.08 }, uContrast: { value: 1.04 }, uBright: { value: 0.02 },
       uHaze: { value: 0.2 }, uHazeColor: { value: new THREE.Color('#d6e8f4').convertLinearToSRGB() }, // applied in screen colour
       uVignette: { value: 0.14 },
-      uPersp: { value: 0 }, uNear: { value: 0.5 }, uFar: { value: 1400 }, // (Street View draws in perspective: see View.updateEye)
+      uPersp: { value: 0 }, uNear: { value: 0.5 }, uFar: { value: 1400 }, uRev: { value: 0 }, // (Street View draws in perspective: see View.updateEye)
     },
     vertexShader: /* glsl */ `
       varying vec2 vUv;
@@ -363,12 +378,13 @@ export function postMaterial(): THREE.ShaderMaterial {
       uniform vec2 uTexel;
       uniform float uRange, uEdge, uPx, uZoom, uDist;
       uniform vec3 uShadow, uHazeColor;
-      uniform float uAO, uSat, uContrast, uBright, uHaze, uVignette, uPersp, uNear, uFar;
+      uniform float uAO, uSat, uContrast, uBright, uHaze, uVignette, uPersp, uNear, uFar, uRev;
       varying vec2 vUv;
       // Depth in metres from the camera: straight from the depth buffer for the map's orthographic camera, and undone
       // from a perspective one's 1/z (Street View).
       float d(vec2 o) {
         float r = texture2D(tDepth, vUv + o * uTexel).x;
+        if (uRev > 0.5) r = 1.0 - r; // (a reversed depth buffer: 1 near, 0 far, see View)
         return uPersp > 0.5 ? uNear * uFar / (uFar - r * (uFar - uNear)) : r * uRange;
       }
       void main() {

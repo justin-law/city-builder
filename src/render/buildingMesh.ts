@@ -6,7 +6,7 @@ import { glowing, toonMaterial } from './toon';
 import { theme, themed } from './themes';
 import { bayLength, localPoint, type Block, type Building } from '../world/buildings';
 import { footprint } from '../world/wedge';
-import { MeshBuilder, joinChunks, type Chunk } from './meshBuilder';
+import { MeshBuilder, RAISED, joinChunks, type Chunk } from './meshBuilder';
 import { sizeOf } from '../world/sizes';
 import { CAR_STYLES, parkedCarTris, type VTri } from './vehicle';
 import { drawLotGround, groundEra } from './lotGround';
@@ -88,7 +88,7 @@ function plaza(m: MeshBuilder, b: Building): void {
     if (blocked(u, -0.4)) continue;
     const p = localPoint(b, u, -0.4);
     m.box(p.x, p.y, 1.8, 1.8, 0, 0.6, b.ux, b.uy, PLANTER);
-    m.box(p.x, p.y, 0.35, 0.35, 0.6, 1.8, b.ux, b.uy, '#6b4a2e');
+    m.box(p.x, p.y, 0.35, 0.35, 0.6, 1.8, b.ux, b.uy, '#6b4a2e', undefined, false); // (stands in its planter)
     crown(m, p.x, p.y, 3.4, 1.7, YARD_GREENS[(u * 7 + b.id) & 3]);
   }
   if (b.kind === 'tower') {
@@ -129,7 +129,7 @@ function buildOne(original: Building): Chunk {
       const hx = Math.cos(sp.a), hy = Math.sin(sp.a);
       const off = sp.truck ? 2.4 : 1.35; // loading docks are longer and wider
       const lx = sp.x - hy * off, ly = sp.y + hx * off;
-      m.box(lx, ly, sp.truck ? bayLength(b.kind) : 5.2, sp.truck ? 0.2 : 0.12, 0.04, 0.02, hx, hy, sp.truck ? '#f2c14e' : LINE);
+      m.box(lx, ly, sp.truck ? bayLength(b.kind) : 5.2, sp.truck ? 0.2 : 0.12, 0.05, 0.02, hx, hy, sp.truck ? '#f2c14e' : LINE); // (top 7 cm: clear of the road's surface at 6 cm, where kerbside stalls reach it)
     }
     // Buildings
     for (const [i, k] of b.blocks.entries()) {
@@ -168,7 +168,7 @@ function buildOne(original: Building): Chunk {
         // A chimney through the roof of most houses.
         if (b.kind === 'house' && !k.plain && b.id % 5 < 3) {
           const q = localPoint(b, k.u + (b.id % 2 ? 0.24 : -0.24) * k.w, k.v + 0.12 * k.d);
-          m.box(q.x, q.y, 0.95, 0.95, y0 + k.h, (k.rise ?? 2.4) * 0.7 + 1.1, b.ux, b.uy, CHIMNEYS[b.id % CHIMNEYS.length]);
+          m.box(q.x, q.y, 0.95, 0.95, y0 + k.h, (k.rise ?? 2.4) * 0.7 + 1.1, b.ux, b.uy, CHIMNEYS[b.id % CHIMNEYS.length], undefined, false);
         }
       }
     }
@@ -195,21 +195,30 @@ function plainOne(m: MeshBuilder, b: Building, level: number): void {
   for (const p of b.paved) { const c = localPoint(b, p.u, p.v); m.box(c.x, c.y, p.w, p.d, 0, 0.04, b.ux, b.uy, p.color ?? LOT); }
   for (const [i, k] of b.blocks.entries()) {
     if (k.h < 0.05 || (k.plain && k.w === 1.9 && k.d === 4.4 && k.h === 1.4) || k.detail || k.fireEscape) continue; // (roof colour markers, parked cars, what is only drawn up close)
-    if (k.tank !== undefined) { blockBox(m, b, k, (k.y0 ?? 0) - k.tank, k.h + k.tank, k.color); continue; } // (a tank and its legs: one box)
+    if (k.tank !== undefined) { blockBox(m, b, k, (k.y0 ?? 0) - k.tank, k.h + k.tank, k.color, undefined, false); continue; } // (a tank and its legs: one box)
     const y0 = b.kind === 'gas' && k.h < 1 ? 4.6 : k.y0 ?? 0;
     const pitched = k.roof === 'gable' || k.roof === 'hip' || k.roof === 'mansard';
     const h = k.h + (pitched ? (k.rise ?? 2.5) / 2 : 0);
     const top = pitched ? k.roofColor ?? b.blocks.find((r) => r.h < 0.05)?.color ?? '#7a4a3a'
       : k.roof === 'flat' && !k.plain && k.h >= 3 ? ROOF_DECKS[(b.id + i) % ROOF_DECKS.length] : undefined;
-    if (level >= 2 && y0 + h < TALL) blockBox(m, b, k, y0 + h, 0, top ?? k.color);
-    else blockBox(m, b, k, y0, h, k.color, top);
+    if (level >= 2 && y0 + h < TALL) blockBox(m, b, k, y0 + h, 0, top ?? k.color, undefined, false);
+    else blockBox(m, b, k, y0, h, k.color, top, false);
   }
 }
 
-/** A block as a box, or on a wedge lot (see wedge.ts) as the prism of its tapered footprint. */
-function blockBox(m: MeshBuilder, b: Building, k: Block, y0: number, h: number, color: string, top?: string): void {
-  if (!k.taper) { const c = localPoint(b, k.u, k.v); m.box(c.x, c.y, k.w, k.d, y0, h, b.ux, b.uy, color, top); return; }
-  m.prism(footprint(k.u, k.v, k.w, k.d, k.taper).map(([u, v]) => localPoint(b, u, v)), y0, h, color, top);
+/**
+ * A block as a box, or on a wedge lot (see wedge.ts) as the prism of its tapered footprint. A raised block gets a bottom (a balcony,
+ * an overhang, a canopy: Street View looks up at them), unless it stands on another block of the building.
+ */
+function blockBox(m: MeshBuilder, b: Building, k: Block, y0: number, h: number, color: string, top?: string, under = y0 >= RAISED && !standsOn(b, k, y0)): void {
+  if (!k.taper) { const c = localPoint(b, k.u, k.v); m.box(c.x, c.y, k.w, k.d, y0, h, b.ux, b.uy, color, top, under); return; }
+  m.prism(footprint(k.u, k.v, k.w, k.d, k.taper).map(([u, v]) => localPoint(b, u, v)), y0, h, color, top, under);
+}
+
+/** Does block k (its base at y0) sit wholly on top of another block of b, so its bottom can't be seen? */
+function standsOn(b: Building, k: Block, y0: number): boolean {
+  return b.blocks.some((o) => o !== k && o.h >= 0.05 && Math.abs((o.y0 ?? 0) + o.h - y0) < 0.05
+    && Math.abs(o.u - k.u) + k.w / 2 <= o.w / 2 + 0.01 && Math.abs(o.v - k.v) + k.d / 2 <= o.d / 2 + 0.01);
 }
 
 /** A block's walls in lot coordinates: a point on each, the way along it, its length and the way out of it. */
@@ -250,15 +259,35 @@ function flatRoof(m: MeshBuilder, b: Building, k: Block, i: number, taken: boole
   if (k.taper) { // (a wedge's: a parapet along each wall, and its plant on the roof where there is room)
     for (const s of wallsOf(k)) {
       const p = localPoint(b, s.u - s.nu * t / 2, s.v - s.nv * t / 2);
-      m.box(p.x, p.y, s.len, t, top, rh, b.ux * s.tu + b.vx * s.tv, b.uy * s.tu + b.vy * s.tv, k.color);
+      m.box(p.x, p.y, s.len, t, top, rh, b.ux * s.tu + b.vx * s.tv, b.uy * s.tu + b.vy * s.tv, k.color, undefined, false);
     }
-    if (!taken && k.w > 12 && k.d > 12) { const p = localPoint(b, k.u + (k.taper.l - k.taper.r) / 6, k.v - k.d / 4); m.box(p.x, p.y, 2, 1.5, top, 1, b.ux, b.uy, AC_UNIT); }
+    if (!taken && k.w > 12 && k.d > 12) { const p = localPoint(b, k.u + (k.taper.l - k.taper.r) / 6, k.v - k.d / 4); m.box(p.x, p.y, 2, 1.5, top, 1, b.ux, b.uy, AC_UNIT, undefined, false); }
     return;
   }
+  // (not where another tier stands on the roof: there it would be inside that tier, and where the tier's wall carries on up the
+  // podium's, its face would lie in the same plane as the parapet's and the two would flicker through each other)
+  const tiers = b.blocks.filter((o) => o !== k && !o.taper && o.tank === undefined && o.h >= 0.5 && Math.abs((o.y0 ?? 0) - top) < 0.05);
+  /** The stretches of [a0, a1] along u (or v) of the strip [c0, c1] across it that no tier covers. */
+  const free = (a0: number, a1: number, c0: number, c1: number, alongU: boolean): [number, number][] => {
+    let out: [number, number][] = [[a0, a1]];
+    for (const o of tiers) {
+      const [oa, ow, oc, od] = alongU ? [o.u, o.w, o.v, o.d] : [o.v, o.d, o.u, o.w];
+      if (oc + od / 2 <= c0 + 0.01 || oc - od / 2 >= c1 - 0.01) continue;
+      const x0 = oa - ow / 2, x1 = oa + ow / 2;
+      out = out.flatMap(([p, q]) => (x1 <= p || x0 >= q ? [[p, q]] : [[p, Math.max(p, x0)], [Math.min(q, x1), q]]).filter(([r, s]) => s - r > 0.05) as [number, number][]);
+    }
+    return out;
+  };
   for (const s of [-1, 1]) {
-    const f = localPoint(b, k.u, k.v + s * (k.d / 2 - t / 2)), e = localPoint(b, k.u + s * (k.w / 2 - t / 2), k.v);
-    m.box(f.x, f.y, k.w, t, top, rh, b.ux, b.uy, k.color);
-    m.box(e.x, e.y, t, k.d - 2 * t, top, rh, b.ux, b.uy, k.color);
+    const fv = k.v + s * (k.d / 2 - t / 2), eu = k.u + s * (k.w / 2 - t / 2);
+    for (const [a0, a1] of free(k.u - k.w / 2, k.u + k.w / 2, fv - t / 2, fv + t / 2, true)) {
+      const f = localPoint(b, (a0 + a1) / 2, fv);
+      m.box(f.x, f.y, a1 - a0, t, top, rh, b.ux, b.uy, k.color, undefined, false);
+    }
+    for (const [a0, a1] of free(k.v - k.d / 2 + t, k.v + k.d / 2 - t, eu - t / 2, eu + t / 2, false)) {
+      const e = localPoint(b, eu, (a0 + a1) / 2);
+      m.box(e.x, e.y, t, a1 - a0, top, rh, b.ux, b.uy, k.color, undefined, false);
+    }
   }
   if (taken || Math.min(k.w, k.d) < 7) return;
   const r = rng(b.id * 7919 + i * 131 + 1);
@@ -268,12 +297,12 @@ function flatRoof(m: MeshBuilder, b: Building, k: Block, i: number, taken: boole
     const u = k.u + (((a % cols) + 0.5) / cols - 0.5) * (k.w - 4) + (r() - 0.5) * 1.6;
     const v = k.v + ((Math.floor(a / cols) + 0.5) / rows - 0.5) * (k.d - 4) + (r() - 0.5) * 1.6;
     const big = r() < 0.3, p = localPoint(b, u, v);
-    m.box(p.x, p.y, big ? 3.2 : 2, big ? 2.2 : 1.5, top, big ? 1.5 : 1, b.ux, b.uy, AC_UNIT);
+    m.box(p.x, p.y, big ? 3.2 : 2, big ? 2.2 : 1.5, top, big ? 1.5 : 1, b.ux, b.uy, AC_UNIT, undefined, false);
   }
   if (area > 3000) { // rows of skylights on big-box stores
     for (let u = -k.w / 2 + 9; u < k.w / 2 - 6; u += 14) for (let v = -k.d / 2 + 8; v < k.d / 2 - 5; v += 16) {
       const p = localPoint(b, k.u + u, k.v + v);
-      m.box(p.x, p.y, 2.4, 5.5, top, 0.09, b.ux, b.uy, SKYLIGHT);
+      m.box(p.x, p.y, 2.4, 5.5, top, 0.09, b.ux, b.uy, SKYLIGHT, undefined, false);
     }
   }
 }
@@ -293,7 +322,7 @@ function waterTank(m: MeshBuilder, b: Building, k: Block): void {
   for (let i = 0; i < 6; i++) { const j = (i + 1) % 6; m.quad(ring[i], ring[j], top[j], top[i], k.color); }
   const apex = [c.x, y1 + r * 0.55, -c.y];
   for (let i = 0; i < 6; i++) m.tri(top[i], top[(i + 1) % 6], apex, TANK_LID);
-  if (legs > 0.1) m.box(c.x, c.y, r * 1.1, r * 1.1, y0 - legs, legs, b.ux, b.uy, TANK_STAND); // the stand
+  if (legs > 0.1) m.box(c.x, c.y, r * 1.1, r * 1.1, y0 - legs, legs, b.ux, b.uy, TANK_STAND, undefined, false); // the stand (on the roof)
 }
 
 /** An iron fire escape (Block.fireEscape) on a street face: a landing at every floor, its rail, and a ladder up to the next. */
@@ -480,7 +509,7 @@ function gableToStreet(m: MeshBuilder, b: Building, k: Block, y0: number, color:
   for (const s of [-1, 1]) {
     const end = s * (k.d / 2), out = toward(0, s);
     if (s < 0 && k.stepped) { // (four steps, each a little proud of the wall and a little above the roof's slope)
-      for (let i = 0; i < 4; i++) { const p = localPoint(b, u, v + end - 0.15); m.box(p.x, p.y, k.w * (1 - i / 4.5), 0.5, y0 - 0.05 + (i * rise) / 4, rise / 4 + 0.35, b.ux, b.uy, k.color); }
+      for (let i = 0; i < 4; i++) { const p = localPoint(b, u, v + end - 0.15); m.box(p.x, p.y, k.w * (1 - i / 4.5), 0.5, y0 - 0.05 + (i * rise) / 4, rise / 4 + 0.35, b.ux, b.uy, k.color, undefined, false); }
       continue;
     }
     facing([P(-k.w / 2, end, y0), P(k.w / 2, end, y0), P(0, end, y0 + rise)], out, k.color);

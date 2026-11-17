@@ -29,6 +29,12 @@ const STREET_STEPS = [1, 1.5, 2];
 
 /** Street View: the eye's field of view (degrees, up and down) and how far it sees (metres). */
 const STREET_FOV = 70, STREET_FAR = 1400;
+/**
+ * Street View's near plane (m). With reversed depth the eye can see things half a metre off and still tell a window from its wall a
+ * kilometre and more away. Without it (Safari, some phones' graphics) depth precision falls off with the square of the distance over
+ * the near plane, so the near plane goes out to a metre: windows then hold steady out to about 750 m, past which the haze has them.
+ */
+const STREET_NEAR = 0.5, STREET_NEAR_FLAT = 1;
 /** Street View: how far round the eye the city is loaded and drawn (see groundBounds). */
 const STREET_REACH = 700;
 /**
@@ -51,7 +57,9 @@ export class View {
   /** The map camera: orthographic, looking down at `target` from `yaw` and `pitch`. */
   readonly ortho = new THREE.OrthographicCamera(-1, 1, 1, -1, 1, 8000);
   /** Street View's camera: a person's eye, standing in the street (see `street`). */
-  readonly eye = new THREE.PerspectiveCamera(STREET_FOV, 1, 0.5, STREET_FAR);
+  readonly eye = new THREE.PerspectiveCamera(STREET_FOV, 1, STREET_NEAR, STREET_FAR);
+  /** Is the depth buffer reversed (1 near, 0 far: see the constructor)? The last pass reads depth accordingly. */
+  readonly reversed: boolean;
   /** Standing in the street (Street View), or null for the map. Change it with enterStreet / setStreet / exitStreet. */
   street: StreetEye | null = null;
   /** Street View's field of view on a landscape screen (degrees up and down; the wheel zooms it). A portrait screen (a phone) widens it, to see as far to each side. */
@@ -98,7 +106,12 @@ export class View {
   private grass = grassMaterial();
 
   constructor(readonly host: HTMLElement) {
-    this.renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' });
+    // Reversed depth (where the browser has EXT_clip_control) into a float depth buffer: depth precision stays fine all the way out,
+    // so Street View's distant windows (7 cm proud of their walls) no longer flicker through them as the view turns.
+    this.renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance', reversedDepthBuffer: true });
+    this.reversed = this.renderer.capabilities.reversedDepthBuffer;
+    // (without it, a nearer near plane is the help there is: see STREET_NEAR)
+    this.eye.near = this.reversed ? STREET_NEAR : STREET_NEAR_FLAT;
     // (three reads back every shader's compile log to report errors, which stalls the frame it compiles in: development only)
     this.renderer.debug.checkShaderErrors = import.meta.env.DEV;
     this.renderer.setPixelRatio(1);
@@ -115,7 +128,8 @@ export class View {
     sun.position.set(400, 900, 250);
     this.scene.add(sun);
 
-    this.target_.depthTexture = new THREE.DepthTexture(1, 1);
+    this.target_.depthTexture = new THREE.DepthTexture(1, 1, THREE.FloatType);
+    this.post.uniforms.uRev.value = this.reversed ? 1 : 0;
     this.post.uniforms.tColor.value = this.target_.texture;
     this.post.uniforms.tDepth.value = this.target_.depthTexture;
     this.postScene.add(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), this.post));
@@ -252,6 +266,7 @@ export class View {
     // The corner-shading threshold tracks how many metres one rendered pixel covers.
     const u = this.post.uniforms;
     u.uPersp.value = 0;
+    LOOK.uWinPush.value = 0;
     u.uRange.value = cam.far - cam.near;
     u.uEdge.value = Math.max(0.6 * Math.min(1, this.css), mPx * 1.2);
     u.uZoom.value = this.zoom;
@@ -271,6 +286,8 @@ export class View {
     cam.lookAt(s.x + Math.sin(s.heading) * c, s.h + Math.sin(s.look), -(s.y + Math.cos(s.heading) * c));
     const u = this.post.uniforms;
     u.uPersp.value = 1;
+    // (with a plain depth buffer one step of depth at distance z is z * z / (near * 2^24): windows stand four steps proud of their walls)
+    LOOK.uWinPush.value = this.reversed ? 0 : 4 / (cam.near * 2 ** 24);
     u.uNear.value = cam.near;
     u.uFar.value = cam.far;
     u.uRange.value = cam.far - cam.near;

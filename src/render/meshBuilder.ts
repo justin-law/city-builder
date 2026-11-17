@@ -22,6 +22,9 @@ export function joinChunks(chunks: Chunk[]): THREE.BufferGeometry {
   g.setAttribute('normal', new THREE.BufferAttribute(N, 3));
   return g;
 }
+/** Boxes starting this high (m) are off the ground and get a bottom face by default (see MeshBuilder.box). */
+export const RAISED = 0.5;
+
 const colorCache = new Map<string, RGB>();
 
 function rgb(color: string | THREE.Color): RGB {
@@ -79,8 +82,12 @@ export class MeshBuilder {
     this.tri(a, c, d, col, n);
   }
 
-  /** Box in a rotated local frame: centre (cx, cy) in 2D world (y north), base height y0, local +u = (ux, uy). */
-  box(cx: number, cy: number, w: number, d: number, y0: number, h: number, ux: number, uy: number, color: string, top?: string): void {
+  /**
+   * Box in a rotated local frame: centre (cx, cy) in 2D world (y north), base height y0, local +u = (ux, uy). `under`: give it a
+   * bottom face, so that it isn't hollow seen from below (balconies, canopies, beams: Street View looks up at them); by default
+   * anything raised clear of the ground has one. Pass false for what sits on something (roof clutter, a tier on a podium).
+   */
+  box(cx: number, cy: number, w: number, d: number, y0: number, h: number, ux: number, uy: number, color: string, top?: string, under = y0 >= RAISED): void {
     const vx = -uy, vy = ux;
     const corner = (su: number, sv: number, y: number) => [cx + ux * su * w / 2 + vx * sv * d / 2, y, -(cy + uy * su * w / 2 + vy * sv * d / 2)];
     const y1 = y0 + h;
@@ -88,6 +95,7 @@ export class MeshBuilder {
     const q = [corner(-1, -1, y1), corner(1, -1, y1), corner(1, 1, y1), corner(-1, 1, y1)];
     const base = rgb(color);
     this.quad(q[0], q[1], q[2], q[3], top ? rgb(top) : base, [0, 1, 0]);
+    if (under) this.quad(p[0], p[3], p[2], p[1], base, [0, -1, 0]);
     if (h < 0.1) return; // flat pads need no sides
     // Walls take the base colour; the toon shader picks the light or shaded tone from the normal.
     for (let i = 0; i < 4; i++) {
@@ -97,13 +105,14 @@ export class MeshBuilder {
   }
 
   /** Upright prism on a convex quad (corners in 2D world, y north, either way round), as box draws its box. */
-  prism(pts: { x: number; y: number }[], y0: number, h: number, color: string, top?: string): void {
+  prism(pts: { x: number; y: number }[], y0: number, h: number, color: string, top?: string, under = y0 >= RAISED): void {
     let area = 0;
     for (let i = 0; i < pts.length; i++) { const a = pts[i], b = pts[(i + 1) % pts.length]; area += a.x * b.y - b.x * a.y; }
     const ring = area >= 0 ? pts : [...pts].reverse(), y1 = y0 + h;
     const p = ring.map((c) => [c.x, y0, -c.y]), q = ring.map((c) => [c.x, y1, -c.y]);
     const base = rgb(color);
     this.quad(q[0], q[1], q[2], q[3], top ? rgb(top) : base, [0, 1, 0]);
+    if (under) this.quad(p[0], p[3], p[2], p[1], base, [0, -1, 0]);
     if (h < 0.1) return;
     for (let i = 0; i < 4; i++) {
       const j = (i + 1) % 4;
