@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { GROWTH_PULSE, ONLINE_GROWTH } from '../src/config';
 import { straight } from '../src/net/geometry';
 import { applyCommand } from '../src/online/commands';
-import { BURST } from '../src/world/growth';
+import { BURST, Growth, HOMES } from '../src/world/growth';
 import { buildRegion } from '../src/world/region';
 import { World } from '../src/world/world';
 import type { ZoneId } from '../src/world/zoning';
@@ -54,5 +54,51 @@ describe('a big zoned district fills in minutes (BURST)', () => {
     } finally { Object.assign(BURST, { most, ms }); }
     expect(old.built).toBeGreaterThan(0);
     expect(now.built).toBeGreaterThanOrEqual(2 * old.built);
+  }, 240000);
+});
+
+describe('a pulse keeps to its time when each build is slow (BURST.ms, HOMES.ms)', () => {
+  /** Make a Growth method take at least `ms` a call, and count the calls made while `inside` is running. */
+  function slow(name: string, ms: number) {
+    const P = Growth.prototype as unknown as Record<string, (...a: unknown[]) => unknown>, f = P[name];
+    const calls = { n: 0 };
+    P[name] = function (this: unknown, ...a: unknown[]) {
+      calls.n++;
+      const end = performance.now() + ms;
+      while (performance.now() < end) { /* a big map's search */ }
+      return f.apply(this, a);
+    };
+    return { calls, undo: () => { P[name] = f; } };
+  }
+
+  it('does not start another burst build that would run past the budget', () => {
+    // (each build 30 ms on a zone with room for six, the budget 40: the first goes ahead, and a second would end at 60
+    // or more, so none follows it; before, only "is the time up?" was asked, and at 30 ms it wasn't)
+    const w = new World();
+    buildRegion(w);
+    const g = w.growth as unknown as { pulseStart: number; freeByZone: Map<ZoneId, number>; burst(z: ZoneId[], place: () => unknown, built: (b: unknown) => void): number };
+    const b = [...w.buildings.values()][0];
+    const run = (ms: number) => {
+      g.pulseStart = performance.now();
+      g.freeByZone = new Map([['res-high', 50000]]);
+      let calls = 0;
+      const n = g.burst(['res-high'], () => { calls++; const end = performance.now() + ms; while (performance.now() < end) { /* a big map's search */ } return b; }, () => {});
+      return { n, calls };
+    };
+    const quick = run(0);
+    expect(quick.n).toBe(BURST.most); // (cheap builds: as many as the land allows)
+    const slowOnes = run(30);
+    expect(slowOnes.calls).toBe(1);
+  });
+
+  it('leaves the rest of a pulse\'s homes for the next once they would run past HOMES.ms', () => {
+    // (each home 50 ms, the limit 120: one, then one more (ending about 100 ms in), then the third would end past 120)
+    const s = slow('placeHome', 50), homes = HOMES.ms;
+    try {
+      HOMES.ms = 120;
+      district(1);
+    } finally { s.undo(); HOMES.ms = homes; }
+    expect(s.calls.n).toBeGreaterThan(0);
+    expect(s.calls.n).toBeLessThanOrEqual(2);
   }, 240000);
 });

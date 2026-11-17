@@ -102,6 +102,11 @@ export const BOOM = { speed: 2, homes: 10, shops: 2 };
  */
 export const BURST = { per: 2000, most: 6, ms: 40 };
 /**
+ * A pulse goes on placing homes only while the next, at what the dearest so far has cost, would be done before the
+ * pulse has taken `ms`: the rest of the pulse's homes wait for the next pulse (the backlog is capped, see pulse).
+ */
+export const HOMES = { ms: 120 };
+/**
  * A building that grew on zoned land and has had no road for this many game hours (a day) is torn down; one placed
  * by hand stands until bulldozed. The zoning stays with its road, so the lot fills again if that road comes back.
  */
@@ -368,7 +373,16 @@ export class Growth {
     // after a pulse that built none, one try a pulse until one does, so a town that is full costs no more than it did)
     let misses = 0, placed = 0;
     const tries = this.homesStuck ? 1 : 4;
-    while (this.homeCarry >= 1 && misses < tries) { if (this.placeHome()) { this.homeCarry--; placed++; } else misses++; }
+    // (in a boom up to ten homes a pulse, and on a big map each can take tens of milliseconds: after the first try,
+    // another only while, at what the dearest so far cost, it would be done inside HOMES.ms; the rest wait their turn)
+    let dearest = 0;
+    while (this.homeCarry >= 1 && misses < tries) {
+      const t = performance.now();
+      if ((placed || misses) && t - this.pulseStart + dearest > HOMES.ms) break;
+      const b = this.placeHome();
+      dearest = Math.max(dearest, performance.now() - t);
+      if (b) { this.homeCarry--; placed++; } else misses++;
+    }
     if (misses >= tries) {
       this.homesStuck = !placed;
       if (!this.homeFrontage()) this.homeCarry = 0; // nowhere zoned for them: no backlog to flood in when someone zones
@@ -454,10 +468,15 @@ export class Growth {
     }
     const free = zones.reduce((a, z) => a + (this.freeByZone!.get(z) ?? 0), 0);
     const most = clamp(Math.floor(free / BURST.per), 1, BURST.most);
-    let n = 0;
+    // (the first always goes ahead, as before there were bursts; another only if, at what the dearest so far cost, it
+    // would be done before the pulse has taken BURST.ms: on a big map one search and build can take 100 ms or more,
+    // and checking only that the time wasn't up yet let a pulse run on past it by that much again)
+    let n = 0, dearest = 0;
     for (let k = 0; k < most; k++) {
-      if (k > 0 && performance.now() - this.pulseStart > BURST.ms) break;
+      const t = performance.now();
+      if (k > 0 && t - this.pulseStart + dearest > BURST.ms) break;
       const b = place();
+      dearest = Math.max(dearest, performance.now() - t);
       if (!b) break;
       built(b);
       n++;
@@ -802,13 +821,14 @@ export class Growth {
     return out;
   }
 
+  /** 1 within 80 m of a highway or ramp, else 0. */
   private loudness(p: V2): number {
+    // (asked for every lot a home looks at: only the roads near it, not every highway on the map, which was over a
+    // third of a pulse's time in New York and more on a map crossed by long motorways)
     const net = this.world.net;
-    let d = Infinity;
-    for (const s of net.segs.values()) {
+    for (const s of net.segsIn(p.x - 80, p.y - 80, p.x + 80, p.y + 80)) {
       if (s.type !== 'highway' && s.type !== 'ramp') continue;
-      for (const q of curveSamples(net.cubic(s))) d = Math.min(d, dist(q, p));
-      if (d < 80) return 1;
+      for (const q of curveSamples(net.cubic(s))) if (dist(q, p) < 80) return 1;
     }
     return 0;
   }
