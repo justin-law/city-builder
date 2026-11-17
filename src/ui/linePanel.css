@@ -60,6 +60,8 @@
 /* (the Layers menu opens in that same corner, or as a sheet from the bottom: while it is open, it wins, as do the
    Build sheet when it is not docked on the left, and the side menu) */
 body.shared:has(#sw .sw-layerpop:not(.hidden), #sw:not(.docked) .sw-sheet:not(.hidden), #sw .sw-side:not(.hidden)) #lines { display: none; }
+/* (with the Build menu docked, a place card opens in this corner too, under the list, which hid its ×: the card wins) */
+body.shared:has(#sw.docked.card-open) #lines { display: none; }
 
 /* A phone: a bottom sheet across the screen, above the dock, that folds down to its title. */
 @media (max-width: 720px) {

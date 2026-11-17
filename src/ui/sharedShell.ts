@@ -1638,6 +1638,9 @@ barMessage(text: string, bad: boolean, ms = bad ? 5000 : 4000): boolean {
     this.card.innerHTML = '<div class="sw-grab"></div><p class="sw-loading">Looking…</p>';
     this.card.classList.remove('hidden');
     this.root.classList.add('card-open');
+    // (picked out on the map while its card is open: closing the card above let go of any line picked before)
+    this.d.tools.selected = { route: line };
+    this.d.tools.selectedAt = at;
     this.askLine(line, at);
   }
 
@@ -1650,10 +1653,11 @@ barMessage(text: string, bad: boolean, ms = bad ? 5000 : 4000): boolean {
   /** Add or remove stops by tapping the map, with the tool bar's Done to go back to the line's card. */
   private editStops(l: LineInfo, add: boolean, at: V2): void {
     const tools = this.d.tools, m = MODES[l.mode];
-    tools.setStopTool(l.id, add, false);
-    if (tools.tool !== (add ? 'stopAdd' : 'stopRemove')) return;
-    this.hideCard();
+    // (set first: taking up the stop tool closes the card, and the line stays picked out on the map while its stops change)
     this.stopEdit = { line: l.id, at };
+    tools.setStopTool(l.id, add, false);
+    if (tools.tool !== (add ? 'stopAdd' : 'stopRemove')) { this.stopEdit = null; return; }
+    this.hideCard();
     this.activeTool = add ? 'stopAdd' : 'stopRemove';
     this.toolbar.classList.remove('hidden');
     this.toolbar.querySelector('.sw-bend')!.classList.add('hidden');
@@ -1760,6 +1764,13 @@ barMessage(text: string, bad: boolean, ms = bad ? 5000 : 4000): boolean {
     this.card.classList.add('hidden');
     this.root.classList.remove('card-open');
     this.cardAt = null;
+    // (a line picked in the Transit view's list is drawn on the map for as long as its card is open, whatever the view:
+    // the card closed by ×, Esc, a tap on the map or Discontinue, the line goes too. Not while its stops are being changed.)
+    if (!this.stopEdit && this.d.tools.selected?.route !== undefined) {
+      this.d.tools.selected = null;
+      this.d.tools.selectedAt = null;
+      this.d.view.invalidate();
+    }
     if (this.placeOpen) {
       this.placeOpen = null;
       placeHighlight.show(null);

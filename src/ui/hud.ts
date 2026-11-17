@@ -1077,6 +1077,8 @@ export class Hud {
     if (!$('modal').classList.contains('hidden')) $('modal').classList.add('hidden');
     // (a card or the help panel is closed first: Esc steps back one thing at a time)
     else if (SHEETS.some((k) => !$(k).classList.contains('hidden'))) this.sheet(null);
+    // (the inspector too: a transit line picked in the Transit view's list stays drawn on the map while it is open)
+    else if (!$('inspector').classList.contains('hidden')) { this.tools.selected = null; this.onInfo(null); this.tools.refresh(); }
     else if ($('help').classList.contains('open')) $('help').classList.remove('open');
     else if (this.cat) { this.cat = null; this.onToolChange(); } // Esc closes an open tray first
     else if (this.escapeLayers?.()) { /* (the shared world's Layers took it) */ }
