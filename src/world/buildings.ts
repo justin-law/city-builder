@@ -12,6 +12,7 @@ import { AWNINGS, BRICK, canopy, waterTank, COPING, CORNICE, dock, FENCE, FRONT_
 import { amusementLayout, cinemaLayout, parkLayout, sportsLayout, stadiumLayout } from './layouts/leisure';
 import { shopsLayout, smallOfficeLayout, storefrontLayout, walkupLayout } from './layouts/mainStreet';
 import { airportLayout, collegeLayout, datacenterLayout, farmLayout, forestryLayout, hydroLayout, incineratorLayout, mineLayout, primaryLayout, railyardLayout, recyclingLayout, seaportLayout, sewageLayout, solarLayout, windLayout } from './layouts/outskirts';
+import { nuclearLayout, sewageplantLayout, wasteparkLayout, watertreatmentLayout } from './layouts/bigUtilities';
 import { factoryLayout, landfillLayout, officeLayout, powerLayout, warehouseLayout, waterworksLayout } from './layouts/workplaces';
 import { applyCapacity, averageOf, capacityMeasure, floorArea, sizedLot, sizeOf, TOWER_CAP, type SizeId, type Standard } from './sizes';
 import { clipToWedge, FLATIRON_KINDS, flatironLayout, type Taper, type Wedge } from './wedge';
@@ -22,10 +23,11 @@ export { terminalDocks } from './layouts/outskirts';
 
 export type BuildingKind = 'house' | 'rowhouse' | 'apartments' | 'megamart' | 'office' | 'tower' | 'strip' | 'shops' | 'burger' | 'gas' | 'school' | 'warehouse' | 'factory' | 'power' | 'waterworks' | 'landfill' | 'smalloffice' | 'storefront' | 'walkup' | 'police' | 'fire' | 'hospital' | 'cemetery' | 'park' | 'sportsfield' | 'stadium' | 'cinema' | 'amusement' | 'parking' | 'parkinglarge' | 'garage'
   | 'sewage' | 'wind' | 'solar' | 'hydro' | 'recycling' | 'incinerator' | 'primary' | 'college' | 'farm' | 'datacenter'
-  | 'mine' | 'forestry' | 'seaport' | 'railyard' | 'airport';
+  | 'mine' | 'forestry' | 'seaport' | 'railyard' | 'airport'
+  | 'nuclear' | 'watertreatment' | 'sewageplant' | 'wastepark';
 
 /** Utilities: power (from coal, wind, sun or a river), water, sewage and waste works. Built by players, not by developers. */
-const UTILITY_KINDS = new Set<BuildingKind>(['power', 'wind', 'solar', 'hydro', 'waterworks', 'sewage', 'landfill', 'recycling', 'incinerator']);
+const UTILITY_KINDS = new Set<BuildingKind>(['power', 'wind', 'solar', 'hydro', 'waterworks', 'sewage', 'landfill', 'recycling', 'incinerator', 'nuclear', 'watertreatment', 'sewageplant', 'wastepark']);
 export const isUtility = (k: BuildingKind) => UTILITY_KINDS.has(k);
 /** Schools of every level. */
 export const isSchool = (k: BuildingKind) => k === 'primary' || k === 'school' || k === 'college';
@@ -1738,6 +1740,10 @@ export const KINDS: Record<BuildingKind, KindInfo> = {
   hydro: { name: 'Hydro Dam', w: 96, d: 60, jobs: 15, households: 0, cost: 520000, layout: hydroLayout },
   recycling: { name: 'Recycling Centre', w: 96, d: 72, jobs: 35, households: 0, cost: 180000, layout: recyclingLayout },
   incinerator: { name: 'Waste-to-Energy Plant', w: 100, d: 90, jobs: 30, households: 0, cost: 380000, layout: incineratorLayout },
+  nuclear: { name: 'Nuclear Plant', w: 180, d: 170, jobs: 400, households: 0, cost: 2600000, layout: nuclearLayout },
+  watertreatment: { name: 'Water Treatment Plant', w: 170, d: 140, jobs: 90, households: 0, cost: 1500000, layout: watertreatmentLayout },
+  sewageplant: { name: 'Wastewater Treatment Plant', w: 170, d: 140, jobs: 80, households: 0, cost: 1300000, layout: sewageplantLayout },
+  wastepark: { name: 'Resource Recovery Park', w: 170, d: 150, jobs: 160, households: 0, cost: 1800000, layout: wasteparkLayout },
   primary: { name: 'Elementary School', w: 80, d: 80, jobs: 40, households: 0, cost: 0, layout: primaryLayout },
   college: { name: 'Community College', w: 150, d: 140, jobs: 180, households: 0, cost: 0, layout: collegeLayout },
   farm: { name: 'Farm', w: 140, d: 120, jobs: 8, households: 0, cost: 0, layout: farmLayout },

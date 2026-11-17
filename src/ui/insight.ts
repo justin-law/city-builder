@@ -275,10 +275,10 @@ export function happiness(world: World, segVolume: Map<number, number>, avgTrip:
 
 /** What builds more of each utility, for the fix under "Power, water, waste". */
 const UTILITY_BUILDS: Record<Utility, string> = {
-  power: 'a power plant, wind turbines, solar panels or a dam',
-  water: 'a waterworks',
-  waste: 'a landfill, recycling centre or incinerator',
-  sewage: 'a sewage works',
+  power: 'a power plant, wind turbines, solar panels, a dam, or for a city a nuclear plant',
+  water: 'a waterworks, or for a city a water treatment plant',
+  waste: 'a landfill, recycling centre or incinerator, or for a city a resource recovery park',
+  sewage: 'a sewage works, or for a city a wastewater treatment plant',
 };
 /**
  * "Power, water, waste" broken into each utility: how much of what these homes' town needs reaches it (`short`:

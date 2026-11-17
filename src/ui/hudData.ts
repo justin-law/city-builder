@@ -10,7 +10,7 @@ import { INTERCHANGES, type InterchangeKind } from '../world/interchange';
 /** The Build menu's sections, in the manner of a furniture catalogue sorted by function. */
 export const BUILD_SECTIONS: { name: string; blurb: string; icon: string; kinds: (BuildingKind | 'subdivide')[] }[] = [
   { name: 'Services', blurb: 'Police, fire, health and schools: only a mayor builds these', icon: '<path d="M10 2 3.5 4.5v5c0 4 2.8 7 6.5 8.5 3.700-1.500 6.500-4.500 6.500-8.500v-5z"/><path d="M10 6.500v6M7 9.500h6"/>', kinds: ['police', 'fire', 'hospital', 'primary', 'school', 'college', 'cemetery'] },
-  { name: 'Utilities', blurb: 'Power, water, sewage and waste: only a mayor builds these, and a town needs enough of each', icon: '<path d="M11.500 2 4.500 11h5l-1 7 7-9h-5z"/>', kinds: ['power', 'wind', 'solar', 'hydro', 'waterworks', 'sewage', 'landfill', 'recycling', 'incinerator'] },
+  { name: 'Utilities', blurb: 'Power, water, sewage and waste: only a mayor builds these, and a town needs enough of each', icon: '<path d="M11.500 2 4.500 11h5l-1 7 7-9h-5z"/>', kinds: ['power', 'wind', 'solar', 'hydro', 'waterworks', 'sewage', 'landfill', 'recycling', 'incinerator', 'nuclear', 'watertreatment', 'sewageplant', 'wastepark'] },
   { name: 'Leisure', blurb: 'Parks, sport and entertainment: homes within reach of them are nicer to live in', icon: '<path d="M10 17v-5"/><path d="M10 12c-3.500 0-5.500-2-5.500-4.500 0-1.500 1-2.700 2.300-3C7.300 3 8.500 2 10 2s2.700 1 3.200 2.500c1.300.300 2.300 1.500 2.300 3C15.500 10 13.500 12 10 12z"/><path d="M6 17h8"/>', kinds: ['park', 'sportsfield', 'cinema', 'amusement', 'stadium'] },
   { name: 'Parking', blurb: 'Car parks the buildings next to them share: tarmac is laid across to the neighbours', icon: '<rect x="3" y="3" width="14" height="14" rx="3"/><path d="M8 14V6h3a2.500 2.500 0 0 1 0 5H8"/>', kinds: ['parking', 'parkinglarge', 'garage'] },
   { name: 'Homes', blurb: 'Houses and apartments', icon: '<path d="M3 9.500 10 3l7 6.500"/><path d="M5 8.500V17h10V8.500"/><path d="M8.500 17v-5h3v5"/>', kinds: ['subdivide', 'house', 'rowhouse', 'walkup', 'apartments'] },
@@ -25,6 +25,8 @@ export const UTILITY_NOTE: Partial<Record<BuildingKind, string>> = {
   power: 'Pollutes: mind which way the wind blows.', wind: 'Clean, but the turbines hum.', solar: 'Clean and quiet.', hydro: 'Clean. It has to back onto a river or lake.',
   waterworks: FARM_NEEDS_WATER ? 'Clean. Farms need water too.' : 'Clean.', sewage: 'Smells a little and soils the ground nearby; without one, sewage soaks into the ground round the homes.',
   landfill: 'Pollutes the air and the ground.', recycling: 'Clean, a little noisy.', incinerator: 'Burns rubbish and makes some power. Smoky.',
+  nuclear: 'Power for a city, clean air. Only the steam shows; it hums a little.', watertreatment: 'Water for a city. Clean.',
+  sewageplant: 'Sewage for a city. Smells, and soils the ground nearby.', wastepark: 'Sorts, recycles and burns the rubbish of a city, and makes some power. Smoky.',
   datacenter: 'Few jobs, and a huge draw on power and water. Its warm outflow turns nearby rivers and lakes murky, and its fans hum.',
   mine: 'Digs ore, and its trucks take it to the factories. Dusty and loud: it fouls the ground round it.',
   forestry: 'Fells and saws timber, and its trucks take it to the factories. A little noisy.',

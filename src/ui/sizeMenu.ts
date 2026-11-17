@@ -1,7 +1,7 @@
 import { type Building, type BuildingKind, isTerminal, isUtility, KINDS, previewSize, towerScaleNow } from '../world/buildings';
 import { fmt } from '../world/economy';
-import { PERKS, SUPPLY, UTILITIES, type Utility } from '../world/living';
-import { DENSITY_NAMES, densityOf, floorArea, heightOf, measureOf, modelName, sizeCost, sizeMult, sizeReach, sizesOf, type SizeId } from '../world/sizes';
+import { PERKS, SUPPLY, supplyMult, UTILITIES, type Utility } from '../world/living';
+import { DENSITY_NAMES, densityOf, floorArea, heightOf, measureOf, modelName, sizeCost, sizeReach, sizesOf, type SizeId } from '../world/sizes';
 import type { Tools } from '../input/tools';
 
 /** A kind at a size with this look, laid out aside (kept: the drop-down asks for the same ones over and over). */
@@ -30,10 +30,10 @@ export function sizeCaption(kind: BuildingKind, size: SizeId, seed: number): str
 
 /** One line on a model for the drop-down: its footprint, its floor space, and what it holds, supplies or reaches. */
 export function sizeDetail(kind: BuildingKind, size: SizeId, seed: number): string {
-  const b = preview(kind, size, seed), perk = PERKS[kind], m = sizeMult(b);
+  const b = preview(kind, size, seed), perk = PERKS[kind];
   const parts = [`${Math.round(b.w)} × ${Math.round(b.d)} m`];
   if (measureOf(kind) !== 'land') parts.push(`${fmt(Math.round(floorArea(b) / 10) * 10)} m² of floors`);
-  const supply = (Object.entries(SUPPLY[kind] ?? {}) as [Utility, number][]).map(([u, n]) => `${UTILITIES[u].name.toLowerCase()} for ${fmt(Math.round(n * m))}`);
+  const supply = (Object.entries(SUPPLY[kind] ?? {}) as [Utility, number][]).map(([u, n]) => `${UTILITIES[u].name.toLowerCase()} for ${fmt(Math.round(n * supplyMult(b)))}`);
   if (supply.length) parts.push(...supply);
   else if (isTerminal(kind)) parts.push(`${b.jobs} jobs`);
   parts.push(isUtility(kind) || isTerminal(kind) ? price(kind, b) : sizeCaption(kind, size, seed));

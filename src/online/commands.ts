@@ -93,7 +93,7 @@ const yes = (text: string, undo?: () => string | null): Result => ({ ok: true, t
 
 /** Kinds a player may place by hand, and the zone each counts as (which decides how far from downtown it may go). */
 const PLACE_ZONE: Partial<Record<BuildingKind, ZoneId | null>> = {
-  power: null, waterworks: null, landfill: null, sewage: null, wind: null, solar: null, hydro: null, recycling: null, incinerator: null, primary: null, college: null,
+  power: null, waterworks: null, landfill: null, sewage: null, wind: null, solar: null, hydro: null, recycling: null, incinerator: null, nuclear: null, watertreatment: null, sewageplant: null, wastepark: null, primary: null, college: null,
   police: null, fire: null, hospital: null, cemetery: null, park: null, sportsfield: null, stadium: null, cinema: null, amusement: null, parking: null, parkinglarge: null, garage: null,
   house: 'res-low', rowhouse: 'res-med', walkup: 'res-med', apartments: 'res-high', tower: 'office', school: null,
   megamart: 'com-med', strip: 'com-med', shops: 'com-low', storefront: 'com-low', burger: 'com-low', gas: 'com-low',

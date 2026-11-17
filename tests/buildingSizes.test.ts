@@ -3,10 +3,10 @@ import { straight } from '../src/net/geometry';
 import { applyCommand, placeCost, type Command } from '../src/online/commands';
 import { blocked, centreOf, KINDS, previewSize, standardFor, type Building, type BuildingKind } from '../src/world/buildings';
 import { RATES, upkeep } from '../src/world/economy';
-import { nearOf, perksAt, reachOf, SUPPLY } from '../src/world/living';
+import { LARGE_UTILITY_BONUS, nearOf, perksAt, reachOf, SUPPLY } from '../src/world/living';
 import { buildRegion } from '../src/world/region';
 import { fromSave, toSave } from '../src/world/save';
-import { applyCapacity, capacityMeasure, floorArea, isMass, measureOf, SIZES, sizeCost, sizesOf, SKYSCRAPER_KINDS, storeys, TALL_KINDS, type SizeId } from '../src/world/sizes';
+import { applyCapacity, capacityMeasure, floorArea, isMass, measureOf, ONE_SIZE_KINDS, SIZES, sizeCost, sizesOf, SKYSCRAPER_KINDS, storeys, TALL_KINDS, type SizeId } from '../src/world/sizes';
 import { BUILD_SECTIONS } from '../src/ui/hudData';
 import { World } from '../src/world/world';
 
@@ -24,10 +24,10 @@ const overhang = (b: Building) => Math.max(0, ...b.blocks.map((k) => Math.max(Ma
 const shape = (b: Building) => b.blocks.filter(isMass).map((k) => `${(k.w / k.d).toFixed(2)}:${storeys(k)}`).sort().join(' ');
 
 describe('building sizes', () => {
-  it('every building in the Build menu comes in small, medium and large (and the services tall), each on its own lot and within it', () => {
+  it('every building in the Build menu comes in small, medium and large (the services tall too; the city-sized utilities one size), each on its own lot and within it', () => {
     const w = avenue();
     for (const kind of MENU) {
-      expect(sizesOf(kind), kind).toEqual(TALL_KINDS.includes(kind) || SKYSCRAPER_KINDS.includes(kind) ? ['small', 'medium', 'large', 'tall'] : ['small', 'medium', 'large']);
+      expect(sizesOf(kind), kind).toEqual(ONE_SIZE_KINDS.includes(kind) ? ['medium'] : TALL_KINDS.includes(kind) || SKYSCRAPER_KINDS.includes(kind) ? ['small', 'medium', 'large', 'tall'] : ['small', 'medium', 'large']);
       const std = plan(w, kind).b;
       for (const size of sizesOf(kind)) {
         const b = plan(w, kind, size).b, s = SIZES[size].span;
@@ -101,7 +101,7 @@ describe('building sizes', () => {
     };
     const m = supply(), l = supply('large'), s = supply('small');
     expect(m.power).toBe(SUPPLY.power!.power);
-    expect(l.power).toBeCloseTo(SUPPLY.power!.power! * l.b.scale!, 6);
+    expect(l.power).toBeCloseTo(SUPPLY.power!.power! * l.b.scale! * LARGE_UTILITY_BONUS, 6); // (a large plant's economies of scale)
     expect(s.power).toBeCloseTo(SUPPLY.power!.power! * s.b.scale!, 6);
     expect(upkeep(l.b)).toBeCloseTo(RATES.utility.power! * sizeCost(l.b), 6);
     expect(placeCost('power', l.b.scale)).toBe(Math.round(KINDS.power.cost * l.b.scale! ** 0.9));

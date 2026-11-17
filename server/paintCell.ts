@@ -10,7 +10,7 @@ export const REAL_SIZES = { built: [2048, 512, 128], open: [1024, 512, 128] } as
 
 /** A building's class in the picture's green. */
 export const RESIDENTIAL = 0, COMMERCIAL = 128, INDUSTRIAL = 255;
-const INDUSTRY = new Set(['warehouse', 'factory', 'seaport', 'railyard', 'airport', 'mine', 'forestry', 'power', 'waterworks', 'sewage', 'landfill', 'recycling', 'incinerator', 'datacenter']);
+const INDUSTRY = new Set(['warehouse', 'factory', 'seaport', 'railyard', 'airport', 'mine', 'forestry', 'power', 'waterworks', 'sewage', 'landfill', 'recycling', 'incinerator', 'nuclear', 'watertreatment', 'sewageplant', 'wastepark', 'datacenter']);
 const COMMERCE = new Set(['megamart', 'office', 'tower', 'strip', 'shops', 'burger', 'gas', 'college', 'school', 'primary', 'hospital']);
 export const classOfBuilding = (kind: string): number => (INDUSTRY.has(kind) ? INDUSTRIAL : COMMERCE.has(kind) ? COMMERCIAL : RESIDENTIAL);
 

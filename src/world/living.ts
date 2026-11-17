@@ -1,7 +1,7 @@
 import { bez, cubicLength, type V2 } from '../net/geometry';
 import { type Building, type BuildingKind, centreOf, isHome, isUtility } from './buildings';
 import { Field } from './field';
-import { sizeMult, sizeReach } from './sizes';
+import { sizeMult, sizeOf, sizeReach } from './sizes';
 import type { Census } from './growth';
 import { hillHeight, hillStamps } from './hills';
 import type { World } from './world';
@@ -35,11 +35,11 @@ export const POLL_CELL = 100;
 /** How far the wind carries a plume east of its source, as a share of its radius. */
 const DRIFT = 0.45;
 /** Pollution sources: strength at the source, and reach in metres. */
-const SOURCES: Partial<Record<BuildingKind, [number, number]>> = { factory: [1, 700], warehouse: [0.3, 380], power: [1.2, 900], landfill: [0.9, 600], incinerator: [0.8, 650], sewage: [0.25, 300], mine: [0.6, 500], seaport: [0.3, 450], airport: [0.4, 700] };
+const SOURCES: Partial<Record<BuildingKind, [number, number]>> = { factory: [1, 700], warehouse: [0.3, 380], power: [1.2, 900], wastepark: [0.9, 750], landfill: [0.9, 600], incinerator: [0.8, 650], sewage: [0.25, 300], sewageplant: [0.3, 380], mine: [0.6, 500], seaport: [0.3, 450], airport: [0.4, 700] };
 /** Ground pollution sources, the same way (it doesn't drift). */
-const GROUND: Partial<Record<BuildingKind, [number, number]>> = { factory: [0.7, 420], datacenter: [0.15, 260], warehouse: [0.25, 260], landfill: [1, 480], sewage: [0.35, 260], incinerator: [0.3, 320], power: [0.3, 300], gas: [0.35, 110], mine: [0.9, 420], railyard: [0.25, 260], seaport: [0.2, 260] };
+const GROUND: Partial<Record<BuildingKind, [number, number]>> = { factory: [0.7, 420], datacenter: [0.15, 260], warehouse: [0.25, 260], landfill: [1, 480], sewage: [0.35, 260], sewageplant: [0.4, 340], wastepark: [0.35, 380], incinerator: [0.3, 320], power: [0.3, 300], gas: [0.35, 110], mine: [0.9, 420], railyard: [0.25, 260], seaport: [0.2, 260] };
 /** Noise sources. */
-const NOISE: Partial<Record<BuildingKind, [number, number]>> = { factory: [0.5, 260], datacenter: [0.35, 240], warehouse: [0.35, 220], power: [0.4, 250], incinerator: [0.4, 250], recycling: [0.3, 200], wind: [0.3, 260], amusement: [0.3, 250], mine: [0.55, 320], forestry: [0.35, 240], seaport: [0.4, 320], railyard: [0.5, 340], airport: [0.8, 1100] };
+const NOISE: Partial<Record<BuildingKind, [number, number]>> = { factory: [0.5, 260], datacenter: [0.35, 240], warehouse: [0.35, 220], power: [0.4, 250], nuclear: [0.35, 300], wastepark: [0.45, 300], incinerator: [0.4, 250], recycling: [0.3, 200], wind: [0.3, 260], amusement: [0.3, 250], mine: [0.55, 320], forestry: [0.35, 240], seaport: [0.4, 320], railyard: [0.5, 340], airport: [0.8, 1100] };
 
 /**
  * Hills stand in the way of smoke and noise. How much of what spreads from (x, y) gets to (px, py): 1 with
@@ -73,7 +73,16 @@ export const SUPPLY: Partial<Record<BuildingKind, Partial<Record<Utility, number
   power: { power: 6000 }, wind: { power: 1600 }, solar: { power: 1200 }, hydro: { power: 5000 },
   waterworks: { water: 6000 }, sewage: { sewage: 6000 },
   landfill: { waste: 5000 }, recycling: { waste: 3000 }, incinerator: { waste: 6000, power: 1500 },
+  // The big ones, for a city: a plant each of these replaces six or more of the ordinary kind.
+  nuclear: { power: 40000 }, watertreatment: { water: 36000 }, sewageplant: { sewage: 36000 }, wastepark: { waste: 30000, power: 3000 },
 };
+/**
+ * A large utility makes this much more than its footprint alone would say (on top of sizeMult): a big plant's
+ * bigger units and its economies of scale, so building big is the way to keep up with a growing city.
+ */
+export const LARGE_UTILITY_BONUS = 2.5;
+/** What a plant makes against its kind's standard one (SUPPLY): its size, and the bonus for a large one. */
+export const supplyMult = (b: { kind: BuildingKind; scale?: number; size?: Building['size'] }) => sizeMult(b) * (isUtility(b.kind) && sizeOf(b) === 'large' ? LARGE_UTILITY_BONUS : 1);
 /** The utilities a town can't do without: short of any of them, the lights go out and growth slows. Sewage is a nuisance, not a blackout. */
 const ESSENTIAL: Utility[] = ['power', 'water', 'waste'];
 /** What a building draws on each utility: a household is one unit, four jobs are one. */
@@ -429,12 +438,12 @@ export class Living {
       if (src) this.stamp(c.x, c.y, src[0], src[1], who?.ofPoint(c) ?? 0);
       if (gr) this.groundField.stamp(c, gr[0], gr[1]);
       if (no) this.noiseField.stamp(c, no[0], no[1], quiet(c));
-      const n = units(b), supply = SUPPLY[b.kind], m = sizeMult(b);
+      const n = units(b), supply = SUPPLY[b.kind], m = sizeMult(b), sm = supplyMult(b);
       const owner = w.plots ? w.plots.ownerAt(c) ?? '' : undefined;
       const town = owner === undefined ? undefined
         : byTown.get(owner) ?? byTown.set(owner, Object.fromEntries(kinds.map((k) => [k, { supply: 0, demand: 0 }])) as Record<Utility, { supply: number; demand: number }>).get(owner)!;
       for (const k of kinds) {
-        const need = n + (DRAW[b.kind]?.[k] ?? 0) * m, give = (supply?.[k] ?? 0) * m;
+        const need = n + (DRAW[b.kind]?.[k] ?? 0) * m, give = (supply?.[k] ?? 0) * sm;
         this.utilities[k].demand += need;
         this.utilities[k].supply += give;
         if (town) { town[k].demand += need; town[k].supply += give; }

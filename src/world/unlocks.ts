@@ -24,7 +24,7 @@ const BY_TIER: Record<string, string[]> = {
   Hamlet: ['transit:bus'],
   Village: ['road:avenue', 'zone:res-med', 'zone:farm'],
   Suburb: ['road:stroad', 'road:highway', 'road:ramp', 'ix:diamond', 'connect', 'zone:office'],
-  Town: ['transit:metro', 'zone:res-high', 'zone:com-high', 'ix:parclo', 'ix:cloverleaf', 'ix:trumpet', 'ix:stack'],
+  Town: ['place:nuclear', 'place:watertreatment', 'place:sewageplant', 'place:wastepark', 'transit:metro', 'zone:res-high', 'zone:com-high', 'ix:parclo', 'ix:cloverleaf', 'ix:trumpet', 'ix:stack'],
   City: ['place:stadium', 'place:amusement', 'zone:res-tower', 'zone:com-tower'],
 };
 

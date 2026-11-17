@@ -19,7 +19,7 @@ describe('which utility is short', () => {
     expect(b.chips).toContain('Water <b>18% short</b>');
     expect(b.chips).toContain('Power OK');
     expect(b.chips).toContain('Waste OK');
-    expect(b.fix).toMatch(/^<b>Water<\/b> is 18% short: build a waterworks\./);
+    expect(b.fix).toMatch(/^<b>Water<\/b> is 18% short: build a waterworks, or for a city a water treatment plant\./);
   });
 
   it('puts the worst first when more than one is short, and has no fix when none is', () => {

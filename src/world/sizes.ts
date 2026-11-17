@@ -27,7 +27,9 @@ export const TALL_KINDS: BuildingKind[] = ['police', 'fire', 'hospital', 'primar
 export const SKYSCRAPER_KINDS: BuildingKind[] = ['apartments', 'tower'];
 /** How tall any building may stand on land that is not a tower zone (m, by heightOf): a little past forty storeys. */
 export const TOWER_CAP = 150;
-const SIZE_SETS: Partial<Record<BuildingKind, SizeId[]>> = Object.fromEntries([...TALL_KINDS, ...SKYSCRAPER_KINDS].map((k) => [k, [...SIZE_ORDER, 'tall']]));
+/** The city-sized utilities come in one size: they are already the big one. */
+export const ONE_SIZE_KINDS: BuildingKind[] = ['nuclear', 'watertreatment', 'sewageplant', 'wastepark'];
+const SIZE_SETS: Partial<Record<BuildingKind, SizeId[]>> = { ...Object.fromEntries([...TALL_KINDS, ...SKYSCRAPER_KINDS].map((k) => [k, [...SIZE_ORDER, 'tall']])), ...Object.fromEntries(ONE_SIZE_KINDS.map((k) => [k, ['medium']])) };
 /** The sizes the Build menu offers for a kind. */
 export const sizesOf = (kind: BuildingKind): SizeId[] => SIZE_SETS[kind] ?? SIZE_ORDER;
 
@@ -66,7 +68,9 @@ const MODEL_NAMES: Partial<Record<BuildingKind, [string, string, string]>> = {
   smalloffice: ['Practice', 'Small offices', 'Office building'], office: ['Office block', 'Office park', 'Office campus'], tower: ['Mid-rise', 'Downtown tower', 'High-rise'],
   mine: ['Quarry', 'Mine', 'Deep mine'], forestry: ['Camp', 'Logging camp', 'Big mill'], factory: ['Small works', 'Factory', 'Big factory'],
   warehouse: ['Depot', 'Warehouse', 'Distribution centre'], datacenter: ['One hall', 'Data center', 'Three halls'],
-  seaport: ['Small port', 'Cargo port', 'Big port'], railyard: ['Small yard', 'Rail yard', 'Big yard'], airport: ['Regional', 'Airport', 'International'],
+  seaport: ['Small port', 'Cargo port', 'Big port'],
+  // (one size only: see ONE_SIZE_KINDS)
+  nuclear: ['', 'Nuclear plant', ''], watertreatment: ['', 'Treatment plant', ''], sewageplant: ['', 'Treatment plant', ''], wastepark: ['', 'Recovery park', ''], railyard: ['Small yard', 'Rail yard', 'Big yard'], airport: ['Regional', 'Airport', 'International'],
 };
 const TALL_NAMES: Partial<Record<BuildingKind, string>> = {
   apartments: 'Residential tower', tower: 'Supertall', police: 'Police tower', fire: 'Firehouse tower', hospital: 'Hospital tower', primary: 'School tower', school: 'High school tower', college: 'College tower',
@@ -89,6 +93,7 @@ const MEASURE: Partial<Record<BuildingKind, 'shed' | 'land'>> = {
   park: 'land', cemetery: 'land', sportsfield: 'land', wind: 'land', solar: 'land', parking: 'land', parkinglarge: 'land', farm: 'land', landfill: 'land', amusement: 'land',
   waterworks: 'land', sewage: 'land', railyard: 'land', seaport: 'land', // (their work is done in the open: basins, sidings, container yards)
   warehouse: 'shed', factory: 'shed', megamart: 'shed', strip: 'shed', datacenter: 'shed', cinema: 'shed', gas: 'shed', burger: 'shed', mine: 'shed', forestry: 'shed',
+  watertreatment: 'land', sewageplant: 'land', nuclear: 'shed', wastepark: 'shed',
   airport: 'shed', power: 'shed', recycling: 'shed', incinerator: 'shed', hydro: 'shed',
 };
 export const measureOf = (kind: BuildingKind) => MEASURE[kind] ?? 'floors';

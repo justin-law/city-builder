@@ -9,8 +9,8 @@ import { MODES, modeOf, openLine, shapeNote, stationSite, transitRoad, vehicleWo
 import type { RoadNetwork } from '../net/network';
 import type { BusRoute, World } from '../world/world';
 import { setZone, zoneable, zoneNote, zoneOf, ZONE_ORDER, ZONES, zoneStretch, type ZoneId } from '../world/zoning';
-import { SIZES, sizeMult, sizesOf, type SizeId } from '../world/sizes';
-import { plantUse, SUPPLY, type PlantUtility, type Utility } from '../world/living';
+import { SIZES, sizesOf, type SizeId } from '../world/sizes';
+import { plantUse, SUPPLY, supplyMult, type PlantUtility, type Utility } from '../world/living';
 import { HILLS, hillStamps, setHills, type HillStamp } from '../world/hills';
 import { asIfFilled, setTerrain, terrainStamps, type Stamp } from '../world/water';
 import { strengthOf } from '../world/brush';
@@ -58,7 +58,7 @@ export const SHARED_ZONES: ZoneId[] = [...ZONE_ORDER];
  */
 export const SHARED_PLACE_COST: Partial<Record<BuildingKind, number>> = {
   police: 4, fire: 4, primary: 4, cemetery: 4, school: 6, hospital: 8, college: 10,
-  wind: 4, solar: 6, waterworks: 6, sewage: 6, landfill: 6, recycling: 6, hydro: 8, incinerator: 8, power: 10,
+  wind: 4, solar: 6, waterworks: 6, sewage: 6, landfill: 6, recycling: 6, hydro: 8, incinerator: 8, power: 10, watertreatment: 14, sewageplant: 14, wastepark: 16, nuclear: 20,
   park: 2, sportsfield: 3, cinema: 5, amusement: 12, stadium: 15,
   parking: 2, parkinglarge: 3, garage: 5,
   house: 2, rowhouse: 3, walkup: 4, apartments: 6,
@@ -132,7 +132,7 @@ export function homeHappiness(w: World, b: Building): { happy?: { score: number;
 export function plantInfo(w: World, b: Building, me: string): { plant?: PlantUtility[] } {
   const gives = SUPPLY[b.kind];
   if (!gives) return {};
-  const owner = w.plots ? w.plots.ownerAt(centreOf(b)) ?? '' : undefined, L = w.living, m = sizeMult(b);
+  const owner = w.plots ? w.plots.ownerAt(centreOf(b)) ?? '' : undefined, L = w.living, m = supplyMult(b);
   const round = (t: { supply: number; demand: number }) => ({ supply: Math.round(t.supply), demand: Math.round(t.demand) });
   return {
     plant: (Object.entries(gives) as [Utility, number][]).map(([u, n]) => {
