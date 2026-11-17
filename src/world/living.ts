@@ -191,7 +191,7 @@ export const streetTrafficPoints = (cars: number, len: number) => -Math.min(14, 
 export const PERK_CAP: Record<Perk, number> = { services: 10, leisure: 12 };
 /** Amenities: how near a home a shop or school has to be (metres, as the crow flies), and the points it adds. */
 export const AMENITIES = { shop: { within: 600, points: 6 }, school: { within: 1200, points: 6 }, primary: { within: 700, points: 4 }, college: { within: 3000, points: 3 } } as const;
-const SHOP_KINDS: BuildingKind[] = ['megamart', 'strip', 'shops', 'storefront'];
+export const SHOP_KINDS: BuildingKind[] = ['megamart', 'strip', 'shops', 'storefront'];
 /** How far a building's good reaches homes (metres, straight-line), or null if homes don't count it. A bigger park or hospital reaches further (sizes.ts). */
 export function reachOf(kind: BuildingKind, scale?: number): number | null {
   if (PERKS[kind]) return PERKS[kind]!.within * sizeReach({ scale });

@@ -184,6 +184,8 @@ export interface Legend {
   scale?: { css: string; ticks: string[] };
   rows: { color: string; label: string; figure: string }[];
   note?: string;
+  /** Buttons under the key to show the view for something else instead (the Service reach view's services). */
+  picks?: { id: string; label: string; on: boolean }[];
 }
 
 const homes = (n: number) => `${n.toLocaleString()} ${n === 1 ? 'household' : 'households'}`;

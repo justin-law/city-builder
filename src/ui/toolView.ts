@@ -1,15 +1,14 @@
 /*
  * The map view that goes with the tool in hand: taking up a transit tool shows the Transit view, a power plant
- * the Utilities view, the Zone tool the Zones view, and so on. Putting the tool down puts back whatever view was
+ * the Utilities view, a school or a hospital or a park its Service reach view, the Zone tool the Zones view, and so on. Putting the tool down puts back whatever view was
  * showing before. A view picked by hand while a tool is out is the player's: it stays when the tool goes.
  */
 
 import type { ToolId } from '../input/tools';
 import { isParking, isUtility, type BuildingKind } from '../world/buildings';
+import { isRanged } from '../world/serviceCoverage';
 import type { MapView } from './towns';
 
-const SERVICES = new Set<string>(['police', 'fire', 'hospital']);
-const LEISURE = new Set<string>(['park', 'sportsfield', 'cinema', 'amusement', 'stadium']);
 const HOMES = new Set<string>(['subdivide', 'house', 'rowhouse', 'walkup', 'apartments']);
 
 /** The view for a tool (null: none in particular). `editingRoute`: the Transit tray is open on one of the lines. */
@@ -22,8 +21,8 @@ export function viewForTool(tool: ToolId, editingRoute = false): MapView | null 
     case 'busRoute': case 'tramRoute': case 'metroLine': case 'railLine': case 'stopAdd': case 'stopRemove': return 'transit';
     case 'fill': case 'dig': case 'raise': case 'lower': case 'flatten': case 'smooth': case 'plant': case 'claim': case 'bulldoze': return null;
   }
-  if (SERVICES.has(tool)) return 'services';
-  if (LEISURE.has(tool)) return 'leisure';
+  // (anything homes count by how near it is, a school, a hospital, a park, shops: that service's reach, see reachView.ts)
+  if (isRanged(tool)) return 'reach';
   if (HOMES.has(tool)) return 'desire';
   if (isUtility(tool as BuildingKind)) return 'utilities';
   if (isParking(tool as BuildingKind)) return 'parking';

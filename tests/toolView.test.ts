@@ -11,8 +11,8 @@ describe('the view that goes with a tool', () => {
     expect(viewForTool('roundabout')).toBe('traffic');
     expect(viewForTool('power')).toBe('utilities');
     expect(viewForTool('waterworks')).toBe('utilities');
-    expect(viewForTool('police')).toBe('services');
-    expect(viewForTool('park')).toBe('leisure');
+    // (what homes count by how near it is: that one service's reach)
+    for (const t of ['police', 'park', 'school', 'primary', 'hospital', 'stadium', 'storefront'] as const) expect(viewForTool(t)).toBe('reach');
     expect(viewForTool('garage')).toBe('parking');
     expect(viewForTool('house')).toBe('desire');
   });

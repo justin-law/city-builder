@@ -47,6 +47,9 @@ const PICTURES: Record<string, () => string> = {
     + badge(24, 24, '#e2483a', '<path d="M24 19.5v9M19.5 24h9" stroke="#fff" stroke-width="2.6"/>'),
   leisure: () => plain + streets([STREET, STREET, STREET, STREET]) + '<circle cx="24" cy="24" r="17" fill="#3fbf5f" opacity="0.28"/>'
     + badge(24, 24, '#2e9d4f', '<path d="M24 18.5l4.5 6.5h-9z M24 28.5v1.5" fill="#fff" stroke="#fff" stroke-width="1.6" stroke-linejoin="round"/>'),
+  // (Service reach: green round a pin, a red desert beyond)
+  reach: () => blocks(['#3fbf5f', '#8fd16a', '#e2483a', '#3fbf5f', '#3fbf5f', '#8fd16a', '#8fd16a', '#8fd16a', '#e2483a']) + streets([STREET, STREET, STREET, STREET])
+    + '<circle cx="18" cy="18" r="15" fill="none" stroke="#2e9d4f" stroke-width="1.5"/>' + badge(18, 18, '#1a73e8', '<circle cx="18" cy="18" r="2.6" fill="#fff"/>'),
   // (the Photos layer: round picture pins)
   photos: () => plain + streets([STREET, STREET, STREET, STREET])
     + [[14, 15, '#7fb7e8'], [33, 21, '#f2a65a'], [21, 34, '#8fcf7a']].map(([x, y, c]) => `<circle cx="${x}" cy="${y}" r="7.5" fill="${c}" stroke="#fff" stroke-width="2"/><path d="M${+x - 4} ${+y + 3}l3-3.5 2 2 1.5-1.5 2.5 3z" fill="#fff"/>`).join(''),

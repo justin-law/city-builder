@@ -198,6 +198,8 @@ export class Hud {
     $('overlayBtn').addEventListener('click', () => this.viewMenu());
     $('viewClearBtn').addEventListener('click', () => this.pickView('none'));
     $('viewMenu').addEventListener('click', (e) => { const b = (e.target as HTMLElement).closest<HTMLElement>('[data-view]'); if (b) this.pickView(b.dataset.view as MapView); });
+    // (the Service reach key's buttons, wherever the key is drawn: here or in the shared world's shell)
+    document.addEventListener('click', (e) => { const b = (e.target as HTMLElement | null)?.closest?.<HTMLElement>('[data-reach]'); if (b) this.pickReach(b.dataset.reach as BuildingKind); });
     $('helpBtn').addEventListener('click', () => { this.sheet(null); if ($('help').classList.toggle('open')) this.focus('sheet'); });
     $('cashBtn').addEventListener('click', () => this.sheet('ledger'));
     $('approvalStat').addEventListener('click', () => this.sheet('approval'));
@@ -366,8 +368,20 @@ export class Hud {
   private toolViews = new ToolViews();
   private toolView(): void {
     const t = this.tools, want = viewForTool(t.tool, this.cat === 'transit' && t.selected?.route !== undefined);
+    // (from a school to a hospital the view stays Service reach, but shows the other service)
+    const other = want === 'reach' && t.tool !== this.reachKind;
+    if (want === 'reach') this.reachKind = t.tool as BuildingKind;
     const v = this.toolViews.tool(want && this.views().some((x) => x.id === want) ? want : null, this.view, this.layerReset.tookUp(t.tool));
     if (v) this.showView(v);
+    else if (other && this.view === 'reach') this.setView('reach');
+  }
+  /** The service the Service reach view shows: the one in hand, or the last picked in its key (reachView.ts). */
+  reachKind: BuildingKind = 'school';
+  /** A service picked in the Service reach view's key (or this view picked for it). */
+  private pickReach(kind: BuildingKind): void {
+    this.reachKind = kind;
+    if (this.view === 'reach') this.setView('reach');
+    else this.pickView('reach');
   }
   /** Map views going back to the plain map by themselves (layerReset.ts): a build tool, the globe. */
   private layerReset = new LayerReset(layerResetOn());
@@ -403,6 +417,7 @@ export class Hud {
   private renderLegend(): void {
     const el = $('legend'), me = this.world.plots?.me, f = this.fieldLegend;
     const html = f ? `<h4>${f.title}</h4>` + (f.scale ? `<div class="key-scale" style="background:${f.scale.css}"></div><div class="key-ticks">${f.scale.ticks.map((t) => `<span>${t}</span>`).join('')}</div>` : '') + f.rows.map((r) => `<div class="row"><span><i class="dot" style="background:${r.color}"></i>${r.label}</span><b>${r.figure}</b></div>`).join('') + (f.note ? `<p class="hint" style="margin:6px 0 0">${f.note}</p>` : '')
+      + (f.picks ? `<div class="key-picks">${f.picks.map((p) => `<button type="button" data-reach="${p.id}"${p.on ? ' class="on"' : ''}>${p.label}</button>`).join('')}</div>` : '')
       : this.legend ? `<h4>${this.view === 'trafficBy' ? 'Whose cars are on the road' : 'Whose smog it is'}</h4>` + this.legend.map((r) =>
       `<div class="row"><span><i class="dot" style="background:${r.color}"></i>${r.id ? (r.id === me ? 'Your town' : (this.names.get(r.id) ?? 'A town').replace(/[<>&]/g, '')) : 'Downtown and the rest'}</span><b>${r.figure}</b></div>`).join('')
       + (this.view === 'trafficBy' && !this.whose ? '<p class="hint" style="margin:6px 0 0">Only online: the server knows where each car lives.</p>' : '') : '';

@@ -146,7 +146,7 @@ const TUNNEL_HINT = 'Tunnel: passes under everything. To bring it up, go back to
 const LAYER_GROUPS: { title: string; ids: string[] }[] = [
   { title: 'Getting around', ids: ['traffic', 'trafficBy', 'transit', 'parking'] },
   { title: 'The city', ids: ['builders', 'places', 'zones', 'density', 'income', 'desire'] },
-  { title: 'Living here', ids: ['services', 'leisure', 'utilities', 'pollution', 'pollutionBy', 'ground', 'noise'] },
+  { title: 'Living here', ids: ['reach', 'services', 'leisure', 'utilities', 'pollution', 'pollutionBy', 'ground', 'noise'] },
 ];
 
 /** How far out a named place picked in search is shown (half height on screen, metres). */

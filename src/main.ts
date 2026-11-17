@@ -57,6 +57,7 @@ import { buildFieldOverlay, fieldLegend, isFieldView } from './ui/insight';
 import { builders, buildBuildersOverlay, disposeGroup } from './ui/buildersView';
 import { buildPlaceEdge, buildPlaceOverlay, buildPlacesEdges, buildPlacesLayer, placeHighlight, placesLayer, placesLegend } from './ui/placeOverlay';
 import { buildParkingOverlay, parkingLegend } from './ui/parkingView';
+import { buildReachOverlay, reachLegend, reachStamp, serviceReach } from './ui/reachView';
 import type { Blame } from './world/living';
 import { Minimap } from './ui/minimap';
 import { mapWindow } from './ui/mapWindow';
@@ -193,6 +194,32 @@ function drawParking(force = false): void {
   if (show) { parking = buildParkingOverlay(world, parkMiss); parkingAt = performance.now(); view.scene.add(parking); hud.fieldLegend = parkingLegend(world, parkMiss); }
   view.invalidate();
 }
+// The Service reach view: one service's buildings pinned, the homes they reach, and the deserts (see ui/reachView.ts).
+// Worked out again only when the service, the homes or its buildings change (at most every couple of seconds), not per
+// frame, nor for every road drawn: a world edit costs a pass over the buildings (reachStamp), not the whole view.
+let reach: THREE.Group | null = null, reachKey = '', reachVer = -1, reachAt = 0;
+function drawReach(force = false): void {
+  const show = mapView === 'reach', kind = hud.reachKind;
+  if (!force && show === !!reach && (!show || (world.version === reachVer && reachKey.startsWith(`${kind}:`)))) return;
+  const key = show ? reachStamp(world, kind) : '';
+  reachVer = world.version;
+  if (key === reachKey && !force) return;
+  if (show && reach && !force && reachKey.startsWith(`${kind}:`) && performance.now() - reachAt < 2000) { reachVer = -1; return; } // (while the city changes: again shortly)
+  reachKey = key;
+  reachAt = performance.now();
+  if (reach) {
+    view.scene.remove(reach);
+    reach.traverse((o) => { if (o instanceof THREE.Mesh || o instanceof THREE.LineSegments || o instanceof THREE.Points) { o.geometry.dispose(); (o.material as THREE.Material).dispose(); } });
+    reach = null;
+  }
+  if (show) {
+    const r = serviceReach(world, kind);
+    reach = buildReachOverlay(r, view.renderer.getPixelRatio());
+    view.scene.add(reach);
+    hud.fieldLegend = reachLegend(r, kind, online);
+  }
+  view.invalidate();
+}
 // The Player builds view (the shared world): everything in its maker's colour (see ui/buildersView.ts).
 let builderGroup: THREE.Group | null = null, builderKeyStr = '', builderVer = -1, builderAt = 0;
 function drawBuilders(force = false): void {
@@ -281,6 +308,7 @@ function setMapView(v: MapView): void {
   drawSmog();
   drawField(true);
   drawParking(true);
+  drawReach(true);
   drawBuilders(true);
   drawTraffic();
   paintTraffic();
@@ -1596,6 +1624,7 @@ function frame(now: number) {
     const info = view.renderer.info.render;
     hud.update({ fps, slowMs: slowFrameMs(), mainMs, simMs, calls: info.calls, tris: info.triangles });
     drawField();
+    drawReach();
     minimap.draw();
   }
   requestAnimationFrame(frame);
