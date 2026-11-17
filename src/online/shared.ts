@@ -9,7 +9,8 @@ import { MODES, modeOf, openLine, shapeNote, stationSite, transitRoad, vehicleWo
 import type { RoadNetwork } from '../net/network';
 import type { BusRoute, World } from '../world/world';
 import { setZone, zoneable, zoneNote, zoneOf, ZONE_ORDER, ZONES, zoneStretch, type ZoneId } from '../world/zoning';
-import { SIZES, sizesOf, type SizeId } from '../world/sizes';
+import { SIZES, sizeMult, sizesOf, type SizeId } from '../world/sizes';
+import { plantUse, SUPPLY, type PlantUtility, type Utility } from '../world/living';
 import { HILLS, hillStamps, setHills, type HillStamp } from '../world/hills';
 import { asIfFilled, setTerrain, terrainStamps, type Stamp } from '../world/water';
 import { strengthOf } from '../world/brush';
@@ -121,6 +122,30 @@ export function homeHappiness(w: World, b: Building): { happy?: { score: number;
   if (!isHome(b.kind) || !(b.households > 0)) return {};
   const q = w.living.homeParts.get(b.id);
   return { happy: { score: b.desire ?? 60, why: q ? Array.from(q, (v) => v / 10) : null } };
+}
+
+/**
+ * A utility plant's card: for each utility it supplies, what it makes (households' worth, its size counted), whose
+ * town it serves first (see living.ts allocate), that town's supply against its need, and the whole region's.
+ * Plants feed a pool, not particular homes, so "capacity used" is the town's and the region's. Nothing for other buildings.
+ */
+export function plantInfo(w: World, b: Building, me: string): { plant?: PlantUtility[] } {
+  const gives = SUPPLY[b.kind];
+  if (!gives) return {};
+  const owner = w.plots ? w.plots.ownerAt(centreOf(b)) ?? '' : undefined, L = w.living, m = sizeMult(b);
+  const round = (t: { supply: number; demand: number }) => ({ supply: Math.round(t.supply), demand: Math.round(t.demand) });
+  return {
+    plant: (Object.entries(gives) as [Utility, number][]).map(([u, n]) => {
+      const t = owner !== undefined ? L.townUtilities.get(owner)?.[u] : undefined, makes = n * m;
+      const towns = owner === undefined ? [] : [...L.townUtilities.values()].map((r) => r[u]).filter(Boolean);
+      return {
+        u, makes: Math.round(makes), used: Math.round(plantUse(makes, owner, towns, L.utilities[u], t)),
+        serves: !owner ? 'nobody' : owner === me ? 'you' : 'other',
+        town: t && owner ? { ...round(t), served: Math.round(t.served), own: Math.round(t.own) } : null,
+        region: round(L.utilities[u]),
+      };
+    }),
+  };
 }
 
 export function brushDabs(cmd: Command): number | null {

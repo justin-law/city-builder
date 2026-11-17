@@ -88,6 +88,31 @@ export const DRAW: Partial<Record<BuildingKind, Partial<Record<Utility, number>>
  */
 export interface TownUtility { supply: number; demand: number; served: number; own: number }
 
+/** One utility a plant supplies, for its card (online/shared.ts plantInfo): what it makes, whose town it serves first, that town's figures, and the region's. */
+export interface PlantUtility {
+  u: Utility;
+  /** What it makes, and how much of that is in use (its share of its town's own use, and of what the region's pool hands out), households' worth. */
+  makes: number; used: number;
+  serves: 'you' | 'other' | 'nobody';
+  /** The town it serves first (null: land nobody holds, or outside the shared region). */
+  town: TownUtility | null;
+  region: { supply: number; demand: number };
+}
+/**
+ * How much of a plant's output is in use: plants serve their own town first and put the rest in the region's pool,
+ * so its share of what its town uses of its own plants, plus its share of the pool that went to towns still short.
+ * `towns`: one utility, every town's (allocate's result); `owner`: its land's ('' = nobody's; undefined = no towns).
+ */
+export function plantUse(makes: number, owner: string | undefined, towns: Iterable<TownUtility>, region: { supply: number; demand: number }, mine?: TownUtility): number {
+  if (makes <= 0) return 0;
+  if (owner === undefined) return region.supply > 0 ? makes * Math.min(1, region.demand / region.supply) : 0;
+  let own = 0, served = 0, supply = 0;
+  for (const t of towns) { own += t.own; served += t.served; supply += t.supply; }
+  const pool = supply - own, poolUse = pool > 0 ? Math.max(0, Math.min(1, (served - own) / pool)) : 0;
+  if (!mine || !(mine.supply > 0)) return makes * poolUse;
+  return makes * Math.min(1, (mine.own + (mine.supply - mine.own) * poolUse) / mine.supply);
+}
+
 /** In words, for the player: what their plants make, what their town needs, and what goes to or comes from the region. */
 export function townUtilityText(t: TownUtility): string {
   const n = (v: number) => Math.round(v).toLocaleString(), spare = t.supply - t.own, pooled = t.served - t.own, short = t.demand - t.served;
@@ -145,6 +170,17 @@ export interface DesireParts { base: number; pollution: number; ground: number; 
 /** The parts of desirability in a fixed order, for packing them into arrays (Living.homeParts, Figures.why). */
 export const DESIRE_KEYS = ['base', 'pollution', 'ground', 'noise', 'traffic', 'commute', 'amenities', 'services', 'leisure', 'utilities'] as const satisfies readonly (keyof DesireParts)[];
 /** Parts packed in DESIRE_KEYS order back into their names. */
+/**
+ * After the parts, Living.homeParts and Figures.why carry how short each utility ran in the home's town: percent of
+ * what that town needs that didn't reach it (0 = fully served). "Power, water, waste" is one part of desirability (the
+ * worst of the three counts), so this is what says which of them it is.
+ */
+export const SHORT_KEYS = ['power', 'water', 'waste', 'sewage'] as const satisfies readonly Utility[];
+/** The utility shortfalls packed after the parts (see SHORT_KEYS), or null where they aren't there (older reports). */
+export function unpackShorts(a: ArrayLike<number> | null | undefined, scale = 1): Record<Utility, number> | null {
+  if (!a || a.length < DESIRE_KEYS.length + SHORT_KEYS.length) return null;
+  return Object.fromEntries(SHORT_KEYS.map((u, i) => [u, a[DESIRE_KEYS.length + i] * scale])) as Record<Utility, number>;
+}
 export const unpackParts = (a: ArrayLike<number>, scale = 1): DesireParts => Object.fromEntries(DESIRE_KEYS.map((k, i) => [k, a[i] * scale])) as unknown as DesireParts;
 
 /**
@@ -544,7 +580,8 @@ export class Living {
       const parts = this.parts(b, { segVolume: inp.segVolume, avgTrip: tripOf(b) }, near);
       const d = Math.max(0, Math.min(100, Object.values(parts).reduce((a, x) => a + x, 0)));
       b.desire = Math.round(d);
-      homeParts.set(b.id, Int16Array.from(DESIRE_KEYS, (k) => Math.round(parts[k] * 10)));
+      const at = centreOf(b);
+      homeParts.set(b.id, Int16Array.from([...DESIRE_KEYS.map((k) => parts[k]), ...SHORT_KEYS.map((u) => 100 * (1 - this.coverageAt(at, u)))], (v) => Math.round(v * 10)));
       for (const [k, v] of Object.entries(parts)) avg[k] = (avg[k] ?? 0) + v * b.households;
       avg.total = (avg.total ?? 0) + d * b.households;
       const who = plots ? plots.ownerAt(centreOf(b)) ?? '' : '';

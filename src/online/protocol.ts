@@ -7,7 +7,7 @@ import { N_FLEETS } from '../sim/fleets';
 import type { SimStats } from '../sim/traffic';
 import type { Building } from '../world/buildings';
 import type { Mood } from '../world/economy';
-import type { RegionBooks, RegionSummary } from '../world/living';
+import type { PlantUtility, RegionBooks, RegionSummary } from '../world/living';
 import type { GoalsView } from '../world/goals';
 import type { Deal } from '../world/growth';
 import type { MapTown, PlaceScopes } from '../world/placeBook';
@@ -242,6 +242,8 @@ export interface PlaceInfo {
   bridge?: { seg: number; style: BridgeStyle };
   /** A home: its households' desirability out of 100, and (once it has been scored) each part of it, in living.ts DESIRE_KEYS order. */
   happy?: { score: number; why: number[] | null };
+  /** A power plant, waterworks, landfill and the like: what it makes, and supply against demand for the town it serves and the region. */
+  plant?: PlantUtility[];
 }
 
 /** A line's place card: what it is, how many stops and vehicles, and (`edit`) whether this player may change it, or why not. */

@@ -25,12 +25,13 @@ import { INFLUENCE, MONEY } from '../world/plots';
 import { flowNet, perRealHour } from '../world/treasury';
 import type { Money } from '../online/protocol';
 import { placeCost, roundaboutCost } from '../online/commands';
+import { plantInfo } from '../online/shared';
 import { TIERS, type GoalsView } from '../world/goals';
 import { lockReason, tileKey } from '../world/unlocks';
 import { scenarioById, type ScenarioView } from '../world/scenarios';
 import { MAP_VIEWS, type MapView } from './towns';
 import { DETAIL_DEFAULT, detailName } from '../render/detail';
-import { demandHtml, happiness, happinessHtml, metres, type Legend } from './insight';
+import { demandHtml, happiness, happinessHtml, metres, plantHtml, type Legend } from './insight';
 import { shortcutsHtml } from './shortcuts';
 import { BUILD_SECTIONS, clockLabel, ridesPerDay, supplies, unlockLabel, until, UTILITY_NOTE } from './hudData';
 import { approvalHtml, ledgerHtml } from './cards';
@@ -1396,14 +1397,9 @@ export class Hud {
       // Whose it is: a plant serves its owner's town first (see living.ts allocate), so say how its output splits.
       const owner = w.plots ? w.plots.ownerAt(centreOf(b)) ?? '' : undefined, mine = !!owner && owner === w.plots?.me;
       const row = (label: string, v: string) => `<div class="row"><span>${label}</span><b>${v}</b></div>`;
-      const serves = (Object.entries(SUPPLY[b.kind] ?? {}) as [Utility, number][]).map(([u, n]) => {
-        const t = mine ? L.townUtilities.get(owner!)?.[u] : undefined, num = (v: number) => Math.round(v).toLocaleString();
-        return row(UTILITIES[u].name, `${Math.round(n * m).toLocaleString()} households`)
-          + (owner === undefined ? '' : row('Serves first', mine ? 'your town' : owner ? "another player's town" : 'the whole region alike'))
-          + (t ? row(`Your plants' ${UTILITIES[u].name.toLowerCase()}`, `${num(t.supply)}: ${num(t.own)} for you, ${num(t.supply - t.own)} to the region`)
-            + row(`${UTILITIES[u].name} in your town`, `${Math.round(L.coverage(u, owner) * 100)}% of ${num(t.demand)} needed`) : '')
-          + row(`${UTILITIES[u].name} across the region`, `${Math.round(L.coverage(u) * 100)}% of demand`);
-      }).join('')
+      // (capacity: what it makes and how much of that is in use, then its town's and the region's supply against need)
+      const plant = plantInfo(w, b, w.plots?.me ?? '').plant;
+      const serves = (plant ? plantHtml(plant, false) + (owner === undefined ? '' : row('Serves first', mine ? 'your town' : owner ? "another player's town" : 'the whole region alike')) : '')
         + (SUPPLY[b.kind] ? (w.plots ? '<p class="hint">It serves the town whose land it stands on first, and what that town doesn\'t need goes to the rest of the region through the grid (a plant on land nobody holds serves everyone alike). How far homes are from it makes no difference.</p>' : '<p class="hint">It serves the whole region through the grid, so how far homes are from it makes no difference. Only a shortfall does.</p>') : '')
         + (b.kind === 'primary' || b.kind === 'school' || b.kind === 'college' ? `<div class="row"><span>School places</span><b>${Math.round(SEATS[b.kind] * m).toLocaleString()} households</b></div>
         <div class="row"><span>Households with a place</span><b>${Math.round(L.education[b.kind === 'school' ? 'high' : b.kind] * 100)}%</b></div>` : '')

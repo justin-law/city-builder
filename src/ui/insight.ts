@@ -4,7 +4,7 @@ import { bez } from '../net/geometry';
 import { type Building, type BuildingKind, centreOf, isHome, KINDS } from '../world/buildings';
 import { demandWhy } from '../world/growth';
 import { DENSITY_BANDS, densityGrid, densityPeople, densityT, perHectare } from '../world/density';
-import { AMENITIES, BANDS, type DesireParts, DESIRE_KEYS, nearOf, PERK_CAP, PERKS, perksAt, POLL_CELL, UTILITIES, type Utility } from '../world/living';
+import { AMENITIES, BANDS, type DesireParts, DESIRE_KEYS, nearOf, PERK_CAP, PERKS, perksAt, POLL_CELL, type PlantUtility, SHORT_KEYS, unpackShorts, UTILITIES, type Utility } from '../world/living';
 
 /** A distance in words: 350 m, 1.8 km. */
 export const metres = (m: number) => (m >= 1000 ? `${m / 1000} km` : `${m} m`);
@@ -258,8 +258,10 @@ export function happiness(world: World, segVolume: Map<number, number>, avgTrip:
   const sum: DesireParts = { base: 0, pollution: 0, ground: 0, noise: 0, traffic: 0, commute: 0, amenities: 0, services: 0, leisure: 0, utilities: 0 };
   let n = 0, score = 0, poor = 0;
   const bands = [0, 0, 0];
+  const short = Object.fromEntries(SHORT_KEYS.map((u) => [u, 0])) as Record<Utility, number>;
   for (const b of town) {
     const q = L.parts(b, inp, near), w = b.households;
+    for (const u of SHORT_KEYS) short[u] += 100 * (1 - L.coverageAt(centreOf(b), u)) * w;
     for (const k of Object.keys(sum) as (keyof DesireParts)[]) sum[k] += q[k] * w;
     const d = total(q);
     score += d * w; n += w;
@@ -267,7 +269,35 @@ export function happiness(world: World, segVolume: Map<number, number>, avgTrip:
     bands[b.wealth ?? 1] += w;
   }
   const avg = Object.fromEntries(Object.entries(sum).map(([k, v]) => [k, n ? v / n : 0])) as unknown as DesireParts;
-  return { households: n, score: n ? score / n : 0, parts: avg, poor, bands };
+  for (const u of SHORT_KEYS) short[u] = n ? short[u] / n : 0;
+  return { households: n, score: n ? score / n : 0, parts: avg, poor, bands, short };
+}
+
+/** What builds more of each utility, for the fix under "Power, water, waste". */
+const UTILITY_BUILDS: Record<Utility, string> = {
+  power: 'a power plant, wind turbines, solar panels or a dam',
+  water: 'a waterworks',
+  waste: 'a landfill, recycling centre or incinerator',
+  sewage: 'a sewage works',
+};
+/**
+ * "Power, water, waste" broken into each utility: how much of what these homes' town needs reaches it (`short`:
+ * percent that doesn't, by utility; see living.ts SHORT_KEYS), as one chip each, and what to build for the ones
+ * running short (null when none is). Only the worst of power, water and waste costs points; sewage costs a few more.
+ */
+export function utilityBreakdown(short: Record<Utility, number>): { chips: string; fix: string | null; worst: Utility | null } {
+  const served = (u: Utility) => Math.max(0, Math.min(100, Math.round(100 - short[u])));
+  const shortOf = (u: Utility) => 100 - served(u);
+  const chips = SHORT_KEYS.map((u) => {
+    const s = shortOf(u);
+    return `<span class="${s >= 10 ? 'bad' : s >= 1 ? 'mid' : 'ok'}" title="${UTILITIES[u].name}: ${served(u)}% of what these homes' town needs reaches it">${UTILITIES[u].name} ${s >= 1 ? `<b>${s}% short</b>` : 'OK'}</span>`;
+  }).join('');
+  const lacking = SHORT_KEYS.filter((u) => shortOf(u) >= 1).sort((a, b) => shortOf(b) - shortOf(a));
+  const worst = lacking[0] ?? null;
+  const fix = lacking.length
+    ? lacking.map((u) => `<b>${UTILITIES[u].name}</b> is ${shortOf(u)}% short: build ${UTILITY_BUILDS[u]}.`).join(' ') + ' (Services, in the Build menu. Tap a plant to see what it makes against what the town needs.)'
+    : null;
+  return { chips, fix, worst };
 }
 
 /** Each part of desirability: how it is named, the best and worst it can be, and what to do about it. */
@@ -288,18 +318,48 @@ export function biggestDrag(parts: DesireParts): { k: keyof DesireParts; name: s
   return PARTS.map((p) => ({ ...p, lost: p.best - parts[p.k] })).reduce((a, b) => (b.lost > a.lost ? b : a));
 }
 
+/**
+ * A plant's capacity, for its card: for each utility it makes, how much of its output is in use and how much is
+ * spare, then supply against need for the town it serves first and for the region (households' worth). `shared`:
+ * the shared world's card markup; otherwise the inspector's rows.
+ */
+export function plantHtml(plant: PlantUtility[], shared: boolean): string {
+  const n = (v: number) => Math.round(v).toLocaleString();
+  const row = (label: string, v: string, tone = '') => (shared ? `<div class="sw-prow ${tone}"><span>${label}</span><b>${v}</b></div>` : `<div class="row"><span>${label}</span><b${tone === 'short' ? ' class="low"' : ''}>${v}</b></div>`);
+  const body = plant.map((p) => {
+    const name = UTILITIES[p.u].name, spare = p.makes - p.used, t = p.town;
+    const lines = [
+      row(`${name} capacity`, `${n(p.used)} of ${n(p.makes)} in use${spare >= 1 ? ` · ${n(spare)} spare` : ' · none spare'}`, spare >= 1 ? 'spare' : ''),
+    ];
+    if (t) {
+      const short = t.demand - t.served;
+      lines.push(row(p.serves === 'you' ? `${name} in your town` : `${name} in its town`, t.demand < 1 ? 'nothing needed yet'
+        : `${n(t.served)} of ${n(t.demand)} needed${short >= 1 ? ` · <b>${n(short)} short</b> (${Math.round((short / t.demand) * 100)}%)` : ' · fully served'}`, short >= 1 ? 'short' : ''));
+      if (t.supply >= 1) lines.push(row(p.serves === 'you' ? 'Your plants' : "That town's plants", `${n(t.supply)} made · ${n(t.own)} used at home${t.supply - t.own >= 1 ? ` · ${n(t.supply - t.own)} to the region` : ''}`));
+    }
+    const r = p.region, gap = r.supply - r.demand;
+    lines.push(row(`${name} across the region`, `${n(r.supply)} made for ${n(r.demand)} needed${gap <= -1 ? ` · ${n(-gap)} short` : gap >= 1 ? ` · ${n(gap)} spare` : ''}`, gap <= -1 ? 'short' : ''));
+    return (shared ? `<h4>${name}</h4>` : '') + lines.join('');
+  }).join('');
+  const whose = plant[0]?.serves, note = `In households' worth.${whose === undefined ? '' : whose === 'nobody' ? ' On land nobody holds, it serves the whole region alike.' : ` It serves ${whose === 'you' ? 'your' : 'its'} town first; what that town doesn't need goes to the region's pool, for towns still short.`}`;
+  return shared ? `<div class="sw-plant">${body}<p>${note}</p></div>` : body;
+}
+
 /** The happiness card: the town's average desirability, each part of it, and the one to fix first. */
-export function happinessHtml(h: ReturnType<typeof happiness>, region: boolean): string {
+export function happinessHtml(h: Omit<ReturnType<typeof happiness>, 'short'> & { short?: Record<Utility, number> }, region: boolean): string {
   if (!h.households) return `<h3>Happiness</h3><p class="hint">No homes yet${region ? ' on your land' : ''}. Zone some residential frontage and people will move in.</p>`;
   // What each part costs against its best: the biggest one is what to fix first.
   const lost = PARTS.map((p) => ({ ...p, v: h.parts[p.k], lost: p.best - h.parts[p.k] }));
   const worst = lost.reduce((a, b) => (b.lost > a.lost ? b : a));
+  const util = region && h.short ? utilityBreakdown(h.short) : null;
   const rows = lost.map((p) => {
     const share = (p.v - p.worst) / Math.max(1, p.best - p.worst), v = Math.round(p.v * 10) / 10;
+    const u = p.k === 'utilities' ? util : null;
     return `<div class="part ${share < 0.4 ? 'bad' : share < 0.75 ? 'mid' : ''}">
       <div class="top"><span><b>${p.name}</b>${p === worst && p.lost >= 3 ? '<span class="drag">Biggest drag</span>' : ''}</span><small><b>${v > 0 ? '+' : ''}${v}</b> (best ${p.best > 0 ? '+' : ''}${p.best})</small></div>
       <div class="meter"><i style="width:${Math.round(Math.max(0, Math.min(1, share)) * 100)}%"></i></div>
-      ${p.lost >= 2 ? `<p class="fix">${p.fix}</p>` : ''}</div>`;
+      ${u ? `<p class="util-chips">${u.chips}</p>` : ''}
+      ${p.lost >= 2 || u?.fix ? `<p class="fix">${u?.fix ?? p.fix}</p>` : ''}</div>`;
   }).join('');
   const pct = (n: number) => `${Math.round((n / h.households) * 100)}%`;
   return `<h3>Happiness</h3>
@@ -323,11 +383,14 @@ export function happyCardHtml(o: { title: string; of: string; score: number; why
   if (parts) {
     const lost = PARTS.map((p) => ({ ...p, v: parts[p.k], lost: p.best - parts[p.k] }));
     const worst = lost.reduce((a, b) => (b.lost > a.lost ? b : a));
+    // (which of power, water and waste it is, when the server sent that: see living.ts SHORT_KEYS)
+    const shorts = unpackShorts(o.why), util = shorts ? utilityBreakdown(shorts) : null;
     // (the shared world's map views are its Layers)
-    const fix = worst.fix.replace(/<b>Views, (\w+)<\/b> shows/g, 'The <b>$1</b> layer shows');
+    const fix = (worst.k === 'utilities' && util?.fix ? util.fix : worst.fix).replace(/<b>Views, (\w+)<\/b> shows/g, 'The <b>$1</b> layer shows');
     rows = `<ul class="sw-hparts">${lost.map((p) => {
       const t = Math.max(0, Math.min(1, (p.v - p.worst) / Math.max(1, p.best - p.worst)));
-      return `<li class="${tone(t)}"><span>${p.name}${p === worst && p.lost >= 3 ? ' <em>Biggest drag</em>' : ''}</span><small>${v1(p.v)} <span>best ${v1(p.best)}</span></small><i><b style="width:${Math.round(t * 100)}%"></b></i></li>`;
+      const chips = p.k === 'utilities' && util ? `<p class="sw-hutil">${util.chips}</p>` : '';
+      return `<li class="${tone(t)}"><span>${p.name}${p === worst && p.lost >= 3 ? ' <em>Biggest drag</em>' : ''}</span><small>${v1(p.v)} <span>best ${v1(p.best)}</span></small><i><b style="width:${Math.round(t * 100)}%"></b></i>${chips}</li>`;
     }).join('')}</ul>
       ${worst.lost >= 3 ? `<p class="sw-hfix">${fix}</p>` : ''}
       <p class="sw-hnote">Every home starts from ${Math.round(parts.base)} and gains or loses points for each of these. Households move up an income band at 42 and 68.</p>`;

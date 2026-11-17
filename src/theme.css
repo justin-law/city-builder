@@ -338,6 +338,10 @@ body #boot .scene { filter: drop-shadow(0 8px 12px rgba(14, 30, 52, 0.3)); }
 .breakdown .part.bad .meter i { background: linear-gradient(180deg, #e2705a, var(--brick)); }
 .breakdown .part p { margin: 0 0 4px; }
 .breakdown .part .fix { color: var(--ink); }
+.breakdown .util-chips { display: flex; flex-wrap: wrap; gap: 4px; }
+.breakdown .util-chips span { padding: 1px 7px; border-radius: 9px; font-size: 12px; background: rgba(30, 142, 62, 0.14); }
+.breakdown .util-chips .mid { background: rgba(242, 193, 78, 0.35); }
+.breakdown .util-chips .bad { background: rgba(217, 48, 37, 0.18); }
 .breakdown .drag { font: 700 10.5px/1 var(--cond); letter-spacing: 0.1em; text-transform: uppercase; color: #fff; background: var(--brick); border-radius: 3px; padding: 2px 5px; margin-left: 6px; vertical-align: 2px; }
 .breakdown .big { font: 700 30px/1 var(--cond); }
 .breakdown .big.low { color: var(--brick); }

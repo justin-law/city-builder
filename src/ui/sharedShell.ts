@@ -27,7 +27,7 @@ import { PlaceNames } from './placeNames';
 import { outlineZoom, OUTLINE_ZOOM_MAX, placeHighlight, placesLayer } from './placeOverlay';
 import type { PlaneRing } from '../world/placeBook';
 import { MIN_HOUSEHOLDS, peopleOf } from '../world/places';
-import { happyCardHtml } from './insight';
+import { happyCardHtml, plantHtml } from './insight';
 import { merc, planeToWindow } from '../world/plane';
 import { MAX_LEVEL } from '../config';
 import { BRIDGES, type BridgeStyle } from '../net/bridges';
@@ -1588,6 +1588,7 @@ barMessage(text: string, bad: boolean, ms = bad ? 5000 : 4000): boolean {
       <h3>${esc(info.what)}${br ? ' bridge' : ''}</h3>
       <p class="sw-by">${info.usual ? `${esc(info.usual)} · ` : ''}${by}${detail ? `<span> · ${esc(detail)}</span>` : ''}</p>
       ${info.happy ? happyCardHtml({ title: 'Household happiness', of: `${info.detail ? `${esc(info.detail.split(' · ')[0])} in this home` : 'This home'}, out of 100`, score: info.happy.score, why: info.happy.why, open: this.happyOpen }) : ''}
+      ${info.plant?.length ? plantHtml(info.plant, true) : ''}
       ${pinned.row}
       ${bridges}
       <div class="sw-acts">

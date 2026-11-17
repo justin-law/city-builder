@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { straight } from '../src/net/geometry';
 import { homeHappiness } from '../src/online/shared';
 import { happyCardHtml } from '../src/ui/insight';
-import { DESIRE_KEYS, unpackParts } from '../src/world/living';
+import { DESIRE_KEYS, SHORT_KEYS, unpackParts } from '../src/world/living';
 import { placeScopes, stitchPlaces, type BookPin } from '../src/world/placeBook';
 import { addFigures, noFigures, surveyPlaces, type PlaceBuilding } from '../src/world/places';
 import { World } from '../src/world/world';
@@ -28,7 +28,7 @@ describe("a home's happiness", () => {
     w.living.hour(quiet);
     for (const b of homes) {
       const q = w.living.homeParts.get(b.id)!;
-      expect(q).toHaveLength(DESIRE_KEYS.length);
+      expect(q).toHaveLength(DESIRE_KEYS.length + SHORT_KEYS.length);
       const parts = unpackParts(q, 0.1);
       expect(parts.base).toBe(62);
       const sum = Object.values(parts).reduce((a, x) => a + x, 0);
@@ -44,7 +44,7 @@ describe("a home's happiness", () => {
     w.living.hour(quiet);
     const h = homeHappiness(w, home).happy!;
     expect(h.score).toBe(home.desire);
-    expect(h.why).toHaveLength(DESIRE_KEYS.length);
+    expect(h.why).toHaveLength(DESIRE_KEYS.length + SHORT_KEYS.length);
     expect(h.why![0]).toBe(62);
     expect(homeHappiness(w, shop)).toEqual({});
     home.households = 0;

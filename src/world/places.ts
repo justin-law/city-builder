@@ -62,7 +62,8 @@ export const noFigures = (): Figures => ({ households: 0, jobs: 0, km2: 0, bands
 export function addFigures(a: Figures, b: Figures): Figures {
   a.households += b.households; a.jobs += b.jobs; a.km2 += b.km2;
   for (let k = 0; k < 3; k++) a.bands[k] += b.bands[k];
-  if (b.why) { const w = (a.why ??= b.why.map(() => 0)); for (let k = 0; k < b.why.length; k++) w[k] += b.why[k]; }
+  // (an older report may carry fewer entries than a newer one: what one leaves out counts as nothing)
+  if (b.why) { const w = (a.why ??= b.why.map(() => 0)); for (let k = 0; k < b.why.length; k++) w[k] = (w[k] ?? 0) + b.why[k]; }
   a.desire += b.desire; a.commute += b.commute; a.commuters += b.commuters; a.workers += b.workers;
   for (const [id, n] of Object.entries(b.to)) a.to[id] = (a.to[id] ?? 0) + n;
   for (const [id, n] of Object.entries(b.builders)) a.builders[id] = (a.builders[id] ?? 0) + n;
