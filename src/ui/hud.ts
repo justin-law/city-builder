@@ -31,6 +31,7 @@ import { lockReason, tileKey } from '../world/unlocks';
 import { scenarioById, type ScenarioView } from '../world/scenarios';
 import { MAP_VIEWS, type MapView } from './towns';
 import { DETAIL_DEFAULT, detailName } from '../render/detail';
+import { makesText, modelKey, UTILITY_SERVICES, utilityModels, type ServiceId } from './utilityMenu';
 import { demandHtml, happiness, happinessHtml, metres, plantHtml, type Legend } from './insight';
 import { shortcutsHtml } from './shortcuts';
 import { BUILD_SECTIONS, clockLabel, ridesPerDay, supplies, unlockLabel, until, UTILITY_NOTE } from './hudData';
@@ -51,7 +52,7 @@ const TOAST_CLEAR = [
 ].join(', ');
 import { aquaWindows } from './aqua';
 import { sizeCaption, SizeMenu } from './sizeMenu';
-import { heightOf, modelName, sizeMult, sizeReach } from '../world/sizes';
+import { heightOf, modelName, sizeMult, sizeReach, type SizeId } from '../world/sizes';
 import { ToolViews, viewForTool } from './toolView';
 import { LayerReset, layerResetOn, rememberLayerReset } from './layerReset';
 import { AUTO_SLOTS, worldName, type SaveInfo } from '../world/save';
@@ -468,12 +469,20 @@ export class Hud {
 
   /** Show one section of the Build menu. */
   private shelf(k: number): void {
+    this.shelfOn = k;
     document.querySelectorAll<HTMLElement>('#placeCats [data-shelf]').forEach((t) => t.classList.toggle('on', +t.dataset.shelf! === k));
-    document.querySelectorAll<HTMLElement>('#placeTools [data-shelf]').forEach((t) => t.classList.toggle('hidden', +t.dataset.shelf! !== k));
+    // (Utilities: the four services, and the plants of the one picked: see utilityMenu.ts)
+    document.querySelectorAll<HTMLElement>('#placeTools [data-shelf]').forEach((t) => t.classList.toggle('hidden', +t.dataset.shelf! !== k || (!!t.dataset.of && t.dataset.of !== this.service)));
+    document.querySelectorAll<HTMLElement>('#placeTools [data-svc]').forEach((t) => t.classList.toggle('on', t.dataset.svc === this.service));
     // (a building picked on another shelf is put down: its ghost would follow the pointer with no tile lit to say what it is)
     const held = document.querySelector<HTMLElement>(`#placeTools [data-tool="${this.tools.tool}"]`);
     if (held && +held.dataset.shelf! !== k) this.tools.setTool('inspect');
   }
+
+  /** The service whose plants the Utilities shelf shows. */
+  private service: ServiceId = 'power';
+  /** The shelf on show. */
+  private shelfOn = 0;
 
   private buildPalette(): void {
     const tile = (parent: string, attr: string, value: string, html: string, title: string) => {
@@ -511,6 +520,7 @@ export class Hud {
       t.title = c.blurb;
       t.innerHTML = `<svg viewBox="0 0 20 20" class="line">${c.icon}</svg><span>${c.name}</span>`;
       cats.appendChild(t);
+      if (c.name === 'Utilities') { this.utilityTiles(tile, k); continue; }
       for (const kind of c.kinds) {
         const info = kind === 'subdivide' ? null : KINDS[kind];
         const size = !info ? 'houses on a road' : sizeCaption(kind as BuildingKind, 'medium', this.tools.style);
@@ -529,7 +539,8 @@ export class Hud {
     }
     cats.addEventListener('click', (e) => { const t = (e.target as HTMLElement).closest<HTMLElement>('[data-shelf]'); if (t) this.shelf(+t.dataset.shelf!); });
     this.shelf(0);
-    const kinds = [...new Set(BUILD_SECTIONS.flatMap((c) => c.kinds).map((k) => (k === 'subdivide' ? 'house' : k)))] as BuildingKind[];
+    const kinds = [...new Set([...BUILD_SECTIONS.flatMap((c) => c.kinds).map((k) => (k === 'subdivide' ? 'house' : k)),
+      ...UTILITY_SERVICES.flatMap((v) => utilityModels(v).map((m) => (m.size === 'medium' ? m.kind : m.key)))])];
     buildingThumbs(kinds, (kind, url) => document.querySelectorAll<HTMLImageElement>(`#placeTools img[data-pic="${kind}"]`).forEach((img) => { img.src = url; }));
     // One listener for every tile, and one for the dock.
     $('tray').addEventListener('click', (e) => {
@@ -537,18 +548,38 @@ export class Hud {
       if (!b) return;
       const d = b.dataset, t = this.tools;
       if ((e.target as HTMLElement).closest('.size-strip') && d.tool && d.tool in KINDS) { this.sizeMenu.toggle(d.tool as BuildingKind, b.querySelector<HTMLElement>('.size-strip')!); return; }
+      if (d.svc) { this.service = d.svc as ServiceId; this.shelf(this.shelfOn); return; }
       if (d.road) t.setRoadType(d.road as RoadTypeId);
       else if (d.ix) t.setInterchange(d.ix as InterchangeKind);
       else if (d.zone) t.setZoneTool(d.zone as ZoneId | 'none');
       else if (d.route) { t.selected = { route: +d.route }; t.setTool('inspect'); this.cat = 'transit'; this.onToolChange(); t.refresh(); }
       else if (d.foliage) t.setPlantTool(d.foliage as FoliageKind | 'clear');
       else if (d.district) this.districtAction(d.district === 'new' ? 'new' : d.district === 'none' ? 'erase' : 'pick', +d.district);
-      else if (d.tool) t.setTool(d.tool as ToolId);
+      else if (d.tool) { if (d.size) t.setSize(d.tool as BuildingKind, d.size as SizeId); t.setTool(d.tool as ToolId); }
     });
     $('dock').addEventListener('click', (e) => {
       const b = (e.target as HTMLElement).closest<HTMLElement>('[data-cat]');
       if (b) this.pickCat(b.dataset.cat!);
     });
+  }
+
+  /**
+   * The Utilities shelf: a tile for each service (Power, Water, Wastewater, Trash), then, for the one picked, a tile
+   * for each of its plants at each size, with what it makes and what it costs. The size goes with the tile: no strip.
+   */
+  private utilityTiles(tile: (parent: string, attr: string, value: string, html: string, title: string) => void, k: number): void {
+    const last = () => $('placeTools').lastElementChild as HTMLElement;
+    for (const v of UTILITY_SERVICES) {
+      tile('placeTools', 'svc', v.id, `<span class="frame svc"><svg viewBox="0 0 20 20" class="line">${v.icon}</svg></span><b>${v.name}</b><small>${utilityModels(v).length} to choose from</small>`, `${v.name}: ${v.blurb.toLowerCase()}. Shows each of them, at each size.`);
+      last().dataset.shelf = String(k);
+      last().classList.add('svc');
+    }
+    for (const v of UTILITY_SERVICES) for (const m of utilityModels(v, RATES.utility)) {
+      const pic = m.size === 'medium' ? m.kind : m.key;
+      tile('placeTools', 'tool', m.kind, `<span class="frame"><img alt="" data-pic="${pic}"></span><b>${m.name}</b><small>${m.makes.toLocaleString('en-US')} homes${m.also.length ? ' +' : ''}</small><small>$${fmt(m.price)}</small>`,
+        `${m.name}: ${makesText(v, m)}, wherever it stands: homes don't need to be near it. $${fmt(m.price)} to build, $${fmt(m.upkeep)} a game day to run. ${UTILITY_NOTE[m.kind] ?? ''}`);
+      Object.assign(last().dataset, { shelf: String(k), of: v.id, size: m.size, model: modelKey(m.kind, m.size) });
+    }
   }
 
   /** A phone: the tray is folded away (not closed: the tool stays in hand) while a card is open over it. */
@@ -631,7 +662,7 @@ export class Hud {
     document.querySelectorAll<HTMLElement>('#tray .sec').forEach((sec) => { const on = sec.dataset.sec === cat; sec.classList.toggle('on', on); open ||= on; });
     if (!cat) this.trayFolded = false;
     $('tray').classList.toggle('hidden', !open || this.trayFolded);
-    document.querySelectorAll<HTMLButtonElement>('[data-tool]').forEach((b) => b.classList.toggle('on', b.dataset.tool === t.tool));
+    document.querySelectorAll<HTMLButtonElement>('[data-tool]').forEach((b) => b.classList.toggle('on', b.dataset.tool === t.tool && (!b.dataset.size || b.dataset.size === t.sizeFor(t.tool as BuildingKind))));
     document.querySelectorAll<HTMLButtonElement>('[data-road]').forEach((b) => b.classList.toggle('on', t.tool === 'road' && b.dataset.road === t.roadType));
     document.querySelectorAll<HTMLButtonElement>('[data-ix]').forEach((b) => b.classList.toggle('on', t.tool === 'interchange' && b.dataset.ix === t.ixKind));
     document.querySelectorAll<HTMLButtonElement>('[data-foliage]').forEach((b) => b.classList.toggle('on', t.tool === 'plant' && b.dataset.foliage === t.foliage));

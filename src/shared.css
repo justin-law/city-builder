@@ -159,6 +159,7 @@ body.globe-open #sw .sw-side { z-index: 104; }
 #sw .sw-items button.soon { cursor: default; }
 #sw .sw-items button.soon:hover { background: none; }
 #sw .sw-items .soon .sw-pic, #sw .sw-items .soon b { opacity: 0.5; }
+#sw .sw-items .sw-go { flex: none; width: 20px; height: 20px; margin-left: auto; color: var(--sw-muted); }
 #sw .sw-pic { flex: none; display: flex; align-items: center; justify-content: center; width: 64px; height: 48px; border-radius: 8px; background: #eef1f4; overflow: hidden; }
 #sw .sw-pic img { width: 100%; height: 100%; object-fit: cover; }
 #sw .sw-pic .sw-dot { width: 36px; height: 36px; }

@@ -4,6 +4,7 @@ import { buildingChunk, buildSigns } from '../render/buildingMesh';
 import { joinChunks } from '../render/meshBuilder';
 import { toonMaterial } from '../render/toon';
 import { localPoint, lotCorners, planBuilding, type BuildingKind } from '../world/buildings';
+import type { SizeId } from '../world/sizes';
 import { World } from '../world/world';
 
 /**
@@ -16,7 +17,8 @@ const W = 208, H = 152, PITCH = THREE.MathUtils.degToRad(33), YAW = THREE.MathUt
 
 const GAMMA = Uint8Array.from({ length: 256 }, (_, v) => Math.round(255 * Math.min(1, (v / 255) ** (1 / 2.2) * 1.04)));
 
-export function buildingThumbs(kinds: BuildingKind[], each: (kind: BuildingKind, url: string) => void): void {
+/** `kinds`: kinds, or kind@size for a model at another size (see utilityMenu.ts); `each` is handed the same key back. */
+export function buildingThumbs<K extends string = BuildingKind>(kinds: K[], each: (kind: K, url: string) => void): void {
   let renderer: THREE.WebGLRenderer;
   try {
     renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
@@ -37,8 +39,9 @@ export function buildingThumbs(kinds: BuildingKind[], each: (kind: BuildingKind,
     try { each(kind, draw(kind)); } catch { /* one picture short */ }
     setTimeout(next, 30);
   };
-  const draw = (kind: BuildingKind): string => {
-    const b = planBuilding(world.net, kind, seg, 0.5, 1, kind === 'megamart' ? 1 : 3);
+  const draw = (key: K): string => {
+    const [kind, size] = key.split('@') as [BuildingKind, SizeId | undefined];
+    const b = planBuilding(world.net, kind, seg, 0.5, 1, kind === 'megamart' ? 1 : 3, undefined, size);
     const scene = new THREE.Scene(), geo = joinChunks([buildingChunk(b)]);
     scene.add(new THREE.Mesh(geo, material), buildSigns([b]));
     // What to frame: the buildings themselves when there are some of any height, otherwise the whole lot.

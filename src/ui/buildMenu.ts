@@ -7,6 +7,8 @@ import { KINDS, type BuildingKind } from '../world/buildings';
 import { ZONE_ORDER, ZONES, type ZoneId } from '../world/zoning';
 import { BUILD_SECTIONS } from './hudData';
 import { buildingThumbs } from './thumbs';
+import { makesText, UTILITY_SERVICES, utilityModels } from './utilityMenu';
+import type { SizeId } from '../world/sizes';
 
 /**
  * The shared world's Build menu (sharedShell.ts), laid out like a map app's: a grid of round category icons,
@@ -32,6 +34,10 @@ export interface BuildItem {
   foliage?: FoliageKind | 'clear';
   /** A building: its picture is drawn (thumbs.ts). */
   kind?: BuildingKind;
+  /** The size it is placed at (a utility's entry is one model at one size: see utilityMenu.ts). */
+  size?: SizeId;
+  /** A row that opens another list (Utilities' Power, Water...): that category's id. */
+  cat?: string;
   /** The energy it takes ('' when that depends on the length). */
   cost: string;
   /** The server takes it. */
@@ -46,7 +52,11 @@ export interface BuildItem {
 
 /** 'city': the three a whole city is built with (roads, zones, terrain); 'detail': the rest, for building it up by hand. */
 export type BuildGroup = 'city' | 'detail';
-export interface BuildCategory { id: string; name: string; color: string; icon: string; items: BuildItem[]; group: BuildGroup }
+export interface BuildCategory {
+  id: string; name: string; color: string; icon: string; items: BuildItem[]; group: BuildGroup;
+  /** A list opened from a row of another (its back arrow goes there), not from the front page. */
+  parent?: string;
+}
 
 /** The menu's two groups, in order, with the heading over each. */
 export const BUILD_GROUPS: { id: BuildGroup; name: string; blurb: string }[] = [
@@ -131,6 +141,17 @@ export const isSculpt = (tool: ToolId | undefined): tool is SculptMode => !!tool
 
 /** Every category, in the menu's order: the city group (roads, zones, terrain) first, then the detailed builds. */
 export function buildCategories(): BuildCategory[] {
+  // Utilities: Power, Water, Wastewater and Trash, and under each every plant at every size (utilityMenu.ts).
+  const util = (c: BuildCategory): BuildCategory[] => c.id !== 'utilities' ? [c] : [
+    { ...c, items: UTILITY_SERVICES.map((v): BuildItem => ({ id: `svc:${v.id}`, label: v.name, sub: v.blurb, icon: v.icon, cat: `util-${v.id}`, cost: '', allowed: v.kinds.some((k) => SHARED_PLACE.includes(k)), hint: '' })) },
+    ...UTILITY_SERVICES.map((v): BuildCategory => ({
+      id: `util-${v.id}`, name: v.name, color: c.color, icon: v.icon, group: 'detail', parent: c.id,
+      items: utilityModels(v).map((m): BuildItem => ({
+        id: m.key, label: m.name, sub: makesText(v, m), tool: m.kind, kind: m.kind, size: m.size, cost: placeCost(m.kind), allowed: SHARED_PLACE.includes(m.kind),
+        hint: `Tap beside a street to place ${/^[aeiou]/i.test(m.name) ? 'an' : 'a'} ${m.name.toLowerCase()}.${m.kind === 'hydro' ? ' It has to back onto a river or lake.' : ''}`,
+      })),
+    })),
+  ];
   const sections = BUILD_SECTIONS.map((s) => ({
     id: s.name.toLowerCase(), name: s.name, color: COLORS[s.name] ?? '#5f6b7d', icon: s.icon, group: 'detail' as const,
     items: s.kinds.map((k): BuildItem => k === 'subdivide'
@@ -144,7 +165,7 @@ export function buildCategories(): BuildCategory[] {
       hint: `Drag to ${t.label.toLowerCase()}. Someone else's roads and buildings, and the ground under them, are left as they are.` } as BuildItem)).concat(PLANTS.map((f): BuildItem => ({ id: `plant-${f.id}`, label: f.label, sub: f.sub, tool: 'plant', foliage: f.id, icon: f.icon, cost: '1', allowed: true, noDraft: true,
       hint: f.id === 'clear' ? 'Drag to clear trees. Roads and buildings stay, and what someone else planted is left as it is.' : `Drag to plant ${f.label.toLowerCase()}. They only take on open ground: roads, buildings and water stay bare, and what someone else planted is left as it is.` }))) },
     { id: 'transit', name: 'Transit', color: COLORS.Transit, icon: TRANSIT_ICON, group: 'detail', items: TRANSIT.map((t) => ({ id: t.tool, label: t.label, sub: t.sub, hint: t.hint, tool: t.tool, cost: t.tool === 'busRoute' ? String(SHARED_LINE_COST.bus) : t.tool === 'tramRoute' ? String(SHARED_LINE_COST.tram) : `${SHARED_LINE_COST.perStation} a station`, allowed: SHARED_TRANSIT.includes(t.tool), noDraft: true as const })) },
-    ...sections,
+    ...sections.flatMap(util),
   ];
 }
 
@@ -152,7 +173,9 @@ export function buildCategories(): BuildCategory[] {
 export const BULLDOZE: BuildItem = { id: 'bulldoze', label: 'Bulldoze', sub: 'Take away something you made. You can bulldoze only your own work and, signed in, a guest\'s.', tool: 'bulldoze', cost: 'free', allowed: true, noDraft: true, hint: 'Tap something you made to take it away (your own work and, signed in, a guest\'s). Lower reaches tunnels.' };
 
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
-const pics = new Map<BuildingKind, string>();
+const pics = new Map<string, string>();
+/** The key a building's picture is kept under: its kind, or kind@size for a model at another size. */
+const picKey = (i: BuildItem) => (i.kind && i.size && i.size !== 'medium' ? `${i.kind}@${i.size}` : i.kind);
 let drawing = false;
 
 /** The menu's front page: the category circles, in two groups (BUILD_GROUPS), each under its heading. */
@@ -162,7 +185,7 @@ export function categoryGrid(cats: BuildCategory[]): string {
     return `<button type="button" data-cat="${c.id}"${n ? '' : ' class="soon"'}><span class="sw-dot" style="background:${c.color}"><svg viewBox="0 0 20 20" class="line">${c.icon}</svg></span><b>${c.name}</b></button>`;
   };
   return BUILD_GROUPS.map((g) => {
-    const in_ = cats.filter((c) => c.group === g.id);
+    const in_ = cats.filter((c) => c.group === g.id && !c.parent);
     return in_.length ? `<section class="sw-group sw-group-${g.id}"><h4>${g.name}<small>${g.blurb}</small></h4><div class="sw-cats">${in_.map(dot).join('')}</div></section>` : '';
   }).join('');
 }
@@ -170,19 +193,21 @@ export function categoryGrid(cats: BuildCategory[]): string {
 /** One category's list. */
 export function itemList(c: BuildCategory, active: string | null): string {
   const pic = (i: BuildItem) => i.kind
-    ? `<span class="sw-pic">${pics.has(i.kind) ? `<img alt="" src="${pics.get(i.kind)}">` : ''}</span>`
+    ? `<span class="sw-pic">${pics.has(picKey(i)!) ? `<img alt="" src="${pics.get(picKey(i)!)}">` : ''}</span>`
     : i.zone ? `<span class="sw-pic"><i class="sw-swatch" style="background:${i.zone === 'none' ? '#fff' : ZONES[i.zone].color}"></i></span>`
     : `<span class="sw-pic"><span class="sw-dot" style="background:${c.color}"><svg viewBox="0 0 20 20" class="line">${i.icon ?? c.icon}</svg></span></span>`;
   const rows = [...c.items].sort((a, b) => Number(b.allowed) - Number(a.allowed));
   // (buildings carry no price tag: only roads, zones and transit show what they take)
   const tag = (i: BuildItem) => i.allowed && i.cost && !i.kind && i.id !== 'subdivide';
-  return `<div class="sw-items">${rows.map((i) => `<button type="button" data-t="${i.id}" class="${i.allowed ? '' : 'soon'}${i.id === active ? ' on' : ''}"${i.noDraft ? ' data-nodraft' : ''}${i.kind ? ` data-pic="${i.kind}"` : ''}${i.allowed ? '' : ' aria-disabled="true"'}>
+  return `<div class="sw-items">${rows.map((i) => i.cat
+    ? `<button type="button" data-cat="${i.cat}" class="sw-sub${i.allowed ? '' : ' soon'}">${pic(i)}<span class="sw-itext"><b>${esc(i.label)}</b><small>${esc(i.sub)}</small></span><svg viewBox="0 0 24 24" class="line sw-go"><path d="M9 6l6 6-6 6"/></svg></button>`
+    : `<button type="button" data-t="${i.id}" class="${i.allowed ? '' : 'soon'}${i.id === active ? ' on' : ''}"${i.noDraft ? ' data-nodraft' : ''}${i.kind ? ` data-pic="${picKey(i)}"` : ''}${i.allowed ? '' : ' aria-disabled="true"'}>
     ${pic(i)}<span class="sw-itext"><b>${esc(i.label)}</b><small>${i.allowed ? esc(i.sub) : 'Not in the shared world yet'}</small></span>${tag(i) ? `<span class="sw-cost">${i.cost === 'free' ? 'Free' : `<svg viewBox="0 0 24 24"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg>${esc(i.cost)}`}</span>` : ''}</button>`).join('')}</div>`;
 }
 
 /** Draw the buildings' pictures into a list (once each: they are kept). */
 export function fillPictures(root: HTMLElement, c: BuildCategory): void {
-  const want = c.items.flatMap((i) => (i.kind && !pics.has(i.kind) ? [i.kind] : []));
+  const want = c.items.flatMap((i) => (i.kind && !pics.has(picKey(i)!) ? [picKey(i)!] : []));
   if (!want.length || drawing) return;
   drawing = true;
   let left = want.length;

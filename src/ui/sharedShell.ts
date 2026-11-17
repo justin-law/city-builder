@@ -4,7 +4,8 @@ import { FOUND_CELL, type FoundPlayer, type FromServer, type LineInfo, type Plac
 import { Highlight } from '../render/highlight';
 import type { Tools } from '../input/tools';
 import { PITCH_MIN, type View } from '../render/view';
-import { KINDS, centreOf } from '../world/buildings';
+import { KINDS, centreOf, isUtility } from '../world/buildings';
+import { modelKey } from './utilityMenu';
 import { DOWNTOWN } from '../world/plots';
 import { World } from '../world/world';
 import { JunctionPins } from './junctionPins';
@@ -1046,7 +1047,7 @@ barMessage(text: string, bad: boolean, ms = bad ? 5000 : 4000): boolean {
     const b = (e.target as HTMLElement).closest<HTMLElement>('button');
     if (!b || !this.sheet.contains(b)) return;
     if (b.dataset.close !== undefined) { if (this.docked) this.fold(true); else this.hideSheet(); }
-    else if (b.dataset.back !== undefined) { this.buildCat = null; this.drawSheet(); }
+    else if (b.dataset.back !== undefined) { this.buildCat = this.cats.find((x) => x.id === this.buildCat)?.parent ?? null; this.drawSheet(); }
     else if (b.dataset.cat) { this.buildCat = b.dataset.cat; this.drawSheet(); }
     else if (b.dataset.t) this.pick(b.dataset.t);
   }
@@ -1064,7 +1065,7 @@ barMessage(text: string, bad: boolean, ms = bad ? 5000 : 4000): boolean {
     else if (t.zone) tools.setZoneTool(t.zone);
     else if (t.foliage) tools.setPlantTool(t.foliage);
     else if (t.dig) tools.digTool();
-    else if (t.tool) tools.setTool(t.tool);
+    else if (t.tool) { if (t.kind && t.size) tools.setSize(t.kind, t.size); tools.setTool(t.tool); }
     // (refused, by a lock: the tool has said why, and the menu stays open)
     if (tools.tool !== (t.road ? 'road' : t.zone ? 'zone' : t.tool)) return;
     this.hold(id, t);
@@ -1103,6 +1104,8 @@ barMessage(text: string, bad: boolean, ms = bad ? 5000 : 4000): boolean {
     if (t.tool === 'road') return this.activeTool?.startsWith('road:') ? this.activeTool : `road:${t.roadType}`;
     if (t.tool === 'zone') return `zone:${t.zoneType}`;
     if (t.tool === 'plant') return `plant-${t.foliage}`;
+    // (a utility is listed once per size: utilityMenu.ts)
+    if (t.tool in KINDS && isUtility(t.tool as BuildingKind)) return modelKey(t.tool as BuildingKind, t.sizeFor(t.tool as BuildingKind));
     return t.tool;
   }
 
@@ -1177,7 +1180,7 @@ barMessage(text: string, bad: boolean, ms = bad ? 5000 : 4000): boolean {
     if (!kind) return;
     const draw = () => {
       const sizes = sizesOf(kind), now = tools.sizeFor(kind);
-      el.innerHTML = `${sizes.length > 1 ? `<span class="sw-sizes">${sizes.map((s) => `<button type="button" data-size="${s}"${s === now ? ' class="on" aria-pressed="true"' : ''} title="${esc(sizeCaption(kind, s, tools.style))}"><b>${SIZES[s].name}</b><small>${esc(sizeCaption(kind, s, tools.style))}</small></button>`).join('')}</span>` : ''}
+      el.innerHTML = `${sizes.length > 1 && !isUtility(kind) ? `<span class="sw-sizes">${sizes.map((s) => `<button type="button" data-size="${s}"${s === now ? ' class="on" aria-pressed="true"' : ''} title="${esc(sizeCaption(kind, s, tools.style))}"><b>${SIZES[s].name}</b><small>${esc(sizeCaption(kind, s, tools.style))}</small></button>`).join('')}</span>` : ''}
         <button type="button" class="sw-look" title="Another look for it (N)"><svg viewBox="0 0 24 24" class="line"><path d="M4 12a8 8 0 0 1 13.7-5.6L20 9"/><path d="M20 4v5h-5"/><path d="M20 12a8 8 0 0 1-13.7 5.6L4 15"/><path d="M4 20v-5h5"/></svg><span>Another look</span></button>`;
     };
     draw();
