@@ -91,6 +91,16 @@ export const zoneWord = (z: ZoneId) => (z.startsWith('res-') ? 'residential' : z
  * buildings), so the server stays light however much is zoned.
  */
 export const BOOM = { speed: 2, homes: 10, shops: 2 };
+
+/**
+ * A pulse that builds an apartment block, a tower or a big employer on a zone with plenty of free frontage goes on
+ * to build another there, and another, while each finds a site: one more for every `per` metres free, at most
+ * `most` in all, and none once the pulse has taken `ms`. A street or two zoned still fills a lot at a time, but a
+ * district zoned at once (tens of kilometres of frontage) no longer waits for one block a pulse, which took hours.
+ * A site that no longer fits ends the run at once, so a city whose "free" frontage is all odd gaps (New York's)
+ * pays one search, as before.
+ */
+export const BURST = { per: 2000, most: 6, ms: 40 };
 /**
  * A building that grew on zoned land and has had no road for this many game hours (a day) is torn down; one placed
  * by hand stands until bulldozed. The zoning stays with its road, so the lot fills again if that road comes back.
@@ -344,6 +354,8 @@ export class Growth {
     const w = this.world, news: string[] = [];
     this.newsAt.clear();
     this.freshen();
+    this.pulseStart = performance.now();
+    this.freeByZone = null;
     if (this.boom) share *= BOOM.speed;
     let houses = 0, jobs = 0;
     const kinds = new Map<BuildingKind, number>();
@@ -377,8 +389,8 @@ export class Growth {
     }
     // In a boom the bigger employers come every pulse too, not only on the hour: offices on office frontage, towers on commercial: high.
     if (this.boom && this.rnd() < 0.5 * m * share * 3) {
-      const b = this.placeCommercial('office') ?? this.placeCommercial(this.rnd() < 0.6 ? 'tower' : 'office', undefined, 500, undefined, 'com-high');
-      if (b) news.push(this.told(b, `${b.sign?.text ?? KINDS[b.kind].name} opened: ${b.jobs} jobs.`));
+      this.burst(['office', 'com-high'], () => this.placeCommercial('office') ?? this.placeCommercial(this.rnd() < 0.6 ? 'tower' : 'office', undefined, 500, undefined, 'com-high'),
+        (b) => news.push(this.told(b, `${b.sign?.text ?? KINDS[b.kind].name} opened: ${b.jobs} jobs.`)));
     }
     for (const [kind, per] of Object.entries(INDUSTRY_PER) as [BuildingKind, number][]) {
       if (!this.lacks(kind, per, houses, count(kind)) || this.rnd() > (0.3 + 0.6 * this.demand.i) * m * share * 2) continue;
@@ -397,11 +409,8 @@ export class Growth {
     // Gaps: where a street's standard lots have left a strip too narrow for another, something narrower goes in.
     if (this.rnd() < 0.7 * m) { this.infill(); this.deepenGardens(); }
     // Apartments on high-density frontage, about one block a game hour while people are queueing to move in.
-    if (this.rnd() < m * share * 2) {
-      const b = this.placeCommercial('apartments');
-      if (b) news.push(this.told(b, `New apartments: ${b.households} households.`));
-    }
-    this.growTowers(0.5 * m * share * 3, news);
+    if (this.rnd() < m * share * 2) this.burst(['res-high', 'res-med'], () => this.placeCommercial('apartments'), (b) => news.push(this.told(b, `New apartments: ${b.households} households.`)));
+    this.growTowers(0.5 * m * share * 3, news, true);
     this.lastPulse = { homes: w.buildings.size, news: news.length };
     return news;
   }
@@ -410,14 +419,50 @@ export class Growth {
    * Tower zones are there because a player asked for towers, so they don't wait their turn with the rest of the
    * high-density land: while what a zone builds is wanted, one more goes up on it at these odds, wherever it is zoned.
    */
-  private growTowers(odds: number, news: string[]): void {
+  private growTowers(odds: number, news: string[], burst = false): void {
     const zoned = new Set<string>();
     for (const s of this.world.net.segs.values()) { if (s.zones?.l) zoned.add(s.zones.l); if (s.zones?.r) zoned.add(s.zones.r); }
     for (const [zone, kind] of Object.entries(TOWER_ZONES) as [ZoneId, BuildingKind][]) {
       if (!zoned.has(zone) || this.wants(zone) <= 0.05 || this.rnd() > odds) continue;
-      const b = this.placeCommercial(kind, undefined, 500, undefined, zone);
-      if (b) news.push(this.told(b, `A ${Math.round(heightOf(b))} m ${kind === 'tower' ? `tower rose in the CBD: ${b.jobs} jobs` : `residential tower rose: ${b.households} households`}.`));
+      const place = () => this.placeCommercial(kind, undefined, 500, undefined, zone);
+      const told = (b: Building) => news.push(this.told(b, `A ${Math.round(heightOf(b))} m ${kind === 'tower' ? `tower rose in the CBD: ${b.jobs} jobs` : `residential tower rose: ${b.households} households`}.`));
+      if (burst) this.burst([zone], place, told);
+      else { const b = place(); if (b) told(b); }
     }
+  }
+
+  /** When this pulse began (see BURST). */
+  private pulseStart = 0;
+  /** Metres of frontage free on each zone this pulse (see BURST), worked out when first asked. */
+  private freeByZone: Map<ZoneId, number> | null = null;
+
+  /**
+   * Build with `place` once, then again while it keeps finding sites, as many times as the zones' free frontage
+   * allows (see BURST). Returns how many were built.
+   */
+  private burst(zones: ZoneId[], place: () => Building | null, built: (b: Building) => void): number {
+    if (!this.freeByZone) {
+      const net = this.world.net, used = this.usedFrontage(), free = (this.freeByZone = new Map());
+      for (const s of net.segs.values()) {
+        if (!s.zones) continue;
+        const len = dist(net.cubic(s).p0, net.cubic(s).p3);
+        for (const side of [1, -1] as const) {
+          const z = zoneOf(s, side);
+          if (z) free.set(z, (free.get(z) ?? 0) + Math.max(0, len - (used.get(s.id * 2 + (side === 1 ? 1 : 0)) ?? 0)));
+        }
+      }
+    }
+    const free = zones.reduce((a, z) => a + (this.freeByZone!.get(z) ?? 0), 0);
+    const most = clamp(Math.floor(free / BURST.per), 1, BURST.most);
+    let n = 0;
+    for (let k = 0; k < most; k++) {
+      if (k > 0 && performance.now() - this.pulseStart > BURST.ms) break;
+      const b = place();
+      if (!b) break;
+      built(b);
+      n++;
+    }
+    return n;
   }
 
   /** Small offices for the towns (shared region) with fewer than half as many jobs as homes, on their own land. */
