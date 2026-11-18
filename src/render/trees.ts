@@ -437,7 +437,9 @@ export class Trees {
       const own = SPECIES_GREENS[k], c = own ? own[Math.floor(h * own.length)] : regionKey === 'japanKorea' && k === 0 && h > 0.86 ? CHERRY[h > 0.93 ? 0 : 1] : k !== 1 && h < 0.06 ? AUTUMN[h < 0.03 ? 0 : 1] : GREENS[Math.floor(h * GREENS.length)];
       // (crowns take the climate's colour: darker in the boreal north, olive-drab where it is dry)
       const tint = climateAt ? tintOf(climateAt(x, y) ?? typical) : tintOf(typical);
-      cell.push(j * N + i); kind.push(k); mat.push(...m.elements); col.push(c.r * (tint?.r ?? 1), c.g * (tint?.g ?? 1), c.b * (tint?.b ?? 1));
+      // (a species of its own colour, paler than the greens the tint is made for, only a little: an olive or a palm in a desert isn't pink)
+      const by = (v: number | undefined) => (v === undefined ? 1 : own ? Math.max(0.7, Math.min(1.2, v)) : v);
+      cell.push(j * N + i); kind.push(k); mat.push(...m.elements); col.push(c.r * by(tint?.r), c.g * by(tint?.g), c.b * by(tint?.b));
     }
     // (no tile more than the most: the busiest tile there was before the land had its own woods)
     if (cell.length > TREES_MOST) thin(TREES_MOST, cell, kind, mat, col);

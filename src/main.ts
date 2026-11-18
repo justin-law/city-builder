@@ -1202,6 +1202,23 @@ if (ADVANCED && !slot && !params.has('mode') && !params.has('blank')) {
 let globe: GlobeScreen | null = null;
 /** The connection to the whole plane, on a server that has one (online/planeConnection.ts). */
 let plane: PlaneConnection | null = null;
+/** The latitude where the view is (null on a made-up map; ?lat= for a look), checked about once a second: the sun's height goes by it. */
+const askedLat = params.get('lat') === null ? null : Number(params.get('lat'));
+let viewLat: number | null = askedLat, viewLatAt = 0;
+function latOfView(): number | null {
+  if (askedLat !== null) return askedLat;
+  const now = performance.now();
+  if (now - viewLatAt < 1000) return viewLat;
+  viewLatAt = now;
+  const pl = plane as PlaneConnection | null, m = currentMap();
+  viewLat = pl ? pl.latLon(view.target).lat : m.onGlobe ? fromLocal(m.origin, view.target, m.scale).lat : null;
+  return viewLat;
+}
+/** The month the ground shows there (the server's SEASON: the real one, or midsummer or midwinter for its hemisphere). */
+function monthOfView(): number {
+  const s = ground?.season ?? { mode: 'auto', month: new Date().getUTCMonth() }, south = (viewLat ?? 1) < 0;
+  return s.mode === 'summer' ? (south ? 0 : 6) : s.mode === 'winter' ? (south ? 6 : 0) : s.month;
+}
 /** Where this browser last was on the plane: a place on Earth, as what x and y mean moves with the window. */
 const PLANE_CAMERA = 'oml-camera:plane';
 /** The furthest the camera zooms on the plane: the window's edges stay off the screen, however far from its middle the camera is before it moves on. */
@@ -1592,12 +1609,15 @@ function frame(now: number) {
   else if (!near && lots.pumpDetail(4)) view.invalidate(); // (once everything in view shows something: the full detail, nearest first)
   trees.cheap = low && !view.streetSpare; // (Low's one-shape trees, unless a phone has shown in the street that it can afford more)
   if (!treesCarried() && trees.frame({ metresPerPixel: view.metresPerPixel / detailK, groundBounds: () => view.groundBounds() })) view.invalidate(); // plants the tiles coming into view and picks the detail for this zoom
+  // (the climate where the view is: the Earth's, or the region's typical one; every player's the same there. The water's colour, the
+  // haze and the sky go by it, and the sun's height at midday by the latitude: see placeOfView)
+  const regionKey = regionById(worldRegion().id)?.key as RegionKey | undefined;
+  const climate = (currentMap().onGlobe ? ground?.climateAt(view.target) : null) ?? (regionKey ? TYPICAL_CLIMATE[regionKey] ?? null : null);
+  if (setWaterClimate(climate)) view.invalidate();
+  daylight.setPlace(latOfView(), monthOfView(), regionKey === 'northAmerica' && !currentMap().onGlobe ? null : climate);
   if (daylight.update(clockNow(), view.post.uniforms, view.renderer)) view.invalidate();
   // (centre lines yellow in the Americas, white elsewhere: by the world's region, the same on every player's screen)
   const whiteLines = yellowLines() ? 0 : 1;
-  // (the water's colour by the climate where the view is: the Earth's, or the region's typical one; every player's the same there)
-  const regionKey = regionById(worldRegion().id)?.key as RegionKey | undefined;
-  if (setWaterClimate((currentMap().onGlobe ? ground?.climateAt(view.target) : null) ?? (regionKey ? TYPICAL_CLIMATE[regionKey] ?? null : null))) view.invalidate();
   if (markingMaterial.uniforms.uWhiteLines.value !== whiteLines) { markingMaterial.uniforms.uWhiteLines.value = whiteLines; view.invalidate(); }
   if (SHADOW.uLight.value.distanceToSquared(sunAt) > 1e-5) { sunAt.copy(SHADOW.uLight.value); roads.sun(sunAt); lots.sun(sunAt); } // (the shadows' bounds follow the sun)
   if (!low) {

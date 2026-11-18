@@ -230,7 +230,10 @@ rebar as four thin up-close stubs; MAKEOVERS `flat`/`tanks`/`rebar`.
 Road paint: centre lines (and the highway's inner edge) yellow in the Americas, white elsewhere (`regions.ts yellowLines`, the marking
 shader's `uWhiteLines`; set each frame from the world's region).
 Water: the bands' colours times `water.ts WATER_TINT`, by the climate under the view (the Earth's, or the region's typical one): a cold
-sea darker steel blue, a tropical one turquoise, a dry land's teal; the water and the creeks share it (`toonMaterial({ tint })`). The wild trees' crowns are tinted by the climate (`treeColour`), boreal darker and dry olive-drab.
+sea darker steel blue, a tropical one turquoise, a dry land's teal; the water and the creeks share it (`toonMaterial({ tint })`).
+Sun and sky: the midday sun's height goes by the view's latitude and the month the ground shows (`daylight.ts noonElevation`: low all day
+in a northern winter, high in the tropics); the haze and sky by the climate (dusty and paler where dry, thicker and whiter where humid,
+clear and deeper where cold). A made-up map keeps the light as designed. `?lat=` for a look. The wild trees' crowns are tinted by the climate (`treeColour`), boreal darker and dry olive-drab.
 
 ## Time of day
 
