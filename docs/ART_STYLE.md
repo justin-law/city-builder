@@ -212,6 +212,13 @@ The regions with styles of their own so far (`src/world/layouts/regional.ts`; th
 | Apartments | painted concrete slabs of five to ten floors | a point tower of fifteen to nineteen floors on a podium of shops |
 | Wild trees | banyan and neem, palms | pines on the hills, poplars and planes |
 
+| | Southeast Asia | Oceania |
+|---|---|---|
+| Houses | a storey of teak-brown boards or pale paint raised on posts, the car in the shade under it, a steep gable of clay tiles or painted metal, palms | half Queenslanders (weatherboard on stumps under a hip of corrugated iron, a verandah with its rail and stairs, a carport), half red-brick bungalows under terracotta hips |
+| Terraces, walk-ups, shopfronts | shophouses in pastel paint under clay-tile gables with shutters; tube houses, narrow and each its own height, with signs | terraces of brick or weatherboard under iron hips; red-brick walk-ups under tiled hips; painted shops |
+| Apartments | pastel concrete slabs of eight to fifteen floors, tanks | pale slabs of four to eight floors, no tanks |
+| Wild trees | palms, rainforest | gums, pine plantations, palms in the north |
+
 Roof parts: `Block.roof = 'mansard'` (the same ten triangles near and far), `Block.ridge = 'v'` (a gable end to the street) and
 `Block.stepped` (stepped, up close only), `Block.timber` (half-timbering, up close only), `Block.tiles` (four courses up each long slope, up close
 only), `Block.shutters` (a panel behind each window on the street face, up close only). A regional building is within a fifth of its

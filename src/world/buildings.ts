@@ -17,7 +17,7 @@ import { factoryLayout, landfillLayout, officeLayout, powerLayout, warehouseLayo
 import { applyCapacity, averageOf, capacityMeasure, floorArea, sizedLot, sizeOf, TOWER_CAP, type SizeId, type Standard } from './sizes';
 import { clipToWedge, FLATIRON_KINDS, flatironLayout, type Taper, type Wedge } from './wedge';
 import { pickStyle, styleKey } from './regions';
-import { apartmentSlab, britishSemi, britishTerrace, europeanBlock, germanHouse, japanHouse, medHouse, nordicHouse, chinaHouse, chinaTowers, concreteBlock, courtyardHouse, SOUTH_ASIA_PAINT, southAsiaHouse, gardenCourt, LATAM_FLATS, latinHouse, MENA_WALLS, puebloHouse, ranchHouse, regionalize, sunStrip, westernHouse, whiteCube } from './layouts/regional';
+import { apartmentSlab, britishSemi, britishTerrace, europeanBlock, germanHouse, japanHouse, medHouse, nordicHouse, chinaHouse, chinaTowers, OZ_WEATHERBOARD, queenslander, redBungalow, SEA_PAINT, stiltHouse, concreteBlock, courtyardHouse, SOUTH_ASIA_PAINT, southAsiaHouse, gardenCourt, LATAM_FLATS, latinHouse, MENA_WALLS, puebloHouse, ranchHouse, regionalize, sunStrip, westernHouse, whiteCube } from './layouts/regional';
 export { bayLength, landfillDocks } from './layouts/civic';
 export { terminalDocks } from './layouts/outskirts';
 
@@ -643,6 +643,8 @@ function apartmentLayout(b: Building, rnd: () => number): void {
   if (!forced && regional === 'menaBlock') { concreteBlock(b, rnd, MENA_WALLS, [5, 5], '#f2f0ea'); return; }
   if (!forced && regional === 'southAsiaBlock') { concreteBlock(b, rnd, SOUTH_ASIA_PAINT, [5, 6], '#2b2d30'); return; }
   if (!forced && regional === 'chinaTowers') { chinaTowers(b, rnd); return; }
+  if (!forced && regional === 'seaBlock') { concreteBlock(b, rnd, SEA_PAINT, [8, 8], '#c9ccd1'); return; }
+  if (!forced && regional === 'ozBlock') { concreteBlock(b, rnd, OZ_WEATHERBOARD, [4, 5], null); return; }
   const want = forced !== 'filler' ? forced : null;
   forced = null;
   let floors = 5 + ((rnd() * 7) | 0);
@@ -950,6 +952,9 @@ function houseLayout(b: Building, rnd: () => number): void {
   if (regional === 'courtyardHouse') { courtyardHouse(b, rnd); return; }
   if (regional === 'southAsiaHouse') { southAsiaHouse(b, rnd); return; }
   if (regional === 'chinaHouse') { chinaHouse(b, rnd); return; }
+  if (regional === 'stiltHouse') { stiltHouse(b, rnd); return; }
+  if (regional === 'queenslander') { queenslander(b, rnd); return; }
+  if (regional === 'redBungalow') { redBungalow(b, rnd); return; }
   if (sizeOf(b) !== 'medium') { sizedHouse(b, rnd, sizeOf(b) === 'large'); return; }
   const wall = rnd() < 0.6 ? REAL_WALLS[(rnd() * REAL_WALLS.length) | 0] : HOUSE_COLORS[(rnd() * HOUSE_COLORS.length) | 0];
   const roof = rnd() < 0.65 ? REAL_ROOFS[(rnd() * REAL_ROOFS.length) | 0] : ROOF_COLORS[(rnd() * ROOF_COLORS.length) | 0];

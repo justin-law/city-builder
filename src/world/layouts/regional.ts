@@ -113,6 +113,13 @@ export const CHINA_TILE = ['#eceae4', '#e4e1d8', '#f2efe8', '#dcdfe0'];
 const CHINA_GLASS = '#4f86c6';
 const CHINA_BRICK = ['#8f8f8c', '#9a9690', '#85827c'], CHINA_ROOFS = ['#4f5258', '#5a5d63'];
 const SIGNS = ['#c0392b', '#d4302a', '#f2b134', '#1f6fb2', '#2e8b57'];
+/** Southeast Asia's boards and pastel paint, clay tiles and painted metal roofs; Oceania's weatherboards, corrugated iron and red brick. */
+export const SEA_WALLS = ['#7a5236', '#8c6040', '#efe3c8', '#e8d8a8', '#cfe0d0', '#f2d0c0'];
+const SEA_ROOFS = ['#a8442f', '#b5513a', '#2f5d7c', '#3f6b4a', '#8a9097'];
+export const SEA_PAINT = ['#f2d0c0', '#cfe0d0', '#f4e3a8', '#d8e4ef', '#f6efe2', '#e9b8a8', '#bfe0d8'];
+export const OZ_WEATHERBOARD = ['#f4f1ea', '#e9eef0', '#efe6cf', '#dfe8dc', '#e8dcc8'];
+const OZ_IRON = ['#8a9097', '#9aa0a6', '#a8442f', '#3f6b4a', '#4f6f8a'];
+const OZ_BRICK = ['#a8553f', '#9a4a35', '#b8664a', '#c08a5a'];
 
 /** How each flavour of city block is built: its walls, base, roof, shutters, and how many floors. */
 type Flavour = 'nordic' | 'med' | 'haussmann' | 'german' | 'british';
@@ -199,6 +206,12 @@ const MAKEOVERS: Record<string, Makeover> = {
   chinaRow: { walls: CHINA_BRICK, roofs: CHINA_ROOFS, roof: 'gable', rise: 1.5, tiles: true },
   chinaWalkup: { walls: CHINA_TILE, roofs: [], flat: true, glass: CHINA_GLASS, tanks: 0.3, tankColor: '#c9ccd1' },
   chinaFront: { walls: CHINA_TILE, roofs: [], flat: true, glass: CHINA_GLASS, signs: 0.7 },
+  shophouse: { walls: SEA_PAINT, roofs: ['#a8442f', '#b5513a'], roof: 'gable', rise: 1.6, tiles: true, shutters: ['#3f6b4a', '#2f5d7c', '#6b4a32'] },
+  tubeHouse: { walls: SEA_PAINT, roofs: [], flat: true, tanks: 0.4, tankColor: '#c9ccd1', signs: 0.3 },
+  seaFront: { walls: SEA_PAINT, roofs: ['#a8442f', '#b5513a'], roof: 'gable', rise: 1.6, tiles: true, onlyTall: true, signs: 0.5 },
+  ozRow: { walls: [...OZ_BRICK, ...OZ_WEATHERBOARD], roofs: OZ_IRON, roof: 'hip', rise: 2 },
+  ozWalkup: { walls: OZ_BRICK, roofs: RED_TILES, roof: 'hip', rise: 1.8, tiles: true, onlyTall: true },
+  ozFront: { walls: [...OZ_WEATHERBOARD, '#e3c88f', '#c9d98f'], roofs: OZ_IRON },
 };
 
 /**
@@ -481,11 +494,11 @@ export function courtyardHouse(b: Building, rnd: () => number): void {
  * Flats in a city of Latin America or the Middle East: a concrete slab along the lot, painted or plain, a balcony at every floor to the
  * street, water tanks on the roof.
  */
-export function concreteBlock(b: Building, rnd: () => number, walls: readonly string[], floors: [number, number], tankColor: string): void {
+export function concreteBlock(b: Building, rnd: () => number, walls: readonly string[], floors: [number, number], tankColor: string | null): void {
   const n = floors[0] + ((rnd() * floors[1]) | 0), h = n * 3, wall = pick(rnd, walls), w = b.w - 6, d = 13, front = 5;
   b.blocks.push({ u: 0, v: front + d / 2, w, d, h, color: wall, roof: 'flat' });
   for (let y = 3; y < h - 1; y += 3) b.blocks.push({ u: 0, v: front - 0.5, w: w - 0.8, d: 1, h: 0.1, y0: y, color: '#d9d4c8', plain: true, detail: true });
-  for (let k = 0; k < 3; k++) b.blocks.push({ u: -w / 2 + 3 + k * (w - 6) / 2, v: front + d - 2, w: 1.6, d: 1.6, h: 1.6, y0: h + 0.5, color: tankColor, plain: true, tank: 0.5 });
+  if (tankColor) for (let k = 0; k < 3; k++) b.blocks.push({ u: -w / 2 + 3 + k * (w - 6) / 2, v: front + d - 2, w: 1.6, d: 1.6, h: 1.6, y0: h + 0.5, color: tankColor, plain: true, tank: 0.5 });
   for (let u = -b.w / 2 + 4; u < b.w / 2 - 3; u += 3.2) b.spaces.push(localSpace(b, u, b.d - 4, 1));
   b.paved.push({ u: 0, v: b.d - 4, w: b.w - 4, d: 7, noApron: true });
   underground(b, Math.round(b.households * 0.3), 0, b.d - 2);
@@ -543,4 +556,61 @@ export function chinaTowers(b: Building, rnd: () => number): void {
   for (let u = -b.w / 2 + 4; u < b.w / 2 - 3; u += 3.2) b.spaces.push(localSpace(b, u, b.d - 4, 1));
   b.paved.push({ u: 0, v: b.d - 4, w: b.w - 4, d: 7, noApron: true });
   underground(b, Math.round(b.households * 0.3), 0, b.d - 2);
+}
+
+// ---- Southeast Asia, and Oceania
+
+/** Posts under a raised house's four corners, from the ground to y. */
+function stilts(b: Building, u: number, v: number, w: number, d: number, y: number, color: string): void {
+  for (const [su, sv] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) b.blocks.push({ u: u + su * (w / 2 - 0.3), v: v + sv * (d / 2 - 0.3), w: 0.35, d: 0.35, h: y, color, plain: true });
+}
+
+/**
+ * A house in Southeast Asia: a storey of teak-brown boards or pale paint raised on posts, the shade and the car under it, a steep gable
+ * of clay tiles or painted metal, a palm or two and a fence of the same boards.
+ */
+export function stiltHouse(b: Building, rnd: () => number): void {
+  const wall = pick(rnd, SEA_WALLS), roof = pick(rnd, SEA_ROOFS), raise = 2.4, w = Math.min(10, b.w - 4), d = 9 + rnd() * 2, setback = 5 + rnd() * 2, u = (rnd() < 0.5 ? -1 : 1) * 1.2;
+  b.blocks.push({ u: 0, v: 0, w: 0, d: 0, h: 0.01, color: roof });
+  b.blocks.push({ u, v: setback + d / 2, w, d, h: 3, y0: raise, color: wall, roof: 'gable', rise: 3.4, roofColor: roof });
+  stilts(b, u, setback + d / 2, w, d, raise, '#6b4a32');
+  b.paved.push({ u, v: setback + d / 2, w: w - 1, d: d - 1, color: '#b9b2a2', noApron: true });
+  b.spaces.push(localSpace(b, u, setback + d / 2, 1));
+  b.paved.push({ u, v: setback / 2, w: 3, d: setback, color: '#b9b2a2' });
+  backGarden(b, setback + d, '#8a6a4a');
+  b.trees = [{ u: -u * 3, v: 2.5, s: 1, palm: true }];
+}
+
+/**
+ * A Queenslander: a weatherboard house in white or a pale colour raised on stumps under a hip of corrugated iron, a verandah along
+ * the front with its stairs down to the garden, a carport beside it.
+ */
+export function queenslander(b: Building, rnd: () => number): void {
+  const wall = pick(rnd, OZ_WEATHERBOARD), roof = pick(rnd, OZ_IRON), raise = 1.8, w = Math.min(11, b.w - 5), d = 10 + rnd() * 2, setback = 6 + rnd() * 2, side = rnd() < 0.5 ? -1 : 1, u = -side * 1.4;
+  b.blocks.push({ u: 0, v: 0, w: 0, d: 0, h: 0.01, color: roof });
+  b.blocks.push({ u, v: setback + d / 2, w, d, h: 3.2, y0: raise, color: wall, roof: 'hip', rise: 2.6, roofColor: roof });
+  stilts(b, u, setback + d / 2, w, d, raise, '#7a6a55');
+  b.blocks.push({ u, v: setback - 1.1, w: w + 0.4, d: 2.4, h: 0.2, y0: raise + 2.9, color: roof, plain: true }); // the verandah's roof,
+  b.blocks.push({ u, v: setback - 2.2, w: w + 0.2, d: 0.1, h: 1, y0: raise, color: '#f2efe8', plain: true, detail: true }); // its rail,
+  b.blocks.push({ u: u + side * (w / 2 - 1.2), v: setback - 3.2, w: 1.2, d: 2, h: raise, color: '#cfc8b8', plain: true }); // and the stairs
+  const cu = side * (b.w / 2 - 1.8);
+  b.blocks.push({ u: cu, v: setback + 2, w: 3.2, d: 5.5, h: 0.15, y0: 2.4, color: roof, plain: true }); // the carport
+  b.paved.push({ u: cu, v: (setback + 4.5) / 2, w: 3, d: setback + 4.5, color: '#c9c3b6' });
+  b.spaces.push(localSpace(b, cu, setback + 2, 1));
+  backGarden(b, setback + d, FENCE);
+  b.trees = [{ u: side * (b.w / 2 - 3), v: Math.min(b.d - 3, setback + d + 5), s: 1.1 }];
+}
+
+/** An Australian bungalow of red brick under a hip of terracotta tiles, a low brick fence, a carport, a gum in the back. */
+export function redBungalow(b: Building, rnd: () => number): void {
+  const brick = pick(rnd, OZ_BRICK), roof = pick(rnd, RED_TILES), side = rnd() < 0.5 ? -1 : 1, w = Math.min(12.5, b.w - 5), d = 11 + rnd() * 2, setback = 7 + rnd() * 2, u = -side * 1.6;
+  b.blocks.push({ u: 0, v: 0, w: 0, d: 0, h: 0.01, color: roof });
+  b.blocks.push({ u, v: setback + d / 2, w, d, h: 3.2, color: brick, roof: 'hip', rise: 2, roofColor: roof, tiles: true });
+  const cu = side * (b.w / 2 - 1.8);
+  b.blocks.push({ u: cu, v: setback + 2.5, w: 3.2, d: 5.5, h: 0.15, y0: 2.4, color: '#8a9097', plain: true }); // the carport
+  b.paved.push({ u: cu, v: (setback + 5) / 2, w: 3, d: setback + 5, color: '#c9c3b6' });
+  b.spaces.push(localSpace(b, cu, setback + 2.5, 1));
+  b.blocks.push({ u: -side * 1.8, v: 0.3, w: b.w - 4.4, d: 0.3, h: 0.7, color: brick, plain: true }); // the low fence
+  backGarden(b, setback + d, '#8a9097');
+  b.trees = [{ u: side * (b.w / 2 - 3), v: Math.min(b.d - 3, setback + d + 6), s: 1.2 }];
 }

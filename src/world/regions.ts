@@ -238,6 +238,18 @@ export const STYLES: StyleDef[] = [
   { id: 65, kind: 'walkup', key: 'chinaWalkup', regions: { china: 1 } },
   { id: 66, kind: 'apartments', key: 'chinaTowers', regions: { china: 1 }, fits: (b) => (b.size ?? 'medium') === 'medium' },
   { id: 67, kind: 'storefront', key: 'chinaFront', regions: { china: 1 } },
+  // Southeast Asia (houses on stilts, shophouses, tube houses) and Oceania (Queenslanders, red-brick bungalows, corrugated iron).
+  { id: 68, kind: 'house', key: 'stiltHouse', regions: { southeastAsia: 1 } },
+  { id: 69, kind: 'rowhouse', key: 'shophouse', regions: { southeastAsia: 1 } },
+  { id: 70, kind: 'walkup', key: 'tubeHouse', regions: { southeastAsia: 1 } },
+  { id: 71, kind: 'apartments', key: 'seaBlock', regions: { southeastAsia: 1 }, fits: (b) => (b.size ?? 'medium') === 'medium' },
+  { id: 72, kind: 'storefront', key: 'seaFront', regions: { southeastAsia: 1 } },
+  { id: 73, kind: 'house', key: 'queenslander', regions: { oceania: 0.5 } },
+  { id: 74, kind: 'house', key: 'redBungalow', regions: { oceania: 0.5 } },
+  { id: 75, kind: 'rowhouse', key: 'ozRow', regions: { oceania: 1 } },
+  { id: 76, kind: 'walkup', key: 'ozWalkup', regions: { oceania: 1 } },
+  { id: 77, kind: 'apartments', key: 'ozBlock', regions: { oceania: 1 }, fits: (b) => (b.size ?? 'medium') === 'medium' },
+  { id: 78, kind: 'storefront', key: 'ozFront', regions: { oceania: 1 } },
 ];
 
 /** The Southwest, where houses are Pueblo revival as often as not (any Sun Belt map whose state isn't known: a forced region). */

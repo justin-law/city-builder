@@ -274,6 +274,7 @@ export function walkupLayout(b: Building, rnd: () => number): void {
   }
   b.households = homes;
   if (regional) regionalize(b, rnd, style!);
+  if (style === 'tubeHouse') pencilShops(b, rnd); // (Vietnam's tube houses: narrow, each its own height)
   if (style === 'japanWalkup') corridorBalconies(b);
   if (b.d >= 24) {
     b.paved.push({ u: 0, v: (yard + b.d) / 2 + 0.5, w: b.w - 2, d: b.d - yard - 1, noApron: true });
