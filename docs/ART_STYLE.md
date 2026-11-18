@@ -198,13 +198,21 @@ The regions with styles of their own so far (`src/world/layouts/regional.ts`; th
 | Strip malls | stucco, a tiled pent roof along the front of each shop, palms down the lot's sides (elsewhere strip malls are as they were, style `stripMall`) |
 | Wild trees | live oaks, southern pines, palms |
 
+| | Latin America | Middle East and North Africa |
+|---|---|---|
+| Houses | painted block in bright colours built to the street and the lot's sides, one storey or two, a gate for the car, a black water tank on the roof, often a storey going up in bare block or hollow brick with rebar out | a courtyard house: a high wall to the street and round the lot, a door in it, rooms round a paved court on two sides, flat roofs, a tank, a palm in the court |
+| Terraces, walk-ups, shopfronts | painted, every roof flat, tanks here and there | sand and cream render, every roof flat, white tanks |
+| Apartments | a concrete slab of six to twelve floors, pale paint, a balcony along every floor, three tanks on the roof | the same of five to nine floors in sand render |
+| Wild trees | tropical broadleaf, palms | date palms, olives, cypresses |
+
 Roof parts: `Block.roof = 'mansard'` (the same ten triangles near and far), `Block.ridge = 'v'` (a gable end to the street) and
 `Block.stepped` (stepped, up close only), `Block.timber` (half-timbering, up close only), `Block.tiles` (four courses up each long slope, up close
 only), `Block.shutters` (a panel behind each window on the street face, up close only). A regional building is within a fifth of its
 kind's triangles. Palms: wild tree kind 7, and `trees[].palm` on a lot (five fronds, drawn from above and below).
 Snow: roofs, tree tops and lot lawns whiten with the share of the ground under snow this month (`Ground` hands its window's snow to
 `toon.ts setSnow`; materials made with `snow: true`, in the vertex shader, nothing when no snow lies in the window). `?snow=0.8` or
-`game.setSnow(0.8)` for a look. The wild trees' crowns are tinted by the climate (`treeColour`), boreal darker and dry olive-drab.
+`game.setSnow(0.8)` for a look. Flat-roof regions' parts (layouts/regional.ts roofClutter): `Block.tank` with short legs for plastic tanks,
+rebar as four thin up-close stubs; MAKEOVERS `flat`/`tanks`/`rebar`. The wild trees' crowns are tinted by the climate (`treeColour`), boreal darker and dry olive-drab.
 
 ## Time of day
 

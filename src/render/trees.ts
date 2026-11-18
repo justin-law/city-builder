@@ -273,6 +273,8 @@ export function speciesOf(region: RegionKey | undefined, n: number, h: number): 
   if (region === 'britishIsles') return n > 0.75 ? 1 : h < 0.2 ? 2 : 0; // (oak and ash; a few plantations of conifers)
   if (region === 'japanKorea') return n > 0.5 ? 1 : h < 0.15 ? 5 : 0; // (cedar and cypress forest, pines, broadleaf: see CHERRY)
   if (region === 'sunBelt') return n > 0.6 ? 1 : h < 0.2 ? 7 : 0; // (live oaks, southern pines, palms)
+  if (region === 'latinAmerica') return n > 0.65 ? 2 : h < 0.3 ? 7 : 0; // (tropical broadleaf, palms)
+  if (region === 'mena') return h < 0.35 ? 7 : h < 0.6 ? 6 : h < 0.75 ? 4 : 0; // (date palms, olives, cypresses)
   return n > 0.55 ? 1 : h < 0.35 ? 2 : 0;
 }
 /** How a climate's woods differ from today's green (temperate), channel by channel: what the crowns are tinted by. */

@@ -101,6 +101,12 @@ export const SUN_STUCCO = ['#efe3c8', '#e8d2ae', '#f2e8d5', '#e3c79f', '#d9b48a'
 export const SUN_TILES = ['#b5553c', '#a6492f', '#c06a45', '#8f5a3e', '#9a6a4e'];
 export const ADOBE = ['#c98e62', '#b97a52', '#d2a07a', '#a86d4a', '#c4875c'];
 const BLOCK_WALL = '#c9bca6';
+/** Latin America's painted block in bright colours, its bare block and hollow brick; the Middle East's sand, cream and white render, its doors. */
+export const LATAM_PAINT = ['#e8a33d', '#3fa7a0', '#d9534f', '#f2d16b', '#6fbf73', '#4f86c6', '#e86f9a', '#f4efe6', '#c9a0dc', '#f08a4b'];
+const BARE_BLOCK = '#9c9a94', HOLLOW_BRICK = '#b0603f';
+export const MENA_WALLS = ['#e6d3b0', '#dcc49a', '#efe4cc', '#d8c3a0', '#f2ece0', '#cdb48a'];
+const MENA_DOORS = ['#2f6f8a', '#6b4a32', '#3f6b4a', '#2a4d7a'];
+export const LATAM_FLATS = ['#f2efe8', '#e9e1cf', '#dfe6e6', '#f0d9b5', '#e6c9a8'];
 
 /** How each flavour of city block is built: its walls, base, roof, shutters, and how many floors. */
 type Flavour = 'nordic' | 'med' | 'haussmann' | 'german' | 'british';
@@ -145,7 +151,12 @@ export function europeanBlock(b: Building, rnd: () => number, flavour: Flavour):
  * (a mansard; a gable along the street, or to the street and stepped; a hip), clay tiles, shutters, half-timbering now and then.
  * `onlyTall`: only blocks of two storeys or more with flat roofs are re-roofed (a one-storey shop keeps its flat roof).
  */
-interface Makeover { walls: readonly string[]; roofs: readonly string[]; roof?: 'mansard' | 'gable' | 'hip'; rise?: number; tiles?: boolean; toStreet?: boolean; stepped?: boolean; shutters?: readonly string[]; timber?: number; onlyTall?: boolean }
+interface Makeover {
+  walls: readonly string[]; roofs: readonly string[]; roof?: 'mansard' | 'gable' | 'hip'; rise?: number; tiles?: boolean; toStreet?: boolean; stepped?: boolean;
+  shutters?: readonly string[]; timber?: number; onlyTall?: boolean;
+  /** Every roof flat; water tanks on this share of them (black, or tankColor); rebar of a storey to come on this share. */
+  flat?: true; tanks?: number; tankColor?: string; rebar?: number;
+}
 const MAKEOVERS: Record<string, Makeover> = {
   nordicRow: { walls: NORDIC_WALLS, roofs: NORDIC_ROOFS, roof: 'gable', rise: 3.4 },
   nordicWalkup: { walls: NORDIC_RENDER, roofs: NORDIC_ROOFS, roof: 'mansard', rise: 2.8, onlyTall: true },
@@ -168,6 +179,12 @@ const MAKEOVERS: Record<string, Makeover> = {
   sunRow: { walls: SUN_STUCCO, roofs: SUN_TILES, roof: 'hip', rise: 1.5, tiles: true },
   sunWalkup: { walls: SUN_STUCCO, roofs: SUN_TILES, roof: 'hip', rise: 1.6, tiles: true, onlyTall: true },
   sunFront: { walls: SUN_STUCCO, roofs: SUN_TILES, roof: 'hip', rise: 1.2, tiles: true, onlyTall: true },
+  latinRow: { walls: LATAM_PAINT, roofs: [], flat: true, tanks: 0.25 },
+  latinWalkup: { walls: LATAM_PAINT, roofs: [], flat: true, tanks: 0.7, rebar: 0.15 },
+  latinFront: { walls: LATAM_PAINT, roofs: [], flat: true, tanks: 0.5, rebar: 0.2 },
+  menaRow: { walls: MENA_WALLS, roofs: [], flat: true, tanks: 0.25, tankColor: '#f2f0ea' },
+  menaWalkup: { walls: MENA_WALLS, roofs: [], flat: true, tanks: 0.7, tankColor: '#f2f0ea' },
+  menaFront: { walls: MENA_WALLS, roofs: [], flat: true, tanks: 0.4, tankColor: '#f2f0ea' },
 };
 
 /**
@@ -177,15 +194,17 @@ const MAKEOVERS: Record<string, Makeover> = {
 export function regionalize(b: Building, rnd: () => number, style: string): void {
   const o = MAKEOVERS[style];
   if (!o) return;
-  const roof = pick(rnd, o.roofs), shutters = o.shutters ? pick(rnd, o.shutters) : undefined, timber = o.timber !== undefined && rnd() < o.timber;
+  const roof = o.roofs.length ? pick(rnd, o.roofs) : '', shutters = o.shutters ? pick(rnd, o.shutters) : undefined, timber = o.timber !== undefined && rnd() < o.timber;
   for (const k of b.blocks) {
     if (k.plain || (k.y0 ?? 0) > 0 || k.h < 2.5) continue;
     k.color = timber ? '#f1ece0' : pick(rnd, o.walls);
     if (shutters) k.shutters = shutters;
     if (timber) k.timber = TIMBER;
+    if (o.flat) { k.roof = 'flat'; delete k.rise; delete k.tiles; delete k.ridge; delete k.stepped; }
     if (!o.roof || (o.onlyTall && !(k.roof === 'flat' && k.h >= 6))) continue;
     Object.assign(k, { roof: o.roof, rise: o.rise, roofColor: roof }, o.tiles ? { tiles: true } : {}, o.toStreet ? { ridge: 'v' } : {}, o.stepped ? { stepped: true } : {});
   }
+  if (o.tanks) roofClutter(b, rnd, o.tanks, o.tankColor ?? '#2b2d30', o.rebar ?? 0);
 }
 
 /**
@@ -394,4 +413,64 @@ export function sunStrip(b: Building, rnd: () => number): void {
   const hw = b.w / 2;
   b.trees = [];
   for (const s of [-1, 1]) for (let v = 6; v < b.d - 4; v += 16) b.trees.push({ u: s * (hw - 1.4), v, s: 1.1, palm: true });
+}
+
+// ---- Latin America, and the Middle East and North Africa
+
+/** Water tanks and rebar on flat roofs (the parts the two regions share): a tank on most, the bars of a storey still to come on some. */
+function roofClutter(b: Building, rnd: () => number, tanks: number, tankColor: string, rebar: number, most = 99): void {
+  let n = 0;
+  for (const k of b.blocks.filter((x) => !x.plain && x.roof !== 'gable' && x.roof !== 'hip' && x.roof !== 'mansard' && x.h >= 2.5 && !x.tank)) {
+    const top = (k.y0 ?? 0) + k.h;
+    if (rnd() < tanks && n++ < most) b.blocks.push({ u: k.u + (k.w / 2 - 1.3) * (rnd() < 0.5 ? -1 : 1), v: k.v + k.d / 2 - 1.4, w: 1.5, d: 1.5, h: 1.5, y0: top + 0.5, color: tankColor, plain: true, tank: 0.5 });
+    if (rnd() < rebar) for (const [su, sv] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) b.blocks.push({ u: k.u + su * (k.w / 2 - 0.2), v: k.v + sv * (k.d / 2 - 0.2), w: 0.1, d: 0.1, h: 1.1, y0: top, color: '#5a4a3e', plain: true, detail: true });
+  }
+}
+
+/**
+ * A house in Latin America: painted block in a bright colour, built to the street and the lot's sides, one storey or two; a gate for the
+ * car beside it under the same flat roof; a water tank on the roof, and often a storey still going up in bare block with its rebar out.
+ */
+export function latinHouse(b: Building, rnd: () => number): void {
+  const wall = pick(rnd, LATAM_PAINT), side = rnd() < 0.5 ? -1 : 1, two = rnd() < 0.25, h = two ? 6.2 : 3.2, d = 11 + rnd() * 3, gw = 3.2;
+  const w = b.w - gw - 0.4, hu = -side * (gw / 2), gu = side * (b.w / 2 - gw / 2 - 0.2);
+  b.blocks.push({ u: hu, v: d / 2 + 0.3, w, d, h, color: wall, roof: 'flat' });
+  b.blocks.push({ u: gu, v: 0.4, w: gw - 0.2, d: 0.12, h: 2.2, color: '#3d4148', plain: true }); // the car's gate
+  b.paved.push({ u: gu, v: 3.3, w: gw - 0.2, d: 6, color: '#a8a49b' });
+  b.spaces.push(localSpace(b, gu, 3.3, 1));
+  if (rnd() < 0.45) b.blocks.push({ u: hu - side * w * 0.15, v: d * 0.55, w: w * 0.6, d: d * 0.6, h: 2.8, y0: h, color: rnd() < 0.5 ? BARE_BLOCK : HOLLOW_BRICK, roof: 'flat' }); // the storey going up
+  roofClutter(b, rnd, 0.85, '#2b2d30', 0.25, 1);
+  backGarden(b, d + 0.3, wall);
+  if (b.d - d > 8 && rnd() < 0.3) b.trees = [{ u: side * (b.w / 2 - 3), v: b.d - 3.5, s: 0.9, palm: true }];
+}
+
+/**
+ * A courtyard house in the Middle East and North Africa: a high wall to the street and down the sides, a door in it, rooms round a
+ * paved court on two sides, flat roofs with a parapet and a water tank, a palm in the court.
+ */
+export function courtyardHouse(b: Building, rnd: () => number): void {
+  const wall = pick(rnd, MENA_WALLS), side = rnd() < 0.5 ? -1 : 1, D = Math.min(b.d - 6, 20 + rnd() * 3), h = rnd() < 0.3 ? 6.4 : 3.4;
+  b.blocks.push({ u: 0, v: 0.3, w: b.w - 0.4, d: 0.4, h: 2.8, color: wall, plain: true }); // the wall to the street, down the sides and across the back
+  for (const s of [-1, 1]) b.blocks.push({ u: s * (b.w / 2 - 0.2), v: b.d / 2, w: 0.4, d: b.d - 0.6, h: s === side ? 2.8 : 2, color: wall, plain: true });
+  b.blocks.push({ u: 0, v: b.d - 0.3, w: b.w - 0.8, d: 0.3, h: 2, color: wall, plain: true });
+  b.blocks.push({ u: side * (b.w / 2 - 2.6), v: 0.06, w: 1.3, d: 0.12, h: 2.3, color: pick(rnd, MENA_DOORS), plain: true }); // the door
+  b.blocks.push({ u: 0, v: D - 4.5, w: b.w - 0.8, d: 9, h, color: wall, roof: 'flat' }); // the rooms across the back of the court,
+  b.blocks.push({ u: -side * (b.w / 2 - 3), v: (D - 9) / 2 + 0.6, w: 5.2, d: D - 10, h: 3.4, color: wall, roof: 'flat', plain: true }); // and down one side (its windows to the court)
+  b.paved.push({ u: side * 2.2, v: (D - 9) / 2 + 0.6, w: b.w - 6.4, d: D - 10.4, color: '#d9c9a8', noApron: true });
+  roofClutter(b, rnd, 0.7, rnd() < 0.5 ? '#f2f0ea' : '#2b2d30', 0.15, 1);
+  if (rnd() < 0.6) b.trees = [{ u: side * 2.4, v: (D - 9) / 2 + 0.6, s: 0.85, palm: true }];
+}
+
+/**
+ * Flats in a city of Latin America or the Middle East: a concrete slab along the lot, painted or plain, a balcony at every floor to the
+ * street, water tanks on the roof.
+ */
+export function concreteBlock(b: Building, rnd: () => number, walls: readonly string[], floors: [number, number], tankColor: string): void {
+  const n = floors[0] + ((rnd() * floors[1]) | 0), h = n * 3, wall = pick(rnd, walls), w = b.w - 6, d = 13, front = 5;
+  b.blocks.push({ u: 0, v: front + d / 2, w, d, h, color: wall, roof: 'flat' });
+  for (let y = 3; y < h - 1; y += 3) b.blocks.push({ u: 0, v: front - 0.5, w: w - 0.8, d: 1, h: 0.1, y0: y, color: '#d9d4c8', plain: true, detail: true });
+  for (let k = 0; k < 3; k++) b.blocks.push({ u: -w / 2 + 3 + k * (w - 6) / 2, v: front + d - 2, w: 1.6, d: 1.6, h: 1.6, y0: h + 0.5, color: tankColor, plain: true, tank: 0.5 });
+  for (let u = -b.w / 2 + 4; u < b.w / 2 - 3; u += 3.2) b.spaces.push(localSpace(b, u, b.d - 4, 1));
+  b.paved.push({ u: 0, v: b.d - 4, w: b.w - 4, d: 7, noApron: true });
+  underground(b, Math.round(b.households * 0.3), 0, b.d - 2);
 }

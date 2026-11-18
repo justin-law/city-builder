@@ -209,6 +209,17 @@ export const STYLES: StyleDef[] = [
   { id: 45, kind: 'storefront', key: 'sunFront', regions: { sunBelt: 1 } },
   { id: 46, kind: 'strip', key: 'stripMall', regions: { '*': 1 } },
   { id: 47, kind: 'strip', key: 'sunStrip', regions: { sunBelt: 1 } },
+  // Latin America (painted block, flat roofs, water tanks and rebar) and the Middle East and North Africa (courtyard houses, sand render).
+  { id: 48, kind: 'house', key: 'latinHouse', regions: { latinAmerica: 1 } },
+  { id: 49, kind: 'rowhouse', key: 'latinRow', regions: { latinAmerica: 1 } },
+  { id: 50, kind: 'walkup', key: 'latinWalkup', regions: { latinAmerica: 1 } },
+  { id: 51, kind: 'apartments', key: 'latinBlock', regions: { latinAmerica: 1 }, fits: (b) => (b.size ?? 'medium') === 'medium' },
+  { id: 52, kind: 'storefront', key: 'latinFront', regions: { latinAmerica: 1 } },
+  { id: 53, kind: 'house', key: 'courtyardHouse', regions: { mena: 1 } },
+  { id: 54, kind: 'rowhouse', key: 'menaRow', regions: { mena: 1 } },
+  { id: 55, kind: 'walkup', key: 'menaWalkup', regions: { mena: 1 } },
+  { id: 56, kind: 'apartments', key: 'menaBlock', regions: { mena: 1 }, fits: (b) => (b.size ?? 'medium') === 'medium' },
+  { id: 57, kind: 'storefront', key: 'menaFront', regions: { mena: 1 } },
 ];
 
 /** The Southwest, where houses are Pueblo revival as often as not (any Sun Belt map whose state isn't known: a forced region). */
