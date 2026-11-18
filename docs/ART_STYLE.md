@@ -219,6 +219,13 @@ The regions with styles of their own so far (`src/world/layouts/regional.ts`; th
 | Apartments | pastel concrete slabs of eight to fifteen floors, tanks | pale slabs of four to eight floors, no tanks |
 | Wild trees | palms, rainforest | gums, pine plantations, palms in the north |
 
+| | Sub-Saharan Africa | Central and Eastern Europe |
+|---|---|---|
+| Houses | a storey of rendered block in ochre, cream or a bright colour under a low roof of corrugated iron (bare, rusted, painted), a compound wall to the street with a painted steel gate; three in ten colonial bungalows, white, an iron hip out over a verandah | half cube houses under a pyramid of tin or tiles, half a storey and a half under a steep gable; pale render, a picket fence |
+| Terraces, walk-ups, shopfronts | painted, under low iron gables or flat with tanks; shops with signs | baroque old towns: ochre, pink, mint and cream under tall roofs of red tiles |
+| Apartments | painted concrete slabs, tanks | panel blocks of five or nine storeys, their section joints, a stack of glazed balconies now and then |
+| Wild trees | flat-topped acacias, palms, broadleaf | spruce and pine, birch, broadleaf |
+
 Roof parts: `Block.roof = 'mansard'` (the same ten triangles near and far), `Block.ridge = 'v'` (a gable end to the street) and
 `Block.stepped` (stepped, up close only), `Block.timber` (half-timbering, up close only), `Block.tiles` (four courses up each long slope, up close
 only), `Block.shutters` (a panel behind each window on the street face, up close only). A regional building is within a fifth of its

@@ -250,6 +250,18 @@ export const STYLES: StyleDef[] = [
   { id: 76, kind: 'walkup', key: 'ozWalkup', regions: { oceania: 1 } },
   { id: 77, kind: 'apartments', key: 'ozBlock', regions: { oceania: 1 }, fits: (b) => (b.size ?? 'medium') === 'medium' },
   { id: 78, kind: 'storefront', key: 'ozFront', regions: { oceania: 1 } },
+  // Sub-Saharan Africa (corrugated iron, compound walls, colonial bungalows) and Central and Eastern Europe (cube houses, baroque old
+  // towns under tall roofs, panel blocks).
+  { id: 79, kind: 'house', key: 'africaHouse', regions: { subSaharan: 1 } },
+  { id: 80, kind: 'rowhouse', key: 'africaRow', regions: { subSaharan: 1 } },
+  { id: 81, kind: 'walkup', key: 'africaWalkup', regions: { subSaharan: 1 } },
+  { id: 82, kind: 'apartments', key: 'africaBlock', regions: { subSaharan: 1 }, fits: (b) => (b.size ?? 'medium') === 'medium' },
+  { id: 83, kind: 'storefront', key: 'africaFront', regions: { subSaharan: 1 } },
+  { id: 84, kind: 'house', key: 'easternHouse', regions: { easternEurope: 1 } },
+  { id: 85, kind: 'rowhouse', key: 'easternRow', regions: { easternEurope: 1 } },
+  { id: 86, kind: 'walkup', key: 'easternWalkup', regions: { easternEurope: 1 } },
+  { id: 87, kind: 'apartments', key: 'panelBlock', regions: { easternEurope: 1 }, fits: (b) => (b.size ?? 'medium') === 'medium' },
+  { id: 88, kind: 'storefront', key: 'easternFront', regions: { easternEurope: 1 } },
 ];
 
 /** The Southwest, where houses are Pueblo revival as often as not (any Sun Belt map whose state isn't known: a forced region). */

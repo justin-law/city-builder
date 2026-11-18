@@ -120,6 +120,14 @@ export const SEA_PAINT = ['#f2d0c0', '#cfe0d0', '#f4e3a8', '#d8e4ef', '#f6efe2',
 export const OZ_WEATHERBOARD = ['#f4f1ea', '#e9eef0', '#efe6cf', '#dfe8dc', '#e8dcc8'];
 const OZ_IRON = ['#8a9097', '#9aa0a6', '#a8442f', '#3f6b4a', '#4f6f8a'];
 const OZ_BRICK = ['#a8553f', '#9a4a35', '#b8664a', '#c08a5a'];
+/** Sub-Saharan Africa's render and paint, its corrugated iron (bare, rusted, painted), its gates; the East's render, baroque colours, panels. */
+export const AFRICA_WALLS = ['#d9b07a', '#e6cfa0', '#efe4cc', '#c98e62', '#8fbfd0', '#e8a33d', '#a8c98a', '#f2d16b'];
+const AFRICA_IRON = ['#8a9097', '#9a6a4e', '#7a4a3a', '#2f5d7c', '#a8442f', '#3f6b4a'];
+const GATES = ['#2f5d7c', '#3f6b4a', '#8c2f2a', '#3d4148', '#c9a03a'];
+const EASTERN_RENDER = ['#e9e2d0', '#e3d6bd', '#d9d6cf', '#efe6cf', '#d8c9a3', '#c9cfc0'];
+const EASTERN_ROOFS = ['#a8442f', '#94402f', '#5a6068', '#6f7a72', '#7a4a3a'];
+const BAROQUE = ['#e3c88f', '#e9b8a0', '#cfe0c8', '#f0e3c0', '#d9a86c', '#e6c9d6', '#c9d9e6', '#f2ece0'];
+export const PANELS = ['#c9c6bd', '#bdbab2', '#d2ccbd', '#c6c9c6', '#d9cdb5'];
 
 /** How each flavour of city block is built: its walls, base, roof, shutters, and how many floors. */
 type Flavour = 'nordic' | 'med' | 'haussmann' | 'german' | 'british';
@@ -212,6 +220,12 @@ const MAKEOVERS: Record<string, Makeover> = {
   ozRow: { walls: [...OZ_BRICK, ...OZ_WEATHERBOARD], roofs: OZ_IRON, roof: 'hip', rise: 2 },
   ozWalkup: { walls: OZ_BRICK, roofs: RED_TILES, roof: 'hip', rise: 1.8, tiles: true, onlyTall: true },
   ozFront: { walls: [...OZ_WEATHERBOARD, '#e3c88f', '#c9d98f'], roofs: OZ_IRON },
+  africaRow: { walls: AFRICA_WALLS, roofs: AFRICA_IRON, roof: 'gable', rise: 1.2 },
+  africaWalkup: { walls: AFRICA_WALLS, roofs: [], flat: true, tanks: 0.35, tankColor: '#2b2d30' },
+  africaFront: { walls: AFRICA_WALLS, roofs: [], flat: true, signs: 0.5 },
+  easternRow: { walls: BAROQUE, roofs: RED_TILES, roof: 'gable', rise: 4, tiles: true },
+  easternWalkup: { walls: BAROQUE, roofs: RED_TILES, roof: 'hip', rise: 3.6, tiles: true, onlyTall: true },
+  easternFront: { walls: BAROQUE, roofs: RED_TILES, roof: 'gable', rise: 3.4, tiles: true, onlyTall: true },
 };
 
 /**
@@ -613,4 +627,56 @@ export function redBungalow(b: Building, rnd: () => number): void {
   b.blocks.push({ u: -side * 1.8, v: 0.3, w: b.w - 4.4, d: 0.3, h: 0.7, color: brick, plain: true }); // the low fence
   backGarden(b, setback + d, '#8a9097');
   b.trees = [{ u: side * (b.w / 2 - 3), v: Math.min(b.d - 3, setback + d + 6), s: 1.2 }];
+}
+
+// ---- Sub-Saharan Africa, and Central and Eastern Europe
+
+/**
+ * A house in Sub-Saharan Africa: a storey of rendered block in ochre, cream or a bright colour under a low roof of corrugated iron, a
+ * compound wall to the street with a painted steel gate; now and then a colonial bungalow, white, its iron hip carried out over a
+ * verandah all along the front.
+ */
+export function africaHouse(b: Building, rnd: () => number): void {
+  const colonial = rnd() < 0.3, wall = colonial ? '#f2efe8' : pick(rnd, AFRICA_WALLS), roof = pick(rnd, colonial ? ['#a8442f', '#3f6b4a'] : AFRICA_IRON);
+  const w = Math.min(11, b.w - 4), d = 9 + rnd() * 2, setback = colonial ? 7 : 5, u = (rnd() < 0.5 ? -1 : 1) * 1.2;
+  b.blocks.push({ u: 0, v: 0, w: 0, d: 0, h: 0.01, color: roof });
+  b.blocks.push({ u, v: setback + d / 2, w, d, h: 3.2, color: wall, roof: colonial ? 'hip' : rnd() < 0.5 ? 'hip' : 'gable', rise: colonial ? 2.2 : 1.3, roofColor: roof });
+  if (colonial) b.blocks.push({ u, v: setback - 1.3, w: w + 0.6, d: 2.6, h: 0.15, y0: 2.8, color: roof, plain: true }); // the verandah's roof
+  const gate = rnd() < 0.5 ? -1 : 1;
+  b.blocks.push({ u: -gate * 1.9, v: 0.25, w: b.w - 4.2, d: 0.3, h: 2.2, color: colonial ? '#e9e4d8' : pick(rnd, AFRICA_WALLS), plain: true }); // the compound wall,
+  b.blocks.push({ u: gate * (b.w / 2 - 1.9), v: 0.25, w: 3.4, d: 0.12, h: 2, color: pick(rnd, GATES), plain: true }); // and its gate
+  b.paved.push({ u: gate * (b.w / 2 - 1.9), v: setback / 2, w: 3, d: setback, color: '#b9a88a' });
+  b.spaces.push(localSpace(b, gate * (b.w / 2 - 1.9), setback / 2 + 0.3, 1));
+  backGarden(b, setback + d, '#b9ab94');
+  b.trees = [{ u: -u * 3, v: Math.min(b.d - 3, setback + d + 5), s: 1, ...(rnd() < 0.3 ? { palm: true as const } : {}) }];
+}
+
+/**
+ * A house in Central and Eastern Europe: as often as not a square cube house under a pyramid of tin or tiles (the kocka), else a storey
+ * and a half under a steep gable; pale render, a picket fence to the street, a vegetable garden behind.
+ */
+export function easternHouse(b: Building, rnd: () => number): void {
+  const cube = rnd() < 0.5, wall = pick(rnd, EASTERN_RENDER), roof = pick(rnd, EASTERN_ROOFS), setback = 5 + rnd() * 2, u = (rnd() < 0.5 ? -1 : 1) * 1.4;
+  const w = cube ? Math.min(9.5, b.w - 5) : Math.min(10, b.w - 5), d = cube ? w : 9 + rnd() * 1.5;
+  b.blocks.push({ u: 0, v: 0, w: 0, d: 0, h: 0.01, color: roof });
+  b.blocks.push({ u, v: setback + d / 2, w, d, h: cube ? 3.4 : 4.4, color: wall, roof: cube ? 'hip' : 'gable', rise: cube ? 3.4 : 4.2, roofColor: roof, ...(roof === '#a8442f' || roof === '#94402f' ? { tiles: true as const } : {}) });
+  b.blocks.push({ u: 0, v: 0.3, w: b.w - 0.6, d: 0.1, h: 1.1, color: '#8a6a4a', plain: true }); // the picket fence
+  b.paved.push({ u: -u * 2.2, v: setback / 2, w: 2.8, d: setback, color: '#a8a49b' });
+  b.spaces.push(localSpace(b, -u * 2.2, setback / 2, 1));
+  backGarden(b, setback + d, '#8a6a4a');
+  b.trees = [{ u: -u * 2.4, v: Math.min(b.d - 3, setback + d + 5), s: 0.9 }];
+}
+
+/**
+ * A panel block, as built across the Soviet Union and its neighbours: five or nine storeys of grey or beige concrete panels in a long
+ * slab, the joints between them, a row of glazed balconies now and then, a lawn and parking round it.
+ */
+export function panelBlock(b: Building, rnd: () => number): void {
+  const n = rnd() < 0.45 ? 5 : 9, h = n * 2.8, wall = pick(rnd, PANELS), w = b.w - 4, d = 12, front = 6;
+  b.blocks.push({ u: 0, v: front + d / 2, w, d, h, color: wall, roof: 'flat', glass: '#5a6a78' });
+  for (let k = 1; k < 4; k++) b.blocks.push({ u: -w / 2 + (k * w) / 4, v: front - 0.05, w: 0.2, d: 0.12, h, color: '#9a9a96', plain: true, detail: true }); // (the joints between sections)
+  if (rnd() < 0.5) b.blocks.push({ u: -w / 4, v: front - 0.6, w: 3, d: 1.2, h: h - 3, y0: 2.8, color: '#d9d6cf', plain: true }); // a stack of glazed balconies
+  for (let u = -b.w / 2 + 4; u < b.w / 2 - 3; u += 3.2) b.spaces.push(localSpace(b, u, b.d - 4, 1));
+  b.paved.push({ u: 0, v: b.d - 4, w: b.w - 4, d: 7, noApron: true });
+  underground(b, Math.round(b.households * 0.3), 0, b.d - 2);
 }

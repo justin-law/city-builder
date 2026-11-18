@@ -279,6 +279,8 @@ export function speciesOf(region: RegionKey | undefined, n: number, h: number): 
   if (region === 'china') return n > 0.55 ? 1 : h < 0.35 ? 2 : 0; // (pines on the hills, poplars and planes)
   if (region === 'southeastAsia') return h < 0.35 ? 7 : n > 0.6 ? 2 : 0; // (palms, rainforest)
   if (region === 'oceania') return h < 0.12 ? 7 : n > 0.7 ? 1 : h < 0.7 ? 2 : 0; // (gums, pine plantations, palms in the north)
+  if (region === 'subSaharan') return h < 0.3 ? 5 : h < 0.4 ? 7 : n > 0.7 ? 2 : 0; // (flat-topped acacias, palms, broadleaf)
+  if (region === 'easternEurope') return n > 0.5 ? 1 : h < 0.4 ? 3 : 0; // (spruce and pine, birch, broadleaf)
   if (region === 'mena') return h < 0.35 ? 7 : h < 0.6 ? 6 : h < 0.75 ? 4 : 0; // (date palms, olives, cypresses)
   return n > 0.55 ? 1 : h < 0.35 ? 2 : 0;
 }
