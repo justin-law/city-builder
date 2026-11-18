@@ -143,6 +143,13 @@ export function worldRegion(): RegionInfo {
   return m.onGlobe ? { id: regionIdOf(bandRegion(m.origin)), from: 'band' } : DEFAULT_REGION;
 }
 
+/**
+ * Does this region paint its roads' centre lines yellow (the Americas), or white, as the rest of the world does? (Edge lines stay as they
+ * are drawn; only the yellow paint turns white.)
+ */
+const YELLOW_LINES = new Set<string>(['northAmerica', 'usNortheast', 'sunBelt', 'latinAmerica']);
+export const yellowLines = (r: RegionInfo = worldRegion()): boolean => YELLOW_LINES.has(regionById(r.id)?.key ?? 'northAmerica');
+
 // ---- building styles
 
 /**

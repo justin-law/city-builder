@@ -212,7 +212,9 @@ kind's triangles. Palms: wild tree kind 7, and `trees[].palm` on a lot (five fro
 Snow: roofs, tree tops and lot lawns whiten with the share of the ground under snow this month (`Ground` hands its window's snow to
 `toon.ts setSnow`; materials made with `snow: true`, in the vertex shader, nothing when no snow lies in the window). `?snow=0.8` or
 `game.setSnow(0.8)` for a look. Flat-roof regions' parts (layouts/regional.ts roofClutter): `Block.tank` with short legs for plastic tanks,
-rebar as four thin up-close stubs; MAKEOVERS `flat`/`tanks`/`rebar`. The wild trees' crowns are tinted by the climate (`treeColour`), boreal darker and dry olive-drab.
+rebar as four thin up-close stubs; MAKEOVERS `flat`/`tanks`/`rebar`.
+Road paint: centre lines (and the highway's inner edge) yellow in the Americas, white elsewhere (`regions.ts yellowLines`, the marking
+shader's `uWhiteLines`; set each frame from the world's region). The wild trees' crowns are tinted by the climate (`treeColour`), boreal darker and dry olive-drab.
 
 ## Time of day
 

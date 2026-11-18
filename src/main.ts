@@ -26,7 +26,7 @@ import { SHADOW, shadowOf } from './render/shadows';
 import { setClimateAt, setWoodsAt, Trees } from './render/trees';
 import { buildUrbanGround, UrbanGround } from './render/urban';
 import { onGroundEra } from './render/lotGround';
-import { forceRegion, REGIONS, TYPICAL_CLIMATE, type RegionKey } from './world/regions';
+import { forceRegion, REGIONS, TYPICAL_CLIMATE, yellowLines, type RegionKey } from './world/regions';
 import { grassColour } from './world/climate';
 import { forceGroundTint } from './render/ground';
 import { setDryness } from './render/lotGround';
@@ -1593,6 +1593,9 @@ function frame(now: number) {
   trees.cheap = low && !view.streetSpare; // (Low's one-shape trees, unless a phone has shown in the street that it can afford more)
   if (!treesCarried() && trees.frame({ metresPerPixel: view.metresPerPixel / detailK, groundBounds: () => view.groundBounds() })) view.invalidate(); // plants the tiles coming into view and picks the detail for this zoom
   if (daylight.update(clockNow(), view.post.uniforms, view.renderer)) view.invalidate();
+  // (centre lines yellow in the Americas, white elsewhere: by the world's region, the same on every player's screen)
+  const whiteLines = yellowLines() ? 0 : 1;
+  if (markingMaterial.uniforms.uWhiteLines.value !== whiteLines) { markingMaterial.uniforms.uWhiteLines.value = whiteLines; view.invalidate(); }
   if (SHADOW.uLight.value.distanceToSquared(sunAt) > 1e-5) { sunAt.copy(SHADOW.uLight.value); roads.sun(sunAt); lots.sun(sunAt); } // (the shadows' bounds follow the sun)
   if (!low) {
     streetlights.frame(ez);

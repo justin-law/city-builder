@@ -103,14 +103,16 @@ function stripe(_m: MeshBuilder, pts: Sample[], o: number, w: number, color: str
 
 /** Material for lane markings: flat colour, widened to a minimum screen width. */
 export const markingMaterial = new THREE.ShaderMaterial({
-  uniforms: { uMinHalf: { value: 0 }, uToneTop: LOOK.uToneTop, uMute: LOOK.uMute },
+  uniforms: { uMinHalf: { value: 0 }, uToneTop: LOOK.uToneTop, uMute: LOOK.uMute, uWhiteLines: { value: 0 } },
   vertexShader: /* glsl */ `
-    uniform float uMinHalf;
+    uniform float uMinHalf, uWhiteLines;
     uniform vec3 uToneTop;
     ${MUTE_GLSL}
     varying vec3 vC;
     void main() {
-      vC = mute(color * uToneTop / vec3(1.0, 0.99, 0.95)); // as drawn by day; dimmer at night (see daylight.ts)
+      // (outside the Americas the yellow paint is white: uWhiteLines, from the world's region, regions.ts yellowLines)
+      vec3 c = uWhiteLines > 0.5 && color.r > 0.8 && color.g > 0.55 && color.b < 0.45 ? vec3(0.957, 0.949, 0.918) : color;
+      vC = mute(c * uToneTop / vec3(1.0, 0.99, 0.95)); // as drawn by day; dimmer at night (see daylight.ts)
       vec3 p = position;
       float hw = length(normal.xz);
       if (hw > 0.0) p.xz += normal.xz / hw * max(hw, uMinHalf);
