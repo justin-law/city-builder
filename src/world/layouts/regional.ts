@@ -107,6 +107,12 @@ const BARE_BLOCK = '#9c9a94', HOLLOW_BRICK = '#b0603f';
 export const MENA_WALLS = ['#e6d3b0', '#dcc49a', '#efe4cc', '#d8c3a0', '#f2ece0', '#cdb48a'];
 const MENA_DOORS = ['#2f6f8a', '#6b4a32', '#3f6b4a', '#2a4d7a'];
 export const LATAM_FLATS = ['#f2efe8', '#e9e1cf', '#dfe6e6', '#f0d9b5', '#e6c9a8'];
+/** South Asia's paint (pinks, yellows, turquoise, cream); China's white and pale tile, its blue glass, grey brick and grey tiles, its red signs. */
+export const SOUTH_ASIA_PAINT = ['#f2c6c2', '#f4d58d', '#8fd0c8', '#f1e6cf', '#e9a86b', '#c9d98f', '#d9b8e0', '#f6efe2'];
+export const CHINA_TILE = ['#eceae4', '#e4e1d8', '#f2efe8', '#dcdfe0'];
+const CHINA_GLASS = '#4f86c6';
+const CHINA_BRICK = ['#8f8f8c', '#9a9690', '#85827c'], CHINA_ROOFS = ['#4f5258', '#5a5d63'];
+const SIGNS = ['#c0392b', '#d4302a', '#f2b134', '#1f6fb2', '#2e8b57'];
 
 /** How each flavour of city block is built: its walls, base, roof, shutters, and how many floors. */
 type Flavour = 'nordic' | 'med' | 'haussmann' | 'german' | 'british';
@@ -156,6 +162,8 @@ interface Makeover {
   shutters?: readonly string[]; timber?: number; onlyTall?: boolean;
   /** Every roof flat; water tanks on this share of them (black, or tankColor); rebar of a storey to come on this share. */
   flat?: true; tanks?: number; tankColor?: string; rebar?: number;
+  /** The windows' glass; sign blades down the front of this share of the shops. */
+  glass?: string; signs?: number;
 }
 const MAKEOVERS: Record<string, Makeover> = {
   nordicRow: { walls: NORDIC_WALLS, roofs: NORDIC_ROOFS, roof: 'gable', rise: 3.4 },
@@ -185,6 +193,12 @@ const MAKEOVERS: Record<string, Makeover> = {
   menaRow: { walls: MENA_WALLS, roofs: [], flat: true, tanks: 0.25, tankColor: '#f2f0ea' },
   menaWalkup: { walls: MENA_WALLS, roofs: [], flat: true, tanks: 0.7, tankColor: '#f2f0ea' },
   menaFront: { walls: MENA_WALLS, roofs: [], flat: true, tanks: 0.4, tankColor: '#f2f0ea' },
+  southAsiaRow: { walls: SOUTH_ASIA_PAINT, roofs: [], flat: true, tanks: 0.2 },
+  southAsiaWalkup: { walls: SOUTH_ASIA_PAINT, roofs: [], flat: true, tanks: 0.6, rebar: 0.15 },
+  southAsiaFront: { walls: SOUTH_ASIA_PAINT, roofs: [], flat: true, tanks: 0.4, signs: 0.4 },
+  chinaRow: { walls: CHINA_BRICK, roofs: CHINA_ROOFS, roof: 'gable', rise: 1.5, tiles: true },
+  chinaWalkup: { walls: CHINA_TILE, roofs: [], flat: true, glass: CHINA_GLASS, tanks: 0.3, tankColor: '#c9ccd1' },
+  chinaFront: { walls: CHINA_TILE, roofs: [], flat: true, glass: CHINA_GLASS, signs: 0.7 },
 };
 
 /**
@@ -201,6 +215,8 @@ export function regionalize(b: Building, rnd: () => number, style: string): void
     if (shutters) k.shutters = shutters;
     if (timber) k.timber = TIMBER;
     if (o.flat) { k.roof = 'flat'; delete k.rise; delete k.tiles; delete k.ridge; delete k.stepped; }
+    if (o.glass) k.glass = o.glass;
+    if (o.signs && rnd() < o.signs) b.blocks.push({ u: k.u + k.w / 2 - 0.6, v: k.v - k.d / 2 - 0.35, w: 0.25, d: 0.7, h: Math.min(5, Math.max(1.5, k.h - 3.6)), y0: 3.4, color: pick(rnd, SIGNS), plain: true });
     if (!o.roof || (o.onlyTall && !(k.roof === 'flat' && k.h >= 6))) continue;
     Object.assign(k, { roof: o.roof, rise: o.rise, roofColor: roof }, o.tiles ? { tiles: true } : {}, o.toStreet ? { ridge: 'v' } : {}, o.stepped ? { stepped: true } : {});
   }
@@ -470,6 +486,60 @@ export function concreteBlock(b: Building, rnd: () => number, walls: readonly st
   b.blocks.push({ u: 0, v: front + d / 2, w, d, h, color: wall, roof: 'flat' });
   for (let y = 3; y < h - 1; y += 3) b.blocks.push({ u: 0, v: front - 0.5, w: w - 0.8, d: 1, h: 0.1, y0: y, color: '#d9d4c8', plain: true, detail: true });
   for (let k = 0; k < 3; k++) b.blocks.push({ u: -w / 2 + 3 + k * (w - 6) / 2, v: front + d - 2, w: 1.6, d: 1.6, h: 1.6, y0: h + 0.5, color: tankColor, plain: true, tank: 0.5 });
+  for (let u = -b.w / 2 + 4; u < b.w / 2 - 3; u += 3.2) b.spaces.push(localSpace(b, u, b.d - 4, 1));
+  b.paved.push({ u: 0, v: b.d - 4, w: b.w - 4, d: 7, noApron: true });
+  underground(b, Math.round(b.households * 0.3), 0, b.d - 2);
+}
+
+// ---- South Asia, and China
+
+/** A balcony with a solid parapet, the length `w` at (u, v) on the street face, at height y (up close only). */
+function balcony(b: Building, u: number, v: number, w: number, y: number, color: string): void {
+  b.blocks.push({ u, v: v - 0.5, w, d: 1, h: 0.9, y0: y, color, plain: true, detail: true }); // (its parapet and slab as one)
+}
+
+/**
+ * A house in South Asia: two or three storeys of painted concrete just back from the street behind a low wall and a gate, a balcony at
+ * each upper floor, a flat roof with its stair's little cabin, a black water tank, and often the rebar of the next storey.
+ */
+export function southAsiaHouse(b: Building, rnd: () => number): void {
+  const wall = pick(rnd, SOUTH_ASIA_PAINT), floors = rnd() < 0.75 ? 2 : 3, h = floors * 3.1, setback = 2.5, d = 10 + rnd() * 3, w = Math.min(10.5, b.w - 3);
+  b.blocks.push({ u: 0, v: setback + d / 2, w, d, h, color: wall, roof: 'flat' });
+  for (let f = 1; f < floors; f++) balcony(b, -w * 0.15, setback, w * 0.5, f * 3.1, wall);
+  b.blocks.push({ u: w / 2 - 2, v: setback + d - 2.2, w: 3, d: 3.6, h: 2.4, y0: h, color: wall, plain: true }); // the stair's cabin
+  roofClutter(b, rnd, 0.9, '#2b2d30', 0.3, 1);
+  const gate = rnd() < 0.5 ? -1 : 1;
+  b.blocks.push({ u: -gate * 1.8, v: 0.25, w: b.w - 4, d: 0.25, h: 1.2, color: wall, plain: true }); // the front wall, a gate beside it
+  b.paved.push({ u: gate * (b.w / 2 - 1.8), v: setback / 2, w: 3, d: setback, color: '#a8a49b' });
+  b.spaces.push(localSpace(b, gate * (b.w / 2 - 1.8), setback / 2 + 0.3, 1));
+}
+
+/**
+ * A house in China: three storeys faced in white tile with blue glass, a balcony at each upper floor, a flat roof with a little hipped
+ * pavilion of red or grey tiles now and then, a walled yard to the street.
+ */
+export function chinaHouse(b: Building, rnd: () => number): void {
+  const wall = pick(rnd, CHINA_TILE), floors = rnd() < 0.45 ? 3 : 2, h = floors * 3.2, setback = 4, d = 10 + rnd() * 2, w = Math.min(10.5, b.w - 3);
+  b.blocks.push({ u: 0, v: setback + d / 2, w, d, h, color: wall, roof: 'flat', glass: CHINA_GLASS });
+  for (let f = 1; f < floors; f++) balcony(b, 0, setback, w * 0.6, f * 3.2, '#e9e6de');
+  if (rnd() < 0.4) b.blocks.push({ u: 0, v: setback + d / 2, w: w * 0.5, d: d * 0.5, h: 0.4, y0: h, color: wall, roof: 'hip', rise: 1.6, roofColor: rnd() < 0.5 ? '#a8442f' : '#4f5258', tiles: true, plain: true });
+  else roofClutter(b, rnd, 0.6, '#c9ccd1', 0, 1);
+  b.blocks.push({ u: 0, v: 0.25, w: b.w - 0.4, d: 0.3, h: 1.8, color: '#d9d6cf', plain: true }); // the wall to the street
+  b.blocks.push({ u: b.w / 4, v: 0.1, w: 2.4, d: 0.12, h: 2.2, color: '#8c2f2a', plain: true }); // its red gate
+  b.paved.push({ u: 0, v: setback / 2 + 0.3, w: b.w - 1, d: setback - 0.4, color: '#b9b5ac', noApron: true });
+}
+
+/**
+ * A point tower of flats in a Chinese city: fifteen to nineteen floors, white or grey, blue glass, a balcony to the street at every other
+ * floor, a lift tower on top; a podium of shops along the street.
+ */
+export function chinaTowers(b: Building, rnd: () => number): void {
+  const n = 15 + ((rnd() * 5) | 0), h = n * 3, wall = pick(rnd, ['#eceae4', '#e2e0da', '#d9dde0', '#e9e1d2']), s = Math.min(17, b.w - 12), u = (rnd() < 0.5 ? -1 : 1) * 3, v = 10 + s / 2;
+  b.blocks.push({ u, v, w: s, d: s, h, color: wall, roof: 'flat', glass: CHINA_GLASS });
+  b.blocks.push({ u, v, w: 4, d: 4, h: 3, y0: h, color: wall, plain: true }); // the lift's tower
+  for (let y = 6; y < h - 1; y += 6) b.blocks.push({ u, v: v - s / 2 - 0.5, w: s - 1, d: 1, h: 0.1, y0: y, color: '#d9d6cf', plain: true, detail: true });
+  b.blocks.push({ u: 0, v: 4.5, w: b.w - 4, d: 8, h: 4.2, color: '#c9ccd1', roof: 'flat', windows: 'bands', glass: CHINA_GLASS }); // the shops along the street
+  b.blocks.push({ u: 0, v: 0.4, w: b.w - 5, d: 0.2, h: 0.9, y0: 3.2, color: pick(rnd, SIGNS), plain: true }); // their sign band
   for (let u = -b.w / 2 + 4; u < b.w / 2 - 3; u += 3.2) b.spaces.push(localSpace(b, u, b.d - 4, 1));
   b.paved.push({ u: 0, v: b.d - 4, w: b.w - 4, d: 7, noApron: true });
   underground(b, Math.round(b.households * 0.3), 0, b.d - 2);

@@ -227,6 +227,17 @@ export const STYLES: StyleDef[] = [
   { id: 55, kind: 'walkup', key: 'menaWalkup', regions: { mena: 1 } },
   { id: 56, kind: 'apartments', key: 'menaBlock', regions: { mena: 1 }, fits: (b) => (b.size ?? 'medium') === 'medium' },
   { id: 57, kind: 'storefront', key: 'menaFront', regions: { mena: 1 } },
+  // South Asia (painted concrete, balconies, tanks) and China (white tile and blue glass, grey-brick lanes, point towers).
+  { id: 58, kind: 'house', key: 'southAsiaHouse', regions: { southAsia: 1 } },
+  { id: 59, kind: 'rowhouse', key: 'southAsiaRow', regions: { southAsia: 1 } },
+  { id: 60, kind: 'walkup', key: 'southAsiaWalkup', regions: { southAsia: 1 } },
+  { id: 61, kind: 'apartments', key: 'southAsiaBlock', regions: { southAsia: 1 }, fits: (b) => (b.size ?? 'medium') === 'medium' },
+  { id: 62, kind: 'storefront', key: 'southAsiaFront', regions: { southAsia: 1 } },
+  { id: 63, kind: 'house', key: 'chinaHouse', regions: { china: 1 } },
+  { id: 64, kind: 'rowhouse', key: 'chinaRow', regions: { china: 1 } },
+  { id: 65, kind: 'walkup', key: 'chinaWalkup', regions: { china: 1 } },
+  { id: 66, kind: 'apartments', key: 'chinaTowers', regions: { china: 1 }, fits: (b) => (b.size ?? 'medium') === 'medium' },
+  { id: 67, kind: 'storefront', key: 'chinaFront', regions: { china: 1 } },
 ];
 
 /** The Southwest, where houses are Pueblo revival as often as not (any Sun Belt map whose state isn't known: a forced region). */

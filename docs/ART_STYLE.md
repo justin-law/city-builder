@@ -205,6 +205,13 @@ The regions with styles of their own so far (`src/world/layouts/regional.ts`; th
 | Apartments | a concrete slab of six to twelve floors, pale paint, a balcony along every floor, three tanks on the roof | the same of five to nine floors in sand render |
 | Wild trees | tropical broadleaf, palms | date palms, olives, cypresses |
 
+| | South Asia | China |
+|---|---|---|
+| Houses | painted concrete (pinks, yellows, turquoise) of two or three storeys just back from the street behind a low wall and a gate, a balcony at each upper floor, a stair cabin and a black tank on the flat roof, rebar now and then | white tile and blue glass, two or three storeys, balconies, a little hipped pavilion of red or grey tiles on the roof now and then, a wall and a red gate to the street |
+| Terraces, walk-ups, shopfronts | painted, flat roofs, tanks, sign blades on some shops | grey-brick lanes under low tiled gables; walk-ups and shops in white tile with blue glass, red and yellow sign blades |
+| Apartments | painted concrete slabs of five to ten floors | a point tower of fifteen to nineteen floors on a podium of shops |
+| Wild trees | banyan and neem, palms | pines on the hills, poplars and planes |
+
 Roof parts: `Block.roof = 'mansard'` (the same ten triangles near and far), `Block.ridge = 'v'` (a gable end to the street) and
 `Block.stepped` (stepped, up close only), `Block.timber` (half-timbering, up close only), `Block.tiles` (four courses up each long slope, up close
 only), `Block.shutters` (a panel behind each window on the street face, up close only). A regional building is within a fifth of its
