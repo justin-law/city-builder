@@ -7,6 +7,29 @@ import { ambulanceTris, BUS_LOD, busTris, TRAM_LOD, tramTris, CAR_LOD, CAR_STYLE
 // Mostly white, silver and grey, as on any real road, with some colour.
 const COLORS = ['#d2473b', '#f4f2ec', '#34373d', '#c3c7cb', '#3b6cb8', '#eebf3f', '#3f9163', '#3a8f9a', '#e3803a', '#66788a', '#f4f2ec', '#c3c7cb', '#d9cdb5', '#8a2f3a'];
 
+/**
+ * The cars on a region's roads (world/regions.ts): their paint and their shares of small cars (a sedan drawn shorter and narrower:
+ * see the vertex shader), sedans and SUVs, the rest pickups. North America's, as the game always had, wherever nothing else is set.
+ */
+interface CarMix { paint: string[]; small: number; sedan: number; suv: number }
+const WHITE = '#f4f2ec', SILVER = '#c3c7cb', BLACK = '#34373d', GREY = '#66788a';
+const AMERICAS: CarMix = { paint: COLORS, small: 0, sedan: 0.5, suv: 0.3 };
+const EUROPE: CarMix = { paint: [WHITE, SILVER, BLACK, GREY, BLACK, SILVER, '#3b6cb8', '#2f3f5f', '#8a2f3a', WHITE, '#d2473b', '#9a9ea3'], small: 0.42, sedan: 0.33, suv: 0.22 };
+const CAR_MIX: Record<string, CarMix> = {
+  latinAmerica: { paint: [WHITE, WHITE, SILVER, '#d2473b', BLACK, GREY, '#3b6cb8', SILVER, '#eebf3f', WHITE], small: 0.3, sedan: 0.45, suv: 0.15 },
+  westernEurope: EUROPE, centralEurope: EUROPE, nordic: EUROPE, britishIsles: EUROPE, mediterranean: { ...EUROPE, small: 0.55, sedan: 0.28, suv: 0.15 },
+  easternEurope: { ...EUROPE, small: 0.38, sedan: 0.42, suv: 0.17 },
+  japanKorea: { paint: [WHITE, WHITE, WHITE, SILVER, BLACK, WHITE, GREY, '#3b6cb8', SILVER, '#8a2f3a'], small: 0.55, sedan: 0.3, suv: 0.15 },
+  china: { paint: [WHITE, WHITE, BLACK, SILVER, BLACK, GREY, WHITE, '#3b6cb8', '#8a2f3a'], small: 0.15, sedan: 0.5, suv: 0.35 },
+  southAsia: { paint: [WHITE, WHITE, SILVER, WHITE, GREY, '#d2473b', BLACK, '#3b6cb8'], small: 0.55, sedan: 0.28, suv: 0.14 },
+  southeastAsia: { paint: [WHITE, WHITE, SILVER, BLACK, GREY, '#d2473b', WHITE], small: 0.45, sedan: 0.3, suv: 0.15 },
+  mena: { paint: [WHITE, WHITE, WHITE, SILVER, BLACK, '#d9cdb5', WHITE, GREY], small: 0.05, sedan: 0.4, suv: 0.4 },
+  subSaharan: { paint: [WHITE, WHITE, SILVER, GREY, BLACK, '#d2473b', '#3b6cb8', WHITE], small: 0.25, sedan: 0.4, suv: 0.2 },
+  oceania: { paint: [WHITE, WHITE, SILVER, BLACK, GREY, '#3b6cb8', '#d2473b', '#d9cdb5'], small: 0.12, sedan: 0.38, suv: 0.3 },
+};
+/** A region's cars (key from world/regions.ts; North America's for any not listed). */
+export const carMixOf = (region: string | undefined): CarMix => (region && CAR_MIX[region]) || AMERICAS;
+
 /** Flat-shaded geometry from triangle lists: `shapes[0]` is the base shape, the rest are alternates the shader can switch to. */
 function vehicleGeometry(shapes: VTri[][], lod: number[]): THREE.BufferGeometry {
   const geo = new THREE.BufferGeometry();
@@ -79,6 +102,7 @@ const vertex = /* glsl */ `
     vec3 q = position, m = normal;
     #ifdef STYLES
       if (aColor.w > 1.5) { q = aPos2; m = aNor2; } else if (aColor.w > 0.5) { q = aPos1; m = aNor1; }
+      else if (aColor.w > 0.1) q *= vec3(0.84, 0.97, 0.93); // (a small car: the sedan, shorter and narrower)
     #endif
     vec3 p = mix(aPrev.xyz, aCurr.xyz, uAlpha);
     float d = mod(aCurr.w - aPrev.w + 3.14159265, 6.28318531) - 3.14159265;
@@ -122,6 +146,10 @@ export class CarMesh {
   private styles: number;
   count = 0;
 
+  /** For cars: the region's paint and body styles (setRegion); other vehicles keep their own palette. */
+  private mix: CarMix | null = null;
+  private mixKey: string | undefined = '';
+
   constructor(geometry: THREE.BufferGeometry = carGeometry(), private readonly palette: string[] = COLORS) {
     this.styles = geometry.getAttribute('aPos1') ? CAR_STYLES : 1;
     this.lod = geometry.userData.lod;
@@ -147,14 +175,7 @@ export class CarMesh {
     const curr = new THREE.InstancedBufferAttribute(new Float32Array(cap * 4), 4);
     const color = new THREE.InstancedBufferAttribute(new Float32Array(cap * 4), 4);
     for (const a of [prev, curr]) a.setUsage(THREE.DynamicDrawUsage);
-    const c = new THREE.Color();
-    for (let i = 0; i < cap; i++) {
-      const h = Math.imul(i + 1, 2654435761) >>> 0;
-      c.set(this.palette[h % this.palette.length]);
-      // Half the fleet are sedans, the rest SUVs and pickups.
-      const k = ((Math.imul(i + 7, 40503) >>> 4) % 100) / 100;
-      color.setXYZW(i, c.r, c.g, c.b, this.styles > 1 ? (k < 0.5 ? 0 : k < 0.8 ? 1 : 2) : 0);
-    }
+    this.paint(color, cap);
     if (this.curr) { prev.array.set(this.curr.array as Float32Array); curr.array.set(this.curr.array as Float32Array); }
     for (const g of [this.geo, this.shadowGeo]) {
       g.setAttribute('aPrev', prev);
@@ -167,6 +188,32 @@ export class CarMesh {
     this.prev = prev;
     this.curr = curr;
     this.capacity = cap;
+  }
+
+  /**
+   * Each car's paint and body (w: 0 sedan, 0.25 small, 1 SUV, 2 pickup), by its slot: the same car looks the same from tick to tick
+   * and on every player's screen; by the region's mix (setRegion), else half sedans and the rest SUVs and pickups, as always.
+   */
+  private paint(color: THREE.InstancedBufferAttribute, cap: number): void {
+    const c = new THREE.Color(), mix = this.mix, palette = mix?.paint ?? this.palette;
+    for (let i = 0; i < cap; i++) {
+      const h = Math.imul(i + 1, 2654435761) >>> 0;
+      c.set(palette[h % palette.length]);
+      const k = ((Math.imul(i + 7, 40503) >>> 4) % 100) / 100;
+      const m = mix ?? AMERICAS, style = k < m.small ? 0.25 : k < m.small + m.sedan ? 0 : k < m.small + m.sedan + m.suv ? 1 : 2;
+      color.setXYZW(i, c.r, c.g, c.b, this.styles > 1 ? style : 0);
+    }
+    color.needsUpdate = true;
+  }
+
+  /** The cars of this region (world/regions.ts key): its paint, its small cars and SUVs. Only cars (a mesh with body styles) change. */
+  setRegion(key: string | undefined): boolean {
+    if (this.styles <= 1 || key === this.mixKey) return false;
+    this.mixKey = key;
+    this.mix = carMixOf(key);
+    const color = this.geo.getAttribute('aColor') as THREE.InstancedBufferAttribute | undefined;
+    if (color) this.paint(color, this.capacity);
+    return true;
   }
 
   /** New positions from the worker: shift current → previous and start interpolating. */

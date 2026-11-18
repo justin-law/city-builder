@@ -1614,6 +1614,7 @@ function frame(now: number) {
   const regionKey = regionById(worldRegion().id)?.key as RegionKey | undefined;
   const climate = (currentMap().onGlobe ? ground?.climateAt(view.target) : null) ?? (regionKey ? TYPICAL_CLIMATE[regionKey] ?? null : null);
   if (setWaterClimate(climate)) view.invalidate();
+  if (cars.setRegion(regionKey)) view.invalidate(); // (the region's cars: their paint, small cars and SUVs)
   daylight.setPlace(latOfView(), monthOfView(), regionKey === 'northAmerica' && !currentMap().onGlobe ? null : climate);
   if (daylight.update(clockNow(), view.post.uniforms, view.renderer)) view.invalidate();
   // (centre lines yellow in the Americas, white elsewhere: by the world's region, the same on every player's screen)

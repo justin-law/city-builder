@@ -78,7 +78,7 @@ export function carShadowMaterial(uAlpha: { value: number }, styles = false): TH
       void main() {
         vec3 q = position;
         #ifdef STYLES
-          if (aColor.w > 1.5) q = aPos2; else if (aColor.w > 0.5) q = aPos1;
+          if (aColor.w > 1.5) q = aPos2; else if (aColor.w > 0.5) q = aPos1; else if (aColor.w > 0.1) q *= vec3(0.84, 0.97, 0.93);
         #endif
         vec3 p = mix(aPrev.xyz, aCurr.xyz, uAlpha);
         float d = mod(aCurr.w - aPrev.w + 3.14159265, 6.28318531) - 3.14159265;
