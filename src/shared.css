@@ -254,6 +254,10 @@ body.shared #act { display: none !important; } /* (the tool bar has all of it: D
 #sw .sw-renameform div { display: flex; gap: 8px; }
 #sw .sw-renameform input { flex: 1; min-width: 0; height: 36px; padding: 0 10px; border: 1px solid #d6dbe2; border-radius: 8px; font: inherit; }
 #sw .sw-renameform button { height: 36px; padding: 0 16px; border: 0; border-radius: 18px; background: var(--sw-blue); color: #fff; font-weight: 600; }
+#sw .sw-renameform .sw-dice, #sw .sw-nameit div .sw-dice { flex: none; width: 36px; padding: 0; display: grid; place-items: center; background: #eef1f5; color: var(--sw-ink); }
+#sw .sw-renameform .sw-dice:hover, #sw .sw-nameit div .sw-dice:hover { background: #e2e7ee; }
+#sw .sw-dice svg { width: 20px; height: 20px; }
+#sw .sw-dice circle { fill: currentColor; }
 #sw .sw-renameform p { margin: 6px 0 0; font-size: 13px; color: var(--sw-muted); }
 /* Named places: their names on the map (under everything else on screen, and a finger goes through them to the map), the place card's row, and the question after building somewhere new. */
 #sw .sw-names { position: fixed; inset: 0; z-index: 5; overflow: hidden; pointer-events: none; }
@@ -469,6 +473,7 @@ body.shared #bottom > * { pointer-events: auto; }
   #sw .sw-card h3 { margin-right: 44px; }
   #sw .sw-me { width: 40px; height: 40px; }
   #sw .sw-results button { padding: 13px 16px; }
+  #sw .sw-renameform .sw-dice, #sw .sw-nameit div .sw-dice { width: 44px; height: 44px; border-radius: 22px; }
   #sw .sw-reportform input[name="note"], #sw .sw-renameform input, #sw .sw-up input { height: 44px; font-size: 16px; }
   #sw .sw-chips label { min-height: 40px; }
   #sw .sw-shead button { width: 44px; height: 44px; }

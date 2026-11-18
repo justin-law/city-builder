@@ -15,6 +15,7 @@ import { phoneText } from './hud';
 import { BULLDOZE, buildCategories, categoryGrid, fillPictures, isSculpt, itemList, type BuildItem } from './buildMenu';
 import type { Blueprint } from './blueprint';
 import { FirstSteps } from './firstSteps';
+import { randomCityName } from '../world/cityNames';
 import { NAME_MAX, SCULPT, SHARED_MAX_ROAD, blueprintPiece, sculptSizes } from '../online/shared';
 import { BRUSH_STRENGTHS } from '../world/brush';
 import { MODES } from '../world/trams';
@@ -106,6 +107,16 @@ export function spotUrl(view: View): string {
 const FLAT = (89 * Math.PI) / 180, TILTED = Math.PI / 4;
 
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
+/** The name shuffler beside a place's name field: a die, filling the field with a made-up town name (see wireDice). */
+const DICE = `<button type="button" class="sw-dice" title="Random name" aria-label="Random name"><svg viewBox="0 0 24 24" class="line"><rect x="4" y="4" width="16" height="16" rx="3"/><circle cx="9" cy="9" r="0.6"/><circle cx="15" cy="15" r="0.6"/><circle cx="12" cy="12" r="0.6"/></svg></button>`;
+/** The die in `form` fills `input` with a new made-up name (never the one there now), as if typed. */
+function wireDice(form: HTMLElement, input: HTMLInputElement): void {
+  form.querySelector('.sw-dice')?.addEventListener('click', () => {
+    input.value = randomCityName(Math.random, input.value);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    input.focus();
+  });
+}
 const ago = (t?: number) => {
   if (!t) return '';
   const s = (Date.now() - t) / 1000;
@@ -297,7 +308,7 @@ export class SharedShell {
       <form class="sw-nameit hidden" role="dialog" aria-label="Name this place" autocomplete="off">
         <b>Name this place?</b>
         <p>Nothing near here has a name yet. Everyone will see the name you give it, on the map and the globe.</p>
-        <div><input name="name" maxlength="${NAME_MAX}" placeholder="Name" enterkeyhint="done" aria-label="Name"><button type="submit">Name it</button></div>
+        <div><input name="name" maxlength="${NAME_MAX}" placeholder="Name" enterkeyhint="done" aria-label="Name">${DICE}<button type="submit">Name it</button></div>
         <button type="button" class="sw-notnow">Not now</button>
       </form>
       <div class="sw-menu hidden"></div>
@@ -502,6 +513,7 @@ export class SharedShell {
     this.nameCard = $('.sw-nameit');
     const nameInput = this.nameCard.querySelector('input')!;
     nameInput.addEventListener('keydown', (e) => e.stopPropagation()); // (typing a name isn't a keyboard shortcut)
+    wireDice(this.nameCard, nameInput);
     this.nameCard.addEventListener('submit', (e) => {
       e.preventDefault();
       if (this.nameAsk) d.send({ type: 'pinAdd', ...this.nameAsk, name: nameInput.value });
@@ -1541,11 +1553,12 @@ barMessage(text: string, bad: boolean, ms = bad ? 5000 : 4000): boolean {
   /** The form for a place's name, on the place card: a new one, or `pin`'s. */
   private pinForm(b: HTMLElement, p: V2, pin: Pin | null): void {
     b.closest('.sw-pinrow, .sw-acts')!.insertAdjacentHTML('afterend', `<form class="sw-renameform">
-      <div><input name="name" maxlength="${NAME_MAX}" value="${esc(pin?.name ?? '')}" placeholder="Name" autocomplete="off" enterkeyhint="done" aria-label="Name"><button type="submit">${pin ? 'Save' : 'Name it'}</button></div>
+      <div><input name="name" maxlength="${NAME_MAX}" value="${esc(pin?.name ?? '')}" placeholder="Name" autocomplete="off" enterkeyhint="done" aria-label="Name">${DICE}<button type="submit">${pin ? 'Save' : 'Name it'}</button></div>
       <p>Everyone sees the name you give it, on the map and the globe.</p></form>`);
     b.remove();
     const f = this.card.querySelector<HTMLFormElement>('.sw-renameform')!, input = f.querySelector('input')!, at = this.d.plane!.latLon(p);
     input.addEventListener('keydown', (ev) => ev.stopPropagation()); // (typing a name isn't a keyboard shortcut)
+    wireDice(f, input);
     input.focus();
     input.select();
     f.addEventListener('submit', (ev) => {

@@ -38,6 +38,7 @@ import { BUILD_SECTIONS, clockLabel, ridesPerDay, supplies, unlockLabel, until, 
 import { approvalHtml, ledgerHtml } from './cards';
 import type { LineRides } from './lineStats';
 import { advise, Advisor } from './advisor';
+import { randomCityName } from '../world/cityNames';
 import { kindOf, NOTICE_KINDS, Notices, type NoticeKind } from './notices';
 import { ToastQueue, toastMs } from './toastQueue';
 import { placeToast, type Box } from './toastPlace';
@@ -1188,12 +1189,14 @@ export class Hud {
       card.innerHTML = `<h2>Save</h2><div class="modes">
         ${cur ? `<button data-save="${attr(cur.slot)}" data-name="${attr(cur.name)}" class="on"><b>Save "${html(cur.name)}"</b><span>Over its last save in this browser.</span></button>` : ''}
         <label class="file"><b>Save as a new city</b><span>Its name:</span>
-          <input type="text" id="saveName" maxlength="60" value="${attr(this.suggestName?.() ?? '')}" style="display:block;width:100%;box-sizing:border-box;margin:6px 0;font:inherit;padding:4px 6px">
+          <span style="display:flex;gap:6px;align-items:center;margin:6px 0"><input type="text" id="saveName" maxlength="60" value="${attr(this.suggestName?.() ?? '')}" style="flex:1;min-width:0;margin:0;font:inherit;padding:4px 6px">
+          <button type="button" id="saveDice" title="Random name" aria-label="Random name" style="flex:none;width:36px;height:32px;padding:0;text-align:center;font-size:18px;line-height:1">🎲</button></span>
           <button data-save="">Save</button></label>
         ${named.filter((s) => s.slot !== cur?.slot).map((s) => saveRow(s, `data-save="${attr(s.slot)}" data-name="${attr(s.name)}"`, false, 'Save over: ')).join('')}
       </div>${back.replace('"main"', '"options"')}`;
       const input = card.querySelector<HTMLInputElement>('#saveName')!;
       input.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Enter') card.querySelector<HTMLElement>('[data-save=""]')!.click(); });
+      card.querySelector('#saveDice')!.addEventListener('click', () => { input.value = randomCityName(Math.random, input.value); input.dispatchEvent(new Event('input', { bubbles: true })); input.focus(); });
       setTimeout(() => input.select(), 0);
     } else {
       card.innerHTML = `<h2>New game</h2><p>The city you are playing is lost unless you save it first.</p><div class="modes">
