@@ -26,11 +26,11 @@ import { SHADOW, shadowOf } from './render/shadows';
 import { setClimateAt, setWoodsAt, Trees } from './render/trees';
 import { buildUrbanGround, UrbanGround } from './render/urban';
 import { onGroundEra } from './render/lotGround';
-import { forceRegion, REGIONS, TYPICAL_CLIMATE, yellowLines, type RegionKey } from './world/regions';
+import { forceRegion, regionById, REGIONS, TYPICAL_CLIMATE, worldRegion, yellowLines, type RegionKey } from './world/regions';
 import { grassColour } from './world/climate';
 import { forceGroundTint } from './render/ground';
 import { setDryness } from './render/lotGround';
-import { WaterMesh, FAR_MPP } from './render/water';
+import { FAR_MPP, setWaterClimate, WATER_TINT, WaterMesh } from './render/water';
 import { coarseBusy, pumpCoarse, terrainStamps, terrainVersion, waterDepth } from './world/water';
 import { hillStamps, hillVersion, pressAll } from './world/hills';
 import { foliageVersion } from './world/foliage';
@@ -436,7 +436,7 @@ onGroundEra(() => {
 // Ground shadows: twins of the meshes that stand up from the ground (see shadows.ts).
 shadows.add(roadShadows, lotShadows, trees.shadows, ...fleets.map((f) => f.shadow));
 view.scene.add(shadows);
-const waterMesh = new WaterMesh(staticMat); // rivers, lakes and the sea: redrawn only where somebody digs or fills
+const waterMesh = new WaterMesh(toonMaterial({ paving: 'ground', tint: WATER_TINT })); // rivers, lakes and the sea: redrawn only where somebody digs or fills; coloured by the climate
 const water = waterMesh.group;
 view.scene.add(water);
 const murk = new MurkMesh(); // murky water round data centers (in the water's group: it is spread out with the bands from far away)
@@ -1595,6 +1595,9 @@ function frame(now: number) {
   if (daylight.update(clockNow(), view.post.uniforms, view.renderer)) view.invalidate();
   // (centre lines yellow in the Americas, white elsewhere: by the world's region, the same on every player's screen)
   const whiteLines = yellowLines() ? 0 : 1;
+  // (the water's colour by the climate where the view is: the Earth's, or the region's typical one; every player's the same there)
+  const regionKey = regionById(worldRegion().id)?.key as RegionKey | undefined;
+  if (setWaterClimate((currentMap().onGlobe ? ground?.climateAt(view.target) : null) ?? (regionKey ? TYPICAL_CLIMATE[regionKey] ?? null : null))) view.invalidate();
   if (markingMaterial.uniforms.uWhiteLines.value !== whiteLines) { markingMaterial.uniforms.uWhiteLines.value = whiteLines; view.invalidate(); }
   if (SHADOW.uLight.value.distanceToSquared(sunAt) > 1e-5) { sunAt.copy(SHADOW.uLight.value); roads.sun(sunAt); lots.sun(sunAt); } // (the shadows' bounds follow the sun)
   if (!low) {

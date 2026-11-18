@@ -19,6 +19,27 @@ const BANDS: { th: number; y: number; color: string }[] = [
   { th: 9, y: 0.028, color: '#3fa6dc' },
   { th: 28, y: 0.034, color: '#2c82c6' }, // deep channel and open sea
 ];
+/**
+ * The water's colour by the climate it is in (multiplying its bands' own): a cold sea a darker steel blue, a tropical one turquoise, a
+ * dry land's water teal, a temperate one as it always was. Shared by the water's material and the creeks' (render/trees.ts).
+ */
+export const WATER_TINT = { value: new THREE.Color(1, 1, 1) };
+/** Set the water's tint for a climate (null: as it always was); true if it changed. */
+export function setWaterClimate(c: { dryness: number; warmth: number } | null): boolean {
+  const ss = (a: number, b: number, x: number) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+  let r = 1, g = 1, b = 1;
+  if (c) {
+    const cold = ss(0.45, 0.2, c.warmth), tropic = ss(0.7, 0.95, c.warmth) * (1 - ss(0.4, 0.7, c.dryness)), dry = ss(0.5, 0.85, c.dryness) * ss(0.5, 0.8, c.warmth);
+    r = 1 - 0.3 * cold - 0.6 * tropic - 0.4 * dry;
+    g = 1 - 0.22 * cold + 0.04 * tropic;
+    b = 1 - 0.15 * cold - 0.3 * tropic - 0.22 * dry;
+  }
+  const t = WATER_TINT.value;
+  if (Math.abs(t.r - r) + Math.abs(t.g - g) + Math.abs(t.b - b) < 0.004) return false;
+  t.setRGB(r, g, b);
+  return true;
+}
+
 /** Grid cells per tile side (8 m cells: 512 m tiles). */
 const TILE = 64;
 /** Metres per screen pixel beyond which the whole-map mesh is drawn instead of the tiles. */

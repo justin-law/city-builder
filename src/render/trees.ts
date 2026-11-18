@@ -8,6 +8,7 @@ import { MeshBuilder } from './meshBuilder';
 import { blob, cone, fronds, trunk, type Emit } from './foliage';
 import { shadowOf } from './shadows';
 import { toonMaterial } from './toon';
+import { WATER_TINT } from './water';
 import { isUrbanCell } from './urban';
 import { isBeach, waterDepth } from '../world/water';
 import { FOLIAGE_CELL, foliageStamps, foliageVersion, type FoliageKind, type FoliageStamp } from '../world/foliage';
@@ -358,7 +359,7 @@ export class Trees {
   /** Ground dug, filled, raised, planted or cleared by the player (the wild trees keep off it). */
   private cleared = new Mask();
   private mat = toonMaterial({ snow: true });
-  private waterMat = toonMaterial();
+  private waterMat = toonMaterial({ tint: WATER_TINT });
   private far = new THREE.Group();
   private farShadows = new THREE.Group();
   private near = new THREE.Group();

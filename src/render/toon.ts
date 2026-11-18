@@ -210,10 +210,11 @@ const fragment = /* glsl */ `
  * 'all' recolours them at any height (roads, including elevated decks).
  * clip: nothing above this height (world metres) is drawn (buildings going up, see construction.ts).
  * snow: roofs and tree tops whiten with the snow on the ground round them this month (setSnow).
+ * tint: the vertex colours times this shared colour (the water's, by the climate: render/water.ts WATER_TINT).
  */
-export function toonMaterial(opts: { color?: THREE.ColorRepresentation; opacity?: number; paving?: 'ground' | 'all'; clip?: { value: number }; snow?: boolean } = {}): THREE.ShaderMaterial {
+export function toonMaterial(opts: { color?: THREE.ColorRepresentation; opacity?: number; paving?: 'ground' | 'all'; clip?: { value: number }; snow?: boolean; tint?: { value: THREE.Color } } = {}): THREE.ShaderMaterial {
   const tinted = opts.color !== undefined, alpha = opts.opacity ?? 1;
-  let frag = tinted ? `uniform vec3 uTint;\n${fragment.replace('vec4(c, 1.0)', 'vec4(c * uTint, 1.0)')}` : fragment;
+  let frag = tinted || opts.tint ? `uniform vec3 uTint;\n${fragment.replace('vec4(c, 1.0)', 'vec4(c * uTint, 1.0)')}` : fragment;
   if (alpha < 1) frag = frag.replace(', 1.0)', `, ${alpha.toFixed(3)})`);
   if (opts.clip) frag = `uniform float uClip;\nvarying float vY;\n${frag.replace('void main() {', 'void main() {\n  if (vY > uClip) discard;')}`;
   const defines: Record<string, string> = {};
@@ -224,7 +225,7 @@ export function toonMaterial(opts: { color?: THREE.ColorRepresentation; opacity?
     vertexShader: vertex,
     fragmentShader: frag,
     defines,
-    uniforms: { ...LOOK, uTint: { value: new THREE.Color(opts.color ?? '#ffffff') }, uPaveMaxY: { value: opts.paving === 'all' ? 1e6 : 0.6 }, uClip: opts.clip ?? { value: 0 } },
+    uniforms: { ...LOOK, uTint: opts.tint ?? { value: new THREE.Color(opts.color ?? '#ffffff') }, uPaveMaxY: { value: opts.paving === 'all' ? 1e6 : 0.6 }, uClip: opts.clip ?? { value: 0 } },
     vertexColors: !tinted, // a plain-coloured mesh uses the tint instead of vertex colours
     transparent: alpha < 1,
     depthWrite: alpha >= 1,

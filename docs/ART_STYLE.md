@@ -221,7 +221,9 @@ Snow: roofs, tree tops and lot lawns whiten with the share of the ground under s
 `game.setSnow(0.8)` for a look. Flat-roof regions' parts (layouts/regional.ts roofClutter): `Block.tank` with short legs for plastic tanks,
 rebar as four thin up-close stubs; MAKEOVERS `flat`/`tanks`/`rebar`.
 Road paint: centre lines (and the highway's inner edge) yellow in the Americas, white elsewhere (`regions.ts yellowLines`, the marking
-shader's `uWhiteLines`; set each frame from the world's region). The wild trees' crowns are tinted by the climate (`treeColour`), boreal darker and dry olive-drab.
+shader's `uWhiteLines`; set each frame from the world's region).
+Water: the bands' colours times `water.ts WATER_TINT`, by the climate under the view (the Earth's, or the region's typical one): a cold
+sea darker steel blue, a tropical one turquoise, a dry land's teal; the water and the creeks share it (`toonMaterial({ tint })`). The wild trees' crowns are tinted by the climate (`treeColour`), boreal darker and dry olive-drab.
 
 ## Time of day
 
