@@ -29,7 +29,7 @@ await page.addInitScript(() => { (globalThis as { __name?: unknown }).__name = (
 const DEG = Math.PI / 180;
 
 for (const region of regions) {
-  await page.goto(`http://127.0.0.1:5324/advanced?mode=blank&region=${region}`);
+  await page.goto(`http://127.0.0.1:5324/advanced?mode=blank&region=${region}${process.env.SHOT_QUERY ?? ""}`);
   await page.waitForFunction(() => !!(window as any).game?.world, null, { timeout: 120_000 });
   await page.waitForTimeout(3000);
   const n = await page.evaluate(async () => {

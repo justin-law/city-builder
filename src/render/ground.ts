@@ -3,7 +3,7 @@ import { CLIMATE_PX, composeClimate, decodeRgbaPng, monthFor, sharesAtPlane, typ
 import { EARTH_RADIUS } from '../world/geo';
 import { cellAt, cellId, cellsOver, ROUND, sameWindow, type PlaneWindow } from '../world/plane';
 import { loadGroundWorld, setWorldSeason, whenSeasons } from './groundWorld';
-import { GRASS_UNIFORMS } from './toon';
+import { GRASS_UNIFORMS, setSnow } from './toon';
 import { setDryness } from './lotGround';
 
 /**
@@ -89,6 +89,7 @@ export class Ground {
       this.due = false;
       const t0 = performance.now(), get = (id: string) => { const g = this.cells.get(id); return typeof g === 'object' ? g : undefined; };
       composeClimate(w, get, CLIMATE_PX, (lat) => monthFor(this.season.mode, this.season.month, lat), this.climate, this.snow);
+      setSnow(this.snow, CLIMATE_PX, w.half);
       this.lastComposeMs = performance.now() - t0;
     }
   }

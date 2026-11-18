@@ -353,7 +353,7 @@ export class Trees {
   private net: RoadNetwork | null = null;
   /** Ground dug, filled, raised, planted or cleared by the player (the wild trees keep off it). */
   private cleared = new Mask();
-  private mat = toonMaterial();
+  private mat = toonMaterial({ snow: true });
   private waterMat = toonMaterial();
   private far = new THREE.Group();
   private farShadows = new THREE.Group();

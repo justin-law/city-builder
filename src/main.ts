@@ -21,7 +21,7 @@ import { buildUturns } from './render/uturnMesh';
 import { buildTransit } from './render/transitMesh';
 import { buildTransitOverlay } from './render/transitOverlay';
 import { SignalMesh } from './render/signalMesh';
-import { holeMaterial, LOOK, toonMaterial } from './render/toon';
+import { forceSnow, holeMaterial, LOOK, toonMaterial } from './render/toon';
 import { SHADOW, shadowOf } from './render/shadows';
 import { setClimateAt, setWoodsAt, Trees } from './render/trees';
 import { buildUrbanGround, UrbanGround } from './render/urban';
@@ -96,7 +96,7 @@ const view = new View(document.getElementById('game')!);
 const world = new World();
 
 // ---- static scenery (rebuilt only when the world changes)
-const staticMat = toonMaterial({ paving: 'ground' });
+const staticMat = toonMaterial({ paving: 'ground', snow: true });
 // Roads and lots are chunked: an edit rebuilds only the chunks it touches, and off-screen chunks aren't drawn.
 const shadows = new THREE.Group();
 const roadShadows = new THREE.Group(), lotShadows = new THREE.Group();
@@ -1671,4 +1671,4 @@ if (sharedWorld) {
 }
 if (landing && globe) void globe.land();
 
-Object.assign(window, { game: { setRegion, get lowRes() { return lowRes; }, get baseMap() { return baseMap; }, get overviews() { return overviews; }, get farRoads() { return farRoads; }, get realMap() { return realMap; }, get ground() { return ground; }, world, view, terrainChanged, tools, cars, buses, trucks, water, waterMesh, hillMesh, drawPlots, drawZones, rebuilt, roads, lots, worker, hud, signals, trees, demolitions, constructions, minimap, daylight, streetlights, life, freight, globe: () => globe, plane: () => plane, waterAt: waterDepth } });
+Object.assign(window, { game: { setRegion, setSnow: forceSnow, get lowRes() { return lowRes; }, get baseMap() { return baseMap; }, get overviews() { return overviews; }, get farRoads() { return farRoads; }, get realMap() { return realMap; }, get ground() { return ground; }, world, view, terrainChanged, tools, cars, buses, trucks, water, waterMesh, hillMesh, drawPlots, drawZones, rebuilt, roads, lots, worker, hud, signals, trees, demolitions, constructions, minimap, daylight, streetlights, life, freight, globe: () => globe, plane: () => plane, waterAt: waterDepth } });

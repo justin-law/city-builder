@@ -101,7 +101,7 @@ export class Constructions {
     for (let i = 1; i < chunk.P.length; i += 3) top = Math.max(top, chunk.P[i]); // roof plant, spires
     const clip = { value: 0.3 };
     const group = new THREE.Group();
-    const body = new THREE.Mesh(joinChunks([chunk]), toonMaterial({ paving: 'ground', clip }));
+    const body = new THREE.Mesh(joinChunks([chunk]), toonMaterial({ paving: 'ground', clip, snow: true }));
     body.frustumCulled = false;
     group.add(body);
 

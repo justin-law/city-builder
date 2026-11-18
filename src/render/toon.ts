@@ -18,6 +18,15 @@ export const SKY = '#6aa6cc';
 
 const v3 = (x: number, y: number, z: number) => ({ value: new THREE.Vector3(x, y, z) });
 
+/** The share of the ground under snow over the window (render/ground.ts snowAt), 0 to 255, for roofs and tree tops to whiten with (SNOW). */
+const SNOW_PX = 64;
+/** For a look (?snow=0.8 on the address, or game.setSnow): this much snow everywhere, whatever the ground says. */
+let FORCED_SNOW: number | null = typeof location === 'undefined' ? null : (() => { const s = new URLSearchParams(location.search).get('snow'); return s === null ? null : Number(s); })();
+export function forceSnow(v: number | null): void { FORCED_SNOW = v; setSnow(new Float32Array(1), 1, 1); }
+const SNOW_TEX = new THREE.DataTexture(new Uint8Array(SNOW_PX * SNOW_PX), SNOW_PX, SNOW_PX, THREE.RedFormat);
+SNOW_TEX.magFilter = SNOW_TEX.minFilter = THREE.LinearFilter;
+SNOW_TEX.needsUpdate = true;
+
 /** Shared by every toon material (and the cars). */
 export const LOOK = {
   uSun: { value: SUN },
@@ -46,7 +55,30 @@ export const LOOK = {
    * towards the top, in place of the final pass's corner shading and the ground shadows that Low leaves out.
    */
   uWallShade: { value: 0 },
+  /** Snow on roofs and tree tops (materials made with `snow`): the window's snow, its half-width (m), and whether any lies in it. */
+  tSnow: { value: SNOW_TEX },
+  uSnowHalf: { value: 1 },
+  uSnowOn: { value: 0 },
 };
+
+/**
+ * This month's snow over the window (`px` x `px`, rows from the south, 0 to 1), its half-width in metres: what roofs and tree tops whiten
+ * with. Every player's is their own ground's, from the cell's surveyed seasons, so the same town is as snowy on every screen.
+ */
+export function setSnow(snow: Float32Array, px: number, half: number): void {
+  if (FORCED_SNOW !== null) { snow = new Float32Array(px * px).fill(FORCED_SNOW); half = Math.max(half, 1e6); }
+  const d = SNOW_TEX.image.data as Uint8Array;
+  let any = 0;
+  for (let j = 0; j < SNOW_PX; j++) for (let i = 0; i < SNOW_PX; i++) {
+    const v = snow[Math.min(px - 1, Math.floor((j * px) / SNOW_PX)) * px + Math.min(px - 1, Math.floor((i * px) / SNOW_PX))];
+    d[j * SNOW_PX + i] = Math.round(Math.max(0, Math.min(1, v)) * 255);
+    if (v > 0.05) any = 1;
+  }
+  SNOW_TEX.needsUpdate = true;
+  LOOK.uSnowHalf.value = half;
+  LOOK.uSnowOn.value = any;
+}
+if (FORCED_SNOW !== null) setSnow(new Float32Array(1), 1, 1);
 
 /** GLSL: wash a colour out towards a pale grey of the same lightness, by uMute (linear colour). */
 export const MUTE_GLSL = /* glsl */ `
@@ -93,6 +125,10 @@ const vertex = /* glsl */ `
     uniform float uPaveMaxY;
   #endif
   uniform float uWinPush;
+  #ifdef SNOW
+    uniform sampler2D tSnow;
+    uniform float uSnowHalf, uSnowOn;
+  #endif
   varying vec3 vC;
   varying vec2 vWall; // (how much of a wall this is, its height above the ground)
   #ifdef CLIP
@@ -132,6 +168,14 @@ const vertex = /* glsl */ `
       }
     #endif
     vC = c * toneFor(n);
+    #ifdef SNOW
+      // Snow on what faces up (roofs, slopes, tree tops) and on the lawns and beds of lots (green, or the ground's own colours), not their
+      // paving, as much as lies on the ground round it this month.
+      if (uSnowOn > 0.5 && n.y > 0.3 && glow < 0.0 && (wp.y > 0.7 || keep || (c.g > c.r * 1.08 && c.g > c.b * 1.08))) {
+        float s = texture2D(tSnow, vec2(wp.x, -wp.z) / (2.0 * uSnowHalf) + 0.5).r;
+        vC = mix(vC, vec3(0.93, 0.95, 0.98) * toneFor(n), smoothstep(0.12, 0.55, s) * smoothstep(0.3, 0.55, n.y) * 0.92);
+      }
+    #endif
     if (glow >= 0.0) {
       // Lights on after dark: windows in their turn (a warm lamp, or now and then a cool office light), lamps always.
       float on = glow < 0.5 ? 1.0 : step(glow / 16.0, uWindows);
@@ -165,8 +209,9 @@ const fragment = /* glsl */ `
  * paving: 'ground' recolours neutral flat surfaces near the ground (lots, plazas);
  * 'all' recolours them at any height (roads, including elevated decks).
  * clip: nothing above this height (world metres) is drawn (buildings going up, see construction.ts).
+ * snow: roofs and tree tops whiten with the snow on the ground round them this month (setSnow).
  */
-export function toonMaterial(opts: { color?: THREE.ColorRepresentation; opacity?: number; paving?: 'ground' | 'all'; clip?: { value: number } } = {}): THREE.ShaderMaterial {
+export function toonMaterial(opts: { color?: THREE.ColorRepresentation; opacity?: number; paving?: 'ground' | 'all'; clip?: { value: number }; snow?: boolean } = {}): THREE.ShaderMaterial {
   const tinted = opts.color !== undefined, alpha = opts.opacity ?? 1;
   let frag = tinted ? `uniform vec3 uTint;\n${fragment.replace('vec4(c, 1.0)', 'vec4(c * uTint, 1.0)')}` : fragment;
   if (alpha < 1) frag = frag.replace(', 1.0)', `, ${alpha.toFixed(3)})`);
@@ -174,6 +219,7 @@ export function toonMaterial(opts: { color?: THREE.ColorRepresentation; opacity?
   const defines: Record<string, string> = {};
   if (opts.paving) defines.PAVING = '';
   if (opts.clip) defines.CLIP = '';
+  if (opts.snow) defines.SNOW = '';
   return new THREE.ShaderMaterial({
     vertexShader: vertex,
     fragmentShader: frag,

@@ -201,7 +201,10 @@ The regions with styles of their own so far (`src/world/layouts/regional.ts`; th
 Roof parts: `Block.roof = 'mansard'` (the same ten triangles near and far), `Block.ridge = 'v'` (a gable end to the street) and
 `Block.stepped` (stepped, up close only), `Block.timber` (half-timbering, up close only), `Block.tiles` (four courses up each long slope, up close
 only), `Block.shutters` (a panel behind each window on the street face, up close only). A regional building is within a fifth of its
-kind's triangles. Palms: wild tree kind 7, and `trees[].palm` on a lot (five fronds, drawn from above and below). The wild trees' crowns are tinted by the climate (`treeColour`), boreal darker and dry olive-drab.
+kind's triangles. Palms: wild tree kind 7, and `trees[].palm` on a lot (five fronds, drawn from above and below).
+Snow: roofs, tree tops and lot lawns whiten with the share of the ground under snow this month (`Ground` hands its window's snow to
+`toon.ts setSnow`; materials made with `snow: true`, in the vertex shader, nothing when no snow lies in the window). `?snow=0.8` or
+`game.setSnow(0.8)` for a look. The wild trees' crowns are tinted by the climate (`treeColour`), boreal darker and dry olive-drab.
 
 ## Time of day
 
