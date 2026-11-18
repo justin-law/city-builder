@@ -5,7 +5,7 @@ import { bez } from '../net/geometry';
 import type { RoadNetwork } from '../net/network';
 import { lotCorners, type Building, isCityBlock } from '../world/buildings';
 import { MeshBuilder } from './meshBuilder';
-import { blob, cone, trunk, type Emit } from './foliage';
+import { blob, cone, fronds, trunk, type Emit } from './foliage';
 import { shadowOf } from './shadows';
 import { toonMaterial } from './toon';
 import { isUrbanCell } from './urban';
@@ -138,9 +138,9 @@ class CountMask {
     return !!b && b[((j & 63) << 6) | (i & 63)] > 0;
   }
 }
-const KINDS = 7; // 0 = spreading broadleaf, 1 = conifer, 2 = tall broadleaf, 3 = birch, 4 = cypress, 5 = umbrella pine, 6 = olive
+const KINDS = 8; // 0 = spreading broadleaf, 1 = conifer, 2 = tall broadleaf, 3 = birch, 4 = cypress, 5 = umbrella pine, 6 = olive, 7 = palm
 
-const BARK = new THREE.Color('#7d5c3e'), BIRCH_BARK = new THREE.Color('#e6e2d8'), PINE_BARK = new THREE.Color('#8a5a3c'), OLIVE_BARK = new THREE.Color('#7a6a55');
+const BARK = new THREE.Color('#7d5c3e'), BIRCH_BARK = new THREE.Color('#e6e2d8'), PINE_BARK = new THREE.Color('#8a5a3c'), OLIVE_BARK = new THREE.Color('#7a6a55'), PALM_BARK = new THREE.Color('#8a7356');
 
 /**
  * Flat-shaded geometry from triangles. Leaf colours are brightnesses that multiply
@@ -207,6 +207,11 @@ function fullTrees(): THREE.BufferGeometry[] {
       blob(0, 2.7, 0, 1.9, 0.7, 81, leaf);
       blob(-0.8, 2.4, 0.6, 1.2, 0.75, 82, leaf);
     }, OLIVE_BARK),
+    // Palm: a tall bare trunk and a head of fronds.
+    treeGeometry((leaf, bark) => {
+      trunk(0, 0, 0.3, 0.22, 7.2, 4, bark);
+      fronds(0, 7.3, 0, 3.6, 7, 91, leaf);
+    }, PALM_BARK),
   ];
 }
 
@@ -255,6 +260,7 @@ const SPECIES_GREENS: Partial<Record<number, THREE.Color[]>> = {
   4: ['#2c5a32', '#335f36', '#28502e'].map((c) => new THREE.Color(c)),
   5: ['#3e6b3a', '#47743f', '#3a6236'].map((c) => new THREE.Color(c)),
   6: ['#8a9a6a', '#97a678', '#7f8f63'].map((c) => new THREE.Color(c)),
+  7: ['#4f8a3a', '#5a9440', '#467f34'].map((c) => new THREE.Color(c)),
 };
 /**
  * The wild trees' species by region (world/regions.ts): a Nordic forest of spruce and pine with birch; the Mediterranean's umbrella
@@ -266,6 +272,7 @@ export function speciesOf(region: RegionKey | undefined, n: number, h: number): 
   if (region === 'centralEurope') return n > 0.6 ? 1 : h < 0.5 ? 2 : 0; // (mixed broadleaf, spruce stands)
   if (region === 'britishIsles') return n > 0.75 ? 1 : h < 0.2 ? 2 : 0; // (oak and ash; a few plantations of conifers)
   if (region === 'japanKorea') return n > 0.5 ? 1 : h < 0.15 ? 5 : 0; // (cedar and cypress forest, pines, broadleaf: see CHERRY)
+  if (region === 'sunBelt') return n > 0.6 ? 1 : h < 0.2 ? 7 : 0; // (live oaks, southern pines, palms)
   return n > 0.55 ? 1 : h < 0.35 ? 2 : 0;
 }
 /** How a climate's woods differ from today's green (temperate), channel by channel: what the crowns are tinted by. */

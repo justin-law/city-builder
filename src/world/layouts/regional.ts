@@ -1,5 +1,6 @@
 import type { Block, Building } from '../buildings';
-import { FENCE, localSpace, underground } from '../layoutParts';
+import { COPING, FENCE, FRONT_DOORS, GARAGE_DOOR, localSpace, POOL, underground } from '../layoutParts';
+import { worldRegion } from '../regions';
 
 // ---- the pilot regions' buildings (world/regions.ts STYLES): Nordic and the Mediterranean
 
@@ -95,6 +96,11 @@ export const BRITISH_ROOFS = ['#4f555d', '#5a6068', '#8a4a3a'];
 export const JAPAN_WALLS = ['#eeeae2', '#e3ddd0', '#d9d6cf', '#cfc6b6', '#e9e2d3', '#c8c2b8'];
 export const JAPAN_ROOFS = ['#4a5361', '#3f4752', '#56606e', '#3a3f45'];
 const TIMBER = '#4a3326';
+/** The Sun Belt's stucco (sand, cream, adobe pink, a Florida pastel or two), its clay tiles, Pueblo revival's earth colours, a block wall's tan. */
+export const SUN_STUCCO = ['#efe3c8', '#e8d2ae', '#f2e8d5', '#e3c79f', '#d9b48a', '#ece0cf', '#e9d3c8', '#dfe6da'];
+export const SUN_TILES = ['#b5553c', '#a6492f', '#c06a45', '#8f5a3e', '#9a6a4e'];
+export const ADOBE = ['#c98e62', '#b97a52', '#d2a07a', '#a86d4a', '#c4875c'];
+const BLOCK_WALL = '#c9bca6';
 
 /** How each flavour of city block is built: its walls, base, roof, shutters, and how many floors. */
 type Flavour = 'nordic' | 'med' | 'haussmann' | 'german' | 'british';
@@ -159,6 +165,9 @@ const MAKEOVERS: Record<string, Makeover> = {
   japanRow: { walls: JAPAN_WALLS, roofs: JAPAN_ROOFS, roof: 'gable', rise: 1.6, tiles: true },
   japanWalkup: { walls: JAPAN_WALLS, roofs: JAPAN_ROOFS },
   japanFront: { walls: JAPAN_WALLS, roofs: JAPAN_ROOFS },
+  sunRow: { walls: SUN_STUCCO, roofs: SUN_TILES, roof: 'hip', rise: 1.5, tiles: true },
+  sunWalkup: { walls: SUN_STUCCO, roofs: SUN_TILES, roof: 'hip', rise: 1.6, tiles: true, onlyTall: true },
+  sunFront: { walls: SUN_STUCCO, roofs: SUN_TILES, roof: 'hip', rise: 1.2, tiles: true, onlyTall: true },
 };
 
 /**
@@ -304,4 +313,85 @@ export function apartmentSlab(b: Building, rnd: () => number): void {
   for (let u = -b.w / 2 + 4; u < b.w / 2 - 3; u += 3.2) b.spaces.push(localSpace(b, u, b.d - 4, 1));
   b.paved.push({ u: 0, v: b.d - 4, w: b.w - 4, d: 7, noApron: true });
   underground(b, Math.round(b.households * 0.3), 0, b.d - 2);
+}
+
+// ---- the US Sun Belt
+
+/** Is a Sun Belt map in the desert Southwest (its yards gravel more often than lawn)? Any whose state isn't known: a forced region. */
+const DESERT = new Set(['US-AZ', 'US-NM', 'US-NV']);
+const desert = (): boolean => { const d = worldRegion().division; return !d || DESERT.has(d); };
+const GRAVEL = '#c9ae86', CONCRETE = '#d3ccbd';
+
+/** A pool in a back yard or a court, its coping round it, w x d at (u, v). */
+function pool(b: Building, u: number, v: number, w: number, d: number): void {
+  b.blocks.push({ u, v, w: w + 1.2, d: d + 1.2, h: 0.06, color: COPING, plain: true });
+  b.blocks.push({ u, v, w, d, h: 0.08, color: POOL, plain: true });
+}
+
+/**
+ * A Sun Belt ranch house: one long storey of stucco under a low hip of clay tiles, a garage wing forward of it, a concrete drive; in
+ * the desert a front yard of gravel, else lawn. The back yard walled in block, a pool more often than not; palms.
+ */
+export function ranchHouse(b: Building, rnd: () => number): void {
+  const wall = pick(rnd, SUN_STUCCO), roof = pick(rnd, SUN_TILES), gs = rnd() < 0.5 ? -1 : 1, gravel = rnd() < (desert() ? 0.75 : 0.15);
+  const W = b.w - 3.5, narrow = b.w < 15, gw = narrow ? 3.6 : 6.4, gd = 7, setback = 6 + rnd() * 2, md = 11 + rnd() * 2;
+  const mw = W - gw + 1.2, hu = -gs * (W / 2 - mw / 2), gu = gs * (W / 2 - gw / 2);
+  b.blocks.push({ u: 0, v: 0, w: 0, d: 0, h: 0.01, color: roof });
+  b.blocks.push({ u: hu, v: setback + 2 + md / 2, w: mw, d: md, h: 3.4, color: wall, roof: 'hip', rise: 1.5, roofColor: roof, tiles: true });
+  b.blocks.push({ u: gu, v: setback + gd / 2, w: gw, d: gd, h: 3, color: wall, roof: 'hip', rise: 1.1, roofColor: roof, plain: true });
+  b.blocks.push({ u: gu, v: setback - 0.06, w: gw - 1.2, d: 0.12, h: 2.2, color: GARAGE_DOOR, plain: true });
+  b.blocks.push({ u: hu + gs * mw * 0.15, v: setback + 2 - 0.06, w: 1.1, d: 0.12, h: 2.1, color: pick(rnd, FRONT_DOORS), plain: true });
+  b.paved.push({ u: gu, v: setback / 2, w: gw - 0.8, d: setback, color: CONCRETE });
+  b.spaces.push(localSpace(b, gu - (narrow ? 0 : 1.3), setback / 2, 1));
+  if (!narrow) b.spaces.push(localSpace(b, gu + 1.3, setback / 2, 1));
+  if (gravel) b.paved.push({ u: hu - gs * 0.6, v: (setback + 2) / 2, w: mw - 1.2, d: setback + 1.6, color: GRAVEL, noApron: true });
+  const back = setback + 2 + md, yard = b.d - back - 0.3;
+  backGarden(b, back, BLOCK_WALL);
+  if (yard > 9 && rnd() < 0.55) pool(b, (rnd() - 0.5) * (b.w - 12), back + yard * 0.5, 4.2, 7.6);
+  b.trees = [{ u: -gs * (b.w / 2 - 2.4), v: 2, s: 0.9 + rnd() * 0.3, palm: true }];
+  if (yard > 6) b.trees.push(rnd() < 0.5 ? { u: gs * (b.w / 2 - 2.5), v: b.d - 3, s: 1, palm: true } : { u: gs * (b.w / 2 - 3), v: b.d - 3.5, s: 0.85 });
+}
+
+/**
+ * A Pueblo-revival house, as in Arizona and New Mexico: flat-roofed adobe in earth colours, a smaller storey stepped up on it now and
+ * then, the ends of its roof beams (vigas) out through the front wall, a walled court to the street, a ramada for the car, gravel.
+ */
+export function puebloHouse(b: Building, rnd: () => number): void {
+  const wall = pick(rnd, ADOBE), side = rnd() < 0.5 ? -1 : 1, w = Math.min(10.5, b.w - 5.5), d = 10 + rnd() * 2, setback = 5 + rnd() * 2, hu = -side * 1.3;
+  b.blocks.push({ u: hu, v: setback + d / 2, w, d, h: 3.4, color: wall, roof: 'flat' });
+  if (rnd() < 0.55) b.blocks.push({ u: hu - side * w * 0.2, v: setback + d * 0.6, w: w * 0.5, d: d * 0.6, h: 2.8, y0: 3.4, color: wall, roof: 'flat' });
+  for (let u = hu - w / 2 + 1.2; u < hu + w / 2 - 0.8; u += (w - 2) / 2.6) b.blocks.push({ u, v: setback - 0.3, w: 0.24, d: 0.6, h: 0.24, y0: 2.7, color: '#5a3d28', plain: true, detail: true }); // the vigas
+  const du = side * (b.w / 2 - 1.8);
+  for (const s of [-1, 1]) {
+    const a = s < 0 ? -b.w / 2 + 0.2 : du + 1.7, c = s < 0 ? du - 1.7 : b.w / 2 - 0.2;
+    if (c - a > 0.5) b.blocks.push({ u: (a + c) / 2, v: 0.25, w: c - a, d: 0.35, h: 1.3, color: wall, plain: true });
+  }
+  b.paved.push({ u: -side * 1, v: setback / 2 + 0.3, w: b.w - 5, d: setback - 0.6, color: GRAVEL, noApron: true });
+  b.paved.push({ u: du, v: (setback + d) / 2, w: 3, d: setback + d, color: GRAVEL });
+  b.spaces.push(localSpace(b, du, setback + 2, 1));
+  b.blocks.push({ u: du, v: setback + d - 3, w: 3.4, d: 5, h: 0.22, y0: 2.5, color: '#6b4a32', plain: true }); // the ramada's roof
+  backGarden(b, setback + d, wall);
+  b.trees = [{ u: side * (b.w / 2 - 3), v: Math.min(b.d - 3, setback + d + 5), s: 0.6 }];
+}
+
+/** Garden apartments in the Sun Belt (after apartmentLayout's): stucco and tiles, a pool in the court and palms round it. */
+export function gardenCourt(b: Building, rnd: () => number, form: number): void {
+  const wall = pick(rnd, SUN_STUCCO), roof = pick(rnd, SUN_TILES);
+  for (const k of b.blocks) if (!k.plain && (k.roof === 'hip' || k.roof === 'gable')) Object.assign(k, { color: wall, roofColor: roof, tiles: true, rise: 1.6 });
+  const [u, v, w, d] = form === 1 ? [0, 12, 4.4, 8] : form === 2 ? [-7, 7.5, 8, 4.4] : [0, 8.5, 8, 4.4];
+  pool(b, u, v, w, d);
+  b.trees = form === 1 ? [{ u: 0, v: 5, s: 1, palm: true }, { u: 0, v: 18.5, s: 0.9, palm: true }]
+    : [{ u: u - w / 2 - 2.5, v, s: 1, palm: true }, { u: u + w / 2 + 2.5, v: v + 1, s: 0.9, palm: true }];
+}
+
+/** A strip mall in the Sun Belt (after stripLayout): its shops' walls stucco, a tiled pent roof along the front of each, palms down the lot's sides. */
+export function sunStrip(b: Building, rnd: () => number): void {
+  const roof = pick(rnd, SUN_TILES), wall = pick(rnd, SUN_STUCCO);
+  for (const k of b.blocks.filter((x) => !x.plain && (x.y0 ?? 0) === 0 && x.h >= 3 && x.roof === 'flat')) {
+    k.color = rnd() < 0.7 ? wall : pick(rnd, SUN_STUCCO);
+    b.blocks.push({ u: k.u, v: k.v - k.d / 2 + 0.9, w: k.w + 0.2, d: 2, h: 1, y0: k.h - 1.6, color: k.color, roof: 'hip', rise: 0.8, roofColor: roof, plain: true });
+  }
+  const hw = b.w / 2;
+  b.trees = [];
+  for (const s of [-1, 1]) for (let v = 6; v < b.d - 4; v += 16) b.trees.push({ u: s * (hw - 1.4), v, s: 1.1, palm: true });
 }

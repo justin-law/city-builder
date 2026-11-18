@@ -200,7 +200,20 @@ export const STYLES: StyleDef[] = [
   { id: 37, kind: 'apartments', key: 'apartmentSlab', regions: { japanKorea: 1 }, fits: (b) => (b.size ?? 'medium') === 'medium' },
   { id: 38, kind: 'storefront', key: 'britishFront', regions: { britishIsles: 1 } },
   { id: 39, kind: 'storefront', key: 'japanFront', regions: { japanKorea: 1 } },
+  // Step 4: the US Sun Belt (stucco and clay tiles; Pueblo revival in the Southwest), and a strip mall's own styles.
+  { id: 40, kind: 'house', key: 'ranch', regions: { sunBelt: 1 } },
+  { id: 41, kind: 'house', key: 'pueblo', regions: { sunBelt: 0.6 }, fits: () => southwest() },
+  { id: 42, kind: 'rowhouse', key: 'sunRow', regions: { sunBelt: 1 } },
+  { id: 43, kind: 'walkup', key: 'sunWalkup', regions: { sunBelt: 1 } },
+  { id: 44, kind: 'apartments', key: 'gardenCourt', regions: { sunBelt: 1 }, fits: (b) => (b.size ?? 'medium') === 'medium' },
+  { id: 45, kind: 'storefront', key: 'sunFront', regions: { sunBelt: 1 } },
+  { id: 46, kind: 'strip', key: 'stripMall', regions: { '*': 1 } },
+  { id: 47, kind: 'strip', key: 'sunStrip', regions: { sunBelt: 1 } },
 ];
+
+/** The Southwest, where houses are Pueblo revival as often as not (any Sun Belt map whose state isn't known: a forced region). */
+const SOUTHWEST = new Set(['US-AZ', 'US-NM']);
+export const southwest = (): boolean => { const d = worldRegion().division; return !d || SOUTHWEST.has(d); };
 
 /**
  * A region's climate as it most often is (world/climate.ts's square of dryness and warmth): for the grass, the yards and the trees where

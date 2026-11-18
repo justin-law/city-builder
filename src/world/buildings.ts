@@ -17,7 +17,7 @@ import { factoryLayout, landfillLayout, officeLayout, powerLayout, warehouseLayo
 import { applyCapacity, averageOf, capacityMeasure, floorArea, sizedLot, sizeOf, TOWER_CAP, type SizeId, type Standard } from './sizes';
 import { clipToWedge, FLATIRON_KINDS, flatironLayout, type Taper, type Wedge } from './wedge';
 import { pickStyle, styleKey } from './regions';
-import { apartmentSlab, britishSemi, britishTerrace, europeanBlock, germanHouse, japanHouse, medHouse, nordicHouse, regionalize, westernHouse, whiteCube } from './layouts/regional';
+import { apartmentSlab, britishSemi, britishTerrace, europeanBlock, germanHouse, japanHouse, medHouse, nordicHouse, gardenCourt, puebloHouse, ranchHouse, regionalize, sunStrip, westernHouse, whiteCube } from './layouts/regional';
 export { bayLength, landfillDocks } from './layouts/civic';
 export { terminalDocks } from './layouts/outskirts';
 
@@ -191,7 +191,7 @@ export interface Building {
   queue?: Space[];
   blocks: Block[];
   /** Yard trees in local coordinates (s = scale). */
-  trees?: { u: number; v: number; s: number }[];
+  trees?: { u: number; v: number; s: number; palm?: true }[];
   /** Paved areas (parking, driveways) in local coordinates. */
   /** Areas (lot coordinates) to keep free of trees and planters, e.g. garage entrances. */
   clear?: { u: number; v: number; w: number; d: number }[];
@@ -642,6 +642,8 @@ function apartmentLayout(b: Building, rnd: () => number): void {
   const want = forced !== 'filler' ? forced : null;
   forced = null;
   let floors = 5 + ((rnd() * 7) | 0);
+  const garden = regional === 'gardenCourt' && !want; // (the Sun Belt's: garden apartments of three or four storeys, a pool in the court)
+  if (garden) floors = 3 + (floors & 1);
   // (asked for a low kind or a tall one: build it at a height that kind was built at)
   if (want) floors = [0, 2, 8].includes(want.style) ? Math.min(floors, 7) : [3, 4, 7].includes(want.style) ? Math.max(floors, 8) : floors;
   const h = floors * 3.2;
@@ -650,7 +652,7 @@ function apartmentLayout(b: Building, rnd: () => number): void {
   const pick = <T,>(a: T[]) => a[(rnd() * a.length) | 0];
   const add = (k: Building['blocks'][number]) => b.blocks.push(k);
   const drawn = [floors <= 7 ? pick([0, 0, 2, 5, 6, 8, 8, 1]) : pick([1, 3, 3, 4, 4, 5, 6, 7, 7]), (rnd() * 3) | 0]; // most styles come in two or three forms
-  const style = want ? want.style : drawn[0], form = want ? want.form : drawn[1];
+  const style = want ? want.style : garden ? 2 : drawn[0], form = want ? want.form : drawn[1];
   b.form = [style, form];
   switch (style) {
     case 0: { // tenement row
@@ -806,6 +808,7 @@ function apartmentLayout(b: Building, rnd: () => number): void {
       add({ u: 0, v: 13, w: 41, d: 15, h: 1.2, y0: h, color: trim, plain: true }); // parapet
     }
   }
+  if (garden) gardenCourt(b, rnd, form);
   stallRows(b, -21, 4, 22, 44);
   // Six flats a storey (the other sizes are measured against this one: see applyCapacity). Homes are built to
   // the height their floors give, whatever the size of the city: as tall as it looks, as many homes as it shows.
@@ -937,6 +940,8 @@ function houseLayout(b: Building, rnd: () => number): void {
   if (regional === 'germanHouse') { germanHouse(b, rnd); return; }
   if (regional === 'britishSemi') { britishSemi(b, rnd); return; }
   if (regional === 'japanHouse') { japanHouse(b, rnd); return; }
+  if (regional === 'ranch') { ranchHouse(b, rnd); return; }
+  if (regional === 'pueblo') { puebloHouse(b, rnd); return; }
   if (sizeOf(b) !== 'medium') { sizedHouse(b, rnd, sizeOf(b) === 'large'); return; }
   const wall = rnd() < 0.6 ? REAL_WALLS[(rnd() * REAL_WALLS.length) | 0] : HOUSE_COLORS[(rnd() * HOUSE_COLORS.length) | 0];
   const roof = rnd() < 0.65 ? REAL_ROOFS[(rnd() * REAL_ROOFS.length) | 0] : ROOF_COLORS[(rnd() * ROOF_COLORS.length) | 0];
@@ -1819,7 +1824,7 @@ export const KINDS: Record<BuildingKind, KindInfo> = {
   },
   strip: {
     name: 'Strip Mall', w: 120, d: 70, jobs: 60, households: 0, cost: 20000,
-    layout: stripLayout,
+    layout: (b, rnd) => { stripLayout(b, rnd); if (styleKey(b) === 'sunStrip') sunStrip(b, rnd); },
   },
   burger: {
     name: 'Fast Food', w: 44, d: 46, jobs: 14, households: 0, cost: 9000,

@@ -190,10 +190,18 @@ The regions with styles of their own so far (`src/world/layouts/regional.ts`; th
 | Apartments | a red-brick mansion block on a stone base under a slate hip | a slab of ten to fifteen floors, a balcony along every floor, a lift tower |
 | Wild trees | oak and ash, a few conifer plantations | cedar and cypress forest, pines, broadleaves with cherry blossom now and then |
 
+| | US Sun Belt |
+|---|---|
+| Houses | ranch houses: one storey of stucco under a low hip of clay tiles, a garage wing, a block-walled back yard with a pool more often than not, palms; gravel front yards in the desert (AZ, NM, NV). In Arizona and New Mexico, Pueblo revival as often: flat-roofed adobe, a storey stepped up now and then, vigas, a walled court, a ramada |
+| Terraces, walk-ups, shopfronts | stucco under low tiled hips |
+| Apartments | garden apartments of three or four storeys round a pool, stucco and tiles, palms |
+| Strip malls | stucco, a tiled pent roof along the front of each shop, palms down the lot's sides (elsewhere strip malls are as they were, style `stripMall`) |
+| Wild trees | live oaks, southern pines, palms |
+
 Roof parts: `Block.roof = 'mansard'` (the same ten triangles near and far), `Block.ridge = 'v'` (a gable end to the street) and
 `Block.stepped` (stepped, up close only), `Block.timber` (half-timbering, up close only), `Block.tiles` (four courses up each long slope, up close
 only), `Block.shutters` (a panel behind each window on the street face, up close only). A regional building is within a fifth of its
-kind's triangles. The wild trees' crowns are tinted by the climate (`treeColour`), boreal darker and dry olive-drab.
+kind's triangles. Palms: wild tree kind 7, and `trees[].palm` on a lot (five fronds, drawn from above and below). The wild trees' crowns are tinted by the climate (`treeColour`), boreal darker and dry olive-drab.
 
 ## Time of day
 

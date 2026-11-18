@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { chunkOf, mix, type ChunkPart } from './chunks';
-import { crown } from './foliage';
+import { crown, palmHead } from './foliage';
 import { glowing, toonMaterial } from './toon';
 import { theme, themed } from './themes';
 import { bayLength, localPoint, type Block, type Building } from '../world/buildings';
@@ -175,6 +175,7 @@ function buildOne(original: Building): Chunk {
     // Yard trees: a few triangles each, baked into the lot's mesh.
     for (const t of b.trees ?? []) {
       const p = localPoint(b, t.u, t.v);
+      if (t.palm) { m.box(p.x, p.y, 0.34 * t.s, 0.34 * t.s, 0, 6 * t.s, b.ux, b.uy, '#8a7356'); palmHead(m, p.x, p.y, 6 * t.s, 2.9 * t.s, '#4f8a3a'); continue; }
       m.box(p.x, p.y, 0.45 * t.s, 0.45 * t.s, 0, 2.2 * t.s, b.ux, b.uy, '#6b4a2e');
       crown(m, p.x, p.y, 2.2 * t.s + 1.6 * t.s, 2.3 * t.s, YARD_GREENS[Math.abs(Math.round(t.u * 7 + t.v * 13)) % YARD_GREENS.length]);
     }

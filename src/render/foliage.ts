@@ -20,6 +20,27 @@ export function crown(m: TriSink, x: number, y2d: number, y: number, r: number, 
 
 const rand = (seed: number) => { let s = (seed * 2654435761) >>> 0; return () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296); };
 
+/** A palm's head baked into a lot mesh: fronds r long from the top of its trunk, y high over the 2D point (x, y2d). */
+export function palmHead(m: TriSink, x: number, y2d: number, y: number, r: number, color: string): void {
+  const c = colours.get(color) ?? colours.set(color, new THREE.Color(color)).get(color)!;
+  fronds(x, y, -y2d, r, 5, Math.round(x * 31 + y2d * 17), (p, q, s, shade) => m.tri(p, q, s, [c.r * shade, c.g * shade, c.b * shade]));
+}
+
+/**
+ * A palm's head of fronds: n arched leaves out from the top of its trunk at (x, y, z), r long, drooping at their tips. Each is drawn
+ * from above and from below (two triangles a side), so one seen from under it isn't missing: four triangles a frond.
+ */
+export function fronds(x: number, y: number, z: number, r: number, n: number, seed: number, emit: Emit): void {
+  const rnd = rand(seed);
+  for (let i = 0; i < n; i++) {
+    const a = ((i + rnd() * 0.4) / n) * Math.PI * 2, c = Math.cos(a), s = Math.sin(a), w = r * 0.17;
+    const base = [x, y, z], tip = [x + c * r, y - r * 0.45, z + s * r], mid = [x + c * r * 0.5, y + r * 0.12, z + s * r * 0.5];
+    const l = [mid[0] - s * w, mid[1], mid[2] + c * w], rr = [mid[0] + s * w, mid[1], mid[2] - c * w];
+    emit(base, l, tip, 1); emit(base, tip, rr, 1);
+    emit(base, tip, l, 0.7); emit(base, rr, tip, 0.7);
+  }
+}
+
 /** Called with one triangle (three.js coordinates) and a brightness for its face. */
 export type Emit = (a: number[], b: number[], c: number[], shade: number) => void;
 
