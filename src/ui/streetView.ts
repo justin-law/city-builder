@@ -4,6 +4,7 @@ import type { View } from '../render/view';
 import type { World } from '../world/world';
 import { alongRoad, dropAt, spotPose, towardsB, turnBetween, walk, type RoadSpot } from '../input/streetWalk';
 import { StreetMap } from './streetMap';
+import { wheelZoomFactor } from '../input/wheelZoom';
 
 /**
  * Street View: drop the little person (the Pegman button) onto a road and see the city from the street, as a person
@@ -129,7 +130,7 @@ export class StreetView {
       e.stopImmediatePropagation();
       e.preventDefault();
       // The wheel zooms the eye in and out (a narrower or wider view).
-      d.view.streetFov = Math.max(25, Math.min(85, d.view.streetFov * (e.deltaY > 0 ? 1.1 : 1 / 1.1)));
+      d.view.streetFov = Math.max(25, Math.min(85, d.view.streetFov * wheelZoomFactor(e, 1.1, window.innerHeight)));
       d.view.updateCamera();
       d.view.invalidate();
     }, { capture: true, passive: false });

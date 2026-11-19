@@ -49,6 +49,7 @@ import { FingerGate, GRACE_MS } from './fingerZone';
 import { UndergroundView } from '../render/underground';
 import { pickUpLevel, roadLevelAt, stepLevel, undergroundViewOn } from './roadHeight';
 import { cutSpans, roadLength, tunnelRun, tunnelSpans, whole, type TunnelSpan } from '../net/tunnelCut';
+import { WheelSteps, wheelZoomFactor } from './wheelZoom';
 import { inWay, junctionName, planRamps, previewRamps, type AlongResult, type Junction, type JunctionPlan, type JunctionStyle, type RampChoice } from '../online/junctions';
 
 /** The longest road an online server builds in one go (online/commands.ts takes under 3 km): longer ones are sent in pieces. */
@@ -275,8 +276,9 @@ export class Tools {
     // The wheel zooms; with Alt held it tilts the camera (down lowers it towards street level).
     el.addEventListener('wheel', (e) => {
       e.preventDefault();
-      if (e.altKey) this.tiltView(e.deltaY > 0 ? -1 : 1);
-      else { view.zoomAt(e.deltaY > 0 ? 1.15 : 1 / 1.15, e.clientX, e.clientY); this.refresh(); }
+      // (a trackpad's stream of small events adds up to a notch rather than each being one: see wheelZoom.ts)
+      if (e.altKey) { const n = this.tiltSteps.take(e); if (n) this.tiltView(n > 0 ? -1 : 1); }
+      else { view.zoomAt(wheelZoomFactor(e, 1.15, window.innerHeight), e.clientX, e.clientY); this.refresh(); }
     }, { passive: false });
     el.addEventListener('contextmenu', (e) => e.preventDefault());
     window.addEventListener('keydown', this.onKey);
@@ -876,6 +878,7 @@ export class Tools {
   /** Fingers on the map (touchscreens): one moves or acts, two move and zoom. */
   private touches = new Map<number, { x: number; y: number }>();
   private pinch: { d: number; cx: number; cy: number; a: number } | null = null;
+  private readonly tiltSteps = new WheelSteps();
   /**
    * The shared world's map-app camera: two fingers twist the view round freely and, dragged up or down
    * together, tilt it; a right-drag (or Ctrl and drag) turns and tilts it with a mouse. Elsewhere twisting turns

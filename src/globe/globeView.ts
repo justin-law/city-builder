@@ -14,6 +14,7 @@ import { GlobeTiles } from './globeTiles';
 import { biggestFirst, globeLabelBudget, labelScale, labelStep, labelWidth, pickLabels } from '../world/settlements';
 import { drawnUnder, flatFrame, flatness, grabbed, onGlobe, screenToGround, screenUp, altForHalfHeight, DOT_PX, fitAlt, carriedHeading, flyMs, flyPose, fromSphere, keptOffPole, nearestTurn, turnBetween, turnedAbout, onNearSide, pickTarget, radPerPixel, toSphere, type FlatFrame, type Pose, type Target, type Vec3 } from './globeMath';
 import { FLAT_GLSL, FLAT_UNIFORMS, setFlat } from './globeFlat';
+import { wheelZoomFactor } from '../input/wheelZoom';
 
 export const FOV = 40;
 /** The lowest the player can take the camera, in Earth radii (the picture is too soft below this). */
@@ -47,6 +48,9 @@ const EARTH_FRAG = /* glsl */ `
     c *= 1.06 - 0.3 * rim3;
     gl_FragColor = vec4(mix(c, vec3(0.45, 0.68, 0.98), rim3 * 0.55), 1.0);
   }`;
+/** The globe's step for one mouse-wheel notch (100 px): what it always was, exp(100 × 0.0012). */
+const GLOBE_NOTCH = Math.exp(0.12);
+
 const GLOW_VERT = /* glsl */ `
   varying float vFace;
   void main() {
@@ -502,7 +506,7 @@ export class GlobeView {
   private onCancel = (e: PointerEvent) => { this.pointers.delete(e.pointerId); this.press = null; this.pinch = 0; };
   private onWheel = (e: WheelEvent) => {
     e.preventDefault();
-    if (!this.locked) this.zoom(Math.exp(e.deltaY * (e.deltaMode === 1 ? 0.04 : 0.0012)), e.clientX, e.clientY);
+    if (!this.locked) this.zoom(wheelZoomFactor(e, GLOBE_NOTCH, this.h), e.clientX, e.clientY);
   };
   private zoom(factor: number, sx = this.w / 2, sy = this.h / 2): void {
     // In towards where the pointer is: the ground under it stays under it. (Past the edge of the disc there is none: straight in.)
