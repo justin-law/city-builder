@@ -19,6 +19,20 @@ const NO_JOB = -2;
 const JOB_REACH = 12000;
 /** gateOpen results */
 const OPEN = 0, BUSY = 1, FULL = 2, HELD = 3;
+/**
+ * What a lane of a highway or ramp that leads on to the edge after next is worth over one that only reaches the next edge (see
+ * onward). It outweighs any count of cars in it: a car bound for an exit keeps to the lane that takes it there however long the
+ * queue in it, rather than ride alongside in the lane beside and stop at its end to cut in (which held up the cars going straight
+ * on in that lane). On roads with driveways it is only worth a little more than an emptier lane (STREET_ONWARD): there the cars
+ * spread over both lanes up to a junction and sort themselves out after it, as they always have.
+ */
+const ONWARD = 100, STREET_ONWARD = 2;
+/** How far back from a lane's start a lane change near it looks for cars on their way into the lane (see behindAt). */
+const LOOK_BACK = 120;
+/** How near the end of a highway lane (metres, plus 1.5 s at its speed) a car that could not move over for its exit gives up and goes on. */
+const MISS_AT = 20;
+/** The hardest braking (m/s²) a lane change toward the route's lane may ask of the car changing, or of the car it pulls in front of. */
+const LANE_BRAKE = 4;
 
 interface Leg {
   /** Earliest departure (absolute game seconds); 0 = as soon as the previous dwell ends. */
@@ -212,6 +226,9 @@ export class TrafficSim {
   private rank = new Int32Array(0);
   /** Cars that joined a lane during this step (not yet in the sorted lists). */
   private fresh: number[] = [];
+  /** For each lane piece, the junction connections into it (see behindAt); made for the graph `intoOf`. */
+  private into: number[][] = [];
+  private intoOf: LaneGraph | null = null;
   /** Per connection: soonest arrival (s) of a car that intends to use it, this step and last step. */
   private reqNow = new Float32Array(0);
   private reqPrev = new Float32Array(0);
@@ -1666,25 +1683,38 @@ export class TrafficSim {
     const ri = this.ri[i];
     const g = this.g, e = route[ri];
     if (ri === route.length - 1) { this.want[i] = this.destLane[i]; return; }
-    const next = route[ri + 1], next2 = ri + 2 < route.length ? route[ri + 2] : -1;
-    const lastNext = ri + 1 === route.length - 1;
     let bestLane = -1, bestScore = -Infinity;
     for (const l of g.edges[e].lanes) {
-      let score = -Infinity;
-      for (const c of g.pieces[l].out) {
-        const tgt = g.pieces[g.pieces[c].to];
-        if (tgt.edge !== next) continue;
-        let sc = 1;
-        if (lastNext) sc += tgt.id === this.destLane[i] ? 2 : 0;
-        else if (next2 >= 0 && g.pieces[tgt.id].out.some((c2) => g.pieces[g.pieces[c2].to].edge === next2)) sc += 2;
-        score = Math.max(score, sc);
-      }
+      let score = this.onward(i, l);
       if (score === -Infinity) continue;
       score -= this.occ[l] * 0.15; // spread across equivalent lanes
       if (l === this.piece[i]) score += 0.3;
       if (score > bestScore) { bestScore = score; bestLane = l; }
     }
     this.want[i] = bestLane >= 0 ? bestLane : this.piece[i];
+  }
+
+  /**
+   * How well lane `l` of the car's edge serves its route: -Infinity if it has no way on to the next edge, else 1, and more for a
+   * way on into a lane of the next edge that goes on to the edge after (ONWARD on a highway: the lane for the exit ahead) or, where the next
+   * edge is the last, into the lane the car stops in (a little: it can change lanes on that edge as it goes along).
+   */
+  private onward(i: number, l: number): number {
+    const route = this.route[i]!, ri = this.ri[i], g = this.g;
+    if (ri >= route.length - 1) return l === this.destLane[i] ? 3 : 1;
+    const next = route[ri + 1], next2 = ri + 2 < route.length ? route[ri + 2] : -1;
+    const lastNext = ri + 1 === route.length - 1;
+    const bonus = g.edges[g.pieces[l].edge].access ? STREET_ONWARD : ONWARD;
+    let score = -Infinity;
+    for (const c of g.pieces[l].out) {
+      const tgt = g.pieces[g.pieces[c].to];
+      if (tgt.edge !== next) continue;
+      let sc = 1;
+      if (lastNext) sc += tgt.id === this.destLane[i] ? 2 : 0;
+      else if (next2 >= 0 && tgt.out.some((c2) => g.pieces[g.pieces[c2].to].edge === next2)) sc += bonus;
+      if (sc > score) score = sc;
+    }
+    return score;
   }
 
   /** The connection from lane `l` toward the route's next edge, preferring good onward lanes. */
@@ -1699,7 +1729,7 @@ export class TrafficSim {
       if (tgt.edge !== next) continue;
       let sc = 0;
       if (lastNext) sc += tgt.id === this.destLane[i] ? 2 : 0;
-      else if (next2 >= 0 && tgt.out.some((c2) => g.pieces[g.pieces[c2].to].edge === next2)) sc += 2;
+      else if (next2 >= 0 && tgt.out.some((c2) => g.pieces[g.pieces[c2].to].edge === next2)) sc += g.edges[next].access ? STREET_ONWARD : ONWARD; // (on a highway, however full)
       sc -= this.occ[tgt.id] * 0.1;
       if (sc > bs) { bs = sc; best = c; }
     }
@@ -1966,10 +1996,14 @@ export class TrafficSim {
     if (r > 0) { const L = this.order[this.pStart[pid] + r - 1]; if (this.piece[L] === pid) aOld = this.idm(v, v0, this.s[L] - s - (this.vlen[L] + this.vlen[i]) / 2, v - this.v[L]); }
     if (aOld > 0.3) return -1; // already free to accelerate: no reason to move
     let best = -1, bestGain = 0.35;
+    const here = this.onward(i, pid);
     for (const nl of [lanes[k - 1], lanes[k + 1]]) {
       if (nl === undefined) continue;
       // Stay on lanes that still lead where we are going (or have time to come back).
       if (p.len - s < 250 && !P[nl].out.some((c) => P[P[c].to].edge === next)) continue;
+      // And never leave the lane for an exit ahead to get by the queue for it: the car would only have to cut back in further
+      // on, stopping in the lane beside to do it (and so holding up the cars there going straight on).
+      if (here >= ONWARD && this.onward(i, nl) < here) continue;
       const ns = (s * P[nl].len) / p.len;
       let lead = -1, ld = Infinity, fol = -1, fd = Infinity;
       const q0 = this.pStart[nl], listed = this.pStart[nl + 1] - q0, all = listed + this.fresh.length;
@@ -1980,6 +2014,7 @@ export class TrafficSim {
         if (d >= 0 && d < ld) { ld = d; lead = c; }
         if (d < 0 && -d < fd) { fd = -d; fol = c; }
       }
+      if (fol < 0) { const [c, d] = this.behindAt(nl, ns, LOOK_BACK); if (c >= 0) { fol = c; fd = d; } }
       const me = this.vlen[i], ll = lead >= 0 ? (this.vlen[lead] + me) / 2 : 0, fl = fol >= 0 ? (this.vlen[fol] + me) / 2 : 0;
       if ((lead >= 0 && ld < ll + 2) || (fol >= 0 && fd < fl + 2)) continue;
       const vNew0 = P[nl].speed * this.vf[i];
@@ -1998,15 +2033,68 @@ export class TrafficSim {
     return best;
   }
 
-  private gapAt(lane: number, s: number, behind: number, ahead: number): boolean {
+  /**
+   * Room in `lane` at `s`: no car from `behind` metres back to `ahead` metres on. Given the car `i` that is to move over (at
+   * speed v), the room must also be enough for it to slow behind the car ahead there, and for the car behind there to slow
+   * behind it, without braking harder than LANE_BRAKE: a car at highway speed doesn't drop in just short of a queue that is
+   * standing still, and a car crawling out of one doesn't pull out in front of the cars going by at highway speed.
+   */
+  private gapAt(lane: number, s: number, behind: number, ahead: number, i = -1, v = 0): boolean {
     const q0 = this.pStart[lane], listed = this.pStart[lane + 1] - q0, all = listed + this.fresh.length;
+    const P = this.g.pieces;
     for (let q = 0; q < all; q++) {
       const c = q < listed ? this.order[q0 + q] : this.fresh[q - listed];
-      if (this.piece[c] !== lane || this.state[c] !== DRIVING) continue;
+      if (c === i || this.piece[c] !== lane || this.state[c] !== DRIVING) continue;
       const d = this.s[c] - s;
       if (d > -behind && d < ahead) return false;
+      if (i < 0) continue;
+      const vc = this.v[c], room = Math.abs(d) - (this.vlen[c] + this.vlen[i]) / 2;
+      if (d >= 0 ? v > vc && this.idm(v, P[lane].speed * this.vf[i], room, v - vc) < -LANE_BRAKE : vc > v && (vc - v) ** 2 > 2 * LANE_BRAKE * (room - IDM.s0)) return false;
+    }
+    // Near the start of the lane, the car behind may not be on it yet.
+    if (i >= 0 && s < LOOK_BACK) {
+      const [c, d] = this.behindAt(lane, s, LOOK_BACK);
+      if (c >= 0) {
+        const vc = this.v[c], room = d - (this.vlen[c] + this.vlen[i]) / 2;
+        if (d < behind || (vc > v && (vc - v) ** 2 > 2 * LANE_BRAKE * (room - IDM.s0))) return false;
+      }
     }
     return true;
+  }
+
+  /**
+   * The nearest car coming up to `lane` from behind its start, `s` metres along it: on a junction connection into it, or
+   * at the end of a lane with its way on through one (within `reach` metres). [car, metres behind] or [-1, Infinity].
+   * A car moving over near the start of a lane must leave room for it too: pulling in just ahead of it, the car would
+   * have it stop dead at the junction (the lane full), and the cars behind it.
+   */
+  private behindAt(lane: number, s: number, reach: number): [number, number] {
+    const g = this.g, P = g.pieces;
+    if (this.intoOf !== g) {
+      this.into = P.map(() => []);
+      for (const p of P) if (p.kind === 1 && p.to >= 0) this.into[p.to].push(p.id);
+      this.intoOf = g;
+    }
+    let best = -1, bd = Infinity;
+    for (const k of this.into[lane]) {
+      // On the connection itself, then (if it is short enough) at the end of the lane it comes from, bound into it.
+      for (let pass = 0; pass < 2; pass++) {
+        const pc = pass ? P[k].from : k, base = pass ? s + P[k].len : s;
+        if (base >= reach) break;
+        const q0 = this.pStart[pc], listed = this.pStart[pc + 1] - q0, all = listed + this.fresh.length;
+        for (let q = 0; q < all; q++) {
+          const c = q < listed ? this.order[q0 + q] : this.fresh[q - listed];
+          if (this.piece[c] !== pc || this.state[c] !== DRIVING) continue;
+          const d = base + P[pc].len - this.s[c];
+          // (the list runs front first: past the first car near enough, or the first too far, only the cars new this step)
+          if (d >= reach) { if (q < listed) q = listed - 1; continue; }
+          if (pass && this.plan[c] !== k) continue; // (bound elsewhere)
+          if (d < bd) { bd = d; best = c; }
+          if (q < listed) q = listed - 1;
+        }
+      }
+    }
+    return bd < reach ? [best, bd] : [-1, Infinity];
   }
 
   private advanceLeg(i: number): void {
@@ -2065,7 +2153,7 @@ export class TrafficSim {
       if (cur >= 0 && tgt >= 0) {
         const nl = lanes[cur + Math.sign(tgt - cur)];
         const ns = (s * P[nl].len) / p.len;
-        if (this.gapAt(nl, ns, 6 + v * 0.8, 7)) {
+        if (this.gapAt(nl, ns, 6 + v * 0.8, 7, i, v)) {
           this.occ[pid]--; this.occ[nl]++;
           pid = nl; p = P[nl]; s = ns;
           this.piece[i] = nl;
@@ -2103,7 +2191,16 @@ export class TrafficSim {
       if (this.plan[i] < 0 || (this.plan[i] >= 0 && P[this.plan[i]].from !== pid)) this.plan[i] = this.chooseConn(i, pid);
       const conn = this.plan[i];
       const look = Math.max(25, (v * v) / (2 * Bk) + 10);
-      if (conn < 0) gateClosed = true;
+      // On a highway, a car in a lane with no way on along its route (it never got over into the lane for its exit: the queue
+      // in that lane stood still) keeps going while it still tries to move over, and near the end of the lane goes on in it and
+      // finds another way. Stopping there to wait for a gap held up everyone behind it going straight on.
+      if (conn < 0 && !g.edges[p.edge].access && p.out.length) {
+        if (toEnd >= MISS_AT + v * 1.5) gateClosed = false;
+        else {
+          if (this.rerouteBudget > 0) { this.rerouteBudget--; this.unstick(i); if (this.plan[i] >= 0) return; }
+          gateClosed = true;
+        }
+      } else if (conn < 0) gateClosed = true;
       else if (toEnd < look) {
         const gate = this.gateOpen(conn, toEnd, v);
         if (gate !== OPEN) gateClosed = true;
@@ -2210,8 +2307,15 @@ export class TrafficSim {
     const outs = P[pid].out.filter((c) => this.gateOpen(c, 0, 0) === OPEN);
     if (!outs.length) return;
     const c = outs[(this.rnd() * outs.length) | 0];
-    const nextEdge = P[P[c].to].edge;
-    const r = this.findRoute([{ lane: P[c].to, s: 0, penalty: 0 }], i >= this.nPeople ? this.busGoals(i) : this.goalsFor(this.dest[i]), i);
+    const lane = P[c].to, nextEdge = P[lane].edge, goals = i >= this.nPeople ? this.busGoals(i) : this.goalsFor(this.dest[i]);
+    let r = this.findRoute([{ lane, s: 0, penalty: 0 }], goals, i);
+    // On a highway, the way found must go on from the lane taken. Else a car that gave up waiting at the end of a full exit
+    // lane, and went on in the lane beside it, would still be bound for the same exit, and stop again at the end of that lane
+    // (one going straight on) to cut in. It goes on and finds another way instead.
+    if (r && r.route.length > 1 && !this.g.edges[nextEdge].access && !P[lane].out.some((c2) => P[P[c2].to].edge === r!.route[1])) {
+      const on = this.findRoute(P[lane].out.map((c2) => ({ lane: P[c2].to, s: 0, penalty: 0 })), goals, i);
+      if (on) r = { ...on, route: Int32Array.from([nextEdge, ...on.route]) };
+    }
     const route = this.route[i]!, ri = this.ri[i];
     const rest = r ? Array.from(r.route) : [nextEdge];
     this.route[i] = Int32Array.from([route[ri], ...rest]);
