@@ -103,7 +103,7 @@ body.globe-open #sw .sw-side { z-index: 104; }
 #sw .sw-controls .sw-lchip svg { width: 16px; height: 16px; }
 
 /* Layers, like a map app's: a tile with a picture for each view, in sections. A popover beside the controls on a desktop. */
-#sw .sw-layerpop { position: fixed; right: calc(var(--sw-r) + 56px); top: calc(68px + env(safe-area-inset-top)); z-index: 32; width: 352px; max-height: calc(100dvh - 100px); overflow: hidden auto; padding: 12px 14px 14px; background: var(--sw-card); border-radius: 12px; box-shadow: 0 6px 24px rgba(31, 39, 51, 0.25); }
+#sw .sw-layerpop { position: fixed; right: calc(var(--sw-r) + 56px); top: calc(68px + env(safe-area-inset-top)); z-index: 32; width: 372px; max-height: calc(100dvh - 100px); overflow: hidden auto; padding: 12px 14px 14px; background: var(--sw-card); border-radius: 12px; box-shadow: 0 6px 24px rgba(31, 39, 51, 0.25); }
 #sw .sw-lhead { display: flex; align-items: center; justify-content: space-between; margin: 0 0 8px; }
 #sw .sw-lhead h3 { margin: 0; font-size: 16px; font-weight: 600; }
 #sw .sw-layerpop .sw-x { width: 32px; height: 32px; border: 0; border-radius: 50%; background: none; box-shadow: none; color: var(--sw-muted); font-size: 22px; line-height: 1; }
@@ -113,13 +113,14 @@ body.globe-open #sw .sw-side { z-index: 104; }
 #sw .sw-lclear:hover { background: #d7e5fd; }
 #sw .sw-layerpop section + section { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--sw-edge); }
 #sw .sw-layerpop h4 { margin: 0 0 8px; font-size: 13px; font-weight: 600; color: var(--sw-muted); }
-#sw .sw-tiles { display: grid; grid-template-columns: repeat(5, 1fr); gap: 10px 2px; }
+#sw .sw-tiles { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px 2px; }
 #sw .sw-tile { display: flex; flex-direction: column; align-items: center; gap: 5px; min-width: 0; min-height: 0; padding: 0; border: 0; border-radius: 0; background: none; box-shadow: none; text-shadow: none; }
 #sw .sw-thumb { display: block; width: 46px; height: 46px; border-radius: 10px; overflow: hidden; box-shadow: 0 0 0 1px var(--sw-edge); transition: box-shadow 0.12s; }
 #sw .sw-thumb svg { display: block; width: 100%; height: 100%; }
 #sw .sw-tile:hover .sw-thumb { box-shadow: 0 0 0 2px #c3d3ee; }
 #sw .sw-tile.on .sw-thumb { box-shadow: 0 0 0 2px var(--sw-card), 0 0 0 4px var(--sw-blue); }
-#sw .sw-tile b { max-width: 100%; font-size: 12px; font-weight: 500; line-height: 1.2; text-align: center; white-space: nowrap; }
+/* (a long name wraps under its picture, inside its own column, rather than running into the next tile) */
+#sw .sw-tile b { max-width: 100%; font-size: 12px; font-weight: 500; line-height: 1.15; text-align: center; white-space: normal; overflow-wrap: break-word; hyphens: auto; }
 #sw .sw-tile.on b { color: var(--sw-blue); font-weight: 600; }
 
 /* Build: one button, bottom right; its tools in a sheet. */
@@ -408,7 +409,7 @@ body.shared #bottom > * { pointer-events: auto; }
   #sw.layers-open .sw-build, #sw.layers-open .sw-energy, #sw.layers-open .sw-toolbar, body.build-far #sw.card-open .sw-far { display: none; }
   #sw .sw-layerpop { left: 0; right: 0; top: auto; bottom: 0; width: auto; max-height: 70dvh; border-radius: 18px 18px 0 0; padding: 8px 18px calc(18px + env(safe-area-inset-bottom)); animation: sw-rise 0.18s ease-out; }
   #sw .sw-layerpop .sw-grab { display: block; }
-  #sw .sw-tiles { grid-template-columns: repeat(4, 1fr); }
+  #sw .sw-tiles { grid-template-columns: repeat(4, minmax(0, 1fr)); }
   #sw .sw-thumb { width: 56px; height: 56px; border-radius: 12px; }
   #sw .sw-tile b { font-size: 12.5px; }
   #sw .sw-toolbar { left: var(--sw-l); right: var(--sw-r); transform: none; max-width: none; bottom: calc(92px + env(safe-area-inset-bottom)); }
