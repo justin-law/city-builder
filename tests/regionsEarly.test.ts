@@ -95,10 +95,33 @@ describe('the first regions, filled out', () => {
     expect([...new Set(Array.from({ length: 200 }, (_, i) => speciesOf('centralEurope', (i % 10) / 10, ((i * 37) % 100) / 100)))].sort()).toEqual([0, 1, 2, 3]);
   });
 
+  it('the British Isles: semis in brick or pebbledash, bungalows, whitewashed cottages; coloured front doors, painted shop fascias', () => {
+    forceRegion('britishIsles');
+    const houses = of('house', 'britishSemi', 240), main = (b: Building) => standing(b)[0];
+    const cottages = houses.filter((b) => main(b).roof === 'gable'), bungalows = houses.filter((b) => main(b).roof === 'hip' && main(b).h === 3);
+    expect(cottages.length / houses.length).toBeGreaterThan(0.08); expect(bungalows.length / houses.length).toBeGreaterThan(0.15);
+    for (const b of cottages) expect(b.blocks.filter((k) => k.detail && k.h === 0.55)).toHaveLength(2); // (a stack on each gable end)
+    for (const b of houses) expect(b.blocks.some((k) => k.plain && k.h === 2.1 && k.d === 0.1)).toBe(true); // (the front door)
+    for (const b of of('rowhouse', 'britishRow')) expect(b.blocks.filter((k) => k.plain && k.h === 2.1 && k.d === 0.1)).toHaveLength(standing(b).length);
+    for (const b of of('storefront', 'britishFront')) expect(b.blocks.some((k) => k.plain && k.h === 0.6 && k.y0 === 3)).toBe(true);
+  });
+
+  it('Japan and Korea: siding houses, modern boxes, old houses of dark boards with a hedge and a pine; vending machines by the shops', () => {
+    forceRegion('japanKorea');
+    const houses = of('house', 'japanHouse', 240), main = (b: Building) => standing(b)[0];
+    const boxes = houses.filter((b) => main(b).roof === 'flat'), old = houses.filter((b) => main(b).rise === 2.6);
+    expect(boxes.length / houses.length).toBeGreaterThan(0.12); expect(old.length / houses.length).toBeGreaterThan(0.12);
+    for (const b of old) expect(b.trees?.[0].sp).toBe('conifer');
+    expect(share(of('storefront', 'japanFront', 200), (b) => b.blocks.some((k) => k.detail && k.h === 1.8))).toBeGreaterThan(0.5);
+    for (const b of of('rowhouse', 'japanRow')) expect(b.blocks.filter((k) => k.h === 0.15 && k.y0 === 2.4).length).toBe(standing(b).length);
+  });
+
   it('each costs about what its kind did: within a fifth up close', () => {
     withinAFifth('nordic', ['nordicHouse', 'nordicRow', 'nordicWalkup', 'nordicBlock', 'nordicFront']);
     withinAFifth('mediterranean', ['medHouse', 'whiteCube', 'medRow', 'medWalkup', 'medBlock', 'medFront']);
     withinAFifth('westernEurope', ['westernHouse', 'westernRow', 'westernWalkup', 'haussmann', 'westernFront']);
     withinAFifth('centralEurope', ['germanHouse', 'dutchRow', 'germanWalkup', 'germanBlock', 'dutchFront']);
+    withinAFifth('britishIsles', ['britishSemi', 'britishRow', 'britishWalkup', 'mansionBlock', 'britishFront']);
+    withinAFifth('japanKorea', ['japanHouse', 'japanRow', 'japanWalkup', 'apartmentSlab', 'japanFront']);
   });
 });

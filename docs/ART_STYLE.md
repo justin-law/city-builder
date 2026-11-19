@@ -184,9 +184,9 @@ The regions with styles of their own so far (`src/world/layouts/regional.ts`; th
 
 | | British Isles | Japan and Korea |
 |---|---|---|
-| Houses | brick semis under slate or tile hips, a bay up both floors, a chimney with pots, a brick wall and privet to the street | two storeys of pale siding close to the street under a low hip of grey-blue tiles, a parking space in front, block walls |
-| Terraces | brick under slate gables, a painted bay and a chimney stack with pots to each house, a low wall along the front | pale siding under low tiled gables |
-| Walk-ups, shopfronts | brick under slate hips and gables | small flats with a balcony and rail along every upper floor; pencil-thin shops of three to six floors with sign blades |
+| Houses | semis of brick or pebbledash under slate or tile hips, a bay up both floors, a coloured front door, a chimney with pots, a brick wall and privet to the street; three in ten of the rest bungalows; whitewashed or harled cottages under a slate gable with a stack on each end and a dry-stone wall (nearly half in Ireland, Scotland and Wales) | two storeys of pale siding close to the street under a low hip of grey-blue tiles, a parking space in front, block walls; modern flat-roofed boxes in white, grey or black with a steel car port; old houses of dark boards under a taller tiled hip behind a clipped hedge, a garden pine |
+| Terraces | brick under slate gables, a painted bay, a coloured front door and a chimney stack with pots to each house, a low wall along the front | pale siding under low tiled gables, a canopy over each door, a block wall to the street |
+| Walk-ups, shopfronts | brick under slate hips and gables, balconies on some walk-ups; painted fascias over the shops | small flats with a balcony and rail along every upper floor; pencil-thin shops of three to six floors with sign blades, a vending machine by most doors |
 | Apartments | a red-brick mansion block on a stone base under a slate hip | a slab of ten to fifteen floors, a balcony along every floor, a lift tower |
 | Wild trees | oak and ash, a few conifer plantations | cedar and cypress forest, pines, broadleaves with cherry blossom now and then |
 

@@ -241,9 +241,9 @@ const MAKEOVERS: Record<string, Makeover> = {
   germanWalkup: { walls: GERMAN_RENDER, roofs: RED_TILES, roof: 'hip', rise: 3.4, tiles: true, timber: 0.3, balconies: { share: 0.45, every: true } },
   dutchFront: { walls: DUTCH_BRICK, roofs: RED_TILES, roof: 'gable', rise: 4.2, toStreet: true, stepped: true, onlyTall: true, fascia: ['#2f3236', '#1f4f7a', '#7a2a2a', '#f2efe8', '#3e5d47'] },
   britishRow: { walls: BRITISH_BRICK, roofs: BRITISH_ROOFS, roof: 'gable', rise: 2.6 },
-  britishWalkup: { walls: BRITISH_BRICK, roofs: BRITISH_ROOFS, roof: 'hip', rise: 2.6, onlyTall: true },
-  britishFront: { walls: BRITISH_BRICK, roofs: BRITISH_ROOFS, roof: 'gable', rise: 2.6, onlyTall: true },
-  japanRow: { walls: JAPAN_WALLS, roofs: JAPAN_ROOFS, roof: 'gable', rise: 1.6, tiles: true },
+  britishWalkup: { walls: BRITISH_BRICK, roofs: BRITISH_ROOFS, roof: 'hip', rise: 2.6, onlyTall: true, balconies: { share: 0.35, every: true } },
+  britishFront: { walls: BRITISH_BRICK, roofs: BRITISH_ROOFS, roof: 'gable', rise: 2.6, onlyTall: true, fascia: ['#1f2f4f', '#2f4f3a', '#8c2f2a', '#1f2226', '#5a3a6a', '#efe9dc'] },
+  japanRow: { walls: JAPAN_WALLS, roofs: JAPAN_ROOFS, roof: 'gable', rise: 1.6, tiles: true, entries: '#8a9097', frontFence: ['#a9a7a2', 1.2] },
   japanWalkup: { walls: JAPAN_WALLS, roofs: JAPAN_ROOFS },
   japanFront: { walls: JAPAN_WALLS, roofs: JAPAN_ROOFS },
   sunRow: { walls: SUN_STUCCO, roofs: SUN_TILES, roof: 'hip', rise: 1.5, tiles: true },
@@ -443,12 +443,16 @@ function chimney(b: Building, u: number, v: number, y: number): void {
  * a low brick wall and a hedge to the street, a drive down the side.
  */
 export function britishSemi(b: Building, rnd: () => number): void {
-  const brick = pick(rnd, BRITISH_BRICK), roof = pick(rnd, BRITISH_ROOFS), side = rnd() < 0.5 ? -1 : 1;
-  const w = Math.min(9.5, b.w - 6), d = 9, setback = 6 + rnd() * 1.5, h = 5.6, hu = -side * 1.3;
+  const c = worldRegion(), celtic = c.country === 'IE' || c.division === 'GB-SCT' || c.division === 'GB-WLS' ? 0.45 : 0.15;
+  if (rnd() < celtic) { cottage(b, rnd); return; }
+  const bungalow = rnd() < 0.3, dash = rnd() < 0.25; // (a bungalow of one storey; pebbledash, not brick)
+  const brick = dash ? pick(rnd, ['#d9d4c8', '#cfc9bb', '#e3dccb']) : pick(rnd, BRITISH_BRICK), roof = pick(rnd, BRITISH_ROOFS), side = rnd() < 0.5 ? -1 : 1;
+  const w = Math.min(bungalow ? 11 : 9.5, b.w - 6), d = 9, setback = 6 + rnd() * 1.5, h = bungalow ? 3 : 5.6, hu = -side * 1.3;
   b.blocks.push({ u: 0, v: 0, w: 0, d: 0, h: 0.01, color: roof });
-  b.blocks.push({ u: hu, v: setback + d / 2, w, d, h, color: brick, roof: 'hip', rise: 3, roofColor: roof });
+  b.blocks.push({ u: hu, v: setback + d / 2, w, d, h, color: brick, roof: 'hip', rise: bungalow ? 2.6 : 3, roofColor: roof });
   b.blocks.push({ u: hu - side * w * 0.22, v: setback - 0.45, w: 2.8, d: 0.9, h: h - 0.4, color: '#efe9dc' }); // the bay
-  chimney(b, hu + side * (w / 2 - 0.6), setback + d / 2, h + 2.2);
+  b.blocks.push({ u: hu + side * w * 0.2, v: setback - 0.05, w: 1, d: 0.1, h: 2.1, color: pick(rnd, BRITISH_DOORS), plain: true }); // the front door
+  chimney(b, hu + side * (w / 2 - 0.6), setback + d / 2, h + (bungalow ? 1.8 : 2.2));
   const du = side * (b.w / 2 - 1.8);
   b.paved.push({ u: du, v: (setback + d) / 2, w: 2.8, d: setback + d, color: '#9e9a92' });
   b.spaces.push(localSpace(b, du, setback - 1.5, 1));
@@ -458,11 +462,34 @@ export function britishSemi(b: Building, rnd: () => number): void {
   b.trees = [{ u: side * (b.w / 2 - 3), v: Math.min(b.d - 3, setback + d + 6), s: 1 }];
 }
 
-/** A British terrace (after regionalize): a painted bay at the front of each house, a chimney stack on each party wall, a low brick wall along the front. */
-export function britishTerrace(b: Building): void {
+/** Front doors in Britain and Ireland: black, red, navy, green, yellow, white. */
+const BRITISH_DOORS = ['#1f2226', '#8c2f2a', '#1f2f4f', '#2f4f3a', '#d9b23a', '#efe9dc', '#5a3a6a'];
+
+/**
+ * A cottage, as in Ireland and Scotland: one storey and an attic of whitewashed or grey-harled render under a slate gable, a chimney
+ * stack on each gable end, a coloured door, a low wall of stone to the street.
+ */
+function cottage(b: Building, rnd: () => number): void {
+  const wall = pick(rnd, ['#f2efe8', '#eeeae0', '#cfccc4', '#e9e2c9']), roof = pick(rnd, BRITISH_ROOFS.slice(0, 2)), side = rnd() < 0.5 ? -1 : 1;
+  const w = Math.min(12, b.w - 5), d = 7, setback = 5 + rnd() * 2, h = 3.6, hu = -side * 1;
+  b.blocks.push({ u: 0, v: 0, w: 0, d: 0, h: 0.01, color: roof });
+  b.blocks.push({ u: hu, v: setback + d / 2, w, d, h, color: wall, roof: 'gable', rise: 3, roofColor: roof });
+  b.blocks.push({ u: hu, v: setback - 0.05, w: 1, d: 0.1, h: 2.1, color: pick(rnd, BRITISH_DOORS), plain: true }); // the door
+  for (const e of [-1, 1]) chimney(b, hu + e * (w / 2 - 0.5), setback + d / 2, h + 3);
+  const du = side * (b.w / 2 - 1.8);
+  b.paved.push({ u: du, v: (setback + d) / 2, w: 2.8, d: setback + d, color: '#9e9a92' });
+  b.spaces.push(localSpace(b, du, setback - 1.5, 1));
+  streetFence(b, '#8f8a80', 1, 0.5, du, 3.2); // (dry stone)
+  backGarden(b, setback + d, '#8f8a80');
+  b.trees = [{ u: side * (b.w / 2 - 3), v: Math.min(b.d - 3, setback + d + 6), s: 0.9 }];
+}
+
+/** A British terrace (after regionalize): a painted bay and a coloured front door to each house, a chimney stack on each party wall, a low brick wall along the front. */
+export function britishTerrace(b: Building, rnd: () => number): void {
   const houses = b.blocks.filter((k) => !k.plain && (k.y0 ?? 0) === 0 && k.h >= 2.5);
   for (const [i, k] of houses.entries()) {
     b.blocks.push({ u: k.u + (i % 2 ? 1 : -1) * k.w * 0.2, v: k.v - k.d / 2 - 0.45, w: 2.6, d: 0.9, h: 3, color: '#efe9dc', plain: true }); // the bay
+    b.blocks.push({ u: k.u - (i % 2 ? 1 : -1) * k.w * 0.22, v: k.v - k.d / 2 - 0.05, w: 1, d: 0.1, h: 2.1, color: pick(rnd, BRITISH_DOORS), plain: true }); // the door
     if (k.roof === 'gable') chimney(b, k.u - k.w / 2, k.v, k.h + (k.rise ?? 2.6));
   }
   const front = Math.min(...houses.map((k) => k.v - k.d / 2));
@@ -474,15 +501,45 @@ export function britishTerrace(b: Building): void {
  * at the front, a block wall down the sides, a pine or a cherry in a scrap of garden.
  */
 export function japanHouse(b: Building, rnd: () => number): void {
-  const wall = pick(rnd, JAPAN_WALLS), roof = pick(rnd, JAPAN_ROOFS), side = rnd() < 0.5 ? -1 : 1;
-  const w = Math.min(8.5, b.w - 4.5), d = 9 + rnd(), setback = 2.5, hu = -side * 1.2;
+  const form = rnd() < 0.55 ? 0 : rnd() < 0.5 ? 1 : 2; // (siding under tiles; a modern box; an old house of dark boards)
+  if (form === 1) { boxHouse(b, rnd); return; }
+  const old = form === 2, wall = old ? pick(rnd, ['#4a3a30', '#5a4636', '#3f342c']) : pick(rnd, JAPAN_WALLS), roof = old ? pick(rnd, ['#3a3f45', '#4a5361']) : pick(rnd, JAPAN_ROOFS), side = rnd() < 0.5 ? -1 : 1;
+  const w = Math.min(old ? 9.5 : 8.5, b.w - 4.5), d = 9 + rnd(), setback = 2.5, hu = -side * 1.2;
   b.blocks.push({ u: 0, v: 0, w: 0, d: 0, h: 0.01, color: roof });
-  b.blocks.push({ u: hu, v: setback + d / 2, w, d, h: 5.8, color: wall, roof: 'hip', rise: 1.7, roofColor: roof, tiles: true });
+  b.blocks.push({ u: hu, v: setback + d / 2, w, d, h: old ? 5.4 : 5.8, color: wall, roof: 'hip', rise: old ? 2.6 : 1.7, roofColor: roof, tiles: true });
+  if (old) { // (a clipped hedge to the street in place of the block wall's front, a garden pine)
+    b.blocks.push({ u: -side * 1.6, v: 0.5, w: b.w - 4.6, d: 0.8, h: 1.6, color: '#2f5a35', plain: true });
+    b.trees = [{ u: side * (b.w / 2 - 2), v: Math.min(b.d - 2.5, setback + d + 2.5), s: 0.75, sp: 'conifer' }];
+  }
   const du = side * (b.w / 2 - 1.6);
   b.paved.push({ u: du, v: 3, w: 2.8, d: 6, color: '#a8a49b' });
   b.spaces.push(localSpace(b, du, 3, 1));
   for (const s of [-1, 1]) b.blocks.push({ u: s * (b.w / 2 - 0.12), v: (setback + b.d) / 2, w: 0.15, d: b.d - setback - 0.5, h: 1.2, color: '#a9a7a2', plain: true }); // block walls
-  b.trees = [{ u: side * (b.w / 2 - 2), v: Math.min(b.d - 2.5, setback + d + 2.5), s: 0.7 }];
+  b.trees ??= [{ u: side * (b.w / 2 - 2), v: Math.min(b.d - 2.5, setback + d + 2.5), s: 0.7 }];
+}
+
+/**
+ * A modern Japanese house: a flat-roofed box of two storeys in white, grey or black panels with few windows, a car port of steel and a
+ * slim canopy over the door, block walls down the sides, a bicycle space.
+ */
+function boxHouse(b: Building, rnd: () => number): void {
+  const wall = pick(rnd, ['#f2f1ee', '#d9d9d6', '#3a3c40', '#c9c4ba', '#e6e1d6']), side = rnd() < 0.5 ? -1 : 1;
+  const w = Math.min(8, b.w - 4.5), d = 9.5, setback = 2.5, hu = -side * 1.2;
+  b.blocks.push({ u: hu, v: setback + d / 2, w, d, h: 6.2, color: wall, roof: 'flat', glass: '#3f4a55' });
+  b.blocks.push({ u: hu + side * w * 0.25, v: setback - 0.5, w: 1.6, d: 1, h: 0.12, y0: 2.4, color: '#2b2d30', plain: true }); // the door's canopy
+  const du = side * (b.w / 2 - 1.6);
+  b.blocks.push({ u: du, v: 3, w: 3, d: 5.5, h: 0.12, y0: 2.3, color: '#8a9097', plain: true }); // the car port
+  b.paved.push({ u: du, v: 3, w: 2.8, d: 6, color: '#a8a49b' });
+  b.spaces.push(localSpace(b, du, 3, 1));
+  for (const s of [-1, 1]) b.blocks.push({ u: s * (b.w / 2 - 0.12), v: (setback + b.d) / 2, w: 0.15, d: b.d - setback - 0.5, h: 1.2, color: '#a9a7a2', plain: true }); // block walls
+  b.trees = [{ u: side * (b.w / 2 - 2), v: Math.min(b.d - 2.5, setback + d + 2.5), s: 0.6 }];
+}
+
+/** Japan's vending machines: one by the door of most shops, red, white, blue (up close). */
+export function vendingMachines(b: Building, rnd: () => number): void {
+  for (const k of b.blocks.filter((x) => !x.plain && (x.y0 ?? 0) === 0 && x.h >= 2.5)) {
+    if (rnd() < 0.6) b.blocks.push({ u: k.u - k.w / 2 + 0.7, v: k.v - k.d / 2 - 0.4, w: 1, d: 0.7, h: 1.8, color: pick(rnd, ['#c0392b', '#efeeea', '#1f6fb2']), plain: true, detail: true });
+  }
 }
 
 /** Japan's small flats (after regionalize): a balcony and its rail the length of every upper floor, to the street. */

@@ -79,7 +79,7 @@ describe('the British Isles, and Japan and Korea', () => {
     forceRegion('britishIsles');
     const semis = many('house').filter((b) => styleKey(b) === 'britishSemi');
     expect(semis.length).toBeGreaterThan(60);
-    for (const b of semis) { expect(standing(b)[0]).toMatchObject({ roof: 'hip' }); expect(b.blocks.some((k) => k.detail && k.h === 0.55)).toBe(true); }
+    for (const b of semis) { expect(['hip', 'gable']).toContain(standing(b)[0].roof); expect(b.blocks.some((k) => k.detail && k.h === 0.55)).toBe(true); } // (a cottage: a gable)
     const rows = many('rowhouse').filter((b) => styleKey(b) === 'britishRow');
     for (const b of rows) {
       const houses = standing(b);
@@ -94,7 +94,7 @@ describe('the British Isles, and Japan and Korea', () => {
     forceRegion('japanKorea');
     const houses = many('house').filter((b) => styleKey(b) === 'japanHouse');
     expect(houses.length).toBeGreaterThan(60);
-    for (const b of houses) { const k = standing(b)[0]; expect(k).toMatchObject({ roof: 'hip', tiles: true }); expect(k.v - k.d / 2).toBeLessThan(3); }
+    for (const b of houses) { const k = standing(b)[0]; if (k.roof !== 'flat') expect(k).toMatchObject({ roof: 'hip', tiles: true }); expect(k.v - k.d / 2).toBeLessThan(3); } // (a modern box: flat)
     for (const b of many('walkup').filter((x) => styleKey(x) === 'japanWalkup')) {
       const tall = standing(b).filter((k) => k.h >= 6.4);
       if (tall.length) expect(b.blocks.some((k) => k.detail && k.h === 0.09)).toBe(true);

@@ -1112,7 +1112,7 @@ function rowhouseLayout(b: Building, rnd: () => number): void {
   // Brownstones: a raised stone base, a stoop up to the parlour floor, a cornice.
   if (brown) brownstones(b, rnd, wk);
   if (regional) regionalize(b, rnd, style);
-  if (style === 'britishRow') britishTerrace(b);
+  if (style === 'britishRow') britishTerrace(b, rnd);
   // Parking at the back of the lot (a garden between it and the houses on a deep one).
   const pv = b.d - 5, stalls = Math.max(2, Math.floor((b.w - 4) / 6));
   b.paved.push({ u: 0, v: pv, w: b.w - 4, d: 8, noApron: true });
