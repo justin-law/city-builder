@@ -15,6 +15,8 @@ const PARKED = 0, DRIVING = 1, QUEUED = 2, WAITING = 3, RIDING = 4;
 const HOME = -1, WORK = -2;
 /** In `work`: a driver who doesn't commute (as against -1, one still to be given a job). Every test of `work` is `>= 0`. */
 const NO_JOB = -2;
+/** How far away a workplace is weighed at all, in metres, when looking for a job (see assignJobs). */
+const JOB_REACH = 12000;
 /** gateOpen results */
 const OPEN = 0, BUSY = 1, FULL = 2, HELD = 3;
 
@@ -1109,33 +1111,66 @@ export class TrafficSim {
     // Only the workplaces with jobs still free are weighed (a full one weighed nothing anyway): a short list in a city
     // short of jobs, where the drivers who found none last time ask again at every rebuild. (Every driver weighed
     // every workplace in the city, with an exp and a hypot each: most of a rebuild's time in a big city.)
-    const open = workplaces.filter((j) => free[j] > 0), wt = new Float64Array(open.length);
+    let open = workplaces.filter((j) => free[j] > 0);
+    // Each driver weighs the workplaces as before (free jobs, less with distance), but the distances are worked out once for
+    // each home, not once for each driver: a home's drivers come one after another, and the draws come out of a Fenwick tree
+    // that is put right as each job is taken. (Each driver weighed every workplace, an exp and a hypot each: New York's first
+    // rebuild after waking spent 10 s here, and Jeorjiya's, 433k vehicles, over three minutes, with players waiting to join.)
+    let near = new Float64Array(0), tree = new Float64Array(0), n = 0, top = 1, home = -1, ox = new Float64Array(0), oy = new Float64Array(0);
     for (let i = 0; i < this.nCars; i++) {
       if (this.work[i] === NO_JOB || (this.work[i] >= 0 && this.bLane[this.work[i]] >= 0)) continue;
       this.work[i] = -1;
       // Not everyone commutes: decided once, when the driver first needs a job (decided again at every rebuild, as it
       // was, nearly everyone came to commute in the end).
       if (this.rnd() < 0.15) { this.work[i] = NO_JOB; continue; }
-      if (!open.length) continue;
-      const h = B[this.home[i]];
-      let total = 0;
-      for (let k = 0; k < open.length; k++) {
-        const j = open[k], x = h.gate && B[j] === h ? 0 : free[j] * Math.exp(-Math.hypot(B[j].x - h.x, B[j].y - h.y) / 900); // most people work fairly close to home
-        wt[k] = x;
-        total += x;
-      }
-      if (total <= 0) continue;
-      let r = this.rnd() * total;
-      for (let k = 0; k < open.length; k++) {
-        r -= wt[k];
-        if (r <= 0) {
-          const j = open[k];
-          this.work[i] = j;
-          this.newcomers.push(i);
-          if (--free[j] <= 0) { open[k] = open[open.length - 1]; open.pop(); } // (full: out of the list)
-          break;
+      if (this.home[i] !== home) {
+        // Another home: the weights from here. (Workplaces filled by the homes before: out of the list.)
+        home = this.home[i];
+        if (open.some((j) => free[j] <= 0) || ox.length !== open.length) {
+          open = open.filter((j) => free[j] > 0);
+          // (where they are, side by side: read for every workplace at every home)
+          ox = Float64Array.from(open, (j) => B[j].x); oy = Float64Array.from(open, (j) => B[j].y);
         }
+        n = open.length;
+        if (near.length < n) { near = new Float64Array(n); tree = new Float64Array(n + 1); }
+        const h = B[home], hx = h.x, hy = h.y, gate = !!h.gate;
+        // (a workplace further than JOB_REACH weighs under 2e-6 of one next door: not worked out, unless nothing is nearer)
+        for (let reach = JOB_REACH; ; reach = Infinity) {
+          let any = false;
+          tree.fill(0, 0, n + 1);
+          for (let k = 0; k < n; k++) {
+            const j = open[k], dx = ox[k] - hx, dy = oy[k] - hy;
+            near[k] = (gate && j === home) || dx > reach || dx < -reach || dy > reach || dy < -reach ? 0 : Math.exp(-Math.sqrt(dx * dx + dy * dy) / 900); // most people work fairly close to home
+            tree[k + 1] = free[j] * near[k];
+            if (near[k] > 0) any = true;
+          }
+          if (any || reach === Infinity) break;
+        }
+        // (the tree built in place: each node passes its sum up to its parent)
+        for (let x = 1; x <= n; x++) { const p = x + (x & -x); if (p <= n) tree[p] += tree[x]; }
+        top = 1;
+        while (top * 2 <= n) top *= 2;
       }
+      if (!n) continue;
+      let total = 0;
+      for (let x = n; x > 0; x -= x & -x) total += tree[x];
+      if (total <= 0) continue;
+      // The workplace the draw lands in: the first whose running total reaches it.
+      let r = this.rnd() * total, at = 0;
+      for (let step = top; step > 0; step >>= 1) {
+        const nx = at + step;
+        if (nx <= n && tree[nx] < r) { at = nx; r -= tree[nx]; }
+      }
+      // (rounding can land it past the last workplace with any weight: the last with weight it is)
+      let k = Math.min(at, n - 1);
+      while (k > 0 && free[open[k]] * near[k] <= 0) k--;
+      const j = open[k];
+      if (free[j] * near[k] <= 0) continue;
+      this.work[i] = j;
+      this.newcomers.push(i);
+      free[j]--;
+      // (one job fewer there: its weight goes down by one job's worth, to nothing when it is full)
+      for (let x = k + 1; x <= n; x += x & -x) tree[x] -= near[k];
     }
   }
 

@@ -1019,7 +1019,6 @@ export async function startFront(o: FrontOptions): Promise<Front> {
     if (!shard) { raw(ws, { type: 'nocity' }); ws.close(); return; }
     // (down, just going to sleep, or the server is stopping: the browser tries again by itself)
     if (stopping || shard.state === 'down' || shard.state === 'stopped' || shard.state === 'sleeping') { ws.close(); return; }
-    shard.wake();
     ws.on('message', guard(ws, () => (c ? `${accounts.nameOf(c.id) ?? c.id.slice(0, 8)} in ${shard.id}` : `a browser not signed in, in ${shard.id}`), (m) => {
       if (!m || typeof m !== 'object' || typeof m.type !== 'string') return; // ('null' parses too)
       if (m.type === 'hello') {
@@ -1029,6 +1028,9 @@ export async function startFront(o: FrontOptions): Promise<Front> {
         const device = typeof m.device === 'string' ? m.device.slice(0, 64) : '';
         moderation.saw(who.id, ip, device);
         if (who.banned || moderation.bannedFrom(ip, device)) { raw(ws, { type: 'banned', why: who.banned?.why ?? 'This device or network is banned from the shared world.' }); ws.close(); return; }
+        // A city asleep wakes for a player who has said who they are, not for any socket that opens (a socket that never says
+        // hello, or with a token that is no good, used to start a city: loading a save and catching up its growth).
+        shard.wake();
         // (the city may have gone down since this socket opened: nothing would ever answer)
         if (shard.state !== 'loading' && shard.state !== 'ready') { ws.close(); return; }
         known.add(who.id);

@@ -43,6 +43,8 @@ export const mergeGuests = (cells: Iterable<Set<string>>): string[] => { const a
 
 /** The best of what a link has for its water: a survey, the low-resolution world, or a server's coarse guess. */
 const bestWater = (l: Link): WaterSource | null => (l.water && !l.waterCoarse ? l.water : l.lowWater ?? l.water);
+/** How long the loading screen waits for a city that is waking up before showing the land without it (ms). */
+export const BOOT_WAIT_MS = 4000;
 /** A cell out of the window keeps its socket and all it knows this long, in case the window comes back. */
 const LINGER_MS = 30_000;
 
@@ -114,6 +116,9 @@ export class PlaneConnection {
   private lastView: { x0: number; x1: number; y0: number; y1: number } | null = null;
   /** The game has been given its first world (it waits for that on the loading screen). */
   private booted = false;
+  /** When the world line first welcomed us, and the timer that boots without the cell under the camera if it is slow to wake. */
+  private welcomedAt = 0;
+  private bootWait: ReturnType<typeof setTimeout> | 0 = 0;
   /** Goes up when a cell's water arrives: the window's water is another thing, and the game has to be told. */
   private waterRev = 0;
   private free = Array.from({ length: SLOTS }, (_, k) => SLOTS - k);
@@ -144,6 +149,7 @@ export class PlaneConnection {
   }
 
   close(): void {
+    if (this.bootWait) { clearTimeout(this.bootWait); this.bootWait = 0; }
     this.line.close();
     for (const l of this.links.values()) l.conn?.close();
   }
@@ -348,6 +354,7 @@ export class PlaneConnection {
     if (m.type === 'welcome') {
       this.you = m.you;
       const first = !this.welcomed;
+      if (first) this.welcomedAt = performance.now();
       this.welcomed = true;
       this.on.message({ ...m, map: 'window', mapRecord: this.record(first) });
       this.tryBoot();
@@ -356,11 +363,22 @@ export class PlaneConnection {
     this.on.message(m);
   }
 
-  /** The first world: when the cell under the camera has sent its own, or has been found to have none. */
+  /** The first world: when the cell under the camera has sent its own, or has been found to have none (or after a wait, below). */
   private tryBoot(): void {
     if (this.booted || !this.welcomed) return;
     const l = this.primary();
-    if (!l || l.state === 'untouched' || (l.state === 'built' && !l.arrived)) return;
+    if (!l || l.state === 'untouched') return;
+    if (l.state === 'built' && !l.arrived) {
+      // A city asleep loads its save and gets its simulation going before it says anything (seconds, for a big one): the land
+      // comes up after a short wait, and the city's roads and buildings as they come, rather than the loading screen staying up.
+      const left = BOOT_WAIT_MS - (performance.now() - this.welcomedAt);
+      if (left > 0) {
+        if (!this.bootWait) this.bootWait = setTimeout(() => { this.bootWait = 0; this.tryBoot(); }, left + 10);
+        return;
+      }
+      this.on.message({ type: 'result', ok: true, text: 'This city is waking up: its roads and buildings are on their way.' });
+    }
+    if (this.bootWait) { clearTimeout(this.bootWait); this.bootWait = 0; }
     this.booted = true;
     this.sendStamps();
     this.noteStamps();
