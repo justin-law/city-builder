@@ -10,6 +10,7 @@ import { MeshBuilder, RAISED, joinChunks, type Chunk } from './meshBuilder';
 import { sizeOf } from '../world/sizes';
 import { CAR_STYLES, parkedCarTris, type VTri } from './vehicle';
 import { drawLotGround, groundEra } from './lotGround';
+import { chimneyBoxes } from './chimneys';
 
 const LOT = '#555a66', LINE = '#f2efe6';
 
@@ -165,13 +166,10 @@ function buildOne(original: Building): Chunk {
         else if (k.ridge === 'v') gableToStreet(m, b, k, y0 + k.h, roofColor);
         else gable(m, b, k.u, k.v, k.w + 0.6, k.d + 0.6, y0 + k.h, k.rise ?? 2.6, roofColor);
         if (k.tiles) tileCourses(m, b, k, y0 + k.h, roofColor);
-        // A chimney through the roof of most houses.
-        if (b.kind === 'house' && !k.plain && b.id % 5 < 3) {
-          const q = localPoint(b, k.u + (b.id % 2 ? 0.24 : -0.24) * k.w, k.v + 0.12 * k.d);
-          m.box(q.x, q.y, 0.95, 0.95, y0 + k.h, (k.rise ?? 2.4) * 0.7 + 1.1, b.ux, b.uy, CHIMNEYS[b.id % CHIMNEYS.length], undefined, false);
-        }
       }
     }
+    // A chimney (or two, or a flue, or none) through the house's roof, as is usual where it stands (see chimneys.ts).
+    for (const c of chimneyBoxes(b)) { const q = localPoint(b, c.u, c.v); m.box(q.x, q.y, c.w, c.d, c.y0, c.h, b.ux, b.uy, c.color, undefined, false); }
     // Yard trees: a few triangles each, baked into the lot's mesh.
     for (const t of b.trees ?? []) {
       const p = localPoint(b, t.u, t.v);
@@ -254,7 +252,6 @@ const GLASS = '#46597a', SHOPFRONT = '#5f7aa0', FRAME = '#f4f0e6', LOBBY = '#344
 const YARD_GREENS = ['#3f7d2c', '#4a8a32', '#5b9a3a', '#356b27'];
 const ROOF_DECKS = ['#a8a49b', '#9c988f', '#b1ada3', '#938f88']; // (darker than the paving round them: blocks read from above)
 const AC_UNIT = '#e6e4de', SKYLIGHT = '#bfe0ee';
-const CHIMNEYS = ['#9a5a44', '#b9b0a2', '#8a4f3d'];
 
 /** Is something standing on this block's roof (another tier, a parapet slab, plant rooms, parked cars)? */
 function roofTaken(b: Building, k: Block, butTanks = false): boolean {
