@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { straight } from '../src/net/geometry';
 import { buildingChunk } from '../src/render/buildingMesh';
+import { speciesOf } from '../src/render/trees';
 import { planBuilding, type Building, type BuildingKind } from '../src/world/buildings';
 import { forceRegion, styleKey, type RegionKey } from '../src/world/regions';
 import { World } from '../src/world/world';
@@ -69,8 +70,35 @@ describe('the first regions, filled out', () => {
     for (const b of of('storefront', 'medFront')) expect(b.blocks.filter((k) => k.plain && k.d === 1.4 && k.y0 === 2.7).length).toBeGreaterThan(0);
   });
 
+  it('Western Europe: pavillons, Breton longères with a dormer, chalets in Switzerland; iron gates, café awnings, balconies of iron', () => {
+    forceRegion('westernEurope');
+    const houses = of('house', 'westernHouse', 240), main = (b: Building) => standing(b)[0];
+    const longere = houses.filter((b) => main(b).roof === 'gable' && main(b).rise === 4), chalets = houses.filter((b) => main(b).ridge === 'v');
+    expect(longere.length / houses.length).toBeGreaterThan(0.12); expect(chalets.length / houses.length).toBeGreaterThan(0.05);
+    for (const b of longere) expect(b.blocks.some((k) => k.plain && k.roof === 'gable' && k.y0 === 3.4)).toBe(true); // (the dormer)
+    for (const b of chalets) expect(b.blocks.some((k) => k.detail && k.color === '#c8333a')).toBe(true); // (geraniums along the balcony)
+    expect(share(houses.filter((b) => main(b).roof === 'hip'), (b) => b.blocks.some((k) => k.plain && k.d === 0.08 && k.h === 1.4))).toBe(1); // (the portail)
+    for (const b of of('storefront', 'westernFront')) expect(b.blocks.some((k) => k.plain && k.d === 1.4 && k.y0 === 2.7)).toBe(true);
+    expect(share(of('walkup', 'westernWalkup', 200), (b) => b.blocks.some((k) => k.detail && k.color === '#2f3236'))).toBeGreaterThan(0.25);
+    const sp = new Set(Array.from({ length: 200 }, (_, i) => speciesOf('westernEurope', (i % 10) / 10, ((i * 37) % 100) / 100)));
+    expect([...sp].sort()).toEqual([0, 1, 2]);
+  });
+
+  it('the Low countries and Germany: Dutch brick houses gable to the street, Austrian chalets, hedges; fascias over the shops', () => {
+    forceRegion('centralEurope');
+    const houses = of('house', 'germanHouse', 240), main = (b: Building) => standing(b)[0];
+    const dutch = houses.filter((b) => main(b).ridge === 'v' && main(b).rise === 4.6), chalets = houses.filter((b) => main(b).ridge === 'v' && main(b).rise === 2.4);
+    expect(dutch.length / houses.length).toBeGreaterThan(0.15); expect(chalets.length / houses.length).toBeGreaterThan(0.05);
+    for (const b of dutch) expect(b.trees?.[0].sp).toBe('birch');
+    for (const b of of('storefront', 'dutchFront')) expect(b.blocks.some((k) => k.plain && k.h === 0.6 && k.y0 === 3)).toBe(true);
+    for (const b of of('rowhouse', 'dutchRow').filter((x) => Math.min(...standing(x).map((k) => k.v - k.d / 2)) > 1.4)) expect(b.blocks.some((k) => k.color === '#3f6f2f')).toBe(true);
+    expect([...new Set(Array.from({ length: 200 }, (_, i) => speciesOf('centralEurope', (i % 10) / 10, ((i * 37) % 100) / 100)))].sort()).toEqual([0, 1, 2, 3]);
+  });
+
   it('each costs about what its kind did: within a fifth up close', () => {
     withinAFifth('nordic', ['nordicHouse', 'nordicRow', 'nordicWalkup', 'nordicBlock', 'nordicFront']);
     withinAFifth('mediterranean', ['medHouse', 'whiteCube', 'medRow', 'medWalkup', 'medBlock', 'medFront']);
+    withinAFifth('westernEurope', ['westernHouse', 'westernRow', 'westernWalkup', 'haussmann', 'westernFront']);
+    withinAFifth('centralEurope', ['germanHouse', 'dutchRow', 'germanWalkup', 'germanBlock', 'dutchFront']);
   });
 });

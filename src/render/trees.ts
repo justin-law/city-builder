@@ -270,7 +270,8 @@ const SPECIES_GREENS: Partial<Record<number, THREE.Color[]>> = {
 export function speciesOf(region: RegionKey | undefined, n: number, h: number): number {
   if (region === 'nordic') return n > 0.45 ? 1 : h < 0.65 ? 3 : 0;
   if (region === 'mediterranean') return h < 0.3 ? 5 : h < 0.55 ? 4 : h < 0.85 ? 6 : 0;
-  if (region === 'centralEurope') return n > 0.6 ? 1 : h < 0.5 ? 2 : 0; // (mixed broadleaf, spruce stands)
+  if (region === 'centralEurope') return n > 0.6 ? 1 : h < 0.45 ? 2 : h < 0.55 ? 3 : 0; // (mixed broadleaf, spruce stands, birches on the sandy north)
+  if (region === 'westernEurope') return n > 0.72 ? 1 : h < 0.3 ? 2 : 0; // (oak and beech, planes and poplars, pine stands)
   if (region === 'britishIsles') return n > 0.75 ? 1 : h < 0.2 ? 2 : 0; // (oak and ash; a few plantations of conifers)
   if (region === 'japanKorea') return n > 0.5 ? 1 : h < 0.15 ? 5 : 0; // (cedar and cypress forest, pines, broadleaf: see CHERRY)
   if (region === 'sunBelt') return n > 0.6 ? 1 : h < 0.2 ? 7 : 0; // (live oaks, southern pines, palms)

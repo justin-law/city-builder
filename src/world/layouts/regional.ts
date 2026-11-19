@@ -234,12 +234,12 @@ const MAKEOVERS: Record<string, Makeover> = {
   medRow: { walls: MED_WALLS, roofs: MED_ROOFS, roof: 'gable', rise: 1.4, tiles: true, shutters: MED_SHUTTERS, balconies: { share: 1, color: '#3a3d42' } },
   medWalkup: { walls: MED_WALLS, roofs: MED_ROOFS, shutters: MED_SHUTTERS, balconies: { share: 0.55, every: true }, solar: 0.3 },
   medFront: { walls: MED_WALLS, roofs: MED_ROOFS, roof: 'hip', rise: 1.3, tiles: true, shutters: MED_SHUTTERS, onlyTall: true, awnings: ['#b8553a', '#2f5d7c', '#3f6b4a', '#e9e2d0', '#c98b2e'] },
-  westernRow: { walls: WESTERN_WALLS, roofs: SLATE, roof: 'gable', rise: 3, shutters: WESTERN_SHUTTERS },
-  westernWalkup: { walls: WESTERN_WALLS, roofs: SLATE, roof: 'mansard', rise: 3, shutters: WESTERN_SHUTTERS, onlyTall: true },
-  westernFront: { walls: WESTERN_WALLS, roofs: SLATE, roof: 'mansard', rise: 2.8, onlyTall: true },
-  dutchRow: { walls: DUTCH_BRICK, roofs: RED_TILES, roof: 'gable', rise: 4.6, toStreet: true, stepped: true },
-  germanWalkup: { walls: GERMAN_RENDER, roofs: RED_TILES, roof: 'hip', rise: 3.4, tiles: true, timber: 0.3 },
-  dutchFront: { walls: DUTCH_BRICK, roofs: RED_TILES, roof: 'gable', rise: 4.2, toStreet: true, stepped: true, onlyTall: true },
+  westernRow: { walls: WESTERN_WALLS, roofs: SLATE, roof: 'gable', rise: 3, shutters: WESTERN_SHUTTERS, frontFence: ['#2f3236', 1] },
+  westernWalkup: { walls: WESTERN_WALLS, roofs: SLATE, roof: 'mansard', rise: 3, shutters: WESTERN_SHUTTERS, onlyTall: true, balconies: { share: 0.6, every: true, color: '#2f3236' } },
+  westernFront: { walls: WESTERN_WALLS, roofs: SLATE, roof: 'mansard', rise: 2.8, onlyTall: true, awnings: ['#8c2f2a', '#2f5d3a', '#2a3a5c', '#c9b48a', '#a8442f'], fascia: ['#2f3236', '#3e5d47', '#7a2a2a', '#2a3a5c'] },
+  dutchRow: { walls: DUTCH_BRICK, roofs: RED_TILES, roof: 'gable', rise: 4.6, toStreet: true, stepped: true, frontFence: ['#3f6f2f', 0.9] },
+  germanWalkup: { walls: GERMAN_RENDER, roofs: RED_TILES, roof: 'hip', rise: 3.4, tiles: true, timber: 0.3, balconies: { share: 0.45, every: true } },
+  dutchFront: { walls: DUTCH_BRICK, roofs: RED_TILES, roof: 'gable', rise: 4.2, toStreet: true, stepped: true, onlyTall: true, fascia: ['#2f3236', '#1f4f7a', '#7a2a2a', '#f2efe8', '#3e5d47'] },
   britishRow: { walls: BRITISH_BRICK, roofs: BRITISH_ROOFS, roof: 'gable', rise: 2.6 },
   britishWalkup: { walls: BRITISH_BRICK, roofs: BRITISH_ROOFS, roof: 'hip', rise: 2.6, onlyTall: true },
   britishFront: { walls: BRITISH_BRICK, roofs: BRITISH_ROOFS, roof: 'gable', rise: 2.6, onlyTall: true },
@@ -330,6 +330,9 @@ function dressUp(b: Building, rnd: () => number, o: Makeover): void {
  * a low wall and a hedge to the street, a garage beside it.
  */
 export function westernHouse(b: Building, rnd: () => number): void {
+  const c = worldRegion().country, alpine = c === 'CH' || c === 'LI' ? 0.5 : c ? 0.06 : 0.15;
+  if (rnd() < alpine) { chalet(b, rnd); return; }
+  if (rnd() < 0.3) { longere(b, rnd); return; }
   const wall = pick(rnd, WESTERN_WALLS), tiled = rnd() < 0.45, roof = tiled ? pick(rnd, RED_TILES) : pick(rnd, SLATE), shutters = pick(rnd, WESTERN_SHUTTERS);
   const side = rnd() < 0.5 ? -1 : 1, w = Math.min(10.5, b.w - 6), d = 9 + rnd() * 1.5, setback = 5 + rnd() * 1.5, h = rnd() < 0.6 ? 6 : 4.4;
   b.blocks.push({ u: 0, v: 0, w: 0, d: 0, h: 0.01, color: roof });
@@ -340,8 +343,50 @@ export function westernHouse(b: Building, rnd: () => number): void {
   b.spaces.push(localSpace(b, gu, setback / 2, 1));
   b.blocks.push({ u: -side * 2, v: 0.3, w: b.w - 5, d: 0.35, h: 0.9, color: wall, plain: true }); // the low wall,
   b.blocks.push({ u: -side * 2, v: 0.9, w: b.w - 5, d: 0.8, h: 1.4, color: '#3f6f2f', plain: true }); // and the hedge behind it
+  b.blocks.push({ u: gu, v: 0.3, w: 3, d: 0.08, h: 1.4, color: pick(rnd, PORTAILS), plain: true }); // the painted iron gate (portail)
   backGarden(b, setback + d, '#c9bfae');
   b.trees = [{ u: side * (b.w / 2 - 3), v: Math.min(b.d - 3, setback + d + 5), s: 0.9 }];
+}
+
+const PORTAILS = ['#2f3236', '#3e5d47', '#e9e6de', '#2a3a5c', '#7d8a8f'];
+
+/**
+ * A longère, as in Brittany and Normandy: one long storey and an attic of grey granite or white render under a steep slate gable, a
+ * dormer in the roof, white shutters, a low stone wall to the street and an apple tree.
+ */
+function longere(b: Building, rnd: () => number): void {
+  const wall = pick(rnd, ['#a9a49a', '#b9b4a8', '#9c978d', '#eeeae0']), roof = pick(rnd, SLATE), side = rnd() < 0.5 ? -1 : 1;
+  const w = Math.min(14, b.w - 4), d = 7.5, setback = 6 + rnd() * 2, hu = -side * 0.8;
+  b.blocks.push({ u: 0, v: 0, w: 0, d: 0, h: 0.01, color: roof });
+  b.blocks.push({ u: hu, v: setback + d / 2, w, d, h: 3.4, color: wall, roof: 'gable', rise: 4, roofColor: roof, shutters: '#e9e6de' });
+  b.blocks.push({ u: hu + side * w * 0.15, v: setback + 1.2, w: 1.8, d: 1.6, h: 1.4, y0: 3.4, color: wall, roof: 'gable', rise: 0.9, roofColor: roof, plain: true }); // the dormer
+  const gu = side * (b.w / 2 - 1.8);
+  b.paved.push({ u: gu, v: setback / 2 + 1, w: 3, d: setback + 2, color: '#b9b2a2' });
+  b.spaces.push(localSpace(b, gu, setback / 2 + 1, 1));
+  streetFence(b, '#9c978d', 0.9, 0.5, gu, 3.4);
+  backGarden(b, setback + d, '#a89a82');
+  b.trees = [{ u: side * (b.w / 2 - 3), v: Math.min(b.d - 3, setback + d + 5), s: 0.8 }, { u: -side * (b.w / 2 - 3), v: Math.min(b.d - 3, setback + d + 8), s: 0.7 }];
+}
+
+/**
+ * An Alpine chalet (Switzerland, Austria, Bavaria): a storey of white render and one of dark timber above it under a low, wide gable
+ * running back from the street, a wooden balcony across the front with red flowers along it, a woodpile under the eaves, spruces.
+ */
+function chalet(b: Building, rnd: () => number): void {
+  const wood = pick(rnd, ['#7a4f30', '#8a5a3a', '#6b4429', '#94603c']), roof = pick(rnd, ['#4a3a30', '#5a6068', '#6b4a3a', '#94402f']), side = rnd() < 0.5 ? -1 : 1;
+  const w = Math.min(10.5, b.w - 6), d = 10, setback = 6 + rnd() * 2, hu = -side * 1.4;
+  b.blocks.push({ u: 0, v: 0, w: 0, d: 0, h: 0.01, color: roof });
+  b.blocks.push({ u: hu, v: setback + d / 2, w, d, h: 5.8, color: wood, roof: 'gable', ridge: 'v', rise: 2.4, roofColor: roof, tiles: true, shutters: '#3e5d47' });
+  b.blocks.push({ u: hu, v: setback + d / 2, w: w + 0.12, d: d + 0.12, h: 2.9, color: '#efe9dc' }); // the rendered ground floor
+  b.blocks.push({ u: hu, v: setback - 0.6, w: w - 0.4, d: 1.2, h: 1, y0: 3, color: wood, plain: true, detail: true }); // the balcony,
+  b.blocks.push({ u: hu, v: setback - 1.25, w: w - 0.8, d: 0.3, h: 0.3, y0: 3.9, color: '#c8333a', plain: true, detail: true }); // its geraniums
+  const gu = side * (b.w / 2 - 2.1);
+  b.blocks.push({ u: gu, v: setback + 3.2, w: 3.4, d: 6.4, h: 2.7, color: wood, roof: 'gable', rise: 1, roofColor: roof, plain: true }); // the garage
+  b.paved.push({ u: gu, v: setback / 2, w: 3, d: setback, color: '#a8a49b' });
+  b.spaces.push(localSpace(b, gu, setback / 2, 1));
+  streetFence(b, wood, 1, 0.1, gu, 3.4);
+  backGarden(b, setback + d, wood);
+  b.trees = [{ u: side * (b.w / 2 - 3), v: Math.min(b.d - 3, setback + d + 5), s: 1, sp: 'conifer' }];
 }
 
 /**
@@ -349,6 +394,9 @@ export function westernHouse(b: Building, rnd: () => number): void {
  * flat roof, a hedge to the street.
  */
 export function germanHouse(b: Building, rnd: () => number): void {
+  const c = worldRegion().country, alpine = c === 'AT' ? 0.5 : c === 'DE' ? 0.1 : c ? 0 : 0.12, dutch = c === 'NL' || c === 'DK' ? 0.6 : c ? 0 : 0.3;
+  if (rnd() < alpine) { chalet(b, rnd); return; }
+  if (rnd() < dutch) { dutchHouse(b, rnd); return; }
   const timbered = rnd() < 0.3, wall = timbered ? '#f1ece0' : pick(rnd, GERMAN_RENDER), roof = pick(rnd, RED_TILES), side = rnd() < 0.5 ? -1 : 1;
   const w = Math.min(10, b.w - 6), d = 9 + rnd() * 1.5, setback = 5 + rnd() * 2, h = rnd() < 0.5 ? 5.6 : 4.4;
   b.blocks.push({ u: 0, v: 0, w: 0, d: 0, h: 0.01, color: roof });
@@ -360,6 +408,24 @@ export function germanHouse(b: Building, rnd: () => number): void {
   b.blocks.push({ u: -side * 2, v: 0.6, w: b.w - 5, d: 0.9, h: 1.3, color: '#3f6f2f', plain: true }); // the hedge
   backGarden(b, setback + d, '#a89a82');
   b.trees = [{ u: side * (b.w / 2 - 3), v: Math.min(b.d - 3, setback + d + 5), s: 1 }];
+}
+
+/**
+ * A Dutch house (a twee-onder-een-kap): two storeys of dark brick under a steep gable of black glazed or orange tiles, its end to the
+ * street, a white door canopy, a clipped hedge and a brick path, a birch in the garden.
+ */
+function dutchHouse(b: Building, rnd: () => number): void {
+  const brick = pick(rnd, DUTCH_BRICK), roof = pick(rnd, ['#2b2d30', '#3a3d42', '#b5513a', '#a8442f']), side = rnd() < 0.5 ? -1 : 1;
+  const w = Math.min(8.5, b.w - 6), d = 10, setback = 4.5 + rnd() * 1.5, hu = -side * 1.5;
+  b.blocks.push({ u: 0, v: 0, w: 0, d: 0, h: 0.01, color: roof });
+  b.blocks.push({ u: hu, v: setback + d / 2, w, d, h: 5.6, color: brick, roof: 'gable', ridge: 'v', rise: 4.6, roofColor: roof, tiles: true });
+  b.blocks.push({ u: hu + side * w * 0.25, v: setback - 0.6, w: 1.8, d: 1.2, h: 0.15, y0: 2.4, color: '#f2efe8', plain: true }); // the door canopy
+  const gu = side * (b.w / 2 - 1.9);
+  b.paved.push({ u: gu, v: (setback + 5) / 2, w: 3, d: setback + 5, color: '#9a5a44' }); // (a drive of brick pavers)
+  b.spaces.push(localSpace(b, gu, setback / 2 + 1, 1));
+  b.blocks.push({ u: -side * 2, v: 0.6, w: b.w - 5, d: 0.8, h: 1, color: '#3f6f2f', plain: true }); // the clipped hedge
+  backGarden(b, setback + d, '#6b5a48');
+  b.trees = [{ u: side * (b.w / 2 - 3), v: Math.min(b.d - 3, setback + d + 5), s: 0.9, sp: 'birch' }];
 }
 
 // ---- the British Isles, and Japan and Korea

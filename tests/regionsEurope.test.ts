@@ -26,7 +26,8 @@ describe('Europe: Western Europe, and the Low countries with Germany', () => {
     forceRegion('westernEurope');
     const houses = many('house').filter((b) => styleKey(b) === 'westernHouse');
     expect(houses.length).toBeGreaterThan(60);
-    for (const b of houses) expect(standing(b)[0]).toMatchObject({ roof: 'hip' });
+    // (pavillons under hips; longères and chalets under gables: see regionsEarly.test.ts)
+    expect(houses.filter((b) => standing(b)[0].roof === 'hip').length / houses.length).toBeGreaterThan(0.5);
     for (const b of houses) expect(standing(b)[0].shutters).toBeDefined();
     const blocks = many('apartments', 40).filter((b) => styleKey(b) === 'haussmann');
     expect(blocks.length).toBeGreaterThan(10);
@@ -53,7 +54,7 @@ describe('Europe: Western Europe, and the Low countries with Germany', () => {
     const timbered = houses.find((b) => standing(b)[0].timber)!, bare = { ...timbered, blocks: timbered.blocks.map((k) => ({ ...k, timber: undefined })) };
     expect(tris(timbered)).toBeGreaterThan(tris(bare));
     expect(far(timbered)).toBe(far(bare));
-    expect([...new Set(Array.from({ length: 200 }, (_, i) => speciesOf('centralEurope', (i % 10) / 10, ((i * 37) % 100) / 100)))].sort()).toEqual([0, 1, 2]);
+    expect([...new Set(Array.from({ length: 200 }, (_, i) => speciesOf('centralEurope', (i % 10) / 10, ((i * 37) % 100) / 100)))].sort()).toEqual([0, 1, 2, 3]);
   });
 
   it('each costs about what its kind did: within a fifth up close', () => {

@@ -176,11 +176,11 @@ The regions with styles of their own so far (`src/world/layouts/regional.ts`; th
 
 | | Western Europe | Low countries and Germany |
 |---|---|---|
-| Houses | a pavillon of pale render under a hip of slate or tiles, shutters, a low wall and hedge, a garage | white render under a steep gable of red tiles, half-timbered now and then, a garage, a hedge |
-| Terraces | render under slate gables, shutters | brick, gables to the street, stepped |
-| Walk-ups, shopfronts | stone under slate mansards, shutters | render under steep tiled hips (half-timbered now and then); shopfronts in brick with stepped gables |
+| Houses | a pavillon of pale render under a hip of slate or tiles, shutters, a low wall and hedge with a painted iron portail, a garage; three in ten Breton longères (one long storey of granite or render under a steep slate gable, a dormer, white shutters, a low stone wall); Alpine chalets (half in Switzerland) | white render under a steep gable of red tiles, half-timbered now and then, a garage, a hedge; Dutch brick houses gable end to the street under black glazed or orange tiles, a door canopy, a clipped hedge, a birch (most in the Netherlands and Denmark); Alpine chalets (half in Austria): render below, dark timber above, a low wide gable, a balcony with geraniums |
+| Terraces | render under slate gables, shutters, iron railings to the street | brick, gables to the street, stepped, a clipped hedge |
+| Walk-ups, shopfronts | stone under slate mansards, shutters, iron balconies up the front on most; café awnings and painted fascias over the shops | render under steep tiled hips (half-timbered now and then), balconies on some; shopfronts in brick with stepped gables and painted fascias |
 | Apartments | Haussmann: cream stone, slate mansard, the long iron balconies of the second floor and the top | render under a steep hip of red tiles |
-| Wild trees | as anywhere | mixed broadleaf, spruce stands |
+| Wild trees | oak and beech, planes and poplars, pine stands | mixed broadleaf, spruce stands, birches |
 
 | | British Isles | Japan and Korea |
 |---|---|---|
