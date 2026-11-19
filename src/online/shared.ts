@@ -10,7 +10,7 @@ import type { RoadNetwork } from '../net/network';
 import type { BusRoute, World } from '../world/world';
 import { setZone, zoneable, zoneNote, zoneOf, ZONE_ORDER, ZONES, zoneStretch, type ZoneId } from '../world/zoning';
 import { SIZES, sizesOf, type SizeId } from '../world/sizes';
-import { plantUse, SUPPLY, supplyMult, type PlantUtility, type Utility } from '../world/living';
+import { nearOf, plantUse, SUPPLY, supplyMult, wealthyNeeds, type PlantUtility, type Utility } from '../world/living';
 import { HILLS, hillStamps, setHills, type HillStamp } from '../world/hills';
 import { asIfFilled, setTerrain, terrainStamps, type Stamp } from '../world/water';
 import { strengthOf } from '../world/brush';
@@ -118,10 +118,12 @@ export const dabWeight = (r: number, M: number) => Math.max(1, (r / M) ** 2);
  * A home's happiness for its place card: its desirability, and what that is made of (in DESIRE_KEYS order, to a tenth
  * of a point) once the hour has scored it. Nothing for a building nobody lives in.
  */
-export function homeHappiness(w: World, b: Building): { happy?: { score: number; why: number[] | null } } {
+export function homeHappiness(w: World, b: Building): { happy?: { score: number; why: number[] | null; wealthy: { band: 0 | 1 | 2; needs: { label: string; ok: boolean }[] } } } {
   if (!isHome(b.kind) || !(b.households > 0)) return {};
   const q = w.living.homeParts.get(b.id);
-  return { happy: { score: b.desire ?? 60, why: q ? Array.from(q, (v) => v / 10) : null } };
+  // (what the last hour scored against, so the card agrees with who moved; the whole map's list only before the first hour)
+  const needs = wealthyNeeds(centreOf(b), w.living.near ?? nearOf(w.buildings.values())).map(({ label, ok }) => ({ label, ok }));
+  return { happy: { score: b.desire ?? 60, why: q ? Array.from(q, (v) => v / 10) : null, wealthy: { band: b.wealth ?? 1, needs } } };
 }
 
 /**

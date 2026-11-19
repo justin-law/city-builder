@@ -4,7 +4,7 @@ import { bez } from '../net/geometry';
 import { type Building, type BuildingKind, centreOf, isHome, KINDS } from '../world/buildings';
 import { demandWhy } from '../world/growth';
 import { DENSITY_BANDS, densityGrid, densityPeople, densityT, perHectare } from '../world/density';
-import { AMENITIES, BANDS, type DesireParts, DESIRE_KEYS, nearOf, PERK_CAP, PERKS, perksAt, POLL_CELL, type PlantUtility, SHORT_KEYS, unpackShorts, UTILITIES, type Utility } from '../world/living';
+import { AMENITIES, BAND_AT, BANDS, WEALTHY_KEEP, WEALTHY_NEEDS, type DesireParts, DESIRE_KEYS, nearOf, PERK_CAP, PERKS, perksAt, POLL_CELL, type PlantUtility, SHORT_KEYS, unpackShorts, UTILITIES, type Utility } from '../world/living';
 
 /** A distance in words: 350 m, 1.8 km. */
 export const metres = (m: number) => (m >= 1000 ? `${m / 1000} km` : `${m} m`);
@@ -213,7 +213,7 @@ export function fieldLegend(world: World, view: FieldView): Legend {
       title: world.plots ? (mine ? 'Income: your town' : 'Income: the region') : 'Income',
       scale: { css: `linear-gradient(to right, ${INCOME_STOPS.join(', ')})`, ticks: ['Low', 'Middle', 'High'] },
       rows: [2, 1, 0].map((k) => ({ color: BAND_COLORS[k], label: BANDS[k], figure: share(k) })),
-      note: `Orange: most households on that patch are low income. Blue: most are high. Pale: middle income, or a mix. The figures count households. A home moves up a band at desirability 68 (high) or 42 (middle), down if it falls below. Click a home for its band.`,
+      note: `Orange: most households on that patch are low income. Blue: most are high. Pale: middle income, or a mix. The figures count households. A home moves up a band at desirability 42 (middle) or 68 (high), down if it falls below. High income also wants police, fire, a hospital, a school and a park well in reach. Click a home for its band and what it is missing.`,
     };
   }
   if (view === 'services' || view === 'leisure') {
@@ -367,7 +367,7 @@ export function happinessHtml(h: Omit<ReturnType<typeof happiness>, 'short'> & {
     <div class="row"><span>High · middle · low income</span><b>${pct(h.bands[2])} · ${pct(h.bands[1])} · ${pct(h.bands[0])}</b></div>
     ${h.poor ? `<div class="row"><span>Households in poor homes (under 42)</span><b>${h.poor.toLocaleString()}</b></div>` : ''}
     ${rows}
-    <p class="hint" style="margin-top:8px">Every home starts from about 60 and gains or loses points for each of these. Households drift up an income band at 42 and 68, and richer ones pay more tax. <button class="link" data-view="desire">Show desirability on the map</button></p>`;
+    <p class="hint" style="margin-top:8px">Every home starts from about 60 and gains or loses points for each of these. Households drift up an income band at 42 and 68 (high income also wants police, fire, a hospital, a school and a park close by), and richer ones pay more tax. <button class="link" data-view="desire">Show desirability on the map</button></p>`;
 }
 
 /**
@@ -375,7 +375,7 @@ export function happinessHtml(h: Omit<ReturnType<typeof happiness>, 'short'> & {
  * happiness"), its score out of 100, and, when known, each part (`why`, DESIRE_KEYS order) as a small meter
  * against its best, with what to do about the one that costs the most. A <details>, open or shut by `open`.
  */
-export function happyCardHtml(o: { title: string; of: string; score: number; why: number[] | null; open: boolean }): string {
+export function happyCardHtml(o: { title: string; of: string; score: number; why: number[] | null; open: boolean; wealthy?: { band: number; needs: { label: string; ok: boolean }[] } }): string {
   const v1 = (x: number) => { const v = Math.round(x * 10) / 10; return `${v > 0 ? '+' : ''}${v}`; };
   const parts = o.why ? (Object.fromEntries(DESIRE_KEYS.map((k, i) => [k, o.why![i] ?? 0])) as unknown as DesireParts) : null;
   const tone = (t: number) => (t < 0.4 ? 'bad' : t < 0.75 ? 'mid' : 'good');
@@ -393,12 +393,29 @@ export function happyCardHtml(o: { title: string; of: string; score: number; why
       return `<li class="${tone(t)}"><span>${p.name}${p === worst && p.lost >= 3 ? ' <em>Biggest drag</em>' : ''}</span><small>${v1(p.v)} <span>best ${v1(p.best)}</span></small><i><b style="width:${Math.round(t * 100)}%"></b></i>${chips}</li>`;
     }).join('')}</ul>
       ${worst.lost >= 3 ? `<p class="sw-hfix">${fix}</p>` : ''}
-      <p class="sw-hnote">Every home starts from ${Math.round(parts.base)} and gains or loses points for each of these. Households move up an income band at 42 and 68.</p>`;
+      <p class="sw-hnote">Every home starts from ${Math.round(parts.base)} and gains or loses points for each of these. Households move up an income band at 42 and 68; high income also wants its services close by.</p>`;
   }
   const score = Math.round(o.score);
+  // (outside the <details>, so it shows with the breakdown shut: it is the thing to build next)
   return `<details class="sw-happy"${o.open ? ' open' : ''}>
     <summary><span class="sw-hscore ${score >= 68 ? 'good' : score >= 42 ? 'mid' : 'bad'}">${score}</span><span><b>${o.title}</b><small>${o.of}</small></span><svg viewBox="0 0 24 24" class="line"><path d="M6 9l6 6 6-6"/></svg></summary>
-    ${rows}</details>`;
+    ${rows}</details>${o.wealthy ? wealthyHtml({ ...o.wealthy, desire: o.score }) : ''}`;
+}
+
+/**
+ * For a home's card: the services high-income households want close by (living.ts WEALTHY_NEEDS), each ticked or
+ * crossed, and what that means for this home: whether they would move in, or whether those already here will stay.
+ */
+export function wealthyHtml(o: { band: number; desire?: number; needs: { label: string; ok: boolean }[] }): string {
+  const missing = o.needs.filter((n) => !n.ok).length, all = WEALTHY_NEEDS.length;
+  const short = (o.desire ?? 100) < BAND_AT[1];
+  const say = o.band === 2
+    ? missing === 0 ? 'They have everything they want here.'
+      : missing <= all - WEALTHY_KEEP ? 'One is missing: they put up with that, but lose another and they start moving out.'
+      : `${missing} are missing, so high-income households are slowly moving out. Build what has a cross to keep them.`
+    : missing === 0 && !short ? 'All in reach: high-income households will move in here.'
+      : `They only move in with all ${all} well in reach${short ? `, and desirability ${BAND_AT[1]} or more` : ''}. ${missing ? `Missing: ${o.needs.filter((n) => !n.ok).map((n) => n.label.toLowerCase()).join(', ')}.` : ''}`;
+  return `<div class="wealthy"><p class="wealthy-h"><b>High-income households want</b></p><p class="wealthy-needs" role="list">${o.needs.map((n) => `<span role="listitem" class="${n.ok ? 'ok' : 'miss'}" aria-label="${n.label}: ${n.ok ? 'in reach' : 'missing'}">${n.ok ? '✓' : '✗'} ${n.label}</span>`).join('')}</p><p class="wealthy-say">${say.trim()}</p></div>`;
 }
 
 const CODE = { r: 'Residential', c: 'Commercial', o: 'Office', i: 'Industrial' } as const;

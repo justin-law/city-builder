@@ -211,7 +211,7 @@ export class Goals {
     if (t.households >= 40 && t.jobs < t.households * 0.5) { const jobs = nextStep(t.jobs); c.push({ kind: 'jobs', want: jobs, cash: 100_000 + jobs * 300, influence: 8, text: `Everybody here drives downtown to work. Get ${jobs} jobs onto your own land: ${this.jobsHint(p)}.` }); }
     if (t.households >= 30 && t.desire < 75) { const d = Math.floor(t.desire / 5) * 5 + 5; c.push({ kind: 'desire', want: d, cash: 150_000, influence: 12, text: `Residents think the town could be nicer. Raise the average desirability of your homes to ${d}: less traffic past the door, cleaner air, shorter trips.` }); }
     if (t.households >= 150 && !t.routes) c.push({ kind: 'bus', want: 1, cash: 400_000, influence: 15, text: 'Downtown is asking for fewer cars. Open a bus route from your town.' });
-    if (t.households >= 100) { const h = nextStep(t.high); c.push({ kind: 'wealth', want: h, cash: 150_000 + h * 1000, influence: 12, text: `The council would like a better class of taxpayer. Attract ${h} high-income households: they come where homes are most desirable.` }); }
+    if (t.households >= 100) { const h = nextStep(t.high); c.push({ kind: 'wealth', want: h, cash: 150_000 + h * 1000, influence: 12, text: `The council would like a better class of taxpayer. Attract ${h} high-income households: they come where homes are most desirable and have police, fire, a hospital, a school and a park close by.` }); }
     const fresh = c.filter((r) => r.kind !== s.last);
     const pool = fresh.length ? fresh : c;
     return pool[s.done % pool.length] ?? null;

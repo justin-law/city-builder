@@ -1604,7 +1604,7 @@ barMessage(text: string, bad: boolean, ms = bad ? 5000 : 4000): boolean {
       <button type="button" class="sw-x" data-act="close" title="Close">×</button>
       <h3>${esc(info.what)}${br ? ' bridge' : ''}</h3>
       <p class="sw-by">${info.usual ? `${esc(info.usual)} · ` : ''}${by}${detail ? `<span> · ${esc(detail)}</span>` : ''}</p>
-      ${info.happy ? happyCardHtml({ title: 'Household happiness', of: `${info.detail ? `${esc(info.detail.split(' · ')[0])} in this home` : 'This home'}, out of 100`, score: info.happy.score, why: info.happy.why, open: this.happyOpen }) : ''}
+      ${info.happy ? happyCardHtml({ title: 'Household happiness', of: `${info.detail ? `${esc(info.detail.split(' · ')[0])} in this home` : 'This home'}, out of 100`, score: info.happy.score, why: info.happy.why, open: this.happyOpen, wealthy: info.happy.wealthy }) : ''}
       ${info.plant?.length ? plantHtml(info.plant, true) : ''}
       ${pinned.row}
       ${bridges}

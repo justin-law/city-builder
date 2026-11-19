@@ -20,7 +20,7 @@ import type { World } from '../world/world';
 import { fmt, net as ledgerNet, RATES, type Mood } from '../world/economy';
 import { CAREER } from '../world/career';
 import { checkMovements } from '../net/movements';
-import { BANDS, farmWater, FULL_SHARE, harvest, nearOf, PERK_CAP, PERKS, perksAt, SEATS, SUPPLY, townUtilityText, UTILITIES, type Utility } from '../world/living';
+import { BANDS, farmWater, FULL_SHARE, harvest, nearOf, wealthyNeeds, PERK_CAP, PERKS, perksAt, SEATS, SUPPLY, townUtilityText, UTILITIES, type Utility } from '../world/living';
 import { INFLUENCE, MONEY } from '../world/plots';
 import { flowNet, perRealHour } from '../world/treasury';
 import type { Money } from '../online/protocol';
@@ -32,7 +32,7 @@ import { scenarioById, type ScenarioView } from '../world/scenarios';
 import { MAP_VIEWS, type MapView } from './towns';
 import { DETAIL_DEFAULT, detailName } from '../render/detail';
 import { makesText, modelKey, UTILITY_SERVICES, utilityModels, type ServiceId } from './utilityMenu';
-import { demandHtml, happiness, happinessHtml, metres, plantHtml, type Legend } from './insight';
+import { demandHtml, happiness, happinessHtml, metres, plantHtml, wealthyHtml, type Legend } from './insight';
 import { shortcutsHtml } from './shortcuts';
 import { BUILD_SECTIONS, clockLabel, ridesPerDay, supplies, unlockLabel, until, UTILITY_NOTE } from './hudData';
 import { approvalHtml, ledgerHtml } from './cards';
@@ -1347,7 +1347,7 @@ export class Hud {
     $('careerStat').classList.toggle('hidden', !c);
     const L = this.world.living, total = L.bands[0] + L.bands[1] + L.bands[2];
     $('statWealth').textContent = total ? `${L.bands[2].toLocaleString()} (${Math.round((L.bands[2] / total) * 100)}%)` : '–';
-    $('wealthStat').title = `Households by income: ${L.bands[2].toLocaleString()} high, ${L.bands[1].toLocaleString()} middle, ${L.bands[0].toLocaleString()} low. Average desirability ${Math.round(L.desirability)}. Richer households pay more tax, and leave if the place gets worse. Click for what makes people happy here (H).`;
+    $('wealthStat').title = `Households by income: ${L.bands[2].toLocaleString()} high, ${L.bands[1].toLocaleString()} middle, ${L.bands[0].toLocaleString()} low. Average desirability ${Math.round(L.desirability)}. Richer households pay more tax, want police, fire, a hospital, a school and a park close by, and leave if the place gets worse. Click for what makes people happy here (H).`;
     $('servicesStat').classList.toggle('hidden', !this.world.plots);
     if (this.world.plots) {
       // (your own town's: your plants serve you first, and what you don't need goes to the region)
@@ -1438,7 +1438,7 @@ export class Hud {
       const L = w.living, air = L.pollutionAt(centreOf(b));
       const home = b.households > 0 ? `<div class="row"><span>Households</span><b>${b.households} · ${BANDS[b.wealth ?? 1].toLowerCase()}</b></div>
         <div class="row"><span>Height</span><b>${Math.round(heightOf(b))} m</b></div>
-        <div class="row"><span>Desirability</span><b>${b.desire ?? '–'}${b.desire === undefined ? '' : ' / 100'}</b></div>${this.perkRows(b)}` : '';
+        <div class="row"><span>Desirability</span><b>${b.desire ?? '–'}${b.desire === undefined ? '' : ' / 100'}</b></div>${wealthyHtml({ band: b.wealth ?? 1, desire: b.desire, needs: wealthyNeeds(centreOf(b), w.living.near ?? nearOf(w.buildings.values())) })}${this.perkRows(b)}` : '';
       const perk = PERKS[b.kind];
       const gives = perk ? `<div class="row"><span>Homes within ${metres(within(perk) * FULL_SHARE)}</span><b>+${perk.points} desirability</b></div><div class="row"><span>Fading to nothing at</span><b>${metres(within(perk))}</b></div>${perk.beside ? `<div class="row"><span>Homes within ${perk.beside.within} m</span><b>${perk.beside.points} (noise)</b></div>` : ''}<p class="hint">Measured as the crow flies. Homes inside the inner ring on the map get all of it; between the rings, less the further out they are; beyond the outer ring, nothing.</p>` : '';
       // Whose it is: a plant serves its owner's town first (see living.ts allocate), so say how its output splits.

@@ -328,3 +328,15 @@ body.online .speed, body.online #redoBtn { display: none; }
   #toast { top: 96px; font-size: 12.5px; }
   #modal .card { padding: 18px 16px; }
 }
+
+/* What high-income households want near a home (insight.ts wealthyHtml), on the solo inspector and the shared world's home card. */
+.wealthy { margin: 8px 0 4px; }
+.wealthy p { margin: 0; }
+.wealthy-h { font-size: 12px; }
+.wealthy-needs { display: flex; flex-wrap: wrap; gap: 4px; margin: 4px 0 !important; }
+.wealthy-needs span { padding: 1px 8px; border-radius: 9px; font-size: 12px; white-space: nowrap; background: #e6f4ea; color: #137333; }
+.wealthy-needs span.miss { background: #fce8e6; color: #c5221f; }
+.wealthy-say { font-size: 12px; color: var(--muted); }
+#sw .wealthy { margin: 10px 2px 0; }
+#sw .wealthy-h, #sw .wealthy-needs span, #sw .wealthy-say { font-size: 13px; }
+#sw .wealthy-say { color: var(--sw-muted); }

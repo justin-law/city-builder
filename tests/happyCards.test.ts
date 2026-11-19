@@ -40,7 +40,7 @@ describe("a home's happiness", () => {
     const { w, place } = town();
     const home = place('house', -3600, 3230), shop = place('storefront', -3300, 3230);
     home.households = 2;
-    expect(homeHappiness(w, home).happy).toEqual({ score: home.desire ?? 60, why: null }); // (not scored yet)
+    expect(homeHappiness(w, home).happy).toMatchObject({ score: home.desire ?? 60, why: null, wealthy: { band: 1 } }); // (not scored yet)
     w.living.hour(quiet);
     const h = homeHappiness(w, home).happy!;
     expect(h.score).toBe(home.desire);

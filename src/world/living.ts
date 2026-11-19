@@ -157,7 +157,29 @@ export const BANDS = ['Low income', 'Middle income', 'High income'] as const;
 /** Property tax multiplier by income band. */
 export const BAND_TAX = [0.6, 1, 1.9];
 /** Desirability a home needs to hold the middle and the high band. */
-const BAND_AT = [42, 68];
+export const BAND_AT = [42, 68];
+/** How likely a home is to change hands in an hour, a band at a time towards what its desirability supports. */
+const MOVE = 0.15;
+
+/**
+ * What high-income households insist on having close by, beyond a desirable home: each one counts when a home is
+ * well inside its reach (at least WEALTHY_COVER of its full effect; see fade). They only move in where they have
+ * all of them, and once in, put up with one going missing; short of two or more they drift away, slowly
+ * (WEALTHY_LEAVE an hour, against MOVE for a home that has simply got worse), so a town that falls behind on its
+ * services loses its rich households over a few days, not overnight.
+ */
+export const WEALTHY_NEEDS: readonly { key: string; label: string; perks?: BuildingKind[]; schools?: true }[] = [
+  { key: 'police', label: 'Police', perks: ['police'] },
+  { key: 'fire', label: 'Fire', perks: ['fire'] },
+  { key: 'hospital', label: 'Hospital', perks: ['hospital'] },
+  { key: 'school', label: 'School', schools: true },
+  { key: 'park', label: 'Park', perks: ['park', 'sportsfield'] },
+];
+export const WEALTHY_COVER = 0.5;
+/** How many of WEALTHY_NEEDS a high-income home must keep to stay high income. */
+export const WEALTHY_KEEP = WEALTHY_NEEDS.length - 1;
+/** The chance an hour that a high-income home short of its services moves down a band. */
+export const WEALTHY_LEAVE = 0.03;
 
 /** Households each school serves: an elementary school its neighbourhood, a high school a district, a college a town. */
 export const SEATS: Record<'primary' | 'school' | 'college', number> = { primary: 1500, school: 2500, college: 8000 };
@@ -272,18 +294,44 @@ export function nearOf(buildings: Iterable<Building>): Near {
 }
 
 /** The services and leisure a home at p has in reach: each one's label and points, and the two totals (capped). */
-export function perksAt(p: V2, near: Near): { list: { label: string; points: number }[]; services: number; leisure: number } {
-  const list: { label: string; points: number }[] = [], sum = { services: 0, leisure: 0 };
+export function perksAt(p: V2, near: Near): { list: { label: string; points: number }[]; services: number; leisure: number; cover: Map<BuildingKind, number> } {
+  const list: { label: string; points: number }[] = [], sum = { services: 0, leisure: 0 }, cover = new Map<BuildingKind, number>();
   let beside = 0;
   for (const [kind, at] of near.perks ?? []) {
     const perk = PERKS[kind]!;
     let d = Infinity, f = 0;
     for (const q of at) { const dq = Math.hypot(q.x - p.x, q.y - p.y); d = Math.min(d, dq); f = Math.max(f, fade(dq, perk.within * (q.r ?? 1))); }
+    cover.set(kind, f);
     const pts = tenth(perk.points * f);
     if (pts > 0) { sum[perk.group] += pts; list.push({ label: perk.label, points: pts }); }
     if (perk.beside && d < perk.beside.within) { beside += perk.beside.points; list.push({ label: `${perk.label} next door (noise, crowds)`, points: perk.beside.points }); }
   }
-  return { list, services: tenth(Math.min(PERK_CAP.services, sum.services)), leisure: tenth(Math.min(PERK_CAP.leisure, sum.leisure) + beside) };
+  return { list, services: tenth(Math.min(PERK_CAP.services, sum.services)), leisure: tenth(Math.min(PERK_CAP.leisure, sum.leisure) + beside), cover };
+}
+
+/** How fully the nearest of these places reaches p, 0 to 1 (see fade), looking only in the squares round it. */
+function nearest(list: V2[] | undefined, r: number, p: V2): number {
+  let best = 0;
+  if (!list?.length) return best;
+  // (only the squares round the home: every home against every shop took half a second an hour on Manhattan)
+  const sq = squares(list, r), i = Math.floor(p.x / r), j = Math.floor(p.y / r);
+  for (let di = -1; di <= 1; di++) for (let dj = -1; dj <= 1; dj++) {
+    for (const q of sq.get(squareKey(i + di, j + dj)) ?? []) if (Math.abs(q.x - p.x) < r && Math.abs(q.y - p.y) < r) best = Math.max(best, fade(Math.hypot(q.x - p.x, q.y - p.y), r));
+  }
+  return best;
+}
+
+/**
+ * Which of WEALTHY_NEEDS a home at p has well in reach. `cover`: what perksAt found for it, if that has been
+ * worked out already. (A school is a high school or an elementary school.)
+ */
+export function wealthyNeeds(p: V2, near: Near, cover = perksAt(p, near).cover): { key: string; label: string; ok: boolean }[] {
+  return WEALTHY_NEEDS.map((n) => ({
+    key: n.key, label: n.label,
+    ok: n.schools
+      ? Math.max(nearest(near.schools, AMENITIES.school.within, p), nearest(near.primaries, AMENITIES.primary.within, p)) >= WEALTHY_COVER
+      : n.perks!.some((k) => (cover.get(k) ?? 0) >= WEALTHY_COVER),
+  }));
 }
 
 /** A farm's harvest, 0 to 1: it needs water, and clean soil. */
@@ -516,19 +564,11 @@ export class Living {
   }
 
   /** What a home's desirability is made of (each part is points added to the total). */
-  parts(b: Building, inp: { segVolume: Map<number, number>; avgTrip: number }, near: Near): DesireParts {
+  parts(b: Building, inp: { segVolume: Map<number, number>; avgTrip: number }, near: Near, cover?: (c: Map<BuildingKind, number>) => void): DesireParts {
     const p = centreOf(b), perks = perksAt(p, near);
+    cover?.(perks.cover);
     // (the nearest of each kind, faded by its distance)
-    const within = (list: V2[] | undefined, r: number) => {
-      let best = 0;
-      if (!list?.length) return best;
-      // (only the squares round the home: every home against every shop took half a second an hour on Manhattan)
-      const sq = squares(list, r), i = Math.floor(p.x / r), j = Math.floor(p.y / r);
-      for (let di = -1; di <= 1; di++) for (let dj = -1; dj <= 1; dj++) {
-        for (const q of sq.get(squareKey(i + di, j + dj)) ?? []) if (Math.abs(q.x - p.x) < r && Math.abs(q.y - p.y) < r) best = Math.max(best, fade(Math.hypot(q.x - p.x, q.y - p.y), r));
-      }
-      return best;
-    };
+    const within = (list: V2[] | undefined, r: number) => nearest(list, r, p);
     return {
       base: b.kind === 'house' ? 62 : 58,
       pollution: -55 * Math.min(1, this.pollutionAt(p)),
@@ -569,6 +609,9 @@ export class Living {
     return (b) => town.get(plots.ownerAt(centreOf(b)) ?? '') ?? region;
   }
 
+  /** Where the things homes care about were at the last hour (for a home's card: see wealthyNeeds). */
+  near: Near | null = null;
+
   /** Each town's average trip (and the region's, under ''), smoothed from hour to hour (see townTrips). */
   private tripEma = new Map<string, number>();
 
@@ -577,7 +620,7 @@ export class Living {
     this.survey(inp.segVolume);
     const tripOf = this.townTrips(inp);
     const all = [...this.world.buildings.values()];
-    const near = nearOf(all);
+    const near = (this.near = nearOf(all));
     const bands = [0, 0, 0];
     let sum = 0, homes = 0, people = 0;
     const avg: Record<string, number> = {};
@@ -586,7 +629,8 @@ export class Living {
     for (const b of all) {
       if (b.kind === 'farm') { const c = centreOf(b); b.harvest = harvest(farmWater(this, c), this.groundAt(c)); continue; }
       if (!isHome(b.kind)) continue;
-      const parts = this.parts(b, { segVolume: inp.segVolume, avgTrip: tripOf(b) }, near);
+      let cover: Map<BuildingKind, number> | undefined;
+      const parts = this.parts(b, { segVolume: inp.segVolume, avgTrip: tripOf(b) }, near, (c) => { cover = c; });
       const d = Math.max(0, Math.min(100, Object.values(parts).reduce((a, x) => a + x, 0)));
       b.desire = Math.round(d);
       const at = centreOf(b);
@@ -600,10 +644,14 @@ export class Living {
       people += b.households;
       let band = b.wealth ?? 1;
       // Households don't all move at once: a few homes change hands each hour, one band at a time.
-      if (this.rnd() < 0.15) {
-        const target = d >= BAND_AT[1] ? 2 : d >= BAND_AT[0] ? 1 : 0;
-        if (target !== band) band += target > band ? 1 : -1;
+      const roll = this.rnd();
+      let target = d >= BAND_AT[1] ? 2 : d >= BAND_AT[0] ? 1 : 0, chance = MOVE;
+      if (target === 2) {
+        // High income also wants its services: all of them to move in, all but one to stay (and leaves slowly).
+        const met = wealthyNeeds(at, near, cover!).filter((n) => n.ok).length;
+        if (met < (band === 2 ? WEALTHY_KEEP : WEALTHY_NEEDS.length)) { target = 1; if (band === 2) chance = WEALTHY_LEAVE; }
       }
+      if (roll < chance && target !== band) band += target > band ? 1 : -1;
       b.wealth = band as 0 | 1 | 2;
       bands[band] += b.households;
       sum += d; homes++;

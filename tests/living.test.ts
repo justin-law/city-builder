@@ -16,6 +16,11 @@ function town() {
   return { w, place, homes };
 }
 
+/** Police, fire, a school, a park and a hospital across the avenue from the houses (what high-income households want). */
+function services(place: ReturnType<typeof town>['place']) {
+  for (const [kind, x] of [['police', -3800], ['fire', -3740], ['school', -3640], ['park', -3540], ['hospital', -3420]] as const) place(kind, x, 3170);
+}
+
 describe('pollution', () => {
   it('spreads from a factory, further downwind (east) than upwind', () => {
     const { w, place } = town();
@@ -33,7 +38,8 @@ describe('pollution', () => {
 
 describe('desirability and income', () => {
   it('scores clean, quiet homes high and lets them fill with richer households, who pay more tax', () => {
-    const { w, homes } = town();
+    const { w, place, homes } = town();
+    services(place); // (high income also wants them: see wealthyNeeds.test.ts)
     for (let h = 0; h < 80; h++) w.living.hour(quiet);
     for (const b of homes) { expect(b.desire).toBeGreaterThan(68); expect(b.wealth).toBe(2); }
     expect(w.living.bands[2]).toBe(homes.length);
@@ -45,8 +51,9 @@ describe('desirability and income', () => {
 
   it('drives them out again when a factory opens upwind, a band at a time', () => {
     const { w, place, homes } = town();
+    services(place);
     for (let h = 0; h < 80; h++) w.living.hour(quiet);
-    place('factory', -3780, 3140); // across the avenue, just west (upwind) of the houses
+    place('factory', -3700, 3260); place('factory', -3920, 3170); // two, just west (upwind) of the houses
     w.living.hour(quiet);
     for (const b of homes) expect(b.desire).toBeLessThan(42);
     expect(homes.some((b) => b.wealth === 2)).toBe(true); // nobody has moved yet... or only a few

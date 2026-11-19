@@ -241,10 +241,13 @@ export interface PlaceInfo {
   /** A bridge (a piece of it was tapped): that piece, to rebuild the crossing from, and its style. */
   bridge?: { seg: number; style: BridgeStyle };
   /** A home: its households' desirability out of 100, and (once it has been scored) each part of it, in living.ts DESIRE_KEYS order. */
-  happy?: { score: number; why: number[] | null };
+  happy?: { score: number; why: number[] | null; wealthy?: WealthyInfo };
   /** A power plant, waterworks, landfill and the like: what it makes, and supply against demand for the town it serves and the region. */
   plant?: PlantUtility[];
 }
+
+/** A home's income band (0 low, 1 middle, 2 high) and which of living.ts WEALTHY_NEEDS it has well in reach. */
+export interface WealthyInfo { band: 0 | 1 | 2; needs: { label: string; ok: boolean }[] }
 
 /** A line's place card: what it is, how many stops and vehicles, and (`edit`) whether this player may change it, or why not. */
 /** A transit line's card. `shuttle`: a subway line set to Line (two ends, trains back and forth) rather than Loop. */
