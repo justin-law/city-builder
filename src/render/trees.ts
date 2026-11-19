@@ -274,6 +274,7 @@ export function speciesOf(region: RegionKey | undefined, n: number, h: number): 
   if (region === 'westernEurope') return n > 0.72 ? 1 : h < 0.3 ? 2 : 0; // (oak and beech, planes and poplars, pine stands)
   if (region === 'britishIsles') return n > 0.75 ? 1 : h < 0.2 ? 2 : 0; // (oak and ash; a few plantations of conifers)
   if (region === 'japanKorea') return n > 0.5 ? 1 : h < 0.15 ? 5 : 0; // (cedar and cypress forest, pines, broadleaf: see CHERRY)
+  if (region === 'usNortheast') return n > 0.65 ? 1 : h < 0.12 ? 3 : 0; // (maples and oaks, white pine stands, birches up north)
   if (region === 'sunBelt') return n > 0.6 ? 1 : h < 0.2 ? 7 : 0; // (live oaks, southern pines, palms)
   if (region === 'latinAmerica') return n > 0.65 ? 2 : h < 0.3 ? 7 : 0; // (tropical broadleaf, palms)
   if (region === 'southAsia') return n > 0.7 ? 2 : h < 0.25 ? 7 : 0; // (banyan and neem, palms in the south)

@@ -6,6 +6,7 @@ import { APARTMENT_FORMS, blocked, centreOf, forceNextStyle, planBuilding, TOWER
 import { addFoliage } from './foliage';
 import { deepLot, frontageOf, GAP_EDGE, widestFit } from './infill';
 import { fromLonLat, LAND } from './nyc';
+import { setStyleKeepOut, worldRegion } from './regions';
 import { buildNycTransit } from './nycTransit';
 import { waterDepth } from './water';
 import type { World } from './world';
@@ -75,6 +76,8 @@ export function inside(p: V2, ring: V2[]): boolean {
 }
 /** Is p on Manhattan (its outline as drawn)? */
 export const onManhattan = (p: V2): boolean => inside(p, islandOutline());
+// (in New York State, Manhattan keeps the styles it was designed with: the US Northeast's later ones keep off it, see regions.ts)
+setStyleKeepOut((p) => worldRegion().division === 'US-NY' && onManhattan(p));
 
 /**
  * A ring inside the island's shore, `inset(n, west)` metres in from the water all the way round (n the street

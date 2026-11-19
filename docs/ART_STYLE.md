@@ -190,6 +190,16 @@ The regions with styles of their own so far (`src/world/layouts/regional.ts`; th
 | Apartments | a red-brick mansion block on a stone base under a slate hip | a slab of ten to fifteen floors, a balcony along every floor, a lift tower |
 | Wild trees | oak and ash, a few conifer plantations | cedar and cypress forest, pines, broadleaves with cherry blossom now and then |
 
+| | US Northeast and Midwest cores |
+|---|---|
+| Houses | New England colonials (two storeys of clapboard under a side gable, black shutters, a pediment over the door), Cape Cods (a storey and a half of grey shingle or white clapboard, a steep gable, two dormers), Victorians (painted sage, mustard, plum, gable end to the street, a porch along the front); a drive to a detached garage behind, a white picket fence, a maple |
+| Terraces | brownstones (as Manhattan has them), and Philadelphia's and Baltimore's red-brick rows with a door canopy to each house |
+| Walk-ups, shopfronts | brick walk-ups with fire escapes and water tanks, triple-deckers (as Manhattan has them); a main street of brick and paint with awnings and painted fascias |
+| Apartments | pre-war court apartments: four to six storeys of brick in a U round a planted court open to the street, a pale cornice, a canopy over the door, a wooden water tank |
+| Wild trees | maples and oaks, white pine stands, birches |
+
+The Northeast's newer styles (ids 89 to 92) keep off Manhattan (`setStyleKeepOut`, set by world/manhattan.ts), whose buildings stay as designed.
+
 | | US Sun Belt |
 |---|---|
 | Houses | ranch houses: one storey of stucco under a low hip of clay tiles, a garage wing, a block-walled back yard with a pool more often than not, palms; gravel front yards in the desert (AZ, NM, NV). In Arizona and New Mexico, Pueblo revival as often: flat-roofed adobe, a storey stepped up now and then, vigas, a walled court, a ramada |

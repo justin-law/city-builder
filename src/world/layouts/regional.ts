@@ -273,6 +273,8 @@ const MAKEOVERS: Record<string, Makeover> = {
   easternRow: { walls: BAROQUE, roofs: RED_TILES, roof: 'gable', rise: 4, tiles: true },
   easternWalkup: { walls: BAROQUE, roofs: RED_TILES, roof: 'hip', rise: 3.6, tiles: true, onlyTall: true },
   easternFront: { walls: BAROQUE, roofs: RED_TILES, roof: 'gable', rise: 3.4, tiles: true, onlyTall: true },
+  neRow: { walls: ['#9a4a35', '#8e4a3a', '#a85a40', '#7a3f33', '#b8805a'], roofs: [], entries: '#2f5d3a' },
+  neFront: { walls: ['#9a4a35', '#8e4a3a', '#a85a40', '#c9a77c', '#efe9dc', '#5a6068'], roofs: [], awnings: ['#2f5d3a', '#8c2f2a', '#1f2f4f', '#c9b48a', '#3a3d42'], fascia: ['#1f2226', '#2f4f3a', '#8c2f2a', '#efe9dc', '#1f2f4f'] },
 };
 
 /**

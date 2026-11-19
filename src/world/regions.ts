@@ -262,7 +262,18 @@ export const STYLES: StyleDef[] = [
   { id: 86, kind: 'walkup', key: 'easternWalkup', regions: { easternEurope: 1 } },
   { id: 87, kind: 'apartments', key: 'panelBlock', regions: { easternEurope: 1 }, fits: (b) => (b.size ?? 'medium') === 'medium' },
   { id: 88, kind: 'storefront', key: 'easternFront', regions: { easternEurope: 1 } },
+  // The US Northeast filled out (houses it had none of; Philadelphia's and Baltimore's rows, pre-war court apartments, a main street of
+  // brick): never on Manhattan, whose buildings stay as they were designed (keptOut).
+  { id: 89, kind: 'house', key: 'neHouse', regions: { usNortheast: 1 } },
+  { id: 90, kind: 'rowhouse', key: 'neRow', regions: { usNortheast: 0.5 }, fits: (b) => !keptOut(b) },
+  { id: 91, kind: 'apartments', key: 'neCourt', regions: { usNortheast: 1 }, fits: (b) => (b.size ?? 'medium') === 'medium' && !keptOut(b) },
+  { id: 92, kind: 'storefront', key: 'neFront', regions: { usNortheast: 1 }, fits: (b) => !keptOut(b) },
 ];
+
+/** Where newer styles keep out: set by world/manhattan.ts, so Manhattan's buildings stay as they were designed. */
+let keepOut: ((p: V2) => boolean) | null = null;
+export const setStyleKeepOut = (f: ((p: V2) => boolean) | null): void => { keepOut = f; };
+const keptOut = (b: Building): boolean => !!keepOut && keepOut({ x: b.ox + b.vx * b.d / 2, y: b.oy + b.vy * b.d / 2 });
 
 /** The Southwest, where houses are Pueblo revival as often as not (any Sun Belt map whose state isn't known: a forced region). */
 const SOUTHWEST = new Set(['US-AZ', 'US-NM']);

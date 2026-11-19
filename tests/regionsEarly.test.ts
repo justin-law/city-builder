@@ -3,7 +3,7 @@ import { straight } from '../src/net/geometry';
 import { buildingChunk } from '../src/render/buildingMesh';
 import { speciesOf } from '../src/render/trees';
 import { planBuilding, type Building, type BuildingKind } from '../src/world/buildings';
-import { forceRegion, styleKey, type RegionKey } from '../src/world/regions';
+import { forceRegion, setStyleKeepOut, styleKey, type RegionKey } from '../src/world/regions';
 import { World } from '../src/world/world';
 
 /**
@@ -116,6 +116,26 @@ describe('the first regions, filled out', () => {
     for (const b of of('rowhouse', 'japanRow')) expect(b.blocks.filter((k) => k.h === 0.15 && k.y0 === 2.4).length).toBe(standing(b).length);
   });
 
+  it('the US Northeast: colonials, Capes with dormers, Victorians with porches; brick rows, court apartments, a brick main street; never on Manhattan', () => {
+    forceRegion('usNortheast');
+    const houses = of('house', 'neHouse', 240), main = (b: Building) => standing(b)[0];
+    const capes = houses.filter((b) => main(b).h === 3.2), victorians = houses.filter((b) => main(b).ridge === 'v'), colonials = houses.filter((b) => main(b).h === 6);
+    for (const f of [capes, victorians, colonials]) expect(f.length / houses.length).toBeGreaterThan(0.15);
+    for (const b of capes) expect(b.blocks.filter((k) => k.plain && k.y0 === 3.4 && k.roof === 'gable')).toHaveLength(2); // (the dormers)
+    for (const b of victorians) expect(b.blocks.some((k) => k.plain && k.d === 2.4 && k.y0 === 2.8)).toBe(true); // (the porch)
+    for (const b of houses) expect(b.blocks.some((k) => k.plain && k.color === '#f2efe8' && k.h === 1 && k.d === 0.08)).toBe(true); // (the picket fence)
+    const courts = of('apartments', 'neCourt', 60);
+    expect(courts.length).toBeGreaterThan(20);
+    for (const b of courts) { expect(standing(b)).toHaveLength(3); expect(b.blocks.some((k) => k.tank !== undefined)).toBe(true); }
+    for (const b of of('storefront', 'neFront')) expect(b.blocks.some((k) => k.plain && k.d === 1.4 && k.y0 === 2.7)).toBe(true);
+    expect(of('rowhouse', 'neRow').length).toBeGreaterThan(10);
+    expect([...new Set(Array.from({ length: 200 }, (_, i) => speciesOf('usNortheast', (i % 10) / 10, ((i * 37) % 100) / 100)))].sort()).toEqual([0, 1, 3]);
+    // Manhattan keeps what it was designed with: the newer styles keep off it (world/manhattan.ts sets the guard).
+    setStyleKeepOut(() => true);
+    try { for (const kind of ['rowhouse', 'apartments', 'storefront'] as const) for (const b of many(kind, 60)) expect(['neRow', 'neCourt', 'neFront']).not.toContain(styleKey(b)); }
+    finally { setStyleKeepOut(null); }
+  });
+
   it('each costs about what its kind did: within a fifth up close', () => {
     withinAFifth('nordic', ['nordicHouse', 'nordicRow', 'nordicWalkup', 'nordicBlock', 'nordicFront']);
     withinAFifth('mediterranean', ['medHouse', 'whiteCube', 'medRow', 'medWalkup', 'medBlock', 'medFront']);
@@ -123,5 +143,6 @@ describe('the first regions, filled out', () => {
     withinAFifth('centralEurope', ['germanHouse', 'dutchRow', 'germanWalkup', 'germanBlock', 'dutchFront']);
     withinAFifth('britishIsles', ['britishSemi', 'britishRow', 'britishWalkup', 'mansionBlock', 'britishFront']);
     withinAFifth('japanKorea', ['japanHouse', 'japanRow', 'japanWalkup', 'apartmentSlab', 'japanFront']);
+    withinAFifth('usNortheast', ['neHouse', 'neRow', 'neCourt', 'neFront']); // (the brownstones and walk-ups as they always were: Manhattan's)
   });
 });

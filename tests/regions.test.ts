@@ -78,7 +78,7 @@ describe('architecture regions', () => {
     forceRegion('usNortheast');
     const share = (x: number) => {
       let brown = 0;
-      for (let seed = 1; seed <= 400; seed++) if (planBuildingFacing('rowhouse', { x, y: 10 }, { x: 0, y: 1 }, null, seed).style === 2) brown++;
+      for (let seed = 1; seed <= 400; seed++) if ([2, 90].includes(planBuildingFacing('rowhouse', { x, y: 10 }, { x: 0, y: 1 }, null, seed).style!)) brown++; // (brownstones and Philadelphia's rows)
       return brown / 400;
     };
     const core = share(-500), out = share(3500); // (downtown is at x -500)
