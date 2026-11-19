@@ -26,46 +26,83 @@ function backGarden(b: Building, back: number, color = FENCE): void {
   b.blocks.push({ u: 0, v: b.d - 0.3, w: b.w - 0.3, d: 0.15, h: 1.4, color, plain: true });
 }
 
+/** A fence or wall along the street front, `h` high and `d` thick, with a gap `gap` wide for the drive at `gu` (none: no gap). */
+function streetFence(b: Building, color: string, h: number, d: number, gu?: number, gap = 3.4, v = 0.3): void {
+  if (gu === undefined) { b.blocks.push({ u: 0, v, w: b.w - 0.6, d, h, color, plain: true }); return; }
+  for (const s of [-1, 1]) {
+    const a = s < 0 ? -b.w / 2 + 0.3 : gu + gap / 2, c = s < 0 ? gu - gap / 2 : b.w / 2 - 0.3;
+    if (c - a > 0.5) b.blocks.push({ u: (a + c) / 2, v, w: c - a, d, h, color, plain: true });
+  }
+}
+
+/** A white flagpole in the garden with the country's pennant at the top, as in a Nordic garden (up close only). */
+function flagpole(b: Building, u: number, v: number): void {
+  const c = worldRegion().country, pennant = c === 'SE' || c === 'FI' || c === 'AX' ? '#2a6db5' : '#c8102e';
+  b.blocks.push({ u, v, w: 0.14, d: 0.14, h: 8, color: '#f2efe8', plain: true, detail: true });
+  b.blocks.push({ u: u + 1.3, v, w: 2.4, d: 0.05, h: 0.3, y0: 7.4, color: pennant, plain: true, detail: true });
+}
+
 /**
- * A Nordic house: a storey and a half of painted timber under a steep dark gable, a little porch at the door, a shed in the garden,
- * a gravel drive and no garage. Birches and a pine round it.
+ * A Nordic house, in one of three forms. A storey and a half of painted timber under a steep dark gable, a little porch at the door, a
+ * shed in the garden, a gravel drive and no garage. Or two full storeys of boards (a Norwegian or Finnish villa) with a glazed veranda
+ * to one side. Or a Danish bungalow of yellow brick under a steep roof of black glazed tiles, a carport and a beech hedge. A white
+ * picket fence to the street, a flagpole in the garden now and then; birches and a spruce round it.
  */
 export function nordicHouse(b: Building, rnd: () => number): void {
-  const wall = pick(rnd, NORDIC_WALLS), roof = pick(rnd, NORDIC_ROOFS), side = rnd() < 0.5 ? -1 : 1;
-  const w = Math.min(10.5, b.w - 5), d = 8 + rnd() * 1.5, setback = 5 + rnd() * 2, h = rnd() < 0.6 ? 4.6 : 6;
+  const form = rnd() < 0.5 ? 0 : rnd() < 0.55 ? 1 : 2, danish = form === 2;
+  const wall = danish ? pick(rnd, ['#d9b46a', '#e0c07a', '#c9a35e', '#b9785a']) : pick(rnd, NORDIC_WALLS), roof = danish ? pick(rnd, ['#26282c', '#3a3d42', '#a8442f']) : pick(rnd, NORDIC_ROOFS);
+  const side = rnd() < 0.5 ? -1 : 1, w = Math.min(form === 2 ? 12 : 10.5, b.w - 5), d = 8 + rnd() * 1.5, setback = 5 + rnd() * 2;
+  const h = form === 1 ? 6 : form === 2 ? 3.2 : rnd() < 0.6 ? 4.6 : 6, hu = -side * 1;
   b.blocks.push({ u: 0, v: 0, w: 0, d: 0, h: 0.01, color: roof }); // roof colour marker
-  b.blocks.push({ u: -side * 1, v: setback + d / 2, w, d, h, color: wall, roof: 'gable', rise: 3.6, roofColor: roof });
-  b.blocks.push({ u: side * (w / 2 - 2.2), v: setback - 0.9, w: 2.6, d: 1.8, h: 2.5, color: '#efe9dc', roof: 'gable', rise: 1, roofColor: roof, plain: true }); // the porch
+  b.blocks.push({ u: hu, v: setback + d / 2, w, d, h, color: wall, roof: 'gable', rise: danish ? 3.2 : 3.6, roofColor: roof });
   const du = side * (b.w / 2 - 1.8);
+  if (form === 0) b.blocks.push({ u: side * (w / 2 - 2.2), v: setback - 0.9, w: 2.6, d: 1.8, h: 2.5, color: '#efe9dc', roof: 'gable', rise: 1, roofColor: roof, plain: true }); // the porch
+  if (form === 1) b.blocks.push({ u: hu - side * (w / 2 + 1.4), v: setback + 2.2, w: 2.8, d: 4, h: 2.8, color: '#f2efe8', roof: 'flat', glass: '#9fc3d6', windows: 'bands' }); // the glazed veranda
+  if (danish) {
+    b.blocks.push({ u: du, v: setback + 2.5, w: 3.2, d: 5.5, h: 0.15, y0: 2.4, color: roof, plain: true }); // the carport
+    b.blocks.push({ u: -side * 1.8, v: 0.6, w: b.w - 4.4, d: 0.8, h: 1.5, color: '#3f6f2f', plain: true }); // the beech hedge
+  } else {
+    b.blocks.push({ u: du, v: setback + d + 3.5, w: 3, d: 4, h: 2.4, color: pick(rnd, NORDIC_WALLS), roof: 'gable', rise: 1.2, roofColor: roof, plain: true }); // the shed
+    streetFence(b, '#f2efe8', 1, 0.08, du, 3.2);
+  }
   b.paved.push({ u: du, v: (setback + 6) / 2, w: 3, d: setback + 6, color: '#b9b2a2' });
   b.spaces.push(localSpace(b, du, setback + 2, 1));
-  b.blocks.push({ u: du, v: setback + d + 3.5, w: 3, d: 4, h: 2.4, color: pick(rnd, NORDIC_WALLS), roof: 'gable', rise: 1.2, roofColor: roof, plain: true }); // the shed
   backGarden(b, setback + d, '#d9d2c4');
-  b.trees = [{ u: -side * (b.w / 2 - 2.5), v: setback + d + 4 + rnd() * 4, s: 0.9 + rnd() * 0.3 }];
-  if (rnd() < 0.6) b.trees.push({ u: side * (b.w / 2 - 3), v: 1.3, s: 0.75 });
+  if (!danish && rnd() < 0.4) flagpole(b, -side * (b.w / 2 - 2), setback + d + 2.5);
+  b.trees = [{ u: -side * (b.w / 2 - 2.5), v: setback + d + 4 + rnd() * 4, s: 0.9 + rnd() * 0.3, sp: rnd() < 0.5 ? 'birch' : 'conifer' }];
+  if (rnd() < 0.6) b.trees.push({ u: side * (b.w / 2 - 3), v: 1.3, s: 0.75, ...(danish ? {} : { sp: 'birch' as const }) });
 }
 
 /**
  * A Mediterranean house: two storeys of stucco under a low hipped roof of clay tiles, shutters at every window, a garden walled in
- * stucco to the street, a car port of the house's colour, and an olive or two.
+ * stucco to the street, a car port of the house's colour, and an olive or two; a third of them a stone farmhouse under a long low
+ * gable, a pergola behind and a dry-stone wall to the street. Cypresses either side of the gate on half.
  */
 export function medHouse(b: Building, rnd: () => number): void {
-  const wall = pick(rnd, MED_WALLS), roof = pick(rnd, MED_ROOFS), shutters = pick(rnd, MED_SHUTTERS), side = rnd() < 0.5 ? -1 : 1;
-  const w = Math.min(11, b.w - 5), d = 9 + rnd() * 2, setback = 4 + rnd() * 2, h = rnd() < 0.65 ? 6.2 : 3.6;
+  // (a third of them a farmhouse of rough stone, the Provençal mas or the Tuscan casa colonica: a long low gable, a pergola on the terrace)
+  const stone = rnd() < 0.33, wall = stone ? pick(rnd, ['#cdbb98', '#c4ad86', '#d8c7a5', '#bfa98a']) : pick(rnd, MED_WALLS), roof = pick(rnd, MED_ROOFS), shutters = pick(rnd, MED_SHUTTERS), side = rnd() < 0.5 ? -1 : 1;
+  const w = Math.min(stone ? 12 : 11, b.w - 5), d = 9 + rnd() * 2, setback = 4 + rnd() * 2, h = rnd() < 0.65 ? 6.2 : 3.6;
   b.blocks.push({ u: 0, v: 0, w: 0, d: 0, h: 0.01, color: roof });
-  b.blocks.push({ u: -side * 1.2, v: setback + d / 2, w, d, h, color: wall, roof: 'hip', rise: 1.6, roofColor: roof, tiles: true, shutters });
-  // The garden wall along the street and down the sides as far as the house, with a gate for the car.
+  b.blocks.push({ u: -side * 1.2, v: setback + d / 2, w, d, h, color: wall, roof: stone ? 'gable' : 'hip', rise: stone ? 1.4 : 1.6, roofColor: roof, tiles: true, shutters });
+  if (stone) b.blocks.push({ u: -side * 1.2, v: setback + d + 1.6, w: w * 0.6, d: 3, h: 0.14, y0: 2.6, color: '#7a5a3a', plain: true }); // the pergola, vines over it
+  // A pair of cypresses either side of the gate (or of the house's front, without one).
+  const cu = side * (b.w / 2 - 1.8);
+  const cypresses = rnd() < 0.5;
+  if (cypresses) for (const s of [-1, 1]) (b.trees ??= []).push({ u: cu + s * 2.4, v: 1.2, s: 0.9, sp: 'cypress' });
+  // The garden wall along the street and down the sides as far as the house, with a gate for the car (a farmhouse: a low dry-stone
+  // wall along the street alone).
   const du = side * (b.w / 2 - 1.8);
   for (const s of [-1, 1]) {
     const a = s < 0 ? -b.w / 2 + 0.2 : du + 1.7, c = s < 0 ? du - 1.7 : b.w / 2 - 0.2;
-    if (c - a > 0.5) b.blocks.push({ u: (a + c) / 2, v: 0.25, w: c - a, d: 0.3, h: 1.5, color: wall, plain: true });
-    b.blocks.push({ u: s * (b.w / 2 - 0.2), v: setback / 2 + 0.4, w: 0.3, d: setback - 0.3, h: 1.5, color: wall, plain: true });
+    if (c - a > 0.5) b.blocks.push({ u: (a + c) / 2, v: 0.25, w: c - a, d: stone ? 0.5 : 0.3, h: stone ? 0.9 : 1.5, color: wall, plain: true });
+    if (!stone) b.blocks.push({ u: s * (b.w / 2 - 0.2), v: setback / 2 + 0.4, w: 0.3, d: setback - 0.3, h: 1.5, color: wall, plain: true });
   }
   b.paved.push({ u: du, v: (setback + d) / 2, w: 3, d: setback + d, color: '#c9b49a' });
   b.spaces.push(localSpace(b, du, setback + 2, 1));
   b.blocks.push({ u: du, v: setback + d - 2.6, w: 3.2, d: 5, h: 0.2, y0: 2.4, color: roof, plain: true }); // the car port's roof
   backGarden(b, setback + d, wall);
-  b.trees = [{ u: -side * (b.w / 2 - 3), v: Math.min(b.d - 3, setback + d + 5), s: 0.8 }, { u: -side * 1.2, v: 1.6, s: 0.65 }];
+  (b.trees ??= []).push({ u: -side * (b.w / 2 - 3), v: Math.min(b.d - 3, setback + d + 5), s: 0.8 });
+  if (!cypresses) b.trees.push({ u: -side * 1.2, v: 1.6, s: 0.65 });
 }
 
 /**
@@ -179,14 +216,24 @@ interface Makeover {
   flat?: true; tanks?: number; tankColor?: string; rebar?: number;
   /** The windows' glass; sign blades down the front of this share of the shops. */
   glass?: string; signs?: number;
+  /** Shops: a canvas awning over each shopfront in one of these colours; a painted fascia board for the shop's name over each. */
+  awnings?: readonly string[]; fascia?: readonly string[];
+  /** Balconies with solid fronts on the street face (up close): on this share of the buildings, at the first floor only or every floor. */
+  balconies?: { share: number; every?: true; color?: string };
+  /** On this share: a low gable over a flat roof or a mansard, and a stack of balconies down each front (a Nordic lamellhus). */
+  lamell?: number;
+  /** Solar water heaters (a panel and its tank) on this share of the flat roofs, as on Greek and Cypriot roofs (up close). */
+  solar?: number;
+  /** A little canopy over each house's door, of this colour; a fence or low wall along the front, [colour, height]. */
+  entries?: string; frontFence?: [string, number];
 }
 const MAKEOVERS: Record<string, Makeover> = {
-  nordicRow: { walls: NORDIC_WALLS, roofs: NORDIC_ROOFS, roof: 'gable', rise: 3.4 },
-  nordicWalkup: { walls: NORDIC_RENDER, roofs: NORDIC_ROOFS, roof: 'mansard', rise: 2.8, onlyTall: true },
-  nordicFront: { walls: NORDIC_RENDER, roofs: NORDIC_ROOFS, roof: 'mansard', rise: 2.8, onlyTall: true },
-  medRow: { walls: MED_WALLS, roofs: MED_ROOFS, roof: 'gable', rise: 1.4, tiles: true, shutters: MED_SHUTTERS },
-  medWalkup: { walls: MED_WALLS, roofs: MED_ROOFS, shutters: MED_SHUTTERS },
-  medFront: { walls: MED_WALLS, roofs: MED_ROOFS, roof: 'hip', rise: 1.3, tiles: true, shutters: MED_SHUTTERS, onlyTall: true },
+  nordicRow: { walls: NORDIC_WALLS, roofs: NORDIC_ROOFS, roof: 'gable', rise: 3.4, entries: '#f2efe8', frontFence: ['#f2efe8', 1] },
+  nordicWalkup: { walls: NORDIC_RENDER, roofs: NORDIC_ROOFS, roof: 'mansard', rise: 2.8, onlyTall: true, lamell: 0.5 },
+  nordicFront: { walls: NORDIC_RENDER, roofs: NORDIC_ROOFS, roof: 'mansard', rise: 2.8, onlyTall: true, fascia: ['#2f3238', '#3e5d47', '#8c2f2a', '#f2efe8', '#2a4d7a'] },
+  medRow: { walls: MED_WALLS, roofs: MED_ROOFS, roof: 'gable', rise: 1.4, tiles: true, shutters: MED_SHUTTERS, balconies: { share: 1, color: '#3a3d42' } },
+  medWalkup: { walls: MED_WALLS, roofs: MED_ROOFS, shutters: MED_SHUTTERS, balconies: { share: 0.55, every: true }, solar: 0.3 },
+  medFront: { walls: MED_WALLS, roofs: MED_ROOFS, roof: 'hip', rise: 1.3, tiles: true, shutters: MED_SHUTTERS, onlyTall: true, awnings: ['#b8553a', '#2f5d7c', '#3f6b4a', '#e9e2d0', '#c98b2e'] },
   westernRow: { walls: WESTERN_WALLS, roofs: SLATE, roof: 'gable', rise: 3, shutters: WESTERN_SHUTTERS },
   westernWalkup: { walls: WESTERN_WALLS, roofs: SLATE, roof: 'mansard', rise: 3, shutters: WESTERN_SHUTTERS, onlyTall: true },
   westernFront: { walls: WESTERN_WALLS, roofs: SLATE, roof: 'mansard', rise: 2.8, onlyTall: true },
@@ -248,6 +295,34 @@ export function regionalize(b: Building, rnd: () => number, style: string): void
     Object.assign(k, { roof: o.roof, rise: o.rise, roofColor: roof }, o.tiles ? { tiles: true } : {}, o.toStreet ? { ridge: 'v' } : {}, o.stepped ? { stepped: true } : {});
   }
   if (o.tanks) roofClutter(b, rnd, o.tanks, o.tankColor ?? '#2b2d30', o.rebar ?? 0);
+  dressUp(b, rnd, o);
+}
+
+/** The street-front details a makeover adds (Makeover: awnings, fascias, balconies, a lamellhus's gable, solar heaters). */
+function dressUp(b: Building, rnd: () => number, o: Makeover): void {
+  const fronts = b.blocks.filter((k) => !k.plain && (k.y0 ?? 0) === 0 && k.h >= 2.5);
+  const lamell = o.lamell !== undefined && rnd() < o.lamell, lamellRoof = pick(rnd, ['#a8442f', '#2f3238', '#4a4f55', '#94402f']), balconies = !!o.balconies && rnd() < o.balconies.share;
+  const front = Math.min(...fronts.map((k) => k.v - k.d / 2));
+  if (o.frontFence && fronts.length && front > 1.4) streetFence(b, o.frontFence[0], o.frontFence[1], 0.1);
+  for (const [i, k] of fronts.entries()) {
+    const face = k.v - k.d / 2, top = k.h;
+    if (o.entries) b.blocks.push({ u: k.u + (i % 2 ? 1 : -1) * k.w * 0.25, v: face - 0.6, w: 1.8, d: 1.2, h: 0.15, y0: 2.4, color: o.entries, plain: true });
+    if (o.awnings) b.blocks.push({ u: k.u, v: face - 0.7, w: Math.min(k.w * 0.8, k.w - 1), d: 1.4, h: 0.3, y0: 2.7, color: pick(rnd, o.awnings), plain: true });
+    if (o.fascia) b.blocks.push({ u: k.u, v: face - 0.08, w: k.w - 0.8, d: 0.16, h: 0.6, y0: 3, color: pick(rnd, o.fascia), plain: true });
+    if (lamell && k.h >= 6.4 && (k.roof === 'flat' || k.roof === 'mansard' || k.roof === undefined)) {
+      Object.assign(k, { roof: 'gable', rise: 1.8, roofColor: lamellRoof }, lamellRoof === '#a8442f' || lamellRoof === '#94402f' ? { tiles: true } : {});
+      b.blocks.push({ u: k.u + (k.w > 8 ? k.w * 0.2 : 0), v: face - 0.6, w: Math.min(3.2, k.w * 0.4), d: 1.2, h: k.h - 3.4, y0: 3, color: '#e9e6de', plain: true });
+    }
+    if (balconies && k.h >= 6.4) for (let y = 3.2; y < k.h - 1; y += 3.2) {
+      b.blocks.push({ u: k.u, v: face - 0.5, w: Math.min(k.w * 0.6, 4.5), d: 1, h: 0.9, y0: y, color: o.balconies!.color ?? k.color, plain: true, detail: true });
+      if (!o.balconies!.every) break;
+    }
+    if (o.solar && (k.roof === 'flat' || k.roof === undefined) && top >= 3 && rnd() < o.solar) {
+      const su = k.u + (rnd() < 0.5 ? -1 : 1) * Math.max(0, k.w / 2 - 2);
+      b.blocks.push({ u: su, v: k.v, w: 1.9, d: 1.3, h: 0.12, y0: top + 0.7, color: '#2a3a52', plain: true, detail: true }); // the panel,
+      b.blocks.push({ u: su, v: k.v + 1.1, w: 1.9, d: 0.6, h: 0.6, y0: top + 0.8, color: '#e9e6de', plain: true, detail: true }); // and its tank
+    }
+  }
 }
 
 /**

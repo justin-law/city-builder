@@ -176,8 +176,17 @@ function buildOne(original: Building): Chunk {
     for (const t of b.trees ?? []) {
       const p = localPoint(b, t.u, t.v);
       if (t.palm) { m.box(p.x, p.y, 0.34 * t.s, 0.34 * t.s, 0, 6 * t.s, b.ux, b.uy, '#8a7356'); palmHead(m, p.x, p.y, 6 * t.s, 2.9 * t.s, '#4f8a3a'); continue; }
-      m.box(p.x, p.y, 0.45 * t.s, 0.45 * t.s, 0, 2.2 * t.s, b.ux, b.uy, '#6b4a2e');
-      crown(m, p.x, p.y, 2.2 * t.s + 1.6 * t.s, 2.3 * t.s, YARD_GREENS[Math.abs(Math.round(t.u * 7 + t.v * 13)) % YARD_GREENS.length]);
+      // (a conifer or a cypress: the same crown drawn tall and narrow; a birch: a white trunk under a lighter crown)
+      const green = YARD_GREENS[Math.abs(Math.round(t.u * 7 + t.v * 13)) % YARD_GREENS.length];
+      if (t.sp === 'conifer' || t.sp === 'cypress') {
+        // (a cypress's crown comes down to the ground: no trunk to see)
+        const tall = t.sp === 'cypress' ? 3.4 : 2.2, r = (t.sp === 'cypress' ? 0.95 : 1.9) * t.s;
+        if (t.sp === 'conifer') m.box(p.x, p.y, 0.4 * t.s, 0.4 * t.s, 0, 1.2 * t.s, b.ux, b.uy, '#5a4030');
+        crown(m, p.x, p.y, (t.sp === 'cypress' ? 0.2 : 1) * t.s + r * tall * 0.95, r, t.sp === 'cypress' ? '#2f4f2a' : '#2f5a35', tall);
+        continue;
+      }
+      m.box(p.x, p.y, 0.45 * t.s, 0.45 * t.s, 0, 2.2 * t.s, b.ux, b.uy, t.sp === 'birch' ? '#e6e2d8' : '#6b4a2e');
+      crown(m, p.x, p.y, 2.2 * t.s + 1.6 * t.s, (t.sp === 'birch' ? 1.9 : 2.3) * t.s, t.sp === 'birch' ? '#7fa64a' : green, t.sp === 'birch' ? 1.25 : undefined);
     }
   }
   return m.take();

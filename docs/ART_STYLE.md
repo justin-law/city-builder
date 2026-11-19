@@ -168,9 +168,9 @@ The regions with styles of their own so far (`src/world/layouts/regional.ts`; th
 
 | | Nordic | Mediterranean |
 |---|---|---|
-| Houses | a storey and a half of painted timber (Falu red, ochre, white) under a steep dark gable, a porch, a shed, no garage | stucco under a low hip of clay tiles, shutters, a walled garden, a car port; whitewashed cubes with blue shutters now and then |
-| Terraces | painted timber, steep dark gables | stucco, low tiled gables, shutters |
-| Walk-ups, shopfronts | rendered walls under mansards | stucco and shutters; taller shopfronts under tiles |
+| Houses | half a storey and a half of painted timber (Falu red, ochre, white) under a steep dark gable, a porch, a shed, no garage; or two storeys of boards with a glazed veranda; or a Danish bungalow of yellow brick under black glazed tiles, a carport, a beech hedge. A white picket fence, a flagpole with the country's pennant now and then, birches and a spruce | stucco under a low hip of clay tiles, shutters, a walled garden, a car port; a third of them stone farmhouses under a long low tiled gable, a pergola, a dry-stone wall; cypresses either side of the gate on half; whitewashed cubes with blue shutters now and then |
+| Terraces | painted timber, steep dark gables, a canopy over each door, a picket fence | stucco, low tiled gables, shutters, an iron balcony at each house's first floor |
+| Walk-ups, shopfronts | rendered walls under mansards; half of the walk-ups lamellhus, under a low gable with a stack of balconies down the front; a painted fascia over each shop | stucco and shutters, balconies up the front, solar water heaters on the roof now and then; taller shopfronts under tiles, canvas awnings over the shops |
 | Apartments | a city block to the street round a court, granite base, mansard of tin or copper, now and then a corner tower | the same block in warm stucco, shutters, a balcony at each floor, a tiled hip |
 | Wild trees | spruce and pine stands with birch | umbrella pines, cypresses, olives, a few broadleaves |
 
@@ -229,7 +229,9 @@ The regions with styles of their own so far (`src/world/layouts/regional.ts`; th
 Roof parts: `Block.roof = 'mansard'` (the same ten triangles near and far), `Block.ridge = 'v'` (a gable end to the street) and
 `Block.stepped` (stepped, up close only), `Block.timber` (half-timbering, up close only), `Block.tiles` (four courses up each long slope, up close
 only), `Block.shutters` (a panel behind each window on the street face, up close only). A regional building is within a fifth of its
-kind's triangles. Palms: wild tree kind 7, and `trees[].palm` on a lot (five fronds, drawn from above and below).
+kind's triangles. Palms: wild tree kind 7, and `trees[].palm` on a lot (five fronds, drawn from above and below). A lot's other trees can
+be `trees[].sp` 'conifer', 'cypress' (the crown drawn tall and narrow) or 'birch' (a white trunk, a light crown). Makeovers (`MAKEOVERS`)
+can add awnings, fascias, balconies, a lamellhus's gable, solar heaters, door canopies and a front fence (`dressUp`).
 Snow: roofs, tree tops and lot lawns whiten with the share of the ground under snow this month (`Ground` hands its window's snow to
 `toon.ts setSnow`; materials made with `snow: true`, in the vertex shader, nothing when no snow lies in the window). `?snow=0.8` or
 `game.setSnow(0.8)` for a look. Flat-roof regions' parts (layouts/regional.ts roofClutter): `Block.tank` with short legs for plastic tanks,

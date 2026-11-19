@@ -12,10 +12,10 @@ const ICO_F = [0, 11, 5, 0, 5, 1, 0, 1, 7, 0, 7, 10, 0, 10, 11, 1, 5, 9, 5, 11, 
 interface TriSink { tri(a: number[], b: number[], c: number[], color: [number, number, number]): void }
 const colours = new Map<string, THREE.Color>();
 
-/** A tree crown baked into a lot or road mesh: a leafy blob of radius r centred at height y over the 2D point (x, y2d). */
-export function crown(m: TriSink, x: number, y2d: number, y: number, r: number, color: string): void {
+/** A tree crown baked into a lot or road mesh: a leafy blob of radius r centred at height y over the 2D point (x, y2d), `tall` times as high as wide. */
+export function crown(m: TriSink, x: number, y2d: number, y: number, r: number, color: string, tall = 0.9): void {
   const c = colours.get(color) ?? colours.set(color, new THREE.Color(color)).get(color)!;
-  blob(x, y, -y2d, r * 1.08, 0.9, Math.round(x * 31 + y2d * 17), (p, q, s, shade) => m.tri(p, q, s, [c.r * shade, c.g * shade, c.b * shade]));
+  blob(x, y, -y2d, r * 1.08, tall, Math.round(x * 31 + y2d * 17), (p, q, s, shade) => m.tri(p, q, s, [c.r * shade, c.g * shade, c.b * shade]));
 }
 
 const rand = (seed: number) => { let s = (seed * 2654435761) >>> 0; return () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296); };

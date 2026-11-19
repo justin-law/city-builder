@@ -42,7 +42,7 @@ describe('the pilot regions: Nordic and the Mediterranean', () => {
     const tiled = houses.filter((b) => styleKey(b) === 'medHouse'), cubes = houses.filter((b) => styleKey(b) === 'whiteCube');
     expect(tiled.length).toBeGreaterThan(40);
     expect(cubes.length).toBeGreaterThan(10);
-    for (const b of tiled) { const main = standing(b)[0]; expect(main).toMatchObject({ roof: 'hip', tiles: true }); expect(main.shutters).toBeDefined(); }
+    for (const b of tiled) { const main = standing(b)[0]; expect(main.tiles).toBe(true); expect(['hip', 'gable']).toContain(main.roof); expect(main.shutters).toBeDefined(); } // (a farmhouse: a gable)
     for (const b of cubes) expect(standing(b).every((k) => k.roof === undefined && k.color === '#f6f4ee')).toBe(true);
     for (const b of many('rowhouse').filter((x) => styleKey(x) === 'medRow')) for (const k of standing(b)) expect(k).toMatchObject({ roof: 'gable', tiles: true });
     for (const b of many('apartments', 40).filter((x) => styleKey(x) === 'medBlock')) expect(b.blocks.some((k) => k.roof === 'hip' && k.tiles && k.shutters)).toBe(true);

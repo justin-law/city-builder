@@ -191,7 +191,8 @@ export interface Building {
   queue?: Space[];
   blocks: Block[];
   /** Yard trees in local coordinates (s = scale). */
-  trees?: { u: number; v: number; s: number; palm?: true }[];
+  /** (sp: a yard tree's species where it isn't a plain broadleaf: a conifer, a tall thin cypress, a white-trunked birch: see buildingMesh.ts) */
+  trees?: { u: number; v: number; s: number; palm?: true; sp?: 'conifer' | 'cypress' | 'birch' }[];
   /** Paved areas (parking, driveways) in local coordinates. */
   /** Areas (lot coordinates) to keep free of trees and planters, e.g. garage entrances. */
   clear?: { u: number; v: number; w: number; d: number }[];

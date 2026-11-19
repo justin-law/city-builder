@@ -1,0 +1,76 @@
+import { afterEach, describe, expect, it } from 'vitest';
+import { straight } from '../src/net/geometry';
+import { buildingChunk } from '../src/render/buildingMesh';
+import { planBuilding, type Building, type BuildingKind } from '../src/world/buildings';
+import { forceRegion, styleKey, type RegionKey } from '../src/world/regions';
+import { World } from '../src/world/world';
+
+/**
+ * The regions built first (the pilot and step 3), brought up to the variety of the later ones: houses in more than one form, regional
+ * fences, walls, balconies, awnings and signs, and yard trees of the region's own species.
+ */
+function outskirts() {
+  const w = new World();
+  w.addRoad(straight({ x: -4800, y: 0 }, { x: -3000, y: 0 }), 'street', 0);
+  w.commit();
+  return { w, seg: [...w.net.segs.values()][0] };
+}
+const many = (kind: BuildingKind, n = 120) => { const { w, seg } = outskirts(); return Array.from({ length: n }, (_, k) => planBuilding(w.net, kind, seg, 0.5, 1, k + 1)); };
+const tris = (b: Building) => buildingChunk(b).P.length / 9;
+const mean = (a: number[]) => a.reduce((x, y) => x + y, 0) / a.length;
+const standing = (b: Building) => b.blocks.filter((k) => (k.y0 ?? 0) === 0 && k.h >= 2.5 && !k.plain);
+const share = (a: Building[], f: (b: Building) => boolean) => a.filter(f).length / a.length;
+const of = (kind: BuildingKind, style: string, n = 120) => many(kind, n).filter((b) => styleKey(b) === style);
+
+/** Each kind's regional styles cost within a fifth of what the kind costs anywhere (up close). */
+function withinAFifth(region: RegionKey, mine: string[]): void {
+  forceRegion(null);
+  const kinds = ['house', 'rowhouse', 'walkup', 'apartments', 'storefront'] as const;
+  const global = Object.fromEntries(kinds.map((k) => [k, mean(many(k, 60).map(tris))]));
+  forceRegion(region);
+  for (const kind of kinds) {
+    const local = many(kind, 60).filter((b) => mine.includes(styleKey(b) ?? ''));
+    if (!local.length) continue;
+    expect(mean(local.map(tris)), `${region} ${kind}`).toBeLessThan(global[kind] * 1.2);
+  }
+}
+
+describe('the first regions, filled out', () => {
+  afterEach(() => { forceRegion(null); });
+
+  it('Nordic: timber cottages, two-storey villas with glazed verandas, Danish brick bungalows; picket fences, flagpoles, birches', () => {
+    forceRegion('nordic');
+    const houses = of('house', 'nordicHouse', 200);
+    const danish = share(houses, (b) => b.blocks.some((k) => k.color === '#3f6f2f' && k.h === 1.5)), veranda = share(houses, (b) => b.blocks.some((k) => k.glass === '#9fc3d6'));
+    expect(danish).toBeGreaterThan(0.12); expect(veranda).toBeGreaterThan(0.12); expect(1 - danish - veranda).toBeGreaterThan(0.35);
+    expect(share(houses, (b) => b.blocks.some((k) => k.detail && k.h === 8))).toBeGreaterThan(0.15); // (flagpoles)
+    expect(share(houses, (b) => b.blocks.some((k) => k.plain && k.color === '#f2efe8' && k.h === 1 && k.v < 0.5))).toBeGreaterThan(0.4); // (picket fences)
+    const sp = new Set(houses.flatMap((b) => (b.trees ?? []).map((t) => t.sp)));
+    expect(sp.has('birch') && sp.has('conifer')).toBe(true);
+    // Terraces with a canopy over each door; walk-ups as lamellhus now and then (a low gable and stacked balconies); shops' fascias.
+    for (const b of of('rowhouse', 'nordicRow')) expect(b.blocks.filter((k) => k.h === 0.15 && k.y0 === 2.4).length).toBe(standing(b).length);
+    const walkups = of('walkup', 'nordicWalkup');
+    expect(walkups.some((b) => standing(b).some((k) => k.roof === 'gable' && k.rise === 1.8))).toBe(true);
+    expect(walkups.some((b) => standing(b).some((k) => k.roof === 'mansard'))).toBe(true);
+    for (const b of of('storefront', 'nordicFront')) expect(b.blocks.some((k) => k.plain && k.h === 0.6 && k.y0 === 3)).toBe(true);
+  });
+
+  it('Mediterranean: stone farmhouses with pergolas, cypresses at the gate; iron balconies, solar heaters, awnings over the shops', () => {
+    forceRegion('mediterranean');
+    const houses = of('house', 'medHouse', 200);
+    const farm = houses.filter((b) => standing(b)[0].roof === 'gable');
+    expect(farm.length / houses.length).toBeGreaterThan(0.2); expect(farm.length / houses.length).toBeLessThan(0.45);
+    for (const b of farm) expect(b.blocks.some((k) => k.color === '#7a5a3a' && k.y0 === 2.6)).toBe(true); // (the pergola)
+    expect(share(houses, (b) => (b.trees ?? []).filter((t) => t.sp === 'cypress').length === 2)).toBeGreaterThan(0.3);
+    for (const b of of('rowhouse', 'medRow')) expect(b.blocks.filter((k) => k.detail && k.color === '#3a3d42').length).toBeGreaterThan(0);
+    const walkups = of('walkup', 'medWalkup', 200);
+    expect(share(walkups, (b) => b.blocks.some((k) => k.color === '#2a3a52'))).toBeGreaterThan(0.1); // (solar heaters)
+    expect(share(walkups, (b) => b.blocks.filter((k) => k.detail && k.h === 0.9).length > 1)).toBeGreaterThan(0.3); // (balconies up the front)
+    for (const b of of('storefront', 'medFront')) expect(b.blocks.filter((k) => k.plain && k.d === 1.4 && k.y0 === 2.7).length).toBeGreaterThan(0);
+  });
+
+  it('each costs about what its kind did: within a fifth up close', () => {
+    withinAFifth('nordic', ['nordicHouse', 'nordicRow', 'nordicWalkup', 'nordicBlock', 'nordicFront']);
+    withinAFifth('mediterranean', ['medHouse', 'whiteCube', 'medRow', 'medWalkup', 'medBlock', 'medFront']);
+  });
+});
