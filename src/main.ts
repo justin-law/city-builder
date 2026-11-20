@@ -55,7 +55,7 @@ import { lineStats } from './ui/lineStats';
 import { townColor, type MapView } from './ui/towns';
 import { buildFieldOverlay, fieldLegend, isFieldView } from './ui/insight';
 import { builders, buildBuildersOverlay, disposeGroup } from './ui/buildersView';
-import { buildPlaceEdge, buildPlaceOverlay, buildPlacesEdges, buildPlacesLayer, placeHighlight, placesLayer, placesLegend } from './ui/placeOverlay';
+import { buildLockedWash, buildPlaceEdge, buildPlaceOverlay, buildPlacesEdges, buildPlacesLayer, lockedLayer, placeHighlight, placesLayer, placesLegend } from './ui/placeOverlay';
 import { buildParkingOverlay, parkingLegend } from './ui/parkingView';
 import { buildReachOverlay, reachLegend, reachStamp, serviceReach } from './ui/reachView';
 import type { Blame } from './world/living';
@@ -261,6 +261,18 @@ function drawPlaces(): void {
   if (on && h.toWindow) { placesEdges = buildPlacesEdges(l.towns, h.toWindow, Math.max(3, view.metresPerPixel * 2.5)); view.scene.add(placesEdges); }
   placesEdgeKey = edgeKey;
   if (moved) l.onMoved?.();
+  view.invalidate();
+}
+// Where this player can't build, shaded while a build tool is in hand (see ui/placeOverlay.ts lockedLayer).
+let lockedWash: THREE.Mesh | null = null, lockedKey = '';
+function drawLocked(): void {
+  const l = lockedLayer, h = placeHighlight, win = typeof h.windowKey === 'function' ? h.windowKey() : h.windowKey;
+  const key = l.regions?.length && h.toWindow ? `${l.version}:${win}` : '';
+  if (key === lockedKey) return;
+  dropMesh(lockedWash);
+  lockedWash = null;
+  if (key && h.toWindow) { lockedWash = buildLockedWash(l.regions!, h.toWindow); view.scene.add(lockedWash); }
+  lockedKey = key;
   view.invalidate();
 }
 // A town picked out while its card is open (see ui/placeOverlay.ts).
@@ -1351,6 +1363,8 @@ view.target = loadedTown ? { ...loadedTown } : mode === 'region' || mode === 'on
 if (mode !== 'online') FirstSteps.once('solo', 1500);
 document.getElementById('tourBtn')?.addEventListener('click', () => { document.getElementById('help')?.classList.remove('open'); new FirstSteps('solo'); });
 view.zoom = slot ? 600 : 330;
+/** How close a first visit to the shared world comes down (half height, metres): a 300 m street fills a good part of the screen. */
+const FIRST_VISIT_ZOOM = 190;
 /** On the plane: where the camera comes down is a place on Earth, and the window is round it. */
 const onPlane = plane as PlaneConnection | null;
 if (onPlane && planeHome) view.target = onPlane.windowPoint(planeHome) ?? { x: 0, y: 0 };
@@ -1364,7 +1378,7 @@ if (camKey) {
   try {
     const c = JSON.parse(localStorage.getItem(camKey) ?? 'null') as { x: number; y: number; zoom: number; yaw: number; pitch?: number } | null;
     if (c && [c.x, c.y, c.zoom, c.yaw].every(Number.isFinite)) { view.target = onPlane ? { ...view.target } : { x: c.x, y: c.y }; view.zoom = Math.max(25, Math.min(MAP_HALF * 1.05, c.zoom)); view.yaw = sharedWorld ? c.yaw : Math.round((c.yaw - Math.PI / 4) / (Math.PI / 2)) * (Math.PI / 2) + Math.PI / 4; } // (a whole quarter turn, in case it was saved mid-turn; the shared world turns freely)
-    else if (sharedWorld) { view.yaw = 0; view.pitch = Math.PI / 4; } // (a first visit: north up and tilted, like a map)
+    else if (sharedWorld) { view.yaw = 0; view.pitch = Math.PI / 4; view.zoom = FIRST_VISIT_ZOOM; } // (a first visit: north up and tilted, like a map, and close enough that a first street is plain to see)
     if (sharedWorld && c && Number.isFinite(c.pitch)) view.pitch = Math.max(0.2, Math.min(view.pitchMax, c.pitch!));
     // A shared link (/@x,y,zz) goes where it says, whatever was remembered.
     const spot = sharedWorld ? spotFromUrl() : null;
@@ -1557,6 +1571,7 @@ function frame(now: number) {
   tools.update(now - last);
   drawPlace();
   drawPlaces();
+  drawLocked();
   const fading = fadeMute(now - last), turning = view.animate(now - last) || fading, dt = now - last;
   frameTimes[frameAt++ % frameTimes.length] = dt;
   drawZones(tools.tool === 'zone' || hud.zoneView);

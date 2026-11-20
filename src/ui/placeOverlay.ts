@@ -4,6 +4,7 @@ import type { V2 } from '../net/geometry';
 import { lotCorners, centreOf } from '../world/buildings';
 import type { MapTown, PlaneRing } from '../world/placeBook';
 import type { PlanePoint } from '../world/plane';
+import type { MetroRegion } from '../world/metroLock';
 import type { World } from '../world/world';
 import { ME_COLOUR, NOBODY_COLOUR } from '../online/builders';
 import type { Legend } from './insight';
@@ -201,4 +202,41 @@ function edgeQuads(rings: PlaneRing[], toWindow: (p: PlanePoint) => V2, width: n
       for (const p of [a, b, c, a, c, d]) pos.push(p[0], H, -p[1]);
     }
   }
+}
+
+/**
+ * Where this player can't build (someone else's metro: world/metroLock.ts), shaded red while a build tool is in hand, so a
+ * newcomer sees it before drawing rather than after. The shell sets it; main.ts draws it.
+ */
+export const lockedLayer = {
+  regions: null as MetroRegion[] | null,
+  version: 0,
+  show(regions: MetroRegion[] | null): void {
+    const was = this.regions;
+    if (!was && !regions) return;
+    if (was && regions && was.length === regions.length && was.every((r, k) => r === regions[k])) return;
+    this.regions = regions;
+    this.version++;
+  },
+};
+
+/** The locked metros as a red wash: each row's runs of squares as quads, on the ground. */
+export function buildLockedWash(regions: readonly MetroRegion[], toWindow: (p: PlanePoint) => V2): THREE.Mesh {
+  const pos: number[] = [], H = 0.85;
+  for (const r of regions) {
+    for (let j = 0; j < r.rows.length; j++) {
+      const runs = r.rows[j], y0 = r.y0 + j * r.step, y1 = y0 + r.step;
+      for (let k = 0; k + 1 < runs.length; k += 2) {
+        const x0 = r.x0 + runs[k] * r.step, x1 = r.x0 + runs[k + 1] * r.step;
+        const a = toWindow({ x: x0, y: y0 }), b = toWindow({ x: x1, y: y0 }), c = toWindow({ x: x1, y: y1 }), d = toWindow({ x: x0, y: y1 });
+        for (const p of [a, b, c, a, c, d]) pos.push(p.x, H, -p.y);
+      }
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  const m = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color: 0xd93025, transparent: true, opacity: 0.2, depthTest: false, depthWrite: false, side: THREE.DoubleSide }));
+  m.renderOrder = 2;
+  m.frustumCulled = false;
+  return m;
 }

@@ -1,4 +1,4 @@
-import type { V2 } from '../net/geometry';
+import { straight, type V2 } from '../net/geometry';
 import type { Command } from '../online/commands';
 import { FOUND_CELL, type FoundPlayer, type FromServer, type LineInfo, type PlaceInfo, type PlaceInfoMessage, type ToServer } from '../online/protocol';
 import { Highlight } from '../render/highlight';
@@ -14,7 +14,9 @@ import { layerThumb } from './layerThumbs';
 import { phoneText } from './hud';
 import { BULLDOZE, buildCategories, categoryGrid, fillPictures, isSculpt, itemList, type BuildItem } from './buildMenu';
 import type { Blueprint } from './blueprint';
-import { FirstSteps } from './firstSteps';
+import { FirstSteps, tourDue, type TourSense } from './firstSteps';
+import { resetGoals, StarterGoals, type GoalSense } from './starterGoals';
+import { creditOf } from '../online/playerStats';
 import { randomCityName } from '../world/cityNames';
 import { NAME_MAX, SCULPT, SHARED_MAX_ROAD, blueprintPiece, sculptSizes } from '../online/shared';
 import { BRUSH_STRENGTHS } from '../world/brush';
@@ -26,7 +28,8 @@ import { greatCircle, type LatLon } from '../world/geo';
 import { ASK_WITHIN, PIN_GAP, type Pin } from '../world/settlements';
 import { pinRow, placeGroups, realRow, type RealPlace } from './searchRows';
 import { PlaceNames } from './placeNames';
-import { outlineZoom, OUTLINE_ZOOM_MAX, placeHighlight, placesLayer } from './placeOverlay';
+import { lockedLayer, outlineZoom, OUTLINE_ZOOM_MAX, placeHighlight, placesLayer } from './placeOverlay';
+import { metroRefusal } from '../world/metroLock';
 import type { PlaneRing } from '../world/placeBook';
 import { MIN_HOUSEHOLDS, peopleOf } from '../world/places';
 import { happyCardHtml, plantHtml } from './insight';
@@ -134,7 +137,7 @@ export interface ShellDeps {
   /** The blueprint being drafted (blueprint.ts). */
   blueprint: Blueprint;
   /** The connection to the whole plane, on a server that has one: named places need a place on Earth. */
-  plane?: Pick<PlaneConnection, 'window' | 'latLon' | 'goTo' | 'whereIs'>;
+  plane?: Pick<PlaneConnection, 'window' | 'latLon' | 'goTo' | 'whereIs' | 'lockedAt' | 'lockedRegions' | 'metrosVersion'>;
   /** The server's address for its HTTP API ('' for this page's): real places are searched there. */
   api?: string;
   send(m: ToServer): void;
@@ -587,8 +590,14 @@ export class SharedShell {
     // Blueprints are put away for now (Justin, 2026-10-30): the Build menu doesn't offer them. BLUEPRINTS brings them back.
     r.classList.toggle('no-blueprints', !BLUEPRINTS);
     // A desktop: the Build menu docked open from the start (and as the window crosses into or out of desktop size).
+    // A first visit starts with it folded, the map clear, until the tour's second step rings the Build button.
+    try { if (tourDue('shared') && localStorage.getItem('oml-build-folded') === null) this.folded = true; } catch { /* (private browsing) */ }
     this.applyDock();
     this.dockMedia.addEventListener('change', () => this.applyDock());
+    // The first-time tour watches what this player makes, and can draw the first street for them; the starter goals follow it.
+    FirstSteps.sense = () => this.tourSense();
+    FirstSteps.actions = { street: () => this.starterStreet() };
+    FirstSteps.onEnd = (where) => { if (where === 'shared') StarterGoals.show(() => this.goalSense()); };
 
     // The compass turns with the view, the 2D / 3D button says where it goes, the energy bar counts down, and the address bar follows the map.
     let lastUrl = '';
@@ -605,13 +614,14 @@ export class SharedShell {
       connectBtn.classList.toggle('hidden', !connecting);
       connectBtn.classList.toggle('ready', connecting && typeof d.tools.connection() !== 'string');
       this.drawHeight(); // (the [ and ] keys change it too, and so does starting a road on another)
+      this.drawLocked(mouse);
     };
     setInterval(tick, 250);
     // The bar's "where you are": what is under the mouse, with one over the map (a desktop), else the middle of
     // the map (a phone, or the mouse away); asked for once that spot has settled somewhere new.
     let whereAt = { x: NaN, y: NaN }, stillSince = 0, lastT = { x: NaN, y: NaN }, mouse: { x: number; y: number } | null = null;
     const canvas = d.view.renderer.domElement;
-    canvas.addEventListener('pointermove', (e) => { mouse = e.pointerType === 'mouse' ? { x: e.clientX, y: e.clientY } : null; });
+    canvas.addEventListener('pointermove', (e) => { mouse = e.pointerType === 'mouse' ? { x: e.clientX, y: e.clientY } : null; if (mouse && this.activeTool) this.drawLocked(mouse); });
     canvas.addEventListener('pointerleave', () => { mouse = null; });
     setInterval(() => {
       const t = (mouse && d.view.pick(mouse.x, mouse.y)) || d.view.target;
@@ -630,6 +640,84 @@ export class SharedShell {
     tick();
   }
 
+  /** What this player has made so far, near enough to be in this browser's world: for the tour and the starter goals. */
+  private mine(): { roads: number; zoned: Set<string>; homes: number; parks: number; schools: number; lines: number } {
+    const w = this.d.world, me = this.d.me(), zoned = new Set<string>();
+    let roads = 0, homes = 0, parks = 0, schools = 0;
+    if (!me) return { roads, zoned, homes, parks, schools, lines: 0 };
+    for (const s of w.net.segs.values()) {
+      if (s.owner === me) roads++;
+      if (s.zones?.l && s.zoneBy?.l?.[0] === me) zoned.add(s.zones.l);
+      if (s.zones?.r && s.zoneBy?.r?.[0] === me) zoned.add(s.zones.r);
+    }
+    for (const b of w.buildings.values()) {
+      if (b.owner === me) { if (b.kind === 'park') parks++; if (b.kind === 'school' || b.kind === 'primary') schools++; }
+      if (b.households > 0 && creditOf(w, b) === me) homes += b.households;
+    }
+    return { roads, zoned, homes, parks, schools, lines: w.routes.filter((r) => r.owner === me).length };
+  }
+
+  private tourSense(): TourSense {
+    const v = this.d.view, m = this.mine();
+    return { x: v.target.x, y: v.target.y, zoom: v.zoom, roads: m.roads, homesZoned: [...m.zoned].some((z) => z.startsWith('res')), homes: m.homes, parks: m.parks };
+  }
+
+  private goalSense(): GoalSense {
+    const m = this.mine(), z = [...m.zoned];
+    return { homes: m.homes, shopsZoned: z.some((k) => k.startsWith('com-low') || k.startsWith('com-med')), jobsZoned: z.some((k) => k === 'office' || k === 'industrial' || k === 'com-high' || k === 'com-tower' || k === 'farm'), schools: m.schools, lines: m.lines };
+  }
+
+  /** The tour's "Draw one for me": a street of about 300 m across the middle of the screen, built as the player's own. */
+  private starterStreet(): void {
+    const v = this.d.view, t = this.d.tools, half = Math.min(150, Math.max(60, v.zoom * 0.45));
+    const a = { x: v.target.x - half, y: v.target.y }, b = { x: v.target.x + half, y: v.target.y };
+    t.remote?.({ t: 'road', type: 'street', level: 0, bridge: 'auto', c: straight(a, b) });
+  }
+
+  /** Tools that build or change something: these are the ones a locked metro stops (not the bulldozer or looking about). */
+  private building(): boolean {
+    const t = this.d.tools.tool;
+    return !!this.activeTool && t !== 'inspect' && t !== 'bulldoze';
+  }
+
+  /**
+   * With a build tool in hand: shade the metros this player can't build in, and say so over the tool bar when the spot under the
+   * mouse (or, with no mouse, the middle of the map) is in one, with a way to find empty land.
+   */
+  private lockNote: HTMLElement | null = null;
+  private drawLocked(mouse: { x: number; y: number } | null): void {
+    const pl = this.d.plane, on = this.building() && !!pl;
+    lockedLayer.show(on ? pl!.lockedRegions() : null);
+    const v = this.d.view, at = on ? (mouse && v.pick(mouse.x, mouse.y)) || v.target : null, r = at ? pl!.lockedAt(at) : null;
+    if (!r) { this.lockNote?.classList.add('hidden'); return; }
+    if (!this.lockNote) {
+      this.lockNote = document.createElement('div');
+      this.lockNote.className = 'sw-lock hidden';
+      this.lockNote.setAttribute('role', 'status');
+      this.lockNote.addEventListener('click', (e) => { if ((e.target as HTMLElement).closest('[data-empty]')) void this.findEmptyLand(); });
+      this.root.appendChild(this.lockNote);
+    }
+    const text = `<span><b>You can't build here.</b> ${esc(metroRefusal(r))}</span><button type="button" data-empty>Find empty land</button>`;
+    if (this.lockNote.dataset.key !== r.key) { this.lockNote.innerHTML = text; this.lockNote.dataset.key = r.key; }
+    this.lockNote.classList.remove('hidden');
+  }
+
+  /** Somewhere new to build: the server picks empty land far from everyone, the way it places a new guest (server/spawn.ts). */
+  private async findEmptyLand(): Promise<void> {
+    const pl = this.d.plane;
+    if (!pl || this.d.api === undefined) return;
+    this.d.message('Looking for empty land…');
+    try {
+      const r = await (await fetch(`${this.d.api}/api/emptyLand`)).json() as { at?: LatLon };
+      if (!r.at) { this.d.message('No empty land came back just now. Try again in a moment.', true); return; }
+      this.putDown();
+      this.closePanels();
+      const zoom = 190;
+      if (globeLink.landAt?.(r.at, zoom)) return;
+      this.fly(pl.goTo(r.at), zoom);
+    } catch { this.d.message('Can\'t reach the server just now.', true); }
+  }
+
   /** The server has said who this is. */
   welcome(name: string, guest: boolean, newGuest = false): void {
     this.me.name = name;
@@ -638,8 +726,10 @@ export class SharedShell {
     b.textContent = guest ? 'G' : (name.trim()[0] ?? '?').toUpperCase();
     b.classList.toggle('guest', guest);
     b.title = guest ? `${name} (a guest)` : name;
-    // (the first visit from this browser, or a guest just made, on land of their own: a quick tour of the Build menu)
-    FirstSteps.once('shared', 1500, newGuest);
+    // (the first visit from this browser, or a guest just made, on land of their own: a quick tour of the Build menu;
+    // after it, the starter goals, which a returning player still has until they are done or put away)
+    if (newGuest || tourDue('shared')) FirstSteps.once('shared', 1500, newGuest);
+    else window.setTimeout(() => { if (!FirstSteps.showing) StarterGoals.show(() => this.goalSense()); }, 1500);
   }
 
   players(n: number): void {
@@ -1330,7 +1420,7 @@ barMessage(text: string, bad: boolean, ms = bad ? 5000 : 4000): boolean {
     // (the world's named places, wherever they are: nothing here has to be loaded to find them. On the plane there is no one downtown.)
     const places = (q ? this.names?.find(q) : this.names?.top(5)) ?? [];
     // (players' cities first, then real places on Earth: see searchRows.ts)
-    const placeList = placeGroups(places.map((p) => pinRow(p, this.names!.shared(p))), realRows);
+    const placeList = placeGroups(places.map((p) => pinRow(p, this.names!.shared(p), this.d.me())), realRows);
     if (!this.d.plane && (!q || 'downtown'.includes(q))) out.push({ name: 'Downtown', sub: 'Where the city began', p: DOWNTOWN });
     if (q.length >= 2) {
       const seen = new Set<string>(), t = this.d.view.target, found: { name: string; sub: string; p: V2; d: number }[] = [];
@@ -1837,6 +1927,6 @@ barMessage(text: string, bad: boolean, ms = bad ? 5000 : 4000): boolean {
       if (this.me.guest && !confirm('Sign in to another account? What you built moves to the account you sign in to or create next.')) return;
       this.d.signOut(this.me.guest);
     });
-    m.querySelector('[data-m="tour"]')!.addEventListener('click', () => { m.classList.add('hidden'); new FirstSteps('shared'); });
+    m.querySelector('[data-m="tour"]')!.addEventListener('click', () => { m.classList.add('hidden'); resetGoals(); new FirstSteps('shared'); });
   }
 }

@@ -16,7 +16,7 @@ import { applyJunctionDelta, applyNetDelta, junctionCheck, netCheck, type Juncti
 import type { PhotoMeta } from './photos';
 import type { CellInfo, CellState, FromServer, ToServer, VehicleMessage } from './protocol';
 import { windowWater } from './windowWater';
-import { MetroLock } from '../world/metroLock';
+import { MetroLock, type MetroRegion } from '../world/metroLock';
 import { commandFootprint } from './metroFootprint';
 
 /**
@@ -128,6 +128,13 @@ export class PlaneConnection {
   private fleetsDue = false;
   /** The metros near the cells in view, which only their owners build in: an edit in someone else's is refused here, before it is sent (the server says the same). */
   private metros = new MetroLock([]);
+  /** Goes up whenever the metros near here change. */
+  metrosVersion = 0;
+
+  /** The metro that keeps this player from building at this point of the window, or null (shown before a tool is used: sharedShell.ts). */
+  lockedAt(p: V2): MetroRegion | null { return this.metros.barring([windowToPlane(this.window, p)], this.you); }
+  /** The metros near here that this player may not build in (the shaded areas while a tool is in hand). */
+  lockedRegions(): MetroRegion[] { return this.metros.binds(this.you) ? this.metros.regions.filter((r) => !r.owners.includes(this.you)) : []; }
 
   constructor(
     private readonly url: string, private readonly token: string, at: LatLon, private readonly fleetCount: number,
@@ -165,7 +172,7 @@ export class PlaneConnection {
       case 'place': case 'where': case 'report': {
         // (a line by its number, a place by where it is)
         const named = m.type === 'place' && m.line !== undefined ? this.linkOfId(m.line) : null, l = named ?? this.linkAt(m);
-        if (!l?.conn) { if (m.type === 'where') this.on.message({ type: 'where', x: m.x, y: m.y, label: l?.state === 'surveying' ? 'Being surveyed' : 'Open country', by: '' }); else if (m.type === 'place') this.on.message({ type: 'place', x: m.x, y: m.y, info: { what: 'Empty land', kind: 'ground', history: [] } }); return; }
+        if (!l?.conn) { if (m.type === 'where') this.on.message({ type: 'where', x: m.x, y: m.y, label: l?.state === 'surveying' ? 'Getting the map ready…' : 'Open country', by: '' }); else if (m.type === 'place') this.on.message({ type: 'place', x: m.x, y: m.y, info: { what: 'Empty land', kind: 'ground', history: [] } }); return; }
         const q = unplace(l.m, m);
         l.conn.send({ ...m, x: q.x, y: q.y, ...(m.type === 'place' && m.line !== undefined ? { line: splitId(m.line).id } : {}) });
         return;
@@ -350,7 +357,7 @@ export class PlaneConnection {
   // ---------------------------------------------------------------- the world line
   private fromLine(m: FromServer): void {
     if (m.type === 'cell') { this.cellInfo(m); return; }
-    if (m.type === 'metros') { this.metros = new MetroLock(m.regions); return; }
+    if (m.type === 'metros') { this.metros = new MetroLock(m.regions); this.metrosVersion++; return; }
     if (m.type === 'welcome') {
       this.you = m.you;
       const first = !this.welcomed;

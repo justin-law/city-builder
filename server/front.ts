@@ -526,6 +526,8 @@ export async function startFront(o: FrontOptions): Promise<Front> {
     // (on the plane, what is on the globe is what players have named: a cell is only a square of map)
     if (what === 'cities') { res.end(JSON.stringify(req.method !== 'GET' ? [] : registry.first?.map.cell ? pins.list().map((p) => ({ id: p.id, name: p.name, lat: p.lat, lon: p.lon, size: p.size })) : registry.cities())); return; }
     // (a server on the plane, where a browser that doesn't know where it was comes down; or one of the old kind, a world per address)
+    // (Find empty land, from the tool bar in someone else's metro: somewhere new, picked the way a new guest's land is)
+    if (what === 'emptyLand') { const at = req.method === 'GET' ? guestSpawn() : null; res.end(JSON.stringify(at ? { at } : {})); return; }
     if (what === 'world') { const at = firstHome(); res.end(JSON.stringify({ ...(at ? { plane: true, home: at } : { plane: false }), ...seasonNow() })); return; }
     // (a built cell from far off: read from disk, so that drawing it never wakes it)
     if (what === 'overview' || what.startsWith('overview/')) {

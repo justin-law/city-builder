@@ -25,10 +25,22 @@ const esc = (s: string) => s.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
 const BUILT_ICON = '<svg class="sw-ricon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 21V9l5-3v15M9 21V3l7 4v14M16 21v-9l4 2v7M3 21h18M12 9h1M12 12h1M12 15h1"/></svg>';
 const REAL_ICON = '<svg class="sw-ricon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3.2 3 14.8 0 18M12 3c-3 3.2-3 14.8 0 18"/></svg>';
 
-/** A place players have named: a city on the map, with how many live there in the game. */
-export function pinRow(p: Pin, sameNameElsewhere: boolean): string {
+/** A guest's name, as the server gives them ("Guest 1234"): a guest's town is anyone's to build in (world/metroLock.ts). */
+const GUEST_NAME = /^Guest \d+$/;
+
+/**
+ * Is this someone else's grown town, which only they build in (world/metroLock.ts)? Only a signed-in player's town is kept, and only
+ * once people live there; the browser doesn't hold every metro, so this is the search's best guess, said as "look only".
+ */
+export function lookOnly(p: Pin, me: string): boolean {
+  return !!me && p.owner !== me && p.size > 0 && !GUEST_NAME.test(p.by);
+}
+
+/** A place players have named: a city on the map, with how many live there in the game. `me`: who is searching, to say "look only" of another player's town. */
+export function pinRow(p: Pin, sameNameElsewhere: boolean, me = ''): string {
   const where = sameNameElsewhere ? ` · ${continentOf(p.lat, p.lon)}` : '';
-  return `<button type="button" class="sw-built" data-pin="${esc(p.id)}">${BUILT_ICON}<span><b>${esc(p.name)}</b><small>Player city · named by ${esc(p.by)}${where}${p.size ? ` · ${p.size.toLocaleString()} living here` : ''}</small></span></button>`;
+  const only = lookOnly(p, me) ? `<em class="sw-lookonly" title="Only ${esc(p.by)} builds here">Look only</em>` : '';
+  return `<button type="button" class="sw-built" data-pin="${esc(p.id)}">${BUILT_ICON}<span><b>${esc(p.name)}${only}</b><small>Player city · named by ${esc(p.by)}${where}${p.size ? ` · ${p.size.toLocaleString()} living here` : ''}</small></span></button>`;
 }
 
 /** What a real place is called in its row: a town is only a location, never a city; the rest say what they are (a state and its city share a name). */

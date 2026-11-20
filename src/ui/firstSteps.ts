@@ -2,8 +2,10 @@ import { tapWords } from './touchWords';
 import type { Store } from './windowPos';
 
 /**
- * The first-time tour: four short cards (welcome, roads, zones, buildings) shown once, the first time a
- * browser opens the shared world (and, separately, the first time it plays alone in /advanced). Each card
+ * The first-time tour: short cards (welcome, roads, zones, buildings) shown once, the first time a
+ * browser opens the shared world (and, separately, the first time it plays alone in /advanced). In the shared
+ * world each step watches for itself being done (FirstSteps.sense), says so, and moves on; the first homes get a
+ * moment of their own, and the end hands over to the starter goals (starterGoals.ts). Each card
  * rings the real button to press, the first of its `spots` that is on screen, so it follows the player into
  * the Build menu and out again. It never takes the map: the card is small, and the map stays live under it.
  * Next, Back, Skip and Done; finishing or skipping is remembered in this browser (localStorage), and the You
@@ -23,6 +25,12 @@ export interface TourStep {
   touch?: string;
   /** Buttons to ring: the first of these selectors that is on screen. */
   spots?: string[];
+  /** Done? `now` is what the shell sees now, `was` as it was when the step began (shared tour only: the solo one waits for Next). */
+  done?: (now: TourSense, was: TourSense) => boolean;
+  /** What the card says once it is done, for a moment before the next step. */
+  doneText?: string;
+  /** A button that does the step for you (FirstSteps.actions runs it). */
+  action?: { id: string; label: string };
 }
 
 const local = (): Store | null => { try { return globalThis.localStorage ?? null; } catch { return null; } };
@@ -40,20 +48,51 @@ export function tourSeen(where: TourWhere, how: 'done' | 'skipped', store: Store
 /** The shared world's Build menu (sharedShell.ts): a Build button, category circles, then each one's list. */
 const sheet = '#sw .sw-sheet:not(.hidden)';
 const build = '#sw:not(.tool-on) .sw-build';
+
+/**
+ * What the shared tour watches to see a step done (the shell fills it in: sharedShell.ts tourSense): where the camera
+ * is, and what this player has made so far.
+ */
+export interface TourSense {
+  x: number; y: number; zoom: number;
+  /** Road pieces this player built. */
+  roads: number;
+  /** Has this player zoned any homes? */
+  homesZoned: boolean;
+  /** Households in buildings credited to this player (playerStats.ts creditOf). */
+  homes: number;
+  /** Parks this player placed. */
+  parks: number;
+}
+
 export const SHARED_TOUR: TourStep[] = [
-  { title: 'Welcome to the shared city',
-    text: 'Everyone builds this one city together. Drag the map to look around and scroll to zoom. Three things get you going: <b>roads</b>, <b>zones</b> and <b>buildings</b>.',
-    touch: 'Everyone builds this one city together. Drag the map to look around and pinch to zoom. Three things get you going: <b>roads</b>, <b>zones</b> and <b>buildings</b>.' },
-  { title: 'Draw a road',
-    text: 'Press <b>Build</b>, open <b>Roads</b> and pick <b>Street</b>. Then press on the map, drag, and let go. End on another road to join it. <b>Done</b> puts the tool down.',
-    touch: 'Tap <b>Build</b>, open <b>Roads</b> and pick <b>Street</b>. Then tap where the road starts and drag from the blue dot; drag the dot again to carry on. <b>Done</b> puts the tool down.',
-    spots: [`${sheet} [data-t="road:street"]`, `${sheet} [data-cat="roads"]`, build, `${sheet} [data-back]`] },
-  { title: 'Zone beside it',
-    text: 'You don\'t place every house: zone the land along a road and the city builds there. In <b>Build</b>, open <b>Zones</b>, pick homes, shops or offices, and drag along your street.',
-    spots: [`${sheet} [data-t^="zone:res"]`, `${sheet} [data-cat="zones"]`, build, `${sheet} [data-back]`] },
-  { title: 'Place a building',
-    text: 'For one building of your own, open a category such as <b>Leisure</b>, pick a park, and click beside a street. <b>Bulldoze</b> (at the foot of Build) takes back anything you made.',
-    spots: [`${sheet} .sw-items [data-pic="park"]`, `${sheet} [data-cat="leisure"]`, build, `${sheet} [data-back]`] },
+  { title: 'Welcome',
+    text: 'This map is the whole Earth, and everyone shares it. You\'ve landed on a quiet patch of empty land of your own, far from other players. Drag the map to look around and scroll to zoom.',
+    touch: 'This map is the whole Earth, and everyone shares it. You\'ve landed on a quiet patch of empty land of your own, far from other players. Drag the map to look around and pinch to zoom.',
+    done: (n, w) => Math.hypot(n.x - w.x, n.y - w.y) > 40 || Math.abs(n.zoom / w.zoom - 1) > 0.12,
+    doneText: 'Nice. Now let\'s build something.' },
+  { title: 'Draw a street',
+    text: 'Press <b>Build</b>, open <b>Roads</b> and pick <b>Street</b>. Then press on the map, drag a few hundred metres, and let go. <b>Done</b> puts the tool down.',
+    touch: 'Tap <b>Build</b>, open <b>Roads</b> and pick <b>Street</b>. Then tap where the street starts and drag from the blue dot. <b>Done</b> puts the tool down.',
+    spots: [`${sheet} [data-t="road:street"]`, `${sheet} [data-cat="roads"]`, build, `${sheet} [data-back]`],
+    action: { id: 'street', label: 'Draw one for me' },
+    done: (n, w) => n.roads > w.roads,
+    doneText: 'Your first street. Next, give people somewhere to live.' },
+  { title: 'Zone homes beside it',
+    text: 'You don\'t place every house: zone the land along a street and people build there. In <b>Build</b>, pick <b>Houses</b> and drag along your street.',
+    spots: [`${sheet} [data-t="zone:res-low"]`, `${sheet} [data-t^="zone:res"]`, `${sheet} [data-cat="zones"]`, build, `${sheet} [data-back]`],
+    done: (n) => n.homesZoned,
+    doneText: 'Zoned. Builders are on their way.' },
+  { title: 'Watch people move in',
+    text: 'Houses go up in a minute or two. People come faster when there are jobs nearby, so try zoning some <b>Corner shops</b> or <b>Offices</b> along the street too.',
+    spots: [`${sheet} [data-t="zone:com-low"]`, `${sheet} [data-t="zone:office"]`],
+    done: (n) => n.homes > 0,
+    doneText: '<b>Your first homes!</b> People have moved in to the town you started.' },
+  { title: 'Add a park',
+    text: 'Parks make the homes round them nicer to live in. In <b>Build</b>, open <b>Leisure</b>, pick <b>Park</b>, and click beside your street. <b>Bulldoze</b> (at the foot of Build) takes back anything you made.',
+    spots: [`${sheet} .sw-items [data-pic="park"]`, `${sheet} [data-t="park"]`, `${sheet} [data-cat="leisure"]`, build, `${sheet} [data-back]`],
+    done: (n, w) => n.parks > w.parks,
+    doneText: 'That\'s a town. Your starter goals show what to try next.' },
 ];
 
 /** Playing alone (/advanced): the dock along the bottom and the tray of tools above it (index.html). */
@@ -79,10 +118,22 @@ const touchScreen = () => matchMedia('(pointer: coarse)').matches;
 /** The tour on screen (one at a time). */
 export class FirstSteps {
   private static current: FirstSteps | null = null;
+  /** What the shared tour watches (set by the shell): null, and every step waits for Next. */
+  static sense: (() => TourSense | null) | null = null;
+  /** The steps' "do it for me" buttons, by id (set by the shell). */
+  static actions: Record<string, () => void> = {};
+  /** Told when a tour is put away (finished or skipped), so the shell can bring out the starter goals. */
+  static onEnd: ((where: TourWhere, how: 'done' | 'skipped') => void) | null = null;
+  /** Is a tour on screen now? */
+  static get showing(): boolean { return !!FirstSteps.current; }
   private el = document.createElement('div');
   private at = 0;
   private ringed: Element | null = null;
   private timer = 0;
+  /** What was seen as the step began. */
+  private was: TourSense | null = null;
+  /** The step is done: its doneText shows until this time, then the next step. */
+  private doneUntil = 0;
 
   /** Show it if this browser hasn't seen it yet (`anyway`: even if it has). */
   static once(where: TourWhere, delay = 900, anyway = false): void {
@@ -96,6 +147,7 @@ export class FirstSteps {
     this.el.className = `tour ${where}`;
     this.el.setAttribute('role', 'dialog');
     this.el.setAttribute('aria-label', 'Quick tour');
+    this.el.setAttribute('aria-live', 'polite');
     // (clicks stay in the card: the shared shell closes its Build menu on a click anywhere else, and Next shouldn't)
     this.el.addEventListener('click', (e) => {
       e.stopPropagation();
@@ -105,27 +157,61 @@ export class FirstSteps {
       else if (b.dataset.go === 'back') this.go(-1);
       else if (b.dataset.go === 'skip') this.end('skipped');
       else if (b.dataset.go === 'done') this.end('done');
+      else if (b.dataset.act) FirstSteps.actions[b.dataset.act]?.();
     });
     document.body.appendChild(this.el);
     document.body.classList.add('touring');
+    this.was = this.sensed();
     this.draw();
-    this.timer = window.setInterval(() => this.ring(), 300);
+    this.timer = window.setInterval(() => this.tick(), 300);
+  }
+
+  private sensed(): TourSense | null {
+    if (this.where !== 'shared') return null;
+    try { return FirstSteps.sense?.() ?? null; } catch { return null; }
   }
 
   private go(by: number): void {
     this.at = Math.max(0, Math.min(this.steps.length - 1, this.at + by));
+    this.doneUntil = 0;
+    this.was = this.sensed();
     this.draw();
   }
 
-  private draw(): void {
-    const s = this.steps[this.at], n = this.steps.length, last = this.at === n - 1;
-    const text = touchScreen() ? s.touch ?? tapWords(s.text) : s.text;
-    this.el.innerHTML = `<div class="tour-head"><span class="tour-n">${this.at + 1} of ${n}</span><button type="button" class="tour-skip" data-go="skip"${last ? ' hidden' : ''}>Skip</button></div>
-      <h3>${s.title}</h3><p>${text}</p>
-      <div class="tour-acts"><span class="tour-dots">${this.steps.map((_, i) => `<i${i === this.at ? ' class="on"' : ''}></i>`).join('')}</span>
-        <button type="button" data-go="back"${this.at ? '' : ' hidden'}>Back</button>
-        <button type="button" class="go" data-go="${last ? 'done' : 'next'}">${last ? 'Done' : 'Next'}</button></div>`;
+  /** Watch for the step being done (shared), and keep the ring on its button. */
+  private tick(): void {
+    const s = this.steps[this.at];
+    if (this.doneUntil) {
+      if (performance.now() < this.doneUntil) return;
+      this.doneUntil = 0;
+      if (this.at === this.steps.length - 1) { this.end('done'); return; }
+      this.go(1);
+      return;
+    }
+    const now = s.done ? this.sensed() : null;
+    if (now && this.was && s.done!(now, this.was)) {
+      // (a moment to say so, longer for the first homes: that is the thing to see)
+      this.doneUntil = performance.now() + (s.doneText?.includes('<b>') ? 4500 : 2200);
+      this.draw(true);
+      return;
+    }
     this.ring();
+  }
+
+  private draw(done = false): void {
+    const s = this.steps[this.at], n = this.steps.length, last = this.at === n - 1, watching = !!s.done && !!this.sensed();
+    const text = done && s.doneText ? s.doneText : touchScreen() ? s.touch ?? tapWords(s.text) : s.text;
+    if (done) { this.ringed?.classList.remove('tut-ring'); this.ringed = null; }
+    // (a step the tour can see being done moves on by itself: Next is only for passing it by)
+    const next = last ? '<button type="button" class="go" data-go="done">Done</button>' : `<button type="button"${watching ? '' : ' class="go"'} data-go="next">${watching ? 'Skip step' : 'Next'}</button>`;
+    this.el.classList.toggle('tour-done', done);
+    this.el.innerHTML = `<div class="tour-head"><span class="tour-n">${done ? '✓ Done' : `${this.at + 1} of ${n}`}</span><button type="button" class="tour-skip" data-go="skip"${last || done ? ' hidden' : ''}>Skip tour</button></div>
+      <h3>${s.title}</h3><p>${text}</p>
+      ${done ? '' : `<div class="tour-acts"><span class="tour-dots">${this.steps.map((_, i) => `<i${i === this.at ? ' class="on"' : i < this.at ? ' class="past"' : ''}></i>`).join('')}</span>
+        <button type="button" data-go="back"${this.at ? '' : ' hidden'}>Back</button>
+        ${s.action && FirstSteps.actions[s.action.id] ? `<button type="button" data-act="${s.action.id}">${s.action.label}</button>` : ''}
+        ${next}</div>`}`;
+    if (!done) this.ring();
   }
 
   /** Ring the first of the step's buttons that can be seen. */
@@ -146,6 +232,6 @@ export class FirstSteps {
     this.el.remove();
     document.body.classList.remove('touring');
     if (FirstSteps.current === this) FirstSteps.current = null;
-    if (how) tourSeen(this.where, how);
+    if (how) { tourSeen(this.where, how); FirstSteps.onEnd?.(this.where, how); }
   }
 }
