@@ -245,6 +245,30 @@ Plan: [One World](https://claude.ai/artifact/9nLQFx66Y9Wg51Sue6kUai) (doc, Oct 2
 - Map layers for age (old places glow gold) and recent changes, and an activity glow at the far zoom that flies you there.
 - Place pins with short, filtered notes, in place of free-text chat.
 
+### Regional looks
+
+From the [real-places check](https://claude.ai/artifact/V9VCDeixYGA6mCWoAbVtWU) (2026-11-20), after fixes 1 to 5
+(22613ee, 105f559, 8656389).
+
+Left over from those fixes:
+
+- Big blocks still have open ground in the middle: a 120 m block's lots don't reach back to meet, so its middle is lawn
+  (bare earth in Africa, MENA and dry South Asia). Real blocks in the packed regions are built through to the back.
+- Households don't match the taller blocks: walk-ups and apartments in MENA, South Asia and China got taller (5 to 10
+  floors; China's 20 to 30), but they hold the same number of homes as before. Only the look changed.
+
+The rest of the check's fix list, not started:
+
+- Sun Belt is all desert: Texas east of Dallas, the Gulf, Georgia, the Carolinas and Tennessee should be green, with
+  brick and siding houses under shingle. Stucco, tile and gravel yards belong to Arizona, Nevada, New Mexico and inland
+  California.
+- Missing suburb forms: Dutch brick terraces, Spanish apartment blocks and adosados, and Middle Eastern stone-faced
+  apartment blocks (Malaysian and Thai link houses and China's tower estates are in).
+- Roofs: rusty and painted metal in Africa and Southeast Asia; grey or silver metal in Queensland; pitched red tile in
+  Turkey, Kerala, Sri Lanka and on Shanghai's lane houses.
+- Irish and Scottish towns are painted render terraces, not brick.
+- Post-1980 houses in Britain and North America mostly have no chimney: the chimney rates suit older housing.
+
 ### Older plans, not audited
 
 - [Casual Online Mode Plan](https://claude.ai/artifact/2VXxV9fQK22S1QTqttgbQE) (doc).
