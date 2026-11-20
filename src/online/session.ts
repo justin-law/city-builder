@@ -466,7 +466,7 @@ export async function joinRegion(g: Game): Promise<void> {
       water: (box) => { refreshWater(box); g.waterArrived?.(); },
       measured: (ms) => { (window as unknown as { recentres?: number[] }).recentres?.push(ms); },
     }) : null;
-    if (plane) { coarseByFrames(); g.plane?.(plane); plantOnPlane(8, plane.window.x * plane.window.k, plane.window.y * plane.window.k); }
+    if (plane) { plane.world = g.world; coarseByFrames(); g.plane?.(plane); plantOnPlane(8, plane.window.x * plane.window.k, plane.window.y * plane.window.k); }
     const conn: Pick<Connection, 'send' | 'close'> = plane ?? new Connection(shard ? `${url.replace(/\/$/, '')}/?shard=${encodeURIComponent(shard)}` : url, token, talk);
     tools.remote = (cmd) => conn.send({ type: 'cmd', cmd });
     tools.remoteUndo = () => conn.send({ type: 'undo' });

@@ -24,6 +24,7 @@ import { watchUpgrade } from './roadUndo';
 import type { Command, Result, SculptMode } from './commands';
 import { LEVEL_NAMES, MAX_LEVEL } from '../config';
 import { alongCurve } from '../world/metroLock';
+import { WorkNear, workIn } from '../world/ownWork';
 import { commandFootprint } from './metroFootprint';
 
 /**
@@ -558,18 +559,22 @@ let depth = 0;
 /**
  * A command in the shared world. Inside another player's metro (world/metroLock.ts) it is refused whole: what it names is looked at
  * first, and what it built (ramps, a roundabout's ring, a lot) once it stands, and taken back if any of it is in someone else's metro.
+ * Round a player's own work it isn't someone else's (world/ownWork.ts): what stood before the edit says so, never what it built.
  */
 export function applyShared(w: World, cmd: Command, who: string, now = Date.now()): Result {
   const lock = w.metroLock;
   if (!lock?.binds(who) || !cmd || typeof cmd !== 'object') return applyHere(w, cmd, who, now);
-  const barred = lock.refusal(commandFootprint(cmd, w), who);
+  // (whose work is where, as it stood before: asked only where someone else's metro is in the way, and kept for the look afterwards)
+  const foot = commandFootprint(cmd, w);
+  let work: WorkNear | null = null;
+  const barred = lock.refusal(foot, who, () => (work = new WorkNear(workIn(w, null, foot))));
   if (barred) return no(barred);
   // (a bulldozer only takes away: what is left of a road it cut is the road as it was)
   if (depth > 0 || cmd.t === 'bulldoze') return applyHere(w, cmd, who, now);
   const segs = new Set(w.net.segs.keys()), buildings = new Set(w.buildings.keys());
   // A road of their own that was in the metro already may be cut where this joins it, or redone along its stretch: the pieces of it
   // are new, and still where it was. Those near the edit, where they are in the metro, every few metres.
-  const near = boxAround(commandFootprint(cmd, w), METRO_REACH), was: V2[] = [];
+  const near = boxAround(foot, METRO_REACH), was: V2[] = [];
   for (const s of w.net.segs.values()) {
     if (s.owner !== who) continue;
     const c = w.net.cubic(s);
@@ -585,7 +590,8 @@ export function applyShared(w: World, cmd: Command, who: string, now = Date.now(
   const before = (p: V2) => was.some((q) => Math.abs(q.x - p.x) < 4 && Math.abs(q.y - p.y) < 4);
   for (const [id, s] of w.net.segs) if (!segs.has(id) && s.owner === who) made.push(...alongCurve(w.net.cubic(s)).filter((p) => !was.length || !before(p)));
   for (const [id, b] of w.buildings) if (!buildings.has(id) && b.owner === who) made.push(...lotCorners(b), centreOf(b));
-  const after = lock.refusal(made, who);
+  // (what stood before the edit, near it; else what is left of that now, without what the edit built: it can't make way for itself)
+  const after = lock.refusal(made, who, () => work ?? new WorkNear(workIn(w, { segs, buildings }, made)));
   if (!after) return r;
   const err = r.undo?.();
   if (err || !r.undo) console.warn(`An edit inside someone else's metro could not be taken back (${cmd.t}): ${err ?? 'no undo'}`);
@@ -603,7 +609,7 @@ const inBox = (b: Box, c: Cubic) => [c.p0, c.p1, c.p2, c.p3].some((p) => p.x >= 
 
 /** Inside a metro that isn't theirs, a player may still clear their own work: why not this, or null. */
 function metroKeeps(w: World, pts: V2[], who: string, theirs: boolean): string | null {
-  return theirs ? null : w.metroLock?.refusal(pts, who) ?? null;
+  return theirs ? null : w.metroLock?.refusal(pts, who, () => new WorkNear(workIn(w, null, pts))) ?? null;
 }
 
 function applyHere(w: World, cmd: Command, who: string, now: number): Result {

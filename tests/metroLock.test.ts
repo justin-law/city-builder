@@ -189,12 +189,16 @@ describe('building in someone else\'s metro', () => {
     if (r.ok) w.commit();
     return r;
   }
-  /** The shared world, with a road of bob's already where ann's metro will be, and ann's metro over it (the box x0 + 100 .. x0 + 500). */
+  /**
+   * The shared world, with a road of bob's already where ann's metro will be, a road of ann's (her town, at X + 150), and ann's metro
+   * over them (the box x0 + 100 .. x0 + 500).
+   */
   function setup(regions?: MetroRegion[], admins: string[] = []) {
     const w = new World();
     buildRegion(w);
     w.plots!.sharedWorld = true;
     expect(run(w, 'bob', road(X + 300, -50, X + 300, 150)).ok).toBe(true);
+    expect(run(w, 'ann', road(X + 150, -50, X + 150, 350)).ok).toBe(true);
     const ann = region(['ann'], [square(X + 100, -100, X + 500, 400)]);
     w.metroLock = new MetroLock(regions ?? [ann], (p) => p, new Set(admins));
     return { w, ann };
@@ -208,9 +212,10 @@ describe('building in someone else\'s metro', () => {
     expect(r.text).toBe(metroRefusal(ann));
     expect(r.text).toBe("That's inside Annville's metro area. Only ANN can build there.");
     expect(w.net.segs.size).toBe(segs);
-    expect(run(w, 'bob', { t: 'zone', p: { x: X + 315, y: 50 }, zone: 'res-low' }).text).toBe(metroRefusal(ann));
-    expect(run(w, 'bob', { t: 'place', kind: 'fire', p: { x: X + 340, y: 50 } }).text).toBe(metroRefusal(ann));
-    expect(run(w, 'bob', { t: 'subdivide', p: { x: X + 300, y: 50 } }).text).toBe(metroRefusal(ann));
+    // (by ann's road: her town's, not his)
+    expect(run(w, 'bob', { t: 'zone', p: { x: X + 165, y: 250 }, zone: 'res-low' }).text).toBe(metroRefusal(ann));
+    expect(run(w, 'bob', { t: 'place', kind: 'fire', p: { x: X + 130, y: 250 } }).text).toBe(metroRefusal(ann));
+    expect(run(w, 'bob', { t: 'subdivide', p: { x: X + 150, y: 250 } }).text).toBe(metroRefusal(ann));
     expect(run(w, 'bob', { t: 'plants', kind: 'woods', r: 20, pts: [{ x: X + 200, y: 50 }] }).ok).toBe(false);
   });
 
@@ -244,9 +249,11 @@ describe('building in someone else\'s metro', () => {
     w.plots!.as('ann');
     expect(applyCommand(w, { t: 'bulldoze', p: { x: fire.ox + fire.vx * fire.d * 0.5, y: fire.oy + fire.vy * fire.d * 0.5 } }).ok).toBe(true);
     w.commit();
-    // A metro of carl's starting just past the tap, under the back of that lot.
+    // A metro of carl's starting just past the tap, under the back of that lot, and carl's road in it behind the lot.
     const back = Math.max(fire.ox, fire.ox + fire.vx * fire.d), carl = region(['carl'], [square(X + 745, -400, back + 300, 600)], 'Carlton');
     expect(back).toBeGreaterThan(X + 750);
+    const carlRoad = run(w, 'carl', road(back + 20, -100, back + 20, 300));
+    expect(carlRoad.ok, carlRoad.text).toBe(true);
     w.metroLock = new MetroLock([carl]);
     const n = w.buildings.size;
     const r = run(w, 'ann', { t: 'place', kind: 'fire', p: { x: X + 740, y: 100 } });
@@ -262,15 +269,17 @@ describe('building in someone else\'s metro', () => {
   });
 
   it('lets a player clear their own work there, and nothing more', () => {
-    const { w, ann } = setup();
+    const { w } = setup();
     expect(run(w, 'ann', road(X + 200, 0, X + 200, 300)).ok).toBe(true);
     // (ann's road is ann's: bob may not touch it, metro or no metro)
     expect(run(w, 'bob', { t: 'bulldoze', p: { x: X + 200, y: 150 } }).ok).toBe(false);
     // bob's road from before stays his to take away
     const cleared = run(w, 'bob', { t: 'bulldoze', p: { x: X + 300, y: 50 } });
     expect(cleared.ok, cleared.text).toBe(true);
-    // but not to change
-    expect(run(w, 'bob', { t: 'lanes', p: { x: X + 300, y: 120 }, d: 1 }).text).toBe(metroRefusal(ann));
+    // and, being his, to change (the land round a player's own work stays theirs: ownWork.ts)
+    expect(run(w, 'bob', { t: 'lanes', p: { x: X + 300, y: 120 }, d: 1 }).ok).toBe(true);
+    // but not ann's
+    expect(run(w, 'bob', { t: 'lanes', p: { x: X + 150, y: 120 }, d: 1 }).ok).toBe(false);
   });
 
   it('lets a player join their own road that runs in from outside, outside', () => {

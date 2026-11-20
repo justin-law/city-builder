@@ -314,6 +314,9 @@ export function alongCurve(c: Cubic, every = 10): V2[] {
   return out;
 }
 
+/** Who built what near a point (ownWork.ts WorkNear): inside someone else's metro, the land round a player's own work stays theirs. */
+export interface OwnWork { opens(p: V2, who: string, owners: readonly string[]): boolean }
+
 /** The metros where they matter: a world's (its own metres, `toPlane`), or a browser's (the window's). */
 export class MetroLock {
   constructor(readonly regions: readonly MetroRegion[], private readonly toPlane: (p: V2) => PlanePoint = (p) => p, private readonly admins: ReadonlySet<string> = new Set()) {}
@@ -329,21 +332,26 @@ export class MetroLock {
 
   /**
    * The first metro that keeps `who` from any of these points, or null. A point in two metros (towns that had already grown into
-   * each other) is open to the owners of either.
+   * each other) is open to the owners of either. `work`: whose work is where (in the same metres as the points), so that a player
+   * keeps building round their own (ownWork.ts); a function is asked only when a point is in someone else's metro.
    */
-  barring(pts: Iterable<V2>, who: string): MetroRegion | null {
+  barring(pts: Iterable<V2>, who: string, work?: OwnWork | (() => OwnWork | null) | null): MetroRegion | null {
     if (!this.binds(who)) return null;
+    let near: OwnWork | null | undefined = typeof work === 'function' ? undefined : work ?? null;
     for (const p of pts) {
       if (!Number.isFinite(p?.x) || !Number.isFinite(p?.y)) continue;
       const here = this.at(p);
-      if (here.length && !here.some((r) => r.owners.includes(who))) return here[0];
+      if (!here.length || here.some((r) => r.owners.includes(who))) continue;
+      if (near === undefined) near = (work as () => OwnWork | null)();
+      if (near && here.every((r) => near!.opens(p, who, r.owners))) continue;
+      return here[0];
     }
     return null;
   }
 
   /** Why `who` can't build at these points, or null. */
-  refusal(pts: Iterable<V2>, who: string): string | null {
-    const r = this.barring(pts, who);
+  refusal(pts: Iterable<V2>, who: string, work?: OwnWork | (() => OwnWork | null) | null): string | null {
+    const r = this.barring(pts, who, work);
     return r ? metroRefusal(r) : null;
   }
 }

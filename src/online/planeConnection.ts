@@ -9,7 +9,7 @@ import { nycPlaneWater } from '../world/nyc';
 import { cellId, cellNamed, cellsOver, cellAt, merc, wrapX, place, placement, sameWindow, unmerc, unplace, windowAt, windowShift, planeToWindow, windowToPlane, type CellPlacement, type PlaneCell, type PlaneWindow } from '../world/plane';
 import { terrainWaterLater } from '../world/terrainMap';
 import type { Stamp, WaterSource } from '../world/water';
-import type { BusRoute } from '../world/world';
+import type { BusRoute, World } from '../world/world';
 import { Connection, Fleet } from './client';
 import type { Command } from './commands';
 import { applyJunctionDelta, applyNetDelta, junctionCheck, netCheck, type Junctions, type NetDelta } from './interest';
@@ -17,6 +17,7 @@ import type { PhotoMeta } from './photos';
 import type { CellInfo, CellState, FromServer, ToServer, VehicleMessage } from './protocol';
 import { windowWater } from './windowWater';
 import { MetroLock, type MetroRegion } from '../world/metroLock';
+import { workCache, withoutOwn, type WorkNear } from '../world/ownWork';
 import { commandFootprint } from './metroFootprint';
 
 /**
@@ -127,14 +128,34 @@ export class PlaneConnection {
   private fleetBase = new Map<number, number[]>();
   private fleetsDue = false;
   /** The metros near the cells in view, which only their owners build in: an edit in someone else's is refused here, before it is sent (the server says the same). */
-  private metros = new MetroLock([]);
+  private metros = this.lockOf([]);
   /** Goes up whenever the metros near here change. */
   metrosVersion = 0;
+  /**
+   * The world in this browser (the window's), set by the session: who built what near a point, so that the land round a player's own
+   * work in someone else's metro is still theirs here as on the server (world/ownWork.ts).
+   */
+  world: Pick<World, 'net' | 'buildings' | 'version' | 'buildingsStamp'> | null = null;
+  private workOf = workCache();
+  private work = (): WorkNear | null => (this.world ? this.workOf(this.world) : null);
+  private lockOf(regions: MetroRegion[]): MetroLock { return new MetroLock(regions, (p) => windowToPlane(this.window, p)); }
 
   /** The metro that keeps this player from building at this point of the window, or null (shown before a tool is used: sharedShell.ts). */
-  lockedAt(p: V2): MetroRegion | null { return this.metros.barring([windowToPlane(this.window, p)], this.you); }
-  /** The metros near here that this player may not build in (the shaded areas while a tool is in hand). */
-  lockedRegions(): MetroRegion[] { return this.metros.binds(this.you) ? this.metros.regions.filter((r) => !r.owners.includes(this.you)) : []; }
+  lockedAt(p: V2): MetroRegion | null { return this.metros.barring([p], this.you, this.work); }
+  /** The metros near here that this player may not build in (the shaded areas while a tool is in hand), less the land round their own work. */
+  lockedRegions(): MetroRegion[] {
+    if (!this.metros.binds(this.you)) return [];
+    const theirs = this.metros.regions.filter((r) => !r.owners.includes(this.you)), work = theirs.length ? this.work() : null;
+    if (!work) return theirs;
+    const key = `${this.metrosVersion}:${this.window.x},${this.window.y},${this.window.k}`;
+    if (this.carved?.work !== work || this.carved.key !== key) {
+      const win = this.window;
+      this.carved = { work, key, regions: theirs.map((r) => withoutOwn(r, this.you, work, (p) => windowToPlane(win, p), (q) => planeToWindow(win, q))) };
+    }
+    return this.carved.regions;
+  }
+  /** The last lockedRegions, for the work and window it was worked out for (the wash is drawn again only when they change). */
+  private carved: { work: WorkNear; key: string; regions: MetroRegion[] } | null = null;
 
   constructor(
     private readonly url: string, private readonly token: string, at: LatLon, private readonly fleetCount: number,
@@ -192,7 +213,7 @@ export class PlaneConnection {
 
   /** An edit goes to the front in the window's metres, and a number in it back to its cell's own. */
   private edit(cmd: Command): void {
-    const barred = this.metros.refusal(commandFootprint(cmd).map((p) => windowToPlane(this.window, p)), this.you);
+    const barred = this.metros.refusal(commandFootprint(cmd), this.you, this.work);
     if (barred) { this.on.message({ type: 'result', ok: false, text: barred }); return; }
     const carry = (id: number) => { const s = splitId(id); return { id: s.id, cell: this.linkOfSlot(s.slot)?.id }; };
     let c = cmd, cell: string | undefined;
@@ -357,7 +378,7 @@ export class PlaneConnection {
   // ---------------------------------------------------------------- the world line
   private fromLine(m: FromServer): void {
     if (m.type === 'cell') { this.cellInfo(m); return; }
-    if (m.type === 'metros') { this.metros = new MetroLock(m.regions); this.metrosVersion++; return; }
+    if (m.type === 'metros') { this.metros = this.lockOf(m.regions); this.metrosVersion++; return; }
     if (m.type === 'welcome') {
       this.you = m.you;
       const first = !this.welcomed;
