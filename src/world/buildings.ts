@@ -8,7 +8,7 @@ import type { RoadNetwork, RSeg } from '../net/network';
 import { hasAccess } from '../net/roadTypes';
 import { fillLot } from './lotfill';
 import { cemeteryLayout, fireLayout, hospitalLayout, policeLayout } from './layouts/civic';
-import { AWNINGS, BRICK, canopy, waterTank, COPING, CORNICE, dock, FENCE, FRONT_DOORS, GARAGE_DOOR, HOUSE_COLORS, laneSpot, localPoint, localSpace, parkCars, POOL, REAL_ROOFS, REAL_WALLS, ROOF_COLORS, stallRows, turn, underground } from './layoutParts';
+import { AWNINGS, BRICK, canopy, waterTank, COPING, ISLAND, CORNICE, dock, FENCE, FRONT_DOORS, GARAGE_DOOR, HOUSE_COLORS, laneSpot, localPoint, localSpace, parkCars, POOL, REAL_ROOFS, REAL_WALLS, ROOF_COLORS, stallRows, turn, underground } from './layoutParts';
 import { amusementLayout, cinemaLayout, parkLayout, sportsLayout, stadiumLayout } from './layouts/leisure';
 import { shopsLayout, smallOfficeLayout, storefrontLayout, walkupLayout } from './layouts/mainStreet';
 import { airportLayout, collegeLayout, datacenterLayout, farmLayout, forestryLayout, hydroLayout, incineratorLayout, mineLayout, primaryLayout, railyardLayout, recyclingLayout, seaportLayout, sewageLayout, solarLayout, windLayout } from './layouts/outskirts';
@@ -264,7 +264,7 @@ const ACCENTS = ['#d9b23a', '#c0392b', '#2c3e50', '#e8e4dc', '#1f8a6a'];
 
 /** Water tanks, plant rooms and antennas on a roof at height y over a w x d top. */
 function rooftop(b: Building, rnd: () => number, u: number, v: number, w: number, d: number, y: number): void {
-  if (rnd() < 0.7) b.blocks.push({ u: u + (rnd() - 0.5) * w * 0.4, v: v + (rnd() - 0.5) * d * 0.4, w: w * 0.35, d: d * 0.3, h: 3.5, y0: y, color: '#8d9096', plain: true });
+  if (rnd() < 0.7) b.blocks.push({ u: u + (rnd() - 0.5) * w * 0.4, v: v + (rnd() - 0.5) * d * 0.4, w: w * 0.35, d: d * 0.3, h: 3.1, y0: y, color: '#8d9096', plain: true }); // (lower than the plant rooms it may meet: at their height, the two roofs would fight)
   if (rnd() < 0.4) waterTank(b, u - w * 0.25, v + d * 0.25, y, 3.2);
   if (rnd() < 0.35) b.blocks.push({ u: u + w * 0.2, v: v - d * 0.2, w: 0.6, d: 0.6, h: 10 + rnd() * 12, y0: y, color: '#c8c8c0', plain: true }); // antenna
 }
@@ -1136,8 +1136,9 @@ function brownstones(b: Building, rnd: () => number, wk: number): void {
   for (const [i, k] of houses.entries()) {
     k.color = BROWNSTONE[(rnd() * BROWNSTONE.length) | 0];
     const front = k.v - k.d / 2, door = k.u + (i % 2 ? 1 : -1) * wk * 0.22;
-    b.blocks.push({ u: k.u, v: k.v - 0.15, w: k.w + 0.1, d: k.d + 0.3, h: 1.6, color: '#8f7e6c', plain: true }); // the base
-    for (let s = 0; s < 2; s++) b.blocks.push({ u: door, v: front - 0.6 - s * 1.1, w: 1.7, d: 1.1, h: 1.6 * (1 - s / 2), color: '#7d5a46', plain: true, detail: true }); // the stoop
+    // (the base stops short of the back wall, and the stoop's top step stands a little proud of it: faces in one plane would fight)
+    b.blocks.push({ u: k.u, v: k.v - 0.2, w: k.w + 0.1, d: k.d + 0.2, h: 1.6, color: '#8f7e6c', plain: true }); // the base
+    for (let s = 0; s < 2; s++) b.blocks.push({ u: door, v: front - 0.6 - s * 1.1, w: 1.7, d: 1.1, h: s ? 0.8 : 1.65, color: '#7d5a46', plain: true, detail: true }); // the stoop
     b.blocks.push({ u: k.u, v: front + 0.25, w: k.w + 0.3, d: 1.3, h: 0.6, y0: k.h - 0.5, color: '#4f3a2f', plain: true }); // the cornice
   }
 }
@@ -1320,13 +1321,23 @@ function stripLayout(b: Building, rnd: () => number): void {
     storefronts(b, rnd, side < 0 ? -20 : -58, side < 0 ? 58 : 20, 58, 18, 6);
   } else storefronts(b, rnd, -58, 58, 58, 18, 6);
   stallRows(b, -58, 58, 6, 46);
+  if (style === 1) clearUnder(b, b.blocks[0].u, 52, 39, 34); // (the last row of stalls ran into the grocery's front)
   if (style === 2) {
     // Pharmacy pad with its own drive-through window, out by the road.
     b.blocks.push({ u: 44, v: 14, w: 18, d: 14, h: 5.5, color: '#f4f1ea', roof: 'flat' });
     b.blocks.push({ u: 44, v: 14, w: 18.4, d: 14.4, h: 0.8, y0: 5.5, color: '#c0392b', plain: true });
     b.blocks.push({ u: 53.3, v: 14, w: 0.3, d: 3, h: 1.4, y0: 1, color: '#3d4d6b', plain: true });
+    clearUnder(b, 44, 14, 21, 17); // (the stalls laid out above ran under it: parked cars and planted islands stood inside its walls)
   }
   b.sign = { text: name, bg, fg };
+}
+
+/** Take the parking stalls, the planted islands and the trees out of a rectangle of the lot (where something is built over them). */
+function clearUnder(b: Building, u: number, v: number, w: number, d: number): void {
+  const inside = (pu: number, pv: number) => Math.abs(pu - u) < w / 2 && Math.abs(pv - v) < d / 2;
+  b.spaces = b.spaces.filter((s) => { const dx = s.x - b.ox, dy = s.y - b.oy; return !inside(dx * b.ux + dy * b.uy, dx * b.vx + dy * b.vy); });
+  b.blocks = b.blocks.filter((k) => !(k.color === ISLAND && k.h === 0.25 && inside(k.u, k.v)));
+  if (b.trees) b.trees = b.trees.filter((t) => !inside(t.u, t.v));
 }
 
 /** A pharmacy on a pad by the road at (u, v), with its drive-through window on the side facing `s`. */

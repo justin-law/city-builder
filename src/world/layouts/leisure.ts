@@ -56,7 +56,7 @@ function pitch(b: Building, u: number, v: number, w: number, d: number, grass = 
   for (let k = 0; k < 6; k++) if (k % 2) b.blocks.push({ u, v: v - d / 2 + (k + 0.5) * (d / 6), w, d: d / 6, h: 0.08, color: '#4aa83c', plain: true }); // mown stripes
   const L = '#f4f4f0';
   for (const [du, dv, lw, ld] of [[0, -d / 2, w, 0.4], [0, d / 2, w, 0.4], [-w / 2, 0, 0.4, d], [w / 2, 0, 0.4, d], [0, 0, w, 0.4]]) b.blocks.push({ u: u + du, v: v + dv, w: lw, d: ld, h: 0.1, color: L, plain: true });
-  b.blocks.push({ u, v, w: 6, d: 6, h: 0.09, color: L, plain: true }, { u, v, w: 5.2, d: 5.2, h: 0.1, color: grass, plain: true }); // centre circle, near enough
+  b.blocks.push({ u, v, w: 6, d: 6, h: 0.09, color: L, plain: true }, { u, v, w: 5.2, d: 5.2, h: 0.095, color: grass, plain: true }); // centre circle, near enough (under the halfway line, not in its plane)
   for (const e of [-1, 1]) b.blocks.push({ u, v: v + e * (d / 2 - 0.3), w: 5, d: 0.25, h: 2.2, color: L, plain: true }); // goals
 }
 
@@ -176,7 +176,7 @@ function groundLayout(b: Building, rnd: () => number): void {
   b.blocks.push({ u: -flip * 46, v: sv, w: 12, d: 50, h: 7, color: '#d5d8dc', roof: 'flat', windows: 'bands', glass: '#4f6f8f' }); // club offices
   for (let r = 0; r < 3; r++) tier(b, sv, flip, true, 27.5 + r * 2.4, 70, 1.5 + r * 1.5, r % 2 ? team : '#bfc3c8'); // terraces
   for (const e of [-1, 1]) for (let r = 0; r < 2; r++) tier(b, sv, e, false, 39.5 + r * 2.4, 46 + r * 2, 1.5 + r * 1.5, r % 2 ? team : '#bfc3c8');
-  for (const eu of [-1, 1]) for (const ev of [-1, 1]) b.blocks.push({ u: eu * 34, v: sv + ev * 42, w: 1, d: 1, h: 24, color: '#9aa0a6', plain: true }, { u: eu * 34, v: sv + ev * 42, w: 5, d: 1, h: 3, y0: 23, color: '#f7f6e4', plain: true });
+  for (const eu of [-1, 1]) for (const ev of [-1, 1]) b.blocks.push({ u: eu * 34, v: sv + ev * 42, w: 1, d: 1, h: 24, color: '#9aa0a6', plain: true }, { u: eu * 34, v: sv + ev * 42, w: 5, d: 1.2, h: 3, y0: 23, color: '#f7f6e4', plain: true });
   b.blocks.push({ u: 0, v: 26, w: 20, d: 5, h: 5, color: '#d5d8dc', roof: 'flat' }); // turnstiles
   b.blocks.push({ u: 0, v: 23.4, w: 20.4, d: 0.3, h: 1.6, y0: 3, color: team, plain: true });
   stallRows(b, -60, 60, 2, 22);

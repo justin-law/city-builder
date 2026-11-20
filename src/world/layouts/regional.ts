@@ -21,6 +21,26 @@ const WHITEWASH = '#f6f4ee', AEGEAN = '#2a6db5';
 const pick = <T,>(rnd: () => number, a: readonly T[]) => a[(rnd() * a.length) | 0];
 
 /**
+ * Where a sign blade at u on front k (from y0, h tall) stands out from: the front's face, or the face of a bay window, cornice or
+ * balcony in front of it there (from the face itself, it would run into them and its face would lie in the plane of theirs).
+ */
+function bladeFace(b: Building, k: Block, u: number, y0: number, h: number): number {
+  const face = k.v - k.d / 2;
+  return Math.min(face, ...b.blocks.filter((x) => x !== k && (x.y0 ?? 0) < y0 + h && (x.y0 ?? 0) + x.h > y0 && Math.abs(x.u - u) < x.w / 2 + 0.2
+    && x.v - x.d / 2 < face && x.v + x.d / 2 > face - 2).map((x) => x.v - x.d / 2));
+}
+
+/**
+ * A carport's or a ramada's roof, and what it stands on (without it, it hangs in the air): a wall down its side on the lot line (in the house's own colour), the
+ * roof out over the drive from it, its top inside the roof (level with its underside, the two would fight). (Posts at its four corners would cost a house a tenth more triangles.)
+ */
+function onPosts(b: Building, k: Block, wall: string): void {
+  b.blocks.push(k);
+  const su = Math.sign(k.u) || 1;
+  b.blocks.push({ u: k.u + su * (k.w / 2 - 0.12), v: k.v, w: 0.2, d: k.d - 0.3, h: (k.y0 ?? 0) + k.h / 2, color: wall, plain: true });
+}
+
+/**
  * Is this house on an attached-housing lot (regions.ts HOUSE_LOTS): one packed wall to wall with its neighbours, so it fills its width
  * and its yard is paved or bare, not lawn.
  */
@@ -76,7 +96,7 @@ export function nordicHouse(b: Building, rnd: () => number): void {
   if (form === 0) b.blocks.push({ u: side * (w / 2 - 2.2), v: setback - 0.9, w: 2.6, d: 1.8, h: 2.5, color: '#efe9dc', roof: 'gable', rise: 1, roofColor: roof, plain: true }); // the porch
   if (form === 1) b.blocks.push({ u: hu - side * (w / 2 + 1.4), v: setback + 2.2, w: 2.8, d: 4, h: 2.8, color: '#f2efe8', roof: 'flat', glass: '#9fc3d6', windows: 'bands' }); // the glazed veranda
   if (danish) {
-    b.blocks.push({ u: du, v: setback + 2.5, w: 3.2, d: 5.5, h: 0.15, y0: 2.4, color: roof, plain: true }); // the carport
+    onPosts(b, { u: du, v: setback + 2.5, w: 3.2, d: 5.5, h: 0.15, y0: 2.4, color: roof, plain: true }, wall); // the carport
     b.blocks.push({ u: -side * 1.8, v: 0.6, w: b.w - 4.4, d: 0.8, h: 1.5, color: '#3f6f2f', plain: true }); // the beech hedge
   } else {
     b.blocks.push({ u: du, v: setback + d + 3.5, w: 3, d: 4, h: 2.4, color: pick(rnd, NORDIC_WALLS), roof: 'gable', rise: 1.2, roofColor: roof, plain: true }); // the shed
@@ -116,7 +136,7 @@ export function medHouse(b: Building, rnd: () => number): void {
   }
   b.paved.push({ u: du, v: (setback + d) / 2, w: 3, d: setback + d, color: '#c9b49a' });
   b.spaces.push(localSpace(b, du, setback + 2, 1));
-  b.blocks.push({ u: du, v: setback + d - 2.6, w: 3.2, d: 5, h: 0.2, y0: 2.4, color: roof, plain: true }); // the car port's roof
+  onPosts(b, { u: du, v: setback + d - 2.6, w: 3.2, d: 5, h: 0.2, y0: 2.4, color: roof, plain: true }, wall); // the car port's roof
   backGarden(b, setback + d, wall);
   (b.trees ??= []).push({ u: -side * (b.w / 2 - 3), v: Math.min(b.d - 3, setback + d + 5), s: 0.8 });
   if (!cypresses) b.trees.push({ u: -side * 1.2, v: 1.6, s: 0.65 });
@@ -312,13 +332,23 @@ export function regionalize(b: Building, rnd: () => number, style: string): void
   const floors = o.storeys ? o.storeys[0] + more + ((rnd() * (o.storeys[1] - o.storeys[0] + 1)) | 0) : 0;
   for (const k of b.blocks) {
     if (k.plain || (k.y0 ?? 0) > 0 || k.h < 2.5) continue;
-    if (floors && k.h >= 5.5) { k.h = floors * STOREY_H; k.windows = 'bands'; } // (a band of windows a floor: as many triangles at eight floors as at four)
+    if (floors && k.h >= 5.5) { // (a band of windows a floor: as many triangles at eight floors as at four)
+      const was = k.h;
+      k.h = floors * STOREY_H; k.windows = 'bands';
+      // (what was built to the old height goes with it: a cornice left in the air, bay windows standing up past the roof)
+      for (const x of b.blocks) {
+        if (x === k || Math.abs(x.u - k.u) >= (x.w + k.w) / 2 - 0.5 || Math.abs(x.v - k.v) >= (x.d + k.d) / 2 + 1) continue;
+        const y0 = x.y0 ?? 0;
+        if (y0 >= was - 1.5) x.y0 = y0 + k.h - was;
+        else if (y0 > 0 && y0 + x.h > was - 1) x.h = Math.max(1, x.h + k.h - was);
+      }
+    }
     k.color = timber ? '#f1ece0' : pick(rnd, o.walls);
     if (shutters) k.shutters = shutters;
     if (timber) k.timber = TIMBER;
     if (o.flat) { k.roof = 'flat'; delete k.rise; delete k.tiles; delete k.ridge; delete k.stepped; }
     if (o.glass) k.glass = o.glass;
-    if (o.signs && rnd() < o.signs) b.blocks.push({ u: k.u + k.w / 2 - 0.6, v: k.v - k.d / 2 - 0.35, w: 0.25, d: 0.7, h: Math.min(5, Math.max(1.5, k.h - 3.6)), y0: 3.4, color: pick(rnd, SIGNS), plain: true });
+    if (o.signs && rnd() < o.signs) { const su = k.u + k.w / 2 - 0.6, h = Math.min(5, Math.max(1.5, k.h - 3.6)); b.blocks.push({ u: su, v: bladeFace(b, k, su, 3.4, h) - 0.35, w: 0.25, d: 0.7, h, y0: 3.4, color: pick(rnd, SIGNS), plain: true }); }
     if (!o.roof || (o.onlyTall && !(k.roof === 'flat' && k.h >= 6))) continue;
     Object.assign(k, { roof: o.roof, rise: o.rise, roofColor: roof }, o.tiles ? { tiles: true } : {}, o.toStreet ? { ridge: 'v' } : {}, o.stepped ? { stepped: true } : {});
   }
@@ -335,20 +365,27 @@ function dressUp(b: Building, rnd: () => number, o: Makeover): void {
   for (const [i, k] of fronts.entries()) {
     const face = k.v - k.d / 2, top = k.h;
     if (o.entries) b.blocks.push({ u: k.u + (i % 2 ? 1 : -1) * k.w * 0.25, v: face - 0.6, w: 1.8, d: 1.2, h: 0.15, y0: 2.4, color: o.entries, plain: true });
-    if (o.awnings) b.blocks.push({ u: k.u, v: face - 0.7, w: Math.min(k.w * 0.8, k.w - 1), d: 1.4, h: 0.3, y0: 2.7, color: pick(rnd, o.awnings), plain: true });
-    if (o.fascia) b.blocks.push({ u: k.u, v: face - 0.08, w: k.w - 0.8, d: 0.16, h: 0.6, y0: 3, color: pick(rnd, o.fascia), plain: true });
+    // (a shopfront has its awning already, from 3 m: that one takes the makeover's colour, and the fascia goes above it; a second awning
+    // under it, or a fascia from the same height, would have faces in one plane with it, and they would fight)
+    const own = b.blocks.find((x) => x.plain && x.y0 === 3 && x.h === 0.25 && Math.abs(x.u - k.u) < 0.01 && x.v < face);
+    if (o.awnings) { if (own) own.color = pick(rnd, o.awnings); else b.blocks.push({ u: k.u, v: face - 0.7, w: Math.min(k.w * 0.8, k.w - 1), d: 1.4, h: 0.3, y0: 2.7, color: pick(rnd, o.awnings), plain: true }); }
+    if (o.fascia) b.blocks.push({ u: k.u, v: face - 0.08, w: k.w - 0.8, d: 0.16, h: 0.6, y0: own ? 3.3 : 3, color: pick(rnd, o.fascia), plain: true });
     if (lamell && k.h >= 6.4 && (k.roof === 'flat' || k.roof === 'mansard' || k.roof === undefined)) {
       Object.assign(k, { roof: 'gable', rise: 1.8, roofColor: lamellRoof }, lamellRoof === '#a8442f' || lamellRoof === '#94402f' ? { tiles: true } : {});
       b.blocks.push({ u: k.u + (k.w > 8 ? k.w * 0.2 : 0), v: face - 0.6, w: Math.min(3.2, k.w * 0.4), d: 1.2, h: k.h - 3.4, y0: 3, color: '#e9e6de', plain: true });
     }
-    if (balconies && k.h >= 6.4) for (let y = 3.2; y < k.h - 1; y += 3.2) {
-      b.blocks.push({ u: k.u, v: face - 0.5, w: Math.min(k.w * 0.6, 4.5), d: 1, h: 0.9, y0: y, color: o.balconies!.color ?? k.color, plain: true, detail: true });
+    // (no wider than leaves a little wall to the bay windows either side, if there are any: not into them)
+    const bays = b.blocks.filter((x) => !x.plain && (x.y0 ?? 0) > 0 && x.v + x.d / 2 <= face + 0.05 && x.v + x.d / 2 > face - 2);
+    const bw = bays.reduce((w, x) => (Math.abs(x.u - k.u) < k.w / 2 + x.w / 2 ? Math.min(w, 2 * (Math.abs(x.u - k.u) - x.w / 2 - 0.3)) : w), Math.min(k.w * 0.6, 4.5));
+    if (balconies && k.h >= 6.4 && bw >= 2) for (let y = 3.2; y < k.h - 1; y += 3.2) {
+      b.blocks.push({ u: k.u, v: face - 0.5, w: bw, d: 1, h: 0.9, y0: y, color: o.balconies!.color ?? k.color, plain: true, detail: true });
       if (!o.balconies!.every) break;
     }
     if (o.solar && (k.roof === 'flat' || k.roof === undefined) && top >= 3 && rnd() < o.solar) {
       const su = k.u + (rnd() < 0.5 ? -1 : 1) * Math.max(0, k.w / 2 - 2);
-      b.blocks.push({ u: su, v: k.v, w: 1.9, d: 1.3, h: 0.12, y0: top + 0.7, color: '#2a3a52', plain: true, detail: true }); // the panel,
-      b.blocks.push({ u: su, v: k.v + 1.1, w: 1.9, d: 0.6, h: 0.6, y0: top + 0.8, color: '#e9e6de', plain: true, detail: true }); // and its tank
+      // (both on the roof itself: up on legs, as they once floated, they cost the walk-up its share of triangles)
+      b.blocks.push({ u: su, v: k.v, w: 1.9, d: 1.3, h: 0.3, y0: top, color: '#2a3a52', plain: true, detail: true }); // the panel,
+      b.blocks.push({ u: su, v: k.v + 1.1, w: 1.9, d: 0.6, h: 1.2, y0: top, color: '#e9e6de', plain: true, detail: true }); // and its tank on its stand
     }
   }
 }
@@ -575,9 +612,12 @@ export function vendingMachines(b: Building, rnd: () => number): void {
 /** Japan's small flats (after regionalize): a balcony and its rail the length of every upper floor, to the street. */
 export function corridorBalconies(b: Building): void {
   for (const k of b.blocks.filter((x) => !x.plain && (x.y0 ?? 0) === 0 && x.h >= 6.4)) {
+    // (the balconies take the place of any bay windows on that front: the slabs and rails would run through them)
+    const front = k.v - k.d / 2;
+    b.blocks = b.blocks.filter((x) => x === k || x.plain || (x.y0 ?? 0) <= 0 || x.v + x.d / 2 > front + 0.05 || Math.abs(x.u - k.u) >= k.w / 2);
     for (let y = 3.2; y < k.h - 1; y += 3.2) {
-      b.blocks.push({ u: k.u, v: k.v - k.d / 2 - 0.55, w: k.w - 0.4, d: 1.1, h: 0.09, y0: y, color: '#d9d6cf', plain: true, detail: true });
-      b.blocks.push({ u: k.u, v: k.v - k.d / 2 - 1.05, w: k.w - 0.4, d: 0.08, h: 1, y0: y, color: '#c9c6bf', plain: true, detail: true });
+      b.blocks.push({ u: k.u, v: front - 0.55, w: k.w - 0.4, d: 1.1, h: 0.09, y0: y, color: '#d9d6cf', plain: true, detail: true });
+      b.blocks.push({ u: k.u, v: front - 1.05, w: k.w - 0.4, d: 0.08, h: 0.91, y0: y + 0.09, color: '#c9c6bf', plain: true, detail: true }); // (on the slab: from its underside, the two faces in one plane would fight)
     }
   }
 }
@@ -587,7 +627,7 @@ export function pencilShops(b: Building, rnd: () => number): void {
   for (const k of b.blocks.filter((x) => !x.plain && (x.y0 ?? 0) === 0 && x.h >= 2.5)) {
     k.h = Math.max(k.h, (2 + ((rnd() * 4) | 0)) * 3.2);
     k.roof = 'flat';
-    if (rnd() < 0.7) b.blocks.push({ u: k.u + k.w / 2 - 0.6, v: k.v - k.d / 2 - 0.35, w: 0.25, d: 0.7, h: Math.min(6, k.h - 3.5), y0: 3.4, color: pick(rnd, JAPAN_SIGNS), plain: true });
+    if (rnd() < 0.7) { const su = k.u + k.w / 2 - 0.6, h = Math.min(6, k.h - 3.5); b.blocks.push({ u: su, v: bladeFace(b, k, su, 3.4, h) - 0.35, w: 0.25, d: 0.7, h, y0: 3.4, color: pick(rnd, JAPAN_SIGNS), plain: true }); }
   }
 }
 
@@ -659,7 +699,7 @@ export function puebloHouse(b: Building, rnd: () => number): void {
   b.paved.push({ u: -side * 1, v: setback / 2 + 0.3, w: b.w - 5, d: setback - 0.6, color: GRAVEL, noApron: true });
   b.paved.push({ u: du, v: (setback + d) / 2, w: 3, d: setback + d, color: GRAVEL });
   b.spaces.push(localSpace(b, du, setback + 2, 1));
-  b.blocks.push({ u: du, v: setback + d - 3, w: 3.4, d: 5, h: 0.22, y0: 2.5, color: '#6b4a32', plain: true }); // the ramada's roof
+  onPosts(b, { u: du, v: setback + d - 3, w: 3.4, d: 5, h: 0.22, y0: 2.5, color: '#6b4a32', plain: true }, wall); // the ramada's roof
   backGarden(b, setback + d, wall);
   b.trees = [{ u: side * (b.w / 2 - 3), v: Math.min(b.d - 3, setback + d + 5), s: 0.6 }];
 }
@@ -861,7 +901,7 @@ export function queenslander(b: Building, rnd: () => number): void {
   b.blocks.push({ u, v: setback - 2.2, w: w + 0.2, d: 0.1, h: 1, y0: raise, color: '#f2efe8', plain: true, detail: true }); // its rail,
   b.blocks.push({ u: u + side * (w / 2 - 1.2), v: setback - 3.2, w: 1.2, d: 2, h: raise, color: '#cfc8b8', plain: true }); // and the stairs
   const cu = side * (b.w / 2 - 1.8);
-  b.blocks.push({ u: cu, v: setback + 2, w: 3.2, d: 5.5, h: 0.15, y0: 2.4, color: roof, plain: true }); // the carport
+  onPosts(b, { u: cu, v: setback + 2, w: 3.2, d: 5.5, h: 0.15, y0: 2.4, color: roof, plain: true }, wall); // the carport
   b.paved.push({ u: cu, v: (setback + 4.5) / 2, w: 3, d: setback + 4.5, color: '#c9c3b6' });
   b.spaces.push(localSpace(b, cu, setback + 2, 1));
   backGarden(b, setback + d, FENCE);
@@ -874,7 +914,7 @@ export function redBungalow(b: Building, rnd: () => number): void {
   b.blocks.push({ u: 0, v: 0, w: 0, d: 0, h: 0.01, color: roof });
   b.blocks.push({ u, v: setback + d / 2, w, d, h: 3.2, color: brick, roof: 'hip', rise: 2, roofColor: roof, tiles: true });
   const cu = side * (b.w / 2 - 1.8);
-  b.blocks.push({ u: cu, v: setback + 2.5, w: 3.2, d: 5.5, h: 0.15, y0: 2.4, color: '#8a9097', plain: true }); // the carport
+  onPosts(b, { u: cu, v: setback + 2.5, w: 3.2, d: 5.5, h: 0.15, y0: 2.4, color: '#8a9097', plain: true }, brick); // the carport
   b.paved.push({ u: cu, v: (setback + 5) / 2, w: 3, d: setback + 5, color: '#c9c3b6' });
   b.spaces.push(localSpace(b, cu, setback + 2.5, 1));
   b.blocks.push({ u: -side * 1.8, v: 0.3, w: b.w - 4.4, d: 0.3, h: 0.7, color: brick, plain: true }); // the low fence

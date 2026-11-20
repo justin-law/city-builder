@@ -78,6 +78,7 @@ export function fillLot(b: Building, rnd: () => number, mode?: FillMode): number
       ...(m === 'podium' ? { windows: 'bands' as const, glass: '#3f4f5c' } : {}),
     };
     blk.h = clearOfRoofs(b.blocks, blk);
+    clearOfWalls(b.blocks, blk);
     b.blocks.push(blk);
     added++;
   }
@@ -93,6 +94,23 @@ function clearOfRoofs(blocks: Block[], k: Block): number {
     h += 0.7;
   }
   return h;
+}
+
+/**
+ * Draw `k` in a little where one of its walls would lie in the plane of a wall of a block it meets (a podium's edge on the 1 m grid
+ * under a tower's tier on a whole metre): two walls in one plane, of different colours and windows, flicker.
+ */
+function clearOfWalls(blocks: Block[], k: Block): void {
+  const INSET = 0.3;
+  for (const o of blocks) {
+    if (o.h < 0.05 || (o.y0 ?? 0) >= k.h || (o.y0 ?? 0) + o.h <= 0) continue;
+    const ou = [o.u - o.w / 2, o.u + o.w / 2], ov = [o.v - o.d / 2, o.v + o.d / 2];
+    const meetsV = Math.min(ov[1], k.v + k.d / 2) > Math.max(ov[0], k.v - k.d / 2), meetsU = Math.min(ou[1], k.u + k.w / 2) > Math.max(ou[0], k.u - k.w / 2);
+    for (const s of [-1, 1]) {
+      if (meetsV && ou.some((e) => Math.abs(k.u + s * k.w / 2 - e) < 0.05)) { k.w -= INSET; k.u -= s * INSET / 2; }
+      if (meetsU && ov.some((e) => Math.abs(k.v + s * k.d / 2 - e) < 0.05)) { k.d -= INSET; k.v -= s * INSET / 2; }
+    }
+  }
 }
 
 /** The biggest all-free rectangle in a grid (cells, row-major, nu wide), by the histogram method. */

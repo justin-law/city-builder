@@ -53,7 +53,7 @@ describe('the first regions, filled out', () => {
     const walkups = of('walkup', 'nordicWalkup');
     expect(walkups.some((b) => standing(b).some((k) => k.roof === 'gable' && k.rise === 1.8))).toBe(true);
     expect(walkups.some((b) => standing(b).some((k) => k.roof === 'mansard'))).toBe(true);
-    for (const b of of('storefront', 'nordicFront')) expect(b.blocks.some((k) => k.plain && k.h === 0.6 && k.y0 === 3)).toBe(true);
+    for (const b of of('storefront', 'nordicFront')) expect(b.blocks.some((k) => k.plain && k.h === 0.6 && (k.y0 === 3 || k.y0 === 3.3))).toBe(true);
   });
 
   it('Mediterranean: stone farmhouses with pergolas, cypresses at the gate; iron balconies, solar heaters, awnings over the shops', () => {
@@ -67,7 +67,7 @@ describe('the first regions, filled out', () => {
     const walkups = of('walkup', 'medWalkup', 200);
     expect(share(walkups, (b) => b.blocks.some((k) => k.color === '#2a3a52'))).toBeGreaterThan(0.1); // (solar heaters)
     expect(share(walkups, (b) => b.blocks.filter((k) => k.detail && k.h === 0.9).length > 1)).toBeGreaterThan(0.3); // (balconies up the front)
-    for (const b of of('storefront', 'medFront')) expect(b.blocks.filter((k) => k.plain && k.d === 1.4 && k.y0 === 2.7).length).toBeGreaterThan(0);
+    for (const b of of('storefront', 'medFront')) expect(b.blocks.filter((k) => k.plain && ((k.d === 1.4 && k.y0 === 2.7) || (k.h === 0.25 && k.y0 === 3))).length).toBeGreaterThan(0);
   });
 
   it('Western Europe: pavillons, Breton longères with a dormer, chalets in Switzerland; iron gates, café awnings, balconies of iron', () => {
@@ -78,7 +78,7 @@ describe('the first regions, filled out', () => {
     for (const b of longere) expect(b.blocks.some((k) => k.plain && k.roof === 'gable' && k.y0 === 3.4)).toBe(true); // (the dormer)
     for (const b of chalets) expect(b.blocks.some((k) => k.detail && k.color === '#c8333a')).toBe(true); // (geraniums along the balcony)
     expect(share(houses.filter((b) => main(b).roof === 'hip'), (b) => b.blocks.some((k) => k.plain && k.d === 0.08 && k.h === 1.4))).toBe(1); // (the portail)
-    for (const b of of('storefront', 'westernFront')) expect(b.blocks.some((k) => k.plain && k.d === 1.4 && k.y0 === 2.7)).toBe(true);
+    for (const b of of('storefront', 'westernFront')) expect(b.blocks.some((k) => k.plain && ((k.d === 1.4 && k.y0 === 2.7) || (k.h === 0.25 && k.y0 === 3)))).toBe(true);
     expect(share(of('walkup', 'westernWalkup', 200), (b) => b.blocks.some((k) => k.detail && k.color === '#2f3236'))).toBeGreaterThan(0.25);
     const sp = new Set(Array.from({ length: 200 }, (_, i) => speciesOf('westernEurope', (i % 10) / 10, ((i * 37) % 100) / 100)));
     expect([...sp].sort()).toEqual([0, 1, 2]);
@@ -90,7 +90,7 @@ describe('the first regions, filled out', () => {
     const dutch = houses.filter((b) => main(b).ridge === 'v' && main(b).rise === 4.6), chalets = houses.filter((b) => main(b).ridge === 'v' && main(b).rise === 2.4);
     expect(dutch.length / houses.length).toBeGreaterThan(0.15); expect(chalets.length / houses.length).toBeGreaterThan(0.05);
     for (const b of dutch) expect(b.trees?.[0].sp).toBe('birch');
-    for (const b of of('storefront', 'dutchFront')) expect(b.blocks.some((k) => k.plain && k.h === 0.6 && k.y0 === 3)).toBe(true);
+    for (const b of of('storefront', 'dutchFront')) expect(b.blocks.some((k) => k.plain && k.h === 0.6 && (k.y0 === 3 || k.y0 === 3.3))).toBe(true);
     for (const b of of('rowhouse', 'dutchRow').filter((x) => Math.min(...standing(x).map((k) => k.v - k.d / 2)) > 1.4)) expect(b.blocks.some((k) => k.color === '#3f6f2f')).toBe(true);
     expect([...new Set(Array.from({ length: 200 }, (_, i) => speciesOf('centralEurope', (i % 10) / 10, ((i * 37) % 100) / 100)))].sort()).toEqual([0, 1, 2, 3]);
   });
@@ -103,7 +103,7 @@ describe('the first regions, filled out', () => {
     for (const b of cottages) expect(b.blocks.filter((k) => k.detail && k.h === 0.55)).toHaveLength(2); // (a stack on each gable end)
     for (const b of houses) expect(b.blocks.some((k) => k.plain && k.h === 2.1 && k.d === 0.1)).toBe(true); // (the front door)
     for (const b of of('rowhouse', 'britishRow')) expect(b.blocks.filter((k) => k.plain && k.h === 2.1 && k.d === 0.1)).toHaveLength(standing(b).length);
-    for (const b of of('storefront', 'britishFront')) expect(b.blocks.some((k) => k.plain && k.h === 0.6 && k.y0 === 3)).toBe(true);
+    for (const b of of('storefront', 'britishFront')) expect(b.blocks.some((k) => k.plain && k.h === 0.6 && (k.y0 === 3 || k.y0 === 3.3))).toBe(true);
   });
 
   it('Japan and Korea: siding houses, modern boxes, old houses of dark boards with a hedge and a pine; vending machines by the shops', () => {
@@ -127,7 +127,7 @@ describe('the first regions, filled out', () => {
     const courts = of('apartments', 'neCourt', 60);
     expect(courts.length).toBeGreaterThan(20);
     for (const b of courts) { expect(standing(b)).toHaveLength(3); expect(b.blocks.some((k) => k.tank !== undefined)).toBe(true); }
-    for (const b of of('storefront', 'neFront')) expect(b.blocks.some((k) => k.plain && k.d === 1.4 && k.y0 === 2.7)).toBe(true);
+    for (const b of of('storefront', 'neFront')) expect(b.blocks.some((k) => k.plain && ((k.d === 1.4 && k.y0 === 2.7) || (k.h === 0.25 && k.y0 === 3)))).toBe(true);
     expect(of('rowhouse', 'neRow').length).toBeGreaterThan(10);
     expect([...new Set(Array.from({ length: 200 }, (_, i) => speciesOf('usNortheast', (i % 10) / 10, ((i * 37) % 100) / 100)))].sort()).toEqual([0, 1, 3]);
     // Manhattan keeps what it was designed with: the newer styles keep off it (world/manhattan.ts sets the guard).

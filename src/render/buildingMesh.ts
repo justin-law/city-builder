@@ -73,12 +73,12 @@ const rng = (seed: number) => { let s = seed >>> 0; return () => ((s = (s * 1664
  * trees along the frontage, and on a tower's plaza a couple more and the odd bench.
  */
 function plaza(m: MeshBuilder, b: Building): void {
-  // Granite base around each ground-level building block.
+  // Granite base around each ground-level building block (5.5 cm: under the courts and pads layouts lay at 6 cm, not in their plane).
   for (const k of b.blocks) {
     if ((k.y0 ?? 0) > 0 || k.h < 3) continue;
-    if (k.taper) { blockBox(m, b, { ...k, w: k.w + 2.4, d: k.d + 2.4 }, 0, 0.06, PLAZA_EDGE); continue; }
+    if (k.taper) { blockBox(m, b, { ...k, w: k.w + 2.4, d: k.d + 2.4 }, 0, 0.055, PLAZA_EDGE); continue; }
     const q = localPoint(b, k.u, k.v);
-    m.box(q.x, q.y, k.w + 2.4, k.d + 2.4, 0, 0.06, b.ux, b.uy, PLAZA_EDGE);
+    m.box(q.x, q.y, k.w + 2.4, k.d + 2.4, 0, 0.055, b.ux, b.uy, PLAZA_EDGE);
   }
   // Street trees in planters along the frontage, and a couple on the plaza, never on a driveway or garage ramp.
   const blocked = (u: number, v: number) =>
@@ -156,7 +156,7 @@ function buildOne(original: Building): Chunk {
       const taken = flat && roofTaken(b, k);
       // (a water tank or a cornice along its front leaves the deck to be seen: only another tier or a slab over most of it covers it)
       const covered = taken && roofTaken(b, k, true);
-      blockBox(m, b, k, y0, k.h, k.color, flat && (cap || !covered) ? ROOF_DECKS[(b.id + i) % ROOF_DECKS.length] : undefined);
+      blockBox(m, b, k, y0, k.h, k.color, flat && (cap || !covered) ? deckOf(b, k) : undefined);
       if (flat) flatRoof(m, b, k, i, taken);
       if (!k.plain) windows(m, b, k);
       if (k.roof === 'mansard') mansard(m, b, k.u, k.v, k.w + 0.3, k.d + 0.3, y0 + k.h, k.rise ?? 3, k.roofColor ?? '#4a4f55');
@@ -201,14 +201,14 @@ const TALL = 12;
 function plainOne(m: MeshBuilder, b: Building, level: number): void {
   drawLotGround(m, b, false, YARD_GREENS);
   for (const p of b.paved) { const c = localPoint(b, p.u, p.v); m.box(c.x, c.y, p.w, p.d, 0, 0.04, b.ux, b.uy, p.color ?? LOT); }
-  for (const [i, k] of b.blocks.entries()) {
+  for (const k of b.blocks) {
     if (k.h < 0.05 || (k.plain && k.w === 1.9 && k.d === 4.4 && k.h === 1.4) || k.detail || k.fireEscape) continue; // (roof colour markers, parked cars, what is only drawn up close)
     if (k.tank !== undefined) { blockBox(m, b, k, (k.y0 ?? 0) - k.tank, k.h + k.tank, k.color, undefined, false); continue; } // (a tank and its legs: one box)
     const y0 = b.kind === 'gas' && k.h < 1 ? 4.6 : k.y0 ?? 0;
     const pitched = k.roof === 'gable' || k.roof === 'hip' || k.roof === 'mansard';
     const h = k.h + (pitched ? (k.rise ?? 2.5) / 2 : 0);
     const top = pitched ? k.roofColor ?? b.blocks.find((r) => r.h < 0.05)?.color ?? '#7a4a3a'
-      : k.roof === 'flat' && !k.plain && k.h >= 3 ? ROOF_DECKS[(b.id + i) % ROOF_DECKS.length] : undefined;
+      : k.roof === 'flat' && !k.plain && k.h >= 3 ? deckOf(b, k) : undefined;
     if (level >= 2 && y0 + h < TALL) blockBox(m, b, k, y0 + h, 0, top ?? k.color, undefined, false);
     else blockBox(m, b, k, y0, h, k.color, top, false);
   }
@@ -252,6 +252,8 @@ const GLASS = '#46597a', SHOPFRONT = '#5f7aa0', FRAME = '#f4f0e6', LOBBY = '#344
 const YARD_GREENS = ['#3f7d2c', '#4a8a32', '#5b9a3a', '#356b27'];
 const ROOF_DECKS = ['#a8a49b', '#9c988f', '#b1ada3', '#938f88']; // (darker than the paving round them: blocks read from above)
 const AC_UNIT = '#e6e4de', SKYLIGHT = '#bfe0ee';
+/** A flat roof's deck: by the building and the roof's height, so blocks of one height that overlap (an L of two wings) share one colour; in two, their decks would fight where they overlap. */
+const deckOf = (b: Building, k: Block) => ROOF_DECKS[(b.id + Math.round(((k.y0 ?? 0) + k.h) * 4)) % ROOF_DECKS.length];
 
 /** Is something standing on this block's roof (another tier, a parapet slab, plant rooms, parked cars)? */
 function roofTaken(b: Building, k: Block, butTanks = false): boolean {
@@ -483,7 +485,8 @@ function mansard(m: MeshBuilder, b: Building, u: number, v: number, w: number, d
  */
 function tileCourses(m: MeshBuilder, b: Building, k: Block, y0: number, color: string): void {
   const hipped = k.roof === 'hip', along = k.ridge === 'v' ? false : k.w >= k.d || !hipped, rise = k.rise ?? (hipped ? 2.4 : 2.6);
-  const W = (along ? k.w : k.d) + 0.6, D = (along ? k.d : k.w) + 0.6, ridge = hipped ? Math.abs(W - D) / 2 : W / 2;
+  // (the roof's own overhang: a hip's is 0.7 m, a gable's 0.6; with the other, the courses cut into the slope and fight it)
+  const pad = hipped ? 0.7 : 0.6, W = (along ? k.w : k.d) + pad, D = (along ? k.d : k.w) + pad, ridge = hipped ? Math.abs(W - D) / 2 : W / 2;
   const P = (a: number, c: number, y: number) => { const p = along ? localPoint(b, k.u + a, k.v + c) : localPoint(b, k.u + c, k.v + a); return [p.x, y, -p.y]; };
   const dark = new THREE.Color(color).multiplyScalar(0.72);
   const up = (p: number[][]) => { // (wound to face up)
@@ -584,12 +587,19 @@ export function buildSigns(buildings: Iterable<Building>): THREE.Group {
     if (!b.sign) continue;
     const solid = b.blocks.filter((k) => k.h >= 2 && !k.plain);
     const main = (solid.length ? solid : b.blocks).reduce((a, k) => (k.w * k.d > a.w * a.d ? k : a));
-    const w = Math.min(main.w * 0.7, b.sign.text.length * 4.2, b.kind === 'warehouse' || b.kind === 'factory' ? 34 : Infinity); // sheds are long; their signs needn't be
-    const h = w / 4;
-    const p = localPoint(b, main.u, main.v - main.d / 2 - 0.3);
     const key = b.sign.text + b.sign.bg + b.sign.fg;
     if (!signMaterials.has(key)) signMaterials.set(key, new THREE.MeshBasicMaterial({ map: signTexture(b.sign.text, b.sign.bg, b.sign.fg) }));
     const list = faces.get(key) ?? faces.set(key, []).get(key)!;
+    // A row of shops under one name: the name on its board across the fronts (see storefrontLayout), not over one of the shops.
+    const board = b.kind === 'storefront' ? b.blocks.find((k) => k.plain && k.d === 0.6 && k.h === 2.2 && k.y0 === 4.6) : undefined;
+    if (board) {
+      const w = Math.min(board.w - 1, (board.h - 0.4) * 4, b.sign.text.length * 4.2), q = localPoint(b, board.u, board.v - board.d / 2 - 0.04);
+      sign(list, w, w / 4, q.x, board.y0! + board.h / 2, -q.y, q.x - b.vx * 10, -(q.y - b.vy * 10));
+      continue;
+    }
+    const w = Math.min(main.w * 0.7, b.sign.text.length * 4.2, b.kind === 'warehouse' || b.kind === 'factory' ? 34 : Infinity); // sheds are long; their signs needn't be
+    const h = w / 4;
+    const p = localPoint(b, main.u, main.v - main.d / 2 - 0.3);
     sign(list, w, h, p.x, main.h + h / 2 + 0.5, -p.y, p.x - b.vx * 10, -(p.y - b.vy * 10));
     // A tall pylon sign by the road for big boxes
     if (b.kind === 'megamart' || b.kind === 'burger' || b.kind === 'gas') {

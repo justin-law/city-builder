@@ -28,7 +28,7 @@ export function palmHead(m: TriSink, x: number, y2d: number, y: number, r: numbe
 
 /**
  * A palm's head of fronds: n arched leaves out from the top of its trunk at (x, y, z), r long, drooping at their tips. Each is drawn
- * from above and from below (two triangles a side), so one seen from under it isn't missing: four triangles a frond.
+ * from above and from below (two triangles a side, the lower pair a hair under the upper), each side in its own shade: four triangles a frond.
  */
 export function fronds(x: number, y: number, z: number, r: number, n: number, seed: number, emit: Emit): void {
   const rnd = rand(seed);
@@ -37,7 +37,9 @@ export function fronds(x: number, y: number, z: number, r: number, n: number, se
     const base = [x, y, z], tip = [x + c * r, y - r * 0.45, z + s * r], mid = [x + c * r * 0.5, y + r * 0.12, z + s * r * 0.5];
     const l = [mid[0] - s * w, mid[1], mid[2] + c * w], rr = [mid[0] + s * w, mid[1], mid[2] - c * w];
     emit(base, l, tip, 1); emit(base, tip, rr, 1);
-    emit(base, tip, l, 0.7); emit(base, rr, tip, 0.7);
+    // (the underside 3 cm below: the material draws both sides of every face, so in the same plane as the top the two would fight)
+    const dn = (p: number[]) => [p[0], p[1] - 0.03, p[2]];
+    emit(dn(base), dn(tip), dn(l), 0.7); emit(dn(base), dn(rr), dn(tip), 0.7);
   }
 }
 

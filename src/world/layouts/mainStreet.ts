@@ -198,13 +198,13 @@ export function storefrontLayout(b: Building, rnd: () => number): void {
     const u = -b.w / 2 + 0.1 + fw * (k + 0.5);
     const h = sign ? 4.8 : z === 'large' ? 9.6 + ((rnd() * 3) | 0) * 3.2 : z === 'small' ? 4.2 + ((rnd() * 2) | 0) * 2.6 : 6.4 + ((rnd() * 4) | 0) * 3.2;
     b.blocks.push({ u, v: vc, w: fw - 0.15, d: bd, h, color: pick(rnd() < 0.55 ? BRICK : SHOP_FRONTS), roof: 'flat' });
-    if (!sign && rnd() < (z === 'large' ? 1 : z === 'small' ? 0.4 : 0.6)) b.blocks.push({ u, v: vc, w: fw + 0.3, d: bd + 0.4, h: 0.6, y0: h - 0.8, color: pick(CORNICE), plain: true });
+    if (!sign && rnd() < (z === 'large' ? 1 : z === 'small' ? 0.4 : 0.6)) b.blocks.push({ u, v: vc, w: fw - 0.02, d: bd + 0.4, h: 0.6, y0: h - 0.8, color: pick(CORNICE), plain: true }); // (end to end with the next front's: overlapping, their faces would fight)
     for (let y = 4.6; y + 1.8 < h; y += 3.2) upperWindows(b, u, fw - 0.15, 3, y);
     b.blocks.push({ u, v: 2.2, w: fw - 1, d: 1.7, h: 0.25, y0: 3, color: pick(AWNINGS), plain: true });
   }
   if (sign) {
     const [name, bg, fg] = pick(CORNER_NAMES);
-    b.blocks.push({ u: 0, v: 3.3, w: b.w - 1.4, d: 0.6, h: 2.2, y0: 4.6, color: bg, plain: true });
+    b.blocks.push({ u: 0, v: 2.7, w: b.w - 1.4, d: 0.6, h: 2.2, y0: 4.6, color: bg, plain: true }); // (on the fronts, which stand at v 3: not in them, where its face would fight theirs)
     b.sign = { text: name, bg, fg };
   }
   if (z !== 'medium') { // (what a sized one holds is measured from its floors; its yard starts behind its deeper fronts)
@@ -257,7 +257,7 @@ export function walkupLayout(b: Building, rnd: () => number): void {
   for (let k = 0; k < n; k++) {
     const u = -b.w / 2 + 0.1 + fw * (k + 0.5), floors = z === 'large' ? 5 + ((rnd() * 2) | 0) : z === 'small' ? 2 + ((rnd() * 2) | 0) : 3 + ((rnd() * 4) | 0), h = floors * 3.2, brick = pick(BRICK), form = (rnd() * 3) | 0;
     b.blocks.push({ u, v: vc, w: fw - 0.15, d: bd, h, color: brick, roof: 'flat' });
-    b.blocks.push({ u, v: vc - bd / 2 - 0.3, w: fw + 0.2, d: 0.8, h: 1, y0: h - 0.7, color: pick(CORNICE), plain: true });
+    b.blocks.push({ u, v: vc - bd / 2 - 0.3, w: fw - 0.02, d: 0.8, h: 1, y0: h - 0.7, color: pick(CORNICE), plain: true }); // (end to end with the next house's: overlapping, the two would fight)
     if (form === 1) for (const du of fw > 9 ? [-fw / 4, fw / 4] : [0]) b.blocks.push({ u: u + du, v: vc - bd / 2 - 0.7, w: Math.min(3.4, fw * 0.3), d: 1.4, h: h - 3.2, y0: 3.2, color: '#e9e2d3', roof: 'flat' }); // bays
     // A fire escape on the street face of the taller ones (the bays leave it no room).
     if (((form === 2 && !regional) || (northeast && form === 0 && rnd() < 0.5)) && h > 6.4) b.blocks.push({ u: u + fw * 0.2, v: vc - bd / 2 - 0.45, w: Math.min(3, fw * 0.3), d: 0.9, h: h - 6.4, y0: 3.4, color: '#33363b', plain: true, fireEscape: true });
