@@ -1151,17 +1151,19 @@ export class Hud {
    * server's: it is not saved here, and loading a city leaves the region.
    */
   async newGameMenu(page: Hud['menuPage'] = 'main'): Promise<void> {
+    // The shared world (sharedShell.ts): nothing to quit to or load, and no tutorial; its You menu has the account and Advanced mode.
+    // Its menu is only the settings, so Esc opens them straight away, in the map app's own look (shared.css).
+    const shared = document.body.classList.contains('shared');
+    if (shared && page === 'main') page = 'options';
     this.menuPage = page;
     const card = $('modalCard'), online = !!this.money || !!this.tools.remote;
-    // The shared world (sharedShell.ts): nothing to quit to or load, and no tutorial; its You menu has the account and Advanced mode.
-    const shared = document.body.classList.contains('shared');
     const g = this.graphics?.() ?? 'high';
     const picture = `<button data-picture><b>Graphics: ${{ high: 'High', medium: 'Medium', low: 'Low' }[g]}</b><span>${{ high: 'Sharp: every edge smoothed. Click for Medium, then Low.', medium: 'Screen resolution, with shadows. Click for Low.', low: 'Fastest: lower resolution, no shadows or streetlights, plainer trees, no people, smoke, ships or trains. Click for High.' }[g]}</span></button>`;
     const d = this.detail?.() ?? DETAIL_DEFAULT;
     const detailSlider = `<label class="file range"><b>Zoomed-out detail: <i id="detailName">${detailName(d)}</i></b><input type="range" id="detailRange" min="0" max="100" step="5" value="${d}"><span>How much is still drawn as you zoom out. Low keeps the frame rate up on a big map: buildings turn into plain boxes and then flat shapes, and cars, people, trees and shadows go sooner.</span></label>`;
     const fpsButton = `<button data-fps><b>Frame rate counter: ${this.fpsOn ? 'on' : 'off'}</b><span>Pictures drawn a second, and how long the slowest 1% of frames took (stutter shows there). F3 too.</span></button>`
       + `<button data-layer-reset><b>Map views turn off by themselves: ${this.layerReset.enabled ? 'on' : 'off'}</b><span>Back to the plain map when you take up a build tool or go out to the globe. A tool's own view stays while it is in hand.</span></button>`;
-    const back = '<div class="acts" style="margin-top:12px"><button data-page="main">Back</button></div>';
+    const back = shared ? '<div class="acts" style="margin-top:12px"><button data-close class="go">Close</button></div>' : '<div class="acts" style="margin-top:12px"><button data-page="main">Back</button></div>';
     card.classList.toggle('slim', page === 'main');
     if (page === 'main') {
       // Four plain choices; saving, loading and starting over live under Settings.

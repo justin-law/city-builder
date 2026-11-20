@@ -846,3 +846,17 @@ body.build-far #sw .sw-build, body.build-far #sw .sw-sheet, body.build-far #sw .
 @media (max-width: 720px) {
   #sw .sw-lock { top: calc(68px + env(safe-area-inset-top)); left: 16px; right: 16px; transform: none; max-width: none; }
 }
+
+/* The Esc menu in the shared world (hud.ts newGameMenu: Settings only), in the map app's look rather than the solo game's windows. */
+body.shared #modal { background: rgba(31, 39, 51, 0.35); }
+body.shared #modal .card { padding: 20px 22px; border: 0; border-radius: 16px; background: #fff; box-shadow: 0 8px 28px rgba(31, 39, 51, 0.28); font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; }
+body.shared #modal .card > .aqua-titlebar { display: none; }
+body.shared #modal h2 { font: 600 20px/1.2 system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; color: #1f2733; }
+body.shared #modal .modes button, body.shared #modal .modes label.file { border: 0; border-radius: 12px; background: #f1f3f6; box-shadow: none; color: #1f2733; text-shadow: none; }
+body.shared #modal .modes button:hover { background: #e8f0fe; box-shadow: none; }
+body.shared #modal .modes b { font-weight: 600; }
+body.shared #modal .acts button { height: 36px; padding: 0 18px; border: 0; border-radius: 18px; background: #1a73e8; color: #fff; box-shadow: none; text-shadow: none; font-weight: 600; }
+
+/* The name prompt waits while a place card is open (they share the corner); the map credits keep off the Build sheet on a phone. */
+#sw.card-open .sw-nameit { display: none; }
+@media (max-width: 720px) { body:has(#sw.sheet-open) #map-credit { display: none !important; } }
