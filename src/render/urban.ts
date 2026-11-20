@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import type { Building } from '../world/buildings';
 import { MeshBuilder } from './meshBuilder';
 import { terrainVersion, waterDepth } from '../world/water';
-import { backOf, cityLot, groundColour, materialOf } from './lotGround';
+import { backOf, bareYards, cityLot, groundColour, materialOf } from './lotGround';
 
 /**
  * The ground inside city blocks, behind and between the lots (each lot draws its own: see lotGround.ts). Every city lot, and every
@@ -14,12 +14,16 @@ import { backOf, cityLot, groundColour, materialOf } from './lotGround';
 export const URBAN_CELL = 8;
 /** How far a lot reaches behind itself (to the middle of a 150 m block from the lots round its edge), and to each side. */
 export const BACK = 40, SIDE = 8;
+/** How far a house reaches behind itself, where it counts at all (bare-earth yards: see interiorVote). */
+const HOUSE_BACK = 14;
 export type UrbanKind = 'garden' | 'service' | 'plaza';
 
 const key = (i: number, j: number) => (i + 4096) * 8192 + (j + 4096);
 const isYard = (b: Building) => b.kind === 'house';
 /** What a lot asks for inside its block, if anything. */
 export function interiorVote(b: Building): 'garden' | 'service' | null {
+  // (where yards are bare earth, a block of houses is earth inside too: see lotGround.ts yardEarth)
+  if (b.kind === 'house') return bareYards() ? 'garden' : null;
   return cityLot(b) ? backOf(b) : b.kind === 'warehouse' || b.kind === 'factory' ? 'service' : null;
 }
 /**
@@ -54,7 +58,7 @@ export function urbanCells(buildings: Iterable<Building>): Set<number> {
 }
 
 /** What one building does to the ground: city lots ask for their kind inside the block round about, house lots keep it off their own ground. */
-interface Stamp { sig: string; b: Lot | null; garden: boolean; tower: boolean; yard: [number, number, number, number] | null }
+interface Stamp { sig: string; b: Lot | null; garden: boolean; tower: boolean; yard: [number, number, number, number] | null; /** How far behind itself it reaches, if not BACK. */ back?: number }
 
 /**
  * The block interiors, kept up to date as the city changes: each edit stamps only the buildings that came or went, and looks again only
@@ -97,7 +101,7 @@ export class UrbanGround {
     const apply = (s: Stamp, sign: number) => {
       if (s.b) {
         reach.length = 0;
-        for (const k of reachOf(s.b, reach)) {
+        for (const k of reachOf(s.b, reach, SIDE, s.back ?? BACK)) {
           add(this.count, k, sign);
           if (s.garden) add(this.gardens, k, sign);
           if (s.tower) add(this.towers, k, sign);
@@ -138,7 +142,7 @@ export class UrbanGround {
   }
 
   /** The lots that ask for a yard or plaza inside their block (see buildUrbanGround). */
-  *lots(): Iterable<Lot> { for (const s of this.stamps.values()) if (s.b && !s.garden) yield s.b; }
+  *lots(gardens = false): Iterable<Lot> { for (const s of this.stamps.values()) if (s.b && s.garden === gardens) yield s.b; }
 
   private kindAt(k: number): UrbanKind | null {
     // Inside a block: reached by two lots or more. Homes keep their own gardens: nothing over their lots.
@@ -158,8 +162,9 @@ function stampOf(b: Building, sig: string): Stamp {
     const y0 = Math.min(b.oy, b.oy + b.vy * b.d) - b.w / 2, y1 = Math.max(b.oy, b.oy + b.vy * b.d) + b.w / 2;
     yard = [Math.floor(x0 / URBAN_CELL), Math.floor(x1 / URBAN_CELL), Math.floor(y0 / URBAN_CELL), Math.floor(y1 / URBAN_CELL)];
   }
-  const geo = vote ? { ox: b.ox, oy: b.oy, ux: b.ux, uy: b.uy, vx: b.vx, vy: b.vy, w: b.w, d: b.d } : null;
-  return { sig, b: geo, garden: vote === 'garden', tower: b.kind === 'tower', yard };
+  const geo = vote ? { ox: b.ox, oy: b.oy, ux: b.ux, uy: b.uy, vx: b.vx, vy: b.vy, w: b.w, d: b.d, ...(b.kind === 'house' ? { back: HOUSE_BACK } : {}) } : null;
+  // (a house reaches only its back yard's width behind it: a row of them facing open country isn't a block)
+  return { sig, b: geo, garden: vote === 'garden', tower: b.kind === 'tower', yard, ...(b.kind === 'house' ? { back: HOUSE_BACK } : {}) };
 }
 
 export function isUrbanCell(cells: Set<number>, x: number, y: number): boolean {
@@ -175,12 +180,18 @@ export function buildUrbanGround(g: UrbanGround): THREE.BufferGeometry {
   const m = new MeshBuilder(), y = 0.02, STEP = 2;
   const kindAt = (x: number, y: number) => g.kinds.get(key(Math.floor(x / URBAN_CELL), Math.floor(y / URBAN_CELL)));
   for (const b of g.lots()) {
+    const kind = kindAt(b.ox + b.vx * (b.d + STEP), b.oy + b.vy * (b.d + STEP));
+    if (!kind || !materialOf(kind)) continue; // (gardens are the grass, except where they are bare earth: see yardEarth)
+    strip(b, kind);
+  }
+  // (and where gardens are bare earth, behind the homes too, as far as the block's garden reaches)
+  // (a house's own yard reaches a cell or so past its lot: look a little further back)
+  if (materialOf('garden')) for (const b of g.lots(true)) for (let s = STEP; s <= URBAN_CELL + STEP; s += STEP) if (kindAt(b.ox + b.vx * (b.d + s), b.oy + b.vy * (b.d + s)) === 'garden') { strip(b, 'garden', s, (b as { back?: number }).back ?? BACK); break; }
+  function strip(b: { ox: number; oy: number; ux: number; uy: number; vx: number; vy: number; w: number; d: number }, kind: UrbanKind, from = STEP, reachBack = BACK): void {
     const at = (u: number, v: number) => [b.ox + b.ux * u + b.vx * v, y, -(b.oy + b.uy * u + b.vy * v)];
     const probe = (v: number) => kindAt(b.ox + b.vx * v, b.oy + b.vy * v);
-    const kind = probe(b.d + STEP);
-    if (!kind || kind === 'garden') continue;
-    let v = b.d + STEP;
-    while (v + STEP <= b.d + BACK && probe(v + STEP) === kind) v += STEP;
+    let v = b.d + from;
+    while (v + STEP <= b.d + reachBack && probe(v + STEP) === kind) v += STEP;
     const c = groundColour(materialOf(kind)!), v1 = v + STEP / 2;
     m.quad(at(-b.w / 2, b.d), at(b.w / 2, b.d), at(b.w / 2, v1), at(-b.w / 2, v1), c, [0, 1, 0]);
   }

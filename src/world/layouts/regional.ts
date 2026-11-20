@@ -4,6 +4,9 @@ import { houseLots, worldRegion } from '../regions';
 
 // ---- the pilot regions' buildings (world/regions.ts STYLES): Nordic and the Mediterranean
 
+/** A storey of the regions' concrete flats (m). */
+const STOREY_H = 3.1;
+
 /** Painted timber and rendered walls: Falu red, ochre yellow, white, a dark green, cream; dark roofs of slate, tin or tarred board. */
 export const NORDIC_WALLS = ['#a8352c', '#c98b2e', '#e9e2d0', '#3e5d47', '#d8c9a3', '#8c2f2a'];
 export const NORDIC_ROOFS = ['#2f3238', '#3d3a36', '#4a4f55', '#5b3a2e'];
@@ -29,7 +32,7 @@ function yardPaved(b: Building, back: number, color: string): void {
 /** The ground of a yard where houses fill their plots: concrete, or gravel. */
 const YARD_CONCRETE = '#b9b5ac', YARD_GRAVEL = '#a8a49b';
 /** Bare earth: red laterite in most of Sub-Saharan Africa, sand and dust in the Middle East (the real-places check: no lawns there). */
-export const RED_EARTH = '#a8653f', SAND_EARTH = '#cdb48a';
+export const RED_EARTH = '#a8653f', SAND_EARTH = '#cdb48a', DUST_EARTH = '#b49d7e';
 
 /** A fenced back garden, as the suburban house has (a wood fence round three sides, behind the house). */
 function backGarden(b: Building, back: number, color = FENCE): void {
@@ -240,6 +243,11 @@ interface Makeover {
   solar?: number;
   /** A little canopy over each house's door, of this colour; a fence or low wall along the front, [colour, height]. */
   entries?: string; frontFence?: [string, number];
+  /**
+   * How many storeys its main blocks stand, [fewest, most], where the region's ordinary housing is taller than the walk-up's three or
+   * four (the real-places check: five to ten floors in Cairo, the Levant and Dhaka; China's six-storey walk-ups).
+   */
+  storeys?: [number, number];
 }
 const MAKEOVERS: Record<string, Makeover> = {
   nordicRow: { walls: NORDIC_WALLS, roofs: NORDIC_ROOFS, roof: 'gable', rise: 3.4, entries: '#f2efe8', frontFence: ['#f2efe8', 1] },
@@ -267,13 +275,13 @@ const MAKEOVERS: Record<string, Makeover> = {
   latinWalkup: { walls: LATAM_PAINT, roofs: [], flat: true, tanks: 0.7, rebar: 0.15 },
   latinFront: { walls: LATAM_PAINT, roofs: [], flat: true, tanks: 0.5, rebar: 0.2 },
   menaRow: { walls: MENA_WALLS, roofs: [], flat: true, tanks: 0.25, tankColor: '#f2f0ea' },
-  menaWalkup: { walls: MENA_WALLS, roofs: [], flat: true, tanks: 0.7, tankColor: '#f2f0ea' },
+  menaWalkup: { walls: MENA_WALLS, roofs: [], flat: true, tanks: 0.7, tankColor: '#f2f0ea', storeys: [5, 8] },
   menaFront: { walls: MENA_WALLS, roofs: [], flat: true, tanks: 0.4, tankColor: '#f2f0ea' },
   southAsiaRow: { walls: SOUTH_ASIA_PAINT, roofs: [], flat: true, tanks: 0.2 },
-  southAsiaWalkup: { walls: SOUTH_ASIA_PAINT, roofs: [], flat: true, tanks: 0.6, rebar: 0.15 },
+  southAsiaWalkup: { walls: SOUTH_ASIA_PAINT, roofs: [], flat: true, tanks: 0.6, rebar: 0.15, storeys: [4, 7] },
   southAsiaFront: { walls: SOUTH_ASIA_PAINT, roofs: [], flat: true, tanks: 0.4, signs: 0.4 },
   chinaRow: { walls: CHINA_BRICK, roofs: CHINA_ROOFS, roof: 'gable', rise: 1.5, tiles: true },
-  chinaWalkup: { walls: CHINA_TILE, roofs: [], flat: true, glass: CHINA_GLASS, tanks: 0.3, tankColor: '#c9ccd1' },
+  chinaWalkup: { walls: CHINA_TILE, roofs: [], flat: true, glass: CHINA_GLASS, tanks: 0.3, tankColor: '#c9ccd1', storeys: [5, 7] },
   chinaFront: { walls: CHINA_TILE, roofs: [], flat: true, glass: CHINA_GLASS, signs: 0.7 },
   shophouse: { walls: SEA_PAINT, roofs: ['#a8442f', '#b5513a'], roof: 'gable', rise: 1.6, tiles: true, shutters: ['#3f6b4a', '#2f5d7c', '#6b4a32'] },
   tubeHouse: { walls: SEA_PAINT, roofs: [], flat: true, tanks: 0.4, tankColor: '#c9ccd1', signs: 0.3 },
@@ -299,8 +307,12 @@ export function regionalize(b: Building, rnd: () => number, style: string): void
   const o = MAKEOVERS[style];
   if (!o) return;
   const roof = o.roofs.length ? pick(rnd, o.roofs) : '', shutters = o.shutters ? pick(rnd, o.shutters) : undefined, timber = o.timber !== undefined && rnd() < o.timber;
+  // (taller where the ordinary housing is: Dhaka's two storeys more than the rest of South Asia's)
+  const more = style === 'southAsiaWalkup' && worldRegion().country === 'BD' ? 2 : 0;
+  const floors = o.storeys ? o.storeys[0] + more + ((rnd() * (o.storeys[1] - o.storeys[0] + 1)) | 0) : 0;
   for (const k of b.blocks) {
     if (k.plain || (k.y0 ?? 0) > 0 || k.h < 2.5) continue;
+    if (floors && k.h >= 5.5) { k.h = floors * STOREY_H; k.windows = 'bands'; } // (a band of windows a floor: as many triangles at eight floors as at four)
     k.color = timber ? '#f1ece0' : pick(rnd, o.walls);
     if (shutters) k.shutters = shutters;
     if (timber) k.timber = TIMBER;
@@ -778,12 +790,12 @@ export function chinaHouse(b: Building, rnd: () => number): void {
 }
 
 /**
- * A point tower of flats in a Chinese city: fifteen to nineteen floors, white or grey, blue glass, a balcony to the street at every other
+ * A point tower of flats in a Chinese city, as its tower estates are built: twenty to thirty floors, white or grey, blue glass, a balcony to the street at every other
  * floor, a lift tower on top; a podium of shops along the street.
  */
 export function chinaTowers(b: Building, rnd: () => number): void {
-  const n = 15 + ((rnd() * 5) | 0), h = n * 3, wall = pick(rnd, ['#eceae4', '#e2e0da', '#d9dde0', '#e9e1d2']), s = Math.min(17, b.w - 12), u = (rnd() < 0.5 ? -1 : 1) * 3, v = 10 + s / 2;
-  b.blocks.push({ u, v, w: s, d: s, h, color: wall, roof: 'flat', glass: CHINA_GLASS });
+  const n = 20 + ((rnd() * 11) | 0), h = n * 3, wall = pick(rnd, ['#eceae4', '#e2e0da', '#d9dde0', '#e9e1d2']), s = Math.min(17, b.w - 12), u = (rnd() < 0.5 ? -1 : 1) * 3, v = 10 + s / 2;
+  b.blocks.push({ u, v, w: s, d: s, h, color: wall, roof: 'flat', glass: CHINA_GLASS, windows: 'bands' }); // (bands: thirty floors for the triangles of fifteen)
   b.blocks.push({ u, v, w: 4, d: 4, h: 3, y0: h, color: wall, plain: true }); // the lift's tower
   for (let y = 6; y < h - 1; y += 6) b.blocks.push({ u, v: v - s / 2 - 0.5, w: s - 1, d: 1, h: 0.1, y0: y, color: '#d9d6cf', plain: true, detail: true });
   b.blocks.push({ u: 0, v: 4.5, w: b.w - 4, d: 8, h: 4.2, color: '#c9ccd1', roof: 'flat', windows: 'bands', glass: CHINA_GLASS }); // the shops along the street

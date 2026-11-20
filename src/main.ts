@@ -429,6 +429,9 @@ window.addEventListener('keydown', (e: KeyboardEvent) => {
 // The ground's materials changed (a dry place's yards are gravel: see render/lotGround.ts): the lots and the block interiors again.
 onGroundEra(() => {
   rebuilt.lots = lots.update(buildingParts(world.buildings.values(), constructions.building));
+  // (where yards are bare earth, houses count towards a block's inside as well: see urban.ts interiorVote)
+  urbanGround.reset();
+  urbanCells = urbanGround.update(world.buildings.values());
   urban.geometry.dispose();
   urban.geometry = buildUrbanGround(urbanGround);
   view.invalidate();

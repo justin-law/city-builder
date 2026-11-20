@@ -5,6 +5,10 @@ import { planBuilding, type Building, type BuildingKind } from '../src/world/bui
 import { buildPacked, frontRuns, packs, packSite } from '../src/world/packing';
 import { forceRegion, HOUSE_LOTS, keepsGlobal, REGIONS, styleById, styleKey, type RegionKey } from '../src/world/regions';
 import { World } from '../src/world/world';
+import { heightOf } from '../src/world/sizes';
+import { materialOf, setDryness, yardEarth } from '../src/render/lotGround';
+import { interiorVote } from '../src/render/urban';
+import { DUST_EARTH, RED_EARTH, SAND_EARTH } from '../src/world/layouts/regional';
 
 /**
  * The real-places check (20 November): the fixes. Outside North America only the region's own styles; where houses fill their plots
@@ -92,6 +96,30 @@ describe('the real-places fixes', () => {
       expect(b.blocks.some((k) => k.plain && k.y0 === 2.8)).toBe(true); // (the porch)
       expect(b.spaces.length).toBe(1);
     }
+  });
+
+  it('cities are taller where ordinary housing is: five to ten floors in MENA, South Asia and China; tower estates of 20 to 30 floors in China', () => {
+    const tallest = (r: RegionKey, kind: BuildingKind, style: string) => { forceRegion(r); return many(kind, 60).filter((b) => styleKey(b) === style).map(heightOf); };
+    for (const h of tallest('mena', 'walkup', 'menaWalkup')) { expect(h).toBeGreaterThanOrEqual(5 * 3.1 - 0.01); expect(h).toBeLessThanOrEqual(8 * 3.1 + 0.01); }
+    for (const h of tallest('southAsia', 'walkup', 'southAsiaWalkup')) expect(h).toBeGreaterThanOrEqual(4 * 3.1 - 0.01);
+    for (const h of tallest('china', 'walkup', 'chinaWalkup')) expect(h).toBeGreaterThanOrEqual(5 * 3.1 - 0.01);
+    for (const h of tallest('mena', 'apartments', 'menaBlock')) expect(h).toBeGreaterThanOrEqual(18 - 0.01);
+    const towers = tallest('china', 'apartments', 'chinaTowers');
+    expect(towers.length).toBeGreaterThan(10);
+    for (const h of towers) { expect(h).toBeGreaterThanOrEqual(60); expect(h).toBeLessThanOrEqual(90); }
+  });
+
+  it('yards and the ground inside blocks are bare earth where nobody keeps a lawn: red earth in Africa, sand in MENA, dust in dry South Asia', () => {
+    expect(yardEarth('subSaharan', 0.55)).toBe(RED_EARTH); expect(yardEarth('subSaharan', 0.85)).toBe(SAND_EARTH);
+    expect(yardEarth('mena', 0.9)).toBe(SAND_EARTH);
+    expect(yardEarth('southAsia', 0.5)).toBe(DUST_EARTH); expect(yardEarth('southAsia', 0.2)).toBeNull();
+    for (const r of ['nordic', 'britishIsles', 'northAmerica', 'japanKorea']) expect(yardEarth(r, 0.5)).toBeNull();
+    const house = many('house', 1)[0];
+    forceRegion('subSaharan'); setDryness(0.55);
+    expect(materialOf('garden')).toBe(RED_EARTH); expect(interiorVote(house)).toBe('garden');
+    forceRegion('britishIsles'); setDryness(0.08);
+    expect(materialOf('garden')).toBeNull(); expect(interiorVote(house)).toBeNull();
+    forceRegion(null); setDryness(0);
   });
 
   it('a packed house costs no more than a detached one did, up close', () => {

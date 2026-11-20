@@ -16,7 +16,7 @@ import { nuclearLayout, sewageplantLayout, wasteparkLayout, watertreatmentLayout
 import { factoryLayout, landfillLayout, officeLayout, powerLayout, warehouseLayout, waterworksLayout } from './layouts/workplaces';
 import { applyCapacity, averageOf, capacityMeasure, floorArea, sizedLot, sizeOf, TOWER_CAP, type SizeId, type Standard } from './sizes';
 import { clipToWedge, FLATIRON_KINDS, flatironLayout, type Taper, type Wedge } from './wedge';
-import { keepsGlobal, pickStyle, styleKey } from './regions';
+import { keepsGlobal, pickStyle, styleKey, worldRegion } from './regions';
 import { neCourt, neHouse } from './layouts/northeast';
 import { apartmentSlab, britishSemi, britishTerrace, europeanBlock, germanHouse, japanHouse, medHouse, nordicHouse, africaHouse, AFRICA_WALLS, chinaHouse, chinaTowers, easternHouse, panelBlock, OZ_WEATHERBOARD, queenslander, redBungalow, SEA_PAINT, stiltHouse, linkHouse, concreteBlock, courtyardHouse, SOUTH_ASIA_PAINT, southAsiaHouse, gardenCourt, LATAM_FLATS, latinHouse, MENA_WALLS, puebloHouse, ranchHouse, regionalize, sunStrip, westernHouse, whiteCube } from './layouts/regional';
 export { bayLength, landfillDocks } from './layouts/civic';
@@ -642,8 +642,9 @@ function apartmentLayout(b: Building, rnd: () => number): void {
   if (!forced && block) { europeanBlock(b, rnd, block); return; }
   if (!forced && regional === 'apartmentSlab') { apartmentSlab(b, rnd); return; }
   if (!forced && regional === 'latinBlock') { concreteBlock(b, rnd, LATAM_FLATS, [6, 7], '#2b2d30'); return; }
-  if (!forced && regional === 'menaBlock') { concreteBlock(b, rnd, MENA_WALLS, [5, 5], '#f2f0ea'); return; }
-  if (!forced && regional === 'southAsiaBlock') { concreteBlock(b, rnd, SOUTH_ASIA_PAINT, [5, 6], '#2b2d30'); return; }
+  // (five to ten floors: Cairo's, the Levant's and Morocco's ordinary flats; Dhaka's taller than the rest of South Asia's)
+  if (!forced && regional === 'menaBlock') { concreteBlock(b, rnd, MENA_WALLS, [6, 5], '#f2f0ea'); return; }
+  if (!forced && regional === 'southAsiaBlock') { concreteBlock(b, rnd, SOUTH_ASIA_PAINT, worldRegion().country === 'BD' ? [7, 4] : [5, 6], '#2b2d30'); return; }
   if (!forced && regional === 'chinaTowers') { chinaTowers(b, rnd); return; }
   if (!forced && regional === 'seaBlock') { concreteBlock(b, rnd, SEA_PAINT, [8, 8], '#c9ccd1'); return; }
   if (!forced && regional === 'ozBlock') { concreteBlock(b, rnd, OZ_WEATHERBOARD, [4, 5], null); return; }

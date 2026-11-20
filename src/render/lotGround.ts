@@ -1,4 +1,6 @@
 import { localPoint, type Block, type Building, type BuildingKind } from '../world/buildings';
+import { DUST_EARTH, RED_EARTH, SAND_EARTH } from '../world/layouts/regional';
+import { regionById, worldRegion } from '../world/regions';
 import { sizeOf } from '../world/sizes';
 import { crown } from './foliage';
 import type { MeshBuilder } from './meshBuilder';
@@ -11,7 +13,7 @@ import { unpaved } from './toon';
  * - frontage: from the sidewalk to the building line, in the sidewalk's colour, so the street's paving runs up to the walls.
  * - forecourt / plaza: the ground in front of a building set further back (a tower's plaza is brick; nothing else gets a plaza).
  * - garden: behind homes, and in front of those set back. It is the ground itself (lawn or bare earth, in the climate's colour), with
- *   low walls or hedges round it and a planted bed or a tree.
+ *   low walls or hedges round it and a planted bed or a tree; where nobody keeps a lawn, the earth (yardEarth).
  * - service: the yard behind shops and offices, concrete, or gravel where the climate is dry.
  * - parking: the layout's own paving (Building.paved), drawn as it was.
  */
@@ -40,20 +42,38 @@ export const GROUND_MATERIALS = {
 } as const;
 
 /** Paving a material keeps its own colour for (not the look's paving: see unpaved in toon.ts). */
-const KEEP = new Set<string>([GROUND_MATERIALS.brickPaving, GROUND_MATERIALS.gravel, GROUND_MATERIALS.plantedBed]);
+const KEEP = new Set<string>([GROUND_MATERIALS.brickPaving, GROUND_MATERIALS.gravel, GROUND_MATERIALS.plantedBed, RED_EARTH, SAND_EARTH, DUST_EARTH]);
+
+/**
+ * Where yards and the ground inside blocks are bare earth, not lawn (the real-places check, 20 November, from above: Lagos, Aburi,
+ * Soweto, Cairo, Riyadh, Delhi): red laterite in Sub-Saharan Africa (sand in the dry Sahel), sand and dust in the Middle East and
+ * North Africa, dust in South Asia where it is dry. Null: lawn, the ground itself.
+ */
+export function yardEarth(region: string | undefined, dryness: number): string | null {
+  if (region === 'subSaharan') return dryness > 0.75 ? SAND_EARTH : RED_EARTH;
+  if (region === 'mena') return SAND_EARTH;
+  if (region === 'southAsia') return dryness >= 0.45 ? DUST_EARTH : null;
+  return null;
+}
 
 let dry = false;
+let earth: string | null = null;
 let era = 0;
 const listeners: (() => void)[] = [];
 /** How dry the place is (0 to 1, world/climate.ts): over 0.6 the service yards are gravel. Tells `onGroundEra` when that changes. */
 export function setDryness(d: number): void {
-  if ((d > 0.6) === dry) return;
+  // (and the world's region: where yards are bare earth, see yardEarth)
+  const e = yardEarth(regionById(worldRegion().id)?.key, d);
+  if ((d > 0.6) === dry && e === earth) return;
   dry = d > 0.6;
+  earth = e;
   era++;
   for (const f of listeners) f();
 }
 /** Goes up whenever the lots' ground is drawn differently (see setDryness): part of what a cached lot mesh was built in. */
 export const groundEra = (): number => era;
+/** Are gardens bare earth here (see yardEarth): so the ground inside a block of houses is earth too (urban.ts). */
+export const bareYards = (): boolean => earth !== null;
 export function onGroundEra(f: () => void): void { listeners.push(f); }
 
 /** The material a kind of ground is drawn in (null: the ground itself, nothing drawn). */
@@ -64,7 +84,7 @@ export function materialOf(kind: GroundKind): string | null {
     case 'plaza': return GROUND_MATERIALS.brickPaving;
     case 'service': return dry ? GROUND_MATERIALS.gravel : GROUND_MATERIALS.serviceConcrete;
     case 'parking': return GROUND_MATERIALS.asphalt;
-    case 'garden': return null;
+    case 'garden': return earth;
   }
 }
 /** A material as the vertex colour the lot meshes take (paving greys as they are, the rest marked to keep their own colour). */
@@ -135,7 +155,7 @@ function wall(m: MeshBuilder, b: Building, u0: number, v0: number, u1: number, v
 }
 
 /** Heights of the patches (above the grass and the downtown ground, under the lot's own paving at 0.04). */
-const Y: Record<GroundKind, number> = { frontage: 0.03, forecourt: 0.032, plaza: 0.032, service: 0.025, garden: 0, parking: 0.04 };
+const Y: Record<GroundKind, number> = { frontage: 0.03, forecourt: 0.032, plaza: 0.032, service: 0.025, garden: 0.022, parking: 0.04 }; // (a garden is drawn only where it is bare earth: see yardEarth)
 
 /**
  * Draw a lot's ground (the patches); `full` adds what is only seen up close: walls, hedges and fences round gardens and yards, a planted
