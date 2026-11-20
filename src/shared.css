@@ -540,7 +540,7 @@ body:has(#sw.tool-on) .tour.shared { bottom: calc(88px + env(safe-area-inset-bot
 .tour.solo { right: 10px; top: 62px; }
 body.touring #sw .sw-now, body:has(#sw.searching) .tour { display: none; }
 /* (beside the docked Build menu, not over it) */
-body:has(#sw.docked:not(.tool-on)) .tour.shared, body:has(#sw.docked) .sw-goals { left: calc(392px + env(safe-area-inset-left)); }
+body:has(#sw.docked) .tour.shared, body:has(#sw.docked) .sw-goals { left: calc(392px + env(safe-area-inset-left)); }
 .tour .tour-dots i.past { background: #8fb6f2; }
 .tour.tour-done { border: 2px solid #1e8e3e; }
 .tour.tour-done .tour-n { color: #1e8e3e; }

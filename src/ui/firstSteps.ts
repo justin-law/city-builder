@@ -31,6 +31,8 @@ export interface TourStep {
   doneText?: string;
   /** A button that does the step for you (FirstSteps.actions runs it). */
   action?: { id: string; label: string };
+  /** Shown at least this long before it can be done (ms): the first homes are in the world before their scaffolding comes down. */
+  minMs?: number;
 }
 
 const local = (): Store | null => { try { return globalThis.localStorage ?? null; } catch { return null; } };
@@ -69,7 +71,7 @@ export const SHARED_TOUR: TourStep[] = [
   { title: 'Welcome',
     text: 'This map is the whole Earth, and everyone shares it. You\'ve landed on a quiet patch of empty land of your own, far from other players. Drag the map to look around and scroll to zoom.',
     touch: 'This map is the whole Earth, and everyone shares it. You\'ve landed on a quiet patch of empty land of your own, far from other players. Drag the map to look around and pinch to zoom.',
-    done: (n, w) => Math.hypot(n.x - w.x, n.y - w.y) > 40 || Math.abs(n.zoom / w.zoom - 1) > 0.12,
+    done: (n, w) => Math.hypot(n.x - w.x, n.y - w.y) > Math.max(15, w.zoom * 0.12) || Math.abs(n.zoom / w.zoom - 1) > 0.12,
     doneText: 'Nice. Now let\'s build something.' },
   { title: 'Draw a street',
     text: 'Press <b>Build</b>, open <b>Roads</b> and pick <b>Street</b>. Then press on the map, drag a few hundred metres, and let go. <b>Done</b> puts the tool down.',
@@ -87,6 +89,7 @@ export const SHARED_TOUR: TourStep[] = [
     text: 'Houses go up in a minute or two. People come faster when there are jobs nearby, so try zoning some <b>Corner shops</b> or <b>Offices</b> along the street too.',
     spots: [`${sheet} [data-t="zone:com-low"]`, `${sheet} [data-t="zone:office"]`],
     done: (n) => n.homes > 0,
+    minMs: 8000,
     doneText: '<b>Your first homes!</b> People have moved in to the town you started.' },
   { title: 'Add a park',
     text: 'Parks make the homes round them nicer to live in. In <b>Build</b>, open <b>Leisure</b>, pick <b>Park</b>, and click beside your street. <b>Bulldoze</b> (at the foot of Build) takes back anything you made.',
@@ -134,6 +137,8 @@ export class FirstSteps {
   private was: TourSense | null = null;
   /** The step is done: its doneText shows until this time, then the next step. */
   private doneUntil = 0;
+  /** When the step on screen began. */
+  private since = performance.now();
 
   /** Show it if this browser hasn't seen it yet (`anyway`: even if it has). */
   static once(where: TourWhere, delay = 900, anyway = false): void {
@@ -174,6 +179,7 @@ export class FirstSteps {
   private go(by: number): void {
     this.at = Math.max(0, Math.min(this.steps.length - 1, this.at + by));
     this.doneUntil = 0;
+    this.since = performance.now();
     this.was = this.sensed();
     this.draw();
   }
@@ -188,7 +194,7 @@ export class FirstSteps {
       this.go(1);
       return;
     }
-    const now = s.done ? this.sensed() : null;
+    const now = s.done && performance.now() - this.since >= (s.minMs ?? 0) ? this.sensed() : null;
     if (now && this.was && s.done!(now, this.was)) {
       // (a moment to say so, longer for the first homes: that is the thing to see)
       this.doneUntil = performance.now() + (s.doneText?.includes('<b>') ? 4500 : 2200);
