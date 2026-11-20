@@ -599,7 +599,12 @@ export class SharedShell {
     // The first-time tour watches what this player makes, and can draw the first street for them; the starter goals follow it.
     FirstSteps.sense = () => this.tourSense();
     FirstSteps.actions = { street: () => this.starterStreet() };
-    FirstSteps.onEnd = (where) => { if (where === 'shared') StarterGoals.show(() => this.goalSense()); };
+    FirstSteps.onEnd = (where) => {
+      if (where !== 'shared') return;
+      StarterGoals.show(() => this.goalSense());
+      // (folded only for the tour's sake: back to the usual docked menu, unless the player chose otherwise)
+      try { if (localStorage.getItem('oml-build-folded') === null && this.folded) { this.folded = false; this.applyDock(); } } catch { /* (private browsing) */ }
+    };
 
     // The compass turns with the view, the 2D / 3D button says where it goes, the energy bar counts down, and the address bar follows the map.
     let lastUrl = '';
