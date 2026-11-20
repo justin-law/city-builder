@@ -50,6 +50,8 @@ export interface BuildItem {
   icon?: string;
   /** The heading it is listed under (zones: Homes, Shops, Jobs); 'Undo' draws a plain divider. */
   group?: ZoneGroup | 'Undo';
+  /** Not one of the basics: listed under "More" at the foot of its list, out of a newcomer's way. */
+  more?: true;
 }
 
 /** 'city': the three a whole city is built with (roads, zones, terrain); 'detail': the rest, for building it up by hand. */
@@ -81,7 +83,14 @@ const COLORS: Record<string, string> = {
   Parking: '#3c6fd6', Terrain: '#9a7442', Homes: '#e0703a', Shops: '#c2408f', Offices: '#7a5bd0', Industry: '#795c45', Terminals: '#12839b',
 };
 
-const roads = (): BuildItem[] => [
+/** The roads a newcomer needs; the rest of the list (and every tool for changing roads) goes under "More". */
+const BASIC_ROADS = new Set(['road:street', 'road:avenue', 'road:highway', 'roundabout']);
+/** The zones a newcomer needs (what was on the old menu's first page); any other, new ones too, goes under "More". */
+export const BASIC_ZONES = new Set<string>(['res-low', 'res-med', 'res-high', 'com-low', 'com-med', 'office', 'industrial', 'none']);
+const basics = (items: BuildItem[], basic: (i: BuildItem) => boolean): BuildItem[] => items.map((i) => (basic(i) ? i : { ...i, more: true as const }));
+
+const roads = (): BuildItem[] => basics(roadList(), (i) => BASIC_ROADS.has(i.id));
+const roadList = (): BuildItem[] => [
   ...Object.values(ROAD_TYPES).filter((t) => !t.hidden && t.id !== 'ramp').map((t) => ({
     id: `road:${t.id}`, label: t.name, sub: t.id === 'highway' ? HIGHWAY_SUB : t.blurb, road: t.id, cost: '1 per 100 m', allowed: SHARED_ROADS.includes(t.id),
     hint: t.id === 'highway' ? 'Drag along the map to draw a highway. Tap a pin to change a junction.' : `Drag along the map to draw ${t.id === 'avenue' ? 'an avenue' : `a ${t.name.toLowerCase()}`}.`,
@@ -108,7 +117,8 @@ const roads = (): BuildItem[] => [
     hint: 'Tap a road you built (or, signed in, a guest built): one-way, then turned round, then two-way again.', icon: '<path d="M3 10h13"/><path d="m12 6 4 4-4 4"/>' },
 ];
 
-const zones = (): BuildItem[] => [
+const zones = (): BuildItem[] => basics(zoneList(), (i) => BASIC_ZONES.has(String(i.zone)));
+const zoneList = (): BuildItem[] => [
   ...ZONE_ORDER.map((z) => ({ id: `zone:${z}`, label: ZONES[z].name, group: ZONES[z].group, sub: ZONES[z].blurb, zone: z, cost: '1', allowed: SHARED_ZONES.includes(z),
     hint: 'Paint along a street, either side, and the city builds there.' })),
   { id: 'zone:none', label: 'Clear zoning', group: 'Undo' as const, sub: 'Take away zoning you painted (or, signed in, a guest painted). What is built stays.', zone: 'none' as const, cost: 'free', allowed: true, hint: 'Paint along a street to clear zoning you painted (or, signed in, a guest painted).' },
@@ -180,8 +190,24 @@ const pics = new Map<string, string>();
 const picKey = (i: BuildItem) => (i.kind && i.size && i.size !== 'medium' ? `${i.kind}@${i.size}` : i.kind);
 let drawing = false;
 
-/** The menu's front page: the category circles, in two groups (BUILD_GROUPS), each under its heading. */
+/** The front page's first row: the five things a town starts with, one tap each to take up (the tour rings them too). */
+export const START_HERE: { id: string; label: string; color: string; icon: string }[] = [
+  { id: 'road:street', label: 'Street', color: COLORS.Roads, icon: ROAD_ICON },
+  { id: 'zone:res-low', label: 'Houses', color: '#e0703a', icon: '<path d="M3 9.5 10 3.5l7 6V17H3z"/><path d="M8 17v-4.5h4V17"/>' },
+  { id: 'zone:com-low', label: 'Shops', color: COLORS.Shops, icon: '<path d="M4 7h12l-1 10H5z"/><path d="M7.5 7V5.5a2.5 2.5 0 0 1 5 0V7"/>' },
+  { id: 'zone:office', label: 'Jobs', color: COLORS.Offices, icon: '<rect x="4" y="2.5" width="12" height="15" rx="1.5"/><path d="M7.5 6h1.5M11 6h1.5M7.5 9.5h1.5M11 9.5h1.5M8.5 17.5V14h3v3.5"/>' },
+  { id: 'park', label: 'Park', color: COLORS.Leisure, icon: '<path d="M10 18v-6"/><circle cx="10" cy="7.5" r="5"/>' },
+];
+
+/** The menu's front page: "Start here", then the category circles, in two groups (BUILD_GROUPS), each under its heading. */
 export function categoryGrid(cats: BuildCategory[]): string {
+  const all = cats.flatMap((c) => c.items), there = (id: string) => all.some((i) => i.id === id && i.allowed);
+  const quick = START_HERE.filter((q) => there(q.id));
+  const start = quick.length ? `<section class="sw-group sw-group-start"><h4>Start here<small>A street, homes beside it, then shops, jobs and a park</small></h4><div class="sw-cats sw-quick">${quick.map((q) => `<button type="button" data-t="${q.id}"><span class="sw-dot" style="background:${q.color}"><svg viewBox="0 0 20 20" class="line">${q.icon}</svg></span><b>${q.label}</b></button>`).join('')}</div></section>` : '';
+  return start + categoryGroups(cats);
+}
+
+function categoryGroups(cats: BuildCategory[]): string {
   const dot = (c: BuildCategory) => {
     const n = c.items.filter((i) => i.allowed).length;
     return `<button type="button" data-cat="${c.id}"${n ? '' : ' class="soon"'}><span class="sw-dot" style="background:${c.color}"><svg viewBox="0 0 20 20" class="line">${c.icon}</svg></span><b>${c.name}</b></button>`;
@@ -198,15 +224,19 @@ export function itemList(c: BuildCategory, active: string | null): string {
     ? `<span class="sw-pic">${pics.has(picKey(i)!) ? `<img alt="" src="${pics.get(picKey(i)!)}">` : ''}</span>`
     : i.zone ? `<span class="sw-pic"><i class="sw-swatch" style="background:${i.zone === 'none' ? '#fff' : ZONES[i.zone].color}"></i></span>`
     : `<span class="sw-pic"><span class="sw-dot" style="background:${c.color}"><svg viewBox="0 0 20 20" class="line">${i.icon ?? c.icon}</svg></span></span>`;
-  const rows = [...c.items].sort((a, b) => Number(b.allowed) - Number(a.allowed));
+  const all = [...c.items].sort((a, b) => Number(b.allowed) - Number(a.allowed));
+  const rows = all.filter((i) => !i.more), extra = all.filter((i) => i.more);
   // (buildings carry no price tag: only roads, zones and transit show what they take)
   const tag = (i: BuildItem) => i.allowed && i.cost && !i.kind && i.id !== 'subdivide';
   // a heading wherever the group changes (zones: Homes, Shops, Jobs; 'Undo' is a bare divider)
   const head = (i: BuildItem, k: number) => (i.group && i.group !== rows[k - 1]?.group ? `<h5 class="sw-group${i.group === 'Undo' ? ' sw-group-rule' : ''}">${i.group === 'Undo' ? '' : esc(i.group)}</h5>` : '');
-  return `<div class="sw-items">${rows.map((i, k) => head(i, k) + (i.cat
+  const row = (i: BuildItem) => (i.cat
     ? `<button type="button" data-cat="${i.cat}" class="sw-sub${i.allowed ? '' : ' soon'}">${pic(i)}<span class="sw-itext"><b>${esc(i.label)}</b><small>${esc(i.sub)}</small></span><svg viewBox="0 0 24 24" class="line sw-go"><path d="M9 6l6 6-6 6"/></svg></button>`
     : `<button type="button" data-t="${i.id}" class="${i.allowed ? '' : 'soon'}${i.id === active ? ' on' : ''}"${i.noDraft ? ' data-nodraft' : ''}${i.kind ? ` data-pic="${picKey(i)}"` : ''}${i.allowed ? '' : ' aria-disabled="true"'}>
-    ${pic(i)}<span class="sw-itext"><b>${esc(i.label)}</b><small>${i.allowed ? esc(i.sub) : 'Not in the shared world yet'}</small></span>${tag(i) ? `<span class="sw-cost">${i.cost === 'free' ? 'Free' : `<svg viewBox="0 0 24 24"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg>${esc(i.cost)}`}</span>` : ''}</button>`)).join('')}</div>`;
+    ${pic(i)}<span class="sw-itext"><b>${esc(i.label)}</b><small>${i.allowed ? esc(i.sub) : 'Not in the shared world yet'}</small></span>${tag(i) ? `<span class="sw-cost">${i.cost === 'free' ? 'Free' : `<svg viewBox="0 0 24 24"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg>${esc(i.cost)}`}</span>` : ''}</button>`);
+  // (the rest, folded away under the basics: open while one of them is in hand)
+  const more = extra.length ? `<details class="sw-more"${extra.some((i) => i.id === active) ? ' open' : ''}><summary>More ${esc(c.name.toLowerCase())} <small>${extra.length}</small></summary>${extra.map((i) => row(i)).join('')}</details>` : '';
+  return `<div class="sw-items">${rows.map((i, k) => head(i, k) + row(i)).join('')}${more}</div>`;
 }
 
 /** Draw the buildings' pictures into a list (once each: they are kept). */

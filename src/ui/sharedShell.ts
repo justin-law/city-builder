@@ -9,7 +9,7 @@ import { modelKey } from './utilityMenu';
 import { DOWNTOWN } from '../world/plots';
 import { World } from '../world/world';
 import { JunctionPins } from './junctionPins';
-import { clearLabel, escapeClears, layersOn } from './layerClear';
+import { chipLabel, clearLabel, escapeClears, layersOn } from './layerClear';
 import { layerThumb } from './layerThumbs';
 import { phoneText } from './hud';
 import { BULLDOZE, buildCategories, categoryGrid, fillPictures, isSculpt, itemList, type BuildItem } from './buildMenu';
@@ -285,7 +285,7 @@ export class SharedShell {
         <button type="button" class="sw-look" data-h="1" title="Raise the road a level: an overpass, over the roads below (])" aria-label="Raise"><svg viewBox="0 0 24 24" class="line"><path d="M12 19V5M6 11l6-6 6 6"/></svg><span>Raise</span></button>
         <button type="button" class="sw-look sw-digbox hidden" title="Drag a box over part of a tunnel, instead of moving the map">Box</button>
       </div>
-      <div class="sw-toolbar hidden"><span class="sw-tenergy hidden" title="Energy"><svg viewBox="0 0 24 24"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg><b>–</b></span><span class="sw-hint"></span><button type="button" class="sw-bend hidden"></button><button type="button" class="sw-ramps hidden"></button><button type="button" class="sw-shape hidden"></button><button type="button" class="sw-connect hidden" title="Build the ramps shown in blue">Build ramps</button><button type="button" class="sw-finish hidden" title="Open the line through the stops placed so far (or tap its first stop again)">Finish</button><button type="button" class="sw-undo" title="Undo your last edit" aria-label="Undo"><svg viewBox="0 0 24 24" class="line"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg><span>Undo</span></button><button type="button" class="sw-done">Done</button></div>
+      <div class="sw-toolbar hidden"><span class="sw-tenergy hidden" title="Energy"><svg viewBox="0 0 24 24"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg><b>–</b></span><span class="sw-hint"></span><button type="button" class="sw-bend hidden"></button><button type="button" class="sw-hbtn hidden" title="Bridges and tunnels: raise or lower the road ([ and ])" aria-pressed="false"><svg viewBox="0 0 24 24" class="line"><path d="M3 17h18M6 17v-5h12v5M9 12V8M15 12V8"/></svg><span>Height</span></button><button type="button" class="sw-ramps hidden"></button><button type="button" class="sw-shape hidden"></button><button type="button" class="sw-connect hidden" title="Build the ramps shown in blue">Build ramps</button><button type="button" class="sw-finish hidden" title="Open the line through the stops placed so far (or tap its first stop again)">Finish</button><button type="button" class="sw-undo" title="Undo your last edit" aria-label="Undo"><svg viewBox="0 0 24 24" class="line"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg><span>Undo</span></button><button type="button" class="sw-done">Done</button></div>
       <div class="sw-far" role="status">Zoom in to build</div>
       <button type="button" class="sw-build"><svg viewBox="0 0 24 24" class="line"><path d="M12 5v14M5 12h14"/></svg><span>Build</span></button>
       <div class="sw-sheet hidden" role="dialog" aria-label="Build">
@@ -432,6 +432,8 @@ export class SharedShell {
       if (this.bar.msg) this.clearBarMessage(); else if (this.bar.full) this.barMessage(this.bar.full, false);
     });
     $('.sw-tenergy').addEventListener('click', () => this.energyEl.click());
+    // (the height bar is for bridges and tunnels: kept out of a newcomer's way until asked for, or a key changes the height)
+    $('.sw-hbtn').addEventListener('click', () => { this.heightsAsked = !this.heightsAsked; this.drawHeight(); });
     $('.sw-heights').addEventListener('click', (e) => {
       if ((e.target as HTMLElement).closest('.sw-digbox')) { d.tools.setAreaMode(!d.tools.areaMode); this.drawHeight(); return; }
       const b = (e.target as HTMLElement).closest<HTMLElement>('button[data-h]');
@@ -685,6 +687,8 @@ export class SharedShell {
    * mouse (or, with no mouse, the middle of the map) is in one, with a way to find empty land.
    */
   private lockNote: HTMLElement | null = null;
+  /** The road height bar was asked for (the Height button, or a level other than the ground). */
+  private heightsAsked = false;
   private drawLocked(mouse: { x: number; y: number } | null): void {
     const pl = this.d.plane, on = this.building() && !!pl;
     lockedLayer.show(on ? pl!.lockedRegions() : null);
@@ -847,7 +851,12 @@ barMessage(text: string, bad: boolean, ms = bad ? 5000 : 4000): boolean {
   /** The Raise / Lower buttons over the bar while a road is in hand, and the height between them. */
   private drawHeight(): void {
     const el = this.root.querySelector<HTMLElement>('.sw-heights')!, t = this.d.tools;
-    const drawing = !!this.activeTool && !!this.item(this.activeTool)?.road && t.tool === 'road', dozing = t.tool === 'bulldoze', on = drawing || dozing;
+    const drawing = !!this.activeTool && !!this.item(this.activeTool)?.road && t.tool === 'road', dozing = t.tool === 'bulldoze';
+    if (drawing && t.level !== 0) this.heightsAsked = true; // ([ or ], or a road started on a bridge: show where it is)
+    const on = (drawing && this.heightsAsked) || dozing, hbtn = this.toolbar.querySelector<HTMLElement>('.sw-hbtn')!;
+    hbtn.classList.toggle('hidden', !drawing);
+    hbtn.classList.toggle('on', drawing && this.heightsAsked);
+    hbtn.setAttribute('aria-pressed', String(drawing && this.heightsAsked));
     el.classList.toggle('hidden', !on);
     this.root.classList.toggle('heights-on', on);
     if (!on) return;
@@ -967,8 +976,9 @@ barMessage(text: string, bad: boolean, ms = bad ? 5000 : 4000): boolean {
     const show = n > 0 && this.layerPop.classList.contains('hidden');
     chip.classList.toggle('hidden', !show);
     if (!show) return;
-    const text = clearLabel(n);
-    if (chip.lastElementChild!.textContent !== text) { chip.lastElementChild!.textContent = text; chip.setAttribute('aria-label', `Clear ${n} map layer${n === 1 ? '' : 's'}`); }
+    const names = this.layersOn().map((k) => (k === 'photos' ? 'Photos' : k === 'tunnels' ? 'Tunnels' : this.d.layers.list().find((v) => v.id === this.d.layers.now())?.name ?? ''));
+    const text = chipLabel(names);
+    if (chip.lastElementChild!.textContent !== text) { chip.lastElementChild!.textContent = text; chip.setAttribute('aria-label', n === 1 ? text : `Clear ${n} map layers`); }
   }
 
   /**

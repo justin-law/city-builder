@@ -22,6 +22,8 @@ export function layersOn(s: LayersShowing): ('view' | 'photos' | 'tunnels')[] {
 
 /** The button's words: how many it would turn off. */
 export const clearLabel = (n: number): string => `Clear (${n})`;
+/** The chip's words: one layer by its name, so it is plain what goes ("Hide Zones"); more than one counted. */
+export const chipLabel = (names: string[]): string => (names.length === 1 && names[0] ? `Hide ${names[0]}` : clearLabel(names.length));
 
 /** Escape clears the layers only when it has nothing nearer to do: no tool in hand, no panel or menu open, not in Street View. */
 export function escapeClears(s: { layers: number; toolInHand: boolean; panelOpen: boolean; street: boolean }): boolean {

@@ -145,6 +145,18 @@ body.globe-open #sw .sw-side { z-index: 104; }
 #sw .sw-group h4 { display: flex; flex-direction: column; gap: 1px; margin: 0; padding: 4px 16px 8px; font-size: 13px; font-weight: 600; letter-spacing: 0.02em; color: var(--sw-ink); }
 #sw .sw-group h4 small { font-size: 12px; font-weight: 400; letter-spacing: 0; color: var(--sw-muted); }
 #sw .sw-group-city .sw-cats { grid-template-columns: repeat(3, 1fr); padding-bottom: 16px; }
+/* "Start here": the five a town begins with, smaller, in one row; the More list folds the rest of a long list away (buildMenu.ts). */
+#sw .sw-group-start { margin: 0 10px 10px; border-bottom: 1px solid var(--sw-edge); }
+#sw .sw-group-start h4 { padding-left: 6px; padding-right: 6px; }
+#sw .sw-quick { grid-template-columns: repeat(5, 1fr); gap: 8px 2px; }
+#sw .sw-quick .sw-dot { width: 42px; height: 42px; }
+#sw .sw-quick .sw-dot svg { width: 22px; height: 22px; }
+#sw .sw-quick .tut-ring .sw-dot { outline: 3px solid #1a73e8; outline-offset: 3px; animation: tour-ring 1.1s ease-in-out infinite; }
+#sw .sw-more > summary { display: flex; align-items: center; gap: 8px; padding: 12px 16px; cursor: pointer; font-size: 14px; font-weight: 600; color: var(--sw-blue); list-style: none; border-top: 1px solid var(--sw-edge); }
+#sw .sw-more > summary::-webkit-details-marker { display: none; }
+#sw .sw-more > summary::after { content: ''; width: 8px; height: 8px; margin-left: auto; border: solid currentColor; border-width: 0 2px 2px 0; transform: rotate(45deg); }
+#sw .sw-more[open] > summary::after { transform: rotate(-135deg); }
+#sw .sw-more > summary small { padding: 0 7px; border-radius: 9px; background: #e8f0fe; font-size: 12px; }
 #sw .sw-group-city .sw-dot { width: 58px; height: 58px; }
 #sw .sw-group-city .sw-dot svg { width: 28px; height: 28px; }
 #sw .sw-group-city .sw-cats b { font-size: 13.5px; font-weight: 600; }
@@ -236,8 +248,9 @@ body.shared #act { display: none !important; } /* (the tool bar has all of it: D
   #sw .sw-look span { display: none; }
 }
 #sw .sw-tenergy, #sw .sw-undo svg { display: none; }
-#sw .sw-toolbar .sw-bend { display: flex; align-items: center; gap: 6px; padding: 0 14px 0 10px; }
-#sw .sw-bend svg { width: 20px; height: 20px; }
+#sw .sw-toolbar .sw-bend, #sw .sw-toolbar .sw-hbtn:not(.hidden) { display: flex; align-items: center; gap: 6px; padding: 0 14px 0 10px; }
+#sw .sw-bend svg, #sw .sw-hbtn svg { width: 20px; height: 20px; }
+#sw .sw-toolbar .sw-hbtn.on { background: #e8f0fe; color: #1a57c0; }
 
 /* The place card: a panel under the search bar on a desktop. */
 #sw .sw-card { position: fixed; left: var(--sw-l); top: calc(72px + env(safe-area-inset-top)); z-index: 28; width: min(400px, calc(100vw - 32px)); max-height: calc(100dvh - 180px); overflow-y: auto; padding: 16px 18px; background: var(--sw-card); border-radius: 16px; box-shadow: 0 6px 24px rgba(31, 39, 51, 0.22); }
@@ -330,6 +343,7 @@ canvas.sw-on-name { cursor: pointer !important; }
 #sw .sw-plant p { margin: 4px 0 0; color: var(--sw-muted); }
 #sw .sw-hfix, #sw .sw-hnote { margin: 6px 12px 10px; font-size: 13px; color: var(--sw-muted); }
 #sw .sw-hfix { color: var(--sw-ink); }
+#sw .sw-hnext { margin: 8px 2px 4px; padding: 8px 12px; border-radius: 10px; background: #e8f0fe; font-size: 13.5px; color: var(--sw-ink); }
 #sw .sw-merge { margin-top: 12px; padding-top: 10px; border-top: 1px solid #e4e7ec; font-size: 14px; }
 #sw .sw-merge p { margin: 0 0 6px; }
 #sw .sw-merge .sw-acts { margin-top: 6px; }
@@ -452,9 +466,9 @@ body.shared #bottom > * { pointer-events: auto; }
   #sw .sw-undo svg { display: block; width: 22px; height: 22px; }
   #sw .sw-undo span { display: none; }
   /* (and Straight / Curve a picture of the road) */
-  #sw .sw-toolbar .sw-bend { width: 44px; padding: 0; justify-content: center; }
-  #sw .sw-bend svg { width: 22px; height: 22px; }
-  #sw .sw-bend span { display: none; }
+  #sw .sw-toolbar .sw-bend, #sw .sw-toolbar .sw-hbtn:not(.hidden) { width: 44px; padding: 0; justify-content: center; }
+  #sw .sw-bend svg, #sw .sw-hbtn svg { width: 22px; height: 22px; }
+  #sw .sw-bend span, #sw .sw-hbtn span { display: none; }
   #sw .sw-toolbar.bad { background: #a8321f; }
   #sw .sw-toolbar.bad button { background: rgba(255, 255, 255, 0.2); }
   #sw .sw-toolbar.bad .sw-done { background: #fff; color: #a8321f; }

@@ -76,7 +76,7 @@ describe('high-income households want their services', () => {
     const html = wealthyHtml({ ...card.wealthy, desire: 80 });
     expect(html).toContain('✓ Police');
     expect(html).toContain('✗ Hospital');
-    expect(html).toContain('Missing: fire, hospital, school, park.');
+    expect(html).toContain('Still needed: a fire station, a hospital, a school, a park.');
     expect(wealthyHtml({ band: 2, desire: 80, needs: WEALTHY_NEEDS.map((n, i) => ({ label: n.label, ok: i > 1 })) })).toContain('slowly moving out');
   });
 });

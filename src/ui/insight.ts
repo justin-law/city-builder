@@ -301,16 +301,16 @@ export function utilityBreakdown(short: Record<Utility, number>): { chips: strin
 }
 
 /** Each part of desirability: how it is named, the best and worst it can be, and what to do about it. */
-const PARTS: { k: Exclude<keyof DesireParts, 'base'>; name: string; best: number; worst: number; fix: string; drag: string }[] = [
-  { k: 'pollution', name: 'Clean air', best: 0, worst: -55, fix: 'Homes downwind (east) of factories, power plants, landfills or a highway breathe their smoke. Zone homes upwind, or put the industry further off. <b>Views, Pollution</b> shows where.', drag: 'smog' },
-  { k: 'ground', name: 'Clean ground', best: 0, worst: -20, fix: 'Landfills, industry and homes without a sewage works soil the ground nearby. Build a sewage works, and keep landfills away from homes. <b>Views, Ground</b> shows where.', drag: 'dirty ground' },
-  { k: 'noise', name: 'Quiet', best: 0, worst: -14, fix: 'Highways, busy stroads, industry and wind turbines are loud. Keep homes back from them, or calm the traffic in a district. <b>Views, Noise</b> shows where.', drag: 'noise' },
-  { k: 'traffic', name: 'Quiet streets', best: 0, worst: -14, fix: 'Through traffic on residential streets. Give it a faster way round on an avenue or highway, so the homes\' own streets stay quiet.', drag: 'traffic in the streets' },
-  { k: 'commute', name: 'Commute', best: 10, worst: -15, fix: 'Long trips. Fix the jams (<b>Views, Traffic</b>), and zone jobs nearer to homes.', drag: 'the commute' },
-  { k: 'amenities', name: 'Shops and schools', best: 12, worst: 0, fix: `A shop within ${metres(AMENITIES.shop.within)} and a high school within ${metres(AMENITIES.school.within)} add up to ${AMENITIES.shop.points} each, a primary school within ${metres(AMENITIES.primary.within)} up to ${AMENITIES.primary.points}: the nearer, the more. Zone some commercial frontage near the homes, and build schools.`, drag: 'too few shops and schools nearby' },
-  { k: 'services', name: 'Police, fire, health', best: PERK_CAP.services, worst: 0, fix: `Build police and fire stations (they reach ${metres(PERKS.police!.within)}) and a hospital (${metres(PERKS.hospital!.within)}) near the homes: the nearer, the more they count. <b>Views, Services</b> shows the gaps.`, drag: 'too little police, fire and health care nearby' },
-  { k: 'leisure', name: 'Parks and fun', best: PERK_CAP.leisure, worst: -6, fix: `A park within ${metres(PERKS.park!.within)} does the most. Sports fields, a cinema and the bigger attractions reach further. <b>Views, Leisure</b> shows the gaps.`, drag: 'too few parks nearby' },
-  { k: 'utilities', name: 'Power, water, waste', best: 0, worst: -35, fix: 'Demand is running ahead of supply. Build another power plant, waterworks or landfill (Services, in the Build menu).', drag: 'power, water and waste running short' },
+const PARTS: { k: Exclude<keyof DesireParts, 'base'>; name: string; best: number; worst: number; fix: string; drag: string; /** What to do, in plain words, for a newcomer: "To make people happier, ..." */ next: string }[] = [
+  { k: 'pollution', name: 'Clean air', best: 0, worst: -55, fix: 'Homes downwind (east) of factories, power plants, landfills or a highway breathe their smoke. Zone homes upwind, or put the industry further off. <b>Views, Pollution</b> shows where.', drag: 'smog', next: 'move homes away from factories, power plants and highways, or put those further off.' },
+  { k: 'ground', name: 'Clean ground', best: 0, worst: -20, fix: 'Landfills, industry and homes without a sewage works soil the ground nearby. Build a sewage works, and keep landfills away from homes. <b>Views, Ground</b> shows where.', drag: 'dirty ground', next: 'build a sewage works, and keep landfills away from homes.' },
+  { k: 'noise', name: 'Quiet', best: 0, worst: -14, fix: 'Highways, busy stroads, industry and wind turbines are loud. Keep homes back from them, or calm the traffic in a district. <b>Views, Noise</b> shows where.', drag: 'noise', next: 'keep homes back from highways, busy roads and industry.' },
+  { k: 'traffic', name: 'Quiet streets', best: 0, worst: -14, fix: 'Through traffic on residential streets. Give it a faster way round on an avenue or highway, so the homes\' own streets stay quiet.', drag: 'traffic in the streets', next: 'give through traffic a faster way round, so the streets with homes stay quiet.' },
+  { k: 'commute', name: 'Commute', best: 10, worst: -15, fix: 'Long trips. Fix the jams (<b>Views, Traffic</b>), and zone jobs nearer to homes.', drag: 'the commute', next: 'zone jobs closer to the homes, and fix the worst traffic jams.' },
+  { k: 'amenities', name: 'Shops and schools', best: 12, worst: 0, fix: `A shop within ${metres(AMENITIES.shop.within)} and a high school within ${metres(AMENITIES.school.within)} add up to ${AMENITIES.shop.points} each, a primary school within ${metres(AMENITIES.primary.within)} up to ${AMENITIES.primary.points}: the nearer, the more. Zone some commercial frontage near the homes, and build schools.`, drag: 'too few shops and schools nearby', next: 'zone some shops near the homes and build a school.' },
+  { k: 'services', name: 'Police, fire, health', best: PERK_CAP.services, worst: 0, fix: `Build police and fire stations (they reach ${metres(PERKS.police!.within)}) and a hospital (${metres(PERKS.hospital!.within)}) near the homes: the nearer, the more they count. <b>Views, Services</b> shows the gaps.`, drag: 'too little police, fire and health care nearby', next: 'build a police station, a fire station and a hospital nearby.' },
+  { k: 'leisure', name: 'Parks and fun', best: PERK_CAP.leisure, worst: -6, fix: `A park within ${metres(PERKS.park!.within)} does the most. Sports fields, a cinema and the bigger attractions reach further. <b>Views, Leisure</b> shows the gaps.`, drag: 'too few parks nearby', next: 'put a park near the homes.' },
+  { k: 'utilities', name: 'Power, water, waste', best: 0, worst: -35, fix: 'Demand is running ahead of supply. Build another power plant, waterworks or landfill (Services, in the Build menu).', drag: 'power, water and waste running short', next: 'build more power, water or waste plants: the town is running short.' },
 ];
 
 /** The part of desirability that costs a town's homes the most against its best, and how many points (on average). */
@@ -396,16 +396,20 @@ export function happyCardHtml(o: { title: string; of: string; score: number; why
       <p class="sw-hnote">Every home starts from ${Math.round(parts.base)} and gains or loses points for each of these. Households move up an income band at 42 and 68; high income also wants its services close by.</p>`;
   }
   const score = Math.round(o.score);
-  // (outside the <details>, so it shows with the breakdown shut: it is the thing to build next)
+  // (outside the <details>, so it shows with the breakdown shut: one plain next step, then what better-off families want)
+  const next = parts ? PARTS.map((p) => ({ ...p, lost: p.best - parts[p.k] })).reduce((a, b) => (b.lost > a.lost ? b : a)) : null;
   return `<details class="sw-happy"${o.open ? ' open' : ''}>
     <summary><span class="sw-hscore ${score >= 68 ? 'good' : score >= 42 ? 'mid' : 'bad'}">${score}</span><span><b>${o.title}</b><small>${o.of}</small></span><svg viewBox="0 0 24 24" class="line"><path d="M6 9l6 6 6-6"/></svg></summary>
-    ${rows}</details>${o.wealthy ? wealthyHtml({ ...o.wealthy, desire: o.score }) : ''}`;
+    ${rows}</details>${next && next.lost >= 3 ? `<p class="sw-hnext"><b>To make people happier,</b> ${next.next}</p>` : ''}${o.wealthy ? wealthyHtml({ ...o.wealthy, desire: o.score }) : ''}`;
 }
 
 /**
  * For a home's card: the services high-income households want close by (living.ts WEALTHY_NEEDS), each ticked or
  * crossed, and what that means for this home: whether they would move in, or whether those already here will stay.
  */
+/** The services as a newcomer would say them ("Fire" is a fire station). */
+const NEED_WORDS: Record<string, string> = { Police: 'a police station', Fire: 'a fire station', Hospital: 'a hospital', School: 'a school', Park: 'a park' };
+
 export function wealthyHtml(o: { band: number; desire?: number; needs: { label: string; ok: boolean }[] }): string {
   const missing = o.needs.filter((n) => !n.ok).length, all = WEALTHY_NEEDS.length;
   const short = (o.desire ?? 100) < BAND_AT[1];
@@ -413,9 +417,9 @@ export function wealthyHtml(o: { band: number; desire?: number; needs: { label: 
     ? missing === 0 ? 'They have everything they want here.'
       : missing <= all - WEALTHY_KEEP ? 'One is missing: they put up with that, but lose another and they start moving out.'
       : `${missing} are missing, so high-income households are slowly moving out. Build what has a cross to keep them.`
-    : missing === 0 && !short ? 'All in reach: high-income households will move in here.'
-      : `They only move in with all ${all} well in reach${short ? `, and desirability ${BAND_AT[1]} or more` : ''}. ${missing ? `Missing: ${o.needs.filter((n) => !n.ok).map((n) => n.label.toLowerCase()).join(', ')}.` : ''}`;
-  return `<div class="wealthy"><p class="wealthy-h"><b>High-income households want</b></p><p class="wealthy-needs" role="list">${o.needs.map((n) => `<span role="listitem" class="${n.ok ? 'ok' : 'miss'}" aria-label="${n.label}: ${n.ok ? 'in reach' : 'missing'}">${n.ok ? '✓' : '✗'} ${n.label}</span>`).join('')}</p><p class="wealthy-say">${say.trim()}</p></div>`;
+    : missing === 0 && !short ? 'Everything is in reach: better-off families will move in here.'
+      : `Better-off families move in once all ${all} are close by${short ? ` and this is a nicer place to live (happiness ${BAND_AT[1]} or more)` : ''}. ${missing ? `Still needed: ${o.needs.filter((n) => !n.ok).map((n) => NEED_WORDS[n.label] ?? n.label.toLowerCase()).join(', ')}.` : ''}`;
+  return `<div class="wealthy"><p class="wealthy-h"><b>Better-off families want</b></p><p class="wealthy-needs" role="list">${o.needs.map((n) => `<span role="listitem" class="${n.ok ? 'ok' : 'miss'}" aria-label="${n.label}: ${n.ok ? 'in reach' : 'missing'}">${n.ok ? '✓' : '✗'} ${n.label}</span>`).join('')}</p><p class="wealthy-say">${say.trim()}</p></div>`;
 }
 
 const CODE = { r: 'Residential', c: 'Commercial', o: 'Office', i: 'Industrial' } as const;
