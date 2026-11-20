@@ -8,6 +8,8 @@ import { World } from '../src/world/world';
 import { heightOf } from '../src/world/sizes';
 import { materialOf, setDryness, yardEarth } from '../src/render/lotGround';
 import { interiorVote } from '../src/render/urban';
+import { Streetlights } from '../src/render/streetlights';
+import type { InstancedMesh } from 'three';
 import { DUST_EARTH, RED_EARTH, SAND_EARTH } from '../src/world/layouts/regional';
 
 /**
@@ -120,6 +122,26 @@ describe('the real-places fixes', () => {
     forceRegion('britishIsles'); setDryness(0.08);
     expect(materialOf('garden')).toBeNull(); expect(interiorVote(house)).toBeNull();
     forceRegion(null); setDryness(0);
+  });
+
+  it('utility poles and overhead wires line the streets in Japan and Korea, Latin America, and South and Southeast Asia; wires only up close', () => {
+    const lights = (r: RegionKey | null) => {
+      forceRegion(r);
+      const { w } = street(), l = new Streetlights();
+      l.update(w.net.snapshot());
+      return l;
+    };
+    for (const r of ['japanKorea', 'latinAmerica', 'southAsia', 'southeastAsia'] as const) {
+      const l = lights(r), meshes = l.group.children as InstancedMesh[];
+      expect(meshes.length, r).toBe(4);
+      const [, , poles, wires] = meshes;
+      expect(poles.count, r).toBeGreaterThan(10); // (three streets of 200 m: a pole every 30 m)
+      const segs = [...street().w.net.segs.values()].length; // (three wires a span, none across a junction: one span fewer than poles on each road)
+      expect(wires.count, r).toBe(3 * (poles.count - segs));
+      l.frame(60); expect(wires.visible).toBe(true); expect(poles.visible).toBe(true);
+      l.frame(300); expect(wires.visible).toBe(false); expect(poles.visible).toBe(true);
+    }
+    for (const r of [null, 'britishIsles', 'mena', 'china'] as const) expect(lights(r).group.children.length, String(r)).toBe(2);
   });
 
   it('a packed house costs no more than a detached one did, up close', () => {

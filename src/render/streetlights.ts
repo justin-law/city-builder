@@ -4,6 +4,7 @@ import { ROAD_TYPES, type RoadTypeId } from '../net/roadTypes';
 import { indexNet, sampleShape, segShape, type NetIndex } from '../net/shape';
 import { MeshBuilder } from './meshBuilder';
 import { glowing, LOOK, toonMaterial } from './toon';
+import { regionById, worldRegion } from '../world/regions';
 
 /**
  * Streetlights: a pole with an arm over the road every few dozen metres, on
@@ -18,10 +19,40 @@ const POLE_H: Record<RoadTypeId, number> = { street: 6.5, avenue: 8, stroad: 8.5
 const ARM = 1.8;
 const POOL_R = 9;
 
+/**
+ * Utility poles with power and phone lines strung overhead along every street, where that is what a street looks like (the real-places
+ * check, 20 November: Japan and Korea, Latin America, South and Southeast Asia). A concrete pole with a crossarm every UTIL_SPACING m on
+ * one side of streets and avenues, and three wires from each to the next along the same road (not across a junction). The poles show
+ * as near as the streetlights do; the wires only up close (WIRE_ZOOM). Both are left out at Low graphics, as the streetlights are.
+ */
+const WIRED = new Set<string>(['japanKorea', 'latinAmerica', 'southAsia', 'southeastAsia']);
+const UTIL_SPACING = 30, UTIL_H = 9, WIRE_ZOOM = 120;
+/** The wires' places on a pole: [across the road from it, height], the crossarm's two ends and a phone line lower down. */
+const WIRE_AT: [number, number][] = [[-0.75, 0.97], [0.75, 0.97], [0, 0.8]];
+const wiredHere = () => WIRED.has(regionById(worldRegion().id)?.key ?? '');
+
+/** A utility pole, 1 m tall (scaled to UTIL_H), at the origin, its crossarm across +x (across the road). */
+function utilityPoleGeometry(): THREE.BufferGeometry {
+  const m = new MeshBuilder(), CONCRETE = '#8f9094';
+  m.box(0, 0, 0.03, 0.03, 0, 1, 1, 0, CONCRETE); // the pole
+  m.box(0, 0, 0.19, 0.012, 0.955, 0.012, 1, 0, '#5b5a57'); // the crossarm
+  m.box(0.04, 0, 0.028, 0.028, 0.7, 0.07, 1, 0, '#6b6e72'); // a transformer
+  return m.build();
+}
+/** A wire: a flat ribbon 8 cm wide from x 0 to 1 (stretched to the span), seen from above and below: four triangles. */
+function wireGeometry(): THREE.BufferGeometry {
+  const m = new MeshBuilder(), w = 0.04;
+  m.quad([0, 0, w], [1, 0, w], [1, 0, -w], [0, 0, -w], '#2b2d30', [0, 1, 0]);
+  m.quad([0, 0, -w], [1, 0, -w], [1, 0, w], [0, 0, w], '#2b2d30', [0, -1, 0]);
+  return m.build();
+}
+
 type Samples = {
   pts: ReturnType<typeof sampleShape>; width: number; key: string;
   /** Worked out from the above, by those who walk along it: the lamps (see Streetlights.update), and the people on the sidewalks (see Life.update). */
   lamps?: number[]; people?: { crowd: number; rows: number[] };
+  /** Its utility poles, where streets are wired (x, y, height, across x, across y per pole, in order along it). */
+  poles?: number[];
 };
 const samples = new Map<string, Samples>();
 let samplesUsed = new Set<string>();
@@ -107,16 +138,27 @@ export class Streetlights {
   private readonly poleGeo = poleGeometry();
   private readonly poolGeo = new THREE.PlaneGeometry(POOL_R * 2, POOL_R * 2).rotateX(-Math.PI / 2);
   private readonly poleMat = toonMaterial();
+  private utility: THREE.InstancedMesh | null = null;
+  private wires: THREE.InstancedMesh | null = null;
+  private readonly utilityGeo = utilityPoleGeometry();
+  private readonly wireGeo = wireGeometry();
 
   /** Place the lamps along the roads (call when the network changes). */
   update(net: NetSnapshot, log?: RoadNetwork): void {
-    for (const m of [this.poles, this.pools]) if (m) { this.group.remove(m); m.dispose(); }
+    for (const m of [this.poles, this.pools, this.utility, this.wires]) if (m) { this.group.remove(m); m.dispose(); }
+    this.utility = this.wires = null;
     samplesFor(log);
     const idx = indexNet(net);
     const at: number[] = []; // x, y (2D), height, pole height, arm direction (x, y)
+    const wired = wiredHere(), poles: number[] = [], spans: number[] = []; // (poles: x, y, h, across x, across y; spans: two poles' indices)
     for (const s of net.segs) {
       if (s.tunnel) continue;
       const road = roadSamples(idx, s);
+      if (wired && (s.type === 'street' || s.type === 'avenue')) {
+        const mine = road.poles ?? (road.poles = utilityPoles(road.pts, road.width / 2)), first = poles.length / 5;
+        for (const v of mine) poles.push(v);
+        for (let k = first + 1; k < poles.length / 5; k++) spans.push(k - 1, k);
+      }
       if (road.lamps) { for (const v of road.lamps) at.push(v); continue; }
       const lamps: number[] = (road.lamps = []);
       const t = ROAD_TYPES[s.type], { pts, width } = road;
@@ -158,11 +200,62 @@ export class Streetlights {
     for (const mesh of [this.poles, this.pools]) { mesh.frustumCulled = false; mesh.instanceMatrix.needsUpdate = true; }
     this.pools.renderOrder = 2; // after the ground shadows: light falls on shadow too
     this.group.add(this.poles, this.pools);
+    if (poles.length) this.string(poles, spans);
+  }
+
+  /** The utility poles and the wires between them (see WIRED). */
+  private string(poles: number[], spans: number[]): void {
+    const n = poles.length / 5, m = new THREE.Matrix4(), r = new THREE.Matrix4(), sc = new THREE.Matrix4();
+    this.utility = new THREE.InstancedMesh(this.utilityGeo, this.poleMat, n);
+    for (let k = 0; k < n; k++) {
+      const j = k * 5;
+      r.makeRotationY(Math.atan2(poles[j + 4], poles[j + 3]));
+      sc.makeScale(UTIL_H, UTIL_H, UTIL_H);
+      m.multiplyMatrices(r, sc).setPosition(poles[j], poles[j + 2], -poles[j + 1]);
+      this.utility.setMatrixAt(k, m);
+    }
+    const w = spans.length / 2 * WIRE_AT.length;
+    this.wires = new THREE.InstancedMesh(this.wireGeo, this.poleMat, Math.max(1, w));
+    this.wires.count = w;
+    let i = 0;
+    for (let k = 0; k < spans.length; k += 2) {
+      const a = spans[k] * 5, b = spans[k + 1] * 5;
+      for (const [off, y] of WIRE_AT) {
+        const ax = poles[a] + poles[a + 3] * off, ay = poles[a + 1] + poles[a + 4] * off, bx = poles[b] + poles[b + 3] * off, by = poles[b + 1] + poles[b + 4] * off;
+        const ah = poles[a + 2] + UTIL_H * y, bh = poles[b + 2] + UTIL_H * y, L = Math.hypot(bx - ax, by - ay, bh - ah);
+        // (along the span in three.js's frame: x east, y up, z south)
+        const d = new THREE.Vector3(bx - ax, bh - ah, -(by - ay)).normalize(), side = new THREE.Vector3(-d.z, 0, d.x).normalize(), up = new THREE.Vector3().crossVectors(side, d);
+        m.makeBasis(d.multiplyScalar(L), up, side).setPosition(ax, ah, -ay);
+        this.wires.setMatrixAt(i++, m);
+      }
+    }
+    for (const mesh of [this.utility, this.wires]) { mesh.frustumCulled = false; mesh.instanceMatrix.needsUpdate = true; }
+    this.group.add(this.utility, this.wires);
   }
 
   /** Per frame: pools only while it is dark; poles only near enough to see. */
   frame(zoom: number): void {
     if (this.pools) this.pools.visible = LOOK.uNight.value > 0.05;
     if (this.poles) this.poles.visible = zoom < 700;
+    if (this.utility) this.utility.visible = zoom < 700;
+    if (this.wires) this.wires.visible = zoom < WIRE_ZOOM;
   }
+}
+
+/** A road's utility poles: one every UTIL_SPACING m on its left, just off the paving (x, y, height, across x, across y each). */
+function utilityPoles(pts: Samples['pts'], hw: number): number[] {
+  const out: number[] = [];
+  let along = 0, next = UTIL_SPACING * 0.5;
+  for (let i = 1; i < pts.length; i++) {
+    const p = pts[i - 1], q = pts[i], L = Math.hypot(q.x - p.x, q.y - p.y);
+    while (next <= along + L) {
+      const f = (next - along) / Math.max(L, 1e-6), h = p.h + (q.h - p.h) * f;
+      // (the left of travel is (-ty, tx): opposite the lamps on a one-way road, and clear of the sidewalk's middle)
+      const lx = -p.ty, ly = p.tx;
+      if (h > -0.3) out.push(p.x + (q.x - p.x) * f + lx * (hw + 1.1), p.y + (q.y - p.y) * f + ly * (hw + 1.1), h, lx, ly);
+      next += UTIL_SPACING;
+    }
+    along += L;
+  }
+  return out;
 }
