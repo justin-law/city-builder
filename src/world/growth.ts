@@ -82,8 +82,10 @@ const FARM_WATER = 0.8;
 /** Households per warehouse or factory: the city's shops need stocking, and not everyone works in an office. */
 const INDUSTRY_PER: Partial<Record<BuildingKind, number>> = { warehouse: 260, factory: 420 };
 
-/** A zone in a few words: "commercial", "residential". */
-export const zoneWord = (z: ZoneId) => (z.startsWith('res-') ? 'residential' : z === 'com-tower' ? ZONES[z].name : ZONES[z].name.toLowerCase());
+/** A road type's name with its article, for the news: "an avenue", "a street". */
+const aRoad = (name: string) => `${/^[aeiou]/i.test(name) ? 'an' : 'a'} ${name.toLowerCase()}`;
+/** What a zone builds, in a word or two that reads after "more" or "to build": housing, shops, offices, industry. */
+export const zoneWord = (z: ZoneId) => (z.startsWith('res-') ? 'housing' : z === 'com-low' || z === 'com-med' ? 'shops' : z === 'com-high' ? 'downtown offices' : ZONES[z].name.toLowerCase());
 
 /**
  * The shared world (Growth.boom) is a sandbox: every zone is wanted all the time, and each pulse builds this
@@ -306,14 +308,14 @@ export class Growth {
         if (!this.lacks(kind, per, houses, have) || this.rnd() > (0.3 + 0.4 * this.demand.c) * m) continue;
         if (kind === 'megamart') { this.offerDeal(h, 'megamart'); continue; } // big boxes negotiate
         const b = this.placeCommercial(kind);
-        if (b) news.push(this.told(b, `${b.sign?.text ?? KINDS[kind].name} opened on ${ROAD_TYPES[w.net.segs.get(b.access?.seg ?? -1)?.type ?? 'avenue'].name.toLowerCase()} frontage.`));
+        if (b) news.push(this.told(b, `${b.sign?.text ?? KINDS[kind].name} opened on ${aRoad(ROAD_TYPES[w.net.segs.get(b.access?.seg ?? -1)?.type ?? 'avenue'].name)}.`));
       }
       // The CBD grows from the commercial meter too (as well as from the hunt for office space above): a tower
       // or a big office building on frontage zoned commercial: high, while the city wants more commerce.
       if (this.demand.c > 0.2 && this.rnd() < (0.15 + 0.35 * this.demand.c) * m) {
         const b = this.placeCommercial(this.rnd() < 0.6 ? 'tower' : 'office', downtown ?? undefined, downtown ? 1500 : 500, undefined, 'com-high')
           ?? this.placeCommercial('office', undefined, 500, undefined, 'com-high');
-        if (b) news.push(`${b.sign?.text ?? KINDS[b.kind].name} rose in the CBD: ${b.jobs} jobs.`);
+        if (b) news.push(`${b.sign?.text ?? KINDS[b.kind].name} rose downtown: ${b.jobs} jobs.`);
       }
     }
 
@@ -397,7 +399,7 @@ export class Growth {
       for (const kind of short) {
         const b = this.placeCommercial(kind);
         if (!b) continue;
-        news.push(this.told(b, `${b.sign?.text ?? KINDS[kind].name} opened on ${ROAD_TYPES[w.net.segs.get(b.access?.seg ?? -1)?.type ?? 'avenue'].name.toLowerCase()} frontage.`));
+        news.push(this.told(b, `${b.sign?.text ?? KINDS[kind].name} opened on ${aRoad(ROAD_TYPES[w.net.segs.get(b.access?.seg ?? -1)?.type ?? 'avenue'].name)}.`));
         if (++opened >= (this.boom ? BOOM.shops : 1)) break;
       }
     }
@@ -439,7 +441,7 @@ export class Growth {
     for (const [zone, kind] of Object.entries(TOWER_ZONES) as [ZoneId, BuildingKind][]) {
       if (!zoned.has(zone) || this.wants(zone) <= 0.05 || this.rnd() > odds) continue;
       const place = () => this.placeCommercial(kind, undefined, 500, undefined, zone);
-      const told = (b: Building) => news.push(this.told(b, `A ${Math.round(heightOf(b))} m ${kind === 'tower' ? `tower rose in the CBD: ${b.jobs} jobs` : `residential tower rose: ${b.households} households`}.`));
+      const told = (b: Building) => news.push(this.told(b, `A ${Math.round(heightOf(b))} m ${kind === 'tower' ? `tower rose downtown: ${b.jobs} jobs` : `residential tower rose: ${b.households} households`}.`));
       if (burst) this.burst([zone], place, told);
       else { const b = place(); if (b) told(b); }
     }
@@ -731,7 +733,7 @@ export class Growth {
     }
     if (!to) return null;
     const what = homes ? `${homes} household${homes === 1 ? '' : 's'}` : `${others} building${others === 1 ? '' : 's'}`;
-    const text = `Developers bought out ${what} on land rezoned ${zoneWord(to)}, to build what it is zoned for now.`;
+    const text = `Developers bought out ${what} on land rezoned for ${zoneWord(to)}, to build what it is zoned for now.`;
     if (at) this.newsAt.set(text, at);
     return text;
   }

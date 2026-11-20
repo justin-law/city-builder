@@ -24,20 +24,24 @@ export const isCommercial = (z: ZoneId | undefined | null): z is 'com-low' | 'co
 export const TOWER_ZONES: Partial<Record<ZoneId, BuildingKind>> = { 'res-tower': 'apartments', 'com-tower': 'tower' };
 export const isTowerZone = (z: ZoneId | undefined | null) => !!z && z in TOWER_ZONES;
 
-export const ZONES: Record<ZoneId, { name: string; short: string; color: string; blurb: string }> = {
-  'res-low': { name: 'Residential: low', short: 'R1', color: '#d6e98f', blurb: 'Houses, and developers lay new subdivisions off it.' },
-  'res-med': { name: 'Residential: medium', short: 'R2', color: '#6dbb5e', blurb: 'Rowhouses and townhomes.' },
-  'res-high': { name: 'Residential: high', short: 'R3', color: '#2f8a4a', blurb: 'Apartment blocks.' },
-  'res-tower': { name: 'Residential towers', short: 'R4', color: '#17603a', blurb: 'Residential skyscrapers and nothing else: slender towers of flats, the tallest homes there are.' },
-  'com-low': { name: 'Commercial: low', short: 'C1', color: '#9fd0f2', blurb: 'Corner shops and small retail, kept low: shop rows, storefronts, fast food and gas.' },
-  'com-med': { name: 'Commercial: medium', short: 'C2', color: '#5a9fd8', blurb: 'Shops and mid-rise offices: everything the old Commercial zone built (shop rows, strip malls, fast food and gas, big boxes by deal), and small offices.' },
-  'com-high': { name: 'Commercial: high (CBD)', short: 'C3', color: '#2a5fa8', blurb: `The central business district: towers up to ${TOWER_CAP} m and big offices only.` },
-  'com-tower': { name: 'CBD towers', short: 'C4', color: '#173a78', blurb: `Office skyscrapers and nothing else, from ${TOWER_CAP} m up, taller as the city grows.` },
-  office: { name: 'Office', short: 'O', color: '#eab54f', blurb: 'Office parks; towers once there is a downtown.' },
-  industrial: { name: 'Industrial', short: 'I', color: '#a58bc9', blurb: 'Warehouses and factories. Jobs, and trucks all day; nobody wants to live next door.' },
-  farm: { name: 'Farmland', short: 'F', color: '#c9a94a', blurb: 'Farms out past the edge of town, on any road. Crops need ' + (FARM_NEEDS_WATER ? 'water and ' : '') + 'clean soil: keep factories and landfills away.' },
+/** The headings zones are listed under in the menus: where people live, where they shop, and where they work. */
+export type ZoneGroup = 'Homes' | 'Shops' | 'Jobs';
+export const ZONE_GROUPS: ZoneGroup[] = ['Homes', 'Shops', 'Jobs'];
+
+export const ZONES: Record<ZoneId, { name: string; group: ZoneGroup; short: string; color: string; blurb: string }> = {
+  'res-low': { name: 'Houses', group: 'Homes', short: 'R1', color: '#d6e98f', blurb: 'Family houses with gardens. Builders lay out new side streets off the road.' },
+  'res-med': { name: 'Townhouses', group: 'Homes', short: 'R2', color: '#6dbb5e', blurb: 'Rows of townhouses and small walk-up flats.' },
+  'res-high': { name: 'Apartments', group: 'Homes', short: 'R3', color: '#2f8a4a', blurb: 'Apartment blocks: lots of homes on little land.' },
+  'res-tower': { name: 'Apartment towers', group: 'Homes', short: 'R4', color: '#17603a', blurb: 'Skyscrapers of flats and nothing else: the tallest homes there are.' },
+  'com-low': { name: 'Corner shops', group: 'Shops', short: 'C1', color: '#9fd0f2', blurb: 'Small shops, cafés, fast food and gas stations. Good next to homes.' },
+  'com-med': { name: 'Shops and malls', group: 'Shops', short: 'C2', color: '#5a9fd8', blurb: 'Rows of shops, strip malls, big stores and a few small offices.' },
+  office: { name: 'Offices', group: 'Jobs', short: 'O', color: '#eab54f', blurb: 'Office buildings and business parks. Lots of jobs, little noise.' },
+  'com-high': { name: 'Downtown', group: 'Jobs', short: 'C3', color: '#2a5fa8', blurb: `The city centre: office towers up to ${TOWER_CAP} m and big offices, with shops at street level.` },
+  'com-tower': { name: 'Office towers', group: 'Jobs', short: 'C4', color: '#173a78', blurb: `Office skyscrapers and nothing else, from ${TOWER_CAP} m up, taller as the city grows.` },
+  industrial: { name: 'Industry', group: 'Jobs', short: 'I', color: '#a58bc9', blurb: 'Warehouses and factories. Plenty of jobs, but trucks and noise: keep homes away.' },
+  farm: { name: 'Farms', group: 'Jobs', short: 'F', color: '#c9a94a', blurb: 'Farms out past the edge of town. Crops need ' + (FARM_NEEDS_WATER ? 'water and ' : '') + 'clean soil: keep factories and landfills away.' },
 };
-export const ZONE_ORDER: ZoneId[] = ['res-low', 'res-med', 'res-high', 'res-tower', 'com-low', 'com-med', 'com-high', 'com-tower', 'office', 'industrial', 'farm'];
+export const ZONE_ORDER: ZoneId[] = ['res-low', 'res-med', 'res-high', 'res-tower', 'com-low', 'com-med', 'office', 'com-high', 'com-tower', 'industrial', 'farm'];
 /** The zones on keys 1 to 9 (the tower zones have none, so the rest keep the keys they always had). */
 export const ZONE_KEYS: ZoneId[] = ZONE_ORDER.filter((z) => !isTowerZone(z));
 
@@ -84,24 +88,24 @@ export function setZone(s: RSeg, side: 1 | -1 | 0, zone: ZoneId | null): void {
 export function zoneNote(zone: ZoneId, road?: RSeg['type'], rules: ZoningRules = 'open'): string {
   const big = rules === 'open' || bigRoad(road);
   switch (zone) {
-    case 'com-low': return 'Zoned for corner shops. Small shops open as the city needs them.';
+    case 'com-low': return 'Zoned for corner shops. Small shops open when people nearby want somewhere to shop.';
     case 'com-med': return big
-      ? 'Zoned commercial. Shops and small offices open as the city needs them.'
-      : 'Zoned commercial. On a street only small shop rows open: strip malls, fast food and gas stations need an avenue or stroad.';
-    case 'com-high': return 'Zoned CBD. Towers and big offices rise when the city wants shops or jobs.';
-    case 'com-tower': return 'Zoned for CBD towers. Office skyscrapers rise here, and nothing else.';
-    case 'res-tower': return 'Zoned for residential towers. Skyscrapers of flats rise here, and nothing else.';
+      ? 'Zoned for shops and malls. They open when people want somewhere to shop.'
+      : 'Zoned for shops. On a street only small rows of shops open: malls, fast food and gas stations need an avenue or stroad.';
+    case 'com-high': return 'Zoned downtown. Office towers and big offices go up when the city wants shops or jobs.';
+    case 'com-tower': return 'Zoned for office towers. Office skyscrapers go up here, and nothing else.';
+    case 'res-tower': return 'Zoned for apartment towers. Skyscrapers of flats go up here, and nothing else.';
     case 'industrial': return big
-      ? 'Zoned industrial. Warehouses and factories come as the city grows.'
-      : 'Zoned industrial, but nothing will build on a street: warehouses and factories need an avenue or stroad.';
+      ? 'Zoned for industry. Warehouses and factories come as the city grows.'
+      : 'Zoned for industry, but nothing will be built on a street: warehouses and factories need an avenue or stroad.';
     case 'office': return big
-      ? 'Zoned office. Employers come when there are workers to hire.'
-      : 'Zoned office. Small offices open on a street; office parks need an avenue or stroad.';
-    case 'res-high': return 'Zoned for apartments. They go up when housing is short.';
+      ? 'Zoned for offices. Employers come when there are workers to hire.'
+      : 'Zoned for offices. Small offices open on a street; business parks need an avenue or stroad.';
+    case 'res-high': return 'Zoned for apartments. They go up when people need homes.';
     case 'farm': return FARM_NEEDS_WATER
       ? 'Zoned for farms. Farmers come once your water works cover the town\'s demand and the soil here is clean.'
       : 'Zoned for farms. Farmers come when the town wants more farms and the soil here is clean.';
-    default: return `Zoned ${ZONES[zone].name.toLowerCase()}. Homes go up as people move in.`;
+    default: return `Zoned for ${ZONES[zone].name.toLowerCase()}. Homes go up as people move in.`;
   }
 }
 

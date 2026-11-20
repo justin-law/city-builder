@@ -651,7 +651,7 @@ export class Tools {
       const zone = this.zoneType === 'none' ? null : this.zoneType;
       const note = zone ? zoneNote(zone, this.zonedRoad, this.world.zoningRules) : 'Zoning cleared.';
       this.ev.onMessage(zone && old
-        ? `${note} ${old} ${homes === old ? (old === 1 ? 'home' : 'homes') : old === 1 ? 'building' : 'buildings'} already stand${old === 1 ? 's' : ''} on it: developers buy them out as ${zoneWord(zone)} is wanted, or bulldoze them to start sooner.`
+        ? `${note} ${old} ${homes === old ? (old === 1 ? 'home' : 'homes') : old === 1 ? 'building' : 'buildings'} already stand${old === 1 ? 's' : ''} on it: developers buy them out when the city wants more ${zoneWord(zone)}, or bulldoze them to start sooner.`
         : note);
     } else if (this.zoneRefused) this.ev.onMessage(this.zoneRefused, true);
     this.zonePainted = 0;

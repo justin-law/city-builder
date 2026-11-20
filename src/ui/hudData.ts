@@ -66,10 +66,8 @@ export function unlockLabel(key: string): string {
   const [kind, id] = key.split(':') as [string, string | undefined];
   if (kind === 'road' && id) return `${ROAD_TYPES[id as RoadTypeId]?.name.toLowerCase() ?? id}s`;
   if (kind === 'zone' && id) {
-    if (id === 'com-high') return 'the CBD (high-density commercial) zoning';
-    if (id === 'com-tower') return 'CBD towers zoning';
-    const n = ZONES[id as ZoneId]?.name ?? id, m = /^(Residential|Commercial): (\w+)/.exec(n);
-    return m ? `${m[2]}-density ${m[1] === 'Residential' ? 'housing' : 'commercial zoning'}` : `${n.toLowerCase()} zoning`;
+    if (id === 'com-high') return 'downtown zoning';
+    return `${(ZONES[id as ZoneId]?.name ?? id).toLowerCase()} zoning`;
   }
   if (kind === 'ix' && id) return `${INTERCHANGES[id as InterchangeKind]?.name.toLowerCase() ?? id} interchanges`;
   if (kind === 'place' && id) return `${KINDS[id as BuildingKind]?.name.toLowerCase() ?? id}s`;

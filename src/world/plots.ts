@@ -415,7 +415,7 @@ export class Plots {
       : zone === 'res-low' || zone === 'com-low' || zone === 'com-med' || (zone === 'industrial' && bigRoad(road));
     if (ok) return null;
     return cls === 'inner'
-      ? 'The inner ring is zoned for medium density at most. Apartments and the CBD belong downtown.'
+      ? 'The inner ring is zoned for medium density at most. Apartments and office towers belong downtown.'
       : zone === 'industrial'
         ? 'In the suburbs, industry goes on avenues and stroads.'
         : 'This far out it is single-family homes and shops only.';

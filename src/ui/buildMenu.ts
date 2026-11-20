@@ -4,7 +4,7 @@ import type { SculptMode } from '../online/commands';
 import type { FoliageKind } from '../world/foliage';
 import { SCULPT_MODES, SHARED_CONNECT_COST, SHARED_LINE_COST, SHARED_PLACE, SHARED_PLACE_COST, SHARED_ROADS, SHARED_ROUNDABOUT_COST, SHARED_SUBDIVIDE_COST, SHARED_ZONES } from '../online/shared';
 import { KINDS, type BuildingKind } from '../world/buildings';
-import { ZONE_ORDER, ZONES, type ZoneId } from '../world/zoning';
+import { ZONE_ORDER, ZONES, type ZoneGroup, type ZoneId } from '../world/zoning';
 import { BUILD_SECTIONS } from './hudData';
 import { buildingThumbs } from './thumbs';
 import { makesText, UTILITY_SERVICES, utilityModels } from './utilityMenu';
@@ -48,6 +48,8 @@ export interface BuildItem {
   noDraft?: true;
   /** Its own picture (svg paths, 20 x 20), in place of its category's. */
   icon?: string;
+  /** The heading it is listed under (zones: Homes, Shops, Jobs); 'Undo' draws a plain divider. */
+  group?: ZoneGroup | 'Undo';
 }
 
 /** 'city': the three a whole city is built with (roads, zones, terrain); 'detail': the rest, for building it up by hand. */
@@ -107,9 +109,9 @@ const roads = (): BuildItem[] => [
 ];
 
 const zones = (): BuildItem[] => [
-  ...ZONE_ORDER.map((z) => ({ id: `zone:${z}`, label: ZONES[z].name.replace(/^(\w+): (\w)/, (_, a: string, b: string) => `${a}, ${b}`), sub: ZONES[z].blurb, zone: z, cost: '1', allowed: SHARED_ZONES.includes(z),
+  ...ZONE_ORDER.map((z) => ({ id: `zone:${z}`, label: ZONES[z].name, group: ZONES[z].group, sub: ZONES[z].blurb, zone: z, cost: '1', allowed: SHARED_ZONES.includes(z),
     hint: 'Paint along a street, either side, and the city builds there.' })),
-  { id: 'zone:none', label: 'Unzone', sub: 'Clear zoning you painted (or, signed in, a guest painted). What is built stays.', zone: 'none' as const, cost: 'free', allowed: true, hint: 'Paint along a street to clear zoning you painted (or, signed in, a guest painted).' },
+  { id: 'zone:none', label: 'Clear zoning', group: 'Undo' as const, sub: 'Take away zoning you painted (or, signed in, a guest painted). What is built stays.', zone: 'none' as const, cost: 'free', allowed: true, hint: 'Paint along a street to clear zoning you painted (or, signed in, a guest painted).' },
 ];
 
 const TRANSIT: { tool: ToolId; label: string; sub: string; hint: string }[] = [
@@ -199,10 +201,12 @@ export function itemList(c: BuildCategory, active: string | null): string {
   const rows = [...c.items].sort((a, b) => Number(b.allowed) - Number(a.allowed));
   // (buildings carry no price tag: only roads, zones and transit show what they take)
   const tag = (i: BuildItem) => i.allowed && i.cost && !i.kind && i.id !== 'subdivide';
-  return `<div class="sw-items">${rows.map((i) => i.cat
+  // a heading wherever the group changes (zones: Homes, Shops, Jobs; 'Undo' is a bare divider)
+  const head = (i: BuildItem, k: number) => (i.group && i.group !== rows[k - 1]?.group ? `<h5 class="sw-group${i.group === 'Undo' ? ' sw-group-rule' : ''}">${i.group === 'Undo' ? '' : esc(i.group)}</h5>` : '');
+  return `<div class="sw-items">${rows.map((i, k) => head(i, k) + (i.cat
     ? `<button type="button" data-cat="${i.cat}" class="sw-sub${i.allowed ? '' : ' soon'}">${pic(i)}<span class="sw-itext"><b>${esc(i.label)}</b><small>${esc(i.sub)}</small></span><svg viewBox="0 0 24 24" class="line sw-go"><path d="M9 6l6 6-6 6"/></svg></button>`
     : `<button type="button" data-t="${i.id}" class="${i.allowed ? '' : 'soon'}${i.id === active ? ' on' : ''}"${i.noDraft ? ' data-nodraft' : ''}${i.kind ? ` data-pic="${picKey(i)}"` : ''}${i.allowed ? '' : ' aria-disabled="true"'}>
-    ${pic(i)}<span class="sw-itext"><b>${esc(i.label)}</b><small>${i.allowed ? esc(i.sub) : 'Not in the shared world yet'}</small></span>${tag(i) ? `<span class="sw-cost">${i.cost === 'free' ? 'Free' : `<svg viewBox="0 0 24 24"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg>${esc(i.cost)}`}</span>` : ''}</button>`).join('')}</div>`;
+    ${pic(i)}<span class="sw-itext"><b>${esc(i.label)}</b><small>${i.allowed ? esc(i.sub) : 'Not in the shared world yet'}</small></span>${tag(i) ? `<span class="sw-cost">${i.cost === 'free' ? 'Free' : `<svg viewBox="0 0 24 24"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg>${esc(i.cost)}`}</span>` : ''}</button>`)).join('')}</div>`;
 }
 
 /** Draw the buildings' pictures into a list (once each: they are kept). */

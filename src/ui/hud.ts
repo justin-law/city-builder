@@ -509,9 +509,20 @@ export class Hud {
     const jCost: Record<string, string> = { roundabout: `$${fmt(roundaboutCost(1))}`, bigRoundabout: `$${fmt(roundaboutCost(2))}` };
     for (const [id, t] of Object.entries(JUNCTION_TOOLS)) tile('junctionTools', 'tool', id, `<b>${t.label}</b><small>${jCost[id]}</small>`, t.title);
     // Zoning: paint road frontage; the city decides what gets built there.
-    const ZONE_TILE: Partial<Record<ZoneId, string>> = { 'com-low': 'Corner shops', 'com-med': 'Shops &amp; offices', 'com-high': 'CBD', 'res-tower': 'Residential towers', 'com-tower': 'CBD towers' };
-    for (const z of ZONE_ORDER) tile('zoneTools', 'zone', z, `<i class="sw" style="background:${ZONES[z].color}"></i><b>${ZONE_TILE[z] ?? (/^Residential: /.test(ZONES[z].name) ? `${ZONES[z].name.slice(13, 14).toUpperCase()}${ZONES[z].name.slice(14)} density` : ZONES[z].name)}</b>`, `${ZONES[z].name}. ${ZONES[z].blurb} Click or drag along a road; near the middle zones both sides.${ZONE_KEYS.includes(z) ? ` (${ZONE_KEYS.indexOf(z) + 1})` : ''}`);
-    tile('zoneTools', 'zone', 'none', '<i class="sw" style="background:#fff"></i><b>Unzone</b>', 'Clear zoning (existing buildings stay)');
+    // Listed under Homes, Shops and Jobs, each with a small label in front.
+    let group = '';
+    for (const z of ZONE_ORDER) {
+      if (ZONES[z].group !== group) {
+        group = ZONES[z].group;
+        const g = document.createElement('span');
+        g.className = 'tgroup';
+        g.textContent = group;
+        $('zoneTools').appendChild(g);
+      }
+      tile('zoneTools', 'zone', z, `<i class="sw" style="background:${ZONES[z].color}"></i><b>${ZONES[z].name}</b>`, `${ZONES[z].blurb} Click or drag along a road; near the middle zones both sides.${ZONE_KEYS.includes(z) ? ` (key ${ZONE_KEYS.indexOf(z) + 1})` : ''}`);
+    }
+    tile('zoneTools', 'zone', 'none', '<i class="sw" style="background:#fff"></i><b>Clear zoning</b>', 'Take the zoning off a road. Buildings already there stay.');
+    $('zoneTools').lastElementChild!.classList.add('tclear');
     // The Build menu, laid out like a furniture catalogue: a row of sections, and in each a shelf of framed pictures.
     // Services come first (they are the ones only a mayor builds); the rest the city also builds by itself on zoned land.
     const cats = $('placeCats');
@@ -527,7 +538,7 @@ export class Hud {
         const size = !info ? 'houses on a road' : sizeCaption(kind as BuildingKind, 'medium', this.tools.style);
         const perk = info ? PERKS[kind as BuildingKind] : undefined;
         const good = perk ? ` Homes within ${metres(perk.within * FULL_SHARE)}: +${perk.points} desirability, fading to nothing at ${metres(perk.within)}${perk.beside ? ` (but ${perk.beside.points} within ${perk.beside.within} m)` : ''}.` : '';
-        const title = !info ? 'Click a road to line both sides with houses (and zone it low-density residential)'
+        const title = !info ? 'Click a road to line both sides with houses (and zone it for houses)'
           : isUtility(kind as BuildingKind) ? `$${fmt(info.cost)} to build, $${fmt(RATES.utility[kind as BuildingKind] ?? 0)} a game day to run. Supplies ${supplies(kind as BuildingKind)}, wherever it stands: homes don't need to be near it. ${UTILITY_NOTE[kind as BuildingKind] ?? ''}`
           : isTerminal(kind as BuildingKind) ? `$${fmt(info.cost)} to build; ${info.jobs} jobs. ${UTILITY_NOTE[kind as BuildingKind] ?? ''}`
           : `${size}.${good}${UTILITY_NOTE[kind as BuildingKind] ? ` ${UTILITY_NOTE[kind as BuildingKind]}` : ''}${isParking(kind as BuildingKind) ? ` Buildings within ${PARKING_REACH} m use it when their own spaces are full: tarmac is laid across to them.` : ''} Free in a sandbox; online, $${fmt(placeCost(kind as BuildingKind))}${perk ? '' : ' to bring it in ahead of demand'}.`;

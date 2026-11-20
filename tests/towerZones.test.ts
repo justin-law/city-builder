@@ -67,7 +67,7 @@ describe('tower zones', () => {
     }
     expect(ZONE_ORDER.indexOf('res-tower')).toBe(ZONE_ORDER.indexOf('res-high') + 1);
     expect(ZONE_ORDER.indexOf('com-tower')).toBe(ZONE_ORDER.indexOf('com-high') + 1);
-    expect(ZONE_KEYS).toEqual(['res-low', 'res-med', 'res-high', 'com-low', 'com-med', 'com-high', 'office', 'industrial', 'farm']);
+    expect(ZONE_KEYS).toEqual(['res-low', 'res-med', 'res-high', 'com-low', 'com-med', 'office', 'com-high', 'industrial', 'farm']);
   });
 
   it('each builds its own skyscraper and nothing else, and no other zone builds one', () => {
@@ -162,7 +162,7 @@ describe('tower zones', () => {
     expect(run({ t: 'road', c: straight({ x: -3750, y: 0 }, { x: -3750, y: 300 }), type: 'street', level: 0, bridge: 'auto' }).ok).toBe(true);
     const r = run({ t: 'zone', p: { x: -3735, y: 150 }, zone: 'com-tower' });
     expect(r, r.text).toMatchObject({ ok: true });
-    expect(r.text).toMatch(/CBD towers/);
+    expect(r.text).toMatch(/office towers/);
     const seg = [...w.net.segs.values()].find((s) => zoneOf(s, 1) === 'com-tower' || zoneOf(s, -1) === 'com-tower')!;
     w.growth.demand = { r: 1, c: 1, o: 1, i: 1 };
     expect(w.growth.frontageReport(seg).find((f) => f.zone === 'com-tower')!.note).toMatch(/tower/);

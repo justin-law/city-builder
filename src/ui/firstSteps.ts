@@ -67,7 +67,7 @@ export const SOLO_TOUR: TourStep[] = [
     touch: 'Open <b>Roads</b> and pick <b>Street</b>. Put a finger on the map, drag, and lift it. <b>Cancel</b> puts the tool down.',
     spots: [`${tray('roads')} [data-road="street"]`, '#dock [data-cat="roads"]'] },
   { title: 'Zone beside it',
-    text: 'You don\'t place every house: zone the land along a road and people build there. Open <b>Zones</b>, pick <b>Low density</b>, and drag along your street.',
+    text: 'You don\'t place every house: zone the land along a road and people build there. Open <b>Zones</b>, pick <b>Houses</b>, and drag along your street.',
     spots: [`${tray('zones')} [data-zone="res-low"]`, '#dock [data-cat="zones"]'] },
   { title: 'Place a building',
     text: 'Parks, schools, power and the rest you place yourself: open <b>Build</b>, pick one, and click beside a street. <b>Bulldoze</b> takes things away again.',

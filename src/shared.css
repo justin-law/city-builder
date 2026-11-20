@@ -154,7 +154,11 @@ body.globe-open #sw .sw-side { z-index: 104; }
 #sw .sw-dot { display: flex; align-items: center; justify-content: center; width: 48px; height: 48px; border-radius: 50%; color: #fff; }
 #sw .sw-dot svg { width: 24px; height: 24px; }
 #sw .sw-items button, #sw .sw-row { display: flex; align-items: center; gap: 12px; width: 100%; box-sizing: border-box; min-height: 64px; padding: 8px 16px; border: 0; border-top: 1px solid var(--sw-edge); border-radius: 0; background: none; box-shadow: none; text-align: left; }
-#sw .sw-items button:first-child { border-top: 0; }
+#sw .sw-items button:first-child, #sw .sw-items .sw-group + button { border-top: 0; }
+/* Zones are listed under Homes, Shops and Jobs; Clear zoning sits after a plain rule. */
+#sw .sw-items h5.sw-group { margin: 0; padding: 14px 16px 4px; border-top: 1px solid var(--sw-edge); font-size: 12px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--sw-muted); }
+#sw .sw-items h5.sw-group:first-child { border-top: 0; padding-top: 6px; }
+#sw .sw-items h5.sw-group-rule { padding: 0; margin-top: 8px; }
 #sw .sw-items button:hover, #sw .sw-row:hover { background: #f1f4f8; }
 #sw .sw-items button.on { background: #e8f0fe; }
 #sw .sw-items button.soon { cursor: default; }

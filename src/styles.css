@@ -185,6 +185,10 @@ body.build-far #dock button[data-cat]:not([data-cat='inspect']), body.build-far 
 .tiles button.pick::after { content: 'easy'; position: absolute; top: -6px; right: -4px; padding: 0 5px; border-radius: 6px; background: var(--accent, #2f9e5a); color: #fff; font-size: 9.5px; font-weight: 800; line-height: 14px; }
 .tiles button .lock { font-style: normal; font-size: 10px; font-weight: 800; color: var(--muted); text-transform: uppercase; letter-spacing: 0.05em; }
 .tiles .sw { margin: 0 0 1px; }
+/* The zone tray's Homes, Shops and Jobs labels, each in front of its tiles. */
+.tiles .tgroup { align-self: center; flex: none; margin-left: 8px; font-size: 10.5px; font-weight: 800; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); writing-mode: vertical-rl; transform: rotate(180deg); }
+.tiles .tgroup:first-child { margin-left: 0; }
+.tiles .tclear { margin-left: 8px; }
 /* The strip along the bottom of a building's tile: it opens the sizes it comes in (ui/sizeMenu.ts). */
 #placeTools button.sized { padding-bottom: 0; }
 .size-strip { position: relative; align-self: stretch; display: flex; align-items: center; justify-content: center; height: 15px; margin: 2px -4px 0; padding: 0 14px 0 4px; font-size: 9.5px; font-weight: 700; line-height: 1; cursor: pointer; }
