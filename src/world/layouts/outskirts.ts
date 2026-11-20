@@ -1,5 +1,6 @@
 import type { Building, BuildingKind } from '../buildings';
-import { dock, HOUSE_COLORS, localSpace, parkCars, pick, ROOF_COLORS, stallRows, turbine, underground } from '../layoutParts';
+import { dock, HOUSE_COLORS, localSpace, parkCars, pick, REAL_ROOFS, ROOF_COLORS, stallRows, turbine, underground } from '../layoutParts';
+import { keepsGlobal } from '../regions';
 import { sizeOf, type SizeId } from '../sizes';
 
 // ---- utilities beyond the first three, schools beyond the high school, and farms (see living.ts)
@@ -733,7 +734,7 @@ export function farmLayout(b: Building, rnd: () => number): void {
   const crops = pick([['#7fae3a', '#6e9c30'], ['#d9b84a', '#c9a63a'], ['#5f8f3a', '#8fb84a'], ['#b8955a', '#a0804a']], rnd);
   const strips = Math.max(8, Math.round((b.w - 46) / 14)), sw = (b.w - 46) / strips; // (a bigger farm has more strips, not wider ones)
   for (let k = 0; k < strips; k++) b.blocks.push({ u: -b.w / 2 + 44 + sw * (k + 0.5), v: b.d / 2 + 2, w: sw - 0.6, d: b.d - 10, h: 0.25, color: crops[k % 2], plain: true });
-  b.blocks.push({ u: -b.w / 2 + 14, v: 18, w: 12, d: 10, h: 6, color: pick(HOUSE_COLORS, rnd), roof: 'gable', rise: 2.6, roofColor: pick(ROOF_COLORS, rnd) });
+  b.blocks.push({ u: -b.w / 2 + 14, v: 18, w: 12, d: 10, h: 6, color: pick(HOUSE_COLORS, rnd), roof: 'gable', rise: 2.6, roofColor: pick(keepsGlobal() ? ROOF_COLORS : REAL_ROOFS, rnd) });
   b.blocks.push({ u: -b.w / 2 + 16, v: 52, w: 16, d: 24, h: 8, color: '#b23a2c', roof: 'gable', rise: 4, roofColor: '#5b5d63' });
   b.blocks.push({ u: -b.w / 2 + 31, v: 44, w: 5, d: 5, h: 16, color: '#c8ccd2', plain: true });
   b.blocks.push({ u: -b.w / 2 + 31, v: 44, w: 5.2, d: 5.2, h: 1.5, y0: 16, color: '#9aa0a6', plain: true });

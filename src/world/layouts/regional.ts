@@ -1,6 +1,6 @@
 import type { Block, Building } from '../buildings';
 import { COPING, FENCE, FRONT_DOORS, GARAGE_DOOR, localSpace, POOL, underground } from '../layoutParts';
-import { worldRegion } from '../regions';
+import { houseLots, worldRegion } from '../regions';
 
 // ---- the pilot regions' buildings (world/regions.ts STYLES): Nordic and the Mediterranean
 
@@ -16,6 +16,20 @@ export const MED_SHUTTERS = ['#3f6b4a', '#2f5d7c', '#6b4a32', '#7d8a8f', '#4f7a6
 const WHITEWASH = '#f6f4ee', AEGEAN = '#2a6db5';
 
 const pick = <T,>(rnd: () => number, a: readonly T[]) => a[(rnd() * a.length) | 0];
+
+/**
+ * Is this house on an attached-housing lot (regions.ts HOUSE_LOTS): one packed wall to wall with its neighbours, so it fills its width
+ * and its yard is paved or bare, not lawn.
+ */
+const attached = (b: Building): boolean => { const lots = houseLots(); return !!lots && b.w <= lots.maxW + 0.5; };
+/** Paving behind a house from `back` to the lot's back, in `color` (concrete, gravel, or the earth): no lawn. */
+function yardPaved(b: Building, back: number, color: string): void {
+  if (b.d - back > 0.6) b.paved.push({ u: 0, v: (back + b.d) / 2, w: b.w - 0.2, d: b.d - back - 0.1, color, noApron: true });
+}
+/** The ground of a yard where houses fill their plots: concrete, or gravel. */
+const YARD_CONCRETE = '#b9b5ac', YARD_GRAVEL = '#a8a49b';
+/** Bare earth: red laterite in most of Sub-Saharan Africa, sand and dust in the Middle East (the real-places check: no lawns there). */
+export const RED_EARTH = '#a8653f', SAND_EARTH = '#cdb48a';
 
 /** A fenced back garden, as the suburban house has (a wood fence round three sides, behind the house). */
 function backGarden(b: Building, back: number, color = FENCE): void {
@@ -506,7 +520,7 @@ export function japanHouse(b: Building, rnd: () => number): void {
   const form = rnd() < 0.55 ? 0 : rnd() < 0.5 ? 1 : 2; // (siding under tiles; a modern box; an old house of dark boards)
   if (form === 1) { boxHouse(b, rnd); return; }
   const old = form === 2, wall = old ? pick(rnd, ['#4a3a30', '#5a4636', '#3f342c']) : pick(rnd, JAPAN_WALLS), roof = old ? pick(rnd, ['#3a3f45', '#4a5361']) : pick(rnd, JAPAN_ROOFS), side = rnd() < 0.5 ? -1 : 1;
-  const w = Math.min(old ? 9.5 : 8.5, b.w - 4.5), d = 9 + rnd(), setback = 2.5, hu = -side * 1.2;
+  const tight = attached(b), setback = tight ? 5.6 : 2.5, w = tight ? b.w - 1 : Math.min(old ? 9.5 : 8.5, b.w - 4.5), d = tight ? Math.min(10, b.d - setback - 2) : 9 + rnd(), hu = tight ? 0 : -side * 1.2;
   b.blocks.push({ u: 0, v: 0, w: 0, d: 0, h: 0.01, color: roof });
   b.blocks.push({ u: hu, v: setback + d / 2, w, d, h: old ? 5.4 : 5.8, color: wall, roof: 'hip', rise: old ? 2.6 : 1.7, roofColor: roof, tiles: true });
   if (old) { // (a clipped hedge to the street in place of the block wall's front, a garden pine)
@@ -517,6 +531,7 @@ export function japanHouse(b: Building, rnd: () => number): void {
   b.paved.push({ u: du, v: 3, w: 2.8, d: 6, color: '#a8a49b' });
   b.spaces.push(localSpace(b, du, 3, 1));
   for (const s of [-1, 1]) b.blocks.push({ u: s * (b.w / 2 - 0.12), v: (setback + b.d) / 2, w: 0.15, d: b.d - setback - 0.5, h: 1.2, color: '#a9a7a2', plain: true }); // block walls
+  if (tight) { b.paved.push({ u: 0, v: setback / 2, w: b.w - 0.4, d: setback, color: YARD_GRAVEL }); yardPaved(b, setback + d, YARD_GRAVEL); b.trees ??= []; return; }
   b.trees ??= [{ u: side * (b.w / 2 - 2), v: Math.min(b.d - 2.5, setback + d + 2.5), s: 0.7 }];
 }
 
@@ -526,7 +541,7 @@ export function japanHouse(b: Building, rnd: () => number): void {
  */
 function boxHouse(b: Building, rnd: () => number): void {
   const wall = pick(rnd, ['#f2f1ee', '#d9d9d6', '#3a3c40', '#c9c4ba', '#e6e1d6']), side = rnd() < 0.5 ? -1 : 1;
-  const w = Math.min(8, b.w - 4.5), d = 9.5, setback = 2.5, hu = -side * 1.2;
+  const tight = attached(b), setback = tight ? 5.6 : 2.5, w = tight ? b.w - 1 : Math.min(8, b.w - 4.5), d = tight ? Math.min(9.5, b.d - setback - 2) : 9.5, hu = tight ? 0 : -side * 1.2;
   b.blocks.push({ u: hu, v: setback + d / 2, w, d, h: 6.2, color: wall, roof: 'flat', glass: '#3f4a55' });
   b.blocks.push({ u: hu + side * w * 0.25, v: setback - 0.5, w: 1.6, d: 1, h: 0.12, y0: 2.4, color: '#2b2d30', plain: true }); // the door's canopy
   const du = side * (b.w / 2 - 1.6);
@@ -534,6 +549,7 @@ function boxHouse(b: Building, rnd: () => number): void {
   b.paved.push({ u: du, v: 3, w: 2.8, d: 6, color: '#a8a49b' });
   b.spaces.push(localSpace(b, du, 3, 1));
   for (const s of [-1, 1]) b.blocks.push({ u: s * (b.w / 2 - 0.12), v: (setback + b.d) / 2, w: 0.15, d: b.d - setback - 0.5, h: 1.2, color: '#a9a7a2', plain: true }); // block walls
+  if (tight) { b.paved.push({ u: 0, v: setback / 2, w: b.w - 0.4, d: setback, color: YARD_GRAVEL }); yardPaved(b, setback + d, YARD_GRAVEL); return; }
   b.trees = [{ u: side * (b.w / 2 - 2), v: Math.min(b.d - 2.5, setback + d + 2.5), s: 0.6 }];
 }
 
@@ -675,7 +691,7 @@ function roofClutter(b: Building, rnd: () => number, tanks: number, tankColor: s
  * car beside it under the same flat roof; a water tank on the roof, and often a storey still going up in bare block with its rebar out.
  */
 export function latinHouse(b: Building, rnd: () => number): void {
-  const wall = pick(rnd, LATAM_PAINT), side = rnd() < 0.5 ? -1 : 1, two = rnd() < 0.25, h = two ? 6.2 : 3.2, d = 11 + rnd() * 3, gw = 3.2;
+  const wall = pick(rnd, LATAM_PAINT), side = rnd() < 0.5 ? -1 : 1, two = rnd() < 0.25, h = two ? 6.2 : 3.2, d = attached(b) ? Math.max(11, b.d - 4 - rnd() * 3) : 11 + rnd() * 3, gw = 3.2;
   const w = b.w - gw - 0.4, hu = -side * (gw / 2), gu = side * (b.w / 2 - gw / 2 - 0.2);
   b.blocks.push({ u: hu, v: d / 2 + 0.3, w, d, h, color: wall, roof: 'flat' });
   b.blocks.push({ u: gu, v: 0.4, w: gw - 0.2, d: 0.12, h: 2.2, color: '#3d4148', plain: true }); // the car's gate
@@ -683,6 +699,8 @@ export function latinHouse(b: Building, rnd: () => number): void {
   b.spaces.push(localSpace(b, gu, 3.3, 1));
   if (rnd() < 0.45) b.blocks.push({ u: hu - side * w * 0.15, v: d * 0.55, w: w * 0.6, d: d * 0.6, h: 2.8, y0: h, color: rnd() < 0.5 ? BARE_BLOCK : HOLLOW_BRICK, roof: 'flat' }); // the storey going up
   roofClutter(b, rnd, 0.85, '#2b2d30', 0.25, 1);
+  // (packed wall to wall, a paved patio behind: one wall across its back, the neighbours' houses down its sides)
+  if (attached(b)) { if (b.d - d > 3) b.blocks.push({ u: 0, v: b.d - 0.3, w: b.w - 0.3, d: 0.15, h: 2, color: wall, plain: true }); yardPaved(b, d + 0.3, YARD_CONCRETE); return; }
   backGarden(b, d + 0.3, wall);
   if (b.d - d > 8 && rnd() < 0.3) b.trees = [{ u: side * (b.w / 2 - 3), v: b.d - 3.5, s: 0.9, palm: true }];
 }
@@ -701,6 +719,7 @@ export function courtyardHouse(b: Building, rnd: () => number): void {
   b.blocks.push({ u: -side * (b.w / 2 - 3), v: (D - 9) / 2 + 0.6, w: 5.2, d: D - 10, h: 3.4, color: wall, roof: 'flat', plain: true }); // and down one side (its windows to the court)
   b.paved.push({ u: side * 2.2, v: (D - 9) / 2 + 0.6, w: b.w - 6.4, d: D - 10.4, color: '#d9c9a8', noApron: true });
   roofClutter(b, rnd, 0.7, rnd() < 0.5 ? '#f2f0ea' : '#2b2d30', 0.15, 1);
+  if (attached(b)) yardPaved(b, D + 0.2, SAND_EARTH);
   if (rnd() < 0.6) b.trees = [{ u: side * 2.4, v: (D - 9) / 2 + 0.6, s: 0.85, palm: true }];
 }
 
@@ -730,15 +749,16 @@ function balcony(b: Building, u: number, v: number, w: number, y: number, color:
  * each upper floor, a flat roof with its stair's little cabin, a black water tank, and often the rebar of the next storey.
  */
 export function southAsiaHouse(b: Building, rnd: () => number): void {
-  const wall = pick(rnd, SOUTH_ASIA_PAINT), floors = rnd() < 0.75 ? 2 : 3, h = floors * 3.1, setback = 2.5, d = 10 + rnd() * 3, w = Math.min(10.5, b.w - 3);
+  const tight = attached(b), wall = pick(rnd, SOUTH_ASIA_PAINT), floors = rnd() < 0.75 ? 2 : 3, h = floors * 3.1, setback = tight ? 3 : 2.5, d = Math.min(10 + rnd() * 3, b.d - setback - 1), w = tight ? b.w - 0.1 : Math.min(10.5, b.w - 3);
   b.blocks.push({ u: 0, v: setback + d / 2, w, d, h, color: wall, roof: 'flat' });
   for (let f = 1; f < floors; f++) balcony(b, -w * 0.15, setback, w * 0.5, f * 3.1, wall);
   b.blocks.push({ u: w / 2 - 2, v: setback + d - 2.2, w: 3, d: 3.6, h: 2.4, y0: h, color: wall, plain: true }); // the stair's cabin
   roofClutter(b, rnd, 0.9, '#2b2d30', 0.3, 1);
   const gate = rnd() < 0.5 ? -1 : 1;
   b.blocks.push({ u: -gate * 1.8, v: 0.25, w: b.w - 4, d: 0.25, h: 1.2, color: wall, plain: true }); // the front wall, a gate beside it
-  b.paved.push({ u: gate * (b.w / 2 - 1.8), v: setback / 2, w: 3, d: setback, color: '#a8a49b' });
+  if (!tight) b.paved.push({ u: gate * (b.w / 2 - 1.8), v: setback / 2, w: 3, d: setback, color: '#a8a49b' }); // (where houses fill their plots, the front is all paved: yardPaved)
   b.spaces.push(localSpace(b, gate * (b.w / 2 - 1.8), setback / 2 + 0.3, 1));
+  if (tight) yardPaved(b, 0.3, YARD_CONCRETE);
 }
 
 /**
@@ -746,7 +766,7 @@ export function southAsiaHouse(b: Building, rnd: () => number): void {
  * pavilion of red or grey tiles now and then, a walled yard to the street.
  */
 export function chinaHouse(b: Building, rnd: () => number): void {
-  const wall = pick(rnd, CHINA_TILE), floors = rnd() < 0.45 ? 3 : 2, h = floors * 3.2, setback = 4, d = 10 + rnd() * 2, w = Math.min(10.5, b.w - 3);
+  const tight = attached(b), wall = pick(rnd, CHINA_TILE), floors = rnd() < 0.45 ? 3 : 2, h = floors * 3.2, setback = tight ? 3.5 : 4, d = Math.min(10 + rnd() * 2, b.d - setback - 1), w = tight ? b.w - 0.1 : Math.min(10.5, b.w - 3);
   b.blocks.push({ u: 0, v: setback + d / 2, w, d, h, color: wall, roof: 'flat', glass: CHINA_GLASS });
   for (let f = 1; f < floors; f++) balcony(b, 0, setback, w * 0.6, f * 3.2, '#e9e6de');
   if (rnd() < 0.4) b.blocks.push({ u: 0, v: setback + d / 2, w: w * 0.5, d: d * 0.5, h: 0.4, y0: h, color: wall, roof: 'hip', rise: 1.6, roofColor: rnd() < 0.5 ? '#a8442f' : '#4f5258', tiles: true, plain: true });
@@ -754,6 +774,7 @@ export function chinaHouse(b: Building, rnd: () => number): void {
   b.blocks.push({ u: 0, v: 0.25, w: b.w - 0.4, d: 0.3, h: 1.8, color: '#d9d6cf', plain: true }); // the wall to the street
   b.blocks.push({ u: b.w / 4, v: 0.1, w: 2.4, d: 0.12, h: 2.2, color: '#8c2f2a', plain: true }); // its red gate
   b.paved.push({ u: 0, v: setback / 2 + 0.3, w: b.w - 1, d: setback - 0.4, color: '#b9b5ac', noApron: true });
+  if (tight) yardPaved(b, setback + d, YARD_CONCRETE);
 }
 
 /**
@@ -793,6 +814,26 @@ export function stiltHouse(b: Building, rnd: () => number): void {
   b.paved.push({ u, v: setback / 2, w: 3, d: setback, color: '#b9b2a2' });
   backGarden(b, setback + d, '#8a6a4a');
   b.trees = [{ u: -u * 3, v: 2.5, s: 1, palm: true }];
+}
+
+/** Link houses' render and their roofs: clay tiles in red-brown, and grey and blue-grey concrete tiles. */
+const LINK_WALLS = ['#f2ece0', '#efe3c8', '#e9e6de', '#f2d9c0', '#e4e8e0', '#f4e9b8'];
+const LINK_ROOFS = ['#a8442f', '#8c3a2a', '#b5513a', '#5d6168', '#4a5a6e', '#6b4a3e'];
+
+/**
+ * A link house, the suburb of Malaysia, Thailand and Indonesia: two storeys of pale render the lot's full width, in a row with its
+ * neighbours under one long roof of tiles (its ridge along the street, so the row's roofs run on as one), a car porch under a flat slab
+ * in front, a grille fence and gate to the street, a paved yard at the back.
+ */
+export function linkHouse(b: Building, rnd: () => number): void {
+  const wall = pick(rnd, LINK_WALLS), roof = pick(rnd, LINK_ROOFS), setback = 5.5, w = b.w - 0.1, d = Math.max(8, Math.min(12 + rnd() * 2, b.d - setback - 2));
+  b.blocks.push({ u: 0, v: 0, w: 0, d: 0, h: 0.01, color: roof });
+  b.blocks.push({ u: 0, v: setback + d / 2, w, d, h: 6.4, color: wall, roof: 'gable', rise: 2.2, roofColor: roof, tiles: true });
+  b.blocks.push({ u: 0, v: setback / 2 + 0.2, w: w - 0.2, d: setback - 0.6, h: 0.22, y0: 2.8, color: '#e2ded5', plain: true }); // the car porch's slab
+  b.blocks.push({ u: 0, v: 0.25, w: b.w - 0.3, d: 0.15, h: 1.5, color: '#4a4d52', plain: true, detail: true }); // the grille fence and gate
+  b.paved.push({ u: 0, v: setback / 2, w: b.w - 0.4, d: setback, color: YARD_CONCRETE });
+  b.spaces.push(localSpace(b, 0, setback / 2, 1));
+  yardPaved(b, setback + d, YARD_CONCRETE);
 }
 
 /**
@@ -838,7 +879,7 @@ export function redBungalow(b: Building, rnd: () => number): void {
  */
 export function africaHouse(b: Building, rnd: () => number): void {
   const colonial = rnd() < 0.3, wall = colonial ? '#f2efe8' : pick(rnd, AFRICA_WALLS), roof = pick(rnd, colonial ? ['#a8442f', '#3f6b4a'] : AFRICA_IRON);
-  const w = Math.min(11, b.w - 4), d = 9 + rnd() * 2, setback = colonial ? 7 : 5, u = (rnd() < 0.5 ? -1 : 1) * 1.2;
+  const tight = attached(b), w = tight ? b.w - 2.6 : Math.min(11, b.w - 4), d = 9 + rnd() * 2, setback = tight ? 4 : colonial ? 7 : 5, u = tight ? 0 : (rnd() < 0.5 ? -1 : 1) * 1.2;
   b.blocks.push({ u: 0, v: 0, w: 0, d: 0, h: 0.01, color: roof });
   b.blocks.push({ u, v: setback + d / 2, w, d, h: 3.2, color: wall, roof: colonial ? 'hip' : rnd() < 0.5 ? 'hip' : 'gable', rise: colonial ? 2.2 : 1.3, roofColor: roof });
   if (colonial) b.blocks.push({ u, v: setback - 1.3, w: w + 0.6, d: 2.6, h: 0.15, y0: 2.8, color: roof, plain: true }); // the verandah's roof
@@ -848,6 +889,7 @@ export function africaHouse(b: Building, rnd: () => number): void {
   b.paved.push({ u: gate * (b.w / 2 - 1.9), v: setback / 2, w: 3, d: setback, color: '#b9a88a' });
   b.spaces.push(localSpace(b, gate * (b.w / 2 - 1.9), setback / 2 + 0.3, 1));
   backGarden(b, setback + d, '#b9ab94');
+  if (tight) { b.paved.push({ u: -gate * 1.9, v: setback / 2, w: b.w - 4.2, d: setback, color: RED_EARTH, noApron: true }); yardPaved(b, setback + d, RED_EARTH); if (rnd() < 0.3) b.trees = [{ u: 0, v: Math.min(b.d - 2, setback + d + 2.5), s: 0.9 }]; return; }
   b.trees = [{ u: -u * 3, v: Math.min(b.d - 3, setback + d + 5), s: 1, ...(rnd() < 0.3 ? { palm: true as const } : {}) }];
 }
 

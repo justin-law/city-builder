@@ -41,11 +41,11 @@ describe('blending at region borders', () => {
     expect(regionAt({ x: h - 300, y: 1234 }, 42)).toBe(regionAt({ x: h - 300, y: 1234 }, 42));
   });
 
-  it("the global styles ignore the border: only the local ones are the neighbour's", () => {
+  it("near a border the neighbour's styles come in, and outside North America no global ones at all", () => {
     setMap(map);
     const h = c.half, picks = Array.from({ length: 600 }, (_, i) => pickStyle(house(h - 200, -h + 6000 + i * 50), 'house', i * 31 + 5));
     const suburban = picks.filter((s) => s === 6).length / picks.length;
-    expect(suburban).toBeGreaterThan(0.18); expect(suburban).toBeLessThan(0.42); // (30% global at the outskirts, wherever)
+    expect(suburban).toBe(0); // (the global set is North America's alone: the real-places check)
     expect(picks.some((s) => s === 20)).toBe(true); // a French pavillon
     expect(picks.some((s) => s === 21)).toBe(true); // a German house
   });

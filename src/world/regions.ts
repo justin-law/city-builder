@@ -239,7 +239,7 @@ export const STYLES: StyleDef[] = [
   { id: 66, kind: 'apartments', key: 'chinaTowers', regions: { china: 1 }, fits: (b) => (b.size ?? 'medium') === 'medium' },
   { id: 67, kind: 'storefront', key: 'chinaFront', regions: { china: 1 } },
   // Southeast Asia (houses on stilts, shophouses, tube houses) and Oceania (Queenslanders, red-brick bungalows, corrugated iron).
-  { id: 68, kind: 'house', key: 'stiltHouse', regions: { southeastAsia: 1 } },
+  { id: 68, kind: 'house', key: 'stiltHouse', regions: { southeastAsia: 1 }, fits: (b) => outskirts(b) }, // (a village's: see linkHouse)
   { id: 69, kind: 'rowhouse', key: 'shophouse', regions: { southeastAsia: 1 } },
   { id: 70, kind: 'walkup', key: 'tubeHouse', regions: { southeastAsia: 1 } },
   { id: 71, kind: 'apartments', key: 'seaBlock', regions: { southeastAsia: 1 }, fits: (b) => (b.size ?? 'medium') === 'medium' },
@@ -268,7 +268,12 @@ export const STYLES: StyleDef[] = [
   { id: 90, kind: 'rowhouse', key: 'neRow', regions: { usNortheast: 0.5 }, fits: (b) => !keptOut(b) },
   { id: 91, kind: 'apartments', key: 'neCourt', regions: { usNortheast: 1 }, fits: (b) => (b.size ?? 'medium') === 'medium' && !keptOut(b) },
   { id: 92, kind: 'storefront', key: 'neFront', regions: { usNortheast: 1 }, fits: (b) => !keptOut(b) },
+  // Southeast Asia's suburbs (the real-places check): rows of two-storey link houses with a car porch, from Subang Jaya to Bangkok's edge.
+  { id: 93, kind: 'house', key: 'linkHouse', regions: { southeastAsia: 3 } },
 ];
+
+/** Out past the inner ring, where a town gives way to villages and fields. */
+const outskirts = (b: Building): boolean => Math.hypot(b.ox + b.vx * b.d / 2 - DOWNTOWN.x, b.oy + b.vy * b.d / 2 - DOWNTOWN.y) > RINGS.inner;
 
 /** Where newer styles keep out: set by world/manhattan.ts, so Manhattan's buildings stay as they were designed. */
 let keepOut: ((p: V2) => boolean) | null = null;
@@ -290,6 +295,32 @@ export const TYPICAL_CLIMATE: Partial<Record<RegionKey, { dryness: number; warmt
   mena: { dryness: 0.9, warmth: 0.85 }, southAsia: { dryness: 0.5, warmth: 0.95 }, china: { dryness: 0.15, warmth: 0.7 }, japanKorea: { dryness: 0.05, warmth: 0.65 },
   southeastAsia: { dryness: 0.05, warmth: 1 }, subSaharan: { dryness: 0.55, warmth: 0.95 }, latinAmerica: { dryness: 0.3, warmth: 0.9 }, oceania: { dryness: 0.5, warmth: 0.8 },
 };
+/**
+ * The regions that build the global set beside their own (localShare): North America's, whose suburbs it was drawn from. Everywhere else
+ * builds only its own styles where it has them (the real-places check, 20 November: the American houses, their bright roofs and pools,
+ * were what looked most out of place from Japan to Africa).
+ */
+const GLOBAL_SET = new Set<string>(['northAmerica', 'usNortheast', 'sunBelt']);
+export const keepsGlobal = (key: string | undefined = regionById(worldRegion().id)?.key): boolean => GLOBAL_SET.has(key ?? 'northAmerica');
+
+/**
+ * Attached housing: the regions where a house fills its plot, wall to wall with the next or nearly so, its yard paved or bare, and a
+ * village is a tight cluster (the real-places check, 20 November, from satellite views of ordinary neighbourhoods: Kugenuma, Neza,
+ * Al Malqa, Soweto, Jayanagar, Taichung, SS15 Subang Jaya). Houses there are packed along the street as terraces are (packing.ts), on
+ * lots of these sizes (m: w along the street, d back from it); elsewhere a house keeps its side yards on the standard 18 x 32 m lot.
+ */
+export const HOUSE_LOTS: Partial<Record<RegionKey, { minW: number; maxW: number; minD: number; maxD: number }>> = {
+  japanKorea: { minW: 9, maxW: 12, minD: 18, maxD: 22 },
+  latinAmerica: { minW: 7, maxW: 10, minD: 18, maxD: 24 },
+  mena: { minW: 12, maxW: 18, minD: 22, maxD: 28 },
+  subSaharan: { minW: 10, maxW: 14, minD: 18, maxD: 24 },
+  southAsia: { minW: 8, maxW: 12, minD: 16, maxD: 22 },
+  china: { minW: 9, maxW: 12, minD: 18, maxD: 22 },
+  southeastAsia: { minW: 6.5, maxW: 8, minD: 18, maxD: 22 }, // (two-storey link houses)
+};
+/** This world's attached-housing lots (undefined: detached houses on the standard lot). */
+export const houseLots = (r: RegionInfo = worldRegion()) => HOUSE_LOTS[regionById(r.id)?.key as RegionKey];
+
 export const styleById = (id: number | undefined) => (id === undefined ? undefined : STYLES.find((s) => s.id === id));
 export const styleKey = (b: Building): string | undefined => styleById(b.style)?.key;
 
@@ -348,7 +379,8 @@ export function pickStyle(b: Building, kind: BuildingKind, seed: number, region:
   if (!all.length) return undefined;
   const key = regionById(regionAt({ x: b.ox + b.vx * b.d / 2, y: b.oy + b.vy * b.d / 2 }, seed, region))?.key;
   const own = key ? all.filter((s) => (s.regions[key] ?? 0) > 0) : [], global = all.filter((s) => (s.regions['*'] ?? 0) > 0);
-  const lean = own.length && global.length ? localShare({ x: b.ox + b.vx * b.d / 2, y: b.oy + b.vy * b.d / 2 }) : own.length ? 1 : 0;
+  // (outside North America only the region's own, where it has any: the global set is an American suburb, and looks it)
+  const lean = own.length && global.length ? (keepsGlobal(key) ? localShare({ x: b.ox + b.vx * b.d / 2, y: b.oy + b.vy * b.d / 2 }) : 1) : own.length ? 1 : 0;
   const pool = unit(seed, 0x51ed270b) < lean ? own : global, weight = (s: StyleDef) => (pool === own ? s.regions[key!]! : s.regions['*']!);
   let r = unit(seed, 0x2c1b3c6d) * pool.reduce((n, s) => n + weight(s), 0);
   for (const s of pool) { r -= weight(s); if (r < 0) return s.id; }

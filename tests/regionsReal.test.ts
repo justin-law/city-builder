@@ -1,0 +1,106 @@
+import { afterEach, describe, expect, it } from 'vitest';
+import { straight } from '../src/net/geometry';
+import { buildingChunk } from '../src/render/buildingMesh';
+import { planBuilding, type Building, type BuildingKind } from '../src/world/buildings';
+import { buildPacked, frontRuns, packs, packSite } from '../src/world/packing';
+import { forceRegion, HOUSE_LOTS, keepsGlobal, REGIONS, styleById, styleKey, type RegionKey } from '../src/world/regions';
+import { World } from '../src/world/world';
+
+/**
+ * The real-places check (20 November): the fixes. Outside North America only the region's own styles; where houses fill their plots
+ * (Japan, Latin America, MENA, Africa, South and East and Southeast Asia) they are packed wall to wall, their yards paved or bare.
+ */
+function street() {
+  const w = new World();
+  w.addRoad(straight({ x: -1500, y: 0 }, { x: -1300, y: 0 }), 'street', 0);
+  w.addRoad(straight({ x: -1500, y: -100 }, { x: -1500, y: 100 }), 'street', 0);
+  w.addRoad(straight({ x: -1300, y: -100 }, { x: -1300, y: 100 }), 'street', 0);
+  w.commit();
+  const seg = [...w.net.segs.values()].find((s) => Math.abs(w.net.pointAt(s, 0.5).y) < 1 && Math.abs(w.net.pointAt(s, 0.5).x + 1400) < 1)!;
+  return { w, seg };
+}
+/** A side of the street filled with houses, lot after lot, as growth packs them. */
+function packedRow(): Building[] {
+  const { w, seg } = street(), all: Building[] = [];
+  for (let k = 0; k < 40; k++) {
+    const p = packSite(w.net, 'house', seg, 0.5, 1, all);
+    if (!p) break;
+    const b = buildPacked(w.net, p, all, 100 + k);
+    if (!b) break;
+    all.push(b);
+  }
+  return all;
+}
+const many = (kind: BuildingKind, n = 80) => {
+  const w = new World();
+  w.addRoad(straight({ x: -4800, y: 0 }, { x: -3000, y: 0 }), 'street', 0);
+  w.commit();
+  const seg = [...w.net.segs.values()][0];
+  return Array.from({ length: n }, (_, k) => planBuilding(w.net, kind, seg, 0.5, 1, k + 1));
+};
+const global = (b: Building) => (styleById(b.style)?.regions['*'] ?? 0) > 0;
+const DENSE = Object.keys(HOUSE_LOTS) as RegionKey[];
+
+describe('the real-places fixes', () => {
+  afterEach(() => { forceRegion(null); });
+
+  it('outside North America builds only its own styles where it has them; North America keeps the global set', () => {
+    for (const r of REGIONS) {
+      forceRegion(r.key);
+      for (const kind of ['house', 'rowhouse', 'walkup', 'storefront'] as const) {
+        const share = many(kind).filter(global).length / 80;
+        if (keepsGlobal(r.key)) expect(share, `${r.key} ${kind}`).toBeGreaterThan(0.1);
+        else expect(share, `${r.key} ${kind}`).toBe(0);
+      }
+    }
+  });
+
+  it('no bright teal, blue or purple roofs on houses outside North America', () => {
+    const bright = new Set(['#2c6fd0', '#1f8a6a', '#7a3fb0', '#2b4f8f']);
+    for (const r of REGIONS.filter((x) => !keepsGlobal(x.key))) {
+      forceRegion(r.key);
+      for (const b of many('house', 60)) for (const k of b.blocks) expect(bright.has(k.roofColor ?? '') || (k.w === 0 && bright.has(k.color)), r.key).toBe(false);
+    }
+  });
+
+  it('where houses fill their plots, a street is packed wall to wall on narrow lots with no lawn; elsewhere houses stay detached', () => {
+    for (const r of DENSE) {
+      forceRegion(r);
+      expect(packs('house'), r).toBe(true);
+      const row = packedRow(), lots = HOUSE_LOTS[r]!;
+      expect(row.length, r).toBeGreaterThan(180 / lots.maxW - 2);
+      for (const b of row) { expect(b.w, r).toBeGreaterThanOrEqual(lots.minW - 0.1); expect(b.w, r).toBeLessThanOrEqual(lots.maxW + 0.1); }
+      // (the side is used up: nothing left wider than a lot)
+      const { w, seg } = street();
+      expect(frontRuns(w.net, seg, 1, row).every((x) => x.len < lots.minW), r).toBe(true);
+      // The house spans nearly its whole lot, and the yard behind it is paved or bare earth.
+      for (const b of row) {
+        const main = b.blocks.filter((k) => !k.plain && k.h >= 2.5).reduce((a, k) => (k.w > a.w ? k : a));
+        expect(main.w / b.w, `${r} ${styleKey(b)}`).toBeGreaterThan(styleKey(b) === 'courtyardHouse' ? 0.85 : 0.6);
+        expect(b.paved.some((p) => p.v + p.d / 2 > b.d - 1), `${r} ${styleKey(b)} yard`).toBe(true);
+      }
+    }
+    for (const r of ['britishIsles', 'northAmerica', 'nordic', 'oceania'] as const) { forceRegion(r); expect(packs('house'), r).toBe(false); }
+  });
+
+  it('Southeast Asian suburbs are mostly two-storey link houses with a car porch, the row under one long roof', () => {
+    forceRegion('southeastAsia');
+    const row = packedRow(), links = row.filter((b) => styleKey(b) === 'linkHouse');
+    expect(links.length / row.length).toBeGreaterThan(0.6);
+    for (const b of links) {
+      expect(b.blocks.find((k) => !k.plain && k.h > 2.5)).toMatchObject({ h: 6.4, roof: 'gable', tiles: true });
+      expect(b.blocks.some((k) => k.plain && k.y0 === 2.8)).toBe(true); // (the porch)
+      expect(b.spaces.length).toBe(1);
+    }
+  });
+
+  it('a packed house costs no more than a detached one did, up close', () => {
+    forceRegion(null);
+    const before = many('house', 60).reduce((n, b) => n + buildingChunk(b).P.length / 9, 0) / 60;
+    for (const r of DENSE) {
+      forceRegion(r);
+      const row = packedRow(), mean = row.reduce((n, b) => n + buildingChunk(b).P.length / 9, 0) / row.length;
+      expect(mean, r).toBeLessThan(before * 1.2);
+    }
+  });
+});

@@ -9,7 +9,8 @@ import { BuildingIndex } from './buildingIndex';
 import { isCommercial, isTowerZone, TOWER_ZONES, ZONE_ORDER, ZONES, zoneAllows, zoneDensities, zoneFits, zoneOf, type ZoneId } from './zoning';
 import { layPod } from './suburb';
 import { deepLot, depthFor, fillGap, fitSize, GAP_FILLER, HOUSE_DEPTH_MAX, slotFree, wedgeFit } from './infill';
-import { buildPacked, frontRuns, packSite, PARTY_WALL, rangeOf, type PackSite } from './packing';
+import { buildPacked, frontRuns, packs, packSite, PARTY_WALL, rangeOf, type PackSite } from './packing';
+import { houseLots } from './regions';
 import type { Wedge } from './wedge';
 import { densityOf, heightOf, sizeOf, sizesOf, type Density, type SizeId } from './sizes';
 import { indexNet } from '../net/shape';
@@ -568,7 +569,7 @@ export class Growth {
         if ((isCommercial(zone) ? this.demand.c : this.demand.r) <= 0.05) continue;
         if (isCommercial(zone) && s.type === 'stroad') continue; // shopfronts want a walkable street
         const key = s.id * 2 + (side === 1 ? 1 : 0), built = used.get(key) ?? 0;
-        if (built < 30 && !PARTY_WALL.has(GAP_FILLER[zone]!.filler)) continue; // an empty street has no gaps yet, only room (packing measures the frontage itself: see packGap)
+        if (built < 30 && !packs(GAP_FILLER[zone]!.filler)) continue; // an empty street has no gaps yet, only room (packing measures the frontage itself: see packGap)
         if (this.noGap.get(key) === built) continue; // looked already, and nothing has been built there since
         sides.push({ seg: s, side, zone, key, built });
       }
@@ -581,7 +582,7 @@ export class Growth {
       const { seg, side, zone, key, built } = sides.splice(Math.floor(this.rnd() * sides.length), 1)[0];
       const c = net.cubic(seg), reach = dist(c.p0, c.p3) / 2 + 90;
       const filler = GAP_FILLER[zone]!, seed = (this.rnd() * 1e9) | 0;
-      const b = PARTY_WALL.has(filler.filler) ? this.packGap(seg, side, filler.standard, filler.filler, seed) : fillGap(net, seg, side, zone, seed, this.nearby(net.pointAt(seg, 0.5), reach), idx);
+      const b = packs(filler.filler) ? this.packGap(seg, side, filler.standard, filler.filler, seed) : fillGap(net, seg, side, zone, seed, this.nearby(net.pointAt(seg, 0.5), reach), idx);
       if (!b || !inMap({ x: b.ox, y: b.oy }) || !this.landOk(b)) { this.noGap.set(key, built); continue; }
       w.place(b);
       return b;
@@ -844,7 +845,7 @@ export class Growth {
     const w = this.world;
     const ramps = this.rampNodes();
     let best: { site: Site | null; packed: PackSite | null; near: Building[]; seed: number; score: number } | null = null;
-    for (const { seg, t, side, zone } of this.frontage(new Set(['street', 'avenue', 'stroad']), 24, undefined, Infinity, (z) => z === 'res-low' || z === 'res-med', 12, (z) => KINDS[z === 'res-med' ? 'rowhouse' : 'house'].w)) {
+    for (const { seg, t, side, zone } of this.frontage(new Set(['street', 'avenue', 'stroad']), 24, undefined, Infinity, (z) => z === 'res-low' || z === 'res-med', 12, (z) => (z === 'res-med' ? KINDS.rowhouse.w : houseLots()?.minW ?? KINDS.house.w))) {
       const r = zone === 'res-med' ? this.rnd() : 1, kind: BuildingKind = r < 0.3 ? 'walkup' : r < 0.42 ? 'apartments' : zone === 'res-med' ? 'rowhouse' : 'house'; // (medium density: terraces, now and then a walk-up or a low block)
       const seed = (this.rnd() * 1e9) | 0, c = planFront(w.net, seg, t, side);
       if (!inMap(c)) continue;
@@ -852,7 +853,7 @@ export class Growth {
       // Terraces and walk-ups build wall to wall, packed against their neighbours and round the corners (see packing.ts).
       // (a zone that builds only another size of it, as medium density's small apartment blocks: that size's lot, packed all the same)
       const variant = models.includes('medium') ? undefined : models.find((z) => z !== 'tall');
-      const sideNear = PARTY_WALL.has(kind) && (!models.length ? false : models.includes('medium') || !!variant) ? this.alongside(seg) : null;
+      const sideNear = packs(kind) && (!models.length ? false : models.includes('medium') || !!variant) ? this.alongside(seg) : null;
       const packed = sideNear && packSite(w.net, kind, seg, t, side, sideNear, true, variant, this.onOneHolding, true);
       if (sideNear && packed === undefined) continue; // (the side is full)
       // (nowhere to pack it, as between two roads meeting at a sharp angle: the model that fits, or a wedge lot, as before)
@@ -920,6 +921,7 @@ export class Growth {
    */
   deepenGardens(): number {
     const w = this.world, net = w.net, edge = KINDS.house.d + 2;
+    if (houseLots()) return 0; // (where houses fill their plots, the gardens stay as small as they were drawn)
     // (houses gone are forgotten)
     if (this.gardens.size > 2 * w.buildings.size + 1000) for (const id of this.gardens.keys()) if (!w.buildings.has(id)) this.gardens.delete(id);
     const houses = [...w.buildings.values()].filter((b) => b.kind === 'house' && b.access && !b.taper && this.gardens.get(b.id) !== b.d); // (not on a wedge lot: its garden is the wedge)

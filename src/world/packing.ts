@@ -3,6 +3,7 @@ import { dist, right, tangent, type V2 } from '../net/geometry';
 import { blocked, curveSamples, DEEP, FLEXIBLE, KINDS, lotAt, lotCorners, lotOf, planBuilding, type Block, type Building, type BuildingKind } from './buildings';
 import { depthFor } from './infill';
 import type { SizeId } from './sizes';
+import { houseLots } from './regions';
 
 /**
  * Lot packing for the kinds that build wall to wall (a city street: terraces, walk-ups, shopfronts, shop rows,
@@ -18,9 +19,12 @@ import type { SizeId } from './sizes';
  * Only new lots are placed this way: buildings already standing are never moved.
  */
 export const PARTY_WALL = new Set<BuildingKind>(['rowhouse', 'walkup', 'storefront', 'shops', 'apartments']);
+/** Does this kind build wall to wall here: the party-wall kinds, and houses where a region's houses fill their plots (regions.ts HOUSE_LOTS). */
+export const packs = (kind: BuildingKind): boolean => PARTY_WALL.has(kind) || (kind === 'house' && !!houseLots());
 
 /** The widths and depths a party-wall kind comes in (its flexible range, its deep-lot limits, or its standard lot). */
 export function rangeOf(kind: BuildingKind): { minW: number; maxW: number; minD: number; maxD: number } {
+  if (kind === 'house') { const lots = houseLots(); if (lots) return lots; }
   const std = KINDS[kind], flex = FLEXIBLE[kind], deep = DEEP[kind];
   return {
     minW: flex?.minW ?? std.w, maxW: Math.max(flex?.maxW ?? std.w, deep?.maxW ?? std.w),
@@ -213,8 +217,8 @@ export function buildPacked(net: RoadNetwork, p: PackSite, near: Building[], see
     const area = (w * d) / (std.w * std.d);
     if (area > 1.04) { b.jobs = Math.round(b.jobs * Math.sqrt(area)); b.households = Math.round(b.households * area ** 0.3); }
   }
-  // A corner lot turns the corner: a wing along the side street.
-  for (const su of p.corners) cornerWing(b, su);
+  // A corner lot turns the corner: a wing along the side street. (Not a house: the side street's houses start behind it.)
+  if (kind !== 'house') for (const su of p.corners) cornerWing(b, su);
   return b;
 }
 

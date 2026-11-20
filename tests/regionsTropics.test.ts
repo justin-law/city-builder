@@ -20,15 +20,16 @@ const standing = (b: Building) => b.blocks.filter((k) => (k.y0 ?? 0) === 0 && k.
 const raised = (b: Building) => b.blocks.filter((k) => !k.plain && (k.y0 ?? 0) > 1);
 const posts = (b: Building) => b.blocks.filter((k) => k.plain && k.w === 0.35 && k.d === 0.35);
 const species = (r: 'southeastAsia' | 'oceania') => [...new Set(Array.from({ length: 200 }, (_, i) => speciesOf(r, (i % 10) / 10, ((i * 37) % 100) / 100)))].sort();
-const SEA = ['stiltHouse', 'shophouse', 'tubeHouse', 'seaBlock', 'seaFront'], OZ = ['queenslander', 'redBungalow', 'ozRow', 'ozWalkup', 'ozBlock', 'ozFront'];
+const SEA = ['stiltHouse', 'linkHouse', 'shophouse', 'tubeHouse', 'seaBlock', 'seaFront'], OZ = ['queenslander', 'redBungalow', 'ozRow', 'ozWalkup', 'ozBlock', 'ozFront'];
 
 describe('Southeast Asia, and Oceania', () => {
   afterEach(() => { forceRegion(null); });
 
-  it('Southeast Asia: houses raised on posts under steep gables, palms; shophouses under clay tiles; tube houses each its own height', () => {
+  it('Southeast Asia: link houses in rows, and out in the villages houses raised on posts under steep gables, palms; shophouses under clay tiles; tube houses each its own height', () => {
     forceRegion('southeastAsia');
-    const houses = many('house').filter((b) => styleKey(b) === 'stiltHouse');
-    expect(houses.length).toBeGreaterThan(50);
+    const all = many('house'), houses = all.filter((b) => styleKey(b) === 'stiltHouse'), links = all.filter((b) => styleKey(b) === 'linkHouse');
+    expect(links.length).toBeGreaterThan(houses.length); expect(houses.length).toBeGreaterThan(15);
+    for (const b of links) expect(standing(b)[0]).toMatchObject({ roof: 'gable', tiles: true, h: 6.4 });
     for (const b of houses) {
       expect(raised(b)[0]).toMatchObject({ roof: 'gable', y0: 2.4 });
       expect(posts(b)).toHaveLength(4);
