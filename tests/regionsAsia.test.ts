@@ -27,10 +27,12 @@ describe('South Asia, and China', () => {
     const houses = many('house').filter((b) => styleKey(b) === 'southAsiaHouse');
     expect(houses.length).toBeGreaterThan(50);
     for (const b of houses) {
-      const k = standing(b)[0];
+      const k = standing(b)[0], upper = b.blocks.find((x) => !x.plain && x.y0 === 3.1), top = upper ? 3.1 + upper.h : k.h;
       expect(k.roof).toBe('flat');
-      expect([2, 3]).toContain(Math.round(k.h / 3.1));
-      expect(b.blocks.filter((x) => x.detail && x.h === 0.9)).toHaveLength(Math.round(k.h / 3.1) - 1); // (a balcony at each upper floor)
+      expect([2, 3]).toContain(Math.round(top / 3.1));
+      // (a balcony at each upper floor; or the upper floors reach out over the front instead, the variety check)
+      if (upper) expect(upper.v - upper.d / 2).toBeLessThan(k.v - k.d / 2);
+      else expect(b.blocks.filter((x) => x.detail && x.h === 0.9)).toHaveLength(Math.round(k.h / 3.1) - 1);
       expect(b.blocks.some((x) => x.plain && x.w === 3 && x.h === 2.4)).toBe(true); // (the stair's cabin)
     }
     expect(houses.filter((b) => b.blocks.some((x) => x.tank !== undefined)).length / houses.length).toBeGreaterThan(0.75);
@@ -42,7 +44,8 @@ describe('South Asia, and China', () => {
     forceRegion('china');
     const houses = many('house').filter((b) => styleKey(b) === 'chinaHouse');
     expect(houses.length).toBeGreaterThan(50);
-    for (const b of houses) expect(standing(b)[0]).toMatchObject({ roof: 'flat', glass: '#4f86c6' });
+    for (const b of houses) { const k = standing(b)[0]; expect(k.glass).toBe('#4f86c6'); if (k.roof !== 'flat') expect(k).toMatchObject({ roof: 'hip', tiles: true }); } // (a third under a hip of tiles)
+    expect(houses.filter((b) => standing(b)[0].roof === 'hip').length / houses.length).toBeGreaterThan(0.15);
     expect(houses.some((b) => b.blocks.some((k) => k.roof === 'hip' && k.tiles))).toBe(true); // (a pavilion on the roof, now and then)
     for (const b of many('rowhouse', 60).filter((x) => styleKey(x) === 'chinaRow')) for (const k of standing(b)) expect(k).toMatchObject({ roof: 'gable', tiles: true });
     const towers = many('apartments', 40).filter((b) => styleKey(b) === 'chinaTowers');

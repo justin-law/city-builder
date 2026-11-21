@@ -46,7 +46,10 @@ describe('Sub-Saharan Africa, and Central and Eastern Europe', () => {
     for (const b of many('rowhouse', 60).filter((x) => styleKey(x) === 'easternRow')) for (const k of standing(b)) expect(k).toMatchObject({ roof: 'gable', rise: 4, tiles: true });
     const panels = many('apartments', 40).filter((b) => styleKey(b) === 'panelBlock');
     expect(panels.length).toBeGreaterThan(10);
-    expect(new Set(panels.map((b) => Math.round(standing(b)[0].h / 2.8)))).toEqual(new Set([5, 9]));
+    // (slabs of five or nine storeys, and now and then a point tower of twelve to sixteen: the variety check)
+    const storeys = new Set(panels.map((b) => Math.round(standing(b)[0].h / 2.8)));
+    expect(storeys.has(5) && storeys.has(9)).toBe(true);
+    for (const n of storeys) expect([5, 9, 12, 13, 14, 15, 16]).toContain(n);
     expect(species('easternEurope')).toEqual([0, 1, 3]);
   });
 

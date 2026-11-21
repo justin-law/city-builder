@@ -236,7 +236,14 @@ export function europeanBlock(b: Building, rnd: () => number, flavour: Flavour):
   // front on the second floor and the top. A Nordic corner tower now and then.
   if (flavour === 'med') for (let fl = 1; fl < floors; fl++) for (let u = -W / 2 + 4; u < W / 2 - 3; u += 7) add({ u, v: front - 0.5, w: 2.6, d: 1.1, h: 0.09, y0: fl * 3.2, color: f.base, plain: true, detail: true });
   if (flavour === 'haussmann') for (const fl of [2, floors - 1]) add({ u: 0, v: front - 0.45, w: W - 1, d: 0.9, h: 0.09, y0: fl * 3.2, color: '#2f3236', plain: true, detail: true });
-  if (flavour === 'nordic' && rnd() < 0.4) add({ u: (rnd() < 0.5 ? -1 : 1) * (W / 2 - 3), v: front + 3.5, w: 6, d: 6, h: h + 3, color: wall, roof: 'hip', rise: 4.5, roofColor: roof });
+  // In one of three forms (the variety check, 20 November: one shape in every city of Europe): the plain front; bay windows (oriels) up
+  // it, or in the Mediterranean and Paris, a pavilion a floor higher at each end; a corner tower under its own steep roof (Nordic's most often).
+  const form = flavour === 'nordic' ? (rnd() < 0.4 ? 2 : (rnd() * 2) | 0) : (rnd() * 3) | 0;
+  if (form === 1 && flavour !== 'med' && flavour !== 'haussmann') { // (oriels: not where balconies run the front's length)
+    const bays = W > 30 ? 3 : 2;
+    for (let k = 0; k < bays; k++) add({ u: -W / 2 + (W * (k + 0.5)) / bays, v: front - 0.5, w: 3.2, d: 1.3, h: h - 4 - 1.6, y0: 4, color: wall, roof: 'flat' });
+  } else if (form === 1) for (const s of [-1, 1]) add(roofOf({ u: s * (W / 2 - 3.6), v: front + depth / 2, w: 7.2, d: depth + 0.3, h: h + 3.2, color: wall })); // (no shutters: within the block's triangles)
+  else if (form === 2) add({ u: (rnd() < 0.5 ? -1 : 1) * (W / 2 - 3), v: front + 3.5, w: 6, d: 6, h: h + 3, color: wall, roof: 'hip', rise: 4.5, roofColor: roof, ...(f.tiles ? { tiles: true as const } : {}) });
   add({ u: 0, v: front + depth + 0.3, w: 3.4, d: 0.6, h: 3, color: '#3d4a52', plain: true }); // the way through to the court
   underground(b, Math.round(b.households * 0.3), 0, b.d - 2);
 }
@@ -268,52 +275,57 @@ interface Makeover {
    * four (the real-places check: five to ten floors in Cairo, the Levant and Dhaka; China's six-storey walk-ups).
    */
   storeys?: [number, number];
+  /**
+   * The variety check, 20 November (terraces and walk-ups were one shape in every region, the global layout repainted): on this share of
+   * the buildings, dormers in a roof pitched along the street; a bay window up the front of each house; a roof room on a flat roof.
+   */
+  dormers?: number; bays?: number; penthouse?: number;
 }
 const MAKEOVERS: Record<string, Makeover> = {
-  nordicRow: { walls: NORDIC_WALLS, roofs: NORDIC_ROOFS, roof: 'gable', rise: 3.4, entries: '#f2efe8', frontFence: ['#f2efe8', 1] },
+  nordicRow: { walls: NORDIC_WALLS, roofs: NORDIC_ROOFS, roof: 'gable', rise: 3.4, entries: '#f2efe8', frontFence: ['#f2efe8', 1], dormers: 0.4 },
   nordicWalkup: { walls: NORDIC_RENDER, roofs: NORDIC_ROOFS, roof: 'mansard', rise: 2.8, onlyTall: true, lamell: 0.5 },
   nordicFront: { walls: NORDIC_RENDER, roofs: NORDIC_ROOFS, roof: 'mansard', rise: 2.8, onlyTall: true, fascia: ['#2f3238', '#3e5d47', '#8c2f2a', '#f2efe8', '#2a4d7a'] },
-  medRow: { walls: MED_WALLS, roofs: MED_ROOFS, roof: 'gable', rise: 1.4, tiles: true, shutters: MED_SHUTTERS, balconies: { share: 1, color: '#3a3d42' } },
-  medWalkup: { walls: MED_WALLS, roofs: MED_ROOFS, shutters: MED_SHUTTERS, balconies: { share: 0.55, every: true }, solar: 0.3 },
+  medRow: { walls: MED_WALLS, roofs: MED_ROOFS, roof: 'gable', rise: 1.4, tiles: true, shutters: MED_SHUTTERS, balconies: { share: 1, color: '#3a3d42' }, dormers: 0.25 },
+  medWalkup: { walls: MED_WALLS, roofs: MED_ROOFS, shutters: MED_SHUTTERS, balconies: { share: 0.55, every: true }, solar: 0.3, bays: 0.2 },
   medFront: { walls: MED_WALLS, roofs: MED_ROOFS, roof: 'hip', rise: 1.3, tiles: true, shutters: MED_SHUTTERS, onlyTall: true, awnings: ['#b8553a', '#2f5d7c', '#3f6b4a', '#e9e2d0', '#c98b2e'] },
-  westernRow: { walls: WESTERN_WALLS, roofs: SLATE, roof: 'gable', rise: 3, shutters: WESTERN_SHUTTERS, frontFence: ['#2f3236', 1] },
-  westernWalkup: { walls: WESTERN_WALLS, roofs: SLATE, roof: 'mansard', rise: 3, shutters: WESTERN_SHUTTERS, onlyTall: true, balconies: { share: 0.6, every: true, color: '#2f3236' } },
+  westernRow: { walls: WESTERN_WALLS, roofs: SLATE, roof: 'gable', rise: 3, shutters: WESTERN_SHUTTERS, frontFence: ['#2f3236', 1], dormers: 0.5 },
+  westernWalkup: { walls: WESTERN_WALLS, roofs: SLATE, roof: 'mansard', rise: 3, shutters: WESTERN_SHUTTERS, onlyTall: true, balconies: { share: 0.6, every: true, color: '#2f3236' }, bays: 0.25 },
   westernFront: { walls: WESTERN_WALLS, roofs: SLATE, roof: 'mansard', rise: 2.8, onlyTall: true, awnings: ['#8c2f2a', '#2f5d3a', '#2a3a5c', '#c9b48a', '#a8442f'], fascia: ['#2f3236', '#3e5d47', '#7a2a2a', '#2a3a5c'] },
-  dutchRow: { walls: DUTCH_BRICK, roofs: RED_TILES, roof: 'gable', rise: 4.6, toStreet: true, stepped: true, frontFence: ['#3f6f2f', 0.9] },
-  germanWalkup: { walls: GERMAN_RENDER, roofs: RED_TILES, roof: 'hip', rise: 3.4, tiles: true, timber: 0.3, balconies: { share: 0.45, every: true } },
+  dutchRow: { walls: DUTCH_BRICK, roofs: RED_TILES, roof: 'gable', rise: 4.6, toStreet: true, stepped: true, frontFence: ['#3f6f2f', 0.9], bays: 0.35 },
+  germanWalkup: { walls: GERMAN_RENDER, roofs: RED_TILES, roof: 'hip', rise: 3.4, tiles: true, timber: 0.3, balconies: { share: 0.45, every: true }, dormers: 0.3 },
   dutchFront: { walls: DUTCH_BRICK, roofs: RED_TILES, roof: 'gable', rise: 4.2, toStreet: true, stepped: true, onlyTall: true, fascia: ['#2f3236', '#1f4f7a', '#7a2a2a', '#f2efe8', '#3e5d47'] },
-  britishRow: { walls: BRITISH_BRICK, roofs: BRITISH_ROOFS, roof: 'gable', rise: 2.6 },
-  britishWalkup: { walls: BRITISH_BRICK, roofs: BRITISH_ROOFS, roof: 'hip', rise: 2.6, onlyTall: true, balconies: { share: 0.35, every: true } },
+  britishRow: { walls: BRITISH_BRICK, roofs: BRITISH_ROOFS, roof: 'gable', rise: 2.6, bays: 0.35 },
+  britishWalkup: { walls: BRITISH_BRICK, roofs: BRITISH_ROOFS, roof: 'hip', rise: 2.6, onlyTall: true, balconies: { share: 0.35, every: true }, bays: 0.5 },
   britishFront: { walls: BRITISH_BRICK, roofs: BRITISH_ROOFS, roof: 'gable', rise: 2.6, onlyTall: true, fascia: ['#1f2f4f', '#2f4f3a', '#8c2f2a', '#1f2226', '#5a3a6a', '#efe9dc'] },
-  japanRow: { walls: JAPAN_WALLS, roofs: JAPAN_ROOFS, roof: 'gable', rise: 1.6, tiles: true, entries: '#8a9097', frontFence: ['#a9a7a2', 1.2] },
-  japanWalkup: { walls: JAPAN_WALLS, roofs: JAPAN_ROOFS },
+  japanRow: { walls: JAPAN_WALLS, roofs: JAPAN_ROOFS, roof: 'gable', rise: 1.6, tiles: true, entries: '#8a9097', frontFence: ['#a9a7a2', 1.2], dormers: 0.3 },
+  japanWalkup: { walls: JAPAN_WALLS, roofs: JAPAN_ROOFS, penthouse: 0.35 },
   japanFront: { walls: JAPAN_WALLS, roofs: JAPAN_ROOFS },
   sunRow: { walls: SUN_STUCCO, roofs: SUN_TILES, roof: 'hip', rise: 1.5, tiles: true },
   sunWalkup: { walls: SUN_STUCCO, roofs: SUN_TILES, roof: 'hip', rise: 1.6, tiles: true, onlyTall: true },
   sunFront: { walls: SUN_STUCCO, roofs: SUN_TILES, roof: 'hip', rise: 1.2, tiles: true, onlyTall: true },
-  latinRow: { walls: LATAM_PAINT, roofs: [], flat: true, tanks: 0.25 },
-  latinWalkup: { walls: LATAM_PAINT, roofs: [], flat: true, tanks: 0.7, rebar: 0.15 },
+  latinRow: { walls: LATAM_PAINT, roofs: [], flat: true, tanks: 0.25, penthouse: 0.35 },
+  latinWalkup: { walls: LATAM_PAINT, roofs: [], flat: true, tanks: 0.7, rebar: 0.15, penthouse: 0.3 },
   latinFront: { walls: LATAM_PAINT, roofs: [], flat: true, tanks: 0.5, rebar: 0.2 },
-  menaRow: { walls: MENA_WALLS, roofs: [], flat: true, tanks: 0.25, tankColor: '#f2f0ea' },
-  menaWalkup: { walls: MENA_WALLS, roofs: [], flat: true, tanks: 0.7, tankColor: '#f2f0ea', storeys: [5, 8] },
+  menaRow: { walls: MENA_WALLS, roofs: [], flat: true, tanks: 0.25, tankColor: '#f2f0ea', penthouse: 0.4 },
+  menaWalkup: { walls: MENA_WALLS, roofs: [], flat: true, tanks: 0.7, tankColor: '#f2f0ea', storeys: [5, 8], penthouse: 0.3 },
   menaFront: { walls: MENA_WALLS, roofs: [], flat: true, tanks: 0.4, tankColor: '#f2f0ea' },
-  southAsiaRow: { walls: SOUTH_ASIA_PAINT, roofs: [], flat: true, tanks: 0.2 },
-  southAsiaWalkup: { walls: SOUTH_ASIA_PAINT, roofs: [], flat: true, tanks: 0.6, rebar: 0.15, storeys: [4, 7] },
+  southAsiaRow: { walls: SOUTH_ASIA_PAINT, roofs: [], flat: true, tanks: 0.2, penthouse: 0.4 },
+  southAsiaWalkup: { walls: SOUTH_ASIA_PAINT, roofs: [], flat: true, tanks: 0.6, rebar: 0.15, storeys: [4, 7], penthouse: 0.3 },
   southAsiaFront: { walls: SOUTH_ASIA_PAINT, roofs: [], flat: true, tanks: 0.4, signs: 0.4 },
-  chinaRow: { walls: CHINA_BRICK, roofs: CHINA_ROOFS, roof: 'gable', rise: 1.5, tiles: true },
-  chinaWalkup: { walls: CHINA_TILE, roofs: [], flat: true, glass: CHINA_GLASS, tanks: 0.3, tankColor: '#c9ccd1', storeys: [5, 7] },
+  chinaRow: { walls: CHINA_BRICK, roofs: CHINA_ROOFS, roof: 'gable', rise: 1.5, tiles: true, penthouse: 0.3 },
+  chinaWalkup: { walls: CHINA_TILE, roofs: [], flat: true, glass: CHINA_GLASS, tanks: 0.3, tankColor: '#c9ccd1', storeys: [5, 7], penthouse: 0.3 },
   chinaFront: { walls: CHINA_TILE, roofs: [], flat: true, glass: CHINA_GLASS, signs: 0.7 },
-  shophouse: { walls: SEA_PAINT, roofs: ['#a8442f', '#b5513a'], roof: 'gable', rise: 1.6, tiles: true, shutters: ['#3f6b4a', '#2f5d7c', '#6b4a32'] },
-  tubeHouse: { walls: SEA_PAINT, roofs: [], flat: true, tanks: 0.4, tankColor: '#c9ccd1', signs: 0.3 },
+  shophouse: { walls: SEA_PAINT, roofs: ['#a8442f', '#b5513a'], roof: 'gable', rise: 1.6, tiles: true, shutters: ['#3f6b4a', '#2f5d7c', '#6b4a32'], dormers: 0.3 },
+  tubeHouse: { walls: SEA_PAINT, roofs: [], flat: true, tanks: 0.4, tankColor: '#c9ccd1', signs: 0.3, penthouse: 0.4 },
   seaFront: { walls: SEA_PAINT, roofs: ['#a8442f', '#b5513a'], roof: 'gable', rise: 1.6, tiles: true, onlyTall: true, signs: 0.5 },
-  ozRow: { walls: [...OZ_BRICK, ...OZ_WEATHERBOARD], roofs: OZ_IRON, roof: 'hip', rise: 2 },
-  ozWalkup: { walls: OZ_BRICK, roofs: RED_TILES, roof: 'hip', rise: 1.8, tiles: true, onlyTall: true },
+  ozRow: { walls: [...OZ_BRICK, ...OZ_WEATHERBOARD], roofs: OZ_IRON, roof: 'hip', rise: 2, bays: 0.3 },
+  ozWalkup: { walls: OZ_BRICK, roofs: RED_TILES, roof: 'hip', rise: 1.8, tiles: true, onlyTall: true, bays: 0.3 },
   ozFront: { walls: [...OZ_WEATHERBOARD, '#e3c88f', '#c9d98f'], roofs: OZ_IRON },
-  africaRow: { walls: AFRICA_WALLS, roofs: AFRICA_IRON, roof: 'gable', rise: 1.2 },
-  africaWalkup: { walls: AFRICA_WALLS, roofs: [], flat: true, tanks: 0.35, tankColor: '#2b2d30' },
+  africaRow: { walls: AFRICA_WALLS, roofs: AFRICA_IRON, roof: 'gable', rise: 1.2, bays: 0.25 },
+  africaWalkup: { walls: AFRICA_WALLS, roofs: [], flat: true, tanks: 0.35, tankColor: '#2b2d30', penthouse: 0.3 },
   africaFront: { walls: AFRICA_WALLS, roofs: [], flat: true, signs: 0.5 },
-  easternRow: { walls: BAROQUE, roofs: RED_TILES, roof: 'gable', rise: 4, tiles: true },
-  easternWalkup: { walls: BAROQUE, roofs: RED_TILES, roof: 'hip', rise: 3.6, tiles: true, onlyTall: true },
+  easternRow: { walls: BAROQUE, roofs: RED_TILES, roof: 'gable', rise: 4, tiles: true, dormers: 0.45 },
+  easternWalkup: { walls: BAROQUE, roofs: RED_TILES, roof: 'hip', rise: 3.6, tiles: true, onlyTall: true, bays: 0.3 },
   easternFront: { walls: BAROQUE, roofs: RED_TILES, roof: 'gable', rise: 3.4, tiles: true, onlyTall: true },
   neRow: { walls: ['#9a4a35', '#8e4a3a', '#a85a40', '#7a3f33', '#b8805a'], roofs: [], entries: '#2f5d3a' },
   neFront: { walls: ['#9a4a35', '#8e4a3a', '#a85a40', '#c9a77c', '#efe9dc', '#5a6068'], roofs: [], awnings: ['#2f5d3a', '#8c2f2a', '#1f2f4f', '#c9b48a', '#3a3d42'], fascia: ['#1f2226', '#2f4f3a', '#8c2f2a', '#efe9dc', '#1f2f4f'] },
@@ -353,6 +365,10 @@ export function regionalize(b: Building, rnd: () => number, style: string): void
     Object.assign(k, { roof: o.roof, rise: o.rise, roofColor: roof }, o.tiles ? { tiles: true } : {}, o.toStreet ? { ridge: 'v' } : {}, o.stepped ? { stepped: true } : {});
   }
   if (o.tanks) roofClutter(b, rnd, o.tanks, o.tankColor ?? '#2b2d30', o.rebar ?? 0);
+  if (o.penthouse && rnd() < o.penthouse) for (const k of b.blocks.filter((x) => !x.plain && (x.y0 ?? 0) === 0 && x.h >= 5.5 && (x.roof === 'flat' || x.roof === undefined) && !x.taper && x.w >= 4.5 && (!o.storeys || x.h + 2.8 <= o.storeys[1] * STOREY_H + 0.01))) {
+    const top = k.h, pw = k.w * 0.6, pd = Math.min(5, k.d * 0.45), pu = k.u - k.w * 0.15, pv = k.v - 0.5;
+    if (!b.blocks.some((x) => x !== k && (x.y0 ?? 0) >= top - 0.2 && Math.abs(x.u - pu) < (x.w + pw) / 2 + 0.1 && Math.abs(x.v - pv) < (x.d + pd) / 2 + 0.1)) b.blocks.push({ u: pu, v: pv, w: pw, d: pd, h: 2.8, y0: top, color: k.color, roof: 'flat' });
+  }
   dressUp(b, rnd, o);
 }
 
@@ -360,7 +376,7 @@ export function regionalize(b: Building, rnd: () => number, style: string): void
 function dressUp(b: Building, rnd: () => number, o: Makeover): void {
   const fronts = b.blocks.filter((k) => !k.plain && (k.y0 ?? 0) === 0 && k.h >= 2.5);
   const lamell = o.lamell !== undefined && rnd() < o.lamell, lamellRoof = pick(rnd, ['#a8442f', '#2f3238', '#4a4f55', '#94402f']), balconies = !!o.balconies && rnd() < o.balconies.share;
-  const front = Math.min(...fronts.map((k) => k.v - k.d / 2));
+  const front = Math.min(...fronts.map((k) => k.v - k.d / 2)), dormers = o.dormers !== undefined && rnd() < o.dormers, bayWindows = o.bays !== undefined && rnd() < o.bays;
   if (o.frontFence && fronts.length && front > 1.4) streetFence(b, o.frontFence[0], o.frontFence[1], 0.1);
   for (const [i, k] of fronts.entries()) {
     const face = k.v - k.d / 2, top = k.h;
@@ -373,6 +389,14 @@ function dressUp(b: Building, rnd: () => number, o: Makeover): void {
     if (lamell && k.h >= 6.4 && (k.roof === 'flat' || k.roof === 'mansard' || k.roof === undefined)) {
       Object.assign(k, { roof: 'gable', rise: 1.8, roofColor: lamellRoof }, lamellRoof === '#a8442f' || lamellRoof === '#94402f' ? { tiles: true } : {});
       b.blocks.push({ u: k.u + (k.w > 8 ? k.w * 0.2 : 0), v: face - 0.6, w: Math.min(3.2, k.w * 0.4), d: 1.2, h: k.h - 3.4, y0: 3, color: '#e9e6de', plain: true });
+    }
+    // A bay window up the front, on the side away from the door's canopy (from just off the ground: so the balconies below keep clear of it, as of any bay).
+    if (bayWindows && k.h >= 5.5 && !k.taper && k.w >= 5) b.blocks.push({ u: k.u - (i % 2 ? 1 : -1) * k.w * 0.22, v: face - 0.4, w: Math.min(2.4, k.w * 0.36), d: 0.8, h: Math.min(k.h - 1, 5.9), y0: 0.05, color: k.color, roof: 'flat', windows: 'bands' }); // (bands: a bay is glass all round, and within the house's triangles)
+    // A dormer in a roof pitched along the street, one a house (two cost a row a quarter more triangles): set into the slope (its sill a
+    // little below the roof there, so it never stands proud of it at the back), a little gable of its own to the street.
+    if (dormers && !k.taper && k.roof === 'gable' && !k.ridge && k.w >= 4 && k.d >= 6) {
+      const rise = k.rise ?? 2.6, at = 1.4, sill = top + (rise * at) / (k.d / 2) - 0.3;
+      b.blocks.push({ u: k.u, v: face + at + 1.4, w: 1.7, d: 2.8, h: 1.3, y0: sill, color: k.color, roof: 'gable', ridge: 'v', rise: 0.6, roofColor: k.roofColor, windows: 'bands' });
     }
     // (no wider than leaves a little wall to the bay windows either side, if there are any: not into them)
     const bays = b.blocks.filter((x) => !x.plain && (x.y0 ?? 0) > 0 && x.v + x.d / 2 <= face + 0.05 && x.v + x.d / 2 > face - 2);
@@ -636,10 +660,16 @@ export function pencilShops(b: Building, rnd: () => number): void {
  * floor to the street, a lift tower on the roof; a lawn and parking round it.
  */
 export function apartmentSlab(b: Building, rnd: () => number): void {
-  const floors = 10 + ((rnd() * 6) | 0), h = floors * 3, wall = pick(rnd, ['#f2efe8', '#ebe5d6', '#e6e8e6', '#efe6d8']), w = b.w - 6, d = 12, front = 6;
-  b.blocks.push({ u: 0, v: front + d / 2, w, d, h, color: wall, roof: 'flat' });
-  b.blocks.push({ u: w / 2 - 4, v: front + d / 2, w: 5, d: 6, h: 3, y0: h, color: wall, plain: true }); // the lift's tower
-  for (let y = 3; y < h - 1; y += 3) b.blocks.push({ u: 0, v: front - 0.6, w: w - 0.6, d: 1.2, h: 0.09, y0: y, color: '#d9d6cf', plain: true, detail: true });
+  // (in one of three forms, the variety check, 20 November: the slab; the slab with a wing back down one side; a lower 'mansion' whose top
+  // floors step back, as Japan's sunlight rules have them do)
+  const form = (rnd() * 3) | 0, mansion = form === 2;
+  const floors = mansion ? 6 + ((rnd() * 4) | 0) : 10 + ((rnd() * 6) | 0), h = floors * 3, wall = pick(rnd, ['#f2efe8', '#ebe5d6', '#e6e8e6', '#efe6d8', '#d9cfc0', '#c9b8a6']), w = b.w - 6, d = 12, front = 6;
+  const steps = mansion ? 2 + ((rnd() * 2) | 0) : 0, base = h - steps * 3;
+  b.blocks.push({ u: 0, v: front + d / 2, w, d, h: base, color: wall, roof: 'flat' });
+  for (let k = 0; k < steps; k++) b.blocks.push({ u: 0, v: front + d / 2 + (k + 1) * 1.2, w: w - 2 * (k + 1), d: d - (k + 1) * 2.4, h: 3, y0: base + k * 3, color: wall, roof: 'flat' });
+  if (form === 1) { const s = rnd() < 0.5 ? -1 : 1, wd = Math.min(b.d - front - d - 9, 16); if (wd > 5) b.blocks.push({ u: s * (w / 2 - 5), v: front + d + wd / 2 - 0.3, w: 10, d: wd + 0.6, h: h - 6, color: wall, roof: 'flat' }); }
+  if (!mansion) b.blocks.push({ u: w / 2 - 4, v: front + d / 2, w: 5, d: 6, h: 3, y0: h, color: wall, plain: true }); // the lift's tower
+  for (let y = 3; y < base - 1; y += 3) b.blocks.push({ u: 0, v: front - 0.6, w: w - 0.6, d: 1.2, h: 0.09, y0: y, color: '#d9d6cf', plain: true, detail: true });
   for (let u = -b.w / 2 + 4; u < b.w / 2 - 3; u += 3.2) b.spaces.push(localSpace(b, u, b.d - 4, 1));
   b.paved.push({ u: 0, v: b.d - 4, w: b.w - 4, d: 7, noApron: true });
   underground(b, Math.round(b.households * 0.3), 0, b.d - 2);
@@ -762,6 +792,7 @@ export function latinHouse(b: Building, rnd: () => number): void {
  * paved court on two sides, flat roofs with a parapet and a water tank, a palm in the court.
  */
 export function courtyardHouse(b: Building, rnd: () => number): void {
+  if (rnd() < 0.45) { menaVilla(b, rnd); return; }
   const wall = pick(rnd, MENA_WALLS), side = rnd() < 0.5 ? -1 : 1, D = Math.min(b.d - 6, 20 + rnd() * 3), h = rnd() < 0.3 ? 6.4 : 3.4;
   b.blocks.push({ u: 0, v: 0.3, w: b.w - 0.4, d: 0.4, h: 2.8, color: wall, plain: true }); // the wall to the street, down the sides and across the back
   for (const s of [-1, 1]) b.blocks.push({ u: s * (b.w / 2 - 0.2), v: b.d / 2, w: 0.4, d: b.d - 0.6, h: s === side ? 2.8 : 2, color: wall, plain: true });
@@ -776,14 +807,54 @@ export function courtyardHouse(b: Building, rnd: () => number): void {
 }
 
 /**
- * Flats in a city of Latin America or the Middle East: a concrete slab along the lot, painted or plain, a balcony at every floor to the
- * street, water tanks on the roof.
+ * A villa of the Gulf, the Levant and the Maghreb's newer suburbs (the variety check, 20 November: the courtyard house was the only one):
+ * a cube of render behind a high wall and a gate, its upper floor set back over a roof terrace with a parapet, a stair's cabin on the
+ * roof, white tanks, a palm in the forecourt.
+ */
+function menaVilla(b: Building, rnd: () => number): void {
+  const wall = pick(rnd, MENA_WALLS), tight = attached(b), side = rnd() < 0.5 ? -1 : 1, setback = tight ? 3.5 : 5, w = tight ? b.w - 0.4 : Math.min(b.w - 4, 14);
+  const d = Math.min(b.d - setback - 4, 11 + rnd() * 3), two = rnd() < 0.75, top = two ? 7 : 3.6, uw = w - 3 - rnd() * 2;
+  b.blocks.push({ u: 0, v: setback + d / 2, w, d, h: 3.6, color: wall, roof: 'flat', windows: 'bands' });
+  if (two) b.blocks.push({ u: side * (w - uw) / 2, v: setback + d / 2 + 1.2, w: uw, d: d - 2.4, h: 3.4, y0: 3.6, color: wall, roof: 'flat', windows: 'bands' });
+  b.blocks.push({ u: 0, v: setback + 0.2, w: w - 0.2, d: 0.3, h: 0.9, y0: 3.6, color: wall, plain: true }); // the terrace's parapet
+  b.blocks.push({ u: side * (w / 2 - 2.2), v: setback + d - 2.4, w: 2.8, d: 3.2, h: 2.4, y0: top, color: wall, plain: true }); // the stair's cabin
+  roofClutter(b, rnd, 0.8, '#f2f0ea', 0, 1);
+  b.blocks.push({ u: -side * 1.8, v: 0.3, w: b.w - 4.2, d: 0.4, h: 2.6, color: wall, plain: true }); // the wall to the street,
+  b.blocks.push({ u: side * (b.w / 2 - 1.9), v: 0.2, w: 3.2, d: 0.12, h: 2.4, color: pick(rnd, MENA_DOORS), plain: true }); // and its gate
+  b.paved.push({ u: 0, v: setback / 2 + 0.3, w: b.w - 1, d: setback - 0.4, color: '#d9c9a8', noApron: true });
+  b.spaces.push(localSpace(b, side * (b.w / 2 - 1.9), setback / 2 + 0.3, 1));
+  if (tight) yardPaved(b, setback + d, SAND_EARTH); else backGarden(b, setback + d, wall);
+  if (rnd() < 0.6) b.trees = [{ u: -side * (w / 2 - 1.5), v: setback / 2, s: 0.8, palm: true }];
+}
+
+/**
+ * Flats in a city of Latin America, the Middle East, South Asia, Southeast Asia, Africa or Oceania: concrete along the lot, painted or plain,
+ * a balcony at every floor to the street, water tanks on the roof. In one of four forms (the variety check, 20 November: it was only ever
+ * the one slab): the slab; two blocks with a gap between, one of them lower; an L, a wing back down one side; the slab with its top floors
+ * stepped back to a roof terrace.
  */
 export function concreteBlock(b: Building, rnd: () => number, walls: readonly string[], floors: [number, number], tankColor: string | null): void {
   const n = floors[0] + ((rnd() * floors[1]) | 0), h = n * 3, wall = pick(rnd, walls), w = b.w - 6, d = 13, front = 5;
-  b.blocks.push({ u: 0, v: front + d / 2, w, d, h, color: wall, roof: 'flat' });
-  for (let y = 3; y < h - 1; y += 3) b.blocks.push({ u: 0, v: front - 0.5, w: w - 0.8, d: 1, h: 0.1, y0: y, color: '#d9d4c8', plain: true, detail: true });
-  if (tankColor) for (let k = 0; k < 3; k++) b.blocks.push({ u: -w / 2 + 3 + k * (w - 6) / 2, v: front + d - 2, w: 1.6, d: 1.6, h: 1.6, y0: h + 0.5, color: tankColor, plain: true, tank: 0.5 });
+  const form = n >= 5 ? (rnd() * 4) | 0 : (rnd() * 3) | 0;
+  // The masses, [u, v, w, d, h, y0], each with its balconies to the street and its tanks.
+  const masses: [number, number, number, number, number, number][] = [];
+  if (form === 1) {
+    const bw = (w - 4) / 2, low = Math.max(3, n - 1 - ((rnd() * 3) | 0)) * 3, lowSide = rnd() < 0.5 ? -1 : 1;
+    for (const s of [-1, 1]) masses.push([s * (bw / 2 + 2), front + d / 2, bw, d, s === lowSide ? low : h, 0]);
+  } else if (form === 2) {
+    const wingD = Math.min(b.d - front - d - 9, 14), s = rnd() < 0.5 ? -1 : 1;
+    masses.push([0, front + d / 2, w, d, h, 0]);
+    if (wingD > 5) masses.push([s * (w / 2 - 5), front + d + wingD / 2 - 0.3, 10, wingD + 0.6, h - 3, 0]); // (into the slab a little: their faces in one plane would fight)
+  } else if (form === 3) {
+    masses.push([0, front + d / 2, w, d, h - 6, 0], [0, front + d / 2 + 1.5, w - 8, d - 3, 6, h - 6]);
+  } else masses.push([0, front + d / 2, w, d, h, 0]);
+  for (const [u, v, mw, md, mh, y0] of masses) {
+    b.blocks.push({ u, v, w: mw, d: md, h: mh, ...(y0 ? { y0 } : {}), color: wall, roof: 'flat' });
+    const face = v - md / 2, top = y0 + mh;
+    if (face < front + 1) for (let y = y0 + 3; y < top - 1; y += 3) b.blocks.push({ u, v: face - 0.5, w: mw - 0.8, d: 1, h: 0.1, y0: y, color: '#d9d4c8', plain: true, detail: true });
+    if (tankColor && !(form === 3 && !y0)) for (let k = 0; k < (mw > 20 ? 3 : 2); k++) b.blocks.push({ u: u - mw / 2 + 2.5 + k * (mw - 5) / (mw > 20 ? 2 : 1), v: v + md / 2 - 2, w: 1.6, d: 1.6, h: 1.6, y0: top + 0.5, color: tankColor, plain: true, tank: 0.5 });
+  }
+  if (form === 3) b.blocks.push({ u: 0, v: front + 0.4, w: w - 0.4, d: 0.3, h: 1, y0: h - 6, color: wall, plain: true }); // the roof terrace's parapet
   for (let u = -b.w / 2 + 4; u < b.w / 2 - 3; u += 3.2) b.spaces.push(localSpace(b, u, b.d - 4, 1));
   b.paved.push({ u: 0, v: b.d - 4, w: b.w - 4, d: 7, noApron: true });
   underground(b, Math.round(b.households * 0.3), 0, b.d - 2);
@@ -802,8 +873,15 @@ function balcony(b: Building, u: number, v: number, w: number, y: number, color:
  */
 export function southAsiaHouse(b: Building, rnd: () => number): void {
   const tight = attached(b), wall = pick(rnd, SOUTH_ASIA_PAINT), floors = rnd() < 0.75 ? 2 : 3, h = floors * 3.1, setback = tight ? 3 : 2.5, d = Math.min(10 + rnd() * 3, b.d - setback - 1), w = tight ? b.w - 0.1 : Math.min(10.5, b.w - 3);
-  b.blocks.push({ u: 0, v: setback + d / 2, w, d, h, color: wall, roof: 'flat' });
-  for (let f = 1; f < floors; f++) balcony(b, -w * 0.15, setback, w * 0.5, f * 3.1, wall);
+  // (as often as not the upper floors reach out over the front, a metre or so: the variety check, 20 November)
+  const out = floors > 1 && setback > 2 && rnd() < 0.45 ? 1.2 : 0;
+  if (out) {
+    b.blocks.push({ u: 0, v: setback + d / 2, w, d, h: 3.1, color: wall, roof: 'flat', windows: 'bands' }); // (the ground floor: its shutters and its door in a band)
+    b.blocks.push({ u: 0, v: setback + d / 2 - out / 2, w, d: d + out, h: h - 3.1, y0: 3.1, color: wall, roof: 'flat' });
+  } else {
+    b.blocks.push({ u: 0, v: setback + d / 2, w, d, h, color: wall, roof: 'flat' });
+    for (let f = 1; f < floors; f++) balcony(b, -w * 0.15, setback, w * 0.5, f * 3.1, wall);
+  }
   b.blocks.push({ u: w / 2 - 2, v: setback + d - 2.2, w: 3, d: 3.6, h: 2.4, y0: h, color: wall, plain: true }); // the stair's cabin
   roofClutter(b, rnd, 0.9, '#2b2d30', 0.3, 1);
   const gate = rnd() < 0.5 ? -1 : 1;
@@ -819,9 +897,11 @@ export function southAsiaHouse(b: Building, rnd: () => number): void {
  */
 export function chinaHouse(b: Building, rnd: () => number): void {
   const tight = attached(b), wall = pick(rnd, CHINA_TILE), floors = rnd() < 0.45 ? 3 : 2, h = floors * 3.2, setback = tight ? 3.5 : 4, d = Math.min(10 + rnd() * 2, b.d - setback - 1), w = tight ? b.w - 0.1 : Math.min(10.5, b.w - 3);
-  b.blocks.push({ u: 0, v: setback + d / 2, w, d, h, color: wall, roof: 'flat', glass: CHINA_GLASS });
+  // (a third under a hip of glazed tiles, as the newer village houses are: the variety check, 20 November)
+  const hipped = rnd() < 0.35;
+  b.blocks.push({ u: 0, v: setback + d / 2, w, d, h, color: wall, roof: hipped ? 'hip' : 'flat', ...(hipped ? { rise: 2.2, roofColor: rnd() < 0.5 ? '#a8442f' : '#4f5258', tiles: true as const } : {}), glass: CHINA_GLASS });
   for (let f = 1; f < floors; f++) balcony(b, 0, setback, w * 0.6, f * 3.2, '#e9e6de');
-  if (rnd() < 0.4) b.blocks.push({ u: 0, v: setback + d / 2, w: w * 0.5, d: d * 0.5, h: 0.4, y0: h, color: wall, roof: 'hip', rise: 1.6, roofColor: rnd() < 0.5 ? '#a8442f' : '#4f5258', tiles: true, plain: true });
+  if (hipped) { /* (no pavilion or tanks on a pitched roof) */ } else if (rnd() < 0.4) b.blocks.push({ u: 0, v: setback + d / 2, w: w * 0.5, d: d * 0.5, h: 0.4, y0: h, color: wall, roof: 'hip', rise: 1.6, roofColor: rnd() < 0.5 ? '#a8442f' : '#4f5258', tiles: true, plain: true });
   else roofClutter(b, rnd, 0.6, '#c9ccd1', 0, 1);
   b.blocks.push({ u: 0, v: 0.25, w: b.w - 0.4, d: 0.3, h: 1.8, color: '#d9d6cf', plain: true }); // the wall to the street
   b.blocks.push({ u: b.w / 4, v: 0.1, w: 2.4, d: 0.12, h: 2.2, color: '#8c2f2a', plain: true }); // its red gate
@@ -835,9 +915,18 @@ export function chinaHouse(b: Building, rnd: () => number): void {
  */
 export function chinaTowers(b: Building, rnd: () => number): void {
   const n = 20 + ((rnd() * 11) | 0), h = n * 3, wall = pick(rnd, ['#eceae4', '#e2e0da', '#d9dde0', '#e9e1d2']), s = Math.min(17, b.w - 12), u = (rnd() < 0.5 ? -1 : 1) * 3, v = 10 + s / 2;
-  b.blocks.push({ u, v, w: s, d: s, h, color: wall, roof: 'flat', glass: CHINA_GLASS, windows: 'bands' }); // (bands: thirty floors for the triangles of fifteen)
-  b.blocks.push({ u, v, w: 4, d: 4, h: 3, y0: h, color: wall, plain: true }); // the lift's tower
-  for (let y = 6; y < h - 1; y += 6) b.blocks.push({ u, v: v - s / 2 - 0.5, w: s - 1, d: 1, h: 0.1, y0: y, color: '#d9d6cf', plain: true, detail: true });
+  // (in one of three forms, the variety check, 20 November: the point tower; two slimmer ones side by side, one lower; a slab, the 'board
+  // building' of the estates of the 1990s and 2000s, lower and along the street, its top floor stepped in)
+  const form = (rnd() * 3) | 0;
+  const towers: [number, number, number, number, number][] = form === 1
+    ? [[-(b.w / 4 - 0.5), 10 + 6.5, Math.min(13, b.w / 2 - 5), 13, h], [b.w / 4 - 0.5, 10 + 6.5, Math.min(13, b.w / 2 - 5), 13, h - 3 * (2 + ((rnd() * 5) | 0))]]
+    : form === 2 ? [[0, 10 + 7, b.w - 8, 14, Math.max(60, h - 12)]] : [[u, v, s, s, h]];
+  for (const [tu, tv, tw, td, th] of towers) {
+    b.blocks.push({ u: tu, v: tv, w: tw, d: td, h: th, color: wall, roof: 'flat', glass: CHINA_GLASS, windows: 'bands' }); // (bands: thirty floors for the triangles of fifteen)
+    if (form === 2) b.blocks.push({ u: tu, v: tv + 1.5, w: tw - 6, d: td - 3, h: 3, y0: th, color: wall, roof: 'flat', glass: CHINA_GLASS, windows: 'bands' });
+    else b.blocks.push({ u: tu, v: tv, w: 4, d: 4, h: 3, y0: th, color: wall, plain: true }); // the lift's tower
+    for (let y = 6; y < th - 1; y += 6) b.blocks.push({ u: tu, v: tv - td / 2 - 0.5, w: tw - 1, d: 1, h: 0.1, y0: y, color: '#d9d6cf', plain: true, detail: true });
+  }
   b.blocks.push({ u: 0, v: 4.5, w: b.w - 4, d: 8, h: 4.2, color: '#c9ccd1', roof: 'flat', windows: 'bands', glass: CHINA_GLASS }); // the shops along the street
   b.blocks.push({ u: 0, v: 0.4, w: b.w - 5, d: 0.2, h: 0.9, y0: 3.2, color: pick(rnd, SIGNS), plain: true }); // their sign band
   for (let u = -b.w / 2 + 4; u < b.w / 2 - 3; u += 3.2) b.spaces.push(localSpace(b, u, b.d - 4, 1));
@@ -872,15 +961,42 @@ export function stiltHouse(b: Building, rnd: () => number): void {
 const LINK_WALLS = ['#f2ece0', '#efe3c8', '#e9e6de', '#f2d9c0', '#e4e8e0', '#f4e9b8'];
 const LINK_ROOFS = ['#a8442f', '#8c3a2a', '#b5513a', '#5d6168', '#4a5a6e', '#6b4a3e'];
 
+/** One draw, 0 to 1, for a whole row of houses: the street side they front (one developer's row is built to one design). */
+const rowDraw = (b: Building, rnd: () => number): number => {
+  if (!b.access) return rnd();
+  let h = Math.imul((b.access.seg * 2 + (b.access.side === 1 ? 1 : 0)) >>> 0, 2654435761); h ^= h >>> 15; h = Math.imul(h, 2246822519); h ^= h >>> 13;
+  return (h >>> 0) / 4294967296;
+};
+
 /**
- * A link house, the suburb of Malaysia, Thailand and Indonesia: two storeys of pale render the lot's full width, in a row with its
- * neighbours under one long roof of tiles (its ridge along the street, so the row's roofs run on as one), a car porch under a flat slab
- * in front, a grille fence and gate to the street, a paved yard at the back.
+ * A link house, the suburb of Malaysia, Thailand and Indonesia: a house the lot's full width, in a row with its neighbours, a car porch in
+ * front, a grille fence and gate to the street, a paved yard at the back. A row is built to one of three designs (rowDraw):
+ *  - the classic of the 1980s and 90s: two storeys of pale render under a long roof of tiles along the street, broken at every house by
+ *    its party wall standing up through the roof and by a bay over the porch with a gable of its own to the street (without them, the
+ *    variety check found, a row read as one long warehouse);
+ *  - the newer box: two storeys under a flat roof behind a parapet, a coloured fin up one side of its front, a tank on the roof;
+ *  - the Thai shop-less townhouse: three storeys, flat-roofed, a balcony on each upper floor behind a rail.
  */
 export function linkHouse(b: Building, rnd: () => number): void {
   const wall = pick(rnd, LINK_WALLS), roof = pick(rnd, LINK_ROOFS), setback = 5.5, w = b.w - 0.1, d = Math.max(8, Math.min(12 + rnd() * 2, b.d - setback - 2));
+  const row = rowDraw(b, rnd), design = row < 0.5 ? 0 : row < 0.78 ? 1 : 2, side = row * 7 % 1 < 0.5 ? -1 : 1;
   b.blocks.push({ u: 0, v: 0, w: 0, d: 0, h: 0.01, color: roof });
-  b.blocks.push({ u: 0, v: setback + d / 2, w, d, h: 6.4, color: wall, roof: 'gable', rise: 2.2, roofColor: roof, tiles: true });
+  if (design === 0) {
+    b.blocks.push({ u: 0, v: setback + d / 2, w, d, h: 6.4, color: wall, roof: 'gable', rise: 2.2, roofColor: roof, tiles: true });
+    // (the party wall: its face just inside the house's own side, where in one plane with it the two would fight; it stands a little proud of the roof, its slope the roof's)
+    b.blocks.push({ u: w / 2 - 0.2, v: setback + d / 2, w: 0.3, d: d + 0.4, h: 6.4, color: '#e9e6de', roof: 'gable', rise: 2.55, roofColor: '#d9d6cf', plain: true });
+    if (w >= 6) b.blocks.push({ u: side * (w / 2 - 2.1), v: setback - 0.9, w: 3.4, d: 2.4, h: 3.38, y0: 3.02, color: wall, roof: 'gable', ridge: 'v', rise: 1.5, roofColor: roof, tiles: true }); // the bay over the porch
+  } else if (design === 1) {
+    b.blocks.push({ u: 0, v: setback + d / 2, w, d, h: 7, color: wall, roof: 'flat' });
+    b.blocks.push({ u: side * (w / 2 - 0.5), v: setback - 0.3, w: 0.6, d: 0.7, h: 7.4, color: pick(rnd, ['#5d6168', '#8a9097', '#6b4a3e', '#c9643f', '#2f5d7c']), plain: true }); // the fin
+    b.blocks.push({ u: -side * (w / 2 - 1.6), v: setback + d - 1.6, w: 1.4, d: 1.4, h: 1.4, y0: 7.5, color: '#c9ccd1', plain: true, tank: 0.5 });
+  } else {
+    b.blocks.push({ u: 0, v: setback + d / 2, w, d, h: 9.3, color: wall, roof: 'flat' });
+    for (const y of [3.1, 6.2]) {
+      b.blocks.push({ u: 0, v: setback - 0.6, w: w - 0.6, d: 1.2, h: 0.18, y0: y, color: '#e2ded5', plain: true }); // the balcony,
+      b.blocks.push({ u: 0, v: setback - 1.15, w: w - 0.6, d: 0.08, h: 0.95, y0: y + 0.18, color: '#4a4d52', plain: true, detail: true }); // its rail
+    }
+  }
   b.blocks.push({ u: 0, v: setback / 2 + 0.2, w: w - 0.2, d: setback - 0.6, h: 0.22, y0: 2.8, color: '#e2ded5', plain: true }); // the car porch's slab
   b.blocks.push({ u: 0, v: 0.25, w: b.w - 0.3, d: 0.15, h: 1.5, color: '#4a4d52', plain: true, detail: true }); // the grille fence and gate
   b.paved.push({ u: 0, v: setback / 2, w: b.w - 0.4, d: setback, color: YARD_CONCRETE });
@@ -967,7 +1083,20 @@ export function easternHouse(b: Building, rnd: () => number): void {
  */
 export function panelBlock(b: Building, rnd: () => number): void {
   const n = rnd() < 0.45 ? 5 : 9, h = n * 2.8, wall = pick(rnd, PANELS), w = b.w - 4, d = 12, front = 6;
+  // (beside the slab, the variety check, 20 November: a point tower of sixteen storeys, the 'tochka'; an L of two slabs round a corner)
+  const form = (rnd() * 4) | 0;
+  if (form === 3) { // the tochka
+    const th = (12 + ((rnd() * 5) | 0)) * 2.8, s = 18;
+    b.blocks.push({ u: 0, v: front + s / 2, w: s, d: s, h: th, color: wall, roof: 'flat', glass: '#5a6a78', windows: 'bands' });
+    b.blocks.push({ u: 0, v: front + s / 2, w: 5, d: 5, h: 2.8, y0: th, color: wall, plain: true }); // the lift's room
+    for (const su of [-1, 1]) b.blocks.push({ u: su * 4.5, v: front - 0.6, w: 3, d: 1.2, h: th - 3, y0: 2.8, color: '#d9d6cf', plain: true }); // stacks of glazed balconies
+    for (let u = -b.w / 2 + 4; u < b.w / 2 - 3; u += 3.2) b.spaces.push(localSpace(b, u, b.d - 4, 1));
+    b.paved.push({ u: 0, v: b.d - 4, w: b.w - 4, d: 7, noApron: true });
+    underground(b, Math.round(b.households * 0.3), 0, b.d - 2);
+    return;
+  }
   b.blocks.push({ u: 0, v: front + d / 2, w, d, h, color: wall, roof: 'flat', glass: '#5a6a78' });
+  if (form === 2) { const s = rnd() < 0.5 ? -1 : 1, wd = Math.min(b.d - front - d - 9, 16); if (wd > 5) b.blocks.push({ u: s * (w / 2 - 6), v: front + d + wd / 2 - 0.3, w: 12, d: wd + 0.6, h, color: wall, roof: 'flat', glass: '#5a6a78' }); }
   for (let k = 1; k < 4; k++) b.blocks.push({ u: -w / 2 + (k * w) / 4, v: front - 0.05, w: 0.2, d: 0.12, h, color: '#9a9a96', plain: true, detail: true }); // (the joints between sections)
   if (rnd() < 0.5) b.blocks.push({ u: -w / 4, v: front - 0.6, w: 3, d: 1.2, h: h - 3, y0: 2.8, color: '#d9d6cf', plain: true }); // a stack of glazed balconies
   for (let u = -b.w / 2 + 4; u < b.w / 2 - 3; u += 3.2) b.spaces.push(localSpace(b, u, b.d - 4, 1));

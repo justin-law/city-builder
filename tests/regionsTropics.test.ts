@@ -20,7 +20,7 @@ const standing = (b: Building) => b.blocks.filter((k) => (k.y0 ?? 0) === 0 && k.
 const raised = (b: Building) => b.blocks.filter((k) => !k.plain && (k.y0 ?? 0) > 1);
 const posts = (b: Building) => b.blocks.filter((k) => k.plain && k.w === 0.35 && k.d === 0.35);
 const species = (r: 'southeastAsia' | 'oceania') => [...new Set(Array.from({ length: 200 }, (_, i) => speciesOf(r, (i % 10) / 10, ((i * 37) % 100) / 100)))].sort();
-const SEA = ['stiltHouse', 'linkHouse', 'shophouse', 'tubeHouse', 'seaBlock', 'seaFront'], OZ = ['queenslander', 'redBungalow', 'ozRow', 'ozWalkup', 'ozBlock', 'ozFront'];
+const SEA = ['stiltHouse', 'linkHouse', 'shophouse', 'tubeHouse', 'seaBlock', 'seaShopFlats', 'seaCondo', 'seaCorridor', 'seaFront'], OZ = ['queenslander', 'redBungalow', 'ozRow', 'ozWalkup', 'ozBlock', 'ozFront'];
 
 describe('Southeast Asia, and Oceania', () => {
   afterEach(() => { forceRegion(null); });

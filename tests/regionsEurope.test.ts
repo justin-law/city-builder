@@ -101,7 +101,7 @@ describe('the British Isles, and Japan and Korea', () => {
     }
     const slabs = many('apartments', 40).filter((b) => styleKey(b) === 'apartmentSlab');
     expect(slabs.length).toBeGreaterThan(10);
-    for (const b of slabs) expect(Math.max(...standing(b).map((k) => k.h))).toBeGreaterThanOrEqual(30);
+    for (const b of slabs) expect(Math.max(...b.blocks.filter((k) => !k.plain).map((k) => (k.y0 ?? 0) + k.h))).toBeGreaterThanOrEqual(18); // (ten floors and up; a stepped mansion from six)
     const shops = many('storefront').filter((b) => styleKey(b) === 'japanFront');
     for (const b of shops) for (const k of standing(b)) expect(k.h).toBeGreaterThanOrEqual(6.4);
     expect([...new Set(Array.from({ length: 200 }, (_, i) => speciesOf('japanKorea', (i % 10) / 10, ((i * 37) % 100) / 100)))].sort()).toEqual([0, 1, 5]);

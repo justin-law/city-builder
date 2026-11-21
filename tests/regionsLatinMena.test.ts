@@ -46,7 +46,7 @@ describe('Latin America, and the Middle East and North Africa', () => {
     }
     const flats = many('apartments', 40).filter((b) => styleKey(b) === 'latinBlock');
     expect(flats.length).toBeGreaterThan(10);
-    for (const b of flats) { expect(tanks(b)).toHaveLength(3); expect(standing(b)[0].h).toBeGreaterThanOrEqual(18); }
+    for (const b of flats) { expect(tanks(b).length).toBeGreaterThanOrEqual(2); expect(Math.max(...b.blocks.filter((k) => !k.plain).map((k) => (k.y0 ?? 0) + k.h))).toBeGreaterThanOrEqual(18); } // (in four forms: the variety check)
     expect(species('latinAmerica')).toEqual([0, 2, 7]);
   });
 
@@ -54,9 +54,14 @@ describe('Latin America, and the Middle East and North Africa', () => {
     forceRegion('mena');
     const houses = many('house').filter((b) => styleKey(b) === 'courtyardHouse');
     expect(houses.length).toBeGreaterThan(50);
+    // (courtyard houses, and since the variety check villas: a cube behind a wall and a gate, its upper floor back over a roof terrace)
+    const villa = (b: Building) => b.blocks.some((k) => k.plain && k.y0 === 3.6 && k.h === 0.9);
+    expect(houses.filter(villa).length / houses.length).toBeGreaterThan(0.25);
+    expect(houses.filter(villa).length / houses.length).toBeLessThan(0.65);
     for (const b of houses) {
-      expect(b.blocks.some((k) => k.plain && k.h === 2.8 && k.v < 0.5 && k.w > b.w - 1)).toBe(true); // (the wall to the street)
       for (const k of standing(b)) expect(k.roof).toBe('flat');
+      if (villa(b)) { expect(b.blocks.some((k) => k.plain && k.h === 2.6 && k.v < 0.5)).toBe(true); continue; }
+      expect(b.blocks.some((k) => k.plain && k.h === 2.8 && k.v < 0.5 && k.w > b.w - 1)).toBe(true); // (the wall to the street)
       expect(standing(b).every((k) => k.v - k.d / 2 > 5)).toBe(true); // (rooms behind a court)
     }
     expect(houses.some((b) => b.trees?.some((t) => t.palm))).toBe(true);

@@ -270,6 +270,12 @@ export const STYLES: StyleDef[] = [
   { id: 92, kind: 'storefront', key: 'neFront', regions: { usNortheast: 1 }, fits: (b) => !keptOut(b) },
   // Southeast Asia's suburbs (the real-places check): rows of two-storey link houses with a car porch, from Subang Jaya to Bangkok's edge.
   { id: 93, kind: 'house', key: 'linkHouse', regions: { southeastAsia: 3 } },
+  // Southeast Asia's flats (the variety check, 20 November: every block was the one painted slab, the bigger sizes the American set): shop
+  // flats over a five-foot way, condos on car-park podiums, corridor flats, and condo towers for the tower zones (layouts/seAsia.ts).
+  { id: 94, kind: 'apartments', key: 'seaShopFlats', regions: { southeastAsia: 1 }, fits: (b) => (b.size ?? 'medium') === 'medium' || b.size === 'small' },
+  { id: 95, kind: 'apartments', key: 'seaCondo', regions: { southeastAsia: 1.2 }, fits: (b) => (b.size ?? 'medium') === 'medium' || b.size === 'large' },
+  { id: 96, kind: 'apartments', key: 'seaCorridor', regions: { southeastAsia: 1 }, fits: (b) => b.size !== 'tall' },
+  { id: 97, kind: 'apartments', key: 'seaTower', regions: { southeastAsia: 1 }, fits: (b) => b.size === 'tall' },
 ];
 
 /** Out past the inner ring, where a town gives way to villages and fields. */

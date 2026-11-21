@@ -18,6 +18,7 @@ import { applyCapacity, averageOf, capacityMeasure, floorArea, sizedLot, sizeOf,
 import { clipToWedge, FLATIRON_KINDS, flatironLayout, type Taper, type Wedge } from './wedge';
 import { keepsGlobal, pickStyle, styleKey, worldRegion } from './regions';
 import { neCourt, neHouse } from './layouts/northeast';
+import { seaCondo, seaCorridor, seaShopFlats, seaTower } from './layouts/seAsia';
 import { apartmentSlab, britishSemi, britishTerrace, europeanBlock, germanHouse, japanHouse, medHouse, nordicHouse, africaHouse, AFRICA_WALLS, chinaHouse, chinaTowers, easternHouse, panelBlock, OZ_WEATHERBOARD, queenslander, redBungalow, SEA_PAINT, stiltHouse, linkHouse, concreteBlock, courtyardHouse, SOUTH_ASIA_PAINT, southAsiaHouse, gardenCourt, LATAM_FLATS, latinHouse, MENA_WALLS, puebloHouse, ranchHouse, regionalize, sunStrip, westernHouse, whiteCube } from './layouts/regional';
 export { bayLength, landfillDocks } from './layouts/civic';
 export { terminalDocks } from './layouts/outskirts';
@@ -634,6 +635,12 @@ function sizedTower(b: Building, rnd: () => number, large: boolean): void {
  * behind and below.
  */
 function apartmentLayout(b: Building, rnd: () => number): void {
+  // (Southeast Asia's flats, which come in every size: see layouts/seAsia.ts)
+  const sea = forced ? undefined : styleKey(b);
+  if (sea === 'seaTower') { seaTower(b, rnd, 55 + rnd() ** 1.5 * 165 * towerScale); return; }
+  if (sea === 'seaCondo') { seaCondo(b, rnd); return; }
+  if (sea === 'seaCorridor') { seaCorridor(b, rnd); return; }
+  if (sea === 'seaShopFlats') { seaShopFlats(b, rnd); return; }
   if (sizeOf(b) === 'tall') { forced = null; residentialTower(b, rnd); return; }
   if (sizeOf(b) !== 'medium') { forced = null; sizedApartments(b, rnd, sizeOf(b) === 'large'); return; }
   // (in the pilot regions, a European city block: see layouts/regional.ts; not when a downtown asks for a period's)
@@ -841,7 +848,11 @@ function sizedApartments(b: Building, rnd: () => number, large: boolean): void {
   const look = (rnd() * 3) | 0;
   if (!large) {
     const floors = 3 + ((rnd() * 2) | 0), h = floors * 3.2, w = b.w - 4, d = 12, v = 4 + d / 2;
-    if (look === 0) { // a brick walk-up: stoops, a fire escape, a cornice and a tank on the roof
+    if (look === 0 && !keepsGlobal()) { // (outside North America no fire escapes or wooden tanks: a rendered walk-up, balconies either side of its stair)
+      add({ u: 0, v, w, d, h, color: one(['#efe6d4', '#e3dccb', '#e9e1cf', '#d9d6cf', '#f2ece0', '#e6d8c0']), roof: 'flat' });
+      for (const su of [-1, 1]) for (let y = 3.2; y < h - 1; y += 3.2) add({ u: su * w * 0.28, v: 3.5, w: 3.4, d: 1, h: 0.9, y0: y, color: '#e9e6de', plain: true, detail: true });
+      add({ u: 0, v: 3.7, w: 2.6, d: 0.6, h: h + 1.2, color: '#d9d4c8', plain: true }); // the stair's tower
+    } else if (look === 0) { // a brick walk-up: stoops, a fire escape, a cornice and a tank on the roof
       const brick = one(BRICK);
       add({ u: 0, v, w, d, h, color: brick, roof: 'flat' });
       add({ u: 0, v: 4.2, w: w + 0.4, d: 0.9, h: 1, y0: h - 0.6, color: one(CORNICE), plain: true });

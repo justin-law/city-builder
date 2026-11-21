@@ -89,12 +89,17 @@ describe('the real-places fixes', () => {
     for (const r of ['britishIsles', 'northAmerica', 'nordic', 'oceania'] as const) { forceRegion(r); expect(packs('house'), r).toBe(false); }
   });
 
-  it('Southeast Asian suburbs are mostly two-storey link houses with a car porch, the row under one long roof', () => {
+  it('Southeast Asian suburbs are mostly link houses with a car porch, a row built to one design', () => {
     forceRegion('southeastAsia');
     const row = packedRow(), links = row.filter((b) => styleKey(b) === 'linkHouse');
     expect(links.length / row.length).toBeGreaterThan(0.6);
+    // (one of three designs down a street side: under a long roof of tiles, broken by party walls and bays; a flat-roofed box; three storeys)
+    const main = (b: Building) => b.blocks.find((k) => !k.plain && k.h > 2.5)!;
+    expect(new Set(links.map((b) => main(b).h)).size).toBe(1);
     for (const b of links) {
-      expect(b.blocks.find((k) => !k.plain && k.h > 2.5)).toMatchObject({ h: 6.4, roof: 'gable', tiles: true });
+      const k = main(b);
+      if (k.roof === 'gable') { expect(k).toMatchObject({ h: 6.4, tiles: true }); expect(b.blocks.some((x) => x.plain && x.w === 0.3 && x.roof === 'gable')).toBe(true); } // (its party wall)
+      else expect([7, 9.3]).toContain(k.h);
       expect(b.blocks.some((k) => k.plain && k.y0 === 2.8)).toBe(true); // (the porch)
       expect(b.spaces.length).toBe(1);
     }
