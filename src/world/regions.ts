@@ -180,8 +180,8 @@ export const STYLES: StyleDef[] = [
   { id: 12, kind: 'walkup', key: 'nordicWalkup', regions: { nordic: 1 } },
   { id: 13, kind: 'walkup', key: 'medWalkup', regions: { mediterranean: 1 } },
   { id: 14, kind: 'apartments', key: 'period', regions: { '*': 1 } },
-  { id: 15, kind: 'apartments', key: 'nordicBlock', regions: { nordic: 1 }, fits: (b) => (b.size ?? 'medium') === 'medium' },
-  { id: 16, kind: 'apartments', key: 'medBlock', regions: { mediterranean: 1 }, fits: (b) => (b.size ?? 'medium') === 'medium' },
+  { id: 15, kind: 'apartments', key: 'nordicBlock', regions: { nordic: 1 }, fits: (b) => b.size !== 'tall' },
+  { id: 16, kind: 'apartments', key: 'medBlock', regions: { mediterranean: 1 }, fits: (b) => b.size !== 'tall' },
   { id: 17, kind: 'storefront', key: 'mainStreet', regions: { '*': 1 } },
   { id: 18, kind: 'storefront', key: 'nordicFront', regions: { nordic: 1 } },
   { id: 19, kind: 'storefront', key: 'medFront', regions: { mediterranean: 1 } },
@@ -192,8 +192,8 @@ export const STYLES: StyleDef[] = [
   { id: 23, kind: 'rowhouse', key: 'dutchRow', regions: { centralEurope: 1 } },
   { id: 24, kind: 'walkup', key: 'westernWalkup', regions: { westernEurope: 1 } },
   { id: 25, kind: 'walkup', key: 'germanWalkup', regions: { centralEurope: 1 } },
-  { id: 26, kind: 'apartments', key: 'haussmann', regions: { westernEurope: 1 }, fits: (b) => (b.size ?? 'medium') === 'medium' },
-  { id: 27, kind: 'apartments', key: 'germanBlock', regions: { centralEurope: 1 }, fits: (b) => (b.size ?? 'medium') === 'medium' },
+  { id: 26, kind: 'apartments', key: 'haussmann', regions: { westernEurope: 1 }, fits: (b) => b.size !== 'tall' },
+  { id: 27, kind: 'apartments', key: 'germanBlock', regions: { centralEurope: 1 }, fits: (b) => b.size !== 'tall' },
   { id: 28, kind: 'storefront', key: 'westernFront', regions: { westernEurope: 1 } },
   { id: 29, kind: 'storefront', key: 'dutchFront', regions: { centralEurope: 1 } },
   // The British Isles, and Japan and Korea.
@@ -203,12 +203,12 @@ export const STYLES: StyleDef[] = [
   { id: 33, kind: 'rowhouse', key: 'japanRow', regions: { japanKorea: 1 } },
   { id: 34, kind: 'walkup', key: 'britishWalkup', regions: { britishIsles: 1 } },
   { id: 35, kind: 'walkup', key: 'japanWalkup', regions: { japanKorea: 1 } },
-  { id: 36, kind: 'apartments', key: 'mansionBlock', regions: { britishIsles: 1 }, fits: (b) => (b.size ?? 'medium') === 'medium' },
-  { id: 37, kind: 'apartments', key: 'apartmentSlab', regions: { japanKorea: 1 }, fits: (b) => (b.size ?? 'medium') === 'medium' },
+  { id: 36, kind: 'apartments', key: 'mansionBlock', regions: { britishIsles: 1 }, fits: (b) => b.size !== 'tall' },
+  { id: 37, kind: 'apartments', key: 'apartmentSlab', regions: { japanKorea: 1 }, fits: (b) => (b.size ?? 'medium') === 'medium' || b.size === 'large' },
   { id: 38, kind: 'storefront', key: 'britishFront', regions: { britishIsles: 1 } },
   { id: 39, kind: 'storefront', key: 'japanFront', regions: { japanKorea: 1 } },
   // Step 4: the US Sun Belt (stucco and clay tiles; Pueblo revival in the Southwest), and a strip mall's own styles.
-  { id: 40, kind: 'house', key: 'ranch', regions: { sunBelt: 1 } },
+  { id: 40, kind: 'house', key: 'ranch', regions: { sunBelt: 1, oceania: 0.35 } }, // (and Australia's brick-and-tile project homes: the variety check, 22 November)
   { id: 41, kind: 'house', key: 'pueblo', regions: { sunBelt: 0.6 }, fits: () => southwest() },
   { id: 42, kind: 'rowhouse', key: 'sunRow', regions: { sunBelt: 1 } },
   { id: 43, kind: 'walkup', key: 'sunWalkup', regions: { sunBelt: 1 } },
@@ -220,47 +220,47 @@ export const STYLES: StyleDef[] = [
   { id: 48, kind: 'house', key: 'latinHouse', regions: { latinAmerica: 1 } },
   { id: 49, kind: 'rowhouse', key: 'latinRow', regions: { latinAmerica: 1 } },
   { id: 50, kind: 'walkup', key: 'latinWalkup', regions: { latinAmerica: 1 } },
-  { id: 51, kind: 'apartments', key: 'latinBlock', regions: { latinAmerica: 1 }, fits: (b) => (b.size ?? 'medium') === 'medium' },
+  { id: 51, kind: 'apartments', key: 'latinBlock', regions: { latinAmerica: 1 }, fits: (b) => b.size !== 'tall' },
   { id: 52, kind: 'storefront', key: 'latinFront', regions: { latinAmerica: 1 } },
   { id: 53, kind: 'house', key: 'courtyardHouse', regions: { mena: 1 } },
   { id: 54, kind: 'rowhouse', key: 'menaRow', regions: { mena: 1 } },
   { id: 55, kind: 'walkup', key: 'menaWalkup', regions: { mena: 1 } },
-  { id: 56, kind: 'apartments', key: 'menaBlock', regions: { mena: 1 }, fits: (b) => (b.size ?? 'medium') === 'medium' },
+  { id: 56, kind: 'apartments', key: 'menaBlock', regions: { mena: 1 }, fits: (b) => b.size !== 'tall' },
   { id: 57, kind: 'storefront', key: 'menaFront', regions: { mena: 1 } },
   // South Asia (painted concrete, balconies, tanks) and China (white tile and blue glass, grey-brick lanes, point towers).
   { id: 58, kind: 'house', key: 'southAsiaHouse', regions: { southAsia: 1 } },
   { id: 59, kind: 'rowhouse', key: 'southAsiaRow', regions: { southAsia: 1 } },
   { id: 60, kind: 'walkup', key: 'southAsiaWalkup', regions: { southAsia: 1 } },
-  { id: 61, kind: 'apartments', key: 'southAsiaBlock', regions: { southAsia: 1 }, fits: (b) => (b.size ?? 'medium') === 'medium' },
+  { id: 61, kind: 'apartments', key: 'southAsiaBlock', regions: { southAsia: 1 }, fits: (b) => b.size !== 'tall' },
   { id: 62, kind: 'storefront', key: 'southAsiaFront', regions: { southAsia: 1 } },
   { id: 63, kind: 'house', key: 'chinaHouse', regions: { china: 1 } },
   { id: 64, kind: 'rowhouse', key: 'chinaRow', regions: { china: 1 } },
   { id: 65, kind: 'walkup', key: 'chinaWalkup', regions: { china: 1 } },
-  { id: 66, kind: 'apartments', key: 'chinaTowers', regions: { china: 1 }, fits: (b) => (b.size ?? 'medium') === 'medium' },
+  { id: 66, kind: 'apartments', key: 'chinaTowers', regions: { china: 1 }, fits: (b) => (b.size ?? 'medium') === 'medium' || b.size === 'large' },
   { id: 67, kind: 'storefront', key: 'chinaFront', regions: { china: 1 } },
   // Southeast Asia (houses on stilts, shophouses, tube houses) and Oceania (Queenslanders, red-brick bungalows, corrugated iron).
   { id: 68, kind: 'house', key: 'stiltHouse', regions: { southeastAsia: 1 }, fits: (b) => outskirts(b) }, // (a village's: see linkHouse)
   { id: 69, kind: 'rowhouse', key: 'shophouse', regions: { southeastAsia: 1 } },
   { id: 70, kind: 'walkup', key: 'tubeHouse', regions: { southeastAsia: 1 } },
-  { id: 71, kind: 'apartments', key: 'seaBlock', regions: { southeastAsia: 1 }, fits: (b) => (b.size ?? 'medium') === 'medium' },
+  { id: 71, kind: 'apartments', key: 'seaBlock', regions: { southeastAsia: 1 }, fits: (b) => b.size !== 'tall' },
   { id: 72, kind: 'storefront', key: 'seaFront', regions: { southeastAsia: 1 } },
   { id: 73, kind: 'house', key: 'queenslander', regions: { oceania: 0.5 } },
   { id: 74, kind: 'house', key: 'redBungalow', regions: { oceania: 0.5 } },
   { id: 75, kind: 'rowhouse', key: 'ozRow', regions: { oceania: 1 } },
   { id: 76, kind: 'walkup', key: 'ozWalkup', regions: { oceania: 1 } },
-  { id: 77, kind: 'apartments', key: 'ozBlock', regions: { oceania: 1 }, fits: (b) => (b.size ?? 'medium') === 'medium' },
+  { id: 77, kind: 'apartments', key: 'ozBlock', regions: { oceania: 1 }, fits: (b) => b.size !== 'tall' },
   { id: 78, kind: 'storefront', key: 'ozFront', regions: { oceania: 1 } },
   // Sub-Saharan Africa (corrugated iron, compound walls, colonial bungalows) and Central and Eastern Europe (cube houses, baroque old
   // towns under tall roofs, panel blocks).
   { id: 79, kind: 'house', key: 'africaHouse', regions: { subSaharan: 1 } },
   { id: 80, kind: 'rowhouse', key: 'africaRow', regions: { subSaharan: 1 } },
   { id: 81, kind: 'walkup', key: 'africaWalkup', regions: { subSaharan: 1 } },
-  { id: 82, kind: 'apartments', key: 'africaBlock', regions: { subSaharan: 1 }, fits: (b) => (b.size ?? 'medium') === 'medium' },
+  { id: 82, kind: 'apartments', key: 'africaBlock', regions: { subSaharan: 1 }, fits: (b) => b.size !== 'tall' },
   { id: 83, kind: 'storefront', key: 'africaFront', regions: { subSaharan: 1 } },
   { id: 84, kind: 'house', key: 'easternHouse', regions: { easternEurope: 1 } },
   { id: 85, kind: 'rowhouse', key: 'easternRow', regions: { easternEurope: 1 } },
   { id: 86, kind: 'walkup', key: 'easternWalkup', regions: { easternEurope: 1 } },
-  { id: 87, kind: 'apartments', key: 'panelBlock', regions: { easternEurope: 1 }, fits: (b) => (b.size ?? 'medium') === 'medium' },
+  { id: 87, kind: 'apartments', key: 'panelBlock', regions: { easternEurope: 1 }, fits: (b) => b.size !== 'tall' },
   { id: 88, kind: 'storefront', key: 'easternFront', regions: { easternEurope: 1 } },
   // The US Northeast filled out (houses it had none of; Philadelphia's and Baltimore's rows, pre-war court apartments, a main street of
   // brick): never on Manhattan, whose buildings stay as they were designed (keptOut).
@@ -273,9 +273,16 @@ export const STYLES: StyleDef[] = [
   // Southeast Asia's flats (the variety check, 20 November: every block was the one painted slab, the bigger sizes the American set): shop
   // flats over a five-foot way, condos on car-park podiums, corridor flats, and condo towers for the tower zones (layouts/seAsia.ts).
   { id: 94, kind: 'apartments', key: 'seaShopFlats', regions: { southeastAsia: 1 }, fits: (b) => (b.size ?? 'medium') === 'medium' || b.size === 'small' },
-  { id: 95, kind: 'apartments', key: 'seaCondo', regions: { southeastAsia: 1.2 }, fits: (b) => (b.size ?? 'medium') === 'medium' || b.size === 'large' },
-  { id: 96, kind: 'apartments', key: 'seaCorridor', regions: { southeastAsia: 1 }, fits: (b) => b.size !== 'tall' },
-  { id: 97, kind: 'apartments', key: 'seaTower', regions: { southeastAsia: 1 }, fits: (b) => b.size === 'tall' },
+  { id: 95, kind: 'apartments', key: 'seaCondo', regions: { northAmerica: 0.35, usNortheast: 0.3, sunBelt: 0.4, southeastAsia: 1.2, china: 0.5, southAsia: 0.6, mena: 0.6, latinAmerica: 0.6, oceania: 0.5, subSaharan: 0.4 }, fits: (b) => (b.size === 'large' && (!keepsGlobal() || unit(Math.round(b.ox) * 7 + Math.round(b.oy), 0x7f4a7c15) < 0.4)) || ((b.size ?? 'medium') === 'medium' && !keepsGlobal()) }, // (in North America, on two large lots in five: its medium blocks keep their nine periods)
+  { id: 96, kind: 'apartments', key: 'seaCorridor', regions: { southeastAsia: 1, southAsia: 0.5, china: 0.4 }, fits: (b) => b.size !== 'tall' },
+  { id: 97, kind: 'apartments', key: 'seaTower', regions: { latinAmerica: 0.6, mediterranean: 0.6, westernEurope: 0.6, centralEurope: 0.6, nordic: 0.6, britishIsles: 0.6, easternEurope: 0.6, mena: 0.6, southAsia: 0.6, china: 0.6, japanKorea: 0.6, southeastAsia: 1, subSaharan: 0.6, oceania: 0.6 }, fits: (b) => b.size === 'tall' },
+  // The modern blocks every city has (the variety check, 22 November: a zone can share models with others, and every region builds these
+  // beside its own): the global small blocks, high-rises and residential towers (buildings.ts sizedApartments, residentialTower), at the
+  // sizes no ordinary regional block comes in so often. Some of the condos and towers above are shared the same way.
+  { id: 98, kind: 'apartments', key: 'modernFlats', regions: { latinAmerica: 1, mediterranean: 1, westernEurope: 1, centralEurope: 1, nordic: 1, britishIsles: 1, easternEurope: 1, mena: 1, southAsia: 1, china: 1, japanKorea: 1, southeastAsia: 1, subSaharan: 1, oceania: 1 }, fits: (b) => b.size === 'small' || b.size === 'large' || b.size === 'tall' },
+  // China's town rows beside its grey-brick lanes (the variety check, 22 November: the lanes were its only terrace): three or four storeys
+  // of white tile and blue glass under flat roofs, shops' signs, a roof room now and then.
+  { id: 99, kind: 'rowhouse', key: 'chinaTileRow', regions: { china: 0.8 } },
 ];
 
 /** Out past the inner ring, where a town gives way to villages and fields. */

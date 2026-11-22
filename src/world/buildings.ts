@@ -593,7 +593,25 @@ function sizedTower(b: Building, rnd: () => number, large: boolean): void {
     const H = sizeOf(b) === 'tall' ? TOWER_CAP + 10 + rnd() * (220 * Math.max(1, towerScale) - TOWER_CAP - 10) : (TOWER_CAP - 40 + rnd() * 40) * Math.min(1, towerScale), ph = 14, tw = Math.min(26, fw - 2), td = Math.min(24, fd - 8), tv = cv + 4;
     add({ u: cu, v: cv, w: fw, d: fd, h: ph, color: stone, roof: 'flat', windows: 'bands', glass: '#3f4f5c' });
     add({ u: cu, v: 2.2, w: 12, d: 1.6, h: 0.4, y0: 4, color: accent, plain: true });
-    if (look === 0) { // glass that tapers in four stages to a spire
+    // (three more looks, the variety check, 22 November: twins, a stack of offset boxes, a shaft with fins and a helipad)
+    const more = rnd() < 0.5;
+    if (more && look === 0) { // twin towers, one a little shorter, a skybridge between them
+      const ttw = (tw - 4) / 2;
+      for (const s of [-1, 1]) {
+        const th = (s === 1 ? H : H * 0.92) - ph;
+        add({ u: cu + s * (ttw / 2 + 2), v: tv, w: ttw, d: td, h: th, y0: ph, color: glass, roof: 'flat', windows: 'curtain', glass: '#a8dcf5' });
+        add({ u: cu + s * (ttw / 2 + 2), v: tv, w: 1, d: 1, h: H * 0.1, y0: ph + th, color: '#e0e0e0', plain: true });
+      }
+      add({ u: cu, v: tv, w: 4.4, d: 6, h: 7, y0: H * 0.45, color: stone, roof: 'flat', windows: 'bands', glass: '#6b7f8c' }); // the skybridge
+    } else if (more && look === 1) { // boxes stacked a little off one another, every tenth of its height or so
+      const n = Math.max(4, Math.round((H - ph) / 38));
+      for (let k = 0; k < n; k++) add({ u: cu + (k % 2 ? 1.6 : -1.6), v: tv + (k % 3 === 1 ? 1.2 : 0), w: tw - 3, d: td - 3, h: (H - ph) / n, y0: ph + (k * (H - ph)) / n, color: k % 2 ? glass : '#c9ccd1', roof: 'flat', windows: 'curtain', glass: '#9cc7dd' });
+    } else if (more) { // a glass shaft between four fins of stone, a helipad on top
+      add({ u: cu, v: tv, w: tw - 2, d: td - 2, h: H - ph, y0: ph, color: glass, roof: 'flat', windows: 'curtain', glass: '#7fa8c4' });
+      for (const su of [-1, 1]) for (const sv of [-1, 1]) add({ u: cu + su * (tw / 2 - 1), v: tv + sv * (td / 2 - 1), w: 2, d: 2, h: H - ph + 3, y0: ph, color: stone, plain: true });
+      add({ u: cu, v: tv, w: td * 0.6, d: td * 0.6, h: 0.4, y0: H, color: '#3d4148', plain: true }); // the helipad
+      add({ u: cu, v: tv, w: td * 0.3, d: td * 0.3, h: 0.05, y0: H + 0.4, color: '#f2b134', plain: true });
+    } else if (look === 0) { // glass that tapers in four stages to a spire
       for (let k = 0; k < 4; k++) add({ u: cu, v: tv, w: tw - k * 3, d: td - k * 2.6, h: (H - ph) / 4, y0: ph + (k * (H - ph)) / 4, color: glass, roof: 'flat', windows: 'curtain', glass: '#a8dcf5' });
       add({ u: cu, v: tv, w: 1.4, d: 1.4, h: H * 0.22, y0: H, color: '#e0e0e0', plain: true });
     } else if (look === 1) { // stone, stepping back near the top to a crown and a mast, as the Deco towers did
@@ -641,9 +659,8 @@ function apartmentLayout(b: Building, rnd: () => number): void {
   if (sea === 'seaCondo') { seaCondo(b, rnd); return; }
   if (sea === 'seaCorridor') { seaCorridor(b, rnd); return; }
   if (sea === 'seaShopFlats') { seaShopFlats(b, rnd); return; }
-  if (sizeOf(b) === 'tall') { forced = null; residentialTower(b, rnd); return; }
-  if (sizeOf(b) !== 'medium') { forced = null; sizedApartments(b, rnd, sizeOf(b) === 'large'); return; }
-  // (in the pilot regions, a European city block: see layouts/regional.ts; not when a downtown asks for a period's)
+  // (in the pilot regions, a European city block: see layouts/regional.ts; not when a downtown asks for a period's. A regional block is
+  // picked only at the sizes it fits (regions.ts): most come small and large too, since the variety check of 22 November)
   const regional = styleKey(b);
   const block = regional && ({ nordicBlock: 'nordic', medBlock: 'med', haussmann: 'haussmann', germanBlock: 'german', mansionBlock: 'british' } as const)[regional as 'nordicBlock'];
   if (!forced && block) { europeanBlock(b, rnd, block); return; }
@@ -658,6 +675,8 @@ function apartmentLayout(b: Building, rnd: () => number): void {
   if (!forced && regional === 'africaBlock') { concreteBlock(b, rnd, AFRICA_WALLS, [4, 5], '#2b2d30'); return; }
   if (!forced && regional === 'panelBlock') { panelBlock(b, rnd); return; }
   if (!forced && regional === 'neCourt') { neCourt(b, rnd); return; }
+  if (sizeOf(b) === 'tall') { forced = null; residentialTower(b, rnd); return; }
+  if (sizeOf(b) !== 'medium') { forced = null; sizedApartments(b, rnd, sizeOf(b) === 'large'); return; }
   const want = forced !== 'filler' ? forced : null;
   forced = null;
   let floors = 5 + ((rnd() * 7) | 0);
@@ -919,7 +938,8 @@ function sizedApartments(b: Building, rnd: () => number, large: boolean): void {
 function residentialTower(b: Building, rnd: () => number): void {
   const one = <T,>(a: readonly T[]) => a[(rnd() * a.length) | 0];
   const add = (k: Block) => b.blocks.push(k);
-  const look = (rnd() * 3) | 0, H = 55 + rnd() ** 1.5 * 165 * towerScale, F = 3.2, floors = Math.floor(H / F);
+  const look = (rnd() * 5) | 0, H = 55 + rnd() ** 1.5 * 165 * towerScale, F = 3.2, floors = Math.floor(H / F);
+  if (look >= 3) { towerOfFlats(b, rnd, look, floors); return; }
   const fw = b.w - 3, fd = b.d - 6, cv = 3 + fd / 2, base = 2 * F + 1; // (footprint: a 3 m sidewalk strip in front, 1.5 m off the other lines)
   const wall = look === 1 ? one(STONE) : look === 0 ? one(['#e8eef2', '#dfe7ec', '#cfdde6']) : one(['#efe9de', '#d9d2c4', '#c9c1b2']);
   const glass = look === 0 ? one(['#a8dcf5', '#b9e0ea', '#9cc7dd']) : one(['#4a5f78', '#3f5466', '#56657a']);
@@ -941,6 +961,48 @@ function residentialTower(b: Building, rnd: () => number): void {
   add({ u: 0, v: cv, w: cw * 0.6, d: cw * 0.5, h: 5, y0: top, color: look === 1 ? wall : '#59626b', roof: 'flat', plain: true }); // plant rooms
   if (look === 1) add({ u: 0, v: cv, w: cw * 0.3, d: cw * 0.3, h: 9, y0: top + 5, color: wall, roof: 'hip', rise: 5, roofColor: '#5f8a7a', plain: true }); // the lantern
   else add({ u: 0, v: cv, w: 0.8, d: 0.8, h: 14, y0: top + 5, color: '#d8d8d2', plain: true });
+  b.paved.push({ u: 0, v: 1.5, w: b.w - 2, d: 3, noApron: true }); // (the sidewalk strip in front)
+  b.households = Math.round(floorArea(b) / 86);
+  underground(b, Math.round(b.households * 0.5), b.w / 2 - 2, 1); // (the garage, entered from the street)
+}
+
+/**
+ * Two more looks of the residential skyscraper (the variety check, 22 November: three looks in every region of the world):
+ *  3 twins: two slim shafts on the lobby, side by side, one shorter, joined by a bridge of flats near the top of the lower;
+ *  4 fins: a white shaft with coloured fins up its front between the stacks of balconies, a frame round its roof.
+ */
+function towerOfFlats(b: Building, rnd: () => number, look: number, floors: number): void {
+  const one = <T,>(a: readonly T[]) => a[(rnd() * a.length) | 0];
+  const add = (k: Block) => b.blocks.push(k);
+  const F = 3.2, fw = b.w - 3, fd = b.d - 6, cv = 3 + fd / 2, base = 2 * F + 1, sw = fw - 2, sd = fd - 2;
+  const wall = look === 3 ? one(['#e9e4da', '#d9dde0', '#ece6d6', '#c9d2d8']) : one(['#f2f1ec', '#eceae4', '#e6e9ea']);
+  const glass = one(['#4a5f78', '#5a7a8c', '#3f5466', '#a8dcf5']), accent = one(ACCENTS);
+  add({ u: 0, v: cv, w: fw, d: fd, h: base, color: one(STONE), roof: 'flat', windows: 'bands', glass: '#3f4f5c' }); // the lobby
+  add({ u: 0, v: 2.4, w: 10, d: 1.6, h: 0.35, y0: 4, color: accent, plain: true }); // canopy over the door
+  const balconies = (u: number, w: number, d: number, f0: number, f1: number, sides: number[]) => {
+    for (let f = f0; f < f1 && f < 150; f += 2) for (const s of sides) add({ u, v: cv + s * (d / 2 + 0.6), w: w * 0.62, d: 1.2, h: 0.22, y0: base + f * F + 0.05, color: '#f2f2ee', plain: true });
+  };
+  if (look === 3) {
+    const tw = (sw - 3) / 2, low = Math.max(12, floors - 6 - ((rnd() * 10) | 0)), tall = rnd() < 0.5 ? -1 : 1;
+    for (const s of [-1, 1]) {
+      const n = s === tall ? floors : low, u = s * (tw / 2 + 1.5), top = base + n * F;
+      add({ u, v: cv, w: tw, d: sd, h: n * F, y0: base, color: wall, roof: 'flat', glass, windows: 'bands' });
+      balconies(u, tw, sd, 0, n, [-1, 1]);
+      add({ u, v: cv, w: tw * 0.6, d: sd * 0.5, h: 4, y0: top, color: '#59626b', roof: 'flat', plain: true }); // its plant room
+    }
+    add({ u: 0, v: cv, w: 3.4, d: sd * 0.6, h: 2 * F, y0: base + (low - 4) * F, color: wall, roof: 'flat', glass }); // the bridge, into both shafts
+  } else {
+    const top = base + floors * F;
+    add({ u: 0, v: cv, w: sw, d: sd, h: floors * F, y0: base, color: wall, roof: 'flat', glass, windows: 'bands' });
+    for (const s of [-1, 0, 1]) add({ u: s * sw * 0.34, v: cv - sd / 2 - 0.45, w: 0.5, d: 0.9, h: floors * F + 1.5, y0: base, color: accent, plain: true }); // the fins
+    for (const s of [-1, 1]) balconies(s * sw * 0.17, sw * 0.45, sd, 1, floors, [-1, 1]); // (two stacks, between the fins)
+    for (const s of [-1, 1]) { // the frame round the roof
+      add({ u: 0, v: cv + s * (sd / 2 - 0.3), w: sw, d: 0.6, h: 0.8, y0: top + 4, color: wall, plain: true });
+      add({ u: s * (sw / 2 - 0.3), v: cv, w: 0.6, d: sd - 1.2, h: 0.8, y0: top + 4, color: wall, plain: true });
+      add({ u: s * (sw / 2 - 0.3), v: cv + s * (sd / 2 - 0.3), w: 0.6, d: 0.6, h: 4, y0: top, color: wall, plain: true });
+    }
+    add({ u: 0, v: cv, w: sw * 0.5, d: sd * 0.4, h: 4.4, y0: top, color: '#59626b', roof: 'flat', plain: true }); // the plant room, holding the frame up
+  }
   b.paved.push({ u: 0, v: 1.5, w: b.w - 2, d: 3, noApron: true }); // (the sidewalk strip in front)
   b.households = Math.round(floorArea(b) / 86);
   underground(b, Math.round(b.households * 0.5), b.w / 2 - 2, 1); // (the garage, entered from the street)

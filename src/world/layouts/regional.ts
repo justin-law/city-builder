@@ -1,6 +1,7 @@
 import type { Block, Building } from '../buildings';
 import { COPING, FENCE, FRONT_DOORS, GARAGE_DOOR, localSpace, POOL, underground } from '../layoutParts';
 import { houseLots, worldRegion } from '../regions';
+import { sizeOf } from '../sizes';
 
 // ---- the pilot regions' buildings (world/regions.ts STYLES): Nordic and the Mediterranean
 
@@ -86,6 +87,7 @@ function flagpole(b: Building, u: number, v: number): void {
  * picket fence to the street, a flagpole in the garden now and then; birches and a spruce round it.
  */
 export function nordicHouse(b: Building, rnd: () => number): void {
+  if (rnd() < 0.2) { funkis(b, rnd); return; }
   const form = rnd() < 0.5 ? 0 : rnd() < 0.55 ? 1 : 2, danish = form === 2;
   const wall = danish ? pick(rnd, ['#d9b46a', '#e0c07a', '#c9a35e', '#b9785a']) : pick(rnd, NORDIC_WALLS), roof = danish ? pick(rnd, ['#26282c', '#3a3d42', '#a8442f']) : pick(rnd, NORDIC_ROOFS);
   const side = rnd() < 0.5 ? -1 : 1, w = Math.min(form === 2 ? 12 : 10.5, b.w - 5), d = 8 + rnd() * 1.5, setback = 5 + rnd() * 2;
@@ -221,7 +223,10 @@ const BLOCKS: Record<Flavour, { walls: readonly string[]; roofs: readonly string
  * mansion block on a stone base under a slate hip.
  */
 export function europeanBlock(b: Building, rnd: () => number, flavour: Flavour): void {
-  const f = BLOCKS[flavour], floors = f.floors[0] + ((rnd() * f.floors[1]) | 0), h = floors * 3.2, front = 0.4, depth = 13;
+  // (the Mediterranean's other block: Athens' and Naples' concrete flats, a balcony along every floor: the variety check, 22 November)
+  if (flavour === 'med' && rnd() < 0.35) { concreteBlock(b, rnd, MED_WALLS, [5, 3], null); return; }
+  const f = BLOCKS[flavour], drawn = f.floors[0] + ((rnd() * f.floors[1]) | 0), size = sizeOf(b);
+  const floors = size === 'small' ? Math.min(drawn, 4) : size === 'large' ? drawn + 1 : drawn, h = floors * 3.2, front = 0.4, depth = 13; // (small: a walk-up block; large: a floor more)
   const wall = pick(rnd, f.walls), roof = flavour === 'nordic' && rnd() < 0.3 ? '#5f8f7a' : pick(rnd, f.roofs);
   const shutters = f.shutters ? pick(rnd, f.shutters) : undefined;
   const roofOf = (k: Block): Block => ({ ...k, roof: f.roof, rise: f.rise, roofColor: roof, ...(f.tiles ? { tiles: true as const } : {}) });
@@ -313,6 +318,7 @@ const MAKEOVERS: Record<string, Makeover> = {
   southAsiaWalkup: { walls: SOUTH_ASIA_PAINT, roofs: [], flat: true, tanks: 0.6, rebar: 0.15, storeys: [4, 7], penthouse: 0.3 },
   southAsiaFront: { walls: SOUTH_ASIA_PAINT, roofs: [], flat: true, tanks: 0.4, signs: 0.4 },
   chinaRow: { walls: CHINA_BRICK, roofs: CHINA_ROOFS, roof: 'gable', rise: 1.5, tiles: true, penthouse: 0.3 },
+  chinaTileRow: { walls: CHINA_TILE, roofs: [], flat: true, glass: CHINA_GLASS, tanks: 0.3, tankColor: '#c9ccd1', storeys: [3, 4], signs: 0.3, penthouse: 0.3 },
   chinaWalkup: { walls: CHINA_TILE, roofs: [], flat: true, glass: CHINA_GLASS, tanks: 0.3, tankColor: '#c9ccd1', storeys: [5, 7], penthouse: 0.3 },
   chinaFront: { walls: CHINA_TILE, roofs: [], flat: true, glass: CHINA_GLASS, signs: 0.7 },
   shophouse: { walls: SEA_PAINT, roofs: ['#a8442f', '#b5513a'], roof: 'gable', rise: 1.6, tiles: true, shutters: ['#3f6b4a', '#2f5d7c', '#6b4a32'], dormers: 0.3 },
@@ -540,6 +546,8 @@ export function britishSemi(b: Building, rnd: () => number): void {
   b.blocks.push({ u: 0, v: 0, w: 0, d: 0, h: 0.01, color: roof });
   b.blocks.push({ u: hu, v: setback + d / 2, w, d, h, color: brick, roof: 'hip', rise: bungalow ? 2.6 : 3, roofColor: roof });
   b.blocks.push({ u: hu - side * w * 0.22, v: setback - 0.45, w: 2.8, d: 0.9, h: h - 0.4, color: '#efe9dc' }); // the bay
+  // (a third of the two-storey ones put a gable to the street over the bay, half-timbered: the 1930s semi; the variety check, 22 November)
+  if (!bungalow && rnd() < 0.35) b.blocks.push({ u: hu - side * w * 0.22, v: setback + 1.2, w: 3.6, d: 2.6, h: h - 0.2, color: brick, roof: 'gable', ridge: 'v', rise: 2.4, roofColor: roof, timber: '#3a2a20', windows: 'bands' });
   b.blocks.push({ u: hu + side * w * 0.2, v: setback - 0.05, w: 1, d: 0.1, h: 2.1, color: pick(rnd, BRITISH_DOORS), plain: true }); // the front door
   chimney(b, hu + side * (w / 2 - 0.6), setback + d / 2, h + (bungalow ? 1.8 : 2.2));
   const du = side * (b.w / 2 - 1.8);
@@ -834,7 +842,9 @@ function menaVilla(b: Building, rnd: () => number): void {
  * stepped back to a roof terrace.
  */
 export function concreteBlock(b: Building, rnd: () => number, walls: readonly string[], floors: [number, number], tankColor: string | null): void {
-  const n = floors[0] + ((rnd() * floors[1]) | 0), h = n * 3, wall = pick(rnd, walls), w = b.w - 6, d = 13, front = 5;
+  const drawn = floors[0] + ((rnd() * floors[1]) | 0), size = sizeOf(b), wall = pick(rnd, walls), w = b.w - 6, d = 13, front = 5;
+  // (small: a walk-up block of three to five floors; large: three floors more)
+  const n = size === 'small' ? Math.min(drawn, 3 + (drawn % 3)) : size === 'large' ? drawn + 3 : drawn, h = n * 3;
   const form = n >= 5 ? (rnd() * 4) | 0 : (rnd() * 3) | 0;
   // The masses, [u, v, w, d, h, y0], each with its balconies to the street and its tanks.
   const masses: [number, number, number, number, number, number][] = [];
@@ -1046,6 +1056,7 @@ export function redBungalow(b: Building, rnd: () => number): void {
  * verandah all along the front.
  */
 export function africaHouse(b: Building, rnd: () => number): void {
+  if (rnd() < 0.25) { africaDuplex(b, rnd); return; }
   const colonial = rnd() < 0.3, wall = colonial ? '#f2efe8' : pick(rnd, AFRICA_WALLS), roof = pick(rnd, colonial ? ['#a8442f', '#3f6b4a'] : AFRICA_IRON);
   const tight = attached(b), w = tight ? b.w - 2.6 : Math.min(11, b.w - 4), d = 9 + rnd() * 2, setback = tight ? 4 : colonial ? 7 : 5, u = tight ? 0 : (rnd() < 0.5 ? -1 : 1) * 1.2;
   b.blocks.push({ u: 0, v: 0, w: 0, d: 0, h: 0.01, color: roof });
@@ -1078,13 +1089,48 @@ export function easternHouse(b: Building, rnd: () => number): void {
 }
 
 /**
+ * A Nordic funkis house (the variety check, 22 November): the functionalist box of the 1930s and the new suburbs, white or pale render
+ * under a flat roof, a corner window, its garage under the same roof line.
+ */
+function funkis(b: Building, rnd: () => number): void {
+  const wall = pick(rnd, ['#f2efe8', '#e9e6de', '#e3e6e3', '#d9d4c8', '#2f3238']), side = rnd() < 0.5 ? -1 : 1, w = Math.min(10, b.w - 6), d = 9 + rnd() * 1.5, setback = 5 + rnd() * 2, two = rnd() < 0.6;
+  b.blocks.push({ u: -side * 1, v: setback + d / 2, w, d, h: two ? 6 : 3.4, color: wall, roof: 'flat', windows: 'bands' });
+  if (two) b.blocks.push({ u: -side * 1 + side * (w / 2 - 1.6), v: setback + 1.4, w: 3.2, d: 2.8, h: 0.25, y0: 3, color: wall, plain: true }); // the balcony slab over the door
+  const du = side * (b.w / 2 - 1.8);
+  b.blocks.push({ u: du, v: setback + 3, w: 3.2, d: 5.5, h: 2.8, color: wall, roof: 'flat', plain: true }); // the garage
+  b.paved.push({ u: du, v: setback / 2, w: 3, d: setback, color: '#b9b2a2' });
+  b.spaces.push(localSpace(b, du, setback / 2, 1));
+  streetFence(b, '#3f6f2f', 1.1, 0.5, du, 3.2);
+  backGarden(b, setback + d, '#d9d2c4');
+  b.trees = [{ u: -side * (b.w / 2 - 2.5), v: Math.min(b.d - 3, setback + d + 5), s: 1, sp: rnd() < 0.5 ? 'birch' : 'conifer' }];
+}
+
+/**
+ * A duplex in Lagos', Accra's or Nairobi's newer estates (the variety check, 22 November): two storeys of render under a flat roof behind a
+ * parapet, a balcony over the door, a black tank on the roof, the compound wall and its gate to the street.
+ */
+function africaDuplex(b: Building, rnd: () => number): void {
+  const wall = pick(rnd, AFRICA_WALLS), tight = attached(b), w = tight ? b.w - 2.6 : Math.min(11, b.w - 4), d = 9 + rnd() * 2, setback = tight ? 4 : 5, gate = rnd() < 0.5 ? -1 : 1;
+  b.blocks.push({ u: 0, v: setback + d / 2, w, d, h: 6.4, color: wall, roof: 'flat', windows: 'bands' });
+  b.blocks.push({ u: 0, v: setback + 0.15, w: w - 0.2, d: 0.3, h: 0.8, y0: 6.4, color: wall, plain: true }); // the parapet
+  balcony(b, -gate * w * 0.15, setback, w * 0.45, 3.2, wall);
+  roofClutter(b, rnd, 0.9, '#2b2d30', 0, 1);
+  b.blocks.push({ u: -gate * 1.9, v: 0.25, w: b.w - 4.2, d: 0.3, h: 2.2, color: pick(rnd, AFRICA_WALLS), plain: true }); // the compound wall,
+  b.blocks.push({ u: gate * (b.w / 2 - 1.9), v: 0.25, w: 3.4, d: 0.12, h: 2, color: pick(rnd, GATES), plain: true }); // and its gate
+  b.paved.push({ u: gate * (b.w / 2 - 1.9), v: setback / 2, w: 3, d: setback, color: '#b9a88a' });
+  b.spaces.push(localSpace(b, gate * (b.w / 2 - 1.9), setback / 2 + 0.3, 1));
+  if (tight) { b.paved.push({ u: -gate * 1.9, v: setback / 2, w: b.w - 4.2, d: setback, color: RED_EARTH, noApron: true }); yardPaved(b, setback + d, RED_EARTH); return; }
+  backGarden(b, setback + d, '#b9ab94');
+}
+
+/**
  * A panel block, as built across the Soviet Union and its neighbours: five or nine storeys of grey or beige concrete panels in a long
  * slab, the joints between them, a row of glazed balconies now and then, a lawn and parking round it.
  */
 export function panelBlock(b: Building, rnd: () => number): void {
-  const n = rnd() < 0.45 ? 5 : 9, h = n * 2.8, wall = pick(rnd, PANELS), w = b.w - 4, d = 12, front = 6;
+  const size = sizeOf(b), n = size === 'small' || rnd() < 0.45 ? 5 : 9, h = n * 2.8, wall = pick(rnd, PANELS), w = b.w - 4, d = 12, front = 6;
   // (beside the slab, the variety check, 20 November: a point tower of sixteen storeys, the 'tochka'; an L of two slabs round a corner)
-  const form = (rnd() * 4) | 0;
+  const form = size === 'small' ? (rnd() * 3) | 0 : (rnd() * 4) | 0; // (no tochka on a small lot)
   if (form === 3) { // the tochka
     const th = (12 + ((rnd() * 5) | 0)) * 2.8, s = 18;
     b.blocks.push({ u: 0, v: front + s / 2, w: s, d: s, h: th, color: wall, roof: 'flat', glass: '#5a6a78', windows: 'bands' });

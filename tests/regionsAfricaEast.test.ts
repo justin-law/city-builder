@@ -28,7 +28,8 @@ describe('Sub-Saharan Africa, and Central and Eastern Europe', () => {
     const houses = many('house').filter((b) => styleKey(b) === 'africaHouse');
     expect(houses.length).toBeGreaterThan(50);
     for (const b of houses) {
-      expect(['hip', 'gable']).toContain(standing(b)[0].roof);
+      // (or now and then a duplex under a flat roof behind a parapet: the variety check)
+      expect(['hip', 'gable', 'flat']).toContain(standing(b)[0].roof);
       expect(b.blocks.some((k) => k.plain && k.h === 2.2 && k.v < 0.5)).toBe(true); // (the compound wall)
     }
     const colonial = houses.filter((b) => b.blocks.some((k) => k.plain && k.d === 2.6 && (k.y0 ?? 0) === 2.8)).length / houses.length;

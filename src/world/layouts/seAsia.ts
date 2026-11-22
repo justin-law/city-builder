@@ -25,6 +25,18 @@ const SIGNS = ['#c0392b', '#d4302a', '#f2b134', '#1f6fb2', '#2e8b57', '#e85d75']
 const CAR_DECK = ['#b9b5ac', '#aeb0ad', '#c4bfb4'];
 
 /**
+ * A podium of car-park decks, w x d at (u, v), h tall: a storey of lobby and shops at the street, the decks over it with their open
+ * fronts (dark bands along the street face). The decks are parking, not flats: plain (sizes.ts counts no homes in them), their openings
+ * drawn as bands of shade.
+ */
+function carPodium(b: Building, rnd: () => number, u: number, v: number, w: number, d: number, h: number): void {
+  const deck = pick(rnd, CAR_DECK), face = v - d / 2;
+  b.blocks.push({ u, v, w, d, h: 3.2, color: deck, roof: 'flat', windows: 'bands', glass: '#3a4048' });
+  b.blocks.push({ u, v, w, d, h: h - 3.2, y0: 3.2, color: deck, roof: 'flat', plain: true });
+  for (let y = 3.2 + 0.9; y < h - 0.8; y += 2.9) b.blocks.push({ u, v: face - 0.05, w: w - 0.8, d: 0.12, h: 1.1, y0: y, color: '#3a3f45', plain: true });
+}
+
+/**
  * Air-conditioner condensers hung on a front (up close only): one under most flats' windows, between u0 and u1, a floor at a time from
  * y0 to y1. At most `most` of them, for the triangles.
  */
@@ -99,10 +111,10 @@ export function seaCondo(b: Building, rnd: () => number): void {
   const large = sizeOf(b) === 'large', wall = pick(rnd, SEA_CONDO), accent = pick(rnd, SEA_ACCENTS), style = (rnd() * 3) | 0;
   const decks = large ? 4 : 3, ph = decks * 2.9 + 1, front = 3, pd = Math.min(b.d - 9, large ? 40 : 30);
   // The podium: the lobby and a shop or two at the street, the decks over them (bands of dark openings), the pool on top.
-  b.blocks.push({ u: 0, v: front + pd / 2, w: b.w - 4, d: pd, h: ph, color: pick(rnd, CAR_DECK), roof: 'flat', windows: 'bands', glass: '#3a3f45' });
+  carPodium(b, rnd, 0, front + pd / 2, b.w - 4, pd, ph);
   b.blocks.push({ u: 0, v: front - 0.9, w: 9, d: 1.8, h: 0.3, y0: 3.4, color: accent, plain: true }); // the canopy over the lobby door
   const towers = large ? 2 : 1, tw = large ? Math.min(20, (b.w - 12) / 2) : Math.min(24, b.w - 14), td = 15;
-  const floors = (large ? 20 : 11) + ((rnd() * (large ? 11 : 8)) | 0);
+  const floors = (large ? 15 : 11) + ((rnd() * (large ? 7 : 8)) | 0); // (large: two towers, as tall as the high-rise they stand in for)
   for (let k = 0; k < towers; k++) {
     const u = towers === 1 ? (rnd() < 0.5 ? -1 : 1) * 3 : (k ? 1 : -1) * (tw / 2 + 2.5), v = front + td / 2 + 1, fl = floors - (k ? (rnd() * 4) | 0 : 0);
     const steps = crown(b, rnd, u, v, tw, td, ph + fl * F, wall, style);
@@ -110,8 +122,8 @@ export function seaCondo(b: Building, rnd: () => number): void {
     b.blocks.push({ u, v, w: tw, d: td, h: top - ph, y0: ph, color: wall, roof: 'flat', windows: fl > 14 ? 'bands' : undefined, glass: '#5a7a8c' });
     if (steps) b.blocks.push({ u, v: v + 1.5, w: tw - 4, d: td - 3, h: steps * F, y0: top, color: wall, roof: 'flat', glass: '#5a7a8c' });
     b.blocks.push({ u: u + tw / 2 - 1.6, v: v - td / 2 - 0.3, w: 2.6, d: 0.6, h: top - ph, y0: ph, color: accent, plain: true }); // a strip of colour up the front, where the lifts are
-    balconies(b, u - 1.4, tw * 0.62, v - td / 2, ph, top, 1, 1, '#efeeea');
-    acUnits(b, rnd, u - tw / 2, u + tw / 2 - 3, v - td / 2, ph + F, top, large ? 18 : 24);
+    balconies(b, u - 1.4, tw * 0.62, v - td / 2, ph, top, 2, 1, '#efeeea'); // (every other floor: within a block's triangles)
+    acUnits(b, rnd, u - tw / 2, u + tw / 2 - 3, v - td / 2, ph + F, top, large ? 8 : 14);
   }
   const pu = 0, pv = front + pd - 7; // (behind the towers, on the podium's back)
   b.blocks.push({ u: pu, v: pv, w: 12.4, d: 6.4, h: 0.06, y0: ph, color: '#d9d4c8', plain: true }); // the pool deck,
@@ -155,7 +167,7 @@ export function seaCorridor(b: Building, rnd: () => number): void {
 export function seaTower(b: Building, rnd: () => number, H: number): void {
   const wall = pick(rnd, SEA_CONDO), accent = pick(rnd, SEA_ACCENTS), style = (rnd() * 3) | 0, ph = 4 * 2.9 + 1;
   const fw = b.w - 3, fd = b.d - 6, cv = 3 + fd / 2, sw = fw - 4, sd = fd - 5, floors = Math.max(12, Math.floor((H - ph) / F));
-  b.blocks.push({ u: 0, v: cv, w: fw, d: fd, h: ph, color: pick(rnd, CAR_DECK), roof: 'flat', windows: 'bands', glass: '#3a3f45' }); // the podium's decks
+  carPodium(b, rnd, 0, cv, fw, fd, ph);
   b.blocks.push({ u: 0, v: 2.4, w: 9, d: 1.6, h: 0.3, y0: 3.6, color: accent, plain: true }); // the canopy over the lobby
   const gap = 11 + ((rnd() * 4) | 0), steps = crown(b, rnd, 0, cv + 1, sw, sd, ph + floors * F, wall, style), shaft = floors - steps;
   let f = 0;

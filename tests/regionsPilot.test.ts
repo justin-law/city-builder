@@ -25,7 +25,10 @@ describe('the pilot regions: Nordic and the Mediterranean', () => {
     forceRegion('nordic');
     const houses = many('house').filter((b) => styleKey(b) === 'nordicHouse');
     expect(houses.length).toBeGreaterThan(60);
-    for (const b of houses) { const main = standing(b)[0]; expect(main.roof).toBe('gable'); expect(main.rise).toBeGreaterThan(3); }
+    // (a funkis box under a flat roof now and then: the variety check)
+    const funkis = houses.filter((b) => standing(b)[0].roof === 'flat');
+    expect(funkis.length / houses.length).toBeLessThan(0.35);
+    for (const b of houses) { const main = standing(b)[0]; if (main.roof === 'flat') continue; expect(main.roof).toBe('gable'); expect(main.rise).toBeGreaterThan(3); }
     const rows = many('rowhouse').filter((b) => styleKey(b) === 'nordicRow');
     for (const b of rows) for (const k of standing(b)) expect(k.roof).toBe('gable');
     const walkups = many('walkup').filter((b) => styleKey(b) === 'nordicWalkup');
@@ -45,7 +48,8 @@ describe('the pilot regions: Nordic and the Mediterranean', () => {
     for (const b of tiled) { const main = standing(b)[0]; expect(main.tiles).toBe(true); expect(['hip', 'gable']).toContain(main.roof); expect(main.shutters).toBeDefined(); } // (a farmhouse: a gable)
     for (const b of cubes) expect(standing(b).every((k) => k.roof === undefined && k.color === '#f6f4ee')).toBe(true);
     for (const b of many('rowhouse').filter((x) => styleKey(x) === 'medRow')) for (const k of standing(b)) expect(k).toMatchObject({ roof: 'gable', tiles: true });
-    for (const b of many('apartments', 40).filter((x) => styleKey(x) === 'medBlock')) expect(b.blocks.some((k) => k.roof === 'hip' && k.tiles && k.shutters)).toBe(true);
+    // (the city block, shuttered under tiles; or the concrete block with a balcony along every floor, the variety check)
+    for (const b of many('apartments', 40).filter((x) => styleKey(x) === 'medBlock')) expect(b.blocks.some((k) => k.roof === 'hip' && k.tiles && k.shutters) || b.blocks.some((k) => k.detail && k.h === 0.1)).toBe(true);
   });
 
   it('a regional building costs about what its kind did: within a fifth up close', () => {
