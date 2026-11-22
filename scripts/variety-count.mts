@@ -109,6 +109,28 @@ for (const r of REGIONS) {
   });
   lines.push(`| ${r.key} | ${cells.join(' | ')} |`);
 }
+// Per kind, the shops and the jobs (every size of a kind together): shapes / looks, and the styles picked ('-': the shared layout as it is).
+lines.push('', '## Shops and jobs, per kind (shapes / looks, all sizes together)', '');
+const workKinds = ['storefront', 'shops', 'burger', 'gas', 'strip', 'megamart', 'smalloffice', 'office', 'tower', 'warehouse', 'factory'];
+lines.push(`| Region | ${workKinds.join(' | ')} |`, `|---|${workKinds.map(() => '---').join('|')}|`);
+for (const r of REGIONS) {
+  const all = ZONE_LIST.filter((z) => !z.startsWith('res-')).map((z) => rows.find((x) => x.zone === z && x.region === r.key)!.cell);
+  const cells = workKinds.map((kind) => {
+    const model = (k: string) => k.slice(0, k.indexOf('/')), rest = (k: string) => k.slice(k.indexOf('/') + 1);
+    const merged = (f: (c: Cell) => Map<string, number>) => {
+      const m = new Map<string, number>(), seen = new Set<string>();
+      for (const c of all) for (const md of c.models) {
+        if (md.split(':')[0] !== kind || seen.has(md)) continue;
+        seen.add(md);
+        for (const [k, n] of f(c)) if (model(k) === md) m.set(rest(k), (m.get(rest(k)) ?? 0) + n);
+      }
+      return m;
+    };
+    const sh = counted(merged((c) => c.shapes)), lk = counted(merged((c) => c.looks));
+    return `${f1(sh)} / ${f1(lk)} (${[...merged((c) => c.styles).keys()].join(',')})`;
+  });
+  lines.push(`| ${r.key} | ${cells.join(' | ')} |`);
+}
 const text = lines.join('\n') + '\n';
 if (out) writeFileSync(out, text);
 console.log(text);

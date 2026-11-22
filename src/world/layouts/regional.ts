@@ -337,6 +337,13 @@ const MAKEOVERS: Record<string, Makeover> = {
   neFront: { walls: ['#9a4a35', '#8e4a3a', '#a85a40', '#c9a77c', '#efe9dc', '#5a6068'], roofs: [], awnings: ['#2f5d3a', '#8c2f2a', '#1f2f4f', '#c9b48a', '#3a3d42'], fascia: ['#1f2226', '#2f4f3a', '#8c2f2a', '#efe9dc', '#1f2f4f'] },
 };
 
+// A region's shop rows (layouts/regionalWork.ts): its shopfronts' makeover, under the key `${front}:shops`; in Europe a row of shops is
+// the ground floor of an old block of three or four storeys (the variety check, 22 November).
+const OLD_BLOCKS = new Set(['nordicFront', 'medFront', 'westernFront', 'dutchFront', 'britishFront', 'easternFront']);
+for (const front of ['latinFront', 'medFront', 'westernFront', 'dutchFront', 'nordicFront', 'britishFront', 'easternFront', 'menaFront', 'southAsiaFront', 'chinaFront', 'japanFront', 'seaFront', 'africaFront', 'ozFront']) {
+  MAKEOVERS[`${front}:shops`] = { ...MAKEOVERS[front], ...(OLD_BLOCKS.has(front) ? { storeys: [3, 4] as [number, number] } : {}) };
+}
+
 /**
  * A terrace, walk-up or row of shopfronts laid out as anywhere, made over for a region (world/regions.ts; MAKEOVERS above): its walls
  * repainted from the region's palette and roofed as there.

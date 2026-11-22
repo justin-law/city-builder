@@ -285,6 +285,18 @@ export const STYLES: StyleDef[] = [
   { id: 99, kind: 'rowhouse', key: 'chinaTileRow', regions: { china: 0.8 } },
 ];
 
+// Shops and jobs in every region outside North America (the variety check, 22 November): the shared shop rows, practices, offices,
+// towers, warehouses and factories made over as the region builds them (layouts/regionalWork.ts), ids 100 to 183 in this order, region by
+// region; and three of their own, a hawker centre, a souk and a row of pencil offices (184 to 186).
+const WORK_REGIONS: RegionKey[] = ['latinAmerica', 'mediterranean', 'westernEurope', 'centralEurope', 'nordic', 'britishIsles', 'easternEurope', 'mena', 'southAsia', 'china', 'japanKorea', 'southeastAsia', 'subSaharan', 'oceania'];
+const WORK_ENDS: [BuildingKind, string][] = [['shops', 'Shops'], ['smalloffice', 'Practice'], ['office', 'Office'], ['tower', 'Tower'], ['warehouse', 'Shed'], ['factory', 'Works']];
+WORK_REGIONS.forEach((r, i) => WORK_ENDS.forEach(([kind, end], j) => STYLES.push({ id: 100 + i * WORK_ENDS.length + j, kind, key: `${r}${end}`, regions: { [r]: 1 } })));
+STYLES.push(
+  { id: 184, kind: 'shops', key: 'hawkerCentre', regions: { southeastAsia: 0.5, china: 0.25, southAsia: 0.25 } },
+  { id: 185, kind: 'shops', key: 'souk', regions: { mena: 0.6, southAsia: 0.3 } },
+  { id: 186, kind: 'smalloffice', key: 'pencilOffices', regions: { japanKorea: 0.5, china: 0.3, southeastAsia: 0.25 } },
+);
+
 /** Out past the inner ring, where a town gives way to villages and fields. */
 const outskirts = (b: Building): boolean => Math.hypot(b.ox + b.vx * b.d / 2 - DOWNTOWN.x, b.oy + b.vy * b.d / 2 - DOWNTOWN.y) > RINGS.inner;
 

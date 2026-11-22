@@ -2,6 +2,7 @@ import type { Building } from '../buildings';
 import { AWNINGS, BRICK, COPING, CORNICE, FRONT_DOORS, HOUSE_COLORS, ISLAND, localSpace, OFFICE_NAMES, REAL_ROOFS, REAL_WALLS, stallRows, underground, waterTank } from '../layoutParts';
 import { styleKey } from '../regions';
 import { corridorBalconies, pencilShops, regionalize, vendingMachines } from './regional';
+import { hawkerCentre, pencilOffices, souk } from './regionalWork';
 import { sizeOf } from '../sizes';
 
 // ---- main street: corner shops, shopfronts, walk-ups and small offices
@@ -24,6 +25,9 @@ function upperWindows(b: Building, u: number, w: number, vFront: number, y: numb
  * a corner cafe with a patio, a neighbourhood market with its own few stalls, or a pair of standalone stores.
  */
 export function shopsLayout(b: Building, rnd: () => number): void {
+  // (a region's own: a hawker centre, a souk; see layouts/regionalWork.ts)
+  if (styleKey(b) === 'hawkerCentre') { hawkerCentre(b, rnd); return; }
+  if (styleKey(b) === 'souk') { souk(b, rnd); return; }
   if (sizeOf(b) !== 'medium') return shopsSized(b, rnd);
   const pick = <T,>(a: T[]) => a[(rnd() * a.length) | 0];
   const awning = (u: number, w: number, v: number, y = 3) => b.blocks.push({ u, v: v - 0.9, w: w - 1, d: 1.8, h: 0.25, y0: y, color: pick(AWNINGS), plain: true });
@@ -318,6 +322,7 @@ function tripleDecker(b: Building, rnd: () => number): void {
  * a two-storey glass low-rise, a pair of houses turned into practices, or a walk-in clinic.
  */
 export function smallOfficeLayout(b: Building, rnd: () => number): void {
+  if (styleKey(b) === 'pencilOffices') { pencilOffices(b, rnd); return; } // (Japan's, Korea's, China's: layouts/regionalWork.ts)
   if (sizeOf(b) !== 'medium') return smallOfficeSized(b, rnd);
   const pick = <T,>(a: T[]) => a[(rnd() * a.length) | 0];
   const lotBehind = () => { stallRows(b, -18, 18, 18, 37.5); b.paved.push({ u: 16, v: 9, w: 5, d: 18 }); }; // parking behind, a drive down the side

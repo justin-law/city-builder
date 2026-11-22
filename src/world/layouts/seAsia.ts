@@ -69,15 +69,15 @@ function parkBehind(b: Building, from: number): void {
  */
 export function seaShopFlats(b: Building, rnd: () => number): void {
   const W = b.w - 0.6, depth = Math.min(16, b.d - 10), way = 2, base = 3.6, floors = 4 + ((rnd() * 2) | 0), older = rnd() < 0.4;
-  const n = Math.max(3, Math.round(W / (5.2 + rnd() * 1.2))), bw = W / n, roof = pick(rnd, SEA_TILES), shutters = older ? pick(rnd, ['#3f6b4a', '#2f5d7c', '#6b4a32']) : undefined;
+  const n = Math.max(3, Math.round(W / (5.2 + rnd() * 1.2))), bw = W / n, roof = pick(rnd, SEA_TILES);
   // The shops at street level, set back behind the five-foot way; the floors over them out to the kerb.
   b.blocks.push({ u: 0, v: way + (depth - way) / 2, w: W, d: depth - way, h: base, color: '#d9d4c8', roof: 'flat', windows: 'bands', glass: '#3a4048' });
   for (let k = 0; k < n; k++) {
     const u = -W / 2 + bw * (k + 0.5), up = (floors - 1 + (rnd() < 0.25 ? (rnd() < 0.5 ? -1 : 1) : 0)) * F;
     const wall = pick(rnd, SEA_SHOP_PAINT);
-    b.blocks.push({ u, v: depth / 2, w: bw - 0.1, d: depth, h: up, y0: base, color: wall, ...(older ? { roof: 'gable' as const, rise: 1.6, roofColor: roof, tiles: true as const, shutters } : { roof: 'flat' as const }) });
-    if (!older && rnd() < 0.5) b.blocks.push({ u: u + bw * 0.2, v: depth - 2, w: 1.4, d: 1.4, h: 1.4, y0: base + up + 0.5, color: '#c9ccd1', plain: true, tank: 0.5 });
-    b.blocks.push({ u, v: 0.2, w: 0.5, d: 0.5, h: base, color: '#d9d4c8', plain: true }); // its pier at the kerb
+    b.blocks.push({ u, v: depth / 2, w: bw - 0.1, d: depth, h: up, y0: base, color: wall, windows: 'bands', ...(older ? { roof: 'gable' as const, rise: 1.6, roofColor: roof, tiles: true as const } : { roof: 'flat' as const }) }); // (bands, no shutters: a bay a few metres wide costs a block's triangles otherwise)
+    if (!older && k % 3 === 1 && rnd() < 0.6) b.blocks.push({ u: u + bw * 0.2, v: depth - 2, w: 1.4, d: 1.4, h: 1.4, y0: base + up + 0.5, color: '#c9ccd1', plain: true, tank: 0.5 });
+    if (k % 2 === 0) b.blocks.push({ u: u - bw / 2 + 0.25, v: 0.2, w: 0.5, d: 0.5, h: base, color: '#d9d4c8', plain: true }); // a pier at the kerb, every other party wall
     b.blocks.push({ u, v: way - 0.1, w: bw - 1.2, d: 0.12, h: 0.7, y0: base - 1.1, color: pick(rnd, SIGNS), plain: true }); // and its sign, over the shop
   }
   b.blocks.push({ u: W / 2 - 0.25, v: 0.2, w: 0.5, d: 0.5, h: base, color: '#d9d4c8', plain: true });
