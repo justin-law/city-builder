@@ -1,0 +1,23 @@
+{
+  "_all": {
+    "fixed": ["Signs carry made-up local names instead of Paradigm Pointe, Synergy Park, Shale and MegaMart (outside North America).", "Offices: a mid-rise block built to the street, shops at its foot, as often as the campus behind its car park (outside North America)."],
+    "left": ["Gas stations and drive-in burgers keep their American lot layout (big canopy, drive-through) in every region.", "Office towers in the tower zones are the shared glass set everywhere, in regional colours and crowns."]
+  },
+  "northAmerica": { "places": ["Houston suburbs (Katy)", "Columbus, Ohio", "Phoenix exurbs"], "fixed": ["Nothing needed: the shared set was drawn from these."] },
+  "usNortheast": { "places": ["Philadelphia (rowhouse blocks)", "Boston (triple-deckers)", "Chicago (two-flats, courtyard buildings)"], "fixed": ["Nothing needed."] },
+  "sunBelt": { "places": ["Phoenix", "Tampa", "Austin"], "fixed": ["Nothing needed."] },
+  "latinAmerica": { "places": ["Mexico City (Iztapalapa)", "Bogotá", "São Paulo (outer zones)"], "fixed": ["Spanish and Portuguese shop and office names; offices to the street."] },
+  "mediterranean": { "places": ["Valencia", "Naples", "Athens"], "fixed": ["No dormers in the low tiled terrace roofs (not built so; they also broke the roof).", "City-block end pavilions and corner towers no longer flicker against the main roof.", "Italian, Spanish and Greek names."] },
+  "westernEurope": { "places": ["Paris and its suburbs", "Lyon", "Brussels"], "fixed": ["Haussmann block pavilions clear of the mansard top (it flickered).", "French names; offices to the street."] },
+  "centralEurope": { "places": ["Berlin", "Munich", "Rotterdam"], "fixed": ["German city blocks: corner towers inside the block's ends (windows fought).", "German and Dutch names; offices to the street."] },
+  "nordic": { "places": ["Stockholm", "Oslo", "Helsinki"], "fixed": ["Offices and towers in render, dark brick and grey: Falu red and ochre are the wooden houses' colours, and a red office tower looked wrong.", "Corner towers clear of the mansard top.", "Nordic names."] },
+  "britishIsles": { "places": ["Manchester", "Leeds", "Dublin"], "fixed": ["A bay window had been added over the front door of some terraced houses; terraces keep their own bays.", "Walk-up bays only where the front is clear.", "British names (chemist, newsagent, chippy)."] },
+  "easternEurope": { "places": ["Warsaw", "Prague", "Bucharest"], "fixed": ["Polish and Czech names; offices to the street."] },
+  "mena": { "places": ["Cairo", "Amman", "Riyadh"], "fixed": ["Arabic names in Latin letters; offices to the street."] },
+  "southAsia": { "places": ["Delhi", "Dhaka", "Bengaluru"], "fixed": ["Indian shop and trading names; offices to the street."] },
+  "china": { "places": ["Shenzhen", "Chengdu", "Hangzhou"], "fixed": ["Chinese names in pinyin."] },
+  "japanKorea": { "places": ["Tokyo suburbs (Setagaya)", "Osaka", "Seoul"], "fixed": ["Japanese and Korean names; offices to the street, the commonest there."] },
+  "southeastAsia": { "places": ["Bangkok", "Kuala Lumpur (Subang Jaya)", "Ho Chi Minh City"], "fixed": ["Condo and tower pergola crowns: a post at every corner (two corners floated).", "Link-house car porch slab on posts (it floated); party-wall eaves no longer flicker.", "Corridor flats: the lower stair core's roof clear of the slab's.", "No dormers in shophouse roofs.", "Malay, Thai and Vietnamese names."] },
+  "subSaharan": { "places": ["Lagos", "Nairobi", "Johannesburg"], "fixed": ["Local shop and business names; offices to the street."] },
+  "oceania": { "places": ["Sydney suburbs", "Brisbane", "Auckland"], "fixed": ["Australian and New Zealand names; offices to the street."] }
+}
