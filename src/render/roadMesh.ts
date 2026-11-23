@@ -3,7 +3,7 @@ import { BULB_R, LANE_W, LEVEL_H } from '../config';
 import type { NetSnapshot, RoadNetwork, RSeg } from '../net/network';
 import { ROAD_TYPES, dirLanes } from '../net/roadTypes';
 import { fullCubic, indexNet, laneFade, nextHighway, rampSide, sampleShape, segShape, taperNode, throughHighway, throughRoad, widthOf } from '../net/shape';
-import { bez, closest, cubicLength, smoothstep, tangent, type Cubic } from '../net/geometry';
+import { bez, closest, cubicLength, smoothstep, tangent, type Cubic, type V2 } from '../net/geometry';
 import { MeshBuilder, joinChunks, type Chunk } from './meshBuilder';
 import { buildBridge, girderDepth } from './bridgeMesh';
 import { chunkOf, mix, type ChunkPart } from './chunks';
@@ -11,6 +11,7 @@ import { crown } from './foliage';
 import { PORTAL_H } from '../net/bridges';
 import { ZONE_DEPTH } from '../world/zoning';
 import { LOOK, MUTE_GLSL } from './toon';
+import { RING_WALK, ringDrawn, ringNode, type RingNode } from '../net/ringShape';
 
 /** A link between decks: a warm surface and pale rails, to tell it from the decks round it. */
 const LINK = '#8c5a3c', RAIL = '#e8e2d2';
@@ -153,6 +154,61 @@ interface RampCtx {
   join?: [boolean, boolean];
   /** At a joint that bends: turn angle (radians) and which side is the inside (+1 right of travel, -1 left), per end. */
   bend?: [number, number, number, number];
+  /** A roundabout's ring piece drawn by the nodes at its ends instead (see ringPiece). */
+  ringDrawn?: true;
+  /**
+   * A road coming into a roundabout: how far from each end its sidewalks stop, right and left of a→b (end a right, end a
+   * left, end b right, end b left), where the kerb curves away to the ring (ringPiece draws the footway on from there).
+   */
+  ringWalk?: [number, number, number, number];
+}
+
+/** A node whose roundabout is drawn whole by ringPiece: both its ring pieces are drawn that way. */
+function ringFull(idx: ReturnType<typeof indexNet>, n: number): RingNode | null {
+  const r = ringNode(idx, n);
+  return r && ringHalves(idx, n).every(Boolean) ? r : null;
+}
+
+/** Which of a ring node's two halves (back towards the node before, on towards the next) ringPiece draws. */
+function ringHalves(idx: ReturnType<typeof indexNet>, n: number): [boolean, boolean] {
+  const segs = idx.segsAt.get(n) ?? [];
+  const into = segs.find((s) => s.type === 'ring' && s.b === n), out = segs.find((s) => s.type === 'ring' && s.a === n);
+  return [!!into && ringDrawn(idx, into), !!out && ringDrawn(idx, out)];
+}
+
+/** Where a road coming into a roundabout stops its sidewalks (see RampCtx.ringWalk). */
+function ringWalk(idx: ReturnType<typeof indexNet>, s: RSeg): [number, number, number, number] | null {
+  const out: [number, number, number, number] = [0, 0, 0, 0];
+  let any = false;
+  ([s.a, s.b] as const).forEach((n, end) => {
+    const m = ringFull(idx, n)?.mouths.find((q) => q.seg.id === s.id);
+    for (const k of m?.sides ?? []) {
+      if (k.rf <= 0 || k.u <= 0) continue;
+      // (side +1 is right of the way out, d: a→b at end a, b→a at end b)
+      const right = end === 0 ? k.side === 1 : k.side === -1;
+      out[end * 2 + (right ? 0 : 1)] = Math.round(k.u * 100) / 100;
+      any = true;
+    }
+  });
+  return any ? out : null;
+}
+
+/** pts cut back d0 metres from its start and d1 from its end (exactly, between samples). */
+function trimEnds(pts: Sample[], d0: number, d1: number): Sample[] {
+  const cut = (q: Sample[], d: number) => {
+    if (d <= 0) return q;
+    let acc = 0;
+    for (let i = 0; i < q.length - 1; i++) {
+      const L = Math.hypot(q[i + 1].x - q[i].x, q[i + 1].y - q[i].y);
+      if (acc + L > d) {
+        const f = (d - acc) / Math.max(1e-6, L), a = q[i], b = q[i + 1];
+        return [{ ...a, x: a.x + (b.x - a.x) * f, y: a.y + (b.y - a.y) * f, h: a.h + (b.h - a.h) * f }, ...q.slice(i + 1)];
+      }
+      acc += L;
+    }
+    return [];
+  };
+  return cut(cut(pts, d0).reverse(), d1).reverse();
 }
 
 /**
@@ -170,7 +226,15 @@ function nextPiece(idx: ReturnType<typeof indexNet>, s: NetSnapshot['segs'][numb
   return hw ? (hw[0].id === s.id ? hw[1] : hw[0]) : null;
 }
 
-function segContext(net: NetSnapshot, idx: ReturnType<typeof indexNet>, s: NetSnapshot['segs'][number]): RampCtx | null {
+/** `rings`: roundabouts drawn whole round their nodes (false for a preview that draws no junctions). */
+function segContext(net: NetSnapshot, idx: ReturnType<typeof indexNet>, s: NetSnapshot['segs'][number], rings = true): RampCtx | null {
+  if (!rings) return roadContext(net, idx, s);
+  if (s.type === 'ring' && ringDrawn(idx, s)) return { ringDrawn: true };
+  const ctx = roadContext(net, idx, s), walk = s.type === 'ring' ? null : ringWalk(idx, s);
+  return walk ? { ...(ctx ?? {}), ringWalk: walk } : ctx;
+}
+
+function roadContext(net: NetSnapshot, idx: ReturnType<typeof indexNet>, s: NetSnapshot['segs'][number]): RampCtx | null {
   const ctx = rampContext(net, idx, s);
   const join: [boolean, boolean] = [!!nextPiece(idx, s, s.a), !!nextPiece(idx, s, s.b)];
   if (!join[0] && !join[1]) return ctx;
@@ -237,7 +301,14 @@ function rampContext(net: NetSnapshot, idx: ReturnType<typeof indexNet>, s: NetS
   return null;
 }
 
+const EMPTY: Chunk = { P: new Float32Array(0), C: new Float32Array(0), N: new Float32Array(0) };
+
 function buildSegment(s: NetSnapshot['segs'][number], sh: ReturnType<typeof segShape>, ctx: RampCtx | null = null) {
+  if (ctx?.ringDrawn) {
+    // (a roundabout's ring: drawn round its nodes, see ringPiece; the ends are kept for anything that looks at them)
+    const pts = sampleShape(sh, 3), hw = sh.width / 2, first = pts[0], last = pts[pts.length - 1];
+    return { chunk: EMPTY, a: [at(first, -hw), at(first, hw)], b: [at(last, -hw), at(last, hw)], marks: EMPTY };
+  }
   const m = new MeshBuilder();
   const mk = (marks = new Marks());
   const t = ROAD_TYPES[s.type];
@@ -375,7 +446,9 @@ function buildSegment(s: NetSnapshot['segs'][number], sh: ReturnType<typeof segS
   if (t.access && !elevated) {
     // Sidewalks stop where a cul-de-sac bulb begins (the bulb has its own ring of sidewalk).
     const walk = ctx?.bulbs ? pts.filter((p) => ctx.bulbs!.every((c) => Math.hypot(p.x - c.x, p.y - c.y) > BULB_R + 0.5)) : pts;
-    const wr = insideTrim ? insideTrim(walk, hw) : walk, wl = insideTrim ? insideTrim(walk, -hw) : walk; // trimmed at the road edge: sidewalks may overlap each other, never the road
+    // (and where the kerb curves away into a roundabout)
+    const rw = ctx?.ringWalk, walkR = rw ? trimEnds(walk, rw[0], rw[2]) : walk, walkL = rw ? trimEnds(walk, rw[1], rw[3]) : walk;
+    const wr = insideTrim ? insideTrim(walkR, hw) : walkR, wl = insideTrim ? insideTrim(walkL, -hw) : walkL; // trimmed at the road edge: sidewalks may overlap each other, never the road
     // (and stop for a ramp's mouth on their side)
     const open = (pts: Sample[], side: 1 | -1) => (ctx?.mouths ? pts.filter((p) => ctx.mouths!.every((g) => g.side !== side || Math.hypot(p.x - g.x, p.y - g.y) > g.r)) : pts);
     const wr2 = open(wr, 1), wl2 = open(wl, -1);
@@ -534,7 +607,7 @@ export function buildRoadGeometry(net: NetSnapshot, opts: { cache?: boolean; pla
   for (const s of net.segs) {
     const sh = segShape(idx, s);
     const key = segKey(s, sh);
-    const ctx = segContext(net, idx, s);
+    const ctx = segContext(net, idx, s, opts.plates !== false);
     const ckey = ctx ? `${key}|${JSON.stringify(ctx)}` : key;
     let built = useCache ? segCache.get(ckey) : undefined;
     if (!built) { built = buildSegment(s, sh, ctx); if (useCache) segCache.set(ckey, built); }
@@ -554,16 +627,23 @@ export function buildRoadGeometry(net: NetSnapshot, opts: { cache?: boolean; pla
     }
   }
   // Bends where a road carries on into its next piece: fill the outside corner (asphalt and sidewalk), mitred.
-  for (const [, pair] of joinEnds) if (pair.length === 2) mitre(m0, pair[0], pair[1]);
+  // (a roundabout's nodes are drawn whole below)
+  for (const [n, pair] of joinEnds) if (pair.length === 2 && (opts.plates === false || !ringFull(idx, n))) mitre(m0, pair[0], pair[1]);
   chunks.push(m0.take());
   if (useCache) for (const k of segCache.keys()) if (!used.has(k)) segCache.delete(k);
   const m = new MeshBuilder();
   if (opts.plates === false) { const g = joinChunks(chunks); g.userData.mask = new THREE.BufferGeometry(); g.userData.marks = joinChunks(ghostMarks); return g; }
 
-  for (const n of net.nodes) junctionPlate(m, idx, n, ends.get(n.id));
+  const plateLines = (marks = new Marks());
+  for (const n of net.nodes) {
+    const r = ringNode(idx, n.id), halves = r ? ringHalves(idx, n.id) : null;
+    if (r) ringPiece(m, r, halves!);
+    if (!r || !halves!.every(Boolean)) junctionPlate(m, idx, n, ends.get(n.id));
+  }
+  marks = null;
   chunks.push(m.take());
   const g = joinChunks(chunks);
-  const masks: Chunk[] = [], lines: Chunk[] = [];
+  const masks: Chunk[] = [], lines: Chunk[] = [plateLines.take()];
   for (const k of used) { const b = segCache.get(k); if (b?.mask) masks.push(b.mask); if (b?.marks) lines.push(b.marks); }
   g.userData.mask = joinChunks(masks);
   g.userData.marks = joinChunks(lines);
@@ -714,6 +794,13 @@ export function roadParts(net: NetSnapshot, log?: RoadNetwork): Map<number, Chun
         });
         const m = new MeshBuilder(), lines = (marks = new Marks());
         for (const { n, ends, joins, tapers } of plates) {
+          // A roundabout: its ring, island, footway and the mouths of the roads coming in, round this node.
+          const ring = ringNode(idx, n.id);
+          if (ring) {
+            const halves = ringHalves(idx, n.id);
+            ringPiece(m, ring, halves);
+            if (halves.every(Boolean)) continue;
+          }
           // Bends where a road carries on into its next piece: fill the outside corner (asphalt and sidewalk), mitred.
           if (joins.length === 2) mitre(m, joins[0], joins[1]);
           if (tapers.length === 2) taper(m, tapers[0], tapers[1]); else junctionPlate(m, idx, n, ends);
@@ -782,6 +869,163 @@ function taper(m: MeshBuilder, A: TaperEnd, B: TaperEnd): void {
     const open = (f: number) => paint(f) - Math.abs(o) > 2.4;
     const fs = pts.map((_, k) => k / N).filter(open);
     if (fs.length > 1) line(() => o, WHITE, true, fs[0], fs[fs.length - 1]);
+  }
+}
+
+const APRON = '#a3968a', SPLITTER = '#d9d3c5', ISLAND = '#5f9f3f', SHRUB = '#4c8f35', TRUNK = '#6b4a2e';
+const UP = [0, 1, 0];
+
+/** A triangle facing `nrm` whichever way round its corners come (they are wound to suit). */
+function face(m: MeshBuilder, a: number[], b: number[], c: number[], color: string, nrm: number[] = UP): void {
+  const ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2], vx = c[0] - a[0], vy = c[1] - a[1], vz = c[2] - a[2];
+  const k = (uy * vz - uz * vy) * nrm[0] + (uz * vx - ux * vz) * nrm[1] + (ux * vy - uy * vx) * nrm[2];
+  if (k < 0) m.tri(a, c, b, color, nrm); else m.tri(a, b, c, color, nrm);
+}
+
+/**
+ * One node's piece of a roundabout (see net/ringShape): the ring's asphalt from halfway back to the node before to
+ * halfway on to the next (each half only where `halves` says the ring piece that way is drawn like this), the island
+ * inside it (a cobbled apron trucks can ride over, a kerb, grass and planting), and, where the whole ring is, the
+ * footway round the outside and the mouth of each road coming in: kerbs curving out from the ring into the road's
+ * edges, a splitter island between the ways in and out, and a give-way line across the way in. The edge lines are
+ * drawn round the ring here too, broken where roads come in.
+ */
+function ringPiece(m: MeshBuilder, r: RingNode, halves: [boolean, boolean]): void {
+  const { O, R, hw, paint } = r, Ri = R - hw, Ro = R + hw, y = LIFT, full = halves[0] && halves[1];
+  const ranges: [number, number][] = [];
+  if (full) ranges.push([r.from, r.to]);
+  else { if (halves[0]) ranges.push([r.from, r.ang]); if (halves[1]) ranges.push([r.ang, r.to]); }
+  if (!ranges.length) return;
+  const P = (q: V2, h: number) => [q.x, h, -q.y];
+  const polar = (rad: number, a: number): V2 => ({ x: O.x + Math.cos(a) * rad, y: O.y + Math.sin(a) * rad });
+  // (as few pieces round as keep the outer edge within 5 cm of a true circle: what a phone draws is counted in triangles)
+  const step = Math.min(0.2, 2 * Math.acos(1 - 0.05 / (Ro + RING_WALK)));
+  const steps = (a0: number, a1: number) => Math.max(1, Math.ceil(Math.abs(a1 - a0) / step));
+  const band = (r0: number, r1: number, a0: number, a1: number, h: number, color: string) => {
+    if (a1 <= a0 + 1e-4) return;
+    const n = steps(a0, a1);
+    for (let k = 0; k < n; k++) {
+      const b0 = a0 + ((a1 - a0) * k) / n, b1 = a0 + ((a1 - a0) * (k + 1)) / n;
+      const p = [P(polar(r0, b0), h), P(polar(r1, b0), h), P(polar(r1, b1), h), P(polar(r0, b1), h)];
+      face(m, p[0], p[1], p[2], color); face(m, p[0], p[2], p[3], color);
+    }
+  };
+  /** A kerb's face round radius rad, from h0 up to h1, facing out (or in). */
+  const wall = (rad: number, a0: number, a1: number, h0: number, h1: number, color: string, out: 1 | -1) => {
+    const n = steps(a0, a1);
+    for (let k = 0; k < n; k++) {
+      const b0 = a0 + ((a1 - a0) * k) / n, b1 = a0 + ((a1 - a0) * (k + 1)) / n, bm = (b0 + b1) / 2;
+      const nrm = [Math.cos(bm) * out, 0, -Math.sin(bm) * out];
+      const p = polar(rad, b0), q = polar(rad, b1);
+      face(m, P(p, h0), P(q, h0), P(q, h1), color, nrm); face(m, P(p, h0), P(q, h1), P(p, h1), color, nrm);
+    }
+  };
+  // The ring, and the island inside it.
+  const apron = r.lanes === 2 ? 2.6 : 2.0, kerb = Ri - apron, grass = kerb - 0.3;
+  for (const [a0, a1] of ranges) {
+    band(Ri, Ro, a0, a1, y, ASPHALT);
+    band(kerb, Ri, a0, a1, y + 0.05, APRON);
+    band(grass, kerb, a0, a1, y + 0.2, CURB);
+    wall(kerb, a0, a1, y + 0.05, y + 0.2, CURB, 1);
+    const n = steps(a0, a1);
+    for (let k = 0; k < n; k++) {
+      const b0 = a0 + ((a1 - a0) * k) / n, b1 = a0 + ((a1 - a0) * (k + 1)) / n;
+      face(m, P(O, y + 0.17), P(polar(grass, b0), y + 0.17), P(polar(grass, b1), y + 0.17), ISLAND);
+    }
+  }
+  if (full) {
+    // Planting: a tree in each node's part of the island, and low shrubs along its kerb.
+    const mid = (r.from + r.to) / 2, span = r.to - r.from;
+    if (grass > 7 && span > 0.35) {
+      const t = polar(grass * 0.52, mid);
+      const cr = Math.min(3.2, 1.6 + grass * 0.08);
+      m.box(t.x, t.y, 0.4, 0.4, y + 0.17, 2.2, 1, 0, TRUNK);
+      crown(m, t.x, t.y, y + 2.3 + cr * 0.85, cr, (Math.round(t.x * 7 + t.y * 3) & 1) ? '#3f8a2e' : '#4f9a36');
+    }
+    if (grass > 3.5) for (const f of [0.3, 0.7]) {
+      const b = polar(grass - 1.1, r.from + span * f);
+      crown(m, b.x, b.y, y + 0.55, 0.85, SHRUB, 0.7);
+    }
+  }
+  // Markings round the ring: the inner edge line, the line between two lanes, the outer edge line (broken where roads come in).
+  const arc = (rad: number, a0: number, a1: number): Sample[] => {
+    const n = steps(a0, a1), out: Sample[] = [];
+    for (let k = 0; k <= n; k++) { const a = a0 + ((a1 - a0) * k) / n, q = polar(rad, a); out.push({ x: q.x, y: q.y, h: 0, tx: -Math.sin(a), ty: Math.cos(a) }); }
+    return out;
+  };
+  for (const [a0, a1] of ranges) {
+    stripe(m, arc(R - paint, a0, a1), 0, 0.15, WHITE, false);
+    if (r.lanes > 1) stripe(m, arc(R - paint + LANE_W, a0, a1), 0, 0.12, WHITE, true);
+  }
+  if (!full) { for (const [a0, a1] of ranges) stripe(m, arc(R + paint, a0, a1), 0, 0.15, WHITE, false); return; }
+  const gaps = r.mouths.map((q) => { const [a, b] = q.sides.map((k) => k.angTr); return [Math.min(a, b), Math.max(a, b)] as [number, number]; }).sort((p, q) => p[0] - q[0]);
+  let start = r.from;
+  for (const [g0, g1] of gaps) {
+    if (g0 > start) { stripe(m, arc(R + paint, start, g0), 0, 0.15, WHITE, false); band(Ro, Ro + RING_WALK, start, g0, y + 0.12, SIDEWALK); }
+    start = Math.max(start, g1);
+  }
+  if (r.to > start) { stripe(m, arc(R + paint, start, r.to), 0, 0.15, WHITE, false); band(Ro, Ro + RING_WALK, start, r.to, y + 0.12, SIDEWALK); }
+
+  for (const q of r.mouths) {
+    const edge = (side: number, u: number, o = 0) => ({ x: q.E.x + q.d.x * u + q.d.y * side * (q.hw + o), y: q.E.y + q.d.y * u - q.d.x * side * (q.hw + o) });
+    // The road carried on in to the ring's centreline, and each side's curve out from the ring into its edge.
+    const [kr, kl] = q.sides;
+    const strip = [P(edge(1, 0), y + 0.004), P(kr.Y, y + 0.004), P(kl.Y, y + 0.004), P(edge(-1, 0), y + 0.004)];
+    face(m, strip[0], strip[1], strip[2], ASPHALT); face(m, strip[0], strip[2], strip[3], ASPHALT);
+    for (const k of q.sides) {
+      if (k.u < 0) {
+        // (the kerb leaves the road's edge nearer the ring than the road's own sidewalk ends, or there is no room for a
+        // curve and the edge simply meets the ring's: the sidewalk carries on along the edge to there)
+        const s = [P(edge(k.side, k.u), y + 0.12), P(edge(k.side, k.u, RING_WALK), y + 0.12), P(edge(k.side, 0, RING_WALK), y + 0.12), P(edge(k.side, 0), y + 0.12)];
+        face(m, s[0], s[1], s[2], SIDEWALK); face(m, s[0], s[2], s[3], SIDEWALK);
+      }
+      if (k.rf <= 0) continue;
+      const aa = Math.atan2(k.Ta.y - k.C.y, k.Ta.x - k.C.x);
+      let ab = Math.atan2(k.Tr.y - k.C.y, k.Tr.x - k.C.x);
+      while (ab - aa > Math.PI) ab -= Math.PI * 2;
+      while (ab - aa < -Math.PI) ab += Math.PI * 2;
+      const n = Math.max(2, Math.ceil(Math.abs(ab - aa) / 0.17));
+      const on = (rad: number, f: number) => ({ x: k.C.x + Math.cos(aa + (ab - aa) * f) * rad, y: k.C.y + Math.sin(aa + (ab - aa) * f) * rad });
+      const w = Math.min(RING_WALK, k.rf - 0.3);
+      for (let i = 0; i < n; i++) {
+        const f0 = i / n, f1 = (i + 1) / n;
+        face(m, P(k.X, y + 0.004), P(on(k.rf, f0), y + 0.004), P(on(k.rf, f1), y + 0.004), ASPHALT);
+        if (w > 0.3) {
+          const s = [P(on(k.rf, f0), y + 0.12), P(on(k.rf - w, f0), y + 0.12), P(on(k.rf - w, f1), y + 0.12), P(on(k.rf, f1), y + 0.12)];
+          face(m, s[0], s[1], s[2], SIDEWALK); face(m, s[0], s[2], s[3], SIDEWALK);
+        }
+      }
+    }
+    // The splitter island: kerbed, a little raised.
+    if (q.splitter) {
+      const pts = q.splitter, c = pts.reduce((o, p) => ({ x: o.x + p.x / pts.length, y: o.y + p.y / pts.length }), { x: 0, y: 0 }), top = y + 0.15;
+      for (let i = 0; i < pts.length; i++) {
+        const a = pts[i], b = pts[(i + 1) % pts.length];
+        face(m, P(c, top), P(a, top), P(b, top), SPLITTER);
+        const ex = b.x - a.x, ey = b.y - a.y, l = Math.hypot(ex, ey) || 1, ox = ey / l, oy = -ex / l, sgn = (a.x - c.x) * ox + (a.y - c.y) * oy > 0 ? 1 : -1;
+        const nrm = [ox * sgn, 0, -oy * sgn];
+        face(m, P(a, y), P(b, y), P(b, top), CURB, nrm); face(m, P(a, y), P(b, top), P(a, top), CURB, nrm);
+      }
+    }
+    // Give way: a broken line along the ring's edge across the way in (from the kerb on that side to the splitter, or
+    // all the way across a one-way road in).
+    if (q.enters) {
+      const k = kl, a1 = k.angTr, axis = (() => {
+        if (!q.leaves) return kr.angTr;
+        const u = (() => { const qx = q.E.x - O.x, qy = q.E.y - O.y, b = qx * q.d.x + qy * q.d.y, c2 = qx * qx + qy * qy - (R + paint) ** 2, disc = b * b - c2; return disc < 0 ? 0 : -b + Math.sqrt(disc); })();
+        const p = { x: q.E.x + q.d.x * u, y: q.E.y + q.d.y * u };
+        const w = q.splitter ? 0.9 : 0;
+        let a = Math.atan2(p.y - O.y, p.x - O.x) - r.ang;
+        a -= Math.round(a / (Math.PI * 2)) * Math.PI * 2;
+        return r.ang + a + (a1 > r.ang ? 1 : -1) * (w / (R + paint));
+      })();
+      const lo = Math.min(a1, axis), hi = Math.max(a1, axis);
+      const len = (hi - lo) * (R + paint), n = Math.max(1, Math.round(len / 1.1));
+      for (let i = 0; i < n; i++) {
+        const b0 = lo + ((hi - lo) * (i + 0.2)) / n, b1 = lo + ((hi - lo) * (i + 0.75)) / n;
+        stripe(m, arc(R + paint + 0.2, b0, b1), 0, 0.3, WHITE, false);
+      }
+    }
   }
 }
 
