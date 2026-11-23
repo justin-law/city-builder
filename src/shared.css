@@ -151,6 +151,14 @@ body.globe-open #sw .sw-side { z-index: 104; }
 #sw .sw-quick { grid-template-columns: repeat(5, 1fr); gap: 8px 2px; }
 #sw .sw-quick .sw-dot { width: 42px; height: 42px; }
 #sw .sw-quick .sw-dot svg { width: 22px; height: 22px; }
+/* The one in hand: a pale blue tile, a blue ring round its circle with a tick, and a blue name (sharedShell.ts markTool sets .on). */
+#sw .sw-quick button { padding: 6px 0 5px; border-radius: 12px; transition: background 0.12s; }
+#sw .sw-quick .sw-dot { position: relative; transition: box-shadow 0.12s; }
+#sw .sw-quick button:active:not(.on) { background: #f1f4f8; }
+#sw .sw-quick button.on { background: #e8f0fe; }
+#sw .sw-quick button.on .sw-dot { box-shadow: 0 0 0 2px #e8f0fe, 0 0 0 4px var(--sw-blue); }
+#sw .sw-quick button.on .sw-dot::after { content: ''; position: absolute; right: -5px; bottom: -5px; width: 16px; height: 16px; border-radius: 50%; background: var(--sw-blue) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M4.5 8.2 7 10.6l4.5-5' fill='none' stroke='%23fff' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / 100% no-repeat; box-shadow: 0 0 0 2px #e8f0fe; }
+#sw .sw-quick button.on b { color: var(--sw-blue); font-weight: 600; }
 #sw .sw-quick .tut-ring .sw-dot { outline: 3px solid #1a73e8; outline-offset: 3px; animation: tour-ring 1.1s ease-in-out infinite; }
 #sw .sw-more > summary { display: flex; align-items: center; gap: 8px; padding: 12px 16px; cursor: pointer; font-size: 14px; font-weight: 600; color: var(--sw-blue); list-style: none; border-top: 1px solid var(--sw-edge); }
 #sw .sw-more > summary::-webkit-details-marker { display: none; }
@@ -579,10 +587,17 @@ body.touring .sw-goals, body:has(#sw.searching) .sw-goals, body:has(#sw.card-ope
   .tour .tour-acts { flex-wrap: wrap; row-gap: 6px; }
   .tour .tour-acts button { white-space: nowrap; padding: 0 14px; }
   .tour .tour-acts button[data-act] { order: -1; flex: 1 0 100%; }
+  /* (the card sits over the top of the Build menu on a phone: the menu stops short of it, so its heading, × and Start here stay in sight) */
+  body.touring #sw .sw-sheet { max-height: min(78dvh, calc(100dvh - var(--tour-bottom, 0px) - 8px)); }
   /* (one card at a time under the search bar: the tour first, then the name prompt, then the goals) */
   body.touring #sw .sw-nameit, body:has(#sw .sw-nameit:not(.hidden)) .sw-goals { display: none; }
   .sw-goals, body:has(#sw.docked) .sw-goals { left: calc(16px + env(safe-area-inset-left)); right: calc(68px + env(safe-area-inset-right)); width: auto; top: calc(68px + env(safe-area-inset-top)); bottom: auto; }
   body:has(#sw.tool-on) .sw-goals { display: none; }
+}
+/* (a phone held sideways: the Build menu is a column on the right, so the card keeps to the left of it instead) */
+@media (max-height: 500px) and (pointer: coarse) and (min-width: 721px) {
+  body.touring #sw .sw-sheet { max-height: calc(100dvh - 104px); }
+  body.touring:has(#sw.sheet-open) .tour.shared { right: calc(24px + env(safe-area-inset-right) + min(420px, 55vw)); } /* (the menu's own right inset is 16 px; --sw-r lives on #sw, not here) */
 }
 
 /* The side menu (ui/sideMenu.ts): the ☰ at the left of the search bar opens a panel from the left, over a dimmed map.

@@ -1132,12 +1132,16 @@ barMessage(text: string, bad: boolean, ms = bad ? 5000 : 4000): boolean {
   }
 
   private openSheet(): void {
+    clearTimeout(this.hideSoon);
     if (this.dockMedia.matches) { if (this.folded) this.fold(false); return; }
     this.closePanels();
     this.drawSheet();
     this.sheet.classList.remove('hidden');
     this.root.classList.add('sheet-open');
   }
+
+  /** A floating Build menu waiting to close after a pick (hold). */
+  private hideSoon = 0;
 
   /** Close the Build menu (when it floats: docked, it stays). */
   private hideSheet(): void {
@@ -1191,7 +1195,10 @@ barMessage(text: string, bad: boolean, ms = bad ? 5000 : 4000): boolean {
   /** The tool bar for a tool in hand, with its hint and its options. `t`: its item in the Build menu, if it has one. */
   private hold(id: string, t?: BuildItem): void {
     this.activeTool = id;
-    this.hideSheet();
+    // (a floating menu shows the pick, ticked, for a moment before it goes: on a phone that is all the feedback a tap gets)
+    clearTimeout(this.hideSoon);
+    if (this.docked || this.sheet.classList.contains('hidden')) this.hideSheet();
+    else this.hideSoon = window.setTimeout(() => this.hideSheet(), 220);
     this.toolbar.classList.remove('hidden');
     this.toolbar.querySelector('.sw-bend')!.classList.toggle('hidden', !t?.road);
     if (t?.road) this.drawBend();
@@ -1371,7 +1378,7 @@ barMessage(text: string, bad: boolean, ms = bad ? 5000 : 4000): boolean {
   }
 
   private markTool(): void {
-    this.sheet.querySelectorAll<HTMLElement>('[data-t]').forEach((b) => b.classList.toggle('on', b.dataset.t === this.activeTool));
+    this.sheet.querySelectorAll<HTMLElement>('[data-t]').forEach((b) => { const on = b.dataset.t === this.activeTool; b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); });
     this.root.querySelector('.sw-build')!.classList.toggle('busy', !!this.activeTool);
   }
 

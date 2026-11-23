@@ -132,6 +132,8 @@ export class FirstSteps {
   private el = document.createElement('div');
   private at = 0;
   private ringed: Element | null = null;
+  /** Keeps --tour-bottom (where the card ends) up to date, so a phone's Build menu can stop short of it (shared.css). */
+  private sizes: ResizeObserver | null = null;
   private timer = 0;
   /** What was seen as the step began. */
   private was: TourSense | null = null;
@@ -166,6 +168,7 @@ export class FirstSteps {
     });
     document.body.appendChild(this.el);
     document.body.classList.add('touring');
+    if (typeof ResizeObserver !== 'undefined') { this.sizes = new ResizeObserver(() => this.markBottom()); this.sizes.observe(this.el); }
     this.was = this.sensed();
     this.draw();
     this.timer = window.setInterval(() => this.tick(), 300);
@@ -220,6 +223,11 @@ export class FirstSteps {
     if (!done) this.ring();
   }
 
+  private markBottom(): void {
+    const r = this.el.getBoundingClientRect();
+    document.body.style.setProperty('--tour-bottom', `${Math.round(r.height ? r.bottom : 0)}px`);
+  }
+
   /** Ring the first of the step's buttons that can be seen. */
   private ring(): void {
     const spot = (this.steps[this.at].spots ?? []).map((q) => document.querySelector(q)).find((e) => e && (e as HTMLElement).getClientRects().length) ?? null;
@@ -235,6 +243,8 @@ export class FirstSteps {
   private end(how: 'done' | 'skipped' | null): void {
     clearInterval(this.timer);
     this.ringed?.classList.remove('tut-ring');
+    this.sizes?.disconnect();
+    document.body.style.removeProperty('--tour-bottom');
     this.el.remove();
     document.body.classList.remove('touring');
     if (FirstSteps.current === this) FirstSteps.current = null;
