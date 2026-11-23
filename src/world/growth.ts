@@ -104,6 +104,16 @@ export const BOOM = { speed: 2, homes: 10, shops: 2 };
  * pays one search, as before.
  */
 export const BURST = { per: 2000, most: 6, ms: 40 };
+
+/**
+ * Farms on farmland. Land is zoned for farms because a player wants farms, but a farmer used to come along on one
+ * growth pulse in twelve online (one about every two and a half real minutes) and a quarter of the daytime hours
+ * offline, one farm at a time, however much was zoned. Now farmland is tried on most pulses (`odds` times a pulse's
+ * share of an hour) and on every daytime hour, and a try goes on to the next farm while sites fit: one more for every
+ * `per` metres of free farm frontage (a big spread takes up to 420), at most `most`. Under `need` metres free, no
+ * farm fits anywhere and the search is skipped. How many farms the town supports (and so what they earn) is as before.
+ */
+export const FARMS = { odds: 2, hourly: 0.8, per: 600, most: 4, need: KINDS.farm.w };
 /**
  * A pulse goes on placing homes only while the next, at what the dearest so far has cost, would be done before the
  * pulse has taken `ms`: the rest of the pulse's homes wait for the next pulse (the backlog is capped, see pulse).
@@ -297,7 +307,11 @@ export class Growth {
     if (hod === 10 && !w.plots && this.rnd() < 0.3 * m && this.addSchool(houses, 'primary')) news.push('A new elementary school opened. The drop-off line reaches the avenue.');
 
     // ---- farms on farmland, while the soil is clean (and there is water, when FARM_NEEDS_WATER)
-    if (hod >= 6 && hod <= 18 && this.rnd() < 0.25 * m) { const b = this.addFarm(houses); if (b) news.push(this.told(b, farmNews(b))); }
+    if (hod >= 6 && hod <= 18 && this.rnd() < FARMS.hourly * m) {
+      this.pulseStart = performance.now();
+      this.freeByZone = null;
+      this.burst(['farm'], () => this.addFarm(houses), (b) => news.push(this.told(b, farmNews(b))), FARMS);
+    }
 
     // ---- gaps in built-up streets fill in, and gardens reach back into the blocks
     if (hod >= 8 && hod <= 18) { this.infill(); this.deepenGardens(); }
@@ -422,7 +436,7 @@ export class Growth {
     // In the shared region downtown's jobs keep the region's office meter at nothing, yet each town's goals ask for
     // jobs on its own land: a town with many more homes than jobs draws small offices to its own zoned frontage.
     if (w.plots) for (const b of this.townOffices(m * share)) news.push(this.told(b, `${b.sign?.text ?? KINDS.smalloffice.name} opened: ${b.jobs} jobs, for the people next door.`));
-    if (this.rnd() < 0.25 * m * share * 2) { const b = this.addFarm(houses); if (b) news.push(this.told(b, farmNews(b))); }
+    if (this.rnd() < FARMS.odds * m * share * 2) this.burst(['farm'], () => this.addFarm(houses), (b) => news.push(this.told(b, farmNews(b))), FARMS);
     // Gaps: where a street's standard lots have left a strip too narrow for another, something narrower goes in.
     if (this.rnd() < 0.7 * m) { this.infill(); this.deepenGardens(); }
     // Apartments on high-density frontage, about one block a game hour while people are queueing to move in.
@@ -455,9 +469,9 @@ export class Growth {
 
   /**
    * Build with `place` once, then again while it keeps finding sites, as many times as the zones' free frontage
-   * allows (see BURST). Returns how many were built.
+   * allows (see BURST; farms pass FARMS for their own lot sizes). Returns how many were built.
    */
-  private burst(zones: ZoneId[], place: () => Building | null, built: (b: Building) => void): number {
+  private burst(zones: ZoneId[], place: () => Building | null, built: (b: Building) => void, size: { per: number; most: number; need?: number } = BURST): number {
     if (!this.freeByZone) {
       const net = this.world.net, used = this.usedFrontage(), free = (this.freeByZone = new Map());
       for (const s of net.segs.values()) {
@@ -470,7 +484,8 @@ export class Growth {
       }
     }
     const free = zones.reduce((a, z) => a + (this.freeByZone!.get(z) ?? 0), 0);
-    const most = clamp(Math.floor(free / BURST.per), 1, BURST.most);
+    if (free < (size.need ?? 0)) return 0; // (nothing would fit: spare the search)
+    const most = clamp(Math.floor(free / size.per), 1, size.most);
     // (the first always goes ahead, as before there were bursts; another only if, at what the dearest so far cost, it
     // would be done before the pulse has taken BURST.ms: on a big map one search and build can take 100 ms or more,
     // and checking only that the time wasn't up yet let a pulse run on past it by that much again)
