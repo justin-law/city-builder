@@ -15,7 +15,7 @@ import { guarded, nameOf } from './renderGuard';
 
 const LOT = '#555a66', LINE = '#f2efe6';
 
-/** Buildings never change after placement, so each one's triangles are cached by id. */
+/** Each building's triangles, by id: only ever used for the very building they were made from (see `cached`). */
 const cache = new Map<number, Chunk>();
 /** The architecture theme the cache was built in (see themes.ts). */
 let cachedTheme = '';
@@ -25,7 +25,7 @@ export function buildingParts(buildings: Iterable<Building>, skip?: ReadonlySet<
   const per = new Map<number, { sig: number; list: Building[] }>();
   const used = new Set<number>();
   const look = `${theme().id}:${groundEra()}`; // (the architecture theme, and the ground's materials: see lotGround.ts)
-  if (cachedTheme !== look) { cache.clear(); cachedAt.clear(); cachedTheme = look; }
+  if (cachedTheme !== look) { cache.clear(); madeFrom.clear(); cachedTheme = look; }
   for (const b of buildings) {
     if (skip?.has(b.id)) { used.add(b.id); continue; }
     const k = chunkOf(b.ox + b.vx * b.d / 2, b.oy + b.vy * b.d / 2);
@@ -34,31 +34,35 @@ export function buildingParts(buildings: Iterable<Building>, skip?: ReadonlySet<
     c.sig = mix(c.sig, b.id);
     used.add(b.id);
   }
-  for (const id of cache.keys()) if (!used.has(id)) { cache.delete(id); cachedAt.delete(id); }
+  for (const id of cache.keys()) if (!used.has(id)) { cache.delete(id); madeFrom.delete(id); }
   const out = new Map<number, ChunkPart>();
   for (const [k, c] of per) {
     out.set(k, {
       sig: c.sig,
-      build: () => [joinChunks(c.list.map((b) => { let ch = cache.get(b.id); if (!ch) { ch = safeOne(b); cache.set(b.id, ch); cachedAt.set(b.id, spot(b)); } return ch; }))],
-      forget: () => { for (const b of c.list) { cache.delete(b.id); cachedAt.delete(b.id); } }, // (out of a phone's range: see ChunkLayer.frame)
+      build: () => [joinChunks(c.list.map((b) => { let ch = cached(b); if (!ch) { ch = safeOne(b); cache.set(b.id, ch); madeFrom.set(b.id, b); } return ch; }))],
+      forget: () => { for (const b of c.list) { cache.delete(b.id); madeFrom.delete(b.id); } }, // (out of a phone's range: see ChunkLayer.frame)
       lod: (level) => { const m = new MeshBuilder(); for (const b of c.list) guarded(`plain ${b.id}`, `the far mesh of ${nameOf(b)}`, () => plainOne(m, themed(b), level), undefined); return m.build(); },
     });
   }
   return out;
 }
 
-/** Where each cached mesh stands (see buildingChunk). */
-const cachedAt = new Map<number, string>();
-const spot = (b: Building) => `${b.kind} ${b.ox} ${b.oy} ${b.w} ${b.d} ${b.size ?? ''}`;
-
+/** The building each cached mesh was made from. */
+const madeFrom = new Map<number, Building>();
 /**
- * One building's mesh (for the demolition effect, before the cache forgets it, and for previews). A planned
- * building that is not in the world yet can share its id with one that is (an online client numbers its plans
- * apart from the server's ids): the cached mesh is only used when it is of this very building.
+ * The cached mesh of this very building, if there is one: not just of a building with its id. On the plane every building
+ * comes again when the window moves on (world/plane.ts), as a new object with the same id at numbers moved by whole chunks,
+ * and the chunks already drawn are only moved (ChunkLayer.shift). Taken by id, the old triangles at the old numbers went into
+ * the next rebuild of a chunk (zooming back in, as each plain stand-in gave way to its full mesh: ChunkLayer.pumpDetail), and
+ * those buildings were drawn kilometres away: there while zoomed out (the stand-ins are made afresh), gone again close up.
+ * A planned building not in the world yet can share its id with one that is, too (an online client numbers its plans apart
+ * from the server's ids).
  */
+const cached = (b: Building): Chunk | undefined => (madeFrom.get(b.id) === b ? cache.get(b.id) : undefined);
+
+/** One building's mesh (for the demolition effect, before the cache forgets it, and for previews). */
 export function buildingChunk(b: Building): Chunk {
-  const ch = cache.get(b.id);
-  return ch && cachedAt.get(b.id) === spot(b) ? ch : safeOne(b);
+  return cached(b) ?? safeOne(b);
 }
 /** buildOne, or nothing for a building whose mesh throws (logged once: one bad building mustn't stop its chunk, or the frame, drawing). */
 const safeOne = (b: Building): Chunk => guarded(`mesh ${b.id}`, `the mesh of ${nameOf(b)}`, () => buildOne(b), EMPTY);
