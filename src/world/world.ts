@@ -1,6 +1,6 @@
 import { ZONING_RULES, type ZoningRules } from './rules';
 import { bez, closest, curveIntersections, dist, offsetCubic, reverse, splitByTurn, tangent, right, type Cubic, type V2 } from '../net/geometry';
-import { RoadNetwork, type RNode, type RSeg } from '../net/network';
+import { atGrade, RoadNetwork, type RNode, type RSeg } from '../net/network';
 import { hasAccess, MAX_DECKS, ROAD_TYPES, highwaySpacing, type RoadTypeId } from '../net/roadTypes';
 import { indexNet, sampleShape, segShape } from '../net/shape';
 import type { WorldData } from '../sim/traffic';
@@ -261,6 +261,12 @@ export class World {
       for (let k = 0; k < ts.length - 1; k++) this.net.addRoad(subCurve(c, ts[k], ts[k + 1]), type, tunnel ? lv : p.at(ds[k]), lanes, { ...netOpts, levelEnd: tunnel ? lv : p.at(ds[k + 1]), underEnd: tunnel, underStart: tunnel && this.tunnelStaysDown });
       // (ending, or crossing another, a few metres off a road's end: one T junction, not a gap or a stub)
       if (!tunnel && !deck) tieEnds(this.net, type, before, nodesBefore);
+      // (and any piece a few metres long round it, an older version's or left just now, is tidied away: see MIN_SEG)
+      if (!tunnel && !deck && atGrade(type)) {
+        const fresh = [...this.net.segs.values()].filter((s) => !before.has(s.id)), at = new Set(fresh.flatMap((s) => [s.a, s.b]));
+        for (const n of [...at]) for (const s of this.net.segsAt(n)) at.add(s.a).add(s.b);
+        this.net.tidyShort(at, new Set(fresh.map((s) => s.id)));
+      }
     } else {
       // Each carriageway goes in as a chain of short pieces: offsetting one long bend in a single curve is inaccurate.
       const s = this.highwayEnd(c.p0, deck && lv), e = this.highwayEnd(c.p3, deck && lv);

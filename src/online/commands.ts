@@ -2,6 +2,7 @@ import { bez, closest, cubicLength, tangent, type Cubic, type V2 } from '../net/
 import { BRIDGES, type BridgeChoice, type BridgeStyle } from '../net/bridges';
 import { hasAccess, ROAD_TYPES, stackError, type RoadTypeId } from '../net/roadTypes';
 import { joinsRoads } from '../net/tieEnds';
+import { MIN_SEG } from '../net/network';
 import { stackBlocked } from '../world/stackLinks';
 import { blocked, type BuildingKind, centreOf, handPlacedInWay, isTerminal, isUtility, KINDS } from '../world/buildings';
 import { bridgeCost, fmt, roadCost, tunnelCost } from '../world/economy';
@@ -109,8 +110,8 @@ export const ROUNDABOUT_COST = 150_000;
 export const laneNote = (type: RoadTypeId, lanes: number, adding: boolean, cost = '') =>
   type === 'ramp' ? `Ramp ${adding ? 'widened' : 'narrowed'} to ${lanes} lane${lanes > 1 ? 's' : ''}, all along${cost}.`
     : adding ? `One more lane${cost}! ${lanes} lane${lanes > 1 ? 's' : ''} ${ROAD_TYPES[type].oneWay ? 'one way' : 'each way'} now. Traffic is fixed (for now).` : `Lane removed: ${lanes} lane${lanes > 1 ? 's' : ''} ${ROAD_TYPES[type].oneWay ? 'one way' : 'each way'}.`;
-/** The shortest road that can be built, in metres. */
-export const MIN_ROAD = 8;
+/** The shortest road that can be built, in metres: the shortest piece drawing leaves between two nodes (net/network MIN_SEG). */
+export const MIN_ROAD = MIN_SEG;
 /** A large (two-lane) roundabout costs more, before buying out what is in its way. */
 export const roundaboutCost = (lanes: 1 | 2) => (lanes === 2 ? 2.5 * ROUNDABOUT_COST : ROUNDABOUT_COST);
 const MAX_ROUTES = 8;

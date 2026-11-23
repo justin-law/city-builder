@@ -3,7 +3,7 @@ import {
 } from './geometry';
 import { ROAD_TYPES, roadWidth, type RoadTypeId } from './roadTypes';
 import { deckEnd, deckRun, runLift, tunnelDip, tunnelPortal, type BridgeStyle, type DeckWays } from './bridges';
-import { cubicLength, isStraight, subCurve } from './geometry';
+import { cubicLength, isStraight, subCurve, tangent } from './geometry';
 import { LEVEL_H } from '../config';
 import { endSlopes, hermite } from './grade';
 import { releaseAux } from './auxLanes';
@@ -82,6 +82,17 @@ export interface NetEdit { nodes: RNode[]; segs: RSeg[]; nodesGone: number[]; se
 /** How many revisions of the roads a network remembers the reach of (see changedSince). */
 const EDITS_KEPT = 16;
 
+/**
+ * The shortest piece of ordinary road (street, avenue, stroad) that drawing may leave between two nodes, in metres:
+ * the same as the shortest road that can be built (online/commands MIN_ROAD). Where a road would be cut, joined or
+ * crossed nearer than this to a node already there, it goes to that node instead (see minPiece, splitSeg, addRoad,
+ * tidyShort): pieces a few metres long squeezed junctions into each other, and the next road drawn there snapped
+ * to the wrong one of two nodes side by side.
+ */
+export const MIN_SEG = 8;
+/** Ordinary roads, which meet at grade: the ones kept free of short pieces (highways, ramps and rings have rules of their own). */
+const AT_GRADE = new Set<RoadTypeId>(['street', 'avenue', 'stroad']);
+export const atGrade = (t: RoadTypeId) => AT_GRADE.has(t);
 const SNAP = 6; // metres
 const NONE: readonly RSeg[] = [];
 const LEVEL_TOL = 0.4; // crossings closer than this in height become junctions
@@ -275,6 +286,20 @@ export class RoadNetwork {
     return roadWidth(ROAD_TYPES[s.type], s.lanes) / 2;
   }
 
+  /**
+   * The shortest piece of s a road of half width `wide` may cut off where it meets it (m): MIN_SEG, or half the
+   * wider road's width where that is more (a junction takes up that much of the road either side of it), and no
+   * minimum at all (beyond splitSeg's own 2 m) unless s is an ordinary road.
+   */
+  minPiece(s: RSeg, wide = 0): number {
+    return AT_GRADE.has(s.type) ? Math.max(MIN_SEG, this.halfWidth(s), wide) : 0;
+  }
+
+  /** How far along s (m) it is from its a end to t. */
+  lengthTo(s: RSeg, t: number): number {
+    return t <= 0 ? 0 : cubicLength(split(this.cubic(s), Math.min(1, t))[0]);
+  }
+
   // ------------------------------------------------------------ where the segments are
 
   /**
@@ -374,10 +399,23 @@ export class RoadNetwork {
     return s;
   }
 
-  /** Split a segment at t, returning the new middle node (or an endpoint if t is at an end). */
-  splitSeg(segId: number, t: number): RNode {
+  /**
+   * Split a segment at t, returning the new middle node (or an endpoint if t is at an end). `min`: the shortest
+   * piece the split may leave (m, measured along the road, see minPiece): nearer an end than that, it is that end's
+   * node instead (if it is at the road's height there), so no piece shorter than it is made. `deadEnds` false: not
+   * an end where the road stops (a road crossing near there takes the stub off instead, see addRoad).
+   */
+  splitSeg(segId: number, t: number, min = 0, deadEnds = true): RNode {
     const s = this.segs.get(segId)!;
     const c = this.cubic(s);
+    if (min > 2) {
+      const total = cubicLength(c), along = this.lengthTo(s, t), lv = this.levelAt(s, t, false);
+      const ok = (id: number) => { const n = this.nodes.get(id)!; return Math.abs(n.level - lv) < LEVEL_TOL && !n.border && (deadEnds || this.segsAt(id).length > 1); };
+      const nearA = along < min && ok(s.a), nearB = total - along < min && ok(s.b);
+      if (nearA && nearB) return this.nodes.get(along <= total - along ? s.a : s.b)!;
+      if (nearA) return this.nodes.get(s.a)!;
+      if (nearB) return this.nodes.get(s.b)!;
+    }
     const len = dist(c.p0, c.p3);
     if (t * len < 2) return this.nodes.get(s.a)!;
     if ((1 - t) * len < 2) return this.nodes.get(s.b)!;
@@ -471,14 +509,15 @@ export class RoadNetwork {
    * Snap a point to an existing node, else split a segment there, else make a new node. `strict`: join only
    * what is at this height (a stacked road's decks, each of which must not dive to meet the one under it).
    */
-  resolve(p: V2, level: number, snap = SNAP, strict = false): RNode {
+  resolve(p: V2, level: number, snap = SNAP, strict = false, wide?: number): RNode {
     const open = (q: RNode) => this.reachable(q);
     const n = this.nearestNode(p, snap, level, open) ?? (strict ? null : this.nearestNode(p, snap * 0.6, undefined, open));
     if (n) return n;
     // Prefer a road at the same height; otherwise join one at any height (ramps climb to meet it).
     const same = this.nearestSeg(p, 0, (s) => !s.tunnel && Math.abs(this.levelAt(s, closestT(this.cubic(s), p)) - level) < LEVEL_TOL);
     const hit = same ?? (strict ? null : this.nearestSeg(p, 0, (s) => !s.tunnel));
-    if (hit && dist(hit.pt, p) < this.halfWidth(hit.seg) + 1) return this.splitSeg(hit.seg.id, hit.t);
+    // (an ordinary road ending on another a few metres from a node there ends at that node: see MIN_SEG)
+    if (hit && dist(hit.pt, p) < this.halfWidth(hit.seg) + 1) return this.splitSeg(hit.seg.id, hit.t, wide === undefined ? 0 : this.minPiece(hit.seg, wide));
     return this.addNode(p, level);
   }
 
@@ -528,25 +567,49 @@ export class RoadNetwork {
    */
   addRoad(c: Cubic, type: RoadTypeId, level: number, lanes = ROAD_TYPES[type].lanes, opts: { levelEnd?: number; freeStart?: boolean; freeEnd?: boolean; tunnel?: boolean; underStart?: boolean; underEnd?: boolean; noJunction?: (s: RSeg) => boolean; strict?: boolean; deck?: number; startNode?: RNode | null; endNode?: RNode | null } = {}): number[] {
     const levelEnd = opts.levelEnd ?? level;
-    const resolve = (p: V2, lv: number, under?: boolean) => (under ? this.resolveUnder(p, lv, opts.noJunction) : (opts.tunnel ? this.nearestNode(p, 1, undefined, (q) => this.tunnelNode(q)) : null) ?? this.resolve(p, lv, SNAP, opts.strict));
+    // An ordinary road keeps clear of short pieces (MIN_SEG): where it ends, starts or crosses a few metres from a node
+    // already there, it goes to that node.
+    const tidy = AT_GRADE.has(type) && !opts.tunnel, wide = tidy ? roadWidth(ROAD_TYPES[type], lanes) / 2 : undefined;
+    const resolve = (p: V2, lv: number, under?: boolean) => (under ? this.resolveUnder(p, lv, opts.noJunction) : (opts.tunnel ? this.nearestNode(p, 1, undefined, (q) => this.tunnelNode(q)) : null) ?? this.resolve(p, lv, SNAP, opts.strict, wide));
     const a = opts.startNode ?? (opts.freeStart ? this.resolveFree(c.p0, level) : resolve(c.p0, level, opts.underStart));
-    const b = opts.endNode ?? (opts.freeEnd ? this.resolveFree(c.p3, levelEnd) : resolve(c.p3, levelEnd, opts.underEnd));
+    let b = opts.endNode ?? (opts.freeEnd ? this.resolveFree(c.p3, levelEnd) : resolve(c.p3, levelEnd, opts.underEnd));
     if (a.id === b.id) return [];
     // (a straight road stays straight when its ends snap onto a junction or a road nearby: no kink from the old middle)
-    let rest: Cubic = isStraight(c) ? straight(a, b) : { p0: { x: a.x, y: a.y }, p1: c.p1, p2: c.p2, p3: { x: b.x, y: b.y } };
+    const str = isStraight(c);
+    const shaped = (k: Cubic, p: RNode, q: RNode): Cubic => (str ? straight(p, q) : { p0: { x: p.x, y: p.y }, p1: k.p1, p2: k.p2, p3: { x: q.x, y: q.y } });
+    let rest: Cubic = shaped(c, a, b);
     let start = a;
     const out: number[] = [];
     for (let guard = 0; guard < 64 && !opts.tunnel; guard++) { // tunnels pass under everything
       const hit = this.firstCrossing(rest, start, b, opts.noJunction);
       if (!hit) break;
-      const junction = this.splitSeg(hit.seg, hit.tOld);
+      const crossed = this.segs.get(hit.seg)!;
+      const near = tidy ? Math.max(MIN_SEG, wide!, AT_GRADE.has(crossed.type) ? this.halfWidth(crossed) : 0) : 0;
+      const junction = this.splitSeg(hit.seg, hit.tOld, tidy ? this.minPiece(crossed, wide) : 0, false);
       if (junction.id === start.id || junction.id === b.id) break;
       const [l, r] = split(rest, hit.tNew);
+      if (tidy) {
+        // (crossed a few metres from where the other road stops: the stub left poking out past the junction goes)
+        // (one stub, and only where the rest of that road carries on from the junction: a short road crossed in the middle stays)
+        const stub = (o: RSeg) => { const end = o.a === junction.id ? o.b : o.a; return this.plain(o) && this.segsAt(end).length === 1 && !this.nodes.get(end)!.border && cubicLength(this.cubic(o)) < near; };
+        const mine = this.segsAt(junction.id).filter((o) => o.type === crossed.type);
+        const cut = mine.find(stub);
+        if (cut && mine.some((o) => o !== cut && !stub(o))) this.removeSeg(cut.id);
+        // A crossing a few metres from where this road starts (or ends): if that end is a node of its own, it starts
+        // (or ends) at the crossing instead; if it is on a road, the crossing is brought to it, one junction (see mergeNode).
+        if (cubicLength(l) < near) {
+          if (!this.segsAt(start.id).length && start !== opts.startNode) { this.nodes.delete(start.id); start = junction; rest = shaped(r, junction, b); continue; }
+          if (this.mergeNode(junction.id, start.id)) continue;
+        } else if (cubicLength(r) < near) {
+          if (!this.segsAt(b.id).length && b !== opts.endNode) { this.nodes.delete(b.id); b = junction; rest = shaped(l, start, junction); break; }
+          if (this.mergeNode(junction.id, b.id)) continue;
+        }
+      }
       l.p3 = { x: junction.x, y: junction.y };
       r.p0 = { x: junction.x, y: junction.y };
-      out.push(this.addSeg(start.id, junction.id, l, type, lanes).id);
+      out.push(this.addSeg(start.id, junction.id, tidy && str ? straight(start, junction) : l, type, lanes).id);
       start = junction;
-      rest = r;
+      rest = tidy && str ? straight(junction, b) : r;
     }
     out.push(this.addSeg(start.id, b.id, rest, type, lanes, undefined, opts.tunnel).id);
     if (opts.deck) for (const id of out) this.segs.get(id)!.deck = opts.deck;
@@ -638,6 +701,100 @@ export class RoadNetwork {
     this.adj = null;
     this.version++;
     return L;
+  }
+
+  /** A plain piece of ordinary road: one the short-piece tidying may move the ends of (see mergeNode, tidyShort). */
+  private plain(s: RSeg): boolean {
+    return AT_GRADE.has(s.type) && !s.tunnel && !s.port && !s.link && !s.deck && !s.whole && !s.merge;
+  }
+
+  /** Move end `end` of s onto node `to`, keeping its shape (a straight road stays straight; a curve's control point there moves with the end). */
+  private shiftEnd(s: RSeg, end: 'a' | 'b', to: RNode): void {
+    const straightBefore = isStraight(this.cubic(s)), was = this.nodes.get(s[end])!, dx = to.x - was.x, dy = to.y - was.y;
+    this.segGone(s.id);
+    s[end] = to.id;
+    if (straightBefore) { const k = straight(this.nodes.get(s.a)!, this.nodes.get(s.b)!); s.c1 = k.p1; s.c2 = k.p2; }
+    else if (end === 'a') s.c1 = { x: s.c1.x + dx, y: s.c1.y + dy };
+    else s.c2 = { x: s.c2.x + dx, y: s.c2.y + dy };
+    this.segAdded(s);
+  }
+
+  /**
+   * Bring every road at node `from` to node `into` (a few metres away) instead, so the two are one junction; `drop`,
+   * a piece between them, goes. Only plain ordinary roads at the same height, and not where two roads would then run
+   * between the same two nodes: false, with nothing changed, where it can't be done.
+   */
+  mergeNode(from: number, into: number, drop?: number): boolean {
+    const f = this.nodes.get(from), t = this.nodes.get(into);
+    if (!f || !t || from === into || f.border || t.border || Math.abs(f.level - t.level) > LEVEL_TOL) return false;
+    const moving = this.segsAt(from).filter((s) => s.id !== drop), staying = this.segsAt(into).filter((s) => s.id !== drop);
+    const far = (s: RSeg, n: number) => (s.a === n ? s.b : s.a);
+    const ends = new Set(staying.map((s) => far(s, into)));
+    for (const s of moving) {
+      const o = far(s, from);
+      if (!this.plain(s) || o === into || o === from || ends.has(o)) return false;
+      ends.add(o);
+    }
+    if (drop !== undefined) { this.segs.delete(drop); this.segGone(drop); }
+    for (const s of moving) this.shiftEnd(s, s.a === from ? 'a' : 'b', t);
+    this.nodes.delete(from);
+    this.adj = null;
+    this.version++;
+    return true;
+  }
+
+  /**
+   * Where only two pieces of the same road meet at node n, carrying straight on, and one is shorter than MIN_SEG:
+   * the longer one is stretched to the far end of the short one, which goes. Returns whether it did.
+   */
+  private absorbShort(n: number): boolean {
+    const at = this.segsAt(n);
+    if (at.length !== 2 || this.nodes.get(n)?.border) return false;
+    const [p, q] = at, len = (s: RSeg) => cubicLength(this.cubic(s));
+    if (!this.plain(p) || !this.plain(q) || p.a === q.a && p.b === q.b || p.a === q.b && p.b === q.a) return false;
+    // (the same road: alike in every way, drawn the same way round)
+    if (!((p.b === n && q.a === n) || (p.a === n && q.b === n))) return false;
+    const same = (k: keyof RSeg) => JSON.stringify(p[k] ?? null) === JSON.stringify(q[k] ?? null);
+    if (!(['type', 'lanes', 'oneWay', 'bridge', 'zones', 'owner', 'aux'] as const).every(same)) return false;
+    const tp = tangent(this.cubic(p), p.b === n ? 1 : 0), tq = tangent(this.cubic(q), q.a === n ? 0 : 1);
+    if (tp.x * tq.x + tp.y * tq.y < 0.95) return false; // (a corner: two roads, not one)
+    const [short, long] = len(p) <= len(q) ? [p, q] : [q, p];
+    if (len(short) >= MIN_SEG) return false;
+    const to = this.nodes.get(short.a === n ? short.b : short.a)!;
+    if (this.segsAt(to.id).some((s) => s !== short && (s.a === (long.a === n ? long.b : long.a) || s.b === (long.a === n ? long.b : long.a)))) return false;
+    this.segs.delete(short.id);
+    this.segGone(short.id);
+    this.adj = null;
+    this.shiftEnd(long, long.a === n ? 'a' : 'b', to);
+    this.nodes.delete(n);
+    this.adj = null;
+    this.version++;
+    return true;
+  }
+
+  /**
+   * Tidy away pieces of ordinary road shorter than MIN_SEG at these nodes: ones an older version made (they are still in
+   * saved cities), or an edit left. A short piece on a road that only carries on through its end is taken into the piece
+   * next to it; one between two junctions goes, and the junctions become one (mergeNode). Short dead ends stay (someone
+   * built them that way; tieEnds cuts the stubs drawing leaves), and so do the pieces in `keep` (a short link just drawn
+   * on purpose between two roads). Returns how many pieces went.
+   */
+  tidyShort(around: Iterable<number>, keep?: Set<number>): number {
+    let gone = 0;
+    for (const n of new Set(around)) {
+      if (!this.nodes.has(n)) continue;
+      for (const s of this.segsAt(n)) {
+        if (!this.segs.has(s.id) || !this.plain(s) || cubicLength(this.cubic(s)) >= MIN_SEG) continue;
+        const da = this.segsAt(s.a).length, db = this.segsAt(s.b).length;
+        if (da === 1 || db === 1) continue;
+        if ((da === 2 && this.absorbShort(s.a)) || (db === 2 && this.absorbShort(s.b))) { gone++; continue; }
+        if (keep?.has(s.id)) continue;
+        // (the quieter junction goes to the busier one)
+        const [from, into] = da <= db ? [s.a, s.b] : [s.b, s.a];
+        if (this.mergeNode(from, into, s.id) || this.mergeNode(into, from, s.id)) gone++;
+      }
+    }
+    return gone;
   }
 
   removeSeg(id: number): void {
