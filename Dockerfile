@@ -3,7 +3,7 @@ FROM node:24-slim
 # (Debian, so glibc: DuckDB's prebuilt binary needs it. Its S3 and HTTPS reads need the CA certificates the slim image leaves out.)
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
-COPY package.json package-lock.json ./
+COPY package.json package-lock.json .npmrc ./
 RUN npm ci
 # DuckDB's extensions for reading Overture (server/terrain/overture.ts), into ~/.duckdb now rather than downloaded by every new
 # container. If this can't reach them, the first survey downloads them, and if that fails too the water comes from Overpass.
