@@ -867,16 +867,30 @@ body.build-far #sw .sw-build, body.build-far #sw .sw-sheet, body.build-far #sw .
   #sw .sw-lock { top: calc(68px + env(safe-area-inset-top)); left: 16px; right: 16px; transform: none; max-width: none; }
 }
 
-/* The Esc menu in the shared world (hud.ts newGameMenu: Settings only), in the map app's look rather than the solo game's windows. */
+/* The Esc menu in the shared world (hud.ts newGameMenu: Settings only), in the map app's look rather than the solo game's windows:
+   the same white 16 px card, Barlow, ink and muted greys, grey rounded rows and blue pill as the Build sheet and place cards.
+   (!important where aqua.css sets the window padding with !important.) */
 body.shared #modal { z-index: 60; background: rgba(31, 39, 51, 0.35); }
-body.shared #modal .card > .aqua-titlebar + h2 { display: block; margin: 0 0 12px; }
-body.shared #modal .card { padding: 20px 22px; border: 0; border-radius: 16px; background: #fff; box-shadow: 0 8px 28px rgba(31, 39, 51, 0.28); font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; }
+body.shared #modal .card { width: min(480px, calc(100vw - 32px)); max-height: calc(100dvh - 32px - env(safe-area-inset-top) - env(safe-area-inset-bottom)); box-sizing: border-box; padding: 20px 24px 20px !important; border: 0; border-radius: 16px; background: #fff;
+  box-shadow: 0 6px 24px rgba(31, 39, 51, 0.25); font: 15px/1.35 'Barlow', 'Segoe UI', system-ui, sans-serif; color: #1f2733; overscroll-behavior: contain; }
 body.shared #modal .card > .aqua-titlebar { display: none; }
-body.shared #modal h2 { font: 600 20px/1.2 system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; color: #1f2733; }
-body.shared #modal .modes button, body.shared #modal .modes label.file { border: 0; border-radius: 12px; background: #f1f3f6; box-shadow: none; color: #1f2733; text-shadow: none; }
+body.shared #modal .card > .aqua-titlebar + h2, body.shared #modal h2 { display: block; margin: 0 0 16px !important; font: 600 20px/1.2 'Barlow', 'Segoe UI', system-ui, sans-serif; color: #1f2733; }
+body.shared #modal p { margin: 0 0 12px; color: #6b7484; font-size: 14px; }
+body.shared #modal .modes { display: grid; gap: 8px; }
+body.shared #modal .modes button, body.shared #modal .modes label.file { display: block; width: 100%; box-sizing: border-box; min-height: 56px; margin: 0; padding: 12px 16px; border: 0; border-radius: 12px; background: #f1f3f6;
+  box-shadow: none; color: #1f2733; text-shadow: none; text-align: left; font: inherit; }
 body.shared #modal .modes button:hover { background: #e8f0fe; box-shadow: none; }
-body.shared #modal .modes b { font-weight: 600; }
-body.shared #modal .acts button { height: 36px; padding: 0 18px; border: 0; border-radius: 18px; background: #1a73e8; color: #fff; box-shadow: none; text-shadow: none; font-weight: 600; }
+body.shared #modal .modes button:focus-visible, body.shared #modal .acts button:focus-visible { outline: 2px solid #1a73e8; outline-offset: 2px; box-shadow: none; }
+body.shared #modal .modes b, body.shared #modal .file b { display: block; margin-bottom: 2px; font: 600 15px/1.3 'Barlow', 'Segoe UI', system-ui, sans-serif; color: #1f2733; }
+body.shared #modal .modes span, body.shared #modal .file span { display: block; color: #6b7484; font-size: 13px; line-height: 1.35; }
+body.shared #modal .file.range input[type=range] { display: block; width: 100%; margin: 10px 0 8px; accent-color: #1a73e8; }
+body.shared #modal .acts { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px !important; }
+body.shared #modal .acts button { height: 40px; padding: 0 24px; border: 0; border-radius: 20px; background: #1a73e8; color: #fff; box-shadow: none; text-shadow: none; font: 600 15px/1 'Barlow', 'Segoe UI', system-ui, sans-serif; }
+body.shared #modal .acts button:hover { background: #1765cc; }
+@media (max-width: 720px) {
+  body.shared #modal .card { padding: 20px 16px 16px !important; }
+  body.shared #modal .acts button { height: 44px; }
+}
 
 /* The name prompt waits while a place card is open (they share the corner); the map credits keep off the Build sheet on a phone. */
 #sw.card-open .sw-nameit { display: none; }
