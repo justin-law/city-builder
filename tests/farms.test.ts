@@ -19,7 +19,7 @@ describe('farms come in sizes', () => {
   it('open country gets the biggest farm: three times a smallholding each way, with jobs and income to match', () => {
     const w = countryside();
     const t0 = performance.now();
-    const b = w.growth.addFarm(0)!;
+    const b = w.growth.addFarm()!;
     expect(performance.now() - t0).toBeLessThan(2000); // (growth tries the biggest first; still quick)
     expect(b).toBeTruthy();
     expect([b.w, b.d]).toEqual([FARM_SIZES[0].w, FARM_SIZES[0].d]);
@@ -41,7 +41,7 @@ describe('farms come in sizes', () => {
     w.addRoad(straight(off(c.p0, 175), off(c.p3, 175)), 'street', 0);
     w.commit();
     for (const s of w.net.segs.values()) if (s.type === 'avenue') setZone(s, 1, 'farm');
-    const b = w.growth.addFarm(0)!;
+    const b = w.growth.addFarm()!;
     expect(b).toBeTruthy();
     expect(b.d).toBeLessThan(FARM_SIZES[0].d);
     expect(blocked(w.net, b, [...w.buildings.values()].filter((o) => o.id !== b.id))).toBe(false);

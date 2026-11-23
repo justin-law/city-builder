@@ -1,7 +1,7 @@
 import { centreOf } from './buildings';
 import { cubicLength } from '../net/geometry';
 import { ROAD_TYPES } from '../net/roadTypes';
-import { buildingTax, RATES, upkeep } from './economy';
+import { buildingTax, cropMarket, RATES, upkeep } from './economy';
 import { MONEY } from './plots';
 import type { World } from './world';
 
@@ -38,11 +38,12 @@ export class Treasury {
     const next = new Map<string, Flow>();
     const of = (who: string) => next.get(who) ?? next.set(who, noFlow()).get(who)!;
     for (const who of new Set(plots.owner.values())) of(who);
+    const market = cropMarket(w.buildings.values());
     for (const b of w.buildings.values()) {
       const who = plots.ownerAt(centreOf(b));
       if (!who) continue;
       const f = of(who);
-      f.property += buildingTax(b);
+      f.property += buildingTax(b, market);
       f.utilities += upkeep(b);
     }
     for (const s of w.net.segs.values()) {

@@ -14,7 +14,7 @@ describe('farms without the water rule (FARM_NEEDS_WATER off)', () => {
     for (const s of w.net.segs.values()) setZone(s, 0, 'farm');
     vi.spyOn(w.living, 'coverage').mockReturnValue(0);
     vi.spyOn(w.living, 'coverageAt').mockReturnValue(0);
-    const b = w.growth.addFarm(0);
+    const b = w.growth.addFarm();
     expect(b).toBeTruthy();
     expect(farmWater(w.living, { x: -2600, y: -3000 })).toBe(1);
     expect(harvest(farmWater(w.living, { x: -2600, y: -3000 }), 0)).toBe(1);

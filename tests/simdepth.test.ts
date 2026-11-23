@@ -111,7 +111,7 @@ describe('farms', () => {
     const { w, P, put } = town();
     const avenue = [...w.net.segs.values()][0];
     setZone(avenue, -1, 'farm'); // the north side (the left, going east)
-    const farm = w.growth.addFarm(0);
+    const farm = w.growth.addFarm();
     expect(farm?.kind).toBe('farm');
     expect(centreOf(farm!).y).toBeGreaterThan(P(0, 0).y);
     w.living.hour(quiet);
@@ -123,7 +123,7 @@ describe('farms', () => {
     expect(farm!.harvest!).toBeLessThan(0.6);
     expect(buildingTax(farm!)).toBeLessThan(farm!.jobs * RATES.jobTax + RATES.farm * farmScale(farm!) * 0.6);
     for (let k = 0; k < 30; k++) {
-      const b = w.growth.addFarm(1000);
+      const b = w.growth.addFarm();
       if (b) expect(w.living.groundAt(centreOf(b))).toBeLessThanOrEqual(FARM_GROUND_MAX);
     }
   });

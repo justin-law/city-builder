@@ -111,7 +111,7 @@ export const BURST = { per: 2000, most: 6, ms: 40 };
  * offline, one farm at a time, however much was zoned. Now farmland is tried on most pulses (`odds` times a pulse's
  * share of an hour) and on every daytime hour, and a try goes on to the next farm while sites fit: one more for every
  * `per` metres of free farm frontage (a big spread takes up to 420), at most `most`. Under `need` metres free, no
- * farm fits anywhere and the search is skipped. How many farms the town supports (and so what they earn) is as before.
+ * farm fits anywhere and the search is skipped. What farms earn is capped by the town's size (economy.ts cropMarket).
  */
 export const FARMS = { odds: 2, hourly: 0.8, per: 600, most: 4, need: KINDS.farm.w };
 /**
@@ -310,7 +310,7 @@ export class Growth {
     if (hod >= 6 && hod <= 18 && this.rnd() < FARMS.hourly * m) {
       this.pulseStart = performance.now();
       this.freeByZone = null;
-      this.burst(['farm'], () => this.addFarm(houses), (b) => news.push(this.told(b, farmNews(b))), FARMS);
+      this.burst(['farm'], () => this.addFarm(), (b) => news.push(this.told(b, farmNews(b))), FARMS);
     }
 
     // ---- gaps in built-up streets fill in, and gardens reach back into the blocks
@@ -436,7 +436,7 @@ export class Growth {
     // In the shared region downtown's jobs keep the region's office meter at nothing, yet each town's goals ask for
     // jobs on its own land: a town with many more homes than jobs draws small offices to its own zoned frontage.
     if (w.plots) for (const b of this.townOffices(m * share)) news.push(this.told(b, `${b.sign?.text ?? KINDS.smalloffice.name} opened: ${b.jobs} jobs, for the people next door.`));
-    if (this.rnd() < FARMS.odds * m * share * 2) this.burst(['farm'], () => this.addFarm(houses), (b) => news.push(this.told(b, farmNews(b))), FARMS);
+    if (this.rnd() < FARMS.odds * m * share * 2) this.burst(['farm'], () => this.addFarm(), (b) => news.push(this.told(b, farmNews(b))), FARMS);
     // Gaps: where a street's standard lots have left a strip too narrow for another, something narrower goes in.
     if (this.rnd() < 0.7 * m) { this.infill(); this.deepenGardens(); }
     // Apartments on high-density frontage, about one block a game hour while people are queueing to move in.
@@ -1052,15 +1052,13 @@ export class Growth {
   }
 
   /**
-   * A farm on farm-zoned frontage, if the town wants another (a couple, and one more for every ~120
-   * households), has the water for it (when FARM_NEEDS_WATER), and there is a lot whose soil is clean enough. Farmers like room:
-   * away from homes and industry.
+   * A farm on farm-zoned frontage, if the town has the water for it (when FARM_NEEDS_WATER) and there is a lot whose soil
+   * is clean enough. Farmers like room: away from homes and industry. Farmland fills as far as it is zoned, however
+   * small the town: beyond the farms the town eats from, the crop money is shared, not added to (economy.ts cropMarket).
    */
-  addFarm(houses: number): Building | null {
+  addFarm(): Building | null {
     const w = this.world;
-    let farms = 0;
-    for (const b of w.buildings.values()) if (b.kind === 'farm') farms++;
-    if (farms >= 2 + Math.floor(houses / 120) || (FARM_NEEDS_WATER && w.living.coverage('water') < FARM_WATER)) return null;
+    if (FARM_NEEDS_WATER && w.living.coverage('water') < FARM_WATER) return null;
     let best: { b: Building; score: number } | null = null;
     for (const { seg, t, side } of this.frontage(new Set(['street', 'avenue', 'stroad']), 30, undefined, Infinity, (z) => z === 'farm', KINDS.farm.w * 0.9, () => KINDS.farm.w + 2)) {
       // The biggest farm the land takes here: open country gets a big spread, a tight corner a smallholding.

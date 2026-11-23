@@ -54,9 +54,26 @@ export const RATES = {
 /** What a utility costs the city to run each day (a small plant less, a large one more: see sizes.ts). */
 export const upkeep = (b: Building) => (RATES.utility[b.kind] ?? 0) * sizeCost(b);
 
-/** What a building pays each day: property tax on its households (richer ones pay more), tax on its jobs, and a farm's crops. */
-export function buildingTax(b: Building): number {
-  return b.households * RATES.houseTax * BAND_TAX[b.wealth ?? 1] + b.jobs * RATES.jobTax + (b.kind === 'farm' ? RATES.farm * (b.harvest ?? 1) * farmScale(b) : 0);
+/** How many farms' crops a city of this many households buys at full price: a couple, and one more for every ~120 households. */
+export const farmsSupported = (households: number) => 2 + Math.floor(households / 120);
+
+/**
+ * The share of the full price a city's farms get for their crops (0–1): all of it while there are no more farms than
+ * the town eats from (farmsSupported), and beyond that the same takings shared among them all. Farmland fills as far as
+ * it is zoned; more farms than the town needs bring jobs, not more crop money.
+ */
+export function cropMarket(buildings: Iterable<Building>): number {
+  let households = 0, farms = 0;
+  for (const b of buildings) { households += b.households; if (b.kind === 'farm') farms++; }
+  return farms ? Math.min(1, farmsSupported(households) / farms) : 1;
+}
+
+/**
+ * What a building pays each day: property tax on its households (richer ones pay more), tax on its jobs, and a farm's
+ * crops (at `market` of the full price: see cropMarket).
+ */
+export function buildingTax(b: Building, market = 1): number {
+  return b.households * RATES.houseTax * BAND_TAX[b.wealth ?? 1] + b.jobs * RATES.jobTax + (b.kind === 'farm' ? RATES.farm * (b.harvest ?? 1) * farmScale(b) * market : 0);
 }
 
 /** Extra cost of the bridges a road along c would need. */
@@ -211,7 +228,8 @@ export class Economy {
   propertyPerDay(buildings: Iterable<Building>): number {
     let t = 0;
     // Richer households pay more (see living.ts); utilities cost money to run.
-    for (const b of buildings) t += buildingTax(b);
+    const all = [...buildings], market = cropMarket(all);
+    for (const b of all) t += buildingTax(b, market);
     return t;
   }
 
