@@ -35,7 +35,7 @@ import { addHill, hillHeight, hillOnRoad, HILLS, hillStamps, peakIn, setHills, t
 import { addFoliage, FOLIAGE, foliageStamps, setFoliage, type FoliageKind, type FoliageStamp } from './foliage';
 import { strengthOf } from './brush';
 import { planBuildingFacing } from './buildings';
-import { sizeMult, type SizeId } from './sizes';
+import { isMass, sizeMult, type SizeId } from './sizes';
 import { wedgeFit } from './infill';
 import { mayShuttle, stationSite } from './trams';
 import { KINDS, blocked, handPlacedInWay, isParking, lotCorners, lotGap, lotOf, padBetween, PARKING_REACH, planBuilding, portalSamples, reattach, ROADLESS, siteError, damSiteNear, farmScale, portFill, portRoute, SHIPS_CANT_REACH, type Building, type BuildingKind } from './buildings';
@@ -1258,7 +1258,8 @@ export class World {
     const wedge = wedgeFit(this.net, kind, seg, t, side, near, b.w, b.d);
     if (!wedge) return plain;
     const wedged = judge(planBuilding(this.net, kind, seg, t, side, seed, undefined, variant, wedge));
-    return wedged.ok ? wedged : plain;
+    // (a wedge so tight clipToWedge cut every wall away is no building: refused, as the plain lot was)
+    return wedged.ok && wedged.b.blocks.some(isMass) ? wedged : plain;
   }
 
   /**

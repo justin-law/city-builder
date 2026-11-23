@@ -12,7 +12,7 @@ import { deepLot, depthFor, fillGap, fitSize, GAP_FILLER, HOUSE_DEPTH_MAX, slotF
 import { buildPacked, frontRuns, packs, packSite, PARTY_WALL, rangeOf, type PackSite } from './packing';
 import { houseLots } from './regions';
 import type { Wedge } from './wedge';
-import { densityOf, heightOf, sizeOf, sizesOf, type Density, type SizeId } from './sizes';
+import { densityOf, heightOf, isMass, sizeOf, sizesOf, type Density, type SizeId } from './sizes';
 import { indexNet } from '../net/shape';
 import { PLOT } from './plots';
 
@@ -881,6 +881,7 @@ export class Growth {
   /** The building chosen for a site (see fitSize), laid out. */
   private planFitted({ kind, seg, t, side, seed, fit, near }: Site): Building | null {
     const b = planBuilding(this.world.net, kind, seg, t, side, seed, undefined, fit.size === 'medium' ? undefined : fit.size, fit.wedge);
+    if (fit.wedge && !b.blocks.some(isMass)) return null; // (a wedge too tight for any of the building: see World.wedgeIfNeeded)
     return blocked(this.world.net, b, near) ? null : b;
   }
 

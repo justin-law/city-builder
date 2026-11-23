@@ -584,7 +584,7 @@ export function buildSigns(buildings: Iterable<Building>): THREE.Group {
     list.push(new THREE.PlaneGeometry(w, h).applyMatrix4(o.matrix));
   };
   for (const b of buildings) {
-    if (!b.sign) continue;
+    if (!b.sign || !b.blocks.length) continue; // (nothing to hang it on: a wedge lot that cut the whole building away, as placed before that was refused)
     const solid = b.blocks.filter((k) => k.h >= 2 && !k.plain);
     const main = (solid.length ? solid : b.blocks).reduce((a, k) => (k.w * k.d > a.w * a.d ? k : a));
     const key = b.sign.text + b.sign.bg + b.sign.fg;

@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { straight, type V2 } from '../src/net/geometry';
-import { blocked, localPoint, lotCorners, type Building, type BuildingKind } from '../src/world/buildings';
+import { blocked, localPoint, lotCorners, planBuilding, type Building, type BuildingKind } from '../src/world/buildings';
 import { footprint } from '../src/world/wedge';
 import { World } from '../src/world/world';
+import { isMass } from '../src/world/sizes';
+import { buildSigns } from '../src/render/buildingMesh';
 import { setZone, type ZoneId } from '../src/world/zoning';
 
 /**
@@ -19,6 +21,12 @@ function fork(deg: number): World {
   w.addRoad(straight(J, { x: J.x + 400 * Math.cos(r), y: J.y + 400 * Math.sin(r) }), 'street', 0);
   w.commit();
   return w;
+}
+
+/** A building laid out on the first road, for a shape to start from. */
+function plain(kind: BuildingKind): Building {
+  const w = fork(60), seg = [...w.net.segs.values()][0];
+  return planBuilding(w.net, kind, seg, 0.2, 1, 7);
 }
 
 /** Is p inside the convex polygon q (either way round), to within `slack` metres? */
@@ -57,6 +65,21 @@ describe('wedge lots', () => {
       if (kind !== 'house' && kind !== 'police') expect(b.blocks.some((k) => k.taper && k.h >= 3), `${kind}: a flatiron`).toBe(true);
       expect(b.households + b.jobs, kind).toBeGreaterThan(0);
     }
+  });
+
+  it('never places a building its wedge cut away entirely (Easthollow, 23 November: a sheriff with no walls froze the map)', () => {
+    // (a police station on a full triangle: clipToWedge dropped every block, the sign had nothing to hang on, and buildSigns threw each frame)
+    let tried = 0;
+    for (const deg of [10, 14, 18, 22, 26, 30]) for (const off of [4, 10, 20, 35]) for (const kind of ['police', 'fire', 'school', 'shops'] as BuildingKind[]) {
+      const w = fork(deg), r = (deg * Math.PI) / 180;
+      const plan = w.planAt(kind, { x: J.x + 30 / Math.tan(r) + off, y: J.y + 14 }, 7, true);
+      if (!plan?.ok) continue;
+      tried++;
+      expect(plan.b.blocks.some(isMass), `${kind} at ${deg}°, +${off} m`).toBe(true);
+    }
+    expect(tried).toBeGreaterThan(0);
+    const hollow = { ...plain('police'), blocks: [], sign: { text: 'COUNTY SHERIFF', bg: '#1f3f7a', fg: '#ffffff' } } as Building;
+    expect(() => buildSigns([hollow])).not.toThrow();
   });
 
   it('never makes an office park into one giant triangle', () => {
