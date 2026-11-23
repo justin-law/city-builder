@@ -65,7 +65,7 @@ const RETAIL_PER: Partial<Record<BuildingKind, number>> = { gas: 90, burger: 120
 const EDGE = 10;
 
 /** The narrowest frontage each zone builds on (an avenue or stroad's commercial lots run wider). */
-const smallestLots = (big: boolean): Record<ZoneId, number> => ({ 'res-low': 18, 'res-med': 18, 'res-high': 46, 'res-tower': lotOf('apartments', 'tall').w, 'com-low': 20, 'com-med': big ? 44 : 40, 'com-high': KINDS.office.w, 'com-tower': lotOf('tower', 'tall').w, office: 40, industrial: 116, farm: KINDS.farm.w });
+const smallestLots = (big: boolean): Record<ZoneId, number> => ({ 'res-low': 18, 'res-med': 18, 'res-high': 46, 'res-tower': lotOf('apartments', 'tall').w, 'com-low': 20, 'com-med': big ? 44 : 40, 'com-high': KINDS.tower.w, 'com-tower': lotOf('tower', 'tall').w, office: 40, industrial: 116, farm: KINDS.farm.w });
 
 /** Upzoned land is bought out only while its new zone is wanted more than this (see densify). */
 const UPZONE_WANT = 0.05;
@@ -311,11 +311,11 @@ export class Growth {
         const b = this.placeCommercial(kind);
         if (b) news.push(this.told(b, `${b.sign?.text ?? KINDS[kind].name} opened on ${aRoad(ROAD_TYPES[w.net.segs.get(b.access?.seg ?? -1)?.type ?? 'avenue'].name)}.`));
       }
-      // The CBD grows from the commercial meter too (as well as from the hunt for office space above): a tower
-      // or a big office building on frontage zoned commercial: high, while the city wants more commerce.
+      // Downtown grows from the commercial meter too (as well as from the hunt for office space above): an office
+      // high-rise on downtown frontage (only towers: see DENSE_ONLY in zoning.ts), while the city wants more commerce.
       if (this.demand.c > 0.2 && this.rnd() < (0.15 + 0.35 * this.demand.c) * m) {
-        const b = this.placeCommercial(this.rnd() < 0.6 ? 'tower' : 'office', downtown ?? undefined, downtown ? 1500 : 500, undefined, 'com-high')
-          ?? this.placeCommercial('office', undefined, 500, undefined, 'com-high');
+        const b = (downtown ? this.placeCommercial('tower', downtown, 1500, undefined, 'com-high') : null)
+          ?? this.placeCommercial('tower', undefined, 500, undefined, 'com-high');
         if (b) news.push(`${b.sign?.text ?? KINDS[b.kind].name} rose downtown: ${b.jobs} jobs.`);
       }
     }
@@ -404,9 +404,9 @@ export class Growth {
         if (++opened >= (this.boom ? BOOM.shops : 1)) break;
       }
     }
-    // In a boom the bigger employers come every pulse too, not only on the hour: offices on office frontage, towers on commercial: high.
+    // In a boom the bigger employers come every pulse too, not only on the hour: offices on office frontage, towers downtown.
     if (this.boom && this.rnd() < 0.5 * m * share * 3) {
-      this.burst(['office', 'com-high'], () => this.placeCommercial('office') ?? this.placeCommercial(this.rnd() < 0.6 ? 'tower' : 'office', undefined, 500, undefined, 'com-high'),
+      this.burst(['office', 'com-high'], () => this.placeCommercial('office') ?? this.placeCommercial('tower', undefined, 500, undefined, 'com-high'),
         (b) => news.push(this.told(b, `${b.sign?.text ?? KINDS[b.kind].name} opened: ${b.jobs} jobs.`)));
     }
     for (const [kind, per] of Object.entries(INDUSTRY_PER) as [BuildingKind, number][]) {
@@ -1114,7 +1114,7 @@ export class Growth {
     const here = new Set([...w.buildings.values()].filter((o) => o.kind === 'megamart').map((o) => o.sign?.text));
     const fresh = [0, 1, 2, 3].filter((k) => !here.has(brandOf('megamart', k) ?? '')), pool = fresh.length ? fresh : [0, 1, 2, 3];
     const seed = kind === 'megamart' ? pool[(this.rnd() * pool.length) | 0] : undefined, chain = seed === undefined ? '' : brandName(kind, seed)!;
-    for (const { seg, t, side } of this.frontage(new Set(['stroad', 'avenue']), 40, undefined, Infinity, (z) => (kind === 'megamart' ? z === 'com-med' : z === 'office' || z === 'com-high'))) {
+    for (const { seg, t, side } of this.frontage(new Set(['stroad', 'avenue']), 40, undefined, Infinity, (z) => (kind === 'megamart' ? z === 'com-med' : z === 'office'))) {
       const b = planBuilding(w.net, kind, seg, t, side, seed ?? 1);
       const c = { x: b.ox, y: b.oy };
       if (!inMap(c)) continue;

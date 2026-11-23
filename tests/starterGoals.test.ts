@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { GOALS_KEY, goalsDone, goalsPutAway, HOMES_GOAL, putGoalsAway, resetGoals, STARTER_GOALS, type GoalSense } from '../src/ui/starterGoals';
 import { chipLabel } from '../src/ui/layerClear';
 import { lookOnly, pinRow } from '../src/ui/searchRows';
-import { BASIC_ZONES, buildCategories, categoryGrid, itemList, START_HERE } from '../src/ui/buildMenu';
+import { buildCategories, categoryGrid, itemList, START_HERE } from '../src/ui/buildMenu';
 import { ZONE_ORDER } from '../src/world/zoning';
 import type { Pin } from '../src/world/settlements';
 
@@ -36,14 +36,17 @@ describe('a newcomer-sized Build menu', () => {
     expect(html.indexOf('Start here')).toBeLessThan(html.indexOf('Build a city'));
     for (const q of START_HERE) expect(html).toContain(`data-t="${q.id}"`);
   });
-  it('folds the expert road tools and the rarer zones under More', () => {
+  it('folds the expert road tools under More, and shows every zone under its heading', () => {
     const roads = itemList(cats.find((c) => c.id === 'roads')!, null);
     const [basic, more] = roads.split('<details class="sw-more"');
     expect(basic).toContain('data-t="road:street"');
     expect(basic).not.toContain('data-t="digTunnel"');
     expect(more).toContain('data-t="digTunnel"');
     const zones = cats.find((c) => c.id === 'zones')!;
-    for (const z of ZONE_ORDER) expect(!!zones.items.find((i) => i.zone === z)?.more).toBe(!BASIC_ZONES.has(z));
+    for (const z of ZONE_ORDER) expect(zones.items.find((i) => i.zone === z)?.more).toBeUndefined();
+    const html = itemList(zones, null);
+    expect(html).not.toContain('sw-more');
+    expect([...html.matchAll(/<h5 class="sw-group">([^<]+)<\/h5>/g)].map((m) => m[1])).toEqual(['Homes', 'Shops', 'Offices', 'Industry and farms']);
   });
   it('opens More while one of its tools is in hand', () => {
     expect(itemList(cats.find((c) => c.id === 'roads')!, 'oneWay')).toContain('<details class="sw-more" open>');

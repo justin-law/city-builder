@@ -509,20 +509,25 @@ export class Hud {
     const jCost: Record<string, string> = { roundabout: `$${fmt(roundaboutCost(1))}`, bigRoundabout: `$${fmt(roundaboutCost(2))}` };
     for (const [id, t] of Object.entries(JUNCTION_TOOLS)) tile('junctionTools', 'tool', id, `<b>${t.label}</b><small>${jCost[id]}</small>`, t.title);
     // Zoning: paint road frontage; the city decides what gets built there.
-    // Listed under Homes, Shops and Jobs, each with a small label in front.
-    let group = '';
+    // One cluster per group (Homes, Shops, Offices, Industry and farms), its name over its tiles, so a row that
+    // wraps breaks between groups and never strands one tile; Clear zoning gets a cluster of its own at the end.
+    const cluster = (name: string) => {
+      const c = document.createElement('div');
+      c.className = 'tcluster';
+      c.innerHTML = `<span class="tgroup">${name}</span>`;
+      $('zoneTools').appendChild(c);
+      return c;
+    };
+    let group = '', into: HTMLElement | null = null;
     for (const z of ZONE_ORDER) {
-      if (ZONES[z].group !== group) {
-        group = ZONES[z].group;
-        const g = document.createElement('span');
-        g.className = 'tgroup';
-        g.textContent = group;
-        $('zoneTools').appendChild(g);
-      }
+      if (ZONES[z].group !== group) into = cluster(group = ZONES[z].group);
       tile('zoneTools', 'zone', z, `<i class="sw" style="background:${ZONES[z].color}"></i><b>${ZONES[z].name}</b>`, `${ZONES[z].blurb} Click or drag along a road; near the middle zones both sides.${ZONE_KEYS.includes(z) ? ` (key ${ZONE_KEYS.indexOf(z) + 1})` : ''}`);
+      into!.appendChild($('zoneTools').lastElementChild!);
     }
+    into = cluster('');
+    into.classList.add('tclear');
     tile('zoneTools', 'zone', 'none', '<i class="sw" style="background:#fff"></i><b>Clear zoning</b>', 'Take the zoning off a road. Buildings already there stay.');
-    $('zoneTools').lastElementChild!.classList.add('tclear');
+    into.appendChild($('zoneTools').lastElementChild!);
     // The Build menu, laid out like a furniture catalogue: a row of sections, and in each a shelf of framed pictures.
     // Services come first (they are the ones only a mayor builds); the rest the city also builds by itself on zoned land.
     const cats = $('placeCats');
@@ -706,7 +711,7 @@ export class Hud {
         b.title = title;
         b.innerHTML = html;
         b.classList.toggle('on', on);
-        $('zoneTools').appendChild(b);
+        ($('zoneTools').querySelector('.tclear') ?? $('zoneTools')).appendChild(b); // (beside Clear zoning)
       };
       add('new', '<b>+ District</b><small>name an area</small>', 'Found a district: paint it over the map, then give it its own policies (free transit, traffic calming, a heavy traffic ban, a high-rise ban).', false);
       for (const d of ds) add(String(d.id), `<i class="sw" style="background:${d.color}"></i><b>${d.name}</b><small>${d.policies.length ? `${d.policies.length} polic${d.policies.length > 1 ? 'ies' : 'y'}` : 'no policies'}</small>`, 'Paint this district, and change its policies', t.tool === 'district' && t.districtId === d.id);

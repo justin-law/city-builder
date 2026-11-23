@@ -85,8 +85,6 @@ const COLORS: Record<string, string> = {
 
 /** The roads a newcomer needs; the rest of the list (and every tool for changing roads) goes under "More". */
 const BASIC_ROADS = new Set(['road:street', 'road:avenue', 'road:highway', 'roundabout']);
-/** The zones a newcomer needs (what was on the old menu's first page); any other, new ones too, goes under "More". */
-export const BASIC_ZONES = new Set<string>(['res-low', 'res-med', 'res-high', 'com-low', 'com-med', 'office', 'industrial', 'none']);
 const basics = (items: BuildItem[], basic: (i: BuildItem) => boolean): BuildItem[] => items.map((i) => (basic(i) ? i : { ...i, more: true as const }));
 
 const roads = (): BuildItem[] => basics(roadList(), (i) => BASIC_ROADS.has(i.id));
@@ -117,8 +115,8 @@ const roadList = (): BuildItem[] => [
     hint: 'Tap a road you built (or, signed in, a guest built): one-way, then turned round, then two-way again.', icon: '<path d="M3 10h13"/><path d="m12 6 4 4-4 4"/>' },
 ];
 
-const zones = (): BuildItem[] => basics(zoneList(), (i) => BASIC_ZONES.has(String(i.zone)));
-const zoneList = (): BuildItem[] => [
+/** Every zone, none folded under More: they are few, and the group headings (Homes, Shops, Offices, Industry and farms) make each easy to find. */
+const zones = (): BuildItem[] => [
   ...ZONE_ORDER.map((z) => ({ id: `zone:${z}`, label: ZONES[z].name, group: ZONES[z].group, sub: ZONES[z].blurb, zone: z, cost: '1', allowed: SHARED_ZONES.includes(z),
     hint: 'Paint along a street, either side, and the city builds there.' })),
   { id: 'zone:none', label: 'Clear zoning', group: 'Undo' as const, sub: 'Take away zoning you painted (or, signed in, a guest painted). What is built stays.', zone: 'none' as const, cost: 'free', allowed: true, hint: 'Paint along a street to clear zoning you painted (or, signed in, a guest painted).' },
@@ -224,11 +222,12 @@ export function itemList(c: BuildCategory, active: string | null): string {
     ? `<span class="sw-pic">${pics.has(picKey(i)!) ? `<img alt="" src="${pics.get(picKey(i)!)}">` : ''}</span>`
     : i.zone ? `<span class="sw-pic"><i class="sw-swatch" style="background:${i.zone === 'none' ? '#fff' : ZONES[i.zone].color}"></i></span>`
     : `<span class="sw-pic"><span class="sw-dot" style="background:${c.color}"><svg viewBox="0 0 20 20" class="line">${i.icon ?? c.icon}</svg></span></span>`;
-  const all = [...c.items].sort((a, b) => Number(b.allowed) - Number(a.allowed));
+  // (what the server takes first; a list under headings keeps its order, so each item stays under its heading)
+  const all = c.items.some((i) => i.group) ? [...c.items] : [...c.items].sort((a, b) => Number(b.allowed) - Number(a.allowed));
   const rows = all.filter((i) => !i.more), extra = all.filter((i) => i.more);
   // (buildings carry no price tag: only roads, zones and transit show what they take)
   const tag = (i: BuildItem) => i.allowed && i.cost && !i.kind && i.id !== 'subdivide';
-  // a heading wherever the group changes (zones: Homes, Shops, Jobs; 'Undo' is a bare divider)
+  // a heading wherever the group changes (zones: Homes, Shops, Offices, Industry and farms; 'Undo' is a bare divider)
   const head = (i: BuildItem, k: number) => (i.group && i.group !== rows[k - 1]?.group ? `<h5 class="sw-group${i.group === 'Undo' ? ' sw-group-rule' : ''}">${i.group === 'Undo' ? '' : esc(i.group)}</h5>` : '');
   const row = (i: BuildItem) => (i.cat
     ? `<button type="button" data-cat="${i.cat}" class="sw-sub${i.allowed ? '' : ' soon'}">${pic(i)}<span class="sw-itext"><b>${esc(i.label)}</b><small>${esc(i.sub)}</small></span><svg viewBox="0 0 24 24" class="line sw-go"><path d="M9 6l6 6-6 6"/></svg></button>`

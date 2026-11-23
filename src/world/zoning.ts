@@ -24,22 +24,25 @@ export const isCommercial = (z: ZoneId | undefined | null): z is 'com-low' | 'co
 export const TOWER_ZONES: Partial<Record<ZoneId, BuildingKind>> = { 'res-tower': 'apartments', 'com-tower': 'tower' };
 export const isTowerZone = (z: ZoneId | undefined | null) => !!z && z in TOWER_ZONES;
 
-/** The headings zones are listed under in the menus: where people live, where they shop, and where they work. */
-export type ZoneGroup = 'Homes' | 'Shops' | 'Jobs';
-export const ZONE_GROUPS: ZoneGroup[] = ['Homes', 'Shops', 'Jobs'];
+/**
+ * The headings zones are listed under in the menus, by what gets built: homes, shops, offices, and industry and
+ * farms. Within each, smallest to biggest (ZONE_ORDER).
+ */
+export type ZoneGroup = 'Homes' | 'Shops' | 'Offices' | 'Industry and farms';
+export const ZONE_GROUPS: ZoneGroup[] = ['Homes', 'Shops', 'Offices', 'Industry and farms'];
 
 export const ZONES: Record<ZoneId, { name: string; group: ZoneGroup; short: string; color: string; blurb: string }> = {
   'res-low': { name: 'Houses', group: 'Homes', short: 'R1', color: '#d6e98f', blurb: 'Family houses with gardens. Builders lay out new side streets off the road.' },
-  'res-med': { name: 'Townhouses', group: 'Homes', short: 'R2', color: '#6dbb5e', blurb: 'Rows of townhouses and small walk-up flats.' },
+  'res-med': { name: 'Townhouses', group: 'Homes', short: 'R2', color: '#6dbb5e', blurb: 'Terraced townhouses and small walk-up flats, wall to wall.' },
   'res-high': { name: 'Apartments', group: 'Homes', short: 'R3', color: '#2f8a4a', blurb: 'Apartment blocks: lots of homes on little land.' },
   'res-tower': { name: 'Apartment towers', group: 'Homes', short: 'R4', color: '#17603a', blurb: 'Skyscrapers of flats and nothing else: the tallest homes there are.' },
-  'com-low': { name: 'Corner shops', group: 'Shops', short: 'C1', color: '#9fd0f2', blurb: 'Small shops, cafés, fast food and gas stations. Good next to homes.' },
-  'com-med': { name: 'Shops and malls', group: 'Shops', short: 'C2', color: '#5a9fd8', blurb: 'Rows of shops, strip malls, big stores and a few small offices.' },
-  office: { name: 'Offices', group: 'Jobs', short: 'O', color: '#eab54f', blurb: 'Office buildings and business parks. Lots of jobs, little noise.' },
-  'com-high': { name: 'Downtown', group: 'Jobs', short: 'C3', color: '#2a5fa8', blurb: `The city centre: office towers up to ${TOWER_CAP} m and big offices, with shops at street level.` },
-  'com-tower': { name: 'Office towers', group: 'Jobs', short: 'C4', color: '#173a78', blurb: `Office skyscrapers and nothing else, from ${TOWER_CAP} m up, taller as the city grows.` },
-  industrial: { name: 'Industry', group: 'Jobs', short: 'I', color: '#a58bc9', blurb: 'Warehouses and factories. Plenty of jobs, but trucks and noise: keep homes away.' },
-  farm: { name: 'Farms', group: 'Jobs', short: 'F', color: '#c9a94a', blurb: 'Farms out past the edge of town. Crops need ' + (FARM_NEEDS_WATER ? 'water and ' : '') + 'clean soil: keep factories and landfills away.' },
+  'com-low': { name: 'Corner shops', group: 'Shops', short: 'C1', color: '#9fd0f2', blurb: 'Small shops, fast food and gas stations, kept low. Good next to homes.' },
+  'com-med': { name: 'Shops and malls', group: 'Shops', short: 'C2', color: '#5a9fd8', blurb: 'Shop rows, strip malls and big stores, with some offices mixed in.' },
+  office: { name: 'Offices', group: 'Offices', short: 'O', color: '#eab54f', blurb: 'Office blocks and business parks with car parks, and office high-rises too. Lots of jobs, little noise.' },
+  'com-high': { name: 'Downtown', group: 'Offices', short: 'C3', color: '#2a5fa8', blurb: `The dense city centre: office high-rises up to ${TOWER_CAP}\u00a0m, close together. No low buildings or car parks.` },
+  'com-tower': { name: 'Office towers', group: 'Offices', short: 'C4', color: '#173a78', blurb: `Office skyscrapers and nothing else, from ${TOWER_CAP}\u00a0m up, taller as the city grows.` },
+  industrial: { name: 'Industry', group: 'Industry and farms', short: 'I', color: '#a58bc9', blurb: 'Warehouses and factories. Plenty of jobs, but trucks and noise: keep homes away.' },
+  farm: { name: 'Farms', group: 'Industry and farms', short: 'F', color: '#c9a94a', blurb: 'Farms out past the edge of town. Crops need ' + (FARM_NEEDS_WATER ? 'water and ' : '') + 'clean soil: keep factories and landfills away.' },
 };
 export const ZONE_ORDER: ZoneId[] = ['res-low', 'res-med', 'res-high', 'res-tower', 'com-low', 'com-med', 'office', 'com-high', 'com-tower', 'industrial', 'farm'];
 /** The zones on keys 1 to 9 (the tower zones have none, so the rest keep the keys they always had). */
@@ -92,7 +95,7 @@ export function zoneNote(zone: ZoneId, road?: RSeg['type'], rules: ZoningRules =
     case 'com-med': return big
       ? 'Zoned for shops and malls. They open when people want somewhere to shop.'
       : 'Zoned for shops. On a street only small rows of shops open: malls, fast food and gas stations need an avenue or stroad.';
-    case 'com-high': return 'Zoned downtown. Office towers and big offices go up when the city wants shops or jobs.';
+    case 'com-high': return 'Zoned downtown. Office high-rises go up when the city wants shops or jobs.';
     case 'com-tower': return 'Zoned for office towers. Office skyscrapers go up here, and nothing else.';
     case 'res-tower': return 'Zoned for apartment towers. Skyscrapers of flats go up here, and nothing else.';
     case 'industrial': return big
@@ -108,6 +111,13 @@ export function zoneNote(zone: ZoneId, road?: RSeg['type'], rules: ZoningRules =
     default: return `Zoned for ${ZONES[zone].name.toLowerCase()}. Homes go up as people move in.`;
   }
 }
+
+/**
+ * Downtown and the office towers build only high-rises: the office park's large model (a campus of low glass
+ * blocks behind a car park) counts as high density by its size, but it is no city centre.
+ */
+const DENSE_ONLY: ReadonlySet<ZoneId> = new Set<ZoneId>(['com-high', 'com-tower']);
+const DENSE_KINDS: ReadonlySet<BuildingKind> = new Set<BuildingKind>(['tower']);
 
 /** The kinds of building each family of zones builds (which of them a zone builds is then down to density: see zoneAllows). */
 const FAMILY: Record<'res' | 'com' | 'office' | 'industrial' | 'farm', BuildingKind[]> = {
@@ -131,11 +141,12 @@ export function zoneDensities(zone: ZoneId): Density[] | null {
  * Which buildings a zone allows (growth picks among them): the kinds of its family, in models of its density
  * (sizes.ts). With a size, whether that model is allowed; without, whether any model of the kind is: so
  * medium-density residential builds rowhouses, walk-ups and the low walk-up apartment block, and not houses,
- * the CBD builds downtown towers and the office campus, and the tower zones nothing but their tallest models.
+ * downtown builds high-rise towers (and nothing low: see DENSE_ONLY), and the tower zones nothing but their tallest models.
  */
 export function zoneAllows(zone: ZoneId | undefined, kind: BuildingKind, size?: SizeId): boolean {
   if (!zone) return kind === 'school'; // civic buildings can go on unzoned land
   if (!familyOf(zone).includes(kind)) return false;
+  if (DENSE_ONLY.has(zone) && !DENSE_KINDS.has(kind)) return false;
   const want = zoneDensities(zone);
   if (!want) return true;
   return (size ? [size] : sizesOf(kind)).some((s) => { const d = densityOf(kind, s); return !d || want.includes(d); });
